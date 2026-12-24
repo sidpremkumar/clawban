@@ -339,7 +339,8 @@ fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.S
             .ToFront => Native.to_front()
             .OpenMedia { path } => Native.open_media(std.bytes.of_str(path))
             .OpenWeb { url } => Native.open_web(std.bytes.of_str(url))
-            .PickFolder { win } => { if l.host_of(win) is .Some(host) { Native.folder_ask(host) } }
+            .PickFolder { win } => { if l.host_of(win) is .Some(host) { Native.pick(host, 0) } }
+            .PickFiles { win } => { if l.host_of(win) is .Some(host) { Native.pick(host, 1) } }
             // Any window will do for these.
             .Copy { text } => if l.panes.len() > 0 { let _ = l.panes[0].shell.clipboard_write(text) }
             .Say { text, urgent } => if l.panes.len() > 0 { let _ = l.panes[0].shell.a11y_announce(text, !urgent) }
@@ -358,13 +359,14 @@ priv fn Loop.hear_pictures<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std
     }
 }
 
-/// Tells the app of the folder that was picked. The window may be gone since.
-fn Loop.hear_folder<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
-    let is: [u64; 2] = [0; 2]
-    if Native.folder_next(mut is) == 0 { return }
-    let text = Vec.zeroed_u8(is[1])
-    Native.folder_take(mut text)
-    if l.win_of(is[0]) is .Some(win) { l.hear(.Folder { win, path: std.text.from_utf8_lossy(text) }) }
+/// Tells the app of the folder or the files that were picked. The window may be gone since.
+fn Loop.hear_picked<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
+    let is: [u64; 3] = [0; 3]
+    if Native.picked_next(mut is) == 0 { return }
+    let bytes = Vec.zeroed_u8(is[1])
+    Native.picked_take(mut bytes)
+    let paths = paths_in(std.text.from_utf8_lossy(bytes))
+    if l.win_of(is[0]) is .Some(win) && !paths.is_empty() { l.hear(if is[2] == 1 { .Files { win, paths } } else { .Folder { win, path: paths[0].clone() } }) }
 }
 
 /// Reads what `shell_picture_next` in `native/picture.m` says.
@@ -528,7 +530,7 @@ pub fn Loop.turn_keeping<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq
         l.answer(i, [], events[0..n])
     }
     l.hear_pictures()
-    l.hear_folder()
+    l.hear_picked()
     loop {
         let line = Native.bar_picked()
         if line < 0 { break }

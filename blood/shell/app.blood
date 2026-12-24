@@ -43,6 +43,8 @@ pub enum Event<Win> {
     NoPicture { win: Win, id: u64 }
     /// The user picked this folder after `PickFolder`. Of one who picked none nothing is said.
     Folder { win: Win, path: str }
+    /// The same after `PickFiles`. They are what the user named, not surely plain files.
+    Files { win: Win, paths: Vec<str> }
 }
 
 /// What the user set for the whole Mac.
@@ -82,6 +84,8 @@ pub enum Ask<Win, Msg> {
     OpenWeb { url: str }
     /// Has the user pick a folder in macOS's own panel, over that window. A second one while a panel is open does nothing.
     PickFolder { win: Win }
+    /// The same for one or more files.
+    PickFiles { win: Win }
     /// Gives a picture's memory back. A window that closes drops its own.
     DropPicture { win: Win, id: u64 }
 }

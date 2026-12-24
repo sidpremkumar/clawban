@@ -16,6 +16,7 @@ pub extern service Composers {
     fn text(host: u64, slot: u32, mut out: [u8]) -> u64 = "shell_composer_text";
     fn links(host: u64, slot: u32, mut out: [u8]) -> u64 = "shell_composer_links";
     fn pasted(host: u64, slot: u32, mut out: [u8]) -> u64 = "shell_composer_pasted";
+    fn files(host: u64, slot: u32, mut out: [u8]) -> u64 = "shell_composer_files";
     fn picture(host: u64, slot: u32, mut out: [u8]) -> u64 = "shell_composer_picture";
     fn folder(mut out: [u8]) -> u64 = "shell_composer_folder";
     fn selected(host: u64, slot: u32) -> u64 = "shell_composer_selected";
@@ -24,6 +25,9 @@ pub extern service Composers {
 }
 
 priv fn read_text(read: |mut [u8]| -> u64) -> str { std.text.from_utf8_lossy(read_bytes(read)) }
+
+/// Paths with a NUL behind each.
+fn paths_in(all: str) -> Vec<str> { [path.to_owned() for path in std.text.split_views(all, "\0") if !path.is_empty()] }
 
 /// Reads something of any length: `read` copies it when it fits, and answers how long it is.
 priv fn read_bytes(read: |mut [u8]| -> u64) -> Vec<u8> {
@@ -93,6 +97,10 @@ pub fn composed(host: u64) -> Vec<(u32, kit.composer.Heard)> needs { Composers, 
                 11 => .Blur
                 12 => .PictureComing
                 14 => .Submit
+                15 => .Files { paths: paths_in(read_text({ mut b => Composers.files(host, slot, mut b) })) }
+                16 => .Promised
+                17 => .Over { is: true }
+                18 => .Over { is: false }
                 _ => .PastePicture {
                     path: keep_picture(read_text({ mut b => Composers.folder(mut b) }), read_bytes({ mut b => Composers.picture(host, slot, mut b) })) ?? ""
                 }

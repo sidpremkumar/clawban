@@ -245,8 +245,8 @@ priv fn agent_of(card: base.Id<base.of.Card>) -> Result<(data.Agent, Option<data
         for c in boards.cards {
             if c.value.id != card { continue }
             let .Some(agent) = c.value.agent.clone() else { break }
-            let place: Option<json.Kept<data.RexWorkspace>> = c.value.rex.clone()
-            for b in boards.boards { if b.value.id == c.value.board_id && place.is_none() { place = b.value.rex.clone() } }
+            let place: Option<json.Kept<data.RexWorkspace>> = .None
+            for b in boards.boards { if b.value.id == c.value.board_id { place = crew.rex_of(c.value, b.value) } }
             return .Ok((agent.value.clone(), if place is .Some(rex) { .Some(rex.value.clone()) } else { .None }))
         }
     }
@@ -278,10 +278,10 @@ priv fn settle(card: base.Id<base.of.Card>, settled: bool, remove_worktree: bool
     // A finished thread is looked at rarely, so it is noted here.
     agent.settled = .Some(settled)
     tell(.Agent { card, agent: .Some(agent.clone()), happened: [] })?
-    let steps: bool = by_user && place is .Some(rex) && rex.approve_clove_steps == .Some(true)
+    let allowed: Option<str> = if by_user && place is .Some(rex) { rex.allowed() } else { .None }
     let .Some(path) = worktree else { return .Ok(()) }
     // Asked only now, as its own agent was in it until here.
-    let stays: str = match kept_by_agent(path, .Some(card))? { .Ok(.None) => return try outside.Repos.remove(path, going, steps), .Ok(.Some(who)) => who.clone(), .Err(why) => why.why.clone() }
+    let stays: str = match kept_by_agent(path, .Some(card))? { .Ok(.None) => return try outside.Repos.remove(path, going, allowed), .Ok(.Some(who)) => who.clone(), .Err(why) => why.why.clone() }
     .Err(failed(.Refused, "The worktree stays. $stays"))
 }
 

@@ -19,6 +19,16 @@ bool shell_any_seen(void);
 
 // Ends the loop's wait, so that it looks around again. Works from any thread (app.m).
 void shell_wake(void);
+// The paths of files, with a NUL behind each.
+static inline NSData *shell_paths(NSArray<NSURL *> *files) {
+    NSMutableData *all = [NSMutableData new];
+    for (NSURL *file in files) {
+        // One from the Finder may name the file by its number.
+        const char *path = file.fileURL ? file.filePathURL.fileSystemRepresentation : NULL;
+        if (path) [all appendBytes:path length:strlen(path) + 1];
+    }
+    return all;
+}
 
 // Leaves the events that come next in the queue until the loop has answered what it was told so far (app.m).
 void shell_hold(void);
