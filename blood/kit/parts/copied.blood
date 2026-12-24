@@ -1,0 +1,24 @@
+/// The button that copies something and says for a moment that it did.
+namespace kit
+
+pub const COPIED_MS: i64 = 1500
+
+/// What was copied last, for as long as its button says so.
+@derive(Copy) pub struct Copied<T> { what: Option<T> = .None, turn: u64 = 0 }
+
+pub fn Copied.new<T>() -> Copied<T> { Copied<T> {} }
+pub fn Copied.now<T: std.Clone>(c: Copied<T>) -> Option<T> { c.what.clone() }
+pub fn Copied.is_on<T: std.Eq>(c: Copied<T>, what: T) -> bool { c.what is .Some(on) && on == what }
+
+/// `wrap` makes the message for `ends`, which does nothing once another one was copied.
+pub fn Copied.shows<T, Msg>(mut c: Copied<T>, move what: T, mut cmds: ui.Cmds<Msg>, wrap: |u64| -> Msg from {}) {
+    c.what = .Some(move what)
+    c.turn += 1
+    cmds.after(std.time.millis(COPIED_MS), wrap(c.turn))
+}
+pub fn Copied.ends<T>(mut c: Copied<T>, turn: u64) { if turn == c.turn { c.what = .None } }
+
+pub fn copy_button<Msg>(mut v: ui.View<Msg>, name: str, is_done: bool, t: Theme, move does: Msg, icon: str = "link", tip: str = "", done: str = "Copied the link") {
+    let look = ButtonLook { tint: if is_done { .Some(t.shade(.Green)) } else { .None }, tip: if is_done { done.clone() } else { tip.clone() } }
+    icon_button(mut v, "copy", name, if is_done { "checkmark" } else { icon }, look, t, move does)
+}

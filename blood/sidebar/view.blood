@@ -61,23 +61,13 @@ priv fn heard(s: Sidebar, what: Moving, e: ui.InputEvent) -> ui.Reply<In> {
         .Move => if free { .Pass } else { .Send(.Move { x, y }) }
         .Up { button } => if button is .Left { .Send(.Up) } else { .Take }
         .Cancel => if free { .Pass } else { .Send(.Lost) }
-        .Wheel { dx, dy, precise } => .Send(.Wheel { dx, dy, t_ns: e.time_ns, precise })
         .Key { key: .Escape, .. } => if free { .Pass } else { .Send(.Lost) }
         _ => .Pass
     }
 }
 
-/// What a row that isn't dragged hears besides its press: its menu, and the wheel of the list it is in.
-priv fn row_heard(of: Of, below: bool, e: ui.InputEvent) -> ui.Reply<In> {
-    if kit.menu_press(e) is .Some(press) { return menu_of(of, press) }
-    match e.kind {
-        .Wheel { dx, dy, precise } => {
-            let what: kit.ScrollIn = .Past { dx, dy, t_ns: e.time_ns, precise }
-            .Send(if below { .Lower { what } } else { .Upper { what } })
-        }
-        _ => .Pass
-    }
-}
+/// What a row that isn't dragged hears besides its press.
+priv fn row_heard(of: Of, e: ui.InputEvent) -> ui.Reply<In> { if kit.menu_press(e) is .Some(press) { menu_of(of, press) } else { .Pass } }
 
 /// A row in its box. The space between two rows belongs to the upper one, so a drag is always over one.
 priv fn draw_row(mut v: ui.View<In>, s: Sidebar, r: Row, i: u64, pinned: bool, t: kit.Theme) {
@@ -228,7 +218,7 @@ priv fn draw_offer(mut v: ui.View<In>, p: data.Named, t: kit.Theme) {
     v.stack("row", ui.Box { h: high(t), style: v.style(ui.Style { bg: .Some(t.wash(0.04)), radius: kit.RADIUS_MD }) }) { mut v =>
         kit.pressable(mut v, if p.more == "" { p.name } else { "${p.name}, ${p.more}" }, kit.RowLook { help: "Make a board for ${p.name} and start its captain" }, t, .NewBoardFor { project: p.id.clone() })
         let of: Of = .Offer { project: p.id.clone() }
-        v.on_input { move e => row_heard(of, true, e) }
+        v.on_input { move e => row_heard(of, e) }
         kit.row_face(mut v, SIDE, 7.0) { mut v =>
             kit.board_icon(mut v, "icon", .Symbol { name: "sailboat" }, t.scaled(16.0), t.color(.SidebarMuted))
             kit.row_name(mut v, p.name, 1.0, t.words(mut v, .Body, .SidebarMuted))

@@ -137,8 +137,8 @@ priv fn hear(n: Near, bit: u64, s: Screen, e: ui.InputEvent) -> ui.Reply<In> {
             else { .Send(.Hand { it: .Right { x, y } }) }
         }
         .Move | .Up { .. } | .Cancel => if s.talks[s.now].sel.dragging { held(e) } else if e.kind is .Move { passes(n, bit, s, e) } else { .Pass }
-        // Blood gives a wheel to one view only, so what isn't for the code under it is handed to the list from here.
-        .Wheel { dx, dy, precise } => if dx.abs() > dy.abs() { .Send(.Hand { it: .Slide { x, y, by: dx } }) } else { .Send(.Scroll { what: .Wheel { by: dy, t_ns: e.time_ns, precise } }) }
+        // What isn't for the code under it is the list's (`kit.scroll`).
+        .Wheel { dx, dy, .. } => if dx.abs() > dy.abs() { .Send(.Hand { it: .Slide { x, y, by: dx } }) } else { .Pass }
         .Focus => .Send(.Hand { it: .Focus { seq: n.row.seq, part: n.row.part, bit: bit.to_u32() } })
         .Blur => .Send(.Hand { it: .Blur { seq: n.row.seq, part: n.row.part, bit: bit.to_u32() } })
         .Key { key, .. } if key == .Char { ch: 'c' } && e.mods.cmd => .Send(.Hand { it: .Copy })
@@ -171,7 +171,7 @@ priv fn Screen.draw_near(s: Screen, n: Near, left: f32, top: f32, t: kit.Theme, 
         let b = n.bits[i]
         let paint = kit.text.Paint {
             bands: b.bands, top: top - b.y, bottom: top - b.y + std.num.max(c.scroll.view(), 1.0)
-            copied: if s.copied.row == n.row.key() && s.copied.bit.to_u64() == i { s.copied.pane } else { 0 }
+            copied: if s.copied.now() is .Some(it) && it.row == n.row.key() && it.bit.to_u64() == i { it.pane } else { 0 }
             focused: s.focused == .Some((n.row.seq, n.row.part, i.to_u32()))
         }
         v.col_at("bit", i, ui.Box { w: kit.pt(left + b.x + b.w), pad: at(left + b.x, b.y) }) { mut v =>
