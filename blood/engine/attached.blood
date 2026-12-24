@@ -42,6 +42,13 @@ priv fn take(all: files.Folder, name: str, at: base.Moment) needs { std.sys.Fs }
     let own: files.Folder = files.Folder.open(all.path_of(name)?)?.unlinked()?
     if (try std.sys.Fs.lstat(own.path_of(UNSENT)?)) is .Ok(mark) && mark.modified.ns < a_week_before(at).ns { fail files.Failed { doing: .Remove, name: UNSENT, why: .Gone } }
     own.remove(UNSENT)?
+    // After a power cut the mark could be back though the message went out, and the picture would go a week later. So the drive has to have
+    // it first, also when the mark was gone already: then an earlier try may have failed right here.
+    try {
+        let fd: std.os.Fd = std.sys.Fs.open(all.path_of(name) catch { files.Failed { .. } => fail std.sys.io(.NotFound, name) }, .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.sync(fd, .Stable)?
+    } catch { _ => fail files.Failed { doing: .Remove, name: UNSENT, why: .Gone } }
 }
 
 fn is_name(name: str) -> bool {

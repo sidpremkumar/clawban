@@ -69,6 +69,37 @@ test "one picture that isn't a file of ours refuses the whole message" {
     }
 }
 
+/// A drive that takes no folder's change for good, unless it `works`. It says whether the mark was away by then.
+layer Drive(works: bool, seen: Shared<std.sync.Mutex<Vec<bool>>>, mark: str): std.sys.Fs needs { std.sys.Fs } {
+    fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } {
+        if !(std.sys.Fs.stat_fd(fd)?.kind is .Dir) { return std.sys.Fs.sync(fd, how)? }
+        let is_away: bool = how is .Stable && !std.sys.Fs.exists(mark)?
+        Shared.with_mutex(seen) { mut all => all.push(is_away) }
+        if works { std.sys.Fs.sync(fd, how)? } else { fail std.sys.io_of(std.os.ENOSPC, "") }
+    }
+    ..
+}
+
+test "a message with a picture goes out only once the drive has it that the picture was taken" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (home, seen): (str, Shared<std.sync.Mutex<Vec<bool>>>) = (dir.join("home")?, Shared.new_mutex<Vec<bool>>([]))
+        defer Shared.release_mutex<Vec<bool>>(move seen)
+        paste(home, PASTED, PNG[..].to_vec())?
+        // Refused, and nothing goes out. The next try waits for the drive as well, though the mark is away already.
+        for works in [false, false, true] {
+            provide { Drive(works, seen, "$home/attachments/$PASTED/unsent") } { provide { Titles } {
+                let o: Owner = Owner.new("one", home, std.json.decode<json.Kept<data.Workspace>>(START)?, data.Settings {}, data.Seen { at: AT, zone_minutes: 0 })?
+                let came: Done = o.act_all([pasting("a", .User, [PASTED])], AT)
+                assert came.after.len() == (if works { 1 } else { 0 }) && came.answers[0].is_ok() == works
+                if came.answers[0] is .Err(why) { assert why.why == "The picture can't be kept. Nothing was sent." && o.boards.value.changes.is_empty() }
+            } }
+        }
+        assert Shared.with_mutex(seen) { mut all => all.clone() } == [true, true, true]
+    }
+}
+
 test "a picture that may be cleared just now goes with no message" {
     provide { std.sys.Host, Titles } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?

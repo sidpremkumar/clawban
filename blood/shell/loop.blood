@@ -561,8 +561,17 @@ priv fn Loop.route<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + st
     // An event before this one may have ended the window, and the app can't draw it then.
     if l.panes[i].gone || l.seat.changed && !App.windows(l.seat.app).view_of().any({ s => s.win == win }) { return }
     if quits { return l.hear(.CloseAsked { win }) }
+    let is_free = is_free(l.panes[i].scene)
     let goes_on = l.panes[i].take(mut l.seat, ev)
     if !goes_on { l.quit = true }
+    let down = ev.kind == ui.engine.EV_KEY && (ev.mods & ui.engine.MOD_REPEAT) == 0 && is_free
+    if goes_on && (down || ev.kind == ui.engine.EV_KEY_UP) { l.hear(.Key { win, key: ui.engine.mac_key(ev.a), mods: ui.engine.mac_mods(ev.mods), down }) }
+}
+
+/// Whether a key goes to no text field, and to nothing that lies over the whole window.
+priv fn is_free<Msg>(w: ui.Scene<Msg>) -> bool {
+    let all = w.vp()
+    w.field_route(w.focused()).is_none() && !w.slab.out.hits.view_of().any({ h => h.blocks && h.at.w >= all.w && h.at.h >= all.h })
 }
 
 /// False when the app asked to end.
