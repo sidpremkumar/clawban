@@ -105,11 +105,12 @@ line here is open**, that is until every line says "merged".
 | The question before a board is completed, with what will be settled and what is skipped | 8 | 6g | not begun | 75 / 30 |
 | Pull requests: their pages and lists | 8 | 6d | being built | 3,000 / 889 |
 | Quick add from the menu bar, with the board picked in it | 8 | 6e | merged | 234 / 152 |
-| Search and import | 8 | 6f | being built | 966 / 191 |
+| Search, and what a new session's words are about already | 8 | 6f | in PR #687 | 966 / 191, with the next line |
+| Import: Linear's issues, T3's sessions and Rex's panes | 8 | 6f | being built | |
 | New Session: its sheet, from the prompt to the start | 8 | 6a | merged | – |
 | New Session: in the window, with the form for a board, skills after a slash, files and similar sessions | 8 | 6a | not begun | 350 / 150 |
 | New Session: the form for a board | 8 | 6g | merged | |
-| Worktrees, with Sweep | 8 | 6g | being built: all but the screen is there | 170 / 70 for the screen |
+| Worktrees, with Sweep | 8 | 6g | being built: the screen | 170 / 70 for the screen |
 | Mac notifications, what a click on one opens, the number in the Dock, and sounds | 8 | 6c | merged | 250 / 80 |
 | The menu bar item with its popover | 8 | 6e | merged | 180 / 50 |
 | Where a `clawban://` link and Back and Forward lead | 8 | 6c | merged | 120 / 40 |
