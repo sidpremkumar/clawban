@@ -246,7 +246,10 @@ priv fn Owner.left_file(o: Owner, board: base.Id<base.of.Board>) -> crew.LeftFil
         }
         let at: base.Moment = if (try std.sys.Fs.lstat(path)) is .Ok(stat) { base.Moment.at(stat.modified) } else { o.seen.at }
         crew.LeftFile { path, text: .Some(std.text.from_utf8_lossy(bytes)), at }
-    } catch { files.Failed { .. } => fail data.Refused { why: "The handoff in digests/$name can't be read. Move it away, and try again." } }
+    } catch {
+        files.Failed { .. } => fail data.Refused { why: "The handoff in digests/$name can't be read. Move it away, and try again." }
+        data.Refused { why, .. } => fail data.Refused { why: why.clone() }
+    }
 }
 
 priv fn Owner.left_page(o: Owner, board: base.Id<base.of.Board>, seat: data.Seat) -> Option<str> needs { std.sys.Fs, Keeper } fails { data.Refused } {
