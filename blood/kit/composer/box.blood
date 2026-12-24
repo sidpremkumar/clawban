@@ -20,6 +20,12 @@ pub enum Heard {
     PictureComing
     /// It is now a PNG file only this user can read. Without a path it couldn't be written.
     PastePicture { path: str }
+    /// Files were pasted or dropped. What each path leads to nobody has looked at yet.
+    Files { paths: Vec<str> }
+    /// Something was dropped that its app would first have to write, such as a mail or a photo.
+    Promised
+    /// Files are over it, or not any more.
+    Over { is: bool }
     Up
     Down
     Tab
@@ -63,7 +69,13 @@ pub enum Want {
     Picture
     /// One was pasted and couldn't be kept.
     NoPicture
+    /// Something was dropped that can't be taken.
+    NoFile
 }
+
+/// A file that is being copied for the message. `id` is the screen's own number for it.
+@derive(Eq, Show)
+pub struct Copying { pub id: u64, pub name: str }
 
 pub struct Draft {
     /// What a screen reader calls the box.
@@ -73,10 +85,13 @@ pub struct Draft {
     /// The box's own text, with `PILL` for each of `links`.
     pub text: str = ""
     pub links: Vec<str> = []
-    /// The files of the pictures that were pasted. They go with `drop_picture` and `close`.
+    /// What goes with the message: the files of the pictures that were pasted, and the copies of attached files. They go with
+    /// `drop_picture` and `close`.
     pub pictures: Vec<str> = []
     /// How many more were pasted and are still being made into files.
     pub coming: u64 = 0
+    /// Attached files that aren't there yet.
+    pub copying: Vec<Copying> = []
     /// What Return asked for meanwhile. It is done once they are all here, and not at all when one can't be kept.
     pub waiting: Option<Want> = .None
     pub from: u64 = 0
@@ -108,13 +123,27 @@ priv fn Draft.parted(d: Draft, text: str) -> Vec<Part> { if d.plain && text != "
 /// What to do to the box since the last time this was asked.
 pub fn Draft.take_orders(mut d: Draft) -> Vec<Order> { std.mem.replace(mut d.orders, []) }
 
-pub fn Draft.is_empty(d: Draft) -> bool { d.text.trim_view().is_empty() && d.pictures.is_empty() && d.coming == 0 }
+pub fn Draft.is_empty(d: Draft) -> bool { d.text.trim_view().is_empty() && d.pictures.is_empty() && d.is_ready() }
 
-/// Send or steer: now, or once the pictures are here, and then `hear` answers with it. For a press of the button too, which may
+/// Nothing that goes with the message is still on its way.
+pub fn Draft.is_ready(d: Draft) -> bool { d.coming == 0 && d.copying.is_empty() }
+
+/// The copy of file `id` is at `path`, or there is none. Send or steer, if Return waited for it. A file that was taken out meanwhile
+/// isn't in `copying` any more, so ask that first.
+pub fn Draft.copied(mut d: Draft, id: u64, path: Option<str>) -> Option<Want> {
+    d.copying.retain { one => one.id != id }
+    if path is .Some(at) { d.pictures.push(at.clone()) } else { d.waiting = .None }
+    d.waited()
+}
+
+/// What Return asked for, once all is there.
+priv fn Draft.waited(mut d: Draft) -> Option<Want> { if d.is_ready() { std.mem.replace(mut d.waiting, .None) } else { .None } }
+
+/// Send or steer: now, or once the pictures and files are here, and then `hear` answers with it. For a press of the button too, which may
 /// come right behind a paste, before a frame has turned it off.
 pub fn Draft.go(mut d: Draft, want: Want, sendable: bool) -> Option<Want> {
     if !sendable { return .None }
-    if d.coming == 0 { return .Some(want) }
+    if d.is_ready() { return .Some(want) }
     d.waiting = .Some(want)
     .None
 }
@@ -328,8 +357,18 @@ pub fn Draft.hear(mut d: Draft, move heard: Heard, sendable: bool) -> Option<Wan
                 return .Some(.NoPicture)
             }
             d.pictures.push(move path)
-            if d.coming > 0 || d.waiting.is_none() { return .Some(.Picture) }
-            std.mem.replace(mut d.waiting, .None)
+            .Some(d.waited() ?? .Picture)
+        }
+        // The screen has them copied. A box for long text gets their paths.
+        .Files { paths } => {
+            if !d.plain { return .None }
+            d.insert(std.text.join(paths, "\n"))
+            .Some(.Look)
+        }
+        .Promised => if d.plain { .None } else { .Some(.NoFile) }
+        .Over { is } => {
+            d.dropping = is && !d.plain
+            .None
         }
         .Up => .Some(.List { key: .Up })
         .Down => .Some(.List { key: .Down })

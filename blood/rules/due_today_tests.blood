@@ -83,6 +83,36 @@ test "a captain starts only for a new board with instructions and a place to wor
     }
 }
 
+test "the user allows a repository's commands on each board: a day's board never has the yes of the one it takes its place from" {
+    let there: data.RexWorkspace = data.RexWorkspace { repo_path: "/work/misc", repo_title: "misc", approve_clove_steps: .Some(true), auto_remove_clean_worktree: .Some(true), base_branch: "steam" }
+    let seen: data.Seen = due([(1, 1, "2026-03-05", "a")])
+    let settings: data.Settings = data.Settings {}
+    settings.due_today.value.instructions = "Triage."
+    // By the user, by an agent, by a board's captain and by itself; from "Misc", and from the last day's board.
+    for by in [data.Caller.User, .Agent, .Captain { board: b(HOUSE) }, .Clawban] {
+        for from_day in [false, true] {
+            let w: data.Workspace = world()
+            w.boards[1].value.name = "Misc"
+            w.boards[1].value.rex = .Some(json.keep(there.clone()))
+            if from_day {
+                w.boards[1].value.name = "Due yesterday"
+                w.boards[1].value.due_today = .Some(json.keep(data.DueToday { day: "2026-03-04" }))
+            }
+            let ids: Vec<std.Uuid> = [std.Uuid { hi: 1, lo: i } for i in 0..20]
+            let came: data.Outcome = provide { Rules } { data.BoardRules.apply(mut w, settings, fill_up(false, []), by, data.Now { seen: seen.clone(), ids })? }
+            assert w.boards.len() == 6 && came.next.len() == 1
+            // All else of the place comes along, and the old board keeps its yes.
+            assert w.boards[5].value.rex == .Some(json.keep(data.RexWorkspace { approve_clove_steps: .None, ..there.clone() }))
+            assert w.boards[1].value.rex == .Some(json.keep(there.clone()))
+        }
+    }
+    // The place that the user picks for the new board has the yes that they give it there.
+    let w: data.Workspace = world()
+    let picked: data.RexWorkspace = data.RexWorkspace { repo_path: "/work/pond", repo_title: "pond", approve_clove_steps: .Some(true) }
+    let _ = with_issues(mut w, .Board(.DueToday { day: .None, include_overdue: .None, issues: [], start_captain: false, edits: [.Rex(.Some(picked.clone()))] }), seen, settings)?
+    assert w.boards[5].value.rex is .Some(rex) && rex.value.approve_clove_steps == .Some(true) && rex.value.repo_path == picked.repo_path
+}
+
 test "a board for another day takes what was asked for over the last such board" {
     let model: fn(str) -> json.Kept<data.T3Model> = { name => json.keep(data.T3Model { model: name.clone(), provider: "codex" }) }
     let w: data.Workspace = world()

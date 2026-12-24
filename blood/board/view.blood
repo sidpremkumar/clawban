@@ -30,7 +30,7 @@ pub fn draw(mut v: ui.View<In>, key: str, b: Board, t: kit.Theme) {
     v.stack(key, ui.Box { style: v.style(ui.Style { clip_children: true }), ..ui.Box.fill() }) { mut v =>
         let out = b.column_out()
         let open: Option<Slot> = if b.drag.floats() is .Some(h) && h.column { b.drag.gap() } else { .None }
-        let look = kit.ScrollLook { bars: b.bars }
+        let look = kit.ScrollLook { bars: b.bars, presses: b.closes }
         kit.scroll(mut v, ACROSS, "Columns", b.across, look, t, { what => In.Across { what } }) { mut v, col =>
             let opens = if open is .Some(at) { gap_row(out, at.col) == col } else { false }
             if col >= b.cols.len() {

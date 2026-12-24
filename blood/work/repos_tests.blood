@@ -87,7 +87,7 @@ priv fn Yard.settle(y: Yard) needs { outside.Programs, std.sys.Fs } fails { outs
     let _ = by_hand(y.app, ["push", "-q", "origin", "main"])?
 }
 
-priv fn made(y: Yard, branch: str) -> str needs { outside.Repos } fails { outside.Failed } { outside.Repos.make(y.app, branch, "main", .Git, false)?.path }
+priv fn made(y: Yard, branch: str) -> str needs { outside.Repos } fails { outside.Failed } { outside.Repos.make(y.app, branch, "main", .Git, .None)?.path }
 
 /// Why a worktree stays, without the words around the reasons. Empty when it may go.
 priv fn stays(path: str, why: outside.Going) -> str needs { outside.Repos } {
@@ -142,26 +142,26 @@ test "a worktree is made by git or by Clove, with another name when the first is
         provide { ThisMac(y.mac(), y.home.state), OtherFiles, Stage(y.cast), Checkouts(y.home.path) } {
             y.settle()?
             // Clove isn't installed, so it is git.
-            let first = outside.Repos.make(y.app, "clawban/a", "main", .Clove, false)?
+            let first = outside.Repos.make(y.app, "clawban/a", "main", .Clove, .None)?
             assert first == outside.Made { path: "${y.app}.worktrees/clawban-a", branch: "clawban/a", kind: .Git } && std.sys.Fs.exists("${first.path}/README.md")?
-            let second = outside.Repos.make(y.app, "clawban/a", "main", .Git, false)?
+            let second = outside.Repos.make(y.app, "clawban/a", "main", .Git, .None)?
             assert second.branch.starts_with("clawban/a-") && second.branch.len() == "clawban/a-ab12".len() && second.path != first.path
             let _ = y.changes()
-            for (branch, base) in [("--exec=evil", "main"), ("feat/y", "a..b")] { assert failure(try outside.Repos.make(y.app, branch, base, .Git, false)).fault is .Refused }
-            assert y.changes().is_empty() && failure(try outside.Repos.make(y.app, "feat/y", "nothing", .Git, false)).quoted.contains("nothing")
+            for (branch, base) in [("--exec=evil", "main"), ("feat/y", "a..b")] { assert failure(try outside.Repos.make(y.app, branch, base, .Git, .None)).fault is .Refused }
+            assert y.changes().is_empty() && failure(try outside.Repos.make(y.app, "feat/y", "nothing", .Git, .None)).quoted.contains("nothing")
             let _ = y.changes()
             y.say("clove", "")
             y.say("clove new", "{\"clone\":{\"path\":\"~/clones/a\"}}")
-            assert outside.Repos.make(y.app, "feat/z", "main", .Clove, false)? == outside.Made { path: "${y.home.path}/clones/a", branch: "feat/z", kind: .Clove }
-            let _ = outside.Repos.make(y.app, "feat/z", "main", .Clove, true)?
+            assert outside.Repos.make(y.app, "feat/z", "main", .Clove, .None)? == outside.Made { path: "${y.home.path}/clones/a", branch: "feat/z", kind: .Clove }
+            let _ = outside.Repos.make(y.app, "feat/z", "main", .Clove, .Some(y.app.clone()))?
             assert y.changes() == ["clove -C ${y.app} new feat/z --base main --no-setup --json", "clove -C ${y.app} new feat/z --base main --json"]
             y.say("clove new", "", 1, "error: branch 'feat/z' already exists")
-            assert failure(try outside.Repos.make(y.app, "feat/z", "main", .Clove, false)).quoted.contains("already exists")
+            assert failure(try outside.Repos.make(y.app, "feat/z", "main", .Clove, .None)).quoted.contains("already exists")
             let tried = y.changes()
             assert tried.len() == 2 && tried[1].contains(" new feat/z-")
             for lost in ["", "~", "~ann/x", "x"] {
                 y.say("clove new", "{\"path\":\"$lost\"}")
-                assert failure(try outside.Repos.make(y.app, "feat/z", "main", .Clove, false)).fault is .Unreadable
+                assert failure(try outside.Repos.make(y.app, "feat/z", "main", .Clove, .None)).fault is .Unreadable
             }
         }
     }
@@ -182,7 +182,7 @@ test "a worktree with work that is only there stays, and so does one that is in 
             std.sys.Fs.remove_tree("$path/new")?
             let _ = commit(path, "one.txt")?
             assert stays(path, .GivenUp) == "1 unpushed commit."
-            assert failure(try outside.Repos.remove(path, .GivenUp, false)).fault is .Refused
+            assert failure(try outside.Repos.remove(path, .GivenUp, .None)).fault is .Refused
             // With an upstream it is that one which counts.
             let _ = by_hand(path, ["push", "-q", "-u", "origin", "HEAD"])?
             assert stays(path, .GivenUp).is_empty()
@@ -192,16 +192,16 @@ test "a worktree with work that is only there stays, and so does one that is in 
             // The agent in it doesn't count before its pane is closed. Afterwards whoever is in there does.
             y.opened("$path/src")
             assert stays(path, .GivenUp).is_empty()
-            assert failure(try outside.Repos.remove(path, .GivenUp, false)).why == "The worktree stays. vim (pid 777) is using it."
+            assert failure(try outside.Repos.remove(path, .GivenUp, .None)).why == "The worktree stays. vim (pid 777) is using it."
             // Not knowing is no reason to go on, before or after.
             y.say("lsof", "", 1)
-            for got in [try outside.Repos.can_remove(path, .GivenUp), try outside.Repos.remove(path, .GivenUp, false)] { assert failure(got).why.contains("Whether a program uses it isn't known") }
+            for got in [try outside.Repos.can_remove(path, .GivenUp), try outside.Repos.remove(path, .GivenUp, .None)] { assert failure(got).why.contains("Whether a program uses it isn't known") }
             // One next to it with a longer name is another.
             y.opened("$path-old/src")
             assert y.changes().is_empty() && std.sys.Fs.exists("$path/one.txt")?
-            outside.Repos.remove(path, .GivenUp, false)?
+            outside.Repos.remove(path, .GivenUp, .None)?
             assert !std.sys.Fs.exists(path)? && y.changes() == ["git -C ${y.app} worktree remove -- $path"]
-            assert failure(try outside.Repos.remove(path, .GivenUp, false)).fault is .NotFound
+            assert failure(try outside.Repos.remove(path, .GivenUp, .None)).fault is .NotFound
         }
     }
 }
@@ -227,14 +227,14 @@ test "a locked worktree, a link, a repository itself and whatever lies elsewhere
                 (y.app.clone(), "That is a repository itself, not one of its worktrees."), ("app", "That isn't the whole path of a worktree.")
             ] {
                 assert stays(which, .GivenUp) == why
-                assert (try outside.Repos.remove(which, .GivenUp, false)).is_err()
+                assert (try outside.Repos.remove(which, .GivenUp, .None)).is_err()
             }
             assert y.changes().is_empty()
             let _ = by_hand(y.app, ["worktree", "unlock", path.clone()])?
             // Each check that can't be made counts.
             for (key, why) in [("git worktree", "Whether it is locked isn't known"), ("git status", "Uncommitted changes can't be looked for"), ("git rev-list", "Unpushed commits can't be looked for")] {
                 y.say(key, "", 128, "fatal: broken")
-                assert stays(path, .GivenUp).starts_with(why) && stays(path, .GivenUp).contains("fatal: broken") && (try outside.Repos.remove(path, .GivenUp, false)).is_err()
+                assert stays(path, .GivenUp).starts_with(why) && stays(path, .GivenUp).contains("fatal: broken") && (try outside.Repos.remove(path, .GivenUp, .None)).is_err()
                 y.mute(key)
             }
             assert y.changes().is_empty() && stays(path, .GivenUp).is_empty()
@@ -278,7 +278,7 @@ test "a sweep goes by a pull request that was merged with exactly the commit the
             let _ = commit(path, "two.txt")?
             let _ = y.changes()
             assert stays(path, .Merged([pull("feat/x", head)])) == "It isn't at the commit that was merged; 2 unpushed commits; It holds files that git ignores: notes/a.txt."
-            assert (try outside.Repos.remove(path, .Merged([pull("feat/x", head)]), false)).is_err() && y.changes().is_empty()
+            assert (try outside.Repos.remove(path, .Merged([pull("feat/x", head)]), .None)).is_err() && y.changes().is_empty()
         }
     }
 }
@@ -314,7 +314,7 @@ test "a worktree stays when git can't read all of it" {
             defer std.sys.Fs.close_quiet(move closed)
             std.os.fchmod(closed.borrow().raw_fd(), 0)?
             for why in [outside.Going.GivenUp, .Merged([pull("feat/x", head)])] {
-                let (said, gone) = (stays(path, why), try outside.Repos.remove(path, why, false))
+                let (said, gone) = (stays(path, why), try outside.Repos.remove(path, why, .None))
                 assert said.starts_with("Git can't read all of it: warning: could not open directory 'closed/'") && gone.is_err()
             }
             std.os.fchmod(closed.borrow().raw_fd(), 0o700)?
@@ -344,7 +344,7 @@ test "a clone stays for a stash, a branch or a commit that neither the remote no
             let _ = by_hand(path, ["checkout", "-q", "feat-x"])?
             for why in [outside.Going.GivenUp, .Merged([pull("feat-x", head)])] {
                 assert stays(path, why) == "Another of its branches has unpushed commits."
-                assert (try outside.Repos.remove(path, why, false)).is_err()
+                assert (try outside.Repos.remove(path, why, .None)).is_err()
             }
             let _ = by_hand(path, ["push", "-q", "origin", "second"])?
             assert stays(path, .GivenUp).is_empty()
@@ -374,7 +374,7 @@ test "a clone stays for a stash, a branch or a commit that neither the remote no
             let _ = y.changes()
             y.say("clove rm", "{}")
             assert stays(path, merged).is_empty()
-            outside.Repos.remove(path, .GivenUp, false)?
+            outside.Repos.remove(path, .GivenUp, .None)?
             assert y.changes() == ["clove -C ${y.app} rm --no-teardown -- $path"]
         }
     }
@@ -408,7 +408,7 @@ test "what the project still has may go with a clone, and is asked for again rig
             let dropped = by_hand(y.app, ["rev-parse", "stash@{1}"])?
             let _ = by_hand(y.app, ["stash", "drop", "-q", "stash@{1}"])?
             assert by_hand(y.app, ["cat-file", "-t", dropped.clone()])? == "commit"
-            assert failure(try outside.Repos.remove(path, .GivenUp, false)).why == "The worktree stays. It has a stash that the project doesn't have."
+            assert failure(try outside.Repos.remove(path, .GivenUp, .None)).why == "The worktree stays. It has a stash that the project doesn't have."
             // Under any other name a stash isn't one.
             let _ = by_hand(y.app, ["tag", "kept", dropped.clone()])?
             assert !stays(path, .GivenUp).is_empty()
@@ -418,7 +418,7 @@ test "what the project still has may go with a clone, and is asked for again rig
             // Its branch moves back.
             let tip = by_hand(y.app, ["rev-parse", "local"])?
             let _ = by_hand(y.app, ["branch", "-f", "local", "main"])?
-            assert failure(try outside.Repos.remove(path, .GivenUp, false)).why == "The worktree stays. Another of its branches has unpushed commits."
+            assert failure(try outside.Repos.remove(path, .GivenUp, .None)).why == "The worktree stays. Another of its branches has unpushed commits."
             let _ = by_hand(path, ["checkout", "-q", "local"])?
             assert stays(path, .GivenUp) == "1 unpushed commit."
             // A tag leads there as well.
@@ -431,12 +431,12 @@ test "what the project still has may go with a clone, and is asked for again rig
             assert y.changes().is_empty()
             // The project's folder is gone, or is no repository any more.
             std.sys.Fs.rename("${y.app}/.git", "${y.home.path}/away")?
-            assert failure(try outside.Repos.remove(path, .GivenUp, false)).why.contains("1 unpushed commit; It has a stash that the project doesn't have")
+            assert failure(try outside.Repos.remove(path, .GivenUp, .None)).why.contains("1 unpushed commit; It has a stash that the project doesn't have")
             std.sys.Fs.rename(y.app, "${y.home.path}/gone")?
-            assert (try outside.Repos.remove(path, .GivenUp, false)).is_err() && y.changes().is_empty()
+            assert (try outside.Repos.remove(path, .GivenUp, .None)).is_err() && y.changes().is_empty()
             std.sys.Fs.rename("${y.home.path}/gone", y.app)?
             std.sys.Fs.rename("${y.home.path}/away", "${y.app}/.git")?
-            outside.Repos.remove(path, .GivenUp, false)?
+            outside.Repos.remove(path, .GivenUp, .None)?
             assert y.changes().len() == 1
         }
     }
@@ -466,7 +466,7 @@ test "what git ignores keeps a worktree, unless a tool or a build makes it again
                 let folder = "$path/$at"
                 std.sys.Fs.make_dir_all(folder)?
                 std.sys.write_text("$folder/$file", "made up")?
-                let (said, went) = (stays(path, .GivenUp), whys.is_empty() || (try outside.Repos.remove(path, .GivenUp, false)).is_err())
+                let (said, went) = (stays(path, .GivenUp), whys.is_empty() || (try outside.Repos.remove(path, .GivenUp, .None)).is_err())
                 assert "$at/$file: $said" == "$at/$file: $whys" && went
                 if at.is_empty() { std.sys.Fs.remove("$path/$file")? } else { std.sys.Fs.remove_tree("$path/${at.split("/")[0]}")? }
             }
@@ -540,12 +540,12 @@ test "a sweep takes the ignored files the user said yes to, and stays when other
 
             let sweep: fn(Vec<data.Pull>, Vec<str>) -> outside.Going = { merged, ignored => .Swept { merged: merged.clone(), ignored: ignored.clone(), made_again: ["web/node_modules", "build"] } }
             for shown in [Vec<str>.new(), ["a.log"], ["a.log", "notes/"], ["a.log", "notes/old/two.txt", "b.log"]] {
-                assert failure(try outside.Repos.remove(path, sweep(merged, shown), false)).why == "The worktree stays. The files in it that git ignores aren't those that were shown."
+                assert failure(try outside.Repos.remove(path, sweep(merged, shown), .None)).why == "The worktree stays. The files in it that git ignores aren't those that were shown."
             }
             let yes = sweep(merged, ["notes/old/two.txt", "a.log"])
             // Nor may a build folder go that wasn't shown.
             for folders in [Vec<str>.new(), ["build"], ["build", "web/node_modules", "dist"]] {
-                assert failure(try outside.Repos.remove(path, .Swept { merged: merged.clone(), ignored: ["a.log", "notes/old/two.txt"], made_again: folders.clone() }, false)).why == "The worktree stays. Its build folders aren't those that were shown."
+                assert failure(try outside.Repos.remove(path, .Swept { merged: merged.clone(), ignored: ["a.log", "notes/old/two.txt"], made_again: folders.clone() }, .None)).why == "The worktree stays. Its build folders aren't those that were shown."
             }
             // The user's yes to the files is none to anything else.
             assert stays(path, sweep([], ["a.log", "notes/old/two.txt"])).contains("No pull request of its branch is known")
@@ -554,9 +554,9 @@ test "a sweep takes the ignored files the user said yes to, and stays when other
             std.sys.Fs.remove("$path/.env")?
             // One that came since they were shown.
             std.sys.write_text("$path/notes/new.txt", "work")?
-            assert (try outside.Repos.remove(path, yes, false)).is_err() && y.changes().is_empty()
+            assert (try outside.Repos.remove(path, yes, .None)).is_err() && y.changes().is_empty()
             std.sys.Fs.remove("$path/notes/new.txt")?
-            outside.Repos.remove(path, yes, false)?
+            outside.Repos.remove(path, yes, .None)?
             assert !(std.sys.Fs.exists(path)?)
             // The branch is still there.
             assert by_hand(y.app, ["rev-parse", "feat/x"])?.trim() == head
@@ -689,10 +689,10 @@ test "a worktree whose place another one takes meanwhile stays, and a branch out
             let (path, other) = (made(y, "feat/x")?, made(y, "feat/y")?)
             let _ = y.changes()
             provide { Swapped(path, other) } { provide { Checkouts(y.home.path) } {
-                assert failure(try outside.Repos.remove(path, .GivenUp, false)).why == "The worktree stays, since another folder took its place meanwhile."
+                assert failure(try outside.Repos.remove(path, .GivenUp, .None)).why == "The worktree stays, since another folder took its place meanwhile."
             } }
             assert y.changes().is_empty() && std.sys.Fs.exists("$other/README.md")?
-            outside.Repos.remove(other, .GivenUp, false)?
+            outside.Repos.remove(other, .GivenUp, .None)?
             assert !std.sys.Fs.exists(other)? && by_hand(y.app, ["branch", "--list", "feat/y"])? == "feat/y"
         }
     }
@@ -744,7 +744,7 @@ test "a repository's worktrees are listed in order with their size, and why each
             std.sys.Fs.remove(locked)?
             let (all, unread): (Vec<outside.Worktree>, Vec<outside.Worktree>) = (found[..4].to_vec(), found[4..].to_vec())
             assert [w.path.clone() for w in unread] == ["~ann/x", "$locked/x"] && unread.all({ w => w.why_not == ["Its path can't be read"] })
-            assert failure(try outside.Repos.remove("~ann/x", .GivenUp, false)).fault is .Refused
+            assert failure(try outside.Repos.remove("~ann/x", .GivenUp, .None)).fault is .Refused
             assert [w.path.clone() for w in all] == [clone.clone(), lost.clone(), dirty.clone(), done.clone()]
             assert [w.why_not.clone() for w in all] == [[], ["No pull request of its branch is known"], ["1 uncommitted change"], []]
             assert [w.kind for w in all] == [data.WorktreeKind.Clove, .Clove, .Git, .Git] && all[1].branch == .Some("feat/lost")
@@ -753,10 +753,44 @@ test "a repository's worktrees are listed in order with their size, and why each
             // Clove removes its own, and says when it can't.
             y.say("lsof", "")
             y.say("clove rm", "", 1, "Clone has forks; pass --keep-forks")
-            assert failure(try outside.Repos.remove(clone, .Merged(merged.clone()), false)).why == "The worktree stays, since other clones were made from it."
+            assert failure(try outside.Repos.remove(clone, .Merged(merged.clone()), .None)).why == "The worktree stays, since other clones were made from it."
             y.say("clove rm", "{}")
-            outside.Repos.remove(clone, .Merged(merged), true)?
+            outside.Repos.remove(clone, .Merged(merged), .Some(y.app.clone()))?
             assert y.changes() == ["clove -C ${y.app} rm --no-teardown -- $clone", "clove -C ${y.app} rm -- $clone"]
+        }
+    }
+}
+
+test "the user allows a repository's commands: they run for a worktree of that very repository, however its path is written, and for no other" {
+    provide { Yards } {
+        let y = Yard.new()?
+        defer Yard.close(move y)
+        provide { ThisMac(y.mac(), y.home.state), OtherFiles, Stage(y.cast), Checkouts(y.home.path) } {
+            y.settle()?
+            let (link, patch, clone) = ("${y.home.path}/link", "${y.home.path}/patch", "${y.app}.clove/clone")
+            std.sys.Fs.symlink(y.app, link)?
+            let _ = by_hand(y.app, ["clone", "-q", "${y.home.path}/remote.git", patch.clone()])?
+            let _ = by_hand(y.app, ["clone", "-q", "${y.home.path}/remote.git", clone.clone()])?
+            let _ = by_hand(clone, ["checkout", "-q", "-b", "feat/clone"])?
+            y.say("clove", "")
+            y.say("clove rm", "{}")
+            y.say("clove new", "{\"path\":\"~/clones/a\"}")
+            let _ = y.changes()
+            let cases: Vec<(Option<str>, bool)> = [
+                (.Some(y.app.clone()), true), (.Some("${y.app}/"), true), (.Some(link.clone()), true), (.Some("$link/"), true), (.Some("~/app"), true), (.Some("~/link/."), true)
+                (.None, false), (.Some(patch.clone()), false), (.Some(clone.clone()), false), (.Some("${y.app}/.git"), false), (.Some(y.home.path.clone()), false)
+                (.Some("${y.home.path}/nothing"), false), (.Some(""), false), (.Some("app"), false), (.Some("/"), false)
+            ]
+            for (allowed, runs) in cases {
+                outside.Repos.remove(clone, .GivenUp, allowed)?
+                let _ = outside.Repos.make(link, "feat/z", "main", .Clove, allowed)?
+                assert y.changes() == ["clove -C ${y.app} rm ${if runs { "" } else { "--no-teardown " }}-- $clone", "clove -C ${y.app} new feat/z --base main ${if runs { "" } else { "--no-setup " }}--json"]
+            }
+            // The one that is allowed is a link to somewhere else by now.
+            std.sys.Fs.remove(link)?
+            std.sys.Fs.symlink(patch, link)?
+            outside.Repos.remove(clone, .GivenUp, .Some(link))?
+            assert y.changes() == ["clove -C ${y.app} rm --no-teardown -- $clone"]
         }
     }
 }
@@ -795,10 +829,10 @@ test "in a dry run no worktree is made or removed, and no t3.json is changed" {
             let _ = y.changes()
             provide { outside.DryRun } { provide { Checkouts(y.home.path) } {
                 assert outside.Repos.names(.Branches { folder: y.app.clone() })?.len() == 2 && stays(path, .GivenUp).is_empty()
-                assert failure(try outside.Repos.remove(path, .GivenUp, true)).fault is .DryRun
-                for kind in [data.WorktreeKind.Git, .Clove] { assert failure(try outside.Repos.make(y.app, "feat/y", "main", kind, true)).fault is .DryRun }
+                assert failure(try outside.Repos.remove(path, .GivenUp, .Some(y.app.clone()))).fault is .DryRun
+                for kind in [data.WorktreeKind.Git, .Clove] { assert failure(try outside.Repos.make(y.app, "feat/y", "main", kind, .Some(y.app.clone()))).fault is .DryRun }
                 y.say("clove", "")
-                assert failure(try outside.Repos.make(y.app, "feat/y", "main", .Clove, true)).fault is .DryRun
+                assert failure(try outside.Repos.make(y.app, "feat/y", "main", .Clove, .Some(y.app.clone()))).fault is .DryRun
                 assert failure(try outside.Repos.set_clove(y.app, true)).fault is .DryRun
             } }
             // All that ran below the gate were programs that only read.

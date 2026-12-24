@@ -472,6 +472,11 @@ pub fn Session.on(mut s: Session, move input: In, mut cmds: ui.Cmds<In>) {
     if s.is_over { return }
     match move input {
         .Typed { heard } => {
+            // Nor how a file does.
+            if heard is .Files { .. } | .Promised {
+                s.outs.push(.Say { text: NO_FILES.clone() })
+                return
+            }
             let can = s.can_start()
             match s.draft.hear(move heard, can) {
                 .Some(.Send | .Steer) => s.start()
