@@ -27,7 +27,7 @@ priv fn run() -> u8 needs { World, std.sys.Env, std.sys.Process, std.sys.Stdio }
         home: told("HOME"), root: told("CLAWBAN_HOME"), config: told("CLAWBAN_MCP_CONFIG"), token_file: std.sys.Env.var("CLAWBAN_TOKEN_FILE")
         thread: told("T3CODE_THREAD_ID"), agent: told("CLAWBAN_AGENT_ID"), block: told("REX_BLOCK")
     }
-    let finder: Finder = Finder.new(env, std.sys.Process.self_path() ?? "") catch { Trouble { why } => { std.sys.Stdio.eprintln("clawban-mcp: $why"); return 1 } }
+    let finder: Finder = Finder.new(env, std.sys.Process.self_path() ?? "") catch { Trouble { why, .. } => { std.sys.Stdio.eprintln("clawban-mcp: $why"); return 1 } }
     let bridge: Bridge = Bridge { app: App { finder, patience: Patience {} }, context: context(env) }
     bridge.serve()
     0

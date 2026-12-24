@@ -64,6 +64,8 @@ pub enum Msg {
     Link { url: str }
     /// A click on a notification.
     Clicked { at: Opens }
+    /// An agent opens a place.
+    Leads { at: data.Place }
     Quit
 }
 
@@ -262,8 +264,7 @@ impl shell.App<Win, Msg> for Mac {
                 a.set_theme()
                 a.tell(std.mem.replace(mut a.notice, ""), mut cmds)
             }
-            // None of them has a button of its own.
-            .Toasts { what } => { let _ = a.toasts.on(what, mut cmds, { what => .Toasts { what } }) }
+            .Toasts { what } => a.on_toast(what, mut cmds)
             // Under Settings no chat is in sight, so files that are picked or dropped then go nowhere.
             .Files { .. } | .Chat { it: .Typed { heard: .Files { .. }, .. } } if a.window.prefs.is_open() => ()
             .Chat { it } => {
@@ -357,6 +358,7 @@ impl shell.App<Win, Msg> for Mac {
                 a.leave_prefs(mut cmds)
                 a.window.go(at)
             }
+            .Leads { at } => a.leads(at, mut cmds)
             .Quit => {
                 a.leave_prefs(mut cmds)
                 a.window.is_due = true
@@ -434,6 +436,7 @@ impl shell.App<Win, Msg> for Mac {
             a.window.quick.laid_out(scene)
             return false
         }
+        if kit.types_secret(scene) { a.window.led.has_secret = true }
         let moved = a.window.side.measured(scene)
         if a.window.panel.measured(scene) { moved = true }
         // Those that can have a secret in a field hear of a window without them, too.
@@ -502,7 +505,13 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
         if prefs is .Some(from) { says = a.window.save(held, from) }
     }) {
         if says != "" { l.send(.NotLeft { why: std.mem.replace(mut says, "") }) }
-        for it in link.take() { if it is .Wished { wish } { if gets_out(wish, is_played()) { carry_out(wish) } } else { l.send(.Came { it: it.clone() }) } }
+        for it in link.take() {
+            match it {
+                .Wished { wish: .ComeForward(at) } => l.send(.Leads { at: at.clone() })
+                .Wished { wish } => if gets_out(wish, is_played()) { carry_out(wish) }
+                _ => l.send(.Came { it: it.clone() })
+            }
+        }
         if shell.next_click() is .Some(text) { l.send(.Clicked { at: opened_by(text) }) }
         if shell.next_link() is .Some(url) { l.send(.Link { url }) }
         let now = base.Moment.at(std.sys.Clock.wall())

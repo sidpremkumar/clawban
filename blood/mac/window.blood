@@ -43,6 +43,7 @@ pub struct Window {
     yard: screens.yard.Yard
     bench: Bench = Bench {}
     making: Making = Making {}
+    led: Led = Led {}
     finds: Finds = Finds {}
     /// The threads that the panel wants to pick a captain from. They are read once.
     picking: Option<data.Read> = .None
@@ -102,6 +103,7 @@ fn Window.count_waiting(mut w: Window) { w.side.waiting = data.count_waiting(w.b
 
 fn Window.act(mut w: Window, move command: data.Command, hides: bool = false) {
     w.count += 1
+    if hides { w.led.has_secret = false }
     if naming(w.count, command) is .Some(one) { w.namings.push(one) }
     w.orders.push(.Act { n: w.count, command: move command, hides })
 }
@@ -254,6 +256,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
 /// Without an engine nobody can take a secret, and it may be long until one is there. So one that is half typed doesn't wait for it. Nor
 /// does it wait for the next window. What else takes its field away, each screen sees after the next layout.
 fn Window.drop_secrets(mut w: Window) {
+    w.led.has_secret = false
     w.chats.screen.drop_secrets()
     for s in mut w.prefs.open { s.drop_secrets() }
     w.inbox.screen.drop_secrets()

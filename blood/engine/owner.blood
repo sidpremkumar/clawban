@@ -177,7 +177,7 @@ priv fn Owner.act_on(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
             return Done { after: o.begin(move after, asks, mut answers, at), answers }
         }
         for errand in without_card(o.boards.value, next.value) { after.push(errand.clone()) }
-        let failed: Option<data.Refused> = if (try moves.save_pictures(o.home, next.value)) is .Err(why) { .Some(why) } else { o.commit(next, at) }
+        let failed: Option<data.Refused> = o.saves(moves, next, at)
         if failed is .Some(why) {
             let _ = moves.drop_pictures(o.home)
             let none: Vec<Result<data.Answer, data.Refused>> = []
@@ -199,6 +199,15 @@ priv fn without_card(old: data.Workspace, new: data.Workspace) -> Vec<Errand> {
         }
     }
     out
+}
+
+/// The files that belong to the change, then the boards. When one of them can't be saved, what was there before is there again.
+priv fn Owner.saves(mut o: Owner, moves: Moves, move next: json.Kept<data.Workspace>, at: base.Moment) -> Option<data.Refused> needs { Rules, Saves } {
+    if (try moves.save_pictures(o.home, next.value)) is .Err(why) { return .Some(why) }
+    let was: Vec<OldPage> = moves.save_pages(o.home, next.value) catch { why => return .Some(why) }
+    let failed: Option<data.Refused> = o.commit(next, at)
+    if failed.is_some() { let _ = put_back(o.home, was) }
+    failed
 }
 
 /// Puts `next` on the disk, then in the place of the boards, and tells what changed. Else it says why not, and all is as it was.
@@ -301,6 +310,7 @@ priv fn make(home: str, mut kept: json.Kept<data.Workspace>, settings: data.Sett
             if !was.is_empty() { kept.value.let_go(was) }
             moves.look(mut kept.value, at)
             for line in came.log { moves.log(at, line) }
+            if command is .Canvas(.Publish { html, .. }) && came.answer.made.len() == 1 && came.answer.made[0] is .Canvas(id) { moves.pages.push((id.text.clone(), html.clone())) }
             if i == 0 { answer = came.answer }
             for command in move came.next { todo.push(command) }
         }
