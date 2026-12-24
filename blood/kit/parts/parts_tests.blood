@@ -217,6 +217,29 @@ test "a secret is typed in full and never drawn or said" {
     assert !all.contains("made") && all.contains("***********")
 }
 
+test "words an input method hasn't finished stand in place of the hint, and a secret's stay unseen" {
+    // The field, whether its words may be seen, and what a screen reader hears of it all along.
+    for (key, seen, name) in [("note", true, "Note, text field"), ("secret", false, "API key, text field")] {
+        let r = rig()
+        r.s.parts.reveal(2)
+        r.settle()
+        let id = scene_id("parts").child("rows").child("strip").index(2).child("demo").child(key).child("text")
+        r.click(id)
+        assert r.says(id) == name
+        r.input(.Preedit { text: "ni", cursor_start: 2, cursor_end: 2 })
+        let .Some(at) = r.w.slab.v.decl.find(id) else { assert false; return }
+        let shown: view ui.engine.Shown = r.w.slab.shown
+        assert shown.field_preedit_node == at && shown.field_text.len() == 2
+        let ink = shown.style[at.to_u64()].color ?? ui.Color.clear()
+        assert (ink.a > 0.0) == seen
+        // Nothing else is written over them.
+        assert r.w.slab.v.decl.find(scene_id("parts").child("rows").child("strip").index(2).child("demo").child(key).child("over")).is_some() != seen
+        assert r.says(id) == name
+        r.input(.Commit { text: "ni", composed: true })
+        assert (if seen { r.s.note.value } else { r.s.secret.value }) == "ni"
+    }
+}
+
 test "the caret of a secret goes by letters, however many bytes they have" {
     // What is typed, the keys after it, then an X, and what the secret is.
     let cases: [(str, Vec<ui.KeyIn>, str); 6] = [
