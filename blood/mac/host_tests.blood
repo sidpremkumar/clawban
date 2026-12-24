@@ -39,13 +39,13 @@ priv fn how_it_goes(text: str, hangs: Option<Waits> = .None) -> Vec<str> needs {
     let starts = Shared.new_mutex<Starts>(Starts { at_ms: [(std.sys.Clock.now() / MS).to_i64() for _ in 0..2] })
     defer Shared.release_mutex<Starts>(move starts)
     let waits = hangs ?? Waits {}
-    provide { Beside(socket, "7", program, env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, waits) } {
+    provide { files.NoNotes, Beside(socket, "7", program, env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, waits) } {
         let started: str = try { data.EngineHost.start()?; "up" } catch { data.Refused { why, .. } => why.clone() }
         let there = data.EngineHost.hello("7") ?? "nobody"
         // Another app has it end, which hasn't started it.
         let other = Shared.new_mutex<Own>(Own {})
         defer Shared.release_mutex_with<Own>(move other) { move o => o.release() }
-        let theirs = if hangs is .Some(_) { provide { Beside(socket, "7", program, [], other, starts, files.Folder.open(dir.path())?, waits) } { how_it_ends() } } else { "" }
+        let theirs = if hangs is .Some(_) { provide { files.NoNotes, Beside(socket, "7", program, [], other, starts, files.Folder.open(dir.path())?, waits) } { how_it_ends() } } else { "" }
         [started, there, how_it_ends(), data.EngineHost.hello("7") ?? "nobody", theirs]
     }
 }
@@ -86,7 +86,7 @@ priv fn how_it_quits(before: u64) -> (str, bool) needs { std.sys.Host, engine.Co
     let starts = Shared.new_mutex<Starts>(Starts { at_ms: [(std.sys.Clock.now() / MS).to_i64() for _ in 0..before] })
     defer Shared.release_mutex<Starts>(move starts)
     let from: u64 = 0
-    provide { Beside(socket, "7", program, env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, Waits {}) } {
+    provide { files.NoNotes, Beside(socket, "7", program, env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, Waits {}) } {
         scope {
             let starting = fork { let _ = (try data.EngineHost.start()).is_ok() }
             // Until the start is under way: in its pause, or with the program running.
@@ -134,7 +134,7 @@ priv fn how_it_counts(end: str, before: u32, is_up: bool = false, can_note: bool
     defer Shared.release_mutex_with<Own>(move own) { move o => o.release() }
     let starts = Shared.new_mutex<Starts>(Starts { count: Count { deaths: before } })
     defer Shared.release_mutex<Starts>(move starts)
-    provide { Beside(socket, "7", program, env_for(dir.path()), own, starts, folder, Waits {}) } {
+    provide { files.NoNotes, Beside(socket, "7", program, env_for(dir.path()), own, starts, folder, Waits {}) } {
         let _ = (try data.EngineHost.start()).is_ok()
         if is_up {
             let _ = (try ForApp.listen("one", 0, 1_000)).is_ok()
@@ -194,7 +194,7 @@ priv fn how_it_stays(text: str, is_quiet: bool, calm: Option<Calm>) -> (str, str
     defer Shared.release_mutex_with<Own>(move own) { move o => o.release() }
     let starts = Shared.new_mutex<Starts>(Starts { count: Count { calm } })
     defer Shared.release_mutex<Starts>(move starts)
-    provide { Beside(socket, "7", program, env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, Waits { down_ms: 200, again_ms: 500 }) } {
+    provide { files.NoNotes, Beside(socket, "7", program, env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, Waits { down_ms: 200, again_ms: 500 }) } {
         let without = ForApp.why_quiet()
         let _ = (try data.EngineHost.start()).is_ok()
         let _ = (try data.EngineHost.start()).is_ok()
@@ -227,7 +227,7 @@ priv fn how_it_asks(quits: bool) -> (str, bool, u64, u32) needs { std.sys.Host, 
     let starts = Shared.new_mutex<Starts>(Starts {})
     defer Shared.release_mutex<Starts>(move starts)
     let is_up = false
-    provide { Beside(socket, "7", program, env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, Waits { again_ms: 3_000, up_ms: 3_000 }) } {
+    provide { files.NoNotes, Beside(socket, "7", program, env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, Waits { again_ms: 3_000, up_ms: 3_000 }) } {
         let _ = (try data.EngineHost.start()).is_ok()
         scope {
             let starting = fork { (try data.EngineHost.start()).is_ok() }
