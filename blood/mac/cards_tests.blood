@@ -270,7 +270,7 @@ test "Delete in a card's menu asks first, says what becomes of its ticket and it
         p.cards = [data.CardRow { agent, issue: if issue == "" { .None } else { .Some(issue.clone()) }, ..plain_row(21, "Paint the pier") }]
         r.shows(p)
         let _ = r.commands()
-        for words in ["Cancel", yes] {
+        for words in ["Cancel", yes.clone()] {
             std.test.assert_eq(line, r.chooses_last(board.Slot { col: 0, ix: 0 }), line)
             // Nothing went yet, the question is a sheet like any other, and Return lies on Cancel.
             assert r.commands().is_empty() && r.says("Delete this card?") && r.says("Paint the pier") && r.a.window.sheets == 1
