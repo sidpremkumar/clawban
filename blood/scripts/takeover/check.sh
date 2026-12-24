@@ -132,6 +132,10 @@ printf '#!/bin/bash\n"${@: -1}/%s/clawban" &\n' "$bin" >"$T/opens"; chmod +x "$T
 lays old new; plays up; echo traps >"$HOME/does2"; CLAWBAN_REOPEN="$T/opens" "$place/$bin/clawban" 2>"$T/bug"; code=$?; settles "1 is up"
 [ $code != 0 ] && [ -s "$T/bug" ] || no "it has no bug"; code=0; ends "a bug at its first start, and its guard opens it again: the older one is back" 0 1 2 "2 opens;1 opens;1 is up;"
 
+# Ended by force while it is well, after its engine had a bug.
+lays new new; echo "traps forced" >"$HOME/does2"; CLAWBAN_REOPEN="$T/opens" "$place/$bin/clawban" 2>"$T/bug" & one=$!; settles "2 stands"; kill -9 $one; wait $one 2>/dev/null; sleep 1; code=0
+ends "ended by force after a bug of its engine's: nobody opens it again" 0 2 - "2 opens;2 stands;"
+
 # refuses WHAT: nothing is touched, nothing opens, it says why, and the older app will know.
 refuses() { plays up --relaunch; ends "refused: $1" 1 "${2:-1}" - "2 says: *;"; knows "$1"; }
 lays other new; refuses "an app with another id"

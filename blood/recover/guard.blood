@@ -5,6 +5,8 @@ namespace recover
 pub extern service Native {
     fn guard_start(folder: [u8]) = "recover_guard_start";
     fn guard_next(pid: u64, mut printed: [u8]) -> i64 = "recover_guard_next";
+    /// Whether somebody ended the app, as the user can by force. Asked once `guard_next` said that it is gone.
+    fn was_ended() -> u64 = "recover_was_ended";
     fn ask() -> u64 = "recover_ask";
 }
 
@@ -57,6 +59,8 @@ pub fn guard(folder: str, pid: str) needs { Native, std.sys.Clock, std.sys.Env, 
             printed.push_bytes(end)
         }
     }
+    // What was printed may be about a fault of the engine's, which prints to the same place and was started again since.
+    if Native.was_ended() == 1 || !(std.sys.Fs.exists(folder) ?? false) { return }
     let next = Keep.at(folder).stopped(std.text.from_utf8_lossy(printed), base.Moment.at(std.sys.Clock.wall()))
     if next is .Nothing { return }
     let (bundle, is_installed) = bundle_of(std.sys.Process.self_path() ?? "") ?? return
