@@ -83,9 +83,11 @@ fn Mac.cards_came(mut a: Mac, came: Came, mut cmds: ui.Cmds<Msg>) {
     match came {
         .Ended { n, how } => if take_own(mut a.window.cards.asked, n) is .Some(own) { a.ask_cards(mut cmds) { mut w, mut asked => w.cards.screen.went(own, how.plain(), mut asked) } }
         .Fresh { n, it } => {
-            if it is .Some(held) && held.page is .Board(page) {
-                a.ask_cards(mut cmds) { mut w, mut asked => w.cards.screen.fresh(n, page, held.revision, mut asked) }
-            } else { a.ask_cards(mut cmds) { mut w, mut asked => w.cards.screen.went(n, .Gone(data.Gone { may_have_acted: false }), mut asked) } }
+            // The canvases ask for pages, too.
+            let .Some(own) = take_own(mut a.window.cards.asked, n) else { return }
+            if it is .Ok(held) && held.page is .Board(page) {
+                a.ask_cards(mut cmds) { mut w, mut asked => w.cards.screen.fresh(own, page, held.revision, mut asked) }
+            } else { a.ask_cards(mut cmds) { mut w, mut asked => w.cards.screen.went(own, .Gone(data.Gone { may_have_acted: false }), mut asked) } }
         }
         _ => ()
     }
@@ -139,7 +141,11 @@ priv fn Window.heed_card(mut w: Window, out: screens.board.Out) -> str {
             w.act(command.clone())
             w.cards.asked.push((w.count, n))
         }
-        .Fresh { n } => if w.on is .Some(board) { w.orders.push(.Fresh { n, read: .Board(board) }) }
+        .Fresh { n } => if w.on is .Some(board) {
+            w.count += 1
+            w.cards.asked.push((w.count, n))
+            w.orders.push(.Fresh { n: w.count, read: .Board(board) })
+        }
         .Browse { url } | .Pull { url, .. } => w.open_web(url)
         .Copy { text } => w.chats.asks.push(.Copy { text: text.clone() })
         .Menu { .. } => w.cards.screen.outs.push(out.clone())
