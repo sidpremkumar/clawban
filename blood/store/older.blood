@@ -10,6 +10,9 @@ const OLDER: [str; 6] = [BOARDS, BACKUP, "settings.json", "ui-state.json", "sess
 /// All files right in these. `true`: who wrote them tells who had the folder last. The others the agents' hook writes, whichever app is open.
 const OLDER_IN: [(str, bool); 4] = [("canvases", true), ("icons", true), ("rex-prompts", false), ("rex-state", false)]
 
+/// The names with a dot in front that aren't copied, beside what a save left that was cut off: macOS's own notes on how a folder is shown.
+const NOT_COPIED: [str; 2] = [".DS_Store", ".localized"]
+
 const COPIES: str = "older-clawban-"
 /// Until it is whole. Its name is never one of a copy.
 const HALF: str = ".older-clawban.clawban-tmp"
@@ -31,26 +34,55 @@ pub fn NoCopy.text(e: NoCopy) -> str {
     "Clawban couldn't keep a copy of your files as the older Clawban left them, so it changed nothing. $more, and open Clawban again."
 }
 
+fn is_copied(name: str) -> bool { !NOT_COPIED.any({ one => one == name }) && !files.is_leftover(name) }
+
+/// A file that the copy is meant to hold and that isn't on this Mac, at any depth. Reading one would wait for iCloud, without a network for
+/// ever, and so would listing such a folder. So each is asked about before anything else is done with it. What else is away keeps nobody out,
+/// such as an old message's picture.
+fn away(place: Place) -> Option<str> needs { std.sys.Fs, files.Notes } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(place.path())? { return .None }
+    if !files.Notes.is_here(place.path()) { return .Some("") }
+    let folders: Vec<str> = [""]
+    loop {
+        let folder = folders.pop() ?? break
+        let path = if folder.is_empty() { place.path() } else { "${place.path()}/$folder" }
+        for entry in std.sys.Fs.list(path)? {
+            let real = name_here(entry.name)
+            let is_one: bool = if folder.is_empty() { OLDER.any({ one => one == real }) || OLDER_IN.any({ one => one.0 == real }) } else { is_copied(real) }
+            if !is_one { continue }
+            let name = if folder.is_empty() { real.clone() } else { "$folder/$real" }
+            if real != entry.name || !files.Notes.is_here("$path/${entry.name}") { return .Some(name) }
+            if entry.kind is .Dir { folders.push(name) }
+        }
+    }
+    .None
+}
+
 /// The folder that `name` is in, and what it is called there. Made by nobody here: `.None` when it isn't there.
 priv fn Held.where_is(h: Held, name: str) -> Option<(files.Folder, str)> needs { std.sys.Fs } fails { files.Failed } {
     let parts: Vec<str> = name.split("/")
-    if parts.len() == 1 { return .Some((h.folder.clone(), name.clone())) }
-    let path = "${h.place.path()}/${parts[0]}"
-    let is_there = try { std.sys.Fs.lstat(path)?.kind is .Dir } catch { std.sys.IoError { .. } => false }
-    if !is_there { return .None }
-    .Some((files.Folder.open(path)?.known_by(h.lock.0, h.lock.1).unlinked()?, parts[1].clone()))
+    let (folder, path): (files.Folder, str) = (h.folder.clone(), h.place.path())
+    for part in parts[..parts.len() - 1] {
+        path = "$path/$part"
+        let is_there = try { std.sys.Fs.lstat(path)?.kind is .Dir } catch { std.sys.IoError { .. } => false }
+        if !is_there { return .None }
+        folder = files.Folder.open(path)?.known_by(h.lock.0, h.lock.1).unlinked()?
+    }
+    .Some((folder, parts[parts.len() - 1].clone()))
 }
 
-/// The names of all there are. Only ordinary files: a link or a folder in the place of one isn't written through.
+/// The names of all there are, at any depth. Only ordinary files: a link isn't written through.
 priv fn Held.older_names(h: Held) -> Vec<(str, bool)> needs { std.sys.Fs } fails { files.Failed } {
     let out: Vec<(str, bool)> = []
     let folders: Vec<(str, bool)> = [("", true)]
     for one in OLDER_IN { folders.push(one.clone()) }
-    for (folder, tells) in folders {
+    loop {
+        let (folder, tells) = folders.pop() ?? break
         if !folder.is_empty() && h.where_is("$folder/x")?.is_none() { continue }
         for entry in std.sys.Fs.list("${h.place.path()}/$folder") catch { _ => fail files.Failed { doing: .Open, name: folder.clone(), why: .Other { code: 0 } } } {
-            let is_one: bool = if folder.is_empty() { OLDER.any({ name => name == entry.name }) } else { !entry.name.starts_with(".") }
-            if is_one && entry.kind is .File { out.push((if folder.is_empty() { entry.name.clone() } else { "$folder/${entry.name}" }, tells)) }
+            let is_one: bool = if folder.is_empty() { OLDER.any({ name => name == entry.name }) } else { is_copied(entry.name) }
+            let whole: str = if folder.is_empty() { entry.name.clone() } else { "$folder/${entry.name}" }
+            if is_one && entry.kind is .File { out.push((whole, tells)) } else if is_one && entry.kind is .Dir && !folder.is_empty() { folders.push((whole, tells)) }
         }
     }
     out
@@ -59,15 +91,16 @@ priv fn Held.older_names(h: Held) -> Vec<(str, bool)> needs { std.sys.Fs } fails
 priv fn Held.older(h: Held, name: str) -> Vec<u8> needs { std.sys.Fs } fails { files.Failed } {
     let gone = files.Failed { doing: .Load, name: name.clone(), why: .Gone }
     let (folder, file) = h.where_is(name)? ?? fail gone
-    folder.load(file, MOST)? ?? fail gone
+    folder.load_any(file, MOST)? ?? fail gone
 }
 
-/// The newest copy that is whole, with its list.
-priv fn Held.newest(h: Held) -> Option<(str, List)> needs { std.sys.Fs } {
+/// The newest copy that is whole, with its list. One whose list isn't on this Mac is none: rather a further copy than a start that waits.
+priv fn Held.newest(h: Held) -> Option<(str, List)> needs { std.sys.Fs, files.Notes } {
     let best: Option<(str, List)> = .None
     for entry in std.sys.Fs.list(h.place.path()) ?? [] {
         if !entry.name.starts_with(COPIES) || !(entry.kind is .Dir) { continue }
         let path = "${h.place.path()}/${entry.name}"
+        if !files.Notes.is_here(path) || !files.Notes.is_here("$path/$LIST") { continue }
         let bytes: Option<Vec<u8>> = try { files.Folder.open(path)?.load(LIST, MOST)? } catch { files.Failed { .. } => .None }
         let list = std.json.decode_bytes<List>(bytes ?? continue) catch { std.json.Bad { .. } => continue }
         if best is .None || (best is .Some((_, other)) && other.at.ms < list.at.ms) { best = .Some((path, list)) }
@@ -127,6 +160,7 @@ pub fn Held.keep_older(mut h: Held, now: base.Moment, is_unneeded: |str| -> bool
 
 /// Whether the boards, without a note, are what this Clawban saved last. Then nothing else there counts as somebody else's either.
 priv fn Held.is_as_saved(h: Held) -> bool needs { std.sys.Fs, files.Notes } fails { files.Failed } {
+    if !files.Notes.is_here("${h.place.path()}/$SAVED") { return false }
     let .Some(saved) = h.folder.load(SAVED, MOST)? else { return false }
     let hash = files.Notes.hash(h.folder.load(BOARDS, MOST)? ?? return false)
     !h.folder.has_note(BOARDS, hash) && std.bytes.of_str(std.text.to_hex(hash)) == saved
@@ -161,7 +195,15 @@ priv fn Held.filled(h: Held, half: str, names: Vec<str>, now: base.Moment) -> da
     // Half of one takes room, which may be what is missing.
     errdefer { let _ = (try std.sys.Fs.remove_tree(half)).is_ok() }
     let list = List { at: now, files: [] }
-    let inner: Vec<str> = [one.0.clone() for one in OLDER_IN if names.any({ name => name.starts_with("${one.0}/") })]
+    // Each after the one it is in.
+    let inner: Vec<str> = []
+    for name in names {
+        let parts: Vec<str> = name.split("/")
+        for n in 1..parts.len() {
+            let folder = std.text.join(parts[..n].to_vec(), "/")
+            if !inner.contains(folder) { inner.push(folder) }
+        }
+    }
     for folder in inner { std.sys.Fs.create_dir_mode("$half/$folder", 448)? }
     for name in names {
         let bytes = h.older(name)?

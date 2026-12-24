@@ -26,15 +26,15 @@ fn case_of(found: data.Opened) -> str {
 }
 
 /// Opens as the engine does, and says which case it was; `busy` or `lock` when it didn't get that far.
-fn opened(place: Place) -> str needs { std.sys.Fs } {
-    let held = Held.take(place, .Engine) catch { NotHeld.Busy { .. } => return "busy", NotHeld.Lock { .. } => return "lock", NotHeld.Boards(found) => return case_of(found) }
+fn opened(place: Place) -> str needs { std.sys.Fs, files.Notes } {
+    let held = Held.take(place, .Engine) catch { NotHeld.Busy { .. } => return "busy", NotHeld.Lock { .. } => return "lock", NotHeld.Away { .. } => return "away", NotHeld.Boards(found) => return case_of(found) }
     let found = held.open()
     held.release()
     case_of(found)
 }
 
 /// Why the boards were refused, as the user reads it.
-fn refusal(place: Place) -> str needs { std.sys.Fs } {
+fn refusal(place: Place) -> str needs { std.sys.Fs, files.Notes } {
     let held = Held.take(place, .Engine) catch { e => return e.refusal(place).why }
     let found = held.open()
     held.release()
@@ -65,7 +65,7 @@ test "opening a folder: each of the five cases, and only a new user's folder is 
             (false, nothing.clone(), true, "missing"), (true, nothing.clone(), true, "missing"), (true, ["store.json"], true, "missing")
             (true, ["settings.json"], false, "missing"), (true, ["workspace.backup.json"], false, "missing"), (true, ["canvases/a.html"], false, "missing")
             (true, ["swift-backup-1/store.json"], false, "missing"), (true, ["older-clawban-1/settings.json"], false, "missing"), (true, ["older-clawban-1/icons/a.png", "ui-state.json"], false, "missing"), (true, ["store.json", "workspace.unreadable-1.json"], false, "missing")
-            (true, [".workspace.backup.json.icloud"], false, "missing"), (true, [".settings.json.icloud"], false, "missing"), (true, [".workspace.json.icloud"], false, "unreadable")
+            (true, [".workspace.backup.json.icloud"], false, "away"), (true, [".settings.json.icloud"], false, "away"), (true, [".workspace.json.icloud"], false, "away")
             (true, ["store.json"], false, "old swift"), (true, ["store.json", "canvases/a.html"], false, "old swift")
         ] {
             i += 1
@@ -313,7 +313,7 @@ test "one engine and one app at a time, and the refused one learns who it is" {
             let other = std.sys.Fs.open("${place.path()}/store.lock", .ReadWrite)?
             defer std.sys.Fs.close_quiet(move other)
             std.sys.Fs.lock(other, .ExclusiveNonBlocking)?
-            let who = try { Held.take(place, .Engine)?.release(); "nobody" } catch { NotHeld.Busy { pid } => if pid.is_none() { "unknown" } else { "known" }, NotHeld.Boards(_) | NotHeld.Lock { .. } => "another reason" }
+            let who = try { Held.take(place, .Engine)?.release(); "nobody" } catch { NotHeld.Busy { pid } => if pid.is_none() { "unknown" } else { "known" }, NotHeld.Boards(_) | NotHeld.Lock { .. } | NotHeld.Away { .. } => "another reason" }
             assert who == "unknown"
         }
         assert opened(place) == "new"
@@ -362,7 +362,7 @@ test "a save that fails says so, leaves the file, and can be tried again" {
 /// Takes a folder with `text` as its boards, and opens it if `is_opened`. Then the folder is moved away, and another put in its
 /// place if `is_replaced`. Says whether `act` left everything as it was, in both places and beside them.
 priv fn is_left_alone(text: str, is_opened: bool, is_replaced: bool, act: (mut Held) -> ()) -> bool
-    needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, BadPlace, NotHeld } {
+    needs { std.sys.Fs, std.sys.Env, files.Notes } fails { std.sys.IoError, BadPlace, NotHeld } {
     let dir = std.r#test.TempDir.with_prefix("store")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let place = Place.new(dir.join("data")?)?

@@ -85,7 +85,7 @@ test "an answer is on the disk, and whoever waits hears what changed" {
         let other: std.os.Fd = b.joined(at.listener, .Some(.App))?
         defer std.sys.Net.close_quiet(move other)
         assert b.ask(at.listener, app, .Hello { build: "6" })? == .Hello { build: "7", engine: "one" }
-        assert b.ask(at.listener, other, .Hello { build: "7" })? == .Hello { build: "7", engine: "one" }
+        assert b.ask(at.listener, other, .Hello { build: "7" })? == .Hello { build: "7", engine: "one", is_quiet: false }
         send(other, "${std.json.encode<Asks>(Asks { v: data.WIRE, call: .News { engine: "one", after: 0, wait_ms: 60_000 } })}\n")?
         b.server.turn(mut b.hub, at.listener)?
         let .Did(answer) = b.ask(at.listener, app, .Act(asking("a", "Prune")))? else { assert false; return }

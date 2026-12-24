@@ -21,6 +21,7 @@ enum ToLink {
     /// How a wish of the engine's went.
     Answer { number: u64, granted: bool, why: str = "" }
     Again
+    StartNormally
     File(FileNeed)
 }
 
@@ -39,6 +40,7 @@ pub struct Window {
     cards: Cards
     card: CardHere
     folder_for: Option<FolderFor> = .None
+    icons: Icons = Icons {}
     missions: Missions
     inbox: InboxHere
     canvases: Canvases
@@ -46,7 +48,13 @@ pub struct Window {
     bench: Bench = Bench {}
     themes: Looks = Looks {}
     making: Making = Making {}
+    board_prefs: BoardPrefs = BoardPrefs {}
     led: Led = Led {}
+    /// How many sheets lay over the window in its last layout, whosever they are. While there is one, only the user goes elsewhere, as what is
+    /// typed there would be gone.
+    sheets: u64 = 0
+    /// Whether it was laid out since the last message, so that `sheets` is what there is now. One that nobody sees isn't.
+    is_laid: bool = false
     pulls: Pulls = Pulls.new()
     finds: Finds = Finds {}
     /// The threads that the user pressed to see in their own app, each with its command. Only for these the window opens anything. When it
@@ -59,6 +67,8 @@ pub struct Window {
     services: data.Connections = data.Connections {}
     /// What waits from an older Clawban.
     before: data.BeforePage = data.BeforePage {}
+    /// Why the engine is quiet, or "".
+    quiet: str = ""
     /// The pages on screen, as they were asked for last.
     reads: Vec<data.Read> = [.Boards, .Bridge, .Connections, .Settings, .Before]
     stand: Stand = .Starting
@@ -92,6 +102,9 @@ pub struct Window {
     saved: u64 = 0
     is_due: bool = false
     quick: Quick = Quick {}
+    /// Links on their way, each with the number of its question, and how many questions have a time by now.
+    leads: Vec<(u64, str)> = []
+    leads_timed: u64 = 0
     /// Cards that get a pull request's title.
     namings: Vec<Naming> = []
     timings: Timings = Timings {}
@@ -118,7 +131,7 @@ fn Window.act(mut w: Window, move command: data.Command, hides: bool = false) {
 
 /// After each message: the engine hears what the user looks at once that is another place, so that nobody is told of what they see.
 fn Window.look(mut w: Window, is_open: bool) {
-    let at: Option<data.Place> = if !w.is_front || !is_open || w.prefs.is_open() { .None } else if w.side.on is .Board(id) { .Some(if w.panel.is_on() && w.panel.inside() is .Inbox { .Inbox(id) } else { .Board(id) }) } else { .None }
+    let at: Option<data.Place> = if !w.is_front || !is_open || w.prefs.is_open() || w.board_prefs.is_open() { .None } else if w.side.on is .Board(id) { .Some(if w.panel.is_on() && w.panel.inside() is .Inbox { .Inbox(id) } else { .Board(id) }) } else { .None }
     let look = data.AppCommand.Look { chat: if at is .Some(_) { w.chats.thread.clone() } else { .None }, at }
     if !(w.stand is .There) || w.looked == .Some(look.clone()) { return }
     w.looked = .Some(look.clone())
@@ -150,7 +163,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         // How it went is said as for any other command.
         if w.canvases.sending == .Some(n) { w.canvases.sends(.None) }
         // The screen says it where the user pressed.
-        if w.panel_went(n, how) || w.bridge_went(n, how) || w.mission_went(n, how) || w.inbox_went(n, how) || w.making_went(n, how) || w.finds_went(n, how) || w.card_went(n, how) || w.prefs_went(n, how) || w.pulls_went(n, how) { return .None }
+        if w.panel_went(n, how) || w.bridge_went(n, how) || w.mission_went(n, how) || w.inbox_went(n, how) || w.making_went(n, how) || w.finds_went(n, how) || w.card_went(n, how) || w.prefs_went(n, how) || w.pulls_went(n, how) || w.board_prefs_went(n, how) { return .None }
     }
     if what is .Ended { n, how } {
         let had = w.shows.len()
@@ -165,11 +178,15 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
     if what is .Page { it } {
         w.inbox_takes(it)
         w.making.takes(it, w.boards.boards.clone())
+        w.board_prefs.takes(it)
         w.pulls.takes(it)
     }
-    if w.canvases_take(what) || w.finds_take(what) { return .None }
+    if what is .Labelled { board, went } { w.labelled(.Some((board, went.clone()))) }
+    if what is .Missed | .Apart { .. } { w.labelled(.None) }
+    if w.leads_take(what) || w.canvases_take(what) || w.finds_take(what) { return .None }
     if what is .Unread { it } {
-        if w.making.misses(it) {
+        let is_mine = w.board_prefs.misses(it)
+        if w.making.misses(it) || is_mine {
             // A chat may wait for the same list.
             if it.read == MODELS { w.chats.lists(.Err(it.why.why.clone())) }
             if it.read is .Sources(.Skills { .. }) { w.chats.skills_came(it.read, .None) }
@@ -178,7 +195,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
     }
     match what {
         .Copied { id, how } => w.copied(id, how)
-        .Wished { .. } => ()
+        .Wished { .. } | .Labelled { .. } | .Missed => ()
         .Joined => {
             w.stand = .There
             w.looked = .None
@@ -187,8 +204,10 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
             w.stand = .Apart { why: why.clone(), gave_up }
             w.drop_secrets()
         }
+        .Quiet { why } => w.quiet = why.clone()
         .Page { it } => match it.page {
             .Card(page) => w.leads_to(page)
+            .Own(.MissionOn(board)) => w.leads_on(it.read, board)
             .Boards(page) => {
                 w.boards = page.clone()
                 w.revision = it.revision
@@ -196,14 +215,12 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
                 if w.side.on is .Nothing { for b in page.boards { if !b.completed { w.side.on = .Board(b.id); break } } }
                 w.show_boards()
                 w.pulls.beside.has_boards(page.boards)
-                w.bridge.icons = [(b.id, w.side.icon_of(b)) for b in page.boards]
             }
             .Connections(known) => {
                 w.services = known.clone()
                 w.side.services = known.rows.clone()
                 w.side.offers_rex = known.offers_rex
                 w.side.can_sync = if known.row_of(.Linear) is .Some(r) { r.is_connected() } else { false }
-                for f in mut w.making.form { f.linear(w.side.can_sync) }
                 for f in mut w.making.form { f.linear(w.side.can_sync) }
             }
             .Board(page) => if w.side.on == .Board(page.board.id) {
@@ -259,6 +276,12 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
             // The page or the sheet that asked says it.
             if is_making || w.card.asks.contains(it.read) || w.pulls.misses(it) { return .None }
             if it.read is .Card(id) && w.goal == .Some(.Card(id)) { w.goal = .None }
+            if it.read is .Mission(id) {
+                // The user may be on the way to somewhere else by now.
+                if w.goal != .Some(.Mission(id)) { return .None }
+                w.heads(.None)
+                return .Some(gone_place())
+            }
             // Whatever shows one says it in its place, and nobody waits any more for one that comes late.
             if it.read is .Canvas { .. } | .Query { .. } { return .None }
             return .Some(refusal(it.why))
@@ -305,9 +328,11 @@ fn Window.read(mut w: Window) {
     if w.side.on is .Bridge { for one in w.bridge.reads() { if !reads.contains(one) { reads.push(one.clone()) } } }
     if w.picking is .Some(threads) { reads.push(threads.clone()) }
     if w.goal is .Some(.Card(id)) && !reads.contains(.Card(id)) { reads.push(.Card(id)) }
+    if w.goal is .Some(.Mission(id)) { reads.push(.Mission(id)) }
     reads.append_move(w.chats.reads())
     for one in w.card_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     for one in w.inbox_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
+    for one in w.board_prefs.reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     for one in w.canvas_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     for one in w.pull_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     w.tell_finds()
@@ -406,6 +431,7 @@ fn Window.hand_over(mut w: Window, link: Link) needs { std.sys.Random } {
             .Fresh { n, read } => link.fresh(n, read)
             .Answer { number, granted, why } => link.answer(number, granted, why)
             .Again => link.again()
+            .StartNormally => link.start_normally()
             .File(need) => link.file(need.clone())
         }
     }
@@ -432,14 +458,14 @@ fn Window.heed(mut w: Window) -> str {
                 .Chat => w.heads(.Some(.Card(card)), .Some(.Agent(card)))
                 .OpenApp => w.show_app(card)
                 .Card => w.heads(.Some(.Card(card)))
-                .Review { url, .. } => w.open_web(url)
+                .Review { url, on_github } => if on_github { w.in_browser(url) } else { w.open_web(url) }
             }
             .Back => w.step(true)
             .Forward => w.step(false)
             .AppSettings => w.prefs.to = .Some("")
             .Fix(service) => w.prefs.to = .Some(section_for(service))
             .OfferRex => w.prefs.to = .Some("rex")
-            .Settings(_) => later = "Board settings"
+            .Settings(id) => w.board_prefs.to = .Some(id)
             // The app opens its form.
             .NewBoard | .NewBoardFor { .. } => ()
             .Browse { url } => w.open_web(url)
@@ -464,6 +490,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
         v.col("rest", ui.Box.fill()) { mut v =>
             draw_bar(w, t, mut v)
             draw_line(w, t, mut v)
+            if quiet_line(w.quiet) is .Some(b) { draw_banner(b, t, mut v) }
             if older_line(w.before) is .Some(b) { draw_banner(b, t, mut v) }
             v.row("middle", ui.Box.fill()) { mut v =>
                 if w.side.on is .Bridge { return v.scope("bridge", { move what: screens.bridge.In => Msg.Bridge { what: move what } }) { mut v => screens.bridge.draw(mut v, "all", w.bridge, t) } }
@@ -488,6 +515,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     draw_pulls_over(w, t, mut v)
     v.scope("over", { move what: sidebar.In => Msg.Side { what: move what } }) { mut v => sidebar.draw_over(mut v, "above", w.side, t) }
     draw_making(w, t, mut v)
+    draw_board_prefs(w, t, mut v)
     draw_finds(w, t, mut v)
     draw_prefs(w, t, mut v)
 }

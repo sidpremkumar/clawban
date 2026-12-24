@@ -18,6 +18,10 @@ pub layer Rules: data.MissionRules needs { outside.Hashes } {
     }
     fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> {
         if what is .Bridge { return .Some(.Bridge(waiting_rows(boards, settings, seen))) }
+        if what is .Mission(id) {
+            let .Ok(found) = try find(boards, id) else { return .None }
+            return .Some(.Own(.MissionOn(boards.boards[found.board].value.id)))
+        }
         let .Missions(board) = what else { return .None }
         let .Ok(at) = try board_at(boards, board) else { return .Some(.Missions(data.MissionsPage {})) }
         .Some(.Missions(page_of(missions_on(boards, board), site_of(boards, at, settings, seen))))

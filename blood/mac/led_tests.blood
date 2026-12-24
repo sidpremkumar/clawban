@@ -5,6 +5,8 @@ priv fn Rig.is_led(mut r: Rig, n: u64) -> bool {
     r.hear(.Leads { at: .Board(number(n)) })
     let comes = false
     for ask in shell.App.asks(mut r.a) { if ask is .Lead { comes = true } }
+    // Nothing is decided on a window that isn't laid out as it is now.
+    r.hear(.Led)
     comes
 }
 
@@ -55,6 +57,101 @@ test "a sheet stays with what is in it, and so does a secret that is typed: the 
     }
 }
 
+/// Each opens another sheet of the window. What draws them is asked, so a new one needs nothing but a line here to be seen by the test.
+priv fn Rig.opens_sheet(mut r: Rig, which: str) {
+    match which {
+        "link a canvas" => r.hear(.Cards { what: .Option(.LinkCanvas) })
+        "delete a canvas" => {
+            r.presses(.Tab { tab: .Canvas, focus: .None })
+            r.lists(1, ["reef", "quay"])
+            r.hear(.Canvases { at: IN_PANEL, what: .Delete(cv("reef")) })
+        }
+        "pick a captain" => r.presses(.PickThread)
+        "cancel a mission" => r.hear(.Missions { what: .Ask { mission: screens.missions.made_up_missions().missions[1].mission.id, act: .Cancel, from: ui.Id.none() } })
+        "name a section" => r.hear(.Side { what: .Ask(.Section(.None)) })
+        "delete a board" => r.hear(.Side { what: .Ask(.Delete(number(1))) })
+        "a card's ticket" => {
+            r.opens_card(9)
+            r.card(page_of(9, "Rotate the lamps"))
+            r.a.window.card.screen.outs.push(.Wish { card: number(9), wish: .LinkIssue })
+            r.hear(.Minute)
+        }
+        _ => ()
+    }
+}
+
+test "every other sheet in the window stays too, and what lies over it without being one is in nobody's way" {
+    for which in ["link a canvas", "delete a canvas", "pick a captain", "cancel a mission", "name a section", "delete a board", "a card's ticket", ""] {
+        let r = crewed()
+        r.missions(1, screens.missions.made_up_missions())
+        assert r.a.window.sheets == 0
+        r.opens_sheet(which)
+        assert r.a.window.sheets == (if which == "" { 0 } else { 1 })
+        let had = hands.says(r.w)
+        assert r.is_led(2) && r.a.window.sheets == (if which == "" { 0 } else { 1 })
+        if which == "" { assert r.a.window.side.on == .Board(number(2)) && r.a.toasts.is_empty() } else {
+            assert r.a.window.side.on == .Board(number(1)) && r.says("An agent wants to show you something.") && had.split("\n").all({ line => r.says(line) })
+        }
+    }
+    // A menu is none.
+    let r = crewed()
+    r.missions(1, screens.missions.made_up_missions())
+    r.hear(.Missions { what: .Menu { mission: screens.missions.made_up_missions().missions[1].mission.id, from: ui.Id.none() } })
+    assert r.a.window.sheets == 0
+}
+
+/// Messages of one turn, with no layout in between.
+priv fn Rig.at_once(mut r: Rig, all: [Msg]) -> bool {
+    let cmds = ui.Cmds.new<Msg>()
+    for msg in all { shell.App.update(mut r.a, msg.clone(), mut cmds) }
+    let (timers, _) = hands.timers(mut cmds)
+    timers.any({ msg => msg is .Led })
+}
+
+test "a sheet that was opened or closed in the same turn counts right, and so does one in a window that nobody sees" {
+    let section = Msg.Side { what: .Ask(.Section(.None)) }
+    let there: data.Place = .Board(number(2))
+    for (first, had, goes) in [(section.clone(), false, false), (Msg.Side { what: .Cancel }, true, true), (.Closed, false, true), (.Closed, true, false), (.Chat { it: .Seen { seen: false } }, true, false)] {
+        let r = crewed()
+        if had { r.hear(section.clone()) }
+        // Looked at before the layout, it asks to look again, and in the same turn once more.
+        assert r.at_once([first.clone(), .Leads { at: there.clone() }, .Led]) || !r.a.window.is_seen
+        assert r.a.window.side.on == .Board(number(1)) && r.a.window.goal is .None && r.a.toasts.is_empty()
+        r.hear(.Chat { it: .Seen { seen: true } })
+        r.hear(.Led)
+        assert (r.a.window.side.on == .Board(number(2))) == goes && r.a.toasts.is_empty() == goes
+    }
+    // Settings go with the window that is closed.
+    let r = crewed()
+    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+    r.hear(.Do { it: .Settings })
+    assert r.a.window.sheets == 1
+    let _ = r.at_once([.Closed, .Leads { at: there }])
+    r.hear(.Led)
+    r.hear(.Led)
+    assert r.a.window.side.on == .Board(number(2)) && r.a.toasts.is_empty()
+}
+
+test "a name that is typed in its place is kept when an agent leads the user elsewhere" {
+    let types: fn(str) -> kit.FieldIn = { text => .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: text.clone() } } }
+    for is_card in [true, false] {
+        let r = on_board()
+        r.hear(.Cards { what: .Board(.Rename { on: if is_card { .Card { at: board.Slot { col: 0, ix: 1 } } } else { .Header { col: 1 } } }) })
+        r.hear(.Cards { what: .Board(.Field { what: types("Now: ") }) })
+        assert r.commands().is_empty() && r.is_led(2)
+        let sent = r.commands()
+        assert sent.len() == 1 && r.a.window.side.on == .Board(number(2))
+        let kept: data.Command = if is_card { .Card(.Edit { card: number(21), edits: [.Title("Now: Paint the pier")] }) } else { .Board(.EditColumn { board: number(1), column: number(71), edit: .Name("Now: Doing") }) }
+        assert sent[0].1 == kept
+    }
+    // The sidebar stays, and so does the field in it.
+    let r = on_board()
+    r.hear(.Side { what: .Rename(number(1)) })
+    r.hear(.Side { what: .Name { what: types("Old ") } })
+    assert r.is_led(2) && r.commands().is_empty() && r.a.window.side.on == .Board(number(2)) && r.says("Old ")
+    // What is typed on the page of a card has tests of its own: card_tests.blood.
+}
+
 test "who is in Clawban already isn't led away, and gets there with a press" {
     for is_quick in [false, true] {
         let r = rig()
@@ -72,5 +169,69 @@ test "who is in Clawban already isn't led away, and gets there with a press" {
         r.hear(.Front { is: true })
         r.hear(hides.clone())
         assert r.is_led(2) && r.a.window.side.on == .Board(number(2))
+    }
+}
+
+test "whoever goes elsewhere themselves while a place waits isn't taken away from there, and gets there with a press" {
+    let ways: [(str, Msg, sidebar.On); 7] = [
+        ("a notification", .Clicked { at: Opens { at: .Some(.Board(number(3))) } }, .Board(number(3)))
+        ("a link", .Link { url: "clawban://board/${number<base.of.Board>(3).text()}" }, .Board(number(3)))
+        ("the sidebar", .Side { what: .Go(.Board(number(3))) }, .Board(number(3)))
+        ("the menu bar", .Do { it: .PullRequests }, .Pulls)
+        ("a card", .Minute, .Board(number(1)))
+        // It is where the agent wanted to lead them, so there is nothing more to say.
+        ("the same place", .Clicked { at: Opens { at: .Some(.Board(number(2))) } }, .Board(number(2)))
+        ("nothing", .Minute, .Board(number(2)))
+    ]
+    for (way, msg, there) in ways {
+        let r = crewed()
+        r.page(boards(3))
+        r.hear(.Chat { it: .Seen { seen: false } })
+        r.hear(.Front { is: false })
+        r.hear(.Leads { at: .Board(number(2)) })
+        if way == "a card" { r.opens_card(9) } else { r.hear(msg.clone()) }
+        r.hear(.Chat { it: .Seen { seen: true } })
+        r.hear(.Led)
+        let says = way != "the same place" && way != "nothing"
+        assert r.a.window.side.on == there && r.a.toasts.is_empty() == !says && r.a.window.led.next.is_none()
+        if says {
+            r.press("Show,")
+            assert r.a.window.side.on == .Board(number(2))
+        }
+    }
+}
+
+test "in the app's real loop a place opens while nothing on screen changes, and then no timer goes on" {
+    provide { ui.WindowHost, shell.Native } {
+        for has_sheet in [false, true] {
+            let r = rig()
+            r.page(boards(3))
+            r.board(1)
+            r.hear(.Chat { it: .Seen { seen: true } })
+            if has_sheet { r.hear(.Side { what: .Ask(.Section(.None)) }) }
+            let Rig { a, .. } = move r
+            let l = shell.Loop.unseen<Mac, Win, Msg>(move a, .Main, ui.Size { w: 1280.0, h: 800.0 })
+            let now = ui.WindowHost.now_ns()
+            // Long enough for whatever moves at first to be still.
+            for _ in 0..100 {
+                now += 20_000_000
+                let _ = l.beat(now)
+            }
+            l.send(.Leads { at: .Board(number(2)) })
+            let beats: u64 = 0
+            loop {
+                now += 5_000_000
+                let (_, _, due) = l.beat(now)
+                beats += 1
+                let waits = false
+                l.look { mut a => waits = a.window.led.next.is_some() }
+                if !waits && due.is_none() || beats == 400 { break }
+            }
+            l.look { mut a =>
+                assert a.window.led.next.is_none() && a.window.sheets == if has_sheet { 1 } else { 0 }
+                assert a.window.goal is .None && a.window.side.on == .Board(number(if has_sheet { 1 } else { 2 })) && a.toasts.is_empty() == !has_sheet
+            }
+            assert beats < 400
+        }
     }
 }

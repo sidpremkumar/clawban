@@ -24,7 +24,8 @@ const SYMBOLS: [str; 22] = [
     Delete { board: base.Id<base.of.Board> }
     Settings
     /// The app shows a `Sweep` of that board over this sheet.
-    Worktrees { board: base.Id<base.of.Board> }
+    /// `from` is the button, which has the keyboard again once they are closed.
+    Worktrees { board: base.Id<base.of.Board>, from: ui.Id }
     Box { slot: u32, order: kit.composer.Order }
     Close
 }
@@ -68,7 +69,7 @@ pub enum In {
     Shut
     Scroll { what: kit.ScrollIn }
     Settings
-    Worktrees
+    Worktrees { from: ui.Id }
     Delete
     Save
     Close
@@ -83,8 +84,10 @@ pub struct Screen {
     /// Of the native box with the captain's instructions.
     pub slot: u32
     pub bars: kit.Bars = .WhenScrolling
-    /// The board's saved picture by its file's name, and one that was just chosen by its path, once the app has loaded them.
-    pub pictures: Map<str, ui.ImageId> = Map.new()
+    /// What `picture` names, once the app has loaded it.
+    pub face: Option<kit.BoardIcon> = .None
+    /// The path of a chosen one that can't be shown.
+    pub unshown: str = ""
     pub outs: Vec<Out> = []
     settings: data.Settings
     revision: u64
@@ -283,6 +286,8 @@ pub fn Screen.answered(mut s: Screen, why: str) {
 pub fn Screen.chose(mut s: Screen, path: str) {
     s.draft.icon = .Image
     s.draft.file = path.clone()
+    s.unshown = ""
+    s.face = .None
     s.draft.address = ui.TextField {}
 }
 
@@ -291,6 +296,9 @@ pub fn Screen.leave(mut s: Screen) {
     s.text.leave()
     s.order()
 }
+
+/// The user changed something that isn't saved.
+pub fn Screen.is_changed(s: Screen) -> bool { s.saving || s.draft.changes(s.text.text, s.settings).len() > 0 }
 
 /// Ends it: the box goes, and what wasn't saved with it.
 pub fn Screen.close(mut s: Screen) {
@@ -408,7 +416,7 @@ pub fn Screen.on(mut s: Screen, move input: In, t: kit.Theme, mut cmds: ui.Cmds<
         .Shut => if s.menu is .Some(_) { s.shut(mut cmds) } else { s.leave_labels(mut cmds) }
         .Scroll { what } => s.list.on(what, mut cmds, { what => .Scroll { what } })
         .Settings => s.outs.push(.Settings)
-        .Worktrees => s.outs.push(.Worktrees { board: s.draft.was.id })
+        .Worktrees { from } => s.outs.push(.Worktrees { board: s.draft.was.id, from })
         .Delete => {
             s.close()
             s.outs.push(.Delete { board: s.draft.was.id })

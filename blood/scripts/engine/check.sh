@@ -24,10 +24,20 @@ bundle app --options runtime
 bundle open
 # Another app, as well signed, with a link to the first one's engine beside it.
 bundle link --options runtime --identifier other && ln -sf "$TMP/app/clawban-engine" "$TMP/link/clawban-engine"
+# The same app with an entitlement: only the program of the app gets it, for that is whom the engine looks at.
+for right in cs.disable-library-validation get-task-allow cs.allow-dyld-environment-variables; do
+    bundle "$right" --options runtime
+    echo "<plist version=\"1.0\"><dict><key>com.apple.security.$right</key><true/></dict></plist>" >"$TMP/right"
+    codesign --force --options runtime --entitlements "$TMP/right" --sign - "$TMP/$right/Clawban" 2>/dev/null || exit 1
+done
 APP="$TMP/app/Clawban"
 CLAWBAN_HOME="$TMP/killed" check "killed while it saves" "$APP" kill "${1:-100}"
 export CLAWBAN_HOME="$TMP/who"
 WHY="take that from this program" check "an app without the hardened runtime is told no" no "$TMP/open/Clawban" kill 1
+CLAWBAN_HOME="$TMP/loads" check "an engine for development takes an app that may load any library" "$TMP/cs.disable-library-validation/Clawban" kill 1
+for right in get-task-allow cs.allow-dyld-environment-variables; do
+    WHY="take that from this program" check "an app with $right is told no" no "$TMP/$right/Clawban" kill 1
+done
 ENGINE="$TMP/link/clawban-engine" CLAWBAN_HOME="$TMP/linked" check "started by a link, the engine still knows its own app" "$APP" kill 1
 ENGINE="$TMP/link/clawban-engine" WHY="take that from this program" check "and not the one beside the link" no "$TMP/link/Clawban" kill 1
 check "what a program was started with is closed" "$APP" begins 99</dev/null

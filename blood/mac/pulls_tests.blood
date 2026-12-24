@@ -103,12 +103,14 @@ test "a page with unsent words asks before another pull request takes its place"
 test "an agent leads nobody away from a page with unsent words, and a press keeps them" {
     let r = on_seven()
     r.hear(.Leads { at: .Board(number(2)) })
+    r.hear(.Led)
     assert r.a.window.side.on == .Board(number(2))
     r = on_seven()
     r.comments("Half a thought")
     // They are in another app by now.
     r.hear(.Front { is: false })
     r.hear(.Leads { at: .Board(number(2)) })
+    r.hear(.Led)
     assert r.shows_page(7) && r.a.window.side.on is .Pulls && r.says("An agent wants to show you something.")
     r.press("Show,")
     assert r.a.window.side.on == .Board(number(2)) && r.a.window.pulls.has_draft() && r.commands().is_empty()
@@ -197,7 +199,8 @@ test "a link goes to the browser, a card to its board, and Open All opens browse
     r.on_page(.Do(.Web("https://example.com/guide")))
     r.on_page(.Do(.Linear(url(7))))
     let opened = [link.clone() for one in shell.App.asks(mut r.a) if one is .OpenWeb { url: link }]
-    assert opened == ["https://example.com/guide", "https://linear.review/acme/garden/pull/7"]
+    // The page in Linear waits for what the settings say.
+    assert opened == ["https://example.com/guide"] && r.questions().any({ one => one.1 == .Sources(.Opens { url: "https://linear.review/acme/garden/pull/7" }) })
 }
 
 test "in a narrow window the page has all of it, and the list is there again once the page is closed" {

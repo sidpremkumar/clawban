@@ -177,7 +177,7 @@
 | `clawban-mcp/src/tools/tests/missions.rs` `a_mission_is_done_when_both_checks_pass` | `mcp/tools/build_tests.blood` "a check is recorded, and whoever has to act on it hears what to do", `missions/checks_tests.blood` "both checks have to pass, and the coordinator hears what the minion found" |
 | `clawban-mcp/src/tools/tests/missions.rs` `a_captain_without_a_minion_runs_the_checks_itself` | `mcp/tools/build_tests.blood` "a check is recorded, and whoever has to act on it hears what to do", `missions/checks_tests.blood` "a result that says nothing is refused, and one that came early is kept" |
 | `clawban-mcp/src/tools/tests/missions.rs` `a_check_is_refused_from_a_card_and_when_it_says_too_little` | `mcp/tools/build_tests.blood` "only a board's minion, captain and mate judge its missions", `mcp/tools/build_tests.blood` "a check is recorded, and whoever has to act on it hears what to do", `missions/checks_tests.blood` "a result that says nothing is refused, and one that came early is kept" |
-| `clawban-mcp/src/tools/tests/missions.rs` `notes_count_as_a_handoff_and_a_proof_does_not` | later: step 7: `mcp.tools`: `stage_proof`; who keeps a coordinator's handoff is the engine's |
+| `clawban-mcp/src/tools/tests/missions.rs` `notes_count_as_a_handoff_and_a_proof_does_not` | `missions/seats_tests.blood` "the notes a coordinator writes count as its handoff, and short ones don't replace a whole one it just left" |
 
 ## The tools for the inbox
 
