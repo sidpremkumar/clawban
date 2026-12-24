@@ -49,6 +49,20 @@ test "only a program of the installed app's own bundle counts as that app" {
     ] { std.test.assert_eq("$program $info", app_of(program, info) ?? "", want) }
 }
 
+test "the Info.plist that packing writes says to its own programs whose app they are in" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("info")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        for (id, want) in [(INSTALLED, "/A.app"), ("dev.clawban.blood.pack", "")] {
+            let command: std.sys.Command = std.sys.command("pack/info.sh")
+            let file = dir.join("made")?
+            for arg in [file.clone(), id.clone(), "0.1.7", "202612230000"] { std.sys.arg(mut command, arg) }
+            assert std.sys.Process.run_status(command)?.status == .Code { code: 0 }
+            std.test.assert_eq(id, app_of("/A.app/Contents/MacOS/clawban-engine", std.sys.Fs.read_text(file)?) ?? "", want)
+        }
+    }
+}
+
 test "a program counts where it really lies, and another's folder is never the installed one" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.with_prefix("place")?
