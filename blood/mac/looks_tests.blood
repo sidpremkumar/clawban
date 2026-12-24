@@ -14,7 +14,7 @@ priv fn looks_asked(mut r: Rig) -> Vec<(u64, data.Read)> {
     out
 }
 
-priv fn theme_says(mut r: Rig, n: u64, page: data.ThemePage) { r.came(.Fresh { n, it: .Ok(data.Held { read: .Theme { picks: false }, revision: 9, page: .Own(.Theme(page)) }) }) }
+priv fn theme_says(mut r: Rig, n: u64, move page: data.ThemePage) { r.came(.Fresh { n, it: .Ok(data.Held { read: .Theme { picks: false }, revision: 9, page: .Own(.Theme(move page)) }) }) }
 priv fn at_t3(id: str, mode: base.LookMode) -> data.ThemePage { data.ThemePage { t3: .Some(data.T3Theme { id: .Some(id.clone()), mode }) } }
 
 test "the window follows T3 Code's theme, and asks for it only while somebody can see it" {
@@ -40,15 +40,24 @@ test "the window follows T3 Code's theme, and asks for it only while somebody ca
     r.hear(.Theme)
     theme_says(mut r, looks_asked(mut r)[0].0, data.ThemePage { is_missing: true })
     assert r.a.theme.look == .Dark && r.a.theme.shade(.Canvas) == kit.Palette.plain(.Dark).shade(.Canvas)
-    for (theme, seen, picks, asks) in [("sync", true, false, true), ("sync", false, false, false), ("clawban-classic", true, false, false), ("iris", true, false, false), ("one-of-mine", true, false, true), ("clawban-classic", true, true, true), ("sync", false, true, false)] {
+    // Under Appearance all of T3's are on show, whichever is picked.
+    for (theme, seen, is_open, asks) in [("sync", true, false, true), ("sync", false, false, false), ("clawban-classic", true, false, false), ("iris", true, false, false), ("one-of-mine", true, false, true), ("clawban-classic", true, true, true), ("sync", false, true, false)] {
         set_to(mut r, theme)
         r.hear(.Chat { it: .Seen { seen } })
-        r.a.window.themes.picks = picks
+        if is_open { r.hear(.Do { it: .Settings }) }
+        r.a.window.themes.rests = false
         let _ = looks_asked(mut r)
         r.hear(.Theme)
-        std.test.assert_eq("$theme $seen $picks", looks_asked(mut r).len(), if asks { 1u64 } else { 0 })
-        r.a.window.themes.rests = false
+        let asked = looks_asked(mut r)
+        std.test.assert_eq("$theme $seen $is_open", asked.len(), if asks { 1u64 } else { 0 })
+        assert !asks || asked[0].1 == .Theme { picks: is_open }
     }
+}
+
+priv fn themes_now(r: Rig) -> MenuState {
+    let state = MenuState {}
+    r.a.window.set_themes(mut state)
+    state
 }
 
 test "a theme from the menu bar goes into the settings, and shows once they say so" {
@@ -57,7 +66,7 @@ test "a theme from the menu bar goes into the settings, and shows once they say 
     set_to(mut r, "clawban-classic")
     let before = r.a.theme.shade(.Canvas)
     let _ = r.commands()
-    let i = r.a.menu_state().themes.view_of().find_index({ name => name == "Iris" }) ?? 0
+    let i = themes_now(r).themes.view_of().find_index({ name => name == "Iris" }) ?? 0
     for (it, key, value) in [(Command.Theme { at: .Some(i) }, "appearance.theme", "\"iris\""), (.Theme { at: .None }, "appearance.theme", "\"sync\""), (.Look { mode: .Light }, "appearance.mode", "\"light\"")] {
         r.hear(.Do { it })
         let sent = r.commands()
@@ -65,8 +74,8 @@ test "a theme from the menu bar goes into the settings, and shows once they say 
     }
     assert r.a.theme.shade(.Canvas) == before
     set_to(mut r, "iris", .Light)
-    let now = r.a.menu_state()
-    assert r.a.theme.shade(.Canvas) != before && r.a.theme.look == .Light && now.theme == .Some(i) && !now.follows && now.has_both_looks && now.mode == .Light
+    let now = themes_now(r)
+    assert r.a.theme.shade(.Canvas) != before && r.a.theme.look == .Light && now.theme == .Some(i) && now.has_both_looks && now.mode == .Light
     set_to(mut r, "sync")
-    assert r.a.menu_state().follows && r.a.menu_state().theme.is_none()
+    assert themes_now(r).theme.is_none()
 }

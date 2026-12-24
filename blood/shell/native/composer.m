@@ -222,11 +222,11 @@ static NSURL *drop_folder(void) {
     }
     NSOperationQueue *queue = [NSOperationQueue new];
     for (NSFilePromiseReceiver *one in all) [one receivePromisedFilesAtDestination:folder options:@{} operationQueue:queue reader:^(NSURL *file, NSError *error) {
-        // Only what lies in the folder counts, whatever the app says, and no link.
+        // Only what lies in the folder counts, whatever the app says, and no link or folder.
         NSString *name = file.lastPathComponent;
         NSURL *at = error || !name.length || [name hasPrefix:@"."] || [name containsString:@"/"] ? nil : [folder URLByAppendingPathComponent:name isDirectory:NO];
         struct stat is;
-        bool there = at && !lstat(at.fileSystemRepresentation, &is) && (S_ISREG(is.st_mode) || S_ISDIR(is.st_mode));
+        bool there = at && !lstat(at.fileSystemRepresentation, &is) && S_ISREG(is.st_mode);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (over) {
                 if (there) [NSFileManager.defaultManager removeItemAtURL:at error:NULL];

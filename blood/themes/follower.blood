@@ -47,7 +47,7 @@ pub fn Follower.refresh(mut f: Follower, picked: str) -> bool needs { outside.Ot
         // One that is drawn, or whose file is just being written, stays as it was.
         for made in old.made {
             let id: Option<str> = .Some(made.id.clone())
-            let is_shown = made.id == picked || [theme.id, theme.light, theme.dark].any({ shown => shown == id })
+            let is_shown = made.id == picked || theme.id == id || theme.light == id || theme.dark == id
             if (is_shown || found.broken.contains(made.id)) && !theme.made.any({ one => one.id == made.id }) { theme.made.push(made.clone()) }
         }
         by_name(mut theme.made)
