@@ -47,6 +47,7 @@ line here is open**, that is until every line says "merged".
 | What an "@" lists in a chat, and links to pull requests and issues in messages | 8 | 6e | merged | – |
 | Attached files in a chat: picked, dropped or pasted, copied, and sent as paths | 8 | 6e | merged | 300 / 150 |
 | Files that another app only promises when they are dropped, such as a mail or a photo | 8 | 6e | in review | – |
+| QA with real windows: a mail and a photo dropped on a chat from their own apps, and one that its app only writes after the two minutes | 12 | Open | not begun | – |
 | Notes for a coordinator that go with a message | 8 | 6e | in review | 100 / 60 |
 | Settings: Integrations, Reviews and Appearance | 8 | 6e | merged | – |
 | The look of T3 Code's theme, in the window and to pick under Appearance | 8 | 6e | in review | – |
