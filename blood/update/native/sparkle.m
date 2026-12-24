@@ -158,6 +158,8 @@ static void look(id<Updater> updater);
 }
 - (void)showUserInitiatedUpdateCheckWithCancellation:(void (^)(void))cancel { (void)cancel; tell(@"checking", @""); }
 - (void)showUpdateFoundWithAppcastItem:(id<Item>)item state:(id<State>)state reply:(void (^)(Choice))reply {
+    // One that waits already goes in when the app quits, also after a dismiss.
+    if (self.moved && state.stage == StageInstalling) return self.let_go = true, reply(ChoiceSkip);
     if (self.moved) return reply(ChoiceDismiss);
     self.wanted = false;
     self.build = item.versionString;

@@ -28,7 +28,7 @@ KEEPS_OUT = {
 # The steps of check.sh that only some changes need: the folders and files each one is about. Bar, drain, frame, drop and box build
 # parts of `shell`.
 ABOUT = {
-    "hands": ("scripts/measure", "scripts/drive", "scripts/takeover", "scripts/facts.py"),
+    "hands": ("scripts/measure", "scripts/drive", "scripts/takeover", "scripts/update", "scripts/facts.py"),
     "bar": ("scripts/bar_test.sh", "shell"),
     "drain": ("scripts/drain_test.sh", "shell"),
     "frame": ("scripts/frame_test.sh", "shell"),
