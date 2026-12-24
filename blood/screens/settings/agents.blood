@@ -151,7 +151,10 @@ fn draw_tools(mut v: ui.View<In>, s: Screen, of: data.McpServer, t: kit.Theme) {
         // Clawban's agents run in Codex and Antigravity only with Rex. Hex's server is for the user's own, too.
         if row.of != of || of == .Clawban && row.cli != .Claude && !s.is_on(REX) { continue }
         let (icon, tone, says, label): (str, kit.Tone, str, str) = match row.state {
-            .Some(.Installed) => ("checkmark.circle.fill", .Green, "Added", "Remove from"), .Some(.Elsewhere) => ("exclamationmark.triangle", .AmberText, if of == .Hex { "Points elsewhere" } else { "Points at another copy of Clawban" }, "Repair in")
+            .Some(.Installed) => ("checkmark.circle.fill", .Green, "Added", "Remove from"), .Some(.Elsewhere) => if of == .Hex {
+                // The name is a common one: it may be a server the user set up.
+                ("exclamationmark.triangle", .AmberText, "Another entry is named hex", "Replace in")
+            } else { ("exclamationmark.triangle", .AmberText, "Points at another copy of Clawban", "Repair in") }
             .Some(.Missing) => ("circle", .TextFaint, "Not added", "Add to"), .Some(.NoProgram) => ("circle", .TextFaint, "Not installed", ""), .None => ("exclamationmark.triangle", .AmberText, "Can't be read", "")
         }
         let name = row.cli.title()

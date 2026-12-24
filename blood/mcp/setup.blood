@@ -3,7 +3,8 @@
 /// written there: the token stays in our folder.
 namespace mcp
 
-/// What stands in the settings of a command line: the name among its servers, what it starts, and with what.
+/// What stands in the settings of a command line: the name among its servers, what it starts, and with what. Without a `program`, which
+/// isn't on this Mac then, it can only be found and taken out.
 struct Entry { name: str, program: str, args: Vec<str> = [] }
 
 /// `raw` is a list as JSON or TOML has it. Clawban's own entry says nothing of arguments, and leaves those that somebody wrote there.
@@ -21,15 +22,22 @@ const CLAUDE_SAYS: u64 = 300
 pub struct Registration { pub bridge: Option<str>, pub home: str }
 
 pub layer Registered(all: Registration): outside.AgentTools needs { outside.Others, outside.Programs } {
-    fn tools(cli: data.RexCli, of: data.McpServer) -> data.ToolsState fails { outside.Failed } { all.state(cli, all.entry(of)?)? }
+    fn tools(cli: data.RexCli, of: data.McpServer) -> data.ToolsState fails { outside.Failed } {
+        let e: Entry = all.entry(of)?
+        let stands: data.ToolsState = all.state(cli, e)?
+        if e.program.is_empty() && stands != .Installed { fail no_hex() }
+        stands
+    }
     fn set_tools(cli: data.RexCli, of: data.McpServer, on: bool) fails { outside.Failed } {
         let e: Entry = all.entry(of)?
+        if on && e.program.is_empty() { fail no_hex() }
         // Clawban's own entry goes through a link, as it always did, and Hex's through none.
         if cli == .Claude { all.tell_claude(e, on)? } else { all.change(cli, e, on, if of == .Hex { all.home } else { "" })? }
     }
     fn tool_files(cli: data.RexCli) -> Vec<str> { [if path.starts_with("${all.home}/") { "~${path[all.home.len()..]}" } else { path.clone() } for path in all.files(cli)] }
 }
 
+priv fn no_hex() -> outside.Failed { refused("Hex wasn't found on this Mac.") }
 priv fn refused(why: str) -> outside.Failed { outside.Failed { fault: .Refused, why: why.clone() } }
 
 /// A development build changes no settings but its own, so not Hex's entry either.
@@ -37,8 +45,9 @@ priv fn Registration.entry(r: Registration, of: data.McpServer) -> Entry needs {
     let .Some(bridge) = r.bridge else { fail refused("Only the installed Clawban changes agents' command lines, not a development build.") }
     let e: Entry = match of {
         .Clawban => Entry { name: "clawban", program: bridge.clone() }
-        .Hex => Entry { name: "hex", program: outside.Programs.find("hex") ?? fail refused("Hex wasn't found on this Mac."), args: ["mcp"] }
+        .Hex => Entry { name: "hex", program: outside.Programs.find("hex") ?? "", args: ["mcp"] }
     }
+    if of == .Hex && e.program.is_empty() { return e }
     if !e.program.starts_with("/") || std.bytes.of_str(e.program).any({ b => b < 32 || b == 127 }) { fail refused("The path of ${if of == .Hex { "Hex" } else { "Clawban's bridge" }} can't be written into a settings file.") }
     e
 }
@@ -51,6 +60,7 @@ priv fn Registration.state(r: Registration, cli: data.RexCli, e: Entry) -> data.
     if outside.Programs.find(cli.word()).is_none() { return .NoProgram }
     let has: Vec<Option<str>> = []
     for path in r.files(cli) { has.push(command_in(path, cli, outside.load_text(path)? ?? "", e)?) }
+    if e.program.is_empty() { return if has.any({ one => one.is_some() }) { .Installed } else { .Missing } }
     if has.any({ one => if one is .Some(runs) { !e.is_it(runs) } else { false } }) { .Elsewhere } else if has.any({ one => one.is_none() }) { .Missing } else { .Installed }
 }
 
@@ -71,9 +81,10 @@ priv fn Registration.change(r: Registration, cli: data.RexCli, e: Entry, on: boo
             outside.write_back(path, was, now, within)?
         } else {
             let now: str = if cli == .Codex { codex_without(text, e.name)? } else { json_without(text, e.name)? }
+            let there: Entry = if e.program.is_empty() { Entry { program: command_in(path, cli, text, e)? ?? "", ..e.clone() } } else { e.clone() }
             // When it is still what putting ours in made of the copy, that is the copy, with an empty object that was there before. Not when
             // the entry was in there already and was only repaired: it would be back.
-            if now != text && outside.before_us(path, within) is .Some(old) && (with_entry(cli, old, e) ?? "") == text && command_in(path, cli, old, e)?.is_none() { now = old.clone() }
+            if now != text && outside.before_us(path, within) is .Some(old) && (with_entry(cli, old, there) ?? "") == text && command_in(path, cli, old, there)?.is_none() { now = old.clone() }
             outside.write_back(path, was, now, within)?
         }
     } catch { Odd { why } => fail refused("Clawban left $path alone: $why."), _ => ? }
@@ -105,6 +116,7 @@ fn json_command(text: str, e: Entry) -> Option<str> fails { Odd } {
 
 fn json_with(text: str, e: Entry) -> str fails { Odd } {
     if json_command(text, e)? == .Some(e.program.clone()) { return text.clone() }
+    if root_in(text)?.1.get(JSON_SERVERS) is .Some(servers) && servers.get(e.name) is .Some(entry) && entry.get("command").is_none() && ADDRESSES.any({ key => entry.get(key).is_some() }) { fail by_hand(e.name) }
     let now: str = json_set(text, e, "command", std.json.encode<str>(e.program))?
     if e.args.is_empty() { now } else { json_set(now, e, "args", std.json.encode(e.args))? }
 }
@@ -150,7 +162,9 @@ priv fn Registration.tell_claude(r: Registration, e: Entry, on: bool) needs { ou
             if on {
                 let words: Vec<str> = ["add", "--scope", "user", e.name.clone(), "--", e.program.clone()]
                 for arg in e.args { words.push(arg.clone()) }
-                one.told(words)?
+                one.told(words) catch { no => fail if has.is_none() { no.clone() } else {
+                    outside.Failed { why: "${no.why} The old entry is out${if no.fault == .TimedOut { "." } else { ", and the new one isn't in." }}", ..no.clone() }
+                } }
             }
         } catch { outside.Failed { fault, why, quoted } => trouble.push(outside.Failed { fault, why: "${one.name}: $why", quoted }) }
     }

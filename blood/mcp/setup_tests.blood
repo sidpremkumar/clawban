@@ -5,17 +5,19 @@ const BRIDGE: str = "/Applications/Clawban.app/Contents/MacOS/clawban-mcp"
 const CODEX: str = "/h/.codex/config.toml"
 const AGY: str = "/h/.gemini/config/mcp_config.json"
 
-priv struct Desk { runs: Vec<str> = [], answers: Vec<outside.Ran> = [], fault: Option<outside.Fault> = .None, has_none: bool = false }
+priv struct Desk { runs: Vec<str> = [], answers: Vec<outside.Ran> = [], fault: Option<outside.Fault> = .None, has_none: bool = false, lacks: str = "" }
 
 /// Claude Code, played: each run with its folder. An `answers` that is empty says it went well.
 priv layer Plays(desk: Shared<std.sync.Mutex<Desk>>): outside.Programs {
-    fn find(tool: str) -> Option<str> { Shared.with_mutex(desk) { mut d => if d.has_none { .None } else { .Some("/bin/$tool") } } }
+    fn find(tool: str) -> Option<str> { Shared.with_mutex(desk) { mut d => if d.has_none || d.lacks == tool { .None } else { .Some("/bin/$tool") } } }
     fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } {
         assert what.tool == "claude" && !what.reads && what.timeout_ms == 60_000
         let folder: str = if what.env.is_empty() { "" } else { "${what.env[0].0}=${what.env[0].1} " }
+        // A fault comes after the answers.
         let (ran, fault): (outside.Ran, Option<outside.Fault>) = Shared.with_mutex(desk) { mut d =>
+            let fault: Option<outside.Fault> = if d.answers.is_empty() { d.fault } else { .None }
             d.runs.push("$folder${std.text.join(what.args, " ")}")
-            (d.answers.remove(0) ?? outside.Ran { status: 0, output: "", errors: "" }, d.fault)
+            (d.answers.remove(0) ?? outside.Ran { status: 0, output: "", errors: "" }, fault)
         }
         if fault is .Some(fault) { fail outside.Failed { fault, why: "It took too long." } }
         ran
@@ -254,4 +256,89 @@ test "Hex's server is written through no link, over nothing that can't be read w
         Shared.with_mutex(desk) { mut d => d.has_none = true }
         provide { Registered(here(BRIDGE)) } { assert state(.Codex, .Hex) == "Hex wasn't found on this Mac." }
     } }
+}
+
+test "an entry of a Hex that is no longer on this Mac is shown and taken out, and none is added or repaired" {
+    let no: str = "Hex wasn't found on this Mac."
+    for (cli, entry) in [
+        (data.RexCli.Codex, "[mcp_servers.hex]\ncommand = \"/bin/hex\"\nargs = [\"mcp\"]\n"), (.Codex, "[mcp_servers.hex]\ncommand = \"/old\"\n")
+        (.Agy, "{\"mcpServers\":{\"hex\":{\"command\":\"/bin/hex\",\"args\":[\"mcp\"]}}}"), (.Claude, "{\"mcpServers\":{\"hex\":{\"command\":\"/bin/hex\",\"args\":[\"mcp\"]}}}")
+    ] {
+        let system = Shared.new_mutex<outside.System>(outside.System {})
+        defer Shared.release_mutex<outside.System>(move system)
+        let desk = Shared.new_mutex<Desk>(Desk { lacks: "hex" })
+        defer Shared.release_mutex<Desk>(move desk)
+        let path: str = here("/b").file(cli)
+        provide { outside.FakeSystem(system) } { provide { Plays(desk), Registered(here(BRIDGE)) } {
+            // Nothing is there yet, and nothing comes.
+            assert state(cli, .Hex) == no && sets(cli, true, .Hex) == no && sets(cli, false, .Hex) == "" && read(system, path) == "-"
+            write(system, path, entry)
+            assert state(cli, .Hex) == "installed" && sets(cli, true, .Hex) == no && read(system, path) == entry
+            std.test.assert_eq(entry, sets(cli, false, .Hex), "")
+            // Claude Code changes its own.
+            let runs: str = Shared.with_mutex(desk) { mut d => std.text.join(d.runs, "\n") }
+            if cli == .Claude { assert runs == "mcp remove --scope user hex" && read(system, path) == entry } else { assert runs == "" && state(cli, .Hex) == no && !read(system, path).contains("hex") }
+        } }
+    }
+}
+
+test "what stood beside the entry of a Hex that is gone comes back to the byte" {
+    for (cli, before) in [(data.RexCli.Codex, "# Mine\nkey = 1"), (.Agy, "{\"mcpServers\": {}, \"theme\": \"dark\"}")] {
+        let system = Shared.new_mutex<outside.System>(outside.System {})
+        defer Shared.release_mutex<outside.System>(move system)
+        let desk = Shared.new_mutex<Desk>(Desk {})
+        defer Shared.release_mutex<Desk>(move desk)
+        let path: str = here("/b").file(cli)
+        write(system, path, before)
+        provide { outside.FakeSystem(system) } { provide { Plays(desk), Registered(here(BRIDGE)) } {
+            assert sets(cli, true, .Hex) == "" && read(system, path) != before
+            Shared.with_mutex(desk) { mut d => d.lacks = "hex" }
+            std.test.assert_eq(before, "${sets(cli, false, .Hex)}${read(system, path)}", before)
+        } }
+    }
+}
+
+test "an entry with an address and no program is left for the user to change" {
+    let left: Vec<(data.RexCli, str)> = []
+    for name in ["hex", "clawban"] {
+        for key in ["url", "serverUrl", "httpUrl"] {
+            left.push((.Codex, "[mcp_servers.$name]\n$key = \"https://example.com/mcp\"\n"))
+            left.push((.Agy, "{\"mcpServers\":{\"$name\":{\"$key\":\"https://example.com/mcp\"}}}"))
+        }
+    }
+    for (cli, text) in left {
+        let system = Shared.new_mutex<outside.System>(outside.System {})
+        defer Shared.release_mutex<outside.System>(move system)
+        let desk = Shared.new_mutex<Desk>(Desk {})
+        defer Shared.release_mutex<Desk>(move desk)
+        let (path, of): (str, data.McpServer) = (here("/b").file(cli), if text.contains("hex") { .Hex } else { .Clawban })
+        write(system, path, text)
+        provide { outside.FakeSystem(system) } { provide { Plays(desk), Registered(here(BRIDGE)) } {
+            assert state(cli, of) == "elsewhere"
+            if !sets(cli, true, of).ends_with("has a form that has to be changed by hand.") { std.test.fail_msg(text) }
+            assert read(system, path) == text && !outside.asked(system).any({ line => line.starts_with("write") })
+            // Taking it out is still one press.
+            assert sets(cli, false, of) == "" && state(cli, of) == "missing"
+        } }
+    }
+}
+
+test "when Claude Code took the old entry out and doesn't add the new one, that is said" {
+    let was: str = "{\"mcpServers\":{\"hex\":{\"command\":\"/old\"}}}"
+    let well: outside.Ran = outside.Ran { status: 0, output: "", errors: "" }
+    let no: outside.Ran = outside.Ran { status: 1, output: "", errors: "no room" }
+    let cases: Vec<(str, Vec<outside.Ran>, Option<outside.Fault>, str, u64)> = [
+        (was.clone(), [well.clone(), no.clone()], .None, "Claude Code didn't change them. The old entry is out, and the new one isn't in. | no room", 2)
+        (was.clone(), [well.clone()], .Some(.TimedOut), "Claude Code didn't answer in time. It may have changed them all the same. The old entry is out.", 2)
+        (was.clone(), [no.clone()], .None, "Claude Code didn't change them. | no room", 1), ("{}", [no.clone()], .None, "Claude Code didn't change them. | no room", 1)
+    ]
+    for (text, answers, fault, says, runs) in cases {
+        let system = Shared.new_mutex<outside.System>(outside.System {})
+        defer Shared.release_mutex<outside.System>(move system)
+        let desk = Shared.new_mutex<Desk>(Desk { answers: answers.clone(), fault })
+        defer Shared.release_mutex<Desk>(move desk)
+        write(system, "/h/.claude.json", text)
+        provide { outside.FakeSystem(system) } { provide { Plays(desk), Registered(here(BRIDGE)) } { std.test.assert_eq(says, sets(.Claude, true, .Hex), "Claude Code's own settings: $says") } }
+        assert Shared.with_mutex(desk) { mut d => d.runs.len() } == runs
+    }
 }

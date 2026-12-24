@@ -64,12 +64,18 @@ test "Hex is one switch until it is on, and then says how it stands and which fi
     assert r.outs() == "{\"Recheck\":{}} "
     r.told(.Look, "", false)
     page.settings.hex.value.enabled = true
-    r.page(page)
+    r.page(page.clone())
     assert r.says().contains("Hex 3.9.1") && r.says().contains("In ~/.codex/config.toml") && r.says().contains("Turning Hex off here leaves it in those files") && !r.says().contains("Add to Claude Code")
     r.press("Add to Codex")
     assert r.outs() == "{\"Tools\":{\"cli\":\"codex\",\"on\":true,\"of\":\"hex\"}} "
     r.told(.Tools(.Codex, .Hex), "It said no.", true)
     assert r.says().contains("It said no.")
+    r.page(data.SettingsPage { tools: [data.ToolsRow { cli: .Claude, of: .Hex, state: .Some(.Elsewhere) }], ..page.clone() })
+    assert r.says().contains("Another entry is named hex") && !r.says().contains("Repair in")
+    r.press("Replace in Claude Code")
+    assert r.outs() == "{\"Tools\":{\"cli\":\"claude\",\"on\":true,\"of\":\"hex\"}} "
+    r.told(.Tools(.Claude, .Hex), "", false)
+    r.page(page)
     r.go("mcp")
     assert !r.says().contains("It said no.") && !r.says().contains("Add to Codex") && r.says().contains("Add to Claude Code")
 }

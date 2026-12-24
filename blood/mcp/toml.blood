@@ -128,6 +128,8 @@ priv fn text_at(raw: str) -> Option<str> {
 }
 
 const CODEX_SERVERS: str = "mcp_servers"
+/// Where an entry without a program says its address. What it is then is for the user to change.
+const ADDRESSES: [str; 3] = ["url", "serverUrl", "httpUrl"]
 priv fn Item.is_ours(i: Item, name: str) -> bool { i.path.len() >= 2 && i.path[0] == CODEX_SERVERS && i.path[1] == name }
 
 /// All that is about the entry `name`, and its `key` among it. Not in a form that only a person should change.
@@ -145,7 +147,7 @@ priv fn ours_in(text: str, name: str, key: str) -> (Vec<Item>, Option<Item>) fai
     }
     (ours, value)
 }
-priv fn by_hand(name: str) -> Odd { Odd { why: "the entry \"$name\" there has a form that has to be changed by hand" } }
+fn by_hand(name: str) -> Odd { Odd { why: "the entry \"$name\" there has a form that has to be changed by hand" } }
 
 /// What the entry runs, "" when it says nothing Clawban can read or has other arguments. `.None` without one.
 fn codex_command(text: str, e: Entry) -> Option<str> fails { Odd } {
@@ -159,6 +161,8 @@ fn codex_command(text: str, e: Entry) -> Option<str> fails { Odd } {
 /// `text` with that entry. All else that the entry says stays.
 fn codex_with(text: str, e: Entry) -> str fails { Odd } {
     if codex_command(text, e)? == .Some(e.program.clone()) { return text.clone() }
+    // Codex reaches a server by its address or starts a program, never both.
+    if ours_in(text, e.name, "command")?.1.is_none() { for key in ADDRESSES { if ours_in(text, e.name, key)?.1.is_some() { fail by_hand(e.name) } } }
     // The later one comes to stand first.
     let now: str = if e.args.is_empty() { text.clone() } else { codex_set(text, e, "args", std.json.encode(e.args))? }
     now = codex_set(now, e, "command", std.json.encode<str>(e.program))?
