@@ -43,7 +43,7 @@ fn Models.reads(m: Models, thread: base.TextId<base.of.Thread>) -> bool {
 /// Takes what the chat's page says. What the user picked shows until T3 Code says something else than before.
 fn Models.has(mut m: Models, page: data.ChatPage) {
     let set = Set { model: page.model.clone(), options: page.options.clone() }
-    let pane: Option<str> = if page.thread.pane is .Some(p) { .Some(if p.model is .Some(name) && name.trim() != "" { "${app_of(p.cli)} · ${name.trim()}" } else { app_of(p.cli) }) } else { .None }
+    let pane: Option<str> = if page.thread.pane is .Some(p) { .Some(if p.model is .Some(name) && name.trim() != "" { "${p.cli.title()} · ${name.trim()}" } else { p.cli.title() }) } else { .None }
     let .Some(at) = m.at(page.thread.id.text) else {
         m.chats.push(ModelOf { key: page.thread.id.text.clone(), set: move set, pane: move pane })
         return
@@ -52,8 +52,6 @@ fn Models.has(mut m: Models, page: data.ChatPage) {
     m.chats[at].pane = move pane
     m.chats[at].settle()
 }
-
-priv fn app_of(cli: data.RexCli) -> str { match cli { .Claude => "Claude Code", .Codex => "Codex", .Agy => "Antigravity" } }
 
 priv fn ModelOf.settle(mut u: ModelOf) { if u.picked is .Some(p) && p.is_done && p.before != u.set { u.picked = .None } }
 

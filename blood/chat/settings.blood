@@ -24,9 +24,8 @@ pub fn setting_id(foot: ui.Id, key: str) -> ui.Id {
 /// Left of the send button, which keeps its place: a long name is cut to the room there is. While a picture comes the line says so instead.
 fn Screen.draw_settings(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
     let c = s.talks[s.now]
-    if c.draft.coming > 0 || s.wide <= 0.0 { return }
-    let wide = if s.readable > 0.0 { std.num.min(s.wide, s.readable) } else { s.wide }
-    let room = wide - 2.0 * EDGE - 20.0 - kit.button_width(mut v, "Send", t) - 8.0
+    if c.draft.coming > 0 || c.laid_for.w <= 0.0 { return }
+    let room = c.laid_for.w - 20.0 - kit.button_width(mut v, "Send", t) - 8.0
     // The last ones are short, so the first takes what they leave.
     for i in 1..c.settings.len() { room -= kit.button_width(mut v, c.settings[i].shown, t, true) + 4.0 }
     for i in 0..c.settings.len() {
@@ -37,11 +36,7 @@ fn Screen.draw_settings(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
 }
 
 priv fn fitting(mut v: ui.View<In>, one: Setting, room: f32, t: kit.Theme) -> str {
-    let most = one.shown.char_count()
-    let out = one.shown.clone()
-    while most > 1 && kit.button_width(mut v, out, t, one.busy || one.icon != "") > room {
-        most -= 1
-        out = base.cut(one.shown, most, true)
-    }
-    out
+    let font = t.font_in(.Meta, ui.FACE_SEMIBOLD)
+    let around = kit.button_width(mut v, one.shown, t, one.busy || one.icon != "") - v.measure_text(one.shown, font)
+    cut_to(one.shown, room - around, font, { text, font => v.measure_text(text, font) })
 }

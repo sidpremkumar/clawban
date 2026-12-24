@@ -103,8 +103,6 @@ pub struct Screen {
     outs: Vec<Out> = []
     /// Where the list is in the window.
     view: ui.Rect = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
-    /// How wide the screen is.
-    wide: f32 = 0.0
     /// The names over the box, and which has the light. `shut` is the draft it was closed for.
     listed: Vec<Name> = []
     light: u64 = 0
@@ -184,7 +182,6 @@ fn Screen.column(s: Screen, w: f32) -> f32 {
 
 /// Before a frame: lays out what is near the view, and finds what was pointed at.
 pub fn Screen.prepare(mut s: Screen, w: f32, t: kit.Theme, measure: |str, ui.Font| -> f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {
-    s.wide = w
     let now = s.now
     if s.talks[now].dressed != .Some(t.mark) {
         let new_box = s.talks[now].dressed is .None
