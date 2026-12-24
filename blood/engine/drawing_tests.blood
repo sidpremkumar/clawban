@@ -38,6 +38,8 @@ layer Moved: Keeper {
     fn save_settings(home: str, settings: json.Kept<data.Settings>, at: base.Moment) fails { data.Refused } { fail data.Refused { why: "Gone." } }
     fn folder(_home: str, _which: Which) -> files.Folder fails { data.Refused } { fail data.Refused { why: "Gone." } }
     fn put(home: str, which: Which, name: str, bytes: [u8]) -> bool fails { data.Refused } { fail data.Refused { why: "Gone." } }
+    fn read(folder: files.Folder, name: str, most: u64) -> Option<Vec<u8>> fails { files.Failed } { fail files.Failed { doing: .Load, name: name.clone(), why: .Gone } }
+    fn append(folder: files.Folder, name: str, entry: str, most: u64) fails { files.Failed } { fail files.Failed { doing: .Save, name: name.clone(), why: .Gone } }
 }
 
 priv fn drawing(play: Play) -> Came needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError } {

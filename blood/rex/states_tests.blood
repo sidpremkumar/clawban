@@ -6,7 +6,7 @@ const OF_RUST: str = "{\"agent_id\":\"cb_0123456789abcdef0123456789abcdef\",\"bl
 fn state(state: str, rest: str = "", block: str = BLOCK) -> str { "{\"agent_id\":\"$AGENT\",\"block_id\":\"$block\",\"state\":\"$state\"$rest}" }
 
 test "the state file the Rust app's hook writes is read" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         let w = World.new([])?
         defer World.close(move w)
         assert base.state_file("cb_1", "block:01-a") == "cb_1.block_01-a.json" && base.state_file("cb_1", "block:01") != base.state_file("cb_1", "block:02")
@@ -19,7 +19,7 @@ test "the state file the Rust app's hook writes is read" {
 }
 
 test "odd fields cost no more than themselves, and a secret in a message is masked" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         let w = World.new([])?
         defer World.close(move w)
         let told = "a-registered-secret"
@@ -39,7 +39,7 @@ test "odd fields cost no more than themselves, and a secret in a message is mask
 }
 
 test "a file that could be somebody else's says nothing" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         let w = World.new([])?
         defer World.close(move w)
         let there = "${w.home.path()}/states"
@@ -64,7 +64,7 @@ test "a file that could be somebody else's says nothing" {
 fn why_of<T>(got: Result<T, files.Failed>) -> Option<files.Why> { if got is .Err(e) { .Some(e.why) } else { .None } }
 
 test "a link in place of the folder is neither read nor cleared" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         let w = World.new([])?
         defer World.close(move w)
         w.states.save(base.state_file(AGENT, BLOCK), state("completed"))?
@@ -130,4 +130,17 @@ test "the first word on an end counts, and only the newest thousand are remember
     assert note_end(known, "block:0", first) == first && note_end(known, "block:0", End { code: 0, at: base.Moment { ms: 9 } }) == first
     for i in 1..1_001 { let _ = note_end(known, "block:$i", first) }
     assert end_of(known, "block:0").is_none() && end_of(known, "block:1").is_some() && end_of(known, "block:1000").is_some()
+}
+
+test "a state file that only iCloud has says nothing, and nobody waits for it" {
+    let is_away: Shared<std.sync.Mutex<bool>> = Shared.new_mutex<bool>(false)
+    defer Shared.release_mutex<bool>(move is_away)
+    provide { std.sys.Host, files.InCloud(base.state_file(AGENT, BLOCK), is_away) } {
+        let w = World.new([])?
+        defer World.close(move w)
+        w.states.save(base.state_file(AGENT, BLOCK), state("completed"))?
+        assert said(w.states, w.secrets, AGENT, BLOCK).is_some()
+        Shared.with_mutex(is_away) { mut a => a = true }
+        assert said(w.states, w.secrets, AGENT, BLOCK) == .None
+    }
 }

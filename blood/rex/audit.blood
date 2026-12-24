@@ -26,7 +26,7 @@ fn Entry.of(event: str, pane: data.RexPane) -> Entry {
 
 /// Adds a line. The lock keeps two from writing at once. A log that can't be written never stops the work it is about.
 fn Entry.note(move entry: Entry, state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, logs: files.Folder)
-    needs { std.sys.Fs, std.sys.Clock } {
+    needs { std.sys.Fs, std.sys.Clock, files.Notes } {
     entry.ts = base.Moment.at(std.sys.Clock.wall()).text()
     let line = cleaned(secrets, .Some(std.json.encode<Entry>(entry))) ?? ""
     Shared.with_mutex(state) { mut _known => let _ = try { logs.unlinked()?.append(LOG, line, MOST_LOG)?; true } catch { files.Failed { .. } => false } }
@@ -34,7 +34,7 @@ fn Entry.note(move entry: Entry, state: Shared<std.sync.Mutex<Known>>, secrets: 
 
 /// Writes down that somebody was refused a tool.
 pub fn note_denied(what: data.Denial, state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, logs: files.Folder)
-    needs { std.sys.Fs, std.sys.Clock } {
+    needs { std.sys.Fs, std.sys.Clock, files.Notes } {
     let (role, board, card): (str, Option<base.Id<base.of.Board>>, Option<base.Id<base.of.Card>>) = match what.by {
         .User | .Agent | .Clawban => ("interactive", .None, .None)
         .Captain { board } | .MissionMate { board, .. } => ("mate", .Some(board), .None)

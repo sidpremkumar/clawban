@@ -36,7 +36,7 @@ pub fn NotSaved.text(e: NotSaved) -> str {
 
 /// The boards. Only the engine asks, once, right after `take`. After any answer but `New` and `Boards`, `save` refuses, and always
 /// to the app.
-pub fn Held.open(mut h: Held) -> data.Opened needs { std.sys.Fs } {
+pub fn Held.open(mut h: Held) -> data.Opened needs { std.sys.Fs, files.Notes } {
     h.boards = .Closed
     if !h.folder.is_same() { return .Unreadable { why: "the folder was moved" } }
     h.seen = h.look_now()
@@ -46,8 +46,8 @@ pub fn Held.open(mut h: Held) -> data.Opened needs { std.sys.Fs } {
     found
 }
 
-priv fn read_boards(folder: files.Folder) -> data.Opened needs { std.sys.Fs } {
-    let read = folder.load(BOARDS, MOST) catch { e => return .Unreadable { why: e.text() } }
+priv fn read_boards(folder: files.Folder) -> data.Opened needs { std.sys.Fs, files.Notes } {
+    let read = folder.load_here(BOARDS, MOST) catch { e => return .Unreadable { why: e.text() } }
     // It was there a moment ago.
     let .Some(bytes) = read else { return .Missing }
     boards_in(bytes)
@@ -102,12 +102,17 @@ priv fn unfit(e: std.json.Bad, bytes: [u8]) -> Unfit {
     Unfit { why: "line ${at.line}, column ${at.column} isn't what belongs there" }
 }
 
-/// Replaces the boards. When it returns, the drive has them; when it fails, the file is as it was.
+/// Replaces the boards. When it returns, the drive has them; when it fails, the file is as it was. It waits for no other computer: the first
+/// save is refused while only iCloud has the boards from before, as nobody could keep a copy of them.
 pub fn Held.save(mut h: Held, boards: json.Kept<data.Workspace>) needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NotSaved } {
     if h.boards is .Closed { fail .NotOpened }
     if !h.folder.is_same() { fail .Moved }
     if h.boards is .New && h.has_boards_now() { fail .TurnedUp }
-    if h.boards is .Open && !h.is_backed_up { let _ = h.has_backup() }
+    if h.boards is .Open && !h.is_backed_up {
+        let _ = h.has_backup()
+        // Only now, so that it is seen too when they went while the copy was made.
+        if h.folder.is_away(BOARDS) catch { e => fail unsaved(e) } { fail .Disk(files.Failed { doing: .Save, name: BOARDS, why: .Away }) }
+    }
     h.is_backed_up = true
     let written: str = h.write(BOARDS, std.json.encode<json.Kept<data.Workspace>>(boards))?
     h.boards = .Open
@@ -123,9 +128,11 @@ priv fn Held.has_boards_now(h: Held) -> bool needs { std.sys.Fs, files.Notes } {
 /// Indented, as the Rust app does. Gives what it wrote.
 fn Held.write(h: Held, name: str, text: str) -> str needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NotSaved } {
     let bytes = std.json.format_pretty_with(text, std.json.PrettyOptions { max_output: MOST }) catch { _ => fail .NoJson }
-    h.folder.save_noted(name, bytes) catch { e => fail if e.why is .Gone { NotSaved.Moved } else { NotSaved.Disk(e) } }
+    h.folder.save_noted(name, bytes) catch { e => fail unsaved(e) }
     bytes
 }
+
+priv fn unsaved(e: files.Failed) -> NotSaved { if e.why is .Gone { .Moved } else { .Disk(e.clone()) } }
 
 priv fn Held.look_now(h: Held) -> Option<std.sys.Stat> needs { std.sys.Fs } {
     try { .Some(std.sys.Fs.lstat("${h.place.path()}/$BOARDS")?) } catch { std.sys.IoError { .. } => .None }
@@ -138,7 +145,7 @@ priv fn Held.look_now(h: Held) -> Option<std.sys.Stat> needs { std.sys.Fs } {
 priv fn Held.has_backup(h: Held) -> bool needs { std.sys.Fs, std.sys.Random, files.Notes } {
     let looks = h.look_now()
     if looks is .Some(file) && looks != h.seen {
-        let now = try { h.folder.load(BOARDS, MOST)? } catch { files.Failed { .. } => .None }
+        let now = try { h.folder.load_here(BOARDS, MOST)? } catch { files.Failed { .. } => .None }
         if now is .Some(bytes) && !(boards_in(bytes) is .Boards(_)) {
             return try { h.keep_copy("workspace.unreadable-", bytes, base.Moment.at(file.modified))?; true } catch { files.Failed { .. } => false }
         }
@@ -152,7 +159,7 @@ priv fn Held.has_backup(h: Held) -> bool needs { std.sys.Fs, std.sys.Random, fil
     // Another one would take its place in iCloud, unseen.
     if h.folder.is_away(BACKUP) ?? true { return false }
     try {
-        if h.folder.load(BOARDS, MOST)? is .Some(was) {
+        if h.folder.load_here(BOARDS, MOST)? is .Some(was) {
             // Boards of an older Clawban stay somebody else's in the backup, so a start with that put in their place is a first one again.
             if h.folder.has_note(BOARDS, files.Notes.hash(was)) { h.folder.save_noted(BACKUP, was)? } else { h.folder.save(BACKUP, was)? }
         }

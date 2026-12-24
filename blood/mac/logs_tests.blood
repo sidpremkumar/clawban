@@ -10,7 +10,7 @@ layer Silences(left: Shared<std.sync.Mutex<Vec<u64>>>, is_seen: bool): Watched {
 }
 
 /// Runs the thread with these silences, one for each of the lines that come in, and then closes it as the app does when it quits.
-priv fn written(folder: files.Folder, silences: Vec<u64>, closes_first: bool, is_seen: bool = true) needs { std.sys.Host, std.tasks.Tasks, shell.Waker } {
+priv fn written(folder: files.Folder, silences: Vec<u64>, closes_first: bool, is_seen: bool = true) needs { std.sys.Host, std.tasks.Tasks, shell.Waker, files.Notes } {
     let left: Shared<std.sync.Mutex<Vec<u64>>> = Shared.new_mutex<Vec<u64>>(silences.clone())
     defer Shared.release_mutex<Vec<u64>>(move left)
     let times = std.sync.Channel.unbounded<ForLogs>()
@@ -37,7 +37,7 @@ priv fn written(folder: files.Folder, silences: Vec<u64>, closes_first: bool, is
 }
 
 test "without a folder for the logs nothing is kept, and nothing piles up" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         let left: Shared<std.sync.Mutex<Vec<u64>>> = Shared.new_mutex<Vec<u64>>([])
         defer Shared.release_mutex<Vec<u64>>(move left)
         let times = std.sync.Channel.unbounded<ForLogs>()
@@ -52,7 +52,7 @@ test "without a folder for the logs nothing is kept, and nothing piles up" {
 }
 
 test "a hang is written down with where it was and when it was over, and nothing after the app quits" {
-    provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
+    provide { files.NoNotes, std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
         let dir = std.r#test.TempDir.with_prefix("logs")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let folder = files.Folder.open(dir.join("logs")?)?
@@ -76,7 +76,7 @@ test "a hang is written down with where it was and when it was over, and nothing
 }
 
 test "the log of hangs is read by the thread that writes it, and one that can't be read says why" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { files.NoNotes, std.sys.Host, std.tasks.PoolTasks } {
         let dir = std.r#test.TempDir.with_prefix("logs")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let folder = files.Folder.open(dir.join("logs")?)?

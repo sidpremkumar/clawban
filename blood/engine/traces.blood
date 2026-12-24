@@ -87,7 +87,7 @@ fn Moves.log(mut m: Moves, at: base.Moment, line: str) { m.lines.push("${at.text
 fn Moves.write(m: Moves, home: str) -> bool needs { std.sys.Fs, Keeper } {
     if m.lines.is_empty() { return true }
     try {
-        Keeper.folder(home, .Logs)?.append("moves.log", std.text.join(m.lines, ""), MOST_LOG)?
+        Keeper.append(Keeper.folder(home, .Logs)?, "moves.log", std.text.join(m.lines, ""), MOST_LOG)?
         true
     } catch { files.Failed { .. } => false, data.Refused { .. } => false }
 }

@@ -127,7 +127,7 @@ test "on a real disk, only old ordinary files with the ending go" {
 }
 
 test "a folder known by a file in it fails once it was moved, and one in its place stays as it is" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         for is_replaced in [false, true] {
             let dir = std.r#test.TempDir.with_prefix("files")?
             defer std.r#test.TempDir.close_quiet(move dir)
@@ -175,7 +175,7 @@ test "a folder known by a file in it fails once it was moved, and one in its pla
 }
 
 test "a log grows entry by entry, which stay whole, turns over before it is too big, and a torn line spoils no other" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         let dir = std.r#test.TempDir.with_prefix("files")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let path = dir.join("logs")?
@@ -211,7 +211,7 @@ test "a log grows entry by entry, which stay whole, turns over before it is too 
 }
 
 test "a file with a dot in front is read when it is asked for as such, and no name leads out of the folder" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         let dir = std.r#test.TempDir.with_prefix("files")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let f = Folder.open(dir.join("in")?)?
@@ -223,5 +223,28 @@ test "a file with a dot in front is read when it is asked for as such, and no na
         for name in ["", ".", "..", "../.out", "./.note", ".a\0b"] { assert why(try f.load_any(name, 9)) == .Some(Failed { doing: .Load, name: name.clone(), why: .BadName }) }
         assert (try f.load_any(".link", 9)).is_err() && (try f.load(".note", 9)).is_err()
         assert why(try f.load_any(".note", 5)) == .Some(Failed { doing: .Load, name: ".note", why: .TooBig })
+    }
+}
+
+test "a file that only iCloud has is neither read nor written to, and a log gets no other in its place" {
+    let is_away: Shared<std.sync.Mutex<bool>> = Shared.new_mutex<bool>(true)
+    defer Shared.release_mutex<bool>(move is_away)
+    for name in ["a.log", ".note"] {
+        provide { std.sys.Host, InCloud("/$name", is_away) } {
+            let dir = std.r#test.TempDir.with_prefix("files")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let f = Folder.open(dir.join("in")?)?
+            std.sys.write_text(dir.join("in/$name")?, "one\n")?
+            assert why(try f.load_any(name, 9)) == .Some(Failed { doing: .Load, name: name.clone(), why: .Away })
+            if name == "a.log" { assert why(try f.append(name, "two", 100)) == .Some(Failed { doing: .Save, name: name.clone(), why: .Away }) }
+            assert std.sys.Fs.read_text(dir.join("in/$name")?)? == "one\n"
+        }
+    }
+    provide { NoNotes, std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("files")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let f = Folder.open(dir.join("in")?)?
+        std.sys.write_text(dir.join("in/.a.log.icloud")?, "x")?
+        assert why(try f.append("a.log", "two", 100)) == .Some(Failed { doing: .Save, name: "a.log", why: .Away }) && names(dir.join("in")?)? == [".a.log.icloud"]
     }
 }

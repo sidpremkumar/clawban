@@ -243,21 +243,20 @@ priv fn Owner.left_file(o: Owner, board: base.Id<base.of.Board>) -> crew.LeftFil
     let folder: files.Folder = Keeper.folder(o.home, .Digests)?
     try {
         let path: str = folder.path_of(name)?
-        let .Some(bytes) = folder.load(name, MOST_HANDOFF)? else {
-            if has_stand_in(path) { fail data.Refused { why: "The handoff in digests/$name is only in iCloud. Download it in Finder, and try again." } }
-            return crew.LeftFile { path, text: .None, at: o.seen.at }
-        }
+        let .Some(bytes) = Keeper.read(folder, name, MOST_HANDOFF)? else { return crew.LeftFile { path, text: .None, at: o.seen.at } }
         let at: base.Moment = if (try std.sys.Fs.lstat(path)) is .Ok(stat) { base.Moment.at(stat.modified) } else { o.seen.at }
         crew.LeftFile { path, text: .Some(std.text.from_utf8_lossy(bytes)), at }
     } catch {
-        files.Failed { .. } => fail data.Refused { why: "The handoff in digests/$name can't be read. Move it away, and try again." }
-        data.Refused { why, .. } => fail data.Refused { why: why.clone() }
+        files.Failed { why, .. } => fail data.Refused { why: "The handoff in digests/$name ${if why is .Away { "is only in iCloud. Download it in Finder" } else { "can't be read. Move it away" }}, and try again." }
     }
 }
 
 priv fn Owner.left_page(o: Owner, board: base.Id<base.of.Board>, seat: data.Seat) -> Option<str> needs { std.sys.Fs, Keeper } fails { data.Refused } {
     let .Some(canvas) = crew.noted_canvas(o.boards.value, board, seat) else { return .None }
-    let folder: files.Folder = Keeper.folder(o.home, .Canvases)?
+    let (folder, name): (files.Folder, str) = (Keeper.folder(o.home, .Canvases)?, "${canvas.text}.html")
     // Without it the file counts, or the one there is asked for a handoff.
-    match (try folder.load("${canvas.text}.html", MOST_BYTES)) { .Ok(.Some(page)) => .Some(std.text.from_utf8_lossy(page)), _ => .None }
+    let page: Option<Vec<u8>> = Keeper.read(folder, name, MOST_BYTES) catch {
+        files.Failed { why, .. } => if why is .Away { fail data.Refused { why: "The handoff in canvases/$name is only in iCloud. Download it in Finder, and try again." } } else { .None }
+    }
+    page.map({ move html => std.text.from_utf8_lossy(html) })
 }
