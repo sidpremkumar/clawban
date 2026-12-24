@@ -59,7 +59,7 @@ The last two columns are filled in as each step closes.
 | Step | Product code | Tests | Product code, counted | Tests, counted |
 | --- | ---: | ---: | --- | --- |
 | [1 Measuring](#1-measuring) | 0 | 1,280 | | |
-| [2 Window](#2-window) | 14,744 | 12,481 | | |
+| [2 Window](#2-window) | 14,744 | 12,486 | | |
 | [3 Board and chat](#3-board-and-chat) | 7,702 | 6,220 | | |
 | [4 Early proofs](#4-early-proofs) | 0 | 0 | 2,361 | 1,093 |
 | [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 7,545 | 4,809 | | |
@@ -69,7 +69,7 @@ The last two columns are filled in as each step closes.
 | [9 iPhone](#9-iphone) | 4,423 | 2,291 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 1,900 | 440 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 660 | 0 | | |
-| **Total** | **102,076** | **88,199** | | |
+| **Total** | **102,076** | **88,204** | | |
 
 Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
 and 40,000 stands. Another 250 came from step 8's tests: 125 for measuring only when nobody is at the Mac, and 125 for memory
@@ -166,7 +166,7 @@ This file, the [trial report](docs/go-no-go.md), the measuring script, the Rust 
 
 ### 2 Window
 
-*Budget: 14,744 lines, 12,481 of tests.*
+*Budget: 14,744 lines, 12,486 of tests.*
 
 Only the foundations it needs (ids, time, theme, checks and test harness), our own loop, menus and right click, the native composer, the
 web view, scroll bars and bounce, focus and VoiceOver, and displays that aren't 2x. One card owns start time, start and drag peaks, and
