@@ -236,6 +236,14 @@ pub fn CardRow.is_held(row: CardRow, at: base.Moment) -> bool { if row.held_unti
 /// What the card asks of the user at that moment. Screens use this and not `needs`.
 pub fn CardRow.asks(row: CardRow, at: base.Moment) -> Option<Needs> { if row.is_held(at) { .None } else { row.needs } }
 
+/// What it waits for in a few words, once it does: what its agent said, or that it is the user's turn.
+pub fn CardRow.waits_for(row: CardRow) -> str {
+    match row.needs { .Some(.Answer) => row.says.clone() ?? "Agent waiting", .Some(.Failed) => row.says.clone() ?? "Agent failed", _ => "Agent finished, your turn" }
+}
+
+/// What a mission that pauses waits for.
+pub fn continues(wave: u32, stages: Vec<str>) -> str { if stages.len() == 1 { "Continue ${stages[0]}" } else { "Continue Wave $wave" } }
+
 /// Whether its agent finished lately and the user hasn't seen it.
 pub fn CardRow.has_news(row: CardRow, at: base.Moment) -> bool {
     if row.finished_at is .Some(finished) { at.since(finished).ms < UNREAD_FINISH_MS } else { false }
