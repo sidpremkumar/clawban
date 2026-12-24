@@ -29,7 +29,7 @@ line here is open**, that is until every line says "merged".
 | Filing an agent's thread away while its forks stay | 6 | 6c, 6d | not begun | – |
 | The first start in the folder of an older Clawban: a copy first, nothing old goes out by itself, and the way back. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | in review | – |
 | An engine that keeps dying: when it isn't started again, a quiet start, and why one didn't start. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | not begun | – |
-| Which board syncs an issue, and whether an issue that was found fits the board | 6 | 6g | in PR #NUM | – |
+| Which board syncs an issue, and whether an issue that was found fits the board | 6 | 6g | in PR #738 | – |
 | What an agent waits with reaches the Bridge and its card | 6 | 6f | merged | – |
 | The card's page says which card its own is part of | 6 | 3c | merged | – |
 | The settings say which model a project starts with | 6 | 6e | merged | – |
@@ -96,7 +96,7 @@ line here is open**, that is until every line says "merged".
 | The rows to pick a model from, for every screen that asks for one | 8 | 3c | merged | – |
 | The rows to pick a project, a repository or a folder from | 8 | 6g | merged | 59 / 32 |
 | The rows to pick labels from | 8 | 3c | merged | 45 / 20 |
-| Board settings | 8 | 6g | in PR #NUM | 1,900 / 600 |
+| Board settings | 8 | 6g | in PR #738 | 1,900 / 600 |
 | "Color columns by status" in Settings colors the columns and cards of the board | 8 | 6g | in PR #NEXT | 5 / 15 |
 | A captain who has no place to work leads to the board's settings, from its panel | 8 | 6g | in PR #NEXT | 5 / 10 |
 | Clove for a board in T3 Code: the switch in its settings, and why there is none: Clove isn't installed, or the repository's `t3.json` has a command of its own or can't be read | 8 | 6g | in PR #NEXT | 90 / 70 |
@@ -104,8 +104,8 @@ line here is open**, that is until every line says "merged".
 | The settings for links say which of the apps aren't on this Mac | 8 | 6g | in PR #NEXT | 40 / 25 |
 | Return in the search of Settings asks Claude when nothing was found, and Claude's first answer opens by itself | 8 | 6g | in PR #NEXT | 10 / 15 |
 | "Cards at work stand out" in Settings changes how a card with a working agent looks | 8 | 6g | in PR #NEXT | 20 / 15 |
-| Settings show which of Clawban's files need the user, and "Check Again" tries to save them once more | 8 | 6g | not begun: B | 45 / 40 |
-| An address for a board's icon shows its picture before Save | 8 | 6g | not begun: B | 90 / 60 |
+| Settings show which of Clawban's files need the user, and "Check Again" tries to save them once more | 8 | 6g | in PR #NEXT | 45 / 40 |
+| An address for a board's icon shows its picture before Save | 8 | 6g | in PR #NEXT | 90 / 60 |
 | Settings: whether macOS lets Clawban notify, asking for it, and a test notification | 8 | 6f | not begun: B | – |
 | The board in the app's window: its cards as the engine has them, and what the user does with them goes to the engine | 8 | 3b | merged | – |
 | The other screens in the app's window: the Bridge, Missions and Settings | 8 | 3b | being built: the Bridge and Missions are merged, Settings is in PR #700 | – |
@@ -140,7 +140,7 @@ line here is open**, that is until every line says "merged".
 | The first board of a new user, with its two hints | 6 | 6a | in PR #NNN | – |
 | The sheet for a new card, the board's counts with their popovers, and the filter by mission, also when the Missions screen asks for one mission's cards | 8 | 6a | merged | 265 / 85 |
 | The question before a board is completed, with what will be settled and what is skipped | 8 | 6g | merged | 75 / 30 |
-| Where a link opens, as the settings `links` say: Linear's pages and pull requests, in the browser, in an app or at the user's own address | 8 | 6g | in PR #NUM | – |
+| Where a link opens, as the settings `links` say: Linear's pages and pull requests, in the browser, in an app or at the user's own address | 8 | 6g | in PR #738 | – |
 | Pull requests: their pages and lists | 8 | 6d | being built | 3,000 / 889 |
 | Quick add from the menu bar, with the board picked in it | 8 | 6e | merged | 234 / 152 |
 | Threads that no card has, found by their titles: the engine's part | 8 | 6h | merged | – |
@@ -160,15 +160,15 @@ line here is open**, that is until every line says "merged".
 | An agent opens in its own app: T3 Code, or the browser without it, and Rex | 8 | 6a | in PR #NNN | – |
 | A trial by hand: a press opens the thread in T3 Code, in the browser on a Mac without T3 Code, and the pane in Rex; without Rex.app the window says so | 12 | Open | not begun | – |
 | New Session: files and pictures that go with the prompt | 8 | 6a | in PR #NNN | – |
-| A picture as a board's icon: choosing one, its preview, and showing it wherever the icon is | 8 | 6g | in PR #NUM | – |
-| A board's icon that is an animated GIF moves | 8 | 6g | in PR #NUM | – |
+| A picture as a board's icon: choosing one, its preview, and showing it wherever the icon is | 8 | 6g | in PR #738 | – |
+| A board's icon that is an animated GIF moves | 8 | 6g | in PR #738 | – |
 | New Session: the form for a board filled in for a suggested project | 8 | 6g | merged | – |
 | New Session: the form for a board | 8 | 6g | merged | |
 | Worktrees, with Sweep | 8 | 6g | merged | 170 / 70 for the screen |
 | Mac notifications, what a click on one opens, the number in the Dock, and sounds | 8 | 6c | merged | 250 / 80 |
 | The menu bar item with its popover | 8 | 6e | merged | 180 / 50 |
 | Where a `clawban://` link and Back and Forward lead | 8 | 6c | merged | 120 / 40 |
-| A `clawban://` link to a mission opens it on its board | 8 | 6g | in PR #NUM | – |
+| A `clawban://` link to a mission opens it on its board | 8 | 6g | in PR #738 | – |
 | The length and the still picture of a video in a chat | 8 | 3b | not begun | 80 / 25 |
 | The texts for a bug report and for a chat's debug text | 8 | 6c | not begun | 100 / 30 |
 | The log of pull request events for each coordinator, which a chat's debug text shows | 8 | 6c | not begun | 60 / 20 |

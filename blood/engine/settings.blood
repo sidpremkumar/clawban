@@ -5,16 +5,18 @@ namespace engine
 const NOT_YET: str = "Clawban's engine can't do that yet."
 const ONLY_THE_USER: str = "Only the user changes how Clawban is set up."
 
-/// Changes the settings that `asks` change, and gives what came of each, by its place. Every other ask is left out.
+/// Changes the settings that `asks` change, saves again where one asks for that, and gives what came of each, by its place. Every other ask is left out.
 ///
 /// The memory follows the disk: when a save fails that one is refused, and everybody goes on with the settings as they were.
 fn Owner.choose(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Map<u64, Result<data.Answer, data.Refused>> needs { data.BoardRules, Keeper } {
     let out: Map<u64, Result<data.Answer, data.Refused>> = Map.new()
     for i in 0..asks.len() {
-        if asks[i].command is .App(.Set { key, value }) {
-            let came: Result<(), data.Refused> = if asks[i].by == .User { try o.set(key, value, at) } else { .Err(data.Refused { why: "Only the user changes a setting." }) }
-            out.insert(i, match came { .Ok(_) => .Ok(data.Answer { made: [], notes: [] }), .Err(why) => .Err(why.clone()) })
+        let came: Result<(), data.Refused> = match asks[i].command {
+            .App(.Set { key, value }) => if asks[i].by == .User { try o.set(key, value, at) } else { .Err(data.Refused { why: "Only the user changes a setting." }) }
+            .App(.SaveAgain) => if asks[i].by == .User { try o.save_again(at) } else { .Err(data.Refused { why: ONLY_THE_USER.clone() }) }
+            _ => continue
         }
+        out.insert(i, match came { .Ok(_) => .Ok(data.Answer { made: [], notes: [] }), .Err(why) => .Err(why.clone()) })
     }
     out
 }
@@ -25,7 +27,7 @@ priv fn Owner.set(mut o: Owner, key: str, value: str, at: base.Moment) needs { d
     if next == o.settings { return }
     may_start_with(o.settings.value, next.value)?
     if (try Keeper.save_settings(o.home, next, at)) is .Err(why) {
-        o.settings_trouble = .Some(data.Trouble { since: if o.settings_trouble is .Some(old) { old.since } else { at }, text: why.why.clone() })
+        o.settings_trouble = .Some(still(o.settings_trouble, why, at))
         o.tell([.Health])
         fail why
     }
@@ -39,6 +41,27 @@ priv fn Owner.set(mut o: Owner, key: str, value: str, at: base.Moment) needs { d
     o.tell([.Settings])
     if o.settings_trouble.take().is_some() { o.tell([.Health]) }
     if o.sidebar_changed() { o.tell([.Boards]) }
+}
+
+/// A save that failed: since when, and why the last time.
+priv fn still(was: Option<data.Trouble>, why: data.Refused, at: base.Moment) -> data.Trouble { data.Trouble { since: if was is .Some(old) { old.since } else { at }, text: why.why.clone(), in_files: true } }
+
+/// The boards and the settings as they are in memory, put on the disk again where that failed last time. The one doesn't wait for the other.
+priv fn Owner.save_again(mut o: Owner, at: base.Moment) needs { Keeper } fails { data.Refused } {
+    if o.trouble.is_none() && o.settings_trouble.is_none() { return }
+    let failed: Option<data.Refused> = .None
+    if o.trouble.is_some() {
+        let came = try Keeper.save(o.home, o.boards)
+        o.trouble = if came is .Err(why) { .Some(still(o.trouble, why, at)) } else { .None }
+        failed = came.err()
+    }
+    if o.settings_trouble.is_some() {
+        let came = try Keeper.save_settings(o.home, o.settings, at)
+        o.settings_trouble = if came is .Err(why) { .Some(still(o.settings_trouble, why, at)) } else { .None }
+        if came is .Err(why) && failed is .None { failed = .Some(why) }
+    }
+    o.tell([.Health])
+    if failed is .Some(why) { fail why }
 }
 
 /// An agent never starts with what `rex.allowed` leaves out, so nothing of that is added to the settings. What is there already may stay or go.

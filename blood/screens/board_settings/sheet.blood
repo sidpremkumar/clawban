@@ -20,6 +20,8 @@ const SYMBOLS: [str; 22] = [
     AddRepo { folder: str }
     /// One picture on this Mac, for `chose`.
     ChooseImage
+    /// `AppCommand.FetchIcon`, for the engine. Its answer goes to `fetched`.
+    FetchImage { url: str }
     /// The app asks the user first, as for a board in the sidebar. The sheet is closed.
     Delete { board: base.Id<base.of.Board> }
     Settings
@@ -54,7 +56,7 @@ pub enum In {
     Symbol { ix: u64 }
     Emoji { what: kit.FieldIn }
     Address { what: kit.FieldIn }
-    ChooseImage
+    ChooseImage, FetchImage
     Review
     TellsCaptain
     /// What was done in the native box of the captain's instructions, and that Tab came to it.
@@ -92,6 +94,9 @@ pub struct Screen {
     pub face: Option<kit.BoardIcon> = .None
     /// The path of a chosen one that can't be shown.
     pub unshown: str = ""
+    /// The address whose picture is being fetched, and why the last one didn't come.
+    fetching: str = ""
+    no_image: str = ""
     pub outs: Vec<Out> = []
     settings: data.Settings
     revision: u64
@@ -302,11 +307,33 @@ pub fn Screen.answered(mut s: Screen, why: str) {
 /// The picture the user chose, by its whole path.
 pub fn Screen.chose(mut s: Screen, path: str) {
     s.draft.icon = .Image
+    s.drops_image()
     s.draft.file = path.clone()
     s.unshown = ""
     s.face = .None
     s.draft.address = ui.TextField {}
 }
+
+/// The picture at `url` as a copy on this Mac, or why there is none. One for an address that isn't there any more is left alone.
+pub fn Screen.fetched(mut s: Screen, url: str, came: Result<str, str>) {
+    if s.fetching != url { return }
+    s.fetching = ""
+    match came {
+        .Ok(path) => {
+            s.draft.file = path.clone()
+            s.unshown = ""
+            s.face = .None
+        }
+        .Err(why) => s.no_image = why.clone()
+    }
+}
+fn Screen.drops_image(mut s: Screen) {
+    s.draft.file = ""
+    s.fetching = ""
+    s.no_image = ""
+}
+/// Its picture can be fetched now.
+fn Screen.can_fetch(s: Screen) -> bool { s.fetching == "" && s.draft.file == "" && data.is_web(s.draft.address.value.trim()) }
 
 /// Its window closes and the sheet stays: `dress` brings the box back with what was written in it.
 pub fn Screen.leave(mut s: Screen) {
@@ -394,7 +421,7 @@ pub fn Screen.on(mut s: Screen, move input: In, t: kit.Theme, mut cmds: ui.Cmds<
         .Emoji { what: .Change { change } } => { let _ = s.draft.emoji.apply_change(change) }
         .Address { what: .Change { change } } => {
             let _ = s.draft.address.apply_change(change)
-            s.draft.file = ""
+            s.drops_image()
         }
         .ColumnName { column, what: .Change { change } } => if s.draft.at(column) is .Some(at) { let _ = s.draft.columns[at].name.apply_change(change) }
         .Name { what: .Submit } | .Emoji { what: .Submit } | .Address { what: .Submit } | .Save => s.save()
@@ -405,6 +432,11 @@ pub fn Screen.on(mut s: Screen, move input: In, t: kit.Theme, mut cmds: ui.Cmds<
         }
         .Symbol { ix } => s.draft.symbol = SYMBOLS[ix].clone()
         .ChooseImage => s.outs.push(.ChooseImage)
+        .FetchImage => if s.can_fetch() {
+            s.no_image = ""
+            s.fetching = s.draft.address.value.trim().clone()
+            s.outs.push(.FetchImage { url: s.fetching.clone() })
+        }
         .Review => s.draft.is_review = !s.draft.is_review
         .TellsCaptain => s.draft.tells_captain = !s.draft.tells_captain
         .Typed { heard } => { let _ = s.text.hear(move heard, false) }

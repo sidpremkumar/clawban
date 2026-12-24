@@ -77,6 +77,35 @@ test "a setting that can't be saved is refused, stays as it was and is told as a
     }
 }
 
+priv fn saving(by: data.Caller) -> data.Ask { data.Ask { change: "again", by, command: .App(.SaveAgain) } }
+
+test "what couldn't be saved is saved once more when the user asks for it, the boards and the settings each for themselves" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        let _ = o.act(asking("a", "Prune"), AT)?
+        // With nothing wrong nothing is written and nobody hears of it.
+        std.sys.Fs.remove_tree(FOLDER)?
+        let last: u64 = o.last()
+        assert o.act(saving(.User), AT)? == data.Answer { made: [], notes: [] } && o.last() == last && !std.sys.Fs.exists("$FOLDER/$FILE")?
+        assert why(try o.act(asking("b", "Mow"), AT)).starts_with("Nothing was changed.")
+        std.sys.Fs.make_dir_all("$SAVED/in the way")?
+        assert why(try o.act(setting("rex.enabled", "true"), AT)).starts_with("Nothing was changed.")
+        let later: base.Moment = base.Moment { ms: AT.ms + 1 }
+        for by in agents() { assert why(try o.act(saving(by), later)) == ONLY_THE_USER }
+        // The settings are still in the way. The boards needn't wait for that.
+        let _ = files.Folder.open(FOLDER)?
+        std.sys.Fs.make_dir_all("$SAVED/in the way")?
+        assert why(try o.act(saving(.User), later)).starts_with("Nothing was changed.")
+        let .Health(left) = o.read(.Health)? else { assert false; return }
+        assert left.len() == 1 && left[0].since == AT && left[0].in_files && o.trouble.is_none() && titles(opened("two")?) == titles(o)
+        std.sys.Fs.remove_tree(SAVED)?
+        let _ = o.act(saving(.User), later)?
+        let .Health(none) = o.read(.Health)? else { assert false; return }
+        assert none.is_empty() && o.news("one", o.last() - 1).events == [.Changed(.Health)]
+        assert std.json.decode<json.Kept<data.Settings>>(std.sys.Fs.read_text(SAVED)?)? == o.settings && !o.settings.value.rex.value.enabled
+    }
+}
+
 test "only the user has Clawban set up outside, no rule is asked, and what nobody built yet is refused" {
     provide { files.Fake, Titles } {
         let o: Owner = opened("one")?

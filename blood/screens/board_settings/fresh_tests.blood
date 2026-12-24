@@ -63,7 +63,10 @@ test "a day's board is named after its day until the user names it, and what the
     assert made(f, d, "Sail").contains("Sail")
     d.icon = .Image
     d.address.set("https://example.com/a.png")
-    assert f.wrong(d).starts_with("Give it an icon from the web once it is there")
+    assert f.wrong(d).starts_with("Press Show Picture first")
+    d.file = "/copies/icon-1.img"
+    assert f.wrong(d) == ""
+    d.file = ""
     // Back to one of the user's own: what was filled in goes again.
     d.icon = .Emoji
     d.name.set(f.named)

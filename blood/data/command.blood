@@ -52,8 +52,8 @@ pub fn Command.takes_long(command: Command) -> bool {
         }
         // The user signs in, in the browser, or gives it up. A key is tried first, and put away outside the boards.
         .App(what) => match what {
-            .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck | .ConnectT3 | .AddRepo { .. } | .FindSetting { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } => true
-            .Set { .. } | .Look { .. } | .Open { .. } | .Reread { .. } => false
+            .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck | .ConnectT3 | .AddRepo { .. } | .FindSetting { .. } | .FetchIcon { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } => true
+            .Set { .. } | .SaveAgain | .Look { .. } | .Open { .. } | .Reread { .. } => false
         }
         // A project in Linear, an icon from the web, or worktrees.
         .Board(what) => what is .Sweep { .. } || what.asks_first()
@@ -519,11 +519,17 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
     /// Puts Clawban's hook into the settings of a command line, so that its agents in Rex say how they are doing, or takes it out.
     RexHook { cli: RexCli, on: bool }
     Clove { folder: str, on: bool }
+    /// Saves the boards and the settings once more, those of them that couldn't be saved last time. Only the app sends it, when the user
+    /// presses the button.
+    SaveAgain
     /// Has the repository that this folder is in among those a board can use, on every board. Only the app sends it.
     AddRepo { folder: str }
     /// Asks the user's Claude Code which sections of the settings fit these words; `notes` has their ids. Only the app sends it, when the
     /// user presses the button.
     FindSetting { words: str }
+    /// Fetches the picture at an address in the web, to look at before it is a board's icon. `notes` has the path of a copy, which stays for a
+    /// week. Only the app sends it, when the user presses the button.
+    FetchIcon { url: str }
 }
 
 /// What happened on a card between two looks, and wasn't so already when Clawban began to look. Who hears of it, and in which

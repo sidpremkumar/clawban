@@ -218,7 +218,7 @@ priv fn Owner.saves(mut o: Owner, moves: Moves, move next: json.Kept<data.Worksp
 fn Owner.commit(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.Moment) -> Option<data.Refused> needs { Rules, Saves } {
     note_removals(o.boards.value, mut next)
     if (try Keeper.save(o.home, next)) is .Err(why) {
-        o.trouble = .Some(data.Trouble { since: if o.trouble is .Some(old) { old.since } else { at }, text: why.why.clone() })
+        o.trouble = .Some(data.Trouble { since: if o.trouble is .Some(old) { old.since } else { at }, text: why.why.clone(), in_files: true })
         o.tell([.Health])
         return .Some(why)
     }
@@ -561,7 +561,7 @@ pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails 
             let troubles: Vec<data.Trouble> = []
             for trouble in [o.trouble.clone(), o.settings_trouble.clone()] { if trouble is .Some(one) { troubles.push(one.clone()) } }
             if o.left_behind is .Some(trouble) { troubles.push(trouble.clone()) }
-            if o.without_notes is .Some(since) { troubles.push(data.Trouble { since, text: "The disk with your boards can't mark what this Clawban wrote. If another Clawban saves there, or a save is cut off, the next start holds back what is under way and makes a further copy." }) }
+            if o.without_notes is .Some(since) { troubles.push(data.Trouble { since, text: "The disk with your boards can't mark what this Clawban wrote. If another Clawban saves there, or a save is cut off, the next start holds back what is under way and makes a further copy.", in_files: true }) }
             if o.dry_run is .Some(since) { troubles.push(data.Trouble { since, text: "Nothing is done outside, this is a dry run: messages to captains, minions and mission mates aren't sent either." }) }
             for trouble in undelivered(o.boards.value) { troubles.push(trouble.clone()) }
             // In a dry run nobody can start, and one line says so.

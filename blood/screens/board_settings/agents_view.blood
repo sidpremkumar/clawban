@@ -90,7 +90,8 @@ priv fn draw_place(mut v: ui.View<In>, s: Screen, is_rex: bool, t: kit.Theme) {
         draw_trouble(mut v, "no-projects", no_projects, t)
         if a.projects is .Some(all) && all.is_empty() { draw_note(mut v, "none", "T3 Code has no projects. Add the repository there first.", t) }
     } else if s.no_repo != "" { draw_note(mut v, "no-repo", s.no_repo, t, .RedText) }
-    if !is_rex && a.look is .Some(it) && !it.is_git { return draw_note(mut v, "no-git", "This folder isn't a git repository, so its agents work in the folder itself, all of them in the same files.", t) }
+    let has_no_git = if a.look is .Some(it) { !is_rex && !it.is_git } else { false }
+    if has_no_git { return draw_note(mut v, "no-git", "This folder isn't a git repository, so its agents work in the folder itself, all of them in the same files.", t) }
     draw_switch(mut v, "worktrees", "Give each agent its own worktree", a.worktrees
         if a.worktrees { "Agents work on a new branch in a new worktree off the base branch." } else { "Agents work in the folder itself, with no new branch or worktree." }, t, .Worktrees)
     if !a.worktrees { return }

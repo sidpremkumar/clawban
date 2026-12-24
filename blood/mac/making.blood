@@ -36,6 +36,8 @@ pub struct Making {
     /// The commands that make the form's board and take its folder as a repository.
     makes: Option<u64> = .None
     adds: Option<u64> = .None
+    /// The pictures from the web that the form waits for. They stay here when it closes, since nobody else says how they went.
+    fetches: Vec<(u64, str)> = []
     /// The lists that one of them waits for.
     lists: Vec<data.Source> = []
     settings: Option<data.SettingsPage> = .None
@@ -180,6 +182,10 @@ fn Window.making_went(mut w: Window, n: u64, how: Ended) -> bool {
         for s in mut w.making.session { return s.went(own, how.plain()) && is_bad }
         return false
     }
+    if w.making.fetches.view_of().find_index({ one => one.0 == n }) is .Some(i) && w.making.fetches.try_remove(i) is .Some((_, url)) {
+        for f in mut w.making.form { f.fetched(url, picture_in(how)) }
+        return true
+    }
     let why = how.why()
     let (makes, adds) = (w.making.makes == .Some(n), w.making.adds == .Some(n))
     if !makes && !adds { return false }
@@ -286,6 +292,10 @@ fn Mac.heed_making(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
             }
             .Box { slot, order } => a.asks.push(.Box { win: .Main, slot, order: order.clone() })
             .ChooseImage => a.window.ask_folder(.NewIcon)
+            .FetchImage { url } => {
+                a.window.act(.App(.FetchIcon { url: url.clone() }))
+                a.window.making.fetches.push((a.window.count, url.clone()))
+            }
             .Settings => a.window.prefs.to = .Some("linear")
             .Web { url } => a.window.open_web(url)
             .Copy { text } => a.asks.push(.Copy { text: text.clone() })
