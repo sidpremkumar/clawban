@@ -183,10 +183,19 @@ test "an app that isn't there has nobody at work only while no card and no seat 
                 if one == 0 { on_card.cards.push(card) } else { other.cards.push(card) }
             }
             in_seat.boards[0].value.minion = .Some(json.keep(data.Coordinator { runtime: .Some(app), started_at: at, thread_id: id("t-2") }))
+            // The mates of missions that are over, one that is settled, and one whose board isn't there any more were there too.
+            let cases: Vec<(Option<data.Workspace>, bool)> = [(.Some(empty.clone()), false), (.Some(other), false), (.Some(on_card), true), (.Some(in_seat), true), (.None, true)]
+            let gone = base.Id<base.of.Board> { uuid: std.Uuid { hi: 1, lo: 9 } }
+            for (phase, settled, board) in [(data.Phase.Done, false, home), (.Cancelled, false, home), (.Build, true, home), (.Build, false, gone), (.Done, true, gone)] {
+                let boards: data.Workspace = empty.clone()
+                let mate: data.Coordinator = data.Coordinator { runtime: .Some(app), settled: .Some(settled), started_at: at, thread_id: id("t-3") }
+                boards.missions.insert(board.text(), [json.keep(data.Mission { goal: "Grow", id: base.Id<base.of.Mission> { uuid: std.Uuid { hi: 1, lo: 4 } }, mate: .Some(json.keep(mate)), phase, title: "Grow" })])
+                cases.push((.Some(boards), true))
+            }
             // T3's database is gone, or Rex's command. The other one answers.
             let why: str = if app == .T3 { "T3 Code's database isn't where it was." } else { "Rex's command isn't where it was." }
             // Boards that can't be read tell nothing, so everything stays.
-            for (boards, stays) in [(Option<data.Workspace>.Some(empty.clone()), false), (.Some(other), false), (.Some(on_card), true), (.Some(in_seat), true), (.None, true)] {
+            for (boards, stays) in cases {
                 let b = Both.new(outside.Known { at_work: [mine.clone()], fails: if app == .T3 { [("agents.at_work", down(.NotReady))] } else { [] } }, outside.System { ran: if app == .T3 { [says("{\"sessions\":[]}")] } else { [] } })?
                 defer Both.close(move b)
                 Shared.with_mutex(b.boards) { mut p => p.pages = if boards is .Some(all) { [(.Everything, .Everything(all.clone()))] } else { [] } }

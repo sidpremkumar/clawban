@@ -33,11 +33,16 @@ fn panes_on(boards: data.Workspace) -> Vec<(data.RexPane, str)> {
     out
 }
 
-/// Whether an agent of any card, or of any seat, is in that app. Also when the boards can't be read, as then nobody knows.
+/// Whether an agent of any card, or of any seat, is or was in that app: also one that is settled, and the mate of a mission that is over or
+/// whose board isn't there any more. Also when the boards can't be read, as then nobody knows.
 fn is_used(app: data.Runtime) -> bool needs { data.Engine } {
     let page: Option<data.Page> = try data.Engine.read(.Everything)
     let .Some(.Everything(boards)) = page else { return true }
-    boards.cards.any({ c => if c.value.agent is .Some(agent) { agent.value.runs_in() == app } else { false } }) || boards.boards.any({ b => boards.seats_on(b.value.id).any({ one => one.1.runs_in() == app }) })
+    if boards.cards.any({ c => if c.value.agent is .Some(agent) { agent.value.runs_in() == app } else { false } }) { return true }
+    let seats: Vec<Option<json.Kept<data.Coordinator>>> = []
+    for board in boards.boards { seats.push(board.value.captain.clone()); seats.push(board.value.minion.clone()) }
+    for (_, all) in boards.missions { for mission in all { seats.push(mission.value.mate.clone()) } }
+    seats.any({ one => if one is .Some(who) { who.value.runs_in() == app } else { false } })
 }
 
 priv fn repository(rex: Option<json.Kept<data.RexWorkspace>>, t3: Option<json.Kept<data.T3Workspace>>) -> str {
