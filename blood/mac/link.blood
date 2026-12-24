@@ -218,8 +218,7 @@ fn read_pages(wants: std.sync.Channel<Need>, came: std.sync.Channel<Came>) needs
                 .News(news) => pages.heard(news)
                 .Shown(reads) => {
                     // What left the screen is read anew when it is back, also if both came while another page was read.
-                    pages.held.retain { h => reads.contains(h.read) }
-                    pages.unread.retain { u => reads.contains(u.read) }
+                    pages.keep(reads)
                     refused.retain { u => reads.contains(u.read) }
                     shown = reads.clone()
                 }
