@@ -19,7 +19,9 @@ static NSView *g_box;
 NSWindow *shell_window(uint64_t host) { return host ? g_window : nil; }
 void shell_wake(void) {}
 void shell_hold(void) {}
-void shell_slot_put(uint64_t host, uint32_t slot, NSView *view) { (void)host, (void)slot, g_box = view, [g_window.contentView addSubview:view]; }
+// Not the view beside it that takes what is dropped on the rest of a chat.
+void shell_slot_put(uint64_t host, uint32_t slot, NSView *view) { (void)host; if (!(slot >> 31)) g_box = view, [g_window.contentView addSubview:view]; }
+bool shell_slot_covered(NSView *view) { (void)view; return false; }
 
 // What another app promises: macOS itself only has it written during a real drag. Nameless ones fail.
 @interface Promised : NSFilePromiseReceiver
