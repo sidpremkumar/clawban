@@ -438,6 +438,79 @@ test "a real click opens one link, whatever the page does with the event, and no
     }
 }
 
+test "what the app calls in a page is no press of the user's, so the page may copy only after a real one" {
+    provide { Native, RunLoop, Objects } {
+        let window = Objects.ask(Objects.class(c"NSWindow"), Objects.selector(c"new"))
+        let content = Objects.ask(window, Objects.selector(c"contentView"))
+        // It only asks whether it may: nothing in here copies.
+        let may = "const may = () => say([navigator.userActivation.isActive, navigator.userActivation.hasBeenActive, document.queryCommandEnabled('copy')].join())"
+        // Both before it is there and after, with what the app tells a canvas and what it asks of any page.
+        let page = open("<style>p { position: fixed; inset: 0 }</style><p>x</p><script>$may; window.board = () => { may(); setTimeout(may) }; addEventListener('click', may)</script>")
+        Objects.give(content, Objects.selector(c"addSubview:"), page)
+        tell("board", "{\"cards\":7}")
+        for is_there in [false, true] {
+            if is_there {
+                for down in [1u64, 0] { Native.pages_command(down) }
+                tell("board", "{\"cards\":8}")
+            }
+            // That it is there is told somewhere between.
+            for _ in 0..2 { assert until(said("false,false,false")).all({ one => one is .Loaded { .. } }) }
+        }
+        click(page)
+        assert until(said("true,true,true")).is_empty()
+        Native.page_keep(HOST, [])
+    }
+}
+
+/// How many have connected since the last time.
+priv fn heard(listener: std.os.Fd) -> u64 needs { std.sys.Net } {
+    let n: u64 = 0
+    while move (try std.sys.Net.accept_nonblocking(listener)) is .Ok(one) {
+        std.sys.Net.close_quiet(move one)
+        n += 1
+    }
+    n
+}
+
+test "a page connects to nothing ahead of a click" {
+    provide { Native, RunLoop, Objects, std.sys.Host } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        std.sys.Net.set_nonblocking(listener, true)?
+        let port = std.sys.Net.local_port(listener)?
+        let at = "http://127.0.0.1:$port"
+        let mode = RunLoop.text(0, c"kCFRunLoopDefaultMode", 0x0800_0100)
+        for link in [
+            "<link rel='preconnect' href='$at'>", "<link rel='preconnect' href='$at' crossorigin>", "<link rel='dns-prefetch' href='$at'>"
+            "<script>const l = document.createElement('link'); l.rel = 'preconnect'; l.href = '$at'; document.head.append(l)</script>"
+        ] {
+            let _ = open("$link<a href='$at/x'>x</a>")
+            assert saw(kit.WebEvent.Loaded { height: 600.0 })
+            let began = std.sys.Clock.now()
+            while std.sys.Clock.now() < began + 300_000_000 { let _ = RunLoop.run(mode, 0.01, 1) }
+            assert "$link: ${heard(listener)}" == "$link: 0"
+        }
+        // It does hear who connects.
+        let own = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+        defer std.sys.Net.close_quiet(move own)
+        assert heard(listener) == 1
+        // WebKit still has both by these names, and they are off.
+        let preferences = Objects.ask(Objects.ask(open("x"), Objects.selector(c"configuration")), Objects.selector(c"preferences"))
+        let features = Objects.ask(Objects.class(c"WKPreferences"), Objects.selector(c"_features"))
+        for name in [c"LinkPreconnect", c"LinkDNSPrefetchEnabled"] {
+            let (wanted, states): (u64, Vec<u64>) = (RunLoop.text(0, name, 0x0800_0100), [])
+            for i in 0..Objects.ask(features, Objects.selector(c"count")) {
+                let one = Objects.with(features, Objects.selector(c"objectAtIndex:"), i, 0, 0)
+                // A BOOL is only the lowest byte.
+                if Objects.with(Objects.ask(one, Objects.selector(c"key")), Objects.selector(c"isEqualToString:"), wanted, 0, 0) & 255 == 0 { continue }
+                states.push(Objects.with(preferences, Objects.selector(c"_isEnabledForFeature:"), one, 0, 0) & 255)
+            }
+            assert states == [0]
+        }
+        Native.page_keep(HOST, [])
+    }
+}
+
 /// NSEventModifierFlagCommand.
 const COMMAND: u64 = 1 << 20
 
