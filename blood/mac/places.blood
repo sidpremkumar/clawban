@@ -68,6 +68,7 @@ fn Window.heads(mut w: Window, to: Option<Goal>, part: Option<Part> = .None, mis
     w.led.went = true
     w.missions.goal = mission
     w.cards.find = .None
+    w.cards.only_points = false
     w.card.next = .None
 }
 
@@ -92,6 +93,7 @@ fn Window.leads_to(mut w: Window, page: data.CardPage) {
     if w.part is .Some(.Turn) && wants_words(page.row) {
         w.part = .Some(.Agent(page.card.id))
         w.cards.find = .Some(page.card.id)
+        w.cards.only_points = true
         return
     }
     w.part = .None

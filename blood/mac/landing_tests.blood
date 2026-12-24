@@ -28,6 +28,18 @@ test "a click about an agent that waits for the user opens its chat, and about a
     }
 }
 
+test "the board points at the card whose agent's chat a click opens, and its page stays closed" {
+    let r = on_board()
+    r.clicks(Opens { at: .Some(.Card(number(21))), board: .Some(number(1)), title: "Agent has a question" })
+    let page = page_of(21, "Paint the pier")
+    page.row.needs = .Some(.Answer)
+    page.row.can_chat = true
+    r.card(page)
+    r.hear(.Minute)
+    assert r.a.window.panel.left.agent_card == .Some(number(21)) && r.a.window.card.on is .None
+    assert r.a.window.cards.screen.board.selected == number<base.of.Card>(21).text()
+}
+
 test "after a click a bar says what it was and who asked, until it is closed or the board is left" {
     for closes in [true, false] {
         let r = on_board_two()
