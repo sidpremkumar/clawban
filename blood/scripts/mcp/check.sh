@@ -60,7 +60,12 @@ stranger() {
     mkfifo "$TMP/open.lines"
     hold open <"$TMP/open.lines" >/dev/null 2>"$TMP/open.err" &
     exec 6>"$TMP/open.lines"
-    if until_so is_there open; then sleep 8; else no "the server that is signed without the hardened runtime didn't start"; fi
+    # The engine's own tries are too short for `ps` to see, so one is started here as well. Beside no engine at all it would stay.
+    if until_so test -S "$TMP/open.home/engine.sock"; then
+        HOME="$TMP/none" CLAWBAN_HOME="$TMP/open.home" perl -e 'alarm 20; exec @ARGV' "$TMP/open/clawban-mcp-server" </dev/null >/dev/null 2>"$TMP/open.why"
+        is "the server that is signed without the hardened runtime ends by itself" "$? $(tail -1 "$TMP/open.why")" "0 "
+        sleep 8
+    else no "the engine beside the server without the hardened runtime didn't start"; fi
     if has_file open; then no "a server without the hardened runtime got in"; else ok "a server without the hardened runtime is no server of the engine's"; fi
     exec 6>&-
     wait
