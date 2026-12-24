@@ -99,6 +99,40 @@ test "a number key answers the question on show once, a held one nothing more, a
     assert r.commands().is_empty()
 }
 
+test "a number key answers nothing under Settings, and the question once they are closed" {
+    let r = at_missions()
+    r.came(.Page { it: data.Held { read: .Settings, revision: 9, page: .Settings(data.SettingsPage { settings: data.Settings {} }) } })
+    let asks = r.asked()
+    assert r.says("Hemp or steel?")
+    r.hear(.Do { it: .Settings })
+    // A screen reader finds nothing under them, and the question is still there.
+    assert r.a.window.prefs.is_open() && r.a.window.has_missions() && !r.says("Hemp or steel?")
+    r.key('1', true)
+    r.key('1', false)
+    assert r.commands().is_empty()
+    r.hear(.Prefs { what: .Close })
+    let _ = r.commands()
+    r.key('1', true)
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .Mission(.Answer { mission: asks.id, question: number(70), answer: "Hemp" })
+}
+
+test "a number key answers no question on a card's page, under Settings either" {
+    let r = at_missions()
+    r.came(.Page { it: data.Held { read: .Settings, revision: 9, page: .Settings(data.SettingsPage { settings: data.Settings {} }) } })
+    let _ = r.asked()
+    r.opens_card(21)
+    r.card(page_of(21, "Paint the pier", [data.Request { id: "k", kind: .Question, text: "Which paint?", choices: [data.InboxOption { label: "Red" }, data.InboxOption { label: "Blue" }] }]))
+    assert r.says("Which paint?")
+    let _ = r.commands()
+    for is_over in [true, false] {
+        if is_over { r.hear(.Do { it: .Settings }) } else { r.hear(.Prefs { what: .Close }) }
+        r.key('1', true)
+        r.key('1', false)
+        assert r.commands().is_empty() && r.says("Which paint?") == !is_over
+    }
+}
+
 test "a number key answers no question that a card's page or its sheet covers" {
     let r = at_missions()
     let asks = r.asked()
