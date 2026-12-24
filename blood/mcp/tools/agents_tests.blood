@@ -168,3 +168,24 @@ test "nobody reaches the agent of a card the user handles, or of another board" 
         }
     }
 }
+
+test "in a dry run nothing is said to have reached an agent" {
+    let w: World = staffed(.Completed)
+    let would: fn(str) -> str = { what => "This is a dry run: $what, and nothing was. [Open in Clawban](clawban://card/${card_id(11)})" }
+    let send: Did = dried(w, "send_to_agent", r#"{"card":"Mend the fence","message":"x","deliver":"now"}"#)
+    assert send.words() == would("the message would have been sent to the agent on \"Mend the fence\"") && send.at("id") == card_id(11)
+    let put_away: Did = dried(w, "settle_thread", r#"{"card":"Mend the fence"}"#)
+    assert put_away.words() == would("the T3 thread for \"Mend the fence\" would have been settled") && put_away.at("settled") == "false"
+    assert dried(w, "settle_thread", r#"{"card":"Mend the fence","settled":false}"#).words() == would("the T3 thread for \"Mend the fence\" would have been unsettled")
+    assert !dried(w, "detach_agent", r#"{"card":"Mend the fence"}"#).words().contains("dry run")
+    in_pane(mut w)
+    assert dried(w, "detach_agent", r#"{"card":"Mend the fence"}"#).words().contains("no longer tracks it. This is a dry run, so its pane wasn't let go of. [")
+    assert dried(w, "settle_thread", r#"{"card":"Mend the fence"}"#).words() == would("the Rex pane for \"Mend the fence\" would have been settled")
+    let asking: World = staffed(.Waiting)
+    chatting(mut asking, .Waiting, [], [a_question()])
+    let answer: str = dried(asking, "answer_agent", r#"{"card":"Mend the fence","answers":{"q-1":"Oak"}}"#).words()
+    assert answer.starts_with("This is a dry run: the user's answer would have been sent to the agent on \"Mend the fence\" (") && answer.contains("Which wood? → Oak") && !answer.contains("carries on")
+    let free: World = equipped()
+    free.boards[0].t3 = .Some(json.keep(t3_place("g")))
+    assert dried(free, "start_agent", r#"{"card":"Mend the fence"}"#).words() == would("an agent would have been started on \"Mend the fence\"")
+}

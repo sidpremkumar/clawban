@@ -75,8 +75,8 @@
 | `clawban-mcp/src/tools/tests/config.rs` `a_board_is_changed_and_what_was_set_is_cleared` | `mcp/tools/setup_tests.blood` "a board is changed, and what was set is cleared" |
 | `clawban-mcp/src/tools/tests/config.rs` `a_board_with_its_crew_starts_no_second_one` | `mcp/tools/crew_tests.blood` "a board gets a captain and a minion, but not a second crew" |
 | `clawban-mcp/src/tools/tests/config.rs` `a_boards_labels_and_that_it_is_finished_are_shown` | `mcp/tools/setup_tests.blood` "a new board is set up as asked, in one change, and its crew starts after it"; how they are shown in `mcp/tools/boards_tests.blood` "a board says how it is set up, and nothing of what isn't set" |
-| `clawban-mcp/src/tools/tests/config.rs` `a_dry_run_makes_neither_the_linear_project_nor_a_board_of_the_whole_team` | later: step 7: `mcp.tools`: setting up a board and its crew |
-| `clawban-mcp/src/tools/tests/config.rs` `a_dry_run_says_that_nobody_was_started` | later: step 7: `mcp.tools`: setting up a board and its crew |
+| `clawban-mcp/src/tools/tests/config.rs` `a_dry_run_makes_neither_the_linear_project_nor_a_board_of_the_whole_team` | `mcp/tools/setup_tests.blood` "in a dry run neither the Linear project nor a board of the whole team is made, and a new board's crew isn't said to start" |
+| `clawban-mcp/src/tools/tests/config.rs` `a_dry_run_says_that_nobody_was_started` | `mcp/tools/crew_tests.blood` "in a dry run nobody is said to be started, seated in a new session or told", `mcp/tools/setup_tests.blood` "in a dry run neither the Linear project nor a board of the whole team is made, and a new board's crew isn't said to start" |
 | `clawban-mcp/src/tools/tests/config.rs` `a_linear_board_has_its_teams_columns` | `mcp/tools/setup_tests.blood` "a board for a team of Linear's has its columns, and is limited to one project or gets a new one" |
 | `clawban-mcp/src/tools/tests/config.rs` `a_linear_project_is_made_once_and_the_board_is_linked_to_it` | `mcp/tools/setup_tests.blood` "a board for a team of Linear's has its columns, and is limited to one project or gets a new one"; that it is made once and linked in `engine/first_tests.blood` |
 | `clawban-mcp/src/tools/tests/config.rs` `a_linear_project_that_cant_be_made_leaves_no_board` | `engine/first_tests.blood` "without its project there is no board, and when nobody knows whether it was made, that is said" |
@@ -86,7 +86,7 @@
 | `clawban-mcp/src/tools/tests/config.rs` `a_rex_board_works_in_a_registered_repo` | `mcp/tools/setup_tests.blood` "a board for Rex works in a registered repo" |
 | `clawban-mcp/src/tools/tests/config.rs` `teams_and_projects_are_listed` | `mcp/tools/page_tests.blood` "repos come from the settings, and what can be linked from where it is" |
 | `clawban-mcp/src/tools/tests/config.rs` `the_tickets_due_today_get_a_board` | `mcp/tools/setup_tests.blood` "the board for today is asked for with what it is to be, and says what came of it" |
-| `clawban-mcp/src/tools/tests/config.rs` `what_is_not_connected_says_so` | later: step 7: `mcp.tools`: setting up a board and its crew |
+| `clawban-mcp/src/tools/tests/config.rs` `what_is_not_connected_says_so` | `linear/gql_tests.blood` "the key goes bare, only in its header; without one nothing is asked", `t3/act_tests.blood` "T3's command comes back in time and says what to do"; that a tool passes such words on in `mcp/tools/imports_tests.blood` "a thread or a pane that a card has already, on whichever board, stays where it is" |
 | `clawban-mcp/src/tools/tests/icon.rs` `an_emoji_is_set_and_cleared` | `mcp/tools/setup_tests.blood` "an icon is one emoji, a picture from the web or a file, or cleared" |
 | `clawban-mcp/src/tools/tests/icon.rs` `an_image_on_the_web_goes_through_the_guard` | `mcp/tools/setup_tests.blood` "an icon is one emoji, a picture from the web or a file, or cleared"; the guard in `engine/first_tests.blood` |
 | `clawban-mcp/src/tools/tests/icon.rs` `only_a_whole_path_to_an_image_is_taken` | `mcp/tools/setup_tests.blood` "an icon is one emoji, a picture from the web or a file, or cleared"; what is no picture in `engine/pictures_tests.blood` |
@@ -106,13 +106,13 @@
 | `clawban-mcp/src/tools/tests/agents.rs` `an_agent_in_rex_starts_with_the_cli_that_is_asked_for` | `mcp/tools/agents_tests.blood` "an agent in Rex starts with the command line that is asked for" |
 | `clawban-mcp/src/tools/tests/agents.rs` `an_agent_is_needed_to_talk_to_one` | `mcp/tools/agents_tests.blood` "a message waits its turn or doesn't, and not when the agent asks the user something" |
 | `clawban-mcp/src/tools/tests/agents.rs` `a_detached_agent_is_off_the_card_and_goes_on` | `mcp/tools/agents_tests.blood` "an agent is let go of, or its thread put away once it has finished" |
-| `clawban-mcp/src/tools/tests/agents.rs` `a_dry_run_says_that_the_pane_wasnt_let_go_of` | later: step 7: `mcp.tools` says so with `Answer.dry_run` |
+| `clawban-mcp/src/tools/tests/agents.rs` `a_dry_run_says_that_the_pane_wasnt_let_go_of` | `mcp/tools/agents_tests.blood` "in a dry run nothing is said to have reached an agent" |
 | `clawban-mcp/src/tools/tests/agents.rs` `a_thread_is_settled_once_its_agent_has_finished` | `mcp/tools/agents_tests.blood` "an agent is let go of, or its thread put away once it has finished" |
 | `clawban-mcp/src/tools/tests/agents.rs` `what_rex_cant_do_is_said_in_a_form_to_act_on` | `mcp/tools/agents_tests.blood` "an agent is let go of, or its thread put away once it has finished" |
 | `clawban-mcp/src/tools/tests/agents.rs` `a_hands_off_cards_agent_is_the_users` | `mcp/tools/agents_tests.blood` "nobody reaches the agent of a card the user handles, or of another board" |
-| `clawban-mcp/src/tools/tests/agents.rs` `nothing_starts_or_settles_in_a_dry_run` | later: step 7: `mcp.tools` says so with `Answer.dry_run` |
+| `clawban-mcp/src/tools/tests/agents.rs` `nothing_starts_or_settles_in_a_dry_run` | `mcp/tools/agents_tests.blood` "in a dry run nothing is said to have reached an agent" |
 | `clawban-mcp/src/tools/tests/agents.rs` `a_thread_becomes_the_captain_by_asking` | `mcp/tools/crew_tests.blood` "a thread becomes the captain by asking, and the seat is emptied" |
-| `clawban-mcp/src/tools/tests/agents.rs` `a_captains_pane_is_let_go_of_with_its_seat` | `mcp/tools/crew_tests.blood` "a thread becomes the captain by asking, and the seat is emptied"; the dry run later: step 7: `mcp.tools` says so with `Answer.dry_run` |
+| `clawban-mcp/src/tools/tests/agents.rs` `a_captains_pane_is_let_go_of_with_its_seat` | `mcp/tools/crew_tests.blood` "a thread becomes the captain by asking, and the seat is emptied"; the dry run in `mcp/tools/crew_tests.blood` "in a dry run nobody is said to be started, seated in a new session or told" |
 | `clawban-mcp/src/tools/tests/messages.rs` `the_captain_asks_the_user_an_agents_question_and_passes_the_answer_on` | `mcp/tools/agents_tests.blood` "the user's answer to an agent's question is passed on" |
 | `clawban-mcp/src/tools/tests/messages.rs` `what_isnt_a_question_waits_for_the_users_button` | `mcp/tools/agents_tests.blood` "an approval, a secret and a sign-in are the user's to answer, whoever asks" |
 | `clawban-mcp/src/tools/tests/messages.rs` `an_agents_thread_is_read_from_its_end` | `mcp/tools/agents_tests.blood` "an agent's chat is read from its end, with what it asks" |
@@ -124,7 +124,7 @@
 | `clawban-mcp/src/tools/tests/messages.rs` `a_panes_text_is_what_its_agent_says` | `mcp/tools/agents_tests.blood` "an agent's chat is read from its end, with what it asks" |
 | `clawban-mcp/src/tools/tests/messages.rs` `a_card_that_goes_round_in_circles_isnt_steered` | `rules/guard_tests.blood` "an agent that keeps failing is left alone until somebody resets its loop, and the button is the user's" |
 | `clawban-mcp/src/tools/tests/messages.rs` `a_guard_that_trips_while_t3_is_asked_stops_the_message` | `rules/guard_tests.blood` "an agent that keeps failing is left alone until somebody resets its loop, and the button is the user's": the rules look when the message is sent, and not before |
-| `clawban-mcp/src/tools/tests/messages.rs` `nothing_is_sent_or_answered_in_a_dry_run` | later: step 7: `mcp.tools` says so with `Answer.dry_run` |
+| `clawban-mcp/src/tools/tests/messages.rs` `nothing_is_sent_or_answered_in_a_dry_run` | `mcp/tools/agents_tests.blood` "in a dry run nothing is said to have reached an agent" |
 | `clawban-mcp/src/tools/tests/talk.rs` `a_captains_reply_comes_back_as_somebody_elses_words` | `mcp/tools/ask_tests.blood` "a captain's or a mate's answer comes back, whole or in part"; the question's fence in `rules/tell_tests.blood` "a message says who sends it, and only those who may send it do" |
 | `clawban-mcp/src/tools/tests/talk.rs` `a_question_nobody_answers_in_time_is_still_delivered` | `mcp/tools/ask_tests.blood` "a question nobody answers in time is delivered, and Rex's answers are read there" |
 | `clawban-mcp/src/tools/tests/talk.rs` `only_a_chat_with_the_user_asks_other_boards` | `mcp/tools/ask_tests.blood` "only a chat with the user asks, and only somebody who is there" |
@@ -138,7 +138,7 @@
 | `clawban-mcp/src/tools/tests/talk.rs` `only_a_mission_mate_posts_and_only_its_captain_answers` | `mcp/tools/crew_tests.blood` "a captain tells its minion and a mission's mate, and the mate posts to the board" |
 | `clawban-mcp/src/tools/tests/talk.rs` `a_post_is_kept_when_the_captain_cant_be_reached` | `rules/crew_tests.blood` "a note says who left it, and the captain hears what a mission's mate posts": it is saved before the captain is told |
 | `clawban-mcp/src/tools/tests/talk.rs` `a_captain_in_rex_gets_the_message_as_it_is` | `mcp/tools/ask_tests.blood` "a question nobody answers in time is delivered, and Rex's answers are read there"; the words, the same for both, in `rules/tell_tests.blood` "a message says who sends it, and only those who may send it do" |
-| `clawban-mcp/src/tools/tests/talk.rs` `nobody_is_told_in_a_dry_run` | later: step 7: `mcp.tools` says so with `Answer.dry_run` |
+| `clawban-mcp/src/tools/tests/talk.rs` `nobody_is_told_in_a_dry_run` | `mcp/tools/crew_tests.blood` "in a dry run nobody is said to be started, seated in a new session or told" |
 | `clawban-mcp/src/tools/tests/notify.rs` `a_captains_question_opens_its_chat` | `mcp/tools/crew_tests.blood` "the user is asked or told, in the name of whoever asks" |
 | `clawban-mcp/src/tools/tests/notify.rs` `a_notification_says_something_of_a_known_kind` | `mcp/tools/crew_tests.blood` "the user is asked or told, in the name of whoever asks" |
 | `clawban-mcp/src/tools/tests/notify.rs` `a_mission_mates_question_opens_the_missions_chat` | `mcp/tools/crew_tests.blood` "the user is asked or told, in the name of whoever asks" |
