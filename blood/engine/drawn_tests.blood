@@ -20,7 +20,7 @@ fn a_picture() -> data.Drawn { data.Drawn { across: 1600, bytes: 26, down: 900, 
 priv fn has_plan(mut o: Owner) { o.boards.value.boards[0].value.canvases = [json.keep(data.Canvas { id: PLAN, title: "Plan", updated_at: AT })] }
 
 /// Sends a call, and what came back at once, if anything.
-priv fn Bench.at_once(mut b: Bench, listener: std.os.Fd, fd: std.os.Fd, call: data.Call) -> str needs { Serves } fails { std.sys.IoError } {
+fn Bench.at_once(mut b: Bench, listener: std.os.Fd, fd: std.os.Fd, call: data.Call) -> str needs { Serves } fails { std.sys.IoError } {
     send(fd, "${std.json.encode<Asks>(Asks { v: data.WIRE, call: call.clone() })}\n")?
     b.server.turn(mut b.hub, listener)?
     heard_now(fd)
