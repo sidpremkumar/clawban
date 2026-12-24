@@ -73,6 +73,11 @@ test "the canvas goes with the chat it stands beside, and is back with it" {
 
 test "a card's page, the yard and the canvas beside it don't lie over each other, and both ways back show the canvas again" {
     let r = at_ropes()
+    // The board has one of its own. The mission's goes before it, also after the card's page.
+    let page = board_page(1, true)
+    page.board.canvases = [json.keep(canvas(id, "Map $id")) for id in ["quay", "reef"]]
+    page.main_canvas = .Some(cv("quay"))
+    r.shows(page)
     r.press("Workbench")
     r.has_page("reef")
     let ropes = r.a.window.panel.left.mission
@@ -82,7 +87,7 @@ test "a card's page, the yard and the canvas beside it don't lie over each other
         assert r.says("Card panel") && !r.a.window.has_yard() && r.canvas_at() is .None && !r.has_list() && r.web() == "" && !r.a.window.reads.contains(canvas_read("reef"))
         if by_button { r.press("Close panel") } else if ropes is .Some(id) { r.hear(.Missions { what: .Wish(.Workbench(id)) }) }
         r.has_page("reef")
-        assert !r.says("Card panel") && r.a.window.card.on.is_none() && r.a.window.has_yard() && r.canvas_at().is_some() && r.web() == "reef ${CANVAS_SLOT + 1}"
+        assert !r.says("Card panel") && r.a.window.card.on.is_none() && r.a.window.has_yard() && r.canvas_at().is_some() && r.web() == "reef ${CANVAS_SLOT + 1}" && !r.a.window.reads.contains(canvas_read("quay"))
     }
 }
 

@@ -164,6 +164,21 @@ test "a secret goes out as it was typed and is in nothing that is kept, said or 
     assert r.kept() == ""
 }
 
+test "a request that is for a secret now, or no longer, starts empty, and what is typed then is treated as what it is" {
+    for kinds in [[data.RequestKind.Secret, .Question], [.Question, .Secret]] {
+        let r = waiting([asks("a-1", kinds[0])])
+        r.key(.Enter)
+        r.types("hunter2")
+        r.news()
+        assert r.kept() == "hunter2"
+        r.rows[0] = waits(1, true, 3, .Card { row: card(4, "Moor the ferry", .Answer), requests: [asks("a-1", kinds[1])] })
+        r.news()
+        assert r.kept() == "" && r.a.s.unsent() == "" && !r.says().contains("hunter2")
+        r.types("made-up-key")
+        assert (r.a.s.unsent() == "") == (kinds[1] == .Secret) && r.says().contains("made-up-key") == (kinds[1] != .Secret)
+    }
+}
+
 test "a secret stays while its form is on show, beside the list or in it, and goes with the form, whatever takes that away" {
     for way in 0..5u64 {
         let r = waiting([asks("a-1", .Secret)])

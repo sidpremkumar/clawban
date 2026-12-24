@@ -178,3 +178,75 @@ test "a closed window takes the boxes of the sheet along and keeps what is writt
     r.hear(.Reopened)
     assert shell.App.asks(mut r.a).any({ ask => ask is .Box { slot: SESSION_SLOT, order: .Dress { .. }, .. } }) && r.a.window.making.session[0].has_draft()
 }
+
+/// The app after a fault, at the same board, with what the one before kept.
+priv fn Rig.falls(r: Rig, page: data.BoardPage) -> Rig {
+    let next = rig()
+    next.a.restore(recover.Start { work: r.a.work() })
+    next.page(boards(2))
+    next.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+    next.brings(.Board(number(1)), .Board(page.clone()))
+    next.a.window.making.card = .Some(number(88))
+    next
+}
+
+test "a prompt is there again after a fault, and its start is for the same card" {
+    let r = at_work()
+    r.makes_new(.NewTask)
+    assert r.a.work().making == ""
+    r.prompts("Paint the mole")
+    r.press("Start Session")
+    assert r.commands().len() == 1
+    // Not opened yet, it outlives another fault.
+    let next = r.falls(board_page(1, false)).falls(board_page(1, false))
+    assert next.a.work().making == r.a.work().making && next.commands().is_empty()
+    next.makes_new(.NewTask)
+    assert next.a.work().making == r.a.work().making
+    next.press("Start Session")
+    let sent = next.commands()
+    assert sent.len() == 1 && sent[0].1 is .Agent(.QuickTask { card, how, .. }) && card == .Some(number(77)) && how.prompt == .Some("Paint the mole")
+    next.press("Cancel")
+    assert next.a.work().making == ""
+    // The next one is another card.
+    next.makes_new(.NewTask)
+    next.prompts("Oil the winch")
+    next.press("Start Session")
+    let other = next.commands()
+    assert other.len() == 1 && other[0].1 is .Agent(.QuickTask { card, .. }) && card == .Some(number(88))
+}
+
+test "a start that went through before the fault isn't offered again, and nothing waits for a board that is gone" {
+    let r = at_work()
+    r.makes_new(.NewTask)
+    r.prompts("Paint the mole")
+    r.press("Start Session")
+    let page = board_page(1, false)
+    page.cards.push(data.CardRow { board: number(1), column: number(70), id: number(77), order: json.Order {}, title: "Paint the mole" })
+    let next = r.falls(page)
+    assert next.a.work().making == ""
+    next.makes_new(.NewTask)
+    assert !next.a.window.making.session[0].has_draft()
+    let gone = r.falls(board_page(1, false))
+    gone.page(.Boards(data.BoardsPage { boards: [data.BoardRow { id: number(2), name: "Board 2", symbol: "tray" }] }))
+    assert gone.a.work().making == ""
+}
+
+test "the form for a board is there again after a fault, and says when that board may have been made" {
+    let r = at_work()
+    r.makes_new(.NewBoard)
+    assert r.a.work().making == ""
+    r.names("Lighthouse")
+    let next = r.falls(board_page(1, false))
+    next.makes_new(.NewBoard)
+    assert next.says("Lighthouse") && !next.says("Look first whether it is there") && next.a.work().making == r.a.work().making
+    next.press("Create Board")
+    assert next.commands().len() == 1
+    let last = next.falls(board_page(1, false))
+    last.makes_new(.NewBoard)
+    assert last.commands().is_empty() && last.says("Lighthouse") && last.says("Look first whether it is there")
+    last.press("Create Board")
+    let sent = last.commands()
+    assert sent.len() == 1 && sent[0].1 is .Board(.Create { name, .. }) && name == "Lighthouse"
+    last.press("Cancel")
+    assert last.a.work().making == ""
+}
