@@ -104,7 +104,7 @@ test "missions that wait on the user come first, in the board's order" {
     let all: Vec<data.MissionRow> = [mission(20, "A build"), mission(21, "B approve", .Approve), mission(22, "C checks", .Checks), mission(23, "D replan", .Build, 1), mission(24, "E proposed", .Proposed), changed, mission(26, "G card"), mission(27, "H cancelled", .Cancelled)]
     let r = rig(all, [card(4, "Rope", .Completed, .Some(.Look), .Some(26))])
     same(r.titles(), "B approve, D replan, F amended, G card, A build, C checks, Rope")
-    for row in ["B approve, Approve, approve", "D replan, Build, asks", "G card, Build, 1 waiting", "A build, Build"] { std.test.assert_eq(row, r.has(row), true) }
+    for row in ["B approve, Approve, approve", "D replan, Plan, asks", "G card, Build, 1 waiting", "A build, Build"] { std.test.assert_eq(row, r.has(row), true) }
 }
 
 test "what waits is open, what is in motion or finished is folded, and a press turns it" {
