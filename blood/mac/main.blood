@@ -78,7 +78,7 @@ pub struct Mac {
     notice: str = ""
 }
 
-fn Mac.work(a: Mac) -> recover.Work { recover.Work { chats: a.window.chats.unsent(), cards: a.window.unsent_cards(), inbox: a.window.inbox.screen.unsent(), bridge: a.window.bridge.unsent(), card: a.window.card.unsent(), making: a.window.unsent_making() } }
+fn Mac.work(a: Mac) -> recover.Work { recover.Work { chats: a.window.chats.unsent(), cards: a.window.unsent_cards(), inbox: a.window.inbox.screen.unsent(), bridge: a.window.bridge.unsent(), card: a.window.card.unsent(), missions: a.window.missions.screen.unsent(), making: a.window.unsent_making() } }
 
 fn Mac.restore(mut a: Mac, move back: recover.Start) {
     a.window.chats.bring_back(back.work.chats)
@@ -86,6 +86,7 @@ fn Mac.restore(mut a: Mac, move back: recover.Start) {
     a.window.inbox.screen.bring_back(back.work.inbox)
     a.window.bridge.bring_back(back.work.bridge)
     a.window.card.bring_back(back.work.card)
+    a.window.missions.screen.bring_back(back.work.missions)
     a.window.making.bring_back(back.work.making)
     a.notice = back.notice.clone()
 }
@@ -361,7 +362,7 @@ impl shell.App<Win, Msg> for Mac {
             .System { is } => .Some(.System { is })
             .Page { slot, it, .. } => .Some(.Page { slot, it: it.clone() })
             // A key that is let go counts wherever it went down.
-            .Key { win: .Main, key, mods, down } => if kit.digit(key, ui.Mods {}).is_some() && (!down || a.window.has_missions()) { .Some(.MissionKey { key, mods, down }) } else { .None }
+            .Key { win: .Main, key, mods, down } => if kit.digit(key, ui.Mods {}).is_some() && (!down || (a.window.is_open && a.window.has_missions())) { .Some(.MissionKey { key, mods, down }) } else { .None }
             .Key { .. } => .None
             .Folder { path, .. } => .Some(.Folder { path: path.clone() })
             .Seen { win: .Quick, seen } => if seen { .Some(.Quick { it: .Seen }) } else { .None }
