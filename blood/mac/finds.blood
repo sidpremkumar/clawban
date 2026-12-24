@@ -13,7 +13,8 @@ pub struct Finds {
     import: Vec<screens.imports.Import> = []
     /// The list that the import waits for. It is read once: read again, it would tick again what the user has unticked.
     look: Option<data.Read> = .None
-    /// By the number of a command, the import's own number for it.
+    /// By the number of a command, the import's own number for it, and 0 once that import is gone. Kept until the command has ended: a board
+    /// that it makes on the way doesn't take the user there.
     asked: Vec<(u64, u64)> = []
     /// The link of a pull request or an issue that was pasted, until the engine has said who has it. Then the search opens with it, unless
     /// that is one card alone.
@@ -23,12 +24,22 @@ pub struct Finds {
 
 fn Finds.is_open(f: Finds) -> bool { !f.search.is_empty() || !f.import.is_empty() }
 
+/// Closes both. What is under way stays known.
+fn Finds.close(mut f: Finds) {
+    let asked: Vec<(u64, u64)> = [(one.0, 0) for one in f.asked]
+    f = Finds { asked }
+}
+fn Finds.set_bars(mut f: Finds, bars: kit.Bars) {
+    for s in mut f.search { s.find.rows.bars = bars }
+    for s in mut f.import { s.find.rows.bars = bars }
+}
+
 priv fn finds_at() -> ui.Id { ui.key("mac").child("finds") }
 
 /// Opens the search, or closes the one that is open. Under another sheet it does nothing.
 fn Mac.find_agent(mut a: Mac, mut cmds: ui.Cmds<Msg>, words: str = "") {
     if !a.window.finds.search.is_empty() { return a.window.ends_finds() }
-    if a.window.finds.is_open() || a.window.making.is_open() { return }
+    if a.window.has_sheet() { return }
     a.window.finds.search.push(screens.search.Search.new(finds_at().child("search").child("sheet"), words, a.window.side.now))
     a.to_finds(mut cmds)
 }
@@ -36,7 +47,7 @@ fn Mac.find_agent(mut a: Mac, mut cmds: ui.Cmds<Msg>, words: str = "") {
 /// What was pasted where nothing takes it. Only the whole of a pull request's link, or an issue's link or name, is looked for.
 fn Window.pastes(mut w: Window, text: str) {
     let words: str = text.trim().clone()
-    if w.finds.is_open() || w.has_setup() || w.making.is_open() || words.len() > 300 || words.contains(" ") || words.contains("\n") { return }
+    if w.has_sheet() || words.len() > 300 || words.contains(" ") || words.contains("\n") { return }
     if data.pull_parts(words) is .Some(_) || data.issue_named(words) is .Some(_) { w.finds.pasted = .Some(words) }
 }
 
@@ -54,14 +65,17 @@ priv fn Window.found_pasted(mut w: Window, words: str, cards: [data.CardRow]) {
     if has.len() == 1 { w.goes_to(if has[0].can_chat { .Chat(has[0].id) } else { .Card(has[0].id) }) } else { w.finds.opens = .Some(words.clone()) }
 }
 
-/// Opens the import for the board on show, in place of the search, or says why it can't. New Session waits under it with every word.
+/// Opens the import for the board on show, in place of the search, or says why it can't. New Session waits under it with every word,
+/// and under any other sheet it does nothing.
 fn Mac.import_from(mut a: Mac, from: screens.imports.From, column: Option<base.Id<base.of.Column>>, mut cmds: ui.Cmds<Msg>) {
+    if a.window.is_asked() { return }
     let on: Option<data.BoardPage> = if a.window.page is .Some((page, _)) { .Some(page.clone()) } else { .None }
     // Only Rex's panes have a board of their own to go to.
     let why = if on.is_some() { "" } else if a.window.side.on is .Board(_) { "The board is still opening." } else if from == .Rex { "" } else { "Open a board first." }
     if why != "" { return a.show(kit.Toast { mood: .Info, title: why, key: "later" }, mut cmds) }
     let one = screens.imports.Import.new(finds_at().child("import").child("sheet"), from, on, column, a.window.cards.runtime == .Rex, a.window.side.now)
-    a.window.finds = Finds { import: [move one] }
+    a.window.finds.close()
+    a.window.finds.import.push(move one)
     a.window.tell_finds()
     a.to_finds(mut cmds)
 }
@@ -139,7 +153,7 @@ priv fn Window.goes_to(mut w: Window, place: screens.search.Place) {
 
 /// How a command that is still on its way ends, the user hears like of any other then. New Session is there again if it was open.
 priv fn Window.ends_finds(mut w: Window) {
-    w.finds = Finds {}
+    w.finds.close()
     w.making.comes_back()
 }
 
@@ -209,6 +223,7 @@ priv fn Finds.brings(mut f: Finds, read: data.Read, came: Result<data.Page, str>
 /// How a command ended. True when the sheet says why.
 fn Window.finds_went(mut w: Window, n: u64, how: Ended) -> bool {
     let .Some(own) = take_own(mut w.finds.asked, n) else { return false }
+    if own == 0 { return false }
     let came: Result<data.Answer, data.Refused> = match how {
         .Did(answer) => .Ok(answer.clone())
         .Refused(why) => .Err(why.clone())

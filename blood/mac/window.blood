@@ -132,6 +132,8 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         return .None
     }
     if w.names(what) { return .None }
+    // An import makes a board for Rex's panes on its way, and leaves the user where they are.
+    let leads = if what is .Ended { n, .. } { !w.finds.asked.any({ one => one.0 == n }) } else { true }
     if what is .Ended { n, how } {
         // What didn't arrive is in its box again, also an answer.
         let (was, is_back) = (w.chats.in_box(), w.chats.answers(n) && !(how is .Did(_)))
@@ -241,8 +243,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
             return .Some(refusal(it.why))
         }
         .Ended { how: .Did(answer), .. } => {
-            // An import makes a board for Rex's panes on its way, and leaves the user where they are.
-            for at in answer.made { if at is .Board(id) && w.finds.import.is_empty() { w.made = .Some(id) } }
+            if leads { for at in answer.made { if at is .Board(id) { w.made = .Some(id) } } }
             w.go_to_made()
             if !answer.notes.is_empty() { return .Some(kit.Toast { mood: .Info, title: std.text.join(answer.notes, " ") }) }
         }

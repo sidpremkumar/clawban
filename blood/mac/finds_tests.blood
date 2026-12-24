@@ -279,3 +279,94 @@ test "a link that is pasted outside a field goes to the one agent that has it, a
     r.hear(.Pasted { text: link })
     assert r.a.window.finds.pasted is .None
 }
+
+test "only the board that a command made leads there: an import's own doesn't, open or closed" {
+    for closes in [false, true] {
+        let r = on_board()
+        r.uses_rex()
+        r.a.window.cards.screen.outs.push(.Go(.Import(.Rex)))
+        r.hear(.Minute)
+        r.brings(PANES.clone(), lists([session("rex:a", "Mend the net")]))
+        r.press("Import Pane")
+        let makes = r.commands()
+        assert makes.len() == 1 && makes[0].1 is .Board(.Create { .. })
+        if closes { r.leads(.Finds { what: .Import { what: .Close } }) }
+        assert r.a.window.finds.is_open() == !closes
+        // One that was made elsewhere meanwhile.
+        r.a.window.act(.Board(.Create { name: "Regatta", columns: [], edits: [] }))
+        let other = r.commands()
+        if !closes {
+            r.ends(other[0].0, [.Board(number(3))])
+            r.page(boards(3))
+            assert r.a.window.side.on == .Board(number(3))
+        }
+        r.ends(makes[0].0, [.Board(number(4))])
+        r.page(boards(4))
+        assert r.a.window.made is .None && r.a.window.side.on == .Board(number(if closes { 1 } else { 3 }))
+    }
+}
+
+test "the search and the import don't open over another sheet, and a pasted link does nothing there" {
+    for which in ["none", "card", "canvas", "sidebar", "captain", "mission"] {
+        let r = on_board()
+        match which {
+            "card" => {
+                r.opens_card(21)
+                r.card(page_of(21, "Paint the pier"))
+                r.a.window.card.screen.outs.push(.Wish { card: number(21), wish: .LinkIssue })
+                r.hear(.Minute)
+                assert r.a.window.card.sheets.shown().is_some()
+            }
+            "canvas" => {
+                r = crewed()
+                r.presses(.Tab { tab: .Canvas, focus: .None })
+                r.lists(1, ["reef"])
+                r.has_page("reef")
+                r.hear(.Canvases { at: IN_PANEL, what: .Delete(cv("reef")) })
+            }
+            "sidebar" => r.hear(.Side { what: .Ask(.Delete(number(1))) })
+            "captain" => {
+                r = crewed()
+                r.shows(board_page(1, false))
+                r.presses(.PickThread)
+            }
+            "mission" => {
+                r = crewed()
+                let page = screens.missions.made_up_missions()
+                let id = page.missions[1].mission.id
+                r.missions(1, page)
+                r.hear(.Missions { what: .Ask { mission: id, act: .Cancel, from: ui.key("mac") } })
+            }
+            _ => ()
+        }
+        let has = which != "none"
+        if r.a.window.has_sheet() != has || r.a.window.is_asked() != has { std.test.fail_msg("no sheet for $which") }
+        for it in [Command.FindAgent, .ImportLinearIssue] {
+            r.commands_it(it)
+            if r.a.window.finds.is_open() == has { std.test.fail_msg("over $which") }
+            r.a.window.finds.close()
+        }
+        r.hear(.Pasted { text: "https://github.com/acme/harbour/pull/12" })
+        assert r.a.window.finds.pasted.is_none() == has
+    }
+}
+
+test "the lists of the sheets have the system's scroll bars, from the start and when they change" {
+    let r = on_board()
+    r.hear(.System { is: shell.System { bars: .Always } })
+    r.commands_it(.FindAgent)
+    assert r.a.window.finds.search[0].find.rows.bars is .Always
+    r.hear(.System { is: shell.System {} })
+    assert r.a.window.finds.search[0].find.rows.bars is .WhenScrolling
+    r.commands_it(.FindAgent)
+    r.commands_it(.ImportSession)
+    assert r.a.window.finds.import[0].find.rows.bars is .WhenScrolling
+    r.hear(.System { is: shell.System { bars: .Always } })
+    assert r.a.window.finds.import[0].find.rows.bars is .Always
+    r.a.window.finds.close()
+    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+    r.commands_it(.NewBoard)
+    assert r.a.window.making.form[0].bars is .Always && r.a.window.card.sheets.bars is .Always
+    r.hear(.System { is: shell.System {} })
+    assert r.a.window.making.form[0].bars is .WhenScrolling && r.a.window.card.sheets.bars is .WhenScrolling
+}

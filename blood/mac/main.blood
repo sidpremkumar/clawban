@@ -255,6 +255,10 @@ impl shell.App<Win, Msg> for Mac {
         if a.window.chats.thread is .Some(_) { a.window.chats.screen.prepare(a.window.panel.room_width(), a.theme, measure, stops) }
         a.window.lay_inbox(a.theme, measure)
         a.window.canvases.dress(a.system.bars, a.theme)
+        a.window.making.set_bars(a.system.bars)
+        a.window.finds.set_bars(a.system.bars)
+        a.window.card.sheets.bars = a.system.bars
+        a.window.panel.set_bars(a.system.bars)
     }
 
     fn draw(a: Self, win: Win, mut v: ui.View<Msg>) {
@@ -285,7 +289,6 @@ impl shell.App<Win, Msg> for Mac {
                 a.window.cards.follow(is)
                 a.window.card.screen.bars = is.bars
                 a.window.inbox.screen.bars = is.bars
-                a.window.making.set_bars(is.bars)
                 a.window.chats.screen.set_bars(is.bars)
                 a.set_theme()
                 a.tell(std.mem.replace(mut a.notice, ""), mut cmds)
