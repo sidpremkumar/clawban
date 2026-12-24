@@ -72,12 +72,12 @@ static bool needs_answer(NSEvent *e) {
 // MARK: Coming forward by itself
 
 // The user may be typing or clicking in another app when an agent has the window come forward, and none of that is meant for it. So from
-// the moment it really has the keyboard no key counts for a while, whatever it would do, and no press for a shorter one. macOS may take
-// its time to bring it, or not do so at all. `live` are the keys that went down where they count: a key that was held before stays dead
+// the moment it really has the keyboard no key counts for a while, whatever it would do, and no press for a shorter one. Whoever types on
+// has the keys rest longer, until there was a pause: a held key that repeats is none. macOS may take its time to bring it, or not do so at all. `live` are the keys that went down where they count: a key that was held before stays dead
 // until it is let go. What counts is when a key was pressed, not when it is read.
 enum { KEY_CODES = 128, BUTTONS = 32 };
-static const double KEYS_REST = 1.5, PRESSES_REST = 0.5, GIVES_UP = 5;
-static struct { bool on, waits, live[KEY_CODES]; double since, front; uint32_t dead; } g_led;
+static const double KEYS_REST = 1.5, PAUSE = 0.5, PRESSES_REST = 0.5, GIVES_UP = 5;
+static struct { bool on, waits, live[KEY_CODES]; double since, front, typed; uint32_t dead; } g_led;
 
 static double up_for(void) { return NSProcessInfo.processInfo.systemUptime; }
 
@@ -104,12 +104,14 @@ void shell_lead(void) {
 static bool is_not_meant(NSEvent *e) {
     look_whether_led();
     if (!g_led.on) return false;
-    double after = (e.timestamp > 0 ? e.timestamp : up_for()) - g_led.front;
+    double at = e.timestamp > 0 ? e.timestamp : up_for(), after = at - g_led.front;
     switch (e.type) {
         case NSEventTypeKeyDown: {
             bool *live = &g_led.live[e.keyCode % KEY_CODES];
-            if (g_led.waits || after < KEYS_REST) *live = false;
+            bool rests = g_led.waits || after < KEYS_REST || at - g_led.typed < PAUSE;
+            if (rests) *live = false;
             else if (!e.isARepeat) *live = true;
+            if (rests && !e.isARepeat) g_led.typed = at;
             return !*live;
         }
         case NSEventTypeKeyUp: {

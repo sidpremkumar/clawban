@@ -49,7 +49,7 @@ test "no key counts for a moment after the window came by itself, in no place an
         let front = came()
         for flags in [0u64, 1 << 17, 1 << 18, 1 << 19, COMMAND, COMMAND | 1 << 17] {
             for code in [RETURN, SPACE, V] {
-                for after in [-0.2f64, 0.0, 1.4] { assert passed(key(DOWN, code, front + after, 0, flags)) == 0 && passed(key(UP, code, front + after, 0, flags)) == 0 }
+                for after in [-0.2f64, 0.0, 1.0] { assert passed(key(DOWN, code, front + after, 0, flags)) == 0 && passed(key(UP, code, front + after, 0, flags)) == 0 }
                 for (kind, after) in [(DOWN, 1.6f64), (UP, 1.7)] { assert passed(key(kind, code, front + after, 0, flags)) != 0 }
             }
         }
@@ -65,6 +65,19 @@ test "a key held from before stays dead until it is let go" {
         assert passed(key(DOWN, SPACE, front + 2.0, 1)) == 0 && passed(key(UP, SPACE, front + 2.1)) == 0
         assert passed(key(UP, RETURN, front + 9.1)) == 0
         for (kind, repeats) in [(DOWN, 0u8), (DOWN, 1), (UP, 0)] { assert passed(key(kind, RETURN, front + 9.2, repeats)) != 0 }
+    }
+}
+
+test "whoever types on writes nothing here until they pause, and a held key is no typing" {
+    provide { Native, Objects, RunLoop, Leads } {
+        let front = came()
+        for after in [0.3f64, 0.7, 1.1, 1.45, 1.8, 2.2] { for kind in [DOWN, UP] { assert passed(key(kind, V, front + after)) == 0 } }
+        // Return right behind the last letter, and still held.
+        assert passed(key(DOWN, RETURN, front + 2.6)) == 0
+        for after in [2.9f64, 3.0, 3.05] { assert passed(key(DOWN, RETURN, front + after, 1)) == 0 }
+        // Then keys count, however fast they come.
+        for after in [3.1f64, 3.2, 3.3] { for kind in [DOWN, UP] { assert passed(key(kind, V, front + after)) != 0 } }
+        assert passed(key(DOWN, RETURN, front + 3.4, 1)) == 0
     }
 }
 
@@ -94,7 +107,7 @@ test "text and Return leave the chat box as it is, and Return and Space answer n
         // The button has the keyboard.
         l.hear_box(.Left, 1, .Focus)
         l.outline(0)
-        for (after, counts) in [(0.2f64, false), (1.4, false), (1.6, true)] {
+        for (after, counts) in [(0.2f64, false), (1.0, false), (1.6, true)] {
             for code in [V, RETURN, SPACE] {
                 let event = passed(key(DOWN, code, front + after))
                 assert (event != 0) == counts

@@ -137,6 +137,8 @@ test "the agent gets its answer whatever becomes of the server, and nothing is d
         ("doesn't do it again", ["t"], [.Says(200, FINE), .Dies], "a", .None, false, "may have been done", "/health a, /call a", 0)
         ("half an answer", ["t"], [.Says(200, FINE), .Halves], "a", .None, false, "may have been done", "/health a, /call a", 0)
         ("no answer", ["t"], [.Says(200, FINE), .Silent], "a", .None, false, "$TAKES_LONG\"}],\"isError\":false", "/health a, /call a", 0)
+        ("no answer to a question", ["clawban_ask_board_mate"], [.Says(200, FINE), .Silent], "a", .None, false, "$TAKES_LONG_TO_SAY\"}],\"isError\":false", "/health a, /call a", 0)
+        ("a question that broke off", ["clawban_ask_board_mate"], [.Says(200, FINE), .Dies], "a", .None, false, "may have been done", "/health a, /call a", 0)
         ("refused", ["t"], [.Says(200, FINE), .Says(400, "{\"error\":\"Bad body\"}")], "a", .None, false, "HTTP 400: Bad body", "/health a, /call a", 0)
         ("nobody", ["t"], [], "", .None, false, "Clawban isn't running", "", 0)
         ("opens the app", ["t"], [.Says(200, FINE), .Says(200, SAID)], "", .None, true, HI, "/health new, /call new", 1)

@@ -73,7 +73,10 @@ priv fn Bridge.run(mut b: Bridge, method: str, params: std.json.Value) -> str ne
 priv fn Bridge.call(mut b: Bridge, name: str, args: std.json.Value) -> str needs { World } {
     let body: str = "{\"name\":${quoted(name)},\"arguments\":${args.encode()},\"context\":${b.context.encode()}}"
     let answer: str = b.app.ask("/call", .Some(body), b.app.patience.call) catch {
-        Trouble { why, goes_on } => return "{\"content\":[{\"type\":\"text\",\"text\":${quoted(why)}}],\"isError\":${!goes_on}}"
+        Trouble { why, goes_on } => {
+            let words: str = if goes_on && name.ends_with("ask_board_mate") { TAKES_LONG_TO_SAY.clone() } else { why }
+            return "{\"content\":[{\"type\":\"text\",\"text\":${quoted(words)}}],\"isError\":${!goes_on}}"
+        }
     }
     "{\"content\":${member(answer, "content") ?? "[]"},\"isError\":${member(answer, "isError") ?? "false"}}"
 }
