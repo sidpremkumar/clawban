@@ -58,7 +58,7 @@ line here is open**, that is until every line says "merged".
 | The claw that carries an answer to a mission's mate | 8 | 6b | not begun | 250 / 60 |
 | The Shipping Yard: its list | 8 | 6e | merged | – |
 | The Shipping Yard in the window, with its chats and the message board | 8 | 6e | merged | – |
-| The Shipping Yard: the board's canvas beside the chats, and asking the captain for one | 8 | 6e | not begun | after the canvases in the window |
+| The Shipping Yard: the board's canvas beside the chats, and asking the captain for one | 8 | 6e | in review | – |
 | The Bridge | 8 | 6f | merged | – |
 | The Inbox: what waits, and the tray over the captain's chat | 8 | 6a | merged | – |
 | The Inbox: the message board | 8 | 6a | merged | – |
