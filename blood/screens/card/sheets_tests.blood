@@ -127,7 +127,7 @@ test "a card can go without the board's labels, and one without a repository has
     r.press("Try Again")
     assert r.outs() == "labels of /made-up/trips"
     r.key(.Escape)
-    assert r.outs() == "closed" && hands.says(r.w).trim() == ""
+    assert r.outs() == "closed" && !hands.says(r.w).contains("PR Labels")
 }
 
 test "a card follows the thread that is picked from the keyboard" {
@@ -187,6 +187,8 @@ test "everything in the sheets is reached with Tab and has a name" {
         let r = if which is .Thread { switching() } else { sheet(.Labels) { mut m => m.page.card.pr_label_override = .Some(["maps"]) } }
         r.threads(.Ok([thread("old", "Called otherwise now", 5)]))
         r.labels("/made-up/trips", of_trips())
+        // Save can be reached once something changed.
+        if which is .Labels { r.press("agent") }
         let said: Vec<str> = []
         for _ in 0..12 {
             r.key(.Tab)

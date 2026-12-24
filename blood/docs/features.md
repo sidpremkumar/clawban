@@ -63,12 +63,12 @@ line here is open**, that is until every line says "merged".
 | The canvas beside a mission's decisions | 8 | 6h | not begun | 150 / 50 |
 | The card's page: its title, facts, due date with a calendar, notes and menu | 8 | 3c | merged | 1,965 / 550 for this and the next two, and 170 / 40 in step 2 |
 | The card's page: its agent with the main button, and its pull requests | 8 | 3c | merged | |
-| The card's page: starting an agent | 8 | 3c | in PR #654 | |
-| The card's sheets for labels and for its thread | 8 | 3c | being built | |
+| The card's page: starting an agent | 8 | 3c | merged | |
+| The card's sheets for labels and for its thread | 8 | 3c | in PR #672 | |
 | The card's sheet for a ticket in Linear | 8 | 3c, on 6g's `Read.IssueAt` | not begun | |
 | The rows to pick a model from, for every screen that asks for one | 8 | 3c | merged | – |
 | The rows to pick a project, a repository or a folder from | 8 | 6g | merged | 59 / 32 |
-| The rows to pick labels from | 8 | 3c | being built | 45 / 20 |
+| The rows to pick labels from | 8 | 3c | in PR #672 | 45 / 20 |
 | Board settings | 8 | 6g | being built | 1,900 / 600 |
 | The board in the app's window: its cards as the engine has them, and what the user does with them goes to the engine | 8 | 6a | being built | – |
 | The other screens in the app's window: the Bridge, Missions, Settings and a card's page | 8 | 3b | being built: the Bridge and Missions are merged | – |
