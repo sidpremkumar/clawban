@@ -163,7 +163,7 @@ priv fn draw_agent(mut v: ui.View<In>, s: Inbox, card: data.CardRow, in_tray: bo
 priv fn draw_item(mut v: ui.View<In>, s: Inbox, row: data.InboxRow, in_tray: bool, t: kit.Theme) {
     let (key, item) = (item_key(row), row.item.clone())
     let .Some(ask) = s.ask(key) else { return }
-    let (icon, kind) = match item.kind { .Decision => ("arrow.triangle.branch", "Decision"), .Action => ("hand.raised", "Action"), .Fyi => ("info.circle", "FYI") }
+    let (icon, kind) = (match item.kind { .Decision => "arrow.triangle.branch", .Action => "hand.raised", .Fyi => "info.circle" }, item.kind.name())
     let summary: str = data.without_tag(item.summary)
     let (has_more, is_open) = (has_more(row), s.is_open(row))
     let card: Option<data.CardRow> = if row.card is .Some(id) { s.cards.find { one => one.id == id } } else { .None }

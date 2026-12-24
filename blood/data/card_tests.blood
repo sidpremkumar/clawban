@@ -88,3 +88,19 @@ test "an agent's pull requests say how it is, and while one isn't known the othe
     for (status, pulls, says) in cases { std.test.assert_eq(says, status.words(pulls, false), says) }
     assert AgentStatus.Missing.words([], true) == "Pane missing"
 }
+
+test "a pull request's repository is read in small letters, and a check's run only from GitHub Actions" {
+    for (url, repo) in [("https://github.com/Acme/Garden/pull/7", "acme/garden"), ("github.com/acme/garden/pull/7/files", "acme/garden"), ("https://github.com/acme/garden", ""), ("https://example.com/acme/garden/pull/7", ""), ("", "")] {
+        std.test.assert_eq(url, pull_repo(url), repo)
+    }
+    assert actions_run("https://GitHub.com/Acme/garden/actions/runs/123/job/456") == .Some(("Acme/garden", 123))
+    for url in ["https://github.com/acme/garden/actions/runs/x7", "https://github.com/acme/garden/runs/7", "https://example.com/acme/garden/actions/runs/7", ""] { assert actions_run(url).is_none() }
+}
+
+test "a row counts as merged by what its agent says, not by the pull requests that could be read" {
+    let cases: [(AgentStatus, Vec<Option<PrState>>, bool); 4] = [(.Completed, [.Some(.Merged)], true), (.Completed, [.Some(.Merged), .None], false), (.Completed, [.Some(.Merged), .Some(.Open)], false), (.Running, [.Some(.Merged)], false)]
+    for (status, pulls, merged) in cases {
+        let row = CardRow { board: base.Id { uuid: std.Uuid { hi: 1, lo: 1 } }, column: base.Id { uuid: std.Uuid { hi: 1, lo: 2 } }, id: base.Id { uuid: std.Uuid { hi: 1, lo: 3 } }, order: json.Order { value: 1.0 }, title: "Mend the pier", says: .Some(status.words(pulls, false)) }
+        assert row.is_merged() == merged
+    }
+}
