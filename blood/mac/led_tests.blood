@@ -38,6 +38,8 @@ test "a sheet stays with what is in it, and so does a secret that is typed: the 
             if way == 1 { r.a.window.making.card = .Some(number(77)) }
             r.hear(.Do { it: if way == 1 { .NewTask } else { .NewBoard } })
         }
+        // They are in another app by now.
+        r.hear(.Front { is: false })
         let _ = r.commands()
         assert r.is_led(2) && r.a.window.side.on == .Board(number(1)) && r.says("An agent wants to show you something.")
         assert r.commands().is_empty()
