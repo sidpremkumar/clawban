@@ -213,6 +213,48 @@ test "the app quits though the disk doesn't answer for a file that is copied, an
     }
 }
 
+/// Hands over what `keys` say, and quits at once, with `most_ms` for the last orders. How many of them the engine had done when it was told to
+/// end, and what is said of the rest.
+priv fn quits_after(l: Link, keys: Vec<str>, most_ms: u64, dir: str, orders: std.sync.Channel<Order>, long: std.sync.Channel<Order>, came: std.sync.Channel<Came>) -> (Option<u64>, str) needs { std.sys.Host, std.tasks.Tasks, shell.Room, shell.Waker } {
+    let state = Shared.new_mutex<Far>(Far {})
+    defer Shared.release_mutex<Far>(move state)
+    let times = std.sync.Channel.unbounded<ForLogs>()
+    defer times.release()
+    provide { FarEngine(state), Lasting(dir), InFolder(.None, "") } {
+        scope {
+            let one = fork { pass_on(orders, came) }
+            let other = fork { pass_on(long, came) }
+            for i in 0..keys.len() { l.act(i, if keys[i] == "draw" { .App(.SignIn) } else if keys[i].starts_with("Room") { .Board(.AddSection { name: keys[i].clone() }) } else { .App(.Set { key: keys[i].clone(), value: "1" }) }) }
+            l.finish(most_ms) { _ => }
+            let left = l.left()
+            end_all(l, times)
+            let done = Shared.with_mutex(state) { mut f =>
+                f.may_go_on = true
+                f.at_end
+            }
+            std.tasks.Task.join_ok(move one)
+            std.tasks.Task.join_ok(move other)
+            (done, left)
+        }
+    }
+}
+
+test "what is typed as the app quits is with the engine before that ends, nothing that takes long is waited for, and the rest is named" {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
+        for (keys, most_ms, done, left) in [
+            (Vec<str>.new(), LAST_MS, 0u64, ""), (["zoom"], LAST_MS, 1, ""), (["slow", "slow", "Room 1"], LAST_MS, 3, ""), (["draw", "slow"], LAST_MS, 1, "1 change")
+            // In vain, and refused.
+            (["slow", "Room 1", "zoom"], 1, 0, "“Room 1”, 2 other changes"), (["late", "Room 2"], LAST_MS, 2, "1 change")
+        ] {
+            let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let l = Link.new()
+            defer l.release()
+            std.test.assert_eq(std.text.join(keys, " "), quits_after(l, keys, most_ms, dir.path(), l.orders, l.long, l.came), (.Some(done), if left.is_empty() { "" } else { "Clawban closed before it heard whether this was saved: $left. Look whether it is there." }))
+        }
+    }
+}
+
 /// A disk with this much left, however much is written.
 priv layer HasFree(all: files.Folder, free: u64): Copies needs { Copies, std.sys.Fs, std.sys.Random } {
     fn take(id: u64, path: str, asks: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>) -> Copied fails { data.Refused } { copy_file(.Some(all.clone()), id, path, { _ => free }, asks, going)? }

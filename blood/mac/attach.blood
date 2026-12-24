@@ -21,7 +21,8 @@ priv const ONLY_USER: u32 = 384 // 0600
 
 /// What the threads that copy know of each other. `stopped`: the files that were taken out of the box before their copy was there; whichever
 /// thread has one looks here, between its parts too. `coming`: how large the files are together that are being copied now.
-struct UnderWay { stopped: Vec<u64> = [], coming: u64 = 0 }
+/// `orders`: what the engine was given and has no answer to yet. Once the app quits, also what it didn't do.
+struct UnderWay { stopped: Vec<u64> = [], coming: u64 = 0, orders: Vec<OnItsWay> = [], quits: bool = false }
 
 /// Copies the file at `path`, which the user picked, dropped or pasted. A link is followed here, once, and the copy has the name of the file
 /// that was read. It may take long, for a file that iCloud has to bring first, so no window waits for it. When `going` says that the user

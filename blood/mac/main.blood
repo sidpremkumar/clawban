@@ -134,7 +134,7 @@ fn Mac.restore(mut a: Mac, move back: recover.Start) {
     a.window.missions.screen.bring_back(back.work.missions)
     a.window.making.bring_back(back.work.making)
     a.window.quick.bring_back(back.work.quick)
-    a.notice = "${back.notice} ${a.window.pulls.bring_back(back.work.pulls)}".trim().clone()
+    a.notice = "${back.notice} ${back.work.left} ${a.window.pulls.bring_back(back.work.pulls)}".trim().clone()
 }
 
 /// Before the window opens.
@@ -766,6 +766,12 @@ fn run_beside(
         // From here on nobody opens the app again.
         s.kept.end()
         if !s.trial.is_up { takeover.quit_early() }
+        link.finish(LAST_MS) { came =>
+            // Whoever ends the app by force meanwhile is told of them, too.
+            let _ = s.kept.leaves(link.left())
+            l.tell([Msg.Came { it: it.clone() } for it in came if !(it is .Wished { .. } | .Hangs { .. })]) { mut a => let _ = a.passes_on(mut s, link, times) }
+            let _ = s.kept.leaves(link.left())
+        }
         end_all(link, times)
         std.tasks.Task.join_ok(move threads)
         std.tasks.Task.join_ok(move watching)

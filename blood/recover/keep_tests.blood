@@ -253,6 +253,20 @@ test "without the data folder nothing is written where it would be, and with it 
     }
 }
 
+test "what wasn't done when the app quit is said at the next start, beside the unsent text, and once" {
+    provide { files.Fake, files.NoNotes } {
+        let k: Keep = Keep.at("/keep")
+        let work = Work { chats: "[1]" }
+        assert k.save(work.clone()) && k.leaves("One name.") && k.leaves("Two names.")
+        k.end()
+        let next: Keep = Keep.at("/keep")
+        assert next.begin(AT, false) == Start { work: Work { left: "Two names.", ..work.clone() } } && next.save(work.clone())
+        next.end()
+        let last: Keep = Keep.at("/keep")
+        assert last.begin(AT, false) == Start { work }
+    }
+}
+
 test "in a folder that was moved nothing is written, taken away or opened again" {
     provide { std.sys.Host, files.NoNotes } {
         let dir = std.r#test.TempDir.with_prefix("recover")?
