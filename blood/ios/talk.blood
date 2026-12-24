@@ -1,19 +1,19 @@
-/// Captain's screen: the board's missions, and under them the chat with the captain, or with the mate of the mission that is open. The
-/// chat is the Mac's. Only its box is UIKit's text view, so what is written goes the way of every other message of the phone.
+/// Captain's screen: the board's missions, and under them the chat with the captain, or with the mate of the mission that is open. A
+/// card's agent has the same chat on the card's screen. The chat is the Mac's. Only its box is UIKit's text view, so what is written goes the way of every other message of the phone.
 namespace ios
 
 /// How many entries a page of a chat has.
 const MOST: u32 = 100
 /// What the missions leave of the chat, and the least they get themselves.
-priv const CHAT_LEAST: f32 = 60.0
-priv const MISSIONS_LEAST: f32 = 44.0
+const CHAT_LEAST: f32 = 60.0
+const MISSIONS_LEAST: f32 = 44.0
 /// The most of the screen that a question takes. In a higher one the finger scrolls.
 priv const ASKS_MOST: f32 = 0.7
 
 fn main_id(at: ui.Id) -> ui.Id { at.child("page").child("main") }
 /// The column with the missions and the chat, which has the canvas beside it or all the room.
 fn captain_id(at: ui.Id) -> ui.Id { main_id(at).child("both").child("chat") }
-priv fn asks_id(at: ui.Id) -> ui.Id { captain_id(at).child("foot").child("asks") }
+fn asks_id(at: ui.Id) -> ui.Id { captain_id(at).child("foot").child("asks") }
 
 /// Its one row is the scope of what `chat` draws in the place of the box.
 fn talk_of(at: ui.Id) -> chat.Screen {
@@ -29,13 +29,13 @@ fn answer_id(at: ui.Id) -> ui.Id { asks_id(at).child("rows").child("strip").chil
 
 /// Shows the chat that Captain has now, each with its own place and what was picked or typed there. False when it did already.
 fn Phone.show_talk(mut p: Phone) -> bool {
-    if p.card.is_some() || p.place != .Captain { return false }
+    if p.card.is_none() && p.place != .Captain { return false }
     let thread = p.thread()
     let key = if thread is .Some(of) { of.text } else { "" }
     if p.talk.talks[p.talk.now].key == key { return false }
     let is_new = p.talk.talk_of(key) is .None
-    let of_mission = p.crew.on is .Some(_)
-    p.talk.open(key, if of_mission { "Mission mate" } else { "Captain" }, if of_mission { "The mission's mate" } else { "The captain" })
+    let (name, who) = if p.card.is_some() { ("Agent", "The agent") } else if p.crew.on.is_some() { ("Mission mate", "The mission's mate") } else { ("Captain", "The captain") }
+    p.talk.open(key, name, who)
     if is_new { p.talk.talks[p.talk.now].opening = key != "" }
     p.before = .None
     p.page = .None
@@ -45,6 +45,21 @@ fn Phone.show_talk(mut p: Phone) -> bool {
 
 /// How high a question is before the first layout.
 const GUESS: f32 = 200.0
+
+/// The page with the newest entries of a chat.
+fn newest(thread: base.TextId<base.of.Thread>) -> data.Read { .Chat { thread: thread.clone(), most: MOST, before: .None } }
+
+/// Whether the engine reads the chat on screen, and else why not: with nothing else to show, the chat itself says that and has a button
+/// to try again. True when it says something else than before.
+fn Phone.heed_unread(mut p: Phone, of: base.TextId<base.of.Thread>) -> bool {
+    let (now, read) = (p.talk.now, newest(of))
+    let why: str = if p.pages.unread.find({ u => u.read == read }) is .Some(gone) { "${gone.why.why} ${gone.why.quoted}".trim().clone() } else { "" }
+    if why == p.talk.talks[now].unread && (why == "" || !p.talk.talks[now].opening) { return false }
+    p.talk.talks[now].opening = false
+    p.talk.talks[now].unread = why.clone()
+    if why != "" && !p.talk.talks[now].is_empty() { p.trouble = why }
+    true
+}
 
 /// Takes a page of the chat on Captain. True when it says something else than the last one.
 fn Phone.take_talk(mut p: Phone, page: data.ChatPage, before: Option<str>) -> bool {
@@ -61,7 +76,7 @@ fn Phone.take_talk(mut p: Phone, page: data.ChatPage, before: Option<str>) -> bo
     true
 }
 
-priv fn high(w: ui.Scene<In>, id: ui.Id) -> f32 { (w.rect_of(id) ?? ui.Rect.zero()).h }
+fn high(w: ui.Scene<In>, id: ui.Id) -> f32 { (w.rect_of(id) ?? ui.Rect.zero()).h }
 
 /// After a layout: how far the missions may go, and what the chat found. For true it is laid out again.
 fn Phone.measured_talk(mut p: Phone, w: ui.Scene<In>, main: ui.Rect) -> bool {
@@ -77,10 +92,11 @@ fn Phone.measured_talk(mut p: Phone, w: ui.Scene<In>, main: ui.Rect) -> bool {
 
 /// Before a frame: lays out the text near the view, and does what a finger did to it.
 pub fn Phone.prepare(mut p: Phone, window: ui.Size, measure: |str, ui.Font| -> f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {
-    if p.card.is_some() || p.place != .Captain { return }
+    if p.card.is_none() && p.place != .Captain { return }
     let all = window.w - p.room.left - p.room.right
     let room = if p.is_split() { chat_width(all) } else { all }
-    p.tray.prepare(0.0, if p.is_with_captain() { room } else { 0.0 }, p.bars(window.h), measure, stops)
+    if p.wall.is_some() { return p.tray.prepare(all, 0.0, p.t, measure, stops) }
+    if p.card.is_none() { p.tray.prepare(0.0, if p.is_with_captain() { room } else { 0.0 }, p.bars(window.h), measure, stops) }
     if p.talk.talks[p.talk.now].key == "" { return }
     p.talk.prepare(room, p.t, measure, stops)
     p.heed_talk()
@@ -95,6 +111,7 @@ fn Phone.heed_talk(mut p: Phone) {
                 let thread = base.TextId<base.of.Thread> { text: key.clone() }
                 p.todo.push((.Agent(.Answer { thread, request: item.clone(), picked, text: words }), .Talk { key, item, secret }))
             }
+            .Again { chat: key } => p.pages.again(newest(base.TextId<base.of.Thread> { text: key }))
             .Older { chat: key } => if p.talk.talks[p.talk.now].key == key { p.before = p.talk.talks[p.talk.now].oldest() }
             .Open { url } => p.follow(url)
             // The agent's files are on the Mac, its pictures too: in the chat each has its name.
@@ -119,23 +136,35 @@ fn Phone.follow(mut p: Phone, url: str) {
             p.go(place, .None, .Some(card))
         }
         .Mission => if base.Id.parse<base.of.Mission>(link.id) is .Some(id) {
-            if p.missions.any({ m => m.mission.id == id }) { p.go(.Captain, .None, .None, .Some(id)) } else { p.trouble = "That mission isn't on this board." }
+            if p.missions.any({ m => m.mission.id == id }) { p.go(.Captain, .None, .None, .Some(id)) }
+            else if p.bridge.rows.find({ r => mission_in(r) == .Some(id) }) is .Some(row) { p.go(.Captain, .Some(row.board), .None, .Some(id)) } else { p.trouble = "That mission isn't on this board." }
         }
     }
 }
 
 /// `cramped`: next to nothing is left over the keyboard, so only what is typed into stands with the chat.
 fn draw_captain(mut v: ui.View<In>, p: Phone, cramped: bool) {
-    let t = p.t
     // What is typed in the tray has all of the room over the keyboard.
     if p.types_there && p.room.typing { return draw_tray(mut v, p, true) }
-    let in_missions = p.field != ui.Id.none() && p.field != answer_id(p.at) && !p.types_there
-    if !cramped || in_missions { v.scope("missions", { move what: screens.missions.In => In.Missions { what: move what } }) { mut v => screens.missions.draw(mut v, "all", p.crew, p.bars(v.vp().h)) } }
-    if p.thread().is_none() {
-        v.col("nobody", ui.Box { w: .Fill, h: .Fill }) { mut v => kit.empty_state(mut v, "chat", .Empty, "bubble.left", p.hint(), "", t) { mut _ => {} } }
-    } else { v.scope("talk", { move it: chat.In => In.Talk { it: move it } }) { mut v => p.talk.draw_talk(t, mut v, { mut _v, _item => }) } }
+    let in_missions = !p.types_live && p.field != ui.Id.none() && p.field != answer_id(p.at) && !p.types_there
+    if (!cramped && !(p.types_live && p.room.typing)) || in_missions { v.scope("missions", { move what: screens.missions.In => In.Missions { what: move what } }) { mut v => screens.missions.draw(mut v, "all", p.crew, p.bars(v.vp().h)) } }
+    draw_chat(mut v, p, p.hint())
     if cramped && in_missions { return }
-    if !cramped { draw_tray(mut v, p, false) }
+    if !cramped && !p.types_live { draw_tray(mut v, p, false) }
+    draw_foot(mut v, p)
+}
+
+/// The entries of the chat, or `none` when there is nobody to talk to.
+fn draw_chat(mut v: ui.View<In>, p: Phone, none: str) {
+    let t = p.t
+    if p.thread().is_none() {
+        v.col("nobody", ui.Box { w: .Fill, h: .Fill }) { mut v => kit.empty_state(mut v, "chat", .Empty, "bubble.left", none, "", t) { mut _ => {} } }
+    } else { v.scope("talk", { move it: chat.In => In.Talk { it: move it } }) { mut v => p.talk.draw_talk(t, mut v, { mut v, item => p.draw_live(item, mut v) }) } }
+}
+
+/// What the chat's agent asks, or the box to write to it.
+fn draw_foot(mut v: ui.View<In>, p: Phone) {
+    let t = p.t
     let most = (if p.high > 0.0 { p.high } else { v.vp().h }) * ASKS_MOST
     v.col("foot", ui.Box { w: .Fill, h: if p.talk.has_box() { .Hug } else { kit.pt(std.num.min(p.asks.total(), most)) } }) { mut v =>
         if !p.talk.has_box() {

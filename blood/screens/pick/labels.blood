@@ -28,6 +28,8 @@ pub fn Labels.new(at: ui.Id, repo: str, picked: Vec<str>) -> Labels {
 }
 
 pub fn Labels.picked(l: Labels) -> Vec<str> { l.picked.clone() }
+/// Why there is no list, "" when there is one, and `.None` while nobody knows.
+pub fn Labels.trouble(l: Labels) -> Option<str> { match l.all { .None => .None, .Some(.Ok(_)) => .Some(""), .Some(.Err(why)) => .Some(why.clone()) } }
 /// The user types the names.
 pub fn Labels.is_typed(l: Labels) -> bool { l.repo == "" || l.all is .Some(.Err(_)) }
 /// What has the keyboard.

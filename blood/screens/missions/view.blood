@@ -42,7 +42,7 @@ priv fn draw_rail(mut v: ui.View<In>, key: str, s: Screen, r: u64, t: kit.Theme)
 }
 
 priv fn draw_parts(mut v: ui.View<In>, s: Screen, on: Option<u64>, t: kit.Theme) {
-    kit.scroll(mut v, "mission", if on is .Some(_) { "Mission" } else { "Missions that wait on you" }, s.list, kit.ScrollLook { bars: s.bars }, t, { what => In.Scroll { what } }) { mut v, i =>
+    kit.scroll(mut v, "mission", if on is .Some(_) { "Mission" } else { "Missions that wait on you" }, s.list, kit.ScrollLook {}, t, { what => In.Scroll { what } }) { mut v, i =>
         match s.parts[i] {
             .Overview => part(mut v, "overview") { mut v => if on is .Some(r) { draw_overview(mut v, s, s.rows[r], t) } }
             .Plan => part(mut v, "plan") { mut v => if on is .Some(r) { draw_plan(mut v, s, s.rows[r], t) } }
@@ -155,7 +155,7 @@ fn act_button(mut v: ui.View<In>, key: str, words: str, move look: kit.ButtonLoo
 
 priv fn draw_tabs(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     v.col("tabs", ui.Box { h: kit.pt(std.num.max(t.scaled(34.0), t.touch() + 8.0)) }) { mut v =>
-        kit.scroll(mut v, "missions", "Missions", s.tabs, kit.ScrollLook { bars: s.bars }, t, { what => In.Tabs { what } }) { mut v, i =>
+        kit.scroll(mut v, "missions", "Missions", s.tabs, kit.ScrollLook {}, t, { what => In.Tabs { what } }) { mut v, i =>
             // The board's own comes first, then those that have begun.
             let begun: Vec<u64> = []
             for r in 0..s.rows.len() { if is_started(s.rows[r].mission) { begun.push(r) } }
@@ -381,7 +381,7 @@ priv fn draw_ask(mut v: ui.View<In>, key: str, s: Screen, row: data.MissionRow, 
     let title = if cancels { "Cancel \"${m.title}\"?" } else if finishes { "Finish \"${m.title}\" without every check passing?" } else { "Approve \"${m.title}\" before the 5-lens review finishes?" }
     let look = kit.SheetLook { title: title.clone(), w: t.scaled(440.0), h: t.scaled(if cancels { 300.0 } else { 210.0 }), taken: s.taken }
     let wide = look.wide(v.vp())
-    kit.sheet(mut v, key, look, t, .Layer { what: .Close }, { mut _v => }, { mut v => kit.sheet_body(mut v, title, s.found, s.bars, t, { what => In.Found { what } }) { mut v =>
+    kit.sheet(mut v, key, look, t, .Layer { what: .Close }, { mut _v => }, { mut v => kit.sheet_body(mut v, title, s.found, t, { what => In.Found { what } }) { mut v =>
         v.col("words", ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets.all(kit.SPACE_XL) }) { mut v =>
             if !cancels {
                 let words = if finishes { "The mission closes and its tab goes away. Nothing is merged." } else { "The minion hasn't finished vetting rev ${m.plan_revision ?? 1} yet. Approving now creates ${kit.counted(row.stages.len(), "stage card")} and freezes the plan without waiting for the 5-lens verdict." }

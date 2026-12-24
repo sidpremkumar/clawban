@@ -305,7 +305,7 @@ test "what the pointer rests on says what it does" {
 
 test "every control has a name and is reached with Tab" {
     let r = rig()
-    r.a.s.around = Around { updates: .Some(Updates { ready: .Some("1.3") }), alerts: .NotAsked, troubles: ["A file"] }
+    r.a.s.around = Around { updates: .Some(Updates { ready: .Some("1.3") }), alerts: .NotAsked, troubles: [data.Trouble { since: base.Moment { ms: 1 }, text: "A file" }] }
     for (page, names) in [("links", ["Open agents in", "Open pull requests in", "Open Linear issues in"]), ("system", ["Beta updates", "Check for Updates", "Restart to Update"])] {
         r.go(page)
         r.input(.Focus { id: r.a.s.search_id() })

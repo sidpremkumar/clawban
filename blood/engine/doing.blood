@@ -170,6 +170,7 @@ priv fn nothing_for() -> Result<(), outside.Failed> { .Err(failed(.NotReady, NOT
 /// The issue a card refers to goes to the state for the column the card went to, on a board that isn't Linear's. Nothing else of the issue
 /// changes, and the card stays where it is, whatever comes of this. The log says how it went.
 ///
+/// All that goes to Linear shares one lane, as `lane_of` says, so two moves never overlap: the look before the save, and that the last one wins, rest on that.
 /// It is sent once. When nobody knows whether it got there, the next move of that issue is sent also when Linear seems to have it there
 /// already: the older one may still come in.
 priv fn follow(issue: base.TextId<base.of.LinearIssue>, role: data.ColumnRole, column: str) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {

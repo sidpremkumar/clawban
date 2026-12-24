@@ -18,12 +18,12 @@ pub enum CrewIn {
 }
 
 /// Someone to write to: the captain, or the mate of a mission.
-@derive(Eq) struct Reader { mission: Option<base.Id<base.of.Mission>> = .None, title: str = "" }
+@derive(Eq) pub struct Reader { pub mission: Option<base.Id<base.of.Mission>> = .None, pub title: str = "" }
 
 /// Whom a draft is for goes with it, so its words never reach somebody else.
-fn Reader.key(r: Reader) -> str { if r.mission is .Some(id) { id.text() } else { "captain" } }
+pub fn Reader.key(r: Reader) -> str { if r.mission is .Some(id) { id.text() } else { "captain" } }
 
-fn Reader.name(r: Reader) -> str { if r.mission.is_none() { "Board captain" } else { "Mission: ${r.title}" } }
+pub fn Reader.name(r: Reader) -> str { if r.mission.is_none() { "Board captain" } else { "Mission: ${r.title}" } }
 
 struct Crew {
     messages: Vec<data.CrewMessage> = []
@@ -57,6 +57,11 @@ fn Crew.readers(c: Crew) -> Vec<Reader> {
     out.append_move(c.mates.clone())
     out
 }
+
+/// Everybody who can be written to on the board that shows, for an app with a box of its own.
+pub fn Inbox.readers(s: Inbox) -> Vec<Reader> { s.crew.readers() }
+/// The newest message comes into view, and the next one with it.
+pub fn Inbox.to_latest(mut s: Inbox) { s.crew.scroll.to_end() }
 
 /// Who was picked, or else the first there is, but none while words wait for somebody who isn't there now.
 fn Crew.reader(c: Crew) -> Option<Reader> {

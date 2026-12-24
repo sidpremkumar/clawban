@@ -310,6 +310,30 @@ test "the column and the priority change from their menus" {
     assert r.outs() == "priority=1"
 }
 
+test "Create Linear ticket pressed twice asks once, and again after it was refused" {
+    let r = rig({ mut m =>
+        m.board.board.linear = .Some(json.keep(data.LinearLink { team_id: base.TextId { text: "team" }, team_key: "HRB", team_name: "Harbour" }))
+        m.page.card.local_only = .Some(true)
+    })
+    let once = std.json.encode(data.CardCommand.CreateTicket { card: id(2) })
+    for _ in 0..2 { r.press("Card actions"); r.press("Create Linear ticket") }
+    std.test.assert_eq("two presses", r.outs() == once, true)
+    // Done, but the page doesn't show it yet.
+    let _ = r.went(.Done)
+    r.press("Card actions")
+    r.press("Create Linear ticket")
+    assert r.outs() == ""
+    r.news()
+    r.press("Card actions")
+    r.press("Create Linear ticket")
+    assert r.outs() == once
+    let _ = r.went(.Refused(data.Refused { why: "Linear said no." }))
+    let _ = r.outs()
+    r.press("Card actions")
+    r.press("Create Linear ticket")
+    assert r.outs() == once
+}
+
 test "the menu offers what fits the card" {
     let last = "Hands-off: the captain leaves this card alone, PR labels…, Link Linear ticket…"
     let r = plain()

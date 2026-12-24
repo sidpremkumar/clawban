@@ -217,6 +217,12 @@ pub fn Panel.menu<Msg>(s: Panel, which: Listed, send: |move In| -> Msg) -> shell
         for c in chats { m.choice(chat_words(k, c), send(.Switch { card: .Some(c.id) }), s.left.agent_card == .Some(c.id)) }
         return m
     }
+    // Over an agent's chat and in the yard the menu is about the board: what is done with whoever has the chat has buttons there.
+    if k.agent.is_some() || s.in_yard() {
+        m.item("Copy Board Link", send(.CopyLink))
+        m.item("Copy Debug Info", send(.CopyDebug))
+        return m
+    }
     let .Some(captain) = k.captain else { return m }
     if chats.len() > 0 {
         m.begin("Switch to Agent Chat")

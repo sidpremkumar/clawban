@@ -94,6 +94,26 @@ test "nothing goes that a message names, nor while the boards or the unsent text
     }
 }
 
+test "nothing goes while a byte is damaged in a file that names pictures, for it could be in that very name" {
+    provide { std.sys.Host } {
+        let (start, rest) = (PASTED[..5].clone(), PASTED[6..].clone())
+        let boards: str = START.replace("Garden", "/a/$start#$rest/image.png")
+        for (name, text) in [("workspace.json", boards), ("recovery/work.json", "{\"draft\":\"/a/$start#$rest/image.png\"}")] {
+            let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let home: str = dir.join("home")?
+            copies(home, [PASTED])?
+            std.sys.Fs.make_dir_all("$home/recovery")?
+            std.sys.write_text("$home/workspace.json", START)?
+            let bytes: Vec<u8> = [if b == '#' { 255u8 } else { b } for b in std.bytes.of_str(text)]
+            let at: str = "$home/$name"
+            files.Folder.open(std.path.parent(at) ?? home)?.save(std.path.file_name(at) ?? name, bytes)?
+            clears(home)
+            std.test.assert_eq(name, left(home)?, [PASTED])
+        }
+    }
+}
+
 test "nothing goes while a file that could name it is only in iCloud, whether its name is there or one for it" {
     provide { std.sys.Host } {
         for (name, by_name) in [("workspace.json", true), ("workspace.json", false), ("recovery/work.json", true), ("recovery/work.json", false), ("recovery/work-broken.json", false)] {

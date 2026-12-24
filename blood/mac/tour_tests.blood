@@ -113,6 +113,48 @@ test "macOS is asked about notifications only at a press, and what it says shows
     assert [alerts_of(n) for n in 0u64..6] == [.Unknown, .Allowed, .Quiet, .Off, .NotAsked, .Unknown]
 }
 
+test "once its window is up the installed app has macOS ask the user by itself, once and never after a yes or a no" {
+    let f = FirstAsk.of(store.INSTALLED, false)
+    assert f.next(.Unknown, false) == .Some(.Look) && f.next(.Unknown, true) is .None && f.next(.NotAsked, false) is .None
+    assert f.next(.NotAsked, true) == .Some(.Ask)
+    // They close the question, say no, or change it back in macOS's settings.
+    for later in [screens.settings.Alerts.NotAsked, .Off, .NotAsked, .Allowed, .Unknown, .NotAsked] { assert f.next(later, true) is .None }
+    for known in [screens.settings.Alerts.Off, .Allowed, .Quiet] {
+        let next = FirstAsk.of(store.INSTALLED, false)
+        assert next.next(.Unknown, true) == .Some(.Look) && next.next(known, false) is .None && next.next(.NotAsked, true) is .None
+    }
+}
+
+test "the installed app lets every notification out, whatever macOS has said by then, and a development build only after an answer" {
+    for (is, in_lab) in [(screens.settings.Alerts.Unknown, false), (.NotAsked, false), (.Allowed, true), (.Quiet, true), (.Off, true)] {
+        for is_up in [false, true] {
+            let (ours, lab) = (FirstAsk.of(store.INSTALLED, false), FirstAsk.of("dev.clawban.blood.pack", false))
+            assert ours.lets_out(is) && lab.lets_out(is) == in_lab
+            for _ in 0..3 { let _ = (ours.next(is, is_up), lab.next(is, is_up)) }
+            assert ours.lets_out(is) && lab.lets_out(is) == in_lab
+        }
+    }
+}
+
+test "a development build and one that a script runs never have macOS ask by themselves, not for a notification either" {
+    for (bundle, is_played) in [("dev.clawban.blood.pack", false), ("dev.clawban.blood", false), ("", false), (store.INSTALLED, true), ("dev.clawban.blood.pack", true)] {
+        let f = FirstAsk.of(bundle, is_played)
+        assert f.next(.Unknown, true) == .Some(.Look)
+        for is in [screens.settings.Alerts.Unknown, .NotAsked, .Unknown, .NotAsked] { assert f.next(is, true) is .None && !f.lets_out(is) }
+        // The user was asked at a press, and said yes.
+        assert f.next(.Allowed, true) is .None && f.lets_out(.Allowed) && f.next(.NotAsked, true) is .None && !f.lets_out(.NotAsked)
+    }
+}
+
+test "the window is up once a frame of it was shown" {
+    let r = rig()
+    assert !r.a.window.was_shown
+    shell.App.shown(mut r.a, Win.Quick, 1)
+    assert !r.a.window.was_shown
+    shell.App.shown(mut r.a, Win.Main, 1)
+    assert r.a.window.was_shown
+}
+
 test "Diagnostics takes the board's place, reads the log each time it is asked, and any board takes its place" {
     let r = on_board()
     r.brings(.Settings, first_page(true))
