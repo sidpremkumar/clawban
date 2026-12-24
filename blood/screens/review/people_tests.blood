@@ -15,7 +15,7 @@ priv fn with_buttons(settings: data.Settings, of_board: Vec<json.Kept<data.Revie
     d
 }
 /// How often the page asked to be read again.
-priv fn again(mut d: Desk) -> u64 { std.mem.replace(mut d.a.s.outs, []).count { one => one == Wish.Again(.Pull(address(37))) } }
+priv fn read_anew(mut d: Desk) -> u64 { std.mem.replace(mut d.a.s.outs, []).count { one => one == Wish.Again(.Pull(address(37))) } }
 
 test "somebody is asked for a review with the keyboard alone, once, and only who can be asked is listed" {
     let d = unfolded()
@@ -33,7 +33,7 @@ test "somebody is asked for a review with the keyboard alone, once, and only who
     assert asked(mut d) == [(1, reviewers(["hedy"], []))] && !d.a.s.people.is_open
     // While that is on its way nobody else is asked.
     tell(mut d, .Reviewer { name: "linus", on: true })
-    assert asked(mut d).is_empty() && ends(mut d, 1, .Done) && d.says("Review requested from hedy.") && again(mut d) == 1
+    assert asked(mut d).is_empty() && ends(mut d, 1, .Done) && d.says("Review requested from hedy.") && read_anew(mut d) == 1
 }
 
 test "a login that isn't in the list is asked when it is typed, also while GitHub doesn't say who there is" {
@@ -78,11 +78,11 @@ test "a failed check of GitHub Actions runs again once, and no other check has t
     std.test.assert_eq("runs", std.text.join([run_of(one) ?? "-" for one in page.checks], " "), "77 77 - -")
     for url in ["https://github.com/a/b/actions/runs/", "https://github.com/a/b/actions/runs/x7", "https://github.com/a/b/runs/7", ""] { assert run_of(data.PullCheck { name: "t", end: .Failed, url: .Some(url) }).is_none() }
     let d = unfolded()
-    d.a.s.take(.Pull(page))
+    d.a.s.take(.Pull(page.clone()))
     d.settle()
     // Both belong to the same run, so it is started once.
     for check in [0u64, 1, 2, 3] { tell(mut d, .Rerun { check }) }
-    assert asked(mut d) == [(1, .RerunFailed { check: "$run/1" })] && ends(mut d, 1, .Done) && d.says("The failed jobs run again.") && again(mut d) == 1
+    assert asked(mut d) == [(1, .RerunFailed { check: "$run/1" })] && ends(mut d, 1, .Done) && d.says("The failed jobs run again.") && read_anew(mut d) == 1
     // The page that comes then frees the button, also when it is the same.
     tell(mut d, .Rerun { check: 0 })
     assert asked(mut d).is_empty()

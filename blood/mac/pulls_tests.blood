@@ -2,7 +2,7 @@
 namespace mac
 
 priv fn url(n: u64) -> str { "https://github.com/acme/garden/pull/$n" }
-priv fn a_pull(n: u64) -> data.Pull { data.Pull { url: url(n), number: n, repo: "acme/garden", title: "Mend gate $n", state: .Open, checks: .None, review: .Approved, head: .Some("a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"), by: .Some("ada") } }
+priv fn a_pull(n: u64) -> data.Pull { data.Pull { url: url(n), number: n, title: "Mend gate $n", state: .Open, checks: .None, review: .Approved, head: .Some("a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"), by: .Some("ada") } }
 priv fn a_page(n: u64) -> data.PullPage { data.PullPage { base: "main", merge: .Clean, text: "Gate $n squeaks.", pull: a_pull(n), files: [data.PullFile { path: "gate.txt", patch: .Some("@@ -1 +1 @@\n-old\n+new"), added: 1, removed: 1 }], changed: 1 } }
 /// The window on the pull requests, with 7 and 8 in the list.
 priv fn on_list() -> Rig needs { std.test.Asserts } {
@@ -20,11 +20,11 @@ priv fn Rig.on_page(mut r: Rig, move what: screens.review.PageIn) { r.hear(.Pull
 /// Pull request 7 with its page read.
 priv fn on_seven() -> Rig needs { std.test.Asserts } {
     let r = on_list()
-    r.opens(7)
+    r.opens_pull(7)
     r.reads_as(.Pull(url(7)), .Pull(a_page(7)))
     r
 }
-priv fn Rig.opens(mut r: Rig, n: u64) { r.hear(.Pulls { what: .List { what: .Open { url: url(n) } } }) }
+priv fn Rig.opens_pull(mut r: Rig, n: u64) { r.hear(.Pulls { what: .List { what: .Open { url: url(n) } } }) }
 /// Typed into the native box for a comment.
 priv fn Rig.comments(mut r: Rig, text: str) {
     if shell.App.typed(r.a, Win.Main, PULL_SLOT, .Text { edit: 100_000, text: text.clone(), links: [], from: text.len(), to: text.len(), height: 20.0 }) is .Some(msg) { r.hear(msg.clone()) }
@@ -33,7 +33,7 @@ priv fn Rig.shows_page(r: Rig, n: u64) -> bool { r.a.window.pulls.page.any({ pag
 priv fn Rig.asks_about(r: Rig) -> Option<Leaving> { r.a.window.pulls.asking.clone() }
 priv fn Rig.quits(mut r: Rig) -> bool {
     let cmds = ui.Cmds.new<Msg>()
-    shell.App.update(mut r.a, .Quit, mut cmds)
+    shell.App.update(mut r.a, Msg.Quit, mut cmds)
     let is_over = r.a.window.is_due
     r.hear(.Minute)
     is_over
@@ -81,21 +81,21 @@ test "a page with unsent words asks before it closes" {
     r.press("Close the pull request")
     r.press("Discard")
     assert !r.shows_page(7) && r.a.work().pulls == "" && r.commands().is_empty()
-    r.opens(7)
+    r.opens_pull(7)
     assert !r.a.window.pulls.has_draft()
 }
 
 test "a page with unsent words asks before another pull request takes its place" {
     let r = on_seven()
-    r.opens(8)
+    r.opens_pull(8)
     assert r.shows_page(8) && r.asks_about() is .None
     r = on_seven()
     r.comments("Half a thought")
-    r.opens(8)
+    r.opens_pull(8)
     assert r.asks_about() == .Some(.To(url(8))) && r.shows_page(7) && r.says("It goes away for good.")
     r.press("Keep Writing")
     assert r.shows_page(7) && r.a.window.pulls.has_draft() && r.asks_about() is .None
-    r.opens(8)
+    r.opens_pull(8)
     r.press("Discard")
     assert r.shows_page(8) && !r.a.window.pulls.has_draft() && r.commands().is_empty()
 }
@@ -153,14 +153,14 @@ test "an act of the page goes to the engine once, its end is told on the page, a
     let late = r.commands()
     r.press("Close the pull request")
     r.press("Discard")
-    r.opens(8)
+    r.opens_pull(8)
     r.came(.Ended { n: late[0].0, how: .Refused(data.Refused { why: "Too late." }) })
     assert !r.a.toasts.is_empty() && r.a.window.pulls.page[0].acts.sent.troubles.is_empty()
 }
 
 test "why the list or a page can't be read stands in its place, and Try Again reads it anew" {
     let r = on_list()
-    r.opens(7)
+    r.opens_pull(7)
     r.came(.Unread { it: data.Unread { read: .Pull(url(7)), why: data.Refused { why: "GitHub is silent." } } })
     assert r.says("The pull request can't be read") && r.says("GitHub is silent.") && r.a.toasts.is_empty()
     r.a.window.orders.clear()
