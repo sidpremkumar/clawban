@@ -12,9 +12,9 @@ from=""
 if [ "${1:-}" = --built ]; then from=build; shift; fi
 cert="${1:--}" team="${2:-ABCDE12345}" failed=0 engine="" n=0
 [ $# = 0 ] || [[ $# = 2 && "$cert" =~ ^[0-9A-F]{40}$ && "$team" =~ ^[A-Z0-9]{10}$ ]] || { echo "FAIL  a certificate's SHA-1 and its team, or neither"; exit 1; }
-# Not in TMPDIR: macOS takes no path to a socket longer than 103 letters.
-T="$(mktemp -d "${SIGNED_IN:-/tmp}/signed.XXXXXX")" && [ -n "$T" ] || exit 1
-[ ${#T} -le 80 ] || { rm -rf "$T"; echo "STOP  the path of the folder is too long for a socket in it"; exit 1; }
+# Not in TMPDIR: macOS takes no path to a socket longer than 103 letters, and the longest here is $T/data99/engine.sock. The workflow counts on it.
+T="$(mktemp -d "${SIGNED_IN:-/tmp}/s.XXXXXX")" && [ -n "$T" ] || exit 1
+[ ${#T} -le 84 ] || { rm -rf "$T"; echo "STOP  the path of the folder is too long for a socket in it"; exit 1; }
 stop() { [ -z "$engine" ] || { kill "$engine"; wait "$engine"; } 2>/dev/null; engine=""; }
 trap 'stop; rm -rf "$T"' EXIT
 if [ -z "$from" ]; then

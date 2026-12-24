@@ -247,6 +247,8 @@ jobs:
         run: |
           folder=$(mktemp -d "$RUNNER_TEMP/blood.XXXXXX")
           echo "folder=$folder" >> "$GITHUB_OUTPUT"
+          # blood/scripts/pack/signed.sh makes sockets in it, and macOS takes no path to one longer than 103 letters.
+          [ ${#folder} -le 75 ] || { echo "::error::The path of this folder has ${#folder} letters, and 75 is the most"; exit 1; }
           mkdir "$folder/tmp" "$folder/cargo" "$folder/gh"
           git clone -q --shared --no-checkout "$GITHUB_WORKSPACE" "$folder/repo"
           git -C "$folder/repo" checkout -q --detach "$GITHUB_SHA"

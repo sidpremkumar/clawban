@@ -103,6 +103,8 @@ If stable copies can't wait for a fix, a release can be withdrawn in favour of a
 
 - `~/actions-runner-clawban`, name and label `clawban-build-mac`, a LaunchAgent (`./svc.sh status|stop|start` there).
   It checks out into `_work/clawban/clawban` and keeps `rust/target` between runs. It needs rustup, installed once.
+  It is the only runner, and it takes one job at a time: that is what keeps a dry run from running beside a release. Don't register
+  a second one.
   `build/DerivedData*` and `build/ReleaseDD` there are the Swift app's, and can be deleted.
 - The LaunchAgent plist (`~/Library/LaunchAgents/actions.runner.sidpremkumar-clawban.clawban-build-mac.plist`) must
   **not** have `SessionCreate`. Some `svc.sh install` versions add it, and it cuts the runner off from the login

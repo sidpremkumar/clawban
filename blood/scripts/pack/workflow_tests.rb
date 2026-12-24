@@ -39,8 +39,9 @@ end
 
 class World
   attr_reader :calls, :envs, :log, :jobs, :left, :notes, :signs, :temp
-  def initialize(switch: nil, files: ["rust/crates/a.rs"], message: "Change", newest: "Built from `BASE`", labelled: false, event: "push", ref: "refs/heads/main", fails: "")
-    Dir.mktmpdir("clawban-flow") { |at| run(File.realpath(at), switch, files, message, newest, labelled, event, ref, fails) }
+  def initialize(switch: nil, files: ["rust/crates/a.rs"], message: "Change", newest: "Built from `BASE`", labelled: false, event: "push", ref: "refs/heads/main", fails: "", letters: nil)
+    # In /tmp, for the workflow takes no long path. The folder of a dry run has 13 letters more than this one of all runs.
+    Dir.mktmpdir("flow", "/private/tmp") { |at| @temp = letters ? "#{at}/#{"x" * (letters - 14 - at.size)}" : "#{at}/temp"; run(File.realpath(at), switch, files, message, newest, labelled, event, ref, fails) }
   end
 
   def git(*args)
@@ -50,7 +51,7 @@ class World
 
   def run(at, switch, files, message, newest, labelled, event, ref, fails)
     @at, @repo = at, "#{at}/repo"
-    FileUtils.mkdir_p(%W[#{@repo}/scripts #{@repo}/blood/pack #{at}/bin #{at}/home/.cargo/bin #{at}/temp])
+    FileUtils.mkdir_p(%W[#{@repo}/scripts #{@repo}/blood/pack #{at}/bin #{at}/home/.cargo/bin #{@temp}])
     %w[ci-release-plan.sh ci-promote-plan.sh].each { |one| FileUtils.cp("#{ROOT}/scripts/#{one}", "#{@repo}/scripts/") }
     stand_in("#{@repo}/rust/scripts/check.sh", "rust-check")
     stand_in("#{@repo}/scripts/rune/publish-update.sh", "rust-publish")
@@ -86,8 +87,8 @@ class World
     File.write("#{calls}.releases", JSON.dump([release[newest]]))
     File.write("#{calls}.view", JSON.dump(tagName: "v0.1.2", url: "u"))
     File.write("#{calls}.pulls", JSON.dump(labelled ? [{ number: 5, title: "It", mergeCommit: { oid: @head } }] : []))
-    @github = { "github.event_name" => event, "github.ref" => ref, "github.token" => "a-token", "github.repository" => "o/r", "github.workspace" => @repo, "runner.temp" => "#{at}/temp" }
-    @outer = { "PATH" => "#{at}/bin:/usr/bin:/bin:/usr/sbin:/sbin:#{File.dirname(`which jq`.strip)}", "HOME" => "#{at}/home", "CALLS" => calls, "FAIL" => fails, "RUNNER_TEMP" => "#{at}/temp",
+    @github = { "github.event_name" => event, "github.ref" => ref, "github.token" => "a-token", "github.repository" => "o/r", "github.workspace" => @repo, "runner.temp" => @temp }
+    @outer = { "PATH" => "#{at}/bin:/usr/bin:/bin:/usr/sbin:/sbin:#{File.dirname(`which jq`.strip)}", "HOME" => "#{at}/home", "CALLS" => calls, "FAIL" => fails, "RUNNER_TEMP" => @temp,
                "GITHUB_WORKSPACE" => @repo, "GITHUB_REPOSITORY" => "o/r", "GITHUB_SHA" => @head, "GITHUB_STEP_SUMMARY" => "#{at}/summary" }
     @log, @jobs, @ended = +"", [], {}
     FLOW["jobs"].each { |name, job| run_job(name, job) }
@@ -95,8 +96,7 @@ class World
     @notes = File.readlines(calls, chomp: true)
     @envs = File.readlines("#{calls}.env", chomp: true).map { |one| one.split("|", -1) }
     @signs = File.read("#{calls}.sign").strip
-    @left = Dir.children("#{at}/temp")
-    @temp = "#{at}/temp"
+    @left = Dir.children(@temp)
   end
   # An `if` of the workflow, or a text with ${{ }}. What it doesn't know stops the test.
   def value(text, known)
@@ -194,6 +194,9 @@ end
 DRY.each_with_index { |one, i| case_of("#{one} fails: nothing after it, and nothing is left", DRY[0..i], jobs: ["dry-run"], switch: "on\n", event: "workflow_dispatch", fails: one, good: false) }
 case_of("the signing trial has no answer: nothing after it", DRY[0..3], switch: "on\n", event: "workflow_dispatch", fails: "no-answer", good: false)
 case_of("the pinned Rust isn't there: nothing is installed", [], switch: "on\n", event: "workflow_dispatch", fails: "no-rust", good: false)
+
+case_of("the folder's path has 75 letters: all of it runs", DRY, jobs: ["dry-run"], switch: "on\n", event: "workflow_dispatch", letters: 75)
+case_of("it has 76, too many for a socket: nothing runs", [], jobs: ["dry-run"], switch: "on\n", event: "workflow_dispatch", letters: 76, good: false)
 
 # What GitHub reads and no step does.
 at_once do
