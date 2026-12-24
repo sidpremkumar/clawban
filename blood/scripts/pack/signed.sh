@@ -25,8 +25,25 @@ ours() { env -i HOME="$T" CLAWBAN_HOME="$data" "$1" say "$asks"; }
 lines() { for _ in {1..500}; do [ "$(wc -l <"$T/heard")" -ge "$1" ] && return; sleep 0.02; done; }
 theirs() {
     : >"$T/heard"
-    { lines 1; echo '{"v":1,"call":{"Hello":{"build":"dev"}}}'; lines 2; echo "{\"v\":1,\"call\":$asks}"; lines 3; } | "$1" -U "$data/engine.sock" >"$T/heard"
+    { lines 1; echo '{"v":1,"call":{"Hello":{"build":"dev"}}}'; lines 2; echo "{\"v\":1,\"call\":$asks}"; lines 3; } | ${as[@]+"${as[@]}"} "$1" -U "$data/engine.sock" >"$T/heard"
     tail -1 "$T/heard"
+}
+# macOS's nc is there for several kinds of processor, and an engine reads a file's code for one: that which macOS prefers. Which of them runs is macOS's to
+# say. Ours have one kind only. So this finds how nc has to be started to run as what is read, and `as` is that. Without this it would be refused for another reason.
+code_of() { codesign -dvvv "$1" 2>&1 | sed -n 's/^CDHash=//p'; }
+as=()
+nc_runs_as_read() {
+    local kind pid same
+    for kind in "" $(lipo -archs /usr/bin/nc); do
+        as=(); [ -z "$kind" ] || as=(/usr/bin/arch "-$kind")
+        rm -f "$T/nc.sock"
+        ${as[@]+"${as[@]}"} /usr/bin/nc -l -U "$T/nc.sock" >/dev/null 2>&1 & pid=$!
+        for _ in {1..100}; do [ -S "$T/nc.sock" ] && break; sleep 0.02; done
+        same="$(code_of "+$pid")"
+        { kill "$pid"; wait "$pid"; } 2>/dev/null
+        [ -n "$same" ] && [ "$same" = "$(code_of /usr/bin/nc)" ] && return
+    done
+    echo "STOP  macOS's nc has the kinds $(lipo -archs /usr/bin/nc), and none runs as what is read of its file"; exit 1
 }
 # tries WHAT DEVELOPMENT RELEASE NAME HOW..: a fresh engine, and beside it a program of that name signed so, or macOS's own. It is taken or refused, or macOS doesn't let it run.
 tries() {
@@ -35,7 +52,7 @@ tries() {
     # An engine doesn't begin where boards were taken away, so each gets a folder nobody had.
     rm -rf "$T/app"; mkdir "$T/app"; data="$T/data$((n += 1))"
     cp build/engine-trial "$T/app/clawban-engine"; sign --options runtime --identifier trial.engine --sign "$cert" "$T/app/clawban-engine"
-    if [ "$5" = nc ]; then by=theirs; ln -s /usr/bin/nc "$T/app/$name"; else cp build/engine-rounds "$T/app/$name"; sign --identifier "trial.$name" "${@:5}" "$T/app/$name"; fi
+    if [ "$5" = nc ]; then by=theirs; nc_runs_as_read; ln -s /usr/bin/nc "$T/app/$name"; else cp build/engine-rounds "$T/app/$name"; sign --identifier "trial.$name" "${@:5}" "$T/app/$name"; fi
     env -i HOME="$T" CLAWBAN_HOME="$data" "$T/app/clawban-engine" >/dev/null 2>&1 & engine=$!
     for _ in {1..500}; do [ -S "$data/engine.sock" ] && break; sleep 0.02; done
     [ -S "$data/engine.sock" ] || { echo "STOP  the engine doesn't begin"; exit 1; }
