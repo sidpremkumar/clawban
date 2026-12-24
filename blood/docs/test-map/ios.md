@@ -14,12 +14,12 @@ right after the app comes back, that a card is dragged and columns scroll, that 
 | `ios/src/tests.rs` `text_follows_dynamic_type` | `ios/phone_tests.blood` "all that can be pressed is wide enough for a finger, says what it is, and stays on the screen at every text size" |
 | `ios/src/tests.rs` `nothing_is_cut_off_at_the_largest_text` | later: step 9: the sheet with the boards; the card's part is in the test of all that can be pressed |
 | `ios/src/tests.rs` `two_buttons_go_one_under_the_other_where_they_dont_fit` | later: step 9: Captain's screen, what waits in the chat |
-| `ios/src/tests.rs` `an_unfolded_plan_stays_inside_its_pane_at_every_text_size` | later: step 9: Captain's screen with the missions |
+| `ios/src/tests.rs` `an_unfolded_plan_stays_inside_its_pane_at_every_text_size` | `screens/missions/missions_tests.blood` "on a phone nothing of a mission sticks out at the side, at the usual size and the largest", `ios/phone_tests.blood` "all that can be pressed is wide enough for a finger, says what it is, and stays on the screen at every text size" |
 | `ios/src/tests.rs` `an_unfolded_plan_in_landscape_leaves_the_chat_and_the_message_box` | later: step 9: Captain's screen with the missions |
 | `ios/src/tests.rs` `a_message_is_typed_over_the_keyboard_and_sent` | later: step 9: Captain's screen |
 | `ios/src/tests.rs` `in_landscape_the_keyboard_covers_nothing_of_what_you_type` | later: step 9: Captain's screen |
 | `ios/src/tests.rs` `a_board_nobody_has_written_on_says_so_until_you_write` | later: step 9: Captain's screen |
-| `ios/src/tests.rs` `a_question_is_answered_from_the_inbox` | later: step 9: the inbox |
+| `ios/src/tests.rs` `a_question_is_answered_from_the_inbox` | `ios/phone_tests.blood` "an answer typed in the Inbox goes out once, also words that an input method finishes later" |
 | `ios/src/tests.rs` `a_card_opens_over_the_board_and_back_closes_it` | `ios/phone_tests.blood` "only a card in review can be approved, and Back leads to where it was opened" |
 | `ios/src/tests.rs` `a_tap_opens_a_card_of_the_board_and_a_swipe_does_not` | `ios/phone_tests.blood` "fingers scroll the column they are on, or the columns, and open nothing", `ios/phone_tests.blood` "only a card in review can be approved, and Back leads to where it was opened" |
 | `ios/src/tests.rs` `a_board_is_found_by_name_and_picked` | later: step 9: the sheet with the boards |
@@ -38,7 +38,7 @@ right after the app comes back, that a card is dragged and columns scroll, that 
 
 | Rust test | Blood |
 | --- | --- |
-| `ios/src/state/tests.rs` `the_inbox_has_decisions_and_then_the_cards_that_wait` | later: step 9: the inbox |
+| `ios/src/state/tests.rs` `the_inbox_has_decisions_and_then_the_cards_that_wait` | `screens/bridge/bridge_tests.blood` "what waits is listed as the engine orders it, with its sort and how long it has waited", `ios/phone_tests.blood` "it opens at the captain, and the places are a tap away" |
 | `ios/src/state/tests.rs` `an_answer_puts_the_agent_back_to_work_and_is_sent_to_it` | `ios/phone_tests.blood` "an answer goes to the agent, which works again and replies a second later" |
 | `ios/src/state/tests.rs` `a_decision_is_recorded_as_yours` | `ios/phone_tests.blood` "a mission's question is answered once, and the answer is its next decision" |
 | `ios/src/state/tests.rs` `only_a_card_in_review_can_be_approved` | `ios/phone_tests.blood` "only a card in review can be approved, and Back leads to where it was opened" |

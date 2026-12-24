@@ -184,11 +184,14 @@ pub fn Scroll.measured<Msg>(mut s: Scroll, w: ui.Scene<Msg>, id: ui.Id) -> bool 
         s.holds_end = true
         changed = true
     }
+    // In a view that got less, as when a phone's keyboard comes, the field that is typed in goes before the row that was picked.
+    let types = s.view() < was && types_in(w, node.to_u64())
+    if types { s.going = .None }
     if s.going is .Some(row) && changed {
         s.go_to(row)
         return true
     }
-    if s.follow_focus(w, node.to_u64()) { changed = true }
+    if s.follow_focus(w, node.to_u64(), types) { changed = true }
     changed
 }
 
@@ -205,14 +208,20 @@ priv fn Scroll.measured_across(mut s: Scroll, decl: ui.engine.Decl, laid: ui.eng
     changed
 }
 
+/// Whether the user types in a field of that list.
+priv fn types_in<Msg>(w: ui.Scene<Msg>, node: u64) -> bool {
+    let .Some(at) = w.slab.v.decl.find(w.focused()) else { return false }
+    at.to_u64() > node && at.to_u64() < w.slab.v.decl.end[node].to_u64() && w.field_route(w.focused()).is_some()
+}
+
 /// Shows the control the focus has gone to, and a little of what comes after it: Tab only goes to what shows, so without
-/// that it would leave the list at its edge.
-priv fn Scroll.follow_focus<Msg>(mut s: Scroll, w: ui.Scene<Msg>, node: u64) -> bool {
+/// that it would leave the list at its edge. For `types` it shows it also when it had the focus before.
+priv fn Scroll.follow_focus<Msg>(mut s: Scroll, w: ui.Scene<Msg>, node: u64, types: bool) -> bool {
     let now = w.focused()
-    if now == s.focus { return false }
+    if now == s.focus && !types { return false }
     s.focus = now
     // What is clicked is in view already, and shouldn't move away from the pointer.
-    if w.eph.pointer_focus { return false }
+    if w.eph.pointer_focus && !types { return false }
     let .Some(at) = w.slab.v.decl.find(now) else { return false }
     // The list itself is in view.
     if at.to_u64() <= node + 1 || at.to_u64() >= w.slab.v.decl.end[node].to_u64() { return false }
