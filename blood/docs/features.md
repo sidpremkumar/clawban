@@ -68,9 +68,10 @@ line here is open**, that is until every line says "merged".
 | Canvases: the page on show, with its board, its links, and a part of it quoted in the chat | 8 | 6h | merged | 330 / 200, with the next one |
 | Canvases: the queries of the page on show, and the button that runs them again | 8 | 6h | merged |  |
 | Canvases: in the window, in the captain's panel, and beside a screen that asks for one | 8 | 6h | in PR #688 | 260 / 170 |
+| Canvases: "Show the Captain's Canvas" and "Link Canvas…" in the board's toolbar | 8 | 6h | in PR #698 | 25 / 40 |
 | Canvases: the page of an inbox item, in the Bridge | 8 | 6h | merged | 260 / 150 with the next one |
 | Canvases: the page of an inbox item, in the Inbox, in the same frame | 8 | 6a | not begun | – |
-| Canvases: a page and a canvas in a chat; `mac` gives them their pages with a board's chat | 8 | 6h, 3b | in PR #679 | |
+| Canvases: a page and a canvas in a chat; `mac` gives them their pages with a board's chat | 8 | 6h, 3b | merged | |
 | Canvases: a canvas drawn by a Codex agent shows in the chat | 12 | 6h | not begun: open until there is a recording of such a call | – |
 | Canvases: pictures of a page, for the tools of agents and to save | 8 | 6h | not begun | – |
 | The canvas beside a mission's decisions | 8 | 6h | not begun | 150 / 50 |
