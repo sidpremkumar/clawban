@@ -11,7 +11,12 @@ pub struct InboxHere {
     screen: screens.inbox.Inbox
     /// By the number of a command, the inbox's own number for it.
     asked: Vec<(u64, u64)> = []
+    /// Where its forms were after the last message.
+    place: InboxAt = .Hidden
 }
+
+/// Its forms are in the tab and in the tray. The message board alone has none.
+@derive(Copy, Eq) priv enum InboxAt { Hidden, Tab, Tray, Crew }
 
 /// `room` is what the panel has its tab and its chat in.
 fn InboxHere.new(room: ui.Id) -> InboxHere { InboxHere { screen: screens.inbox.Inbox.new(room.child("inbox").child("all"), room.child("tray").child("all"), SLOT) } }
@@ -22,10 +27,20 @@ fn Window.is_with_captain(w: Window) -> bool {
     w.panel.tab() is .Chat && page.board.captain is .Some(it) && w.panel.talk() == .Some(it.value.thread_id.clone())
 }
 
-priv fn Window.has_inbox_tab(w: Window) -> bool { w.page.is_some() && w.panel.is_on() && w.panel.inside() is .Inbox | .Crew }
+priv fn Window.inbox_at(w: Window) -> InboxAt {
+    if w.page.is_some() && w.panel.is_on() { match w.panel.inside() { .Inbox => return .Tab, .Crew => return .Crew, _ => () } }
+    if w.is_with_captain() { .Tray } else { .Hidden }
+}
 
-/// After each message. Once neither is on show, what was typed for a secret is gone.
-fn Window.show_inbox(mut w: Window) { if !w.has_inbox_tab() && !w.is_with_captain() { w.inbox.screen.show(.None) } else { w.inbox.screen.show(w.on) } }
+priv fn Window.has_inbox_tab(w: Window) -> bool { w.inbox_at() is .Tab | .Crew }
+
+/// After each message. Once a form is out of sight, what was typed there for a secret is gone, also when the inbox shows elsewhere.
+fn Window.show_inbox(mut w: Window) {
+    let at = w.inbox_at()
+    if at != w.inbox.place { w.inbox.screen.show(.None) }
+    w.inbox.place = at
+    if !(at is .Hidden) { w.inbox.screen.show(w.on) }
+}
 
 /// The pages it needs beside those of the board.
 fn Window.inbox_reads(w: Window) -> Vec<data.Read> { if w.has_inbox_tab() || w.is_with_captain() { w.inbox.screen.reads() } else { [] } }

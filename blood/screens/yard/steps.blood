@@ -19,7 +19,7 @@ fn Step.action(s: Step) -> str {
     match s {
         .Answer { count, .. } => "Answer ${kit.counted(count.to_u64(), "question")}"
         .Approve { .. } => "Approve the plan"
-        .Continue { wave, stages, .. } => if stages.len() == 1 { "Continue ${stages[0]}" } else { "Continue Wave $wave" }
+        .Continue { wave, stages, .. } => data.continues(wave, stages)
         .Card { says, .. } => says.clone()
         .Inbox { count } => "Decide ${kit.counted(count, "inbox item")}"
     }

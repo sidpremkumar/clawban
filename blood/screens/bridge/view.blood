@@ -139,7 +139,7 @@ fn Bridge.sort_of(s: Bridge, row: data.BridgeRow) -> str {
         .Card { row: card, .. } => card.waits_for()
         .Inbox(item) => match item.kind { .Decision => "Decision", .Action => "Action", .Fyi => "FYI" }
         .Question { mission, title, .. } => if s.mission_of(mission) is .Some(one) { "D${one.mission.next_decision_number()} · $title" } else { "Decision · $title" }
-        .Continue { wave, stages, .. } => if stages.len() == 1 { "Continue ${stages[0]}" } else { "Continue Wave $wave" }
+        .Continue { wave, stages, .. } => data.continues(wave, stages)
     }
 }
 

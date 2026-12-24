@@ -68,8 +68,9 @@ fn Mac.on_cards(mut a: Mac, move what: screens.board.In, mut cmds: ui.Cmds<Msg>)
     if a.window.page is .Some(_) { a.ask_cards(mut cmds) { mut w, mut asked => w.cards.screen.on(what.clone(), mut asked) } }
 }
 
-/// From the menu bar.
+/// From the menu bar. Its field is on the board, so the yard is left for it.
 fn Mac.new_card(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
+    a.window.leave_yard()
     if a.window.page is .None { a.show(kit.Toast { mood: .Info, title: "Open a board first.", key: "later" }, mut cmds) } else { a.ask_cards(mut cmds) { mut w, mut asked => w.cards.screen.new_card(mut asked) } }
 }
 
@@ -99,6 +100,7 @@ fn Window.show_cards(mut w: Window, mut asked: ui.Cmds<screens.board.In>) {
     let .Some((page, revision)) = w.page else {
         if w.cards.screen.on_show().is_some() { w.cards.screen.leave() }
         w.cards.given = .None
+        w.cards.screen.bar.is_away = false
         w.cards.screen.bar.title = if w.side.on is .Bridge { "The Bridge" } else if row is .Some(b) { b.name.clone() } else { "" }
         return
     }
@@ -122,6 +124,12 @@ fn Window.show_cards(mut w: Window, mut asked: ui.Cmds<screens.board.In>) {
         w.cards.screen.again(mut asked)
     }
     if std.mem.replace(mut w.cards.find, .None) is .Some(id) { w.cards.screen.show_card(id, mut asked) }
+    let was = std.mem.replace(mut w.cards.screen.bar.is_away, w.has_yard())
+    if w.has_yard() && !was { w.cards.screen.put_down(mut asked) }
+    if w.cards.screen.bar.tools is .Some(tools) && w.may_have_yard() {
+        let missions = if w.missions.page is .Some(them) { them.missions.clone() } else { [] }
+        w.cards.screen.bar.tools = .Some(board.Tools { yard: .Some(screens.yard.steps(page.board.id, missions, w.bridge.rows, w.side.now).len()), yard_open: w.has_yard(), ..tools })
+    }
 }
 
 /// Does what the board gave out, but for a menu, which waits for its place. Whatever the app can't do yet is named.

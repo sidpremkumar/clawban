@@ -17,7 +17,7 @@ Its list is `screens.yard`. The window puts it beside a chat and a canvas.
 | `mac/src/screens/yard/tests.rs` `the_captain_is_asked_for_a_canvas_once` | later: step 8: the board's canvas beside the yard's chats |
 | `mac/src/screens/yard/tests.rs` `the_chat_leaves_the_canvas_half_the_room` | later: step 8: the board's canvas beside the yard's chats |
 | `mac/src/screens/yard/tests.rs` `tab_reaches_every_control` | `screens/yard/yard_tests.blood` "tab reaches every row, and Return presses it" |
-| `mac/src/screens/yard/tests.rs` `the_toolbar_and_the_shortcut_open_it_and_close_it` | `mac/yard_tests.blood` "the menu offers the yard only on a board with a captain" |
+| `mac/src/screens/yard/tests.rs` `the_toolbar_and_the_shortcut_open_it_and_close_it` | `mac/yard_tests.blood` "the board's toolbar opens the yard and closes it, and counts what waits there" |
 | `mac/src/screens/yard/listing_tests.rs` `a_redraw_lists_nothing_again` | not covered: the list is made when a page, the chat on show or the time changes, and `draw` only reads it |
 | `mac/src/screens/yard/listing_tests.rs` `an_agent_is_listed_while_it_has_something_to_say` | `screens/yard/yard_tests.blood` "the list follows its page: a card that got an agent, another title, another board" |
 | `mac/src/screens/yard/listing_tests.rs` `another_board_has_its_own_rows` | `screens/yard/yard_tests.blood` "the list follows its page: a card that got an agent, another title, another board" |
