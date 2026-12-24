@@ -400,8 +400,13 @@ def lines():
                 print(f"step {step}: OVER BUDGET by {have - limit:,} lines of {kind}, accepted up to {also:,}: {why}")
         if any(count[step]):
             print("step {}: product {:,} of {:,}, {:,} characters, tests {:,} of {:,}".format(step, count[step][0], most[0], wide[step], count[step][1], most[1]))
+    also, _, why = accepted.pop("all", (0, 0, ""))
     bad += [f"scripts/budget.txt accepts more for step {step}, which it doesn't have" for step in accepted]
-    if lasting[0] > MOST:
+    if why and lasting[0] <= MOST:
+        bad.append("all steps are within their limit again: take the accepted line for all out of scripts/budget.txt")
+    elif MOST < lasting[0] <= also:
+        print(f"all steps: OVER THE LIMIT by {lasting[0] - MOST:,} lines of product, accepted up to {also:,}: {why}")
+    elif lasting[0] > MOST:
         bad.append(f"{lasting[0]:,} lines of product without proofs/, {lasting[0] - MOST:,} over the {MOST:,} for all steps")
     print(f"without proofs/, which step 12 removes: product {lasting[0]:,}, {lasting[2]:,} characters, tests {lasting[1]:,}")
     print(f"generated: {generated:,}")

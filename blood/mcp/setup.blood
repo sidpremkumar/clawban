@@ -180,5 +180,5 @@ priv fn Claude.told(c: Claude, args: Vec<str>) needs { outside.Programs } fails 
     let ran: outside.Ran = outside.Programs.run(outside.Run { tool: "claude", args: all, env, timeout_ms: CLAUDE_MS }) catch {
         no => fail outside.Failed { why: if no.fault == .TimedOut { "Claude Code didn't answer in time. It may have changed them all the same." } else { no.why.clone() }, ..no.clone() }
     }
-    if ran.status != 0 { fail outside.Failed { fault: .Refused, why: "Claude Code didn't change them.", quoted: base.cut(base.in_a_line("${ran.errors}\n${ran.output}"), CLAUDE_SAYS, true) } }
+    if ran.status != 0 { fail outside.Failed { fault: .Refused, why: "Claude Code didn't change them.", quoted: base.in_a_line(base.start_of("${ran.errors}\n${ran.output}", CLAUDE_SAYS)) } }
 }

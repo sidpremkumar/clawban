@@ -86,6 +86,14 @@ class Lines(unittest.TestCase):
         self.assertEqual(self.counted("4 20 5\n  a\n", (10, 5), MOST=10)[0], "")
         self.assertEqual(self.counted("4 20 5\n  a\n", (11, 5), MOST=10)[0], "11 lines of product without proofs/, 1 over the 10 for all steps")
 
+    def test_more_than_the_limit_of_all_steps_is_accepted_up_to_a_number(self):
+        row = "4 20 5\n  a\naccepted all 12 0 the captain said so\n"
+        found, said = self.counted(row, (12, 5), MOST=10)
+        self.assertEqual(found, "")
+        self.assertIn("all steps: OVER THE LIMIT by 2 lines of product, accepted up to 12: the captain said so", said)
+        self.assertEqual(self.counted(row, (13, 5), MOST=10)[0], "13 lines of product without proofs/, 3 over the 10 for all steps")
+        self.assertIn("within their limit again", self.counted(row, (10, 5), MOST=10)[0])
+
     def test_the_characters_of_product_are_printed_beside_its_lines_and_have_no_limit(self):
         def text(path):
             return "5 9 9\n  a\n6 9 9\n  proofs\n" if path.name == "budget.txt" else "é" * 900 + "\n\n"
