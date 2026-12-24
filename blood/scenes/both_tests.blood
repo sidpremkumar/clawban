@@ -142,10 +142,10 @@ test "what the Mac is set to reaches all three, and stays with the next board an
     assert settle(mut a, mut scene, mut sh)
     shell.App.update(mut a.s, Msg.System { bars: .Always, less_motion: true }, mut ui.Cmds.new<Msg>())
     click(mut a, mut scene, mut sh, a.s.sidebar.s.board_id(id(2)))
-    assert a.s.board.bars is .Always && a.s.board.less_motion && a.s.sidebar.s.bars is .Always
-    for next in [Scene.Sidebar, Scene.Both] {
-        shell.App.update(mut a.s, Msg.Show { scene: .Some(next) }, mut ui.Cmds.new<Msg>())
-        assert a.s.board.bars is .Always && a.s.sidebar.s.bars is .Always
+    assert a.s.theme.bars is .Always && a.s.board.less_motion
+    for next in [Msg.Show { scene: .Some(.Sidebar) }, Msg.Show { scene: .Some(.Both) }, Msg.Look { is: .Light }, Msg.Zoom { to: a.s.theme.zoom.larger() }] {
+        shell.App.update(mut a.s, next, mut ui.Cmds.new<Msg>())
+        assert a.s.theme.bars is .Always && a.s.board.less_motion
     }
 }
 

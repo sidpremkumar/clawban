@@ -86,10 +86,6 @@ fn Pulls.bring_back(mut p: Pulls, unsent: str) -> str {
 fn Pulls.dress(mut p: Pulls, t: kit.Theme) { for page in mut p.page { page.dress(t) } }
 /// The window closes. What is written is there when it opens again.
 fn Pulls.leave(mut p: Pulls) { for page in mut p.page { page.close() } }
-fn Pulls.set_bars(mut p: Pulls, bars: kit.Bars) {
-    p.list.bars = bars
-    for page in mut p.page { page.bars = bars }
-}
 fn Pulls.look(mut p: Pulls, at: base.Moment, zone: base.Span) {
     p.list.now = at
     p.list.zone_minutes = zone.ms / 60_000
@@ -300,7 +296,6 @@ priv fn Mac.begin_pull(mut a: Mac, url: str) {
     a.window.end_pull()
     let page = screens.review.PullScreen.new(pull_id(), PULL_SLOT, url)
     page.now = a.window.side.now
-    page.bars = a.system.bars
     if a.window.pulls.settings is .Some(all) { page.settle(all) }
     page.dress(a.theme)
     a.window.pulls.page = [move page]

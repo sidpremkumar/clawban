@@ -26,7 +26,7 @@ pub fn results<Msg: std.Clone>(mut v: ui.View<Msg>, label: str, rows: Rows, what
             .Looking { title } => kit.empty_state(mut v, "looking", .Loading, "", title, "", t) { _ => }
             .Nothing { icon, title, why } => kit.empty_state(mut v, "none", .Empty, icon, title, why, t) { _ => }
             .Failed { title, why } => kit.empty_state(mut v, "failed", .Failed, "", title, why, t) { mut v => kit.button(mut v, "retry", "Try Again", kit.ButtonLook {}, t, send(.Again)) }
-            .Here => kit.scroll(mut v, "list", label, rows.list, kit.ScrollLook { bars: rows.bars }, t, { what => send(.List { what }) }) { mut v, i => row(mut v, i) }
+            .Here => kit.scroll(mut v, "list", label, rows.list, kit.ScrollLook {}, t, { what => send(.List { what }) }) { mut v, i => row(mut v, i) }
         }
     }
 }

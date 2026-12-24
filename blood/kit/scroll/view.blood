@@ -13,8 +13,6 @@ priv const LISTENS: str = "listens"
 /// How a list is drawn.
 @derive(Copy)
 pub struct ScrollLook {
-    /// `Always` also where the system, which the theme goes by, shows them only while they scroll.
-    pub bars: Bars = .WhenScrolling
     /// Page Up and Down, Home and End go to this list wherever the focus is. One list on a screen can have them.
     pub takes_keys: bool = false
     /// Another list is around this one: send `Past` for it.
@@ -120,7 +118,7 @@ fn around<Msg>(mut v: ui.View<Msg>, over: bool, turn: Option<Turn>, label: str, 
         v.key(.Home, ui.Mods {}, send(.Home))
         v.key(.End, ui.Mods {}, send(.End))
     }
-    if s.bar_shows(if t.bars is .Always { .Always } else { look.bars }) { bar(mut v, s, t, send) }
+    if s.bar_shows(t.bars) { bar(mut v, s, t, send) }
     // The list fills its place, so the ring for when it has the focus itself goes inside it.
     v.row("ring", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(RING) }) { mut v =>
         v.decorative()

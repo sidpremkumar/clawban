@@ -29,10 +29,6 @@ fn Finds.close(mut f: Finds) {
     let asked: Vec<(u64, u64)> = [(one.0, 0) for one in f.asked]
     f = Finds { asked }
 }
-fn Finds.set_bars(mut f: Finds, bars: kit.Bars) {
-    for s in mut f.search { s.find.rows.bars = bars }
-    for s in mut f.import { s.find.rows.bars = bars }
-}
 
 priv fn finds_at() -> ui.Id { ui.key("mac").child("finds") }
 
@@ -83,7 +79,7 @@ priv fn Window.found_pasted(mut w: Window, words: str, cards: [data.CardRow]) {
     }
     let one = has[0]
     let in_app = w.prefs.page is .Some((page, _)) && page.settings.links.value.sessions is .AgentApp
-    if in_app && sidebar.has_app(one) && one.thread is .Some(thread) { w.brings_up(one.id, thread, one.finished_at.is_some()) } else { w.goes_to(if one.can_chat && !in_app { .Chat(one.id) } else { .Card(one.id) }) }
+    if in_app && sidebar.has_app(one) && one.thread is .Some(thread) { w.brings_app(one.id, thread, one.finished_at.is_some()) } else { w.goes_to(if one.can_chat && !in_app { .Chat(one.id) } else { .Card(one.id) }) }
 }
 
 /// Opens the import for the board on show, in place of the search, or says why it can't. New Session waits under it with every word,
@@ -136,8 +132,9 @@ fn Mac.heed_finds(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     for s in mut a.window.finds.import { brought = std.mem.replace(mut s.outs, []) }
     for out in found {
         match out {
-            .Show(.App { card, .. }) => {
-                a.window.show_app(card)
+            // The search knows the thread of an agent on any board, which the window doesn't.
+            .Show(.App { card, thread, is_news, .. }) => {
+                if thread is .Some(it) { a.window.brings_app(card, it, is_news) } else { a.window.show_app(card) }
                 ends = true
             }
             // Its link comes from outside, so it isn't opened as it is: the engine says where the thread is.

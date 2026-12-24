@@ -25,12 +25,10 @@ fn Window.greet(mut w: Window) {
     if screens.tour.greets(page.settings.app.value.tour_seen, false) { w.tour.to = true }
 }
 
-/// Under a screen's own sheet it doesn't open.
 fn Mac.open_tour(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
-    if !std.mem.replace(mut a.window.tour.to, false) || a.window.tour.is_open() || a.window.is_asked() { return }
+    if !std.mem.replace(mut a.window.tour.to, false) || a.window.tour.is_open() { return }
     a.window.tour.greets = false
     let one = screens.tour.Tour.new(tour_at().child("tour").child("sheet"), a.new_setup(tour_at().child("setup")))
-    one.bars = a.system.bars
     one.still = a.system.less_motion
     cmds.focus(one.next_id())
     a.window.tour.open.push(move one)

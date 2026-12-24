@@ -30,7 +30,7 @@ pub fn draw(mut v: ui.View<In>, key: str, b: Board, t: kit.Theme) {
     v.stack(key, ui.Box { style: v.style(ui.Style { clip_children: true }), ..ui.Box.fill() }) { mut v =>
         let out = b.column_out()
         let open: Option<Slot> = if b.drag.floats() is .Some(h) && h.column { b.drag.gap() } else { .None }
-        let look = kit.ScrollLook { bars: b.bars, presses: b.closes }
+        let look = kit.ScrollLook { presses: b.closes }
         kit.scroll(mut v, ACROSS, "Columns", b.across, look, t, { what => In.Across { what } }) { mut v, col =>
             let opens = if open is .Some(at) { gap_row(out, at.col) == col } else { false }
             if col >= b.cols.len() {
@@ -169,7 +169,7 @@ priv fn draw_cards(mut v: ui.View<In>, b: Board, col: u64, t: kit.Theme) {
     let c = b.cols[col]
     let out = b.card_out(col)
     let gap: Option<u64> = if b.drag.floats() is .Some(h) && !h.column && b.drag.gap() is .Some(at) && at.col == col { .Some(gap_row(out, at.ix)) } else { .None }
-    let look = kit.ScrollLook { bars: b.bars, inside: true }
+    let look = kit.ScrollLook { inside: true }
     kit.scroll(mut v, CARDS, c.title, b.lanes[col].list, look, t, { what => In.Cards { column: c.id.clone(), what } }) { mut v, ix =>
         let opens = gap == .Some(ix)
         if ix >= c.cards.len() {

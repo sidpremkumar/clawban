@@ -18,7 +18,7 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
         v.describe(0, "Card: ${s.shown_title(k)}")
         if s.layers.open.len() == 0 { v.key(.Escape, ui.Mods {}, .Close) }
         if k.card.agent is .Some(agent) && agent.value.stuck() is .Some(_) { v.key(.Enter, ui.Mods { cmd: true, shift: true }, .Act { act: k.resets() }) }
-        kit.scroll(mut v, "page", "Card", s.list, kit.ScrollLook { bars: s.bars }, t, { what => In.Scroll { what } }) { mut v, i =>
+        kit.scroll(mut v, "page", "Card", s.list, kit.ScrollLook {}, t, { what => In.Scroll { what } }) { mut v, i =>
             let gap: f32 = if i == 3 && s.pulls.all.is_empty() { 0.0 } else { 5.0 }
             let pad = ui.Insets { left: SIDE, right: SIDE, top: if i == 0 { SIDE } else { gap }, bottom: if i + 1 == PARTS.len() { SIDE } else { gap } }
             kit.held(mut v, PARTS[i], s.list, i, pad) { mut v => draw_part(mut v, s, k, i, t) }

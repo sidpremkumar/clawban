@@ -38,7 +38,6 @@ priv const COLUMNS: [str; 3] = ["To do", "Doing", "Done"]
 /// What the viewer keeps.
 pub struct Scenes {
     pub t: Theme
-    pub bars: Bars = .WhenScrolling
     pub scene: Scene = .Parts
     /// What the last press did, in words.
     pub said: str = ""
@@ -90,7 +89,14 @@ pub fn Scenes.measured<Msg>(mut s: Scenes, w: ui.Scene<Msg>, now_ns: u64) -> boo
     a || b || c || d
 }
 
-pub fn Scenes.restyle(mut s: Scenes, look: Look, zoom: Zoom) { s.t = Theme.new(look, s.t.device, zoom, s.t.contrast) }
+pub fn Scenes.restyle(mut s: Scenes, look: Look, zoom: Zoom) {
+    let (contrast, bars) = (s.t.contrast, s.t.bars)
+    s.dress(look, zoom, contrast, bars)
+}
+priv fn Scenes.dress(mut s: Scenes, look: Look, zoom: Zoom, contrast: bool, bars: Bars) {
+    s.t = Theme.new(look, s.t.device, zoom, contrast)
+    s.t.bars = bars
+}
 
 pub fn Scenes.on(mut s: Scenes, move it: SceneIn, mut cmds: ui.Cmds<SceneIn>) {
     match move it {
@@ -107,10 +113,13 @@ pub fn Scenes.on(mut s: Scenes, move it: SceneIn, mut cmds: ui.Cmds<SceneIn>) {
             s.restyle(look, zoom)
         }
         .Quit => cmds.quit()
-        .Contrast { on } => s.t = Theme.new(s.t.look, s.t.device, s.t.zoom, on)
+        .Contrast { on } => {
+            let (look, zoom, bars) = (s.t.look, s.t.zoom, s.t.bars)
+            s.dress(look, zoom, on, bars)
+        }
         .System { contrast, bars } => {
-            s.t = Theme.new(s.t.look, s.t.device, s.t.zoom, contrast)
-            s.bars = bars
+            let (look, zoom) = (s.t.look, s.t.zoom)
+            s.dress(look, zoom, contrast, bars)
         }
         .Press { what } => s.said = move what
         .Flip { ix } => s.on[ix] = !s.on[ix]
@@ -218,7 +227,7 @@ priv fn header(mut v: ui.View<SceneIn>, s: Scenes) {
 
 priv fn parts(mut v: ui.View<SceneIn>, s: Scenes) {
     let t = s.t
-    scroll(mut v, "parts", "Parts", s.parts, ScrollLook { bars: s.bars, takes_keys: s.layers.open.len() == 0 }, t, { what => .PartsAt { what } }) { mut v, i =>
+    scroll(mut v, "parts", "Parts", s.parts, ScrollLook { takes_keys: s.layers.open.len() == 0 }, t, { what => .PartsAt { what } }) { mut v, i =>
         v.row_ix(i, ui.Box { gap: SPACE_LG, align: .Center, pad: ui.Insets { left: SPACE_XL, right: SPACE_XL, top: 14.0, bottom: 14.0 } }) { mut v =>
             v.text_box("name", PARTS[i], pt(t.scaled(120.0)), .Hug, t.words(mut v, .Meta, .TextDim))
             v.row("demo", ui.Box { gap: SPACE_MD, align: .Center }) { mut v => demo(mut v, s, i) }
@@ -299,7 +308,7 @@ priv fn long(mut v: ui.View<SceneIn>, s: Scenes) {
     let words = t.words(mut v, .Body, .Text)
     let faint = t.words(mut v, .Mono, .TextFaint)
     v.col("top", ui.Box { h: pt(72.0) }) { mut v =>
-        scroll(mut v, "across", "Columns", s.across, ScrollLook { bars: s.bars }, t, { what => .AcrossAt { what } }) { mut v, i =>
+        scroll(mut v, "across", "Columns", s.across, ScrollLook {}, t, { what => .AcrossAt { what } }) { mut v, i =>
             v.col_ix(i, ui.Box { w: pt(180.0), h: .Fill, justify: .Center, pad: ui.Insets.xy(SPACE_XL, 0.0) }) { mut v => v.text("name", "Column ${i + 1}", words) }
         }
     }
@@ -307,7 +316,7 @@ priv fn long(mut v: ui.View<SceneIn>, s: Scenes) {
     let lines = [t.scaled(28.0), t.scaled(28.0), t.scaled(44.0)]
     let card = v.style(ui.Style { bg: .Some(t.color(.Card)), radius: RADIUS_SM, border_w: 1.0, border: .Some(t.color(.CardBorder)), pad: ui.Insets.xy(SPACE_MD, 0.0) })
     v.col("bottom", ui.Box.fill()) { mut v =>
-        scroll(mut v, "long", "Rows", s.long, ScrollLook { bars: s.bars, takes_keys: true }, t, { what => .LongAt { what } }) { mut v, i =>
+        scroll(mut v, "long", "Rows", s.long, ScrollLook { takes_keys: true }, t, { what => .LongAt { what } }) { mut v, i =>
             v.col_ix(i, ui.Box { pad: ui.Insets { left: SPACE_XL, right: SPACE_XL, bottom: 4.0 } }) { mut v =>
                 v.row("row", ui.Box { h: pt(lines[i % 3]), align: .Center, gap: SPACE_LG, style: card }) { mut v =>
                     v.text_box("number", "${i + 1}", pt(t.scaled(36.0)), .Hug, faint)

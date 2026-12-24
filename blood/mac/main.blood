@@ -213,6 +213,8 @@ fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
         // What is opened now would be under a sheet with changes in it.
         if !(it is .BoardSettings) && a.window.board_prefs.keeps_changes() { return a.show(kit.Toast { mood: .Info, title: "Save or cancel the board's settings first.", key: "later" }, mut cmds) }
     }
+    // Nor do these open over a screen's own sheet. What such a sheet leads to as it closes doesn't come this way.
+    if it is .BoardSettings | .NewTask | .NewBoard | .GettingStarted && a.window.is_asked() { return }
     match it {
         .TextBigger => a.menu.zoom = a.menu.zoom.larger()
         .TextSmaller => a.menu.zoom = a.menu.zoom.smaller()
@@ -303,12 +305,7 @@ impl shell.App<Win, Msg> for Mac {
         a.window.missions.screen.room = size.h - kit.TOP_BAR
         if a.window.chats.thread is .Some(_) { a.window.chats.screen.prepare(a.window.chat_width(), a.theme, measure, stops) }
         a.window.lay_inbox(a.theme, measure, stops)
-        a.window.canvases.dress(a.system.bars, look, a.theme)
-        a.window.making.set_bars(a.system.bars)
-        a.window.finds.set_bars(a.system.bars)
-        a.window.card.sheets.bars = a.system.bars
-        a.window.panel.set_bars(a.system.bars)
-        a.window.pulls.set_bars(a.system.bars)
+        a.window.canvases.dress(look, a.theme)
         a.window.lay_pulls(a.theme, measure)
     }
 
@@ -334,16 +331,7 @@ impl shell.App<Win, Msg> for Mac {
             .Do { it } => a.run(it, mut cmds)
             .System { is } => {
                 a.system = is
-                a.window.side.bars = is.bars
-                a.window.bridge.bars = is.bars
-                a.window.missions.screen.bars = is.bars
-                a.window.yard.bars = is.bars
                 a.window.cards.follow(is)
-                a.window.card.screen.bars = is.bars
-                a.window.inbox.screen.bars = is.bars
-                for s in mut a.window.board_prefs.open { s.bars = is.bars }
-                for s in mut a.window.board_prefs.sweep { s.set_bars(is.bars) }
-                a.window.chats.screen.set_bars(is.bars)
                 a.set_theme()
                 a.tell(std.mem.replace(mut a.notice, ""), mut cmds)
             }
@@ -563,7 +551,10 @@ impl shell.App<Win, Msg> for Mac {
     }
 
     fn shown(mut a: Self, win: Win, now_ns: u64) {
-        if win is .Main { a.window.timings.shown(a.window.on_show(), if a.window.page is .Some(it) { it.0.cards.len() } else { 0 }, now_ns) }
+        if win is .Main {
+            a.window.was_shown = true
+            a.window.timings.shown(a.window.on_show(), if a.window.page is .Some(it) { it.0.cards.len() } else { 0 }, now_ns)
+        }
     }
 
     fn laid_out(mut a: Self, win: Win, scene: ui.Scene<Msg>, now_ns: u64) -> bool {
@@ -652,9 +643,11 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
     let minute: i64 = 0
     let (alerts, told): (screens.settings.Alerts, Vec<Msg>) = (.Unknown, [])
     let says = trouble.clone()
-    let posted = Posted {}
+    let (posted, first) = (Posted {}, FirstAsk.of(shell.bundle_id(), is_played()))
+    let is_up = false
     while turn(mut l, mut s, { mut a, mut saving =>
         for one in a.passes_on(mut saving, link, times) { told.push(one.clone()) }
+        is_up = a.open && a.window.is_seen && a.window.was_shown
         a.window.making.mint()
         a.window.timings.hand_on(a.window.on_show(), ui.WindowHost.now_ns(), times)
         // A file that wasn't read is never written.
@@ -663,17 +656,17 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
         let is = alerts_of(shell.Notices.permission())
         if is != alerts {
             alerts = is
-            // The first time the app opens, so that the first notification isn't lost to the question.
-            if is is .NotAsked { let _ = do_alerts(.Ask, is_played()) }
             told.push(.Alerts { is })
         }
+        // So that the first notification isn't lost to the question.
+        if first.next(is, is_up) is .Some(what) { let _ = do_alerts(what, is_played()) }
         if says != "" { told.push(.NotLeft { why: std.mem.replace(mut says, "") }) }
         for it in link.take() {
             match it {
                 // A script of ours that runs the app opens no other.
                 .Wished { number, wish: .Show { .. } } => if is_played() { link.answer(number, false, "A script runs this Clawban, so it opens nothing.") } else { told.push(.Came { it: it.clone() }) }
                 .Wished { wish: .ComeForward(at), .. } => told.push(.Leads { at: at.clone() })
-                .Wished { wish, .. } => if gets_out(wish, is_played()) {
+                .Wished { wish, .. } => if gets_out(wish, is_played() || !first.lets_out(is)) {
                     posted.hears(wish)
                     carry_out(wish)
                 }

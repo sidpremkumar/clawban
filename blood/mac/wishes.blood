@@ -8,9 +8,9 @@ namespace mac
 /// Whether the window's thread does it by itself. To open something is for [[Window.opens]], and the other wishes are still refused.
 fn is_ours(wish: data.Wish) -> bool { wish is .Notify { .. } | .Clear { .. } | .Badge(_) | .Play(_) | .ComeForward(_) }
 
-/// Whether it gets to macOS. `is_played`: a script of ours runs the app. The first notification makes macOS ask the user, who then sees
-/// a question of an app that they don't know, so none goes out there.
-fn gets_out(wish: data.Wish, is_played: bool) -> bool { !(is_played && wish is .Notify { .. }) }
+/// Whether it gets to macOS. `is_held`: the first notification would make macOS ask the user, and nobody may do that now, see [[FirstAsk]]. Then
+/// none goes out.
+fn gets_out(wish: data.Wish, is_held: bool) -> bool { !(is_held && wish is .Notify { .. }) }
 
 /// Only on the main thread.
 fn carry_out(wish: data.Wish) needs { shell.Notices } {
