@@ -5,6 +5,7 @@ namespace shell
 priv extern service Leads {
     fn led() = "shell_led";
     fn led_front() = "shell_led_front";
+    fn rest(from: f64) = "shell_rest";
     fn up_for(object: u64, selector: u64) -> f64 = "objc_msgSend";
     fn next(app: u64, selector: u64, mask: u64, until: u64, mode: u64, dequeue: u8) -> u64 = "objc_msgSend";
     fn post(app: u64, selector: u64, event: u64, at_start: u8) = "objc_msgSend";
@@ -124,5 +125,20 @@ test "text and Return leave the chat box as it is, and Return and Space answer n
             assert Objects.ask(Objects.ask(box, Objects.selector(c"string")), Objects.selector(c"length")) == 14
         }
         Native.listen()
+    }
+}
+
+test "once what the user types in is gone no key counts until they pause, or press somewhere" {
+    provide { Native, Objects, RunLoop, Leads } {
+        for presses in [false, true] {
+            // The window came long ago.
+            let gone = came() + 20.0
+            for (kind, before) in [(DOWN, 0.2f64), (UP, 0.1)] { assert passed(key(kind, V, gone - before)) != 0 }
+            Leads.rest(gone)
+            for after in [0.1f64, 0.4, 0.8, 1.2, 1.6] { for code in [V, RETURN] { for kind in [DOWN, UP] { assert passed(key(kind, code, gone + after)) == 0 } } }
+            if presses { for kind in [1u64, 2] { assert passed(mouse(kind, gone + 1.7)) != 0 } }
+            let then = gone + if presses { 1.75 } else { 2.2 }
+            for kind in [DOWN, UP] { assert passed(key(kind, V, then)) != 0 }
+        }
     }
 }

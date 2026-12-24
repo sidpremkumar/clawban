@@ -88,6 +88,17 @@ void shell_led(void) {
 
 void shell_led_front(void) { g_led.waits = false, g_led.front = up_for(); }
 
+// What the user types in has just gone, and the rest of it is meant for nothing else there. So no key counts until there was a pause, or
+// until they press somewhere.
+void shell_rest(double from) {
+    if (!g_led.on) memset(&g_led, 0, sizeof g_led);
+    memset(g_led.live, 0, sizeof g_led.live);
+    g_led.on = true, g_led.typed = from;
+}
+// In another window the user goes on typing.
+void shell_typing_gone(uint64_t host) { if (shell_window(host).isKeyWindow) shell_rest(up_for()); }
+uint64_t shell_typing(uint64_t host) { return shell_slot_typed(shell_window(host)); }
+
 static void look_whether_led(void) {
     if (!g_led.waits) return;
     // Then it is the user who brings it.
@@ -123,6 +134,7 @@ static bool is_not_meant(NSEvent *e) {
             uint32_t button = 1u << (e.buttonNumber % BUTTONS);
             bool dead = g_led.waits || after < PRESSES_REST;
             g_led.dead = dead ? g_led.dead | button : g_led.dead & ~button;
+            if (!dead) g_led.typed = 0;
             return dead;
         }
         case NSEventTypeLeftMouseDragged: case NSEventTypeRightMouseDragged: case NSEventTypeOtherMouseDragged:

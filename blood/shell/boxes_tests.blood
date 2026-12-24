@@ -236,3 +236,27 @@ test "a window keeps its keys from other programs while a field for a secret has
         assert l.ends() && !l.panes[0].secret
     }
 }
+
+test "a field that goes while the user types has the keys rest, and one they leave themselves has not" {
+    provide { ui.WindowHost, Native, Composers, files.Fake } {
+        for (way, rests) in [("it goes", true), ("it goes behind a key", true), ("it goes with a press", false), ("a click", false), ("a key", false), ("it stays", false)] {
+            let l = desk()
+            l.seat.app.has_field = true
+            l.panes[0].scene.invalidate()
+            l.outline(0)
+            l.panes[0].scene.input(mut l.seat, .Focus { id: ui.key("page").child("field") })
+            l.show(0)
+            assert l.panes[0].typing && !l.panes[0].lost
+            if way.starts_with("it goes") { l.seat.app.has_field = false }
+            if way == "a click" || way == "a key" { l.panes[0].scene.input(mut l.seat, .Focus { id: write_id() }) }
+            l.panes[0].pressed = way == "it goes with a press" || way == "a click"
+            l.panes[0].keyed = way == "it goes behind a key" || way == "a key"
+            l.panes[0].scene.invalidate()
+            l.show(0)
+            assert "$way ${l.panes[0].lost}" == "$way $rests"
+            // Said once.
+            l.show(0)
+            assert !l.panes[0].lost
+        }
+    }
+}

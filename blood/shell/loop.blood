@@ -27,6 +27,12 @@ priv struct Pane<Win, Msg> {
     seen: bool = false
     /// Whether its keyboard is in a field for a secret, as `Native` was told.
     secret: bool = false
+    /// Whether the user could type in it at its last frame, and whether that went with this one, by itself.
+    typing: bool = false
+    lost: bool = false
+    /// Whether they pressed something, or a key, since the last frame.
+    pressed: bool = false
+    keyed: bool = false
     /// How macOS was told to draw what it draws itself.
     look: Option<kit.Look> = .None
     /// The app no longer lists it. It isn't drawn any more, and `close_gone` closes it.
@@ -112,6 +118,7 @@ fn Loop.hear_box<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.
         return
     }
     if App.typed(l.seat.app, win, slot, move heard) is .Some(msg) { l.send_to(win, msg) }
+    for p in mut l.panes { if p.win == win { p.keyed = true } }
 }
 
 priv fn Loop.send_to<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, win: Win, move msg: Msg) {
@@ -472,6 +479,17 @@ priv fn Pane.keep_keys<Win, Msg>(mut p: Pane<Win, Msg>, secret: bool) needs { Na
     p.secret = secret
 }
 
+/// Notices when what the user types in goes: a question that was answered elsewhere, or that another one follows. The rest of an answer
+/// would else move, open or answer something. Where they left it themselves, the keyboard is where they brought it.
+priv fn Pane.notice_typing<Win, Msg>(mut p: Pane<Win, Msg>) needs { Native } {
+    let (host, at) = (p.shell.host_handle(), p.scene.focused())
+    let was = std.mem.replace(mut p.typing, p.scene.field_route(at).is_some() || Native.typing(host) == 1)
+    p.lost = was && !p.typing && !p.pressed && (at.is_none() || !p.keyed)
+    p.pressed = false
+    p.keyed = false
+    if p.lost { Native.typing_gone(host) }
+}
+
 /// Whether the app is to end. What it still does then, such as stopping its engine, may take a while, and no key is kept for that.
 fn Loop.ends<A, Win, Msg>(mut l: Loop<A, Win, Msg>) -> bool needs { Native } {
     if l.quit { for p in mut l.panes { p.keep_keys(false) } }
@@ -505,6 +523,7 @@ fn Pane.frame<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, mut s
         if p.misses == 0 && !(kind is .Idle) { App.shown(mut seat.app, p.win, ui.WindowHost.now_ns()) }
     }
     p.keep_keys(kit.types_secret(p.scene))
+    p.notice_typing()
     let look: kit.Look = App.theme(seat.app).look
     if p.look != .Some(look) {
         p.look = .Some(look)
@@ -676,6 +695,8 @@ priv fn Loop.route<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + st
     if is_held_press(l.panes[i].scene, ev) { return }
     let is_free = is_free(l.panes[i].scene)
     let goes_on = l.panes[i].take(mut l.seat, ev)
+    if ev.kind == ui.engine.EV_DOWN { l.panes[i].pressed = true }
+    if ev.kind == ui.engine.EV_KEY { l.panes[i].keyed = true }
     if !goes_on { l.quit = true }
     let down = ev.kind == ui.engine.EV_KEY && (ev.mods & ui.engine.MOD_REPEAT) == 0 && is_free
     if goes_on && (down || ev.kind == ui.engine.EV_KEY_UP) { l.hear(.Key { win, key: ui.engine.mac_key(ev.a), mods: ui.engine.mac_mods(ev.mods), down }) }
@@ -698,7 +719,10 @@ priv fn is_held_press<Msg>(w: ui.Scene<Msg>, ev: ui.engine.HostEvent) -> bool {
 /// False when the app asked to end.
 priv fn Pane.take<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut p: Pane<Win, Msg>, mut seat: Seat<A, Win>, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost, Native } {
     // A key has to find what the click before it opened, so that is laid out first.
-    if p.seen && p.scene.needs_routes_step() && ui.engine.ev_needs_routes(ev) { p.frame(mut seat) }
+    if p.seen && p.scene.needs_routes_step() && ui.engine.ev_needs_routes(ev) {
+        p.frame(mut seat)
+        if p.lost && ev.kind == ui.engine.EV_KEY { return true }
+    }
     seat.win = .Some(p.win)
     p.shell.route_event(ev, mut p.scene, mut seat)
 }
