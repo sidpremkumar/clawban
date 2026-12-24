@@ -241,7 +241,7 @@ priv fn draw_card(mut v: ui.View<In>, b: Board, at: Slot, t: kit.Theme) {
     let look = if gone { v.style(ui.Style { opacity: 0.0 }) } else { ui.StyleId.none() }
     v.stack("card", ui.Box { style: look }) { mut v =>
         v.describe(if chosen { ui.SELECTED } else { 0u8 }, card_words(b.cols, at))
-        draw_face(mut v, card, at, b.card_id(at), c, FaceLook { selected: chosen, tint: b.tint, lit }, if named { .Some(b.name.text.clone()) } else { .None }, t)
+        draw_face(mut v, card, at, b.card_id(at), c, FaceLook { selected: chosen, tint: b.tint, loud: b.loud, lit }, if named { .Some(b.name.text.clone()) } else { .None }, t)
         if lit { kit.moving(mut v, "light", .Comet, .Purple, .Fill, .Fill, kit.RADIUS_LG) }
         if !named && !gone { draw_corner(mut v, at, c, b.focus == b.tool_id(at, "move") || b.focus == b.tool_id(at, "rename"), t) }
     }
@@ -293,7 +293,7 @@ priv fn draw_held(mut v: ui.View<In>, b: Board, t: kit.Theme) {
         } else {
             let c = b.cols[h.from.col]
             let card = c.cards[h.from.ix]
-            draw_carried(mut v, card, h.from, b.card_id(h.from), c, FaceLook { selected: b.selected == card.id, tint: b.tint }, b.held, grip, t)
+            draw_carried(mut v, card, h.from, b.card_id(h.from), c, FaceLook { selected: b.selected == card.id, tint: b.tint, loud: b.loud }, b.held, grip, t)
         }
     }
     if !h.column { draw_claw(mut v, "claw", b.area, Claw { at: Pt { x: x + b.held.w / 2.0, y }, grip, lean: v.spring("lean", b.swing.lean, LEANS) }, t) }
@@ -314,7 +314,7 @@ priv fn draw_flights(mut v: ui.View<In>, b: Board, t: kit.Theme) {
             let (x, y) = (std.num.max(p.at.x, 0.0), std.num.max(p.at.y, 0.0))
             let place = ui.Box { w: kit.pt(x + f.size.w), pad: ui.Insets { left: x, top: y }, style: above(mut v, p.shown) }
             v.col("flies-${f.card}", place) { mut v =>
-                draw_carried(mut v, b.cols[at.col].cards[at.ix], at, b.card_id(at), b.cols[at.col], FaceLook { tint: b.tint }, f.size, p.grip, t)
+                draw_carried(mut v, b.cols[at.col].cards[at.ix], at, b.card_id(at), b.cols[at.col], FaceLook { tint: b.tint, loud: b.loud }, f.size, p.grip, t)
             }
         }
         draw_claw(mut v, "claw-${f.card}", b.area, Claw { at: Pt { x: p.at.x + f.size.w / 2.0, y: p.at.y }, grip: p.grip, above: p.above, lean: p.lean, hoisted: true }, t)

@@ -148,7 +148,7 @@ fn Window.heed_page(mut w: Window, out: screens.card.Out) -> str {
             .Folder => {
                 w.ask_folder(.Card(card))
             }
-            .Look => return "Looking at an agent at once"
+            .Look => if w.card.page is .Some((page, _)) && page.card.id == card && page.card.agent is .Some(agent) { w.act(.Agent(.LookAgain { thread: agent.value.thread_id.clone() })) }
             .Labels | .LinkIssue | .Delete => ()
         }
         // A folder is only shown there, never opened.

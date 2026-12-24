@@ -305,3 +305,18 @@ test "Delete on a card's page asks the same question, and Escape leaves the card
     r.hear(.Card { what: .Delete { yes: true } })
     assert r.commands().len() == 1
 }
+
+test "the columns, the cards and those at work have their colors as long as the settings say so" {
+    let r = on_board()
+    assert !r.a.window.cards.screen.board.tint && !r.a.window.cards.screen.board.loud
+    for on in [true, false, true] {
+        let settings = data.Settings { appearance: json.keep(data.SettingsAppearance { status_colors: on, loud_working_cards: !on }) }
+        r.revision += 1
+        r.came(.Page { it: data.Held { read: .Settings, revision: r.revision, page: .Settings(data.SettingsPage { settings }) } })
+        assert r.a.window.cards.screen.board.tint == on && r.a.window.cards.screen.board.loud == !on
+    }
+    // Another board has them too.
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    r.shows(board_page(2, false))
+    assert r.a.window.cards.screen.board.tint && r.a.window.cards.screen.board.cols.len() == 0
+}

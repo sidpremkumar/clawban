@@ -137,8 +137,8 @@ test "Back and Forward go through where the user was, by a link too, and past a 
 test "a web address that is pressed leaves for the browser, and one that macOS hands over doesn't" {
     let r = rig()
     r.page(boards(1))
-    for msg in [Msg.Chat { it: .Open { url: "https://example.com/a" } }, .Side { what: .Browse { url: "http://example.com/b" } }, .Link { url: "https://example.com/c" }, .Side { what: .Browse { url: "file:///usr/bin/true" } }] { r.hear(msg.clone()) }
-    assert [url.clone() for ask in shell.App.asks(mut r.a) if ask is .OpenWeb { url }] == ["https://example.com/a", "http://example.com/b"]
+    for msg in [Msg.Chat { it: .Open { url: "https://example.com/a" } }, .Side { what: .Browse { url: "http://example.com/b" } }, .Chat { it: .Open { url: "https://linear.app/oauth/authorize?x=1" } }, .Link { url: "https://example.com/c" }, .Side { what: .Browse { url: "file:///usr/bin/true" } }] { r.hear(msg.clone()) }
+    assert [url.clone() for ask in shell.App.asks(mut r.a) if ask is .OpenWeb { url }] == ["https://example.com/a", "http://example.com/b", "https://linear.app/oauth/authorize?x=1"]
 }
 
 /// Where a web address is to open, as the window tells the shell: the apps to try, and the address.

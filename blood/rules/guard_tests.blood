@@ -36,7 +36,7 @@ priv fn about(card: u64) -> Vec<data.Command> {
         .Card(.MarkRead { card: .Some(id) }), .Card(.Together([.Edit { card: id, edits: [.Notes("x")] }])), .Agent(.Start { card: id, how: nothing }), .Agent(.Settle { card: id, settled: true, remove_worktree: false })
         .Agent(.Detach { card: id }), .Agent(.ResetLoop { card: id }), .Agent(.Send { thread: thread.clone(), text: "Go on", deliver: .AfterTurn, reset_loop: true }), .Agent(.Import { board, thread: thread.clone(), card: .Some(id), column: .None, ticket: .None, hands_off: false })
         .Agent(.Send { thread: thread.clone(), text: "Go on", deliver: .AfterTurn }), .Agent(.Unsend { thread: thread.clone(), message: "m-1" }), .Agent(.Push { thread: thread.clone(), message: "m-1", deliver: .Interrupt })
-        .Agent(.Answer { thread: thread.clone(), request: "r-1", picked: [], text: .None }), .Agent(.Stop { thread: thread.clone() }), .Agent(.Show { thread: thread.clone() })
+        .Agent(.Answer { thread: thread.clone(), request: "r-1", picked: [], text: .None }), .Agent(.Stop { thread: thread.clone() }), .Agent(.Show { thread: thread.clone() }), .Agent(.LookAgain { thread: thread.clone() })
         .Agent(.SetModel { thread: thread.clone(), model: data.T3Model { model: "small", provider: "codex" } }), .Agent(.Rename { thread: thread.clone(), title: .None })
         .Pull(.Watch { board, pull: "https://github.com/acme/garden/pull/$card/files", thread: .None, why: .None })
         // The same thread and the same pull request by their other names.
@@ -308,6 +308,7 @@ test "an agent that keeps failing is left alone until somebody resets its loop, 
         } else { assert said == "" }
         // It counts on until the message got through, or the user pressed the button.
         if w.cards[1].value.agent.clone() is .Some(agent) { assert agent.value.loop_guard.is_some() }
+        assert run(mut w, .Agent(.LookAgain { thread: base.TextId<base.of.Thread> { text: "t-2" } }), by) == ONLY_THE_USER
         assert run(mut w, .Agent(.ResetLoop { card: c(2) }), by) == ONLY_THE_USER && run(mut w, .Agent(.Show { thread: base.TextId<base.of.Thread> { text: "t-2" } }), by) == ONLY_THE_USER
     } }
 }

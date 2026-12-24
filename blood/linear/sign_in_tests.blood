@@ -201,6 +201,17 @@ test "many who ask at once share one refresh" {
     Shared.release_mutex<Server>(move state)
 }
 
+test "a look at the services and a sync at once renew the sign-in once, whether it ended or was turned down" {
+    for (access, until) in [("old", "1969-12-31T23:59:50Z"), ("revoked", HOUR)] {
+        let state: Shared<std.sync.Mutex<Server>> = Shared.new_mutex<Server>(signed_in(access, until))
+        defer Shared.release_mutex<Server>(move state)
+        provide { Made(state), std.sys.Clock.Test, std.tasks.PoolTasks } { provide { Live } {
+            let _ = std.tasks.par_map<u64, bool>([1, 2, 3, 4, 5, 6, 7, 8], { n => if n % 2 == 0 { (try outside.Linear.who()).is_ok() } else { (try outside.Linear.names(.LinearTeams)).is_ok() } })
+            assert paths(state).split(" ").filter({ path => path == "/token" }).len() == 1
+        } }
+    }
+}
+
 test "a refused refresh asks to sign in again, and a broken server doesn't" {
     let state: Shared<std.sync.Mutex<Server>> = Shared.new_mutex<Server>(signed_in("old", "1969-12-31T23:59:50Z"))
     defer Shared.release_mutex<Server>(move state)

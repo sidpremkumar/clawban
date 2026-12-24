@@ -387,7 +387,7 @@ fn Step.tell(mut step: Step, m: data.Mission, text: str) {
 
 /// Shows the user a notification that opens the mission.
 priv fn Step.notify(mut step: Step, m: data.Mission, title: str, text: str) {
-    step.next.push(.Crew(.NotifyUser { board: .Some(step.board.id), card: .None, mission: .Some(m.id), title: title.clone(), text: one_line(text, 200), action: .None }))
+    step.next.push(.Crew(.NotifyUser { board: .Some(step.board.id), card: .None, mission: .Some(m.id), title: title.clone(), text: base.cut(base.in_a_line(text), 201, true), action: .None }))
 }
 
 priv fn need(m: data.Mission, phase: data.Phase) fails { data.Refused } {
@@ -445,7 +445,7 @@ priv fn Step.take(mut step: Step, mut m: data.Mission, what: data.MissionCommand
             edit(mut m, edits, step.now.seen.at)?
         }
         .Ask { question, .. } => {
-            if ask(mut m, question, step.now)? is .Some(asked) { step.notify(m, "Decision for \"${m.title}\"", asked) }
+            if ask(mut m, question, step.now)? is .Some(asked) { step.notify(m, "Decision for \"${base.noted(m.title)}\"", asked) }
             else { step.answer.notes.push("That question already waits on the user.") }
         }
         .Submit { plan, stages, edits, .. } => {
@@ -468,7 +468,7 @@ priv fn Step.take(mut step: Step, mut m: data.Mission, what: data.MissionCommand
         }
         .Amend { amendment, .. } => {
             let made: data.Amendment = amend(mut m, amendment, step.now.seen.at)?
-            step.notify(m, "Amendment #${made.seq} proposed for \"${m.title}\"", made.summary)
+            step.notify(m, "Amendment #${made.seq} proposed for \"${base.noted(m.title)}\"", made.summary)
             step.answer.notes.push("Proposed pending Amendment #${made.seq} (awaiting human approval in the Clawban UI).")
         }
         .ResolveAmendment { seq, approved, .. } => {

@@ -290,7 +290,7 @@ priv fn pull_row(pull: data.PullRequest, known: Map<str, data.Pull>) -> Option<d
 priv fn says(board: data.Board, card: data.Card, agent: data.Agent, turn: Turn) -> str {
     if turn.needs == .Some(.Failed) { return if is_paused(agent) { paused_words(agent) } else { failure_words(agent.failure) ?? "Agent failed" } }
     if turn.needs == .Some(.Answer) { return one_line(agent.waiting_request.clone() ?? "Needs input") }
-    if turn.needs.is_some() { if ask_about(board, card.id) is .Some(item) { return cap(one_line(data.without_tag(item.summary)), 70) } }
+    if turn.needs.is_some() { if ask_about(board, card.id) is .Some(item) { return base.noted(data.without_tag(item.summary), 70) } }
     // T3 Code doesn't always say what a thread waits for.
     if agent.is_working() && !agent.status.is_active() { return if agent.background_work is .Some(work) { work.clone() } else { UNNAMED_WORK.clone() } }
     agent.state()
@@ -308,7 +308,7 @@ priv fn failure_words(failure: Option<str>) -> Option<str> {
     if lower.contains("worktree layout command") { return .Some("Workspace setup failed: worktree command failed") }
     if lower.starts_with("workspace preparation failed") { return .Some("Workspace setup failed") }
     if lower.contains("provider could not start") { return .Some("Provider couldn't start the turn") }
-    for part in why.split(":") { if !part.trim().is_empty() { return .Some(cap(one_line(part), 60)) } }
+    for part in why.split(":") { if !part.trim().is_empty() { return .Some(base.noted(part, 60)) } }
     .None
 }
 

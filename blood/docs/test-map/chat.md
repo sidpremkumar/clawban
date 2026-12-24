@@ -127,15 +127,15 @@ The rows of `clawban-kit/src/chat/tests.rs` are in `text.md`, where card 2c bega
 
 | Rust test | Blood |
 | --- | --- |
-| `mac/src/screens/captain/debug.rs` `the_inboxs_state_is_in_it_and_that_it_was_never_digested` | later: step 8: the debug text of a chat |
-| `mac/src/screens/captain/debug.rs` `it_says_how_full_the_captains_session_is_and_who_wrote_its_digest` | later: step 8: the debug text of a chat |
-| `mac/src/screens/captain/debug.rs` `a_board_in_rex_says_how_clawban_hears_of_it` | later: step 8: the debug text of a chat |
-| `mac/src/screens/captain/debug.rs` `it_says_how_full_the_mates_of_open_missions_are` | later: step 8: the debug text of a chat |
-| `mac/src/screens/captain/debug.rs` `it_lists_the_pull_request_events_it_is_given` | later: step 8: the debug text of a chat |
-| `mac/src/screens/captain/debug.rs` `the_log_keeps_the_newest_events` | later: step 8: the debug text of a chat |
-| `mac/src/screens/captain/debug.rs` `a_long_text_is_one_short_line` | later: step 8: the debug text of a chat |
-| `mac/src/screens/captain/debug.rs` `it_lists_what_is_owed_and_what_was_given_up_on` | later: step 8: the debug text of a chat |
-| `mac/src/screens/captain/debug.rs` `it_says_when_nothing_is_owed` | later: step 8: the debug text of a chat |
+| `mac/src/screens/captain/debug.rs` `the_inboxs_state_is_in_it_and_that_it_was_never_digested` | `engine/debug_tests.blood` "a debug text has the coordinators, the inbox and what waits, and no secret, also not in a message that wasn't sent" |
+| `mac/src/screens/captain/debug.rs` `it_says_how_full_the_captains_session_is_and_who_wrote_its_digest` | `mac/panel_tests.blood` "the board's debug text is read once, copied with the end of the open chat, and one that can't be read is said"; `engine/debug_tests.blood` "a debug text has the coordinators, the inbox and what waits, and no secret, also not in a message that wasn't sent" |
+| `mac/src/screens/captain/debug.rs` `a_board_in_rex_says_how_clawban_hears_of_it` | not covered: the text says how each service does, Rex too, and not by which way its news come |
+| `mac/src/screens/captain/debug.rs` `it_says_how_full_the_mates_of_open_missions_are` | `mac/panel_tests.blood` "the board's debug text is read once, copied with the end of the open chat, and one that can't be read is said" |
+| `mac/src/screens/captain/debug.rs` `it_lists_the_pull_request_events_it_is_given` | `engine/debug_tests.blood` "the log says of each event about a pull request how its message stands, and a line that was taken back never arrived" |
+| `mac/src/screens/captain/debug.rs` `the_log_keeps_the_newest_events` | `engine/debug_tests.blood` "the newest 300 events are kept, and no secret of theirs is in the text" |
+| `mac/src/screens/captain/debug.rs` `a_long_text_is_one_short_line` | `engine/debug_tests.blood` "a debug text has the coordinators, the inbox and what waits, and no secret, also not in a message that wasn't sent" |
+| `mac/src/screens/captain/debug.rs` `it_lists_what_is_owed_and_what_was_given_up_on` | `engine/debug_tests.blood` "a debug text has the coordinators, the inbox and what waits, and no secret, also not in a message that wasn't sent"; `engine/debug_tests.blood` "the log says of each event about a pull request how its message stands, and a line that was taken back never arrived" |
+| `mac/src/screens/captain/debug.rs` `it_says_when_nothing_is_owed` | `engine/debug_tests.blood` "the log says of each event about a pull request how its message stands, and a line that was taken back never arrived" |
 | `mac/src/screens/captain/model.rs` `a_hidden_model_is_listed_only_while_it_is_used` | `screens/pick/models_tests.blood` "every model has a row, and a chosen one that T3 doesn't list any more comes first" |
 | `mac/src/screens/captain/model.rs` `a_model_t3_no_longer_lists_is_named_on_top` | `screens/pick/models_tests.blood` "every model has a row, and a chosen one that T3 doesn't list any more comes first" |
 | `mac/src/screens/captain/model.rs` `picking_a_level_changes_only_that` | `screens/pick/models_tests.blood` "how hard a model thinks is what was set, else its own default, and only that changes" |

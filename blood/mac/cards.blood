@@ -103,7 +103,7 @@ fn Window.show_cards(mut w: Window, mut asked: ui.Cmds<screens.board.In>) {
         if w.cards.screen.on_show().is_some() { w.cards.screen.leave() }
         w.cards.given = .None
         w.cards.screen.bar.is_away = false
-        w.cards.screen.bar.title = if w.side.on is .Bridge { "The Bridge" } else if w.side.on is .Pulls { "Pull Requests" } else if row is .Some(b) { b.name.clone() } else { "" }
+        w.cards.screen.bar.title = if w.side.on is .Bridge { "The Bridge" } else if w.side.on is .Pulls { "Pull Requests" } else if w.diagnosing.is_open() { "Diagnostics" } else if row is .Some(b) { b.name.clone() } else { "" }
         return
     }
     let mission: Option<data.MissionRow> = .None
@@ -219,6 +219,7 @@ priv fn Window.goes(mut w: Window, to: screens.board.Goes) -> str {
 fn Window.next_due(w: Window) -> Option<u64> {
     // They lie over all others.
     for s in w.prefs.open { return s.next_due() }
+    for one in w.tour.open { return one.next_due() }
     for s in w.board_prefs.open { return s.next_due() }
     sooner(sooner(sooner(sooner(w.canvases.next_due(), w.making.next_due()), w.inbox.screen.next_due()), if w.card.on.is_some() { w.card.screen.next_due() } else { .None }), sooner(if w.has_missions() { w.missions.screen.next_due() } else { .None }, if w.page is .Some(_) && !w.has_yard() { w.cards.screen.board.next_due() } else if w.side.on is .Pulls { w.pulls.list.next_due() } else { .None }))
 }

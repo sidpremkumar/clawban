@@ -53,7 +53,7 @@ fn Rig.says(r: Rig, text: str) -> bool { hands.says(r.w).contains(hands.spoken(t
 /// The commands that wait for the engine, which gets them now.
 fn Rig.commands(mut r: Rig) -> Vec<(u64, data.Command)> {
     let out: Vec<(u64, data.Command)> = []
-    for one in std.mem.replace(mut r.a.window.orders, []) { if one is .Act { n, command, .. } { if !(command is .App(.Look { .. })) { out.push((n, command.clone())) } else { r.looks.push(command.clone()) } } }
+    for one in std.mem.replace(mut r.a.window.orders, []) { if one is .Act { n, command, .. } { if command is .App(.Recheck { by_itself: .Some(true) }) { continue }; if !(command is .App(.Look { .. })) { out.push((n, command.clone())) } else { r.looks.push(command.clone()) } } }
     out
 }
 

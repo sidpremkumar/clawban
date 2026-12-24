@@ -42,7 +42,7 @@ test "what was said in Rex goes after a week, but not in a dry run nor from a qu
         let places: rex.Places = rex.Places { states: folder.clone(), prompts: folder.clone(), logs: folder.clone(), home: "/" }
         let later: base.Moment = base.Moment.at(std.sys.Clock.wall()).plus(base.Span.days(8))
         for (is_dry_run, is_quiet) in [(true, false), (false, true), (false, false)] {
-            clear_rex(places, later, is_dry_run, Since { at: .None, is_quiet })
+            clear_rex(places, later, is_dry_run, Since { at: .None, is_quiet }, [])
             assert folder.load("cb_1.block_1.json", 9)?.is_some() == (is_dry_run || is_quiet)
         }
     }
@@ -94,7 +94,7 @@ test "after a start on an older Clawban's folder its tokens and what was said in
                 } } }
                 assert Shared.with_mutex(tokens) { mut t => t.blocks() } == (if is_older { [base.TextId<base.of.RexBlock> { text: "block:1" }] } else { [] })
                 let places: rex.Places = rex.Places { states: said.clone(), prompts: said.clone(), logs: said.clone(), home: "/" }
-                clear_rex(places, today().plus(base.Span.days(8)), false, start)
+                clear_rex(places, today().plus(base.Span.days(8)), false, start, [])
                 for name in ["cb_1.block_1.json", "cb_1.md"] { assert said.load(name, 9)?.is_some() == is_older }
                 assert said.load("cb_2.block_2.json", 9)?.is_none()
             }

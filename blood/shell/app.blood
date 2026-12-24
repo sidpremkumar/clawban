@@ -45,6 +45,8 @@ pub enum Event<Win> {
     Folder { win: Win, path: str }
     /// The same after `PickFiles`. They are what the user named, not surely plain files.
     Files { win: Win, paths: Vec<str> }
+    /// What `Paste` found. Of a clipboard without text nothing is said.
+    Pasted { win: Win, text: str }
     /// The same after `PickPicture`: one file that is a picture by its name, not surely by what is in it.
     PictureFile { win: Win, path: str }
 }
@@ -67,6 +69,8 @@ pub enum Ask<Win, Msg> {
     /// Opens a menu at a point of the window's content. The picked item's message comes back like any other.
     Menu { win: Win, x: f32, y: f32, menu: Menu<Msg> }
     Copy { text: str }
+    /// Reads the clipboard's text, for `Pasted`. Only for a ⌘V of the user's that nothing else took.
+    Paste { win: Win }
     /// Brings the app before all others, and its windows out of the Dock.
     ToFront
     /// The same when the user did nothing for it. The window takes no keys for a moment after it came, and no clicks for a shorter one.
@@ -98,6 +102,8 @@ pub enum Ask<Win, Msg> {
     /// Opens an agent's own app, T3 Code also with the `page` of a thread by `base.thread_page`. For anything else, and
     /// when that app isn't on this Mac, nothing happens and `missing` comes back, else `opened`.
     OpenIn { app: AgentApp, page: str, opened: Msg, missing: Msg }
+    /// `missing` comes back when no app on this Mac takes such an address. Nothing is opened.
+    Lacks { url: str, missing: Msg }
     /// Has the user pick a folder in macOS's own panel, over that window. A second one while a panel is open does nothing.
     PickFolder { win: Win }
     /// The same for one or more files.

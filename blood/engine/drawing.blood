@@ -136,8 +136,13 @@ priv fn id_of(path: str) -> Option<std.sys.FileId> needs { std.sys.Fs } {
     (std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) ?? return .None).file_id()
 }
 
-/// Takes away the pictures of canvases that nobody fetched for a week, but none from up to `since`. For the start of the engine, which goes on whatever becomes of it.
+/// What the copy of a picture from the web is called, whatever kind it is.
+const ICON_COPY: str = "icon-"
+const ICON_END: str = ".img"
+
+/// Takes away the pictures of canvases that nobody fetched for a week, and those from the web that were only looked at, but none from up to `since`. For the start of the engine, which goes on whatever becomes of it.
 pub fn clear_renders(home: str, at: base.Moment, since: Option<base.Moment>) needs { Keeper, std.sys.Fs } {
     let before: std.time.Timestamp = std.time.Timestamp { ns: at.minus(base.Span.days(7)).ms * 1_000_000 }
-    if (try Keeper.folder(home, .Renders)) is .Ok(folder) { let _ = (try folder.remove_older(".png", before, "canvas-", since.map({ move t => std.time.Timestamp { ns: t.ms * 1_000_000 } }))).is_ok() }
+    let from: Option<std.time.Timestamp> = since.map({ move t => std.time.Timestamp { ns: t.ms * 1_000_000 } })
+    if (try Keeper.folder(home, .Renders)) is .Ok(folder) { for (start, end) in [("canvas-", ".png"), (ICON_COPY, ICON_END)] { let _ = (try folder.remove_older(end, before, start, from)).is_ok() } }
 }

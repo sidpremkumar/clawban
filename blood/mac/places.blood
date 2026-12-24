@@ -42,10 +42,7 @@ fn Window.open_web(mut w: Window, url: str) {
 }
 
 /// Whether the settings have a say in it.
-priv fn has_choice(url: str) -> bool {
-    let at = std.url.parse(url) ?? return false
-    data.pull_parts(url).is_some() || at.host is "linear.app" | "www.linear.app" | "linear.review" | "www.linear.review"
-}
+priv fn has_choice(url: str) -> bool { data.pull_parts(url).is_some() || data.linear_app(url).is_some() }
 
 /// Takes the engine's word on where a link opens. Without one it opens in the browser, so that a press is never lost.
 fn Window.leads_take(mut w: Window, what: Came) -> bool {
@@ -182,7 +179,8 @@ fn Window.arrive(mut w: Window) -> Option<kit.Toast> {
         }
     }
     if w.stands() is .Some(place) { w.been.visit(place) }
-    w.side.can_back = w.been.can_back()
+    // From Diagnostics it goes to where the user was.
+    w.side.can_back = w.been.can_back() || w.diagnosing.is_open()
     w.side.can_forward = w.been.can_forward()
     says
 }
@@ -193,6 +191,7 @@ fn Window.has(w: Window, id: base.Id<base.of.Board>) -> bool { w.boards.boards.v
 fn Window.step(mut w: Window, back: bool) {
     w.heads(.None)
     let boards = w.boards.boards.clone()
+    if back && w.diagnosing.is_open() && w.been.here() is .Some(place) { return w.returns(place) }
     let to = w.been.step(back, { place => if place.on is .Board(id) && !boards.view_of().any({ b => b.id == id }) { .None } else { .Some(place) } })
     if to is .Some(place) { w.returns(place) }
 }

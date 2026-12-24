@@ -10,17 +10,19 @@ layer Silences(left: Shared<std.sync.Mutex<Vec<u64>>>, is_seen: bool): Watched {
 }
 
 /// Runs the thread with these silences, one for each of the lines that come in, and then closes it as the app does when it quits.
-priv fn written(folder: files.Folder, silences: Vec<u64>, closes_first: bool, is_seen: bool = true) needs { std.sys.Host, std.tasks.Tasks } {
+priv fn written(folder: files.Folder, silences: Vec<u64>, closes_first: bool, is_seen: bool = true) needs { std.sys.Host, std.tasks.Tasks, shell.Waker } {
     let left: Shared<std.sync.Mutex<Vec<u64>>> = Shared.new_mutex<Vec<u64>>(silences.clone())
     defer Shared.release_mutex<Vec<u64>>(move left)
-    let times = std.sync.Channel.unbounded<(Timing, u64)>()
+    let times = std.sync.Channel.unbounded<ForLogs>()
     defer times.release()
+    let came = std.sync.Channel.unbounded<Came>()
+    defer came.release()
     if closes_first { times.close() }
     provide { Silences(left, is_seen) } {
         scope {
-            let one = fork { keep_logs(.Some(folder.clone()), "lab 0.1 (7)", times) }
+            let one = fork { keep_logs(.Some(folder.clone()), "lab 0.1 (7)", times, came) }
             for n in 0..silences.len() {
-                let _ = times.send((Timing { what: .Switch, ns: 34_120_000, cards: n }, 0))
+                let _ = times.send(.Timed(Timing { what: .Switch, ns: 34_120_000, cards: n }, 0))
                 // Closed only once the last was looked at.
                 for _ in 0..(if is_seen { 5_000 } else { 20u64 }) {
                     let is_looked = Shared.with_mutex(left) { mut l => l.len() + n < silences.len() }
@@ -38,9 +40,11 @@ test "without a folder for the logs nothing is kept, and nothing piles up" {
     provide { std.sys.Host } {
         let left: Shared<std.sync.Mutex<Vec<u64>>> = Shared.new_mutex<Vec<u64>>([])
         defer Shared.release_mutex<Vec<u64>>(move left)
-        let times = std.sync.Channel.unbounded<(Timing, u64)>()
+        let times = std.sync.Channel.unbounded<ForLogs>()
         defer times.release()
-        provide { Silences(left, true) } { keep_logs(.None, "lab 0.1 (7)", times) }
+        let came = std.sync.Channel.unbounded<Came>()
+        defer came.release()
+        provide { Silences(left, true), shell.Waker } { keep_logs(.None, "lab 0.1 (7)", times, came) }
         assert times.is_closed()
         // The app closes it once more when it quits.
         times.close()
@@ -48,7 +52,7 @@ test "without a folder for the logs nothing is kept, and nothing piles up" {
 }
 
 test "a hang is written down with where it was and when it was over, and nothing after the app quits" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
         let dir = std.r#test.TempDir.with_prefix("logs")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let folder = files.Folder.open(dir.join("logs")?)?
@@ -68,6 +72,36 @@ test "a hang is written down with where it was and when it was over, and nothing
         let line = "x".repeat(99_999)
         for _ in 0..25 { folder.append(HANGS, line, MOST_IN_A_LOG)? }
         assert std.sys.Fs.stat(dir.join("logs/hangs.log")?)?.len <= MOST_IN_A_LOG && std.sys.Fs.list(dir.join("logs")?)?.len() == 3
+    }
+}
+
+test "the log of hangs is read by the thread that writes it, and one that can't be read says why" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("logs")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let folder = files.Folder.open(dir.join("logs")?)?
+        assert read_hangs(folder) is .Hangs { text: "", why: "" }
+        folder.save(HANGS, std.bytes.of_str("x".repeat(2 * MOST_IN_A_LOG + 1)))?
+        let is_refused = if read_hangs(folder) is .Hangs { text: "", why } { why != "" } else { false }
+        assert is_refused
+        let text = "2026-05-04T10:11:12.345Z [lab] Main thread blocked for 2.1 s\n"
+        folder.save(HANGS, std.bytes.of_str(text))?
+        let left: Shared<std.sync.Mutex<Vec<u64>>> = Shared.new_mutex<Vec<u64>>([])
+        defer Shared.release_mutex<Vec<u64>>(move left)
+        let (times, came) = (std.sync.Channel.unbounded<ForLogs>(), std.sync.Channel.unbounded<Came>())
+        defer times.release()
+        defer came.release()
+        provide { Silences(left, false), shell.Waker } {
+            scope {
+                let one = fork { keep_logs(.Some(folder.clone()), "lab 0.1 (7)", times, came) }
+                let is_sent = times.send(.Hangs).is_ok()
+                let is = came.recv_timeout(10_000_000_000).ok()
+                times.close()
+                std.tasks.Task.join_ok(move one)
+                let is_read = if is is .Some(.Hangs { text: has, why: "" }) { has == text } else { false }
+                assert is_sent && is_read
+            }
+        }
     }
 }
 
