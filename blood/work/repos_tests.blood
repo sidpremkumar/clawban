@@ -2,8 +2,9 @@
 /// say what a test wants.
 namespace work
 
-/// What the programs answer, by the tool and the word after its folder, each call that would change something, and the least time one had.
-struct Cast { says: Map<str, outside.Ran> = Map.new(), changes: Vec<str> = [], least_ms: u64 = PATIENT_MS }
+/// What the programs answer, by the tool and the word after its folder, each call that would change something, the least time one had, and
+/// whether none ends in time.
+struct Cast { says: Map<str, outside.Ran> = Map.new(), changes: Vec<str> = [], least_ms: u64 = PATIENT_MS, is_late: bool = false }
 
 /// Passes git on, unless the test has an answer for it. `clove` is there once it has one.
 priv layer Stage(cast: Shared<std.sync.Mutex<Cast>>): outside.Programs needs { outside.Programs } {
@@ -15,6 +16,7 @@ priv layer Stage(cast: Shared<std.sync.Mutex<Cast>>): outside.Programs needs { o
                 c.changes.push(line.clone())
                 c.least_ms = std.num.min<u64>(c.least_ms, what.timeout_ms)
             }
+            if Shared.with_mutex(cast) { mut c => c.is_late } { fail outside.Failed { fault: .TimedOut, why: "git took too long and was ended." } }
         }
         let word = if what.args[0] == "-C" { what.args[2].clone() } else { what.args[0].clone() }
         if answer(cast, "${what.tool} $word") is .Some(ran) { return ran.clone() }
@@ -310,6 +312,41 @@ priv fn cloned(y: Yard, name: str) -> str needs { outside.Programs, std.sys.Fs }
 /// It stays for that, whether its forks were to stay or not.
 priv fn keeps(y: Yard, path: str, said: str) -> bool needs { outside.Repos } {
     stays(path, .GivenUpAlone) == said && stays(path, .GivenUp) == said && failure(try outside.Repos.remove(path, .GivenUpAlone, .Some(y.app.clone()))).fault is .Refused
+}
+
+test "where only files are missing a removal may have been cut off, and with any other change it says what it always does" {
+    provide { Yards } {
+        let y = Yard.new()?
+        defer Yard.close(move y)
+        provide { ThisMac(y.mac(), y.home.state), OtherFiles, Stage(y.cast), Checkouts(y.home.path) } {
+            y.settle()?
+            let path = made(y, "clawban/a")?
+            let _ = commit(path, "one.txt")?
+            let _ = commit(path, "two.txt")?
+            let _ = by_hand(path, ["push", "-q", "-u", "origin", "HEAD"])?
+            let _ = y.changes()
+            Shared.with_mutex(y.cast) { mut c => c.is_late = true }
+            let late = failure(try outside.Repos.remove(path, .GivenUp, .None))
+            assert late.fault is .TimedOut && late.why == "git took too long and was ended. Its folder may be half deleted: $path"
+            Shared.with_mutex(y.cast) { mut c => c.is_late = false }
+            let _ = y.changes()
+            std.sys.Fs.remove("$path/one.txt")?
+            std.sys.Fs.remove("$path/two.txt")?
+            let said = "2 uncommitted changes: files are missing and nothing else has changed, so a removal may have been cut off in $path."
+            assert stays(path, .GivenUp) == said
+            // It goes no more easily for that.
+            assert failure(try outside.Repos.remove(path, .GivenUp, .None)).why == "The worktree stays. $said" && y.changes().is_empty()
+            std.sys.write_text("$path/new.txt", "work")?
+            assert stays(path, .GivenUp) == "3 uncommitted changes."
+            std.sys.Fs.remove("$path/new.txt")?
+            std.sys.write_text("$path/README.md", "work")?
+            assert stays(path, .GivenUp) == "3 uncommitted changes."
+            // Whoever told git of it meant it.
+            let _ = by_hand(path, ["checkout", "-q", "--", "README.md", "two.txt"])?
+            let _ = by_hand(path, ["rm", "-q", "--cached", "one.txt"])?
+            assert stays(path, .GivenUp) == "1 uncommitted change."
+        }
+    }
 }
 
 test "a clone that others were made from goes alone, by the same checks as any other and by nothing but Clove" {

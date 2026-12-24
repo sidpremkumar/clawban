@@ -174,8 +174,10 @@ priv fn check(at: Place, why: outside.Going, seen: Seen) -> outside.Worktree nee
         .Ok(ran) => if ran.status != 0 { out.why_not.push("Uncommitted changes can't be looked for: ${words(unhappy("git", ran))}") } else {
             // Of a folder it can't read git only says so, and ends well.
             if !ran.errors.trim().is_empty() { out.why_not.push("Git can't read all of it: ${ran.errors.trim().lines()[0]}") }
-            let (n, ignored) = read_status(ran.output)
-            if n > 0 { out.why_not.push(counted(n, "uncommitted change")) }
+            let (n, missing, ignored) = read_status(ran.output)
+            // The user may have deleted them, too, so it stays like any other.
+            let cut_off = if missing == n { ": files are missing and nothing else has changed, so a removal may have been cut off in ${at.path}" } else { "" }
+            if n > 0 { out.why_not.push("${counted(n, "uncommitted change")}$cut_off") }
             let left = Left.new()
             look_at_ignored(mut out, at.repo, ignored, mut left)
         }
@@ -360,7 +362,7 @@ fn remove_worktree(path: str, why: outside.Going, allowed: Option<str>) needs { 
     run.timeout_ms = CHANGE_MS
     // The checks took a moment, and only what they looked at may go.
     if real(at.path) != .Some(at.path.clone()) || real(at.repo) != .Some(at.repo.clone()) { fail refused("The worktree stays, since another folder took its place meanwhile.") }
-    let ran = outside.Programs.run(run)?
+    let ran = outside.Programs.run(run) catch { why => fail if why.fault == .TimedOut { outside.Failed { why: "${why.why} Its folder may be half deleted: ${at.path}", ..why } } else { why } }
     if ran.status == 0 { return }
     if at.kind is .Clove && !(why is .GivenUpAlone) && says(ran, ["--keep-forks", "forked", "Forked", "has forks"]) {
         fail outside.Failed { fault: .Refused, why: data.HAS_FORKS, quoted: ran.errors.trim() }
