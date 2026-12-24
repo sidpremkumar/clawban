@@ -1,7 +1,8 @@
 #!/usr/bin/ruby
-# Does what .github/workflows/rune-release.yml and ci.yml say, here, in a made-up repo: which jobs and steps run, in which order, and what is left
-# when one fails. At the end, what holds for every workflow there is. The texts of the workflows and of the plan scripts are the real ones. All that they call is a stand-in that only notes that it was called,
-# gh among them, so nothing is built, signed or uploaded. Usage: workflow_tests.rb
+# Does what .github/workflows/rune-release.yml and ci.yml say, here, in a made-up repo: which jobs and steps run, in which order, and what is
+# left when one fails. At the end, what holds for every workflow there is. The texts of the workflows and of the plan scripts are the real ones.
+# All that they call is a stand-in that only notes that it was called, gh among them, so nothing is built, signed or uploaded.
+# Usage: workflow_tests.rb
 require "yaml"; require "json"; require "tmpdir"; require "fileutils"; require "open3"
 ROOT = File.expand_path("../../..", __dir__)
 TEXT = File.read("#{ROOT}/.github/workflows/rune-release.yml")
