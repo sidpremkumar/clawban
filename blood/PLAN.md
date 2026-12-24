@@ -59,17 +59,17 @@ The last two columns are filled in as each step closes.
 | Step | Product code | Tests | Product code, counted | Tests, counted |
 | --- | ---: | ---: | --- | --- |
 | [1 Measuring](#1-measuring) | 0 | 1,280 | | |
-| [2 Window](#2-window) | 14,831 | 11,517 | | |
+| [2 Window](#2-window) | 14,849 | 11,552 | | |
 | [3 Board and chat](#3-board-and-chat) | 8,853 | 4,751 | | |
 | [4 Early proofs](#4-early-proofs) | 0 | 0 | 2,361 | 1,093 |
 | [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 7,475 | 4,587 | | |
 | [6 Data, rules and engine](#6-data-rules-and-engine) | 28,210 | 30,314 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,080 | 4,920 | | |
-| [8 Other Mac screens](#8-other-mac-screens) | 28,885 | 21,809 | | |
+| [8 Other Mac screens](#8-other-mac-screens) | 28,924 | 22,072 | | |
 | [9 iPhone](#9-iphone) | 3,990 | 1,830 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 1,900 | 440 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 660 | 0 | | |
-| **Total** | **100,884** | **81,448** | | |
+| **Total** | **100,941** | **81,746** | | |
 
 Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
 and 40,000 stands. Another 250 came from step 8's tests: 125 for measuring only when nobody is at the Mac, and 125 for memory
