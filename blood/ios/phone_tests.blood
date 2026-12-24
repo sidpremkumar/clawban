@@ -533,3 +533,22 @@ test "a refused secret is quoted nowhere, also when its item is gone by then" {
         }
     }
 }
+
+test "what an input method hasn't finished in a secret is neither drawn nor spoken on the phone" {
+    provide { ui.WindowHost, std.sys.Clock.Test } {
+        let h = ios.host.Host.new()
+        let of = ios.made_up.card_thread("CLW-212")
+        for i in 0..h.made.talks.len() { if h.made.talks[i].of == of { h.made.talks[i].requests = [data.Request { id: "q-212", kind: .Secret, text: "The key?" }] } }
+        h.phone.place = .Inbox
+        let _ = h.event(0, ui.engine.HostEvent { kind: ui.engine.EV_RESIZE, mods: 0, a: 393 * 16, b: 852 * 16, t_ns: 1 }, true)
+        for n in 0..6u64 { let _ = h.turn(0, 2 + n) }
+        let field = ui.Id.none()
+        for id in h.surface.window.slab.v.decl.id { if h.surface.window.a11y.speak(id).contains("The secret, text field") { field = id } }
+        h.surface.window.input_with(mut h.phone, .Focus { id: field }, draw, hear)
+        assert h.keyed(0, 1, "ab", 20) & ios.host.SECRET != 0
+        let heard = h.surface.window.a11y.speak(field)
+        let _ = h.keyed(0, 0, "ni", 21)
+        assert std.text.from_utf8_lossy(h.surface.window.slab.shown.field_text.view_of()) == "****"
+        assert heard.ends_with(", **") && h.surface.window.a11y.speak(field) == heard && h.phone.says.is_empty()
+    }
+}
