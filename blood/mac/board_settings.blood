@@ -28,8 +28,6 @@ struct BoardPrefs {
     labels: Vec<(base.Id<base.of.Board>, u64)> = []
     /// The lists that the sheets wait for.
     lists: Vec<data.Source> = []
-    /// They asked for a folder, and nobody after them.
-    folder: bool = false
     /// What no sheet is there to say.
     says: Vec<kit.Toast> = []
 }
@@ -167,6 +165,11 @@ fn BoardPrefs.give_way(mut p: BoardPrefs) {
     p.hide_sweep()
     for s in mut p.open { if !s.is_changed() { s.close() } }
 }
+/// True when they stay open for something else that is to show.
+fn BoardPrefs.keeps_changes(mut p: BoardPrefs) -> bool {
+    p.give_way()
+    p.open.view_of().any({ s => s.is_changed() })
+}
 priv fn BoardPrefs.hide_sweep(mut p: BoardPrefs) { if p.sweeps is .Some(_) { p.sweep_hidden = true } else { p.end_sweep() } }
 
 /// Shows the worktrees of this board. Those that are being removed still have their sheet, and it shows again.
@@ -217,13 +220,10 @@ fn Mac.heed_board_prefs(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
                 // What a chat reads already doesn't come a second time.
                 if a.window.chats_models(what) is .Some(came) { a.window.board_prefs.hears(what, came) }
             }
-            .ChooseFolder => {
-                a.window.board_prefs.folder = true
-                a.asks.push(.PickFolder { win: .Main })
-            }
+            .ChooseFolder => a.window.ask_folder(.Board)
             .Box { slot, order } => a.asks.push(.Box { win: .Main, slot, order: order.clone() })
             .ChooseImage => a.not_yet("Choosing a picture", mut cmds)
-            .Settings => a.not_yet("Clawban's settings", mut cmds)
+            .Settings => a.window.prefs.to = .Some("")
             .Delete { board } => a.on_side(.Ask(.Delete(board)), mut cmds)
             .Worktrees { board, from } => {
                 a.window.board_prefs.from = .Some(from)
@@ -262,7 +262,8 @@ fn BoardPrefs.measured(mut p: BoardPrefs, scene: ui.Scene<Msg>, now_ns: u64) -> 
 
 fn draw_board_prefs(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     let p = w.board_prefs
-    if !p.is_open() { return }
+    // The app's settings show alone, and these are there again after them.
+    if !p.is_open() || w.prefs.is_open() { return }
     v.stack("board settings", ui.Box.fill()) { mut v =>
         for s in p.open {
             v.scope("own", { move what: screens.board_settings.In => Msg.BoardPrefs { what: move what } }) { mut v =>

@@ -40,7 +40,7 @@ priv fn board_command(mut boards: data.Workspace, settings: data.Settings, comma
             boards.boards[b].value.completed_at = if done { .Some(boards.boards[b].value.completed_at ?? now.seen.at) } else { .None }
             if done || was { next = [.Crew(.Settle { board, seat, settled: done }) for seat in t3_seats(boards, board)] }
             // Reopening leaves the cards' agents settled.
-            if done { for card in finished_on(boards, board) { next.push(.Agent(.Settle { card, settled: true, remove_worktree: false })) } }
+            if done { for i in finished_on(boards, coordinators(boards), board, [n for n in 0..boards.cards.len()]).0 { next.push(.Agent(.Settle { card: boards.cards[i].value.id, settled: true, remove_worktree: false })) } }
         }
         .Delete { board } => {
             let b: u64 = board_at(boards, board)?
@@ -372,18 +372,28 @@ priv fn t3_seats(boards: data.Workspace, id: base.Id<base.of.Board>) -> Vec<data
     [seat for (seat, who) in boards.seats_on(id) if who.runs_in() == .T3]
 }
 
-/// The board's cards whose agent is done: nothing runs or waits, and no pull request of it is open or was never read.
-priv fn finished_on(boards: data.Workspace, id: base.Id<base.of.Board>) -> Vec<base.Id<base.of.Card>> {
-    let crew: Vec<(str, data.Coordinator)> = coordinators(boards)
-    let done: Vec<base.Id<base.of.Card>> = []
-    for card in boards.cards {
-        if card.value.board_id != id || card.value.pending_archive { continue }
-        let .Some(kept) = card.value.agent.clone() else { continue }
+/// Of these cards those on the board whose agent is done, by their place: nothing runs or waits, and no pull request of it is open or was never
+/// read. Then how many aren't done. A settled agent, one whose thread is gone and one of the `crew` count for neither.
+priv fn finished_on(boards: data.Workspace, crew: Vec<(str, data.Coordinator)>, id: base.Id<base.of.Board>, cards: Vec<u64>) -> (Vec<u64>, u32) {
+    let (done, skipped): (Vec<u64>, u32) = ([], 0)
+    for i in cards {
+        let card: view data.Card = boards.cards[i].value
+        if card.board_id != id || card.pending_archive { continue }
+        let .Some(kept) = card.agent.clone() else { continue }
         let agent: data.Agent = kept.value
-        if (agent.settled ?? false) || !(agent.status is .Completed | .Idle) || agent.background_work.is_some() || agent.needs_input() { continue }
-        if agent.pull_requests.any({ pull => !(pull.value.state is .Some(.Merged) | .Some(.Closed)) }) { continue }
+        if (agent.settled ?? false) || agent.status is .Missing { continue }
         if crew.any({ one => one.1.runs_in() == agent.runs_in() && data.same_thread(one.1.thread_id, agent.thread_id) }) { continue }
-        done.push(card.value.id)
+        let is_done: bool = agent.status is .Completed | .Idle && agent.background_work.is_none() && !agent.needs_input()
+        if is_done && agent.pull_requests.all({ pull => pull.value.state is .Some(.Merged) | .Some(.Closed) }) { done.push(i) } else { skipped += 1 }
     }
-    done
+    (done, skipped)
+}
+
+/// What `BoardCommand.Complete` settles on it.
+priv fn closing_of(boards: data.Workspace, crew: Vec<(str, data.Coordinator)>, id: base.Id<base.of.Board>, cards: Vec<u64>) -> data.Closing {
+    let (done, skipped): (Vec<u64>, u32) = finished_on(boards, crew, id, cards)
+    let out: data.Closing = data.Closing { agents: done.len().to_u32(), skipped }
+    for seat in t3_seats(boards, id) { match seat { .Captain => { out.captain = true }, .Minion => { out.minion = true }, .MissionMate(_) => { out.mates += 1 } } }
+    for i in done { if boards.cards[i].value.agent is .Some(agent) && agent.value.runs_in() == .Rex { out.panes += 1 } }
+    out
 }

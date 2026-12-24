@@ -132,11 +132,28 @@ test "the page of an item is in the window only while the Bridge shows, and its 
     r.page(.Bridge([data.BridgeRow { blocking: true, board: number(1), board_name: "Board 1", what: .Inbox(item) }]))
     let pages = shell.App.pages(r.a, Win.Main)
     assert pages.len() == 1 && pages[0].slot == BRIDGE_SLOT && shell.App.page_html(r.a, Win.Main, BRIDGE_SLOT).ends_with("<p>Topo</p>") && shell.App.pages(r.a, Win.Quick).is_empty()
+    // It has the colours of the theme that is picked.
+    let plain = shell.App.page_html(r.a, Win.Main, BRIDGE_SLOT)
+    r.a.window.cards.look.theme = "clawban-classic"
+    r.hear(.Front { is: true })
+    let dressed = shell.App.page_html(r.a, Win.Main, BRIDGE_SLOT)
+    assert dressed != plain && dressed.ends_with("<p>Topo</p>")
     let _ = r.opened()
     for (url, opens) in [("https://example.com/map", true), ("javascript:alert(1)", false), ("file:///etc/hosts", false)] {
         r.hear(.Page { slot: BRIDGE_SLOT, it: .Link { url: url.clone() } })
         assert r.opened() == (if opens { [url.clone()] } else { [] })
     }
+    // Nobody clicks in a window that is covered or closed.
+    r.hear(.Chat { it: .Seen { seen: false } })
+    r.hear(.Page { slot: BRIDGE_SLOT, it: .Link { url: "https://example.com/late" } })
+    assert r.opened().is_empty() && shell.App.pages(r.a, Win.Main).len() == 1
+    r.hear(.Closed)
+    r.hear(.Page { slot: BRIDGE_SLOT, it: .Link { url: "https://example.com/late" } })
+    assert r.opened().is_empty() && shell.App.pages(r.a, Win.Main).is_empty()
+    r.hear(.Reopened)
     r.hear(.Page { slot: BRIDGE_SLOT, it: .Link { url: "clawban://board/${number<base.of.Board>(2).text()}" } })
     assert r.a.window.side.on == .Board(number(2)) && shell.App.pages(r.a, Win.Main).is_empty()
+    // The page is gone from the window, so what it still says counts no more.
+    r.hear(.Page { slot: BRIDGE_SLOT, it: .Link { url: "https://example.com/late" } })
+    assert r.opened().is_empty()
 }

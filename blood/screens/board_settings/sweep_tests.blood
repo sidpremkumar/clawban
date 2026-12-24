@@ -175,7 +175,7 @@ test "a sweep's answer says what went, why the rest stayed and what nobody knows
 test "a sweep that was refused, timed out or only pretended removes nothing on screen" {
     for (came, words) in [
         (Result<data.Answer, data.Refused>.Err(data.Refused { why: "Another sweep is running." }), "Another sweep is running."), (.Err(data.Refused { why: "No answer.", may_have_happened: true }), "Some may be gone all the same")
-        (.Ok(data.Answer { made: [], notes: [], dry_run: .Some(true) }), "so nothing was removed.")
+        (.Err(data.Refused { why: "This is a dry run, so nothing was removed." }), "so nothing was removed.")
     ] {
         let r = sweep_rig(trees())
         r.press("pond")

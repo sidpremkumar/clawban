@@ -22,6 +22,8 @@ namespace screens.board
 /// Where the user wants to go that isn't on this screen.
 @derive(Eq) pub enum Goes {
     Card(base.Id<base.of.Card>)
+    /// The card that is open beside the board closes.
+    NoCard
     /// Its agent's chat, or the app its agent runs in.
     Chat(base.Id<base.of.Card>), App(base.Id<base.of.Card>)
     /// Here comes one of the app's threads or panes, and there an issue, into this column if there is one.
@@ -67,6 +69,8 @@ pub struct Screen {
     awaits: Option<u64> = .None
     /// Those that are being synced, one command each.
     syncing: Vec<(u64, base.Id<base.of.Board>)> = []
+    /// Cards whose agent is being settled, or brought back.
+    settles: Vec<(u64, base.Id<base.of.Card>)> = []
     /// Cards whose agent is being started. Each stays until its command failed, or a page came after it was done: that one says how it is.
     starts: Vec<Starting> = []
     adds: Vec<Adding> = []
@@ -152,7 +156,7 @@ pub fn Screen.close_lists(mut s: Screen) {
 /// Shows the page again, as another minute or another theme wants.
 pub fn Screen.again(mut s: Screen, mut cmds: ui.Cmds<In>) {
     let .Some(page) = s.page else { return }
-    s.board.show(board.narrowed(columns(page, s.site), s.filter))
+    s.board.show(board.narrowed(s.with_settling(page, s.site), s.filter))
     fill_next(mut s.next, page, s.inbox, s.is_syncing(), s.site)
     s.bar.title = page.board.name.clone()
     s.bar.tools = .Some(tools(page, s.captain_open))
@@ -169,10 +173,17 @@ pub fn Screen.again(mut s: Screen, mut cmds: ui.Cmds<In>) {
     }
 }
 
+/// The agent of a card that is being settled can't be settled again meanwhile.
+fn Screen.with_settling(s: Screen, page: data.BoardPage, site: Site) -> Vec<board.Column> {
+    let out = columns(page, site)
+    for one in s.settles { for i in 0..out.len() { for n in 0..out[i].cards.len() { if out[i].cards[n].id == one.1.text() { out[i].cards[n].settling = true } } } }
+    out
+}
+
 /// What a list can show: all cards, whatever the board leaves out.
 fn Screen.listed(s: Screen) -> Vec<board.Column> {
     let .Some(page) = s.page else { return [] }
-    let all = columns(page, Site { shows_done: true, mission: .None, ..s.site.clone() })
+    let all = s.with_settling(page, Site { shows_done: true, mission: .None, ..s.site.clone() })
     if s.about == "" { return all }
     [board.Column { cards: [card.clone() for card in c.cards if card.id == s.about], ..c.clone() } for c in all]
 }
@@ -217,6 +228,13 @@ pub fn Screen.show_card(mut s: Screen, card: base.Id<base.of.Card>, mut cmds: ui
     let _ = s.finds(id, mut cmds)
 }
 
+/// Gives the keyboard to the card that was opened last.
+pub fn Screen.take_keys(mut s: Screen, mut cmds: ui.Cmds<In>) {
+    let asked = ui.Cmds.new<board.In>()
+    s.board.take_keys(mut asked)
+    s.pass(move asked, mut cmds)
+}
+
 priv fn Screen.finds(mut s: Screen, id: str, mut cmds: ui.Cmds<In>) -> bool {
     let asked = ui.Cmds.new<board.In>()
     let found = s.board.show_card(id, mut asked)
@@ -244,6 +262,9 @@ pub fn Screen.went(mut s: Screen, n: u64, how: data.How, mut cmds: ui.Cmds<In>) 
         s.awaits = .None
     } else if s.syncing.view_of().find_index({ one => one.0 == n }) is .Some(i) {
         let _ = s.syncing.try_remove(i)
+        shows = true
+    } else if s.settles.view_of().find_index({ one => one.0 == n }) is .Some(i) {
+        let _ = s.settles.try_remove(i)
         shows = true
     } else if s.starts.view_of().find_index({ one => one.n == n }) is .Some(i) {
         if failed { let _ = s.starts.try_remove(i) } else { s.starts[i].is_over = true }
@@ -342,6 +363,7 @@ priv fn Screen.hears_board(mut s: Screen) {
             .ColumnRenamed { column, name } => s.edits_column(on, column, .Name(name.clone()))
             .Coloured { column, to } => s.edits_column(on, column, .Color(.Some(to.hex())))
             .Collapsed { column, is } => s.edits_column(on, column, .Collapsed(is))
+            .Beside => s.outs.push(.Go(.NoCard))
             .Imports { column } => s.outs.push(.Go(.ImportIssue(base.Id.parse<base.of.Column>(column))))
         }
     }
@@ -416,7 +438,10 @@ priv fn Screen.hears_bars(mut s: Screen, mut cmds: ui.Cmds<In>) {
             .Agent { card, what } => s.pressed(card, what)
             .Pull { url, on } => s.opens(url, on)
             .Copy { text } => s.outs.push(.Copy { text: text.clone() })
-            .Settle { card, is } => if base.Id.parse<base.of.Card>(card) is .Some(id) { let _ = s.asks(.Agent(.Settle { card: id, settled: is, remove_worktree: false })) }
+            .Settle { card, is } => if base.Id.parse<base.of.Card>(card) is .Some(id) && !s.settles.view_of().any({ one => one.1 == id }) {
+                s.settles.push((s.asks(.Agent(.Settle { card: id, settled: is, remove_worktree: false })), id))
+                if !s.is_ahead() { s.again(mut cmds) }
+            }
             .Issue { card } => if s.row(card) is .Some(row) && row.issue_url is .Some(url) { s.browses(url) }
             .CopyCard { card } => if s.row(card) is .Some(row) { s.outs.push(.Copy { text: row.issue_url.clone() ?? first_pull(row) ?? "clawban://card/$card" }) }
             // docs/features.md has a line for it.

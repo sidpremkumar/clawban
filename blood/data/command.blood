@@ -33,13 +33,14 @@ pub enum Place { Board(base.Id<base.of.Board>), Card(base.Id<base.of.Card>), Inb
     /// Only from the engine's own watchers.
     Noticed(Noticed)
 }
-/// Whether it is answered only once something outside is done, or surely isn't, which can take minutes. The engine keeps no word of how that
-/// went, so one that ended meanwhile can't say, and nobody asks a second time. By name, so that a new one is decided on.
+/// Whether it is answered only once something outside is done, or surely isn't, which can take minutes: so whoever asked hears why it failed. The
+/// engine keeps no word of how that went, so one that ended meanwhile can't say, and nobody asks a second time. By name, so that a new one is
+/// decided on. `heard_in` in `engine/late_tests.blood` says of each of the others where its failing is told.
 pub fn Command.takes_long(command: Command) -> bool {
     match command {
         .Agent(what) => match what {
-            .Start { .. } | .QuickTask { .. } | .Send { .. } => true
-            .ResetLoop { .. } | .Unsend { .. } | .Push { .. } | .Answer { .. } | .Stop { .. } | .Show { .. } | .SetModel { .. } | .Rename { .. } | .Settle { .. } | .Detach { .. } | .Import { .. } => false
+            .Start { .. } | .QuickTask { .. } | .Send { .. } | .Unsend { .. } | .Push { .. } | .Answer { .. } | .Stop { .. } | .Show { .. } | .SetModel { .. } | .Rename { .. } | .Settle { .. } | .Detach { .. } => true
+            .ResetLoop { .. } | .Import { .. } => false
         }
         .Crew(what) => match what {
             .Start { .. } | .Replace { .. } => true
@@ -210,7 +211,7 @@ pub struct CardDraft {
     /// `PrLabels`. The rules take no others. `card` is a new id for it, so that asking twice makes one card; only the app may give it.
     QuickTask { board: base.Id<base.of.Board>, column: Option<base.Id<base.of.Column>>, ticket: Option<bool>, hands_off: bool, how: Start, @std.Json(omit_empty: true) edits: Vec<CardEdit> = [], @std.Json(omit_empty: true) card: Option<base.Id<base.of.Card>> = .None }
     /// With `reset_loop` it also goes to the agent of a card whose loop is paused, and lets it go on. The engine reports
-    /// that once the message got through. `pictures` are names of what the user pasted; only the app may send any.
+    /// that once the message got through. `pictures` are names of the copies of what the user pasted or attached; only the app may send any.
     Send { thread: base.TextId<base.of.Thread>, text: str, deliver: Deliver, reset_loop: bool = false, pictures: Vec<str> = [] }
     /// The user's button on the card: what failed counts no more. Nothing is sent.
     ResetLoop { card: base.Id<base.of.Card> }

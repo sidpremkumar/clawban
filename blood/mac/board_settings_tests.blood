@@ -119,8 +119,29 @@ test "a folder that is picked goes to the sheet that asked, once" {
     assert sent.len() == 1 && sent[0].1 == .App(.AddRepo { folder: "/src/mole" })
     r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "That folder isn't in a repository." }) })
     assert r.a.toasts.is_empty()
-    r.hear(.Making { what: .Folder { path: "/src/mole" } })
+    r.hear(.Folder { path: "/src/mole" })
     assert r.commands().is_empty()
+}
+
+test "the app's settings open over a board's and leave them as they were, and a menu command waits for changes" {
+    let r = at_board()
+    r.renames("Lighthouse")
+    r.sets(.Settings)
+    assert r.a.window.prefs.is_open() && r.a.window.board_prefs.is_open() && !r.says("how agents work on its cards")
+    r.hits(.Escape)
+    assert !r.a.window.prefs.is_open() && r.shows_own(1) && r.a.window.board_prefs.open[0].is_changed()
+    // Nothing opens under the sheet, where nobody would see it.
+    r.hear(.Do { it: .NewTask })
+    assert !r.a.window.making.is_open() && r.says("Save or cancel the board's settings first.") && r.shows_own(1) && r.commands().is_empty()
+    r.press("Cancel")
+    r.hear(.Do { it: .BoardSettings })
+    r.hear(.Do { it: .NewTask })
+    assert r.a.window.making.is_open() && !r.a.window.board_prefs.is_open()
+    // Files that come while it is open go nowhere.
+    r.hear(.Do { it: .BoardSettings })
+    let had = r.a.window.orders.len()
+    r.hear(.Files { paths: ["/made-up/a.txt"] })
+    assert r.a.window.orders.len() == had
 }
 
 test "a list that can't be read is said in the sheet, and Delete asks as the sidebar does" {

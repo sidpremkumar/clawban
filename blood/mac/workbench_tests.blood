@@ -1,0 +1,119 @@
+/// A mission's canvas beside its decisions, in the Shipping Yard of the app's window, on pages that the test brings.
+namespace mac
+
+/// Board 1 with a mission that is being built, asks something and has a canvas. Its chat is on show beside the board.
+priv fn at_ropes() -> Rig {
+    let r = crewed()
+    r.has_canvases(["quay", "reef"])
+    r.lists(1, ["quay", "reef"])
+    let page = screens.missions.made_up_missions()
+    page.missions[1].mission.questions = [json.keep(data.Question { id: number(70), question: "Hemp or steel?", options: ["Hemp", "Steel"] })]
+    page.missions[1].mission.canvas_id = .Some(cv("reef"))
+    let ropes = page.missions[1].mission.id
+    r.missions(1, page)
+    r.hear(.Missions { what: .Tab { mission: .Some(ropes) } })
+    r
+}
+priv fn Rig.has_canvases(mut r: Rig, ids: [str]) {
+    let page = board_page(1, true)
+    page.board.canvases = [json.keep(canvas(id, "Map $id")) for id in ids]
+    r.shows(page)
+}
+/// The canvas, the mission's column and the yard's list, as far as they are drawn.
+priv fn Rig.canvas_at(r: Rig) -> Option<ui.Rect> { r.w.rect_of(r.a.window.panel.at.child("yard").child("canvas")) }
+priv fn Rig.column(r: Rig) -> f32 { if r.w.rect_of(r.a.window.panel.at.child("inside").child("room")) is .Some(at) { at.w } else { 0.0 } }
+priv fn Rig.has_list(r: Rig) -> bool { r.w.rect_of(r.a.window.panel.at.child("yard").child("list").child("all")).is_some() }
+
+test "Workbench opens the yard with the mission's canvas beside what it asks, and both ways lead back to the board" {
+    for by_key in [true, false] {
+        let r = at_ropes()
+        assert r.says("Workbench") && r.web() == ""
+        r.hear(.Missions { what: .Fold })
+        r.press("Workbench")
+        r.has_page("reef")
+        assert r.a.window.has_yard() && r.says("Mission chat") && r.says("Hemp or steel?") && r.web() == "reef ${CANVAS_SLOT + 1}"
+        // The canvas is there already, and the board's other ones aren't the mission's.
+        assert !r.says("Workbench") && !r.says("Map quay")
+        assert r.canvas_at() is .Some(at) && r.has_list() && at.w >= r.column()
+        if by_key { r.w.input_with(mut r.a, ui.Input.Key { key: .Escape }, shown, heard); r.hear(.Minute) } else { r.press("Back to the board") }
+        assert !r.a.window.has_yard() && r.web() == "" && r.says("Workbench") && !r.a.window.reads.contains(canvas_read("reef"))
+    }
+}
+
+test "the canvas goes with the chat it stands beside, and is back with it" {
+    let r = at_ropes()
+    let ropes = r.a.window.panel.left.mission
+    r.press("Workbench")
+    r.has_page("reef")
+    let others: Vec<screens.yard.Chat> = [.Board, .Crew, .Agent(number(9))]
+    for chat in others {
+        r.hear(.Yard { what: .Show { chat, mention: false } })
+        assert r.a.window.has_yard() && r.canvas_at() is .None && r.web() == ""
+        if chat is .Agent(_) {
+            // The card's agent is gone, so its chat is, too.
+            let page = board_page(1, true)
+            page.board.canvases = [json.keep(canvas("reef", "Map reef"))]
+            page.cards[0].agent = .None
+            page.cards[0].thread = .None
+            r.shows(page)
+        } else if ropes is .Some(id) { r.hear(.Yard { what: .Show { chat: .Mission(id), mention: false } }) }
+        r.has_page("reef")
+        assert r.canvas_at().is_some() && r.web() == "reef ${CANVAS_SLOT + 1}"
+    }
+    // Somebody deleted it: the chat has the room again.
+    if ropes is .Some(id) { r.hear(.Yard { what: .Show { chat: .Mission(id), mention: false } }) }
+    r.has_canvases(["quay"])
+    assert r.canvas_at() is .None && r.web() == "" && r.says("Mission chat")
+    r.has_canvases(["quay", "reef"])
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    r.shows(board_page(2, true))
+    r.lists(2, ["reef"])
+    assert !r.a.window.canvases.is_beside && r.web() == ""
+}
+
+test "a card's page, the yard and the canvas beside it don't lie over each other, and both ways back show the canvas again" {
+    let r = at_ropes()
+    // The board has one of its own. The mission's goes before it, also after the card's page.
+    let page = board_page(1, true)
+    page.board.canvases = [json.keep(canvas(id, "Map $id")) for id in ["quay", "reef"]]
+    page.main_canvas = .Some(cv("quay"))
+    r.shows(page)
+    r.press("Workbench")
+    r.has_page("reef")
+    let ropes = r.a.window.panel.left.mission
+    for by_button in [true, false] {
+        r.a.window.panel.outs.push(.ShowCard(number(9)))
+        r.hear(.Minute)
+        assert r.says("Card panel") && !r.a.window.has_yard() && r.canvas_at() is .None && !r.has_list() && r.web() == "" && !r.a.window.reads.contains(canvas_read("reef"))
+        if by_button { r.press("Close panel") } else if ropes is .Some(id) { r.hear(.Missions { what: .Wish(.Workbench(id)) }) }
+        r.has_page("reef")
+        assert !r.says("Card panel") && r.a.window.card.on.is_none() && r.a.window.has_yard() && r.canvas_at().is_some() && r.web() == "reef ${CANVAS_SLOT + 1}" && !r.a.window.reads.contains(canvas_read("quay"))
+    }
+}
+
+test "the mission's column stays between its widths" {
+    for (wanted, room, width) in [(410.0f32, 1000.0f32, 410.0f32), (900.0, 2000.0, 560.0), (900.0, 1000.0, 480.0), (100.0, 1000.0, 330.0), (410.0, 400.0, 330.0)] {
+        std.test.assert_eq("$wanted in $room", column_in(room, wanted), width)
+    }
+}
+
+test "the line beside the canvas is dragged, and in a narrow window the list leaves its room to the canvas" {
+    let r = at_ropes()
+    r.press("Workbench")
+    let was = r.column()
+    let drags: Vec<kit.EdgeIn> = [.Down { x: 900.0 }, .Move { x: 930.0 }, .Up]
+    for what in drags { r.hear(.Bench { what }) }
+    assert r.column() == was - 30.0
+    // Let go with Escape, it is where it was.
+    let back: Vec<kit.EdgeIn> = [.Down { x: 900.0 }, .Move { x: 915.0 }, .Cancel]
+    for what in back { r.hear(.Bench { what }) }
+    assert r.column() == was - 30.0
+    r.hear(.Bench { what: .Nudge { by: -10.0 } })
+    assert r.column() == was - 20.0 && r.canvas_at() is .Some(at) && at.w + r.column() < r.a.window.panel.room
+    r.a.window.side.width = 700.0
+    r.hear(.Minute)
+    assert !r.has_list() && r.column() < was && r.canvas_at() is .Some(small) && small.w > 200.0
+    r.a.window.side.width = 240.0
+    r.hear(.Minute)
+    assert r.has_list() && r.column() == was - 20.0
+}

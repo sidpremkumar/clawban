@@ -14,7 +14,7 @@ priv fn moment() needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.Duration
 
 layer FarEngine(state: Shared<std.sync.Mutex<Far>>): data.Engine, data.EngineHost, ForApp needs { std.sys.Clock } {
     fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
-        let is_held = ask.command is .Canvas(.Draw { .. }) || ask.command is .App(.SignIn)
+        let is_held = ask.command is .Canvas(.Draw { .. }) || ask.command is .App(.SignIn) || ask.command is .Agent(.Stop { thread: base.TextId { text: "hangs" } })
         while is_held && !(Shared.with_mutex(state) { mut f => f.may_go_on }) { moment() }
         // The first message takes its time to get to T3 Code, the first comment to GitHub, and the first key to be tried.
         if ask.command is .Agent(.Send { text: "one", .. }) || ask.command is .Pull(.Act { act: .Comment { .. }, .. }) || ask.command == key(.Some("k-one")) { for _ in 0..50 { moment() } }
@@ -85,20 +85,20 @@ priv fn next(l: Link) -> Option<Came> {
 priv fn boards_of(what: Option<Came>) -> str { if what is .Some(.Page { it }) && it.page is .Boards(page) { page.suggested[0].name.clone() } else { "" } }
 
 /// Runs the threads while `window` plays the window, and ends them. It gives what held and what didn't: nothing beside threads may assert.
-priv fn with_link(move far: Far, window: |Link, Shared<std.sync.Mutex<Far>>| -> Vec<bool>) -> Vec<bool> needs { std.sys.Host, std.tasks.Tasks, shell.Waker } {
+priv fn with_link(move far: Far, window: |Link, Shared<std.sync.Mutex<Far>>| -> Vec<bool>) -> Vec<bool> needs { std.sys.Host, std.tasks.Tasks, shell.Room, shell.Waker } {
     let state: Shared<std.sync.Mutex<Far>> = Shared.new_mutex<Far>(move far)
     defer Shared.release_mutex<Far>(move state)
     let l = Link.new()
     defer l.release()
-    provide { FarEngine(state), InFolder(.None) } { beside(l, state, window, l.wants, l.orders, l.said, l.keys, l.pulls, l.long, l.came, l.tries) }
+    provide { FarEngine(state), InFolder(.None) } { beside(l, state, window, l.wants, l.orders, l.said, l.quick, l.keys, l.pulls, l.long, l.copies, l.came, l.tries) }
 }
 
 priv fn beside(
     l: Link, state: Shared<std.sync.Mutex<Far>>, window: |Link, Shared<std.sync.Mutex<Far>>| -> Vec<bool>
-    wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, said: std.sync.Channel<Order>, keys: std.sync.Channel<Order>, pulls: std.sync.Channel<Order>, long: std.sync.Channel<Order>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>
+    wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, said: std.sync.Channel<Order>, quick: std.sync.Channel<Order>, keys: std.sync.Channel<Order>, pulls: std.sync.Channel<Order>, long: std.sync.Channel<Order>, copies: std.sync.Channel<FileNeed>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>
 ) -> Vec<bool> needs { Threads, std.tasks.Tasks } {
     scope {
-        let threads = fork { run_link("7", wants, orders, said, keys, pulls, long, came, tries) }
+        let threads = fork { run_link("7", wants, orders, said, quick, keys, pulls, long, copies, came, tries) }
         let held = window(l, state)
         l.close()
         set(state) { mut f =>
@@ -113,7 +113,7 @@ priv fn beside(
 priv fn set(state: Shared<std.sync.Mutex<Far>>, change: |mut Far| -> ()) { Shared.with_mutex(state) { mut f => change(mut f) } }
 
 test "an engine that dies is started again, and what is on screen is read anew" {
-    provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
         let held = with_link(Far {}) { l, state =>
             let ok: Vec<bool> = []
             ok.push(next(l) is .Some(.Joined))
@@ -162,7 +162,7 @@ test "how labelling pull requests went comes to the window, and that nobody will
 }
 
 test "a page asked for once more comes back though it says the same, and it is said when there is none" {
-    provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
         let held = with_link(Far {}) { l, _ =>
             let ok: Vec<bool> = []
             l.show([.Boards])
@@ -170,11 +170,11 @@ test "a page asked for once more comes back though it says the same, and it is s
             let (one, two) = (next(l), next(l))
             ok.push(boards_of(one) == "Garden" || boards_of(two) == "Garden")
             l.fresh(3, .Boards)
-            ok.push(next(l) is .Some(.Fresh { n: 3, it: .Some(held) }) && held.page is .Boards(_))
+            ok.push(next(l) is .Some(.Fresh { n: 3, it: .Ok(held) }) && held.page is .Boards(_))
             l.show([.Boards, .Bridge])
-            ok.push(next(l) is .Some(.Unread { .. }))
+            let why = if next(l) is .Some(.Unread { it }) { it.why.why.clone() } else { "" }
             l.fresh(4, .Bridge)
-            ok.push(next(l) is .Some(.Fresh { n: 4, it: .None }))
+            ok.push(why != "" && next(l) is .Some(.Fresh { n: 4, it: .Err(no) }) && no.why == why)
             // One that left the screen and is back is tried again, however soon it is back.
             for _ in 0..20 {
                 l.show([.Boards])
@@ -188,7 +188,7 @@ test "a page asked for once more comes back though it says the same, and it is s
 }
 
 test "however much changes, an open search is read again a second later, and then without more news" {
-    provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
         let held = with_link(Far {}) { l, state =>
             let ok: Vec<bool> = []
             l.show([.Search("w")])
@@ -211,7 +211,7 @@ test "however much changes, an open search is read again a second later, and the
 }
 
 test "without an engine nothing is tried until the user asks" {
-    provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
         let held = with_link(Far { is_up: false, can_start: false }) { l, state =>
             let ok: Vec<bool> = []
             ok.push(next(l) is .Some(.Apart { gave_up: true, .. }))
@@ -232,25 +232,27 @@ test "without an engine nothing is tried until the user asks" {
 priv fn hides_it(what: Option<Came>, want: u64) -> bool { what is .Some(.Ended { n, how: .Refused(why) }) && n == want && refusal(why).title == "Linear doesn't take that key." && refusal(why).detail == "" }
 
 test "commands go in order and once each, a long one holds up nobody, and a secret isn't shown again" {
-    provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
         let held = with_link(Far {}) { l, state =>
             let ok: Vec<bool> = []
             ok.push(next(l) is .Some(.Joined))
             let draw: data.Command = .Canvas(.Draw { board: base.Id<base.of.Board> { uuid: std.Uuid { hi: 1, lo: 1 } }, canvas: base.TextId<base.of.Canvas> { text: "c" }, path: .None, width: 1, scale: 1, pull: .None })
             let answer: data.Command = .Agent(.Answer { thread: base.TextId<base.of.Thread> { text: "t" }, request: "r", picked: [], text: .Some("k-123") })
-            let rest: Vec<data.Command> = [.App(.Set { key: "zoom", value: "1" }), answer.clone(), .App(.Set { key: "lost", value: "1" })]
+            let rest: Vec<data.Command> = [.App(.Set { key: "zoom", value: "1" }), .App(.Set { key: "lost", value: "1" })]
             l.act(1, draw)
             let w = Window.new()
             w.count = 1
             w.orders = []
-            for one in rest { w.act(one.clone(), one == answer) }
+            for one in rest { w.act(one.clone()) }
             w.hand_over(l)
             ok.push(next(l) is .Some(.Ended { n: 2, how: .Did(_) }))
-            // The engine's refusals have the secret in them. That an answer is one the window says; a key is known by itself.
-            ok.push(hides_it(next(l), 3))
             // Nobody knows whether it was done, so nobody asks for it again.
-            ok.push(next(l) is .Some(.Ended { n: 4, how: .Gone(gone) }) && gone.may_have_acted)
+            ok.push(next(l) is .Some(.Ended { n: 3, how: .Gone(gone) }) && gone.may_have_acted)
             set(state) { mut f => ok.push(f.asks == rest) }
+            // The engine's refusals have the secret in them. That an answer is one the window says; a key is known by itself.
+            w.act(answer.clone(), true)
+            w.hand_over(l)
+            ok.push(hides_it(next(l), 4))
             // It takes long too, and isn't held up either.
             w.act(.App(.SetSecret { name: "linear", value: .Some("k-123") }))
             w.hand_over(l)
@@ -265,7 +267,7 @@ test "commands go in order and once each, a long one holds up nobody, and a secr
 }
 
 test "a refusal of what may have happened all the same says so, whether it hides a secret or not" {
-    provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
         let held = with_link(Far {}) { l, _state =>
             let ok: Vec<bool> = [next(l) is .Some(.Joined)]
             for (n, command, hides, quoted) in [(0u64, data.Command.App(.Set { key: "late", value: "1" }), false, "bad key: k-123"), (1, .App(.Set { key: "late", value: "1" }), true, ""), (2, key(.None), false, "")] {
@@ -279,7 +281,7 @@ test "a refusal of what may have happened all the same says so, whether it hides
 }
 
 test "messages to agents arrive in order while a sign-in waits, and hold up nothing else" {
-    provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
         let held = with_link(Far {}) { l, state =>
             let ok: Vec<bool> = [next(l) is .Some(.Joined)]
             let all: Vec<data.Command> = [.App(.SignIn)]
@@ -295,8 +297,29 @@ test "messages to agents arrive in order while a sign-in waits, and hold up noth
     }
 }
 
+test "an agent is stopped and answered at once, whatever else is under way" {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
+        let held = with_link(Far {}) { l, state =>
+            let ok: Vec<bool> = [next(l) is .Some(.Joined)]
+            let thread = base.TextId<base.of.Thread> { text: "t" }
+            // More than go on at once, and a stop that hangs.
+            for n in 0..LONG + 1 { l.act(n, .App(.SignIn)) }
+            l.act(9, .Agent(.Stop { thread: base.TextId<base.of.Thread> { text: "hangs" } }))
+            for (n, command) in [(10u64, data.Command.Agent(.Stop { thread: thread.clone() })), (11, .Agent(.Answer { thread: thread.clone(), request: "r", picked: ["Yes"], text: .None }))] {
+                l.act(n, command)
+                // The made-up engine refuses each answer.
+                ok.push(next(l) is .Some(.Ended { n: at, how }) && at == n && (how is .Did(_)) == (n == 10))
+            }
+            set(state) { mut f => f.may_go_on = true }
+            for _ in 0..LONG + 2 { ok.push(next(l) is .Some(.Ended { n, how: .Did(_) }) && n <= 9) }
+            ok
+        }
+        assert !held.contains(false)
+    }
+}
+
 test "what the user does on GitHub goes in order, and waits for none of the other long commands" {
-    provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
         let held = with_link(Far {}) { l, state =>
             let ok: Vec<bool> = [next(l) is .Some(.Joined)]
             // As many as go on at once, and one more.
@@ -313,7 +336,7 @@ test "what the user does on GitHub goes in order, and waits for none of the othe
 }
 
 test "a key that is cleared or corrected at once arrives after the one before it" {
-    provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
         let held = with_link(Far {}) { l, state =>
             let ok: Vec<bool> = [next(l) is .Some(.Joined)]
             let all: Vec<data.Command> = [key(.Some("k-one")), key(.None), key(.Some("k-two")), .App(.ConnectT3)]
@@ -328,7 +351,7 @@ test "a key that is cleared or corrected at once arrives after the one before it
 }
 
 test "while an older engine has the boards the window says so once, and gets the new one by itself" {
-    provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
         let held = with_link(Far { is_up: false, held: 3 }) { l, state =>
             let ok: Vec<bool> = [next(l) is .Some(.Apart { gave_up: false, why }) && why.why == HELD, next(l) is .Some(.Joined)]
             set(state) { mut f => ok.push(f.held == 0 && f.starts == 1) }

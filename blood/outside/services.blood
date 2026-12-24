@@ -265,17 +265,18 @@ pub shareable service Repos {
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed };
     /// The repository a folder is in. `NotFound` says that the folder is there and has no git, and nothing else says so.
     fn repo(folder: str) -> Repo fails { Failed };
-    /// A new worktree on a new branch. `steps` lets Clove run the commands that stand in the repository's own files. True only when
-    /// the user has approved them for this repository, never by default, and never for an agent or for Clawban itself.
-    fn make(folder: str, branch: str, base_branch: str, kind: data.WorktreeKind, steps: bool) -> Made fails { Failed };
+    /// A new worktree on a new branch. `allowed` is the repository whose own commands the user allows. Clove runs those that stand in a
+    /// repository's files only when it is this very one, and never when that can't be told. `.None` for whatever the user didn't do by
+    /// their own hand, so always for an agent and for Clawban itself.
+    fn make(folder: str, branch: str, base_branch: str, kind: data.WorktreeKind, allowed: Option<str>) -> Made fails { Failed };
     /// All worktrees of the repository, and whether a sweep may take them. For the pull requests of their branches, ask first
     /// with none: the branches are in the answer.
     fn worktrees(folder: str, merged: Vec<data.Pull>) -> Vec<Worktree> fails { Failed };
     /// Fails with what would be lost, or why else it has to stay. A program that runs in there doesn't count: ask this before an
     /// agent's pane is closed, so that work which isn't saved doesn't cost the user the agent.
     fn can_remove(worktree: str, why: Going) fails { Failed };
-    /// Makes the same checks once more, and refuses one that anything still uses as well. There is no way past that. `steps` as for
-    /// `make`, for what Clove does at the end.
-    fn remove(worktree: str, why: Going, steps: bool) fails { Failed };
+    /// Makes the same checks once more, and refuses one that anything still uses as well. There is no way past that. `allowed` as for
+    /// `make`, for what Clove does at the end: it counts when the worktree is one of that repository.
+    fn remove(worktree: str, why: Going, allowed: Option<str>) fails { Failed };
     fn set_clove(folder: str, on: bool) fails { Failed };
 }

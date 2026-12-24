@@ -154,7 +154,10 @@ test "nobody who is held to a board sets up another one, and the rules' word on 
 }
 
 test "what goes wrong with the crew of a new board is told, and is no failure" {
-    let state: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { refuses: .Some(data.Refused { why: "No room." }) })
-    defer Shared.release_mutex<data.Pretend>(move state)
-    provide { data.FakeEngine(state) } { assert a_call("create_board", "{}", .Agent, false).start_crew(world().boards[0])? == "The captain didn't start: No room." }
+    // Of one that may be there all the same the agent hears so, and starts no second.
+    for (may_have_happened, words) in [(false, "The captain didn't start: No room."), (true, "The captain didn't start: No room. It may have happened all the same.")] {
+        let state: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { refuses: .Some(data.Refused { why: "No room.", may_have_happened }) })
+        defer Shared.release_mutex<data.Pretend>(move state)
+        provide { data.FakeEngine(state) } { assert a_call("create_board", "{}", .Agent, false).start_crew(world().boards[0])? == words }
+    }
 }

@@ -31,6 +31,8 @@ pub struct SlotAt {
 /// For threads beside the main one, which has all the rest of this. The loop's wait ends, now or as soon as it begins, and `Loop.turn`
 /// comes back: put what the main thread shall find there first.
 pub shareable extern service Waker { fn wake() = "shell_wake"; }
+/// How many bytes the disk with this folder still has, 0 if macOS doesn't say.
+pub shareable extern service Room { fn free(path: [u8]) -> u64 = "shell_room_free"; }
 
 pub extern service Native {
     fn start() = "shell_start";
@@ -46,6 +48,9 @@ pub extern service Native {
     /// `System` as bits.
     fn system() -> u64 = "shell_system";
     fn watch(host: u64) = "shell_watch";
+    /// Whether the window's own field that has its keyboard takes a secret. 1 has macOS give the keys to no other program for as long
+    /// as they go to that window.
+    fn secret(host: u64, is: u64) = "shell_secret";
     fn lights(host: u64, x: f32, y: f32) = "shell_lights";
     fn seen(host: u64) -> u64 = "shell_seen";
     /// Waits until the window's last frame can't cover the next one any more. 0 if that took too long.
@@ -69,9 +74,10 @@ pub extern service Native {
     fn pictures_drop(host: u64) = "shell_pictures_drop";
     fn open_media(path: [u8]) = "shell_open_media";
     fn open_web(url: [u8]) = "shell_open_web";
-    fn folder_ask(host: u64) = "shell_folder_ask";
-    fn folder_next(mut head: [u64]) -> u64 = "shell_folder_next";
-    fn folder_take(mut text: [u8]) = "shell_folder_take";
+    /// Files if `files` is 1, else a folder.
+    fn pick(host: u64, files: u64) = "shell_pick";
+    fn picked_next(mut head: [u64]) -> u64 = "shell_picked_next";
+    fn picked_take(mut text: [u8]) = "shell_picked_take";
     fn popup(host: u64, x: f32, y: f32, lines: [u8]) -> i64 = "shell_popup";
     fn page_show(host: u64, slot: u32, html: [u8], clear: u64) -> u64 = "shell_page_show";
     fn page_zoom(host: u64, slot: u32, zoom: f32) = "shell_page_zoom";

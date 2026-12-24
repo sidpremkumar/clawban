@@ -53,13 +53,15 @@ pub fn carry_out(errands: Vec<Errand>) -> Vec<(u64, outside.Failed)> needs { Rea
         if is_apart && settles { errand.by_user = false }
         let more: data.Answer = data.Answer { made: [], notes: [] }
         let came: Result<(), outside.Failed> = done(errand, mut more)?
+        // What was typed can be a secret, and whoever failed may have quoted it.
+        if errand.command is .Agent(.Answer { text: .Some(_), .. }) && came is .Err(why) { came = .Err(outside.Failed { fault: why.fault, why: why.why.clone(), quoted: "" }) }
         let no_t3: bool = if came is .Err(why) { settles && why.fault == .NotReady } else { false }
         is_apart = is_apart || no_t3
         if looked_at(errands[i].command) is .Some(topic) && (came.is_ok() || (came is .Err(why) && may_have_happened(why))) { Chairs.acted(topic) }
         if !errands[i].change.is_empty() {
-            // That it is a dry run is in the answer already. What would be on GitHub is all there is to an act there, so that one hears no.
+            let dry: str = in_a_dry_run(errands[i])
             let reply: data.Reply = match came {
-                .Err(why) if why.fault == .DryRun && errands[i].command is .Pull(_) => .Refused(data.Refused { why: "This is a dry run, so nothing was sent to GitHub." })
+                .Err(why) if why.fault == .DryRun && dry != "" => .Refused(data.Refused { why: dry })
                 .Err(why) if why.fault != .DryRun => .Refused(refusal(why))
                 _ => .Did(more)
             }
@@ -68,6 +70,19 @@ pub fn carry_out(errands: Vec<Errand>) -> Vec<(u64, outside.Failed)> needs { Rea
         if came is .Err(why) { if !(no_t3 && is_said) { failed.push((i, why.clone())) } }
     }
     failed
+}
+
+/// What whoever asked is refused with, "" when they hear `Did`. An agent sees in the answer that it is a dry run. The user's screen waits for
+/// what the act changes, which never comes.
+priv fn in_a_dry_run(errand: Errand) -> str {
+    match errand.command {
+        .Pull(_) => "This is a dry run, so nothing was sent to GitHub."
+        _ if !errand.by_user => ""
+        .Agent(.Start { .. }) | .Crew(_) => "This is a dry run, so nobody was started."
+        .Agent(_) => "This is a dry run, so nothing was sent to the agent."
+        .Board(.Sweep { .. }) => "This is a dry run, so nothing was removed."
+        _ => "This is a dry run, so nothing was done."
+    }
 }
 
 /// Of a board that is completed. One that takes a worktree away is the user's word for that card alone.
@@ -230,8 +245,8 @@ priv fn agent_of(card: base.Id<base.of.Card>) -> Result<(data.Agent, Option<data
         for c in boards.cards {
             if c.value.id != card { continue }
             let .Some(agent) = c.value.agent.clone() else { break }
-            let place: Option<json.Kept<data.RexWorkspace>> = c.value.rex.clone()
-            for b in boards.boards { if b.value.id == c.value.board_id && place.is_none() { place = b.value.rex.clone() } }
+            let place: Option<json.Kept<data.RexWorkspace>> = .None
+            for b in boards.boards { if b.value.id == c.value.board_id { place = crew.rex_of(c.value, b.value) } }
             return .Ok((agent.value.clone(), if place is .Some(rex) { .Some(rex.value.clone()) } else { .None }))
         }
     }
@@ -263,10 +278,10 @@ priv fn settle(card: base.Id<base.of.Card>, settled: bool, remove_worktree: bool
     // A finished thread is looked at rarely, so it is noted here.
     agent.settled = .Some(settled)
     tell(.Agent { card, agent: .Some(agent.clone()), happened: [] })?
-    let steps: bool = by_user && place is .Some(rex) && rex.approve_clove_steps == .Some(true)
+    let allowed: Option<str> = if by_user && place is .Some(rex) { rex.allowed() } else { .None }
     let .Some(path) = worktree else { return .Ok(()) }
     // Asked only now, as its own agent was in it until here.
-    let stays: str = match kept_by_agent(path, .Some(card))? { .Ok(.None) => return try outside.Repos.remove(path, going, steps), .Ok(.Some(who)) => who.clone(), .Err(why) => why.why.clone() }
+    let stays: str = match kept_by_agent(path, .Some(card))? { .Ok(.None) => return try outside.Repos.remove(path, going, allowed), .Ok(.Some(who)) => who.clone(), .Err(why) => why.why.clone() }
     .Err(failed(.Refused, "The worktree stays. $stays"))
 }
 
