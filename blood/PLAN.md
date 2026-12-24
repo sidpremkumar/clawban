@@ -68,9 +68,9 @@ The last two columns are filled in as each step closes.
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,188 | 5,142 | | |
 | [8 Other Mac screens](#8-other-mac-screens) | 30,838 | 25,218 | | |
 | [9 iPhone](#9-iphone) | 4,615 | 2,487 | | |
-| [10 Updates and signing](#10-updates-and-signing) | 1,842 | 1,897 | | |
+| [10 Updates and signing](#10-updates-and-signing) | 1,842 | 1,903 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 231 | 0 | | |
-| **Total** | **103,236** | **93,206** | | |
+| **Total** | **103,236** | **93,212** | | |
 
 Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
 and 40,000 stands. Another 250 came from step 8's tests: 125 for measuring only when nobody is at the Mac, and 125 for memory
@@ -264,7 +264,7 @@ The iPhone app, compared with the Rust one; on a real iPhone if the user can len
 
 ### 10 Updates and signing
 
-*Budget: 1,842 lines, 1,897 of tests.*
+*Budget: 1,842 lines, 1,903 of tests.*
 
 Bundling, signing and Sparkle updates, with the Rust app updating to Blood and back in a lab; the TestFlight build script.
 

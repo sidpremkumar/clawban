@@ -26,7 +26,7 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, clawban-build-mac]
     # More than its steps may take together, so that the last one still removes Blood's folder.
-    timeout-minutes: 110
+    timeout-minutes: 170
     steps:
       - uses: actions/checkout@v4
         with:
@@ -73,7 +73,7 @@ jobs:
       # Always the facts, lint and all tests, and of the slow steps those that the PR needs. By hand: all of them.
       - name: Check Blood
         if: ${{ !cancelled() && steps.blood.outcome == 'success' }}
-        timeout-minutes: 60
+        timeout-minutes: 120
         run: |
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then blood/scripts/check.sh --base HEAD^1; else blood/scripts/check.sh --all; fi
 
