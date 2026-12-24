@@ -179,6 +179,8 @@ priv fn Window.goes(mut w: Window, to: screens.board.Goes) -> str {
 
 /// When a screen has something to show by itself.
 fn Window.next_due(w: Window) -> Option<u64> {
+    // They lie over all others.
+    for s in w.prefs.open { return s.next_due() }
     sooner(w.inbox.screen.next_due(), sooner(if w.has_missions() { w.missions.screen.next_due() } else { .None }, if w.page is .Some(_) { w.cards.screen.board.next_due() } else { .None }))
 }
 

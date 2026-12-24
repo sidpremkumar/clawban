@@ -204,6 +204,26 @@ pub struct SheetLook {
 /// How wide the sheet is in that window. Its `foot` goes by it.
 pub fn SheetLook.wide(s: SheetLook, window: ui.Size) -> f32 { std.num.min(s.w, window.w - s.taken.left - s.taken.right - EDGE * 2.0) }
 
+/// How high it is there.
+fn SheetLook.high(s: SheetLook, window: ui.Size) -> f32 { std.num.min(s.h, window.h - s.taken.top - s.taken.bottom - EDGE * 2.0) }
+
+/// A sheet over the window that draws all of its inside itself.
+@inline
+pub fn plain_sheet<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, s: SheetLook, t: Theme, move close: Msg, body: |mut ui.View<Msg>| -> ()) {
+    let (w, h) = (s.wide(v.vp()), s.high(v.vp()))
+    cover(mut v, key, .Some(t.laid(black(if t.look is .Dark { 0.5 } else { 0.25 }))), false, move close) { mut v =>
+        v.row("place", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: s.taken }) { mut v =>
+            raised(mut v, pt(w), RADIUS_LG, t) { mut v =>
+                v.col("panel", ui.Box { w: pt(w), h: pt(h), style: v.style(floating(t, .Canvas, RADIUS_LG, ui.Insets.zero())) }) { mut v =>
+                    v.describe_dialog()
+                    v.describe(0, s.title)
+                    body(mut v)
+                }
+            }
+        }
+    }
+}
+
 /// A sheet over the window: a bar with its title, a body, and a bar whose last button is the one thing it is for. `head`
 /// draws at the right of the first bar and `foot` across the second.
 @inline
@@ -211,34 +231,25 @@ pub fn sheet<Msg: std.Clone>(
     mut v: ui.View<Msg>, key: str, s: SheetLook, t: Theme, move close: Msg,
     head: |mut ui.View<Msg>| -> (), body: |mut ui.View<Msg>| -> (), foot: |mut ui.View<Msg>| -> (),
 ) {
-    let window = v.vp()
-    let (w, h) = (s.wide(window), std.num.min(s.h, window.h - s.taken.top - s.taken.bottom - EDGE * 2.0))
     // Where the window is too low for the sheet, its bars and a title in very large text would leave its body no room.
-    let (title, tall) = (t.font(.Title).size_pt, t.bar(.Sheet))
+    let (h, title, tall) = (s.high(v.vp()), t.font(.Title).size_pt, t.bar(.Sheet))
     if h < s.h { title = std.num.min(title, h / 12.0); tall = std.num.min(tall, h / 6.0) }
-    cover(mut v, key, .Some(t.laid(black(if t.look is .Dark { 0.5 } else { 0.25 }))), false, move close) { mut v =>
-        v.row("place", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: s.taken }) { mut v =>
-            raised(mut v, pt(w), RADIUS_LG, t) { mut v =>
-                v.col("panel", ui.Box { w: pt(w), h: pt(h), style: v.style(floating(t, .Canvas, RADIUS_LG, ui.Insets.zero())) }) { mut v =>
-                    v.describe_dialog()
-                    v.describe(0, s.title)
-                    let bar = v.style(ui.Style { bg: .Some(t.color(.Toolbar)) })
-                    let pad = ui.Insets.xy(SPACE_XL, 6.0)
-                    v.row("head", ui.Box { min_h: tall, gap: 10.0, align: .Center, style: bar, pad }) { mut v =>
-                        if s.icon != "" { symbol(mut v, "icon", s.icon, t.icon(.Title), t.color(.Text)) }
-                        v.col("words", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-                            v.text("title", s.title, v.style(ui.Style { font: ui.Font.sized(title, TextRole.Title.face()), color: .Some(t.color(.Text)) }))
-                            if s.subtitle != "" { v.text("subtitle", s.subtitle, t.words(mut v, .Meta, .TextDim)) }
-                        }
-                        head(mut v)
-                    }
-                    rule(mut v, "under", t)
-                    v.col("body", ui.Box.fill()) { mut v => body(mut v) }
-                    rule(mut v, "over", t)
-                    v.row("foot", ui.Box { min_h: tall, gap: SPACE_MD, align: .Center, style: bar, pad }) { mut v => foot(mut v) }
-                }
+    let look = s.clone()
+    plain_sheet(mut v, key, look, t, move close) { mut v =>
+        let bar = v.style(ui.Style { bg: .Some(t.color(.Toolbar)) })
+        let pad = ui.Insets.xy(SPACE_XL, 6.0)
+        v.row("head", ui.Box { min_h: tall, gap: 10.0, align: .Center, style: bar, pad }) { mut v =>
+            if s.icon != "" { symbol(mut v, "icon", s.icon, t.icon(.Title), t.color(.Text)) }
+            v.col("words", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                v.text("title", s.title, v.style(ui.Style { font: ui.Font.sized(title, TextRole.Title.face()), color: .Some(t.color(.Text)) }))
+                if s.subtitle != "" { v.text("subtitle", s.subtitle, t.words(mut v, .Meta, .TextDim)) }
             }
+            head(mut v)
         }
+        rule(mut v, "under", t)
+        v.col("body", ui.Box.fill()) { mut v => body(mut v) }
+        rule(mut v, "over", t)
+        v.row("foot", ui.Box { min_h: tall, gap: SPACE_MD, align: .Center, style: bar, pad }) { mut v => foot(mut v) }
     }
 }
 

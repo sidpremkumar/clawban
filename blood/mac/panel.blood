@@ -67,6 +67,15 @@ fn take_own(mut asked: Vec<(u64, u64)>, n: u64) -> Option<u64> {
 
 fn Ended.plain(how: Ended) -> data.How { match how { .Did(_) => .Done, .Refused(why) => .Refused(why.clone()), .Gone(gone) => .Gone(gone) } }
 
+/// Why it wasn't done, or nothing.
+fn Ended.says(how: Ended) -> str {
+    match how {
+        .Did(_) => ""
+        .Refused(why) => if why.quoted == "" { why.why.clone() } else { "${why.why} ${why.quoted}" }
+        .Gone(gone) => { let said = no_answer(gone); "${said.title} ${said.detail}" }
+    }
+}
+
 /// The threads to pick a captain from, or why there are none.
 fn Window.found(mut w: Window, read: data.Read, came: Result<Vec<data.Thread>, str>) {
     if w.on is .Some(board) && w.picking == .Some(read.clone()) {
