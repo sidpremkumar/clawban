@@ -521,6 +521,7 @@ pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails 
         .Everything => return .Everything(o.boards.value.clone())
         .Pushes { board } => return .Pushes(o.pushing(board))
         .Looking => return o.looking.clone()
+        .Importable { from, board } => if o.why_not(from, board) is .Some(why) { fail data.Refused { why } }
         .AllPulls | .Pulls(_) => if o.listed(what) is .Some(page) { return page }
         .Settings => return .Settings(o.settings_page())
         .Connections => return .Connections(o.connections())
