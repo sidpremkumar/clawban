@@ -78,6 +78,20 @@ test "an answer that comes back goes before what is typed there now, and one to 
     }
 }
 
+fn several(rest: Vec<str>) -> str {
+    let kept: Vec<screens.sent.Kept> = [screens.sent.Kept { key: "row", ask: "q", words: "one", rest: rest.clone() }]
+    std.json.encode(kept)
+}
+
+test "an answer to several questions that comes back leaves what is typed there now in each field" {
+    let cases: Vec<(Vec<str>, Vec<str>, Vec<str>)> = [(["a"], ["b"], ["a b"]), ([], ["b"], ["b"]), (["a"], ["", "c"], ["a", "c"])]
+    for (older, newer, want) in cases {
+        let p = Host.new().phone
+        p.bridge.bring_back(several(newer))
+        assert p.bring_back("{\"inbox\":${std.json.encode(several(older))}}") && p.bridge.unsent() == several(want)
+    }
+}
+
 test "words are left out only when they are the same or whole first lines of the others" {
     for (older, newer, want) in [
         ("not know", "no", "not know\n\nno"), ("no", "not know", "no\n\nnot know"), ("I do not", "not", "I do not\n\nnot"), ("one", "one", "one")
