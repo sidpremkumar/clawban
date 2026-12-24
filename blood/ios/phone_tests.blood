@@ -396,12 +396,12 @@ test "a chat that can't be read says why and is tried again at a press, and one 
     assert r.says("That chat is gone.") && r.spot("Try Again").is_some() && !r.p.talk.talks[r.p.talk.now].opening
     r.made.talks = kept
     r.tap("Try Again")
-    assert !r.says("The chat can't be read") && r.says("Two PRs are ready for you.") && r.p.talk.talks[r.p.talk.now].unread == ""
+    assert !r.says("The chat can't be read") && r.says("Canvas links open in the wrong board") && r.p.talk.talks[r.p.talk.now].unread == ""
     // With messages on the screen they stay, and why there are no newer ones is said once.
     r.made.talks = []
     r.p.pages.again(newest(r.p.thread() ?? ios.made_up.thread("none")))
     r.settle()
-    assert r.says("Two PRs are ready for you.") && r.p.trouble == "That chat is gone."
+    assert r.says("Canvas links open in the wrong board") && r.p.trouble == "That chat is gone."
     r.p.trouble = ""
     r.settle()
     assert r.p.trouble == ""
