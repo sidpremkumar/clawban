@@ -164,7 +164,7 @@ class Chosen(unittest.TestCase):
             (["scripts/bar_test.sh"], {"bar"}, []),
             (["scripts/engine/check.sh"], native | {"engine", "mcp"}, ["engine.rounds"]),
             (["scripts/mcp/check.sh"], {"mcp"}, []),
-            (["pack/check.py"], {"pack"}, []),
+            (["pack/check.sh"], {"pack"}, []),
             (None, self.ALL, []),
         ):
             with self.subTest(files=files):
