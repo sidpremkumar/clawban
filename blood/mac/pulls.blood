@@ -116,6 +116,11 @@ fn Window.pull_board(w: Window) -> Option<base.Id<base.of.Board>> {
     .None
 }
 
+/// For the next chat, as `Making.mint` does for the next session.
+fn Pulls.mint(mut p: Pulls) needs { std.sys.Random } {
+    if p.beside.fence is .None { p.beside.fence = try { .Some(base.Fence.new(std.Uuid.v4()?)) } catch { std.os.Errno { .. } => .None } }
+}
+
 /// Before the pages are asked for: the chat hears of another pull request, and of a board that is gone.
 fn Window.set_beside(mut w: Window) {
     w.side.names = w.side.on is .Pulls && w.pulls.has_chat()
