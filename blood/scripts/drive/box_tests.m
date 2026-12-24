@@ -45,6 +45,7 @@ static void check(const char *name, NSString *have, NSString *want) {
 
 // What AppKit says of something that is dragged over the box, from the private pasteboard. The box asks for nothing else.
 @interface Dragged : NSObject
+@property id draggingSource; // where it began, if that is in this program
 @end
 @implementation Dragged
 - (NSPasteboard *)draggingPasteboard { return g_board; }
@@ -261,6 +262,15 @@ int main(void) {
         [g_box concludeDragOperation:drag];
         check("files that are dropped come as paths, and not as text", [NSString stringWithFormat:@"%d %@%@", took, heard_all(), g_box.string], [NSString stringWithFormat:@"1 %d %d %@", OVER, AWAY, want]);
         check("the box lists files among what can be dropped on it", [g_box.acceptableDragTypes containsObject:NSPasteboardTypeFileURL] ? @"yes" : @"no", @"yes");
+        // The same files from a page inside the app, which an agent may have written, and one that such a page only promises.
+        ((Dragged *)drag).draggingSource = g_win;
+        for (int promised = 0; promised < 2; promised++) {
+            if (promised) [g_board clearContents], [g_board writeObjects:@[[[NSFilePromiseProvider alloc] initWithFileType:@"public.jpeg" delegate:(id)drag]]];
+            over = [g_box draggingEntered:drag] | [g_box draggingUpdated:drag];
+            took = [g_box prepareForDragOperation:drag] || [g_box performDragOperation:drag];
+            check("a file that is dragged from inside the app isn't taken, nor told", [NSString stringWithFormat:@"%lu %d %@%@", over, took, heard_all(), g_box.string], @"0 0 ");
+        }
+        ((Dragged *)drag).draggingSource = nil;
         // A mail or a photo, which its app writes once it is told where.
         [g_board clearContents], [g_board writeObjects:@[[[NSFilePromiseProvider alloc] initWithFileType:@"public.jpeg" delegate:(id)drag]]];
         took = [g_box draggingEntered:drag] && [g_box performDragOperation:drag];

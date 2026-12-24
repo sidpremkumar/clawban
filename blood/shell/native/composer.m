@@ -186,15 +186,23 @@ static bool has_promised(NSPasteboard *board) { return [board canReadObjectForCl
     self.over = is;
     [self tell:is ? OVER : AWAY];
 }
+// A drag that began in this app has a source. A page in it, which an agent wrote, may give one the address of any file, so none of its files
+// is taken, nor its address as text.
+static bool is_ours(id<NSDraggingInfo> drag) { return drag.draggingSource && (has_files(drag.draggingPasteboard) || has_promised(drag.draggingPasteboard)); }
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)drag {
+    if (is_ours(drag)) return NSDragOperationNone;
     if (!has_files(drag.draggingPasteboard) && !has_promised(drag.draggingPasteboard)) return [super draggingEntered:drag];
     [self over:true];
     return NSDragOperationCopy;
 }
-- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)drag { return self.over ? NSDragOperationCopy : [super draggingUpdated:drag]; }
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)drag {
+    if (is_ours(drag)) return NSDragOperationNone;
+    return self.over ? NSDragOperationCopy : [super draggingUpdated:drag];
+}
 - (void)draggingExited:(id<NSDraggingInfo>)drag { self.over ? [self over:false] : [super draggingExited:drag]; }
-- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)drag { return self.over || [super prepareForDragOperation:drag]; }
+- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)drag { return !is_ours(drag) && (self.over || [super prepareForDragOperation:drag]); }
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)drag {
+    if (is_ours(drag)) return NO;
     if (!self.over) return [super performDragOperation:drag];
     [self over:false];
     if ([self takeFiles:drag.draggingPasteboard]) return YES;

@@ -47,9 +47,10 @@ fn attached(home: str, command: data.Command, at: base.Moment) -> data.Command n
         } else { paths.push(path_in(folder, name) catch { data.Refused { why, .. } => fail data.Refused { why: "$why Nothing was sent.", quoted: name.clone() } }) }
     }
     if size > MOST_FILES { fail data.Refused { why: "The files are over 1 GB together. Nothing was sent." } }
-    for name in pictures {
+    for i in 0..pictures.len() {
+        let name: str = pictures[i].clone()
         let (own, what) = if is_file(name) { (name[..OWN].clone(), "file") } else { (name.clone(), "picture") }
-        take(folder, own, at) catch { files.Failed { .. } => fail data.Refused { why: "The $what can't be kept. Nothing was sent." } }
+        take(folder, own, paths[i], at) catch { files.Failed { .. } => fail data.Refused { why: "The $what can't be kept. Nothing was sent." } }
     }
     .Agent(.Send { thread: thread.clone(), text: text.clone(), deliver, reset_loop, pictures: paths })
 }
@@ -93,11 +94,14 @@ priv fn path_in(all: files.Folder, name: str) -> str needs { std.sys.Fs } fails 
     std.path.join(own, data.PICTURE_FILE)
 }
 
-/// From here on it is the message's, and stays. One that [[clear_unsent]] may be taking away just now is none any more.
-priv fn take(all: files.Folder, name: str, at: base.Moment) needs { std.sys.Fs } fails { files.Failed } {
+/// From here on the copy at `path` is the message's, and stays. One that [[clear_unsent]] may be taking away just now is none any more.
+priv fn take(all: files.Folder, name: str, path: str, at: base.Moment) needs { std.sys.Fs } fails { files.Failed } {
     let own: files.Folder = files.Folder.open(all.path_of(name)?)?.unlinked()?
     if (try std.sys.Fs.lstat(own.path_of(UNSENT)?)) is .Ok(mark) && mark.modified.ns < a_week_before(at).ns { fail files.Failed { doing: .Remove, name: UNSENT, why: .Gone } }
     own.remove(UNSENT)?
+    // It may have had the mark before this, and then the file goes, or is gone.
+    let is_cleared: bool = std.sys.Fs.exists(std.path.join(all.path_of(name)?, CLEARING)) ?? true
+    if is_cleared || !(std.sys.Fs.exists(path) ?? false) { fail files.Failed { doing: .Remove, name: UNSENT, why: .Gone } }
     // After a power cut the mark could be back though the message went out, and the picture would go a week later. So the drive has to have
     // it first, also when the mark was gone already: then an earlier try may have failed right here.
     try {

@@ -454,6 +454,17 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
     }
 }
 
+/// Once all is saved: ends the engine and then the program, and waits for no thread. One could still ask for an engine, or stand at a file that
+/// iCloud or a slow drive doesn't bring. What it copied so far keeps its mark then, as after a crash.
+fn end_all(link: Link, times: std.sync.Channel<(Timing, u64)>) needs { data.EngineHost, ForApp, std.sys.Process } {
+    link.close()
+    times.close()
+    ForApp.quit()
+    // One that doesn't end hangs, and is alone once this program is gone.
+    let _ = (try data.EngineHost.end()).is_ok()
+    std.sys.Process.exit(0)
+}
+
 /// The window, and the engine's threads beside it. Quitting ends the engine, and then the program.
 fn run_beside(
     build: str, mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held: store.Held, prefs: Option<store.Prefs<Left>>, trouble: str
@@ -467,13 +478,7 @@ fn run_beside(
         run_window(mut l, mut s, link, held, prefs, times, trouble)
         // From here on nobody opens the app again.
         s.kept.end()
-        link.close()
-        times.close()
-        ForApp.quit()
-        // One that doesn't end hangs, and is alone once this program is gone.
-        let _ = (try data.EngineHost.end()).is_ok()
-        // All is saved. What a thread still asks would wait ten seconds for an engine to come back, and the app with it.
-        std.sys.Process.exit(0)
+        end_all(link, times)
         std.tasks.Task.join_ok(move threads)
         std.tasks.Task.join_ok(move watching)
     }

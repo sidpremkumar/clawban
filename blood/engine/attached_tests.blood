@@ -116,6 +116,33 @@ test "a picture that may be cleared just now goes with no message" {
     }
 }
 
+/// Clearing gets the mark right before the engine would remove it, and has come this far with the copy at `own`.
+priv layer Cleared(own: str, is_gone: bool): std.sys.Fs needs { std.sys.Fs } {
+    fn remove(path: str) fails { std.sys.IoError } {
+        if path == "$own/unsent" {
+            std.sys.Fs.rename(path, "$own/$CLEARING")?
+            if is_gone { for file in ["plan.pdf", CLEARING] { std.sys.Fs.remove("$own/$file")? } }
+        }
+        std.sys.Fs.remove(path)?
+    }
+    ..
+}
+
+test "a file that clearing got to first goes with no message" {
+    provide { std.sys.Host, Titles } {
+        for is_gone in [false, true] {
+            let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let home: str = dir.join("home")?
+            attach(home, PASTED, "plan.pdf")?
+            provide { Cleared("$home/attachments/$PASTED", is_gone) } { provide { Titles } {
+                let o: Owner = Owner.new("one", home, std.json.decode<json.Kept<data.Workspace>>(START)?, data.Settings {}, data.Seen { at: AT, zone_minutes: 0 })?
+                assert why(try o.act(pasting("a", .User, ["$PASTED/plan.pdf"]), AT)) == "The file can't be kept. Nothing was sent." && o.boards.value.changes.is_empty()
+            } }
+        }
+    }
+}
+
 test "the agent gets a line with each picture's path, and whoever hears of the message gets the user's words alone" {
     let (line, paths): (str, Vec<str>) = ("[Attached image, sent as a file path. Open it to view it: ", ["/h/a/image.png", "/h/b/image.png"])
     let cases: Vec<(str, u64, str)> = [

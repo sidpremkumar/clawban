@@ -3,6 +3,8 @@
 namespace engine
 
 const LEFTOVER: str = ".clawban-tmp"
+/// What the mark is called once its copy is being cleared. No file of the user's in there has a dot in front.
+const CLEARING: str = ".clearing"
 /// As much as `store` reads of the boards.
 const MOST_NAMING: u64 = 1_073_741_824
 
@@ -20,7 +22,7 @@ pub fn clear_unsent(home: str, at: base.Moment, is_dry_run: bool) needs { Keeper
     }
     if old.is_empty() { return }
     let .Some(texts) = naming(home) else { return }
-    for (name, file) in old { if !texts.any({ text => text.contains(name) }) { let _ = (try clear(all, name, file)).is_ok() } }
+    for (name, file) in old { if !texts.any({ text => text.contains(name) }) { let _ = (try clear(all, name, file, a_week_before(at))).is_ok() } }
 }
 
 /// What the copy in it is called, if all that lies in it is what the app puts there, the mark too, and all of it from before `before`. That is
@@ -28,6 +30,9 @@ pub fn clear_unsent(home: str, at: base.Moment, is_dry_run: bool) needs { Keeper
 priv fn unsent_in(all: files.Folder, name: str, before: std.time.Timestamp) -> Option<str> needs { std.sys.Fs } {
     let path: str = all.path_of(name) catch { files.Failed { .. } => return .None }
     if !((std.sys.Fs.lstat(path) ?? return .None).kind is .Dir) { return .None }
+    // An engine that ended in the midst of `clear` left the mark under that name. With its own again, what is left goes as it would have, and
+    // a file that a draft names by now can be sent.
+    let _ = (try std.sys.Fs.rename(std.path.join(path, CLEARING), std.path.join(path, UNSENT))).is_ok()
     let (is_marked, file): (bool, str) = (false, "")
     let all_in: Vec<std.sys.DirEntry> = std.sys.Fs.list(path) ?? return .None
     for entry in all_in {
@@ -41,12 +46,21 @@ priv fn unsent_in(all: files.Folder, name: str, before: std.time.Timestamp) -> O
     if is_marked { .Some(file) } else { .None }
 }
 
-priv fn clear(all: files.Folder, name: str, file: str) needs { std.sys.Fs } fails { files.Failed } {
+/// Between the look at a copy and this, its message may go out after all: the app makes the mark young again, and [[take]] removes it. So the
+/// mark is renamed first, in one step: whoever has it has the copy.
+priv fn clear(all: files.Folder, name: str, file: str, before: std.time.Timestamp) needs { std.sys.Fs } fails { files.Failed } {
     let own: files.Folder = files.Folder.open(all.path_of(name)?)?.unlinked()?
+    let (mark, mine): (str, str) = (own.path_of(UNSENT)?, std.path.join(all.path_of(name)?, CLEARING))
+    if (try std.sys.Fs.rename(mark, mine)) is .Err(_) { return }
+    let .Ok(is) = (try std.sys.Fs.lstat(mine)) else { return }
+    if is.modified.ns >= before.ns {
+        let _ = (try std.sys.Fs.rename(mine, mark)).is_ok()
+        return
+    }
     own.clear_leftovers()?
     if !file.is_empty() { own.remove(file)? }
     // The mark goes last, so that the next start goes on with what this one couldn't finish.
-    own.remove(UNSENT)?
+    let _ = (try std.sys.Fs.remove(mine)).is_ok()
     all.remove(name)?
 }
 

@@ -76,7 +76,8 @@ priv fn read_unsent(text: str) -> Vec<chat.Unsent> { std.json.decode<Vec<chat.Un
 fn without_gone(move back: recover.Start) -> recover.Start needs { std.sys.Fs } {
     let (all, gone) = (read_unsent(back.work.chats), 0u64)
     for one in mut all {
-        gone += drop_gone(mut one.pictures)
+        gone += drop_gone(mut one.pictures) + one.copying.len()
+        one.copying = []
         for m in mut one.sent { gone += drop_gone(mut m.pictures) }
     }
     if gone == 0 { return back }

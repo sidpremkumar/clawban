@@ -290,6 +290,58 @@ test "a page that an agent names has a button in the chat only at a web address"
     }
 }
 
+test "a window that closes and opens again has the attached files, also those that were still being copied, and says which aren't there" {
+    let r = rig()
+    r.page(boards(1))
+    r.board(1)
+    r.chat(1, [entry("a", .Agent, "The pier is ready.")])
+    let slot = r.a.window.chats.screen.now.to_u32() + 1
+    r.hear(.Chat { it: .Attach })
+    r.hear(.Files { paths: ["/home/plan.pdf", "/home/tide.csv", "/home/big.mov"] })
+    r.came(.Copied { id: 1, how: .Ok(Copied { path: lies(1, "plan.pdf"), size: 5 }) })
+    let _ = r.files()
+    r.hear(.Closed)
+    // Nobody stops the copying, and one comes while no window is there.
+    r.came(.Copied { id: 2, how: .Ok(Copied { path: lies(2, "tide.csv"), size: 5 }) })
+    r.hear(.Reopened)
+    assert r.files().is_empty() && r.says("plan.pdf") && r.says("tide.csv") && r.says("Adding the file")
+    r.hear(.Closed)
+    r.came(.Copied { id: 3, how: .Err("The file can't be read.") })
+    r.hear(.Reopened)
+    assert r.says("big.mov isn't attached. The file can't be read.") && r.files().is_empty()
+    r.hear(.Chat { it: .Typed { slot, heard: .Return } })
+    let sent = r.commands()
+    let both: Vec<str> = [lies(1, "plan.pdf"), lies(2, "tide.csv")]
+    assert sent.len() == 1 && sent[0].1 is .Agent(.Send { pictures, .. }) && pictures == both
+}
+
+test "an app that starts again has the attached files that were copied, and says that the others are gone" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let plan = "${dir.path()}/${"0123456789abcdef".repeat(2)}/plan.pdf"
+        std.sys.Fs.make_dir_all(std.path.parent(plan) ?? "")?
+        std.sys.write_text(plan, "plan")?
+        for has_one in [true, false] {
+            let r = rig()
+            r.page(boards(1))
+            r.board(1)
+            r.hear(.Chat { it: .Attach })
+            r.hear(.Files { paths: ["/home/plan.pdf", "/home/tide.csv"] })
+            r.came(.Copied { id: 1, how: if has_one { .Ok(Copied { path: plan.clone(), size: 4 }) } else { .Err("The file can't be read.") } })
+            let back = without_gone(recover.Start { work: r.a.work() })
+            assert back.notice == "1 attachment of a message that wasn't sent can't be found any more."
+            let again = rig()
+            again.a.restore(move back)
+            again.page(boards(1))
+            again.board(1)
+            again.chat(1, [entry("a", .Agent, "The pier is ready.")])
+            assert again.says("plan.pdf") == has_one && !again.says("tide.csv") && !again.says("Adding the")
+            assert again.a.window.chats.screen.unsent().len() == (if has_one { 1 } else { 0 })
+        }
+    }
+}
+
 priv fn Rig.is_stopping(r: Rig) -> bool { r.a.window.chats.screen.talks[r.a.window.chats.screen.now].is_stopping() }
 
 test "an agent is stopped once, the button says that it is under way, and it may be pressed again when that failed" {

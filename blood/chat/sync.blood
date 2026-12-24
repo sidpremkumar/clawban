@@ -6,7 +6,10 @@ namespace chat
 struct Sent { id: str, after: str, was_taken: bool = false, is_unsure: bool = false }
 
 /// What the user wrote in the chat `key` and the engine doesn't surely have, so that it comes back when the app opens again.
-@derive(std.Json, Eq) pub struct Unsent { pub key: str, pub draft: str = "", pub pictures: Vec<str> = [], pub sent: Vec<Message> = [] }
+@derive(std.Json, Eq) pub struct Unsent { pub key: str, pub draft: str = "", pub pictures: Vec<str> = [], pub sent: Vec<Message> = []
+    /// The names of attached files that were still being copied. Nobody goes on with them, so whoever brings this back says that they are gone.
+    pub copying: Vec<str> = []
+}
 /// `after` is the entry it was sent below.
 @derive(std.Json, Eq) pub struct Message { pub text: str, pub pictures: Vec<str> = [], pub after: str = "" }
 
@@ -94,13 +97,13 @@ pub fn Screen.open(mut s: Screen, key: str, name: str, who: str) {
 pub fn Screen.unsent(s: Screen) -> Vec<Unsent> {
     let out: Vec<Unsent> = []
     for c in s.talks {
-        let one = Unsent { key: c.key.clone(), draft: c.draft.markdown(), pictures: c.draft.pictures.clone() }
+        let one = Unsent { key: c.key.clone(), draft: c.draft.markdown(), pictures: c.draft.pictures.clone(), copying: [f.name.clone() for f in c.draft.copying] }
         for m in c.sent {
             if m.was_taken { continue }
             if c.find(m.id) is .Some(at) && c.items[at].body is .Words { text, pictures, .. } { one.sent.push(Message { text: text.clone(), pictures: pictures.clone(), after: m.after.clone() }) }
         }
         for a in c.asking { if a.what is .TakeBack { one.sent.push(Message { text: a.text.clone(), pictures: a.pictures.clone(), after: a.after.clone() }) } }
-        if !one.draft.trim_view().is_empty() || !one.pictures.is_empty() || !one.sent.is_empty() { out.push(move one) }
+        if !one.draft.trim_view().is_empty() || !one.pictures.is_empty() || !one.copying.is_empty() || !one.sent.is_empty() { out.push(move one) }
     }
     out
 }
