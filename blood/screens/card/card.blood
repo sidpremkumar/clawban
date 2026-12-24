@@ -313,7 +313,7 @@ fn Screen.run(mut s: Screen, k: Known, command: data.Command, title: Option<str>
     s.count += 1
     let what = if title.is_some() || notes.is_some() { About.Words } else { about(command) }
     let secret = command is .Agent(.Answer { request, .. }) && k.requests.any({ one => one.id == request && one.kind == .Secret })
-    let (ask, words): (str, Vec<str>) = if command is .Agent(.Answer { request, .. }) { (request.clone(), if s.kind == .Question { fields_of(s.draft) } else { [] }) } else { ("", []) }
+    let (ask, words): (str, Vec<str>) = if command is .Agent(.Answer { request, .. }) { (request.clone(), if s.kind == .Question { s.draft.fields() } else { [] }) } else { ("", []) }
     s.asked.push(Asked { n: s.count, ask, words, board: k.card.board_id, card: k.card.id, revision: s.revision, about: what, title: title.clone(), notes: notes.clone(), secret, removes: command is .Agent(.Settle { remove_worktree: true, .. }) })
     s.outs.push(.Do { n: s.count, command: command.clone(), secret })
 }

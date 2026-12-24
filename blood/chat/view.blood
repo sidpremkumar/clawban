@@ -313,9 +313,13 @@ priv fn Screen.draw_box(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
 }
 
 /// Where `draw_form` puts the field for the user's own answer.
-pub fn Screen.own_field(s: Screen) -> ui.Id {
-    if s.talks[s.now].look().is_some() { return kit.form_field(s.roll_id().child("rows").child("strip").child("asks")) }
-    s.form_id().child(s.own_key()).child("text")
+pub fn Screen.own_field(s: Screen) -> ui.Id { s.form_id().child(s.own_key()).child("text") }
+/// And where there are several questions: on the Mac they are in a list, on a phone not.
+pub fn Screen.own_fields(s: Screen) -> Vec<ui.Id> {
+    let all: Vec<ui.Id> = [s.own_field()]
+    let .Some(look) = s.talks[s.now].look() else { return all }
+    for form in [s.roll_id().child("rows").child("strip"), s.form_id()] { for of in 0..look.parts.len() { all.push(kit.form_field(form.child("asks"), of)) } }
+    all
 }
 priv fn Screen.form_id(s: Screen) -> ui.Id { (s.foot ?? s.id).child("chat").child("form").child("middle") }
 fn Screen.roll_id(s: Screen) -> ui.Id { s.form_id().child("several").child("roll") }
@@ -327,7 +331,8 @@ fn Screen.own_key(s: Screen) -> str { "own ${s.talks[s.now].asks} ${s.talks[s.no
 priv const MOST: f32 = 420.0
 
 priv fn Screen.draw_several(s: Screen, look: kit.FormLook, t: kit.Theme, mut v: ui.View<In>) {
-    let (c, of) = (s.talks[s.now], s.own_key())
+    let c = s.talks[s.now]
+    let of = s.own_key()
     if t.device is .IPhone { kit.form(mut v, "asks", "Your answer", c.form.words, look, t, { move what => .Form { what: move what, of: of.clone() } }) } else {
         v.col("several", ui.Box { w: .Fill, h: kit.pt(std.num.min(c.roll.total(), t.scaled(MOST))) }) { mut v =>
             kit.scroll(mut v, "roll", "Questions", c.roll, kit.ScrollLook {}, t, { what => .Roll { what } }) { mut v, _ => kit.form(mut v, "asks", "Your answer", c.form.words, look, t, { move what => .Form { what: move what, of: of.clone() } }) }

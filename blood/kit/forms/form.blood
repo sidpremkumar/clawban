@@ -69,8 +69,8 @@ priv const LINE: f32 = 1.19
 /// `of` is the question whose field it is.
 pub enum FormIn { Pick { ix: u64 }, Words { what: FieldIn, of: u64 = 0 }, Send }
 
-/// The field of the form with that id, to give it the focus.
-pub fn form_field(form: ui.Id) -> ui.Id { form.child("own").child("words").child("field").child("text") }
+/// The field of the form with that id, to give it the focus, and with several questions the one for question `of`.
+pub fn form_field(form: ui.Id, of: u64 = 0) -> ui.Id { form.child(if of == 0 { "own" } else { "own-$of" }).child("words").child("field").child("text") }
 
 /// Whether that view is in the window as it was laid out last. One that is scrolled away and still has the keyboard is.
 pub fn is_there<Msg>(w: ui.Scene<Msg>, at: ui.Id) -> bool { w.slab.v.decl.find(at).is_some() }
@@ -96,7 +96,7 @@ pub fn FormLook.answer(f: FormLook, what: FormIn, words: str) -> Option<str> {
 pub struct FormDraft { pub words: ui.TextField = ui.TextField {}, pub marks: Vec<u64> = [], pub rest: Vec<ui.TextField> = [] }
 
 /// Something was typed for question `of`. Where one answer is asked for, it takes the place of what was picked.
-pub fn FormDraft.types(mut d: FormDraft, f: FormLook, of: u64, change: ui.TextChange) {
+pub fn FormDraft.types(mut d: FormDraft, f: FormLook, of: u64, change: ui.FieldChange) {
     if of == 0 { let _ = d.words.apply_change(change) } else if of < f.parts.len() {
         while d.rest.len() < of { d.rest.push(ui.TextField {}) }
         let _ = d.rest[of - 1].apply_change(change)
@@ -107,8 +107,13 @@ pub fn FormDraft.types(mut d: FormDraft, f: FormLook, of: u64, change: ui.TextCh
 /// The user's own words for each question, "" where there are none.
 pub fn FormDraft.each(d: FormDraft, f: FormLook) -> Vec<str> { [typed_for(d.words, d.rest, i) for i in 0..f.parts.len()] }
 
-/// What is typed in each field, as it is, for whoever keeps it. `takes` has it again.
-pub fn FormDraft.fields(d: FormDraft) -> Vec<str> { [one.value.clone() for one in d.rest] }
+/// What is typed in each field, as it is, and in those after the first alone, for whoever keeps it. `takes` has it again.
+pub fn FormDraft.further(d: FormDraft) -> Vec<str> { [one.value.clone() for one in d.rest] }
+pub fn FormDraft.fields(d: FormDraft) -> Vec<str> {
+    let all = [d.words.value.clone()]
+    all.append_move(d.further())
+    all
+}
 pub fn FormDraft.takes(mut d: FormDraft, words: str, rest: Vec<str>) {
     d.words.set(words)
     d.rest = [ui.TextField {} for _ in rest]
@@ -157,6 +162,9 @@ pub fn FormDraft.sends(mut d: FormDraft, f: FormLook, what: FormIn) -> Option<(V
     if picked.is_empty() && words == "" { .None } else { .Some((picked, if words == "" { .None } else { .Some(words) })) }
 }
 
+priv fn own_words<Msg: std.Clone>(mut v: ui.View<Msg>, label: str, words: ui.TextField, look: FieldLook, of: u64, t: Theme, send: |move FormIn| -> Msg from {}) {
+    v.col("words", ui.Box {}) { mut v => field(mut v, "field", label, words, look, t, { move what => send(if what is .Submit { .Send } else { .Words { what: move what, of } }) }) }
+}
 /// `label` names the field for a screen reader.
 pub fn form<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, label: str, words: ui.TextField, f: FormLook, t: Theme, send: |move FormIn| -> Msg from {}) {
     let off = f.disabled || f.busy
@@ -165,13 +173,15 @@ pub fn form<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, label: str, words: ui
             if of < f.parts.len() { v.text_box("part-$of", "${of + 1}. ${f.parts[of].text}${if f.parts[of].many { " Pick one or more." } else { "" }}", .Fill, .Hug, t.strong(mut v, .Body, .Text)) }
             for i in 0..f.choices.len() { if f.parts.is_empty() || f.choices[i].of == of { option(mut v, i, f.choices[i], f.lit && !off && i < 4, off, if f.many || !f.parts.is_empty() { .Some(f.picked.contains(i)) } else { .None }, f.room, t, send(.Pick { ix: i })) } }
             if of < f.parts.len() {
-                v.col(if of == 0 { "own" } else { "own-$of" }, ui.Box {}) { mut v => v.col("words", ui.Box {}) { mut v => field(mut v, "field", "$label to question ${of + 1}", if of == 0 { words } else if of <= f.rest.len() { f.rest[of - 1] } else { ui.TextField {} }, FieldLook { hint: if f.choices.any({ c => c.of == of }) { f.hint.clone() } else { "Your answer…" }, disabled: f.disabled, all_keys: true }, t, { move what => send(if what is .Submit { .Send } else { .Words { what: move what, of } }) }) } }
+                let own = if of == 0 { words.clone() } else if of <= f.rest.len() { f.rest[of - 1].clone() } else { ui.TextField {} }
+                let hint = if f.choices.any({ c => c.of == of }) { f.hint.clone() } else { "Your answer…" }
+                v.col(if of == 0 { "own" } else { "own-$of" }, ui.Box {}) { mut v => own_words(mut v, "$label to question ${of + 1}", own, FieldLook { hint, disabled: f.disabled, all_keys: true }, of, t, send) }
             }
         }
         if !f.parts.is_empty() { button(mut v, "send", "Send", ButtonLook { kind: .Primary, busy: f.busy, disabled: f.disabled || !f.is_full(f.picked, words, f.rest), tip: "Answer every question first" }, t, send(.Send)) } else if f.own {
             let under = f.room > 0.0 && f.room - button_width(mut v, "Send", t) - 6.0 < t.scaled(WORDS)
             let own = if under { v.open_col("own", ui.Box { gap: 6.0 }) } else { v.open_row("own", ui.Box { align: .Center, gap: 6.0 }) }
-            v.col("words", ui.Box {}) { mut v => field(mut v, "field", label, words, FieldLook { hint: f.hint.clone(), disabled: f.disabled, secret: f.secret, all_keys: true }, t, { move what => send(if what is .Submit { .Send } else { .Words { what: move what } }) }) }
+            own_words(mut v, label, words, FieldLook { hint: f.hint.clone(), disabled: f.disabled, secret: f.secret, all_keys: true }, 0, t, send)
             button(mut v, "send", "Send", ButtonLook { kind: .Primary, busy: f.busy, disabled: f.disabled || (words.value.trim() == "" && f.picked.len() == 0) }, t, send(.Send))
             v.end(move own)
         }

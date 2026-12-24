@@ -14,9 +14,7 @@ struct Asked { n: u64, key: str, ask: str, words: Vec<str>, secret: bool, is_ove
 /// question are kept: all others count as `secret`.
 pub struct Typed { pub key: str, pub ask: str, pub who: str = "", pub secret: bool = false, pub words: ui.TextField = ui.TextField {}, pub marks: Vec<u64> = [], pub rest: Vec<ui.TextField> = [], pub more: bool = false }
 
-priv fn Typed.draft(t: Typed) -> kit.FormDraft { kit.FormDraft { words: t.words.clone(), marks: t.marks.clone(), rest: t.rest.clone() } }
-/// What stands in each of its fields.
-priv fn Typed.fields(t: Typed) -> Vec<str> { [t.words.value.clone(), ..t.draft().fields()] }
+fn Typed.draft(t: Typed) -> kit.FormDraft { kit.FormDraft { words: t.words.clone(), marks: t.marks.clone(), rest: t.rest.clone() } }
 
 /// Such words between two runs of the app, and `rest` for the questions after the first. `unsure`: they were on their way, so they may have arrived.
 @derive(std.Json, Eq) pub struct Kept { pub key: str, pub ask: str, pub words: str, @std.Json(omit_empty: true) pub who: str = "", pub unsure: bool = false, @std.Json(omit_empty: true) pub rest: Vec<str> = [] }
@@ -40,7 +38,7 @@ pub fn Sent.asks(mut s: Sent, key: str, ask: str = "", secret: bool = false) -> 
     if s.is_busy(key) { return .None }
     s.troubles.retain({ it => it.key != key })
     s.count += 1
-    let words = if !secret && s.draft(key, ask) is .Some(t) { t.fields() } else { [] }
+    let words = if !secret && s.draft(key, ask) is .Some(t) { t.draft().fields() } else { [] }
     s.asked.push(Asked { n: s.count, key: key.clone(), ask: ask.clone(), words, secret })
     if secret { s.typed.retain({ t => !(t.key == key && t.ask == ask) }) }
     .Some(s.count)
@@ -56,7 +54,7 @@ pub fn Sent.went(mut s: Sent, n: u64, how: data.How) -> Option<Trouble> {
             // That page can have been the last: then none would end the wait.
             if s.asked[i].had_news { let _ = s.asked.try_remove(i) } else { s.asked[i].is_over = true }
             // What was typed since then wasn't sent.
-            s.typed.retain({ t => !(t.key == key && t.ask == ask && t.fields() == words) })
+            s.typed.retain({ t => !(t.key == key && t.ask == ask && t.draft().fields() == words) })
             return .None
         }
         // What is quoted may be the secret itself.
@@ -106,7 +104,7 @@ pub fn Sent.write(mut s: Sent, key: str, ask: str, words: str) {
 }
 
 /// The words to have again when the app opens next. No secret is among them.
-pub fn Sent.unsent(s: Sent) -> Vec<Kept> { [Kept { key: t.key.clone(), ask: t.ask.clone(), words: t.words.value.clone(), who: t.who.clone(), unsure: s.may_be_there(t), rest: t.draft().fields() } for t in s.typed if !t.secret && !t.draft().is_blank()] }
+pub fn Sent.unsent(s: Sent) -> Vec<Kept> { [Kept { key: t.key.clone(), ask: t.ask.clone(), words: t.words.value.clone(), who: t.who.clone(), unsure: s.may_be_there(t), rest: t.draft().further() } for t in s.typed if !t.secret && !t.draft().is_blank()] }
 priv fn Sent.may_be_there(s: Sent, t: Typed) -> bool {
     t.ask != "" && (s.asked.any({ one => !one.is_over && one.key == t.key && one.ask == t.ask }) || s.trouble_of(t.key) is .Some(it) && it.unsure == t.ask)
 }

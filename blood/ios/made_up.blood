@@ -327,7 +327,7 @@ fn MadeUp.act(mut m: MadeUp, command: data.Command) fails { data.Refused } {
             m.touched(b, card)
         }
         .Agent(.Send { thread, text, .. }) => m.send(thread, text)?
-        .Agent(.Answer { thread, request, picked, text, each }) => m.answer(thread, request, if text is .Some(words) { words.clone() } else { std.text.join([one.clone() for part in [picked, each] for one in part if one != ""], ", ") })?
+        .Agent(.Answer { thread, request, picked, text, each }) => m.answer(thread, request, if text is .Some(words) { words.clone() } else { std.text.join([std.text.join(part, ", ") for part in [picked.clone(), each.filter({ one => one != "" })] if !part.is_empty()], ", ") })?
         .Crew(.Tell { board, seat, text, .. }) => {
             m.send(m.seat_thread(board, seat), text)?
             let (to, about): (str, Option<base.Id<base.of.Mission>>) = ("board captain", .None)

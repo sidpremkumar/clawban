@@ -64,7 +64,7 @@ pub struct Talk {
     picked: Vec<u64> = []
     /// The same where it asks several questions, and how far its form is scrolled.
     form: kit.FormDraft = kit.FormDraft {}
-    roll: kit.Scroll = kit.Scroll.new([0.0])
+    roll: kit.Scroll
     aside: bool = false
 }
 
@@ -101,7 +101,7 @@ fn Talk.line(c: Talk) -> str {
 fn Talk.has_box(c: Talk) -> bool { c.waiting() is .None || c.aside }
 
 pub fn Talk.new(key: str, name: str, who: str, move items: Vec<Item>) -> Talk {
-    let c = Talk { key: key.clone(), name: name.clone(), who: who.clone(), scroll: kit.Scroll.new([]), draft: kit.composer.Draft.new(""), items: move items }
+    let c = Talk { key: key.clone(), name: name.clone(), who: who.clone(), scroll: kit.Scroll.new([]), roll: kit.Scroll.new([0.0]), draft: kit.composer.Draft.new(""), items: move items }
     c.rows = c.all_rows()
     let sizes = [c.guess(r) for r in c.rows]
     c.scroll = kit.Scroll.new(sizes)

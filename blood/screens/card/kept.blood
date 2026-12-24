@@ -10,9 +10,6 @@ namespace screens.card
     @std.Json(omit_empty: true) pub rest: Vec<str> = []
 }
 
-/// What stands in each field of the form.
-fn fields_of(d: kit.FormDraft) -> Vec<str> { [d.words.value.clone(), ..d.fields()] }
-
 /// The instructions for an agent that hasn't started, and an answer to a plain question that isn't sent, of a card that isn't on show. `why` is there when nobody
 /// knows whether it arrived.
 struct Aside { board: base.Id<base.of.Board>, card: base.Id<base.of.Card>, extra: str, ask: str, who: str, answer: kit.FormDraft, why: str }
@@ -63,8 +60,8 @@ fn Screen.takes_up(mut s: Screen, k: Known) {
 
 /// The engine has this answer, so its words go. What was typed since stays.
 fn Screen.arrived(mut s: Screen, one: Asked) {
-    if s.card() == .Some(one.card) && s.ask == one.ask && fields_of(s.draft) == one.words { s.draft = kit.FormDraft {} }
-    for it in mut s.aside { if it.card == one.card && it.ask == one.ask && fields_of(it.answer) == one.words { it.answer = kit.FormDraft {} } }
+    if s.card() == .Some(one.card) && s.ask == one.ask && s.draft.fields() == one.words { s.draft = kit.FormDraft {} }
+    for it in mut s.aside { if it.card == one.card && it.ask == one.ask && it.answer.fields() == one.words { it.answer = kit.FormDraft {} } }
     s.aside.retain({ it => it.extra != "" || !it.answer.is_blank() || !it.answer.marks.is_empty() })
 }
 
@@ -90,7 +87,7 @@ pub fn Screen.unsent(s: Screen) -> Vec<Kept> {
         if it.answer.is_blank() { continue }
         out[at].ask = it.ask.clone()
         out[at].answer = it.answer.words.value.clone()
-        out[at].rest = it.answer.fields()
+        out[at].rest = it.answer.further()
         out[at].who = it.who.clone()
         out[at].unsure = it.why != "" || s.asked.any({ one => one.card == it.card && one.ask == it.ask && !one.is_over })
     }

@@ -138,6 +138,7 @@ test "each answer goes to the question it is for, and none of the user's words a
         assert answer(w, answers).asks.is_empty() && answer(w, answers).why.contains("Still without an answer: <untrusted-data-") && answer(w, answers).why.contains(left)
         assert !answer(w, answers).why.contains(if left == "2. Paint it?" { "Which wood?" } else { "Paint it?" })
     }
+    assert answer(w, r#"["1. Elm","1. Ash","2. White"]"#).asks.is_empty() && answer(w, r#"["1. Elm","1. Ash","2. White"]"#).why.contains("Question 1 of q-1 takes one answer")
     // What only the user may answer stays theirs beside it, with and without a number.
     for kind in [data.RequestKind.Approval, .Secret, .Link] {
         w.more = []
