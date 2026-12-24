@@ -1,0 +1,19 @@
+/// The canvas that a call drew, which the chat shows under it.
+namespace rex
+
+test "a canvas is shown under a call of our own server's two tools alone, and only when it went well (Rex)" {
+    let secrets = Shared.new_mutex<keys.Redactor>(keys.Redactor.new())
+    defer Shared.release_mutex<keys.Redactor>(move secrets)
+    let words: str = "Published canvas \\\"Plan\\\" (id plan-1, version 2) on \\\"Garden\\\". The user sees it in the captain panel's Canvas tab and inline in this chat. Canvas id: plan-1"
+    for (name, failed, said, want) in [
+        ("mcp__clawban__clawban_canvas_publish", false, words.clone(), "plan-1"), ("mcp__clawban__clawban_sketch", false, words.clone(), "plan-1")
+        ("mcp__clawban2__clawban_canvas_publish", false, words.clone(), ""), ("mcp__x__clawban_canvas_publish", false, words.clone(), ""), ("clawban_canvas_publish", false, words.clone(), ""), ("mcp__clawban__clawban_get_board", false, words.clone(), "")
+        ("Bash", false, words.clone(), ""), ("mcp__clawban__clawban_sketch", true, words.clone(), ""), ("mcp__clawban__clawban_sketch", false, "Done. Canvas id: plan-1", "")
+    ] {
+        let all = said_in(secrets, [
+            line("x", "assistant", "[{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"$name\",\"input\":{}}]")
+            line("y", "user", "[{\"type\":\"tool_result\",\"tool_use_id\":\"t1\",\"is_error\":$failed,\"content\":[{\"type\":\"text\",\"text\":\"$said\"}]}]")
+        ])
+        std.test.assert_eq("$name $failed", if all[0].body is .Call { drawn: .Some(.Canvas { canvas }), .. } { canvas.text.clone() } else { "" }, want.clone())
+    }
+}
