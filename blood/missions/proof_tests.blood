@@ -149,3 +149,59 @@ test "recorded proof is of the commit that is given, or else of the pull request
     w.pr(0, .Merged)
     assert w.stale().is_none()
 }
+
+const CAP_DIGEST_1: str = "1111111111111111111111111111111111111111111111111111111111111111"
+const CAP_DIGEST_2: str = "2222222222222222222222222222222222222222222222222222222222222222"
+
+test "Capsule-backed AC refuses agent prose, flips Passing only on Clawban 3x red->green, goes Stale on new SHA, and requires human Amendment to edit check hash" {
+    let cap_ac = data.AcceptanceDraft { id: "AC-1", text: "Stale refetch race fixed", stage_tag: "S1", proof_signal: "Capsule 3x red->green", capsule_id: .Some("cap-race"), capsule_check_digest: .Some(CAP_DIGEST_1) }
+    let text_ac = data.AcceptanceDraft { id: "AC-2", text: "Docs updated", stage_tag: "S1", proof_signal: "Read docs" }
+    let w: World = World.building(numbered(2), .PauseEachStage, [cap_ac, text_ac])?
+    assert w.m().original_plan_digest.is_some()
+    let orig_digest = w.m().original_plan_digest.clone() ?? ""
+
+    // 1. Agent prose (`clawban_stage_proof` explicit `passing_ac` AND markdown `- [x] AC-1: ...` AND PR `## Proof`) CANNOT mark Capsule AC-1 Passing!
+    assert w.does(mate(), proving("S1", "Looks fixed", .Some(SHA1), [said("AC-1", .Some("Agent saw it work"))])).contains("Capsule-backed")
+    assert w.does(mate(), proving("S1", "- [x] AC-1: Agent checked it off", .Some(SHA1), [])).contains("Capsule-backed")
+    w.read_pr(0, "## Proof\n- [x] AC-1: PR prose claim\n- [x] AC-2: Docs updated", .Some(SHA1))
+    w.pr(0, .Open)
+    let _ = w.looks()
+    assert w.m().acceptance[0].value.status == .Failing
+    assert w.m().acceptance[1].value.status == .Passing
+
+    // 2. Non-Clawban callers cannot forge RecordCapsuleVerdict.
+    let pass_verdict = data.CapsuleVerdict { verdict: .Passed, base_sha: "aaaa1111", head_sha: SHA1, check_digest: CAP_DIGEST_1, base_red: 3, head_green: 3, flaky: false, detail: "3/3 red -> 3/3 green" }
+    assert w.does(mate(), .RecordCapsuleVerdict { mission: mission_id(), stage: "S1", ac_id: .Some("AC-1"), capsule_id: "cap-race", check_digest: CAP_DIGEST_1, verdict: pass_verdict.clone() }).contains("Only Clawban itself")
+    assert w.does(.Agent, .RecordCapsuleVerdict { mission: mission_id(), stage: "S1", ac_id: .Some("AC-1"), capsule_id: "cap-race", check_digest: CAP_DIGEST_1, verdict: pass_verdict.clone() }).contains("Only Clawban itself")
+    assert w.m().acceptance[0].value.status == .Failing
+
+    // 3. Tampered / altered check_digest is refused without human Amendment.
+    let bad_verdict = data.CapsuleVerdict { check_digest: CAP_DIGEST_2, ..pass_verdict.clone() }
+    assert w.does(.Clawban, .RecordCapsuleVerdict { mission: mission_id(), stage: "S1", ac_id: .Some("AC-1"), capsule_id: "cap-race", check_digest: CAP_DIGEST_2, verdict: bad_verdict }).contains("ERR_CHECK_DIGEST_MISMATCH")
+
+    // 4. Flaky (Inconclusive / 2/3) verdict does NOT flip AC-1 to Passing.
+    let flaky_verdict = data.CapsuleVerdict { verdict: .Inconclusive, base_sha: "aaaa1111", head_sha: SHA1, check_digest: CAP_DIGEST_1, base_red: 3, head_green: 2, flaky: true, detail: "2/3 flaky" }
+    assert w.does(.Clawban, .RecordCapsuleVerdict { mission: mission_id(), stage: "S1", ac_id: .Some("AC-1"), capsule_id: "cap-race", check_digest: CAP_DIGEST_1, verdict: flaky_verdict }) == ""
+    assert w.m().acceptance[0].value.status == .Failing && w.last.next.is_empty()
+
+    // 5. Clawban 3x base red -> 3x head green flips AC-1 to Passing pinned to SHA1, with 0 auto-merge commands!
+    assert w.does(.Clawban, .RecordCapsuleVerdict { mission: mission_id(), stage: "S1", ac_id: .Some("AC-1"), capsule_id: "cap-race", check_digest: CAP_DIGEST_1, verdict: pass_verdict }) == ""
+    assert w.m().acceptance[0].value.status == .Passing && w.m().acceptance[0].value.proof_head_sha == .Some(SHA1) && w.last.next.is_empty()
+
+    // 6. Advancing PR head_sha automatically marks AC-1 Stale!
+    w.read_pr(0, "## Proof\n- [x] AC-2: Docs updated", .Some(SHA2))
+    assert (w.stale() ?? "").contains("AC-1 (abc1234 → def5678)")
+
+    // 7. Changing check_digest requires human-approved Amendment (resets status to Failing until re-verified + updates effective digest).
+    let amend_draft = data.AmendmentDraft {
+        reason: "Tighten race assertion", summary: "Update Capsule AC-1 check digest", affected_stages: ["S1"]
+        supersedes: [data.Supersession { id: "AC-1", replacement_id: "AC-1b", replacement_text: "Stricter race check", stage_tag: "S1", proof_signal: "Capsule v2", capsule_id: .Some("cap-race"), capsule_check_digest: .Some(CAP_DIGEST_2) }]
+    }
+    assert w.does(mate(), .Amend { mission: mission_id(), amendment: amend_draft }) == ""
+    assert w.does(.User, .ResolveAmendment { mission: mission_id(), seq: 1, approved: true }) == ""
+    assert w.m().acceptance[0].value.status == .Superseded
+    assert w.m().acceptance[2].value.id == "AC-1b" && w.m().acceptance[2].value.status == .Failing
+    assert w.m().acceptance[2].value.capsule_check_digest == .Some(CAP_DIGEST_2)
+    assert w.m().stages[0].value.capsule_verdict.is_none()
+    assert (w.m().effective_plan_digest ?? "") != orig_digest
+}

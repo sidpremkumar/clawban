@@ -142,7 +142,29 @@ priv fn card_page(boards: data.Workspace, id: base.Id<base.of.Card>, seen: data.
     for column in board.columns {
         for at in in_column(boards, column.value.id) { if family.parents.lookup(at) == .Some(i) { children.push(card_row(boards, board, at, family, known)) } }
     }
-    .Some(.Card(data.CardPage { card: boards.cards[i].value.clone(), children, row: card_row(boards, board, i, family, known) }))
+    .Some(.Card(data.CardPage { card: boards.cards[i].value.clone(), children, row: card_row(boards, board, i, family, known), capsule: card_capsule(boards, boards.cards[i].value, known) }))
+}
+
+priv fn card_capsule(boards: data.Workspace, card: data.Card, known: Map<str, data.Pull>) -> Option<data.CardCapsuleSummary> {
+    let head: Option<str> = if card.agent is .Some(a) && a.value.shown_pull() is .Some(p) && known.lookup(data.pull_key(p.url)) is .Some(pr) && pr.state == .Open { pr.head.clone() } else { .None }
+    for kept in boards.missions.lookup(card.board_id.text()) ?? [] {
+        for si in 0..kept.value.stages.len() {
+            let st = kept.value.stages[si].value
+            if st.card_id != .Some(card.id) { continue }
+            let stag = "S${si + 1}"
+            for ac in kept.value.acceptance {
+                if ac.value.status != .Superseded && std.text.eq_ignore_ascii_case(ac.value.stage_tag, stag) && (ac.value.capsule_id.is_some() || ac.value.capsule_verdict.is_some()) {
+                    let stale = match (ac.value.proof_head_sha, head) { (.Some(a), .Some(b)) if !a.is_empty() && !b.is_empty() && !std.text.lower(b).starts_with(std.text.lower(base.first_chars(a, 7))) => "${base.first_chars(a, 7)} → ${base.first_chars(b, 7)}", _ => "" }
+                    return .Some(data.CardCapsuleSummary { capsule_id: (ac.value.capsule_id.clone() ?? st.capsule_id.clone() ?? "capsule"), check_digest: (ac.value.capsule_check_digest.clone() ?? st.capsule_check_digest.clone() ?? ""), verdict: ac.value.capsule_verdict.clone(), ac_id: ac.value.id.clone(), stale_diff: stale })
+                }
+            }
+            if st.capsule_id.is_some() || st.capsule_verdict.is_some() {
+                let stale = match (st.proof_head_sha, head) { (.Some(a), .Some(b)) if !a.is_empty() && !b.is_empty() && !std.text.lower(b).starts_with(std.text.lower(base.first_chars(a, 7))) => "${base.first_chars(a, 7)} → ${base.first_chars(b, 7)}", _ => "" }
+                return .Some(data.CardCapsuleSummary { capsule_id: (st.capsule_id.clone() ?? "capsule"), check_digest: (st.capsule_check_digest.clone() ?? ""), verdict: st.capsule_verdict.clone(), stale_diff: stale })
+            }
+        }
+    }
+    .None
 }
 
 /// Which card of a board is a part of which: by the place of the part in `Workspace.cards`, that of the whole.

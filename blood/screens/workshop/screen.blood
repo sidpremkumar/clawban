@@ -62,6 +62,7 @@ pub enum In {
     MultiverseClickOrder
     ResumeMultiverse
     CloseMultiverse
+    ToggleAgentRead { repo: str }
 }
 
 @derive(Eq)
@@ -103,6 +104,7 @@ pub enum Out {
     StartMultiverse { run_id: str, snapshot: str, worlds: Vec<str> }
     RecordMultiverseObs { run_id: str, world: str, route: str, method: str, status: u16, order_count: u64, timing_ms: f64, missing_anchor: str = "" }
     StopMultiverse { run_id: str, world_ids: Vec<data.WorldId> }
+    SetAgentRead { repo: str, enabled: bool }
 }
 
 pub struct Screen {
@@ -128,6 +130,8 @@ pub struct Screen {
     pub health: data.WorkshopHealth = .Starting
     pub worlds: Vec<data.WorldSummary> = []
     pub approved_repos: Vec<str> = []
+    pub agent_read_repos: Vec<str> = []
+    pub ops: Vec<data.WorkshopOpRecord> = []
     pub graph: data.GraphStatus = data.GraphStatus {}
     pub learn: data.LearnState = data.LearnState {}
     pub expanded_learn_key: str = ""
@@ -180,6 +184,8 @@ pub fn Screen.apply_page(mut s: Screen, page: data.WorkshopPage) {
     s.health = page.health.clone()
     s.worlds = page.worlds.clone()
     s.approved_repos = page.approved_repos.clone()
+    s.agent_read_repos = page.agent_read_repos.clone()
+    s.ops = page.ops.clone()
     s.graph = page.graph.clone()
     s.learn = page.learn.clone()
     s.capsule = page.capsule.clone()
@@ -647,6 +653,14 @@ pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
         }
         .ResumeMultiverse => s.multiverse.resume()
         .CloseMultiverse => s.close_multiverse()
+        .ToggleAgentRead { repo } => {
+            let target = if !repo.trim().is_empty() { repo.trim() } else { s.selected_repo.clone() }
+            if !target.is_empty() {
+                let enabled = !s.agent_read_repos.contains(target)
+                if enabled { s.agent_read_repos.push(target.clone()) } else { s.agent_read_repos.retain({ r => r != target }) }
+                s.outs.push(.SetAgentRead { repo: target, enabled })
+            }
+        }
     }
 }
 

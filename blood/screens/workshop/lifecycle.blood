@@ -124,6 +124,12 @@ pub fn draw_boot_progress(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
         if !w.error.is_empty() {
             v.text("world_err", w.error, t.words(mut v, .Meta, .RedText))
         }
+        let read_on = s.agent_read_repos.contains(w.repo)
+        v.row("agent_read_row", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
+            kit.toggle(mut v, "agent_read_toggle", "Allow agents to read scrubbed Workshop evidence", kit.ToggleLook { on: read_on }, t, .ToggleAgentRead { repo: w.repo.clone() })
+            kit.badge(mut v, "agent_read_state", if read_on { "workshop_agent_read: On (Opt-In)" } else { "workshop_agent_read: Off (Default, User-Only)" }, kit.BadgeLook { as_: .Pill, tint: .Some(if read_on { t.shade(.Green) } else { t.shade(.Amber) }), icon: if read_on { "lock.open.fill" } else { "lock.fill" } }, t)
+            kit.badge(mut v, "scope_guard", "Board-Scoped Auth (Cross-Board Denied)", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Blue)), icon: "checkmark.shield" }, t)
+        }
         // Show the latest 6 streaming log lines during cold start or after failure/cancel.
         if (booting || (w.state is .Invalid | .Suspended)) && !w.logs.is_empty() {
             let log_box = v.style(ui.Style { bg: .Some(t.color(.Canvas)), pad: ui.Insets.xy(kit.SPACE_MD, kit.SPACE_XS), radius: kit.RADIUS_SM, border_w: 1.0, border: .Some(t.color(.Hairline)) })

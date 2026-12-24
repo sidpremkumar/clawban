@@ -149,6 +149,17 @@ priv fn draw_facts(mut v: ui.View<In>, s: Screen, k: Known, t: kit.Theme) {
             kit.rule(mut v, "after-due", t)
             fact(mut v, "runtime", "Runtime", t) { mut v => draw_runtime(mut v, s, agent.value, t) }
         }
+        if k.capsule is .Some(cap) {
+            kit.rule(mut v, "after-capsule", t)
+            fact(mut v, "capsule", "Capsule", t) { mut v =>
+                let (clbl, ctone): (str, kit.Tone) = match cap.verdict {
+                    .Some(ver) => if !cap.stale_diff.is_empty() { ("Stale · ${cap.stale_diff}", .Amber) } else if ver.flaky || ver.verdict == .Inconclusive { ("Flaky", .Amber) } else if ver.verdict == .Passed { ("${ver.base_red}x red -> ${ver.head_green}x green", .Green) } else { (ver.verdict.label(), .Red) }
+                    .None => ("Awaiting 3x red -> 3x green", .Purple)
+                }
+                kit.badge(mut v, "cap_state", clbl, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(ctone)) }, t)
+                if !cap.check_digest.is_empty() { kit.badge(mut v, "cap_dig", "sha256:${base.first_chars(cap.check_digest, 8)}", kit.BadgeLook { as_: .Mono }, t) }
+            }
+        }
     }
 }
 

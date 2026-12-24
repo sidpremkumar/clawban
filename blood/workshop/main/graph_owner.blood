@@ -19,6 +19,7 @@ pub linear struct GraphOwner {
     priv learn_state: data.LearnState
     priv active_capsule: Option<capsules.Capsule>
     priv capsule_state: data.CapsuleState
+    priv ops: Vec<data.WorkshopOpRecord>
     priv mcp_state: data.McpState
     priv mcp_handles: Map<str, u64>
     priv mcp_sessions: Map<str, str>
@@ -61,6 +62,7 @@ pub fn GraphOwner.open(place_path: str, secrets_folder: files.Folder, is_dry_run
         learn_state: data.LearnState {}
         active_capsule: .None
         capsule_state: data.CapsuleState {}
+        ops: []
         mcp_state: data.McpState {}
         mcp_handles: Map.new()
         mcp_sessions: Map.new()
@@ -459,6 +461,30 @@ pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, mut 
             g.mv_state = data.MultiverseState {}
             true
         }
+        .RunCapsuleOp { op_id, board_id, repo, capsule_id, base_ref, head_ref, check_digest, mission_id, stage, ac_id } => {
+            let cap = if g.active_capsule is .Some(active) && active.id == capsule_id { active } else {
+                capsules.Capsule { id: capsule_id.clone(), commit: base_ref.clone(), world_recipe: "workshop-demo", persona: "alice", start_route: "/", seed: 1, steps: [capsules.CapsuleStep { kind: "click", anchor: "testId=rendered-note" }], schedule_json: "", assertion: capsules.CapsuleAssertion { name: "stale_refetch_synced", kind: .NoteSynced, anchor: "testId=rendered-note", expected: "synced" } }.freeze()
+            }
+            let expected_digest = if !check_digest.is_empty() { check_digest.clone() } else { cap.check_digest.clone() }
+            let target_repo = if !repo.is_empty() { repo.clone() } else { g.capsule_state.repo.clone() }
+            let (verdict_kind, base_red, head_green, flaky, detail, runs): (data.CapsuleVerdictKind, u8, u8, bool, str, Vec<data.CapsuleRunInfo>) = if !check_digest.is_empty() && cap.check_digest != check_digest {
+                (.Blocked, 0, 0, false, "ERR_CHECK_TAMPERED: frozen check_digest mismatch", [])
+            } else {
+                let res = provide { capsules.LiveFixtureExecutor(target_repo.clone()) } { capsules.run_red_to_green(cap.clone(), base_ref, head_ref) }
+                let all_runs: Vec<data.CapsuleRunInfo> = [to_run_info(r) for r in res.base_runs]
+                let (br, hg): (u8, u8) = (0, 0)
+                for r in res.base_runs { if r.outcome is .AssertionFailed { .. } { br += 1 } }
+                for r in res.head_runs { all_runs.push(to_run_info(r)); if r.outcome is .Passed { hg += 1 } }
+                let vk: data.CapsuleVerdictKind = match res.verdict { .Passed => .Passed, .Failed => .Failed, .Blocked => .Blocked, .Inconclusive => .Inconclusive }
+                g.capsule_state.commit = base_ref.clone(); g.capsule_state.head_ref = head_ref.clone(); g.capsule_state.verdict = res.verdict.label()
+                g.capsule_state.flaky = res.flaky; g.capsule_state.failing_assertion = res.failing_assertion; g.capsule_state.reason = res.reason.clone(); g.capsule_state.runs = all_runs.clone()
+                (vk, br, hg, res.flaky, res.reason, all_runs)
+            }
+            let verdict = data.CapsuleVerdict { verdict: verdict_kind, base_sha: base_ref.clone(), head_sha: head_ref.clone(), check_digest: expected_digest.clone(), runs, base_red, head_green, flaky, detail }
+            let rec = data.WorkshopOpRecord { op_id: op_id.clone(), board_id, repo: target_repo, capsule_id: capsule_id.clone(), base_ref: base_ref.clone(), head_ref: head_ref.clone(), check_digest: expected_digest, mission_id, stage: stage.clone(), ac_id: ac_id.clone(), status: .Completed, verdict: .Some(verdict) }
+            if g.ops.find_index({ o => o.op_id == op_id }) is .Some(i) { g.ops[i] = rec } else { g.ops.push(rec) }
+            true
+        }
         _ => false
     }
 }
@@ -538,6 +564,7 @@ pub fn GraphOwner.learn_status(g: GraphOwner) -> data.LearnState { g.learn_state
 pub fn GraphOwner.capsule_status(g: GraphOwner) -> data.CapsuleState { g.capsule_state.clone() }
 pub fn GraphOwner.mcp_status(g: GraphOwner) -> data.McpState { g.mcp_state.clone() }
 pub fn GraphOwner.multiverse_status(g: GraphOwner) -> data.MultiverseState { g.mv_state.clone() }
+pub fn GraphOwner.ops_status(g: GraphOwner) -> Vec<data.WorkshopOpRecord> { g.ops.clone() }
 
 /// Builds the plain `data.GraphStatus` summary included in `clawban-workshop`'s `Heartbeat`.
 pub fn GraphOwner.status(g: GraphOwner) -> data.GraphStatus needs { std.sys.Fs } {

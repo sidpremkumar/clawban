@@ -57,7 +57,7 @@ some frame scripts/frame_test.sh
 step check blood --db build/db/check check
 step lint lint
 # shellcheck disable=SC2086 # the packages are a list
-tests() { if [ "$1" = test ]; then blood --db build/db/test test; else blood --db "build/db/$1" test "--$1" $packages; fi; }
+tests() { if [ "$1" = test ]; then blood --db build/db/test test; else blood --db "build/db/$1" test "--$1" --all-reaching $packages; fi; }
 step test tests test
 for kind in asan ubsan; do some $kind tests $kind; done
 some box scripts/drive/box_tests.sh

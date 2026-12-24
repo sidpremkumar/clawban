@@ -149,7 +149,7 @@ priv fn no_entry(known: data.Known) -> str { if known == .NotYet { error(.Unavai
 
 priv fn ran(asked: Request, known: data.Known, has_pane_token: bool) -> str needs { Working } {
     let fence: base.Fence = base.Fence.new(std.Uuid.v4() ?? return error(.Unavailable, "macOS gave no random numbers."))
-    let caller: Caller = may_use(known, has_pane_token, asked, tables.tools()) catch {
+    let caller: Caller = may_use(known, has_pane_token, asked, tables.all_tools()) catch {
         no => {
             note(no.reason, asked, known)
             return if no.status == .Fine { answer(.Fine, content(no.why, true, fence)) } else { error(no.status, no.why) }
@@ -268,7 +268,7 @@ fn Server.came(mut s: Server, mut hub: engine.Hub, id: u64, jobs: std.sync.Chann
     if found.asks_proof() is .Some(asked) { return s.say(mut hub, id, answer(.Fine, "{\"proof\":\"${s.token.proof(asked, s.port)}\"}")) }
     let shown: Shown = s.token.shown(found.bearer())
     let asks: Asks = match "${found.method} ${found.path}" {
-        "GET /tools" => .Said(answer(.Fine, definitions(tables.tools())))
+        "GET /tools" => .Said(answer(.Fine, definitions(tables.all_tools())))
         "GET /health" => .Said(answer(.Fine, "{\"ok\":true,\"pid\":${std.os.current_pid()}}"))
         "POST /call" => try { .Call(Request.read(hub.input(id)[found.length..found.length + found.body_length])?) } catch { Malformed { status, why } => .Said(error(status, why)) }
         asked => .Said(error(.NotFound, "Unknown endpoint $asked"))

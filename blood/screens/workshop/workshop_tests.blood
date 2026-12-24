@@ -488,3 +488,23 @@ test "Multiverse UI renders 3 desktop-scaled panes, Master Driver badge, 2 vs 1 
     assert !r.a.s.multiverse.active && r.w.surfaces().len == 0
     assert r.a.s.outs.any({ o => o is .CloseSlots { .. } }) && r.a.s.outs.any({ o => o is .StopMultiverse { .. } })
 }
+
+test "per-repo workshop_agent_read toggle defaults to Off (User-Only) and emits SetAgentRead on user opt-in" {
+    let r = rig()
+    let id = data.WorldId.new("w-s11")
+    r.a.s.apply_page(data.WorkshopPage {
+        health: .Running { pid: 1911, restarts: 0 }
+        worlds: [data.WorldSummary { id: id.clone(), repo: "/work/demo", worktree: "/work/demo", branch: "feat/s11", state: .Live, url: "http://127.0.0.1:44111", front_door_port: 44111, auth_token: "tok11" }]
+    })
+    r.step()
+    assert r.says("Allow agents to read scrubbed Workshop evidence")
+    assert r.says("workshop_agent_read: Off (Default, User-Only)")
+    assert r.says("Board-Scoped Auth (Cross-Board Denied)")
+
+    r.a.s.outs.clear()
+    r.on(.ToggleAgentRead { repo: "/work/demo" })
+    r.step()
+    assert r.a.s.agent_read_repos == ["/work/demo"]
+    assert r.a.s.outs == [.SetAgentRead { repo: "/work/demo", enabled: true }]
+    assert r.says("workshop_agent_read: On (Opt-In)")
+}

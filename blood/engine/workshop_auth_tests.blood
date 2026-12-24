@@ -1,0 +1,99 @@
+/// Tests engine-enforced cross-board denial, default-off `workshop_agent_read` opt-in, and durable `op_id` reconciliation (S11).
+namespace engine
+
+priv fn two_board_owner(home: str) -> Owner needs { data.BoardRules, std.sys.Fs, Keeper } fails { data.Refused } {
+    let b1 = base.Id<base.of.Board> { uuid: std.Uuid { hi: 11, lo: 1 } }
+    let b2 = base.Id<base.of.Board> { uuid: std.Uuid { hi: 11, lo: 2 } }
+    let ws = data.Workspace {
+        boards: [
+            json.keep(data.Board { created_at: AT, id: b1, name: "Alpha", rex: .Some(json.keep(data.RexWorkspace { repo_path: "/work/alpha", repo_title: "alpha" })), sort_order: json.Order { value: 1.0 } })
+            json.keep(data.Board { created_at: AT, id: b2, name: "Beta", rex: .Some(json.keep(data.RexWorkspace { repo_path: "/work/beta", repo_title: "beta" })), sort_order: json.Order { value: 2.0 } })
+        ]
+    }
+    Owner.new("eng-s11", home, json.keep(ws), data.Settings {}, data.Seen { at: AT, zone_minutes: 0 })?
+}
+
+test "engine rejects cross-board access (including guessed IDs) and enforces default-off workshop_agent_read opt-in" {
+    provide { std.sys.Host, Titles, Quiet } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "eng-s11-auth")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let o = two_board_owner(dir.path())?
+        let b1 = o.boards.value.boards[0].value.id
+        let b2 = o.boards.value.boards[1].value.id
+        let cap_a: data.Caller = .Captain { board: b1 }
+        let card_a: data.Caller = .CardAgent { board: b1, card: base.Id<base.of.Card> { uuid: std.Uuid { hi: 11, lo: 99 } } }
+
+        // Seed board-scoped evidence & capsules on Board A and Board B.
+        let _ = o.workshop.on_call(.Auth(.BindEvidence { record: data.WorkshopEvidenceRecord { id: "ev-a1", board_id: b1, repo: "/work/alpha", kind: "http", route: "/api/a", summary: "GET /api/a 200" } }))
+        let _ = o.workshop.on_call(.Auth(.BindEvidence { record: data.WorkshopEvidenceRecord { id: "ev-b1", board_id: b2, repo: "/work/beta", kind: "http", route: "/api/b", summary: "GET /api/b 200" } }))
+        let _ = o.workshop.on_call(.Auth(.BindCapsule { record: data.WorkshopCapsuleRecord { id: "cap-b1", board_id: b2, repo: "/work/beta", check_digest: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } }))
+
+        // 1. Default-off `workshop_agent_read` (false): Board A agent CANNOT read Board A evidence/map/capsule!
+        assert !o.workshop.is_agent_read_enabled("/work/alpha")
+        let r_off = try o.workshop_scoped(data.WorkshopQuery { by: cap_a, board: b1, action: .Evidence {} })
+        assert r_off is .Err(why) && why.why.contains("workshop_agent_read is disabled (default false)")
+        let m_off = try o.workshop_scoped(data.WorkshopQuery { by: cap_a, board: b1, action: .Map {} })
+        assert m_off is .Err(why) && why.why.contains("workshop_agent_read is disabled")
+        let c_off = try o.workshop_scoped(data.WorkshopQuery { by: cap_a, board: b1, action: .Capsule {} })
+        assert c_off is .Err(why) && why.why.contains("workshop_agent_read is disabled")
+
+        // 2. Enable opt-in on BOTH repos -> Board A agent CAN read Board A evidence, but NEVER Board B!
+        let _ = o.workshop.on_call(.Auth(.SetAgentRead { repo: "/work/alpha", enabled: true }))
+        let _ = o.workshop.on_call(.Auth(.SetAgentRead { repo: "/work/beta", enabled: true }))
+        let ok_a = o.workshop_scoped(data.WorkshopQuery { by: cap_a, board: b1, action: .Evidence {} })?
+        assert ok_a.data_json.contains("ev-a1") && !ok_a.data_json.contains("ev-b1")
+
+        // 3. Cross-board target board B rejected.
+        let x_board = try o.workshop_scoped(data.WorkshopQuery { by: cap_a, board: b2, action: .Evidence {} })
+        assert x_board is .Err(why) && why.why.contains("cross-board")
+
+        // 4. Guessed Board B evidence ID & capsule ID while naming Board A STILL rejected!
+        let x_ev = try o.workshop_scoped(data.WorkshopQuery { by: cap_a, board: b1, action: .Evidence { id: "ev-b1" } })
+        assert x_ev is .Err(why) && why.why.contains("cross-board")
+        let x_cap = try o.workshop_scoped(data.WorkshopQuery { by: cap_a, board: b1, action: .Capsule { capsule_id: "cap-b1" } })
+        assert x_cap is .Err(why) && why.why.contains("cross-board")
+        let x_run = try o.workshop_scoped(data.WorkshopQuery { by: cap_a, board: b1, action: .Run { op_id: "op-x", capsule_id: "cap-b1" } })
+        assert x_run is .Err(why) && why.why.contains("cross-board")
+
+        // 5. CardAgent cannot use workshop_compare when confined.
+        let cmp_deny = try o.workshop_scoped(data.WorkshopQuery { by: card_a, is_confined: true, board: b1, action: .Compare {} })
+        assert cmp_deny is .Err(why) && why.why.contains("workshop_compare")
+
+        // 6. Wire-level check: Program.Server cannot toggle SetAgentRead, and Program.Workshop cannot call WorkshopScoped.
+        assert !data.Call.Workshop(.Auth(.SetAgentRead { repo: "/work/alpha", enabled: true })).may_come_from(.Some(.Server))
+        assert data.Call.Workshop(.Auth(.SetAgentRead { repo: "/work/alpha", enabled: true })).may_come_from(.Some(.App))
+        assert !data.Call.Read(.WorkshopScoped(data.WorkshopQuery { by: cap_a, board: b1, action: .Evidence {} })).may_come_from(.Some(.Workshop))
+        assert data.Call.Read(.WorkshopScoped(data.WorkshopQuery { by: cap_a, board: b1, action: .Evidence {} })).may_come_from(.Some(.Server))
+        assert !data.Call.Read(.WorkshopScoped(data.WorkshopQuery { by: .User, board: b1, action: .Evidence {} })).may_come_from(.Some(.Server))
+    }
+}
+
+test "durable workshop_run op_id reconciles across worker heartbeat and isolates op_id across boards" {
+    provide { std.sys.Host, Titles, Quiet } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "eng-s11-op")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let o = two_board_owner(dir.path())?
+        let b1 = o.boards.value.boards[0].value.id
+        let b2 = o.boards.value.boards[1].value.id
+        let cap_a: data.Caller = .Captain { board: b1 }
+        let cap_b: data.Caller = .Captain { board: b2 }
+
+        let r1 = o.workshop_scoped(data.WorkshopQuery { by: cap_a, board: b1, action: .Run { op_id: "op-1", capsule_id: "cap-a1", base_ref: "base", head_ref: "fix" } })?
+        assert r1.op is .Some(op) && op.op_id == "op-1" && op.status == .Queued
+        // Idempotent retry on same board returns same op without queueing duplicate.
+        let r2 = o.workshop_scoped(data.WorkshopQuery { by: cap_a, board: b1, action: .Run { op_id: "op-1", capsule_id: "cap-a1", base_ref: "base", head_ref: "fix" } })?
+        assert r2.op is .Some(op) && op.op_id == "op-1" && o.workshop.ops.len() == 1
+        // Cross-board Result lookup of Board A's op_id is rejected!
+        let x_res = try o.workshop_scoped(data.WorkshopQuery { by: cap_b, board: b2, action: .Result { op_id: "op-1" } })
+        assert x_res is .Err(why) && why.why.contains("cross-board")
+
+        // Worker completes op via Heartbeat -> Result reflects Completed verdict.
+        let done_op = data.WorkshopOpRecord {
+            op_id: "op-1", board_id: b1, repo: "/work/alpha", capsule_id: "cap-a1", status: .Completed
+            verdict: .Some(data.CapsuleVerdict { verdict: .Passed, base_sha: "base", head_sha: "fix", check_digest: "1111111111111111111111111111111111111111111111111111111111111111", base_red: 3, head_green: 3 })
+        }
+        let _ = o.workshop.on_call(.Heartbeat { pid: 4001, worlds: [], ops: [done_op] })
+        let res = o.workshop_scoped(data.WorkshopQuery { by: cap_a, board: b1, action: .Result { op_id: "op-1" } })?
+        assert res.op is .Some(op) && op.status == .Completed && op.verdict is .Some(v) && v.verdict == .Passed
+    }
+}

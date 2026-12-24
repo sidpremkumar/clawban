@@ -37,7 +37,7 @@ namespace data
     Query { query: CanvasQuery, minutes: u32 }
     /// The page an agent drew in its chat, by the `path` of its [[ChatDrawn]].
     Drawn { path: str }
-    Health, Workshop
+    Health, Workshop, WorkshopScoped(WorkshopQuery)
     /// How each service does, in the order of [[Service]], also one that is `Off` or missing, and whether to offer Rex.
     Connections
     /// All the boards. Only within the engine's process, for the watchers.
@@ -89,7 +89,7 @@ namespace data
     Worktrees(Vec<WorktreeRow>)
     /// The HTML of a page that an agent drew.
     Drawn(str)
-    IssueAt(IssueAt), Workshop(WorkshopPage)
+    IssueAt(IssueAt), Workshop(WorkshopPage), WorkshopResult(WorkshopQueryResult)
 }
 
 @derive(std.Json, Eq) pub struct IssueAt {
@@ -293,7 +293,7 @@ pub fn Stuck.shows(stuck: Stuck, at: base.Moment) -> bool { if stuck is .Item { 
 @derive(std.Json, Eq) pub struct CardPage {
     pub card: Card, pub children: Vec<CardRow> = []
     /// What the agent waits with.
-    pub requests: Vec<Request> = [], pub row: CardRow
+    pub requests: Vec<Request> = [], pub row: CardRow, @std.Json(omit_empty: true) pub capsule: Option<CardCapsuleSummary> = .None
 }
 
 /// `card` is the one the item names, also when only a link in its text does. With `in_review` the captain has yet to see it.
