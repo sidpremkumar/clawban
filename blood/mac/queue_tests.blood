@@ -113,6 +113,16 @@ test "unsent words outlive another board, one that goes, a queue without their p
     assert r.has_gate(7) && r.says("Gate 7 squeaks.") && r.a.window.pulls.asking is .None
 }
 
+test "an agent that opens a place leaves the user at the queue while a sheet is open there or words are unsent" {
+    for has_sheet in [true, false] {
+        let r = at_seven()
+        if has_sheet { r.hear(.Queue { what: .Add }) } else { r.types_words() }
+        r.hear(.Front { is: false })
+        assert r.is_led(1) && r.a.window.side.on == .Board(number(GATES)) && r.says("An agent wants to show you something.")
+        assert if has_sheet { r.a.window.queue.screen.has_form() } else { r.has_gate(7) && r.a.window.pulls.has_draft() }
+    }
+}
+
 test "a board that is deleted takes its queue and its sheet with it, and a queue that comes late brings nothing back" {
     let r = at_seven()
     r.hear(.Queue { what: .Add })
