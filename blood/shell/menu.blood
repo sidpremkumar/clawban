@@ -62,7 +62,7 @@ pub struct Tray<Msg> {
 fn Tray.is_like<Msg>(t: Tray<Msg>, other: Tray<Msg>) -> bool { t.count == other.count && t.label == other.label && t.menu.lines() == other.menu.lines() }
 
 /// What a line sends; nothing for a line that isn't there.
-priv fn sent_by<Msg: std.Clone>(m: Menu<Msg>, line: i64) -> Option<Msg> {
+pub fn sent_by<Msg: std.Clone>(m: Menu<Msg>, line: i64) -> Option<Msg> {
     if line < 0 || line.to_u64() >= m.msgs.len() { return .None }
     m.msgs[line.to_u64()].clone()
 }

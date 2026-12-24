@@ -64,7 +64,7 @@ test "opening a folder: each of the five cases, and only a new user's folder is 
             (true, ["workspace.json"], false, "boards"), (true, ["store.json", "workspace.json"], false, "boards"), (true, ["workspace.json"], true, "boards")
             (false, nothing.clone(), true, "missing"), (true, nothing.clone(), true, "missing"), (true, ["store.json"], true, "missing")
             (true, ["settings.json"], false, "missing"), (true, ["workspace.backup.json"], false, "missing"), (true, ["canvases/a.html"], false, "missing")
-            (true, ["swift-backup-1/store.json"], false, "missing"), (true, ["store.json", "workspace.unreadable-1.json"], false, "missing")
+            (true, ["swift-backup-1/store.json"], false, "missing"), (true, ["older-clawban-1/settings.json"], false, "missing"), (true, ["older-clawban-1/icons/a.png", "ui-state.json"], false, "missing"), (true, ["store.json", "workspace.unreadable-1.json"], false, "missing")
             (true, [".workspace.backup.json.icloud"], false, "away"), (true, [".settings.json.icloud"], false, "away"), (true, [".workspace.json.icloud"], false, "away")
             (true, ["store.json"], false, "old swift"), (true, ["store.json", "canvases/a.html"], false, "old swift")
         ] {
@@ -87,6 +87,12 @@ test "opening a folder: each of the five cases, and only a new user's folder is 
             } else { assert std.sys.Fs.exists("${place.path()}.had-boards")? == (wanted == "boards") }
         }
     }
+}
+
+test "every file and folder of an older Clawban tells of it, but how its window was left" {
+    for name in OLDER { assert (tells(name) == .Nothing) == (name == "ui-state.json") }
+    for (name, _) in OLDER_IN { assert tells(name) != .Nothing }
+    assert tells("${COPIES}2026-03-01") == .Likely
 }
 
 test "only the old Swift data: the folder stays as it was, byte for byte, and Clawban says what to do" {
@@ -456,5 +462,53 @@ test "canvases and icons lie in folders of their own, and no name leads out" {
         std.sys.Fs.rename(place.path(), dir.join("moved")?)?
         std.sys.Fs.make_dir_all("${place.path()}/icons")?
         assert (try icons.save("c.png", "png")).is_err() && (try icons.load("a.png", 100)).is_err() && left_in(place.path())? == ["icons"]
+    }
+}
+
+test "a folder is bare unless an older Clawban left something in it, and its empty folders don't count" {
+    provide { std.sys.Host, files.NoNotes } {
+        for (name, wanted) in [("", true), ("ui-state.json", true), ("logs/a.log", true), ("canvases/", true), ("icons/", true), ("tokens/", true), ("icons/a.png", false), ("tokens/registry.json", false), ("rex-state/a", false), ("rex-prompts/a", false), ("outbox.json", false), ("secrets.json", false), (".secrets.json.icloud", false), ("session-restarts.json", false)] {
+            let dir = std.r#test.TempDir.with_prefix("store")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let place = Place.new(dir.join("data")?)?
+            let path = "${place.path()}/$name"
+            std.sys.Fs.make_dir_all(if name == "" || name.ends_with("/") { path } else { std.path.parent(path)? })?
+            if name != "" && !name.ends_with("/") { std.sys.write_text(path, "{}")? }
+            let held = Held.take(place, .Engine)?
+            let before = held.is_bare()
+            let found = held.open()
+            let is_bare = held.is_bare()
+            held.release()
+            // Not before the folder was looked at.
+            std.test.assert_eq(name, !before && found is .New && is_bare == wanted, true)
+        }
+    }
+}
+
+priv fn chmod(path: str, mode: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } { let _ = std.sys.Process.run(std.sys.Command { args: [mode.clone(), path.clone()], ..std.sys.command("/bin/chmod") })? }
+
+test "a link in the place of an older Clawban's folder, and a folder that can't be read, are no empty folders" {
+    provide { std.sys.Host, files.NoNotes } {
+        for name in ["icons", "tokens", "rex-state"] {
+            for is_link in [true, false] {
+                let dir = std.r#test.TempDir.with_prefix("store")?
+                defer std.r#test.TempDir.close_quiet(move dir)
+                let place = Place.new(dir.join("data")?)?
+                let path = "${place.path()}/$name"
+                std.sys.Fs.make_dir_all(place.path())?
+                // Both are empty behind it.
+                std.sys.Fs.make_dir_all(if is_link { dir.join("elsewhere")? } else { path })?
+                if is_link { std.sys.Fs.symlink(dir.join("elsewhere")?, path)? } else { chmod(path, "000")? }
+                let is_bare = false
+                // An engine that doesn't start at all makes no first board either.
+                if (try Held.take(place, .Engine)) is .Ok(held) {
+                    let _ = held.open()
+                    is_bare = held.is_bare()
+                    held.release()
+                }
+                if !is_link { chmod(path, "700")? }
+                std.test.assert_eq("$name, a link: $is_link", is_bare, false)
+            }
+        }
     }
 }

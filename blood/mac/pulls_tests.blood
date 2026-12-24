@@ -299,6 +299,17 @@ test "a message goes to the chat on show, and the page's own words are another m
     assert r.a.window.chats.thread == .Some(chat_of("captain-1")) && r.a.window.chat_room() == r.a.window.panel.room_id()
 }
 
+test "the chat beside a pull request opens in its own app, through the engine" {
+    let r = talking([(GARDEN, "review-7")])
+    r.thread_page("review-7", .Idle, "Ask me.")
+    let _ = r.commands()
+    r.a.window.pulls.beside.outs.push(.OpenApp { thread: chat_of("review-7") })
+    r.a.window.heed_beside()
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .Agent(.Show { thread: chat_of("review-7") }) && r.a.toasts.is_empty()
+    assert !shell.App.asks(mut r.a).any({ one => one is .OpenWeb { .. } | .OpenIn { .. } })
+}
+
 test "Escape in the chat's box goes back to the page, and leaves the chat" {
     let r = talking([(GARDEN, "review-7")])
     r.thread_page("review-7", .Idle, "Ask me.")

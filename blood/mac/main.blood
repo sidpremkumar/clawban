@@ -398,10 +398,7 @@ impl shell.App<Win, Msg> for Mac {
             .MissionKey { key, mods, down } => a.window.missions.screen.key(key, mods, down)
             .Tray { what } => a.on_tray(what, mut cmds)
             .Quick { it } => a.on_quick(it, mut cmds)
-            .Banner { does } => {
-                let later = a.window.heed_banner(does)
-                if later != "" { a.not_yet(later, mut cmds) }
-            }
+            .Banner { does } => a.window.heed_banner(does)
             .Came { it } => {
                 let look = a.window.cards.look.clone()
                 if a.window.came(it) is .Some(toast) { a.show(toast, mut cmds) }
