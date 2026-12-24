@@ -1,0 +1,174 @@
+/// Reviewers, failed checks that run again and the user's own buttons, on a page without a window or GitHub.
+namespace screens.review
+
+priv fn reviewers(add: Vec<str>, remove: Vec<str>) -> data.PullAct { .Reviewers { add: add.clone(), remove: remove.clone() } }
+priv fn people(names: Vec<str>) -> Result<Vec<data.Named>, str> { .Ok([data.Named { id: name.clone(), name: name.clone() } for name in names]) }
+/// The page with its checks and reviewers unfolded.
+priv fn unfolded() -> Desk { let d = read(); tell(mut d, .Fold); d }
+priv fn search(mut d: Desk, text: str) { tell(mut d, .Seek { what: .Field { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: text.clone() } } } }) }
+priv fn listed(d: Desk) -> str { std.text.join(d.a.s.people.found, " ") }
+priv fn own(id: str, title: str) -> json.Kept<data.ReviewAction> { json.keep(data.ReviewAction { command: "make $id", id: id.clone(), title: title.clone() }) }
+priv fn with_buttons(settings: data.Settings, of_board: Vec<json.Kept<data.ReviewAction>>) -> Desk {
+    let d = read()
+    d.a.s.settle(data.SettingsPage { settings: settings.clone(), board_actions: of_board.clone() })
+    d.settle()
+    d
+}
+/// How often the page asked to be read again.
+priv fn read_anew(mut d: Desk) -> u64 { std.mem.replace(mut d.a.s.outs, []).count { one => one == Wish.Again(.Pull(address(37))) } }
+
+test "somebody is asked for a review with the keyboard alone, once, and only who can be asked is listed" {
+    let d = unfolded()
+    assert d.says("grace") && d.a.s.reads().len() == 1
+    d.press("Ask for a Review")
+    assert d.w.focused() == d.a.s.people.finder.field_id() && d.says("Reading who can review…") && d.a.s.reads().contains(.Sources(.Reviewers { pull: address(37) }))
+    d.a.s.people_came(people(["ada", "grace", "hedy", "linus"]))
+    d.settle()
+    // Not whoever wrote it. Who reviewed already can be asked again.
+    std.test.assert_eq("listed", listed(d), "grace hedy linus")
+    search(mut d, "HE")
+    assert listed(d) == "hedy"
+    d.input(.Key { key: .Down, mods: ui.Mods {} })
+    d.input(.Key { key: .Enter, mods: ui.Mods {} })
+    assert asked(mut d) == [(1, reviewers(["hedy"], []))] && !d.a.s.people.is_open
+    // While that is on its way nobody else is asked.
+    tell(mut d, .Reviewer { name: "linus", on: true })
+    assert asked(mut d).is_empty() && ends(mut d, 1, .Done) && d.says("Review requested from hedy.") && read_anew(mut d) == 1
+}
+
+test "a login that isn't in the list is asked when it is typed, also while GitHub doesn't say who there is" {
+    for came in [people(["hedy"]), .Err("GitHub is silent.")] {
+        let d = unfolded()
+        d.press("Ask for a Review")
+        d.a.s.people_came(came)
+        search(mut d, " ")
+        tell(mut d, .Seek { what: .Field { what: .Submit } })
+        if came is .Err(_) { assert asked(mut d).is_empty() && d.says("GitHub is silent.") }
+        else { let _ = asked(mut d) }
+        if !d.a.s.people.is_open { continue }
+        search(mut d, "@margaret")
+        assert listed(d) == ""
+        tell(mut d, .Seek { what: .Field { what: .Submit } })
+        assert asked(mut d) == [(1, reviewers(["margaret"], []))]
+    }
+    // Escape leaves it, and the keyboard goes back to the button.
+    let d = unfolded()
+    d.press("Ask for a Review")
+    d.input(.Key { key: .Escape, mods: ui.Mods {} })
+    assert !d.a.s.people.is_open && d.says("Ask for a Review") && asked(mut d).is_empty()
+}
+
+test "a request can be made again or taken back, and nobody asks a team here" {
+    let page = a_page()
+    page.reviewers = [data.Reviewer { name: "grace", verdict: .Some(.Approved) }, data.Reviewer { name: "hedy" }, data.Reviewer { name: "keepers", is_team: true }]
+    let d = unfolded()
+    d.a.s.take(.Pull(page))
+    d.settle()
+    assert !d.says("Take back the request to grace") && !d.says("keepers again")
+    d.press("Ask grace again for a review")
+    assert asked(mut d) == [(1, reviewers(["grace"], []))] && ends(mut d, 1, no(true)) && d.says("Look on GitHub before you try again.")
+    d.press("Take back the request to hedy")
+    assert asked(mut d) == [(2, reviewers([], ["hedy"]))] && ends(mut d, 2, .Done) && d.says("Removed the request to hedy.")
+}
+
+test "a failed check of GitHub Actions runs again once, and no other check has the button" {
+    let page = a_page()
+    let run = "https://github.com/acme/trailhead/actions/runs/77/job"
+    page.checks = [data.PullCheck { name: "tests", end: .Failed, url: .Some("$run/1") }, data.PullCheck { name: "docs", end: .Failed, url: .Some("$run/2") }, data.PullCheck { name: "lint", end: .Passed, url: .Some("$run/3") }, data.PullCheck { name: "other", end: .Failed, url: .Some("https://ci.example.com/actions/runs/7") }]
+    std.test.assert_eq("runs", std.text.join([run_of(one) ?? "-" for one in page.checks], " "), "77 77 - -")
+    for url in ["https://github.com/a/b/actions/runs/", "https://github.com/a/b/actions/runs/x7", "https://github.com/a/b/runs/7", ""] { assert run_of(data.PullCheck { name: "t", end: .Failed, url: .Some(url.clone()) }).is_none() }
+    let d = unfolded()
+    d.a.s.take(.Pull(page.clone()))
+    d.settle()
+    // Both belong to the same run, so it is started once.
+    for check in [0u64, 1, 2, 3] { tell(mut d, .Rerun { check }) }
+    assert asked(mut d) == [(1, .RerunFailed { check: "$run/1" })] && ends(mut d, 1, .Done) && d.says("The failed jobs run again.") && read_anew(mut d) == 1
+    // The page that comes then frees the button, also when it is the same.
+    tell(mut d, .Rerun { check: 0 })
+    assert asked(mut d).is_empty()
+    d.a.s.take(.Pull(page))
+    tell(mut d, .Rerun { check: 0 })
+    assert asked(mut d).len() == 1
+}
+
+test "the user's list of buttons wins over a board's, also an empty one" {
+    let settings = data.Settings {}
+    let d = with_buttons(settings, [own("b", "Of the board")])
+    assert d.says("Of the board")
+    settings.review.value.actions = .Some([own("a", "Mine")])
+    d = with_buttons(settings, [own("b", "Of the board")])
+    assert d.says("Mine") && !d.says("Of the board")
+    settings.review.value.actions = .Some([])
+    assert !with_buttons(settings, [own("b", "Of the board")]).says("Of the board")
+}
+
+test "a button of the user's runs once for each press, and what it printed stays until it is dismissed" {
+    let d = with_buttons(data.Settings {}, [own("a", "Preview"), own("b", "Deploy")])
+    d.press("Preview")
+    d.press("Preview")
+    d.press("Deploy")
+    // Two run beside each other, each once.
+    assert asked(mut d) == [(1, .Run { action: "a" }), (2, .Run { action: "b" })]
+    assert d.a.s.went(2, .Refused(data.Refused { why: "The command exited with status 2.", quoted: "no such place" })) && d.a.s.went(1, .Done, ["It is at preview.example.com"])
+    d.settle()
+    assert d.says("Preview: done") && d.says("It is at preview.example.com") && d.says("Deploy: The command exited with status 2.") && d.says("no such place") && asked(mut d).is_empty()
+    d.press("Dismiss: Preview: done")
+    assert !d.says("Preview: done") && d.says("no such place")
+    // The next press takes away what it said before.
+    d.press("Deploy")
+    assert asked(mut d).len() == 1 && !d.says("no such place")
+    // One that isn't in the settings any more does nothing.
+    tell(mut d, .Run { id: "gone" })
+    assert asked(mut d).is_empty()
+}
+
+test "as many of the user's buttons as fit stand beside each other, and the others under them" {
+    let d = with_buttons(data.Settings {}, [own("b$n", "A button that is long $n") for n in 0..12u64])
+    let tops: Vec<f32> = []
+    for one in d.w.a11y.curr.nodes.view_of() { if d.w.a11y.speak(one.id).starts_with("A button that is long") && d.w.rect_of(one.id) is .Some(at) { assert at.x + at.w <= 900.0; if !tops.contains(at.y) { tops.push(at.y) } } }
+    assert tops.len() > 1
+}
+
+test "⌘C copies the lines that are picked, as they stand in the file" {
+    let d = on_files(with_files())
+    d.input(.Focus { id: d.a.s.head_id(0) })
+    for (key, shift) in [(ui.KeyIn.Down, false), (.Down, true), (.Down, true)] { d.input(.Key { key, mods: ui.Mods { shift } }) }
+    d.input(.Key { key: .Char { ch: 'c' }, mods: ui.Mods { cmd: true } })
+    let copied = [text.clone() for one in d.a.s.outs if one is .Copy(text)]
+    std.test.assert_eq("copied", std.text.join(copied, "|"), "let a = 1\nlet b = 2\nlet b = 3")
+}
+
+test "what was written comes back after a fault, with what nobody knows about, and nothing goes out by itself" {
+    let d = on_files(at_head())
+    write(mut d, .Comment, "Half a thought")
+    write(mut d, .Summary, "On the whole fine")
+    tell(mut d, .Verdict { ix: 1, focus: .None })
+    d.input(.Focus { id: d.a.s.head_id(0) })
+    d.input(.Key { key: .Down, mods: ui.Mods {} })
+    d.input(.Key { key: .Enter, mods: ui.Mods {} })
+    write(mut d, .Line, "Why?")
+    tell(mut d, .Later)
+    let _ = asked(mut d)
+    tell(mut d, .Send { field: .Comment })
+    assert asked(mut d).len() == 1
+    let kept = d.a.s.unsent()
+    let .Some(back) = PullScreen.back(d.a.s.at, 7, kept) else { std.test.fail_msg("nothing came back"); return }
+    let next = desk()
+    next.a.s = back
+    next.a.s.take(.Pull(at_head()))
+    next.settle()
+    assert next.a.s.has_draft() && asked(mut next).is_empty() && next.a.s.acts.is_open
+    std.test.assert_eq("pending", next.a.s.acts.pending.len(), 1)
+    std.test.assert_eq("the summary", next.a.s.acts.boxes[3].text, "On the whole fine")
+    // It isn't an approval any more: nobody approves by what they picked before a fault.
+    assert next.a.s.acts.verdict == .Comment
+    std.test.assert_eq("the comment", next.a.s.acts.boxes[0].text, "Half a thought")
+    assert next.says("Clawban closed before GitHub answered. It may have been done all the same.")
+    // And the first press on Submit says to look at the commits first.
+    tell(mut next, .Send { field: .Summary })
+    assert asked(mut next).is_empty() && next.says("Look at them, and send it again.")
+    tell(mut next, .Send { field: .Summary })
+    assert asked(mut next).len() == 1
+    // Nothing to keep without words, and nothing from what isn't its own.
+    assert read().a.s.unsent() == "" && PullScreen.back(d.a.s.at, 7, "").is_none() && PullScreen.back(d.a.s.at, 7, "{}").is_none()
+}

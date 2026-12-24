@@ -1,0 +1,122 @@
+/// The pictures and files that go with a draft: how they are taken, what each is called, and the row of buttons over the box.
+namespace kit.composer
+
+pub const MOST_FILES: u64 = 10
+pub const TOO_MANY: str = "A message can have $MOST_FILES pictures and files, so not all of them are attached."
+pub const PROMISED: str = "The app this comes from didn't hand it over as a file. Save it first, then attach the file."
+pub const UNREAD: str = "The picture couldn't be read, so it doesn't go with the message."
+/// The most room for a file's name.
+priv const NAME: f32 = 220.0
+/// And for a picture.
+priv const THUMB: (f32, f32) = (56.0, 36.0)
+
+/// What the button behind one of the row takes out again.
+@derive(Copy, Eq, Show)
+pub enum TakeOut {
+    /// One of `Draft.pictures`.
+    Picture { ix: u64 }
+    /// One that is still being copied.
+    File { id: u64 }
+}
+
+/// What an attached file is called, if `path` is the copy of one: each has a folder of its own, called by 32 letters and digits, where a
+/// pasted picture is always `image.png`.
+pub fn attached_name(path: str) -> Option<str> {
+    let parts = path.split("/")
+    if parts.len() < 3 { return .None }
+    let (own, name) = (parts[parts.len() - 2].clone(), parts[parts.len() - 1].clone())
+    if own.len() == 32 && own.skip_bytes(0, std.text.is_ascii_alnum) == 32 && name != "image.png" { .Some(name) } else { .None }
+}
+
+/// The user attached these files. Each gets the next number after `last`, and has to be copied: the numbers with their paths come back.
+/// Fewer than there were when there are too many: `TOO_MANY`.
+pub fn Draft.attach(mut d: Draft, paths: [str], mut last: u64) -> Vec<(u64, str)> {
+    let out: Vec<(u64, str)> = []
+    for path in paths {
+        if !d.expect(base.one_line(base.printable(kit.text.file_name(path).to_owned())), mut last) { break }
+        out.push((last, path.clone()))
+    }
+    out
+}
+
+/// One more file is on its way, with the next number after `last`, unless the message is full.
+priv fn Draft.expect(mut d: Draft, name: str, mut last: u64) -> bool {
+    if d.pictures.len() + d.coming + d.copying.len() >= MOST_FILES { return false }
+    last += 1
+    d.copying.push(Copying { id: last, name: name.clone() })
+    true
+}
+
+/// Another app writes now what was dropped. Until that is there, it stands as one file that is copied, so Return waits for it and the user can
+/// take it out. False when the message is full.
+pub fn Draft.promised(mut d: Draft, drop: u64, mut last: u64) -> bool {
+    if !d.expect("File from another app", mut last) { return false }
+    d.drops.push((drop, last))
+    true
+}
+
+/// The files of a drop are there, to be copied like those of `attach`. `.None` when this draft doesn't wait for them, or not any more.
+pub fn Draft.written(mut d: Draft, drop: u64, paths: [str], mut last: u64) -> Option<Vec<(u64, str)>> {
+    let id = d.drops.find({ one => one.0 == drop })?.1
+    d.drops.retain { one => one.0 != drop }
+    d.copying_name(id)?
+    d.copying.retain { one => one.id != id }
+    let taken = d.attach(paths, mut last)
+    // What Return asked for was with all of them. This app has to remove those that there is no room for.
+    if paths.is_empty() || taken.len() < paths.len() { d.waiting = .None }
+    for path in paths[taken.len()..] { d.forget(path) }
+    .Some(taken)
+}
+
+/// What the file is called that is being copied under that number. `.None` when nobody waits for it any more.
+pub fn Draft.copying_name(d: Draft, id: u64) -> Option<str> { .Some(d.copying.find({ one => one.id == id })?.name.clone()) }
+
+/// `text` with "…" where it is wider than `w`.
+pub fn cut_to(text: str, w: f32, font: ui.Font, measure: |str, ui.Font| -> f32) -> str {
+    if measure(text, font) <= w { return text.clone() }
+    let (low, high) = (0u64, text.len())
+    while low < high {
+        let middle = text.floor_char_boundary((low + high + 1) / 2)
+        if middle <= low { break }
+        if measure("${text[..middle]}…", font) <= w { low = middle } else { high = middle - 1 }
+    }
+    "${text[..low].trim_end_view()}…"
+}
+
+/// Each with a button that takes it out, in as many rows of `room` as they need. With none it draws nothing. `opens` says what a press on the
+/// picture with that number in `pictures` does, if anything, and `thumb` has the pixels of a path and their size.
+pub fn Draft.draw_attached<Msg: std.Clone>(d: Draft, key: str, room: f32, t: kit.Theme, mut v: ui.View<Msg>, on: |TakeOut| -> Msg, opens: |u64| -> Option<Msg>, thumb: |str| -> Option<(ui.ImageId, f32, f32)>) {
+    let (there, copying) = (d.pictures.len(), d.copying.len())
+    if there + copying == 0 { return }
+    let font = t.font_in(.Meta, ui.FACE_SEMIBOLD)
+    let names: Vec<Option<str>> = [if i < there { attached_name(d.pictures[i]) } else { .Some(d.copying[i - there].name.clone()) } for i in 0..there + copying]
+    let shown: Vec<str> = [if names[i] is .Some(name) { cut_to(name, t.scaled(NAME), font, { text, font => v.measure_text(text, font) }) } else { "Picture ${i + 1}" } for i in 0..names.len()]
+    let thumbs: Vec<Option<(ui.ImageId, f32, f32)>> = [if i < there { thumb(d.pictures[i]) } else { .None } for i in 0..there + copying]
+    for one in mut thumbs { if one is .Some((image, w, h)) {
+        let by = std.num.min(std.num.min(THUMB.0 / std.num.max(w, 1.0), THUMB.1 / std.num.max(h, 1.0)), 1.0)
+        one = .Some((image, (w * by).round(), (h * by).round()))
+    } }
+    let widths: Vec<f32> = [kit.button_width(mut v, shown[i], t, true) + t.icon_button() + 2.0 + (if thumbs[i] is .Some((_, w, _)) { w + 2.0 } else { 0.0 }) for i in 0..shown.len()]
+    kit.flow(mut v, key, room, 6.0, widths) { mut v, i =>
+        let name: str = names[i].clone() ?? shown[i].clone()
+        v.row("picture$i", ui.Box { w: .Hug, gap: 2.0, align: .Center }) { mut v =>
+            let open: Option<Msg> = if i < there { opens(i) } else { .None }
+            if thumbs[i] is .Some((image, w, h)) {
+                v.col("thumb", ui.Box { w: kit.pt(w), h: kit.pt(h), style: v.style(ui.Style { radius: kit.RADIUS_SM, clip_children: true }) }) { mut v =>
+                    if open is .Some(msg) { v.on_click(msg.clone()) }
+                    v.decorative()
+                    v.image("pixels", ui.Size { w, h }, image)
+                    v.decorative()
+                }
+            }
+            let icon = if thumbs[i].is_some() { "" } else if names[i].is_some() { "doc" } else { "photo" }
+            if open is .Some(msg) { kit.button(mut v, "open", shown[i], kit.ButtonLook { icon, tip: "Open $name" }, t, msg.clone()) }
+            else { v.row("file", ui.Box { w: .Hug, h: kit.pt(t.control()), gap: 5.0, align: .Center, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
+                if i >= there { kit.spinner(mut v, "busy", .Blue, t.icon(.Meta)) } else if icon != "" { kit.symbol(mut v, "icon", icon, t.icon(.Meta), t.color(.TextDim)) }
+                v.text("name", shown[i], t.strong(mut v, .Meta, .Text))
+                kit.tip(mut v, if i < there { name } else { "$name is being copied" })
+            } }
+            kit.icon_button(mut v, "out", "Take $name out again", "xmark", kit.ButtonLook {}, t, on(if i < there { TakeOut.Picture { ix: i } } else { TakeOut.File { id: d.copying[i - there].id } }))
+        }
+    }
+}

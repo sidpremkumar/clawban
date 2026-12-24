@@ -8,7 +8,7 @@ test "each state of T3 Code, of a tool and of a hook says what it is and offers 
     let drop = "{\"SetSecret\":{\"name\":\"t3-token\",\"value\":null}} "
     let t3: Vec<(bool, data.ServiceState, str, str, str)> = [
         (false, .Off, "Not connected", "Connect", "\"ConnectT3\" "), (true, .Works, "Connected", "Disconnect", drop.clone()), (true, .Refused, "Connected", "Reconnect", "\"ConnectT3\" "), (true, .NeedsSetup, "Connected", "Disconnect", drop.clone())
-        (true, .Unreadable, "Clawban's file of keys can't be read", "Try Again", "\"Recheck\" ")
+        (true, .Unreadable, "Clawban's file of keys can't be read", "Try Again", "{\"Recheck\":{}} ")
     ]
     let tools: Vec<(Option<data.ToolsState>, str, str, str)> = [
         (.Some(.Missing), "Not added", "Add to Codex", "true"), (.Some(.Elsewhere), "Points at another copy", "Repair in Codex", "true"), (.Some(.Installed), "Added", "Remove from Codex", "false"), (.Some(.NoProgram), "Not installed", "", ""), (.None, "Made-up trouble", "", "")
@@ -47,6 +47,14 @@ test "each state of T3 Code, of a tool and of a hook says what it is and offers 
     let copied = r.outs()
     let read = std.json.decode<std.json.Value>(copied["copied:".len()..].clone())?
     assert std.json.encode(read) == "{\"mcpServers\":{\"clawban\":{\"command\":${std.json.encode<str>("/Apps/My \"Claw\"/bridge")}}}}"
+}
+
+test "the page MCP says that it is being looked at until the engine has answered" {
+    let r = rig()
+    r.go("mcp")
+    assert r.says().contains("Checking")
+    r.page(data.SettingsPage { settings: data.Settings {}, bridge: "/Apps/bridge" })
+    assert !r.says().contains("Checking") && r.says().contains("Copy for Codex")
 }
 
 test "repositories and arguments change their own setting, and a bad argument stays where it was typed" {

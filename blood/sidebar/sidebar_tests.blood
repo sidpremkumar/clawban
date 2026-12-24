@@ -683,7 +683,8 @@ priv fn of(service: data.Service, state: data.ServiceState) -> data.ServiceRow {
 
 test "the foot says how the services stand, lists them, and offers Rex when told to" {
     let r = rig(page())
-    assert services_words([]) == "Set up integrations" && services_words([of(.T3, .Works), of(.Linear, .Unchecked), of(.Grafana, .Off)]) == "2 integrations connected"
+    assert services_words([]) == "Set up integrations" && services_words([of(.T3, .Works), of(.Linear, .Unchecked), of(.Grafana, .Off)]) == "1 integration connected"
+    assert services_words([of(.T3, .Unchecked), of(.Rex, .Off)]) == "Integrations not checked yet" && services_words([of(.T3, .Off)]) == "Set up integrations"
     assert services_words([of(.T3, .Works), of(.Linear, .NeedsSetup)]) == "Linear needs setup" && services_words([of(.T3, .Refused), of(.Linear, .Unreadable)]) == "2 integrations need attention"
     r.a.s.services = [of(.T3, .Works), of(.Rex, .Off)]
     r.settle()
@@ -709,4 +710,15 @@ test "Back and Forward skip what is gone and where the user is already, and a ne
     assert !h.can_forward() && h.step(true, { p => .Some(p) }) == .Some(2) && h.step(true, { _ => .None }) is .None
     for n in 10..200 { h.visit(n) }
     assert h.places.len() == 100 && h.places[99] == 199 && !h.can_forward()
+}
+
+test "a press with Command names a board only while a chat wants it, and else goes there" {
+    let r = rig(page())
+    let e = ui.InputEvent { kind: .Down { button: .Left, clicks: 1 }, x: 4.0, y: 5.0, rect: ui.Rect.zero(), mods: ui.Mods { cmd: true }, time_ns: 0 }
+    assert heard(r.a.s, .Board(id(2)), e) is .Send(.Down { .. })
+    r.a.s.names = true
+    assert heard(r.a.s, .Board(id(2)), e) is .Send(.NameBoard(of)) && of == id(2)
+    assert heard(r.a.s, .Section(id(11)), e) is .Send(.Down { .. }) && heard(r.a.s, .Board(id(2)), ui.InputEvent { mods: ui.Mods {}, ..e }) is .Send(.Down { .. })
+    r.pick(.NameBoard(id(2)))
+    assert r.outs() == [Out.Name(id(2))]
 }

@@ -2,41 +2,58 @@
 namespace mac
 
 /// Takes a message, or ends it as told. What it got is in `asks`.
-priv layer Ends(how: data.How, asks: Shared<std.sync.Mutex<Vec<data.Command>>>): data.Engine {
+priv layer Ends(how: data.How, asks: Shared<std.sync.Mutex<Vec<data.Command>>>): data.Engine, ForApp {
     fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
         Shared.with_mutex(asks) { mut all => all.push(ask.command.clone()) }
         match how { .Done => data.Answer { made: [], notes: [] }, .Refused(why) => fail why.clone(), .Gone(gone) => fail gone }
     }
     fn read(_what: data.Read) -> data.Page fails { data.Refused, data.Gone } { fail data.Gone { may_have_acted: false } }
     fn news(_engine: str, _after: u64, _wait_ms: u64) -> data.News fails { data.Gone } { fail data.Gone { may_have_acted: false } }
+    fn answer(_number: u64, _granted: bool, _why: str) {}
+    fn quit() {}
+    fn why_quiet() -> str { "" }
+    fn leave_quiet() {}
+    fn listen(_engine: str, _after: u64, _wait_ms: u64) -> data.News fails { data.Gone } { fail data.Gone { may_have_acted: false } }
 }
 
 /// Sends a message with `pictures`: how it ended, the names that the engine got, and how many copies are there afterwards.
-priv fn sent(dir: std.r#test.TempDir, pictures: Vec<str>, how: data.How) -> (Option<Came>, Vec<str>, u64) needs { std.sys.Host, shell.Room, shell.Waker } fails { std.sys.IoError, files.Failed } {
+priv fn sent(dir: std.r#test.TempDir, pictures: Vec<str>, ends: data.How, is_new: bool = false) -> (Option<Came>, Vec<str>, u64) needs { std.sys.Host, shell.Room, shell.Waker } fails { std.sys.IoError, files.Failed } {
     let all = files.Folder.open(dir.join("attachments")?)?
     let asks = Shared.new_mutex<Vec<data.Command>>([])
     defer Shared.release_mutex<Vec<data.Command>>(move asks)
     let (orders, came) = (std.sync.Channel.unbounded<Order>(), std.sync.Channel.unbounded<Came>())
     defer orders.release()
     defer came.release()
-    let command: data.Command = .Agent(.Send { thread: chat_of("captain-1"), text: "Like this", deliver: .AfterTurn, pictures: pictures.clone() })
-    let _ = orders.send(Order { n: 1, ask: data.Ask { change: "one", by: .User, command }, hides: false })
+    let command: data.Command = if is_new { .Agent(.QuickTask { board: number(1), column: .None, ticket: .None, hands_off: true, how: data.Start { prompt: .Some("Like this") }, pictures: pictures.clone() }) } else {
+        .Agent(.Send { thread: chat_of("captain-1"), text: "Like this", deliver: .AfterTurn, pictures: pictures.clone() })
+    }
+    let _ = orders.send(.Ask { n: 1, ask: data.Ask { change: "one", by: .User, command }, hides: false })
     orders.close()
-    provide { Ends(how, asks), InFolder(.Some(all), "") } { pass_on(orders, came) }
-    let names: Vec<str> = Shared.with_mutex(asks) { mut got => if got.len() == 1 && got[0] is .Agent(.Send { pictures: names, .. }) { names.clone() } else { [] } }
+    provide { Ends(ends, asks), InFolder(.Some(all), "") } { pass_on(orders, came) }
+    let names: Vec<str> = Shared.with_mutex(asks) { mut got =>
+        if got.len() != 1 { return [] }
+        match got[0] {
+            .Agent(.Send { pictures: names, .. }) => names.clone()
+            .Agent(.QuickTask { pictures: names, how, .. }) => if how.prompt == .Some("Like this") { names.clone() } else { [] }
+            _ => []
+        }
+    }
     (came.try_recv().ok(), names, std.sys.Fs.list(dir.join("attachments")?)?.len())
 }
 
-test "pasted pictures go as names of copies, which stay unless the message surely wasn't sent" {
+test "pasted pictures go with a message or a new session as names of copies, which stay unless it surely wasn't sent" {
     provide { std.sys.Host, shell.Room, shell.Waker } {
         let refused = data.Refused { why: "No." }
-        for (how, stays) in [(data.How.Done, true), (.Refused(refused.clone()), false), (.Refused(data.Refused { may_have_happened: true, ..refused.clone() }), true), (.Gone(data.Gone { may_have_acted: true }), true), (.Gone(data.Gone { may_have_acted: false }), false)] {
+        for (how, stays, is_new) in [
+            (data.How.Done, true, false), (.Refused(refused.clone()), false, false), (.Refused(data.Refused { may_have_happened: true, ..refused.clone() }), true, false)
+            (.Gone(data.Gone { may_have_acted: true }), true, false), (.Gone(data.Gone { may_have_acted: false }), false, false), (.Done, true, true), (.Refused(refused.clone()), false, true)
+        ] {
             let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
             defer std.r#test.TempDir.close_quiet(move dir)
             let (one, two) = (dir.join("one.png")?, dir.join("two.png")?)
             std.sys.write_text(one, "first")?
             std.sys.write_text(two, "second")?
-            let (_, names, left) = sent(dir, [one.clone(), two], how)?
+            let (_, names, left) = sent(dir, [one.clone(), two], how, is_new)?
             assert names.len() == 2 && names[0] != names[1] && left == if stays { 2 } else { 0 }
             for name in names { let bytes: [u8] = name; assert bytes.len() == 32 && bytes.all({ b => b >= '0' && b <= '9' || b >= 'a' && b <= 'f' }) }
             // Marked until the engine has taken the message, which here it only says.
@@ -166,7 +183,7 @@ priv fn quits_at(l: Link, dir: str, what: str, asks: std.sync.Channel<FileNeed>,
     let all = files.Folder.open("$dir/attachments")?
     let state = Shared.new_mutex<Far>(Far { held: 1 })
     defer Shared.release_mutex<Far>(move state)
-    let times = std.sync.Channel.unbounded<(Timing, u64)>()
+    let times = std.sync.Channel.unbounded<ForLogs>()
     defer times.release()
     let (is_over, left): (bool, Vec<str>) = (false, [])
     scope {

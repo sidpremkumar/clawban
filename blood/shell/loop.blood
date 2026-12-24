@@ -36,6 +36,8 @@ priv struct Pane<Win, Msg> {
     ticking: bool = false
     /// How many times in a row its newest frame didn't get on screen.
     misses: u64 = 0
+    /// A picture in it moved on, so the frame that is there is to be shown again.
+    stale: bool = false
     /// The web pages as `native/page.m` has them.
     pages: Vec<kit.WebPage> = []
 }
@@ -66,6 +68,15 @@ pub fn Loop.open<A: App<Win, Msg>, Win, Msg>(move app: A, live: std.ffi.CFn<ui.L
     Native.start()
     Loop { live, bar: Menu.new<Msg>(), seat: Seat { app: move app, win: .None } }
 }
+
+/// For an app's own tests: one window that is on no screen, and counts as seen. `beat` is all of a turn that it can do.
+pub fn Loop.unseen<A: App<Win, Msg>, Win: std.Copy, Msg>(move app: A, win: Win, size: ui.Size) -> Loop<A, Win, Msg> needs { ui.WindowHost } {
+    let pane = Pane { win, title: "", seen: true, shell: ui.Window.headless(.Dark), scene: ui.Scene.open<Msg>(4096, size.w, size.h) }
+    Loop { live: std.ffi.CFn.null<ui.LiveEventCAbi>(), bar: Menu.new<Msg>(), seat: Seat { app: move app, win: .None }, panes: [move pane] }
+}
+
+/// The app itself, also for its tests.
+pub fn Loop.look<A, Win, Msg>(mut l: Loop<A, Win, Msg>, at: |mut A|) { at(mut l.seat.app) }
 
 /// The app as Blood's own functions take it: they know nothing of windows, so it says which one is being drawn.
 @derive(Copy)
@@ -115,6 +126,13 @@ pub fn Loop.send<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>
     l.seat.win = .Some(l.panes[0].win)
     ui.dispatch(mut l.panes[0].scene, mut l.seat, msg)
     if l.panes[0].scene.quit { l.quit = true }
+}
+
+/// Hands the app what came from outside its windows, and shows it to `keep` right after, whether a window is seen or not.
+pub fn Loop.tell<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, move all: Vec<Msg>, keep: |mut A|) {
+    if all.is_empty() { return }
+    for msg in move all { l.send(move msg) }
+    keep(mut l.seat.app)
 }
 
 priv fn Loop.hear<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, event: Event<Win>) {
@@ -317,6 +335,25 @@ priv fn Loop.win_of<A, Win: std.Copy, Msg>(l: Loop<A, Win, Msg>, host: u64) -> O
     .Some(l.panes[i].win)
 }
 
+/// Whether one of these addresses got open. `open` answers as `Native.open_app` does. An app that takes one but doesn't open it ends the
+/// search: a second app would be a guess.
+priv fn opens_first(apps: Vec<str>, open: |str| -> u64) -> bool {
+    for app in apps { match open(app) { 0 => {}, came => return came == 1 } }
+    false
+}
+
+/// Moves on the animated pictures of a window that can be seen, unless they are to stand still, and says when the next one is due. `step`
+/// answers whether one changed, and that moment or 0.
+fn Pane.move_pictures<Win, Msg>(mut p: Pane<Win, Msg>, still: bool, step: |u64| -> (bool, u64)) -> Option<u64> needs { ui.WindowHost } {
+    if !p.seen || still { return .None }
+    let (moved, next) = step(p.shell.host_handle())
+    if moved { p.stale = true }
+    if next == 0 { .None } else { .Some(next) }
+}
+
+/// Whether that is all that this app may be given.
+fn is_for(app: AgentApp, page: str) -> bool { if page == "" { true } else if app == .Rex { false } else if base.thread_in(page) is .Some((_, thread)) { base.thread_page(page, thread) == .Some(page.clone()) } else { false } }
+
 /// Runs before `close_gone`, so that what the last window asked for as it closed is still done.
 fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native, Composers, std.sys.Fs } {
     let asks = App.asks(mut l.seat.app)
@@ -333,17 +370,22 @@ fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.S
             .Box { win, slot, order } => {
                 if l.host_of(win) is .Some(host) { compose(host, slot, order) }
             }
-            .Picture { win, id, path, most_w, most_h } => {
-                if l.host_of(win) is .Some(host) { Native.picture_ask(host, id, std.bytes.of_str(path), most_w.to_u64(), most_h.to_u64()) }
+            .Picture { win, id, path, most_w, most_h, moves } => {
+                if l.host_of(win) is .Some(host) { Native.picture_ask(host, id, std.bytes.of_str(path), most_w.to_u64(), most_h.to_u64(), if moves { 1 } else { 0 }) }
             }
             .DropPicture { win, id } => { if l.host_of(win) is .Some(host) { Native.picture_drop(host, id) } }
             .ToFront => Native.to_front()
             .Lead => Native.lead()
             .OpenMedia { path } => Native.open_media(std.bytes.of_str(path))
             .OpenWeb { url } => Native.open_web(std.bytes.of_str(url))
+            .OpenFirst { apps, url } => if !opens_first(apps, { app => Native.open_app(std.bytes.of_str(app)) }) { Native.open_web(std.bytes.of_str(url)) }
+            .OpenIn { app, page, opened, missing } => l.send(if is_for(app, page) && Native.open_in(if app == .T3 { 1 } else { 2 }, std.bytes.of_str(page)) == 1 { opened } else { missing })
+            .Lacks { url, missing } => if Native.takes(std.bytes.of_str(url)) == 0 { l.send(missing) }
             .PickFolder { win } => { if l.host_of(win) is .Some(host) { Native.pick(host, 0) } }
             .PickFiles { win } => { if l.host_of(win) is .Some(host) { Native.pick(host, 1) } }
+            .PickPicture { win } => { if l.host_of(win) is .Some(host) { Native.pick(host, 2) } }
             // Any window will do for these.
+            .Paste { win } => if l.host_of(win) is .Some(host) && ui.engine.host_clipboard_read(host) is .Some(text) { l.hear(.Pasted { win, text }) }
             .Copy { text } => if l.panes.len() > 0 { let _ = l.panes[0].shell.clipboard_write(text) }
             .Say { text, urgent } => if l.panes.len() > 0 { let _ = l.panes[0].shell.a11y_announce(text, !urgent) }
             .Tell { win, slot, name, json } => if l.panes.view_of().find_index({ p => p.win == win }) is .Some(i) {
@@ -355,7 +397,7 @@ fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.S
 
 /// Tells the app of the pictures that are ready, which Blood has by then.
 priv fn Loop.hear_pictures<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
-    let is: [u64; 5] = [0; 5]
+    let is: [u64; 6] = [0; 6]
     while Native.picture_next(mut is) == 1 {
         if l.win_of(is[0]) is .Some(win) { l.hear(picture_of(win, is)) }
     }
@@ -368,13 +410,13 @@ fn Loop.hear_picked<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storab
     let bytes = Vec.zeroed_u8(is[1])
     Native.picked_take(mut bytes)
     let paths = paths_in(std.text.from_utf8_lossy(bytes))
-    if l.win_of(is[0]) is .Some(win) && !paths.is_empty() { l.hear(if is[2] == 1 { .Files { win, paths } } else { .Folder { win, path: paths[0].clone() } }) }
+    if l.win_of(is[0]) is .Some(win) && !paths.is_empty() { l.hear(match is[2] { 1 => .Files { win, paths }, 2 => .PictureFile { win, path: paths[0].clone() }, _ => .Folder { win, path: paths[0].clone() } }) }
 }
 
 /// Reads what `shell_picture_next` in `native/picture.m` says.
 priv fn picture_of<Win: std.Copy>(win: Win, is: [u64]) -> Event<Win> {
     if is[2] == 0 { return .NoPicture { win, id: is[1] } }
-    .Picture { win, id: is[1], image: ui.ImageId { raw: is[2].to_u32() }, w: is[3].to_u32(), h: is[4].to_u32() }
+    .Picture { win, id: is[1], image: ui.ImageId { raw: is[2].to_u32() }, w: is[3].to_u32(), h: is[4].to_u32(), ms: is[5] }
 }
 
 /// How long to wait for the next event, in milliseconds. `misses` is for a frame that is drawn but not on screen: no
@@ -433,7 +475,8 @@ fn Pane.frame<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, mut s
     // A layout may bring a page into view, or take one out, and the app hears nothing else for it.
     if App.pages(seat.app, p.win) != p.pages { seat.changed = true }
     let moving = p.scene.wants_frame_now()
-    if !(kind is .Idle) || p.misses > 0 || p.ticking != moving {
+    if !(kind is .Idle) || p.misses > 0 || p.stale || p.ticking != moving {
+        p.stale = false
         let slots: Vec<SlotAt> = [slot_at(p.scene, i) for i in 0..p.scene.surfaces().len]
         let out = Native.frame_out(p.shell.host_handle()) == 1
         Native.slots_place(p.shell.host_handle(), slots)
@@ -486,16 +529,9 @@ priv fn covered<Msg>(w: ui.Scene<Msg>, node: u64, part: ui.Rect) -> (ui.Rect, f3
     (if left < right && top < bottom { ui.Rect { x: left, y: top, w: right - left, h: bottom - top } } else { ui.Rect.zero() }, light)
 }
 
-/// One turn: draws what changed, waits for something to happen, and lets the app answer it. False when the app is to end.
-pub fn Loop.turn<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.Storable, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) -> bool needs { ui.WindowHost, Native, Composers, std.sys.Fs, std.sys.Random } { l.turn_keeping({ mut _ => }) }
-
-/// A turn that also shows the app to `keep`, to save what the user would miss after a fault: once what was typed is in it and
-/// before any press is answered, and again when all is. What `keep` takes out of the app then draws nothing anew.
-pub fn Loop.turn_keeping<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.Storable, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, keep: |mut A|) -> bool needs { ui.WindowHost, Native, Composers, std.sys.Fs, std.sys.Random } {
-    l.refresh()
-    if l.ends() { return false }
-    l.look_around()
-    let now = ui.WindowHost.now_ns()
+/// Runs the timers that are due and draws what changed: how often the newest frame missed the screen, whether something moves, and when the
+/// next timer is due. Every message has all windows laid out anew, also when nothing in them looks different, so `laid_out` always follows.
+pub fn Loop.beat<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, now: u64) -> (u64, bool, Option<u64>) needs { ui.WindowHost, Native } {
     l.run_timers(now)
     l.look_again(now)
     l.refresh()
@@ -503,8 +539,15 @@ pub fn Loop.turn_keeping<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq
     let misses: u64 = 0
     let moving = false
     let due: Option<u64> = .None
+    let still = if l.system is .Some(is) { is.less_motion } else { false }
     for p in mut l.panes {
         if p.gone { continue }
+        let next = p.move_pictures(still, { host =>
+            let next: [u64; 1] = [0]
+            let moved = Native.pictures_step(host, now, mut next) == 1
+            (moved, next[0])
+        })
+        if next is .Some(at) && at < (due ?? std.u64.MAX) { due = .Some(at) }
         if p.seen || p.wanted && !p.shown { p.frame(mut l.seat) }
         // The window that missed least decides how soon to try again.
         if p.seen && p.misses > 0 && (misses == 0 || p.misses < misses) { misses = p.misses }
@@ -514,6 +557,19 @@ pub fn Loop.turn_keeping<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq
     // Only now, as `laid_out` may have just set it.
     let own = App.due(l.seat.app)
     if own != l.looked && own is .Some(at) && at < (due ?? std.u64.MAX) { due = .Some(at) }
+    (misses, moving, due)
+}
+
+/// One turn: draws what changed, waits for something to happen, and lets the app answer it. False when the app is to end.
+pub fn Loop.turn<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.Storable, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) -> bool needs { ui.WindowHost, Native, Composers, std.sys.Fs, std.sys.Random } { l.turn_keeping({ mut _ => }) }
+
+/// A turn that also shows the app to `keep`, to save what the user would miss after a fault: once what was typed is in it and
+/// before any press is answered, and again when all is. What `keep` takes out of the app then draws nothing anew.
+pub fn Loop.turn_keeping<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.Storable, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, keep: |mut A|) -> bool needs { ui.WindowHost, Native, Composers, std.sys.Fs, std.sys.Random } {
+    l.refresh()
+    if l.ends() { return false }
+    l.look_around()
+    let (misses, moving, due) = l.beat(ui.WindowHost.now_ns())
     l.sync_bar()
     l.do_asks()
     l.close_gone()
@@ -537,6 +593,11 @@ pub fn Loop.turn_keeping<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq
         let line = Native.bar_picked()
         if line < 0 { break }
         if sent_by(l.bar, line) is .Some(msg) { l.send(msg) }
+    }
+    loop {
+        let side = Native.side_next()
+        if side == 0 { break }
+        l.hear(.Stepped { back: side == 1 })
     }
     loop {
         let line = Native.tray_picked()

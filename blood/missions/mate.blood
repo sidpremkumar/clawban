@@ -6,7 +6,7 @@ namespace missions
 fn mate_prompt(m: data.Mission, site: Site, everywhere: str, takes_over: bool) -> str {
     let rex: str = if site.board.rex.is_some() { " Agents on this board run in Rex terminal panes; the tools are the same." } else { "" }
     let s: str = ""
-    s.push("You are the **mission mate** for one mission, \"${m.title}\" (mission id ${m.id.text()}), on the Clawban board \"${site.board.name}\" (board id ${site.board.id.text()}). The user talks to you about this mission only, in its own tab, so they can work on other things with the board's captain (the **board captain**) at the same time. You own this mission and nothing else.$rex\n")
+    s.push("You are the **mission mate** for one mission, \"${base.noted(m.title)}\" (mission id ${m.id.text()}), on the Clawban board \"${base.noted(site.board.name)}\" (board id ${site.board.id.text()}). The user talks to you about this mission only, in its own tab, so they can work on other things with the board's captain (the **board captain**) at the same time. You own this mission and nothing else.$rex\n")
     s.push("\n")
     s.push("Clawban is the user's kanban app on this Mac. Plan and build the mission through the `clawban_*` MCP tools (server name \"clawban\"):\n")
     s.push("\n")
@@ -35,12 +35,12 @@ fn mate_prompt(m: data.Mission, site: Site, everywhere: str, takes_over: bool) -
 /// The mission in full, for somebody who knows nothing of it.
 fn brief(m: data.Mission, site: Site) -> str {
     let again: str = if m.phase == .Build && !m.questions.is_empty() { " (re-planning: a new decision is open)" } else { "" }
-    let parts: Vec<str> = ["**${m.title}** (id ${m.id.text()}, link clawban://mission/${m.id.text()})\nGoal: ${m.goal}\nPhase: ${m.phase.label()}$again. Autonomy: ${m.autonomy.label()}."]
-    if m.milestone is .Some(name) && !name.is_empty() { parts.push("Milestone: $name") }
-    let decided: Vec<str> = m.decisions.map { d => "D${d.value.number} ${d.value.question} -> ${d.value.answer}" }
+    let parts: Vec<str> = ["**${base.noted(m.title)}** (id ${m.id.text()}, link clawban://mission/${m.id.text()})\nGoal: ${base.in_a_line(m.goal)}\nPhase: ${m.phase.label()}$again. Autonomy: ${m.autonomy.label()}."]
+    if m.milestone is .Some(name) && !name.is_empty() { parts.push("Milestone: ${base.noted(name)}") }
+    let decided: Vec<str> = m.decisions.map { d => "D${d.value.number} ${base.in_a_line(d.value.question)} -> ${d.value.answer}" }
     parts.push(listed("Decisions (the user's words)", decided))
-    parts.push(listed("Assumed by the mate, not decided by the user", m.agent_defaults))
-    parts.push(listed("Open questions waiting on the user", m.questions.map { q => q.value.question.clone() }))
+    parts.push(listed("Assumed by the mate, not decided by the user", m.agent_defaults.map { one => base.noted(one, SAID_MOST) }))
+    parts.push(listed("Open questions waiting on the user", m.questions.map { q => base.noted(q.value.question, SAID_MOST) }))
     if m.notes is .Some(notes) && !notes.is_empty() { parts.push("Working notes:\n$notes") }
     if m.plan is .Some(plan) && !plan.is_empty() { parts.push("Plan: $plan") }
     if m.review is .Some(review) { parts.push(review_line(review.value)) }
@@ -63,10 +63,10 @@ priv fn brief_stages(m: data.Mission, site: Site) -> Vec<str> {
         let stage: view data.Stage = m.stages[i].value
         let card: Option<data.Card> = site.card(stage.card_id)
         let about: Vec<str> = facts_of(m.stages, i)
-        about.push(if card is .Some(there) { "card \"${there.title}\" (${there.id.text()})" } else { "no card yet" })
+        about.push(if card is .Some(there) { "card \"${base.noted(there.title)}\" (${there.id.text()})" } else { "no card yet" })
         if shown_pull(card) is .Some(pull) { about.push("PR #${pull.number} ${pull_word(pull.state)}") }
         if stage.proof.is_some() { about.push("proof recorded") }
         let wave: str = if says_more(m.stages) { "[W${numbers[i]}] " } else { "" }
-        "$wave${tag(i)} ${stage.title}: ${stand_name(stands[i])}, ${std.text.join(about, ", ")}"
+        "$wave${tag(i)} ${base.noted(stage.title)}: ${stand_name(stands[i])}, ${std.text.join(about, ", ")}"
     })
 }

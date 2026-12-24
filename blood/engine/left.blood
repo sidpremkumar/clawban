@@ -4,8 +4,8 @@ namespace engine
 const STARTS: str = "starts"
 const LEFT: str = "Clawban ended while the agent was starting. It may be running all the same, so look before you start another."
 
-@derive(std.Json, Eq, Copy) enum Starting { Card(base.Id<base.of.Card>), Seat { board: base.Id<base.of.Board>, seat: data.Seat } }
-@derive(std.Json, Eq, Copy) struct Underway { what: Starting, since: base.Moment, is_left: bool = false }
+@derive(std.Json, Eq) enum Starting { Card(base.Id<base.of.Card>), Seat { board: base.Id<base.of.Board>, seat: data.Seat }, Chat { board: base.Id<base.of.Board>, chat: str } }
+@derive(std.Json, Eq) struct Underway { what: Starting, since: base.Moment, is_left: bool = false }
 
 fn underway(boards: json.Kept<data.Workspace>) -> Vec<Underway> {
     for extra in boards.extras { if extra.key == STARTS { return std.json.decode<Vec<Underway>>(extra.raw) catch { std.json.Bad { .. } => [] } } }
@@ -28,7 +28,7 @@ fn Owner.note_starts(o: Owner, mut next: json.Kept<data.Workspace>, after: Vec<E
         if answers[i].is_ok() && asks[i].command is .Crew(.Seat { board, seat, thread }) && (thread.is_some() || asks[i].by == .User) { list.retain({ u => !u.is_left || u.what != .Seat { board, seat } }) }
     }
     for errand in after {
-        let what: Starting = if errand.command is .Agent(.Start { card, .. }) { .Card(card) } else if seat_for(errand.command) is .Some((board, seat)) { .Seat { board, seat } } else { continue }
+        let what: Starting = if errand.command is .Agent(.Start { card, .. }) { .Card(card) } else if seat_for(errand.command) is .Some((board, seat)) { .Seat { board, seat } } else if chat_for(errand.command) is .Some((board, chat)) { .Chat { board, chat } } else { continue }
         if (what is .Seat { board, seat } && o.holds_off(board, seat, asks, at)) || list.any({ u => u.what == what && !u.is_left }) { continue }
         list.retain({ u => u.what != what })
         list.push(Underway { what, since: at })
@@ -45,6 +45,7 @@ fn Owner.start_over(mut o: Owner, what: Starting, at: base.Moment) needs { Rules
 
 /// Before an engine does anything else: says of each start of the one before that brought nobody that it may be running. A seat stays noted until the user asks for it.
 fn Owner.say_left(mut o: Owner, at: base.Moment) -> Vec<Errand> needs { Rules, Saves } {
+    if o.is_quiet { return [] }
     let (was, list, says): (Vec<Underway>, Vec<Underway>, Vec<data.Noticed>) = (underway(o.boards), [], [])
     for u in was {
         match u.what {
@@ -52,11 +53,13 @@ fn Owner.say_left(mut o: Owner, at: base.Moment) -> Vec<Errand> needs { Rules, S
                 let came: bool = o.boards.value.cards.any({ c => c.value.id == card && c.value.agent is .Some(agent) && agent.value.started_at.ms >= u.since.ms })
                 if !came { says.push(.StartFailed { card, why: LEFT }) }
             }
+            // Whoever looks at that board sees whether it is there. Nobody but the user starts one, so nothing has to wait for them.
+            .Chat { board, chat } => if !o.has_chat(board, chat, u.since) { o.failed(CHAT_LEFT, at) }
             .Seat { board, seat } => {
                 let (sits, is_there): (Option<data.Coordinator>, bool) = seated(o.boards.value, board, seat)
                 if (sits is .Some(who) && who.started_at.ms >= u.since.ms) || !is_there { continue }
                 o.starts.push(Begun { board, seat, is_asked: false, ended: .Some(data.Trouble { since: at, text: LEFT }) })
-                list.push(Underway { is_left: true, ..u })
+                list.push(Underway { is_left: true, ..u.clone() })
                 if !u.is_left && sits.is_none() && seat is .MissionMate(mission) { says.push(.MateFailed { mission, why: LEFT }) }
             }
         }

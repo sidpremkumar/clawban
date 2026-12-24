@@ -92,7 +92,8 @@ pub enum In {
     TakeBack
     Queue { item: str, what: Queue }
     Set { key: str }
-    Picture { path: str, image: Option<ui.ImageId>, w: f32, h: f32 }
+    /// Of a video it is a still, and `ms` is how long it is, if that is known.
+    Picture { path: str, image: Option<ui.ImageId>, w: f32, h: f32, ms: u64 = 0 }
     Seen { seen: bool }
     Drawn { item: str, what: kit.WebPress }
 }
@@ -128,8 +129,6 @@ pub struct Screen {
     pixels: Vec<Pixels> = []
     /// How many files were attached so far.
     files: u64 = 0
-    /// What other apps write now: each drop, and the file it stands as.
-    drops: Vec<(u64, u64)> = []
     /// What the last `Out.Drew` said.
     drawn: Vec<Drawing> = []
 }
@@ -139,15 +138,14 @@ pub struct Screen {
 struct Copied { row: u64 = 0, bit: u32 = 0, pane: u32 = 0 }
 
 /// A picture near the view, and its pixels and size once the app has them.
-struct Pixels { path: str, image: Option<ui.ImageId> = .None, w: f32 = 0.0, h: f32 = 0.0 }
+struct Pixels { path: str, image: Option<ui.ImageId> = .None, w: f32 = 0.0, h: f32 = 0.0, ms: u64 = 0 }
 
 const EDGE: f32 = 16.0
 /// Said and shown when a pasted picture couldn't be kept.
-const UNREAD: str = "The picture couldn't be read, so it doesn't go with the message."
+const UNREAD: str = kit.composer.UNREAD
 /// As many pictures and files as the engine takes with one message.
-const MOST_FILES: u64 = 10
-const TOO_MANY: str = "A message can have $MOST_FILES pictures and files, so not all of them are attached."
-const PROMISED: str = "The app this comes from didn't hand it over as a file. Save it first, then attach the file."
+const TOO_MANY: str = kit.composer.TOO_MANY
+const PROMISED: str = kit.composer.PROMISED
 
 /// `id` is where `draw` is called: the scope around it.
 pub fn Screen.new(move talks: Vec<Talk>, id: ui.Id) -> Screen { Screen { talks: move talks, id } }
@@ -200,6 +198,13 @@ pub fn Screen.set_bars(mut s: Screen, bars: kit.Bars) {
 /// The skills and commands where the agent of the open chat works.
 pub fn Screen.take_skills(mut s: Screen, move skills: Vec<kit.composer.Offer>) { s.offers.take_skills(move skills, mut s.talks[s.now].draft) }
 
+/// Another place in the window for it: what holds its messages, and what its box.
+pub fn Screen.move_to(mut s: Screen, id: ui.Id, foot: ui.Id) {
+    if s.id == id { return }
+    s.id = id
+    s.foot = .Some(foot)
+}
+
 /// What an "@" lists, and how many more there are.
 pub fn Screen.take_names(mut s: Screen, move names: Vec<kit.composer.Offer>, left_out: u32) { s.offers.take_names(move names, left_out, mut s.talks[s.now].draft) }
 
@@ -248,6 +253,8 @@ pub fn Screen.prepare(mut s: Screen, w: f32, t: kit.Theme, measure: |str, ui.Fon
 /// Asks for the pixels of pictures that came near the view, and lets go of the others'.
 priv fn Screen.want_pictures(mut s: Screen) {
     let wanted = if s.hidden { [] } else { s.talks[s.now].wanted() }
+    // And those that go with the message.
+    if !s.hidden { for path in s.talks[s.now].draft.pictures { if readable(path) && !wanted.contains(path) { wanted.push(path.clone()) } } }
     let had = std.mem.replace(mut s.pixels, [])
     for p in move had { if wanted.contains(p.path) { s.pixels.push(move p) } else { s.outs.push(.DropPicture { path: p.path.clone() }) } }
     for path in move wanted {
@@ -410,9 +417,9 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
         .Aside { on } => s.talks[now].aside = on
         .TakeBack => if s.talks[now].doubted() is .Some(id) { s.talks[now].take_back(id) }
         .Queue { item, what } => s.queue(item, what)
-        .Picture { path, image, w, h } => {
+        .Picture { path, image, w, h, ms } => {
             let known = s.talks[now].size_of(path)
-            if s.pixels.view_of().find_index({ p => p.path == path }) is .Some(at) { s.pixels[at].image = image; s.pixels[at].w = w; s.pixels[at].h = h }
+            if s.pixels.view_of().find_index({ p => p.path == path }) is .Some(at) { s.pixels[at].image = image; s.pixels[at].w = w; s.pixels[at].h = h; s.pixels[at].ms = ms }
             if w > 0.0 && known != .Some((w, h)) {
                 let _ = s.talks[now].pictures.insert(path.clone(), (w, h))
                 for n in move std.mem.replace(mut s.talks[now].near, []) { if !n.shots.view_of().any({ shot => shot.path == path }) { s.talks[now].near.push(move n) } }
@@ -512,49 +519,37 @@ priv fn Screen.troubles(mut s: Screen, ix: u64, why: str) {
 pub fn Screen.attach(mut s: Screen, key: str, paths: [str]) {
     let .Some(ix) = s.talk_of(key) else { return }
     s.talks[ix].trouble = ""
-    for path in paths {
-        let id = s.expect(ix, base.one_line(base.printable(kit.text.file_name(path).to_owned()))) ?? return
-        s.outs.push(.CopyFile { id, path: path.clone() })
-    }
+    let taken = s.talks[ix].draft.attach(paths, mut s.files)
+    s.takes(ix, taken, paths.len())
 }
 
-/// One more file is on its way to the message in conversation `ix`: its number, unless the message is full.
-priv fn Screen.expect(mut s: Screen, ix: u64, name: str) -> Option<u64> {
-    let d = s.talks[ix].draft
-    if d.pictures.len() + d.coming + d.copying.len() >= MOST_FILES {
-        s.troubles(ix, TOO_MANY)
-        return .None
-    }
-    s.files += 1
-    s.talks[ix].draft.copying.push(kit.composer.Copying { id: s.files, name: name.clone() })
-    .Some(s.files)
+/// Has the files that were taken copied, and says when there were more.
+priv fn Screen.takes(mut s: Screen, ix: u64, taken: Vec<(u64, str)>, all: u64) {
+    for (id, path) in taken { s.outs.push(.CopyFile { id, path: path.clone() }) }
+    if taken.len() < all { s.troubles(ix, TOO_MANY) }
 }
 
-/// Another app writes what was dropped on conversation `ix` now. Until that is there, it stands as one file that is copied, so Return waits for
-/// it and the user can take it out.
+/// Another app writes what was dropped on conversation `ix` now.
 priv fn Screen.promised(mut s: Screen, ix: u64, drop: u64) {
     s.talks[ix].trouble = ""
-    if s.expect(ix, "File from another app") is .Some(id) { s.drops.push((drop, id)) }
+    if !s.talks[ix].draft.promised(drop, mut s.files) { s.troubles(ix, TOO_MANY) }
 }
 
 /// The files of a drop are there. False when nobody waits for them any more.
 priv fn Screen.written(mut s: Screen, drop: u64, paths: [str]) -> bool {
-    let of: Vec<u64> = [one.1 for one in s.drops if one.0 == drop]
-    s.drops.retain { one => one.0 != drop }
-    if of.is_empty() { return false }
-    let .Some(ix) = s.waits_for(of[0]) else { return false }
-    let left = [one.clone() for one in s.talks[ix].draft.copying if one.id != of[0]]
-    s.talks[ix].draft.copying = move left
-    s.attach(s.talks[ix].key.clone(), paths)
-    if paths.is_empty() { s.troubles(ix, PROMISED) }
-    // What Return asked for was with all of them.
-    if s.talks[ix].trouble != "" { s.talks[ix].draft.waiting = .None }
-    true
+    for ix in 0..s.talks.len() {
+        let .Some(taken) = s.talks[ix].draft.written(drop, paths, mut s.files) else { continue }
+        s.talks[ix].trouble = ""
+        s.takes(ix, taken, paths.len())
+        if paths.is_empty() { s.troubles(ix, PROMISED) }
+        return true
+    }
+    false
 }
 
 /// The conversation whose message file `id` is copied for.
 pub fn Screen.waits_for(s: Screen, id: u64) -> Option<u64> {
-    for ix in 0..s.talks.len() { for one in s.talks[ix].draft.copying { if one.id == id { return .Some(ix) } } }
+    for ix in 0..s.talks.len() { if s.talks[ix].draft.copying_name(id).is_some() { return .Some(ix) } }
     .None
 }
 
@@ -564,7 +559,7 @@ pub fn Screen.copied(mut s: Screen, id: u64, how: Result<str, str>) -> bool {
     match how {
         .Ok(path) => if s.talks[ix].draft.copied(id, .Some(path.clone())) is .Some(want) { s.send(ix, want is .Steer) }
         .Err(why) => {
-            for one in s.talks[ix].draft.copying.clone() { if one.id == id { s.troubles(ix, "${one.name} isn't attached. $why") } }
+            if s.talks[ix].draft.copying_name(id) is .Some(name) { s.troubles(ix, "$name isn't attached. $why") }
             let _ = s.talks[ix].draft.copied(id, .None)
         }
     }

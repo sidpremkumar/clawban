@@ -1,11 +1,81 @@
-/// How often the app starts its engine again. One that dies at once would else be started without end.
+/// How the app's engines did: how often one is started again, since one that dies at once would else be started without end, and when the
+/// next one has to be quiet (`engine/quiet.blood`). Only the app can count that: it knows which end was planned.
 namespace mac
 
-pub struct Starts { priv at_ms: Vec<i64> = [] }
+/// What stays from one run of the app to the next. A file that is missing is a new user's, and one that can't be read is trouble.
+priv const COUNT: str = "engine-starts.json"
+
+/// Why engines are started quiet.
+@derive(Copy, Eq, std.Json) enum Calm { Died, Unread, Unsaved }
+/// `deaths`: how many in a row ended by themselves. Nothing but the user takes `calm` away.
+@derive(Copy, Eq, std.Json) struct Count { deaths: u32 = 0, calm: Option<Calm> = .None }
+
+pub struct Starts {
+    priv at_ms: Vec<i64> = []
+    count: Count = Count {}
+    /// Since when the engine that runs is up.
+    priv up_ms: Option<i64> = .None
+}
 
 /// How long the first, second… start within `WITHIN_MS` waits. After the last the user has to ask for it.
 priv const PAUSES_MS: [i64; 5] = [0, 250, 1_000, 3_000, 8_000]
-priv const WITHIN_MS: i64 = 60_000
+priv const WITHIN_MS: i64 = 600_000
+/// An engine that ran this long was well.
+priv const WELL_MS: i64 = 600_000
+priv const MOST_DEATHS: u32 = 3
+
+fn Starts.open(folder: files.Folder) -> Starts needs { std.sys.Fs, files.Notes } {
+    let count: Count = try {
+        if folder.load_here(COUNT, 1_000)? is .Some(bytes) { std.json.decode<Count>(std.text.from_utf8_lossy(bytes))? } else { Count {} }
+    } catch { files.Failed { .. } | std.json.Bad { .. } => Count { calm: .Some(.Unread) } }
+    Starts { count }
+}
+
+/// When it can't be written, a count could be lost that the next start needs. So that one is quiet too. One that couldn't be read since only iCloud
+/// has it stays there, until the user ends the quiet.
+fn Starts.save(mut s: Starts, folder: files.Folder) needs { std.sys.Fs, std.sys.Random, files.Notes } {
+    if s.count.calm == .Some(.Unread) && (folder.is_away(COUNT) ?? false) { return }
+    let is_saved = (try folder.save(COUNT, std.json.encode<Count>(s.count))).is_ok()
+    if !is_saved && s.count.calm.is_none() { s.count.calm = .Some(.Unsaved) }
+}
+
+fn Starts.is_up(mut s: Starts, now_ms: i64) { s.up_ms = .Some(now_ms) }
+
+/// Whether the engine that runs has been well for long enough just now, so that the deaths before it count no more. That ends no quiet.
+fn Starts.heals(mut s: Starts, now_ms: i64) -> bool {
+    let .Some(up) = s.up_ms else { return false }
+    if s.count.deaths == 0 || now_ms - up < WELL_MS { return false }
+    s.count.deaths = 0
+    true
+}
+
+/// An engine ended that nobody asked to.
+fn Starts.died(mut s: Starts, now_ms: i64) {
+    let _ = s.heals(now_ms)
+    s.up_ms = .None
+    s.count.deaths += 1
+    if s.count.deaths >= MOST_DEATHS && s.count.calm.is_none() { s.count.calm = .Some(.Died) }
+}
+
+/// The user wants an ordinary start. When that can't be written down it stays quiet, and [[Starts.why_quiet]] says so.
+fn Starts.leaves_quiet(mut s: Starts, folder: files.Folder) needs { std.sys.Fs, std.sys.Random, files.Notes } {
+    s.count = Count {}
+    s.at_ms.clear()
+    s.save(folder)
+}
+
+/// For the line over every board, or "". `says` is whether the engine that is there calls itself quiet, and that counts: the app may be a new one
+/// beside a quiet engine, or know of trouble that only the next start will hear of. `.None` without an engine.
+fn Starts.why_quiet(s: Starts, says: Option<bool>) -> str {
+    if says == .Some(false) || (says.is_none() && s.count.calm.is_none()) { return "" }
+    let why = match s.count.calm {
+        .None => "Something was wrong with Clawban's engine"
+        .Some(.Died) => "Clawban's engine ended by itself three times in a row"
+        .Some(.Unread) => "Clawban can't read how its engine did the last times"
+        .Some(.Unsaved) => "Clawban can't write down how its engine does; the disk may be full"
+    }
+    "$why. So it is quiet now: you can read your boards, and nothing is changed, sent or started."
+}
 
 /// How long to wait before the next one, or `.None` when there were too many. `now_ms` is of a clock that never goes back.
 fn Starts.next(mut s: Starts, now_ms: i64) -> Option<i64> {
@@ -16,12 +86,14 @@ fn Starts.next(mut s: Starts, now_ms: i64) -> Option<i64> {
     .Some(wait)
 }
 
+fn now_ms() -> i64 needs { std.sys.Clock } { (std.sys.Clock.now() / 1_000_000).to_i64() }
+
 /// Before each start: how many milliseconds to wait. After the last one nobody but the user has it started, so then they count anew.
 fn pause_ms(starts: Shared<std.sync.Mutex<Starts>>) -> i64 needs { std.sys.Clock } fails { data.Refused } {
-    let now_ms = (std.sys.Clock.now() / 1_000_000).to_i64()
-    let .Some(wait) = Shared.with_mutex(starts) { mut s => s.next(now_ms) } else {
+    let now = now_ms()
+    let .Some(wait) = Shared.with_mutex(starts) { mut s => s.next(now) } else {
         Shared.with_mutex(starts) { mut s => s.at_ms.clear() }
-        fail data.Refused { why: "Clawban's engine stopped several times in a row." }
+        fail data.Refused { why: "Clawban's engine ended by itself several times in ten minutes, so it isn't started again until you ask for it." }
     }
     wait
 }

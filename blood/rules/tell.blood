@@ -46,7 +46,7 @@ priv fn tell(
                 }
             }
             .MissionMate(mission) => {
-                if by == .Agent { said = question(words, "the mate of mission \"$title\" on \"${boards.boards[b].value.name}\"", now)? } else {
+                if by == .Agent { said = question(words, "the mate of mission \"${base.noted(title)}\" on \"${base.noted(boards.boards[b].value.name)}\"", now)? } else {
                     if by != (data.Caller.Captain { board: id }) { fail no("Only the captain of its board tells a mission's mate. A mate reports with a note on the board.") }
                     let short: str = first_chars(words, NOTE_LIMIT)
                     leave(mut boards.boards[b].value, CAPTAIN, .Some("mission mate: $title"), .Some(mission), short, now)?
@@ -55,7 +55,7 @@ priv fn tell(
             }
             .Captain => {
                 if by != .Agent { fail no("Asking a captain is for chats with the user, such as a review, and not for a board's own agents.") }
-                said = question(words, "\"${boards.boards[b].value.name}\"'s captain", now)?
+                said = question(words, "\"${base.noted(boards.boards[b].value.name)}\"'s captain", now)?
             }
         }
     }
@@ -66,7 +66,7 @@ priv fn tell(
 priv fn from_card(boards: data.Workspace, id: base.Id<base.of.Card>, words: str, now: data.Now) -> str fails { data.Refused } {
     let title: str = boards.cards[card_at(boards, id)?].value.title.clone()
     let fence: base.Fence = a_fence(now)?
-    "[Clawban] The agent of the card ${fence.inline(title)} (clawban://card/${id.text()}) writes: ${fence.inline(first_chars(words, NOTE_LIMIT))}\n${fence.instruction()}"
+    "[Clawban] The agent of the card ${fence.inline(base.noted(title))} (clawban://card/${id.text()}) writes: ${fence.inline(first_chars(words, NOTE_LIMIT))}\n${fence.instruction()}"
 }
 
 priv fn question(words: str, whom: str, now: data.Now) -> str fails { data.Refused } {
@@ -84,7 +84,7 @@ priv fn settle_named(mut board: data.Board, message: str, by: data.Caller, at: b
         let id: str = first_chars(parts[i].trim_start(), 9)
         let item: base.TextId<base.of.InboxItem> = base.TextId<base.of.InboxItem> { text: id }
         let at_item: u64 = board.inbox.find_index({ old => old.value.id == item && old.value.resolved_at.is_none() }) ?? { continue }
-        settle(mut board, at_item, "${agent_name(by)}: ${cap(one_line(message), SETTLED_WITH)}", at)
+        settle(mut board, at_item, "${agent_name(by)}: ${base.noted(message, SETTLED_WITH)}", at)
         sent_by(mut board, item, by, true)
     }
 }
@@ -102,7 +102,7 @@ priv fn notify_user(boards: data.Workspace, asked: data.CrewCommand, by: data.Ca
     if by is .MissionMate { board: on, mission: its } { if board == .Some(on) && mission_of(boards, on, its).is_some() { own = .Some(its) } }
     if card is .Some(id) {
         let about: view data.Card = boards.cards[card_at(boards, id)?].value
-        words = "${if data.issue_of(about) is .Some(link) { "${link.value.identifier} " } else { "" }}${about.title} — $words"
+        words = "${label(about)} — $words"
     }
     let named: str = title.trim().clone()
     if named.is_empty() {

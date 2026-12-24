@@ -72,10 +72,11 @@ layer NoLinear(is_quick: bool): outside.Linear needs { std.sys.Stdio, std.sys.Cl
     fn save_milestone(project: str, milestone: Option<str>, name: str, text: str) -> data.Named fails { outside.Failed } { fail nothing() }
     fn new_project(name: str, text: Option<str>, teams: Vec<str>) -> data.Named fails { outside.Failed } { fail nothing() }
     fn who() -> str fails { outside.Failed } { fail nothing() }
+    fn opens(url: str, links: data.SettingsLinks, home: str) -> data.Opening { data.Opening {} }
 }
 layer NoRepos: outside.Repos, outside.RexHooks, outside.Restarts, engine.Passes, engine.SettingUp, engine.Drawer {
     fn draw(errand: engine.Errand) -> data.Drawn fails { outside.Failed } { fail nothing() }
-    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>) {}
+    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses_rex: bool) {}
     fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } { fail nothing() }
     fn repo(folder: str) -> outside.Repo fails { outside.Failed } { fail nothing() }
     fn make(folder: str, branch: str, base_branch: str, kind: data.WorktreeKind, allowed: Option<str>) -> outside.Made fails { outside.Failed } { fail nothing() }
@@ -124,7 +125,7 @@ priv fn begin() -> u8 needs { Needs } {
             let _ = (try std.sys.Stdio.write_out(engine.main.said(why))).is_ok()
             return 1
         } }
-        let folders: Vec<files.Folder> = Shared.with_mutex(b.held) { mut h => try { [h.inner(.Logs)?, h.inner(.Tokens)?] } catch { files.Failed { .. } => [] } }
+        let folders: Vec<files.Folder> = Shared.with_mutex(b.held) { mut h => try { [h.inner(.Logs)?, h.inner(.Tokens)?, h.inner(.States)?, h.inner(.Prompts)?] } catch { files.Failed { .. } => [] } }
         let secrets: keys.Redactor = keys.Redactor.new()
         let tokens: Shared<std.sync.Mutex<engine.Tokens>> = Shared.new_mutex<engine.Tokens>(engine.Tokens.open(folders[1], mut secrets))
         defer Shared.release_mutex<engine.Tokens>(move tokens)
@@ -138,7 +139,9 @@ priv fn begin() -> u8 needs { Needs } {
         defer denied.release()
         provide { engine.KnownBearers(tokens, redactor, denied), engine.InStore(b.place, b.held), engine.Callers(engine.Own.read()), engine.Inside(b.desk.door, b.desk.bell), engine.InPosts(b.desk.door, b.desk.bell), engine.InChairs(b.desk.door, b.desk.bell), NoAgents, NoGitHub, NoGrafana, NoFiles, NoLinear(std.sys.Env.var("WITH_SERVER").is_some()), NoRepos, NoRex, NoWeb, NoKeys, engine.InLates(b.desk.door, b.desk.bell), engine.InPocket(b.pocket) } {
             provide { engine.Downloaded, engine.InKeeps(b.desk.door, b.desk.bell), engine.main.InCarries, engine.InWorks(b.works.todo, b.works.bell), engine.InJobs(b.works.todo, b.works.rings, b.works.bell) } {
-                engine.main.run(mut b, engine.main.open_up(""), engine.Homes { home: std.sys.Env.var("HOME") ?? "" }, std.sys.Env.var("WITH_SERVER").is_some(), denials, panes, redactor, folders[0])
+                let home: str = std.sys.Env.var("HOME") ?? ""
+                let places: rex.Places = rex.Places { states: folders[2].clone(), prompts: folders[3].clone(), logs: folders[0].clone(), home: home.clone() }
+                engine.main.run(mut b, engine.main.open_up(), engine.Homes { home }, std.sys.Env.var("WITH_SERVER").is_some(), denials, panes, redactor, places)
             }
         }
         b.release()

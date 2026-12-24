@@ -71,7 +71,8 @@ priv fn notify_user(call: Call) -> Said needs { data.Engine } fails { data.Refus
     let next: str = if kind == .Update { "" } else {
         " Now ask it with your question tool (AskUserQuestion) so they can pick an answer, or else stop and wait for their reply in this thread; don't act on it yet."
     }
-    said("${with_notes("Notified the user.", answer)}${if link is .Some(to) { " ${open_in_clawban(to)}" } else { "" }}$next", NotifiedInfo { kind: named })?
+    let words: str = if is_dry(answer) { dry("the user would have been notified") } else { "Notified the user." }
+    said("${with_notes(words, answer)}${if link is .Some(to) { " ${open_in_clawban(to)}" } else { "" }}$next", NotifiedInfo { kind: named })?
 }
 
 priv fn tell_minion(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {

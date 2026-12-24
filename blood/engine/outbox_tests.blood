@@ -153,7 +153,7 @@ test "a message goes to whoever has the seat then, and is given up when nobody h
 test "a message whose board or mission is gone is given up, shown for a day and forgotten" {
     provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
         let o: Owner = opened("one")?
-        put_down(mut o.boards.value.outbox, "m", HOME, .MissionMate(base.Id<base.of.Mission> { uuid: std.Uuid { hi: 4, lo: 1 } }), .None, "one", [], AT)
+        let _ = put_down(mut o.boards.value.outbox, "m", HOME, .MissionMate(base.Id<base.of.Mission> { uuid: std.Uuid { hi: 4, lo: 1 } }), .None, "one", [], AT)
         assert o.due(AT).is_empty() && troubles(o)? == ["A message didn't reach the mission mate of Garden: the mission is gone."]
         seat_somebody(mut o)
         let _ = o.act(asking("a", "tell two"), AT)?
@@ -247,12 +247,12 @@ test "a card that goes hands-off takes back only its own lines, and not what is 
         let o: Owner = opened("one")?
         seat_somebody(mut o)
         o.boards.value.boards[0].value.minion = o.boards.value.boards[0].value.captain.clone()
-        put_down(mut o.boards.value.outbox, "out", HOME, .Captain, .Some(FIRST), "on its way", [], AT)
+        let _ = put_down(mut o.boards.value.outbox, "out", HOME, .Captain, .Some(FIRST), "on its way", [], AT)
         assert o.due(AT).len() == 1
         // This one through the rules, which say what card it is about.
         let _ = o.act(asking("t", "tell ours"), AT)?
         for (seat, card, text) in [(data.Seat.Captain, SECOND, "theirs"), (.Minion, FIRST, "alone")] {
-            put_down(mut o.boards.value.outbox, text.clone(), HOME, seat, .Some(card), text, [], AT)
+            let _ = put_down(mut o.boards.value.outbox, text.clone(), HOME, seat, .Some(card), text, [], AT)
         }
         let _ = o.act(asking("a", "take"), AT)?
         assert texts(o) == ["on its way", "theirs"] && letters(opened("two")?).len() == 2

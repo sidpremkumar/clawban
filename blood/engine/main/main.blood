@@ -36,13 +36,13 @@ priv fn refused(why: data.Refused) -> u8 needs { std.sys.Stdio } {
 /// What the live services keep between two calls, and where they keep files.
 linear struct Own {
     /// `claude` is `$CLAUDE_CONFIG_DIR`, and `grafana` the address in the settings.
-    is_real: bool, home: str, bridge: Option<str>, claude: Option<str>, grafana: Shared<std.sync.Mutex<str>>, theme: Shared<std.sync.Mutex<themes.Follower>>, folder: files.Folder, logs: files.Folder, places: rex.Places, hook: rex.Setup, mac: work.Mac
+    is_real: bool, home: str, bridge: Option<str>, claude: Option<str>, grafana: Shared<std.sync.Mutex<str>>, theme: Shared<std.sync.Mutex<themes.Follower>>, folder: files.Folder, places: rex.Places, hook: rex.Setup, mac: work.Mac
     redactor: Shared<std.sync.Mutex<keys.Redactor>>, tokens: Shared<std.sync.Mutex<engine.Tokens>>, denials: std.sync.Channel<data.Denial>, denied: std.sync.Sink<data.Denial>
     threads: Shared<std.sync.Mutex<t3.Known>>, panes: Shared<std.sync.Mutex<rex.Known>>, ear: Shared<std.sync.Mutex<rex.Ear>>, restarts: Shared<std.sync.Mutex<Map<str, data.Restarted>>>
     followed: Shared<std.sync.Mutex<Map<u64, work.Followed>>>, github: Shared<std.sync.Mutex<github.Held>>, signing_in: Shared<std.sync.Mutex<engine.SignIns>>
 }
 
-fn Own.of(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>) -> Own needs { std.sys.Fs, std.sys.Env, engine.Codes, work.Sys } fails { data.Refused } {
+fn Own.of(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>) -> Own needs { std.sys.Fs, std.sys.Env, engine.Codes, work.Sys, files.Notes } fails { data.Refused } {
     let (is_real, home): (bool, str) = (is_real(engine.own_program() ?? "")?, std.sys.Env.var("HOME") ?? "")
     let beside: str = engine.own_folder() ?? { fail data.Refused { why: "macOS doesn't say where Clawban's engine lies." } }
     let found: Result<Vec<files.Folder>, files.Failed> = Shared.with_mutex(held) { mut h =>
@@ -53,10 +53,11 @@ fn Own.of(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>) -> Own n
     let tokens: engine.Tokens = engine.Tokens.open(folders[4], mut redactor)
     // With a list that can't be read no agent at work could use Clawban's tools, and nobody would see why. One bad token stops nothing.
     let troubles: Vec<data.Refused> = tokens.troubles()
-    if tokens.blocks().is_empty() && !troubles.is_empty() { fail troubles[0].clone() }
+    // One that iCloud hasn't brought yet isn't broken: the user reads of it in Settings.
+    if tokens.blocks().is_empty() && troubles.find({ why => !why.why.contains(files.AWAY) }) is .Some(why) { fail why.clone() }
     let denials: std.sync.Channel<data.Denial> = std.sync.Channel.new<data.Denial>(64)
     Own {
-        is_real, bridge: bridge_of(beside, is_real), folder: folders[0].clone(), logs: folders[1].clone(), hook: hook_of(beside, place, home), mac: work.Mac.here()
+        is_real, bridge: bridge_of(beside, is_real), folder: folders[0].clone(), hook: hook_of(beside, place, home), mac: work.Mac.here()
         places: rex.Places { states: folders[2].clone(), prompts: folders[3].clone(), logs: folders[1].clone(), home: home.clone() }
         redactor: Shared.new_mutex<keys.Redactor>(redactor), tokens: Shared.new_mutex<engine.Tokens>(tokens), denied: denials.sink(), denials: move denials
         threads: Shared.new_mutex<t3.Known>(t3.Known.new("$home/.t3")), panes: Shared.new_mutex<rex.Known>(rex.Known.new()), ear: Shared.new_mutex<rex.Ear>(rex.Ear.new()), restarts: Shared.new_mutex<Map<str, data.Restarted>>(Map.new())
@@ -113,22 +114,28 @@ priv fn serve(mut b: Begun, o: Own) needs { Mac, engine.Rules, engine.Pictures, 
     provide { web.Names.Live, web.AppleSockets, work.ThisMac(o.mac, o.followed) } { provide { web.Apple } {
         b.server.owner.is_dry_run = !o.is_real
         b.server.owner.bridge = o.bridge.clone() ?? ""
-        if b.server.owner.is_dry_run { provide { outside.DryRun } { serve_over(mut b, o) } } else { serve_over(mut b, o) }
+        if (Acts { is_real: o.is_real, is_quiet: b.server.owner.is_quiet }).wall() is .Some(wall) { provide { outside.DryRun(wall) } { serve_over(mut b, o) } } else { serve_over(mut b, o) }
     } } }
 }
+
+/// What stands before all that is outside. A quiet engine has one in the installed app too: whatever `Owner.hushed` didn't stop, such as noting an
+/// address or renewing a sign-in, ends there.
+fn Acts.wall(a: Acts) -> Option<outside.Wall> { if a.is_quiet { .Some(.Quiet) } else if a.is_real { .None } else { .Some(.Dry) } }
+@derive(Copy) struct Acts { is_real: bool, is_quiet: bool }
 
 bundle System = { outside.Web, outside.Sockets, outside.Programs, outside.Others, outside.Secrets, outside.Desktop, outside.Accounts }
 
 /// All that reaches anything outside does it through `System`, so nothing gets past a dry run.
 priv fn serve_over(mut b: Begun, o: Own) needs { Mac, System, engine.Rules, engine.Pictures, engine.Zone, outside.Hashes, files.Notes } {
     let grafana: str = b.server.owner.settings.value.grafana.value.url.clone()
-    let first: Opened = open_up(grafana)
+    let first: Opened = open_up()
     Shared.with_mutex(o.grafana) { mut address => address = grafana.clone() }
     provide { engine.Inside(b.desk.door, b.desk.bell), engine.InPosts(b.desk.door, b.desk.bell), KeptRestarts(o.folder, o.restarts), engine.InTokens(o.tokens, o.redactor), engine.InChairs(b.desk.door, b.desk.bell), engine.InLates(b.desk.door, b.desk.bell), engine.InPocket(b.pocket), engine.InT3(o.theme), rex.Hooks(o.hook), rex.Stirring(o.panes, o.ear) } {
     provide { github.Gh(o.github), github.OwnGrafana(o.grafana), work.Checkouts(o.home), t3.T3(o.threads, o.redactor, "${o.home}/.t3"), linear.Live, mcp.Registered(mcp.Registration { bridge: o.bridge.clone(), home: o.home.clone() }) } {
-    provide { engine.Downloaded, WithRex(o.panes, o.redactor, o.places), OwnAccounts(o.home, o.redactor, o.signing_in), engine.InStore(b.place, b.held), engine.InKeeps(b.desk.door, b.desk.bell) } {
-    provide { Follows(o.grafana), engine.InDrawer(b.desk.door, b.desk.bell, engine.user_home() ?? ""), engine.InSettingUp(b.desk.door, b.desk.bell, b.place.path(), o.signing_in) } {
+    provide { engine.Downloaded, WithRex(o.panes, o.redactor, o.places), OwnAccounts(o.home, o.redactor, o.signing_in), engine.InStore(b.place, b.held) } {
+    provide { EndsTokens(o.tokens, o.redactor, since(b.server.owner)) } { provide { engine.InKeeps(b.desk.door, b.desk.bell) } {
+    provide { Follows(o.grafana), WithTokens(o.tokens, o.redactor), engine.InDrawer(b.desk.door, b.desk.bell, engine.user_home() ?? ""), engine.InSettingUp(b.desk.door, b.desk.bell, b.place.path(), o.signing_in) } {
     provide { InCarries, engine.Callers(engine.Own.read()), engine.KnownBearers(o.tokens, o.redactor, o.denied), engine.InWorks(b.works.todo, b.works.bell), engine.InJobs(b.works.todo, b.works.rings, b.works.bell) } {
-        run(mut b, first, engine.Homes { home: o.home.clone(), claude: o.claude.clone() }, true, o.denials, o.panes, o.redactor, o.logs)
-    } } } } }
+        run(mut b, first, engine.Homes { home: o.home.clone(), claude: o.claude.clone() }, true, o.denials, o.panes, o.redactor, o.places)
+    } } } } } } }
 }

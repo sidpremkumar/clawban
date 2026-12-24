@@ -5,16 +5,18 @@ namespace engine
 const NOT_YET: str = "Clawban's engine can't do that yet."
 const ONLY_THE_USER: str = "Only the user changes how Clawban is set up."
 
-/// Changes the settings that `asks` change, and gives what came of each, by its place. Every other ask is left out.
+/// Changes the settings that `asks` change, saves again where one asks for that, and gives what came of each, by its place. Every other ask is left out.
 ///
 /// The memory follows the disk: when a save fails that one is refused, and everybody goes on with the settings as they were.
 fn Owner.choose(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Map<u64, Result<data.Answer, data.Refused>> needs { data.BoardRules, Keeper } {
     let out: Map<u64, Result<data.Answer, data.Refused>> = Map.new()
     for i in 0..asks.len() {
-        if asks[i].command is .App(.Set { key, value }) {
-            let came: Result<(), data.Refused> = if asks[i].by == .User { try o.set(key, value, at) } else { .Err(data.Refused { why: "Only the user changes a setting." }) }
-            out.insert(i, match came { .Ok(_) => .Ok(data.Answer { made: [], notes: [] }), .Err(why) => .Err(why.clone()) })
+        let came: Result<Vec<str>, data.Refused> = match asks[i].command {
+            .App(.Set { key, value }) => if asks[i].by == .User { try { o.set(key, value, at)?; [] } } else { .Err(data.Refused { why: "Only the user changes a setting." }) }
+            .App(.SaveAgain) => if asks[i].by == .User { try o.save_again(at) } else { .Err(data.Refused { why: ONLY_THE_USER.clone() }) }
+            _ => continue
         }
+        out.insert(i, match came { .Ok(notes) => .Ok(data.Answer { made: [], notes: notes.clone() }), .Err(why) => .Err(why.clone()) })
     }
     out
 }
@@ -25,7 +27,7 @@ priv fn Owner.set(mut o: Owner, key: str, value: str, at: base.Moment) needs { d
     if next == o.settings { return }
     may_start_with(o.settings.value, next.value)?
     if (try Keeper.save_settings(o.home, next, at)) is .Err(why) {
-        o.settings_trouble = .Some(data.Trouble { since: if o.settings_trouble is .Some(old) { old.since } else { at }, text: why.why.clone() })
+        o.settings_trouble = .Some(still(o.settings_trouble, why, at))
         o.tell([.Health])
         fail why
     }
@@ -39,6 +41,38 @@ priv fn Owner.set(mut o: Owner, key: str, value: str, at: base.Moment) needs { d
     o.tell([.Settings])
     if o.settings_trouble.take().is_some() { o.tell([.Health]) }
     if o.sidebar_changed() { o.tell([.Boards]) }
+}
+
+/// A save that failed: since when, and why the last time.
+priv fn still(was: Option<data.Trouble>, why: data.Refused, at: base.Moment) -> data.Trouble { data.Trouble { since: if was is .Some(old) { old.since } else { at }, text: why.why.clone(), in_files: true } }
+
+/// The boards and the settings as they are in memory, put on the disk again where that failed last time. The one doesn't wait for the other.
+/// Says what no save mends, so that nobody takes it for mended.
+priv fn Owner.save_again(mut o: Owner, at: base.Moment) -> Vec<str> needs { Keeper } fails { data.Refused } {
+    let stays: Vec<str> = []
+    if o.left_behind is .Some(_) { stays.push("What an older Clawban left is tried again when Clawban's engine starts next.") }
+    if o.without_notes is .Some(_) { stays.push("The disk with your boards still can't mark what Clawban wrote, and saving again doesn't change that.") }
+    if o.trouble.is_none() && o.settings_trouble.is_none() {
+        if stays.is_empty() { return stays }
+        fail data.Refused { why: std.text.join(stays, " ") }
+    }
+    let failed: Option<data.Refused> = .None
+    if o.trouble.is_some() {
+        let came = try Keeper.save(o.home, o.boards)
+        o.trouble = if came is .Err(why) { .Some(still(o.trouble, why, at)) } else { .None }
+        failed = came.err()
+    }
+    if o.settings_trouble.is_some() {
+        let came = try Keeper.save_settings(o.home, o.settings, at)
+        o.settings_trouble = if came is .Err(why) { .Some(still(o.settings_trouble, why, at)) } else { .None }
+        if came is .Err(why) && failed is .None { failed = .Some(why) }
+    }
+    o.tell([.Health])
+    if failed is .Some(why) { fail why }
+    if stays.is_empty() { return stays }
+    let out: Vec<str> = ["Your boards and settings are saved again."]
+    out.append_move(stays)
+    out
 }
 
 /// An agent never starts with what `rex.allowed` leaves out, so nothing of that is added to the settings. What is there already may stay or go.
@@ -91,7 +125,7 @@ fn with_setting(settings: json.Kept<data.Settings>, key: str, value: str) -> jso
 }
 
 /// The page of the settings. No key or token is in it, not even a part of one.
-fn Owner.settings_page(o: Owner) -> data.SettingsPage { data.SettingsPage { needs: o.needs.clone(), hooks: o.hooks.clone(), tools: o.tools.clone(), bridge: o.bridge.clone(), services: o.services(), board_actions: o.board_actions(), ready: o.ready_now(), settings: o.settings.value.clone() } }
+fn Owner.settings_page(o: Owner) -> data.SettingsPage { data.SettingsPage { needs: o.needs.clone(), hooks: o.hooks.clone(), tools: o.tools.clone(), bridge: o.bridge.clone(), services: o.services(), board_actions: o.board_actions(), ready: o.ready_now(), confirms_grafana: o.confirms_grafana(), settings: o.settings.value.clone() } }
 
 /// Those of the first board with its own, until the user set a list for all.
 priv fn Owner.board_actions(o: Owner) -> Vec<json.Kept<data.ReviewAction>> {
@@ -102,6 +136,9 @@ priv fn Owner.board_actions(o: Owner) -> Vec<json.Kept<data.ReviewAction>> {
 
 /// There is a token for Grafana, and it is for another server than the saved one.
 priv fn Owner.is_token_elsewhere(o: Owner) -> bool { (o.ready.lookup(data.GRAFANA_TOKEN) ?? false) && !base.is_same_server(o.grafana_for, o.settings.value.grafana.value.url) }
+
+/// Nobody said yet which server it is for, and there is an address that the user can say so of.
+priv fn Owner.confirms_grafana(o: Owner) -> bool { o.is_token_elsewhere() && o.grafana_for == "" && base.web_address(o.settings.value.grafana.value.url).is_some() }
 
 /// Which secrets there are to use.
 priv fn Owner.ready_now(o: Owner) -> Map<str, bool> {
@@ -115,7 +152,7 @@ fn Owner.services(o: Owner) -> Vec<data.ServiceRow> {
     let rex: data.ServiceState = if o.settings.value.rex.value.enabled { .Unchecked } else { .Off }
     let grafana: data.ServiceState = if o.settings.value.grafana.value.url.is_empty() { .Off } else { .Unchecked }
     let states: Vec<(data.Service, data.ServiceState)> = [(.T3, .Unchecked), (.Rex, rex), (.Linear, .Unchecked), (.Grafana, grafana)]
-    [if service == .Grafana && state != .Off && o.is_token_elsewhere() { data.ServiceRow { service, state: .NeedsSetup, says: "The token was entered for another address. Enter it again to use it here." } } else if state == .Off { data.ServiceRow { service, state } } else { o.stood.find({ row => row.service == service }) ?? data.ServiceRow { service, state } } for (service, state) in states]
+    [if service == .Grafana && state != .Off && o.is_token_elsewhere() { data.ServiceRow { service, state: .NeedsSetup, says: if o.confirms_grafana() { "The saved token is used once you confirm its address." } else { "The token was entered for another address. Enter it again to use it here." } } } else if state == .Off { data.ServiceRow { service, state } } else { o.stood.find({ row => row.service == service }) ?? data.ServiceRow { service, state } } for (service, state) in states]
 }
 
 /// What the foot of the sidebar shows.

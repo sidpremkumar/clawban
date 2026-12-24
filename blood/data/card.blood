@@ -224,6 +224,8 @@ pub fn Agent.own_worktree(agent: Agent) -> Option<str> {
 /// Its run goes on, or is about to.
 pub fn AgentStatus.is_active(status: AgentStatus) -> bool { status is .Preparing | .Queued | .Starting | .Running }
 
+/// Why a worktree wasn't removed, by which a screen knows that the user may take it away all the same, with `keep_forks`.
+pub const HAS_FORKS: str = "The worktree stays, since other clones were made from it."
 /// What an agent of T3 has as its failure when T3 gave no reason. A card doesn't repeat it.
 pub const NO_DETAILS: str = "The agent's run failed in T3 (no error details)."
 
@@ -383,6 +385,12 @@ pub fn pull_parts(url: str) -> Option<(str, u64)> {
     let known: u64 = parsed ?? { return .None }
     .Some(("${parts[2]}/${parts[3]}", known))
 }
+
+/// Whether a text is the address of a pull request and nothing else.
+pub fn is_pull(text: str) -> bool { pull_parts(text).is_some() && !text.contains(" ") && !text.contains("\n") }
+
+/// A pull request as a review board names it: `acme/garden#7`.
+pub fn pull_name(url: str) -> Option<str> { if pull_parts(url) is .Some((repo, number)) { .Some("$repo#$number") } else { .None } }
 
 /// Whether a text is the name of a Linear issue, such as `ENG-123`. An underscore may be in it, as in Linear's own search.
 /// Never loosen it: `linear.donzo_task` puts such a name into the text of an SQL question, and nothing else keeps a quote out of that.

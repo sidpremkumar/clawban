@@ -268,19 +268,23 @@ test "an action with many steps ends within 75 seconds and begins none it can't 
 
 test "a thread is shown in T3's app, or in the browser without it" {
     provide { std.sys.Host, Sqlite, Writer } {
-        let link = "https://app.t3.codes/threads/e/t"
-        let here = went(World { ran: [told(link)], apps: [APP] }, "", "t", .Show)?
+        let threads = "https://app.t3.codes/threads/11111111-2222-4333-8444-555555555555"
+        let link = "$threads/t"
+        let here = went(World { ran: [told(link)], apps: [data.T3_BUNDLE] }, "", "t", .Show)?
         assert here.failed.is_none() && here.said == ["t3 thread show --messages 1 --json t < "]
-        assert here.wishes.len() == 2 && here.wishes[1] == wish(link, .Some(APP))
+        assert here.wishes == [wish(link, .Some(data.T3_BUNDLE))]
         let without = went(World { ran: [told(link)] }, "", "t", .Show)?
-        assert without.failed.is_none() && without.wishes.len() == 2 && without.wishes[1] == wish(link, .None)
-        // Nothing but a web address is opened, and a dry run opens nothing though it may look.
-        for odd in ["", "file:///etc/passwd", "t3-thread://t", "https://", "https:///x"] {
-            let no = went(World { ran: [told(odd)], apps: [APP] }, "", "t", .Show)?
+        assert without.failed.is_none() && without.wishes == [wish(link, .Some(data.T3_BUNDLE)), wish(link, .None)]
+        // What is opened is put together anew, not what T3 wrote.
+        let colon = went(World { ran: [told("$threads/mcp:t")], apps: [data.T3_BUNDLE] }, "", "mcp:t", .Show)?
+        assert colon.wishes == [wish("$threads/mcp%3At", .Some(data.T3_BUNDLE))]
+        // Nothing but that thread's page is opened, and a dry run opens nothing though it may look.
+        for odd in ["", "file:///etc/passwd", "t3-thread://t", "https://", "https://example.com/a", "$threads/other", "$link?a=b"] {
+            let no = went(World { ran: [told(odd)], apps: [data.T3_BUNDLE] }, "", "t", .Show)?
             assert failure_of(no).fault == .Refused && no.wishes.is_empty()
         }
-        let dry = went(World { ran: [told(link)], apps: [APP], dry: true }, "", "t", .Show)?
-        assert failure_of(dry).fault == .DryRun && dry.said.len() == 1 && dry.wishes.len() == 1
+        let dry = went(World { ran: [told(link)], apps: [data.T3_BUNDLE], dry: true }, "", "t", .Show)?
+        assert failure_of(dry).fault == .DryRun && dry.said.len() == 1 && dry.wishes.is_empty()
     }
 }
 

@@ -324,9 +324,9 @@ impl shell.App<Win, Msg> for Scenes {
             .QuitAsked | .CloseAsked { .. } => .Some(.Quit)
             .Seen { seen, .. } => .Some(.Chat { it: .Seen { seen } })
             .System { is } => .Some(.System { bars: is.bars, less_motion: is.less_motion })
-            .Picture { id, image, w, h, .. } => s.pictured(id, .Some(image), w.to_f32(), h.to_f32())
-            .NoPicture { id, .. } => s.pictured(id, .None, 0.0, 0.0)
-            .Files { .. } | .Folder { .. } | .Front { .. } | .Key { .. } | .Reopened => .None
+            .Picture { id, image, w, h, ms, .. } => s.pictured(id, .Some(image), w.to_f32(), h.to_f32(), ms)
+            .NoPicture { id, .. } => s.pictured(id, .None, 0.0, 0.0, 0)
+            .Files { .. } | .Pasted { .. } | .Folder { .. } | .PictureFile { .. } | .Front { .. } | .Key { .. } | .Reopened | .Stepped { .. } => .None
             .Page { slot, it, .. } => .Some(.Page { slot, it: it.clone() })
         }
     }

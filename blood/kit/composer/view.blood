@@ -7,6 +7,10 @@ priv const HIGH: f32 = 140.0
 /// Room round a code block's own box. AppKit's view is this much wider than the text on both sides.
 pub const BLOCK_ROOM: f32 = 6.0
 
+/// Added to a box's slot, it is the slot that takes what is dropped beside the box (`ZONE` in shell/native/composer.m). Whoever draws
+/// a chat puts it over the messages.
+pub const DROPS: u32 = 0x8000_0000
+
 /// What the button in the corner does.
 @derive(Copy, Eq, Show)
 pub enum SendButton {
@@ -48,9 +52,7 @@ pub fn Draft.draw<Msg>(d: Draft, key: str, dress: Dress, t: kit.Theme, mut v: ui
         v.row("tools", ui.Box { gap: 4.0, align: .Center, pad: ui.Insets.xy(BLOCK_ROOM, 0.0) }) { mut v =>
             v.row("left", ui.Box { gap: 4.0, align: .Center }) { mut v => tools(mut v) }
             if !d.is_ready() {
-                let what = if d.copying.is_empty() { "picture" } else if d.copying.len() == 1 { "file" } else { "files" }
-                let says = if d.waiting.is_some() { "Sends once the $what ${if what == "files" { "are" } else { "is" }} ready…" } else { "Adding the $what…" }
-                v.text("coming", says, v.style(ui.Style { font: t.font(.Meta), color: .Some(t.color(.TextDim)) }))
+                v.text("coming", d.coming_line("Sends"), v.style(ui.Style { font: t.font(.Meta), color: .Some(t.color(.TextDim)) }))
             }
             // Return waits for them by itself.
             draw_send(dress, d.is_ready(), t, mut v, on)
@@ -58,10 +60,16 @@ pub fn Draft.draw<Msg>(d: Draft, key: str, dress: Dress, t: kit.Theme, mut v: ui
     }
 }
 
+/// What is on its way, and that Return waits for it: `does` says what comes after.
+pub fn Draft.coming_line(d: Draft, does: str) -> str {
+    let what = if d.copying.is_empty() { "picture" } else if d.copying.len() == 1 { "file" } else { "files" }
+    if d.waiting.is_some() { "$does once the $what ${if what == "files" { "are" } else { "is" }} ready…" } else { "Adding the $what…" }
+}
+
 /// A `plain` box: only its frame and the text, at least `lines` lines high.
 pub fn Draft.draw_plain<Msg>(d: Draft, key: str, slot: u32, lines: u32, t: kit.Theme, mut v: ui.View<Msg>, move focus: Msg) {
     let least = t.scaled(kit.TextRole.Body.points(t.device)) * 1.35 * lines.to_f32()
-    let frame = v.style(ui.Style { bg: .Some(t.color(.Canvas)), border: .Some(t.color(if d.focused { .FocusRing } else { .HairlineStrong })), border_w: 1.0, radius: kit.RADIUS_MD })
+    let frame = v.style(ui.Style { bg: .Some(t.color(.Canvas)), border: .Some(t.color(if d.dropping { .Accent } else if d.focused { .FocusRing } else { .HairlineStrong })), border_w: if d.dropping { 2.0 } else { 1.0 }, radius: kit.RADIUS_MD })
     let side = 10.0 - BLOCK_ROOM
     v.col(key, ui.Box { style: frame, pad: ui.Insets { left: side, top: 8.0, right: side, bottom: 8.0 } }) { mut v =>
         v.surface("text", slot, .Fill, .Fixed { pt: std.num.max(d.text_height(t), least) })

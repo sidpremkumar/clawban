@@ -55,6 +55,7 @@ priv fn heard(s: Sidebar, what: Moving, e: ui.InputEvent) -> ui.Reply<In> {
     let of: Of = match what { .Board(id) => .Board(id), .Section(id) => .Section(id) }
     let free = s.hold is .Free
     if kit.menu_press(e) is .Some(press) { return menu_of(of, press) }
+    if s.names && e.mods.cmd && e.kind is .Down { button: .Left, .. } && what is .Board(id) { return .Send(.NameBoard(id)) }
     match e.kind {
         .Down { button, .. } => if button is .Left { .Send(.Down { what, x, y }) } else { .Pass }
         .Move => if free { .Pass } else { .Send(.Move { x, y }) }
@@ -184,7 +185,7 @@ pub fn Sidebar.icon_of(s: Sidebar, b: data.BoardRow) -> kit.BoardIcon {
     if b.completed { return .Emoji { text: "✅" } }
     if b.icon is .Some(icon) {
         if icon.emoji is .Some(text) { return .Emoji { text: text.clone() } }
-        if icon.image is .Some(image) && s.pictures.get_cloned_str(image.value.file_name) is .Some(id) { return .Picture { image: id } }
+        if icon.image is .Some(image) && s.pictures.get_cloned_str(image.value.file_name) is .Some(it) { return it.clone() }
     }
     .Symbol { name: b.symbol.clone() }
 }

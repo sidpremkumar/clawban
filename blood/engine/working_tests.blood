@@ -24,7 +24,7 @@ test "what belongs together is done in its order, and nothing else waits for it"
     let draw: data.Command = .Canvas(.Draw { board: HOME, canvas: base.TextId<base.of.Canvas> { text: "plan" }, path: .None, width: 800, scale: 2, pull: .None })
     let notify: data.Command = .Crew(.NotifyUser { board: .Some(HOME), card: .None, mission: .None, title: "Done", text: "", action: .None })
     let move_it: data.Command = .Card(.MoveIssue { issue: base.TextId<base.of.LinearIssue> { text: "i" }, role: .Done, column: "Done" })
-    let all: Vec<data.Command> = [draw, .App(.SignIn), .App(.EndSignIn), .App(.Recheck), notify, .App(.RexHook { cli: .Claude, on: true }), .App(.Clove { folder: "/w", on: true }), seating(.Captain), move_it.clone()]
+    let all: Vec<data.Command> = [draw, .App(.SignIn), .App(.EndSignIn), .App(.Recheck {}), .App(.FetchIcon { url: "https://example.com/a.png" }), notify, .App(.RexHook { cli: .Claude, on: true }), .App(.Clove { folder: "/w", on: true }), seating(.Captain), move_it.clone()]
     let each: Vec<Job> = lanes([Errand { command: command.clone(), by_user: true } for command in all])
     assert each.len() == all.len() && lanes([pushes[0].clone(), Errand { command: move_it, by_user: false }]).len() == 1
 }
@@ -48,7 +48,7 @@ test "a dry run has one line in Health, however much it held back and whoever co
     }
 }
 
-layer SetsNothing: SettingUp { fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>) {} }
+layer SetsNothing: SettingUp { fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses_rex: bool) {} }
 
 /// A watcher has three commands done, and the app quits once it reads what couldn't be done.
 fn uses(path: str) -> Vec<str> needs { Reach, Posts, std.sys.Unix, std.sys.Net, std.sys.Clock } {
@@ -217,14 +217,15 @@ test "what the user does on GitHub is answered only when GitHub has it, and is a
     let asks: Vec<data.Ask> = [data.Ask { change: name.clone(), by: .User, command: .Pull(.Act { pull: "$PULL/$name", act: .Comment { text: "Nice" } }) } for name in ["no", "late", "dry", "yes", "yes", "cut"]]
     // Whatever it is that the user does there: once with a time limit, and once twice over.
     for i in 0..acts.len() {
-        known.fails.push(("github.act $PULL/lost$i ", outside.Failed { fault: .TimedOut, why: "It didn't work." }))
+        for way in ["act", "run"] { known.fails.push(("github.$way $PULL/lost$i ", outside.Failed { fault: .TimedOut, why: "It didn't work." })) }
         for name in ["lost$i", "did$i", "did$i"] { asks.push(data.Ask { change: name.clone(), by: .User, command: .Pull(.Act { pull: "$PULL/$name", act: acts[i].clone() }) }) }
     }
-    let (said, asked, _, _) = provide { std.sys.Host, std.tasks.PoolTasks } { goes_through(known, asks[5], asks, { mut _ => })? }
+    let (said, asked, _, _) = provide { std.sys.Host, std.tasks.PoolTasks } { goes_through(known, asks[5], asks, { mut o => o.settings.value.review.value.actions = .Some([json.keep(data.ReviewAction { command: "ship {number}", id: "deploy", title: "Deploy" })]) })? }
     let want: Vec<str> = ["no: It didn't work.", "may be: It didn't work.", "no: This is a dry run, so nothing was sent to GitHub.", "done", "done", "done"]
     for _ in acts { for one in ["may be: It didn't work.", "done", "done"] { want.push(one.clone()) } }
     assert said == want
-    for ask in asks { assert asked.filter({ a => a.starts_with("github.act $PULL/${ask.change} ") }).len() == 1 }
+    // The user's own button is run by its command, which the press doesn't say.
+    for ask in asks { assert asked.filter({ a => a.starts_with("github.act $PULL/${ask.change} ") || a == "github.run $PULL/${ask.change} ship {number}" }).len() == 1 }
 }
 
 test "whoever stops, answers or changes an agent hears what its app made of it, and its app is asked once" {

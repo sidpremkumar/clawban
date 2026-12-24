@@ -40,16 +40,16 @@ fn Step.seat(mut step: Step, mut m: data.Mission, now: data.Coordinator, was: Op
     if was.is_some() { fail no(TAKEN, m.title) }
     m.mate = .Some(json.keep(now.clone()))
     if !is_fresh(m) {
-        step.next.push(.Crew(.Post { board: step.board.id, mission: .Some(m.id), to: .Some("mission mate: ${m.title}"), text: "Mission handed to its own mate." }))
+        step.next.push(.Crew(.Post { board: step.board.id, mission: .Some(m.id), to: .Some("mission mate: ${base.noted(m.title)}"), text: "Mission handed to its own mate." }))
         if step.board.captain.is_some() {
-            step.tell_captain("[Clawban] \"${m.title}\" moved to its own mate. It was handed the mission's phase (${m.phase.label()}), decisions, notes, plan and stages; from now on it plans and builds this mission and the user talks to it in the mission's tab. Reach it with clawban_tell_mission_mate; it reports with clawban_post_to_board.")
+            step.tell_captain("[Clawban] \"${base.noted(m.title)}\" moved to its own mate. It was handed the mission's phase (${m.phase.label()}), decisions, notes, plan and stages; from now on it plans and builds this mission and the user talks to it in the mission's tab. Reach it with clawban_tell_mission_mate; it reports with clawban_post_to_board.")
         }
         return
     }
-    step.next.push(.Crew(.Post { board: step.board.id, mission: .Some(m.id), to: .Some("mission mate: ${m.title}"), text: "Mission started; it has its own mate." }))
+    step.next.push(.Crew(.Post { board: step.board.id, mission: .Some(m.id), to: .Some("mission mate: ${base.noted(m.title)}"), text: "Mission started; it has its own mate." }))
     step.tell(m, planning_started(m))
     if step.board.captain is .Some(captain) {
-        if captain.value.thread_id != now.thread_id { step.tell_captain("[Clawban] Mission \"${m.title}\" started planning with its own mate.") }
+        if captain.value.thread_id != now.thread_id { step.tell_captain("[Clawban] Mission \"${base.noted(m.title)}\" started planning with its own mate.") }
     }
 }
 
@@ -59,7 +59,7 @@ priv fn Step.tell_captain(mut step: Step, text: str) {
 
 /// The captain keeps the mission, and the Inbox says why, once for each mission.
 fn Step.mate_failed(mut step: Step, m: data.Mission, why: str) {
-    let summary: str = "Couldn't start a mate for mission \"${m.title}\""
+    let summary: str = "Couldn't start a mate for mission \"${base.noted(m.title)}\""
     let is_known: bool = step.board.inbox.any { i => i.value.summary == summary && i.value.resolved_at.is_none() }
     if !is_known && !step.now.ids.is_empty() {
         let id: base.Id<base.of.InboxItem> = base.Id<base.of.InboxItem> { uuid: step.now.ids[0] }
@@ -86,7 +86,7 @@ fn milestone_saved(mut m: data.Mission, board: data.Board, linear: data.MissionL
     // One that was just made is only noted, also while the user reads, or the mission would get a second one. It has the mission's own words.
     if is_known && m.linear is .Some(old) {
         let was: data.MissionLinear = old.value.clone()
-        let where: str = "${board.name}: Linear's own change to mission \"${m.title}\" gave way to the one made in Clawban"
+        let where: str = "${board.name}: Linear's own change to mission \"${base.noted(m.title)}\" gave way to the one made in Clawban"
         if m.title == was.pushed_name { m.title = linear.pushed_name.clone() }
         else if linear.pushed_name != was.pushed_name && linear.pushed_name != m.title { lost.push("$where. Its name there was: ${one_line(linear.pushed_name, LOST_MOST)}") }
         if m.goal == was.pushed_goal { m.goal = linear.pushed_goal.clone() }

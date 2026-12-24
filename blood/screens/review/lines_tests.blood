@@ -4,7 +4,7 @@ namespace screens.review
 /// The first file with another line taken out: what is the third line here still reads the same.
 priv const CHANGED: str = "@@ -1,3 +1,4 @@ fn water\n let a = 1\n-let b = 9\n+let b = 3\n+let c = 4\n let d = 5"
 /// The page as it is at its commit. The user didn't open it.
-priv fn at_head() -> data.PullPage { let page = with_files(); page.pull.head = .Some(HEAD); page }
+fn at_head() -> data.PullPage { let page = with_files(); page.pull.head = .Some(HEAD); page }
 priv fn key(mut d: Desk, key: ui.KeyIn, shift: bool = false, cmd: bool = false) { d.input(.Key { key, mods: ui.Mods { shift, cmd } }) }
 /// The keyboard is on the header of the first file, and goes down so many lines, the last ones with Shift.
 priv fn down(mut d: Desk, plain: u64, more: u64 = 0) {
@@ -20,7 +20,7 @@ priv fn review(verdict: data.PullVerdict, text: str, comments: Vec<data.PullComm
 priv fn press(mut d: Desk, file: u64, line: u64, more: bool = false) {
     let q = hands.rect(d.w, d.a.s.diffs_id().child("rows").child("strip").child(d.a.s.line_key(file, line)))
     let (x, y) = (q.x + q.w / 2.0, q.y + q.h / 2.0)
-    if more { return tell(mut d, .Diffs { what: .PressRow { y: y - hands.rect(d.w, d.a.s.diffs_id()).y, more } }) }
+    if more { return tell(mut d, .Diffs { what: .PressRow { y: y - hands.rect(d.w, d.a.s.diffs_id()).y, more, names: false } }) }
     for ev in [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] { d.input(ev) }
 }
 

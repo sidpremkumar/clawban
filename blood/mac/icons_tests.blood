@@ -1,0 +1,168 @@
+/// The boards' icons in the window, as the shell would bring them.
+namespace mac
+
+priv fn with_icon(n: u64, name: str) -> data.BoardRow { data.BoardRow { id: number(n), name: "Board $n", symbol: "tray", icon: .Some(data.BoardIcon { image: .Some(json.keep(data.IconImage { file_name: name.clone() })) }) } }
+priv fn Rig.has_boards(mut r: Rig, rows: Vec<data.BoardRow>) { r.page(.Boards(data.BoardsPage { boards: rows.clone() })) }
+/// What the shell is to read, to drop and to pick since the last time. `reads` also gives the numbers of the pictures.
+priv fn Rig.wishes(mut r: Rig, mut reads: Map<str, u64>) -> Vec<str> {
+    let out: Vec<str> = []
+    for ask in shell.App.asks(mut r.a) {
+        match ask {
+            .Picture { id, path, .. } => { let _ = reads.insert(path.clone(), id); out.push("read $path") }
+            .DropPicture { id, .. } => out.push("drop $id")
+            .PickPicture { win: .Main } => out.push("pick")
+            _ => ()
+        }
+    }
+    out
+}
+priv fn Rig.shell_says(mut r: Rig, it: shell.Event<Win>) { if move shell.App.hear(r.a, it) is .Some(msg) { r.hear(move msg) } }
+priv fn Rig.read_as(mut r: Rig, id: u64, raw: u32) { r.shell_says(.Picture { win: .Main, id, image: ui.ImageId { raw }, w: 40, h: 20, ms: 0 }) }
+priv fn Rig.icon(r: Rig, at: u64) -> str {
+    match r.a.window.side.icon_of(r.a.window.boards.boards[at]) { .Picture { image, w, h } => "${image.raw} $w $h", .Symbol { name } => name.clone(), .Emoji { text } => text.clone() }
+}
+priv fn at_icons() -> Rig {
+    let r = rig()
+    r.a.window.icons.folder = "/made-up/icons"
+    r
+}
+
+test "a board's saved picture is read once and shown wherever its icon is, and let go of when nothing shows it" {
+    let (r, ids): (Rig, Map<str, u64>) = (at_icons(), Map.new())
+    r.has_boards([with_icon(1, "a-1.png"), with_icon(2, "b-1.gif")])
+    assert r.wishes(mut ids) == ["read /made-up/icons/a-1.png", "read /made-up/icons/b-1.gif"] && r.icon(0) == "tray"
+    let a = ids.get_cloned_str("/made-up/icons/a-1.png") ?? 0
+    r.read_as(a, 7)
+    assert r.icon(0) == "7 40.0 20.0" && r.icon(1) == "tray" && r.wishes(mut ids).is_empty()
+    assert r.a.window.cards.screen.bar.icon is .Some(.Picture { .. }) && r.a.window.bridge.icons[0].1 is .Picture { .. }
+    // The second can't be shown. It keeps its symbol, and isn't asked for over and over.
+    r.shell_says(.NoPicture { win: .Main, id: ids.get_cloned_str("/made-up/icons/b-1.gif") ?? 0 })
+    r.hear(.Minute)
+    assert r.icon(1) == "tray" && r.wishes(mut ids).is_empty()
+    // Another picture has another name.
+    r.has_boards([with_icon(1, "a-2.png")])
+    let all = r.wishes(mut ids)
+    assert all.contains("drop $a") && all.contains("read /made-up/icons/a-2.png") && all.len() == 3 && r.icon(0) == "tray"
+    // What was let go of isn't drawn any more, even if it comes.
+    r.read_as(a, 9)
+    assert r.icon(0) == "tray"
+    // The window takes its pictures along, and the next one reads them again.
+    r.hear(.Closed)
+    let _ = r.wishes(mut ids)
+    r.hear(.Reopened)
+    assert r.wishes(mut ids).contains("read /made-up/icons/a-2.png")
+}
+
+test "a saved icon is only ever read from its folder" {
+    let (r, ids): (Rig, Map<str, u64>) = (at_icons(), Map.new())
+    let names: Vec<str> = ["/made-up/x.png", "/made-up/icons/a-1.png", "../boards.json", "..", "", ".hidden.png", "a/b.png", "a\0.png"]
+    r.has_boards([with_icon(n + 1, names[n]) for n in 0..names.len()])
+    assert r.wishes(mut ids).is_empty()
+    r.a.window.icons.folder = ""
+    r.has_boards([with_icon(1, "a-1.png")])
+    assert r.wishes(mut ids).is_empty()
+    // Nor for the settings of that board, or beside the form for a new one. The same path is read once the user picks it, and then only the
+    // sheet shows it.
+    for on_form in [false, true] {
+        let r = at_icons()
+        r.has_boards([with_icon(1, "/made-up/x.png")])
+        r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+        let page = board_page(1, false)
+        page.board.icon = .Some(json.keep(data.BoardIcon { image: .Some(json.keep(data.IconImage { file_name: "/made-up/x.png" })) }))
+        r.brings(.Board(number(1)), .Board(page))
+        r.hear(.Do { it: if on_form { .NewBoard } else { .BoardSettings } })
+        assert (if on_form { r.a.window.making.shows_form() } else { r.a.window.board_prefs.is_open() }) && r.wishes(mut ids).is_empty()
+        r.icon_wish(on_form)
+        r.shell_says(.PictureFile { win: .Main, path: "/made-up/x.png" })
+        assert r.wishes(mut ids) == ["pick", "read /made-up/x.png"]
+        r.read_as(ids.get_cloned_str("/made-up/x.png") ?? 0, 5)
+        assert r.shows_it(on_form) && r.icon(0) == "tray"
+    }
+    // Many boards don't take all the pictures that a window can have.
+    let many = at_icons()
+    many.has_boards([with_icon(n + 1, "p-$n.png") for n in 0..300])
+    assert many.wishes(mut ids).len() == 100
+}
+
+test "a picture is chosen for the sheet that asked, shows in it, and is read when it is saved" {
+    for on_form in [false, true] {
+        let (r, ids): (Rig, Map<str, u64>) = (at_icons(), Map.new())
+        r.page(boards(1))
+        r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+        r.brings(.Board(number(1)), .Board(board_page(1, false)))
+        r.hear(.Do { it: if on_form { .NewBoard } else { .BoardSettings } })
+        let _ = (r.commands(), r.wishes(mut ids))
+        r.icon_wish(on_form)
+        assert r.wishes(mut ids) == ["pick"]
+        // A folder isn't what was asked for.
+        r.shell_says(.Folder { win: .Main, path: "/made-up/pond" })
+        r.shell_says(.PictureFile { win: .Main, path: "/made-up/pond.png" })
+        assert r.says("pond.png") && r.wishes(mut ids) == ["read /made-up/pond.png"]
+        r.read_as(ids.get_cloned_str("/made-up/pond.png") ?? 0, 5)
+        assert r.shows_it(on_form)
+        // One picture for one press.
+        r.shell_says(.PictureFile { win: .Main, path: "/made-up/hill.png" })
+        assert !r.says("hill.png") && r.wishes(mut ids).is_empty()
+        if !on_form {
+            r.press("Save")
+            let sent = r.commands()
+            assert sent.len() == 1 && sent[0].1 == .Board(.Together([.Edit { board: number(1), edits: [.IconFrom { path: "/made-up/pond.png" }] }]))
+            // The engine's reason stays in the sheet.
+            r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "The picture is over 5 MB." }) })
+            assert r.says("The picture is over 5 MB.") && r.a.toasts.is_empty()
+        }
+        // The same file again may have something else in it by now.
+        r.icon_wish(on_form)
+        r.shell_says(.PictureFile { win: .Main, path: "/made-up/pond.png" })
+        assert r.wishes(mut ids).len() == 3 && !r.shows_it(on_form)
+        r.shell_says(.NoPicture { win: .Main, id: ids.get_cloned_str("/made-up/pond.png") ?? 0 })
+        assert r.says("can't show this file as a picture") && r.a.toasts.is_empty()
+        // A sheet that opens later gets none that an earlier one asked for.
+        r.icon_wish(on_form)
+        r.press("Cancel")
+        let _ = r.wishes(mut ids)
+        r.hear(.Do { it: if on_form { .NewBoard } else { .BoardSettings } })
+        r.shell_says(.PictureFile { win: .Main, path: "/made-up/late.png" })
+        assert !r.says("late.png") && r.wishes(mut ids).is_empty()
+    }
+}
+
+test "a picture from the web is fetched for the sheet that asked, shows in it, and its path is never said over the window" {
+    let (url, copy) = ("https://example.com/a.png", "/made-up/renders/icon-1.img")
+    for on_form in [false, true] {
+        let (r, ids): (Rig, Map<str, u64>) = (at_icons(), Map.new())
+        r.page(boards(1))
+        r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+        r.brings(.Board(number(1)), .Board(board_page(1, false)))
+        r.hear(.Do { it: if on_form { .NewBoard } else { .BoardSettings } })
+        r.press("Image")
+        r.addresses(on_form, url)
+        let _ = (r.commands(), r.wishes(mut ids))
+        r.press("Show Picture")
+        let sent = r.commands()
+        assert sent.len() == 1 && sent[0].1 == .App(.FetchIcon { url: url.clone() })
+        r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "There is no picture there." }) })
+        assert r.says("There is no picture there.") && r.a.toasts.is_empty() && r.wishes(mut ids).is_empty()
+        r.press("Show Picture")
+        r.came(.Ended { n: r.commands()[0].0, how: .Did(data.Answer { made: [], notes: [copy.clone()] }) })
+        assert r.wishes(mut ids) == ["read $copy"] && !r.says("icon-1.img") && r.a.toasts.is_empty()
+        r.read_as(ids.get_cloned_str(copy) ?? 0, 5)
+        assert r.shows_it(on_form)
+        // The sheet is closed before the next one comes.
+        r.addresses(on_form, "https://example.com/other/")
+        r.press("Show Picture")
+        let late = r.commands()
+        r.press("Cancel")
+        r.came(.Ended { n: late[0].0, how: .Did(data.Answer { made: [], notes: [copy.clone()] }) })
+        assert late.len() == 1 && r.a.toasts.is_empty() && !r.says("icon-1.img")
+    }
+}
+priv fn Rig.addresses(mut r: Rig, on_form: bool, text: str) {
+    let what: screens.board_settings.In = .Address { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: text.clone() } } }
+    r.hear(if on_form { .Making { what: .Board { what } } } else { .BoardPrefs { what } })
+}
+priv fn Rig.shows_it(r: Rig, on_form: bool) -> bool { (if on_form { r.a.window.making.form[0].face.clone() } else { r.a.window.board_prefs.open[0].face.clone() }).is_some() }
+priv fn Rig.icon_wish(mut r: Rig, on_form: bool) {
+    if on_form { for f in mut r.a.window.making.form { f.outs.push(.ChooseImage) } } else { for s in mut r.a.window.board_prefs.open { s.outs.push(.ChooseImage) } }
+    r.hear(.Minute)
+}

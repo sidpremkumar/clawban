@@ -15,7 +15,7 @@ pub fn Call.may_come_from(call: Call, from: Option<Program>) -> bool {
         .Read(what) => if program == .Server { what.has_tool() } else { !(what is .Everything || what is .Pushes { .. } || what is .Looking || what is .Cards { .. }) }
         .Quit | .Granted { .. } => program == .App
         .Act(ask) => match program {
-            .App => ask.by == .User && !(ask.command is .Noticed(_)) && !(ask.command is .Card(.MoveIssue { .. })) && !(ask.command is .Card(.PushIssue(_))) && !(ask.command is .Crew(.Settle { .. }))
+            .App => ask.by == .User && !(ask.command is .Noticed(_)) && !(ask.command is .Card(.MoveIssue { .. })) && !(ask.command is .Card(.PushIssue(_))) && !(ask.command is .Crew(.Settle { .. } | .Reviewing { .. }))
             .Server => ask.by != .User && ask.by != .Clawban && ask.command.has_tool()
         }
     }
@@ -60,7 +60,7 @@ pub fn Command.has_tool(command: Command) -> bool {
             .Start { seat, .. } => !(seat is .MissionMate(_))
             .Seat { seat, .. } => seat == .Captain
             // A note makes something count as told. Only Clawban's own rules may say so.
-            .Tell { notes, .. } => notes.is_empty()
+            .Tell { notes, about, .. } => notes.is_empty() && about.is_empty()
             .Post { .. } => true
             // Nor may it take the notification of somebody else's Inbox item, or have it taken back.
             .NotifyUser { kind, item, .. } => kind != .Notice && item.is_none()

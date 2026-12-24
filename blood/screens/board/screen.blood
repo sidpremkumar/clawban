@@ -22,6 +22,8 @@ namespace screens.board
 /// Where the user wants to go that isn't on this screen.
 @derive(Eq) pub enum Goes {
     Card(base.Id<base.of.Card>)
+    /// The card is to be named in the message the user writes.
+    Mention(base.Id<base.of.Card>)
     /// The card that is open beside the board closes.
     NoCard
     /// Its agent's chat, or the app its agent runs in.
@@ -120,8 +122,11 @@ pub fn Screen.fresh(mut s: Screen, n: u64, page: data.BoardPage, revision: u64, 
     s.again(mut cmds)
 }
 
-/// No board is on show, or another one will be: that one starts without a filter, and with its lists closed.
+/// No board is on show, or another one will be: that one starts without a filter, and with its lists closed. A name that is typed is saved,
+/// as when the user goes elsewhere on the board.
 pub fn Screen.leave(mut s: Screen) {
+    s.board.put_down(mut ui.Cmds.new<board.In>())
+    s.hears_board()
     if s.typed() is .Some(new) { s.drafts.push(new) }
     s.ahead = []
     s.awaits = .None
@@ -133,6 +138,7 @@ pub fn Screen.leave(mut s: Screen) {
     let empty = board.Board.new(s.board.at, [])
     empty.bars = s.board.bars
     empty.tint = s.board.tint
+    empty.loud = s.board.loud
     empty.less_motion = s.board.less_motion
     s.board = move empty
 }
@@ -156,6 +162,8 @@ pub fn Screen.close_lists(mut s: Screen) {
 /// Shows the page again, as another minute or another theme wants.
 pub fn Screen.again(mut s: Screen, mut cmds: ui.Cmds<In>) {
     let .Some(page) = s.page else { return }
+    s.board.tint = s.site.look.status_colors
+    s.board.loud = s.site.look.loud_working_cards
     s.board.show(board.narrowed(s.with_settling(page, s.site), s.filter))
     fill_next(mut s.next, page, s.inbox, s.is_syncing(), s.site)
     s.bar.title = page.board.name.clone()
@@ -363,6 +371,7 @@ priv fn Screen.hears_board(mut s: Screen) {
             .ColumnRenamed { column, name } => s.edits_column(on, column, .Name(name.clone()))
             .Coloured { column, to } => s.edits_column(on, column, .Color(.Some(to.hex())))
             .Collapsed { column, is } => s.edits_column(on, column, .Collapsed(is))
+            .Named { card } => if base.Id.parse<base.of.Card>(card) is .Some(id) { s.outs.push(.Go(.Mention(id))) }
             .Beside => s.outs.push(.Go(.NoCard))
             .Imports { column } => s.outs.push(.Go(.ImportIssue(base.Id.parse<base.of.Column>(column))))
         }
@@ -444,8 +453,8 @@ priv fn Screen.hears_bars(mut s: Screen, mut cmds: ui.Cmds<In>) {
             }
             .Issue { card } => if s.row(card) is .Some(row) && row.issue_url is .Some(url) { s.browses(url) }
             .CopyCard { card } => if s.row(card) is .Some(row) { s.outs.push(.Copy { text: row.issue_url.clone() ?? first_pull(row) ?? "clawban://card/$card" }) }
-            // docs/features.md has a line for it.
-            .Refresh => {}
+            // What comes of it shows on the cards like any other look at GitHub.
+            .Refresh => if s.page is .Some(page) { let _ = s.asks(.App(.Reread { board: .Some(page.board.id) })) }
             .Menu { row, x, y } => s.outs.push(.Menu { of: .Row(row), x, y })
         }
     }

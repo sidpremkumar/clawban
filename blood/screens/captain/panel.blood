@@ -23,6 +23,8 @@ priv const RULE: f32 = 1.0
     @std.Json(omit_empty: true) pub filter_mission: Option<base.Id<base.of.Mission>> = .None
     /// Whose chat the first tab shows. `.None` is the captain's.
     @std.Json(omit_empty: true) pub mission: Option<base.Id<base.of.Mission>> = .None
+    /// As the user dragged it for this board. `.None` is as wide as on the others.
+    @std.Json(omit_empty: true) pub width: Option<f64> = .None
     /// The Shipping Yard shows the message board in place of the board's chat.
     pub crew_open: bool = false
     /// There the board's chat has all the room, without the board's canvas beside it.
@@ -44,7 +46,11 @@ pub enum Out {
     /// Shows the thread in the app it runs in.
     OpenChat(base.TextId<base.of.Thread>)
     CopyLink(base.Id<base.of.Board>)
+    /// What the engine knows of the board, for a bug report: `Read.Debug`.
+    CopyDebug(base.Id<base.of.Board>)
     ShowCard(base.Id<base.of.Card>)
+    /// The chat of this card's agent came on show.
+    Opened(base.Id<base.of.Card>)
     /// The user looks there for what may have been started.
     OpenApp(data.Runtime)
     /// For a screen reader: it stands in the panel already.
@@ -68,6 +74,7 @@ pub enum In {
     OpenChat { seat: data.Seat }
     ShowAgent
     CopyLink
+    CopyDebug
     /// Takes away what didn't work.
     Dismiss
     Pick { what: PickIn }
@@ -125,7 +132,7 @@ pub struct Panel {
     pub now: base.Moment = base.Moment { ms: 0 }
     /// How the panel of the board on show was left. The window puts it here before it calls `show` for another board.
     pub left: Left = Left {}
-    /// As the user dragged it, the same for all boards.
+    /// How wide this board's is. The window sets it with `left`.
     pub width: f32 = WIDTH
     /// What the panel and the board share: the window without the sidebar. The window sets it before each layout.
     pub room: f32 = 0.0
@@ -306,6 +313,7 @@ pub fn Panel.open_agent(mut s: Panel, card: base.Id<base.of.Card>) {
     s.left.agent_card = .Some(card)
     s.left.crew_open = false
     s.outs.push(.Keep)
+    s.outs.push(.Opened(card))
 }
 
 /// The first tab shows the chat of a mission's mate, or for `.None` the captain's. A filter on the board goes along.
@@ -330,7 +338,10 @@ priv fn Panel.close(mut s: Panel) {
     let _ = s.edge.on(.Cancel, mut s.width, { w => w })
     // From the Shipping Yard back to the board first.
     if s.left.shipping_yard { s.left.shipping_yard = false } else { s.left.open = false }
-    s.outs.push(.Keep)
+    if s.left.open { return s.outs.push(.Keep) }
+    // The button for it shows the captain again.
+    s.left.agent_card = .None
+    s.keeps()
 }
 
 /// How a command of this screen ended. True when the panel says what there is to say: then the window needn't.
@@ -399,7 +410,10 @@ pub fn Panel.on(mut s: Panel, what: In, mut cmds: ui.Cmds<In>) {
             let (now, room) = (within(s.width, s.room), s.room)
             let to = now
             if s.edge.on(what, mut to, { w => within(w, room) }) { s.outs.push(.Keep) }
-            if to != now { s.width = to }
+            if to != now {
+                s.width = to
+                s.left.width = .Some(std.f64.round(to.to_f64()))
+            }
         }
         .Close => s.close()
         .Canvas => {
@@ -435,6 +449,7 @@ pub fn Panel.on(mut s: Panel, what: In, mut cmds: ui.Cmds<In>) {
         .OpenChat { seat } => if k.holder(seat) is .Some(thread) { s.outs.push(.OpenChat(thread)) }
         .ShowAgent => if k.agent is .Some((_, who)) { s.outs.push(.OpenChat(who.thread.clone())) }
         .CopyLink => s.outs.push(.CopyLink(k.id))
+        .CopyDebug => s.outs.push(.CopyDebug(k.id))
         .Dismiss => s.trouble = .None
         .Settings => s.outs.push(.Settings(k.id))
         .OpenApp => if s.trouble is .Some(t) && t.look is .Some(app) { s.outs.push(.OpenApp(app)) }

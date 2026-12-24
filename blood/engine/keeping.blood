@@ -23,6 +23,7 @@ pub enum Wish {
     /// For `InChairs`.
     Chair(data.Command)
     Seated { board: base.Id<base.of.Board>, seat: data.Seat, trouble: Option<str> }
+    ChatEnded { board: base.Id<base.of.Board>, chat: str }
     Card { card: base.Id<base.of.Card>, how: data.Start, by_user: bool, ticket: Option<data.Issue> }
     CardEnded(base.Id<base.of.Card>)
     Acted(data.Topic)
@@ -86,6 +87,7 @@ pub fn Owner.send_ended(mut o: Owner, turn: u64) { o.holds.retain({ h => h.turn 
 
 /// The messages that waited for a thread which is free now, one for each.
 pub fn Owner.next_sends(mut o: Owner, at: base.Moment) -> Vec<Errand> {
+    if o.is_quiet { return [] }
     o.holds.retain({ h => h.until.ms > at.ms })
     let waiting: Vec<Errand> = []
     std.mem.swap(mut waiting, mut o.waiting)
@@ -146,6 +148,7 @@ fn found_of(all: Vec<crew.Found>, thread: base.TextId<base.of.Thread>) -> crew.F
 }
 
 fn Owner.grant(mut o: Owner, wish: Wish, at: base.Moment) -> Granted needs { Rules, Saves } {
+    if o.hushed() is .Some(why) { return .Not(failed(.Refused, why.why)) }
     match wish {
         .Prompt(who) => {
             o.seen.at = at
@@ -163,6 +166,7 @@ fn Owner.grant(mut o: Owner, wish: Wish, at: base.Moment) -> Granted needs { Rul
         .Failed(why) => { o.failed(why, at); .Done }
         .HeldBack => { o.held_back(at); .Done }
         .Canvas { board, canvas } => o.canvas(board, canvas)
+        .ChatEnded { board, chat } => { o.chat_ended(board, chat, at); .Done }
         .Seated { board, seat, trouble } => { o.start_ended(board, seat, trouble, at); .Done }
     }
 }
@@ -173,7 +177,7 @@ fn Owner.held_back(mut o: Owner, at: base.Moment) {
 }
 
 /// The same again is said once, as of now.
-priv fn Owner.failed(mut o: Owner, why: str, at: base.Moment) {
+fn Owner.failed(mut o: Owner, why: str, at: base.Moment) {
     o.seen.at = at
     o.undone.retain({ t => t.text != why && at.since(t.since).ms <= SAID_FOR.ms })
     o.undone.push(data.Trouble { since: at, text: why.clone() })

@@ -112,7 +112,7 @@ priv fn request(missions: Vec<data.Mission>, seat: data.Seat, live: str, path: s
     let queued: str = "[Clawban] Context is high and you're queued for recycle: write a fresh handoff digest"
     let covering: str = "covering Goal, Current state, Open items, Next action, and Blockers."
     if seat is .MissionMate(_) {
-        return "$queued for \"${if missions.is_empty() { "this mission" } else { missions[0].title.clone() }}\" in mission notes (`clawban_update_mission`), your mission canvas (`clawban_canvas_publish`), or `$path` (with `Session: $live`) $covering"
+        return "$queued for \"${if missions.is_empty() { "this mission" } else { base.noted(missions[0].title) }}\" in mission notes (`clawban_update_mission`), your mission canvas (`clawban_canvas_publish`), or `$path` (with `Session: $live`) $covering"
     }
     "$queued to `$path` (include `Session: $live`) or update the board canvas (`clawban_canvas_publish`) $covering"
 }
@@ -127,9 +127,9 @@ priv fn handed_over(digest: data.HandoffDigest, text: str, missions: Vec<data.Mi
     for m in missions {
         let parts: Vec<str> = []
         if !m.decisions.is_empty() { parts.push("Decisions:") }
-        for d in m.decisions { parts.push("- D${d.value.number}: ${d.value.question} -> ${d.value.answer}") }
+        for d in m.decisions { parts.push("- D${d.value.number}: ${base.in_a_line(d.value.question)} -> ${d.value.answer}") }
         if filled(m.notes) is .Some(notes) { parts.push("Notes:\n$notes") }
-        if !parts.is_empty() { known.push("#### Mission: ${m.title} (${m.phase.label()})\n${std.text.join(parts, "\n")}") }
+        if !parts.is_empty() { known.push("#### Mission: ${base.noted(m.title)} (${m.phase.label()})\n${std.text.join(parts, "\n")}") }
     }
     if !known.is_empty() { out.push("\n\n### Active Mission Decisions & Notes\n${std.text.join(known, "\n\n")}") }
     out

@@ -217,3 +217,13 @@ test "the footer is dropped or becomes a button" {
     let others: Vec<str> = ["Done.", link.clone(), "It's waiting: ${link}", "${link}\n\nMore."]
     for text in others { assert split_footer(text, BOARD) == (text.clone(), Option.None) }
 }
+
+test "code that names a file and a line links to that place, only where the screen knows the files" {
+    let text = "See `app/gate.txt:7`, `app/gate.txt:7-9`, `gate:7`, `http://x.y:80`, `a b.txt:7` and `app/gate.txt:`."
+    assert Inline.parse(text).links.is_empty()
+    let r = Inline.parse(text, LinkIndex { places: true })
+    assert r.links == ["place:app/gate.txt:7", "place:app/gate.txt:7-9"] && r.text() == Inline.parse(text).text()
+    assert r.spans.any({ s => s.text == "app/gate.txt:7" && s.marks.code && s.marks.link == 1 })
+    // The words of another link stay that link's.
+    assert Inline.parse("[`app/gate.txt:7`](https://example.com)", LinkIndex { places: true }).links == ["https://example.com"]
+}

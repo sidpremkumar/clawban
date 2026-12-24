@@ -5,7 +5,7 @@
 | `mac/src/shell/tests.rs` `the_menus_have_every_command_with_its_shortcut` | `mac/menus_tests.blood` "the menus have every command with its shortcut, and no shortcut twice". The menu "Screens" is the Rust demo's and isn't ported |
 | `mac/src/shell/tests.rs` `the_text_grows_until_its_menu_item_is_off` | `mac/menus_tests.blood` "items are off when they can't do anything, and some come and go"; `kit/theme/theme_tests.blood` "text sizes are the Rust kit's, larger on an iPhone, and follow the zoom"; played in `scripts/drive/cases/mac/menus.txt` |
 | `mac/src/shell/tests.rs` `a_theme_from_the_menu_colours_the_window` | `mac/menus_tests.blood` "items are off when they can't do anything, and some come and go"; the colour on screen in `scripts/drive/cases/mac/menus.txt` and `scripts/drive/cases/mac/frames.txt`. Themes other than Classic are step 8's |
-| `mac/src/shell/tests.rs` `menu_items_open_their_screens` | later: step 8: the menus send their commands, but there are no screens yet to open |
+| `mac/src/shell/tests.rs` `menu_items_open_their_screens` | `mac/tour_tests.blood` "the first launch opens the tour once, and no other launch and no test does", "Diagnostics takes the board's place, reads the log each time it is asked, and any board takes its place" and "the menu bar goes to the Bridge and back"; the other screens each in the tests of their own area |
 | `mac/src/shell/tests.rs` `what_no_screen_answers_yet_says_so` | not covered: only the unfinished Rust app needed it; the placeholder window shows the command instead |
 | `mac/src/shell/tests.rs` `each_form_of_link_opens_its_place` | later: step 8: the board opens and is tested in `mac/places_tests.blood` ; its captain, inbox, card and mission open there with their screens |
 | `mac/src/shell/tests.rs` `a_link_to_what_is_gone_says_so_and_stays` | `mac/places_tests.blood` "a link goes to its board, brings the window back, and waits for the first page" |
@@ -30,9 +30,9 @@
 | `mac/src/shell/tests.rs` `the_first_launch_imports_a_copy_and_remembers_where_it_came_from` | later: step 8: the first launch and the import are screens of that step |
 | `mac/src/shell/tests.rs` `an_import_that_fails_leaves_the_first_launch_with_the_reason` | later: step 8: the first launch and the import are screens of that step |
 | `mac/src/shell/tests.rs` `new_board_goes_on_without_an_import` | later: step 8: the first launch and the import are screens of that step |
-| `mac/src/shell/tests.rs` `a_whole_run_writes_nothing_in_the_shipped_apps_folder` | later: step 6: who owns the boards folder is the engine's |
-| `mac/src/shell/tests.rs` `a_second_copy_finds_the_first_one` | later: step 6: who owns the boards folder is the engine's |
-| `mac/src/shell/tests.rs` `boards_from_a_newer_clawban_are_left_alone_until_they_can_be_read` | later: step 6: who owns the boards folder is the engine's |
+| `mac/src/shell/tests.rs` `a_whole_run_writes_nothing_in_the_shipped_apps_folder` | `store/place_tests.blood` "the installed app's folder is refused however it is written", `store/place_tests.blood` "a development build has its own folder unless told otherwise, and only the installed app gets the installed one" |
+| `mac/src/shell/tests.rs` `a_second_copy_finds_the_first_one` | `store/store_tests.blood` "one engine and one app at a time, and the refused one learns who it is" |
+| `mac/src/shell/tests.rs` `boards_from_a_newer_clawban_are_left_alone_until_they_can_be_read` | `store/store_tests.blood` "what can't be read is refused, never quoted and never written over" |
 | `mac/src/shell/tests.rs` `imported_boards_are_never_live_beside_the_installed_app` | `engine/main/main_tests.blood` "only a program of the installed app acts for real, and one that can't tell doesn't begin", `engine/main/main_tests.blood` "a dry run holds back a message, a start, a push and a key, and a GET passes" |
 | `mac/src/shell/tests.rs` `a_live_copy_stops_acting_once_the_installed_app_opens` | `engine/main/main_tests.blood` "only a program of the installed app acts for real, and one that can't tell doesn't begin", `engine/main/main_tests.blood` "a dry run holds back a message, a start, a push and a key, and a GET passes" |
 | `mac/src/shell/tests.rs` `a_broken_secrets_file_is_said_and_left_as_it_is` | later: step 5: secrets are one of its shared layers |

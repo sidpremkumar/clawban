@@ -1,4 +1,4 @@
-// Opens a picture or a video that a chat names, and nothing else, and at the end has the user pick a folder or files. A path in a chat is anyone's word, and what a file is called says
+// Opens a picture or a video that a chat names, and nothing else, and at the end has the user pick a folder, files or a picture. A path in a chat is anyone's word, and what a file is called says
 // little: so the file itself is looked at just before.
 #import "shell.h"
 #import <ImageIO/ImageIO.h>
@@ -67,7 +67,7 @@ void shell_open_media(const uint8_t *path, size_t n) {
     } });
 }
 
-// What the user picked last, until the loop takes it: a folder, or files with a NUL behind each, which no path has in it.
+// What the user picked last, until the loop takes it, with a NUL behind each path, which none has in it. `files` is 0 for a folder, 1 for files and 2 for one picture.
 static struct { uint64_t host, files; NSData *paths; } g_picked;
 
 void shell_picked_keep(uint64_t host, uint64_t files, const uint8_t *paths, size_t n) {
@@ -79,7 +79,8 @@ void shell_pick(uint64_t host, uint64_t files) {
     NSWindow *window = shell_window(host);
     if (!window || window.attachedSheet) return;
     NSOpenPanel *panel = NSOpenPanel.openPanel;
-    panel.canChooseFiles = panel.allowsMultipleSelection = files != 0, panel.canChooseDirectories = !files;
+    panel.canChooseFiles = files != 0, panel.allowsMultipleSelection = files == 1, panel.canChooseDirectories = !files;
+    if (files == 2) panel.allowedContentTypes = @[UTTypePNG, UTTypeJPEG, UTTypeGIF, UTTypeWebP], panel.message = @"Choose a picture for the board.";
     [panel beginSheetModalForWindow:window completionHandler:^(NSModalResponse answer) {
         NSData *paths = shell_paths(panel.URLs);
         // The window has another handle, or none, if it closed under the panel.
@@ -87,7 +88,7 @@ void shell_pick(uint64_t host, uint64_t files) {
     }];
 }
 
-// 1 if something was picked: over which window, how long the paths are, and whether they are files. `shell_picked_take` then gives them, once.
+// 1 if something was picked: over which window, how long the paths are, and what they are. `shell_picked_take` then gives them, once.
 uint64_t shell_picked_next(uint64_t *head, size_t n) {
     if (!g_picked.paths || n < 3) return 0;
     head[0] = g_picked.host, head[1] = g_picked.paths.length, head[2] = g_picked.files;

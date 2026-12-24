@@ -29,7 +29,7 @@ pub enum Out {
     Show(Place)
     /// For a screen reader: it stands on the screen already.
     Say { text: str }
-    /// Code out of a message, for the clipboard.
+    /// Words or code out of a message, for the clipboard.
     Copy { text: str }
     /// What to do to the box a message is written in.
     Box { slot: u32, order: kit.composer.Order }
@@ -42,6 +42,8 @@ pub enum In {
     More { key: str }
     /// Something in an item's full message.
     Told { key: str, in_tray: bool, what: ToldIn }
+    /// Something in the frame of the page that was drawn for an item.
+    Drawn { what: screens.page.CardIn }
     Dismiss { key: str }
     /// The captain takes it up with the user.
     Discuss { key: str }
@@ -96,6 +98,17 @@ pub struct Inbox {
     /// The tab is the message board and nothing else, as in the Shipping Yard.
     pub is_crew_alone: bool = false
     told: Vec<Told> = []
+    /// What is selected, in the one message `chosen_in`: its item, and whether that is the one in the tray.
+    chosen: kit.text.Selection = kit.text.Selection {}
+    chosen_in: (str, bool)
+    /// The words were laid out again or all taken at once, so where the selected ones are isn't known yet.
+    is_stale: bool = false
+    /// Where the pointer went down on a link, until it moves away or goes up.
+    on_link: Option<(f32, f32)> = .None
+    /// The message that has the keyboard.
+    focused: Option<(str, bool)> = .None
+    /// The pages that were drawn for the open items, by their keys. The window shows them and follows the links in `pages.outs`.
+    pub pages: screens.page.Cards
     /// The room in an item's well, in the tab and in the tray, 0 before `prepare`.
     in_tab: f32 = 0.0
     /// How wide the tab is, or 0 while it isn't on show.
@@ -105,9 +118,9 @@ pub struct Inbox {
     crew: Crew
 }
 
-/// `slot` is that of the box to write in on the message board.
-pub fn Inbox.new(at: ui.Id, tray_at: ui.Id, slot: u32) -> Inbox {
-    Inbox { at, tray_at, tab: List { scroll: kit.Scroll.new([]) }, tray: List { scroll: kit.Scroll.new([]) }, crew: Crew { scroll: kit.Scroll.new([]), slot } }
+/// `slot` is that of the box to write in on the message board, and `pages` the first of those that the items' pages get.
+pub fn Inbox.new(at: ui.Id, tray_at: ui.Id, slot: u32, pages: u32) -> Inbox {
+    Inbox { at, tray_at, chosen_in: ("", false), pages: screens.page.Cards.new(pages), tab: List { scroll: kit.Scroll.new([]) }, tray: List { scroll: kit.Scroll.new([]) }, crew: Crew { scroll: kit.Scroll.new([]), slot } }
 }
 
 /// The board on show, or none while neither the tab nor the tray is. What is typed on a board waits there, but no secret does.
@@ -143,6 +156,9 @@ pub fn Inbox.take(mut s: Inbox, page: data.Page) {
     match page {
         .Inbox(rows) => {
             for row in rows { if s.board != .Some(row.board) { return } }
+            // One that was drawn anew is another page.
+            let old = std.mem.replace(mut s.rows, [])
+            s.pages.keep { key => drawn_for(old, key) == drawn_for(rows, key) }
             let settled: Vec<data.InboxRow> = [row.clone() for row in rows if row.item.resolved_at.is_some()]
             s.rows = [row.clone() for row in rows if row.item.resolved_at.is_none()]
             s.rows.sort_by { a, b => if is_held(a) != is_held(b) { is_held(a).cmp(is_held(b)) } else { b.item.created_at.ms.cmp(a.item.created_at.ms) } }
@@ -301,6 +317,7 @@ pub fn Inbox.on(mut s: Inbox, move what: In, mut cmds: ui.Cmds<In>) {
             s.sent.typed[i].more = !s.sent.typed[i].more
         }
         .Told { key, in_tray, what } => s.on_told(key, in_tray, what)
+        .Drawn { what } => s.pages.on(what)
         .Dismiss { key } => if s.item(key) is .Some(row) { s.asks_for(key, .Inbox(.Dismiss { board: row.board, item: row.item.id.clone(), on_own: false })) }
         .Discuss { key } => if s.item(key) is .Some(row) { s.asks_for(key, .Inbox(.Discuss { board: row.board, item: row.item.id.clone(), on: true })) }
         .Show(place) => if !(place is .Page { url }) || base.is_web(url) { s.outs.push(.Show(place.clone())) }

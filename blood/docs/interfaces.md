@@ -115,9 +115,10 @@ where its packages' rows add up to more.
 | `screens.inbox` | The inbox and its tray | the same | 8 | 700 | 202 |
 | `screens.pick` | The menu of models, and a field with a list under it, for the other screens | `base`, `data`, `kit`, `ui` | 8 | with those | – |
 | `screens.search` | Search, quick task, import | the same | 8 | 1,200 | 343 |
+| `screens.talk` | A thread's page as the chat's entries, for the Mac and the phone | `chat`, `data` | 8 | in `screens.captain` | |
 | `screens.tour` | Getting Started, Diagnostics | `data`, `kit`, `board`, `screens.settings` | 8 | 500 | 167 |
 | `screens.yard` | The Shipping Yard's list | `data`, `kit` | 8 | 620 | 200 |
-| `ios` | The iPhone app, with a UIKit view of its own | `data`, `kit`, `screens.bridge`, `screens.missions` | 9 | 3,000 | 1,000 |
+| `ios` | The iPhone app, with a UIKit view of its own | `chat`, `data`, `files`, `kit`, `screens.bridge`, `screens.inbox`, `screens.missions`, `screens.page`, `screens.talk` | 9 | 3,000 | 1,000 |
 | `update` | Beta and release updates, in the app's process | `outside` | 10 | 2,000 | 1,000 |
 
 - `rules` and `missions` do no I/O and don't know each other. They fill in `data.BoardRules` and `data.MissionRules`, and the
@@ -238,6 +239,12 @@ where its packages' rows add up to more.
   starts at the same time as the captain goes first. Why a captain or a minion couldn't start is in `Read.Health` for a day.
 - **A card's agent starts** the same way, and `Seen.starting` has the card from the save that asks for it until `Chairs.card_ended`. From its
   ticket it starts only when the issue that was read is still the card's.
+- **A fresh look** (`Agent.LookAgain`) and what goes past forks (`keep_forks` of `Agent.Settle`) are the user's alone.
+- **An engine that keeps dying starts quiet.** The app counts the deaths nobody planned in `engine-starts.json`: after the third in a row the next engine gets
+  `CLAWBAN_QUIET`, and also when the count can't be read or written. Ten minutes of healthy running set it back. A quiet engine changes and
+  sends nothing and refuses every command in plain words, never keeping one for later; a change that was done before is still said to be
+  done. Pages are read as always. It ends only with the user's Start Normally.
+  It says in its `Hello` that it is quiet, and the app's line over the boards follows that. In the installed app too it stands behind `outside.DryRun`. After five deaths within ten minutes no engine is started until the user asks.
 - **What the engine gives out is done by `engine.work_off`**, twelve things at once, until its process ends. What is for the same thread, card, board
   or pull request goes in its order, and so does all that goes to Linear; nothing else waits for it. How long a call may take is for the live
   services to say: nobody can call one off, and one without an answer keeps its worker. Whoever carries out errands never lets an
@@ -413,6 +420,14 @@ folder puts it there and saves it with `Folder.save_noted`, or `scripts/engine/t
 - The copy is `older-clawban-<date>` in the data folder. It is made as `.older-clawban.clawban-tmp`, each file synced, read back and
   compared, and renamed last, so half of one never counts. When it can't be made, the engine doesn't start, nothing is changed, and the
   user reads why.
+- **Every file there counts, at any depth.** Left out by name are only `.DS_Store` and `.localized`, which are macOS's own, and `.<name>.clawban-tmp`, half a
+  save (`NOT_COPIED`). Any other name with a dot in front is copied. Links aren't followed.
+- **A file that iCloud hasn't brought to this Mac** has the start refused, the app's and the engine's: `Held.take` looks for one before it writes
+  anything, a lock included, and the user reads which it is. It looks only at what the copy is meant to hold: a picture of an old message that
+  is away keeps nobody out, and nothing at a start removes or replaces one. macOS marks such a file as dataless, or `.<name>.icloud` is in its place. The mark is read without opening the file, as reading it would wait for iCloud.
+  Once the file is there, the next start works.
+- **A file that isn't in the copy and is away** (`Folder.load_here`) counts as one that can't be read: the engine starts all the same and doesn't wait,
+  Settings says so, and what would change it is refused with the reason and not saved over it. It is looked at again at each use.
 - **Who wrote last?** Each file on the list has a note of its content's hash as an extended attribute, put on the temporary file before
   the rename. A file whose note is missing or doesn't fit was written by somebody else. Then there is a further copy beside the first, and
   the start counts as a first one again if it was `workspace.json`. No copy is ever replaced, and only the user deletes one.
@@ -533,6 +548,10 @@ ones without a certificate our own builds have. A path or a pid could be another
 - **What somebody asks for goes to `BoardRules.apply` with their `Ask.by` before anything is done outside**, also `Start`,
   `Send`, `Watch` and the like. There an agent is refused for a hands-off card, and for `Start.worktree: false` where the
   user didn't choose the project's folder.
+- **The list of tokens says only that there was one; whether it works the boards say, at each call** (`Tokens.whose`). Its board is there, and the card, the
+  seat or the mission that it was made for names its agent by `rex.agent_id`. Named anywhere else it hears `Nobody`: no agent in Rex changes its
+  card or its seat. So does one that is settled or whose board is gone. One that no board names hears `NotYet`, as it may be just starting. Neither opens
+  a tool. That ends no token: `revoke`, `end_on` and `end_gone` do. Whoever gives a pane to somebody new adds the place to `agent_named`.
 - **Who made a call to the MCP server** the engine says, with `Read.Who`: by the hash of a pane's token, or by the pane or the thread the
   caller names. The token itself never leaves the server. `engine.Bearers` has the panes' tokens and takes what was refused, which
   `engine.main.run` has `rex.note_denied` write into `rex-audit.log`. A tool that refuses its caller what isn't theirs gives a word for
@@ -643,7 +662,8 @@ shows both keeps them apart, and `mcp` marks the second as data.
   any other caller checks for it. A `GET` passes, and so do loading a file or a key and what says that it `reads`: a `Request`, a `Run`, a message to
   a socket. Everything else is held back, so what forgets to say it is too. It fails with `Fault.DryRun`: the caller tells it
   from a real refusal by that, never by the text, and doesn't try again. Of our own folder only the keys are behind this gate:
-  `Secrets.may_set` is asked before one is tried on its service.
+  `Secrets.may_set` is asked before one is tried on its service. It is given a `Wall`, the reason that the user reads: `.Dry`, or `.Quiet` for an engine
+  that was started quiet. `Owner.is_dry_run` is only the first.
 - **Where the engine lies decides whether it is a dry run, and nothing it is told**: in the installed app everything is real, and every
   other build is a dry run. When nobody can tell, it doesn't begin. No argument, variable or switch changes that in either direction. A dry run
   still reads `$HOME/.t3` and the like, so a development build refuses the user's own `HOME`, and a trial gives it a throwaway folder.
@@ -659,12 +679,15 @@ shows both keeps them apart, and `mcp` marks the second as data.
 - **Keys and sign-ins take minutes, and go past the owner.** `Server.came` gives what `engine.is_set_up` names straight to the workers,
   through `Outside.set_up`, and only from the user. So neither such a command nor its answer is in a file, and `Bearers.hide` has the key out of every log
   before anything is tried. `engine.InSettingUp` does it, `Owner.has_set_up` takes what came of it, and only then the caller hears: a refusal
-  when that fails. `Recheck` also marks anew which of the saved repositories are set up for Clove. All of one call has to end within the five and a half minutes. All share one `SignIns`:
+  when that fails. `Recheck` also marks anew which of the saved repositories are set up for Clove.
+  The window sends one with `by_itself` at the start and every five minutes while it can be seen: that one starts nothing that only
+  Settings shows, and none of it happens in a dry run. All of one call has to end within the five and a half minutes. All share one `SignIns`:
   the live `Accounts.sign_in` goes on only while its number is the last, so a new sign-in and `EndSignIn` wait for none. A key goes nowhere before `may_set` passed, and is
   taken out of every failure.
 - **Grafana's token belongs to a server.** `grafana-address` beside it says which: `?`, which is none, while a new token is written and
-  after one is taken away. `base.is_same_server` alone compares, and whoever sends the token asks it first. At the start the engine
-  calls `engine.note_grafana` once, which gives a token from before its address the first time and does nothing ever after.
+  after one is taken away. `base.is_same_server` alone compares, and whoever sends the token asks it first. Without
+  one the token goes nowhere: `SettingsPage.confirms_grafana` has Settings ask, and the user's press sends `AppCommand.ConfirmGrafana` with
+  the address they saw. No start of the engine writes into the file of keys.
 
 ## What the screens read
 
@@ -686,6 +709,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | Import | `Importable`, `SearchIssues` | asked for with `Fresh`: when it opens, for another app or other words, and at its button to read again. No news does it: the window closes once something was imported, and what a list no longer has right the engine refuses |
 | Settings, tour, themes | `Settings` | `Settings` |
 | Diagnostics, banners | `Health` | `Health` |
+| Copy Debug Info | `Debug(board)`, for the app alone and without secrets; the last 300 events of pull requests are in memory only | when it is pressed |
 | The sidebar's connections | `Connections` | `Settings`, `Health` |
 
 - **An event names what changed**, so a screen reads one page again and never goes through all boards. The app keeps a page
@@ -753,8 +777,28 @@ leaves the Mac. A chat entry's `by` tells a captain from a mission mate, since t
 package, so that the Mac app never has it. Only `ios/host.blood` and the tests name it, which `scripts/facts.py deps`
 checks, so the real connection takes its place there. Until then no build of the phone app goes to users.
 
-Its Inbox is the Bridge and its Captain the Missions screen, each drawn by its own package; `ios` carries out what they ask for. What
-they show in a web page of the Mac's window (`Bridge.pages`) isn't shown on the phone yet.
+Its Inbox is the Bridge and its Captain the Missions screen over the chat, each drawn by its own package; `ios` carries out what they
+ask for. `screens.talk` turns a `ChatPage` into the chat's entries, for the Mac and for the phone. The phone draws the chat without its
+box, whose place UIKit's text view has, and with `draw_foot` what the agent asks. A picture in it has only its name there: its file is on
+the Mac.
+
+An item of the Inbox and what an agent asks are answered in the tray over the captain's chat, which is that of `screens.inbox`, and
+"Open Inbox" leads there. The message board isn't on the phone: its box is a text view of the Mac's.
+
+The canvas of the captain, or of the mission's mate, lies over the whole screen, and beside the chat where there are 600 points. It is a
+`screens.page.Holder`, as on the Mac, and an item's page in the Inbox is `Bridge.pages`. `phone_pages` says after each event where every
+page stands, how much of it shows and which version it has; `ios/app/PageView.m` holds a web view for each, locked down as in
+`shell/native/page.m`, and tells what the page did with `phone_page_did`. A page that iOS ended for its memory loads once more by itself.
+Its queries to Grafana are answered with a refusal until the phone has a connection.
+
+What is typed and not sent is saved after each key in `Application Support/Unsent`, a folder that is private from the moment it is made,
+can be read only while the phone is unlocked and is in no backup. `files` writes it, no secret is in it, and words leave it once they are
+sent. After one fault they are back. After a second one in a row they may be what the app fails over, so they wait under another name
+until the app is started anew.
+
+`phone_due` says when a time on screen reads differently, and the view asks Blood for a frame then. While nothing changes nothing else
+runs. In a window lower than 500 points the bars, the missions, the tray and the text box stop growing at text size 1.3, and lower than
+720 points at 1.8, or the chat between them would have no room. The chat itself goes on.
 
 A field of Blood's has no UIKit field behind it, so `ios/app` keeps one that nobody sees and passes on what is typed there: marked
 words, words, an input method's words, Return and Backspace. It is emptied when the focus goes, a form closes or the app goes to the
@@ -762,6 +806,9 @@ background. Marked words are finished where they were typed before a finger, Voi
 itself moves it, they are dropped. `kit.types_secret(w)` says that the focused field takes a secret; UIKit's is then a secure one that
 learns nothing. Its type is that of a one-time code, which keeps iOS from offering saved passwords or to save this one; a code that has just
 come in Messages is all it may offer.
+
+Blood's own list for UIKit has only what has a name. The text of a chat is a description, so `spoken` in `ios/host.blood` makes the whole
+list after each frame, and `PhoneView` takes only that one. Of a secret it says "Filled in", never the words or how many.
 
 Nothing in `ios` may make a `Shared` with a mutex: its lock brings Blood's threads along, and those look up `__ulock_wait`, which
 Apple doesn't publish, by name. What has to outlive a call stands in a box of `std.hot` instead, as `Host` does.

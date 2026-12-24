@@ -18,6 +18,7 @@ class Trial:
         self.top = Path(tempfile.mkdtemp(prefix="clawban-trial.", dir="/tmp")).resolve()
         self.home = self.top / "data"
         self.started = []
+        self.is_quiet = False
         for name, built in ("clawban-engine", "engine-trial"), (APP, "engine-rounds"), (SERVER, "engine-rounds"):
             to = self.top / "app" / name
             to.parent.mkdir(exist_ok=True)
@@ -37,7 +38,7 @@ class Trial:
     def env(self, home=True):
         for name in "home", "tmp":
             (self.top / name).mkdir(exist_ok=True)
-        out = {"HOME": str(self.top / "home"), "TMPDIR": str(self.top / "tmp")}
+        out = {"HOME": str(self.top / "home"), "TMPDIR": str(self.top / "tmp"), **({"CLAWBAN_QUIET": "1"} if self.is_quiet else {})}
         return {**out, "CLAWBAN_HOME": str(self.home)} if home is True else {**out, "CLAWBAN_HOME": home} if home else out
 
     def start(self, home=True, **io):
@@ -216,6 +217,10 @@ def copies(home, older):
     return len(all_of_them)
 
 
+def ids(workspace):
+    return [one["id"] for what in ("boards", "cards") for one in json.loads(workspace)[what]]
+
+
 def the_first_start_cut_off(t, rounds=100):
     """Killed anywhere in it, the older files are there or in a whole copy, and the next start is a first one until one was done."""
     older = left_by_an_older_one(t)
@@ -237,9 +242,9 @@ def the_first_start_cut_off(t, rounds=100):
         for again in range(2):
             p = t.start()
             t.hello(p)
-            boards = json.loads((t.home / "workspace.json").read_text())
+            boards, now = json.loads((t.home / "workspace.json").read_text()), ids((t.home / "workspace.json").read_bytes())
             since = boards["before"]["since"] if again == 0 else since
-            assert boards["before"]["since"] == since and len(boards["cards"]) == 300 and copies(t.home, older) == 1, f"round {n}, start {again}"
+            assert boards["before"]["since"] == since and now == ids(older["workspace.json"]) and copies(t.home, older) == 1, f"round {n}, start {again}"
             p.kill()
             p.communicate()
     print(f"      {rounds} kills of a first start: {seen}")
@@ -251,8 +256,8 @@ PNG = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001
 WRITTEN = r"(workspace|workspace\.backup|settings|session-restarts|outbox|mcp)\.json|(icons|canvases|rex-state|rex-prompts|logs|recovery)/.*|store\.lock|older-clawban-.*"
 
 
-def every_older_file(t):
-    """After a first start, ordinary work and another start each older file is as it was, or in the copy as it was; keys and tokens are as they were."""
+def a_full_folder(t):
+    """One file of every kind, all so old that whatever clears by age would take it. Its files, its boards and the board that goes in a day's work."""
     older = left_by_an_older_one(t)
     boards = json.loads(older["workspace.json"])
     shed = json.loads(json.dumps(boards["boards"][0]))
@@ -270,6 +275,54 @@ def every_older_file(t):
     # So old that whatever clears by age would take it.
     for one in t.home.rglob("*"):
         os.utime(one, (time.time() - 40 * 86400,) * 2)
+    return older, boards, shed
+
+
+def times(folder):
+    """What a quiet start may not change: each file with its content and time. The lock and the socket are no files of the user's."""
+    return {str(p.relative_to(folder)): (p.read_bytes(), p.stat().st_mtime_ns) for p in folder.rglob("*") if p.is_file() and p.name not in ("store.lock", "mcp.json")}
+
+
+def a_quiet_start(t, rounds=100):
+    """On a folder where everything waits to be copied, held, sent or cleared, a quiet engine changes no file, also when it is killed anywhere in it. The next ordinary one is a first start."""
+    older, boards, _ = a_full_folder(t)
+    was = times(t.home)
+    t.is_quiet = True
+    p = t.start()
+    began = time.monotonic()
+    t.hello(p)
+    takes = time.monotonic() - began
+    pier = boards["boards"][0]["id"]
+    for n, command in enumerate([
+        {"App": {"0": {"Set": {"key": "app.perfTimings", "value": "true"}}}},
+        {"App": {"0": {"SetSecret": {"name": "linear", "value": "made up"}}}},
+        {"Board": {"0": {"Edit": {"board": pier, "edits": [{"Name": {"0": "Quay"}}]}}}},
+        {"Board": {"0": {"Delete": {"board": pier}}}},
+        {"Crew": {"0": {"FromBefore": {"0": "Close"}}}},
+    ]):
+        for by, name in ("User", APP), ("Agent", SERVER):
+            said = t.act(f"quiet {n} {by}", command, by, name)
+            assert "Clawban is quiet" in json.dumps(said) or by == "Agent" and "Refused" in said, (command, said)
+    time.sleep(2)
+    t.app("say", json.dumps("Quit"))
+    p.communicate(timeout=30)
+    assert p.returncode == 0 and times(t.home) == was
+    for n in range(rounds):
+        p = t.start()
+        time.sleep(takes * n / rounds)
+        p.kill()
+        p.communicate()
+        assert times(t.home) == was, f"round {n}"
+    t.is_quiet = False
+    p = t.start()
+    t.hello(p)
+    # What is in it the next case looks at.
+    assert len(list(t.home.glob("older-clawban-*"))) == 1 and json.loads((t.home / "workspace.json").read_text())["before"]["since"]
+
+
+def every_older_file(t):
+    """After a first start, ordinary work and another start each older file is as it was, or in the copy as it was; keys and tokens are as they were."""
+    older, boards, shed = a_full_folder(t)
     (t.top / "icon.png").write_bytes(PNG)
     pier = boards["boards"][0]["id"]
     p = t.start()
@@ -333,6 +386,26 @@ def a_full_disk(t):
         t.hello(p)
         assert copies(t.home, older) == 1
         fill()
+        p.kill()
+        p.communicate()
+        # Without any room at all macOS makes no socket, so no engine starts, not even a quiet one. The user reads why, and nothing changes.
+        was = files(t.home)
+        for t.is_quiet in True, False:
+            t.refusal("because the disk is full", within=20)
+            assert {k: v for k, v in files(t.home).items() if k != "store.lock"} == {k: v for k, v in was.items() if k != "store.lock"}
+        # With a little a quiet one does, and the boards can be read.
+        with open(disk / "filler", "r+b") as f:
+            f.truncate((disk / "filler").stat().st_size - 65536)
+        t.is_quiet = True
+        p = t.start()
+        t.hello(p)
+        assert "Pier" in t.app("say", json.dumps({"Read": {"0": "Boards"}}))
+        p.kill()
+        p.communicate()
+        t.is_quiet = False
+        p = t.start()
+        t.hello(p)
+        fill()
         was = (t.home / "workspace.json").read_bytes()
         board = "last", {"Board": {"0": {"Create": {"name": "Last", "columns": [{"id": None, "name": "To Do", "role": "todo"}], "edits": []}}}}
         assert "Refused" in t.act(*board) and (t.home / "workspace.json").read_bytes() == was
@@ -352,6 +425,7 @@ CASES = {
     "only what the app itself asked for is the user's": only_the_app_is_the_user,
     "a first start that is killed loses nothing, and stays a first start until it is done": the_first_start_cut_off,
     "after a first start and a day's work every older file is as it was or in the copy": every_older_file,
+    "a quiet start changes no file, whatever it is asked and wherever it is killed, and the next one is a first start": a_quiet_start,
     "with a full disk nothing is changed, and with room it goes on": a_full_disk,
     "after a trap nobody waits, and nothing is done twice": a_trap_leaves_nobody_waiting,
 }

@@ -20,11 +20,16 @@ const SYMBOLS: [str; 22] = [
     AddRepo { folder: str }
     /// One picture on this Mac, for `chose`.
     ChooseImage
+    /// `AppCommand.FetchIcon`, for the engine. Its answer goes to `fetched`.
+    FetchImage { url: str }
     /// The app asks the user first, as for a board in the sidebar. The sheet is closed.
     Delete { board: base.Id<base.of.Board> }
     Settings
+    /// A page for the browser, and a text for the clipboard.
+    Web { url: str }, Copy { text: str }
     /// The app shows a `Sweep` of that board over this sheet.
-    Worktrees { board: base.Id<base.of.Board> }
+    /// `from` is the button, which has the keyboard again once they are closed.
+    Worktrees { board: base.Id<base.of.Board>, from: ui.Id }
     Box { slot: u32, order: kit.composer.Order }
     Close
 }
@@ -37,7 +42,7 @@ pub enum FreshIn { Kind { pick: kit.Pick }, Day { what: kit.FieldIn }, Overdue, 
 
 /// `Switch` is the answer to whether the board really goes over to the other runtime. `Again` asks for the lists that failed.
 pub enum AgentsIn {
-    On, Runtime { pick: kit.Pick }, Switch { yes: bool }, Again, Worktrees, Base { what: kit.FieldIn }, Moves, ToReview, Settles, Clove, Steps, Cleans
+    On, Runtime { pick: kit.Pick }, Switch { yes: bool }, Again, Worktrees, Base { what: kit.FieldIn }, Moves, ToReview, Settles, Clove, InT3, Steps, Cleans
     Model { role: Role, what: kit.FieldIn }, Starts
 }
 
@@ -51,12 +56,14 @@ pub enum In {
     Symbol { ix: u64 }
     Emoji { what: kit.FieldIn }
     Address { what: kit.FieldIn }
-    ChooseImage
+    ChooseImage, FetchImage
     Review
     TellsCaptain
     /// What was done in the native box of the captain's instructions, and that Tab came to it.
     Typed { heard: kit.composer.Heard }
     Focus
+    Web { url: str }
+    Copy { text: str }
     AddColumn
     ColumnName { column: u64, what: kit.FieldIn }
     MoveColumn { column: u64, left: bool }
@@ -68,7 +75,7 @@ pub enum In {
     Shut
     Scroll { what: kit.ScrollIn }
     Settings
-    Worktrees
+    Worktrees { from: ui.Id }
     Delete
     Save
     Close
@@ -83,8 +90,13 @@ pub struct Screen {
     /// Of the native box with the captain's instructions.
     pub slot: u32
     pub bars: kit.Bars = .WhenScrolling
-    /// The board's saved picture by its file's name, and one that was just chosen by its path, once the app has loaded them.
-    pub pictures: Map<str, ui.ImageId> = Map.new()
+    /// What `picture` names, once the app has loaded it.
+    pub face: Option<kit.BoardIcon> = .None
+    /// The path of a chosen one that can't be shown.
+    pub unshown: str = ""
+    /// The address whose picture is being fetched, and why the last one didn't come.
+    fetching: str = ""
+    no_image: str = ""
     pub outs: Vec<Out> = []
     settings: data.Settings
     revision: u64
@@ -93,6 +105,8 @@ pub struct Screen {
     fresh: Option<Fresh> = .None
     text: kit.composer.Draft
     saving: bool = false
+    /// How many answers to it are still to come.
+    waits: u32 = 0
     /// Somebody works on the board, and its cards have threads.
     is_busy: bool = false
     has_threads: bool = false
@@ -175,13 +189,16 @@ pub fn Screen.linear(mut s: Screen, is_connected: bool) {
 /// What came of an `Out.Ask`, or why nothing did, in words for the user.
 pub fn Screen.heard(mut s: Screen, what: data.Source, came: Result<Vec<data.Named>, str>) {
     if what is .Labels { folder } { return s.labels_came(folder, came) }
-    if what is .Projects | .Branches { .. } | .Models(_) { return s.draft.agents.hear(what, came) }
+    if what is .Projects | .Branches { .. } | .Models(_) | .Repo { .. } { return s.draft.agents.hear(what, came) }
     let .Some(f) = s.fresh.clone() else { return }
     f.hear(what, came)
     let is_picked: bool = f.pick_wanted(mut s.draft)
     s.fresh = .Some(f)
     if is_picked { s.ask() }
 }
+
+/// What the engine found in a project's folder.
+pub fn Screen.looked(mut s: Screen, folder: str, page: data.RepoPage) { s.draft.agents.looked(folder, page) }
 
 /// Asks for what is missing.
 fn Screen.ask(mut s: Screen) {
@@ -240,8 +257,11 @@ pub fn Screen.added(mut s: Screen, why: str) {
 /// the settings.
 pub fn Screen.crew(s: Screen, board: base.Id<base.of.Board>) -> Vec<data.Command> {
     let is_day = if s.fresh is .Some(f) { f.kind is .Day } else { true }
-    if is_day || !s.draft.agents.on || !s.draft.agents.starts { return [] }
-    [.Crew(.Start { board, seat: .Captain, how: data.Start {} }), .Crew(.Start { board, seat: .Minion, how: data.Start {} })]
+    // The engine may do these side by side. The captain and the minion work in the folder itself, so neither start waits for that file.
+    let out: Vec<data.Command> = if s.draft.agents.clove_command() is .Some(clove) { [clove] } else { [] }
+    if is_day || !s.draft.agents.on || !s.draft.agents.starts { return out }
+    out.append_move([.Crew(.Start { board, seat: .Captain, how: data.Start {} }), .Crew(.Start { board, seat: .Minion, how: data.Start {} })])
+    out
 }
 
 /// Whether a menu is open, which Escape closes before anything else: `In.Shut`.
@@ -272,25 +292,57 @@ pub fn Screen.show(mut s: Screen, page: data.BoardPage, revision: u64) {
     if s.open_column() is .None { s.shut(mut ui.Cmds.new<In>()) }
 }
 
-/// How the engine took it: `why` is empty when it is saved.
+/// How the engine took it, for each command that `save` gave out: `why` is empty when it is saved.
 pub fn Screen.answered(mut s: Screen, why: str) {
+    if s.waits > 0 { s.waits -= 1 }
+    if why != "" { s.refused = if s.refused == "" { why.clone() } else { "${s.refused} $why" } }
+    if s.waits > 0 { return }
     s.saving = false
-    s.refused = why.clone()
-    if why == "" { s.close() }
+    if s.refused == "" { return s.close() }
+    // The project's file may be another one by now, or have been changed after all. What the user wants there is only sent again when they save again.
+    s.draft.agents.look = .None
+    s.ask()
 }
 
 /// The picture the user chose, by its whole path.
 pub fn Screen.chose(mut s: Screen, path: str) {
     s.draft.icon = .Image
+    s.drops_image()
     s.draft.file = path.clone()
+    s.unshown = ""
+    s.face = .None
     s.draft.address = ui.TextField {}
 }
+
+/// The picture at `url` as a copy on this Mac, or why there is none. One for an address that isn't there any more is left alone.
+pub fn Screen.fetched(mut s: Screen, url: str, came: Result<str, str>) {
+    if s.fetching != url { return }
+    s.fetching = ""
+    match came {
+        .Ok(path) => {
+            s.draft.file = path.clone()
+            s.unshown = ""
+            s.face = .None
+        }
+        .Err(why) => s.no_image = why.clone()
+    }
+}
+fn Screen.drops_image(mut s: Screen) {
+    s.draft.file = ""
+    s.fetching = ""
+    s.no_image = ""
+}
+/// Its picture can be fetched now.
+fn Screen.can_fetch(s: Screen) -> bool { s.fetching == "" && s.draft.file == "" && data.is_web(s.draft.address.value.trim()) }
 
 /// Its window closes and the sheet stays: `dress` brings the box back with what was written in it.
 pub fn Screen.leave(mut s: Screen) {
     s.text.leave()
     s.order()
 }
+
+/// The user changed something that isn't saved.
+pub fn Screen.is_changed(s: Screen) -> bool { s.saving || s.draft.changes(s.text.text, s.settings).len() > 0 || (s.fresh is .None && s.draft.agents.clove_command() is .Some(_)) }
 
 /// Ends it: the box goes, and what wasn't saved with it.
 pub fn Screen.close(mut s: Screen) {
@@ -312,10 +364,13 @@ pub fn Screen.save(mut s: Screen) {
         return s.outs.push(.Do(f.command(s.draft, s.text.text, s.settings)))
     }
     let parts = s.draft.changes(s.text.text, s.settings)
-    if parts.len() == 0 { return s.close() }
+    let all: Vec<data.Command> = if parts.len() > 0 { [.Board(.Together(parts))] } else { [] }
+    if s.draft.agents.clove_command() is .Some(clove) { all.push(clove) }
+    if all.is_empty() { return s.close() }
     s.saving = true
     s.refused = ""
-    s.outs.push(.Do(.Board(.Together(parts))))
+    s.waits = all.len().to_u32()
+    for command in all { s.outs.push(.Do(command.clone())) }
 }
 
 /// The column whose menu is open.
@@ -366,7 +421,7 @@ pub fn Screen.on(mut s: Screen, move input: In, t: kit.Theme, mut cmds: ui.Cmds<
         .Emoji { what: .Change { change } } => { let _ = s.draft.emoji.apply_change(change) }
         .Address { what: .Change { change } } => {
             let _ = s.draft.address.apply_change(change)
-            s.draft.file = ""
+            s.drops_image()
         }
         .ColumnName { column, what: .Change { change } } => if s.draft.at(column) is .Some(at) { let _ = s.draft.columns[at].name.apply_change(change) }
         .Name { what: .Submit } | .Emoji { what: .Submit } | .Address { what: .Submit } | .Save => s.save()
@@ -377,6 +432,11 @@ pub fn Screen.on(mut s: Screen, move input: In, t: kit.Theme, mut cmds: ui.Cmds<
         }
         .Symbol { ix } => s.draft.symbol = SYMBOLS[ix].clone()
         .ChooseImage => s.outs.push(.ChooseImage)
+        .FetchImage => if s.can_fetch() {
+            s.no_image = ""
+            s.fetching = s.draft.address.value.trim().clone()
+            s.outs.push(.FetchImage { url: s.fetching.clone() })
+        }
         .Review => s.draft.is_review = !s.draft.is_review
         .TellsCaptain => s.draft.tells_captain = !s.draft.tells_captain
         .Typed { heard } => { let _ = s.text.hear(move heard, false) }
@@ -408,7 +468,9 @@ pub fn Screen.on(mut s: Screen, move input: In, t: kit.Theme, mut cmds: ui.Cmds<
         .Shut => if s.menu is .Some(_) { s.shut(mut cmds) } else { s.leave_labels(mut cmds) }
         .Scroll { what } => s.list.on(what, mut cmds, { what => .Scroll { what } })
         .Settings => s.outs.push(.Settings)
-        .Worktrees => s.outs.push(.Worktrees { board: s.draft.was.id })
+        .Web { url } => s.outs.push(.Web { url })
+        .Copy { text } => s.outs.push(.Copy { text })
+        .Worktrees { from } => s.outs.push(.Worktrees { board: s.draft.was.id, from })
         .Delete => {
             s.close()
             s.outs.push(.Delete { board: s.draft.was.id })
@@ -439,6 +501,7 @@ priv fn Screen.on_agents(mut s: Screen, move what: AgentsIn, mut cmds: ui.Cmds<I
         .ToReview => s.draft.agents.to_review = !s.draft.agents.to_review
         .Settles => s.draft.agents.settles = !s.draft.agents.settles
         .Clove => s.draft.agents.clove = !s.draft.agents.clove
+        .InT3 => s.draft.agents.turn_clove()
         .Steps => s.draft.agents.steps = !s.draft.agents.steps
         .Cleans => s.draft.agents.cleans = !s.draft.agents.cleans
         .Model { role, what: .Change { change } } => {

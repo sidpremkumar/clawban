@@ -137,14 +137,15 @@ test "the captain's menu, the chats to switch to, and the app they are in" {
     r.click(r.own(["crew", "switch", "press"]))
     assert r.outs() == "menu; menu"
     let all = r.a.s.menu(.Options, { move what => what }).lines()
-    for words in ["Switch to Agent Chat", "Rotate the lamps — needs you", "Use Another Thread…", "Start New Captain Session", "Open Minion in T3", "Remove Minion", "Copy Board Link", "Remove Captain"] { assert all.contains(words) }
+    for words in ["Switch to Agent Chat", "Rotate the lamps — needs you", "Use Another Thread…", "Start New Captain Session", "Open Minion in T3", "Remove Minion", "Copy Board Link", "Copy Debug Info", "Remove Captain"] { assert all.contains(words) }
     assert r.a.s.menu(.Chats, { move what => what }).lines() == "0\tec\t\tCaptain\n0\te\t\tRotate the lamps — needs you\n"
     r.a.s.on(.OpenChat { seat: .Minion }, mut ui.Cmds.new<In>())
     r.a.s.on(.CopyLink, mut ui.Cmds.new<In>())
+    r.a.s.on(.CopyDebug, mut ui.Cmds.new<In>())
     r.a.s.on(.Switch { card: .Some(id(9)) }, mut ui.Cmds.new<In>())
     r.settle()
     r.click(r.own(["bar", "app", "press"]))
-    assert r.outs() == "open minion; link; keep; open agent" && r.a.s.talk() == .Some(thread("agent"))
+    assert r.outs() == "open minion; link; debug; keep; opened; open agent" && r.a.s.talk() == .Some(thread("agent"))
     r.a.s.on(.Switch { card: .None }, mut ui.Cmds.new<In>())
     // A minion starts by itself, too, and says so if it can't. In Rex no thread can be picked.
     r.p.board.minion = .None

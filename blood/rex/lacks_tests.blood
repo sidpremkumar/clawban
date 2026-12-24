@@ -104,8 +104,8 @@ test "in a dry run Rex isn't asked anything, and each row says so" {
         provide { outside.FakeSystem(w.system) } {
             let calls: Vec<Vec<str>> = [["version", "--json"], ["ls", "--json"], ["client", "ls", "--json"]]
             let until = std.sys.Clock.now() + LACKS_MS * MS
-            provide { outside.DryRun } {
-                assert needs(w.secrets).map({ row => row.says.clone() }) == ["Not looked at in a dry run.", "Not looked at in a dry run."]
+            provide { outside.DryRun(.Dry) } {
+                assert needs(w.secrets).map({ row => row.says.clone() }) == ["This is a dry run, so Clawban didn't run rex.", "This is a dry run, so Clawban didn't run rex."]
                 for args in calls { assert if (try ask_app(w.secrets, args, until)) is .Err(why) { why.fault == .DryRun } else { false } }
             }
             assert outside.asked(w.system).is_empty()

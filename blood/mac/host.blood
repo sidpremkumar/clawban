@@ -7,8 +7,9 @@ priv const MS: u64 = 1_000_000
 /// How long one is waited for: until it is up, and until it answers once.
 priv const UP_MS: u64 = 20_000
 priv const ANSWER_MS: u64 = 10_000
-/// How long the app's own engine has for its last save, and somebody else's to end by itself.
-@derive(Copy) struct Waits { down_ms: u64 = 30_000, alone_ms: u64 = longest_alone() }
+/// How long the app's own engine has for its last save, somebody else's to end by itself, one that
+/// didn't answer when it is asked once more, and a new one to come up.
+@derive(Copy) struct Waits { down_ms: u64 = 30_000, alone_ms: u64 = longest_alone(), again_ms: u64 = ANSWER_MS, up_ms: u64 = UP_MS }
 priv fn longest_alone() -> u64 { data.ALONE_MS.to_u64() + UP_MS }
 /// Between two looks.
 priv const LOOK_MS: u64 = 50
@@ -31,50 +32,93 @@ fn Own.release(move own: Own) needs { std.sys.Process } {
 }
 
 /// How the started one is doing.
-priv enum Doing { Runs, Ended { said: str } }
+/// `died`: nobody asked it to end, and it didn't say why it can't begin.
+priv enum Doing { Runs, Ended { said: str, died: bool } }
 
-bundle Hosts = { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, engine.Codes }
+bundle Hosts = { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, std.sys.Fs, std.sys.Random, files.Notes, engine.Codes }
 
-/// What the engine's program gets of this one's environment: all of it, and always which data folder is meant.
+/// What the engine's program gets of this one's environment: all of it, and always which data folder is meant. Whether it is
+/// quiet each start says anew.
 fn env_for(folder: str) -> Vec<str> needs { std.sys.Env } {
     let env: Vec<str> = ["CLAWBAN_HOME=$folder"]
-    for (key, value) in std.sys.Env.vars() { if key != "CLAWBAN_HOME" { env.push("$key=$value") } }
+    for (key, value) in std.sys.Env.vars() { if key != "CLAWBAN_HOME" && key != engine.QUIET { env.push("$key=$value") } }
     env
 }
 
 /// `socket` is where the engines of this data folder answer, `program` the engine's own and `env` what it gets. It is started with nothing
 /// open but its input, its output and what it prints errors to, and none of them leads to another program's socket.
 ///
+/// `folder` has the count of `starts`.
+///
 /// One that can't begin says why in a line on its standard output, a `data.Refused`, and ends. Otherwise it writes nothing there.
-layer Beside(socket: str, build: str, program: str, env: Vec<str>, own: Shared<std.sync.Mutex<Own>>, starts: Shared<std.sync.Mutex<Starts>>, waits: Waits): data.EngineHost, ForApp needs { Hosts } {
+layer Beside(socket: str, build: str, program: str, env: Vec<str>, own: Shared<std.sync.Mutex<Own>>, starts: Shared<std.sync.Mutex<Starts>>, folder: files.Folder, waits: Waits): data.EngineHost, ForApp needs { Hosts } {
     fn answer(number: u64, granted: bool, why: str) { let _told: Option<()> = try engine.tell_engine(socket, build, .Granted { number, granted, why: why.clone() }, ANSWER_MS) }
 
     fn listen(name: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } {
-        provide { engine.Beside(socket, build, engine.Patience { asks_again: false }) } { data.Engine.news(name, after, wait_ms)? }
+        let news: data.News = provide { engine.Beside(socket, build, engine.Patience { asks_again: false }) } { data.Engine.news(name, after, wait_ms)? }
+        let now = now_ms()
+        Shared.with_mutex(starts) { mut s => if s.heals(now) { s.save(folder) } }
+        news
     }
 
     fn quit() { Shared.with_mutex(own) { mut o => o.quits = true } }
 
+    fn why_quiet() -> str {
+        let says = engine.is_quiet_there(socket, build, ANSWER_MS)
+        Shared.with_mutex(starts) { mut s => s.why_quiet(says) }
+    }
+
+    fn leave_quiet() { Shared.with_mutex(starts) { mut s => s.leaves_quiet(folder) } }
+
     fn hello(mine: str) -> Option<str> { engine.build_there(socket, mine, ANSWER_MS) }
 
     fn start() fails { data.Refused } {
-        let end = std.sys.Clock.now() + UP_MS * MS
+        // Nobody answered. If ours is still there a moment later and doesn't answer then either, it hangs.
+        let last = Shared.with_mutex(own) { mut o => o.doing() }
+        for _ in 0..20 {
+            if !(last is .Runs) || is_over(own) { break }
+            nap(LOOK_MS)
+            last = Shared.with_mutex(own) { mut o => o.doing() }
+        }
+        // It was only slow, as after sleep: it stays, and that was no death.
+        if last is .Runs && !is_over(own) && engine.build_there(socket, build, waits.again_ms) == .Some(build.clone()) {
+            let now = now_ms()
+            Shared.with_mutex(starts) { mut s => if s.up_ms is .None { s.is_up(now) } }
+            return
+        }
+        let died = match last { .Runs => !is_over(own), .Ended { died, .. } => died }
+        if died { note_death(starts, folder) }
+        // The user may have quit while it was asked.
+        if is_over(own) { fail data.Refused { why: "Clawban quits." } }
+        // The question took its time, and the new one gets all of its own.
+        let end = std.sys.Clock.now() + waits.up_ms * MS
         loop {
             let from = std.sys.Clock.now() + pause_ms(starts)?.to_u64() * MS
             while std.sys.Clock.now() < from && !is_over(own) { nap(LOOK_MS) }
-            // Nobody answered, so if ours is still there, it hangs.
-            let is_there = Shared.with_mutex(own) { mut o => o.started(program, env) }
+            // Before each one, so that it is quiet if this can't be written.
+            let is_quiet = Shared.with_mutex(starts) { mut s =>
+                s.save(folder)
+                s.count.calm.is_some()
+            }
+            let given = env.clone()
+            if is_quiet { given.push("${engine.QUIET}=1") }
+            let is_there = Shared.with_mutex(own) { mut o => o.started(program, given) }
             if !is_there { fail data.Refused { why: "Clawban's engine can't be started. Install Clawban again." } }
             loop {
-                if engine.build_there(socket, build, ANSWER_MS).is_some() { return }
+                if engine.build_there(socket, build, ANSWER_MS).is_some() {
+                    let now = now_ms()
+                    Shared.with_mutex(starts) { mut s => s.is_up(now) }
+                    return
+                }
                 let doing = Shared.with_mutex(own) { mut o => o.doing() }
-                if doing is .Ended { said } {
+                if doing is .Ended { said, died } {
                     if (try std.json.decode<data.Refused>(said)) is .Ok(why) {
                         // It is no engine that dies again and again, so it doesn't count as one.
                         if is_held(why) { Shared.with_mutex(starts) { mut s => s.at_ms.clear() } }
                         fail why.clone()
                     }
                     // A fault, which may not come again.
+                    if died { note_death(starts, folder) }
                     break
                 }
                 if std.sys.Clock.now() >= end { fail data.Refused { why: "Clawban's engine doesn't start." } }
@@ -114,6 +158,14 @@ priv fn takes_quit(socket: str, build: str) -> bool needs { Hosts } {
     taken.is_some()
 }
 
+priv fn note_death(starts: Shared<std.sync.Mutex<Starts>>, folder: files.Folder) needs { std.sys.Clock, std.sys.Fs, std.sys.Random, files.Notes } {
+    let now = now_ms()
+    Shared.with_mutex(starts) { mut s =>
+        s.died(now)
+        s.save(folder)
+    }
+}
+
 priv fn is_over(own: Shared<std.sync.Mutex<Own>>) -> bool { Shared.with_mutex(own) { mut o => o.quits } }
 
 /// In place of an earlier one, which hangs or is over.
@@ -134,15 +186,19 @@ priv fn Own.started(mut o: Own, program: str, env: Vec<str>) -> bool needs { std
 }
 
 priv fn Own.doing(mut o: Own) -> Doing needs { std.sys.Process } {
-    let .Some(child) = o.child.take() else { return .Ended { said: "" } }
+    let .Some(child) = o.child.take() else { return .Ended { said: "", died: false } }
     let line = std.bytes.Bytes.new()
-    if (try child.try_wait()) is .Ok(.None) {
+    let exit: Option<std.sys.Exit> = child.try_wait() catch { std.sys.IoError { .. } => .Some(.Unknown) }
+    let .Some(how) = exit else {
         o.put(move child)
         return .Runs
     }
     let _ = (try child.read_stdout_within(mut line, MS)).is_ok()
     std.sys.IoChild.abort(move child)
-    .Ended { said: std.text.from_utf8_lossy(line) }
+    let said = std.text.from_utf8_lossy(line)
+    // It ends with 0 when it was asked to or its app is gone, and macOS ends programs with 15 when the user logs out.
+    let is_planned = how is .Code { code: 0 } || how is .Signal { number: 15 }
+    .Ended { died: !is_planned && (try std.json.decode<data.Refused>(said)).is_err(), said }
 }
 
 /// It has finished its save by now, or hangs.

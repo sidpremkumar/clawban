@@ -68,6 +68,24 @@ test "an icon from the web is fetched once, guarded, and goes into the same chan
     assert got.asks == [data.Ask { change: "", by: .Clawban, command: .Board(.Edit { board: HOME, edits: [.Name("Meadow"), .IconFrom { path: "download 1" }] }) }]
 }
 
+test "the picture at an address is fetched guarded for the user to look at, as a copy, and nothing else is kept" {
+    provide { files.Fake, Titles } {
+        let cases: Vec<(str, u32, Vec<u8>, str)> = [(SITE, 200, PNG[..].to_vec(), ""), (SITE, 404, PNG[..].to_vec(), "status 404"), (SITE, 200, std.bytes.of_str("<html>"), "no PNG"), ("/w/a.png", 200, PNG[..].to_vec(), "https://")]
+        for (address, status, body, why) in cases {
+            let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System { web: [picture(status, body)] })
+            defer Shared.release_mutex<outside.System>(move system)
+            let came: Result<data.Answer, outside.Failed> = provide { outside.FakeSystem(system) } { try fetch_icon(FOLDER, address) }
+            let copies: Vec<std.sys.DirEntry> = std.sys.Fs.list("$FOLDER/renders") ?? []
+            assert copies.len() == 1 && copies[0].name.starts_with(ICON_COPY)
+            assert outside.asked(system) == (if address == SITE { ["GET $SITE guarded image/"] } else { [] })
+            match came {
+                .Ok(answer) => { assert why.is_empty() && answer.notes == ["$FOLDER/renders/${copies[0].name}"] && std.sys.Fs.read(answer.notes[0])? == PNG[..].to_vec() }
+                .Err(said) => { assert !why.is_empty() && said.why.contains(why) }
+            }
+        }
+    }
+}
+
 test "an icon from the web goes into a board's settings before any of them is saved, or none is" {
     let hide: data.BoardCommand = .EditColumn { board: HOME, column: base.Id<base.of.Column> { uuid: std.Uuid { hi: 3, lo: 1 } }, edit: .Hidden(true) }
     let save: data.BoardCommand = .Together([hide.clone(), .Edit { board: HOME, edits: [.IconFrom { path: SITE }, .Name("Meadow")] }])

@@ -183,7 +183,7 @@ test "a folder is listed by name with sizes and times, with links only when they
             let system = Shared.new_mutex<outside.System>(outside.System { links: ["/s"] })
             defer Shared.release_mutex<outside.System>(move system)
             Shared.with_mutex(system) { mut s => s.folders.insert("/s", [both[0].clone(), sub.clone()]) }
-            provide { outside.FakeSystem(system) } { provide { outside.DryRun } {
+            provide { outside.FakeSystem(system) } { provide { outside.DryRun(.Dry) } {
                 assert outside.Others.list("/s", "/s", 9, true)? == .Some([outside.Found { leads_to: .Some("/s/Sub"), ..both[0].clone() }, sub]) && (try outside.Others.list("/s", "/s", 9, false)).is_err() && (try outside.Others.list("/s", "/t", 9, true)).is_err()
                 Shared.with_mutex(system) { mut s => s.links = [] }
                 assert outside.Others.list("/s", "/s", 9, false)? == .Some([both[0].clone()])
@@ -261,7 +261,7 @@ test "a dry run starts nothing that doesn't say it reads, and changes no file" {
         let ran = "${h.path}/ran"
         let system = Shared.new_mutex<outside.System>(outside.System {})
         defer Shared.release_mutex<outside.System>(move system)
-        provide { outside.FakeSystem(system) } { provide { ThisMac(mac, h.state), OtherFiles } { provide { outside.DryRun } {
+        provide { outside.FakeSystem(system) } { provide { ThisMac(mac, h.state), OtherFiles } { provide { outside.DryRun(.Dry) } {
             let run = rex([])
             run.reads = false
             assert failure(try outside.Programs.run(run)).fault is .DryRun && failure(try outside.Programs.follow(run)).fault is .DryRun

@@ -6,6 +6,10 @@ priv const T3_WORKS: str = "Lets a card start a coding agent in T3 Code. Each ag
 priv const BOTH_WORK: str = "Lets a card start a coding agent in T3 Code or Rex. Each agent works on its own branch of the repository you pick here."
 priv const SWITCHING: str = "Only new agents go to the other one. Those that are there, and the captain, stay where they started until they are settled."
 
+priv const GET_CLOVE: str = "brew install pierre-borckmans/tap/clove"
+priv const NO_CLOVE: str = "Clove makes each worktree as a copy with its dependencies and build caches already there. It isn't on this Mac:"
+priv const IN_T3: str = "Saving writes this into t3.json in the project's folder; commit the file to share it. Run `clove init` there once, and allow its two commands in T3 Code, in the project's settings."
+
 fn role_called(role: Role) -> str { match role { .Captain => "Captain", .Minion => "Minion", .Card => "Card agents" } }
 
 fn Screen.shows_rex(s: Screen) -> bool { s.settings.rex.value.enabled || s.draft.was.rex is .Some(_) }
@@ -86,6 +90,8 @@ priv fn draw_place(mut v: ui.View<In>, s: Screen, is_rex: bool, t: kit.Theme) {
         draw_trouble(mut v, "no-projects", no_projects, t)
         if a.projects is .Some(all) && all.is_empty() { draw_note(mut v, "none", "T3 Code has no projects. Add the repository there first.", t) }
     } else if s.no_repo != "" { draw_note(mut v, "no-repo", s.no_repo, t, .RedText) }
+    let has_no_git = if a.look is .Some(it) { !is_rex && !it.is_git } else { false }
+    if has_no_git { return draw_note(mut v, "no-git", "This folder isn't a git repository, so its agents work in the folder itself, all of them in the same files.", t) }
     draw_switch(mut v, "worktrees", "Give each agent its own worktree", a.worktrees
         if a.worktrees { "Agents work on a new branch in a new worktree off the base branch." } else { "Agents work in the folder itself, with no new branch or worktree." }, t, .Worktrees)
     if !a.worktrees { return }
@@ -95,10 +101,29 @@ priv fn draw_place(mut v: ui.View<In>, s: Screen, is_rex: bool, t: kit.Theme) {
         } else { draw_menu(mut v, s, .Branch, "Base branch", 220.0, t) }
     }
     draw_trouble(mut v, "no-branches", a.trouble({ what => what is .Branches { .. } }), t)
-    if !is_rex { return }
+    if !is_rex { return draw_t3_clove(mut v, a, t) }
     draw_switch(mut v, "clove", "Create worktrees with Clove", a.clove, "Runs `clove new` in a repository that is set up for Clove, and `git worktree` in any other.", t, .Clove)
     if a.clove { draw_switch(mut v, "steps", "Run the repository's Clove setup and teardown", a.steps, "Turn this on only for repositories whose clove.toml you trust.", t, .Steps) }
     draw_switch(mut v, "cleans", "Remove clean worktrees when cards move to Done", a.cleans, "Only one whose PR is merged, with nothing in it that would be lost and no program at work there.", t, .Cleans)
+}
+
+/// Whether T3 Code makes the project's worktrees with Clove. That stands in the project, not in the board.
+priv fn draw_t3_clove(mut v: ui.View<In>, a: Agents, t: kit.Theme) {
+    draw_trouble(mut v, "no-look", a.trouble({ what => what is .Repo { .. } }), t)
+    let .Some(it) = a.look else { return }
+    kit.toggle(mut v, "in-t3", "Create worktrees with Clove", kit.ToggleLook { on: a.is_clove(), disabled: !a.can_clove() }, t, .Agents { what: .InT3 })
+    let misses = it.layout is .Plain && !it.has_clove
+    draw_note(mut v, "in-t3-says", match it.layout {
+        .Other => "The project's t3.json already makes worktrees with a command of its own, so Clawban leaves it alone."
+        .Broken => "The project's t3.json can't be read, so Clawban leaves it alone."
+        _ => if misses { NO_CLOVE } else { IN_T3 }
+    }, t)
+    if !misses { return }
+    v.row("install", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+        v.col("wide", ui.Box { w: .Fill }) { mut v => v.text("command", GET_CLOVE, t.words(mut v, .Mono, .Text)) }
+        kit.button(mut v, "copy", "Copy Command", kit.ButtonLook {}, t, .Copy { text: GET_CLOVE.clone() })
+        kit.button(mut v, "docs", "About Clove", kit.ButtonLook {}, t, .Web { url: "https://clove.fast/docs/" })
+    }
 }
 
 priv fn draw_moves(mut v: ui.View<In>, a: Agents, t: kit.Theme) {

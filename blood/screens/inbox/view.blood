@@ -58,7 +58,7 @@ priv fn draw_bar(mut v: ui.View<In>, s: Inbox, t: kit.Theme) {
     let (text, blocks) = (s.bar_text(), s.waiting() > 0)
     let ink = t.color(if blocks { .AmberText } else { .TextDim })
     let says = if text != "" { "Inbox: $text" } else if s.tray_open { "Hide resolved" } else { "Show resolved" }
-    v.stack("bar", ui.Box { h: kit.pt(t.scaled(BAR)), style: v.style(ui.Style { bg: if blocks { .Some(t.laid(t.shade(.Amber), if t.look is .Dark { 0.10 } else { 0.08 })) } else { .None } }) }) { mut v =>
+    v.stack("bar", ui.Box { h: kit.pt(std.num.max(t.scaled(BAR), t.touch())), style: v.style(ui.Style { bg: if blocks { .Some(t.laid(t.shade(.Amber), if t.look is .Dark { 0.10 } else { 0.08 })) } else { .None } }) }) { mut v =>
         kit.pressable(mut v, says, kit.RowLook { help: if text == "" { "" } else if s.tray_open { "Hide the inbox" } else { "Show what the minion brought" } }, t, .Tray)
         if s.tray_open { v.describe(ui.EXPANDED, "") }
         kit.row_face(mut v, 12.0, 6.0) { mut v =>
@@ -165,7 +165,7 @@ priv fn draw_item(mut v: ui.View<In>, s: Inbox, row: data.InboxRow, in_tray: boo
     let .Some(ask) = s.ask(key) else { return }
     let (icon, kind) = match item.kind { .Decision => ("arrow.triangle.branch", "Decision"), .Action => ("hand.raised", "Action"), .Fyi => ("info.circle", "FYI") }
     let summary: str = data.without_tag(item.summary)
-    let (has_more, is_open) = (detail_of(item) != "", s.is_open(row))
+    let (has_more, is_open) = (has_more(row), s.is_open(row))
     let card: Option<data.CardRow> = if row.card is .Some(id) { s.cards.find { one => one.id == id } } else { .None }
     let look = kit.ButtonLook { disabled: s.sent.is_busy(key), room: s.inside(in_tray) }
     draw_well(mut v, is_held(row) || row.in_review, t) { mut v =>
@@ -188,7 +188,11 @@ priv fn draw_item(mut v: ui.View<In>, s: Inbox, row: data.InboxRow, in_tray: boo
                 _ => kit.button(mut v, "more", more, kit.ButtonLook { kind: .Bare, room }, t, .More { key: key.clone() })
             } }, .Whole)
         }
-        if is_open { draw_told(mut v, s, key, in_tray, t) }
+        if is_open {
+            draw_told(mut v, s, key, in_tray, t)
+            // A page is in the window once, and the tab has more room for it.
+            if !in_tray || s.wide <= 0.0 { v.scope("drawn", { move what => In.Drawn { what: move what } }) { mut v => screens.page.draw_card(mut v, "page", s.pages, key, t) } }
+        }
         draw_form(mut v, s, key, ask, "Reply to the minion", in_tray, t)
         let widths: Vec<f32> = [kit.button_width(mut v, "Dismiss", t), kit.button_width(mut v, "Discuss with captain", t)]
         if card is .Some(it) && it.can_chat { widths.push(kit.button_width(mut v, "Open agent chat", t, true)) }

@@ -45,7 +45,7 @@ test "a board hands its cards to a project of T3's, on the branch that new work 
     r.settle()
     r.press("Project")
     r.press("Lighthouse")
-    assert r.outs() == "${asks(.Branches { folder: "/made-up/lighthouse" })}${asks(.Labels { folder: "/made-up/lighthouse" })}" && r.a.s.wrong() == ""
+    assert r.outs() == "${asks(.Branches { folder: "/made-up/lighthouse" })}${asks(.Repo { folder: "/made-up/lighthouse" })}${asks(.Labels { folder: "/made-up/lighthouse" })}" && r.a.s.wrong() == ""
     // An answer about another folder comes too late.
     r.a.s.heard(.Branches { folder: "/made-up/harbour" }, .Ok([data.Named { id: "elsewhere", name: "elsewhere" }]))
     r.a.s.heard(.Branches { folder: "/made-up/lighthouse" }, .Ok(branches()))
@@ -71,6 +71,113 @@ test "only what the user changed of its agents is sent, and turning them off is 
     let off = rig_with(in_t3(), data.Settings {})
     off.press("Hand cards to T3 Code agents")
     assert off.edits() == [.T3(.None)]
+}
+
+/// A board in T3 Code whose project's folder is so.
+priv fn rig_in(look: data.RepoPage) -> Rig {
+    let r = rig_with(in_t3(), data.Settings {})
+    r.a.s.looked("/made-up/harbour", look)
+    r.settle()
+    let _ = r.outs()
+    r
+}
+priv const IN_GIT: data.RepoPage = data.RepoPage { is_git: true, layout: .Plain, has_clove: true }
+priv const CLOVE: str = "Create worktrees with Clove"
+priv fn clove(on: bool) -> data.Command { .App(.Clove { folder: "/made-up/harbour", on }) }
+/// What Save sends.
+priv fn Rig.all_saved(mut r: Rig) -> Vec<data.Command> needs { std.test.Asserts } {
+    r.press("Save")
+    [command.clone() for one in std.mem.replace(mut r.a.s.outs, []) if one is .Do(command)]
+}
+
+test "in a folder without git the agents work in the folder itself, and the sheet says so" {
+    let r = rig_in(data.RepoPage {})
+    assert r.says().contains("isn't a git repository") && !r.says().contains("Base branch") && !r.says().contains("Give each agent") && !r.says().contains(CLOVE)
+    // Of another folder it says nothing.
+    let other = rig_with(in_t3(), data.Settings {})
+    other.a.s.looked("/made-up/elsewhere", data.RepoPage {})
+    other.settle()
+    assert !other.says().contains("isn't a git repository") && other.says().contains("Base branch")
+}
+
+test "Clove for a project of T3's is only the user's switch: written when they save, and never sent again by itself" {
+    let r = rig_in(IN_GIT)
+    assert r.says().contains(CLOVE) && !r.a.s.is_changed()
+    // There and back is no change.
+    r.press(CLOVE)
+    assert r.outs() == "" && r.a.s.is_changed()
+    r.press(CLOVE)
+    assert !r.a.s.is_changed()
+    r.press(CLOVE)
+    assert r.all_saved() == [clove(true)] && r.a.s.saving
+    // A second press while it is on its way sends nothing.
+    r.a.s.save()
+    r.a.s.answered("It took too long. It may have happened all the same.")
+    r.settle()
+    assert r.outs() == asks(.Repo { folder: "/made-up/harbour" }) && r.says().contains("It may have happened all the same.")
+    // It did, so there is nothing left to do.
+    r.a.s.looked("/made-up/harbour", data.RepoPage { layout: .Clove, ..IN_GIT })
+    r.settle()
+    assert !r.a.s.is_changed() && r.all_saved() == [] && r.outs() == ""
+}
+
+test "the board and its project's file are saved together, and the sheet stays until both are" {
+    for (first, second) in [("", ""), ("No.", ""), ("", "No."), ("No.", "Nor this.")] {
+        let r = rig_in(data.RepoPage { layout: .Clove, ..IN_GIT })
+        r.press(CLOVE)
+        r.press("Move cards as agents progress")
+        let sent = r.all_saved()
+        assert sent.len() == 2 && sent[0] is .Board(.Together(_)) && sent[1] == clove(false)
+        r.a.s.answered(first)
+        assert r.a.s.saving && r.a.s.outs.is_empty()
+        r.a.s.answered(second)
+        let closed = r.a.s.outs.view_of().any({ out => out is .Close })
+        assert !r.a.s.saving && closed == (first == "" && second == "") && r.a.s.refused == "$first${if first != "" && second != "" { " " } else { "" }}$second"
+    }
+}
+
+test "without Clove, with a command of the user's own or a file that can't be read there is no switch to press, and the sheet says why" {
+    for (look, says) in [
+        (data.RepoPage { has_clove: false, ..IN_GIT }, "It isn't on this Mac"), (data.RepoPage { layout: .Other, ..IN_GIT }, "a command of its own")
+        (data.RepoPage { layout: .Broken, ..IN_GIT }, "can't be read")
+    ] {
+        let r = rig_in(look)
+        assert r.says().contains(says) && r.says().contains("brew install") == !look.has_clove
+        r.tell(.Agents { what: .InT3 })
+        assert !r.a.s.is_changed() && r.a.s.draft.agents.turns_clove is .None
+    }
+    // It can be turned off without Clove too.
+    let off = rig_in(data.RepoPage { is_git: true, layout: .Clove, has_clove: false })
+    off.press(CLOVE)
+    assert off.all_saved() == [clove(false)]
+    let r = rig_in(data.RepoPage { has_clove: false, ..IN_GIT })
+    r.press("Copy Command")
+    r.press("About Clove")
+    let outs = std.mem.replace(mut r.a.s.outs, [])
+    assert outs.len() == 2 && outs[0] is .Copy { text } && text.starts_with("brew ") && outs[1] is .Web { url } && data.is_web(url)
+}
+
+test "a switch for Clove that is out of sight, or was for another project, changes nothing" {
+    for way in 0..3 {
+        let r = rig_in(IN_GIT)
+        r.a.s.heard(.Projects, .Ok(projects()))
+        r.press(CLOVE)
+        match way {
+            0 => r.press("Give each agent its own worktree")
+            1 => r.press("Hand cards to T3 Code agents")
+            _ => { r.press("Project"); r.press("Lighthouse") }
+        }
+        let sent = r.all_saved()
+        assert !sent.any({ one => one is .App(_) })
+    }
+    // What the engine couldn't find out is asked for again.
+    let r = rig_with(in_t3(), data.Settings {})
+    let _ = r.outs()
+    r.a.s.heard(.Repo { folder: "/made-up/harbour" }, .Err("Git didn't answer."))
+    r.settle()
+    assert r.says().contains("Git didn't answer.") && !r.says().contains(CLOVE)
+    r.press("Try Again")
+    assert r.outs() == asks(.Repo { folder: "/made-up/harbour" })
 }
 
 test "each role has a model of T3's or the one of the settings, and one that failed to come is asked for again" {
@@ -288,7 +395,15 @@ test "a new board's captain starts only when the user says so, and never from he
     r.go(.Captain)
     r.press("Start a captain on the new board")
     let how = data.Start {}
-    assert r.a.s.crew(id(7)) == [.Crew(.Start { board: id(7), seat: .Captain, how: how.clone() }), .Crew(.Start { board: id(7), seat: .Minion, how })]
+    let both: Vec<data.Command> = [.Crew(.Start { board: id(7), seat: .Captain, how: how.clone() }), .Crew(.Start { board: id(7), seat: .Minion, how })]
+    assert r.a.s.crew(id(7)) == both
+    // Clove is turned on once the board is there, before anyone starts.
+    r.a.s.looked("/made-up/harbour", IN_GIT)
+    r.a.s.draft.agents.turn_clove()
+    let with: Vec<data.Command> = [clove(true)]
+    with.append_move(both)
+    assert r.a.s.crew(id(7)) == with
+    r.a.s.draft.agents.turn_clove()
     // Making the board says where they work, and starts nobody.
     r.a.s.save()
     let sent = r.outs()

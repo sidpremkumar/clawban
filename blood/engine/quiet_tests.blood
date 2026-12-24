@@ -1,0 +1,188 @@
+namespace engine
+
+/// Counts what is given out to be done outside.
+layer Counts(count: Shared<std.sync.Mutex<u64>>): Outside {
+    fn after(errands: Vec<Errand>) { Shared.with_mutex(count) { mut n => n += errands.len() } }
+    fn send(messages: Vec<Message>) { Shared.with_mutex(count) { mut n => n += messages.len() } }
+    fn show(wish: data.Wish) { Shared.with_mutex(count) { mut n => n += 1 } }
+    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses_rex: bool) { Shared.with_mutex(count) { mut n => n += 1 } }
+    fn read(what: data.Read, wants: Needed) { Shared.with_mutex(count) { mut n => n += 1 } }
+}
+
+/// Every file in the folder, but for the engine's lock, with what is in it and when it was written.
+priv fn all_in(folder: str) -> Vec<(str, str, i64)> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<(str, str, i64)> = []
+    let folders: Vec<str> = [folder.clone()]
+    let i: u64 = 0
+    while i < folders.len() {
+        let inside: str = folders[i].clone()
+        for entry in std.sys.Fs.list(inside)? {
+            let path: str = std.path.join(inside, entry.name)
+            if entry.kind is .Dir { folders.push(path) } else if entry.name != "store.lock" { out.push((path, text_of(path)?, std.sys.Fs.lstat(path)?.modified.ns)) }
+        }
+        i += 1
+    }
+    out.sort_by_key({ one => one.0.clone() })
+    out
+}
+
+test "in a quiet engine no command of anybody changes a file, sends a message or starts something, whatever waits there" {
+    let marks: Shared<std.sync.Mutex<Map<str, Vec<u8>>>> = Shared.new_mutex<Map<str, Vec<u8>>>(Map.new())
+    defer Shared.release_mutex<Map<str, Vec<u8>>>(move marks)
+    provide { std.sys.Host, NoHashes, InMind(marks), rules.Rules, linear.Sync, OnThisMac } { provide { missions.Rules } {
+        let did: u64 = 0
+        for seed in 1..5u64 {
+            let d: Dice = Dice { at: seed }
+            let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let place: store.Place = store.Place.new(dir.join("data")?)?
+            let (last, was): (Option<data.Ask>, str) = (.None, "")
+            for round in ["usual", "quiet", "usual again"] {
+                let held: Shared<std.sync.Mutex<store.Held>> = hold(place)?
+                defer let_go(move held)
+                let before: Vec<(str, str, i64)> = all_in(place.path())?
+                provide { InStore(place, held) } {
+                    let o: Owner = Owner.start(round, place, held, seen(), data.Workspace {}, round == "quiet")?
+                    if round == "usual" {
+                        for n in 0..20u64 {
+                            let ask: data.Ask = data.Ask { change: "$n", by: .User, command: any_command(mut d, o.boards.value) }
+                            if (try o.act(ask, AT)) is .Ok(_) && !ask.command.takes_long() && o.boards.value.changes.any({ c => c.value.id == ask.change }) { last = .Some(ask) }
+                        }
+                        // A message that is due, a start that was cut off, and a picture that nobody needs any more.
+                        let next: json.Kept<data.Workspace> = o.boards.clone()
+                        next.value.outbox.push(json.keep(data.Letter { at: AT, board: HOME, id: "due", lines: [json.keep(data.LetterLine { text: "Paint it" })], seat: .Captain, since: AT }))
+                        set_underway(mut next, [Underway { what: .Card(FIRST), since: AT }])
+                        set_noted(mut next, ["icons/old.png"])
+                        let _ = Keeper.put(place.path(), .Icons, "old.png", b"old")?
+                        Keeper.save(place.path(), next)?
+                        std.sys.write_text(dir.join("data/outbox.json")?, r#"{"messages":[]}"#)?
+                        was = std.json.encode<data.Workspace>(o.boards.value)
+                        continue
+                    }
+                    if round == "usual again" {
+                        // Nothing was lost by the quiet one.
+                        assert o.boards.value.outbox.any({ l => l.value.id == "due" }) && !underway(o.boards).is_empty() && !std.sys.Fs.exists(dir.join("data/icons/old.png")?)?
+                        continue
+                    }
+                    assert o.say_left(AT).is_empty() && o.due(AT).is_empty() && o.next_sends(AT).is_empty() && o.next_due().is_none() && o.next_free(AT).is_none()
+                    o.take_rusts(AT)
+                    let boards: json.Kept<data.Workspace> = o.boards.clone()
+                    let commands: Vec<data.Command> = [any_command(mut d, o.boards.value) for _ in 0..60]
+                    commands.append_move([
+                        .App(.Set { key: "app.perfTimings", value: "true" }), .App(.SaveAgain), .App(.Clove { folder: "/w/garden", on: true }), .Agent(.Send { thread: base.TextId { text: "t" }, text: "Go on", deliver: .AfterTurn }), .Crew(.Post { board: HOME, mission: .None, to: .None, text: "Go on" })
+                        .Crew(.FromBefore(.Send("due"))), .Crew(.SendAgain { board: HOME }), .Noticed(.StartFailed { card: FIRST, why: "gone" })
+                    ])
+                    for n in 0..commands.len() {
+                        let callers: Vec<data.Caller> = agents()
+                        callers.push(.User)
+                        for by in callers {
+                            let done: Done = o.act_all([data.Ask { change: "q $n", by, command: commands[n].clone() }], AT)
+                            assert done.after.is_empty() && done.answers.len() == 1 && done.answers[0] is .Err(why) && why.why == IS_QUIET
+                        }
+                    }
+                    assert o.boards == boards && all_in(place.path())? == before && o.grant(.Canvas { board: HOME, canvas: base.TextId<base.of.Canvas> { text: "c1" } }, AT) is .Not(_)
+                    assert o.read(.Boards)? is .Boards(_) && o.read(.Health)? is .Health(rows) && rows.any({ t => t.text == IS_QUIET })
+                    // What was done before the trouble is said to be done, also now. Not every seed has such a command.
+                    if last is .Some(ask) {
+                        assert o.answer_hushed(ask, data.Refused { why: IS_QUIET }) is .Did(_)
+                        did += 1
+                    }
+                }
+            }
+            assert was != ""
+        }
+        assert did > 0
+    } }
+}
+
+test "a quiet engine tells everybody that it is, takes nothing for later, and still shows the boards" {
+    let count: Shared<std.sync.Mutex<u64>> = Shared.new_mutex<u64>(0)
+    defer Shared.release_mutex<u64>(move count)
+    provide { std.sys.Host, Titles, Stranger, Counts(count), NoBearers } {
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
+        b.server.owner.is_quiet = true
+        b.server.owner.boards.value.outbox.push(json.keep(data.Letter { at: base.Moment { ms: 0 }, board: HOME, id: "due", lines: [json.keep(data.LetterLine { text: "Paint it" })], seat: .Captain, since: base.Moment { ms: 0 } }))
+        let app: std.os.Fd = b.joined(at.listener, .Some(.App))?
+        defer std.sys.Net.close_quiet(move app)
+        let server: std.os.Fd = b.joined(at.listener, .Some(.Server))?
+        defer std.sys.Net.close_quiet(move server)
+        assert b.ask(at.listener, app, .Hello { build: "7" })? is .Hello { is_quiet: true, .. } && b.ask(at.listener, server, .Hello { build: "7" })? is .Hello { .. }
+        // A key goes past the rules, a message waits for its end, and a start takes long: each has a way of its own in an ordinary engine.
+        for command in [
+            titled(FIRST, "Prune"), .App(.SetSecret { name: "linear", value: .Some("k-one") }), .App(.SignIn), .Agent(.Send { thread: base.TextId { text: "t" }, text: "Go on", deliver: .AfterTurn })
+            .App(.SaveAgain), .App(.Clove { folder: "/w/garden", on: true }), .App(.FetchIcon { url: "https://example.com/a.png" })
+            .App(.Recheck { by_itself: .Some(true) }), .App(.Recheck {}), .Agent(.Answer { thread: base.TextId { text: "t" }, request: "r", picked: ["allow"], text: .None }), .Crew(.Start { board: HOME, seat: .Captain, how: data.Start {} })
+        ] {
+            for _ in 0..2 { assert is_refused(b.ask(at.listener, app, .Act(data.Ask { change: "one", by: .User, command: command.clone() }))?, IS_QUIET) }
+        }
+        assert is_refused(b.ask(at.listener, server, .Act(data.Ask { change: "two", by: .Captain { board: HOME }, command: titled(FIRST, "Prune") }))?, IS_QUIET)
+        assert b.ask(at.listener, app, .Act(data.Ask { change: "", by: .User, command: .App(.Look { at: .Some(.Board(HOME)), chat: .None }) }))? is .Did(_)
+        assert b.ask(at.listener, app, .Read(.Boards))? is .Page(_) && titles(b.server.owner) == ["Water", "Weed"] && b.server.late.is_empty()
+        assert Shared.with_mutex(count) { mut n => n } == 0 && !std.sys.Fs.exists(at.dir.join(FILE)?)?
+    }
+}
+
+test "a quiet engine writes no page of a canvas and no picture, neither for a command nor on the way to the boards" {
+    let marks: Shared<std.sync.Mutex<Map<str, Vec<u8>>>> = Shared.new_mutex<Map<str, Vec<u8>>>(Map.new())
+    defer Shared.release_mutex<Map<str, Vec<u8>>>(move marks)
+    provide { std.sys.Host, NoHashes, InMind(marks), rules.Rules, linear.Sync, OnThisMac } { provide { missions.Rules } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place: store.Place = store.Place.new(dir.join("data")?)?
+        std.sys.Fs.make_dir_all(place.path())?
+        std.sys.write_text(dir.join("data/workspace.json")?, START)?
+        for is_quiet in [false, true, false] {
+            let held: Shared<std.sync.Mutex<store.Held>> = hold(place)?
+            defer let_go(move held)
+            provide { InStore(place, held) } {
+                let o: Owner = Owner.start("one", place, held, seen(), data.Workspace {}, is_quiet)?
+                if !is_quiet {
+                    // An ordinary one before it and after it takes the same commands.
+                    for id in ["plan", "beds"] { let _ = o.act(drawn_on("${o.boards.value.changes.len()} $id", id, "<p>One</p>"), AT)? }
+                    continue
+                }
+                let before: Vec<(str, str, i64)> = all_in(place.path())?
+                assert before.any({ one => one.0.ends_with("canvases/plan.html") }) && before.any({ one => one.0.ends_with("canvases/beds.html") })
+                for by in [data.Caller.User, .Captain { board: HOME }] {
+                    for id in ["plan", "new"] { assert (try o.act(data.Ask { by, ..drawn_on("b $id", id, "<p>Two</p>") }, AT)) is .Err(why) && why.why == IS_QUIET }
+                }
+                // Past the commands: a page that is there, a new one and an icon, with boards that need all three.
+                let next: json.Kept<data.Workspace> = o.boards.clone()
+                let new: json.Kept<data.Canvas> = next.value.boards[0].value.canvases[0].clone()
+                new.value.id = base.TextId<base.of.Canvas> { text: "new" }
+                next.value.boards[0].value.canvases.push(new)
+                next.value.boards[0].value.icon = .Some(json.keep(data.BoardIcon { image: .Some(json.keep(data.IconImage { file_name: "new.png" })) }))
+                let moves: Moves = Moves.new(next.value, o.on_way, o.redactor)
+                for id in ["plan", "new"] { moves.pages.push((id.clone(), "<p>Two</p>")) }
+                moves.pictures.push(("new.png", PNG[..].to_vec()))
+                assert o.saves(moves, next.clone(), AT) is .Some(why) && why.why == IS_QUIET
+                assert o.commit(next, AT) is .Some(why) && why.why == IS_QUIET
+                assert all_in(place.path())? == before
+            }
+        }
+    } }
+}
+
+test "a quiet engine leaves settings that can't be read alone, and the next ordinary start puts a copy beside them" {
+    let marks: Shared<std.sync.Mutex<Map<str, Vec<u8>>>> = Shared.new_mutex<Map<str, Vec<u8>>>(Map.new())
+    defer Shared.release_mutex<Map<str, Vec<u8>>>(move marks)
+    provide { std.sys.Host, NoHashes, InMind(marks), rules.Rules, linear.Sync, OnThisMac } { provide { missions.Rules } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place: store.Place = store.Place.new(dir.join("data")?)?
+        for how in ["first", "quiet", "usual"] {
+            let held: Shared<std.sync.Mutex<store.Held>> = hold(place)?
+            defer let_go(move held)
+            if how == "quiet" { std.sys.write_text(dir.join("data/settings.json")?, "{\"half\":")? }
+            let before: Vec<(str, str, i64)> = all_in(place.path())?
+            provide { InStore(place, held) } {
+                let o: Owner = Owner.start(how, place, held, seen(), data.Workspace {}, how == "quiet")?
+                if how == "quiet" { assert o.settings.value == data.Settings {} && all_in(place.path())? == before }
+            }
+            let copies: u64 = all_in(place.path())?.count({ one => one.0.contains("/settings.unreadable-") && one.1 == "{\"half\":" })
+            assert copies == (if how == "usual" { 1 } else { 0 })
+        }
+    } }
+}
