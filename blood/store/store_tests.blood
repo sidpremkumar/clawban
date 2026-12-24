@@ -485,7 +485,7 @@ test "a folder is bare unless an older Clawban left something in it, and its emp
     }
 }
 
-priv fn chmod(path: str, mode: str) needs { std.sys.Process } fails { std.sys.IoError } { let _ = std.sys.Process.run(std.sys.Command { args: [mode.clone(), path.clone()], ..std.sys.command("/bin/chmod") })? }
+priv fn chmod(path: str, mode: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } { let _ = std.sys.Process.run(std.sys.Command { args: [mode.clone(), path.clone()], ..std.sys.command("/bin/chmod") })? }
 
 test "a link in the place of an older Clawban's folder, and a folder that can't be read, are no empty folders" {
     provide { std.sys.Host, files.NoNotes } {

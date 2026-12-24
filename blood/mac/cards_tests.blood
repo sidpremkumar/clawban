@@ -257,10 +257,10 @@ priv fn Rig.chooses_last(mut r: Rig, at: board.Slot) -> str needs { std.test.Ass
 
 test "Delete in a card's menu asks first, says what becomes of its ticket and its agent, and only a press on its own button deletes" {
     for (agent, issue, line, yes, says) in [
-        (Option<data.AgentStatus>.None, "", "Delete", "Delete Card", ["goes away for good."])
-        (.Some(.Running), "", "Delete", "Delete Card", ["goes away for good.", "Its agent is working now."])
-        (.None, "HRB-1", "Delete (archives in Linear)", "Delete and Archive", ["HRB-1 is archived in Linear"])
-        (.Some(.Running), "HRB-1", "Delete (archives in Linear)", "Delete and Archive", ["HRB-1 is archived in Linear", "Its agent is working now."])
+        (Option<data.AgentStatus>.None, "", "Delete", "Delete Card", "goes away for good.")
+        (.Some(.Running), "", "Delete", "Delete Card", "goes away for good.|Its agent is working now.")
+        (.None, "HRB-1", "Delete (archives in Linear)", "Delete and Archive", "HRB-1 is archived in Linear")
+        (.Some(.Running), "HRB-1", "Delete (archives in Linear)", "Delete and Archive", "HRB-1 is archived in Linear|Its agent is working now.")
     ] {
         let r = rig()
         r.page(boards(2))
@@ -274,7 +274,7 @@ test "Delete in a card's menu asks first, says what becomes of its ticket and it
             std.test.assert_eq(line, r.chooses_last(board.Slot { col: 0, ix: 0 }), line)
             // Nothing went yet, the question is a sheet like any other, and Return lies on Cancel.
             assert r.commands().is_empty() && r.says("Delete this card?") && r.says("Paint the pier") && r.a.window.sheets == 1
-            for one in says { std.test.assert_eq(one, r.says(one), true) }
+            for one in says.split("|") { std.test.assert_eq(one, r.says(one), true) }
             assert r.says("Its agent") == agent.is_some() && r.says("archived") == (issue != "")
             if words == "Cancel" { r.presses_key(.Enter) } else { r.press(words) }
             assert !r.says("Delete this card?") && r.a.window.sheets == 0

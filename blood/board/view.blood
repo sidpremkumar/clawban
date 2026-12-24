@@ -150,8 +150,10 @@ priv const DOT_SIDE: f32 = 3.0
 /// The column's colour, which is a button for another one.
 priv fn draw_dot(mut v: ui.View<In>, c: Column, col: u64, t: kit.Theme) {
     let pad = ui.Insets { left: DOT_SIDE, top: DOT_SIDE, bottom: DOT_SIDE, right: if c.collapsed { DOT_SIDE } else { 0.0 } }
-    pressed_words(mut v, "colour", "Change ${c.title} color", t, .Colours { col }) { mut v => v.row("pad", ui.Box { pad }) { mut v => kit.dot(mut v, "dot", 7.0, c.color.color()) } }
+    pressed_words(mut v, "colour", "Change ${c.title} color", t, .Colours { col }) { mut v => dot_face(mut v, c, pad) }
 }
+
+priv fn dot_face(mut v: ui.View<In>, c: Column, pad: ui.Insets) { v.row("pad", ui.Box { pad }) { mut v => kit.dot(mut v, "dot", 7.0, c.color.color()) } }
 
 /// A column out of the way: its dot and count, and its name a letter a line, as Blood can't turn text.
 priv fn draw_strip(mut v: ui.View<In>, b: Board, col: u64, floats: bool, t: kit.Theme) {
