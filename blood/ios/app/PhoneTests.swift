@@ -65,6 +65,16 @@ final class PhoneTests: XCTestCase {
         }
     }
 
+    /// The app goes to the background and returns while the first finger is down.
+    func testAFingerThatIsDownAsTheAppGoesPressesNothing() {
+        open("-sleeps")
+        XCTAssertFalse(app.buttons["Board"].isSelected)
+        spot("Board").press(forDuration: 0.2)
+        XCTAssertFalse(app.buttons["Board"].wait(for: \.isSelected, toEqual: true, timeout: 2))
+        spot("Board").tap()
+        XCTAssertTrue(app.buttons["Board"].wait(for: \.isSelected, toEqual: true, timeout: 5), "the next one counts")
+    }
+
     func testACardMovesUnderAFingerAndTheBoardScrolls() {
         open()
         app.buttons["Board"].tap()

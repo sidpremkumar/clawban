@@ -260,6 +260,8 @@ static BOOL called(void (^call)(void)) {
 - (void)sleep {
     // A card in hand goes back: no finger is on it when the app returns.
     if (_holds) [self hold:TakenAway];
+    // And a press is none. Blood hears nothing any more once it sleeps.
+    if (_finger) [self letGo];
     _speed = 0;
     _asleep = YES;
     _link.paused = YES;
@@ -305,6 +307,10 @@ static BOOL called(void (^call)(void)) {
     }
     _finger = touches.anyObject;
     [self send:Down at:_from];
+    if (asked(@"-sleeps")) {
+        static BOOL slept;
+        if (!slept) { slept = YES; [self sleep]; [self wake]; }
+    }
 }
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     (void)event;
