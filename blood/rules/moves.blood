@@ -186,10 +186,17 @@ priv fn arrival(from: data.Board, column: base.Id<base.of.Column>, to: data.Boar
 
 /// A card whose agent worked in the old board's project gets that project as its own.
 priv fn keep_workspace(mut card: data.Card, from: data.Board, to: data.Board) {
+    if card.rex.clone() is .Some(own) {
+        own.value = own.value.for_another_board()
+        card.rex = .Some(own)
+    }
     let .Some(agent) = card.agent.clone() else { return }
     if agent.value.runs_in() == .Rex {
         let there: Option<str> = if to.rex is .Some(r) { .Some(r.value.repo_path.clone()) } else { .None }
-        if from.rex is .Some(r) { if card.rex.is_none() && there != .Some(r.value.repo_path.clone()) { card.rex = .Some(r.clone()) } }
+        if from.rex.clone() is .Some(r) && card.rex.is_none() && there != .Some(r.value.repo_path.clone()) {
+            r.value = r.value.for_another_board()
+            card.rex = .Some(r)
+        }
     } else {
         let there: Option<str> = if to.t3 is .Some(t) { .Some(t.value.project_id.text.clone()) } else { .None }
         if from.t3 is .Some(t) { if card.t3.is_none() && there != .Some(t.value.project_id.text.clone()) { card.t3 = .Some(t.clone()) } }

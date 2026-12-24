@@ -73,7 +73,7 @@ fn board_start(project: data.Named, boards: data.Workspace, is_rex_on: bool) -> 
     let newest: Option<f64> = .None
     for b in boards.boards {
         let .Some(link) = b.value.linear else { continue }
-        let rex: Option<data.RexWorkspace> = if is_rex_on && b.value.rex is .Some(kept) { .Some(data.RexWorkspace { approve_clove_steps: .None, ..kept.value.clone() }) } else { .None }
+        let rex: Option<data.RexWorkspace> = if is_rex_on && b.value.rex is .Some(kept) { .Some(kept.value.for_another_board()) } else { .None }
         let t3: Option<data.T3Workspace> = if b.value.t3 is .Some(kept) { .Some(kept.value.clone()) } else { .None }
         if !project.teams.contains(link.value.team_id.text) || rex.is_none() && t3.is_none() { continue }
         if newest is .Some(order) && order > b.value.sort_order.value { continue }
