@@ -18,8 +18,8 @@ priv fn labelled_page(n: u64) -> data.BoardPage {
     page.board.pr_labels = ["harbour"]
     page
 }
-priv fn Rig.sets(mut r: Rig, move what: screens.board_settings.In) { r.hear(.BoardPrefs { what: move what }) }
-priv fn Rig.renames(mut r: Rig, text: str) { r.sets(.Name { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: text.clone() } } }) }
+priv fn Rig.on_own(mut r: Rig, move what: screens.board_settings.In) { r.hear(.BoardPrefs { what: move what }) }
+priv fn Rig.renames(mut r: Rig, text: str) { r.on_own(.Name { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: text.clone() } } }) }
 priv fn Rig.sent(mut r: Rig) -> Vec<data.Command> { [one.1.clone() for one in r.commands()] }
 priv fn Rig.waits_for(r: Rig, what: data.Source) -> bool { r.a.window.reads.contains(.Sources(what.clone())) }
 priv fn Rig.hits(mut r: Rig, key: ui.KeyIn) {
@@ -35,7 +35,7 @@ priv fn trees(ignored: Vec<str> = []) -> data.Page {
 /// The sheet with the worktrees over the settings, with one that may go.
 priv fn at_trees() -> Rig needs { std.test.Asserts } {
     let r = at_board()
-    r.sets(.Worktrees { from: r.w.focused() })
+    r.on_own(.Worktrees { from: r.w.focused() })
     assert r.says("Looking at the worktrees") && r.waits_for(worktrees())
     r.brings(.Sources(worktrees()), trees())
     assert !r.waits_for(worktrees()) && r.commands().is_empty()
@@ -126,7 +126,7 @@ test "a folder that is picked goes to the sheet that asked, once" {
 test "the app's settings open over a board's and leave them as they were, and a menu command waits for changes" {
     let r = at_board()
     r.renames("Lighthouse")
-    r.sets(.Settings)
+    r.on_own(.Settings)
     assert r.a.window.prefs.is_open() && r.a.window.board_prefs.is_open() && !r.says("how agents work on its cards")
     r.hits(.Escape)
     assert !r.a.window.prefs.is_open() && r.shows_own(1) && r.a.window.board_prefs.open[0].is_changed()
@@ -149,7 +149,7 @@ test "a list that can't be read is said in the sheet, and Delete asks as the sid
     assert r.waits_for(.Projects)
     r.came(.Unread { it: data.Unread { read: .Sources(.Projects), why: data.Refused { why: "T3 Code isn't running." } } })
     assert r.says("T3 Code isn't running.") && r.a.toasts.is_empty() && !r.waits_for(.Projects)
-    r.sets(.Delete)
+    r.on_own(.Delete)
     assert !r.a.window.board_prefs.is_open() && r.says("Deletes the board and its cards.") && r.commands().is_empty()
 }
 
@@ -175,7 +175,7 @@ test "worktrees are removed only by the user's press: nothing that opens, comes 
     r.press("Cancel")
     assert r.commands().is_empty() && !r.a.window.board_prefs.shows_sweep()
     r.hear(.Do { it: .BoardSettings })
-    r.sets(.Worktrees { from: r.w.focused() })
+    r.on_own(.Worktrees { from: r.w.focused() })
     r.brings(.Sources(worktrees()), trees())
     // The sheet that opens has no tick from the one before.
     r.press("Remove")
@@ -190,7 +190,7 @@ test "while worktrees are being removed a second press sends nothing, also from 
     r.hear(.Sweep { what: .Sweep })
     r.hits(.Escape)
     assert !r.a.window.board_prefs.shows_sweep() && r.a.window.board_prefs.is_open()
-    r.sets(.Worktrees { from: r.w.focused() })
+    r.on_own(.Worktrees { from: r.w.focused() })
     assert r.a.window.board_prefs.shows_sweep() && r.says("pond")
     r.hear(.Sweep { what: .Sweep })
     // Another board's have to wait for it.
@@ -198,7 +198,7 @@ test "while worktrees are being removed a second press sends nothing, also from 
     r.press("Cancel")
     r.hear(.Side { what: .Settings(number(2)) })
     r.brings(.Board(number(2)), .Board(board_page(2, false)))
-    r.sets(.Worktrees { from: r.w.focused() })
+    r.on_own(.Worktrees { from: r.w.focused() })
     assert r.says("Worktrees of another board are still being removed.") && !r.a.window.board_prefs.shows_sweep()
     assert r.commands().is_empty()
     // Nobody shows them now, so the window says how it went.
@@ -247,7 +247,7 @@ test "Escape closes the worktrees alone, the keyboard is on their button again, 
 
 /// Presses "Label Existing PRs", and gives the number of its command.
 priv fn Rig.labels(mut r: Rig) -> u64 needs { std.test.Asserts } {
-    r.sets(.Labels { what: .Existing })
+    r.on_own(.Labels { what: .Existing })
     let sent = r.commands()
     assert sent.len() == 1 && sent[0].1 == .Board(.LabelPulls { board: number(1) })
     sent[0].0
@@ -259,7 +259,7 @@ test "labelling open pull requests ends with the answer, or when the engine goes
         let r = at_board()
         let n = r.labels()
         r.came(.Ended { n, how: .Did(data.Answer { made: [], notes: [] }) })
-        r.sets(.Labels { what: .Existing })
+        r.on_own(.Labels { what: .Existing })
         assert r.commands().is_empty()
         match way {
             0 => { r.came(.Labelled { board: number(2), went: data.LabelsWent {} }); r.came(.Labelled { board: number(1), went: data.LabelsWent { labelled: 2 } }) }
