@@ -331,9 +331,9 @@ priv fn Mac.end_making(mut a: Mac) {
 }
 
 /// Opens the sheet at the session or at the board, or says why it can't. The search and the import make way for it.
-fn Mac.make(mut a: Mac, on_board: bool, project: str, mut cmds: ui.Cmds<Msg>) {
+fn Mac.make(mut a: Mac, on_board: bool, project: str, mut cmds: ui.Cmds<Msg>, column: Option<base.Id<base.of.Column>> = .None) {
     a.window.finds.close()
-    let why = if on_board { a.window.new_board(project, a.theme) } else { a.window.new_session(.None, a.theme) }
+    let why = if on_board { a.window.new_board(project, a.theme) } else { a.window.new_session(column, a.theme) }
     if why != "" { a.show(kit.Toast { mood: .Info, title: why.clone(), key: "later" }, mut cmds) }
 }
 

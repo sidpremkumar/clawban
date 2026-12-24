@@ -153,7 +153,6 @@ test "an engine that dies is started again, and what is on screen is read anew" 
             set(state) { mut f =>
                 f.name = "Grove"
                 f.events.push(.Wished { number: 4, wish: .Badge(2) })
-                f.events.push(.Wished { number: 5, wish: .HasApp("a") })
                 f.events.push(.Wished { number: 6, wish: .Show { what: "", app: .Some(data.REX_BUNDLE) } })
                 f.events.push(.Changed(.Boards))
             }
@@ -162,11 +161,11 @@ test "an engine that dies is started again, and what is on screen is read anew" 
             ok.push(Shared.with_mutex(state) { mut f => !f.answered.any({ one => one.0 == 6 }) })
             l.answer(6, false, "")
             for _ in 0..10_000 {
-                let is_answered = Shared.with_mutex(state) { mut f => f.answered.len() > 2 }
+                let is_answered = Shared.with_mutex(state) { mut f => f.answered.len() > 1 }
                 if is_answered { break }
                 moment()
             }
-            set(state) { mut f => ok.push(f.starts == 1 && f.answered.len() == 3 && f.answered.contains((4, true)) && f.answered.contains((5, false)) && f.answered.contains((6, false))) }
+            set(state) { mut f => ok.push(f.starts == 1 && f.answered.len() == 2 && f.answered.contains((4, true)) && f.answered.contains((6, false))) }
             ok
         }
         assert !held.contains(false)

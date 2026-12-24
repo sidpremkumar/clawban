@@ -132,16 +132,6 @@ fn Mac.heed_finds(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     for s in mut a.window.finds.import { brought = std.mem.replace(mut s.outs, []) }
     for out in found {
         match out {
-            // The search knows the thread of an agent on any board, which the window doesn't.
-            .Show(.App { card, thread, is_news, .. }) => {
-                if thread is .Some(it) { a.window.brings_app(card, it, is_news) } else { a.window.show_app(card) }
-                ends = true
-            }
-            // Its link comes from outside, so it isn't opened as it is: the engine says where the thread is.
-            .Show(.Thread { thread, .. }) => {
-                a.window.show_thread(thread)
-                ends = true
-            }
             .Show(place) => {
                 a.window.goes_to(place)
                 ends = true
@@ -170,7 +160,10 @@ priv fn Window.goes_to(mut w: Window, place: screens.search.Place) {
         .Board(id) => w.heads(.Some(.Board(id)))
         .Card(id) => w.heads(.Some(.Card(id)))
         .Chat(id) => w.heads(.Some(.Card(id)), .Some(.Agent(id)))
-        .App { .. } | .Thread { .. } => ()
+        // The search knows the thread of an agent on any board, which the window doesn't.
+        .App { card, thread, is_news, .. } => if thread is .Some(it) { w.brings_app(card, it, is_news) } else { w.show_app(card) }
+        // Its link comes from outside, so it isn't opened: the engine makes the address from the thread's id.
+        .Thread { thread, .. } => w.show_thread(thread)
     }
 }
 

@@ -570,22 +570,22 @@ test "a card's menu and a column's do what they say, and only what they can" {
     let lines = r.a.b.card_menu<In>(at, { what => what.clone() }).lines()
     for words in ["Rename", "Move to", "Column b", "Bottom of Column", "Priority", "Urgent", "Delete"] { assert lines.contains(words) }
     // Nothing for an agent on a card that has none.
-    assert !lines.contains("Start Agent") && !lines.contains("Open Chat") && !lines.contains("Pull Request")
+    assert !lines.contains("Start Agent") && !lines.contains("Open Chat") && !lines.contains("Open in T3") && !lines.contains("Open PR #3")
     r.a.b.cols[0].cards[1].agent = .Waiting { asks: "Needs an answer", detail: "" }
     r.a.b.cols[0].cards[1].pulls = [Pull { number: 3 }]
     let lines = r.a.b.card_menu<In>(Slot { col: 0, ix: 1 }, { what => what.clone() }).lines()
-    for words in ["Answer", "Open Chat", "Open in T3", "Open Pull Request"] { assert lines.contains(words) }
+    for words in ["Answer", "Open Chat", "Open in T3", "Open PR #3"] { assert lines.contains(words) }
     // One that is only starting has no chat and no thread yet.
     r.a.b.cols[0].cards[1].agent = .Starting
     let lines = r.a.b.card_menu<In>(Slot { col: 0, ix: 1 }, { what => what.clone() }).lines()
-    assert lines.contains("Open Pull Request") && !lines.contains("Open Chat") && !lines.contains("Open in T3") && !lines.contains("Start Agent")
+    assert lines.contains("Open PR #3") && !lines.contains("Open Chat") && !lines.contains("Open in T3") && !lines.contains("Start Agent in T3")
     r.tell(.Picked { id: "a0", what: .MoveTo { column: "b" } })
     assert r.ids(1) == "b0 b1 a0 " && r.outs() == [Out.Moved { card: "a0", column: "b", at: 2 }]
     r.tell(.Landed { attempt: 1 })
     r.stands_well()
     for (id, what) in [("a1", Pick.Rank { to: .High }), ("a1", .Delete), ("a", .Paint { to: kit.white(1.0) }), ("a", .Right)] { r.tell(.Picked { id: id.clone(), what: what.clone() }) }
     assert r.outs() == [
-        Out.Prioritised { card: "a1", to: .High }, .Deleted { card: "a1" }, .Coloured { column: "a", to: kit.white(1.0) }, .ColumnMoved { column: "a", at: 1 }
+        Out.Prioritised { card: "a1", to: .High }, .Deleted { card: "a1" }, .Coloured { column: "a", to: .Some(kit.white(1.0)) }, .ColumnMoved { column: "a", at: 1 }
     ]
     let lines = r.a.b.column_menu<In>(0, { what => what.clone() }).lines()
     for words in ["Add Card", "Rename", "Color", "Teal", "Move Left", "Move Right", "Collapse Column"] { assert lines.contains(words) }
@@ -1397,4 +1397,144 @@ test "a card that a strip names is opened, shown and focused, also from a column
     r.settle()
     let (q, all) = (r.card(1, 30), r.rect(r.a.b.at))
     assert r.a.b.selected == "b30" && !r.a.b.cols[1].collapsed && q.w > 0.0 && q.y >= all.y && q.y + q.h <= all.y + all.h
+}
+
+/// The words of a card's menu, for a card alone on its board.
+priv fn menu_of(move card: Card, move around: Around = Around {}) -> str {
+    let r = one_card(move card)
+    r.a.b.around = move around
+    r.a.b.card_menu<In>(Slot { col: 0, ix: 0 }, { what => what.clone() }).lines()
+}
+priv fn at_rest_in(rex: bool) -> Card { Card { id: "x", title: "X", in_rex: rex, agent: .Quiet { says: "" } } }
+
+test "a card's menu has what fits its agent, its issue, its pull requests and the other boards, and nothing else" {
+    let t3 = menu_of(Card { settled: .Some(false), moves: .Some(true), issue: "HRB-1", archives: true, has_place: true, pulls: [Pull { number: 3 }], ..at_rest_in(false) }, Around { boards: [("b2", "Orchard")] })
+    for words in ["Move to Board", "Orchard", "Captain hands-off (I handle this)", "Auto-move with agent", "Open in T3", "Switch Thread…", "Settle Thread", "PR Labels…", "Open HRB-1 in Linear", "Copy HRB-1", "Open PR #3 on GitHub", "Copy PR #3 Link", "Delete (archives in Linear)"] {
+        std.test.assert_eq(words, t3.contains(words), true)
+    }
+    for words in ["Create Linear Ticket", "Link Linear Ticket…", "Start Agent", "Your Turn", "Show Pull Requests"] { std.test.assert_eq(words, t3.contains(words), false) }
+    let rex = menu_of(Card { settled: .Some(false), cloud: .OnlyHere, your_turn: true, pulls: [Pull { number: 3 }, Pull { number: 4 }], ..at_rest_in(true) })
+    for words in ["Open in Rex", "Settle Pane", "Create Linear Ticket", "Link Linear Ticket…", "Dismiss “Your Turn”", "Show Pull Requests (2)"] { std.test.assert_eq(words, rex.contains(words), true) }
+    for words in ["Switch Thread…", "PR Labels…", "Move to Board", "Open PR #3", "Restore"] { std.test.assert_eq(words, rex.contains(words), false) }
+    assert menu_of(Card { dismissed: true, settled: .Some(true), ..at_rest_in(false) }).contains("Restore “Your Turn”")
+    // Without an agent, one is offered where it would work.
+    let bare = menu_of(Card { id: "x", title: "X", in_rex: true, agent: .None { can_start: true } })
+    assert bare.contains("Start Agent in Rex") && !bare.contains("Auto-move") && !bare.contains("Open Chat") && !bare.contains("Settle")
+}
+
+test "a column's menu brings sessions in from where the board's agents run, and gives back its usual colour" {
+    let r = rig(cols([1]))
+    r.a.b.around = Around { apps: ["Rex", "T3"] }
+    let lines = r.a.b.column_menu<In>(0, { what => what.clone() }).lines()
+    for words in ["New Rex Session…", "Import Rex Session…", "Import T3 Session…", "Import from Linear…", "Usual Color"] { std.test.assert_eq(words, lines.contains(words), true) }
+    for what in [Pick.Session { what: .Rex }, .Import, .Unpaint] { r.tell(.Picked { id: "a", what: what.clone() }) }
+    assert r.outs() == [Out.Sessions { column: "a", what: .Rex }, .Imports { column: "a" }, .Coloured { column: "a", to: .None }]
+    r.a.b.around = Around {}
+    let none = r.a.b.column_menu<In>(0, { what => what.clone() }).lines()
+    assert !none.contains("Session")
+}
+
+/// Everything a screen reader hears of what is drawn.
+priv fn Rig.hears(r: Rig, words: str) -> bool { hands.says(r.w).contains(hands.spoken(words)) }
+
+test "a card's face says that it stays, where Linear has it, how it stands with Linear, and what it is a part of" {
+    let r = one_card(Card { id: "x", title: "X", stays: "Auto-move off: made up", linear_column: "Shipped", cloud: .Waiting, hands_off: true, parent: "HRB-9", subtasks: .Some(Subtasks { all: 0, done: 0, canceled: 2 }) })
+    for words in ["Auto-move off: made up", "Hands-off: you handle this card", "Shipped", "Not yet in Linear", "HRB-9", "2 canceled"] { std.test.assert_eq(words, r.hears(words), true) }
+    assert !r.hears("Shows that card")
+    let other = one_card(Card { id: "x", title: "X", cloud: .OnlyHere, parent: "HRB-9", parent_id: "y" })
+    assert other.hears("Not synced to Linear") && other.hears("Part of HRB-9. Shows that card") && !other.hears("Auto-move off")
+    let plain = one_card(Card { id: "x", title: "X" })
+    assert !plain.hears("in Linear") && !plain.hears("to Linear") && !plain.hears("Auto-move")
+}
+
+test "a click with Command names the card instead of opening it" {
+    let r = rig(cols([2]))
+    r.a.b.names = true
+    r.tell(.Down { on: .Card { at: Slot { col: 0, ix: 1 } }, x: 30.0, y: 120.0, clicks: 1, cmd: true })
+    assert r.outs() == [Out.Named { card: "a1" }] && r.a.b.drag is .Idle
+    r.tell(.Down { on: .Card { at: Slot { col: 0, ix: 9 } }, x: 30.0, y: 120.0, clicks: 1, cmd: true })
+    assert r.outs().is_empty()
+    // Without a message to name it in, it is a click like any other.
+    r.a.b.names = false
+    r.tell(.Down { on: .Card { at: Slot { col: 0, ix: 1 } }, x: 30.0, y: 120.0, clicks: 1, cmd: true })
+    assert r.outs().is_empty() && r.a.b.drag is .Pressed { .. }
+}
+
+test "a column's dot and its menu ask for a colour of the user's own, also for one that is collapsed, and a column that is gone has no button" {
+    let cols = cols([1, 0])
+    cols[1].collapsed = true
+    let r = rig(move cols)
+    for (col, id) in [(0u64, "a"), (1, "b")] {
+        r.click(r.a.b.colour_id(id))
+        assert r.outs() == [Out.Colours { column: id.clone() }] && r.a.b.cols[col].collapsed == (col == 1)
+    }
+    assert r.hears("Change Column a color") && r.a.b.column_menu<In>(0, { what => what.clone() }).lines().contains("Custom Color…")
+    r.tell(.Picked { id: "a", what: .Colours })
+    r.tell(.Colours { col: 7 })
+    assert r.outs() == [Out.Colours { column: "a" }] && r.a.b.colour_id("gone").is_none()
+}
+
+test "a card's corner has its column and its name, which open the menu of the columns and the field, and no press there opens the card" {
+    let r = rig(cols([2, 1]))
+    let at = Slot { col: 0, ix: 1 }
+    r.click(r.a.b.tool_id(at, "move"))
+    let asks = std.mem.replace(mut r.a.b.asks, [])
+    let card = r.card(0, 1)
+    assert asks.len() == 1 && asks[0] is .MoveMenu { at: Slot { col: 0, ix: 1 }, x, y } && x > card.x && x < card.x + card.w && y > card.y && y < card.y + card.h
+    let lines = r.a.b.move_menu<In>(at, { what => what.clone() }).lines()
+    assert lines.contains("Column a") && lines.contains("Column b") && !lines.contains("Top of Column") && !lines.contains("Delete")
+    r.click(r.a.b.tool_id(at, "rename"))
+    assert r.a.b.editing == .Some(.Name { of: .Card { at } }) && r.outs().is_empty() && r.rect(r.a.b.tool_id(at, "rename")).w <= 0.0
+    // A card that went meanwhile has no menu.
+    r.tell(.Moves { at: Slot { col: 0, ix: 9 } })
+    assert r.a.b.asks.is_empty() && r.a.b.move_menu<In>(Slot { col: 0, ix: 9 }, { what => what.clone() }).lines() == ""
+}
+
+test "the buttons in a card's corner show while the pointer is on the card or the keyboard on one of them" {
+    let r = rig(cols([2]))
+    let shows: fn(Rig, u64) -> bool = { r, ix =>
+        let node = r.w.slab.v.decl.find(r.a.b.card_id(Slot { col: 0, ix }).child("tools"))
+        if node is .Some(n) { r.w.slab.v.decl.styles[r.w.slab.v.decl.style[n.to_u64()].to_u64()].opacity > 0.5 } else { false }
+    }
+    assert !shows(r, 0) && !shows(r, 1)
+    let tool = r.a.b.tool_id(Slot { col: 0, ix: 1 }, "move")
+    for _ in 0..24 { if r.w.focused() != tool { r.key(.Tab) } }
+    assert r.w.focused() == tool && shows(r, 1) && !shows(r, 0)
+}
+
+test "a board goes as far to the side as it was, once it is laid out and as far as it can, until somebody else scrolls it" {
+    let r = rig(cols([1, 1, 1, 1, 1, 1, 1, 1]))
+    assert r.a.b.across_by() == .Some(0.0)
+    r.a.b.to_side(420.0)
+    assert r.a.b.across_by() is .None
+    r.settle()
+    assert r.a.b.across_by() is .Some(by) && (by - 420.0).abs() < 1.0
+    // Further than there is: it stays at the end and says nothing yet, as the window may only be wide for now.
+    r.a.b.to_side(90_000.0)
+    r.settle()
+    assert r.a.b.across_by() is .None && r.a.b.across.offset() == r.a.b.across.most()
+    r.tell(.Across { what: .Past { dx: -200.0, dy: 0.0, t_ns: r.now, precise: true } })
+    assert r.a.b.across_by() is .Some(by) && by < r.a.b.across.most() - 100.0
+    // Before any layout nobody knows how far, and a card that is to be shown goes first.
+    let new = Board.new(ui.key("window").child("board"), cols([1, 1, 1, 1, 1, 1, 1, 1]))
+    assert new.across_by() is .None
+    new.to_side(900.0)
+    assert new.show_card("a0", mut ui.Cmds.new<In>()) && new.goes is .None
+    for bad in [0.0f32, -3.0] { new.to_side(bad); assert new.goes is .None }
+}
+
+test "the two buttons in a card's corner are no wider than they look, and beside them the card is taken as before" {
+    let r = rig(cols([3]))
+    let c = r.a.b.card_id(Slot { col: 0, ix: 1 })
+    let (at, both) = (r.card(0, 1), r.rect(c.child("tools").child("both")))
+    std.test.assert_eq("${both.w} of ${at.w}, meant to be about $TOOLS", both.w > 40.0 && both.w <= TOOLS + 8.0 && both.x + both.w <= at.x + at.w, true)
+    for x in [at.x + 5.0, at.x + at.w / 2.0, both.x - 3.0] {
+        let r = rig(cols([3]))
+        r.down(x, both.y + both.h / 2.0)
+        assert r.a.b.drag is .Pressed { .. }
+        r.input(.Up { x, y: both.y + both.h / 2.0 })
+        assert r.outs() == [Out.Opened { card: "a1" }]
+    }
+    // Nor does the button on the dot of a column lie over its header.
+    assert r.rect(r.a.b.header_id(0).child("colour")).w < 20.0
 }

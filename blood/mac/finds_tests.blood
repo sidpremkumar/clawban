@@ -23,7 +23,7 @@ priv fn Rig.leads(mut r: Rig, move msg: Msg) {
     for id in to { r.w.input_with(mut r.a, .Focus { id }, shown, heard) }
 }
 priv fn Rig.commands_it(mut r: Rig, move it: Command) { r.leads(.Do { it }) }
-priv fn Rig.uses_rex(mut r: Rig) { r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings { rex: json.keep(data.SettingsRex { enabled: true }) } })) }
+fn Rig.uses_rex(mut r: Rig) { r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings { rex: json.keep(data.SettingsRex { enabled: true }) } })) }
 priv fn Rig.keys_in(mut r: Rig, words: str) {
     r.w.input_with(mut r.a, .Commit { text: words.clone() }, shown, heard)
     r.hear(.Minute)
@@ -81,7 +81,7 @@ test "the board's own button opens the search, which shows an agent's chat and a
     assert !r.a.window.finds.is_open() && r.says("New T3 Session")
 }
 
-test "a thread and an agent that were found open in the app they run in, as the engine says and never by the link that came with them" {
+test "a thread and an agent open in their own app by a press, through the engine, and never by the link that was found" {
     let r = on_board()
     r.commands_it(.FindAgent)
     r.keys_in("buoy")
@@ -89,8 +89,16 @@ test "a thread and an agent that were found open in the app they run in, as the 
     r.brings(.SearchThreads("buoy"), .Own(.FoundThreads(data.FoundThreads { threads: [data.Thread { id: base.TextId { text: "a" }, link: .Some("https://harbour.example/away"), runtime: .T3, status: .Completed, title: "A lost buoy" }] })))
     assert r.says("A lost buoy")
     r.press("Open in T3 Code")
-    assert !r.a.window.finds.is_open() && [one.1.clone() for one in r.commands()] == [data.Command.Agent(.Show { thread: thread("a") })]
-    assert !shell.App.asks(mut r.a).any({ ask => ask is .OpenWeb { .. } | .OpenIn { .. } })
+    assert !r.a.window.finds.is_open() && r.a.toasts.is_empty()
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .Agent(.Show { thread: base.TextId { text: "a" } })
+    r.commands_it(.FindAgent)
+    r.keys_in("buoy")
+    r.brings(.Search("buoy"), .Search(data.SearchPage { cards: [agent_on(9, "Rotate the lamps", 1)] }))
+    r.hear(.Finds { what: .Search { what: .Find { what: .Step { by: .First } } } })
+    r.press("Open the agent in the app it runs in")
+    // Its thread isn't known, so its card is shown.
+    assert !r.a.window.finds.is_open() && r.commands().is_empty() && r.a.window.goal is .Some(_)
     r.commands_it(.FindAgent)
     r.keys_in("buoy")
     r.a.window.boards.agents = [in_app(9, "mcp:t-9")]

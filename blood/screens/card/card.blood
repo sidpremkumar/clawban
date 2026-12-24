@@ -16,6 +16,8 @@ const AGENT: u64 = 1
     Labels, LinkIssue
     /// The engine looks at its agent now.
     Look
+    /// The user wants it gone. The window asks first.
+    Delete
     /// macOS's dialog for a folder with a repository for its agent. What the user picks goes to `picked`.
     Folder
 }
@@ -87,9 +89,9 @@ struct Known {
 struct Typing { field: ui.TextField, was: str }
 
 /// What a command is about. Of each but `Else` only one is under way at a time.
-@derive(Copy, Eq) enum About { Else, Words, LetsGo, Answers, Starts, Resets, Folder }
+@derive(Copy, Eq) enum About { Else, Words, LetsGo, Answers, Starts, Resets, Folder, Ticket }
 fn about(command: data.Command) -> About {
-    match command { .Agent(.Settle { .. } | .Detach { .. }) => .LetsGo, .Agent(.Answer { .. }) => .Answers, .Agent(.Start { .. }) => .Starts, .Agent(.ResetLoop { .. }) => .Resets, .App(.AddRepo { .. }) => .Folder, _ => .Else }
+    match command { .Agent(.Settle { .. } | .Detach { .. }) => .LetsGo, .Agent(.Answer { .. }) => .Answers, .Agent(.Start { .. }) => .Starts, .Agent(.ResetLoop { .. }) => .Resets, .App(.AddRepo { .. }) => .Folder, .Card(.CreateTicket { .. }) => .Ticket, _ => .Else }
 }
 
 /// A command that no page shows the end of yet, with the words it saves. `removes`: the user asked for the worktree to go.
