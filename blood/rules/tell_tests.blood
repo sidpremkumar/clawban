@@ -101,7 +101,7 @@ test "what happens outside is passed on when the guard lets it through, and noth
         count += 1
         let w: data.Workspace = shared_garden()
         let before: data.Workspace = w.clone()
-        let came: data.Outcome = provide { Rules } { data.BoardRules.apply(mut w, data.Settings {}, theirs[i], .Agent, now())? }
+        let came: data.Outcome = provide { Rules } { data.BoardRules.apply(mut w, data.Settings {}, theirs[i], if theirs[i] is .Pull(_) { data.Caller.User } else { .Agent }, now())? }
         assert came.next == [theirs[i].clone()] && w == before
         assert !run(mut w, mine[i], .Agent).is_empty()
     }

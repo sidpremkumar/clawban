@@ -89,7 +89,9 @@ line here is open**, that is until every line says "merged".
 | Pull requests: the list of all, and the page of one to read | 8 | 6d | merged | 790 / 390 |
 | Pull requests: the files as a tree, their diffs, and the threads on their lines, to read | 8 | 6d | merged | 400 / 140 |
 | Pull requests: text of a diff can be selected and copied | 8 | 6d | not begun | 40 / 15 |
-| Pull requests: what the user does, a review board's queue with what was viewed, and the chat beside it | 8 | 6d | not begun | 2,780 / 1,900 |
+| Pull requests: the user comments, replies to a thread, and resolves or reopens it | 8 | 6d | being built | 200 / 140 |
+| Pull requests: the rest of what the user does, a review board's queue with what was viewed, and the chat beside it | 8 | 6d | not begun | 2,600 / 1,730 |
+| Pull requests: once the page is in the window, unsent words are asked about before the page or the app goes, and they are in the unsent work that is kept after a fault, as the inbox's are | 8 | 6d, with the page in the window | not begun | 30 / 30 |
 | In a list, the keys of a picked row that is scrolled out of sight: the shared part, and in the Bridge | 8 | 6f | in PR #661 | – |
 | The same in the captain's panel and in the board's lists of cards and pull requests | 8 | 6f | not begun | – |
 | The same in the pull requests, which 6d puts on the shared `Rows` | 8 | 6d | not begun | – |
