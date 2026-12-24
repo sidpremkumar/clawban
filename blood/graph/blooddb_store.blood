@@ -22,6 +22,11 @@ pub linear struct BloodDbStore {
     priv verified: bool
     priv snapshots: Vec<str>
     priv handle: Option<blooddb.Handle>
+    priv cached_facts: u64
+    priv cached_edges: u64
+    priv cached_rev_edges: u64
+    priv cached_vectors: u64
+    priv scan_count: u64
 }
 
 priv fn file_size_or_zero(path: str) -> u64 needs { std.sys.Fs } {
@@ -42,21 +47,41 @@ priv fn snapshots_from_entries(entries: Vec<OriginalEntry>) -> Vec<str> {
     out
 }
 
-/// Opens the World Graph in `folder`.
-/// - If `.bdb` is missing and plain JSON originals exist: rebuilds `.bdb` from sorted originals + verifies.
-/// - If `.bdb` exists with `ERR_TORN_TAIL`: runs `repair` + `verify` (falling back to sorted JSON rebuild if repair fails).
-/// - If `.bdb` is otherwise corrupt: rebuilds from sorted JSON originals + verifies.
+priv fn scan_main_counts(h: blooddb.Handle) -> (u64, u64, u64, u64) needs { std.sys.Fs } fails { GraphError } {
+    let all_keys = blooddb.list_keys_prefix(h, "", MAIN_BRANCH) catch {
+        blooddb.Error { code, .. } => fail err(code, "health key scan failed")
+        std.sys.IoError { .. } => fail err("ERR_IO", "health key scan I/O failed")
+    }
+    let (facts, edges, rev_edges, vectors): (u64, u64, u64, u64) = (0, 0, 0, 0)
+    for k in all_keys {
+        if k.starts_with("@edge/") {
+            if k.contains("/rev:") || k.contains("/rev%3A") { rev_edges += 1 } else { edges += 1 }
+        } else if k.starts_with("@vector/") {
+            vectors += 1
+        } else if !k.starts_with("prov/") {
+            facts += 1
+        }
+    }
+    (facts, edges, rev_edges, vectors)
+}
+
+priv fn main_key_exists(h: blooddb.Handle, key: str) -> bool needs { std.sys.Fs } {
+    let got: Option<std.bytes.Bytes> = try blooddb.get_json(h, key, MAIN_BRANCH)
+    got.is_some()
+}
+
+/// Opens the World Graph in `folder` with full startup verification, `ERR_TORN_TAIL` repair, or atomic rebuild.
 pub fn BloodDbStore.open(folder: files.Folder, durable: bool = true) -> BloodDbStore
     needs { std.sys.Fs, std.sys.Random } fails { GraphError } {
     let bdb_path = folder.path_of(BDB_FILE) catch { e => fail err("ERR_PATH", e.text()) }
     let bak_path = folder.path_of(BDB_BACKUP) catch { e => fail err("ERR_PATH", e.text()) }
-    let (entries, _) = load_originals(folder)?
-    let snaps = snapshots_from_entries(entries)
-
+    let snaps: Vec<str> = []
     let recovery: RecoveryMode = .Clean
     let verified = false
 
     if !file_exists(bdb_path) {
+        let (entries, _) = load_originals(folder)?
+        snaps = snapshots_from_entries(entries)
         if entries.is_empty() {
             blooddb.init_memory(bdb_path, durable) catch {
                 blooddb.Error { code, .. } => fail err(code, "init_memory failed")
@@ -80,16 +105,10 @@ pub fn BloodDbStore.open(folder: files.Folder, durable: bool = true) -> BloodDbS
             std.sys.IoError { .. } => "ERR_IO"
         }
 
-        if probe == "OK" {
-            let v = blooddb.verify_file(bdb_path)
-            if v.code == 0 {
-                recovery = .Clean
-                verified = true
-            } else {
-                rebuild_bdb_from_entries(bdb_path, entries, durable)?
-                recovery = .RebuiltFromOriginals
-                verified = true
-            }
+        if probe == "OK" && blooddb.verify_file(bdb_path).code == 0 {
+            recovery = .Clean
+            verified = true
+            snaps = load_snapshot_names(folder)?
         } else if probe == "ERR_TORN_TAIL" {
             let _ = try { std.sys.Fs.remove(bak_path)?; true } catch { std.sys.IoError { .. } => false }
             let rep = blooddb.repair_file(bdb_path, bak_path)
@@ -97,12 +116,17 @@ pub fn BloodDbStore.open(folder: files.Folder, durable: bool = true) -> BloodDbS
             if rep.code == 0 && blooddb.verify_file(bdb_path).code == 0 {
                 recovery = .RepairedTornTail
                 verified = true
+                snaps = load_snapshot_names(folder)?
             } else {
+                let (entries, _) = load_originals(folder)?
+                snaps = snapshots_from_entries(entries)
                 rebuild_bdb_from_entries(bdb_path, entries, durable)?
                 recovery = .RebuiltFromOriginals
                 verified = true
             }
         } else {
+            let (entries, _) = load_originals(folder)?
+            snaps = snapshots_from_entries(entries)
             rebuild_bdb_from_entries(bdb_path, entries, durable)?
             recovery = .RebuiltFromOriginals
             verified = true
@@ -113,120 +137,111 @@ pub fn BloodDbStore.open(folder: files.Folder, durable: bool = true) -> BloodDbS
         blooddb.Error { code, .. } => fail err(code, "open_v2 write failed")
         std.sys.IoError { .. } => fail err("ERR_IO", "open_v2 write I/O failed")
     }
-    BloodDbStore { folder: folder.clone(), bdb_path, bak_path, durable, recovery, verified, snapshots: move snaps, handle: .Some(handle) }
+    let counts = try scan_main_counts(handle)
+    let (cached_facts, cached_edges, cached_rev_edges, cached_vectors) = match counts { .Ok(c) => c, .Err(e) => { close_handle(move handle); fail e } }
+    BloodDbStore { folder: folder.clone(), bdb_path, bak_path, durable, recovery, verified, snapshots: move snaps, handle: .Some(handle), cached_facts, cached_edges, cached_rev_edges, cached_vectors, scan_count: 1 }
+}
+
+/// Fast-path open for `LiveGraph`: reuses `.bdb` without reparsing JSONL or `verify_file()`, falling back to `open` on error.
+priv fn BloodDbStore.open_fast(folder: files.Folder, durable: bool, write: bool, with_counts: bool) -> BloodDbStore
+    needs { std.sys.Fs, std.sys.Random } fails { GraphError } {
+    let bdb_path = folder.path_of(BDB_FILE) catch { e => fail err("ERR_PATH", e.text()) }
+    let bak_path = folder.path_of(BDB_BACKUP) catch { e => fail err("ERR_PATH", e.text()) }
+    if file_exists(bdb_path) {
+        let opened: Option<blooddb.Handle> = try blooddb.open_v2(bdb_path, blooddb.OpenMode { durable, write })
+        if move opened is .Some(handle) {
+            let meta: Result<(u64, u64, u64, u64, u64, Vec<str>), GraphError> = try {
+                if with_counts { let (cf, ce, cr, cv) = scan_main_counts(handle)?; (cf, ce, cr, cv, 1, load_snapshot_names(folder)?) } else { (0, 0, 0, 0, 0, []) }
+            }
+            let (f, e, r, v, scans, snaps) = match meta { .Ok(m) => m, .Err(err_v) => { close_handle(move handle); fail err_v } }
+            return BloodDbStore { folder: folder.clone(), bdb_path, bak_path, durable, recovery: .Clean, verified: true, snapshots: move snaps, handle: .Some(handle), cached_facts: f, cached_edges: e, cached_rev_edges: r, cached_vectors: v, scan_count: scans }
+        }
+    }
+    BloodDbStore.open(folder, durable)?
+}
+
+priv fn close_handle(move h: blooddb.Handle) needs { std.sys.Fs } {
+    let _ = try { blooddb.close_v2(move h)?; true } catch { std.sys.IoError { .. } => false }
 }
 
 /// Closes the persistent BloodDB file descriptor and releases the exclusive flock.
 pub fn BloodDbStore.close(move s: BloodDbStore) needs { std.sys.Fs } {
     let BloodDbStore { handle, .. } = move s
-    if move handle is .Some(h) {
-        let _ = try { blooddb.close_v2(move h)?; true } catch { std.sys.IoError { .. } => false }
-    }
+    if move handle is .Some(h) { close_handle(move h) }
 }
 
 priv fn put_handle(mut slot: Option<blooddb.Handle>, move h: blooddb.Handle) needs { std.sys.Fs } {
-    let old = std.mem.replace(mut slot, .Some(move h))
-    if move old is .Some(prev) {
-        let _ = try { blooddb.close_v2(move prev)?; true } catch { std.sys.IoError { .. } => false }
-    }
+    if std.mem.replace(mut slot, .Some(move h)) is .Some(prev) { close_handle(move prev) }
 }
 
 priv fn take_handle(mut slot: Option<blooddb.Handle>) -> blooddb.Handle fails { GraphError } {
-    let old = std.mem.replace(mut slot, .None)
-    match move old {
-        .Some(h) => move h
-        .None => fail err("ERR_CLOSED", "store handle closed")
-    }
+    match std.mem.replace(mut slot, .None) { .Some(h) => move h, .None => fail err("ERR_CLOSED", "store handle closed") }
 }
 
 pub fn BloodDbStore.bdb_path(s: BloodDbStore) -> str { s.bdb_path.clone() }
 pub fn BloodDbStore.recovery_mode(s: BloodDbStore) -> RecoveryMode { s.recovery }
+pub fn BloodDbStore.health_scan_count(s: BloodDbStore) -> u64 { s.scan_count }
 pub fn BloodDbStore.active_branch(s: BloodDbStore) -> str {
     if s.handle is .Some(h) { blooddb.active_branch(h) } else { MAIN_BRANCH }
 }
 
-/// Writes a `redact.CleanFact` to plain JSON originals first, then commits to BloodDB on `branch`.
+priv fn commit_ops(mut slot: Option<blooddb.Handle>, ops: Vec<blooddb.BatchOp>, branch: str, label: str) -> u64
+    needs { std.sys.Fs } fails { GraphError } {
+    let h = take_handle(mut slot)?
+    let res: Result<u64, GraphError> = try {
+        blooddb.commit_batch(mut h, ops, branch) catch {
+            blooddb.Error { code, .. } => fail err(code, "$label commit failed")
+            std.sys.IoError { .. } => fail err("ERR_IO", "$label I/O failed")
+        }
+    }
+    put_handle(mut slot, move h)
+    match res { .Ok(v) => v, .Err(e) => fail e }
+}
+
+/// Commits a `redact.CleanFact` to BloodDB on `branch`, then appends to plain JSON originals post-commit.
 pub fn BloodDbStore.put_fact(mut s: BloodDbStore, fact: redact.CleanFact, branch: redact.CleanName) -> u64
     needs { std.sys.Fs } fails { GraphError } {
-    let id = fact.id().as_str()
-    let json = fact.json_str()
-    let bname = branch.as_str()
-    append_original(s.folder, .Fact { branch: bname.clone(), id: id.clone(), json: json.clone() })?
-    let b = std.bytes.Bytes.new()
-    b.push_str(json)
-    let ops: Vec<blooddb.BatchOp> = [.PutJson { id, doc: move b }]
-    let h = take_handle(mut s.handle)?
-    let res: Result<u64, GraphError> = try {
-        blooddb.commit_batch(mut h, ops, bname) catch {
-            blooddb.Error { code, .. } => fail err(code, "put_fact commit failed")
-            std.sys.IoError { .. } => fail err("ERR_IO", "put_fact I/O failed")
-        }
-    }
-    put_handle(mut s.handle, move h)
-    match res { .Ok(v) => v, .Err(e) => fail e }
+    let (id, json, bname) = (fact.id().as_str(), fact.json_str(), branch.as_str())
+    let b = std.bytes.Bytes.new(); b.push_str(json)
+    let is_new = bname == MAIN_BRANCH && !id.starts_with("@edge/") && !id.starts_with("@vector/") && !id.starts_with("prov/") && (if s.handle is .Some(h) { !main_key_exists(h, id) } else { false })
+    let gen = commit_ops(mut s.handle, [.PutJson { id: id.clone(), doc: move b }], bname, "put_fact")?
+    if is_new { s.cached_facts += 1 }
+    append_original(s.folder, .Fact { branch: bname, id, json })?
+    gen
 }
 
-/// Writes a `redact.CleanEdge` AND its explicit `rev:<rel>` reverse edge atomically on `branch`.
-/// Both keys are checked against BloodDB's 256-byte `MAX_ID` limit before writing.
+/// Commits a `redact.CleanEdge` AND its explicit `rev:<rel>` reverse edge atomically on `branch`, then appends to originals post-commit.
 pub fn BloodDbStore.put_edge(mut s: BloodDbStore, edge: redact.CleanEdge, branch: redact.CleanName) -> u64
     needs { std.sys.Fs } fails { GraphError } {
-    let from = edge.from().as_str()
-    let rel = edge.relation().as_str()
-    let to = edge.to().as_str()
-    let props = edge.props().as_str()
-    let bname = branch.as_str()
-    let _ = validate_edge_keys(from, rel, to)?
-    append_original(s.folder, .Edge {
-        branch: bname.clone(), from: from.clone(), relation: rel.clone(), to: to.clone(), props: props.clone()
-    })?
-    let p1 = std.bytes.Bytes.new()
-    p1.push_str(props)
-    let p2 = std.bytes.Bytes.new()
-    p2.push_str(props)
+    let (from, rel, to, props, bname) = (edge.from().as_str(), edge.relation().as_str(), edge.to().as_str(), edge.props().as_str(), branch.as_str())
+    let (fwd_key, rev_key) = validate_edge_keys(from, rel, to)?
+    let (p1, p2) = (std.bytes.Bytes.new(), std.bytes.Bytes.new())
+    p1.push_str(props); p2.push_str(props)
+    let is_new_fwd = bname == MAIN_BRANCH && (if s.handle is .Some(h) { !main_key_exists(h, fwd_key) } else { false })
+    let is_new_rev = bname == MAIN_BRANCH && (if s.handle is .Some(h) { !main_key_exists(h, rev_key) } else { false })
     let ops: Vec<blooddb.BatchOp> = [
         .PutEdge { from: from.clone(), relation: rel.clone(), to: to.clone(), props: move p1 }
-        .PutEdge { from: to, relation: "$REV_PREFIX$rel", to: from, props: move p2 }
+        .PutEdge { from: to.clone(), relation: "$REV_PREFIX$rel", to: from.clone(), props: move p2 }
     ]
-    let h = take_handle(mut s.handle)?
-    let res: Result<u64, GraphError> = try {
-        blooddb.commit_batch(mut h, ops, bname) catch {
-            blooddb.Error { code, .. } => fail err(code, "put_edge commit failed")
-            std.sys.IoError { .. } => fail err("ERR_IO", "put_edge I/O failed")
-        }
-    }
-    put_handle(mut s.handle, move h)
-    match res { .Ok(v) => v, .Err(e) => fail e }
+    let gen = commit_ops(mut s.handle, ops, bname, "put_edge")?
+    if is_new_fwd { s.cached_edges += 1 }
+    if is_new_rev { s.cached_rev_edges += 1 }
+    append_original(s.folder, .Edge { branch: bname, from, relation: rel, to, props })?
+    gen
 }
 
-/// Writes a `redact.CleanVectorProv` document and its raw `f32le` vector atomically on `branch`.
-/// Zero bundled embedding model: callers supply precomputed embeddings and redacted provenance.
+/// Commits a `redact.CleanVectorProv` document and its raw `f32le` vector atomically on `branch`, then appends to originals post-commit.
 pub fn BloodDbStore.put_vector(mut s: BloodDbStore, prov: redact.CleanVectorProv, f32le: Vec<u8>, branch: redact.CleanName) -> u64
     needs { std.sys.Fs } fails { GraphError } {
-    let id = prov.id().as_str()
-    let pkey = prov.prov_key()
-    let pjson = prov.payload().as_str()
-    let bname = branch.as_str()
+    let (id, pkey, pjson, bname) = (prov.id().as_str(), prov.prov_key(), prov.payload().as_str(), branch.as_str())
     let _ = blooddb.check_vector_key(id) catch { e => fail err(e.code, "invalid vector key") }
-    let encoded_vec = std.enc.base64_str(f32le[..], .Standard)
-    append_original(s.folder, .Vector {
-        branch: bname.clone(), id: id.clone(), prov_key: pkey.clone(), prov_json: pjson.clone(), f32le_b64: move encoded_vec
-    })?
-    let pdoc = std.bytes.Bytes.new()
-    pdoc.push_str(pjson)
-    let vbytes = std.bytes.Bytes.from_vec(f32le.clone())
-    let ops: Vec<blooddb.BatchOp> = [
-        .PutJson { id: pkey, doc: move pdoc }
-        .PutVector { id, f32le: move vbytes }
-    ]
-    let h = take_handle(mut s.handle)?
-    let res: Result<u64, GraphError> = try {
-        blooddb.commit_batch(mut h, ops, bname) catch {
-            blooddb.Error { code, .. } => fail err(code, "put_vector commit failed")
-            std.sys.IoError { .. } => fail err("ERR_IO", "put_vector I/O failed")
-        }
-    }
-    put_handle(mut s.handle, move h)
-    match res { .Ok(v) => v, .Err(e) => fail e }
+    let pdoc = std.bytes.Bytes.new(); pdoc.push_str(pjson)
+    let is_new_vec = bname == MAIN_BRANCH && (if s.handle is .Some(h) { !main_key_exists(h, pkey) } else { false })
+    let ops: Vec<blooddb.BatchOp> = [.PutJson { id: pkey.clone(), doc: move pdoc }, .PutVector { id: id.clone(), f32le: std.bytes.Bytes.from_vec(f32le.clone()) }]
+    let gen = commit_ops(mut s.handle, ops, bname, "put_vector")?
+    if is_new_vec { s.cached_vectors += 1 }
+    append_original(s.folder, .Vector { branch: bname, id, prov_key: pkey, prov_json: pjson, f32le_b64: std.enc.base64_str(f32le[..], .Standard) })?
+    gen
 }
 
 /// Forks a new named branch from `from_branch` without mutating global active branch state.
@@ -293,6 +308,10 @@ pub fn BloodDbStore.merge_branch(
     }
     append_original(s.folder, .Merge { source: sname, target: tname.clone() })?
     let .Some(h) = s.handle else { fail err("ERR_CLOSED", "store handle closed") }
+    if tname == MAIN_BRANCH {
+        let (cf, ce, cr, cv) = scan_main_counts(h)?
+        s.cached_facts = cf; s.cached_edges = ce; s.cached_rev_edges = cr; s.cached_vectors = cv; s.scan_count += 1
+    }
     blooddb.branch_head(h, tname) catch {
         blooddb.Error { code, .. } => fail err(code, "branch_head after merge failed")
         std.sys.IoError { .. } => fail err("ERR_IO", "branch_head I/O failed")
@@ -437,7 +456,7 @@ pub fn BloodDbStore.branch_head(s: BloodDbStore, branch: redact.CleanName) -> u6
     }
 }
 
-/// Deletes `.bdb` and rebuilds it strictly from sorted plain JSON originals (`world-graph.jsonl`), then verifies and reopens.
+/// Atomically rebuilds `.bdb` from all plain JSON originals segments into a `.tmp` file, verifies, renames, and reopens.
 pub fn BloodDbStore.rebuild_from_originals(mut s: BloodDbStore) needs { std.sys.Fs, std.sys.Random } fails { GraphError } {
     let prev = std.mem.replace(mut s.handle, .None)
     if move prev is .Some(h) {
@@ -445,131 +464,73 @@ pub fn BloodDbStore.rebuild_from_originals(mut s: BloodDbStore) needs { std.sys.
     }
     let (entries, _) = load_originals(s.folder)?
     let rebuilt_snaps = snapshots_from_entries(entries)
-    rebuild_bdb_from_entries(s.bdb_path, entries, s.durable)?
+    let rebuilt = try rebuild_bdb_from_entries(s.bdb_path, entries, s.durable)
+    if rebuilt is .Err(e) {
+        let old_opened: Option<blooddb.Handle> = try blooddb.open_v2(s.bdb_path, blooddb.OpenMode { durable: s.durable, write: true })
+        if move old_opened is .Some(old_h) { put_handle(mut s.handle, move old_h) }
+        fail e
+    }
     let reopened = blooddb.open_v2(s.bdb_path, blooddb.OpenMode { durable: s.durable, write: true }) catch {
         blooddb.Error { code, .. } => fail err(code, "reopen after rebuild failed")
         std.sys.IoError { .. } => fail err("ERR_IO", "reopen after rebuild I/O failed")
     }
     put_handle(mut s.handle, move reopened)
-    s.recovery = .RebuiltFromOriginals
-    s.verified = true
-    s.snapshots = move rebuilt_snaps
+    let .Some(h) = s.handle else { fail err("ERR_CLOSED", "store handle closed") }
+    let (cf, ce, cr, cv) = scan_main_counts(h)?
+    s.recovery = .RebuiltFromOriginals; s.verified = true; s.snapshots = move rebuilt_snaps
+    s.cached_facts = cf; s.cached_edges = ce; s.cached_rev_edges = cr; s.cached_vectors = cv; s.scan_count += 1
 }
 
-/// Computes live health and projection metrics for `clawban-workshop` and the Workshop Graph status panel.
+/// Returns cached live health and projection metrics in O(1) without scanning B-tree pages or payload CRCs.
 pub fn BloodDbStore.health(s: BloodDbStore) -> HealthReport needs { std.sys.Fs } fails { GraphError } {
     let .Some(h) = s.handle else { fail err("ERR_CLOSED", "store handle closed") }
-    let all_keys = blooddb.list_keys_prefix(h, "", MAIN_BRANCH) catch {
-        blooddb.Error { code, .. } => fail err(code, "health key scan failed")
-        std.sys.IoError { .. } => fail err("ERR_IO", "health key scan I/O failed")
-    }
-    let facts: u64 = 0
-    let edges: u64 = 0
-    let rev_edges: u64 = 0
-    let vectors: u64 = 0
-    for k in all_keys {
-        if k.starts_with("@edge/") {
-            if k.contains("/rev:") || k.contains("/rev%3A") { rev_edges += 1 } else { edges += 1 }
-        } else if k.starts_with("@vector/") {
-            vectors += 1
-        } else if !k.starts_with("prov/") {
-            facts += 1
-        }
-    }
-    let orig_path = s.folder.path_of(ORIGINALS_FILE) catch { e => fail err("ERR_PATH", e.text()) }
-    let orig_bytes = file_size_or_zero(orig_path)
     HealthReport {
-        recovery: s.recovery
-        verified: s.verified
-        branch: blooddb.active_branch(h)
-        head_commit: blooddb.head_commit(h)
-        latest_rev: blooddb.latest_rev(h)
-        facts
-        edges
-        rev_edges
-        vectors
-        snapshots: s.snapshots.clone()
-        originals_bytes: orig_bytes
+        recovery: s.recovery, verified: s.verified, branch: blooddb.active_branch(h)
+        head_commit: blooddb.head_commit(h), latest_rev: blooddb.latest_rev(h)
+        facts: s.cached_facts, edges: s.cached_edges, rev_edges: s.cached_rev_edges, vectors: s.cached_vectors
+        snapshots: s.snapshots.clone(), originals_bytes: originals_total_bytes(s.folder)?
         bdb_bytes: file_size_or_zero(s.bdb_path)
     }
 }
 
-/// Service layer implementing `Graph` over a `files.Folder` backed by `BloodDbStore`.
-/// Note: For hot-path `<1 ms` 3-hop queries under persistent exclusive flock, `clawban-workshop` holds `BloodDbStore` directly.
+/// Service layer implementing `Graph` over a `files.Folder` using fast-path BloodDB opens (zero JSONL reparse or CRC verify per op).
 pub layer LiveGraph(folder: files.Folder, durable: bool): Graph needs { std.sys.Fs, std.sys.Random } {
-    fn put_fact(fact: redact.CleanFact, branch: redact.CleanName) -> u64 fails { GraphError } {
-        let store = BloodDbStore.open(folder, durable)?
-        defer BloodDbStore.close(move store)
-        store.put_fact(fact, branch)?
-    }
-    fn put_edge(edge: redact.CleanEdge, branch: redact.CleanName) -> u64 fails { GraphError } {
-        let store = BloodDbStore.open(folder, durable)?
-        defer BloodDbStore.close(move store)
-        store.put_edge(edge, branch)?
-    }
-    fn put_vector(prov: redact.CleanVectorProv, f32le: Vec<u8>, branch: redact.CleanName) -> u64 fails { GraphError } {
-        let store = BloodDbStore.open(folder, durable)?
-        defer BloodDbStore.close(move store)
-        store.put_vector(prov, f32le, branch)?
-    }
-    fn create_branch(name: redact.CleanName, from_branch: redact.CleanName) -> u64 fails { GraphError } {
-        let store = BloodDbStore.open(folder, durable)?
-        defer BloodDbStore.close(move store)
-        store.create_branch(name, from_branch)?
-    }
-    fn create_branch_from_snapshot(name: redact.CleanName, from_snapshot: redact.CleanName) -> u64 fails { GraphError } {
-        let store = BloodDbStore.open(folder, durable)?
-        defer BloodDbStore.close(move store)
-        store.create_branch_from_snapshot(name, from_snapshot)?
-    }
-    fn merge_branch(source: redact.CleanName, target: redact.CleanName, expected_head: u64, expected_source: u64) -> u64 fails { GraphError } {
-        let store = BloodDbStore.open(folder, durable)?
-        defer BloodDbStore.close(move store)
-        store.merge_branch(source, target, expected_head, expected_source)?
-    }
-    fn create_snapshot(name: redact.CleanName, branch: redact.CleanName) -> u64 fails { GraphError } {
-        let store = BloodDbStore.open(folder, durable)?
-        defer BloodDbStore.close(move store)
-        store.create_snapshot(name, branch)?
-    }
-    fn get_fact(id: redact.CleanId, branch: redact.CleanName) -> Option<str> fails { GraphError } {
-        let store = BloodDbStore.open(folder, durable)?
-        defer BloodDbStore.close(move store)
-        store.get_fact(id, branch)?
-    }
-    fn get_fact_at_snapshot(id: redact.CleanId, snapshot: redact.CleanName) -> Option<str> fails { GraphError } {
-        let store = BloodDbStore.open(folder, durable)?
-        defer BloodDbStore.close(move store)
-        store.get_fact_at_snapshot(id, snapshot)?
-    }
-    fn outgoing_edges(from: redact.CleanId, relation: str, branch: redact.CleanName) -> Vec<EdgeRecord> fails { GraphError } {
-        let store = BloodDbStore.open(folder, durable)?
-        defer BloodDbStore.close(move store)
-        store.outgoing_edges(from, relation, branch)?
-    }
-    fn three_hop_incoming(start: redact.CleanId, relation: redact.CleanName, branch: redact.CleanName) -> Vec<str> fails { GraphError } {
-        let store = BloodDbStore.open(folder, durable)?
-        defer BloodDbStore.close(move store)
-        store.three_hop_incoming(start, relation, branch)?
-    }
-    fn three_hop_outgoing(start: redact.CleanId, relation: redact.CleanName, branch: redact.CleanName) -> Vec<str> fails { GraphError } {
-        let store = BloodDbStore.open(folder, durable)?
-        defer BloodDbStore.close(move store)
-        store.three_hop_outgoing(start, relation, branch)?
-    }
-    fn search_vectors(query_f32le: Vec<u8>, limit: u64, prefix: str, branch: redact.CleanName) -> Vec<VectorMatch> fails { GraphError } {
-        let store = BloodDbStore.open(folder, durable)?
-        defer BloodDbStore.close(move store)
-        store.search_vectors(query_f32le, limit, prefix, branch)?
-    }
-    fn branch_head(branch: redact.CleanName) -> u64 fails { GraphError } {
-        let store = BloodDbStore.open(folder, durable)?
-        defer BloodDbStore.close(move store)
-        store.branch_head(branch)?
-    }
-    fn health() -> HealthReport fails { GraphError } {
-        let store = BloodDbStore.open(folder, durable)?
-        defer BloodDbStore.close(move store)
-        store.health()?
-    }
+    fn put_fact(fact: redact.CleanFact, branch: redact.CleanName) -> u64 fails { GraphError } { let s = BloodDbStore.open_fast(folder, durable, true, false)?; defer BloodDbStore.close(move s); s.put_fact(fact, branch)? }
+    fn put_edge(edge: redact.CleanEdge, branch: redact.CleanName) -> u64 fails { GraphError } { let s = BloodDbStore.open_fast(folder, durable, true, false)?; defer BloodDbStore.close(move s); s.put_edge(edge, branch)? }
+    fn put_vector(prov: redact.CleanVectorProv, f32le: Vec<u8>, branch: redact.CleanName) -> u64 fails { GraphError } { let s = BloodDbStore.open_fast(folder, durable, true, false)?; defer BloodDbStore.close(move s); s.put_vector(prov, f32le, branch)? }
+    fn create_branch(name: redact.CleanName, from_branch: redact.CleanName) -> u64 fails { GraphError } { let s = BloodDbStore.open_fast(folder, durable, true, false)?; defer BloodDbStore.close(move s); s.create_branch(name, from_branch)? }
+    fn create_branch_from_snapshot(name: redact.CleanName, from_snapshot: redact.CleanName) -> u64 fails { GraphError } { let s = BloodDbStore.open_fast(folder, durable, true, false)?; defer BloodDbStore.close(move s); s.create_branch_from_snapshot(name, from_snapshot)? }
+    fn merge_branch(source: redact.CleanName, target: redact.CleanName, expected_head: u64, expected_source: u64) -> u64 fails { GraphError } { let s = BloodDbStore.open_fast(folder, durable, true, false)?; defer BloodDbStore.close(move s); s.merge_branch(source, target, expected_head, expected_source)? }
+    fn create_snapshot(name: redact.CleanName, branch: redact.CleanName) -> u64 fails { GraphError } { let s = BloodDbStore.open_fast(folder, durable, true, false)?; defer BloodDbStore.close(move s); s.create_snapshot(name, branch)? }
+    fn get_fact(id: redact.CleanId, branch: redact.CleanName) -> Option<str> fails { GraphError } { let s = BloodDbStore.open_fast(folder, durable, false, false)?; defer BloodDbStore.close(move s); s.get_fact(id, branch)? }
+    fn get_fact_at_snapshot(id: redact.CleanId, snapshot: redact.CleanName) -> Option<str> fails { GraphError } { let s = BloodDbStore.open_fast(folder, durable, false, false)?; defer BloodDbStore.close(move s); s.get_fact_at_snapshot(id, snapshot)? }
+    fn outgoing_edges(from: redact.CleanId, relation: str, branch: redact.CleanName) -> Vec<EdgeRecord> fails { GraphError } { let s = BloodDbStore.open_fast(folder, durable, false, false)?; defer BloodDbStore.close(move s); s.outgoing_edges(from, relation, branch)? }
+    fn three_hop_incoming(start: redact.CleanId, relation: redact.CleanName, branch: redact.CleanName) -> Vec<str> fails { GraphError } { let s = BloodDbStore.open_fast(folder, durable, false, false)?; defer BloodDbStore.close(move s); s.three_hop_incoming(start, relation, branch)? }
+    fn three_hop_outgoing(start: redact.CleanId, relation: redact.CleanName, branch: redact.CleanName) -> Vec<str> fails { GraphError } { let s = BloodDbStore.open_fast(folder, durable, false, false)?; defer BloodDbStore.close(move s); s.three_hop_outgoing(start, relation, branch)? }
+    fn search_vectors(query_f32le: Vec<u8>, limit: u64, prefix: str, branch: redact.CleanName) -> Vec<VectorMatch> fails { GraphError } { let s = BloodDbStore.open_fast(folder, durable, false, false)?; defer BloodDbStore.close(move s); s.search_vectors(query_f32le, limit, prefix, branch)? }
+    fn branch_head(branch: redact.CleanName) -> u64 fails { GraphError } { let s = BloodDbStore.open_fast(folder, durable, false, false)?; defer BloodDbStore.close(move s); s.branch_head(branch)? }
+    fn health() -> HealthReport fails { GraphError } { let s = BloodDbStore.open_fast(folder, durable, false, true)?; defer BloodDbStore.close(move s); s.health()? }
+}
+
+priv fn put_cached(mut o: Option<BloodDbStore>, move st: BloodDbStore) needs { std.sys.Fs } {
+    if std.mem.replace(mut o, .Some(move st)) is .Some(prev) { BloodDbStore.close(move prev) }
+}
+
+/// Service layer implementing `Graph` directly over an already-open cached `BloodDbStore` handle (0 reopens per op).
+pub layer CachedGraph(slot: Shared<std.sync.Mutex<Option<BloodDbStore>>>): Graph needs { std.sys.Fs, std.sys.Random } {
+    fn put_fact(fact: redact.CleanFact, branch: redact.CleanName) -> u64 fails { GraphError } { Shared.with_mutex(slot) { mut o => let .Some(st) = std.mem.replace(mut o, .None) else { fail err("ERR_CLOSED", "cached store closed") }; let r = try st.put_fact(fact, branch); put_cached(mut o, move st); r? } }
+    fn put_edge(edge: redact.CleanEdge, branch: redact.CleanName) -> u64 fails { GraphError } { Shared.with_mutex(slot) { mut o => let .Some(st) = std.mem.replace(mut o, .None) else { fail err("ERR_CLOSED", "cached store closed") }; let r = try st.put_edge(edge, branch); put_cached(mut o, move st); r? } }
+    fn put_vector(prov: redact.CleanVectorProv, f32le: Vec<u8>, branch: redact.CleanName) -> u64 fails { GraphError } { Shared.with_mutex(slot) { mut o => let .Some(st) = std.mem.replace(mut o, .None) else { fail err("ERR_CLOSED", "cached store closed") }; let r = try st.put_vector(prov, f32le, branch); put_cached(mut o, move st); r? } }
+    fn create_branch(name: redact.CleanName, from_branch: redact.CleanName) -> u64 fails { GraphError } { Shared.with_mutex(slot) { mut o => let .Some(st) = std.mem.replace(mut o, .None) else { fail err("ERR_CLOSED", "cached store closed") }; let r = try st.create_branch(name, from_branch); put_cached(mut o, move st); r? } }
+    fn create_branch_from_snapshot(name: redact.CleanName, from_snapshot: redact.CleanName) -> u64 fails { GraphError } { Shared.with_mutex(slot) { mut o => let .Some(st) = std.mem.replace(mut o, .None) else { fail err("ERR_CLOSED", "cached store closed") }; let r = try st.create_branch_from_snapshot(name, from_snapshot); put_cached(mut o, move st); r? } }
+    fn merge_branch(source: redact.CleanName, target: redact.CleanName, expected_head: u64, expected_source: u64) -> u64 fails { GraphError } { Shared.with_mutex(slot) { mut o => let .Some(st) = std.mem.replace(mut o, .None) else { fail err("ERR_CLOSED", "cached store closed") }; let r = try st.merge_branch(source, target, expected_head, expected_source); put_cached(mut o, move st); r? } }
+    fn create_snapshot(name: redact.CleanName, branch: redact.CleanName) -> u64 fails { GraphError } { Shared.with_mutex(slot) { mut o => let .Some(st) = std.mem.replace(mut o, .None) else { fail err("ERR_CLOSED", "cached store closed") }; let r = try st.create_snapshot(name, branch); put_cached(mut o, move st); r? } }
+    fn get_fact(id: redact.CleanId, branch: redact.CleanName) -> Option<str> fails { GraphError } { Shared.with_mutex(slot) { mut o => let .Some(st) = std.mem.replace(mut o, .None) else { fail err("ERR_CLOSED", "cached store closed") }; let r = try st.get_fact(id, branch); put_cached(mut o, move st); r? } }
+    fn get_fact_at_snapshot(id: redact.CleanId, snapshot: redact.CleanName) -> Option<str> fails { GraphError } { Shared.with_mutex(slot) { mut o => let .Some(st) = std.mem.replace(mut o, .None) else { fail err("ERR_CLOSED", "cached store closed") }; let r = try st.get_fact_at_snapshot(id, snapshot); put_cached(mut o, move st); r? } }
+    fn outgoing_edges(from: redact.CleanId, relation: str, branch: redact.CleanName) -> Vec<EdgeRecord> fails { GraphError } { Shared.with_mutex(slot) { mut o => let .Some(st) = std.mem.replace(mut o, .None) else { fail err("ERR_CLOSED", "cached store closed") }; let r = try st.outgoing_edges(from, relation, branch); put_cached(mut o, move st); r? } }
+    fn three_hop_incoming(start: redact.CleanId, relation: redact.CleanName, branch: redact.CleanName) -> Vec<str> fails { GraphError } { Shared.with_mutex(slot) { mut o => let .Some(st) = std.mem.replace(mut o, .None) else { fail err("ERR_CLOSED", "cached store closed") }; let r = try st.three_hop_incoming(start, relation, branch); put_cached(mut o, move st); r? } }
+    fn three_hop_outgoing(start: redact.CleanId, relation: redact.CleanName, branch: redact.CleanName) -> Vec<str> fails { GraphError } { Shared.with_mutex(slot) { mut o => let .Some(st) = std.mem.replace(mut o, .None) else { fail err("ERR_CLOSED", "cached store closed") }; let r = try st.three_hop_outgoing(start, relation, branch); put_cached(mut o, move st); r? } }
+    fn search_vectors(query_f32le: Vec<u8>, limit: u64, prefix: str, branch: redact.CleanName) -> Vec<VectorMatch> fails { GraphError } { Shared.with_mutex(slot) { mut o => let .Some(st) = std.mem.replace(mut o, .None) else { fail err("ERR_CLOSED", "cached store closed") }; let r = try st.search_vectors(query_f32le, limit, prefix, branch); put_cached(mut o, move st); r? } }
+    fn branch_head(branch: redact.CleanName) -> u64 fails { GraphError } { Shared.with_mutex(slot) { mut o => let .Some(st) = std.mem.replace(mut o, .None) else { fail err("ERR_CLOSED", "cached store closed") }; let r = try st.branch_head(branch); put_cached(mut o, move st); r? } }
+    fn health() -> HealthReport fails { GraphError } { Shared.with_mutex(slot) { mut o => let .Some(st) = std.mem.replace(mut o, .None) else { fail err("ERR_CLOSED", "cached store closed") }; let r = try st.health(); put_cached(mut o, move st); r? } }
 }

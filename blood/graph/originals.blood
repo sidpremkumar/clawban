@@ -4,6 +4,9 @@ namespace graph
 
 pub const ORIGINALS_FILE: str = "world-graph.jsonl"
 pub const MAX_ORIGINALS_BYTES: u64 = 128 * 1024 * 1024
+priv const ROTATED_PREFIX: str = "world-graph."
+priv const ROTATED_SUFFIX: str = ".jsonl"
+priv const LEGACY_ROTATED_FILE: str = "world-graph.jsonl.1"
 
 /// One durable redacted record in `world-graph.jsonl`.
 @derive(std.Json, Eq)
@@ -17,26 +20,102 @@ pub enum OriginalEntry {
     Snapshot { branch: str, name: str }
 }
 
-/// Appends one `OriginalEntry` as a single JSONL line to `world-graph.jsonl` in `folder`.
-pub fn append_original(folder: files.Folder, entry: OriginalEntry) needs { std.sys.Fs } fails { GraphError } {
-    let line = std.json.encode<OriginalEntry>(entry)
-    folder.append(ORIGINALS_FILE, line, MAX_ORIGINALS_BYTES) catch { e => fail err("ERR_ORIGINALS_WRITE", e.text()) }
+priv fn orig_file_size(path: str) -> u64 needs { std.sys.Fs } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) catch { std.sys.IoError { .. } => return 0 }
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.size(fd) catch { std.sys.IoError { .. } => 0 }
 }
 
-/// Reads and decodes all plain JSON original entries from `world-graph.jsonl` in `folder`.
-pub fn load_originals(folder: files.Folder) -> (Vec<OriginalEntry>, u64) needs { std.sys.Fs } fails { GraphError } {
-    let loaded = folder.load(ORIGINALS_FILE, MAX_ORIGINALS_BYTES) catch { e => fail err("ERR_ORIGINALS_READ", e.text()) }
-    let .Some(bytes) = loaded else { return ([], 0) }
-    let byte_len = bytes.len()
-    let text = std.text.from_utf8_lossy(bytes)
-    let entries: Vec<OriginalEntry> = []
-    for line in text.split("\n") {
-        let trimmed = line.trim()
-        if trimmed.is_empty() { continue }
-        let entry = std.json.decode<OriginalEntry>(trimmed) catch { _ => fail err("ERR_ORIGINALS_CORRUPT", "malformed JSONL entry") }
-        entries.push(move entry)
+priv fn parse_rotated_seq(name: str) -> Option<u64> {
+    if name.len() <= ROTATED_PREFIX.len() + ROTATED_SUFFIX.len() || !name.starts_with(ROTATED_PREFIX) || !name.ends_with(ROTATED_SUFFIX) { return .None }
+    let inner = name[ROTATED_PREFIX.len()..name.len() - ROTATED_SUFFIX.len()]
+    if inner.is_empty() { return .None }
+    let b: [u8] = inner
+    for ch in b { if !std.text.is_ascii_digit(ch) { return .None } }
+    (try std.text.parse_u64(inner)).ok()
+}
+
+priv fn format_rotated_name(seq: u64) -> str {
+    let digits = "$seq"
+    let padded = ""
+    while padded.len() + digits.len() < 6 { padded.push("0") }
+    "$ROTATED_PREFIX$padded$digits$ROTATED_SUFFIX"
+}
+
+/// Returns all plain JSON originals segments in chronological order (numbered archives, legacy `.1`, then active tail).
+priv fn originals_segments(folder: files.Folder) -> Vec<str> needs { std.sys.Fs } fails { GraphError } {
+    let orig_path = folder.path_of(ORIGINALS_FILE) catch { e => fail err("ERR_ORIGINALS_READ", e.text()) }
+    let dir = std.path.parent(orig_path) ?? "."
+    let listed = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return [] }
+    let numbered: Vec<(u64, str)> = []
+    let (has_legacy, has_active) = (false, false)
+    for ent in listed {
+        if ent.name == ORIGINALS_FILE { has_active = true }
+        else if ent.name == LEGACY_ROTATED_FILE { has_legacy = true }
+        else if parse_rotated_seq(ent.name) is .Some(seq) { numbered.push((seq, ent.name.clone())) }
     }
-    (entries, byte_len)
+    numbered.sort_by(|a: (u64, str), b: (u64, str)| -> Ordering { std.Ord.cmp(a.0, b.0) })
+    let out: Vec<str> = [item.1.clone() for item in numbered]
+    if has_legacy { out.push(LEGACY_ROTATED_FILE.clone()) }
+    if has_active { out.push(ORIGINALS_FILE.clone()) }
+    out
+}
+
+pub fn originals_total_bytes(folder: files.Folder) -> u64 needs { std.sys.Fs } fails { GraphError } {
+    let total: u64 = 0
+    for seg in originals_segments(folder)? { total += orig_file_size(folder.path_of(seg) catch { e => fail err("ERR_ORIGINALS_READ", e.text()) }) }
+    total
+}
+
+/// Appends one `OriginalEntry` to `world-graph.jsonl`, rotating full logs to numbered `world-graph.<seq>.jsonl` archives.
+pub fn append_original_bounded(folder: files.Folder, entry: OriginalEntry, max_bytes: u64) needs { std.sys.Fs } fails { GraphError } {
+    let line = std.json.encode<OriginalEntry>(entry)
+    let orig_path = folder.path_of(ORIGINALS_FILE) catch { e => fail err("ERR_ORIGINALS_WRITE", e.text()) }
+    let cur_size = orig_file_size(orig_path)
+    if cur_size > 0 && cur_size + line.len() + 1 > max_bytes {
+        let dir = std.path.parent(orig_path) ?? "."
+        let max_seq: u64 = 0
+        if (try std.sys.Fs.list(dir)) is .Ok(listed) {
+            for ent in listed { if parse_rotated_seq(ent.name) is .Some(seq) && seq > max_seq { max_seq = seq } }
+        }
+        let archive_path = folder.path_of(format_rotated_name(max_seq + 1)) catch { e => fail err("ERR_ORIGINALS_WRITE", e.text()) }
+        std.sys.Fs.rename(orig_path, archive_path) catch { _ => fail err("ERR_ORIGINALS_WRITE", "originals rotation rename failed") }
+        let _ = (try std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))).is_ok()
+    }
+    folder.append(ORIGINALS_FILE, line, max_bytes) catch { e => fail err("ERR_ORIGINALS_WRITE", e.text()) }
+}
+
+pub fn append_original(folder: files.Folder, entry: OriginalEntry) needs { std.sys.Fs } fails { GraphError } {
+    append_original_bounded(folder, entry, MAX_ORIGINALS_BYTES)?
+}
+
+/// Reads and decodes all plain JSON original entries across rotated archives and `world-graph.jsonl` in chronological order.
+pub fn load_originals(folder: files.Folder) -> (Vec<OriginalEntry>, u64) needs { std.sys.Fs } fails { GraphError } {
+    let entries: Vec<OriginalEntry> = []
+    let total_bytes: u64 = 0
+    for seg in originals_segments(folder)? {
+        let .Some(bytes) = (folder.load(seg, MAX_ORIGINALS_BYTES) catch { e => fail err("ERR_ORIGINALS_READ", e.text()) }) else { continue }
+        total_bytes += bytes.len()
+        for line in std.text.from_utf8_lossy(bytes).split("\n") {
+            let trimmed = line.trim()
+            if trimmed.is_empty() { continue }
+            entries.push(std.json.decode<OriginalEntry>(trimmed) catch { _ => fail err("ERR_ORIGINALS_CORRUPT", "malformed JSONL entry") })
+        }
+    }
+    (entries, total_bytes)
+}
+
+/// Fast scan of snapshot names across originals segments without JSON-decoding non-snapshot records.
+pub fn load_snapshot_names(folder: files.Folder) -> Vec<str> needs { std.sys.Fs } fails { GraphError } {
+    let snaps: Vec<str> = []
+    for seg in originals_segments(folder)? {
+        let .Some(bytes) = (folder.load(seg, MAX_ORIGINALS_BYTES) catch { e => fail err("ERR_ORIGINALS_READ", e.text()) }) else { continue }
+        for line in std.text.from_utf8_lossy(bytes).split("\n") {
+            if !line.contains("\"Snapshot\"") { continue }
+            if (try std.json.decode<OriginalEntry>(line.trim())) is .Ok(.Snapshot { name, .. }) && !snaps.contains(name) { snaps.push(name) }
+        }
+    }
+    snaps
 }
 
 /// One physical BloodDB batch operation tagged with its physical B-tree sort key and estimated byte size.
@@ -81,136 +160,116 @@ priv fn push_sorted_op(mut pending: Map<str, SortedOp>, sort_key: str, est_bytes
     pending.insert(sort_key.clone(), SortedOp { sort_key: sort_key.clone(), est_bytes, op: move op })
 }
 
-/// Rebuilds a fresh BloodDB `.bdb` projection at `bdb_path` strictly from `entries`, sorting every
-/// contiguous same-branch segment by physical key and committing in `<= 60k`-row / `<= 24 MiB` atomic batches.
+/// Rebuilds a fresh BloodDB `.bdb` projection into a sibling `.tmp` file strictly from `entries`,
+/// verifies it cleanly, fsyncs if durable, and atomically renames over `bdb_path` so crashes mid-rebuild
+/// never leave a truncated or half-built `.bdb`.
 pub fn rebuild_bdb_from_entries(bdb_path: str, entries: Vec<OriginalEntry>, durable: bool)
     needs { std.sys.Fs, std.sys.Random } fails { GraphError } {
-    let _ = try { std.sys.Fs.remove(bdb_path)?; true } catch { std.sys.IoError { .. } => false }
-    blooddb.init_memory(bdb_path, durable) catch {
-        blooddb.Error { code, .. } => fail err(code, "init_memory failed during rebuild")
-        std.sys.IoError { .. } | std.os.Errno { .. } => fail err("ERR_IO", "init_memory I/O failed")
-    }
+    let nonce = std.sys.Random.bytes(4) catch { std.os.Errno { .. } => fail err("ERR_IO", "random nonce failed") }
+    let tmp_path = "$bdb_path.${std.text.to_hex(nonce)}.tmp"
+    let _ = try { std.sys.Fs.remove(tmp_path)?; true } catch { std.sys.IoError { .. } => false }
 
-    let idx: u64 = 0
-    while idx < entries.len() {
-        let pending_merge: Option<(str, str, u64, u64)> = .None
-        {
-            let h = blooddb.open_v2(bdb_path, blooddb.OpenMode { durable, write: true }) catch {
-                blooddb.Error { code, .. } => fail err(code, "open_v2 failed during rebuild")
-                std.sys.IoError { .. } => fail err("ERR_IO", "open_v2 I/O failed")
-            }
-            defer { let _ = try { blooddb.close_v2(move h)?; true } catch { std.sys.IoError { .. } => false } }
+    let built: Result<(), GraphError> = try {
+        blooddb.init_memory(tmp_path, durable) catch {
+            blooddb.Error { code, .. } => fail err(code, "init_memory failed during rebuild")
+            std.sys.IoError { .. } | std.os.Errno { .. } => fail err("ERR_IO", "init_memory I/O failed")
+        }
 
-            let pending: Map<str, SortedOp> = Map.new()
-            let pending_branch = ""
-            while idx < entries.len() {
-                let entry = entries[idx].clone()
-                idx += 1
-                match entry {
-                    .Fact { branch, id, json } => {
-                        if !pending_branch.is_empty() && pending_branch != branch {
-                            flush_sorted_segment(mut h, mut pending, pending_branch)?
+        let idx: u64 = 0
+        while idx < entries.len() {
+            let pending_merge: Option<(str, str, u64, u64)> = .None
+            {
+                let h = blooddb.open_v2(tmp_path, blooddb.OpenMode { durable, write: true }) catch {
+                    blooddb.Error { code, .. } => fail err(code, "open_v2 failed during rebuild")
+                    std.sys.IoError { .. } => fail err("ERR_IO", "open_v2 I/O failed")
+                }
+                defer { let _ = try { blooddb.close_v2(move h)?; true } catch { std.sys.IoError { .. } => false } }
+
+                let pending: Map<str, SortedOp> = Map.new()
+                let pending_branch = ""
+                while idx < entries.len() {
+                    let entry = entries[idx].clone()
+                    idx += 1
+                    match entry {
+                        .Fact { branch, id, json } => {
+                            if !pending_branch.is_empty() && pending_branch != branch { flush_sorted_segment(mut h, mut pending, pending_branch)? }
+                            pending_branch = branch.clone()
+                            let b = std.bytes.Bytes.new(); b.push_str(json)
+                            push_sorted_op(mut pending, id.clone(), 64 + id.len() + json.len(), .PutJson { id, doc: move b })
                         }
-                        pending_branch = branch.clone()
-                        let b = std.bytes.Bytes.new()
-                        b.push_str(json)
-                        push_sorted_op(mut pending, id.clone(), 64 + id.len() + json.len(), .PutJson { id, doc: move b })
-                    }
-                    .Edge { branch, from, relation, to, props } => {
-                        if !pending_branch.is_empty() && pending_branch != branch {
-                            flush_sorted_segment(mut h, mut pending, pending_branch)?
+                        .Edge { branch, from, relation, to, props } => {
+                            if !pending_branch.is_empty() && pending_branch != branch { flush_sorted_segment(mut h, mut pending, pending_branch)? }
+                            pending_branch = branch.clone()
+                            let (fwd_key, rev_key) = validate_edge_keys(from, relation, to)?
+                            let (bp1, bp2) = (std.bytes.Bytes.new(), std.bytes.Bytes.new())
+                            bp1.push_str(props); bp2.push_str(props)
+                            push_sorted_op(mut pending, fwd_key.clone(), 64 + fwd_key.len() + props.len(), .PutEdge { from: from.clone(), relation: relation.clone(), to: to.clone(), props: move bp1 })
+                            push_sorted_op(mut pending, rev_key.clone(), 64 + rev_key.len() + props.len(), .PutEdge { from: to.clone(), relation: "$REV_PREFIX$relation", to: from.clone(), props: move bp2 })
                         }
-                        pending_branch = branch.clone()
-                        let (fwd_key, rev_key) = validate_edge_keys(from, relation, to)?
-                        let bp1 = std.bytes.Bytes.new()
-                        bp1.push_str(props)
-                        push_sorted_op(mut pending, fwd_key.clone(), 64 + fwd_key.len() + props.len(), .PutEdge {
-                            from: from.clone(), relation: relation.clone(), to: to.clone(), props: move bp1
-                        })
-                        let bp2 = std.bytes.Bytes.new()
-                        bp2.push_str(props)
-                        push_sorted_op(mut pending, rev_key.clone(), 64 + rev_key.len() + props.len(), .PutEdge {
-                            from: to.clone(), relation: "$REV_PREFIX$relation", to: from.clone(), props: move bp2
-                        })
-                    }
-                    .Vector { branch, id, prov_key, prov_json, f32le_b64 } => {
-                        if !pending_branch.is_empty() && pending_branch != branch {
-                            flush_sorted_segment(mut h, mut pending, pending_branch)?
+                        .Vector { branch, id, prov_key, prov_json, f32le_b64 } => {
+                            if !pending_branch.is_empty() && pending_branch != branch { flush_sorted_segment(mut h, mut pending, pending_branch)? }
+                            pending_branch = branch.clone()
+                            let decoded = std.enc.base64_decode_vec(f32le_b64, .Standard) catch { std.Malformed { .. } => fail err("ERR_ORIGINALS_CORRUPT", "invalid base64 vector") }
+                            let vkey = blooddb.check_vector_key(id) catch { e => fail err(e.code, "invalid vector key") }
+                            let pdoc = std.bytes.Bytes.new(); pdoc.push_str(prov_json)
+                            push_sorted_op(mut pending, prov_key.clone(), 64 + prov_key.len() + prov_json.len(), .PutJson { id: prov_key, doc: move pdoc })
+                            let vlen = decoded.len()
+                            push_sorted_op(mut pending, vkey.clone(), 64 + vkey.len() + vlen, .PutVector { id, f32le: std.bytes.Bytes.from_vec(move decoded) })
                         }
-                        pending_branch = branch.clone()
-                        let decoded = std.enc.base64_decode_vec(f32le_b64, .Standard) catch {
-                            std.Malformed { .. } => fail err("ERR_ORIGINALS_CORRUPT", "invalid base64 vector")
+                        .Branch { name, from_branch } => {
+                            if !pending_branch.is_empty() { flush_sorted_segment(mut h, mut pending, pending_branch)?; pending_branch = "" }
+                            let _ = blooddb.branch_create(mut h, name, from_branch) catch { blooddb.Error { code, .. } => fail err(code, "branch_create failed"), std.sys.IoError { .. } => fail err("ERR_IO", "branch_create I/O failed") }
                         }
-                        let vkey = blooddb.check_vector_key(id) catch { e => fail err(e.code, "invalid vector key") }
-                        let pdoc = std.bytes.Bytes.new()
-                        pdoc.push_str(prov_json)
-                        push_sorted_op(mut pending, prov_key.clone(), 64 + prov_key.len() + prov_json.len(), .PutJson { id: prov_key, doc: move pdoc })
-                        let vlen = decoded.len()
-                        let vb = std.bytes.Bytes.from_vec(move decoded)
-                        push_sorted_op(mut pending, vkey.clone(), 64 + vkey.len() + vlen, .PutVector { id, f32le: move vb })
-                    }
-                    .Branch { name, from_branch } => {
-                        if !pending_branch.is_empty() {
-                            flush_sorted_segment(mut h, mut pending, pending_branch)?
-                            pending_branch = ""
+                        .BranchFromSnapshot { name, from_snapshot } => {
+                            if !pending_branch.is_empty() { flush_sorted_segment(mut h, mut pending, pending_branch)?; pending_branch = "" }
+                            let _ = blooddb.branch_create_from_snapshot(mut h, name, from_snapshot) catch { blooddb.Error { code, .. } => fail err(code, "branch_create_from_snapshot failed"), std.sys.IoError { .. } => fail err("ERR_IO", "branch_create_from_snapshot I/O failed") }
                         }
-                        let _ = blooddb.branch_create(mut h, name, from_branch) catch {
-                            blooddb.Error { code, .. } => fail err(code, "branch_create failed during rebuild")
-                            std.sys.IoError { .. } => fail err("ERR_IO", "branch_create I/O failed")
+                        .Snapshot { branch, name } => {
+                            if !pending_branch.is_empty() { flush_sorted_segment(mut h, mut pending, pending_branch)?; pending_branch = "" }
+                            let _ = blooddb.snapshot_create(mut h, name, branch) catch { blooddb.Error { code, .. } => fail err(code, "snapshot_create failed"), std.sys.IoError { .. } => fail err("ERR_IO", "snapshot_create I/O failed") }
                         }
-                    }
-                    .BranchFromSnapshot { name, from_snapshot } => {
-                        if !pending_branch.is_empty() {
-                            flush_sorted_segment(mut h, mut pending, pending_branch)?
-                            pending_branch = ""
+                        .Merge { source, target } => {
+                            if !pending_branch.is_empty() { flush_sorted_segment(mut h, mut pending, pending_branch)?; pending_branch = "" }
+                            let head_gen = blooddb.branch_head(h, target) catch { blooddb.Error { code, .. } => fail err(code, "branch_head target failed"), std.sys.IoError { .. } => fail err("ERR_IO", "branch_head I/O failed") }
+                            let src_gen = blooddb.branch_head(h, source) catch { blooddb.Error { code, .. } => fail err(code, "branch_head source failed"), std.sys.IoError { .. } => fail err("ERR_IO", "branch_head I/O failed") }
+                            pending_merge = .Some((source, target, head_gen, src_gen))
+                            break
                         }
-                        let _ = blooddb.branch_create_from_snapshot(mut h, name, from_snapshot) catch {
-                            blooddb.Error { code, .. } => fail err(code, "branch_create_from_snapshot failed during rebuild")
-                            std.sys.IoError { .. } => fail err("ERR_IO", "branch_create_from_snapshot I/O failed")
-                        }
-                    }
-                    .Snapshot { branch, name } => {
-                        if !pending_branch.is_empty() {
-                            flush_sorted_segment(mut h, mut pending, pending_branch)?
-                            pending_branch = ""
-                        }
-                        let _ = blooddb.snapshot_create(mut h, name, branch) catch {
-                            blooddb.Error { code, .. } => fail err(code, "snapshot_create failed during rebuild")
-                            std.sys.IoError { .. } => fail err("ERR_IO", "snapshot_create I/O failed")
-                        }
-                    }
-                    .Merge { source, target } => {
-                        if !pending_branch.is_empty() {
-                            flush_sorted_segment(mut h, mut pending, pending_branch)?
-                            pending_branch = ""
-                        }
-                        let head_gen = blooddb.branch_head(h, target) catch {
-                            blooddb.Error { code, .. } => fail err(code, "branch_head target failed")
-                            std.sys.IoError { .. } => fail err("ERR_IO", "branch_head target I/O failed")
-                        }
-                        let src_gen = blooddb.branch_head(h, source) catch {
-                            blooddb.Error { code, .. } => fail err(code, "branch_head source failed")
-                            std.sys.IoError { .. } => fail err("ERR_IO", "branch_head source I/O failed")
-                        }
-                        pending_merge = .Some((source, target, head_gen, src_gen))
-                        break
                     }
                 }
+                if !pending_branch.is_empty() {
+                    flush_sorted_segment(mut h, mut pending, pending_branch)?
+                }
             }
-            if !pending_branch.is_empty() {
-                flush_sorted_segment(mut h, mut pending, pending_branch)?
+            if pending_merge is .Some((source, target, head_gen, src_gen)) {
+                let reply = blooddb.merge_guarded(tmp_path, source, target, head_gen, src_gen, durable)
+                if reply.code != 0 {
+                    fail err("ERR_MERGE_FAILED", std.text.from_utf8_lossy(reply.body))
+                }
             }
         }
-        if pending_merge is .Some((source, target, head_gen, src_gen)) {
-            let reply = blooddb.merge_guarded(bdb_path, source, target, head_gen, src_gen, durable)
-            if reply.code != 0 {
-                fail err("ERR_MERGE_FAILED", std.text.from_utf8_lossy(reply.body))
-            }
+
+        let verified = blooddb.verify_file(tmp_path)
+        if verified.code != 0 {
+            fail err("ERR_VERIFY_FAILED", std.text.from_utf8_lossy(verified.body))
+        }
+        if durable {
+            let fd = std.sys.Fs.open(tmp_path, .ReadWriteNoFollow) catch { std.sys.IoError { .. } => fail err("ERR_IO", "sync open failed during rebuild") }
+            defer std.sys.Fs.close_quiet(move fd)
+            std.sys.Fs.sync(fd, .Stable) catch { std.sys.IoError { .. } => fail err("ERR_IO", "fsync failed during rebuild") }
         }
     }
-
-    let verified = blooddb.verify_file(bdb_path)
-    if verified.code != 0 {
-        fail err("ERR_VERIFY_FAILED", std.text.from_utf8_lossy(verified.body))
+    if built is .Err(e) {
+        let _ = try { std.sys.Fs.remove(tmp_path)?; true } catch { std.sys.IoError { .. } => false }
+        fail e
+    }
+    std.sys.Fs.rename(tmp_path, bdb_path) catch {
+        std.sys.IoError { .. } => {
+            let _ = try { std.sys.Fs.remove(tmp_path)?; true } catch { std.sys.IoError { .. } => false }
+            fail err("ERR_IO", "atomic rename failed during rebuild")
+        }
+    }
+    if durable {
+        let _ = (try std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(std.path.parent(bdb_path) ?? "."))).is_ok()
     }
 }

@@ -325,3 +325,55 @@ test "Pass 1 Repo Learn discovers all 4 synthetic gauntlet archetypes with 0 sub
         assert !wrk.any({ f => f.kind == "route" })
     }
 }
+
+test "Repo Learn and FsOthers block symlink escape in discovery, .git/HEAD refs, and .clawban export" {
+    provide { std.sys.Host, outside.CommonCrypto, outside.AppleHashes, FsOthers } {
+        let dir = std.r#test.TempDir.with_prefix("learn-symlink-guard")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let outside_dir = dir.join("outside")?
+        let repo = dir.join("repo")?
+        std.sys.Fs.make_dir_all(outside_dir)?
+        std.sys.Fs.make_dir_all(std.path.join(repo, ".git/refs/heads"))?
+
+        let secret_key = std.path.join(outside_dir, "id_rsa")
+        let zshrc = std.path.join(outside_dir, "zshrc")
+        std.sys.Fs.write(secret_key, std.bytes.of_str("# @app.get('/leaked-secret')\nPRIVATE-KEY-SENTINEL\n"))?
+        std.sys.Fs.write(zshrc, std.bytes.of_str("ORIGINAL-ZSHRC-SENTINEL\n"))?
+
+        // 1. Symlinked code file and symlinked subdirectory inside untrusted repo must never be read.
+        std.sys.Fs.symlink(secret_key, std.path.join(repo, "server.py"))?
+        std.sys.Fs.symlink(outside_dir, std.path.join(repo, "src"))?
+        assert (try outside.Others.part(std.path.join(repo, "server.py"), repo, 0, 1024)) is .Err(outside.Failed { fault: .Refused, .. })
+
+        // 2. Symlinked .git/HEAD, absolute ref:, traversal ref:, and symlinked ref target must all fail closed to "local".
+        let head_file = std.path.join(repo, ".git/HEAD")
+        std.sys.Fs.symlink(secret_key, head_file)?
+        assert read_repo_commit(repo) == "local"
+        std.sys.Fs.remove(head_file)?
+
+        std.sys.Fs.write(head_file, std.bytes.of_str("ref: $secret_key\n"))?
+        assert read_repo_commit(repo) == "local"
+        std.sys.Fs.write(head_file, std.bytes.of_str("ref: ../../outside/id_rsa\n"))?
+        assert read_repo_commit(repo) == "local"
+        std.sys.Fs.write(head_file, std.bytes.of_str("ref: refs/heads/main\n"))?
+        std.sys.Fs.symlink(secret_key, std.path.join(repo, ".git/refs/heads/main"))?
+        assert read_repo_commit(repo) == "local"
+
+        let (sha, facts) = discover_repo(repo, [])?
+        assert sha == "local"
+        assert !facts.any({ f => f.route == "/leaked-secret" || f.source_file == "server.py" })
+
+        // 3. Symlinked .clawban directory OR symlinked .clawban/workshop.json must fail export with 0 writes to host files.
+        let redactor = keys.Redactor.new()
+        let proven: Vec<data.LearnFact> = [data.LearnFact { key: "route:GET:/ok", kind: "route", method: "GET", route: "/ok", status: .Proven { when: "now", evidence: "ok" }, http_status: 200 }]
+        std.sys.Fs.symlink(outside_dir, std.path.join(repo, ".clawban"))?
+        assert (try export_recipe(repo, "abc12345", proven, redactor)) is .Err(LearnError { code: "ERR_EXPORT", .. })
+        assert (try std.sys.Fs.exists(std.path.join(outside_dir, "workshop.json"))) == .Ok(false)
+
+        std.sys.Fs.remove(std.path.join(repo, ".clawban"))?
+        std.sys.Fs.make_dir_all(std.path.join(repo, ".clawban"))?
+        std.sys.Fs.symlink(zshrc, std.path.join(repo, ".clawban/workshop.json"))?
+        assert (try export_recipe(repo, "abc12345", proven, redactor)) is .Err(LearnError { code: "ERR_EXPORT", .. })
+        assert std.sys.Fs.read_text(zshrc)? == "ORIGINAL-ZSHRC-SENTINEL\n"
+    }
+}
