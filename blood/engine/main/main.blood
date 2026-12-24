@@ -114,13 +114,14 @@ priv fn serve(mut b: Begun, o: Own) needs { Mac, engine.Rules, engine.Pictures, 
     provide { web.Names.Live, web.AppleSockets, work.ThisMac(o.mac, o.followed) } { provide { web.Apple } {
         b.server.owner.is_dry_run = !o.is_real
         b.server.owner.bridge = o.bridge.clone() ?? ""
-        if wall_of(o.is_real, b.server.owner.is_quiet) is .Some(wall) { provide { outside.DryRun(wall) } { serve_over(mut b, o) } } else { serve_over(mut b, o) }
+        if (Acts { is_real: o.is_real, is_quiet: b.server.owner.is_quiet }).wall() is .Some(wall) { provide { outside.DryRun(wall) } { serve_over(mut b, o) } } else { serve_over(mut b, o) }
     } } }
 }
 
 /// What stands before all that is outside. A quiet engine has one in the installed app too: whatever `Owner.hushed` didn't stop, such as noting an
 /// address or renewing a sign-in, ends there.
-fn wall_of(is_real: bool, is_quiet: bool) -> Option<outside.Wall> { if is_quiet { .Some(.Quiet) } else if is_real { .None } else { .Some(.Dry) } }
+fn Acts.wall(a: Acts) -> Option<outside.Wall> { if a.is_quiet { .Some(.Quiet) } else if a.is_real { .None } else { .Some(.Dry) } }
+@derive(Copy) struct Acts { is_real: bool, is_quiet: bool }
 
 bundle System = { outside.Web, outside.Sockets, outside.Programs, outside.Others, outside.Secrets, outside.Desktop, outside.Accounts }
 

@@ -155,3 +155,19 @@ test "everything in the ticket's sheet is reached with Tab and has a name" {
         assert !said.any({ words => words.trim() == "" || words.starts_with(",") })
     }
 }
+
+test "a Linear board's card is offered only tickets that its board syncs" {
+    let r = sheet(.Ticket) { mut m => m.board.board.linear = .Some(json.keep(data.LinearLink { project_id: .Some(base.TextId { text: "pond" }), team_id: base.TextId { text: "t" }, team_key: "TRL", team_name: "Trails" })) }
+    r.types("trail")
+    r.rests()
+    let all: Vec<data.Issue> = []
+    for (name, team, project) in [("TRL-1", "t", "pond"), ("TRL-2", "t", "hill"), ("TRL-3", "t", ""), ("SEA-4", "sea", "pond")] {
+        let one = a_ticket(name, "Trail $name")
+        one.team = base.TextId { text: team.clone() }
+        one.project = if project == "" { .None } else { .Some(base.TextId { text: project.clone() }) }
+        all.push(one)
+    }
+    r.issues("trail", .Ok(all))
+    r.has(["Trail TRL-1"])
+    for name in ["TRL-2", "TRL-3", "SEA-4"] { assert !hands.says(r.w).contains(hands.spoken(name)) }
+}
