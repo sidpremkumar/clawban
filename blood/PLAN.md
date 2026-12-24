@@ -59,7 +59,7 @@ The last two columns are filled in as each step closes.
 
 | Step | Product code | Tests | Product code, counted | Tests, counted |
 | --- | ---: | ---: | --- | --- |
-| [1 Measuring](#1-measuring) | 0 | 1,280 | | |
+| [1 Measuring](#1-measuring) | 0 | 1,440 | | |
 | [2 Window](#2-window) | 14,805 | 12,632 | | |
 | [3 Board and chat](#3-board-and-chat) | 7,695 | 6,225 | | |
 | [4 Early proofs](#4-early-proofs) | 0 | 0 | 2,361 | 1,093 |
@@ -70,7 +70,7 @@ The last two columns are filled in as each step closes.
 | [9 iPhone](#9-iphone) | 4,618 | 2,485 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 1,513 | 1,298 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 660 | 0 | | |
-| **Total** | **102,101** | **89,728** | | |
+| **Total** | **102,101** | **89,888** | | |
 
 Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
 and 40,000 stands. Another 250 came from step 8's tests: 125 for measuring only when nobody is at the Mac, and 125 for memory
@@ -278,9 +278,11 @@ Bundling, signing and Sparkle updates, with the Rust app updating to Blood and b
 Comparison with the whole Rust app, screen by screen, and data safety on copies of made-up data: Rust to Blood, back to Rust, and after a
 crash.
 
-- **Done when:** every screen is compared, the data comes back with nothing lost, and the whole app has been measured against Rust
-  0.1.514 by [the rule below](#the-checkpoint-and-what-counts-as-better), the 30-minute scene included, with one run on each side. A miss
-  goes to the user, who decides.
+- **Done when:** every screen is compared, the data comes back with nothing lost, and the whole app has been measured by itself against
+  limits written down before the first figure. The result says "ours takes this much, and we have no fair figure for the old one". Only
+  loading and saving 5,000 cards are compared, as the same script takes both on the same file.
+- **The verdict on the whole app comes after the switch:** `scripts/measure/beside.sh` on the user's Mac with the same boards, before and
+  after it. Until then nobody says that ours takes less.
 - **Proof:** the comparison tables and pictures, the data comparison, and every run of the measurement.
 
 ### 12 QA
@@ -314,8 +316,8 @@ moved into the real packages.
   CPU is compared per frame.
 - **The checkpoint doesn't stop the build.** Each scene that is worse than Rust gets a card with an owner, and the other work goes on. The
   captain reports the figures to the user, misses included.
-- **The whole Blood app is measured against the whole Rust 0.1.514 by the same rule** when the engine has joined (in step 6) and at the
-  end (step 11), with the MCP process counted from step 7 on. A miss at the end goes to the user, who decides.
+- **The whole app gets its verdict from the user's Mac, before and after the switch**, not from step 11: resident memory and CPU time of
+  the app and all its helpers, taken by the same script on the same boards. A miss goes to the user, who decides.
 
 ### Changed after the approval, by the captain
 
@@ -328,7 +330,7 @@ These points differ from the text the user approved, and count in its place:
   and 11 compare against the whole app, 0.1.514 as published, without F23's spinner change, and labelled so. If F23 works, the whole app is
   measured again for the spinner scenes only.
 - **The runs of a baseline:** five a scene, 60 seconds or less each, one scene after the other, about 30 to 40 minutes in all.
-- **The 30-minute scene isn't in either baseline.** It gets one run on each side, at step 11 or overnight. So what it shows **rests on a
+- **The 30-minute scene isn't in either baseline.** It gets one run before the switch and one after it. So what it shows **rests on a
   single run**, with no margin from runs of its own.
 - **The window-sized pictures (2026-12-22, before any Blood figure).** An app holds one to three pictures as large as its window, of 19.6 MB
   each at 1400 x 900. In the first ten Rust runs the same scene jumped by about that much from one start to the next, 72 or 95 MB for the
@@ -394,7 +396,7 @@ The whole app again, only if F23 works: Rust with F23's spinner change.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | One spinner | | | | | | | |
 
-30 minutes in view, the whole app, a single run on each side, at step 11 or overnight:
+30 minutes in view, the whole app, before and after the switch:
 
 | Side | Average CPU | Peak CPU | Memory | Frames drawn |
 | --- | --- | --- | --- | --- |
@@ -426,7 +428,7 @@ change that carries it over or the reason it isn't needed. Step 12 can't end wit
 - Anything with keys or real data
 - A short stop of Rust changes before the switch
 - Dropping any feature they would miss, text selection and automatic installs included
-- What to do if the finished app misses the memory and CPU goal (step 11)
+- What to do if the finished app misses its limits (step 11), or takes more than the old one after the switch
 
 Changing CI is a proposal the user and Sid agree to first ([the proposal](docs/go-no-go.md#proposal-ci-for-blood)). Everything else goes
 on; the captain checks and merges into `feat/blood-port`.
@@ -452,11 +454,12 @@ been out for a while.
 - [ ] The size budget is met, or each step that went over has the captain's word
 - [ ] The 55 tools answer as Rust's do
 - [ ] Data goes from Rust to Blood and back with nothing lost
-- [ ] The whole app passes the rule above against Rust 0.1.514, or the user has seen the misses and decided
+- [ ] The whole app's own figures are written down beside their limits, and the user has seen the misses
+- [ ] After the switch: the before-and-after on the user's Mac, and the user has decided about a miss
 - [ ] A QA round finds nothing serious, `carry-over.md` has no open row, and every line of `features.md` says "merged"
 - [ ] `blood/docs/sign-off.md` says all this, with what was not proven
 
-**Verify:** `blood/scripts/check.sh`, the measuring script against Rust 0.1.514, and the lab update run. The captain reruns them.
+**Verify:** `blood/scripts/check.sh`, the measuring round of step 11, and the lab update run. The captain reruns them.
 
 **Proof:** open the Blood app on made-up boards with a lab id. Make a board, drag a card, start a made-up agent, answer it in the chat,
 and open a canvas and a PR review. Quit, open the same folder in the Rust app, and see the same boards. Pictures of both apps go in

@@ -43,6 +43,8 @@ idle 400 mic 1|1|a microphone is in use
 idle 400 playing Films|1|Films keeps the display awake
 END
 [ $may = 7 ] || fail "only $may answers to may"
+start "idle 0 locked 1" locked; ended 0 ""
+start "idle 400 locked 0" locked; ended 1 ""
 start "idle 400" touched nobody; ended 2 "usage: "
 start "idle 0" touched $$; ended 0 "someone used this Mac"
 true & gone=$!; wait $gone
