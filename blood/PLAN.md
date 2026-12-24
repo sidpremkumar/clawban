@@ -63,7 +63,7 @@ The last two columns are filled in as each step closes.
 | [3 Board and chat](#3-board-and-chat) | 8,630 | 4,620 | | |
 | [4 Early proofs](#4-early-proofs) | 0 | 0 | 2,361 | 1,093 |
 | [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 7,420 | 4,520 | | |
-| [6 Data, rules and engine](#6-data-rules-and-engine) | 28,250 | 30,290 | | |
+| [6 Data, rules and engine](#6-data-rules-and-engine) | 28,250 | 30,300 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,080 | 4,920 | | |
 | [8 Other Mac screens](#8-other-mac-screens) | 28,780 | 21,640 | | |
 | [9 iPhone](#9-iphone) | 3,990 | 1,830 | | |
@@ -209,7 +209,7 @@ The interfaces between steps 6 to 10, fixed first by PR, and the shared layers: 
 
 ### 6 Data, rules and engine
 
-*Budget: 28,250 lines, 30,290 of tests.*
+*Budget: 28,250 lines, 30,300 of tests.*
 
 Records, the domain with its missions, monitor, notify, sync, T3, Rex, Linear, GitHub, Grafana, worktrees. When it joins, the app is
 measured again, against the whole Rust app.
