@@ -544,3 +544,21 @@ test "a link in the place of an older Clawban's folder, and a folder that can't 
         }
     }
 }
+
+test "a backup from a time when the Mac's clock was wrong is made anew" {
+    provide { std.sys.Host, files.NoNotes } {
+        // Years ahead, as after a wrong clock, and a moment ahead, as every backup is before the boards are saved.
+        for (ahead, is_kept) in [(400_000_000_000_000_000i64, false), (1_000_000_000i64, true)] {
+            let dir = std.r#test.TempDir.with_prefix("store")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let place = Place.new(dir.join("data")?)?
+            std.sys.Fs.make_dir_all(place.path())?
+            let (boards, backup) = ("${place.path()}/workspace.json", "${place.path()}/workspace.backup.json")
+            std.sys.write_text(boards, FILE)?
+            std.sys.write_text(backup, "long ago")?
+            std.sys.Fs.set_times(backup, .Omit, .At(std.time.Timestamp { ns: std.sys.Fs.lstat(boards)?.modified.ns + ahead }))?
+            edit(place) { mut w => w.minor = 7 }?
+            assert std.sys.Fs.read_text(backup)? == (if is_kept { "long ago" } else { FILE })
+        }
+    }
+}

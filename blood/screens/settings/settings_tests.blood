@@ -396,14 +396,14 @@ test "the wheel over a field of the settings moves them" {
 test "what waits from the older Clawban is in Settings with its buttons, and gone when nothing does" {
     let r = rig(1600.0)
     r.go("system")
-    assert !r.says().contains("From the Older Clawban") && found(r.a.s.sections(), "backup").len() == 0
+    assert !r.says().contains("From Before") && found(r.a.s.sections(), "backup").len() == 0
     let at = base.Moment { ms: 0 }
     let mission: base.Id<base.of.Mission> = base.Id.parse<base.of.Mission>("00000000-0000-4000-8000-000000000007") ?? return
     let copy = data.OlderCopy { path: "/tmp/made-up/before", bytes: 1_250_001, at }
     let page = data.BeforePage { copy: .Some(copy), rows: [.Letter { id: "l1", to: "captain of Pier", text: "Paint it", since: at }, .Mission { mission, title: "Dredge", board: "Pier" }, .Linear { cards: 2, missions: 1 }] }
     r.a.s.show_before(page)
     r.settle()
-    for words in ["Not sent to the captain of Pier, Thu, Jan 1", "Paint it", "Mission \"Dredge\" on Pier", "2 cards and 1 mission have changes that Linear doesn't have", "Thu, Jan 1, 1.3 MB", "/tmp/made-up/before", "The keys and sign-ins that Clawban keeps are not in the copy. What you and your agents wrote is, as it was written."] { assert r.says().contains(words) }
+    for words in ["For the captain of Pier, Thu, Jan 1", "Paint it", "Mission \"Dredge\" on Pier", "2 cards and 1 mission have changes that Linear may not have", "Thu, Jan 1, 1.3 MB", "/tmp/made-up/before", "The keys and sign-ins that Clawban keeps are not in the copy. What you and your agents wrote is, as it was written."] { assert r.says().contains(words) }
     assert found(r.a.s.sections(), "backup")[0].id == OLDER && r.outs() == ""
     for name in ["Send Now", "Don't Send", "Continue", "Send to Linear", "Copy Its Path"] { r.press(name) }
     let want = ""
@@ -412,8 +412,8 @@ test "what waits from the older Clawban is in Settings with its buttons, and gon
     // Only a mission's milestone waits.
     r.a.s.show_before(data.BeforePage { rows: [.Linear { cards: 0, missions: 1 }] })
     r.settle()
-    assert r.says().contains("1 mission has changes that Linear doesn't have")
+    assert r.says().contains("1 mission has changes that Linear may not have")
     r.a.s.show_before(data.BeforePage {})
     r.settle()
-    assert !r.says().contains("From the Older Clawban")
+    assert !r.says().contains("From Before")
 }

@@ -82,7 +82,7 @@ fn draw_banners(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     for b in w.banners() { draw_banner(b, t, mut v) }
 }
 
-/// Over every board and the Bridge: how much waits from an older Clawban, and where.
+/// Over every board and the Bridge: how much waits from before, and where.
 fn older_line(page: data.BeforePage) -> Option<Banner> {
     let (letters, missions, cards): (u32, u32, u32) = (0, 0, 0)
     for row in page.rows { match row { .Letter { .. } => letters += 1, .Mission { .. } => missions += 1, .Linear { cards: n, missions: m } => cards += n + m } }
@@ -91,7 +91,7 @@ fn older_line(page: data.BeforePage) -> Option<Banner> {
     if page.is_closed || parts.len() == 0 { return .None }
     let verb = if letters + missions + cards == 1 { "waits" } else { "wait" }
     .Some(Banner {
-        id: "older", says: "From the older Clawban ${std.text.join(parts, ", ")} $verb for you in Settings (⌘,). Nothing of it goes out by itself.", icon: "clock.arrow.circlepath", tone: .Accent
+        id: "older", says: "From before, ${std.text.join(parts, ", ")} $verb for you in Settings (⌘,). Nothing of it goes out by itself.", icon: "clock.arrow.circlepath", tone: .Accent
         button: "Look…", does: .OpenOlder, closes: .Some(.CloseOlder)
     })
 }

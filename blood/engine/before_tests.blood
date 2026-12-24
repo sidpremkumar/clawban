@@ -236,6 +236,78 @@ test "nothing from before goes out by itself, neither at the first start nor aft
     }
 }
 
+test "our own backup put back sends nothing that went out since, neither then nor after a restart, until the user presses for it" {
+    let (boards, there) = older()?
+    // What only this Clawban writes: an issue that is just being made, an agent that is starting, and a captain who waits for an answer.
+    let new: base.Id<base.of.Card> = nth<base.of.Card>(1, 22)
+    boards.cards.push(json.keep(data.Card { board_id: HOME, column_id: nth<base.of.Column>(3, 1), created_at: before(2), dirty: true, id: new, sort_order: json.Order { value: 10.0 }, title: "Card new", updated_at: before(1) }))
+    // This one was asked for too, and has nothing more to say. Once its issue is found, it could follow the card to another board.
+    let asked_for: base.Id<base.of.Card> = nth<base.of.Card>(1, 23)
+    boards.cards.push(json.keep(data.Card { board_id: HOME, column_id: nth<base.of.Column>(3, 1), created_at: before(2), id: asked_for, sort_order: json.Order { value: 11.0 }, title: "Card asked for", updated_at: before(1) }))
+    let made: Map<str, json.Kept<data.AgreedIssue>> = Map.new()
+    made.insert("${data.issue_note(asked_for)}${before(1).ms}:made-up-2", json.keep(data.AgreedIssue { title: "Card asked for" }))
+    made.insert("${data.issue_note(new)}${before(1).ms}:made-up", json.keep(data.AgreedIssue { title: "Card new" }))
+    boards.linear_sync.insert(HOME.text(), made)
+    boards.asked = [json.keep(data.Asked { at: before(6), board: HOME, card: nth<base.of.Card>(1, 1), seat: .Captain, thread: text_id("ends") })]
+    let ours: json.Kept<data.Workspace> = json.keep(boards)
+    set_underway(mut ours, [Underway { what: .Card(nth<base.of.Card>(1, 8)), since: before(1) }])
+    let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(there)
+    defer Shared.release_mutex<outside.Known>(move known)
+    let marks: Shared<std.sync.Mutex<Map<str, Vec<u8>>>> = Shared.new_mutex<Map<str, Vec<u8>>>(Map.new())
+    defer Shared.release_mutex<Map<str, Vec<u8>>>(move marks)
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place: store.Place = store.Place.new(dir.join("data")?)?
+        let folder: str = place.path()
+        provide { std.sys.Clock.Test, NoHashes, InMind(marks), rules.Rules, linear.Sync, OnThisMac, outside.FakeAgents(known), outside.FakeGitHub(known), outside.FakeLinear(known) } { provide { missions.Rules } {
+            std.sys.Clock.sleep(std.time.Duration { ns: AT.ms * 1_000_000 })
+            files.Folder.open(folder)?.save_noted("workspace.json", std.bytes.of_str(std.json.encode<json.Kept<data.Workspace>>(ours)))?
+            for start in 0..3u64 {
+                if start == 1 { std.sys.Fs.rename("$folder/workspace.backup.json", "$folder/workspace.json")? }
+                let held: Shared<std.sync.Mutex<store.Held>> = hold(place)?
+                defer let_go(move held)
+                provide { InStore(place, held) } {
+                    let at: base.Moment = base.Moment.at(std.sys.Clock.wall())
+                    let o: Owner = Owner.start("b$start", place, held, data.Seen { at, zone_minutes: 0 })?
+                    assert o.boards.value.before.is_some() == (start > 0)
+                    // The captain had the answer it waited for, so the agent's next run is none.
+                    assert o.boards.value.asked.is_empty() == (start > 0) && o.boards.value.keeps_unsent(asked_for) == (start > 0)
+                    let left: Vec<str> = [std.json.encode<data.Command>(errand.command) for errand in o.say_left(at)]
+                    let day: Shared<std.sync.Mutex<Day>> = Shared.new_mutex<Day>(Day { o })
+                    defer Shared.release_mutex<Day>(move day)
+                    Day.lives(day, 90)?
+                    let out: Vec<str> = outside_of(day, known)
+                    out.append_move(left)
+                    // An agent that was starting is said to be left once, and never by the backup.
+                    assert std.json.encode<data.Workspace>(all_of(day)).contains(LEFT) == (start == 0)
+                    if start == 0 {
+                        // The day on which all of it went out, and the backup is from its beginning.
+                        for kind in ["Old words.", "Card ends", "Card new", "restarted captain", "save_milestone"] { if !out.any({ line => line.contains(kind) }) { std.test.fail_msg("no $kind in\n${std.text.join(out, "\n")}") } }
+                        assert std.sys.Fs.read_text("$folder/workspace.backup.json")?.contains("Old words.")
+                    } else {
+                        if !out.is_empty() { std.test.fail_msg("start $start:\n${std.text.join(out, "\n")}") }
+                        Shared.with_mutex(day) { mut d =>
+                            // The card that an agent was starting for has none and isn't waiting for one, so the user can start it.
+                            assert d.o.read(.Board(HOME))? is .Board(page) && page.starting.is_empty() && page.cards.any({ row => row.id == nth<base.of.Card>(1, 8) && row.agent.is_none() && row.thread.is_none() })
+                            let rows: Vec<data.BeforeRow> = d.o.before_page().rows
+                            assert rows.any({ row => row is .Letter { text, .. } && text == "Old words." }) && rows.any({ row => row is .Mission { title, .. } && title == "Beds" }) && rows.any({ row => row is .Linear { cards, .. } && cards == 3 })
+                            // At the press it goes, and its app is asked first whether it is there already.
+                            if start == 2 {
+                                let now: base.Moment = base.Moment.at(std.sys.Clock.wall())
+                                assert d.o.due(now).is_empty() && is_done(mut d.o, .User, .Crew(.FromBefore(.Send("l-1"))), now)
+                                let goes = d.o.due(now)
+                                assert goes.len() == 1 && goes[0].id == "l-1" && goes[0].may_be_there
+                            }
+                        }
+                    }
+                }
+                std.sys.Clock.sleep(std.time.Duration { ns: 3_600_000_000_000 })
+            }
+        } }
+    }
+}
+
 fn o_put(place: store.Place, text: str) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.write_text("${place.path()}/outbox.json", text)? }
 
 /// Whether it was done.

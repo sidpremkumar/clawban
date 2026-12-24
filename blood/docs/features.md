@@ -198,7 +198,7 @@ line here is open**, that is until every line says "merged" or "not built".
 | The same in the lists of pull requests, and on a line of a diff, where the keyboard also stays while the page is read again | 8 | 6d | merged | 25 / 45 |
 | Refresh in the board's list of pull requests asks GitHub again | 8 | 6d | merged | 15 / 5 |
 | Pull requests: what a read of the pages found: titles in the notes to an agent are one line and cut, the line about threads opens the files, a check says why it waits, the header says what the reviews came to, a file's header names it in the chat, the arrows fold a folder, a copied link shows it, sizes and all labels in the lists, and a way to the board's settings | 8 | 6d | merged | 60 / 60 |
-| B: a pull request can be right clicked where the user chooses which to review | 8 | 6d | in review | 20 / 10 |
+| B: a pull request can be right clicked where the user chooses which to review | 8 | 6d | merged | 20 / 10 |
 | What the window asks for while it hears an answer goes out at once. Now it waits for the next event, so after Refresh the list of all pull requests stays on "Reading the pull requests" until then | 8 | 3b | merged | – |
 | Why GitHub is silent, in the list of pull requests | 8 | 6d | merged | 20 / – |
 | A pull request's link that is pasted names its card, also from the menu bar | 8 | 6f, with search | merged | 85 / 170 |
@@ -291,6 +291,7 @@ line here is open**, that is until every line says "merged" or "not built".
 | **Needed before real data:** of the agents' files in `rex-state` and `rex-prompts` only our own are ever cleared, and a file with a byte that is no text counts as unread, both where it names pictures and in the list of the agents' tokens | 6 | 6c | merged | 15 / 40 |
 | A file that iCloud takes away while Clawban runs counts as unread, not as gone, also for the settings an older Clawban may have written, for which sessions were restarted, and for the older app's unsent messages: nothing is saved over it, and what was taken over stays known. A first save makes no boards beside some that only iCloud has, and no backup in the place of one. **Has to be in before anyone uses this on real data** | 6 | 6c | merged | 8 / 120 |
 | Every other file in the data folder that iCloud takes away while Clawban runs counts as unread too, and nothing waits for it: the boards before the first save, backups, handoffs, canvases, pictures, logs, Rex's state files and the file that names the engine's door. A first save over boards that only iCloud has is refused, and the window says why; boards that somebody else changed since the start are copied before it. **Has to be in before anyone uses this on real data** | 6 | 6c | in PR #776 | 15 / 221 |
+| A start with the backup in the boards' place holds what waited in it: messages, missions, changes for Linear and the crew's upkeep. Settings lists it under "From Before", and it goes at the user's press | 6 | 6d | in review | 14 / 80 |
 | Clawban open on two Macs over the same iCloud folder | 6 | – | not covered, on purpose | – |
 | Boards of the earlier Clawban (`store.json`) are not taken over, neither from the folder nor from a copy that the user picks at the first start: this app imports nothing from there. Such a folder never counts as a new user's; the window says which version to open first | 10 | – | not built, for that reason | – |
 | The iPhone app | 9 | 6b | merged | 4,413 / 2,291 |
@@ -326,10 +327,10 @@ line here is open**, that is until every line says "merged" or "not built".
 | The iPhone's connection to a Mac: the app shows made-up data, and Settings only says that the connection will be there | 9 | Open | not begun: A | – |
 | The iPhone app runs on a real phone and goes through TestFlight, which the user does | 9 | Open | not begun: A | – |
 | New Session shows small pictures of the images that go with it, and opens images and videos on a press, as a chat does | 8 | 3b | merged | – |
-| Updates, signing, and the switch to the new app | 10 | 3b | being built | 1,493 / 1,259 |
+| Updates, signing, and the switch to the new app | 10 | 3b | being built | 1,513 / 1,316 |
 | Taking the older app's place when its updater starts this one, and going back when this one doesn't come up | 10 | 6d | merged | in the row above |
 | How long the app takes until it is up after a takeover, measured in its real window on a busy Mac, and its limit of two minutes set well above that. **Has to be measured before the first start on real data.** The script for it is there, `scripts/takeover/window.sh`, and wasn't run yet | 10 | 6d, in a lab round with a window | being built | – |
-| Clawban stays in the background after an update that went in by itself, instead of coming to the front. **It does nothing until updates go in by themselves**, and none does without the user's press today | 10 | 6d | in review | in the row above |
+| Clawban stays in the background after an update that went in by itself, instead of coming to the front. **It does nothing until updates go in by themselves**, and none does without the user's press today | 10 | 6d | merged | in the row above |
 | Whether macOS really leaves it in the back then. Sparkle's own helper opens the new app, and may bring it to the front whatever the app does. To be seen with a window before automatic installs are turned on | 12 | 6d | not begun: B | – |
 | Updates: the app looks for a new version, says so, and gets it when the user presses for it, after our own look at who signed it. No setting, stored value or feed puts one in without that press | 10 | 3b | merged | – |
 | Updates: a feed that isn't signed with our key is never taken, however long that lasts. So if the key is ever lost, every copy has to be replaced by hand | 10 | 3b | merged | – |

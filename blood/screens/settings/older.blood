@@ -1,4 +1,4 @@
-/// What the older Clawban left waiting, each with the user's word on it, and where the copy of its files is. The section is there only
+/// What waited in boards that this Clawban didn't save last, an older one's or a backup, each with the user's word on it, and where the copy of its files is. The section is there only
 /// while there is something to say.
 namespace screens.settings
 
@@ -18,8 +18,8 @@ fn Screen.sections(s: Screen) -> Vec<tables.Section> {
     let all: Vec<tables.Section> = []
     if s.before.has_words() {
         all.push(tables.Section {
-            id: OLDER, page: "system", title: "From the Older Clawban", icon: "clock.arrow.circlepath"
-            blurb: "What still waits from before, and the copy of your files", words: "old before copy backup back messages missions waiting"
+            id: OLDER, page: "system", title: "From Before", icon: "clock.arrow.circlepath"
+            blurb: "What still waits, and the copy of your files", words: "old before copy backup back messages missions waiting"
         })
     }
     all.append_move(tables.sections())
@@ -33,7 +33,7 @@ priv fn size_words(bytes: u64) -> str {
     "${tenths / 10}.${tenths % 10} $name"
 }
 
-const HELD: str = "Clawban sent and started none of this by itself. It waits until you say so."
+const HELD: str = "Clawban sends and starts none of this by itself: it waits until you say so. Some of it may have been sent or started before."
 const COPIED: str = "The keys and sign-ins that Clawban keeps are not in the copy. What you and your agents wrote is, as it was written. Clawban never deletes or replaces the copy; you can."
 
 fn draw_older(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
@@ -42,7 +42,7 @@ fn draw_older(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
         v.col("row-$i", ui.Box { gap: 6.0 }) { mut v =>
             match s.before.rows[i] {
                 .Letter { id, to, text, since } => {
-                    v.text("title", "Not sent to the $to, ${since.short_day()}", t.strong(mut v, .Body, .Text))
+                    v.text("title", "For the $to, ${since.short_day()}", t.strong(mut v, .Body, .Text))
                     v.text("words", text, t.words(mut v, .Meta, .TextDim))
                     v.row("buttons", ui.Box { gap: 8.0 }) { mut v =>
                         kit.button(mut v, "send", "Send Now", kit.ButtonLook {}, t, .Before { act: .Send(id.clone()) })
@@ -55,7 +55,7 @@ fn draw_older(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
                 }
                 .Linear { cards, missions } => {
                     let parts: Vec<str> = ["$n $one${if n == 1 { "" } else { "s" }}" for (n, one) in [(cards, "card"), (missions, "mission")] if n > 0]
-                    v.text("title", "${std.text.join(parts, " and ")} ${if cards + missions == 1 { "has" } else { "have" }} changes that Linear doesn't have", t.strong(mut v, .Body, .Text))
+                    v.text("title", "${std.text.join(parts, " and ")} ${if cards + missions == 1 { "has" } else { "have" }} changes that Linear may not have", t.strong(mut v, .Body, .Text))
                     v.row("buttons", ui.Box {}) { mut v => kit.button(mut v, "linear", "Send to Linear", kit.ButtonLook {}, t, .Before { act: .ToLinear }) }
                 }
             }
