@@ -124,8 +124,8 @@ line here is open**, that is until every line says "merged" or "not built".
 | Canvases: the page of an inbox item, in the Inbox, in the same frame | 8 | 6a | in PR #732 | – |
 | Canvases: a page and a canvas in a chat, as the chat draws them; the window gives it their pages with the line under A above | 8 | 6h, 3b | merged | |
 | Canvases: a canvas drawn by a Codex agent shows in the chat | 12 | 6h | not begun: open until there is a recording of such a call | – |
-| Canvases: pictures of a page, for the tools of agents | 8 | 6h | in PR #NEXT | 440 / 330 |
-| The menu of the menu bar item and the import list say how an agent is as its card does, also while the state of a pull request isn't known | 8 | 6h | in PR #NEXT | – |
+| Canvases: pictures of a page, for the tools of agents | 8 | 6h | in PR #761 | 440 / 330 |
+| The menu of the menu bar item and the import list say how an agent is as its card does, also while the state of a pull request isn't known | 8 | 6h | in PR #761 | – |
 | The canvas beside a mission's decisions | 8 | 6h | merged | 150 / 50 |
 | The card's page: its title, facts, due date with a calendar, notes and menu | 8 | 3c | merged | 1,965 / 550 for this and the next two, and 170 / 40 in step 2 |
 | The card's page: its agent with the main button, and its pull requests | 8 | 3c | merged | |
