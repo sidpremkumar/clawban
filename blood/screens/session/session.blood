@@ -98,7 +98,13 @@ pub struct Session {
     menu: Option<Menu> = .None
 }
 
-/// `card` is a new id, for this sheet alone. `column` is where its card goes, or `.None` for where the board has work in progress.
+/// What is typed in a sheet, for the app to keep through a fault, and the card it is for: a start that was on its way may have made it.
+@derive(std.Json, Eq) pub struct Unsent {
+    pub board: base.Id<base.of.Board>, pub card: base.Id<base.of.Card>, pub column: Option<base.Id<base.of.Column>> = .None
+    pub prompt: str
+}
+
+/// `card` is a new id, for this sheet alone, or the one of what `bring_back` gets. `column` is where its card goes, or `.None` for where the board has work in progress.
 pub fn Session.new(at: ui.Id, slot: u32, card: base.Id<base.of.Card>, board: data.BoardPage, column: Option<base.Id<base.of.Column>>, page: data.SettingsPage, t: kit.Theme) -> Session {
     let s = Session { at, slot, card, column, board: board.clone(), page: page.clone(), list: kit.Scroll.new([]) }
     s.draft.name = "What the agent should do"
@@ -127,6 +133,15 @@ pub fn Session.has_draft(s: Session) -> bool { !s.is_over && !s.draft.is_empty()
 
 /// Whether a menu is open, which Escape closes before anything else: `In.Shut`.
 pub fn Session.has_menu(s: Session) -> bool { s.menu is .Some(_) }
+
+pub fn Session.unsent(s: Session) -> Option<Unsent> {
+    if s.has_draft() { .Some(Unsent { board: s.board.board.id, card: s.card, column: s.column, prompt: s.draft.markdown() }) } else { .None }
+}
+/// The prompt again after a fault.
+pub fn Session.bring_back(mut s: Session, prompt: str) {
+    s.draft.set(prompt)
+    s.goes_on()
+}
 
 priv fn Session.lay(mut s: Session) {
     let sizes: Vec<f32> = [120.0 for _ in s.parts()]

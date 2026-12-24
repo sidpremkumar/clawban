@@ -1,7 +1,19 @@
 /// A board that isn't there yet: what kind it is, what that asks for, and the one command that makes it.
 namespace screens.board_settings
 
-@derive(Copy, Eq) pub enum Kind { Chores, Linear, Day }
+@derive(std.Json, Copy, Eq) pub enum Kind { Chores, Linear, Day }
+
+/// What is typed and picked in the form for a new board, for the app to keep through a fault. Where its agents work isn't in it.
+@derive(std.Json, Eq) pub struct Unsent {
+    kind: Kind, name: str, named: str, icon: IconKind, symbol: str, emoji: str, address: str, file: str
+    team: Option<data.Named> = .None
+    project: Option<data.Named> = .None
+    /// Empty is today, whenever that is.
+    day: str
+    overdue: bool, is_review: bool, columns: Vec<data.ColumnDraft>, instructions: str
+    /// It was on its way to the engine, and nobody heard how that ended.
+    is_sent: bool = false
+}
 
 /// What a new board has beside a [[Draft]]. What Linear hasn't said yet is none.
 struct Fresh {
@@ -21,6 +33,9 @@ struct Fresh {
     overdue: bool = false
     /// The name that was filled in here. It follows the team or the day until the user writes another.
     named: str = ""
+    /// How the form came, and whether a board was sent from it before a fault.
+    first: Option<Unsent> = .None
+    was_sent: bool = false
 }
 
 /// With the columns a board starts with.
@@ -35,11 +50,62 @@ fn Draft.fresh() -> Draft {
     d
 }
 
+fn Fresh.typed(f: Fresh, d: Draft, instructions: str) -> Unsent {
+    Unsent {
+        kind: f.kind, name: d.name.value.clone(), named: f.named.clone(), icon: d.icon, symbol: d.symbol.clone(), emoji: d.emoji.value.clone()
+        address: d.address.value.clone(), file: d.file.clone(), team: f.team.clone(), project: f.project.clone(), day: f.day.value.clone()
+        overdue: f.overdue, is_review: d.is_review, instructions: instructions.clone()
+        columns: [data.ColumnDraft { id: .None, name: c.name.value.clone(), role: c.role, color: c.colour.clone(), hidden: .Some(c.hidden) } for c in d.columns]
+    }
+}
+
+/// What to keep of the form for a new board, or `.None` while it is as it came.
+pub fn Screen.unsent(s: Screen) -> Option<Unsent> {
+    let f = s.fresh.clone()?
+    let first = f.first.clone()?
+    let now = f.typed(s.draft, s.text.text)
+    if now == first { return .None }
+    if now.day == first.day { now.day = "" }
+    now.is_sent = s.saving || f.was_sent
+    .Some(now)
+}
+
+/// The same after a fault. A new board has no id before it is made, so the user has to look whether it is there.
+pub fn Screen.bring_back(mut s: Screen, was: Unsent) {
+    let (.Some(f), d) = (s.fresh.clone(), s.draft.clone()) else { return }
+    f.kind = was.kind
+    f.named = was.named.clone()
+    f.team = was.team.clone()
+    f.project = was.project.clone()
+    f.overdue = was.overdue
+    f.was_sent = was.is_sent
+    if was.day != "" { f.day.set(was.day) }
+    d.name.set(was.name)
+    d.icon = was.icon
+    d.was.symbol = f.kind.symbol()
+    d.symbol = was.symbol.clone()
+    d.emoji.set(was.emoji)
+    d.address.set(was.address)
+    d.file = was.file.clone()
+    d.is_review = was.is_review
+    d.columns = []
+    for c in was.columns { d.add(.Some(data.Column { id: base.Id<base.of.Column> { uuid: std.Uuid { hi: 0, lo: 0 } }, name: c.name.clone(), role: c.role, custom_color_hex: c.color.clone(), hidden: c.hidden ?? false })) }
+    for c in mut d.columns { c.was = .None }
+    f.suggest(mut d)
+    s.draft = move d
+    s.fresh = .Some(f)
+    s.text.set(was.instructions)
+    if was.is_sent { s.refused = MAYBE_THERE.clone() }
+    s.lay()
+    s.ask()
+    s.order()
+}
+
 /// Fills in the name that goes with the kind, unless the user wrote one. Another kind also has another symbol and icon to
 /// start with, unless the user picked one.
 fn Fresh.suggest(mut f: Fresh, mut d: Draft) {
     let is_own = d.name.value.trim() != "" && d.name.value != f.named
-    let usual = if f.kind is .Day { data.DAY_SYMBOL } else { SYMBOL }
+    let usual = f.kind.symbol()
     if usual != d.was.symbol {
         let is_picked = d.symbol != d.was.symbol
         if f.kind is .Day && d.icon is .Symbol && !is_picked { d.icon = .Emoji; d.emoji.set(data.DAY_ICON) }
@@ -59,7 +125,9 @@ fn Fresh.suggest(mut f: Fresh, mut d: Draft) {
 
 const NOT_CONNECTED: str = "Connect Linear in Settings first."
 const NO_DAY: str = "Write the day as year-month-day, like 2026-12-31."
+const MAYBE_THERE: str = "Clawban stopped while it made this board. Look first whether it is there already."
 priv const SYMBOL: str = "checklist"
+priv fn Kind.symbol(k: Kind) -> str { if k is .Day { data.DAY_SYMBOL } else { SYMBOL } }
 
 /// Another team, whose projects and states aren't known yet.
 fn Fresh.pick_team(mut f: Fresh, mut d: Draft, team: data.Named) {

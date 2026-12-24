@@ -18,6 +18,9 @@ pub enum MakingIn {
     Folder { path: str }
 }
 
+/// What was typed before a fault, for `recover`: one session for a board at most, and a new board.
+@derive(std.Json, Eq) struct Unmade { sessions: Vec<screens.session.Unsent> = [], board: Option<screens.board_settings.Unsent> = .None }
+
 pub struct Making {
     /// None or one of each.
     session: Vec<screens.session.Session> = []
@@ -33,6 +36,8 @@ pub struct Making {
     /// The lists that one of them waits for.
     lists: Vec<data.Source> = []
     settings: Option<data.SettingsPage> = .None
+    /// It waits here until its sheet opens again.
+    kept: Unmade = Unmade {}
 }
 
 fn making_id() -> ui.Id { ui.key("mac").child("making") }
@@ -41,6 +46,16 @@ fn form_id() -> ui.Id { making_id().child("new").child("place").child("raised").
 fn Making.is_open(m: Making) -> bool { !m.session.is_empty() || !m.form.is_empty() }
 /// The form shows, not the session.
 fn Making.shows_form(m: Making) -> bool { !m.form.is_empty() && (m.on_board || m.session.is_empty()) }
+
+/// Nothing is kept for a board that is gone.
+fn Window.unsent_making(w: Window) -> str {
+    let all = w.making.kept.clone()
+    for s in w.making.session { if s.unsent() is .Some(one) { all.sessions.push(one) } }
+    for f in w.making.form { all.board = f.unsent() }
+    all.sessions.retain({ one => w.revision == 0 || w.has(one.board) })
+    if all.sessions.is_empty() && all.board is .None { "" } else { std.json.encode(all) }
+}
+fn Making.bring_back(mut m: Making, unsent: str) { m.kept = std.json.decode<Unmade>(unsent) ?? Unmade {} }
 
 /// For the next session, as the window can't make up an id while it handles a message.
 fn Making.mint(mut m: Making) needs { std.sys.Random } {
@@ -56,10 +71,16 @@ fn Window.new_session(mut w: Window, column: Option<base.Id<base.of.Column>>, t:
     }
     if !(w.side.on is .Board(_)) { return w.new_board(t) }
     let (.Some((page, _)), .Some(settings)) = (w.page.clone(), w.making.settings.clone()) else { return "The board is still opening." }
-    let .Some(card) = w.making.card else { return "macOS gave no random number, so there is no new card." }
-    w.making.card = .None
+    // What a fault left is for the card it had, so its start can't make a second one.
+    let kept = w.making.kept.sessions.view_of().find_index({ one => one.board == page.board.id })
+    let back: Option<screens.session.Unsent> = if kept is .Some(at) { w.making.kept.sessions.try_remove(at) } else { .None }
+    let of: Option<base.Id<base.of.Card>> = if back is .Some(one) { .Some(one.card) } else { std.mem.replace(mut w.making.card, .None) }
+    let .Some(card) = of else { return "macOS gave no random number, so there is no new card." }
+    let into = column
+    if back is .Some(one) && into is .None && page.board.columns.any({ has => one.column == .Some(has.value.id) }) { into = one.column }
     w.making.on_board = false
-    w.making.session.push(screens.session.Session.new(making_id().child("session").child("new"), SESSION_SLOT, card, page, column, settings, t))
+    w.making.session.push(screens.session.Session.new(making_id().child("session").child("new"), SESSION_SLOT, card, page, into, settings, t))
+    if back is .Some(one) { for s in mut w.making.session { s.bring_back(one.prompt) } }
     ""
 }
 
@@ -70,6 +91,7 @@ fn Window.new_board(mut w: Window, t: kit.Theme) -> str {
     if !w.making.form.is_empty() { return "" }
     let form = screens.board_settings.Screen.new_board(form_id(), BOARD_SLOT, page.settings, w.today(), t)
     form.linear(w.side.can_sync)
+    if std.mem.replace(mut w.making.kept.board, .None) is .Some(was) { form.bring_back(was) }
     w.making.form.push(form)
     ""
 }
@@ -83,7 +105,11 @@ fn Making.takes(mut m: Making, it: data.Held) {
             for s in mut m.session { s.knows(page) }
             for f in mut m.form { f.know(page.settings) }
         }
-        .Board(page) => for s in mut m.session { s.show(page) }
+        .Board(page) => {
+            // That start went through.
+            m.kept.sessions.retain({ one => !page.cards.any({ card => card.id == one.card }) })
+            for s in mut m.session { s.show(page) }
+        }
         .Named(all) => if it.read is .Sources(what) { m.hears(what, .Ok(all.clone())) }
         .Search(found) => if it.read is .Search(_) { for s in mut m.session { s.others(found.cards) } }
         _ => ()
