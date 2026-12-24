@@ -110,13 +110,18 @@ fn Window.heed_missions(mut w: Window) {
 fn Window.mention(mut w: Window, id: base.Id<base.of.Mission>) {
     let .Some(page) = w.missions.page else { return }
     let .Some(row) = page.missions.find({ row => row.mission.id == id }) else { return }
-    w.puts("${kit.text.link_to(row.mission.title, kit.text.AppLink.new(.Mission, id.text()).url())} ")
+    w.puts("${base.link_to(row.mission.title, kit.text.AppLink.new(.Mission, id.text()).url())} ")
 }
 
 /// Into the message the user writes in the chat on show, if one is.
 fn Window.puts(mut w: Window, text: str) {
     if w.chats.thread.is_none() { return }
+    w.missions.screen.shows_chat()
     let now = w.chats.screen.now
     w.chats.screen.talks[now].draft.insert(text)
     w.chats.screen.talks[now].draft.focus()
 }
+
+/// After something that may have put words or files into the box of the chat on show, which `was` like this: a workbench that hides it shows
+/// it then.
+fn Window.shows_new(mut w: Window, was: (str, u64)) { if w.chats.in_box() != was { w.missions.screen.shows_chat() } }

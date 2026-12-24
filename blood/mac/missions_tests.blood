@@ -6,7 +6,7 @@ fn Rig.missions(mut r: Rig, n: u64, page: data.MissionsPage) {
     r.came(.Page { it: data.Held { read: .Missions(number(n)), revision: r.revision, page: .Missions(page.clone()) } })
 }
 /// Board 1 with a mission whose plan waits, one that is being built and asks, and a proposal.
-priv fn at_missions() -> Rig {
+fn at_missions() -> Rig {
     let r = rig()
     r.page(boards(2))
     r.board(1)
@@ -14,7 +14,7 @@ priv fn at_missions() -> Rig {
     r
 }
 /// The mission that is being built asks something, and its tab is open.
-priv fn Rig.asked(mut r: Rig) -> data.Mission {
+fn Rig.asked(mut r: Rig) -> data.Mission {
     let page = screens.missions.made_up_missions()
     page.missions[1].mission.questions = [json.keep(data.Question { id: number(70), question: "Hemp or steel?", options: ["Hemp", "Steel"] })]
     let asks = page.missions[1].mission.clone()
@@ -24,7 +24,7 @@ priv fn Rig.asked(mut r: Rig) -> data.Mission {
     asks
 }
 /// As the shell passes it on.
-priv fn Rig.key(mut r: Rig, ch: u32, down: bool) {
+fn Rig.key(mut r: Rig, ch: u32, down: bool) {
     if down && !shell.is_free(r.w) { return }
     if shell.App.hear(r.a, shell.Event<Win>.Key { win: .Main, key: .Char { ch }, mods: ui.Mods {}, down }) is .Some(msg) { r.hear(msg) }
 }
@@ -97,6 +97,40 @@ test "a number key answers the question on show once, a held one nothing more, a
     r.hear(.Captain)
     r.key('1', true)
     assert r.commands().is_empty()
+}
+
+test "a number key answers nothing under Settings, and the question once they are closed" {
+    let r = at_missions()
+    r.came(.Page { it: data.Held { read: .Settings, revision: 9, page: .Settings(data.SettingsPage { settings: data.Settings {} }) } })
+    let asks = r.asked()
+    assert r.says("Hemp or steel?")
+    r.hear(.Do { it: .Settings })
+    // A screen reader finds nothing under them, and the question is still there.
+    assert r.a.window.prefs.is_open() && r.a.window.has_missions() && !r.says("Hemp or steel?")
+    r.key('1', true)
+    r.key('1', false)
+    assert r.commands().is_empty()
+    r.hear(.Prefs { what: .Close })
+    let _ = r.commands()
+    r.key('1', true)
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .Mission(.Answer { mission: asks.id, question: number(70), answer: "Hemp" })
+}
+
+test "a number key answers no question on a card's page, under Settings either" {
+    let r = at_missions()
+    r.came(.Page { it: data.Held { read: .Settings, revision: 9, page: .Settings(data.SettingsPage { settings: data.Settings {} }) } })
+    let _ = r.asked()
+    r.opens_card(21)
+    r.card(page_of(21, "Paint the pier", [data.Request { id: "k", kind: .Question, text: "Which paint?", choices: [data.InboxOption { label: "Red" }, data.InboxOption { label: "Blue" }] }]))
+    assert r.says("Which paint?")
+    let _ = r.commands()
+    for is_over in [true, false] {
+        if is_over { r.hear(.Do { it: .Settings }) } else { r.hear(.Prefs { what: .Close }) }
+        r.key('1', true)
+        r.key('1', false)
+        assert r.commands().is_empty() && r.says("Which paint?") == !is_over
+    }
 }
 
 test "a number key answers no question that a card's page or its sheet covers" {

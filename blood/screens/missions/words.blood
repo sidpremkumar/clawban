@@ -108,13 +108,31 @@ fn short_scope(scope: str) -> str {
     if n <= 34 { scope.clone() } else { "${scope[0..starts[16]]}…${scope[starts[n - 15]..]}" }
 }
 
-/// How the criteria stand: "2/4 passing · 1 stale · 1 superseded".
-fn chain_sum(row: data.MissionRow) -> str {
+/// "✓ Plan › Approve › Build › Checks".
+fn steps_of(m: data.Mission) -> str {
+    let all: [data.Phase; 4] = [.Planning, .Approve, .Build, .Checks]
+    let now = all.find_index({ phase => phase.label() == m.phase_label() }) ?? 0
+    std.text.join(["${if i < now { "✓ " } else if i == now { "● " } else { "" }}${all[i].label()}" for i in 0..4], " › ")
+}
+
+/// How many criteria are met, met on an older commit, and asked for.
+fn criteria(row: data.MissionRow) -> Option<(u64, u64, u64)> {
+    let (met, old, replaced) = criteria_of(row)
+    if row.mission.acceptance.len() == 0 { .None } else { .Some((met, old, row.mission.acceptance.len() - replaced)) }
+}
+
+priv fn criteria_of(row: data.MissionRow) -> (u64, u64, u64) {
     let (met, old, replaced) = (0u64, 0u64, 0u64)
     for one in row.mission.acceptance {
         if one.value.status == .Superseded { replaced += 1 }
         if one.value.status == .Passing { if row.stale.get_cloned_str(one.value.id) is .Some(_) { old += 1 } else { met += 1 } }
     }
+    (met, old, replaced)
+}
+
+/// How the criteria stand: "2/4 passing · 1 stale · 1 superseded".
+fn chain_sum(row: data.MissionRow) -> str {
+    let (met, old, replaced) = criteria_of(row)
     let out = "$met/${row.mission.acceptance.len() - replaced} passing"
     if old > 0 { out.push(" · $old stale") }
     if replaced > 0 { out.push(" · $replaced superseded") }

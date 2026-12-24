@@ -24,6 +24,8 @@ struct Canvases {
     /// Whether a screen has one beside it.
     is_beside: bool = false
     page: Option<(base.Id<base.of.Board>, data.CanvasesPage)> = .None
+    /// The command that asks the captain for one, by its number, until the engine has passed it on.
+    sending: Option<u64> = .None
     /// Goes up with each page of the canvases or of a board.
     news: u64 = 0
     /// To be read now, whatever the window had of it before, and by the number of the question what was asked for.
@@ -231,6 +233,10 @@ fn Window.heed_canvases(mut w: Window) {
                 .Quote { text } => w.quote(text)
                 .Browse { url } => w.open_web(url)
                 .Copy { text } => w.chats.asks.push(.Copy { text: text.clone() })
+                .Ask => if w.canvases.sending.is_none() && w.on is .Some(board) {
+                    w.act(.Crew(.AskForCanvas { board }))
+                    w.canvases.sends(.Some(w.count))
+                }
                 .Menu { .. } => w.canvases.spots[at].screen.outs.push(out.clone())
             }
         }
@@ -253,11 +259,18 @@ fn Window.heed_canvases(mut w: Window) {
     }
 }
 
+fn Canvases.sends(mut c: Canvases, n: Option<u64>) {
+    c.sending = n
+    c.spots[BESIDE].screen.is_sending = n.is_some()
+}
+
 /// Puts words into the box of the chat that the panel has, which is the captain's when it shows none. Nothing is sent.
 priv fn Window.quote(mut w: Window, text: str) {
     if w.panel.talk().is_none() { w.panel.open(.Chat) }
     w.show_panel()
-    if w.chats.thread.is_some() { w.chats.quote(text) }
+    if w.chats.thread.is_none() { return }
+    w.missions.screen.shows_chat()
+    w.chats.quote(text)
 }
 
 fn Window.canvas_menus(mut w: Window, mut out: Vec<shell.Ask<Win, Msg>>) {

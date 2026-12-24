@@ -10,18 +10,20 @@ fn uses_of(board: data.Board) -> Uses {
     Uses { t3, rex, is_first: !t3 && !rex && board.linear is .None && board.name == data.FIRST_BOARD }
 }
 
-@derive(Copy, Eq) enum BannerDo { OpenRex, EnableRex, Dismiss }
+@derive(Copy, Eq) enum BannerDo { OpenRex, EnableRex, Dismiss, OpenOlder, CloseOlder }
 
 @derive(Eq) struct Banner {
     id: str, says: str, icon: str, tone: kit.Tone = .Amber
     /// The words of its button.
     button: str = "", does: BannerDo = .OpenRex
+    /// What its cross does, if it has one.
+    closes: Option<BannerDo> = .None
 }
 
 fn banners_for(row: data.BoardRow, uses: Uses, known: data.Connections, is_away: bool) -> Vec<Banner> {
     let out: Vec<Banner> = []
     if known.offers_rex && uses.is_first && !is_away {
-        out.push(Banner { id: "offer", says: "Rex detected on this Mac. Enable Rex Runtime to launch and import active Rex sessions.", icon: "terminal", tone: .Accent, button: "Enable Rex…", does: .EnableRex })
+        out.push(Banner { id: "offer", says: "Rex detected on this Mac. Enable Rex Runtime to launch and import active Rex sessions.", icon: "terminal", tone: .Accent, button: "Enable Rex…", does: .EnableRex, closes: .Some(.Dismiss) })
     }
     if row.linear {
         if known.row_of(.Linear) is .Some(r) && !r.is_connected() {
@@ -57,7 +59,19 @@ fn Window.banners(w: Window) -> Vec<Banner> {
 fn Window.heed_banner(mut w: Window, does: BannerDo) -> str {
     match does {
         .OpenRex => "Opening Rex"
-        .EnableRex => "Clawban's settings"
+        .EnableRex => {
+            w.prefs.to = .Some("rex")
+            ""
+        }
+        .OpenOlder => {
+            w.prefs.to = .Some(screens.settings.OLDER)
+            ""
+        }
+        // That starts nothing: what waits goes on waiting, and Settings still has it.
+        .CloseOlder => {
+            w.act(.Crew(.FromBefore(.Close)))
+            ""
+        }
         .Dismiss => {
             w.left.value.dismissed.value.rex_banner = true
             w.rests += 1
@@ -67,13 +81,29 @@ fn Window.heed_banner(mut w: Window, does: BannerDo) -> str {
 }
 
 fn draw_banners(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
-    for b in w.banners() {
-        let style = v.style(ui.Style { bg: .Some(t.laid(t.shade(b.tone), 0.1)), pad: ui.Insets.xy(kit.SPACE_LG, 7.0) })
-        v.row("banner-${b.id}", ui.Box { w: .Fill, gap: kit.SPACE_MD, align: .Center, style }) { mut v =>
-            kit.symbol(mut v, "icon", b.icon, t.icon(.Body), t.color(b.tone))
-            v.col("words", ui.Box { w: .Fill }) { mut v => v.text("says", b.says, t.words(mut v, .Body, .Text)) }
-            if b.button != "" { kit.button(mut v, "do", b.button, kit.ButtonLook {}, t, .Banner { does: b.does }) }
-            if b.does is .EnableRex { kit.icon_button(mut v, "dismiss", "Dismiss", "xmark", kit.ButtonLook {}, t, .Banner { does: .Dismiss }) }
-        }
+    for b in w.banners() { draw_banner(b, t, mut v) }
+}
+
+/// Over every board and the Bridge: how much waits from an older Clawban, and where.
+fn older_line(page: data.BeforePage) -> Option<Banner> {
+    let (letters, missions, cards): (u32, u32, u32) = (0, 0, 0)
+    for row in page.rows { match row { .Letter { .. } => letters += 1, .Mission { .. } => missions += 1, .Linear { cards: n, missions: m } => cards += n + m } }
+    let parts: Vec<str> = []
+    for (n, one, many) in [(letters, "message", "messages"), (missions, "mission", "missions"), (cards, "change for Linear", "changes for Linear")] { if n > 0 { parts.push("$n ${if n == 1 { one } else { many }}") } }
+    if page.is_closed || parts.len() == 0 { return .None }
+    let verb = if letters + missions + cards == 1 { "waits" } else { "wait" }
+    .Some(Banner {
+        id: "older", says: "From the older Clawban ${std.text.join(parts, ", ")} $verb for you in Settings (⌘,). Nothing of it goes out by itself.", icon: "clock.arrow.circlepath", tone: .Accent
+        button: "Look…", does: .OpenOlder, closes: .Some(.CloseOlder)
+    })
+}
+
+fn draw_banner(b: Banner, t: kit.Theme, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { bg: .Some(t.laid(t.shade(b.tone), 0.1)), pad: ui.Insets.xy(kit.SPACE_LG, 7.0) })
+    v.row("banner-${b.id}", ui.Box { w: .Fill, gap: kit.SPACE_MD, align: .Center, style }) { mut v =>
+        kit.symbol(mut v, "icon", b.icon, t.icon(.Body), t.color(b.tone))
+        v.col("words", ui.Box { w: .Fill }) { mut v => v.text("says", b.says, t.words(mut v, .Body, .Text)) }
+        if b.button != "" { kit.button(mut v, "do", b.button, kit.ButtonLook {}, t, .Banner { does: b.does }) }
+        if b.closes is .Some(does) { kit.icon_button(mut v, "dismiss", "Dismiss", "xmark", kit.ButtonLook {}, t, .Banner { does }) }
     }
 }

@@ -365,6 +365,19 @@ fn Talk.sendable(c: Talk) -> bool { !c.draft.is_empty() }
 /// Whether Stop was pressed and nobody said yet how that went.
 pub fn Talk.is_stopping(c: Talk) -> bool { c.stopping }
 
+/// The user's last message isn't in the chat yet.
+pub fn Talk.is_sending(c: Talk) -> bool { c.sent.any({ one => !one.is_unsure }) }
+pub fn Talk.is_written(c: Talk) -> bool { !c.draft.is_empty() }
+pub fn Talk.waits_for_user(c: Talk) -> bool { c.waiting().is_some() }
+/// The start of the newest message, in one line without its marks.
+pub fn Talk.latest(c: Talk) -> str {
+    for i in 0..c.items.len() { if c.items[c.items.len() - 1 - i].body is .Words { text, .. } {
+        let words = base.one_line(kit.text.plain(base.first_chars(text.trim(), 400)))
+        if words != "" { return words }
+    } }
+    ""
+}
+
 /// The question that waits for the user: the newest, whatever came after it.
 fn Talk.waiting(c: Talk) -> Option<u64> { if c.asked is .Some(seq) { .Some(seq - c.first) } else { .None } }
 

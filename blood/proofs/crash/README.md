@@ -7,7 +7,7 @@ open card and one sentence about what happened. After three faults within a minu
 Tried on 2026-12-22 with Blood 0.0.19, macOS 26.5 on Apple silicon, and an iPhone 17 Pro simulator with iOS 26.5. Not tried: a real iPhone.
 
 ```sh
-export PATH="$HOME/.blood/bin:$PATH" BLOOD_TOOLCHAIN=0.0.20
+export PATH="$HOME/.blood/bin:$PATH"
 blood check && blood test && blood test --asan && blood test --ubsan
 ./proof.sh       # two minutes; needs Xcode, xcodegen and permission to record the screen
 ```

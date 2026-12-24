@@ -100,7 +100,22 @@ pub fn Watcher.new(in_front: bool, asks: Vec<Asks>) -> Watcher { Watcher { in_fr
 pub bundle Watches = { data.Engine, outside.Agents, outside.GitHub, Carries }
 
 /// An agent on a card, as the boards have it. One in Rex works in `repo`, if in any.
-struct OnCard { card: base.Id<base.of.Card>, agent: data.Agent, repo: str = "" }
+struct OnCard {
+    card: base.Id<base.of.Card>, agent: data.Agent, repo: str = ""
+    /// When this Clawban first had the folder, for an agent from before that. See [[data.Before]].
+    since: Option<base.Moment> = .None
+    /// Its pull requests from before that, which were only found now.
+    late: Vec<json.Kept<data.PullRequest>> = []
+}
+
+/// Whether a pull request of its was there before this Clawban had the folder. One whose age nobody says was.
+fn OnCard.had_before(on: OnCard, pull: data.Pull) -> bool { if on.since is .Some(at) { (pull.created_at ?? on.agent.started_at).ms <= at.ms } else { false } }
+
+/// Whether nothing is said of it when it is found only now. A merge since then is news all the same.
+fn OnCard.is_late(on: OnCard, pull: data.Pull) -> bool {
+    let is_merged_since: bool = if on.since is .Some(at) && pull.merged_at is .Some(merged) { merged.ms > at.ms } else { false }
+    on.had_before(pull) && !is_merged_since
+}
 
 fn OnCard.unseen(on: OnCard) -> Look { Look { thread: data.thread_key(on.agent.thread_id) } }
 
@@ -110,7 +125,9 @@ priv fn agents_on(boards: data.Workspace) -> Vec<OnCard> {
     for board in boards.boards { if board.value.rex is .Some(rex) { let _ = repos.put(board.value.id.text(), rex.value.repo_path.clone()) } }
     for card in boards.cards {
         let repo: str = if card.value.rex is .Some(rex) { rex.value.repo_path.clone() } else { repos.lookup(card.value.board_id.text()) ?? "" }
-        if card.value.agent is .Some(agent) { out.push(OnCard { card: card.value.id, agent: agent.value.clone(), repo }) }
+        let .Some(agent) = card.value.agent else { continue }
+        let since: Option<base.Moment> = if boards.before is .Some(old) && boards.is_old(agent.value.started_at) { .Some(old.value.since) } else { .None }
+        out.push(OnCard { card: card.value.id, agent: agent.value.clone(), repo, since })
     }
     out
 }
@@ -264,7 +281,7 @@ fn Watcher.look(mut w: Watcher, agents: Vec<OnCard>, rex: bool, now: base.Moment
 /// Says what was seen. `turn` is when these had their turn, or `.None` for a look between two turns, which moves neither.
 fn Watcher.take_in(mut w: Watcher, found: Vec<(OnCard, outside.Sight)>, rex: bool, turn: Option<base.Moment>) needs { data.Engine, outside.Agents, outside.GitHub } fails { data.Gone } {
     let news: Vec<News> = []
-    for (on, sight) in if rex { w.on_branches(found, turn) } else { found } {
+    for (on, sight) in if rex { w.on_branches(found, turn) } else { named_late(found) } {
         // One that couldn't be read isn't gone: nothing is said of it, as when the whole look fails.
         let agent: Option<data.Agent> = match sight { .Seen(agent) => .Some(agent.clone()), .Gone => .None, .Unread(_) => { continue } }
         if turn.is_some() {
@@ -281,6 +298,7 @@ fn Watcher.take_in(mut w: Watcher, found: Vec<(OnCard, outside.Sight)>, rex: boo
             }
         }
         let (told, happened) = w.compare(on, agent)
+        for pull in on.late { happened.push(.PullWasThere { pull: pull.value.url.clone() }) }
         if w.is_news(on, agent) || !happened.is_empty() { news.push(News { on: on.clone(), agent, told, happened }) } else { let _ = w.told.put(on.card.text(), told) }
     }
     if news.is_empty() { return }
@@ -327,11 +345,39 @@ priv fn Watcher.on_branches(mut w: Watcher, found: Vec<(OnCard, outside.Sight)>,
     for (on, sight) in found {
         let .Seen(seen) = sight else { out.push((on.clone(), sight.clone())); continue }
         let agent: data.Agent = data.Agent { pull_requests: on.agent.pull_requests.clone(), ..seen.clone() }
+        let late: Vec<json.Kept<data.PullRequest>> = []
         for pull in pulls.lookup(on.repo) ?? [] {
             if !is_from(pull, on.agent) || agent.pull_requests.any({ had => data.pull_key(had.value.url) == data.pull_key(pull.url) }) { continue }
-            agent.pull_requests.push(json.keep(data.PullRequest { number: pull.number, state: .Some(pull.state), url: pull.url.clone() }))
+            let own: json.Kept<data.PullRequest> = json.keep(data.PullRequest { number: pull.number, state: .Some(pull.state), url: pull.url.clone() })
+            agent.pull_requests.push(own.clone())
+            if on.is_late(pull) { late.push(own) }
         }
-        out.push((on.clone(), .Seen(agent)))
+        out.push((OnCard { late, ..on.clone() }, .Seen(agent)))
+    }
+    out
+}
+
+/// T3 may name a pull request long after it was opened, and doesn't say when that was. So GitHub is asked about one that an agent from before
+/// has only now. When it doesn't answer, the pull request counts as from before too.
+priv fn named_late(found: Vec<(OnCard, outside.Sight)>) -> Vec<(OnCard, outside.Sight)> needs { outside.GitHub } {
+    let named: Vec<Vec<json.Kept<data.PullRequest>>> = []
+    for (on, sight) in found {
+        named.push(if on.since.is_some() && sight is .Seen(agent) {
+            agent.pull_requests.filter({ own => !on.agent.pull_requests.any({ had => data.pull_key(had.value.url) == data.pull_key(own.value.url) }) })
+        } else { [] })
+    }
+    let urls: Vec<str> = []
+    for all in named { for own in all { urls.push(own.value.url.clone()) } }
+    if urls.is_empty() { return found.clone() }
+    let read: Vec<data.Pull> = outside.GitHub.look(urls) ?? []
+    let out: Vec<(OnCard, outside.Sight)> = []
+    for i in 0..found.len() {
+        let on: OnCard = found[i].0.clone()
+        for own in named[i] {
+            let there: Option<data.Pull> = read.find { pull => data.pull_key(pull.url) == data.pull_key(own.value.url) }
+            if if there is .Some(pull) { on.is_late(pull) } else { true } { on.late.push(own.clone()) }
+        }
+        out.push((on, found[i].1.clone()))
     }
     out
 }
@@ -473,7 +519,9 @@ fn Watcher.compare(w: Watcher, on: OnCard, seen: Option<data.Agent>) -> (Told, V
     let is_first: bool = !is_known && !(if w.began is .Some(at) { on.agent.started_at.ms > at.ms } else { false })
     if is_first { return (told, []) }
     let now: data.Agent = news_of(on.agent, seen) ?? { return (told, []) }
-    let happened: Vec<data.Happening> = told.compare(on.agent, now)
+    let then: data.Agent = on.agent.clone()
+    for pull in on.late { then.pull_requests.push(pull.clone()) }
+    let happened: Vec<data.Happening> = told.compare(then, now)
     (told, happened)
 }
 
@@ -542,6 +590,7 @@ fn Watcher.read_these(mut w: Watcher, due: Vec<str>, agents: Vec<OnCard>, now: b
         let changed: bool = false
         let old: Option<data.Pull> = .None
         let was_there: bool = if w.pulls_then is .Some(urls) { urls.contains(key) } else { false }
+        if there is .Some(pull) && has_pull(agents, url) is .Some(i) { was_there = was_there || agents[i].had_before(pull) }
         w.reads.modify(key, { mut read =>
             if there is .Some(pull) {
                 old = read.pull.clone()

@@ -57,6 +57,8 @@ pub struct Server {
     /// Since when no connection of the app's is open.
     priv alone_ms: i64
     priv has_quit: bool
+    /// When an agent last had the app come to the front.
+    led: Option<u64> = .None
     /// How many wishes the app was sent, and what it said to them since `hear` looked last.
     priv wishes: u64 = 0, priv granted: Vec<(u64, Result<bool, outside.Failed>)> = []
 }
@@ -190,6 +192,12 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
                 return
             }
             if ask.command is .App(what) && is_set_up(what) { return s.sets_up(mut hub, id, ask, what) }
+            if ask.command is .App(.Reread { board }) {
+                if ask.by != .User { return say(mut hub, id, .Refused(data.Refused { why: ONLY_THE_USER }), false) }
+                if board is .Some(on) { s.owner.looks_anew(on, today()) } else { s.reread() }
+                return say(mut hub, id, .Did(data.Answer { made: [], notes: [] }), false)
+            }
+            if ask.command is .App(.Open { at }) { return say(mut hub, id, s.opens(at), false) }
             let .App(.Look { at, chat }) = ask.command else { return acts.push((id, ask)) }
             // Only the app gets here with it, and nothing of it is saved.
             s.owner.look(at, chat, today())
@@ -201,6 +209,7 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
             say(mut hub, id, .Did(data.Answer { made: [], notes: [] }), false)
         }
         .Read(what) => {
+            if what is .Chat { thread, .. } && guest.peer.program != .Some(.App) && !is_heard(s.owner.boards.value, thread) { return say(mut hub, id, .Refused(data.Refused { why: NO_CHAT }), false) }
             if s.reads(mut hub, id, what) { return }
             let page: data.Reply = try {
                 let known: data.Page = with_html(s.owner.home, s.owner.read(what)?)?

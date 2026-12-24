@@ -136,8 +136,8 @@ priv fn id_of(path: str) -> Option<std.sys.FileId> needs { std.sys.Fs } {
     (std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) ?? return .None).file_id()
 }
 
-/// Takes away the pictures of canvases that nobody fetched for a week. For the start of the engine, which goes on whatever becomes of it.
-pub fn clear_renders(home: str, at: base.Moment) needs { Keeper, std.sys.Fs } {
+/// Takes away the pictures of canvases that nobody fetched for a week, but none from up to `since`. For the start of the engine, which goes on whatever becomes of it.
+pub fn clear_renders(home: str, at: base.Moment, since: Option<base.Moment>) needs { Keeper, std.sys.Fs } {
     let before: std.time.Timestamp = std.time.Timestamp { ns: at.minus(base.Span.days(7)).ms * 1_000_000 }
-    if (try Keeper.folder(home, .Renders)) is .Ok(folder) { let _ = (try folder.remove_older(".png", before, "canvas-")).is_ok() }
+    if (try Keeper.folder(home, .Renders)) is .Ok(folder) { let _ = (try folder.remove_older(".png", before, "canvas-", since.map({ move t => std.time.Timestamp { ns: t.ms * 1_000_000 } }))).is_ok() }
 }

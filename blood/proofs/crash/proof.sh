@@ -3,7 +3,7 @@
 # The Mac windows stay behind the others and never take the keyboard, and the simulator runs without a window.
 set -euo pipefail
 cd "$(dirname "$0")"
-export PATH="$HOME/.blood/bin:$PATH" BLOOD_TOOLCHAIN=0.0.20
+export PATH="$HOME/.blood/bin:$PATH"
 [[ "$(blood --version)" == "blood 0.0.20 "* ]] || { echo "This needs blood 0.0.20" >&2; exit 1; }
 why=$(../../scripts/facts.py busy) || { echo "proof: $why" >&2; exit 1; }
 work=$(mktemp -d) sim=""

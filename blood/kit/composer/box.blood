@@ -22,8 +22,10 @@ pub enum Heard {
     PastePicture { path: str }
     /// Files were pasted or dropped. What each path leads to nobody has looked at yet.
     Files { paths: Vec<str> }
-    /// Something was dropped that its app would first have to write, such as a mail or a photo.
-    Promised
+    /// Something was dropped that its app writes now, such as a mail or a photo. `Written` with the same `drop` follows, minutes later perhaps.
+    Promised { drop: u64 }
+    /// The files of that drop, which are this app's to remove. None: the app didn't write them.
+    Written { drop: u64, paths: Vec<str> }
     /// Files are over it, or not any more.
     Over { is: bool }
     Up
@@ -69,8 +71,6 @@ pub enum Want {
     Picture
     /// One was pasted and couldn't be kept.
     NoPicture
-    /// Something was dropped that can't be taken.
-    NoFile
 }
 
 /// A file that is being copied for the message. `id` is the screen's own number for it.
@@ -365,7 +365,12 @@ pub fn Draft.hear(mut d: Draft, move heard: Heard, sendable: bool) -> Option<Wan
             d.insert(std.text.join(paths, "\n"))
             .Some(.Look)
         }
-        .Promised => if d.plain { .None } else { .Some(.NoFile) }
+        // As with `Files`. Whoever has no use for them, such as a box for long text, has them removed here.
+        .Promised { .. } => .None
+        .Written { paths, .. } => {
+            for path in paths { d.forget(path) }
+            .None
+        }
         .Over { is } => {
             d.dropping = is && !d.plain
             .None

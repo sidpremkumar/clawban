@@ -43,6 +43,16 @@ def card_id(n): return f"00000000-0000-4000-8000-0000000000{n:02X}"
 def ago(minutes): return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - minutes * 60))
 
 
+# A case with the line "engine pulls" has a review board and pull requests. `{"ago": 5}` in that file is five minutes before now.
+PULLS = os.path.join(HOME, "pulls.json")
+def dated(what): return ago(what["ago"]) if "ago" in what else what
+pulls = json.load(open(PULLS), object_hook=dated) if os.path.exists(PULLS) else {}
+if pulls: talks["review-37"] = [entry(by, text) for by, text in pulls["talk"]]
+# How often the list was read, and whether GitHub answers. The first press on Refresh finds that it doesn't, and the next one that it does.
+reads, away = [0], [False]
+DOWN = "GitHub can't be reached. Clawban tries again by itself."
+
+
 COLUMNS = [("To Do", "todo", {}), ("Doing", "inProgress", {}), ("Review", "review", {}), ("Done", "done", {})]
 ROPES = "00000000-0000-4000-8000-000000000002"
 PULL = {"checks": "passing", "number": 12, "state": "open", "review": "none", "title": "Count the ropes", "url": "https://example.com/harbour/pull/12"}
@@ -78,9 +88,26 @@ def moved(what):
     return False
 
 
-def page(read):
+def pull_page(read):
+    """What a case about pull requests reads besides the boards."""
+    if read == "Boards": return page(read, [{"id": pulls["board"]["id"], "name": pulls["board"]["name"], "symbol": "eye", "review": pulls["board"]["review"]["preset"]}])
+    if read == "AllPulls":
+        reads[0] += 1
+        # So that there is a picture of the wait.
+        if reads[0] == 1: time.sleep(pulls["wait"])
+        return of("AllPulls", {**pulls["all"], "trouble": DOWN if away[0] else None})
+    if read == "Settings": return of("Settings", {"settings": pulls["settings"]})
+    if "Board" in read and read["Board"] == pulls["board"]["id"]: return of("Board", {"board": pulls["board"], "cards": []})
+    if "Pulls" in read: return of("Pulls", pulls["all"]["repos"][0]["pulls"])
+    if "Pull" in read: return next((of("Pull", one) for one in pulls["pages"] if one["pull"]["url"] == read["Pull"]), None)
+    if "Sources" in read and "Reviewers" in read["Sources"]: return of("Named", pulls["people"])
+    if "Sources" in read and "PullLabels" in read["Sources"]: return of("Named", pulls["labels"])
+    return page(read)
+
+
+def page(read, more=()):
     if read == "Boards":
-        return of("Boards", {"boards": [{"id": board_id(n), "name": name, "symbol": "tray", "open": n} for name, n in BOARDS]})
+        return of("Boards", {"boards": [{"id": board_id(n), "name": name, "symbol": "tray", "open": n} for name, n in BOARDS] + list(more)})
     if "Board" in read:
         for name, n in BOARDS:
             if read["Board"] == board_id(n):
@@ -91,11 +118,12 @@ def page(read):
         items = talks[what["thread"]]
         if what.get("before"):
             items = items[:[i["id"] for i in items].index(what["before"])]
-        thread = {"id": what["thread"], "runtime": "t3", "status": "idle", "title": "Captain"}
+        thread = {"id": what["thread"], "runtime": "t3", "status": "idle", "title": "Captain" if what["thread"].startswith("captain") else "Review"}
         return of("Chat", {"items": items[-what["most"]:], "more": len(items) > what["most"], "thread": thread})
     if "Inbox" in read: return of("Inbox", [])
     if "Missions" in read: return of("Missions", MISSIONS if read["Missions"] == board_id(1) else {})
     if read == "Connections": return of("Connections", {"rows": []})
+    if read == "Before": return of("Own", of("Before", {}))
     if read == "Settings": return of("Settings", {"settings": {}})
     return of("Bridge", []) if read == "Bridge" else None
 
@@ -109,8 +137,8 @@ def says(thread, by, text):
 
 def answer(call, gone):
     if "Read" in call:
-        found = page(call["Read"])
-        return of("Page", found) if found else of("Refused", {"why": "The made-up engine doesn't have that."})
+        found = pull_page(call["Read"]) if pulls else page(call["Read"])
+        return of("Page", found) if found else of("Refused", {"why": "The made-up engine doesn't have " + json.dumps(call["Read"])[:200]})
     if "News" in call:
         what, until = call["News"], time.monotonic() + call["News"]["wait_ms"] / 1000
         with news:
@@ -125,6 +153,11 @@ def answer(call, gone):
         # The same change once more gets its answer, and does nothing.
         if change in seen: return DID
         seen.add(change)
+        if "Reread" in command.get("App", {}): away[0] = not away[0]
+        on_pull = command.get("Pull", {}).get("Act", {}).get("act", {})
+        if "Run" in on_pull: return of("Did", {"made": [], "notes": ["Staged at https://stage.example.com/37"]})
+        # GitHub takes nothing here, so what a page says then can be seen.
+        if on_pull: return of("Refused", {"why": "GitHub didn't take it: your sign-in may only read acme/garden."})
         with news:
             if "Card" in command and moved(command["Card"]):
                 events.append(of("Changed", of("Board", board_id(1))))

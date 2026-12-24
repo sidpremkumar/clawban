@@ -19,6 +19,8 @@ priv struct ModelOf { key: str, set: Set, pane: Option<str>, picked: Option<Pick
 
 pub struct Models {
     priv all: Vec<data.Named> = []
+    /// It came, though it may have been empty.
+    priv is_read: bool = false
     /// Why T3 Code's models can't be listed.
     priv trouble: str = ""
     priv chats: Vec<ModelOf> = []
@@ -112,10 +114,16 @@ priv fn Chats.dress_all(mut c: Chats) { for at in 0..c.screen.talks.len() { c.dr
 /// The list of T3 Code's models, or why there is none. An older one stays.
 fn Chats.lists(mut c: Chats, all: Result<Vec<data.Named>, str>) {
     match all {
-        .Ok(models) => { c.models.all = models.clone(); c.models.trouble = "" }
+        .Ok(models) => { c.models.all = models.clone(); c.models.is_read = true; c.models.trouble = "" }
         .Err(why) => c.models.trouble = why.clone()
     }
     c.dress_all()
+}
+
+/// For Settings that open while a chat reads them: the engine tells a page once.
+fn Models.tell(m: Models, mut s: screens.settings.Screen) {
+    if m.is_read { s.show_models(m.all) }
+    if m.trouble != "" { s.no_models(m.trouble) }
 }
 
 /// What the user picked in a menu. It shows at once, and goes back if T3 Code won't have it.
