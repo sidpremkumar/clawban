@@ -65,7 +65,6 @@ pub struct Bridge {
     pub by_board: bool = false
     /// The room it has. The window sets it before each layout.
     pub width: f32 = 1000.0
-    pub bars: kit.Bars = .WhenScrolling
     /// The boards' icons, as the sidebar has them.
     pub icons: Vec<(base.Id<base.of.Board>, kit.BoardIcon)> = []
     pub outs: Vec<Out> = []
@@ -90,6 +89,8 @@ pub struct Bridge {
     pane: kit.Scroll
     /// By the items' keys.
     sent: screens.sent.Sent = screens.sent.Sent.new()
+    /// Where `draw_live` puts an item, by its key.
+    pub live: Vec<(str, ui.Id)> = []
     /// The keyboard is on this screen.
     has_keys: bool = false
     /// The pages that were drawn for the items, by the items' keys. The window lists them while it shows the Bridge, and follows
@@ -108,7 +109,7 @@ fn Bridge.whole(s: Bridge) -> f32 { if s.is_wide() { std.num.min(WHOLE, s.width 
 fn Bridge.inside(s: Bridge) -> f32 { std.num.max(s.whole() - (if s.is_wide() { 28.0 } else { 30.0 }), 1.0) }
 
 /// Tells an item from all others, as long as it waits.
-fn key_of(row: data.BridgeRow) -> str {
+pub fn key_of(row: data.BridgeRow) -> str {
     let what = match row.what {
         .Card { row: card, .. } => "${if card.needs == .Some(.Answer) { "agent" } else { "card" }}-${card.id.text()}"
         .Inbox(item) => "inbox-${item.id.text}"
@@ -204,9 +205,17 @@ pub fn Bridge.look(mut s: Bridge, now: base.Moment) {
 
 /// When the window has to call `look` and draw again although nothing happened: the waits are said in minutes.
 pub fn Bridge.next_look(s: Bridge) -> Option<base.Moment> {
-    let next: Option<i64> = if s.keys.is_empty() { .None } else { .Some(s.now.ms + 60_000) }
+    let next = s.next_unheld(s.now)
+    if s.keys.is_empty() { return next }
+    let minute = base.Moment { ms: s.now.ms + 60_000 }
+    .Some(if next is .Some(at) && at.ms < minute.ms { at } else { minute })
+}
+
+/// When the next card that a coordinator has is the user's: then another number waits.
+pub fn Bridge.next_unheld(s: Bridge, now: base.Moment) -> Option<base.Moment> {
+    let next: Option<i64> = .None
     for row in s.rows {
-        if row.what is .Card { row: card, .. } && card.held_until is .Some(until) && card.is_held(s.now) { next = .Some(std.num.min(next ?? until.ms + 1, until.ms + 1)) }
+        if row.what is .Card { row: card, .. } && card.held_until is .Some(until) && card.is_held(now) { next = .Some(std.num.min(next ?? until.ms + 1, until.ms + 1)) }
     }
     if next is .Some(ms) { .Some(base.Moment { ms }) } else { .None }
 }
@@ -350,7 +359,12 @@ pub fn Bridge.measured<Msg>(mut s: Bridge, w: ui.Scene<Msg>) -> bool {
     }
     // Only for a list that was made for this width.
     let at = if s.is_wide() { s.pane_id() } else { s.list_id() }
-    s.sent.drop_unseen(w, { key, ask => [at.child("rows").child("strip").child(key).child("whole").child("form").child("ask-$ask")] })
+    let live = s.live.clone()
+    s.sent.drop_unseen(w, { key, ask =>
+        let places: Vec<ui.Id> = [at.child("rows").child("strip").child(key).child("whole")]
+        for one in live { if one.0 == key { places.push(one.1) } }
+        [place.child("form").child("ask-$ask") for place in places]
+    })
     if !kit.is_there(w, s.at) { return false }
     s.has_keys = kit.has_focus_in(w, s.at)
     let again = s.list.list.measured(w, s.list_id())
