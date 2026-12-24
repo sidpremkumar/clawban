@@ -79,6 +79,9 @@ pub struct Inbox {
     agents: Vec<data.CardRow> = []
     /// What they ask, once their pages are here.
     asks: Vec<(base.Id<base.of.Card>, Vec<data.Request>)> = []
+    /// Whether the board's items and its cards are here yet. Until then nobody knows what isn't asked any more.
+    has_items: bool = false
+    has_cards: bool = false
     now: base.Moment = base.Moment { ms: 0 }
     tray_open: bool = false
     settled: bool = false
@@ -112,6 +115,8 @@ pub fn Inbox.show(mut s: Inbox, board: Option<base.Id<base.of.Board>>) {
     s.cards = []
     s.agents = []
     s.asks = []
+    s.has_items = false
+    s.has_cards = false
     s.tab.scroll.to(0.0)
     s.tray.scroll.to(0.0)
     s.crew_shows()
@@ -135,11 +140,13 @@ pub fn Inbox.take(mut s: Inbox, page: data.Page) {
             s.rows = [row.clone() for row in rows if row.item.resolved_at.is_none()]
             s.rows.sort_by { a, b => if is_held(a) != is_held(b) { is_held(a).cmp(is_held(b)) } else { b.item.created_at.ms.cmp(a.item.created_at.ms) } }
             s.rows.append_move(move settled)
+            s.has_items = true
             s.sent.news("inbox-")
         }
         .Board(it) => {
             if s.board != .Some(it.board.id) { return }
             s.cards = it.cards.clone()
+            s.has_cards = true
             s.agents = [card.clone() for card in it.cards if card.needs == .Some(.Answer)]
             s.agents.sort_by { a, b => since(a).cmp(since(b)) }
             s.crew.captain = it.board.captain.is_some()
@@ -232,8 +239,11 @@ priv fn List.fill(mut l: List, move lines: Vec<Line>) {
     l.scroll.refill(sizes, top)
 }
 
-/// Whether that is on another board, whose items aren't known now.
-priv fn Inbox.is_elsewhere(s: Inbox, key: str) -> bool { if s.board is .Some(board) { !key.contains(board.text()) } else { true } }
+/// Whether that is on another board, or its page isn't here yet: nothing is known of it now.
+priv fn Inbox.is_elsewhere(s: Inbox, key: str) -> bool {
+    let .Some(board) = s.board else { return true }
+    !key.contains(board.text()) || (key.starts_with("inbox-") && !s.has_items) || (key.starts_with("agent-") && !s.has_cards)
+}
 
 /// Forgets what was typed for a question that doesn't wait any more, and a secret once another form is used.
 priv fn Inbox.forget(mut s: Inbox) {
@@ -331,5 +341,14 @@ pub fn Inbox.measured<Msg>(mut s: Inbox, w: ui.Scene<Msg>, now_ns: u64) -> bool 
     if s.layers.measured(w, now_ns) { tab = true }
     s.tray.scroll.measured(w, s.tray_at.child("room").child("list")) || tab
 }
+
+/// What is typed and not sent, for the next time the app opens. No secret is in it. Empty when there is nothing.
+pub fn Inbox.unsent(s: Inbox) -> str {
+    let all = s.sent.unsent()
+    if all.is_empty() { "" } else { std.json.encode(all) }
+}
+
+/// The same, before a board shows.
+pub fn Inbox.bring_back(mut s: Inbox, unsent: str) { s.sent.bring_back(std.json.decode<Vec<screens.sent.Kept>>(unsent) ?? []) }
 
 pub fn Inbox.next_due(s: Inbox) -> Option<u64> { s.layers.next_due() }

@@ -1,6 +1,8 @@
 /// The Bridge on made-up rows, with one of each kind, and as much of an engine as its Dismiss needs.
 namespace scenes
 
+const BRIDGE_SLOT: u32 = 1_000_000
+
 pub struct BridgeScene { pub s: screens.bridge.Bridge, rows: Vec<data.BridgeRow> }
 
 priv fn hours(n: i64) -> Option<base.Moment> { .Some(base.Moment { ms: NOW.ms - n * 3_600_000 }) }
@@ -9,7 +11,8 @@ priv fn waits(blocking: bool, since: Option<base.Moment>, what: data.Waits) -> d
 /// The sidebar's agents that wait, and what a mission and the captain ask.
 priv fn few_waits() -> Vec<data.BridgeRow> {
     let agents = few_agents()
-    let paint = data.InboxItem { created_at: NOW, detail: "Red lasts longer, white is there already.", id: base.TextId { text: "ib-paint" }, kind: .Decision, summary: "Pick the paint for the lighthouse" }
+    let paint = data.InboxItem { created_at: NOW, detail: "Red lasts longer, white is there already.", id: base.TextId { text: "ib-paint" }, kind: .Decision, summary: "Pick the paint for the lighthouse"
+        html: .Some("<h2>How far each is seen</h2><div class=\"grid\"><div class=\"card\"><h3>Red</h3><p>4 miles by day</p></div><div class=\"card\"><h3>White</h3><p>6 miles by day</p></div></div>") }
     let pier = data.Question { id: id(61), options: ["Until dusk", "All night"], question: "How long is the pier open?" }
     let done = data.CardRow { issue: .Some("HRB-34"), needs: .Some(.Look), pulls: [data.Pull { checks: .Passing, number: 41, review: .None, state: .Open, title: "", url: "https://github.com/acme/harbour/pull/41" }], says: .Some("Try Escape on the chart, then merge it"), ..agents[3].clone() }
     [
@@ -30,7 +33,7 @@ priv fn card_page(row: data.CardRow) -> data.CardPage {
 }
 
 pub fn BridgeScene.new() -> BridgeScene {
-    let a = BridgeScene { s: screens.bridge.Bridge.new(ui.key("window").child("scene").child("bridge")), rows: few_waits() }
+    let a = BridgeScene { s: screens.bridge.Bridge.new(ui.key("window").child("scene").child("bridge"), BRIDGE_SLOT), rows: few_waits() }
     a.s.icons = [(id(1), .Emoji { text: "⚓" }), (id(5), .Symbol { name: "leaf" })]
     a.s.look(NOW)
     a.read(mut ui.Cmds.new<screens.bridge.In>())

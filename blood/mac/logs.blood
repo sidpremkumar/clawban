@@ -52,8 +52,10 @@ fn Watching.look(mut w: Watching, silent: u64, is_late: bool) -> Option<Finding>
 
 priv fn seconds(ms: u64) -> str { "${ms / 1_000}.${ms / 100 % 10} s" }
 
-/// Writes both until `times` closes, and nothing after that: while the app quits its thread waits for the engine.
-fn keep_logs(folder: files.Folder, build: str, times: std.sync.Channel<(Timing, u64)>) needs { Watched, std.sys.Clock, std.sys.Fs } {
+/// Writes both until `times` closes, and nothing after that: while the app quits its thread waits for the engine. Without a folder it
+/// closes `times` itself, so that nothing piles up in there.
+fn keep_logs(logs: Option<files.Folder>, build: str, times: std.sync.Channel<(Timing, u64)>) needs { Watched, std.sys.Clock, std.sys.Fs } {
+    let .Some(folder) = logs else { times.close(); return }
     let (secrets, w) = (keys.Redactor.new(), Watching {})
     loop {
         let is_seen = Watched.seen()

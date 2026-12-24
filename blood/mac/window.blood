@@ -32,6 +32,7 @@ pub struct Window {
     /// The same for the Bridge.
     bridge_asked: Vec<(u64, u64)> = []
     missions: Missions
+    inbox: InboxHere
     /// The threads that the panel wants to pick a captain from. They are read once.
     picking: Option<data.Read> = .None
     /// How the services stand.
@@ -70,7 +71,7 @@ pub struct Window {
 fn Window.new() -> Window {
     let at = ui.key("mac").child("screens")
     let panel = screens.captain.Panel.new(at.child("rest").child("middle").child("panel"), ui.key("mac").child("beside"))
-    Window { side: sidebar.Sidebar.new(at.child("left").child("sidebar"), ui.key("mac").child("over").child("above")), chats: Chats.new(panel.room_id().child("talk")), missions: Missions.new(panel.room_id()), panel, bridge: screens.bridge.Bridge.new(at.child("rest").child("middle").child("bridge").child("all")), orders: [.Show([.Boards, .Bridge, .Connections, .Settings])] }
+    Window { side: sidebar.Sidebar.new(at.child("left").child("sidebar"), ui.key("mac").child("over").child("above")), chats: Chats.new(panel.room_id()), missions: Missions.new(panel.room_id()), inbox: InboxHere.new(panel.room_id()), panel, bridge: screens.bridge.Bridge.new(at.child("rest").child("middle").child("bridge").child("all"), BRIDGE_SLOT), orders: [.Show([.Boards, .Bridge, .Connections, .Settings])] }
 }
 
 /// Beside the Bridge in the sidebar stands what waits on the user now, the same number as on the Dock.
@@ -107,9 +108,10 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
     if what is .Ended { n, how } {
         let _ = w.chats.ended(n, how)
         // The screen says it where the user pressed.
-        if w.panel_went(n, how) || w.bridge_went(n, how) || w.mission_went(n, how) { return .None }
+        if w.panel_went(n, how) || w.bridge_went(n, how) || w.mission_went(n, how) || w.inbox_went(n, how) { return .None }
     }
     if w.quick.came(what) { return .None }
+    if what is .Page { it } { w.inbox_takes(it) }
     match what {
         .Wished { .. } => ()
         .Joined => {
@@ -175,12 +177,14 @@ fn Window.read(mut w: Window) {
     w.panel_comes(on)
     w.show_missions()
     w.show_panel()
+    w.show_inbox()
     if on is .Some(board) { reads.append_move([data.Read.Board(board), .Inbox(.Some(board))]) }
     if on is .Some(board) && w.panel.left.open { reads.push(.Missions(board)) }
     if w.side.on is .Bridge { for one in w.bridge.reads() { if !reads.contains(one) { reads.push(one.clone()) } } }
     if w.picking is .Some(threads) { reads.push(threads.clone()) }
     if w.goal is .Some(.Card(id)) && !reads.contains(.Card(id)) { reads.push(.Card(id)) }
     reads.append_move(w.chats.reads())
+    for one in w.inbox_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     for one in w.quick.reads(w.boards.boards) { if !reads.contains(one) { reads.push(one.clone()) } }
     if reads == w.reads { return }
     w.reads = reads.clone()
@@ -314,6 +318,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     }
     if w.page is .Some(_) { v.scope("beside", { move what: screens.captain.In => Msg.Panel { what } }) { mut v => screens.captain.draw_over(mut v, w.panel, t) } }
     draw_missions(w, t, mut v, true)
+    draw_inbox_over(w, t, mut v)
     v.scope("over", { move what: sidebar.In => Msg.Side { what: move what } }) { mut v => sidebar.draw_over(mut v, "above", w.side, t) }
 }
 
