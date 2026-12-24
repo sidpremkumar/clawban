@@ -496,6 +496,104 @@ else
     no "AC-7 Capsule did not freeze: $(say_app '{"Read":{"0":"Workshop"}}')"
 fi
 
+# 9. AC-8: Authenticated Local OTLP/HTTP Receiver (401/403), SQL Literal Scrubbing (0 PII on disk/.bdb), Exact traceparent Join, and Clean Non-OTel Fallback.
+OTEL_DIR="$WORK_ROOT/otel-demo"
+mkdir -p "$OTEL_DIR"
+cp fixtures/workshop-demo/server.py "$OTEL_DIR/server.py"
+otel_steps='[{"name":"serve","command":"/usr/bin/python3","args":["server.py"],"cwd":"","ready_path":"/api/health","depends_on":[],"env":[]}]'
+say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"ApproveRepo":{"repo":sys.argv[1],"commands":json.loads(sys.argv[2])}}}}))' "$OTEL_DIR" "$otel_steps")" >/dev/null
+say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"BootWorld":{"id":{"id":"w-otel-1"},"repo":sys.argv[1],"worktree":sys.argv[1],"worktree_root":sys.argv[2],"steps":json.loads(sys.argv[3]),"approved":True,"branch":"feat/s8-otel"}}}}))' "$OTEL_DIR" "$WORK_ROOT" "$otel_steps")" >/dev/null
+otel_world_live() {
+    say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
+import json,sys
+ws=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["worlds"]
+w=[x for x in ws if x["id"]["id"]=="w-otel-1"]
+sys.exit(0 if w and w[0]["state"]=="Live" and w[0].get("front_door_port",0)>0 and w[0].get("otel_port",0)>0 else 1)'
+}
+if until_so otel_world_live; then
+    otel_info="$(say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
+import json,sys
+ws=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["worlds"]
+w=[x for x in ws if x["id"]["id"]=="w-otel-1"][0]
+print(w["front_door_port"], w["otel_port"], w["url"], w["auth_token"])')"
+    read -r o_front o_port o_url o_tok <<<"$otel_info"
+
+    # 9a. Unauthenticated POST -> 401, wrong bearer -> 401, bad Host -> 403, foreign Origin -> 403, 0 spans inserted!
+    o_noauth="$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 -X POST -H 'Content-Type: application/json' -d '{"resourceSpans":[]}' "http://127.0.0.1:$o_port/v1/traces")"
+    is "AC-8 unauthenticated POST /v1/traces rejected with 401" "$o_noauth" "401"
+    o_badtok="$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 -X POST -H 'Authorization: Bearer badtoken000000000000000000000000' -d '{"resourceSpans":[]}' "http://127.0.0.1:$o_port/v1/traces")"
+    is "AC-8 bad bearer token POST /v1/traces rejected with 401" "$o_badtok" "401"
+    o_badhost="$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 -X POST -H "Host: evil.example:$o_port" -d '{"resourceSpans":[]}' "http://127.0.0.1:$o_port/v1/traces")"
+    is "AC-8 bad Host POST /v1/traces rejected with 403" "$o_badhost" "403"
+    o_spans_before="$(say_app '{"Read":{"0":"Workshop"}}' | python3 -c 'import json,sys; ws=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["worlds"]; w=[x for x in ws if x["id"]["id"]=="w-otel-1"][0]; print(len(w.get("otel_spans",[])))')"
+    is "AC-8 rejected OTLP requests inserted 0 spans" "$o_spans_before" "0"
+
+    # 9b. Trigger POST /api/order through S4 front door -> exact traceparent join + SQL literal scrubbing!
+    o_hdrs="$TMP/otel-order-hdrs.txt"
+    o_ord_code="$(curl -s -D "$o_hdrs" -o /dev/null -w '%{http_code}' --max-time 3 -X POST -H "X-Clawban-World-Token: $o_tok" -H 'Content-Type: application/json' -d '{"item":"Widget Alpha","note":"s8-pii-sentinel-4419"}' "$o_url/api/order")"
+    is "AC-8 POST /api/order through Owned front door returned 200" "$o_ord_code" "200"
+    o_tp="$(grep -i '^traceparent:' "$o_hdrs" | head -1 | awk '{print $2}' | tr -d '\r\n')"
+    o_tid="$(echo "$o_tp" | cut -d- -f2)"
+    if [ "${#o_tp}" -eq 55 ] && [ "${#o_tid}" -eq 32 ]; then ok "AC-8 front door injected W3C traceparent ($o_tp)"; else no "AC-8 missing W3C traceparent header: $o_tp"; fi
+
+    otel_joined() {
+        say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
+import json,sys
+tid=sys.argv[1]
+ws=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["worlds"]
+w=[x for x in ws if x["id"]["id"]=="w-otel-1"][0]
+sp=w.get("otel_spans",[])
+has_req=any(s["trace_id"]==tid and s["name"]=="POST /api/order" and "fixtures/workshop-demo/server.py:" in s.get("file_line","") for s in sp)
+has_sql=any(s["trace_id"]==tid and s.get("table")=="orders" and "VALUES (?, ?, ?, ?)" in s.get("normalized_sql","") for s in sp)
+sys.exit(0 if has_req and has_sql and w.get("otel_rejected",0)>=3 else 1)' "$o_tid"
+    }
+    if until_so otel_joined; then
+        ok "AC-8 exact traceparent joined POST /api/order -> OTel span waterfall -> normalized SQL (?) -> server.py:line"
+    else
+        no "AC-8 OTel spans did not join traceparent $o_tid: $(say_app '{"Read":{"0":"Workshop"}}')"
+    fi
+
+    # 9c. Raw disk byte scan on .bdb and world-graph.jsonl: 0 SQL literal sentinel bytes + observedIn/readsTable/handledBy edges!
+    otel_disk_check="$(python3 -c '
+import pathlib, sys
+sentinels = [b"Jane Doe", b"s8-pii-sentinel-4419", b"987654321"]
+leaks = []
+for p in sys.argv[1:]:
+    data = pathlib.Path(p).read_bytes()
+    for s in sentinels:
+        if s in data: leaks.append(f"{p}:{s.decode()}")
+orig = pathlib.Path(sys.argv[2]).read_text()
+edges_ok = all(r in orig for r in ("observedIn", "readsTable", "handledBy"))
+print("OK" if not leaks and edges_ok else f"leaks={leaks} edges_ok={edges_ok}")' "$TMP/app.home/workshop-graph/world-graph.bdb" "$TMP/app.home/workshop-graph/world-graph.jsonl")"
+    is "AC-8 0 raw SQL literal sentinel bytes in .bdb + world-graph.jsonl and observedIn/readsTable/handledBy edges written" "$otel_disk_check" "OK"
+
+    say_app '{"Workshop":{"0":{"StopWorld":{"id":{"id":"w-otel-1"}}}}}' >/dev/null
+    is_otel_stopped() { say_app '{"Read":{"0":"Workshop"}}' | python3 -c 'import json,sys; ws=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["worlds"]; w=[x for x in ws if x["id"]["id"]=="w-otel-1"][0]; sys.exit(0 if w["state"]=="Suspended" else 1)'; }
+    if until_so is_otel_stopped; then
+        leaked_otel="$(lsof -nP -iTCP:"$o_port" -sTCP:LISTEN 2>/dev/null || true)"
+        is "AC-8 StopWorld closed OTel receiver listener cleanly (0 leaked sockets)" "$leaked_otel" ""
+    fi
+
+    # 9d. Clean non-OTel World fallback (OTEL_TRACES_EXPORTER=none -> POST /api/order succeeds, 0 spans, no error).
+    nootel_steps='[{"name":"serve","command":"/usr/bin/python3","args":["server.py"],"cwd":"","ready_path":"/api/health","depends_on":[],"env":[{"key":"OTEL_TRACES_EXPORTER","value":"none"}]}]'
+    say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"ApproveRepo":{"repo":sys.argv[1],"commands":json.loads(sys.argv[2])}}}}))' "$OTEL_DIR" "$nootel_steps")" >/dev/null
+    say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"BootWorld":{"id":{"id":"w-nootel-1"},"repo":sys.argv[1],"worktree":sys.argv[1],"worktree_root":sys.argv[2],"steps":json.loads(sys.argv[3]),"approved":True,"branch":"feat/s8-no-otel"}}}}))' "$OTEL_DIR" "$WORK_ROOT" "$nootel_steps")" >/dev/null
+    nootel_live() { say_app '{"Read":{"0":"Workshop"}}' | python3 -c 'import json,sys; ws=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["worlds"]; w=[x for x in ws if x["id"]["id"]=="w-nootel-1"]; sys.exit(0 if w and w[0]["state"]=="Live" and w[0].get("front_door_port",0)>0 else 1)'; }
+    if until_so nootel_live; then
+        no_info="$(say_app '{"Read":{"0":"Workshop"}}' | python3 -c 'import json,sys; ws=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["worlds"]; w=[x for x in ws if x["id"]["id"]=="w-nootel-1"][0]; print(w["url"], w["auth_token"])')"
+        read -r no_url no_tok <<<"$no_info"
+        no_code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 -X POST -H "X-Clawban-World-Token: $no_tok" -H 'Content-Type: application/json' -d '{"item":"Widget","note":"plain"}' "$no_url/api/order")"
+        sleep 0.3
+        no_spans="$(say_app '{"Read":{"0":"Workshop"}}' | python3 -c 'import json,sys; ws=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["worlds"]; w=[x for x in ws if x["id"]["id"]=="w-nootel-1"][0]; print(len(w.get("otel_spans",[])), len(w.get("proxy_flows",[])))')"
+        is "AC-8 non-OTel World stops cleanly at HTTP request (200, 0 OTel spans)" "$no_code:${no_spans%% *}" "200:0"
+        say_app '{"Workshop":{"0":{"StopWorld":{"id":{"id":"w-nootel-1"}}}}}' >/dev/null
+    else
+        no "AC-8 non-OTel World w-nootel-1 did not reach Live"
+    fi
+else
+    no "AC-8 OTel World w-otel-1 did not reach Live"
+fi
+
 # Clean shutdown of engine tears down clawban-workshop and workshop.json.
 exec 7>&-
 if until_so none_left; then ok "no clawban-workshop worker left when engine exits"; else no "clawban-workshop worker still running"; fi

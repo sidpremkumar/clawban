@@ -16,6 +16,7 @@ pub struct RequestRecord {
     pub click_selector: str = ""
     pub mutated_selectors: Vec<str> = []
     pub error: str = ""
+    pub traceparent: str = ""
     /// Optional captured payload bytes accounted toward the 16 MiB ring cap.
     pub body_bytes: u64 = 0
 }
@@ -23,7 +24,7 @@ pub struct RequestRecord {
 pub fn record_bytes(r: RequestRecord) -> u64 {
     let mut_bytes: u64 = 0
     for s in r.mutated_selectors { mut_bytes += s.len() + 16 }
-    RECORD_OVERHEAD + r.transport.len() + r.method.len() + r.url.len() + r.click_selector.len() + r.error.len() + mut_bytes + r.body_bytes
+    RECORD_OVERHEAD + r.transport.len() + r.method.len() + r.url.len() + r.click_selector.len() + r.error.len() + r.traceparent.len() + mut_bytes + r.body_bytes
 }
 
 /// Short human-readable summary for the X-Ray HUD: e.g. `POST /api/order | 200 | 3.4 ms`.
@@ -123,6 +124,20 @@ pub fn RequestRing.attach_selectors(mut r: RequestRing, req_id: u64, selectors: 
     if r.bytes + extra > r.cap_bytes { return }
     for s in move added { r.entries[kept_at].mutated_selectors.push(move s) }
     r.bytes += extra
+}
+
+/// Backfills a front-door `traceparent` onto the latest matching Owned World request lacking one.
+pub fn RequestRing.attach_traceparent(mut r: RequestRing, method: str, path: str, traceparent: str) {
+    if parse_trace_id(traceparent).is_empty() || r.entries.is_empty() { return }
+    let n = r.entries.len()
+    for step in 0..n {
+        let pos = n - 1 - step
+        if r.entries[pos].traceparent == traceparent { return }
+        if r.entries[pos].traceparent.is_empty() && r.entries[pos].method == method && short_path(r.entries[pos].url) == path {
+            if r.bytes + traceparent.len() <= r.cap_bytes { r.entries[pos].traceparent = traceparent.clone(); r.bytes += traceparent.len() }
+            return
+        }
+    }
 }
 
 /// Finds the most recent HTTP request associated with any selector in `chain` (DOM mutation match first, then click trigger).

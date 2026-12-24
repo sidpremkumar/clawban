@@ -1,0 +1,147 @@
+/// Authenticated local OTLP/HTTP JSON span receiver (`127.0.0.1:<otel-port>`, 16 MiB ring buffer,
+/// per-World bearer token `401` + strict loopback `Host` `403`) with pre-ring SQL scrubbing via `blood/redact/`.
+namespace worlds
+
+pub const OTEL_RING_CAP_BYTES: u64 = 16 * 1024 * 1024
+
+pub shareable extern service OtelNative {
+    fn start(token: [u8], mut otel_port: u16) -> u64 = "worlds_otel_start";
+    fn poll(handle: u64, mut buf: [u8], mut len: u64, mut received: u64, mut rejected: u64) = "worlds_otel_poll";
+    fn stop(handle: u64) = "worlds_proxy_stop";
+}
+
+@derive(Eq, Show) pub struct OtelStarted { pub handle: u64, pub otel_port: u16, pub token: str }
+@derive(Eq) pub struct OtelPollOut { pub payloads: Vec<str> = [], pub received: u64 = 0, pub rejected: u64 = 0 }
+pub shareable service OtelService { fn start() -> OtelStarted fails { ProxyError }; fn poll(handle: u64) -> OtelPollOut; fn stop(handle: u64); }
+
+pub fn otel_env_vars(otel_port: u16, token: str) -> Vec<(str, str)> {
+    [("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:$otel_port"), ("OTEL_EXPORTER_OTLP_HEADERS", "Authorization=Bearer $token"), ("OTEL_TRACES_EXPORTER", "otlp")]
+}
+
+pub fn validate_otel_request(req: FrontDoorCheck) -> Result<(), (u16, str)> {
+    let want = "127.0.0.1:${req.front_door_port}"; let orig = req.origin.trim()
+    if req.host.trim() != want { return .Err((403, "Forbidden: invalid Host header")) }
+    if !orig.is_empty() && !std.text.eq_ignore_ascii_case(orig, "http://$want") { return .Err((403, "Forbidden: cross-origin request rejected")) }
+    if std.text.eq_ignore_ascii_case(req.sec_fetch_site.trim(), "cross-site") { return .Err((403, "Forbidden: cross-site request rejected")) }
+    let auth = req.auth_header.trim()
+    let bearer_ok = auth.len() > 7 && std.text.eq_ignore_ascii_case(auth[..7], "Bearer ") && constant_time_eq(auth[7..].trim(), req.expected_token)
+    if req.expected_token.len() < 32 || (!constant_time_eq(req.token_header.trim(), req.expected_token) && !bearer_ok) { return .Err((401, "Unauthorized: missing or invalid OTLP bearer token")) }
+    .Ok(())
+}
+
+pub fn span_bytes(s: data.TraceSpan) -> u64 { 96 + s.trace_id.len() + s.span_id.len() + s.parent_span_id.len() + s.name.len() + s.method.len() + s.route.len() + s.normalized_sql.len() + s.table.len() + s.file_line.len() + s.symbol.len() }
+
+/// Bounded 16 MiB ring buffer storing ONLY pre-redacted `data.TraceSpan` summaries.
+pub struct OtelRing { pub cap_bytes: u64 = OTEL_RING_CAP_BYTES, pub bytes: u64 = 0, pub dropped: u64 = 0, priv spans: Vec<data.TraceSpan> = [] }
+pub fn OtelRing.new(cap_bytes: u64 = OTEL_RING_CAP_BYTES) -> OtelRing { OtelRing { cap_bytes } }
+pub fn OtelRing.len(r: OtelRing) -> u64 { r.spans.len() }
+pub fn OtelRing.all(r: OtelRing) -> Vec<data.TraceSpan> { r.spans.clone() }
+pub fn OtelRing.clear(mut r: OtelRing) { r.spans.clear(); r.bytes = 0 }
+pub fn OtelRing.recent(r: OtelRing, max_items: u64 = 32) -> Vec<data.TraceSpan> { let n = r.spans.len(); r.spans.slice(if n > max_items { n - max_items } else { 0 }, n) }
+pub fn OtelRing.push(mut r: OtelRing, move span: data.TraceSpan) {
+    let w = span_bytes(span)
+    if w > r.cap_bytes { r.dropped += 1; return }
+    while !r.spans.is_empty() && r.bytes + w > r.cap_bytes {
+        if r.spans.try_remove(0) is .Some(old) { let ow = span_bytes(old); r.bytes = if r.bytes >= ow { r.bytes - ow } else { 0 }; r.dropped += 1 }
+    }
+    r.bytes += w; r.spans.push(move span)
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct OtlpAnyVal { string_value: str = "", int_value: str = "" }
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct OtlpAttr { key: str = "", value: OtlpAnyVal = OtlpAnyVal {} }
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct OtlpSpan { trace_id: str = "", span_id: str = "", parent_span_id: str = "", name: str = "", start_time_unix_nano: str = "", end_time_unix_nano: str = "", attributes: Vec<OtlpAttr> = [] }
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct OtlpScopeSpans { spans: Vec<OtlpSpan> = [] }
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct OtlpResourceSpans { scope_spans: Vec<OtlpScopeSpans> = [] }
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct OtlpExport { resource_spans: Vec<OtlpResourceSpans> = [] }
+
+priv fn allow_hex_id(raw: str, want_len: u64) -> str {
+    let s = std.text.lower(raw.trim()); let nz = false
+    if s.len() != want_len { return "" }
+    for ch in std.bytes.of_str(s) { if !std.text.is_ascii_hexdigit(ch) { return "" }; if ch != '0' { nz = true } }
+    if nz { s } else { "" }
+}
+
+priv fn clean_table(raw: str) -> str {
+    let s = raw.trim().replace("\"", "").replace("`", "")
+    if s.is_empty() || s.len() > 64 { return "" }
+    for ch in std.bytes.of_str(s) { if !(std.text.is_ascii_alnum(ch) || ch == '_' || ch == '.') { return "" } }
+    s
+}
+
+priv fn extract_sql_table(norm_sql: str) -> str {
+    let w = norm_sql.split(" ")
+    for i in 0..w.len() {
+        let kw = std.text.upper(w[i].trim())
+        if (kw == "FROM" || kw == "INTO" || kw == "UPDATE" || kw == "JOIN") && i + 1 < w.len() {
+            let tbl = clean_table(w[i + 1].trim().split("(")[0].split(";")[0])
+            if !tbl.is_empty() { return tbl }
+        }
+    }
+    ""
+}
+
+priv fn clean_file_line(path: str, lineno: u64, redactor: keys.Redactor) -> str {
+    let clean = redact.strip_secrets_and_pii(path.trim(), redactor).replace("\\", "/")
+    if clean.is_empty() || clean.contains("..") { return "" }
+    let rel = if clean.starts_with("/") { let p = clean.split("/"); if p.len() >= 3 { std.text.join(p.slice(p.len() - 3, p.len()), "/") } else { std.path.file_name(clean) ?? "" } } else { clean }
+    let short = base.first_chars(rel, 96)
+    if short.is_empty() { "" } else if lineno > 0 { "$short:$lineno" } else { short }
+}
+
+/// Decodes OTLP/HTTP JSON and scrubs every `db.statement` through `redact.normalize_sql` before ring storage.
+pub fn ingest_otlp_json(raw_json: str, redactor: keys.Redactor, mut ring: OtelRing) -> Vec<data.TraceSpan> {
+    let .Ok(req) = (try std.json.decode<OtlpExport>(raw_json)) else { return [] }
+    let added: Vec<data.TraceSpan> = []
+    for rs in req.resource_spans { for ss in rs.scope_spans { for sp in ss.spans {
+        let (trace_id, span_id) = (allow_hex_id(sp.trace_id, 32), allow_hex_id(sp.span_id, 16))
+        if trace_id.is_empty() || span_id.is_empty() { continue }
+        let (t0, t1) = (parse_u64(sp.start_time_unix_nano), parse_u64(sp.end_time_unix_nano))
+        let (method, route, norm_sql, table, file_path, symbol): (str, str, str, str, str, str) = ("", "", "", "", "", "")
+        let (status, lineno): (u16, u64) = (0, 0)
+        for a in sp.attributes {
+            let v = if !a.value.string_value.is_empty() { a.value.string_value.clone() } else { a.value.int_value.clone() }
+            match a.key {
+                "db.statement" => norm_sql = redact.normalize_sql(v, redactor)
+                "db.sql.table" => table = clean_table(v)
+                "http.method" | "http.request.method" => method = std.text.upper(v.trim())
+                "http.route" | "url.path" | "http.target" => route = redact.normalize_route(v, redactor)
+                "http.status_code" | "http.response.status_code" => status = std.num.min(parse_u64(v), 999).to_u16()
+                "code.filepath" => file_path = v
+                "code.lineno" => lineno = parse_u64(v)
+                "code.function" => symbol = base.first_chars(redact.strip_secrets_and_pii(v.trim(), redactor), 64)
+                _ => ()
+            }
+        }
+        if table.is_empty() && !norm_sql.is_empty() { table = extract_sql_table(norm_sql) }
+        let s = data.TraceSpan { trace_id, span_id, parent_span_id: allow_hex_id(sp.parent_span_id, 16), name: base.first_chars(redact.strip_secrets_and_pii(sp.name.trim(), redactor), 64), method, route, status, duration_ms: if t1 > t0 { ((t1 - t0).to_f64()) / 1_000_000.0 } else { 0.0 }, normalized_sql: norm_sql, table, file_line: clean_file_line(file_path, lineno, redactor), symbol }
+        added.push(s.clone()); ring.push(move s)
+    } } }
+    added
+}
+
+pub layer LiveOtel: OtelService needs { OtelNative, std.sys.Random } {
+    fn start() -> OtelStarted fails { ProxyError } {
+        let token = mint_world_token()?; let otel_port: u16 = 0
+        let handle = OtelNative.start(std.bytes.of_str(token), mut otel_port)
+        if handle == 0 || otel_port < 1024 || otel_port == outside.RESERVED_MCP_PORT { fail ProxyError { why: "Could not start local OTLP/HTTP receiver." } }
+        OtelStarted { handle, otel_port, token }
+    }
+    fn poll(handle: u64) -> OtelPollOut {
+        let payloads: Vec<str> = []; let (received, rejected): (u64, u64) = (0, 0)
+        for _ in 0..16u64 {
+            let buf: [u8; 65536] = [0u8; 65536]; let len: u64 = 0
+            OtelNative.poll(handle, mut buf, mut len, mut received, mut rejected)
+            if len == 0 { break }
+            payloads.push(std.text.from_utf8_lossy(buf[0..len]))
+        }
+        OtelPollOut { payloads, received, rejected }
+    }
+    fn stop(handle: u64) { OtelNative.stop(handle) }
+}
+
+pub struct FakeOtelState { pub next_handle: u64 = 1, pub next_port: u16 = 43_100, pub started: Vec<(u64, u16)> = [], pub stopped: Vec<u64> = [], pub polls: Map<u64, OtelPollOut> = Map.new() }
+pub layer FakeOtel(state: Shared<Mutex<FakeOtelState>>): OtelService {
+    fn start() -> OtelStarted fails { ProxyError } { Shared.with_mutex(state) { mut s => let (h, p) = (s.next_handle, s.next_port); s.next_handle += 1; s.next_port += 1; s.started.push((h, p)); OtelStarted { handle: h, otel_port: p, token: "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210" } } }
+    fn poll(handle: u64) -> OtelPollOut { Shared.with_mutex(state) { mut s => s.polls.remove(handle) ?? OtelPollOut {} } }
+    fn stop(handle: u64) { Shared.with_mutex(state) { mut s => s.stopped.push(handle) } }
+}

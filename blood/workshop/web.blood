@@ -13,6 +13,7 @@ pub enum StageStatus {
 pub struct XrayMatch {
     pub hit: XrayHit
     pub request: Option<RequestRecord>
+    pub spans: Vec<XraySpan> = []
 }
 
 pub struct Web {
@@ -22,6 +23,7 @@ pub struct Web {
     pub policy: TrustPolicy = TrustPolicy {}
     pub status: StageStatus = .Empty
     pub ring: RequestRing = RequestRing {}
+    pub spans: Vec<XraySpan> = []
     pub schedule: Schedule = Schedule {}
     pub chaos: ChaosConfig = ChaosConfig {}
     pub flows: Vec<FlowUnit> = []
@@ -46,6 +48,7 @@ pub fn Web.open_url<S: Surface>(mut w: Web, mut surface: S, raw_url: str) -> Res
     w.url = clean.clone()
     w.tier = classify_url(clean, w.policy)
     w.ring.clear()
+    w.spans.clear()
     w.flows.clear()
     w.flow_seq = 0
     w.last_refusal = .None
@@ -158,8 +161,9 @@ pub fn Web.apply(mut w: Web, move ev: SurfaceEvent) {
         .Hovered(hit) => {
             w.xray_suppressed = false
             let req = w.ring.find_for_chain(hit.chain)
+            let matched = correlate_spans(req, w.spans)
             w.last_hit = .Some(hit.clone())
-            w.xray = .Some(XrayMatch { hit, request: req })
+            w.xray = .Some(XrayMatch { hit, request: req, spans: matched })
         }
         .XrayCleared { suppressed } => {
             w.xray = .None
@@ -176,10 +180,17 @@ pub fn Web.apply(mut w: Web, move ev: SurfaceEvent) {
     }
 }
 
+/// Updates scrubbed local OTel spans and progressively refreshes active Option X-Ray without blocking first highlight.
+pub fn Web.set_spans(mut w: Web, move spans: Vec<XraySpan>) {
+    w.spans = move spans
+    w.refresh_xray()
+}
+
 priv fn Web.refresh_xray(mut w: Web) {
     let .Some(hit) = w.last_hit else { return }
     let req = w.ring.find_for_chain(hit.chain)
-    w.xray = .Some(XrayMatch { hit: hit.clone(), request: req })
+    let matched = correlate_spans(req, w.spans)
+    w.xray = .Some(XrayMatch { hit: hit.clone(), request: req, spans: matched })
 }
 
 priv fn Web.upsert_flow(mut w: Web, move flow: FlowUnit) {
@@ -226,6 +237,7 @@ priv fn Web.reset(mut w: Web) {
     w.tier = .Foreign
     w.status = .Empty
     w.ring.clear()
+    w.spans.clear()
     w.flows.clear()
     w.flow_seq = 0
     w.last_refusal = .None
@@ -243,6 +255,7 @@ pub fn Web.open_live(mut w: Web, raw_url: str) -> Result<str, str> needs { LiveS
     w.url = clean.clone()
     w.tier = classify_url(clean, w.policy)
     w.ring.clear()
+    w.spans.clear()
     w.flows.clear()
     w.flow_seq = 0
     w.last_refusal = .None

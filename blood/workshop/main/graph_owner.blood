@@ -13,6 +13,7 @@ pub linear struct GraphOwner {
     priv main_branch: redact.CleanName
     priv calls_rel: redact.CleanName
     priv seen_flow_seqs: Map<str, u64>
+    priv seen_span_keys: Vec<str>
     priv order_seq: u64
     priv learn_seq: u64
     priv learn_state: data.LearnState
@@ -49,6 +50,7 @@ pub fn GraphOwner.open(place_path: str, secrets_folder: files.Folder) -> GraphOw
         main_branch
         calls_rel
         seen_flow_seqs: Map.new()
+        seen_span_keys: []
         order_seq: 0
         learn_seq: 0
         learn_state: data.LearnState {}
@@ -339,8 +341,10 @@ pub fn GraphOwner.ingest_world_flows(mut g: GraphOwner, worlds: Vec<data.WorldSu
             if pf.seq <= prev_seq { continue }
             if pf.seq > max_seq { max_seq = pf.seq }
             g.order_seq += 1
+            let tp_parts = pf.traceparent.split("-")
+            let raw_op_id = if tp_parts.len() == 4 && tp_parts[1].len() == 32 { "$wid:op:${std.text.lower(tp_parts[1])}" } else { "$wid:flow:${pf.seq}" }
             let fact = redact.clean(redact.RawEvent {
-                kind: "http", event_name: "proxy.flow", raw_id: "$wid:flow:${pf.seq}", id_prefix: "s"
+                kind: "http", event_name: "proxy.flow", raw_id: raw_op_id, id_prefix: "s"
                 route: pf.path.clone(), method: pf.method.clone(), status_code: pf.status, timing_ms: pf.duration_ms, action_order: g.order_seq
             }, g.scrambler, g.redactor)
             let flow_id = fact.id()
@@ -356,6 +360,35 @@ pub fn GraphOwner.ingest_world_flows(mut g: GraphOwner, worlds: Vec<data.WorldSu
             }
         }
         if max_seq > prev_seq { g.seen_flow_seqs.insert(wid, max_seq) }
+    }
+    if any { g.refresh_query_digest() }
+    any
+}
+
+/// Projects scrubbed local OTel spans into compact `Clean` graph edges (`op -> observedIn -> trace`, `readsTable`, `handledBy`).
+pub fn GraphOwner.ingest_world_spans(mut g: GraphOwner, worlds: Vec<data.WorldSummary>) -> bool
+    needs { std.sys.Fs, std.sys.Clock, outside.Hashes } {
+    let any = false
+    for w in worlds {
+        let wid = w.id.text()
+        for sp in w.otel_spans {
+            let key = "$wid:${sp.trace_id}:${sp.span_id}"
+            if g.seen_span_keys.contains(key) { continue }
+            while g.seen_span_keys.len() >= 512 { let _ = g.seen_span_keys.try_remove(0) }
+            g.seen_span_keys.push(key); g.order_seq += 1
+            let op_id = redact.clean_id(g.scrambler, "s", "$wid:op:${sp.trace_id}")
+            let fact = redact.clean(redact.RawEvent { kind: "span", event_name: "otel.span", raw_id: "$wid:span:${sp.trace_id}:${sp.span_id}", id_prefix: "e", route: sp.route.clone(), method: if !sp.method.is_empty() { sp.method.clone() } else { "SPAN" }, status_code: sp.status, timing_ms: sp.duration_ms, action_order: g.order_seq, sql: sp.normalized_sql.clone() }, g.scrambler, g.redactor)
+            let tid = fact.id()
+            if take_store(mut g.store) is .Some(st) {
+                if (try st.put_fact(fact, g.main_branch)).is_ok() {
+                    if redact.clean_edge(op_id, "observedIn", tid, 1, g.order_seq, sp.duration_ms) is .Some(e) { let _ = (try st.put_edge(e, g.main_branch)).is_ok() }
+                    if !sp.table.is_empty() { if redact.clean_edge(op_id, "readsTable", redact.clean_id(g.scrambler, "r", "table:${sp.table}"), 1, g.order_seq, sp.duration_ms) is .Some(e) { let _ = (try st.put_edge(e, g.main_branch)).is_ok() } }
+                    if !sp.file_line.is_empty() || !sp.symbol.is_empty() { if redact.clean_edge(op_id, "handledBy", redact.clean_id(g.scrambler, "f", "${sp.file_line}#${sp.symbol}"), 1, g.order_seq, sp.duration_ms) is .Some(e) { let _ = (try st.put_edge(e, g.main_branch)).is_ok() } }
+                    any = true
+                }
+                put_store(mut g.store, move st)
+            }
+        }
     }
     if any { g.refresh_query_digest() }
     any

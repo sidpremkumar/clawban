@@ -102,6 +102,13 @@ pub fn draw_boot_progress(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
                 if w.proxy_rejected > 0 {
                     kit.badge(mut v, "world_rejected", "${w.proxy_rejected} blocked (403)", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Amber)) }, t)
                 }
+                if w.otel_port > 0 {
+                    let otel_lbl = if w.otel_spans.is_empty() { "OTel :${w.otel_port} (idle)" } else { "OTel :${w.otel_port} (${w.otel_spans.len()} spans · 0 PII)" }
+                    kit.badge(mut v, "world_otel", otel_lbl, kit.BadgeLook { as_: .Mono, tint: .Some(t.shade(.Purple)), icon: "waveform.path.ecg" }, t)
+                }
+                if w.otel_rejected > 0 {
+                    kit.badge(mut v, "world_otel_rej", "${w.otel_rejected} OTel blocked (401/403)", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Amber)) }, t)
+                }
             } else if w.port > 0 {
                 kit.badge(mut v, "world_port", "127.0.0.1:${w.port}", kit.BadgeLook { as_: .Mono, tint: .Some(t.shade(.Green)) }, t)
             }

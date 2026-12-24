@@ -201,6 +201,7 @@ priv fn parse_flows(tsv: str) -> Vec<data.ProxyFlow> {
         if cols.len() < 8 { continue }
         let status = std.num.min(parse_u64(cols[4]), 999).to_u16()
         let dur_us = parse_u64(cols[5])
+        let traceparent = if cols.len() >= 9 { cols[8].clone() } else { "" }
         out.push(data.ProxyFlow {
             seq: parse_u64(cols[0])
             transport: cols[1].clone()
@@ -210,6 +211,7 @@ priv fn parse_flows(tsv: str) -> Vec<data.ProxyFlow> {
             duration_ms: (dur_us.to_f64()) / 1000.0
             state: cols[6].clone()
             detail: cols[7].clone()
+            traceparent
         })
     }
     out

@@ -14,7 +14,9 @@ test "dependency-ordered boot advances Cold -> Prepared -> Ready -> Live -> Susp
     defer Shared.release_mutex<outside.WorldsState>(move ws)
     let ps = Shared.new_mutex<FakeProxyState>(FakeProxyState {})
     defer Shared.release_mutex<FakeProxyState>(move ps)
-    provide { std.sys.Host, outside.FakeWorlds(ws), FakeProxy(ps) } {
+    let os = Shared.new_mutex<FakeOtelState>(FakeOtelState {})
+    defer Shared.release_mutex<FakeOtelState>(move os)
+    provide { std.sys.Host, outside.FakeWorlds(ws), FakeProxy(ps), FakeOtel(os) } {
         let m = Manager.new()
         let id = data.WorldId.new("w-boot-001")
         // Intentionally pass steps in reverse order to verify topological sort.
@@ -61,7 +63,9 @@ test "unapproved repo refuses to boot and presents exact commands and cwd; modif
     defer Shared.release_mutex<outside.WorldsState>(move ws)
     let ps = Shared.new_mutex<FakeProxyState>(FakeProxyState {})
     defer Shared.release_mutex<FakeProxyState>(move ps)
-    provide { std.sys.Host, outside.FakeWorlds(ws), FakeProxy(ps) } {
+    let os = Shared.new_mutex<FakeOtelState>(FakeOtelState {})
+    defer Shared.release_mutex<FakeOtelState>(move os)
+    provide { std.sys.Host, outside.FakeWorlds(ws), FakeProxy(ps), FakeOtel(os) } {
         let m = Manager.new()
         let id = data.WorldId.new("w-unapproved")
         let steps = demo_steps()
@@ -84,7 +88,9 @@ test "cancelling mid-boot stops active process group with 0 orphans and detects 
     defer Shared.release_mutex<outside.WorldsState>(move ws)
     let ps = Shared.new_mutex<FakeProxyState>(FakeProxyState {})
     defer Shared.release_mutex<FakeProxyState>(move ps)
-    provide { std.sys.Host, outside.FakeWorlds(ws), FakeProxy(ps) } {
+    let os = Shared.new_mutex<FakeOtelState>(FakeOtelState {})
+    defer Shared.release_mutex<FakeOtelState>(move os)
+    provide { std.sys.Host, outside.FakeWorlds(ws), FakeProxy(ps), FakeOtel(os) } {
         let m = Manager.new()
         let id = data.WorldId.new("w-cancel")
         let steps = demo_steps()

@@ -1,0 +1,165 @@
+/// Tests for S8 authenticated local OTLP/HTTP receiver (`blood/worlds/otel.blood`),
+/// bearer `401` / bad-Host `403` refusal, pre-ring SQL literal scrubbing via `blood/redact/`,
+/// 16 MiB ring FIFO eviction, W3C `traceparent` front-door propagation, and 0 leaked OTel sockets.
+namespace worlds
+
+test "validate_otel_request enforces strict Host/Origin (403) and per-World bearer token (401)" {
+    let tok = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    let bad = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+    let port: u16 = 44_318
+    let host = "127.0.0.1:44318"
+
+    assert validate_otel_request(FrontDoorCheck { front_door_port: port, expected_token: tok.clone(), host: host.clone(), auth_header: "Bearer $tok" }).is_ok()
+    assert validate_otel_request(FrontDoorCheck { front_door_port: port, expected_token: tok.clone(), host: host.clone(), origin: "http://$host", token_header: tok.clone() }).is_ok()
+    // Missing or wrong bearer -> 401 Unauthorized.
+    assert validate_otel_request(FrontDoorCheck { front_door_port: port, expected_token: tok.clone(), host: host.clone() }) is .Err((401, _))
+    assert validate_otel_request(FrontDoorCheck { front_door_port: port, expected_token: tok.clone(), host: host.clone(), auth_header: "Bearer $bad" }) is .Err((401, _))
+    // Bad Host (DNS rebinding) or Foreign Origin / cross-site -> 403 Forbidden.
+    assert validate_otel_request(FrontDoorCheck { front_door_port: port, expected_token: tok.clone(), host: "evil.example:44318", auth_header: "Bearer $tok" }) is .Err((403, _))
+    assert validate_otel_request(FrontDoorCheck { front_door_port: port, expected_token: tok.clone(), host: host.clone(), origin: "https://evil.example", auth_header: "Bearer $tok" }) is .Err((403, _))
+    assert validate_otel_request(FrontDoorCheck { front_door_port: port, expected_token: tok.clone(), host: host.clone(), auth_header: "Bearer $tok", sec_fetch_site: "cross-site" }) is .Err((403, _))
+
+    let envs = otel_env_vars(port, tok)
+    assert envs.contains(("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:44318"))
+    assert envs.contains(("OTEL_EXPORTER_OTLP_HEADERS", "Authorization=Bearer $tok"))
+    assert envs.contains(("OTEL_TRACES_EXPORTER", "otlp"))
+}
+
+test "ingest_otlp_json scrubs SQL literals before entering OtelRing and enforces bounded FIFO eviction" {
+    let ring = OtelRing.new(600)
+    let redactor = keys.Redactor.new()
+    let raw = """
+{"resourceSpans":[{"scopeSpans":[{"spans":[{"traceId":"4bf92f3577b34da6a3ce929d0e0e4736","spanId":"00f067aa0ba902b7","parentSpanId":"b7ad6b7169203331","name":"SQL orders","startTimeUnixNano":"1700000000000000000","endTimeUnixNano":"1700000000002500000","attributes":[{"key":"db.statement","value":{"stringValue":"INSERT INTO orders (customer, email, ssn, mrn) VALUES ('Jane Doe', 'jane.doe@clinic.example', '123-45-6789', 987654321)"}},{"key":"code.filepath","value":{"stringValue":"fixtures/workshop-demo/server.py"}},{"key":"code.lineno","value":{"intValue":"412"}},{"key":"code.function","value":{"stringValue":"DemoHandler.do_POST"}}]}]}]}]}
+"""
+    let added = ingest_otlp_json(raw, redactor, mut ring)
+    assert added.len() == 1 && ring.len() == 1
+    let sp = ring.all()[0].clone()
+    assert sp.trace_id == "4bf92f3577b34da6a3ce929d0e0e4736"
+    assert sp.normalized_sql == "INSERT INTO orders (customer, email, ssn, mrn) VALUES (?, ?, ?, ?)"
+    assert !sp.normalized_sql.contains("Jane") && !sp.normalized_sql.contains("jane.doe") && !sp.normalized_sql.contains("123-45-6789") && !sp.normalized_sql.contains("987654321")
+    assert sp.table == "orders" && sp.file_line == "fixtures/workshop-demo/server.py:412" && sp.symbol == "DemoHandler.do_POST"
+    assert sp.duration_ms >= 2.4 && sp.duration_ms <= 2.6
+
+    // Push additional spans past the 600-byte cap -> FIFO eviction keeps ring <= cap_bytes.
+    for i in 1..6u64 {
+        ring.push(data.TraceSpan {
+            trace_id: "4bf92f3577b34da6a3ce929d0e0e4736", span_id: "000000000000000$i"
+            name: "span-$i", normalized_sql: "SELECT id FROM orders WHERE id = ?", table: "orders", file_line: "server.py:$i"
+        })
+    }
+    assert ring.bytes <= 600 && ring.dropped > 0 && ring.all().any({ s => s.name == "span-5" })
+}
+
+test "live local OTLP receiver refuses unauth with 401 and bad Host with 403, joins exact traceparent from front door, scrubs SQL literals, and leaves 0 leaked sockets" {
+    provide { std.sys.Host, Native, ProxyNative, OtelNative } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "clawban-otel-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let work_dir = dir.join("worlds")?
+        std.sys.Fs.make_dir_all(work_dir)?
+        let srv_py = demo_server_path()
+        assert file_exists(srv_py)
+
+        provide { LiveWorlds(dir.path()), LiveProxy, LiveOtel } {
+            let otel = OtelService.start()?
+            let op = otel.otel_port
+            let otok = otel.token.clone()
+
+            // 1. Unauthenticated POST /v1/traces -> 401; wrong token -> 401; bad Host / Foreign Origin -> 403; 0 spans stored!
+            let auth_script = r#"
+import socket, sys
+op, tok = int(sys.argv[1]), sys.argv[2]
+body = '{"resourceSpans":[{"scopeSpans":[{"spans":[{"traceId":"11111111111111111111111111111111","spanId":"2222222222222222","name":"poison"}]}]}]}'
+def req(raw):
+    with socket.create_connection(("127.0.0.1", op), timeout=3) as s:
+        s.sendall(raw.encode("ascii"))
+        chunks = []
+        while True:
+            b = s.recv(4096)
+            if not b: break
+            chunks.append(b)
+    return int(b"".join(chunks).decode("latin1").split(" ", 2)[1])
+assert req(f"POST /v1/traces HTTP/1.1\r\nHost: 127.0.0.1:{op}\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n{body}") == 401
+assert req(f"POST /v1/traces HTTP/1.1\r\nHost: 127.0.0.1:{op}\r\nAuthorization: Bearer wrongtoken0000000000000000000000\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n{body}") == 401
+assert req(f"POST /v1/traces HTTP/1.1\r\nHost: evil.example:{op}\r\nAuthorization: Bearer {tok}\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n{body}") == 403
+assert req(f"POST /v1/traces HTTP/1.1\r\nHost: 127.0.0.1:{op}\r\nOrigin: https://evil.example\r\nAuthorization: Bearer {tok}\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n{body}") == 403
+print("OTEL_AUTH_OK")
+"#
+            let (ok1, out1, err1) = run_py(auth_script, ["$op", otok.clone()])
+            assert err1 == "" && ok1 && out1 == "OTEL_AUTH_OK"
+            let p0 = OtelService.poll(otel.handle)
+            assert p0.payloads.is_empty() && p0.received == 0 && p0.rejected >= 4
+
+            // 2. Boot demo server with injected OTel env vars behind front-door proxy; POST /api/order joins by exact traceparent!
+            let app_port = outside.Worlds.allocate_port()?
+            let proc = outside.Worlds.spawn(outside.WorldSpawn {
+                world_id: data.WorldId.new("w-otel-e2e"), repo: dir.path(), cwd: work_dir.clone(), worktree_root: work_dir.clone()
+                clawban_worktree: true, program: "/usr/bin/python3", args: [srv_py, "--port", "$app_port"]
+                env: otel_env_vars(op, otok), host: "127.0.0.1", port: app_port, port_allocated: true, approved: true
+            })?
+            defer { let _ = (try outside.Worlds.step(.Stop { handle: proc.handle, grace_ms: 200 })).is_ok() }
+
+            let ready = false
+            for _ in 0..40u64 {
+                if (try outside.Worlds.step(.Probe { host: "127.0.0.1", port: app_port, port_allocated: true, path: "/api/health", pid: proc.pid, timeout_ms: 250 })) is .Ok(.Probed(r)) && r.ready { ready = true; break }
+                std.sys.Clock.sleep(std.time.Duration { ns: 50_000_000 })
+            }
+            assert ready
+            let proxy = ProxyService.start(app_port)?
+            defer ProxyService.stop(proxy.handle)
+
+            let order_script = r#"
+import socket, sys
+fp, tok = int(sys.argv[1]), sys.argv[2]
+body = '{"item":"Widget Alpha","note":"s8-pii-sentinel-4419"}'
+raw = (f"POST /api/order HTTP/1.1\r\nHost: 127.0.0.1:{fp}\r\nX-Clawban-World-Token: {tok}\r\n"
+       f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n{body}")
+with socket.create_connection(("127.0.0.1", fp), timeout=4) as s:
+    s.sendall(raw.encode("ascii"))
+    chunks = []
+    while True:
+        b = s.recv(65536)
+        if not b: break
+        chunks.append(b)
+hdrs = b"".join(chunks).decode("latin1").split("\r\n\r\n", 1)[0]
+tp = ""
+for line in hdrs.split("\r\n"):
+    if line.lower().startswith("traceparent:"): tp = line.split(":", 1)[1].strip()
+assert len(tp) == 55 and tp.startswith("00-"), f"bad traceparent: {hdrs}"
+print(tp)
+"#
+            let (ok2, tp_out, err2) = run_py(order_script, ["${proxy.front_door_port}", proxy.token.clone()])
+            assert err2 == "" && ok2 && tp_out.len() == 55
+            let want_tid = tp_out.split("-")[1]
+
+            let ring = OtelRing.new()
+            let redactor = keys.Redactor.new()
+            for _ in 0..20u64 {
+                let p = OtelService.poll(otel.handle)
+                for raw in p.payloads { let _ = ingest_otlp_json(raw, redactor, mut ring) }
+                if ring.len() >= 2 { break }
+                std.sys.Clock.sleep(std.time.Duration { ns: 50_000_000 })
+            }
+            let spans = ring.all()
+            assert spans.len() >= 2
+            assert spans.any({ s => s.trace_id == want_tid && s.name == "POST /api/order" && s.file_line.starts_with("fixtures/workshop-demo/server.py:") })
+            assert spans.any({ s => s.trace_id == want_tid && s.table == "orders" && s.normalized_sql.contains("VALUES (?, ?, ?, ?)") })
+            // Zero SQL literal sentinel bytes stored in ring!
+            for s in spans {
+                assert !s.normalized_sql.contains("Jane Doe") && !s.normalized_sql.contains("s8-pii-sentinel-4419") && !s.normalized_sql.contains("987654321")
+            }
+            let pflows = ProxyService.poll_flows(proxy.handle)
+            assert pflows.flows.any({ f => f.path == "/api/order" && f.traceparent == tp_out })
+
+            // 3. Stop OTLP receiver -> 0 leaked listening sockets!
+            OtelService.stop(otel.handle)
+            let sock_script = r#"
+import subprocess, sys
+out = subprocess.run(["lsof", "-nP", f"-iTCP:{sys.argv[1]}", "-sTCP:LISTEN"], capture_output=True, text=True).stdout.strip()
+assert out == "", f"leaked otel socket: {out}"
+print("ZERO_OTEL_SOCKETS")
+"#
+            let (ok3, out3, err3) = run_py(sock_script, ["$op"])
+            assert err3 == "" && ok3 && out3 == "ZERO_OTEL_SOCKETS"
+        }
+    }
+}

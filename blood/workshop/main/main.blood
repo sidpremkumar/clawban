@@ -14,11 +14,11 @@ const HEARTBEAT_EVERY: u64 = 10
 
 bundle Needs = {
     std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.os.Libc,
-    engine.Codes, outside.CommonCrypto, worlds.Native, worlds.ProxyNative
+    engine.Codes, outside.CommonCrypto, worlds.Native, worlds.ProxyNative, worlds.OtelNative
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, engine.Codes, outside.CommonCrypto, worlds.Native, worlds.ProxyNative } {
+    provide { std.sys.Host, std.os.Libc, engine.Codes, outside.CommonCrypto, worlds.Native, worlds.ProxyNative, worlds.OtelNative } {
         // MANDATORY: MUST be the VERY FIRST call before opening any file or socket.
         if !engine.begins_clean() { return said("it was started with a connection to the engine") }
         std.sys.Process.ignore_sigpipe()
@@ -49,7 +49,7 @@ priv fn run() needs { Needs } fails { Stop } {
     let folder: files.Folder = files.Folder.open(place.path()) catch { e => fail Stop { why: e.text() } }
     let is_dry_run = !is_installed_app(own)
 
-    provide { worlds.LiveWorlds(home), worlds.LiveProxy, outside.AppleHashes } {
+    provide { worlds.LiveWorlds(home), worlds.LiveProxy, worlds.LiveOtel, outside.AppleHashes } {
         if is_dry_run {
             provide { outside.DryRunWorlds } { serve_loop(socket, place.path(), folder, is_dry_run)? }
         } else {
@@ -70,7 +70,7 @@ priv fn clear_ready(folder: files.Folder) needs { std.sys.Fs } {
 /// Connects to `engine.sock`, proves `Program.Workshop` CDHash auth via `Heartbeat`, owns the sole `.bdb` World Graph,
 /// and serves world + graph orders until the engine exits.
 priv fn serve_loop(socket: str, place_path: str, folder: files.Folder, is_dry_run: bool)
-    needs { Needs, outside.Worlds, outside.Hashes, worlds.ProxyService } fails { Stop } {
+    needs { Needs, outside.Worlds, outside.Hashes, worlds.ProxyService, worlds.OtelService } fails { Stop } {
     let pid: u32 = std.os.current_pid()
     let graph_owner = GraphOwner.open(place_path, folder)?
     defer GraphOwner.close(move graph_owner)
@@ -117,6 +117,7 @@ priv fn serve_loop(socket: str, place_path: str, folder: files.Folder, is_dry_ru
         if manager.tick(POLL_MS) { dirty = true }
         let summaries = manager.summaries()
         if graph_owner.ingest_world_flows(summaries) { dirty = true }
+        if graph_owner.ingest_world_spans(summaries) { dirty = true }
         ticks += 1
 
         if dirty || ticks % HEARTBEAT_EVERY == 0 {

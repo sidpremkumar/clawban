@@ -198,10 +198,20 @@ pub fn Screen.apply_page(mut s: Screen, page: data.WorkshopPage) {
                         state: st
                         detail: pf.detail.clone()
                     }))
+                    if !pf.traceparent.is_empty() {
+                        s.web.ring.attach_traceparent(pf.method, pf.path, pf.traceparent)
+                    }
                 }
             }
+            let xspans: Vec<workshop.XraySpan> = [workshop.XraySpan {
+                trace_id: sp.trace_id.clone(), span_id: sp.span_id.clone(), parent_span_id: sp.parent_span_id.clone()
+                name: sp.name.clone(), duration_ms: sp.duration_ms, normalized_sql: sp.normalized_sql.clone()
+                table: sp.table.clone(), file_line: sp.file_line.clone(), symbol: sp.symbol.clone()
+            } for sp in w.otel_spans]
+            s.web.set_spans(move xspans)
         } else if w.state is .Suspended | .Invalid {
             s.auto_opened_url = ""
+            s.web.set_spans([])
         }
     }
 }
