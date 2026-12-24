@@ -32,7 +32,7 @@ fn with_card(move boards: data.Workspace, i: u64, agent: str, settled: Option<bo
     boards
 }
 
-/// Boards on which every agent of the list is at work.
+/// Boards on which every agent of the list is at work, where its token was made for.
 fn seated_all(t: Tokens) -> data.Workspace fails { std.json.Bad } {
     let boards: data.Workspace = std.json.decode<data.Workspace>(START)?
     let (board, card): (json.Kept<data.Board>, json.Kept<data.Card>) = (boards.boards[0].clone(), boards.cards[0].clone())
@@ -40,9 +40,18 @@ fn seated_all(t: Tokens) -> data.Workspace fails { std.json.Bad } {
         board.value.id = one.value.board
         boards.boards.push(board.clone())
         card.value.board_id = one.value.board
-        if one.value.card is .Some(id) { card.value.id = id }
-        boards.cards.push(card.clone())
-        boards = with_card(move boards, boards.cards.len() - 1, one.value.agent.text)
+        let who: json.Kept<data.Coordinator> = json.keep(data.Coordinator { rex: pane_of(one.value.agent.text, "block-1"), started_at: AT, thread_id: thread_id("rex:s") })
+        let last: u64 = boards.boards.len() - 1
+        match one.value.role {
+            .Card => {
+                if one.value.card is .Some(id) { card.value.id = id }
+                let at: u64 = boards.cards.len()
+                boards.cards.push(card.clone())
+                boards = with_card(move boards, at, one.value.agent.text)
+            }
+            .Minion => { boards.boards[last].value.minion = .Some(who) }
+            .Mate => { boards.boards[last].value.captain = .Some(who) }
+        }
     }
     boards
 }
@@ -185,6 +194,31 @@ test "a captain or a minion that an older Clawban marked as settled gets in as l
     }
 }
 
+test "a token opens nothing once the boards name its agent for something else than it was made for" {
+    provide { std.sys.MemFs, std.sys.Random.Live, outside.CommonCrypto, outside.AppleHashes, files.NoNotes } {
+        let other: base.Id<base.of.Mission> = base.Id<base.of.Mission> { uuid: std.Uuid { hi: 7, lo: 7 } }
+        let away: base.Id<base.of.Board> = base.Id<base.of.Board> { uuid: std.Uuid { hi: 9, lo: 9 } }
+        for seat in [data.Seat.Minion, .MissionMate(MISSION)] {
+            let redactor: keys.Redactor = keys.Redactor.new()
+            let t: Tokens = Tokens.open(files.Folder.open("/boards/tokens")?, mut redactor)
+            let (agent, path) = t.issue(HOME, .Seat(seat), AT, mut redactor)?
+            t.activate(agent, block("block-1"))?
+            let hash: str = hash_of(std.sys.Fs.read_text(path)?)
+            for now in [data.Seat.Captain, .Minion, .MissionMate(MISSION), .MissionMate(other)] {
+                let found: Bearer = t.whose(hash, seated_at(HOME, .Some(now), "block-1", agent.text)?)
+                if now == seat { assert seat_in(found) == .Some(.Seat(seat)) } else { assert found == .Nobody }
+            }
+            assert t.whose(hash, with_card(seated_at(HOME, .None)?, 0, agent.text)) == .Nobody
+            // The same seat of another board, while its own is still there.
+            let elsewhere: data.Workspace = seated_at(away, .Some(seat), "block-1", agent.text)?
+            let home: json.Kept<data.Board> = elsewhere.boards[1].clone()
+            home.value.id = HOME
+            elsewhere.boards.push(home)
+            assert t.whose(hash, elsewhere) == .Nobody
+        }
+    }
+}
+
 test "a list or a token that iCloud hasn't brought can't be read, no token is made or ended over it, and it counts as soon as it is there" {
     let is_away: Shared<std.sync.Mutex<bool>> = Shared.new_mutex<bool>(true)
     defer Shared.release_mutex<bool>(move is_away)
@@ -242,10 +276,17 @@ priv fn follows_the_boards(now: Tokens, all: data.Workspace) needs { outside.Has
     let without: data.Workspace = all.clone()
     without.boards.retain({ b => b.value.id != listed_home() })
     assert now.whose(captain, without) == .Nobody && now.whose(card, without) == .Nobody
-    // On another card, on another board: its own is asked first, then the rest.
-    let moved: data.Workspace = with_card(all.clone(), 1, "cb_card")
-    moved.cards[0].value.agent = .None
-    assert seat_in(now.whose(card, moved)) is .Some(.Card(_))
+    // On another card than its own, or in a seat, which no agent in Rex comes to.
+    let other: data.Workspace = with_card(all.clone(), 1, "cb_card")
+    other.cards[0].value.agent = .None
+    let seated: data.Workspace = all.clone()
+    seated.cards[0].value.agent = .None
+    seated.boards[0].value.minion = .Some(json.keep(data.Coordinator { rex: pane_of("cb_card", "block-2"), started_at: AT, thread_id: thread_id("rex:c") }))
+    for boards in [other, seated] { assert now.whose(card, boards) == .Nobody }
+    // The user moved its card to another board: it keeps its card, and its first board.
+    let moved: data.Workspace = all.clone()
+    moved.cards[0].value.board_id = moved.boards[1].value.id
+    assert moved.boards[1].value.id != listed_home() && now.whose(card, moved) is .Pane { board, seat: .Card(_), .. } && board == listed_home()
 }
 
 test "a token whose end couldn't be written opens nothing all the same, also after a restart, and one still at work gets in" {

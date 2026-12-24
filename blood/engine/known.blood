@@ -42,7 +42,11 @@ fn known(boards: data.Workspace, token: Option<str>, block: Option<base.TextId<b
             .Nobody => .Nobody
         }
     }
-    if block is .Some(pane) && in_pane_of(boards, pane) is .Some((by, agent)) { return .Is { agent: .Some(agent), block: block.clone(), by, is_confined: true } }
+    if block is .Some(pane) && in_pane_of(boards, pane) is .Some((by, agent, is_settled)) {
+        // Not `.Agent` either, which may do more than whoever is on a card.
+        if is_settled { return .Nobody }
+        return .Is { agent: .Some(agent), block: block.clone(), by, is_confined: true }
+    }
     // A pane no board knows hides nothing of what the thread is.
     if thread is .Some(id) {
         if seat_by(boards, { who => data.same_thread(who.thread_id, id) }) is .Some((board, seat, _)) { return .Is { agent: .None, block: .None, by: caller_in(board, seat), is_confined: false } }
@@ -97,13 +101,22 @@ priv fn on_card(card: data.Card, id: base.TextId<base.of.Agent>) -> Option<(data
 }
 priv fn is_agent(pane: Option<json.Kept<data.RexPane>>, id: base.TextId<base.of.Agent>) -> bool { if pane is .Some(rex) { rex.value.agent_id == id } else { false } }
 
-/// Who works in a pane, by what the boards say of it.
-fn in_pane_of(boards: data.Workspace, block: base.TextId<base.of.RexBlock>) -> Option<(data.Caller, base.TextId<base.of.Agent>)> {
-    if seat_by(boards, { who => is_pane(who.rex, block) }) is .Some((board, seat, who)) && who.rex is .Some(pane) { return .Some((caller_in(board, seat), pane.value.agent_id.clone())) }
+/// Who works in a pane, by what the boards say of it, and whether that one is settled. Somebody at work there goes before a settled one.
+fn in_pane_of(boards: data.Workspace, block: base.TextId<base.of.RexBlock>) -> Option<(data.Caller, base.TextId<base.of.Agent>, bool)> {
+    let settled: Option<(data.Caller, base.TextId<base.of.Agent>, bool)> = .None
+    if seat_by(boards, { who => is_pane(who.rex, block) }) is .Some((board, seat, who)) && who.rex is .Some(pane) {
+        let is_settled: bool = seat is .MissionMate(_) && (who.settled ?? false)
+        let one = (caller_in(board, seat), pane.value.agent_id.clone(), is_settled)
+        if !is_settled { return .Some(one) }
+        settled = .Some(one)
+    }
     for card in boards.cards {
         if card.value.agent is .Some(agent) && is_pane(agent.value.rex, block) && agent.value.rex is .Some(pane) {
-            return .Some((.CardAgent { board: card.value.board_id, card: card.value.id }, pane.value.agent_id.clone()))
+            let is_settled: bool = agent.value.settled ?? false
+            let one = (data.Caller.CardAgent { board: card.value.board_id, card: card.value.id }, pane.value.agent_id.clone(), is_settled)
+            if !is_settled { return .Some(one) }
+            if settled.is_none() { settled = .Some(one) }
         }
     }
-    .None
+    settled
 }

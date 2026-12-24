@@ -198,12 +198,15 @@ pub fn Tokens.end_on(mut t: Tokens, board: base.Id<base.of.Board>, mut redactor:
 
 /// Whose token has this hash. Hashes are compared, which gives away nothing about a token.
 ///
-/// The list says only that there was such a token. Whether it works the boards say, at each call: its board is there, and one names its agent, who
-/// isn't settled. So one that ended works no more, whatever became of the list. An agent that no board names may be just starting. Nothing is ended here.
+/// The list says only that there was such a token. Whether it works the boards say, at each call: its board is there, and its agent, who isn't
+/// settled, is named where the token was made for: on that card, or in that seat of that board. Anywhere else it opens nothing: no agent in Rex changes
+/// its card or its seat. So one that ended works no more, whatever became of the list. An agent that no board names may be just starting. Nothing is
+/// ended here.
+///
+/// A card that the user moves to another board keeps its agent, and the token its first board: nobody reaches a further board by a card being moved.
 ///
 /// An entry with neither card, minion nor mission may be a captain's or a mission mate's: the list tells them apart only by the mission.
-/// So without a mission in its entry a token is the captain's only while the board names that agent as its captain. Whoever sat there before opens
-/// nothing any more, also in the same pane.
+/// Without a mission in its entry it is whichever of the two its board names.
 pub fn Tokens.whose(t: Tokens, hash: str, boards: data.Workspace) -> Bearer {
     for one in t.panes {
         let p: view PaneToken = one.value
@@ -212,16 +215,13 @@ pub fn Tokens.whose(t: Tokens, hash: str, boards: data.Workspace) -> Bearer {
         if !boards.boards.any({ b => b.value.id == p.board }) { return .Nobody }
         let .Some((by, is_settled)) = agent_named(boards, p.agent, p.card) else { return .NotYet }
         if is_settled { return .Nobody }
-        let seat: outside.PaneRole = match p.role {
-            .Card => if p.card is .Some(card) { .Card(card) } else { return .Nobody }
-            .Minion => .Seat(.Minion)
-            .Mate => if p.mission is .Some(mission) { .Seat(.MissionMate(mission)) } else {
-                match by {
-                    .MissionMate { board, mission } if board == p.board => .Seat(.MissionMate(mission))
-                    .Captain { board } if board == p.board => .Seat(.Captain)
-                    _ => return .Nobody
-                }
-            }
+        // The entry says only what it was made for.
+        let seat: outside.PaneRole = match (p.role, by) {
+            (.Card, .CardAgent { card, .. }) if p.card == .Some(card) => .Card(card)
+            (.Minion, .Minion { board }) if board == p.board => .Seat(.Minion)
+            (.Mate, .MissionMate { board, mission }) if board == p.board && (p.mission.is_none() || p.mission == .Some(mission)) => .Seat(.MissionMate(mission))
+            (.Mate, .Captain { board }) if board == p.board && p.mission.is_none() => .Seat(.Captain)
+            _ => return .Nobody
         }
         return .Pane { agent: p.agent.clone(), block, board: p.board, seat }
     }
