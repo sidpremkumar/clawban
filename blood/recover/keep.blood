@@ -113,7 +113,7 @@ pub fn Keep.begin(mut k: Keep, now: base.Moment, board: bool) -> Start needs { s
     let found: Result<Option<Vec<u8>>, files.Failed> = if k.folder is .Some(f) { try f.load_here("work.json", MOST_BYTES) } else { .Ok(.None) }
     let is_away = found is .Err(why) && why.why is .Away
     let read: Option<Work> = match found {
-        .Ok(.Some(bytes)) => if bytes.is_empty() { .Some(Work {}) } else { std.json.decode<Work>(std.text.from_utf8_lossy(bytes)) },
+        .Ok(.Some(bytes)) => if bytes.is_empty() { .Some(Work {}) } else { try std.json.decode<Work>(std.text.from_utf8_lossy(bytes)) },
         .Ok(.None) => .Some(Work {}),
         .Err(_) => .None,
     }
