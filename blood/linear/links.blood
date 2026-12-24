@@ -1,74 +1,28 @@
 /// Where a link opens: a page of Linear in its app, or in Donzo when that tracks the ticket; a pull request in the app the user picked.
 namespace linear
 
-priv fn is_number(text: str) -> bool { !text.is_empty() && std.bytes.of_str(text).all({ b => std.text.is_ascii_digit(b) }) }
-
-/// The parts of an address's path.
-priv fn parts_of(path: str) -> Vec<str> { [p.clone() for p in path.split("/") if !p.is_empty()] }
-
-/// The address that opens the same page in Linear's app. `.None` for one it can't show, such as the page of a sign-in, which Linear
-/// itself sends to the browser.
-fn app_url(url: str) -> Option<str> {
-    if !base.is_web(url) { return .None }
-    let at: std.url.Url = std.url.parse(url) ?? return .None
-    // From the path on, as it was written.
-    let start: u64 = (url.find("://") ?? 0) + 3
-    let from: u64 = start
-    while from < url.len() && url.byte(from) != '/' && url.byte(from) != '?' && url.byte(from) != '#' { from += 1 }
-    if url[start..from].contains("@") { return .None }
-    let rest: str = if from == url.len() || url.byte(from) != '/' { "/${url[from..]}" } else { url[from..].clone() }
-    let parts: Vec<str> = parts_of(at.path)
-    match at.host {
-        "linear.app" | "www.linear.app" => if parts == ["oauth", "authorize"] { .None } else { .Some("linear://linear.app$rest") }
-        "linear.review" | "www.linear.review" => if parts.len() >= 4 && parts[2] == "pull" && is_number(parts[3]) { .Some("linear://linear.app/review$rest") } else { .None }
-        _ => .None
-    }
-}
-
 /// The addresses in apps that a web address opens at, the best one first. `task` gives Donzo's task for a ticket. Whether an app takes
 /// one of them only the Mac knows, so an app that isn't there gives way to the next one, and all of them to the browser. A setting that
 /// this version doesn't know is unset by then.
-fn opens_at(url: str, links: data.SettingsLinks, task: |str| -> Option<str>) -> Vec<str> {
-    let out: Vec<str> = []
+fn opens_at(url: str, links: data.SettingsLinks, task: |str| -> Option<str>) -> data.Opening {
+    let out: data.Opening = data.Opening {}
     if !base.is_web(url) { return out }
-    if app_url(url) is .Some(app) {
+    if data.linear_app(url) is .Some(app) {
         if links.linear == .Some(.Browser) { return out }
-        if links.linear != .Some(.LinearApp) && data.issue_named(url) is .Some(ticket) && task(ticket) is .Some(id) { out.push(donzo_url(id)) }
-        out.push(app)
+        if links.linear != .Some(.LinearApp) && data.issue_named(url) is .Some(ticket) && task(ticket) is .Some(id) { out.apps.push(data.donzo_task(id)) }
+        out.apps.push(app)
         return out
     }
     let .Some((repo, number)) = data.pull_parts(url) else { return out }
-    let at: Option<str> = match links.pull_requests {
-        .Some(.Browser) => .None
-        .Some(.DonzoCode) => .Some("donzo-code://pr/$repo/$number")
-        .Some(.Custom) => filled(links.pull_request_template, url, repo, number)
-        .Some(.LinearApp) | .None => app_url("https://linear.review/$repo/pull/$number")
-    }
-    if at is .Some(app) { out.push(app) }
-    out
-}
-
-/// The user's own address for pull requests. `.None` for one that is no address, and for one of a file, which would open whatever it is.
-priv fn filled(template: str, url: str, repo: str, number: u64) -> Option<str> {
-    let parts: Vec<str> = repo.split("/")
-    // `{url}` comes last, for nothing in it is to be filled in.
-    let at: str = template.trim().replace("{owner}", parts[0]).replace("{repo}", parts[1]).replace("{number}", "$number").replace("{url}", escaped(url, ""))
-    let known: std.url.Url = std.url.parse(at) ?? return .None
-    if std.text.lower(known.scheme) == "file" { .None } else { .Some(at) }
-}
-
-/// Donzo leaves the colon in its tasks' names bare.
-priv fn donzo_url(task: str) -> str { "donzo://task/${escaped(task, "-_.~:")}" }
-
-/// With everything but letters, digits and those in `bare` escaped.
-priv fn escaped(text: str, bare: str) -> str {
-    let out: str = ""
-    for b in std.bytes.of_str(text) {
-        if std.text.is_ascii_alnum(b) || std.bytes.of_str(bare).contains(b) { out.push(std.text.from_utf8_lossy([b])) } else { out.push("%${HEX[(b / 16).to_u64()]}${HEX[(b % 16).to_u64()]}") }
+    out.by = links.pull_requests
+    match links.pull_requests {
+        .Some(.Browser) => {}
+        .Some(.DonzoCode) => { out.apps.push(data.donzo_code(repo, number)) }
+        .Some(.Custom) => { out.own = data.own_address(links.pull_request_template, url) }
+        .Some(.LinearApp) | .None => { if data.linear_app(data.in_linear(repo, number)) is .Some(app) { out.apps.push(app) } }
     }
     out
 }
-const HEX: [str; 16] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "C", "D", "E", "F"]
 
 /// Donzo's task for a ticket, from its own database, which is only read. `.None` too when Donzo isn't here or is writing: the link opens
 /// in Linear then. Someone is waiting for that, so it has half a second.

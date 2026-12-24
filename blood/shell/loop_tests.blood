@@ -202,3 +202,12 @@ test "a page that only a layout brings into view is loaded in the next turn, whi
         Native.page_keep(0, [])
     }
 }
+
+test "an address opens in the first app that takes it, and an app that fails with it ends the search" {
+    // What each app says, 0 for none that takes it, and how many are asked.
+    let cases: Vec<(Vec<u64>, bool, u64)> = [([0, 1, 1], true, 2), ([1, 1], true, 1), ([0, 0], false, 2), ([2, 1], false, 1), ([0, 2, 1], false, 2), ([], false, 0)]
+    for (says, opened, asked) in cases {
+        let (apps, seen): (Vec<str>, u64) = (["$n" for n in 0..says.len()], 0)
+        assert opens_first(apps, { app => seen += 1; says[(std.text.parse_u64(app) ?? 0)] }) == opened && seen == asked
+    }
+}

@@ -44,7 +44,7 @@ fn Window.leads_take(mut w: Window, what: Came) -> bool {
     let i = w.leads.find_index({ one => one.0 == n }) ?? return false
     let url = w.leads[i].1.clone()
     w.leads.retain { one => one.0 != n }
-    let apps: Vec<str> = if it is .Ok(held) && held.page is .Own(.Opens(all)) { all.clone() } else { [] }
+    let apps: Vec<str> = if it is .Ok(held) && held.page is .Own(.Opens(all)) { all.checked(url) } else { [] }
     w.chats.asks.push(if apps.is_empty() { .OpenWeb { url } } else { .OpenFirst { apps, url } })
     true
 }

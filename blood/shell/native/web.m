@@ -18,9 +18,11 @@ void shell_open_web(const uint8_t *url, size_t n) {
     else if (![space openURL:to]) NSBeep();
 }
 
-// An address that the settings lead to, in whichever app takes it. A file could be a program, so none is opened. 1 if it was opened.
+// An address that the settings lead to, in whichever app takes it. A file could be a program, so none is opened. 0 if no app takes
+// it, 1 if it was opened, 2 if that failed.
 uint64_t shell_open_app(const uint8_t *url, size_t n) {
     NSWorkspace *space = NSWorkspace.sharedWorkspace;
     NSURL *to = address(url, n);
-    return to.scheme.length && !to.isFileURL && [space URLForApplicationToOpenURL:to] && [space openURL:to];
+    if (!to.scheme.length || to.isFileURL || ![space URLForApplicationToOpenURL:to]) return 0;
+    return [space openURL:to] ? 1 : 2;
 }

@@ -27,5 +27,5 @@ pub layer Live: outside.Linear needs { outside.Web, outside.Secrets, outside.Pro
         if key_now()? is .Some(key) { gql_project(key, name, text, teams)? } else { mcp_project(session, name, text, teams)? }
     }
     fn who() -> str fails { outside.Failed } { if key_now()? is .Some(key) { gql_who(key)? } else { mcp_who(session)? } }
-    fn opens(url: str, links: data.SettingsLinks, home: str) -> Vec<str> { opens_at(url, links, { ticket => donzo_task(home, ticket) }) }
+    fn opens(url: str, links: data.SettingsLinks, home: str) -> data.Opening { opens_at(url, links, { ticket => donzo_task(home, ticket) }) }
 }

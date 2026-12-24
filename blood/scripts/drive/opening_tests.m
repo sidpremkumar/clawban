@@ -43,8 +43,8 @@ int main(void) { @autoreleasepool {
         (void)space;
         return [NSURL fileURLWithPath:[type conformsToType:UTTypeMovie] ? @"/Player.app" : [type conformsToType:UTTypeImage] ? @"/Viewer.app" : @"/Wrong.app"];
     });
-    play(@selector(openURL:), ^BOOL(id space, NSURL *url) { (void)space, (void)url; g_did = @"opened as it is"; return YES; });
-    __block bool has_t3 = true;
+    __block bool has_t3 = true, fails = false;
+    play(@selector(openURL:), ^BOOL(id space, NSURL *url) { (void)space, (void)url; g_did = @"opened as it is"; return !fails; });
     play(@selector(URLForApplicationWithBundleIdentifier:), ^NSURL *(id space, NSString *app) { (void)space; return has_t3 && [app isEqual:@"com.t3tools.t3code"] ? [NSURL fileURLWithPath:@"/T3.app"] : nil; });
     play(@selector(URLForApplicationToOpenURL:), ^NSURL *(id space, NSURL *url) { (void)space; return [@[@"linear", @"https", @"file"] containsObject:url.scheme] ? [NSURL fileURLWithPath:@"/Taker.app"] : nil; });
     for (NSString *url in @[@"https://example.com/a", @"HTTP://example.com", @"clawban://board/x", @"file:///usr/bin/true", @"javascript:1", @"https:a", @"x-man-page://ls", @""]) {
@@ -60,12 +60,13 @@ int main(void) { @autoreleasepool {
         g_failed += !ok, printf("%s %s %s T3 Code\n", ok ? "ok  " : "FAIL", url.UTF8String, there ? "with" : "without");
     }
     // An address in an app: opened only if one takes it, and never a file. It makes no sound, as the next one is tried then.
-    for (NSString *url in @[@"linear://linear.app/a", @"https://example.com/a", @"donzo://task/a", @"file:///usr/bin/true", @"FILE:///usr/bin/true", @"no address", @"/usr/bin/true", @""]) {
-        g_did = nil;
-        bool opened = shell_open_app((const uint8_t *)url.UTF8String, strlen(url.UTF8String)), wanted = [url hasPrefix:@"linear:"] || [url hasPrefix:@"https:"];
-        bool ok = opened == wanted && (wanted ? [g_did isEqual:@"opened as it is"] : !g_did);
-        g_failed += !ok, printf("%s in an app: %s\n", ok ? "ok  " : "FAIL", url.UTF8String);
+    for (int failing = 0; failing < 2; failing++) for (NSString *url in @[@"linear://linear.app/a", @"https://example.com/a", @"donzo://task/a", @"file:///usr/bin/true", @"FILE:///usr/bin/true", @"no address", @"/usr/bin/true", @""]) {
+        g_did = nil, fails = failing;
+        uint64_t came = shell_open_app((const uint8_t *)url.UTF8String, strlen(url.UTF8String));
+        bool wanted = [url hasPrefix:@"linear:"] || [url hasPrefix:@"https:"], ok = came == (wanted ? 1u + (unsigned)failing : 0u) && (wanted ? [g_did isEqual:@"opened as it is"] : !g_did);
+        g_failed += !ok, printf("%s in an app%s: %s\n", ok ? "ok  " : "FAIL", failing ? " that fails" : "", url.UTF8String);
     }
+    fails = false;
 
     NSFileManager *files = NSFileManager.defaultManager;
     NSString *dir = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
