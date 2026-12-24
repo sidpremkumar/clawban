@@ -313,9 +313,12 @@ test "whoever has the app quit, as macOS does when the Mac restarts, is heard wi
             // It still asks the user, or is about to end.
             assert l.quit == ends && Quits.waits(0) == 1
             if !ends {
+                // The user quits too while the question is open, from the menu bar. macOS goes on waiting for its one answer.
+                for ev in events[0..n] { l.route(0, ev) }
+                assert !l.quit && Quits.waits(0) == 1
                 l.seat.app.asks.push(.Stays)
                 l.do_asks()
-                assert Quits.waits(0) == 0
+                assert !l.quit && Quits.waits(0) == 0
             }
         }
         // For the tests after this one.

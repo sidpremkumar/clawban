@@ -164,6 +164,21 @@ test "a restart of the Mac waits for the answer about unsent words: Quit lets it
     assert !r.stays()
 }
 
+test "a second quit while the question is open asks nothing new, and Keep Writing says once that the app stays" {
+    let r = on_seven()
+    r.comments("Half a thought")
+    for _ in 0..2u64 {
+        assert !r.quits() && r.asks_about() == .Some(.Quit)
+        assert shell.App.asks(mut r.a).is_empty()
+    }
+    r.press("Keep Writing")
+    let said: u64 = 0
+    for ask in shell.App.asks(mut r.a) { if ask is .Stays { said += 1 } }
+    r.hear(.Minute)
+    assert said == 1 && !r.stays()
+    assert r.a.open && !r.a.is_over && r.asks_about() is .None && r.a.window.pulls.has_draft()
+}
+
 test "that the app stays has nothing to do with whether the window is saved: neither when a save is due, nor when one just went" {
     for quits in [false, true] {
         let r = on_seven()
