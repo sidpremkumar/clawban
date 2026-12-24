@@ -17,6 +17,8 @@ pub enum Msg {
     Page { slot: u32, it: kit.WebEvent }
     Missions { what: screens.missions.In }
     Inbox { what: screens.inbox.In }
+    /// New Session, or the form for a new board.
+    Making { what: MakingIn }
     /// A number key, which answers the question on show.
     MissionKey { key: ui.KeyIn, mods: ui.Mods, down: bool }
     /// A line of the item in the menu bar.
@@ -87,7 +89,10 @@ priv fn Mac.tell(mut a: Mac, move title: str, mut cmds: ui.Cmds<Msg>) {
 
 priv fn Mac.set_theme(mut a: Mac) {
     a.theme = kit.Theme.new(kit.Look.of(a.menu.mode, a.system.dark), .Mac, a.menu.zoom, a.system.contrast)
-    if a.open { a.window.inbox.screen.dress(a.theme) }
+    if a.open {
+        a.window.inbox.screen.dress(a.theme)
+        a.window.making.dress(a.theme)
+    }
 }
 
 priv fn Mac.show(mut a: Mac, move toast: kit.Toast, mut cmds: ui.Cmds<Msg>) { let _ = a.toasts.show(move toast, mut cmds, { what => .Toasts { what } }) }
@@ -97,6 +102,7 @@ fn Mac.reopen(mut a: Mac) {
     if !a.open {
         a.window.shows_chat(true)
         a.window.inbox.screen.dress(a.theme)
+        a.window.making.dress(a.theme)
     }
     a.open = true
 }
@@ -110,8 +116,13 @@ fn Mac.on_side(mut a: Mac, move what: sidebar.In, mut cmds: ui.Cmds<Msg>) {
     let asked = ui.Cmds.new<sidebar.In>()
     a.window.side.on(move what, mut asked)
     asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Side { what: move what } })) })
+    let makes = a.window.side.outs.view_of().any({ out => out is .NewBoard })
     let later = a.window.heed()
     if later != "" { a.not_yet(later, mut cmds) }
+    if makes {
+        let why = a.window.new_board(a.theme)
+        a.says_why(why, mut cmds)
+    }
 }
 
 fn Mac.on_panel(mut a: Mac, what: screens.captain.In, mut cmds: ui.Cmds<Msg>) {
@@ -135,6 +146,10 @@ fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
         .SyncLinear => {
             if a.window.board() is .Some(row) { a.window.act(.Board(.Sync { board: row.id })) }
             return
+        }
+        .NewTask | .NewBoard => {
+            let why = if it is .NewTask { a.window.new_session(.None, a.theme) } else { a.window.new_board(a.theme) }
+            return a.says_why(why, mut cmds)
         }
         // The cards that make the screens answer the others.
         _ => {
@@ -192,7 +207,7 @@ impl shell.App<Win, Msg> for Mac {
 
     fn page_html(a: Self, _win: Win, slot: u32) -> str { a.window.bridge.pages.web_html(slot) }
 
-    fn typed(_a: Self, _win: Win, slot: u32, move heard: kit.composer.Heard) -> Option<Msg> { .Some(if slot == SLOT { .Inbox { what: .Crew { what: .Typed { heard: move heard } } } } else { .Chat { it: .Typed { slot, heard: move heard } } }) }
+    fn typed(_a: Self, _win: Win, slot: u32, move heard: kit.composer.Heard) -> Option<Msg> { .Some(if slot == SLOT { .Inbox { what: .Crew { what: .Typed { heard: move heard } } } } else if slot == SESSION_SLOT { .Making { what: .Session { what: .Typed { heard: move heard } } } } else if slot == BOARD_SLOT { .Making { what: .Board { what: .Typed { heard: move heard } } } } else { .Chat { it: .Typed { slot, heard: move heard } } }) }
 
     fn update(mut a: Self, msg: Msg, mut cmds: ui.Cmds<Msg>) {
         a.changes += 1
@@ -205,6 +220,7 @@ impl shell.App<Win, Msg> for Mac {
                 a.window.bridge.bars = is.bars
                 a.window.missions.screen.bars = is.bars
                 a.window.inbox.screen.bars = is.bars
+                a.window.making.set_bars(is.bars)
                 a.window.chats.screen.set_bars(is.bars)
                 a.set_theme()
                 a.tell(std.mem.replace(mut a.notice, ""), mut cmds)
@@ -225,6 +241,7 @@ impl shell.App<Win, Msg> for Mac {
             .Page { slot, it } => { let _ = a.window.bridge.pages.heard(slot, it) }
             .Missions { what } => a.on_missions(what.clone(), mut cmds)
             .Inbox { what } => a.on_inbox(what.clone(), mut cmds)
+            .Making { what } => a.on_making(what.clone(), mut cmds)
             .MissionKey { key, mods, down } => a.window.missions.screen.key(key, mods, down)
             .Tray { what } => a.on_tray(what, mut cmds)
             .Quick { it } => a.on_quick(it, mut cmds)
@@ -261,6 +278,7 @@ impl shell.App<Win, Msg> for Mac {
                 a.open = false
                 a.window.shows_chat(false)
                 a.window.inbox.screen.leave()
+                a.window.making.leave()
             }
             .Reopened => a.reopen()
             .Link { url } => {
@@ -282,6 +300,7 @@ impl shell.App<Win, Msg> for Mac {
         if unready != "" { a.not_yet(unready, mut cmds) }
         let unopened = a.window.heed_inbox()
         if unopened != "" { a.not_yet(unopened, mut cmds) }
+        a.heed_making(mut cmds)
         if a.window.arrive() is .Some(toast) { a.show(toast, mut cmds) }
         if a.window.side.on is .Bridge && !(on is .Bridge) { a.show_bridge(mut cmds) }
         let later = a.window.heed_panel()
@@ -302,7 +321,7 @@ impl shell.App<Win, Msg> for Mac {
             // A key that is let go counts wherever it went down.
             .Key { win: .Main, key, mods, down } => if kit.digit(key, ui.Mods {}).is_some() && (!down || a.window.has_missions()) { .Some(.MissionKey { key, mods, down }) } else { .None }
             .Key { .. } => .None
-            .Folder { .. } => .None
+            .Folder { path, .. } => .Some(.Making { what: .Folder { path: path.clone() } })
             .Seen { win: .Quick, seen } => if seen { .Some(.Quick { it: .Seen }) } else { .None }
             .Seen { seen, .. } => .Some(.Chat { it: .Seen { seen } })
             .Picture { id, image, w, h, .. } => a.window.chats.pictured(id, .Some(image), w, h)
@@ -333,6 +352,7 @@ impl shell.App<Win, Msg> for Mac {
         if a.window.has_missions() && a.window.missions.screen.measured(scene, now_ns) { moved = true }
         if a.window.chats.screen.laid_out(scene) { moved = true }
         if a.window.inbox.screen.measured(scene, now_ns) { moved = true }
+        if a.window.making.measured(scene, now_ns) { moved = true }
         // The view came to where older entries are to be read.
         let had = a.window.orders.len()
         a.window.heed_chat(a.window.chats.screen.take())
@@ -342,7 +362,7 @@ impl shell.App<Win, Msg> for Mac {
     }
 
     /// The engine gets what a frame asked for only after the loop's wait, so there is none then. The loop takes each moment only once.
-    fn due(a: Self) -> Option<u64> { if !a.window.orders.is_empty() { .Some(a.window.asked) } else if a.window.has_missions() && a.window.missions.screen.next_due() is .Some(at) { .Some(at) } else { a.window.inbox.screen.next_due() } }
+    fn due(a: Self) -> Option<u64> { if !a.window.orders.is_empty() { .Some(a.window.asked) } else if a.window.has_missions() && a.window.missions.screen.next_due() is .Some(at) { .Some(at) } else if a.window.making.is_open() { a.window.making.next_due() } else { a.window.inbox.screen.next_due() } }
 }
 
 extern service Live {
@@ -380,6 +400,7 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
     let says = trouble.clone()
     while turn(mut l, mut s, { mut a =>
         a.window.hand_over(link)
+        a.window.making.mint()
         a.window.timings.hand_on(a.window.on_show(), ui.WindowHost.now_ns(), times)
         // A file that wasn't read is never written.
         if prefs is .Some(from) { says = a.window.save(held, from) }

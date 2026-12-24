@@ -17,7 +17,7 @@ priv fn Rig.has_cards(mut r: Rig, n: u64) {
     r.brings(.Board(number(n)), .Board(p))
 }
 priv fn Rig.items(mut r: Rig, rows: Vec<data.InboxRow>) { r.brings(.Inbox(.Some(number(1))), .Inbox(rows.clone())) }
-priv fn Rig.brings(mut r: Rig, move read: data.Read, move page: data.Page) {
+fn Rig.brings(mut r: Rig, move read: data.Read, move page: data.Page) {
     r.revision += 1
     r.came(.Page { it: data.Held { read: move read, revision: r.revision, page: move page } })
 }

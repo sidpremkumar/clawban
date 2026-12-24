@@ -18,6 +18,8 @@ priv const FOLDER: str = "folder"
     Box { slot: u32, order: kit.composer.Order }
     /// Something the user should still hear while the sheet goes.
     Say { text: str }
+    /// The user would rather have a new board. The sheet stays as it is.
+    Board
     Close
 }
 
@@ -42,6 +44,7 @@ pub enum In {
     NewLabel { what: kit.FieldIn }
     Scroll { what: kit.ScrollIn }
     Shut
+    Board
     Start
     Close
 }
@@ -114,6 +117,12 @@ pub fn Session.dress(mut s: Session, t: kit.Theme) {
     s.order()
 }
 
+/// Its window closes and the sheet stays: `dress` brings the box back with what was written in it.
+pub fn Session.leave(mut s: Session) {
+    s.draft.leave()
+    s.order()
+}
+
 /// Whether there is anything to lose when the sheet closes.
 pub fn Session.has_draft(s: Session) -> bool { !s.is_over && !s.draft.is_empty() }
 
@@ -157,8 +166,11 @@ pub fn Session.knows(mut s: Session, page: data.SettingsPage) {
     s.goes_on()
 }
 
-/// All boards, for which issues have a card already.
-pub fn Session.others(mut s: Session, cards: Vec<data.CardRow>) { s.taken = [(card.issue.clone() ?? "").clone() for card in cards if card.issue.is_some()] }
+/// The issue that the card would get, for the app to look whether another board has a card for it.
+pub fn Session.looks_for(s: Session) -> Option<str> { if s.is_over { .None } else { s.issue() } }
+
+/// Cards of other boards. The issues they have aren't linked a second time.
+pub fn Session.others(mut s: Session, cards: Vec<data.CardRow>) { for card in cards { if card.issue is .Some(id) && !s.taken.contains(id) { s.taken.push(id.clone()) } } }
 
 /// What came of an `Out.Ask`, or why nothing did, in words for the user.
 pub fn Session.heard(mut s: Session, what: data.Source, came: Result<Vec<data.Named>, str>) {
@@ -515,6 +527,7 @@ pub fn Session.on(mut s: Session, move input: In, mut cmds: ui.Cmds<In>) {
         }
         .Slug { .. } | .NewLabel { .. } => ()
         .Scroll { what } => s.list.on(what, mut cmds, { what => .Scroll { what } })
+        .Board => s.outs.push(.Board)
         .Close => return s.close()
     }
     s.goes_on()
