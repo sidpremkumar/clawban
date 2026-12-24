@@ -99,7 +99,8 @@ line here is open**, that is until every line says "merged".
 | Pull requests: their pages and lists | 8 | 6d | being built | 3,000 / 889 |
 | Quick add from the menu bar, with the board picked in it | 8 | 6e | merged | 234 / 152 |
 | Search and import | 8 | 6f | being built | 966 / 191 |
-| New Session: its window | 8 | 6a | not begun | 750 / 350 |
+| New Session: its sheet, from the prompt to the start | 8 | 6a | merged | – |
+| New Session: in the window, with the form for a board, skills after a slash, files and similar sessions | 8 | 6a | not begun | 350 / 150 |
 | New Session: the form for a board | 8 | 6g | merged | |
 | Worktrees, with Sweep | 8 | 6g | being built: all but the screen is there | 170 / 70 for the screen |
 | Mac notifications, what a click on one opens, the number in the Dock, and sounds | 8 | 6c | merged | 250 / 80 |
@@ -112,8 +113,11 @@ line here is open**, that is until every line says "merged".
 | Hangs of the window and slow frames are written to `logs/hangs.log` and `logs/perf.log` | 8 | 6e | merged | 277 / 162 |
 | A list scrolls also while the pointer is over a text field in it | 2 | Open | not begun | – |
 | The iPhone app | 9 | 6b | being built | 3,000 / 1,000 |
-| Rows of the missions, the Bridge and the chat go under each other where there is little room or large text | 9 | 6b | in PR #665 | 190 / 113 |
-| The iPhone app's UIKit view, its build and the tests that touch the screen | 9 | 6b | being built | 620 / 120 |
+| Rows of the missions, the Bridge and the chat go under each other where there is little room or large text | 9 | 6b | merged | 190 / 113 |
+| The iPhone app's UIKit view, its build and the tests that touch the screen | 9 | 6b | merged | 660 / 180 |
+| The iPhone app's build keeps what it needs of the TestFlight trial in `ios/app`, before step 12 removes the proofs | 9 | 6b | not begun | – |
+| A finger that is taken away as the iPhone app goes to the background lets go of what it pressed | 9 | 6b | not begun | – |
+| The body of a sheet scrolls where it is higher than its room, such as at the largest text or over a phone's keyboard; first those of the missions | 9 | 6b | in PR #678 | 40 / 50 |
 | What memory each restart after a fault leaves behind on the iPhone is measured | 9 | 6b | not begun | – |
 | What wasn't sent on the iPhone is there again after a fault, in a file that is private from the start | 9 | 6b | not begun | – |
 | VoiceOver reads the iPhone app and works its controls | 9 | 6b | not begun | – |

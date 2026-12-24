@@ -4,6 +4,23 @@ namespace screens.pick
 /// One thing to pick. `under` is what it belongs to: a heading where there is more than one.
 @derive(Eq) pub struct Row { pub id: str, pub words: str, pub under: str = "", pub chosen: bool = false, pub can_pick: bool = true }
 
+/// The rows as the entries of a menu, each with its row's id, which a heading hasn't. What rows belong to stands over them where there is
+/// more than one, or `always`.
+pub fn entries(rows: Vec<Row>, always: bool = false) -> Vec<(kit.MenuItem, Option<str>)> {
+    let heads: Vec<str> = []
+    for one in rows { if one.under != "" && !heads.contains(one.under) { heads.push(one.under.clone()) } }
+    let (out, under): (Vec<(kit.MenuItem, Option<str>)>, str) = ([], "")
+    for one in rows {
+        if one.under != under && (always || heads.len() > 1) { out.push((kit.MenuItem { label: one.under.clone(), disabled: true, group: out.len() > 0 }, .None)) }
+        under = one.under.clone()
+        out.push((kit.MenuItem { label: one.words.clone(), on: .Some(one.chosen), disabled: !one.can_pick }, .Some(one.id.clone())))
+    }
+    out
+}
+
+/// What the button of such a menu shows.
+pub fn chosen_of(rows: Vec<Row>) -> str { if rows.find({ one => one.chosen }) is .Some(one) { one.words.clone() } else { "Default" } }
+
 priv fn id_of(m: data.T3Model) -> str { "${m.provider}/${m.model}" }
 
 priv fn known(all: Vec<data.Named>, m: data.T3Model) -> Option<data.Named> { all.find({ one => one.id == id_of(m) }) }
