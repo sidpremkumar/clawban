@@ -121,10 +121,12 @@ int main(void) {
         Promised *link = promise(@[@"link.eml"]);
         link.elsewhere = true;
         uint64_t last = told;
+        NSUInteger kept = [disk contentsOfDirectoryAtPath:folder error:NULL].count;
         for (Promised *one in @[promise(@[]), promise(@[@".hidden"]), link]) {
             drop(box, @[one], nil), next(1), next(1);
             told = next(1), came = next(1);
             is("an app that fails, or writes a hidden file or a link, gives none", (came & 0xff) == WRITTEN && came >> 8 == told >> 8 && told != last && !files().count);
+            is("  and nothing of it stays", [disk contentsOfDirectoryAtPath:folder error:NULL].count == kept);
             last = told;
         }
         drop(box, @[promise(@[@"early.eml"])], nil), next(1), next(1);

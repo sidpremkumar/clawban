@@ -209,10 +209,9 @@ static NSURL *drop_folder(void) {
         if (over) return;
         over = true;
         Composer *c = box;
-        if (!c.window) {
-            if (folder) [NSFileManager.defaultManager removeItemAtURL:folder error:NULL];
-            return;
-        }
+        // Blood removes what it is told of. Without a file there, or a box, nobody would.
+        if (folder && (!c.window || !written.count)) [NSFileManager.defaultManager removeItemAtURL:folder error:NULL];
+        if (!c.window) return;
         [c.drops addObject:shell_paths(written)];
         [c tell:WRITTEN | number];
     };
@@ -230,6 +229,8 @@ static NSURL *drop_folder(void) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (over) {
                 if (there) [NSFileManager.defaultManager removeItemAtURL:at error:NULL];
+                // Only an empty one goes.
+                rmdir(folder.fileSystemRepresentation);
                 return;
             }
             if (there) [written addObject:at];
