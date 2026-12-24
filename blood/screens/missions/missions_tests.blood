@@ -738,14 +738,15 @@ test "the sentences count what they speak of" {
 
 test "the wheel over the field for an answer moves the missions" {
     let r = asking(true, 300.0)
-    let field = r.find("Your answer")
-    for from in 0..20u64 {
+    let field = ui.Id.none()
+    for from in 0..60u64 {
+        field = r.find("Your answer")
         if r.w.rect_of(field) is .Some(q) && q.h > 0.0 && q.y > 120.0 && q.y < 240.0 { break }
         r.a.s.list.to(from.to_f32() * 20.0)
         r.settle()
     }
     let (q, was) = (r.w.rect_of(field) ?? ui.Rect.zero(), r.a.s.list.offset())
-    std.test.assert_eq("DEBUG ${q.x} ${q.y} ${q.w} ${q.h} at $was of ${r.a.s.list.most()} ${field == ui.Id.none()}", q.h > 0.0, true)
+    assert q.h > 0.0
     r.input(.Wheel { x: q.x + 20.0, y: q.y + 10.0, dy: 8.0 })
     std.test.assert_eq("down", r.a.s.list.offset() - was, 8.0)
     r.input(.Wheel { x: q.x + 20.0, y: q.y + 10.0, dy: -8.0 })
