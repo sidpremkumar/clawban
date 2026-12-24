@@ -139,6 +139,21 @@ test "Return before the engine has answered opens what those words find, and a l
     assert r.places().is_empty() && r.says().contains("No matching agents.")
 }
 
+test "what changes while the user goes through the list leaves the picked line, wherever it is now" {
+    let r = rig()
+    r.finds("pier")
+    r.key(.Down)
+    let page = page_for("pier")
+    // The picked card has another title, and one more stands before it.
+    page.cards.insert(0, agent(9, "Mend the other pier"))?
+    page.plain[1].title = "Paint the long pier"
+    r.a.s.take("pier", page)
+    r.settle()
+    assert r.a.s.current() == .Some(2) && r.w.focused() == r.a.s.find.field_id() && r.says().contains("Paint the long pier")
+    r.key(.Enter)
+    assert r.places() == [Place.Card(id(6))]
+}
+
 test "a long list shows sixty agents, and more when asked or when the arrows get there" {
     let r = rig()
     r.finds("many")
