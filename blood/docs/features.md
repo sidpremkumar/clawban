@@ -1,9 +1,9 @@
 # What is still to be built
 
 Every feature the app still lacks, with who builds it and how far it is. **Step 12 of [the plan](../PLAN.md#12-qa) doesn't close while a
-line here is open**, that is until every line says "merged".
+line here is open**, that is until every line says "merged" or "not built".
 
-- **State** is one of: not begun, being built, in PR #n, merged. The PR that brings a feature changes its line; a line is never taken out.
+- **State** is one of: not begun, being built, in PR #n, merged, or not built with the reason, once that is decided. The PR that brings a feature changes its line; a line is never taken out.
 - **Owner** is the card that builds it. "Open" means that nobody has it yet.
 - **(A)** at the end of a feature, **A:** in front of it, or **A** beside "not begun", means that somebody who uses the app daily would miss it or lose work, and **(B)** or **B:** is the rest. A is built first.
 - **Lines** are estimates, product / tests, made before the work. A dash means that nobody has counted. The plan's budget is what counts.
@@ -54,7 +54,7 @@ line here is open**, that is until every line says "merged".
 | A name of a card or a column that is half typed is saved before the app quits. **Has to be in before anyone uses this on real data** | 8 | 6h | in PR #742 | 1 / 10 |
 | The saved Grafana token is used once you confirm its address. **Has to be in before anyone uses this on real data** | 8 | 6h | in PR #742 | 40 / 110 |
 | A: how T3 Code, Rex, Linear and Grafana are doing is asked by itself: at the start, every five minutes while the app is seen, and when the list in the sidebar opens. Now only a button in Settings asks, so the sidebar, the lines over a board and the offer of Rex know nothing until then | 8 | 6h | in PR #742 | 75 / 270 |
-| B: the sidebar's list of services leaves out T3 Code where only Rex is used and Rex where it is off, and says how long ago Linear synced, or why it didn't | 8 | Open | not begun | 25 / 20 |
+| B: the sidebar's list of services leaves out T3 Code where only Rex is used and Rex where it is off, and says how long ago Linear synced, or why it didn't | 8 | 6g | in PR #NEXT | 45 / 55 |
 | B: the board list of Quick add shows each board's icon | 8 | 6h | not begun | 10 / 5 |
 | B: the agents in the menu of the menu bar item have their state beside their name; now they are grouped by it | 8 | 6h | not begun | 10 / 5 |
 | B: a right click on a pull request in the board's list offers its labels, as in the list of all pull requests | 8 | 6h | not begun | 40 / 25 |
@@ -219,9 +219,9 @@ line here is open**, that is until every line says "merged".
 | B: opening what a notification is about takes the others that lead to the same place out of Notification Center | 8 | 6f | not begun | 20 / 25 |
 | B: macOS is asked to allow notifications at the first start, so that the first one isn't lost to the question; now it is asked when the first one comes, or at a press | 8 | 6f | not begun | 5 / 10 |
 | B: with no board at all, the window offers New Board and Getting Started, and Rex on a Mac that has Rex and no T3 Code | 8 | 6a | being built: B | – |
-| B: Choose Image… in a board's settings opens the dialog for its icon; until then a word says that it can't yet | 8 | 6g | not begun | – |
-| B: Check Again in the settings has Clawban look at its own files once more; until then a word says that it can't yet | 8 | 6g | not begun | – |
-| B: where there are no boards yet, a copy of the boards of a Clawban from before can be chosen and imported, and the reason is said when it can't | 8 | Open | not begun | – |
+| B: Choose Image… in a board's settings opens the dialog for its icon | 8 | 6g | merged | – |
+| B: Check Again in the settings has Clawban look at its own files once more | 8 | 6g | merged | – |
+| B: where there are no boards yet, a copy of the boards of a Clawban from before can be chosen and imported, and the reason is said when it can't | 8 | 6g | not built: it would take only the very first app's `store.json`, and that import was decided against. Clawban changes nothing in such a folder and says which version to open once first | – |
 | New Session: its sheet, from the prompt to the start | 8 | 6a | merged | – |
 | New Session: in the window, with the form for a board beside it | 8 | 6a | merged | – |
 | New Session and the form for a board: what is typed is there again after a fault, and the same card never starts twice | 8 | 6a | merged | 80 / 50 |
