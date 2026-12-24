@@ -215,22 +215,36 @@ priv fn NextBar.facts(b: NextBar, tier: Tier, t: kit.Theme) -> Vec<Group> {
     out
 }
 
-/// The first that fits in `wide` points, or the narrowest.
-priv fn NextBar.tier(b: NextBar, mut v: ui.View<NextIn>, wide: f32, t: kit.Theme) -> Tier {
+/// The two ends in the first tier that fits in `wide` points. Where not even the narrowest does, whole parts go, what matters least
+/// first; what the first card needs and a failed sync stay.
+priv fn NextBar.ends(b: NextBar, mut v: ui.View<NextIn>, wide: f32, t: kit.Theme) -> (Tier, Vec<Group>, Vec<Group>) {
     for tier in [Tier.Full, Tier.Compact] {
-        // The two ends need air between them.
-        if wide_of(mut v, b.lead(tier, t), tier.gap(), t) + wide_of(mut v, b.facts(tier, t), tier.gap(), t) + tier.gap() * 2.0 + 2.0 * PAD <= wide { return tier }
+        let (lead, facts) = (b.lead(tier, t), b.facts(tier, t))
+        if fits(mut v, lead, facts, tier, wide, t) { return (tier, move lead, move facts) }
     }
-    .Narrow
+    let (lead, facts) = (b.lead(.Narrow, t), b.facts(.Narrow, t))
+    // "3 working" is still there when "12 open" isn't.
+    if !fits(mut v, lead, facts, .Narrow, wide, t) { facts[0].pieces.truncate(1) }
+    for key in ["counts", "more", "inbox"] {
+        if fits(mut v, lead, facts, .Narrow, wide, t) { break }
+        if key != "inbox" || lead.len() > 1 { lead.retain { part => part.key != key } }
+        facts.retain { part => part.key != key }
+    }
+    (.Narrow, move lead, move facts)
+}
+
+/// The two ends need air between them.
+priv fn fits(mut v: ui.View<NextIn>, lead: [Group], facts: [Group], tier: Tier, wide: f32, t: kit.Theme) -> bool {
+    wide_of(mut v, lead, tier.gap(), t) + wide_of(mut v, facts, tier.gap(), t) + tier.gap() * 2.0 + 2.0 * PAD <= wide
 }
 
 /// The line, `wide` points wide. `key` is the last part of `b.at`.
 pub fn draw_next(mut v: ui.View<NextIn>, key: str, b: NextBar, wide: f32, t: kit.Theme) {
-    let tier = b.tier(mut v, wide, t)
+    let (tier, lead, facts) = b.ends(mut v, wide, t)
     let h = t.bar(.Telemetry)
     v.stack(key, ui.Box { w: .Fill, h: kit.pt(h), style: v.style(ui.Style { bg: .Some(t.color(.Canvas)), clip_children: true }) }) { mut v =>
         v.describe(0, "What needs you")
-        for (end, parts, side) in [("lead", b.lead(tier, t), ui.Justify.Start), ("facts", b.facts(tier, t), .End)] {
+        for (end, parts, side) in [("lead", lead, ui.Justify.Start), ("facts", facts, .End)] {
             v.row(end, ui.Box { w: .Fill, h: .Fill, gap: tier.gap(), align: .Center, justify: side, pad: ui.Insets.xy(PAD, 0.0) }) { mut v => for part in parts { draw_part(mut v, part, t) } }
         }
         v.col("under", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
