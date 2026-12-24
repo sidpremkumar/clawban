@@ -58,6 +58,9 @@ NSMenu *shell_make_menu(const uint8_t *text, size_t len, ShellMenus *target);
 // Has the slots in dialogs asked first for the clicks (slots.m).
 void shell_slots_raise(NSWindow *window);
 
+// Whether a view in one of the window's slots has its keyboard (slots.m).
+bool shell_slot_typed(NSWindow *window);
+
 // Gives the keyboard to Blood's own view (composer.m).
 bool shell_keys_to_blood(NSWindow *window);
 

@@ -91,6 +91,22 @@ test "a sweep takes what the user ticked, one after the other, and says why the 
     assert others.failed.len() == 1 && others.failed[0].1.fault == .Refused && others.asked.len() == 1 && swept(others)?.0 is .Refused(_)
 }
 
+test "the user allows a repository's commands on each board: a sweep over two repositories runs them only for the one in Rex" {
+    let boards: data.Workspace = if with_agent(true, .Git, .Some(true))? is .Everything(all) { all.clone() } else { data.Workspace {} }
+    boards.boards[0].value.t3 = .Some(json.keep(data.T3Workspace { project_id: base.TextId<base.of.Project> { text: "p" }, project_title: "Patch", workspace_root: "/work/patch" }))
+    let picks: Vec<data.SweepPick> = [data.SweepPick { path: POND.clone() }, data.SweepPick { path: TREE.clone() }]
+    // Whose worktree the second one is: T3 Code's repository, or one that git doesn't name.
+    for project in ["/work/patch", ""] {
+        let known: outside.Known = trees()
+        known.worktrees = [tree(), tree(POND, "pond")]
+        known.links = [(POND.clone(), POND.clone(), "/work/garden"), (TREE.clone(), TREE.clone(), project.clone())]
+        let (reply, removed) = swept(does_on(.Everything(boards.clone()), [sweeping(picks)], known)?)?
+        assert reply == did(data.Swept { gone: [POND.clone(), TREE.clone()] }) && removed.len() == 2
+        assert removed[0].starts_with("repos.remove $POND ") && removed[0].ends_with(" with steps")
+        assert removed[1].starts_with("repos.remove $TREE ") && !removed[1].ends_with(" with steps")
+    }
+}
+
 test "a pane at work keeps its worktree when the boards have nothing but its bare id" {
     let who: base.TextId<base.of.Thread> = base.TextId<base.of.Thread> { text: "01a2726e-b61e-7f43-9f7e-50d7a73c0b42" }
     let at_first = base.Moment { ms: 0 }
