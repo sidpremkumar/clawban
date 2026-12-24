@@ -28,6 +28,8 @@ line here is open**, that is until every line says "merged".
 | Copies of pasted pictures that no message needs are cleared when the engine starts. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | merged | – |
 | Filing an agent's thread away while its forks stay | 6 | 6e | in review | – |
 | Titles in the notes to a captain, a minion or a mission's mate are one line and cut. **Has to be in before anyone uses this on real data** | 6 | 6e | in review | – |
+| Comments of an issue are marked as such for a card's agent | 6 | 6e | being built | – |
+| A sentence goes before the handoff that a new captain, minion or mission's mate gets | 6 | 6e | being built | – |
 | The first start in the folder of an older Clawban: a copy first, nothing old goes out by itself, and the way back. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | merged | – |
 | An engine that keeps dying: when it isn't started again, a quiet start, and why one didn't start. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | in review | – |
 | The copy of an older Clawban's files is whole or there is none: one that iCloud hasn't brought to this Mac has the start refused, by its name, before anything is written. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | in review | – |
