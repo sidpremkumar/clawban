@@ -291,7 +291,7 @@ test "the page that was drawn for an item stands in it, whole when the user want
     assert r.says().contains("Show less")
     assert r.a.s.pages.heard(7, .Link { url: "clawban://board/1" })
     assert r.asked() == "" && r.a.s.pages.outs == [.Follow { url: "clawban://board/1" }]
-    r.does({ mut s, mut cmds => s.on(.Step { down: true }, mut cmds) })
+    r.does({ mut s, mut cmds => s.on(.Find { what: .Step { by: .Down } }, mut cmds) })
     assert r.pages() == "<p>Sea</p>" && !r.says().contains("Show less")
     r.key(.Down)
     assert r.pages() == "" && !r.says().contains("Page:")
