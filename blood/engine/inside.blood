@@ -77,7 +77,7 @@ fn Server.opens(mut s: Server, at: data.Place) -> data.Reply needs { std.sys.Clo
     if !s.has_app() { return .Refused(data.Refused { why: "Clawban isn't open on this Mac, so it showed nothing." }) }
     if s.owner.is_dry_run { return .Did(data.Answer { made: [], notes: [], dry_run: .Some(true) }) }
     let now: u64 = std.sys.Clock.now()
-    if s.led is .Some(last) && now < last + LED_NS { return .Refused(data.Refused { why: "Clawban was just opened for the user, so it wasn't again. Give the user the link instead." }) }
+    if (if s.led is .Some(last) { now < last + LED_NS } else { false }) { return .Refused(data.Refused { why: "Clawban was just opened for the user, so it wasn't again. Give the user the link instead." }) }
     s.led = .Some(now)
     s.wishes += 1
     s.owner.say(.Wished { number: s.wishes, wish: .ComeForward(at.clone()) })
