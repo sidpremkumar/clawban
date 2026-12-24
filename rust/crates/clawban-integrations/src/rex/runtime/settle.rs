@@ -13,7 +13,7 @@ use clawban_domain::pr::PrDetails;
 use super::{RexRuntime, failed, pane_of};
 use crate::rex::audit::Entry;
 use crate::rex::models;
-use crate::worktree::{Confirmed, Policy, RemoveOptions, Target, WorktreeError};
+use crate::worktree::{Confirmed, Policy, RemoveOptions, Target, Violation, WorktreeError};
 
 /// How many times to look whether a closed pane is gone.
 const EXIT_LOOKS: u32 = 8;
@@ -50,7 +50,7 @@ pub struct SettleOptions {
 
 impl RexRuntime {
     /// Closes an agent's pane and removes its worktree if asked to. Whatever stands in the way of the removal is found
-    /// before the pane is closed, and everything is checked again after.
+    /// before the pane is closed, and everything is checked again after. The worktree stays until the pane is gone.
     pub fn settle_with(
         &self,
         agent: &CardAgent,
@@ -59,7 +59,7 @@ impl RexRuntime {
         let rex = pane_of(agent.rex.as_ref())?;
         let client = &self.parts.client;
         let panes = client
-            .inspect(&rex.session_id)
+            .inspect_readable(&rex.session_id)
             .ok()
             .and_then(|inspection| Some(inspection.window_of(&rex.block_id)?.blocks.len()))
             .unwrap_or_else(|| rex.pane_count.unwrap_or(1) as usize);
@@ -94,16 +94,19 @@ impl RexRuntime {
             known_prs: &remove.known_prs,
         };
         // The agent itself is still in there.
-        let before = worktrees.check(&target).once_left();
+        let mut before = worktrees.check(&target).once_left();
         if !before.is_safe() {
             return Err(failed(before.into_error()));
         }
         let _ = client.close(&rex.session_id, &rex.block_id);
-        self.wait_until_gone(&rex.session_id, &rex.block_id);
+        if !self.wait_until_gone(&rex.session_id, &rex.block_id) {
+            let why = "the agent may still be running in Rex".to_owned();
+            before.violations.push(Violation::OccupantsUnknown(why));
+            return Err(failed(before.into_error()));
+        }
         let how = RemoveOptions {
             approve_clove_steps: remove.approve_clove_steps,
             keep_forks: remove.keep_forks,
-            force: false,
         };
         worktrees
             .remove(&target, how, Confirmed::by_user(path))
@@ -112,18 +115,22 @@ impl RexRuntime {
         Ok(())
     }
 
-    /// Waits a moment for a closed pane to be gone.
-    pub(super) fn wait_until_gone(&self, session: &RexSessionId, block: &RexBlockId) {
+    /// Waits a moment for a closed pane to be gone. `false` when it is still there, or Rex doesn't say.
+    #[must_use]
+    pub(super) fn wait_until_gone(&self, session: &RexSessionId, block: &RexBlockId) -> bool {
         for look in 0..EXIT_LOOKS {
             if look > 0 {
                 thread::sleep(self.exit_poll);
             }
-            let inspection = self.parts.client.inspect(session);
-            // An error means the session is gone too.
-            if inspection.map_or(true, |inspection| inspection.window_of(block).is_none()) {
-                return;
+            let is_gone = match self.parts.client.inspect(session) {
+                Ok(inspection) => inspection.window_of(block).is_none(),
+                Err(error) => error.is_session_missing(),
+            };
+            if is_gone {
+                return true;
             }
         }
+        false
     }
 
     /// Lets go of an agent whose pane goes on without Clawban.

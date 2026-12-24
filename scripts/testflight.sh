@@ -6,7 +6,7 @@
 # - Version: <major.minor>.<n>, n one higher than the newest upload to App Store Connect (1.0.1, 1.0.2, ...).
 #   major.minor is MARKETING_VERSION on the ClawbanIOS target in project.yml. Build number = commit count of HEAD.
 # - Signing: "Apple Distribution" from the login keychain + the "Clawban iOS App Store" profile, which
-#   scripts/ios-signing.py creates/renews through the App Store Connect API.
+#   clawban-xtask ios-signing creates/renews through the App Store Connect API.
 # - Credentials: the App Store Connect API key env file on the build Mac (never in GitHub):
 #   $CLAWBAN_ASC_ENV, default ~/.donzo-release/env (DONZO_ASC_KEY_ID / _ISSUER_ID / _KEY_PATH).
 # - After a successful upload it tags HEAD ios-build-<n> and pushes the tag; scripts/ci-ios-plan.sh diffs against it.
@@ -14,6 +14,7 @@
 # Usage: scripts/testflight.sh
 #   ARCHIVE_ONLY=1   stop after the archive (no upload, no tag)
 #   NO_TAG=1         upload but don't tag
+#   NO_WAIT=1        upload and tag, then exit without waiting 15-20 min for Apple TestFlight processing
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p build/ios
@@ -27,15 +28,15 @@ auth=(-allowProvisioningUpdates -authenticationKeyPath "$DONZO_ASC_KEY_PATH"
       -authenticationKeyID "$DONZO_ASC_KEY_ID" -authenticationKeyIssuerID "$DONZO_ASC_ISSUER_ID")
 
 if [ -n "${ARCHIVE_ONLY:-}" ]; then
-  python3 -I scripts/ios-signing.py --signing-only
+  rust/scripts/xtask.sh ios-signing --signing-only
 else
-  python3 -I scripts/ios-signing.py
+  rust/scripts/xtask.sh ios-signing
 fi
 
 build="$(git rev-list --count HEAD)"
 base="$(awk '/^  ClawbanIOS:/{t=1} t && /MARKETING_VERSION:/{gsub(/["[:space:]]/, "", $2); print $2; exit}' project.yml)"
 [[ "$base" =~ ^[0-9]+\.[0-9]+$ ]] || { echo "error: ClawbanIOS MARKETING_VERSION should be major.minor, got '$base'" >&2; exit 1; }
-version="$(python3 -I scripts/testflight-status.py --next-version "$base")"
+version="$(rust/scripts/xtask.sh testflight-status --next-version "$base")"
 echo "Clawban iOS $version ($build)"
 rust/scripts/build-ios-xcframework.sh
 xcodegen generate
@@ -78,4 +79,6 @@ if [ -z "${NO_TAG:-}" ]; then
   git push -f origin "refs/tags/$tag" || echo "warning: couldn't push $tag; the next CI run will rebuild" >&2
 fi
 
-python3 -I scripts/testflight-status.py "$build"
+if [ -z "${NO_WAIT:-}" ]; then
+  rust/scripts/xtask.sh testflight-status "$build"
+fi

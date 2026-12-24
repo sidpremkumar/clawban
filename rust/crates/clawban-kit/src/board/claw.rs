@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use rune::{Beat, Color, Easing, El, Live, LoopSpec, Sequence, Shape, Spring, el};
 
 use super::dent;
-use crate::effects::CALM;
+use crate::effects::{CALM, claw_arms};
 use crate::theme::{Theme, ThemeColor};
 
 /// The mark's lines are laid out in a box this size, y down.
@@ -19,7 +19,7 @@ const SPREAD: f32 = 0.42;
 const ARM: [[f32; 2]; 3] = [[0.0, 0.0], [4.2, 4.6], [0.6, 12.0]];
 /// The left and the right arm's shoulders are this far from the middle, and this far down.
 const SHOULDER: [f32; 2] = [3.0, 9.0];
-const SIDES: [f32; 2] = [-1.0, 1.0];
+pub(crate) const SIDES: [f32; 2] = [-1.0, 1.0];
 
 /// How open the claw stays around a card: the card keeps the fingers from closing.
 pub const HOLDING: f32 = 0.35;
@@ -34,7 +34,10 @@ pub const PIVOT_ABOVE: f32 = SIZE + CABLE - GRIP;
 /// SwiftUI's spring for the claw closing on a card, and opening.
 pub(crate) const GRAB: Spring = Spring::from_response(0.28, 0.62);
 
-fn angle(side: f32, open: f32) -> f32 {
+/// How long the claw on a card takes to open and close once.
+pub(crate) const GRAB_SECONDS: f64 = 1.5;
+
+pub(crate) fn angle(side: f32, open: f32) -> f32 {
     -side * open * SPREAD
 }
 
@@ -51,6 +54,13 @@ pub fn arms(open: f32) -> [[[f32; 2]; 3]; 2] {
             ]
         })
     })
+}
+
+/// One closed arm in the mark's box, from its shoulder to its tip, and the shoulder it turns about.
+pub(crate) fn closed_arm(side: f32) -> ([[f32; 2]; 3], [f32; 2]) {
+    let shoulder = [BOX / 2.0 + side * SHOULDER[0], SHOULDER[1]];
+    let line = ARM.map(|[x, y]| [shoulder[0] + side * x, shoulder[1] + y]);
+    (line, shoulder)
 }
 
 /// Where the fingers press, left and right of the card's middle.
@@ -83,14 +93,14 @@ fn head(size: f32, color: Color) -> El {
 
 /// One closed arm, which turns about its shoulder.
 fn arm(size: f32, side: f32, color: Color) -> El {
-    let shoulder = [BOX / 2.0 + side * SHOULDER[0], SHOULDER[1]];
+    let (line, shoulder) = closed_arm(side);
     el().absolute(0.0, 0.0)
         .size(size, size)
         .origin(shoulder[0] / BOX, shoulder[1] / BOX)
         .shape_with(move |[w, _], _| {
             let u = w / BOX;
-            let at = |[x, y]: [f32; 2]| [(shoulder[0] + side * x) * u, (shoulder[1] + y) * u];
-            Shape::new().stroke(ARM.map(at), LINE * u, color)
+            let line = line.map(|[x, y]| [x * u, y * u]);
+            Shape::new().stroke(line, LINE * u, color)
         })
 }
 
@@ -99,7 +109,7 @@ fn arm(size: f32, side: f32, color: Color) -> El {
 pub fn agent_claw(color: ThemeColor, size: f32, working: bool) -> El {
     static GRABS: LazyLock<[Vec<Beat>; 2]> = LazyLock::new(|| {
         SIDES.map(|side| {
-            [(0.0, 0.0), (0.75, 1.0), (1.5, 0.0)]
+            [(0.0, 0.0), (GRAB_SECONDS / 2.0, 1.0), (GRAB_SECONDS, 0.0)]
                 .map(|(at, open)| {
                     Beat::new(at)
                         .rotate(angle(side, open))
@@ -109,6 +119,10 @@ pub fn agent_claw(color: ThemeColor, size: f32, working: bool) -> El {
         })
     });
     let ink = color.color();
+    let claw = el().size(size, size).shrink_by(0.0).a11y_hidden();
+    if let Some(arms) = working.then(|| claw_arms(ink, size)).flatten() {
+        return claw.child(head(size, ink)).child(arms);
+    }
     let arms = SIDES.iter().zip(GRABS.iter()).map(|(side, beats)| {
         let arm = arm(size, *side, ink);
         if working {
@@ -117,11 +131,7 @@ pub fn agent_claw(color: ThemeColor, size: f32, working: bool) -> El {
             arm
         }
     });
-    el().size(size, size)
-        .shrink_by(0.0)
-        .a11y_hidden()
-        .children(arms)
-        .child(head(size, ink))
+    claw.children(arms).child(head(size, ink))
 }
 
 /// How open a carrying claw is, as live values its arms follow.

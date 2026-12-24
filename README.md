@@ -208,6 +208,7 @@ Screenshots use the demo board: `open -n Clawban.app --args --demo`.
 2. **Linear**: Settings (⌘,) → **Sign in with Linear**. It signs in through Linear's MCP server (mcp.linear.app) in your browser, so there's no API key to create. Its tokens only work on the MCP server, so a signed-in Clawban talks to Linear through the server's tools. They have no archive tool, so deleting a card moves its issue to Canceled. States come without Linear's colors or exact order, so columns follow the state types (Triage → Backlog → Todo → started → Done → Canceled). A personal API key still works ("Use a personal API key instead") and uses the GraphQL API with none of those limits. Both are saved in `~/Library/Application Support/Clawban/secrets.json` (mode 0600), so they survive updates whatever they are signed with; a key saved in the Keychain by an older version is moved there on first use.
 3. **T3 Code**: keep it running. Clawban uses its CLI (`~/.t3/bin/t3`) and reads its state database read-only. To settle threads, connect in Settings → T3 Code (a limited loopback session; the token lives in `~/Library/Application Support/Clawban/t3-token`).
 4. **Rex Runtime (optional)**: run Claude Code, Codex, or Antigravity (`agy`) directly in [Rex](https://rex.app) terminal panes with optional [Clove](https://clove.fast) copy-on-write worktrees. Off by default with zero impact on T3 boards. Enable in **Settings → Rex Runtime** — see [docs/rex-runtime.md](docs/rex-runtime.md) for Remote Control, signed hooks, Codex `/hooks` trust, and troubleshooting.
+5. **Hex (optional)**: local voice dictation and no-bot meeting transcription with [Hex](https://anoma.ly/hex/). Off by default with zero background probes. Enable in **Settings → Integrations → Hex** to add a microphone dictation button to Captain chat and New Session composers, show Hex status in the Integrations popover, and register `hex mcp` with Claude Code, Codex, and Antigravity.
 
 Data lives in `~/Library/Application Support/Clawban/workspace.json`. The app updates itself: Settings → Updates.
 
@@ -236,7 +237,7 @@ A development build keeps its boards in `~/Library/Application Support/Clawban-R
 Where things live:
 
 - `crates/clawban-domain/`: the types and the rules, without files or network. `clawban-store/`: the files on disk.
-- `crates/clawban-integrations/`: Linear, GitHub, T3 Code, Rex, Clove and Grafana. `clawban-engine/`: sync, starting and watching agents, the Inbox, notifications.
+- `crates/clawban-integrations/`: Linear, GitHub, T3 Code, Rex, Clove, Grafana and Hex. `clawban-engine/`: sync, starting and watching agents, the Inbox, notifications.
 - `crates/clawban-mcp/`, `bins/clawban-mcp-bridge/`: the MCP tools and the stdio bridge.
 - `crates/clawban-kit/`: shared components. `apps/mac/src/screens/`: one folder per screen. `apps/ios/`: Clawban for iPhone ([docs/ios.md](docs/ios.md)).
 

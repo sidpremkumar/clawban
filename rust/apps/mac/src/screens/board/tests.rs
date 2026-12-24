@@ -465,6 +465,9 @@ fn a_card_that_moves_on_its_own_is_carried_and_the_flight_ends() {
     assert!(due(&rig).is_some(), "the claw set off");
     for _ in 0..600 {
         rig.rt.frame(1.0 / 60.0);
+        if due(&rig).is_none() {
+            break;
+        }
     }
     assert_eq!(due(&rig), None, "and came home");
     assert!(cards(rig.app(), to).contains(&card));
@@ -500,8 +503,10 @@ fn the_minutes_rest_in_a_hidden_window_and_are_made_up_for_once() {
     };
     assert!(is_due_in(&mut rig, 61.0));
     rig.update(|app, tx| app.show_window(false, tx));
-    for _ in 0..60 * 60 {
-        rig.rt.frame(1.0);
+    // Match a covered window's gap: advance the logical clock across an hour in 5-minute steps without ticking
+    // headless spinners at 30 fps for 3,600 virtual seconds.
+    for _ in 0..12 {
+        rig.rt.frame_after_gap(300.0);
     }
     assert!(!is_due_in(&mut rig, 0.0));
     rig.update(|app, tx| app.show_window(true, tx));

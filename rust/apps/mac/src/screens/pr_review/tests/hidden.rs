@@ -63,10 +63,23 @@ fn show(rig: &mut Rig, is_visible: bool) {
     rig.update(|app, tx| app.show_window(is_visible, tx));
 }
 
-/// So many seconds on the window's clock.
+/// So many seconds on the window's clock, without ticking headless spinners 30 times per virtual second.
 fn pass(rig: &mut Rig, seconds: usize) {
-    for _ in 0..seconds {
-        rig.rt.frame(1.0);
+    let mut remaining = seconds;
+    while remaining > 0 {
+        let step = remaining.min(5);
+        rig.rt.frame_after_gap(step as f64);
+        remaining -= step;
+    }
+}
+
+/// While the window is hidden nothing polls, so coarse covered-window gaps advance the clock an hour in 12 frames.
+fn pass_hidden(rig: &mut Rig, seconds: usize) {
+    let mut remaining = seconds;
+    while remaining > 0 {
+        let step = remaining.min(300);
+        rig.rt.frame_after_gap(step as f64);
+        remaining -= step;
     }
 }
 
@@ -76,7 +89,7 @@ fn an_hour_hidden_asks_nothing_and_showing_reads_the_queue_and_the_open_one_once
     pass(&mut rig, 50);
     assert_eq!(counted.asked(), [1, 2, 0], "it polls while it can be seen");
     show(&mut rig, false);
-    pass(&mut rig, 60 * 60);
+    pass_hidden(&mut rig, 60 * 60);
     assert_eq!(counted.asked(), [1, 2, 0]);
     show(&mut rig, true);
     pass(&mut rig, 10);

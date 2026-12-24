@@ -148,6 +148,26 @@ pub fn open_card(app: &AppState, id: CardId, anchor: impl Into<PopupAnchor>, tx:
     }
 }
 
+/// A card's status menu: every column of its board, with its current one checked.
+pub fn card_status(app: &AppState, id: CardId) -> Option<Menu> {
+    let view = app.view()?;
+    let card = view.card(id)?;
+    let mut menu = Menu::default();
+    for column in &view.board(card.board_id)?.columns {
+        let is_it = column.id == card.column_id;
+        menu.add_with(&column.name, Pick::MoveTo(column.id), |item| {
+            item.checked(is_it)
+        });
+    }
+    Some(menu)
+}
+
+pub fn open_card_status(app: &AppState, id: CardId, anchor: impl Into<PopupAnchor>, tx: &mut Tx) {
+    if let Some(menu) = card_status(app, id) {
+        menu.open(Some(id), anchor, tx);
+    }
+}
+
 pub fn open_column(app: &AppState, id: ColumnId, anchor: impl Into<PopupAnchor>, tx: &mut Tx) {
     if let Some(menu) = column(app, id) {
         menu.open(None, anchor, tx);

@@ -181,7 +181,7 @@ impl TourStep {
         match service {
             Service::T3 | Service::Rex => Some(Self::Agents),
             Service::Linear => Some(Self::Linear),
-            Service::Grafana => None,
+            Service::Grafana | Service::Hex => None,
         }
     }
 

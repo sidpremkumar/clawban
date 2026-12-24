@@ -1,7 +1,10 @@
 //! What git, Clove, `gh` and `du` print about worktrees.
 
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
+use clawban_domain::pr::ids::PrId;
 use clawban_domain::time::Timestamp;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -43,6 +46,62 @@ pub(super) fn git_worktrees(output: &str) -> Vec<GitWorktree> {
         }
     }
     worktrees
+}
+
+/// What `git status --porcelain -z --ignored` lists.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Status {
+    /// How many files are changed or new.
+    pub changed: usize,
+    /// Files, and folders git ignores as a whole.
+    pub ignored: Vec<PathBuf>,
+}
+
+pub(super) fn status(output: &[u8]) -> Status {
+    let mut status = Status::default();
+    let mut entries = output.split(|byte| *byte == 0);
+    while let Some(entry) = entries.next() {
+        if entry.is_empty() {
+            continue;
+        }
+        if let Some(path) = entry.strip_prefix(b"!! ") {
+            status.ignored.push(OsStr::from_bytes(path).into());
+            continue;
+        }
+        status.changed += 1;
+        // The old name of a renamed or copied file comes after it.
+        if entry.iter().take(2).any(|how| b"RC".contains(how)) {
+            entries.next();
+        }
+    }
+    status
+}
+
+/// What `git ls-files -v --stage -z` says about tracked files that isn't plain.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Index {
+    /// Files git was told to assume unchanged or to skip.
+    pub hidden: Vec<PathBuf>,
+    pub submodules: Vec<PathBuf>,
+}
+
+/// `None` when it isn't the list it should be. An entry is `H 100644 <id> 0<tab><path>`.
+pub(super) fn index(output: &[u8]) -> Option<Index> {
+    let mut index = Index::default();
+    for entry in output.split(|byte| *byte == 0).filter(|e| !e.is_empty()) {
+        let tab = entry.iter().position(|byte| *byte == b'\t')?;
+        let (about, path) = (std::str::from_utf8(&entry[..tab]).ok()?, &entry[tab + 1..]);
+        let (tag, rest) = about.split_once(' ')?;
+        let path = PathBuf::from(OsStr::from_bytes(path));
+        // Lower case is for assume-unchanged, whatever else the file is.
+        if tag == "S" || tag.chars().any(|tag| tag.is_ascii_lowercase()) {
+            index.hidden.push(path.clone());
+        }
+        if rest.split_once(' ')?.0 == "160000" {
+            index.submodules.push(path);
+        }
+    }
+    Some(index)
 }
 
 /// A clone or repo Clove lists.
@@ -115,7 +174,7 @@ pub(super) fn says_forked(output: &Output) -> bool {
     says(output, &["--keep-forks", "forked", "has forks"])
 }
 
-/// A pull request in `gh pr list --json state,headRefOid,mergedAt,url`.
+/// A pull request in `gh pr list --json state,headRefOid,mergedAt,url,headRepository,headRepositoryOwner`.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct GhPr {
@@ -127,9 +186,44 @@ pub(super) struct GhPr {
     pub merged_at: Option<String>,
     #[serde(default)]
     pub url: Option<String>,
+    /// `null` once it was deleted, like its owner.
+    #[serde(default)]
+    pub head_repository: Option<GhRepo>,
+    #[serde(default)]
+    pub head_repository_owner: Option<GhOwner>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub(super) struct GhRepo {
+    #[serde(default)]
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub(super) struct GhOwner {
+    #[serde(default)]
+    pub login: String,
 }
 
 impl GhPr {
+    /// The `owner/name` its branch is in.
+    pub fn head_repo(&self) -> Option<String> {
+        let owner = self.head_repository_owner.as_ref()?.login.trim();
+        let name = self.head_repository.as_ref()?.name.trim();
+        (!owner.is_empty() && !name.is_empty()).then(|| format!("{owner}/{name}"))
+    }
+
+    /// The `owner/name` it was opened in, from its address. `gh` lists only those of the project's.
+    fn base_repo(&self) -> Option<String> {
+        PrId::parse(self.url.as_deref()?).map(|pr| pr.repo.to_string())
+    }
+
+    /// Whether its branch is in the project's repository, not in a fork. `false` when GitHub doesn't say.
+    pub fn is_from_own_repo(&self) -> bool {
+        let both = self.head_repo().zip(self.base_repo());
+        both.is_some_and(|(head, base)| head.eq_ignore_ascii_case(&base))
+    }
+
     pub fn merged_at(&self) -> Option<Timestamp> {
         self.merged_at.as_deref()?.trim().parse().ok()
     }
@@ -168,6 +262,20 @@ mod tests {
             (worktrees[0].head.as_deref(), &worktrees[0].locked),
             (Some("1111"), &None)
         );
+    }
+
+    #[test]
+    fn git_lists_changed_and_ignored_files() {
+        let list = b"R  new name\0old name\0 M a\nb\0?? c\0!! .env\0!! data/\0";
+        let ignored = vec![PathBuf::from(".env"), PathBuf::from("data/")];
+        assert_eq!(
+            status(list),
+            Status {
+                changed: 3,
+                ignored
+            }
+        );
+        assert_eq!(status(b""), Status::default());
     }
 
     #[test]

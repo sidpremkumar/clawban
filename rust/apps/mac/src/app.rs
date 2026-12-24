@@ -16,6 +16,7 @@ use crate::profile::Profile;
 use crate::screens;
 use crate::shell::command::Command;
 use crate::shell::state::{AppState, Build, Outside, Phase};
+use crate::shell::t3_gate;
 use crate::shell::{popover, toolbar, views};
 use crate::startup::{Place, StartupError};
 use crate::update::{LabArgs, NoUpdates, Updates};
@@ -75,7 +76,11 @@ fn build(
         Ok(identity) => identity.name.clone(),
         Err(_) => "Clawban".to_owned(),
     };
-    let app = shell(spec(title));
+    let mut spec = spec(title);
+    if !rune::is_headless() {
+        spec.view = views::on_screen;
+    }
+    let app = shell(spec);
     let handle = app.handle();
     let ready = handle.clone();
     let is_real = !place.is_demo() && !rune::is_headless();
@@ -105,6 +110,7 @@ fn build(
         let outside = Outside {
             has_handler: opener::has_handler,
             donzo_task: |ticket| donzo::task(&donzo::database(&std::env::home_dir()?), ticket),
+            t3: t3_gate::look,
         };
         let mut app = AppState::new(
             place,
@@ -253,12 +259,13 @@ fn install_if_idle(app: &mut AppState, _: &mut Tx) {
 }
 
 /// The user can always quit. An update that installs by itself waits while a sheet is open with something in it.
-fn may_quit(app: &mut AppState, reason: QuitReason, _: &mut Tx) -> QuitResponse {
+fn may_quit(app: &mut AppState, reason: QuitReason, tx: &mut Tx) -> QuitResponse {
     let has_draft = app.has_open_draft();
     if reason == QuitReason::Update
         && let Ok(updates) = &mut app.build.updates
         && !updates.may_restart(has_draft)
     {
+        tx.cancel_quit();
         return QuitResponse::Defer;
     }
     QuitResponse::Quit

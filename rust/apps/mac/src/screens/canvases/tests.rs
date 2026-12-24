@@ -262,6 +262,7 @@ fn a_page_opens_links_and_nothing_else() {
             url: "https://example.com/a".to_owned(),
         },
         PageEvent::MessageRefused(MessageError::NotMainFrame),
+        PageEvent::MessageRefused(MessageError::NoClick),
     ] {
         page_does(&mut rig, &Place::Tab, event);
     }

@@ -54,8 +54,8 @@ fn wrong_in(name: &str, rig: &Rig) -> Vec<String> {
 fn everything_that_can_be_pressed_has_a_name_and_takes_the_focus() {
     let names: Vec<_> = scenes().into_iter().map(|(name, _)| name).collect();
     let sweep = |names: &[&'static str]| {
-        // The mouse holds a card in one, which is only a picture until it is let go of.
-        let is_mine = |name: &str| name != "board/dragging" && names.contains(&name);
+        // The mouse holds a card in some, which is only a picture until it is let go of.
+        let is_mine = |name: &str| !name.starts_with("board/dragging") && names.contains(&name);
         let scenes = scenes().into_iter().filter(|(name, _)| is_mine(name));
         let wrong = scenes.flat_map(|(name, set)| {
             let mut rig = Rig::new();

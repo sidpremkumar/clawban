@@ -923,21 +923,49 @@ fn every_tool_marks_what_others_wrote() {
         .collect();
     let tools: BTreeSet<_> = ALL.iter().map(|tool| tool.name.to_owned()).collect();
     assert_eq!(rows, tools, "every tool has its row");
+    let workers = std::thread::available_parallelism()
+        .map(std::num::NonZeroUsize::get)
+        .unwrap_or(4)
+        .min(ROWS.len().max(1));
+    let chunk_size = ROWS.len().div_ceil(workers);
+    let results: Vec<_> = std::thread::scope(|scope| {
+        let handles: Vec<_> = ROWS
+            .chunks(chunk_size)
+            .map(|chunk| {
+                scope.spawn(move || {
+                    let mut wrong = vec![];
+                    let mut seen = String::new();
+                    for (tool, shows, answers) in chunk {
+                        let answers = answers(&World::new());
+                        let theirs: Vec<_> =
+                            answers.iter().flat_map(|said| split(said).1).collect();
+                        for what in *shows {
+                            let words = format!("outside-{what} ");
+                            if !theirs.iter().any(|said| said.contains(&words)) {
+                                wrong.push(format!("{tool} doesn't show {what}"));
+                            }
+                        }
+                        for said in &answers {
+                            seen += said;
+                            wrong.extend(
+                                wrongs(said).into_iter().map(|why| format!("{tool}: {why}")),
+                            );
+                        }
+                    }
+                    (wrong, seen)
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .collect()
+    });
     let mut wrong = vec![];
     let mut seen = String::new();
-    for (tool, shows, answers) in ROWS {
-        let answers = answers(&World::new());
-        let theirs: Vec<_> = answers.iter().flat_map(|said| split(said).1).collect();
-        for what in *shows {
-            let words = format!("outside-{what} ");
-            if !theirs.iter().any(|said| said.contains(&words)) {
-                wrong.push(format!("{tool} doesn't show {what}"));
-            }
-        }
-        for said in &answers {
-            seen += said;
-            wrong.extend(wrongs(said).into_iter().map(|why| format!("{tool}: {why}")));
-        }
+    for (part_wrong, part_seen) in results {
+        wrong.extend(part_wrong);
+        seen += &part_seen;
     }
     for key in PROSE.iter().chain(PROSE_LISTS) {
         let marked = |after: &str| {

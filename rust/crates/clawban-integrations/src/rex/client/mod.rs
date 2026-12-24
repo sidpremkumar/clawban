@@ -126,6 +126,7 @@ pub struct Program {
     pub argv0: Option<String>,
     pub path: Option<String>,
     pub cwd: Option<String>,
+    /// What the pane was opened with. Only when Rex names no program in the foreground.
     pub child_name: Option<String>,
     pub child_path: Option<String>,
 }
@@ -214,10 +215,19 @@ impl RexClient {
         parse::sessions(&self.look(&["ls", "--json"])?)
     }
 
-    /// What is in a session.
+    /// What is in a session. A pane that isn't in it is gone: an answer that can't be read in full is an error.
     pub fn inspect(&self, session: &RexSessionId) -> Result<Inspection, RexError> {
+        parse::inspection(&self.look_inside(session)?, true)
+    }
+
+    /// What can be read of a session, without the windows and panes that can't.
+    pub fn inspect_readable(&self, session: &RexSessionId) -> Result<Inspection, RexError> {
+        parse::inspection(&self.look_inside(session)?, false)
+    }
+
+    fn look_inside(&self, session: &RexSessionId) -> Result<Vec<u8>, RexError> {
         let session = checked(session.as_str(), id::is_session)?;
-        parse::inspection(&self.look(&["session", "inspect", session, "--json"])?)
+        self.look(&["session", "inspect", session, "--json"])
     }
 
     pub fn clients(&self) -> Result<Vec<Client>, RexError> {

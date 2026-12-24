@@ -21,7 +21,7 @@ use clawban_integrations::http::images::{Image, MAX_ICON_BYTES};
 use clawban_integrations::linear::dates::{Day, UTC};
 use clawban_integrations::process::{SystemRunner, Tool};
 use clawban_integrations::t3::models::Provider;
-use clawban_integrations::worktree::{Candidate, SweepResult, Violation, Worktrees};
+use clawban_integrations::worktree::{Candidate, SweepResult, Worktrees};
 use clawban_store::settings::local_repos::{LocalRepo, RepoProbe, register, remove};
 use rune::Tx;
 
@@ -106,9 +106,7 @@ pub struct Tree {
 
 impl From<Candidate> for Tree {
     fn from(found: Candidate) -> Self {
-        let why = found.report.violations.first().map(Violation::summary);
-        let kept = (!found.is_removable())
-            .then(|| why.unwrap_or_else(|| "Failed safety check".to_owned()));
+        let kept = (!found.is_removable()).then(|| found.report.reasons());
         Self {
             path: found.path.clone(),
             branch: found.branch.clone(),
