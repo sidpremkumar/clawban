@@ -23,8 +23,6 @@ pub enum Press {
     Settle
     /// It isn't the user's turn after all, or it is again.
     Dismiss
-    /// Its name goes into the message that the user writes.
-    Mention
 }
 
 /// Where a session comes from that gets a card in a column: a new one, or one of T3's or Rex's.
@@ -58,6 +56,8 @@ pub enum Out {
     /// Issues from Linear are to come into this column.
     Imports { column: str }
     Sessions { column: str, what: Session }
+    /// A click with Command, while `Board.names`: the card is to be named in what the user writes.
+    Named { card: str }
     /// A click beside the columns, while something is open that it closes: see `Board.closes`.
     Beside
 }
@@ -71,7 +71,7 @@ pub enum Part { Card { at: Slot }, Header { col: u64 } }
 
 /// Everything the board hears, from its own views, menus and timers. Points are the window's.
 pub enum In {
-    Down { on: Part, x: f32, y: f32, clicks: u32 }
+    Down { on: Part, x: f32, y: f32, clicks: u32, cmd: bool = false }
     Context { on: Part, at: kit.MenuPress }
     Move { x: f32, y: f32, t_ns: u64 }
     Up
@@ -85,8 +85,6 @@ pub enum In {
     Across { what: kit.ScrollIn }
     Landed { attempt: u64 }
     Pressed { at: Slot, what: Press }
-    /// With the Command key.
-    Named { at: Slot }
     /// From a menu, about the card or column with this id: new cards may have come while the menu was open.
     Picked { id: str, what: Pick }
     Rename { on: Part }
@@ -149,6 +147,8 @@ pub struct Board {
     /// A click beside the columns closes something of the window's.
     pub closes: bool = false
     pub around: Around = Around {}
+    /// There is a message that a card can be named in.
+    pub names: bool = false
     /// Where the pointer went down beside the columns.
     beside: Option<Pt> = .None
     pub asks: Vec<Ask> = []
@@ -229,6 +229,9 @@ pub fn Board.new(at: ui.Id, move cols: Vec<Column>) -> Board {
     let across = kit.Scroll.new(rows_across([width(c, 1.0) for c in cols]), .Across)
     Board { at, cols: move cols, across: move across, lanes: move lanes, name: kit.NameEdit.new() }
 }
+
+/// How far it is scrolled to the side.
+pub fn Board.aside(b: Board) -> f32 { b.goes ?? b.across.offset() }
 
 // New cards. Whatever is in hand, open or on screen is found again by its id.
 
@@ -767,9 +770,10 @@ priv fn Board.picked(mut b: Board, id: str, what: Pick, mut cmds: ui.Cmds<In>) {
 
 pub fn Board.on(mut b: Board, move input: In, mut cmds: ui.Cmds<In>) {
     match move input {
-        .Down { on, x, y, clicks } => {
+        .Down { on, x, y, clicks, cmd } => {
             let _ = b.is_free()
             if !b.has(on) { return }
+            if cmd && b.names { if on is .Card { at } { return b.outs.push(.Named { card: b.cols[at.col].cards[at.ix].id.clone() }) } }
             b.pointer = Pt { x, y }
             if on is .Header { .. } && clicks == 2 { return b.rename(on, mut cmds) }
             let held = held_of(on)
@@ -817,7 +821,6 @@ pub fn Board.on(mut b: Board, move input: In, mut cmds: ui.Cmds<In>) {
         .Across { what } => b.across.on(what, mut cmds, { in_ => .Across { what: in_ } })
         .Landed { attempt } => if b.drag is .Landing { attempt: current, .. } && current == attempt { b.settle() }
         .Pressed { at, what } => if b.has_card(at) { b.outs.push(.Pressed { card: b.cols[at.col].cards[at.ix].id.clone(), what }) }
-        .Named { at } => if b.is_free() && b.has_card(at) { b.outs.push(.Pressed { card: b.cols[at.col].cards[at.ix].id.clone(), what: .Mention }) }
         .Picked { id, what } => b.picked(id, what, mut cmds)
         .Rename { on } => if b.is_free() && b.has(on) { b.rename(on, mut cmds) }
         .Moves { at } => if b.is_free() && b.has_card(at) {

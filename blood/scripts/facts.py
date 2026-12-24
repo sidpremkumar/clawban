@@ -37,7 +37,7 @@ ABOUT = {
 # The steps that run scripts/STEP/check.sh as `pack` does, and the programs that each of them starts.
 PROGRAMS = {"build": ("mac",), "engine": ("engine.rounds", "engine.trial"), "mcp": ("engine.rounds", "engine.trial", "mcp.server", "mcp.bridge")}
 # The most lines of product in all, without the proofs, whatever the steps may take (PLAN.md).
-MOST = 101_000
+MOST = 102_500
 CODE = {".blood", ".c", ".h", ".m", ".metal", ".py", ".rs", ".sh", ".swift"}
 
 

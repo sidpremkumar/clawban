@@ -161,8 +161,8 @@ pub fn Board.measured<Msg>(mut b: Board, w: ui.Scene<Msg>, now_ns: u64) -> bool 
 
 /// Scrolls the board sideways, as far as it was once. It may not be laid out yet, or its window is too wide for that just now: it goes on
 /// until it is there or somebody else scrolls it.
-pub fn Board.go_across(mut b: Board, offset: f32) {
-    b.goes = if offset > 0.0 { .Some(offset) } else { .None }
+pub fn Board.to_side(mut b: Board, offset: f32) {
+    b.goes = if offset.is_finite() && offset > 0.0 { .Some(offset) } else { .None }
     b.went = .None
 }
 

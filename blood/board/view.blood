@@ -93,8 +93,7 @@ fn heard(on: Part, col: u64, e: ui.InputEvent) -> ui.Reply<In> {
     let (x, y) = (e.rect.x + e.x, e.rect.y + e.y)
     if kit.menu_press(e) is .Some(at) { return .Send(.Context { on, at }) }
     match e.kind {
-        .Down { button: .Left, .. } if e.mods.cmd && on is .Card { .. } => if on is .Card { at } { .Send(.Named { at }) } else { .Pass }
-        .Down { button, clicks } => if button is .Left { .Send(.Down { on, x, y, clicks }) } else { .Pass }
+        .Down { button, clicks } => if button is .Left { .Send(.Down { on, x, y, clicks, cmd: e.mods.cmd }) } else { .Pass }
         .Move => .Send(.Move { x, y, t_ns: e.time_ns })
         .Up { button } => if button is .Left { .Send(.Up) } else { .Take }
         .Cancel => .Send(.Lost)

@@ -1449,10 +1449,15 @@ test "a card's face says that it stays, where Linear has it, how it stands with 
 
 test "a click with Command names the card instead of opening it" {
     let r = rig(cols([2]))
-    r.tell(.Named { at: Slot { col: 0, ix: 1 } })
-    assert r.outs() == [Out.Pressed { card: "a1", what: .Mention }]
-    r.tell(.Named { at: Slot { col: 0, ix: 9 } })
+    r.a.b.names = true
+    r.tell(.Down { on: .Card { at: Slot { col: 0, ix: 1 } }, x: 30.0, y: 120.0, clicks: 1, cmd: true })
+    assert r.outs() == [Out.Named { card: "a1" }] && r.a.b.drag is .Idle
+    r.tell(.Down { on: .Card { at: Slot { col: 0, ix: 9 } }, x: 30.0, y: 120.0, clicks: 1, cmd: true })
     assert r.outs().is_empty()
+    // Without a message to name it in, it is a click like any other.
+    r.a.b.names = false
+    r.tell(.Down { on: .Card { at: Slot { col: 0, ix: 1 } }, x: 30.0, y: 120.0, clicks: 1, cmd: true })
+    assert r.outs().is_empty() && r.a.b.drag is .Pressed { .. }
 }
 
 test "a column's dot and its menu ask for a colour of the user's own, also for one that is collapsed, and a column that is gone has no button" {
@@ -1500,12 +1505,12 @@ test "the buttons in a card's corner show while the pointer is on the card or th
 test "a board goes as far to the side as it was, once it is laid out and as far as it can, until somebody else scrolls it" {
     let r = rig(cols([1, 1, 1, 1, 1, 1, 1, 1]))
     assert r.a.b.across_by() == .Some(0.0)
-    r.a.b.go_across(420.0)
+    r.a.b.to_side(420.0)
     assert r.a.b.across_by() is .None
     r.settle()
     assert r.a.b.across_by() is .Some(by) && (by - 420.0).abs() < 1.0
     // Further than there is: it stays at the end and says nothing yet, as the window may only be wide for now.
-    r.a.b.go_across(90_000.0)
+    r.a.b.to_side(90_000.0)
     r.settle()
     assert r.a.b.across_by() is .None && r.a.b.across.offset() == r.a.b.across.most()
     r.tell(.Across { what: .Past { dx: -200.0, dy: 0.0, t_ns: r.now, precise: true } })
@@ -1513,9 +1518,9 @@ test "a board goes as far to the side as it was, once it is laid out and as far 
     // Before any layout nobody knows how far, and a card that is to be shown goes first.
     let new = Board.new(ui.key("window").child("board"), cols([1, 1, 1, 1, 1, 1, 1, 1]))
     assert new.across_by() is .None
-    new.go_across(900.0)
+    new.to_side(900.0)
     assert new.show_card("a0", mut ui.Cmds.new<In>()) && new.goes is .None
-    for bad in [0.0f32, -3.0] { new.go_across(bad); assert new.goes is .None }
+    for bad in [0.0f32, -3.0] { new.to_side(bad); assert new.goes is .None }
 }
 
 test "the two buttons in a card's corner are no wider than they look, and beside them the card is taken as before" {

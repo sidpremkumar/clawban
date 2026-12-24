@@ -123,9 +123,10 @@ fn Window.show_cards(mut w: Window, mut asked: ui.Cmds<screens.board.In>) {
         w.cards.screen.boards = given.boards.clone()
     }
     w.cards.screen.board.closes = w.card.on.is_some()
-    let came = w.cards.screen.on_show() != .Some(page.board.id)
+    w.cards.screen.board.names = w.panel.left.open
+    let comes = w.cards.screen.on_show() != .Some(page.board.id)
     w.cards.screen.show(page, revision, mut asked)
-    w.keep_across(page.board.id, came)
+    if comes { w.cards.screen.board.to_side((w.left.value.boards.value.scroll_x.get_cloned(page.board.id.text()) ?? 0.0).to_f32()) } else { w.keep_aside(page.board.id) }
     // What the user just did stays: the page after it brings the rest.
     if is_other && !w.cards.screen.is_ahead() {
         w.cards.given = .Some(given)
@@ -140,14 +141,13 @@ fn Window.show_cards(mut w: Window, mut asked: ui.Cmds<screens.board.In>) {
     }
 }
 
-/// A board that comes on show is as far to the side as it was left, and what it is scrolled to is kept.
-priv fn Window.keep_across(mut w: Window, on: base.Id<base.of.Board>, came: bool) {
-    let left = w.left.value.boards.value.scroll_x.get(on.text()) ?? 0.0
-    if came { return w.cards.screen.board.go_across(left.to_f32()) }
+/// How far to the side the board is, for when the user comes back to it. Not while it is still on its way there.
+priv fn Window.keep_aside(mut w: Window, on: base.Id<base.of.Board>) {
     let .Some(by) = w.cards.screen.board.across_by() else { return }
-    let now = std.f64.round(by.to_f64())
-    if now == std.f64.round(std.num.max(left, 0.0)) { return }
-    let _ = w.left.value.boards.value.scroll_x.insert(on.text(), now)
+    let (key, now) = (on.text(), std.f64.round(by.to_f64()))
+    // Less than a point is only rounding.
+    if std.f64.abs(now - (w.left.value.boards.value.scroll_x.get_cloned(key) ?? 0.0)) < 1.0 { return }
+    if now > 0.0 { let _ = w.left.value.boards.value.scroll_x.insert(key, now) } else { let _ = w.left.value.boards.value.scroll_x.remove(key) }
     w.rests += 1
 }
 
@@ -202,7 +202,10 @@ priv fn Window.goes(mut w: Window, to: screens.board.Goes) -> str {
         .Labels(card) => w.wants_sheet(.Labels, card)
         .LinkIssue(card) => w.wants_sheet(.Ticket, card)
         .Thread(card) => w.wants_sheet(.Thread, card)
-        .Mention(card) => if w.panel.is_on() && w.chats.thread.is_some() { w.mention_card(card) } else { w.open_card(card) }
+        .Mention(card) => {
+            w.close_card()
+            w.mention_card(card)
+        }
         .App(card) => w.show_app(card)
         .EndReviews => return "Turning reviews off"
         .Review => return "The list of reviews"

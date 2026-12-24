@@ -95,7 +95,7 @@ fn Rig.outs(mut r: Rig) -> str {
             .Crew(.Replace { seat, without_handoff, .. }) => "another ${seat.name()}${if without_handoff { " without notes" } else { "" }}"
             .Crew(.SendAgain { .. }) => "again", .Crew(.SendInbox { .. }) => "inbox", _ => "?"
         }}"
-        .Keep => "keep", .Settings(_) => "settings", .Threads { project, .. } => "threads of ${project.text}", .Menu { .. } => "menu", .CopyDebug(_) => "debug", .OpenChat(them) => "open ${them.text}", .CopyLink(_) => "link", .ShowCard(_) => "card", .OpenApp(app) => app_name(app), .Say { text } => text.clone()
+        .Keep => "keep", .Settings(_) => "settings", .Threads { project, .. } => "threads of ${project.text}", .Menu { .. } => "menu", .CopyDebug(_) => "debug", .OpenChat(them) => "open ${them.text}", .CopyLink(_) => "link", .Opened(_) => "opened", .ShowCard(_) => "card", .OpenApp(app) => app_name(app), .Say { text } => text.clone()
     } for one in std.mem.replace(mut r.a.s.outs, [])], "; ")
 }
 
@@ -245,7 +245,7 @@ test "a card's agent takes the captain's place until the user goes back or it is
     assert r.a.s.talk() == .Some(thread("agent")) && r.says().contains("Rotate the lamps: needs you") && !r.says().contains("Inbox")
     r.click(r.own(["bar", "card", "press"]))
     r.click(r.own(["bar", "back", "press"]))
-    assert r.outs() == "keep; card; keep" && r.a.s.talk() == .Some(thread("captain"))
+    assert r.outs() == "keep; opened; card; keep" && r.a.s.talk() == .Some(thread("captain"))
     r.a.s.open_agent(id(9))
     // Its agent is being started again.
     r.p.starting = [id(9)]

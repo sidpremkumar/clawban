@@ -22,6 +22,8 @@ namespace screens.board
 /// Where the user wants to go that isn't on this screen.
 @derive(Eq) pub enum Goes {
     Card(base.Id<base.of.Card>)
+    /// The card is to be named in the message the user writes.
+    Mention(base.Id<base.of.Card>)
     /// The card that is open beside the board closes.
     NoCard
     /// Its agent's chat, or the app its agent runs in.
@@ -32,8 +34,6 @@ namespace screens.board
     Session { column: base.Id<base.of.Column>, what: board.Session }
     /// The sheets of a card, which needn't be open: the labels of its pull requests, a ticket for it, another thread.
     Labels(base.Id<base.of.Card>), LinkIssue(base.Id<base.of.Card>), Thread(base.Id<base.of.Card>)
-    /// Into the message that the user writes, or else the card opens.
-    Mention(base.Id<base.of.Card>)
     /// The user wants the card gone. The window asks first, as nothing brings it back here.
     Delete(base.Id<base.of.Card>)
     /// The board shows all missions again.
@@ -402,6 +402,7 @@ priv fn Screen.hears_board(mut s: Screen, mut cmds: ui.Cmds<In>) {
             .Colours { column } => s.paint(column, mut cmds)
             .Collapsed { column, is } => s.edits_column(on, column, .Collapsed(is))
             .Sessions { column, what } => if base.Id.parse<base.of.Column>(column) is .Some(id) { s.outs.push(.Go(.Session { column: id, what })) }
+            .Named { card } => if base.Id.parse<base.of.Card>(card) is .Some(id) { s.outs.push(.Go(.Mention(id))) }
             .Beside => s.outs.push(.Go(.NoCard))
             .Imports { column } => s.outs.push(.Go(.ImportIssue(base.Id.parse<base.of.Column>(column))))
         }
@@ -472,7 +473,6 @@ priv fn Screen.pressed(mut s: Screen, card: str, what: board.Press, mut cmds: ui
         .LinkIssue => s.outs.push(.Go(.LinkIssue(id)))
         .Labels => s.outs.push(.Go(.Labels(id)))
         .Thread => s.outs.push(.Go(.Thread(id)))
-        .Mention => s.outs.push(.Go(.Mention(id)))
         .CreateTicket => if !s.tickets.view_of().any({ one => one.1 == id }) { s.tickets.push((s.asks(.Card(.CreateTicket { card: id })), id)) }
         .AutoMove => if s.row(card) is .Some(row) { let _ = s.asks(.Card(.SetAutoMove { card: id, on: !(row.moves is .Along) })) }
         .HandsOff => if s.row(card) is .Some(row) { let _ = s.asks(.Card(.SetHandsOff { card: id, on: !row.hands_off })) }

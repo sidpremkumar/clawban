@@ -24,8 +24,7 @@ fn Window.yard_moves(mut w: Window, to: Option<base.Id<base.of.Board>>) -> bool 
         let .Some(kept) = w.left.value.boards.value.captain_panels.get_cloned(key) else { continue }
         if !kept.value.shipping_yard { continue }
         kept.value.shipping_yard = false
-        let _ = w.left.value.boards.value.captain_panels.insert(key.clone(), kept)
-        w.rests += 1
+        w.keep_left(key, move kept)
     }
     opens
 }

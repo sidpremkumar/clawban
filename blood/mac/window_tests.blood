@@ -117,6 +117,23 @@ test "a window without any board offers what helps: a new one, Getting Started, 
     assert r.a.window.making.is_open()
 }
 
+test "a time on screen goes on with each minute, and in a hidden window once it shows again" {
+    let r = rig()
+    r.page(boards(1))
+    let page = data.BoardPage { board: data.Board { created_at: base.Moment { ms: 0 }, id: number(1), name: "Board 1", sort_order: json.Order {}, columns: [json.keep(data.Column { id: number(70), name: "Doing", role: .InProgress })] } }
+    page.cards = [data.CardRow { agent: .Some(.Running), agent_since: .Some(base.Moment { ms: 0 }), board: number(1), column: number(70), id: number(9), order: json.Order {}, thread: .Some(chat_of("agent")), title: "Rotate the lamps" }]
+    r.revision += 1
+    r.came(.Page { it: data.Held { read: .Board(number(1)), revision: r.revision, page: .Board(page) } })
+    r.hear(.Now { at: base.Moment { ms: 5 * 60_000 } })
+    assert r.says("5m")
+    r.hear(.Now { at: base.Moment { ms: 6 * 60_000 } })
+    assert r.says("6m") && !r.says("5m")
+    r.hear(.Chat { it: .Seen { seen: false } })
+    r.hear(.Now { at: base.Moment { ms: 7 * 60_000 } })
+    r.hear(.Chat { it: .Seen { seen: true } })
+    assert r.says("7m")
+}
+
 test "without an engine the boards stay, a line says why, and only the user starts one that was given up" {
     let r = rig()
     r.hear(.Now { at: base.Moment { ms: 0 } })

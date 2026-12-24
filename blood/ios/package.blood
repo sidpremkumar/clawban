@@ -1,15 +1,21 @@
 /// The iPhone app: made-up boards behind the engine's interface, and the C functions its own view in UIKit calls.
 Package {
     name: "ios"
-    caps: [.Clock]
+    caps: [.Clock, .Fs, .Random]
     entry: "ios.host"
     deps: [
         Dep { name: "base", source: .Path { path: "../base" }, caps: [] }
+        Dep { name: "chat", source: .Path { path: "../chat" }, allow_ffi: true }
         Dep { name: "data", source: .Path { path: "../data" }, caps: [] }
+        Dep { name: "files", source: .Path { path: "../files" }, caps: [.Fs, .Random] }
         Dep { name: "json", source: .Path { path: "../json" }, caps: [] }
         Dep { name: "kit", source: .Path { path: "../kit" }, allow_ffi: true }
         Dep { name: "screens.bridge", source: .Path { path: "../screens/bridge" }, allow_ffi: true }
+        Dep { name: "screens.inbox", source: .Path { path: "../screens/inbox" }, allow_ffi: true }
         Dep { name: "screens.missions", source: .Path { path: "../screens/missions" }, allow_ffi: true }
+        Dep { name: "screens.page", source: .Path { path: "../screens/page" }, allow_ffi: true }
+        Dep { name: "screens.sent", source: .Path { path: "../screens/sent" }, allow_ffi: true }
+        Dep { name: "screens.talk", source: .Path { path: "../screens/talk" }, allow_ffi: true }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
     ]
     test_deps: [Dep { name: "hands", source: .Path { path: "../scripts/hands" }, caps: [] }]
