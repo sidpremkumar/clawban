@@ -132,7 +132,7 @@ fn Window.heed_panel(mut w: Window) -> str {
             .Settings(board) => w.board_prefs.to = .Some(board)
             .CopyDebug(board) => w.debug = .Some(board)
             // The user sees now what it finished with.
-            .Opened(card) => if w.rows_of(card).any({ one => one.finished_at.is_some() }) { w.act(.Card(.MarkRead { card: .Some(card) })) }
+            .Opened(card) => if w.rows_of(card).any({ one => one.finished_at.is_some() }) { w.sees(card) }
             .ShowCard(card) => {
                 w.open_card(card)
                 w.cards.find = .Some(card)

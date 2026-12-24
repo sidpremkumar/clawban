@@ -92,7 +92,11 @@ test "an agent's chat that is opened reads its finish, and the closed panel come
     r.shows(page)
     let _ = r.commands()
     r.presses(.Switch { card: .Some(number(9)) })
-    assert r.commands().map({ c => c.1.clone() }) == [data.Command.Card(.MarkRead { card: .Some(number(9)) })]
+    let sent = r.commands()
+    assert sent.map({ c => c.1.clone() }) == [data.Command.Card(.MarkRead { card: .Some(number(9)) })]
+    // Nobody asked for it, so nobody hears that it wasn't kept.
+    r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "The disk is full." }) })
+    assert r.a.toasts.is_empty()
     assert r.a.window.chats.thread == .Some(chat_of("agent"))
     r.presses(.Close)
     assert left_of(r, 1).agent_card is .None

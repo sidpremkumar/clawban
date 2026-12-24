@@ -87,8 +87,13 @@ fn Window.show_app(mut w: Window, card: base.Id<base.of.Card>) {
     let .Some((thread, is_news)) = w.app_of(card) else { return w.heads(.Some(.Card(card))) }
     w.brings_app(card, thread, is_news)
 }
+/// The user sees what an agent finished with. Nobody asked for that, so nothing is said if it can't be kept.
+fn Window.sees(mut w: Window, card: base.Id<base.of.Card>) {
+    w.act(.Card(.MarkRead { card: .Some(card) }))
+    w.looks.push(w.count)
+}
 fn Window.brings_app(mut w: Window, card: base.Id<base.of.Card>, thread: base.TextId<base.of.Thread>, is_news: bool) {
-    if is_news { w.act(.Card(.MarkRead { card: .Some(card) })) }
+    if is_news { w.sees(card) }
     w.show_thread(thread)
 }
 fn Window.show_thread(mut w: Window, thread: base.TextId<base.of.Thread>) {
