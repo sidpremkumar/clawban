@@ -128,7 +128,11 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         return .None
     }
     if what is .Ended { n, how } {
+        // What didn't arrive is in its box again, also an answer.
+        let (was, is_back) = (w.chats.in_box(), w.chats.answers(n) && !(how is .Did(_)))
         let _ = w.chats.ended(n, how)
+        w.shows_new(was)
+        if is_back { w.missions.screen.shows_chat() }
         w.chats.model_ended(n, how is .Did(_))
         // The screen says it where the user pressed.
         if w.panel_went(n, how) || w.bridge_went(n, how) || w.mission_went(n, how) || w.inbox_went(n, how) || w.making_went(n, how) || w.card_went(n, how) || w.prefs_went(n, how) { return .None }

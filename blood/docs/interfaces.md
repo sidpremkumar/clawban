@@ -722,6 +722,10 @@ shows both keeps them apart, and `mcp` marks the second as data.
   `Window.canvas_beside(.Some((place, room)))` after each message, with the id of the box it draws `draw_canvases(w, BESIDE, …)` in, and with
   `.None` once that isn't on screen. It has a slot and a pick of its own. A canvas out of sight has no page, asks nothing, and is read again when it comes back; in a
   window that is only covered it stays loaded, asks nothing and takes no click.
+- **A mission's workbench** is `screens.missions` twice: `draw` in the panel's column shows the one thing the mission asks, and
+  `draw_blueprint` its plan beside it. `mac` says with `Screen.stands_at_bench` after each message and before each layout whether it is on
+  show, where the blueprint is drawn and what the mate is at (`Mate`, from its chat). While `Screen.hides_chat` is true, `mac` draws no chat
+  there. What is half typed on missions goes into `recover.Work.missions` through `Screen.unsent`, and nowhere else.
 - **What the user sends stays on screen until a page has it**, and `chat` finds it there by its words. The app says how the command
   ended: `taken`, `not_sent`, which puts it back into the box, or `unsure`, when the engine was gone and may have acted. Then
   the message says so, and only the user sends it again. An answer goes the same way with `answer_went`; one to a secret is
