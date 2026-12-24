@@ -1,0 +1,53 @@
+/// What the user can name in a message with an "@".
+namespace rules
+
+/// No page has more rows. The cards of other boards are last, so they are what is left out.
+const MOST_NAMES: u64 = 2_000
+/// So much of a mission's goal is there to find it by.
+const LONGEST_GOAL: u64 = 200
+
+/// This board's open missions and its cards, column by column. Then the other boards, their captains, their missions' mates and their
+/// canvases, and last their cards. Without this board there is nothing.
+fn names_page(boards: data.Workspace, home: data.Board) -> data.NamesPage {
+    let cards: Map<str, Vec<u64>> = cards_by_board(boards)
+    let page: data.NamesPage = data.NamesPage {}
+    for mission in open_missions(boards, home) { page.add(data.NameRow { also: base.cut(base.one_line(mission.goal), LONGEST_GOAL), ..name_of(home, .Mission, mission.id.text(), mission.title) }) }
+    page.add_cards(boards, home, cards)
+    let others: Vec<data.Board> = [one.value.clone() for one in boards.boards if one.value.id != home.id && one.value.completed_at.is_none()]
+    for one in others { page.add(name_of(one, .Board, one.id.text(), one.name)) }
+    for one in others { if one.captain.is_some() { page.add(name_of(one, .Captain, one.id.text(), one.name)) } }
+    for one in others { for mission in open_missions(boards, one) { if mission.mate.is_some() { page.add(name_of(one, .Mate, mission.id.text(), mission.title)) } } }
+    for one in others { for canvas in one.canvases { page.add(name_of(one, .Canvas, canvas.value.id.text, canvas.value.title)) } }
+    for one in others { page.add_cards(boards, one, cards) }
+    page
+}
+
+priv fn name_of(on: data.Board, sort: data.NameSort, id: str, title: str) -> data.NameRow {
+    data.NameRow { sort, id: id.clone(), title: base.one_line(title), board: on.id, board_name: on.name.clone() }
+}
+
+priv fn open_missions(boards: data.Workspace, on: data.Board) -> Vec<data.Mission> {
+    [one.value.clone() for one in boards.missions.lookup(on.id.text()) ?? [] if one.value.phase.is_open()]
+}
+
+priv fn data.NamesPage.add(mut page: data.NamesPage, move row: data.NameRow) { if page.rows.len() < MOST_NAMES { page.rows.push(move row) } else { page.left_out += 1 } }
+
+/// A card is also found by its branch and the numbers of its pull requests.
+priv fn data.NamesPage.add_cards(mut page: data.NamesPage, boards: data.Workspace, on: data.Board, cards: Map<str, Vec<u64>>) {
+    let places: Vec<(u64, u64)> = []
+    for i in cards.lookup(on.id.text()) ?? [] { places.push((on.columns.find_index({ c => c.value.id == boards.cards[i].value.column_id }) ?? on.columns.len(), i)) }
+    places.sort_by { a, b => if a.0 != b.0 { a.0.cmp(b.0) } else { boards.cards[a.1].value.sort_order.value.cmp(boards.cards[b.1].value.sort_order.value) } }
+    for (column, i) in places {
+        if page.rows.len() >= MOST_NAMES { page.left_out += 1; continue }
+        let card: view data.Card = boards.cards[i].value
+        let row: data.NameRow = name_of(on, .Card, card.id.text(), card.title)
+        if column < on.columns.len() { row.column = on.columns[column].value.name.clone() }
+        if data.issue_of(card) is .Some(link) { row.issue = link.value.identifier.clone() }
+        if card.agent is .Some(agent) {
+            let also: Vec<str> = ["#${pull.value.number}" for pull in agent.value.pull_requests]
+            if agent.value.branch is .Some(branch) { also.push(branch.clone()) }
+            row.also = std.text.join(also, " ")
+        }
+        page.add(move row)
+    }
+}

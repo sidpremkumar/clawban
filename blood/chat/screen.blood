@@ -179,6 +179,15 @@ pub fn Screen.set_bars(mut s: Screen, bars: kit.Bars) {
 /// The skills and commands where the agent of the open chat works.
 pub fn Screen.take_skills(mut s: Screen, move skills: Vec<kit.composer.Offer>) { s.offers.take_skills(move skills, mut s.talks[s.now].draft) }
 
+/// What an "@" lists, and how many more there are.
+pub fn Screen.take_names(mut s: Screen, move names: Vec<kit.composer.Offer>, left_out: u32) { s.offers.take_names(move names, left_out, mut s.talks[s.now].draft) }
+
+/// Whether a "/" is being typed in the open conversation.
+pub fn Screen.wants_skills(s: Screen) -> bool { kit.composer.wants_skills(s.talks[s.now].draft) }
+
+/// Whether an "@" is being typed in the open conversation.
+pub fn Screen.wants_names(s: Screen) -> bool { kit.composer.wants_names(s.talks[s.now].draft) }
+
 /// What the names in messages link to. It changes what they say, so what is on screen is laid out again.
 pub fn Screen.set_index(mut s: Screen, move index: kit.text.LinkIndex) {
     s.index = move index

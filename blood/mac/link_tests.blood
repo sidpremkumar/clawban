@@ -151,6 +151,12 @@ test "a page asked for once more comes back though it says the same, and it is s
             ok.push(next(l) is .Some(.Unread { .. }))
             l.fresh(4, .Bridge)
             ok.push(next(l) is .Some(.Fresh { n: 4, it: .None }))
+            // One that left the screen and is back is tried again, however soon it is back.
+            for _ in 0..20 {
+                l.show([.Boards])
+                l.show([.Boards, .Bridge])
+                ok.push(next(l) is .Some(.Unread { .. }))
+            }
             ok
         }
         assert !held.contains(false)
