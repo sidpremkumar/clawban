@@ -200,7 +200,7 @@ fn Fresh.wrong(f: Fresh, d: Draft) -> str {
     if f.kind is .Linear && (f.states ?? []).is_empty() { return if f.trouble() == "" { "Asking Linear for the team's columns…" } else { f.trouble() } }
     if f.kind is .Day && base.Moment.of_day(f.day.value.trim()) is .None { return NO_DAY }
     // Such a board is made at once with its tickets, and a picture from the web would come too late.
-    if f.kind is .Day && d.icon is .Image && d.address.value.trim() != "" { return "Give it an icon from the web once it is there, or choose a file." }
+    if f.kind is .Day && d.icon is .Image && d.file == "" && d.address.value.trim() != "" { return "Press Show Picture first, or choose a file." }
     d.wrong(!(f.kind is .Chores))
 }
 

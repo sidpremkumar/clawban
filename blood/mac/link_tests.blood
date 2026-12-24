@@ -479,6 +479,71 @@ test "while an older engine has the boards the window says so once, and gets the
     }
 }
 
+/// Where what the window gave the link waits now, a word for each. The link lets go of it.
+priv fn given(l: Link) -> Vec<str> {
+    let out: Vec<str> = []
+    while move l.wants.try_recv().ok() is .Some(need) { out.push(match need { .News(_) => "news", .Shown(_) => "shown", .Fresh(_, _) => "fresh" }) }
+    while l.orders.try_recv().is_ok() { out.push("order") }
+    while l.quick.try_recv().is_ok() { out.push("quick") }
+    while l.keys.try_recv().is_ok() { out.push("key") }
+    while l.long.try_recv().is_ok() { out.push("long") }
+    while l.copies.try_recv().is_ok() { out.push("file") }
+    while l.tries.try_recv().is_ok() { out.push("again") }
+    out
+}
+
+/// An answer that asks for nothing.
+priv fn answered() -> Msg { .Came { it: .Ended { n: 900, how: .Did(data.Answer { made: [], notes: [] }) } } }
+
+test "whatever the window asks for while it hears an answer of the engine goes out with it, seen or not, and only once" {
+    provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes, std.sys.Env.Test, shell.Notices } {
+        let l = Link.new()
+        defer l.release()
+        let times = std.sync.Channel.unbounded<ForLogs>()
+        defer times.release()
+        let (a, cmds) = (Mac { theme: kit.Theme.new(.Dark) }, ui.Cmds.new<Msg>())
+        let s = Saving { kept: recover.Keep.at("/home") }
+        // No frame is drawn here, as for a window that is covered.
+        shell.App.update(mut a, answered(), mut cmds)
+        let _ = a.passes_on(mut s, l, times)
+        let _ = given(l)
+        let draw: data.Command = .Canvas(.Draw { board: number(1), canvas: base.TextId<base.of.Canvas> { text: "c" }, path: .None, width: 1, scale: 1, pull: .None })
+        let asked: [(ToLink, str); 8] = [
+            (.Show([.Boards]), "shown"), (.Fresh { n: 1, read: .Boards }, "fresh"), (.Again, "again"), (.File(.Copy { id: 1, path: "/a" }), "file")
+            (.Act { n: 2, command: .App(.Set { key: "zoom", value: "1" }) }, "order"), (.Act { n: 3, command: .Agent(.Stop { thread: chat_of("t") }) }, "quick")
+            (.Act { n: 4, command: .App(.SetSecret { name: "linear", value: .None }) }, "key"), (.Act { n: 5, command: draw }, "long")
+        ]
+        for (one, where) in asked {
+            a.window.orders.push(one.clone())
+            shell.App.update(mut a, answered(), mut cmds)
+            assert a.passes_on(mut s, l, times).is_empty()
+            let went = given(l)
+            assert went.len() == 1 && went[0] == where && a.window.orders.is_empty()
+            shell.App.update(mut a, answered(), mut cmds)
+            assert a.passes_on(mut s, l, times).is_empty()
+            assert given(l).is_empty()
+        }
+        // The board's page has the window ask by itself.
+        shell.App.update(mut a, Msg.Came { it: .Page { it: data.Held { read: .Boards, revision: 1, page: boards(1) } } }, mut cmds)
+        assert a.passes_on(mut s, l, times).is_empty()
+        assert given(l).contains("shown")
+        let _ = given(l)
+        // So do what macOS is to do and to say, and the log, with their answers. This program is in no bundle, so macOS isn't asked anything.
+        for (what, told) in [(AlertDo.Look, false), (.Ask, true), (.Open, true), (.Test, true)] {
+            a.window.prefs.does.push(what)
+            shell.App.update(mut a, answered(), mut cmds)
+            let hears = a.passes_on(mut s, l, times)
+            assert hears.len() == (if told { 1 } else { 0 }) && hears.all({ one => if one is .Alerted { is_test, why } { why != "" && is_test == (what is .Test) } else { false } })
+            assert a.window.prefs.does.is_empty() && a.passes_on(mut s, l, times).is_empty()
+        }
+        a.window.diagnosing.reads = true
+        assert a.passes_on(mut s, l, times).is_empty() && !a.window.diagnosing.reads && times.try_recv().ok() is .Some(.Hangs) && times.try_recv().is_err()
+        times.close()
+        a.window.diagnosing.reads = true
+        assert a.passes_on(mut s, l, times)[0] is .Hangs { why: "Clawban has no folder for its logs.", .. }
+    }
+}
+
 test "the window hears that the engine is quiet, and only the button for it ends that" {
     provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
         let held = with_link(Far { quiet: "It died." }) { l, state =>

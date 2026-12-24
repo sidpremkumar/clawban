@@ -24,14 +24,14 @@ const LONGEST_KEY: u64 = 4_096
 const NOWHERE: str = "?"
 
 /// Whether it is for `set_up`. Such a command never comes to the owner, so neither it nor its answer is in a file.
-fn is_set_up(what: data.AppCommand) -> bool { what is .SetSecret { .. } || what is .SignIn || what is .EndSignIn || what is .Recheck { .. } || what is .ConnectT3 || what is .ConfirmGrafana { .. } || what is .Tools { .. } || what is .AddRepo { .. } || what is .FindSetting { .. } }
+fn is_set_up(what: data.AppCommand) -> bool { what is .SetSecret { .. } || what is .SignIn || what is .EndSignIn || what is .Recheck { .. } || what is .ConnectT3 || what is .ConfirmGrafana { .. } || what is .Tools { .. } || what is .AddRepo { .. } || what is .FindSetting { .. } || what is .FetchIcon { .. } }
 
 /// For the worker who does it. `home` is the data folder, and `signing_in` is the one that the live `outside.Accounts` looks at too.
 pub shareable service SettingUp { fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses_rex: bool); }
 
-pub layer InSettingUp(desk: std.sync.Sink<Question>, bell: std.sys.Waker, home: str, signing_in: Shared<std.sync.Mutex<SignIns>>): SettingUp needs { SetsUp, Finds, Passes } {
+pub layer InSettingUp(desk: std.sync.Sink<Question>, bell: std.sys.Waker, home: str, signing_in: Shared<std.sync.Mutex<SignIns>>): SettingUp needs { SetsUp, Finds, Fetches, Passes } {
     fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses_rex: bool) {
-        let found: Result<SetUp, outside.Failed> = if what is .FindSetting { words } { try { SetUp { answer: find_setting(home, words)? } } } else { try set_up(what, grafana, repos, uses_rex, signing_in) }
+        let found: Result<SetUp, outside.Failed> = if what is .FindSetting { words } { try { SetUp { answer: find_setting(home, words)? } } } else if what is .FetchIcon { url } { try { SetUp { answer: fetch_icon(home, url)? } } } else { try set_up(what, grafana, repos, uses_rex, signing_in) }
         let came: Result<SetUp, data.Refused> = match found { .Ok(done) => .Ok(done), .Err(why) => .Err(refusal(why)) }
         // An engine that is gone needs no word of it.
         let _ = (try asked_of(desk, bell, .SetUp { change: change.clone(), came })).is_ok()

@@ -42,6 +42,10 @@ struct Agents {
     projects: Option<Vec<data.Named>> = .None
     branches: Option<Vec<data.Named>> = .None
     all_models: Option<Vec<data.Named>> = .None
+    /// What T3 Code's project has in its folder, and whether the user wants Clove there otherwise than it is. That is written into the
+    /// project's own `t3.json` when they save.
+    look: Option<data.RepoPage> = .None
+    turns_clove: Option<bool> = .None
     /// What was asked of the engine and has no answer yet, and what got none, with why. That waits for the user to try again.
     asked: Vec<data.Source> = []
     failed: Vec<(data.Source, str)> = []
@@ -150,7 +154,9 @@ fn Agents.go_over(mut a: Agents, to: data.Runtime) {
 
 priv fn Agents.anew(mut a: Agents) {
     a.branches = .None
-    a.failed.retain({ bad => !(bad.0 is .Branches { .. }) })
+    a.look = .None
+    a.turns_clove = .None
+    a.failed.retain({ bad => !(bad.0 is .Branches { .. } | .Repo { .. }) })
 }
 
 /// Works in the repository of the folder the user added, once the engine took it. When that is one there was before, a newer one inside it may
@@ -182,6 +188,7 @@ fn Agents.wants(a: Agents, has_threads: bool) -> Vec<data.Source> {
     let all: Vec<data.Source> = []
     if a.on && a.runtime is .T3 && a.projects is .None { all.push(.Projects) }
     if a.on && a.folder() != "" && a.branches is .None { all.push(.Branches { folder: a.folder() }) }
+    if a.on && a.runtime is .T3 && a.folder() != "" && a.look is .None { all.push(.Repo { folder: a.folder() }) }
     if a.shows_models(has_threads) && a.all_models is .None { all.push(.Models(.T3)) }
     [one.clone() for one in all if !a.asked.contains(one) && !a.failed.any({ bad => bad.0 == one })]
 }
@@ -205,6 +212,29 @@ fn Agents.hear(mut a: Agents, what: data.Source, came: Result<Vec<data.Named>, s
         }
         _ => ()
     }
+}
+
+/// One about another folder says nothing any more.
+fn Agents.looked(mut a: Agents, folder: str, page: data.RepoPage) {
+    a.asked.retain({ one => one != .Repo { folder: folder.clone() } })
+    if folder == a.folder() { a.look = .Some(page) }
+}
+
+/// Whether T3 Code makes the project's worktrees with Clove, as the switch shows it.
+fn Agents.is_clove(a: Agents) -> bool { a.turns_clove ?? (if a.look is .Some(it) { it.layout is .Clove } else { false }) }
+/// Clove has to be there to turn it on. A command of the user's own and a file that can't be read stay as they are.
+fn Agents.can_clove(a: Agents) -> bool { if a.look is .Some(it) { it.layout is .Clove || (it.layout is .Plain && it.has_clove) } else { false } }
+/// Back to how it is in the project is no change.
+fn Agents.turn_clove(mut a: Agents) {
+    if !a.can_clove() { return }
+    a.turns_clove = if a.turns_clove is .Some(_) { .None } else { .Some(!a.is_clove()) }
+}
+/// What the user changed of it, while its switch can be seen.
+fn Agents.clove_command(a: Agents) -> Option<data.Command> {
+    if !a.on || !(a.runtime is .T3) || !a.worktrees || !a.can_clove() { return .None }
+    let on = a.turns_clove?
+    if a.look is .Some(it) && (it.layout is .Clove) == on { return .None }
+    .Some(.App(.Clove { folder: a.folder(), on }))
 }
 
 /// Why a list isn't there, or nothing.
@@ -294,7 +324,11 @@ fn Draft.follow_agents(mut d: Draft, now: data.Board, settings: data.Settings) {
     if !d.agents.edits(was, settings).is_empty() { return }
     let new = Agents.of(now)
     if !new.on { new.runtime = d.agents.runtime }
-    if new.folder() == d.agents.folder() { new.branches = d.agents.branches.clone() }
+    if new.folder() == d.agents.folder() {
+        new.branches = d.agents.branches.clone()
+        new.look = d.agents.look
+        new.turns_clove = d.agents.turns_clove
+    }
     new.projects = d.agents.projects.clone()
     new.all_models = d.agents.all_models.clone()
     new.asked = d.agents.asked.clone()

@@ -146,10 +146,17 @@ static void believe_in_keys(void) {
 static void stay_behind(void) {
     Method policy = class_getInstanceMethod(NSApplication.class, @selector(setActivationPolicy:));
     BOOL (*set_policy)(id, SEL, NSInteger) = (void *)method_getImplementation(policy);
-    replace(NSApplication.class, @selector(setActivationPolicy:), ^BOOL(id app, NSInteger wanted) {
-        (void)wanted;
-        return set_policy(app, @selector(setActivationPolicy:), NSApplicationActivationPolicyAccessory);
-    });
+    // While an app starts, AppKit itself asks macOS to bring it to the front, and gets that when the terminal's own app is in front.
+    // One that is "prohibited" can't come there, so it is that until it has started.
+    __block NSApplicationActivationPolicy now = NSApplicationActivationPolicyProhibited;
+    void (^obey)(void) = ^{ set_policy(NSApp, @selector(setActivationPolicy:), now); };
+    replace(NSApplication.class, @selector(setActivationPolicy:), ^BOOL(id app, NSInteger wanted) { (void)app, (void)wanted; obey(); return YES; });
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center addObserverForName:NSApplicationWillFinishLaunchingNotification object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; obey(); }];
+    [center addObserverForName:NSApplicationDidFinishLaunchingNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
+        (void)n;
+        dispatch_async(dispatch_get_main_queue(), ^{ now = NSApplicationActivationPolicyAccessory, obey(); });
+    }];
     replace(NSApplication.class, @selector(activateIgnoringOtherApps:), ^(id app, BOOL f) { (void)app, (void)f; });
     replace(NSApplication.class, @selector(activate), ^(id app) { (void)app; });
     replace(NSWindow.class, @selector(makeKeyWindow), ^(id w) { (void)w; });

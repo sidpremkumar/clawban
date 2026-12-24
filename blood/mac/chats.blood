@@ -198,9 +198,9 @@ fn Chats.ended(mut c: Chats, n: u64, how: Ended) -> bool {
 }
 
 /// What the chat hears of picture `id`. Without an image its name stays there. `.None` for one that it has let go of.
-fn Chats.pictured(c: Chats, id: u64, image: Option<ui.ImageId>, w: u32, h: u32) -> Option<Msg> {
+fn Chats.pictured(c: Chats, id: u64, image: Option<ui.ImageId>, w: u32, h: u32, ms: u64) -> Option<Msg> {
     let at = c.pictures.view_of().find_index({ p => p.0 == id })?
-    .Some(.Chat { it: .Picture { path: c.pictures[at].1.clone(), image, w: w.to_f32(), h: h.to_f32() } })
+    .Some(.Chat { it: .Picture { path: c.pictures[at].1.clone(), image, w: w.to_f32(), h: h.to_f32(), ms } })
 }
 
 /// File `id` is copied, or why it isn't. What is too large with the others goes again.
