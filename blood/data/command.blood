@@ -54,8 +54,8 @@ pub fn Command.takes_long(command: Command) -> bool {
             .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck | .ConnectT3 | .AddRepo { .. } | .FindSetting { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } => true
             .Set { .. } | .Look { .. } | .Open { .. } => false
         }
-        // A project in Linear, or an icon from the web.
-        .Board(what) => what.asks_first()
+        // A project in Linear, an icon from the web, or worktrees.
+        .Board(what) => what is .Sweep { .. } || what.asks_first()
         // The sync makes a ticket later, and the card shows it.
         .Card(_) | .Mission(_) | .Inbox(_) | .Pull(_) | .Noticed(_) => false
     }
@@ -84,9 +84,15 @@ pub fn Command.takes_long(command: Command) -> bool {
     Review { board: base.Id<base.of.Board>, edit: ReviewEdit }
     /// Reads Linear now instead of at the next turn, or puts the board's labels on all its open pull requests, also on those that had them.
     Sync { board: base.Id<base.of.Board> }, LabelPulls { board: base.Id<base.of.Board> }
+    /// Takes these worktrees of the board's repository away, one after the other, each only when nothing would be lost. The user's alone,
+    /// who ticked each. The answer has `swept`.
+    Sweep { board: base.Id<base.of.Board>, picks: Vec<SweepPick> }
     AddSection { name: str }, RenameSection { section: base.Id<base.of.Section>, name: str }
     MoveSection { section: base.Id<base.of.Section>, before: Option<base.Id<base.of.Section>> }, DeleteSection { section: base.Id<base.of.Section> }
 }
+
+/// `ignored` and the paths of `made_again` are what the row had there when the user said yes to it. With any other in the worktree it stays.
+@derive(std.Json, Eq) pub struct SweepPick { pub path: str, pub ignored: Vec<str> = [], pub made_again: Vec<str> = [] }
 
 @derive(std.Json, Eq) pub struct NewProject { pub name: str, pub text: Option<str> = .None }
 
@@ -373,6 +379,19 @@ pub const INSTRUCTIONS: u32 = 28
     Cards { mission: base.Id<base.of.Mission>, add: Vec<base.Id<base.of.Card>>, remove: Vec<base.Id<base.of.Card>> }
     /// One tool call that does several things: all of them, in this order, or none. None of them is a `Together`.
     Together(Vec<MissionCommand>)
+}
+
+/// The mission it is about. One that isn't there yet has no id, and `Together` may be about several.
+pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mission>> {
+    match what {
+        .Propose { .. } | .ShowLive { .. } | .Together(_) => .None
+        .Plan { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Answer { mission, .. } => .Some(mission)
+        .Continue { mission, .. } | .ResolveAmendment { mission, .. } | .Rerun { mission } | .FinishAnyway { mission } => .Some(mission)
+        .Cancel { mission, .. } | .SyncToLinear { mission, .. } | .Edit { mission, .. } | .Ask { mission, .. } => .Some(mission)
+        .Submit { mission, .. } | .RequestReview { mission } | .Review { mission, .. } | .Prove { mission, .. } => .Some(mission)
+        .Amend { mission, .. } | .Escaped { mission, .. } | .RequestChecks { mission, .. } | .Check { mission, .. } => .Some(mission)
+        .Cards { mission, .. } => .Some(mission)
+    }
 }
 
 /// A stage as a plan may bring it. Its card, proof, times and Continue are the rules' to set, so there is no room for them.

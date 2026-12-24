@@ -166,7 +166,7 @@ priv fn draw_runtime(mut v: ui.View<In>, s: Screen, agent: data.Agent, t: kit.Th
     let since: Option<str> = if agent.updated_at is .Some(at) { .Some(s.now.since(at).ago()) } else { .None }
     if agent.rex is .Some(kept) {
         let pane: data.RexPane = kept.value.clone()
-        kit.badge(mut v, "cli", match pane.cli { .Claude => "claude", .Codex => "codex", .Agy => "agy" }, kit.BadgeLook { as_: .Mono }, t)
+        kit.badge(mut v, "cli", pane.cli.word(), kit.BadgeLook { as_: .Mono }, t)
         kit.one_line(mut v, "pane", base.first_chars(pane.block_id.text, PANE), t.words(mut v, .Mono, .TextDim))
         if pane.pane_count is .Some(count) && count > 1 { kit.badge(mut v, "panes", "$count panes", kit.BadgeLook { as_: .Mono, tint: .Some(t.shade(.AmberText)) }, t) }
         // Nobody looks at one that is gone.

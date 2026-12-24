@@ -99,9 +99,9 @@ fn far(what: data.Read, wants: Needed, move known: outside.Known) -> (Result<dat
     let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(move known)
     defer Shared.release_mutex<outside.Known>(move state)
     let files: Map<str, Vec<u8>> = Map.new()
-    for (folder, name) in [("/me/.other", "tidy"), ("/w/.claude", "mend")] { files.insert("$folder/commands/$name.md", std.bytes.of_str("Works.")) }
+    for (folder, name) in [("/me/.other", "tidy"), ("/w/.claude", "mend"), ("/me/w/.claude", "mend")] { files.insert("$folder/commands/$name.md", std.bytes.of_str("Works.")) }
     let folders: Map<str, Vec<outside.Found>> = Map.new()
-    for (folder, name) in [("/me/.other", "tidy"), ("/w/.claude", "mend")] { folders.insert("$folder/commands", [outside.Found { name: "$name.md", is_folder: false, bytes: 9, changed_at: AT }]) }
+    for (folder, name) in [("/me/.other", "tidy"), ("/w/.claude", "mend"), ("/me/w/.claude", "mend")] { folders.insert("$folder/commands", [outside.Found { name: "$name.md", is_folder: false, bytes: 9, changed_at: AT }]) }
     let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System { files, folders })
     defer Shared.release_mutex<outside.System>(move system)
     provide { outside.FakeSystem(system), outside.FakeAgents(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), outside.FakeGrafana(state), Passed(state) } {
@@ -142,10 +142,54 @@ test "each list to choose from comes from the service that has it" {
     let (came, asked) = far(.Settings, Needed {}, outside.Known {})
     assert came is .Err(why) && why.fault == .NotReady && asked.is_empty()
     // Skills are files on this Mac: the user's own, then those of the project.
-    for (folder, names) in [(Option<str>.None, ["tidy"].to_vec()), (.Some("/w"), ["tidy", "mend"].to_vec())] {
+    for (folder, names) in [(Option<str>.None, ["tidy"].to_vec()), (.Some("/w"), ["tidy", "mend"].to_vec()), (.Some("~/w"), ["tidy", "mend"].to_vec())] {
         let (came, asked) = far(.Sources(.Skills { folder: folder.clone(), runtime: .T3 }), Needed {}, outside.Known {})
         assert came is .Ok(.Named(all)) && [one.name.clone() for one in all] == names && asked.is_empty()
     }
+}
+
+test "one issue comes with the name of its state, the card that syncs with it and the board that takes it" {
+    let states: data.Source = .LinearStates { team: "t" }
+    let known: outside.Known = outside.Known { issues: [issue("7")], names: [(states.clone(), [data.Named { id: "s", name: "Under way" }])] }
+    let name: str = issue("7").link.identifier.clone()
+    let (came, asked) = far(.IssueAt(" ${std.text.lower(name)} "), Needed {}, known.clone())
+    let .Ok(.Own(.IssueAt(found))) = came else { assert false; return }
+    assert found == data.IssueAt { issue: issue("7"), state: "Under way" } && is_far(.IssueAt(""))
+    assert asked == ["linear.issues ${std.json.encode<outside.IssueQuery>(.One(name.clone()))}", "linear.names ${std.json.encode<data.Source>(states)}"]
+    // Without the states it is still there. What is no issue isn't asked for.
+    known.fails = [("linear.names", failed(.TimedOut, "Late."))]
+    assert far(.IssueAt(name.clone()), Needed {}, known).0 is .Ok(.Own(.IssueAt(bare))) && bare.state == ""
+    let (none, asked) = far(.IssueAt("the pond"), Needed {}, outside.Known {})
+    assert none is .Err(why) && why.fault == .NotFound && asked.is_empty()
+    assert far(.IssueAt(name.clone()), Needed {}, outside.Known {}).0 is .Err(why) && why.why == "Linear has no issue $name."
+
+    let (team, hill, pond): (json.Kept<data.Board>, json.Kept<data.Board>, json.Kept<data.Board>) = (of_team(1, .None), of_team(2, .Some("hill")), of_team(3, .Some("pond")))
+    found.issue.project = .Some(base.TextId<base.of.LinearProject> { text: "pond" })
+    let done: json.Kept<data.Board> = pond.clone()
+    done.value.completed_at = .Some(AT)
+    let own: json.Kept<data.Board> = team.clone()
+    own.value.linear = .None
+    let cases: Vec<(Vec<json.Kept<data.Board>>, Option<u64>)> = [
+        ([team.clone(), hill.clone(), pond.clone()], .Some(3)), ([pond.clone(), team.clone()], .Some(3)), ([hill.clone(), team.clone(), done], .Some(1)), ([hill, own], .None)
+    ]
+    for (boards, wanted) in cases {
+        let at: data.IssueAt = on_boards(data.Workspace { boards: boards.clone() }, found)
+        assert at.board_name == (if wanted is .Some(n) { "B$n" } else { "" }) && at.board == (if wanted is .Some(n) { .Some(base.Id<base.of.Board> { uuid: std.Uuid { hi: 1, lo: n } }) } else { .None })
+    }
+    // A card that was only copied from it doesn't count.
+    let boards: data.Workspace = if with_agent(true)? is .Everything(all) { all.clone() } else { data.Workspace {} }
+    boards.cards[0].value.linear = .None
+    boards.cards[0].value.imported_from = .Some(json.keep(found.issue.link.clone()))
+    assert on_boards(boards, found).card.is_none()
+    boards.cards[0].value.linear = .Some(json.keep(found.issue.link.clone()))
+    let has: data.IssueAt = on_boards(boards, found)
+    assert has.card == .Some(FIRST) && has.card_title == boards.cards[0].value.title && has.card_board == boards.boards[0].value.name && has.card_board != ""
+}
+/// A board of the team, or of one of its projects.
+priv fn of_team(n: u64, project: Option<str>) -> json.Kept<data.Board> {
+    let project_id: Option<base.TextId<base.of.LinearProject>> = if project is .Some(p) { .Some(base.TextId<base.of.LinearProject> { text: p.clone() }) } else { .None }
+    let link: data.LinearLink = data.LinearLink { project_id, team_id: base.TextId<base.of.LinearTeam> { text: "t" }, team_key: "GAR", team_name: "Garden" }
+    json.keep(data.Board { id: base.Id<base.of.Board> { uuid: std.Uuid { hi: 1, lo: n } }, created_at: AT, name: "B$n", sort_order: json.Order { value: 1.0 }, columns: [], linear: .Some(json.keep(link)) })
 }
 
 test "the open pull requests are read by repository, then those of cards, and nothing more once that is no use" {

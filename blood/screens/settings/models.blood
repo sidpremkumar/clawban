@@ -94,7 +94,7 @@ fn draw_models(mut v: ui.View<In>, s: Screen, width: f32, t: kit.Theme) {
     }
     for key in [PROVIDER, MODEL, MODELS] { if s.refused.get_cloned_str(key) is .Some(why) { draw_said(mut v, "refused-$key", why, true, t) } }
     // With Rex alone it is as it should be that T3 Code has none.
-    let is_there = !(s.services.rows.view_of().any({ row => row.service is .T3 && row.state is .Off }))
+    let is_there = s.services.ready.get_cloned_str(data.T3_APP) ?? true
     if !is_there && s.is_on("rex.enabled") { return }
     if s.models.why != "" { draw_warning(mut v, "why", "${s.models.why} What is chosen here stays.", t) }
     else if s.models.all is .Some(all) && all.is_empty() { draw_warning(mut v, "none", "T3 Code has no models. Open T3 Code and enable a provider there.", t) }
