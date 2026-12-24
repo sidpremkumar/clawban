@@ -14,7 +14,11 @@ priv fn at_work(cards: Vec<outside.AtWork>) -> Vec<outside.AtWork> needs { outsi
         out.push(one.clone())
         // The folder may be there by a link. One that is gone, or has no git, is nobody's worktree.
         match (try outside.Repos.repo(one.folder)) {
-            .Ok(repo) => if repo.path != one.folder { out.push(outside.AtWork { folder: repo.path.clone(), title: one.title.clone() }) }
+            .Ok(repo) => {
+                if repo.project.is_empty() { fail failed(.NotFound, "Which project \"${one.title}\" works on can't be told.") }
+                // Whoever is in a worktree is at work in the project, too. That keeps no other worktree beside it.
+                for folder in [repo.path, repo.project] { if folder != one.folder { out.push(outside.AtWork { folder: folder.clone(), title: one.title.clone() }) } }
+            }
             .Err(why) => if why.fault == .TimedOut { fail why.clone() }
         }
     }
@@ -24,13 +28,13 @@ priv fn at_work(cards: Vec<outside.AtWork>) -> Vec<outside.AtWork> needs { outsi
 /// Where a command line makes worktrees for subagents of its own, in the folder it runs in.
 priv const FOR_SUBAGENTS: str = "/.claude/worktrees/"
 
-/// Why somebody at work keeps that worktree. One for subagents is also kept by anybody in the folder it was made for: whoever runs them is
-/// there, and nothing else tells that they are at work.
+/// Why somebody at work keeps that worktree. One for subagents is also kept by anybody in the project or in any worktree of it:
+/// whoever runs them is there, and nothing else tells that they are at work.
 priv fn who_has(all: Vec<outside.AtWork>, path: str) -> Option<str> {
     for one in all { if is_inside(one, path) { return .Some("An agent works or waits in it: ${one.title}") } }
     let parts: Vec<str> = path.split(FOR_SUBAGENTS)
     if parts.len() < 2 { return .None }
-    for one in all { if is_inside(one, parts[0]) { return .Some("An agent works or waits in its project, and may use it for a subagent: ${one.title}") } }
+    for one in all { if is_inside(one, parts[0]) { return .Some("An agent works or waits in its project or a worktree of it, and may use this one for a subagent: ${one.title}") } }
     .None
 }
 

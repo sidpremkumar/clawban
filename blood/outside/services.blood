@@ -221,8 +221,9 @@ pub shareable service Grafana {
 /// Clawban leaves alone. `Broken`: the file can't be read.
 @derive(Copy, Eq) pub enum Layout { Plain, Clove, Other, Broken }
 
-/// `path` is its top folder, with all links followed. `in_clove`: `clove init` has been run in it.
-@derive(Eq) pub struct Repo { pub path: str, pub default_branch: Option<str>, pub layout: Layout, pub in_clove: bool }
+/// `path` is its top folder, with all links followed, and `project` that of the project it is a worktree or a Clove copy of, else its own.
+/// `project` is empty when git doesn't say. `in_clove`: `clove init` has been run in it.
+@derive(Eq) pub struct Repo { pub path: str, pub project: str, pub default_branch: Option<str>, pub layout: Layout, pub in_clove: bool }
 
 /// `branch` has a suffix when the name was taken, and `kind` is `Git` when Clove isn't installed.
 @derive(Eq) pub struct Made { pub path: str, pub branch: str, pub kind: data.WorktreeKind }

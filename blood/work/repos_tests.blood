@@ -102,7 +102,7 @@ test "a repository's branches, files and default branch are git's" {
         defer Yard.close(move y)
         provide { ThisMac(y.mac(), y.home.state), OtherFiles, Stage(y.cast), Checkouts(y.home.path) } {
             y.settle()?
-            assert outside.Repos.repo("~/app")? == outside.Repo { path: y.app.clone(), default_branch: .Some("main"), layout: .Plain, in_clove: false }
+            assert outside.Repos.repo("~/app")? == outside.Repo { path: y.app.clone(), project: y.app.clone(), default_branch: .Some("main"), layout: .Plain, in_clove: false }
             let _ = by_hand(y.app, ["checkout", "-q", "-b", "feat/export"])?
             std.sys.Fs.make_dir_all("${y.app}/src")?
             let _ = commit(y.app, "src/été a.txt")?
@@ -118,7 +118,7 @@ test "a repository's branches, files and default branch are git's" {
             let _ = by_hand(y.app, ["symbolic-ref", "--delete", "refs/remotes/origin/HEAD"])?
             // Without a word from the remote it is the one that is checked out, and none when no branch is.
             y.say("clove repos", "[{\"path\":\"~/app\"}]")
-            assert outside.Repos.repo("${y.app}/src")? == outside.Repo { path: y.app.clone(), default_branch: .Some("feat/export"), layout: .Plain, in_clove: true }
+            assert outside.Repos.repo("${y.app}/src")? == outside.Repo { path: y.app.clone(), project: y.app.clone(), default_branch: .Some("feat/export"), layout: .Plain, in_clove: true }
             let _ = by_hand(y.app, ["checkout", "-q", "--detach"])?
             assert outside.Repos.repo(y.app)?.default_branch.is_none()
             let _ = by_hand(y.app, ["fetch", "-q", "origin"])?
@@ -694,6 +694,24 @@ test "a worktree whose place another one takes meanwhile stays, and a branch out
             assert y.changes().is_empty() && std.sys.Fs.exists("$other/README.md")?
             outside.Repos.remove(other, .GivenUp, false)?
             assert !std.sys.Fs.exists(other)? && by_hand(y.app, ["branch", "--list", "feat/y"])? == "feat/y"
+        }
+    }
+}
+
+test "a repository says which project it is of, asked in a worktree anywhere, in a copy and in the project itself" {
+    provide { Yards } {
+        let y = Yard.new()?
+        defer Yard.close(move y)
+        provide { ThisMac(y.mac(), y.home.state), OtherFiles, Stage(y.cast), Checkouts(y.home.path) } {
+            y.settle()?
+            let (far, inner, copy) = ("${y.home.path}/elsewhere/garden-7", "${y.app}/.claude/worktrees/agent-1", "${y.app}.clove/copy")
+            for (path, branch) in [(far.clone(), "far"), (inner.clone(), "inner")] { let _ = by_hand(y.app, ["worktree", "add", "-q", "-b", branch.clone(), path.clone()])? }
+            let _ = by_hand(y.app, ["clone", "-q", "${y.home.path}/remote.git", copy.clone()])?
+            for folder in ["$far/src/deep", "${y.app}/src"] { std.sys.Fs.make_dir_all(folder)? }
+            for (asked, path) in [("$far/src/deep", far.clone()), (inner.clone(), inner), (copy.clone(), copy), ("${y.app}/src", y.app.clone())] {
+                let repo = outside.Repos.repo(asked)?
+                assert repo.path == path && repo.project == y.app
+            }
         }
     }
 }

@@ -42,15 +42,25 @@ priv fn place_of(given: str) -> Place needs { outside.Programs, std.sys.Fs } fai
     let bare = given.clone()
     while bare.len() > 1 && bare.ends_with("/") { bare = "${bare[..bare.len() - 1]}" }
     let is_link = if (try std.sys.Fs.lstat(bare)) is .Ok(it) { it.kind is .Symlink } else { true }
-    let above = std.path.parent(path) ?? "/"
-    if above.ends_with(".clove") {
-        let beside = "${above[..above.len() - ".clove".len()]}"
-        if real(beside) is .Some(repo) { if !repo.ends_with("/") { return Place { repo: repo.clone(), path, kind: .Clove, is_link } } }
-    }
-    let common = without_newline(said(git(path, ["rev-parse", "--path-format=absolute", "--git-common-dir"]))?)
-    let repo = real(if common.ends_with("/.git") { std.path.parent(common) ?? common } else { common }) ?? common
+    if copied_from(path) is .Some(repo) { return Place { repo: repo.clone(), path, kind: .Clove, is_link } }
+    let repo = project_of(path)?
     if repo == path { fail refused("That is a repository itself, not one of its worktrees.") }
     Place { repo, path, kind: .Git, is_link }
+}
+
+/// The project that a Clove copy lies beside.
+priv fn copied_from(path: str) -> Option<str> needs { std.sys.Fs } {
+    let above = std.path.parent(path) ?? "/"
+    if !above.ends_with(".clove") { return .None }
+    let repo = real("${above[..above.len() - ".clove".len()]}")?
+    if repo.ends_with("/") { .None } else { .Some(repo) }
+}
+
+/// The folder of the project that the worktree or copy at `path` is of, else `path` itself.
+fn project_of(path: str) -> str needs { outside.Programs, std.sys.Fs } fails { outside.Failed } {
+    if copied_from(path) is .Some(repo) { return repo }
+    let common = without_newline(said(git(path, ["rev-parse", "--path-format=absolute", "--git-common-dir"]))?)
+    real(if common.ends_with("/.git") { std.path.parent(common) ?? common } else { common }) ?? common
 }
 
 priv fn listed(repo: str) -> Result<Vec<Listed>, str> needs { outside.Programs } {

@@ -6,7 +6,7 @@ pub struct Known {
     /// By the name of the command line.
     pub hooks: Map<str, data.HookState> = Map.new(), pub tools: Map<str, data.ToolsState> = Map.new()
     pub said: Map<str, data.Typed> = Map.new(), pub runs: Map<str, data.Run> = Map.new(), pub filled: Map<str, data.Filled> = Map.new()
-    pub agents: Vec<data.Agent> = [], pub threads: Vec<data.Thread> = [], pub at_work: Vec<AtWork> = [], pub links: Vec<(str, str)> = [], pub chats: Vec<data.ChatPage> = []
+    pub agents: Vec<data.Agent> = [], pub threads: Vec<data.Thread> = [], pub at_work: Vec<AtWork> = [], pub links: Vec<(str, str, str)> = [], pub chats: Vec<data.ChatPage> = []
     pub issues: Vec<data.Issue> = [], pub pulls: Vec<data.PullPage> = []
     pub names: Vec<(data.Source, Vec<data.Named>)> = [], pub repos: Vec<Repo> = [], pub worktrees: Vec<Worktree> = []
     /// What `news` gives, from its front. With none left it doesn't know since when.
@@ -169,8 +169,8 @@ pub layer FakeRepos(state: Shared<std.sync.Mutex<Known>>): Repos {
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed } { named(state, "repos", what)? }
     fn repo(folder: str) -> Repo fails { Failed } {
         let k = told(state, "repos.repo $folder")?
-        // `links` says which repository a folder leads to.
-        for (from, path) in k.links { if from == folder { return Repo { path: path.clone(), default_branch: .None, layout: .Plain, in_clove: false } } }
+        // `links` says which repository a folder leads to, and which project that is of.
+        for (from, path, project) in k.links { if from == folder { return Repo { path: path.clone(), project: project.clone(), default_branch: .None, layout: .Plain, in_clove: false } } }
         k.repos.find({ r => r.path == folder }) ?? fail lacks("repository")
     }
     fn worktrees(folder: str, merged: Vec<data.Pull>) -> Vec<Worktree> fails { Failed } { told(state, "repos.worktrees $folder")?.worktrees }
