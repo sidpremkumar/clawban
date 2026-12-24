@@ -1,11 +1,12 @@
 // The app and its windows as AppKit has them: whether anyone can see a window, what the system looks like, right clicks,
 // and how to end the loop's wait.
 #import "shell.h"
+#import <Carbon/Carbon.h>
 #import <objc/runtime.h>
 
 enum { MAX_WINDOWS = 16 };
 // `lights` is where the buttons begin, or zero for where macOS has them, which is `own` once they were moved.
-static struct { uint64_t host; __weak NSWindow *window; NSPoint lights, own; } g_windows[MAX_WINDOWS];
+static struct { uint64_t host; __weak NSWindow *window; NSPoint lights, own; bool secret; } g_windows[MAX_WINDOWS];
 
 NSWindow *shell_window(uint64_t host) {
     for (int i = 0; i < MAX_WINDOWS; i++) if (host && g_windows[i].host == host) return g_windows[i].window;
@@ -107,6 +108,28 @@ uint64_t shell_system(void) { return g_system; }
 
 uint64_t shell_front(void) { return NSApp.isActive; }
 
+// MARK: Keys that are a secret
+
+// While a field for a secret has the keyboard, macOS gives the keys to no other program. That holds for the whole Mac, also with
+// another app in front, so it ends as soon as the keys go elsewhere: this looks again whenever a window or the app gets or loses them.
+static void keep_keys(void) {
+    static bool kept;
+    bool keep = false;
+    for (int i = 0; i < MAX_WINDOWS; i++) {
+        NSWindow *window = g_windows[i].secret ? g_windows[i].window : nil;
+        // Only such a panel has the keyboard while another app is in front.
+        bool front = NSApp.isActive || (window.styleMask & NSWindowStyleMaskNonactivatingPanel);
+        keep |= window.isKeyWindow && front && !shell_slot_typed(window);
+    }
+    // macOS counts the calls.
+    if (keep != kept && (keep ? EnableSecureEventInput() : DisableSecureEventInput()) == noErr) kept = keep;
+}
+
+void shell_secret(uint64_t host, uint64_t is) {
+    for (int i = 0; i < MAX_WINDOWS; i++) if (host && g_windows[i].host == host) g_windows[i].secret = is;
+    keep_keys();
+}
+
 @interface ShellWatcher : NSObject
 @end
 @implementation ShellWatcher
@@ -130,7 +153,10 @@ void shell_start(void) {
     [NSNotificationCenter.defaultCenter addObserverForName:NSPreferredScrollerStyleDidChangeNotification
         object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; read_system(); }];
     for (NSNotificationName name in @[NSApplicationDidBecomeActiveNotification, NSApplicationDidResignActiveNotification]) {
-        [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; shell_wake(); }];
+        [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; keep_keys(), shell_wake(); }];
+    }
+    for (NSNotificationName name in @[NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification]) {
+        [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; keep_keys(); }];
     }
     read_system();
     shell_drain();
@@ -147,6 +173,7 @@ void shell_watch(uint64_t host) {
     g_windows[free].host = host;
     g_windows[free].window = window;
     g_windows[free].lights = NSZeroPoint;
+    g_windows[free].secret = false;
     // Once for all windows, as some open again and again.
     static id seen;
     if (!seen) seen = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidChangeOcclusionStateNotification object:nil queue:nil
