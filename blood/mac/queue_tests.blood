@@ -4,7 +4,8 @@ namespace mac
 priv const GATES: u64 = 6
 priv fn gate(n: u64) -> data.Pull { data.Pull { url: gate_url(n), number: n, title: "Oil gate $n", state: .Open, checks: .None, review: .None, by: .Some("ada") } }
 priv fn gate_url(n: u64) -> str { "https://github.com/acme/garden/pull/$n" }
-priv fn gate_page(n: u64) -> data.PullPage { data.PullPage { base: "main", merge: .Clean, text: "Gate $n squeaks.", pull: gate(n), files: [data.PullFile { path: "gate.txt", patch: .Some("priv fn gates(config: data.ReviewConfig, crewed: bool = false) -> data.BoardPage {
+priv fn gate_page(n: u64) -> data.PullPage { data.PullPage { base: "main", merge: .Clean, text: "Gate $n squeaks.", pull: gate(n), files: [data.PullFile { path: "gate.txt", patch: .Some("@@ -1 +1 @@\n-old\n+new"), added: 1, removed: 1 }], changed: 1 } }
+priv fn gates(config: data.ReviewConfig, crewed: bool = false) -> data.BoardPage {
     let page = board_page(GATES, crewed)
     page.board.review = .Some(json.keep(config.clone()))
     page
@@ -117,7 +118,6 @@ test "a board that is deleted takes its queue and its sheet with it, and a queue
     r.hear(.Queue { what: .Form { what: .Link { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "acme/garden#41" } } } } })
     assert r.a.window.queue.screen.has_draft()
     r.lists_boards([1])
-@@.window.queue.screen.has_draft() && !r.a.window.queue.screen.has_form() && r.a.window.queue.screen.of_board() is .None && !r.a.window.reads.contains(.Pulls(number(GATES))) && !r.says("Oil gate 8") }
     assert r.has_no_queue() && r.a.window.side.on == .Board(number(1))
     r.queues()
     assert r.has_no_queue()
