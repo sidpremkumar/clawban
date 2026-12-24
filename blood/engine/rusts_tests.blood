@@ -132,6 +132,17 @@ test "a list that can't be read stays, and the user hears of it" {
             assert std.sys.Fs.read_text("/boards/outbox.json")? == text
         }
     }
+    // One byte of a message is no text.
+    provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
+        let bytes: Vec<u8> = std.bytes.of_str(THEIRS)
+        let at: u64 = THEIRS.find("two")?
+        bytes[at] = 0xff
+        let folder: files.Folder = files.Folder.open(FOLDER)?
+        folder.save(RUSTS, bytes)?
+        let o: Owner = seated_owner("one")?
+        o.take_rusts(AT)
+        assert troubles(o)?.len() == 1 && troubles(o)?[0].starts_with(RUSTS) && letters(o).is_empty() && folder.load(RUSTS, MOST_BYTES)? == .Some(bytes)
+    }
 }
 
 test "a coordinator is found by any of its thread's names, and one in Rex only by its own" {
