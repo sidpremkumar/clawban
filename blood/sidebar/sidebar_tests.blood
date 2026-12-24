@@ -347,6 +347,35 @@ test "a board is deleted, completed and reopened after a question" {
     assert r.a.s.asking is .None && r.outs() == [Out.Show(.Board(id(1)))]
 }
 
+test "before a board is completed the user reads who is settled and who is skipped" {
+    let end = " The board's captain and minion get no more updates until you reopen it. Cards stay editable."
+    let skips = " still running, waiting on you, failed, or with an open PR."
+    let cases: [(data.Closing, str)] = [
+        (data.Closing {}, "No agent to settle.")
+        (data.Closing { skipped: 1 }, "No agent to settle. Skips 1 agent$skips")
+        (data.Closing { captain: true, mates: 1 }, "Settles 2 T3 threads (the captain and 1 mission's mate).")
+        (data.Closing { captain: true, mates: 2, minion: true }, "Settles 4 T3 threads (the captain, the minion and 2 missions' mates).")
+        (data.Closing { agents: 1, panes: 1, skipped: 2 }, "Settles 1 Rex pane (1 finished agent). Skips 2 agents$skips")
+        (data.Closing { agents: 3, minion: true, panes: 2 }, "Settles 4 agents (the minion and 3 finished agents).")
+    ]
+    let r = rig(page())
+    r.pick(.Ask(.Complete { board: id(1), done: true }))
+    for (closing, says) in cases {
+        // It follows what happens while it is open.
+        r.p.boards[0].closing = closing
+        r.news()
+        assert r.says().contains("$says$end")
+    }
+    // All of it fits above the buttons.
+    r.p.boards[0].closing = data.Closing { agents: 12, captain: true, mates: 12, minion: true, panes: 4, skipped: 12 }
+    r.news()
+    let body = r.a.s.sheet_id().child("body")
+    assert r.w.rect_of(body) is .Some(room) && r.w.rect_of(body.child("words").child("text")) is .Some(text) && text.y + text.h <= room.y + room.h
+    r.key(.Escape)
+    r.pick(.Ask(.Complete { board: id(5), done: false }))
+    assert !r.says().contains("ettle")
+}
+
 test "a board is dragged before another, to the end of a section, and to none" {
     let r = rig(page())
     //                   to, what it does
