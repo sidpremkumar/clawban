@@ -110,14 +110,13 @@ fn Shown.needs(s: Shown, items: Vec<data.InboxItem>) -> str {
             let name: str = escaped(item.options[i].value.label)
             options.push(if item.pick == .Some(i.to_u32()) { "<b>$name (recommended)</b>" } else { name })
         }
-        let head: str = "${pill(kind_name(item.kind), if item.kind == .Fyi { "" } else { "warn" })}<strong>${escaped(data.without_tag(item.summary))}</strong> ${dim("${s.call.now.since(item.created_at).compact()} old")}"
+        let head: str = "${pill(item.kind.name(), if item.kind == .Fyi { "" } else { "warn" })}<strong>${escaped(data.without_tag(item.summary))}</strong> ${dim("${s.call.now.since(item.created_at).compact()} old")}"
         out.push("<li><div class=\"row\">$head</div>${if options.is_empty() { "" } else { "<p>${std.text.join(options, " · ")}</p>" }}</li>")
     }
     if out.is_empty() { return "<p class=\"clear\">Nothing needs you right now.</p>" }
     "<section class=\"need\"><h2>Needs you <span class=\"n\">${out.len()}</span></h2><ul>${std.text.join(out, "")}</ul></section>"
 }
 
-priv fn kind_name(kind: data.InboxKind) -> str { match kind { .Decision => "Decision", .Action => "Action", .Fyi => "FYI" } }
 
 fn Shown.html(s: Shown, items: Vec<data.InboxItem>) -> str {
     let (filled, empty, over): (str, Vec<str>, str) = ("", [], "")
