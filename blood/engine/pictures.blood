@@ -2,9 +2,6 @@
 /// the file and has them set `Icon` instead, in the same save; when that can't be, the whole command is refused.
 namespace engine
 
-/// 5 MB, as in the Rust app.
-const MOST_PICTURE: u64 = 5_242_880
-
 pub shareable service Pictures {
     /// The file at `path`, which the user named.
     fn read(path: str) -> Vec<u8> fails { data.Refused };
@@ -19,7 +16,7 @@ pub layer OnThisMac: Pictures needs { std.sys.Fs } {
             let fd: std.os.Fd = std.sys.Fs.open(path, .ReadNonBlock)?
             defer std.sys.Fs.close_quiet(move fd)
             let is_file: bool = std.sys.Fs.stat_fd(fd)?.kind is .File
-            while is_file && out.len() <= MOST_PICTURE && std.sys.Fs.read_some(fd, mut out)? > 0 {}
+            while is_file && out.len() <= data.MOST_PICTURE && std.sys.Fs.read_some(fd, mut out)? > 0 {}
             is_file
         } catch { e => fail data.Refused { why: if e.kind is .NotFound { "There is no such picture." } else { "The picture can't be read." }, quoted: path.clone() } }
         if !is_file { fail data.Refused { why: "That is no picture but something else.", quoted: path.clone() } }
@@ -30,7 +27,7 @@ pub layer OnThisMac: Pictures needs { std.sys.Fs } {
 /// The end of its file name, by its first bytes.
 priv fn kind_of(picture: Vec<u8>) -> str fails { data.Refused } {
     if picture.is_empty() { fail data.Refused { why: "The picture is empty." } }
-    if picture.len() > MOST_PICTURE { fail data.Refused { why: "The picture is over 5 MB." } }
+    if picture.len() > data.MOST_PICTURE { fail data.Refused { why: "The picture is over 5 MB." } }
     if has(picture, 0, [137, 80, 78, 71]) { return "png" }
     if has(picture, 0, [255, 216, 255]) { return "jpg" }
     if has(picture, 0, std.bytes.of_str("GIF8")) { return "gif" }
