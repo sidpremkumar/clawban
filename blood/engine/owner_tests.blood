@@ -37,6 +37,7 @@ layer TitleRules: data.BoardRules {
             boards.boards[0].value.name = "${boards.boards[0].value.name}, ${thread.text} heard ${notes.len()}"
             return data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
         }
+        if command is .Pull(.Act { .. }) { return data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [command.clone()] } }
         let .Card(.Edit { card, edits }) = command else { fail data.Refused { why: "Only titles." } }
         let title: str = if edits[0] is .Title(text) { text.clone() } else { "" }
         if title.is_empty() { fail data.Refused { why: "A card needs a title." } }

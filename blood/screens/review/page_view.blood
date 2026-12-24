@@ -18,6 +18,7 @@ pub fn draw_pull(mut v: ui.View<PageIn>, key: str, s: PullScreen, t: kit.Theme) 
                     .Reviewers => draw_reviewers(mut v, page, t)
                     .Check(at) => draw_check(mut v, at, page.checks[at], t)
                     .Said(at) => draw_said(mut v, s, i, at, page, t)
+                    .Write => draw_write(mut v, s, .Comment, t)
                 }
             }
         }
@@ -162,4 +163,26 @@ fn hears(l: kit.text.Laid, at: u64, in_files: bool, e: ui.InputEvent) -> ui.Repl
         }
         _ => .Pass
     }
+}
+
+/// The box for a comment or a reply, with its buttons and what came of the last one. ⌘Return sends from its buttons too.
+fn draw_write(mut v: ui.View<PageIn>, s: PullScreen, field: Field, t: kit.Theme) {
+    let key = s.acts.key(field)
+    let (is_busy, is_comment) = (s.acts.sent.is_busy(key), field == .Comment)
+    let around = if is_comment { ui.Insets.xy(AROUND, 14.0) } else { ui.Insets.all(0.0) }
+    v.col("write", ui.Box { max_w: t.scaled(WIDEST), gap: 8.0, pad: around }) { mut v =>
+        if s.acts.has_keys { v.key(.Enter, ui.Mods { cmd: true }, .Send { field }) }
+        if is_comment { v.text("name", "Leave a comment", t.strong(mut v, .Meta, .TextDim)) }
+        (if is_comment { s.acts.comment } else { s.acts.reply }).draw_plain("box", if is_comment { s.slot } else { s.slot + 1 }, if is_comment { 4 } else { 3 }, t, mut v, .Focus { field })
+        v.row("foot", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            draw_came(mut v, s.acts.note(key), t)
+            if !is_comment { kit.button(mut v, "cancel", "Cancel", kit.ButtonLook {}, t, .Reply { thread: "" }) }
+            kit.button(mut v, "send", if is_comment { "Post Comment" } else { "Post Reply" }, kit.ButtonLook { busy: is_busy, disabled: s.acts.words(key).trim_view().is_empty(), shortcut: "⌘⏎" }, t, .Send { field })
+        }
+    }
+}
+
+fn draw_came(mut v: ui.View<PageIn>, came: (str, bool), t: kit.Theme) {
+    let (words, is_trouble) = came
+    if words == "" { v.space() } else { v.text_box("note", words, .Fill, .Hug, t.words(mut v, .Meta, if is_trouble { .RedText } else { .Green })) }
 }
