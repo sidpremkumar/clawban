@@ -148,7 +148,7 @@ fn check_request(m: data.Mission, site: Site, by: data.RunBy, fence: base.Fence)
     let s: str = "[Clawban] Run the closing checks for mission \"${base.noted(m.title)}\" (id ${m.id.text()}). Every stage is merged. "
     s.push(if by == .Minion { "You didn't build it, so read it with fresh eyes, as a reviewer looking for what the build got wrong. " }
         else { "This board has no minion, so run them yourself, rereading the build cold as a reviewer would. " })
-    s.push("Goal: ${base.noted(m.goal, GOAL_MOST)}.")
+    s.push("Goal: ${base.in_a_line(m.goal)}.")
     if !m.decisions.is_empty() { s.push(" The user's decisions (binding): ${decisions(m)}.") }
     s.push(" Stages: ${std.text.join(lines, " | ")}.")
     s.push(if has_proof { "\n${fence.instruction()}\n" } else { " " })

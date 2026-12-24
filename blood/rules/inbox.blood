@@ -130,12 +130,13 @@ priv fn settle(mut board: data.Board, i: u64, how: str, at: base.Moment) {
     }
 }
 
+/// Only what the user typed here goes as it is. Their answer that an agent passes on arrives whole, on one line.
 priv fn tell_minion(board: data.Board, item: data.InboxItem, answer: str, by: data.Caller, on_own: bool) -> Vec<data.Command> {
     if board.minion.is_none() { return [] }
     let text: str = if by == .User { "[User] Re: ${base.noted(item.summary, SUMMARY_LIMIT)} — $answer" } else if on_own {
         let name: str = agent_name(by)
-        "[$name] Re: ${base.noted(item.summary, SUMMARY_LIMIT)} — $answer (the ${std.text.lower(name)} answered this, not the user, and it is still the user's to change)"
-    } else { "[User] Re: ${base.noted(item.summary, SUMMARY_LIMIT)} — $answer${passed_on(by)}" }
+        "[$name] Re: ${base.noted(item.summary, SUMMARY_LIMIT)} — ${base.noted(answer, WORDS)} (the ${std.text.lower(name)} answered this, not the user, and it is still the user's to change)"
+    } else { "[User] Re: ${base.noted(item.summary, SUMMARY_LIMIT)} — ${base.in_a_line(answer)}${passed_on(by)}" }
     [.Crew(.Tell { board: board.id, seat: .Minion, card: card_of(item), text, notes: [] })]
 }
 

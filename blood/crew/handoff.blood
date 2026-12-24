@@ -127,7 +127,7 @@ priv fn handed_over(digest: data.HandoffDigest, text: str, missions: Vec<data.Mi
     for m in missions {
         let parts: Vec<str> = []
         if !m.decisions.is_empty() { parts.push("Decisions:") }
-        for d in m.decisions { parts.push("- D${d.value.number}: ${base.noted(d.value.question, 500)} -> ${d.value.answer}") }
+        for d in m.decisions { parts.push("- D${d.value.number}: ${base.in_a_line(d.value.question)} -> ${d.value.answer}") }
         if filled(m.notes) is .Some(notes) { parts.push("Notes:\n$notes") }
         if !parts.is_empty() { known.push("#### Mission: ${base.noted(m.title)} (${m.phase.label()})\n${std.text.join(parts, "\n")}") }
     }
