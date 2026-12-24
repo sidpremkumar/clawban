@@ -28,8 +28,9 @@ fn FirstAsk.next(mut f: FirstAsk, is: screens.settings.Alerts, is_up: bool) -> O
     .Some(.Ask)
 }
 
-/// Whether a notification may go out. The first one has macOS ask, too, where nobody was asked yet.
-fn FirstAsk.lets_out(f: FirstAsk, is: screens.settings.Alerts) -> bool { is is .Allowed | .Quiet | .Off || (f.by_itself && f.is_over) }
+/// Whether a notification may go out. The first one has macOS ask, too, where nobody was asked yet. The installed app loses none to an answer that
+/// isn't there yet: `shell.post_notice` keeps it until the user has said yes or no, and macOS asks once.
+fn FirstAsk.lets_out(f: FirstAsk, is: screens.settings.Alerts) -> bool { f.by_itself || is is .Allowed | .Quiet | .Off }
 
 /// Only on the main thread. Gives why it wasn't done, or "".
 fn do_alerts(what: AlertDo, is_played: bool) -> str needs { shell.Notices } {
