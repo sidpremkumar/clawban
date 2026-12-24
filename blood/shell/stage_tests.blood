@@ -1,0 +1,19 @@
+/// Smoke tests for `shell.Stages` (`native/stage.m`) without a window or network.
+namespace shell
+
+priv const STAGE_HOST: u64 = 99
+
+test "a stage rejects non-http URLs and closes cleanly without a window" {
+    provide { Stages } {
+        assert Stages.open(STAGE_HOST, 1, std.bytes.of_str("file:///etc/hosts")) == 0
+        assert Stages.open(STAGE_HOST, 1, std.bytes.of_str("javascript:alert(1)")) == 0
+        assert Stages.open(STAGE_HOST, 1, std.bytes.of_str("")) == 0
+        assert Stages.web_pid(STAGE_HOST, 1) == 0
+        Stages.inspect_at(STAGE_HOST, 1, 10.0, 20.0)
+        Stages.send_input(STAGE_HOST, 1, std.bytes.of_str("{}"))
+        Stages.option(STAGE_HOST, 1, 1)
+        Stages.close(STAGE_HOST, 1)
+        Stages.close_all()
+        assert next_stage_event() is .None
+    }
+}

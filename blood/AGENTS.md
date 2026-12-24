@@ -38,7 +38,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `files` | nothing | no | Small private files, each replaced whole or not at all: `files.Folder` |
 | `kit` | `base`, `hands`, `ui`, `ui.tokens` | no | The parts screens are made of, and `kit/theme`. `hands` only for its tests |
 | `shell` | `base`, `files`, `kit`, `ui`, `ui.app`, `ui.authority`, `ui.doc`, `ui.tokens` | yes | The main loop and all Objective-C (card 2b makes it) |
-| `mac` | `base`, `chat`, `data`, `engine`, `files`, `hands`, `json`, `keys`, `kit`, `recover`, `screens.board`, `screens.bridge`, `screens.captain`, `screens.inbox`, `screens.missions`, `screens.pick`, `screens.tour`, `shell`, `sidebar`, `store`, `ui`, `ui.app`, `ui.tokens` | no | The Mac app's entry. `hands` only for its tests |
+| `mac` | `base`, `chat`, `data`, `engine`, `files`, `hands`, `json`, `keys`, `kit`, `recover`, `screens.board`, `screens.bridge`, `screens.captain`, `screens.inbox`, `screens.missions`, `screens.pick`, `screens.tour`, `screens.workshop`, `shell`, `sidebar`, `store`, `ui`, `ui.app`, `ui.tokens`, `workshop` | no | The Mac app's entry. `hands` only for its tests |
 | `recover` | `base`, `files`, `store` | yes | The Mac app after a fault: the guard, the report, what was typed |
 | `board` | `hands`, `kit`, `shell`, `ui` | no | The board screen: plain values in, plain messages out. `hands` only for its tests |
 | `chat` | `base`, `kit`, `ui` | no | The chat screen: a conversation as plain values, its rows, selecting over messages, and the box. `take_skills` gives the open one what a `/` lists |
@@ -82,6 +82,8 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `screens.theme` | `base`, `data`, `kit` | no | Which theme the app is drawn in, from the settings and what `themes` read, and which ones the menu bar and Settings offer: `chosen`, `offers`, `following`. Also the colour of each kind of column: `role_colour` |
 | `screens.tour` | `base`, `board`, `data`, `hands`, `kit`, `screens.settings`, `ui` | no | Getting Started, whose steps set things up with the controls of a `screens.settings.Screen`, and Diagnostics, from the text of the log. `Tour.measured` moves the picture; `draw`, `draw_diagnostics`; both only ask, in `outs`. `hands` only for its tests |
 | `screens.yard` | `base`, `data`, `hands`, `json`, `kit`, `ui` | no | The Shipping Yard's list, in `screens/yard`: what is next on a board, its chats, missions and agents, from the pages `Board`, `Missions` and `Bridge`. `Yard.show`, `pick`, `look`, `on`, `draw`; which chat was asked for waits in `outs`. `steps` is what the toolbar counts. `hands` only for its tests |
+| `screens.workshop` | `base`, `hands`, `json`, `kit`, `ui`, `workshop` | no | Clawban Workshop (L0), in `screens/workshop`: empty state, URL bar, trust-tier badge and `Foreign` capability explanation, live `ShellStage` slot, and `⌥` Option X-Ray HUD. `hands` only for its tests |
+| `workshop` | `base`, `json` | no | Clawban Workshop core: 5-call `Surface` trait, `TrustTier` (`Owned`, `Preview`, `Foreign` default), `Web` controller, and bounded 16 MiB per-world request ring |
 | `themes` | `base`, `data`, `json`, `outside` | no | The theme that is picked in T3 Code, read from its files and followed: `themes.Follower` |
 | `tables` | nothing | no | The settings and the MCP tools, a row each, and what is made from them |
 | `keys` | `files`, `outside` | no | Keys and tokens in `secrets.json`, and taking them out of whatever is logged |

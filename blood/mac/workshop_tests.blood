@@ -1,0 +1,47 @@
+/// Tests for Workshop routing, `Mac.work` crash recovery, and live X-Ray rendering inside the Mac window.
+namespace mac
+
+test "Workshop route toggles via menu and sidebar and round-trips through Mac.work recovery" {
+    let r = rig()
+    r.page(boards(2))
+    assert r.a.window.side.on == .Board(number(1))
+
+    // Toggle Workshop on from menu bar.
+    r.hear(.Do { it: .ToggleWorkshop })
+    assert r.a.window.side.on is .Workshop
+    assert r.says("Open a live app in Workshop") && r.says("Paste URL") && r.says("Select Repo")
+
+    // Type a URL and verify Mac.work captures both screen and draft URL.
+    r.a.window.workshop.screen.url_field.set("http://127.0.0.1:4123")
+    let saved = r.a.work()
+    assert saved.screen == "workshop" && saved.draft == "http://127.0.0.1:4123"
+
+    // Restore into a fresh Mac instance and verify screen + draft URL return.
+    let restored = rig()
+    restored.a.restore(recover.Start { work: saved })
+    restored.hear(.Front { is: true })
+    assert restored.a.window.side.on is .Workshop
+    assert restored.a.window.workshop.screen.url_field.value == "http://127.0.0.1:4123"
+
+    // Folder pick attaches selected repo to Workshop empty state.
+    r.hear(.WorkshopFolder { path: "/example/app" })
+    assert r.says("/example/app")
+
+    // Toggle Workshop off returns to previous board.
+    r.hear(.Do { it: .ToggleWorkshop })
+    assert r.a.window.side.on == .Board(number(1))
+}
+
+test "Workshop renders Foreign banner and Option X-Ray hit inside the Mac window" {
+    let r = rig()
+    r.hear(.Side { what: .Go(.Workshop) })
+    r.a.window.workshop.screen.web.url = "http://127.0.0.1:4123"
+    r.a.window.workshop.screen.web.tier = .Foreign
+    r.a.window.workshop.screen.web.status = .Ready
+    r.a.window.workshop.screen.web.apply(.Request(workshop.RequestRecord { id: 1, method: "POST", url: "/api/order", status: 200, duration_ms: 3.1, click_selector: "button#order-btn" }))
+    r.a.window.workshop.screen.web.apply(.Mutated { id: 1, selectors: ["span#order-count"] })
+    r.a.window.workshop.screen.web.apply(.Hovered(workshop.XrayHit { selector: "span#order-count", chain: ["span#order-count"], tag: "span", text: "1" }))
+    r.hear(.WorkshopTick)
+    assert r.says("Foreign tier") && r.says("Look, delay, and drop only; write duplication and agent clicks disabled")
+    assert r.says("span#order-count") && r.says("POST /api/order | 200 | 3.1 ms")
+}

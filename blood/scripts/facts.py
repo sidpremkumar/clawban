@@ -197,8 +197,9 @@ def owner(file, have):
 
 
 def strangers(files, have):
-    """Code that no package and no script has, so nobody knows what it changes. The trials and proofs have checks of their own."""
-    known = ("scripts", "spikes", "proofs", "workspace.blood")
+    """Code that no package and no script has, so nobody knows what it changes. The trials, proofs, fixtures and vendored code
+    have checks of their own."""
+    known = ("scripts", "spikes", "proofs", "fixtures", "third_party", "workspace.blood")
     return [f for f in files if pathlib.PurePath(f).suffix in CODE and not owner(f, have) and not any(lies_in(f, k) for k in known)]
 
 
@@ -244,14 +245,14 @@ def chosen(*args):
 
 
 def is_test(f):
-    """Tests, and scripts that only start, check or picture a proof. What a proof's app is made of, or the real app will take
-    over, such as a script that uploads it, is product."""
+    """Tests, fixtures, and scripts that only start, check or picture a proof. What a proof's app is made of, or the real app
+    will take over, such as a script that uploads it, is product."""
     proof = r"proofs/[^/]+/(.*/)?((scripts|tests)/.*|(proof|drive)\.\w+|check-[^/]*)"
-    return bool(re.fullmatch(rf"scripts/.*|.*_tests\.blood|.*Tests\.swift|{proof}", f))
+    return bool(re.fullmatch(rf"scripts/.*|fixtures/.*|.*_tests\.blood|.*Tests\.swift|{proof}", f))
 
 
 def lines():
-    steps, paths, count, generated, bad, lasting, accepted = [], {}, {}, 0, [], [0, 0], {}
+    steps, paths, count, generated, vendored, bad, lasting, accepted = [], {}, {}, 0, 0, [], [0, 0], {}
     for row in (ROOT / "scripts/budget.txt").read_text().splitlines():
         if row.startswith("accepted "):
             _, step, product, tests, why = row.split(maxsplit=4)
@@ -266,11 +267,15 @@ def lines():
         n = len((ROOT / f).read_text().splitlines()) if path.suffix in CODE or path.suffix == ".lock" else 0
         if path.suffix == ".lock" or "generated" in path.parts:
             generated += n
+        elif "third_party" in path.parts:
+            vendored += n
         elif path.suffix in CODE:
             fits = [p for p in paths if f == p or f.startswith(p + "/")]
             if fits:
-                count[paths[max(fits, key=len)]][is_test(f)] += n
-                lasting[is_test(f)] += 0 if f.startswith("proofs/") else n
+                step = paths[max(fits, key=len)]
+                count[step][is_test(f)] += n
+                if not f.startswith("proofs/") and step != "W":
+                    lasting[is_test(f)] += n
             else:
                 bad.append(f"{f} belongs to no step in scripts/budget.txt")
     for step, *most in steps:
@@ -288,6 +293,8 @@ def lines():
     if lasting[0] > MOST:
         bad.append(f"{lasting[0]:,} lines of product without proofs/, {lasting[0] - MOST:,} over the {MOST:,} for all steps")
     print(f"without proofs/, which step 12 removes: product {lasting[0]:,}, tests {lasting[1]:,}")
+    if vendored:
+        print(f"vendored (third_party/): {vendored:,}")
     print(f"generated: {generated:,}")
     return bad
 

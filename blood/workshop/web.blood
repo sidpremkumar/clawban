@@ -1,0 +1,181 @@
+/// The `Web` surface controller: coordinates a `Surface`, URL trust tier, bounded request ring, and Option X-Ray state.
+namespace workshop
+
+@derive(Eq, Show)
+pub enum StageStatus {
+    Empty
+    Loading
+    Ready
+    Failed { why: str }
+}
+
+@derive(Eq, Show)
+pub struct XrayMatch {
+    pub hit: XrayHit
+    pub request: Option<RequestRecord>
+}
+
+pub struct Web {
+    pub url: str = ""
+    pub tier: TrustTier = .Foreign
+    pub policy: TrustPolicy = TrustPolicy {}
+    pub status: StageStatus = .Empty
+    pub ring: RequestRing = RequestRing {}
+    pub xray: Option<XrayMatch> = .None
+    pub xray_suppressed: bool = false
+    pub option_held: bool = false
+    priv last_hit: Option<XrayHit> = .None
+}
+
+pub fn Web.new(policy: TrustPolicy = TrustPolicy {}, cap_bytes: u64 = RING_CAP_BYTES) -> Web {
+    Web { policy: policy.clone(), ring: RequestRing.new(cap_bytes) }
+}
+
+/// Validates `raw_url`, classifies its trust tier (defaulting to `Foreign`), and opens it on `surface`.
+pub fn Web.open_url<S: Surface>(mut w: Web, mut surface: S, raw_url: str) -> Result<str, str> {
+    let .Some(clean) = normalize_url(raw_url) else {
+        return .Err("Enter a full http:// or https:// URL.")
+    }
+    w.url = clean.clone()
+    w.tier = classify_url(clean, w.policy)
+    w.ring.clear()
+    w.xray = .None
+    w.last_hit = .None
+    w.xray_suppressed = false
+    if surface.open(clean) {
+        w.status = .Loading
+        .Ok(clean)
+    } else {
+        w.status = .Failed { why: "Could not open this URL in the live stage." }
+        .Err("Could not open this URL in the live stage.")
+    }
+}
+
+pub fn Web.inspect_at<S: Surface>(mut _w: Web, mut surface: S, x: f64, y: f64) {
+    surface.inspect_at(x, y)
+}
+
+/// Sends a direct user input event to the live surface.
+pub fn Web.send_input<S: Surface>(mut w: Web, mut surface: S, input: SurfaceInput) {
+    if input is .OptionKey { down } { w.option_held = down }
+    surface.send_input(input)
+}
+
+/// Sends an agent-initiated click/input only when the current URL trust tier permits agent clicks (`Owned`).
+pub fn Web.send_agent_input<S: Surface>(mut w: Web, mut surface: S, input: SurfaceInput) -> bool {
+    if !w.tier.allows_agent_clicks() { return false }
+    surface.send_input(input)
+    true
+}
+
+/// Drains all pending events from `surface` and updates state. Returns true if any event arrived.
+pub fn Web.poll<S: Surface>(mut w: Web, mut surface: S) -> bool {
+    let events = surface.read_events()
+    let any = !events.is_empty()
+    for ev in move events { w.apply(move ev) }
+    any
+}
+
+/// Applies one `SurfaceEvent` to the controller's state and refreshes X-Ray correlation.
+pub fn Web.apply(mut w: Web, move ev: SurfaceEvent) {
+    match move ev {
+        .Loaded { url } => {
+            if !url.is_empty() {
+                w.url = url.clone()
+                w.tier = classify_url(url, w.policy)
+            }
+            w.status = .Ready
+        }
+        .Failed { why } => {
+            w.status = .Failed { why }
+            w.xray = .None
+            w.last_hit = .None
+        }
+        .Request(rec) => {
+            w.ring.push(move rec)
+            w.refresh_xray()
+        }
+        .Mutated { id, selectors } => {
+            w.ring.attach_selectors(id, selectors)
+            w.refresh_xray()
+        }
+        .Hovered(hit) => {
+            w.xray_suppressed = false
+            let req = w.ring.find_for_chain(hit.chain)
+            w.last_hit = .Some(hit.clone())
+            w.xray = .Some(XrayMatch { hit, request: req })
+        }
+        .XrayCleared { suppressed } => {
+            w.xray = .None
+            w.last_hit = .None
+            w.xray_suppressed = suppressed
+        }
+        .Closed { why } => {
+            w.status = if why.is_empty() { .Empty } else { .Failed { why } }
+            w.xray = .None
+            w.last_hit = .None
+        }
+    }
+}
+
+priv fn Web.refresh_xray(mut w: Web) {
+    let .Some(hit) = w.last_hit else { return }
+    let req = w.ring.find_for_chain(hit.chain)
+    w.xray = .Some(XrayMatch { hit: hit.clone(), request: req })
+}
+
+/// Closes the live surface and resets stage state.
+pub fn Web.close<S: Surface>(mut w: Web, mut surface: S) {
+    surface.close()
+    w.reset()
+}
+
+priv fn Web.reset(mut w: Web) {
+    w.url = ""
+    w.tier = .Foreign
+    w.status = .Empty
+    w.ring.clear()
+    w.xray = .None
+    w.last_hit = .None
+    w.xray_suppressed = false
+    w.option_held = false
+}
+
+/// Effectful live-driver equivalents over `LiveSurface` (same 5-call contract as `Surface`).
+pub fn Web.open_live(mut w: Web, raw_url: str) -> Result<str, str> needs { LiveSurface } {
+    let .Some(clean) = normalize_url(raw_url) else {
+        return .Err("Enter a full http:// or https:// URL.")
+    }
+    w.url = clean.clone()
+    w.tier = classify_url(clean, w.policy)
+    w.ring.clear()
+    w.xray = .None
+    w.last_hit = .None
+    w.xray_suppressed = false
+    if LiveSurface.open(clean) {
+        w.status = .Loading
+        .Ok(clean)
+    } else {
+        w.status = .Failed { why: "Could not open this URL in the live stage." }
+        .Err("Could not open this URL in the live stage.")
+    }
+}
+
+pub fn Web.inspect_live(mut _w: Web, x: f64, y: f64) needs { LiveSurface } { LiveSurface.inspect_at(x, y) }
+
+pub fn Web.send_live(mut w: Web, input: SurfaceInput) needs { LiveSurface } {
+    if input is .OptionKey { down } { w.option_held = down }
+    LiveSurface.send_input(input)
+}
+
+pub fn Web.poll_live(mut w: Web) -> bool needs { LiveSurface } {
+    let events = LiveSurface.read_events()
+    let any = !events.is_empty()
+    for ev in move events { w.apply(move ev) }
+    any
+}
+
+pub fn Web.close_live(mut w: Web) needs { LiveSurface } {
+    LiveSurface.close()
+    w.reset()
+}

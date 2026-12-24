@@ -13,6 +13,9 @@ pub enum Msg {
     Toasts { what: kit.ToastIn }
     Side { what: sidebar.In }
     Bridge { what: screens.bridge.In }
+    Workshop { what: screens.workshop.In }
+    WorkshopTick
+    WorkshopFolder { path: str }
     Cards { what: screens.board.In }
     /// What a web page in the window says.
     Page { slot: u32, it: kit.WebEvent }
@@ -66,9 +69,17 @@ pub struct Mac {
     notice: str = ""
 }
 
-fn Mac.work(a: Mac) -> recover.Work { recover.Work { chats: a.window.chats.unsent(), cards: a.window.unsent_cards(), inbox: a.window.inbox.screen.unsent() } }
+fn Mac.work(a: Mac) -> recover.Work {
+    recover.Work {
+        screen: if a.window.side.on is .Workshop { "workshop" } else { "" }
+        draft: a.window.workshop.screen.draft_url()
+        chats: a.window.chats.unsent(), cards: a.window.unsent_cards(), inbox: a.window.inbox.screen.unsent()
+    }
+}
 
 fn Mac.restore(mut a: Mac, move back: recover.Start) {
+    if back.work.screen == "workshop" { a.window.side.on = .Workshop }
+    a.window.workshop.screen.restore_draft(back.work.draft)
     a.window.chats.bring_back(back.work.chats)
     a.window.cards.bring_back(back.work.cards)
     a.window.inbox.screen.bring_back(back.work.inbox)
@@ -133,6 +144,7 @@ fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
         .Theme { at } => a.menu.theme = at
         .Look { mode } => a.menu.mode = mode
         .ToggleSidebar => return a.on_side(.Toggle, mut cmds)
+        .ToggleWorkshop => return a.toggle_workshop(mut cmds)
         .Back => return a.on_side(.Back, mut cmds)
         .Forward => return a.on_side(.Forward, mut cmds)
         .NewCard => return a.new_card(mut cmds)
@@ -224,6 +236,9 @@ impl shell.App<Win, Msg> for Mac {
             .Panel { what } => a.on_panel(what, mut cmds)
             .Captain => a.window.panel.toggle()
             .Bridge { what } => a.ask_bridge(mut cmds) { mut s, mut asked => s.on(what.clone(), mut asked) }
+            .Workshop { what } => a.on_workshop(what.clone(), mut cmds)
+            .WorkshopTick => ()
+            .WorkshopFolder { path } => a.window.workshop.screen.selected_repo = path.clone()
             .Cards { what } => a.on_cards(what.clone(), mut cmds)
             .Page { slot, it } => { let _ = a.window.bridge.pages.heard(slot, it) }
             .Missions { what } => a.on_missions(what.clone(), mut cmds)
@@ -313,7 +328,7 @@ impl shell.App<Win, Msg> for Mac {
             // A key that is let go counts wherever it went down.
             .Key { win: .Main, key, mods, down } => if kit.digit(key, ui.Mods {}).is_some() && (!down || a.window.has_missions()) { .Some(.MissionKey { key, mods, down }) } else { .None }
             .Key { .. } => .None
-            .Folder { .. } => .None
+            .Folder { path, .. } => if a.window.side.on is .Workshop { .Some(.WorkshopFolder { path: path.clone() }) } else { .None }
             .Seen { win: .Quick, seen } => if seen { .Some(.Quick { it: .Seen }) } else { .None }
             .Seen { seen, .. } => .Some(.Chat { it: .Seen { seen } })
             .Picture { id, image, w, h, .. } => a.window.chats.pictured(id, .Some(image), w, h)
@@ -387,15 +402,21 @@ priv fn turn(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, hand: |mut Mac|) -
 }
 
 /// The window in front of an engine, until the app quits.
-fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held: store.Held, prefs: Option<store.Prefs<Left>>, times: std.sync.Channel<(Timing, u64)>, trouble: str) needs { Screen, shell.Links, shell.Notices, std.sys.Clock, std.sys.Env } {
+fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held: store.Held, prefs: Option<store.Prefs<Left>>, times: std.sync.Channel<(Timing, u64)>, trouble: str) needs { Screen, shell.Links, shell.Notices, shell.Stages, std.sys.Clock, std.sys.Env } {
     let minute: i64 = 0
     let says = trouble.clone()
-    while turn(mut l, mut s, { mut a =>
-        a.window.hand_over(link)
-        a.window.timings.hand_on(a.window.on_show(), ui.WindowHost.now_ns(), times)
-        // A file that wasn't read is never written.
-        if prefs is .Some(from) { says = a.window.save(held, from) }
-    }) {
+    let stage_changed = false
+    loop {
+        let host = l.host(.Main)
+        stage_changed = false
+        if !turn(mut l, mut s, { mut a =>
+            if a.sync_workshop(host) { stage_changed = true }
+            a.window.hand_over(link)
+            a.window.timings.hand_on(a.window.on_show(), ui.WindowHost.now_ns(), times)
+            // A file that wasn't read is never written.
+            if prefs is .Some(from) { says = a.window.save(held, from) }
+        }) { break }
+        if stage_changed { l.send(.WorkshopTick) }
         if says != "" { l.send(.NotLeft { why: std.mem.replace(mut says, "") }) }
         for it in link.take() { if it is .Wished { wish } { if gets_out(wish, is_played()) { carry_out(wish) } } else { l.send(.Came { it: it.clone() }) } }
         if shell.next_click() is .Some(text) { l.send(.Clicked { at: opened_by(text) }) }
@@ -407,6 +428,7 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
         minute = now.ms / 60_000
         l.send(.Now { at: now, zone: base.Span.minutes((std.sys.Clock.zone_offset(std.sys.Clock.wall()) ?? 0) / 60) })
     }
+    shell.Stages.close_all()
 }
 
 /// The window, and the engine's threads beside it. Quitting ends the engine, and then the program.
@@ -414,7 +436,7 @@ fn run_beside(
     build: str, mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held: store.Held, prefs: Option<store.Prefs<Left>>, trouble: str
     wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, said: std.sync.Channel<Order>, keys: std.sync.Channel<Order>, long: std.sync.Channel<Order>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>
     logs: Option<files.Folder>, times: std.sync.Channel<(Timing, u64)>
-) needs { Screen, shell.Links, shell.Notices, shell.Watch, Watched, std.sys.Clock, std.sys.Env, std.sys.Process, Threads, std.tasks.Tasks } {
+) needs { Screen, shell.Links, shell.Notices, shell.Stages, shell.Watch, Watched, std.sys.Clock, std.sys.Env, std.sys.Process, Threads, std.tasks.Tasks } {
     scope {
         let threads = fork { run_link(build, wants, orders, said, keys, long, came, tries) }
         shell.Watch.begin()
@@ -436,7 +458,7 @@ fn run_beside(
 
 /// The app: takes the data folder and opens the window with the engine beside it. Without the folder the window says why, and nothing is
 /// started. A second copy shows the first and is over, before it writes anything down about how it ran.
-priv fn open_app(word: str) needs { Screen, Live, recover.Native, std.sys.Host, std.tasks.Tasks, engine.Codes, shell.Links, shell.Notices, shell.Waker, shell.Watch } {
+priv fn open_app(word: str) needs { Screen, Live, recover.Native, std.sys.Host, std.tasks.Tasks, engine.Codes, shell.Links, shell.Notices, shell.Stages, shell.Waker, shell.Watch } {
     let place = store.Place.for_program(std.sys.Process.self_path() ?? "", std.sys.Env.var("CLAWBAN_HOME"), std.sys.Env.var("HOME") ?? "") catch {
         e => return say_why(word, data.Refused { why: "Clawban can't use its data folder.", quoted: e.text() })
     }
@@ -471,11 +493,18 @@ priv fn open_app(word: str) needs { Screen, Live, recover.Native, std.sys.Host, 
 priv fn is_played() -> bool needs { std.sys.Env } { std.sys.Env.var("CLAWBAN_REOPEN") is .Some(_) }
 
 /// Only the window, with a line in it.
-priv fn say_why(word: str, why: data.Refused) needs { Screen, Live, recover.Native, std.sys.Host } {
+priv fn say_why(word: str, why: data.Refused) needs { Screen, Live, recover.Native, shell.Stages, std.sys.Host } {
     let (a, s) = began(word)
     a.window.stand = .Apart { why: why.clone(), gave_up: false }
     let l = shell.Loop.open<Mac, Win, Msg>(move a, Live.frame())
-    while turn(mut l, mut s, { mut _a => }) {}
+    let stage_changed = false
+    loop {
+        let host = l.host(.Main)
+        stage_changed = false
+        if !turn(mut l, mut s, { mut a => if a.sync_workshop(host) { stage_changed = true } }) { break }
+        if stage_changed { l.send(.WorkshopTick) }
+    }
+    shell.Stages.close_all()
     s.kept.end()
 }
 
@@ -491,7 +520,7 @@ priv fn began(word: str) -> (Mac, Saving) needs { recover.Native, std.sys.Host }
 
 /// "guard" and "stopped" are for the app itself, see `recover/guard.blood`.
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, shell.Native, shell.Links, shell.Notices, shell.Waker, shell.Watch, shell.Composers, recover.Native, engine.Codes, std.tasks.PoolTasks, Live } {
+    provide { std.sys.Host, ui.WindowHost, shell.Native, shell.Links, shell.Notices, shell.Stages, shell.Waker, shell.Watch, shell.Composers, recover.Native, engine.Codes, std.tasks.PoolTasks, Live } {
         // Before anything is opened. Else somebody could speak to the engine in our name.
         if !engine.begins_clean() { return 1 }
         let word = std.sys.Env.arg(0) ?? ""
