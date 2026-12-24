@@ -43,7 +43,7 @@ line here is open**, that is until every line says "merged".
 | The captain's chat: sending pasted pictures | 8 | 3b; the engine's part 6c | merged | |
 | The captain's chat: its model | 8 | 3c | merged | – |
 | Skills after a slash in a chat | 8 | 6e | merged | – |
-| What an "@" lists in a chat, and links to pull requests and issues in messages | 8 | 6e | in PR #689 | – |
+| What an "@" lists in a chat, and links to pull requests and issues in messages | 8 | 6e | merged | – |
 | Attached files in a chat | 8 | 6e | not begun | 300 / 150 |
 | Notes for a coordinator that go with a message | 8 | 6e | not begun | 100 / 60 |
 | Settings: Integrations, Reviews and Appearance | 8 | 6e | merged | – |
@@ -51,11 +51,11 @@ line here is open**, that is until every line says "merged".
 | Settings: where agents run | 8 | 6e | merged | – |
 | Settings: what Rex still needs, line by line | 8 | 6e | merged | 112 / 94 |
 | Settings: asking Claude, the last part | 8 | 6e | merged | – |
-| Missions, with their questions | 8 | 6b | in PR #612 | 1,609 / 644 |
+| Missions, with their questions | 8 | 6b | merged | 1,609 / 644 |
 | A mission's workbench: its blueprint, and the rail with what it asks | 8 | 6b | not begun | 750 / 220 |
 | The claw that carries an answer to a mission's mate | 8 | 6b | not begun | 250 / 60 |
 | The Shipping Yard: its list | 8 | 6e | merged | – |
-| The Shipping Yard in the window, with its chats and the message board | 8 | 6e | in PR #690 | – |
+| The Shipping Yard in the window, with its chats and the message board | 8 | 6e | merged | – |
 | The Shipping Yard: the board's canvas beside the chats, and asking the captain for one | 8 | 6e | not begun | after the canvases in the window |
 | The Bridge | 8 | 6f | merged | – |
 | The Inbox: what waits, and the tray over the captain's chat | 8 | 6a | merged | – |
@@ -68,13 +68,13 @@ line here is open**, that is until every line says "merged".
 | Canvases: the page on show, with its board, its links, and a part of it quoted in the chat | 8 | 6h | merged | 330 / 200, with the next one |
 | Canvases: the queries of the page on show, and the button that runs them again | 8 | 6h | merged |  |
 | Canvases: in the window, in the captain's panel, and beside a screen that asks for one | 8 | 6h | merged | 260 / 170 |
-| Canvases: "Show the Captain's Canvas" and "Link Canvas…" in the board's toolbar | 8 | 6h | in PR #698 | 25 / 40 |
+| Canvases: "Show the Captain's Canvas" and "Link Canvas…" in the board's toolbar | 8 | 6h | merged | 25 / 40 |
 | Canvases: the page of an inbox item, in the Bridge | 8 | 6h | merged | 260 / 150 with the next one |
 | Canvases: the page of an inbox item, in the Inbox, in the same frame | 8 | 6a | not begun | – |
 | Canvases: a page and a canvas in a chat; `mac` gives them their pages with a board's chat | 8 | 6h, 3b | merged | |
 | Canvases: a canvas drawn by a Codex agent shows in the chat | 12 | 6h | not begun: open until there is a recording of such a call | – |
 | Canvases: pictures of a page, for the tools of agents and to save | 8 | 6h | not begun | – |
-| The canvas beside a mission's decisions | 8 | 6h | in PR #710 | 150 / 50 |
+| The canvas beside a mission's decisions | 8 | 6h | merged | 150 / 50 |
 | The card's page: its title, facts, due date with a calendar, notes and menu | 8 | 3c | merged | 1,965 / 550 for this and the next two, and 170 / 40 in step 2 |
 | The card's page: its agent with the main button, and its pull requests | 8 | 3c | merged | |
 | The card's page: starting an agent | 8 | 3c | merged | |
@@ -83,7 +83,7 @@ line here is open**, that is until every line says "merged".
 | The card's sheet for a ticket in Linear | 8 | 3c | merged | 230 / 165 |
 | The rows to pick a model from, for every screen that asks for one | 8 | 3c | merged | – |
 | The rows to pick a project, a repository or a folder from | 8 | 6g | merged | 59 / 32 |
-| The rows to pick labels from | 8 | 3c | in PR #672 | 45 / 20 |
+| The rows to pick labels from | 8 | 3c | merged | 45 / 20 |
 | Board settings | 8 | 6g | being built | 1,900 / 600 |
 | The board in the app's window: its cards as the engine has them, and what the user does with them goes to the engine | 8 | 3b | merged | – |
 | The other screens in the app's window: the Bridge, Missions, Settings and a card's page | 8 | 3b | being built: the Bridge and Missions are merged | – |
@@ -115,8 +115,11 @@ line here is open**, that is until every line says "merged".
 | Import: Linear's issues, T3's sessions and Rex's panes: what the engine gives for it | 8 | 6f | merged | |
 | Import: its window | 8 | 6f | in PR #713 | 532 / 282 |
 | The search's section "Threads": T3's threads and Rex's panes that no card has, and which app couldn't be read | 8 | 6f | being built | – |
+| The search and the import window in the app's window | 8 | 3b | not begun | – |
+| Pull requests: the list and the page of one in the app's window | 8 | 6d | not begun | – |
+| Getting Started and Diagnostics in the app's window | 8 | Open | not begun | – |
 | New Session: its sheet, from the prompt to the start | 8 | 6a | merged | – |
-| New Session: in the window, with the form for a board beside it | 8 | 6a | in PR #685 | – |
+| New Session: in the window, with the form for a board beside it | 8 | 6a | merged | – |
 | New Session and the form for a board: what is typed is there again after a fault, and the same card never starts twice | 8 | 6a | not begun | 80 / 50 |
 | New Session: skills after a slash, files, similar sessions and a pasted pull request | 8 | 6a, with 6e's lists | not begun | 350 / 150 for this and the line above |
 | New Session: the form for a board filled in for a suggested project, and a picture as its icon | 8 | 6g | being built | – |
@@ -134,15 +137,15 @@ line here is open**, that is until every line says "merged".
 | The iPhone app | 9 | 6b | being built | 3,000 / 1,000 |
 | Rows of the missions, the Bridge and the chat go under each other where there is little room or large text | 9 | 6b | merged | 190 / 113 |
 | The iPhone app's UIKit view, its build and the tests that touch the screen | 9 | 6b | merged | 660 / 180 |
-| The iPhone app's build keeps what it needs of the TestFlight trial in `ios/app`, before step 12 removes the proofs | 9 | 6b | in PR #691 | – |
-| A finger that is taken away as the iPhone app goes to the background lets go of what it pressed | 9 | 6b | in PR #691 | – |
-| The iPhone's Inbox has what waits on every board, answered in place, and leads to its card, board, mission or web page | 9 | 6b | in PR #691 | – |
-| The iPhone shows the missions with their plans, runs and questions, and changes them | 9 | 6b | in PR #691 | – |
-| The iPhone's keyboard types into Blood's own fields, also with an input method and for a secret | 9 | 6b | in PR #691 | – |
+| The iPhone app's build keeps what it needs of the TestFlight trial in `ios/app`, before step 12 removes the proofs | 9 | 6b | merged | – |
+| A finger that is taken away as the iPhone app goes to the background lets go of what it pressed | 9 | 6b | merged | – |
+| The iPhone's Inbox has what waits on every board, answered in place, and leads to its card, board, mission or web page | 9 | 6b | merged | – |
+| The iPhone shows the missions with their plans, runs and questions, and changes them | 9 | 6b | merged | – |
+| The iPhone's keyboard types into Blood's own fields, also with an input method and for a secret | 9 | 6b | merged | – |
 | In an empty field, words that an input method hasn't finished show in place of the hint, on the Mac and the iPhone | 9 | 6b | not begun | – |
 | The pages of an item in the Inbox, such as its canvas or web page, are shown on the iPhone | 9 | 6b | not begun | – |
 | The times on the iPhone go on while nothing else changes | 9 | 6b | not begun | – |
-| The body of a sheet scrolls where it is higher than its room, such as at the largest text or over a phone's keyboard; first those of the missions | 9 | 6b | in PR #678 | 40 / 50 |
+| The body of a sheet scrolls where it is higher than its room, such as at the largest text or over a phone's keyboard; first those of the missions | 9 | 6b | merged | 40 / 50 |
 | What memory each restart after a fault leaves behind on the iPhone is measured | 9 | 6b | not begun | – |
 | What wasn't sent on the iPhone is there again after a fault, in a file that is private from the start | 9 | 6b | not begun | – |
 | VoiceOver reads the iPhone app and works its controls | 9 | 6b | not begun | – |
