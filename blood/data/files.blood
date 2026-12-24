@@ -156,9 +156,8 @@ pub fn Workspace.seats_on(w: Workspace, id: base.Id<base.of.Board>) -> Vec<(Seat
 }
 
 /// Everybody the boards know who works or ever worked for them, each with the app they are in, or `.None` when that can't be told, which has to
-/// count for either app. The app is the recorded one, and without one what the id says. Who watches a pull request or waits for an answer is there
-/// under the id of a seat, which can be words that somebody gave, so of those only a `rex:` is believed. Settled ones, missions that are over, and what is left of a board that isn't there any more are in it too. Whoever adds a
-/// record that names a thread adds it here.
+/// count for either app. The app is the recorded one, and without one what the id says. Settled ones, missions that are over, and what is left of
+/// a board that isn't there any more are in it too. Whoever adds a record that names a thread adds it here.
 pub fn Workspace.everybody(w: Workspace) -> Vec<(base.TextId<base.of.Thread>, Option<Runtime>)> {
     let (out, seats, named, given): (Vec<(base.TextId<base.of.Thread>, Option<Runtime>)>, Vec<Option<json.Kept<Coordinator>>>, Vec<base.TextId<base.of.Thread>>, Vec<base.TextId<base.of.Thread>>) = ([], [], [], [])
     for card in w.cards {
@@ -180,9 +179,21 @@ pub fn Workspace.everybody(w: Workspace) -> Vec<(base.TextId<base.of.Thread>, Op
     } }
     for one in w.asked { given.push(one.value.thread.clone()) }
     for seat in seats { if seat is .Some(who) { out.push((who.value.thread_id.clone(), app_in(who.value.runtime, who.value.rex.is_some(), who.value.thread_id))) } }
+    // Only agents and seats are in `out` by now.
+    let named_after: Vec<(base.TextId<base.of.Thread>, Option<Runtime>)> = []
+    for id in given { named_after.push((id.clone(), app_as_seated(id, out))) }
     for id in named { out.push((id.clone(), app_of(id))) }
-    for id in given { out.push((id.clone(), if app_of(id) is .Some(.Rex) { .Some(.Rex) } else { .None })) }
+    for one in named_after { out.push(one.clone()) }
     out
+}
+
+/// The app of somebody who watches a pull request or waits for an answer: the one of the agent or seat with that id. When those don't agree, or one
+/// of them can't be told, it can't be told either. The id can be words that somebody gave, so when nobody has it only a `rex:` is believed.
+fn app_as_seated(id: base.TextId<base.of.Thread>, seated: Vec<(base.TextId<base.of.Thread>, Option<Runtime>)>) -> Option<Runtime> {
+    let same = seated.filter({ one => same_thread(one.0, id) })
+    if same.is_empty() { return if app_of(id) is .Some(.Rex) { .Some(.Rex) } else { .None } }
+    let app: Option<Runtime> = same[0].1
+    if same.all({ one => one.1 == app }) { app } else { .None }
 }
 
 /// The app that was written down, and only without one what the id says.
