@@ -89,7 +89,7 @@ fn Mac.cards_came(mut a: Mac, came: Came, mut cmds: ui.Cmds<Msg>) {
         .Fresh { n, it } => {
             if a.window.cards.labels.view_of().find_index({ one => one.0 == n }) is .Some(i) && a.window.cards.labels.try_remove(i) is .Some((_, pull)) {
                 let all: Result<Vec<str>, str> = match it { .Ok(held) => .Ok(if held.page is .Named(all) { [one.name.clone() for one in all] } else { [] }), .Err(why) => .Err(in_one(refusal(why))) }
-                return a.window.cards.screen.list.labels_came(pull, all)
+                return a.window.cards.screen.list.labels_came(screens.board.repo_of(pull), all)
             }
             // The canvases ask for pages, too.
             let .Some(own) = take_own(mut a.window.cards.asked, n) else { return }

@@ -112,13 +112,16 @@ priv fn ask(kind: Option<data.RequestKind>) -> str {
     }
 }
 
+/// The repository of a pull request as `board.List` knows its labels by, whatever case an address has. Nothing for any other address.
+pub fn repo_of(url: str) -> str { if data.pull_parts(url) is .Some((repo, _)) { std.text.lower(repo) } else { "" } }
+
 priv fn pull(p: data.Pull) -> board.Pull {
     let open = p.state == .Open
     let signal: board.Signal = if !open { .None } else if p.review == .ChangesRequested { .Changes } else if p.queued { .Queued { place: (p.place ?? 0).to_u64() } }
         else if p.review == .Approved { .Approved } else if p.auto_merge { .AutoMerge } else { .None }
     board.Pull {
         number: p.number, state: match p.state { .Merged => .Merged, .Closed => .Closed, .Open => if p.draft { .Draft } else { .Open } }
-        failing: open && p.checks == .Failing, signal, title: p.title.clone(), url: p.url.clone(), added: p.added ?? 0, removed: p.removed ?? 0, labels: [one.name.clone() for one in p.labels]
+        failing: open && p.checks == .Failing, signal, title: p.title.clone(), url: p.url.clone(), repo: repo_of(p.url), added: p.added ?? 0, removed: p.removed ?? 0, labels: [one.name.clone() for one in p.labels]
     }
 }
 
