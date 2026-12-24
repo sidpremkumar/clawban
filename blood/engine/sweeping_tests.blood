@@ -7,7 +7,7 @@ priv fn tree(path: str = TREE, branch: str = "water", why_not: Vec<str> = []) ->
 }
 priv fn at(folder: str) -> outside.AtWork { outside.AtWork { folder: folder.clone(), title: "Dig" } }
 priv fn merged() -> data.PullPage { data.PullPage { pull: data.Pull { branch: .Some("water"), checks: .Passing, number: 7, review: .None, state: .Merged, title: "Water", url: "u/7" } } }
-priv fn trees(at_work: Vec<outside.AtWork> = []) -> outside.Known { outside.Known { worktrees: [tree(), tree(POND, "pond", ["1 uncommitted change"])], pulls: [merged()], at_work: at_work.clone() } }
+fn trees(at_work: Vec<outside.AtWork> = []) -> outside.Known { outside.Known { worktrees: [tree(), tree(POND, "pond", ["1 uncommitted change"])], pulls: [merged()], at_work: at_work.clone() } }
 
 priv fn rows_of(move known: outside.Known, cards: Vec<outside.AtWork> = []) -> Vec<data.WorktreeRow> fails { outside.Failed } {
     match far(.Sources(.Worktrees { board: HOME }), Needed { from: ["/work/garden"], cards: cards.clone() }, known).0 { .Ok(.Own(.Worktrees(rows))) => rows.clone(), .Err(why) => fail why.clone(), _ => [] }
@@ -118,7 +118,7 @@ test "a sweep stops at the first answer that doesn't come in time, and in a dry 
     let late: Seen = does_on(with_agent(true)?, [sweeping(picks)], outside.Known { fails: failing("agents.at_work", .TimedOut).fails, ..trees() })?
     assert swept(late)? == (did(data.Swept { stayed: [stayed(TREE, "Whether an agent works in it isn't known: It didn't work."), not_reached] }), [])
     let dry: Seen = does_on(with_agent(true)?, [sweeping(picks)], outside.Known { fails: failing("repos.remove", .DryRun).fails, ..trees() })?
-    assert dry.failed.len() == 1 && dry.failed[0].1.fault == .DryRun && swept(dry)?.0 == .Did(data.Answer { made: [], notes: [] })
+    assert dry.failed.len() == 1 && dry.failed[0].1.fault == .DryRun && swept(dry)?.0 == .Refused(data.Refused { why: "This is a dry run, so nothing was removed." })
     // Without its pull requests nothing is tried.
     let blind: Seen = does_on(with_agent(true)?, [sweeping(picks)], outside.Known { fails: failing("github.find", .Unreachable).fails, ..trees() })?
     assert blind.failed.len() == 1 && swept(blind)?.1.is_empty()
