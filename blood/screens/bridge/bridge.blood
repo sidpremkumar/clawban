@@ -184,7 +184,7 @@ pub fn Bridge.take(mut s: Bridge, page: data.Page, mut cmds: ui.Cmds<In>) {
     s.forget()
 }
 
-/// The Bridge isn't on show any more, or its window closes: a secret that was typed there is gone.
+/// The window closes, or nobody is there who could take an answer: a secret that is half typed goes. Other words stay.
 pub fn Bridge.leave(mut s: Bridge) { s.sent.leave() }
 
 /// What is typed and not sent, for the next time the app opens. No secret is in it. Empty when there is nothing.
@@ -347,8 +347,11 @@ pub fn Bridge.on(mut s: Bridge, move what: In, mut cmds: ui.Cmds<In>) {
     }
 }
 
-/// After a layout. True when it has to be laid out again.
+/// After a layout, also of a window without it. True when it has to be laid out again.
 pub fn Bridge.measured<Msg>(mut s: Bridge, w: ui.Scene<Msg>) -> bool {
+    let list = if s.is_wide() { s.pane_id() } else { s.list_id() }
+    s.sent.drop_unseen(w, { key, ask => [list.child("rows").child("strip").child(key).child("whole").child("form").child("ask-$ask")] })
+    if !kit.is_there(w, s.at) { return false }
     let decl: view ui.engine.Decl = w.slab.v.decl
     s.has_keys = if decl.find(s.at) is .Some(all) && decl.find(w.focused()) is .Some(at) { at.to_u64() > all.to_u64() && at.to_u64() < decl.end[all.to_u64()].to_u64() } else { false }
     let again = s.list.measured(w, s.list_id())

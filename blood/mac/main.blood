@@ -269,6 +269,7 @@ impl shell.App<Win, Msg> for Mac {
                 a.open = false
                 a.window.shows_chat(false)
                 a.window.inbox.screen.leave()
+                a.window.drop_secrets()
             }
             .Reopened => a.reopen()
             .Link { url } => {
@@ -293,7 +294,6 @@ impl shell.App<Win, Msg> for Mac {
         if unopened != "" { a.not_yet(unopened, mut cmds) }
         if a.window.arrive() is .Some(toast) { a.show(toast, mut cmds) }
         if a.window.side.on is .Bridge && !(on is .Bridge) { a.show_bridge(mut cmds) }
-        if !(a.window.side.on is .Bridge) || !a.open { a.window.bridge.leave() }
         let later = a.window.heed_panel()
         if later != "" { a.not_yet(later, mut cmds) }
         a.window.read()
@@ -342,7 +342,8 @@ impl shell.App<Win, Msg> for Mac {
         }
         let moved = a.window.side.measured(scene)
         if a.window.panel.measured(scene) { moved = true }
-        if a.window.side.on is .Bridge && a.window.bridge.measured(scene) { moved = true }
+        // Those that can have a secret in a field hear of a window without them, too.
+        if a.window.bridge.measured(scene) { moved = true }
         if a.window.page is .Some(_) && a.window.cards.screen.measured(scene, now_ns) { moved = true }
         if a.window.has_missions() && a.window.missions.screen.measured(scene, now_ns) { moved = true }
         if a.window.chats.screen.laid_out(scene) { moved = true }

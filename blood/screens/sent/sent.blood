@@ -101,8 +101,14 @@ pub fn Sent.write(mut s: Sent, key: str, ask: str, words: str) {
 /// The words to have again when the app opens next. No secret is among them.
 pub fn Sent.unsent(s: Sent) -> Vec<Kept> { [Kept { key: t.key.clone(), ask: t.ask.clone(), words: t.words.value.clone() } for t in s.typed if !t.secret && t.words.value.trim() != ""] }
 
-/// Forgets every secret: its form is out of sight.
+/// Forgets every secret.
 pub fn Sent.leave(mut s: Sent) { s.typed.retain({ t => !t.secret }) }
+
+/// After each layout: a secret whose field isn't in the window any more is gone, whatever took it away. `forms` has the places where the
+/// form for a row and what it asks can stand.
+pub fn Sent.drop_unseen<Msg>(mut s: Sent, w: ui.Scene<Msg>, forms: |str, str| -> Vec<ui.Id>) {
+    s.typed.retain({ t => !t.secret || forms(t.key, t.ask).view_of().any({ at => kit.is_there(w, kit.form_field(at)) }) })
+}
 
 /// `unsent` as a text for `recover.Work`, empty when there is nothing, and `read_back` takes it when the app opens.
 pub fn Sent.written(s: Sent) -> str {
