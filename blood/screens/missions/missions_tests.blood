@@ -745,7 +745,7 @@ test "the wheel over the field for an answer moves the missions" {
         r.settle()
     }
     let (q, was) = (r.w.rect_of(field) ?? ui.Rect.zero(), r.a.s.list.offset())
-    assert q.h > 0.0
+    std.test.assert_eq("DEBUG ${q.x} ${q.y} ${q.w} ${q.h} at $was of ${r.a.s.list.most()} ${field == ui.Id.none()}", q.h > 0.0, true)
     r.input(.Wheel { x: q.x + 20.0, y: q.y + 10.0, dy: 8.0 })
     std.test.assert_eq("down", r.a.s.list.offset() - was, 8.0)
     r.input(.Wheel { x: q.x + 20.0, y: q.y + 10.0, dy: -8.0 })

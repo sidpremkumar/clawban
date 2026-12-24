@@ -8,6 +8,7 @@ priv fn gate_page(n: u64) -> data.PullPage { data.PullPage { base: "main", merge
 priv fn gates(config: data.ReviewConfig, crewed: bool = false) -> data.BoardPage {
     let page = board_page(GATES, crewed)
     page.board.review = .Some(json.keep(config.clone()))
+    page.board.columns = [json.keep(data.Column { id: number(70), name: "To Do", role: .Todo })]
     page
 }
 /// The board remembers that 7 is picked, and what was seen. Its chats are folded away.
@@ -134,6 +135,7 @@ test "the page and the captain's panel share the one chat, and where there is to
     assert r.has_gate(7) && !r.a.window.pulls.has_chat()
     r.press("Chat about this pull request")
     assert r.a.window.pulls.has_chat() && r.a.window.pulls.has_list() && r.board_hears() == [data.ReviewEdit.ChatHidden(false)]
+    r.a.window.panel.width = 500.0
     r.press("Captain")
     assert r.a.window.panel.is_on() && !r.a.window.pulls.has_chat() && r.a.window.chats.thread == .Some(chat_of("captain-6"))
     // Beside the panel only one of the two fits: the page, which can be closed now.

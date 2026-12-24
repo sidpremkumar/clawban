@@ -371,7 +371,11 @@ fn Mac.heed_pulls(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
             }
             .Again(read) => a.window.pulls.fresh.push(read.clone())
             .Anew(read) => a.window.reads_anew(read)
-            .Viewed { url, files } => a.window.queue.screen.marks(url, files)
+            .Viewed { url, files } => {
+                a.window.queue.screen.marks(url, files)
+                // The queue's own were done before these, and the board is told at once.
+                a.heed_queue(mut cmds)
+            }
             .ToPage | .Reviews => ()
             .Mention(words) => a.names_beside(words, mut cmds)
             .Box { slot, order } => a.window.chats.asks.push(.Box { win: .Main, slot, order: order.clone() })
