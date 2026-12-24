@@ -19,9 +19,9 @@ line here is open**, that is until every line says "merged".
 | Labels on pull requests that are open already | 6 | 6d | merged |  |
 | Missions move on after a merge, and what only the user sees is looked at only while the app is in front | 6 | 6d | merged | 60 / 45 |
 | A notification is taken back once it no longer holds | 6 | 6c | merged | – |
-| A message that is there while the agent's old turn couldn't be stopped counts as sent, and Send now on it only stops the turn | 6 | 6c | in review | – |
+| A message that is there while the agent's old turn couldn't be stopped counts as sent, and Send now on it only stops the turn | 6 | 6c | merged | – |
 | A fresh look at a card's agent when the user asks for one | 6 | 6c | not begun | – |
-| Copies of pasted pictures that no message needs are cleared when the engine starts. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | not begun | – |
+| Copies of pasted pictures that no message needs are cleared when the engine starts. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | in review | – |
 | Filing an agent's thread away while its forks stay | 6 | 6c, 6d | not begun | – |
 | Which board syncs an issue, and whether an issue that was found fits the board | 6 | 6g | not begun | 20 / – |
 | What an agent waits with reaches the Bridge and its card | 6 | 6f | merged | – |
@@ -37,7 +37,7 @@ line here is open**, that is until every line says "merged".
 | The chat | 8 | 3b | merged | – |
 | The captain's panel: starting, replacing and picking a captain, and how full its chat is | 8 | 3c | merged | – |
 | The captain's chat: messages that wait, and links that open | 8 | 3b | merged | 400 / 150, with the next one |
-| The captain's chat: sending pasted pictures | 8 | 3b; the engine's part 6c | the app's part is merged; the engine's part, and Take back with pictures, in PR #650 | |
+| The captain's chat: sending pasted pictures | 8 | 3b; the engine's part 6c | merged | |
 | The captain's chat: its model | 8 | 3c | not begun | with the line above |
 | Skills after a slash, attached files, and notes that go with a message | 8 | 3c | not begun | 400 / – |
 | Settings: Integrations, Reviews and Appearance | 8 | 6e | merged | – |
@@ -62,8 +62,8 @@ line here is open**, that is until every line says "merged".
 | Canvases: pictures of a page, for the tools of agents and to save | 8 | 6h | not begun | – |
 | The canvas beside a mission's decisions | 8 | 6h | not begun | 150 / 50 |
 | The card's page: its title, facts, due date with a calendar, notes and menu | 8 | 3c | merged | 1,965 / 550 for this and the next two, and 170 / 40 in step 2 |
-| The card's page: its agent with the main button, and its pull requests | 8 | 3c | in PR #630 | |
-| The card's page: starting an agent | 8 | 3c | not begun | |
+| The card's page: its agent with the main button, and its pull requests | 8 | 3c | merged | |
+| The card's page: starting an agent | 8 | 3c | in PR #654 | |
 | The card's page: its sheets for labels, ticket and thread | 8 | 3c | not begun | |
 | The rows to pick a model from, for every screen that asks for one | 8 | 3c | merged | – |
 | The rows to pick a project, a repository, a folder or labels from | 8 | 6g | being built | 59 / 32 for places, 45 / 20 for labels |
@@ -94,7 +94,7 @@ line here is open**, that is until every line says "merged".
 | Search and import | 8 | 6f | being built | 966 / 191 |
 | New Session: its window | 8 | 6a | not begun | 750 / 350 |
 | New Session: the form for a board | 8 | 6g | in PR #626 | 351 / 184, without its agents |
-| Worktrees, with Sweep | 8 | 6g | not begun | 170 / 70 |
+| Worktrees, with Sweep | 8 | 6g | being built: all but the screen is there | 170 / 70 for the screen |
 | Mac notifications, what a click on one opens, the number in the Dock, and sounds | 8 | 6c | merged | 250 / 80 |
 | The menu bar item with its popover | 8 | 6e | merged | 180 / 50 |
 | Where a `clawban://` link and Back and Forward lead | 8 | 6c | merged | 120 / 40 |

@@ -98,9 +98,10 @@ priv fn hook_row(cli: data.RexCli) -> data.HookRow needs { outside.RexHooks } {
 priv fn not_that(why: str) -> outside.Failed { outside.Failed { fault: .Refused, why: why.clone() } }
 priv fn told_of(notes: Vec<str>) -> data.Answer { data.Answer { made: [], notes: notes.clone() } }
 
-/// Which secrets there are. `.None` while the file can't be read: then the services say so.
-priv fn ready() -> Option<Map<str, bool>> needs { outside.Secrets } {
+/// Which secrets there are, and whether T3 Code is. `.None` while the file can't be read: then the services say so.
+priv fn ready() -> Option<Map<str, bool>> needs { outside.Secrets, outside.Accounts } {
     let out: Map<str, bool> = Map.new()
+    out.insert(data.T3_APP.clone(), outside.Accounts.is_here(.T3))
     for name in SECRETS { out.insert(name.clone(), ((try outside.Secrets.get(name)).ok()?).is_some()) }
     .Some(out)
 }

@@ -141,3 +141,29 @@ test "all threads are both apps', an app that isn't set up is left out, and any 
         }
     }
 }
+
+priv fn says(text: str) -> outside.Ran { outside.Ran { status: 0, output: text.clone(), errors: "" } }
+
+test "who is at work is known of both apps or not at all: a Rex session that doesn't answer beside one that does makes it fail" {
+    let mine: outside.AtWork = outside.AtWork { folder: "/work/pond", title: "Dig" }
+    let broken = outside.Ran { status: 1, output: "", errors: "no" }
+    let two = "{\"sessions\":[{\"session_id\":\"session:a\",\"label\":\"a\"},{\"session_id\":\"session:b\",\"label\":\"b\"}]}"
+    let first = "{\"session_id\":\"session:a\",\"windows\":[{\"window_id\":\"window:1\",\"blocks\":[{\"block_id\":\"block:1\"}]}]}"
+    let runs = "{\"foreground\":{\"name\":\"zsh\",\"cwd\":\"/work/hill\"}}"
+    provide { files.Fake, std.sys.Clock.Test } {
+        // What T3 fails with, what Rex says, and the folders that come, if any do. Without an answer of Rex it isn't on this Mac.
+        let cases: Vec<(Option<outside.Fault>, Vec<outside.Ran>, Option<Vec<str>>)> = [
+            (.None, [says(two), says(first), says(runs), says("{\"session_id\":\"session:b\",\"windows\":[]}")], .Some(["/work/pond", "/work/hill"]))
+            (.None, [says(two), says(first), says(runs), broken.clone()], .None), (.None, [broken], .None), (.None, [], .Some(["/work/pond"]))
+            (.Some(.NotReady), [], .Some([])), (.Some(.TimedOut), [], .None), (.Some(.Unreadable), [says("{\"sessions\":[]}")], .None)
+        ]
+        for (t3, ran, folders) in cases {
+            let b = Both.new(outside.Known { at_work: [mine.clone()], fails: if t3 is .Some(fault) { [("agents.at_work", down(fault))] } else { [] } }, outside.System { ran: ran.clone() })?
+            defer Both.close(move b)
+            provide { data.FakeEngine(b.boards), outside.FakeAgents(b.t3), outside.FakeSystem(b.system) } { provide { WithRex(b.panes, b.secrets, b.places) } {
+                let come: Option<Vec<str>> = if (try outside.Agents.at_work()) is .Ok(all) { .Some([one.folder.clone() for one in all]) } else { .None }
+                assert come == folders
+            } }
+        }
+    }
+}

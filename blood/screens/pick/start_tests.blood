@@ -1,0 +1,55 @@
+namespace screens.pick
+
+priv fn offer(set: Option<data.T3Model>, own: Option<data.Named>) -> Offer { Offer { models: offered(), set: set.clone(), own: own.clone() } }
+
+test "an agent starts with the default until another model is picked, and a pick can be taken back" {
+    let own = data.Named { id: "two/lab/deep", name: "Deep", choices: [choice("effort", "high", true, false)] }
+    let cases: Vec<(Offer, Option<data.T3Model>, str)> = [
+        (offer(.None, .None), .None, "Default"), (offer(.None, .Some(own.clone())), model("two", "lab/deep"), "Default (Deep)")
+        // What the board or the settings say goes before the project's own.
+        (offer(model("one", "big-1"), .Some(own.clone())), model("one", "big-1"), "Default (Big)")
+        // One that T3 doesn't list is called by its id.
+        (offer(model("one", "gone"), .None), model("one", "gone"), "Default (gone)")
+    ]
+    for (o, used, first) in cases {
+        let c = Choices {}
+        assert c.uses(o).0 == used && said(c.models(o)) == "$first* | One: Big | One: Small | Two: Deep"
+        // Nobody said anything, so the start doesn't either.
+        assert c.start(.T3, false, "  ") == data.Start {}
+        c.pick_model(o, "one/small-1")
+        assert c.uses(o).0 == model("one", "small-1") && said(c.models(o)) == "$first | One: Big | One: Small* | Two: Deep"
+        assert c.start(.T3, false, "") == data.Start { model: model("one", "small-1") }
+        c.pick_model(o, "")
+        assert c == Choices {}
+    }
+}
+
+test "how hard the default thinks can be said, and stays with a model that can do it too" {
+    let o = offer(model("one", "big-1"), .None)
+    let c = Choices {}
+    assert said(c.thinking(o)) == "Effort: LOW | Effort: HIGH*"
+    c.think(o, "high")
+    // From now on the default may change: that agent gets the model on show.
+    assert c.model == model("one", "big-1") && c.options == [sets("effort", "high")]
+    c.pick_model(o, "two/lab/deep")
+    assert c.options == [sets("effort", "high")] && said(c.thinking(o)) == "Effort: HIGH*"
+    c.pick_model(o, "one/small-1")
+    assert c.options.is_empty() && c.thinking(o).is_empty()
+}
+
+test "a start says what was picked, and Rex gets no model of T3's" {
+    let c = Choices { runtime: .Some(.Rex), model: model("one", "big-1"), options: [sets("effort", "low")], worktree: .Some(false) }
+    assert c.start(.Rex, true, " Mind the tide. ") == data.Start { runtime: .Some(.Rex), worktree: .Some(false), from_ticket: true, prompt: .Some("Mind the tide.") }
+    assert c.start(.T3, true, "").options == [sets("effort", "low")]
+    c.rex = .Some(data.RexChoice { cli: .Codex, model: .Some("deep") })
+    assert c.start(.Rex, true, "").rex == c.rex && c.start(.T3, true, "").rex is .None
+    c.skips_ticket = true
+    assert !c.start(.T3, true, "").from_ticket && !Choices {}.start(.T3, false, "").from_ticket
+}
+
+test "a project is a place in T3 and a repository one in Rex, which is told who makes its worktrees" {
+    let project = Place.Project { id: base.TextId { text: "p1" }, title: "Boats", folder: "/work/boats" }
+    assert project.in_t3("trunk") == .Some(data.T3Workspace { project_id: base.TextId { text: "p1" }, project_title: "Boats", workspace_root: "/work/boats", base_branch: "trunk" }) && project.in_rex("trunk", true) is .None
+    for uses_clove in [true, false] { assert repo("/work/docks/").in_rex("main", uses_clove) == .Some(data.RexWorkspace { repo_path: "/work/docks/", repo_title: "docks", use_clove: uses_clove }) }
+    assert repo("/work/docks").in_t3("main") is .None
+}
