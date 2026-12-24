@@ -1,0 +1,29 @@
+/// Why a card is still in its column although its agent may have opened a pull request, and where it goes once the agent is done.
+namespace rules
+
+priv const UNNAMED_WORK: str = "Background task running"
+
+/// `.None` when the agent isn't at work, or wants the user first.
+priv fn stays(card: data.Card, board: data.Board, agent: data.Agent) -> Option<str> {
+    if !agent.is_working() || agent.needs_input() { return .None }
+    let column: str = if column_at(board, card.column_id) is .Some(at) { board.columns[at].value.name.clone() } else { "this column" }
+    let next: str = if goes_next(card, board, agent) is .Some(name) { "Moves to $name when it finishes." } else { "Ready for you when it finishes." }
+    if !agent.status.is_active() {
+        // As T3's own sidebar words it.
+        let work: str = (agent.background_work ?? UNNAMED_WORK).replace("Watching PRs ", "Watching pull requests ").replace("Watching PR ", "Watching pull request ")
+        return .Some("Stays in $column until the agent is done: T3 shows the thread as Waiting · $work. $next")
+    }
+    let open: Vec<str> = ["#${pull.value.number}" for pull in agent.pull_requests if pull.value.state == .Some(.Open)]
+    let though: str = if open.is_empty() { "" } else { " still" }
+    let pulls: str = if open.is_empty() { "" } else if open.len() == 1 { ", though PR ${open[0]} is open" } else { ", though PRs ${std.text.join(open, ", ")} are open" }
+    .Some("Stays in $column until the agent is done: the agent is$though running in ${if agent.runs_in() == .Rex { "Rex" } else { "T3" }}$pulls. $next")
+}
+
+/// The column that `ways` takes the card to when the agent ends well as it is now. `.None` when it doesn't move by itself.
+priv fn goes_next(card: data.Card, board: data.Board, agent: data.Agent) -> Option<str> {
+    if card.hands_off ?? false { return .None }
+    let done: data.Agent = data.Agent { background_work: .None, status: .Completed, ..agent.clone() }
+    let steps: Vec<Way> = ways(card, board, agent, done)
+    if steps.is_empty() { return .None }
+    .Some(board.columns[column_for(board, steps[steps.len() - 1].role)?].value.name.clone())
+}
