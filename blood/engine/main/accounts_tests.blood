@@ -64,7 +64,7 @@ layer Outdoors(town: Shared<std.sync.Mutex<Town>>, signing_in: Shared<std.sync.M
 }
 
 /// What came of `what` in `town`, and the town after it.
-priv enum Step { Whose(str, str), SignIn, Connect, Look }
+priv enum Step { Whose(str, str), SignIn, Connect, Look, Needs }
 
 priv fn came(move town: Town, step: Step, is_dry: bool = false) -> (Vec<str>, Town) needs { std.sys.Net, std.sys.Random } {
     let kept: Shared<std.sync.Mutex<Town>> = Shared.new_mutex<Town>(move town)
@@ -85,13 +85,13 @@ priv fn came(move town: Town, step: Step, is_dry: bool = false) -> (Vec<str>, To
 
 priv fn runtime() -> Map<str, Vec<u8>> {
     let files: Map<str, Vec<u8>> = Map.new()
-    files.insert("/t3/userdata/server-runtime.json", std.bytes.of_str("{\"host\":\"0.0.0.0\",\"port\":3773}"))
+    files.insert("/h/.t3/userdata/server-runtime.json", std.bytes.of_str("{\"host\":\"0.0.0.0\",\"port\":3773}"))
     files
 }
 
 priv fn answers(step: Step, secrets: Shared<std.sync.Mutex<keys.Redactor>>, signing_in: Shared<std.sync.Mutex<engine.SignIns>>) -> Vec<str>
     needs { outside.Web, outside.Desktop, outside.Hashes, outside.Secrets, outside.Programs, outside.Others, std.sys.Net, std.sys.Random, std.sys.Clock } {
-    provide { linear.Live } { provide { OwnAccounts("/t3", secrets, signing_in) } {
+    provide { linear.Live } { provide { OwnAccounts("/h", secrets, signing_in) } {
         match step {
             .Whose(name, address) => [told(try outside.Accounts.whose(name, address, outside.Secret.new(KEY)))]
             .SignIn => match (try outside.Accounts.sign_in()) { .Ok(done) => [done.name.clone()], .Err(why) => [told(.Err(why.clone()))] }
@@ -99,6 +99,12 @@ priv fn answers(step: Step, secrets: Shared<std.sync.Mutex<keys.Redactor>>, sign
             .Look => {
                 let rows: Vec<data.ServiceRow> = [outside.Accounts.stands(one) for one in [data.Service.T3, .Rex, .Linear, .Grafana]]
                 ["${std.json.encode(row.state)} ${row.says}" for row in rows]
+            }
+            .Needs => {
+                let found: outside.Needs = outside.Accounts.needs()
+                let all: Vec<str> = ["${std.json.encode(found.rex.state)} ${found.rex.says}"]
+                for row in found.rows { all.push("${row.name}: ${row.says}") }
+                all
             }
         }
     } }
@@ -171,5 +177,20 @@ test "a sign-in ends when the user gives it up, and a dry run neither signs in n
             assert held[0].starts_with("held: ") && after.ran.is_empty()
             assert !after.sent.any({ line => line.starts_with("POST") })
         }
+    }
+}
+
+test "a program that hangs costs its own row alone, and a dry run starts none" {
+    provide { std.sys.Net.Live, std.sys.Random.Live } {
+        let (rows, town): (Vec<str>, Town) = came(Town { slow: true }, .Needs)
+        assert rows[0].starts_with("\"needsSetup\" Rex took too long") && rows[1].starts_with("Rex CLI: Rex took too long") && rows[2] == "Rex Server & Remote Control: Not known: Rex didn't answer in time."
+        assert rows[3] == "Clove: Clove didn't answer in time." && rows[4..] == ["Claude Code CLI: /bin/claude", "Codex CLI: /bin/codex", "Antigravity CLI: /bin/agy"]
+        // Only these two are ever started, and Rex never with leave to start its server.
+        assert town.ran == ["rex --autostart=false version --json", "clove --version"]
+        let (held, after): (Vec<str>, Town) = came(Town {}, .Needs, true)
+        let not_now: str = "Not looked at in a dry run."
+        assert held[..4] == ["\"unchecked\" $not_now", "Rex CLI: $not_now", "Rex Server & Remote Control: $not_now", "Clove: $not_now"] && held[4..] == rows[4..] && after.ran.is_empty()
+        let (looked, then): (Vec<str>, Town) = came(Town {}, .Look, true)
+        assert looked[1] == "\"unchecked\" $not_now" && then.ran.is_empty()
     }
 }

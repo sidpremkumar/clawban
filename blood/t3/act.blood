@@ -31,7 +31,7 @@ struct Errand {
 }
 
 /// Does it, within 75 seconds. **When it fails as `TimedOut` it may have happened all the same**: then look at the thread again,
-/// and don't do it twice. With every other failure nothing has changed. `folder` is T3's, `~/.t3`. Only what the user did
+/// and don't do it twice. After `TurnGoesOn` the message is there. With every other failure nothing has changed. `folder` is T3's, `~/.t3`. Only what the user did
 /// connects Clawban first, and neither a new title nor a restart does.
 pub fn act(folder: str, thread: base.TextId<base.of.Thread>, what: outside.AgentAct, by_user: bool)
     needs { Sqlite, outside.Desktop, outside.Sockets, outside.Programs, outside.Secrets, outside.Others, std.sys.Clock, std.sys.Random } fails { outside.Failed } {
@@ -186,9 +186,9 @@ priv fn Errand.interrupt(mut e: Errand, text: str)
     if !idle { e.connected()? }
     e.say(text)?
     if idle { return }
-    e.put_first(text) catch { why => fail outside.Failed {
-        fault: .TimedOut, why: "The message is in T3's queue, but Clawban couldn't see to it that it comes next. ${why.why}", quoted: why.quoted,
-    } }
+    e.put_first(text) catch { why => fail if why.fault == .TurnGoesOn { why.clone() } else { outside.Failed {
+        fault: .TurnGoesOn, why: "The message is in T3's queue, but Clawban couldn't stop the agent's old turn. ${why.why}", quoted: why.quoted.clone(),
+    } } }
 }
 
 priv fn Errand.put_first(mut e: Errand, text: str)
@@ -215,30 +215,52 @@ priv fn picked_up() -> outside.Failed { failed(.NotFound, "That message isn't qu
 priv fn Errand.push(mut e: Errand, run: str, deliver: data.Deliver)
     needs { Sqlite, outside.Sockets, outside.Programs, outside.Secrets, outside.Others, std.sys.Clock, std.sys.Random } fails { outside.Failed } {
     let queue = e.queue()?
-    if !queue.holds(run) { fail picked_up() }
+    if !queue.holds(run) {
+        // The old turn ended by itself, which is all that the user wanted.
+        if deliver == .Interrupt && e.db.has_taken(e.thread, run)? { return }
+        fail picked_up()
+    }
     // It waits for the end of the turn already.
     if deliver == .AfterTurn || (try e.is_asking()).ok() != .Some(false) { return }
     if queue.active is .Some(active) {
         if deliver == .Steer { return e.tell("queued-message.promote-to-steer", [("queuedRunId", quoted(run)), ("targetRunId", quoted(active))])? }
     }
+    if queue.active.is_none() { return e.start_run(run)? }
     let began = false
     e.go_next(queue, run, mut began) catch { why => {
-        if !began { fail why.clone() }
-        fail outside.Failed { fault: .TimedOut, why: "The message is the first in T3's queue now, but the rest didn't work. ${why.why}", quoted: why.quoted.clone() }
+        if !began || why.fault == .TurnGoesOn { fail why.clone() }
+        fail outside.Failed { fault: .TurnGoesOn, why: "The message is the first in T3's queue now, but Clawban couldn't stop the agent's old turn. ${why.why}", quoted: why.quoted.clone() }
     } }
+}
+
+/// Has the queued run start, as no turn goes on. T3 may do it by itself just before, which is as good.
+priv fn Errand.start_run(mut e: Errand, run: str) needs { Sqlite, outside.Sockets, outside.Programs, outside.Secrets, outside.Others, std.sys.Clock, std.sys.Random } fails { outside.Failed } {
+    e.tell("queued-run.start", [("runId", quoted(run))]) catch { why => {
+        let now: Queue = e.queue() catch { _ => fail why.clone() }
+        if now.holds(run) { fail why.clone() }
+    } }
+}
+
+/// The same once the message is there and the old turn has ended.
+priv fn Errand.start_next(mut e: Errand, run: str) needs { Sqlite, outside.Sockets, outside.Programs, outside.Secrets, outside.Others, std.sys.Clock, std.sys.Random } fails { outside.Failed } {
+    e.start_run(run) catch { why => fail outside.Failed { fault: .TurnGoesOn, why: "The agent's old turn has ended, but the message couldn't start. It waits first in T3's queue until somebody presses Send now. ${why.why}", quoted: why.quoted.clone() } }
 }
 
 /// Stops the turn so that the queued run `mine` comes next. `began` once T3 has changed something.
 priv fn Errand.go_next(mut e: Errand, queue: Queue, mine: str, mut began: bool)
     needs { Sqlite, outside.Sockets, outside.Programs, outside.Secrets, outside.Others, std.sys.Clock, std.sys.Random } fails { outside.Failed } {
-    let .Some(active) = queue.active else { return e.tell("queued-run.start", [("runId", quoted(mine))])? }
+    let .Some(active) = queue.active else { return e.start_next(mine)? }
     // T3 starts no queued run while another goes, so this one has to be the first when the turn ends.
     let head = queue.waiting[0].run.clone()
     if head != mine {
         e.tell("queued-run.reorder", [("runId", quoted(mine)), ("beforeRunId", quoted(head))])?
         began = true
     }
-    e.stop(active, "Interrupted to send a message now", false)?
+    e.stop(active, "Interrupted to send a message now", false) catch { why => {
+        // A turn that has ended by itself meanwhile can't be stopped, and needn't be.
+        let now: Queue = e.queue() catch { _ => fail why.clone() }
+        if now.active == .Some(active.clone()) { fail why.clone() }
+    } }
     began = true
     let ends = e.due.sooner(STOP_MS)
     while ends.left() > 0 {
@@ -246,7 +268,7 @@ priv fn Errand.go_next(mut e: Errand, queue: Queue, mine: str, mut began: bool)
         let now = e.queue()?
         if !now.holds(mine) { return }
         // T3 holds the queue after a stop, so it has to be started here.
-        if now.active.is_none() { return e.tell("queued-run.start", [("runId", quoted(mine))])? }
+        if now.active.is_none() { return e.start_next(mine)? }
     }
-    fail failed(.TimedOut, "The agent's turn hasn't stopped yet; the message stays first in the queue.")
+    fail failed(.TimedOut, "It didn't stop within ten seconds, and the message stays first in the queue.")
 }

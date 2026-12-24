@@ -16,6 +16,9 @@ ORDER BY COALESCE(json_extract(r.payload_json, '$.queuePosition'), 1e9), r.ordin
 const ACTIVE: str = "SELECT run_id FROM orchestration_v2_projection_runs
 WHERE thread_id = ?1 AND status IN ('preparing', 'starting', 'running', 'waiting') ORDER BY ordinal DESC LIMIT 1"
 
+/// The agent has taken this one out of the queue: it works on it, or did.
+const TAKEN: str = "SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id = ?1 AND run_id = ?2 AND status NOT IN ('queued', 'cancelled')"
+
 /// `text` is empty until T3 has recorded it.
 @derive(Eq) struct Waiting { run: str, text: str }
 
@@ -37,6 +40,8 @@ fn Queue.newest_with(queue: Queue, message: str) -> Option<str> {
     }
     found
 }
+
+fn Db.has_taken(mut db: Db, thread: str, run: str) -> bool needs { Sqlite } fails { outside.Failed } { !db.rows(TAKEN, [thread.clone(), run.clone()])?.is_empty() }
 
 fn Db.queue(mut db: Db, thread: str) -> Queue needs { Sqlite } fails { outside.Failed } {
     let waiting = [Waiting { run: row.text(0) ?? "", text: message_today(row.text(1) ?? "") } for row in db.rows(QUEUED, [thread.clone()])?]
