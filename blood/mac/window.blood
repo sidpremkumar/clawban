@@ -198,6 +198,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         }
         .Page { it } => match it.page {
             .Card(page) => w.leads_to(page)
+            .Own(.MissionOn(board)) => w.leads_on(it.read, board)
             .Boards(page) => {
                 w.boards = page.clone()
                 w.revision = it.revision
@@ -266,6 +267,12 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
             // The page or the sheet that asked says it.
             if is_making || w.card.asks.contains(it.read) || w.pulls.misses(it) { return .None }
             if it.read is .Card(id) && w.goal == .Some(.Card(id)) { w.goal = .None }
+            if it.read is .Mission(id) {
+                // The user may be on the way to somewhere else by now.
+                if w.goal != .Some(.Mission(id)) { return .None }
+                w.heads(.None)
+                return .Some(gone_place())
+            }
             // Whatever shows one says it in its place, and nobody waits any more for one that comes late.
             if it.read is .Canvas { .. } | .Query { .. } { return .None }
             return .Some(refusal(it.why))
@@ -312,6 +319,7 @@ fn Window.read(mut w: Window) {
     if w.side.on is .Bridge { for one in w.bridge.reads() { if !reads.contains(one) { reads.push(one.clone()) } } }
     if w.picking is .Some(threads) { reads.push(threads.clone()) }
     if w.goal is .Some(.Card(id)) && !reads.contains(.Card(id)) { reads.push(.Card(id)) }
+    if w.goal is .Some(.Mission(id)) { reads.push(.Mission(id)) }
     reads.append_move(w.chats.reads())
     for one in w.card_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     for one in w.inbox_reads() { if !reads.contains(one) { reads.push(one.clone()) } }

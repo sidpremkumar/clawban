@@ -34,7 +34,7 @@ test "a link goes to its board, brings the window back, and waits for the first 
     // One in a chat goes the same way. To the board alone, its panel stays as it was.
     r.hear(.Chat { it: .Open { url: at("board", 2) } })
     assert r.is_on(2) && !r.a.window.panel.left.open
-    for (url, says) in [(at("board", 9), "That is gone."), (at("mission", 4), "Opening a mission isn't in this version yet."), ("clawban://settings/1", "That link opens nothing in Clawban.")] {
+    for (url, says) in [(at("board", 9), "That is gone."), ("clawban://settings/1", "That link opens nothing in Clawban.")] {
         r.hear(.Link { url: url.clone() })
         assert r.is_on(2) && r.says(says)
     }
@@ -67,6 +67,52 @@ test "a link to a card asks the engine for its board, and the user's own step co
     r.hear(.Link { url: at("card", 32) })
     r.came(.Unread { it: data.Unread { read: .Card(number(32)), why: data.Refused { why: "That isn't there any more." } } })
     assert r.is_on(2) && !r.asks() && r.says("That isn't there any more.")
+}
+
+/// The engine's word on which board a mission is on, or that there is none.
+priv fn Rig.mission_on(mut r: Rig, id: base.Id<base.of.Mission>, board: Option<u64>) {
+    r.revision += 1
+    r.came(if board is .Some(n) { .Page { it: data.Held { read: .Mission(id), revision: r.revision, page: .Own(.MissionOn(number(n))) } } } else { .Unread { it: data.Unread { read: .Mission(id), why: data.Refused { why: "That isn't there any more." } } } })
+}
+
+test "a link to a mission opens it on its board, also before the first page, and one that is gone says so" {
+    let page = screens.missions.made_up_missions()
+    // The second is only proposed, so it is on the board's own tab.
+    let begun = [row.mission.id for row in page.missions if row.mission.phase != .Proposed][0]
+    let proposed = [row.mission.id for row in page.missions if row.mission.phase == .Proposed][0]
+    for (id, is_early, opens) in [(begun, true, Option<base.Id<base.of.Mission>>.Some(begun)), (begun, false, .Some(begun)), (proposed, false, .None)] {
+        let r = rig()
+        if !is_early { r.page(boards(3)) }
+        r.hear(.Link { url: "clawban://mission/${id.text()}" })
+        assert r.a.window.reads.contains(.Mission(id))
+        r.mission_on(id, .Some(2))
+        // Before the boards are here nobody knows whether that one is.
+        assert r.is_on(2) == !is_early
+        if is_early { r.page(boards(3)) }
+        assert r.is_on(2) && r.a.window.goal is .None && !r.a.window.reads.contains(.Mission(id)) && r.a.window.panel.left.open && r.a.window.panel.left.tab is .Chat
+        r.board(2)
+        r.missions(2, page)
+        assert r.a.window.has_missions() && r.a.window.missions.screen.on == opens
+    }
+    // On the board on show, from a chat, with another mission open.
+    let r = rig()
+    r.page(boards(3))
+    r.board(1)
+    r.missions(1, page)
+    assert r.a.window.missions.screen.on is .None
+    r.hear(.Chat { it: .Open { url: "clawban://mission/${begun.text()}" } })
+    r.mission_on(begun, .Some(1))
+    assert r.is_on(1) && r.a.window.missions.screen.on == .Some(begun)
+    // The user's own step comes before it, whatever the engine says then.
+    for board in [Option<u64>.Some(3), .None] {
+        r.hear(.Link { url: "clawban://mission/${begun.text()}" })
+        r.hear(.Side { what: .Go(.Board(number(2))) })
+        r.mission_on(begun, board)
+        assert r.is_on(2) && !r.a.window.reads.contains(.Mission(begun)) && !r.says("That is gone.") && !r.says("That isn't there any more.")
+    }
+    r.hear(.Link { url: "clawban://mission/${begun.text()}" })
+    r.mission_on(begun, .None)
+    assert r.is_on(2) && r.a.window.goal is .None && r.says("That is gone.") && !r.says("That isn't there any more.")
 }
 
 test "Back and Forward go through where the user was, by a link too, and past a board that is gone" {
@@ -163,13 +209,15 @@ test "what says GitHub opens in the browser whatever the settings say, and what 
         (.Cards { what: .List(.Do { out: .Pull { url: pull.clone(), on: .Chosen } }) }, pull.clone()), (.Side { what: .Agent { card: number(1), what: .Review { url: pull.clone(), on_github: false } } }, pull.clone())
         (.Pulls { what: .List { what: .Do(.Link(pull.clone())) } }, pull.clone())
     ]
-    for (msg, asks) in ways {
+    for i in 0..ways.len() {
+        let (msg, asks) = ways[i].clone()
         let r = rig()
         r.page(boards(1))
         let _ = r.questions()
         r.hear(msg.clone())
         let asked = [one.1.clone() for one in r.questions() if one.1 is .Sources(.Opens { .. })]
-        if asks == "" { assert asked.is_empty() && r.leaves() == [pull.clone()] } else { assert asked == [data.Read.Sources(.Opens { url: asks.clone() })] && r.leaves().is_empty() }
+        let left = r.leaves()
+        std.test.assert_eq("way $i", (asked, left), if asks == "" { ([], [pull.clone()]) } else { ([data.Read.Sources(.Opens { url: asks.clone() })], []) })
     }
 }
 

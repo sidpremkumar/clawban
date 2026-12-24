@@ -128,7 +128,7 @@ line here is open**, that is until every line says "merged".
 | `--demo`: made-up boards in a folder of their own, never in the folder of the installed app | 8 | 6a, with the program | in PR #NNN | 136 / – |
 | The first board of a new user, with its two hints | 6 | 6a | in PR #NNN | – |
 | The sheet for a new card, the board's counts with their popovers, and the filter by mission, also when the Missions screen asks for one mission's cards | 8 | 6a | merged | 265 / 85 |
-| The question before a board is completed, with what will be settled and what is skipped | 8 | 6g | in PR #719 | 75 / 30 |
+| The question before a board is completed, with what will be settled and what is skipped | 8 | 6g | merged | 75 / 30 |
 | Where a link opens, as the settings `links` say: Linear's pages and pull requests, in the browser, in an app or at the user's own address | 8 | 6g | in PR #NUM | – |
 | Pull requests: their pages and lists | 8 | 6d | being built | 3,000 / 889 |
 | Quick add from the menu bar, with the board picked in it | 8 | 6e | merged | 234 / 152 |
@@ -157,6 +157,7 @@ line here is open**, that is until every line says "merged".
 | Mac notifications, what a click on one opens, the number in the Dock, and sounds | 8 | 6c | merged | 250 / 80 |
 | The menu bar item with its popover | 8 | 6e | merged | 180 / 50 |
 | Where a `clawban://` link and Back and Forward lead | 8 | 6c | merged | 120 / 40 |
+| A `clawban://` link to a mission opens it on its board | 8 | 6g | in PR #NUM | – |
 | The length and the still picture of a video in a chat | 8 | 3b | not begun | 80 / 25 |
 | The texts for a bug report and for a chat's debug text | 8 | 6c | not begun | 100 / 30 |
 | The log of pull request events for each coordinator, which a chat's debug text shows | 8 | 6c | not begun | 60 / 20 |

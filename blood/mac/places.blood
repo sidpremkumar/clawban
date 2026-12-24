@@ -1,8 +1,8 @@
 /// Where the user goes by a `clawban://` link, and back and forward through where they were.
 namespace mac
 
-/// Where a link leads. A card's page names the board it is on.
-@derive(Copy, Eq) enum Goal { Board(base.Id<base.of.Board>), Card(base.Id<base.of.Card>), Mission }
+/// Where a link leads. The engine says which board a card or a mission is on.
+@derive(Copy, Eq) enum Goal { Board(base.Id<base.of.Board>), Card(base.Id<base.of.Card>), Mission(base.Id<base.of.Mission>) }
 /// What of the panel it opens there.
 @derive(Copy, Eq) enum Part { Tab(screens.captain.Tab), Agent(base.Id<base.of.Card>) }
 
@@ -131,7 +131,7 @@ fn Window.follow(mut w: Window, url: str) -> bool {
     let goal: Option<Goal> = match link.place {
         .Board | .Captain | .Inbox => base.Id.parse<base.of.Board>(link.id).map({ move id => Goal.Board(id) })
         .Card | .AgentChat => base.Id.parse<base.of.Card>(link.id).map({ move id => Goal.Card(id) })
-        .Mission => .Some(.Mission)
+        .Mission => base.Id.parse<base.of.Mission>(link.id).map({ move id => Goal.Mission(id) })
     }
     w.heads(goal, match link.place { .Captain => .Some(.Tab(.Chat)), .Inbox => .Some(.Tab(.Inbox)), .AgentChat => if goal is .Some(.Card(id)) { .Some(.Agent(id)) } else { .None }, _ => .None })
     goal is .Some(_)
@@ -148,6 +148,13 @@ fn Window.leads_to(mut w: Window, page: data.CardPage) {
     w.card.next = .Some(page.card.id)
 }
 
+/// The board of a mission that a link leads to. Its panel opens there, and the mission in it once the board's missions are here.
+fn Window.leads_on(mut w: Window, read: data.Read, board: base.Id<base.of.Board>) {
+    if read is .Mission(id) && w.goal == .Some(.Mission(id)) { w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, id))) }
+}
+/// The word about a link to what isn't there.
+fn gone_place() -> kit.Toast { kit.Toast { mood: .Info, title: "That is gone.", key: "link" } }
+
 /// The same for a place that a notification has. One about a coordinator's chat or the inbox opens the panel there.
 fn Window.go(mut w: Window, to: Opens) {
     let goal: Option<Goal> = match to { Opens { at: .Some(.Board(id) | .Inbox(id)), .. } | Opens { board: .Some(id), .. } => .Some(.Board(id)), Opens { at: .Some(.Card(id)), .. } => .Some(.Card(id)), _ => .None }
@@ -158,10 +165,6 @@ fn Window.go(mut w: Window, to: Opens) {
 /// place on show is the one that Back comes back to.
 fn Window.arrive(mut w: Window) -> Option<kit.Toast> {
     let says: Option<kit.Toast> = .None
-    if w.goal is .Some(.Mission) {
-        w.goal = .None
-        says = .Some(kit.Toast { mood: .Info, title: "Opening a mission isn't in this version yet.", key: "later" })
-    }
     // One that is here isn't read again for it.
     if w.goal is .Some(.Card(id)) && w.card.known.find({ it => it.0.card.id == id }) is .Some((page, _)) { w.leads_to(page) }
     // Before the first page nobody knows which boards there are.
@@ -174,7 +177,7 @@ fn Window.arrive(mut w: Window) -> Option<kit.Toast> {
             if std.mem.replace(mut w.card.next, .None) is .Some(card) { w.open_card(card) }
         } else {
             w.heads(.None)
-            says = .Some(kit.Toast { mood: .Info, title: "That is gone.", key: "link" })
+            says = .Some(gone_place())
         }
     }
     if w.stands() is .Some(place) { w.been.visit(place) }
