@@ -110,6 +110,25 @@ test "the switch keeps what is typed on both sides, and a new board is made once
     assert !r.a.window.making.is_open() && r.a.window.side.on == .Board(number(3))
 }
 
+test "the switch names the app that the session runs in, also one that the user turned it to" {
+    let r = at_work()
+    let rex = data.Settings {}
+    rex.rex.value.enabled = true
+    r.brings(.Settings, .Settings(data.SettingsPage { settings: rex }))
+    let page = board_page(1, false)
+    page.board.t3 = .None
+    r.brings(.Board(number(1)), .Board(page))
+    // Without a session it is as the settings say.
+    r.hear(.Do { it: .NewBoard })
+    assert r.says("Rex Session") && !r.says("T3 Session")
+    r.press("Rex Session")
+    assert r.says("New Rex Session")
+    r.hear(.Making { what: .Session { what: .Runtime { pick: kit.Pick { ix: 0, focus: .None } } } })
+    assert r.says("New T3 Session")
+    r.hear(.Making { what: .Session { what: .Board } })
+    assert r.says("New Board") && r.says("T3 Session") && !r.says("Rex Session")
+}
+
 test "without a board there is only the form, also from the sidebar, and a session needs its card's id" {
     let r = rig()
     r.hear(.Do { it: .NewTask })

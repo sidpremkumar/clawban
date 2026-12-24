@@ -33,7 +33,6 @@ pub struct Making {
     /// The lists that one of them waits for.
     lists: Vec<data.Source> = []
     settings: Option<data.SettingsPage> = .None
-    is_connected: bool = false
 }
 
 fn making_id() -> ui.Id { ui.key("mac").child("making") }
@@ -70,7 +69,7 @@ fn Window.new_board(mut w: Window, t: kit.Theme) -> str {
     w.making.on_board = true
     if !w.making.form.is_empty() { return "" }
     let form = screens.board_settings.Screen.new_board(form_id(), BOARD_SLOT, page.settings, w.today(), t)
-    form.linear(w.making.is_connected)
+    form.linear(w.side.can_sync)
     w.making.form.push(form)
     ""
 }
@@ -85,10 +84,6 @@ fn Making.takes(mut m: Making, it: data.Held) {
             for f in mut m.form { f.know(page.settings) }
         }
         .Board(page) => for s in mut m.session { s.show(page) }
-        .Connections(known) => {
-            m.is_connected = known.rows.any({ r => r.service == .Linear && r.is_connected() })
-            for f in mut m.form { f.linear(m.is_connected) }
-        }
         .Named(all) => if it.read is .Sources(what) { m.hears(what, .Ok(all.clone())) }
         .Search(found) => if it.read is .Search(_) { for s in mut m.session { s.others(found.cards) } }
         _ => ()
@@ -106,7 +101,7 @@ priv fn Making.hears(mut m: Making, what: data.Source, came: Result<Vec<data.Nam
 fn Making.misses(mut m: Making, it: data.Unread) -> bool {
     if it.read is .Search(_) { return m.reads().contains(it.read) }
     if it.read is .Sources(what) && m.lists.contains(what) {
-        m.hears(what, .Err(in_one(it.why)))
+        m.hears(what, .Err(in_one(refusal(it.why))))
         return true
     }
     false
@@ -119,11 +114,7 @@ fn Window.making_went(mut w: Window, n: u64, how: Ended) -> bool {
         for s in mut w.making.session { return s.went(own, how.plain()) && is_bad }
         return false
     }
-    let why = match how {
-        .Did(_) => ""
-        .Refused(why) => in_one(why)
-        .Gone(gone) => { let said = no_answer(gone); "${said.title} ${said.detail}" }
-    }
+    let why = how.why()
     let (makes, adds) = (w.making.makes == .Some(n), w.making.adds == .Some(n))
     if !makes && !adds { return false }
     if makes { w.making.makes = .None } else { w.making.adds = .None }
@@ -139,8 +130,6 @@ fn Window.making_went(mut w: Window, n: u64, how: Ended) -> bool {
     for command in crew { w.act(command.clone()) }
     is_there && is_bad
 }
-/// Clawban's own words first, then what somebody outside said.
-priv fn in_one(why: data.Refused) -> str { if why.quoted == "" { why.why.clone() } else { "${why.why} ${why.quoted}" } }
 
 /// The pages that the sheet waits for.
 fn Making.reads(m: Making) -> Vec<data.Read> {
@@ -289,8 +278,9 @@ fn draw_making(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
         v.scope("over", { move what: screens.board_settings.In => Msg.Making { what: .Board { what: move what } } }) { mut v => screens.board_settings.draw_over(mut v, "all", f, t) }
     }
 }
-/// What the board on show runs its agents in.
+/// What the session beside the form runs in, or would without one: the board's own place, else what the settings say.
 priv fn Window.is_rex(w: Window) -> bool {
+    for s in w.making.session { return s.in_rex() }
     if w.page is .Some((page, _)) { if page.board.rex.is_some() { return true } else if page.board.t3.is_some() { return false } }
-    w.making.settings is .Some(all) && all.settings.rex.value.enabled
+    w.cards.runtime == .Rex
 }
