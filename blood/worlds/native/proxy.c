@@ -10,11 +10,14 @@
 #include <netinet/in.h>
 #include <poll.h>
 #include <pthread.h>
+#include <stdarg.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -25,7 +28,9 @@ enum {
     P_MAX_FLOWS = 256,
     P_MAX_HDR_BYTES = 65536,
     P_MAX_BODY_BYTES = 4 * 1024 * 1024,
+    P_MAX_OTEL_QUEUE_BYTES = 16 * 1024 * 1024,
     P_MAX_WS_FRAME = 256 * 1024,
+    P_READ_TIMEOUT_MS = 15000,
     P_ACT_PASS = 0,
     P_ACT_HOLD = 1,
     P_ACT_DELAY = 2,
@@ -99,7 +104,7 @@ struct proxy_server {
 
     pthread_mutex_t lock;
     pthread_cond_t hold_cond;
-    int stopping;
+    _Atomic int stopping;
 
     struct proxy_conn conns[P_MAX_CONNS];
 
@@ -119,7 +124,7 @@ struct proxy_server {
     uint64_t next_seq;
     uint64_t total_requests;
     uint64_t total_rejected;
-    int is_otel; char *otel_q[64]; size_t otel_qh, otel_qc; uint64_t otel_rx;
+    int is_otel; char *otel_q[64]; size_t otel_ql[64]; size_t otel_qh, otel_qc, otel_qbytes; uint64_t otel_rx;
 };
 
 static pthread_mutex_t g_proxy_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -151,6 +156,27 @@ static int ci_starts_with(const char *s, const char *prefix) {
         prefix++;
     }
     return 1;
+}
+
+static int ci_contains(const char *h, const char *n) { for (; *h; h++) if (ci_starts_with(h, n)) return 1; return 0; }
+static int append_fmt(char *buf, size_t cap, size_t *len, const char *fmt, ...) __attribute__((format(printf, 4, 5)));
+static int append_fmt(char *buf, size_t cap, size_t *len, const char *fmt, ...) {
+    if (*len >= cap) return -1;
+    va_list ap; va_start(ap, fmt); int n = vsnprintf(buf + *len, cap - *len, fmt, ap); va_end(ap);
+    if (n < 0 || (size_t)n >= cap - *len) return -1;
+    *len += (size_t)n; return 0;
+}
+static int parse_content_length(const char *s, size_t *out) {
+    if (!s || !s[0]) return -1;
+    uint64_t v = 0;
+    for (const char *p = s; *p; p++) {
+        if (*p < '0' || *p > '9') return -1;
+        uint64_t d = (uint64_t)(*p - '0');
+        if (v > (UINT64_MAX - d) / 10ULL) return -1;
+        v = v * 10ULL + d;
+    }
+    if (v > SIZE_MAX) return -1;
+    *out = (size_t)v; return 0;
 }
 
 // Constant-time equality for cryptographic token verification.
@@ -321,8 +347,8 @@ static int wait_hold(struct proxy_server *srv, const struct eval_result *ev, uin
     h.bytes = bytes;
 
     pthread_mutex_lock(&srv->lock);
-    if (srv->stopping || srv->held_count >= srv->cap_messages || srv->held_bytes + bytes > srv->cap_bytes) {
-        int stopping = srv->stopping;
+    if (atomic_load(&srv->stopping) || srv->held_count >= srv->cap_messages || srv->held_bytes + bytes > srv->cap_bytes) {
+        int stopping = atomic_load(&srv->stopping);
         pthread_mutex_unlock(&srv->lock);
         return stopping ? -1 : 0;
     }
@@ -333,7 +359,7 @@ static int wait_hold(struct proxy_server *srv, const struct eval_result *ev, uin
 
     uint64_t cap_ms = srv->cap_duration_ms > 0 ? srv->cap_duration_ms : 15000;
     uint64_t deadline = now_ns() + cap_ms * 1000000ULL;
-    while (!h.released && !srv->stopping) {
+    while (!h.released && !atomic_load(&srv->stopping)) {
         uint64_t cur = now_ns();
         if (cur >= deadline) break;
         uint64_t rem = deadline - cur;
@@ -346,7 +372,7 @@ static int wait_hold(struct proxy_server *srv, const struct eval_result *ev, uin
     if (*pp == &h) *pp = h.next;
     if (srv->held_count > 0) srv->held_count--;
     srv->held_bytes = srv->held_bytes >= bytes ? (srv->held_bytes - bytes) : 0;
-    int stopping = srv->stopping;
+    int stopping = atomic_load(&srv->stopping);
     int was_released = h.released;
     pthread_mutex_unlock(&srv->lock);
     if (stopping) return -1;
@@ -358,14 +384,14 @@ static int wait_delay(struct proxy_server *srv, uint64_t delay_ms) {
     uint64_t cap_ms = srv->cap_duration_ms > 0 ? srv->cap_duration_ms : 15000;
     if (delay_ms > cap_ms) delay_ms = cap_ms;
     uint64_t deadline = now_ns() + delay_ms * 1000000ULL;
-    while (!srv->stopping) {
+    while (!atomic_load(&srv->stopping)) {
         uint64_t cur = now_ns();
         if (cur >= deadline) break;
         uint64_t rem = deadline - cur;
         struct timespec rel = { .tv_sec = (time_t)(rem / 1000000000ULL), .tv_nsec = (long)(rem % 1000000000ULL) };
         (void)pthread_cond_timedwait_relative_np(&srv->hold_cond, &srv->lock, &rel);
     }
-    int stopping = srv->stopping;
+    int stopping = atomic_load(&srv->stopping);
     pthread_mutex_unlock(&srv->lock);
     return stopping ? -1 : 0;
 }
@@ -430,7 +456,7 @@ static int cookie_has_token(const char *cookie_hdr, const char *cookie_name, con
     return 0;
 }
 
-// Removes our front-door session cookie from the Cookie header before forwarding to the untrusted child app.
+// Removes all Workshop front-door session cookies (`__clawban_ws_*`) from Cookie before forwarding upstream.
 static void strip_front_door_cookie(const char *cookie_hdr, const char *cookie_name, char *out, size_t cap) {
     size_t name_len = strlen(cookie_name);
     size_t used = 0;
@@ -447,7 +473,10 @@ static void strip_front_door_cookie(const char *cookie_hdr, const char *cookie_n
         if (eq) {
             size_t klen = (size_t)(eq - p);
             while (klen > 0 && (p[klen - 1] == ' ' || p[klen - 1] == '\t')) klen--;
-            if (klen == name_len && memcmp(p, cookie_name, name_len) == 0) is_ours = 1;
+            if ((klen == name_len && memcmp(p, cookie_name, name_len) == 0) ||
+                (klen >= 13 && memcmp(p, "__clawban_ws_", 13) == 0)) {
+                is_ours = 1;
+            }
         }
         if (!is_ours && part_len > 0) {
             if (used > 0 && used + 2 < cap) { out[used++] = ';'; out[used++] = ' '; }
@@ -486,7 +515,7 @@ static ssize_t read_until_hdr_end(struct proxy_server *srv, int fd, uint8_t *buf
     size_t total = 0;
     uint64_t deadline = now_ns() + 5000000000ULL;
     while (total < cap) {
-        if (srv->stopping) return -1;
+        if (atomic_load(&srv->stopping)) return -1;
         uint64_t cur = now_ns();
         if (cur >= deadline) return -1;
         struct pollfd pfd = { .fd = fd, .events = POLLIN, .revents = 0 };
@@ -507,12 +536,17 @@ static ssize_t read_until_hdr_end(struct proxy_server *srv, int fd, uint8_t *buf
     return -1;
 }
 
-static int read_exact(struct proxy_server *srv, int fd, uint8_t *buf, size_t want) {
+static int read_exact(struct proxy_server *srv, int fd, uint8_t *buf, size_t want, uint64_t timeout_ms) {
     size_t got = 0;
+    uint64_t deadline = now_ns() + (timeout_ms > 0 ? timeout_ms : P_READ_TIMEOUT_MS) * 1000000ULL;
     while (got < want) {
-        if (srv->stopping) return -1;
+        if (atomic_load(&srv->stopping)) return -1;
+        uint64_t cur = now_ns();
+        if (cur >= deadline) return -1;
+        uint64_t rem_ms = (deadline - cur) / 1000000ULL;
+        int wait_ms = rem_ms < 50 ? (int)(rem_ms > 0 ? rem_ms : 1) : 50;
         struct pollfd pfd = { .fd = fd, .events = POLLIN, .revents = 0 };
-        int rc = poll(&pfd, 1, 50);
+        int rc = poll(&pfd, 1, wait_ms);
         if (rc < 0) { if (errno == EINTR) continue; return -1; }
         if (rc == 0) continue;
         ssize_t n = recv(fd, buf + got, want - got, 0);
@@ -523,6 +557,87 @@ static int read_exact(struct proxy_server *srv, int fd, uint8_t *buf, size_t wan
     return 0;
 }
 
+struct chunk_reader { struct proxy_server *srv; int fd; const uint8_t *pre; size_t pre_len, pre_pos, tmp_len, tmp_pos; uint8_t tmp[4096]; uint64_t deadline; };
+
+static int cr_read(struct chunk_reader *cr, uint8_t *dst, size_t want) {
+    size_t got = 0;
+    while (got < want) {
+        if (cr->pre_pos < cr->pre_len) {
+            size_t t = cr->pre_len - cr->pre_pos; if (t > want - got) t = want - got;
+            memcpy(dst + got, cr->pre + cr->pre_pos, t); cr->pre_pos += t; got += t; continue;
+        }
+        if (cr->tmp_pos < cr->tmp_len) {
+            size_t t = cr->tmp_len - cr->tmp_pos; if (t > want - got) t = want - got;
+            memcpy(dst + got, cr->tmp + cr->tmp_pos, t); cr->tmp_pos += t; got += t; continue;
+        }
+        if (atomic_load(&cr->srv->stopping)) return -1;
+        uint64_t cur = now_ns(); if (cur >= cr->deadline) return -1;
+        uint64_t rem = (cr->deadline - cur) / 1000000ULL;
+        struct pollfd pfd = { .fd = cr->fd, .events = POLLIN, .revents = 0 };
+        int rc = poll(&pfd, 1, rem < 50 ? (int)(rem ? rem : 1) : 50);
+        if (rc < 0) { if (errno == EINTR) continue; return -1; }
+        if (rc == 0) continue;
+        ssize_t n = recv(cr->fd, cr->tmp, sizeof(cr->tmp), 0);
+        if (n < 0) { if (errno == EINTR) continue; return -1; }
+        if (n == 0) return -1;
+        cr->tmp_len = (size_t)n; cr->tmp_pos = 0;
+    }
+    return 0;
+}
+
+// Decodes a complete HTTP/1.1 Transfer-Encoding: chunked body up to `max_bytes` (0 ok, -400 bad, -413 too big, -1 I/O).
+static int read_chunked_body(struct proxy_server *srv, int fd, const uint8_t *pre, size_t pre_len,
+                             size_t max_bytes, uint8_t **out_buf, size_t *out_len) {
+    *out_buf = NULL; *out_len = 0;
+    struct chunk_reader cr = { .srv = srv, .fd = fd, .pre = pre, .pre_len = pre_len, .deadline = now_ns() + P_READ_TIMEOUT_MS * 1000000ULL };
+    uint8_t *buf = NULL; size_t len = 0, cap = 0;
+    for (;;) {
+        char line[128]; size_t llen = 0; int got_cr = 0;
+        for (;;) {
+            uint8_t c = 0; if (cr_read(&cr, &c, 1) != 0) { free(buf); return -1; }
+            if (got_cr) { if (c != '\n') { free(buf); return -400; } break; }
+            if (c == '\r') { got_cr = 1; continue; }
+            if (llen + 1 >= sizeof(line)) { free(buf); return -400; }
+            line[llen++] = (char)c;
+        }
+        line[llen] = 0; char *semi = strchr(line, ';'); if (semi) *semi = 0;
+        size_t slen = strlen(line); while (slen && (line[slen - 1] == ' ' || line[slen - 1] == '\t')) line[--slen] = 0;
+        if (!slen) { free(buf); return -400; }
+        uint64_t csz = 0;
+        for (size_t i = 0; i < slen; i++) {
+            unsigned char ch = (unsigned char)line[i]; uint64_t d;
+            if (ch >= '0' && ch <= '9') d = (uint64_t)(ch - '0');
+            else if (ch >= 'a' && ch <= 'f') d = (uint64_t)(10 + ch - 'a');
+            else if (ch >= 'A' && ch <= 'F') d = (uint64_t)(10 + ch - 'A');
+            else { free(buf); return -400; }
+            if (csz > (UINT64_MAX - d) / 16ULL) { free(buf); return -413; }
+            csz = csz * 16ULL + d;
+        }
+        if (csz == 0) {
+            size_t tb = 0, lc = 0; int pcr = 0;
+            for (;;) {
+                uint8_t c = 0; if (cr_read(&cr, &c, 1) != 0) { free(buf); return -1; }
+                if (++tb > 8192) { free(buf); return -400; }
+                if (pcr) { if (c != '\n') { free(buf); return -400; } if (!lc) break; lc = 0; pcr = 0; continue; }
+                if (c == '\r') pcr = 1; else lc++;
+            }
+            break;
+        }
+        if (csz > max_bytes || len > max_bytes - (size_t)csz) { free(buf); return -413; }
+        if (len + (size_t)csz + 1 > cap) {
+            size_t nc = cap ? cap * 2 : 4096; while (nc < len + (size_t)csz + 1) nc *= 2;
+            uint8_t *nb = realloc(buf, nc); if (!nb) { free(buf); return -1; }
+            buf = nb; cap = nc;
+        }
+        if (cr_read(&cr, buf + len, (size_t)csz) != 0) { free(buf); return -1; }
+        len += (size_t)csz;
+        uint8_t crlf[2]; if (cr_read(&cr, crlf, 2) != 0) { free(buf); return -1; }
+        if (crlf[0] != '\r' || crlf[1] != '\n') { free(buf); return -400; }
+    }
+    if (!buf && !(buf = calloc(1, 1))) return -1;
+    buf[len] = 0; *out_buf = buf; *out_len = len; return 0;
+}
+
 // Relays a WebSocket connection after 101 Switching Protocols, applying S2 WS schedule rules to client->server frames.
 static void relay_websocket(struct proxy_server *srv, int cfd, int ufd, const char *path,
                             const uint8_t *extra_up, size_t extra_up_len) {
@@ -530,7 +645,7 @@ static void relay_websocket(struct proxy_server *srv, int cfd, int ufd, const ch
     uint8_t frame_buf[P_MAX_WS_FRAME + 16];
     uint8_t up_buf[16384];
 
-    while (!srv->stopping) {
+    while (!atomic_load(&srv->stopping)) {
         struct pollfd pfds[2] = {
             { .fd = cfd, .events = POLLIN, .revents = 0 },
             { .fd = ufd, .events = POLLIN, .revents = 0 },
@@ -547,7 +662,7 @@ static void relay_websocket(struct proxy_server *srv, int cfd, int ufd, const ch
         if (pfds[0].revents & (POLLIN | POLLHUP | POLLERR)) {
             uint64_t t0 = now_ns();
             uint8_t h2[2];
-            if (read_exact(srv, cfd, h2, 2) != 0) break;
+            if (read_exact(srv, cfd, h2, 2, P_READ_TIMEOUT_MS) != 0) break;
             size_t flen = 2;
             frame_buf[0] = h2[0];
             frame_buf[1] = h2[1];
@@ -556,25 +671,25 @@ static void relay_websocket(struct proxy_server *srv, int cfd, int ufd, const ch
             uint64_t plen = (uint64_t)(h2[1] & 0x7F);
             if (plen == 126) {
                 uint8_t ext[2];
-                if (read_exact(srv, cfd, ext, 2) != 0) break;
+                if (read_exact(srv, cfd, ext, 2, P_READ_TIMEOUT_MS) != 0) break;
                 memcpy(frame_buf + flen, ext, 2);
                 flen += 2;
                 plen = ((uint64_t)ext[0] << 8) | (uint64_t)ext[1];
             } else if (plen == 127) {
                 uint8_t ext[8];
-                if (read_exact(srv, cfd, ext, 8) != 0) break;
+                if (read_exact(srv, cfd, ext, 8, P_READ_TIMEOUT_MS) != 0) break;
                 memcpy(frame_buf + flen, ext, 8);
                 flen += 8;
                 plen = 0;
                 for (int i = 0; i < 8; i++) plen = (plen << 8) | (uint64_t)ext[i];
             }
             if (masked) {
-                if (read_exact(srv, cfd, frame_buf + flen, 4) != 0) break;
+                if (read_exact(srv, cfd, frame_buf + flen, 4, P_READ_TIMEOUT_MS) != 0) break;
                 flen += 4;
             }
             if (plen > P_MAX_WS_FRAME) break;
             if (plen > 0) {
-                if (read_exact(srv, cfd, frame_buf + flen, (size_t)plen) != 0) break;
+                if (read_exact(srv, cfd, frame_buf + flen, (size_t)plen, P_READ_TIMEOUT_MS) != 0) break;
                 flen += (size_t)plen;
             }
             if (opcode == 8) {
@@ -659,72 +774,50 @@ static void *conn_worker(void *arg) {
     char host_val[256] = {0}, origin_val[256] = {0}, cookie_val[4096] = {0};
     char token_hdr[256] = {0}, auth_hdr[256] = {0}, upgrade_val[64] = {0};
     char sec_fetch_site[64] = {0}, sec_fetch_dest[64] = {0}, accept_val[256] = {0}, traceparent_val[64] = {0};
-    int host_count = 0, is_chunked = 0;
-    size_t content_len = 0;
+    int host_count = 0, has_cl = 0, has_te = 0, is_chunked = 0;
+    size_t content_len = 0, out_len = 0;
 
-    // Build filtered upstream request headers in one pass.
-    size_t out_len = (size_t)snprintf((char *)out_hdr, P_MAX_HDR_BYTES, "%s %s HTTP/1.1\r\nHost: 127.0.0.1:%u\r\n",
-                                      method, target, (unsigned)srv->upstream_port);
+    // Build filtered upstream request headers in one pass (checked bounds on every append).
+    if (append_fmt((char *)out_hdr, P_MAX_HDR_BYTES, &out_len, "%s %s HTTP/1.1\r\nHost: 127.0.0.1:%u\r\n", method, target, (unsigned)srv->upstream_port) != 0) goto hdr_too_large;
 
-    char *p = line_end + 2;
-    char *hdr_limit = (char *)hdr_buf + hdr_end - 2;
+    char *p = line_end + 2, *hdr_limit = (char *)hdr_buf + hdr_end - 2;
     while (p < hdr_limit) {
-        char *next = strstr(p, "\r\n");
-        if (!next) break;
-        size_t llen = (size_t)(next - p);
-        if (llen == 0) break;
+        char *next = strstr(p, "\r\n"); if (!next) break;
+        size_t llen = (size_t)(next - p); if (llen == 0) break;
         char *colon = memchr(p, ':', llen);
         if (colon) {
-            char hname[128] = {0};
+            char hname[128] = {0}, hval[4096] = {0};
             trim_ws(p, (size_t)(colon - p), hname, sizeof(hname));
-            char hval[4096] = {0};
             trim_ws(colon + 1, llen - (size_t)(colon + 1 - p), hval, sizeof(hval));
-
-            if (ci_eq(hname, "Host")) {
-                host_count++;
-                strlcpy(host_val, hval, sizeof(host_val));
-            } else if (ci_eq(hname, "Origin")) {
+            if (ci_eq(hname, "Host")) { host_count++; strlcpy(host_val, hval, sizeof(host_val)); }
+            else if (ci_eq(hname, "Origin")) {
                 strlcpy(origin_val, hval, sizeof(origin_val));
-                // Rewrite Origin to upstream origin when forwarding to local dev server.
-                if (out_len + 80 < P_MAX_HDR_BYTES) {
-                    out_len += (size_t)snprintf((char *)out_hdr + out_len, P_MAX_HDR_BYTES - out_len,
-                                                "Origin: http://127.0.0.1:%u\r\n", (unsigned)srv->upstream_port);
-                }
+                if (append_fmt((char *)out_hdr, P_MAX_HDR_BYTES, &out_len, "Origin: http://127.0.0.1:%u\r\n", (unsigned)srv->upstream_port) != 0) goto hdr_too_large;
             } else if (ci_eq(hname, "Cookie")) {
                 if (cookie_val[0]) strlcat(cookie_val, "; ", sizeof(cookie_val));
                 strlcat(cookie_val, hval, sizeof(cookie_val));
-            } else if (ci_eq(hname, "X-Clawban-World-Token")) {
-                strlcpy(token_hdr, hval, sizeof(token_hdr));
-            } else if (ci_eq(hname, "Authorization")) {
-                strlcpy(auth_hdr, hval, sizeof(auth_hdr));
-            } else if (ci_eq(hname, "traceparent")) {
-                strlcpy(traceparent_val, hval, sizeof(traceparent_val));
-            } else if (ci_eq(hname, "Upgrade")) {
-                strlcpy(upgrade_val, hval, sizeof(upgrade_val));
-                if (out_len + llen + 4 < P_MAX_HDR_BYTES) {
-                    memcpy(out_hdr + out_len, p, llen);
-                    out_len += llen;
-                    out_hdr[out_len++] = '\r'; out_hdr[out_len++] = '\n';
-                }
-            } else if (ci_eq(hname, "Connection")) {
-                // Rewritten below based on WebSocket vs standard HTTP/1.1.
-            } else if (ci_eq(hname, "Accept-Encoding")) {
-                // Keep uncompressed on loopback for clean inspection and minimal latency.
-            } else {
-                if (ci_eq(hname, "Sec-Fetch-Site")) strlcpy(sec_fetch_site, hval, sizeof(sec_fetch_site));
+            } else if (ci_eq(hname, "X-Clawban-World-Token")) strlcpy(token_hdr, hval, sizeof(token_hdr));
+            else if (ci_eq(hname, "Authorization")) strlcpy(auth_hdr, hval, sizeof(auth_hdr));
+            else if (ci_eq(hname, "traceparent")) strlcpy(traceparent_val, hval, sizeof(traceparent_val));
+            else if (ci_eq(hname, "Content-Length")) {
+                size_t parsed_cl = 0;
+                if (has_cl || parse_content_length(hval, &parsed_cl) != 0) { send_simple_response(cfd, 400, "Bad Request", NULL, "Invalid or duplicate Content-Length\n"); goto cleanup; }
+                has_cl = 1; content_len = parsed_cl;
+            } else if (ci_eq(hname, "Transfer-Encoding")) { has_te = 1; if (ci_contains(hval, "chunked")) is_chunked = 1; }
+            else if (ci_eq(hname, "Connection") || ci_eq(hname, "Accept-Encoding")) { /* rewritten */ }
+            else {
+                if (ci_eq(hname, "Upgrade")) strlcpy(upgrade_val, hval, sizeof(upgrade_val));
+                else if (ci_eq(hname, "Sec-Fetch-Site")) strlcpy(sec_fetch_site, hval, sizeof(sec_fetch_site));
                 else if (ci_eq(hname, "Sec-Fetch-Dest")) strlcpy(sec_fetch_dest, hval, sizeof(sec_fetch_dest));
                 else if (ci_eq(hname, "Accept")) strlcpy(accept_val, hval, sizeof(accept_val));
-                else if (ci_eq(hname, "Content-Length")) content_len = (size_t)strtoull(hval, NULL, 10);
-                else if (ci_eq(hname, "Transfer-Encoding") && strstr(hval, "chunked") != NULL) is_chunked = 1;
-                if (out_len + llen + 4 < P_MAX_HDR_BYTES) {
-                    memcpy(out_hdr + out_len, p, llen);
-                    out_len += llen;
-                    out_hdr[out_len++] = '\r'; out_hdr[out_len++] = '\n';
-                }
+                if (out_len + llen + 3 >= P_MAX_HDR_BYTES) goto hdr_too_large;
+                memcpy(out_hdr + out_len, p, llen); out_len += llen; out_hdr[out_len++] = '\r'; out_hdr[out_len++] = '\n';
             }
         }
         p = next + 2;
     }
+
+    if ((has_cl && has_te) || (has_te && !is_chunked)) { send_simple_response(cfd, 400, "Bad Request", NULL, "Conflicting Content-Length and Transfer-Encoding\n"); goto cleanup; }
 
     // === STRICT SECURITY GATE: Host, Origin, Sec-Fetch-Site, Per-World Token ===
     int host_ok = (host_count == 1 && strcmp(host_val, srv->expected_host) == 0);
@@ -734,7 +827,7 @@ static void *conn_worker(void *arg) {
     int authed_cookie = cookie_val[0] ? cookie_has_token(cookie_val, srv->cookie_name, srv->token, srv->token_len) : 0;
     int authed_header = ct_eq(token_hdr, strlen(token_hdr), srv->token, srv->token_len);
     int authed_bearer = 0;
-    if (!authed_header && ci_starts_with(auth_hdr, "Bearer ")) {
+    if (ci_starts_with(auth_hdr, "Bearer ")) {
         const char *bt = auth_hdr + 7;
         while (*bt == ' ' || *bt == '\t') bt++;
         authed_bearer = ct_eq(bt, strlen(bt), srv->token, srv->token_len);
@@ -757,20 +850,41 @@ static void *conn_worker(void *arg) {
         goto cleanup;
     }
 
+    // Restore the first body byte (which sat at hdr_buf[hdr_end]) before reading request bodies.
+    hdr_buf[hdr_end] = saved_first_body;
+    size_t already = (size_t)total > hdr_end ? ((size_t)total - hdr_end) : 0;
+
     if (srv->is_otel) {
         if (!ci_eq(method, "POST")) { send_simple_response(cfd, 405, "Method Not Allowed", NULL, "POST required\n"); goto cleanup; }
         if (strcmp(target, "/v1/traces") != 0 && strncmp(target, "/v1/traces?", 11) != 0) { send_simple_response(cfd, 404, "Not Found", NULL, "Use /v1/traces\n"); goto cleanup; }
-        hdr_buf[hdr_end] = saved_first_body;
-        size_t already = (size_t)total > hdr_end ? ((size_t)total - hdr_end) : 0;
-        if (content_len > P_MAX_BODY_BYTES) { send_simple_response(cfd, 413, "Payload Too Large", NULL, "OTLP payload too large\n"); goto cleanup; }
-        size_t take = content_len > 0 ? content_len : already, pre = already < take ? already : take;
-        char *copy = calloc(take + 1, 1);
-        if (!copy) goto cleanup;
-        if (pre > 0) memcpy(copy, hdr_buf + hdr_end, pre);
-        if (pre < take && read_exact(srv, cfd, (uint8_t *)copy + pre, take - pre) != 0) { memset(copy, 0, take); free(copy); goto cleanup; }
+        char *copy = NULL;
+        size_t take = 0;
+        if (is_chunked) {
+            uint8_t *cbuf = NULL;
+            int crc = read_chunked_body(srv, cfd, hdr_buf + hdr_end, already, P_MAX_BODY_BYTES, &cbuf, &take);
+            if (crc == -413) { send_simple_response(cfd, 413, "Payload Too Large", NULL, "OTLP payload too large\n"); goto cleanup; }
+            if (crc == -400) { send_simple_response(cfd, 400, "Bad Request", NULL, "Malformed chunked OTLP body\n"); goto cleanup; }
+            if (crc != 0) goto cleanup;
+            copy = (char *)cbuf;
+        } else {
+            if (content_len > P_MAX_BODY_BYTES) { send_simple_response(cfd, 413, "Payload Too Large", NULL, "OTLP payload too large\n"); goto cleanup; }
+            take = has_cl ? content_len : already;
+            size_t pre = already < take ? already : take;
+            copy = calloc(take + 1, 1);
+            if (!copy) goto cleanup;
+            if (pre > 0) memcpy(copy, hdr_buf + hdr_end, pre);
+            if (pre < take && read_exact(srv, cfd, (uint8_t *)copy + pre, take - pre, P_READ_TIMEOUT_MS) != 0) { memset(copy, 0, take); free(copy); goto cleanup; }
+        }
         pthread_mutex_lock(&srv->lock);
-        if (srv->otel_qc == 64) { char *old = srv->otel_q[srv->otel_qh]; if (old) { memset(old, 0, strlen(old)); free(old); } srv->otel_qh = (srv->otel_qh + 1) % 64; srv->otel_qc--; }
-        srv->otel_q[(srv->otel_qh + srv->otel_qc++) % 64] = copy; srv->otel_rx++;
+        while (srv->otel_qc > 0 && (srv->otel_qc == 64 || srv->otel_qbytes + take > P_MAX_OTEL_QUEUE_BYTES)) {
+            char *old = srv->otel_q[srv->otel_qh]; size_t olen = srv->otel_ql[srv->otel_qh];
+            srv->otel_q[srv->otel_qh] = NULL; srv->otel_ql[srv->otel_qh] = 0;
+            srv->otel_qh = (srv->otel_qh + 1) % 64; srv->otel_qc--;
+            srv->otel_qbytes = srv->otel_qbytes >= olen ? (srv->otel_qbytes - olen) : 0;
+            if (old) { memset(old, 0, olen); free(old); }
+        }
+        size_t qslot = (srv->otel_qh + srv->otel_qc++) % 64;
+        srv->otel_q[qslot] = copy; srv->otel_ql[qslot] = take; srv->otel_qbytes += take; srv->otel_rx++;
         pthread_mutex_unlock(&srv->lock);
         send_simple_response(cfd, 200, "OK", NULL, "{\"partialSuccess\":{}}\n");
         goto cleanup;
@@ -779,65 +893,46 @@ static void *conn_worker(void *arg) {
     // Dedicated bootstrap endpoint sets HttpOnly; SameSite=Strict cookie without touching child app.
     if (ci_eq(method, "POST") && strcmp(target, "/__clawban_bootstrap") == 0) {
         char set_cookie[256];
-        snprintf(set_cookie, sizeof(set_cookie),
-                 "Set-Cookie: %s=%s; Path=/; HttpOnly; SameSite=Strict\r\n",
-                 srv->cookie_name, srv->token);
-        send_simple_response(cfd, 204, "No Content", set_cookie, "");
+        size_t scl = 0;
+        if (append_fmt(set_cookie, sizeof(set_cookie), &scl, "Set-Cookie: %s=%s; Path=/; HttpOnly; SameSite=Strict\r\n",
+                       srv->cookie_name, srv->token) == 0) {
+            send_simple_response(cfd, 204, "No Content", set_cookie, "");
+        }
         goto cleanup;
     }
 
-    // Re-attach child app cookies (stripped of our front-door cookie) and non-token Authorization header.
-    if (cookie_val[0]) {
-        char cleaned_cookie[4096];
-        strip_front_door_cookie(cookie_val, srv->cookie_name, cleaned_cookie, sizeof(cleaned_cookie));
-        if (cleaned_cookie[0] && out_len + strlen(cleaned_cookie) + 16 < P_MAX_HDR_BYTES) {
-            out_len += (size_t)snprintf((char *)out_hdr + out_len, P_MAX_HDR_BYTES - out_len,
-                                        "Cookie: %s\r\n", cleaned_cookie);
-        }
-    }
-    if (auth_hdr[0] && !authed_bearer && out_len + strlen(auth_hdr) + 24 < P_MAX_HDR_BYTES) {
-        out_len += (size_t)snprintf((char *)out_hdr + out_len, P_MAX_HDR_BYTES - out_len,
-                                    "Authorization: %s\r\n", auth_hdr);
-    }
-
-    int is_ws = ci_eq(upgrade_val, "websocket");
-    if (!is_ws) {
-        if (!is_valid_traceparent(traceparent_val)) mint_traceparent(traceparent_val);
-        if (out_len + 80 < P_MAX_HDR_BYTES) {
-            out_len += (size_t)snprintf((char *)out_hdr + out_len, P_MAX_HDR_BYTES - out_len,
-                                        "traceparent: %s\r\n", traceparent_val);
-        }
-    }
-    if (is_ws) {
-        out_len += (size_t)snprintf((char *)out_hdr + out_len, P_MAX_HDR_BYTES - out_len,
-                                    "Connection: Upgrade\r\n\r\n");
-    } else {
-        out_len += (size_t)snprintf((char *)out_hdr + out_len, P_MAX_HDR_BYTES - out_len,
-                                    "Connection: close\r\n\r\n");
-    }
-
-    // Restore the first body byte (which sat at hdr_buf[hdr_end]) before reading the request body.
-    hdr_buf[hdr_end] = saved_first_body;
-    // Read request body (bounded to P_MAX_BODY_BYTES).
+    // Read request body (bounded to P_MAX_BODY_BYTES; decode chunked completely before forwarding).
     size_t body_len = 0;
-    size_t already = (size_t)total > hdr_end ? ((size_t)total - hdr_end) : 0;
-    if (content_len > P_MAX_BODY_BYTES) {
+    if (is_chunked) {
+        int crc = read_chunked_body(srv, cfd, hdr_buf + hdr_end, already, P_MAX_BODY_BYTES, &body_buf, &body_len);
+        if (crc == -413) { send_simple_response(cfd, 413, "Payload Too Large", NULL, "Request body exceeds 4 MiB proxy cap\n"); goto cleanup; }
+        if (crc == -400) { send_simple_response(cfd, 400, "Bad Request", NULL, "Malformed chunked request body\n"); goto cleanup; }
+        if (crc != 0) goto cleanup;
+    } else if (content_len > P_MAX_BODY_BYTES) {
         send_simple_response(cfd, 413, "Payload Too Large", NULL, "Request body exceeds 4 MiB proxy cap\n");
         goto cleanup;
-    }
-    if (content_len > 0) {
+    } else if (content_len > 0) {
         body_buf = malloc(content_len);
         if (!body_buf) goto cleanup;
         size_t take = already < content_len ? already : content_len;
         if (take > 0) memcpy(body_buf, hdr_buf + hdr_end, take);
-        if (take < content_len && read_exact(srv, cfd, body_buf + take, content_len - take) != 0) goto cleanup;
+        if (take < content_len && read_exact(srv, cfd, body_buf + take, content_len - take, P_READ_TIMEOUT_MS) != 0) goto cleanup;
         body_len = content_len;
-    } else if (is_chunked && already > 0) {
-        body_buf = malloc(already);
-        if (!body_buf) goto cleanup;
-        memcpy(body_buf, hdr_buf + hdr_end, already);
-        body_len = already;
     }
+
+    // Re-attach child app cookies (stripped of all `__clawban_ws_*` cookies); Authorization & X-Clawban-World-Token are always stripped.
+    if (cookie_val[0]) {
+        char cleaned_cookie[4096];
+        strip_front_door_cookie(cookie_val, srv->cookie_name, cleaned_cookie, sizeof(cleaned_cookie));
+        if (cleaned_cookie[0] && append_fmt((char *)out_hdr, P_MAX_HDR_BYTES, &out_len, "Cookie: %s\r\n", cleaned_cookie) != 0) goto hdr_too_large;
+    }
+    if ((has_cl || is_chunked) && append_fmt((char *)out_hdr, P_MAX_HDR_BYTES, &out_len, "Content-Length: %zu\r\n", body_len) != 0) goto hdr_too_large;
+    int is_ws = ci_eq(upgrade_val, "websocket");
+    if (!is_ws) {
+        if (!is_valid_traceparent(traceparent_val)) mint_traceparent(traceparent_val);
+        if (append_fmt((char *)out_hdr, P_MAX_HDR_BYTES, &out_len, "traceparent: %s\r\n", traceparent_val) != 0) goto hdr_too_large;
+    }
+    if (append_fmt((char *)out_hdr, P_MAX_HDR_BYTES, &out_len, is_ws ? "Connection: Upgrade\r\n\r\n" : "Connection: close\r\n\r\n") != 0) goto hdr_too_large;
 
     const char *transport = classify_http_transport(target, accept_val, sec_fetch_dest, is_ws);
     const char *sched_method = is_ws ? "WS" : (strcmp(transport, "sse") == 0 ? "SSE" : method);
@@ -903,8 +998,8 @@ static void *conn_worker(void *arg) {
 
     // Forward response headers, injecting W3C traceparent (Owned Worlds only) and HttpOnly cookie on token bootstrap.
     char extra_hdrs[384] = {0}; size_t eh = 0;
-    if (!is_ws && traceparent_val[0]) eh += (size_t)snprintf(extra_hdrs + eh, sizeof(extra_hdrs) - eh, "traceparent: %s\r\n", traceparent_val);
-    if (!authed_cookie && (authed_header || authed_bearer)) eh += (size_t)snprintf(extra_hdrs + eh, sizeof(extra_hdrs) - eh, "Set-Cookie: %s=%s; Path=/; HttpOnly; SameSite=Strict\r\n", srv->cookie_name, srv->token);
+    if (!is_ws && traceparent_val[0]) (void)append_fmt(extra_hdrs, sizeof(extra_hdrs), &eh, "traceparent: %s\r\n", traceparent_val);
+    if (!authed_cookie && (authed_header || authed_bearer)) (void)append_fmt(extra_hdrs, sizeof(extra_hdrs), &eh, "Set-Cookie: %s=%s; Path=/; HttpOnly; SameSite=Strict\r\n", srv->cookie_name, srv->token);
     if (eh > 0) { if (write_all(cfd, resp_buf, resp_hdr_end - 2) != 0 || write_all(cfd, extra_hdrs, eh) != 0 || write_all(cfd, "\r\n", 2) != 0) goto cleanup; }
     else if (write_all(cfd, resp_buf, resp_hdr_end) != 0) goto cleanup;
 
@@ -917,21 +1012,27 @@ static void *conn_worker(void *arg) {
         goto cleanup;
     }
 
-    // Stream response body chunks (works for HTTP/1.1 Content-Length, chunked, and live SSE streams!).
+    // Stream response body chunks while monitoring client `cfd` for disconnects so SSE/keep-alive slots never leak.
     if (resp_extra > 0) {
         if (write_all(cfd, resp_buf + resp_hdr_end, resp_extra) != 0) goto cleanup;
         if (resp_is_sse) signal_complete(srv, "sse", "SSE", target);
     }
     uint8_t chunk[16384];
-    while (!srv->stopping) {
-        struct pollfd pfd = { .fd = ufd, .events = POLLIN, .revents = 0 };
-        int rc = poll(&pfd, 1, 50);
+    while (!atomic_load(&srv->stopping)) {
+        struct pollfd pfds[2] = { { .fd = ufd, .events = POLLIN }, { .fd = cfd, .events = POLLIN | POLLHUP | POLLERR } };
+        int rc = poll(pfds, 2, 50);
         if (rc < 0) { if (errno == EINTR) continue; break; }
         if (rc == 0) continue;
-        ssize_t n = recv(ufd, chunk, sizeof(chunk), 0);
-        if (n <= 0) break;
-        if (write_all(cfd, chunk, (size_t)n) != 0) break;
-        if (resp_is_sse) signal_complete(srv, "sse", "SSE", target);
+        if (pfds[0].revents & (POLLIN | POLLHUP | POLLERR)) {
+            ssize_t n = recv(ufd, chunk, sizeof(chunk), 0);
+            if (n <= 0 || write_all(cfd, chunk, (size_t)n) != 0) break;
+            if (resp_is_sse) signal_complete(srv, "sse", "SSE", target);
+        }
+        if (pfds[1].revents & (POLLHUP | POLLERR | POLLNVAL)) break;
+        if (pfds[1].revents & POLLIN) {
+            uint8_t drain[256]; ssize_t cn = recv(cfd, drain, sizeof(drain), MSG_DONTWAIT);
+            if (cn == 0 || (cn < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) break;
+        }
     }
 
     if (!is_ws && ev.action == P_ACT_DUP) {
@@ -945,7 +1046,10 @@ static void *conn_worker(void *arg) {
     record_flow(srv, transport, method, target, (uint16_t)(status_code <= 999 ? status_code : 0),
                 (now_ns() - t0) / 1000, flow_state, flow_detail, traceparent_val);
     signal_complete(srv, transport, resp_is_sse ? "SSE" : method, target);
+    goto cleanup;
 
+hdr_too_large:
+    send_simple_response(cfd, 431, "Request Header Fields Too Large", NULL, "Header too large\n");
 cleanup:
     free(body_buf);
     free(resp_buf);
@@ -986,10 +1090,7 @@ static void *accept_loop(void *arg) {
         };
         int rc = poll(pfds, 2, 100);
         if (rc < 0) { if (errno == EINTR) continue; break; }
-        pthread_mutex_lock(&srv->lock);
-        int stopping = srv->stopping;
-        pthread_mutex_unlock(&srv->lock);
-        if (stopping) break;
+        if (atomic_load(&srv->stopping)) break;
         if (pfds[1].revents & POLLIN) {
             uint8_t drain[16];
             (void)read(srv->wake_pipe[0], drain, sizeof(drain));
@@ -1002,24 +1103,22 @@ static void *accept_loop(void *arg) {
         (void)fcntl(cfd, F_SETFD, FD_CLOEXEC);
         int yes = 1;
         (void)setsockopt(cfd, SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof(yes));
+        struct timeval rtv = { .tv_sec = P_READ_TIMEOUT_MS / 1000, .tv_usec = 0 };
+        (void)setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &rtv, sizeof(rtv));
 
-        reap_finished_conns(srv);
         int slot = -1;
-        pthread_mutex_lock(&srv->lock);
-        if (!srv->stopping) {
-            for (int i = 0; i < P_MAX_CONNS; i++) {
-                if (!srv->conns[i].in_use) {
-                    srv->conns[i].in_use = 1;
-                    srv->conns[i].finished = 0;
-                    srv->conns[i].client_fd = cfd;
-                    srv->conns[i].upstream_fd = -1;
-                    srv->conns[i].srv = srv;
-                    slot = i;
-                    break;
+        for (int attempt = 0; attempt < 10 && slot < 0; attempt++) {
+            reap_finished_conns(srv);
+            pthread_mutex_lock(&srv->lock);
+            if (!atomic_load(&srv->stopping)) {
+                for (int i = 0; i < P_MAX_CONNS; i++) if (!srv->conns[i].in_use) {
+                    srv->conns[i] = (struct proxy_conn){ .in_use = 1, .client_fd = cfd, .upstream_fd = -1, .srv = srv };
+                    slot = i; break;
                 }
             }
+            pthread_mutex_unlock(&srv->lock);
+            if (slot < 0 && !atomic_load(&srv->stopping)) nanosleep(&(struct timespec){0, 2000000}, NULL);
         }
-        pthread_mutex_unlock(&srv->lock);
         if (slot < 0) {
             send_simple_response(cfd, 503, "Service Unavailable", NULL, "Proxy connection limit reached\n");
             close(cfd);
@@ -1141,10 +1240,14 @@ void worlds_otel_poll(uint64_t handle, uint8_t *buf, size_t cap, uint64_t *len_o
     if (!srv) { pthread_mutex_unlock(&g_proxy_lock); return; }
     pthread_mutex_lock(&srv->lock); pthread_mutex_unlock(&g_proxy_lock);
     *rx_out = srv->otel_rx; *rej_out = srv->total_rejected;
-    if (srv->otel_qc > 0) {
-        char *p = srv->otel_q[srv->otel_qh]; srv->otel_q[srv->otel_qh] = NULL;
+    while (srv->otel_qc > 0) {
+        char *p = srv->otel_q[srv->otel_qh]; size_t n = srv->otel_ql[srv->otel_qh];
+        if (p && n > cap) { *len_out = (uint64_t)n; break; }
+        srv->otel_q[srv->otel_qh] = NULL; srv->otel_ql[srv->otel_qh] = 0;
         srv->otel_qh = (srv->otel_qh + 1) % 64; srv->otel_qc--;
-        if (p) { size_t n = strlen(p); if (n <= cap) { memcpy(buf, p, n); *len_out = (uint64_t)n; } memset(p, 0, n); free(p); }
+        srv->otel_qbytes = srv->otel_qbytes >= n ? (srv->otel_qbytes - n) : 0;
+        if (p) { if (n > 0) { memcpy(buf, p, n); *len_out = (uint64_t)n; } memset(p, 0, n); free(p); }
+        if (*len_out > 0) break;
     }
     pthread_mutex_unlock(&srv->lock);
 }
@@ -1256,7 +1359,7 @@ void worlds_proxy_stop(uint64_t handle) {
     if (!srv) return;
 
     pthread_mutex_lock(&srv->lock);
-    srv->stopping = 1;
+    atomic_store(&srv->stopping, 1);
     for (struct proxy_hold *h = srv->holds; h != NULL; h = h->next) h->released = 1;
     pthread_cond_broadcast(&srv->hold_cond);
     if (srv->listen_fd >= 0) (void)shutdown(srv->listen_fd, SHUT_RDWR);
@@ -1283,7 +1386,7 @@ void worlds_proxy_stop(uint64_t handle) {
         if (join_it) (void)pthread_join(tid, NULL);
     }
 
-    for (size_t i = 0; i < 64; i++) if (srv->otel_q[i]) { memset(srv->otel_q[i], 0, strlen(srv->otel_q[i])); free(srv->otel_q[i]); }
+    for (size_t i = 0; i < 64; i++) if (srv->otel_q[i]) { memset(srv->otel_q[i], 0, srv->otel_ql[i]); free(srv->otel_q[i]); }
     close_fd(&srv->listen_fd);
     close_fd(&srv->wake_pipe[0]);
     close_fd(&srv->wake_pipe[1]);

@@ -28,6 +28,7 @@ struct world_proc {
     pthread_mutex_t lock;
     int uses;
     pid_t pid;
+    uint64_t start_sec;
     int out_fd;
     int err_fd;
     int exited;
@@ -43,6 +44,28 @@ static uint64_t w_last_id = 0;
 static void w_shut(int *fd) {
     if (*fd >= 0) close(*fd);
     *fd = -1;
+}
+
+static uint64_t w_proc_start_sec(pid_t pid) {
+    struct proc_bsdinfo bi = {0};
+    return (pid > 0 && proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bi, (int)sizeof(bi)) == (int)sizeof(bi)) ? (uint64_t)bi.pbi_start_tvsec : 0;
+}
+static int w_pgid_file(const uint8_t *dir, size_t dir_len, char *out, size_t cap) {
+    char base[1024] = {0};
+    if (dir && dir_len > 0 && dir[0]) { size_t n = dir_len < sizeof(base) - 1 ? dir_len : sizeof(base) - 1; memcpy(base, dir, n); }
+    else { const char *e = getenv("CLAWBAN_HOME"); if (!e || !e[0]) return 0; strlcpy(base, e, sizeof(base)); }
+    int n = snprintf(out, cap, "%s/workshop-pgids.txt", base);
+    return n > 0 && (size_t)n < cap;
+}
+static void w_sync_pgids_locked(void) {
+    char path[1088], tmp[1120];
+    if (!w_pgid_file(NULL, 0, path, sizeof(path))) return;
+    if (!w_list) { (void)unlink(path); return; }
+    int tn = snprintf(tmp, sizeof(tmp), "%s.tmp.%d", path, (int)getpid());
+    if (tn <= 0 || (size_t)tn >= sizeof(tmp)) return;
+    FILE *f = fopen(tmp, "wb"); if (!f) return;
+    for (struct world_proc *cur = w_list; cur; cur = cur->next) if (cur->pid > 1) fprintf(f, "%u %llu\n", (unsigned)cur->pid, (unsigned long long)cur->start_sec);
+    fclose(f); (void)rename(tmp, path);
 }
 
 static int w_has_exited(pid_t pid, int32_t *status) {
@@ -244,6 +267,7 @@ uint64_t worlds_spawn(const uint8_t *words, size_t words_len, const uint8_t *env
 
     pthread_mutex_init(&p->lock, NULL);
     p->uses = 1;
+    p->start_sec = w_proc_start_sec(p->pid);
     p->out_fd = out_p[0];
     p->err_fd = err_p[0];
     pthread_mutex_lock(&w_list_lock);
@@ -251,6 +275,7 @@ uint64_t worlds_spawn(const uint8_t *words, size_t words_len, const uint8_t *env
     p->next = w_list;
     w_list = p;
     uint64_t id = p->id;
+    w_sync_pgids_locked();
     pthread_mutex_unlock(&w_list_lock);
     *pid_out = (uint32_t)p->pid;
     return id;
@@ -402,6 +427,7 @@ uint32_t worlds_stop(uint64_t id, uint64_t grace_ms) {
     if (*at) {
         p = *at;
         *at = p->next;
+        w_sync_pgids_locked();
     }
     pthread_mutex_unlock(&w_list_lock);
     if (!p) return 0;
@@ -409,4 +435,45 @@ uint32_t worlds_stop(uint64_t id, uint64_t grace_ms) {
     uint32_t orphans = w_kill_group(p->pid, grace_ms);
     w_leave(p);
     return orphans;
+}
+
+static int w_pgid_matches_start(pid_t pgid, uint64_t start_sec) {
+    if (start_sec == 0) return 1;
+    uint64_t ls = w_proc_start_sec(pgid);
+    if (ls > 0) return (ls + 2 >= start_sec) && (start_sec + 2 >= ls);
+    pid_t pids[64]; int bytes = proc_listpgrppids(pgid, pids, (int)sizeof(pids));
+    for (int i = 0; i < (bytes > 0 ? bytes / (int)sizeof(pid_t) : 0); i++) {
+        uint64_t ms = w_proc_start_sec(pids[i]);
+        if (ms > 0 && ms + 2 >= start_sec) return 1;
+    }
+    return 0;
+}
+
+// Reaps orphaned child dev-server process groups persisted before a SIGKILL/trap crash.
+uint32_t worlds_reap_pgids(const uint8_t *dir, size_t dir_len, uint64_t grace_ms) {
+    char path[1088], line[128];
+    if (!w_pgid_file(dir, dir_len, path, sizeof(path))) return 0;
+    FILE *f = fopen(path, "rb"); if (!f) return 0;
+    pid_t my_pid = getpid(), my_pgid = getpgrp();
+    uint64_t g_ms = grace_ms > 500 ? 500 : grace_ms;
+    uint32_t reaped = 0;
+    while (fgets(line, sizeof(line), f)) {
+        unsigned long pg = 0; unsigned long long ssec = 0;
+        if (sscanf(line, "%lu %llu", &pg, &ssec) < 1 || pg <= 1) continue;
+        pid_t pgid = (pid_t)pg; if (pgid == my_pid || pgid == my_pgid) continue;
+        int owned = 0;
+        pthread_mutex_lock(&w_list_lock);
+        for (struct world_proc *cur = w_list; cur; cur = cur->next) if (cur->pid == pgid) { owned = 1; break; }
+        pthread_mutex_unlock(&w_list_lock);
+        if (owned || kill(-pgid, 0) != 0 || !w_pgid_matches_start(pgid, (uint64_t)ssec)) continue;
+        if (g_ms > 0) {
+            kill(-pgid, SIGTERM);
+            uint64_t end = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + g_ms * 1000000ULL;
+            while (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) < end && kill(-pgid, 0) == 0) nanosleep(&(struct timespec){0, 5000000}, NULL);
+        }
+        uint64_t hard = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + 500000000ULL;
+        while (kill(-pgid, 0) == 0 && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) < hard) { kill(-pgid, SIGKILL); nanosleep(&(struct timespec){0, 5000000}, NULL); }
+        reaped++;
+    }
+    fclose(f); (void)unlink(path); return reaped;
 }

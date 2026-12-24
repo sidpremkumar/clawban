@@ -28,3 +28,47 @@ test "LiveChannels duplex stdio round-trip, byte limit, and FD_CLOEXEC isolation
         }
     }
 }
+
+test "LiveChannels F1 regressions: coalesced multi-line reads, >4 KiB dynamic buffer without 1 MiB alloc, and immediate cancel of blocked recv" {
+    provide { std.sys.Host, ChanSys, std.tasks.PoolTasks } {
+        provide { LiveChannels("/tmp") } {
+            // 1. Coalesced multi-line burst exceeding max_bytes total (5 x 21 bytes = 105 > 32) preserves every line intact,
+            //    plus >4 KiB frame (12 KiB) via exact-size growth and 200 small echoes with default max_bytes=0.
+            let script = "import os,sys\nfor l in sys.stdin:\n  t=l.strip()\n  if t=='burst':\n    os.write(1, b'line-1-coalesced-aaa\\nline-2-coalesced-bbb\\nline-3-coalesced-ccc\\nline-4-coalesced-ddd\\nline-5-coalesced-eee\\n')\n  elif t=='big12k':\n    print('B'*12288, flush=True)\n  else:\n    print('ok:'+t, flush=True)\n"
+            let .Ok(proc) = (try outside.Channels.open(outside.ChannelOpen { server: "f1-stdio", program: "/usr/bin/python3", args: ["-u", "-c", script], approved: true })) else { assert false; return }
+            defer outside.Channels.close(proc.handle)
+
+            assert (try outside.Channels.send(proc.handle, "burst", 5000)).is_ok()
+            assert (try outside.Channels.recv(proc.handle, 5000, 32)) == .Ok(.Some("line-1-coalesced-aaa"))
+            assert (try outside.Channels.recv(proc.handle, 5000, 32)) == .Ok(.Some("line-2-coalesced-bbb"))
+            assert (try outside.Channels.recv(proc.handle, 5000, 32)) == .Ok(.Some("line-3-coalesced-ccc"))
+            assert (try outside.Channels.recv(proc.handle, 5000, 32)) == .Ok(.Some("line-4-coalesced-ddd"))
+            assert (try outside.Channels.recv(proc.handle, 5000, 32)) == .Ok(.Some("line-5-coalesced-eee"))
+
+            assert (try outside.Channels.send(proc.handle, "big12k", 5000)).is_ok()
+            let .Ok(.Some(big_line)) = (try outside.Channels.recv(proc.handle, 5000, 65536)) else { assert false; return }
+            assert big_line.len() == 12_288
+
+            let t0 = std.sys.Clock.now()
+            for i in 0..200u64 {
+                assert (try outside.Channels.send(proc.handle, "m$i", 5000)).is_ok()
+                assert (try outside.Channels.recv(proc.handle, 5000, 0)) == .Ok(.Some("ok:m$i"))
+            }
+            let echo_ms = (std.sys.Clock.now() - t0) / 1_000_000
+            assert echo_ms < 5_000
+
+            // 2. work_chan_cancel immediately interrupts a blocked recv via self-pipe without holding c->lock!
+            let .Ok(sleeper) = (try outside.Channels.open(outside.ChannelOpen { server: "f1-cancel", program: "/bin/sh", args: ["-c", "trap '' TERM; sleep 30"], approved: true })) else { assert false; return }
+            defer outside.Channels.close(sleeper.handle)
+            let c0 = std.sys.Clock.now()
+            let res = scope {
+                let waiting = fork { (try outside.Channels.recv(sleeper.handle, 10_000, 4096)).is_err() }
+                std.sys.Clock.sleep(std.time.millis(60))
+                outside.Channels.cancel(sleeper.handle)
+                std.tasks.Task.join_ok(move waiting)
+            }
+            let cancel_ms = (std.sys.Clock.now() - c0) / 1_000_000
+            assert res && cancel_ms < 500
+        }
+    }
+}

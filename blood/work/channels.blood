@@ -4,7 +4,7 @@ namespace work
 pub shareable extern service ChanSys {
     fn open(words: [u8], env: [u8], cwd: [u8], mut pid: u32, mut err: i32) -> u64 = "work_chan_open";
     fn send(id: u64, bytes: [u8], timeout_ms: u64) -> i32 = "work_chan_send";
-    fn recv(id: u64, mut buf: [u8], mut len: u64, timeout_ms: u64) -> i32 = "work_chan_recv";
+    fn recv(id: u64, mut buf: [u8], mut len: u64, timeout_ms: u64, max_bytes: u64) -> i32 = "work_chan_recv";
     fn cancel(id: u64) = "work_chan_cancel";
     fn close(id: u64) = "work_chan_close";
 }
@@ -32,9 +32,16 @@ pub layer LiveChannels(home: str): outside.Channels needs { ChanSys } {
     }
     fn recv(handle: u64, timeout_ms: u64, max_bytes: u64) -> Option<str> fails { outside.Failed } {
         let cap = std.num.min(if max_bytes == 0 { outside.MAX_CHANNEL_BYTES } else { max_bytes }, outside.MAX_CHANNEL_BYTES)
-        let buf = Vec.from_fn(cap, { _ => 0u8 }); let len: u64 = 0
-        let rc = ChanSys.recv(handle, mut buf[..], mut len, timeout_ms)
-        if rc == 1 { return .Some(std.text.from_utf8_lossy(buf[0..len])) }
+        let small: [u8; 4096] = [0u8; 4096]
+        let take = std.num.min(cap, 4096)
+        let len: u64 = 0
+        let rc = ChanSys.recv(handle, mut small[0..take], mut len, timeout_ms, cap)
+        if rc == 1 { return .Some(std.text.from_utf8_lossy(small[0..len])) }
+        if rc == 2 && len <= cap {
+            let big = Vec.zeroed_u8(len); let got: u64 = 0
+            rc = ChanSys.recv(handle, mut big[..], mut got, timeout_ms, cap)
+            if rc == 1 { return .Some(std.text.from_utf8_lossy(big[0..got])) }
+        }
         if rc == 0 { return .None }
         if rc == -2 { fail outside.Failed { fault: .Refused, why: "MCP frame exceeded $cap bytes." } }
         fail outside.Failed { fault: .Unreachable, why: "MCP server closed stdout." }

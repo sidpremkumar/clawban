@@ -163,3 +163,103 @@ print("ZERO_OTEL_SOCKETS")
         }
     }
 }
+
+test "OTel F1 regressions: UTF-8 auth safety, >64 KiB batch polling, chunked OTLP body, smuggling 400, and 16 MiB C queue cap" {
+    let tok = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    // Multi-byte UTF-8 Authorization header must never trap in validate_otel_request.
+    for bad in ["🔥Bearer $tok", "äöüäöüäöü", "🚀✨🎉🌟", "Be🔥rer $tok"] {
+        assert validate_otel_request(FrontDoorCheck {
+            front_door_port: 44_318, expected_token: tok.clone(), host: "127.0.0.1:44318", auth_header: bad.clone()
+        }) is .Err((401, _))
+    }
+
+    provide { std.sys.Host, OtelNative } {
+        provide { LiveOtel } {
+            let otel = OtelService.start()?
+            defer OtelService.stop(otel.handle)
+            let op = otel.otel_port
+            let otok = otel.token.clone()
+
+            // 1. >64 KiB OTLP batch (~96 KiB) followed by small batch + chunked OTLP POST + smuggling 400.
+            let otel_script = r#"
+import json, socket, sys, time
+op, tok = int(sys.argv[1]), sys.argv[2]
+
+def post_raw(raw_bytes):
+    with socket.create_connection(("127.0.0.1", op), timeout=5) as s:
+        s.sendall(raw_bytes)
+        chunks = []
+        while True:
+            b = s.recv(4096)
+            if not b: break
+            chunks.append(b)
+    return int(b"".join(chunks).decode("latin1").split(" ", 2)[1])
+
+# Smuggled OTLP (Content-Length + Transfer-Encoding) -> 400!
+smug = f"POST /v1/traces HTTP/1.1\r\nHost: 127.0.0.1:{op}\r\nAuthorization: Bearer {tok}\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n0\r\n\r\n".encode()
+assert post_raw(smug) == 400
+
+# >64 KiB JSON batch (~96 KiB) -> 200 OK!
+spans = [{"traceId": "4bf92f3577b34da6a3ce929d0e0e4736", "spanId": f"{i+1:016x}", "name": "big-" + ("x" * 200)} for i in range(380)]
+big_body = json.dumps({"resourceSpans": [{"scopeSpans": [{"spans": spans}]}]}).encode()
+assert len(big_body) > 70000
+hdr_big = f"POST /v1/traces HTTP/1.1\r\nHost: 127.0.0.1:{op}\r\nAuthorization: Bearer {tok}\r\nContent-Length: {len(big_body)}\r\nConnection: close\r\n\r\n".encode()
+assert post_raw(hdr_big + big_body) == 200
+
+# Small follow-up batch right behind the >64 KiB batch -> must not be stalled!
+small_body = json.dumps({"resourceSpans": [{"scopeSpans": [{"spans": [{"traceId": "4bf92f3577b34da6a3ce929d0e0e4736", "spanId": "aaaaaaaaaaaaaaaa", "name": "after-big"}]}]}]}).encode()
+hdr_sm = f"POST /v1/traces HTTP/1.1\r\nHost: 127.0.0.1:{op}\r\nAuthorization: Bearer {tok}\r\nContent-Length: {len(small_body)}\r\nConnection: close\r\n\r\n".encode()
+assert post_raw(hdr_sm + small_body) == 200
+
+# Chunked OTLP POST split across 3 chunks -> 200 OK!
+ch_body = json.dumps({"resourceSpans": [{"scopeSpans": [{"spans": [{"traceId": "4bf92f3577b34da6a3ce929d0e0e4736", "spanId": "bbbbbbbbbbbbbbbb", "name": "chunked-otel"}]}]}]}).encode()
+p1, p2, p3 = ch_body[:40], ch_body[40:90], ch_body[90:]
+with socket.create_connection(("127.0.0.1", op), timeout=5) as s:
+    s.sendall(f"POST /v1/traces HTTP/1.1\r\nHost: 127.0.0.1:{op}\r\nAuthorization: Bearer {tok}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n".encode())
+    for part in (p1, p2, p3):
+        s.sendall(f"{len(part):x}\r\n".encode() + part + b"\r\n")
+        time.sleep(0.01)
+    s.sendall(b"0\r\n\r\n")
+    resp = s.recv(4096).decode("latin1")
+assert int(resp.split(" ", 2)[1]) == 200
+print("OTEL_BIG_CHUNKED_OK")
+"#
+            let (ok1, out1, err1) = run_py(otel_script, ["$op", otok.clone()])
+            assert err1 == "" && ok1 && out1 == "OTEL_BIG_CHUNKED_OK"
+
+            let polled = OtelService.poll(otel.handle)
+            assert polled.payloads.len() == 3 && polled.payloads[0].len() > 70_000
+            let ring = OtelRing.new()
+            let redactor = keys.Redactor.new()
+            for raw in polled.payloads { let _ = ingest_otlp_json(raw, redactor, mut ring) }
+            let spans = ring.all()
+            assert spans.any({ s => s.span_id == "0000000000000001" })
+            assert spans.any({ s => s.name == "after-big" })
+            assert spans.any({ s => s.name == "chunked-otel" })
+
+            // 2. 16 MiB OTLP C queue byte cap: enqueue 6 x 3.5 MiB (= 21 MiB) without polling;
+            // total buffered bytes drained MUST stay <= 16 MiB (at most 4 batches = 14 MiB) and keep newest!
+            let cap_script = r#"
+import socket, sys
+op, tok = int(sys.argv[1]), sys.argv[2]
+for idx in range(6):
+    tag = f"batch-{idx}".encode()
+    pad = b"x" * (3_500_000 - len(tag) - 16)
+    body = b'{"tag":"' + tag + b'","p":"' + pad + b'"}'
+    hdr = f"POST /v1/traces HTTP/1.1\r\nHost: 127.0.0.1:{op}\r\nAuthorization: Bearer {tok}\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode()
+    with socket.create_connection(("127.0.0.1", op), timeout=5) as s:
+        s.sendall(hdr + body)
+        resp = s.recv(1024).decode("latin1")
+    assert resp.startswith("HTTP/1.1 200"), f"batch {idx} failed: {resp}"
+print("OTEL_CAP_SENT")
+"#
+            let (ok2, out2, err2) = run_py(cap_script, ["$op", otok])
+            assert err2 == "" && ok2 && out2 == "OTEL_CAP_SENT"
+            let drained = OtelService.poll(otel.handle)
+            let total_bytes: u64 = 0
+            for p in drained.payloads { total_bytes += p.len() }
+            assert drained.payloads.len() <= 4 && total_bytes <= 16 * 1024 * 1024
+            assert drained.payloads.any({ p => p.contains("batch-5") }) && !drained.payloads.any({ p => p.contains("batch-0") })
+        }
+    }
+}
