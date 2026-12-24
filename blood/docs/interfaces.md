@@ -660,6 +660,9 @@ shows both keeps them apart, and `mcp` marks the second as data.
   Two rules end by the clock: a coordinator has a card for three days at most, and a finished agent is news for twelve
   hours. So a card's row has `held_until` and `finished_at`, and a board's row has `held`. `CardRow.asks`, `.has_news` and
   `BoardRow.waiting` work out the rest for a moment. Whoever notifies the user reads there when to look again.
+- **Attached files are copied when they are attached, not when the message goes** (`mac/attach.blood`). The chat asks with `CopyFile`,
+  hears with `Screen.copied`, and from then on has the copy's path among its pictures. The engine gets the copy's name. Without the
+  mark `unsent` beside it a copy is a message's, and nobody removes it.
 - **Whoever takes a chat's `Out.Send` removes its pasted pictures** (step 8, which sends for real): their files are the app's own
   temporary ones, and the chat keeps them for the agent and the message's bubble. Once neither needs them, the app calls
   `chat.Screen.received(pictures)`, which gives an `Order.Forget` for each. Not before the engine has answered, as a message that
