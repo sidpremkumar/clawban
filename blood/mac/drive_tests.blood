@@ -19,7 +19,7 @@ test "the made-up pull requests of the window cases are ones that the app reads"
             let .Board(board) = data.Engine.read(.Board(page.boards[2].id))? else { assert false; return }
             let .Some(review) = board.board.review else { assert false; return }
             let config = review.value.clone()
-            assert config.buddies.len() == 1 && config.threads.get("acme/garden#37") is .Some(_) && board.board.t3.is_some()
+            assert config.buddies.len() == 1 && config.threads.lookup("acme/garden#37") is .Some(_) && board.board.t3.is_some()
             let .Chat(talk) = data.Engine.read(.Chat { thread: chat_of("review-37"), most: 10, before: .None })? else { assert false; return }
             assert talk.items.len() == 2
             let .AllPulls(all) = data.Engine.read(.AllPulls)? else { assert false; return }
