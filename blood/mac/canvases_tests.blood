@@ -238,3 +238,49 @@ test "a screen has a canvas beside it, with a page and a pick of its own, until 
     r.lists(2, ["reef"])
     assert !r.a.window.canvases.is_beside && r.web() == "" && !r.a.window.reads.contains(canvas_read("reef"))
 }
+
+test "the toolbar shows the captain's canvas in the panel, whichever was picked there before" {
+    // What the panel had of this board: nothing, a list from before the captain drew it, or all.
+    let had: Vec<Vec<str>> = [[], ["reef"], ["reef", "quay"]]
+    for ids in had {
+        let r = crewed()
+        if !ids.is_empty() {
+            r.presses(.Tab { tab: .Canvas, focus: .None })
+            r.lists(1, ids)
+            r.has_page("reef")
+            r.does_there(.Go(cv("reef")))
+            assert r.web() == "reef $CANVAS_SLOT" && left_of(r, 1).canvas == .Some(cv("reef"))
+            r.presses(.Tab { tab: .Chat, focus: .None })
+        }
+        let page = board_page(1, true)
+        page.main_canvas = .Some(cv("quay"))
+        r.shows(page)
+        assert r.web() == ""
+        r.hear(.Cards { what: .Option(.CaptainsCanvas) })
+        r.lists(1, ["reef", "quay"])
+        r.has_page("quay")
+        assert r.web() == "quay $CANVAS_SLOT" && left_of(r, 1).canvas == .Some(cv("quay")) && r.commands().is_empty() && r.a.toasts.is_empty()
+    }
+}
+
+test "the toolbar's sheet links a page to the board, also without a captain, and is gone with the board" {
+    let r = rig()
+    r.page(boards(2))
+    r.shows(board_page(1, false))
+    r.hear(.Cards { what: .Option(.LinkCanvas) })
+    assert r.says("Canvas link") && r.web() == "" && !r.a.window.panel.left.open && r.a.toasts.is_empty()
+    r.hear(.Canvases { at: SHEET, what: .Address { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "roadmap-1" } } } })
+    // The board's next page leaves what is typed.
+    r.shows(board_page(1, false))
+    r.press("Link")
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 is .Canvas(.Link { board, canvas, title: .None }) && board == number(1) && canvas == cv("roadmap-1")
+    assert !r.says("Canvas link")
+    r.hear(.Cards { what: .Option(.LinkCanvas) })
+    r.press("Close")
+    assert !r.says("Canvas link") && r.commands().is_empty()
+    r.hear(.Cards { what: .Option(.LinkCanvas) })
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    r.shows(board_page(2, false))
+    assert !r.says("Canvas link")
+}

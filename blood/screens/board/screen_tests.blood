@@ -158,6 +158,21 @@ test "an agent is started once, however often Start is pressed before the page s
     assert start(mut r, 21) == 1 && start(mut r, 22) == 0
 }
 
+test "an agent is settled once, and its button is busy until that is over" {
+    let p = few()
+    p.cards[0].agent = .Some(.Completed)
+    let r = rig(p)
+    for how in [no(), data.How.Done] {
+        let settle: fn(mut Rig) -> u64 = { mut r => r.does(.List(.Do { out: .Settle { card: id<base.of.Card>(21).text(), is: true } })).len() }
+        assert settle(mut r) == 1 && settle(mut r) == 0 && r.s.listed()[0].cards[0].settling && !r.s.listed()[0].cards[1].settling
+        // A page from before says nothing of it.
+        r.news()
+        assert settle(mut r) == 0 && r.s.listed()[0].cards[0].settling
+        r.ends(r.s.count, how.clone())
+        assert !r.s.listed()[0].cards[0].settling
+    }
+}
+
 test "names, priorities, colours and places are commands" {
     let r = rig(few())
     let todo = id<base.of.Column>(11).text()

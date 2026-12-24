@@ -164,6 +164,11 @@ test "the agent gets its answer whatever becomes of the server, and nothing is d
     } }
 }
 
+test "the bridge waits longer than the server waits for the engine" {
+    // The engine is given 330 seconds for the longest there is, and T3 Code 75 for one act.
+    assert Patience {}.call == 350_000
+}
+
 test "a server that isn't there got nothing" {
     provide { std.sys.Host } {
         let listener: std.os.Fd = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(HERE), 0), std.sys.ListenOptions {})?
