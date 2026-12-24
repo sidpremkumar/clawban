@@ -69,7 +69,7 @@ priv fn Rig.wait(mut r: Rig) {
 test "it opens at the captain, and the places are a tap away" {
     let r = rig()
     assert r.says("Clawban") && r.p.place == .Captain
-    r.tap("Inbox 4")
+    r.tap("Inbox 5")
     assert r.p.place == .Inbox
     r.tap("Board")
     assert r.p.place == .Board && r.says("Add review step to the ship flow")
@@ -85,7 +85,7 @@ test "an answer goes to the agent, which works again and replies a second later"
     r.wait()
     assert r.p.chat.len() == 3 && r.p.chat[2].by == .Agent
     // It asked once, so a second answer has no question.
-    r.p.todo.push(.Agent(.Answer { thread: ios.made_up.card_thread("CLW-212"), request: "q-212", picked: ["Block"], text: .None }))
+    r.p.wants(.Agent(.Answer { thread: ios.made_up.card_thread("CLW-212"), request: "q-212", picked: ["Block"], text: .None }))
     r.settle()
     assert r.p.trouble == "That question has its answer." && r.p.chat.len() == 3
 }
@@ -93,12 +93,12 @@ test "an answer goes to the agent, which works again and replies a second later"
 test "a mission's question is answered once, and the answer is its next decision" {
     let r = rig()
     let mission = ios.made_up.mission_id(2)
-    r.p.todo.push(.Mission(.Answer { mission, question: ios.made_up.made(5, 0), answer: "Whole screen" }))
-    r.p.mission = .Some(mission)
+    r.p.wants(.Mission(.Answer { mission, question: ios.made_up.made(5, 0), answer: "Whole screen" }))
+    r.p.on(.OpenMission { mission: mission }, mut ui.Cmds.new<In>())
     r.settle()
     let m = r.p.missions[2].mission.clone()
     assert m.questions.len() == 0 && m.decisions.len() == 1 && m.decisions[0].value.answer == "Whole screen" && m.decisions[0].value.answered_by == .Some(.User)
-    assert [i.by for i in r.p.chat] == [data.Speaker.MissionMate, .User, .MissionMate] && r.p.waiting() == 3
+    assert [i.by for i in r.p.chat] == [data.Speaker.MissionMate, .User, .MissionMate] && r.p.waiting() == 4
 }
 
 test "only a card in review can be approved, and Back leads to where it was opened" {
@@ -172,7 +172,7 @@ test "words that weren't taken are in the box again, with why, and are only sent
 test "the chat on screen is the one that gets the words, and without a mate, or once it has left, nobody does" {
     for (mate, settled) in [(true, false), (true, true), (false, false)] {
         let r = rig()
-        r.p.mission = .Some(ios.made_up.mission_id(1))
+        r.p.on(.OpenMission { mission: ios.made_up.mission_id(1) }, mut ui.Cmds.new<In>())
         for i in 0..r.made.missions.len() {
             let seat = data.Coordinator { started_at: r.now, thread_id: ios.made_up.thread("mate-$i"), settled: .Some(settled) }
             r.made.missions[i].1.mission.mate = if mate { .Some(json.keep(seat)) } else { .None }
@@ -257,6 +257,7 @@ test "the columns, their colours and what is done are the board's own, and a car
     for i in 0..board.cards.len() { if board.cards[i].id == ios.made_up.card_id(208) { board.cards[i].held_until = .Some(r.p.now) } }
     r.made.boards[0] = board
     r.made.changed(.Board(ios.made_up.board_id(0)))
+    r.made.changed(.Card(ios.made_up.card_id(208)))
     r.settle()
     assert [c.name.clone() for c in r.p.columns] == ["Shipped", "Needs you", "Review", "Working"] && r.p.lanes.len() == 4
     assert r.in_column(0) == [ios.made_up.card_id(201)] && kit.parse_hex("#112233") == .Some(color_of(r.p.columns[1], r.p.t))
@@ -281,8 +282,8 @@ test "boards without cards or missions say so, and the made-up engine refuses wh
     let r = rig(.Board)
     r.p.on = .Some(ios.made_up.board_id(4))
     r.settle()
-    assert r.says("No cards yet") && r.p.waiting() == 0 && r.p.missions.is_empty()
-    r.p.todo.push(.Card(.Delete { card: ios.made_up.card_id(212) }))
+    assert r.says("No cards yet") && r.p.waiting() == 5 && r.p.missions.is_empty()
+    r.p.wants(.Card(.Delete { card: ios.made_up.card_id(212) }))
     r.settle()
     assert r.p.trouble.starts_with("These boards are made up")
     r.p.on = .Some(ios.made_up.board_id(77))
@@ -298,14 +299,14 @@ test "a mission opens from its card, and the rail has what the bars have" {
     let r = rig(.Board, 208, 744.0, 402.0, Room { right: 90.0 })
     assert r.spot("Approve,") is .Some(a) && a.x > 654.0 && r.spot("Back") is .Some(b) && b.x > 654.0
     r.tap("Back")
-    r.tap("Inbox, 4")
+    r.tap("Inbox, 5")
     assert r.p.place == .Inbox
 }
 
 test "all that can be pressed is wide enough for a finger, says what it is, and stays on the screen at every text size" {
     for text in [1.0f32, 1.3, 2.0, 3.1] {
-        for card in [0u64, 212, 208] {
-            let r = rig(.Board, card, 375.0, 667.0, Room { text, top: 20.0 })
+        for (place, card) in [(Place.Board, 0u64), (.Board, 212), (.Board, 208), (.Inbox, 0), (.Captain, 0)] {
+            let r = rig(place, card, 375.0, 667.0, Room { text, top: 20.0 })
             let count: u64 = 0
             for i in 0..r.w.slab.v.decl.len() {
                 let id = r.w.slab.v.decl.id[i]
@@ -318,6 +319,217 @@ test "all that can be pressed is wide enough for a finger, says what it is, and 
                 if card > 0 { assert "$name ${at.x >= 0.0 && at.x + at.w <= 375.5} $text" == "$name true $text" }
             }
             assert count >= 3
+        }
+    }
+}
+
+/// Where the field of the Inbox's first question is, focused by a finger.
+priv fn Rig.to_field(mut r: Rig, name: str) -> bool {
+    for id in r.w.slab.v.decl.id {
+        let says: str = r.w.a11y.speak(id)
+        if !says.contains("text field") || !says.contains(name) { continue }
+        // A finger brings it up where it is further down.
+        for _ in 0..20 { if (r.w.rect_of(id) ?? ui.Rect.zero()).y > 600.0 { r.input(.Wheel { x: 100.0, y: 400.0, dx: 0.0, dy: 100.0 }) } }
+        let at = r.w.rect_of(id) ?? ui.Rect.zero()
+        let (x, y) = (at.x + 10.0, at.y + at.h / 2.0)
+        r.input(.Down { x, y })
+        r.input(.Up { x, y })
+        return r.w.focused() == id && r.w.field_route(id).is_some()
+    }
+    false
+}
+
+test "an answer typed in the Inbox goes out once, also words that an input method finishes later" {
+    let r = rig(.Inbox)
+    let waited = r.p.waiting()
+    assert r.to_field("Your answer") && !kit.types_secret(r.w)
+    // Marked words aren't the answer yet.
+    for text in ["n", "ni", "nih"] { let n = text.len().to_u32(); r.input(.Preedit { text: text.clone(), cursor_start: n, cursor_end: n }) }
+    assert !r.says("nih") && r.p.waiting() == waited
+    r.input(.Commit { text: "你好", composed: true })
+    r.input(.Commit { text: "!!" })
+    r.input(.Key { key: .Backspace })
+    // `speak` has a question mark for each byte of another script.
+    assert r.says("text field, ??????!") && !r.says("!!") && !r.says("nih") && r.made.missions[2].1.mission.questions.len() == 1
+    r.input(.Key { key: .Enter })
+    r.input(.Key { key: .Enter })
+    let m = r.made.missions[2].1.mission.clone()
+    assert m.questions.is_empty() && [d.value.answer.clone() for d in m.decisions] == ["你好!"] && r.p.waiting() == waited - 1 && r.p.trouble == ""
+    // The field is gone, and the keyboard with it.
+    assert r.w.field_route(r.w.focused()).is_none()
+}
+
+test "the phone is told of a field for a secret, and what is typed there is said to nobody" {
+    let r = rig(.Inbox)
+    let of = ios.made_up.card_thread("CLW-212")
+    for i in 0..r.made.talks.len() { if r.made.talks[i].of == of { r.made.talks[i].requests = [data.Request { id: "q-212", kind: .Secret, text: "The key?" }] } }
+    r.made.changed(.Card(ios.made_up.card_id(212)))
+    r.settle()
+    let waited = r.p.waiting()
+    assert r.to_field("The secret") && kit.types_secret(r.w)
+    r.input(.Commit { text: " made-up " })
+    assert !r.says("made-up") && r.says("*********")
+    r.input(.Key { key: .Enter })
+    assert r.p.trouble == "" && r.p.waiting() == waited - 1 && !kit.types_secret(r.w) && !r.says("made-up")
+    assert r.made.talks.any({ t => t.of == of && t.requests.is_empty() }) && !r.made.talks.any({ t => t.items.any({ i => i.text.contains("made-up") }) })
+}
+
+test "the field that is typed in stays over the keyboard" {
+    let r = rig(.Inbox)
+    assert r.to_field("Your answer")
+    let before = r.w.rect_of(r.w.focused()) ?? ui.Rect.zero()
+    // A keyboard that would cover it.
+    let _ = r.p.set_room(Room { top: 59.0, bottom: 852.0 - before.y, typing: true })
+    r.settle()
+    let at = r.w.rect_of(r.w.focused()) ?? ui.Rect.zero()
+    assert at.h > 0.0 && at.y + at.h <= before.y
+}
+
+test "the Inbox and the missions lead to their cards, boards and web pages, also on another board" {
+    let r = rig(.Inbox)
+    let row = r.p.bridge.rows.find({ one => one.board != ios.made_up.board_id(0) && one.what is .Card { .. } })
+    let (board, card) = match row { .Some(one) => (one.board, if one.what is .Card { row: c, .. } { c.id } else { ios.made_up.card_id(0) }), .None => { assert false; return } }
+    r.p.on(.Bridge { what: .Show(.Card(card)) }, mut ui.Cmds.new<In>())
+    r.settle()
+    assert r.p.on == .Some(board) && r.p.open is .Some(page) && page.row.id == card && r.p.thread().is_some()
+    r.tap("Back")
+    assert r.p.place == .Inbox && r.p.card is .None
+    // A mission of a board that isn't there yet.
+    r.p.on(.Bridge { what: .Show(.Mission { board: ios.made_up.board_id(0), mission: ios.made_up.mission_id(1) }) }, mut ui.Cmds.new<In>())
+    r.settle()
+    assert r.p.place == .Captain && r.p.crew.on == .Some(ios.made_up.mission_id(1)) && r.p.thread() == .Some(ios.made_up.thread("mate-1")) && r.p.trouble == ""
+    // Its cards alone, until the filter goes.
+    let all = r.in_column(ios.made_up.WORKING).len() + r.in_column(ios.made_up.REVIEW).len()
+    r.p.on(.Missions { what: .Wish(.Filter(.Some(ios.made_up.mission_id(1)))) }, mut ui.Cmds.new<In>())
+    assert r.p.filter == .Some(ios.made_up.mission_id(1)) && r.in_column(ios.made_up.WORKING).len() + r.in_column(ios.made_up.REVIEW).len() < all
+    for url in ["https://example.com/clawban/pull/1", "clawban://board/1", "file:///etc/hosts"] { r.p.on(.Bridge { what: .Show(.Pull { url: url.clone() }) }, mut ui.Cmds.new<In>()) }
+    assert r.p.links == ["https://example.com/clawban/pull/1"]
+}
+
+test "a mission is cancelled in a sheet between the clock and the home indicator, and a refusal says why" {
+    for refuses in [false, true] {
+        let r = rig()
+        let id = ios.made_up.mission_id(0)
+        r.p.on(.OpenMission { mission: id }, mut ui.Cmds.new<In>())
+        r.settle()
+        r.p.on(.Missions { what: .Ask { mission: id, act: .Cancel, from: r.p.at } }, mut ui.Cmds.new<In>())
+        r.settle()
+        let .Some(yes) = r.spot("Cancel mission") else { assert false; return }
+        assert yes.h >= 44.0 && yes.y + yes.h <= 852.0 - 34.0
+        if refuses {
+            r.p.on(.Missions { what: .Yes }, mut ui.Cmds.new<In>())
+            provide { Lost(true, false) } { let _ = r.p.turn(r.now) }
+            r.settle()
+            assert r.says("The agent didn't answer in time.") && r.made.missions[0].1.mission.phase != .Cancelled
+        } else {
+            r.tap("Cancel mission")
+            assert r.made.missions[0].1.mission.phase == .Cancelled && r.p.crew.on is .None && r.p.trouble == ""
+        }
+    }
+}
+
+test "marked words don't follow the focus into another field, and the phone hears that it is another one" {
+    // High enough for both fields.
+    let r = rig(.Inbox, 0, 393.0, 1600.0)
+    let all = [id for id in r.w.slab.v.decl.id if r.w.a11y.speak(id).contains("Your answer, text field")]
+    assert all.len() >= 2 && r.to_field("Your answer") && r.w.focused() == all[0]
+    assert r.p.types(r.w) == Typing { on: true, secret: false, other: true }
+    r.input(.Preedit { text: "ni", cursor_start: 2, cursor_end: 2 })
+    assert r.p.types(r.w) == Typing { on: true, secret: false, other: false }
+    // Blood moves it, without a finger.
+    r.input(.Focus { id: all[1] })
+    assert r.w.focused() == all[1] && r.p.types(r.w) == Typing { on: true, secret: false, other: true }
+    r.input(.Commit { text: "x" })
+    assert r.w.a11y.speak(all[0]) == "Your answer, text field" && r.w.a11y.speak(all[1]) == "Your answer, text field, x"
+    // As the phone does it before a finger comes down: they are finished in the first one, once.
+    r.input(.Focus { id: all[0] })
+    r.input(.Preedit { text: "ni", cursor_start: 2, cursor_end: 2 })
+    r.input(.Commit { text: "ni", composed: true })
+    r.input(.Focus { id: all[1] })
+    assert r.w.a11y.speak(all[0]) == "Your answer, text field, ni" && r.w.a11y.speak(all[1]) == "Your answer, text field, x"
+    r.input(.Focus { id: ui.Id.none() })
+    assert r.p.types(r.w) == Typing { on: false, secret: false, other: true } && r.p.types(r.w) == Typing { on: false, secret: false, other: false }
+}
+
+test "a mission that comes late is opened, but not once the user went somewhere else" {
+    for own in [Option<In>.None, .Some(.Go { place: .Board }), .Some(.Go { place: .Captain }), .Some(.Open { card: ios.made_up.card_id(208) }), .Some(.Back), .Some(.Missions { what: .Tab { mission: .Some(ios.made_up.mission_id(1)) } })] {
+        let r = rig()
+        let late = r.made.missions.remove(0)?
+        r.made.changed(.Missions(ios.made_up.board_id(0)))
+        r.settle()
+        r.p.on(.OpenMission { mission: late.1.mission.id }, mut ui.Cmds.new<In>())
+        r.settle()
+        assert r.p.crew.on != .Some(late.1.mission.id)
+        let moved = own is .Some(_)
+        if own is .Some(what) { r.p.on(what.clone(), mut ui.Cmds.new<In>()) }
+        r.settle()
+        let id = late.1.mission.id
+        r.made.missions.push(late.clone())
+        r.made.changed(.Missions(ios.made_up.board_id(0)))
+        r.settle()
+        assert (r.p.crew.on == .Some(id)) == !moved
+    }
+}
+
+test "a secret that is half typed is gone wherever the user goes, and other words stay" {
+    let ways: Vec<(str, In)> = [
+        ("Board", .Go { place: .Board }), ("Captain", .Go { place: .Captain }), ("a card", .Open { card: ios.made_up.card_id(208) })
+        ("a mission", .Bridge { what: .Show(.Mission { board: ios.made_up.board_id(1), mission: ios.made_up.mission_id(3) }) }), ("another board", .Bridge { what: .Show(.Board(ios.made_up.board_id(2))) }), ("nowhere", .Look)
+    ]
+    for (name, way) in ways {
+        let r = rig(.Inbox, 0, 393.0, 1600.0)
+        let of = ios.made_up.card_thread("CLW-212")
+        for i in 0..r.made.talks.len() { if r.made.talks[i].of == of { r.made.talks[i].requests = [data.Request { id: "q-212", kind: .Secret, text: "The key?" }] } }
+        r.made.changed(.Card(ios.made_up.card_id(212)))
+        r.settle()
+        assert r.to_field("Your answer")
+        r.input(.Commit { text: "Teal" })
+        assert r.to_field("The secret")
+        r.input(.Commit { text: "half" })
+        assert r.says("The secret, text field, ****") && r.says("text field, Teal")
+        r.p.on(way.clone(), mut ui.Cmds.new<In>())
+        r.settle()
+        if name == "a card" { r.p.on(.Back, mut ui.Cmds.new<In>()) }
+        r.p.on(.Go { place: .Inbox }, mut ui.Cmds.new<In>())
+        r.settle()
+        assert r.says("The secret, text field, ****") == (name == "nowhere") && r.says("The secret, text field") && r.says("text field, Teal")
+        // After a fault there is another phone, which never had it.
+        r.p = Phone.new(ui.key(ROOT))
+        r.p.place = .Inbox
+        r.settle()
+        assert r.says("The secret, text field") && !r.says("****")
+    }
+}
+
+/// An engine that says no, and quotes what it was given.
+layer Quotes(): data.Engine {
+    fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
+        let _ = ask
+        fail data.Refused { why: "It wasn't taken.", quoted: "hunter2" }
+    }
+    fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } { let _ = what; fail data.Gone { may_have_acted: false } }
+    fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } { let _ = (engine.len(), after, wait_ms); fail data.Gone { may_have_acted: false } }
+}
+
+test "a refused secret is quoted nowhere, also when its item is gone by then" {
+    for (kind, name) in [(data.RequestKind.Secret, "The secret"), (.Question, "Your answer")] {
+        for gone in [false, true] {
+            // Only this one waits.
+            let r = rig(.Inbox, 0, 393.0, 1600.0)
+            let of = ios.made_up.card_thread("CLW-212")
+            r.made.missions = []
+            for i in 0..r.made.talks.len() { if r.made.talks[i].of == of { r.made.talks[i].requests = [data.Request { id: "q-212", kind, text: "The key?" }] } }
+            r.made.changed(.Card(ios.made_up.card_id(212)))
+            r.settle()
+            assert r.to_field(name)
+            r.input(.Commit { text: "hunter2" })
+            r.w.input_with(mut r.p, .Key { key: .Enter }, draw, hear)
+            assert r.p.todo.len() == 1
+            if gone { r.p.bridge = screens.bridge.Bridge.new(r.p.bridge.at, PAGE_SLOT) }
+            provide { Quotes() } { let _ = r.p.turn(r.now) }
+            assert !gone || r.p.trouble.starts_with("It wasn't taken.")
+            assert r.p.trouble.contains("hunter2") == (gone && kind is .Question)
+            if kind is .Secret && !gone { r.settle(); assert r.says("It wasn't taken.") && !r.says("hunter2") }
         }
     }
 }

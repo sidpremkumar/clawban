@@ -11,6 +11,8 @@ priv const STATUS: f32 = 170.0
 priv const CRAMPED: f32 = 300.0
 /// The place of UIKit's text view, which the phone lays over the box.
 pub const SLOT_TEXT: u32 = 1
+/// The first place for web pages in the Inbox, which the phone doesn't show yet.
+const PAGE_SLOT: u32 = 100
 
 /// "Needs you", "Working" and Rex in small text: the tones themselves are too dark for that.
 fn soft(tone: kit.Tone) -> kit.Srgb { hex(if tone is .Purple { "#B897FF" } else { "#7D9DFF" }) }
@@ -114,7 +116,7 @@ fn composer(mut v: ui.View<In>, p: Phone, hint: str) {
 /// What the box is for, or why nobody would read it, which UIKit's text view says to VoiceOver.
 pub fn Phone.hint(p: Phone) -> str {
     if p.open is .Some(page) { return if p.thread().is_some() { "Message the agent on ${page.row.issue ?? page.row.title}" } else { "No agent works on this card yet" } }
-    match (p.mission, p.thread().is_some()) {
+    match (p.crew.on, p.thread().is_some()) {
         (.Some(_), true) => "Message the mission's mate"
         (.Some(_), false) => "This mission has no mate now"
         (.None, true) => "Message the captain"
@@ -139,11 +141,13 @@ pub fn draw(p: Phone, mut v: ui.View<In>) {
                 if p.card is .Some(_) && p.open is .Some(page) { draw_card(mut v, p, page, wide, rail || cramped) }
                 else if p.board is .Some(board) {
                     if !cramped { header(mut v, p, board, wide, rail) }
+                    if p.trouble != "" { v.row("trouble", ui.Box { w: .Fill, pad: ui.Insets.xy(SIDE, 8.0) }) { mut v => sentence(mut v, "why", p.trouble, .RedText, t) } }
                     match p.place {
                         .Board => draw_board(mut v, p, board, wide)
-                        _ => {
-                            let captain = p.place is .Captain
-                            kit.empty_state(mut v, "soon", .Empty, if captain { "sparkles" } else { "tray" }, if captain { "Captain" } else { "Inbox" }, "This screen comes with the next part of the app.", t) { mut _ => {} }
+                        .Inbox => v.scope("inbox", { move what: screens.bridge.In => In.Bridge { what: move what } }) { mut v => screens.bridge.draw(mut v, "all", p.bridge, t) }
+                        .Captain => {
+                            v.scope("missions", { move what: screens.missions.In => In.Missions { what: move what } }) { mut v => screens.missions.draw(mut v, "all", p.crew, t) }
+                            kit.empty_state(mut v, "soon", .Empty, "sparkles", if p.crew.on is .Some(_) { "Mission mate" } else { "Captain" }, "This chat comes with the next part of the app.", t) { mut _ => {} }
                         }
                     }
                 }
@@ -151,15 +155,12 @@ pub fn draw(p: Phone, mut v: ui.View<In>) {
             if rail { draw_rail(mut v, p, r.right) }
         }
         if p.held is .Some(held) && p.board is .Some(board) { draw_held(mut v, p, board, held) }
+        if p.place is .Captain && p.card is .None { v.scope("asks", { move what: screens.missions.In => In.Missions { what: move what } }) { mut v => screens.missions.draw_over(mut v, "over", p.crew, t) } }
     }
 }
 
-/// How much waits for the user on the board: questions of its missions, and cards.
-pub fn Phone.waiting(p: Phone) -> u64 {
-    let count: u64 = if p.board is .Some(board) { board.cards.count({ c => c.asks(p.now).is_some() }) } else { 0 }
-    for m in p.missions { count += m.mission.questions.len() }
-    count
-}
+/// How much waits for the user on all boards, as the Inbox lists it.
+pub fn Phone.waiting(p: Phone) -> u64 { data.count_waiting(p.bridge.rows, p.now) }
 
 priv const PLACES: [(Place, str, str); 3] = [(.Captain, "Captain", "sparkles"), (.Inbox, "Inbox", "tray"), (.Board, "Board", "rectangle.split.3x1")]
 
