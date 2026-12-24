@@ -8,7 +8,7 @@
 #import <WebKit/WebKit.h>
 #import <objc/message.h>
 
-enum { STAGE_LOADED = 1, STAGE_FAILED, STAGE_NET, STAGE_XRAY, STAGE_CLOSED, STAGE_PIN };
+enum { STAGE_LOADED = 1, STAGE_FAILED, STAGE_NET, STAGE_XRAY, STAGE_CLOSED, STAGE_PIN, STAGE_SEMANTIC };
 enum { MOST_STAGE_EVENTS = 2000, MOST_STAGE_BYTES = 1 << 20 };
 extern NSString *const STAGE_PICK_JS;
 
@@ -566,9 +566,72 @@ static NSString *const STAGE_XRAY_JS = @""
 "    mouseX = x; mouseY = y; hasMouse = true;\n"
 "    inspectPoint(x, y);\n"
 "  };\n"
+"  let replaying = false;\n"
+"  const normTxt = (s) => String(s || '').trim().replace(/\\s+/g, ' ').toLowerCase();\n"
+"  const roleOf = (el) => (el.getAttribute('role') || (el.tagName === 'BUTTON' ? 'button' : (el.tagName === 'A' && el.hasAttribute('href') ? 'link' : (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' ? 'textbox' : '')))).toLowerCase();\n"
+"  const accName = (el) => normTxt(el.getAttribute('aria-label') || el.innerText || el.textContent || '');\n"
+"  const isVis = (el) => {\n"
+"    if (!(el instanceof Element)) return false;\n"
+"    const cs = getComputedStyle(el);\n"
+"    if (cs.display === 'none' || cs.visibility === 'hidden') return false;\n"
+"    const r = el.getBoundingClientRect();\n"
+"    return r.width > 0 && r.height > 0;\n"
+"  };\n"
+"  const mobCollapsed = () => { const m = document.querySelector('.mobile-menu-btn'); return !!(m && isVis(m)); };\n"
+"  const resolveSemantic = (s) => {\n"
+"    const esc = (v) => String(v || '').replace(/\\\\/g, '\\\\\\\\').replace(/\"/g, '\\\\\"');\n"
+"    if (s.testId) { const el = document.querySelector('[data-testid=\"' + esc(s.testId) + '\"]'); if (isVis(el)) return { el, by: 'testId' }; }\n"
+"    if (s.ariaRole || s.ariaName) {\n"
+"      const wantR = normTxt(s.ariaRole), wantN = normTxt(s.ariaName);\n"
+"      for (const el of document.querySelectorAll('button,a,input,textarea,[role]')) {\n"
+"        if (!isVis(el)) continue;\n"
+"        if (wantR && roleOf(el) !== wantR) continue;\n"
+"        if (wantN && accName(el) !== wantN) continue;\n"
+"        return { el, by: 'aria' };\n"
+"      }\n"
+"    }\n"
+"    if (s.appKey) { const el = document.querySelector('[data-key=\"' + esc(s.appKey) + '\"]'); if (isVis(el)) return { el, by: 'appKey' }; }\n"
+"    if (s.selector) { try { const el = document.querySelector(s.selector); if (isVis(el)) return { el, by: 'selector' }; } catch (_) {} }\n"
+"    return null;\n"
+"  };\n"
+"  const emitDomSnap = () => {\n"
+"    const txt = (id) => { const e = document.getElementById(id); return e ? (e.textContent || '').trim() : ''; };\n"
+"    const oc = parseInt(txt('order-count') || '0', 10) || 0;\n"
+"    const vis = [];\n"
+"    for (const el of document.querySelectorAll('[data-testid]')) { if (isVis(el)) vis.push('testId=' + el.getAttribute('data-testid')); }\n"
+"    post({ kind: 'domSummary', viewportWidth: Math.round(window.innerWidth || 0), orderCount: oc, renderedNote: txt('rendered-note'), committedNote: txt('committed-note'), raceStatus: txt('race-status'), mobileCollapsed: mobCollapsed(), visibleAnchors: vis.slice(0, 16) });\n"
+"  };\n"
+"  addEventListener('click', (e) => {\n"
+"    if (!e.isTrusted || replaying) return;\n"
+"    const raw = e.target instanceof Element ? e.target : null;\n"
+"    const el = raw && raw.closest ? (raw.closest('[data-testid],button,a,[role]') || raw) : raw;\n"
+"    if (!el || el.id === BOX_ID || String(el.id || '').startsWith('__workshop_')) return;\n"
+"    const text = (el.innerText || el.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 80);\n"
+"    post({ kind: 'masterClick', testId: el.getAttribute('data-testid') || '', ariaRole: roleOf(el), ariaName: (el.getAttribute('aria-label') || text).slice(0, 80), appKey: el.getAttribute('data-key') || '', selector: selFor(el), tag: el.tagName.toLowerCase(), text });\n"
+"  }, true);\n"
 "  window.__workshopSendInput = (spec) => {\n"
 "    if (!spec || typeof spec !== 'object') return;\n"
 "    if (spec.kind === 'option') { window.__workshopSetOption(!!spec.down); return; }\n"
+"    if (spec.kind === 'domSnapshot') { emitDomSnap(); return; }\n"
+"    if (spec.kind === 'semanticClick' || spec.kind === 'semanticType') {\n"
+"      const hit = resolveSemantic(spec);\n"
+"      const anchor = spec.testId ? ('testId=' + spec.testId) : (spec.ariaName ? ('role=' + (spec.ariaRole || 'any') + ' \"' + spec.ariaName + '\"') : (spec.appKey ? ('key=' + spec.appKey) : (spec.selector || 'unknown')));\n"
+"      if (!hit) {\n"
+"        post({ kind: 'semanticResult', actionId: spec.actionId || 0, found: false, matchedBy: '', anchor, selector: '', x: 0, y: 0, w: 0, h: 0, viewportWidth: Math.round(window.innerWidth || 0), mobileCollapsed: mobCollapsed() });\n"
+"        return;\n"
+"      }\n"
+"      const el = hit.el, r = el.getBoundingClientRect();\n"
+"      replaying = true;\n"
+"      try {\n"
+"        if (spec.kind === 'semanticClick' && el instanceof HTMLElement) { el.focus(); el.click(); }\n"
+"        else if (spec.kind === 'semanticType' && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) {\n"
+"          el.focus(); el.value = String(spec.text || ''); el.dispatchEvent(new Event('input', { bubbles: true }));\n"
+"        }\n"
+"      } finally { replaying = false; }\n"
+"      post({ kind: 'semanticResult', actionId: spec.actionId || 0, found: true, matchedBy: hit.by, anchor, selector: selFor(el), x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), viewportWidth: Math.round(window.innerWidth || 0), mobileCollapsed: mobCollapsed() });\n"
+"      setTimeout(emitDomSnap, 350);\n"
+"      return;\n"
+"    }\n"
 "    if (spec.kind === 'click') {\n"
 "      const el = spec.selector ? document.querySelector(spec.selector) : document.elementFromPoint(spec.x || 0, spec.y || 0);\n"
 "      if (el instanceof HTMLElement) { el.focus(); el.click(); }\n"
@@ -611,6 +674,7 @@ static NSMutableDictionary<NSString *, ShellStage *> *g_stages;
 static NSMutableDictionary<NSString *, NSString *> *g_stage_schedules;
 static NSMutableDictionary<NSString *, NSString *> *g_stage_chaos;
 static NSMutableDictionary<NSString *, NSString *> *g_stage_owned_origin;
+static NSMutableDictionary<NSString *, NSNumber *> *g_stage_zoom;
 static NSMutableArray<NSArray *> *g_stage_events;
 
 static NSString *stage_key(uint64_t host, uint32_t slot) { return [NSString stringWithFormat:@"%llu/%u", host, slot]; }
@@ -718,6 +782,8 @@ static void stage_install_scripts(WKUserContentController *ucc, NSString *schedJ
         if ([body containsString:@"\"kind\":\"pin\""] || [body containsString:@"\"kind\":\"pinMode\""]) {
             if ([body containsString:@"\"kind\":\"pinMode\""]) self.pinMode = [body containsString:@"\"on\":true"];
             [self emit:STAGE_PIN text:body];
+        } else if ([body containsString:@"\"kind\":\"semanticResult\""] || [body containsString:@"\"kind\":\"masterClick\""] || [body containsString:@"\"kind\":\"domSummary\""]) {
+            [self emit:STAGE_SEMANTIC text:body];
         } else {
             [self emit:STAGE_XRAY text:body];
         }
@@ -761,6 +827,7 @@ static void stage_init_once(void) {
     g_stage_schedules = [NSMutableDictionary new];
     g_stage_chaos = [NSMutableDictionary new];
     g_stage_owned_origin = [NSMutableDictionary new];
+    g_stage_zoom = [NSMutableDictionary new];
     g_stage_events = [NSMutableArray new];
     [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskFlagsChanged handler:^NSEvent *(NSEvent *e) {
         stage_broadcast_option((e.modifierFlags & NSEventModifierFlagOption) != 0);
@@ -777,6 +844,7 @@ static void stage_init_once(void) {
             [g_stage_schedules removeObjectForKey:k];
             [g_stage_chaos removeObjectForKey:k];
             [g_stage_owned_origin removeObjectForKey:k];
+            [g_stage_zoom removeObjectForKey:k];
         }
     }];
 }
@@ -809,6 +877,10 @@ static ShellStage *ensure_stage(uint64_t host, uint32_t slot, NSString *k) {
         stage.host = host;
         stage.slot = slot;
         stage.navigationDelegate = stage;
+        if (@available(macOS 11.0, *)) {
+            NSNumber *z = g_stage_zoom[k];
+            if (z) stage.pageZoom = z.doubleValue;
+        }
         if (@available(macOS 13.3, *)) stage.inspectable = YES;
         // Keeps rAF & layout alive when driven behind other windows in headless / drive tests (Spike 2).
         SEL occSel = NSSelectorFromString(@"_setWindowOcclusionDetectionEnabled:");
@@ -933,6 +1005,23 @@ void shell_stage_option(uint64_t host, uint32_t slot, uint64_t down) {
     [stage evaluateJavaScript:js inFrame:nil inContentWorld:workshop_world() completionHandler:nil];
 }
 
+void shell_stage_set_zoom(uint64_t host, uint32_t slot, double zoom) {
+    stage_init_once();
+    double clamped = zoom < 0.25 ? 0.25 : (zoom > 2.0 ? 2.0 : zoom);
+    NSString *k = stage_key(host, slot);
+    g_stage_zoom[k] = @(clamped);
+    ShellStage *stage = g_stages[k];
+    if (!stage) return;
+    if (@available(macOS 11.0, *)) stage.pageZoom = clamped;
+}
+
+double shell_stage_get_zoom(uint64_t host, uint32_t slot) {
+    ShellStage *stage = g_stages[stage_key(host, slot)];
+    if (!stage) return 1.0;
+    if (@available(macOS 11.0, *)) return stage.pageZoom;
+    return 1.0;
+}
+
 void shell_stage_close(uint64_t host, uint32_t slot) {
     @autoreleasepool {
         NSString *k = stage_key(host, slot);
@@ -940,6 +1029,7 @@ void shell_stage_close(uint64_t host, uint32_t slot) {
         [g_stage_schedules removeObjectForKey:k];
         [g_stage_chaos removeObjectForKey:k];
         [g_stage_owned_origin removeObjectForKey:k];
+        [g_stage_zoom removeObjectForKey:k];
         if (!stage) return;
         [stage closeStage];
         [g_stages removeObjectForKey:k];
@@ -956,6 +1046,7 @@ void shell_stage_close_all(void) {
         [g_stage_schedules removeAllObjects];
         [g_stage_chaos removeAllObjects];
         [g_stage_owned_origin removeAllObjects];
+        [g_stage_zoom removeAllObjects];
     }
     shell_wake();
 }

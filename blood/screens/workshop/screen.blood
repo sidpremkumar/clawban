@@ -54,6 +54,14 @@ pub enum In {
     ApproveMcpTool { server: str, tool: str, op: str = "trace.by_id" }
     ProbeMcpBinding { op: str }
     CheckMcpDrift { server: str }
+    ToggleMultiverse
+    OpenMultiverse { worlds: Vec<(str, str, str, str)> }
+    SetMasterDriver { index: u64 }
+    ToggleMultiverseSync
+    CycleMultiverseViewport
+    MultiverseClickOrder
+    ResumeMultiverse
+    CloseMultiverse
 }
 
 @derive(Eq)
@@ -88,15 +96,26 @@ pub enum Out {
     ApproveMcpTool { server: str, tool: str, op: str = "trace.by_id", template_json: str = "{\"trace_id\":\"{{trace_id}}\"}" }
     ProbeMcpBinding { op: str, trace_id: str = "", route: str = "/api/order" }
     CheckMcpDrift { server: str }
+    OpenMultiverseSlot { slot: u32, url: str, token: str, zoom: f64 }
+    SetStageZoom { slot: u32, zoom: f64 }
+    SendStageInput { slot: u32, input: workshop.SurfaceInput }
+    CloseSlots { slots: Vec<u32> }
+    StartMultiverse { run_id: str, snapshot: str, worlds: Vec<str> }
+    RecordMultiverseObs { run_id: str, world: str, route: str, method: str, status: u16, order_count: u64, timing_ms: f64, missing_anchor: str = "" }
+    StopMultiverse { run_id: str, world_ids: Vec<data.WorldId> }
 }
 
 pub struct Screen {
     pub at: ui.Id
     pub slot: u32
     pub slot_b: u32
+    pub slot_c: u32
     pub web: workshop.Web
     pub web_b: workshop.Web
     pub split: bool = false
+    pub multiverse: workshop.Multiverse = workshop.Multiverse.new("r1", workshop.DEFAULT_LOGICAL_WIDTH)
+    pub multiverse_obs: data.MultiverseState = data.MultiverseState {}
+    pub mv_window_w: f64 = 1440.0
     pub url_field: ui.TextField = ui.TextField {}
     pub url_field_b: ui.TextField = ui.TextField {}
     pub url_error: str = ""
@@ -127,12 +146,14 @@ pub struct Screen {
     pub outs: Vec<Out> = []
 }
 
-pub fn Screen.new(at: ui.Id, slot: u32, slot_b: u32 = 0) -> Screen {
+pub fn Screen.new(at: ui.Id, slot: u32, slot_b: u32 = 0, slot_c: u32 = 0) -> Screen {
     let second = if slot_b != 0 { slot_b } else { slot + 1 }
+    let third = if slot_c != 0 { slot_c } else { second + 1 }
     Screen {
         at
         slot
         slot_b: second
+        slot_c: third
         web: workshop.Web.new(workshop.TrustPolicy {}, workshop.RING_CAP_BYTES, "Alice")
         web_b: workshop.Web.new(workshop.TrustPolicy {}, workshop.RING_CAP_BYTES, "Bob")
     }
@@ -140,7 +161,7 @@ pub fn Screen.new(at: ui.Id, slot: u32, slot_b: u32 = 0) -> Screen {
 
 pub fn Screen.url_field_id(s: Screen) -> ui.Id { s.at.child("bar").child("url_box").child("url").child("text") }
 
-pub fn Screen.stage_visible(s: Screen) -> bool { s.web.status is .Loading | .Ready }
+pub fn Screen.stage_visible(s: Screen) -> bool { s.multiverse.active || (s.web.status is .Loading | .Ready) }
 
 pub fn Screen.stage_b_visible(s: Screen) -> bool { s.split && (s.web_b.status is .Loading | .Ready) }
 
@@ -163,6 +184,7 @@ pub fn Screen.apply_page(mut s: Screen, page: data.WorkshopPage) {
     s.learn = page.learn.clone()
     s.capsule = page.capsule.clone()
     s.mcp = page.mcp.clone()
+    s.multiverse_obs = page.multiverse.clone()
     if s.pending_mcp_server is .Some(n) && s.mcp.servers.any({ x => x.name == n && !(x.state is .Discovered) }) { s.pending_mcp_server = .None }
     let found_approval: Option<data.WorldApproval> = .None
     for w in s.worlds {
@@ -589,7 +611,89 @@ pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
         .ApproveMcpTool { server, tool, op } => s.outs.push(.ApproveMcpTool { server, tool, op })
         .ProbeMcpBinding { op } => s.outs.push(.ProbeMcpBinding { op })
         .CheckMcpDrift { server } => s.outs.push(.CheckMcpDrift { server })
+        .ToggleMultiverse => {
+            if s.multiverse.active {
+                s.close_multiverse()
+            } else {
+                // Auto-populate from Live worlds (2-3) if available, or mirror current URL as base + fix.
+                let live: Vec<(str, str, str, str)> = []
+                for w in s.worlds {
+                    if (w.state is .Live) && !w.url.is_empty() && live.len() < workshop.MAX_MULTIVERSE_WORLDS {
+                        let br = if !w.branch.is_empty() { w.branch.clone() } else { w.id.text() }
+                        live.push((w.id.text(), br, w.url.clone(), w.auth_token.clone()))
+                    }
+                }
+                if live.len() >= 2 {
+                    s.open_multiverse(live)
+                } else if !s.web.url.is_empty() {
+                    s.open_multiverse([("w-base", "base", s.web.url.clone(), ""), ("w-fix", "fix", s.web.url.clone(), "")])
+                }
+            }
+        }
+        .OpenMultiverse { worlds } => s.open_multiverse(worlds)
+        .SetMasterDriver { index } => { let _ = s.multiverse.set_master(index) }
+        .ToggleMultiverseSync => s.multiverse.synced_hands = !s.multiverse.synced_hands
+        .CycleMultiverseViewport => {
+            let next_w = if s.multiverse.logical_width < 1100.0 { 1200.0 } else if s.multiverse.logical_width < 1240.0 { 1280.0 } else { 1024.0 }
+            for (sl, z) in s.multiverse.configure_viewports(s.mv_window_w, next_w) {
+                s.outs.push(.SetStageZoom { slot: sl, zoom: z })
+            }
+        }
+        .MultiverseClickOrder => {
+            let target = workshop.SemanticTarget { test_id: "place-order-btn", aria_role: "button", aria_name: "Place Order", app_key: "checkout.placeOrder", selector: "button#order-btn" }
+            for (sl, inp) in s.multiverse.dispatch_semantic(target, workshop.BarrierSpec {}, "click", "", 0, false) {
+                s.outs.push(.SendStageInput { slot: sl, input: inp.clone() })
+            }
+        }
+        .ResumeMultiverse => s.multiverse.resume()
+        .CloseMultiverse => s.close_multiverse()
     }
+}
+
+priv fn Screen.open_multiverse(mut s: Screen, worlds: Vec<(str, str, str, str)>) {
+    if worlds.len() < 2 { return }
+    s.split = false
+    let slots: [u32; 3] = [s.slot, s.slot_b, s.slot_c]
+    let mv = workshop.Multiverse.new("r1", s.multiverse.logical_width)
+    mv.active = true
+    let count = std.num.min(worlds.len(), workshop.MAX_MULTIVERSE_WORLDS)
+    let names: Vec<str> = []
+    for i in 0..count {
+        let (wid, br, url, tok) = worlds[i].clone()
+        let _ = mv.add_world(wid, br.clone(), br.clone(), slots[i], url, tok)
+        names.push(br)
+    }
+    let zooms = mv.configure_viewports(s.mv_window_w, mv.logical_width)
+    let sched_outs = mv.install_order_hold_schedule(250)
+    s.multiverse = mv
+    s.outs.push(.StartMultiverse { run_id: s.multiverse.run_id.clone(), snapshot: "mv-pin-${s.multiverse.run_id}", worlds: names })
+    for i in 0..s.multiverse.worlds.len() {
+        let w = s.multiverse.worlds[i]
+        let z = if i < zooms.len() { zooms[i].1 } else { w.page_zoom }
+        s.outs.push(.OpenMultiverseSlot { slot: w.slot, url: w.url.clone(), token: w.auth_token.clone(), zoom: z })
+    }
+    for (sl, inp) in sched_outs { s.outs.push(.SendStageInput { slot: sl, input: inp.clone() }) }
+}
+
+priv fn Screen.close_multiverse(mut s: Screen) {
+    let wids: Vec<data.WorldId> = [data.WorldId.new(w.id) for w in s.multiverse.worlds]
+    let run_id = s.multiverse.run_id.clone()
+    let closed_slots = s.multiverse.close()
+    if !closed_slots.is_empty() { s.outs.push(.CloseSlots { slots: closed_slots }) }
+    if !wids.is_empty() { s.outs.push(.StopMultiverse { run_id, world_ids: wids }) }
+}
+
+/// Routes a `SurfaceEvent` for `slot` into the active Multiverse coordinator, queueing any follower semantic broadcasts.
+pub fn Screen.on_multiverse_event(mut s: Screen, slot: u32, move ev: workshop.SurfaceEvent) -> bool {
+    if !s.multiverse.active { return false }
+    let idx: Option<u64> = .None
+    for i in 0..s.multiverse.worlds.len() {
+        if s.multiverse.worlds[i].slot == slot { idx = .Some(i); break }
+    }
+    let .Some(wi) = idx else { return false }
+    let followups = s.multiverse.on_world_event(wi, move ev, 0)
+    for (sl, inp) in followups { s.outs.push(.SendStageInput { slot: sl, input: inp.clone() }) }
+    true
 }
 
 /// Appends one `Clean` + `base.Fence`-wrapped Spatial Evidence pin (bounded to 8 entries).

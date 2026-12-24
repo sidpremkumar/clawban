@@ -5,6 +5,7 @@ namespace mac
 /// Dedicated native slots for Workshop's live `ShellStage`s (disjoint from chat, inbox, and Bridge slots).
 const WORKSHOP_SLOT: u32 = 2_000_000
 const WORKSHOP_SLOT_B: u32 = 2_000_001
+const WORKSHOP_SLOT_C: u32 = 2_000_002
 
 struct WorkshopHere {
     screen: screens.workshop.Screen
@@ -19,7 +20,7 @@ struct WorkshopHere {
 }
 
 fn WorkshopHere.new(at: ui.Id) -> WorkshopHere {
-    WorkshopHere { screen: screens.workshop.Screen.new(at.child("rest").child("middle").child("workshop").child("all"), WORKSHOP_SLOT, WORKSHOP_SLOT_B) }
+    WorkshopHere { screen: screens.workshop.Screen.new(at.child("rest").child("middle").child("workshop").child("all"), WORKSHOP_SLOT, WORKSHOP_SLOT_B, WORKSHOP_SLOT_C) }
 }
 
 /// Live `WKWebView` driver implementing `workshop.LiveSurface` over `shell.Stages`.
@@ -35,6 +36,7 @@ layer WkStage(host: u64, slot: u32, token: str): workshop.LiveSurface needs { sh
             .SetSchedule { json } => shell.Stages.set_schedule(host, slot, std.bytes.of_str(json))
             .SetChaos { json } => shell.Stages.set_chaos(host, slot, std.bytes.of_str(json))
             .SetPinMode { on } => shell.Stages.set_pin_mode(host, slot, if on { 1 } else { 0 })
+            .SetPageZoom { zoom } => shell.Stages.set_zoom(host, slot, zoom)
             other => shell.Stages.send_input(host, slot, std.bytes.of_str(other.to_json()))
         }
     }
@@ -49,6 +51,7 @@ priv fn parse_stage_event(move ev: shell.StageEvent) -> Option<workshop.SurfaceE
         .Net => workshop.parse_net_payload(ev.payload)
         .Xray => workshop.parse_xray_payload(ev.payload)
         .Pinned => workshop.parse_pin_payload(ev.payload)
+        .Semantic => workshop.parse_semantic_payload(ev.payload)
         .Closed => .Some(.Closed { why: ev.payload })
     }
 }
@@ -81,7 +84,11 @@ priv fn drain_both_stages(host: u64, mut ws: WorkshopHere) -> bool needs { shell
                 let (info, fenced) = if slot == WORKSHOP_SLOT_B { build_fenced_pin_info(hit, ws.screen.web_b.tier, ws.screen.web_b.ring, ws.screen.web_b.schedule, rand) } else { build_fenced_pin_info(hit, ws.screen.web.tier, ws.screen.web.ring, ws.screen.web.schedule, rand) }
                 ws.last_fenced = .Some(fenced); ws.screen.record_pin(move info); any = true
             }
-            other => { if slot == WORKSHOP_SLOT { ws.screen.web.apply(move other); any = true } else if slot == WORKSHOP_SLOT_B { ws.screen.web_b.apply(move other); any = true } }
+            other => {
+                if ws.screen.on_multiverse_event(slot, other.clone()) { any = true }
+                else if slot == WORKSHOP_SLOT { ws.screen.web.apply(move other); any = true }
+                else if slot == WORKSHOP_SLOT_B { ws.screen.web_b.apply(move other); any = true }
+            }
         }
     }
     any
@@ -323,6 +330,31 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
                 .ApproveMcpTool { server, tool, op, template_json } => { a.window.orders.push(.Workshop(.ApproveMcpTool { server: server.clone(), tool: tool.clone(), op: op.clone(), template_json: template_json.clone() })); changed = true }
                 .ProbeMcpBinding { op, trace_id, route } => { a.window.orders.push(.Workshop(.ProbeMcpBinding { op: op.clone(), trace_id: trace_id.clone(), route: route.clone() })); changed = true }
                 .CheckMcpDrift { server } => { a.window.orders.push(.Workshop(.CheckMcpDrift { server: server.clone() })); changed = true }
+                .OpenMultiverseSlot { slot, url, token, zoom } => {
+                    shell.Stages.set_zoom(h, slot, zoom)
+                    provide { WkStage(h, slot, token) } { let _ = workshop.LiveSurface.open(url) }
+                    a.window.workshop.open_host = .Some(h)
+                    changed = true
+                }
+                .SetStageZoom { slot, zoom } => { shell.Stages.set_zoom(h, slot, zoom); changed = true }
+                .SendStageInput { slot, input } => {
+                    provide { WkStage(h, slot, "") } { workshop.LiveSurface.send_input(input) }
+                    changed = true
+                }
+                .CloseSlots { slots } => {
+                    for sl in slots { shell.Stages.close(h, sl) }
+                    changed = true
+                }
+                .StartMultiverse { run_id, snapshot, worlds } => {
+                    a.window.orders.push(.Workshop(.StartMultiverse { run_id: run_id.clone(), snapshot: snapshot.clone(), worlds: worlds.clone() }))
+                    let sjson = a.window.workshop.screen.multiverse.shared_schedule.to_json(.Owned)
+                    for mw in a.window.workshop.screen.multiverse.worlds {
+                        a.window.orders.push(.Workshop(.SetSchedule { id: data.WorldId.new(mw.id), schedule_json: sjson.clone() }))
+                    }
+                    changed = true
+                }
+                .RecordMultiverseObs { run_id, world, route, method, status, order_count, timing_ms, missing_anchor } => { a.window.orders.push(.Workshop(.RecordMultiverseObs { run_id: run_id.clone(), world: world.clone(), route: route.clone(), method: method.clone(), status, order_count, timing_ms, missing_anchor: missing_anchor.clone() })); changed = true }
+                .StopMultiverse { run_id, world_ids } => { a.window.orders.push(.Workshop(.StopMultiverse { run_id: run_id.clone(), world_ids: world_ids.clone() })); changed = true }
             }
         }
         if drain_both_stages(h, mut a.window.workshop) { changed = true }
@@ -333,6 +365,7 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
         provide { WkStage(prev, WORKSHOP_SLOT_B, "") } {
             a.window.workshop.screen.web_b.close_live()
         }
+        shell.Stages.close(prev, WORKSHOP_SLOT_C)
         a.window.workshop.open_host = .None
         a.window.workshop.screen.outs.clear()
         changed = true

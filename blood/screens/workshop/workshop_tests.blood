@@ -447,3 +447,44 @@ test "Outbound MCP panel renders Discovered (Unapproved) sheet, schema_digest pi
     r.on(.ApproveMcpServer { name: "obs-pending" })
     assert r.a.s.outs.any({ o => o is .ApproveMcpServer { name: "obs-pending" } })
 }
+
+test "Multiverse UI renders 3 desktop-scaled panes, Master Driver badge, 2 vs 1 order divergence, missing-target pause, and clean close" {
+    let r = rig()
+    r.on(.OpenMultiverse { worlds: [
+        ("w-base", "base", "http://127.0.0.1:43001", "tok1")
+        ("w-fix", "fix", "http://127.0.0.1:43002", "tok2")
+        ("w-miss", "missing-btn", "http://127.0.0.1:43003", "tok3")
+    ] })
+    assert r.a.s.multiverse.active && r.w.surfaces().len == 3
+    assert r.says("Multiverse (3 Worlds)") && r.says("MASTER DRIVER") && r.says("Make Master")
+    assert r.says("Synced Hands: On") && r.says("Desktop 1200px") && r.says("pageZoom")
+    assert r.a.s.outs.any({ o => o is .OpenMultiverseSlot { slot: 42, .. } })
+    assert r.a.s.outs.any({ o => o is .OpenMultiverseSlot { slot: 43, .. } })
+    assert r.a.s.outs.any({ o => o is .OpenMultiverseSlot { slot: 44, .. } })
+
+    // Trigger synced Place Order click -> broadcasts SemanticClick to all 3 slots.
+    r.a.s.outs.clear()
+    r.on(.MultiverseClickOrder)
+    assert r.a.s.outs.len() == 3
+
+    // Base fires 2 POST /api/order (2 orders), fix fires 1 POST /api/order (1 order) with shifted button coordinates.
+    let _ = r.a.s.on_multiverse_event(42, .SemanticReplay(workshop.SemanticReplayResult { action_id: 1, found: true, matched_by: "testId", anchor: "testId=place-order-btn", x: 240, y: 220, viewport_width: 1200 }))
+    let _ = r.a.s.on_multiverse_event(43, .SemanticReplay(workshop.SemanticReplayResult { action_id: 1, found: true, matched_by: "testId", anchor: "testId=place-order-btn", x: 820, y: 74, viewport_width: 1200 }))
+    let _ = r.a.s.on_multiverse_event(42, .Request(workshop.RequestRecord { id: 1, method: "POST", url: "/api/order", status: 200 }))
+    let _ = r.a.s.on_multiverse_event(42, .Request(workshop.RequestRecord { id: 2, method: "POST", url: "/api/order", status: 200 }))
+    let _ = r.a.s.on_multiverse_event(43, .Request(workshop.RequestRecord { id: 1, method: "POST", url: "/api/order", status: 200 }))
+    let _ = r.a.s.on_multiverse_event(44, .SemanticReplay(workshop.SemanticReplayResult { action_id: 1, found: false, anchor: "testId=place-order-btn", viewport_width: 1200 }))
+    r.step()
+
+    assert r.says("Divergence") && r.says("base: 2 POST /api/order (2 orders) vs fix: 1 POST /api/order (1 order)")
+    assert r.says("shifted (580px, -146px) matched via testId")
+    assert r.says("PAUSED") && r.says("missing semantic anchor testId=place-order-btn") && r.says("MISSING: testId=place-order-btn")
+
+    // Switch Master Driver to pane 1 (`fix`) and then close Multiverse -> emits CloseSlots + StopMultiverse.
+    r.on(.SetMasterDriver { index: 1 })
+    assert r.a.s.multiverse.master_index == 1
+    r.a.s.outs.clear()
+    r.on(.CloseMultiverse)
+    assert !r.a.s.multiverse.active && r.w.surfaces().len == 0
+    assert r.a.s.outs.any({ o => o is .CloseSlots { .. } }) && r.a.s.outs.any({ o => o is .StopMultiverse { .. } })
+}

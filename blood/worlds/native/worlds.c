@@ -221,26 +221,8 @@ uint64_t worlds_spawn(const uint8_t *words, size_t words_len, const uint8_t *env
         if (!bad) bad = posix_spawn_file_actions_adddup2(&actions, out_p[1], 1);
         if (!bad) bad = posix_spawn_file_actions_adddup2(&actions, err_p[1], 2);
         if (!bad && cwd[0] != 0) bad = posix_spawn_file_actions_addchdir_np(&actions, (const char *)cwd);
-
-        // Belt-and-suspenders FD isolation: explicitly close every currently open FD > 2
-        // (after dup2 has wired 0, 1, 2) so no engine.sock or data FD can ever survive exec.
-        if (!bad) {
-            int sz = proc_pidinfo(getpid(), PROC_PIDLISTFDS, 0, NULL, 0);
-            if (sz > 0) {
-                struct proc_fdinfo *fds = malloc((size_t)sz);
-                if (fds) {
-                    int got = proc_pidinfo(getpid(), PROC_PIDLISTFDS, 0, fds, sz);
-                    int n = got / (int)sizeof(*fds);
-                    for (int i = 0; i < n && !bad; i++) {
-                        int fd = fds[i].proc_fd;
-                        if (fd > 2) {
-                            (void)posix_spawn_file_actions_addclose(&actions, fd);
-                        }
-                    }
-                    free(fds);
-                }
-            }
-        }
+        // `POSIX_SPAWN_CLOEXEC_DEFAULT` closes every FD > 2 on exec (including engine.sock and .bdb)
+        // without triggering EBADF on macOS guarded kqueue/NSURLSession FDs.
         if (!bad) bad = posix_spawn(&p->pid, argv[0], &actions, &attr, argv, envp);
     }
 

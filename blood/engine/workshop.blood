@@ -11,6 +11,7 @@ pub struct WorkshopState {
     pub learn: data.LearnState = data.LearnState {}
     pub capsule: data.CapsuleState = data.CapsuleState {}
     pub mcp: data.McpState = data.McpState {}
+    pub multiverse: data.MultiverseState = data.MultiverseState {}
     priv approved_prints: Map<str, str> = Map.new()
     priv approved_commands: Map<str, Vec<data.BootStep>> = Map.new()
     priv pending_orders: Vec<data.WorkshopOrder> = []
@@ -27,6 +28,7 @@ pub fn WorkshopState.page(w: WorkshopState) -> data.WorkshopPage {
         learn: w.learn.clone()
         capsule: w.capsule.clone()
         mcp: w.mcp.clone()
+        multiverse: w.multiverse.clone()
     }
 }
 
@@ -45,7 +47,7 @@ pub fn WorkshopState.on_call(mut w: WorkshopState, call: data.WorkshopCall) -> (
             let orders = std.mem.replace(mut w.pending_orders, [])
             (.Orders(orders), false)
         }
-        .Heartbeat { pid, worlds, graph, learn, capsule, mcp } => {
+        .Heartbeat { pid, worlds, graph, learn, capsule, mcp, multiverse } => {
             let before = w.page()
             let is_new_worker = pid != 0 && pid != w.worker_pid
             if is_new_worker {
@@ -70,6 +72,9 @@ pub fn WorkshopState.on_call(mut w: WorkshopState, call: data.WorkshopCall) -> (
             }
             if !mcp.servers.is_empty() || !mcp.bindings.is_empty() || !mcp.l2_traces.is_empty() || !mcp.error.is_empty() {
                 w.mcp = mcp.clone()
+            }
+            if !multiverse.run_id.is_empty() || !multiverse.branches.is_empty() || !multiverse.error.is_empty() || !w.multiverse.run_id.is_empty() {
+                w.multiverse = multiverse.clone()
             }
             // Keep crash-invalidated worlds visible across idle heartbeats until replaced by a fresh boot.
             if !worlds.is_empty() {
@@ -185,6 +190,9 @@ pub fn WorkshopState.on_call(mut w: WorkshopState, call: data.WorkshopCall) -> (
         .ProbeMcpBinding { op, trace_id, route, fake_trace_id } => { w.pending_orders.push(.ProbeMcpBinding { op: op.clone(), trace_id: trace_id.clone(), route: route.clone(), fake_trace_id: fake_trace_id.clone() }); (.Ok, true) }
         .QueryMcpL2 { op, trace_id, route } => { w.pending_orders.push(.QueryMcpL2 { op: op.clone(), trace_id: trace_id.clone(), route: route.clone() }); (.Ok, true) }
         .CheckMcpDrift { server } => { w.pending_orders.push(.CheckMcpDrift { server: server.clone() }); (.Ok, true) }
+        .StartMultiverse { run_id, snapshot, worlds } => { w.pending_orders.push(.StartMultiverse { run_id: run_id.clone(), snapshot: snapshot.clone(), worlds: worlds.clone() }); (.Ok, true) }
+        .RecordMultiverseObs { run_id, world, route, method, status, order_count, timing_ms, missing_anchor } => { w.pending_orders.push(.RecordMultiverseObs { run_id: run_id.clone(), world: world.clone(), route: route.clone(), method: method.clone(), status, order_count, timing_ms, missing_anchor: missing_anchor.clone() }); (.Ok, true) }
+        .StopMultiverse { run_id, world_ids } => { w.pending_orders.push(.StopMultiverse { run_id: run_id.clone(), world_ids: world_ids.clone() }); (.Ok, true) }
     }
 }
 

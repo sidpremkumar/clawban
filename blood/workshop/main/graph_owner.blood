@@ -22,6 +22,7 @@ pub linear struct GraphOwner {
     priv mcp_state: data.McpState
     priv mcp_handles: Map<str, u64>
     priv mcp_sessions: Map<str, str>
+    priv mv_state: data.MultiverseState
     priv is_dry_run: bool
     priv last_target: Option<redact.CleanId>
     priv last_3hop_ms: f64
@@ -63,6 +64,7 @@ pub fn GraphOwner.open(place_path: str, secrets_folder: files.Folder, is_dry_run
         mcp_state: data.McpState {}
         mcp_handles: Map.new()
         mcp_sessions: Map.new()
+        mv_state: data.MultiverseState {}
         is_dry_run
         last_target: .None
         last_3hop_ms: 0.0
@@ -142,9 +144,9 @@ priv fn GraphOwner.refresh_query_digest(mut g: GraphOwner) needs { std.sys.Fs, s
     g.last_query_digest = hex[..16].clone()
 }
 
-/// Applies a World Graph, Repo Learn, or Capsule order. Returns `true` when state changed.
-pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, manager: worlds.Manager) -> bool
-    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Process, outside.Hashes, outside.Channels, outside.Web } {
+/// Applies a World Graph, Repo Learn, Capsule, MCP, or Multiverse order. Returns `true` when state changed.
+pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, mut manager: worlds.Manager) -> bool
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Process, outside.Hashes, outside.Channels, outside.Web, outside.Worlds, worlds.ProxyService, worlds.OtelService } {
     match order {
         .RecordGraphSample { id, target_id, route, method, status, timing_ms, sql, raw_body, snapshot } => {
             g.order_seq += 1
@@ -396,6 +398,67 @@ pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, mana
             }
             true
         }
+        .StartMultiverse { run_id, snapshot, worlds } => {
+            let snap_str = if !snapshot.is_empty() { snapshot.clone() } else { "mv-pin-$run_id" }
+            let .Some(snap_name) = redact.clean_name(snap_str) else { g.mv_state.error = "ERR_INVALID_SNAPSHOT"; return true }
+            if take_store(mut g.store) is .Some(st) {
+                let _ = (try st.create_snapshot(snap_name, g.main_branch)).is_ok()
+                let infos: Vec<data.MultiverseBranchInfo> = []
+                let err_msg = ""
+                for w in worlds {
+                    let .Some(bname) = graph.multiverse_branch_name(run_id, w) else { err_msg = "invalid world name '$w'"; continue }
+                    match (try st.create_branch_from_snapshot(bname, snap_name)) {
+                        .Ok(_) => infos.push(data.MultiverseBranchInfo { world: w.clone(), obs_branch: bname.as_str() })
+                        .Err(e) => {
+                            if e.code == "ERR_ALREADY_EXISTS" { infos.push(data.MultiverseBranchInfo { world: w.clone(), obs_branch: bname.as_str() }) }
+                            else { err_msg = "${e.code}: ${e.detail}" }
+                        }
+                    }
+                }
+                put_store(mut g.store, move st)
+                g.mv_state = data.MultiverseState { run_id: run_id.clone(), snapshot: snap_name.as_str(), branches: infos, error: err_msg }
+            }
+            g.refresh_query_digest()
+            true
+        }
+        .RecordMultiverseObs { run_id, world, route, method, status, order_count, timing_ms, missing_anchor } => {
+            let .Some(bname) = graph.multiverse_branch_name(run_id, world) else { g.mv_state.error = "ERR_INVALID_BRANCH"; return true }
+            g.order_seq += 1
+            let fact = redact.clean(redact.RawEvent {
+                kind: "multiverse", event_name: if !missing_anchor.is_empty() { "multiverse.missing_target" } else { "multiverse.obs" }
+                raw_id: "mv:$run_id:$route:$method", id_prefix: "s", route: route.clone(), method: method.clone()
+                status_code: status, timing_ms, action_order: order_count
+            }, g.scrambler, g.redactor)
+            let fid = fact.id()
+            if take_store(mut g.store) is .Some(st) {
+                match (try st.put_fact(fact, bname)) {
+                    .Ok(_) => {
+                        if g.mv_state.branches.find_index({ b => b.world == world }) is .Some(bi) {
+                            g.mv_state.branches[bi].facts += 1
+                            if std.text.eq_ignore_ascii_case(method, "POST") && route.contains("/api/order") { g.mv_state.branches[bi].order_posts += 1 }
+                            if order_count > g.mv_state.branches[bi].orders { g.mv_state.branches[bi].orders = order_count }
+                            if !missing_anchor.is_empty() { g.mv_state.branches[bi].missing_anchor = missing_anchor.clone(); g.mv_state.paused_reason = "Missing target $missing_anchor on $world" }
+                        }
+                        if g.mv_state.branches.len() >= 2 {
+                            if redact.clean_name(g.mv_state.branches[0].obs_branch) is .Some(lb) && redact.clean_name(g.mv_state.branches[1].obs_branch) is .Some(rb) {
+                                let a = (try st.get_fact(fid, lb)).ok() ?? .None
+                                let b = (try st.get_fact(fid, rb)).ok() ?? .None
+                                if a != b { g.mv_state.branch_diffs += 1 }
+                            }
+                        }
+                        g.mv_state.error = ""
+                    }
+                    .Err(e) => g.mv_state.error = "${e.code}: ${e.detail}"
+                }
+                put_store(mut g.store, move st)
+            }
+            true
+        }
+        .StopMultiverse { world_ids, .. } => {
+            for wid in world_ids { let _ = manager.stop(wid, 500) }
+            g.mv_state = data.MultiverseState {}
+            true
+        }
         _ => false
     }
 }
@@ -474,6 +537,7 @@ pub fn GraphOwner.ingest_world_spans(mut g: GraphOwner, worlds: Vec<data.WorldSu
 pub fn GraphOwner.learn_status(g: GraphOwner) -> data.LearnState { g.learn_state.clone() }
 pub fn GraphOwner.capsule_status(g: GraphOwner) -> data.CapsuleState { g.capsule_state.clone() }
 pub fn GraphOwner.mcp_status(g: GraphOwner) -> data.McpState { g.mcp_state.clone() }
+pub fn GraphOwner.multiverse_status(g: GraphOwner) -> data.MultiverseState { g.mv_state.clone() }
 
 /// Builds the plain `data.GraphStatus` summary included in `clawban-workshop`'s `Heartbeat`.
 pub fn GraphOwner.status(g: GraphOwner) -> data.GraphStatus needs { std.sys.Fs } {

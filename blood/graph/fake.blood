@@ -123,6 +123,16 @@ pub layer FakeGraph(state: Shared<std.sync.Mutex<FakeState>>): Graph {
             gen
         }
     }
+    fn create_branch_from_snapshot(name: redact.CleanName, from_snapshot: redact.CleanName) -> u64 fails { GraphError } {
+        Shared.with_mutex(state) { mut s =>
+            let bname = name.as_str()
+            if s.branches.contains_str(bname) { fail err("ERR_ALREADY_EXISTS", "branch exists") }
+            let snap = s.snapshots.get_cloned_str(from_snapshot.as_str()) ?? fail err("ERR_NOT_FOUND", "snapshot not found")
+            s.next_gen += 1
+            s.branches.insert(bname, FakeBranch { commit: s.next_gen, facts: snap })
+            s.next_gen
+        }
+    }
     fn merge_branch(source: redact.CleanName, target: redact.CleanName, expected_head: u64, expected_source: u64) -> u64 fails { GraphError } {
         Shared.with_mutex(state) { mut s =>
             let sname = source.as_str()

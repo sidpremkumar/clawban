@@ -247,6 +247,24 @@ pub fn BloodDbStore.create_branch(mut s: BloodDbStore, name: redact.CleanName, f
     gen
 }
 
+/// Forks an isolated named branch from a pinned snapshot (D9: e.g. `multiverse/<run>/<world>`), never mutating `main`.
+pub fn BloodDbStore.create_branch_from_snapshot(mut s: BloodDbStore, name: redact.CleanName, from_snapshot: redact.CleanName) -> u64
+    needs { std.sys.Fs } fails { GraphError } {
+    let bname = name.as_str()
+    let snap = from_snapshot.as_str()
+    let h = take_handle(mut s.handle)?
+    let res: Result<u64, GraphError> = try {
+        blooddb.branch_create_from_snapshot(mut h, bname, snap) catch {
+            blooddb.Error { code, .. } => fail err(code, "branch_create_from_snapshot failed")
+            std.sys.IoError { .. } => fail err("ERR_IO", "branch_create_from_snapshot I/O failed")
+        }
+    }
+    put_handle(mut s.handle, move h)
+    let gen = match res { .Ok(v) => v, .Err(e) => fail e }
+    append_original(s.folder, .BranchFromSnapshot { name: bname, from_snapshot: snap })?
+    gen
+}
+
 /// Guarded merge requiring exact `expected_head` (`--if-head`) and `expected_source` (`--if-source`).
 /// Temporarily releases and re-acquires the exclusive handle around the merge transaction.
 pub fn BloodDbStore.merge_branch(
@@ -498,6 +516,11 @@ pub layer LiveGraph(folder: files.Folder, durable: bool): Graph needs { std.sys.
         let store = BloodDbStore.open(folder, durable)?
         defer BloodDbStore.close(move store)
         store.create_branch(name, from_branch)?
+    }
+    fn create_branch_from_snapshot(name: redact.CleanName, from_snapshot: redact.CleanName) -> u64 fails { GraphError } {
+        let store = BloodDbStore.open(folder, durable)?
+        defer BloodDbStore.close(move store)
+        store.create_branch_from_snapshot(name, from_snapshot)?
     }
     fn merge_branch(source: redact.CleanName, target: redact.CleanName, expected_head: u64, expected_source: u64) -> u64 fails { GraphError } {
         let store = BloodDbStore.open(folder, durable)?
