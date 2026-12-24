@@ -99,7 +99,7 @@ line here is open**, that is until every line says "merged".
 | Pull requests: the files as a tree, their diffs, and the threads on their lines, to read | 8 | 6d | merged | 400 / 140 |
 | Pull requests: text of a diff can be selected and copied | 8 | 6d | not begun | 40 / 15 |
 | Pull requests: the user comments, replies to a thread, and resolves or reopens it | 8 | 6d | merged | 200 / 140 |
-| Pull requests: the user comments on lines, and sends a review of the commit that was on show | 8 | 6d | being built | 280 / 240 |
+| Pull requests: the user comments on lines, and sends a review of the commit that was on show | 8 | 6d | merged | 280 / 240 |
 | Pull requests: the user merges the commit that was on show, also as an admin with a press of its own | 8 | 6d | being built | 830 / 380, with the next one |
 | Pull requests: the user asks for reviewers, runs failed checks again, and has the buttons they made themselves | 8 | 6d | not begun |  |
 | Pull requests: a review board's queue with its settings, and what was viewed | 8 | 6d | not begun | 540 / 450 |
@@ -110,7 +110,7 @@ line here is open**, that is until every line says "merged".
 | Pull requests: once the page is in the window, unsent words (`PullScreen.has_draft`) are asked about before the page closes, before the app quits and before another pull request takes its place, with a test for each; and they are in the unsent work that is kept after a fault, as the inbox's are | 8 | 6d, with the page in the window | not begun | 30 / 30 |
 | In a list, the keys of a picked row that is scrolled out of sight: the shared part, and in the Bridge | 8 | 6f | merged | – |
 | The same in the sheet for a captain's thread and in the board's lists of cards and pull requests; and the Bridge's picked row keeps the keyboard when the window gets narrow or wide | 8 | 6f | merged | – |
-| The same in the lists of pull requests, and on a line of a diff, where the keyboard also stays while the page is read again | 8 | 6d | being built | 25 / 45 |
+| The same in the lists of pull requests, and on a line of a diff, where the keyboard also stays while the page is read again | 8 | 6d | merged | 25 / 45 |
 | Refresh in the board's list of pull requests asks GitHub again. Until then it does nothing | 8 | 6a | not begun | 15 / 5 |
 | Why GitHub is silent, in the list of pull requests | 8 | 6d | merged | 20 / – |
 | A pull request's link that is pasted names its card, also from the menu bar | 8 | 6f, with search | being built | 40 / – |
