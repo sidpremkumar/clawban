@@ -527,6 +527,13 @@ test "a board waits for its project in Linear or its icon from the web, and whoe
     }
 }
 
+test "of an agent that didn't start, the card says that its files have to be sent again" {
+    for (words, says) in [("${data.IMAGE_PATH}/tmp/a/image.png]", true), ("${data.FILE_PATH}/tmp/a/tide.txt]", true), ("Dig", false)] {
+        let came: Seen = does([Errand { command: .Agent(.Start { card: FIRST, how: digs(.Some(words.clone())) }), by_user: true }], false, failing("agents.start", .Unreachable))?
+        assert came.told.len() == 1 && came.told[0] is .StartFailed { why, .. } && why.contains("send that again in the agent's chat") == says
+    }
+}
+
 test "the user's own button runs the command that the settings have now, once, and whoever pressed hears what it printed" {
     let pull: str = "https://github.com/acme/garden/pull/7"
     let press: Errand = Errand { command: .Pull(.Act { pull: pull.clone(), act: .Run { action: "deploy" } }), by_user: true, change: "a" }

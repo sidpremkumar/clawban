@@ -1,0 +1,26 @@
+/// The small jobs around Rex: the token of a pane that is gone ends, and what a week ago was said there goes.
+namespace engine.main
+
+/// The moment of the first start on an older Clawban's folder. What is there from up to then only the user ends or takes away. Nobody can say
+/// that there was none: only `since` makes one, and it asks the boards.
+@derive(Copy) pub struct Since { priv at: Option<base.Moment> }
+pub fn since(o: engine.Owner) -> Since { Since { at: o.since() } }
+
+/// Ends the token of each pane that a look finds gone. One that only couldn't be read keeps its own, and so does whatever was made up to
+/// `since`.
+pub layer EndsTokens(tokens: Shared<std.sync.Mutex<engine.Tokens>>, redactor: Shared<std.sync.Mutex<keys.Redactor>>, since: Since): outside.Agents
+    needs { outside.Agents, std.sys.Fs, std.sys.Random } {
+    fn look(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<outside.Sight> fails { outside.Failed } {
+        let all: Vec<outside.Sight> = outside.Agents.look(threads)?
+        let gone: Vec<base.TextId<base.of.RexBlock>> = []
+        for i in 0..std.num.min<u64>(all.len(), threads.len()) {
+            if all[i] is .Gone && is_pane(threads[i]) { gone.push(base.TextId<base.of.RexBlock> { text: threads[i].text["rex:".len()..].clone() }) }
+        }
+        if !gone.is_empty() { Shared.with_mutex(tokens) { mut t => Shared.with_mutex(redactor) { mut r => t.end_gone(gone, since.at, mut r) } } }
+        all
+    }
+    ..
+}
+
+/// What can't be removed stays, and nobody is told.
+fn clear_rex(places: rex.Places, at: base.Moment, is_dry_run: bool, since: Since) needs { std.sys.Fs } { if !is_dry_run { let _ = (try rex.clear_old(places, at, since.at)).is_ok() } }

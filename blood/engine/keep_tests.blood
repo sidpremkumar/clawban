@@ -29,6 +29,25 @@ test "a new user's boards are saved at once, so settings alone never look like l
     }
 }
 
+test "a first board that couldn't be saved is made at the next start, and then stays the only one" {
+    provide { std.sys.Host, TitleRules, NoMissions, Syncs, OnThisMac, files.NoNotes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place: store.Place = store.Place.new(dir.join("data")?)?
+        let first: fn(u64) -> data.Workspace = { n => data.Workspace { boards: [json.keep(data.Board { created_at: seen().at, id: base.Id { uuid: std.Uuid { hi: 1, lo: n } }, name: "Garden", sort_order: json.Order { value: 1.0 } })] } }
+        for turn in 0..3u64 {
+            let held: Shared<std.sync.Mutex<store.Held>> = hold(place)?
+            defer let_go(move held)
+            if turn == 0 {
+                provide { Moved } { assert (try Owner.start("one", place, held, seen(), first(1))).is_err() }
+                assert !std.sys.Fs.exists(dir.join("data/workspace.json")?)?
+                continue
+            }
+            provide { InStore(place, held) } { assert Owner.start("one", place, held, seen(), first(turn + 1))?.boards.value == first(2) }
+        }
+    }
+}
+
 test "a save by the engine keeps yesterday's boards, and stops when the folder isn't ours any more" {
     provide { std.sys.Host, TitleRules, NoMissions, Syncs, OnThisMac, files.NoNotes } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?

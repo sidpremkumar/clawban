@@ -278,7 +278,7 @@ priv fn make(home: str, mut kept: json.Kept<data.Workspace>, settings: data.Sett
             if i > 0 { fail data.Refused { why: "What only the user says about a mission can't follow from another change." } }
             if ask.by != .User { fail data.Refused { why: "Only the user says that about a mission." } }
         }
-        if command is .Agent(.Send { pictures, .. }) && !pictures.is_empty() && ask.by != .User { fail data.Refused { why: "Only the user sends pictures. Nothing was sent." } }
+        if ask.by != .User && !attached_to(command).is_empty() { fail data.Refused { why: "Only the user sends pictures. Nothing was ${if command is .Agent(.Send { .. }) { "sent" } else { "started" }}." } }
         // Whatever the rules say to it, and whoever asks, also Clawban itself.
         if i == 0 && (command is .Card(.PushIssue(_)) || command is .Card(.MoveIssue { .. })) { fail data.Refused { why: "Only what a rule planned goes to Linear." } }
         if i == 0 && command is .Crew(.Settle { .. }) { fail data.Refused { why: "Only what a rule planned settles a board's coordinators." } }
@@ -335,6 +335,7 @@ priv fn make(home: str, mut kept: json.Kept<data.Workspace>, settings: data.Sett
         let change: str = if is_kept && ask.command.takes_long() && (is_theirs || is_their_message(ask.command, command)) { ask.change.clone() } else { "" }
         let errand: Errand = if ask.by == .User { reminding(kept.value, settings, seen, command, moves.redactor)? } else { Errand { command: move command, by_user: false } }
         errand.command = attached(home, without_secrets(errand.command, moves.redactor), at)?
+        if is_theirs { errand.command = starting_with(home, errand.command, ask.command, at)? }
         after.push(Errand { by_user: ask.by == .User && is_theirs, asked_by, change, ..errand })
     }
     drop_completed(mut kept.value, at)

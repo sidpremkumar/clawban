@@ -109,7 +109,11 @@ fn Window.heed_panel(mut w: Window) -> str {
                 w.open_card(card)
                 w.cards.find = .Some(card)
             }
-            .OpenChat(_) | .OpenApp(_) => later = "Opening the agent's app"
+            .OpenChat(thread) => w.show_thread(thread)
+            .OpenApp(runtime) => {
+                let app: shell.AgentApp = if runtime is .Rex { .Rex } else { .T3 }
+                w.chats.asks.push(.OpenIn { app, page: "", opened: .AppCame { app, is: true }, missing: .AppCame { app, is: false } })
+            }
         }
     }
     later

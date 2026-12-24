@@ -33,8 +33,7 @@ fn Window.bridge_went(mut w: Window, n: u64, how: Ended) -> bool {
 }
 
 /// Does what the Bridge gave out. Whatever the app can't do yet is named.
-fn Window.heed_bridge(mut w: Window) -> str {
-    let later = ""
+fn Window.heed_bridge(mut w: Window) {
     for out in std.mem.replace(mut w.bridge.outs, []) {
         match out {
             .Do { n, command, secret } => {
@@ -48,7 +47,7 @@ fn Window.heed_bridge(mut w: Window) -> str {
                     .Chat(id) => w.heads(.Some(.Card(id)), .Some(.Agent(id)))
                     .Inbox { board, .. } => w.heads(.Some(.Board(board)), .Some(.Tab(.Inbox)))
                     .Mission { board, mission } => w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, mission)))
-                    .App { .. } => later = "Opening the agent's app"
+                    .App { card, .. } => w.show_app(card)
                     // An agent named the page, so nothing but a web address counts, not even a place in Clawban.
                     .Page { url } | .Pull { url } => w.open_web(url)
                 }
@@ -62,5 +61,4 @@ fn Window.heed_bridge(mut w: Window) -> str {
     }
     // Only the user's click in a page gives one out, and it is read like every other link.
     for out in std.mem.replace(mut w.bridge.pages.outs, []) { if out is .Follow { url } { w.press_link(url) } }
-    later
 }
