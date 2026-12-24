@@ -4,7 +4,7 @@ namespace shell
 priv enum Side { Left, Right }
 
 @derive(Copy)
-priv enum Wrote { In { win: Side, ends: bool }, Key { key: ui.KeyIn, down: bool }, Send }
+priv enum Wrote { In { win: Side, ends: bool }, Key { key: ui.KeyIn, down: bool }, Send, To { at: ui.Id } }
 
 /// Two windows with a box each. Writing moves the keyboard to the box's window, and Escape ends that window.
 priv struct Desk { theme: kit.Theme, open: Vec<Side> = [.Left, .Right], heard: Vec<Side> = [], keys: Vec<(ui.KeyIn, bool)> = [], has_field: bool = false, has_secret: bool = false, sent_after: Vec<u64> = [], prepared: u64 = 0 }
@@ -23,6 +23,7 @@ impl App<Side, Wrote> for Desk {
     }
     fn update(mut a: Self, msg: Wrote, mut cmds: ui.Cmds<Wrote>) {
         if msg is .Key { key, down } { return a.keys.push((key, down)) }
+        if msg is .To { at } { return cmds.focus(at) }
         let .In { win, ends } = msg else { return a.sent_after.push(a.heard.len()) }
         a.heard.push(win)
         if ends { a.open = [w for w in a.open if w != win] } else { cmds.focus(if a.has_field { ui.key("page").child("field") } else { write_id() }) }
@@ -187,5 +188,34 @@ test "text is laid out when the app or the window's size changed, and not for a 
             Pane.lay_text(mut l.panes[0], mut l.seat)
             assert l.seat.app.prepared == times
         }
+    }
+}
+
+test "a window keeps its keys from other programs while a field for a secret has them, and until the app ends" {
+    provide { ui.WindowHost, Native, Composers, files.Fake } {
+        let l = desk()
+        l.seat.app.has_field = true
+        l.seat.app.has_secret = true
+        l.panes[0].scene.invalidate()
+        let field = ui.key("page").child("secret").child("text")
+        let steps: [(ui.Id, bool); 5] = [(write_id(), false), (field, true), (ui.key("page").child("field"), false), (field, true), (ui.Id.none(), false)]
+        for (at, is_kept) in steps {
+            l.send(.To { at })
+            Pane.frame<Desk, Side, Wrote>(mut l.panes[0], mut l.seat)
+            assert l.panes[0].secret == is_kept && !l.panes[1].secret
+        }
+        // The field goes away with the keyboard in it.
+        l.send(.To { at: field })
+        Pane.frame<Desk, Side, Wrote>(mut l.panes[0], mut l.seat)
+        l.seat.app.has_secret = false
+        l.panes[0].scene.invalidate()
+        assert l.panes[0].secret
+        Pane.frame<Desk, Side, Wrote>(mut l.panes[0], mut l.seat)
+        assert !l.panes[0].secret
+        // The app ends with the keyboard in it.
+        l.panes[0].secret = true
+        assert !l.ends() && l.panes[0].secret
+        l.quit = true
+        assert l.ends() && !l.panes[0].secret
     }
 }

@@ -1,0 +1,292 @@
+{
+ "missions": [
+  {
+   "done": 0,
+   "cards": 0,
+   "mission": {
+    "acceptance": [
+     {
+      "id": "AC-1",
+      "proofSignal": "a picture of the pier at night",
+      "stageTag": "S1",
+      "status": "failing",
+      "text": "Every berth shows a lamp after dark"
+     }
+    ],
+    "agentDefaults": [
+     "Lamps are white"
+    ],
+    "autonomy": "pause_each_stage",
+    "createdAt": "1970-01-01T00:00:00Z",
+    "decisions": [
+     {
+      "answer": "The north pier",
+      "answeredAt": "1970-01-01T00:00:00Z",
+      "number": 1,
+      "question": "Which pier first?"
+     }
+    ],
+    "goal": "Boats that come in after dark find their berth without calling the harbour master.",
+    "id": "00000000-0000-4000-8000-000000000001",
+    "milestone": "Harbour 2",
+    "phase": "approve",
+    "plan": "First the cable, as everything else hangs on it. Then the lamps and the desk side by side, since neither needs the other. Last the lamps learn when it is dusk. Each stage can be shown on one pier before it goes to the rest, and nothing changes for the boats until the last one.",
+    "planRevision": 2,
+    "reviewRequestedAt": "1970-01-01T00:00:00.001Z",
+    "scoping": [
+     {
+      "citations": [
+       "pier/cable: the old line",
+       "desk/lamps: one lamp today"
+      ],
+      "lens": "code",
+      "status": "covered"
+     },
+     {
+      "citations": [],
+      "lens": "product_surfaces",
+      "status": "nothing_found"
+     },
+     {
+      "citations": [],
+      "lens": "history",
+      "limitReason": "The log before spring is lost.",
+      "status": "not_searched"
+     }
+    ],
+    "title": "Light the pier",
+    "updatedAt": "1970-01-01T00:00:00Z"
+   },
+   "next": [
+    "SendBack",
+    "ApproveAnyway",
+    {
+     "Cancel": {
+      "0": {
+       "unstarted": [],
+       "in_linear": 0,
+       "running": [],
+       "open_prs": 0
+      }
+     }
+    }
+   ],
+   "stages": [
+    {
+     "after": [],
+     "stage": {
+      "brief": "Lay the cable along the pier and test each berth.",
+      "depStageIDs": [],
+      "id": "00000000-0000-4000-8000-000000000033",
+      "size": "M",
+      "title": "Wire the pier",
+      "writeScopes": [
+       "pier/cable",
+       "pier/berths"
+      ]
+     },
+     "stale_proof": false,
+     "stands": "NotStarted",
+     "tag": "S1",
+     "unblocked": true,
+     "wave": 1
+    },
+    {
+     "after": [
+      "S1"
+     ],
+     "stage": {
+      "brief": "One lamp for each berth, at the same height.",
+      "depStageIDs": [
+       "00000000-0000-4000-8000-000000000033"
+      ],
+      "id": "00000000-0000-4000-8000-000000000034",
+      "size": "S",
+      "title": "Hang the lamps",
+      "writeScopes": [
+       "lamps/a",
+       "lamps/b",
+       "lamps/c"
+      ]
+     },
+     "stale_proof": false,
+     "stands": "NotStarted",
+     "tag": "S2",
+     "unblocked": false,
+     "wave": 2
+    },
+    {
+     "after": [
+      "S1"
+     ],
+     "stage": {
+      "brief": "The desk shows which lamps are lit.",
+      "depStageIDs": [
+       "00000000-0000-4000-8000-000000000033"
+      ],
+      "id": "00000000-0000-4000-8000-000000000035",
+      "size": "S",
+      "title": "Teach the harbour master's desk",
+      "writeScopes": [
+       "desk"
+      ]
+     },
+     "stale_proof": false,
+     "stands": "NotStarted",
+     "tag": "S3",
+     "unblocked": false,
+     "wave": 2
+    },
+    {
+     "after": [
+      "S2",
+      "S3"
+     ],
+     "stage": {
+      "brief": "By themselves, and off again at dawn.",
+      "depStageIDs": [
+       "00000000-0000-4000-8000-000000000034",
+       "00000000-0000-4000-8000-000000000035"
+      ],
+      "id": "00000000-0000-4000-8000-000000000036",
+      "size": "L",
+      "title": "Light them at dusk",
+      "writeScopes": []
+     },
+     "stale_proof": false,
+     "stands": "NotStarted",
+     "tag": "S4",
+     "unblocked": false,
+     "wave": 3
+    }
+   ],
+   "stale": {}
+  },
+  {
+   "done": 2,
+   "cards": 5,
+   "mission": {
+    "autonomy": "pause_each_stage",
+    "createdAt": "1970-01-01T00:00:00Z",
+    "goal": "Every rope hangs where its boat lies.",
+    "id": "00000000-0000-4000-8000-000000000002",
+    "phase": "build",
+    "syncToLinear": true,
+    "title": "Sort the ropes",
+    "updatedAt": "1970-01-01T00:00:00Z"
+   },
+   "next": [
+    {
+     "Continue": {
+      "wave": 2,
+      "stages": [
+       "S2",
+       "S3"
+      ],
+      "shared": true
+     }
+    },
+    {
+     "Cancel": {
+      "0": {
+       "unstarted": [
+        "00000000-0000-4000-8000-00000000001F",
+        "00000000-0000-4000-8000-000000000020"
+       ],
+       "in_linear": 1,
+       "running": [
+        "Splice the long ones"
+       ],
+       "open_prs": 1
+      }
+     }
+    }
+   ],
+   "stages": [
+    {
+     "after": [],
+     "head": "def5678aa",
+     "stage": {
+      "brief": "",
+      "cardID": "00000000-0000-4000-8000-00000000001E",
+      "depStageIDs": [],
+      "id": "00000000-0000-4000-8000-000000000033",
+      "proof": "Walked the pier twice and counted 41 ropes both times. The list is in the harbour master's desk.",
+      "proofHeadSHA": "abc1234ff",
+      "proofSource": "pr",
+      "size": "XS",
+      "title": "Count the ropes",
+      "writeScopes": [
+       "ropes/list"
+      ]
+     },
+     "stale_proof": true,
+     "stands": "PrOpen",
+     "tag": "S1",
+     "unblocked": true,
+     "wave": 1
+    },
+    {
+     "after": [
+      "S1"
+     ],
+     "stage": {
+      "brief": "",
+      "depStageIDs": [
+       "00000000-0000-4000-8000-000000000033"
+      ],
+      "id": "00000000-0000-4000-8000-000000000034",
+      "size": "M",
+      "title": "Splice the long ones",
+      "writeScopes": []
+     },
+     "stale_proof": false,
+     "stands": "NotStarted",
+     "tag": "S2",
+     "unblocked": false,
+     "wave": 2
+    },
+    {
+     "after": [
+      "S1"
+     ],
+     "stage": {
+      "brief": "",
+      "depStageIDs": [
+       "00000000-0000-4000-8000-000000000033"
+      ],
+      "id": "00000000-0000-4000-8000-000000000035",
+      "size": "S",
+      "title": "Label the hooks",
+      "writeScopes": []
+     },
+     "stale_proof": false,
+     "stands": "NotStarted",
+     "tag": "S3",
+     "unblocked": false,
+     "wave": 2
+    }
+   ],
+   "stale": {}
+  },
+  {
+   "done": 0,
+   "cards": 0,
+   "mission": {
+    "autonomy": "pause_each_stage",
+    "createdAt": "1970-01-01T00:00:00Z",
+    "goal": "The crane can be seen from the harbour's mouth.",
+    "id": "00000000-0000-4000-8000-000000000003",
+    "phase": "proposed",
+    "title": "Paint the crane",
+    "updatedAt": "1970-01-01T00:00:00Z"
+   },
+   "next": [
+    "Plan",
+    "Decline"
+   ],
+   "stages": [],
+   "stale": {}
+  }
+ ]
+}

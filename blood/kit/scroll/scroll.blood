@@ -32,8 +32,11 @@ pub enum ScrollIn {
     /// The pointer is on the list, or on the bar.
     Near
     Over { on: bool }
-    /// `y` is from the top of the list, with `presses` alone. `row_at` says which row that is, and `more` that Shift was held.
-    Press { y: f32, more: bool }
+    /// A row that takes no press itself was pressed, or none. `y` is from the top of the list: `row_at` says which row that is. `more` says that
+    /// Shift was held. Only a list that `presses_rows` says so.
+    PressRow { y: f32, more: bool }
+    /// The pointer goes down where no row is, and `up` again, at a point of the window. Only a list that `presses` says so.
+    Press { x: f32, y: f32, up: bool }
     /// Timers. Each carries how many moves there had been when it was set.
     Rest { moves: u64 }
     Fade { moves: u64 }
@@ -287,8 +290,8 @@ pub fn Scroll.on<Msg>(mut s: Scroll, what: ScrollIn, mut cmds: ui.Cmds<Msg>, wra
         .Drag { at, track } => s.drag_to(at, track)
         .Drop => s.held = .None
         .Near => s.near = true
+        .Press { .. } | .PressRow { .. } => return
         .Over { on } => s.over = on
-        .Press { .. } => return
         .Rest { moves } => {
             s.resting = false
             if moves == s.moves { s.pulled = 0.0 }

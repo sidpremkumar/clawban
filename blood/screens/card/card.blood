@@ -8,6 +8,7 @@ priv const PAUSE_MS: i64 = 300
 priv const GUESS: f32 = 120.0
 /// The sections, from the top.
 const PARTS: [str; 5] = ["head", "agent", "facts", "pulls", "notes"]
+const AGENT: u64 = 1
 
 /// What only the window can do for the card.
 @derive(Copy, Eq, Show) pub enum Wish {
@@ -132,6 +133,7 @@ pub struct Screen {
     count: u64 = 0
     trouble: Option<Trouble> = .None
     lost: Vec<Lost> = []
+    aside: Vec<Aside> = []
     layers: kit.Layers = kit.Layers.new()
     under: Under = .More
     /// The menu as it was when it opened, so that a page that comes in meanwhile changes nothing under the pointer.
@@ -177,26 +179,32 @@ pub fn Screen.show(mut s: Screen, page: data.CardPage, board: data.BoardPage, re
     let (was, asks) = (s.known.clone(), s.asked.any({ one => one.card == page.card.id && one.about == .Starts }))
     s.asked.retain({ one => !one.is_over })
     let k = known_of(page, board)
+    let was_secret = s.asks_secret()
     s.known = .Some(k.clone())
     s.pulls.take(page.row.pulls)
     let ask = if k.requests.is_empty() { "" } else { k.requests[0].id.clone() }
-    if ask != s.ask {
+    // Words for a secret are never an answer to anything else, whatever the request is called.
+    if ask != s.ask || was_secret != s.asks_secret() {
         s.draft = kit.FormDraft {}
         if s.trouble is .Some(it) && it.about == .Answers { s.trouble = .None }
     }
     s.ask = ask
     // Words for a card that isn't there any more hold up nothing.
     s.lost.retain({ it => it.one.board != board.board.id || board.cards.any({ row => row.id == it.one.card }) })
+    s.aside.retain({ it => it.board != board.board.id || board.cards.any({ row => row.id == it.card }) })
     if !same {
         s.notes = kit.composer.Draft.plain("Card notes", page.card.notes)
         s.notes_was = page.card.notes.clone()
         s.extra = no_extra()
+        s.takes_up(k)
         s.dress(t)
         s.list = kit.Scroll.new([GUESS; 5])
         cmds.focus(s.first(k))
         let lost: Vec<Lost> = [it.clone() for it in s.lost if it.one.card == page.card.id]
         s.lost.retain({ it => it.one.card != page.card.id })
         for it in lost {
+            // It was saved, and only the answer didn't come.
+            if it.one.shows(k, revision) { continue }
             if it.one.notes is .Some(text) { s.notes.set(text) }
             s.takes_back(it.one, it.trouble)
         }
@@ -248,6 +256,7 @@ pub fn Screen.close(mut s: Screen, gone: bool) {
     if gone { s.asked.retain({ one => one.card != k.card.id }) } else {
         s.typed = true
         s.save()
+        s.sets_aside()
     }
     s.notes.close()
     s.extra.close()
@@ -269,7 +278,7 @@ pub fn Screen.close(mut s: Screen, gone: bool) {
 fn Typing.is_new(t: Typing) -> bool { t.field.value != t.was && t.field.value.trim() != "" }
 
 /// There are words that no card has yet.
-pub fn Screen.has_draft(s: Screen) -> bool { s.title is .Some(t) && t.is_new() || s.known.is_some() && s.notes.text != s.notes_was || s.asked.any({ one => one.about == .Words }) || s.lost.len() > 0 || s.has_extra() }
+pub fn Screen.has_draft(s: Screen) -> bool { s.title is .Some(t) && t.is_new() || s.known.is_some() && s.notes.text != s.notes_was || s.asked.any({ one => one.about == .Words }) || s.lost.len() > 0 || s.aside.len() > 0 || s.has_extra() }
 
 /// What was typed goes to the engine now. The window calls it before a command that needs the card as the user sees it, and before it
 /// quits. A card keeps its title while the field is empty.
@@ -344,13 +353,16 @@ pub fn Screen.next_look(s: Screen) -> Option<base.Moment> { if s.known.is_some()
 
 /// Takes from a layout what it goes by. The main loop calls it after each, and for true lays out again; `next_due` is for a tooltip.
 pub fn Screen.measured<Msg>(mut s: Screen, w: ui.Scene<Msg>, now_ns: u64) -> bool {
+    s.drop_unseen(w)
     let again = s.list.measured(w, s.at.child("page"))
     if s.pulls.measured(w, s.part("pulls")) { again = true }
     s.layers.measured(w, now_ns) || again
 }
+/// The keyboard goes to the menu of the card, from where its sheets open.
+pub fn Screen.to_menu(s: Screen, mut cmds: ui.Cmds<In>) { if s.known.is_some() { cmds.focus(s.button(.More)) } }
 pub fn Screen.next_due(s: Screen) -> Option<u64> { s.layers.next_due() }
 
-fn Screen.part(s: Screen, name: str) -> ui.Id { s.at.child("page").child("rows").child("strip").child(name) }
+fn Screen.part(s: Screen, name: str) -> ui.Id { s.at.child("page").child("rows").child("strip").child(name).child("all") }
 /// The button that opens each of these.
 fn Screen.button(s: Screen, which: Under) -> ui.Id {
     let facts = s.part("facts").child("well")

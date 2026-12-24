@@ -157,6 +157,7 @@ test "a chosen folder goes to the side that asked, and what is wrong with it is 
     r.hear(.Do { it: .NewTask })
     for on_form in [false, true] {
         if on_form { r.hear(.Do { it: .NewBoard }) }
+        r.a.window.ask_folder(if on_form { .NewBoard } else { .Session })
         let .Some(msg) = shell.App.hear(r.a, shell.Event.Folder { win: Win.Main, path: "/src/mole" }) else { assert false; return }
         r.hear(move msg)
         let sent = r.commands()
