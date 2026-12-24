@@ -50,7 +50,7 @@ priv fn tell_of(mut boards: data.Workspace, i: u64, what: Vec<data.Happening>, n
             if reply_of(agent, one, fence) is .Some(reply) { lines.push((who, card_line(card, reply))) }
         }
         lines.push((hears, card_line(card, text)))
-        if step_of(one) is .Some(news) { about.push(news.clone()) }
+        if news_of(one) is .Some(news) { about.push(news.clone()) }
     }
     for seat in [hears, talks, asker ?? hears] {
         let mine: Vec<str> = [line.clone() for (to, line) in lines if to == seat]
@@ -151,7 +151,7 @@ priv fn of_pull(what: data.Happening) -> Option<str> {
     match what { .PullMerged { pull } | .PullReady { pull, .. } | .ChecksFail { pull, .. } | .PullChanged { pull, .. } => .Some(pull.clone()), _ => .None }
 }
 
-priv fn step_of(what: data.Happening) -> Option<data.PullNews> {
+priv fn news_of(what: data.Happening) -> Option<data.PullNews> {
     let (pull, step): (str, data.PullStep) = match what {
         .PullOpened { pull } => (pull.clone(), .Opened)
         .PullMerged { pull } => (pull.clone(), .Merged)

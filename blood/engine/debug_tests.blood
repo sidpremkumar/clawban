@@ -1,8 +1,6 @@
 namespace engine
 
-const PULL: str = "https://github.com/acme/garden/pull/7"
-
-priv fn about(text: str, what: data.PullStep, letter: str) -> Vec<Told> { news_in(letter, HOME, .Captain, text, [], [data.PullNews { pull: PULL, what }], AT) }
+priv fn about(text: str, what: data.PullStep, letter: str) -> Vec<ToldOfPull> { news_in(letter, HOME, .Captain, text, [], [data.PullNews { pull: PULL, what }], AT) }
 /// The events, without when they were.
 priv fn events(o: Owner) -> Vec<str> fails { data.Refused } {
     let text: str = o.debug(HOME)?
@@ -36,11 +34,28 @@ test "the log says of each event about a pull request how its message stands, an
     }
 }
 
-test "an event is noted with the save of its message, and at most 300 are kept" {
+priv fn merge_told(change: str) -> data.Ask {
+    data.Ask { change: change.clone(), by: .Clawban, command: .Crew(.Tell { board: HOME, seat: .Captain, card: .None, text: change.clone(), notes: [], about: [data.PullNews { pull: PULL, what: .Merged }] }) }
+}
+
+test "an event is noted once its message is saved, and not when it can't be" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        seat_somebody(mut o)
+        assert o.act_all([merge_told("a")], AT).answers[0].is_ok() && events(o)? == ["- $PULL merged → captain · card · waits"]
+        std.sys.Fs.remove_tree(FOLDER)?
+        assert o.act_all([merge_told("b")], AT).answers[0].is_err() && o.pull_log.told.len() == 1
+    }
+}
+
+test "the newest 300 events are kept, and no secret of theirs is in the text" {
     provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
         let o: Owner = opened("one")?
         for i in 0..MOST_TOLD + 5 { o.pull_log.add(about("n $i", .Opened, "m$i")) }
         assert o.pull_log.told.len() == MOST_TOLD && o.pull_log.told[0].line == "n 5"
+        o.redactor.register("made-up-secret-1234")
+        o.pull_log.add([ToldOfPull { letter: "s", line: "s", at: AT, board: HOME, seat: .Captain, pull: "$PULL?key=made-up-secret-1234", what: "opened", by_card: true }])
+        assert events(o)?[0].starts_with("- $PULL?key=") && !o.debug(HOME)?.contains("made-up-sec")
     }
 }
 
@@ -51,10 +66,10 @@ test "a debug text has the coordinators, the inbox and what waits, and no secret
         o.redactor.register("made-up-secret-1234")
         o.boards.value.boards[0].value.name = "Garden made-up-secret-1234"
         o.boards.value.boards[0].value.inbox = [json.keep(data.InboxItem { created_at: AT, detail: "", id: base.TextId<base.of.InboxItem> { text: "ib-1" }, kind: .Action, summary: "Paste made-up-secret-1234 there" })]
-        // Cut in the middle, it would be half a secret.
-        let _ = put_down(mut o.boards.value.outbox, "m", HOME, .Captain, .None, "${"x".repeat(130)} made-up-secret-1234", [], AT)
         // An answer that waits is the user's, and nobody else reads it here.
         let _ = put_down(mut o.boards.value.outbox, "u", HOME, .Captain, .Some(FIRST), "Take the blue rope", [], AT, .User)
+        // In the same letter. Cut in the middle, it would be half a secret.
+        let _ = put_down(mut o.boards.value.outbox, "m", HOME, .Captain, .None, "${"x".repeat(105)} made-up-secret-1234", [], AT)
         let text: str = o.debug(HOME)?
         // Nor is another board in it.
         o.undone.push(data.Trouble { since: AT, text: "The lamp couldn't be lit." })

@@ -361,7 +361,7 @@ fn remove_worktree(path: str, why: outside.Going, allowed: Option<str>) needs { 
     if real(at.path) != .Some(at.path.clone()) || real(at.repo) != .Some(at.repo.clone()) { fail refused("The worktree stays, since another folder took its place meanwhile.") }
     let ran = outside.Programs.run(run)?
     if ran.status == 0 { return }
-    if at.kind is .Clove && says(ran, ["--keep-forks", "forked", "Forked", "has forks"]) {
+    if at.kind is .Clove && !(why is .GivenUpAlone) && says(ran, ["--keep-forks", "forked", "Forked", "has forks"]) {
         fail outside.Failed { fault: .Refused, why: data.HAS_FORKS, quoted: ran.errors.trim() }
     }
     fail unhappy(run.tool, ran)

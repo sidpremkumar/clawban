@@ -248,8 +248,8 @@ test "whatever the user asks for that ends as a dry run is refused, unless the b
     let refused: u64 = 0
     for in_rex in [true, false] {
         for one in all {
-            // Of the settings `set_up` answers, a quick task comes as the start of its card, and an icon is only read.
-            if !one.takes_long() || (one is .App(what) && is_set_up(what)) || one is .Agent(.QuickTask { .. }) || one is .Board(.Edit { .. }) { continue }
+            // Of the settings `set_up` answers, a quick task comes as the start of its card, and an icon and a fresh look only read.
+            if !one.takes_long() || (one is .App(what) && is_set_up(what)) || one is .Agent(.QuickTask { .. } | .LookAgain { .. }) || one is .Board(.Edit { .. }) { continue }
             // Nothing in T3 Code has to be done for this one, so it isn't held back.
             let leaves: bool = !in_rex && one is .Agent(.Detach { .. })
             let command: data.Command = if one is .Board(.Sweep { .. }) { .Board(.Sweep { board: HOME, picks: [data.SweepPick { path: TREE.clone() }] }) } else { one.clone() }
