@@ -110,12 +110,18 @@ pub fn Phone.thread(p: Phone) -> Option<base.TextId<base.of.Thread>> {
         return .None
     }
     if p.place != .Captain { return .None }
-    // A mission without a mate has no chat: the captain's words don't stand under its name, and nothing goes to the captain by mistake.
+    // A mission without a mate, or whose mate has left it, has no chat: the captain's words don't stand under its name, and nothing
+    // goes to the captain by mistake.
     if p.mission is .Some(id) {
-        for m in p.missions { if m.mission.id == id && m.mission.mate is .Some(mate) { return .Some(mate.value.thread_id.clone()) } }
+        for m in p.missions { if m.mission.id == id && m.mission.has_mate() && m.mission.mate is .Some(mate) { return .Some(mate.value.thread_id.clone()) } }
         return .None
     }
     if board.board.captain is .Some(captain) { .Some(captain.value.thread_id.clone()) } else { .None }
+}
+
+/// Why something wasn't done, and whether it may have been all the same: then the user looks before they do it again.
+priv fn failed(why: str, unsure: bool, was_message: bool) -> str {
+    if !unsure { why.clone() } else if was_message { "$why Your message may have arrived all the same." } else { "$why It may have been done all the same." }
 }
 
 /// Does what the user asked for, hears the news and takes the pages that changed. True when something on screen did.
@@ -130,8 +136,8 @@ pub fn Phone.turn(mut p: Phone, now: base.Moment) -> bool needs { data.Engine } 
             let _ = data.Engine.act(data.Ask { change: "phone-${p.asked}", by: .User, command: command.clone() })?
             if sent is .Some(d) { p.arrived(d) }
         } catch {
-            data.Refused { why, .. } => p.trouble = why
-            data.Gone { .. } => p.trouble = if sent is .Some(_) { "Clawban didn't answer. Your message may not have arrived." } else { "Clawban didn't answer." }
+            data.Refused { why, quoted, may_have_happened } => p.trouble = failed(if quoted == "" { why } else { "$why $quoted" }, may_have_happened, sent.is_some())
+            data.Gone { may_have_acted } => p.trouble = failed("Clawban didn't answer.", may_have_acted, sent.is_some())
         }
     }
     let changed = p.trouble != was || p.waiting() != waited
