@@ -86,7 +86,7 @@ fn Mac.cards_came(mut a: Mac, came: Came, mut cmds: ui.Cmds<Msg>) {
     match came {
         .Ended { n, how } => if take_own(mut a.window.cards.asked, n) is .Some(own) { a.ask_cards(mut cmds) { mut w, mut asked => w.cards.screen.went(own, how.plain(), mut asked) } }
         .Fresh { n, it } => {
-            if a.window.cards.labels.view_of().find_index({ one => one.0 == n }) is .Some(i) && a.window.cards.labels.try_remove(i) is .Some((_, pull)) {
+            if take_own(mut a.window.cards.labels, n) is .Some(pull) {
                 let all: Result<Vec<str>, str> = match it { .Ok(held) => .Ok(if held.page is .Named(all) { [one.name.clone() for one in all] } else { [] }), .Err(why) => .Err(in_one(refusal(why))) }
                 return a.window.cards.screen.list.labels_came(pull, all)
             }
@@ -181,21 +181,13 @@ priv fn Window.heed_card(mut w: Window, out: screens.board.Out) -> str {
             w.act(command.clone())
             w.cards.asked.push((w.count, n))
         }
-        .Fresh { n } => if w.on is .Some(board) {
-            w.count += 1
-            w.cards.asked.push((w.count, n))
-            w.orders.push(.Fresh { n: w.count, read: .Board(board) })
-        }
+        .Fresh { n } => if w.on is .Some(board) { w.cards.asked.push((w.asks_anew(.Board(board)), n)) }
         .Browse { url } | .Pull { url, on: .Chosen } => w.open_web(url)
         .Pull { url, on: .GitHub } => w.in_browser(url)
         .Pull { url, on: .Linear } => w.in_linear(url)
         .Copy { text } => w.chats.asks.push(.Copy { text: text.clone() })
         .Menu { .. } => w.cards.screen.outs.push(out.clone())
-        .Labels { pull } => {
-            w.count += 1
-            w.cards.labels.push((w.count, pull.clone()))
-            w.orders.push(.Fresh { n: w.count, read: .Sources(.PullLabels { pull: pull.clone() }) })
-        }
+        .Labels { pull } => w.cards.labels.push((w.asks_anew(.Sources(.PullLabels { pull: pull.clone() })), pull.clone()))
         .Say { text } => w.chats.asks.push(.Say { text: text.clone() })
         .Go(goes) => return w.goes(goes)
     }

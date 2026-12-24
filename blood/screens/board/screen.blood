@@ -347,16 +347,8 @@ pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
             s.board.on(it, mut asked)
             s.pass(move asked, mut cmds)
         }
-        .Next(it) => {
-            let asked = ui.Cmds.new<board.NextIn>()
-            s.next.on(it, mut asked)
-            asked.drain({ move effect => cmds.push((move effect).map({ move what => In.Next(move what) })) })
-        }
-        .List(it) => {
-            let asked = ui.Cmds.new<board.ListIn>()
-            s.list.on(it, mut asked)
-            asked.drain({ move effect => cmds.push((move effect).map({ move what => In.List(move what) })) })
-        }
+        .Next(it) => kit.give(move it, mut cmds, { move what => In.Next(move what) }) { move it, mut asked => s.next.on(it, mut asked) }
+        .List(it) => kit.give(move it, mut cmds, { move what => In.List(move what) }) { move it, mut asked => s.list.on(it, mut asked) }
         .Tools(it) => s.bar.on(it)
         .Option(pick) => s.option(pick, mut cmds)
         .New(pick) => match pick {

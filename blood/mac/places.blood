@@ -36,9 +36,7 @@ fn Window.open_web(mut w: Window, url: str) {
     if !has_choice(url) { w.chats.asks.push(.OpenWeb { url: url.clone() }); return }
     // A second press while the first one is on its way.
     if w.leads.any({ one => one.1 == url }) { return }
-    w.count += 1
-    w.leads.push((w.count, url.clone()))
-    w.orders.push(.Fresh { n: w.count, read: .Sources(.Opens { url: url.clone() }) })
+    w.leads.push((w.asks_anew(.Sources(.Opens { url: url.clone() })), url.clone()))
 }
 
 /// Whether the settings have a say in it.
