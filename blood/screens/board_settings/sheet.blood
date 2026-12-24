@@ -139,6 +139,8 @@ pub fn Screen.fill(mut s: Screen, project: str, page: data.BoardsPage) {
         was.rex = if start.rex is .Some(rex) { .Some(json.keep(rex.clone())) } else { .None }
         was.t3 = if start.t3 is .Some(t3) { .Some(json.keep(t3.clone())) } else { .None }
         s.draft.agents = Agents.of(was)
+        // That yes was for one board, whoever fills the page.
+        s.draft.agents.steps = false
     }
     s.draft.agents.starts = true
     let _ = f.pick_wanted(mut s.draft)

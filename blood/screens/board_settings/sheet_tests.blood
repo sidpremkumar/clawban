@@ -256,6 +256,31 @@ test "the form for a suggested project is filled in, takes its team and project 
     }
 }
 
+test "the yes to a repository's own commands isn't taken over by a new board, also when the page has it" {
+    let rex = data.RexWorkspace { approve_clove_steps: .Some(true), repo_path: "/made-up/slips", repo_title: "slips" }
+    let page = data.BoardsPage { suggested: [data.Named { id: "p7", name: "Ferries", teams: ["t2"] }], starts: [data.BoardStart { project: "p7", rex: .Some(rex), team: "t2" }] }
+    let r = rig_new(data.Settings {})
+    r.a.s.fill("p7", page)
+    assert !r.a.s.draft.agents.steps && r.a.s.draft.agents.folder() == "/made-up/slips"
+    r.a.s.linear(true)
+    r.a.s.heard(.LinearTeams, .Ok([data.Named { id: "t2", more: "DOC", name: "Docks" }]))
+    r.a.s.heard(.LinearStates { team: "t2" }, .Ok([data.Named { id: "s1", more: "started", name: "Mooring" }]))
+    let _ = r.outs()
+    r.a.s.save()
+    let sent = r.outs()
+    assert sent.contains("/made-up/slips") && !sent.contains("\"approveCloveSteps\":true")
+    // The user's own yes on the form holds.
+    let own = rig_new(data.Settings {})
+    own.a.s.fill("p7", page)
+    own.a.s.draft.agents.steps = true
+    own.a.s.linear(true)
+    own.a.s.heard(.LinearTeams, .Ok([data.Named { id: "t2", more: "DOC", name: "Docks" }]))
+    own.a.s.heard(.LinearStates { team: "t2" }, .Ok([data.Named { id: "s1", more: "started", name: "Mooring" }]))
+    let _ = own.outs()
+    own.a.s.save()
+    assert own.outs().contains("\"approveCloveSteps\":true")
+}
+
 test "another team than the suggested project's has no project of it, and going back brings it back" {
     let (f, d) = (Fresh { kind: .Linear, is_connected: true, wanted: .Some(data.Named { id: "p7", name: "Ferries" }), wanted_team: "t2" }, Draft.fresh())
     d.name.set("Ferries")
