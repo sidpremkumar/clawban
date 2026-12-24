@@ -82,10 +82,11 @@ pub fn Folder.save(f: Folder, name: str, bytes: [u8], sync: std.os.SyncMode = .S
 }
 
 /// [[Folder.save]], with the note. It is on the new file before that waits for the drive and takes its place, so nobody finds the new content
-/// without it. On a disk that takes none the save works all the same, and the file counts as somebody else's.
-pub fn Folder.save_noted(f: Folder, name: str, bytes: [u8]) needs { std.sys.Fs, std.sys.Random, Notes } fails { Failed } {
+/// without it. On a disk that takes none the save works all the same, and the file counts as somebody else's. `note` is for a file whose
+/// content means something else under another name.
+pub fn Folder.save_noted(f: Folder, name: str, bytes: [u8], note: Option<Vec<u8>> = .None) needs { std.sys.Fs, std.sys.Random, Notes } fails { Failed } {
     let _ = f.file(.Save, name)?
-    let hash = Notes.hash(bytes)
+    let hash = note ?? Notes.hash(bytes)
     try {
         let (fd, temp) = begin(f.path, name)?
         let bad: Option<std.sys.IoError> = try {

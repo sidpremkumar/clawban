@@ -135,7 +135,7 @@ fn put_back(place: Place) -> bool needs { std.sys.Fs, files.Notes } fails { std.
     !note.is_empty() && files.Notes.put(fd, note)
 }
 
-test "an older Clawban's boards stay that in the backup, so a start with the backup in their place is a first one again" {
+test "a start with the backup in the boards' place is a first one again, whether an older Clawban or this one saved those" {
     provide { std.sys.Host, Attributes, outside.CommonCrypto } { provide { outside.AppleHashes } { provide { FileNotes } {
         let dir = std.r#test.TempDir.with_prefix("older")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -151,13 +151,17 @@ test "an older Clawban's boards stay that in the backup, so a start with the bac
         for _ in 0..2u64 { let (is_first, _, count) = begins(place, LATER)?; assert !is_first && count == 1 }
         assert !put_back(place)? && std.sys.Fs.read_text("${place.path()}/workspace.json")? == FILE
         for _ in 0..2u64 { let (is_first, _, count) = begins(place, LATER)?; assert is_first && count == 1 }
-        // One of this Clawban's own boards is its own when it is put back.
+        // What waited in this Clawban's own has gone out since, so with those put back it is held, too. The backup alone is ours at every start.
         edit(place) { mut w => w.boards[0].value.name = "Ours" }?
         std.sys.Fs.set_times(backup, .Omit, .At(long_ago))?
         edit(place) { mut w => w.boards[0].value.name = "Ours again" }?
-        assert std.sys.Fs.read_text(backup)?.contains("Ours") && put_back(place)?
-        let (is_first, _, count) = begins(place, LATER)?
-        assert !is_first && count == 1
+        assert std.sys.Fs.read_text(backup)?.contains("Ours")
+        for _ in 0..2u64 { let (is_first, _, count) = begins(place, LATER)?; assert !is_first && count == 1 }
+        // The note went along and fits a backup only. There is one further copy of the files first, however often it starts.
+        assert put_back(place)?
+        for _ in 0..2u64 { let (is_first, _, count) = begins(place, LATER)?; assert is_first && count == 2 }
+        edit(place) { mut w => w.boards[0].value.name = "Ours once more" }?
+        for _ in 0..2u64 { let (is_first, _, count) = begins(place, LATER)?; assert !is_first && count == 2 }
     } } }
 }
 
@@ -216,7 +220,7 @@ test "wherever a copy is cut off, nothing counts as one, nothing is changed, and
                 // After the rename it is whole, though nobody may rely on it yet.
                 let is_named = copies(place).len() == 1
                 assert olds(place)?.filter({ one => !one.0.starts_with(HALF) }) == before && std.sys.Fs.exists("${place.path()}/$HALF")? == (dies && !is_named)
-                assert said == .Some("Clawban couldn't keep a copy of your files as the older Clawban left them, so it changed nothing. The disk is full: make room for 1 MB, and open Clawban again.")
+                assert said == .Some("Clawban couldn't keep a copy of your files as they were, so it changed nothing. The disk is full: make room for 1 MB, and open Clawban again.")
                 let (is_first, copy, count) = begins(place, LATER)?
                 assert is_first && copy.is_some() && count == 1 && !std.sys.Fs.exists("${place.path()}/$HALF")? && olds(place)? == before
             }
@@ -251,7 +255,7 @@ test "the app saves over an older Clawban's file only once the engine has its co
         let app = Held.take(place, .App)?
         defer app.release()
         let state = app.prefs<Windows>("ui-state", now())?
-        assert why(try app.save_prefs<Windows>(state)) == "Nothing is saved until there is a copy of the older Clawban's files." && std.sys.Fs.read_text("${place.path()}/ui-state.json")? == "{}"
+        assert why(try app.save_prefs<Windows>(state)) == "Nothing is saved until there is a copy of your files as they were." && std.sys.Fs.read_text("${place.path()}/ui-state.json")? == "{}"
         let _ = begins(place, now())?
         for _ in 0..2u64 { app.save_prefs<Windows>(state)? }
         std.sys.write_text("${place.path()}/ui-state.json", "{\"older\":1}")?

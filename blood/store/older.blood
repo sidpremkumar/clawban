@@ -31,7 +31,7 @@ pub struct NoCopy { priv why: files.Failed, priv bytes: u64 }
 
 pub fn NoCopy.text(e: NoCopy) -> str {
     let more: str = if e.why.why is .DiskFull { "The disk is full: make room for ${e.bytes / 1_000_000 + 1} MB" } else { "${e.why.text()} Mend that" }
-    "Clawban couldn't keep a copy of your files as the older Clawban left them, so it changed nothing. $more, and open Clawban again."
+    "Clawban couldn't keep a copy of your files as they were, so it changed nothing. $more, and open Clawban again."
 }
 
 fn is_copied(name: str) -> bool { !NOT_COPIED.any({ one => one == name }) && !files.is_leftover(name) }
@@ -124,6 +124,14 @@ fn Held.is_kept(h: Held, name: str) -> bool needs { std.sys.Fs, files.Notes } {
     list.files.any({ one => one.name == name && one.hash == std.text.to_hex(hash) })
 }
 
+/// The note of a backup that this Clawban made. It fits no boards: what waited in the backup has gone out since, so a start with that in the
+/// boards' place is a first one, and holds it.
+fn as_backup(bytes: [u8]) -> Vec<u8> needs { files.Notes } {
+    let of: Vec<u8> = files.Notes.hash(bytes)
+    of.push('b')
+    files.Notes.hash(of)
+}
+
 /// Makes a copy when somebody else wrote here since this Clawban last did, or never. The engine calls it right after [[Held.open]], before it
 /// writes anything. `is_unneeded` says of a file that is gone whether this Clawban took it away itself.
 ///
@@ -146,7 +154,7 @@ pub fn Held.keep_older(mut h: Held, now: base.Moment, is_unneeded: |str| -> bool
             names.push(name.clone())
             if !tells { continue }
             let hash = files.Notes.hash(bytes)
-            let is_ours: bool = if h.where_is(name)? is .Some((folder, file)) { folder.has_note(file, hash) } else { false }
+            let is_ours: bool = if h.where_is(name)? is .Some((folder, file)) { folder.has_note(file, if name == BACKUP { as_backup(bytes) } else { hash }) } else { false }
             if is_ours { continue }
             if name == BOARDS { is_first = true }
             // The backup is what the boards were at the first start, and those are in the copy.

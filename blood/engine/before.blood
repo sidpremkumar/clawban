@@ -1,4 +1,4 @@
-/// The first start in a folder that an older Clawban wrote. What was under way there waits for the user, also at later starts: `data.Before`
+/// The first start in a folder that an older Clawban wrote, or with a backup in the boards' place. What was under way there waits for the user, also at later starts: `data.Before`
 /// has what, and the rules and the watchers ask it. Here it is written down, shown, and let go of at the user's word.
 namespace engine
 
@@ -8,7 +8,8 @@ priv fn hold_back(mut boards: json.Kept<data.Workspace>, at: base.Moment) {
     let old: data.Before = data.Before { since: at }
     let pulls: Set<str> = Set.new()
     for card in boards.value.cards {
-        if boards.value.is_owed_to_linear(card.value) { old.unsent.push(card.value.id) }
+        // Its issue may be there by now, and following that would change it.
+        if boards.value.is_owed_to_linear(card.value) || boards.value.makes_issue(card.value.id).is_some() { old.unsent.push(card.value.id) }
         let .Some(agent) = card.value.agent else { continue }
         old.cards.push(card.value.id)
         for pull in agent.value.pull_requests { if pulls.insert(data.pull_key(pull.value.url)) { old.pulls.push(data.pull_key(pull.value.url)) } }
@@ -33,6 +34,8 @@ priv fn hold_back(mut boards: json.Kept<data.Workspace>, at: base.Moment) {
         l.value.is_out = true
         l.value.at = at
     }
+    // Whoever waited for an agent's answer has it by now, or never gets it.
+    boards.value.asked = []
     // Files of canvases and icons that are gone, and agents that were starting.
     set_noted(mut boards, [])
     set_underway(mut boards, underway(boards).filter({ u => u.is_left }))

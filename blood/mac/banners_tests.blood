@@ -57,7 +57,7 @@ test "one line says what waits from the older Clawban, wherever the window is, a
     let mission: base.Id<base.of.Mission> = base.Id.parse<base.of.Mission>("00000000-0000-4000-8000-000000000007") ?? return
     let rows: Vec<data.BeforeRow> = [.Letter { id: "l1", to: "the captain", text: "Paint it", since: base.Moment { ms: 0 } }, .Mission { mission, title: "Dredge", board: "Pier" }, .Linear { cards: 1, missions: 1 }]
     r.came(older_page(1, data.BeforePage { rows: rows.clone() }))
-    let words = "From the older Clawban 1 message, 1 mission, 2 changes for Linear wait for you in Settings"
+    let words = "From before, 1 message, 1 mission, 2 changes for Linear wait for you in Settings"
     assert r.a.window.reads.contains(.Before) && r.says(words)
     r.hear(.Side { what: .Go(.Bridge) })
     assert r.says(words)
@@ -66,7 +66,7 @@ test "one line says what waits from the older Clawban, wherever the window is, a
     assert asked.contains(.Crew(.FromBefore(.Close)))
     for page in [data.BeforePage { rows: rows.clone(), is_closed: true }, data.BeforePage {}] {
         r.came(older_page(r.a.window.count + 2, page))
-        assert !r.says("From the older Clawban")
+        assert !r.says("From before, ")
     }
     assert older_line(data.BeforePage { rows: [rows[0].clone()] }) is .Some(b) && b.says.contains("1 message waits for you")
 }
@@ -97,7 +97,7 @@ test "the line's button leads to what waits in Settings, and the user's word the
     let copy = data.OlderCopy { path: "/tmp/made-up/before", bytes: 1_250_000, at: base.Moment { ms: 0 } }
     let page = data.BeforePage { copy: .Some(copy.clone()), rows: [.Letter { id: "l1", to: "captain of Pier", text: "Paint it", since: base.Moment { ms: 0 } }] }
     r.came(older_page(1, page))
-    let (title, words) = ("From the Older Clawban", "Not sent to the captain of Pier")
+    let (title, words) = ("From Before", "For the captain of Pier")
     // By itself Settings opens elsewhere.
     r.hear(.Do { it: .Settings })
     assert r.says("Close Settings") && !r.says(words)

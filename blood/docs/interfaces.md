@@ -433,7 +433,8 @@ folder puts it there and saves it with `Folder.save_noted`, or `scripts/engine/t
 - **Who wrote last?** Each file on the list has a note of its content's hash as an extended attribute, put on the temporary file before
   the rename. A file whose note is missing or doesn't fit was written by somebody else. Then there is a further copy beside the first, and
   the start counts as a first one again if it was `workspace.json`. No copy is ever replaced, and only the user deletes one.
-  `workspace.backup.json` made from an older Clawban's boards has no note either, so with it in their place everything is held again.
+  `workspace.backup.json` made from an older Clawban's boards has no note either, and one made from our own has a note that fits only a backup.
+  So with either in the boards' place everything is held again: what waited in it may have gone out since.
 - A disk that takes no notes: after each save of the boards their hash lies in `workspace.saved`. While it fits, the start is no first one and
   makes no further copy, also when only the settings, a canvas or an icon was changed elsewhere. When it doesn't fit, as after a save that
   was cut off, everything is held again. Health says that the disk is one of these.

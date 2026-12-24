@@ -30,7 +30,7 @@ pub fn NotSaved.text(e: NotSaved) -> str {
         .Moved => "Nothing is saved, because the data folder was moved."
         .NoJson => "Nothing is saved, because Clawban made a value that can't be written."
         .Disk(why) => why.text()
-        .NotKept => "Nothing is saved until there is a copy of the older Clawban's files."
+        .NotKept => "Nothing is saved until there is a copy of your files as they were."
     }
 }
 
@@ -152,7 +152,7 @@ priv fn Held.back_up(h: Held) needs { std.sys.Fs, std.sys.Random, files.Notes } 
         if is_changed { h.keep_copy(if is_good { "workspace.changed-" } else { "workspace.unreadable-" }, was, base.Moment.at(modified))? }
         return
     }
-    // Boards of an older Clawban stay somebody else's in the backup, so a start with that put in their place is a first one again.
-    let saved = if h.folder.has_note(BOARDS, files.Notes.hash(was)) { try h.folder.save_noted(BACKUP, was) } else { try h.folder.save(BACKUP, was) }
+    // Boards of an older Clawban stay somebody else's in the backup. A start with either put in their place is a first one again.
+    let saved = if h.folder.has_note(BOARDS, files.Notes.hash(was)) { try h.folder.save_noted(BACKUP, was, .Some(as_backup(was))) } else { try h.folder.save(BACKUP, was) }
     if saved.is_err() && is_changed { h.keep_copy("workspace.changed-", was, base.Moment.at(modified))? }
 }
