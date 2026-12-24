@@ -181,6 +181,40 @@ test "an agent starts without a worktree only where the user chose the project's
     }
 }
 
+test "a quick task's own place counts, and an agent sets there only what it may set on a card" {
+    // Whether the board's project works in its folder, what the task names, whether it goes without a worktree, and what an agent hears.
+    let own: str = "p-2"
+    let cases: Vec<(bool, Vec<data.CardEdit>, Option<bool>, str)> = [
+        (false, [.T3(.Some(a_folder(own, false)))], .None, ""), (true, [.T3(.Some(a_folder("trail", true)))], .Some(false), "")
+        // The board's folder is fine, and the card's isn't.
+        (true, [.T3(.Some(a_folder(own, false)))], .Some(false), ONLY_FOLDER.clone()), (true, [.T3(.Some(a_folder(own, true)))], .None, ONLY_FOLDER.clone())
+        (false, [.T3(.Some(a_folder("trail", true)))], .None, ONLY_FOLDER.clone()), (true, [.PrLabels(.Some(["bug"]))], .None, ONLY_THE_USER.clone())
+        (true, [.Rex(.Some(a_rex_folder("shed", false)))], .None, ONLY_THE_USER.clone()), (true, [.T3(.Some(a_folder("trail", true))), .PrLabels(.None)], .None, ONLY_THE_USER.clone())
+    ]
+    for (has, edits, worktree, wanted) in cases {
+        let w: data.Workspace = shared_garden()
+        w.boards[0].value.t3 = .Some(json.keep(a_folder("trail", has)))
+        for by in agents() {
+            let one: data.Workspace = w.clone()
+            assert run(mut one, a_task(edits, .None, worktree), by) == wanted
+        }
+        let theirs: data.Workspace = w.clone()
+        let heard: str = run(mut theirs, a_task(edits, .None, worktree), .User)
+        assert heard != ONLY_FOLDER && heard != ONLY_THE_USER
+    }
+}
+
+test "while Rex is turned off the place of the quick task says whether it goes there, and not the board's" {
+    let off: str = "Rex is turned off in Settings, so nobody can be started there. Nothing was started."
+    for (board_in_rex, card_in_rex) in [(true, true), (true, false), (false, true), (false, false)] {
+        let w: data.Workspace = shared_garden()
+        if board_in_rex { w.boards[0].value.rex = .Some(json.keep(a_rex_folder("trail", false))) } else { w.boards[0].value.t3 = .Some(json.keep(a_folder("trail", false))) }
+        let place: data.CardEdit = if card_in_rex { .Rex(.Some(a_rex_folder("shed", false))) } else { .T3(.Some(a_folder("p-2", false))) }
+        let why: str = run(mut w, a_task([place], .None, .None), .User)
+        assert if card_in_rex { why == off } else { why == "" }
+    }
+}
+
 test "while Rex is turned off nobody is asked to start there, so no card is made and nothing follows" {
     let garden: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
     let off: str = "Rex is turned off in Settings, so nobody can be started there. Nothing was started."
