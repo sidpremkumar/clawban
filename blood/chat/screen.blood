@@ -35,6 +35,8 @@ pub enum Out {
     LeaveFile { id: u64 }
     /// They want to pick files for this chat: `Screen.attach` takes them.
     PickFiles { chat: str }
+    /// They pressed the microphone at this chat's box, or gave the dictation up. `Screen.said` takes the words.
+    Voice { chat: str, what: kit.composer.VoicePress }
     /// Which drawn pages are in view, whenever that changes: none once the chat leaves the screen, but it can't tell that a panel closed.
     Drew { chat: str, all: Vec<Drawing> }
     /// Something was pressed on the frame of one.
@@ -90,8 +92,10 @@ pub enum In {
     Uncopy { id: u64 }
     /// The user wants to pick files.
     Attach
+    Voice { what: kit.composer.VoicePress }
     Pick { ix: u64 }
-    Own { what: kit.FieldIn }
+    /// `of` is the field it was typed in, from `own_key`: what was meant for another question is dropped.
+    Own { what: kit.FieldIn, of: str = "" }
     Reply
     Aside { on: bool }
     /// The message that may not have arrived goes back into the box.
@@ -126,6 +130,8 @@ pub struct Screen {
     id: ui.Id
     /// The scope around `draw_foot`, when the app has something of its own between the two.
     pub foot: Option<ui.Id> = .None
+    /// How dictation stands for the open chat. The app says it.
+    pub voice: kit.composer.Voice = .Off
     sizes: kit.text.Sizes = kit.text.Sizes {}
     outs: Vec<Out> = []
     /// Where the list is in the window.
@@ -438,6 +444,7 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
             // Whatever Return waited for, it was with this file.
             let _ = s.talks[now].draft.copied(id, .None)
         }
+        .Voice { what } => s.outs.push(.Voice { chat: s.talks[now].key.clone(), what })
         .Attach => s.outs.push(.PickFiles { chat: s.talks[now].key.clone() })
         .Pick { ix } => {
             let many = if s.talks[now].waiting() is .Some(at) { s.talks[now].items[at].body is .Question { many: true, .. } } else { false }
@@ -446,7 +453,8 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
             if many && !was.contains(ix) { s.talks[now].picked.push(ix) }
             s.talks[now].own = ui.TextField {}
         }
-        .Own { what } => match what {
+        .Own { of, .. } if of != "" && of != s.own_key() => {}
+        .Own { what, .. } => match what {
             .Change { change } => {
                 let _ = s.talks[now].own.apply_change(change)
                 if s.talks[now].own.value != "" { s.talks[now].picked = [] }
@@ -457,7 +465,7 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
         .Reply => s.reply()
         .Set { key } => s.outs.push(.Set { chat: s.talks[s.now].key.clone(), key })
         .Aside { on } => s.talks[now].aside = on
-        .TakeBack => if s.talks[now].doubted() is .Some(id) { s.talks[now].take_back(id) }
+        .TakeBack => if s.talks[now].doubted() is .Some(id) && s.talks[now].drop_sent(id) is .Some((text, pictures)) { s.give_shown(now, text, pictures.clone()) }
         .Queue { item, what } => s.queue(item, what)
         .Picture { path, image, w, h, ms } => {
             let known = s.talks[now].size_of(path)
@@ -558,13 +566,15 @@ fn Screen.show(mut s: Screen, ix: u64) {
     s.talks[s.now].sel = Selection {}
     s.focused = .None
     s.now = ix
+    // Whoever left while older ones were on their way gets none, so they are asked for anew.
+    s.talks[ix].asked_older = false
     // A picture that both show isn't asked for again, so its size goes along.
     for p in s.pixels { if p.w > 0.0 { let _ = s.talks[ix].pictures.insert(p.path.clone(), (p.w, p.h)) } }
     s.offers.look_again(mut s.talks[s.now].draft)
 }
 
 /// Says why something doesn't go with the message, over its box and aloud.
-priv fn Screen.troubles(mut s: Screen, ix: u64, why: str) {
+fn Screen.troubles(mut s: Screen, ix: u64, why: str) {
     s.talks[ix].trouble = why.clone()
     s.outs.push(.Say { text: why.clone(), urgent: true })
 }
@@ -632,7 +642,7 @@ priv fn Screen.send(mut s: Screen, now: u64, steer: bool) {
         // One that waits is another message, also with the same words, and its place is no place in the chat.
         if i.waits { s.talks[now].found.push(i.id.clone()) } else if !s.talks[now].sent.any({ m => m.id == i.id }) { after = i.id.clone() }
     }
-    s.talks[now].sent.push(Sent { id: id.clone(), after })
+    s.talks[now].sent.push(Sent { id: id.clone(), after, is_blind: !s.talks[now].is_known })
     s.talks[now].put(Item { id: id.clone(), body: .Words { who: .You, text: text.clone(), pictures: pictures.clone() } })
     s.talks[now].scroll.to_end()
     s.talks[now].aside = false

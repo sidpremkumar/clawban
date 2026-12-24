@@ -88,3 +88,26 @@ test "when nobody knows whether a message was taken back, it stays and says so u
         same(a.words(), "On it|Light the lamp")
     }
 }
+
+test "Take back gives the words as they were shown, and says when something that looked like a secret isn't among them" {
+    for (shown, back, says) in [
+        ("Light the lamp", "Light the lamp", ""), ("Use [REDACTED] for it", "Use [REDACTED] for it", LEFT_OUT), ("[REDACTED]", "", ONLY_SECRET)
+        (" [REDACTED PEM PRIVATE KEY]\n[REDACTED]", "", ONLY_SECRET)
+    ] {
+        for (went, typed_since) in [(Went.Did, ""), (.Did, "And more"), (.Unsure, ""), (.Unsure, "And more")] {
+            let (a, w) = waiting()
+            a.s.talks[0].show([words("m0", .Agent, "On it"), queued("q1", shown)], false)
+            heard(mut a, mut w, .Queue { item: "q1", what: .TakeBack })
+            typed(mut a, mut w, typed_since)
+            a.outs.clear()
+            a.s.queue_went(TALK, "q1", went)
+            // When nobody knows, the user takes the words back themselves.
+            if went is .Unsure { a.s.talks[0].show([words("m0", .Agent, "On it")], false); assert a.s.talks[0].trouble == ""; heard(mut a, mut w, .TakeBack) }
+            a.frame(mut w)
+            std.test.assert_eq("$shown: the box", a.s.talks[0].draft.markdown(), "$back${if back == "" || typed_since == "" { "" } else { "\n\n" }}$typed_since")
+            std.test.assert_eq("$shown: what is said", a.s.talks[0].trouble, says)
+            assert says == "" || read_out(w).contains(says) && a.outs.any({ o => o is .Say { text, .. } && text == says })
+            assert a.sent() == 0
+        }
+    }
+}

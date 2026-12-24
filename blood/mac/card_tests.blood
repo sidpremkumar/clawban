@@ -258,3 +258,67 @@ test "a card's menu has its agent looked at now" {
     r.does_page(.Act { act: .Wish(.Look) })
     assert [command.clone() for (_, command) in r.commands()] == [data.Command.Agent(.LookAgain { thread: chat_of("agent") })]
 }
+
+test "a typed answer is in the file and back in its field after a restart, and nothing typed for a secret, an approval or a link ever is" {
+    for kind in [data.RequestKind.Question, .Secret, .Approval, .Link] {
+        let r = with_card(asked(kind))
+        r.answers_page("made-up words")
+        let is_plain = kind == .Question
+        assert std.json.encode(r.a.work()).contains("made-up words") == is_plain
+        let next = rig()
+        next.a.restore(recover.Start { work: r.a.work() })
+        next.page(boards(2))
+        next.shows(harbour())
+        next.opens_card(21)
+        // At first nobody knows what its agent waits with.
+        let page = page_of(21, "Paint the pier", asked(kind))
+        next.card(data.CardPage { requests: [], ..page.clone() })
+        assert std.json.encode(next.a.work()).contains("made-up words") == is_plain
+        let _ = next.commands()
+        next.card(page)
+        assert next.a.window.card.screen.has_answer("made-up words") == is_plain && next.says("made-up words") == is_plain && next.commands().is_empty()
+    }
+}
+
+/// The pages with one agent on board 1 that waits, or not any more. What it asks may not be known yet.
+priv fn Rig.has_agent(mut r: Rig, waits: bool, asks: Vec<data.Request>) {
+    let p = board_page(1, true)
+    let row = data.CardRow { can_chat: true, needs: if waits { .Some(.Answer) } else { .None }, ..p.cards[0].clone() }
+    p.cards = [row.clone()]
+    r.shows(p)
+    let page = page_of(9, row.title, asked(.Question))
+    if !waits && page.card.agent is .Some(agent) { page.card.agent = .Some(json.keep(data.Agent { status: .Running, waiting_request: .None, ..agent.value.clone() })) }
+    r.card(data.CardPage { requests: asks.clone(), row: row.clone(), ..page })
+    r.page(.Bridge(if waits { [data.BridgeRow { blocking: true, board: number(1), board_name: "Board 1", what: .Card { row, requests: asks.clone() } }] } else { [] }))
+}
+
+test "from the first page after a start a typed answer is kept on the card, in the inbox and on the Bridge while its agent waits, and goes once it is read that it doesn't" {
+    let of: fn(Rig, str) -> str = { r, place => match place { "card" => r.a.window.card.unsent(), "inbox" => r.a.window.inbox.screen.unsent(), _ => r.a.window.bridge.unsent() } }
+    for place in ["card", "inbox", "bridge"] {
+        let begins: fn(mut Rig, bool) = { mut r, waits =>
+            r.page(boards(2))
+            r.has_agent(waits, [])
+            r.opens_card(9)
+            r.has_agent(waits, [])
+        }
+        let r = rig()
+        begins(mut r, true)
+        r.has_agent(true, asked(.Question))
+        match place {
+            "card" => r.answers_page("made-up words")
+            "inbox" => r.fills(agent_key(), "k", "made-up words")
+            _ => r.hear(.Bridge { what: .Form { key: "${number<base.of.Board>(1).text()}-agent-${number<base.of.Card>(9).text()}", ask: "k", what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up words" } } } } })
+        }
+        std.test.assert_eq("$place: typed", of(r, place).contains("made-up words"), true)
+        for waits in [true, false] {
+            let next = rig()
+            next.a.restore(recover.Start { work: r.a.work() })
+            // The boards as they are in the file. Nobody has read the agent yet, and that can take a while.
+            begins(mut next, true)
+            std.test.assert_eq("$place: first page", of(next, place).contains("made-up words"), true)
+            next.has_agent(waits, if waits { asked(.Question) } else { [] })
+            std.test.assert_eq("$place, $waits: read", of(next, place).contains("made-up words"), waits)
+            assert next.a.window.orders.view_of().all({ one => !(one is .Act { command: .Agent(.Answer { .. }), .. }) })
+        }
+    }
+}

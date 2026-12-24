@@ -143,6 +143,25 @@ test "a page asks Grafana through the engine, and hears what came of it, also wh
     assert r.told().contains("Nobody answered.")
 }
 
+test "a canvas that was left before Grafana answered asks again when it comes back" {
+    let r = at_canvas()
+    r.asks_grafana(7)
+    let first = r.questions()
+    assert first.any({ q => q.1 == asks_tide() })
+    for id in ["quay", "reef"] {
+        r.does_there(.Go(cv(id)))
+        r.has_page(id)
+        r.hear(.Page { slot: CANVAS_SLOT, it: .Loaded { height: 900.0 } })
+    }
+    let _ = (r.questions(), r.told())
+    r.asks_grafana(8)
+    let again = r.questions().filter({ q => q.1 == asks_tide() })
+    std.test.assert_eq("asked once more", again.len(), 1)
+    r.came(.Fresh { n: again[0].0, it: .Ok(data.Held { read: asks_tide(), revision: 60, page: .Query(data.Series { columns: ["time", "height"], rows: [], timed: true }) }) })
+    let said = r.told()
+    assert said.contains("\"id\":8") && !said.contains("\"id\":7")
+}
+
 test "a canvas that can't be read says why in its place, and Try Again has it read again" {
     let r = at_canvas()
     r.press("Map quay")

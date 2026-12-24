@@ -221,6 +221,19 @@ test "a look that failed is made again although T3 is quiet" {
     }
 }
 
+test "an agent that waited for an answer still does while T3 doesn't answer, can't read it, or knows no thread for a moment" {
+    let waits: Vec<data.Agent> = [data.Agent { pending_request_count: 1, waiting_request: .Some("Which bed?"), ..an_agent(t, .Waiting) } for t in ["t-1", "t-2"]]
+    let no: outside.Failed = outside.Failed { fault: .Unreachable, why: "T3 is starting." }
+    let moments: Vec<(Vec<str>, Vec<data.Agent>)> = [(["agents.look"], waits.clone()), (["agents.sees t-1", "agents.sees t-2"], waits.clone()), ([], [])]
+    for (fails, there) in moments {
+        let known: outside.Known = outside.Known { agents: there.clone(), fails: [(one.clone(), no.clone()) for one in fails] }
+        provide { std.sys.Clock.Test } {
+            let m: Morning = sleep_through(Night { boards: boards(waits), ends_s: 60 }, known, true)
+            assert m.count("agents.look") > 0 && !noticed(m).any({ one => one is .Agent { .. } })
+        }
+    }
+}
+
 test "an agent that can't be read is asked again at its turn or when T3 has news of it, and the other one goes on" {
     let (works, done): (data.Agent, data.Agent) = (an_agent("t-1", .Running), an_agent("t-2", .Completed))
     let news_at_10: Vec<outside.AgentNews> = [quiet(1, [])[0].clone(), quiet(1, [])[0].clone(), outside.AgentNews { stamp: "x", threads: .Some([done.thread_id.clone()]) }]

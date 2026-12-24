@@ -119,10 +119,10 @@ fn with_cards(boards: data.Workspace, board: base.Id<base.of.Board>, rows: Vec<d
 /// or once the engine is gone.
 fn sweep(board: base.Id<base.of.Board>, picks: Vec<data.SweepPick>, by_user: bool) -> Result<data.Swept, outside.Failed> needs { Reach } fails { data.Gone } {
     if !by_user { return .Err(failed(.Refused, "Only the user takes worktrees away.")) }
-    let .Some(boards) = boards_now()? else { return .Err(failed(.NotReady, NO_BOARDS)) }
-    let i: u64 = boards.boards.find_index({ b => b.value.id == board }) ?? return .Err(failed(.NotFound, "That board no longer exists."))
-    let allowed: Option<str> = if boards.boards[i].value.rex is .Some(rex) { rex.value.allowed() } else { .None }
-    let known: Map<str, Vec<data.Pull>> = match (try pulls_by_path(places(boards.boards[i].value))) { .Ok(all) => all.clone(), .Err(why) => return .Err(why.clone()) }
+    let .Some(found) = data.of_boards({ boards => board_now(boards, board) })? else { return .Err(failed(.NotReady, NO_BOARDS)) }
+    let .Some(own) = found else { return .Err(failed(.NotFound, "That board no longer exists.")) }
+    let allowed: Option<str> = if own.rex is .Some(rex) { rex.value.allowed() } else { .None }
+    let known: Map<str, Vec<data.Pull>> = match (try pulls_by_path(places(own))) { .Ok(all) => all.clone(), .Err(why) => return .Err(why.clone()) }
     let (out, stopped): (data.Swept, bool) = (data.Swept {}, false)
     for pick in picks {
         let stays: Option<str> = if stopped { .Some("The sweep stopped before it.") } else if known.lookup(pick.path).is_none() { .Some("It isn't a worktree of this board's repository.") } else {
@@ -149,6 +149,11 @@ fn sweep(board: base.Id<base.of.Board>, picks: Vec<data.SweepPick>, by_user: boo
     .Ok(out)
 }
 
+priv fn board_now(boards: data.Workspace, board: base.Id<base.of.Board>) -> Option<data.Board> {
+    for b in boards.boards { if b.value.id == board { return .Some(b.value.clone()) } }
+    .None
+}
+
 /// Only what is among a board's own may go, whatever path was sent: each worktree of its repositories, with the known pull requests.
 priv fn pulls_by_path(folders: Vec<str>) -> Map<str, Vec<data.Pull>> needs { outside.Repos, outside.GitHub } fails { outside.Failed } {
     let known: Map<str, Vec<data.Pull>> = Map.new()
@@ -164,8 +169,8 @@ priv fn pulls_by_path(folders: Vec<str>) -> Map<str, Vec<data.Pull>> needs { out
 /// doesn't count, as its agent was just let go; if its app still has it at work, it counts all the same. A folder above it may be a link, so it is
 /// looked for by the path given and by the one that leads to. When it can't be told, it fails.
 fn kept_by_agent(path: str, settled: Option<base.Id<base.of.Card>> = .None) -> Result<Option<str>, outside.Failed> needs { Reach } fails { data.Gone } {
-    let .Some(boards) = boards_now()? else { return .Err(failed(.NotReady, NO_BOARDS)) }
-    match (try who_has_now(on_cards(boards, settled), path)) {
+    let .Some(cards) = data.of_boards({ boards => on_cards(boards, settled) })? else { return .Err(failed(.NotReady, NO_BOARDS)) }
+    match (try who_has_now(cards, path)) {
         .Ok(who) => .Ok(who.clone())
         .Err(why) => .Err(outside.Failed { fault: why.fault, why: "Whether an agent works in it isn't known: ${why.why}", quoted: why.quoted.clone() })
     }

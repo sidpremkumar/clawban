@@ -1,70 +1,96 @@
-/// Telling Claude Code, Codex and Antigravity about Clawban's bridge, and taking it out again. Claude Code does it itself, when it is
-/// asked to. The other two have a file each, in which only our own entry changes. The bridge's path is all that is written there: the
-/// token stays in our folder.
+/// Telling Claude Code, Codex and Antigravity about Clawban's bridge or Hex's MCP server, and taking it out again. Claude Code does it
+/// itself, when it is asked to. The other two have a file each, in which only that entry changes. The program's path is all that is
+/// written there: the token stays in our folder.
 namespace mcp
 
-/// What Clawban is called among a command line's servers.
-const NAME: str = "clawban"
+/// What stands in the settings of a command line: the name among its servers, what it starts, and with what. Without a `program`, which
+/// isn't on this Mac then, it can only be found and taken out.
+struct Entry { name: str, program: str, args: Vec<str> = [] }
+
+/// `raw` is a list as JSON or TOML has it. Clawban's own entry says nothing of arguments, and leaves those that somebody wrote there.
+fn Entry.has_args(e: Entry, raw: str) -> bool { e.args.is_empty() || (std.json.decode<Vec<str>>(raw.replace("'", "\"")) ?? []) == e.args }
+/// Hex's may also go by its name alone, as its own words tell people to write it.
+priv fn Entry.is_it(e: Entry, runs: str) -> bool { runs == e.program || !e.args.is_empty() && runs == e.name }
 const JSON_SERVERS: str = "mcpServers"
 /// Claude Code takes a while to start.
 const CLAUDE_MS: u64 = 60_000
+/// The most characters of what it prints that anybody sees, on one line.
+const CLAUDE_SAYS: u64 = 300
 
 /// `bridge` is the whole path of the one in the installed app. `.None` in a development build, which is added nowhere: it neither
 /// reads nor runs anything then.
 pub struct Registration { pub bridge: Option<str>, pub home: str }
 
 pub layer Registered(all: Registration): outside.AgentTools needs { outside.Others, outside.Programs } {
-    fn tools(cli: data.RexCli) -> data.ToolsState fails { outside.Failed } { all.state(cli)? }
-    fn set_tools(cli: data.RexCli, on: bool) fails { outside.Failed } {
-        let bridge: str = all.program()?
-        if cli == .Claude { all.tell_claude(bridge, on)? } else { all.change(cli, bridge, on)? }
+    fn tools(cli: data.RexCli, of: data.McpServer) -> data.ToolsState fails { outside.Failed } {
+        let e: Entry = all.entry(of)?
+        let stands: data.ToolsState = all.state(cli, e)?
+        if e.program.is_empty() && stands != .Installed { fail no_hex() }
+        stands
     }
+    fn set_tools(cli: data.RexCli, of: data.McpServer, on: bool) fails { outside.Failed } {
+        let e: Entry = all.entry(of)?
+        if on && e.program.is_empty() { fail no_hex() }
+        // Clawban's own entry goes through a link, as it always did, and Hex's through none.
+        if cli == .Claude { all.tell_claude(e, on)? } else { all.change(cli, e, on, if of == .Hex { all.home } else { "" })? }
+    }
+    fn tool_files(cli: data.RexCli) -> Vec<str> { [if path.starts_with("${all.home}/") { "~${path[all.home.len()..]}" } else { path.clone() } for path in all.files(cli)] }
 }
 
+priv fn no_hex() -> outside.Failed { refused("Hex wasn't found on this Mac.") }
 priv fn refused(why: str) -> outside.Failed { outside.Failed { fault: .Refused, why: why.clone() } }
 
-priv fn Registration.program(r: Registration) -> str fails { outside.Failed } {
-    let .Some(path) = r.bridge else { fail refused("Only the installed Clawban is added to agents' command lines, not a development build.") }
-    if !path.starts_with("/") || std.bytes.of_str(path).any({ b => b < 32 || b == 127 }) { fail refused("The path of Clawban's bridge can't be written into a settings file.") }
-    path.clone()
+/// A development build changes no settings but its own, so not Hex's entry either.
+priv fn Registration.entry(r: Registration, of: data.McpServer) -> Entry needs { outside.Programs } fails { outside.Failed } {
+    let .Some(bridge) = r.bridge else { fail refused("Only the installed Clawban changes agents' command lines, not a development build.") }
+    let e: Entry = match of {
+        .Clawban => Entry { name: "clawban", program: bridge.clone() }
+        .Hex => Entry { name: "hex", program: outside.Programs.find("hex") ?? "", args: ["mcp"] }
+    }
+    if of == .Hex && e.program.is_empty() { return e }
+    if !e.program.starts_with("/") || std.bytes.of_str(e.program).any({ b => b < 32 || b == 127 }) { fail refused("The path of ${if of == .Hex { "Hex" } else { "Clawban's bridge" }} can't be written into a settings file.") }
+    e
 }
 
 fn Registration.file(r: Registration, cli: data.RexCli) -> str { "${r.home}/${match cli { .Claude => ".claude.json", .Codex => ".codex/config.toml", .Agy => ".gemini/config/mcp_config.json" }}" }
 
-priv fn Registration.state(r: Registration, cli: data.RexCli) -> data.ToolsState needs { outside.Others, outside.Programs } fails { outside.Failed } {
-    let bridge: str = r.program()?
+priv fn Registration.files(r: Registration, cli: data.RexCli) -> Vec<str> needs { outside.Others } { if cli == .Claude { [one.file.clone() for one in r.claudes()] } else { [r.file(cli)] } }
+
+priv fn Registration.state(r: Registration, cli: data.RexCli, e: Entry) -> data.ToolsState needs { outside.Others, outside.Programs } fails { outside.Failed } {
     if outside.Programs.find(cli.word()).is_none() { return .NoProgram }
-    let files: Vec<str> = if cli == .Claude { [one.file.clone() for one in r.claudes()] } else { [r.file(cli)] }
     let has: Vec<Option<str>> = []
-    for path in files { has.push(command_in(path, cli, outside.load_text(path)? ?? "")?) }
-    if has.any({ one => one.is_some() && one != .Some(bridge.clone()) }) { .Elsewhere } else if has.any({ one => one.is_none() }) { .Missing } else { .Installed }
+    for path in r.files(cli) { has.push(command_in(path, cli, outside.load_text(path)? ?? "", e)?) }
+    if e.program.is_empty() { return if has.any({ one => one.is_some() }) { .Installed } else { .Missing } }
+    if has.any({ one => if one is .Some(runs) { !e.is_it(runs) } else { false } }) { .Elsewhere } else if has.any({ one => one.is_none() }) { .Missing } else { .Installed }
 }
 
 // The files.
 
-priv fn command_in(path: str, cli: data.RexCli, text: str) -> Option<str> fails { outside.Failed } { try { if cli == .Codex { codex_command(text)? } else { json_command(text)? } } catch { Odd { why } => fail outside.unfit(path, why) } }
+priv fn command_in(path: str, cli: data.RexCli, text: str, e: Entry) -> Option<str> fails { outside.Failed } { try { if cli == .Codex { codex_command(text, e)? } else { json_command(text, e)? } } catch { Odd { why } => fail outside.unfit(path, why) } }
 
-priv fn Registration.change(r: Registration, cli: data.RexCli, bridge: str, on: bool) needs { outside.Others } fails { outside.Failed } {
+priv fn Registration.change(r: Registration, cli: data.RexCli, e: Entry, on: bool, within: str) needs { outside.Others } fails { outside.Failed } {
     let path: str = r.file(cli)
-    let was: Option<str> = outside.load_text(path)?
+    let was: Option<str> = outside.load_text(path, within)?
     if was.is_none() && !on { return }
     let text: str = was.clone() ?? ""
     try {
         if on {
-            let now: str = with_entry(cli, text, bridge)?
+            let now: str = with_entry(cli, text, e)?
             if was == .Some(now.clone()) { return }
             outside.Others.make_folder(std.path.parent(path) ?? "/", r.home)?
-            outside.write_back(path, was, now)?
+            outside.write_back(path, was, now, within)?
         } else {
-            let now: str = if cli == .Codex { codex_without(text)? } else { json_without(text)? }
-            // When it is still what putting ours in made of the copy, that is the copy, with an empty object that was there before.
-            if now != text && outside.before_us(path) is .Some(old) && (with_entry(cli, old, bridge) ?? "") == text { now = old.clone() }
-            outside.write_back(path, was, now)?
+            let now: str = if cli == .Codex { codex_without(text, e.name)? } else { json_without(text, e.name)? }
+            let there: Entry = if e.program.is_empty() { Entry { program: command_in(path, cli, text, e)? ?? "", ..e.clone() } } else { e.clone() }
+            // When it is still what putting ours in made of the copy, that is the copy, with an empty object that was there before. Not when
+            // the entry was in there already and was only repaired: it would be back.
+            if now != text && outside.before_us(path, within) is .Some(old) && (with_entry(cli, old, there) ?? "") == text && command_in(path, cli, old, there)?.is_none() { now = old.clone() }
+            outside.write_back(path, was, now, within)?
         }
     } catch { Odd { why } => fail refused("Clawban left $path alone: $why."), _ => ? }
 }
 
-priv fn with_entry(cli: data.RexCli, text: str, bridge: str) -> str fails { Odd } { if cli == .Codex { codex_with(text, bridge)? } else { json_with(text, bridge)? } }
+priv fn with_entry(cli: data.RexCli, text: str, e: Entry) -> str fails { Odd } { if cli == .Codex { codex_with(text, e)? } else { json_with(text, e)? } }
 
 /// The object in `text`. A file with nothing in it counts as an empty one.
 priv fn root_in(text: str) -> (str, json.Node) fails { Odd } {
@@ -80,28 +106,34 @@ priv fn object_under(of: json.Node, key: str) -> Option<json.Node> fails { Odd }
     .Some(found)
 }
 
-fn json_command(text: str) -> Option<str> fails { Odd } {
-    let (_, root) = root_in(text)?
+fn json_command(text: str, e: Entry) -> Option<str> fails { Odd } {
+    let (now, root) = root_in(text)?
     let .Some(servers) = root.get(JSON_SERVERS) else { return .None }
-    let .Some(entry) = servers.get(NAME) else { return .None }
+    let .Some(entry) = servers.get(e.name) else { return .None }
+    if !e.has_args(if entry.get("args") is .Some(args) { now[args.start..args.end].clone() } else { "" }) { return .Some("") }
     .Some(if entry.get("command") is .Some(command) { command.text() } else { "" })
 }
 
-fn json_with(text: str, program: str) -> str fails { Odd } {
-    let (now, root) = root_in(text)?
-    let value: str = std.json.encode<str>(program)
-    let entry: str = "{\"command\":$value}"
-    let .Some(servers) = object_under(root, JSON_SERVERS)? else { return json.add(now, root, .Some(JSON_SERVERS), "{\"$NAME\":$entry}") }
-    let .Some(ours) = object_under(servers, NAME)? else { return json.add(now, servers, .Some(NAME), entry) }
-    let .Some(old) = ours.get("command") else { return json.add(now, ours, .Some("command"), value) }
-    if old.text() == program { text.clone() } else { json.put(now, old.start, old.end, value) }
+fn json_with(text: str, e: Entry) -> str fails { Odd } {
+    if json_command(text, e)? == .Some(e.program.clone()) { return text.clone() }
+    if root_in(text)?.1.get(JSON_SERVERS) is .Some(servers) && servers.get(e.name) is .Some(entry) && entry.get("command").is_none() && ADDRESSES.any({ key => entry.get(key).is_some() }) { fail by_hand(e.name) }
+    let now: str = json_set(text, e, "command", std.json.encode<str>(e.program))?
+    if e.args.is_empty() { now } else { json_set(now, e, "args", std.json.encode(e.args))? }
 }
 
-fn json_without(text: str) -> str fails { Odd } {
+priv fn json_set(text: str, e: Entry, key: str, value: str) -> str fails { Odd } {
+    let (now, root) = root_in(text)?
+    let entry: str = "{\"$key\":$value}"
+    let .Some(servers) = object_under(root, JSON_SERVERS)? else { return json.add(now, root, .Some(JSON_SERVERS), "{\"${e.name}\":$entry}") }
+    let .Some(ours) = object_under(servers, e.name)? else { return json.add(now, servers, .Some(e.name.clone()), entry) }
+    if ours.get(key) is .Some(old) { json.put(now, old.start, old.end, value) } else { json.add(now, ours, .Some(key.clone()), value) }
+}
+
+fn json_without(text: str, name: str) -> str fails { Odd } {
     let (_, root) = root_in(text)?
     let .Some(servers) = root.get(JSON_SERVERS) else { return text.clone() }
     let all: Vec<json.Member> = servers.members()
-    for i in 0..all.len() { if all[i].key == NAME { return json.take_out(text, servers, i) } }
+    for i in 0..all.len() { if all[i].key == name { return json.take_out(text, servers, i) } }
     text.clone()
 }
 
@@ -119,15 +151,21 @@ priv fn Registration.claudes(r: Registration) -> Vec<Claude> needs { outside.Oth
 }
 
 /// Each of its settings is tried, whatever becomes of the other.
-priv fn Registration.tell_claude(r: Registration, bridge: str, on: bool) needs { outside.Others, outside.Programs } fails { outside.Failed } {
+priv fn Registration.tell_claude(r: Registration, e: Entry, on: bool) needs { outside.Others, outside.Programs } fails { outside.Failed } {
     let trouble: Vec<outside.Failed> = []
     for one in r.claudes() {
         try {
-            let has: Option<str> = command_in(one.file, .Claude, outside.load_text(one.file)? ?? "")?
-            if on && has == .Some(bridge.clone()) { continue }
+            let has: Option<str> = command_in(one.file, .Claude, outside.load_text(one.file)? ?? "", e)?
+            if on && has is .Some(runs) && e.is_it(runs) { continue }
             // It refuses to add what is there already.
-            if has.is_some() { one.told(["remove", "--scope", "user", NAME])? }
-            if on { one.told(["add", "--scope", "user", NAME, "--", bridge.clone()])? }
+            if has.is_some() { one.told(["remove", "--scope", "user", e.name.clone()])? }
+            if on {
+                let words: Vec<str> = ["add", "--scope", "user", e.name.clone(), "--", e.program.clone()]
+                for arg in e.args { words.push(arg.clone()) }
+                one.told(words) catch { no => fail if has.is_none() { no.clone() } else {
+                    outside.Failed { why: "${no.why} The old entry is out${if no.fault == .TimedOut { "." } else { ", and the new one isn't in." }}", ..no.clone() }
+                } }
+            }
         } catch { outside.Failed { fault, why, quoted } => trouble.push(outside.Failed { fault, why: "${one.name}: $why", quoted }) }
     }
     if trouble.is_empty() { return }
@@ -142,5 +180,5 @@ priv fn Claude.told(c: Claude, args: Vec<str>) needs { outside.Programs } fails 
     let ran: outside.Ran = outside.Programs.run(outside.Run { tool: "claude", args: all, env, timeout_ms: CLAUDE_MS }) catch {
         no => fail outside.Failed { why: if no.fault == .TimedOut { "Claude Code didn't answer in time. It may have changed them all the same." } else { no.why.clone() }, ..no.clone() }
     }
-    if ran.status != 0 { fail outside.Failed { fault: .Refused, why: "Claude Code didn't change them.", quoted: "${ran.errors}${ran.output}".trim().clone() } }
+    if ran.status != 0 { fail outside.Failed { fault: .Refused, why: "Claude Code didn't change them.", quoted: base.in_a_line(base.start_of("${ran.errors}\n${ran.output}", CLAUDE_SAYS)) } }
 }

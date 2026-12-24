@@ -129,10 +129,15 @@ test "tools and thoughts are entries too, a call has its result, and a long text
     assert [(item.id.clone(), item.text.clone(), item.state, item.body.clone()) for item in all] == wants && all.all({ item => item.by == .Agent })
     for (name, input, kind, text) in [
         ("Read", r#"{"file_path":"b"}"#, data.ChatTool.Search, "Read `b`"), ("Grep", "{}", .Search, "Searched for `Grep`"), ("WebFetch", r#"{"url":"u"}"#, .Web, "Opened `u`")
-        ("Task", r#"{"description":"Look"}"#, .Subagent, "Asked a subagent: `Look`"), ("New", r#"{"command":"x"}"#, .Other, "Used `New`")
+        ("Bash", r#"{"command":" "}"#, .Command, "Ran `Bash`"), ("Task", r#"{"description":"Look"}"#, .Subagent, "Asked a subagent: `Look`"), ("New", r#"{"command":"x"}"#, .Other, "Used `New`")
     ] {
-        let got = call(name, std.json.Value.parse(input)?)
+        let got = call(secrets, name, std.json.Value.parse(input)?)
         assert got.0 == kind && got.1 == text
+    }
+    // Lines of several lengths.
+    for before in [80u64, 86, 93] {
+        let ran = said_in(secrets, [line("z", "assistant", "[{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{\"command\":\"curl ${"a ".repeat(before)}AKIAIOSFODNN7EXAMPLE and more\"}}]")])
+        assert ran.len() == 1 && ran[0].text.starts_with("Ran `curl a a") && !ran[0].text.contains("AKIA")
     }
     let long = said_in(secrets, [line("y", "assistant", "\"${"é".repeat(6_010)}\"")])
     assert long[0].text == "${"é".repeat(6_000)}\n… (10 more characters)"

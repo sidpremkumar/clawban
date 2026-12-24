@@ -15,7 +15,7 @@ pub struct SetUp {
     pub clove: Map<str, bool> = Map.new()
 }
 
-pub bundle SetsUp = { outside.Accounts, outside.Desktop, outside.Secrets, outside.RexHooks, outside.AgentTools, outside.Repos }
+pub bundle SetsUp = { outside.Accounts, outside.Desktop, outside.Secrets, outside.RexHooks, outside.AgentTools, outside.Repos, outside.Dictation }
 
 const SECRETS: [str; 4] = [data.LINEAR_KEY, data.LINEAR_SIGN_IN, data.GRAFANA_TOKEN, data.T3_TOKEN]
 /// Longer than any key, and short enough for a header.
@@ -24,14 +24,17 @@ const LONGEST_KEY: u64 = 4_096
 const NOWHERE: str = "?"
 
 /// Whether it is for `set_up`. Such a command never comes to the owner, so neither it nor its answer is in a file.
-fn is_set_up(what: data.AppCommand) -> bool { what is .SetSecret { .. } || what is .SignIn || what is .EndSignIn || what is .Recheck { .. } || what is .T3 { .. } || what is .ConnectT3 || what is .ConfirmGrafana { .. } || what is .Tools { .. } || what is .AddRepo { .. } || what is .FindSetting { .. } || what is .FetchIcon { .. } }
+fn is_set_up(what: data.AppCommand) -> bool { what is .SetSecret { .. } || what is .SignIn || what is .EndSignIn || what is .Recheck { .. } || what is .T3 { .. } || what is .ConnectT3 || what is .ConfirmGrafana { .. } || what is .Tools { .. } || what is .Dictate { .. } || what is .AddRepo { .. } || what is .FindSetting { .. } || what is .FetchIcon { .. } }
+
+/// Whether the user has these on.
+@derive(Copy, Eq) pub struct Uses { pub rex: bool, pub hex: bool }
 
 /// For the worker who does it. `home` is the data folder, and `signing_in` is the one that the live `outside.Accounts` looks at too.
-pub shareable service SettingUp { fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses_rex: bool); }
+pub shareable service SettingUp { fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses: Uses); }
 
 pub layer InSettingUp(desk: std.sync.Sink<Question>, bell: std.sys.Waker, home: str, signing_in: Shared<std.sync.Mutex<SignIns>>): SettingUp needs { SetsUp, Finds, Fetches, Passes } {
-    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses_rex: bool) {
-        let found: Result<SetUp, outside.Failed> = if what is .FindSetting { words } { try { SetUp { answer: find_setting(home, words)? } } } else if what is .FetchIcon { url } { try { SetUp { answer: fetch_icon(home, url)? } } } else { try set_up(what, grafana, repos, uses_rex, signing_in) }
+    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses: Uses) {
+        let found: Result<SetUp, outside.Failed> = if what is .FindSetting { words } { try { SetUp { answer: find_setting(home, words)? } } } else if what is .FetchIcon { url } { try { SetUp { answer: fetch_icon(home, url)? } } } else { try set_up(what, grafana, repos, uses, signing_in) }
         let came: Result<SetUp, data.Refused> = match found { .Ok(done) => .Ok(done), .Err(why) => .Err(refusal(why)) }
         // An engine that is gone needs no word of it.
         let _ = (try asked_of(desk, bell, .SetUp { change: change.clone(), came })).is_ok()
@@ -39,8 +42,8 @@ pub layer InSettingUp(desk: std.sync.Sink<Question>, bell: std.sys.Waker, home: 
 }
 
 /// `Server.came` saw to it that the user asks. What it gives goes to `Owner.has_set_up`. `grafana` is the address
-/// in the settings, `repos` the paths there, and `uses_rex` whether Rex is on.
-fn set_up(what: data.AppCommand, grafana: str, repos: Vec<str>, uses_rex: bool, signing_in: Shared<std.sync.Mutex<SignIns>>) -> SetUp needs { SetsUp } fails { outside.Failed } {
+/// in the settings, `repos` the paths there, and `uses` which of the two is on.
+fn set_up(what: data.AppCommand, grafana: str, repos: Vec<str>, uses: Uses, signing_in: Shared<std.sync.Mutex<SignIns>>) -> SetUp needs { SetsUp } fails { outside.Failed } {
     match what {
         .SetSecret { name, value } => {
             if !SECRETS[..].any({ known => known == name }) { fail not_that("Clawban keeps no secret of that name.") }
@@ -68,24 +71,40 @@ fn set_up(what: data.AppCommand, grafana: str, repos: Vec<str>, uses_rex: bool, 
             } else { note_address(address.trim())? }
             SetUp { answer: told_of([]), services: [outside.Accounts.stands(.Grafana)], ready: ready(), grafana_for: grafana_for() }
         }
-        // Every few minutes, so nothing is started that only Settings shows, and no Rex that the user doesn't use.
+        // Every few minutes, so nothing is started that only Settings shows, and no Rex or Hex that the user doesn't use.
         .Recheck { by_itself: .Some(true) } => {
-            let services: Vec<data.ServiceRow> = [outside.Accounts.stands(one) for one in [data.Service.T3, .Rex, .Linear, .Grafana] if uses_rex || one != .Rex]
+            let services: Vec<data.ServiceRow> = [outside.Accounts.stands(one) for one in [data.Service.T3, .Rex, .Linear, .Grafana, .Hex] if (uses.rex || one != .Rex) && (uses.hex || one != .Hex)]
             SetUp { answer: told_of([]), services, ready: ready(), grafana_for: grafana_for(), only_rex: .Some(has_only_rex()) }
         }
         .Recheck { .. } => {
             let needs: outside.Needs = outside.Accounts.needs()
             let services: Vec<data.ServiceRow> = [outside.Accounts.stands(one) for one in [data.Service.T3, .Linear, .Grafana]]
             services.push(needs.rex.clone())
+            let tools: Vec<data.ToolsRow> = [tools_row(cli, .Clawban) for cli in data.CLIS]
+            if uses.hex {
+                services.push(outside.Accounts.stands(.Hex))
+                for cli in data.CLIS { tools.push(tools_row(cli, .Hex)) }
+            }
             SetUp {
                 answer: told_of([]), services, needs: needs.rows.clone(), ready: ready(), grafana_for: grafana_for(), only_rex: .Some(has_only_rex())
-                hooks: [hook_row(cli) for cli in data.CLIS], tools: [tools_row(cli) for cli in data.CLIS]
+                hooks: [hook_row(cli) for cli in data.CLIS], tools
                 clove: in_clove(repos)
             }
         }
-        .Tools { cli, on } => {
-            outside.AgentTools.set_tools(cli, on)?
-            SetUp { answer: told_of([]), tools: [tools_row(cli)] }
+        .Tools { cli, on, of } => {
+            if of == .Hex && !uses.hex { fail not_that("Turn on Hex first.") }
+            outside.AgentTools.set_tools(cli, of, on)?
+            SetUp { answer: told_of([]), tools: [tools_row(cli, of)] }
+        }
+        .Dictate { what: .Start } => {
+            if !uses.hex { fail not_that("Turn on Hex first.") }
+            outside.Dictation.start()?
+            SetUp { answer: told_of([]) }
+        }
+        .Dictate { what: .Stop } => SetUp { answer: told_of([outside.Dictation.stop()?]) }
+        .Dictate { what: .Cancel } => {
+            outside.Dictation.cancel()?
+            SetUp { answer: told_of([]) }
         }
         .AddRepo { folder } => {
             let r: outside.Repo = outside.Repos.repo(folder)?
@@ -105,8 +124,9 @@ priv fn in_clove(repos: Vec<str>) -> Map<str, bool> needs { outside.Repos } {
     out
 }
 
-priv fn tools_row(cli: data.RexCli) -> data.ToolsRow needs { outside.AgentTools } {
-    match (try outside.AgentTools.tools(cli)) { .Ok(state) => data.ToolsRow { cli, state: .Some(state) }, .Err(why) => data.ToolsRow { cli, trouble: .Some(why.why.clone()) } }
+priv fn tools_row(cli: data.RexCli, of: data.McpServer) -> data.ToolsRow needs { outside.AgentTools } {
+    let files: Vec<str> = outside.AgentTools.tool_files(cli)
+    match (try outside.AgentTools.tools(cli, of)) { .Ok(state) => data.ToolsRow { cli, of, state: .Some(state), files }, .Err(why) => data.ToolsRow { cli, of, trouble: .Some(why.why.clone()), files } }
 }
 priv fn hook_row(cli: data.RexCli) -> data.HookRow needs { outside.RexHooks } {
     match (try outside.RexHooks.hook(cli)) { .Ok(state) => data.HookRow { cli, state: .Some(state) }, .Err(why) => data.HookRow { cli, trouble: .Some(why.why.clone()) } }

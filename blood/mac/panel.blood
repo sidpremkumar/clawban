@@ -87,7 +87,7 @@ fn Window.started(w: Window, n: u64) -> str {
     let .Some(one) = w.panel_asked.find({ one => one.0 == n }) else { return "" }
     let who = w.panel.brings(one.1)
     if who == "" { return "" }
-    "Started a new $who${if w.chats.given is .Some(given) && given.0 == n { " with your message" } else { "" }}"
+    "Started a new $who${if w.chats.given.any({ one => one.0 == n }) { " with your message" } else { "" }}"
 }
 
 /// How a command ended. True when it was the panel's and the panel says why.

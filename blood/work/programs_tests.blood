@@ -427,6 +427,15 @@ test "the end of a program is noticed at once, however short it is" {
     }
 }
 
+test "secrets are taken out before what was said last is shortened" {
+    let key = "-----BEGIN PRIVATE KEY-----\n${"abc\n".repeat(200)}"
+    for (words, wanted) in [("Bearer abcdefghijklmnop.1${" b".repeat(241)}", "Bearer [REDACTED]${" b".repeat(241)}"), (key.clone(), "[REDACTED PEM PRIVATE KEY]"), ("$key-----END PRIVATE KEY-----\nEnd", "End")] {
+        let said = std.bytes.Bytes.new()
+        said.push_str(words)
+        std.test.assert_eq("cut", last_lines(said, 1), wanted)
+    }
+}
+
 test "a flood is refused, much isn't, and input that nobody reads is no failure" {
     provide { Tests } {
         let h = Home.new()?

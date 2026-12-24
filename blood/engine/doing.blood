@@ -25,7 +25,7 @@ namespace engine
     pub looks: Vec<Lookup> = []
 }
 
-pub bundle Reach = { data.Engine, outside.Agents, outside.RexHooks, outside.Repos, outside.Linear, outside.GitHub, outside.Web, outside.Desktop, Pocket, Passes, Chairs, Lates, Drawer }
+pub bundle Reach = { data.Engine, data.Boards, outside.Agents, outside.RexHooks, outside.Repos, outside.Linear, outside.GitHub, outside.Web, outside.Desktop, Pocket, Passes, Chairs, Lates, Drawer }
 
 /// Does them in their order, and gives what failed, by its place.
 ///
@@ -126,8 +126,7 @@ priv fn done(errand: Errand, mut more: data.Answer) -> Result<(), outside.Failed
         .Agent(.Push { thread, .. }) => if !errand.by_user && asks_user(agent_now(thread)) { .Err(failed(.Refused, ASKS)) } else { match (try got_in(errand, mut more)) { .Ok(_) => .Ok(()), .Err(why) => .Err(why.clone()) } }
         .Crew(.Settle { board, seat, settled }) => {
             // With nobody there by now there is nothing to do. The board shows nothing of it.
-            let .Some(boards) = boards_now()? else { return .Ok(()) }
-            let .Some(who) = seated(boards, board, seat).0 else { return .Ok(()) }
+            let .Some(who) = data.of_boards({ boards => seated(boards, board, seat).0 })? ?? .None else { return .Ok(()) }
             let came: Result<(), outside.Failed> = try outside.Agents.act(who.thread_id, .Settle(settled), errand.by_user)
             // As for a card's agent: a pane that nobody can reach any more has gone with Rex.
             if came is .Err(why) && !(settled && who.rex.is_some() && why.fault == .Unreachable) { return came }
@@ -180,23 +179,28 @@ priv fn follow(issue: base.TextId<base.of.LinearIssue>, role: data.ColumnRole, c
     }
 }
 
+/// What the issue of a card is called that has to move after it, or nothing when it has to stay: the sync has it, or the card went on
+/// meanwhile, and the move after this one says where to. One whose card was deleted since is moved all the same.
+priv fn goes_along(boards: data.Workspace, issue: base.TextId<base.of.LinearIssue>, column: str) -> Option<str> {
+    let (name, is_there, is_last): (str, bool, bool) = (AN_ISSUE.clone(), false, false)
+    for c in boards.cards {
+        let .Some(from) = data.issue_of(c.value) else { continue }
+        if from.value.issue_id != issue { continue }
+        name = from.value.identifier.clone()
+        is_there = true
+        // The sync has it, whatever other cards refer to it.
+        if c.value.linear.is_some() { return .None }
+        if boards.boards.any({ b => b.value.id == c.value.board_id && b.value.linear.is_some() }) { continue }
+        if c.value.last_move is .Some(last) && last.value.to == column { is_last = true }
+    }
+    if is_there && !is_last { .None } else { .Some(name) }
+}
+
+const AN_ISSUE: str = "An issue"
+
 /// What the log says of it, "" when nothing was sent.
 priv fn followed(issue: base.TextId<base.of.LinearIssue>, role: data.ColumnRole, column: str) -> Result<str, outside.Failed> needs { Reach } fails { data.Gone } {
-    let (name, is_there, is_last): (str, bool, bool) = ("An issue", false, false)
-    if boards_now()? is .Some(boards) {
-        for c in boards.cards {
-            let .Some(from) = data.issue_of(c.value) else { continue }
-            if from.value.issue_id != issue { continue }
-            name = from.value.identifier.clone()
-            is_there = true
-            // The sync has it, whatever other cards refer to it.
-            if c.value.linear.is_some() { return .Ok("") }
-            if boards.boards.any({ b => b.value.id == c.value.board_id && b.value.linear.is_some() }) { continue }
-            if c.value.last_move is .Some(last) && last.value.to == column { is_last = true }
-        }
-    }
-    // The card went on meanwhile, and the move after this one says where to. One that was deleted since was moved all the same.
-    if is_there && !is_last { return .Ok("") }
+    let .Some(name) = data.of_boards({ boards => goes_along(boards, issue, column) })? ?? .Some(AN_ISSUE.clone()) else { return .Ok("") }
     let (now, to): (base.TextId<base.of.LinearState>, data.Named) = match (try states_of(issue, role, column)) {
         .Ok(both) => both.clone()
         // Nothing was sent yet, so nothing can have happened.
@@ -243,15 +247,9 @@ priv fn send_on(errand: Errand, thread: base.TextId<base.of.Thread>, text: str, 
     // After `TimedOut` nothing counts as heard: an Inbox item that a coordinator hears twice is better than one it never hears.
     if came is .Err(why) { return .Err(why.clone()) }
     if errand.heard is .Some(what) { tell(what)? }
-    if (errand.by_user || reset_loop || errand.asked_by.is_some()) && boards_now()? is .Some(boards) {
-        for c in boards.cards {
-            if c.value.agent is .Some(agent) && data.same_thread(agent.value.thread_id, thread) {
-                let card: base.Id<base.of.Card> = c.value.id
-                if errand.by_user { tell(.UserWrote { card, text: text.clone(), via: .Clawban })? } else if reset_loop { tell(.LoopReset { card })? }
-                if errand.asked_by is .Some((board, seat)) && board == c.value.board_id { tell(.Asked { card, thread: agent.value.thread_id.clone(), seat })? }
-                break
-            }
-        }
+    if (errand.by_user || reset_loop || errand.asked_by.is_some()) && data.of_boards({ boards => card_with(boards, thread) })? is .Some(.Some((card, home, own))) {
+        if errand.by_user { tell(.UserWrote { card, text: text.clone(), via: .Clawban })? } else if reset_loop { tell(.LoopReset { card })? }
+        if errand.asked_by is .Some((board, seat)) && board == home { tell(.Asked { card, thread: own.clone(), seat })? }
     }
     .Ok(())
 }
@@ -313,23 +311,29 @@ priv fn agent_does(command: data.AgentCommand, by: bool) needs { outside.Agents 
     }
 }
 
-fn boards_now() -> Option<data.Workspace> needs { data.Engine } fails { data.Gone } {
-    let page: Option<data.Page> = try { .Some(data.Engine.read(.Everything)?) } catch { data.Refused { .. } => .None, data.Gone { may_have_acted } => fail data.Gone { may_have_acted } }
-    if page is .Some(.Everything(boards)) { .Some(boards.clone()) } else { .None }
+/// The card's agent as the engine has it now, and the Rex workspace of the card, else of its board.
+priv fn agent_of(card: base.Id<base.of.Card>) -> Result<(data.Agent, Option<data.RexWorkspace>), outside.Failed> needs { data.Boards } fails { data.Gone } {
+    let .Some(found) = data.of_boards({ boards => agent_on(boards, card) })? ?? .None else { return .Err(outside.Failed { fault: .NotFound, why: "That card has no agent." }) }
+    .Ok(found)
 }
 
-/// The card's agent as the engine has it now, and the Rex workspace of the card, else of its board.
-priv fn agent_of(card: base.Id<base.of.Card>) -> Result<(data.Agent, Option<data.RexWorkspace>), outside.Failed> needs { data.Engine } fails { data.Gone } {
-    if boards_now()? is .Some(boards) {
-        for c in boards.cards {
-            if c.value.id != card { continue }
-            let .Some(agent) = c.value.agent.clone() else { break }
-            let place: Option<json.Kept<data.RexWorkspace>> = .None
-            for b in boards.boards { if b.value.id == c.value.board_id { place = crew.rex_of(c.value, b.value) } }
-            return .Ok((agent.value.clone(), if place is .Some(rex) { .Some(rex.value.clone()) } else { .None }))
-        }
+priv fn agent_on(boards: data.Workspace, card: base.Id<base.of.Card>) -> Option<(data.Agent, Option<data.RexWorkspace>)> {
+    for c in boards.cards {
+        if c.value.id != card { continue }
+        let .Some(agent) = c.value.agent.clone() else { break }
+        let place: Option<json.Kept<data.RexWorkspace>> = .None
+        for b in boards.boards { if b.value.id == c.value.board_id { place = crew.rex_of(c.value, b.value) } }
+        return .Some((agent.value.clone(), if place is .Some(rex) { .Some(rex.value.clone()) } else { .None }))
     }
-    .Err(outside.Failed { fault: .NotFound, why: "That card has no agent." })
+    .None
+}
+
+/// The first card whose agent works in that thread, its board, and the thread as the card has it.
+priv fn card_with(boards: data.Workspace, thread: base.TextId<base.of.Thread>) -> Option<(base.Id<base.of.Card>, base.Id<base.of.Board>, base.TextId<base.of.Thread>)> {
+    for c in boards.cards {
+        if c.value.agent is .Some(agent) && data.same_thread(agent.value.thread_id, thread) { return .Some((c.value.id, c.value.board_id, agent.value.thread_id.clone())) }
+    }
+    .None
 }
 
 /// Only the user's own hand gives work up. For everybody else its pull request has to be merged.

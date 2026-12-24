@@ -23,11 +23,11 @@ priv fn refused_with(words: str, secrets: Vec<str>) -> outside.Failed {
     outside.Failed { fault: .Refused, why: "Linear said no.", quoted: without(words, secrets) }
 }
 
-/// The first 300 bytes, with none of the secrets.
+/// The start of it, with none of the secrets.
 priv fn without(words: str, secrets: Vec<str>) -> str {
     let clean: str = words.clone()
     for secret in secrets { if !secret.is_empty() { clean = clean.replace(secret, "[redacted]") } }
-    cut(clean, 300)
+    base.start_of(clean, 300)
 }
 
 /// No more than its first `most` bytes, and no half letter.

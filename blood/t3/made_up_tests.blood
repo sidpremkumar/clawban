@@ -36,6 +36,8 @@ struct World {
     runs_ms: u64 = 0
     /// A statement for each pause, on the database at `path`.
     pauses: Vec<str> = []
+    /// T3 writes a message that was sent down only later, by one of the `pauses`.
+    slow: bool = false
     path: str = ""
     now: u64 = 0
     play: Play = Play.Does
@@ -121,6 +123,7 @@ layer MadeUp(world: Shared<std.sync.Mutex<World>>): outside.Sockets, outside.Pro
         Shared.with_mutex(world) { mut w =>
             w.said.push("${what.tool} ${std.text.join(what.args, " ")} < ${what.input}")
             if w.runs_ms > what.timeout_ms { w.ran = [] } else { w.now += w.runs_ms * 1_000_000 }
+            if !w.slow { write_quietly(w.path, SHOWS) }
             w.ran.remove(0) ?? {
                 w.now += what.timeout_ms * 1_000_000
                 fail failed(.TimedOut, "It took too long: sample-token")
@@ -141,6 +144,12 @@ layer MadeUp(world: Shared<std.sync.Mutex<World>>): outside.Sockets, outside.Pro
     }
 }
 
+/// The message that a test sends is in `sql` already. It is hidden until the command was given it.
+priv const HIDES: str = ";UPDATE orchestration_v2_projection_runs SET status = 'unsent' WHERE run_id = (SELECT r.run_id FROM orchestration_v2_projection_runs r
+  JOIN orchestration_v2_projection_messages m ON m.message_id = json_extract(r.payload_json, '$.userMessageId')
+  WHERE r.status = 'queued' AND trim(json_extract(m.payload_json, '$.text')) = 'WORDS' ORDER BY r.ordinal DESC LIMIT 1);"
+const SHOWS: str = "UPDATE orchestration_v2_projection_runs SET status = 'queued' WHERE status = 'unsent'"
+
 /// How it went: the failure or `.None`, all that was sent, the milliseconds and the pings.
 struct Went { failed: Option<outside.Failed>, said: Vec<str>, took_ms: u64, pings: u64, token: Option<str>, wishes: Vec<str> }
 
@@ -151,14 +160,14 @@ fn went(play: World, sql: str, thread_id: str, what: outside.AgentAct) -> Went
     defer std.r#test.TempDir.close(move home)?
     let folder = home.path().clone()
     std.sys.Fs.make_dir_all("$folder/userdata")?
-    write_once("$folder/userdata/statev2.sqlite", "${sample(true)?}$sql")?
+    write_once("$folder/userdata/statev2.sqlite", "${sample(true)?}$sql${if what is .Send { text, .. } { HIDES.replace("WORDS", text) } else { "" }}")?
     let secrets: Map<str, str> = Map.new()
     if play.token is .Some(known) { secrets.insert(outside.T3_TOKEN.clone(), known.clone()) }
     let files: Map<str, Vec<u8>> = Map.new()
     files.insert("$folder/userdata/server-runtime.json", std.bytes.of_str("{\"host\":\"0.0.0.0\",\"port\":3773}"))
     let system = Shared.new_mutex<outside.System>(outside.System { folders: with_models(folder, mut files), files, secrets, apps: play.apps.clone() })
     defer Shared.release_mutex<outside.System>(move system)
-    let world = Shared.new_mutex<World>(World { path: "$folder/userdata/statev2.sqlite", plays: play.plays.clone(), ran: play.ran.clone(), pauses: play.pauses.clone() })
+    let world = Shared.new_mutex<World>(World { path: "$folder/userdata/statev2.sqlite", plays: play.plays.clone(), ran: play.ran.clone(), pauses: play.pauses.clone(), slow: play.slow })
     defer Shared.release_mutex<World>(move world)
     let got: Option<outside.Failed> = .None
     let kept: Option<str> = .None

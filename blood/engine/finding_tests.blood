@@ -25,13 +25,16 @@ test "Claude Code hears the words and what the settings are called, and only sec
                 std.test.assert_eq(output, said, want)
             }
         }
+        provide { Claude(runs, outside.Ran { status: 1, output: "", errors: "${"a ".repeat(72)}AKIA${"IOSFODNN7EXAMPLE"}" }) } {
+            assert if (try find_setting(FOLDER, "make it dark")) is .Err(why) { why.quoted == "${"a ".repeat(72)}[REDACTED]" } else { false }
+        }
         provide { Claude(runs, outside.Ran { status: 0, output: "", errors: "" }) } {
             for words in [" ", std.text.join(["x" for _ in 0..LONGEST_WORDS + 1], "")] { assert (try find_setting(FOLDER, words)).is_err() }
         }
         provide { outside.FakeSystem(mac) } { provide { outside.DryRun(.Dry) } { assert if (try find_setting(FOLDER, "dark")) is .Err(why) { why.fault == .DryRun } else { false } } }
     }
     let all: Vec<outside.Run> = Shared.with_mutex(runs) { mut runs => runs.clone() }
-    assert all.len() == cases.len() && all[0].input == "make it dark" && all[0].folder == .Some("$FOLDER/asks") && !all[0].reads && all[0].timeout_ms < 330_000
+    assert all.len() == cases.len() + 1 && all[0].input == "make it dark" && all[0].folder == .Some("$FOLDER/asks") && !all[0].reads && all[0].timeout_ms < 330_000
     assert all[0].args[1] == question() && std.text.join(all[0].args[2..].to_vec(), " ").contains("--tools  --disallowedTools mcp__* --strict-mcp-config")
     // Names alone: neither a key of a setting nor a value it starts with.
     for row in tables.settings() { assert row.section.is_empty() || question().contains(row.title) && !question().contains(row.key) }

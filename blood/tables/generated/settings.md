@@ -17,6 +17,7 @@
 | Instructions for its captain | `dueToday.instructions` | "" |  |
 | Start its captain | `dueToday.startCaptain` | true |  |
 | Grafana address | `grafana.url` | "" | The token is a secret and not in this file. |
+| Enable Hex | `hex.enabled` | false | While it is off, Clawban neither looks for Hex nor starts it. |
 | Teams | `linear.teamKeys` | [] | The keys of the teams Clawban knows, such as ENG. |
 | Open Linear issues in | `links.linear` | .None | Unset, it goes by which apps are there. |
 | Address for pull requests | `links.pullRequestTemplate` | "" | With {owner}, {repo} and {number} in it. |

@@ -138,7 +138,6 @@ const ANSWER_LOST: [str; 15] = ["http 5", "eof", "read tcp", "write tcp", "conne
 
 /// What was said, cut to what fits in a message. A change whose answer was lost may be there all the same.
 fn failed(said: str, changes: bool) -> outside.Failed {
-    let end = said.floor_char_boundary(std.num.min(said.len(), QUOTE))
     // An address in quotes can have any word in it.
     let words = said.split("\"")
     let small = std.text.ascii_lower_str(std.text.join([words[i].clone() for i in 0..words.len() if i % 2 == 0], ""))
@@ -146,7 +145,7 @@ fn failed(said: str, changes: bool) -> outside.Failed {
         else if NEVER_SENT[..].any({ w => small.contains(w) }) { (.Unreachable, "GitHub can't be reached, so nothing was sent.") }
         else if ANSWER_LOST[..].any({ w => small.contains(w) }) { (.TimedOut, "GitHub's answer was lost, so nobody knows whether it was done.") }
         else { (.Refused, "GitHub refused that.") }
-    outside.Failed { fault, why, quoted: "${said[..end]}" }
+    outside.Failed { fault, why, quoted: base.start_of(said, QUOTE) }
 }
 
 fn gh(args: Vec<str>, reads: bool, timeout_ms: u64, input: str = "", folder: Option<str> = .None) -> outside.Run {

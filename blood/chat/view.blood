@@ -313,7 +313,10 @@ priv fn Screen.draw_box(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
 }
 
 /// Where `draw_form` puts the field for the user's own answer.
-fn Screen.own_field(s: Screen) -> ui.Id { (s.foot ?? s.id).child("chat").child("form").child("middle").child("own").child("text") }
+pub fn Screen.own_field(s: Screen) -> ui.Id { (s.foot ?? s.id).child("chat").child("form").child("middle").child(s.own_key()).child("text") }
+/// Each question has a field of its own. In one for all, whoever types on when the next question comes would answer that, and the rest of a
+/// secret could stand there to read.
+fn Screen.own_key(s: Screen) -> str { "own ${s.talks[s.now].asks} ${s.talks[s.now].key}" }
 
 /// The question that waits, in the place of the box.
 priv fn Screen.draw_form(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
@@ -351,7 +354,7 @@ priv fn Screen.draw_form(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
                     }
                 }
             }
-            kit.field(mut v, "own", "Your own answer", c.own, kit.FieldLook { hint: if choices.is_empty() { "Type your answer" } else { "Or type your own answer" }, secret }, t, { move what => .Own { what: move what } })
+            kit.field(mut v, s.own_key(), "Your own answer", c.own, kit.FieldLook { hint: if choices.is_empty() { "Type your answer" } else { "Or type your own answer" }, secret }, t, { move what => .Own { what: move what, of: s.own_key() } })
             let widths = [kit.button_width(mut v, "Write a message instead", t), kit.button_width(mut v, "Send answer", t)]
             kit.flow(mut v, "acts", room, 8.0, widths, { mut v, i =>
                 if i == 0 { kit.button(mut v, "aside", "Write a message instead", kit.ButtonLook { kind: .Bare, room }, t, .Aside { on: true }) }

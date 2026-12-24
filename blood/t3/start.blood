@@ -116,7 +116,7 @@ pub fn start(folder: str, launch: outside.Launch, now: base.Moment) -> data.Agen
     // The message goes in by itself: a command line is there for every program to read.
     let said = on_free_branch(args, named, launch.prompt, due)?
     let .Some((id, link)) = started_in(said) else {
-        fail outside.Failed { quoted: base.first_chars(said, 300), ..unsure("T3 Code's command didn't say which thread it started") }
+        fail outside.Failed { quoted: base.start_of(said, 300), ..unsure("T3 Code's command didn't say which thread it started") }
     }
     data.Agent {
         link, runtime: .Some(.T3), started_at: now, status: .Starting, thread_id: base.TextId<base.of.Thread> { text: id },

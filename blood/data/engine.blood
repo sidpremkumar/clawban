@@ -166,6 +166,13 @@ pub shareable service Boards {
     fn now() -> Option<Shared<Workspace>> fails { Gone };
 }
 
+/// What `pick` takes from the boards as they are now. `.None` when the engine has none to give.
+pub fn of_boards<T>(pick: |Workspace| -> T) -> Option<T> needs { Boards } fails { Gone } {
+    let .Some(all) = move Boards.now()? else { return .None }
+    defer Shared.release(move all)
+    .Some(Shared.with(all, pick))
+}
+
 /// One line to the engine and one from it.
 @derive(std.Json, Eq) pub enum Call {
     /// The first on every connection, with the caller's build.

@@ -1,9 +1,12 @@
 /// `update` in an app that has only that in it: takes each step as the user would, and prints what Sparkle told and what the app then says.
-/// `look` ends once it is known whether there is a new build, `fetch` once that is ready or refused, and `install` puts it in: the app ends by that.
+/// `look` ends once it is known whether there is a new build, `fetch` once that is ready, or refused and Sparkle is done with it, and `install` puts it in: the app ends by that.
 /// `wait` asks for nothing: it is what comes of Sparkle's own look, and it ends when that found a new build and nothing more came for a while.
 /// `press` is the user's press while Sparkle looks by itself, and `early` one as soon as the app is there.
 /// `back` is `install` by a user who stays when the app is to quit, and then changes the track: it ends by itself a while after.
-/// `hold` is `fetch`, but stays, for whoever kills it. Without any of these, as macOS opens the new build, it says who it is and ends.
+/// `leaves` is `back` by an app that ends as soon as it is asked for the other track, and `now` is `fetch` by one that ends as soon as it says refused.
+/// `second` is `now`, but without the look before Sparkle unpacks: only the one after that is there.
+/// `killed` is `fetch` by an app that would end where the look after unpacking begins, and `midway` by one that ends during the look before.
+/// Without any of these, as macOS opens the new build, it says who it is and ends.
 /// Each line goes to the file `log` beside the bundle, too: nobody sees what an app prints that macOS opened.
 namespace update.trial
 
@@ -12,6 +15,10 @@ shareable extern service Turns {
     fn turn(ms: u64) = "trial_turn";
     fn stay() = "trial_stay";
     fn asked() -> u64 = "trial_asked";
+    fn die() -> u64 = "trial_die";
+    fn midway() = "trial_midway";
+    fn blind() -> u64 = "trial_blind";
+    fn hush() -> u64 = "trial_hush";
 }
 bundle Needs = { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, update.Sparkle, Turns }
 
@@ -36,13 +43,21 @@ priv fn say(line: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } {
     let _ = (try std.sys.Fs.write(at, std.bytes.of_str("$all$line\n"))).is_ok()
 }
 
+/// The end that the app has: what was let go is waited for.
+priv fn ends(code: u8) -> u8 needs { Needs } {
+    say(if update.leave() { "left" } else { "left too early" })
+    code
+}
+
 priv fn run() -> u8 needs { Needs } {
     let args = std.os.args()
     let what = if args.is_empty() { "" } else { args[0].clone() }
-    if !["look", "wait", "press", "early", "fetch", "hold", "install", "back"].any({ one => one == what }) {
+    if !["look", "wait", "press", "early", "fetch", "now", "second", "killed", "midway", "install", "back", "leaves"].any({ one => one == what }) {
         say("opened")
         return 0
     }
+    // Nothing of a trial comes on the screen of whoever sits here.
+    if Turns.hush() != 1 { return 4 }
     Turns.begin()
     let u = update.started()
     say(if u.is_on { "started" } else { "can't update itself" })
@@ -50,9 +65,12 @@ priv fn run() -> u8 needs { Needs } {
         while update.next_line() is .Some(line) { say(line) }
         return 1
     }
-    let next: Option<update.Do> = if what == "install" || what == "back" { u.ask() } else if what == "wait" { .None } else { u.look() }
+    let next: Option<update.Do> = if ["install", "back", "leaves"].any({ one => one == what }) { u.ask() } else if what == "wait" { .None } else { u.look() }
     let quiet: u64 = 0
-    if what == "back" { Turns.stay() }
+    let is_over = false
+    if what == "back" || what == "leaves" { Turns.stay() }
+    if what == "killed" && Turns.die() != 1 || what == "second" && Turns.blind() != 1 { return 4 }
+    if what == "midway" { Turns.midway() }
     if what == "press" || what == "early" {
         Turns.turn(if what == "press" { 300 } else { 1 })
         next = u.ask()
@@ -65,21 +83,28 @@ priv fn run() -> u8 needs { Needs } {
         while update.next_line() is .Some(line) {
             quiet = 0
             say(line)
+            is_over = is_over || line == "ended "
             if u.hear(line) is .Some(it) { next = .Some(it) }
             say("  ${u.says()}")
         }
-        if what == "back" && !u.beta && u.state is .Installing { .. } && Turns.asked() > 0 {
+        if (what == "back" || what == "leaves") && !u.beta && u.state is .Installing { .. } && Turns.asked() > 0 {
             say("asked to quit")
             next = u.follow(true)
             quiet = 0
+            if what == "leaves" {
+                if next is .Some(it) { update.act(it) }
+                return ends(0)
+            }
         }
         if u.beta && next is .None && quiet > QUIET {
             say("quits")
-            return 0
+            return ends(0)
         }
         match u.state {
-            .Found { .. } => if what == "look" || (what == "wait" && quiet > QUIET) { return 0 } else if what != "wait" && what != "press" && what != "early" && what != "install" && what != "back" && next is .None { next = .Some(.Fetch) }
-            .UpToDate | .Refused { .. } => return 2
+            .Found { .. } => if what == "look" || (what == "wait" && quiet > QUIET) { return 0 } else if what != "wait" && !["press", "early", "install", "back", "leaves"].any({ one => one == what }) && next is .None { next = .Some(.Fetch) }
+            .UpToDate => return 2
+            // The app goes on after that, until Sparkle is done.
+            .Refused { .. } => if is_over || !["fetch", "killed"].any({ one => one == what }) { return ends(2) }
             _ => ()
         }
     }

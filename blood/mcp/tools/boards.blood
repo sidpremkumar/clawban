@@ -31,7 +31,7 @@ priv fn open(call: Call) -> Said needs { data.Engine } fails { data.Refused, dat
 
 priv fn Call.opened(call: Call, at: data.Place, link: str) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
     let answer: data.Answer = call.act("open", .App(.Open { at: at.clone() })) catch {
-        data.Refused { why, .. } => fail refused("$why ${open_in_clawban(link)}"), data.Gone { may_have_acted } => fail data.Gone { may_have_acted }
+        data.Refused { why, quoted, may_have_happened } => fail data.Refused { why: "$why ${open_in_clawban(link)}", quoted, may_have_happened }, data.Gone { may_have_acted } => fail data.Gone { may_have_acted }
     }
     if answer.dry_run == .Some(true) { return Said { words: "This is a dry run, so Clawban wasn't opened." } }
     Said { words: "Opened Clawban. ${open_in_clawban(link)}" }

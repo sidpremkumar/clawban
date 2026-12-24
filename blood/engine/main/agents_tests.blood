@@ -13,7 +13,7 @@ linear struct Both {
 }
 
 /// Rex knows one pane.
-fn Both.new(move t3: outside.Known, move system: outside.System = outside.System {}, pages: Vec<(data.Read, data.Page)> = []) -> Both needs { std.sys.Fs } fails { files.Failed } {
+fn Both.new(move t3: outside.Known, move system: outside.System = outside.System {}, house: Option<data.Workspace> = .None) -> Both needs { std.sys.Fs } fails { files.Failed } {
     let panes = Shared.new_mutex<rex.Known>(rex.Known.new())
     rex.know(panes, data.RexPane {
         agent_id: base.TextId<base.of.Agent> { text: "cb_0123456789abcdef0123456789abcdef" }, block_id: base.TextId<base.of.RexBlock> { text: PANE[4..].clone() }, cli: .Claude
@@ -22,7 +22,7 @@ fn Both.new(move t3: outside.Known, move system: outside.System = outside.System
     }, "")
     let folder = files.Folder.open("/data") catch { e => { Shared.release_mutex<rex.Known>(move panes); fail e } }
     Both {
-        boards: Shared.new_mutex<data.Pretend>(data.Pretend { pages: pages.clone() })
+        boards: Shared.new_mutex<data.Pretend>(data.Pretend { boards: house.clone() })
         t3: Shared.new_mutex<outside.Known>(move t3), system: Shared.new_mutex<outside.System>(move system), panes: move panes, secrets: Shared.new_mutex<keys.Redactor>(keys.Redactor.new())
         places: rex.Places { states: folder.clone(), prompts: folder.clone(), logs: folder.clone(), home: "/Users/alice/" }
     }
@@ -179,7 +179,7 @@ test "who is at work is known of both apps or not at all: a Rex session that doe
         for (t3, ran, folders) in cases {
             let b = Both.new(outside.Known { at_work: [mine.clone()], fails: if t3 is .Some(fault) { [("agents.at_work", down(fault))] } else { [] } }, outside.System { ran: ran.clone() })?
             defer Both.close(move b)
-            Shared.with_mutex(b.boards) { mut p => p.pages = [(.Everything, .Everything(data.Workspace {}))] }
+            Shared.with_mutex(b.boards) { mut p => p.boards = .Some(data.Workspace {}) }
             provide { data.FakeEngine(b.boards), outside.FakeAgents(b.t3), outside.FakeSystem(b.system) } { provide { WithRex(b.panes, b.secrets, b.places) } {
                 let come: Option<Vec<str>> = if (try outside.Agents.at_work()) is .Ok(all) { .Some([one.folder.clone() for one in all]) } else { .None }
                 assert come == folders
@@ -199,7 +199,7 @@ test "a pane of Rex with somebody at work is named, also when only its bare id i
             defer Both.close(move b)
             let boards: data.Workspace = known_only_as(id(bare), kind)
             assert boards.everybody().len() == 1
-            Shared.with_mutex(b.boards) { mut p => p.pages = [(.Everything, .Everything(boards))] }
+            Shared.with_mutex(b.boards) { mut p => p.boards = .Some(boards) }
             provide { data.FakeEngine(b.boards), outside.FakeAgents(b.t3), outside.FakeSystem(b.system) } { provide { WithRex(b.panes, b.secrets, b.places) } {
                 let folders: Vec<str> = [one.folder.clone() for one in outside.Agents.at_work()?]
                 std.test.assert_eq(kind, folders == ["/work/hill"], true)
@@ -261,7 +261,7 @@ test "an app that isn't there has nobody at work only while no card and no seat 
             for (boards, stays) in cases {
                 let b = Both.new(outside.Known { at_work: [mine.clone()], fails: if app == .T3 { [("agents.at_work", down(.NotReady))] } else { [] } }, outside.System { ran: if app == .T3 { [says("{\"sessions\":[]}")] } else { [] } })?
                 defer Both.close(move b)
-                Shared.with_mutex(b.boards) { mut p => p.pages = if boards is .Some(all) { [(.Everything, .Everything(all.clone()))] } else { [] } }
+                Shared.with_mutex(b.boards) { mut p => p.boards = boards.clone() }
                 provide { data.FakeEngine(b.boards), outside.FakeAgents(b.t3), outside.FakeSystem(b.system) } { provide { WithRex(b.panes, b.secrets, b.places) } {
                     match (try outside.Agents.at_work()) {
                         .Ok(all) => assert !stays && all.len() == (if app == .T3 { 0 } else { 1 })

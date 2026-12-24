@@ -705,3 +705,45 @@ test "Create Linear Ticket pressed twice makes one issue, whether the second pre
         assert s.made == 1 && s.issues.len() == 1 && s.w.cards.len() == 1 && s.card(0).linear.is_some()
     }
 }
+
+test "a card that only moves takes over what somebody wrote in Linear, also where Linear tidied the card's own text" {
+    let s: Side = synced(["A"])
+    // Linear keeps it without the line's end.
+    s.user(0, { mut c => c.notes = "- Rope\n" })
+    assert s.pass() == [] && s.issues[0].description == "- Rope"
+    s.edit(0, { mut i => i.description = "- Rope\n- Hooks, from Bo" })
+    let to: base.Id<base.of.Column> = s.column("s-prog")
+    s.user(0, { mut c => c.column_id = to })
+    assert s.plan() == "state" && s.pass() == []
+    assert s.issues[0].description == "- Rope\n- Hooks, from Bo" && s.card(0).notes == s.issues[0].description && s.issues[0].state.text == "s-prog"
+    // Where nobody wrote anything there, the user's own marks still go.
+    s.user(0, { mut c => c.notes = "* Rope\n* Hooks, from Bo" })
+    assert s.plan() == "text" && s.pass() == [] && s.issues[0].description == "* Rope\n* Hooks, from Bo"
+}
+
+test "words that Linear refuses stay on the card" {
+    let s: Side = synced(["A"])
+    let to: base.Id<base.of.Column> = s.column("s-prog")
+    s.user(0, { mut c => { c.title = "Mend the pier"; c.notes = "An hour's work"; c.column_id = to } })
+    s.mood = .No("the title is taken")
+    let told: Vec<str> = s.pass()
+    assert s.card(0).title == "Mend the pier" && s.card(0).notes == "An hour's work" && s.state_of(0) == "s-todo" && !s.card(0).dirty
+    assert told == ["ENG-1: Linear refused the change (the title is taken). The card keeps your words, and anything else was undone. Change the words to try again."]
+    // It isn't asked again by itself, and the next edit sends them.
+    s.mood = .Fine
+    assert s.plan() == "" && s.pass() == [] && s.card(0).notes == "An hour's work"
+    s.user(0, { mut c => c.title = "Mend the old pier" })
+    assert s.plan() == "title text" && s.pass() == [] && s.issues[0].title == "Mend the old pier" && s.issues[0].description == "An hour's work"
+}
+
+test "a move after words that Linear refused is refused with them, and the words are still there" {
+    let s: Side = synced(["A"])
+    let to: base.Id<base.of.Column> = s.column("s-prog")
+    let says: Vec<str> = ["ENG-1: Linear refused the change (the title is taken). The card keeps your words, and anything else was undone. Change the words to try again."]
+    s.mood = .No("the title is taken")
+    s.user(0, { mut c => c.title = "Mend the pier" })
+    assert s.pass() == says
+    s.user(0, { mut c => c.column_id = to })
+    assert s.plan() == "title state" && s.pass() == says
+    assert s.card(0).title == "Mend the pier" && s.state_of(0) == "s-todo" && s.issues[0].title == "A"
+}

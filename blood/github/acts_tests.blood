@@ -101,6 +101,7 @@ test "what GitHub refuses comes back in its words, and nothing is sent a second 
         (.Labels { add: ["ai", "help wanted"], remove: [] }, bad("labels not found: ai, help wanted"), "GitHub has no such label.", "ai\nhelp wanted")
         (.Labels { add: ["ai"], remove: [] }, bad("GraphQL: Could not resolve to a PullRequest with the number of 4."), "GitHub has nothing there, or you can't see it.", "")
         (.Labels { add: ["x"], remove: [] }, bad(""), "GitHub refused that.", "gh ended with status 1.")
+        (.Labels { add: ["x"], remove: [] }, bad("no ${"a ".repeat(192)}AKIA${"IOSFODNN7EXAMPLE"}"), "GitHub refused that.", "no ${"a ".repeat(192)}[REDACTED]")
     ] {
         let d = Desk.new([ran.clone()])
         defer Desk.close(move d)
@@ -200,6 +201,8 @@ test "a command of the user's gets the values as variables, and says how it went
             d.says([facts.clone(), bad("two problems\n", many, 3)])
             let failed = failure(try outside.GitHub.run(PULL, "x"))
             assert failed.why == "The command exited with status 3." && failed.quoted.starts_with("line 10\nline 11\n") && failed.quoted.ends_with("line 20\ntwo problems") && failed.quoted.split("\n").len() == 12
+            d.says([facts.clone(), bad("", "-----BEGIN PRIVATE KEY-----\n${"abc\n".repeat(20)}-----END PRIVATE KEY-----\nEnd", 3)])
+            std.test.assert_eq("a key", failure(try outside.GitHub.run(PULL, "x")).quoted, "[REDACTED PEM PRIVATE KEY]\nEnd")
             // One that hangs shows what it said until then.
             Shared.with_mutex(d.wire) { mut w => w.fails = .Some(outside.Failed { fault: .TimedOut, why: "zsh took too long.", quoted: many.trim().clone() }) }
             let slow = failure(try outside.GitHub.run(PULL, "x"))

@@ -265,6 +265,8 @@ test "a failure has neither the token nor the address in it, also when the serve
         s.says(400, .Some("{\"message\":\"$KEY ${"é".repeat(400)}\"}"))
         let long = failure(try outside.Grafana.query(metrics("up"), 60)).quoted
         assert long.starts_with("[redacted] é") && long.len() <= 300
+        s.says(400, .Some("{\"message\":\"${"a ".repeat(142)}AKIA${"IOSFODNN7EXAMPLE"}\"}"))
+        std.test.assert_eq("cut", failure(try outside.Grafana.query(metrics("up"), 60)).quoted, "${"a ".repeat(142)}[REDACTED]")
     }
 }
 
