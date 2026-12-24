@@ -31,6 +31,6 @@ The sheet is `screens.board_settings`; what it asks for is done by `rules` and `
 | `mac/src/screens/board_settings/tests.rs` `t3s_clove_file_is_only_written_by_a_live_app` | later: step 8: `screens.board_settings`: Clove in T3 Code |
 | `mac/src/screens/board_settings/tests.rs` `labels_are_listed_from_the_repo_of_a_card_when_the_board_has_none` | later: step 8: `screens.board_settings`: labels |
 | `mac/src/screens/board_settings/tests.rs` `existing_prs_are_labelled_only_by_a_live_app` | later: step 8: `screens.board_settings`: labels |
-| `mac/src/screens/board_settings/tests.rs` `only_clean_trees_of_our_own_are_picked_at_first` | later: step 8: `screens.board_settings`: worktrees |
-| `mac/src/screens/board_settings/tests.rs` `a_sweep_is_only_for_a_live_app` | later: step 8: `screens.board_settings`: worktrees |
-| `mac/src/screens/board_settings/tests.rs` `sizes_read_as_the_finder_says_them` | later: step 8: `screens.board_settings`: worktrees |
+| `mac/src/screens/board_settings/tests.rs` `only_clean_trees_of_our_own_are_picked_at_first` | `screens/board_settings/sweep_tests.blood` "nothing is ticked at first, and without a tick nothing can be removed", "the yes to the files alone removes nothing", "a sweep's answer says what went, why the rest stayed and what nobody knows, and then it looks again" |
+| `mac/src/screens/board_settings/tests.rs` `a_sweep_is_only_for_a_live_app` | `screens/board_settings/sweep_tests.blood` "a sweep that was refused, timed out or only pretended removes nothing on screen", `engine/sweeping_tests.blood` "a sweep stops at the first answer that doesn't come in time, and in a dry run nothing goes" |
+| `mac/src/screens/board_settings/tests.rs` `sizes_read_as_the_finder_says_them` | `screens/board_settings/sweep_tests.blood` "sizes read as the Finder says them" |

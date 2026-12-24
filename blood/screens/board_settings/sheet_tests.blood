@@ -106,6 +106,7 @@ fn Rig.outs(mut r: Rig) -> str {
             .AddRepo { folder } => out.push("add $folder ")
             .Delete { .. } => out.push("delete ")
             .Settings => out.push("settings ")
+            .Worktrees { board } => out.push(if board == id(1) { "worktrees " } else { "another board's worktrees " })
             .Close => out.push("close ")
             .Box { .. } => ()
         }
@@ -393,9 +394,12 @@ test "the captain is told of agents only when there is one, and deleting is aske
     assert !r.a.s.draft.tells_captain
     r.go(.Shared)
     r.press("Open Settings")
+    r.go(.Worktrees)
+    r.press("Clean Up Worktrees")
+    assert r.outs() == "settings worktrees "
     r.go(.Delete)
     r.press("Delete Board")
-    assert r.outs() == "settings close delete "
+    assert r.outs() == "close delete "
 }
 
 test "a column's color says where it comes from" {
@@ -434,7 +438,7 @@ fn Rig.tabs(mut r: Rig, times: u64) -> str needs { std.test.Asserts } {
 test "every control has a name and is reached with Tab" {
     let r = rig(chores())
     let seen = r.tabs(70)
-    for name in ["cart", "Emoji", "Hand cards", "Settle T3", "Review pull requests", "Color of Doing", "Name of Doing", "Role of Doing", "Move Doing up", "Remove Doing", "Add Column", "Open Settings", "Delete Board", "Cancel", "Save"] { assert seen.contains(name) }
+    for name in ["cart", "Emoji", "Hand cards", "Settle T3", "Review pull requests", "Color of Doing", "Name of Doing", "Role of Doing", "Move Doing up", "Remove Doing", "Add Column", "Open Settings", "Clean Up Worktrees", "Delete Board", "Cancel", "Save"] { assert seen.contains(name) }
     let page = chores()
     page.board.rex = .Some(json.keep(data.RexWorkspace { repo_path: "/made-up/kettle", repo_title: "Kettle" }))
     let rex = rig(move page)

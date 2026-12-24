@@ -161,13 +161,21 @@ priv fn pulls_by_path(folders: Vec<str>) -> Map<str, Vec<data.Pull>> needs { out
 }
 
 /// Why somebody at work keeps that worktree at this moment, or nothing: on any card, on none, or in a seat. `settled` is a card whose own row
-/// doesn't count, as its agent was just let go; if its app still has it at work, it counts all the same. When it can't be told, it fails.
+/// doesn't count, as its agent was just let go; if its app still has it at work, it counts all the same. A folder above it may be a link, so it is
+/// looked for by the path given and by the one that leads to. When it can't be told, it fails.
 fn kept_by_agent(path: str, settled: Option<base.Id<base.of.Card>> = .None) -> Result<Option<str>, outside.Failed> needs { Reach } fails { data.Gone } {
     let .Some(boards) = boards_now()? else { return .Err(failed(.NotReady, NO_BOARDS)) }
-    match (try at_work(on_cards(boards, settled))) {
-        .Ok(all) => .Ok(who_has(all, path))
+    match (try who_has_now(on_cards(boards, settled), path)) {
+        .Ok(who) => .Ok(who.clone())
         .Err(why) => .Err(outside.Failed { fault: why.fault, why: "Whether an agent works in it isn't known: ${why.why}", quoted: why.quoted.clone() })
     }
+}
+
+priv fn who_has_now(cards: Vec<outside.AtWork>, path: str) -> Option<str> needs { outside.Agents, outside.Repos } fails { outside.Failed } {
+    let all: Vec<outside.AtWork> = at_work(cards)?
+    let real: str = match (try outside.Repos.repo(path)) { .Ok(repo) => repo.path.clone(), .Err(why) => fail outside.Failed { fault: why.fault, why: "Where its folder really is can't be told. ${why.why}", quoted: why.quoted.clone() } }
+    if real.is_empty() { fail failed(.NotFound, "Where its folder really is can't be told.") }
+    if who_has(all, path) is .Some(why) { .Some(why.clone()) } else { who_has(all, real) }
 }
 
 const NO_BOARDS: str = "Clawban's boards can't be read."
