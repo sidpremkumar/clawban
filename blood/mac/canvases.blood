@@ -211,9 +211,10 @@ fn Window.show_captains_canvas(mut w: Window) {
     w.panel.open(.Canvas)
     let .Some((board, _)) = w.page else { return }
     let .Some(canvas) = board.main_canvas.clone() else { return }
-    // The panel may show the canvases for the first time, or know them already.
+    // The one for the panel's first look at this board, the other for every later one.
     w.panel.left.canvas = .Some(canvas.clone())
-    w.canvases.spots[IN_PANEL].screen.on(.Go(canvas), mut ui.Cmds.new<screens.canvases.In>())
+    w.canvases.spots[IN_PANEL].screen.pick(canvas)
+    w.keep_panel()
 }
 
 /// Does what they gave out, but for a menu, which waits for its place. A link counts only before `Window.arrive`.

@@ -221,6 +221,13 @@ pub fn Screen.next_due(s: Screen) -> Option<u64> { s.tips.next_due() }
 
 // What the user does.
 
+/// The app picks one in the panel, for this board. It shows as soon as the list has it, which may still be on its way.
+pub fn Screen.pick(mut s: Screen, id: base.TextId<base.of.Canvas>) {
+    s.picked = .Some(id.clone())
+    s.goal = s.on_show()
+    s.turn()
+}
+
 priv fn Screen.go(mut s: Screen, id: base.TextId<base.of.Canvas>) {
     if s.canvas(id) is .None { return }
     if s.place is .Panel {

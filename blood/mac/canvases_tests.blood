@@ -240,20 +240,21 @@ test "a screen has a canvas beside it, with a page and a pick of its own, until 
 }
 
 test "the toolbar shows the captain's canvas in the panel, whichever was picked there before" {
-    for knows in [true, false] {
-        let r = at_canvas()
+    // What the panel had of this board: nothing, a list from before the captain drew it, or all.
+    let had: Vec<Vec<str>> = [[], ["reef"], ["reef", "quay"]]
+    for ids in had {
+        let r = crewed()
+        if !ids.is_empty() {
+            r.presses(.Tab { tab: .Canvas, focus: .None })
+            r.lists(1, ids)
+            r.has_page("reef")
+            r.does_there(.Go(cv("reef")))
+            assert r.web() == "reef $CANVAS_SLOT" && left_of(r, 1).canvas == .Some(cv("reef"))
+            r.presses(.Tab { tab: .Chat, focus: .None })
+        }
         let page = board_page(1, true)
         page.main_canvas = .Some(cv("quay"))
         r.shows(page)
-        if !knows {
-            // The window hasn't had the canvases of this board yet.
-            r.hear(.Side { what: .Go(.Board(number(2))) })
-            r.hear(.Side { what: .Go(.Board(number(1))) })
-            let again = board_page(1, true)
-            again.main_canvas = .Some(cv("quay"))
-            r.shows(again)
-        } else { r.does_there(.Go(cv("reef"))) }
-        r.presses(.Tab { tab: .Chat, focus: .None })
         assert r.web() == ""
         r.hear(.Cards { what: .Option(.CaptainsCanvas) })
         r.lists(1, ["reef", "quay"])
