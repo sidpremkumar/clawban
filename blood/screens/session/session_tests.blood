@@ -466,6 +466,31 @@ test "pictures and files go with the prompt, once all are there, and what was ta
     assert sent == [["/tmp/made-up.png", copy_of("two.pdf"), copy_of("three.pdf")]]
 }
 
+test "an attached picture shows its pixels, opens on a press, and lets go of them when it goes, the window closes or the sheet does" {
+    let r = in_t3(harbour(.Some(t3("pier"))))
+    let shot = "/tmp/made-up.png"
+    r.hears(.PictureComing)
+    r.hears(.PastePicture { path: shot.clone() })
+    assert r.outs().any({ one => one == .Picture { path: shot.clone() } })
+    r.does(.Picture { path: shot.clone(), image: .None, w: 0.0, h: 0.0 })
+    r.does(.Picture { path: "/tmp/another.png", image: .None, w: 9.0, h: 9.0 })
+    assert r.a.s.thumb(shot).is_none() && r.a.s.thumb("/tmp/another.png").is_none()
+    r.press("Picture 1")
+    assert r.outs().any({ one => one == .Open { path: shot.clone() } })
+    let gone = Out.DropPicture { path: shot.clone() }
+    r.a.s.leave()
+    assert r.outs().any({ one => one == gone })
+    r.a.s.dress(r.a.t)
+    assert r.outs().any({ one => one == .Picture { path: shot.clone() } })
+    r.does(.TakeOut { what: .Picture { ix: 0 } })
+    assert r.outs().any({ one => one == gone })
+    r.hears(.PictureComing)
+    r.hears(.PastePicture { path: shot.clone() })
+    let _ = r.outs()
+    r.a.s.close()
+    assert r.outs().any({ one => one == gone })
+}
+
 test "a file that can't be copied is said and starts nothing, there are ten at most, and closing lets go of all" {
     let r = in_t3(harbour(.Some(t3("pier"))))
     r.writes("Paint")

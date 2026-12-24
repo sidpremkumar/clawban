@@ -3,10 +3,9 @@
 # and then with a kill at any moment, after which one whole app has to be at the place each time. Usage: check.sh [--built] [KILLS]
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
-if [ "${1:-}" = --built ]; then shift; else
-    mkdir -p build/db
-    nice "${BLOOD:-$HOME/.blood/bin/blood}" --db build/db/build build takeover.trial.main -o build/takeover-trial || exit 1
-fi
+export PATH="$PATH:$HOME/.blood/bin" built=""
+if [ "${1:-}" = --built ]; then built=--built; shift; fi
+scripts/facts.py build $built takeover.trial:takeover-trial || exit 1
 kills="${1:-60}"
 T="$(cd "$(mktemp -d "${LAB_ON:-/tmp}/clawban-takeover.XXXXXX")" && pwd -P)" && [ -n "$T" ] || exit 1
 sleepers=()

@@ -52,10 +52,15 @@ look_at_info() {
     [ -z "$build" ] || same CFBundleVersion "$(value CFBundleVersion string)" "$build"
     for one in SUAllowsAutomaticUpdates SUEnableAutomaticChecks; do same $one "$(value $one bool)" false; done
     for one in SURequireSignedFeed SUVerifyUpdateBeforeExtraction; do same $one "$(value $one bool)" true; done
+    # Without this 0, after 20 days Sparkle would take a feed that isn't signed.
+    same SUSignedFeedFailureExpirationInterval "$(value SUSignedFeedFailureExpirationInterval integer)" 0
     for one in SUFeedURL ClawbanBetaFeedURL SUPublicEDKey ClawbanUpdateRequirement; do
         if plutil -type $one "$info" >/dev/null 2>&1; then [ -n "$(value $one string)" ] && has=$((has + 1)) || wrong "$one has no text"; fi
     done
     [ $has = 0 ] || [ $has = 4 ] || wrong "it has only some of SUFeedURL, ClawbanBetaFeedURL, SUPublicEDKey, ClawbanUpdateRequirement"
+    # Without this, a release would turn away every update that is signed as it is.
+    one="$(value ClawbanUpdateRequirement string)"
+    [ -z "$one" ] || codesign --verify "-R=$one" "$app" >/dev/null 2>&1 || wrong "it doesn't meet its own ClawbanUpdateRequirement"
     one="$(value CFBundleIconFile string)"
     [ -n "$one" ] && [ -f "$app/Contents/Resources/$one.icns" ] || wrong "the app has no icon"
 }

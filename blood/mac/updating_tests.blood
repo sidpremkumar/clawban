@@ -1,0 +1,89 @@
+/// Updates in the window, without Sparkle: `update_tests.blood` has the rules, and `scripts/update/check.sh` Sparkle itself.
+namespace mac
+
+priv fn updates_page() -> data.Page { .Settings(data.SettingsPage { settings: data.Settings {} }) }
+/// Settings at the updates, in a copy that can update itself and looks by itself.
+priv fn with_updates() -> Rig {
+    let r = on_board()
+    r.brings(.Settings, updates_page())
+    r.hear(.Update { it: .Began(update.Updates { is_on: true, looks: true }) })
+    r.hear(.Do { it: .Settings })
+    r.hear(.Do { it: .CheckForUpdates })
+    r
+}
+priv fn Rig.todo(mut r: Rig) -> Vec<update.Do> { std.mem.replace(mut r.a.window.updating.todo, []) }
+
+test "a new version waits in Settings until the user presses for it" {
+    let r = with_updates()
+    assert r.todo() == [.Look] && r.says("Not checked yet")
+    for line in ["checking ", "found 0.1.8"] { r.hear(.Update { it: .Said(line.clone()) }) }
+    assert r.says("Clawban 0.1.8 is there") && r.says("It waits until you restart.") && r.todo().is_empty()
+    // However long nobody touches the Mac.
+    for _ in 0..3 { r.hear(.Minute) }
+    assert r.todo().is_empty() && !r.says("Install updates automatically")
+    r.press("Restart to Update")
+    assert r.todo() == [.Fetch] && !r.says("Restart to Update")
+    r.hear(.Update { it: .Said("downloading 50") })
+    assert r.says("Downloading 0.1.8: 50%, then restarting")
+    r.hear(.Update { it: .Said("ready ") })
+    assert r.todo() == [.Install] && r.says("0.1.8 goes in when Clawban quits")
+    r.hear(.Update { it: .Said("refused it is another app") })
+    assert r.says("Update refused: it is another app") && r.todo().is_empty()
+}
+
+test "Getting Started, opened after the updater began, has its switch" {
+    let r = with_updates()
+    r.hear(.Do { it: .GettingStarted })
+    assert r.a.window.tour.open[0].setup.around.updates == .Some(screens.settings.Updates { by_itself: true, says: "Not checked yet" })
+}
+
+test "the menu bar asks for an update too, and a copy that can't update itself does nothing" {
+    let r = with_updates()
+    let _ = r.todo()
+    r.hear(.Do { it: .InstallUpdate })
+    assert r.todo() == [.Look] && r.a.window.updating.its.is_asked
+    let r = on_board()
+    r.brings(.Settings, updates_page())
+    for it in [Command.CheckForUpdates, .InstallUpdate] { r.hear(.Do { it }) }
+    r.a.window.update_looks(true)
+    assert r.todo().is_empty() && !r.a.window.updating.its.is_asked && r.says("This is a local build")
+}
+
+test "each of the menu bar's update items shows Settings at the updates, also when the window was closed" {
+    for it in [Command.CheckForUpdates, .InstallUpdate, .SwitchUpdateTrack] {
+        for closed in [false, true] {
+            let r = on_board()
+            r.brings(.Settings, updates_page())
+            r.hear(.Update { it: .Began(update.Updates { is_on: true, looks: true }) })
+            if closed { r.hear(.Closed) }
+            assert r.a.open != closed && !r.a.window.prefs.is_open()
+            r.hear(.Do { it })
+            assert r.a.open && shell.App.asks(mut r.a).any({ ask => ask is .ToFront }) == closed
+            assert r.a.window.prefs.is_open() && r.a.window.sheets == 1 && r.says("Not checked yet") && r.says("Check for updates automatically")
+            assert r.todo() == (if it is .SwitchUpdateTrack { [] } else { [update.Do.Look] })
+        }
+    }
+    // Getting Started has that switch, so it stays.
+    let r = with_updates()
+    r.hear(.Do { it: .GettingStarted })
+    r.hear(.Do { it: .SwitchUpdateTrack })
+    assert r.a.window.tour.is_open() && !r.a.window.prefs.is_open()
+}
+
+test "the updater follows the track that the settings have, but not while one is on its way" {
+    let r = with_updates()
+    r.press("Check for updates automatically")
+    assert r.todo() == [.Look, .LookByItself(false)]
+    let _ = r.commands()
+    r.hear(.Do { it: .SwitchUpdateTrack })
+    assert r.commands().any({ one => one.1 == .App(.Set { key: "app.betaUpdates", value: "true" }) }) && r.todo().is_empty()
+    r.hear(.Do { it: .InstallUpdate })
+    for line in ["checking ", "found 0.1.8", "downloading 0"] { r.hear(.Update { it: .Said(line.clone()) }) }
+    let beta = data.Settings {}
+    beta.app.value.beta_updates = true
+    r.a.window.takes_settings(data.SettingsPage { settings: beta }, 9)
+    assert r.todo() == [.Look, .Fetch]
+    // What the track before had on its way is let go, and the other one followed.
+    r.hear(.Update { it: .Said("ready ") })
+    assert r.todo() == [.Skip, .Follow { beta: true }]
+}

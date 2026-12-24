@@ -208,7 +208,7 @@ priv fn draw_item(mut v: ui.View<In>, s: Inbox, row: data.InboxRow, in_tray: boo
 priv fn draw_settled(mut v: ui.View<In>, item: data.InboxItem, t: kit.Theme) {
     v.row("row", ui.Box { align: .Center, gap: GAP }) { mut v =>
         kit.symbol(mut v, "icon", "checkmark", t.icon(.Micro), t.color(.Green))
-        v.row("summary", ui.Box { style: v.style(ui.Style { clip_children: true }) }) { mut v => v.text("words", data.without_tag(item.summary), t.words(mut v, .Meta, .TextDim)) }
+        kit.one_line(mut v, "summary", data.without_tag(item.summary), t.words(mut v, .Meta, .TextDim))
         if item.resolution is .Some(answer) { v.row("answer", ui.Box { w: .Hug, max_w: 180.0, style: v.style(ui.Style { clip_children: true }) }) { mut v => v.text("words", answer, t.words(mut v, .Meta, .TextFaint)) } }
     }
 }

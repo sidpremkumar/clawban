@@ -78,6 +78,8 @@ for pair in ${feeds[@]+"${feeds[@]}"}; do plutil -insert "${pair%%=*}" -string "
 plutil -insert SUAllowsAutomaticUpdates -bool false "$plist"
 plutil -insert SUEnableAutomaticChecks -bool false "$plist"
 for key in SURequireSignedFeed SUVerifyUpdateBeforeExtraction; do plutil -insert $key -bool true "$plist"; done
+# Never. After 20 days of a wrong feed Sparkle would else take it as it is, and then an archive that only has a Developer ID of our team, not our key.
+plutil -insert SUSignedFeedFailureExpirationInterval -integer 0 "$plist"
 
 seal() { local said; said="$(codesign --force --timestamp=none --options runtime --sign "$sign" "$@" 2>&1)" || die "codesign refused ${*: -1}: $said"; }
 # Sparkle without what only sandboxed apps need, for arm64 only, and signed by us from the inside out.

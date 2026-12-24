@@ -164,6 +164,7 @@ class Chosen(unittest.TestCase):
             (["scripts/bar_test.sh"], {"bar"}, []),
             (["scripts/engine/check.sh"], native | {"engine", "mcp"}, ["engine.rounds"]),
             (["scripts/mcp/check.sh"], {"mcp"}, []),
+            (["pack/check.sh"], {"pack"}, []),
             (None, self.ALL, []),
         ):
             with self.subTest(files=files):
@@ -174,7 +175,7 @@ class Chosen(unittest.TestCase):
                 self.assertEqual((run.get("asan", []), run.get("ubsan", [])), (names, names))
 
     def test_code_that_nobody_has_is_named(self):
-        files = ["a/x.blood", "gone/x.blood", "c.m", "README.md", "scripts/new.sh", "proofs/x/x.m", "workspace.blood"]
+        files = ["a/x.blood", "gone/x.blood", "c.m", "README.md", "scripts/new.sh", "pack/pack.sh", "proofs/x/x.m", "workspace.blood"]
         self.assertEqual(facts.strangers(files, self.HAVE), ["gone/x.blood", "c.m"])
 
     def test_everything_runs_when_it_cant_tell(self):
@@ -364,6 +365,42 @@ class Sheets(unittest.TestCase):
                             ("ui.Style { overlay: true, blocks_input: false }", False), ("kit.sheet(mut v, key)", False)):
             with self.subTest(text=text):
                 self.assertEqual(facts.unseen_sheet(text), found)
+
+
+class Built(unittest.TestCase):
+    def test_a_program_of_other_code_is_refused_and_a_change_that_is_not_in_it_is_none(self):
+        """`up` uses `low`, and `other` is nobody's. Each change is made after `up` was built, and taken back after the look."""
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            put = lambda at, text: ((root / at).parent.mkdir(parents=True, exist_ok=True), (root / at).write_text(text))
+            put("workspace.blood", 'members: ["up", "low", "other"]')
+            for name, uses in ("up", "low"), ("low", ""), ("other", ""):
+                put(f"{name}/package.blood", f'Package {{ name: "{name}" deps: [{f"""Dep {{ name: "{uses}" }}""" if uses else ""}] }}')
+                put(f"{name}/main.blood", "old")
+            listed = lambda: sorted(str(f.relative_to(root)) for f in root.rglob("*") if f.is_file() and "build" not in f.relative_to(root).parts)
+
+            def blood(command, **_):
+                put(command[-1], "a program")
+                if self.breaks:
+                    put("low/main.blood", "changed meanwhile")
+                return mock.Mock(returncode=0)
+
+            self.breaks = False
+            with mock.patch.object(facts, "ROOT", root), mock.patch.object(facts, "files", listed), mock.patch.object(facts.subprocess, "run", blood):
+                self.assertIn("isn't built from", facts.build("--built", "up:one")[0])
+                put("build/one", "from before anybody wrote that down")
+                self.assertIn("isn't built from", facts.build("--built", "up:one")[0])
+                self.assertEqual((facts.build("up:one"), facts.build("--built", "up:one")), ([], []))
+                for at, counts in ("up/main.blood", True), ("low/main.blood", True), ("low/new.c", True), ("workspace.blood", True), ("other/main.blood", False), ("low/main_tests.blood", False):
+                    with self.subTest(at=at):
+                        was = (root / at).read_text() if (root / at).is_file() else None
+                        put(at, (was or "") + " ")
+                        self.assertEqual(bool(facts.build("--built", "up:one")), counts)
+                        (root / at).unlink() if was is None else put(at, was)
+                        self.assertEqual(facts.build("--built", "up:one"), [])
+                self.breaks = True
+                facts.build("up:one")
+                self.assertEqual(len(facts.build("--built", "up:one")), 1)
 
 
 class Lint(unittest.TestCase):
