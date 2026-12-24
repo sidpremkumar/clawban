@@ -343,12 +343,9 @@ pub fn Inbox.measured<Msg>(mut s: Inbox, w: ui.Scene<Msg>, now_ns: u64) -> bool 
 }
 
 /// What is typed and not sent, for the next time the app opens. No secret is in it. Empty when there is nothing.
-pub fn Inbox.unsent(s: Inbox) -> str {
-    let all = s.sent.unsent()
-    if all.is_empty() { "" } else { std.json.encode(all) }
-}
+pub fn Inbox.unsent(s: Inbox) -> str { s.sent.written() }
 
 /// The same, before a board shows.
-pub fn Inbox.bring_back(mut s: Inbox, unsent: str) { s.sent.bring_back(std.json.decode<Vec<screens.sent.Kept>>(unsent) ?? []) }
+pub fn Inbox.bring_back(mut s: Inbox, unsent: str) { s.sent.read_back(unsent) }
 
 pub fn Inbox.next_due(s: Inbox) -> Option<u64> { s.layers.next_due() }

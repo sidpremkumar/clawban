@@ -112,6 +112,22 @@ test "a secret goes to the engine hidden, and nowhere else: not to a file, a not
     for ask in shell.App.asks(mut r.a) { if ask is .Say { text, .. } { assert !text.contains("made-up-key") } }
 }
 
+test "a secret half typed in the inbox is gone when the window closes or the engine goes, and other words stay" {
+    for how in [Loses.Closed, .NoEngine] {
+        let r = crewed_inbox()
+        r.tab(.Inbox)
+        r.asks_secret()
+        r.fills(item_key("ib-1"), "ib-1", "Teal")
+        r.fills(agent_key(), "k", "made-up-key")
+        assert !r.leaks("made-up-key")
+        r.loses(how)
+        assert !r.leaks("made-up-key") && r.a.work().inbox.contains("Teal")
+        let _ = r.commands()
+        r.hears(.Form { key: agent_key(), ask: "k", what: .Send })
+        assert r.commands().is_empty()
+    }
+}
+
 test "the message board has a box of its own, which hears what is typed there and is whole again in the next window" {
     let r = crewed_inbox()
     r.hear(.System { is: shell.System {} })

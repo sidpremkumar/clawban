@@ -112,6 +112,28 @@ test "a message with a picture comes back whole when it can't go, and an answer 
     assert r.a.window.orders == [ToLink.Act { n: r.a.window.count, command: .Agent(.Answer { thread: chat_of("captain-1"), request: "q", picked: ["Red", "Blue"], text: .None }) }]
 }
 
+test "a secret typed in a chat is gone with another board, another tab, a closed panel, a closed window and no engine" {
+    for way in 0..5u64 {
+        let r = rig()
+        r.page(boards(2))
+        r.board(1)
+        r.chat(1, [], [data.Request { id: "k", kind: .Secret, text: "The key?" }])
+        r.hear(.Chat { it: .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up-key" } } } })
+        assert !r.leaks("made-up-key")
+        match way {
+            0 => { r.hear(.Side { what: .Go(.Board(number(2))) }); r.hear(.Side { what: .Go(.Board(number(1))) }); r.board(1) }
+            1 => { r.hear(.Panel { what: .Tab { tab: .Inbox, focus: .None } }); r.hear(.Panel { what: .Tab { tab: .Chat, focus: .None } }) }
+            2 => { r.hear(.Captain); assert !r.says("Captain panel"); r.hear(.Captain) }
+            3 => r.loses(.Closed)
+            _ => r.loses(.NoEngine)
+        }
+        assert r.says("The key?") && !r.leaks("made-up-key")
+        let _ = r.commands()
+        r.hear(.Chat { it: .Reply })
+        assert r.commands().is_empty()
+    }
+}
+
 test "a message that waits for the end of the turn shows once and says so, and the same again is another one" {
     let r = rig()
     r.page(boards(1))

@@ -155,6 +155,38 @@ test "a secret goes out as it was typed and is in nothing that is kept, said or 
     r.key(.Escape)
     r.key(.Down)
     assert r.kept() == ""
+    // Nor once the Bridge is left.
+    r.key(.Up)
+    r.key(.Enter)
+    r.types("hunter2")
+    assert r.kept() == "hunter2" && r.a.s.unsent() == ""
+    r.a.s.leave()
+    assert r.kept() == ""
+}
+
+/// An agent that waits, with these requests in its row.
+priv fn ferry(requests: Vec<data.Request>) -> Vec<data.BridgeRow> { [waits(1, true, 3, .Card { row: card(4, "Moor the ferry", .Answer), requests: requests.clone() })] }
+
+test "a typed answer is there the next time, also before what was asked has come, and goes when that isn't asked any more" {
+    let r = rig(ferry([asks("a-1", .Question)]), 1000.0)
+    r.key(.Enter)
+    r.types("The blue one")
+    r.a.s.leave()
+    assert r.kept() == "The blue one"
+    for (again, stays) in [("a-1", true), ("a-2", false)] {
+        let next = rig([], 1000.0)
+        next.a.s = Bridge { width: 1000.0, now: base.Moment { ms: NOW }, ..Bridge.new(ui.key("window").child("bridge"), 7) }
+        next.a.s.bring_back(r.a.s.unsent())
+        // Another page comes first, then the rows, and what the agent asks after them.
+        next.takes(.Missions(data.MissionsPage {}))
+        assert next.kept() == "The blue one"
+        next.rows = ferry([])
+        next.news()
+        assert next.kept() == "The blue one"
+        next.rows = ferry([asks(again, .Question)])
+        next.news()
+        assert next.kept() == if stays { "The blue one" } else { "" }
+    }
 }
 
 test "several options go together with the words, in their order" {
