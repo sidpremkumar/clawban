@@ -39,6 +39,8 @@ pub struct Tokens {
     priv broken: Option<data.Refused> = .None
     /// The list is one that iCloud hasn't brought yet, and so are the tokens of these.
     priv is_away: bool = false, priv missing: Vec<base.TextId<base.of.Agent>> = []
+    /// Whose tokens ended while the list is away. It still has them, so they are taken out as soon as it is there.
+    priv ended: Vec<base.TextId<base.of.Agent>> = [], priv ended_in: Vec<base.TextId<base.of.RexBlock>> = [], priv ended_on: Vec<base.Id<base.of.Board>> = []
 }
 
 priv fn refused(e: files.Failed) -> data.Refused { data.Refused { why: "Clawban couldn't keep an agent's token. ${e.text()}" } }
@@ -85,9 +87,22 @@ priv fn Tokens.learn(mut t: Tokens, mut redactor: keys.Redactor) needs { std.sys
     t.missing = left
 }
 
-/// Before each use: what iCloud hadn't brought may be there by now. With nothing missing it looks at no file.
-pub fn Tokens.look_again(mut t: Tokens, mut redactor: keys.Redactor) needs { std.sys.Fs, files.Notes } {
-    if t.is_away { t = Tokens.open(t.folder.clone(), mut redactor) } else if !t.missing.is_empty() { t.learn(mut redactor) }
+/// Before each use: what iCloud hadn't brought may be there by now. With nothing missing it looks at no file. No token that ended meanwhile
+/// works again with the list, nor does the file keep it.
+pub fn Tokens.look_again(mut t: Tokens, mut redactor: keys.Redactor) needs { std.sys.Fs, std.sys.Random, files.Notes } {
+    if !t.is_away {
+        if !t.missing.is_empty() { t.learn(mut redactor) }
+        return
+    }
+    let now: Tokens = Tokens.open(t.folder, mut redactor)
+    if now.is_away { return }
+    let gone: Vec<base.TextId<base.of.Agent>> = []
+    for one in now.panes {
+        let p: view PaneToken = one.value
+        if t.ended.contains(p.agent) || t.ended_on.contains(p.board) || (if p.block is .Some(block) { t.ended_in.contains(block) } else { false }) { gone.push(p.agent.clone()) }
+    }
+    t = now
+    t.revoke(gone, mut redactor)
 }
 
 /// `.None` when there is no file, or nothing in it.
@@ -162,6 +177,7 @@ priv fn Tokens.forget(t: Tokens, agent: base.TextId<base.of.Agent>, mut redactor
 pub fn Tokens.revoke(mut t: Tokens, agents: Vec<base.TextId<base.of.Agent>>, mut redactor: keys.Redactor) needs { std.sys.Fs, std.sys.Random, files.Notes } {
     if agents.is_empty() { return }
     t.look_again(mut redactor)
+    if t.is_away { for one in agents { t.ended.push(one.clone()) } }
     for agent in agents { t.forget(agent, mut redactor) }
     t.panes.retain({ one => !agents.contains(one.value.agent) })
     let _ = (try t.put(t.panes.clone())).is_ok()
@@ -178,6 +194,7 @@ pub fn Tokens.blocks(t: Tokens) -> Vec<base.TextId<base.of.RexBlock>> {
 /// that doesn't answer.
 pub fn Tokens.end_gone(mut t: Tokens, blocks: Vec<base.TextId<base.of.RexBlock>>, mut redactor: keys.Redactor) needs { std.sys.Fs, std.sys.Random, files.Notes } {
     t.look_again(mut redactor)
+    if t.is_away { for one in blocks { t.ended_in.push(one.clone()) } }
     let gone: Vec<base.TextId<base.of.Agent>> = []
     for one in t.panes { if one.value.block is .Some(block) && blocks.contains(block) { gone.push(one.value.agent.clone()) } }
     t.revoke(gone, mut redactor)
@@ -186,6 +203,7 @@ pub fn Tokens.end_gone(mut t: Tokens, blocks: Vec<base.TextId<base.of.RexBlock>>
 /// Ends those of everybody on a board.
 pub fn Tokens.end_on(mut t: Tokens, board: base.Id<base.of.Board>, mut redactor: keys.Redactor) needs { std.sys.Fs, std.sys.Random, files.Notes } {
     t.look_again(mut redactor)
+    if t.is_away { t.ended_on.push(board) }
     let gone: Vec<base.TextId<base.of.Agent>> = []
     for one in t.panes { if one.value.board == board { gone.push(one.value.agent.clone()) } }
     t.revoke(gone, mut redactor)

@@ -62,10 +62,12 @@ fn Starts.leaves_quiet(mut s: Starts, folder: files.Folder) needs { std.sys.Fs, 
     s.save(folder)
 }
 
-/// For the line over every board, or "".
-fn Starts.why_quiet(s: Starts) -> str {
+/// For the line over every board, or "". `says` is whether the engine that is there calls itself quiet, and that counts: the app may be a new one
+/// beside a quiet engine, or know of trouble that only the next start will hear of. `.None` without an engine.
+fn Starts.why_quiet(s: Starts, says: Option<bool>) -> str {
+    if says == .Some(false) || (says.is_none() && s.count.calm.is_none()) { return "" }
     let why = match s.count.calm {
-        .None => return ""
+        .None => "Something was wrong with Clawban's engine"
         .Some(.Died) => "Clawban's engine ended by itself three times in a row"
         .Some(.Unread) => "Clawban can't read how its engine did the last times"
         .Some(.Unsaved) => "Clawban can't write down how its engine does; the disk may be full"

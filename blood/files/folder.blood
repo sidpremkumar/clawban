@@ -145,14 +145,17 @@ pub fn Folder.load_any(f: Folder, name: str, most: u64) -> Option<Vec<u8>> needs
 /// [[Folder.load]], and `Away` for a file whose content isn't on this Mac, where reading it would wait for iCloud. Then it isn't as if there
 /// were none, and whoever would save it anew has to leave it alone.
 pub fn Folder.load_here(f: Folder, name: str, most: u64) -> Option<Vec<u8>> needs { std.sys.Fs, Notes } fails { Failed } {
-    let away = Failed { doing: .Load, name: name.clone(), why: .Away }
-    let path = f.file(.Load, name)?
-    if !Notes.is_here(f.path) || !Notes.is_here(path) { fail away }
-    let found = f.load(name, most)?
-    let is_named: bool = found.is_none() && try { std.sys.Fs.lstat("${f.path}/.$name.icloud")?; true } catch { std.sys.IoError { .. } => false }
-    if is_named { fail away }
-    found
+    if f.is_away(name)? { fail Failed { doing: .Load, name: name.clone(), why: .Away } }
+    f.load(name, most)?
 }
+
+/// Whether iCloud has the file and this Mac only its name, or a name for it. Nothing is read, and nothing waits.
+pub fn Folder.is_away(f: Folder, name: str) -> bool needs { std.sys.Fs, Notes } fails { Failed } {
+    let path = f.file(.Load, name)?
+    if !Notes.is_here(f.path) || !Notes.is_here(path) { return true }
+    !is_there(path) && is_there("${f.path}/.$name.icloud")
+}
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.lstat(path)?; true } catch { std.sys.IoError { .. } => false } }
 
 priv fn Folder.loaded(f: Folder, name: str, path: str, most: u64) -> Option<Vec<u8>> needs { std.sys.Fs } fails { Failed } {
     let found = read(name, path, most)?

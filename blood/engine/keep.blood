@@ -68,7 +68,7 @@ pub fn Owner.start(name: str, place: store.Place, held: Shared<std.sync.Mutex<st
     let since: Option<base.Moment> = boards.value.before.clone().map({ move b => b.value.since })
     if !is_quiet { Shared.with_mutex(held) { mut h => h.clear_leftovers(since) } }
     // Only now: nothing is written beside boards that can't be read, not even a copy of the settings.
-    let settings: store.Prefs<data.Settings> = Shared.with_mutex(held) { mut h => h.prefs<data.Settings>(SETTINGS, seen.at) catch { e => fail data.Refused { why: e.text() } } }
+    let settings: store.Prefs<data.Settings> = Shared.with_mutex(held) { mut h => h.prefs<data.Settings>(SETTINGS, seen.at, !is_quiet) catch { e => fail data.Refused { why: e.text() } } }
     let o: Owner = Owner.new(name, place.path(), boards, settings.file.value.clone(), seen, is_quiet)?
     o.settings = settings.file
     let is_unmarked: bool = Shared.with_mutex(held) { mut h => h.is_without_notes() }

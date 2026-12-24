@@ -241,7 +241,8 @@ where its packages' rows add up to more.
 - **An engine that keeps dying starts quiet.** The app counts the deaths nobody planned in `engine-starts.json`: after the third in a row the next engine gets
   `CLAWBAN_QUIET`, and also when the count can't be read or written. Ten minutes of healthy running set it back. A quiet engine changes and
   sends nothing and refuses every command in plain words, never keeping one for later; a change that was done before is still said to be
-  done. Pages are read as always. It ends only with the user's Start Normally. After five deaths within ten minutes no engine is started until the user asks.
+  done. Pages are read as always. It ends only with the user's Start Normally.
+  It says in its `Hello` that it is quiet, and the app's line over the boards follows that. In the installed app too it stands behind `outside.DryRun`. After five deaths within ten minutes no engine is started until the user asks.
 - **What the engine gives out is done by `engine.work_off`**, twelve things at once, until its process ends. What is for the same thread, card, board
   or pull request goes in its order, and so does all that goes to Linear; nothing else waits for it. How long a call may take is for the live
   services to say: nobody can call one off, and one without an answer keeps its worker. Whoever carries out errands never lets an
@@ -653,7 +654,8 @@ shows both keeps them apart, and `mcp` marks the second as data.
   any other caller checks for it. A `GET` passes, and so do loading a file or a key and what says that it `reads`: a `Request`, a `Run`, a message to
   a socket. Everything else is held back, so what forgets to say it is too. It fails with `Fault.DryRun`: the caller tells it
   from a real refusal by that, never by the text, and doesn't try again. Of our own folder only the keys are behind this gate:
-  `Secrets.may_set` is asked before one is tried on its service.
+  `Secrets.may_set` is asked before one is tried on its service. It is given a `Wall`, the reason that the user reads: `.Dry`, or `.Quiet` for an engine
+  that was started quiet. `Owner.is_dry_run` is only the first.
 - **Where the engine lies decides whether it is a dry run, and nothing it is told**: in the installed app everything is real, and every
   other build is a dry run. When nobody can tell, it doesn't begin. No argument, variable or switch changes that in either direction. A dry run
   still reads `$HOME/.t3` and the like, so a development build refuses the user's own `HOME`, and a trial gives it a throwaway folder.

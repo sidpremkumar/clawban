@@ -7,8 +7,9 @@ priv const MS: u64 = 1_000_000
 /// How long one is waited for: until it is up, and until it answers once.
 priv const UP_MS: u64 = 20_000
 priv const ANSWER_MS: u64 = 10_000
-/// How long the app's own engine has for its last save, and somebody else's to end by itself.
-@derive(Copy) struct Waits { down_ms: u64 = 30_000, alone_ms: u64 = longest_alone() }
+/// How long the app's own engine has for its last save, somebody else's to end by itself, and one that
+/// didn't answer when it is asked once more.
+@derive(Copy) struct Waits { down_ms: u64 = 30_000, alone_ms: u64 = longest_alone(), again_ms: u64 = ANSWER_MS }
 priv fn longest_alone() -> u64 { data.ALONE_MS.to_u64() + UP_MS }
 /// Between two looks.
 priv const LOOK_MS: u64 = 50
@@ -62,7 +63,10 @@ layer Beside(socket: str, build: str, program: str, env: Vec<str>, own: Shared<s
 
     fn quit() { Shared.with_mutex(own) { mut o => o.quits = true } }
 
-    fn why_quiet() -> str { Shared.with_mutex(starts) { mut s => s.why_quiet() } }
+    fn why_quiet() -> str {
+        let says = engine.is_quiet_there(socket, build, ANSWER_MS)
+        Shared.with_mutex(starts) { mut s => s.why_quiet(says) }
+    }
 
     fn leave_quiet() { Shared.with_mutex(starts) { mut s => s.leaves_quiet(folder) } }
 
@@ -70,12 +74,18 @@ layer Beside(socket: str, build: str, program: str, env: Vec<str>, own: Shared<s
 
     fn start() fails { data.Refused } {
         let end = std.sys.Clock.now() + UP_MS * MS
-        // Nobody answered. If ours is still there a moment later, it hangs.
+        // Nobody answered. If ours is still there a moment later and doesn't answer then either, it hangs.
         let last = Shared.with_mutex(own) { mut o => o.doing() }
         for _ in 0..20 {
             if !(last is .Runs) || is_over(own) { break }
             nap(LOOK_MS)
             last = Shared.with_mutex(own) { mut o => o.doing() }
+        }
+        // It was only slow, as after sleep: it stays, and that was no death.
+        if last is .Runs && !is_over(own) && engine.build_there(socket, build, waits.again_ms) == .Some(build.clone()) {
+            let now = now_ms()
+            Shared.with_mutex(starts) { mut s => if s.up_ms is .None { s.is_up(now) } }
+            return
         }
         let died = match last { .Runs => !is_over(own), .Ended { died, .. } => died }
         if died { note_death(starts, folder) }

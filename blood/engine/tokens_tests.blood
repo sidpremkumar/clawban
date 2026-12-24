@@ -183,3 +183,39 @@ test "a list or a token that iCloud hasn't brought can't be read, no token is ma
         }
     }
 }
+
+test "what ended while iCloud had the list stays ended when it comes, for an agent, a pane and a board" {
+    let is_away: Shared<std.sync.Mutex<bool>> = Shared.new_mutex<bool>(true)
+    defer Shared.release_mutex<bool>(move is_away)
+    let all: Vec<str> = ["sample-captain", "sample-card", "sample-pending"]
+    provide { std.sys.MemFs, std.sys.Random.Live, outside.CommonCrypto, outside.AppleHashes, files.InCloud("/tokens/$LIST", is_away) } {
+        for is_there in [true, false] {
+            for (what, wants) in [("agent", [true, false, true]), ("pane", [false, true, true]), ("board", [false, false, false]), ("other board", [true, true, true])] {
+                Shared.with_mutex(is_away) { mut a => a = is_there }
+                std.sys.Fs.make_dir_all("/boards/tokens")?
+                let name: str = if is_there { LIST.clone() } else { ".$LIST.icloud" }
+                std.sys.write_text("/boards/tokens/$name", SWIFTS)?
+                let folder: files.Folder = files.Folder.open("/boards/tokens")?
+                let redactor: keys.Redactor = keys.Redactor.new()
+                let t: Tokens = Tokens.open(folder, mut redactor)
+                match what {
+                    "agent" => t.revoke([base.TextId<base.of.Agent> { text: "cb_card" }], mut redactor)
+                    "pane" => t.end_gone([block("block-1")], mut redactor)
+                    "board" => t.end_on(listed_home(), mut redactor)
+                    _ => t.end_on(HOME, mut redactor)
+                }
+                // Still away at the next look: nothing is forgotten.
+                t.look_again(mut redactor)
+                assert works(t, all) == [false, false, false] && std.sys.Fs.read_text("/boards/tokens/$name")? == SWIFTS
+                if !is_there { std.sys.Fs.rename("/boards/tokens/$name", "/boards/tokens/$LIST")? }
+                Shared.with_mutex(is_away) { mut a => a = false }
+                t.look_again(mut redactor)
+                assert works(t, all) == wants[..]
+                // The file has them no more either, so the next engine doesn't bring them back.
+                let next: Tokens = Tokens.open(folder, mut redactor)
+                assert works(next, all) == wants[..]
+                std.sys.Fs.remove_tree("/boards/tokens")?
+            }
+        }
+    }
+}

@@ -108,7 +108,7 @@ test "a quiet engine tells everybody that it is, takes nothing for later, and st
         defer std.sys.Net.close_quiet(move app)
         let server: std.os.Fd = b.joined(at.listener, .Some(.Server))?
         defer std.sys.Net.close_quiet(move server)
-        assert b.ask(at.listener, app, .Hello { build: "7" })? is .Hello { .. } && b.ask(at.listener, server, .Hello { build: "7" })? is .Hello { .. }
+        assert b.ask(at.listener, app, .Hello { build: "7" })? is .Hello { is_quiet: true, .. } && b.ask(at.listener, server, .Hello { build: "7" })? is .Hello { .. }
         // A key goes past the rules, a message waits for its end, and a start takes long: each has a way of its own in an ordinary engine.
         for command in [
             titled(FIRST, "Prune"), .App(.SetSecret { name: "linear", value: .Some("k-one") }), .App(.SignIn), .Agent(.Send { thread: base.TextId { text: "t" }, text: "Go on", deliver: .AfterTurn })
@@ -160,6 +160,28 @@ test "a quiet engine writes no page of a canvas and no picture, neither for a co
                 assert o.commit(next, AT) is .Some(why) && why.why == IS_QUIET
                 assert all_in(place.path())? == before
             }
+        }
+    } }
+}
+
+test "a quiet engine leaves settings that can't be read alone, and the next ordinary start puts a copy beside them" {
+    let marks: Shared<std.sync.Mutex<Map<str, Vec<u8>>>> = Shared.new_mutex<Map<str, Vec<u8>>>(Map.new())
+    defer Shared.release_mutex<Map<str, Vec<u8>>>(move marks)
+    provide { std.sys.Host, NoHashes, InMind(marks), rules.Rules, linear.Sync, OnThisMac } { provide { missions.Rules } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place: store.Place = store.Place.new(dir.join("data")?)?
+        for how in ["first", "quiet", "usual"] {
+            let held: Shared<std.sync.Mutex<store.Held>> = hold(place)?
+            defer let_go(move held)
+            if how == "quiet" { std.sys.write_text(dir.join("data/settings.json")?, "{\"half\":")? }
+            let before: Vec<(str, str, i64)> = all_in(place.path())?
+            provide { InStore(place, held) } {
+                let o: Owner = Owner.start(how, place, held, seen(), how == "quiet")?
+                if how == "quiet" { assert o.settings.value == data.Settings {} && all_in(place.path())? == before }
+            }
+            let copies: u64 = all_in(place.path())?.count({ one => one.0.contains("/settings.unreadable-") && one.1 == "{\"half\":" })
+            assert copies == (if how == "usual" { 1 } else { 0 })
         }
     } }
 }

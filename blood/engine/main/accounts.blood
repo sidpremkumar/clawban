@@ -77,7 +77,7 @@ priv fn by_whom(whose: Result<str, outside.Failed>) -> (data.ServiceState, str) 
 }
 
 /// `outside.Accounts`, and what can't be read now of the agents' tokens is said under Rex: without them its agents can't use Clawban's tools.
-layer WithTokens(tokens: Shared<std.sync.Mutex<engine.Tokens>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>): outside.Accounts needs { outside.Accounts, std.sys.Fs, files.Notes } {
+layer WithTokens(tokens: Shared<std.sync.Mutex<engine.Tokens>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>): outside.Accounts needs { outside.Accounts, std.sys.Fs, std.sys.Random, files.Notes } {
     fn stands(service: data.Service) -> data.ServiceRow {
         let row: data.ServiceRow = outside.Accounts.stands(service)
         if service == .Rex { troubled(row, trouble_in(tokens, secrets)) } else { row }
@@ -96,7 +96,7 @@ priv fn troubled(row: data.ServiceRow, trouble: str) -> data.ServiceRow {
 }
 
 /// The first thing that can't be read, or "".
-priv fn trouble_in(tokens: Shared<std.sync.Mutex<engine.Tokens>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>) -> str needs { std.sys.Fs, files.Notes } {
+priv fn trouble_in(tokens: Shared<std.sync.Mutex<engine.Tokens>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>) -> str needs { std.sys.Fs, std.sys.Random, files.Notes } {
     let all: Vec<data.Refused> = Shared.with_mutex(tokens) { mut t => { Shared.with_mutex(secrets) { mut r => t.look_again(mut r) }; t.troubles() } }
     if all.is_empty() { "" } else { all[0].why.clone() }
 }

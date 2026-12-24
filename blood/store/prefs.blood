@@ -19,8 +19,8 @@ pub fn NoPrefs.text(e: NoPrefs) -> str {
 
 /// `T` has to read `{}`, which gives its first values. `stem` is `settings` or `ui-state`.
 ///
-/// Of a list with something unreadable in it nothing is left.
-pub fn Held.prefs<T: std.Json>(h: Held, stem: str, now: base.Moment) -> Prefs<T> needs { std.sys.Fs, std.sys.Random } fails { NoPrefs } {
+/// Of a list with something unreadable in it nothing is left. Without `keeps_copy` no file is written, and the next one that reads it makes the copy.
+pub fn Held.prefs<T: std.Json>(h: Held, stem: str, now: base.Moment, keeps_copy: bool = true) -> Prefs<T> needs { std.sys.Fs, std.sys.Random } fails { NoPrefs } {
     let name = "$stem.json"
     let read = h.folder.load(name, MOST) catch { e => fail .Disk(e) }
     let bytes = read ?? std.bytes.of_str("{}")
@@ -33,7 +33,7 @@ pub fn Held.prefs<T: std.Json>(h: Held, stem: str, now: base.Moment) -> Prefs<T>
     let text = text ?? "[]"
     let file: Option<json.Kept<T>> = try { .Some(std.json.decode<json.Kept<T>>(text)?) } catch { std.json.Bad { .. } => .None }
     if move file is .Some(file) { return Prefs<T> { file, name } }
-    h.keep_copy("$stem.unreadable-", bytes, now) catch { e => fail .Disk(e) }
+    if keeps_copy { h.keep_copy("$stem.unreadable-", bytes, now) catch { e => fail .Disk(e) } }
     let left = std.json.decode<json.Kept<T>>(readable<T>(text, "", "")) catch {
         // `T` doesn't read `{}`, a mistake of ours.
         std.json.Bad { .. } => fail .Disk(files.Failed { doing: .Load, name, why: .Other { code: 0 } })
