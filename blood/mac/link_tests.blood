@@ -76,20 +76,20 @@ priv fn next(l: Link) -> Option<Came> { l.came.recv_timeout(10_000_000_000).ok()
 priv fn boards_of(what: Option<Came>) -> str { if what is .Some(.Page { it }) && it.page is .Boards(page) { page.suggested[0].name.clone() } else { "" } }
 
 /// Runs the threads while `window` plays the window, and ends them. It gives what held and what didn't: nothing beside threads may assert.
-priv fn with_link(move far: Far, window: |Link, Shared<std.sync.Mutex<Far>>| -> Vec<bool>) -> Vec<bool> needs { std.sys.Host, std.tasks.Tasks, shell.Waker } {
+priv fn with_link(move far: Far, window: |Link, Shared<std.sync.Mutex<Far>>| -> Vec<bool>) -> Vec<bool> needs { std.sys.Host, std.tasks.Tasks, shell.Room, shell.Waker } {
     let state: Shared<std.sync.Mutex<Far>> = Shared.new_mutex<Far>(move far)
     defer Shared.release_mutex<Far>(move state)
     let l = Link.new()
     defer l.release()
-    provide { FarEngine(state), InFolder(.None) } { beside(l, state, window, l.wants, l.orders, l.said, l.quick, l.keys, l.pulls, l.long, l.came, l.tries) }
+    provide { FarEngine(state), InFolder(.None) } { beside(l, state, window, l.wants, l.orders, l.said, l.quick, l.keys, l.pulls, l.long, l.copies, l.came, l.tries) }
 }
 
 priv fn beside(
     l: Link, state: Shared<std.sync.Mutex<Far>>, window: |Link, Shared<std.sync.Mutex<Far>>| -> Vec<bool>
-    wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, said: std.sync.Channel<Order>, quick: std.sync.Channel<Order>, keys: std.sync.Channel<Order>, pulls: std.sync.Channel<Order>, long: std.sync.Channel<Order>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>
+    wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, said: std.sync.Channel<Order>, quick: std.sync.Channel<Order>, keys: std.sync.Channel<Order>, pulls: std.sync.Channel<Order>, long: std.sync.Channel<Order>, copies: std.sync.Channel<FileNeed>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>
 ) -> Vec<bool> needs { Threads, std.tasks.Tasks } {
     scope {
-        let threads = fork { run_link("7", wants, orders, said, quick, keys, pulls, long, came, tries) }
+        let threads = fork { run_link("7", wants, orders, said, quick, keys, pulls, long, copies, came, tries) }
         let held = window(l, state)
         l.close()
         set(state) { mut f =>
@@ -104,7 +104,7 @@ priv fn beside(
 priv fn set(state: Shared<std.sync.Mutex<Far>>, change: |mut Far| -> ()) { Shared.with_mutex(state) { mut f => change(mut f) } }
 
 test "an engine that dies is started again, and what is on screen is read anew" {
-    provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
         let held = with_link(Far {}) { l, state =>
             let ok: Vec<bool> = []
             ok.push(next(l) is .Some(.Joined))
@@ -138,7 +138,7 @@ test "an engine that dies is started again, and what is on screen is read anew" 
 }
 
 test "a page asked for once more comes back though it says the same, and it is said when there is none" {
-    provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
         let held = with_link(Far {}) { l, _ =>
             let ok: Vec<bool> = []
             l.show([.Boards])
@@ -164,7 +164,7 @@ test "a page asked for once more comes back though it says the same, and it is s
 }
 
 test "however much changes, an open search is read again a second later, and then without more news" {
-    provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
         let held = with_link(Far {}) { l, state =>
             let ok: Vec<bool> = []
             l.show([.Search("w")])
@@ -187,7 +187,7 @@ test "however much changes, an open search is read again a second later, and the
 }
 
 test "without an engine nothing is tried until the user asks" {
-    provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
         let held = with_link(Far { is_up: false, can_start: false }) { l, state =>
             let ok: Vec<bool> = []
             ok.push(next(l) is .Some(.Apart { gave_up: true, .. }))
@@ -208,7 +208,7 @@ test "without an engine nothing is tried until the user asks" {
 priv fn hides_it(what: Option<Came>, want: u64) -> bool { what is .Some(.Ended { n, how: .Refused(why) }) && n == want && refusal(why).title == "Linear doesn't take that key." && refusal(why).detail == "" }
 
 test "commands go in order and once each, a long one holds up nobody, and a secret isn't shown again" {
-    provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
         let held = with_link(Far {}) { l, state =>
             let ok: Vec<bool> = []
             ok.push(next(l) is .Some(.Joined))
@@ -243,7 +243,7 @@ test "commands go in order and once each, a long one holds up nobody, and a secr
 }
 
 test "a refusal of what may have happened all the same says so, whether it hides a secret or not" {
-    provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
         let held = with_link(Far {}) { l, _state =>
             let ok: Vec<bool> = [next(l) is .Some(.Joined)]
             for (n, command, hides, quoted) in [(0u64, data.Command.App(.Set { key: "late", value: "1" }), false, "bad key: k-123"), (1, .App(.Set { key: "late", value: "1" }), true, ""), (2, key(.None), false, "")] {
@@ -257,7 +257,7 @@ test "a refusal of what may have happened all the same says so, whether it hides
 }
 
 test "messages to agents arrive in order while a sign-in waits, and hold up nothing else" {
-    provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
         let held = with_link(Far {}) { l, state =>
             let ok: Vec<bool> = [next(l) is .Some(.Joined)]
             let all: Vec<data.Command> = [.App(.SignIn)]
@@ -274,7 +274,7 @@ test "messages to agents arrive in order while a sign-in waits, and hold up noth
 }
 
 test "an agent is stopped and answered at once, whatever else is under way" {
-    provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
         let held = with_link(Far {}) { l, state =>
             let ok: Vec<bool> = [next(l) is .Some(.Joined)]
             let thread = base.TextId<base.of.Thread> { text: "t" }
@@ -295,7 +295,7 @@ test "an agent is stopped and answered at once, whatever else is under way" {
 }
 
 test "what the user does on GitHub goes in order, and waits for none of the other long commands" {
-    provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
         let held = with_link(Far {}) { l, state =>
             let ok: Vec<bool> = [next(l) is .Some(.Joined)]
             // As many as go on at once, and one more.
@@ -312,7 +312,7 @@ test "what the user does on GitHub goes in order, and waits for none of the othe
 }
 
 test "a key that is cleared or corrected at once arrives after the one before it" {
-    provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
         let held = with_link(Far {}) { l, state =>
             let ok: Vec<bool> = [next(l) is .Some(.Joined)]
             let all: Vec<data.Command> = [key(.Some("k-one")), key(.None), key(.Some("k-two")), .App(.ConnectT3)]
@@ -327,7 +327,7 @@ test "a key that is cleared or corrected at once arrives after the one before it
 }
 
 test "while an older engine has the boards the window says so once, and gets the new one by itself" {
-    provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
         let held = with_link(Far { is_up: false, held: 3 }) { l, state =>
             let ok: Vec<bool> = [next(l) is .Some(.Apart { gave_up: false, why }) && why.why == HELD, next(l) is .Some(.Joined)]
             set(state) { mut f => ok.push(f.held == 0 && f.starts == 1) }

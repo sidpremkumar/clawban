@@ -85,6 +85,12 @@ pub struct BoardIcon { @std.Json(omit_empty: true) pub emoji: Option<str> = .Non
     pub use_clove: bool = true
 }
 
+/// The repository whose own commands the user allows here, if they do.
+pub fn RexWorkspace.allowed(at: RexWorkspace) -> Option<str> { if at.approve_clove_steps == .Some(true) { .Some(at.repo_path.clone()) } else { .None } }
+
+/// The same place for another board. The user allows a repository's commands on each board.
+pub fn RexWorkspace.for_another_board(at: RexWorkspace) -> RexWorkspace { RexWorkspace { approve_clove_steps: .None, ..at.clone() } }
+
 /// One for each role, where `.None` takes the setting.
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct ByRole<T> {
     @std.Json(omit_empty: true) pub agent: Option<json.Kept<T>> = .None
