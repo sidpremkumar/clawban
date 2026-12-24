@@ -130,6 +130,32 @@ pub struct GraphStatus {
     pub error: str = ""
 }
 
+/// Verification status of one Repo Learn fact (S6: agents can never mark proposed facts `Proven`).
+@derive(std.Json, Eq, Show)
+pub enum LearnStatus { NotTried, Proven { when: str, evidence: str }, Stale { why: str }, Failed { why: str } }
+
+/// One candidate or merged Repo Learn fact with source-file hash staleness tracking.
+@derive(std.Json, Eq)
+pub struct LearnFact {
+    pub key: str, pub kind: str, pub method: str = "GET", pub route: str = ""
+    pub source_file: str = "", pub file_hash: str = "", pub status: LearnStatus = .NotTried
+    pub http_status: u16 = 0, pub timing_ms: f64 = 0.0
+}
+
+/// One pinned commit snapshot created when merging `Proven` Repo Learn facts onto `main`.
+@derive(std.Json, Eq)
+pub struct LearnSnapshotInfo { pub name: str, pub commit_sha: str = "", pub delta_bytes: u64 = 0, pub route_count: u32 = 0 }
+
+/// Live Repo Learn branch diff and commit time-travel state reported by `clawban-workshop` (memory-only; never `workspace.json`).
+@derive(std.Json, Eq)
+pub struct LearnState {
+    pub repo: str = "", pub branch: str = "", pub commit_sha: str = ""
+    pub main_head: u64 = 0, pub learn_head: u64 = 0, pub pass1_spawns: u32 = 0
+    pub discovered: Vec<LearnFact> = [], pub merged_facts: Vec<LearnFact> = []
+    pub snapshots: Vec<LearnSnapshotInfo> = [], pub active_snapshot: str = "", pub snapshot_routes: Vec<str> = []
+    pub exported_recipe: str = "", pub error: str = ""
+}
+
 /// The `Read.Workshop` page served by `clawban-engine` (memory-only; never written into `workspace.json`).
 @derive(std.Json, Eq)
 pub struct WorkshopPage {
@@ -137,6 +163,7 @@ pub struct WorkshopPage {
     pub worlds: Vec<WorldSummary> = []
     pub approved_repos: Vec<str> = []
     pub graph: GraphStatus = GraphStatus {}
+    pub learn: LearnState = LearnState {}
 }
 
 /// Lifecycle orders queued by `Program.App` in `clawban-engine` and polled by `Program.Workshop`.
@@ -149,13 +176,19 @@ pub enum WorkshopOrder {
     Stop { id: WorldId }
     RecordGraphSample { id: str, target_id: str = "", route: str = "", method: str = "GET", status: u16 = 200, timing_ms: f64 = 1.0, sql: str = "", raw_body: str = "", snapshot: str = "" }
     RebuildGraph
+    StartLearn { repo: str, extra_routes: Vec<str> = [] }
+    ProbeLearn { world_id: WorldId }
+    MergeLearn { expected_head: u64, expected_source: u64, snapshot_name: str = "" }
+    QuerySnapshot { snapshot: str }
+    CheckLearnStaleness
+    ExportLearnRecipe
 }
 
 /// Wire calls scoped to Workshop supervision and world lifecycle.
 @derive(std.Json, Eq)
 pub enum WorkshopCall {
-    /// Sent ONLY by `Program.Workshop` to report its PID, reconciled world states, and World Graph health.
-    Heartbeat { pid: u32, worlds: Vec<WorldSummary>, graph: GraphStatus = GraphStatus {} }
+    /// Sent ONLY by `Program.Workshop` to report its PID, reconciled world states, and World Graph + Learn state.
+    Heartbeat { pid: u32, worlds: Vec<WorldSummary>, graph: GraphStatus = GraphStatus {}, learn: LearnState = LearnState {} }
     /// Sent ONLY by `Program.Workshop` to claim queued lifecycle orders.
     PollOrders
     /// Sent ONLY by `Program.App` to request booting a repository world.
@@ -172,6 +205,13 @@ pub enum WorkshopCall {
     RecordGraphSample { id: str, target_id: str = "", route: str = "", method: str = "GET", status: u16 = 200, timing_ms: f64 = 1.0, sql: str = "", raw_body: str = "", snapshot: str = "" }
     /// Sent ONLY by `Program.App` to rebuild `.bdb` strictly from sorted plain JSON originals (`world-graph.jsonl`).
     RebuildGraph
+    /// Sent ONLY by `Program.App` for S6 probe-verified Repo Learn branches, guarded merges, snapshots, staleness, and export.
+    StartLearn { repo: str, extra_routes: Vec<str> = [] }
+    ProbeLearn { world_id: WorldId }
+    MergeLearn { expected_head: u64, expected_source: u64, snapshot_name: str = "" }
+    QuerySnapshot { snapshot: str }
+    CheckLearnStaleness
+    ExportLearnRecipe
     /// Sent by `Program.App` or `Program.Workshop` to read current Workshop status.
     Status
 }
@@ -197,7 +237,7 @@ pub fn Call.may_come_from_workshop(call: Call) -> bool {
 pub fn WorkshopCall.may_come_from(call: WorkshopCall, program: Program) -> bool {
     match program {
         .Workshop => call is .Heartbeat { .. } | .PollOrders | .Status
-        .App => call is .BootWorld { .. } | .ApproveRepo { .. } | .SetSchedule { .. } | .CancelWorld { .. } | .StopWorld { .. } | .RecordGraphSample { .. } | .RebuildGraph | .Status
+        .App => call is .BootWorld { .. } | .ApproveRepo { .. } | .SetSchedule { .. } | .CancelWorld { .. } | .StopWorld { .. } | .RecordGraphSample { .. } | .RebuildGraph | .StartLearn { .. } | .ProbeLearn { .. } | .MergeLearn { .. } | .QuerySnapshot { .. } | .CheckLearnStaleness | .ExportLearnRecipe | .Status
         .Server => false
     }
 }

@@ -36,6 +36,13 @@ pub enum In {
     RebootWorld
     DismissCrashBanner
     RebuildGraph
+    StartLearn
+    ProbeLearn
+    MergeLearn
+    QuerySnapshot { snapshot: str }
+    CheckLearnStaleness
+    ExportLearnRecipe
+    ToggleLearnEvidence { key: str }
 }
 
 @derive(Eq)
@@ -55,6 +62,12 @@ pub enum Out {
     CancelWorld { id: data.WorldId }
     StopWorld { id: data.WorldId }
     RebuildGraph
+    StartLearn { repo: str, extra_routes: Vec<str> = [] }
+    ProbeLearn { world_id: data.WorldId }
+    MergeLearn { expected_head: u64, expected_source: u64, snapshot_name: str = "" }
+    QuerySnapshot { snapshot: str }
+    CheckLearnStaleness
+    ExportLearnRecipe
 }
 
 pub struct Screen {
@@ -77,6 +90,8 @@ pub struct Screen {
     pub worlds: Vec<data.WorldSummary> = []
     pub approved_repos: Vec<str> = []
     pub graph: data.GraphStatus = data.GraphStatus {}
+    pub learn: data.LearnState = data.LearnState {}
+    pub expanded_learn_key: str = ""
     pub active_world: Option<data.WorldId> = .None
     pub pending_approval: Option<data.WorldApproval> = .None
     pub pending_worktree_root: str = ""
@@ -119,6 +134,7 @@ pub fn Screen.apply_page(mut s: Screen, page: data.WorkshopPage) {
     s.worlds = page.worlds.clone()
     s.approved_repos = page.approved_repos.clone()
     s.graph = page.graph.clone()
+    s.learn = page.learn.clone()
     let found_approval: Option<data.WorldApproval> = .None
     for w in s.worlds {
         if w.pending_approval is .Some(a) && !a.approved {
@@ -497,5 +513,18 @@ pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
             }
         }
         .RebuildGraph => s.outs.push(.RebuildGraph)
+        .StartLearn => {
+            let repo = if !s.selected_repo.is_empty() { s.selected_repo.clone() } else if s.current_world() is .Some(w) { w.repo.clone() } else { "" }
+            if !repo.is_empty() { s.outs.push(.StartLearn { repo }) }
+        }
+        .ProbeLearn => {
+            let wid = s.active_world.clone() ?? (if s.current_world() is .Some(w) { w.id.clone() } else { data.WorldId.new("w-local-1") })
+            s.outs.push(.ProbeLearn { world_id: wid })
+        }
+        .MergeLearn => s.outs.push(.MergeLearn { expected_head: s.learn.main_head, expected_source: s.learn.learn_head })
+        .QuerySnapshot { snapshot } => s.outs.push(.QuerySnapshot { snapshot })
+        .CheckLearnStaleness => s.outs.push(.CheckLearnStaleness)
+        .ExportLearnRecipe => s.outs.push(.ExportLearnRecipe)
+        .ToggleLearnEvidence { key } => s.expanded_learn_key = if s.expanded_learn_key == key { "" } else { key }
     }
 }

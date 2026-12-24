@@ -250,6 +250,30 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
                     a.window.orders.push(.Workshop(.RebuildGraph))
                     changed = true
                 }
+                .StartLearn { repo, extra_routes } => {
+                    a.window.orders.push(.Workshop(.StartLearn { repo: repo.clone(), extra_routes: extra_routes.clone() }))
+                    changed = true
+                }
+                .ProbeLearn { world_id } => {
+                    a.window.orders.push(.Workshop(.ProbeLearn { world_id: world_id.clone() }))
+                    changed = true
+                }
+                .MergeLearn { expected_head, expected_source, snapshot_name } => {
+                    a.window.orders.push(.Workshop(.MergeLearn { expected_head, expected_source, snapshot_name: snapshot_name.clone() }))
+                    changed = true
+                }
+                .QuerySnapshot { snapshot } => {
+                    a.window.orders.push(.Workshop(.QuerySnapshot { snapshot: snapshot.clone() }))
+                    changed = true
+                }
+                .CheckLearnStaleness => {
+                    a.window.orders.push(.Workshop(.CheckLearnStaleness))
+                    changed = true
+                }
+                .ExportLearnRecipe => {
+                    a.window.orders.push(.Workshop(.ExportLearnRecipe))
+                    changed = true
+                }
             }
         }
         if drain_both_stages(h, mut a.window.workshop.screen) { changed = true }

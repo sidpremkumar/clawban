@@ -4,15 +4,18 @@ namespace workshop.main
 
 const GRAPH_SUBDIR: str = "workshop-graph"
 
-/// Owns the persistent `graph.BloodDbStore` handle, per-Mac `redact.Scrambler`, and live query metrics.
+/// Owns the persistent `graph.BloodDbStore` handle, per-Mac `redact.Scrambler`, live query metrics, and S6 Repo Learn state.
 pub linear struct GraphOwner {
-    priv store: graph.BloodDbStore
+    priv folder: files.Folder
+    priv store: Option<graph.BloodDbStore>
     priv scrambler: redact.Scrambler
     priv redactor: keys.Redactor
     priv main_branch: redact.CleanName
     priv calls_rel: redact.CleanName
     priv seen_flow_seqs: Map<str, u64>
     priv order_seq: u64
+    priv learn_seq: u64
+    priv learn_state: data.LearnState
     priv last_target: Option<redact.CleanId>
     priv last_3hop_ms: f64
     priv last_rebuild_ms: f64
@@ -21,7 +24,6 @@ pub linear struct GraphOwner {
 }
 
 /// Opens the World Graph under `<place>/workshop-graph/` with per-Mac salt stored via `keys.Stored`.
-/// Automatically recovers from `ERR_TORN_TAIL` (`repair` + `verify`) or missing `.bdb` (sorted JSON rebuild + `verify`).
 pub fn GraphOwner.open(place_path: str, secrets_folder: files.Folder) -> GraphOwner
     needs { std.sys.Fs, std.sys.Random, std.sys.Clock, outside.Hashes } fails { Stop } {
     let graph_folder = files.Folder.open(std.path.join(place_path, GRAPH_SUBDIR)) catch { e => fail Stop { why: e.text() } }
@@ -38,13 +40,16 @@ pub fn GraphOwner.open(place_path: str, secrets_folder: files.Folder) -> GraphOw
     let open_ms = (std.sys.Clock.now() - t0).to_f64() / 1_000_000.0
     let rebuild_ms = if store.recovery_mode() is .RebuiltFromOriginals { open_ms } else { 0.0 }
     let owner = GraphOwner {
-        store
+        folder: graph_folder
+        store: .Some(move store)
         scrambler
         redactor: keys.Redactor.new()
         main_branch
         calls_rel
         seen_flow_seqs: Map.new()
         order_seq: 0
+        learn_seq: 0
+        learn_state: data.LearnState {}
         last_target: .None
         last_3hop_ms: 0.0
         last_rebuild_ms: rebuild_ms
@@ -57,21 +62,41 @@ pub fn GraphOwner.open(place_path: str, secrets_folder: files.Folder) -> GraphOw
 
 pub fn GraphOwner.close(move g: GraphOwner) needs { std.sys.Fs } {
     let GraphOwner { store, .. } = move g
-    graph.BloodDbStore.close(move store)
+    if move store is .Some(s) { graph.BloodDbStore.close(move s) }
 }
 
-/// Computes a deterministic SHA-256 parity digest over all live facts, explicit `rev:calls` 3-hop results,
-/// and snapshot reads, while measuring live 3-hop latency.
+priv fn take_store(mut slot: Option<graph.BloodDbStore>) -> Option<graph.BloodDbStore> {
+    std.mem.replace(mut slot, .None)
+}
+
+priv fn put_store(mut slot: Option<graph.BloodDbStore>, move s: graph.BloodDbStore) needs { std.sys.Fs } {
+    let old = std.mem.replace(mut slot, .Some(move s))
+    if move old is .Some(prev) { graph.BloodDbStore.close(move prev) }
+}
+
+priv fn GraphOwner.release_store(mut g: GraphOwner) needs { std.sys.Fs } {
+    if take_store(mut g.store) is .Some(s) { graph.BloodDbStore.close(move s) }
+}
+
+priv fn GraphOwner.reopen_store(mut g: GraphOwner) needs { std.sys.Fs, std.sys.Random } {
+    match (try graph.BloodDbStore.open(g.folder, true)) {
+        .Ok(s) => put_store(mut g.store, move s)
+        .Err(e) => g.last_error = "${e.code}: ${e.detail}"
+    }
+}
+
 priv fn GraphOwner.refresh_query_digest(mut g: GraphOwner) needs { std.sys.Fs, std.sys.Clock, outside.Hashes } {
-    let health_res = try g.store.health()
+    let .Some(st) = g.store else { return }
+    let health_res = try st.health()
     let .Ok(h) = health_res else { return }
+    if !g.learn_state.branch.is_empty() { g.learn_state.main_head = h.head_commit }
     let buf = std.bytes.Bytes.new()
     buf.push_str("facts=${h.facts}|edges=${h.edges}|rev=${h.rev_edges}|snaps=${std.text.join(h.snapshots, ",")}|")
     let root_id = redact.clean_id(g.scrambler, "s", "root:world")
-    let root_exists = (try g.store.get_fact(root_id, g.main_branch)) is .Ok(.Some(_))
+    let root_exists = (try st.get_fact(root_id, g.main_branch)) is .Ok(.Some(_))
     let target_id = if root_exists { root_id } else { g.last_target.clone() ?? root_id }
     let t0 = std.sys.Clock.now()
-    let reached = match (try g.store.three_hop_incoming(target_id, g.calls_rel, g.main_branch)) {
+    let reached = match (try st.three_hop_incoming(target_id, g.calls_rel, g.main_branch)) {
         .Ok(r) => r
         .Err(e) => { g.last_error = "${e.code}: ${e.detail}"; [] }
     }
@@ -81,14 +106,14 @@ priv fn GraphOwner.refresh_query_digest(mut g: GraphOwner) needs { std.sys.Fs, s
     if !h.snapshots.is_empty() {
         let snap_name = h.snapshots[h.snapshots.len() - 1]
         if redact.clean_name(snap_name) is .Some(sn) {
-            let sv = match (try g.store.get_fact_at_snapshot(target_id, sn)) {
+            let sv = match (try st.get_fact_at_snapshot(target_id, sn)) {
                 .Ok(v) => v ?? ""
                 .Err(e) => { g.last_error = "${e.code}: ${e.detail}"; "" }
             }
             buf.push_str("snap=${snap_name}:$sv|")
         }
     }
-    let lv = match (try g.store.get_fact(target_id, g.main_branch)) {
+    let lv = match (try st.get_fact(target_id, g.main_branch)) {
         .Ok(v) => v ?? ""
         .Err(e) => { g.last_error = "${e.code}: ${e.detail}"; "" }
     }
@@ -98,46 +123,42 @@ priv fn GraphOwner.refresh_query_digest(mut g: GraphOwner) needs { std.sys.Fs, s
     g.last_query_digest = hex[..16].clone()
 }
 
-/// Applies a World Graph order (`RecordGraphSample` or `RebuildGraph`). Returns `true` when state changed.
-pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder) -> bool
-    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, outside.Hashes } {
+/// Applies a World Graph or Repo Learn order. Returns `true` when state changed.
+pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, manager: worlds.Manager) -> bool
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, outside.Hashes } {
     match order {
         .RecordGraphSample { id, target_id, route, method, status, timing_ms, sql, raw_body, snapshot } => {
             g.order_seq += 1
             let fact = redact.clean(redact.RawEvent {
                 kind: if !sql.is_empty() { "sql" } else { "http" }
                 event_name: if !sql.is_empty() { "sql.query" } else { "http.request" }
-                raw_id: id.clone()
-                id_prefix: "s"
-                route: route.clone()
-                method: method.clone()
-                status_code: status
-                timing_ms
-                action_order: g.order_seq
-                sql: sql.clone()
-                raw_body: raw_body.clone()
+                raw_id: id.clone(), id_prefix: "s", route: route.clone(), method: method.clone()
+                status_code: status, timing_ms, action_order: g.order_seq, sql: sql.clone(), raw_body: raw_body.clone()
             }, g.scrambler, g.redactor)
             let from_id = fact.id()
-            let put_res = try g.store.put_fact(fact, g.main_branch)
-            if put_res is .Err(e) {
-                g.last_error = "${e.code}: ${e.detail}"
-                return true
-            }
-            if !target_id.is_empty() {
-                let to_id = redact.clean_id(g.scrambler, "s", target_id)
-                if redact.clean_edge(from_id, "calls", to_id, 1, g.order_seq, timing_ms) is .Some(edge) {
-                    let eres = try g.store.put_edge(edge, g.main_branch)
-                    if eres is .Err(e) { g.last_error = "${e.code}: ${e.detail}" }
+            if take_store(mut g.store) is .Some(st) {
+                let put_err: Option<graph.GraphError> = match (try st.put_fact(fact, g.main_branch)) {
+                    .Ok(_) => .None
+                    .Err(e) => .Some(e)
                 }
-                g.last_target = .Some(to_id)
-            } else {
-                g.last_target = .Some(from_id)
-            }
-            if !snapshot.is_empty() {
-                if redact.clean_name(snapshot) is .Some(sn) {
-                    let sres = try g.store.create_snapshot(sn, g.main_branch)
-                    if sres is .Err(e) { g.last_error = "${e.code}: ${e.detail}" }
+                if put_err is .Some(e) {
+                    put_store(mut g.store, move st)
+                    g.last_error = "${e.code}: ${e.detail}"
+                    return true
                 }
+                if !target_id.is_empty() {
+                    let to_id = redact.clean_id(g.scrambler, "s", target_id)
+                    if redact.clean_edge(from_id, "calls", to_id, 1, g.order_seq, timing_ms) is .Some(edge) {
+                        if (try st.put_edge(edge, g.main_branch)) is .Err(e) { g.last_error = "${e.code}: ${e.detail}" }
+                    }
+                    g.last_target = .Some(to_id)
+                } else { g.last_target = .Some(from_id) }
+                if !snapshot.is_empty() {
+                    if redact.clean_name(snapshot) is .Some(sn) {
+                        if (try st.create_snapshot(sn, g.main_branch)) is .Err(e) { g.last_error = "${e.code}: ${e.detail}" }
+                    }
+                }
+                put_store(mut g.store, move st)
             }
             g.last_error = ""
             g.refresh_query_digest()
@@ -145,14 +166,130 @@ pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder) -> b
         }
         .RebuildGraph => {
             let t0 = std.sys.Clock.now()
-            let res = try g.store.rebuild_from_originals()
+            if take_store(mut g.store) is .Some(st) {
+                match (try st.rebuild_from_originals()) {
+                    .Ok(_) => g.last_error = ""
+                    .Err(e) => g.last_error = "${e.code}: ${e.detail}"
+                }
+                put_store(mut g.store, move st)
+            }
             g.last_rebuild_ms = (std.sys.Clock.now() - t0).to_f64() / 1_000_000.0
-            if res is .Err(e) {
-                g.last_error = "${e.code}: ${e.detail}"
-            } else {
-                g.last_error = ""
+            g.refresh_query_digest()
+            true
+        }
+        .StartLearn { repo, extra_routes } => {
+            g.learn_seq += 1
+            let branch = "learn/run-${g.learn_seq}"
+            g.release_store()
+            let res: Result<(str, Vec<data.LearnFact>, u64, u64), learn.LearnError> = try {
+                provide { learn.FsOthers, graph.LiveGraph(g.folder, true) } {
+                    let (sha, facts) = learn.discover_repo(repo, extra_routes)?
+                    let (mh, lh) = learn.stage_candidates(branch, repo, facts, g.scrambler, g.redactor)?
+                    (sha, facts, mh, lh)
+                }
+            }
+            g.reopen_store()
+            match res {
+                .Ok((sha, facts, mh, lh)) => {
+                    g.learn_state.repo = repo.clone(); g.learn_state.branch = branch; g.learn_state.commit_sha = sha
+                    g.learn_state.main_head = mh; g.learn_state.learn_head = lh; g.learn_state.pass1_spawns = 0
+                    g.learn_state.discovered = facts; g.learn_state.error = ""
+                }
+                .Err(e) => g.learn_state.error = "${e.code}: ${e.detail}"
             }
             g.refresh_query_digest()
+            true
+        }
+        .ProbeLearn { world_id } => {
+            let target_world: Option<data.WorldSummary> = .None
+            for w in manager.summaries() {
+                if w.id == world_id || (target_world.is_none() && (w.state is .Live) && w.repo == g.learn_state.repo) { target_world = .Some(w.clone()) }
+            }
+            let .Some(w) = target_world else { g.learn_state.error = "ERR_NO_WORLD: Boot an approved World before running live probes."; return true }
+            let approved = manager.approved_repos.contains(w.repo)
+            if !approved || !(w.state is .Live) || w.front_door_port == 0 {
+                g.learn_state.error = if !approved { "ERR_UNAPPROVED: Repo boot approval required before running live probes." } else { "ERR_NOT_LIVE: World is not Live behind front door." }
+                return true
+            }
+            g.release_store()
+            let res: Result<(Vec<data.LearnFact>, u64), learn.LearnError> = try {
+                provide { learn.LiveProbeNet, graph.LiveGraph(g.folder, true) } {
+                    learn.probe_facts(g.learn_state.repo, g.learn_state.branch, approved, w.front_door_port, w.auth_token, "probed-live", g.learn_state.discovered, g.scrambler, g.redactor)?
+                }
+            }
+            g.reopen_store()
+            match res {
+                .Ok((facts, lh)) => { g.learn_state.discovered = facts; g.learn_state.learn_head = lh; g.learn_state.error = "" }
+                .Err(e) => g.learn_state.error = "${e.code}: ${e.detail}"
+            }
+            g.refresh_query_digest()
+            true
+        }
+        .MergeLearn { expected_head, expected_source, snapshot_name } => {
+            let snap = if !snapshot_name.is_empty() { snapshot_name.clone() } else { "commit-${g.learn_state.commit_sha}-${g.learn_seq}" }
+            g.release_store()
+            let res: Result<(u64, Vec<data.LearnFact>, u64), learn.LearnError> = try {
+                provide { graph.LiveGraph(g.folder, true) } {
+                    learn.merge_proven(g.learn_state.repo, g.learn_state.branch, expected_head, expected_source, snap, g.learn_state.discovered, g.scrambler, g.redactor)?
+                }
+            }
+            g.reopen_store()
+            match res {
+                .Ok((new_main, proven, delta)) => {
+                    g.learn_state.main_head = new_main; g.learn_state.merged_facts = proven.clone()
+                    let rcount: u32 = 0
+                    for f in proven { if f.kind == "route" { rcount += 1 } }
+                    g.learn_state.snapshots.push(data.LearnSnapshotInfo { name: snap.clone(), commit_sha: g.learn_state.commit_sha.clone(), delta_bytes: delta, route_count: rcount })
+                    g.learn_state.active_snapshot = snap
+                    g.learn_state.snapshot_routes = ["${f.method} ${f.route}" for f in proven if f.kind == "route"]
+                    g.learn_state.error = ""
+                }
+                .Err(e) => g.learn_state.error = "${e.code}: ${e.detail}"
+            }
+            g.refresh_query_digest()
+            true
+        }
+        .QuerySnapshot { snapshot } => {
+            let pool = g.learn_state.discovered.clone()
+            for mf in g.learn_state.merged_facts { if !pool.any({ x => x.key == mf.key }) { pool.push(mf.clone()) } }
+            g.release_store()
+            let res: Result<Vec<str>, learn.LearnError> = try {
+                provide { graph.LiveGraph(g.folder, true) } { learn.query_snapshot_routes(g.learn_state.repo, snapshot, pool, g.scrambler)? }
+            }
+            g.reopen_store()
+            match res {
+                .Ok(routes) => { g.learn_state.active_snapshot = snapshot.clone(); g.learn_state.snapshot_routes = routes; g.learn_state.error = "" }
+                .Err(e) => g.learn_state.error = "${e.code}: ${e.detail}"
+            }
+            true
+        }
+        .CheckLearnStaleness => {
+            g.release_store()
+            let res: Result<Vec<data.LearnFact>, learn.LearnError> = try {
+                provide { learn.FsOthers, graph.LiveGraph(g.folder, true) } {
+                    let (m_out, _) = learn.check_staleness(g.learn_state.repo, g.learn_state.merged_facts, g.scrambler, g.redactor, true)?
+                    m_out
+                }
+            }
+            g.reopen_store()
+            match res {
+                .Ok(m_out) => { g.learn_state.merged_facts = m_out; g.learn_state.error = "" }
+                .Err(e) => g.learn_state.error = "${e.code}: ${e.detail}"
+            }
+            g.refresh_query_digest()
+            true
+        }
+        .ExportLearnRecipe => {
+            let res: Result<str, learn.LearnError> = try {
+                provide { learn.FsOthers } {
+                    let src = if !g.learn_state.merged_facts.is_empty() { g.learn_state.merged_facts.clone() } else { g.learn_state.discovered.clone() }
+                    learn.export_recipe(g.learn_state.repo, g.learn_state.commit_sha, src, g.redactor)?
+                }
+            }
+            match res {
+                .Ok(path) => { g.learn_state.exported_recipe = path; g.learn_state.error = "" }
+                .Err(e) => g.learn_state.error = "${e.code}: ${e.detail}"
+            }
             true
         }
         _ => false
@@ -173,23 +310,19 @@ pub fn GraphOwner.ingest_world_flows(mut g: GraphOwner, worlds: Vec<data.WorldSu
             if pf.seq > max_seq { max_seq = pf.seq }
             g.order_seq += 1
             let fact = redact.clean(redact.RawEvent {
-                kind: "http"
-                event_name: "proxy.flow"
-                raw_id: "$wid:flow:${pf.seq}"
-                id_prefix: "s"
-                route: pf.path.clone()
-                method: pf.method.clone()
-                status_code: pf.status
-                timing_ms: pf.duration_ms
-                action_order: g.order_seq
+                kind: "http", event_name: "proxy.flow", raw_id: "$wid:flow:${pf.seq}", id_prefix: "s"
+                route: pf.path.clone(), method: pf.method.clone(), status_code: pf.status, timing_ms: pf.duration_ms, action_order: g.order_seq
             }, g.scrambler, g.redactor)
             let flow_id = fact.id()
-            if (try g.store.put_fact(fact, g.main_branch)).is_ok() {
-                if redact.clean_edge(flow_id, "calls", world_node, 1, g.order_seq, pf.duration_ms) is .Some(edge) {
-                    let _ = (try g.store.put_edge(edge, g.main_branch)).is_ok()
+            if take_store(mut g.store) is .Some(st) {
+                if (try st.put_fact(fact, g.main_branch)).is_ok() {
+                    if redact.clean_edge(flow_id, "calls", world_node, 1, g.order_seq, pf.duration_ms) is .Some(edge) {
+                        let _ = (try st.put_edge(edge, g.main_branch)).is_ok()
+                    }
+                    g.last_target = .Some(world_node.clone())
+                    any = true
                 }
-                g.last_target = .Some(world_node.clone())
-                any = true
+                put_store(mut g.store, move st)
             }
         }
         if max_seq > prev_seq { g.seen_flow_seqs.insert(wid, max_seq) }
@@ -198,35 +331,23 @@ pub fn GraphOwner.ingest_world_flows(mut g: GraphOwner, worlds: Vec<data.WorldSu
     any
 }
 
+pub fn GraphOwner.learn_status(g: GraphOwner) -> data.LearnState { g.learn_state.clone() }
+
 /// Builds the plain `data.GraphStatus` summary included in `clawban-workshop`'s `Heartbeat`.
 pub fn GraphOwner.status(g: GraphOwner) -> data.GraphStatus needs { std.sys.Fs } {
-    match (try g.store.health()) {
+    let .Some(st) = g.store else { return data.GraphStatus { ready: false, error: g.last_error.clone() } }
+    match (try st.health()) {
         .Ok(h) => {
             let latest_snap = if h.snapshots.is_empty() { "" } else { h.snapshots[h.snapshots.len() - 1].clone() }
             data.GraphStatus {
-                ready: true
-                verified: h.verified
-                recovery: h.recovery.label()
-                branch: h.branch
-                head_commit: h.head_commit
-                latest_rev: h.latest_rev
-                facts: h.facts
-                edges: h.edges
-                rev_edges: h.rev_edges
-                vectors: h.vectors
-                snapshots: h.snapshots
-                latest_snapshot: latest_snap
-                originals_bytes: h.originals_bytes
-                bdb_bytes: h.bdb_bytes
-                last_3hop_ms: g.last_3hop_ms
-                last_rebuild_ms: g.last_rebuild_ms
-                last_query_digest: g.last_query_digest.clone()
-                error: g.last_error.clone()
+                ready: true, verified: h.verified, recovery: h.recovery.label(), branch: h.branch
+                head_commit: h.head_commit, latest_rev: h.latest_rev, facts: h.facts, edges: h.edges
+                rev_edges: h.rev_edges, vectors: h.vectors, snapshots: h.snapshots, latest_snapshot: latest_snap
+                originals_bytes: h.originals_bytes, bdb_bytes: h.bdb_bytes
+                last_3hop_ms: g.last_3hop_ms, last_rebuild_ms: g.last_rebuild_ms
+                last_query_digest: g.last_query_digest.clone(), error: g.last_error.clone()
             }
         }
-        .Err(e) => data.GraphStatus {
-            ready: false
-            error: "${e.code}: ${e.detail}"
-        }
+        .Err(e) => data.GraphStatus { ready: false, error: "${e.code}: ${e.detail}" }
     }
 }

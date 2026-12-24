@@ -354,6 +354,102 @@ else
     no "World Graph did not seed cleanly: $(say_app '{"Read":{"0":"Workshop"}}')"
 fi
 
+# 7. AC-6: Probe-verified Repo Learn (Pass 1 0-spawn discovery -> Pass 2 live front-door probe -> /api/does-not-exist Failed -> guarded Merge Proven -> snapshot time-travel -> file-drift Stale -> Clean export).
+say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"BootWorld":{"id":{"id":"w-learn-1"},"repo":sys.argv[1],"worktree":sys.argv[1],"worktree_root":sys.argv[2],"steps":json.loads(sys.argv[3]),"approved":True,"branch":"feat/s6-learn"}}}}))' "$WORK_DIR" "$WORK_ROOT" "$live_steps")" >/dev/null
+learn_world_live() {
+    say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
+import json,sys
+ws=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["worlds"]
+w=[x for x in ws if x["id"]["id"]=="w-learn-1"]
+sys.exit(0 if w and w[0]["state"]=="Live" and w[0].get("front_door_port",0)>0 else 1)'
+}
+if until_so learn_world_live; then
+    say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"StartLearn":{"repo":sys.argv[1],"extra_routes":["/api/does-not-exist"]}}}}))' "$WORK_DIR")" >/dev/null
+    learn_staged() {
+        say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
+import json,sys
+l=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["learn"]
+sys.exit(0 if l.get("branch","").startswith("learn/") and l.get("pass1_spawns",1)==0 and len(l.get("discovered",[]))>=8 else 1)'
+    }
+    if until_so learn_staged; then
+        ok "AC-6 Pass 1 discovered fixture routes/personas with 0 subprocesses onto learn/<id>"
+        say_app '{"Workshop":{"0":{"ProbeLearn":{"world_id":{"id":"w-learn-1"}}}}}' >/dev/null
+        learn_probed() {
+            say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
+import json,sys
+l=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["learn"]
+d=l.get("discovered",[])
+bogus=[f for f in d if f["route"]=="/api/does-not-exist" and "Failed" in f["status"]]
+ok_r=[f for f in d if f["route"]=="/api/health" and "Proven" in f["status"]]
+sys.exit(0 if bogus and ok_r else 1)'
+        }
+        if until_so learn_probed; then
+            ok "AC-6 Pass 2 live front-door probe marked valid routes Proven and /api/does-not-exist Failed (HTTP 404)"
+            heads="$(say_app '{"Read":{"0":"Workshop"}}' | python3 -c 'import json,sys; l=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["learn"]; print(l["main_head"], l["learn_head"])')"
+            read -r mh lh <<<"$heads"
+            # Guarded merge with stale head MUST fail closed with ERR_HEAD_CHANGED!
+            say_app "{\"Workshop\":{\"0\":{\"MergeLearn\":{\"expected_head\":99999,\"expected_source\":$lh,\"snapshot_name\":\"commit-bad\"}}}}" >/dev/null
+            stale_refused() { say_app '{"Read":{"0":"Workshop"}}' | grep -q 'ERR_HEAD_CHANGED'; }
+            if until_so stale_refused; then ok "AC-6 guarded merge rejected stale --if-head with ERR_HEAD_CHANGED"; else no "AC-6 stale merge not refused"; fi
+
+            # Valid guarded merge promotes ONLY Proven facts and pins named commit snapshot!
+            say_app "{\"Workshop\":{\"0\":{\"MergeLearn\":{\"expected_head\":$mh,\"expected_source\":$lh,\"snapshot_name\":\"commit-s6-v1\"}}}}" >/dev/null
+            learn_merged() {
+                say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
+import json,sys
+l=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["learn"]
+mf=l.get("merged_facts",[])
+snaps=[s["name"] for s in l.get("snapshots",[])]
+has_bogus=any(f["route"]=="/api/does-not-exist" for f in mf)
+sys.exit(0 if mf and not has_bogus and "commit-s6-v1" in snaps else 1)'
+            }
+            if until_so learn_merged; then
+                ok "AC-6 guarded Merge Proven promoted only Proven facts to main (excluded /api/does-not-exist) and pinned commit-s6-v1"
+                # Export optional Clean .clawban/workshop.json BEFORE mutating server.py so facts are Proven.
+                say_app '{"Workshop":{"0":{"ExportLearnRecipe":{}}}}' >/dev/null
+                exported_ok() { [ -s "$WORK_DIR/.clawban/workshop.json" ]; }
+                if until_so exported_ok; then
+                    exp_bad="$(python3 -c 'import pathlib,sys; t=pathlib.Path(sys.argv[1]).read_text(); print("ok" if "/api/health" in t and "/api/does-not-exist" not in t and "alice" in t else "bad")' "$WORK_DIR/.clawban/workshop.json")"
+                    is "AC-6 exported Clean .clawban/workshop.json (Proven routes only, 0 Failed)" "$exp_bad" "ok"
+                else
+                    no "AC-6 did not export .clawban/workshop.json"
+                fi
+
+                # File-drift staleness: mutate server.py -> Proven flips to Stale!
+                printf '\n# drifted for AC-6 check\n' >> "$WORK_DIR/server.py"
+                say_app '{"Workshop":{"0":{"CheckLearnStaleness":{}}}}' >/dev/null
+                stale_flipped() {
+                    say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
+import json,sys
+l=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["learn"]
+sys.exit(0 if any("Stale" in f["status"] for f in l.get("merged_facts",[])) else 1)'
+                }
+                if until_so stale_flipped; then ok "AC-6 file drift flipped merged Proven facts to Stale"; else no "AC-6 file drift did not flip facts to Stale"; fi
+
+                # Commit snapshot historical query still returns exact prior Proven routes after Stale mutation!
+                say_app '{"Workshop":{"0":{"QuerySnapshot":{"snapshot":"commit-s6-v1"}}}}' >/dev/null
+                snap_ok() {
+                    say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
+import json,sys
+l=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["learn"]
+r=l.get("snapshot_routes",[])
+sys.exit(0 if l.get("active_snapshot")=="commit-s6-v1" and "GET /api/health" in r and "GET /api/list" in r and "GET /api/does-not-exist" not in r else 1)'
+                }
+                if until_so snap_ok; then ok "AC-6 commit-s6-v1 snapshot query returned exact historical routes cleanly"; else no "AC-6 commit snapshot query failed"; fi
+            else
+                no "AC-6 guarded merge failed: $(say_app '{"Read":{"0":"Workshop"}}')"
+            fi
+        else
+            no "AC-6 live probe did not finish: $(say_app '{"Read":{"0":"Workshop"}}')"
+        fi
+    else
+        no "AC-6 Pass 1 discovery did not stage learn/<id>: $(say_app '{"Read":{"0":"Workshop"}}')"
+    fi
+    say_app '{"Workshop":{"0":{"StopWorld":{"id":{"id":"w-learn-1"}}}}}' >/dev/null
+else
+    no "AC-6 world w-learn-1 did not reach Live"
+fi
+
 # Clean shutdown of engine tears down clawban-workshop and workshop.json.
 exec 7>&-
 if until_so none_left; then ok "no clawban-workshop worker left when engine exits"; else no "clawban-workshop worker still running"; fi
