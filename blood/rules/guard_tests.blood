@@ -332,3 +332,25 @@ test "an agent that waits for the user's answer gets no message from any other a
         }
     }
 }
+
+test "whatever is done to a pull request is the user's alone, but for the labels that Clawban adds" {
+    let acts: Vec<data.PullAct> = [
+        .Labels { add: ["agent"], remove: [] }, .Labels { add: ["agent"], remove: ["bug"] }, .Labels { add: [], remove: ["bug"] }, .Comment { text: "Hi" }, .Reply { thread: "x", text: "Hi" }, .Resolve { thread: "x", resolved: true }
+        .Resolve { thread: "x", resolved: false }, .Review { head: "h", verdict: .Comment, text: "Hi", comments: [] }, .Review { head: "h", verdict: .Approve, text: "", comments: [] }, .Reviewers { add: ["ada"], remove: [] }
+        .RerunFailed { check: "c" }, .Merge { head: "h", method: .Squash, as_admin: false }, .Merge { head: "h", method: .Squash, as_admin: true }, .Run { action: "a" }
+    ]
+    let callers: Vec<data.Caller> = agents()
+    callers.push(.Clawban)
+    callers.push(.User)
+    // The user's own card's, that of the card for agents, and one that no card has.
+    for number in [1u64, 2, 78] { for by in callers { for i in 0..acts.len() {
+        let command: data.Command = .Pull(.Act { pull: "https://github.com/acme/garden/pull/$number", act: acts[i].clone() })
+        let (w, before) = (shared_garden(), shared_garden())
+        let came = provide { Rules } { try { data.BoardRules.apply(mut w, data.Settings {}, command, by, now())? } }
+        assert w == before
+        if by == .User || (by == .Clawban && i == 0) { assert came is .Ok(out) && out.next == [command.clone()] } else {
+            // The hands-off card says why in its own words.
+            assert came is .Err(why) && (why.why == ONLY_THE_USER || number == 1)
+        }
+    } } }
+}

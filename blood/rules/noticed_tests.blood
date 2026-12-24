@@ -797,7 +797,7 @@ test "what Clawban does by itself leaves a hands-off card alone, but for its lab
         for hands_off in [true, false] {
             let w: data.Workspace = followed(in_t3(.Completed, [.Open]), 3)
             w.cards[0].value.hands_off = flag(hands_off)
-            assert run(mut w, command, .Clawban).is_empty() == (is_let || !hands_off)
+            assert run(mut w, command, .Clawban).is_empty() == (is_let || !hands_off && !(command is .Pull(_)))
             // The user may do all of it.
             assert run(mut w, command, .User).is_empty()
         }

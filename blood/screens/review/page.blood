@@ -1,4 +1,4 @@
-/// The state of one pull request's page. It only reads: what the user does with a pull request isn't here yet.
+/// The state of one pull request's page. What the user does with it is in `acts.blood`.
 namespace screens.review
 
 pub enum PageIn {
@@ -20,6 +20,14 @@ pub enum PageIn {
     /// Goes to a file's diff, and the keyboard to its header.
     GoTo { file: u64 }
     Talk { talk: u64 }
+    /// What was done in a native box, and that Tab came to it.
+    Typed { field: Field, heard: kit.composer.Heard }
+    Focus { field: Field }
+    Send { field: Field }
+    /// The box for a reply goes under that thread, or away.
+    Reply { thread: str }
+    /// As the thread was on show: what it was then, it isn't after this.
+    End { thread: str, resolved: bool }
 }
 
 /// The description, which is always the first, or a comment.
@@ -28,7 +36,7 @@ struct Said {
     laid: kit.text.Laid = kit.text.Laid {}
 }
 
-@derive(Eq) enum Row { Reviewers, Check(u64), Said(u64) }
+@derive(Eq) enum Row { Reviewers, Check(u64), Said(u64), Write }
 
 priv const GUESS: f32 = 60.0
 /// Lines get no longer than this, to be read well.
@@ -40,6 +48,8 @@ const INSIDE: f32 = 12.0
 pub struct PullScreen {
     /// The id of its view, which `draw_pull` gets the last part of as its key.
     pub at: ui.Id
+    /// The native box of the comment. The next one is that of a reply.
+    pub slot: u32
     pub url: str
     pub now: base.Moment = base.Moment { ms: 0 }
     pub bars: kit.Bars = .WhenScrolling
@@ -58,11 +68,12 @@ pub struct PullScreen {
     width: f32 = 0.0
     tab: Tab = .Talk
     files: Files
+    acts: Acts = Acts.new()
     sizes: kit.text.Sizes = kit.text.Sizes {}
     list: kit.Scroll
 }
 
-pub fn PullScreen.new(at: ui.Id, url: str) -> PullScreen { PullScreen { at, url: url.clone(), list: kit.Scroll.new([]), files: Files.new(at.child("body").child("tree")) } }
+pub fn PullScreen.new(at: ui.Id, slot: u32, url: str) -> PullScreen { PullScreen { at, slot, url: url.clone(), list: kit.Scroll.new([]), files: Files.new(at.child("body").child("tree")) } }
 
 pub fn PullScreen.reads(s: PullScreen) -> Vec<data.Read> { [.Pull(s.url.clone())] }
 
@@ -70,6 +81,7 @@ pub fn PullScreen.take(mut s: PullScreen, page: data.Page) {
     let .Pull(all) = page else { return }
     if data.pull_key(all.pull.url) != data.pull_key(s.url) { return }
     s.why = ""
+    s.acts.sent.news()
     if s.known == .Some(all.clone()) { return }
     s.known = .Some(all.clone())
     s.checks = []
@@ -104,6 +116,7 @@ priv fn PullScreen.relist(mut s: PullScreen) {
         for i in s.checks { s.rows.push(.Check(i)) }
     }
     for i in 0..s.talked { s.rows.push(.Said(i)) }
+    s.rows.push(.Write)
     let sizes: Vec<f32> = [GUESS for _ in s.rows]
     s.list.refill(sizes, std.num.min(s.list.first(), s.rows.len()))
 }
@@ -171,13 +184,25 @@ pub fn PullScreen.on(mut s: PullScreen, move input: PageIn, mut cmds: ui.Cmds<Pa
             let id = s.files.talks[talk].id.clone()
             flip(mut s.files.shown, id)
         }
+        .Typed { field, heard } => s.hears(field, move heard, mut cmds)
+        .Focus { field } => {
+            match field { .Comment => s.acts.comment.focus(), .Reply => s.acts.reply.focus() }
+            s.order()
+        }
+        .Send { field } => s.sends(field)
+        .Reply { thread } => {
+            if thread == "" { cmds.focus(s.talk_id(s.acts.to).child("foot").child("reply").child("press")) }
+            s.replies(thread)
+        }
+        .End { thread, resolved } => s.ends(thread, resolved)
     }
 }
 
 /// After a layout. True when it has to be laid out again.
 pub fn PullScreen.measured<Msg>(mut s: PullScreen, w: ui.Scene<Msg>) -> bool {
-    if s.tab is .Talk { return s.list.measured(w, s.at.child("body").child("list")) }
-    let again = s.files.list.measured(w, s.diffs_id())
+    let is_new = s.finds_keys(w)
+    if s.tab is .Talk { return s.list.measured(w, s.at.child("body").child("list")) || is_new }
+    let again = s.files.list.measured(w, s.diffs_id()) || is_new
     s.files.tree.measured(w) || again
 }
 fn PullScreen.diffs_id(s: PullScreen) -> ui.Id { s.at.child("body").child("diffs").child("list") }

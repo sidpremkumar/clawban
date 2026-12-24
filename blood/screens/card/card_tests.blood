@@ -220,6 +220,9 @@ test "notes an agent wrote come in, but not over what the user types" {
     assert r.a.s.notes.text == "From the agent"
     r.tell(.Typed { heard: .Focus })
     r.writes("Mine")
+    // There is nobody to send notes to.
+    r.tell(.Typed { heard: .Submit })
+    assert r.outs() == ""
     r.page.card.notes = "The agent again"
     r.news()
     assert r.a.s.notes.text == "Mine"
