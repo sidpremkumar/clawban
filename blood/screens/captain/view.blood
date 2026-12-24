@@ -47,6 +47,13 @@ fn Standing.words(is: Standing) -> str {
     }
 }
 
+/// The same for the eye, beside a dot, where there is something to say.
+priv fn draw_word(mut v: ui.View<In>, is: Standing, t: kit.Theme) {
+    if is is .Ready | .Unseen { return }
+    v.text("word", is.words(), t.words(mut v, .Meta, match is { .NeedsUser => .AmberText, .Working | .Starting => .TextDim, _ => .RedText }))
+    v.decorative()
+}
+
 /// How somebody is, as a dot, with their name beside it where `named`. A screen reader hears both.
 fn draw_state(mut v: ui.View<In>, key: str, who: str, is: Standing, named: bool, t: kit.Theme) {
     v.stack(key, ui.Box { w: .Hug, h: kit.pt(t.scaled(16.0)) }) { mut v =>
@@ -118,6 +125,7 @@ priv fn draw_yard_bar(mut v: ui.View<In>, s: Panel, t: kit.Theme) {
 priv fn draw_agent(mut v: ui.View<In>, title: str, who: Sitter, has_captain: bool, has_more: bool, pulls: [data.Pull], t: kit.Theme) {
     if has_captain { kit.icon_button(mut v, "back", "Back to the captain", "chevron.left", kit.ButtonLook {}, t, .Back) }
     draw_state(mut v, "state", title, who.is, false, t)
+    draw_word(mut v, who.is, t)
     // It takes what the buttons leave, and is cut off there.
     v.row("title", ui.Box { w: .Fill, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v => v.text("name", title, t.words(mut v, .Title, .Text)) }
     if pulls.len() == 1 { kit.button(mut v, "pulls", "#${pulls[0].number}", kit.ButtonLook { tip: "Open ${pulls[0].title}" }, t, .Pull { url: pulls[0].url.clone() }) }

@@ -136,6 +136,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         return .None
     }
     if w.names(what) { return .None }
+    let started: str = if what is .Ended { n, how: .Did(_) } { w.started(n) } else { "" }
     if what is .Ended { n, how } {
         // What didn't arrive is in its box again, also an answer.
         let (was, is_back) = (w.chats.in_box(), w.chats.answers(n) && !(how is .Did(_)))
@@ -198,7 +199,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
             .Board(page) => if w.side.on == .Board(page.board.id) {
                 w.page = .Some((page.clone(), it.revision))
                 w.queue.screen.show(page)
-                w.chats.link_to(page.cards)
+                w.chats.link_to(page.cards, w.panel.now)
                 w.missions.news += 1
             }
             .Missions(page) => if w.on is .Some(board) && it.read == .Missions(board) { w.missions.takes(page) }
@@ -264,7 +265,9 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
             // An import makes a board for Rex's panes on its way, and leaves the user where they are.
             for at in answer.made { if at is .Board(id) && w.finds.import.is_empty() { w.made = .Some(id) } }
             w.go_to_made()
-            if !answer.notes.is_empty() { return .Some(kit.Toast { mood: .Info, title: std.text.join(answer.notes, " ") }) }
+            let told = std.text.join(answer.notes, " ")
+            if started != "" { return .Some(kit.Toast { mood: .Info, title: started, detail: told }) }
+            if told != "" { return .Some(kit.Toast { mood: .Info, title: told }) }
         }
         .Ended { how: .Refused(why), .. } => return .Some(refusal(why))
         // The user looks and decides: a second try could do it twice.
@@ -478,6 +481,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
         }
     }
     if w.page is .Some(_) { v.scope("beside", { move what: screens.captain.In => Msg.Panel { what } }) { mut v => screens.captain.draw_over(mut v, w.panel, t) } }
+    w.chats.screen.draw_tip(t, mut v)
     draw_missions(w, t, mut v, true)
     draw_crane(w.crane, t, mut v)
     if w.page is .Some(_) { v.scope("lists", { move what: screens.board.In => Msg.Cards { what: move what } }) { mut v => screens.board.draw_over(mut v, "all", w.cards.screen, t) } }

@@ -117,6 +117,8 @@ struct Known {
     canvas: Option<base.TextId<base.of.Canvas>> = .None
     /// Agents that wait for an answer.
     waiting: u64 = 0
+    /// What the captain and the minion, or those before them, left for the next.
+    notes: Vec<(data.Seat, data.HandoffDigest)> = []
 }
 
 /// Why something didn't work, until the seat has somebody else. `look` is the app where it may have happened all the same.
@@ -145,6 +147,8 @@ pub struct Panel {
     pub has_rex: bool = false
     /// The threads of the board's missions, for `Left.mission`.
     pub mates: Vec<(base.Id<base.of.Mission>, base.TextId<base.of.Thread>)> = []
+    /// What missions' mates left for the next, from the same page.
+    pub mate_notes: Vec<(data.Seat, data.HandoffDigest)> = []
     /// How full the chats are that the window has read, from `ChatPage.filled`.
     pub filled: Vec<(base.TextId<base.of.Thread>, data.Filled)> = []
     /// The threads that a message couldn't go to because what they work in is gone.
@@ -163,6 +167,8 @@ pub struct Panel {
     trouble: Option<Trouble> = .None
     /// What the user asked for a card's agent, and that nobody answered yet: the command's number, and the card.
     doing: Option<(u64, base.Id<base.of.Card>)> = .None
+    /// That is a new agent.
+    is_new: bool = false
     /// It goes up when somebody else has one of the seats.
     turn: u64 = 0
     under: Option<(Under, kit.Layer)> = .None
@@ -215,6 +221,8 @@ pub fn Panel.show(mut s: Panel, page: data.BoardPage, revision: u64) {
     if page.board.rex is .Some(rex) { k.works = .Rex { repo: rex.value.repo_title.clone() } } else if page.board.t3 is .Some(t3) { k.works = .T3 { project: t3.value.project_title.clone(), id: t3.value.project_id.clone() } }
     k.captain = sitter(page, page.board.captain, .Captain)
     k.minion = sitter(page, page.board.minion, .Minion)
+    if page.board.handoff_digest is .Some(left) { k.notes.push((.Captain, left.value.clone())) }
+    if page.board.minion_handoff_digest is .Some(left) { k.notes.push((.Minion, left.value.clone())) }
     for c in page.cards {
         // Also one that a coordinator has: the tab leads to all that wait.
         if c.needs is .Some(.Answer) { k.waiting += 1 }
@@ -347,6 +355,14 @@ priv fn Panel.close(mut s: Panel) {
     s.outs.push(.Keep)
 }
 
+/// Who is there once command `n` did what it was for, in the words for the user: "captain". Notes may have to be written before
+/// somebody is replaced, so that says nothing.
+pub fn Panel.brings(s: Panel, n: u64) -> str {
+    if s.doing is .Some((own, _)) && own == n { return if s.is_new { "agent" } else { "" } }
+    let .Some(i) = s.asked.view_of().find_index({ one => one.n == n }) else { return "" }
+    if s.asked[i].wish is .Start | .ReplaceLost { s.asked[i].seat.name().clone() } else { "" }
+}
+
 /// How a command of this screen ended. True when the panel says what there is to say: then the window needn't.
 pub fn Panel.went(mut s: Panel, n: u64, how: data.How) -> bool {
     if s.doing is .Some((own, _)) && own == n { s.doing = .None }
@@ -452,6 +468,7 @@ pub fn Panel.on(mut s: Panel, what: In, mut cmds: ui.Cmds<In>) {
         .Agent { what } => if s.row_on_show(k) is .Some(row) && !s.is_busy_with(k, row.id) {
             s.count += 1
             s.doing = .Some((s.count, row.id))
+            s.is_new = what is .New
             s.outs.push(.Do { n: s.count, command: .Agent(match what { .New => .Start { card: row.id, how: data.Start {} }, .ResetLoop => .ResetLoop { card: row.id } }) })
         }
         .Pull { url } => s.outs.push(.Pull { url: url.clone() })

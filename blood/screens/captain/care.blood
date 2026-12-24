@@ -149,7 +149,7 @@ priv fn draw_stuck(mut v: ui.View<In>, s: Panel, layer: kit.Layer, t: kit.Theme)
 
 priv fn draw_full(mut v: ui.View<In>, s: Panel, layer: kit.Layer, t: kit.Theme) {
     let .Some(f) = s.warned() else { return }
-    let .Some((seat, _)) = s.on_seat() else { return }
+    let .Some((seat, who)) = s.on_seat() else { return }
     let .Some(k) = s.known else { return }
     let (name, busy) = (seat.name(), s.is_changing(k, seat))
     kit.popover(mut v, "under", "How full the chat is", layer, t.scaled(340.0), t, In.Shut) { mut v =>
@@ -157,6 +157,7 @@ priv fn draw_full(mut v: ui.View<In>, s: Panel, layer: kit.Layer, t: kit.Theme) 
             v.text("title", "The $name's chat is ${percent(f)} full", t.words(mut v, .Title, .Text))
             words(mut v, "ratio", ratio(f), t, if is_nearly_full(f) { .RedText } else { .AmberText })
             words(mut v, "what", "A new $name can go on from the notes this one leaves. If it has left none lately, it is asked to write them first, and you replace it once they are there.", t, .TextDim)
+            words(mut v, "notes", s.notes_words(k, seat, who), t, .TextDim)
             v.row("buttons", ui.Box { w: .Hug }) { mut v => kit.button(mut v, "replace", if busy { "Replacing…" } else { "Replace the $name" }, kit.ButtonLook { kind: .Primary, busy }, t, .Run { wish: .Replace, seat, turn: s.turn }) }
         }
     }

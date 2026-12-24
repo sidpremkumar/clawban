@@ -206,6 +206,27 @@ test "what else the panel asked for takes no words away while a new agent isn't 
     assert r.draft() == "Use the red paint"
 }
 
+test "the user is told that somebody new is there, and whether they heard the message" {
+    for words in ["Use the red paint", ""] {
+        let r = at_agent({ mut c => c.agent = .Some(.Missing) })
+        r.writes(words)
+        r.press("Start a new agent")
+        r.came(.Ended { n: r.commands()[0].0, how: .Did(data.Answer { made: [], notes: ["In the same worktree."] }) })
+        std.test.assert_eq("told, for \"$words\"", (r.says("Started a new agent"), r.says("with your message"), r.says("In the same worktree.")), (true, words != "", true))
+    }
+}
+
+test "a run that failed says why in one line, and only what came since the last message" {
+    let error = data.ChatItem { id: "e", by: .Agent, text: "The connection\nwas closed", body: .Notice { error: true } }
+    let r = crewed()
+    let thread = data.Thread { id: chat_of("captain-1"), runtime: .T3, status: .Failed, title: "Captain" }
+    for (items, says) in [([error.clone()], "The run failed: The connection was closed"), ([error.clone(), entry("a", .Agent, "Once more")], "The run failed")] {
+        r.revision += 1
+        r.came(.Page { it: data.Held { read: newest(chat_of("captain-1")), revision: r.revision, page: .Chat(data.ChatPage { items: items.clone(), thread: thread.clone() }) } })
+        std.test.assert_eq("the line", r.a.window.chats.screen.talks[r.a.window.chats.screen.now].note, says)
+    }
+}
+
 test "a second press after an agent was started has no words to send again" {
     let r = at_agent({ mut c => c.agent = .Some(.Missing) })
     r.writes("Use the red paint")

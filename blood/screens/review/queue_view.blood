@@ -80,6 +80,9 @@ fn Queue.flagged(s: Queue, p: data.Pull) -> u64 {
     n
 }
 
+/// "Bugbot, Claude".
+priv fn Queue.bot_names(s: Queue) -> str { std.text.join([name.clone() for (login, name) in data.bots_and(s.bots) if s.bots.contains(login)], ", ") }
+
 /// What a screen reader says of one.
 fn Queue.spoken(s: Queue, p: data.Pull) -> str {
     let all: Vec<str> = ["Pull request #${p.number}", screens.pulls.title_of(p)]
@@ -88,7 +91,7 @@ fn Queue.spoken(s: Queue, p: data.Pull) -> str {
     if p.draft { all.push("draft") }
     if screens.pulls.review_of(p) is .Some((words, _, _)) { all.push(std.text.lower(words)) } else if p.reviewed { all.push("reviewed by you") }
     if !(p.checks is .None) { all.push(std.text.lower(screens.pulls.checks_of(p).1)) }
-    if s.flagged(p) > 0 { all.push("${kit.counted(s.flagged(p), "unresolved thread")} from ${std.text.join(s.bots, ", ")}") }
+    if s.flagged(p) > 0 { all.push("${kit.counted(s.flagged(p), "unresolved thread")} from ${s.bot_names()}") }
     if p.comments > 0 { all.push(kit.counted(p.comments.to_u64(), "comment")) }
     std.text.join(all, ", ")
 }
@@ -194,8 +197,14 @@ priv fn draw_searches(mut v: ui.View<QueueIn>, key: str, s: Queue, it: Searching
                 kit.toggle(mut v, "own", "Also show PRs I wrote when a search finds them", kit.ToggleLook { on: it.own }, t, .Form { what: .Own })
                 let hidden = s.config.hidden.len()
                 if hidden > 0 { kit.button(mut v, "hidden", "Show ${kit.counted(hidden, "hidden PR")} again", kit.ButtonLook {}, t, .Form { what: .ShowHidden }) }
-                v.text_box("shared", "Which bots' open threads are counted, and the buttons for a pull request, are the same for every review board.", .Fill, .Hug, t.words(mut v, .Meta, .TextDim))
-                kit.button(mut v, "reviews", "Bots and Buttons…", kit.ButtonLook {}, t, .Form { what: .Shared })
+                v.text("bots", "Bots whose open threads are counted", t.strong(mut v, .Meta, .Text))
+                let bots = data.bots_and(s.bots)
+                kit.flow(mut v, "which", wide - 2.0 * kit.SPACE_XL, 6.0, [kit.button_width(mut v, name, t) for (_, name) in bots]) { mut v, i =>
+                    let (login, name) = bots[i].clone()
+                    kit.button(mut v, login, name, kit.ButtonLook { on: .Some(s.bots.contains(login)) }, t, .Form { what: .Bot { login: login.clone() } })
+                }
+                v.text_box("shared", "The bots, and the buttons for a pull request, are the same for every review board.", .Fill, .Hug, t.words(mut v, .Meta, .TextDim))
+                kit.button(mut v, "reviews", "Buttons…", kit.ButtonLook {}, t, .Form { what: .Shared })
             }
         }
     }, { mut v =>

@@ -219,12 +219,22 @@ pub fn Laid.slide(mut l: Laid, x: f32, y: f32, dx: f32) -> bool {
     false
 }
 
+/// What link `link` says, counted from 1.
+pub fn Laid.link_words(l: Laid, link: u32) -> str {
+    let out = ""
+    for p in l.pieces { if p.marks.link == link { out.push(l.text[p.from.to_u64()..p.to.to_u64()]) } }
+    out
+}
+
 /// The link under a point, counted from 1; 0 is none.
-pub fn Laid.link_under(l: Laid, x: f32, y: f32) -> u32 {
+pub fn Laid.link_under(l: Laid, x: f32, y: f32) -> u32 { if l.link_box(x, y) is .Some((link, _)) { link } else { 0 } }
+
+/// The same link, and where the piece of it at that point is.
+pub fn Laid.link_box(l: Laid, x: f32, y: f32) -> Option<(u32, ui.Rect)> {
     for line in l.lines {
         if y < line.y || y >= line.y + line.h { continue }
         let dx = x - line.x + l.shift(line.pane)
-        for p in l.pieces[line.first.to_u64()..line.last.to_u64()] { if p.marks.link > 0 && dx >= p.x && dx < p.x + p.w { return p.marks.link } }
+        for p in l.pieces[line.first.to_u64()..line.last.to_u64()] { if p.marks.link > 0 && dx >= p.x && dx < p.x + p.w { return .Some((p.marks.link, ui.Rect.new(line.x + p.x - l.shift(line.pane), line.y, p.w, line.h))) } }
     }
-    0
+    .None
 }

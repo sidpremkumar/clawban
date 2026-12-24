@@ -51,6 +51,7 @@ fn Window.show_missions(mut w: Window) {
             w.missions.screen.open(if begun { .Some(id) } else { .None })
         }
         w.panel.mates = []
+        w.panel.mate_notes = [(data.Seat.MissionMate(row.mission.id), left.value.clone()) for row in them.missions if row.mission.handoff_digest is .Some(left)]
         for row in them.missions { if row.mission.has_mate() && row.mission.mate is .Some(mate) { w.panel.mates.push((row.mission.id, mate.value.thread_id.clone())) } }
     } else { return }
     w.missions.of = w.on

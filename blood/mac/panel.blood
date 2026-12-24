@@ -75,6 +75,14 @@ fn Window.show_panel(mut w: Window) {
 fn Window.chat_room(w: Window) -> ui.Id { if w.pull_talk().is_some() { w.pulls.beside.room_id() } else { w.panel.room_id() } }
 fn Window.chat_width(w: Window) -> f32 { if w.pull_talk().is_some() { w.pulls.beside.wide() - kit.EDGE_WIDE } else { w.panel.room_width() } }
 
+/// What the user is told once command `n` did what it was for: somebody new is there. Empty for any other.
+fn Window.started(w: Window, n: u64) -> str {
+    let .Some(one) = w.panel_asked.find({ one => one.0 == n }) else { return "" }
+    let who = w.panel.brings(one.1)
+    if who == "" { return "" }
+    "Started a new $who${if w.chats.given is .Some(given) && given.0 == n { " with your message" } else { "" }}"
+}
+
 /// How a command ended. True when it was the panel's and the panel says why.
 fn Window.panel_went(mut w: Window, n: u64, how: Ended) -> bool {
     let .Some(own) = take_own(mut w.panel_asked, n) else { return false }
