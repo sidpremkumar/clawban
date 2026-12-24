@@ -202,6 +202,28 @@ test "a question that comes again word for word, but not as a secret any more, s
     }
 }
 
+priv fn wants(id: str, secret: bool) -> Item { Item { id: id.clone(), state: .Waiting, body: .Question { text: "What about $id?", choices: [], answer: "", secret } } }
+
+test "what is typed on when another question comes, or another chat's, goes nowhere, and Return doesn't answer it" {
+    for (how, hides, next_hides) in [("the next one", true, false), ("the next one", false, false), ("another chat", true, false), ("another chat", false, true)] {
+        let (a, w) = staged([talk([wants("q1", hides)]), Talk.new("mate", "Mate", "The mate", [wants("q2", next_hides)])])
+        play(mut a, mut w, [.Focus { id: a.s.own_field() }, .Commit { text: "made-up" }])
+        std.test.assert_eq("$how: typed", a.s.talks[0].own.value, "made-up")
+        let was = a.s.own_key()
+        if how == "another chat" { a.s.open("mate", "Mate", "The mate") } else { a.s.talks[0].show([wants("q2", next_hides)], false) }
+        // Before the next frame, as when it was on its way, and after it.
+        ui.dispatch(mut w, mut a, .Own { of: was.clone(), what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "-key" } } })
+        ui.dispatch(mut w, mut a, .Own { of: was, what: .Submit })
+        a.frame(mut w)
+        play(mut a, mut w, [.Commit { text: "-key" }, .Key { key: .Enter }])
+        std.test.assert_eq("$how: the other's field", a.s.talks[a.s.now].own.value, "")
+        assert !read_out(w).contains("-key") && !a.outs.any({ o => o is .Answer { .. } })
+        // It takes an answer as ever once the user goes there.
+        play(mut a, mut w, [.Focus { id: a.s.own_field() }, .Commit { text: "Teal" }, .Key { key: .Enter }])
+        assert a.outs.any({ o => o is .Answer { item, text, secret, .. } && item == "q2" && text == "Teal" && secret == next_hides })
+    }
+}
+
 test "the answer to a secret is never shown, said or put back" {
     let secret = Item { id: "k", state: .Waiting, body: .Question { text: "The key?", answer: "", choices: [], secret: true } }
     let (a, w) = staged([talk([move secret])])

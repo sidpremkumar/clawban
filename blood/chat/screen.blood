@@ -91,7 +91,8 @@ pub enum In {
     /// The user wants to pick files.
     Attach
     Pick { ix: u64 }
-    Own { what: kit.FieldIn }
+    /// `of` is the field it was typed in, from `own_key`: what was meant for another question is dropped.
+    Own { what: kit.FieldIn, of: str = "" }
     Reply
     Aside { on: bool }
     /// The message that may not have arrived goes back into the box.
@@ -449,7 +450,8 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
             if many && !was.contains(ix) { s.talks[now].picked.push(ix) }
             s.talks[now].own = ui.TextField {}
         }
-        .Own { what } => match what {
+        .Own { of, .. } if of != "" && of != s.own_key() => {}
+        .Own { what, .. } => match what {
             .Change { change } => {
                 let _ = s.talks[now].own.apply_change(change)
                 if s.talks[now].own.value != "" { s.talks[now].picked = [] }

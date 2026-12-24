@@ -58,6 +58,8 @@ pub struct Talk {
     /// The question that waits, by its number and what it asks, and what is typed or picked for it.
     asked: Option<u64> = .None
     asked_for: str = ""
+    /// Counts the questions that waited.
+    asks: u64 = 0
     own: ui.TextField = ui.TextField {}
     picked: Vec<u64> = []
     aside: bool = false
@@ -429,6 +431,7 @@ fn Talk.seek_question(mut c: Talk) {
     c.asked = seq
     if c.asked_for == all { return }
     c.asked_for = move all
+    c.asks += 1
     c.picked = []
     c.own = ui.TextField {}
     c.aside = false

@@ -24,9 +24,6 @@ fn talk_of(at: ui.Id) -> chat.Screen {
     talk
 }
 
-/// The field for the user's own answer to what the chat's agent asks.
-fn answer_id(at: ui.Id) -> ui.Id { asks_id(at).child("rows").child("strip").child("form").child("chat").child("form").child("middle").child("own").child("text") }
-
 /// Shows the chat that Captain has now, each with its own place and what was picked or typed there. False when it did already.
 fn Phone.show_talk(mut p: Phone) -> bool {
     if p.card.is_none() && p.place != .Captain { return false }
@@ -146,7 +143,7 @@ fn Phone.follow(mut p: Phone, url: str) {
 fn draw_captain(mut v: ui.View<In>, p: Phone, cramped: bool) {
     // What is typed in the tray has all of the room over the keyboard.
     if p.types_there && p.room.typing { return draw_tray(mut v, p, true) }
-    let in_missions = !p.types_live && p.field != ui.Id.none() && p.field != answer_id(p.at) && !p.types_there
+    let in_missions = !p.types_live && p.field != ui.Id.none() && p.field != p.talk.own_field() && !p.types_there
     if (!cramped && !(p.types_live && p.room.typing)) || in_missions { v.scope("missions", { move what: screens.missions.In => In.Missions { what: move what } }) { mut v => screens.missions.draw(mut v, "all", p.crew, p.bars(v.vp().h)) } }
     draw_chat(mut v, p, p.hint())
     if cramped && in_missions { return }
