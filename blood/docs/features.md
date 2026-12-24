@@ -98,7 +98,7 @@ line here is open**, that is until every line says "merged".
 | Pull requests: the rest of what the user does, a review board's queue with what was viewed, and the chat beside it | 8 | 6d | not begun | 2,600 / 1,730 |
 | Pull requests: once the page is in the window, unsent words are asked about before the page or the app goes, and they are in the unsent work that is kept after a fault, as the inbox's are | 8 | 6d, with the page in the window | not begun | 30 / 30 |
 | In a list, the keys of a picked row that is scrolled out of sight: the shared part, and in the Bridge | 8 | 6f | merged | – |
-| The same in the sheet for a captain's thread and in the board's lists of cards and pull requests; and the Bridge's picked row keeps the keyboard when the window gets narrow or wide | 8 | 6f | in PR #708 | – |
+| The same in the sheet for a captain's thread and in the board's lists of cards and pull requests; and the Bridge's picked row keeps the keyboard when the window gets narrow or wide | 8 | 6f | merged | – |
 | The same in the pull requests, which 6d puts on the shared `Rows` | 8 | 6d | not begun | – |
 | Refresh in the board's list of pull requests asks GitHub again. Until then it does nothing | 8 | 6a | not begun | 15 / 5 |
 | Why GitHub is silent, in the list of pull requests | 8 | 6d | merged | 20 / – |
@@ -113,7 +113,7 @@ line here is open**, that is until every line says "merged".
 | Threads that no card has, found by their titles: the engine's part | 8 | 6h | merged | – |
 | Search, and what a new session's words are about already | 8 | 6f | merged | 966 / 191, with the next line |
 | Import: Linear's issues, T3's sessions and Rex's panes: what the engine gives for it | 8 | 6f | merged | |
-| Import: its window | 8 | 6f | being built | |
+| Import: its window | 8 | 6f | in PR #713 | 532 / 282 |
 | The search's section "Threads": T3's threads and Rex's panes that no card has, and which app couldn't be read | 8 | 6f, once 6h's `SearchThreads` is merged | not begun | – |
 | New Session: its sheet, from the prompt to the start | 8 | 6a | merged | – |
 | New Session: in the window, with the form for a board beside it | 8 | 6a | in PR #685 | – |
@@ -140,7 +140,7 @@ line here is open**, that is until every line says "merged".
 | The iPhone's Inbox has what waits on every board, answered in place, and leads to its card, board, mission or web page | 9 | 6b | in PR #691 | – |
 | The iPhone shows the missions with their plans, runs and questions, and changes them | 9 | 6b | in PR #691 | – |
 | The iPhone's keyboard types into Blood's own fields, also with an input method and for a secret | 9 | 6b | in PR #691 | – |
-| In an empty field, words that an input method hasn't finished show in place of the hint, on the Mac and the iPhone | 9 | 6b | not begun | – |
+| In an empty field, words that an input method hasn't finished show in place of the hint, on the Mac and the iPhone | 9 | 6b | in PR #705 | 35 / 105 |
 | The pages of an item in the Inbox, such as its canvas or web page, are shown on the iPhone | 9 | 6b | not begun | – |
 | The times on the iPhone go on while nothing else changes | 9 | 6b | not begun | – |
 | The body of a sheet scrolls where it is higher than its room, such as at the largest text or over a phone's keyboard; first those of the missions | 9 | 6b | in PR #678 | 40 / 50 |
