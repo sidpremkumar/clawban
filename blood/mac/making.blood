@@ -176,7 +176,7 @@ fn Mac.on_making(mut a: Mac, move it: MakingIn, mut cmds: ui.Cmds<Msg>) {
             for f in mut a.window.making.form { f.on(what.clone(), a.theme, mut asked) }
             asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Making { what: .Board { what: move what } } })) })
         }
-        .Turn => { let _ = a.window.new_session(.None, a.theme) }
+        .Turn => a.make(false, mut cmds)
         .Folder { path } => if a.window.making.shows_form() { for f in mut a.window.making.form { f.chose_folder(path) } } else { for s in mut a.window.making.session { s.picked(path) } }
     }
 }
@@ -234,13 +234,16 @@ fn Mac.heed_making(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     if ends { a.end_making() }
 }
 
-/// The one that isn't on show goes too, with its box.
+/// The one that isn't on show goes too, with its box. What is still on its way is told like anything else then, and never to the next sheet.
 priv fn Mac.end_making(mut a: Mac) {
     a.window.making.leave()
     for s in a.window.making.session { for out in s.outs { if out is .Box { slot, order } { a.asks.push(.Box { win: .Main, slot, order: order.clone() }) } } }
     for f in a.window.making.form { for out in f.outs { if out is .Box { slot, order } { a.asks.push(.Box { win: .Main, slot, order: order.clone() }) } } }
     a.window.making.session = []
     a.window.making.form = []
+    a.window.making.asked = []
+    a.window.making.makes = .None
+    a.window.making.adds = .None
     a.window.making.lists = []
     a.window.making.on_board = false
 }
@@ -273,6 +276,7 @@ fn draw_making(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     let f = m.form[0]
     let close: Msg = .Making { what: .Board { what: if f.has_menu() { .Shut } else { .Close } } }
     let look = kit.SheetLook { title: "New Board", icon: "plus", subtitle: WHAT, w: t.scaled(WIDE), h: t.scaled(HIGH) }
+    let wide = look.wide(v.vp())
     let session = if w.is_rex() { "Rex Session" } else { "T3 Session" }
     v.stack("making", ui.Box.fill()) { mut v =>
         kit.sheet(mut v, "new", look, t, close.clone(), { mut v =>
@@ -280,7 +284,7 @@ fn draw_making(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
         }, { mut v =>
             v.scope("form", { move what: screens.board_settings.In => Msg.Making { what: .Board { what: move what } } }) { mut v => screens.board_settings.draw_form(mut v, "all", f, t) }
         }, { mut v =>
-            kit.foot(mut v, f.foot("Create Board", "create"), t, .Making { what: .Board { what: .Close } }, .Making { what: .Board { what: .Save } })
+            kit.foot(mut v, f.foot("Create Board", "create", wide), t, .Making { what: .Board { what: .Close } }, .Making { what: .Board { what: .Save } })
         })
         v.scope("over", { move what: screens.board_settings.In => Msg.Making { what: .Board { what: move what } } }) { mut v => screens.board_settings.draw_over(mut v, "all", f, t) }
     }

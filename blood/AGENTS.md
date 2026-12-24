@@ -38,7 +38,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `files` | nothing | no | Small private files, each replaced whole or not at all: `files.Folder` |
 | `kit` | `base`, `hands`, `ui`, `ui.tokens` | no | The parts screens are made of, and `kit/theme`. `hands` only for its tests |
 | `shell` | `base`, `files`, `kit`, `ui`, `ui.app`, `ui.authority`, `ui.doc`, `ui.tokens` | yes | The main loop and all Objective-C (card 2b makes it) |
-| `mac` | `base`, `chat`, `data`, `engine`, `files`, `hands`, `json`, `keys`, `kit`, `recover`, `screens.board`, `screens.bridge`, `screens.captain`, `screens.inbox`, `screens.missions`, `screens.tour`, `shell`, `sidebar`, `store`, `ui`, `ui.app`, `ui.tokens` | no | The Mac app's entry. `hands` only for its tests |
+| `mac` | `base`, `chat`, `data`, `engine`, `files`, `hands`, `json`, `keys`, `kit`, `recover`, `screens.board`, `screens.board_settings`, `screens.bridge`, `screens.captain`, `screens.inbox`, `screens.missions`, `screens.session`, `screens.tour`, `shell`, `sidebar`, `store`, `ui`, `ui.app`, `ui.tokens` | no | The Mac app's entry. `hands` only for its tests |
 | `recover` | `base`, `files`, `store` | yes | The Mac app after a fault: the guard, the report, what was typed |
 | `board` | `hands`, `kit`, `shell`, `ui` | no | The board screen: plain values in, plain messages out. `hands` only for its tests |
 | `chat` | `base`, `kit`, `ui` | no | The chat screen: a conversation as plain values, its rows, selecting over messages, and the box |
@@ -146,7 +146,8 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `kit.fold(…)` | The line that shows and hides what stands under it |
 | `kit.Scroll`, `kit.scroll(…)` | Any list that scrolls, down or across. Call `.measured(scene, id)` after a layout. One inside another sets `inside` and passes `.Past` on |
 | `kit.button`, `icon_button`, `field`, `toggle`, `menu_button`, `calendar`, `segmented`, `badge`, `empty_state`, `board_icon`, `colour_picker` | The parts. Their colours are one table, `Theme.paint` |
-| `kit.flow(v, key, room, gap, widths) { v, i => … }` | A row whose parts go under each other where `room` is less than they take. For any row that also stands on an iPhone or in a narrow panel; `badge_width`, `button_width`, `segmented_width` say what a part takes, and `ButtonLook.room` lets a long button go on in a second line |
+| `kit.flow(v, key, room, gap, widths) { v, i => … }` | A row whose parts go under each other where `room` is less than they take. For any row that also stands on an iPhone or in a narrow panel; `badge_width`, `button_width`, `segmented_width`, `toggle_width` say what a part takes, `.Whole` keeps every part's name for what the focus is sent to, and `ButtonLook.room` lets a long button go on in a second line |
+| `kit.sheet_body(v, title, list, bars, t, send) { v => … }` | The body of a `kit.sheet` that can be higher than its room, as at the largest text or over a phone's keyboard. The screen keeps `list`, a `Scroll` of one row, and calls its `measured` with `kit.sheet_list`; `SheetLook.taken` is what a phone's clock and keyboard take |
 | `kit.menu_press(e)` | Whether an input event asks for a menu, where, and whether by key. For every `on_input` of something that has one |
 | `kit.Layers`, with `sheet`, `foot`, `popover`, `menu`, `tooltip` | What lies over a screen, and where the focus goes back to |
 | `kit.CanvasUse.of(scene)` | For the tests of what draws on a canvas: assert `!….lost`. Blood takes 128 triangles and 256 strokes a canvas and drops the rest without a word |

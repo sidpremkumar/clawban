@@ -54,6 +54,30 @@ test "a session starts once with what the user chose, says why when it is refuse
     assert r.says("The agent didn't start.") && !r.a.toasts.is_empty()
 }
 
+test "what a sheet that was cancelled still waited for isn't told to the next one" {
+    let r = at_work()
+    for on_form in [false, true] {
+        r.a.window.making.card = .Some(number(78))
+        r.opens(if on_form { Command.NewBoard } else { .NewTask })
+        let go = if on_form { "Create Board" } else { "Start Session" }
+        if on_form { r.names("Lighthouse") } else { r.prompts("Paint the mole") }
+        r.press(go)
+        let old = r.commands()
+        assert old.len() == 1
+        r.press("Cancel")
+        assert !r.a.window.making.is_open()
+        r.a.window.making.card = .Some(number(79))
+        r.opens(if on_form { Command.NewBoard } else { .NewTask })
+        if on_form { r.names("Harbour") } else { r.prompts("Oil the winch") }
+        r.press(go)
+        let new = r.commands()
+        r.came(.Ended { n: old[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+        assert new.len() == 1 && r.a.window.making.is_open()
+        r.came(.Ended { n: new[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+        assert !r.a.window.making.is_open()
+    }
+}
+
 test "what a list of the sheet couldn't say is said in the sheet" {
     let r = at_work()
     r.hear(.Do { it: .NewTask })
