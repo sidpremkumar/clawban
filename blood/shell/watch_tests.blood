@@ -16,7 +16,7 @@ test "the watch sees how long the thread is busy and where, and that waiting for
         let mode = RunLoop.text(0, c"kCFRunLoopDefaultMode", 0x0800_0100)
         let app = Objects.ask(Objects.class(c"NSApplication"), Objects.selector(c"sharedApplication"))
         let next = Objects.selector(c"nextEventMatchingMask:untilDate:inMode:dequeue:")
-        assert Watch.silent_ms() == 0 && main_stack().is_empty()
+        assert Watch.silent_ms() == 0 && main_stack().is_empty() && Watch.dark() <= 1
         Watch.begin()
         std.sys.Clock.sleep(std.time.Duration { ns: 20_000_000 })
         // Its loop didn't turn yet.

@@ -60,6 +60,35 @@ test "no service is asked while nobody can see the window, and what is due is as
     }
 }
 
+test "after a look that failed, as without a network, and after a long sleep the next one comes in its own time" {
+    for how in [data.Reply.Did(data.Answer { made: [], notes: [] }), .Refused(data.Refused { why: "Nobody is there." })] {
+        let r = rig()
+        r.minutes(100)
+        r.came(.Joined)
+        let first = r.asks()
+        r.stands(.Works)
+        r.stands(.Refused)
+        r.came(.Ended { n: first[0], how: how.clone() })
+        for n in [100i64, 101, 104] {
+            r.minutes(n)
+            r.stands(.Refused)
+            assert r.asks().is_empty()
+        }
+        // The Mac sleeps, and wakes for a moment now and then with its display off.
+        for n in [200i64, 300] {
+            r.hear(.Now { at: base.Moment { ms: n * 60_000 }, is_dark: true })
+            assert r.asks().is_empty()
+        }
+        // After those hours there is one look, and not one for each five minutes.
+        r.minutes(700)
+        let second = r.asks()
+        assert second.len() == 1
+        r.came(.Ended { n: second[0], how: how.clone() })
+        r.minutes(701)
+        assert r.asks().is_empty()
+    }
+}
+
 test "a quiet engine is asked nothing by itself, and the one after it is" {
     let r = rig()
     r.came(.Quiet { why: "It ended three times in a row." })

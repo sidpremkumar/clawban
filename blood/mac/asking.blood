@@ -11,12 +11,14 @@ struct Asking {
     at: Option<base.Moment> = .None
     /// The user opened the list of services, so it is asked again before its time.
     wants: bool = false
+    /// The display is off: the Mac sleeps, or soon will.
+    is_dark: bool = false
 }
 
 /// After each message. While nobody can see the window nothing is asked, and what is due waits until somebody can. A quiet engine would
 /// refuse it, and the next one is asked as soon as it is there.
 fn Window.ask_services(mut w: Window, is_open: bool) {
-    if !is_open || !w.is_seen || w.quiet != "" || !(w.stand is .There) || w.asking.n is .Some(_) { return }
+    if !is_open || !w.is_seen || w.quiet != "" || w.asking.is_dark || !(w.stand is .There) || w.asking.n is .Some(_) { return }
     let now = w.side.now.ms
     // A clock that was put back doesn't stop it.
     let is_due = if w.asking.at is .Some(at) { now >= at.ms + ASKS_EVERY_MS || now < at.ms } else { true }
