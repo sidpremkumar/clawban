@@ -35,6 +35,8 @@ pub enum Out {
     LeaveFile { id: u64 }
     /// They want to pick files for this chat: `Screen.attach` takes them.
     PickFiles { chat: str }
+    /// They pressed the microphone at this chat's box, or gave the dictation up. `Screen.said` takes the words.
+    Voice { chat: str, what: kit.composer.VoicePress }
     /// Which drawn pages are in view, whenever that changes: none once the chat leaves the screen, but it can't tell that a panel closed.
     Drew { chat: str, all: Vec<Drawing> }
     /// Something was pressed on the frame of one.
@@ -90,6 +92,7 @@ pub enum In {
     Uncopy { id: u64 }
     /// The user wants to pick files.
     Attach
+    Voice { what: kit.composer.VoicePress }
     Pick { ix: u64 }
     Own { what: kit.FieldIn }
     Reply
@@ -126,6 +129,8 @@ pub struct Screen {
     id: ui.Id
     /// The scope around `draw_foot`, when the app has something of its own between the two.
     pub foot: Option<ui.Id> = .None
+    /// How dictation stands for the open chat. The app says it.
+    pub voice: kit.composer.Voice = .Off
     sizes: kit.text.Sizes = kit.text.Sizes {}
     outs: Vec<Out> = []
     /// Where the list is in the window.
@@ -438,6 +443,7 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
             // Whatever Return waited for, it was with this file.
             let _ = s.talks[now].draft.copied(id, .None)
         }
+        .Voice { what } => s.outs.push(.Voice { chat: s.talks[now].key.clone(), what })
         .Attach => s.outs.push(.PickFiles { chat: s.talks[now].key.clone() })
         .Pick { ix } => {
             let many = if s.talks[now].waiting() is .Some(at) { s.talks[now].items[at].body is .Question { many: true, .. } } else { false }

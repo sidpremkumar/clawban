@@ -53,6 +53,7 @@ priv fn draw_part(mut v: ui.View<In>, s: Session, part: Part, t: kit.Theme) {
             s.draft.draw_attached("attached", std.num.min(t.scaled(WIDE), v.vp().w) - 32.0, t, mut v, { what => In.TakeOut { what } }, { ix => s.opens(s.draft.pictures[ix]) }, { path => s.thumb(path) })
             v.row("with", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
                 kit.icon_button(mut v, "attach", "Attach files", "paperclip", kit.ButtonLook { tip: "Attach files. They can be dropped or pasted here too." }, t, .Attach)
+                kit.composer.draw_voice(mut v, s.voice, t, { what => In.Voice { what } })
                 if !s.draft.is_ready() { v.text("coming", s.draft.coming_line("Starts"), t.words(mut v, .Meta, .TextDim)) }
             }
             draw_alike(mut v, s, t)

@@ -180,7 +180,7 @@ memory when hidden.
 
 ### 3 Board and chat
 
-*Budget: 7,695 lines, 6,227 of tests.*
+*Budget: 7,701 lines, 6,227 of tests.*
 
 The board and one chat screen on made-up data. Text in past messages can be selected across paragraphs, as in the Rust app.
 

@@ -38,7 +38,7 @@ linear struct Own {
     /// `claude` is `$CLAUDE_CONFIG_DIR`, and `grafana` the address in the settings.
     is_real: bool, home: str, bridge: Option<str>, claude: Option<str>, grafana: Shared<std.sync.Mutex<str>>, theme: Shared<std.sync.Mutex<themes.Follower>>, folder: files.Folder, places: rex.Places, hook: rex.Setup, mac: work.Mac
     redactor: Shared<std.sync.Mutex<keys.Redactor>>, tokens: Shared<std.sync.Mutex<engine.Tokens>>, denials: std.sync.Channel<data.Denial>, denied: std.sync.Sink<data.Denial>
-    threads: Shared<std.sync.Mutex<t3.Known>>, panes: Shared<std.sync.Mutex<rex.Known>>, ear: Shared<std.sync.Mutex<rex.Ear>>, restarts: Shared<std.sync.Mutex<Map<str, data.Restarted>>>
+    threads: Shared<std.sync.Mutex<t3.Known>>, panes: Shared<std.sync.Mutex<rex.Known>>, ear: Shared<std.sync.Mutex<rex.Ear>>, restarts: Shared<std.sync.Mutex<Map<str, data.Restarted>>>, voice: Shared<std.sync.Mutex<work.Voice>>
     followed: Shared<std.sync.Mutex<Map<u64, work.Followed>>>, github: Shared<std.sync.Mutex<github.Held>>, signing_in: Shared<std.sync.Mutex<engine.SignIns>>
 }
 
@@ -60,14 +60,14 @@ fn Own.of(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>) -> Own n
         is_real, bridge: bridge_of(beside, is_real), folder: folders[0].clone(), hook: hook_of(beside, place, home), mac: work.Mac.here()
         places: rex.Places { states: folders[2].clone(), prompts: folders[3].clone(), logs: folders[1].clone(), home: home.clone() }
         redactor: Shared.new_mutex<keys.Redactor>(redactor), tokens: Shared.new_mutex<engine.Tokens>(tokens), denied: denials.sink(), denials: move denials
-        threads: Shared.new_mutex<t3.Known>(t3.Known.new("$home/.t3")), panes: Shared.new_mutex<rex.Known>(rex.Known.new()), ear: Shared.new_mutex<rex.Ear>(rex.Ear.new()), restarts: Shared.new_mutex<Map<str, data.Restarted>>(Map.new())
+        threads: Shared.new_mutex<t3.Known>(t3.Known.new("$home/.t3")), panes: Shared.new_mutex<rex.Known>(rex.Known.new()), ear: Shared.new_mutex<rex.Ear>(rex.Ear.new()), restarts: Shared.new_mutex<Map<str, data.Restarted>>(Map.new()), voice: Shared.new_mutex<work.Voice>(work.Voice {})
         followed: Shared.new_mutex<Map<u64, work.Followed>>(Map.new()), github: Shared.new_mutex<github.Held>(github.Held {}), signing_in: Shared.new_mutex<engine.SignIns>(engine.SignIns {}), home
         claude: std.sys.Env.var("CLAUDE_CONFIG_DIR"), grafana: Shared.new_mutex<str>(""), theme: Shared.new_mutex<themes.Follower>(themes.Follower.new(themes.theme_places(home)))
     }
 }
 
 fn Own.release(move o: Own) {
-    let Own { redactor, tokens, denials, denied, threads, panes, ear, restarts, followed, github, signing_in, grafana, theme, .. } = move o
+    let Own { redactor, tokens, denials, denied, threads, panes, ear, restarts, voice, followed, github, signing_in, grafana, theme, .. } = move o
     denied.release()
     std.sync.Channel.release(move denials)
     Shared.release_mutex<keys.Redactor>(move redactor)
@@ -76,6 +76,7 @@ fn Own.release(move o: Own) {
     Shared.release_mutex<rex.Known>(move panes)
     Shared.release_mutex<rex.Ear>(move ear)
     Shared.release_mutex<Map<str, data.Restarted>>(move restarts)
+    Shared.release_mutex<work.Voice>(move voice)
     Shared.release_mutex<Map<u64, work.Followed>>(move followed)
     Shared.release_mutex<github.Held>(move github)
     Shared.release_mutex<engine.SignIns>(move signing_in)
@@ -131,7 +132,7 @@ priv fn serve_over(mut b: Begun, o: Own) needs { Mac, System, engine.Rules, engi
     let first: Opened = open_up()
     Shared.with_mutex(o.grafana) { mut address => address = grafana.clone() }
     provide { engine.Inside(b.desk.door, b.desk.bell), engine.InView(b.desk.door, b.desk.bell, b.desk.shelf), engine.InPosts(b.desk.door, b.desk.bell), KeptRestarts(o.folder, o.restarts), engine.InTokens(o.tokens, o.redactor), engine.InChairs(b.desk.door, b.desk.bell), engine.InLates(b.desk.door, b.desk.bell), engine.InPocket(b.pocket), engine.InT3(o.theme), rex.Hooks(o.hook), rex.Stirring(o.panes, o.ear) } {
-    provide { github.Gh(o.github), github.OwnGrafana(o.grafana), work.Checkouts(o.home), t3.T3(o.threads, o.redactor, "${o.home}/.t3"), linear.Live, mcp.Registered(mcp.Registration { bridge: o.bridge.clone(), home: o.home.clone() }) } {
+    provide { github.Gh(o.github), github.OwnGrafana(o.grafana), work.Checkouts(o.home), t3.T3(o.threads, o.redactor, "${o.home}/.t3"), linear.Live, work.HexDictation(o.voice), mcp.Registered(mcp.Registration { bridge: o.bridge.clone(), home: o.home.clone() }) } {
     provide { engine.Downloaded, WithRex(o.panes, o.redactor, o.places), OwnAccounts(o.home, o.redactor, o.signing_in), engine.InStore(b.place, b.held) } {
     provide { EndsTokens(o.tokens, o.redactor, since(b.server.owner)) } { provide { engine.InKeeps(b.desk.door, b.desk.bell) } {
     provide { Follows(o.grafana), WithTokens(o.tokens, o.redactor), engine.InDrawer(b.desk.door, b.desk.bell, engine.user_home() ?? ""), engine.InSettingUp(b.desk.door, b.desk.bell, b.place.path(), o.signing_in) } {

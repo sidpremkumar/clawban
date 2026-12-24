@@ -71,9 +71,6 @@ priv fn agent_symbol(group: data.AgentGroup, c: data.CardRow) -> str {
 
 priv fn app_words(c: data.CardRow) -> str { if c.runtime is .Some(.Rex) { "Open in Rex" } else { "Open in T3" } }
 
-/// Its thread or pane is still there.
-pub fn has_app(c: data.CardRow) -> bool { c.runtime is .Some(_) && !(c.agent is .Some(.Missing)) }
-
 /// What a press on the row does: the pull request that waits for a review, the chat, or else the card. Of several the user picks one.
 fn press_of(c: data.CardRow) -> Option<AgentDo> {
     let open = reviews(c)
@@ -87,7 +84,7 @@ fn agent_menu<Msg>(c: data.CardRow, now: base.Moment, mut m: shell.Menu<Msg>, se
         m.item("Open PR on GitHub", send(.Agent { card: c.id, what: .Review { url: open[0].url.clone(), on_github: true } }))
     }
     if c.can_chat { m.item("Open Chat", send(.Agent { card: c.id, what: .Chat })) }
-    if has_app(c) { m.item(app_words(c), send(.Agent { card: c.id, what: .OpenApp })) }
+    if c.has_app() { m.item(app_words(c), send(.Agent { card: c.id, what: .OpenApp })) }
     m.item("Show on Board in Clawban", send(.Agent { card: c.id, what: .Card }))
     if c.has_news(now) {
         m.line()
@@ -135,12 +132,12 @@ priv fn draw_agent(mut v: ui.View<In>, s: Sidebar, c: data.CardRow, group: data.
             }
             kit.row_name(mut v, c.title, 1.0, t.words(mut v, .Body, .SidebarText))
             if time != "" {
-                v.row("time", ui.Box { w: .Hug, style: v.style(ui.Style { opacity: if s.focus == end { 0.0 } else { 1.0 }, hover_opacity: .Some(if has_app(c) { 0.0 } else { 1.0 }), inherit_hover: true }) }) { mut v => v.text("words", time, t.words(mut v, .Mono, .SidebarMuted)) }
+                v.row("time", ui.Box { w: .Hug, style: v.style(ui.Style { opacity: if s.focus == end { 0.0 } else { 1.0 }, hover_opacity: .Some(if c.has_app() { 0.0 } else { 1.0 }), inherit_hover: true }) }) { mut v => v.text("words", time, t.words(mut v, .Mono, .SidebarMuted)) }
             }
         }
         // The chat where a press opens a pull request, else the app the agent runs in.
         let chat = open.len() > 0 && c.can_chat
-        if chat || has_app(c) {
+        if chat || c.has_app() {
             v.row("tools", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets { right: 5.0 }, style: v.style(ui.Style { opacity: if s.focus == end { 1.0 } else { UNSEEN }, hover_opacity: .Some(1.0), inherit_hover: true }) }) { mut v =>
                 kit.icon_button(mut v, "open", if chat { "Open Chat" } else { app_words(c) }, if chat { "bubble.left" } else { "arrow.up.right.square" }, kit.ButtonLook {}, t, .Agent { card: c.id, what: if chat { .Chat } else { .OpenApp } })
             }
@@ -150,7 +147,7 @@ priv fn draw_agent(mut v: ui.View<In>, s: Sidebar, c: data.CardRow, group: data.
 
 // The foot: how the services stand that Clawban works with.
 
-priv fn service_name(s: data.Service) -> str { match s { .T3 => "T3 Code", .Rex => "Rex", .Linear => "Linear", .Grafana => "Grafana" } }
+priv fn service_name(s: data.Service) -> str { match s { .T3 => "T3 Code", .Rex => "Rex", .Linear => "Linear", .Grafana => "Grafana", .Hex => "Hex" } }
 
 priv fn service_tone(s: data.ServiceState) -> kit.Tone {
     match s { .Off | .Unchecked => .SidebarMuted, .Works => .Green, .NeedsSetup => .Amber, .Refused | .Unreadable => .Red }

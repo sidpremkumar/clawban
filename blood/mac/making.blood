@@ -253,6 +253,10 @@ fn Mac.heed_making(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
             }
             .Ask(what) => a.window.asks_for(what)
             .ChooseFolder => a.window.ask_folder(.Session)
+            .Voice { what } => {
+                let cards: Vec<base.Id<base.of.Card>> = [s.card for s in a.window.making.session]
+                for card in cards { a.window.speaks(.Session(card), what) }
+            }
             .PickFiles => {
                 a.window.chats.picks_for = NEW_SESSION
                 a.window.chats.asks.push(.PickFiles { win: .Main })

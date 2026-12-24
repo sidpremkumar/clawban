@@ -224,7 +224,7 @@ priv fn quits_after(l: Link, keys: Vec<str>, most_ms: u64, dir: str, orders: std
         scope {
             let one = fork { pass_on(orders, came) }
             let other = fork { pass_on(long, came) }
-            for i in 0..keys.len() { l.act(i, if keys[i] == "draw" { .App(.SignIn) } else if keys[i].starts_with("Room") { .Board(.AddSection { name: keys[i].clone() }) } else { .App(.Set { key: keys[i].clone(), value: "1" }) }) }
+            for i in 0..keys.len() { l.act(i, if keys[i] == "draw" { .App(.SignIn) } else if keys[i] == "mic" { .App(.Dictate { what: .Stop }) } else if keys[i].starts_with("Room") { .Board(.AddSection { name: keys[i].clone() }) } else { .App(.Set { key: keys[i].clone(), value: "1" }) }) }
             l.finish(most_ms) { _ => }
             let left = l.left()
             end_all(l, times)
@@ -243,6 +243,8 @@ test "what is typed as the app quits is with the engine before that ends, nothin
     provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker, update.Sparkle } {
         for (keys, most_ms, done, left) in [
             (Vec<str>.new(), LAST_MS, 0u64, ""), (["zoom"], LAST_MS, 1, ""), (["slow", "slow", "Room 1"], LAST_MS, 3, ""), (["draw", "slow"], LAST_MS, 1, "1 change")
+            // Nothing of a dictation is a change that could be missing.
+            (["mic", "slow"], LAST_MS, 1, "")
             // In vain, and refused.
             (["slow", "Room 1", "zoom"], 1, 0, "“Room 1”, 2 other changes"), (["late", "Room 2"], LAST_MS, 2, "1 change")
         ] {

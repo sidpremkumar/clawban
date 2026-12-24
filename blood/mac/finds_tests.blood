@@ -416,10 +416,11 @@ test "the search and the import don't open over another sheet, and a pasted link
         r.hear(.Pasted { text: "https://github.com/acme/harbour/pull/12" })
         assert r.a.window.finds.pasted.is_none() == has
         r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
-        for (it, called) in [(Command.NewTask, "New Session"), (.NewBoard, "a new board"), (.BoardSettings, "a board's settings"), (.GettingStarted, "Getting Started")] {
+        for (it, called) in [(Command.Settings, "Settings"), (.NewTask, "New Session"), (.NewBoard, "a new board"), (.BoardSettings, "a board's settings"), (.GettingStarted, "Getting Started"), (.CheckForUpdates, "the look for updates"), (.InstallUpdate, "the update"), (.SwitchUpdateTrack, "the other track")] {
             r.a.window.making.card = .Some(number(77))
             r.commands_it(it)
             if r.a.window.is_own() == has || r.a.window.is_asked() != has { std.test.fail_msg("$called over $which") }
+            r.a.window.prefs.open = []
             r.a.window.board_prefs.open = []
             r.a.window.making.session = []
             r.a.window.making.form = []

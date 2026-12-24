@@ -349,6 +349,7 @@ fn Window.heed_chat(mut w: Window, move outs: Vec<chat.Out>) {
             }
             .Open { url } => if url.starts_with(kit.text.PLACE) { w.pulls.place = url.replace(kit.text.PLACE, "") } else { w.press_link(url) }
             .File { path } => w.chats.asks.push(.OpenMedia { path })
+            .Voice { chat: key, what } => w.speaks(.Chat(key), what)
             .PickFiles { chat: key } => {
                 w.chats.picks_for = key
                 w.chats.asks.push(.PickFiles { win: .Main })
@@ -378,4 +379,4 @@ fn Window.heed_chat(mut w: Window, move outs: Vec<chat.Out>) {
     }
 }
 
-priv fn thread_of(key: str) -> base.TextId<base.of.Thread> { base.TextId<base.of.Thread> { text: key.clone() } }
+fn thread_of(key: str) -> base.TextId<base.of.Thread> { base.TextId<base.of.Thread> { text: key.clone() } }
