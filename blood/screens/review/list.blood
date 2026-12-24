@@ -261,7 +261,8 @@ pub fn List.on(mut s: List, move input: ListIn, mut cmds: ui.Cmds<ListIn>) {
             s.leave(mut cmds)
         }
         .OpenAll => {
-            for at in s.found.clone() { s.outs.push(.Pull(s.all[at].pull.url.clone())) }
+            // The window has room for one page, so all of them go to the browser.
+            for at in s.found.clone() { if on_github(s.all[at].pull.url) is .Some(wish) { s.outs.push(wish) } }
             s.leave(mut cmds)
         }
         .Close => s.leave(mut cmds)

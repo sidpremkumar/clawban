@@ -1,0 +1,268 @@
+/// The pull requests in the window: the list over all boards, and the page of one beside it, or in its place where there is little room. What
+/// the user wrote on that page and GitHub doesn't have is never dropped without asking, and is there again after a fault.
+namespace mac
+
+/// The first of the page's four boxes.
+const PULL_SLOT: u32 = 800_000
+priv const LIST_WIDE: f32 = 400.0
+priv const PAGE_LEAST: f32 = 600.0
+
+/// What would end the page while it has unsent words: the user closes it, opens another one, or quits.
+@derive(Eq) pub enum Leaving { Close, To(str), Quit }
+
+pub enum PullsIn {
+    List { what: screens.review.ListIn }
+    Page { what: screens.review.PageIn }
+    Close
+    /// The answers to the question before the words go.
+    Stay
+    Leave
+}
+
+pub struct Pulls {
+    list: screens.review.List
+    /// None or one.
+    page: Vec<screens.review.PullScreen> = []
+    asking: Option<Leaving> = .None
+    /// By the number of a command, the page's own number for it.
+    asked: Vec<(u64, u64)> = []
+    /// How the user merges, as the settings have it.
+    method: data.MergeMethod = .Squash
+    /// What the window leaves for both.
+    room: f32 = 0.0
+}
+
+priv fn pulls_id() -> ui.Id { ui.key("mac").child("screens").child("rest").child("middle").child("pulls") }
+priv fn pull_id() -> ui.Id { pulls_id().child("page").child("own").child("all") }
+priv fn pulls_over() -> ui.Id { ui.key("mac").child("pulls-over") }
+
+fn Pulls.new() -> Pulls { Pulls { list: screens.review.List.new(pulls_id().child("list").child("own").child("all"), pulls_over().child("all")) } }
+
+fn Pulls.has_list(p: Pulls) -> bool { p.page.is_empty() || p.room >= LIST_WIDE + PAGE_LEAST }
+fn Pulls.has_draft(p: Pulls) -> bool { p.page.any({ it => it.has_draft() }) }
+/// "pull request #37"
+priv fn Pulls.name(p: Pulls) -> str { if !p.page.is_empty() && data.pull_parts(p.page[0].url) is .Some(parts) { "pull request #${parts.1}" } else { "this pull request" } }
+
+fn Pulls.unsent(p: Pulls) -> str { if p.page.is_empty() { "" } else { p.page[0].unsent() } }
+/// Before the window opens. It gives a line that says where the words are, if there are any. The page itself waits until the user goes there:
+/// it may be what stopped the app.
+fn Pulls.bring_back(mut p: Pulls, unsent: str) -> str {
+    let .Some(page) = screens.review.PullScreen.back(pull_id(), PULL_SLOT, unsent) else { return "" }
+    p.page = [move page]
+    "What you wrote about ${p.name()} isn't on GitHub yet. It is under Board, Pull Requests."
+}
+
+fn Pulls.dress(mut p: Pulls, t: kit.Theme) { for page in mut p.page { page.dress(t) } }
+/// The window closes. What is written is there when it opens again.
+fn Pulls.leave(mut p: Pulls) { for page in mut p.page { page.close() } }
+fn Pulls.set_bars(mut p: Pulls, bars: kit.Bars) {
+    p.list.bars = bars
+    for page in mut p.page { page.bars = bars }
+}
+fn Pulls.look(mut p: Pulls, at: base.Moment, zone: base.Span) {
+    p.list.now = at
+    p.list.zone_minutes = zone.ms / 60_000
+    for page in mut p.page { page.now = at }
+}
+
+/// GitHub is asked only while somebody can see the answer.
+fn Window.pull_reads(w: Window) -> Vec<data.Read> {
+    let out: Vec<data.Read> = []
+    if !(w.side.on is .Pulls) || !w.is_open || !w.is_seen { return out }
+    if w.pulls.has_list() { out = w.pulls.list.reads() }
+    for page in w.pulls.page { out.append_move(page.reads()) }
+    out
+}
+
+/// What the engine read.
+fn Pulls.takes(mut p: Pulls, it: data.Held) {
+    match it.page {
+        .AllPulls(_) => p.list.take(it.read, it.page)
+        .Pull(_) => for page in mut p.page { page.take(it.page) }
+        .Settings(all) => {
+            p.method = all.settings.review.value.merge_method
+            for page in mut p.page { page.method = p.method }
+        }
+        _ => ()
+    }
+}
+
+/// True for what one of the two says itself.
+fn Pulls.misses(mut p: Pulls, it: data.Unread) -> bool {
+    let why = in_one(refusal(it.why))
+    match it.read {
+        .AllPulls => p.list.refused(why)
+        .Pull(url) => for page in mut p.page { if page.url == url { page.refused(why) } }
+        _ => return false
+    }
+    true
+}
+
+/// How a command ended. True when it was the page's, and the page says it.
+fn Window.pulls_went(mut w: Window, n: u64, how: Ended) -> bool {
+    let .Some(own) = take_own(mut w.pulls.asked, n) else { return false }
+    let is_told = false
+    for page in mut w.pulls.page { is_told = page.went(own, how.plain()) }
+    is_told
+}
+
+/// Before each layout.
+fn Window.lay_pulls(mut w: Window, t: kit.Theme, measure: |str, ui.Font| -> f32) {
+    w.pulls.room = w.panel.room
+    if !(w.side.on is .Pulls) { return }
+    let beside = w.pulls.has_list() && !w.pulls.page.is_empty()
+    w.pulls.list.width = if beside { LIST_WIDE } else { w.panel.room }
+    let wide = if beside { w.panel.room - LIST_WIDE - 1.0 } else { w.panel.room }
+    for page in mut w.pulls.page { page.prepare(wide, t, measure) }
+}
+
+/// After a layout. True when it has to be laid out again.
+fn Pulls.measured(mut p: Pulls, scene: ui.Scene<Msg>, now_ns: u64) -> bool {
+    let again = p.has_list() && p.list.measured(scene, now_ns)
+    for page in mut p.page { if page.measured(scene) { again = true } }
+    again
+}
+
+/// From the menu bar.
+fn Mac.show_pulls(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
+    a.window.heads(.None)
+    a.window.side.on = .Pulls
+    a.to_list(mut cmds)
+}
+
+priv fn Mac.to_list(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
+    let asked = ui.Cmds.new<screens.review.ListIn>()
+    a.window.pulls.list.to_rows(mut asked)
+    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Pulls { what: .List { what: move what } } })) })
+}
+
+fn Mac.on_pulls(mut a: Mac, move it: PullsIn, mut cmds: ui.Cmds<Msg>) {
+    match move it {
+        .List { what } => {
+            let asked = ui.Cmds.new<screens.review.ListIn>()
+            a.window.pulls.list.on(move what, mut asked)
+            asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Pulls { what: .List { what: move what } } })) })
+        }
+        .Page { what } => {
+            let asked = ui.Cmds.new<screens.review.PageIn>()
+            for page in mut a.window.pulls.page { page.on(what.clone(), mut asked) }
+            asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Pulls { what: .Page { what: move what } } })) })
+        }
+        .Close => if a.window.pulls.has_draft() { a.asks_leave(.Close, mut cmds) } else {
+            a.window.end_pull()
+            a.to_list(mut cmds)
+        }
+        .Stay => {
+            a.window.pulls.asking = .None
+            cmds.focus(pulls_id().child("page").child("bar").child("close").child("press"))
+        }
+        .Leave => match std.mem.replace(mut a.window.pulls.asking, .None) {
+            .Some(.Close) => {
+                a.window.end_pull()
+                a.to_list(mut cmds)
+            }
+            .Some(.To(url)) => a.begin_pull(url)
+            // The words are kept for the next time.
+            .Some(.Quit) => a.quits(mut cmds)
+            .None => ()
+        }
+    }
+}
+
+/// The question before unsent words go, with the page they are on in sight.
+fn Mac.asks_leave(mut a: Mac, why: Leaving, mut cmds: ui.Cmds<Msg>) {
+    if why is .Quit { a.come() }
+    a.window.side.on = .Pulls
+    a.window.pulls.asking = .Some(why.clone())
+    cmds.focus(kit.panel_id(pulls_over().child("question")).child("foot").child("cancel").child("press"))
+}
+
+/// What is typed on a card's page goes to the engine first.
+fn Mac.quits(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
+    a.window.is_due = true
+    a.window.card.screen.save()
+    cmds.quit()
+}
+
+/// The page is gone, with its boxes. What is still on its way is told like anything else then, and never to the next page.
+priv fn Window.end_pull(mut w: Window) {
+    w.pulls.leave()
+    for page in w.pulls.page { for out in page.outs { if out is .Box { slot, order } { w.chats.asks.push(.Box { win: .Main, slot, order: order.clone() }) } } }
+    w.pulls.page = []
+    w.pulls.asked = []
+}
+
+priv fn Mac.begin_pull(mut a: Mac, url: str) {
+    a.window.end_pull()
+    let page = screens.review.PullScreen.new(pull_id(), PULL_SLOT, url)
+    page.now = a.window.side.now
+    page.bars = a.system.bars
+    page.method = a.window.pulls.method
+    page.dress(a.theme)
+    a.window.pulls.page = [move page]
+}
+
+/// Shows the page of that pull request, unless another one there has unsent words: then the user is asked first.
+fn Mac.open_pull(mut a: Mac, url: str, mut cmds: ui.Cmds<Msg>) {
+    a.window.side.on = .Pulls
+    if a.window.pulls.page.any({ page => data.pull_key(page.url) == data.pull_key(url) }) { return }
+    if a.window.pulls.has_draft() { a.asks_leave(.To(url.clone()), mut cmds) } else { a.begin_pull(url) }
+}
+
+/// Does what the two gave out.
+fn Mac.heed_pulls(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
+    let outs = std.mem.replace(mut a.window.pulls.list.outs, [])
+    for page in mut a.window.pulls.page { outs.append_move(std.mem.replace(mut page.outs, [])) }
+    for out in outs {
+        match out {
+            .Pull(url) => a.open_pull(url, mut cmds)
+            .Web(url) => a.window.open_web(url)
+            .Linear(url) => if data.pull_parts(url) is .Some(parts) { a.window.open_web("https://linear.review/${parts.0}/pull/${parts.1}") }
+            .Copy(text) => a.window.chats.asks.push(.Copy { text: text.clone() })
+            .Card(id) => a.window.heads(.Some(.Card(id)))
+            .Do { n, command } => {
+                a.window.act(command.clone())
+                // Nobody on the page waits for one without a number.
+                if n != 0 { a.window.pulls.asked.push((a.window.count, n)) }
+            }
+            .Box { slot, order } => a.window.chats.asks.push(.Box { win: .Main, slot, order: order.clone() })
+        }
+    }
+}
+
+fn draw_pulls(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    v.row("pulls", ui.Box.fill()) { mut v =>
+        let has_page = !w.pulls.page.is_empty()
+        if w.pulls.has_list() {
+            v.col("list", ui.Box { w: if has_page { kit.pt(LIST_WIDE) } else { .Fill }, h: .Fill }) { mut v =>
+                v.scope("own", { move what: screens.review.ListIn => Msg.Pulls { what: .List { what: move what } } }) { mut v => screens.review.draw_list(mut v, "all", w.pulls.list, t) }
+            }
+            if has_page { v.col("line", ui.Box { w: kit.pt(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Hairline)) }) }) { _ => } }
+        }
+        for page in w.pulls.page {
+            v.col("page", ui.Box.fill()) { mut v =>
+                kit.head(mut v, "bar", kit.HeadLook { title: "Pull Request" }, t) { mut v => kit.icon_button(mut v, "close", "Close the pull request", "xmark", kit.ButtonLook {}, t, .Pulls { what: .Close }) }
+                v.scope("own", { move what: screens.review.PageIn => Msg.Pulls { what: .Page { what: move what } } }) { mut v => screens.review.draw_pull(mut v, "all", page, t) }
+            }
+        }
+    }
+}
+
+/// What lies over the window for the two.
+fn draw_pulls_over(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    if !(w.side.on is .Pulls) { return }
+    let .Some(why) = w.pulls.asking else {
+        return v.scope("pulls-over", { move what: screens.review.ListIn => Msg.Pulls { what: .List { what: move what } } }) { mut v => screens.review.draw_over(mut v, "all", w.pulls.list, t) }
+    }
+    let is_quit = why is .Quit
+    let look = kit.SheetLook { title: if is_quit { "Quit with unsent words?" } else { "Discard what you wrote?" }, w: t.scaled(440.0), h: t.scaled(190.0) }
+    let wide = look.wide(v.vp())
+    let words = "What you wrote about ${w.pulls.name()} isn't on GitHub yet. ${if is_quit { "Clawban keeps it for the next time you open it." } else { "It goes away for good." }}"
+    v.stack("pulls-over", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        kit.sheet(mut v, "question", look, t, Msg.Pulls { what: .Stay }, { mut _v => }, { mut v =>
+            v.col("words", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(kit.SPACE_XL) }) { mut v => v.text("text", words, t.words(mut v, .Body, .TextDim)) }
+        }, { mut v =>
+            kit.foot(mut v, kit.Foot { wide, close: "Keep Writing", go: if is_quit { "Quit" } else { "Discard" }, danger: !is_quit }, t, .Pulls { what: .Stay }, .Pulls { what: .Leave })
+        })
+    }
+}
