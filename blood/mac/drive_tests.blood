@@ -23,6 +23,12 @@ test "the engine that the window cases play with speaks the app's words" {
             let .Cancel(left_over) = all.missions[1].next[1] else { assert false; return }
             let ids = [all.missions[1].stages[0].stage.card_id ?? left_over.unstarted[0], left_over.unstarted[0], left_over.unstarted[1]]
             for i in 0..3 { assert first.cards.view_of().any({ c => c.id == ids[i] && c.title == all.missions[1].stages[i].stage.title }) }
+            // What New Session offers, and two canvases that aren't the same.
+            assert data.Engine.read(.Sources(.Projects))? is .Named(projects) && projects.len() == 2 && data.Engine.read(.Sources(.Models(.T3)))? is .Named(models) && models.len() == 2
+            let .Canvases(drawn) = data.Engine.read(.Canvases { board: page.boards[0].id })? else { assert false; return }
+            let pages: Vec<str> = []
+            for c in drawn.canvases { if data.Engine.read(.Canvas { canvas: c.canvas.id.clone(), minutes: 0 })? is .Canvas(it) { pages.push(it.html.clone()) } }
+            assert pages.len() == 2 && pages[0] != pages[1]
             // The cases begin with the captain's chat of both boards open.
             let left = std.json.decode<json.Kept<Left>>(std.sys.Fs.read_text("scripts/drive/cases/mac/left.json")?)?
             for b in page.boards { assert left.value.boards.value.captain_panels.get(b.id.text())?.value.open }

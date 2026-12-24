@@ -167,9 +167,10 @@ test "each bit of the system's state is one setting" {
 }
 
 test "what the native side says of a picture" {
-    let ready = picture_of<Two>(.Second, [77, 5, 3, 1520, 920])
-    assert ready == Event<Two>.Picture { win: .Second, id: 5, image: ui.ImageId { raw: 3 }, w: 1520, h: 920 }
-    assert picture_of<Two>(.First, [77, 5, 0, 0, 0]) == Event<Two>.NoPicture { win: .First, id: 5 }
+    let ready = picture_of<Two>(.Second, [77, 5, 3, 1520, 920, 0])
+    assert ready == Event<Two>.Picture { win: .Second, id: 5, image: ui.ImageId { raw: 3 }, w: 1520, h: 920, ms: 0 }
+    assert picture_of<Two>(.First, [77, 5, 3, 640, 360, 12_400]) is .Picture { ms: 12_400, .. }
+    assert picture_of<Two>(.First, [77, 5, 0, 0, 0, 0]) == Event<Two>.NoPicture { win: .First, id: 5 }
 }
 
 test "a pasted picture is a file of its own until it is forgotten, and nothing else is removed" {

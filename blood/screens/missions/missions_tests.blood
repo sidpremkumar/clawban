@@ -653,6 +653,18 @@ test "at the usual size a stage and its words share a row, and in large text the
     }
 }
 
+/// Whether a long name is only cut off: what it stands in, all the way out, ends before the window's edge, and cuts it there.
+priv fn is_cut(w: ui.Scene<In>, id: ui.Id, edge: f32) -> bool {
+    let .Some(at) = w.slab.v.decl.find(id) else { return false }
+    let (cut, up) = (w.slab.shown.clip[at.to_u64()], w.slab.v.decl.parent[at.to_u64()])
+    while up.to_u64() < w.slab.shown.laid.len() {
+        let row = w.slab.shown.laid[up.to_u64()]
+        if row.x + row.w > edge { return false }
+        up = w.slab.v.decl.parent[up.to_u64()]
+    }
+    cut.x + cut.w < edge
+}
+
 test "on a phone nothing of a mission sticks out at the side, at the usual size and the largest" {
     for text in [1.0f32, 3.1] {
         for tab in 0..4u64 {
@@ -669,7 +681,7 @@ test "on a phone nothing of a mission sticks out at the side, at the usual size 
             }
             if tab > 0 { r.a.s.open(.Some(made_up_id(tab))) }
             r.news()
-            for node in r.w.a11y.curr.nodes { if r.w.rect_of(node.id) is .Some(at) && !r.w.a11y.speak(node.id).contains("tab") { assert at.x + at.w <= 375.0 || at.y < 60.0 * text } }
+            for node in r.w.a11y.curr.nodes { if r.w.rect_of(node.id) is .Some(at) && !r.w.a11y.speak(node.id).contains("tab") { assert at.x + at.w <= 375.0 || at.y < 60.0 * text || is_cut(r.w, node.id, 375.0) } }
         }
     }
 }

@@ -353,7 +353,7 @@ fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.S
 
 /// Tells the app of the pictures that are ready, which Blood has by then.
 priv fn Loop.hear_pictures<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
-    let is: [u64; 5] = [0; 5]
+    let is: [u64; 6] = [0; 6]
     while Native.picture_next(mut is) == 1 {
         if l.win_of(is[0]) is .Some(win) { l.hear(picture_of(win, is)) }
     }
@@ -372,7 +372,7 @@ fn Loop.hear_picked<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storab
 /// Reads what `shell_picture_next` in `native/picture.m` says.
 priv fn picture_of<Win: std.Copy>(win: Win, is: [u64]) -> Event<Win> {
     if is[2] == 0 { return .NoPicture { win, id: is[1] } }
-    .Picture { win, id: is[1], image: ui.ImageId { raw: is[2].to_u32() }, w: is[3].to_u32(), h: is[4].to_u32() }
+    .Picture { win, id: is[1], image: ui.ImageId { raw: is[2].to_u32() }, w: is[3].to_u32(), h: is[4].to_u32(), ms: is[5] }
 }
 
 /// How long to wait for the next event, in milliseconds. `misses` is for a frame that is drawn but not on screen: no

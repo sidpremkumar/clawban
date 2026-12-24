@@ -209,18 +209,23 @@ priv fn draw_fold(f: Fold, left: f32, t: kit.Theme, mut v: ui.View<In>) {
     }
 }
 
-/// A picture, or its place with its name until the app has its pixels.
+/// Over what a picture shows, whatever that is.
+priv const DARK: ui.Color = ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.65 }
+priv const LIGHT: ui.Color = ui.Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
+
+/// A picture or a video's still, or its place with its name until the app has its pixels.
 priv fn Screen.draw_shot(s: Screen, p: Shot, i: u64, left: f32, t: kit.Theme, mut v: ui.View<In>) {
-    let image = if s.pixels.view_of().find_index({ one => one.path == p.path }) is .Some(k) { s.pixels[k].image } else { Option<ui.ImageId>.None }
+    let (image, long): (Option<ui.ImageId>, str) = if s.pixels.view_of().find_index({ one => one.path == p.path }) is .Some(k) { (s.pixels[k].image, length_words(s.pixels[k].ms)) } else { (.None, "") }
     v.col_at("shot", i, ui.Box { pad: at(left + p.at.x, p.at.y) }) { mut v =>
         let look = ui.Style { bg: .Some(t.color(.CodeBackground)), border: .Some(t.color(.Hairline)), border_w: 1.0, radius: kit.RADIUS_MD, clip_children: true }
         v.stack("frame", ui.Box { w: kit.pt(p.at.w), h: kit.pt(p.at.h), style: v.style(look) }) { mut v =>
             v.on_click(.OpenShot { path: p.path.clone() })
             let is_file = !p.video && !readable(p.path)
-            v.describe(0, "${if p.video { "Video" } else if is_file { "File" } else { "Picture" }}: ${p.title}")
+            v.describe(0, "${if p.video { "Video" } else if is_file { "File" } else { "Picture" }}: ${p.title}${if long != "" { ", $long" } else { "" }}")
             if image is .Some(id) {
                 v.image("pixels", ui.Size { w: p.at.w, h: p.at.h }, id)
                 v.decorative()
+                if p.video { draw_playable(long, t, mut v) }
                 return
             }
             v.col("over", ui.Box { w: .Fill, h: .Fill, gap: 4.0, align: .Center, justify: .Center, pad: ui.Insets.xy(6.0, 4.0) }) { mut v =>
@@ -230,6 +235,20 @@ priv fn Screen.draw_shot(s: Screen, p: Shot, i: u64, left: f32, t: kit.Theme, mu
                 v.text("name", p.title, t.words(mut v, .Micro, .TextFaint))
             }
         }
+    }
+}
+
+/// What tells a still from a picture: that pressing it plays, and for how long.
+priv fn draw_playable(long: str, t: kit.Theme, mut v: ui.View<In>) {
+    let round = t.icon(.Title) * 1.8
+    v.col("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.decorative()
+        v.col("play", ui.Box { w: kit.pt(round), h: kit.pt(round), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(DARK), radius: round / 2.0 }) }) { mut v => kit.symbol(mut v, "icon", "play.fill", t.icon(.Body), LIGHT) }
+    }
+    if long == "" { return }
+    v.col("end", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets.all(6.0) }) { mut v =>
+        v.decorative()
+        v.row("long", ui.Box { pad: ui.Insets.xy(6.0, 2.0), style: v.style(ui.Style { bg: .Some(DARK), radius: kit.RADIUS_SM }) }) { mut v => v.text("words", long, v.style(ui.Style { font: t.font(.Micro), color: .Some(LIGHT) })) }
     }
 }
 

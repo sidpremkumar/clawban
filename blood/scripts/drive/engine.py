@@ -73,6 +73,12 @@ CREW = [{"id": f"00000000-0000-4000-8000-0000000000{0xD0 + i:X}", "createdAt": a
 DRAWN = {"id": "tides", "title": "Tides this week", "description": "High and low water", "updatedAt": ago(30), "favorite": True}
 CANVASES = [DRAWN, {"id": "berths", "title": "Berths", "updatedAt": ago(400)}]
 HTML = "<html><body><h1>Tides this week</h1><p>High water at 6:12 and 18:40.</p><table><tr><th>Day</th><th>High</th></tr><tr><td>Monday</td><td>4.1 m</td></tr><tr><td>Tuesday</td><td>4.3 m</td></tr></table></body></html>"
+BERTHS = "<html><body><h1>Berths</h1><ul><li>Berth 1 is free</li><li>Berth 4 has the ferry</li><li>Berth 9 waits for its lamp</li></ul></body></html>"
+# For New Session.
+SOURCES = {
+    "Projects": [{"id": "harbour", "name": "harbour", "more": "/src/harbour"}, {"id": "garden", "name": "garden", "more": "/src/garden"}], "Branches": [{"id": "main", "name": "main"}, {"id": "lamps", "name": "lamps"}],
+    "Models": [{"id": "large", "name": "The large one"}, {"id": "small", "name": "The small one"}],
+}
 NOTES = "Three lamps stand the wrong way round.\n\n- [x] Berth 1\n- [ ] Berth 4\n- [ ] Berth 9\n\nThe ladder is in the shed. `harbour light --berth 4` tries one."
 SERVICES = [{"service": "t3", "state": "works"}, {"service": "rex", "state": "off"}, {"service": "linear", "state": "needsSetup", "says": "Sign in"}, {"service": "grafana", "state": "off"}]
 
@@ -131,8 +137,8 @@ def page(read):
     if "Canvases" in read: return of("Canvases", {"canvases": [{"canvas": c} for c in CANVASES] if MISSIONS and read["Canvases"]["board"] == board_id(1) else []})
     if "Canvas" in read:
         one = next((c for c in CANVASES if c["id"] == read["Canvas"]["canvas"]), None)
-        return one and of("Canvas", {"canvas": one, "html": HTML})
-    if "Sources" in read: return of("Named", [])
+        return one and of("Canvas", {"canvas": one, "html": HTML if one is DRAWN else BERTHS})
+    if "Sources" in read: return of("Named", SOURCES.get(what if isinstance(what := read["Sources"], str) else next(iter(what)), []) if MISSIONS else [])
     if "Names" in read: return of("Own", of("Names", {}))
     if "Sessions" in read: return of("Own", of("Sessions", {}))
     if "Inbox" in read: return of("Inbox", INBOX if MISSIONS and read["Inbox"] in (None, board_id(1)) else [])
