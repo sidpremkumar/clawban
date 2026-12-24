@@ -37,9 +37,18 @@ jobs:
           PATH="$HOME/.cargo/bin:$PATH"
           command -v rustup >/dev/null || { echo "::error::Install rustup on this Mac once: https://rustup.rs"; exit 1; }
 
+      # Keep one Cargo target dir per base branch so alternating between main and integration branches doesn't bust incremental builds.
+      - name: Per-base Cargo target dir
+        env:
+          BASE_REF: ${{ github.base_ref || github.ref_name }}
+        run: |
+          slug=$(printf '%s' "$BASE_REF" | tr '/ ' '--' | tr -cd 'A-Za-z0-9._-')
+          echo "CARGO_TARGET_DIR=$GITHUB_WORKSPACE/rust/target/ci-${slug:-default}" >> "$GITHUB_ENV"
+
       - name: Install the pinned toolchain
         working-directory: rust
         run: rustup toolchain install
 
       - name: Check
+        timeout-minutes: 25
         run: rust/scripts/check.sh

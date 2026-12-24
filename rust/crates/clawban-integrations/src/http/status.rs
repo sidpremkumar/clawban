@@ -8,10 +8,11 @@ pub enum Service {
     Rex,
     Linear,
     Grafana,
+    Hex,
 }
 
 impl Service {
-    pub const ALL: [Self; 4] = [Self::T3, Self::Rex, Self::Linear, Self::Grafana];
+    pub const ALL: [Self; 5] = [Self::T3, Self::Rex, Self::Linear, Self::Grafana, Self::Hex];
 
     /// What the user calls it.
     pub const fn name(self) -> &'static str {
@@ -20,6 +21,7 @@ impl Service {
             Self::Rex => "Rex",
             Self::Linear => "Linear",
             Self::Grafana => "Grafana",
+            Self::Hex => "Hex",
         }
     }
 }

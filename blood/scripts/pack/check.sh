@@ -96,6 +96,9 @@ finds "Info.plist can't be read" sed -i '' '/^<.dict>/d' Info.plist
 loose() { sed -i '' "$1" Info.plist && plutil -lint -s Info.plist && seal; }
 for one in 's#^</plist>#&more#' 's#^<dict>#<dict a=b>#' 's#^<dict>#<!-- a -- b -->&#'; do finds "Info.plist can't be read" loose "$one"; done
 finds "clawban-mcp can't be read" chmod 000 MacOS/clawban-mcp
+finds "its name is Clawban instead of Clawban Blood" says CFBundleDisplayName -string Clawban
+finds "the links it takes is clawban instead of clawban-pack" says CFBundleURLTypes.0.CFBundleURLSchemes.0 -string clawban
+finds "how many kinds of links it takes is 1 2" plutil -insert CFBundleURLTypes.0.CFBundleURLSchemes.1 -string clawban Info.plist
 intel() { clang -arch x86_64 -mmacosx-version-min=15.0 "$T/one.c" -o MacOS/clawban-mcp && codesign --force --options runtime --identifier "$id.clawban-mcp" --sign - MacOS/clawban-mcp && seal; }
 finds "what clawban-mcp runs on is x86_64" intel
 bare() { codesign --remove-signature MacOS/clawban-mcp; }
@@ -145,6 +148,29 @@ refuses "which team is the certificate of" BLOOD="$T/blood" PACK_SIGN="Nobody's 
 refuses "none is no team" BLOOD="$T/blood" PACK_SIGN="Nobody's made-up certificate" PACK_TEAM=none pack/pack.sh "$T/other.app"
 refuses "built is for tests" PACK_SIGN="Nobody's made-up certificate" PACK_TEAM=ABCDE12345 pack/pack.sh "$T/other.app" --built "$T/programs"
 refuses "built is for tests" "${feeds[@]}" pack/pack.sh "$T/other.app" --built "$T/programs"
+# A release: each of these says no before anything is made.
+release=(PACK_SIGN=0123456789ABCDEF0123456789ABCDEF01234567 PACK_TEAM=ABCDE12345 "${feeds[@]:0:3}")
+refuses "release stands alone" "${release[@]}" pack/pack.sh "$T/release.app" --release --built "$T/programs"
+refuses "is there already" "${release[@]}" pack/pack.sh "$T/good.app" --release
+refuses "its own id" "${release[@]}" PACK_ID=dev.clawban.blood.other pack/pack.sh "$T/release.app" --release
+refuses "its own rule for updates" "${release[@]}" "${feeds[3]}" pack/pack.sh "$T/release.app" --release
+refuses "needs a certificate, by its SHA-1" "${release[@]}" PACK_SIGN=- pack/pack.sh "$T/release.app" --release
+refuses "needs a certificate, by its SHA-1" "${release[@]}" PACK_SIGN="Nobody's made-up certificate" pack/pack.sh "$T/release.app" --release
+refuses "needs the team" "${release[@]}" PACK_TEAM=none pack/pack.sh "$T/release.app" --release
+for one in PACK_FEED PACK_BETA_FEED PACK_KEY; do refuses "where its updates come from" "${release[@]}" $one= pack/pack.sh "$T/release.app" --release; done
+[ ! -e "$T/release.app" ] && ok "and no release was made" || no "a release was made"
+if pack/check.sh "$T/good.app" --id "$id" --team none --release >"$T/found" 2>&1; then no "a release of nobody's passed"; elif grep -q usage "$T/found"; then ok "found: a release has to be of a team"; else no "$(cat "$T/found")"; fi
+pack/check.sh "$T/good.app" --id "$id" --team ABCDE12345 --release >"$T/found"
+for one in "its name is Clawban Blood instead of Clawban" "the links it takes is clawban-pack instead of clawban" "a release has to say where its updates come from"; do
+    if grep -q "WRONG $one" "$T/found"; then ok "found: $one"; else no "$one isn't among: $(cat "$T/found")"; fi
+done
+# Without PACK_VERSION it counts the commits, and a shallow clone hasn't all of them. The whole one gets past that, to the programs it doesn't have.
+mkdir -p "$T/whole/blood/pack" && cp pack/pack.sh "$T/whole/blood/pack/" && git init -q "$T/whole" && git -C "$T/whole" add -A || exit 1
+for one in 1 2; do git -C "$T/whole" -c user.name=Mara -c user.email=mara@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m "$one" || exit 1; done
+git clone -q --depth 1 "file://$T/whole" "$T/shallow" || exit 1
+refuses "this is a shallow clone" -u PACK_VERSION "$T/shallow/blood/pack/pack.sh" "$T/other.app" --built "$T/programs"
+refuses "pack/sparkle.sh: No such file" -u PACK_VERSION "$T/whole/blood/pack/pack.sh" "$T/other.app" --built "$T/programs"
+refuses "pack/sparkle.sh: No such file" "$T/shallow/blood/pack/pack.sh" "$T/other.app" --built "$T/programs"
 # A wrong app never gets to the place of a good one, and nothing is left of it.
 cp -R "$T/programs" "$T/newer" && clang -arch arm64 -mmacosx-version-min=26.0 "$T/one.c" -o "$T/newer/clawban-mcp"
 was="$(codesign -dvvv "$T/good.app" 2>&1 | grep ^CDHash=)"

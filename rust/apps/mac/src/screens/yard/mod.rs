@@ -42,6 +42,11 @@ pub struct Yard {
 pub const SCREEN: Screen = Screen {
     init: |states| states.insert(Yard::default()),
     on_command: act::take,
+    // It shows a chat in every state, and the board's canvas beside one of them.
+    has_modal: |app| {
+        let has_canvas = chat::has_canvas(app) && (super::at(Route::Canvases).has_modal)(app);
+        has_canvas || (super::at(Route::Captain).has_modal)(app)
+    },
     scenes: scenes::ALL,
     ..Screen::new(Route::Yard, ("yard", yard::TITLE), view)
 };

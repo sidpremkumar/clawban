@@ -57,6 +57,7 @@ pub const SCREEN: Screen = Screen {
             app.know_pulls();
         }
     },
+    has_modal: |app| app.prs().is_some_and(|prs| prs.picking),
     scenes: scenes::ALL,
     ..Screen::new(Route::Prs, ("prs", "Pull requests"), view)
 };

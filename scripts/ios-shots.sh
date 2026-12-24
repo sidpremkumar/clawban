@@ -27,32 +27,14 @@ if [ -z "${NO_BUILD:-}" ]; then
 fi
 
 # Find or create the simulator for a device. Prints its UDID.
-#   $2 device type identifier pattern, $3 runtime identifier pattern (newest match wins)
 simulator() {
-  local name="Clawban Shots ($1)"
-  python3 -I - "$name" "$2" "$3" <<'PY'
-import json, re, subprocess, sys
-name, pattern, runtime_pattern = sys.argv[1:4]
-run = lambda *a: subprocess.run(["xcrun", "simctl", *a], capture_output=True, text=True, check=True).stdout
-for runtime, devs in json.loads(run("list", "devices", "available", "-j"))["devices"].items():
-    for d in devs:
-        if d["name"] == name:
-            print(d["udid"]); sys.exit()
-runtimes = [r for r in json.loads(run("list", "runtimes", "available", "-j"))["runtimes"]
-            if r["platform"] == "iOS" and re.search(runtime_pattern, r["identifier"])]
-if not runtimes:
-    sys.exit(f"no iOS Simulator runtime matches {runtime_pattern}: run  xcodebuild -downloadPlatform iOS")
-types = [t for t in json.loads(run("list", "devicetypes", "-j"))["devicetypes"] if re.search(pattern, t["identifier"])]
-if not types:
-    sys.exit(f"no simulator device type matches {pattern}")
-print(run("create", name, types[-1]["identifier"], runtimes[-1]["identifier"]).strip())
-PY
+  rust/scripts/xtask.sh ios-sim "$1"
 }
 
 for device in "${devices[@]}"; do
   case "$device" in
-    duo) udid=$(simulator duo 'iPhone-Duo$' 'iPhone19-4$'); display=(--display=1);;
-    phone) udid=$(simulator phone 'iPhone-1[7-9]-Pro$' 'iOS-[0-9]+-[0-9]+$'); display=();;
+    duo) udid=$(simulator duo); display=(--display=1);;
+    phone) udid=$(simulator phone); display=();;
     *) echo "unknown device $device" >&2; exit 1;;
   esac
   xcrun simctl bootstatus "$udid" -b > /dev/null

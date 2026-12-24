@@ -127,7 +127,10 @@ fn change(panel: &mut CaptainPanel, edit: PanelEdit) {
             panel.tab = tab;
             panel.agent_card = None;
         }
-        PanelEdit::Tab(tab) => panel.tab = tab,
+        PanelEdit::Tab(tab) => {
+            panel.tab = tab;
+            panel.agent_card = None;
+        }
         PanelEdit::Width(width) => {
             let limits = Panel::Captain.limits();
             panel.width = Some(limits.clamp(width, None).round());
@@ -145,7 +148,12 @@ fn change(panel: &mut CaptainPanel, edit: PanelEdit) {
         PanelEdit::FilterBy(mission) => panel.filter_mission = mission,
         PanelEdit::FoldMission(folded) => panel.mission_collapsed = folded,
         PanelEdit::Canvas(canvas) => panel.canvas = canvas,
-        PanelEdit::ShowCaptain => panel.agent_card = None,
+        PanelEdit::ShowCaptain => {
+            panel.agent_card = None;
+            if !panel.shipping_yard {
+                panel.tab = PanelTab::Chat;
+            }
+        }
         PanelEdit::ShowCrew(on) => {
             panel.crew_open = on;
             if on {
@@ -197,7 +205,10 @@ fn open_agent_chat(draft: &mut Draft<'_>, id: CardId) -> Result<(), CommandError
     let has_captain = has_captain(draft, board);
     draft.panel(board, |panel| {
         panel.agent_card = Some(id);
-        panel.open |= !has_captain || !panel.shipping_yard;
+        if !has_captain || !panel.shipping_yard {
+            panel.open = true;
+            panel.tab = PanelTab::Chat;
+        }
     });
     Ok(())
 }

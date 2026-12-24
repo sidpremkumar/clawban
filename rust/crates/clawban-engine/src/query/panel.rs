@@ -3,12 +3,22 @@
 use clawban_domain::board::Board;
 use clawban_domain::card::Card;
 use clawban_domain::card::agent::CardAgent;
-use clawban_domain::ids::{BoardId, MissionId};
+use clawban_domain::ids::{BoardId, CardId, MissionId};
 use clawban_domain::mission::model::board_filter;
 use clawban_store::settings::panel_width::Panel;
 use clawban_store::settings::ui_state::{CaptainPanel, PanelTab, UiState};
 
 use super::View;
+
+/// What a board's docked captain panel shows, when it is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PanelPage {
+    AgentChat(CardId),
+    Captain,
+    Mission,
+    Inbox,
+    Canvas,
+}
 
 /// Whether the panel shows the board's own captain chat, and not a mission's, an agent's or the message board.
 pub fn captain_chat_shows(panel: &CaptainPanel) -> bool {
@@ -44,5 +54,24 @@ impl View {
         let card = self.card(panel.agent_card?)?;
         let can_chat = card.agent.as_ref().is_some_and(CardAgent::can_chat);
         (card.board_id == board && !card.pending_archive && can_chat).then_some(card)
+    }
+
+    /// What a board's docked captain panel shows, when it is open.
+    ///
+    /// An active agent's chat stands over every tab and mission, so the header and the body agree even if remembered
+    /// state still names another tab.
+    pub fn panel_page(&self, board: BoardId, panel: &CaptainPanel) -> Option<PanelPage> {
+        if !panel.open {
+            return None;
+        }
+        if let Some(card) = self.agent_chat_card(board, panel) {
+            return Some(PanelPage::AgentChat(card.id));
+        }
+        Some(match panel.tab {
+            PanelTab::Chat | PanelTab::Minion if panel.mission.is_some() => PanelPage::Mission,
+            PanelTab::Chat | PanelTab::Minion => PanelPage::Captain,
+            PanelTab::Inbox => PanelPage::Inbox,
+            PanelTab::Canvas => PanelPage::Canvas,
+        })
     }
 }

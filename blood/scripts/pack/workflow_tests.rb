@@ -1,0 +1,269 @@
+#!/usr/bin/ruby
+# Does what .github/workflows/rune-release.yml says, here, in a made-up repo: which jobs and steps run, in which order, and what is left when one
+# fails. The texts of the workflow and of the plan scripts are the real ones. All that they call is a stand-in that only notes that it was called,
+# gh among them, so nothing is built, signed or uploaded. Usage: workflow_tests.rb
+require "yaml"; require "json"; require "tmpdir"; require "fileutils"; require "open3"
+ROOT = File.expand_path("../../..", __dir__)
+TEXT = File.read("#{ROOT}/.github/workflows/rune-release.yml")
+FLOW = YAML.load(TEXT)
+SHA1 = "0123456789ABCDEF0123456789ABCDEF01234567"
+NAME = "Apple Development: Mara Muster (ABCDE12345)"
+TEAM = "ZZZZZ99999"
+# What the look before the check wants to be free, and the one before the release.
+NEEDS, AFTER = TEXT.scan(/pack\/space\.sh (\d+)/).map { |one| one[0].to_i * 1_048_576 }
+$failed = 0
+# What `at_once` is given runs four at a time, and says in this order what came of it.
+$all = []
+def at_once(&what)
+  $all << what
+end
+
+def ok(what, right, *more)
+  Thread.current[:said] << "#{right ? "ok   " : "FAIL "} #{what}\n"
+  return if right
+  $failed = 1
+  more.each { |one| Thread.current[:said] << one.to_s.gsub(/^/, "        ")[0, 4000] << "\n" }
+end
+
+# A stand-in: notes its name and what it was given. With its name in FAIL it fails. One that was given a certificate says it then, as codesign does.
+def stand_in(path, name, more = "")
+  FileUtils.mkdir_p(File.dirname(path))
+  File.write(path, <<~SH)
+    #!/bin/bash
+    echo "#{name} $*" >>"$CALLS"
+    echo "#{name}|$PWD|${TMPDIR:-}|${CARGO_HOME:-}|${CARGO_TARGET_DIR:-}|${GH_CONFIG_DIR:-}|$HOME|${GH_TOKEN:-}|$(env | grep -c "a-token")" >>"$CALLS.env"
+    case " $FAIL " in *" #{name} "*) case "#{name}" in certificate|trial|signed) knows=1 ;; *) knows="${PACK_SIGN:-}" ;; esac
+      [ -z "$knows" ] || echo "#{NAME}: errSec, #{SHA1.downcase} and #{SHA1}" >&2; exit 3 ;; esac
+    #{more}
+  SH
+  File.chmod(0o755, path)
+end
+
+class World
+  attr_reader :calls, :envs, :log, :jobs, :left, :notes, :signs, :temp, :builds
+  def initialize(switch: nil, files: ["rust/crates/a.rs"], message: "Change", newest: "Built from `BASE`", labelled: false, event: "push", ref: "refs/heads/main", fails: "", letters: nil, room: [NEEDS])
+    # In /tmp, for the workflow takes no long path. The folder of a dry run has 13 letters more than this one of all runs.
+    Dir.mktmpdir("flow", "/private/tmp") { |at| @temp = letters ? "#{at}/#{"x" * (letters - 14 - at.size)}" : "#{at}/temp"; run(File.realpath(at), switch, files, message, newest, labelled, event, ref, fails, room) }
+  end
+
+  def git(*args)
+    Open3.capture2e("git", "-C", @repo, "-c", "user.name=Mara", "-c", "user.email=mara@example.invalid", "-c", "commit.gpgsign=false", *args).then { |out, done| done.success? ? out.strip : raise(out) }
+  end
+
+
+  def run(at, switch, files, message, newest, labelled, event, ref, fails, room)
+    @at, @repo = at, "#{at}/repo"
+    FileUtils.mkdir_p(%W[#{@repo}/scripts #{@repo}/blood/pack #{at}/bin #{at}/home/.cargo/bin #{@temp}])
+    %w[ci-release-plan.sh ci-promote-plan.sh].each { |one| FileUtils.cp("#{ROOT}/scripts/#{one}", "#{@repo}/scripts/") }
+    stand_in("#{@repo}/rust/scripts/check.sh", "rust-check")
+    stand_in("#{@repo}/scripts/rune/publish-update.sh", "rust-publish")
+    stand_in("#{@repo}/scripts/rune/promote-release.sh", "rust-promote")
+    stand_in("#{@repo}/rust/scripts/signing-identity.sh", "certificate", "echo #{SHA1}")
+    # Some folders of the real one can't be written, so they don't go by themselves.
+    stand_in("#{@repo}/blood/pack/toolchain.sh", "toolchain", 'mkdir -p "$1/bin" "$1/shut" && touch "$1/shut/it" && printf "#!/bin/bash\n" >"$1/bin/blood" && chmod 755 "$1/bin/blood" && chmod 555 "$1/shut"')
+    stand_in("#{@repo}/blood/scripts/check.sh", "blood-check", 'command -v blood >/dev/null || exit 9')
+    stand_in("#{@repo}/blood/pack/publish.sh", "blood-publish", 'echo "BLOOD=$BLOOD PACK_SIGN=${PACK_SIGN:-}" >>"$CALLS.sign"; [ ! -e blood/build/pack ] || echo "blood-publish found an old build"')
+    stand_in("#{@repo}/blood/pack/promote.sh", "blood-promote")
+    stand_in("#{@repo}/blood/proofs/signtrial/trial.sh", "trial", "echo 'Authority=#{NAME}'; case \" $FAIL \" in *' no-answer '*) echo 'NO ANSWER'; exit 10 ;; *' no-words '*) ;; *) echo 'ANSWER: it loads without the entitlement' ;; esac")
+    stand_in("#{@repo}/blood/scripts/pack/signed.sh", "signed", 'echo "note  an engine signed for team $2, by $1"')
+    stand_in("#{at}/bin/rustup", "rustup", '[ "$1 $2" != "toolchain list" ] || case " $FAIL " in *" no-rust "*) echo stable-aarch64 ;; *) echo 1.99.0-aarch64-apple-darwin ;; esac')
+    FileUtils.mkdir_p("#{@repo}/blood/scripts/pack"); FileUtils.cp("#{ROOT}/blood/scripts/pack/space.sh", "#{@repo}/blood/scripts/pack/")
+    # What is free, first and once Blood was checked.
+    stand_in("#{at}/bin/df", "df", "free='#{room[0]}'; ! grep -q ^blood-check \"$CALLS\" || free='#{room[-1]}'; printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/disk1 9 9 %s 9%% /\\n' \"$free\"")
+    stand_in("#{at}/bin/cargo", "cargo")
+    stand_in("#{at}/bin/gh", "gh", <<~'SH')
+      jq="" from=""
+      for ((i = 1; i <= $#; i++)); do [ "${!i}" != --jq ] || { i=$((i + 1)); jq="${!i}"; }; done
+      case "$*" in *releases/latest*) from=latest ;; "pr list"*) from=pulls ;; "release view"*) from=view ;; *releases*) from=releases ;; *) exit 8 ;; esac
+      jq -r "$jq" "$CALLS.$from"
+    SH
+    File.write("#{@repo}/rust/rust-toolchain.toml", "[toolchain]\nchannel = \"1.99.0\"\n")
+    File.write("#{@repo}/project.yml", "settings:\n  CODE_SIGN_IDENTITY: \"#{NAME}\"\n  DEVELOPMENT_TEAM: #{TEAM}\n")
+    git("init", "-q", "-b", "main"); git("add", "-A"); git("commit", "-qm", "Base")
+    base = git("rev-parse", "HEAD")
+    File.write("#{@repo}/blood/pack/switch", switch) if switch
+    files.each { |one| FileUtils.mkdir_p("#{@repo}/#{File.dirname(one)}"); File.write("#{@repo}/#{one}", "changed\n") }
+    git("add", "-A"); git("commit", "-q", "--allow-empty", "-m", message)
+    @head = git("rev-parse", "HEAD")
+    # Left there by the run before.
+    %w[pack/programs sparkle].each { |one| FileUtils.mkdir_p("#{@repo}/blood/build/#{one}"); File.write("#{@repo}/blood/build/#{one}/old", "") }
+    calls = "#{at}/calls"
+    FileUtils.touch([calls, "#{calls}.env", "#{calls}.sign"])
+    release = ->(body) { { tag_name: "v0.1.2", draft: false, html_url: "u", body: body.gsub("BASE", base).gsub("HEAD", @head) } }
+    File.write("#{calls}.latest", JSON.dump(release["Promoted at `#{base}`"]))
+    File.write("#{calls}.releases", JSON.dump([release[newest]]))
+    File.write("#{calls}.view", JSON.dump(tagName: "v0.1.2", url: "u"))
+    File.write("#{calls}.pulls", JSON.dump(labelled ? [{ number: 5, title: "It", mergeCommit: { oid: @head } }] : []))
+    @github = { "github.event_name" => event, "github.ref" => ref, "github.token" => "a-token", "github.repository" => "o/r", "github.workspace" => @repo, "runner.temp" => @temp }
+    @outer = { "PATH" => "#{at}/bin:/usr/bin:/bin:/usr/sbin:/sbin:#{File.dirname(`which jq`.strip)}", "HOME" => "#{at}/home", "CALLS" => calls, "FAIL" => fails, "RUNNER_TEMP" => @temp,
+               "GITHUB_WORKSPACE" => @repo, "GITHUB_REPOSITORY" => "o/r", "GITHUB_SHA" => @head, "GITHUB_STEP_SUMMARY" => "#{at}/summary" }
+    @log, @jobs, @ended = +"", [], {}
+    FLOW["jobs"].each { |name, job| run_job(name, job) }
+    @calls = File.readlines(calls, chomp: true).reject { |one| one.start_with?("gh ", "rustup ", "df ") }.map(&:strip)
+    @notes = File.readlines(calls, chomp: true)
+    @envs = File.readlines("#{calls}.env", chomp: true).map { |one| one.split("|", -1) }
+    @signs = File.read("#{calls}.sign").strip
+    @left = Dir.children(@temp)
+    @builds = Dir.children("#{@repo}/blood/build")
+  end
+  # An `if` of the workflow, or a text with ${{ }}. What it doesn't know stops the test.
+  def value(text, known)
+    code = text[/\A\s*\$\{\{(.*)\}\}\s*\z/m, 1] || text
+    code = code.gsub(/'[^']*'|\b(?:github|needs|steps|runner)(?:\.[\w-]+)+/) { |one| (one.start_with?("'") ? one[1..-2] : known.fetch(one) { one.start_with?("steps.", "needs.", "github.event.") ? "" : raise(one) }).dump }
+    code = code.gsub("always()", "true").gsub("cancelled()", "false")
+    raise "what is #{code}" unless code.gsub(/"(?:[^"\\]|\\.)*"/, "").match?(/\A(?:[\s()!=&|]|true|false)*\z/)
+    eval(code) # rubocop:disable Security/Eval
+  end
+
+  def fill(hash, known)
+    (hash || {}).to_h { |key, text| [key, text.to_s.gsub(/\$\{\{(.*?)\}\}/) { value($1, known) }] }
+  end
+
+
+  def run_job(name, job)
+    needs = Array(job["needs"])
+    return unless needs.all? { |one| @ended.key?(one) && @ended[one] }
+    return unless value(job["if"], @github.merge(@given || {}))
+    @jobs << name
+    known, path, good = @github.merge(@given || {}), [], true
+    job["steps"].each_with_index do |step, i|
+      wants = step["if"].to_s
+      known["steps.#{step["id"]}.outcome"] = "skipped"
+      next unless (good || wants.match?(/always\(\)|cancelled\(\)/)) && (wants.empty? || value(wants, known))
+      next unless step["run"]
+      out, add = "#{@at}/out#{i}", "#{@at}/path#{i}"
+      File.write(out, ""); File.write(add, "")
+      env = @outer.merge(fill(job["env"], known), fill(step["env"], known), "GITHUB_OUTPUT" => out, "GITHUB_PATH" => add)
+      env["PATH"] = (path.reverse + [env["PATH"]]).join(":")
+      File.write("#{@at}/step.sh", step["run"])
+      said, done = Open3.capture2e(env, "/bin/bash", "-e", "#{@at}/step.sh", chdir: File.join(@repo, step["working-directory"].to_s), unsetenv_others: true)
+      @log << said
+      good &&= done.success?
+      known["steps.#{step["id"]}.outcome"] = done.success? ? "success" : "failure"
+      File.readlines(out, chomp: true).each { |one| key, is = one.split("=", 2); known["steps.#{step["id"]}.outputs.#{key}"] = is }
+      path += File.readlines(add, chomp: true)
+    end
+    @ended[name] = good
+    @given = (@given || {}).merge(fill(job["outputs"], known).transform_keys { |key| "needs.#{name}.outputs.#{key}" })
+  end
+
+  def names
+    @calls.map { |one| one.split.first }
+  end
+
+  def good?
+    @ended.values.all?
+  end
+
+  def secret?
+    [SHA1, NAME, "Muster", "ABCDE12345"].any? { |one| @log.downcase.include?(one.downcase) }
+  end
+
+end
+
+RUST = %w[rust-check rust-publish]
+BLOOD = %w[toolchain blood-check toolchain certificate signed blood-publish]
+def case_of(what, wants, jobs: nil, good: true, **how, &more)
+  at_once { look_at(what, wants, jobs, good, World.new(**how), &more) }
+end
+
+def look_at(what, wants, jobs, good, w)
+  ok(what, w.names == wants && w.left.empty? && w.good? == good && (jobs.nil? || w.jobs == jobs) && !w.secret?,
+     "called: #{w.calls.join("; ")}", "wanted: #{wants.join("; ")}", "jobs: #{w.jobs}, good: #{w.good?}, left: #{w.left}, names the certificate: #{w.secret?}", w.log)
+  yield w if block_given?
+end
+
+# A push to main.
+[nil, "off\n", "", "On\n", "on off\n", "\"on\"\n"].each { |is| case_of("switch #{is.inspect}: a change in rust/ gives today's beta", RUST, switch: is) }
+case_of("off: a change in blood/ builds nothing", %w[rust-check], switch: "off\n", files: ["blood/mac/main.blood"])
+case_of("on: a change in blood/ gives Blood's", BLOOD, switch: "on\n", files: ["blood/mac/main.blood"]) do |w|
+  one = w.envs.find { |one| one[0] == "signed" }
+  ok("  before the upload the engine's rule is looked at with the certificate and team of project.yml, in the folder of the run",
+     w.calls[-2] == "signed #{SHA1} #{TEAM}" && w.notes.include?("certificate find #{NAME} #{TEAM}") && w.signs.start_with?("BLOOD=#{w.temp}/blood."), w.calls, w.signs)
+  ok("  the check is the one for a release", w.calls[1] == "blood-check --release", w.calls)
+  ok("  it sees no token, and its log says neither the certificate nor the team", one && one[7] == "" && one[8] == "0" && w.log.include?("signed for team (the team), by (the certificate)") && !w.log.include?(TEAM), one, w.log)
+  ok("  what an earlier run packed is gone before, and nothing else", w.builds == ["sparkle"] && !w.log.include?("old build"), w.builds, w.log)
+end
+case_of("the merge that turns it on does, too", BLOOD, switch: "on\n", files: [])
+case_of("off, and a PR with the label: today's beta and release", RUST + %w[rust-promote], switch: "off\n", labelled: true)
+case_of("off, only the label: no beta, today's release", %w[rust-check rust-promote], switch: "off\n", files: ["README.md"], labelled: true)
+case_of("on, and a PR with the label: Blood's beta and release", BLOOD + %w[blood-promote], switch: "on\n", files: ["blood/mac/main.blood"], labelled: true)
+case_of("off, and the newest is Blood's: nothing is released", %w[rust-check], switch: "off\n", files: ["README.md"], labelled: true, newest: "It\r\nApp: blood\r\nBuilt from `BASE`\r\n", good: false)
+case_of("  words that only look like it don't stop it", %w[rust-check rust-promote], switch: "off\n", files: ["README.md"], labelled: true, newest: "Not App: blood\nBuilt from `BASE`")
+{ "toolchain" => 1, "blood-check" => 2, "certificate" => 4, "signed" => 5, "blood-publish" => 6 }.each do |one, runs|
+  case_of("on, #{one} fails: nothing after it, no upload and no release", BLOOD[0, runs], switch: "on\n", files: ["blood/mac/main.blood"], labelled: true, fails: one, good: false)
+end
+
+# The room on the disk. What is needed is enough.
+case_of("on, and room enough: it is looked at before the check and before the beta", BLOOD, switch: "on\n", files: ["blood/mac/main.blood"], room: [NEEDS, AFTER]) do |w|
+  seen = w.notes.map { |one| one.split.first } & %w[df toolchain]
+  ok("  and before anything else is made", seen == %w[df toolchain] && w.notes.grep(/^df /).size == 2, w.notes)
+end
+{ "too little" => [NEEDS - 1], "none" => [0], "a word" => ["-"], "nothing" => [""] }.each do |what, room|
+  case_of("on, df says #{what}: no check, no build, no upload", [], jobs: ["check"], switch: "on\n", files: ["blood/mac/main.blood"], labelled: true, room: room, good: false) do |w|
+    says = room[0].is_a?(Integer) ? "Only #{room[0] / 1_048_576} GB are free on this Mac, and a release needs #{NEEDS / 1_048_576} GB. This run ends here" : "can't be read. This run ends here"
+    ok("  and it says so", w.log.include?(says), w.log)
+  end
+end
+case_of("on, df fails: the same", [], jobs: ["check"], switch: "on\n", files: ["blood/mac/main.blood"], fails: "df", good: false)
+case_of("on, too little only after the check: no build and no upload", BLOOD[0, 2], switch: "on\n", files: ["blood/mac/main.blood"], labelled: true, room: [NEEDS, AFTER - 1], good: false)
+at_once { ok("the release alone needs less than the check and the release", NEEDS > AFTER && AFTER > 0, NEEDS, AFTER) }
+case_of("on, nothing to release: too little stops nothing", BLOOD[0, 2], switch: "on\n", files: ["README.md"], newest: "Built from `HEAD`", room: [0])
+case_of("off: too little stops nothing, and nobody looks", RUST + %w[rust-promote], switch: "off\n", labelled: true, room: [0]) { |w| ok("  nobody", w.notes.grep(/^df /).empty?, w.notes) }
+
+# "Run workflow".
+DRY = %w[toolchain cargo certificate trial signed blood-publish]
+case_of("Run workflow, off: today's dry run alone", %w[rust-publish], jobs: ["dry-run"], switch: "off\n", event: "workflow_dispatch")
+["refs/heads/main", "refs/heads/some/branch"].each do |ref|
+  case_of("Run workflow, on, #{ref}: Blood's dry run alone", DRY, jobs: ["dry-run"], switch: "on\n", event: "workflow_dispatch", ref: ref) do |w|
+    ok("  it calls no gh, and no step sees a token", w.notes.none? { |one| one.start_with?("gh ") } && w.envs.all? { |one| one[7] == "" && one[8] == "0" }, w.notes, w.envs)
+    ok("  it uploads nothing and says so to the script", w.calls.last.start_with?("blood-publish --dry-run --out #{w.temp}/blood.") && w.calls.last.end_with?("--team #{TEAM}"), w.calls.last)
+    inside = w.envs.reject { |one| one[0] == "rustup" }.all? { |one| one[1..5].all? { |at| at.start_with?("#{w.temp}/blood.") } && one[6].end_with?("/home") }
+    ok("  all of it works in the folder of the run, with the user's own HOME", inside, w.envs)
+    ok("  it asks rustup for a list and installs nothing", w.notes.grep(/^rustup/) == ["rustup toolchain list"], w.notes)
+    ok("  the trial, the engine's rule and the dry run get the certificate, and Blood is the run's own",
+       w.calls[3, 2] == ["trial #{SHA1}", "signed #{SHA1} #{TEAM}"] && w.signs.match?(%r{\ABLOOD=#{w.temp}/blood\.\w+/blood/bin/blood PACK_SIGN=#{SHA1}\z}), w.calls, w.signs)
+    ok("  the log says kind and team", w.log.include?("Apple Development, team #{TEAM}") && w.log.include?("Authority=(the certificate)"), w.log)
+  end
+end
+DRY[0..2].each_with_index { |one, i| case_of("#{one} fails: nothing after it, and nothing is left", DRY[0..i], jobs: ["dry-run"], switch: "on\n", event: "workflow_dispatch", fails: one, good: false) }
+# With the certificate found, each of the three that need it runs. The job fails all the same, and what runs last is still a dry run.
+["trial", "no-answer", "no-words", "signed", "trial signed", "no-answer signed blood-publish", "blood-publish"].each do |fails|
+  case_of("#{fails}, of the last three: all of them run, the job fails and nothing is left", DRY, jobs: ["dry-run"], switch: "on\n", event: "workflow_dispatch", fails: fails, good: false) do |w|
+    ok("  and it uploads nothing", w.calls.last.start_with?("blood-publish --dry-run --out #{w.temp}/blood.") && w.notes.none? { |one| one.start_with?("gh ") }, w.notes)
+  end
+end
+case_of("the pinned Rust isn't there: nothing is installed", [], switch: "on\n", event: "workflow_dispatch", fails: "no-rust", good: false)
+
+case_of("the folder's path has 75 letters: all of it runs", DRY, jobs: ["dry-run"], switch: "on\n", event: "workflow_dispatch", letters: 75)
+case_of("it has 76, too many for a socket: nothing runs", [], jobs: ["dry-run"], switch: "on\n", event: "workflow_dispatch", letters: 76, good: false)
+
+# What GitHub reads and no step does.
+at_once do
+  on = FLOW[true] || FLOW["on"]
+  ok("it starts by a push to main or by hand, and by nothing else", on == { "push" => { "branches" => ["main"] }, "workflow_dispatch" => nil }, on)
+  dry = FLOW["jobs"]["dry-run"]
+  ok("the dry run may only read", FLOW["permissions"] == { "contents" => "read" } && dry["permissions"] == { "contents" => "read" } && !dry.key?("env"), dry["permissions"])
+  calls = dry["steps"].map { |one| one["run"] }.compact.join("\n").lines.grep(/publish|promote|\bgh /)
+  ok("it can only publish as a dry run", calls.size == 2 && calls.all? { |one| one.match?(/publish(-update)?\.sh --dry-run /) }, calls)
+  uses = dry["steps"].map { |one| one["uses"] }.compact
+  ok("it leaves no token in its checkout", uses == ["actions/checkout@v4"] && dry["steps"][0]["with"]["persist-credentials"] == false, dry["steps"][0])
+  FLOW["jobs"].each do |name, job|
+    blood = job["steps"].reject { |one| one["if"].to_s.include?("== 'rust'") }
+    ours = blood.select { |one| one["if"].to_s.match?(/'blood'|steps\.blood/) }
+    sum = blood.sum { |one| one["timeout-minutes"].to_i }
+    ok("#{name}: each of Blood's steps has a limit, and the job's is at least 10 minutes more than their sum", ours.size > 2 && ours.all? { |one| one["timeout-minutes"] } && job["timeout-minutes"] >= sum + 10,
+       "sum #{sum}, job #{job["timeout-minutes"]}", ours.reject { |one| one["timeout-minutes"] })
+  end
+  runs = Dir[*%w[blood/pack/* scripts/ci-*-plan.sh blood/scripts/pack/* blood/proofs/signtrial/**/* .github/workflows/rune-release.yml].map { |one| "#{ROOT}/#{one}" }] - [File.expand_path(__FILE__)]
+  python = runs.select { |one| File.file?(one) && File.binread(one).match?(/python|\.py\b/in) }
+  ok("nothing that it runs needs Python, but for blood/scripts/check.sh", runs.size > 10 && python.empty?, python)
+  ok("only the release job may write", FLOW["jobs"].select { |_, job| job["permissions"].to_h.value?("write") }.keys == ["release"])
+end
+[["push", "refs/heads/other"], ["pull_request", "refs/heads/main"], ["schedule", "refs/heads/main"]].each { |event, ref| case_of("#{event} on #{ref} would run no job", [], jobs: [], event: event, ref: ref) }
+
+said = $all.map { "" }
+todo = (0...$all.size).to_a
+4.times.map { Thread.new { while (i = todo.shift) do Thread.current[:said] = said[i] = +""; $all[i].call end } }.each(&:join)
+puts said
+exit $failed

@@ -15,6 +15,7 @@
 #   CLAWBAN_SHIPPED            1 makes the app users install: the id and scheme in apps/mac/rune.toml, called Clawban. It works
 #                              in the real data folder, so don't open one beside an installed Clawban. Anything else makes
 #                              "Clawban Lab", which has an id, a folder and links of its own
+#   CARGO_TARGET_DIR           where cargo builds, as always; the bundle is in target/bundle all the same
 #   APPLE_SIGN_IDENTITY        the identity to sign with; ad hoc without it
 #   CLAWBAN_SIGN_HOME          run codesign with this HOME, to find the identity in a keychain of its own (lab-signing.sh)
 #   CLAWBAN_STABLE_FEED, CLAWBAN_BETA_FEED, CLAWBAN_UPDATE_KEY, CLAWBAN_UPDATE_TEAM   the updater's settings
@@ -23,7 +24,7 @@
 #   SPARKLE_PUBLIC_KEY         the Swift app's SUPublicEDKey. Sparkle refuses an update that drops the key, so the build it
 #                              hands over to, and every build a Swift copy may still update to, has to carry it
 #   SPARKLE_STABLE_FEED, SPARKLE_BETA_FEED   the Swift app's SUFeedURL and ClawbanBetaFeedURL. The Rune app doesn't read
-#                              them. They are there so that a build which has to go back to Sparkle finds its feeds
+#                              them; its bundle keeps them beside the key
 #
 # Whether a copy gets betas (ClawbanBetaUpdates) isn't in the bundle: the same build goes to both tracks. It is a
 # preference of the copy, under the name the Swift app uses, so it survives the handover.
@@ -71,10 +72,11 @@ VERSION=${VERSION:-0.1.$(git rev-list --count HEAD)}
 BUILD=${BUILD:-$(date -u +%Y%m%d%H%M)}
 RUNE=$(tool rune)
 APP=$ROOT/target/bundle/Clawban.app
+BUILT=${CARGO_TARGET_DIR:-target}/$PROFILE
 
 cargo build --locked ${RELEASE[@]+"${RELEASE[@]}"} -p clawban-mac -p clawban-mcp-bridge -p clawban-rex-hook
 # Ad hoc here, whatever identity is set: adding the helpers would break this signature, so the real one comes last.
-env -u APPLE_SIGN_IDENTITY "$RUNE" bundle --manifest-path apps/mac/Cargo.toml --bin-path "target/$PROFILE/clawban" \
+env -u APPLE_SIGN_IDENTITY "$RUNE" bundle --manifest-path apps/mac/Cargo.toml --bin-path "$BUILT/clawban" \
   --out-dir target/bundle --version "$VERSION" --build-version "$BUILD" >/dev/null
 
 PLIST=$APP/Contents/Info.plist
@@ -100,7 +102,7 @@ fi
 IDENTITY=${APPLE_SIGN_IDENTITY:--}
 sign() { HOME=${CLAWBAN_SIGN_HOME:-$HOME} codesign --force --sign "$IDENTITY" "$@"; }
 for helper in "${HELPERS[@]}"; do
-  cp "target/$PROFILE/${helper#*:}" "$APP/Contents/MacOS/${helper%%:*}"
+  cp "$BUILT/${helper#*:}" "$APP/Contents/MacOS/${helper%%:*}"
   sign --identifier "$ID.${helper%%:*}" "$APP/Contents/MacOS/${helper%%:*}"
 done
 sign --identifier "$ID" "$APP"

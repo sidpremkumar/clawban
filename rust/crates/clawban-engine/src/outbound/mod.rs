@@ -29,6 +29,7 @@ use clawban_domain::time::{Span, Timestamp};
 use clawban_integrations::clove::CloveError;
 use clawban_integrations::github::GhError;
 use clawban_integrations::github::labels::LabelError;
+use clawban_integrations::hex::mcp::{HexMcpError, HexMcpSetup};
 use clawban_integrations::linear::model::NewProject;
 use clawban_integrations::linear::sync::{Executed, Plan};
 use clawban_integrations::linear::{LinearApi, LinearError};
@@ -130,6 +131,8 @@ pub trait Hands: Send + Sync {
         cli: AgentCli,
         add: bool,
     ) -> Result<(), PortError>;
+    fn set_hex_mcp(&self, setup: &HexMcpSetup, cli: AgentCli, add: bool)
+    -> Result<(), HexMcpError>;
     /// Has T3 make the worktrees of the repo at `root` with Clove, or stops that, by its t3.json.
     fn set_clove(&self, root: &Path, on: bool) -> Result<(), CloveError>;
     /// Removes worktrees, each only if it passes every check again now.
@@ -236,6 +239,10 @@ pub enum Act {
         cli: AgentCli,
         add: bool,
     },
+    SetHexMcp {
+        cli: AgentCli,
+        add: bool,
+    },
     SetClove {
         folder: String,
         on: bool,
@@ -309,6 +316,14 @@ impl fmt::Display for Act {
                     ("remove", "from")
                 };
                 write!(f, "{what} Clawban's tools {side} {}", cli.name())
+            }
+            Self::SetHexMcp { cli, add } => {
+                let (what, side) = if *add {
+                    ("add", "to")
+                } else {
+                    ("remove", "from")
+                };
+                write!(f, "{what} Hex MCP {side} {}", cli.name())
             }
             Self::SetClove { folder, on } => {
                 let what = if *on {
@@ -607,6 +622,16 @@ impl Outbound {
     ) -> Acted<(), PortError> {
         let act = Act::SetTools { cli, add };
         self.act(act, |hands| hands.set_tools(clis, cli, add))
+    }
+
+    pub fn set_hex_mcp(
+        &self,
+        setup: &HexMcpSetup,
+        cli: AgentCli,
+        add: bool,
+    ) -> Acted<(), HexMcpError> {
+        let act = Act::SetHexMcp { cli, add };
+        self.act(act, |hands| hands.set_hex_mcp(setup, cli, add))
     }
 
     pub fn set_clove(&self, root: &Path, on: bool) -> Acted<(), CloveError> {

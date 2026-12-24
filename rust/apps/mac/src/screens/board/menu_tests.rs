@@ -4,7 +4,7 @@
 use clawban_domain::board::card_refs::Filter;
 use clawban_domain::pr::list::PrFilter;
 use clawban_integrations::http::status::{Level, Service, ServiceStatus};
-use rune::{Key, Mods, PopupItem, PopupMenu};
+use rune::{Key, Mods, PopupEntry, PopupItem, PopupMenu};
 
 use super::state::Popover;
 use crate::platform::menu::{Does, entries};
@@ -125,6 +125,57 @@ fn a_cards_menu_opens_on_the_card() {
         let at = center(rig, &card);
         right_click(rig, at);
     });
+}
+
+#[test]
+fn a_cards_status_button_opens_a_menu_and_moves_the_card() {
+    let mut rig = trailhead();
+    let (card_id, from_name, to_id, to_name) = {
+        let view = rig.app().view().unwrap();
+        let board = view.board(rig.app().selected.unwrap()).unwrap();
+        let canvas = rig.app().board_screen().unwrap().canvas();
+        let card: clawban_domain::ids::CardId =
+            canvas.state.columns()[0].cards[0].id.parse().unwrap();
+        let from = view.card(card).unwrap().column_id;
+        let from_name = board
+            .columns
+            .iter()
+            .find(|c| c.id == from)
+            .unwrap()
+            .name
+            .clone();
+        let to = board.columns.iter().find(|c| c.id != from).unwrap();
+        (card, from_name, to.id, to.name.clone())
+    };
+    let status = format!("{card_id}-status");
+    a_button_opens(&mut rig, &status, &to_name);
+    assert_eq!(rig.app().card, None, "status menu does not open the card");
+
+    // Picking another column from the status menu moves the card there.
+    let at = center(&rig, &status);
+    press(&mut rig, at);
+    rig.rt.frame(1.0 / 60.0);
+    let (from_checked, to_pick) = {
+        let menu = rig.rt.popup_menu().unwrap();
+        let items: Vec<_> = menu
+            .entries
+            .iter()
+            .filter_map(|entry| match entry {
+                PopupEntry::Item(item) => Some(item),
+                _ => None,
+            })
+            .collect();
+        let from_item = items.iter().find(|item| item.title == from_name).unwrap();
+        let to_item = items.iter().find(|item| item.title == to_name).unwrap();
+        assert!(!to_item.checked, "{to_item:?}");
+        (from_item.checked, to_item.id.clone())
+    };
+    assert!(from_checked, "current column is checked");
+    rig.rt.resolve_popup(Some(&to_pick)).unwrap();
+    rig.frames();
+    let moved = rig.app().view().unwrap().card(card_id).unwrap().column_id;
+    assert_eq!(moved, to_id);
+    assert_eq!(rig.app().card, None);
 }
 
 /// A menu on the row of an open list that says `label` first.

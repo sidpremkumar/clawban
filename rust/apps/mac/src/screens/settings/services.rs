@@ -15,6 +15,8 @@ use clawban_engine::ports::{AgentCli, Openable, PortError};
 use clawban_engine::services::PANICKED;
 use clawban_integrations::clove;
 use clawban_integrations::grafana::GrafanaClient;
+use clawban_integrations::hex::mcp::{HexMcpSetup, McpClient, McpStatus};
+use clawban_integrations::hex::{HexClient, HexError, HexProbe};
 use clawban_integrations::http::UreqClient;
 use clawban_integrations::linear::{self, LinearApi, oauth};
 use clawban_integrations::process::SystemRunner;
@@ -86,6 +88,26 @@ impl AfterPanic for T3Facts {
             control: Control::Unavailable,
             has_token: false,
             trouble: Some(PANICKED.to_owned()),
+        }
+    }
+}
+
+/// What is known of Hex on this Mac: the CLI probe and MCP registration per CLI.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HexFacts {
+    pub probe: HexProbe,
+    pub clis: Vec<(AgentCli, Result<McpStatus, String>)>,
+}
+
+impl AfterPanic for HexFacts {
+    fn after_panic() -> Self {
+        Self {
+            probe: HexProbe {
+                binary: None,
+                version: None,
+                status: Err(HexError::CommandFailed(PANICKED.to_owned())),
+            },
+            clis: Vec::new(),
         }
     }
 }
@@ -376,6 +398,85 @@ impl Outside {
         let runner = SystemRunner::new();
         let found = clove::initialized_repos(&runner, runner.home()).map_err(Refused::because)?;
         Ok(found.into_iter().collect())
+    }
+
+    /// Probes Hex CLI installation, version, and running status.
+    pub fn probe_hex(&self) -> HexProbe {
+        if matches!(self, Self::Demo) {
+            return super::hex::demo_probe();
+        }
+        let runner = Arc::new(SystemRunner::new());
+        HexClient::new(runner.clone(), runner).probe()
+    }
+
+    /// Probes Hex and checks `hex mcp` registration in Claude Code, Codex and Antigravity.
+    pub fn hex_facts(&self) -> HexFacts {
+        if matches!(self, Self::Demo) {
+            return super::hex::demo_facts();
+        }
+        let runner = Arc::new(SystemRunner::new());
+        let probe = HexClient::new(runner.clone(), runner.clone()).probe();
+        let clis = if probe.binary.is_some() {
+            let home = runner.home().to_owned();
+            let setup = HexMcpSetup::new(home, runner.clone(), runner);
+            AgentCli::ALL
+                .into_iter()
+                .map(|cli| {
+                    let client = match cli {
+                        AgentCli::Claude => McpClient::Claude,
+                        AgentCli::Codex => McpClient::Codex,
+                        AgentCli::Agy => McpClient::Agy,
+                    };
+                    let status = setup.status(client).map_err(|why| why.to_string());
+                    (cli, status)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        HexFacts { probe, clis }
+    }
+
+    /// Registers or removes `hex mcp` in an agent CLI's settings, gated by live mode.
+    pub fn set_hex_mcp(&self, engine: &Engine, cli: AgentCli, add: bool) -> Result<(), Refused> {
+        let would_have = Act::SetHexMcp { cli, add }.to_string();
+        let runner = Arc::new(SystemRunner::new());
+        let home = runner.home().to_owned();
+        let setup = HexMcpSetup::new(home, runner.clone(), runner);
+        self.through(engine, would_have, |out| out.set_hex_mcp(&setup, cli, add))
+    }
+
+    /// Starts dictation recording in Hex.
+    pub fn start_hex_dictation(&self) -> Result<(), String> {
+        if matches!(self, Self::Demo) {
+            return Ok(());
+        }
+        let runner = Arc::new(SystemRunner::new());
+        HexClient::new(runner.clone(), runner)
+            .start_dictation()
+            .map_err(|why| why.to_string())
+    }
+
+    /// Stops dictation recording in Hex and returns the transcript text.
+    pub fn stop_hex_dictation(&self) -> Result<String, String> {
+        if matches!(self, Self::Demo) {
+            return Ok("Add a regression test for the retry loop.".to_owned());
+        }
+        let runner = Arc::new(SystemRunner::new());
+        HexClient::new(runner.clone(), runner)
+            .stop_dictation_and_transcribe()
+            .map_err(|why| why.to_string())
+    }
+
+    /// Cancels an active dictation recording in Hex.
+    pub fn cancel_hex_dictation(&self) -> Result<(), String> {
+        if matches!(self, Self::Demo) {
+            return Ok(());
+        }
+        let runner = Arc::new(SystemRunner::new());
+        HexClient::new(runner.clone(), runner)
+            .cancel_dictation()
+            .map_err(|why| why.to_string())
     }
 }
 

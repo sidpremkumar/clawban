@@ -21,6 +21,7 @@ pub fn all(app: &mut AppState) {
         has_linear: true,
         has_grafana: true,
         grafana: Some(Err("Grafana refused the token (401).".to_owned())),
+        ..Facts::default()
     };
     let known = Known {
         health: Health {

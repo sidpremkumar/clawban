@@ -11,12 +11,13 @@ use clawban_engine::ports::fakes::{FakeClock, Fakes, HeldBack};
 use clawban_engine::services::Care;
 use clawban_kit::testing::use_golden_fonts;
 use clawban_store::paths::DataRoot;
-use rune::{AppHandle, Env, Key, KeyEvent, Mods, Runtime, Tx};
+use rune::{AppHandle, AppSpec, Env, Key, KeyEvent, Mods, Runtime, Tx};
 use tempfile::TempDir;
 
 use crate::app;
 use crate::shell::command::Command;
 use crate::shell::state::{AppState, Build, Outside, Phase};
+use crate::shell::views;
 use crate::startup::{Found, Place, PortsFor, Session};
 use crate::update::NoUpdates;
 
@@ -97,6 +98,7 @@ pub fn app_at(place: Place, phase: Phase) -> AppState {
     let outside = Outside {
         has_handler: |_| true,
         donzo_task: |ticket| (ticket == "TRL-7").then(|| "tsk:7".to_owned()),
+        t3: || crate::shell::t3_gate::T3Presence::Running,
     };
     let mut app = AppState::new(place, phase, build, outside);
     // Only the scene about them shows them, so the other pictures have the sidebar to themselves.
@@ -122,7 +124,23 @@ impl Rig {
     }
 
     pub fn with(app: AppState, folder: TempDir) -> Self {
-        let shell = app::shell(app::spec("Clawban".to_owned()));
+        Self::of(app, folder, app::spec("Clawban".to_owned()))
+    }
+
+    /// A scene as in a window on screen, where macOS turns what moves for hours.
+    pub fn on_screen(scene: fn(&mut AppState)) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let place = Place::demo(folder.path()).unwrap();
+        let phase = Phase::of(place.open());
+        let mut spec = app::spec("Clawban".to_owned());
+        spec.view = views::on_screen;
+        let mut app = app_at(place, phase);
+        scene(&mut app);
+        Self::of(app, folder, spec)
+    }
+
+    fn of(app: AppState, folder: TempDir, spec: AppSpec<AppState>) -> Self {
+        let shell = app::shell(spec);
         let handle = shell.handle();
         let mut rt = shell
             .init(move || app)

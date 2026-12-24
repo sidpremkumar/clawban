@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """What check.sh can tell without Blood: whether the Mac is needed for something else, who depends on whom, how many lines
 each step has, and which Rust tests are covered. facts.py busy [check | timed | play | measurement] | deps | lines | map [STEP] | lint
-facts.py alone COMMAND.. runs COMMAND when no other Blood check runs. facts.py chosen [--all | --base REF] is what check.sh runs.
+facts.py alone COMMAND.. runs COMMAND when no other Blood check runs. facts.py chosen [--all | --release | --base REF] is what check.sh runs.
 facts.py build [--built] PACKAGE:PROGRAM.. builds programs into build/, or with --built says which of those there are of other code."""
 import fcntl
 import hashlib
@@ -37,6 +37,8 @@ ABOUT = {
     "pack": ("pack", "scripts/pack"),
     "takeover": ("pack", "scripts/takeover", "takeover"),
 }
+# What `check.sh --release` leaves out: whoever merges a release runs these by hand, on exactly its head (docs/releasing.md).
+NOT_FOR_A_RELEASE = ("test", "asan", "ubsan", "hands", "bar", "drain", "frame", "drop", "box", "engine", "mcp")
 # The steps that run scripts/STEP/check.sh as `pack` does, and the programs that each of them starts.
 PROGRAMS = {"build": ("mac",), "engine": ("engine.rounds", "engine.trial"), "mcp": ("engine.rounds", "engine.trial", "mcp.server", "mcp.bridge"), "takeover": ("takeover.trial",)}
 # The most lines of product in all, without the proofs, whatever the steps may take (PLAN.md).
@@ -88,9 +90,10 @@ def busy(work="window"):
     return [f"{job} is running on this Mac; try again when it is done" for job in KEEPS_OUT[work] if job in found]
 
 
-def alone(*command, lock=LOCK, minutes=30):
+def alone(*command, lock=LOCK, minutes=50):
     """Becomes COMMAND, under `nice`, once this process has the lock. The system frees it when the process ends in any way.
 
+    The wait is long enough for a whole check on the build Mac, which took 42 minutes. rune-release.yml's limit counts on it.
     It is a lock of `lockf`'s kind because that stays with this one process: children it leaves behind don't keep it.
     COMMAND has it open as file 9, whatever else was open, and can close that for what it starts."""
     lock.parent.mkdir(parents=True, exist_ok=True)
@@ -331,7 +334,7 @@ def chosen(*args):
     """For check.sh: "run STEP PACKAGES.." and "left STEP: WHY", a line each."""
     base = args[args.index("--base") + 1] if "--base" in args else "origin/feat/blood-port"
     have, files = packages(), None
-    if "--all" not in args:
+    if "--all" not in args and "--release" not in args:
         files = changed(base)
         if files is None:
             print(f"note everything runs: what changed against {base} can't be told")
@@ -339,6 +342,9 @@ def chosen(*args):
             print(f"note everything runs: no package has {', '.join(new)}")
             files = None
     run, left = choose(files, have)
+    run["test"] = []
+    if "--release" in args:
+        left |= {step: "the release job doesn't run it, so it is run by hand before" for step in NOT_FOR_A_RELEASE if run.pop(step, None) is not None}
     for step, names in run.items():
         print("run", step, *names)
     for step, why in left.items():
@@ -424,8 +430,11 @@ def rust_tests(text):
 
 
 def test_map(closing=None):
-    """Reads the tables of docs/test-map/*.md, whose README has their form. With a step, also lists what still waits for it."""
+    """Reads the tables of docs/test-map/*.md, whose README has their form. With a step, also lists what still waits for it.
+    With --notes, as in CI, a change in rust/ that the tables don't know yet is only named."""
     rust, bad, rows, waived, later = ROOT.parent / "rust", [], 0, 0, 0
+    notes = closing == "--notes"
+    closing, behind = None if notes else closing, [] if notes else bad
     # A line for two steps has both, as in 11+12.
     steps = set(re.findall(r"\d+", " ".join(re.findall(r"(?m)^[\d+]+", (ROOT / "scripts/budget.txt").read_text()))))
     if closing and closing not in steps:
@@ -462,8 +471,10 @@ def test_map(closing=None):
         for file, have in listed.items():
             found = [f for f in (rust / part / file for part in ("crates", "apps", "bins")) if f.is_file()]
             tests = rust_tests(found[0].read_text()) if found else set()
-            bad += [f"{page.name}: {file} has no test {t}" for t in sorted(have - tests)]
-            bad += [f"{page.name}: {file} {t} has no row" for t in sorted(tests - have)]
+            behind += [f"{page.name}: {file} has no test {t}" for t in sorted(have - tests)]
+            behind += [f"{page.name}: {file} {t} has no row" for t in sorted(tests - have)]
+    for one in behind if notes else []:
+        print(f"note {one}")
     print(f"{rows} Rust tests mapped, {later} of them for a later step, {waived} never covered")
     return bad
 

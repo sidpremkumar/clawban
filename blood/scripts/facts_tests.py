@@ -195,6 +195,20 @@ class Chosen(unittest.TestCase):
                 self.assertEqual("left " in said.getvalue(), args == () and files == ["a/x.blood"])
                 self.assertEqual("note " in said.getvalue(), bool(says))
 
+    def test_a_release_leaves_out_what_is_run_by_hand_and_nothing_else(self):
+        said = {}
+        for how in ("--all", "--release"):
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(facts.chosen(how), [])
+            said[how] = out.getvalue().splitlines()
+        out = ["asan", "bar", "box", "drain", "drop", "engine", "frame", "hands", "mcp", "test", "ubsan"]
+        self.assertEqual({line.split()[1] for line in said["--all"]}, set(facts.ABOUT) | set(facts.PROGRAMS) | {"asan", "ubsan", "test"})
+        self.assertEqual(sorted(line for line in said["--release"] if line.startswith("run ")), ["run build", "run pack", "run takeover"])
+        self.assertEqual(sorted(line.split(":")[0] for line in said["--release"] if not line.startswith("run ")), [f"left {step}" for step in out])
+        # These have no choice in check.sh, so a release has them too.
+        script = (facts.ROOT / "scripts/check.sh").read_text()
+        self.assertEqual(re.findall(r"(?m)^step (\w+) ", script), ["deps", "lines", "map", "guard", "check", "lint"])
+
     def test_what_changed_is_all_since_the_branch_began(self):
         with tempfile.TemporaryDirectory() as folder:
             root = pathlib.Path(folder) / "blood"
@@ -247,18 +261,21 @@ class Colours(unittest.TestCase):
 
 
 class Map(unittest.TestCase):
-    def problems(self, says, *closing):
+    def problems(self, says, *closing, rust="it_works", more=()):
         with tempfile.TemporaryDirectory() as folder:
             root = pathlib.Path(folder) / "blood"
             for name, text in (
                 ("scripts/budget.txt", "# STEP PRODUCT TESTS\n6      10 10\n11+12  10 10\n"),
                 ("docs/test-map/made-up.md", f"| `a/src/a.rs` `it_works` | {says} |\n"),
-                ("../rust/crates/a/src/a.rs", "#[test]\nfn it_works() {}\n"),
+                ("../rust/crates/a/src/a.rs", "".join(f"#[test]\nfn {name}() {{}}\n" for name in rust.split())),
+                *more,
             ):
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 (root / name).write_text(text)
-            with mock.patch.object(facts, "ROOT", root), contextlib.redirect_stdout(io.StringIO()):
-                return facts.test_map(*closing)
+            with mock.patch.object(facts, "ROOT", root), contextlib.redirect_stdout(io.StringIO()) as said:
+                found = facts.test_map(*closing)
+            self.said = said.getvalue()
+            return found
 
     def test_no_test_says_that_words_are_absent_that_it_could_never_hear(self):
         # Blood's `speak` has a `?` for each byte of "…" and the like, so such words are looked for with `hands.spoken`.
@@ -304,6 +321,39 @@ class Map(unittest.TestCase):
                 found = self.problems(says, *closing)
                 self.assertEqual(len(found), 1 if wants else 0, found)
                 self.assertIn(wants or "", "".join(found))
+
+    def test_in_ci_a_change_in_rust_is_a_note_and_a_blood_test_that_is_gone_still_fails(self):
+        row, there = '`a/a_tests.blood` "it works"', ("a/a_tests.blood", 'test "it works" {}\n')
+        new, gone, lost = "made-up.md: a/src/a.rs newer has no row", "made-up.md: a/src/a.rs has no test it_works", 'made-up.md: no test "it works" in a/a_tests.blood'
+        for rust, more, behind, fails in (
+            ("it_works", [there], [], []),
+            ("it_works newer", [there], [new], []),
+            ("newer", [there], [gone, new], []),
+            ("it_works", [], [], [lost]),
+            ("it_works newer", [], [new], [lost]),
+        ):
+            with self.subTest(rust=rust, more=more):
+                self.assertEqual(self.problems(row, "--notes", rust=rust, more=more), fails)
+                self.assertEqual([one for one in self.said.splitlines() if one.startswith("note ")], [f"note {one}" for one in behind])
+                for by_hand in ((), ("6",)):
+                    self.assertEqual(sorted(self.problems(row, *by_hand, rust=rust, more=more)), sorted(behind + fails))
+                    self.assertNotIn("note ", self.said)
+
+
+class Shows(unittest.TestCase):
+    def test_a_step_that_failed_shows_first_what_failed_further_up_and_then_its_end(self):
+        shows = next(line for line in (facts.ROOT / "scripts/check.sh").read_text().splitlines() if line.startswith("shows() "))
+        end = [f"ok    {n}" for n in range(39)]
+        for above, first in (
+            (["ok    a", "FAIL  the box", "  fail cases=1: b", "ok    failure is told", "failures are fine"], ["FAIL  the box", "  fail cases=1: b"]),
+            ([f"FAIL  {n}" for n in range(30)], [f"FAIL  {n}" for n in range(20)]),
+            ([], []),
+        ):
+            with self.subTest(above=above), tempfile.NamedTemporaryFile("w+") as log:
+                log.write("\n".join([*above, "FAIL  at the end", *end]) + "\n")
+                log.flush()
+                said = subprocess.run(["/bin/bash", "-c", shows + '; shows "$1"', "-", log.name], check=True, capture_output=True, text=True).stdout
+                self.assertEqual(said.splitlines(), ["        " + line for line in [*first, "FAIL  at the end", *end]])
 
 
 class Alone(unittest.TestCase):
