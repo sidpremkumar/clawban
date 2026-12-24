@@ -15,6 +15,9 @@ pub struct Chats {
     thread: Option<base.TextId<base.of.Thread>> = .None
     /// The entry above which older ones are being read.
     before: Option<str> = .None
+    /// The read of what can follow a "/" where the open chat's agent works, and whether it came.
+    skills: Option<data.Read> = .None
+    has_skills: bool = false
     priv asked: Vec<Asked> = []
     /// The pictures that the shell reads or has read for the chat, each under a number of its own, and the last such number.
     priv pictures: Vec<(u64, str)> = []
@@ -81,6 +84,7 @@ fn Chats.reads(c: Chats) -> Vec<data.Read> {
     let .Some(thread) = c.thread else { return [] }
     let out: Vec<data.Read> = [.Chat { thread: thread.clone(), most: MOST, before: .None }]
     if c.models.reads(thread) { out.push(MODELS.clone()) }
+    if !c.has_skills && c.skills is .Some(read) { out.push(read.clone()) }
     if c.before is .Some(id) { out.push(.Chat { thread: thread.clone(), most: MOST, before: .Some(id.clone()) }) }
     out
 }
@@ -182,6 +186,8 @@ fn Window.shows_chat(mut w: Window, is_open: bool) {
 fn Window.heed_chat(mut w: Window, move outs: Vec<chat.Out>) {
     for out in move outs {
         match move out {
+            // `item_of` leaves out what a call drew until this window has cards for it.
+            .Drew { .. } | .Pressed { .. } => ()
             .Send { chat: key, id, text, pictures, steer } => {
                 // `with_copies` puts names in the place of these paths.
                 w.act(.Agent(.Send { thread: thread_of(key), text, deliver: if steer { .Steer } else { .AfterTurn }, pictures: pictures.clone() }))

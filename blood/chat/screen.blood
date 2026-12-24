@@ -29,6 +29,10 @@ pub enum Out {
     /// A picture came near the view, or left it. `In.Picture` answers with its pixels.
     Picture { path: str }
     DropPicture { path: str }
+    /// Which drawn pages are in view, whenever that changes: none once the chat leaves the screen, but it can't tell that a panel closed.
+    Drew { chat: str, all: Vec<Drawing> }
+    /// Something was pressed on the frame of one.
+    Pressed { chat: str, item: str, what: kit.WebPress }
 }
 
 /// Places are points in the window.
@@ -67,8 +71,7 @@ pub enum In {
     CopyMessage { seq: u64 }
     Press { on: kit.composer.Press }
     Typed { slot: u32, heard: kit.composer.Heard }
-    Choose { ix: u64 }
-    Light { ix: u64 }
+    Offer { what: kit.composer.OfferIn }
     /// Takes a pasted picture out again.
     Detach { ix: u64 }
     Pick { ix: u64 }
@@ -81,12 +84,14 @@ pub enum In {
     Set { key: str }
     Picture { path: str, image: Option<ui.ImageId>, w: f32, h: f32 }
     Seen { seen: bool }
+    Drawn { item: str, what: kit.WebPress }
 }
 
 pub struct Screen {
     pub talks: Vec<Talk>
     pub now: u64 = 0
-    pub names: Vec<Name> = []
+    /// What an "@" and a "/" list over the box. The window fills it.
+    pub offers: kit.composer.Offers = kit.composer.Offers.new()
     index: kit.text.LinkIndex = kit.text.LinkIndex {}
     /// The widest a line gets; 0 is as wide as the window.
     pub readable: f32 = 860.0
@@ -103,11 +108,6 @@ pub struct Screen {
     outs: Vec<Out> = []
     /// Where the list is in the window.
     view: ui.Rect = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
-    /// The names over the box, and which has the light. `shut` is the draft it was closed for.
-    listed: Vec<Name> = []
-    light: u64 = 0
-    typed: u64 = 0
-    shut: str = ""
     /// The code copied last: its row and text, its pane, and how many there were before.
     copied: Copied = Copied {}
     copies: u64 = 0
@@ -116,6 +116,8 @@ pub struct Screen {
     /// The text the keyboard is on: its row and which of the row's texts.
     focused: Option<(u64, u32, u32)> = .None
     pixels: Vec<Pixels> = []
+    /// What the last `Out.Drew` said.
+    drawn: Vec<Drawing> = []
 }
 
 /// The code that was copied last.
@@ -139,6 +141,7 @@ pub fn Screen.leave(mut s: Screen) -> Vec<Out> {
         c.dressed = .None
         c.draft.leave()
     }
+    s.say_drawn([])
     s.take()
 }
 
@@ -164,7 +167,13 @@ pub fn Screen.take(mut s: Screen) -> Vec<Out> {
     std.mem.replace(mut s.outs, [])
 }
 
-pub fn Screen.set_bars(mut s: Screen, bars: kit.Bars) { s.bars = bars }
+pub fn Screen.set_bars(mut s: Screen, bars: kit.Bars) {
+    s.bars = bars
+    s.offers.bars = bars
+}
+
+/// The skills and commands where the agent of the open chat works.
+pub fn Screen.take_skills(mut s: Screen, move skills: Vec<kit.composer.Offer>) { s.offers.take_skills(move skills, mut s.talks[s.now].draft) }
 
 /// What the names in messages link to. It changes what they say, so what is on screen is laid out again.
 pub fn Screen.set_index(mut s: Screen, move index: kit.text.LinkIndex) {
@@ -186,7 +195,7 @@ pub fn Screen.prepare(mut s: Screen, w: f32, t: kit.Theme, measure: |str, ui.Fon
     if s.talks[now].dressed != .Some(t.mark) {
         let new_box = s.talks[now].dressed is .None
         s.talks[now].dressed = .Some(t.mark)
-        let hint = "Message ${s.talks[now].called()}, @ for a card…"
+        let hint = "Message ${s.talks[now].called()}, @ for a card, / for a skill…"
         s.talks[now].draft.dress(hint, t)
         // After `leave` the words are only here.
         if new_box && !s.talks[now].draft.text.is_empty() {
@@ -199,6 +208,7 @@ pub fn Screen.prepare(mut s: Screen, w: f32, t: kit.Theme, measure: |str, ui.Fon
     s.talks[s.now].lay_near(room, t, s.index, mut s.sizes, measure)
     s.talks[s.now].settle(t, s.index, mut s.sizes, mut s.outs, measure, stops)
     s.want_pictures()
+    s.say_drawn(s.talks[s.now].drawings())
 }
 
 /// Asks for the pixels of pictures that came near the view, and lets go of the others'.
@@ -213,10 +223,14 @@ priv fn Screen.want_pictures(mut s: Screen) {
     }
 }
 
+/// The view with the box and the list over it. A window may draw them elsewhere than the conversation.
+priv fn Screen.writing(s: Screen) -> ui.Id { (s.foot ?? s.id).child("chat").child("write").child("middle") }
+
 /// After a layout; for true the loop lays out again.
 pub fn Screen.laid_out<Msg>(mut s: Screen, scene: ui.Scene<Msg>) -> bool {
     let id = s.list_id()
-    let .Some(node) = scene.slab.v.decl.find(id) else { return false }
+    let listed = s.offers.measured(scene, s.writing().child("offers"))
+    let .Some(node) = scene.slab.v.decl.find(id) else { return listed }
     s.view = scene.slab.laid.target[node.to_u64()]
     let changed = s.talks[s.now].scroll.measured(scene, id)
     // The rows moved under a pointer that didn't.
@@ -226,7 +240,7 @@ pub fn Screen.laid_out<Msg>(mut s: Screen, scene: ui.Scene<Msg>) -> bool {
         s.outs.push(.Older { chat: c.key.clone() })
         s.talks[s.now].asked_older = true
     }
-    changed
+    changed || listed
 }
 
 /// How far the conversation is scrolled, and whether that is its end.
@@ -313,14 +327,14 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
         .Typed { slot, heard } => {
             let ix = slot.to_u64() - 1
             if ix >= s.talks.len() { return }
-            if heard is .Focus && ix == now { cmds.focus(kit.composer.stop_id((s.foot ?? s.id).child("chat").child("write").child("middle"), "box")) }
+            if heard is .Focus && ix == now { cmds.focus(kit.composer.stop_id(s.writing(), "box")) }
             if heard is .PictureComing { s.talks[ix].unread = false }
             let sendable = s.talks[ix].sendable()
             match s.talks[ix].draft.hear(move heard, sendable) {
                 .Some(.Send) => s.send(ix, false)
                 .Some(.Steer) => s.send(ix, true)
-                .Some(.List { key }) => if ix == now { s.list_key(key) }
-                .Some(.Look) => if ix == now { s.look() }
+                .Some(.List { key }) => if ix == now { let _ = s.offers.key(key, mut s.talks[now].draft) }
+                .Some(.Look) => if ix == now { s.offers.look(mut s.talks[s.now].draft) }
                 .Some(.NoPicture) => {
                     s.talks[ix].unread = true
                     s.outs.push(.Say { text: UNREAD, urgent: true })
@@ -328,8 +342,7 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
                 .Some(.Picture) | .None => {}
             }
         }
-        .Choose { ix } => s.choose(ix)
-        .Light { ix } => s.light = ix
+        .Offer { what } => s.offers.on(move what, mut s.talks[now].draft, mut cmds, { move what => .Offer { what } })
         .Detach { ix } => s.talks[now].draft.drop_picture(ix)
         .Pick { ix } => {
             let many = if s.talks[now].waiting() is .Some(at) { s.talks[now].items[at].body is .Question { many: true, .. } } else { false }
@@ -359,6 +372,7 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
                 for n in move std.mem.replace(mut s.talks[now].near, []) { if !n.shots.view_of().any({ shot => shot.path == path }) { s.talks[now].near.push(move n) } }
             }
         }
+        .Drawn { item, what } => s.outs.push(.Pressed { chat: s.talks[now].key.clone(), item, what })
         .Seen { seen } => {
             s.hidden = !seen
             // Nobody sees it: only the words themselves stay in memory.
@@ -366,6 +380,7 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
                 s.talks[now].near = []
                 s.sizes = kit.text.Sizes {}
                 s.want_pictures()
+                s.say_drawn([])
             }
         }
     }
@@ -431,14 +446,14 @@ priv fn Screen.hand(mut s: Screen, hand: Hand, mut cmds: ui.Cmds<In>) {
 /// Shows another conversation.
 fn Screen.show(mut s: Screen, ix: u64) {
     if ix == s.now || ix >= s.talks.len() { return }
+    s.say_drawn([])
     s.talks[s.now].near = []
     s.talks[s.now].sel = Selection {}
     s.focused = .None
     s.now = ix
     // A picture that both show isn't asked for again, so its size goes along.
     for p in s.pixels { if p.w > 0.0 { let _ = s.talks[ix].pictures.insert(p.path.clone(), (p.w, p.h)) } }
-    s.shut = ""
-    s.look()
+    s.offers.look_again(mut s.talks[s.now].draft)
 }
 
 /// Sends what is written in conversation `now`, which needn't be the one that shows.
@@ -460,43 +475,7 @@ priv fn Screen.send(mut s: Screen, now: u64, steer: bool) {
     s.talks[now].unread = false
     s.outs.push(.Send { chat: s.talks[now].key.clone(), id, text, pictures: move pictures, steer })
     s.talks[now].draft.set("")
-    if now == s.now { s.look() }
-}
-
-/// Opens or closes the list of names as what is typed asks for it.
-priv fn Screen.look(mut s: Screen) {
-    let now = s.now
-    let text = s.talks[now].draft.markdown()
-    let query = if text == s.shut && !text.is_empty() { Option<str>.None } else { token(text, s.talks[now].draft.caret()) }
-    let was = s.listed.len()
-    s.listed = if query is .Some(q) { found(s.names, q) } else { [] }
-    s.typed = if query is .Some(q) { q.len() + 1 } else { 0 }
-    if s.light >= s.listed.len() || was == 0 { s.light = 0 }
-    let open = s.listed.len() > 0
-    s.talks[now].draft.open_list(open)
-}
-
-priv fn Screen.list_key(mut s: Screen, key: kit.composer.ListKey) {
-    let n = s.listed.len()
-    if n == 0 { return }
-    match key {
-        .Up => s.light = (s.light + n - 1) % n
-        .Down => s.light = (s.light + 1) % n
-        .Tab | .Submit => s.choose(s.light)
-        .Escape => {
-            s.shut = s.talks[s.now].draft.markdown()
-            s.look()
-        }
-    }
-}
-
-priv fn Screen.choose(mut s: Screen, ix: u64) {
-    if ix >= s.listed.len() { return }
-    let link = s.listed[ix].link.clone()
-    let (now, typed) = (s.now, s.typed)
-    s.talks[now].draft.complete(typed, "$link ")
-    s.talks[now].draft.focus()
-    s.look()
+    if now == s.now { s.offers.look(mut s.talks[s.now].draft) }
 }
 
 /// What answers the question that waits: what was typed, or what was picked.

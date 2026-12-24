@@ -1,0 +1,58 @@
+/// Why a card stays in its column while its agent is at work, and where it goes next.
+namespace rules
+
+/// What the first card's row says of it, on a board that moves cards as its place says.
+priv fn stays_in(w: data.Workspace) -> str {
+    let .Some(.Board(page)) = page_for(w, .Board(n<base.of.Board>(GARDEN)), now().seen) else { return "no page" }
+    for row in page.cards { if row.id == c(1) { return if row.stays is .Some(why) { why.clone() } else { "" } } }
+    "no row"
+}
+priv fn stays_with(agent: data.Agent, at: u64 = 1) -> str { stays_in(followed(agent, at)) }
+
+test "a card at work says what holds it in its column and where it goes next" {
+    let watches: data.Agent = in_t3(.Completed, [.Open])
+    watches.background_work = .Some("Watching PR #7")
+    assert stays_with(watches) == "Stays in Doing until the agent is done: T3 shows the thread as Waiting · Watching pull request #7. Moves to In Review when it finishes."
+    watches.background_work = .Some("Watching PRs #7, #8")
+    assert stays_with(watches).contains("Waiting · Watching pull requests #7, #8.")
+    let still: str = "Stays in Doing until the agent is done: the agent is still running in T3, though"
+    assert stays_with(in_t3(.Running, [.Open])) == "$still PR #7 is open. Moves to In Review when it finishes."
+    assert stays_with(in_t3(.Running, [.Open, .Merged, .Open])) == "$still PRs #7, #9 are open. Moves to In Review when it finishes."
+    assert stays_with(in_t3(.Running, [])) == "Stays in Doing until the agent is done: the agent is running in T3. Ready for you when it finishes."
+    assert stays_with(pane_agent(.Running)).contains("the agent is running in Rex.")
+    // A run that ended for something T3 doesn't name.
+    let waits: data.Agent = in_t3(.Waiting, [])
+    assert stays_with(waits).contains("Waiting · Background task running.")
+    assert page_for(followed(waits, 1), .Board(n<base.of.Board>(GARDEN)), now().seen) is .Some(.Board(page)) && page.cards[0].says == .Some("Background task running") && page.cards[0].background
+}
+
+test "nothing holds a card whose agent is done or wants the user" {
+    assert stays_with(in_t3(.Completed, [.Open])) == "" && stays_with(pane_agent(.Waiting)) == ""
+    for status in [data.AgentStatus.Waiting, .Completed] {
+        let asks: data.Agent = in_t3(status, [.Open])
+        asks.background_work = .Some("Watching PR #7")
+        asks.pending_request_count = 1
+        assert stays_with(asks) == ""
+    }
+}
+
+test "a card goes where it says, and when it says nowhere it stays" {
+    let each: Vec<Vec<data.PrState>> = [[], [.Open], [.Merged], [.Merged, .Open]]
+    for pulls in each {
+        for at in 0..4u64 { for (moves, reviews, own, hands_off) in [(true, false, true, false), (true, true, true, false), (false, true, true, false), (true, true, false, false), (true, true, true, true)] {
+            let agent: data.Agent = in_t3(.Running, pulls)
+            let w: data.Workspace = followed(agent, at)
+            let place: data.T3Workspace = a_place("p-1")
+            place.auto_move_cards = moves
+            place.move_to_review_on_finish = .Some(reviews)
+            w.boards[0].value.t3 = .Some(json.keep(place))
+            w.cards[0].value.auto_move = if own { .None } else { .Some(false) }
+            w.cards[0].value.hands_off = if hands_off { .Some(true) } else { .None }
+            let says: str = stays_in(w)
+            let done: data.Agent = data.Agent { status: .Completed, ..agent.clone() }
+            let _ = sees(mut w, done)?
+            let there: str = w.boards[0].value.columns[column_in(w)].value.name.clone()
+            assert if column_in(w) == at { says.contains("Ready for you when it finishes.") } else { says.contains("Moves to $there when it finishes.") }
+        } }
+    }
+}
