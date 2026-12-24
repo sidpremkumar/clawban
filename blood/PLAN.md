@@ -62,10 +62,10 @@ The last two columns are filled in as each step closes.
 | [2 Window](#2-window) | 12,780 | 8,700 | | |
 | [3 Board and chat](#3-board-and-chat) | 8,390 | 4,330 | | |
 | [4 Early proofs](#4-early-proofs) | 0 | 0 | 2,361 | 1,093 |
-| [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 6,530 | 4,160 | | |
+| [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 6,570 | 4,160 | | |
 | [6 Data, rules and engine](#6-data-rules-and-engine) | 27,200 | 28,300 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,150 | 4,500 | | |
-| [8 Other Mac screens](#8-other-mac-screens) | 22,600 | 12,300 | | |
+| [8 Other Mac screens](#8-other-mac-screens) | 22,560 | 12,300 | | |
 | [9 iPhone](#9-iphone) | 3,000 | 1,000 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 2,000 | 440 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 660 | 0 | | |
@@ -194,7 +194,7 @@ the user's.
 
 ### 5 Interfaces and shared layers
 
-*Budget: 6,530 lines, 4,160 of tests.*
+*Budget: 6,570 lines, 4,160 of tests.*
 
 The interfaces between steps 6 to 10, fixed first by PR, and the shared layers: storage, HTTP, JSON, secrets.
 
@@ -225,7 +225,7 @@ The MCP server, its 55 tools, the bridge and the Rex hook, compared with Rust ca
 
 ### 8 Other Mac screens
 
-*Budget: 22,600 lines, 12,300 of tests.*
+*Budget: 22,560 lines, 12,300 of tests.*
 
 Captain, missions, card, PR review, settings, canvases, bridge, inbox, search, import, tour.
 
