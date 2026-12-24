@@ -76,7 +76,7 @@ priv fn came(move town: Town, step: Step, is_dry: bool = false) -> (Vec<str>, To
     let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System { files: runtime() })
     defer Shared.release_mutex<outside.System>(move system)
     let said: Vec<str> = provide { outside.FakeSystem(system) } { provide { Outdoors(kept, signing_in) } {
-        if is_dry { provide { outside.DryRun } { answers(step, secrets, signing_in) } } else { answers(step, secrets, signing_in) }
+        if is_dry { provide { outside.DryRun(.Dry) } { answers(step, secrets, signing_in) } } else { answers(step, secrets, signing_in) }
     } }
     // Whatever was typed is taken out of everything from then on.
     if step is .Whose(_, _) && !Shared.with_mutex(secrets, { mut r => r.clean("a $KEY b") }).contains("[REDACTED]") { said.push("the key isn't hidden") }
@@ -188,9 +188,36 @@ test "a program that hangs costs its own row alone, and a dry run starts none" {
         // Only these two are ever started, and Rex never with leave to start its server.
         assert town.ran == ["rex --autostart=false version --json", "clove --version"]
         let (held, after): (Vec<str>, Town) = came(Town {}, .Needs, true)
-        let not_now: str = "Not looked at in a dry run."
-        assert held[..4] == ["\"unchecked\" $not_now", "Rex CLI: $not_now", "Rex Server & Remote Control: $not_now", "Clove: $not_now"] && held[4..] == rows[4..] && after.ran.is_empty()
+        let not_now: str = "This is a dry run, so Clawban didn't run rex."
+        assert held[..4] == ["\"unchecked\" $not_now", "Rex CLI: $not_now", "Rex Server & Remote Control: $not_now", "Clove: ${not_now.replace("rex", "clove")}"] && held[4..] == rows[4..] && after.ran.is_empty()
         let (looked, then): (Vec<str>, Town) = came(Town {}, .Look, true)
         assert looked[1] == "\"unchecked\" $not_now" && then.ran.is_empty()
+    }
+}
+
+layer Fine: outside.Accounts {
+    fn stands(service: data.Service) -> data.ServiceRow { data.ServiceRow { service, state: .Works, says: "Connected" } }
+    fn needs() -> outside.Needs { outside.Needs { rex: data.ServiceRow { service: .Rex, state: .Works, says: "Connected" }, rows: [data.NeedRow { name: "Rex", state: .Works, says: "1.0" }] } }
+    fn whose(name: str, address: str, key: outside.Secret) -> str fails { outside.Failed } { "" }
+    fn sign_in() -> outside.SignedIn fails { outside.Failed } { fail outside.Failed { fault: .Refused, why: "No." } }
+    fn connect_t3() fails { outside.Failed } {}
+    fn is_here(app: data.Runtime) -> bool { true }
+}
+
+test "agents' tokens that can't be read now are said under Rex, and nothing more once they are there" {
+    provide { std.sys.MemFs, files.NoNotes, Fine } {
+        let (redactor, folder): (keys.Redactor, files.Folder) = (keys.Redactor.new(), files.Folder.open("/tokens")?)
+        std.sys.write_text("/tokens/.registry.json.icloud", "[]")?
+        let tokens: Shared<std.sync.Mutex<engine.Tokens>> = Shared.new_mutex<engine.Tokens>(engine.Tokens.open(folder, mut redactor))
+        defer Shared.release_mutex<engine.Tokens>(move tokens)
+        let secrets: Shared<std.sync.Mutex<keys.Redactor>> = Shared.new_mutex<keys.Redactor>(move redactor)
+        defer Shared.release_mutex<keys.Redactor>(move secrets)
+        provide { WithTokens(tokens, secrets) } {
+            let (row, all): (data.ServiceRow, outside.Needs) = (outside.Accounts.stands(.Rex), outside.Accounts.needs())
+            assert row.state == .NeedsSetup && row.says.contains("registry.json can't be read: ${files.AWAY}") && all.rex == row && all.rows.len() == 2 && all.rows[1].says == row.says
+            assert outside.Accounts.stands(.Linear).state == .Works
+            std.sys.Fs.rename("/tokens/.registry.json.icloud", "/tokens/registry.json")?
+            assert outside.Accounts.stands(.Rex).state == .Works && outside.Accounts.needs().rows.len() == 1
+        }
     }
 }

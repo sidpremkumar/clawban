@@ -18,7 +18,11 @@ pub fn listen(place: store.Place, folder: files.Folder) -> std.os.Fd needs { std
     if path.len() > MOST_PATH { fail data.Refused { why: "The path of Clawban's data folder is too long: macOS takes ${MOST_PATH - SOCKET.len() - 1} letters at most.", quoted: place.path() } }
     let _ = Limits.more_files(FILES)
     folder.remove(SOCKET) catch { e => fail data.Refused { why: "Clawban's engine can't start. ${e.text()}" } }
-    let listener: std.os.Fd = std.sys.Unix.listen(path, 128) catch { e => fail data.Refused { why: "Clawban's engine can't start.", quoted: "$path: ${e.kind.message()}" } }
+    // On a full disk macOS makes no file at all, so a quiet engine can't start either.
+    let listener: std.os.Fd = std.sys.Unix.listen(path, 128) catch {
+        std.sys.IoError { kind: .Other { code }, .. } if code == std.os.ENOSPC => fail data.Refused { why: "Clawban's engine can't start, because the disk is full. Make room and try again." }
+        e => fail data.Refused { why: "Clawban's engine can't start.", quoted: "$path: ${e.kind.message()}" }
+    }
     if Limits.only_ours(std.bytes.of_str(path)) != 1 {
         std.sys.Net.close_quiet(move listener)
         fail data.Refused { why: "Clawban's engine can't keep its socket to the user alone.", quoted: path }
