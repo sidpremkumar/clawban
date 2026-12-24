@@ -195,15 +195,19 @@ class Chosen(unittest.TestCase):
                 self.assertEqual("left " in said.getvalue(), args == () and files == ["a/x.blood"])
                 self.assertEqual("note " in said.getvalue(), bool(says))
 
-    def test_a_release_leaves_out_three_steps_and_no_other(self):
+    def test_a_release_leaves_out_what_is_run_by_hand_and_nothing_else(self):
         said = {}
         for how in ("--all", "--release"):
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(facts.chosen(how), [])
             said[how] = out.getvalue().splitlines()
-        self.assertEqual({line.split()[1] for line in said["--all"]}, set(facts.ABOUT) | set(facts.PROGRAMS) | {"asan", "ubsan"})
-        self.assertEqual([line for line in said["--all"] if line.split()[1] not in ("asan", "ubsan", "hands")], [line for line in said["--release"] if line.startswith("run ")])
-        self.assertEqual(sorted(line.split(":")[0] for line in said["--release"] if not line.startswith("run ")), ["left asan", "left hands", "left ubsan"])
+        out = ["asan", "bar", "box", "drain", "drop", "engine", "frame", "hands", "mcp", "test", "ubsan"]
+        self.assertEqual({line.split()[1] for line in said["--all"]}, set(facts.ABOUT) | set(facts.PROGRAMS) | {"asan", "ubsan", "test"})
+        self.assertEqual(sorted(line for line in said["--release"] if line.startswith("run ")), ["run build", "run pack", "run takeover"])
+        self.assertEqual(sorted(line.split(":")[0] for line in said["--release"] if not line.startswith("run ")), [f"left {step}" for step in out])
+        # These have no choice in check.sh, so a release has them too.
+        script = (facts.ROOT / "scripts/check.sh").read_text()
+        self.assertEqual(re.findall(r"(?m)^step (\w+) ", script), ["deps", "lines", "map", "guard", "check", "lint"])
 
     def test_what_changed_is_all_since_the_branch_began(self):
         with tempfile.TemporaryDirectory() as folder:

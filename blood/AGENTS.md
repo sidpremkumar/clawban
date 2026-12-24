@@ -8,7 +8,7 @@ line by line. The trials under `spikes/` answer "can Blood do X"; read their REA
 ```sh
 blood/scripts/check.sh                                       # what every change has to pass; names the slow steps that it left out
 blood/scripts/check.sh --all                                 # with all of them
-blood/scripts/check.sh --release                             # what the release job runs: all but the sanitizers and the tests of the measuring scripts
+blood/scripts/check.sh --release                             # what the release job runs: the facts, check, lint, build, pack and takeover. The rest is run by hand before
 blood/scripts/store/check.sh                                 # after a change to store, files, json or data's records: the Rust store beside it, and 40 kills
 blood/scripts/engine/check.sh                                # check.sh runs it after a change to what the engine is built from: kills the engine 100 times while it saves, and all of the next line, a minute
 blood/scripts/engine/trial/check.py                          # after a change to how the engine's program begins or ends: the same order with nothing outside, 10 seconds

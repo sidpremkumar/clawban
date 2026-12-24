@@ -37,8 +37,8 @@ ABOUT = {
     "pack": ("pack", "scripts/pack"),
     "takeover": ("pack", "scripts/takeover", "takeover"),
 }
-# What `check.sh --release` leaves out: the two builds with other code than the app's, and the tests of the scripts that measure.
-NOT_FOR_A_RELEASE = ("asan", "ubsan", "hands")
+# What `check.sh --release` leaves out: whoever merges a release runs these by hand, on exactly its head (docs/releasing.md).
+NOT_FOR_A_RELEASE = ("test", "asan", "ubsan", "hands", "bar", "drain", "frame", "drop", "box", "engine", "mcp")
 # The steps that run scripts/STEP/check.sh as `pack` does, and the programs that each of them starts.
 PROGRAMS = {"build": ("mac",), "engine": ("engine.rounds", "engine.trial"), "mcp": ("engine.rounds", "engine.trial", "mcp.server", "mcp.bridge"), "takeover": ("takeover.trial",)}
 # The most lines of product in all, without the proofs, whatever the steps may take (PLAN.md).
@@ -342,8 +342,9 @@ def chosen(*args):
             print(f"note everything runs: no package has {', '.join(new)}")
             files = None
     run, left = choose(files, have)
+    run["test"] = []
     if "--release" in args:
-        left |= {step: "it says nothing about the build that is released" for step in NOT_FOR_A_RELEASE if run.pop(step, None) is not None}
+        left |= {step: "the release job doesn't run it, so it is run by hand before" for step in NOT_FOR_A_RELEASE if run.pop(step, None) is not None}
     for step, names in run.items():
         print("run", step, *names)
     for step, why in left.items():

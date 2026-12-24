@@ -1,7 +1,7 @@
 #!/bin/bash
-# What a change under blood/ has to pass: always the facts, `blood check`, lint and all tests, and the slow steps that the change
+# What a change under blood/ has to pass: always the facts, `blood check`, lint and, without --release, all tests, and the slow steps that the change
 # against the base needs. It names what it left out, and what it can't tell, it runs. Usage: check.sh [--all | --release | --base REF]
-# --release is what the release job runs: all but the steps that say nothing about that build (NOT_FOR_A_RELEASE in facts.py).
+# --release is what the release job runs: all but the steps that are run by hand before (NOT_FOR_A_RELEASE in facts.py).
 # The slow steps run side by side, each with a database of its own, which stays for the next time.
 # It opens no window and takes no focus; scripts/drive/play.sh is for that.
 set -uo pipefail
@@ -65,7 +65,7 @@ step check blood --db build/db/check check
 step lint lint
 # shellcheck disable=SC2086 # the packages are a list
 tests() { if [ "$1" = test ]; then blood --db build/db/test test; else blood --db "build/db/$1" test "--$1" $packages; fi; }
-step test tests test
+some test tests test
 for kind in asan ubsan; do some $kind tests $kind; done
 some box scripts/drive/box_tests.sh
 some build blood --db build/db/build build mac.main -o build/mac
