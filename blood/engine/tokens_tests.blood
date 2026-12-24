@@ -6,7 +6,7 @@ const SWIFTS: str = r#"[{"agentID":"cb_captain","blockID":"block-1","boardID":"0
 /// Its board, as the engine writes the key, whatever letters the list has.
 fn listed_home() -> base.Id<base.of.Board> { base.Id.parse<base.of.Board>("0a000000-0000-4000-8000-0000000000ab") ?? HOME }
 
-/// Two boards, `board` and one more, with `agent` in the pane "block-1" of the first or, for `.None`, nobody.
+/// The board `board`, with `agent` in the pane "block-1" or, for `.None`, nobody.
 fn seated_at(board: base.Id<base.of.Board>, seat: Option<data.Seat>, pane: str = "block-1", agent: str = "cb_captain", settled: Option<bool> = .None) -> data.Workspace fails { std.json.Bad } {
     let boards: data.Workspace = std.json.decode<data.Workspace>(START)?
     let who: json.Kept<data.Coordinator> = json.keep(data.Coordinator { rex: pane_of(agent, pane), settled, ..sits_at("rex:s", pane) })
@@ -211,7 +211,7 @@ test "a token opens nothing once the boards name its agent for something else th
             assert t.whose(hash, with_card(seated_at(HOME, .None)?, 0, agent.text)) == .Nobody
             // The same seat of another board, while its own is still there.
             let elsewhere: data.Workspace = seated_at(away, .Some(seat), "block-1", agent.text)?
-            let home: json.Kept<data.Board> = elsewhere.boards[1].clone()
+            let home: json.Kept<data.Board> = seated_at(HOME, .None)?.boards[0].clone()
             home.value.id = HOME
             elsewhere.boards.push(home)
             assert t.whose(hash, elsewhere) == .Nobody
@@ -285,8 +285,11 @@ priv fn follows_the_boards(now: Tokens, all: data.Workspace) needs { outside.Has
     for boards in [other, seated] { assert now.whose(card, boards) == .Nobody }
     // The user moved its card to another board: it keeps its card, and its first board.
     let moved: data.Workspace = all.clone()
-    moved.cards[0].value.board_id = moved.boards[1].value.id
-    assert moved.boards[1].value.id != listed_home() && now.whose(card, moved) is .Pane { board, seat: .Card(_), .. } && board == listed_home()
+    let further: json.Kept<data.Board> = moved.boards[0].clone()
+    further.value.id = base.Id<base.of.Board> { uuid: std.Uuid { hi: 9, lo: 9 } }
+    moved.cards[0].value.board_id = further.value.id
+    moved.boards.push(further)
+    assert now.whose(card, moved) is .Pane { board, seat: .Card(_), .. } && board == listed_home()
 }
 
 test "a token whose end couldn't be written opens nothing all the same, also after a restart, and one still at work gets in" {
