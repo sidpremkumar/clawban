@@ -52,6 +52,8 @@ pub struct Toolbar {
     pub sidebar_hidden: bool = false
     /// `.None` for any screen but a board.
     pub tools: Option<Tools> = .None
+    /// Something else has the board's place, so its tools aren't there, but for the Shipping Yard's.
+    pub is_away: bool = false
     pub outs: Vec<ToolOut> = []
     filter: ui.TextField = ui.TextField {}
     /// Where the menus open.
@@ -117,9 +119,11 @@ pub fn draw_toolbar(mut v: ui.View<ToolIn>, key: str, b: Toolbar, wide: f32, t: 
             if b.icon is .Some(icon) { kit.board_icon(mut v, "icon", icon, t.scaled(16.0), t.color(.TextDim)) }
             v.text("name", b.title, t.words(mut v, .Title, .Text))
         }
-        if b.tools is .Some(tools) {
+        if b.tools is .Some(tools) && !b.is_away {
             let needs = ROOMY + (if tools.review { ROOMY_MORE } else { 0.0 }) + (if tools.yard is .Some(_) { ROOMY_MORE } else { 0.0 })
             draw_tools(mut v, b, tools, wide >= t.scaled(needs), t)
+        } else if b.tools is .Some(tools) {
+            draw_yard(mut v, tools, wide >= t.scaled(ROOMY), t)
         }
         kit.icon_button(mut v, "find", "Find Agent", "magnifyingglass", kit.ButtonLook { tip: "Find an agent (⌘K)" }, t, .Press { what: .FindAgent })
     }
@@ -153,16 +157,19 @@ priv fn draw_tools(mut v: ui.View<ToolIn>, b: Toolbar, tools: Tools, roomy: bool
         tint: if needs && !tools.captain_open { .Some(amber) } else { .None }
     }
     worded(mut v, "captain", if needs { "Captain needs you" } else { "Captain" }, roomy, captain, t, .Captain)
-    if tools.yard is .Some(n) {
-        let look = kit.ButtonLook {
-            icon: "shippingbox", tip: if n > 0 { "Shipping Yard, $n waiting on you" } else { "The board's missions and how far they are" }, on: .Some(tools.yard_open)
-            tint: if n > 0 && !tools.yard_open { .Some(amber) } else { .None }
-        }
-        worded(mut v, "yard", if n > 0 { "Shipping Yard · $n" } else { "Shipping Yard" }, roomy, look, t, .Yard)
-    }
+    draw_yard(mut v, tools, roomy, t)
     v.row("filter", ui.Box { w: kit.pt(t.scaled(if roomy { FIELD } else { FIELD_LEAST })) }) { mut v =>
         kit.field(mut v, "field", "Filter", b.filter, kit.FieldLook { hint: "Filter", all_keys: true }, t, { move what => ToolIn.Filter { what: move what } })
     }
+}
+
+priv fn draw_yard(mut v: ui.View<ToolIn>, tools: Tools, roomy: bool, t: kit.Theme) {
+    let .Some(n) = tools.yard else { return }
+    let look = kit.ButtonLook {
+        icon: "shippingbox", tip: if n > 0 { "Shipping Yard, $n waiting on you" } else { "The board's missions and how far they are" }, on: .Some(tools.yard_open)
+        tint: if n > 0 && !tools.yard_open { .Some(t.shade(.AmberText)) } else { .None }
+    }
+    worded(mut v, "yard", if n > 0 { "Shipping Yard · $n" } else { "Shipping Yard" }, roomy, look, t, .Yard)
 }
 
 pub fn PullCount.words(n: PullCount) -> str {
