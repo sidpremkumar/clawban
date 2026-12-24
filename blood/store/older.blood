@@ -36,11 +36,6 @@ pub fn NoCopy.text(e: NoCopy) -> str {
 
 fn is_copied(name: str) -> bool { !NOT_COPIED.any({ one => one == name }) && !files.is_leftover(name) }
 
-/// The name a file has once it is here. iCloud keeps `.boards.json.icloud` in the place of a `boards.json` that isn't on this Mac.
-pub fn name_here(name: str) -> str {
-    if name.len() > 8 && name.starts_with(".") && name.ends_with(".icloud") { name[1..name.len() - 7].clone() } else { name.clone() }
-}
-
 /// A file that the copy is meant to hold and that isn't on this Mac, at any depth. Reading one would wait for iCloud, without a network for
 /// ever, and so would listing such a folder. So each is asked about before anything else is done with it. What else is away keeps nobody out,
 /// such as an old message's picture.

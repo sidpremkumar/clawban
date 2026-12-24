@@ -8,21 +8,9 @@ fn readable(path: str) -> bool { kit.text.media_kind(path) is .Some(.Image) }
 /// that a message may name. For everything else, such as `javascript:`, `file:` or a program, nothing happens. A path is as
 /// `Laid.links` and `Media.at` have it, decoded once by the parser, so it isn't read as an address again.
 fn leaving(url: str) -> Option<Out> {
-    if base.is_web(url) || kit.text.AppLink.parse(url) is .Some(_) { return .Some(.Open { url: url.clone() }) }
+    if base.is_web(url) || kit.text.AppLink.parse(url) is .Some(_) || url.starts_with(kit.text.PLACE) { return .Some(.Open { url: url.clone() }) }
     if kit.text.media_kind(url) is .Some(_) { .Some(.File { path: url.clone() }) } else { .None }
 }
-
-/// What an attached file is called, if `path` is the copy of one: each has a folder of its own, called by 32 letters and digits, where a
-/// pasted picture is always `image.png`.
-fn attached_name(path: str) -> Option<str> {
-    let parts = path.split("/")
-    if parts.len() < 3 { return .None }
-    let (own, name) = (parts[parts.len() - 2].clone(), parts[parts.len() - 1].clone())
-    if own.len() == 32 && own.skip_bytes(0, std.text.is_ascii_alnum) == 32 && name != "image.png" { .Some(name) } else { .None }
-}
-
-/// Whether an attached file's copy is there, which goes when nobody sends it.
-pub fn is_attached(path: str) -> bool { attached_name(path) is .Some(_) }
 
 priv fn is_plain(name: str) -> bool { !name.is_empty() && name.skip_bytes(0, { b => std.text.is_ascii_alnum(b) || b == '-' || b == '_' }) == name.len() }
 

@@ -7,7 +7,6 @@ priv const REST_MS: i64 = 300
 /// What the engine found for `prompt`, with the boards' names for the rows.
 struct Found { prompt: str, page: data.SessionsPage, boards: Vec<(base.Id<base.of.Board>, str)> = [] }
 
-priv fn is_pull(text: str) -> bool { data.pull_parts(text).is_some() && !text.contains(" ") && !text.contains("\n") }
 fn Session.prompt(s: Session) -> str { s.draft.markdown().trim().clone() }
 
 /// The prompt that the app has the engine look for: `data.Read.Sessions`. What comes of it goes to `finds`.
@@ -23,7 +22,7 @@ pub fn Session.finds(mut s: Session, prompt: str, page: data.SessionsPage, board
 fn Session.typed(mut s: Session, mut cmds: ui.Cmds<In>) {
     s.keys += 1
     let now = s.prompt()
-    if now == "" || is_pull(now) { return s.rested(s.keys) }
+    if now == "" || data.is_pull(now) { return s.rested(s.keys) }
     cmds.after(std.time.millis(REST_MS), .Rested { n: s.keys })
 }
 fn Session.rested(mut s: Session, n: u64) {
@@ -43,7 +42,8 @@ fn Session.alike(s: Session) -> Vec<data.Like> {
 /// The card that has the pull request whose address is all there is in the prompt, and whether that is still being looked for. Hidden means
 /// that the user wants a new session all the same.
 fn Session.pasted(s: Session) -> (Option<base.Id<base.of.Card>>, bool) {
-    if !is_pull(s.prompt()) { return (.None, false) }
+    // What is attached is for a new one.
+    if !data.is_pull(s.prompt()) || !s.draft.pictures.is_empty() || !s.draft.is_ready() { return (.None, false) }
     let .Some(page) = s.answer() else { return (.None, true) }
     for one in page.like { if one.why == .PullRequest { return (if s.hidden.contains(one.card.id) { .None } else { .Some(one.card.id) }, false) } }
     (.None, false)

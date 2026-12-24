@@ -61,6 +61,8 @@ priv fn draw_file(mut v: ui.View<PageIn>, s: PullScreen, i: u64, page: data.Pull
     let old = if file.was is .Some(was) { ", before ${was}" } else { "" }
     v.stack("head-$i", ui.Box { h: kit.pt(t.scaled(20.0) + 14.0), style: v.style(ui.Style { bg: .Some(t.color(.Column)) }) }) { mut v =>
         kit.pressable(mut v, "Diff of ${file.path}, ${change_of(file.change).2}$old, ${file.added} added, ${file.removed} removed", kit.RowLook { help: file.path.clone() }, t, .File { file: i })
+        let named = of_file(file.path)
+        v.on_input { move e => mentions(e, named, true) }
         v.describe(if is_open { ui.EXPANDED } else { 0u8 }, "")
         v.on_key(.Down, ui.Mods {}, .Enter { file: i })
         v.row("over", ui.Box { h: .Fill, align: .Center, gap: 4.0, pad: ui.Insets { right: 8.0 } }) { mut v =>
@@ -102,9 +104,10 @@ priv fn draw_diff_line(mut v: ui.View<PageIn>, s: PullScreen, file: u64, at: u64
     v.stack("line", ui.Box { style: v.style(ui.Style { bg: fill }) }) { mut v =>
         if is_on {
             kit.pressable(mut v, spoken_line(line), kit.RowLook {}, t, .OnLines)
-            v.describe(0, "Return comments on it")
+            v.describe(0, "Return comments on it, Command-C copies it")
             for (key, by) in [(ui.KeyIn.Up, Step.Up), (.Down, .Down), (.Home, .First), (.End, .Last)] { for more in [false, true] { v.on_key(key, ui.Mods { shift: more }, .Step { by, more }) } }
             v.on_key(.Escape, ui.Mods {}, .LetGo)
+            v.on_key(.Char { ch: 'c' }, ui.Mods { cmd: true }, .CopyLines)
         } else { v.describe(ui.READ_ONLY, spoken_line(line)) }
         v.row("over", ui.Box { pad: ui.Insets { right: 12.0, top: 1.0, bottom: 1.0 } }) { mut v =>
             v.decorative()

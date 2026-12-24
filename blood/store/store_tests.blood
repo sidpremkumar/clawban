@@ -65,6 +65,7 @@ test "opening a folder: each of the five cases, and only a new user's folder is 
             (false, nothing.clone(), true, "missing"), (true, nothing.clone(), true, "missing"), (true, ["store.json"], true, "missing")
             (true, ["settings.json"], false, "missing"), (true, ["workspace.backup.json"], false, "missing"), (true, ["canvases/a.html"], false, "missing")
             (true, ["swift-backup-1/store.json"], false, "missing"), (true, ["store.json", "workspace.unreadable-1.json"], false, "missing")
+            (true, [".workspace.backup.json.icloud"], false, "missing"), (true, [".settings.json.icloud"], false, "missing"), (true, [".workspace.json.icloud"], false, "unreadable")
             (true, ["store.json"], false, "old swift"), (true, ["store.json", "canvases/a.html"], false, "old swift")
         ] {
             i += 1
@@ -80,7 +81,7 @@ test "opening a folder: each of the five cases, and only a new user's folder is 
             let found = opened(place)
             if found != wanted { dbg("$files, $has_sign") }
             assert found == wanted
-            if wanted == "missing" || wanted == "old swift" {
+            if wanted != "new" && wanted != "boards" {
                 assert std.sys.Fs.exists(place.path())? == has_folder
                 if has_folder { assert all_of(place.path())? == before }
             } else { assert std.sys.Fs.exists("${place.path()}.had-boards")? == (wanted == "boards") }

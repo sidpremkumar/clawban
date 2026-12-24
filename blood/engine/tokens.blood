@@ -175,12 +175,17 @@ pub fn Tokens.blocks(t: Tokens) -> Vec<base.TextId<base.of.RexBlock>> {
 }
 
 /// Ends those of panes that are gone for sure, as `outside.Sight.Gone` says it. Rex's list of its panes says less: it leaves out a session
-/// that doesn't answer.
-pub fn Tokens.end_gone(mut t: Tokens, blocks: Vec<base.TextId<base.of.RexBlock>>, mut redactor: keys.Redactor) needs { std.sys.Fs, std.sys.Random, files.Notes } {
+/// that doesn't answer. One that was made up to `since` stays, and so does one that doesn't say when.
+pub fn Tokens.end_gone(mut t: Tokens, blocks: Vec<base.TextId<base.of.RexBlock>>, since: Option<base.Moment>, mut redactor: keys.Redactor) needs { std.sys.Fs, std.sys.Random, files.Notes } {
     t.look_again(mut redactor)
     let gone: Vec<base.TextId<base.of.Agent>> = []
-    for one in t.panes { if one.value.block is .Some(block) && blocks.contains(block) { gone.push(one.value.agent.clone()) } }
+    for one in t.panes { if one.value.block is .Some(block) && blocks.contains(block) && is_after(one, since) { gone.push(one.value.agent.clone()) } }
     t.revoke(gone, mut redactor)
+}
+priv fn is_after(one: json.Kept<PaneToken>, since: Option<base.Moment>) -> bool {
+    let .Some(start) = since else { return true }
+    let .Some(made) = one.extras.find({ extra => extra.key == "createdAt" }) else { return false }
+    (try std.json.decode<f64>(made.raw)) is .Ok(seconds) && base.Moment.from_apple_seconds(seconds).ms > start.ms
 }
 
 /// Ends those of everybody on a board.

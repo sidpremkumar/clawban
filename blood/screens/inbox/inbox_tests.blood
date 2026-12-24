@@ -38,7 +38,7 @@ fn request(kind: data.RequestKind, choices: Vec<str> = [], url: Option<str> = .N
     data.Request { choices: choices.map({ label => data.InboxOption { label: label.clone() } }), id: "r-1", kind, text: "What the agent wants", url: url.clone() }
 }
 
-fn prepared(mut a: Shown) { a.s.prepare(a.tab, a.tray, a.t, { text, font => text.len().to_f32() * font.effective_pt() * 0.5 }) }
+fn prepared(mut a: Shown) { a.s.prepare(a.tab, a.tray, a.t, { text, font => text.len().to_f32() * font.effective_pt() * 0.5 }, { _, font, at => [x.to_f32() * font.effective_pt() * 0.5 for x in at] }) }
 fn Rig.settle(mut r: Rig) {
     // The window does this before it draws.
     prepared(mut r.a)
@@ -50,7 +50,7 @@ fn Rig.asks(mut r: Rig, card: data.CardRow, one: data.Request) { r.takes(.Card(d
 
 fn rig(rows: Vec<data.InboxRow>, cards: Vec<data.CardRow> = []) -> Rig {
     let at = ui.key("all").child("window")
-    let r = Rig { a: Shown { s: Inbox.new(at.child("left").child("tab"), at.child("right").child("tray"), SLOT), t: kit.Theme.new(.Dark) }, w: ui.Scene.open<In>(16384, 1160.0, 900.0) }
+    let r = Rig { a: Shown { s: Inbox.new(at.child("left").child("tab"), at.child("right").child("tray"), SLOT, 70), t: kit.Theme.new(.Dark) }, w: ui.Scene.open<In>(16384, 1160.0, 900.0) }
     r.w.prefer(.Instant)
     r.a.s.look(base.Moment { ms: NOW })
     r.a.s.show(.Some(id(1)))
@@ -195,6 +195,104 @@ test "an item's full message is drawn as Markdown, and its links and its code ar
     assert r.a.s.told[0].zoom == 1.5
     r.takes(.Inbox([]))
     assert r.a.s.told.is_empty()
+}
+
+/// Where the message of an item is, in the tab or in the tray.
+priv fn Rig.message(r: Rig, key: str, in_tray: bool) -> ui.Rect {
+    let list = if in_tray { r.a.s.tray_at.child("room").child("list") } else { r.a.s.at.child("list") }
+    hands.rect(r.w, list.child("rows").child("strip").child(key).child("middle").child("line").child("well").child("text"))
+}
+/// The pointer goes down, over there and up.
+fn Rig.drags(mut r: Rig, from: (f32, f32), to: (f32, f32)) { for one in [ui.Input.Move { x: from.0, y: from.1 }, .Down { x: from.0, y: from.1 }, .Move { x: to.0, y: to.1 }, .Up { x: to.0, y: to.1 }] { r.input(one) } }
+fn Rig.command(mut r: Rig, ch: u32) { r.input(.Key { key: .Char { ch }, mods: ui.Mods { cmd: true } }) }
+/// What went to the clipboard since the last time.
+fn Rig.copied(mut r: Rig) -> Vec<str> {
+    let out: Vec<str> = []
+    for one in std.mem.replace(mut r.a.s.outs, []) { if one is .Copy { text } { out.push(text.clone()) } }
+    out
+}
+
+test "words of a message are selected with the pointer and copied, and a link opens only when the pointer stays on it" {
+    let r = rig([item(1, 3, "Lamps", .Fyi, [], "Seven lamps are lit\n\n[the page](https://example.com/plan) of today"), item(2, 4, "Ropes", .Fyi, [], "Two ropes")])
+    for _ in 0..2 { r.press("Full message") }
+    let (first, second) = (item_key(r.a.s.rows[0]), item_key(r.a.s.rows[1]))
+    let (at, other) = (r.message(first, false), r.message(second, false))
+    assert at.w > 0.0 && other.y > at.y
+    r.command('c')
+    assert r.copied().is_empty()
+    r.drags((at.x + 1.0, at.y + 4.0), (at.x + at.w - 1.0, at.y + 4.0))
+    assert r.a.s.outs.len() == 1 && r.a.s.outs[0] is .Say { text } && text == "Seven lamps are lit, selected" && !r.a.s.chosen.bands.is_empty()
+    r.command('c')
+    assert r.copied() == ["Seven lamps are lit"]
+    // The same words stay, however the text is laid out.
+    r.a.tab = 300.0
+    r.settle()
+    r.command('c')
+    assert r.copied() == ["Seven lamps are lit"]
+    r.a.tab = 760.0
+    r.settle()
+    // A drag over a link selects, and one that began elsewhere opens nothing.
+    let low = at.y + at.h - 4.0
+    r.drags((at.x + 2.0, low), (at.x + at.w - 1.0, low))
+    r.command('c')
+    assert r.copied() == ["the page of today"]
+    r.drags((at.x + at.w - 1.0, low), (at.x + 2.0, low))
+    assert r.shown().is_empty()
+    r.drags((at.x + 2.0, low), (at.x + 3.0, low))
+    assert r.shown() == [Place.Page { url: "https://example.com/plan" }] && r.a.s.chosen.is_empty()
+    r.command('a')
+    r.command('c')
+    assert r.copied() == ["Seven lamps are lit\nthe page of today"]
+    // One message at a time, and none once it is closed.
+    r.drags((other.x + 1.0, other.y + 4.0), (other.x + other.w - 1.0, other.y + 4.0))
+    r.command('c')
+    assert r.copied() == ["Two ropes"] && r.a.s.chosen_in.0 == second
+    r.takes(.Inbox([]))
+    assert r.a.s.chosen.is_empty() && r.a.s.chosen.of == 0
+}
+
+/// An item that a mate drew a page for.
+priv fn drawn(n: u64, html: str, detail: str = "") -> data.InboxRow {
+    let row = item(n, n.to_i64(), "Which map $n?", .Decision, [], detail)
+    row.item.html = .Some(html.clone())
+    row
+}
+priv fn Rig.pages(r: Rig) -> str { std.text.join([r.a.s.pages.web_html(p.slot).split("</script>")[1].clone() for p in r.a.s.pages.web()], " ") }
+
+test "the page that was drawn for an item stands under its message once the user opens it, in one place, and goes with it" {
+    let r = rig([drawn(1, "<p>Topo</p>"), drawn(2, "<p>Sea</p>", "Look at both"), drawn(3, " ")])
+    // The one without a message has something to open too, and an empty page is none.
+    assert r.pages() == "" && r.says().split("Full message").len() == 3
+    r.press("Full message")
+    assert r.pages() == "<p>Topo</p>" && r.says().split("Page: Which map 1?").len() == 2 && r.a.s.pages.web()[0].slot == 70
+    r.press("Full message")
+    assert r.pages() == "<p>Topo</p> <p>Sea</p>" && r.says().contains("Look at both")
+    assert r.a.s.pages.heard(70, .Link { url: "clawban://board/1" }) && r.a.s.pages.outs == [.Follow { url: "clawban://board/1" }] && r.shown().is_empty()
+    // The tray has it while the tab isn't there, and only while it is open.
+    r.a.tab = 0.0
+    r.settle()
+    assert r.pages() == ""
+    r.does_tray()
+    assert r.pages() == "<p>Topo</p> <p>Sea</p>" && r.says().contains("Page: Which map 1?")
+    r.a.tab = 760.0
+    r.settle()
+    let was = r.a.s.pages.web()
+    r.takes(.Inbox([drawn(1, "<p>Topo</p>"), drawn(2, "<p>Lake</p>", "Look at both")]))
+    assert r.pages() == "<p>Topo</p> <p>Lake</p>" && r.a.s.pages.web()[0] == was[0] && r.a.s.pages.web()[1].slot > was[1].slot
+    // The message board has none.
+    r.a.s.on(.Tray, mut ui.Cmds.new<In>())
+    r.a.s.on(.Page { pick: kit.Pick { ix: 1, focus: .None } }, mut ui.Cmds.new<In>())
+    r.settle()
+    assert r.pages() == ""
+    r.a.s.on(.Page { pick: kit.Pick { ix: 0, focus: .None } }, mut ui.Cmds.new<In>())
+    r.settle()
+    assert r.pages().contains("Lake")
+    r.takes(.Inbox([]))
+    assert r.pages() == ""
+}
+priv fn Rig.does_tray(mut r: Rig) {
+    r.a.s.on(.Tray, mut ui.Cmds.new<In>())
+    r.settle()
 }
 
 test "an agent is answered in place once its question is here, and else in its app" {
