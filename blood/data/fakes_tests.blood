@@ -7,6 +7,8 @@ pub struct Pretend {
     /// Taken from the front; with none left the answer is empty.
     pub answers: Vec<Answer> = []
     pub refuses: Option<Refused> = .None
+    /// The same for what is read.
+    pub unread: Option<Refused> = .None
     pub gone: Option<Gone> = .None
     /// It is gone after so many reads.
     pub lasts: Option<u64> = .None
@@ -30,7 +32,7 @@ pub layer FakeEngine(state: Shared<std.sync.Mutex<Pretend>>): Engine {
             s.reads.push(what.clone())
             if s.lasts is .Some(count) && s.reads.len() > count { fail Gone { may_have_acted: false } }
             if s.gone is .Some(gone) { fail gone }
-            if s.refuses is .Some(why) { fail why.clone() }
+            if s.unread is .Some(why) { fail why.clone() }
             for (when, page) in s.pages {
                 if when == what { return page.clone() }
             }

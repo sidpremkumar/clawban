@@ -116,8 +116,8 @@ priv fn Rig.settles(mut r: Rig, mut n: u64) needs { data.Engine } {
             if known.contains(read) { continue }
             known.push(read.clone())
             is_new = true
-            let page: Result<data.Page, str> = try { .Ok(data.Engine.read(read)?) } catch { data.Refused { why, .. } => .Err(why), data.Gone { .. } => .Err("gone") }
-            match page { .Ok(it) => r.gives(read.clone(), it.clone()), .Err(why) => r.came(.Unread { it: data.Unread { read: read.clone(), why: data.Refused { why: why.clone() } } }) }
+            let page: Result<data.Page, data.Refused> = try { .Ok(data.Engine.read(read)?) } catch { data.Refused { why, kind, .. } => .Err(data.Refused { why, kind }), data.Gone { .. } => .Err(data.Refused { why: "gone" }) }
+            match page { .Ok(it) => r.gives(read.clone(), it.clone()), .Err(why) => r.came(.Unread { it: data.Unread { read: read.clone(), why: why.clone() } }) }
         }
         for (at, command) in r.commands() {
             n += 1

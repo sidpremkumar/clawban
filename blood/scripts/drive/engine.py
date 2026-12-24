@@ -155,9 +155,6 @@ def moved(what):
         cards.insert(next((i for i, c in enumerate(cards) if c["id"] == go.get("before")), len(cards)), one)
         for i, c in enumerate(cards): c["order"] = i + 1
         return True
-    if "Delete" in what:
-        cards[:] = [c for c in cards if c["id"] != what["Delete"]["card"]]
-        return True
     if "Add" in what:
         for one in what["Add"]["cards"]: cards.append({"board": board_id(1), "column": one.get("column") or column_id(0), "id": card_id(60 + len(cards)), "order": len(cards) + 1, "title": one["title"]})
         return True
