@@ -350,9 +350,6 @@ fn Trouble.words(t: Trouble) -> str {
     if t.about == .Words { "Not saved: ${t.why}" } else if t.unsure { "${t.why} It may have happened all the same: look before you try again." } else { t.why.clone() }
 }
 
-/// When the window has to draw again although nothing happened: times are said in minutes.
-pub fn Screen.next_look(s: Screen) -> Option<base.Moment> { if s.known.is_some() { .Some(s.now.plus(base.Span.minutes(1))) } else { .None } }
-
 /// Takes from a layout what it goes by. The main loop calls it after each, and for true lays out again; `next_due` is for a tooltip.
 pub fn Screen.measured<Msg>(mut s: Screen, w: ui.Scene<Msg>, now_ns: u64) -> bool {
     s.drop_unseen(w)
