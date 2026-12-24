@@ -391,7 +391,7 @@ fn Talk.sendable(c: Talk) -> bool { !c.draft.is_empty() }
 pub fn Talk.is_stopping(c: Talk) -> bool { c.stopping }
 
 /// The user's last message isn't in the chat yet.
-pub fn Talk.is_sending(c: Talk) -> bool { c.sent.any({ one => !one.is_unsure }) }
+pub fn Talk.is_sending(c: Talk) -> bool { c.sent.any({ one => !one.is_unsure && one.held.is_none() }) }
 pub fn Talk.is_written(c: Talk) -> bool { !c.draft.is_empty() }
 pub fn Talk.waits_for_user(c: Talk) -> bool { c.waiting().is_some() }
 /// Whether what it waits for is, or was just now, answered here. Before its first page nobody knows better.

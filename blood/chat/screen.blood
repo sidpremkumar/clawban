@@ -561,6 +561,8 @@ fn Screen.show(mut s: Screen, ix: u64) {
     s.talks[s.now].sel = Selection {}
     s.focused = .None
     s.now = ix
+    // Whoever left while older ones were on their way gets none, so they are asked for anew.
+    s.talks[ix].asked_older = false
     // A picture that both show isn't asked for again, so its size goes along.
     for p in s.pixels { if p.w > 0.0 { let _ = s.talks[ix].pictures.insert(p.path.clone(), (p.w, p.h)) } }
     s.offers.look_again(mut s.talks[s.now].draft)

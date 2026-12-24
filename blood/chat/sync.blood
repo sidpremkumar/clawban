@@ -3,7 +3,8 @@
 namespace chat
 
 /// A message that no page has yet. It stands at the end. `after` is the last one that a page had when it was sent.
-struct Sent { id: str, after: str, was_taken: bool = false, is_unsure: bool = false }
+/// `held`: its words and pictures, once a page seems to have it but the engine hasn't answered. That may be another message with the same words.
+struct Sent { id: str, after: str, was_taken: bool = false, is_unsure: bool = false, held: Option<(str, Vec<str>)> = .None }
 
 /// What the user wrote in the chat `key` and the engine doesn't surely have, so that it comes back when the app opens again.
 @derive(std.Json, Eq) pub struct Unsent { pub key: str, pub draft: str = "", pub pictures: Vec<str> = [], pub sent: Vec<Message> = []
@@ -32,7 +33,13 @@ pub fn Talk.show(mut c: Talk, page: [Item], more: bool) {
     list.truncate(at ?? 0)
     list.append_move([c.as_answered(i) for i in page])
     let left = c.unseen(list, own)
-    c.sent.retain { s => left.any({ i => i.id == s.id }) }
+    for s in mut c.sent {
+        if s.was_taken || s.is_unsure || left.any({ i => i.id == s.id }) { continue }
+        for i in own { if i.id == s.id && i.body is .Words { text, pictures, .. } { s.held = .Some((text.clone(), pictures.clone())) } }
+    }
+    c.sent.retain { s => s.held.is_some() || left.any({ i => i.id == s.id }) }
+    // A question that was answered elsewhere isn't asked again, whatever comes of the answer from here.
+    c.answers.retain { a => list.any({ i => i.id == a.item }) && !page.any({ i => i.id == a.item && !(i.state is .Waiting) }) }
     if c.sent.is_empty() { c.found = [] }
     list.append_move(move left)
     c.take_items(move list)
@@ -131,6 +138,7 @@ pub fn Talk.oldest(c: Talk) -> Option<str> { if c.items.is_empty() || c.sent.any
 /// The engine has message `id`. It stays until a page has it too.
 pub fn Screen.taken(mut s: Screen, key: str, id: str) {
     let .Some(ix) = s.talk_of(key) else { return }
+    s.talks[ix].sent = s.talks[ix].sent.filter({ m => m.id != id || m.held.is_none() })
     for m in mut s.talks[ix].sent { if m.id == id { m.was_taken = true } }
 }
 
@@ -138,6 +146,10 @@ pub fn Screen.taken(mut s: Screen, key: str, id: str) {
 pub fn Screen.not_sent(mut s: Screen, key: str, id: str) { if s.talk_of(key) is .Some(ix) { s.talks[ix].take_back(id) } }
 
 fn Talk.take_back(mut c: Talk, id: str) {
+    if c.sent.find({ m => m.id == id }) is .Some(m) && m.held is .Some((text, pictures)) {
+        c.sent.retain { one => one.id != id }
+        return c.give_back(text, pictures.clone())
+    }
     let .Some(at) = c.find(id) else { return }
     let .Words { text, pictures, .. } = c.items[at].body.clone() else { return }
     c.sent.retain { m => m.id != id }
@@ -163,7 +175,11 @@ fn Talk.keep_unsure(mut c: Talk, text: str, move pictures: Vec<str>, after: str)
 }
 
 /// Nobody knows whether message `id` got through. It stays and says so until a page has it: only the user sends it again.
-pub fn Screen.unsure(mut s: Screen, key: str, id: str) { if s.talk_of(key) is .Some(ix) { s.talks[ix].doubt(id) } }
+pub fn Screen.unsure(mut s: Screen, key: str, id: str) {
+    let .Some(ix) = s.talk_of(key) else { return }
+    s.talks[ix].sent = s.talks[ix].sent.filter({ m => m.id != id || m.held.is_none() })
+    s.talks[ix].doubt(id)
+}
 
 priv fn Talk.doubt(mut c: Talk, id: str) {
     let .Some(at) = c.find(id) else { return }

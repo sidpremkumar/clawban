@@ -33,23 +33,26 @@ test "a message that was sent shows once, whether the page has it before the ans
         if !answer_first { a.s.taken(TALK, id) }
         same(a.reads(), "Yes|Line 1 goes on|Yes\n\nWith what the app adds")
         // The same again is another message, and the one above isn't taken for it.
-        let _ = a.sends(mut w, "Yes")
+        let again = a.sends(mut w, "Yes")
         a.show(mut w, page)
         same(a.reads(), "Yes|Line 1 goes on|Yes\n\nWith what the app adds|Yes")
         page.push(words("m3", .You, "Yes"))
         a.show(mut w, page)
+        assert a.s.talks[0].len() == 4 && !a.s.talks[0].is_sending()
+        a.s.taken(TALK, again)
         assert a.s.talks[0].len() == 4 && a.s.talks[0].sent.is_empty()
     }
 }
 
 test "two messages sent at once with the same words are two, also when the page has only the first" {
     let (a, w) = staged([talk([])])
-    let _ = a.sends(mut w, "Go on")
-    let _ = a.sends(mut w, "Go on")
+    let ids = [a.sends(mut w, "Go on"), a.sends(mut w, "Go on")]
     a.show(mut w, [words("m0", .You, "Go on")])
     a.show(mut w, [words("m0", .You, "Go on")])
     same(a.reads(), "Go on|Go on")
     a.show(mut w, [words("m0", .You, "Go on"), words("m1", .You, "Go on")])
+    assert a.s.talks[0].len() == 2 && !a.s.talks[0].is_sending()
+    for id in ids { a.s.taken(TALK, id) }
     assert a.s.talks[0].len() == 2 && a.s.talks[0].sent.is_empty()
 }
 
@@ -148,4 +151,41 @@ test "the answer to a secret is never shown, said or put back" {
     a.frame(mut w)
     same(a.s.answer(), "")
     assert a.s.talks[0].waiting() is .Some(_) && !read_out(w).contains("made-up-key")
+}
+
+test "a message that surely wasn't sent is in the box again, also when an older one with the same words came in meanwhile" {
+    for went in ["not", "unsure", "taken"] {
+        // Nobody has seen a page of it yet, so nobody knows what is above.
+        let (a, w) = staged([talk([])])
+        a.s.talks[0].opening = true
+        paste(mut a, mut w, 1, "/tmp/plan.png")
+        let id = a.sends(mut w, "Go on")
+        a.show(mut w, [words("m0", .You, "Go on"), words("m1", .Agent, "Done.")])
+        match went { "not" => a.s.not_sent(TALK, id), "unsure" => a.s.unsure(TALK, id), _ => a.s.taken(TALK, id) }
+        a.frame(mut w)
+        std.test.assert_eq("$went: the box", a.s.talks[0].draft.markdown(), if went == "not" { "Go on" } else { "" })
+        std.test.assert_eq("$went: its picture", a.s.talks[0].draft.pictures.len(), if went == "not" { 1u64 } else { 0u64 })
+        std.test.assert_eq("$went: the chat", a.reads(), "Go on|Done.")
+        assert a.s.talks[0].sent.is_empty() && !a.s.talks[0].is_sending()
+    }
+}
+
+test "a question that was answered elsewhere meanwhile isn't asked again when the answer from here didn't get through" {
+    let (a, w) = staged([talk([asks("q1", ["Red"])])])
+    heard(mut a, mut w, .Pick { ix: 0 })
+    heard(mut a, mut w, .Reply)
+    let done = asks("q1", ["Red", "Blue"])
+    done.state = .Done
+    a.show(mut w, [done, words("m1", .Agent, "Blue it is.")])
+    a.s.answer_went(TALK, "q1", false)
+    a.frame(mut w)
+    assert a.s.talks[0].waiting() is .None && a.s.talks[0].len() == 2
+    // Nor when it isn't in the chat any more.
+    let (b, x) = staged([talk([asks("q1", ["Red"])])])
+    heard(mut b, mut x, .Pick { ix: 0 })
+    heard(mut b, mut x, .Reply)
+    b.show(mut x, said(40, 50), true)
+    b.s.answer_went(TALK, "q1", false)
+    b.frame(mut x)
+    assert b.s.talks[0].waiting() is .None && b.s.talks[0].len() == 10
 }
