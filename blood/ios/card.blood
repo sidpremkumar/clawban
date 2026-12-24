@@ -43,9 +43,9 @@ fn draw_card(mut v: ui.View<In>, p: Phone, page: data.CardPage, cramped: bool) {
     v.row("both", ui.Box { w: .Fill, h: .Fill }) { mut v => v.col("chat", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         if p.room.right < RAIL && !cramped {
             v.row("bar", ui.Box { w: .Fill, align: .Center, style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)), pad: ui.Insets.xy(12.0, 4.0) }) }) { mut v =>
-                kit.button(mut v, "back", "Back", kit.ButtonLook { icon: "chevron.left" }, t, .Back)
+                kit.button(mut v, "back", "Back", kit.ButtonLook { icon: "chevron.left" }, p.low, .Back)
                 v.space()
-                if page.row.asks(p.now) == .Some(.Review) { kit.button(mut v, "approve", "Approve", kit.ButtonLook { icon: "checkmark.circle", tint: .Some(t.shade(.Green)) }, t, .Approve) }
+                if page.row.asks(p.now) == .Some(.Review) { kit.button(mut v, "approve", "Approve", kit.ButtonLook { icon: "checkmark.circle", tint: .Some(t.shade(.Green)) }, p.low, .Approve) }
             }
             kit.rule(mut v, "rule", t)
         }
