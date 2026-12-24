@@ -64,7 +64,8 @@ line here is open**, that is until every line says "merged".
 | Canvases: the queries of the page on show, and the button that runs them again | 8 | 6h | merged |  |
 | Canvases: the page of an inbox item, in the Bridge | 8 | 6h | in PR #660 | 260 / 150 with the next one |
 | Canvases: the page of an inbox item, in the Inbox, in the same frame | 8 | 6a | not begun | – |
-| Canvases: a page and a canvas in a chat | 8 | 6h | being built | |
+| Canvases: a page and a canvas in a chat; `mac` gives them their pages with a board's chat | 8 | 6h, 3b | in PR #679 | |
+| Canvases: a canvas drawn by a Codex agent shows in the chat | 12 | 6h | not begun: open until there is a recording of such a call | – |
 | Canvases: pictures of a page, for the tools of agents and to save | 8 | 6h | not begun | – |
 | The canvas beside a mission's decisions | 8 | 6h | not begun | 150 / 50 |
 | The card's page: its title, facts, due date with a calendar, notes and menu | 8 | 3c | merged | 1,965 / 550 for this and the next two, and 170 / 40 in step 2 |

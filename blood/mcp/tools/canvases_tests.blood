@@ -64,6 +64,8 @@ test "a page is put up with all that was said of it" {
     let words: str = "Published canvas \"Plan\" (id plan, version 2) on \"Garden\". The user sees it in the captain panel's Canvas tab and inline in this chat. Canvas id: plan"
     for by in [CAPTAIN, MATE, MINION] {
         let did: Did = e.by(by, "canvas_publish", r#"{"id":" plan ","title":"Plan","html":" <h1>Hi</h1>","description":"Where it stands","favorite":"true"}"#)
+        // By these words the chat finds what was drawn.
+        assert data.canvas_drawn("mcp__clawban__clawban_canvas_publish", did.words()) == .Some(PLAN)
         assert did.words() == "$words (a favorite: one of the board's main canvases)\n\nTidy up: too many."
         assert did.drawn() == [.Publish { board: garden, html: " <h1>Hi</h1>", canvas: data.CanvasDraft { id: .Some(PLAN), title: .Some("Plan"), summary: .Some("Where it stands"), favorite: .Some(true) } }]
     }

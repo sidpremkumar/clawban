@@ -39,6 +39,8 @@ struct Near {
     shots: Vec<Shot> = []
     notes: Vec<Note> = []
     presses: Vec<Press> = []
+    /// Room for what a call drew.
+    drawn: Option<ui.Rect> = .None
     /// Where in the item's text the last line starts, while that is in a code block that is still being written.
     tail: Option<u64> = .None
 }
@@ -202,7 +204,10 @@ fn Talk.lay(c: Talk, row: Row, room: Room, t: kit.Theme, index: kit.text.LinkInd
             if item.is_live() && open_code(source) is .Some(at) { n.tail = .Some(row.from.to_u64() + at) }
             if link is .Some(l) { n.press(.Follow { url: l.url(), label: l.place.label() }, 0.0, n.h + 8.0, t.control(), t, measure) }
         }
-        .Call { .. } | .Thought { .. } => n.work(c, row, room, t, mut sizes, measure)
+        .Call { .. } | .Thought { .. } => {
+            n.work(c, row, room, t, mut sizes, measure)
+            n.make_room(c.room_for(row.seq), room.w)
+        }
         .Question { text, answer, .. } => {
             let waits = item.state is .Waiting
             let h = line_h(.Meta, t)

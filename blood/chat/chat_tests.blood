@@ -10,7 +10,7 @@ priv fn wide(text: view str) -> f32 { text.char_count().to_f32() * 7.0 }
 struct Stage { s: Screen, t: kit.Theme, outs: Vec<Out> = [], w: f32 = W, now: u64 = 1_000_000_000 }
 
 impl ui.App<In> for Stage {
-    fn draw(a: Self, mut v: ui.View<In>) { a.s.draw(a.t, mut v) }
+    fn draw(a: Self, mut v: ui.View<In>) { a.s.draw(a.t, mut v, { mut v, item => v.text("card", "The card of $item", v.style(ui.Style {})) }) }
     fn on(mut a: Self, msg: In, mut cmds: ui.Cmds<In>) { a.s.update(msg.clone(), mut cmds) }
 }
 
