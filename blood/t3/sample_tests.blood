@@ -1,4 +1,4 @@
-/// A T3 database of made-up threads in a folder of its own. `fixtures/t3/build-sample-db.sql` makes it, as for the Rust tests; no test opens T3 Code's own.
+/// A T3 database of made-up threads in a folder of its own. `build-sample-db.sql` makes it; no test opens T3 Code's own.
 namespace t3
 
 /// SQLite as T3 Code has it, which may write. Only tests can.
@@ -34,7 +34,7 @@ fn made(folder: str, sql: str) -> str needs { Writer, std.test.Asserts } fails {
 
 /// The sample's tables, without its rows unless `full`.
 fn sample(full: bool) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    let sql = std.sys.Fs.read_text("../fixtures/t3/build-sample-db.sql")?
+    let sql = std.sys.Fs.read_text("t3/build-sample-db.sql")?
     if full { sql } else { sql.split("-- Rows")[0].clone() }
 }
 

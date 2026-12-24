@@ -40,10 +40,10 @@ ABOUT = {
     "publishing": ("pack", "scripts/pack", "../.github/workflows", "../scripts", "../rust/scripts", "../rust/xtask/src"),
     "takeover": ("pack", "scripts/takeover", "takeover"),
 }
-# What a change can be about beside blood/: what the tests of `publishing` and of t3 read.
-BESIDE = (".github/workflows", "scripts", "rust/scripts/ed25519.sh", "rust/scripts/ed25519.swift", "rust/scripts/xtask.sh", "rust/xtask/src", "fixtures/t3")
+# What a change can be about beside blood/: what the tests of `publishing` read.
+BESIDE = (".github/workflows", "scripts", "rust/scripts/ed25519.sh", "rust/scripts/ed25519.swift", "rust/scripts/xtask.sh", "rust/xtask/src")
 # What tests read outside their own package: a change in there runs that package's tests.
-READS = {"../fixtures/t3": "t3", "scripts/drive": "mac", "pack/info.sh": "store"}
+READS = {"scripts/drive": "mac", "pack/info.sh": "store"}
 # No test reads any of these, but for what READS has. A file that belongs to no package and isn't in here runs all tests.
 UNREAD = ("scripts", "spikes", "proofs", "pack", "docs", "..", "AGENTS.md", "PLAN.md")
 # What isn't run on macOS 27 and later: STEP NAME, a line each.
@@ -508,7 +508,9 @@ def rust_tests(text):
 
 def test_map(closing=None):
     """Reads the tables of docs/test-map/*.md, whose README has their form. With a step, also lists what still waits for it.
-    With --notes, as in CI, a change in rust/ that the tables don't know yet is only named."""
+    With --notes, as in CI, a change in rust/ that the tables don't know yet is only named.
+
+    The tests on the left are looked up only while the Rust app is beside us. Ours have to be there either way."""
     rust, bad, rows, waived, later = ROOT.parent / "rust", [], 0, 0, 0
     notes = closing == "--notes"
     closing, behind = None if notes else closing, [] if notes else bad
@@ -545,14 +547,14 @@ def test_map(closing=None):
                 there = (ROOT / file).read_text() if (ROOT / file).is_file() else ""
                 bad += [f"{page.name}: no test {t} in {file}" for t in re.findall('"[^"]+"', tests) if f"test {t}" not in there]
             bad += [f"{page.name}: no case {c}" for c in cases if not (ROOT / c).is_file()]
-        for file, have in listed.items():
+        for file, have in listed.items() if rust.is_dir() else ():
             found = [f for f in (rust / part / file for part in ("crates", "apps", "bins")) if f.is_file()]
             tests = rust_tests(found[0].read_text()) if found else set()
             behind += [f"{page.name}: {file} has no test {t}" for t in sorted(have - tests)]
             behind += [f"{page.name}: {file} {t} has no row" for t in sorted(tests - have)]
     for one in behind if notes else []:
         print(f"note {one}")
-    print(f"{rows} Rust tests mapped, {later} of them for a later step, {waived} never covered")
+    print(f"{rows} Rust tests mapped, {later} of them for a later step, {waived} never covered" + ("" if rust.is_dir() else "; without rust/ beside us nobody looks whether it has them"))
     return bad
 
 
