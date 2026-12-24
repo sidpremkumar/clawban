@@ -5,6 +5,7 @@ priv const WIDE: f32 = 580.0
 priv const HIGH: f32 = 640.0
 priv const NAMES: f32 = 52.0
 priv const MENU: f32 = 340.0
+priv const OFFERS: f32 = 200.0
 const BAD_SLUG: str = "Invalid model slug. Allowed: letters, digits, ., _, :, /, - (max 80 chars)."
 const NO_PICTURES: str = "A picture can't go with a new session yet. Send it once the agent has started."
 priv const NO_T3: str = "T3 Code's CLI isn't installed (~/.t3/bin/t3). Open T3 Code once to install it."
@@ -27,8 +28,8 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Session, t: kit.Theme) {
         }
     }, { mut v =>
         let trouble = s.trouble()
-        let keys: str = if rex { "⏎ start · ⇧⏎ new line" } else { "⏎ start · ⇧⏎ new line · card takes thread title" }
-        kit.foot(mut v, kit.Foot { wide, words: if trouble != "" { trouble.clone() } else { keys }, wrong: trouble != "", go: "Start Session", key: "start", can_go: s.can_start(), busy: s.is_starting() }, t, .Close, .Start)
+        let keys: str = if rex { "⏎ start · ⇧⏎ new line · / skills" } else { "⏎ start · ⇧⏎ new line · / skills · card takes thread title" }
+        kit.foot(mut v, kit.Foot { wide, words: if trouble != "" { trouble.clone() } else { keys }, wrong: trouble != "", go: if s.pasted().0.is_some() { "Open Session" } else { "Start Session" }, key: "start", can_go: s.can_start(), busy: s.is_starting() }, t, .Close, .Start)
     })
 }
 
@@ -47,7 +48,11 @@ priv fn say(mut v: ui.View<In>, key: str, words: str, tone: kit.Tone, t: kit.The
 priv fn draw_part(mut v: ui.View<In>, s: Session, part: Part, t: kit.Theme) {
     match part {
         .Runtime => v.row("runtime", ui.Box {}) { mut v => kit.segmented(mut v, "pick", "Session runtime", ["T3 Code", "Rex"], if s.in_rex() { 1 } else { 0 }, t, { pick => In.Runtime { pick } }) }
-        .Prompt => s.draft.draw_plain("prompt", s.slot, 4, t, mut v, In.Focus)
+        .Prompt => {
+            s.draft.draw_plain("prompt", s.slot, 4, t, mut v, In.Focus)
+            s.offers.draw("offers", t.scaled(OFFERS), t, mut v) { move what => In.Offer { what: move what } }
+            draw_alike(mut v, s, t)
+        }
         .Place => draw_place(mut v, s, t)
         .Labels => draw_labels(mut v, s, t)
     }
