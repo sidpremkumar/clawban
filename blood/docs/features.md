@@ -32,8 +32,8 @@ line here is open**, that is until every line says "merged" or "not built".
 | Comments of an issue are marked as such for a card's agent | 6 | 6e | in review | – |
 | A sentence goes before the handoff that a new captain, minion or mission's mate gets | 6 | 6e | in review | – |
 | The first start in the folder of an older Clawban: a copy first, nothing old goes out by itself, and the way back. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | merged | – |
-| An engine that keeps dying: when it isn't started again, a quiet start, and why one didn't start. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | in review | – |
-| The copy of an older Clawban's files is whole or there is none: one that iCloud hasn't brought to this Mac has the start refused, by its name, before anything is written. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | in review | – |
+| An engine that keeps dying: when it isn't started again, a quiet start, and why one didn't start. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | merged | – |
+| The copy of an older Clawban's files is whole or there is none: one that iCloud hasn't brought to this Mac has the start refused, by its name, before anything is written. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | merged | – |
 | Which board syncs an issue, and whether an issue that was found fits the board | 6 | 6g | in PR #738 | – |
 | What an agent waits with reaches the Bridge and its card | 6 | 6f | merged | – |
 | The card's page says which card its own is part of | 6 | 3c | merged | – |
@@ -267,9 +267,9 @@ line here is open**, that is until every line says "merged" or "not built".
 | No other program on the Mac can read a secret while it is typed into a field of the app | 2 | 3b | merged | 55 / 100 |
 | macOS and VoiceOver know a field for a secret as one (`AXSecureTextField`), which Blood can't say yet | 2 | Open | not begun: waits for Blood | – |
 | A list scrolls also while the pointer is over a text field in it | 2 | 3c | merged | 50 / 30 |
-| The window says what is wrong with the engine itself: boards or settings that can't be saved, messages that were given up, starts that failed, a disk that takes no notes. The engine lists it already | 8 | 6c | being built | 90 / 90 |
-| What macOS draws in the window, such as menus and dialogs, is light or dark as the theme is | 8 | 6c | being built | 20 / 10 |
-| **Needed before real data:** of the agents' files in `rex-state` and `rex-prompts` only our own are ever cleared, and a file with a byte that is no text counts as unread, both where it names pictures and in the list of the agents' tokens | 6 | 6c | being built | 15 / 40 |
+| The window says what is wrong with the engine itself: boards or settings that can't be saved, messages that were given up, starts that failed, a disk that takes no notes. The engine lists it already | 8 | 6c | in PR #NEXT | 90 / 90 |
+| What macOS draws in the window, such as menus and dialogs, is light or dark as the theme is | 8 | 6c | in PR #NEXT | 20 / 10 |
+| **Needed before real data:** of the agents' files in `rex-state` and `rex-prompts` only our own are ever cleared, and a file with a byte that is no text counts as unread, both where it names pictures and in the list of the agents' tokens | 6 | 6c | in PR #NEXT | 15 / 40 |
 | Boards of the earlier Clawban (`store.json`) are not taken over, neither from the folder nor from a copy that the user picks at the first start: this app imports nothing from there. Such a folder never counts as a new user's; the window says which version to open first | 10 | – | not built, for that reason | – |
 | The iPhone app | 9 | 6b | being built | 3,990 / 1,830 |
 | Rows of the missions, the Bridge and the chat go under each other where there is little room or large text | 9 | 6b | merged | 190 / 113 |
