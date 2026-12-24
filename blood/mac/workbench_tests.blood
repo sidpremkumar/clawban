@@ -347,3 +347,30 @@ test "the user gets to Approve anyway at the workbench and presses it, also in t
         assert r.a.window.crane.waits is .Some(_)
     }
 }
+
+test "the user approves a reviewed plan at the workbench with one press, also in the smallest window, and it goes once" {
+    for (w, h) in [(1280.0f32, 800.0f32), (900.0, 560.0)] {
+        let r = at_ropes()
+        r.sized(w, h)
+        let page = screens.missions.made_up_missions()
+        let (id, name) = (page.missions[0].mission.id, "Approve and make 4 cards")
+        page.missions[0].mission.review = .Some(json.keep(screens.missions.made_up_review(2)))
+        page.missions[0].next = [.Approve, .SendBack, .Cancel(data.CancelPreview {})]
+        r.missions(1, page)
+        r.hear(.Missions { what: .Wish(.Workbench(id)) })
+        // That its tab is the open one goes to the engine with the next event.
+        r.hear(.Front { is: true })
+        let _ = r.commands()
+        let found = r.wheels_to(name)
+        std.test.assert_eq("$w by $h, in view: $found", found, "")
+        std.test.assert_eq("$w by $h, still waits for its review", r.says("Approve anyway"), false)
+        // Twice on the same place: the second press finds it on its way.
+        let press = hands.click(r.w, r.last(name))
+        for _ in 0..2 { for ev in press { r.w.input_with(mut r.a, ev, shown, heard) } }
+        r.hear(.Front { is: true })
+        let sent = r.commands()
+        std.test.assert_eq("$w by $h, sent", sent.len(), 1u64)
+        assert sent[0].1 is .Mission(.Approve { mission, plan_revision, skip_review }) && mission == id && plan_revision == .Some(2) && !skip_review
+        assert r.a.window.crane.waits is .Some(_)
+    }
+}

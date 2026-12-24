@@ -67,12 +67,13 @@ fn Chats.go(mut c: Chats, thread: Option<base.TextId<base.of.Thread>>, name: str
     }
 }
 
-/// The words in the box, for whoever command `n` starts in the place of the one they were for.
-fn Chats.gives(mut c: Chats, n: u64) -> Option<str> {
+/// How command `n` starts somebody for the card, in the place of the one whose chat is on show: they hear what is in its box. What is written
+/// in any other chat stays there, and so does all of it when they already have something to hear.
+fn Chats.gives(mut c: Chats, n: u64, card: base.Id<base.of.Card>, how: data.Start) -> data.Start {
     let words = c.words().trim().clone()
-    if words == "" || c.thread is .None { return .None }
+    if words == "" || how.prompt.is_some() || c.screen.talks[c.screen.now].place != "card ${card.text()}" { return how.clone() }
     c.given = .Some((n, c.screen.talks[c.screen.now].key.clone(), words.clone()))
-    .Some(words)
+    data.Start { prompt: .Some(words), ..how.clone() }
 }
 
 /// Command `n` ended. When it brought the words to somebody, they go from the box they were written in, and what was written since stays.

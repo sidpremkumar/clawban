@@ -103,7 +103,8 @@ test "the end of the sheet says why it didn't work, and its button waits until i
 
 test "the wheel over a line is for the list, also where a double click takes it" {
     for at_once in [false, true] {
-        let r = rig { mut a => a.at_once = at_once }
+        // Higher rows, so that there is something to scroll: a list that fits lets the wheel by.
+        let r = rig { mut a => { a.at_once = at_once; a.f.rows.lay([.Some(name.clone()) for name in NAMES], 200.0) } }
         r.w.input_with(mut r.a, hands.wheel(r.w, hands.find(r.w, "Harbour"), 20.0), draw_shown, { mut a, move m, move cmds => { if m is .Find { what: .List { .. } } { a.ends = "list" }; cmds } })
         assert r.a.ends == "list"
     }

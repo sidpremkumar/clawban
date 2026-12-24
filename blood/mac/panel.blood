@@ -105,7 +105,7 @@ fn Window.heed_panel(mut w: Window) -> str {
         match out {
             .Do { n, command } => {
                 // Whoever comes in the place of a lost agent hears what was written to that one.
-                w.act(if command is .Agent(.Start { card, how }) { .Agent(.Start { card, how: data.Start { prompt: w.chats.gives(w.count + 1), ..how.clone() } }) } else { command.clone() })
+                w.act(if command is .Agent(.Start { card, how }) { .Agent(.Start { card, how: w.chats.gives(w.count + 1, card, how) }) } else { command.clone() })
                 w.panel_asked.push((w.count, n))
             }
             .Keep => w.keep_panel()

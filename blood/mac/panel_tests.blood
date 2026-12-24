@@ -206,6 +206,47 @@ test "what else the panel asked for takes no words away while a new agent isn't 
     assert r.draft() == "Use the red paint"
 }
 
+test "only the lost agent's own chat gives its words to the new one, and what that one is to hear already stays" {
+    for (whose, told) in [("its", ""), ("its", "Begin with the pier"), ("another card's", ""), ("the captain's", ""), ("the captain's", "Begin with the pier")] {
+        let r = if whose == "the captain's" { crewed() } else { at_agent({ mut c => c.agent = .Some(.Missing) }) }
+        r.writes("Use the red paint")
+        let _ = r.commands()
+        let how = data.Start { prompt: if told == "" { .None } else { .Some(told) } }
+        let card: base.Id<base.of.Card> = if whose == "another card's" { number(10) } else { number(9) }
+        r.a.window.panel.outs.push(.Do { n: 77, command: .Agent(.Start { card, how }) })
+        let _ = r.a.window.heed_panel()
+        let went = r.commands()
+        assert went.len() == 1
+        let want: Option<str> = if told != "" { .Some(told) } else if whose == "its" { .Some("Use the red paint") } else { .None }
+        std.test.assert_eq("$whose chat, told already: $told, it hears", went[0].1 == .Agent(.Start { card, how: data.Start { prompt: want } }), true)
+        // Once it is there, the box loses only what went.
+        r.came(.Ended { n: went[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+        std.test.assert_eq("$whose chat, its box", r.draft(), if whose == "its" && told == "" { "" } else { "Use the red paint" })
+    }
+}
+
+test "when nobody knows whether the new agent started, the user reads so, and its words go again only by a press" {
+    let ends: [(Ended, str); 2] = [
+        (.Gone(data.Gone { may_have_acted: true }), "Look before you do it again."), (.Refused(data.Refused { why: "T3 Code didn't answer.", may_have_happened: true }), "It may have happened all the same.")
+    ]
+    for (how, says) in ends {
+        let r = at_agent({ mut c => c.agent = .Some(.Missing) })
+        r.writes("Use the red paint")
+        r.press("Start a new agent")
+        r.came(.Ended { n: r.commands()[0].0, how: how.clone() })
+        assert r.says(says) && r.draft() == "Use the red paint"
+        // The next pages send nothing, whether nobody is there yet or the new one is.
+        r.agent_is { mut c => c.agent = .Some(.Missing) }
+        assert r.commands().is_empty() && r.says("Start a new agent")
+        r.press("Start a new agent")
+        let again = r.commands()
+        assert again.len() == 1 && again[0].1 == .Agent(.Start { card: number(9), how: data.Start { prompt: .Some("Use the red paint") } })
+        r.came(.Ended { n: again[0].0, how: how.clone() })
+        r.agent_is { mut c => c.thread = .Some(chat_of("next")) }
+        assert r.commands().is_empty() && r.draft() == "Use the red paint" && r.a.window.chats.thread == .Some(chat_of("next"))
+    }
+}
+
 test "a second press after an agent was started has no words to send again" {
     let r = at_agent({ mut c => c.agent = .Some(.Missing) })
     r.writes("Use the red paint")
