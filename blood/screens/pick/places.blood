@@ -27,7 +27,8 @@ pub fn Place.name(p: Place) -> str {
 
 pub fn Place.is_project(p: Place, id: str) -> bool { match p { .Project { id: own, .. } => own.text == id, .Repo { .. } => false } }
 
-/// The repository that a folder the user chose is in, once the settings have it: the innermost, or else one that is new since `had`.
+/// The repository that a folder on this Mac is in. One may be in another, so the innermost counts. When none has the folder in its path, as with
+/// one that is reached by a link, it is the one that came since `had`: the paths there were before the folder was added.
 pub fn repo_of(all: Vec<data.LocalRepo>, folder: str, had: Vec<str>) -> Option<data.LocalRepo> {
     let found: Option<data.LocalRepo> = .None
     for repo in all {
