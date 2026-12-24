@@ -150,7 +150,7 @@ fn place_of(hit: Hit, way: Way) -> Option<Place> {
         .Agent(card) => match way {
             .Open => .Some(if card.can_chat { .Chat(card.id) } else { .Card(card.id) })
             .OnBoard => .Some(.Card(card.id))
-            .InApp => if card.runtime is .Some(runtime) && !(card.agent is .Some(.Missing)) { .Some(.App { card: card.id, thread: card.thread.clone(), is_news: card.finished_at.is_some(), is_rex: runtime is .Rex }) } else { .None }
+            .InApp => if card.has_app() && card.runtime is .Some(runtime) { .Some(.App { card: card.id, thread: card.thread.clone(), is_news: card.finished_at.is_some(), is_rex: runtime is .Rex }) } else { .None }
         }
     }
 }

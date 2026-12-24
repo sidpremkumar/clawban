@@ -61,7 +61,7 @@ priv fn ask_board_mate(call: Call) -> Said needs { data.Engine, std.sys.Clock } 
     // Without what it said before, an old message could pass for the answer.
     let before: Vec<str> = if is_in_rex { [] } else {
         let page: data.ChatPage = chat(thread, LOOKED_AT) catch {
-            data.Refused { why, .. } => fail refused("Couldn't reach $name: $why"), data.Gone { may_have_acted } => fail data.Gone { may_have_acted }
+            data.Refused { why, quoted, may_have_happened } => fail data.Refused { why: "Couldn't reach $name: $why", quoted, may_have_happened }, data.Gone { may_have_acted } => fail data.Gone { may_have_acted }
         }
         [item.id.clone() for item in page.items]
     }

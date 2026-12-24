@@ -14,18 +14,25 @@ struct KeyRing {
     meanwhile: Vec<data.AppCommand> = [], here: Vec<data.Runtime> = [.T3, .Rex]
 }
 
-layer KeyRings(ring: Shared<std.sync.Mutex<KeyRing>>, signing_in: Shared<std.sync.Mutex<SignIns>>): outside.Accounts, outside.Desktop, outside.Secrets, outside.RexHooks, outside.AgentTools, outside.Repos {
+layer KeyRings(ring: Shared<std.sync.Mutex<KeyRing>>, signing_in: Shared<std.sync.Mutex<SignIns>>): outside.Accounts, outside.Desktop, outside.Secrets, outside.RexHooks, outside.AgentTools, outside.Repos, outside.Dictation {
     fn grant(wish: data.Wish) -> bool fails { outside.Failed } {
         told_ring(ring, "wish ${std.json.encode<data.Wish>(wish)}")?
         Shared.with_mutex(ring) { mut d => d.here.contains(.T3) }
     }
+    fn start() fails { outside.Failed } { told_ring(ring, "listen")? }
+    fn stop() -> str fails { outside.Failed } {
+        told_ring(ring, "write")?
+        "Ship it."
+    }
+    fn cancel() fails { outside.Failed } { told_ring(ring, "give up")? }
+    fn rest() {}
     fn whose(name: str, address: str, key: outside.Secret) -> str fails { outside.Failed } {
         told_ring(ring, "try $name$address")?
         "Ada"
     }
     fn sign_in() -> outside.SignedIn fails { outside.Failed } {
         let commands: Vec<data.AppCommand> = Shared.with_mutex(ring) { mut d => std.mem.replace(mut d.meanwhile, []) }
-        for what in commands { let _ = provide { KeyRings(ring, signing_in) } { set_up(what, GRAFANA, [], true, signing_in)? } }
+        for what in commands { let _ = provide { KeyRings(ring, signing_in) } { set_up(what, GRAFANA, [], Uses { rex: true, hex: false }, signing_in)? } }
         told_ring(ring, "sign in")?
         outside.SignedIn { keep: outside.Secret.new(KEY), name: "Ada" }
     }
@@ -36,8 +43,9 @@ layer KeyRings(ring: Shared<std.sync.Mutex<KeyRing>>, signing_in: Shared<std.syn
     }
     fn hook(cli: data.RexCli) -> data.HookState fails { outside.Failed } { if cli == .Agy { fail outside.Failed { fault: .Unreadable, why: "Not JSON." } } else { .Missing } }
     fn set_hook(cli: data.RexCli, on: bool) fails { outside.Failed } { told_ring(ring, "hook")? }
-    fn tools(cli: data.RexCli) -> data.ToolsState fails { outside.Failed } { if cli == .Agy { fail outside.Failed { fault: .Refused, why: "Only the installed Clawban." } } else { .Installed } }
-    fn set_tools(cli: data.RexCli, on: bool) fails { outside.Failed } { told_ring(ring, "tools ${std.json.encode(cli)} $on")? }
+    fn tools(cli: data.RexCli, of: data.McpServer) -> data.ToolsState fails { outside.Failed } { if cli == .Agy { fail outside.Failed { fault: .Refused, why: "Only the installed Clawban." } } else { .Installed } }
+    fn set_tools(cli: data.RexCli, of: data.McpServer, on: bool) fails { outside.Failed } { told_ring(ring, "tools ${if of == .Hex { "hex " } else { "" }}${std.json.encode(cli)} $on")? }
+    fn tool_files(cli: data.RexCli) -> Vec<str> { [] }
     fn repo(folder: str) -> outside.Repo fails { outside.Failed } {
         told_ring(ring, "repo $folder")?
         outside.Repo { path: "/w/atlas", project: "/w/atlas", default_branch: .None, layout: .Plain, in_clove: true }
@@ -81,13 +89,13 @@ priv fn holding(name: str, key: str) -> Map<str, str> {
 }
 
 /// Does them one after the other with a ring, and gives what each came to and the ring after them.
-priv fn at_ring(whats: Vec<data.AppCommand>, move ring: KeyRing, grafana: str = GRAFANA, uses_rex: bool = true) -> (Vec<Result<SetUp, outside.Failed>>, KeyRing) {
+priv fn at_ring(whats: Vec<data.AppCommand>, move ring: KeyRing, grafana: str = GRAFANA, uses_rex: bool = true, uses_hex: bool = false) -> (Vec<Result<SetUp, outside.Failed>>, KeyRing) {
     let state: Shared<std.sync.Mutex<KeyRing>> = Shared.new_mutex<KeyRing>(move ring)
     defer Shared.release_mutex<KeyRing>(move state)
     let signing_in: Shared<std.sync.Mutex<SignIns>> = Shared.new_mutex<SignIns>(SignIns {})
     defer Shared.release_mutex<SignIns>(move signing_in)
     let came: Vec<Result<SetUp, outside.Failed>> = []
-    provide { KeyRings(state, signing_in) } { for what in whats { came.push(try set_up(what, grafana, ["/w/atlas"], uses_rex, signing_in)) } }
+    provide { KeyRings(state, signing_in) } { for what in whats { came.push(try set_up(what, grafana, ["/w/atlas"], Uses { rex: uses_rex, hex: uses_hex }, signing_in)) } }
     (came, Shared.with_mutex(state) { mut d => std.mem.replace(mut d, KeyRing {}) })
 }
 
@@ -214,6 +222,24 @@ test "how the command lines stand is looked at again, and after a change that on
     assert fault_of(failed[0]) == .Some(.TimedOut) && ring.asked.len() == 1
 }
 
+test "Hex is looked for only while the user has it on, and its server is added only then" {
+    for uses_hex in [false, true] {
+        let (came, ring) = at_ring([.Recheck {}, .Recheck { by_itself: .Some(true) }, .Tools { cli: .Codex, on: true, of: .Hex }], KeyRing {}, GRAFANA, true, uses_hex)
+        assert ring.asked.filter({ line => line.contains("hex") }) == (if uses_hex { ["look \"hex\"", "look \"hex\"", "tools hex \"codex\" true"] } else { [] })
+        let .Ok(all) = came[0] else { assert false; return }
+        assert all.tools.filter({ row => row.of == .Hex }).len() == (if uses_hex { 3u64 } else { 0 }) && all.services.any({ row => row.service == .Hex }) == uses_hex && came[2].is_ok() == uses_hex
+    }
+}
+
+test "dictation begins only while Hex is on, ends in any case, and only the answer has the words" {
+    for uses_hex in [false, true] {
+        let (came, ring) = at_ring([.Dictate { what: .Start }, .Dictate { what: .Stop }, .Dictate { what: .Cancel }], KeyRing {}, GRAFANA, true, uses_hex)
+        assert came[0].is_ok() == uses_hex && ring.asked == (if uses_hex { ["listen", "write", "give up"] } else { ["write", "give up"] })
+        let .Ok(done) = came[1] else { assert false; return }
+        assert done.answer == data.Answer { made: [], notes: ["Ship it."] } && done.services.is_empty()
+    }
+}
+
 test "a Grafana token is only ever beside the address it was entered for, wherever the engine dies" {
     let both: Map<str, str> = holding(data.GRAFANA_TOKEN, "the old one")
     both.insert(data.GRAFANA_ADDRESS.clone(), GRAFANA.clone())
@@ -337,14 +363,14 @@ test "only the user gets as far as the workers, a sign-in is given up while it w
             let _ = b.ask(listener, app, .Hello { build: "7" })?
             let _ = b.ask(listener, other, .Hello { build: "7" })?
             for by in agents() {
-                for what in [key(data.LINEAR_KEY), .SignIn, .EndSignIn, .Recheck {}, .Recheck { by_itself: .Some(true) }, .T3 { opens: true }, .T3 { opens: false }, .ConnectT3, .ConfirmGrafana { address: GRAFANA }, .Tools { cli: .Claude, on: true }, .AddRepo { folder: "/w/atlas" }, .FindSetting { words: "dark" }, .FetchIcon { url: "https://example.com/a.png" }] {
+                for what in [key(data.LINEAR_KEY), .SignIn, .EndSignIn, .Recheck {}, .Recheck { by_itself: .Some(true) }, .T3 { opens: true }, .T3 { opens: false }, .ConnectT3, .ConfirmGrafana { address: GRAFANA }, .Tools { cli: .Claude, on: true }, .Tools { cli: .Claude, on: true, of: .Hex }, .Dictate { what: .Start }, .Dictate { what: .Stop }, .Dictate { what: .Cancel }, .AddRepo { folder: "/w/atlas" }, .FindSetting { words: "dark" }, .FetchIcon { url: "https://example.com/a.png" }] {
                     b.server.sets_up(mut b.hub, 1, data.Ask { change: "a", by, command: .App(what.clone()) }, what)
                     assert said_by(b.told(listener, desk, app)?) == ONLY_THE_USER
                 }
             }
             assert b.server.late.is_empty() && Shared.with_mutex(works.todo) { mut t => t.jobs.is_empty() } && Passes.clean(KEY) == KEY
             let said: Vec<str> = []
-            let went: Option<bool> = provide { Inside(desk.door, desk.bell), InChairs(desk.door, desk.bell), InPosts(desk.door, desk.bell), InLates(desk.door, desk.bell), InJobs(works.todo, works.rings, works.bell), InSettingUp(desk.door, desk.bell, dir.path(), signing_in) } {
+            let went: Option<bool> = provide { Inside(desk.door, desk.bell), InView(desk.door, desk.bell, desk.shelf), InChairs(desk.door, desk.bell), InPosts(desk.door, desk.bell), InLates(desk.door, desk.bell), InJobs(works.todo, works.rings, works.bell), InSettingUp(desk.door, desk.bell, dir.path(), signing_in) } {
                 scope {
                     let workers = fork { work_off(Homes { home: "/h" }, 3) }
                     let went: Option<bool> = try {

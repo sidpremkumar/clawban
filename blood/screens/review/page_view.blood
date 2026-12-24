@@ -187,7 +187,7 @@ fn draw_card(mut v: ui.View<PageIn>, key: str, s: PullScreen, at: u64, top: f32,
         let named = s.said_named(at)
         v.on_input { move e => mentions(e, named) }
         if one.text == "" { if at == 0 { v.text("none", "No description provided.", t.words(mut v, .Body, .TextFaint)) }; return }
-        one.laid.draw(kit.text.Paint { bands: [], top, bottom }, t, if at < s.talked { talk } else { beside }, mut v, { act => match act { .Open { link } => PageIn.Link { at, link }, .CopyCode { pane } => .Code { at, pane } } }, { move e => hears(one.laid, at, named, e) })
+        one.laid.draw(kit.text.Paint { bands: [], top, bottom, copied: one.copied(s.copied) }, t, if at < s.talked { talk } else { beside }, mut v, { act => match act { .Open { link } => PageIn.Link { at, link }, .CopyCode { pane } => .Code { at, pane } } }, { move e => hears(one.laid, at, named, e) })
     }
 }
 

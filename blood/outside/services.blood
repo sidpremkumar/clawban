@@ -163,11 +163,24 @@ pub shareable service RexHooks {
     fn set_hook(cli: data.RexCli, on: bool) fails { Failed };
 }
 
-/// Clawban's MCP server in the settings of the agents' command lines.
+/// Dictation with Hex, which records for one box at a time.
+pub shareable service Dictation {
+    /// When nobody can tell whether it records after all, it is given up before this fails.
+    fn start() fails { Failed };
+    /// Gives what was said.
+    fn stop() -> str fails { Failed };
+    fn cancel() fails { Failed };
+    /// The engine ends: whatever still records is given up, a start under way first awaited, and none begins any more.
+    fn rest();
+}
+
+/// An MCP server in the settings of the agents' command lines.
 pub shareable service AgentTools {
     /// Starts no program.
-    fn tools(cli: data.RexCli) -> data.ToolsState fails { Failed };
-    fn set_tools(cli: data.RexCli, on: bool) fails { Failed };
+    fn tools(cli: data.RexCli, of: data.McpServer) -> data.ToolsState fails { Failed };
+    fn set_tools(cli: data.RexCli, of: data.McpServer, on: bool) fails { Failed };
+    /// The files that `set_tools` changes, with `~` for the home folder.
+    fn tool_files(cli: data.RexCli) -> Vec<str>;
 }
 
 /// `One` goes by an identifier or an id. `Due` is of the user's own open issues, `day` such as `2026-03-14` as the Mac has it.

@@ -73,6 +73,14 @@ struct Said {
     laid: kit.text.Laid = kit.text.Laid {}
 }
 
+/// What `copied` calls a piece of its code. The comments may stand elsewhere a moment later.
+priv fn Said.code_key(one: Said, pane: u32) -> str { "code $pane of ${one.url}\n${one.text}" }
+/// The piece whose button says that it was copied, or 0.
+fn Said.copied(one: Said, last: kit.Copied<str>) -> u32 {
+    if last.now().is_some() { for i in 0..one.laid.panes.len() { if last.is_on(one.code_key(i.to_u32() + 1)) { return i.to_u32() + 1 } } }
+    0
+}
+
 @derive(Eq) enum Row { Reviewers, Check(u64), Said(u64), Write }
 
 priv const GUESS: f32 = 60.0
@@ -223,7 +231,10 @@ pub fn PullScreen.on(mut s: PullScreen, move input: PageIn, mut cmds: ui.Cmds<Pa
             if to.starts_with(kit.text.PLACE) { let _ = s.shows(to.replace(kit.text.PLACE, ""), mut cmds) } else if base.is_web(to) { s.outs.push(.Link(to)) }
         }
         .Code { at, pane } => if at < s.said.len() && pane > 0 && pane.to_u64() <= s.said[at].laid.panes.len() {
-            if s.said[at].laid.panes[pane.to_u64() - 1].code is .Some(r) { s.outs.push(.Copy(s.said[at].laid.text[r.from..r.to].clone())) }
+            if s.said[at].laid.panes[pane.to_u64() - 1].code is .Some(r) {
+                s.outs.push(.Copy(s.said[at].laid.text[r.from..r.to].clone()))
+                s.copied.shows(s.said[at].code_key(pane), mut cmds, { turn => PageIn.Copied { turn } })
+            }
         }
         .Slide { at, x, y, by } => if at < s.said.len() { let _ = s.said[at].laid.slide(x, y, by) }
         .Scroll { what } => s.list.on(what, mut cmds, { what => PageIn.Scroll { what } })

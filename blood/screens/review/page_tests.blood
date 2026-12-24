@@ -60,6 +60,19 @@ test "a page says what the pull request is, and shows what was said about it in 
     assert d.says("No description provided.") && d.says("No checks · no reviewers")
 }
 
+test "code that somebody wrote is copied, and its button says so for a moment" {
+    let d = desk()
+    d.a.s.take(.Pull(data.PullPage { text: "Run this:\n\n```\nharbour check\n```", comments: [comment("grace", "```\nharbour check\n```")], ..a_page() }))
+    d.settle()
+    tell(mut d, .Code { at: 1, pane: 1 })
+    tell(mut d, .Code { at: 1, pane: 2 })
+    std.test.assert_eq("wishes", wished(mut d.a.s.outs), "copy harbour check")
+    // The same code in the description wasn't copied.
+    assert d.says("Copied") && d.a.s.said[0].copied(d.a.s.copied) == 0 && d.a.s.said[1].copied(d.a.s.copied) == 1
+    tell(mut d, .Copied { turn: 1 })
+    assert !d.says("Copied")
+}
+
 test "a link that somebody wrote opens only in the browser, and one that leads elsewhere does nothing" {
     let d = read()
     let links = d.a.s.said[0].laid.links.clone()

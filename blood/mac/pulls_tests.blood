@@ -448,6 +448,82 @@ test "a chat whose thread is gone starts again with what is in its box, and the 
     assert r.a.window.chats.thread == .Some(chat_of("new")) && r.draft() == "One more thing"
 }
 
+/// To a board, where the captain's chat is on show, while the review board's page is read all the same.
+priv fn Rig.elsewhere(mut r: Rig) {
+    r.hear(.Side { what: .Go(.Board(number(1))) })
+    r.board(1)
+}
+
+test "what was typed while a chat starts is in its box when the user comes back, and nothing of it goes elsewhere" {
+    for away in [false, true] {
+        let r = talking([])
+        r.press("What should I look at first?")
+        r.on_page(.Do(.Mention("`gate.txt`")))
+        let n = started_in(r)[0].0
+        if away { r.elsewhere() }
+        r.came(.Ended { n, how: .Did(data.Answer { made: [], notes: [] }) })
+        r.shows(review_page([(GARDEN, "review-7")]))
+        assert r.a.window.pulls.beside.unsent().is_empty() && r.a.work().chats.contains("gate.txt")
+        if away {
+            assert r.draft() == "" && r.a.window.chats.thread == .Some(chat_of("captain-1"))
+            r.hear(.Do { it: .PullRequests })
+        }
+        assert r.a.window.chats.thread == .Some(chat_of("review-7")) && r.draft().trim() == "`gate.txt`"
+        assert r.commands().find({ one => one.1 is .Agent(_) }) is .None
+    }
+}
+
+test "what is in the box of a chat that starts again goes along, also while the user is elsewhere" {
+    let r = talking([(GARDEN, "old")])
+    r.thread_page("old", .Missing, "Ask me.")
+    r.press("Start It Again")
+    r.writes("One more thing")
+    let n = started_in(r)[0].0
+    r.elsewhere()
+    r.came(.Ended { n, how: .Did(data.Answer { made: [], notes: [] }) })
+    r.shows(review_page([(GARDEN, "new")]))
+    r.hear(.Do { it: .PullRequests })
+    assert r.a.window.chats.thread == .Some(chat_of("new")) && r.draft() == "One more thing"
+}
+
+/// How often those words went out with a start of a chat, or in a message.
+priv fn went_out(orders: Vec<data.Command>, words: str) -> u64 { orders.count({ one => std.json.encode(one).contains(words) }) }
+
+test "a question of the user's whose chat starts while they are elsewhere goes out once or is there again, and never both" {
+    // `again`: the old chat's thread was gone, and the words were in its box.
+    for again in [false, true] {
+        for (way, how) in [("arrived", Ended.Did(data.Answer { made: [], notes: [] })), ("not", .Refused(data.Refused { why: "T3 is away." })), ("unsure", .Gone(data.Gone { may_have_acted: true }))] {
+            let r = talking(if again { [(GARDEN, "old")] } else { [] })
+            if again {
+                r.thread_page("old", .Missing, "Ask me.")
+                r.writes("Is it safe?")
+                r.press("Start It Again")
+            } else {
+                r.hear(.Pulls { what: .Beside { what: .Typed { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "Is it safe?" } } } } })
+                r.hear(.Pulls { what: .Beside { what: .Start } })
+            }
+            let n = started_in(r)[0].0
+            let out: Vec<data.Command> = [one.1.clone() for one in r.commands()]
+            std.test.assert_eq("$way, $again: sent", went_out(out, "Is it safe?"), 1)
+            r.elsewhere()
+            r.came(.Ended { n, how: how.clone() })
+            r.shows(review_page(if way == "arrived" { [(GARDEN, "new")] } else if again { [(GARDEN, "old")] } else { [] }))
+            // What is written down for the next start has the words if they are still to be said, and only then.
+            let kept = "${r.a.work().chats} ${r.a.work().pulls}"
+            std.test.assert_eq("$way, $again: kept", kept.split("Is it safe?").len() - 1, if way == "arrived" { 0 } else { 1 })
+            assert r.draft() == ""
+            r.hear(.Do { it: .PullRequests })
+            let stands = if again || way == "arrived" { r.draft() } else if r.a.window.pulls.beside.unsent().is_empty() { "" } else { r.a.window.pulls.beside.unsent()[0].words.clone() }
+            std.test.assert_eq("$way, $again: back", stands, if way == "arrived" { "" } else { "Is it safe?" })
+            // Nobody knows whether it arrived, and T3 Code can't be asked: the line under the words says so.
+            std.test.assert_eq("$way, $again: said", r.says("It may have been done all the same."), way == "unsure")
+            // Nothing goes a second time by itself.
+            let more: Vec<data.Command> = [one.1.clone() for one in r.commands()]
+            std.test.assert_eq("$way, $again: once", went_out(more, "Is it safe?"), 0)
+        }
+    }
+}
+
 test "the labels of one in the list are read while they are open, and a change goes to the engine as the user's" {
     let r = on_list()
     let _ = r.commands()

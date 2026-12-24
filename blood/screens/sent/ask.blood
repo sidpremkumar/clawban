@@ -4,7 +4,7 @@ namespace screens.sent
 
 /// `url` is one that may be opened, and there is none when the agent gave another.
 pub struct Ask {
-    pub id: str, pub choices: Vec<kit.Choice> = [], pub kind: data.RequestKind = .Question, pub many: bool = false, pub text: str = "", pub url: Option<str> = .None
+    pub id: str, pub who: str = "", pub choices: Vec<kit.Choice> = [], pub kind: data.RequestKind = .Question, pub many: bool = false, pub text: str = "", pub url: Option<str> = .None
     /// What the empty field says, if not the usual.
     pub hint: str = ""
 }
@@ -14,12 +14,18 @@ pub struct Ask {
 
 pub const GONE: str = "That isn't asked any more, so nothing was sent."
 
+/// The thread as a draft has it, "" for nobody's.
+pub fn name_of(who: Option<base.TextId<base.of.Thread>>) -> str { if who is .Some(thread) { thread.text.clone() } else { "" } }
+
+/// Whether that draft was typed for this. Words for a secret are never an answer to anything else, whatever the request is called.
+pub fn Ask.is_for(it: Ask, t: Typed) -> bool { it.id == t.ask && it.who == t.who && (it.kind != .Question) == t.secret }
+
 /// The first of what an agent waits with. None when it isn't known here: then it is answered in its app.
-pub fn ask_of(all: Vec<data.Request>) -> Option<Ask> {
+pub fn ask_of(all: Vec<data.Request>, who: Option<base.TextId<base.of.Thread>>) -> Option<Ask> {
     if all.is_empty() { return .None }
     let one: data.Request = all[0].clone()
     let choices: Vec<kit.Choice> = one.choices.map({ c => kit.Choice { text: c.label.clone(), title: c.label.clone(), detail: c.detail.clone() ?? "" } })
-    .Some(Ask { id: one.id.clone(), choices, kind: one.kind, many: one.many && one.kind == .Question, text: one.text.clone(), url: one.url.clone().filter({ url => base.is_web(url) }) })
+    .Some(Ask { id: one.id.clone(), who: name_of(who), choices, kind: one.kind, many: one.many && one.kind == .Question, text: one.text.clone(), url: one.url.clone().filter({ url => base.is_web(url) }) })
 }
 
 pub fn Sent.look(s: Sent, key: str, ask: Ask) -> kit.FormLook {
@@ -34,7 +40,7 @@ pub fn Sent.look(s: Sent, key: str, ask: Ask) -> kit.FormLook {
 /// Keeps what is typed and marked in the form of a row, and gives back what a press on an option or Send sends. The screen makes the
 /// command of it, and takes its number from `asks`.
 pub fn Sent.hears(mut s: Sent, key: str, ask: Ask, move what: kit.FormIn) -> Option<Said> {
-    let i = s.typing(key, ask.id, ask.kind == .Secret)
+    let i = s.typing(key, ask.id, ask.kind != .Question, ask.who)
     if what is .Words { what: .Change { change } } { let _ = s.typed[i].words.apply_change(change) }
     if what is .Words { .. } || ask.kind == .Link || s.is_busy(key) { return .None }
     let draft = kit.FormDraft { words: s.typed[i].words.clone(), marks: s.typed[i].marks.clone() }

@@ -180,7 +180,7 @@ fn see_to_end(id: u64, what: outside.Run, mac: Mac) -> outside.Ran needs { Sys, 
 
 /// The last lines with something in them, cut to what fits in a message.
 fn last_lines(said: std.bytes.Bytes, most: u64) -> str {
-    let text = std.text.from_utf8_lossy(said.view_of()[std.num.max(said.len(), LAST_LINE * most) - LAST_LINE * most..])
+    let text = base.end_of(std.text.from_utf8_lossy(said.view_of()), LAST_LINE * most)
     let lines = [line.clone() for line in text.lines() if !line.trim().is_empty()]
     let last: Vec<str> = lines[lines.len() - std.num.min(lines.len(), most)..].to_vec()
     std.text.join(last, "\n").trim().clone()

@@ -107,6 +107,60 @@ test "only an app with the right signature, id and build is taken" {
     }
 }
 
+/// Archives of the apps that `MAKE` makes, each in a folder like one of Sparkle's: `two` has two of them, `none` has none, and `kind` has one that isn't
+/// a zip by its name. `ours` is made as the one that is published. The rest have something beside the good app, or
+/// links: `itself` is only one to it, in `out` one of its files leads out, and `through` has a file below such a link.
+const PACK: str = r#"cd "$1" || exit 1
+one() { mkdir -p "$1/It 0.1.7" && ditto -c -k "$2" "$1/It 0.1.7/It.zip"; }
+for app in good other broken; do mkdir in-$app && cp -R $app.app in-$app/ && one $app in-$app || exit 1; done
+mkdir -p none two/1 two/2 kind/1 cut/1 case/1 ours/1 && for to in two/1/It.zip two/2/It.zip kind/1/It.dmg; do cp "good/It 0.1.7/It.zip" $to || exit 1; done
+head -c 3000 "good/It 0.1.7/It.zip" > cut/1/It.zip && ditto -c -k --sequesterRsrc --keepParent good.app ours/1/It.zip || exit 1
+for with in pkg folder link hidden both deep; do mkdir in-$with && cp -R good.app in-$with/It.app || exit 1; done
+echo x > in-pkg/Clawban.pkg; mkdir in-folder/Clawban && cp -R good.app/Contents in-folder/Clawban/; ln -s /Applications in-link/more; echo x > in-hidden/.more; cp -R other.app in-both/; mkdir in-deep/in && mv in-deep/It.app in-deep/in/
+for with in pkg folder link hidden both deep; do one $with in-$with || exit 1; done
+mkdir in-itself in-out in-through outside && ln -s "$PWD/good.app" in-itself/It.app && cp -R good.app in-out/It.app && cp -R good.app in-through/It.app && ln -s /etc/hosts in-out/It.app/Contents/more && ln -s "$PWD/outside" in-through/It.app/Contents/more || exit 1
+for with in itself out; do one $with in-$with || exit 1; done
+mkdir -p through/1 && (cd in-through && zip -qry ../through/1/It.zip It.app && rm It.app/Contents/more && mkdir It.app/Contents/more && echo x > It.app/Contents/more/evil && zip -q ../through/1/It.zip It.app/Contents/more/evil) || exit 1
+mkdir up low && cp -R good.app up/It.app && cp -R other.app low/it.app && (cd up && zip -qr ../case/1/It.zip It.app) && (cd low && zip -qr ../case/1/It.zip it.app)
+printf '#!/bin/sh\necho $$ > %s/pid\nexec sleep 60\n' "$PWD" > slow && chmod +x slow"#
+
+test "an update is looked at before it is unpacked" {
+    provide { std.sys.Host, Sparkle } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "update")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let at = dir.path()
+        for how in [MAKE, PACK] { assert std.sys.Process.run(std.sys.Command { args: ["-c", how.clone(), "make", at.clone()], ..std.sys.command("/bin/sh") })?.status == .Code { code: 0 } }
+        let wants = std.text.join(["cdhash H\"$code\"" for code in std.sys.Fs.read_text("$at/good.code")?.trim().split("\n")], " or ")
+        let (id, look) = ("dev.clawban.blood.good", "$at/look/here")
+        for (says, all) in [
+            ("", "good ours"), ("it isn't signed by the maker of this app", "other broken case out"), ("the download isn't where", "none gone two kind"),
+            ("the download can't be unpacked", "cut through"), ("it isn't one app and nothing else", "pkg folder link hidden both deep itself")
+        ] {
+            for what in all.split(" ") {
+                let why = why_not(["$at/$what", wants.clone(), id.clone(), "7", look.clone()])
+                std.test.assert_eq("$what: $why", if says == "" { why == "" } else { why.contains(says) }, true)
+                // Our own copy never stays.
+                assert !std.sys.Fs.exists(look)?
+            }
+        }
+        assert !std.sys.Fs.exists("$at/outside/evil")?
+        assert why_not(["$at/good", wants.clone(), id.clone(), "8", look.clone()]) == "it isn't the build that was offered"
+        // Without the box nothing is unpacked, and one that is too big or takes too long is as good as broken.
+        for (by, most, good) in [
+            ("/usr/bin/sandbox-exec", "9000000", true), ("/usr/bin/sandbox-exec", "9000", false), ("$at/nothing", "9000000", false), ("/usr/bin/false", "9000000", false), ("$at/slow", "9000000", false)
+        ] {
+            let seconds = if by.ends_with("slow") { "0.5" } else { "10" }
+            let why = why_not(["$at/good", wants.clone(), id.clone(), "7", look.clone(), by.clone(), most.clone(), seconds])
+            assert (if good { why == "" } else { why.contains("the download can't be unpacked") }) && !std.sys.Fs.exists(look)?
+        }
+        // It doesn't run on.
+        let pid = std.sys.Fs.read_text("$at/pid")?.trim()
+        assert pid != "" && std.sys.Process.run(std.sys.Command { args: ["-c", "! kill -0 $pid"], ..std.sys.command("/bin/sh") })?.status == .Code { code: 0 }
+    }
+}
+
+test "an app that let nothing go ends at once" { provide { Sparkle } { assert leave() } }
+
 test "another track forgets what the last one offered" {
     let u = Updates { is_on: true }
     assert hears(mut u, ["found 0.1.8"]).is_empty() && u.follow(false) is .None && u.state is .Found { .. }

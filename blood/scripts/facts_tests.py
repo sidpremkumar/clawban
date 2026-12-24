@@ -86,6 +86,14 @@ class Lines(unittest.TestCase):
         self.assertEqual(self.counted("4 20 5\n  a\n", (10, 5), MOST=10)[0], "")
         self.assertEqual(self.counted("4 20 5\n  a\n", (11, 5), MOST=10)[0], "11 lines of product without proofs/, 1 over the 10 for all steps")
 
+    def test_more_than_the_limit_of_all_steps_is_accepted_up_to_a_number(self):
+        row = "4 20 5\n  a\naccepted all 12 0 the captain said so\n"
+        found, said = self.counted(row, (12, 5), MOST=10)
+        self.assertEqual(found, "")
+        self.assertIn("all steps: OVER THE LIMIT by 2 lines of product, accepted up to 12: the captain said so", said)
+        self.assertEqual(self.counted(row, (13, 5), MOST=10)[0], "13 lines of product without proofs/, 3 over the 10 for all steps")
+        self.assertIn("within their limit again", self.counted(row, (10, 5), MOST=10)[0])
+
     def test_the_characters_of_product_are_printed_beside_its_lines_and_have_no_limit(self):
         def text(path):
             return "5 9 9\n  a\n6 9 9\n  proofs\n" if path.name == "budget.txt" else "é" * 900 + "\n\n"
@@ -375,6 +383,15 @@ class Writers(unittest.TestCase):
 
     def test_the_lists_name_only_files_there_are(self):
         self.assertEqual({f for f in facts.CLEANED | facts.OWN_WORDS if not (facts.ROOT / f).is_file()}, set())
+
+
+class Shortened(unittest.TestCase):
+    def test_what_is_shortened_before_it_is_cleaned_is_found(self):
+        for text, found in (("base.first_chars(redactor.line(words), 60)", False), ("redactor.line(base.first_chars(words, 60))", True), ("shown(secrets, one_line(input, 200))", True),
+                            ("one_line(shown(secrets, input), 200)", False), ("first_line(mask(what), 120)", False), ("mask(first_line(what, 120))", True),
+                            ("quoted: base.start_of(said, 300)", False), ("quoted: base.first_chars(said, 300)", True), ("mask(name) // first_line(what)", False)):
+            with self.subTest(text=text):
+                self.assertEqual(facts.cuts_first(text), found)
 
 
 class Sheets(unittest.TestCase):

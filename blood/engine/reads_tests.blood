@@ -7,7 +7,7 @@ layer Far(asked: Shared<std.sync.Mutex<Vec<str>>>): Outside {
     fn after(errands: Vec<Errand>) {}
     fn send(messages: Vec<Message>) {}
     fn show(wish: data.Wish) {}
-    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses_rex: bool) {}
+    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses: Uses) {}
     fn read(what: data.Read, wants: Needed) { Shared.with_mutex(asked) { mut all => all.push("${std.json.encode<data.Read>(what)} ${std.text.join(wants.from, ",")} ${std.text.join(wants.named, ",")}") } }
 }
 /// For who starts the workers, which look for skills and T3's theme in files.
@@ -304,7 +304,7 @@ test "one issue comes with the name of its state, the card that syncs with it an
         assert on_boards(data.Workspace { boards: [of_team(2, .Some("hill")), of_team(3, .Some("pond")), of_team(1, .None)] }, one).board_name == wanted
     }
     // A card that was only copied from it doesn't count.
-    let boards: data.Workspace = if with_agent(true)? is .Everything(all) { all.clone() } else { data.Workspace {} }
+    let boards: data.Workspace = with_agent(true)?
     boards.cards[0].value.linear = .None
     boards.cards[0].value.imported_from = .Some(json.keep(found.issue.link.clone()))
     assert on_boards(boards, found).card.is_none()

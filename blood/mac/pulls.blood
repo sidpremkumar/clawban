@@ -415,7 +415,8 @@ fn Window.heed_beside(mut w: Window) {
             .Again(read) => w.pulls.fresh.push(read.clone())
             .Put { thread, words } => {
                 w.show_panel()
-                if w.chats.thread == .Some(thread.clone()) { w.puts(words) }
+                // The user may be elsewhere by now. Then they stand in its box when it is on show again.
+                if w.chats.thread == .Some(thread.clone()) { w.puts(words) } else { let at = w.chats.screen.holds(thread.text); w.chats.screen.adds(at, words) }
             }
             .Moved { from, to, sent } => {
                 w.show_panel()

@@ -73,12 +73,15 @@ fn Errand.answer(mut e: Errand, request: str, picked: Vec<str>, text: Option<str
     if kind == .Link || questions.is_empty() { fail only_in_t3() }
     let answers: Vec<(str, str)> = []
     let lines: Vec<str> = []
+    // The user's own words are typed for what is left. An agent passes them on with the number of the question they are for.
+    let own: Vec<Own> = if e.by_user { [] } else { by_number(words, questions.len()) }
     for i in 0..questions.len() {
         let (.Some(key), .Some(question)) = (json.text_in(questions[i], "id"), json.text_in(questions[i], "question")) else { fail only_in_t3() }
         let all = [c.says.clone() for c in taken if c.question == i]
         let many = flag_in(questions[i], "multiSelect")
+        for one in own { if one.question == i + 1 { all.push(one.words.clone()) } }
         // What is typed answers every question where nothing was picked, and adds to one that takes several.
-        if words != "" && (all.is_empty() || many && questions.len() == 1) { all.push(words.clone()) }
+        if own.is_empty() && words != "" && (all.is_empty() || many && questions.len() == 1) { all.push(words.clone()) }
         if all.is_empty() { fail failed(.Refused, "Answer every question first.") }
         if !many && all.len() > 1 { fail failed(.Refused, "Pick only one answer to \"$question\".") }
         answers.push((key, if many { std.json.encode<Vec<str>>(all) } else { quoted(all[0]) }))
@@ -91,6 +94,30 @@ fn Errand.answer(mut e: Errand, request: str, picked: Vec<str>, text: Option<str
         let message: str = if lines.len() == 1 { lines[0].clone() } else { "My answers to your questions:\n\n${std.text.join(lines, "\n\n")}" }
         e.steer(message)?
     } }
+}
+
+/// The user's words for one question.
+struct Own { question: u64, words: str }
+
+/// The parts of `words` that begin with the number of one of `most` questions, without it. None when the first doesn't, or there is only
+/// one question.
+priv fn by_number(words: str, most: u64) -> Vec<Own> {
+    let out: Vec<Own> = []
+    if most < 2 { return out }
+    for part in words.split("\n\n") {
+        if (try part.split_once(". ")) is .Ok(cut) {
+            let number: Option<u64> = try std.text.parse_u64(cut.before)
+            let n: u64 = number ?? 0
+            if n > 0 && n <= most {
+                out.push(Own { question: n, words: cut.after.trim().clone() })
+                continue
+            }
+        }
+        if out.is_empty() { return out }
+        let last: u64 = out.len() - 1
+        out[last].words = "${out[last].words}\n\n$part"
+    }
+    out
 }
 
 priv fn only_in_t3() -> outside.Failed { failed(.Refused, "This request can only be answered in T3.") }

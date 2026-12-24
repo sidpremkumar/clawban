@@ -76,8 +76,8 @@ static bool needs_answer(NSEvent *e) {
 // has the keys rest longer, until there was a pause: a held key that repeats is none. macOS may take its time to bring it, or not do so at all. `live` are the keys that went down where they count: a key that was held before stays dead
 // until it is let go. What counts is when a key was pressed, not when it is read.
 enum { KEY_CODES = 128, BUTTONS = 32 };
-static const double KEYS_REST = 1.5, PAUSE = 0.5, PRESSES_REST = 0.5, GIVES_UP = 5;
-static struct { bool on, waits, live[KEY_CODES]; double since, front, typed; uint32_t dead; } g_led;
+static const double KEYS_REST = 1.5, PAUSE = 0.5, LONG_PAUSE = 2, PRESSES_REST = 0.5, GIVES_UP = 5;
+static struct { bool on, waits, gone, live[KEY_CODES]; double since, front, typed; uint32_t dead; } g_led;
 
 static double up_for(void) { return NSProcessInfo.processInfo.systemUptime; }
 
@@ -87,6 +87,20 @@ void shell_led(void) {
 }
 
 void shell_led_front(void) { g_led.waits = false, g_led.front = up_for(); }
+
+// What the user types in has just gone, and the rest of it is meant for nothing else there: a "1" in it would answer another question. So no
+// key counts until they press somewhere or go on with Tab, or until a pause that is longer than one within a sentence. An arrow is part of a
+// sentence, as it goes back to a typo. Shortcuts with ⌘ are none and have the short pause, but Return with it still sends something.
+void shell_rest(double from) {
+    if (!g_led.on) memset(&g_led, 0, sizeof g_led);
+    memset(g_led.live, 0, sizeof g_led.live);
+    g_led.on = g_led.gone = true, g_led.typed = from;
+}
+// In another window the user goes on typing.
+void shell_typing_gone(uint64_t host) { if (shell_window(host).isKeyWindow) shell_rest(up_for()); }
+void shell_rest_ends(void) { if (g_led.gone) g_led.typed = 0; }
+void shell_typing_back(uint64_t host) { if (shell_window(host).isKeyWindow) shell_rest_ends(); }
+uint64_t shell_typing(uint64_t host) { return shell_slot_typed(shell_window(host)); }
 
 static void look_whether_led(void) {
     if (!g_led.waits) return;
@@ -108,7 +122,10 @@ static bool is_not_meant(NSEvent *e) {
     switch (e.type) {
         case NSEventTypeKeyDown: {
             bool *live = &g_led.live[e.keyCode % KEY_CODES];
-            bool rests = g_led.waits || after < KEYS_REST || at - g_led.typed < PAUSE;
+            bool is_return = e.keyCode == 36 || e.keyCode == 76;
+            if (e.keyCode == 48 && !e.isARepeat) shell_rest_ends();
+            bool is_long = g_led.gone && (is_return || !(e.modifierFlags & NSEventModifierFlagCommand));
+            bool rests = g_led.waits || after < KEYS_REST || at - g_led.typed < (is_long ? LONG_PAUSE : PAUSE);
             if (rests) *live = false;
             else if (!e.isARepeat) *live = true;
             if (rests && !e.isARepeat) g_led.typed = at;
@@ -123,6 +140,7 @@ static bool is_not_meant(NSEvent *e) {
             uint32_t button = 1u << (e.buttonNumber % BUTTONS);
             bool dead = g_led.waits || after < PRESSES_REST;
             g_led.dead = dead ? g_led.dead | button : g_led.dead & ~button;
+            if (!dead) shell_rest_ends();
             return dead;
         }
         case NSEventTypeLeftMouseDragged: case NSEventTypeRightMouseDragged: case NSEventTypeOtherMouseDragged:

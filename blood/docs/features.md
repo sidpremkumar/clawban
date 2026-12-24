@@ -30,7 +30,7 @@ line here is open**, that is until every line says "merged" or "not built".
 | Filing an agent's thread away while its forks stay | 6 | 6e | merged | – |
 | Titles in the notes to a captain, a minion or a mission's mate are one line and cut. **Has to be in before anyone uses this on real data** | 6 | 6e | merged | – |
 | One helper for both texts, the moves log's lines and the debug text (B) | 6 | 6e | merged | – |
-| One helper for every text that is logged, noted or shown for a look inside. **Has to be in before anyone uses this on real data** | 6 | 6e | in review | 75 / 112 |
+| One helper for every text that is logged, noted or shown for a look inside. **Has to be in before anyone uses this on real data** | 6 | 6e | merged | – |
 | Comments of an issue are marked as such for a card's agent | 6 | 6e | merged | – |
 | A sentence goes before the handoff that a new captain, minion or mission's mate gets | 6 | 6e | merged | – |
 | The first start in the folder of an older Clawban: a copy first, nothing old goes out by itself, and the way back. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | merged | – |
@@ -88,6 +88,10 @@ line here is open**, that is until every line says "merged" or "not built".
 | Settings: the models | 8 | 6e | merged | – |
 | Settings: where agents run | 8 | 6e | merged | – |
 | Settings: what Rex still needs, line by line | 8 | 6e | merged | 112 / 94 |
+| Hex, from the commit 04779963f on `main`: its switch in Settings → Integrations, off at first; how it stands there, and in the sidebar while it is on. The tests cover each answer of its command line, that it is asked only while it is on, and that a dry run starts nothing | 8 | 6f | merged | 230 / 175 |
+| Hex's MCP server in Claude Code, Codex and Antigravity, added and taken out only by the user's press, from the same commit. The tests cover each form an entry has, that all else in the file stays, the copy made first, links, files that can't be read, development builds, dry runs, and an agent that asks for it | 8 | 6f | merged | 230 / 305 |
+| Dictation with Hex in a chat and in New Session, from the same commit. The tests cover each answer Hex gives, one that never comes, where the text goes in, a box that is left meanwhile, quitting, a stop that Hex refuses, an app that is gone while it records, and an agent that asks for it. Known gap: if the app and its engine are both killed while Hex records, the recording goes on in Hex until the user ends it there | 8 | 6f | merged | 230 / 260 |
+| B: Settings show the entry of Hex's MCP server for other clients, to copy, and the command that installs Hex | 8 | Open | not begun | 20 / 10 |
 | Settings: asking Claude, the last part | 8 | 6e | merged | – |
 | Missions, with their questions | 8 | 6b | merged | 1,609 / 644 |
 | A mission's workbench: its blueprint, and the rail with what it asks | 8 | 3c | merged | 452 / 313 |
@@ -103,6 +107,7 @@ line here is open**, that is until every line says "merged" or "not built".
 | B: While an agent works, how many messages wait for it, and what a message that waits is: by whom, and when it goes | 8 | 3c | merged | – |
 | B: What the box of a chat hints at: that it waits for an answer, what Return and the other keys do, and that files go without words | 8 | 3c | merged | – |
 | B: The card of a pull request while the pointer rests on its link in a chat | 8 | 3c | merged | – |
+| B: A pull request's link in a chat, on the Mac and the phone: the start of the title in place of a bare number or address, and a small mark of its state behind the link | 8 | 6a | not begun | – |
 | B: A press with ⌘ on a link in a message names it in the box | 8 | 3c | merged | – |
 | B: How full a chat is: the state of the handoff notes, which is when they were written, and whether by the one who is there | 8 | 3c | merged | – |
 | B: The state of an agent in words over its chat | 8 | 3c | merged | – |
@@ -198,7 +203,7 @@ line here is open**, that is until every line says "merged" or "not built".
 | The same in the lists of pull requests, and on a line of a diff, where the keyboard also stays while the page is read again | 8 | 6d | merged | 25 / 45 |
 | Refresh in the board's list of pull requests asks GitHub again | 8 | 6d | merged | 15 / 5 |
 | Pull requests: what a read of the pages found: titles in the notes to an agent are one line and cut, the line about threads opens the files, a check says why it waits, the header says what the reviews came to, a file's header names it in the chat, the arrows fold a folder, a copied link shows it, sizes and all labels in the lists, and a way to the board's settings | 8 | 6d | merged | 60 / 60 |
-| B: a pull request can be right clicked where the user chooses which to review | 8 | 6d | in review | 20 / 10 |
+| B: a pull request can be right clicked where the user chooses which to review | 8 | 6d | merged | 20 / 10 |
 | What the window asks for while it hears an answer goes out at once. Now it waits for the next event, so after Refresh the list of all pull requests stays on "Reading the pull requests" until then | 8 | 3b | merged | – |
 | Why GitHub is silent, in the list of pull requests | 8 | 6d | merged | 20 / – |
 | A pull request's link that is pasted names its card, also from the menu bar | 8 | 6f, with search | merged | 85 / 170 |
@@ -250,7 +255,7 @@ line here is open**, that is until every line says "merged" or "not built".
 | A trial by hand: a press opens the thread in T3 Code, in the browser on a Mac without T3 Code, and the pane in Rex; without Rex.app the window says so | 12 | Open | not begun: A | – |
 | Linear's answer to a renewal of the sign-in gets lost on the way: what the user sees then, and whether signing in again mends it | 12 | Open | not begun: B | – |
 | New Session: files and pictures that go with the prompt | 8 | 6a | merged | – |
-| A: when a board's agents run in T3 Code and it is installed but doesn't run, the window says so before anything else, with a button that opens T3 Code and one to go on without it. It goes by itself once T3 Code answers, and one missed answer, as at a restart, doesn't bring it up | 8 | 6a | in PR #768 | 100 / 155 |
+| A: when a board's agents run in T3 Code and it is installed but doesn't run, the window says so before anything else, with a button that opens T3 Code and one to go on without it. It goes by itself once T3 Code answers, and one missed answer, as at a restart, doesn't bring it up | 8 | 6a | merged | 100 / 155 |
 | A picture as a board's icon: choosing one, its preview, and showing it wherever the icon is | 8 | 6g | merged | – |
 | A board's icon that is an animated GIF moves | 8 | 6g | merged | – |
 | New Session: the form for a board filled in for a suggested project | 8 | 6g | merged | – |
@@ -283,14 +288,15 @@ line here is open**, that is until every line says "merged" or "not built".
 | No other program on the Mac can read a secret while it is typed into a field of the app | 2 | 3b | merged | 55 / 100 |
 | macOS and VoiceOver know a field for a secret as one (`AXSecureTextField`), which Blood can't say yet | 2 | Open | not begun: B, waits for Blood | – |
 | A list scrolls also while the pointer is over a text field in it | 2 | 3c | merged | 50 / 30 |
-| B: "Back to the captain" over an agent's chat leads to the captain's chat also when the Inbox or a canvas was open before | 8 | 3c | in PR #773 | 5 / 17 |
-| A: a worktree stays when one of its folders is a repository of its own, also when that can't be found out or takes too long. The reason names the folder | 6 | 3c | in PR #773 | 14 / 61 |
-| A: a page may copy only after the user's own press in it, and connects to nothing ahead of a click | 8 | 3c | in PR #773 | 31 / 73 |
+| B: "Back to the captain" over an agent's chat leads to the captain's chat also when the Inbox or a canvas was open before | 8 | 3c | merged | 5 / 17 |
+| A: a worktree stays when one of its folders is a repository of its own, also when that can't be found out or takes too long. The reason names the folder | 6 | 3c | merged | 14 / 61 |
+| A: a page may copy only after the user's own press in it, and connects to nothing ahead of a click | 8 | 3c | merged | 31 / 73 |
 | The window says what is wrong with the engine itself: boards or settings that can't be saved, messages that were given up, starts that failed, a disk that takes no notes. The engine lists it already | 8 | 6c | merged | 90 / 90 |
 | What macOS draws in the window, such as menus and dialogs, is light or dark as the theme is | 8 | 6c | merged | 20 / 10 |
 | **Needed before real data:** of the agents' files in `rex-state` and `rex-prompts` only our own are ever cleared, and a file with a byte that is no text counts as unread, both where it names pictures and in the list of the agents' tokens | 6 | 6c | merged | 15 / 40 |
 | A file that iCloud takes away while Clawban runs counts as unread, not as gone, also for the settings an older Clawban may have written, for which sessions were restarted, and for the older app's unsent messages: nothing is saved over it, and what was taken over stays known. A first save makes no boards beside some that only iCloud has, and no backup in the place of one. **Has to be in before anyone uses this on real data** | 6 | 6c | merged | 8 / 120 |
-| Every other file in the data folder that iCloud takes away while Clawban runs counts as unread too, and nothing waits for it: the boards before the first save, backups, handoffs, canvases, pictures, logs, Rex's state files and the file that names the engine's door. A first save over boards that only iCloud has is refused, and the window says why; boards that somebody else changed since the start are copied before it. **Has to be in before anyone uses this on real data** | 6 | 6c | in PR #776 | 15 / 221 |
+| Every other file in the data folder that iCloud takes away while Clawban runs counts as unread too, and nothing waits for it: the boards before the first save, backups, handoffs, canvases, pictures, logs, Rex's state files and the file that names the engine's door. A first save over boards that only iCloud has is refused, and the window says why; boards that somebody else changed since the start are copied before it. **Has to be in before anyone uses this on real data** | 6 | 6c | merged | 15 / 221 |
+| A start with the backup in the boards' place holds what waited in it: messages, missions, changes for Linear and the crew's upkeep. Settings lists it under "From Before", and it goes at the user's press | 6 | 6d | in review | 14 / 80 |
 | Clawban open on two Macs over the same iCloud folder | 6 | – | not covered, on purpose | – |
 | Boards of the earlier Clawban (`store.json`) are not taken over, neither from the folder nor from a copy that the user picks at the first start: this app imports nothing from there. Such a folder never counts as a new user's; the window says which version to open first | 10 | – | not built, for that reason | – |
 | The iPhone app | 9 | 6b | merged | 4,413 / 2,291 |
@@ -317,24 +323,24 @@ line here is open**, that is until every line says "merged" or "not built".
 | A card's chat on the iPhone has Markdown, links and older entries as the captain's has (A) | 9 | 6b | merged | – |
 | A sheet on the iPhone goes away when it is pulled down (B) | 9 | 6b | merged | – |
 | A chat that can't be read on the iPhone says why and has Try Again (A) | 9 | 6b | merged | 15 / 25 |
-| The line over the iPhone's text box says what the Mac's does: how a run ended, in red when it failed, and how many messages wait (B) | 9 | 6b | in PR #778 | – |
-| Without an answer from Clawban the iPhone says so, keeps what it had read, and asks again by itself; a board that is gone makes way for the first there is | 9 | 6b | in PR #778 | 70 / 75 |
-| In the largest text, and with long words, the iPhone's screens keep their bars, badges and text box whole | 9 | 6b | in PR #778 | 60 / 50 |
-| On the iPhone a page may copy only after the user's own press in it, and an open page follows the text size (A) | 9 | 6b | in PR #778 | 45 / 35 |
+| The line over the iPhone's text box says what the Mac's does: how a run ended, in red when it failed, and how many messages wait (B) | 9 | 6b | merged | – |
+| Without an answer from Clawban the iPhone says so, keeps what it had read, and asks again by itself; a board that is gone makes way for the first there is | 9 | 6b | merged | 70 / 75 |
+| In the largest text, and with long words, the iPhone's screens keep their bars, badges and text box whole | 9 | 6b | merged | 60 / 50 |
+| On the iPhone a page may copy only after the user's own press in it, and an open page follows the text size (A) | 9 | 6b | merged | 45 / 35 |
 | The iPhone's Settings have what can be set from the phone, in the place of the page that only says that the connection will be there | 9 | Open | not begun: A | – |
 | An item of the iPhone's Inbox says its question once | 9 | Open | not begun: B | – |
 | The iPhone's connection to a Mac: the app shows made-up data, and Settings only says that the connection will be there | 9 | Open | not begun: A | – |
 | The iPhone app runs on a real phone and goes through TestFlight, which the user does | 9 | Open | not begun: A | – |
 | New Session shows small pictures of the images that go with it, and opens images and videos on a press, as a chat does | 8 | 3b | merged | – |
-| Updates, signing, and the switch to the new app | 10 | 3b | being built | 1,493 / 1,259 |
+| Updates, signing, and the switch to the new app | 10 | 3b | being built | 1,513 / 1,316 |
 | Taking the older app's place when its updater starts this one, and going back when this one doesn't come up | 10 | 6d | merged | in the row above |
 | How long the app takes until it is up after a takeover, measured in its real window on a busy Mac, and its limit of two minutes set well above that. **Has to be measured before the first start on real data.** The script for it is there, `scripts/takeover/window.sh`, and wasn't run yet | 10 | 6d, in a lab round with a window | being built | – |
-| Clawban stays in the background after an update that went in by itself, instead of coming to the front. **It does nothing until updates go in by themselves**, and none does without the user's press today | 10 | 6d | in review | in the row above |
+| Clawban stays in the background after an update that went in by itself, instead of coming to the front. **It does nothing until updates go in by themselves**, and none does without the user's press today | 10 | 6d | merged | in the row above |
 | Whether macOS really leaves it in the back then. Sparkle's own helper opens the new app, and may bring it to the front whatever the app does. To be seen with a window before automatic installs are turned on | 12 | 6d | not begun: B | – |
 | Updates: the app looks for a new version, says so, and gets it when the user presses for it, after our own look at who signed it. No setting, stored value or feed puts one in without that press | 10 | 3b | merged | – |
 | Updates: a feed that isn't signed with our key is never taken, however long that lasts. So if the key is ever lost, every copy has to be replaced by hand | 10 | 3b | merged | – |
 | The engine of a release takes its own app and MCP server and nobody else's: `scripts/pack/signed.sh` has passed with programs signed ad hoc, and has to pass with the real certificate | 10 | Open | not begun: A | – |
-| Updates: the whole trial of `scripts/update/check.sh`, the kill between the unpacking and our look included, a build that is taken back while it waits for the app to quit, and a press while Sparkle is busy that leads all the way to the new version. It needs an unlocked Mac that nobody touches. Automatic installs stay off until it has passed | 10 | Open | not begun: A | – |
+| Updates: the whole trial of `scripts/update/check.sh`, the kill between the unpacking and our look included, a build that is taken back while it waits for the app to quit, and a press while Sparkle is busy that leads all the way to the new version. On 24 December 2026 it ran in full on one Mac, behind the locked screen: all steps passed, the script's own verdict was STOP because of two lines it didn't know, read and judged by the captain. `scripts/check.sh --all` on the build Mac is still to come. Automatic installs stay off until it has passed there | 10 | Open | being built: A | – |
 | A: a restart, a logout or a shutdown of the Mac goes on by itself once Clawban is gone, and waits for the answer when Clawban asks about an unsent draft on a pull request: Quit lets it go on, and Keep Writing calls it off | 10 | 6h | merged | 60 / 35 |
 | A: what is typed or pressed right before the app quits is with the engine first, which has up to five seconds for it. What the app doesn't hear to be saved by then is named at the next start | 8 | 6h | merged | 65 / 75 |
 | A: after a fault the app opens again by itself, and when somebody ended it, by force too, it stays closed | 10 | 6h | merged | 20 / 20 |

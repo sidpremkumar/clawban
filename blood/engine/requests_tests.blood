@@ -50,6 +50,21 @@ test "what an agent asks is on the Bridge and its card for as long as it waits, 
     }
 }
 
+test "after a start every page says at once which agent waits for an answer, before anybody has looked at it or knows what it asks" {
+    provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, OnThisMac } {
+        let before: Owner = opened("one")?
+        before.in_column("t")
+        let _ = before.act_all([asked_with("t", ["a-1"])], AT)
+        let _ = before.act(data.Ask { change: "save", by: .User, command: titled(FIRST, "Mow") }, AT)?
+        // From the file, and nobody has said anything yet.
+        let o: Owner = opened("two")?
+        assert o.with_requests(o.read(.Card(FIRST))?) is .Card(page) && page.requests.is_empty() && page.row.needs == .Some(.Answer) && page.card.agent is .Some(agent) && agent.value.needs_input()
+        assert o.with_requests(o.read(.Bridge)?) is .Bridge(rows) && rows.len() == 1 && rows[0].what is .Card { row, requests } && requests.is_empty() && row.needs == .Some(.Answer) && row.thread == .Some(text_id("t"))
+        let of: base.Id<base.of.Board> = o.boards.value.boards[0].value.id
+        assert o.read(.Board(of))? is .Board(page) && page.cards.any({ row => row.id == FIRST && row.needs == .Some(.Answer) && row.thread == .Some(text_id("t")) })
+    }
+}
+
 test "what an agent asked is let go of once it goes on, has another thread, or its card is gone" {
     provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac } {
         for how in ["goes on", "another thread", "no agent", "no card", "answered"] {

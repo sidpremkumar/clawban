@@ -175,6 +175,7 @@ fn Server.hear(mut s: Server, mut hub: Hub, desk: Desk, mut waits: Vec<Waiting>)
                 continue
             }
             .SetUp { change, came } => {
+                s.began_voice(change, came is .Ok(_))
                 let reply: data.Reply = try {
                     let done: SetUp = came?
                     s.owner.has_set_up(done, s.now())?

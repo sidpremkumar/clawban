@@ -189,6 +189,15 @@ test "an item's full message is drawn as Markdown, and its links and its code ar
     assert r.shown() == [Place.Page { url: "https://example.com/plan" }, .Link { url: "clawban://card/$card" }]
     for pane in 0..3u32 { r.a.s.on(.Told { key: key.clone(), in_tray: true, what: .Copy { pane } }, mut ui.Cmds.new<In>()) }
     assert r.a.s.outs.len() == 1 && r.a.s.outs[0] is .Copy { text } && text.trim() == "let lamp = 1"
+    // That was in the tray, which isn't on show, so no button of the tab says so until its own code is copied, and then for a moment.
+    r.settle()
+    assert !r.says().contains("Copied") && r.a.s.copied.is_on((key.clone(), true, 1))
+    r.a.s.on(.Told { key: key.clone(), in_tray: false, what: .Copy { pane: 1 } }, mut ui.Cmds.new<In>())
+    r.settle()
+    assert r.says().contains("Copied")
+    r.a.s.on(.Copied { turn: 2 }, mut ui.Cmds.new<In>())
+    r.settle()
+    assert !r.says().contains("Copied")
     // Another zoom lays it out again, and a message that is closed or answered is laid out no more.
     r.a.t = kit.Theme.new(.Light, .Mac, kit.Zoom.nearest(1.5))
     r.settle()
@@ -466,4 +475,44 @@ test "the wheel over the field for an answer moves the inbox, in the tab and in 
     std.test.assert_eq("the tab", (r.a.s.tab.scroll.offset(), r.a.s.tray.scroll.offset()), (30.0, 0.0))
     r.input(.Wheel { x: tray.x + 20.0, y: tray.y + 10.0, dy: 20.0 })
     std.test.assert_eq("the tray", (r.a.s.tab.scroll.offset(), r.a.s.tray.scroll.offset()), (30.0, 20.0))
+}
+
+test "an answer typed for an agent waits while nobody knows yet what it asks, for that agent alone, and says so when it may have arrived" {
+    let waits = card(4, "Moor the ferry", .Some(.Answer))
+    let unknown = data.CardPage { card: data.Card { board_id: id(1), column_id: id(50), created_at: ago(9), updated_at: ago(9), id: id(4), sort_order: json.Order {}, title: "Moor the ferry" }, row: waits.clone() }
+    for restarts in [false, true] {
+        for other_agent in [false, true] {
+            let r = rig([], [waits.clone()])
+            r.asks(waits, request(.Question))
+            r.press("Your answer")
+            r.input(.Commit { text: "The blue one" })
+            r.key(.Enter)
+            assert r.sent().len() == 1
+            if !restarts { let _ = r.a.s.went(1, .Gone(data.Gone { may_have_acted: true })) }
+            let next = r
+            if restarts {
+                let written = next.a.s.unsent()
+                next = rig([])
+                next.a.s.show(.Some(id(2)))
+                next.a.s.bring_back(written)
+                next.a.s.show(.Some(id(1)))
+                next.board([waits.clone()])
+            }
+            next.takes(.Card(unknown.clone()))
+            assert next.a.s.sent.unsent().len() == 1 && !next.says().contains("The blue one")
+            let who = data.CardRow { thread: if other_agent { .Some(base.TextId { text: "t-9" }) } else { waits.thread.clone() }, ..waits.clone() }
+            next.board([who.clone()])
+            next.asks(who, request(.Question))
+            assert next.says().contains("The blue one") == !other_agent && next.a.s.sent.unsent().is_empty() == other_agent
+            assert (other_agent || next.says().contains("It may have been done all the same.")) && next.sent().is_empty()
+        }
+    }
+    for kind in [data.RequestKind.Secret, .Approval, .Link] {
+        let r = rig([], [waits.clone()])
+        r.asks(waits, request(kind))
+        r.a.s.on(.Form { key: agent_key(waits), ask: "r-1", what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up-key" } } } }, mut ui.Cmds.new<In>())
+        assert r.a.s.unsent() == ""
+        r.takes(.Card(unknown.clone()))
+        assert r.a.s.sent.typed.is_empty()
+    }
 }

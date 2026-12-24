@@ -24,9 +24,12 @@ pub fn setting_id(foot: ui.Id, key: str) -> ui.Id {
 /// Left of the send button, which keeps its place: a long name is cut to the room there is. While a picture or a file comes the line says so instead.
 fn Screen.draw_settings(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
     let c = s.talks[s.now]
-    if !c.draft.is_ready() || c.laid_for.w <= 0.0 { return }
+    if c.laid_for.w <= 0.0 { return }
+    // It stays while a picture comes: whoever is being recorded has to be able to stop.
+    kit.composer.draw_voice(mut v, s.voice, t, { what => In.Voice { what } })
+    if !c.draft.is_ready() { return }
     kit.icon_button(mut v, "attach", "Attach files", "paperclip", kit.ButtonLook { tip: "Attach files. They can be dropped or pasted here too." }, t, .Attach)
-    let room = c.laid_for.w - 20.0 - kit.button_width(mut v, "Send", t) - 8.0 - t.icon_button() - 4.0
+    let room = c.laid_for.w - 20.0 - kit.button_width(mut v, "Send", t) - 8.0 - t.icon_button() - 4.0 - kit.composer.voice_width(s.voice, t, 4.0)
     // The last ones are short, so the first takes what they leave.
     for i in 1..c.settings.len() { room -= kit.button_width(mut v, c.settings[i].shown, t, true) + 4.0 }
     for i in 0..c.settings.len() {

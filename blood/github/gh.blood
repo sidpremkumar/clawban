@@ -133,8 +133,7 @@ fn refused(why: str) -> outside.Failed { outside.Failed { fault: .Refused, why: 
 
 /// What was said, cut to what fits in a message.
 fn failed(said: str) -> outside.Failed {
-    let end = said.floor_char_boundary(std.num.min(said.len(), QUOTE))
-    outside.Failed { fault: .Refused, why: "GitHub refused that.", quoted: "${said[..end]}" }
+    outside.Failed { fault: .Refused, why: "GitHub refused that.", quoted: base.start_of(said, QUOTE) }
 }
 
 fn gh(args: Vec<str>, reads: bool, timeout_ms: u64, input: str = "", folder: Option<str> = .None) -> outside.Run {

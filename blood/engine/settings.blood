@@ -35,6 +35,7 @@ priv fn Owner.set(mut o: Owner, key: str, value: str, at: base.Moment) needs { d
     o.revision += 1
     // What a service said was about the settings before.
     if key.starts_with("grafana.") { o.stood.retain({ row => row.service != .Grafana }) }
+    if key == "hex.enabled" { o.stood.retain({ row => row.service != .Hex }) }
     if key == "rex.enabled" {
         o.stood.retain({ row => row.service != .Rex })
         o.needs = []
@@ -152,15 +153,15 @@ priv fn Owner.ready_now(o: Owner) -> Map<str, bool> {
 fn Owner.services(o: Owner) -> Vec<data.ServiceRow> {
     let rex: data.ServiceState = if o.settings.value.rex.value.enabled { .Unchecked } else { .Off }
     let grafana: data.ServiceState = if o.settings.value.grafana.value.url.is_empty() { .Off } else { .Unchecked }
-    let states: Vec<(data.Service, data.ServiceState)> = [(.T3, .Unchecked), (.Rex, rex), (.Linear, .Unchecked), (.Grafana, grafana)]
+    let states: Vec<(data.Service, data.ServiceState)> = [(.T3, .Unchecked), (.Rex, rex), (.Linear, .Unchecked), (.Grafana, grafana), (.Hex, if o.settings.value.hex.value.enabled { .Unchecked } else { .Off })]
     [if service == .Grafana && state != .Off && o.is_token_elsewhere() { data.ServiceRow { service, state: .NeedsSetup, says: if o.confirms_grafana() { "The saved token is used once you confirm its address." } else { "The token was entered for another address. Enter it again to use it here." } } } else if state == .Off { data.ServiceRow { service, state } } else { o.stood.find({ row => row.service == service }) ?? data.ServiceRow { service, state } } for (service, state) in states]
 }
 
-/// What the foot of the sidebar shows.
+/// What the foot of the sidebar shows. Of Hex nothing, unless the user turned it on.
 fn Owner.connections(o: Owner) -> data.Connections {
     let (uses_rex, has_t3): (bool, bool) = (o.settings.value.rex.value.enabled, o.ready.get_cloned_str(data.T3_APP) ?? true)
     let (needs_linear, sync_failed, synced_at): (bool, Option<str>, Option<base.Moment>) = last_sync(o.boards.value)
-    let rows: Vec<data.ServiceRow> = [if row.service == .Linear { data.ServiceRow { synced_at, ..row.clone() } } else { row.clone() } for row in o.services()]
+    let rows: Vec<data.ServiceRow> = [if row.service == .Linear { data.ServiceRow { synced_at, ..row.clone() } } else { row.clone() } for row in o.services() if row.service != .Hex || !(row.state is .Off)]
     data.Connections { rows, offers_rex: o.only_rex && !uses_rex, only_rex: uses_rex && !has_t3, needs_linear, sync_failed, t3: if o.needs_t3() { o.t3 } else { .Fine } }
 }
 
@@ -193,7 +194,7 @@ fn Owner.has_set_up(mut o: Owner, came: SetUp, at: base.Moment) needs { data.Boa
     if came.grafana_for is .Some(address) { o.grafana_for = address.clone() }
     if !came.hooks.is_empty() { o.hooks = came.hooks.clone() }
     if came.tools.len() == 1 && !o.tools.is_empty() {
-        for i in 0..o.tools.len() { if o.tools[i].cli == came.tools[0].cli { o.tools[i] = came.tools[0].clone() } }
+        for i in 0..o.tools.len() { if o.tools[i].cli == came.tools[0].cli && o.tools[i].of == came.tools[0].of { o.tools[i] = came.tools[0].clone() } }
     } else if !came.tools.is_empty() { o.tools = came.tools.clone() }
     let looked: bool = !came.needs.is_empty() && came.needs != o.needs
     if looked { o.needs = came.needs.clone() }
@@ -225,6 +226,6 @@ fn app_done(what: data.AppCommand) needs { outside.RexHooks, outside.Repos } fai
     match what {
         .RexHook { cli, on } => outside.RexHooks.set_hook(cli, on)?
         .Clove { folder, on } => outside.Repos.set_clove(folder, on)?
-        .Set { .. } | .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck { .. } | .T3 { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .Look { .. } | .Open { .. } | .Reread { .. } | .Tools { .. } | .SaveAgain | .AddRepo { .. } | .FindSetting { .. } | .FetchIcon { .. } => fail outside.Failed { fault: .NotReady, why: NOT_YET }
+        .Set { .. } | .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck { .. } | .T3 { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .Look { .. } | .Open { .. } | .Reread { .. } | .Tools { .. } | .SaveAgain | .AddRepo { .. } | .FindSetting { .. } | .FetchIcon { .. } | .Dictate { .. } => fail outside.Failed { fault: .NotReady, why: NOT_YET }
     }
 }

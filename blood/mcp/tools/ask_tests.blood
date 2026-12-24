@@ -54,4 +54,8 @@ test "only a chat with the user asks, and only somebody who is there" {
     assert asks(crewed(), hi, [], .Agent, "t-captain").why.starts_with("That's this chat's own thread")
     // An old message could pass for the answer when its chat can't be read.
     assert does(crewed(), "ask_board_mate", hi).is_no("Couldn't reach \"Garden\"'s captain")
+    // What the app said about it stays apart from Clawban's own words.
+    let unread: Vec<(data.Read, data.Refused)> = [(a_chat("t-captain", .Idle).0, data.Refused { why: "T3 Code says no.", quoted: "sample trouble" })]
+    let no: Did = with_engine(crewed(), a_call("ask_board_mate", hi, .Agent, false), data.Pretend { unread })
+    assert no.why == "Couldn't reach \"Garden\"'s captain: T3 Code says no." && no.quoted == "sample trouble" && no.asks.is_empty()
 }

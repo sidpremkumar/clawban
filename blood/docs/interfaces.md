@@ -433,7 +433,8 @@ folder puts it there and saves it with `Folder.save_noted`, or `scripts/engine/t
 - **Who wrote last?** Each file on the list has a note of its content's hash as an extended attribute, put on the temporary file before
   the rename. A file whose note is missing or doesn't fit was written by somebody else. Then there is a further copy beside the first, and
   the start counts as a first one again if it was `workspace.json`. No copy is ever replaced, and only the user deletes one.
-  `workspace.backup.json` made from an older Clawban's boards has no note either, so with it in their place everything is held again.
+  `workspace.backup.json` made from an older Clawban's boards has no note either, and one made from our own has a note that fits only a backup.
+  So with either in the boards' place everything is held again: what waited in it may have gone out since.
 - A disk that takes no notes: after each save of the boards their hash lies in `workspace.saved`. While it fits, the start is no first one and
   makes no further copy, also when only the settings, a canvas or an icon was changed elsewhere. When it doesn't fit, as after a save that
   was cut off, everything is held again. Health says that the disk is one of these.
@@ -619,6 +620,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | T3 Code, Rex | `outside.Agents` | `t3`, `rex` | `outside.FakeAgents` |
 | What happens in Rex's panes, so that `monitor` looks at once | `outside.RexStirs`, for one listener | `rex`, over `Programs` | `FakeRexStirs` |
 | Trying a key, signing in, how a service stands | `outside.Accounts` | `engine.main`, over `linear`, `github`, `t3` and `rex` | `FakeSystem` |
+| Dictation with Hex, only between the user's two presses | `outside.Dictation`; `rest` gives a recording up when the engine ends | `work`, over `Programs` | a layer in the test |
 | Clawban's hook in the command lines' settings | `outside.RexHooks` | `rex`, over `Others` | `FakeRexHooks` |
 | Restarts of coordinators' sessions | `outside.Restarts` | `engine`, over the data folder | `FakeRestarts` in `crew`'s tests |
 | Linear | `outside.Linear` | `linear` | `FakeLinear` |
@@ -656,6 +658,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
 - One error type for all, `outside.Failed`: its `fault` says whether asking again makes sense, and `Busy` until when.
 - **Nobody writes a file outside Clawban's own folder but through `outside.Others`**: Clove's `t3.json`, the Rex hooks, the command
   lines' tools. `save` makes no folder, or a repository that is gone would come back; `make_folder` does, below one that is there.
+  Hex's MCP server goes into the command lines' files by `save_unlinked`, so through no link, and only at the user's own press.
   `files.Folder` is for our own folder only. Worktrees are git's (`Programs`), and a canvas is drawn by
   the app (`Desktop`) into `renders/` of our own folder. `engine.draw` alone takes it from there to the file that was asked for, and
   refuses one in our own folder, behind a link, or where a file is already: a picture is always a new file. An agent's goes into its
@@ -874,6 +877,8 @@ is in (none when it is set elsewhere) and what its menu offers. The sections sta
   `dismissed.rexBanner`, `.suggestedCaptains`, `panels.captain`, `.card`, `.reviewChat`, `.sidebar` and `zoom`. Their record
   belongs to `mac`, with `json.Kept` and `store` like the others;
 - 3 (`mcpSession…`) the Rust app dropped already.
+
+`hex.enabled` isn't in that list yet: it came with the commit 04779963f on `main`.
 
 A setting changes with `AppCommand.Set { key, value }`,
 and the engine refuses a key without a row or a value that doesn't decode. Only the user changes one (`engine/settings.blood`). It is

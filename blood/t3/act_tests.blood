@@ -99,6 +99,16 @@ test "a message sent past the queue comes next" {
         // It is the first already.
         let first = went(World { pauses: [set("r2", "running")], ..sent() }, BUSY, "t", send("first", .Interrupt))?
         assert kinds(first) == ["run.interrupt"]
+        // One that waited before and begins alike, or says the same, isn't it, however late T3 writes this one down.
+        for before in ["second, but slower", "second"] {
+            let waits = BUSY.replace("first", before)
+            for slow in [false, true] {
+                let pauses: Vec<str> = if slow { [SHOWS.clone(), set("r3", "running")] } else { [set("r3", "running")] }
+                let past = went(World { slow, pauses, ..sent() }, waits, "t", send("second", .Interrupt))?
+                assert past.failed.is_none() && kinds(past) == ["queued-run.reorder", "run.interrupt"]
+                assert commands(past)[1] == "\"beforeRunId\":\"r2\",\"runId\":\"r3\",\"threadId\":\"t\",\"type\":\"queued-run.reorder\""
+            }
+        }
         // An idle thread takes it at once, and one that shows late isn't lost.
         assert went(sent(), "", "thread-sharing", send("Hi", .Interrupt))?.said.len() == 1
         let late = went(sent(), BUSY, "t", send("nowhere to be seen", .Interrupt))?

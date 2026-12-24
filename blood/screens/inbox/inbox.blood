@@ -57,6 +57,7 @@ pub enum In {
     /// What waits for the user, or the message board.
     Page { pick: kit.Pick }
     Crew { what: CrewIn }
+    Copied { turn: u64 }
 }
 
 @derive(Copy, Eq) enum Group { Agents, Minion, Review }
@@ -100,6 +101,8 @@ pub struct Inbox {
     /// What is selected, in the one message `chosen_in`: its item, and whether that is the one in the tray.
     chosen: kit.text.Selection = kit.text.Selection {}
     chosen_in: (str, bool)
+    /// Whose code was copied last, and which of it, counted from 1.
+    copied: kit.Copied<(str, bool, u32)> = kit.Copied.new<(str, bool, u32)>()
     /// The words were laid out again or all taken at once, so where the selected ones are isn't known yet.
     is_stale: bool = false
     /// Where the pointer went down on a link, until it moves away or goes up.
@@ -202,7 +205,7 @@ priv fn Inbox.has(s: Inbox, key: str) -> bool { s.item(key).is_some() || s.agent
 
 /// What is asked there. None too for an agent whose question isn't known here.
 fn Inbox.ask(s: Inbox, key: str) -> Option<screens.sent.Ask> {
-    if s.agent(key) is .Some(card) { return if s.asks.find({ one => one.0 == card.id }) is .Some(it) { screens.sent.ask_of(it.1) } else { .None } }
+    if s.agent(key) is .Some(card) { return if s.asks.find({ one => one.0 == card.id }) is .Some(it) { screens.sent.ask_of(it.1, card.thread) } else { .None } }
     let row = s.item(key)?
     let pick: Option<u64> = if row.item.pick is .Some(at) { .Some(at.to_u64()) } else { .None }
     let all = row.item.options
@@ -269,12 +272,15 @@ priv fn Inbox.is_elsewhere(s: Inbox, key: str) -> bool {
 
 /// Forgets what was typed for a question that doesn't wait any more, and a secret once another form is used.
 priv fn Inbox.forget(mut s: Inbox) {
-    let gone: Vec<str> = [t.key.clone() for t in s.sent.typed if !(s.is_elsewhere(t.key) || t.key == s.crew_key() || (if s.ask(t.key) is .Some(it) { it.id == t.ask && (it.kind == .Secret) == t.secret } else { s.is_unread(t.key) }))]
+    let gone: Vec<str> = [t.key.clone() for t in s.sent.typed if !(s.is_elsewhere(t.key) || t.key == s.crew_key() || s.still_asks(t))]
     s.sent.keep(s.used, { key, _, _ => !gone.contains(key) })
 }
 
-/// Its agent waits, but what it asks isn't here yet.
-priv fn Inbox.is_unread(s: Inbox, key: str) -> bool { if s.agent(key) is .Some(card) { !s.asks.view_of().any({ one => one.0 == card.id }) } else { false } }
+/// Whether that is still asked. While its agent waits and nobody knows yet with what, as after a start or an answer, words for a plain question stay.
+priv fn Inbox.still_asks(s: Inbox, t: screens.sent.Typed) -> bool {
+    if s.ask(t.key) is .Some(it) { return it.is_for(t) }
+    !t.secret && s.agent(t.key) is .Some(card) && screens.sent.name_of(card.thread) == t.who
+}
 
 fn Inbox.key_at(s: Inbox, line: Line) -> str { match line { .Agent { at } => agent_key(s.agents[at]), .Item { at } => item_key(s.rows[at]), _ => "" } }
 
@@ -315,7 +321,8 @@ pub fn Inbox.on(mut s: Inbox, move what: In, mut cmds: ui.Cmds<In>) {
             let i = s.sent.typing(key, row.item.id.text)
             s.sent.typed[i].more = !s.sent.typed[i].more
         }
-        .Told { key, in_tray, what } => s.on_told(key, in_tray, what)
+        .Told { key, in_tray, what } => s.on_told(key, in_tray, what, mut cmds)
+        .Copied { turn } => s.copied.ends(turn)
         .Drawn { what } => s.pages.on(what)
         .Dismiss { key } => if s.item(key) is .Some(row) { s.asks_for(key, .Inbox(.Dismiss { board: row.board, item: row.item.id.clone(), on_own: false })) }
         .Discuss { key } => if s.item(key) is .Some(row) { s.asks_for(key, .Inbox(.Discuss { board: row.board, item: row.item.id.clone(), on: true })) }
