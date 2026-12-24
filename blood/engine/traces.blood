@@ -79,13 +79,15 @@ priv fn Moves.label(m: Moves, card: data.Card) -> str {
 }
 
 /// `text` on one line for a log or a debug text: one helper for both texts. What others wrote goes through here whole, and is cut after it.
-fn clean_line(redactor: keys.Redactor, text: str) -> str { redactor.clean(base.one_line(redactor.clean(seen_in(text)))) }
+/// The redactor has it first as it came, then as a reader sees it, then on its one line.
+fn clean_line(redactor: keys.Redactor, text: str) -> str { redactor.clean(base.in_a_line(redactor.clean(seen_in(redactor.clean(text))))) }
 
-/// `text` as it is seen: also without the characters of no width that [[base.printable]] leaves for emoji and some scripts.
+/// `text` as it is seen: also without the characters of no width that [[base.printable]] leaves for emoji and some scripts. The sign that
+/// begins a terminal's code stays for the redactor, which takes out the whole code.
 priv fn seen_in(text: str) -> str {
     let out: str = ""
-    for c in base.printable(text).chars() {
-        let has_no_width: bool = c == 0xad || c == 0x34f || c == 0x180e || c >= 0x200b && c <= 0x200d || c >= 0x2060 && c <= 0x2064 || c == 0xfeff
+    for c in std.text.join([base.printable(part) for part in text.split("\u{1b}")], "\u{1b}").chars() {
+        let has_no_width: bool = c == 0xad || c == 0x34f || c == 0x180e || c >= 0x200b && c <= 0x200d || c >= 0x2060 && c <= 0x206f || c >= 0xfe00 && c <= 0xfe0f || c == 0xfeff || c >= 0xe0000 && c <= 0xe0fff
         if !has_no_width { std.text.push_char(mut out, c) }
     }
     out
