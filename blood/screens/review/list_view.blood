@@ -43,13 +43,7 @@ priv fn draw_line(mut v: ui.View<ListIn>, s: List, i: u64, t: kit.Theme) {
         }
         .Nothing { repo } => draw_note(mut v, "none-$repo", if s.filter is .Open | .All { "No open pull requests" } else { "Nothing here" }, t)
         .Cut { repo } => draw_note(mut v, "cut-$repo", "GitHub has more open pull requests in this repository than are read here.", t)
-        .Row { at } => {
-            let shown = s.list.shown()
-            // The picked row is drawn out of sight too, for the keyboard, and has no room there.
-            let away = i < shown.first || i >= shown.end
-            let room = ui.Box { h: kit.pt(if away { 0.0 } else { t.scaled(ROW) }), style: v.style(ui.Style { clip_children: away }), pad: if away { ui.Insets.zero() } else { ui.Insets.xy(SIDE, 1.0) } }
-            v.stack(s.all[at].pull.url, room) { mut v => draw_row(mut v, s, s.all[at], t) }
-        }
+        .Row { at } => kit.held(mut v, s.all[at].pull.url, s.list, i, ui.Insets.xy(SIDE, 1.0)) { mut v => draw_row(mut v, s, s.all[at], t) }
     }
 }
 
@@ -63,7 +57,7 @@ fn named(p: data.Pull) -> str { "${if p.title == "" { "" } else { "Pull request 
 priv fn draw_row(mut v: ui.View<ListIn>, s: List, row: data.PullRow, t: kit.Theme) {
     let p: view data.Pull = row.pull
     let url = p.url.clone()
-    v.stack("row", ui.Box { h: .Fill }) { mut v =>
+    v.stack("row", ui.Box { h: kit.pt(t.scaled(ROW) - 2.0) }) { mut v =>
         kit.pressable(mut v, named(p), kit.RowLook { chosen: url == s.picked, help: screens.pulls.about(p, s.now) }, t, .Open { url: url.clone() })
         for (key, by) in [(ui.KeyIn.Up, Step.Up), (.Down, .Down), (.Home, .First), (.End, .Last)] { v.on_key(key, ui.Mods {}, .Move { by }) }
         v.on_key(.Char { ch: 'c' }, ui.Mods { cmd: true }, .Do(.Copy(url.clone())))
