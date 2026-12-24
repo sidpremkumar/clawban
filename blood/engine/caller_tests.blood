@@ -61,6 +61,15 @@ fn started(dir: str, program: str, args: Vec<str>) -> std.sys.IoChild needs { st
     std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })?
 }
 
+/// Why the one at the other end isn't taken for the app's program, "" when nothing speaks against it.
+fn why_not(fd: std.os.Fd, own: Own) -> str needs { Codes } {
+    let token: Vec<u8> = token_of(fd.borrow()) ?? return "macOS names it: no"
+    let code: Vec<u8> = Vec.filled(20, 0)
+    let is_read: bool = Codes.caller(token, std.bytes.of_str(store.INSTALLED), mut code) >= 0
+    let is_same: bool = own.app == .Some(code)
+    if is_read && is_same { "" } else { "hardened and as it was signed: $is_read, the same code as the file: $is_same" }
+}
+
 /// Only a hang takes this long, however busy the Mac is.
 const HANGS_NS: u64 = 30 * SECOND_NS
 
@@ -132,8 +141,9 @@ test "one that becomes the app's program, or leaves it the connection, gets noth
                 defer std.sys.IoChild.abort(move first)
                 wait_for(at.dir.join("ready1")?)?
                 let fd: std.os.Fd = std.sys.Unix.accept(at.listener)?
-                let seen: Option<Peer> = Who.is_there(fd.borrow())
+                let (seen, why): (Option<Peer>, str) = (Who.is_there(fd.borrow()), why_not(fd, own))
                 std.sys.Net.close_quiet(move fd)
+                if why != "" { std.sys.Stdio.eprintln(why) }
                 assert seen is .Some(peer) && peer.program == .Some(.App)
                 let second: std.sys.IoChild = started(at.dir.path(), "/usr/bin/perl", ["-e", PERL, how.clone(), "2"])?
                 defer std.sys.IoChild.abort(move second)

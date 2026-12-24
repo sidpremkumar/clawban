@@ -29,21 +29,22 @@ theirs() {
     tail -1 "$T/heard"
 }
 # macOS's nc is there for several kinds of processor, and an engine reads a file's code for one: that which macOS prefers. Which of them runs is macOS's to
-# say. Ours have one kind only. So this finds how nc has to be started to run as what is read, and `as` is that. Without this it would be refused for another reason.
+# say. Ours have one kind only. `as` is how nc has to be started to run as what is read, and `why` what there is to know when it can't be, or is refused all the same.
 code_of() { codesign -dvvv "$1" 2>&1 | sed -n 's/^CDHash=//p'; }
-as=()
-nc_runs_as_read() {
-    local kind pid same
-    for kind in "" $(lipo -archs /usr/bin/nc); do
+is_hardened() { perl -e 'my $s = pack("L", 0); print syscall(169, 0 + $ARGV[0], 0, $s, 4) ? "unknown" : unpack("L", $s) & 0x10000 ? "yes" : "no"' "$1" 2>/dev/null; }
+as=() why=""
+nc_as_read() {
+    local kind pid same kinds; kinds="$(lipo -archs /usr/bin/nc)"
+    for kind in "" $kinds; do
         as=(); [ -z "$kind" ] || as=(/usr/bin/arch "-$kind")
         rm -f "$T/nc.sock"
         ${as[@]+"${as[@]}"} /usr/bin/nc -l -U "$T/nc.sock" >/dev/null 2>&1 & pid=$!
-        for _ in {1..100}; do [ -S "$T/nc.sock" ] && break; sleep 0.02; done
-        same="$(code_of "+$pid")"
+        for _ in {1..100}; do [ -S "$T/nc.sock" ] && break; kill -0 "$pid" 2>/dev/null || break; sleep 0.02; done
+        same="$(code_of "+$pid")"; why="kinds of processor: $kinds; hardened: $(is_hardened "$pid"); runs as the kind that is read"
         { kill "$pid"; wait "$pid"; } 2>/dev/null
-        [ -n "$same" ] && [ "$same" = "$(code_of /usr/bin/nc)" ] && return
+        [ -n "$same" ] && [ "$same" = "$(code_of /usr/bin/nc)" ] && why="$why: yes" && return
     done
-    echo "STOP  macOS's nc has the kinds $(lipo -archs /usr/bin/nc), and none runs as what is read of its file"; exit 1
+    as=() why="$why: no"
 }
 # tries WHAT DEVELOPMENT RELEASE NAME HOW..: a fresh engine, and beside it a program of that name signed so, or macOS's own. It is taken or refused, or macOS doesn't let it run.
 tries() {
@@ -52,7 +53,7 @@ tries() {
     # An engine doesn't begin where boards were taken away, so each gets a folder nobody had.
     rm -rf "$T/app"; mkdir "$T/app"; data="$T/data$((n += 1))"
     cp build/engine-trial "$T/app/clawban-engine"; sign --options runtime --identifier trial.engine --sign "$cert" "$T/app/clawban-engine"
-    if [ "$5" = nc ]; then by=theirs; nc_runs_as_read; ln -s /usr/bin/nc "$T/app/$name"; else cp build/engine-rounds "$T/app/$name"; sign --identifier "trial.$name" "${@:5}" "$T/app/$name"; fi
+    if [ "$5" = nc ]; then by=theirs; nc_as_read; ln -s /usr/bin/nc "$T/app/$name"; else cp build/engine-rounds "$T/app/$name"; sign --identifier "trial.$name" "${@:5}" "$T/app/$name"; fi
     env -i HOME="$T" CLAWBAN_HOME="$data" "$T/app/clawban-engine" >/dev/null 2>&1 & engine=$!
     for _ in {1..500}; do [ -S "$data/engine.sock" ] && break; sleep 0.02; done
     [ -S "$data/engine.sock" ] || { echo "STOP  the engine doesn't begin"; exit 1; }
@@ -60,7 +61,9 @@ tries() {
     [ $? != 137 ] || said="killed by macOS"
     stop
     case "$said" in *'"Page"'*) said=taken ;; *"take that from this program"*) said=refused ;; esac
-    if [ "$said" = "$wants" ]; then echo "ok    $what: $said"; else echo "FAIL  $what: $(cut -c1-200 <<<"$said") instead of $wants"; failed=1; fi
+    if [ "$said" = "$wants" ]; then echo "ok    $what: $said"; else echo "FAIL  $what: $(cut -c1-200 <<<"$said") instead of $wants"; failed=1; [ $by = ours ] || echo "note  $why"; fi
+    # Refused for its kind, it says nothing of who signed it.
+    [[ $by = ours || "$said" != refused || "$wants" != refused || "$why" = *": yes" ]] || echo "note  $why"
 }
 hard=(--options runtime)
 if [ "$cert" = - ]; then echo "note  an engine for development, everything signed ad hoc"; else echo "note  an engine signed for team $team"; fi
