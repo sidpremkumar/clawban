@@ -20,9 +20,15 @@ pub const BUILD: str = "dev"
     pub notes: Vec<str>
     /// What a `Draw` came to.
     @std.Json(omit_empty: true) pub drawn: Option<Drawn> = .None
+    /// What a `Sweep` came to.
+    @std.Json(omit_empty: true) pub swept: Option<Swept> = .None
     /// `.Some(true)`: this engine only shows what it would do. Nobody was told anything, and nothing outside was changed.
     @std.Json(omit_empty: true) pub dry_run: Option<bool> = .None
 }
+
+/// Worktrees by their paths. Of `unsure` nobody knows whether it went, as no answer came in time: the sweep stopped there.
+@derive(std.Json, Eq) pub struct Swept { pub gone: Vec<str> = [], pub stayed: Vec<Stayed> = [], pub unsure: Option<str> = .None }
+@derive(std.Json, Eq) pub struct Stayed { pub path: str, pub why: str }
 
 /// A canvas as a PNG in a file. `width` and `height` are the page's, `across` and `down` the picture's own pixels.
 @derive(std.Json, Eq) pub struct Drawn {

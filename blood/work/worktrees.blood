@@ -42,15 +42,25 @@ priv fn place_of(given: str) -> Place needs { outside.Programs, std.sys.Fs } fai
     let bare = given.clone()
     while bare.len() > 1 && bare.ends_with("/") { bare = "${bare[..bare.len() - 1]}" }
     let is_link = if (try std.sys.Fs.lstat(bare)) is .Ok(it) { it.kind is .Symlink } else { true }
-    let above = std.path.parent(path) ?? "/"
-    if above.ends_with(".clove") {
-        let beside = "${above[..above.len() - ".clove".len()]}"
-        if real(beside) is .Some(repo) { if !repo.ends_with("/") { return Place { repo: repo.clone(), path, kind: .Clove, is_link } } }
-    }
-    let common = without_newline(said(git(path, ["rev-parse", "--path-format=absolute", "--git-common-dir"]))?)
-    let repo = real(if common.ends_with("/.git") { std.path.parent(common) ?? common } else { common }) ?? common
+    if copied_from(path) is .Some(repo) { return Place { repo: repo.clone(), path, kind: .Clove, is_link } }
+    let repo = project_of(path)?
     if repo == path { fail refused("That is a repository itself, not one of its worktrees.") }
     Place { repo, path, kind: .Git, is_link }
+}
+
+/// The project that a Clove copy lies beside.
+priv fn copied_from(path: str) -> Option<str> needs { std.sys.Fs } {
+    let above = std.path.parent(path) ?? "/"
+    if !above.ends_with(".clove") { return .None }
+    let repo = real("${above[..above.len() - ".clove".len()]}")?
+    if repo.ends_with("/") { .None } else { .Some(repo) }
+}
+
+/// The folder of the project that the worktree or copy at `path` is of, else `path` itself.
+fn project_of(path: str) -> str needs { outside.Programs, std.sys.Fs } fails { outside.Failed } {
+    if copied_from(path) is .Some(repo) { return repo }
+    let common = without_newline(said(git(path, ["rev-parse", "--path-format=absolute", "--git-common-dir"]))?)
+    real(if common.ends_with("/.git") { std.path.parent(common) ?? common } else { common }) ?? common
 }
 
 priv fn listed(repo: str) -> Result<Vec<Listed>, str> needs { outside.Programs } {
@@ -183,7 +193,7 @@ priv fn check(at: Place, why: outside.Going, seen: Seen) -> outside.Worktree nee
     if out.branch.is_none() {
         if (try said(git(at.path, ["symbolic-ref", "--short", "HEAD"]))) is .Ok(name) { out.branch = .Some(name.trim()) }
     }
-    let is_merged = if why is .Merged(known) { is_in_merged(mut out, known) } else { false }
+    let is_merged = match why { .Merged(known) => is_in_merged(mut out, known), .Swept { merged, .. } => is_in_merged(mut out, merged), .GivenUp => false }
     let apart = try is_apart(at)
     if apart is .Err(e) { out.why_not.push("Whose repository it has isn't known: ${words(e)}") }
     let is_alone = if apart is .Ok(yes) { yes } else { true }
@@ -301,15 +311,35 @@ priv fn sized(at: Place, merged: Vec<data.Pull>, seen: Seen) -> outside.Worktree
     let size = said(outside.Run { tool: "du", args: ["-sk", at.path.clone()], timeout_ms: SIZE_MS, reads: true }) ?? ""
     let kb: Option<u64> = try std.num.parse_u64(size.split("\t")[0].trim())
     out.bytes = kb.map({ move kb => kb * 1024 })
+    if out.made_again.is_empty() { return out }
+    let run = outside.Run { tool: "du", args: ["-sk"], timeout_ms: SIZE_MS, reads: true }
+    for one in out.made_again { run.args.push("${at.path}/${one.path}") }
+    // A line each, in the same order.
+    let lines: Vec<str> = [line.clone() for line in (said(run) ?? "").lines()]
+    if lines.len() == out.made_again.len() {
+        for i in 0..lines.len() {
+            let kb: Option<u64> = try std.num.parse_u64(lines[i].split("\t")[0].trim())
+            out.made_again[i].bytes = kb.map({ move kb => kb * 1024 })
+        }
+    }
     out
+}
+
+priv fn is_same_names(a: Vec<str>, b: Vec<str>) -> bool {
+    let (one, other) = (a.clone(), b.clone())
+    one.sort()
+    other.sort()
+    one == other
 }
 
 /// Fails with every reason why it stays. Whoever uses it is one only when `is_left`.
 fn may_go(path: str, why: outside.Going, is_left: bool) -> Place needs { outside.Programs, std.sys.Clock, std.sys.Fs } fails { outside.Failed } {
     let at = place_of(path)?
     let seen = check(at, why, Seen { listed: listed(at.repo), users: users() })
-    // Nobody was asked about these.
-    if !seen.ignored.is_empty() { seen.why_not.push("It holds files that git ignores: ${few(seen.ignored)}") }
+    if why is .Swept { ignored, made_again, .. } {
+        if !is_same_names(ignored, seen.ignored) { seen.why_not.push("The files in it that git ignores aren't those that were shown") }
+        if !is_same_names(made_again, [one.path.clone() for one in seen.made_again]) { seen.why_not.push("Its build folders aren't those that were shown") }
+    } else if !seen.ignored.is_empty() { seen.why_not.push("It holds files that git ignores: ${few(seen.ignored)}") }
     if seen.used_by is .Some(who) { if is_left { seen.why_not.push("$who is using it") } }
     if !seen.why_not.is_empty() { fail refused("The worktree stays. ${std.text.join(seen.why_not, "; ")}.") }
     at
