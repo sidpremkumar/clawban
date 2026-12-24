@@ -39,6 +39,7 @@ pub layer Rex(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mut
         chat(state, secrets, places, pane_of(state, thread) ?? fail unread(thread), most, before)?
     }
     fn threads(project: Option<base.TextId<base.of.Project>>) -> Vec<data.Thread> fails { outside.Failed } { panes(state, secrets)? }
+    fn at_work() -> Vec<outside.AtWork> fails { outside.Failed } { at_work(secrets)? }
     fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } { [] }
     /// What is typed into a pane, Rex doesn't tell.
     fn said(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Typed>> fails { outside.Failed } { [.None for _ in threads] }
@@ -127,7 +128,7 @@ priv fn open(secrets: Shared<std.sync.Mutex<keys.Redactor>>, label: str, window:
     needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
     let there: Option<str> = .None
     try {
-        for (id, name) in sessions(read_rex(secrets, ["ls", "--json"], std.sys.Clock.now() + LOOK_MS * MS)?)? { if name == label && there.is_none() { there = .Some(id.clone()) } }
+        for (id, name) in sessions(read_rex(secrets, ["ls", "--json"], std.sys.Clock.now() + LOOK_MS * MS)?, false)? { if name == label && there.is_none() { there = .Some(id.clone()) } }
     } catch { e => if !(e.fault is .Unreachable | .NotFound) { fail e } }
     let args: Vec<str> = if there is .Some(id) {
         ["--autostart=true", "window", "new", window.clone(), "-s", id.clone(), "-c", folder.clone(), "--shell=none", "--focus=false"]
@@ -266,7 +267,7 @@ fn panes(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<ke
     let until = std.sys.Clock.now() + LOOK_MS * MS
     let all: Vec<(str, str, str, data.Thread)> = []
     let trouble: Option<outside.Failed> = .None
-    for (session, session_name) in sessions(read_rex(secrets, ["ls", "--json"], until)?)? {
+    for (session, session_name) in sessions(read_rex(secrets, ["ls", "--json"], until)?, false)? {
         let hangs = false
         let windows = inspect(secrets, session, false, until) catch { e => {
             trouble = .Some(e)
@@ -295,6 +296,22 @@ fn panes(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<ke
     if trouble is .Some(e) { if all.is_empty() { fail e } }
     all.sort_by_key({ one => (one.0.clone(), one.1.clone(), one.2.clone()) })
     [thread.clone() for (_, _, _, thread) in all]
+}
+
+/// Every pane whose program goes on, whatever it is: a plain shell too. One session, window or pane that can't be read makes all of it fail,
+/// also one that closed since Rex listed it: the next look is without it.
+fn at_work(secrets: Shared<std.sync.Mutex<keys.Redactor>>) -> Vec<outside.AtWork> needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    let until = std.sys.Clock.now() + LOOK_MS * MS
+    let out: Vec<outside.AtWork> = []
+    for (session, name) in sessions(read_rex(secrets, ["ls", "--json"], until)?, true)? {
+        for window in windows(read_rex(secrets, ["session", "inspect", session.clone(), "--json"], until)?, true)? {
+            for block in window.blocks {
+                let program = program_of(secrets, session, block.id, until)?
+                if program.exit.is_none() { out.push(outside.AtWork { folder: program.folder.clone(), title: title_of(block, window, program.folder, name) }) }
+            }
+        }
+    }
+    out
 }
 
 /// The command line that the names around a pane tell of, else Claude Code.
