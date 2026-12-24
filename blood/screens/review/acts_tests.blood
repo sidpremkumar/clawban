@@ -67,6 +67,17 @@ test "words typed while a comment is on its way stay, and so do those of a page 
     assert d.says("Clawban's engine didn't answer. It may have been done all the same. Look on GitHub before you try again.") && d.a.s.has_draft()
 }
 
+test "what the engine says of a comment that isn't on GitHub keeps the words, in a dry run too" {
+    for (why, unsure) in [("GitHub refused it.", false), ("It took too long.", true), ("This is a dry run, so nothing was sent to GitHub.", false)] {
+        let d = read()
+        write(mut d, .Comment, "Nice")
+        d.press("Post Comment")
+        assert asked(mut d).len() == 1 && !d.says("Comment posted.")
+        assert ends(mut d, 1, .Refused(data.Refused { why: why.clone(), may_have_happened: unsure }))
+        assert d.says(why) && d.says("Look on GitHub") == unsure && !d.says("Comment posted.") && d.a.s.acts.comment.text == "Nice" && d.a.s.has_draft()
+    }
+}
+
 test "a reply goes to its own thread, and what was begun for another one waits there" {
     let d = on_files(with_files())
     tell(mut d, .Reply { thread: "t1" })

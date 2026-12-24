@@ -54,7 +54,7 @@ pub fn PullScreen.went(mut s: PullScreen, n: u64, how: data.How) -> bool {
     let (_, key, says) = s.acts.away[i].clone()
     let _ = s.acts.away.try_remove(i)
     let is_unsure = match how { .Done => false, .Refused(it) => it.may_have_happened, .Gone(it) => it.may_have_acted }
-    if s.acts.sent.went(n, how) is .Some(it) && is_unsure { s.acts.sent.fails(key, "${it.why} Look on GitHub before you try again.", it.quoted) }
+    if s.acts.sent.went(n, how) is .Some(it) && is_unsure && !it.why.contains("Look on GitHub") { s.acts.sent.fails(key, "${it.why} Look on GitHub before you try again.", it.quoted) }
     if how is .Done {
         s.acts.done = .Some((key.clone(), says))
         if key == s.acts.to && s.acts.words(key) == "" { s.acts.to = "" }
@@ -108,9 +108,7 @@ fn PullScreen.replies(mut s: PullScreen, thread: str) {
 
 /// After a layout. True when that made a difference to the form on show.
 fn PullScreen.finds_keys<Msg>(mut s: PullScreen, w: ui.Scene<Msg>) -> bool {
-    let decl: view ui.engine.Decl = w.slab.v.decl
-    let form = s.box_id(if s.tab is .Files { .Reply } else { .Comment })
-    let has = if decl.find(form) is .Some(all) && decl.find(w.focused()) is .Some(at) { at.to_u64() > all.to_u64() && at.to_u64() < decl.end[all.to_u64()].to_u64() } else { false }
+    let has = kit.has_focus_in(w, s.box_id(if s.tab is .Files { .Reply } else { .Comment }))
     std.mem.replace(mut s.acts.has_keys, has) != has
 }
 
@@ -130,8 +128,7 @@ fn PullScreen.hears(mut s: PullScreen, field: Field, move heard: kit.composer.He
     if heard is .Escape { cmds.focus(s.box_id(field).child("foot").child(if field == .Comment { "send" } else { "cancel" }).child("press")) }
     let want = match field { .Comment => s.acts.comment.hear(move heard, true), .Reply => s.acts.reply.hear(move heard, true) }
     let text = match field { .Comment => s.acts.comment.text.clone(), .Reply => s.acts.reply.text.clone() }
-    // `set` would make one line of it.
-    if text != s.acts.words(key) { s.acts.sent.typed[s.acts.sent.typing(key, "")].words = ui.TextField { value: move text } }
+    if text != s.acts.words(key) { s.acts.sent.write(key, "", text) }
     if want is .Some(.Send | .Steer) { s.sends(field) }
     s.order()
 }

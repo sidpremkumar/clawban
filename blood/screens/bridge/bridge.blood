@@ -332,8 +332,7 @@ pub fn Bridge.on(mut s: Bridge, move what: In, mut cmds: ui.Cmds<In>) {
 
 /// After a layout. True when it has to be laid out again.
 pub fn Bridge.measured<Msg>(mut s: Bridge, w: ui.Scene<Msg>) -> bool {
-    let decl: view ui.engine.Decl = w.slab.v.decl
-    s.has_keys = if decl.find(s.at) is .Some(all) && decl.find(w.focused()) is .Some(at) { at.to_u64() > all.to_u64() && at.to_u64() < decl.end[all.to_u64()].to_u64() } else { false }
+    s.has_keys = kit.has_focus_in(w, s.at)
     let again = s.list.measured(w, s.list_id())
     if s.is_wide() && s.pane.measured(w, s.pane_id()) { again = true }
     s.show_pages()

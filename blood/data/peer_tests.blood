@@ -244,8 +244,10 @@ test "what is done outside before the answer takes long, and nothing else" {
         .Agent(.Send { thread: thread(), text: "t", deliver: .Steer }), .App(.Tools { cli: .Claude, on: true }), .App(.RexHook { cli: .Claude, on: true }), .App(.Clove { folder: "/w", on: true })
         .App(.ConnectT3), .App(.AddRepo { folder: "/w" })
         .Board(.Sweep { board: board(), picks: [] }), new_board(web), board_edit(web), .Board(.CreateForProject { project: NewProject { name: "Garden" }, name: "Garden", columns: [], edits: [] })
-        .Board(.Edit { board: board(), edits: [mac.clone(), web.clone()] })
+        .Board(.Edit { board: board(), edits: [mac.clone(), web.clone()] }), act(.Comment { text: "t" }), act(.Resolve { thread: "t", resolved: true }), act(.Labels { add: ["a"], remove: [] })
+        act(.Merge { head: "h", method: .Squash, as_admin: false }), act(.Run { action: "a" })
+        act(.Review { head: "h", verdict: .Approve, text: "", comments: [] }), act(.Reply { thread: "t", text: "t" }), act(.Reviewers { add: ["a"], remove: [] }), act(.RerunFailed { check: "c" })
     ]
     for one in long { assert one.takes_long() }
-    for one in [board_edit(mac), .Board(.Edit { board: board(), edits: [web, mac] }), note(), amend(), submit(), new_board(.Name("Garden")), act(.Comment { text: "t" }), .App(.Look { at: .None }), .Agent(.Detach { card: card() }), .Card(.CreateTicket { card: card() })] { assert !one.takes_long() }
+    for one in [board_edit(mac), .Board(.Edit { board: board(), edits: [web, mac] }), note(), amend(), submit(), new_board(.Name("Garden")), .Pull(.Watch { board: board(), pull: "p", thread: .None, why: .None }), .Pull(.Unwatch { board: board(), pull: "p", thread: .None }), .App(.Look { at: .None }), .Agent(.Detach { card: card() }), .Card(.CreateTicket { card: card() })] { assert !one.takes_long() }
 }

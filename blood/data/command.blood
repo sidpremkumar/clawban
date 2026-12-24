@@ -56,8 +56,10 @@ pub fn Command.takes_long(command: Command) -> bool {
         }
         // A project in Linear, an icon from the web, or worktrees.
         .Board(what) => what is .Sweep { .. } || what.asks_first()
+        // The user's words stay in their box until GitHub has them.
+        .Pull(what) => match what { .Act { .. } => true, .Watch { .. } | .Unwatch { .. } => false }
         // The sync makes a ticket later, and the card shows it.
-        .Card(_) | .Mission(_) | .Inbox(_) | .Pull(_) | .Noticed(_) => false
+        .Card(_) | .Mission(_) | .Inbox(_) | .Noticed(_) => false
     }
 }
 
