@@ -1,11 +1,13 @@
 #!/bin/bash
 # Updates by Sparkle in an app without a window (main.blood): what is offered, fetched, refused and put in. All of it is in a folder of its own, with
 # an id, a key and a server on this Mac that are made for the run. Usage: check.sh [--reads]
-# --reads stops before anything is unpacked: Sparkle starts its installer for that.
+# --reads stops before anything is unpacked. For all of it, Sparkle starts its installer, so that needs nobody at the Mac, as for a window
+# (scripts/drive/play.sh), and ONCE, a file that isn't there yet: it is made as that part starts, and nobody starts it twice by mistake.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
 export PATH="$PATH:$HOME/.blood/bin"
 nice blood --db build/db/build build update.trial.main -o build/update-trial || exit 1
+[ build/usage -nt scripts/measure/usage.swift ] || swiftc -O scripts/measure/usage.swift -o build/usage || exit 1
 sparkle="$(pack/sparkle.sh)" || exit 1
 failed=0 id="dev.clawban.blood.updates.$(openssl rand -hex 6)"
 [ ${#id} = 38 ] || exit 1
@@ -18,14 +20,33 @@ left() {
 }
 # Sparkle's own programs of this run, by where they lie: in the app, or in the copy that Sparkle makes of them under the id.
 helpers() { ps -axo pid=,comm= | while read -r pid at; do case "$at" in "$T"/*/Autoupdate | "$T"/*/Updater | "$HOME/Library/Caches/$id"/*/Autoupdate | "$HOME/Library/Caches/$id"/*/Updater) echo "$pid $at" ;; esac; done; }
+# What macOS noted, since the start, of what this run asked leave for. A line that names the run gives a number, and the answer has only that. It
+# ends with 1 when leave was refused or asked for, also by a banner that no process shows, and when the log can't be read.
+leave() {
+    /usr/bin/log show --start "$since" --style compact --predicate 'process == "tccd" OR process == "syspolicyd" OR subsystem == "com.apple.TCC"' >"$T/tcc" 2>&1 || { echo "the system log can't be read: $(tail -1 "$T/tcc")"; return 1; }
+    /usr/bin/python3 -I - "$T/tcc" "$id" "$T" <<'END'
+import re, sys
+lines = open(sys.argv[1], errors="replace").read().splitlines()
+own = sys.argv[2:] + [sys.argv[3].removeprefix("/private")]
+asked = {n for line in lines if any(name in line for name in own) for n in re.findall(r"msgID=([\d.]+)", line)}
+ours = [line for line in lines if any(name in line for name in own) or any(n in asked for n in re.findall(r"msgID=([\d.]+)", line))]
+bad = [line for line in ours if re.search(r"authValue=[01]\b|prompt|den(y|ied)|prevented|refus", line, re.I)]
+print(f"{len(ours)} of {len(lines)} lines name this run, {len(bad)} of them a refusal or a question")
+print(*ours[:60], sep="\n")
+sys.exit(bool(bad))
+END
+}
 end() {
     local code=$? pid at job in
     trap - EXIT INT TERM
     [ -z "${run:-}" ] || kill -9 "$run" 2>/dev/null
     helpers | while read -r pid at; do echo "note  ends Sparkle's $(basename "$at"), $pid"; kill "$pid"; done
     left | sed -n 's/^job //p' | while read -r job; do launchctl remove "$job"; done
-    [ -z "${server:-}" ] || kill "$server" 2>/dev/null
+    for pid in ${server:-} ${watch:-} ${awake:-}; do kill "$pid" 2>/dev/null; done
     sleep 1
+    if leave >"$T/leave"; then sed 's/^/note  leave: /' "$T/leave"; else code=1; echo "STOP  macOS refused or asked for something, or nobody can tell:"; sed 's/^/        /' "$T/leave"; fi
+    # Whoever else works on this Mac starts programs too. They are only named.
+    echo "note  programs that are new since the start, and not this run's: $(ps -axo pid=,comm= | awk 'NR == FNR { had[$1]; next } !($1 in had) { $1 = ""; print }' "$T/before" - | grep -vF "$T/" | sort | uniq -c | sort -rn | awk '{ $1 = $1; print }' | paste -sd ';' -)"
     echo "note  under the id at the end: $(left | tr '\n' ' ')"
     defaults delete "$id" >/dev/null 2>&1
     left | grep -v "^job " | while read -r in; do rm -rf "$in"; done
@@ -37,6 +58,8 @@ end() {
 trap end EXIT; trap 'end 1' INT TERM
 [ -z "$(left)" ] || { echo "FAIL  there is something under $id already"; trap - EXIT; rm -rf "$T"; exit 1; }
 echo "note  under $id at the start: nothing"
+ps -axo pid=,comm= >"$T/before"
+since="$(date '+%Y-%m-%d %H:%M:%S')"
 mkdir "$T/www"
 swift -e 'import CryptoKit
 let key = Curve25519.Signing.PrivateKey()
@@ -87,18 +110,21 @@ what="a feed that was changed after it was signed is refused"; old; "$T/run/It.a
 [ "${1:-}" != --reads ] || exit $failed
 
 # From here on Sparkle's installer runs. All of it ends when somebody touches the Mac, when macOS asks something, or when nothing moves any more.
-idle() { ioreg -c IOHIDSystem -r -d 1 -k HIDIdleTime | awk '/"HIDIdleTime"/ { print int($NF / 1000000000); exit }'; }
 askers() { ps -axo pid=,comm= | grep -E '/(SecurityAgent|UserNotificationCenter|coreautha|universalAccessAuthWarn)$' | sort; }
 stop() { echo "STOP  $*"; sed 's/^/        /' "$T/run/log" 2>/dev/null; end 1; }
-began=$SECONDS asked="$(askers)"
-[ "$(idle)" -ge 120 ] || stop "somebody is at the Mac"
+[ -n "${ONCE:-}" ] && [ ! -e "$ONCE" ] || stop "this part ran already, or ONCE names no file"
+why="$(build/usage may)" || stop "not now: $why"
+date >"$ONCE" || stop "$ONCE can't be written"
+asked="$(askers)"
+caffeinate -d -w $$ & awake=$!
+build/usage touched $$ >"$T/touched" & watch=$!
 calm() {
-    [ "$(idle)" -ge $((SECONDS - began)) ] || stop "somebody touched the Mac"
+    kill -0 "$watch" 2>/dev/null || stop "it may not go on: $(cat "$T/touched")"
     [ "$(askers)" = "$asked" ] || stop "macOS asks something. Nobody has answered it"
     ! grep -qiE "authoriz|not permitted|permission" "$T/run/log" 2>/dev/null || stop "macOS refused something"
 }
 # until_ WHAT COMMAND: waits for it for a minute.
-until_() { local since=$SECONDS; while ! "${@:2}"; do calm; [ $((SECONDS - since)) -lt 60 ] || stop "nothing moves: $1"; sleep 0.1; done; }
+until_() { local from=$SECONDS; while ! "${@:2}"; do calm; [ $((SECONDS - from)) -lt 60 ] || stop "nothing moves: $1"; sleep 0.1; done; }
 gone() { ! kill -0 "$run" 2>/dev/null; }
 said() { grep -q "$1" "$T/run/log" 2>/dev/null; }
 # go COMMAND: a fresh old copy does it, to its end. How it ended is in `how`.
