@@ -14,6 +14,8 @@ fn Window.panel_comes(mut w: Window, on: Option<base.Id<base.of.Board>>) {
     w.picking = .None
     w.panel.left = if on is .Some(id) { w.panel_left(id).value } else { screens.captain.Left {} }
     w.panel.inbox = 0
+    // From its first page on: the inbox can be on show before its next one comes.
+    if on.is_some() { w.inbox.screen.show(on) }
 }
 
 /// After each message: the board's page in the panel, and the chat of whoever it shows then.
@@ -94,9 +96,11 @@ fn draw_inside(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     match w.panel.inside() {
         .Talk(_) => {
             draw_missions(w, t, mut v, false)
-            v.scope("talk", { move it: chat.In => Msg.Chat { it: move it } }) { mut v => w.chats.screen.draw(t, mut v, { mut _v, _item => }) }
+            v.scope("talk", { move it: chat.In => Msg.Chat { it: move it } }) { mut v => w.chats.screen.draw_talk(t, mut v, { mut _v, _item => }) }
+            draw_inbox_tray(w, t, mut v)
+            v.scope("foot", { move it: chat.In => Msg.Chat { it: move it } }) { mut v => w.chats.screen.draw_foot(t, mut v) }
         }
-        .Inbox => kit.empty_state(mut v, "inbox", .Empty, "tray", "The inbox isn't in this version yet", "", t) { _ => }
+        .Inbox => draw_inbox_tab(w, t, mut v)
         _ => kit.empty_state(mut v, "canvas", .Empty, "rectangle.on.rectangle", "Canvases aren't in this version yet", "", t) { _ => }
     }
 }
