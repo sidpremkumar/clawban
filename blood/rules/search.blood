@@ -22,7 +22,7 @@ priv fn search_page(boards: data.Workspace, text: str, seen: data.Seen) -> data.
         let on_it: Vec<u64> = cards.lookup(board.id.text()) ?? []
         let named_so: Option<i64> = if by_words { score(wanted, base.bare(board.name)) } else { .None }
         if named_so is .Some(points) { names.push((points, board_row(boards, board, turns_on(boards, board, on_it)))) }
-        let family: Family = family_of(boards, board)
+        let family: Family = family_of(boards, board, on_it)
         let bare: Vec<(i64, data.CardRow)> = []
         for i in on_it {
             let card: view data.Card = boards.cards[i].value
