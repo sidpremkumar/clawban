@@ -24,28 +24,33 @@ final class PhoneTests: XCTestCase {
     func spot(_ name: String) -> XCUICoordinate { app.buttons[name].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)) }
     func card(_ words: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch }
 
-    /// In the first half second after coming back, iOS hands many taps to no app, and while it still zooms the app open a tap lands
-    /// beside where the button will be. The first one that does come down on the button has to press it, 20 times over, and the taps
-    /// come sooner and later to find it.
+    /// Right after coming back, iOS hands many taps to no app, and while it still zooms the app open a tap lands beside where the
+    /// button will be. One that does come down on the button has to press it, 20 times over; the window notes where, before the app
+    /// decides anything. A second after coming back iOS has no reason left, so from then on every tap has to.
     func testTheFirstTapAfterComingBackCounts() {
         open()
         let fingers = app.otherElements.matching(NSPredicate(format: "identifier BEGINSWITH 'Fingers'")).firstMatch
         spot("Captain").tap()
-        var (came, missed) = (0, 0)
+        var (came, beside, nowhere, late) = (0, 0, 0, 0)
         while came < 20 {
             let name = app.buttons["Board"].isSelected ? "Captain" : "Board", before = fingers.identifier
             XCUIDevice.shared.press(.home)
             app.activate()
-            Thread.sleep(forTimeInterval: Double((came + missed) % 6) * 0.1)
+            let back = Date()
+            Thread.sleep(forTimeInterval: Double((came + beside + nowhere) % 7) * 0.2)
+            let over = Date().timeIntervalSince(back) >= 1
             spot(name).tap()
             let pressed = app.buttons[name].wait(for: \.isSelected, toEqual: true, timeout: 2), after = fingers.identifier
             // "Fingers", how many, and where the last one came down.
             let last = after.split(separator: " ").compactMap { Double($0) }
-            let hit = after != before && last.count == 3 && app.buttons[name].frame.contains(CGPoint(x: last[1], y: last[2]))
-            if hit { came += 1; XCTAssertTrue(pressed, "tap \(came), \(after)") } else { missed += 1 }
-            XCTAssertLessThan(missed, 40, "too few come down on the button for the test to say anything")
+            if after == before { nowhere += 1 }
+            else if last.count == 3 && app.buttons[name].frame.contains(CGPoint(x: last[1], y: last[2])) { came += 1; XCTAssertTrue(pressed, "tap \(came), \(after)") }
+            else { beside += 1 }
+            if over { late += 1; XCTAssertTrue(pressed, "a second after coming back, \(after) after \(before)") }
+            XCTAssertLessThan(beside + nowhere, 40, "too few come down on the button for the test to say anything")
         }
-        print("TAPS \(came) on the button, \(missed) not")
+        XCTAssertGreaterThan(late, 0)
+        print("TAPS \(came) on the button, \(beside) beside it, \(nowhere) to no app; \(late) of all came after a second")
     }
 
     /// The finger stays down for many frames, each of which lays the screen out or finds no room in Metal.
