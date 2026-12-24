@@ -148,3 +148,23 @@ test "a row says its card and its agent, its buttons do what they say, and an em
     for ev in [ui.Input.Move { x: q.x + 5.0, y: q.y + 5.0 }, ui.Input.Down { x: q.x + 5.0, y: q.y + 5.0 }, ui.Input.Up { x: q.x + 5.0, y: q.y + 5.0 }] { r.input(ev) }
     assert r.a.l.outs == [ListOut.Settle { card: "d", is: true }]
 }
+
+test "a picked row that was scrolled out of sight still hears the keys and is still said, in both lists" {
+    // Forty cards with a pull request each, so the rows are the same forty in both.
+    let cards: Vec<Card> = [Card { id: "k$n", title: "Lamp $n.", pulls: [Pull { number: 100 - n, title: "Lamp $n.", url: "u/$n" }] } for n in 0..40]
+    for pulls in [false, true] { for (key, on) in [(ui.KeyIn.Down, 6u64), (.Up, 4), (.Home, 0), (.End, 39)] {
+        let case = "pulls $pulls, to $on"
+        let r = lister()
+        r.opens(if pulls { .None } else { .Some(.Open) }, .None)
+        r.shows([Column { id: "todo", title: "To do", color: kit.white(0.5), cards: [c.clone() for c in cards] }])
+        r.input(.Key { key: .Home })
+        for _ in 0..5 { r.input(.Key { key: .Down }) }
+        let list = r.w.rect_of(r.a.l.rows_id()) ?? ui.Rect.zero()
+        for _ in 0..10 { r.input(.Wheel { x: list.x + 50.0, y: list.y + 100.0, dy: 80.0 }) }
+        std.test.assert_eq("$case: away", r.a.l.picked == 5 && r.a.l.rows.shown().first > r.a.l.stops[5] && r.w.a11y.speak(r.w.focused()).contains("Lamp 5."), true)
+        r.input(.Key { key })
+        let row = r.w.rect_of(r.w.focused()) ?? ui.Rect.zero()
+        std.test.assert_eq("$case: there", r.a.l.picked == on && r.w.focused() == r.a.l.press_id(r.a.l.stops[on]) && r.w.a11y.speak(r.w.focused()).contains("Lamp $on."), true)
+        std.test.assert_eq("$case: in sight", row.h > 10.0 && row.y >= list.y - 1.0 && row.y < list.y + list.h, true)
+    } }
+}

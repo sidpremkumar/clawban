@@ -178,9 +178,10 @@ test "a row that is far higher than guessed keeps the keyboard when it is gone t
         if width < TWO_PANES { assert (r.w.rect_of(r.a.s.row_id(r.a.s.picked)) ?? ui.Rect.zero()).h > 400.0 }
         r.a.s.width = 1600.0 - width
         r.settle()
-        // The row is in another box then, and the keyboard doesn't go there by itself yet.
-        r.does({ mut s, mut cmds => s.to_list(mut cmds) })
         std.test.assert_eq("$case: the other width", r.has_row("Lamp 39."), true)
+        r.key(.Up)
+        std.test.assert_eq("$case: the keys in the other width", r.has_row("Lamp 38."), true)
+        r.key(.Down)
         r.a.t = kit.Theme.new(.Dark, .Mac, if zoom == most { kit.Zoom.actual() } else { most })
         r.settle()
         std.test.assert_eq("$case: the other zoom", r.has_row("Lamp 39."), true)
