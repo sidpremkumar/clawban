@@ -49,6 +49,14 @@ test "each state of T3 Code, of a tool and of a hook says what it is and offers 
     assert std.json.encode(read) == "{\"mcpServers\":{\"clawban\":{\"command\":${std.json.encode<str>("/Apps/My \"Claw\"/bridge")}}}}"
 }
 
+test "the page MCP says that it is being looked at until the engine has answered" {
+    let r = rig()
+    r.go("mcp")
+    assert r.says().contains("Checking")
+    r.page(data.SettingsPage { settings: data.Settings {}, bridge: "/Apps/bridge" })
+    assert !r.says().contains("Checking") && r.says().contains("Copy for Codex")
+}
+
 test "repositories and arguments change their own setting, and a bad argument stays where it was typed" {
     let all = data.Settings {}
     all.rex.value.enabled = true
