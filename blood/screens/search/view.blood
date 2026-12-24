@@ -44,14 +44,14 @@ priv fn draw_line(mut v: ui.View<In>, s: Search, i: u64, t: kit.Theme) {
 fn finds(move what: screens.pick.FindIn) -> In { .Find { what: move what } }
 
 /// The mark before an agent: what it is up to, or how it ended.
-priv fn mark(card: data.CardRow, now: base.Moment) -> (str, kit.Tone) {
+fn mark(card: data.CardRow, now: base.Moment) -> (str, kit.Tone) {
     match card.group(now) {
         .Some(.Failed) => ("xmark.octagon.fill", .Red)
         .Some(.NeedsInput) => ("questionmark.bubble.fill", .Amber)
         .Some(.YourTurn) => ("arrowshape.turn.up.left.fill", .Amber)
         .Some(.Running | .Background) => ("circle.dashed", .Accent)
-        _ => if card.pulls.any({ pull => pull.state is .Merged }) { ("arrow.triangle.merge", .Purple) }
-            else if card.pulls.any({ pull => pull.state is .Open }) { ("arrow.triangle.pull", .Green) }
+        _ => if card.pulls.any({ pull => pull.state is .Open }) { ("arrow.triangle.pull", .Green) }
+            else if card.is_merged() { ("arrow.triangle.merge", .Purple) }
             else if card.agent is .Some(.Completed | .Idle) { ("checkmark.circle", .Green) }
             else { ("circle", .TextDim) }
     }

@@ -311,12 +311,15 @@ pub fn Agent.state(agent: Agent) -> str {
     agent.status.words([pull.value.state for pull in agent.pull_requests], agent.runs_in() == .Rex)
 }
 
+/// What an agent is at once its pull requests are merged.
+pub const MERGED: str = "PR merged"
+
 /// The same for an agent whose pull requests are in these states. While one isn't known, it may be open, so the others don't count as merged.
 pub fn AgentStatus.words(status: AgentStatus, pulls: Vec<Option<PrState>>, in_rex: bool) -> str {
     if status.is_active() { return "Running" }
     let open: u64 = [pull for pull in pulls if pull == .Some(.Open)].len()
     if open > 0 { return if open == 1 { "PR open" } else { "$open PRs open" } }
-    if pulls.any({ pull => pull == .Some(.Merged) }) && !pulls.any({ pull => pull.is_none() }) { return "PR merged" }
+    if pulls.any({ pull => pull == .Some(.Merged) }) && !pulls.any({ pull => pull.is_none() }) { return MERGED }
     match status {
         .Completed | .Idle => "Finished"
         .Failed => "Failed"

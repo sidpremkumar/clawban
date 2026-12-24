@@ -65,7 +65,7 @@ priv fn agent_symbol(group: data.AgentGroup, c: data.CardRow) -> str {
     match group {
         .Failed => "xmark.octagon.fill", .NeedsInput => "questionmark.bubble.fill", .YourTurn => "arrowshape.turn.up.left.fill", .ToReview => "arrow.triangle.pull"
         .Background => "hourglass"
-        _ => if c.pulls.any({ p => p.state is .Merged }) && !c.pulls.any({ p => p.state is .Open }) { "arrow.triangle.merge" } else { "checkmark.circle.fill" }
+        _ => if c.is_merged() { "arrow.triangle.merge" } else { "checkmark.circle.fill" }
     }
 }
 
