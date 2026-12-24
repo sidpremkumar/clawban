@@ -13,11 +13,11 @@ struct Had { thread: str, urls: Vec<str>, own: Option<Vec<str>> }
 
 /// Notes which pull requests there are, and keeps those that appeared on a thread since the last time. What a thread had when it came
 /// onto its card isn't new. When the card's own labels changed, it keeps all of the card's: `label` leaves those out that got labels before.
-fn Watcher.find_new(mut w: Watcher, boards: data.Workspace) {
+fn Watcher.find_new(mut w: Watcher, agents: Vec<OnCard>, boards: data.Workspace) {
     let now_has: Map<str, Had> = Map.new()
-    for on in agents_on(boards) {
+    for on in agents {
         let urls: Vec<str> = [pull.value.url.clone() for pull in on.agent.pull_requests]
-        let own: Option<Vec<str>> = if placed(boards, on.card) is .Some(at) { boards.cards[at.0].value.pr_label_override.clone() } else { .None }
+        let own: Option<Vec<str>> = if on.place is .Some(at) { boards.cards[at.0].value.pr_label_override.clone() } else { .None }
         if w.had.get_view(on.card.text()) is .Some(before) {
             let is_same = before.thread == data.thread_key(on.agent.thread_id)
             for url in urls {
@@ -33,7 +33,7 @@ fn Watcher.find_new(mut w: Watcher, boards: data.Workspace) {
 }
 
 /// Labels what is due, and says when the next try is. One that wasn't read yet waits for that.
-fn Watcher.label(mut w: Watcher, boards: data.Workspace, now: base.Moment) -> Option<base.Moment> needs { data.Engine, Carries } fails { data.Gone } {
+fn Watcher.label(mut w: Watcher, agents: Vec<OnCard>, boards: data.Workspace, now: base.Moment) -> Option<base.Moment> needs { data.Engine, Carries } fails { data.Gone } {
     let next: Option<base.Moment> = .None
     let left: Vec<Label> = []
     for card in boards.cards {
@@ -65,7 +65,7 @@ fn Watcher.label(mut w: Watcher, boards: data.Workspace, now: base.Moment) -> Op
         }
         if known is .Some(pull) && pull.state != .Open { continue }
         // It was there before this Clawban had the folder, so it is the user's to label.
-        if !job.asked && !job.is_chosen && known is .Some(pull) && agents_on(boards).any({ on => on.card == job.card && on.had_before(pull) }) { continue }
+        if !job.asked && !job.is_chosen && known is .Some(pull) && agents.any({ on => on.card == job.card && on.had_before(pull) }) { continue }
         match carry(.Pull(.Act { pull: job.url.clone(), act: .Labels { add: names, remove: [] } })) {
             .Done => {
                 let _ = w.say(.Labelled { card: job.card, pull: job.url.clone(), missing: [] })?

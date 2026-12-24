@@ -288,3 +288,20 @@ test "what the window keeps isn't saved over a file that only iCloud has, and is
         }
     }
 }
+
+test "the note on a file is the SHA-256 of its bytes, however it is asked for" {
+    provide { std.sys.Host, Attributes, outside.CommonCrypto } { provide { outside.AppleHashes } { provide { FileNotes } {
+        let dir = std.r#test.TempDir.with_prefix("noted")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let line = "{\"boards\":[],\"cards\":[],\"schema\":3}\n"
+        // As `shasum -a 256` has them.
+        for (text, known) in [(line.clone(), "59d5d2e37410a25a97b07cbd0d19a6d2ad2bb4b136ea59b175ac340b4719f0d5"), (line.repeat(20_000), "3d75838b98931309f89d7e7958b014d0af2e00d7d0089966a5520329bc3dec07")] {
+            files.Folder.open(dir.path())?.save_noted("workspace.json", text)?
+            let fd = std.sys.Fs.open(dir.join("workspace.json")?, .Read)?
+            defer std.sys.Fs.close_quiet(move fd)
+            // On the file, of the text itself, of a copy of it, and of a part of something longer.
+            let (copy, longer): (Vec<u8>, Vec<u8>) = (std.bytes.of_str(text), std.bytes.of_str("ab${text}cd"))
+            for hash in [files.Notes.read(fd), files.Notes.hash(text), files.Notes.hash(copy), files.Notes.hash(longer[2..longer.len() - 2])] { assert std.enc.hex_str(hash) == known }
+        }
+    } } }
+}

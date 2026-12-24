@@ -23,8 +23,9 @@ fn soft(tone: kit.Tone) -> kit.Srgb { hex(if tone is .Purple { "#B897FF" } else 
 
 /// The name of a board or a card, where it is what the screen is about.
 fn headline(mut v: ui.View<In>, key: str, text: str, w: ui.Sizing, t: kit.Theme) {
-    v.text_box(key, text, w, .Hug, v.style(ui.Style { font: ui.Font.sized(t.scaled(22.0), ui.FACE_BOLD), color: .Some(t.color(.Text)) }))
+    v.text_box(key, text, w, .Hug, big(mut v, t))
 }
+priv fn big(mut v: ui.View<In>, t: kit.Theme) -> ui.StyleId { v.style(ui.Style { font: ui.Font.sized(t.scaled(22.0), ui.FACE_BOLD), color: .Some(t.color(.Text)) }) }
 
 /// "NEEDS YOU".
 fn label(mut v: ui.View<In>, key: str, text: str, ink: ui.Color, t: kit.Theme) {
@@ -81,11 +82,44 @@ fn pull_line(mut v: ui.View<In>, pull: data.Pull, t: kit.Theme) {
     }
 }
 
+/// Over a page that lies over the others: a button that closes it, its title, and what `more` draws at the right.
+@inline
+fn page_bar(mut v: ui.View<In>, title: str, move close: In, t: kit.Theme, more: |mut ui.View<In>| -> ()) {
+    v.row("bar", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)), pad: ui.Insets.xy(8.0, 4.0) }) }) { mut v =>
+        kit.icon_button(mut v, "close", "Close", "xmark", kit.ButtonLook {}, t, move close)
+        kit.one_line(mut v, "title", title, t.strong(mut v, .Body, .Text))
+        more(mut v)
+    }
+    kit.rule(mut v, "rule", t)
+}
+
+/// What went wrong last, or else that nobody answers.
+fn trouble(mut v: ui.View<In>, p: Phone, over: f32) {
+    let (why, tone): (str, kit.Tone) = if p.trouble != "" { (p.trouble.clone(), .RedText) } else if p.is_away { ("$AWAY This is how it was.", .AmberText) } else { return }
+    v.row("trouble", ui.Box { w: .Fill, pad: ui.Insets.xy(SIDE, over) }) { mut v => sentence(mut v, "why", why, tone, p.bars(v.vp().h)) }
+}
+const AWAY: str = "Clawban doesn't answer."
+
+/// The screen without a board: nobody answers, there is none yet, or it is still to come.
+priv fn no_board(mut v: ui.View<In>, p: Phone) {
+    let t = p.bars(v.vp().h)
+    let has_others = !p.boards.boards.is_empty()
+    let (why, title, says): (kit.Why, str, str) = if p.is_away { (.Failed, AWAY, "Your boards show as soon as it does.") }
+        else if p.pages.find(.Boards).is_some() && !has_others { (.Empty, "No boards yet", "Boards you make on your Mac show up here.") }
+        else { (.Loading, "Opening the board", "") }
+    kit.empty_state(mut v, "none", why, "rectangle.split.3x1", title, says, t) { mut v => if has_others { kit.button(mut v, "boards", "Switch Board", kit.ButtonLook {}, t, .Sheet { which: .Some(.Boards) }) } }
+}
+
+/// In place of what nobody answered for.
+fn not_read(mut v: ui.View<In>, p: Phone, what: str) {
+    v.col("away", ui.Box { w: .Fill, h: .Fill }) { mut v => kit.empty_state(mut v, "none", .Failed, "", AWAY, "$what shows as soon as it does.", p.bars(v.vp().h)) { mut _v => } }
+}
+
 /// The box a message is typed in, at the foot of a screen. UIKit's text view lies over its slot; Blood draws what it would say when empty.
 fn composer(mut v: ui.View<In>, p: Phone, hint: str) {
     let t = p.bars(v.vp().h)
     let empty = p.draft().trim_view().is_empty()
-    let high = std.num.max(std.num.min(p.draft_h, t.scaled(120.0)), t.touch())
+    let high = std.num.max(std.num.min(p.draft_h, t.scaled(120.0)), std.num.max(t.touch(), t.font(.Body).effective_pt() * 1.25 + 14.0))
     v.row("composer", ui.Box { w: .Fill, gap: 8.0, align: .End, pad: ui.Insets.xy(12.0, 8.0) }) { mut v =>
         let box_ = v.style(ui.Style { bg: .Some(t.color(.CardHover)), border_w: 1.0, border: .Some(t.color(.CardBorder)), radius: kit.RADIUS_MD })
         v.stack("field", ui.Box { w: .Fill, h: kit.pt(high), style: box_ }) { mut v =>
@@ -134,9 +168,12 @@ pub fn draw(p: Phone, mut v: ui.View<In>) {
                 if p.is_over { draw_over(mut v, p, cramped) }
                 else if p.wall.is_some() { draw_wall(mut v, p, cramped) }
                 else if p.card is .Some(_) && p.open is .Some(page) { draw_card(mut v, p, page, cramped) }
-                else if p.board is .Some(board) {
+                else if p.card is .Some(_) && p.is_away {
+                    page_bar(mut v, "Card", .Back, p.low) { mut _v => }
+                    not_read(mut v, p, "The card")
+                } else if p.board is .Some(board) {
                     if !cramped { header(mut v, p, board, wide, rail) }
-                    if p.trouble != "" { v.row("trouble", ui.Box { w: .Fill, pad: ui.Insets.xy(SIDE, 8.0) }) { mut v => sentence(mut v, "why", p.trouble, .RedText, t) } }
+                    trouble(mut v, p, 8.0)
                     match p.place {
                         .Board => draw_board(mut v, p, board, wide)
                         .Inbox => v.scope("inbox", { move what: screens.bridge.In => In.Bridge { what: move what } }) { mut v => screens.bridge.draw(mut v, "all", p.bridge, t) }
@@ -149,7 +186,7 @@ pub fn draw(p: Phone, mut v: ui.View<In>) {
                             }
                         }
                     }
-                }
+                } else { no_board(mut v, p) }
             }
             if rail && !p.is_over && p.wall.is_none() { draw_rail(mut v, p, r.right) }
         }
@@ -166,13 +203,15 @@ priv const PLACES: [(Place, str, str); 3] = [(.Captain, "Captain", "sparkles"), 
 
 /// The board's name, and under it the three places. The rail has those where there is one.
 priv fn header(mut v: ui.View<In>, p: Phone, board: data.BoardPage, wide: f32, rail: bool) {
-    let t = p.bars(v.vp().h)
+    // A name in the largest text would have room for one letter beside the buttons.
+    let places = p.bars(v.vp().h)
+    let t = p.low
     let bar = v.style(ui.Style { bg: .Some(t.color(.Toolbar)), pad: ui.Insets { left: SIDE, right: SIDE, top: 4.0, bottom: 10.0 } })
     v.col("header", ui.Box { w: .Fill, gap: 8.0, style: bar }) { mut v =>
         v.row("name", ui.Box { w: .Fill, min_h: t.touch(), gap: 9.0, align: .Center }) { mut v =>
             tap(mut v, "switch", "Switch board, current board ${board.board.name}", .Fill, ui.Box { min_h: t.touch(), gap: 9.0, align: .Center }, t, .Sheet { which: .Some(.Boards) }) { mut v =>
                 kit.board_icon(mut v, "icon", .Symbol { name: board.board.symbol.clone() }, t.scaled(24.0), t.color(.Accent))
-                headline(mut v, "words", board.board.name, .Fill, t)
+                kit.one_line(mut v, "words", board.board.name, big(mut v, t))
                 kit.symbol(mut v, "more", "chevron.down", t.icon(.Meta), t.color(.TextDim))
             }
             if rail { return }
@@ -183,7 +222,7 @@ priv fn header(mut v: ui.View<In>, p: Phone, board: data.BoardPage, wide: f32, r
         if rail { return }
         let waiting = p.waiting()
         let chosen: u64 = match p.place { .Captain => 0, .Inbox => 1, .Board => 2 }
-        kit.segmented(mut v, "places", "View", ["Captain", if waiting > 0 { "Inbox $waiting" } else { "Inbox" }, "Board"], chosen, t, { pick => In.Go { place: PLACES[pick.ix].0 } }, wide - 2.0 * SIDE, true)
+        kit.segmented(mut v, "places", "View", ["Captain", if waiting > 0 { "Inbox $waiting" } else { "Inbox" }, "Board"], chosen, places, { pick => In.Go { place: PLACES[pick.ix].0 } }, wide - 2.0 * SIDE, true)
     }
 }
 

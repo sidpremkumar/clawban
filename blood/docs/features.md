@@ -313,7 +313,12 @@ line here is open**, that is until every line says "merged" or "not built".
 | A card's chat on the iPhone has Markdown, links and older entries as the captain's has (A) | 9 | 6b | merged | – |
 | A sheet on the iPhone goes away when it is pulled down (B) | 9 | 6b | merged | – |
 | A chat that can't be read on the iPhone says why and has Try Again (A) | 9 | 6b | merged | 15 / 25 |
-| The line over the iPhone's text box says what the Mac's does: how a run ended, in red when it failed, and how many messages wait (B) | 9 | 6b | not begun | – |
+| The line over the iPhone's text box says what the Mac's does: how a run ended, in red when it failed, and how many messages wait (B) | 9 | 6b | in PR #778 | – |
+| Without an answer from Clawban the iPhone says so, keeps what it had read, and asks again by itself; a board that is gone makes way for the first there is | 9 | 6b | in PR #778 | 70 / 75 |
+| In the largest text, and with long words, the iPhone's screens keep their bars, badges and text box whole | 9 | 6b | in PR #778 | 60 / 50 |
+| On the iPhone a page may copy only after the user's own press in it, and an open page follows the text size (A) | 9 | 6b | in PR #778 | 45 / 35 |
+| The iPhone's Settings have what can be set from the phone, in the place of the page that only says that the connection will be there | 9 | Open | not begun: A | – |
+| An item of the iPhone's Inbox says its question once | 9 | Open | not begun: B | – |
 | The iPhone's connection to a Mac: the app shows made-up data, and Settings only says that the connection will be there | 9 | Open | not begun: A | – |
 | The iPhone app runs on a real phone and goes through TestFlight, which the user does | 9 | Open | not begun: A | – |
 | New Session shows small pictures of the images that go with it, and opens images and videos on a press, as a chat does | 8 | 3b | merged | – |
@@ -326,10 +331,10 @@ line here is open**, that is until every line says "merged" or "not built".
 | Updates: a feed that isn't signed with our key is never taken, however long that lasts. So if the key is ever lost, every copy has to be replaced by hand | 10 | 3b | merged | – |
 | The engine of a release takes its own app and MCP server and nobody else's: `scripts/pack/signed.sh` has passed with programs signed ad hoc, and has to pass with the real certificate | 10 | Open | not begun: A | – |
 | Updates: the whole trial of `scripts/update/check.sh`, the kill between the unpacking and our look included, a build that is taken back while it waits for the app to quit, and a press while Sparkle is busy that leads all the way to the new version. It needs an unlocked Mac that nobody touches. Automatic installs stay off until it has passed | 10 | Open | not begun: A | – |
-| A: a restart, a logout or a shutdown of the Mac goes on by itself once Clawban is gone, and is called off only when the user stays because of unsent words | 10 | 6h | in PR #781 | 60 / 35 |
-| A: what is typed or pressed right before the app quits is with the engine first, which has up to five seconds for it. What the app doesn't hear to be saved by then is named at the next start | 8 | 6h | in PR #781 | 65 / 75 |
-| A: after a fault the app opens again by itself, and when somebody ended it, by force too, it stays closed | 10 | 6h | in PR #781 | 20 / 20 |
-| A: a start that doesn't get the data folder writes nothing in it, and unsent words are kept only in the folder that the app holds | 8 | 6h | in PR #781 | 10 / 35 |
+| A: a restart, a logout or a shutdown of the Mac goes on by itself once Clawban is gone, and is called off only when the user stays because of unsent words | 10 | 6h | in PR #783 | 60 / 35 |
+| A: what is typed or pressed right before the app quits is with the engine first, which has up to five seconds for it. What the app doesn't hear to be saved by then is named at the next start | 8 | 6h | in PR #783 | 65 / 75 |
+| A: after a fault the app opens again by itself, and when somebody ended it, by force too, it stays closed | 10 | 6h | in PR #783 | 20 / 20 |
+| A: a start that doesn't get the data folder writes nothing in it, and unsent words are kept only in the folder that the app holds | 8 | 6h | in PR #783 | 10 / 35 |
 | A quiet look, with nothing half done on the Mac, whether a real restart goes through with Clawban open: with its window open, and with only its item in the menu bar | 12 | Open, the user | not begun: B | – |
 | B: Clawban opened again while the last one is still ending opens once that is gone. Today the press does nothing then | 10 | Open | not begun: B | – |
 | B: going back to an older release after the newer one was withdrawn | 10 | 6h | not built, different on purpose: Clawban never goes back to an older build, and a withdrawn release is mended with a newer one | – |

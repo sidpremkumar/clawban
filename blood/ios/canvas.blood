@@ -51,6 +51,12 @@ fn Phone.take_canvas(mut p: Phone) -> bool {
     true
 }
 
+/// Whether the engine has said what the canvas on screen is, or why there is none.
+priv fn Phone.is_canvas_read(p: Phone) -> bool {
+    let .Some(it) = p.has_canvas.clone() else { return false }
+    p.canvas_read() == .Some(it.0)
+}
+
 /// What the pages want of the app.
 fn Phone.heed_pages(mut p: Phone) {
     let all = std.mem.take(mut p.drawn.outs)
@@ -106,6 +112,7 @@ fn Phone.about_canvas(p: Phone, text: str) -> str {
 priv fn Phone.canvas_title(p: Phone) -> str { if p.canvas is .Some(c) && c.title != "" { c.title.clone() } else { "Canvas" } }
 
 priv fn draw_page(mut v: ui.View<In>, p: Phone) {
+    if p.is_away && !p.is_canvas_read() { return not_read(mut v, p, "The canvas") }
     v.scope("page", { move what: screens.page.In => In.Canvas { what: move what } }) { mut v => screens.page.draw(mut v, "all", p.drawn, p.canvas_title(), p.t) }
 }
 
@@ -117,13 +124,13 @@ fn draw_pane(mut v: ui.View<In>, p: Phone, wide: f32) {
     let t = p.t
     v.rect("gutter", ui.Box { w: kit.pt(GUTTER), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)) }) })
     v.col("pane", ui.Box { w: kit.pt(wide), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Card)) }) }) { mut v =>
-        v.row("title", ui.Box { w: .Fill, min_h: t.touch(), gap: 10.0, align: .Center, pad: ui.Insets { left: 14.0, right: 6.0 } }) { mut v =>
-            kit.symbol(mut v, "icon", "doc.text", t.icon(.Title), soft(.Accent).color())
+        v.row("title", ui.Box { w: .Fill, min_h: p.low.touch(), gap: 10.0, align: .Center, pad: ui.Insets { left: 14.0, right: 6.0 } }) { mut v =>
+            kit.symbol(mut v, "icon", "doc.text", p.low.icon(.Title), soft(.Accent).color())
             v.col("words", ui.Box { w: .Fill, gap: 2.0, pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
-                v.text_box("name", p.canvas_title(), .Fill, .Hug, t.strong(mut v, .Body, .Text))
-                if p.canvas is .Some(c) && c.summary is .Some(says) { v.text_box("about", says, .Fill, .Hug, t.words(mut v, .Meta, .TextDim)) }
+                v.text_box("name", p.canvas_title(), .Fill, .Hug, p.low.strong(mut v, .Body, .Text))
+                if p.canvas is .Some(c) && c.summary is .Some(says) { v.text_box("about", says, .Fill, .Hug, p.low.words(mut v, .Meta, .TextDim)) }
             }
-            kit.icon_button(mut v, "whole", "Open the canvas", "arrow.up.left.and.arrow.down.right", kit.ButtonLook {}, t, .Over { on: true })
+            kit.icon_button(mut v, "whole", "Open the canvas", "arrow.up.left.and.arrow.down.right", kit.ButtonLook {}, p.low, .Over { on: true })
         }
         draw_page(mut v, p)
     }
@@ -131,18 +138,10 @@ fn draw_pane(mut v: ui.View<In>, p: Phone, wide: f32) {
 
 /// Over everything.
 fn draw_over(mut v: ui.View<In>, p: Phone, cramped: bool) {
-    let t = p.t
     v.col("canvas", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        if !cramped {
-            v.row("bar", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)), pad: ui.Insets.xy(8.0, 4.0) }) }) { mut v =>
-                kit.icon_button(mut v, "close", "Close", "xmark", kit.ButtonLook {}, t, .Over { on: false })
-                v.text_box("title", p.canvas_title(), .Fill, .Hug, t.strong(mut v, .Body, .Text))
-                kit.icon_button(mut v, "share", "Share", "square.and.arrow.up", kit.ButtonLook { disabled: p.drawn.web().is_empty() }, t, .Share)
-            }
-            kit.rule(mut v, "rule", t)
-        }
+        if !cramped { page_bar(mut v, p.canvas_title(), .Over { on: false }, p.low) { mut v => kit.icon_button(mut v, "share", "Share", "square.and.arrow.up", kit.ButtonLook { disabled: p.drawn.web().is_empty() }, p.low, .Share) } }
         draw_page(mut v, p)
-        if p.trouble != "" { v.row("trouble", ui.Box { w: .Fill, pad: ui.Insets.xy(SIDE, 4.0) }) { mut v => sentence(mut v, "why", p.trouble, .RedText, t) } }
+        trouble(mut v, p, 4.0)
         composer(mut v, p, p.hint())
     }
 }

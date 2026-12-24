@@ -8,9 +8,8 @@ const MOST_BYTES: u64 = 67_108_864
 const TRIES: u32 = 3
 
 /// The values of `origin` by their names, or when it has none, of another origin that has `telltale`. `.None` when it can't be read.
-fn stored(folder: str, origin: str, telltale: str) -> Option<Map<str, str>> needs { outside.Others } {
-    let records = Records { newest: Map.new() }
-    for file in files_of(folder)? { if file.0 { records.add_log(file.1) } else { records.add_table(file.1) } }
+fn stored(folder: str, origin: str, telltale: str, mut tables: Map<str, Records>) -> Option<Map<str, str>> needs { outside.Others } {
+    let records = records_of(folder, mut tables)?
     let from = origin.clone()
     let all: Vec<(str, str, str)> = []
     for key in records.newest.keys_view() {
@@ -24,18 +23,41 @@ fn stored(folder: str, origin: str, telltale: str) -> Option<Map<str, str>> need
     .Some(out)
 }
 
-/// The bytes of each file with data, and whether it is a log. The app may merge some into a new one meanwhile, so they count only
-/// when the folder still has the same files afterwards.
-priv fn files_of(folder: str) -> Option<Vec<(bool, Vec<u8>)>> needs { outside.Others } {
+/// What all files with data hold. The app may merge some into a new one meanwhile, so it counts only when the folder still has the same
+/// files afterwards. A table is never written again once it is whole, so `tables` has what was read of each, and only those still there.
+priv fn records_of(folder: str, mut tables: Map<str, Records>) -> Option<Records> needs { outside.Others } {
     for attempt in 0..TRIES {
         let names = data_files(folder)
-        let out: Vec<(bool, Vec<u8>)> = []
+        let (all, there): (Records, Vec<str>) = (Records { newest: Map.new() }, [])
         for name in names {
-            if whole("$folder/$name", folder, MOST_BYTES) is .Some(bytes) { out.push((name.ends_with(".log"), bytes)) }
+            let path = "$folder/$name"
+            let .Some(mark) = mark_of(path, folder) else { break }
+            if name.ends_with(".log") {
+                let .Some(bytes) = whole(path, folder, MOST_BYTES) else { break }
+                all.add_log(bytes)
+            } else if !tables.contains(mark) {
+                let .Some(bytes) = whole(path, folder, MOST_BYTES) else { break }
+                // Another one took its place meanwhile.
+                if mark_of(path, folder) != .Some(mark.clone()) { break }
+                let one = Records { newest: Map.new() }
+                one.add_table(bytes)
+                tables.insert(mark.clone(), one)
+            }
+            if tables.get_view(mark) is .Some(one) { all.join(one) }
+            there.push(mark)
         }
-        if out.len() == names.len() && data_files(folder) == names { return .Some(out) }
+        if there.len() == names.len() && data_files(folder) == names {
+            tables.retain { mark, _ => !mark.starts_with("$folder/") || there.contains(mark) }
+            return .Some(all)
+        }
     }
     .None
+}
+
+/// Which file is there now, how long it is and when it was written.
+priv fn mark_of(path: str, under: str) -> Option<str> needs { outside.Others } {
+    let first = (outside.Others.part(path, under, 0, 0) catch { outside.Failed { .. } => .None })?
+    .Some("$path ${first.file} ${first.size} ${first.modified_ns}")
 }
 
 priv fn data_files(folder: str) -> Vec<str> needs { outside.Others } {
