@@ -44,7 +44,7 @@ priv fn check_agent(boards: data.Workspace, command: data.Command, by: data.Call
             check_spots(card_spots(edits), spots(there.t3, there.rex))?
             check_start(.None, aimed(there, edits), how)?
         }
-        .Agent(.ResetLoop { .. } | .Show { .. }) | .Pull(.Act { .. }) => fail no(ONLY_THE_USER)
+        .Agent(.ResetLoop { .. } | .Show { .. } | .LookAgain { .. }) | .Pull(.Act { .. }) => fail no(ONLY_THE_USER)
         // Which kind it is only `t3` knows for sure, and it asks once more: of an approval, a sign-in or a secret it takes the user's word alone.
         .Agent(.Answer { thread, .. }) => {
             if by is .Minion { .. } | .CardAgent { .. } { fail no("Only the captain, a mission's mate or the user's own agent passes on what the user answered.") }
@@ -92,7 +92,7 @@ priv fn is_about(card: data.Card, command: data.Command) -> bool {
         .Agent(what) => match what {
             .Start { card: id, .. } | .Settle { card: id, .. } | .Detach { card: id } | .ResetLoop { card: id } => id == card.id
             .Import { card: id, thread, .. } => id == .Some(card.id) || has_thread(card, thread)
-            .Send { thread, .. } | .Unsend { thread, .. } | .Push { thread, .. } | .Answer { thread, .. } | .Stop { thread } | .Show { thread } | .SetModel { thread, .. } | .Rename { thread, .. } => has_thread(card, thread)
+            .Send { thread, .. } | .Unsend { thread, .. } | .Push { thread, .. } | .Answer { thread, .. } | .Stop { thread } | .Show { thread } | .LookAgain { thread } | .SetModel { thread, .. } | .Rename { thread, .. } => has_thread(card, thread)
             .QuickTask { .. } => false
         }
         .Crew(.Seat { thread: .Some(thread), .. }) => has_thread(card, thread)

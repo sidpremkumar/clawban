@@ -169,7 +169,8 @@ test "an agent gets only what a tool does" {
         .Agent(.Unsend { thread: thread(), message: "m" }), .Agent(.Push { thread: thread(), message: "m", deliver: .Steer }),
         .Agent(.Rename { thread: thread(), title: .None }), .Agent(.Stop { thread: thread() }), .Agent(.Show { thread: thread() }), .Agent(.ResetLoop { card: card() }),
         .Agent(.SetModel { thread: thread(), model: T3Model { model: "m", provider: "p" }, options: [ModelOption { id: "effort", value: "high" }] }),
-        .Agent(.Settle { card: card(), settled: true, remove_worktree: true }),
+        .Agent(.Settle { card: card(), settled: true, remove_worktree: true }), .Agent(.Settle { card: card(), settled: true, remove_worktree: true, keep_forks: true }), .Agent(.LookAgain { thread: thread() }),
+        .Crew(.Tell { board: board(), seat: .Captain, card: .None, text: "t", notes: [], about: [PullNews { pull: "u/7", what: .Merged }] }),
         .Agent(.Import { board: board(), thread: thread(), card: .Some(card()), column: .None, ticket: .None, hands_off: true }),
         .Crew(.Start { board: board(), seat: .MissionMate(mission()), how: start() }),
         .Crew(.Seat { board: board(), seat: .Minion, thread: .None }),
@@ -268,7 +269,7 @@ test "what is done outside before the answer takes long, and nothing else" {
         .Crew(.Start { board: board(), seat: .Captain, how: start() }), .Crew(.Replace { board: board(), seat: .Captain })
         .Canvas(.Draw { board: board(), canvas: canvas(), path: .None, width: 1, scale: 1, pull: .None }), .App(.SignIn), .App(.EndSignIn), .App(.Recheck), .App(.FetchIcon { url: "https://example.com/a.png" }), .App(.SetSecret { name: "n", value: .None })
         .Agent(.Unsend { thread: thread(), message: "m" }), .Agent(.Push { thread: thread(), message: "m", deliver: .Steer }), .Agent(.Answer { thread: thread(), request: "r", picked: [], text: .None }), .Agent(.Stop { thread: thread() })
-        .Agent(.Show { thread: thread() }), .Agent(.SetModel { thread: thread(), model: T3Model { model: "m", provider: "p" } }), .Agent(.Rename { thread: thread(), title: .None }), .Agent(.Settle { card: card(), settled: true, remove_worktree: false }), .Agent(.Detach { card: card() })
+        .Agent(.Show { thread: thread() }), .Agent(.LookAgain { thread: thread() }), .Agent(.SetModel { thread: thread(), model: T3Model { model: "m", provider: "p" } }), .Agent(.Rename { thread: thread(), title: .None }), .Agent(.Settle { card: card(), settled: true, remove_worktree: false }), .Agent(.Detach { card: card() })
         .Agent(.Send { thread: thread(), text: "t", deliver: .Steer }), .App(.Tools { cli: .Claude, on: true }), .App(.RexHook { cli: .Claude, on: true }), .App(.Clove { folder: "/w", on: true })
         .App(.ConnectT3), .App(.AddRepo { folder: "/w" })
         .Board(.Sweep { board: board(), picks: [] }), new_board(web), board_edit(web), .Board(.CreateForProject { project: NewProject { name: "Garden" }, name: "Garden", columns: [], edits: [] })
@@ -278,4 +279,10 @@ test "what is done outside before the answer takes long, and nothing else" {
     ]
     for one in long { assert one.takes_long() }
     for one in [board_edit(mac), .Board(.Edit { board: board(), edits: [web, mac] }), note(), amend(), submit(), new_board(.Name("Garden")), .Pull(.Watch { board: board(), pull: "p", thread: .None, why: .None }), .Pull(.Unwatch { board: board(), pull: "p", thread: .None }), .App(.Look { at: .None }), .Agent(.ResetLoop { card: card() }), .Card(.CreateTicket { card: card() })] { assert !one.takes_long() }
+}
+
+test "a debug text is for the app alone, and what says of a worktree that its forks stay is no in an older message" {
+    assert Call.Read(.Debug(board())).may_come_from(.Some(.App)) && !Call.Read(.Debug(board())).may_come_from(.Some(.Server)) && !Call.Read(.Debug(board())).may_come_from(.None)
+    let old: str = std.json.encode<Command>(.Agent(.Settle { card: card(), settled: true, remove_worktree: true, keep_forks: true })).replace(",\"keep_forks\":true", "")
+    assert !old.contains("keep_forks") && std.json.decode<Command>(old)? == .Agent(.Settle { card: card(), settled: true, remove_worktree: true })
 }
