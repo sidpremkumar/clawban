@@ -99,7 +99,7 @@ for the manifests of three packages and a test that draws every scene. Anyone wh
 | 3 | 1,310 | 1,326 | The scene viewer, `scripts/scenes`, with the files of a measurement it reads, and the conversations in `scripts/samples` |
 | 5 | 67 | 73 | What writes the generated tables, `scripts/tables` |
 | 8 | 471 | 483 | The viewer's scenes of step 8, and the missions in `scripts/samples` |
-| **Total** | **100,703** | **85,866** | |
+| **Total** | **2,228** | **2,278** | |
 
 What a package of step 6 needs more comes from another of its rows. Lines of product it doesn't use are saved, unless a pull request moves them.
 Whoever sees that step 7's packages don't fit says so before the lines are written. The
