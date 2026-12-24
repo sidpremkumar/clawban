@@ -481,7 +481,8 @@ test "a file that can't be copied is said and starts nothing, there are ten at m
     r.a.s.attach(many)
     let outs = r.outs()
     assert outs.len() == 11 && outs[10] == .Say { text: kit.composer.TOO_MANY.clone() }
-    r.a.s.copied(2, .Ok(copy_of("0.pdf")))
+    // The drop had the number before them.
+    r.a.s.copied(3, .Ok(copy_of("0.pdf")))
     r.does(.TakeOut { what: .Picture { ix: 0 } })
     assert r.a.s.outs.any({ one => one is .Box { order: .Forget { path }, .. } && path == copy_of("0.pdf") })
     let _ = r.outs()

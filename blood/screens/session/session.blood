@@ -453,6 +453,7 @@ pub fn Session.attach(mut s: Session, paths: [str]) {
 priv fn Session.takes(mut s: Session, taken: Vec<(u64, str)>, all: u64) {
     for (id, path) in taken { s.outs.push(.CopyFile { id, path: path.clone() }) }
     if taken.len() < all { s.outs.push(.Say { text: kit.composer.TOO_MANY.clone() }) }
+    s.order()
 }
 
 /// Whether file `id` is being copied for this sheet.
