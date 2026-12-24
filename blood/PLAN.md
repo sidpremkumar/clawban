@@ -63,13 +63,13 @@ The last two columns are filled in as each step closes.
 | [3 Board and chat](#3-board-and-chat) | 8,390 | 4,330 | | |
 | [4 Early proofs](#4-early-proofs) | 0 | 0 | 2,361 | 1,093 |
 | [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 6,530 | 4,160 | | |
-| [6 Data, rules and engine](#6-data-rules-and-engine) | 27,100 | 26,300 | | |
+| [6 Data, rules and engine](#6-data-rules-and-engine) | 27,100 | 26,350 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,150 | 4,500 | | |
 | [8 Other Mac screens](#8-other-mac-screens) | 22,700 | 12,600 | | |
 | [9 iPhone](#9-iphone) | 3,000 | 1,000 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 2,000 | 440 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 660 | 0 | | |
-| **Total** | **89,310** | **63,330** | | |
+| **Total** | **89,310** | **63,380** | | |
 
 Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
 and 40,000 stands. Another 250 came from step 8's tests: 125 for measuring only when nobody is at the Mac, and 125 for memory
@@ -203,7 +203,7 @@ The interfaces between steps 6 to 10, fixed first by PR, and the shared layers: 
 
 ### 6 Data, rules and engine
 
-*Budget: 27,100 lines, 26,300 of tests.*
+*Budget: 27,100 lines, 26,350 of tests.*
 
 Records, the domain with its missions, monitor, notify, sync, T3, Rex, Linear, GitHub, Grafana, worktrees. When it joins, the app is
 measured again, against the whole Rust app.

@@ -8,29 +8,44 @@ priv const LINE: f32 = 26.0
 priv const BELOW: f32 = 110.0
 
 pub fn Screen.draw(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
-    let c = s.talks[s.now]
     v.col("chat", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        if s.has_bar { s.draw_header(t, mut v) }
-        v.stack("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            if c.is_empty() { kit.empty_state(mut v, "nothing", if c.opening { .Loading } else { .Empty }, "bubble.left", if c.opening { "Opening the chat" } else { "No messages yet" }, "", t) { _ => } } else {
-                kit.scroll(mut v, "messages", "Chat with ${c.called()}", c.scroll, kit.ScrollLook { bars: s.bars, takes_keys: true }, t, { what => .Scroll { what } }, { mut v, i => s.draw_row(i, t, mut v) })
-            }
-            if !c.scroll.at_end() {
-                v.row("jump", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets { right: 14.0, bottom: 10.0 } }) { mut v =>
-                    kit.icon_button(mut v, "latest", "Jump to latest", "arrow.down", kit.ButtonLook { kind: .Plain, on: .Some(true) }, t, .Latest)
-                }
-            }
-        }
-        let form = !c.has_box()
-        if c.running || !c.note.is_empty() {
-            v.row("line", ui.Box { w: .Fill, h: kit.pt(LINE), gap: kit.SPACE_SM, align: .Center, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
-                if c.running { kit.spinner(mut v, "works", .Blue, 10.5) }
-                v.text("note", if c.running { "${c.who} is working…" } else { c.note }, t.words(mut v, .Meta, if c.running { .Blue } else { .TextFaint }))
-            }
-        }
-        if form { s.draw_form(t, mut v) } else { s.draw_box(t, mut v) }
-        if !c.sel.is_empty() { v.key(.Char { ch: 'c' }, ui.Mods { cmd: true }, .CopySelected) }
+        s.fill_talk(t, mut v)
+        s.fill_foot(t, mut v)
     }
+}
+
+/// What was said, and in `draw_foot` the box or the question in its place: together they are `draw`.
+pub fn Screen.draw_talk(s: Screen, t: kit.Theme, mut v: ui.View<In>) { v.col("chat", ui.Box { w: .Fill, h: .Fill }) { mut v => s.fill_talk(t, mut v) } }
+pub fn Screen.draw_foot(s: Screen, t: kit.Theme, mut v: ui.View<In>) { v.col("chat", ui.Box { w: .Fill, h: .Hug }) { mut v => s.fill_foot(t, mut v) } }
+
+/// Whether the box is there, and not a question in its place.
+pub fn Screen.has_box(s: Screen) -> bool { s.talks[s.now].has_box() }
+
+priv fn Screen.fill_talk(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
+    let c = s.talks[s.now]
+    if s.has_bar { s.draw_header(t, mut v) }
+    v.stack("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        if c.is_empty() { kit.empty_state(mut v, "nothing", if c.opening { .Loading } else { .Empty }, "bubble.left", if c.opening { "Opening the chat" } else { "No messages yet" }, "", t) { _ => } } else {
+            kit.scroll(mut v, "messages", "Chat with ${c.called()}", c.scroll, kit.ScrollLook { bars: s.bars, takes_keys: true }, t, { what => .Scroll { what } }, { mut v, i => s.draw_row(i, t, mut v) })
+        }
+        if !c.scroll.at_end() {
+            v.row("jump", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets { right: 14.0, bottom: 10.0 } }) { mut v =>
+                kit.icon_button(mut v, "latest", "Jump to latest", "arrow.down", kit.ButtonLook { kind: .Plain, on: .Some(true) }, t, .Latest)
+            }
+        }
+    }
+    if !c.sel.is_empty() { v.key(.Char { ch: 'c' }, ui.Mods { cmd: true }, .CopySelected) }
+}
+
+priv fn Screen.fill_foot(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
+    let c = s.talks[s.now]
+    if c.running || !c.note.is_empty() {
+        v.row("line", ui.Box { w: .Fill, h: kit.pt(LINE), gap: kit.SPACE_SM, align: .Center, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
+            if c.running { kit.spinner(mut v, "works", .Blue, 10.5) }
+            v.text("note", if c.running { "${c.who} is working…" } else { c.note }, t.words(mut v, .Meta, if c.running { .Blue } else { .TextFaint }))
+        }
+    }
+    if c.has_box() { s.draw_box(t, mut v) } else { s.draw_form(t, mut v) }
 }
 
 priv fn Screen.draw_header(s: Screen, t: kit.Theme, mut v: ui.View<In>) {

@@ -14,6 +14,7 @@ pub enum Msg {
     Side { what: sidebar.In }
     Bridge { what: screens.bridge.In }
     Missions { what: screens.missions.In }
+    Inbox { what: screens.inbox.In }
     /// A number key, which answers the question on show.
     MissionKey { key: ui.KeyIn, mods: ui.Mods, down: bool }
     /// A line of the item in the menu bar.
@@ -62,10 +63,11 @@ pub struct Mac {
     notice: str = ""
 }
 
-fn Mac.work(a: Mac) -> recover.Work { recover.Work { chats: a.window.chats.unsent() } }
+fn Mac.work(a: Mac) -> recover.Work { recover.Work { chats: a.window.chats.unsent(), inbox: a.window.inbox.screen.unsent() } }
 
 fn Mac.restore(mut a: Mac, move back: recover.Start) {
     a.window.chats.bring_back(back.work.chats)
+    a.window.inbox.screen.bring_back(back.work.inbox)
     a.notice = back.notice.clone()
 }
 
@@ -83,13 +85,17 @@ priv fn Mac.tell(mut a: Mac, move title: str, mut cmds: ui.Cmds<Msg>) {
 
 priv fn Mac.set_theme(mut a: Mac) {
     a.theme = kit.Theme.new(kit.Look.of(a.menu.mode, a.system.dark), .Mac, a.menu.zoom, a.system.contrast)
+    if a.open { a.window.inbox.screen.dress(a.theme) }
 }
 
 priv fn Mac.show(mut a: Mac, move toast: kit.Toast, mut cmds: ui.Cmds<Msg>) { let _ = a.toasts.show(move toast, mut cmds, { what => .Toasts { what } }) }
 
 /// The window is there again, with what the chat had in it.
 fn Mac.reopen(mut a: Mac) {
-    if !a.open { a.window.shows_chat(true) }
+    if !a.open {
+        a.window.shows_chat(true)
+        a.window.inbox.screen.dress(a.theme)
+    }
     a.open = true
 }
 
@@ -168,6 +174,7 @@ impl shell.App<Win, Msg> for Mac {
         a.window.bridge.width = a.window.panel.room
         a.window.missions.screen.room = size.h - kit.TOP_BAR
         if a.window.chats.thread is .Some(_) { a.window.chats.screen.prepare(a.window.panel.room_width(), a.theme, measure, stops) }
+        a.window.lay_inbox(a.theme, measure)
     }
 
     fn draw(a: Self, win: Win, mut v: ui.View<Msg>) {
@@ -178,7 +185,7 @@ impl shell.App<Win, Msg> for Mac {
         }
     }
 
-    fn typed(_a: Self, _win: Win, slot: u32, move heard: kit.composer.Heard) -> Option<Msg> { .Some(.Chat { it: .Typed { slot, heard: move heard } }) }
+    fn typed(_a: Self, _win: Win, slot: u32, move heard: kit.composer.Heard) -> Option<Msg> { .Some(if slot == SLOT { .Inbox { what: .Crew { what: .Typed { heard: move heard } } } } else { .Chat { it: .Typed { slot, heard: move heard } } }) }
 
     fn update(mut a: Self, msg: Msg, mut cmds: ui.Cmds<Msg>) {
         a.changes += 1
@@ -190,6 +197,7 @@ impl shell.App<Win, Msg> for Mac {
                 a.window.side.bars = is.bars
                 a.window.bridge.bars = is.bars
                 a.window.missions.screen.bars = is.bars
+                a.window.inbox.screen.bars = is.bars
                 a.window.chats.screen.set_bars(is.bars)
                 a.set_theme()
                 a.tell(std.mem.replace(mut a.notice, ""), mut cmds)
@@ -208,6 +216,7 @@ impl shell.App<Win, Msg> for Mac {
             .Captain => a.window.panel.toggle()
             .Bridge { what } => a.ask_bridge(mut cmds) { mut s, mut asked => s.on(what.clone(), mut asked) }
             .Missions { what } => a.on_missions(what.clone(), mut cmds)
+            .Inbox { what } => a.on_inbox(what.clone(), mut cmds)
             .MissionKey { key, mods, down } => a.window.missions.screen.key(key, mods, down)
             .Tray { what } => a.on_tray(what, mut cmds)
             .Quick { it } => a.on_quick(it, mut cmds)
@@ -231,6 +240,7 @@ impl shell.App<Win, Msg> for Mac {
                 a.window.side.now = at
                 a.window.count_waiting()
                 a.window.panel.now = at
+                a.window.inbox.screen.look(at)
                 a.window.bridge.look(at)
             }
             // It only wakes the loop: `main` reads the clock.
@@ -242,6 +252,7 @@ impl shell.App<Win, Msg> for Mac {
             .Closed => {
                 a.open = false
                 a.window.shows_chat(false)
+                a.window.inbox.screen.leave()
             }
             .Reopened => a.reopen()
             .Link { url } => {
@@ -261,6 +272,8 @@ impl shell.App<Win, Msg> for Mac {
         if unmade != "" { a.not_yet(unmade, mut cmds) }
         let unready = a.window.heed_missions()
         if unready != "" { a.not_yet(unready, mut cmds) }
+        let unopened = a.window.heed_inbox()
+        if unopened != "" { a.not_yet(unopened, mut cmds) }
         if a.window.arrive() is .Some(toast) { a.show(toast, mut cmds) }
         if a.window.side.on is .Bridge && !(on is .Bridge) { a.show_bridge(mut cmds) }
         let later = a.window.heed_panel()
@@ -310,6 +323,7 @@ impl shell.App<Win, Msg> for Mac {
         if a.window.side.on is .Bridge && a.window.bridge.measured(scene) { moved = true }
         if a.window.has_missions() && a.window.missions.screen.measured(scene, now_ns) { moved = true }
         if a.window.chats.screen.laid_out(scene) { moved = true }
+        if a.window.inbox.screen.measured(scene, now_ns) { moved = true }
         // The view came to where older entries are to be read.
         let had = a.window.orders.len()
         a.window.heed_chat(a.window.chats.screen.take())
@@ -319,7 +333,7 @@ impl shell.App<Win, Msg> for Mac {
     }
 
     /// The engine gets what a frame asked for only after the loop's wait, so there is none then. The loop takes each moment only once.
-    fn due(a: Self) -> Option<u64> { if !a.window.orders.is_empty() { .Some(a.window.asked) } else if a.window.has_missions() { a.window.missions.screen.next_due() } else { .None } }
+    fn due(a: Self) -> Option<u64> { if !a.window.orders.is_empty() { .Some(a.window.asked) } else if a.window.has_missions() && a.window.missions.screen.next_due() is .Some(at) { .Some(at) } else { a.window.inbox.screen.next_due() } }
 }
 
 extern service Live {
