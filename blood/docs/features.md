@@ -38,13 +38,13 @@ line here is open**, that is until every line says "merged".
 | The program keeps the MCP server running | 6 | 6a, right after the program | merged | 10 / – |
 | An engine says which starts of agents the one before it left unfinished | 6 | 6a | merged | 74 / 44 |
 | The small jobs around Rex, and ending the tokens of panes that are gone | 6 | 6a | not begun | – |
-| The page of a canvas that an agent publishes is kept, or the change is refused | 7 | 6h | in PR #NNN | 40 / 45 |
-| A chat is read by the engine, for the app and for the agents' tools, and agents get only the chats that are theirs | 7 | 6h | in PR #NNN | 25 / 45 |
-| An agent opens Clawban at a board or card, without the user losing what they are writing | 7 | 6h | in PR #NNN | 75 / 105 |
-| Each pane in Rex has a token of its own for the MCP server | 7 | 6h | in PR #NNN | – |
-| The MCP server that ships has its 55 tools, each for whoever may use it, and refused ones are in the log | 7 | 6h | in PR #NNN | 90 / 390 |
-| A tool says so when nothing really happened because of a dry run: starting, messages, settling, and setting up a board | 7 | 6h | in PR #NNN | 20 / 65 |
-| A tool that takes long tells the agent so before the agent's own program gives up waiting | 7 | 6h | in PR #NNN | 20 / 25 |
+| The page of a canvas that an agent publishes is kept, or the change is refused | 7 | 6h | in PR #729 | 40 / 45 |
+| A chat is read by the engine, for the app and for the agents' tools, and agents get only the chats that are theirs | 7 | 6h | in PR #729 | 25 / 45 |
+| An agent opens Clawban at a board or card, without the user losing what they are writing | 7 | 6h | in PR #729 | 75 / 105 |
+| Each pane in Rex has a token of its own for the MCP server | 7 | 6h | in PR #729 | – |
+| The MCP server that ships has its 55 tools, each for whoever may use it, and refused ones are in the log | 7 | 6h | in PR #729 | 90 / 390 |
+| A tool says so when nothing really happened because of a dry run: starting, messages, settling, and setting up a board | 7 | 6h | in PR #729 | 20 / 65 |
+| A tool that takes long tells the agent so before the agent's own program gives up waiting | 7 | 6h | in PR #729 | 20 / 25 |
 | The chat | 8 | 3b | merged | – |
 | The captain's panel: starting, replacing and picking a captain, and how full its chat is | 8 | 3c | merged | – |
 | The captain's chat: messages that wait, and links that open | 8 | 3b | merged | 400 / 150, with the next one |
