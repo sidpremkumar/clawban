@@ -179,7 +179,7 @@ test "a new board starts with its labels when it has agents" {
 
 test "whether the GitHub CLI can be used is said, and that nothing is labelled until it can" {
     let until = "PRs aren't labelled until gh is installed and signed in."
-    for (why, says) in [("The GitHub CLI (gh) isn't signed in.", "Not signed in: run gh auth login"), ("gh isn't installed where Clawban looks for it.", "gh isn't installed")] {
+    for (why, says) in [(data.GH_SIGNED_OUT.clone(), "Not signed in: run gh auth login"), (data.not_installed("gh"), "gh isn't installed")] {
         let r = rig_labels([], .Err(why.clone()))
         assert r.says().contains("GitHub CLI") && r.says().contains(says) && r.says().contains(until)
     }

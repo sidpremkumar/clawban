@@ -546,8 +546,8 @@ priv fn Screen.hears_bars(mut s: Screen, mut cmds: ui.Cmds<In>) {
             .CopyCard { card } => if s.row(card) is .Some(row) { s.outs.push(.Copy { text: row.issue_url.clone() ?? first_pull(row) ?? "clawban://card/$card" }) }
             // What comes of it shows on the cards like any other look at GitHub.
             .Refresh => if s.page is .Some(page) { let _ = s.asks(.App(.Reread { board: .Some(page.board.id) })) }
-            .Labels { url } => if is_web(url) { s.outs.push(.Labels { pull: url.clone() }) }
-            .Label { url, name, on } => if is_web(url) && !s.list.labelling.contains(url) {
+            .Labels { url } => if repo_of(url) != "" { s.outs.push(.Labels { pull: url.clone() }) }
+            .Label { url, name, on } => if repo_of(url) != "" && !s.list.labelling.contains(url) {
                 let act: data.PullAct = .Labels { add: if on { [name.clone()] } else { [] }, remove: if on { [] } else { [name.clone()] } }
                 s.labels.push((s.asks(.Pull(.Act { pull: url.clone(), act })), url.clone()))
                 s.list.labelling.push(url.clone())

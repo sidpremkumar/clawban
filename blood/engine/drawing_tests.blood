@@ -64,7 +64,7 @@ priv fn drawing(play: Play) -> Came needs { std.sys.Fs, std.sys.Random } fails {
     let what: data.CanvasCommand = .Draw { board: HOME, canvas: canvas.id.clone(), path, width: 800, scale: 2, pull: play.pull.clone(), part: .Some(PART), theme: .Light, into: play.into.clone() ?? [] }
     let came: Result<data.Drawn, outside.Failed> = provide { outside.FakeSystem(system), outside.FakeGitHub(known), Passed(known) } {
         provide { DrawsIt(play.bytes.clone(), play.late, wishes, system, if play.is_taken { play.at.clone() } else { "" }) } {
-            if play.is_gone { provide { Moved } { try draw(home, "/private/etc", canvas, "<p>", what, play.into.is_none()) } } else { provide { Plain } { try draw(home, "/private/etc", canvas, "<p>", what, play.into.is_none()) } }
+            if play.is_gone { provide { Moved } { try draw(home, "/private/etc", canvas, what, play.into.is_none()) } } else { provide { Plain } { try draw(home, "/private/etc", canvas, what, play.into.is_none()) } }
         }
     }
     let (drawn, why): (Option<data.Drawn>, str) = match came { .Ok(made) => (.Some(made.clone()), ""), .Err(e) => (.None, in_words(e)) }
@@ -85,7 +85,7 @@ test "a picture goes to its file and onto the pull request, and nothing stays am
         assert first.why == "" && first.drawn == .Some(data.Drawn { across: 1600, bytes: 26, down: 900, height: 450, path: TO, posted: .Some("1 asked"), width: 800 })
         assert first.file == .Some(png.clone()) && first.left == 0 && first.github == ["github.picture u/7 Plan false"]
         // The selector goes on as it came, as a value of its own.
-        assert first.wishes.len() == 1 && first.wishes[0] is .Draw { html, part, theme, width: 800, scale: 2, .. } && html == "<p>" && part == .Some(PART) && theme == .Light
+        assert first.wishes.len() == 1 && first.wishes[0] is .Draw { board, canvas, part, theme, width: 800, scale: 2, .. } && board == HOME && canvas.text == "plan" && part == .Some(PART) && theme == .Light
         // The Mac's own two links count as what they lead to, and no other name does.
         for (to, at) in [("/tmp/x.png", "/private/tmp/x.png"), ("/var/tmp/x.png", "/private/var/tmp/x.png"), ("/tmpx/x.png", "/tmpx/x.png"), ("/etc/x.png", "/etc/x.png")] {
             let came: Came = drawing(Play { to: .Some(to.clone()), at: at.clone(), bytes: png.clone() })?
