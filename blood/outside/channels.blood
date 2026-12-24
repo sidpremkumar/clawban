@@ -1,0 +1,53 @@
+/// Bounded duplex stdio channel boundary (`outside.Channels`), dry-run & HTTP redirect hygiene.
+namespace outside
+
+pub const MAX_CHANNEL_BYTES: u64 = 1_048_576
+pub const DEFAULT_CHANNEL_MS: u64 = 10_000
+@derive(Eq) pub struct ChannelOpen { pub server: str, pub program: str, pub args: Vec<str> = [], pub cwd: str = "", pub env: Vec<(str, str)> = [], pub approved: bool = false, pub max_bytes: u64 = MAX_CHANNEL_BYTES, pub timeout_ms: u64 = DEFAULT_CHANNEL_MS }
+@derive(Copy, Eq) pub struct ChannelProc { pub handle: u64, pub pid: u32 }
+
+pub shareable service Channels {
+    fn open(spec: ChannelOpen) -> ChannelProc fails { Failed };
+    fn send(handle: u64, frame: str, timeout_ms: u64) fails { Failed };
+    fn recv(handle: u64, timeout_ms: u64, max_bytes: u64) -> Option<str> fails { Failed };
+    fn cancel(handle: u64);
+    fn close(handle: u64);
+}
+
+pub fn is_loopback_url(url: str) -> bool { url.starts_with("http://127.0.0.1:") || url.starts_with("http://127.0.0.1/") || url.starts_with("http://[::1]:") }
+pub fn has_auth_header(headers: Vec<Header>) -> bool { headers.any({ h => let n = std.text.lower(h.name); n == "authorization" || n == "cookie" || n == "x-api-key" || n == "x-auth-token" }) }
+
+pub fn dry_run_channel_open(spec: ChannelOpen) fails { Failed } {
+    if !spec.approved { fail Failed { fault: .Refused, why: "MCP server ${spec.server} has not been approved." } }
+    if !spec.program.starts_with("/") || spec.program.contains("..") || spec.program.contains("\0") { fail Failed { fault: .DryRun, why: "Dry run requires an approved absolute MCP path." } }
+}
+
+pub fn check_mcp_http(request: Request, is_dry_run: bool) fails { Failed } {
+    if request.redirects > 0 && (has_auth_header(request.headers) || request.method != "GET") { fail Failed { fault: .Refused, why: "Authenticated or POST MCP HTTP requests must use redirects: 0." } }
+    if is_dry_run && !is_loopback_url(request.url) { fail Failed { fault: .DryRun, why: "Dry run outbound MCP HTTP only connects to loopback synthetic servers." } }
+}
+
+pub layer DryRunChannels: Channels needs { Channels } {
+    fn open(spec: ChannelOpen) -> ChannelProc fails { Failed } { dry_run_channel_open(spec)?; Channels.open(spec)? }
+    fn send(h: u64, frame: str, ms: u64) fails { Failed } { Channels.send(h, frame, ms)? }
+    fn recv(h: u64, ms: u64, max_bytes: u64) -> Option<str> fails { Failed } { Channels.recv(h, ms, max_bytes)? }
+    fn cancel(h: u64) { Channels.cancel(h) }
+    fn close(h: u64) { Channels.close(h) }
+}
+
+pub struct FakeChannelState { pub opened: Vec<str> = [], pub sent: Vec<str> = [], pub replies: Vec<str> = [], pub cancelled: u32 = 0, pub closed: u32 = 0 }
+pub layer FakeChannels(state: Shared<std.sync.Mutex<FakeChannelState>>): Channels {
+    fn open(spec: ChannelOpen) -> ChannelProc fails { Failed } {
+        if !spec.approved { fail Failed { fault: .Refused, why: "MCP server ${spec.server} has not been approved." } }
+        let id = Shared.with_mutex(state) { mut s => s.opened.push("${spec.server}:${spec.program}"); s.opened.len() }
+        ChannelProc { handle: id, pid: 1000 + id.to_u32() }
+    }
+    fn send(_h: u64, frame: str, _ms: u64) fails { Failed } { Shared.with_mutex(state) { mut s => s.sent.push(frame.clone()) } }
+    fn recv(_h: u64, _ms: u64, max_bytes: u64) -> Option<str> fails { Failed } {
+        let next: Option<str> = Shared.with_mutex(state) { mut s => try s.replies.remove(0) }
+        if next is .Some(t) && t.len() > max_bytes { fail Failed { fault: .Refused, why: "MCP frame exceeds byte limit." } }
+        next
+    }
+    fn cancel(_h: u64) { Shared.with_mutex(state) { mut s => s.cancelled += 1 } }
+    fn close(_h: u64) { Shared.with_mutex(state) { mut s => s.closed += 1 } }
+}

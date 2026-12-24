@@ -19,6 +19,10 @@ pub linear struct GraphOwner {
     priv learn_state: data.LearnState
     priv active_capsule: Option<capsules.Capsule>
     priv capsule_state: data.CapsuleState
+    priv mcp_state: data.McpState
+    priv mcp_handles: Map<str, u64>
+    priv mcp_sessions: Map<str, str>
+    priv is_dry_run: bool
     priv last_target: Option<redact.CleanId>
     priv last_3hop_ms: f64
     priv last_rebuild_ms: f64
@@ -27,7 +31,7 @@ pub linear struct GraphOwner {
 }
 
 /// Opens the World Graph under `<place>/workshop-graph/` with per-Mac salt stored via `keys.Stored`.
-pub fn GraphOwner.open(place_path: str, secrets_folder: files.Folder) -> GraphOwner
+pub fn GraphOwner.open(place_path: str, secrets_folder: files.Folder, is_dry_run: bool = true) -> GraphOwner
     needs { std.sys.Fs, std.sys.Random, std.sys.Clock, outside.Hashes } fails { Stop } {
     let graph_folder = files.Folder.open(std.path.join(place_path, GRAPH_SUBDIR)) catch { e => fail Stop { why: e.text() } }
     let state = Shared.new_mutex<keys.Redactor>(keys.Redactor.new())
@@ -56,6 +60,10 @@ pub fn GraphOwner.open(place_path: str, secrets_folder: files.Folder) -> GraphOw
         learn_state: data.LearnState {}
         active_capsule: .None
         capsule_state: data.CapsuleState {}
+        mcp_state: data.McpState {}
+        mcp_handles: Map.new()
+        mcp_sessions: Map.new()
+        is_dry_run
         last_target: .None
         last_3hop_ms: 0.0
         last_rebuild_ms: rebuild_ms
@@ -64,6 +72,11 @@ pub fn GraphOwner.open(place_path: str, secrets_folder: files.Folder) -> GraphOw
     }
     owner.refresh_query_digest()
     owner
+}
+
+pub fn GraphOwner.close_mcp_channels(mut g: GraphOwner) needs { outside.Channels } {
+    g.mcp_handles.for_each { _, h => if h != 0 { outside.Channels.close(h) } }
+    g.mcp_handles = Map.new()
 }
 
 pub fn GraphOwner.close(move g: GraphOwner) needs { std.sys.Fs } {
@@ -131,7 +144,7 @@ priv fn GraphOwner.refresh_query_digest(mut g: GraphOwner) needs { std.sys.Fs, s
 
 /// Applies a World Graph, Repo Learn, or Capsule order. Returns `true` when state changed.
 pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, manager: worlds.Manager) -> bool
-    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Process, outside.Hashes } {
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Process, outside.Hashes, outside.Channels, outside.Web } {
     match order {
         .RecordGraphSample { id, target_id, route, method, status, timing_ms, sql, raw_body, snapshot } => {
             g.order_seq += 1
@@ -319,6 +332,70 @@ pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, mana
             if !gate.is_empty() && !g.capsule_state.gates.contains(gate) { g.capsule_state.gates.push(gate) }
             true
         }
+        .DiscoverMcp { home } => { g.mcp_state.servers = provide { learn.FsOthers } { mcpclient.discover_configs(home) }; g.mcp_state.error = ""; true }
+        .ApproveMcpServer { name } => {
+            let .Some(i) = g.mcp_state.servers.find_index({ s => s.name == name }) else { g.mcp_state.error = "ERR_NOT_FOUND: '$name'"; return true }
+            let srv = mcpclient.approve_server(g.mcp_state.servers[i]); let h: u64 = g.mcp_handles.get_cloned_str(name) ?? 0
+            if srv.transport == "stdio" && h == 0 {
+                match (try mcpclient.open_stdio(srv)) {
+                    .Ok(proc) => { h = proc.handle; srv.pid = proc.pid; g.mcp_handles.insert(name.clone(), h); g.mcp_state.total_spawns += 1 }
+                    .Err(e) => { srv.state = .Failed; srv.error = "${e.code}: ${e.detail}"; g.mcp_state.servers[i] = srv; return true }
+                }
+            }
+            match (try mcpclient.list_tools(srv, h, g.mcp_sessions.get_cloned_str(name) ?? "", g.is_dry_run)) {
+                .Ok((tools, sid)) => { srv.tools = tools; srv.state = .Connected; srv.error = ""; g.mcp_sessions.insert(name.clone(), sid); g.mcp_state.error = "" }
+                .Err(e) => { srv.state = .Failed; srv.error = "${e.code}: ${e.detail}" }
+            }
+            g.mcp_state.servers[i] = srv; true
+        }
+        .ApproveMcpTool { server, tool, op, template_json } => {
+            let .Some(i) = g.mcp_state.servers.find_index({ s => s.name == server }) else { g.mcp_state.error = "ERR_NOT_FOUND: '$server'"; return true }
+            let srv = g.mcp_state.servers[i].clone()
+            match (try mcpclient.approve_tool(mut srv, tool, op, template_json)) {
+                .Ok(b) => { g.mcp_state.servers[i] = srv; if g.mcp_state.bindings.find_index({ x => x.op == op }) is .Some(bi) { g.mcp_state.bindings[bi] = b } else { g.mcp_state.bindings.push(b) }; g.mcp_state.error = "" }
+                .Err(e) => g.mcp_state.error = "${e.code}: ${e.detail}"
+            }
+            true
+        }
+        .ProbeMcpBinding { op, trace_id, route, fake_trace_id } => {
+            let .Some(bi) = g.mcp_state.bindings.find_index({ x => x.op == op }) else { g.mcp_state.error = "ERR_NO_BINDING: '$op'"; return true }
+            let b = g.mcp_state.bindings[bi].clone(); let .Some(si) = g.mcp_state.servers.find_index({ s => s.name == b.server }) else { return true }
+            let srv = g.mcp_state.servers[si].clone(); let (h, sid) = (g.mcp_handles.get_cloned_str(b.server) ?? 0, g.mcp_sessions.get_cloned_str(b.server) ?? "")
+            let tid = if !trace_id.is_empty() { trace_id.clone() } else { "a1b2c3d4e5f60718293a4b5c6d7e8f90" }
+            let ctx = mcpclient.QueryCtx { trace_id: tid, route: route.clone(), fake_trace_id: fake_trace_id.clone() }
+            g.release_store()
+            let res: Result<(data.McpBinding, Option<data.L2TraceInfo>, str), learn.LearnError> = try { provide { graph.LiveGraph(g.folder, true) } { learn.run_two_way_probe(mut srv, b, h, sid, ctx, g.is_dry_run, g.scrambler, g.redactor)? } }
+            g.reopen_store()
+            match res { .Ok((nb, l2, ns)) => { g.mcp_state.servers[si] = srv; g.mcp_state.bindings[bi] = nb; g.mcp_sessions.insert(b.server.clone(), ns); g.mcp_state.error = ""; if l2 is .Some(x) { g.mcp_state.l2_traces.push(x) } }, .Err(e) => g.mcp_state.error = "${e.code}: ${e.detail}" }
+            g.refresh_query_digest(); true
+        }
+        .QueryMcpL2 { op, trace_id, route } => {
+            let .Some(bi) = g.mcp_state.bindings.find_index({ x => x.op == op }) else { return true }
+            let b = g.mcp_state.bindings[bi].clone(); let .Some(si) = g.mcp_state.servers.find_index({ s => s.name == b.server }) else { return true }
+            let srv = g.mcp_state.servers[si].clone(); let (h, sid) = (g.mcp_handles.get_cloned_str(b.server) ?? 0, g.mcp_sessions.get_cloned_str(b.server) ?? "")
+            let ctx = mcpclient.QueryCtx { trace_id: trace_id.clone(), route: route.clone() }
+            g.release_store()
+            let res: Result<(data.L2TraceInfo, str), learn.LearnError> = try { provide { graph.LiveGraph(g.folder, true) } { learn.query_l2_clean(srv, b, h, sid, ctx, g.is_dry_run, g.scrambler, g.redactor)? } }
+            g.reopen_store()
+            match res { .Ok((l2, ns)) => { g.mcp_sessions.insert(b.server.clone(), ns); g.mcp_state.l2_traces.push(l2); g.mcp_state.error = "" }, .Err(e) => g.mcp_state.error = "${e.code}: ${e.detail}" }
+            g.refresh_query_digest(); true
+        }
+        .CheckMcpDrift { server } => {
+            let .Some(si) = g.mcp_state.servers.find_index({ s => s.name == server }) else { return true }
+            let srv = g.mcp_state.servers[si].clone(); let (h, sid) = (g.mcp_handles.get_cloned_str(server) ?? 0, g.mcp_sessions.get_cloned_str(server) ?? "")
+            match (try mcpclient.list_tools(srv, h, sid, g.is_dry_run)) {
+                .Ok((fresh, ns)) => {
+                    let (merged, drifted) = mcpclient.reconcile_tools(srv.tools, fresh); srv.tools = merged; g.mcp_sessions.insert(server.clone(), ns)
+                    if !drifted.is_empty() {
+                        srv.state = .Stale
+                        for bi in 0..g.mcp_state.bindings.len() { if g.mcp_state.bindings[bi].server == server && drifted.contains(g.mcp_state.bindings[bi].tool) { g.mcp_state.bindings[bi].status = .Stale { why: "schema_digest drifted; re-approval required" }; g.mcp_state.bindings[bi].probe_hit = false; g.mcp_state.bindings[bi].probe_empty = false } }
+                    }
+                    g.mcp_state.servers[si] = srv; g.mcp_state.error = ""
+                }
+                .Err(e) => g.mcp_state.error = "${e.code}: ${e.detail}"
+            }
+            true
+        }
         _ => false
     }
 }
@@ -396,6 +473,7 @@ pub fn GraphOwner.ingest_world_spans(mut g: GraphOwner, worlds: Vec<data.WorldSu
 
 pub fn GraphOwner.learn_status(g: GraphOwner) -> data.LearnState { g.learn_state.clone() }
 pub fn GraphOwner.capsule_status(g: GraphOwner) -> data.CapsuleState { g.capsule_state.clone() }
+pub fn GraphOwner.mcp_status(g: GraphOwner) -> data.McpState { g.mcp_state.clone() }
 
 /// Builds the plain `data.GraphStatus` summary included in `clawban-workshop`'s `Heartbeat`.
 pub fn GraphOwner.status(g: GraphOwner) -> data.GraphStatus needs { std.sys.Fs } {

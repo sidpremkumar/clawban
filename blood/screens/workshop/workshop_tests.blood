@@ -406,3 +406,44 @@ test "Option X-Ray progressively displays pixel -> POST /api/order -> OTel span 
     assert r.says("INSERT INTO orders (customer, item, note, ref_code) VALUES (?, ?, ?, ?)")
     assert r.says("fixtures/workshop-demo/server.py:412")
 }
+
+test "Outbound MCP panel renders Discovered (Unapproved) sheet, schema_digest pinning, two-way probe, schema-drift Stale, and L2 X-Ray enrichment" {
+    let r = rig()
+    r.a.s.web.status = .Ready
+    r.a.s.web.url = "http://127.0.0.1:42100/"
+    r.a.s.web.tier = .Owned
+    r.a.s.apply_page(data.WorkshopPage {
+        health: .Running { pid: 1900, restarts: 0 }
+        mcp: data.McpState {
+            spawns_before_approval: 0, total_spawns: 1, clean_zero_pii: true
+            servers: [
+                data.McpServerInfo { name: "obs-pending", source: "claude", transport: "stdio", command: "/usr/bin/python3", args: ["fake_stdio_mcp.py"], env_keys: ["TRACE_ENV"], state: .Discovered, fingerprint: "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789" }
+                data.McpServerInfo {
+                    name: "obs-stdio", source: "claude", transport: "stdio", command: "/usr/bin/python3", args: ["fake_stdio_mcp.py"], state: .Connected, pid: 4412
+                    tools: [
+                        data.McpToolInfo { name: "trace_lookup_v2", read_only_hint: false, schema_digest: "11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff", approved: true, pinned_digest: "11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff" }
+                        data.McpToolInfo { name: "danger_purge_all", read_only_hint: true, schema_digest: "ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100", approved: false }
+                        data.McpToolInfo { name: "drifted_tool", read_only_hint: false, schema_digest: "9999999999999999999999999999999999999999999999999999999999999999", approved: false, stale: true }
+                    ]
+                }
+            ]
+            bindings: [
+                data.McpBinding { op: "trace.by_id", server: "obs-stdio", tool: "trace_lookup_v2", pinned_digest: "11223344556677889900aabbccddeeff", status: .Proven { when: "two-way-ok", evidence: "real hit / fake empty" }, probe_hit: true, probe_empty: true }
+                data.McpBinding { op: "logs.by_trace", server: "obs-stdio", tool: "drifted_tool", pinned_digest: "1122334455667788", status: .Stale { why: "schema_digest drifted" } }
+            ]
+            l2_traces: [data.L2TraceInfo { trace_id: "4bf92f3577b34da6a3ce929d0e0e4736", op: "trace.by_id", server: "obs-stdio", route: "/api/order", summary: "trace.by_id verified (/api/order · 4bf92f35)", duration_ms: 3.7 }]
+        }
+    })
+    r.step()
+    assert r.says("Outbound MCP (L2)") && r.says("0 pre-approval spawns") && r.says("Clean") && r.says("0 PII")
+    assert r.says("Discovered (Unapproved)") && r.says("pid:4412") && r.says("0 leaked FDs")
+    assert r.says("sha256:112233445566") && r.says("readOnlyHint ignored") && r.says("Stale (Voided)")
+    assert r.says("Two-Way Proven (real hit / fake empty)") && r.says("Stale (Schema Drift Void)")
+    assert r.says("L2 MCP") && r.says("obs-stdio") && r.says("trace.by_id verified (/api/order") && r.says("4bf92f35)")
+
+    // Open per-server approval sheet showing exact command/args/env keys and 0 processes spawned.
+    r.on(.OpenMcpApproval { name: "obs-pending" })
+    assert r.says("Approve MCP Server: obs-pending") && r.says("0 processes spawned") && r.says("fake_stdio_mcp.py") && r.says("TRACE_ENV")
+    r.on(.ApproveMcpServer { name: "obs-pending" })
+    assert r.a.s.outs.any({ o => o is .ApproveMcpServer { name: "obs-pending" } })
+}

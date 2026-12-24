@@ -318,6 +318,11 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
                     a.window.workshop.screen.last_captain_dispatch = "Fenced dispatch ready (${pin.primary_anchor}) with <untrusted-data-${pin.fence_tag}>"
                     changed = true
                 }
+                .DiscoverMcp { home } => { a.window.orders.push(.Workshop(.DiscoverMcp { home: home.clone() })); changed = true }
+                .ApproveMcpServer { name } => { a.window.orders.push(.Workshop(.ApproveMcpServer { name: name.clone() })); changed = true }
+                .ApproveMcpTool { server, tool, op, template_json } => { a.window.orders.push(.Workshop(.ApproveMcpTool { server: server.clone(), tool: tool.clone(), op: op.clone(), template_json: template_json.clone() })); changed = true }
+                .ProbeMcpBinding { op, trace_id, route } => { a.window.orders.push(.Workshop(.ProbeMcpBinding { op: op.clone(), trace_id: trace_id.clone(), route: route.clone() })); changed = true }
+                .CheckMcpDrift { server } => { a.window.orders.push(.Workshop(.CheckMcpDrift { server: server.clone() })); changed = true }
             }
         }
         if drain_both_stages(h, mut a.window.workshop) { changed = true }

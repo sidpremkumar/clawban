@@ -1,0 +1,40 @@
+/// Tests for `outside.Channels`, dry-run gates, and HTTP redirect/auth hygiene.
+namespace outside
+
+test "dry_run_channel_open rejects unapproved and relative paths" {
+    let unapproved = ChannelOpen { server: "obs", program: "/usr/bin/python3", approved: false }
+    assert (try dry_run_channel_open(unapproved)) is .Err(Failed { fault: .Refused, .. })
+    let rel = ChannelOpen { server: "obs", program: "python3", approved: true }
+    assert (try dry_run_channel_open(rel)) is .Err(Failed { fault: .DryRun, .. })
+    let trav = ChannelOpen { server: "obs", program: "/usr/../bin/python3", approved: true }
+    assert (try dry_run_channel_open(trav)) is .Err(Failed { fault: .DryRun, .. })
+    let ok = ChannelOpen { server: "obs", program: "/usr/bin/python3", approved: true }
+    assert (try dry_run_channel_open(ok)) is .Ok(())
+}
+
+test "check_mcp_http enforces redirects 0 and dry-run loopback only" {
+    let auth_redir = Request { method: "GET", url: "http://127.0.0.1:9000/mcp", headers: [Header { name: "Authorization", value: Secret.new("Bearer tok") }], redirects: 1, reads: true }
+    assert (try check_mcp_http(auth_redir, true)) is .Err(Failed { fault: .Refused, .. })
+    let post_redir = Request { method: "POST", url: "http://127.0.0.1:9000/mcp", redirects: 1, reads: true }
+    assert (try check_mcp_http(post_redir, false)) is .Err(Failed { fault: .Refused, .. })
+    let remote_dry = Request { method: "POST", url: "https://mcp.remote.example/mcp", redirects: 0, reads: true }
+    assert (try check_mcp_http(remote_dry, true)) is .Err(Failed { fault: .DryRun, .. })
+    let local_ok = Request { method: "POST", url: "http://127.0.0.1:9000/mcp", headers: [Header { name: "Authorization", value: Secret.new("Bearer tok") }], redirects: 0, reads: true }
+    assert (try check_mcp_http(local_ok, true)) is .Ok(())
+}
+
+test "FakeChannels enforces approval, round-trips frames, and bounds max_bytes" {
+    let st = Shared.new_mutex<FakeChannelState>(FakeChannelState { replies: ["{\"id\":1}", "0123456789abcdef"] })
+    defer Shared.release_mutex<FakeChannelState>(move st)
+    provide { FakeChannels(st) } {
+        assert (try Channels.open(ChannelOpen { server: "s", program: "/bin/cat", approved: false })) is .Err(Failed { fault: .Refused, .. })
+        let .Ok(proc) = (try Channels.open(ChannelOpen { server: "s", program: "/bin/cat", approved: true })) else { assert false; return }
+        assert (try Channels.send(proc.handle, "{\"id\":1}", 1000)).is_ok()
+        assert (try Channels.recv(proc.handle, 1000, 100)) == .Ok(.Some("{\"id\":1}"))
+        assert (try Channels.recv(proc.handle, 1000, 8)) is .Err(Failed { fault: .Refused, .. })
+        Channels.cancel(proc.handle)
+        Channels.close(proc.handle)
+    }
+    let snap = Shared.with_mutex(st) { mut s => (s.opened.len(), s.sent.len(), s.cancelled, s.closed) }
+    assert snap == (1, 1, 1, 1)
+}

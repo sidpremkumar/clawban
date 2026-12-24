@@ -1,0 +1,45 @@
+/// L2 two-way observability MCP probe (S9): schema-digest check, real-hit / fake-empty verification,
+/// `Stale` invalidation on drift, and mandatory `redact.clean` write to `blood/graph/`.
+namespace learn
+
+priv fn write_l2_clean(l2: data.L2TraceInfo, raw_body: str, scrambler: redact.Scrambler, redactor: keys.Redactor) needs { graph.Graph, outside.Hashes } fails { LearnError } {
+    let main = redact.clean_name(graph.MAIN_BRANCH) ?? fail err("ERR_BRANCH", "invalid main branch")
+    let fact = redact.clean(redact.RawEvent { kind: "probe", event_name: "mcp.l2_trace", raw_id: "mcp:${l2.server}:${l2.op}:${l2.trace_id}", id_prefix: "e", route: l2.route.clone(), method: "SPAN", status_code: 200, timing_ms: l2.duration_ms, raw_body: raw_body.clone() }, scrambler, redactor)
+    let fid = fact.id(); let _ = graph.Graph.put_fact(fact, main) catch { e => fail err(e.code, e.detail) }
+    if redact.clean_edge(redact.clean_id(scrambler, "s", "l2:op:${l2.trace_id}"), "observedIn", fid, 1, 1, l2.duration_ms) is .Some(edge) { let _ = graph.Graph.put_edge(edge, main) catch { e => fail err(e.code, e.detail) } }
+}
+
+pub fn run_two_way_probe(
+    mut server: data.McpServerInfo, binding: data.McpBinding, handle: u64, session_id: str, ctx: mcpclient.QueryCtx
+    is_dry_run: bool, scrambler: redact.Scrambler, redactor: keys.Redactor
+) -> (data.McpBinding, Option<data.L2TraceInfo>, str) needs { outside.Channels, outside.Web, outside.Hashes, graph.Graph } fails { LearnError } {
+    let out_b = binding.clone()
+    let (fresh, sid) = mcpclient.list_tools(server, handle, session_id, is_dry_run) catch { e => fail err(e.code, e.detail) }
+    let (merged, drifted) = mcpclient.reconcile_tools(server.tools, fresh); server.tools = merged
+    if drifted.contains(out_b.tool) || !server.tools.any({ t => t.name == out_b.tool && t.approved && !t.stale && t.schema_digest == out_b.pinned_digest }) {
+        server.state = .Stale; out_b.status = .Stale { why: "schema_digest drifted; re-approval required" }; out_b.probe_hit = false; out_b.probe_empty = false; out_b.detail = "Stale (schema drift)"
+        return (out_b, .None, sid)
+    }
+    let (raw_real, sid2) = mcpclient.call_pinned_tool(server, out_b, handle, sid, ctx, is_dry_run) catch { e => fail err(e.code, e.detail) }
+    let (hit_real, l2) = mcpclient.normalize_l2_response(out_b, ctx, raw_real, redactor)
+    let exact_hit = hit_real && !ctx.trace_id.is_empty() && raw_real.contains(ctx.trace_id)
+    let fake_ctx = mcpclient.QueryCtx { trace_id: ctx.fake_trace_id.clone(), route: ctx.route.clone() }
+    let (raw_fake, sid3) = mcpclient.call_pinned_tool(server, out_b, handle, sid2, fake_ctx, is_dry_run) catch { e => fail err(e.code, e.detail) }
+    let (hit_fake, _) = mcpclient.normalize_l2_response(out_b, fake_ctx, raw_fake, redactor)
+    out_b.probe_hit = exact_hit; out_b.probe_empty = !hit_fake
+    if !exact_hit { out_b.status = .Failed { why: "two-way probe missed real trace_id" }; out_b.detail = "Real trace missed"; return (out_b, .None, sid3) }
+    if hit_fake { out_b.status = .Failed { why: "bogus always-returning query rejected (fake trace_id hit)" }; out_b.detail = "Rejected: fake trace not empty"; return (out_b, .None, sid3) }
+    write_l2_clean(l2, raw_real, scrambler, redactor)?
+    out_b.status = .Proven { when: "two-way-ok", evidence: "real=${base.first_chars(ctx.trace_id, 8)} hit · fake=empty · sha256=${base.first_chars(out_b.pinned_digest, 12)}" }
+    out_b.detail = l2.summary.clone(); (out_b, .Some(l2), sid3)
+}
+
+pub fn query_l2_clean(
+    server: data.McpServerInfo, binding: data.McpBinding, handle: u64, session_id: str, ctx: mcpclient.QueryCtx
+    is_dry_run: bool, scrambler: redact.Scrambler, redactor: keys.Redactor
+) -> (data.L2TraceInfo, str) needs { outside.Channels, outside.Web, outside.Hashes, graph.Graph } fails { LearnError } {
+    let (raw, sid) = mcpclient.call_pinned_tool(server, binding, handle, session_id, ctx, is_dry_run) catch { e => fail err(e.code, e.detail) }
+    let (hit, l2) = mcpclient.normalize_l2_response(binding, ctx, raw, redactor)
+    if hit { write_l2_clean(l2, raw, scrambler, redactor)? }
+    (l2, sid)
+}

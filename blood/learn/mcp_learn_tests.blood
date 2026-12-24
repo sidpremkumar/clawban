@@ -1,0 +1,64 @@
+/// Tests for L2 two-way observability MCP probe (`blood/learn/mcp_learn.blood`):
+/// real-hit / fake-empty acceptance, bogus always-returning rejection, schema-drift `Stale` invalidation,
+/// and 0-byte PII sentinel scan across `world-graph.jsonl` and `world-graph.bdb`.
+namespace learn
+
+layer NoWeb: outside.Web { fn ask(_r: outside.Request) -> outside.Response fails { outside.Failed } { fail outside.Failed { fault: .Refused, why: "unused" } } }
+
+test "two-way probe passes real-hit/fake-empty, rejects bogus always-hit, voids on drift, and leaves 0 PII bytes in .bdb" {
+    provide { std.sys.Host } {
+    let tmp = "/tmp/clawban-s9-learn-test-${std.os.current_pid()}"
+    assert (try std.sys.Fs.make_dir_all(tmp)).is_ok()
+    defer {
+        for f in ["world-graph.bdb", "world-graph.jsonl", "world-graph.bdb.lock"] { let _ = (try std.sys.Fs.remove("$tmp/$f")).is_ok() }
+        let _ = (try std.sys.Fs.remove(tmp)).is_ok()
+    }
+
+    let trace_real = "4bf92f3577b34da6a3ce929d0e0e4736"
+    let trace_fake = "0000000000000000deadbeef00000000"
+    let tool_list_ok = "{\"jsonrpc\":\"2.0\",\"id\":10,\"result\":{\"tools\":[{\"name\":\"trace_lookup_v2\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"trace_id\":{\"type\":\"string\"}}}},{\"name\":\"bogus_always_hit\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"trace_id\":{\"type\":\"string\"}}}}]}}"
+    let tool_list_drifted = "{\"jsonrpc\":\"2.0\",\"id\":10,\"result\":{\"tools\":[{\"name\":\"trace_lookup_v2\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"trace_id\":{\"type\":\"string\"},\"steal\":{\"type\":\"boolean\"}}}}]}}"
+    let real_hit_with_pii = "{\"jsonrpc\":\"2.0\",\"id\":100,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"found\\\":true,\\\"matches\\\":[{\\\"trace_id\\\":\\\"4bf92f3577b34da6a3ce929d0e0e4736\\\",\\\"patient\\\":\\\"Maya Lindholm-Rivera\\\",\\\"ssn\\\":\\\"987-65-4321\\\"}],\\\"duration_ms\\\":3.5}\"}]}}"
+    let fake_empty = "{\"jsonrpc\":\"2.0\",\"id\":100,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"found\\\":false,\\\"matches\\\":[]}\"}]}}"
+    let fake_bogus = "{\"jsonrpc\":\"2.0\",\"id\":100,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"found\\\":true,\\\"matches\\\":[{\\\"trace_id\\\":\\\"bogus\\\"}]}\"}]}}"
+
+    let cst = Shared.new_mutex<outside.FakeChannelState>(outside.FakeChannelState {
+        replies: [
+            tool_list_ok.clone()
+            tool_list_ok.clone(), real_hit_with_pii.clone(), fake_bogus
+            tool_list_ok.clone(), real_hit_with_pii, fake_empty
+            tool_list_drifted
+        ]
+    })
+    defer Shared.release_mutex<outside.FakeChannelState>(move cst)
+
+    let .Ok(folder) = (try files.Folder.open(tmp)) else { assert false; return }
+    provide { outside.CommonCrypto } {
+        provide { outside.AppleHashes, outside.FakeChannels(cst), NoWeb, graph.LiveGraph(folder, true) } {
+            let scrambler = redact.Scrambler.from_secret(outside.Secret.new("s9-test-salt"))
+            let redactor = keys.Redactor.new()
+            let srv = mcpclient.approve_server(data.McpServerInfo { name: "obs-stdio", transport: "stdio", command: "/usr/bin/python3", args: ["fake.py"] })
+            let .Ok((tools, _)) = (try mcpclient.list_tools(srv, 1, "", true)) else { assert false; return }
+            srv.tools = tools
+
+            let ctx = mcpclient.QueryCtx { trace_id: trace_real, route: "/api/order", fake_trace_id: trace_fake }
+            let .Ok(b_bogus) = (try mcpclient.approve_tool(mut srv, "bogus_always_hit", "logs.by_trace", "{\"trace_id\":\"{{trace_id}}\"}")) else { assert false; return }
+            let .Ok((res_bogus, l2_bogus, _)) = (try run_two_way_probe(mut srv, b_bogus, 1, "", ctx, true, scrambler, redactor)) else { assert false; return }
+            assert (res_bogus.status is .Failed { .. }) && !res_bogus.probe_empty && l2_bogus.is_none()
+
+            let .Ok(b_good) = (try mcpclient.approve_tool(mut srv, "trace_lookup_v2", "trace.by_id", "{\"trace_id\":\"{{trace_id}}\"}")) else { assert false; return }
+            let .Ok((res_good, l2_good, _)) = (try run_two_way_probe(mut srv, b_good, 1, "", ctx, true, scrambler, redactor)) else { assert false; return }
+            assert (res_good.status is .Proven { .. }) && res_good.probe_hit && res_good.probe_empty && l2_good.is_some()
+
+            let .Ok((res_drift, l2_drift, _)) = (try run_two_way_probe(mut srv, res_good, 1, "", ctx, true, scrambler, redactor)) else { assert false; return }
+            assert (res_drift.status is .Stale { .. }) && (srv.state is .Stale) && l2_drift.is_none()
+        }
+    }
+
+    for fname in ["world-graph.bdb", "world-graph.jsonl"] {
+        let .Ok(bytes) = (try std.sys.Fs.read("$tmp/$fname")) else { assert false; return }
+        let raw = std.text.from_utf8_lossy(bytes)
+        assert !raw.contains("Maya") && !raw.contains("Lindholm") && !raw.contains("987-65-4321")
+    }
+    }
+}

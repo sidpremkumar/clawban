@@ -47,6 +47,13 @@ pub enum In {
     FreezeCapsule
     RunCapsule { base_ref: str = "base", head_ref: str = "fix", tamper_check: str = "" }
     DispatchPinToCaptain
+    DiscoverMcp { home: str }
+    OpenMcpApproval { name: str }
+    DismissMcpApproval
+    ApproveMcpServer { name: str }
+    ApproveMcpTool { server: str, tool: str, op: str = "trace.by_id" }
+    ProbeMcpBinding { op: str }
+    CheckMcpDrift { server: str }
 }
 
 @derive(Eq)
@@ -76,6 +83,11 @@ pub enum Out {
     FreezeCapsule { id: str, repo: str, commit: str, persona: str = "alice", start_route: str = "/", anchor: str, schedule_json: str = "", assertion_name: str = "stale_refetch_synced", expected: str = "synced" }
     RunCapsule { repo: str, base_ref: str, head_ref: str, tamper_check: str = "" }
     DispatchFencedPin { pin: data.PinnedPinInfo }
+    DiscoverMcp { home: str }
+    ApproveMcpServer { name: str }
+    ApproveMcpTool { server: str, tool: str, op: str = "trace.by_id", template_json: str = "{\"trace_id\":\"{{trace_id}}\"}" }
+    ProbeMcpBinding { op: str, trace_id: str = "", route: str = "/api/order" }
+    CheckMcpDrift { server: str }
 }
 
 pub struct Screen {
@@ -103,6 +115,8 @@ pub struct Screen {
     pub pin_mode: bool = false
     pub pins: Vec<data.PinnedPinInfo> = []
     pub capsule: data.CapsuleState = data.CapsuleState {}
+    pub mcp: data.McpState = data.McpState {}
+    pub pending_mcp_server: Option<str> = .None
     pub last_captain_dispatch: str = ""
     pub active_world: Option<data.WorldId> = .None
     pub pending_approval: Option<data.WorldApproval> = .None
@@ -148,6 +162,8 @@ pub fn Screen.apply_page(mut s: Screen, page: data.WorkshopPage) {
     s.graph = page.graph.clone()
     s.learn = page.learn.clone()
     s.capsule = page.capsule.clone()
+    s.mcp = page.mcp.clone()
+    if s.pending_mcp_server is .Some(n) && s.mcp.servers.any({ x => x.name == n && !(x.state is .Discovered) }) { s.pending_mcp_server = .None }
     let found_approval: Option<data.WorldApproval> = .None
     for w in s.worlds {
         if w.pending_approval is .Some(a) && !a.approved {
@@ -566,6 +582,13 @@ pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
             s.outs.push(.RunCapsule { repo, base_ref, head_ref, tamper_check })
         }
         .DispatchPinToCaptain => if !s.pins.is_empty() { s.outs.push(.DispatchFencedPin { pin: s.pins[s.pins.len() - 1].clone() }) }
+        .DiscoverMcp { home } => s.outs.push(.DiscoverMcp { home })
+        .OpenMcpApproval { name } => s.pending_mcp_server = .Some(name)
+        .DismissMcpApproval => s.pending_mcp_server = .None
+        .ApproveMcpServer { name } => { s.pending_mcp_server = .None; s.outs.push(.ApproveMcpServer { name }) }
+        .ApproveMcpTool { server, tool, op } => s.outs.push(.ApproveMcpTool { server, tool, op })
+        .ProbeMcpBinding { op } => s.outs.push(.ProbeMcpBinding { op })
+        .CheckMcpDrift { server } => s.outs.push(.CheckMcpDrift { server })
     }
 }
 
