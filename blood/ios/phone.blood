@@ -30,7 +30,7 @@ pub enum In {
 pub struct Draft { pub of: base.TextId<base.of.Thread>, pub text: str }
 
 /// Who hears how a command ended.
-pub enum Asker { Phone, Message { it: Draft }, Bridge { n: u64 }, Mission { of: Option<base.Id<base.of.Mission>> } }
+pub enum Asker { Phone, Message { it: Draft }, Bridge { n: u64, secret: bool }, Mission { of: Option<base.Id<base.of.Mission>> } }
 
 pub struct Phone {
     pub at: ui.Id
@@ -157,7 +157,7 @@ priv fn Phone.went(mut p: Phone, by: Asker, how: data.How) {
     match by {
         .Phone => p.trouble = why
         .Message { it } => if why == "" { p.arrived(it) } else { p.trouble = why }
-        .Bridge { n } => if !p.bridge.went(n, how) { p.trouble = why }
+        .Bridge { n, .. } => if !p.bridge.went(n, how) { p.trouble = why }
         .Mission { of } => if of is .Some(mission) { p.crew.answered(mission, why) } else { p.trouble = why }
     }
 }
@@ -175,7 +175,8 @@ pub fn Phone.turn(mut p: Phone, now: base.Moment) -> bool needs { data.Engine } 
             let _ = data.Engine.act(data.Ask { change: "phone-${p.asked}", by: .User, command: one.0.clone() })?
             .Done
         } catch {
-            data.Refused { why, quoted, may_have_happened } => .Refused(data.Refused { why, quoted, may_have_happened })
+            // What is quoted of a secret may be the secret.
+            data.Refused { why, quoted, may_have_happened } => .Refused(data.Refused { why, quoted: if one.1 is .Bridge { secret: true, .. } { "" } else { quoted }, may_have_happened })
             data.Gone { may_have_acted } => .Gone(data.Gone { may_have_acted })
         }
         p.went(one.1, how)
@@ -328,7 +329,7 @@ priv fn Phone.heed(mut p: Phone) {
     let asked = std.mem.take(mut p.bridge.outs)
     for out in asked {
         match out {
-            .Do { n, command, .. } => p.todo.push((command.clone(), .Bridge { n }))
+            .Do { n, command, secret } => p.todo.push((command.clone(), .Bridge { n, secret }))
             .Show(.Board(id)) => p.go(.Board, .Some(id), .None)
             // The item itself is answered here; its board has what it is about.
             .Show(.Inbox { board, .. }) => p.go(.Board, .Some(board), .None)

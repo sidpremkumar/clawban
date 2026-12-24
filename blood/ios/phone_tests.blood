@@ -500,3 +500,36 @@ test "a secret that is half typed is gone wherever the user goes, and other word
         assert r.says("The secret, text field") && !r.says("****")
     }
 }
+
+/// An engine that says no, and quotes what it was given.
+layer Quotes(): data.Engine {
+    fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
+        let _ = ask
+        fail data.Refused { why: "It wasn't taken.", quoted: "hunter2" }
+    }
+    fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } { let _ = what; fail data.Gone { may_have_acted: false } }
+    fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } { let _ = (engine.len(), after, wait_ms); fail data.Gone { may_have_acted: false } }
+}
+
+test "a refused secret is quoted nowhere, also when its item is gone by then" {
+    for (kind, name) in [(data.RequestKind.Secret, "The secret"), (.Question, "Your answer")] {
+        for gone in [false, true] {
+            // Only this one waits.
+            let r = rig(.Inbox, 0, 393.0, 1600.0)
+            let of = ios.made_up.card_thread("CLW-212")
+            r.made.missions = []
+            for i in 0..r.made.talks.len() { if r.made.talks[i].of == of { r.made.talks[i].requests = [data.Request { id: "q-212", kind, text: "The key?" }] } }
+            r.made.changed(.Card(ios.made_up.card_id(212)))
+            r.settle()
+            assert r.to_field(name)
+            r.input(.Commit { text: "hunter2" })
+            r.w.input_with(mut r.p, .Key { key: .Enter }, draw, hear)
+            assert r.p.todo.len() == 1
+            if gone { r.p.bridge = screens.bridge.Bridge.new(r.p.bridge.at, PAGE_SLOT) }
+            provide { Quotes() } { let _ = r.p.turn(r.now) }
+            assert !gone || r.p.trouble.starts_with("It wasn't taken.")
+            assert r.p.trouble.contains("hunter2") == (gone && kind is .Question)
+            if kind is .Secret && !gone { r.settle(); assert r.says("It wasn't taken.") && !r.says("hunter2") }
+        }
+    }
+}
