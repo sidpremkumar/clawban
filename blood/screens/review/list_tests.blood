@@ -155,7 +155,7 @@ test "a right click offers what can be done with one, and an address that isn't 
     assert web("HTTPS://example.com/a") == .Some(.Web("HTTPS://example.com/a"))
     let r = open()
     for (button, ctrl, menu) in [(ui.Button.Right, false, true), (.Left, true, true), (.Left, false, false)] {
-        std.test.assert_eq("menu", asks_menu(ui.InputEvent { kind: .Down { button, clicks: 1 }, x: 9.0, y: 9.0, rect: ui.Rect.zero(), mods: ui.Mods { ctrl }, time_ns: 0 }), menu)
+        std.test.assert_eq("menu", kit.menu_press(ui.InputEvent { kind: .Down { button, clicks: 1 }, x: 9.0, y: 9.0, rect: ui.Rect.zero(), mods: ui.Mods { ctrl }, time_ns: 0 }).is_some(), menu)
     }
     r.input(.Focus { id: r.a.s.row_id(address(42)) })
     r.input(.Key { key: .F { n: 10 }, mods: ui.Mods { shift: true } })

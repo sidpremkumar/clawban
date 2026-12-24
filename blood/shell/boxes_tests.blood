@@ -4,10 +4,10 @@ namespace shell
 priv enum Side { Left, Right }
 
 @derive(Copy)
-priv enum Wrote { In { win: Side, ends: bool }, Send }
+priv enum Wrote { In { win: Side, ends: bool }, Key { key: ui.KeyIn, down: bool }, Send }
 
 /// Two windows with a box each. Writing moves the keyboard to the box's window, and Escape ends that window.
-priv struct Desk { theme: kit.Theme, open: Vec<Side> = [.Left, .Right], heard: Vec<Side> = [], has_field: bool = false, sent_after: Vec<u64> = [], prepared: u64 = 0 }
+priv struct Desk { theme: kit.Theme, open: Vec<Side> = [.Left, .Right], heard: Vec<Side> = [], keys: Vec<(ui.KeyIn, bool)> = [], has_field: bool = false, sent_after: Vec<u64> = [], prepared: u64 = 0 }
 
 impl App<Side, Wrote> for Desk {
     fn theme(a: Self) -> view kit.Theme { a.theme }
@@ -21,11 +21,12 @@ impl App<Side, Wrote> for Desk {
         }
     }
     fn update(mut a: Self, msg: Wrote, mut cmds: ui.Cmds<Wrote>) {
+        if msg is .Key { key, down } { return a.keys.push((key, down)) }
         let .In { win, ends } = msg else { return a.sent_after.push(a.heard.len()) }
         a.heard.push(win)
         if ends { a.open = [w for w in a.open if w != win] } else { cmds.focus(if a.has_field { ui.key("page").child("field") } else { write_id() }) }
     }
-    fn hear(_a: Self, _event: Event<Side>) -> Option<Wrote> { .None }
+    fn hear(_a: Self, event: Event<Side>) -> Option<Wrote> { if event is .Key { key, down, .. } { .Some(.Key { key, down }) } else { .None } }
     fn asks(mut _a: Self) -> Vec<Ask<Side, Wrote>> { [] }
     fn laid_out(mut _a: Self, _win: Side, _scene: ui.Scene<Wrote>, _now_ns: u64) -> bool { false }
     fn due(_a: Self) -> Option<u64> { .None }
@@ -122,6 +123,24 @@ test "Return and Space that are held down press a button once, and a field gets 
         l.hear_box(.Left, 1, .Focus)
         l.outline(0)
         for (a, is_kept) in [(ui.engine.HOST_KEY_ENTER, true), (32, false)] { assert is_held_press(l.panes[0].scene, ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: again, a, b: 0, t_ns: 0 }) == is_kept }
+    }
+}
+
+test "the app hears a key once when no field has it, and always when it is let go" {
+    provide { ui.WindowHost, Native, Composers, files.Fake } {
+        let l = desk()
+        l.panes[0].seen = false
+        let key = ui.KeyIn.Char { ch: 49 }
+        // Pressed, held, let go.
+        let strokes: Vec<ui.engine.HostEvent> = [ui.engine.HostEvent { kind: s.0, mods: s.1, a: 49, b: 0, t_ns: 0 } for s in [(ui.engine.EV_KEY, 0u32), (ui.engine.EV_KEY, ui.engine.MOD_REPEAT), (ui.engine.EV_KEY_UP, 0u32)]]
+        l.answer(0, [], strokes)
+        assert l.seat.app.keys == [(key, true), (key, false)]
+        l.seat.app.has_field = true
+        l.outline(0)
+        l.hear_box(.Left, 1, .Focus)
+        l.outline(0)
+        l.answer(0, [], strokes)
+        assert l.seat.app.keys == [(key, true), (key, false), (key, false)]
     }
 }
 

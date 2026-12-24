@@ -76,3 +76,22 @@ test "repositories and arguments change their own setting, and a bad argument st
     r.press("Remove argument --verbose")
     assert r.outs() == "rex.arguments.codex=[] "
 }
+
+test "each thing Rex needs says how it is, and the look at Rex alone gives way to them" {
+    let settings = data.Settings {}
+    settings.rex.value.enabled = true
+    let page = data.SettingsPage { settings, services: [data.ServiceRow { service: .Rex, state: .NeedsSetup, says: "Rex by itself" }] }
+    let r = rig(1600.0)
+    // Before anybody looked nothing is called missing.
+    r.page(data.SettingsPage { services: [data.ServiceRow { service: .Rex, state: .Unchecked }], ..page.clone() })
+    r.go("rex")
+    assert r.says().contains("Not checked yet") && !r.says().contains("Clove") && !r.says().contains("ot found") && !r.says().contains("ot installed")
+    r.page(page.clone())
+    assert r.says().contains("Rex by itself")
+    r.page(data.SettingsPage { needs: [
+        data.NeedRow { name: "Rex CLI", state: .Works, says: "v1.0 (API rev 37)" }, data.NeedRow { name: "Rex Server", state: .Warning, says: "Not running" }
+        data.NeedRow { name: "Clove", state: .Optional, says: "Not installed" }, data.NeedRow { name: "Codex CLI", state: .Missing, says: "Gone" }
+    ], ..page })
+    for words in ["Rex CLI", "v1.0 (API rev 37)", "Rex Server", "Not running", "Clove", "Not installed", "Codex CLI", "Gone"] { std.test.assert_eq(words, r.says().contains(words), true) }
+    assert !r.says().contains("Rex by itself")
+}
