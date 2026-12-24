@@ -8,6 +8,8 @@ pub struct Known {
     pub said: Map<str, data.Typed> = Map.new(), pub runs: Map<str, data.Run> = Map.new(), pub filled: Map<str, data.Filled> = Map.new()
     pub agents: Vec<data.Agent> = [], pub threads: Vec<data.Thread> = [], pub at_work: Vec<AtWork> = [], pub links: Vec<(str, str, str)> = [], pub chats: Vec<data.ChatPage> = []
     pub issues: Vec<data.Issue> = [], pub pulls: Vec<data.PullPage> = []
+    /// Why a search for pull requests finds only some.
+    pub pulls_lack: Option<Failed> = .None
     pub names: Vec<(data.Source, Vec<data.Named>)> = [], pub repos: Vec<Repo> = [], pub worktrees: Vec<Worktree> = []
     /// What `news` gives, from its front. With none left it doesn't know since when.
     pub news: Vec<AgentNews> = []
@@ -130,8 +132,9 @@ pub layer FakeGitHub(state: Shared<std.sync.Mutex<Known>>): GitHub {
         }
         out
     }
-    fn search(query: str) -> Vec<data.Pull> fails { Failed } {
-        [p.pull.clone() for p in told(state, "github.search $query")?.pulls]
+    fn search(query: str) -> FoundPulls fails { Failed } {
+        let known: Known = told(state, "github.search $query")?
+        FoundPulls { pulls: [p.pull.clone() for p in known.pulls], why: known.pulls_lack.clone() }
     }
     fn repo(folder: str) -> str fails { Failed } { let _ = told(state, "github.repo $folder")?; "acme${folder}" }
     fn open(pull: str) -> data.PullPage fails { Failed } { told(state, "github.open $pull")?.pulls.find({ p => p.pull.url == pull }) ?? fail lacks("pull request") }

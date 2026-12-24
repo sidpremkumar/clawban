@@ -209,11 +209,11 @@ test "a failure keeps what gh said, also when it is missing or too slow" {
         // Signed in again: what the user asks for goes ahead, and ends the wait.
         Shared.with_mutex(d.wire) { mut w => w.fails = .None }
         d.says([ok(r#"{"data":{"search":{"nodes":[]}}}"#)])
-        assert outside.GitHub.search("x")?.is_empty()
+        assert outside.GitHub.search("x")?.pulls.is_empty()
         check(d.held)?
         // The words of a pull request mean nothing.
         d.says([bad("", "{\"data\":{\"search\":{\"nodes\":[${node(1, r#""body":"HTTP 429, rate limit, gh auth login""#)}]}}}")])
-        assert outside.GitHub.search("x")?.len() == 1
+        assert outside.GitHub.search("x")?.pulls.len() == 1
         check(d.held)?
     }
 }
@@ -226,7 +226,7 @@ test "all that polls waits while little of the hour's limit is left, and the use
         let limited = failure(try outside.GitHub.look([link(1)]))
         assert limited.fault == .Busy { until: base.Moment.parse("1970-01-01T00:30:00Z") } && d.runs().len() == 1
         d.says([ok("{\"data\":{\"search\":{\"nodes\":[${node(1)}]}}}")])
-        assert outside.GitHub.search("x")?.len() == 1 && (try check(d.held)).is_err()
+        assert outside.GitHub.search("x")?.pulls.len() == 1 && (try check(d.held)).is_err()
         std.sys.Clock.sleep(std.time.seconds(1860))
         // A reset that has passed still waits a minute.
         d.says([batch([1], 0)])
@@ -281,18 +281,21 @@ test "a search goes on to the last page, and finds only pull requests" {
     let d = Desk.new([page_of("${node(2, "\"isDraft\":true")},{}", "c1"), page_of(node(1), "")])
     defer Desk.close(move d)
     provide { Desks, Hub(d.wire), Gh(d.held) } {
-        assert numbers(outside.GitHub.search(" author:@me ")?) == [2, 1] && d.value(0, "q") == "\"is:pr author:@me\"" && d.value(0, "after") == "null" && d.value(1, "after") == "\"c1\""
-        assert outside.GitHub.search("is:pr x")?.len() == 1 && d.value(2, "q") == "\"is:pr x\"" && d.runs()[2].timeout_ms == 90_000
-        assert outside.GitHub.search("  ")?.is_empty() && d.runs().len() == 3
+        assert numbers(outside.GitHub.search(" author:@me ")?.pulls) == [2, 1] && d.value(0, "q") == "\"is:pr author:@me\"" && d.value(0, "after") == "null" && d.value(1, "after") == "\"c1\""
+        assert outside.GitHub.search("is:pr x")?.pulls.len() == 1 && d.value(2, "q") == "\"is:pr x\"" && d.runs()[2].timeout_ms == 90_000
+        assert outside.GitHub.search("  ")?.pulls.is_empty() && d.runs().len() == 3
         d.says([page_of(node(1), "more")])
-        assert outside.GitHub.search("x")?.len() == 10 && d.runs().len() == 13
+        assert outside.GitHub.search("x")?.pulls.len() == 10 && d.runs().len() == 13
         // Some of it is better than none, but none isn't an empty list.
         d.says([page_of(node(1), "more"), bad("HTTP 502")])
-        assert outside.GitHub.search("x")?.len() == 1
+        let some = outside.GitHub.search("x")?
+        assert some.pulls.len() == 1 && (some.why ?? fail not_there()).quoted == "HTTP 502"
+        d.says([page_of(node(1), "")])
+        assert outside.GitHub.search("x")?.why.is_none()
         d.says([bad("gh: No access.", r#"{"data":{"search":null},"errors":[{"type":"FORBIDDEN","message":"No access."}]}"#)])
         for query in ["x", REVIEW] { assert failure(try outside.GitHub.search(query)).quoted == "No access." }
         d.says([batch([1, 2])])
-        assert numbers(outside.GitHub.search("${link(1)} demo/trailhead#2")?) == [1, 2] && d.query(d.runs().len() - 1).contains("{pullRequest(number:2){...S}}")
+        assert numbers(outside.GitHub.search("${link(1)} demo/trailhead#2")?.pulls) == [1, 2] && d.query(d.runs().len() - 1).contains("{pullRequest(number:2){...S}}")
     }
 }
 
@@ -305,7 +308,7 @@ test "a review link of Linear's finds its pull request by the title" {
     let d = Desk.new([page_of("${node(9)},${node(42).replace("T42", title)}", "")])
     defer Desk.close(move d)
     provide { Desks, Hub(d.wire), Gh(d.held) } {
-        assert numbers(outside.GitHub.search(REVIEW)?) == [42] && d.value(0, "q") == "\"is:pr involves:@me fixci run the argo cd render check as in:title\""
+        assert numbers(outside.GitHub.search(REVIEW)?.pulls) == [42] && d.value(0, "q") == "\"is:pr involves:@me fixci run the argo cd render check as in:title\""
         d.says([page_of(node(9), "")])
         assert failure(try outside.GitHub.search(REVIEW)).fault is .NotFound && d.runs().len() == 3 && !d.value(2, "q").contains("involves")
     }

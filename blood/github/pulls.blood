@@ -9,20 +9,18 @@ const READING_MS: u64 = 30_000
 const FINDING_MS: u64 = 15_000
 const REVIEWING_MS: u64 = 90_000
 
-/// What was read, and why some of it wasn't. It fails only when nothing was.
-struct Found { pulls: Vec<data.Pull> = [], why: Option<outside.Failed> = .None }
-
-fn Found.result(move f: Found) -> Vec<data.Pull> fails { outside.Failed } {
+/// It fails only when nothing was found.
+priv fn whole(move f: outside.FoundPulls) -> outside.FoundPulls fails { outside.Failed } {
     if f.pulls.is_empty() { if f.why is .Some(why) { fail why.clone() } }
-    f.pulls
+    f
 }
 
 /// Pull requests by their address, in batches. Each has the address it was asked for with, whatever GitHub calls it since. `polls`: not
 /// for the user, so it waits when the limit is near.
-fn read_named(held: Shared<std.sync.Mutex<Held>>, urls: Vec<str>, fields: str, polls: bool) -> Vec<data.Pull> needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+fn read_named(held: Shared<std.sync.Mutex<Held>>, urls: Vec<str>, fields: str, polls: bool) -> outside.FoundPulls needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
     let known: Vec<(str, PullId)> = []
     for url in urls { if PullId.parse(url) is .Some(id) { if !known.any({ k => k.0 == url }) { known.push((url.clone(), id)) } } }
-    let found = Found {}
+    let found = outside.FoundPulls {}
     let from: u64 = 0
     while from < known.len() {
         if polls { if (try check(held)) is .Err(why) {
@@ -43,7 +41,7 @@ fn read_named(held: Shared<std.sync.Mutex<Held>>, urls: Vec<str>, fields: str, p
             .Err(why) => { found.why = .Some(why) }
         }
     }
-    (move found).result()?
+    whole(move found)?
 }
 
 fn pull_in(data: std.json.Value, repo: str) -> Option<std.json.Value> {
@@ -63,7 +61,7 @@ fn read_branches(held: Shared<std.sync.Mutex<Held>>, folder: str, branches: Vec<
     if names.is_empty() { return [] }
     check(held)?
     let repo = repo_in(folder)?
-    let found = Found {}
+    let found = outside.FoundPulls {}
     let from: u64 = 0
     while from < names.len() {
         if (try check(held)) is .Err(why) {
@@ -92,24 +90,24 @@ fn read_branches(held: Shared<std.sync.Mutex<Held>>, folder: str, branches: Vec<
             .Err(why) => { found.why = .Some(why) }
         }
     }
-    (move found).result()?
+    whole(move found)?.pulls.clone()
 }
 
 /// What a search in GitHub's own words finds, or the pull requests whose addresses stand there, or the one that a review link of
 /// Linear's is about. It asks also while polling waits.
-fn read_search(held: Shared<std.sync.Mutex<Held>>, query: str) -> Vec<data.Pull> needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+fn read_search(held: Shared<std.sync.Mutex<Held>>, query: str) -> outside.FoundPulls needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
     let words = [word.clone() for word in query.trim().split_whitespace()]
-    if words.is_empty() { return [] }
+    if words.is_empty() { return outside.FoundPulls {} }
     if words.all({ word => PullId.parse(word).is_some() }) { return read_named(held, words, "S", false)? }
-    if title_in(query) is .Some(slug) { return read_titled(held, slug)? }
+    if title_in(query) is .Some(slug) { return outside.FoundPulls { pulls: read_titled(held, slug)? } }
     // Without that it would find issues as well.
     let asked = if query.contains("is:pr") || query.contains("type:pr") { query.trim().clone() } else { "is:pr ${query.trim()}" }
     let found = search(held, asked, PAGES)?
-    (move found).result()?
+    whole(move found)?
 }
 
-priv fn search(held: Shared<std.sync.Mutex<Held>>, query: str, pages: u64) -> Found needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
-    let found = Found {}
+priv fn search(held: Shared<std.sync.Mutex<Held>>, query: str, pages: u64) -> outside.FoundPulls needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    let found = outside.FoundPulls {}
     let after = "null"
     for _ in 0..pages {
         let got = try ask(held, SEARCH, [("q", quoted(query)), ("after", after.clone())], true, REVIEWING_MS)

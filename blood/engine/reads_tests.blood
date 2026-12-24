@@ -339,6 +339,14 @@ test "the open pull requests are read by repository, then those of cards, and no
     assert far(.AllPulls, Needed { from: ["/garden"] }, outside.Known { pulls: many.clone() }).0 is .Ok(.AllPulls(page)) && page.repos[0].is_cut
     // The user's own searches say so too.
     assert far(.Pulls(HOME), Needed { from: ["author:@me"] }, outside.Known { pulls: many }).0 is .Ok(.AllPulls(cut)) && cut.trouble == .Some("Only the first 500 that GitHub found are here.")
+    // A part of them is shown, and it says why it isn't all, whoever asked. After "too often" nothing more is asked.
+    for (fault, count) in [(outside.Fault.Refused, 3u64), (.Busy { until: .Some(AT) }, 1)] {
+        let (came, asked) = far(.AllPulls, Needed { from: ["/a", "/b"], named: [SEVEN.clone()] }, outside.Known { pulls: pages.clone(), pulls_lack: .Some(failed(fault, "No, xoxb-1.")) })
+        assert came is .Ok(.AllPulls(part)) && part.trouble == .Some("No, ….") && part.repos[0].is_cut && part.repos[0].pulls.len() == 1
+            && part.paused_until.is_some() == (count == 1) && asked.filter({ line => line.starts_with("github.search") }).len() <= count
+    }
+    let (mine, _) = far(.Pulls(HOME), Needed { from: ["author:@me"] }, outside.Known { pulls: pages.clone(), pulls_lack: .Some(failed(.Unreadable, "No.")) })
+    assert mine is .Ok(.AllPulls(part)) && part.trouble == .Some("No.") && part.rest.len() == 1
     // A review board's searches go as they are, and each pull request counts once.
     let (came, asked) = far(.Pulls(HOME), Needed { from: ["is:open x", "y"], named: [SEVEN.clone()] }, outside.Known { pulls: pages })
     assert came is .Ok(.AllPulls(page)) && page.rest == [pull_row(pull_at(7))] && page.repos.is_empty() && asked == ["github.search is:open x", "github.search y"]
