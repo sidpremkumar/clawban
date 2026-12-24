@@ -23,13 +23,13 @@ struct Reading { what: data.Read, guests: Vec<u64>, later: Vec<u64> = [] }
 struct Listed { what: data.Read, wants: Needed, at: base.Moment, page: data.PullsPage }
 
 /// Whether it may be read outside, which takes long.
-fn is_far(what: data.Read) -> bool { what is .Pull(_) || what is .SearchIssues(_) || what is .Sources(_) || what is .AllPulls || what is .Pulls(_) || what is .Query { .. } }
+fn is_far(what: data.Read) -> bool { what is .Pull(_) || what is .SearchIssues(_) || what is .IssueAt(_) || what is .Sources(_) || what is .AllPulls || what is .Pulls(_) || what is .Query { .. } }
 
 /// What is to be read outside for it. `.None` when the engine has it: a list that was read lately, or a page of the boards.
 fn Owner.wants(o: Owner, what: data.Read, at: base.Moment) -> Option<Needed> {
     let out: Needed = Needed {}
     match what {
-        .Pull(_) | .SearchIssues(_) | .Query { .. } => return .Some(out)
+        .Pull(_) | .SearchIssues(_) | .IssueAt(_) | .Query { .. } => return .Some(out)
         .Sources(source) => {
             if source is .Worktrees { board } {
                 for b in o.boards.value.boards { if b.value.id == board { out.from = places(b.value) } }
@@ -158,6 +158,7 @@ fn Server.has_read(mut s: Server, mut hub: Hub, what: data.Read, wants: Needed, 
 priv fn Server.keeps_far(mut s: Server, what: data.Read, wants: Needed, came: Result<data.Page, data.Refused>) -> data.Page needs { Serves } fails { data.Refused } {
     let page: data.Page = came.clone()?
     if page is .Own(.Worktrees(rows)) && what is .Sources(.Worktrees { board }) { return .Own(.Worktrees(with_cards(s.owner.boards.value, board, rows))) }
+    if page is .Own(.IssueAt(found)) { return .Own(.IssueAt(on_boards(s.owner.boards.value, found))) }
     let .AllPulls(list) = page.clone() else { return page }
     // A board's rows have no place for it.
     let nothing: bool = what is .Pulls(_) && list.rest.is_empty()
@@ -172,6 +173,7 @@ fn read_far(what: data.Read, wants: Needed, homes: Homes) -> data.Page needs { o
     match what {
         .Pull(url) => .Pull(outside.GitHub.open(url)?)
         .SearchIssues(words) => .Issues(outside.Linear.issues(.Words(words.clone()))?)
+        .IssueAt(text) => .Own(.IssueAt(issue_at(text)?))
         .Query { query, minutes } => .Query(outside.Grafana.query(query, minutes)?)
         .AllPulls | .Pulls(_) => .AllPulls(all_pulls(what is .AllPulls, wants))
         .Sources(source) => match source {
@@ -191,6 +193,34 @@ fn read_far(what: data.Read, wants: Needed, homes: Homes) -> data.Page needs { o
         }
         _ => fail failed(.NotReady, NOT_YET)
     }
+}
+
+/// What Linear knows of it. That its state has no name is no reason to show nothing.
+priv fn issue_at(text: str) -> data.IssueAt needs { outside.Linear } fails { outside.Failed } {
+    let name: str = data.issue_named(text) ?? fail failed(.NotFound, "That is no issue of Linear's. Write its name, like ENG-123, or paste its address.")
+    let found: Vec<data.Issue> = outside.Linear.issues(.One(name.clone()))?
+    let issue: data.Issue = found.get_cloned(0) ?? fail failed(.NotFound, "Linear has no issue $name.")
+    let states: Vec<data.Named> = (try outside.Linear.names(.LinearStates { team: issue.team.text.clone() })).ok() ?? []
+    data.IssueAt { state: if states.find({ one => one.id == issue.state.text }) is .Some(one) { one.name.clone() } else { "" }, issue }
+}
+
+/// Where it is on the boards, or could be.
+fn on_boards(boards: data.Workspace, found: data.IssueAt) -> data.IssueAt {
+    let (out, issue): (data.IssueAt, data.Issue) = (found.clone(), found.issue.clone())
+    for c in boards.cards {
+        if !(c.value.linear is .Some(link) && link.value.issue_id == issue.link.issue_id) { continue }
+        out.card = .Some(c.value.id)
+        out.card_title = c.value.title.clone()
+        for b in boards.boards { if b.value.id == c.value.board_id { out.card_board = b.value.name.clone() } }
+    }
+    for b in boards.boards {
+        let .Some(link) = b.value.linear else { continue }
+        if b.value.completed_at.is_some() || !b.value.takes(issue) || (out.board.is_some() && link.value.project_id.is_none()) { continue }
+        out.board = .Some(b.value.id)
+        out.board_name = b.value.name.clone()
+        if link.value.project_id.is_some() { break }
+    }
+    out
 }
 
 /// What can't be read is missing, and `trouble` says why. Nothing more is asked when that would end the same way.
