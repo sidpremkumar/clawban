@@ -37,13 +37,6 @@ priv fn put_first(mut rows: Vec<Row>, at: u64, row: Row) {
     while i > at { rows.swap(i, i - 1); i -= 1 }
 }
 
-pub fn group_words(group: data.AgentGroup) -> str {
-    match group {
-        .Failed => "Failed", .NeedsInput => "Needs Input", .YourTurn => "Your Turn", .ToReview => "To Review", .WithCaptain => "With the Captain"
-        .Running => "Running", .Background => "Waiting in Background", .RecentlyFinished => "Recently Finished"
-    }
-}
-
 /// The open pull requests of an agent that has handed its work over.
 fn reviews(c: data.CardRow) -> Vec<data.Pull> { if c.to_review { [p.clone() for p in c.pulls if p.state is .Open] } else { [] } }
 
@@ -127,7 +120,7 @@ fn agent_menu<Msg>(c: data.CardRow, now: base.Moment, mut m: shell.Menu<Msg>, se
 
 priv fn draw_group(mut v: ui.View<In>, group: data.AgentGroup, count: u64, t: kit.Theme) {
     v.row("row", ui.Box { h: kit.pt(t.scaled(22.0)), align: .End, gap: 4.0, pad: ui.Insets { left: SIDE, right: SIDE, bottom: 2.0 } }) { mut v =>
-        v.text("words", group_words(group), t.words(mut v, .Micro, .SidebarMuted))
+        v.text("words", group.label(), t.words(mut v, .Micro, .SidebarMuted))
         v.text("count", "$count", t.words(mut v, .Mono, .SidebarMuted))
         v.space()
         if group is .RecentlyFinished {
@@ -157,7 +150,7 @@ priv fn draw_agent(mut v: ui.View<In>, s: Sidebar, c: data.CardRow, group: data.
     let time = if group is .Running && c.agent_since is .Some(since) { ran(s.now.since(since).ms) } else { "" }
     let end = v.scope_id().child("row").child("tools").child("open").child("press")
     v.stack("row", ui.Box { h: high(t) }) { mut v =>
-        kit.pressable(mut v, "${c.title}, ${group_words(group)}", kit.RowLook { help }, t, if press_of(c) is .Some(what) { .Agent { card: c.id, what: move what } } else { .Menu { of: .Reviews(c.id), at: .None } })
+        kit.pressable(mut v, "${c.title}, ${group.label()}", kit.RowLook { help }, t, if press_of(c) is .Some(what) { .Agent { card: c.id, what: move what } } else { .Menu { of: .Reviews(c.id), at: .None } })
         v.on_input { move e => row_heard(of, false, e) }
         kit.row_face(mut v, SIDE, 7.0) { mut v =>
             v.row("mark", ui.Box { w: kit.pt(t.scaled(15.0)), align: .Center, justify: .Center }) { mut v =>
