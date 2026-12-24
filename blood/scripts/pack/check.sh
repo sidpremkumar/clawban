@@ -15,15 +15,20 @@ if pack/pack.sh "$T/good.app" --built "$T/programs" >"$T/said" 2>&1; then ok "an
 
 # finds WORDS COMMAND..: after that command, in the folder of a copy, the check fails with these words. `seal` signs the copy again. Four at a
 # time, each in a folder $W of its own; `found` says how those went that are still to be told.
-n=0
+n=0 told=0
 finds() {
-    n=$((n + 1)); W="$T/$n"; mkdir "$W"; look "$@" >"$W/said" &
+    n=$((n + 1)); W="$T/$n"; mkdir "$W" || exit 1
+    look "$@" >"$W/said" &
     [ $((n % 4)) != 0 ] || found
 }
 found() {
     wait
-    for said in "$T"/[0-9]*/said; do [ -e "$said" ] || continue; cat "$said"; [[ "$(cat "$said")" == ok* ]] || failed=1; done
-    rm -rf "$T"/[0-9]*
+    while [ $told -lt $n ]; do
+        told=$((told + 1))
+        if [ -s "$T/$told/said" ]; then cat "$T/$told/said"; else no "case $told said nothing"; fi
+        grep -qs ^ok "$T/$told/said" || failed=1
+        rm -rf "${T:?}/$told"
+    done
 }
 look() {
     local words="$1"; shift
