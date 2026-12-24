@@ -18,7 +18,10 @@ priv fn taken(own: str, build: str) needs { std.sys.Fs, std.sys.Env } fails { st
     std.sys.write_text("$home/took", "$build ${std.sys.Fs.read_text("$home/outbox.json")?}")?
     std.sys.Fs.remove("$home/outbox.json")?
 }
-fn takes(own: str, build: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process } { if (try taken(own, build)).is_err() { std.sys.Process.exit(9) } }
+fn takes(own: str, build: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let is_done: Option<()> = try taken(own, build)
+    if is_done.is_none() { std.sys.Process.exit(9) }
+}
 
 fn run(args: Vec<str>) -> u8 needs { takeover.Native, recover.Native, std.sys.Fs, std.sys.Random, std.sys.Env, std.sys.Clock, std.sys.Process, files.Notes } {
     let own = std.sys.Process.self_path() ?? ""
