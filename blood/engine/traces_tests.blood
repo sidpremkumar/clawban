@@ -198,3 +198,17 @@ test "a canvas's page is saved before the boards, and when they can't be saved t
         assert (try o.act(lost, AT)).is_err() && std.sys.Fs.read_text(plan)? == "<p>Three</p>"
     }
 }
+
+test "a line that a rule wrote goes through the helper as it is written" {
+    let redactor: keys.Redactor = keys.Redactor.new()
+    redactor.register("first-half-of-a-key\nsecond-half-of-it")
+    redactor.register("made-up-secret-of-the-user")
+    let m: Moves = Moves.new(std.json.decode<json.Kept<data.Workspace>>(START)?.value, Map.new(), redactor)
+    for name in ["first-half-of-a-key\nsecond-half-of-it", "first-half-\u{200B}of-a-key\nsecond-half-of-it", "made-up-secret-\u{200D}of-the-user", "made-up-secret-\u{1b}[31mof-the-user\u{1b}[0m", "made-up-secret-\u{1b}\u{200B}[31mof-the-user", "made-up-secret-\u{206A}of-the-user", "made-up-secret-\u{FE0F}of-the-user", "made-up-secret-\u{E0041}of-the-user", "${std.text.repeat("x", MOST_LINE - 40)} made-up-secret-of-the-user"] {
+        m.log(AT, "Garden: “$name” left out")
+        let line: str = m.lines[m.lines.len() - 1].clone()
+        if line.contains("half") || line.contains("made-up") || line.lines().len() != 1 { std.test.assert_eq(line, "a", "b") }
+    }
+    m.log(AT, std.text.repeat("x", MOST_LINE + 1))
+    assert m.lines[m.lines.len() - 1].ends_with("x…\n")
+}

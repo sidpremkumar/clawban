@@ -307,16 +307,21 @@ pub fn labels_for(card: Card, board: Board) -> Vec<str> {
 
 /// What it is at, in a word or two. What it asks, and whose turn it is, is for whoever shows it to say.
 pub fn Agent.state(agent: Agent) -> str {
-    if agent.status.is_active() { return "Running" }
-    if agent.background_work is .Some(work) { return work.clone() }
-    if agent.is_all_merged() { return "PR merged" }
-    let open: u64 = agent.pull_requests.count { pull => pull.value.state == .Some(.Open) }
+    if !agent.status.is_active() && agent.background_work is .Some(work) { return work.clone() }
+    agent.status.words([pull.value.state for pull in agent.pull_requests], agent.runs_in() == .Rex)
+}
+
+/// The same for an agent whose pull requests are in these states. While one isn't known, it may be open, so the others don't count as merged.
+pub fn AgentStatus.words(status: AgentStatus, pulls: Vec<Option<PrState>>, in_rex: bool) -> str {
+    if status.is_active() { return "Running" }
+    let open: u64 = [pull for pull in pulls if pull == .Some(.Open)].len()
     if open > 0 { return if open == 1 { "PR open" } else { "$open PRs open" } }
-    match agent.status {
+    if pulls.any({ pull => pull == .Some(.Merged) }) && !pulls.any({ pull => pull.is_none() }) { return "PR merged" }
+    match status {
         .Completed | .Idle => "Finished"
         .Failed => "Failed"
         .Interrupted | .Cancelled | .RolledBack => "Stopped"
-        .Missing => if agent.runs_in() == .Rex { "Pane missing" } else { "Thread missing" }
+        .Missing => if in_rex { "Pane missing" } else { "Thread missing" }
         .Waiting => "Waiting"
         _ => "Unknown"
     }

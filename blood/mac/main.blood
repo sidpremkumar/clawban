@@ -21,8 +21,10 @@ pub enum Msg {
     PictureFile { path: str }
     /// A board's icon was read, or can't be shown.
     Icon { of: screens.board_settings.Picture, is: Option<kit.BoardIcon> }
-    /// What a web page in the window says.
+    /// What a web page says, in the window or drawn as a picture.
     Page { slot: u32, it: kit.WebEvent }
+    /// A picture is in its file, or `why` it isn't.
+    Shot { slot: u32, why: str }
     Missions { what: screens.missions.In }
     Inbox { what: screens.inbox.In }
     Prefs { what: screens.settings.In }
@@ -146,9 +148,13 @@ priv fn Mac.tell(mut a: Mac, move title: str, mut cmds: ui.Cmds<Msg>) {
     let _ = a.toasts.show(kit.Toast { mood: .Warning, title, key: "recover", stays: true }, mut cmds, { what => .Toasts { what } })
 }
 
+/// The colours for the pages that agents write. T3 Code's, too, if they are picked.
+priv fn Mac.palette(a: Mac) -> kit.Palette { screens.theme.palette(a.window.cards.look.theme, a.window.cards.look.mode, a.window.prefs.known, a.system.dark) }
+
 fn Mac.set_theme(mut a: Mac) {
     a.theme = screens.theme.chosen(a.window.cards.look, a.window.prefs.known, a.system.dark, .Mac, a.menu.zoom, a.system.contrast)
     a.theme.bars = a.system.bars
+    a.window.drawings.look = a.palette()
     a.window.cards.set_theme(a.theme)
     if a.open {
         a.window.inbox.screen.dress(a.theme)
@@ -296,7 +302,7 @@ impl shell.App<Win, Msg> for Mac {
         a.window.bridge.width = a.window.panel.room
         a.window.show_bench()
         // Also T3 Code's, for the pages in a chat and for the canvases.
-        let look: kit.Palette = screens.theme.palette(a.window.cards.look.theme, a.window.cards.look.mode, a.window.prefs.known, a.system.dark)
+        let look = a.palette()
         a.window.bridge.pages.dress(look, a.theme.scaled(1.0))
         a.window.inbox.screen.pages.dress(look, a.theme.scaled(1.0))
         a.window.missions.screen.room = size.h - kit.TOP_BAR
@@ -339,9 +345,9 @@ impl shell.App<Win, Msg> for Mac {
                 a.tell(std.mem.replace(mut a.notice, ""), mut cmds)
             }
             .Toasts { what } => a.on_toast(what, mut cmds)
-            // Under Settings no chat and no new session is in sight, so files that are picked or dropped then go nowhere.
-            .Files { .. } | .Chat { it: .Typed { heard: .Files { .. } | .Promised { .. }, .. } }
-            | .Making { what: .Session { what: .Typed { heard: .Files { .. } | .Promised { .. } } } } if a.window.has_setup() || a.window.board_prefs.is_open() => ()
+            // What is dropped goes only into a box that is in sight. What the user picked is for the box they picked it for, wherever they went.
+            .Chat { it: .Typed { slot, heard: .Files { .. } | .Promised { .. } } } if slot.to_u64() != a.window.chats.screen.now + 1 || !a.window.sees_box(a.window.chats.screen.talks[a.window.chats.screen.now].key) => ()
+            .Making { what: .Session { what: .Typed { heard: .Files { .. } | .Promised { .. } } } } if !a.window.sees_box(NEW_SESSION) => ()
             .Chat { it } => {
                 if it is .Seen { seen } {
                     a.window.is_seen = seen
@@ -368,6 +374,7 @@ impl shell.App<Win, Msg> for Mac {
             .Icon { of, is } => a.window.took_icon(of, is.clone())
             .Cards { what } => a.on_cards(what.clone(), mut cmds)
             .Page { slot, it } => a.window.page_heard(slot, it)
+            .Shot { slot, why } => a.window.shot(slot, why)
             .Missions { what } => a.on_missions(what.clone(), mut cmds)
             .Inbox { what } => a.on_inbox(what.clone(), mut cmds)
             .Prefs { what } => a.ask_prefs(mut cmds) { mut s, mut asked => s.on(what.clone(), mut asked) }
@@ -427,6 +434,7 @@ impl shell.App<Win, Msg> for Mac {
                 a.window.inbox.screen.look(at)
                 a.window.bridge.look(at)
                 a.window.canvases.look(at, zone)
+                a.window.drawings.look(at, zone)
                 a.window.pulls.look(at, zone)
                 a.window.queue.screen.now = at
                 a.window.queue.screen.zone_minutes = zone.ms / 60_000
@@ -529,7 +537,8 @@ impl shell.App<Win, Msg> for Mac {
             .Stepped { back } => .Some(.Do { it: if back { .Back } else { .Forward } })
             .Front { is } => .Some(.Front { is })
             .System { is } => .Some(.System { is })
-            .Page { slot, it, .. } => .Some(.Page { slot, it: it.clone() })
+            .Page { slot, it, .. } | .PageApart { slot, it } => .Some(.Page { slot, it: it.clone() })
+            .Shot { slot, why } => .Some(.Shot { slot, why: why.clone() })
             // A key that is let go counts wherever it went down.
             .Key { win: .Main, key: .Char { ch }, mods, down: true } if mods.cmd && !mods.shift && !mods.opt && !mods.ctrl && ch == 'v' => .Some(.Paste)
             .Pasted { text, .. } => .Some(.Pasted { text: text.clone() })
@@ -698,6 +707,7 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
                 // A script of ours that runs the app opens no other.
                 .Wished { number, wish: .Show { .. } } => if is_played() { link.answer(number, false, "A script runs this Clawban, so it opens nothing.") } else { told.push(.Came { it: it.clone() }) }
                 .Wished { wish: .ComeForward(at), .. } => told.push(.Leads { at: at.clone() })
+                .Wished { wish: .Draw { .. }, .. } => told.push(.Came { it: it.clone() })
                 .Wished { wish, .. } => if gets_out(wish, is_played() || !first.lets_out(is)) {
                     posted.hears(wish)
                     carry_out(wish)

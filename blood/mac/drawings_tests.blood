@@ -1,0 +1,148 @@
+/// Pictures of canvases for the engine, with the shell and the engine played by the test.
+namespace mac
+
+priv const FILE: str = "/made-up/renders/canvas-1.png"
+
+priv fn draw(n: u64, id: str, theme: data.DrawTheme = .App) -> data.Wish { .Draw { board: number(n), canvas: cv(id), path: FILE, width: 900, scale: 2, theme, part: .Some("#a") } }
+priv fn Rig.is_to_draw(mut r: Rig, n: u64, move wish: data.Wish) { r.came(.Wished { number: n, wish: move wish }) }
+priv fn Rig.hands_over(mut r: Rig, asked: (u64, data.Read), move page: Result<data.Page, data.Refused>) {
+    r.revision += 1
+    let it: Result<data.Held, data.Refused> = match move page { .Ok(held) => .Ok(data.Held { read: asked.1.clone(), revision: r.revision, page: held.clone() }), .Err(why) => .Err(why.clone()) }
+    r.came(.Fresh { n: asked.0, it })
+}
+/// What the engine is asked, and what it is told of its wishes.
+priv fn Rig.orders(mut r: Rig) -> (Vec<(u64, data.Read)>, Vec<str>) {
+    let (asked, told): (Vec<(u64, data.Read)>, Vec<str>) = ([], [])
+    for one in std.mem.replace(mut r.a.window.orders, []) {
+        if one is .Fresh { n, read } { asked.push((n, read.clone())) }
+        if one is .Answer { number, granted, why } { told.push(if granted { "$number yes" } else { "$number no: $why" }) }
+    }
+    (move asked, move told)
+}
+priv fn page_with(n: u64, ids: [str]) -> data.Page {
+    let page = board_page(n, true)
+    page.board.canvases = [json.keep(canvas(id, "Map $id")) for id in ids]
+    .Board(page)
+}
+priv fn html_of(id: str, says: str) -> data.Page { .Canvas(data.CanvasPage { canvas: canvas(id, "Map $id"), html: "<p>$says</p>" }) }
+/// The pages that the shell gets to draw, and what it tells those it has.
+priv fn Rig.shell_gets(mut r: Rig) -> (Vec<shell.Shot>, Vec<(u32, str)>) {
+    let (shots, told): (Vec<shell.Shot>, Vec<(u32, str)>) = ([], [])
+    for ask in shell.App.asks(mut r.a) {
+        if ask is .Shoot(shot) { shots.push(shot.clone()) }
+        if ask is .TellApart { slot, name, json: said } { told.push((slot, "$name $said")) }
+    }
+    (move shots, move told)
+}
+/// One of canvas "reef" on board 2, which isn't on show, up to the shell.
+priv fn up_to_shell(mut r: Rig, n: u64, says: str, theme: data.DrawTheme = .App) -> shell.Shot {
+    r.is_to_draw(n, draw(2, "reef", theme))
+    let (asked, _) = r.orders()
+    r.hands_over(asked[0], .Ok(page_with(2, ["reef"])))
+    r.hands_over(asked[1], .Ok(html_of("reef", says)))
+    let (shots, _) = r.shell_gets()
+    assert shots.len() == 1
+    shots[0].clone()
+}
+
+test "a canvas is drawn as it is now, and the engine hears of it once the file is there" {
+    let r = crewed()
+    let _ = r.orders()
+    r.is_to_draw(4, draw(2, "reef"))
+    let (asked, told) = r.orders()
+    assert [one.1.clone() for one in asked] == [data.Read.Board(number(2)), canvas_read("reef")] && told.is_empty() && r.shell_gets().0.is_empty()
+    assert r.a.window.reads.contains(canvas_read("reef"))
+    r.hands_over(asked[1], .Ok(html_of("reef", "newest")))
+    assert r.shell_gets().0.is_empty()
+    r.hands_over(asked[0], .Ok(page_with(2, ["quay", "reef"])))
+    let (shots, _) = r.shell_gets()
+    assert shots.len() == 1 && shots[0].path == FILE && shots[0].width == 900 && shots[0].scale == 2 && shots[0].part == "#a" && shots[0].html.contains("<p>newest</p>")
+    // The user's window shows nothing of it, and stays where it is.
+    assert shell.App.pages(r.a, Win.Main).is_empty() && r.a.window.side.on == .Board(number(1)) && !r.a.window.reads.contains(canvas_read("reef"))
+    assert r.orders().1.is_empty()
+    r.shell_says(.Shot { slot: shots[0].slot, why: "" })
+    assert r.orders().1 == ["4 yes"]
+    // Nothing is said twice.
+    r.shell_says(.Shot { slot: shots[0].slot, why: "Late." })
+    assert r.orders().1.is_empty()
+    // In a closed window, too, and with the shell's own word when it fails.
+    r.hear(.Closed)
+    let next = up_to_shell(mut r, 5, "again")
+    assert next.slot != shots[0].slot
+    r.shell_says(.Shot { slot: next.slot, why: "The canvas took too long to draw." })
+    assert r.orders().1 == ["5 no: The canvas took too long to draw."] && !r.a.open
+}
+
+test "a canvas that is gone or on another board by then is refused, and no other is drawn for it" {
+    let no: fn(str) -> Result<data.Page, data.Refused> = { why => .Err(data.Refused { why: why.clone() }) }
+    let cases: Vec<(Result<data.Page, data.Refused>, Result<data.Page, data.Refused>, str)> = [
+        (.Ok(page_with(2, ["quay"])), .Ok(html_of("reef", "x")), GONE), (.Ok(page_with(3, ["reef"])), .Ok(html_of("reef", "x")), GONE)
+        (.Ok(page_with(2, ["reef"])), .Ok(html_of("quay", "x")), GONE), (.Ok(page_with(2, ["reef"])), no("That canvas no longer exists."), "That canvas no longer exists.")
+        (no("That board no longer exists."), .Ok(html_of("reef", "x")), "That board no longer exists.")
+    ]
+    for (board, page, why) in cases {
+        for is_board_first in [true, false] {
+            let r = crewed()
+            let _ = r.orders()
+            r.is_to_draw(9, draw(2, "reef"))
+            let (asked, _) = r.orders()
+            for at in if is_board_first { [0u64, 1] } else { [1u64, 0] } { r.hands_over(asked[at], if at == 0 { board.clone() } else { page.clone() }) }
+            assert r.shell_gets().0.is_empty() && r.orders().1 == ["9 no: $why"]
+        }
+    }
+}
+
+test "the page hears of its own board and gets answers to its own queries only" {
+    let r = crewed()
+    let _ = r.orders()
+    let one = up_to_shell(mut r, 4, "one")
+    let two = up_to_shell(mut r, 5, "two")
+    assert one.slot != two.slot && one.html.contains("one") && two.html.contains("two")
+    let _ = r.orders()
+    r.shell_says(.PageApart { slot: one.slot, it: .Loaded { height: 10.0 } })
+    let (_, told) = r.shell_gets()
+    assert told.len() == 1 && told[0].0 == one.slot && told[0].1.starts_with("__clawbanBoard ") && told[0].1.contains("Board 2") && !told[0].1.contains("Board 1")
+    for name in ["tide", "other"] { r.shell_says(.PageApart { slot: one.slot, it: .Said { text: "{\"type\":\"query\",\"id\":1,\"name\":\"$name\",\"range\":\"1h\"}" } }) }
+    let (asked, _) = r.orders()
+    assert asked.len() == 1 && asked[0].1 is .Query { query, minutes: 60 } && query == tide()
+    let (_, refused) = r.shell_gets()
+    assert refused.len() == 1 && refused[0].1.contains("No query \\\"other\\\" was declared")
+    r.hands_over(asked[0], .Ok(.Query(data.Series { columns: ["height"] })))
+    let (_, answers) = r.shell_gets()
+    assert answers.len() == 1 && answers[0].0 == one.slot && answers[0].1.contains("height")
+    // Nobody is there who could press a link or pick words.
+    for it in [kit.WebEvent.Link { url: "https://example.com/a" }, .Link { url: "clawban://board/${number<base.of.Board>(2).text()}" }] { r.shell_says(.PageApart { slot: one.slot, it: it.clone() }) }
+    assert shell.App.asks(mut r.a).is_empty() && r.a.window.side.on == .Board(number(1))
+    r.shell_says(.Shot { slot: two.slot, why: "" })
+    r.shell_says(.Shot { slot: one.slot, why: "" })
+    assert r.orders().1 == ["5 yes", "4 yes"]
+}
+
+test "the next engine, which counts its wishes anew, hears nothing of the last one's" {
+    for came in [Came.Joined, .Apart { why: data.Refused { why: "It stopped." }, gave_up: false }] {
+        let r = crewed()
+        let shot = up_to_shell(mut r, 4, "one")
+        r.is_to_draw(5, draw(2, "quay"))
+        let (asked, _) = r.orders()
+        r.came(came.clone())
+        r.hands_over(asked[0], .Ok(page_with(2, ["quay"])))
+        r.shell_says(.Shot { slot: shot.slot, why: "" })
+        r.shell_says(.PageApart { slot: shot.slot, it: .Loaded { height: 10.0 } })
+        assert r.orders().1.is_empty() && r.shell_gets().0.is_empty() && !r.a.window.reads.contains(canvas_read("quay"))
+    }
+}
+
+test "a picture has the app's colours, or those that were asked for" {
+    let (blue, sand) = (kit.Srgb { r: 0.0, g: 0.0, b: 1.0 }, kit.Srgb { r: 1.0, g: 1.0, b: 0.5 })
+    let own = kit.Palette.plain(.Dark).with([(.Column, blue)])
+    let paper = kit.Palette.plain(.Light).with([(.Column, sand)])
+    let (dark, light) = (kit.Palette.plain(.Dark).shade(.Column), kit.Palette.plain(.Light).shade(.Column))
+    for (theme, app, is, look) in [(data.DrawTheme.App, own.clone(), blue, kit.Look.Dark), (.Dark, own.clone(), blue, .Dark), (.Light, own, light, .Light), (.App, paper.clone(), sand, .Light), (.Dark, paper, dark, .Dark)] {
+        let p = palette_for(theme, app)
+        assert p.shade(.Column) == is && p.look == look
+    }
+    let r = crewed()
+    let _ = r.orders()
+    let shot = up_to_shell(mut r, 1, "x", .Light)
+    assert shot.back == kit.Palette.plain(.Light).shade(.Column) && shot.html.contains("color-scheme:light")
+}

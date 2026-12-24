@@ -28,7 +28,7 @@ line here is open**, that is until every line says "merged" or "not built".
 | Copies of pasted pictures that no message needs are cleared when the engine starts. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | merged | – |
 | Filing an agent's thread away while its forks stay | 6 | 6e | merged | – |
 | Titles in the notes to a captain, a minion or a mission's mate are one line and cut. **Has to be in before anyone uses this on real data** | 6 | 6e | merged | – |
-| A secret with a line break, in a name in a line that a rule writes for the moves log, is taken out too (B) | 6 | 6e | not begun | – |
+| One helper for both texts, the moves log's lines and the debug text (B) | 6 | 6e | in review | – |
 | Comments of an issue are marked as such for a card's agent | 6 | 6e | in review | – |
 | A sentence goes before the handoff that a new captain, minion or mission's mate gets | 6 | 6e | in review | – |
 | The first start in the folder of an older Clawban: a copy first, nothing old goes out by itself, and the way back. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | merged | – |
@@ -58,15 +58,15 @@ line here is open**, that is until every line says "merged" or "not built".
 | A name of a card or a column that is half typed is saved before the app quits. **Has to be in before anyone uses this on real data** | 8 | 6h | merged | 1 / 10 |
 | The saved Grafana token is used once you confirm its address. **Has to be in before anyone uses this on real data** | 8 | 6h | merged | 40 / 110 |
 | A: how T3 Code, Rex, Linear and Grafana are doing is asked by itself: at the start, every five minutes while the app is seen, and when the list in the sidebar opens. Now only a button in Settings asks, so the sidebar, the lines over a board and the offer of Rex know nothing until then | 8 | 6h | merged | 75 / 270 |
-| A: a board's name that is half typed in the sidebar is saved before the app quits | 8 | 6h | in PR #756 | 2 / 4 |
-| A: whoever leaves the Shipping Yard or a pull request while an agent's place waits isn't taken away from there: it is seen in where the window stands, not said at each way there | 8 | 6h | in PR #756 | 15 / 12 |
-| While the display is off nobody sees the window, so it asks for nothing: one place says so for the whole app | 2 | 6h | in PR #756 | 10 / 5 |
+| A: a board's name that is half typed in the sidebar is saved before the app quits | 8 | 6h | merged | 2 / 4 |
+| A: whoever leaves the Shipping Yard or a pull request while an agent's place waits isn't taken away from there: it is seen in where the window stands, not said at each way there | 8 | 6h | merged | 15 / 12 |
+| While the display is off nobody sees the window, so it asks for nothing: one place says so for the whole app | 2 | 6h | merged | 10 / 5 |
 | A: a card that was made from an issue, on a board that doesn't sync with Linear, takes its issue along when it moves to another column: to the state with the column's name, else to the one for its role | 6 | 6g | in PR #763 | 75 / 125 |
 | B: the sidebar's list of services leaves out T3 Code where only Rex is used and Rex where it is off, and says how long ago Linear synced, or why it didn't | 8 | 6g | in PR #763 | 45 / 55 |
-| B: the board list of Quick add shows each board's icon | 8 | 6h | in PR #756 | 10 / 5 |
-| B: the agents in the menu of the menu bar item have their state beside their name; now they are grouped by it | 8 | 6h | in PR #756 | 10 / 5 |
-| B: a right click on a pull request in the board's list offers its labels, as in the list of all pull requests | 8 | 6h | in PR #756 | 40 / 25 |
-| B: the settings of a board say whether the GitHub CLI is there and signed in, and that pull requests aren't labelled until it is | 8 | 6h | in PR #756 | 25 / 15 |
+| B: the board list of Quick add shows each board's icon | 8 | 6h | merged | 10 / 5 |
+| B: the agents in the menu of the menu bar item have their state beside their name; now they are grouped by it | 8 | 6h | merged | 10 / 5 |
+| B: a right click on a pull request in the board's list offers its labels, as in the list of all pull requests | 8 | 6h | merged | 40 / 25 |
+| B: the settings of a board say whether the GitHub CLI is there and signed in, and that pull requests aren't labelled until it is | 8 | 6h | merged | 25 / 15 |
 | The chat | 8 | 3b | merged | – |
 | The captain's panel: starting, replacing and picking a captain, and how full its chat is | 8 | 3c | merged | – |
 | The captain's chat: messages that wait, and links that open | 8 | 3b | merged | 400 / 150, with the next one |
@@ -126,7 +126,8 @@ line here is open**, that is until every line says "merged" or "not built".
 | Canvases: the page of an inbox item, in the Inbox, in the same frame | 8 | 6a | merged | – |
 | Canvases: a page and a canvas in a chat, as the chat draws them; the window gives it their pages with the line under A above | 8 | 6h, 3b | merged | |
 | Canvases: a canvas drawn by a Codex agent shows in the chat | 12 | 6h | not begun: open until there is a recording of such a call | – |
-| Canvases: pictures of a page, for the tools of agents and to save | 8 | 6h | not begun | – |
+| Canvases: pictures of a page, for the tools of agents | 8 | 6h | in PR #761 | 440 / 330 |
+| The menu of the menu bar item and the import list say how an agent is as its card does, also while the state of a pull request isn't known | 8 | 6h | in PR #761 | – |
 | The canvas beside a mission's decisions | 8 | 6h | merged | 150 / 50 |
 | The card's page: its title, facts, due date with a calendar, notes and menu | 8 | 3c | merged | 1,965 / 550 for this and the next two, and 170 / 40 in step 2 |
 | The card's page: its agent with the main button, and its pull requests | 8 | 3c | merged | |

@@ -185,11 +185,11 @@ test "a hands-off card stays put, nothing is counted on it, and the log says wha
         let came: data.Outcome = sees(mut w, seen)?
         assert came.log == [line.clone()] && came.next.is_empty() && agent_in(w).status == seen.status
     }
-    // A name stays on its line. It isn't cut here: what is secret in it is taken out as the line is written, and half of it would stay.
+    // Its names are as they are: the log cleans the whole line.
     let long: str = std.text.repeat("x", 300)
     w.cards[0].value.title = "Water\nGarden: \u{200E}$long"
     w.boards[0].value.name = "Gar\nden"
-    std.test.assert_eq("log", sees(mut w, in_t3(.Running, []))?.log, ["Gar den: “Water Garden: $long” suppressed auto-move (agent transition) — hands-off"])
+    std.test.assert_eq("log", sees(mut w, in_t3(.Running, []))?.log, ["Gar\nden: “Water\nGarden: \u{200E}$long” suppressed auto-move (agent transition) — hands-off"])
     w.cards[0].value.title = "Water"
     w.boards[0].value.name = "Garden"
     let _ = sees(mut w, in_t3(.Completed, [.Merged]))?

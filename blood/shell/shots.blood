@@ -1,0 +1,158 @@
+/// Pictures of web pages, as PNG files (native/shot.m). The page is in no window. This says what is done when: a page is measured until it
+/// has every answer it asked for and stays as high as it is, laid out again at that height, and drawn.
+namespace shell
+
+/// A page to draw. It hears from its app and speaks to it like one in a window, but nobody presses anything in it.
+@derive(Eq) pub struct Shot {
+    /// No two at once have the same.
+    pub slot: u32
+    pub html: str
+    /// How wide it is laid out, and how many pixels the picture has for each point.
+    pub width: u32
+    pub scale: u32
+    /// Only the first thing that this CSS selector fits. `""` is all of the page.
+    pub part: str = ""
+    /// What is behind the page.
+    pub back: kit.Srgb
+    /// A new file. If there is one, nothing is drawn over it.
+    pub path: str
+}
+
+/// The host of these pages: no window has it.
+priv const APART: u64 = 0
+/// Until it is measured, a page is this high.
+priv const FIRST_H: f64 = 800.0
+/// A longer page is cut off here. The engine says so to whoever asked.
+priv const MOST_H: f64 = 10_000.0
+/// The widest page there may be. Nothing right of it is drawn, however wide the page says that a part is.
+priv const MOST_W: f64 = 2_400.0
+priv const POLL: f64 = 0.1
+/// How many times in a row a page has to be as high as before.
+priv const STEADY: u64 = 3
+/// One that never comes to rest is drawn as it is, after about 12 seconds.
+priv const MOST_POLLS: u64 = 120
+/// For the page to paint itself at its new height.
+priv const REPAINT: f64 = 0.35
+/// In seconds: how long a page may take to load, and the whole picture. The engine waits longer.
+priv const LOADS_IN: u64 = 20
+priv const DRAWN_IN: u64 = 40
+
+@derive(Copy) priv enum ShotStep { Loading, Settling { h: f64, steady: u64, polls: u64 }, Painting { at: Area }, Drawing }
+
+/// In whole points of the page.
+@derive(Copy, Eq, Show) priv struct Area { x: f64, y: f64, w: f64, h: f64 }
+
+@derive(Copy) priv enum ShotNews {
+    Loaded
+    Failed
+    /// `waits`: for how many answers. `.None` when the page gave no numbers.
+    Measured(Option<Measured>)
+    Late { after: u64 }
+    /// 0 when the file is there.
+    Drew { trouble: u64 }
+}
+@derive(Copy, Eq) priv struct Measured { waits: f64, h: f64, part: Option<Area> }
+
+priv enum ShotDo {
+    MeasureIn(f64)
+    Height(f64)
+    Take(Area)
+    /// Why there is no picture, or "".
+    End(str)
+}
+
+/// The smallest one of whole points around it.
+priv fn whole(x: f64, y: f64, w: f64, h: f64) -> Area {
+    let (left, top) = (std.f64.floor(x), std.f64.floor(y))
+    Area { x: left, y: top, w: std.f64.ceil(x + w) - left, h: std.f64.ceil(y + h) - top }
+}
+
+priv fn step(shot: Shot, is: ShotStep, news: ShotNews) -> (ShotStep, Vec<ShotDo>) {
+    match news {
+        .Failed => return ended("The canvas didn't load.")
+        .Late { after } => if after == DRAWN_IN { return ended("The canvas took too long to draw.") } else if is is .Loading { return ended("The canvas took too long to load.") }
+        .Loaded => if is is .Loading { return (.Settling { h: -1.0, steady: 0, polls: 0 }, [.MeasureIn(POLL)]) }
+        .Measured(found) => {
+            if is is .Settling { h, steady, polls } {
+                let is_still = if found is .Some(m) { m.waits == 0.0 && m.h == h } else { false }
+                let steady: u64 = if is_still { steady + 1 } else { 0 }
+                if steady < STEADY && polls + 1 < MOST_POLLS { return (.Settling { h: if found is .Some(m) { m.h } else { -1.0 }, steady, polls: polls + 1 }, [.MeasureIn(POLL)]) }
+                let .Some(m) = found else { return ended("The canvas couldn't be measured.") }
+                if shot.part != "" && m.part.is_none() { return ended("Nothing on the canvas fits that part.") }
+                let at: Area = m.part ?? Area { x: 0.0, y: 0.0, w: shot.width.to_f64(), h: m.h }
+                let .Some(at) = cut(at) else { return ended("There is nothing to draw there.") }
+                return (.Painting { at }, [.Height(at.y + at.h), .MeasureIn(REPAINT)])
+            }
+            if is is .Painting { at } {
+                // The part may have moved with the new height, which stays.
+                let bottom = at.y + at.h
+                if found is .Some(m) && m.part is .Some(part) && part.y < bottom && cut(part) is .Some(now) { at = Area { h: std.num.min(now.h, bottom - now.y), ..now } }
+                return (.Drawing, [.Take(at)])
+            }
+        }
+        .Drew { trouble } => return ended(match trouble { 0 => "", 1 => "macOS made no picture of the canvas.", _ => "The picture of the canvas couldn't be saved." })
+    }
+    (is, [])
+}
+
+priv fn ended(why: str) -> (ShotStep, Vec<ShotDo>) { (.Drawing, [.End(why.clone())]) }
+
+/// What of it can be drawn, if anything. A page may say anything of itself.
+priv fn cut(at: Area) -> Option<Area> {
+    let (x, y) = (std.num.max(at.x, 0.0), std.num.max(at.y, 0.0))
+    let w = std.num.min(at.x + at.w, MOST_W) - x
+    let h = std.num.min(at.y + at.h, MOST_H) - y
+    if w >= 1.0 && h >= 1.0 { .Some(Area { x, y, w, h }) } else { .None }
+}
+
+/// The pages to draw, and how far each is.
+struct Shots { all: Vec<(Shot, ShotStep)> = [] }
+
+fn Shots.begin(mut s: Shots, move shot: Shot) needs { Native } {
+    let slot = shot.slot
+    let _ = Native.page_show(APART, slot, std.bytes.of_str(kit.web_document(shot.html)), 1)
+    Native.shot_size(slot, shot.width.to_f64(), FIRST_H)
+    for seconds in [LOADS_IN, DRAWN_IN] { Native.shot_late(slot, seconds) }
+    s.all.push((move shot, .Loading))
+}
+
+/// Hears how far one of them is and takes its next step. With the last one its page goes, and it gives why there is no picture, or "".
+fn Shots.goes_on(mut s: Shots, slot: u32, news: ShotNews) -> Option<str> needs { Native } {
+    let i = s.all.view_of().find_index({ one => one.0.slot == slot }) ?? return .None
+    let shot = s.all[i].0.clone()
+    let (now, what) = step(shot, s.all[i].1, news)
+    s.all[i].1 = move now
+    for one in what {
+        match one {
+            .MeasureIn(after) => Native.shot_measure(slot, std.bytes.of_str(shot.part), after)
+            .Height(h) => Native.shot_size(slot, shot.width.to_f64(), h)
+            .Take(at) => Native.shot_take(slot, [at.x, at.y, at.w, at.h, shot.scale.to_f64(), shot.back.r, shot.back.g, shot.back.b], std.bytes.of_str(shot.path))
+            .End(why) => {
+                let _ = s.all.try_remove(i)
+                let rest: Vec<u32> = [one.0.slot for one in s.all]
+                Native.page_keep(APART, rest)
+                return .Some(why.clone())
+            }
+        }
+    }
+    .None
+}
+
+/// The next thing that the native side says of one of them.
+fn next_shot_news() -> Option<(u32, ShotNews)> needs { Native } {
+    let is: [f64; 8] = [0.0; 8]
+    let count = Native.shot_next(mut is)
+    if count < 2 { .None } else { .Some((is[1].to_u32(), shot_news(is, count))) }
+}
+
+/// Reads what `shell_shot_next` in native/shot.m says.
+priv fn shot_news(is: [f64], count: u64) -> ShotNews {
+    match is[0].to_u64() {
+        1 => {
+            let part: Option<Area> = if count >= 8 { .Some(whole(is[4], is[5], is[6], is[7])) } else { .None }
+            .Measured(if count >= 4 { .Some(Measured { waits: is[2], h: is[3], part }) } else { .None })
+        }
+        2 => .Late { after: is[2].to_u64() }
+        _ => .Drew { trouble: is[2].to_u64() }
+    }
+}
