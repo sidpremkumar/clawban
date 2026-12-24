@@ -316,7 +316,8 @@ def a_quiet_start(t, rounds=100):
     t.is_quiet = False
     p = t.start()
     t.hello(p)
-    assert copies(t.home, older) == 1 and json.loads((t.home / "workspace.json").read_text())["before"]["since"]
+    # What is in it the next case looks at.
+    assert len(list(t.home.glob("older-clawban-*"))) == 1 and json.loads((t.home / "workspace.json").read_text())["before"]["since"]
 
 
 def every_older_file(t):
@@ -385,9 +386,16 @@ def a_full_disk(t):
         t.hello(p)
         assert copies(t.home, older) == 1
         fill()
-        # Quiet it starts also then, and the boards can be read.
         p.kill()
         p.communicate()
+        # Without any room at all macOS makes no socket, so no engine starts, not even a quiet one. The user reads why, and nothing changes.
+        was = files(t.home)
+        for t.is_quiet in True, False:
+            t.refusal("because the disk is full", within=20)
+            assert {k: v for k, v in files(t.home).items() if k != "store.lock"} == {k: v for k, v in was.items() if k != "store.lock"}
+        # With a little a quiet one does, and the boards can be read.
+        with open(disk / "filler", "r+b") as f:
+            f.truncate((disk / "filler").stat().st_size - 65536)
         t.is_quiet = True
         p = t.start()
         t.hello(p)
@@ -397,6 +405,7 @@ def a_full_disk(t):
         t.is_quiet = False
         p = t.start()
         t.hello(p)
+        fill()
         was = (t.home / "workspace.json").read_bytes()
         board = "last", {"Board": {"0": {"Create": {"name": "Last", "columns": [{"id": None, "name": "To Do", "role": "todo"}], "edits": []}}}}
         assert "Refused" in t.act(*board) and (t.home / "workspace.json").read_bytes() == was

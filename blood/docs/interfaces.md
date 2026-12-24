@@ -549,7 +549,7 @@ ones without a certificate our own builds have. A path or a pid could be another
 - **The list of tokens says only that there was one; whether it works the boards say, at each call** (`Tokens.whose`). Its board is there, and the card, the
   seat or the mission that it was made for names its agent by `rex.agent_id`. Named anywhere else it hears `Nobody`: no agent in Rex changes its
   card or its seat. So does one that is settled or whose board is gone. One that no board names hears `NotYet`, as it may be just starting. Neither opens
-  a tool. That ends no token: `revoke`, `end_on` and `end_gone` do. Whoever gives a pane to somebody new, such as a chat beside a pull request, adds the place to `agent_named`.
+  a tool. That ends no token: `revoke`, `end_on` and `end_gone` do. Whoever gives a pane to somebody new adds the place to `agent_named`.
 - **Who made a call to the MCP server** the engine says, with `Read.Who`: by the hash of a pane's token, or by the pane or the thread the
   caller names. The token itself never leaves the server. `engine.Bearers` has the panes' tokens and takes what was refused, which
   `engine.main.run` has `rex.note_denied` write into `rex-audit.log`. A tool that refuses its caller what isn't theirs gives a word for
