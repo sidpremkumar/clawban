@@ -167,7 +167,7 @@ priv fn Screen.draw_near(s: Screen, n: Near, left: f32, top: f32, t: kit.Theme, 
         let b = n.bits[i]
         let paint = kit.text.Paint {
             bands: b.bands, top: top - b.y, bottom: top - b.y + std.num.max(c.scroll.view(), 1.0)
-            copied: if s.copied.row == n.row.key() && s.copied.bit.to_u64() == i { s.copied.pane } else { 0 }
+            copied: if s.copied.now() is .Some(it) && it.row == n.row.key() && it.bit.to_u64() == i { it.pane } else { 0 }
             focused: s.focused == .Some((n.row.seq, n.row.part, i.to_u32()))
         }
         v.col_at("bit", i, ui.Box { w: kit.pt(left + b.x + b.w), pad: at(left + b.x, b.y) }) { mut v =>

@@ -619,8 +619,8 @@ fn live_frame(host: u64, ev: ui.engine.HostEvent, place: u64) -> u64 needs { ui.
     shell.live_frame<Mac, Win, Msg>(host, ev, place)
 }
 
-/// How the saving goes: what was saved last, whether that went well, and whether the user knows.
-priv struct Saving { kept: recover.Keep, seen: u64 = 0, saved: bool = true, told: bool = true, trial: Trial = Trial {} }
+/// How the saving goes: what was saved last, the data folder, whether that went well, and whether the user knows.
+priv struct Saving { kept: recover.Keep, folder: Option<files.Folder> = .None, seen: u64 = 0, saved: bool = true, told: bool = true, trial: Trial = Trial {} }
 
 bundle Screen = { ui.WindowHost, shell.Native, shell.Composers, std.sys.Fs, std.sys.Random, files.Notes }
 bundle Started = { takeover.Native, recover.Native, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random }
@@ -653,7 +653,7 @@ priv fn Saving.keeps(mut s: Saving, a: Mac) needs { std.sys.Fs, std.sys.Random, 
 fn Mac.passes_on(mut a: Mac, mut s: Saving, link: Link, times: std.sync.Channel<ForLogs>) -> Vec<Msg> needs { std.sys.Fs, std.sys.Random, files.Notes, shell.Notices, update.Sparkle, std.sys.Env } {
     s.keeps(a)
     a.window.hand_over(link)
-    a.window.updating.hand_over()
+    a.window.updating.hand_over(s.folder)
     let told: Vec<Msg> = []
     for one in std.mem.replace(mut a.window.prefs.does, []) { if one is .Look { let _ = do_alerts(one, false) } else { told.push(.Alerted { is_test: one is .Test, why: do_alerts(one, is_played()) }) } }
     if std.mem.replace(mut a.window.diagnosing.reads, false) && times.send(.Hangs).is_err() { told.push(.Hangs { text: "", why: "Clawban has no folder for its logs." }) }
@@ -811,7 +811,9 @@ priv fn open_app(word: str) needs { Screen, Live, Started, std.sys.Host, std.tas
     if (try held.inner(.Icons)) is .Ok(_) { a.window.icons.folder = "${place.path()}/icons" }
     shell.Links.start()
     shell.Notices.start()
+    s.folder = .Some(held.folder.clone())
     let l = shell.Loop.open<Mac, Win, Msg>(move a, Live.frame())
+    l.is_behind = stays_behind(held.folder, data.BUILD)
     provide { engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "$folder/$PROGRAM", env_for(place.path()), own, starts, held.folder.clone(), Waits {}), InFolder(try held.inner(.Attachments), shell.pasted_folder()), OnMain } {
         run_beside(data.BUILD, mut l, mut s, link, held, prefs, trouble, link.wants, link.orders, link.said, link.quick, link.keys, link.pulls, link.long, link.copies, link.going, link.came, link.tries, logs, times)
     }
