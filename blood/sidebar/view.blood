@@ -61,7 +61,6 @@ priv fn heard(s: Sidebar, what: Moving, e: ui.InputEvent) -> ui.Reply<In> {
         .Move => if free { .Pass } else { .Send(.Move { x, y }) }
         .Up { button } => if button is .Left { .Send(.Up) } else { .Take }
         .Cancel => if free { .Pass } else { .Send(.Lost) }
-        .Wheel { dx, dy, precise } => .Send(.Wheel { dx, dy, t_ns: e.time_ns, precise })
         .Key { key: .Escape, .. } => if free { .Pass } else { .Send(.Lost) }
         _ => .Pass
     }

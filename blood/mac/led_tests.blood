@@ -191,7 +191,7 @@ priv fn Rig.opens_a_pull(mut r: Rig) {
 }
 
 test "whoever goes elsewhere themselves while a place waits isn't taken away from there, and gets there with a press" {
-    let ways: [(str, Msg, sidebar.On); 14] = [
+    let ways: [(str, Msg, sidebar.On); 18] = [
         ("a notification", .Clicked { at: Opens { at: .Some(.Board(number(3))) } }, .Board(number(3)))
         ("a link", .Link { url: "clawban://board/${number<base.of.Board>(3).text()}" }, .Board(number(3)))
         ("the sidebar", .Side { what: .Go(.Board(number(3))) }, .Board(number(3)))
@@ -201,6 +201,10 @@ test "whoever goes elsewhere themselves while a place waits isn't taken away fro
         ("the way out of it", .Yard { what: .Close }, .Board(number(1)))
         ("another agent's chat", .Panel { what: .Switch { card: .Some(number(9)) } }, .Board(number(1)))
         ("back to the captain's", .Panel { what: .Switch { card: .None } }, .Board(number(1)))
+        ("another tab of the panel", .Panel { what: .Tab { tab: .Inbox, focus: .None } }, .Board(number(1)))
+        ("the panel's own way out", .Panel { what: .Close }, .Board(number(1)))
+        ("a mission's mate", .Missions { what: .Tab { mission: .None } }, .Board(number(1)))
+        ("a canvas", .Minute, .Board(number(1)))
         ("a pull request", .Minute, .Pulls)
         ("the way back from one", .Pulls { what: .Close }, .Pulls)
         ("the board they are at", .Clicked { at: Opens { at: .Some(.Board(number(1))) } }, .Board(number(1)))
@@ -218,7 +222,7 @@ test "whoever goes elsewhere themselves while a place waits isn't taken away fro
         r.hear(.Chat { it: .Seen { seen: false } })
         r.hear(.Front { is: false })
         r.hear(.Leads { at: .Board(number(2)) })
-        if way == "a pull request" { r.opens_a_pull() } else if way == "a card" { r.opens_card(9) } else { r.hear(msg.clone()) }
+        if way == "a pull request" { r.opens_a_pull() } else if way == "a card" { r.opens_card(9) } else if way == "a canvas" { r.a.window.show_canvas(cv("reef")) } else { r.hear(msg.clone()) }
         r.hear(.Chat { it: .Seen { seen: true } })
         r.hear(.Led)
         let says = way != "the same place" && way != "nothing"
