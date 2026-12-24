@@ -52,12 +52,12 @@ test "why an update was refused stays until somebody looks again" {
     assert u.says() == "Update refused: it isn't signed by the maker of this app" && u.is_time(IDLE, false) is .None && u.look() == .Some(.Look)
 }
 
-/// Two small apps without a certificate, which can be told only by their code. `broken` is the first one, changed after it was signed.
+/// Two small apps without a certificate, which can be told only by their code, for each kind of processor. `broken` is the first one, changed after it was signed.
 const MAKE: str = r#"cd "$1" && for app in good other; do
     mkdir -p $app.app/Contents/MacOS && cp /usr/bin/true $app.app/Contents/MacOS/x && plutil -create xml1 $app.app/Contents/Info.plist &&
     for pair in CFBundleExecutable=x CFBundleIdentifier=dev.clawban.blood.$app CFBundleVersion=7; do plutil -insert ${pair%=*} -string ${pair#*=} $app.app/Contents/Info.plist || exit 1; done
     codesign --force --sign - $app.app || exit 1
-    codesign -dvvv $app.app 2>&1 | sed -n 's/^CDHash=//p' > $app.code
+    for arch in $(lipo -archs $app.app/Contents/MacOS/x); do codesign -dvvv --arch $arch $app.app 2>&1 | sed -n 's/^CDHash=//p'; done > $app.code
 done; cp -R good.app broken.app && echo x >> broken.app/Contents/Info.plist"#
 
 fn why_not(parts: Vec<str>) -> str needs { Sparkle } {
@@ -72,11 +72,14 @@ test "only an app with the right signature, id and build is taken" {
         defer std.r#test.TempDir.close_quiet(move dir)
         let at = dir.path()
         let _ = std.sys.Process.run(std.sys.Command { args: ["-c", MAKE.clone(), "make", at.clone()], ..std.sys.command("/bin/sh") })?
-        let wants = "cdhash H\"${std.sys.Fs.read_text("$at/good.code")?.trim()}\""
+        let codes = ["cdhash H\"$code\"" for code in std.sys.Fs.read_text("$at/good.code")?.trim().split("\n")]
+        let wants = std.text.join(codes, " or ")
         let (good, id) = ("$at/good.app", "dev.clawban.blood.good")
         assert why_not([good.clone(), wants.clone(), id.clone(), "7"]) == ""
         // Somebody else signed it, which Sparkle alone would take, or it was changed since.
         for bad in ["other", "broken"] { assert why_not(["$at/$bad.app", wants.clone(), id.clone(), "7"]).contains("it isn't signed by the maker of this app") }
+        // What only one kind of processor would run is looked at too.
+        assert codes.len() == 2 && why_not([good.clone(), codes[0].clone(), id.clone(), "7"]).contains("it isn't signed by the maker of this app")
         assert why_not(["$at/gone.app", wants.clone(), id.clone(), "7"]) != ""
         assert why_not([good.clone(), wants.clone(), "dev.clawban.blood.another", "7"]) == "it is another app"
         assert why_not([good.clone(), wants.clone(), id.clone(), "8"]) == "it isn't the build that was offered"
