@@ -67,6 +67,16 @@ priv fn draw_boards(mut v: ui.View<In>, p: Phone) {
     }
 }
 
+/// A row of a sheet to pick one of, with a check mark on the one that is picked.
+@inline
+fn pick_row(mut v: ui.View<In>, key: str, name: str, now: bool, t: kit.Theme, move pick: In, inside: |mut ui.View<In>| -> ()) {
+    let look = v.style(ui.Style { bg: .Some(t.color(if now { .CardHover } else { .Card })), border_w: 1.0, border: .Some(t.color(.CardBorder)), radius: kit.RADIUS_LG, pad: ui.Insets.all(11.0) })
+    tap(mut v, key, name, .Fill, ui.Box { min_h: t.touch(), gap: 12.0, align: .Center, style: look }, t, move pick, now) { mut v =>
+        inside(mut v)
+        if now { kit.symbol(mut v, "here", "checkmark", t.icon(.Body), soft(.Accent).color()) }
+    }
+}
+
 priv fn board_row(mut v: ui.View<In>, p: Phone, b: data.BoardRow) {
     let t = p.t
     let now = p.on == .Some(b.id)
@@ -74,8 +84,7 @@ priv fn board_row(mut v: ui.View<In>, p: Phone, b: data.BoardRow) {
     let says = [if waits > 0 { "$waits waiting" } else { "" }, if b.at_work > 0 { "${b.at_work} working" } else { "" }]
     let name = b.name.clone()
     for one in says { if one != "" { name = "$name, $one" } }
-    let look = v.style(ui.Style { bg: .Some(t.color(if now { .CardHover } else { .Card })), border_w: 1.0, border: .Some(t.color(.CardBorder)), radius: kit.RADIUS_LG, pad: ui.Insets.all(11.0) })
-    tap(mut v, "board-${b.id.text()}", name, .Fill, ui.Box { min_h: t.touch(), gap: 12.0, align: .Center, style: look }, t, .Pick { board: b.id }, now) { mut v =>
+    pick_row(mut v, "board-${b.id.text()}", name, now, t, .Pick { board: b.id }) { mut v =>
         kit.board_icon(mut v, "icon", .Symbol { name: b.symbol.clone() }, t.scaled(24.0), t.color(.Accent))
         // The counts go under the name, or a long one would have no room beside them.
         v.col("words", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
@@ -87,6 +96,5 @@ priv fn board_row(mut v: ui.View<In>, p: Phone, b: data.BoardRow) {
                 }
             }
         }
-        if now { kit.symbol(mut v, "here", "checkmark", t.icon(.Body), soft(.Accent).color()) }
     }
 }

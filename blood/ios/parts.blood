@@ -83,6 +83,20 @@ fn pull_line(mut v: ui.View<In>, pull: data.Pull, t: kit.Theme) {
     }
 }
 
+/// Over a page that lies over the others: a button that closes it, its title, and what `more` draws at the right.
+@inline
+fn page_bar(mut v: ui.View<In>, title: str, move close: In, t: kit.Theme, more: |mut ui.View<In>| -> ()) {
+    v.row("bar", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)), pad: ui.Insets.xy(8.0, 4.0) }) }) { mut v =>
+        kit.icon_button(mut v, "close", "Close", "xmark", kit.ButtonLook {}, t, move close)
+        v.text_box("title", title, .Fill, .Hug, t.strong(mut v, .Body, .Text))
+        more(mut v)
+    }
+    kit.rule(mut v, "rule", t)
+}
+
+/// What went wrong last, if anything did.
+fn trouble(mut v: ui.View<In>, p: Phone, over: f32) { if p.trouble != "" { v.row("trouble", ui.Box { w: .Fill, pad: ui.Insets.xy(SIDE, over) }) { mut v => sentence(mut v, "why", p.trouble, .RedText, p.t) } } }
+
 /// The box a message is typed in, at the foot of a screen. UIKit's text view lies over its slot; Blood draws what it would say when empty.
 fn composer(mut v: ui.View<In>, p: Phone, hint: str) {
     let t = p.bars(v.vp().h)
@@ -138,7 +152,7 @@ pub fn draw(p: Phone, mut v: ui.View<In>) {
                 else if p.card is .Some(_) && p.open is .Some(page) { draw_card(mut v, p, page, cramped) }
                 else if p.board is .Some(board) {
                     if !cramped { header(mut v, p, board, wide, rail) }
-                    if p.trouble != "" { v.row("trouble", ui.Box { w: .Fill, pad: ui.Insets.xy(SIDE, 8.0) }) { mut v => sentence(mut v, "why", p.trouble, .RedText, t) } }
+                    trouble(mut v, p, 8.0)
                     match p.place {
                         .Board => draw_board(mut v, p, board, wide)
                         .Inbox => v.scope("inbox", { move what: screens.bridge.In => In.Bridge { what: move what } }) { mut v => screens.bridge.draw(mut v, "all", p.bridge, t) }

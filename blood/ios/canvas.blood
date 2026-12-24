@@ -133,16 +133,9 @@ fn draw_pane(mut v: ui.View<In>, p: Phone, wide: f32) {
 fn draw_over(mut v: ui.View<In>, p: Phone, cramped: bool) {
     let t = p.t
     v.col("canvas", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        if !cramped {
-            v.row("bar", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)), pad: ui.Insets.xy(8.0, 4.0) }) }) { mut v =>
-                kit.icon_button(mut v, "close", "Close", "xmark", kit.ButtonLook {}, t, .Over { on: false })
-                v.text_box("title", p.canvas_title(), .Fill, .Hug, t.strong(mut v, .Body, .Text))
-                kit.icon_button(mut v, "share", "Share", "square.and.arrow.up", kit.ButtonLook { disabled: p.drawn.web().is_empty() }, t, .Share)
-            }
-            kit.rule(mut v, "rule", t)
-        }
+        if !cramped { page_bar(mut v, p.canvas_title(), .Over { on: false }, t) { mut v => kit.icon_button(mut v, "share", "Share", "square.and.arrow.up", kit.ButtonLook { disabled: p.drawn.web().is_empty() }, t, .Share) } }
         draw_page(mut v, p)
-        if p.trouble != "" { v.row("trouble", ui.Box { w: .Fill, pad: ui.Insets.xy(SIDE, 4.0) }) { mut v => sentence(mut v, "why", p.trouble, .RedText, t) } }
+        trouble(mut v, p, 4.0)
         composer(mut v, p, p.hint())
     }
 }
