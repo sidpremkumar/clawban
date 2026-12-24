@@ -248,8 +248,7 @@ priv fn Rig.chooses_last(mut r: Rig, at: board.Slot) -> str needs { std.test.Ass
     for ask in shell.App.asks(mut r.a) {
         if ask is .Menu { menu, .. } {
             let lines = menu.lines().trim().split("\n")
-            assert shell.sent_by(menu, lines.len().to_i64() - 1) is .Some(msg)
-            r.hear(msg.clone())
+            if shell.sent_by(menu, lines.len().to_i64() - 1) is .Some(msg) { r.hear(msg.clone()) } else { return "nothing is sent" }
             return lines[lines.len() - 1].split("\t")[3].clone()
         }
     }
