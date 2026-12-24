@@ -104,7 +104,7 @@ line here is open**, that is until every line says "merged".
 | The same in the pull requests, which 6d puts on the shared `Rows` | 8 | 6d | not begun | – |
 | Refresh in the board's list of pull requests asks GitHub again. Until then it does nothing | 8 | 6a | not begun | 15 / 5 |
 | Why GitHub is silent, in the list of pull requests | 8 | 6d | merged | 20 / – |
-| A pull request's link that is pasted names its card, also from the menu bar | 8 | 6f, with search | in PR #720 | 85 / 170 |
+| A pull request's link that is pasted names its card, also from the menu bar | 8 | 6f, with search | in PR #723 | 85 / 170 |
 | Times on screen are renewed every minute, but not in a hidden window | 8 | 3b | not begun | 15 / – |
 | The captain's panel comes back as it was left, and what closes or covers it | 8 | 3b | being built | 150 / – |
 | `--demo`: made-up boards in a folder of their own, never in the folder of the installed app | 8 | 6a, with the program | not begun | 136 / – |

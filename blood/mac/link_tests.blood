@@ -223,7 +223,7 @@ priv fn settles(l: Link, reads: Vec<data.Read>) {
 }
 
 test "a slow look outside holds up no other page, and neither does one that fails" {
-    provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker, shell.Room } {
         for words in ["pier", "no"] {
             let held = with_link(Far {}) { l, state =>
                 let ok: Vec<bool> = []
@@ -243,7 +243,7 @@ test "a slow look outside holds up no other page, and neither does one that fail
 }
 
 test "what a slow look outside finds isn't told once its page is closed, and one that is open again is read anew" {
-    provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker, shell.Room } {
         let held = with_link(Far {}) { l, state =>
             let ok: Vec<bool> = []
             settles(l, [.SearchThreads("pier"), .Boards])
