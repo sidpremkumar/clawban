@@ -172,14 +172,14 @@ priv fn has_item(bar: str, path: str) -> bool {
     false
 }
 
-test "each item, button and word that a window case asks for is there with the made-up engine" {
+/// What these window cases ask for that isn't there with the made-up engine: an item, a button or a word.
+priv fn missed(cases: Vec<str>) -> str needs { std.sys.Host, engine.Codes, std.test.Asserts } fails { std.sys.IoError, std.Malformed, std.json.Bad, files.Failed, data.Refused } {
     let missing: Vec<str> = []
     // What a case does by its place in the window, or in a box, only a real window can play, unless it has the size of the test's: there its
     // reading ends.
-    for case in ["queue", "drawn", "seat", "claw", "delete-card", "no-board", "board-settings", "light", "settings", "card", "making", "yard", "canvases", "inbox", "board", "board-acts", "missions", "menus", "write", "text", "frames", "press"] {
-        provide { std.sys.Host, engine.Codes, files.NoNotes } {
+    for case in cases {
+        provide { files.NoNotes } {
             let file = "scripts/drive/cases/mac/$case.txt"
-            if !std.sys.Fs.exists(file)? { continue }
             let script = std.sys.Fs.read_text(file)?
             let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
             defer std.r#test.TempDir.close_quiet(move dir)
@@ -232,5 +232,25 @@ test "each item, button and word that a window case asks for is there with the m
             }
         }
     }
-    assert std.text.join(missing, "\n") == ""
+    std.text.join(missing, "\n")
+}
+
+test "each item, button and word that the window cases of the review board, the chats and the seats ask for is there with the made-up engine" {
+    let gone = provide { std.sys.Host, engine.Codes } { missed(["queue", "drawn", "seat", "claw", "write", "text"])? }
+    assert gone == ""
+}
+
+test "each item, button and word that the window cases of deleting, light and the settings ask for is there with the made-up engine" {
+    let gone = provide { std.sys.Host, engine.Codes } { missed(["delete-card", "no-board", "board-settings", "light", "settings"])? }
+    assert gone == ""
+}
+
+test "each item, button and word that the window cases of the board, its cards and its missions ask for is there with the made-up engine" {
+    let gone = provide { std.sys.Host, engine.Codes } { missed(["card", "making", "yard", "canvases", "inbox", "board", "board-acts", "missions"])? }
+    assert gone == ""
+}
+
+test "each item, button and word that the window cases of the menus and the frames ask for is there with the made-up engine" {
+    let gone = provide { std.sys.Host, engine.Codes } { missed(["menus", "frames", "press"])? }
+    assert gone == ""
 }
