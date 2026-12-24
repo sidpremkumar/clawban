@@ -176,7 +176,7 @@ fn Loop.close_gone<A, Win, Msg>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost,
 }
 
 /// Tells AppKit what the app's state says now: windows and the colours of what moves. The menu bar waits for `sync_bar`.
-priv fn Loop.refresh<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
+fn Loop.refresh<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
     if !l.seat.changed { return }
     l.seat.changed = false
     l.sync_windows()
@@ -212,7 +212,7 @@ priv fn Loop.sync_bar<A: App<Win, Msg>, Win, Msg>(mut l: Loop<A, Win, Msg>) need
 }
 
 /// Opens, reloads and closes web pages as the app lists them now, before the frame that has their slots.
-priv fn Loop.sync_pages<A: App<Win, Msg>, Win: std.Copy, Msg>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
+fn Loop.sync_pages<A: App<Win, Msg>, Win: std.Copy, Msg>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
     if !l.pages_old { return }
     l.pages_old = false
     for p in mut l.panes {
@@ -398,7 +398,7 @@ fn Pane.lay_text<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, mu
 }
 
 /// Lays out what changed, puts the native views where the new frame has their slots, and then shows both at once.
-priv fn Pane.frame<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, mut seat: Seat<A, Win>) needs { ui.WindowHost, Native } {
+fn Pane.frame<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, mut seat: Seat<A, Win>) needs { ui.WindowHost, Native } {
     let kind: ui.engine.FrameKind = .Idle
     seat.win = .Some(p.win)
     for _pass in 0..PASSES {
@@ -410,6 +410,8 @@ priv fn Pane.frame<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, 
         p.ready = .None
         p.scene.invalidate()
     }
+    // A layout may bring a page into view, or take one out, and the app hears nothing else for it.
+    if App.pages(seat.app, p.win) != p.pages { seat.changed = true }
     let moving = p.scene.wants_frame_now()
     if !(kind is .Idle) || p.misses > 0 || p.ticking != moving {
         let slots: Vec<SlotAt> = [slot_at(p.scene, i) for i in 0..p.scene.surfaces().len]
@@ -543,10 +545,12 @@ pub fn live_frame<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.
     let found = l.panes.view_of().find_index({ p => p.shell.host_handle() == host })
     if found is .Some(i) {
         l.route(i, ev)
-        // What only `turn` does, such as closing a window, shouldn't wait for the next event.
-        if l.seat.changed { Native.wake() }
+        let changed = l.seat.changed
         l.refresh()
         if l.panes[i].seen && !l.panes[i].gone { l.panes[i].frame(mut l.seat) }
+        // What only `turn` does, such as closing a window or loading a page that the new size brought into view, shouldn't wait for the
+        // next event.
+        if changed || l.seat.changed { Native.wake() }
     }
     std.hot.box_put<Loop<A, Win, Msg>>(place, move l)
     if found is .Some(_) { 1 } else { 0 }

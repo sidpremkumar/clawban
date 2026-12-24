@@ -1,0 +1,139 @@
+/// Pages that stand in something longer, such as an item that waits: each in a frame of its own, cut to a height until the user wants all of
+/// it. Only those on show are in the window; how high the others were and which were shown whole is kept for when they come back.
+namespace screens.page
+
+/// No page gets higher, whatever it says it is.
+priv const TALLEST: f32 = 6000.0
+
+/// So many are in the window at most: each is a process of its own with tens of megabytes.
+priv const MOST: u64 = 6
+
+/// The least the page of an item has, and the most until it is shown whole.
+priv const ITEM: (f32, f32) = (60.0, 340.0)
+
+/// How high a page is that says it is `natural` high, and whether there is more of it than shows at first.
+fn cut(natural: f32, room: (f32, f32), is_tall: bool) -> (f32, bool) {
+    let all = std.num.clamp(natural, room.0, TALLEST)
+    (if is_tall { all } else { std.num.min(all, room.1) }, all > room.1)
+}
+
+/// A page to show. `key` tells it from the others.
+@derive(Eq) pub struct Wanted { pub key: str, pub title: str }
+
+pub enum CardIn {
+    /// All of it, or only its start again.
+    Flip { key: str }
+    Page { key: str, what: In }
+}
+
+struct Card { is: Wanted, natural: f32 = 0.0, is_tall: bool = false, on_show: bool = false, page: Holder }
+
+pub struct Cards {
+    pub outs: Vec<Out> = []
+    all: Vec<Card> = []
+    /// Each page that comes on show gets the next one, and none is used twice.
+    next: u32
+    look: kit.Palette = kit.Palette.plain(.Dark)
+    zoom: f32 = 1.0
+}
+
+/// Its slots begin with `slot` and go up, so the window needs all that room for it alone.
+pub fn Cards.new(slot: u32) -> Cards { Cards { next: slot } }
+
+/// Which pages are on show now, of which the first `MOST` get their place. The others leave the window.
+pub fn Cards.shows(mut c: Cards, all: [Wanted]) {
+    let wanted = all[..std.num.min(all.len(), MOST)]
+    for one in mut c.all {
+        if !one.on_show || wanted.any({ w => w.key == one.is.key }) { continue }
+        one.on_show = false
+        one.page = Holder.new(0)
+    }
+    for w in wanted {
+        let i: u64 = c.all.view_of().find_index({ one => one.is.key == w.key }) ?? c.all.len()
+        if i == c.all.len() { c.all.push(Card { is: w.clone(), page: Holder.new(0) }) }
+        c.all[i].is = w.clone()
+        if c.all[i].on_show { continue }
+        c.all[i].on_show = true
+        c.all[i].page = Holder.new(c.next)
+        c.all[i].page.dress(c.look, c.zoom)
+        c.all[i].page.wants(w.key)
+        c.next += 1
+    }
+}
+
+/// Lets go of all that is known of a page, unless `is_here` knows its key.
+pub fn Cards.keep(mut c: Cards, is_here: |str| -> bool) { c.all.retain { one => is_here(one.is.key) } }
+
+/// Those on show that have no page yet. The owner gives it with `came`, also once more when the user tries one again that couldn't be read.
+pub fn Cards.missing(c: Cards) -> Vec<str> { [one.is.key.clone() for one in c.all if one.on_show && one.page.got is .None] }
+
+pub fn Cards.came(mut c: Cards, key: str, what: Got) { for one in mut c.all { if one.on_show && one.is.key == key { one.page.came(what.clone()) } } }
+
+pub fn Cards.dress(mut c: Cards, look: kit.Palette, zoom: f32) {
+    c.look = look.clone()
+    c.zoom = zoom
+    for one in mut c.all { if one.on_show { one.page.dress(look, zoom) } }
+}
+
+pub fn Cards.web(c: Cards) -> Vec<kit.WebPage> {
+    let out: Vec<kit.WebPage> = []
+    for one in c.all { if one.on_show { out.append_move(one.page.web()) } }
+    out
+}
+
+pub fn Cards.web_html(c: Cards, slot: u32) -> str {
+    for one in c.all { if one.on_show && one.page.slot == slot { return one.page.web_html(slot) } }
+    ""
+}
+
+/// Something a page did. True when it was one of these.
+pub fn Cards.heard(mut c: Cards, slot: u32, it: kit.WebEvent) -> bool {
+    for one in mut c.all {
+        if !one.on_show || !one.page.heard(slot, it) { continue }
+        if it is .Loaded { height } { one.natural = height }
+        one.tells(mut c.outs)
+        return true
+    }
+    false
+}
+
+pub fn Cards.on(mut c: Cards, move what: CardIn) {
+    match move what {
+        .Flip { key } => for one in mut c.all { if one.is.key == key { one.is_tall = !one.is_tall } }
+        .Page { key, what } => for one in mut c.all {
+            if !one.on_show || one.is.key != key { continue }
+            one.page.on(what)
+            one.tells(mut c.outs)
+        }
+    }
+}
+
+/// `missing` says what is to be read again.
+priv fn Card.tells(mut one: Card, mut outs: Vec<Out>) { for out in std.mem.replace(mut one.page.outs, []) { if out != .Again { outs.push(out.clone()) } } }
+
+/// The page `which` in its frame, or nothing when it isn't on show.
+pub fn draw_card(mut v: ui.View<CardIn>, key: str, c: Cards, which: str, t: kit.Theme) {
+    let i = c.all.view_of().find_index({ one => one.is.key == which }) ?? return
+    let one = c.all[i]
+    if !one.on_show { return }
+    let (high, more) = cut(one.natural * c.zoom, ITEM, one.is_tall)
+    let name = if one.is.title == "" { "Page" } else { "Page: ${one.is.title}" }
+    let look = ui.Style { bg: .Some(t.color(.Column)), border_w: 1.0, border: .Some(t.color(.Hairline)), radius: kit.RADIUS_LG, clip_children: true }
+    v.col(key, ui.Box { style: v.style(look) }) { mut v =>
+        if one.page.trouble() is .Some(why) {
+            return v.col("failed", ui.Box { gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
+                v.text("why", why, t.words(mut v, .Meta, .TextDim))
+                kit.button(mut v, "again", "Try Again", kit.ButtonLook {}, t, .Page { key: which.clone(), what: .Retry })
+            }
+        }
+        v.col("page", ui.Box { h: kit.pt(high) }) { mut v =>
+            v.scope("in", { move what: In => CardIn.Page { key: which.clone(), what: move what } }) { mut v => draw(mut v, "all", one.page, name, t) }
+        }
+        if more {
+            kit.rule(mut v, "under", t)
+            v.row("more", ui.Box { justify: .Center, pad: ui.Insets.xy(0.0, 2.0) }) { mut v =>
+                kit.button(mut v, "flip", if one.is_tall { "Show less" } else { "Show all" }, kit.ButtonLook { kind: .Bare }, t, .Flip { key: which.clone() })
+            }
+        }
+    }
+}
