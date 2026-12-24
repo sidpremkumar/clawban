@@ -15,7 +15,7 @@ pub struct SetUp {
     pub clove: Map<str, bool> = Map.new()
 }
 
-pub bundle SetsUp = { outside.Accounts, outside.Secrets, outside.RexHooks, outside.AgentTools, outside.Repos }
+pub bundle SetsUp = { outside.Accounts, outside.Secrets, outside.RexHooks, outside.AgentTools, outside.Repos, outside.Dictation }
 
 const SECRETS: [str; 4] = [data.LINEAR_KEY, data.LINEAR_SIGN_IN, data.GRAFANA_TOKEN, data.T3_TOKEN]
 /// Longer than any key, and short enough for a header.
@@ -24,7 +24,7 @@ const LONGEST_KEY: u64 = 4_096
 const NOWHERE: str = "?"
 
 /// Whether it is for `set_up`. Such a command never comes to the owner, so neither it nor its answer is in a file.
-fn is_set_up(what: data.AppCommand) -> bool { what is .SetSecret { .. } || what is .SignIn || what is .EndSignIn || what is .Recheck { .. } || what is .ConnectT3 || what is .ConfirmGrafana { .. } || what is .Tools { .. } || what is .AddRepo { .. } || what is .FindSetting { .. } || what is .FetchIcon { .. } }
+fn is_set_up(what: data.AppCommand) -> bool { what is .SetSecret { .. } || what is .SignIn || what is .EndSignIn || what is .Recheck { .. } || what is .ConnectT3 || what is .ConfirmGrafana { .. } || what is .Tools { .. } || what is .Dictate { .. } || what is .AddRepo { .. } || what is .FindSetting { .. } || what is .FetchIcon { .. } }
 
 /// Whether the user has these on.
 @derive(Copy, Eq) pub struct Uses { pub rex: bool, pub hex: bool }
@@ -91,6 +91,16 @@ fn set_up(what: data.AppCommand, grafana: str, repos: Vec<str>, uses: Uses, sign
             if of == .Hex && !uses.hex { fail not_that("Turn on Hex first.") }
             outside.AgentTools.set_tools(cli, of, on)?
             SetUp { answer: told_of([]), tools: [tools_row(cli, of)] }
+        }
+        .Dictate { what: .Start } => {
+            if !uses.hex { fail not_that("Turn on Hex first.") }
+            outside.Dictation.start()?
+            SetUp { answer: told_of([]) }
+        }
+        .Dictate { what: .Stop } => SetUp { answer: told_of([outside.Dictation.stop()?]) }
+        .Dictate { what: .Cancel } => {
+            outside.Dictation.cancel()?
+            SetUp { answer: told_of([]) }
         }
         .AddRepo { folder } => {
             let r: outside.Repo = outside.Repos.repo(folder)?

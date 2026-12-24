@@ -320,3 +320,18 @@ test "a plain box has only text: Return is a line, and nothing becomes a pill or
     assert d.hear(.PictureComing, true) is .None && d.hear(.PastePicture { path: "/tmp/a.png" }, true) is .None
     assert d.pictures.is_empty() && d.take_orders() == [Order.Forget { path: "/tmp/a.png" }]
 }
+
+test "what was dictated goes in as text where the caret is, with a space only where one is needed, and no Return that waited sends it" {
+    for (had, from, to, said, is) in [
+        ("", 0u64, 0u64, "  First. ", "First."), ("First.", 6, 6, "Second.", "First. Second."), ("First. ", 7, 7, "Second.", "First. Second."), ("One\n", 4, 4, "two", "One\ntwo")
+        ("Hold it now", 5, 7, "fast", "Hold fast now"), ("Keep", 4, 4, " \n", "Keep"), ("", 0, 0, "[a](clawban://card/x)", "[a](clawban://card/x)")
+    ] {
+        let d = Draft.new(had)
+        d.from = from
+        d.to = to
+        d.waiting = .Some(.Send)
+        d.said(said)
+        std.test.assert_eq(said, d.text, is)
+        assert d.links.is_empty() && d.waiting.is_none() == (said.trim() != "")
+    }
+}

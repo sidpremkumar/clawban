@@ -6,7 +6,7 @@ const HEX_MS: u64 = 5_000
 const HEX_SAYS: u64 = 160
 
 @derive(std.Json) struct HexReply {
-    status: str = "", code: Option<str> = .None, message: Option<str> = .None, app_version: Option<str> = .None
+    status: str = "", text: str = "", code: Option<str> = .None, message: Option<str> = .None, app_version: Option<str> = .None
     listener: HexPart = HexPart {}, permissions: HexPart = HexPart {}, model: HexPart = HexPart {}
 }
 @derive(std.Json) struct HexPart { running: bool = false, ready: bool = false, installed: bool = false, name: Option<str> = .None, id: Option<str> = .None }
@@ -18,9 +18,11 @@ fn hex(args: Vec<str>, wants: str, timeout_ms: u64 = HEX_MS) -> HexReply needs {
     if ran.status == 0 && reply.status == wants { return reply }
     let code: str = reply.code.clone() ?? ""
     if code == "not-running" || code == "" && ran.status == 3 { fail outside.Failed { fault: .NotReady, why: "Hex isn't running. Open Hex.app first." } }
-    fail outside.Failed { fault: .Refused, why: "Hex didn't do what Clawban asked it for.", quoted: hex_line(reply.message.clone() ?? ran.errors) }
+    if code == "no-speech" || code == "discarded" || code == "" && ran.status == 4 { fail heard_nothing() }
+    fail outside.Failed { fault: if ran.status == 0 && reply.status != "error" { .Unreadable } else { .Refused }, why: "Hex didn't do what Clawban asked it for.", quoted: hex_line(reply.message.clone() ?? ran.errors) }
 }
 
+fn heard_nothing() -> outside.Failed { outside.Failed { fault: .Refused, why: "Hex heard nothing." } }
 priv fn hex_line(text: str) -> str { base.cut(base.in_a_line(text), HEX_SAYS, true) }
 
 /// How it is doing, for a user who turned it on.

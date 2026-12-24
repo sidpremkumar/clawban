@@ -84,6 +84,9 @@ fn Talk.take_items(mut c: Talk, move list: Vec<Item>) {
     c.seek_question()
 }
 
+/// What was dictated for that chat goes into its draft, and nowhere when the chat is gone.
+pub fn Screen.said(mut s: Screen, key: str, text: str) { if s.talk_of(key) is .Some(ix) { s.talks[ix].draft.said(text) } }
+
 pub fn Screen.talk_of(s: Screen, key: str) -> Option<u64> { s.talks.view_of().find_index({ c => c.key == key }) }
 
 /// Shows the conversation `key`, which begins empty if it isn't there.

@@ -110,6 +110,12 @@ layer NoRex: outside.RexStirs needs { std.sys.Clock, std.sys.Stdio } {
     fn next(wait_ms: u64) -> outside.Stirs fails { outside.Failed } { std.sys.Clock.sleep(std.time.Duration { ns: (wait_ms * 1_000_000).to_i64() }); outside.Stirs {} }
     fn rest() { std.sys.Stdio.eprintln("nobody listens to Rex") }
 }
+layer NoHex: outside.Dictation {
+    fn start() fails { outside.Failed } { fail nothing() }
+    fn stop() -> str fails { outside.Failed } { fail nothing() }
+    fn cancel() fails { outside.Failed } { fail nothing() }
+    fn rest() {}
+}
 layer Utc: engine.Zone { fn minutes() -> i64 { 0 } }
 
 /// Every change to the disk that this Clawban's own files are made with. `done` counts them, from whichever thread they come.
@@ -165,7 +171,7 @@ priv fn begin() -> u8 needs { Needs } {
         defer std.sync.Channel.release(move denials)
         let denied: std.sync.Sink<data.Denial> = denials.sink()
         defer denied.release()
-        provide { engine.KnownBearers(tokens, redactor, denied), engine.InStore(b.place, b.held), engine.Callers(engine.Own.read()), engine.Inside(b.desk.door, b.desk.bell), engine.InPosts(b.desk.door, b.desk.bell), engine.InChairs(b.desk.door, b.desk.bell), NoAgents, NoGitHub, NoGrafana, NoFiles, NoLinear(std.sys.Env.var("WITH_SERVER").is_some()), NoRepos, NoRex, NoWeb, NoKeys, engine.InLates(b.desk.door, b.desk.bell), engine.InPocket(b.pocket) } {
+        provide { engine.KnownBearers(tokens, redactor, denied), engine.InStore(b.place, b.held), engine.Callers(engine.Own.read()), engine.Inside(b.desk.door, b.desk.bell), engine.InPosts(b.desk.door, b.desk.bell), engine.InChairs(b.desk.door, b.desk.bell), NoAgents, NoGitHub, NoGrafana, NoFiles, NoLinear(std.sys.Env.var("WITH_SERVER").is_some()), NoRepos, NoRex, NoHex, NoWeb, NoKeys, engine.InLates(b.desk.door, b.desk.bell), engine.InPocket(b.pocket) } {
             provide { engine.Downloaded, engine.InKeeps(b.desk.door, b.desk.bell), engine.main.InCarries, engine.InWorks(b.works.todo, b.works.bell), engine.InJobs(b.works.todo, b.works.rings, b.works.bell) } {
                 let home: str = std.sys.Env.var("HOME") ?? ""
                 let places: rex.Places = rex.Places { states: folders[2].clone(), prompts: folders[3].clone(), logs: folders[0].clone(), home: home.clone() }

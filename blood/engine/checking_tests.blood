@@ -14,7 +14,14 @@ struct KeyRing {
     meanwhile: Vec<data.AppCommand> = [], here: Vec<data.Runtime> = [.T3, .Rex]
 }
 
-layer KeyRings(ring: Shared<std.sync.Mutex<KeyRing>>, signing_in: Shared<std.sync.Mutex<SignIns>>): outside.Accounts, outside.Secrets, outside.RexHooks, outside.AgentTools, outside.Repos {
+layer KeyRings(ring: Shared<std.sync.Mutex<KeyRing>>, signing_in: Shared<std.sync.Mutex<SignIns>>): outside.Accounts, outside.Secrets, outside.RexHooks, outside.AgentTools, outside.Repos, outside.Dictation {
+    fn start() fails { outside.Failed } { told_ring(ring, "listen")? }
+    fn stop() -> str fails { outside.Failed } {
+        told_ring(ring, "write")?
+        "Ship it."
+    }
+    fn cancel() fails { outside.Failed } { told_ring(ring, "give up")? }
+    fn rest() {}
     fn whose(name: str, address: str, key: outside.Secret) -> str fails { outside.Failed } {
         told_ring(ring, "try $name$address")?
         "Ada"
@@ -212,6 +219,15 @@ test "Hex is looked for only while the user has it on, and its server is added o
     }
 }
 
+test "dictation begins only while Hex is on, ends in any case, and only the answer has the words" {
+    for uses_hex in [false, true] {
+        let (came, ring) = at_ring([.Dictate { what: .Start }, .Dictate { what: .Stop }, .Dictate { what: .Cancel }], KeyRing {}, GRAFANA, true, uses_hex)
+        assert came[0].is_ok() == uses_hex && ring.asked == (if uses_hex { ["listen", "write", "give up"] } else { ["write", "give up"] })
+        let .Ok(done) = came[1] else { assert false; return }
+        assert done.answer == data.Answer { made: [], notes: ["Ship it."] } && done.services.is_empty()
+    }
+}
+
 test "a Grafana token is only ever beside the address it was entered for, wherever the engine dies" {
     let both: Map<str, str> = holding(data.GRAFANA_TOKEN, "the old one")
     both.insert(data.GRAFANA_ADDRESS.clone(), GRAFANA.clone())
@@ -335,7 +351,7 @@ test "only the user gets as far as the workers, a sign-in is given up while it w
             let _ = b.ask(listener, app, .Hello { build: "7" })?
             let _ = b.ask(listener, other, .Hello { build: "7" })?
             for by in agents() {
-                for what in [key(data.LINEAR_KEY), .SignIn, .EndSignIn, .Recheck {}, .Recheck { by_itself: .Some(true) }, .ConnectT3, .ConfirmGrafana { address: GRAFANA }, .Tools { cli: .Claude, on: true }, .AddRepo { folder: "/w/atlas" }, .FindSetting { words: "dark" }, .FetchIcon { url: "https://example.com/a.png" }] {
+                for what in [key(data.LINEAR_KEY), .SignIn, .EndSignIn, .Recheck {}, .Recheck { by_itself: .Some(true) }, .ConnectT3, .ConfirmGrafana { address: GRAFANA }, .Tools { cli: .Claude, on: true }, .Tools { cli: .Claude, on: true, of: .Hex }, .Dictate { what: .Start }, .Dictate { what: .Stop }, .Dictate { what: .Cancel }, .AddRepo { folder: "/w/atlas" }, .FindSetting { words: "dark" }, .FetchIcon { url: "https://example.com/a.png" }] {
                     b.server.sets_up(mut b.hub, 1, data.Ask { change: "a", by, command: .App(what.clone()) }, what)
                     assert said_by(b.told(listener, desk, app)?) == ONLY_THE_USER
                 }

@@ -1,0 +1,34 @@
+/// The microphone beside a box to write in, and what was said to it.
+namespace kit.composer
+
+/// How dictation stands for one box. `Elsewhere`: another box has it.
+@derive(Copy, Eq) pub enum Voice { Off, Ready, Starts, Records, Writes, Elsewhere }
+/// `Go` begins, and ends the recording once there is one.
+@derive(Copy, Eq) pub enum VoicePress { Go, Cancel }
+
+priv fn Voice.can_cancel(voice: Voice) -> bool { voice == .Starts || voice == .Records }
+
+pub fn draw_voice<Msg>(mut v: ui.View<Msg>, voice: Voice, t: kit.Theme, on: |VoicePress| -> Msg) {
+    if voice == .Off { return }
+    let (name, tip): (str, str) = match voice {
+        .Starts => ("Starting dictation", ""), .Records => ("Stop dictation", "Stop, and write down what you said"), .Writes => ("Writing down what you said", "")
+        .Elsewhere => ("Dictate with Hex", "Dictation is on in another box."), _ => ("Dictate with Hex", "Dictate with Hex. Press again to stop.")
+    }
+    let look = kit.ButtonLook { busy: voice == .Starts || voice == .Writes, disabled: voice == .Elsewhere, tint: if voice == .Records { .Some(t.shade(.Red)) } else { .None }, tip }
+    kit.icon_button(mut v, "voice", name, if voice == .Records { "stop.fill" } else { "mic" }, look, t, on(.Go))
+    if voice.can_cancel() { kit.icon_button(mut v, "voice-off", "Cancel dictation", "xmark", kit.ButtonLook { tip: "Cancel. Nothing is written." }, t, on(.Cancel)) }
+}
+/// How much room those take in a row whose parts stand `gap` apart.
+pub fn voice_width(voice: Voice, t: kit.Theme, gap: f32) -> f32 { (t.icon_button() + gap) * (if voice == .Off { 0.0 } else if voice.can_cancel() { 2.0 } else { 1.0 }) }
+
+/// Puts what was said in the place of what is selected, as text, with a space before it where one is needed. A Return that still waits for a
+/// picture was about the text without it, so it is dropped: nothing dictated is ever sent unseen.
+pub fn Draft.said(mut d: Draft, text: str) {
+    let words: str = cleaned(text).trim().clone()
+    if words == "" { return }
+    d.waiting = .None
+    let (from, to) = (d.from, d.to)
+    let before: str = d.text[..from].clone()
+    let is_close: bool = !(before == "" || before.ends_with(" ") || before.ends_with("\n") || before.ends_with("\t"))
+    d.edit(from, to, [Part { text: if is_close { " $words" } else { words } }], std.u64.MAX, false)
+}

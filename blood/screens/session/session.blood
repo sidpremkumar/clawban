@@ -22,6 +22,8 @@ priv const FOLDER: str = "folder"
     Box { slot: u32, order: kit.composer.Order }
     /// The user goes on with a session there is: to its card, or to its agent's chat.
     Go { card: base.Id<base.of.Card>, chat: bool }
+    /// They pressed the microphone, or gave the dictation up. `Session.said` takes the words.
+    Voice { what: kit.composer.VoicePress }
     /// Something the user should still hear while the sheet goes.
     Say { text: str }
     /// The user would rather have a new board. The sheet stays as it is.
@@ -42,6 +44,7 @@ pub enum In {
     HideAlike
     /// The user wants to pick files, or takes one of those that are attached out again.
     Attach
+    Voice { what: kit.composer.VoicePress }
     TakeOut { what: kit.composer.TakeOut }
     Runtime { pick: kit.Pick }
     Menu { menu: Menu, what: kit.LayerIn }
@@ -72,7 +75,9 @@ pub struct Session {
     /// Of the native box with the prompt.
     pub slot: u32
     pub outs: Vec<Out> = []
-    card: base.Id<base.of.Card>
+    /// How dictation stands for this sheet. The app says it.
+    pub voice: kit.composer.Voice = .Off
+    pub card: base.Id<base.of.Card>
     /// The one whose plus opened the sheet.
     column: Option<base.Id<base.of.Column>>
     board: data.BoardPage
@@ -271,6 +276,14 @@ priv fn Session.made(mut s: Session) {
     if link.is_none() && s.syncs() && s.ticket is .Some(on) { if on != s.usual_ticket() { s.tells(.Board(.Edit { board: s.board.board.id, edits: [.CreateTicketForSessions(on)] })) } }
     if s.trouble() != "" { s.outs.push(.Say { text: s.trouble() }) }
     s.close()
+}
+
+/// What was dictated for it.
+pub fn Session.said(mut s: Session, text: str) {
+    if s.is_over { return }
+    s.draft.said(text)
+    s.rested(s.keys)
+    s.goes_on()
 }
 
 /// Nobody waits here for how that ends.
@@ -566,6 +579,7 @@ pub fn Session.on(mut s: Session, move input: In, mut cmds: ui.Cmds<In>) {
         }
         .Rested { n } => s.rested(n)
         .Attach => s.outs.push(.PickFiles)
+        .Voice { what } => s.outs.push(.Voice { what })
         .TakeOut { what } => match what {
             .Picture { ix } => s.draft.drop_picture(ix)
             .File { id } => if s.draft.copying_name(id).is_some() {
