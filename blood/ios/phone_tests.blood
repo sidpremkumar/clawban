@@ -462,6 +462,15 @@ test "in the largest text the bar keeps the name on one line, and the box to wri
     }
 }
 
+test "in the largest text a card's bar has room for Back and Approve, and a canvas beside the chat for its name" {
+    let r = rig(.Board, 208, 402.0, 874.0, Room { top: 59.0, bottom: 34.0, text: 3.1 })
+    let (back, approve) = (r.spot("Back") ?? ui.Rect.zero(), r.spot("Approve") ?? ui.Rect.zero())
+    assert back.w > 44.0 && back.h < 60.0 && approve.h < 60.0
+    assert back.x + back.w <= approve.x && approve.x + approve.w <= 402.0
+    let wide: Vec<f32> = [(rig(.Captain, 0, 844.0, 390.0, Room { text, top: 20.0, bottom: 20.0 }).spot("Open the canvas") ?? ui.Rect.zero()).w for text in [1.3f32, 3.1]]
+    assert wide[0] >= 44.0 && wide[0] == wide[1]
+}
+
 test "in the largest text no badge breaks its words, and the parts of a card's face go under each other" {
     for (place, card, sheet, least) in [(Place.Board, 0u64, true, 3u64), (.Board, 212, false, 2)] {
         let r = rig(place, card, 402.0, 874.0, Room { top: 59.0, bottom: 34.0, text: 3.1 })

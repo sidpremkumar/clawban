@@ -99,10 +99,11 @@ fn Window.show_thread(mut w: Window, thread: base.TextId<base.of.Thread>) {
 }
 
 /// What the engine wishes to open. The window looks for itself, whatever the engine did: it opens only a thread's page in T3 Code or in the
-/// browser, and Rex, and only while a press of the user's waits for just that.
+/// browser, and T3 Code and Rex themselves, and only while a press of the user's waits for just that.
 fn Window.opens(mut w: Window, number: u64, what: str, app: Option<str>) {
+    let is_t3 = what == "" && app == .Some(data.T3_BUNDLE)
     let pressed = w.shows.find({ one => if what == "" { app == .Some(data.REX_BUNDLE) && one.1.text.starts_with("rex:") } else { base.thread_page(what, one.1.text) == .Some(what.clone()) } })
-    if pressed.is_none() || !(app is .None) && app != .Some(data.T3_BUNDLE) && what != "" {
+    if (if is_t3 { w.gate.press.is_none() } else { pressed.is_none() }) || !(app is .None) && app != .Some(data.T3_BUNDLE) && what != "" {
         w.orders.push(.Answer { number, granted: false, why: "Clawban opens only the agent that the user pressed, in T3 Code or in Rex." })
         return
     }
@@ -112,7 +113,7 @@ fn Window.opens(mut w: Window, number: u64, what: str, app: Option<str>) {
         w.orders.push(.Answer { number, granted: true })
         return
     }
-    w.chats.asks.push(.OpenIn { app: if what == "" { .Rex } else { .T3 }, page: what.clone(), opened: .Opened { number, is: true }, missing: .Opened { number, is: false } })
+    w.chats.asks.push(.OpenIn { app: if what == "" && !is_t3 { .Rex } else { .T3 }, page: what.clone(), opened: .Opened { number, is: true }, missing: .Opened { number, is: false } })
 }
 
 /// Where the user goes from here on, or `.None` for somewhere by hand. Whatever they were on their way to before is over.

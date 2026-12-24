@@ -196,7 +196,7 @@ fn World.start(w: World, at: u64, worktree: Option<bool>) -> str {
 
 /// Stands in for Apple's SHA-256 where a test only asks whether two plans differ: only a test itself may call Apple's, no helper.
 layer Folded: outside.Hashes {
-    fn sha256(bytes: Vec<u8>) -> Vec<u8> {
+    fn sha256(bytes: [u8]) -> Vec<u8> {
         let sum: u64 = 7
         for b in bytes { sum = (sum * 257 + b.to_u64() + 1) % 1_000_000_007 }
         Vec.from_fn(32, { i => ((sum >> (8 * (i % 4))) % 256).to_u8() })

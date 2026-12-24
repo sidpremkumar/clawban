@@ -37,7 +37,7 @@ class Beside(unittest.TestCase):
             ("measure-try ./measure.sh --try", "", set()),
             ("/tmp/bin/usage try /tmp/app", "", set()),
             ("/tmp/bin/usage may", "", set()),
-            ("python3 blood/scripts/measure/usage_tests.py", "", set()),
+            ("/bin/bash blood/scripts/measure/usage_tests.sh", "", set()),
             ("/made/up/bin/blood --db build/db/asan test --asan shell", "", {"a sanitizer run"}),
             ("blood test mac --ubsan", "", {"a sanitizer run"}),
             ("blood --db build/db/test test asan", "", set()),
@@ -164,7 +164,7 @@ class Chosen(unittest.TestCase):
             (["scripts/bar_test.sh"], {"bar"}, []),
             (["scripts/engine/check.sh"], native | {"engine", "mcp"}, ["engine.rounds"]),
             (["scripts/mcp/check.sh"], {"mcp"}, []),
-            (["pack/check.py"], {"pack"}, []),
+            (["pack/check.sh"], {"pack"}, []),
             (None, self.ALL, []),
         ):
             with self.subTest(files=files):
@@ -358,6 +358,25 @@ class Alone(unittest.TestCase):
         self.assertEqual(int(nice), min(os.nice(0) + 10, 19))
 
 
+class Writers(unittest.TestCase):
+    def test_every_place_that_writes_a_log_a_notification_or_a_debug_text_is_listed(self):
+        with mock.patch.multiple(facts, CLEANED={"a.blood"}, OWN_WORDS={"b.blood"}):
+            for file, text, found in (
+                ("c.blood", "folder.append(name, text, 9)", "Put what others wrote"), ("c.blood", "home.inner(.Logs)", "Put what others wrote"),
+                ("c.blood", 'std.sys.Stdio.eprintln("$why")', "Put what others wrote"), ("c.m", 'NSLog(@"%s", why);', "Put what others wrote"),
+                ("c.blood", ".Some(.Notify {\n        id: one", "Put what others wrote"), ("c.blood", "wish is .Notify { id, .. }", ""), ("c.blood", "// folder.append(name)", ""),
+                ("c.blood", "all.append_move(more)", ""), ("a.blood", "folder.append(name, redactor.line(text), 9)", ""), ("a.blood", "folder.append(name, text, 9)", "puts nothing through"),
+                ("b.blood", "folder.append(name, OWN, 9)", ""), ("b.blood", "nothing", "take it out"), ("a.blood", "redactor.clean(text)", "take it out"),
+            ):
+                with self.subTest(file=file, text=text):
+                    bad = facts.unlisted_writers({file: text})
+                    self.assertEqual(len(bad), bool(found))
+                    self.assertIn(found, "".join(bad))
+
+    def test_the_lists_name_only_files_there_are(self):
+        self.assertEqual({f for f in facts.CLEANED | facts.OWN_WORDS if not (facts.ROOT / f).is_file()}, set())
+
+
 class Sheets(unittest.TestCase):
     def test_what_covers_the_window_without_kit_is_found(self):
         for text, found in (("ui.Style { overlay: true, blocks_input: true }", True), ("v.describe_dialog()", True), ("ui.kit.dialog(mut v, key)", True),
@@ -365,6 +384,14 @@ class Sheets(unittest.TestCase):
                             ("ui.Style { overlay: true, blocks_input: false }", False), ("kit.sheet(mut v, key)", False)):
             with self.subTest(text=text):
                 self.assertEqual(facts.unseen_sheet(text), found)
+
+    def test_a_script_in_a_page_that_counts_as_a_press_is_found(self):
+        ours = (facts.ROOT / "shell/native/page.m").read_text()
+        after = "    [page callAsyncJavaScript:MEASURE arguments:@{} inFrame:nil];"
+        for text, found in ((ours, False), ("shell_page_run(page, world, MEASURE, @[], nil);", False), (after, True), (ours + after, True),
+                            (after + ours, True), ("[page evaluateJavaScript:js completionHandler:nil];", True), ("[page _evaluateJavaScript:js];", True)):
+            with self.subTest(text=text[-60:]):
+                self.assertEqual(facts.runs_as_press(text), found)
 
 
 class Built(unittest.TestCase):

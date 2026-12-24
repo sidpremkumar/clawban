@@ -146,6 +146,36 @@ def unseen_sheet(text):
                 or re.search(r"\bblocks_input: (?!false)", text) and not re.search(r"\bkit\.(plain_)?sheet\(", text))
 
 
+# What writes a log, a notification or a debug text, or opens the folder of the logs. Who adds a place puts it in one of the two lists.
+WRITES = re.compile(r"\.append\([^()]*,|\.Logs\b|\bStdio\.(?:eprint|write_err)|\b(?:NSLog|os_log|syslog)\(|\bfprintf\(stderr|\.Notify \{\s*id:|\bfn Owner\.debug\(|\blast_said\(")
+# These may have words that somebody else wrote, and have them from `keys.Redactor`: the whole text first, cut after it.
+CLEANED = {"engine/debug.blood", "engine/notices.blood", "engine/traces.blood", "mac/chats.blood", "mac/logs.blood", "rex/audit.blood"}
+# These only hand on what was cleaned, open the folder, or have nothing but Clawban's own words.
+OWN_WORDS = {"engine/keep.blood", "engine/main/main.blood", "engine/server.blood", "files/folder.blood", "ios/app/PhoneView.m", "mac/demo.blood", "mac/main.blood",
+             "mac/window.blood", "mcp/bridge/main.blood", "mcp/serve.blood", "mcp/server/main.blood", "shell/native/app.m", "shell/native/composer.m", "store/held.blood"}
+
+
+def unlisted_writers(texts):
+    """What is wrong with the two lists above, by the text of each file of the app."""
+    bad = []
+    for f, text in texts.items():
+        text = re.sub(r"(?<!:)//.*", "", text)
+        writes, listed = bool(WRITES.search(text)), f in CLEANED or f in OWN_WORDS
+        if writes and not listed:
+            bad.append(f"{f}: writes a log, a notification or a debug text. Put what others wrote through keys.Redactor, and the file into CLEANED or OWN_WORDS in scripts/facts.py")
+        elif f in CLEANED and not re.search(r"\bredactor\.(?:clean|line)\(|\bsecrets\.(?:clean|line)\(|\bRedactor\.new\(\)\.line\(", text):
+            bad.append(f"{f}: is in CLEANED in scripts/facts.py and puts nothing through keys.Redactor")
+        elif listed and not writes:
+            bad.append(f"{f}: writes no log, notification or debug text any more, so take it out of scripts/facts.py")
+    return bad
+
+
+def runs_as_press(text):
+    """Whether native code runs a script in a page by itself. To WebKit that is a press of the user's, after which a page may copy."""
+    rest = re.sub(r"^void shell_page_run\([^;{]*\{.*?^\}|^- \(void\)_evaluateJavaScript:[^;{]*;", "", text, flags=re.M | re.S)
+    return bool(re.search(r"(evaluate|callAsync)JavaScript", rest))
+
+
 def deps():
     table, bad = allowed(), []
     if not table:
@@ -172,6 +202,9 @@ def deps():
     # The window asks `kit.sheets` whether a sheet is open, before an agent or a key takes the user elsewhere.
     bad += [f"{f}: draw what covers the window with kit.sheet or kit.plain_sheet, or kit.sheets misses it" for f in files()
             if f.startswith(own) and f.endswith(".blood") and not f.startswith("kit/") and not is_test(f) and unseen_sheet((ROOT / f).read_text())]
+    bad += unlisted_writers({f: (ROOT / f).read_text() for f in files() if f.startswith(own) and f.endswith((".blood", ".c", ".m")) and not f.startswith("scripts/") and not is_test(f)})
+    bad += [f"{f}: run a script in a page with shell_page_run, or the page may copy without a press" for f in files()
+            if f.startswith("shell/") and runs_as_press((ROOT / f).read_text(errors="replace"))]
     bad += [f"{f}: only ios/host.blood and tests may name the made-up engine" for f in files()
             if re.fullmatch(r"ios/(?!host|made_up).*(?<!_tests)\.blood", f) and "made_up." in (ROOT / f).read_text()]
     return bad

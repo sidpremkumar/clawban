@@ -80,14 +80,18 @@ fn clock_round(boards: data.Workspace, shown: data.Page, mut last: Option<base.M
 fn shown() -> data.Page needs { data.Engine } fails { data.Gone } { try { data.Engine.read(.Looking)? } catch { data.Refused { .. } => data.Page.Health([]), _ => ? } }
 
 /// Goes on until the engine is gone.
-fn run_clock() needs { data.Engine, outside.Agents, std.sys.Clock } fails { data.Gone } {
+fn run_clock() needs { data.Engine, data.Boards, outside.Agents, std.sys.Clock } fails { data.Gone } {
     let (ear, last, owed): (Ear, Option<base.Moment>, Owed) = (Ear.open()?, .None, Owed {})
     while true {
         let next: Option<base.Moment> = .Some(moment().plus(REMIND_EVERY))
         let there: data.Page = shown()?
-        if everything()? is .Some(boards) { next = sooner(clock_round(boards, there, mut last, moment())?, owed.round(boards, moment())?) }
+        if move data.Boards.now()? is .Some(all) {
+            defer Shared.release(move all)
+            let came: Result<Option<base.Moment>, data.Gone> = Shared.with(all) { boards => try { sooner(clock_round(boards, there, mut last, moment())?, owed.round(boards, moment())?) } }
+            next = came?
+        }
         owed.hear(ear.sleep(next, { e => is_of_boards(e) || e is .Changed(.Looking | .Missions(_)) })?)
     }
 }
 
-priv fn keep_time() needs { data.Engine, outside.Agents, std.sys.Clock } { let _ = (try run_clock()).is_err() }
+priv fn keep_time() needs { data.Engine, data.Boards, outside.Agents, std.sys.Clock } { let _ = (try run_clock()).is_err() }

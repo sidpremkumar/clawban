@@ -124,13 +124,13 @@ fn draw_pane(mut v: ui.View<In>, p: Phone, wide: f32) {
     let t = p.t
     v.rect("gutter", ui.Box { w: kit.pt(GUTTER), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)) }) })
     v.col("pane", ui.Box { w: kit.pt(wide), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Card)) }) }) { mut v =>
-        v.row("title", ui.Box { w: .Fill, min_h: t.touch(), gap: 10.0, align: .Center, pad: ui.Insets { left: 14.0, right: 6.0 } }) { mut v =>
-            kit.symbol(mut v, "icon", "doc.text", t.icon(.Title), soft(.Accent).color())
+        v.row("title", ui.Box { w: .Fill, min_h: p.low.touch(), gap: 10.0, align: .Center, pad: ui.Insets { left: 14.0, right: 6.0 } }) { mut v =>
+            kit.symbol(mut v, "icon", "doc.text", p.low.icon(.Title), soft(.Accent).color())
             v.col("words", ui.Box { w: .Fill, gap: 2.0, pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
-                v.text_box("name", p.canvas_title(), .Fill, .Hug, t.strong(mut v, .Body, .Text))
-                if p.canvas is .Some(c) && c.summary is .Some(says) { v.text_box("about", says, .Fill, .Hug, t.words(mut v, .Meta, .TextDim)) }
+                v.text_box("name", p.canvas_title(), .Fill, .Hug, p.low.strong(mut v, .Body, .Text))
+                if p.canvas is .Some(c) && c.summary is .Some(says) { v.text_box("about", says, .Fill, .Hug, p.low.words(mut v, .Meta, .TextDim)) }
             }
-            kit.icon_button(mut v, "whole", "Open the canvas", "arrow.up.left.and.arrow.down.right", kit.ButtonLook {}, t, .Over { on: true })
+            kit.icon_button(mut v, "whole", "Open the canvas", "arrow.up.left.and.arrow.down.right", kit.ButtonLook {}, p.low, .Over { on: true })
         }
         draw_page(mut v, p)
     }
