@@ -44,7 +44,7 @@ fn seat_of(boards: data.Workspace, thread: base.TextId<base.of.Thread>) -> Optio
 
 /// First they are saved here, and then the file goes. An engine that ends in between finds them again by their ids. What fails is told in
 /// `Health` and tried again at the next start.
-pub fn Owner.take_rusts(mut o: Owner, at: base.Moment) needs { Rules, Saves } {
+pub fn Owner.take_rusts(mut o: Owner, at: base.Moment) needs { Rules, Saves, files.Notes } {
     if o.is_quiet || o.is_dry_run { return }
     if (try o.take(at)) is .Err(why) {
         o.left_behind = .Some(data.Trouble { since: at, text: why.why, in_files: true })
@@ -52,7 +52,7 @@ pub fn Owner.take_rusts(mut o: Owner, at: base.Moment) needs { Rules, Saves } {
     }
 }
 
-priv fn Owner.take(mut o: Owner, at: base.Moment) needs { Rules, Saves } fails { data.Refused } {
+priv fn Owner.take(mut o: Owner, at: base.Moment) needs { Rules, Saves, files.Notes } fails { data.Refused } {
     let folder: files.Folder = o.folder.clone()
     // One that only iCloud has isn't gone, so what was taken over from it stays known.
     let bytes: Option<Vec<u8>> = folder.load_here(RUSTS, MOST_BYTES) catch { e => fail data.Refused { why: e.text() } }
