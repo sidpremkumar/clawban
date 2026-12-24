@@ -56,7 +56,7 @@ fn draw_face(mut v: ui.View<In>, card: Card, at: Slot, id: ui.Id, column: Column
                 }
             }
             draw_family(mut v, card, t)
-            draw_status(mut v, card, t)
+            draw_status(mut v, card, at, t)
             if !banded { draw_actions(mut v, card, at, column.done, t) }
         }
         if banded {
@@ -134,38 +134,49 @@ priv fn draw_family(mut v: ui.View<In>, card: Card, t: kit.Theme) {
 }
 
 /// What its agent does or wants, and a loop it is stuck in.
-priv fn draw_status(mut v: ui.View<In>, card: Card, t: kit.Theme) {
+priv fn draw_status(mut v: ui.View<In>, card: Card, at: Slot, t: kit.Theme) {
     if card.stuck != "" {
         kit.badge(mut v, "stuck", card.stuck, kit.BadgeLook { icon: "arrow.triangle.2.circlepath", tint: .Some(t.shade(.RedText)) }, t)
         if card.stuck_by != "" { v.text_box("by", card.stuck_by, .Fill, .Hug, t.words(mut v, .Meta, .TextDim)) }
     }
     match card.agent {
         .None { .. } => {}
-        .Starting => at_work(mut v, "Starting agent…", "", t)
-        .Working { since } => at_work(mut v, "Agent working", since, t)
-        .Holding { says } => at_rest(mut v, says, t)
+        .Starting => at_work(mut v, at, "Starting agent…", "", "", t)
+        .Working { since, help } => at_work(mut v, at, "Agent working", since, help, t)
+        .Holding { says, help } => at_rest(mut v, at, says, help, t)
         .Waiting { asks, detail } => wants(mut v, card, asks, detail, .Text, t)
         .Failed { why, detail } => wants(mut v, card, why, detail, .RedText, t)
         .Quiet { says } => if says != "" { v.text_box("quiet", says, .Fill, .Hug, t.words(mut v, .Meta, .TextDim)) }
     }
 }
 
-priv fn at_work(mut v: ui.View<In>, words: str, since: str, t: kit.Theme) {
+priv fn at_work(mut v: ui.View<In>, at: Slot, words: str, since: str, help: str, t: kit.Theme) {
     v.row("works", ui.Box { gap: kit.SPACE_SM, align: .Center }) { mut v =>
         let side = t.scaled(SMALL)
         kit.moving(mut v, "claw", .Claw, .Purple, kit.pt(side), kit.pt(side))
         v.text("words", words, t.strong(mut v, .Meta, .Purple))
+        rests_on(mut v, at, help)
         if since != "" { v.text("since", "· $since", t.words(mut v, .Mono, .Purple)) }
+        kit.tip(mut v, help)
     }
 }
 
+/// The words before this notice the pointer, for `kit.tip`. What is done there is done to the card.
+priv fn rests_on(mut v: ui.View<In>, at: Slot, help: str) {
+    if help == "" { return }
+    v.describe(0, help)
+    v.on_input { move e => heard(.Card { at }, at.col, e) }
+}
+
 /// Its run is over, but it still has the card: something it started goes on.
-priv fn at_rest(mut v: ui.View<In>, words: str, t: kit.Theme) {
+priv fn at_rest(mut v: ui.View<In>, at: Slot, words: str, help: str, t: kit.Theme) {
     v.row("holds", ui.Box { gap: kit.SPACE_SM, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
         let side = t.scaled(SMALL)
         v.canvas_static("claw", ui.Size { w: side, h: side }) { mut c => paint_small(mut c, side, t.color(.TextDim)) }
         v.decorative()
         v.text("words", words, t.words(mut v, .Meta, .TextDim))
+        rests_on(mut v, at, help)
+        kit.tip(mut v, help)
     }
 }
 

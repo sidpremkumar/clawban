@@ -73,8 +73,8 @@ priv fn agent(page: data.BoardPage, row: data.CardRow, closed: bool, now: Now) -
         .Some(.Review) | .Some(.Look) => return .Waiting { asks: "Agent finished, your turn", detail: "" }
         .None => {}
     }
-    if status.is_active() { return .Working { since: if row.agent_since is .Some(at) { now.at.since(at).compact() } else { "" } } }
-    if row.background { return .Holding { says } }
+    if status.is_active() { return .Working { since: if row.agent_since is .Some(at) { now.at.since(at).compact() } else { "" }, help: row.stays.clone() ?? "" } }
+    if row.background { return .Holding { says, help: row.stays.clone() ?? "" } }
     if status == .Missing { return .Quiet { says: if row.runtime == .Some(.Rex) { "Pane missing in Rex" } else { "Thread missing in T3" } } }
     if status is .Failed | .Interrupted | .Cancelled | .RolledBack { return .Quiet { says: "Agent stopped" } }
     if row.is_held(now.at) { return .Quiet { says: "Agent finished, the captain has it" } }
