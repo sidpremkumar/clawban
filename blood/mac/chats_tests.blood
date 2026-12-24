@@ -194,14 +194,17 @@ test "a message that waits for the end of the turn shows once and says so, and t
     r.board(1)
     let first = [entry("a", .User, "Go on"), entry("b", .Agent, "The pier is ready.")]
     r.chat(1, first)
-    let _ = r.types("Go on")
+    let sent = r.types("Go on")
     r.chat(1, first, [], .None, [entry("q1", .User, "Go on")])
     assert r.shown() == 3
     assert r.says("waits for the end of the turn")
-    let _ = r.types("Go on")
+    sent.append_move(r.types("Go on"))
     r.chat(1, first, [], .None, [entry("q1", .User, "Go on")])
     assert r.shown() == 4
     r.chat(1, first, [], .None, [entry("q1", .User, "Go on"), entry("q2", .User, "Go on")])
+    // Until the engine answers they may be somebody else's, so a fault loses neither.
+    assert r.shown() == 4 && r.a.window.chats.screen.unsent()[0].sent.len() == 2
+    for one in sent { r.came(.Ended { n: one.0, how: .Did(data.Answer { made: [], notes: [] }) }) }
     assert r.shown() == 4 && r.a.window.chats.unsent() == ""
 }
 

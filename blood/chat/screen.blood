@@ -637,7 +637,7 @@ priv fn Screen.send(mut s: Screen, now: u64, steer: bool) {
         // One that waits is another message, also with the same words, and its place is no place in the chat.
         if i.waits { s.talks[now].found.push(i.id.clone()) } else if !s.talks[now].sent.any({ m => m.id == i.id }) { after = i.id.clone() }
     }
-    s.talks[now].sent.push(Sent { id: id.clone(), after })
+    s.talks[now].sent.push(Sent { id: id.clone(), after, is_blind: !s.talks[now].is_known })
     s.talks[now].put(Item { id: id.clone(), body: .Words { who: .You, text: text.clone(), pictures: pictures.clone() } })
     s.talks[now].scroll.to_end()
     s.talks[now].aside = false
