@@ -55,6 +55,25 @@ test "a canvas shows under the last call that drew it alone" {
     assert a.drew() == "captain b,e" && !a.has_room("d") && a.has_room("e")
 }
 
+test "a canvas's calls that are read again as they were are laid out no second time" {
+    let canvas = Drew.Canvas { id: "plan" }
+    let c = talk([drew("a", canvas), words("b", .You, "Again"), drew("c", canvas)])
+    let was = [r.rev for r in c.rows]
+    for i in [drew("a", canvas), drew("c", canvas)] { c.put(i.clone()) }
+    assert [r.rev for r in c.rows] == was
+    c.put(Item { state: .Running, ..drew("c", canvas) })
+    assert c.rows[0].rev > was[0]
+}
+
+test "a page whose agent says no height gets the usual room, so that it is asked for" {
+    let (a, w) = staged([talk([drew("a", .Page { path: "/t3/a.html", title: "Plan", height: 0.0 })])])
+    assert a.drew() == "captain a" && a.room("a") == DRAWN
+    // Nobody found it.
+    a.s.talks[0].size_drawn("a", 0.0)
+    a.frame(mut w)
+    assert a.room("a") == 0.0
+}
+
 test "only what is in view is named, and nothing once another chat comes or nobody sees the window" {
     let other = Talk.new("mate", "Mate", "The mate", [page("z")])
     let (a, w) = staged([talk([page("a"), some_lines("b", 12), some_lines("c", 12), some_lines("d", 12), page("e")]), move other])

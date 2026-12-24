@@ -670,6 +670,10 @@ shows both keeps them apart, and `mcp` marks the second as data.
   row out of view has no page, and one `Cards` has at most six at once (`MOST`), as each costs a web process.
   An entry's `ChatDrawn` is a page of the agent's own (`Read.Drawn`) or a canvas of ours, by the id in the answer of our own server's two tools
   that draw one (`data.canvas_drawn`). An id that the store doesn't have leaves the plain row, too.
+- **A canvas beside a screen** (the Shipping Yard, a mission's workbench) is the window's, not the screen's. `mac` calls
+  `Window.canvas_beside(.Some((place, room)))` after each message, with the id of the box it draws `draw_canvases(w, BESIDE, …)` in, and with
+  `.None` once that isn't on screen. It has a slot and a pick of its own. A canvas out of sight has no page, asks nothing, and is read again when it comes back; in a
+  window that is only covered it stays loaded, asks nothing and takes no click.
 - **What the user sends stays on screen until a page has it**, and `chat` finds it there by its words. The app says how the command
   ended: `taken`, `not_sent`, which puts it back into the box, or `unsure`, when the engine was gone and may have acted. Then
   the message says so, and only the user sends it again. An answer goes the same way with `answer_went`; one to a secret is
