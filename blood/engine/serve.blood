@@ -78,7 +78,9 @@ fn today() -> base.Moment needs { std.sys.Clock } { base.Moment.at(std.sys.Clock
 /// For the rules and the log. The user may have come to another zone since the last time, or added a key.
 fn Server.now(mut s: Server) -> base.Moment needs { std.sys.Clock, Zone, Bearers } {
     s.owner.redactor = Bearers.secrets()
-    s.owner.seen.zone_minutes = Zone.minutes()
+    let zone: i64 = Zone.minutes()
+    if s.owner.seen.zone_minutes != zone { s.owner.revision += 1 }
+    s.owner.seen.zone_minutes = zone
     today()
 }
 

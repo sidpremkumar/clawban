@@ -8,6 +8,7 @@ pub struct Ready { launch: outside.Launch, was: Option<data.Agent>, allowed: Opt
 fn Owner.begin_card(mut o: Owner, card: base.Id<base.of.Card>) -> bool {
     if o.seen.starting.contains(card) { return false }
     o.seen.starting.push(card)
+    o.revision += 1
     o.tell_card(card)
     true
 }
@@ -15,6 +16,7 @@ fn Owner.begin_card(mut o: Owner, card: base.Id<base.of.Card>) -> bool {
 fn Owner.end_card(mut o: Owner, card: base.Id<base.of.Card>) needs { Rules, Saves } {
     o.start_over(.Card(card), o.seen.at)
     o.seen.starting.retain({ one => one != card })
+    o.revision += 1
     o.tell_card(card)
 }
 

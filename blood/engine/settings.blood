@@ -32,6 +32,7 @@ priv fn Owner.set(mut o: Owner, key: str, value: str, at: base.Moment) needs { d
         fail why
     }
     o.settings = next
+    o.revision += 1
     // What a service said was about the settings before.
     if key.starts_with("grafana.") { o.stood.retain({ row => row.service != .Grafana }) }
     if key == "rex.enabled" {
