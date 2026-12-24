@@ -65,14 +65,15 @@ test "tokens of panes that never started, are gone or were on a board that ends,
             if !pane.is_empty() { t.activate(agent, block(pane))? }
         }
         let next: Tokens = Tokens.open(folder, mut redactor)
-        assert works(next, tokens) == [true, true, false]
+        // One that never started opens nothing and stays until its board ends: a start writes nothing here.
+        assert works(next, tokens) == [true, true, true]
         assert next.blocks() == [block("1"), block("2")]
         next.end_gone([block("1"), block("9")], .Some(AT), mut redactor)
-        assert works(next, tokens) == [true, true, false]
+        assert works(next, tokens) == [true, true, true]
         next.end_gone([block("1"), block("9")], .None, mut redactor)
-        assert works(next, tokens) == [false, true, false]
+        assert works(next, tokens) == [false, true, true]
         next.end_on(base.Id<base.of.Board> { uuid: std.Uuid { hi: 9, lo: 9 } }, mut redactor)
-        assert works(next, tokens) == [false, true, false]
+        assert works(next, tokens) == [false, true, true]
         next.end_on(HOME, mut redactor)
         assert works(next, tokens) == [false, false, false] && std.sys.Fs.list("/boards/tokens")?.len() == 1
     }
@@ -103,9 +104,10 @@ test "agents that the Swift app started keep their tokens, one broken file stops
         let redactor: keys.Redactor = keys.Redactor.new()
         let t: Tokens = Tokens.open(folder, mut redactor)
         assert seat_in(t.whose(hash_of("sample-captain"), seated_at(listed_home(), .Some(.Captain))?)) == .Some(.Seat(.Captain)) && seat_in(t.whose(hash_of("sample-card"), data.Workspace {})) == base.Id.parse<base.of.Card>("0c000000-0000-4000-8000-0000000000cd").map({ move card => outside.PaneRole.Card(card) })
-        assert t.whose(hash_of("sample-pending"), data.Workspace {}) == .Nobody && !redactor.clean("sample-card").contains("sample")
+        assert t.whose(hash_of("sample-pending"), data.Workspace {}) == .NotYet && list_of(folder)? == SWIFTS && !redactor.clean("sample-card").contains("sample")
         let wrong: Vec<data.Refused> = t.troubles()
         assert wrong.len() == 1 && wrong[0].quoted == "cb_captain.token" && folder.load("cb_captain.token", 9)? == .Some([255, 254])
+        t.revoke([base.TextId<base.of.Agent> { text: "cb_pending" }], mut redactor)
         let (ours, theirs): (Vec<std.json.Value>, Vec<std.json.Value>) = (std.json.decode<Vec<std.json.Value>>(std.text.lower(list_of(folder)?))?, std.json.decode<Vec<std.json.Value>>(std.text.lower(SWIFTS))?)
         assert ours == theirs.slice(0, 2)
     }

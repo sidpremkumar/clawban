@@ -8,7 +8,7 @@ const MOST: u64 = 1_048_576
 /// `outside.Restarts` for real, in the data folder. `noted` is made empty and holds what was noted since the engine began, by thread.
 ///
 /// The file is read each time, so it counts again as soon as somebody has mended it. One that can't be read is never replaced.
-pub layer KeptRestarts(folder: files.Folder, noted: Shared<std.sync.Mutex<Map<str, data.Restarted>>>): outside.Restarts needs { std.sys.Fs, std.sys.Random } {
+pub layer KeptRestarts(folder: files.Folder, noted: Shared<std.sync.Mutex<Map<str, data.Restarted>>>): outside.Restarts needs { std.sys.Fs, std.sys.Random, files.Notes } {
     fn of(thread: base.TextId<base.of.Thread>) -> data.Restarted fails { outside.Failed } {
         let known: Option<data.Restarted> = Shared.with_mutex(noted) { mut all => all.lookup(thread.text) }
         if known is .Some(one) { return one.clone() }
@@ -26,7 +26,7 @@ pub layer KeptRestarts(folder: files.Folder, noted: Shared<std.sync.Mutex<Map<st
                 file.value.threads.insert(key.clone(), kept)
             }
             let text = std.json.format_pretty(std.json.encode<json.Kept<data.SessionRestarts>>(file)) catch { std.json.Bad { .. } => fail unreadable("$FILE can't be written.") }
-            folder.save(FILE, text) catch { e => fail unreadable(e.text()) }
+            folder.save_noted(FILE, text) catch { e => fail unreadable(e.text()) }
         }
     }
 }

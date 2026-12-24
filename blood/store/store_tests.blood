@@ -44,7 +44,7 @@ fn refusal(place: Place) -> str needs { std.sys.Fs } {
 fn why(saved: Result<(), NotSaved>) -> str { if saved is .Err(e) { e.text() } else { "saved" } }
 
 /// Takes and opens the folder and saves what `change` makes of the boards there.
-fn edit(place: Place, change: (mut data.Workspace) -> ()) needs { std.sys.Fs, std.sys.Random } fails { NotHeld, NotSaved } {
+fn edit(place: Place, change: (mut data.Workspace) -> ()) needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NotHeld, NotSaved } {
     let held = Held.take(place, .Engine)?
     defer held.release()
     let boards = match held.open() { .Boards(boards) => boards.clone(), _ => json.keep(data.Workspace {}) }
@@ -53,7 +53,7 @@ fn edit(place: Place, change: (mut data.Workspace) -> ()) needs { std.sys.Fs, st
 }
 
 test "opening a folder: each of the five cases, and only a new user's folder is made" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, files.NoNotes } {
         let dir = std.r#test.TempDir.with_prefix("store")?
         defer std.r#test.TempDir.close_quiet(move dir)
         // What lies in the folder, whether the sign lies beside it, and what that is.
@@ -90,7 +90,7 @@ test "opening a folder: each of the five cases, and only a new user's folder is 
 }
 
 test "only the old Swift data: the folder stays as it was, byte for byte, and Clawban says what to do" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, files.NoNotes } {
         let dir = std.r#test.TempDir.with_prefix("store")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let place = Place.new(dir.join("data")?)?
@@ -108,7 +108,7 @@ test "only the old Swift data: the folder stays as it was, byte for byte, and Cl
 }
 
 test "what can't be read is refused, never quoted and never written over" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, files.NoNotes } {
         let dir = std.r#test.TempDir.with_prefix("store")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let place = Place.new(dir.join("data")?)?
@@ -165,7 +165,7 @@ test "what can't be read is refused, never quoted and never written over" {
 }
 
 test "unknown keys at every level come back byte for byte, and a deleted board takes its own along" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, files.NoNotes } {
         let dir = std.r#test.TempDir.with_prefix("store")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let place = Place.new(dir.join("data")?)?
@@ -187,7 +187,7 @@ test "unknown keys at every level come back byte for byte, and a deleted board t
 }
 
 test "a key that this build has learnt since is written once, and its own value wins" {
-    provide { std.sys.MemFs, std.sys.Random.Live } {
+    provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes } {
         std.sys.Fs.make_dir_all("/home/data")?
         std.sys.write_text("/home/data/workspace.json", FILE)?
         let held = Held.take(Place.new("/home/data")?, .Engine)?
@@ -205,7 +205,7 @@ test "a key that this build has learnt since is written once, and its own value 
 }
 
 test "any text, number and date comes back as it was" (seed: u64) {
-    provide { std.sys.MemFs, std.sys.Random.Live } {
+    provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes } {
         let place = Place.new("/home/data")?
         let texts = ["", "👩🏽‍💻 e\u{301} é ﷽ \u{202e}rtl\u{202c}", "\0\u{1}\u{1f}\u{7f}\u{85}\u{2028}\u{fffd}\u{10ffff}", "\"quoted\" \\back\\ /slash/ \\ud800 $$dollar", "\r\n\t"]
         let boards = json.keep(data.Workspace {})
@@ -234,13 +234,14 @@ test "any text, number and date comes back as it was" (seed: u64) {
 }
 
 test "the backup holds the boards from before the first save, and stays for a day" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, files.NoNotes } {
         let dir = std.r#test.TempDir.with_prefix("store")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let place = Place.new(dir.join("data")?)?
         edit(place) { mut w => w.minor = 1 }?
         // A new user had nothing to keep.
-        assert left_in(place.path())? == ["store.lock", "workspace.json"]
+        // `NoNotes` is a disk that takes none, so the hash lies beside the boards.
+        assert left_in(place.path())? == ["store.lock", "workspace.json", "workspace.saved"]
         assert std.sys.Fs.exists("${place.path()}.had-boards")?
         let first = std.sys.Fs.read_text("${place.path()}/workspace.json")?
         for n in 2..5u32 { edit(place) { mut w => w.minor = n }? }
@@ -254,7 +255,7 @@ test "the backup holds the boards from before the first save, and stays for a da
 }
 
 test "a file that was spoiled after it was opened never takes the backup's place, and is kept" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, files.NoNotes } {
         let dir = std.r#test.TempDir.with_prefix("store")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let changed_boards = FILE.replace("Garden", "Elsewhere")
@@ -280,7 +281,7 @@ test "a file that was spoiled after it was opened never takes the backup's place
 }
 
 test "one engine and one app at a time, and the refused one learns who it is" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, files.NoNotes } {
         let dir = std.r#test.TempDir.with_prefix("store")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let place = Place.new(dir.join("data")?)?
@@ -323,7 +324,7 @@ test "one engine and one app at a time, and the refused one learns who it is" {
 }
 
 test "a save that fails says so, leaves the file, and can be tried again" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, files.NoNotes } {
         let dir = std.r#test.TempDir.with_prefix("store")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let place = Place.new(dir.join("data")?)?
@@ -377,7 +378,7 @@ priv fn is_left_alone(text: str, is_opened: bool, is_replaced: bool, act: (mut H
 }
 
 test "a folder that was moved away, and one put in its place, get nothing" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, files.NoNotes } {
         for is_replaced in [false, true] {
             for text in ["", FILE] {
                 let said = ""
@@ -400,7 +401,7 @@ test "a folder that was moved away, and one put in its place, get nothing" {
 }
 
 test "boards that turn up after none were found are never written over" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, files.NoNotes } {
         let dir = std.r#test.TempDir.with_prefix("store")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let place = Place.new(dir.join("data")?)?
@@ -428,7 +429,7 @@ test "boards that turn up after none were found are never written over" {
 }
 
 test "canvases and icons lie in folders of their own, and no name leads out" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, files.NoNotes } {
         let dir = std.r#test.TempDir.with_prefix("store")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let place = Place.new(dir.join("data")?)?

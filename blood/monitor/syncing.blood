@@ -138,7 +138,9 @@ fn Syncer.fill_day(mut s: Syncer, boards: data.Workspace) -> Option<base.Moment>
     let day: str = now.plus(base.Span.seconds(std.sys.Clock.zone_offset(std.sys.Clock.wall()) ?? 0)).day()
     let is_there: bool = boards.boards.any { b => if b.value.due_today is .Some(link) { link.value.day == day } else { false } }
     let is_wanted: bool = is_there || (if settings_page()? is .Some(page) { page.settings.due_today.value.auto } else { false })
-    if s.passes.is_off || !is_wanted { return .None }
+    // The user makes the first day's board, if the older Clawban didn't: it may start a captain.
+    let is_first: bool = !is_there && boards.is_old(now.minus(base.Span.hours(24)))
+    if s.passes.is_off || !is_wanted || is_first { return .None }
     if s.day_next is .Some(due) && due.ms > now.ms { return .Some(due) }
     let _ = ask_engine("", .Board(.DueToday { day: .None, include_overdue: .None, issues: [], start_captain: true, edits: [] }))?
     s.day_next = .Some(moment().plus(DAY_EVERY))

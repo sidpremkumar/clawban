@@ -57,16 +57,12 @@ priv fn listed(folder: files.Folder) -> Vec<json.Kept<PaneToken>> needs { std.sy
     }
 }
 
-/// Reads what is there. Tokens whose pane never started end. A list that can't be read is left alone, and then no token works until
+/// Reads what is there and writes nothing: a token whose pane never started opens nothing anyway. A list that can't be read is left alone, and then no token works until
 /// the engine is started again with a good one. `troubles` says so.
-pub fn Tokens.open(folder: files.Folder, mut redactor: keys.Redactor) -> Tokens needs { std.sys.Fs, std.sys.Random } {
+pub fn Tokens.open(folder: files.Folder, mut redactor: keys.Redactor) -> Tokens needs { std.sys.Fs } {
     let panes: Vec<json.Kept<PaneToken>> = listed(folder) catch { why => return Tokens { folder: folder.clone(), broken: .Some(why) } }
     let t: Tokens = Tokens { folder: folder.clone(), panes }
-    let ended: Vec<base.TextId<base.of.Agent>> = []
-    for one in t.panes {
-        if one.value.block.is_none() { ended.push(one.value.agent.clone()) } else if t.token_of(one.value.agent) is .Some(token) { redactor.register(token) }
-    }
-    t.revoke(ended, mut redactor)
+    for one in t.panes { if t.token_of(one.value.agent) is .Some(token) { redactor.register(token) } }
     t
 }
 

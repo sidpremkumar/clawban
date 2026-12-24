@@ -81,6 +81,31 @@ pub fn Folder.save(f: Folder, name: str, bytes: [u8], sync: std.os.SyncMode = .S
     try { stage(f.path, name, bytes, sync)?.commit(f, sync)? } catch { e => fail failed(.Save, name, e.kind) }
 }
 
+/// [[Folder.save]], with the note. It is on the new file before that waits for the drive and takes its place, so nobody finds the new content
+/// without it. On a disk that takes none the save works all the same, and the file counts as somebody else's.
+pub fn Folder.save_noted(f: Folder, name: str, bytes: [u8]) needs { std.sys.Fs, std.sys.Random, Notes } fails { Failed } {
+    let _ = f.file(.Save, name)?
+    let hash = Notes.hash(bytes)
+    try {
+        let (fd, temp) = begin(f.path, name)?
+        let bad: Option<std.sys.IoError> = try {
+            std.sys.Fs.write_all(fd, bytes)?
+            let _ = Notes.put(fd, hash)
+            std.sys.Fs.sync(fd, .Stable)?
+            .None
+        } catch { e => .Some(e) }
+        end(move fd, temp, std.path.join(f.path, name), bad)?.commit(f, .Stable)?
+    } catch { e => fail failed(.Save, name, e.kind) }
+}
+
+/// Whether the file `name` has the note of content with this `hash`. False for whatever can't be opened.
+pub fn Folder.has_note(f: Folder, name: str, hash: [u8]) -> bool needs { std.sys.Fs, Notes } {
+    let path = f.file(.Load, name) ?? return false
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? return false
+    defer std.sys.Fs.close_quiet(move fd)
+    Notes.read(fd)[..] == hash
+}
+
 /// Adds `entry` to the file `name`, a log, as it is, and a line break if it doesn't end with one: a log with a line for each needs
 /// the breaks taken out first. Before the file would be bigger than `most`, it becomes `<name>.1` in place of the last one, so no
 /// entry is split over two. What a crash left of a line stays on one of its own.
@@ -137,19 +162,21 @@ pub fn Folder.remove(f: Folder, name: str) needs { std.sys.Fs } fails { Failed }
 }
 
 /// Deletes what saves that were killed left behind, with the user's text in it. For the start, before anything else writes
-/// here: it would also take a file that is just being saved.
-pub fn Folder.clear_leftovers(f: Folder) needs { std.sys.Fs } fails { Failed } {
-    let _ = f.clear({ name, stat => name.starts_with(".") && name.ends_with(TEMP_SUFFIX) && !(stat.kind is .Dir) })?
+/// here: it would also take a file that is just being saved. With `since` nothing from before that.
+pub fn Folder.clear_leftovers(f: Folder, since: Option<std.time.Timestamp> = .None) needs { std.sys.Fs } fails { Failed } {
+    let _ = f.clear({ name, stat => name.starts_with(".") && name.ends_with(TEMP_SUFFIX) && !(stat.kind is .Dir) && is_after(stat, since) })?
 }
 
 /// Deletes the files whose names end with `ending`, such as ".png", and that were last written before `before`. Only ordinary
 /// files right in this folder: no links, nothing hidden and nothing in a folder inside it. With `start` only those whose names
-/// begin so. Says how many went.
-pub fn Folder.remove_older(f: Folder, ending: str, before: std.time.Timestamp, start: str = "") -> u64 needs { std.sys.Fs } fails { Failed } {
+/// begin so, and with `since` none from before that. Says how many went.
+pub fn Folder.remove_older(f: Folder, ending: str, before: std.time.Timestamp, start: str = "", since: Option<std.time.Timestamp> = .None) -> u64 needs { std.sys.Fs } fails { Failed } {
     // Without one it would be every file.
     if ending.len() < 2 || !ending.starts_with(".") || ending.contains("/") { fail Failed { doing: .Clear, name: ending.clone(), why: .BadName } }
-    f.clear({ name, stat => stat.kind is .File && !name.starts_with(".") && name.starts_with(start) && name.ends_with(ending) && stat.modified.ns < before.ns })?
+    f.clear({ name, stat => stat.kind is .File && !name.starts_with(".") && name.starts_with(start) && name.ends_with(ending) && stat.modified.ns < before.ns && is_after(stat, since) })?
 }
+
+priv fn is_after(stat: std.sys.Stat, since: Option<std.time.Timestamp>) -> bool { if since is .Some(at) { stat.modified.ns >= at.ns } else { true } }
 
 /// Deletes what `goes` picks. The others still go when one can't.
 priv fn Folder.clear(f: Folder, goes: |str, std.sys.Stat| -> bool) -> u64 needs { std.sys.Fs } fails { Failed } {
@@ -177,21 +204,30 @@ priv fn Folder.clear(f: Folder, goes: |str, std.sys.Stat| -> bool) -> u64 needs 
 linear struct Staged { priv temp: str, priv target: str }
 
 fn stage(folder: str, name: str, bytes: [u8], sync: std.os.SyncMode) -> Staged needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError } {
-    let random = std.sys.Random.bytes(4) catch { std.os.Errno { code } => fail std.sys.io_of(code, name) }
-    let temp = "$folder/.$name.${std.text.to_hex(random)}$TEMP_SUFFIX"
-    // `CreateNew` is O_EXCL: it neither follows a link planted there nor takes a file that is there. Private from here on.
-    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(temp), .CreateNew, FILE_MODE)?
+    let (fd, temp) = begin(folder, name)?
     let bad: Option<std.sys.IoError> = try {
         std.sys.Fs.write_all(fd, bytes)?
         std.sys.Fs.sync(fd, sync)?
         .None
     } catch { e => .Some(e) }
+    end(move fd, temp, std.path.join(folder, name), bad)?
+}
+
+/// An empty file beside where `name` is or will be, and its path.
+priv fn begin(folder: str, name: str) -> (std.os.Fd, str) needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError } {
+    let random = std.sys.Random.bytes(4) catch { std.os.Errno { code } => fail std.sys.io_of(code, name) }
+    let temp = "$folder/.$name.${std.text.to_hex(random)}$TEMP_SUFFIX"
+    // `CreateNew` is O_EXCL: it neither follows a link planted there nor takes a file that is there. Private from here on.
+    (std.sys.Fs.open_mode_os(std.path.OsPath.from_str(temp), .CreateNew, FILE_MODE)?, temp)
+}
+
+priv fn end(move fd: std.os.Fd, temp: str, target: str, bad: Option<std.sys.IoError>) -> Staged needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.close_quiet(move fd)
     if bad is .Some(e) {
         let _ = took_away(temp)
-        fail e
+        fail e.clone()
     }
-    Staged { temp, target: std.path.join(folder, name) }
+    Staged { temp: temp.clone(), target: target.clone() }
 }
 
 fn Staged.commit(move s: Staged, folder: Folder, sync: std.os.SyncMode) needs { std.sys.Fs } fails { std.sys.IoError } {
