@@ -1,7 +1,7 @@
 namespace rex
 
 test "a run goes on until its turn or its program ends, and what the user typed is never known" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         let w = World.new([])?
         defer World.close(move w)
         provide { outside.FakeSystem(w.system), std.sys.Clock.Test } { provide { Rex(w.known, w.secrets, w.places) } {
@@ -22,7 +22,7 @@ test "a run goes on until its turn or its program ends, and what the user typed 
 fn answer(usage: str, model: str = "claude-opus-4-6") -> str { "{\"type\":\"assistant\",\"message\":{\"model\":\"$model\",\"usage\":{$usage}}}\n" }
 
 test "a chat is as full as the last answer in its own transcript says" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         let w = World.new([])?
         defer World.close(move w)
         let at = w.written()?

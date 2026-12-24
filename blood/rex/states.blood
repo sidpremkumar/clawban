@@ -23,10 +23,10 @@ const OURS: str = "cb_"
 }
 
 /// `.None` when it said nothing, or when the file can't be the hook's: a link, in a folder that is one, too large, not JSON, or about another agent.
-pub fn said(states: files.Folder, secrets: Shared<std.sync.Mutex<keys.Redactor>>, agent: str, block: str) -> Option<Said> needs { std.sys.Fs } {
+pub fn said(states: files.Folder, secrets: Shared<std.sync.Mutex<keys.Redactor>>, agent: str, block: str) -> Option<Said> needs { std.sys.Fs, files.Notes } {
     if !base.is_agent(agent) || !base.is_block(block) { return .None }
     let name = base.state_file(agent, block)
-    let bytes = ((states.unlinked() ?? return .None).load(name, MOST) ?? return .None)?
+    let bytes = ((states.unlinked() ?? return .None).load_here(name, MOST) ?? return .None)?
     let file = json.object_of(std.text.from_utf8(bytes) ?? return .None)?
     if json.text_in(file, "agent_id")? != agent || json.text_in(file, "block_id")? != block { return .None }
     let state = std.json.decode<base.HookState>(std.json.encode<str>(std.text.lower(json.text_in(file, "state")?))) ?? return .None

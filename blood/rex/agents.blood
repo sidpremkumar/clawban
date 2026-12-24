@@ -21,7 +21,7 @@ const AGAIN: std.time.Duration = std.time.Duration { ns: 50_000_000 }
 const TURN_MS: u64 = 20_000
 
 pub layer Rex(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, places: Places): outside.Agents
-    needs { outside.Programs, outside.Others, outside.Desktop, std.sys.Clock, std.sys.Fs, std.sys.Random } {
+    needs { outside.Programs, outside.Others, outside.Desktop, std.sys.Clock, std.sys.Fs, std.sys.Random, files.Notes } {
     fn look(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<outside.Sight> fails { outside.Failed } { look(state, places.states, secrets, threads)? }
     /// Rex has no mark for what is new.
     fn news(since: str) -> outside.AgentNews fails { outside.Failed } { outside.AgentNews { stamp: "", threads: .None } }
@@ -53,7 +53,7 @@ fn refused(why: str) -> outside.Failed { outside.Failed { fault: .Refused, why: 
 /// Opens a pane in the folder the engine chose, in the session of its board, and starts the command line in it. The engine made
 /// the worktree, if there is one, and takes it away again when this fails.
 fn start(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, places: Places, launch: outside.Launch) -> data.Agent
-    needs { outside.Programs, std.sys.Clock, std.sys.Fs, std.sys.Random } fails { outside.Failed } {
+    needs { outside.Programs, std.sys.Clock, std.sys.Fs, std.sys.Random, files.Notes } fails { outside.Failed } {
     let .Rex { folder, cli, args, owner } = launch.works_in else { fail refused("That is no place in Rex.") }
     let agent = owner.agent.text.clone()
     let model = (launch.model.clone() ?? "").trim().clone()
@@ -149,7 +149,7 @@ priv fn open(secrets: Shared<std.sync.Mutex<keys.Redactor>>, label: str, window:
 /// Submits a message to the command line in a pane: on its input, never as an argument, and only when the command line still runs
 /// there, so that nothing is ever typed into a shell. What the user didn't type waits until the agent asks nothing.
 fn send(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, places: Places, pane: data.RexPane, text: str, by_user: bool)
-    needs { outside.Programs, std.sys.Clock, std.sys.Fs } fails { outside.Failed } {
+    needs { outside.Programs, std.sys.Clock, std.sys.Fs, files.Notes } fails { outside.Failed } {
     let message = base.printable(text).trim().clone()
     if message.is_empty() { fail refused("There is nothing to send.") }
     let (session, block) = (pane.session_id.text.clone(), pane.block_id.text.clone())
@@ -166,7 +166,7 @@ fn send(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<key
 }
 
 /// Refuses while a message could pass for an answer or a yes: only the user gives those. Goes by what the hook says at this moment.
-priv fn asks_nothing(places: Places, secrets: Shared<std.sync.Mutex<keys.Redactor>>, pane: data.RexPane) needs { std.sys.Fs } fails { outside.Failed } {
+priv fn asks_nothing(places: Places, secrets: Shared<std.sync.Mutex<keys.Redactor>>, pane: data.RexPane) needs { std.sys.Fs, files.Notes } fails { outside.Failed } {
     let why = match said(places.states, secrets, pane.agent_id.text, pane.block_id.text).map({ move s => s.state }) {
         .None => "hasn't said how it is doing",
         .Some(.Waiting) => "waits for the user in Rex",
@@ -181,7 +181,7 @@ priv fn asks_nothing(places: Places, secrets: Shared<std.sync.Mutex<keys.Redacto
 /// whether the program is still there. Nothing happens when there are other panes in its window: they would lose their place, and
 /// may be the user's.
 fn settle(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, places: Places, pane: data.RexPane)
-    needs { outside.Programs, std.sys.Clock, std.sys.Fs } fails { outside.Failed } {
+    needs { outside.Programs, std.sys.Clock, std.sys.Fs, files.Notes } fails { outside.Failed } {
     let count = beside(secrets, pane)?
     if count > 1 { fail refused("Rex window has $count panes; close the extra panes in Rex or detach this card.") }
     if count == 1 {
@@ -221,7 +221,7 @@ priv fn drop_prompt(places: Places, agent: str) -> bool needs { std.sys.Fs } {
 
 /// Forgets the pane, with the files that were kept about it. What can't be deleted goes after a week.
 priv fn clean_up(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, places: Places, pane: data.RexPane, event: str)
-    needs { std.sys.Clock, std.sys.Fs } {
+    needs { std.sys.Clock, std.sys.Fs, files.Notes } {
     let _ = base.is_agent(pane.agent_id.text) && drop_prompt(places, pane.agent_id.text)
     let _ = try { forget(state, places.states, pane)?; true } catch { files.Failed { .. } => false }
     Entry.of(event, pane).note(state, secrets, places.logs)

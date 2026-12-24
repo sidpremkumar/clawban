@@ -4,6 +4,7 @@
 #include <mach-o/dyld.h>
 #include <spawn.h>
 #include <sys/event.h>
+#include <sys/wait.h>
 
 extern char **environ;
 
@@ -33,13 +34,14 @@ void recover_guard_start(const uint8_t *path, size_t length) {
 
 // The next bytes that `pid` printed, or -1 once it has ended. It waits for the process and not only for the pipe to close:
 // programs the app started may still hold that. What was printed goes on to where the app's would have gone.
+static bool g_was_ended;
 int64_t recover_guard_next(uint64_t pid, uint8_t *out, size_t room) {
     static int queue = -1;
     static bool over;
     if (queue < 0) {
         struct kevent watch[2];
         EV_SET(&watch[0], 0, EVFILT_READ, EV_ADD, 0, 0, NULL);
-        EV_SET(&watch[1], pid, EVFILT_PROC, EV_ADD, NOTE_EXIT, 0, NULL);
+        EV_SET(&watch[1], pid, EVFILT_PROC, EV_ADD, NOTE_EXIT | NOTE_EXITSTATUS, 0, NULL);
         fcntl(0, F_SETFL, O_NONBLOCK);
         signal(SIGPIPE, SIG_IGN);
         queue = kqueue();
@@ -48,11 +50,23 @@ int64_t recover_guard_next(uint64_t pid, uint8_t *out, size_t room) {
     for (;;) {
         ssize_t n = read(0, out, room);
         if (n > 0) { (void)!write(2, out, (size_t)n); return n; }
-        if (n == 0 || over) return -1;
+        if (over) return -1;
+        if (n == 0) {
+            // The pipe closes a moment before the process is gone, and only its end says how it ended.
+            struct kevent off;
+            EV_SET(&off, 0, EVFILT_READ, EV_DELETE, 0, 0, NULL);
+            kevent(queue, &off, 1, NULL, 0, NULL);
+        }
         struct kevent came;
-        if (kevent(queue, NULL, 0, &came, 1, NULL) == 1) over = came.filter == EVFILT_PROC;
+        if (kevent(queue, NULL, 0, &came, 1, NULL) != 1 || came.filter != EVFILT_PROC) continue;
+        int how = (int)(came.data & NOTE_PDATAMASK), by = WIFSIGNALED(how) ? WTERMSIG(how) : 0;
+        g_was_ended = by == SIGKILL || by == SIGTERM || by == SIGINT || by == SIGHUP;
+        over = true;
     }
 }
+
+// 1 when somebody ended the app: the user by force, or macOS. No fault ends it so.
+uint64_t recover_was_ended(void) { return g_was_ended; }
 
 // 1 when the user wants the board.
 uint64_t recover_ask(void) {

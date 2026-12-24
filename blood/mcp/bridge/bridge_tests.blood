@@ -89,7 +89,7 @@ priv fn env_in(folder: str) -> Env { Env { home: "/Users/nobody", root: folder.c
 
 /// Asks for the list, or calls a tool, as often as there are entries in `whats`, and gives what the agent reads each time.
 priv fn asked(whats: Vec<str>, script: Vec<Plays>, first_token: str, token_file: Option<str>, opens: Option<Vec<str>>, seen: Shared<std.sync.Mutex<Seen>>) -> Vec<str>
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Random, std.tasks.Tasks, outside.Hashes } fails { std.sys.IoError, files.Failed, Trouble } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Random, std.tasks.Tasks, outside.Hashes, files.Notes } fails { std.sys.IoError, files.Failed, Trouble } {
     let dir = std.r#test.TempDir.new_in("/tmp", "bridge")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let folder: files.Folder = files.Folder.open(dir.path())?
@@ -155,7 +155,7 @@ test "the agent gets its answer whatever becomes of the server, and nothing is d
         ("a pane without one", ["t"], [], "a", .Some(" "), true, "Scoped token file is empty", "", 0)
         ("a pane whose token has a line break in it", ["t"], [], "a", .Some("p\r\nX-Other: q"), true, "Scoped token file holds more than a token", "", 0)
     ]
-    provide { std.sys.Host, std.tasks.PoolTasks, outside.CommonCrypto } { provide { outside.AppleHashes } {
+    provide { files.NoNotes, std.sys.Host, std.tasks.PoolTasks, outside.CommonCrypto } { provide { outside.AppleHashes } {
         for (name, whats, script, token, own, is_installed, want, sent, opened) in cases {
             let seen: Shared<std.sync.Mutex<Seen>> = Shared.new_mutex<Seen>(Seen {})
             defer Shared.release_mutex<Seen>(move seen)
@@ -171,7 +171,7 @@ test "the agent gets its answer whatever becomes of the server, and nothing is d
 test "a call is answered before the agent's program gives up, and one that waits hears what came of it" {
     // Many give up after 60 seconds. The engine is given 330 for the longest there is, and T3 Code 75 for one act.
     assert Patience {}.call == 50_000 && LONG == 350_000
-    provide { std.sys.Host, Closed, outside.CommonCrypto } { provide { outside.AppleHashes } {
+    provide { files.NoNotes, std.sys.Host, Closed, outside.CommonCrypto } { provide { outside.AppleHashes } {
         for (who, ms) in [("claude-code", 350_000u64), ("codex-mcp-client", 50_000), ("", 50_000)] {
             let b: Bridge = Bridge { app: App { finder: Finder { folder: "/tmp/clawban-no-such", name: "mcp.json", token_file: .None }, patience: Patience {} }, context: context(env_in("")) }
             assert b.answers("{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"$who\",\"version\":\"1\"}}}").len() == 1 && b.app.patience.call == ms
@@ -191,7 +191,7 @@ test "a server that isn't there got nothing" {
 layer Closed: Opens { fn open(args: [str]) -> bool { false } }
 
 test "the protocol: what it is, what it doesn't know, and nothing for a notification" {
-    provide { std.sys.Host, Closed, outside.CommonCrypto } { provide { outside.AppleHashes } {
+    provide { files.NoNotes, std.sys.Host, Closed, outside.CommonCrypto } { provide { outside.AppleHashes } {
         let b: Bridge = Bridge { app: App { finder: Finder { folder: "/tmp/clawban-no-such", name: "mcp.json", token_file: .None }, patience: SOON }, context: context(Env { thread: "t", block: "" }) }
         assert b.context.encode() == "{\"t3ThreadId\":\"t\"}"
         let hello: str = b.answers("{\"jsonrpc\":\"2.0\",\"id\":\"é\",\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\"}}")[0].clone()
@@ -279,7 +279,7 @@ test "the app is opened behind the user's window, and with nothing of the agent'
 }
 
 test "a pane's token file is an ordinary one, and nothing else is read in its place" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         let dir = std.r#test.TempDir.new_in("/tmp", "bridge")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let folder: files.Folder = files.Folder.open(dir.path())?
