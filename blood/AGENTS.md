@@ -51,7 +51,7 @@ blood build ios.host --emit staticlib --target ios-sim-arm64 -o build/libphone.a
 | `files` | nothing | no | Small private files, each replaced whole or not at all: `files.Folder` |
 | `kit` | `base`, `hands`, `ui`, `ui.tokens` | no | The parts screens are made of, and `kit/theme`. `hands` only for its tests |
 | `shell` | `base`, `files`, `kit`, `ui`, `ui.app`, `ui.authority`, `ui.doc`, `ui.tokens` | yes | The main loop and all Objective-C (card 2b makes it) |
-| `mac` | `base`, `chat`, `data`, `engine`, `files`, `hands`, `json`, `keys`, `kit`, `outside`, `recover`, `screens.board`, `screens.board_settings`, `screens.bridge`, `screens.canvases`, `screens.captain`, `screens.card`, `screens.imports`, `screens.inbox`, `screens.missions`, `screens.page`, `screens.pick`, `screens.review`, `screens.search`, `screens.session`, `screens.settings`, `screens.talk`, `screens.theme`, `screens.tour`, `screens.yard`, `shell`, `sidebar`, `store`, `takeover`, `ui`, `ui.app`, `ui.tokens` | no | The Mac app's entry. `hands` only for its tests |
+| `mac` | `base`, `chat`, `data`, `engine`, `files`, `hands`, `json`, `keys`, `kit`, `outside`, `recover`, `screens.board`, `screens.board_settings`, `screens.bridge`, `screens.canvases`, `screens.captain`, `screens.card`, `screens.imports`, `screens.inbox`, `screens.missions`, `screens.page`, `screens.pick`, `screens.review`, `screens.search`, `screens.session`, `screens.settings`, `screens.talk`, `screens.theme`, `screens.tour`, `screens.yard`, `shell`, `sidebar`, `store`, `takeover`, `ui`, `ui.app`, `ui.tokens`, `update` | no | The Mac app's entry. `hands` only for its tests |
 | `recover` | `base`, `files`, `store` | yes | The Mac app after a fault: the guard, the report, what was typed |
 | `board` | `hands`, `kit`, `shell`, `ui` | no | The board screen: plain values in, plain messages out. `hands` only for its tests |
 | `chat` | `base`, `kit`, `ui` | no | The chat screen: a conversation as plain values, its rows, selecting over messages, and the box. `take_skills` gives the open one what a `/` lists |
@@ -80,6 +80,7 @@ blood build ios.host --emit staticlib --target ios-sim-arm64 -o build/libphone.a
 | `engine` | `base`, `crew`, `data`, `files`, `json`, `keys`, `linear`, `missions`, `monitor`, `outside`, `rex`, `rules`, `skills`, `store`, `tables`, `themes` | yes | The one owner of the boards: commands in turn, saves, events, and `engine.sock`. `linear`, `missions`, `monitor` and `rules` only for its tests |
 | `engine.main` | `base`, `crew`, `data`, `engine`, `files`, `github`, `json`, `keys`, `linear`, `mcp`, `missions`, `monitor`, `outside`, `rex`, `rules`, `store`, `t3`, `takeover`, `themes`, `web`, `work` | yes | `clawban-engine`, the program in the bundle. `main.blood` puts the live parts together; `order.blood` has how it begins, runs and ends, also for the trial program in `scripts/engine/trial`. A development build still reads `$HOME/.t3` and the like, so it refuses the user's own `HOME` and is only started with a throwaway one |
 | `linear` | `base`, `data`, `json`, `outside`, `rules` | no | Linear: the plan of a sync, `linear.Sync`, which fills in `data.SyncRules`, and `linear.Live`, which fills in `outside.Linear`. `rules` only for its tests |
+| `update` | nothing | yes | Updates by Sparkle, with our own look at each before it goes in, and the rules of when one does |
 | `web` | `base`, `outside` | yes | `outside.Web` and `outside.Sockets` through Apple's networking |
 | `rex` | `base`, `data`, `files`, `json`, `keys`, `outside` | no | Rex: its panes, events and the state files its hook writes. Its words and JSON stay in here |
 | `rex.hook` | `base`, `files`, `json`, `store` | no | `clawban-rex-hook`, a program of its own in `rex/hook`: agents in Rex start it at each of their events, and it writes how they are doing |
@@ -111,6 +112,7 @@ blood build ios.host --emit staticlib --target ios-sim-arm64 -o build/libphone.a
 | `store.rounds` | `base`, `data`, `files`, `json`, `outside`, `store` | no | Test only: `store` as a program, for `scripts/store/check.sh` |
 | `hands` | `ui` | no | Test only: works a screen as someone does with a pointer, a keyboard or a screen reader. `settle`, `says`, `spoken`, `find`, `rect`, `click`, `press`, `timers`, `focuses`. A screen has it in `test_deps`, and its tests write none of that again |
 | `probe` | `ui`, `ui.app` | no | Test only: the window `scripts/drive/cases/probe` checks the harness with |
+| `update.trial` | `update` | yes | Test only: `update` in an app without a window |
 | `webtest` | `outside`, `web` | yes | Test only: `scripts/web`, a server on this Mac and the tests of `web` against it |
 | `windows` | `kit`, `shell`, `ui` | no | Test only: two windows on our own loop, for `scripts/drive/cases/windows` |
 | `crash` | `ui` | yes | `proofs/crash`, a proof with checks of its own: how work comes back after a fault |

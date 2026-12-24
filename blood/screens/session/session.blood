@@ -19,6 +19,11 @@ priv const FOLDER: str = "folder"
     /// A file that is attached has to be copied, and `copied` says how that went. Or the user took it out meanwhile.
     CopyFile { id: u64, path: str }
     LeaveFile { id: u64 }
+    /// The pixels of a picture that is attached, for `In.Picture`, or no longer.
+    Picture { path: str }
+    DropPicture { path: str }
+    /// A press on a picture or a video: macOS opens it.
+    Open { path: str }
     Box { slot: u32, order: kit.composer.Order }
     /// The user goes on with a session there is: to its card, or to its agent's chat.
     Go { card: base.Id<base.of.Card>, chat: bool }
@@ -43,6 +48,8 @@ pub enum In {
     /// The user wants to pick files, or takes one of those that are attached out again.
     Attach
     TakeOut { what: kit.composer.TakeOut }
+    Open { path: str }
+    Picture { path: str, image: Option<ui.ImageId>, w: f32, h: f32 }
     Runtime { pick: kit.Pick }
     Menu { menu: Menu, what: kit.LayerIn }
     Choose { what: kit.MenuIn }
@@ -79,6 +86,9 @@ pub struct Session {
     board: data.BoardPage
     page: data.SettingsPage
     draft: kit.composer.Draft = kit.composer.Draft.new("")
+    /// The pictures among what is attached, each with its pixels and size once the app has them. None while the window is closed.
+    thumbs: Vec<(str, Option<(ui.ImageId, f32, f32)>)> = []
+    is_away: bool = false
     /// The skills after a "/".
     offers: kit.composer.Offers = kit.composer.Offers.new()
     /// The prompt that the engine looks for sessions with, how often it changed, what was found last, and the cards hidden there.
@@ -143,12 +153,14 @@ pub fn Session.new(at: ui.Id, slot: u32, card: base.Id<base.of.Card>, board: dat
 
 /// The box again in the theme's colours and size.
 pub fn Session.dress(mut s: Session, t: kit.Theme) {
+    s.is_away = false
     s.draft.dress("What should the agent do?", t)
     s.order()
 }
 
 /// Its window closes and the sheet stays: `dress` brings the box back with what was written in it.
 pub fn Session.leave(mut s: Session) {
+    s.is_away = true
     s.draft.leave()
     s.order()
 }
@@ -176,7 +188,19 @@ priv fn Session.lay(mut s: Session) {
 }
 fn Session.parts(s: Session) -> Vec<Part> { if s.runtime().1 { [.Runtime, .Prompt, .Place, .Labels] } else { [.Prompt, .Place, .Labels] } }
 
-priv fn Session.order(mut s: Session) { for order in s.draft.take_orders() { s.outs.push(.Box { slot: s.slot, order: order.clone() }) } }
+priv fn Session.order(mut s: Session) {
+    for order in s.draft.take_orders() { s.outs.push(.Box { slot: s.slot, order: order.clone() }) }
+    let wanted: Vec<str> = if s.is_over || s.is_away { [] } else { [path.clone() for path in s.draft.pictures if kit.text.media_kind(path) is .Some(.Image)] }
+    for one in s.thumbs { if !wanted.contains(one.0) { s.outs.push(.DropPicture { path: one.0.clone() }) } }
+    s.thumbs.retain({ one => wanted.contains(one.0) })
+    for path in wanted {
+        if s.thumbs.any({ one => one.0 == path }) { continue }
+        s.outs.push(.Picture { path: path.clone() })
+        s.thumbs.push((path.clone(), .None))
+    }
+}
+fn Session.thumb(s: Session, path: str) -> Option<(ui.ImageId, f32, f32)> { s.thumbs.find({ one => one.0 == path })?.1 }
+fn Session.opens(_s: Session, path: str) -> Option<In> { if kit.text.media_kind(path).is_some() { .Some(.Open { path: path.clone() }) } else { .None } }
 
 /// What follows from whatever came or was done.
 priv fn Session.goes_on(mut s: Session) {
@@ -469,6 +493,7 @@ pub fn Session.copied(mut s: Session, id: u64, how: Result<str, str>) {
             let _ = s.draft.copied(id, .None)
         }
     }
+    s.order()
 }
 /// The paths of what goes with the prompt.
 pub fn Session.pictures(s: Session) -> Vec<str> { s.draft.pictures.clone() }
@@ -567,6 +592,8 @@ pub fn Session.on(mut s: Session, move input: In, mut cmds: ui.Cmds<In>) {
         }
         .Rested { n } => s.rested(n)
         .Attach => s.outs.push(.PickFiles)
+        .Open { path } => s.outs.push(.Open { path })
+        .Picture { path, image, w, h } => for one in mut s.thumbs { if one.0 == path { one.1 = if image is .Some(it) { .Some((it, w, h)) } else { .None } } }
         .TakeOut { what } => match what {
             .Picture { ix } => s.draft.drop_picture(ix)
             .File { id } => if s.draft.copying_name(id).is_some() {

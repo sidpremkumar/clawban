@@ -210,7 +210,7 @@ def owner(file, have):
 
 def strangers(files, have):
     """Code that no package and no script has, so nobody knows what it changes. The trials and proofs have checks of their own."""
-    known = ("scripts", "spikes", "proofs", "workspace.blood")
+    known = ("scripts", "spikes", "proofs", "workspace.blood", "pack")
     return [f for f in files if pathlib.PurePath(f).suffix in CODE and not owner(f, have) and not any(lies_in(f, k) for k in known)]
 
 

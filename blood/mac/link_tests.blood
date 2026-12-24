@@ -495,7 +495,7 @@ priv fn given(l: Link) -> Vec<str> {
 priv fn answered() -> Msg { .Came { it: .Ended { n: 900, how: .Did(data.Answer { made: [], notes: [] }) } } }
 
 test "whatever the window asks for while it hears an answer of the engine goes out with it, seen or not, and only once" {
-    provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes, std.sys.Env.Test, shell.Notices } {
+    provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes, std.sys.Env.Test, shell.Notices, update.Sparkle } {
         let l = Link.new()
         defer l.release()
         let times = std.sync.Channel.unbounded<ForLogs>()
@@ -535,6 +535,9 @@ test "whatever the window asks for while it hears an answer of the engine goes o
             assert hears.len() == (if told { 1 } else { 0 }) && hears.all({ one => if one is .Alerted { is_test, why } { why != "" && is_test == (what is .Test) } else { false } })
             assert a.window.prefs.does.is_empty() && a.passes_on(mut s, l, times).is_empty()
         }
+        // And what the updater is to do, which doesn't run here.
+        a.window.updating.todo = [.Look, .Fetch, .Install, .Skip, .LookByItself(true)]
+        assert a.passes_on(mut s, l, times).is_empty() && a.window.updating.todo.is_empty()
         a.window.diagnosing.reads = true
         assert a.passes_on(mut s, l, times).is_empty() && !a.window.diagnosing.reads && times.try_recv().ok() is .Some(.Hangs) && times.try_recv().is_err()
         times.close()

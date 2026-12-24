@@ -50,7 +50,7 @@ priv fn draw_part(mut v: ui.View<In>, s: Session, part: Part, t: kit.Theme) {
         .Prompt => {
             s.draft.draw_plain("prompt", s.slot, 4, t, mut v, In.Focus)
             s.offers.draw("offers", t.scaled(OFFERS), t, mut v) { move what => In.Offer { what: move what } }
-            s.draft.draw_attached("attached", std.num.min(t.scaled(WIDE), v.vp().w) - 32.0, t, mut v, { what => In.TakeOut { what } }, { _ => .None }, { _ => .None })
+            s.draft.draw_attached("attached", std.num.min(t.scaled(WIDE), v.vp().w) - 32.0, t, mut v, { what => In.TakeOut { what } }, { ix => s.opens(s.draft.pictures[ix]) }, { path => s.thumb(path) })
             v.row("with", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
                 kit.icon_button(mut v, "attach", "Attach files", "paperclip", kit.ButtonLook { tip: "Attach files. They can be dropped or pasted here too." }, t, .Attach)
                 if !s.draft.is_ready() { v.text("coming", s.draft.coming_line("Starts"), t.words(mut v, .Meta, .TextDim)) }
@@ -145,7 +145,7 @@ priv fn draw_labels(mut v: ui.View<In>, s: Session, t: kit.Theme) {
     let (own, now) = (s.labels.is_some(), s.chosen_labels())
     let short: str = if now.is_empty() { if own { "none" } else { "" } } else { std.text.join(now, ", ") }
     kit.fold(mut v, "labels", if own { "PR labels · for this session" } else { "PR labels" }, s.shows_labels, t, .Labels) { mut v =>
-        if !s.shows_labels && short != "" { v.row("short", ui.Box { style: v.style(ui.Style { clip_children: true }) }) { mut v => v.text("words", short, t.words(mut v, .Meta, .TextFaint)) } }
+        if !s.shows_labels && short != "" { kit.one_line(mut v, "short", short, t.words(mut v, .Meta, .TextFaint)) }
     }
     if !s.shows_labels { return }
     let all = s.all_labels()
