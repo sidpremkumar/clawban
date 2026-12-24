@@ -191,7 +191,8 @@ fn Server.reread(mut s: Server) { for one in mut s.owner.lists { if !s.reading.a
 const JUST_NOW: base.Span = base.Span { ms: 10_000 }
 /// The same for a board's cards: the watcher looks at them now, and asks nothing while GitHub said to wait. Another board's press is its own.
 fn Owner.looks_anew(mut o: Owner, board: base.Id<base.of.Board>, at: base.Moment) {
-    if o.looked is .Some((last, when)) && last == board && at.ms >= when.ms && at.since(when).ms < JUST_NOW.ms { return }
+    let is_early: bool = if o.looked is .Some((last, when)) { last == board && at.ms >= when.ms && at.since(when).ms < JUST_NOW.ms } else { false }
+    if is_early { return }
     o.looked = .Some((board, at))
     let out: Vec<data.Topic> = []
     for card in o.boards.value.cards {
