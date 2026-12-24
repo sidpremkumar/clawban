@@ -32,7 +32,7 @@ static bool copied(char out[PATH_MAX], const uint8_t *text, size_t length) {
 }
 
 // Where the program of a process lies now, also after its bundle was moved. 0 is this one. Its length, or 0 when nobody can say.
-uint64_t swap_program(uint64_t pid, uint8_t *out, size_t room) {
+uint64_t takeover_program(uint64_t pid, uint8_t *out, size_t room) {
     char path[PROC_PIDPATHINFO_MAXSIZE];
     int n = pid > INT32_MAX ? 0 : proc_pidpath(pid ? (int)pid : getpid(), path, sizeof path);
     if (n <= 0 || (size_t)n > room) return 0;
@@ -41,14 +41,14 @@ uint64_t swap_program(uint64_t pid, uint8_t *out, size_t room) {
 }
 
 // When a process began, in microseconds. With its number that names it for good: numbers are given again. 0 once it has ended.
-uint64_t swap_born(uint64_t pid) {
+uint64_t takeover_born(uint64_t pid) {
     struct proc_bsdinfo about;
     if (pid > INT32_MAX || proc_pidinfo(pid ? (int)pid : getpid(), PROC_PIDTBSDINFO, 0, &about, sizeof about) != sizeof about || about.pbi_status == SZOMB) return 0;
     return about.pbi_start_tvsec * 1000000 + about.pbi_start_tvusec;
 }
 
 // 1 when the process that was `born` then has ended within the time.
-uint64_t swap_waited(uint64_t pid, uint64_t born, uint64_t limit_ms) {
+uint64_t takeover_waited(uint64_t pid, uint64_t born, uint64_t limit_ms) {
     if (pid == 0 || pid > INT32_MAX) return 1;
     int queue = kqueue();
     if (queue < 0) return 0;
@@ -56,13 +56,13 @@ uint64_t swap_waited(uint64_t pid, uint64_t born, uint64_t limit_ms) {
     EV_SET(&change, pid, EVFILT_PROC, EV_ADD | EV_ONESHOT, NOTE_EXIT, 0, NULL);
     uint64_t gone;
     if (kevent(queue, &change, 1, NULL, 0, NULL)) gone = errno == ESRCH;
-    else gone = swap_born(pid) != born || kevent(queue, NULL, 0, &came, 1, &(struct timespec){(time_t)(limit_ms / 1000), (long)(limit_ms % 1000) * 1000000}) == 1;
+    else gone = takeover_born(pid) != born || kevent(queue, NULL, 0, &came, 1, &(struct timespec){(time_t)(limit_ms / 1000), (long)(limit_ms % 1000) * 1000000}) == 1;
     close(queue);
     return gone;
 }
 
 // Which start of the Mac and which login this is.
-uint64_t swap_session(void) {
+uint64_t takeover_session(void) {
     struct timeval boot = {0};
     size_t size = sizeof boot;
     auditinfo_addr_t login = {0};
@@ -86,7 +86,7 @@ static bool has_team(char team[11]) {
 
 // 1 when macOS finds every file of a bundle as it was signed, with this id and by a certificate of Apple's for our own team. A program without
 // a team takes only an app without a certificate, and only one with an id for development.
-uint64_t swap_is_ours(const uint8_t *path, size_t length, const uint8_t *id, size_t id_length) {
+uint64_t takeover_is_ours(const uint8_t *path, size_t length, const uint8_t *id, size_t id_length) {
     char team[11], name[200], text[400];
     if (!has_team(team) || id_length >= sizeof name) return 0;
     memcpy(name, id, id_length);
@@ -117,7 +117,7 @@ uint64_t swap_is_ours(const uint8_t *path, size_t length, const uint8_t *id, siz
 
 // Copies a bundle to where nothing is, and waits until the drive has all of it: else a power cut after the change could leave an app with
 // holes in it. 0, or macOS's error.
-int32_t swap_copy(const uint8_t *from, size_t from_length, const uint8_t *to, size_t to_length) {
+int32_t takeover_copy(const uint8_t *from, size_t from_length, const uint8_t *to, size_t to_length) {
     char source[PATH_MAX], copy[PATH_MAX];
     if (!copied(source, from, from_length) || !copied(copy, to, to_length)) return EINVAL;
     if (copyfile(source, copy, NULL, COPYFILE_ALL | COPYFILE_RECURSIVE | COPYFILE_CLONE | COPYFILE_EXCL | COPYFILE_NOFOLLOW)) return errno ?: EIO;
@@ -135,7 +135,7 @@ int32_t swap_copy(const uint8_t *from, size_t from_length, const uint8_t *to, si
 }
 
 // Two folders change places in one step, or nothing happens. 0, or macOS's error.
-int32_t swap_trade(const uint8_t *a, size_t a_length, const uint8_t *b, size_t b_length) {
+int32_t takeover_trade(const uint8_t *a, size_t a_length, const uint8_t *b, size_t b_length) {
     char one[PATH_MAX], other[PATH_MAX];
     if (!copied(one, a, a_length) || !copied(other, b, b_length)) return EINVAL;
     return renamex_np(one, other, RENAME_SWAP) ? errno : 0;
@@ -161,7 +161,7 @@ static bool is_left(const char *app) {
 }
 
 // 1 once no program of that app runs any more but this one. Nothing is ended for it.
-uint64_t swap_alone(const uint8_t *path, size_t length, uint64_t limit_ms) {
+uint64_t takeover_alone(const uint8_t *path, size_t length, uint64_t limit_ms) {
     char app[PATH_MAX];
     if (!copied(app, path, length)) return 0;
     for (uint64_t until = now_ms() + limit_ms; is_left(app); usleep(50000)) if (now_ms() >= until) return 0;
@@ -173,7 +173,7 @@ enum { FAILED = 0, UP = 1, QUIT = 2, STAYS = 3 };
 // Starts a program of `app` with one word, away from us and with none of our files. Without a limit that is all. With one it is waited for
 // until it says that it is up. FAILED: it ended by itself or took longer, and it is gone, with all that it started of the app. QUIT: somebody
 // ended it in the ordinary way. STAYS: it failed and something of it can't be ended.
-uint64_t swap_start(const uint8_t *path, size_t length, const uint8_t *in, size_t in_length, const uint8_t *with, size_t with_length, uint64_t limit_ms) {
+uint64_t takeover_start(const uint8_t *path, size_t length, const uint8_t *in, size_t in_length, const uint8_t *with, size_t with_length, uint64_t limit_ms) {
     char program[PATH_MAX], app[PATH_MAX], word[PATH_MAX];
     int ends[2] = {-1, -1};
     if (!copied(program, path, length) || !copied(app, in, in_length) || !copied(word, with, with_length) || (limit_ms && pipe(ends))) return FAILED;
@@ -215,7 +215,7 @@ uint64_t swap_start(const uint8_t *path, size_t length, const uint8_t *in, size_
         pid_t now[64];
         int n = proc_listchildpids(pid, now, sizeof now);
         for (int i = 0; i < n && i < 64; i++) {
-            uint64_t born = swap_born((uint64_t)now[i]);
+            uint64_t born = takeover_born((uint64_t)now[i]);
             bool is_new = born && count < 64 && is_of(now[i], app);
             for (int k = 0; k < count; k++) if (its[k].pid == now[i] && its[k].born == born) is_new = false;
             if (is_new) { its[count].pid = now[i]; its[count++].born = born; }
@@ -230,12 +230,12 @@ uint64_t swap_start(const uint8_t *path, size_t length, const uint8_t *in, size_
         kill(pid, SIGKILL);
         for (int i = 0; i < 500 && !has_ended; i++) if (!(has_ended = waitpid(pid, &status, WNOHANG) == pid)) usleep(10000);
     }
-    for (int k = 0; k < count; k++) if (swap_born((uint64_t)its[k].pid) == its[k].born) kill(its[k].pid, SIGKILL);
-    return has_ended && swap_alone(in, in_length, 5000) ? FAILED : STAYS;
+    for (int k = 0; k < count; k++) if (takeover_born((uint64_t)its[k].pid) == its[k].born) kill(its[k].pid, SIGKILL);
+    return has_ended && takeover_alone(in, in_length, 5000) ? FAILED : STAYS;
 }
 
 // The other side: says that this program is up. Afterwards nobody listens any more, and whoever did may be gone.
-void swap_say_up(void) {
+void takeover_say_up(void) {
     fcntl(1, F_SETNOSIGPIPE, 1);
     (void)!write(1, "R", 1);
     int nowhere = open("/dev/null", O_WRONLY | O_CLOEXEC);

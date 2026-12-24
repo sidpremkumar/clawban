@@ -13,7 +13,7 @@ blood/scripts/engine/check.sh                                # check.sh runs it 
 blood/scripts/engine/trial/check.py                          # after a change to how the engine's program begins or ends: the same order with nothing outside, 10 seconds
 blood/scripts/mcp/check.sh                                   # check.sh runs it after a change to that or to mcp: engine, server and bridge as programs, 10 seconds
 blood/scripts/pack/check.sh                                  # after a change to pack: apps that are wrong in one way each, 20 seconds
-blood/scripts/update/check.sh                                # after a change to update/swap: every way that a change of apps ends, and 60 kills in the middle of one, a minute
+blood/scripts/takeover/check.sh                              # after a change to takeover: every way that a change of apps ends, and 60 kills in the middle of one, a minute
 blood/pack/pack.sh build/pack/Clawban.app                    # packs the last commit as an app of its own id, without a certificate, and looks it over
 blood/scripts/drive/play.sh PACKAGE CASE OUT                 # plays scripts/drive/cases/PACKAGE/CASE.txt into the app
 blood/scripts/drive/play.sh mac window /tmp/blood-window     # the app's window without an engine
@@ -51,7 +51,7 @@ blood build ios.host --emit staticlib --target ios-sim-arm64 -o build/libphone.a
 | `files` | nothing | no | Small private files, each replaced whole or not at all: `files.Folder` |
 | `kit` | `base`, `hands`, `ui`, `ui.tokens` | no | The parts screens are made of, and `kit/theme`. `hands` only for its tests |
 | `shell` | `base`, `files`, `kit`, `ui`, `ui.app`, `ui.authority`, `ui.doc`, `ui.tokens` | yes | The main loop and all Objective-C (card 2b makes it) |
-| `mac` | `base`, `chat`, `data`, `engine`, `files`, `hands`, `json`, `keys`, `kit`, `outside`, `recover`, `screens.board`, `screens.board_settings`, `screens.bridge`, `screens.canvases`, `screens.captain`, `screens.card`, `screens.imports`, `screens.inbox`, `screens.missions`, `screens.page`, `screens.pick`, `screens.search`, `screens.session`, `screens.settings`, `screens.theme`, `screens.tour`, `screens.yard`, `shell`, `sidebar`, `store`, `ui`, `ui.app`, `ui.tokens`, `update.swap` | no | The Mac app's entry. `hands` only for its tests |
+| `mac` | `base`, `chat`, `data`, `engine`, `files`, `hands`, `json`, `keys`, `kit`, `outside`, `recover`, `screens.board`, `screens.board_settings`, `screens.bridge`, `screens.canvases`, `screens.captain`, `screens.card`, `screens.imports`, `screens.inbox`, `screens.missions`, `screens.page`, `screens.pick`, `screens.search`, `screens.session`, `screens.settings`, `screens.theme`, `screens.tour`, `screens.yard`, `shell`, `sidebar`, `store`, `takeover`, `ui`, `ui.app`, `ui.tokens` | no | The Mac app's entry. `hands` only for its tests |
 | `recover` | `base`, `files`, `store` | yes | The Mac app after a fault: the guard, the report, what was typed |
 | `board` | `hands`, `kit`, `shell`, `ui` | no | The board screen: plain values in, plain messages out. `hands` only for its tests |
 | `chat` | `base`, `kit`, `ui` | no | The chat screen: a conversation as plain values, its rows, selecting over messages, and the box. `take_skills` gives the open one what a `/` lists |
@@ -105,8 +105,8 @@ blood build ios.host --emit staticlib --target ios-sim-arm64 -o build/libphone.a
 | `store` | `base`, `data`, `files`, `json`, `outside` | no | The data folder: which one, who has it, `workspace.json` and the settings, read with every doubt refused |
 | `engine.rounds` | `base`, `data`, `engine`, `json`, `store` | yes | Test only: an app that kills its engine again and again, for `scripts/engine/check.sh`, and one that says single things to it, for the check of `engine.trial` |
 | `engine.trial` | `base`, `data`, `engine`, `engine.main`, `files`, `json`, `keys`, `linear`, `missions`, `monitor`, `outside`, `rex`, `rules`, `store` | yes | Test only: `clawban-engine`'s own order with nothing outside, for `scripts/engine/trial/check.py`. Never in the bundle |
-| `update.swap` | `files`, `store` | yes | This app in the older one's place, in `update/swap`: `asked` does what the older app's updater wants of it, `began`, `came_up`, `quit_early` and `is_well` are for `mac`. The older app stays beside it until the new one has been well for ten minutes, and goes back if it never comes up |
-| `update.trial` | `files`, `store`, `update.swap` | yes | Test only: an app without a window for `scripts/update/check.sh`. It never gets into the bundle |
+| `takeover` | `files`, `store` | yes | This app in the older one's place: `asked` does what the older app's updater wants of it, `began`, `came_up`, `quit_early` and `is_well` are for `mac`. The older app stays beside it until the new one has been well for ten minutes, and goes back if it never comes up |
+| `takeover.trial` | `files`, `store`, `takeover` | yes | Test only: an app without a window for `scripts/takeover/check.sh`. It never gets into the bundle |
 | `store.rounds` | `base`, `data`, `files`, `json`, `outside`, `store` | no | Test only: `store` as a program, for `scripts/store/check.sh` |
 | `hands` | `ui` | no | Test only: works a screen as someone does with a pointer, a keyboard or a screen reader. `settle`, `says`, `spoken`, `find`, `rect`, `click`, `press`, `timers`, `focuses`. A screen has it in `test_deps`, and its tests write none of that again |
 | `probe` | `ui`, `ui.app` | no | Test only: the window `scripts/drive/cases/probe` checks the harness with |
@@ -218,7 +218,7 @@ PR text says that they agreed. `check.sh` prints it every time. It is no room fo
   tree: use it before a `shot`.
 - `check.sh` always runs the facts, `blood check`, lint and all tests. It goes by what changed since the branch left `feat/blood-port`
   (`--base REF` for another): with `--asan` and `--ubsan` it runs the changed packages that have native code, and the native scripts and
-  `engine/check.sh`, `mcp/check.sh`, `pack/check.sh` and `update/check.sh` only when their files or packages changed. What it can't tell, it runs. `facts.py chosen` shows it without running.
+  `engine/check.sh`, `mcp/check.sh`, `pack/check.sh` and `takeover/check.sh` only when their files or packages changed. What it can't tell, it runs. `facts.py chosen` shows it without running.
 - Tests don't run Objective-C: play a case for that.
 
 ## The user's Mac
