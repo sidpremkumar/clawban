@@ -173,11 +173,11 @@ test "world_token_for_url enforces exact port equality so port 4123 never matche
         id: data.WorldId.new("w-4123"), repo: "/work/demo", worktree: "/work/demo", state: .Live
         url: "http://127.0.0.1:4123", front_door_port: 4123, auth_token: tok.clone()
     }
-    assert world_token_for_url("http://127.0.0.1:4123/login?user=bob", .Some(w.clone())) == tok
-    assert world_token_for_url("http://127.0.0.1:41230/steal", .Some(w.clone())) == ""
-    assert world_token_for_url("https://127.0.0.1:4123/", .Some(w.clone())) == ""
-    assert world_token_for_url("http://evil.example?@127.0.0.1:4123/", .Some(w.clone())) == ""
-    assert world_token_for_url("http://u@127.0.0.1:4123@evil.example/", .Some(w)) == ""
+    assert screens.workshop.world_token_for_url("http://127.0.0.1:4123/login?user=bob", [w.clone()]) == tok
+    assert screens.workshop.world_token_for_url("http://127.0.0.1:41230/steal", [w.clone()]) == ""
+    assert screens.workshop.world_token_for_url("https://127.0.0.1:4123/", [w.clone()]) == ""
+    assert screens.workshop.world_token_for_url("http://evil.example?@127.0.0.1:4123/", [w.clone()]) == ""
+    assert screens.workshop.world_token_for_url("http://u@127.0.0.1:4123@evil.example/", [w]) == ""
 }
 
 test "leaving Workshop tab or clicking Close emits StopMultiverse and closes all 3 ShellStage slots (A/B/C)" {
@@ -595,5 +595,212 @@ test "O3 Mac sync_workshop feeds real panel.room canvas width (minus docked Insp
         assert r.a.window.workshop.screen.canvas_w < 900.0
         assert r.a.window.workshop.screen.multiverse.worlds[0].page_zoom < zoom_full
         shell.Stages.close_all()
+    }
+}
+
+priv const WORLD_TOK: str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+/// A live World behind its own front door on `port`.
+priv fn live_world(id: str, repo: str, branch: str, port: u16) -> data.WorldSummary {
+    data.WorldSummary { id: data.WorldId.new(id), repo: repo.clone(), worktree: repo.clone(), branch: branch.clone(), state: .Live, url: "http://127.0.0.1:$port", front_door_port: port, auth_token: WORLD_TOK }
+}
+fn Rig.worlds(mut r: Rig, revision: u64, move worlds: Vec<data.WorldSummary>) {
+    r.came(.Page { it: data.Held { read: .Workshop, revision, page: .Own(.Workshop(data.WorkshopPage { health: .Running { pid: 5000, restarts: 0 }, worlds })) } })
+}
+
+test "Reload keeps a World's cookie store, and closing Compare puts the World back on the canvas" {
+    let host: u64 = 121
+    provide { shell.Stages, ui.WindowHost, std.sys.Host, outside.CommonCrypto, outside.AppleHashes } {
+        let r = rig()
+        r.hear(.Side { what: .Go(.Workshop) })
+        r.worlds(2, [live_world("w-fix", "/work/demo", "fix", 45202), live_world("w-main", "/work/demo", "main", 45201)])
+        assert r.a.sync_workshop(.Some(host))
+        let before = shell.Stages.store_id(host, WORKSHOP_SLOT)
+        assert before != 0
+        r.hear(.Workshop { what: .Reload })
+        assert r.a.sync_workshop(.Some(host))
+        std.test.assert_eq("store after Reload", shell.Stages.store_id(host, WORKSHOP_SLOT), before)
+
+        r.hear(.Workshop { what: .ToggleMultiverse })
+        assert r.a.sync_workshop(.Some(host))
+        assert r.a.window.workshop.screen.multiverse.active && shell.Stages.store_id(host, WORKSHOP_SLOT_B) != 0
+        r.hear(.Workshop { what: .CloseMultiverse })
+        assert r.a.sync_workshop(.Some(host))
+        assert shell.Stages.store_id(host, WORKSHOP_SLOT) != 0 && shell.Stages.store_id(host, WORKSHOP_SLOT_B) == 0
+        assert r.a.window.workshop.screen.web.status is .Loading && r.a.window.workshop.screen.web.url == "http://127.0.0.1:45201"
+        shell.Stages.close_all()
+    }
+}
+
+test "a World page that navigates itself elsewhere loses its tier and its traffic rules at once" {
+    let host: u64 = 122
+    provide { shell.Stages, ui.WindowHost, std.sys.Host, outside.CommonCrypto, outside.AppleHashes } {
+        let r = rig()
+        r.hear(.Side { what: .Go(.Workshop) })
+        r.worlds(2, [live_world("w-main", "/work/demo", "main", 45301)])
+        assert r.a.sync_workshop(.Some(host))
+        assert r.a.window.workshop.screen.web.tier is .Owned
+        let rule = workshop.Rule { id: 0, match_op: workshop.OpMatcher { method: "POST" }, action: .Duplicate { count: 1 } }
+        assert r.a.window.workshop.screen.web.schedule.add_rule(.Owned, rule) is .Ok(_)
+
+        // Another page of the same World changes nothing.
+        r.a.window.workshop.apply_stage_event(host, WORKSHOP_SLOT, .Loaded { url: "http://127.0.0.1:45301/orders" }, 1)
+        assert r.a.window.workshop.screen.web.tier is .Owned && !r.a.window.workshop.screen.web.schedule.is_empty()
+
+        r.a.window.workshop.apply_stage_event(host, WORKSHOP_SLOT, .Loaded { url: "https://example.com/" }, 2)
+        assert r.a.window.workshop.screen.web.tier is .Foreign && r.a.window.workshop.screen.web.schedule.is_empty()
+        // The World's own proxy drops them too.
+        r.a.window.orders.clear()
+        assert r.a.sync_workshop(.Some(host))
+        assert r.a.window.orders.any({ o => o is .Workshop(.SetSchedule { schedule_json, .. }) && schedule_json.contains("\"rules\":[]") })
+        shell.Stages.close_all()
+    }
+}
+
+test "a Compare pane that leaves its World loses its traffic rules and tells that World's proxy" {
+    let host: u64 = 126
+    provide { shell.Stages, ui.WindowHost, std.sys.Host, outside.CommonCrypto, outside.AppleHashes } {
+        let r = rig()
+        r.hear(.Side { what: .Go(.Workshop) })
+        r.worlds(2, [live_world("w-main", "/work/demo", "main", 45501), live_world("w-fix", "/work/demo", "fix", 45502)])
+        r.hear(.Workshop { what: .ToggleMultiverse })
+        assert r.a.sync_workshop(.Some(host))
+        let ids: Vec<u64> = []
+        for action in [workshop.RuleAction.Duplicate { count: 1 }, workshop.RuleAction.Drop] {
+            for i in 0..2u64 {
+                let added = r.a.window.workshop.screen.multiverse.worlds[i].web.schedule.add_rule(.Owned, workshop.Rule { id: 0, match_op: workshop.OpMatcher { method: "POST" }, action })
+                if i == 1 && added is .Ok(id) { ids.push(id) }
+            }
+        }
+        let (gone, slot) = (r.a.window.workshop.screen.multiverse.worlds[1].id.clone(), r.a.window.workshop.screen.multiverse.worlds[1].slot)
+
+        // A rule the stage refused leaves that pane only.
+        r.a.window.workshop.apply_stage_event(host, slot, .TrustRefused(workshop.TrustRefusal { rule_id: ids[0], tier: .Foreign, method: "", url: "", reason: "no" }), 1)
+        assert r.a.window.workshop.screen.multiverse.worlds[1].web.schedule.rules.len() == 1
+
+        r.a.window.orders.clear()
+        r.a.window.workshop.apply_stage_event(host, slot, .Loaded { url: "https://example.com/" }, 2)
+        assert r.a.sync_workshop(.Some(host))
+        assert r.a.window.workshop.screen.multiverse.worlds[1].web.tier is .Foreign
+        assert r.a.window.workshop.screen.multiverse.worlds[1].web.schedule.is_empty()
+        assert r.a.window.workshop.screen.multiverse.worlds[0].web.schedule.rules.len() == 2
+        let told = r.a.window.orders.filter({ o => o is .Workshop(.SetSchedule { .. }) })
+        assert told.len() == 1
+        assert told[0] is .Workshop(.SetSchedule { id, schedule_json }) && id.text() == gone && schedule_json.contains("\"rules\":[]")
+        shell.Stages.close_all()
+    }
+}
+
+test "Persona B opens any live World through its own front door" {
+    let host: u64 = 127
+    provide { shell.Stages, ui.WindowHost, std.sys.Host, outside.CommonCrypto, outside.AppleHashes } {
+        let r = rig()
+        r.hear(.Side { what: .Go(.Workshop) })
+        r.worlds(2, [live_world("w-main", "/work/demo", "main", 45601), live_world("w-fix", "/work/demo", "fix", 45602)])
+        assert r.a.sync_workshop(.Some(host))
+        for port in [45601u16, 45602u16] {
+            // The stage keeps a duplicate rule only on a page opened with its World's token.
+            r.a.window.workshop.screen.web_b.schedule.clear()
+            assert r.a.window.workshop.screen.web_b.schedule.add_rule(.Owned, workshop.Rule { id: 0, match_op: workshop.OpMatcher { method: "POST" }, action: .Duplicate { count: 1 } }) is .Ok(_)
+            r.a.window.workshop.screen.outs = [.OpenB { url: "http://127.0.0.1:$port" }]
+            assert r.a.sync_workshop(.Some(host))
+            assert r.a.window.workshop.screen.web_b.schedule.rules.len() == 1
+        }
+        shell.Stages.close_all()
+    }
+}
+
+test "the stage itself keeps only delay and drop rules on a page no World owns" {
+    let host: u64 = 123
+    // (page, the World's front door owns it)
+    let cases: Vec<(str, bool)> = [("https://example.com/", false), ("http://127.0.0.1:45401", true)]
+    provide { shell.Stages, ui.WindowHost, std.sys.Host, outside.CommonCrypto, outside.AppleHashes } {
+        for (url, owned) in cases {
+            let r = rig()
+            r.hear(.Side { what: .Go(.Workshop) })
+            r.worlds(2, [live_world("w-main", "/work/demo", "main", 45401)])
+            r.a.window.workshop.screen.outs.clear()
+            r.hear(.Workshop { what: .OpenTarget { target: url.clone() } })
+            assert r.a.sync_workshop(.Some(host))
+            // Even when the screen wrongly believes the page is Owned.
+            r.a.window.workshop.screen.web.tier = .Owned
+            let actions: Vec<workshop.RuleAction> = [.Duplicate { count: 1 }, .Delay { ms: 50 }, .HoldUntil, .Drop]
+            for action in actions {
+                assert r.a.window.workshop.screen.web.schedule.add_rule(.Owned, workshop.Rule { id: 0, match_op: workshop.OpMatcher { method: "POST" }, action }) is .Ok(_)
+            }
+            r.a.window.workshop.screen.outs.push(.SyncSchedule)
+            assert r.a.sync_workshop(.Some(host))
+            let kept = r.a.window.workshop.screen.web.schedule.rules.len()
+            assert kept == (if owned { 4 } else { 2 })
+            assert r.a.window.workshop.screen.web.last_refusal.is_some() == !owned
+            if !owned {
+                let rules = r.a.window.workshop.screen.web.schedule.rules.clone()
+                assert rules[0].action is .Delay { .. } && rules[1].action is .Drop
+                assert r.a.window.workshop.screen.web.last_refusal is .Some(why) && why.reason.contains("Look, delay, and drop only")
+            }
+            shell.Stages.close_all()
+        }
+    }
+}
+
+test "Take Over without a worktree boots the repository only when it is on the card's branch" {
+    let host: u64 = 124
+    provide { shell.Stages, ui.WindowHost, std.sys.Host, outside.CommonCrypto, outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "ws-branch")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let repo = dir.join("app")?
+        std.sys.Fs.make_dir_all(std.path.join(repo, ".git"))?
+        std.sys.Fs.make_dir_all(std.path.join(repo, "web"))?
+        let recipe = "{\"steps\":[{\"name\":\"app\",\"command\":\"/bin/echo\",\"args\":[\"ready\"],\"cwd\":\"\",\"ready_path\":\"/\"}]}"
+        std.sys.write_text(std.path.join(repo, "clawban-workshop.json"), recipe)?
+        std.sys.write_text(std.path.join(std.path.join(repo, "web"), "clawban-workshop.json"), recipe)?
+        // (HEAD, folder taken over, why it is refused)
+        let sub = std.path.join(repo, "web")
+        let cases: Vec<(str, str, str)> = [
+            ("ref: refs/heads/feat/pr", repo.clone(), "")
+            ("ref: refs/heads/feat/pr", sub.clone(), "")
+            ("ref: refs/heads/main", repo.clone(), "Cannot boot 'feat/pr': checkout at $repo is on 'main'. Start the card's worktree first.")
+            ("ref: refs/heads/main", sub.clone(), "Cannot boot 'feat/pr': checkout at $sub is on 'main'. Start the card's worktree first.")
+            ("0123456789abcdef0123456789abcdef01234567", repo.clone(), "Cannot boot 'feat/pr': checkout at $repo is on '0123456789ab'. Start the card's worktree first.")
+            ("", repo.clone(), "Cannot boot 'feat/pr': the branch checked out at $repo can't be read. Start the card's worktree first.")
+        ]
+        for (head, at, why) in cases {
+            std.sys.write_text(std.path.join(std.path.join(repo, ".git"), "HEAD"), head)?
+            let r = rig()
+            r.hear(.Side { what: .Go(.Workshop) })
+            r.worlds(2, [live_world("w-main", "/work/demo", "main", 45501)])
+            r.a.window.workshop.screen.take_over(data.WorldId.new("w-card-1"), at, at, "feat/pr", "PR card")
+            assert r.a.sync_workshop(.Some(host))
+            std.test.assert_eq("why", r.a.window.workshop.screen.url_error, why)
+            assert r.a.window.workshop.screen.pending_approval.is_some() == why.is_empty()
+            // Turned down, the World that was open is still the current one.
+            let now = if why.is_empty() { "w-card-1" } else { "w-main" }
+            assert r.a.window.workshop.screen.active_world == .Some(data.WorldId.new(now))
+        }
+        shell.Stages.close_all()
+    }
+}
+
+test "Compare with base pairs Worlds of one repository and says what is missing" {
+    let mine = live_world("w-mine", "/work/demo", "fix", 45601)
+    let elsewhere = live_world("w-else", "/work/other", "main", 45602)
+    let base_world = live_world("w-base", "/work/demo", "main", 45603)
+    // (live Worlds, what the status says; empty when Compare opens)
+    let cases: Vec<(Vec<data.WorldSummary>, str)> = [
+        ([elsewhere.clone(), mine.clone()], "Compare needs 'main' of demo live too.")
+        ([elsewhere.clone(), base_world.clone()], "Compare needs 'fix' of demo live first.")
+        ([elsewhere, base_world, mine], "")
+    ]
+    for (worlds, why) in cases {
+        let r = rig()
+        r.hear(.Side { what: .Go(.Workshop) })
+        r.worlds(2, worlds.clone())
+        r.a.window.workshop.pending_base_branch = "main"
+        let toast = r.a.window.launch_resolved_take_over(TakeOverTarget { id: data.WorldId.new("w-card-1"), repo: "/work/demo", worktree: "/work/demo", branch: "fix", title: "Fix", compare_base: true })
+        assert toast.is_some() == !why.is_empty()
+        assert r.a.window.workshop.screen.url_error.starts_with(why)
+        let mv = r.a.window.workshop.screen.multiverse
+        assert mv.active == why.is_empty()
+        assert !mv.worlds.any({ w => w.id == "w-else" })
     }
 }

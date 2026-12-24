@@ -517,3 +517,188 @@ test "O3 Compare refuses 1-World cloning, adds 0 automatic delays, defaults Sync
     r.on(.RemoveCompareBranch { index: 2 })
     assert r.a.s.multiverse.worlds.len() == 2 && !r.a.s.multiverse.is_paused()
 }
+
+priv const TOK: str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+/// A live World behind its own front door on `port`.
+priv fn live(id: str, repo: str, branch: str, port: u16) -> data.WorldSummary {
+    data.WorldSummary { id: data.WorldId.new(id), repo: repo.clone(), worktree: repo.clone(), branch: branch.clone(), state: .Live, url: "http://127.0.0.1:$port", front_door_port: port, auth_token: TOK }
+}
+priv fn page_of(move worlds: Vec<data.WorldSummary>) -> data.WorkshopPage { data.WorkshopPage { health: .Running { pid: 1200, restarts: 0 }, worlds } }
+priv fn ran(op_id: str, capsule_id: str, verdict: Option<data.CapsuleVerdict> = .None) -> data.WorkshopOpRecord {
+    data.WorkshopOpRecord { op_id: op_id.clone(), board_id: base.Id { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0001 } }, repo: "/work/a", capsule_id: capsule_id.clone(), status: .Completed, verdict: verdict.clone() }
+}
+priv fn boot_steps() -> Vec<data.BootStep> { [data.BootStep { name: "serve", command: "serve", args: [], cwd: "/work/asked", ready_path: "/" }] }
+
+test "Reload and Try Again reopen a live World through its own front door, and any other page plainly" {
+    let r = rig()
+    r.a.s.apply_page(page_of([live("w-b", "/work/b", "main", 42200), live("w-a", "/work/a", "main", 42100)]))
+    // (page on the canvas, what Reload sends). The second World is live but not the active one.
+    let cases: Vec<(str, Out)> = [
+        ("http://127.0.0.1:42100/orders?page=2", .OpenOwned { url: "http://127.0.0.1:42100/orders?page=2", token: TOK })
+        ("http://127.0.0.1:42200/orders", .OpenOwned { url: "http://127.0.0.1:42200/orders", token: TOK })
+        ("http://127.0.0.1:4210/", .Open { url: "http://127.0.0.1:4210/" })
+        ("https://example.com/", .Open { url: "https://example.com/" })
+    ]
+    for (url, want) in cases {
+        r.a.s.web.url = url.clone()
+        r.a.s.outs.clear()
+        r.on(.Reload)
+        assert r.a.s.outs.len() == 1 && r.a.s.outs[0] == want
+    }
+}
+
+test "closing Compare puts the page that was on the canvas back, once" {
+    // (page open before Compare, what is reopened)
+    let cases: Vec<(str, Out)> = [
+        ("http://127.0.0.1:42100/orders", .OpenOwned { url: "http://127.0.0.1:42100/orders", token: TOK })
+        ("https://example.com/", .Open { url: "https://example.com/" })
+    ]
+    for (before, want) in cases {
+        let r = rig()
+        let worlds: Vec<data.WorldSummary> = [live("w-fix", "/work/a", "fix", 42200), live("w-main", "/work/a", "main", 42100)]
+        r.a.s.apply_page(page_of(worlds.clone()))
+        r.a.s.web.url = before.clone(); r.a.s.web.status = .Ready
+        r.on(.ToggleMultiverse)
+        assert r.a.s.multiverse.active
+        r.a.s.outs.clear()
+        r.on(.CloseMultiverse)
+        assert r.a.s.outs.len() == 3 && r.a.s.outs[0] is .CloseSlots { .. } && r.a.s.outs[1] is .StopMultiverse { .. } && r.a.s.outs[2] == want
+        r.a.s.apply_page(page_of(worlds.clone()))
+        assert r.a.s.outs.len() == 3
+    }
+}
+
+test "closing the surface from Compare reopens nothing" {
+    let r = rig()
+    r.a.s.apply_page(page_of([live("w-fix", "/work/a", "fix", 42200), live("w-main", "/work/a", "main", 42100)]))
+    r.on(.ToggleMultiverse)
+    r.a.s.outs.clear()
+    r.on(.CloseStage)
+    assert !r.a.s.outs.any({ o => o is .OpenOwned { .. } || o is .Open { .. } })
+}
+
+test "pages that arrive while a Take Over waits for approval never swap in another World" {
+    let r = rig()
+    let other = live("w-other", "/work/other", "main", 42100)
+    let stale = live("w-stale", "/work/stale", "dev", 42300)
+    stale.state = .Cold
+    stale.pending_approval = .Some(data.WorldApproval { repo: "/work/stale", cwd: "/work/stale", commands: boot_steps(), approved: false, reason: "" })
+    r.a.s.apply_page(page_of([other.clone()]))
+    let asked = data.WorldId.new("w-card-1")
+    r.a.s.take_over(asked, "/work/asked", "/work/asked", "feat/asked", "Asked card")
+    r.a.s.outs.clear()
+    // Before and after the approval sheet opens.
+    r.a.s.apply_page(page_of([stale.clone(), other.clone()]))
+    assert r.a.s.active_world == .Some(asked.clone()) && r.a.s.selected_branch == "feat/asked" && r.a.s.outs.is_empty()
+    r.a.s.prompt_approval(asked, "/work/asked", "/work/asked", "/work", boot_steps())
+    r.a.s.apply_page(page_of([stale, other.clone()]))
+    assert r.a.s.active_world == .Some(asked.clone()) && r.a.s.selected_branch == "feat/asked" && r.a.s.outs.is_empty()
+    assert r.a.s.pending_approval is .Some(a) && a.repo == "/work/asked"
+
+    r.on(.ApproveBoot)
+    assert r.a.s.outs.len() == 1 && r.a.s.outs[0] is .ApproveAndBoot { id, repo: "/work/asked", branch: "feat/asked", .. } && id == asked
+    // Still waiting for the World to start: the other World stays off the canvas.
+    r.a.s.outs.clear()
+    r.a.s.apply_page(page_of([other.clone()]))
+    assert r.a.s.active_world == .Some(asked.clone()) && r.a.s.outs.is_empty()
+    r.a.s.apply_page(page_of([live("w-card-1", "/work/asked", "feat/asked", 42400), other]))
+    assert r.a.s.active_world == .Some(asked.clone()) && r.a.s.outs == [.OpenOwned { url: "http://127.0.0.1:42400", token: TOK }]
+}
+
+test "every way of turning an approval down goes back to the World that was open" {
+    let ways: Vec<In> = [.DismissApproval, .CloseTransient, .UrlField { what: .Escape }]
+    for way in ways {
+        let r = rig()
+        let (first, last) = (live("w-first", "/work/first", "main", 42100), live("w-last", "/work/last", "dev", 42200))
+        r.a.s.apply_page(page_of([last.clone(), first.clone()]))
+        r.a.s.prompt_approval(data.WorldId.new("w-card-1"), "/work/asked", "/work/asked", "/work", boot_steps())
+        r.a.s.outs.clear()
+        r.on(way.clone())
+        assert r.a.s.pending_approval.is_none()
+        r.a.s.apply_page(page_of([first, last]))
+        assert r.a.s.active_world == .Some(data.WorldId.new("w-first")) && r.a.s.selected_repo == "/work/first" && r.a.s.selected_branch == "main"
+        assert r.a.s.outs.is_empty()
+    }
+}
+
+test "booting a picked repository never takes over another repository's World" {
+    let r = rig()
+    r.a.s.apply_page(page_of([live("w-local-1", "/work/other", "main", 42100)]))
+    r.a.s.outs.clear()
+    r.a.s.selected_repo = "/work/asked"
+    r.a.s.last_boot_steps = boot_steps()
+    r.on(.RequestBoot)
+    r.on(.ApproveBoot)
+    assert r.a.s.outs.len() == 1 && r.a.s.outs[0] is .ApproveAndBoot { id, repo: "/work/asked", .. } && id == data.WorldId.new("w-local-2")
+}
+
+test "a focused proof keeps its own Capsule while newer ones arrive, and never invents refs" {
+    let r = rig()
+    r.a.s.focus_proof("cap-7", "AC-1", "S1", "Checkout", "/work/a")
+    r.step()
+    assert r.a.s.capsule.commit == "" && r.a.s.capsule.head_ref == ""
+    assert r.says("Not run yet") && !r.says("Frozen")
+    let newest = page_of([])
+    newest.capsule = data.CapsuleState { id: "cap-9", repo: "/work/a", commit: "main", verdict: "Failed", reason: "other check" }
+    r.a.s.apply_page(newest)
+    r.step()
+    assert r.a.s.capsule.id == "cap-7" && !r.says("other check")
+
+    // The mission's own run lands as an op record.
+    let failed = data.CapsuleVerdict { verdict: .Failed, base_sha: "aaaa111", head_sha: "bbbb222", check_digest: "d1", detail: "older run" }
+    let passed = data.CapsuleVerdict { verdict: .Passed, base_sha: "aaaa111", head_sha: "bbbb222", check_digest: "d1", base_red: 3, head_green: 3 }
+    newest.ops = [ran("op-1", "cap-7", .Some(failed)), ran("op-2", "cap-7", .Some(passed))]
+    r.a.s.apply_page(newest)
+    r.step()
+    assert r.a.s.capsule.id == "cap-7" && r.a.s.capsule.verdict == "Passed"
+    assert r.says("reproduced 3/3 on aaaa111 and passed 3/3 on bbbb222")
+
+    // Running from here runs the Capsule the runtime holds, so the card shows that one.
+    r.a.s.outs.clear()
+    r.on(.RunCapsule {})
+    assert r.a.s.focused_capsule_id == "" && r.a.s.capsule.id == "cap-9"
+    assert r.a.s.outs[0] is .RunCapsule { base_ref: "main", .. }
+}
+
+test "pinning a JSON field shows the new Capsule, not the proof that was focused" {
+    let r = rig()
+    r.a.s.focus_proof("cap-7", "AC-1", "S1", "Checkout", "/work/a")
+    r.on(.PinJsonField { path: "id" })
+    assert r.a.s.focused_capsule_id == ""
+    let page = page_of([])
+    page.capsule = data.CapsuleState { id: "cap-http-8", repo: "/work/a", commit: "main" }
+    r.a.s.apply_page(page)
+    assert r.a.s.capsule.id == "cap-http-8"
+}
+
+test "Compare pairs only Worlds of the current repository" {
+    let r = rig()
+    let mine = live("w-mine", "/work/a", "fix", 42100)
+    r.a.s.apply_page(page_of([live("w-else", "/work/b", "main", 42200), mine.clone()]))
+    r.on(.ToggleMultiverse)
+    assert !r.a.s.multiverse.active && r.says("Compare needs at least 2 distinct live branch worlds in a.") && r.says("'fix'")
+    r.a.s.apply_page(page_of([live("w-else", "/work/b", "main", 42200), live("w-base", "/work/a", "main", 42300), mine]))
+    r.on(.ToggleMultiverse)
+    assert r.a.s.multiverse.active && r.a.s.multiverse.worlds.len() == 2
+    assert !r.a.s.multiverse.worlds.any({ w => w.id == "w-else" })
+}
+
+test "every frozen Capsule gets an id nobody holds" {
+    let r = rig()
+    let held = page_of([live("w-a", "/work/a", "main", 42100)])
+    held.capsule = data.CapsuleState { id: "cap-3" }
+    held.ops = [ran("op-1", "cap-http-6"), ran("op-2", "cap-checkout")]
+    r.a.s.apply_page(held)
+    r.a.s.outs.clear()
+    r.on(.FreezeCapsule)
+    r.on(.FreezeCapsule)
+    r.a.s.http.path = "/webhooks/pay"
+    r.on(.PinJsonField { path: "id" })
+    // An older page must not wind the counter back.
+    r.a.s.apply_page(page_of([]))
+    r.on(.FreezeCapsule)
+    let ids: Vec<str> = []
+    for o in r.a.s.outs { if o is .FreezeCapsule { id, .. } { ids.push(id.clone()) } }
+    assert ids == ["cap-7", "cap-8", "cap-http-9", "cap-10"]
+}

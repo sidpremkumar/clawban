@@ -666,6 +666,7 @@ static NSString *const STAGE_XRAY_JS = @""
 @property NSString *ownedOrigin;
 @property uint64_t loadGen;
 @property WKNavigation *load;
+@property bool loadPending; // a page was asked for and its load hasn't started, so the one on screen is on its way out
 @property bool closed;
 @property bool pinMode;
 - (void)clearOwnedCookiesWithCompletion:(void (^)(void))done;
@@ -682,11 +683,25 @@ static bool g_option_down;
 
 static NSString *stage_key(uint64_t host, uint32_t slot) { return [NSString stringWithFormat:@"%llu/%u", host, slot]; }
 
-static NSString *stage_schedule_with_tier(NSString *schedJson, NSString *tier) {
+static bool stage_url_is_owned(NSURL *u, uint16_t port) {
+    return port > 0 && [u.scheme.lowercaseString isEqualToString:@"http"] && [u.host.lowercaseString isEqualToString:@"127.0.0.1"]
+        && u.port != nil && u.port.unsignedIntValue == port;
+}
+
+// The schedule a page no World owns may run (D5): marked Foreign, with only its delay and drop rules.
+static NSString *stage_schedule_unowned(NSString *schedJson, NSMutableArray *refusedIds) {
     NSData *data = schedJson.length ? [schedJson dataUsingEncoding:NSUTF8StringEncoding] : nil;
     id obj = data ? [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:nil] : nil;
     if (![obj isKindOfClass:NSMutableDictionary.class]) return nil;
-    ((NSMutableDictionary *)obj)[@"tier"] = tier;
+    NSMutableArray *kept = [NSMutableArray array];
+    id rules = obj[@"rules"];
+    for (id rule in [rules isKindOfClass:NSArray.class] ? rules : @[]) {
+        if (![rule isKindOfClass:NSDictionary.class]) continue;
+        if ([@[@"delay", @"drop"] containsObject:rule[@"action"] ?: @""]) [kept addObject:rule];
+        else if ([rule[@"id"] isKindOfClass:NSNumber.class]) [refusedIds addObject:rule[@"id"]];
+    }
+    obj[@"rules"] = kept;
+    obj[@"tier"] = @"Foreign";
     NSData *clean = [NSJSONSerialization dataWithJSONObject:obj options:0 error:nil];
     return clean ? [[NSString alloc] initWithData:clean encoding:NSUTF8StringEncoding] : nil;
 }
@@ -735,18 +750,17 @@ static void stage_install_scripts(WKUserContentController *ucc, NSString *schedJ
     }
     if (self.ownedPort > 0 && action.targetFrame && action.targetFrame.isMainFrame) {
         NSURL *dest = action.request.URL;
-        bool sameOwned = [dest.scheme.lowercaseString isEqualToString:@"http"]
-            && [dest.host.lowercaseString isEqualToString:@"127.0.0.1"]
-            && dest.port != nil && dest.port.unsignedIntValue == self.ownedPort;
-        if (!sameOwned) {
+        if (!stage_url_is_owned(dest, self.ownedPort)) {
             // Never leak Owned front-door cookies or Owned tier when navigating away to any other host or port.
             NSString *k = stage_key(self.host, self.slot);
             [g_stage_owned_origin removeObjectForKey:k];
-            NSString *downgraded = stage_schedule_with_tier(g_stage_schedules[k], @"Foreign");
+            NSString *downgraded = stage_schedule_unowned(g_stage_schedules[k], nil);
             if (downgraded) g_stage_schedules[k] = downgraded;
             self.ownedPort = 0;
             self.ownedOrigin = nil;
             stage_install_scripts(self.configuration.userContentController, g_stage_schedules[k], g_stage_chaos[k], nil);
+            // Tell Blood now, not when the page finishes: until then it still believes this page is the World's.
+            [self emit:STAGE_LOADED text:dest.absoluteString ?: @""];
             [self clearOwnedCookiesWithCompletion:^{ handler(WKNavigationActionPolicyAllow); }];
             return;
         }
@@ -805,14 +819,21 @@ static void stage_install_scripts(WKUserContentController *ucc, NSString *schedJ
 
 - (void)webView:(WKWebView *)w didFinishNavigation:(WKNavigation *)n {
     (void)w;
-    if (self.closed || n != self.load) return;
+    (void)n;
+    // Every navigation counts, the page's own too: Blood sets the trust tier from the URL it hears here.
+    if (self.closed || self.loadPending) return;
     [self emit:STAGE_LOADED text:self.URL.absoluteString ?: @""];
 }
 
 - (void)webView:(WKWebView *)w didFailNavigation:(WKNavigation *)n withError:(NSError *)error {
     (void)w;
-    if (self.closed || n != self.load) return;
+    if (self.closed || self.loadPending) return;
     if ([error.domain isEqualToString:NSURLErrorDomain] && error.code == NSURLErrorCancelled) return;
+    if (n != self.load) {
+        // The page's own link failed, so the old page is still on screen: say which one that is.
+        [self emit:STAGE_LOADED text:self.URL.absoluteString ?: @""];
+        return;
+    }
     [self emit:STAGE_FAILED text:error.localizedDescription ?: @"navigation failed"];
 }
 
@@ -939,7 +960,7 @@ uint64_t shell_stage_open(uint64_t host, uint32_t slot, const uint8_t *url_bytes
 
     NSString *k = stage_key(host, slot);
     [g_stage_owned_origin removeObjectForKey:k];
-    NSString *downgraded = stage_schedule_with_tier(g_stage_schedules[k], @"Foreign");
+    NSString *downgraded = stage_schedule_unowned(g_stage_schedules[k], nil);
     if (downgraded) g_stage_schedules[k] = downgraded;
     ShellStage *prev = g_stages[k];
     if (prev && prev.ownedPort > 0) {
@@ -952,8 +973,10 @@ uint64_t shell_stage_open(uint64_t host, uint32_t slot, const uint8_t *url_bytes
     stage.ownedOrigin = nil;
     stage_install_scripts(stage.configuration.userContentController, g_stage_schedules[k], g_stage_chaos[k], nil);
     uint64_t gen = ++stage.loadGen;
+    stage.loadPending = true;
     [stage clearOwnedCookiesWithCompletion:^{
         if (!stage.closed && stage.loadGen == gen) {
+            stage.loadPending = false;
             stage.load = [stage loadRequest:[NSURLRequest requestWithURL:url]];
         }
     }];
@@ -995,14 +1018,18 @@ uint64_t shell_stage_open_owned(uint64_t host, uint32_t slot, const uint8_t *url
     [req setValue:token forHTTPHeaderField:@"X-Clawban-World-Token"];
 
     uint64_t gen = ++stage.loadGen;
+    stage.loadPending = true;
     [stage clearOwnedCookiesWithCompletion:^{
         if (stage.closed || stage.loadGen != gen) return;
         WKHTTPCookieStore *store = stage.configuration.websiteDataStore.httpCookieStore;
         if (cookies.count > 0) {
             [store setCookie:cookies.firstObject completionHandler:^{
-                if (!stage.closed && stage.loadGen == gen) stage.load = [stage loadRequest:req];
+                if (stage.closed || stage.loadGen != gen) return;
+                stage.loadPending = false;
+                stage.load = [stage loadRequest:req];
             }];
         } else {
+            stage.loadPending = false;
             stage.load = [stage loadRequest:req];
         }
     }];
@@ -1028,8 +1055,19 @@ void shell_stage_set_schedule(uint64_t host, uint32_t slot, const uint8_t *json,
     NSString *clean = canonical_json_object(stage_text(json, len));
     if (!clean) return;
     NSString *k = stage_key(host, slot);
-    g_stage_schedules[k] = clean;
     ShellStage *stage = g_stages[k];
+    // The screen's word isn't enough: the page on this stage has to be the World's own, or still about to load it.
+    bool owned = stage.ownedPort > 0 && (stage.loadPending || !stage.URL || stage_url_is_owned(stage.URL, stage.ownedPort));
+    if (!owned) {
+        NSMutableArray *refused = [NSMutableArray array];
+        clean = stage_schedule_unowned(clean, refused);
+        if (!clean) return;
+        for (NSNumber *rule in refused) {
+            [stage emit:STAGE_NET text:[NSString stringWithFormat:@"{\"kind\":\"refused\",\"ruleId\":%@,\"tier\":\"Foreign\",\"method\":\"\",\"url\":\"\","
+                "\"reason\":\"Blocked on Foreign tier (D5): duplicate and hold rules run only on a page of your own World. Look, delay, and drop only.\"}", rule]];
+        }
+    }
+    g_stage_schedules[k] = clean;
     if (!stage) return;
     stage_install_scripts(stage.configuration.userContentController, clean, g_stage_chaos[k], g_stage_owned_origin[k]);
     [stage callAsyncJavaScript:@"if (window.__workshopApplySchedule) window.__workshopApplySchedule(JSON.parse(json))"
