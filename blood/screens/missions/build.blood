@@ -103,6 +103,7 @@ priv fn draw_built(mut v: ui.View<In>, s: Screen, row: data.MissionRow, one: dat
             v.row("stage-capsule", ui.Box { align: .Center, gap: 5.0 }) { mut v =>
                 tag(mut v, "cap-pill", clbl, ctone, t)
                 if one.stage.capsule_check_digest is .Some(d) { code(mut v, "cap-dig", "sha256:${base.first_chars(d, 8)}", "Frozen check_digest", t) }
+                kit.button(mut v, "cap-view-proof", "View Proof", kit.ButtonLook { kind: .Bare, icon: "checkmark.seal", tip: "Open ${one.tag}'s proof in Workshop" }, t, .Wish(.ViewProof { mission: row.mission.id, title: row.mission.title.clone(), stage: one.tag.clone(), capsule_id: one.stage.capsule_id.clone() ?? "" }))
             }
         }
         draw_needs(mut v, row, one, s.inside(), t)

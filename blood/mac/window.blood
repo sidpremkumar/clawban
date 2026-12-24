@@ -132,7 +132,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
                     w.goal = .Some(.Board(page.card.board_id))
                     w.cards.find = .Some(page.card.id)
                 }
-                w.finish_take_over(page)
+                if w.finish_take_over(page) is .Some(toast) { return .Some(toast) }
             }
             .Boards(page) => {
                 w.boards = page.clone()
@@ -148,11 +148,21 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
                 w.side.offers_rex = known.offers_rex
                 w.side.can_sync = if known.row_of(.Linear) is .Some(r) { r.is_connected() } else { false }
             }
-            .Board(page) => if w.side.on == .Board(page.board.id) {
-                w.page = .Some((page.clone(), it.revision))
-                w.missions.news += 1
+            .Board(page) => {
+                w.workshop.cache_board(page)
+                if w.side.on == .Board(page.board.id) {
+                    w.page = .Some((page.clone(), it.revision))
+                    w.missions.news += 1
+                    if w.workshop.restore_panel_board is .Some((bid, open)) && bid == page.board.id {
+                        w.panel.left.open = open
+                        w.workshop.restore_panel_board = .None
+                    }
+                }
             }
-            .Missions(page) => if w.on is .Some(board) && it.read == .Missions(board) { w.missions.takes(page) }
+            .Missions(page) => if w.on is .Some(board) && it.read == .Missions(board) {
+                w.workshop.cache_missions(board, page)
+                w.missions.takes(page)
+            }
             .Inbox(rows) => if w.on is .Some(board) && it.read == .Inbox(.Some(board)) { w.panel.inbox = [row.needs_user for row in rows if row.needs_user].len() }
             .Named(rows) => w.chats.skills_came(it.read, rows)
             .Threads(threads) => w.found(it.read, .Ok(threads.clone()))
@@ -203,7 +213,7 @@ fn Window.read(mut w: Window) {
     if on is .Some(board) { reads.append_move([data.Read.Board(board), .Inbox(.Some(board))]) }
     if on is .Some(board) && (w.panel.left.open || w.panel.left.filter_mission.is_some()) { reads.push(.Missions(board)) }
     if w.side.on is .Bridge { for one in w.bridge.reads() { if !reads.contains(one) { reads.push(one.clone()) } } }
-    if w.side.on is .Workshop && !reads.contains(.Workshop) { reads.push(.Workshop) }
+    if (w.side.on is .Workshop || w.workshop.jump.open) && !reads.contains(.Workshop) { reads.push(.Workshop) }
     if w.picking is .Some(threads) { reads.push(threads.clone()) }
     if w.goal is .Some(.Card(id)) && !reads.contains(.Card(id)) { reads.push(.Card(id)) }
     if w.workshop.taking_over is .Some(id) && !reads.contains(.Card(id)) { reads.push(.Card(id)) }
@@ -352,39 +362,13 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     draw_inbox_over(w, t, mut v)
     if w.side.on is .Workshop { v.scope("workshop_over", { move what: screens.workshop.In => Msg.Workshop { what: move what } }) { mut v => screens.workshop.draw_over(mut v, "sheet", w.workshop.screen, t) } }
     v.scope("over", { move what: sidebar.In => Msg.Side { what: move what } }) { mut v => sidebar.draw_over(mut v, "above", w.side, t) }
-}
-
-priv fn workshop_back_label(w: Window) -> str {
-    match w.workshop.before {
-        .Board(id) => {
-            for b in w.boards.boards { if b.id == id { return b.name.clone() } }
-            "Board"
-        }
-        .Bridge => "The Bridge"
-        _ => ""
-    }
+    draw_universal_jump(w, t, mut v)
 }
 
 priv fn draw_bar(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     v.row("bar", ui.Box { w: .Fill }) { mut v =>
         v.scope("nav", { move what: sidebar.In => Msg.Side { what: move what } }) { mut v => sidebar.draw_beside(mut v, "beside", w.side, t) }
-        if w.side.on is .Workshop {
-            v.col("ws_bar_wrap", ui.Box { w: .Fill, h: kit.pt(kit.TOP_BAR), style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)) }) }) { mut v =>
-                v.row("ws_bar_row", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: kit.SPACE_SM, pad: ui.Insets.xy(kit.SPACE_MD, 0.0) }) { mut v =>
-                    let (sb_name, sb_tip) = if w.side.hidden { ("Show Sidebar", "Show the sidebar (⌘B)") } else { ("Hide Sidebar", "Hide the sidebar (⌘B)") }
-                    kit.icon_button(mut v, "ws_sidebar", sb_name, "rectangle.split.2x1", kit.ButtonLook { tip: sb_tip }, t, .Side { what: .Toggle })
-                    let back = workshop_back_label(w)
-                    if !back.is_empty() {
-                        kit.button(mut v, "ws_back", back, kit.ButtonLook { kind: .Bare, icon: "chevron.left", tip: "Back to $back" }, t, .Side { what: .Go(w.workshop.before) })
-                    }
-                    v.scope("workshop_bar", { move what: screens.workshop.In => Msg.Workshop { what: move what } }) { mut v =>
-                        screens.workshop.draw_world_bar_inner(mut v, "world_bar", w.workshop.screen, back.is_empty(), t)
-                    }
-                }
-                kit.rule(mut v, "ws_bar_rule", t, .ToolbarBorder)
-            }
-            return
-        }
+        if w.side.on is .Workshop { return draw_workshop_bar(w, t, mut v) }
         v.scope("tools", { move what: screens.board.In => Msg.Cards { what: move what } }) { mut v => screens.board.draw_tools(mut v, "all", w.cards.screen, w.panel.room - w.side.beside_wide(t), t) }
     }
 }

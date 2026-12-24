@@ -1,5 +1,6 @@
-/// Workshop in the Mac window: binds `screens.workshop.Screen` and `workshop.LiveSurface` to `shell.Stages` (`stage.m`)
-/// across Persona A (`WORKSHOP_SLOT`) and Split Persona B (`WORKSHOP_SLOT_B`) with independent `WKWebsiteDataStore` instances.
+/// Workshop in the Mac window: binds `screens.workshop.Screen` and `workshop.LiveSurface` to `shell.Stages` (`stage.m`),
+/// manages typed `WorkshopOrigin` / `ReturnContext` (board-level repo fallback, explicit branch safety, sidebar + Captain
+/// auto-retract & restore without stopping live Worlds), Mission `View Proof`, and universal `⌘K` Jump across Clawban.
 namespace mac
 
 /// Dedicated native slots for Workshop's live `ShellStage`s (disjoint from chat, inbox, and Bridge slots).
@@ -7,20 +8,81 @@ const WORKSHOP_SLOT: u32 = 2_000_000
 const WORKSHOP_SLOT_B: u32 = 2_000_001
 const WORKSHOP_SLOT_C: u32 = 2_000_002
 
+@derive(Eq)
+enum WorkshopOrigin {
+    Direct
+    Board { id: base.Id<base.of.Board>, name: str = "" }
+    Card { board_id: base.Id<base.of.Board>, board_name: str = "", card_id: base.Id<base.of.Card>, title: str = "", branch: str = "" }
+    PullRequest { board_id: base.Id<base.of.Board>, board_name: str = "", pr: u64, branch: str = "" }
+    MissionCheck { board_id: base.Id<base.of.Board>, board_name: str = "", mission_id: base.Id<base.of.Mission>, mission_title: str = "", stage: str = "", ac_id: str = "", capsule_id: str = "" }
+}
+
+struct ReturnContext {
+    origin: WorkshopOrigin = .Direct, before: sidebar.On = .Nothing
+    restore_sidebar: bool = true, restore_captain: bool = false, retracted: bool = false
+    board_repo: str = "", board_base_branch: str = ""
+    card_id: Option<base.Id<base.of.Card>> = .None, mission_id: Option<base.Id<base.of.Mission>> = .None
+    stage: str = "", ac_id: str = ""
+}
+struct CachedBoard { id: base.Id<base.of.Board>, name: str, repo: str, base_branch: str, cards: Vec<data.CardRow> = [] }
+struct PendingWorktreeProbe { id: data.WorldId, repo: str, worktree: str, title: str, compare_base: bool }
+struct TakeOverTarget { id: data.WorldId, repo: str, worktree: str, branch: str, title: str, compare_base: bool }
+struct MissionProofRef { mission_id: base.Id<base.of.Mission>, title: str, stage: str, ac_id: str, capsule_id: str, board_hint: Option<base.Id<base.of.Board>> = .None }
+
 struct WorkshopHere {
     screen: screens.workshop.Screen
+    jump: screens.workshop.JumpState = screens.workshop.JumpState {}
     /// Host window handle that currently owns mounted `ShellStage`(s), if any.
     open_host: Option<u64> = .None
-    /// Remembered route to return to when toggling Workshop off via ⌥⌘W.
+    /// Remembered route to return to when toggling Workshop off via ⌥⌘W or Back.
     before: sidebar.On = .Nothing
+    /// Full return context captured BEFORE switching `w.side.on = .Workshop`.
+    return_ctx: ReturnContext = ReturnContext {}
+    /// Pending panel open restoration once returning to a board via Back.
+    restore_panel_board: Option<(base.Id<base.of.Board>, bool)> = .None
     /// Card currently waiting on its `CardPage` to resolve worktree/branch for Take Over.
     taking_over: Option<base.Id<base.of.Card>> = .None
+    taking_over_compare: bool = false
+    pending_repo: str = ""
+    pending_base_branch: str = ""
+    /// Deferred worktree HEAD resolution (runs in `sync_workshop` which has `std.sys.Fs`).
+    pending_wt_probe: Option<PendingWorktreeProbe> = .None
+    /// Per-board cached workspace/cards and missions so Take Over and Universal Jump work from any screen.
+    cached_boards: Vec<CachedBoard> = []
+    cached_missions: Vec<(base.Id<base.of.Board>, data.MissionsPage)> = []
     /// Latest `base.Fence`-wrapped Spatial Evidence payload ready for Captain/Minion dispatch.
     last_fenced: Option<redact.FencedDom> = .None
 }
 
 fn WorkshopHere.new(at: ui.Id) -> WorkshopHere {
     WorkshopHere { screen: screens.workshop.Screen.new(at.child("rest").child("middle").child("workshop").child("all"), WORKSHOP_SLOT, WORKSHOP_SLOT_B, WORKSHOP_SLOT_C) }
+}
+
+priv fn board_workspace_of(b: data.Board) -> (str, str) {
+    if b.rex is .Some(x) && !x.value.repo_path.is_empty() { return (x.value.repo_path.clone(), x.value.base_branch.clone()) }
+    if b.t3 is .Some(x) && !x.value.workspace_root.is_empty() { return (x.value.workspace_root.clone(), x.value.base_branch.clone()) }
+    ("", "")
+}
+
+fn WorkshopHere.cache_board(mut ws: WorkshopHere, page: data.BoardPage) {
+    let (repo, base_branch) = board_workspace_of(page.board)
+    let entry = CachedBoard { id: page.board.id, name: page.board.name.clone(), repo, base_branch, cards: page.cards.clone() }
+    for i in 0..ws.cached_boards.len() {
+        if ws.cached_boards[i].id == page.board.id { ws.cached_boards[i] = entry; return }
+    }
+    ws.cached_boards.push(entry)
+}
+
+fn WorkshopHere.cache_missions(mut ws: WorkshopHere, board: base.Id<base.of.Board>, page: data.MissionsPage) {
+    for i in 0..ws.cached_missions.len() {
+        if ws.cached_missions[i].0 == board { ws.cached_missions[i] = (board, page.clone()); return }
+    }
+    ws.cached_missions.push((board, page.clone()))
+}
+
+priv fn WorkshopHere.cached_board_info(ws: WorkshopHere, id: base.Id<base.of.Board>) -> Option<CachedBoard> {
+    for b in ws.cached_boards { if b.id == id { return .Some(b.clone()) } }
+    .None
 }
 
 /// Live `WKWebView` driver implementing `workshop.LiveSurface` over `shell.Stages`.
@@ -98,6 +160,7 @@ priv fn drain_both_stages(host: u64, mut ws: WorkshopHere, now_ms: u64) -> bool 
                 else if slot == WORKSHOP_SLOT {
                     let prev_tier = ws.screen.web.tier
                     ws.screen.web.apply(move other)
+                    if ws.screen.web.xray is .Some(_) { ws.screen.show_xray_hint = false }
                     if (prev_tier is .Owned) && !(ws.screen.web.tier is .Owned) { provide { WkStage(host, WORKSHOP_SLOT, "") } { ws.screen.web.sync_schedule_live() } }
                     any = true
                 } else if slot == WORKSHOP_SLOT_B {
@@ -112,80 +175,556 @@ priv fn drain_both_stages(host: u64, mut ws: WorkshopHere, now_ms: u64) -> bool 
     any
 }
 
+priv fn board_name_for(w: Window, id: base.Id<base.of.Board>) -> str {
+    if w.page is .Some(bp) && bp.0.board.id == id { return bp.0.board.name.clone() }
+    for b in w.boards.boards { if b.id == id { return b.name.clone() } }
+    if w.workshop.cached_board_info(id) is .Some(cb) { return cb.name }
+    "Board"
+}
+
+priv fn origin_breadcrumb(w: Window) -> str {
+    match w.workshop.return_ctx.origin {
+        .Board { id, name } => if !name.is_empty() { name.clone() } else { board_name_for(w, id) }
+        .Card { board_id, board_name, title, .. } => {
+            let bn = if !board_name.is_empty() { board_name.clone() } else { board_name_for(w, board_id) }
+            if title.is_empty() { bn } else { let short = if title.char_count() > 28 { "${base.first_chars(title, 27)}..." } else { title.clone() }; "$bn / $short" }
+        }
+        .PullRequest { board_id, board_name, pr, .. } => {
+            let bn = if !board_name.is_empty() { board_name.clone() } else { board_name_for(w, board_id) }
+            "$bn / PR #$pr"
+        }
+        .MissionCheck { mission_title, stage, ac_id, .. } => {
+            let mt = if !mission_title.is_empty() { mission_title.clone() } else { "Mission" }
+            if !ac_id.is_empty() { "$mt / $ac_id" } else if !stage.is_empty() { "$mt / $stage" } else { mt }
+        }
+        .Direct => match w.workshop.before {
+            .Board(id) => board_name_for(w, id)
+            .Bridge => "The Bridge"
+            _ => ""
+        }
+    }
+}
+
+/// Renders the 44pt Workshop World Bar inside `mac/window.blood`'s top header bar.
+fn draw_workshop_bar(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    v.col("ws_bar_wrap", ui.Box { w: .Fill, h: kit.pt(kit.TOP_BAR), style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)) }) }) { mut v =>
+        v.row("ws_bar_row", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: kit.SPACE_SM, pad: ui.Insets.xy(kit.SPACE_MD, 0.0) }) { mut v =>
+            let (sb_name, sb_tip) = if w.side.hidden { ("Show Sidebar", "Show the sidebar (⌘B)") } else { ("Hide Sidebar", "Hide the sidebar (⌘B)") }
+            kit.icon_button(mut v, "ws_sidebar", sb_name, "rectangle.split.2x1", kit.ButtonLook { tip: sb_tip }, t, .Side { what: .Toggle })
+            let back = origin_breadcrumb(w)
+            if !back.is_empty() {
+                kit.button(mut v, "ws_back", back.clone(), kit.ButtonLook { kind: .Bare, icon: "chevron.left", tip: "Back to $back (⌥⌘W)" }, t, .Workshop { what: .BackToOrigin })
+            }
+            v.scope("workshop_bar", { move what: screens.workshop.In => Msg.Workshop { what: move what } }) { mut v =>
+                screens.workshop.draw_world_bar_inner(mut v, "world_bar", w.workshop.screen, back.is_empty(), t)
+            }
+        }
+        kit.rule(mut v, "ws_bar_rule", t, .ToolbarBorder)
+    }
+}
+
+/// Renders the universal ⌘K Jump palette over any Clawban screen (Boards, Bridge, or Workshop).
+fn draw_universal_jump(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    if !w.workshop.jump.open { return }
+    v.scope("universal_jump", { move what: screens.workshop.In => Msg.Workshop { what: move what } }) { mut v =>
+        screens.workshop.draw_jump_palette(mut v, "universal_jump", w.workshop.jump, t)
+    }
+}
+
+/// Captures current board/sidebar/Captain context BEFORE changing `w.side.on = .Workshop`.
+priv fn Window.capture_return_context(mut w: Window, origin: WorkshopOrigin, retract: bool, board_hint: Option<base.Id<base.of.Board>> = .None) {
+    let was_in_ws = w.side.on is .Workshop
+    let before = if !was_in_ws { w.side.on } else if !(w.workshop.return_ctx.before is .Nothing) { w.workshop.return_ctx.before } else { w.workshop.before }
+    let restore_sidebar = if !was_in_ws { !w.side.hidden } else { w.workshop.return_ctx.restore_sidebar }
+    let restore_captain = if !was_in_ws { w.panel.left.open } else { w.workshop.return_ctx.restore_captain }
+    let retracted = if retract { true } else if was_in_ws { w.workshop.return_ctx.retracted } else { false }
+    let target_board: Option<base.Id<base.of.Board>> = if board_hint.is_some() { board_hint } else if w.page is .Some(bp) { .Some(bp.0.board.id) } else if before is .Board(id) { .Some(id) } else { .None }
+    let (board_repo, board_base): (str, str) = ("", "")
+    if target_board is .Some(bid) {
+        if w.page is .Some(bp) && bp.0.board.id == bid {
+            let ws = board_workspace_of(bp.0.board)
+            board_repo = ws.0; board_base = ws.1
+        } else if w.workshop.cached_board_info(bid) is .Some(cb) {
+            board_repo = cb.repo; board_base = cb.base_branch
+        }
+    }
+    let card_id: Option<base.Id<base.of.Card>> = match origin { .Card { card_id, .. } => .Some(card_id), _ => .None }
+    let (mission_id, stage, ac_id): (Option<base.Id<base.of.Mission>>, str, str) = match origin {
+        .MissionCheck { mission_id, stage, ac_id, .. } => (.Some(mission_id), stage.clone(), ac_id.clone())
+        _ => (.None, "", "")
+    }
+    w.workshop.before = before
+    w.workshop.return_ctx = ReturnContext { origin: origin.clone(), before, restore_sidebar, restore_captain, retracted, board_repo, board_base_branch: board_base, card_id, mission_id, stage, ac_id }
+    if retract {
+        w.side.hidden = true
+        w.panel.left.open = false
+    }
+}
+
+/// Restores exact originating Board/Card/PR/Mission + sidebar & Captain visibility WITHOUT stopping any live World.
+fn Mac.workshop_back(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
+    let ctx = a.window.workshop.return_ctx.clone()
+    let target: sidebar.On = match ctx.origin {
+        .Board { id, .. } | .Card { board_id: id, .. } | .PullRequest { board_id: id, .. } | .MissionCheck { board_id: id, .. } => .Board(id)
+        .Direct => if ctx.before is .Nothing { .Bridge } else { ctx.before }
+    }
+    if ctx.retracted { a.window.side.hidden = !ctx.restore_sidebar }
+    a.window.workshop.taking_over = .None
+    a.window.workshop.pending_wt_probe = .None
+    a.window.workshop.jump.close()
+    a.on_side(.Go(target), mut cmds)
+    if target is .Board(bid) {
+        a.window.panel_comes(.Some(bid))
+        if ctx.retracted {
+            a.window.panel.left.open = ctx.restore_captain
+            a.window.workshop.restore_panel_board = .Some((bid, ctx.restore_captain))
+        }
+        if ctx.card_id is .Some(cid) { a.window.cards.find = .Some(cid) }
+        if ctx.mission_id is .Some(mid) {
+            a.window.panel.left.open = if ctx.retracted { ctx.restore_captain } else { true }
+            a.window.panel.left.tab = .Chat
+            a.window.panel.left.agent_card = .None
+            a.window.panel.left.mission = .Some(mid)
+            a.window.missions.goal = .Some((bid, mid))
+            a.window.missions.screen.focused_stage = ctx.stage.clone()
+            a.window.missions.screen.focused_ac = ctx.ac_id.clone()
+        }
+    }
+}
+
+fn Mac.toggle_workshop(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
+    if a.window.side.on is .Workshop {
+        a.workshop_back(mut cmds)
+    } else {
+        let origin: WorkshopOrigin = match a.window.side.on {
+            .Board(id) => .Board { id, name: board_name_for(a.window, id) }
+            _ => .Direct
+        }
+        a.window.capture_return_context(origin, false)
+        a.on_side(.Go(.Workshop), mut cmds)
+    }
+}
+
+/// Starts Card "Take Over" (or "Compare with base"): captures board-level repo & full ReturnContext BEFORE leaving the board,
+/// retracts sidebar + Captain panel, and requests `Read.Card` to resolve explicit branch/PR head ref.
+fn Window.start_take_over(mut w: Window, card: base.Id<base.of.Card>, compare_base: bool = false, board_hint: Option<base.Id<base.of.Board>> = .None) {
+    let board_id: Option<base.Id<base.of.Board>> = if board_hint.is_some() { board_hint } else if w.page is .Some(bp) { .Some(bp.0.board.id) } else if w.side.on is .Board(id) { .Some(id) } else { .None }
+    let card_title = ""
+    let card_branch = ""
+    if w.page is .Some(bp) {
+        if bp.0.cards.find({ c => c.id == card }) is .Some(row) {
+            card_title = row.title.clone()
+            if row.branch is .Some(b) { card_branch = b.clone() }
+        }
+    } else if board_id is .Some(bid) && w.workshop.cached_board_info(bid) is .Some(cb) {
+        if cb.cards.find({ c => c.id == card }) is .Some(row) {
+            card_title = row.title.clone()
+            if row.branch is .Some(b) { card_branch = b.clone() }
+        }
+    }
+    let origin: WorkshopOrigin = if board_id is .Some(bid) {
+        .Card { board_id: bid, board_name: board_name_for(w, bid), card_id: card, title: card_title.clone(), branch: card_branch.clone() }
+    } else { .Direct }
+    w.capture_return_context(origin, true, board_id)
+    w.workshop.taking_over = .Some(card)
+    w.workshop.taking_over_compare = compare_base
+    w.workshop.pending_repo = w.workshop.return_ctx.board_repo.clone()
+    w.workshop.pending_base_branch = w.workshop.return_ctx.board_base_branch.clone()
+    w.workshop.screen.url_error = ""
+    w.workshop.screen.missing_recipe_repo = ""
+    w.workshop.screen.card_title = card_title
+    if !card_branch.is_empty() { w.workshop.screen.selected_branch = card_branch }
+    w.side.on = .Workshop
+}
+
+/// Resolves an explicit branch or PR head ref strictly from the card's agent or PRs (NEVER falling back to `main` or `base_branch`).
+priv fn explicit_card_branch(page: data.CardPage) -> str {
+    if page.card.agent is .Some(a) && a.value.branch is .Some(b) && !b.trim().is_empty() { return b.trim().clone() }
+    if page.row.branch is .Some(b) && !b.trim().is_empty() { return b.trim().clone() }
+    for p in page.row.pulls {
+        if p.branch is .Some(b) && !b.trim().is_empty() { return b.trim().clone() }
+    }
+    ""
+}
+
+/// Safely reads HEAD ref/SHA from an explicit card worktree directory (handles both linked worktree `.git` files and `.git/HEAD`).
+priv fn read_worktree_head_ref(worktree: str) -> str needs { std.sys.Fs } {
+    if worktree.trim().is_empty() { return "" }
+    let dot_git = std.path.join(worktree, ".git")
+    let head_path = std.path.join(dot_git, "HEAD")
+    let raw_git: Option<str> = try std.sys.Fs.read_text(dot_git)
+    if raw_git is .Some(text) {
+        let trimmed = text.trim()
+        if trimmed.starts_with("gitdir:") {
+            let dir = trimmed[7..].trim()
+            if !dir.is_empty() {
+                let resolved = if dir.starts_with("/") { dir.clone() } else { std.path.join(worktree, dir) }
+                head_path = std.path.join(resolved, "HEAD")
+            }
+        }
+    }
+    let raw_head: Option<str> = try std.sys.Fs.read_text(head_path)
+    let .Some(head) = raw_head else { return "" }
+    let line = head.trim()
+    if line.starts_with("ref: refs/heads/") { return line[16..].trim().clone() }
+    if line.starts_with("ref:") { return line[4..].trim().clone() }
+    if line.len() >= 7 && !line.contains(" ") { return base.first_chars(line, 12) }
+    ""
+}
+
+priv fn WorkshopHere.find_live_world(ws: WorkshopHere, repo: str, worktree: str, branch: str) -> Option<data.WorldSummary> {
+    for w in ws.screen.worlds {
+        if !(w.state is .Live) { continue }
+        let same_place = (!worktree.is_empty() && w.worktree == worktree) || (!repo.is_empty() && w.repo == repo)
+        let same_branch = !branch.is_empty() && w.branch == branch
+        if same_place && same_branch { return .Some(w.clone()) }
+    }
+    .None
+}
+
+priv fn Window.launch_resolved_take_over(mut w: Window, t: TakeOverTarget) {
+    if w.workshop.return_ctx.origin is .Card { board_id, board_name, card_id, .. } {
+        let bn = board_name.clone()
+        w.workshop.return_ctx.origin = .Card { board_id, board_name: bn, card_id, title: t.title.clone(), branch: t.branch.clone() }
+    }
+    if w.workshop.find_live_world(t.repo, t.worktree, t.branch) is .Some(existing) {
+        w.workshop.screen.reuse_live_world(existing, t.title)
+        if t.compare_base {
+            let base_br = w.workshop.pending_base_branch.clone()
+            let base_w: Option<data.WorldSummary> = w.workshop.screen.worlds.find({ lw => (lw.state is .Live) && lw.id != existing.id && (!base_br.is_empty() && lw.branch == base_br || lw.branch == "main" || lw.branch == "base") })
+            if base_w is .Some(bw) && !bw.url.is_empty() && !existing.url.is_empty() {
+                let cmds = ui.Cmds.new<screens.workshop.In>()
+                w.workshop.screen.on(.OpenMultiverse { worlds: [(bw.id.text(), bw.branch.clone(), bw.url.clone(), bw.auth_token.clone()), (existing.id.text(), existing.branch.clone(), existing.url.clone(), existing.auth_token.clone())] }, mut cmds)
+            }
+        }
+    } else {
+        w.workshop.screen.take_over(t.id, t.repo, t.worktree, t.branch, t.title)
+    }
+    w.asked += 1
+}
+
+/// Resolves a card's `(repo, worktree, branch)` using captured board-level repo fallback + STRICT explicit branch/PR ref.
+/// Never falls back to `main` or `base_branch`: surfaces a clear plain-English error & toast if the card has no branch/PR yet.
+fn Window.finish_take_over(mut w: Window, page: data.CardPage) -> Option<kit.Toast> {
+    if w.workshop.taking_over != .Some(page.card.id) { return .None }
+    w.workshop.taking_over = .None
+    let compare_base = std.mem.replace(mut w.workshop.taking_over_compare, false)
+    let board: Option<data.Board> = if w.page is .Some(bp) && bp.0.board.id == page.card.board_id { .Some(bp.0.board.clone()) } else { .None }
+    let cached_repo = if !w.workshop.pending_repo.is_empty() { w.workshop.pending_repo.clone() }
+        else if !w.workshop.return_ctx.board_repo.is_empty() { w.workshop.return_ctx.board_repo.clone() }
+        else if w.workshop.cached_board_info(page.card.board_id) is .Some(cb) { cb.repo }
+        else { "" }
+    let repo: str = if page.card.rex is .Some(x) && !x.value.repo_path.is_empty() { x.value.repo_path.clone() }
+        else if page.card.t3 is .Some(x) && !x.value.workspace_root.is_empty() { x.value.workspace_root.clone() }
+        else if board is .Some(b) && b.rex is .Some(x) && !x.value.repo_path.is_empty() { x.value.repo_path.clone() }
+        else if board is .Some(b) && b.t3 is .Some(x) && !x.value.workspace_root.is_empty() { x.value.workspace_root.clone() }
+        else if !cached_repo.is_empty() { cached_repo }
+        else if page.card.agent is .Some(a) && a.value.worktree_path is .Some(p) && !p.is_empty() { p.clone() }
+        else { "" }
+    if w.workshop.return_ctx.origin is .Card { board_id, board_name, card_id, branch, .. } {
+        let (bn, br) = (board_name.clone(), branch.clone())
+        w.workshop.return_ctx.origin = .Card { board_id, board_name: bn, card_id, title: page.card.title.clone(), branch: br }
+    }
+    w.workshop.screen.card_title = page.card.title.clone()
+    if repo.is_empty() {
+        let msg = "Cannot Take Over \"${page.card.title}\": neither the card nor its board has a repository configured."
+        w.workshop.screen.url_error = msg.clone()
+        return .Some(kit.Toast { mood: .Warning, title: "No repository configured", detail: msg })
+    }
+    let agent_wt: str = if page.card.agent is .Some(a) && a.value.worktree_path is .Some(p) && !p.trim().is_empty() { p.trim().clone() } else { "" }
+    let worktree: str = if !agent_wt.is_empty() { agent_wt.clone() } else { repo.clone() }
+    let branch = explicit_card_branch(page)
+    let id = data.WorldId.new("w-card-${base.first_chars(page.card.id.text(), 8)}")
+    if branch.is_empty() {
+        if !agent_wt.is_empty() {
+            w.workshop.pending_wt_probe = .Some(PendingWorktreeProbe { id, repo, worktree: agent_wt, title: page.card.title.clone(), compare_base })
+            w.asked += 1
+            return .None
+        }
+        let msg = "Cannot Take Over \"${page.card.title}\": this card has no agent branch or PR head ref yet. Start an agent or open a branch from Jump (⌘K)."
+        w.workshop.screen.url_error = msg.clone()
+        return .Some(kit.Toast { mood: .Warning, title: "Card has no branch yet", detail: msg })
+    }
+    w.launch_resolved_take_over(TakeOverTarget { id, repo, worktree, branch, title: page.card.title.clone(), compare_base })
+    .None
+}
+
+/// Opens Workshop focused directly on a Mission stage or acceptance criterion's Capsule proof, preserving full ReturnContext.
+fn Window.open_mission_proof(mut w: Window, req: MissionProofRef) {
+    let bid: Option<base.Id<base.of.Board>> = if req.board_hint.is_some() { req.board_hint } else if w.on.is_some() { w.on } else if w.page is .Some(bp) { .Some(bp.0.board.id) } else { .None }
+    let verdict: Option<data.CapsuleVerdict> = .None
+    let digest = ""
+    let mpage: Option<data.MissionsPage> = if w.missions.page.is_some() && (bid.is_none() || w.on == bid) { w.missions.page.clone() }
+        else if bid is .Some(b) { w.workshop.cached_missions.find({ p => p.0 == b }).map({ move p => p.1 }) }
+        else { .None }
+    if mpage is .Some(mp) && mp.missions.find({ r => r.mission.id == req.mission_id }) is .Some(row) {
+        if !req.ac_id.is_empty() {
+            for kept in row.mission.acceptance {
+                if kept.value.id == req.ac_id {
+                    verdict = kept.value.capsule_verdict.clone()
+                    digest = kept.value.capsule_check_digest.clone() ?? ""
+                }
+            }
+        }
+        if verdict.is_none() && !req.stage.is_empty() {
+            for sr in row.stages {
+                if sr.tag == req.stage {
+                    verdict = sr.stage.capsule_verdict.clone()
+                    if digest.is_empty() { digest = sr.stage.capsule_check_digest.clone() ?? "" }
+                }
+            }
+        }
+    }
+    let origin: WorkshopOrigin = if bid is .Some(b) {
+        .MissionCheck { board_id: b, board_name: board_name_for(w, b), mission_id: req.mission_id, mission_title: req.title.clone(), stage: req.stage.clone(), ac_id: req.ac_id.clone(), capsule_id: req.capsule_id.clone() }
+    } else { .Direct }
+    w.capture_return_context(origin, true, bid)
+    let repo = w.workshop.return_ctx.board_repo.clone()
+    w.workshop.screen.focus_proof(req.capsule_id, req.ac_id, req.stage, req.title, repo, verdict, digest)
+    w.side.on = .Workshop
+}
+
+/// Safely loads boot steps from `clawban-workshop.json` or `.clawban/workshop.json` (NEVER falls back to `python3 server.py`).
+priv fn load_repo_steps(repo: str, worktree: str = "") -> Result<Option<Vec<data.BootStep>>, str> needs { std.sys.Fs } {
+    if !worktree.is_empty() && worktree != repo {
+        match capsules.load_repo_boot_recipe(worktree) {
+            .Ok(.Some(steps)) => return .Ok(.Some(steps))
+            .Err(why) => return .Err(why)
+            .Ok(.None) => ()
+        }
+    }
+    capsules.load_repo_boot_recipe(repo)
+}
+
+/// Builds a snapshot of Clawban's current state for universal `⌘K` Jump across Boards, Bridge, Cards, Agents, Missions, Worlds, Routes & Actions.
+priv fn append_jump_missions(mut missions: Vec<screens.workshop.JumpMission>, bid: base.Id<base.of.Board>, bname: str, mp: data.MissionsPage) {
+    for row in mp.missions {
+        let added_ac = false
+        for kept in row.mission.acceptance {
+            let ac = kept.value
+            let has_cap = ac.capsule_id.is_some() || ac.capsule_check_digest.is_some() || ac.capsule_verdict.is_some()
+            let stale_diff = if ac.status == .Passing { row.stale.get_cloned_str(ac.id) ?? "" } else { "" }
+            if has_cap || !stale_diff.is_empty() {
+                added_ac = true
+                missions.push(screens.workshop.JumpMission {
+                    board_id: bid, board_name: bname.clone(), mission_id: row.mission.id, title: row.mission.title.clone()
+                    stage: ac.stage_tag.clone(), ac_id: ac.id.clone(), capsule_id: ac.capsule_id.clone() ?? ""
+                    stale: !stale_diff.is_empty(), stale_diff, verdict: if ac.capsule_verdict is .Some(v) { v.verdict.label() } else { "" }
+                })
+            }
+        }
+        if !added_ac {
+            missions.push(screens.workshop.JumpMission { board_id: bid, board_name: bname.clone(), mission_id: row.mission.id, title: row.mission.title.clone() })
+        }
+    }
+}
+
+priv fn agent_status_text(st: data.AgentStatus) -> str {
+    if st.is_active() { return "Working" }
+    match st { .Completed => "Completed", .Idle => "Idle", .Failed => "Failed", .Interrupted => "Interrupted", .Cancelled => "Cancelled", .Missing => "Missing", .RolledBack => "Rolled back", _ => "Agent" }
+}
+
+fn Window.jump_context(w: Window) -> screens.workshop.JumpContext {
+    let boards: Vec<screens.workshop.JumpBoard> = [screens.workshop.JumpBoard { id: b.id, name: b.name.clone(), open: b.open } for b in w.boards.boards]
+    let cards: Vec<screens.workshop.JumpCard> = []
+    let seen_cards: Vec<base.Id<base.of.Card>> = []
+    if w.page is .Some(bp) {
+        let b = bp.0.board
+        let has_ws = b.rex.is_some() || b.t3.is_some()
+        for row in bp.0.cards {
+            seen_cards.push(row.id)
+            cards.push(screens.workshop.JumpCard {
+                board_id: b.id, board_name: b.name.clone(), card_id: row.id, title: row.title.clone()
+                has_agent: row.agent.is_some(), agent_label: if row.agent is .Some(st) { agent_status_text(st) } else { "" }
+                can_take_over: has_ws || row.agent.is_some(), prs: [p.number for p in row.pulls], branch: row.branch.clone() ?? ""
+            })
+        }
+    }
+    for cb in w.workshop.cached_boards {
+        let has_ws = !cb.repo.is_empty()
+        for row in cb.cards {
+            if seen_cards.contains(row.id) { continue }
+            seen_cards.push(row.id)
+            cards.push(screens.workshop.JumpCard {
+                board_id: cb.id, board_name: cb.name.clone(), card_id: row.id, title: row.title.clone()
+                has_agent: row.agent.is_some(), agent_label: if row.agent is .Some(st) { agent_status_text(st) } else { "" }
+                can_take_over: has_ws || row.agent.is_some(), prs: [p.number for p in row.pulls], branch: row.branch.clone() ?? ""
+            })
+        }
+    }
+    let missions: Vec<screens.workshop.JumpMission> = []
+    if w.on is .Some(bid) && w.missions.page is .Some(mp) { append_jump_missions(mut missions, bid, board_name_for(w, bid), mp) }
+    for (bid, mp) in w.workshop.cached_missions {
+        if w.on == .Some(bid) && w.missions.page.is_some() { continue }
+        append_jump_missions(mut missions, bid, board_name_for(w, bid), mp)
+    }
+    let routes: Vec<screens.workshop.JumpRoute> = []
+    let personas: Vec<str> = []
+    for f in w.workshop.screen.learn.discovered {
+        if f.kind == "route" && !f.route.is_empty() {
+            let st = match f.status { .Proven { evidence, .. } => evidence.clone(), .Failed { why } => why.clone(), .Stale { why } => "Stale: $why", _ => "Candidate" }
+            routes.push(screens.workshop.JumpRoute { method: if f.method.is_empty() { "GET" } else { f.method.clone() }, route: f.route.clone(), status: st })
+        } else if f.kind == "persona" && !f.route.is_empty() {
+            let pname = f.key.strip_prefix("persona:") ?? f.route.clone()
+            if !pname.is_empty() && !personas.contains(pname) { personas.push(pname) }
+        }
+    }
+    for fl in w.workshop.screen.web.flows {
+        let short = workshop.flow_short_path(fl.url)
+        if !short.is_empty() && !routes.any({ r => r.method == fl.method && r.route == short }) {
+            routes.push(screens.workshop.JumpRoute { method: fl.method.clone(), route: short, status: if fl.status > 0 { "HTTP ${fl.status}" } else { fl.transport.clone() } })
+        }
+    }
+    let cur = w.workshop.screen.current_world()
+    let live_cur = cur is .Some(cw) && (cw.state is .Live)
+    let on_ws = w.side.on is .Workshop
+    let back_lbl = origin_breadcrumb(w)
+    screens.workshop.JumpContext {
+        on_workshop: on_ws, on_bridge: w.side.on is .Bridge, current_board: if w.side.on is .Board(id) { .Some(id) } else { .None }
+        can_back: on_ws && !back_lbl.is_empty(), back_label: back_lbl
+        has_target: w.workshop.screen.has_target(), is_web_surface: w.workshop.screen.surface is .Web
+        is_owned: w.workshop.screen.web.tier is .Owned, supports_chaos: w.workshop.screen.supports_chaos()
+        has_flows: !w.workshop.screen.web.flows.is_empty()
+        has_capsule: !w.workshop.screen.capsule.id.is_empty() || !w.workshop.screen.capsule.verdict.is_empty()
+        active_world_id: cur.map({ move cw => cw.id }), active_world_live: live_cur
+        boards, cards, missions, worlds: w.workshop.screen.worlds.clone(), routes, personas
+    }
+}
+
+fn Mac.open_jump(mut a: Mac, mut cmds: ui.Cmds<Msg>, initial: str = "") {
+    a.window.workshop.screen.bar_menu = .None
+    if a.window.workshop.screen.transient is .Jump { a.window.workshop.screen.transient = .None }
+    let ctx = a.window.jump_context()
+    a.window.workshop.jump.open_with(ctx, initial)
+    cmds.focus(a.window.workshop.jump.field_id())
+}
+
+priv fn Mac.ensure_workshop_route(mut a: Mac, retract: bool) {
+    if !(a.window.side.on is .Workshop) {
+        let origin: WorkshopOrigin = match a.window.side.on {
+            .Board(id) => .Board { id, name: board_name_for(a.window, id) }
+            _ => .Direct
+        }
+        a.window.capture_return_context(origin, retract)
+        a.window.side.on = .Workshop
+    }
+}
+
+priv fn Mac.execute_jump_action(mut a: Mac, action: screens.workshop.JumpAction, mut cmds: ui.Cmds<Msg>) {
+    if action is .FilterAgents {
+        a.open_jump(mut cmds, "agent")
+        return
+    }
+    a.window.workshop.jump.close()
+    match action {
+        .GoBoard { id } => a.on_side(.Go(.Board(id)), mut cmds)
+        .GoBridge => a.on_side(.Go(.Bridge), mut cmds)
+        .GoWorkshop => { a.ensure_workshop_route(false) }
+        .BackToOrigin => a.workshop_back(mut cmds)
+        .OpenAgent { board_id, card_id } => {
+            if a.window.side.on == .Board(board_id) && a.window.page.is_some() {
+                a.window.panel.open_agent(card_id)
+            } else {
+                a.window.heads(.Some(.Board(board_id)), .Some(.Agent(card_id)))
+            }
+        }
+        .TakeOverCard { board_id, card_id, compare_base } => a.window.start_take_over(card_id, compare_base, .Some(board_id))
+        .OpenMission { board_id, mission_id } => {
+            a.window.heads(.Some(.Board(board_id)), .Some(.Tab(.Chat)), .Some((board_id, mission_id)))
+        }
+        .ViewMissionProof { board_id, mission_id, title, stage, ac_id, capsule_id } => {
+            a.window.open_mission_proof(MissionProofRef { mission_id, title: title.clone(), stage: stage.clone(), ac_id: ac_id.clone(), capsule_id: capsule_id.clone(), board_hint: .Some(board_id) })
+        }
+        .SwitchWorld { id } => {
+            a.ensure_workshop_route(false)
+            a.window.workshop.screen.switch_to_world(id.clone())
+        }
+        .SplitPersona { persona } => {
+            a.ensure_workshop_route(false)
+            if !a.window.workshop.screen.split {
+                let p = std.text.lower(persona.trim())
+                if !p.is_empty() && !a.window.workshop.screen.web.url.is_empty() && a.window.workshop.screen.url_field_b.value.trim().is_empty() {
+                    let base_u = a.window.workshop.screen.web.url.clone()
+                    if base_u.contains("user=alice") {
+                        if (try base_u.find("user=alice")).ok() is .Some(i) {
+                            a.window.workshop.screen.url_field_b.set("${base_u[..i]}user=$p${base_u[i + 10..]}")
+                        }
+                    }
+                }
+                a.on_workshop(.ToggleSplit, mut cmds)
+            }
+        }
+        .InspectRoute { method, route } => {
+            a.ensure_workshop_route(false)
+            let matched: Option<workshop.FlowUnit> = a.window.workshop.screen.web.flows.find({ f => f.method == method && workshop.flow_short_path(f.url) == route })
+            if matched is .Some(fl) { a.window.workshop.screen.selected_flow = .Some(fl.id) }
+            let req: Option<workshop.RequestRecord> = match a.window.workshop.screen.web.ring.find_for_chain([route.clone()]) { .Some(r) => .Some(r), .None => a.window.workshop.screen.web.ring.latest() }
+            a.window.workshop.screen.web.xray = .Some(workshop.XrayMatch { hit: workshop.XrayHit { selector: "$method $route", chain: [route.clone()], tag: "route", text: route.clone() }, request: req, spans: workshop.correlate_spans(req, a.window.workshop.screen.web.spans) })
+            a.on_workshop(.SetInspector { tab: .Trace }, mut cmds)
+        }
+        .OpenUrl { url } => { a.ensure_workshop_route(false); a.on_workshop(.OpenTarget { target: url.clone() }, mut cmds) }
+        .OpenRepo { path } => { a.ensure_workshop_route(false); a.on_workshop(.OpenTarget { target: path.clone() }, mut cmds) }
+        .PickRepo => { a.ensure_workshop_route(false); a.on_workshop(.PickRepo, mut cmds) }
+        .OpenAddress => { a.ensure_workshop_route(false); a.on_workshop(.OpenTransient { what: .Address }, mut cmds) }
+        .DelayResponse { ms } => a.on_workshop(.DelaySelected { ms }, mut cmds)
+        .CompareWithBase => { a.ensure_workshop_route(false); a.on_workshop(.ToggleMultiverse, mut cmds) }
+        .ToggleTimeStrip => a.on_workshop(.ToggleTimeStrip, mut cmds)
+        .TogglePinMode => a.on_workshop(.TogglePinMode, mut cmds)
+        .ToggleHttpMode => a.on_workshop(.ToggleHttpMode, mut cmds)
+        .OpenInspector { tab } => { a.ensure_workshop_route(false); a.on_workshop(.SetInspector { tab }, mut cmds) }
+        .CloseSurface => a.on_workshop(.CloseStage, mut cmds)
+        .StopWorld { id } => a.on_workshop(.StopWorld { id: id.clone() }, mut cmds)
+        .FilterAgents => ()
+    }
+}
+
 fn Mac.on_workshop(mut a: Mac, move what: screens.workshop.In, mut cmds: ui.Cmds<Msg>) {
+    match what {
+        .BackToOrigin => { a.workshop_back(mut cmds); return }
+        .OpenTransient { what: .Jump } => { a.open_jump(mut cmds); return }
+        .JumpClose => { a.window.workshop.jump.close(); return }
+        .JumpMove { delta } => { a.window.workshop.jump.move_selection(delta); return }
+        .JumpPick { index } => {
+            if a.window.workshop.jump.picked(.Some(index)) is .Some(act) { a.execute_jump_action(act, mut cmds) }
+            return
+        }
+        .JumpField { what: .Change { change } } => {
+            let _ = a.window.workshop.jump.field.apply_change(change)
+            a.window.workshop.jump.refresh(a.window.jump_context())
+            return
+        }
+        .JumpField { what: .Submit } => {
+            a.window.workshop.jump.refresh(a.window.jump_context())
+            if a.window.workshop.jump.picked() is .Some(act) { a.execute_jump_action(act, mut cmds) }
+            else { a.window.workshop.jump.close() }
+            return
+        }
+        .JumpField { what: .Escape } => { a.window.workshop.jump.close(); return }
+        .JumpField { what: .Leave } => return
+        _ => ()
+    }
     let asked = ui.Cmds.new<screens.workshop.In>()
     a.window.workshop.screen.on(move what, mut asked)
     asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Workshop { what: move what } })) })
 }
 
-fn Mac.toggle_workshop(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
-    if a.window.side.on is .Workshop {
-        let back: sidebar.On = if a.window.workshop.before is .Nothing { .Bridge } else { a.window.workshop.before }
-        a.on_side(.Go(back), mut cmds)
-    } else {
-        a.window.workshop.before = a.window.side.on
-        a.on_side(.Go(.Workshop), mut cmds)
-    }
-}
-
-/// Starts Card "Take Over": switches to Workshop and requests the card's page to resolve its branch & worktree.
-fn Window.start_take_over(mut w: Window, card: base.Id<base.of.Card>) {
-    if !(w.side.on is .Workshop) { w.workshop.before = w.side.on }
-    w.workshop.taking_over = .Some(card)
-    w.side.on = .Workshop
-}
-
-/// Resolves a card's `(repo, worktree, branch)` from its `CardPage` + current `BoardPage` and boots its Owned World.
-fn Window.finish_take_over(mut w: Window, page: data.CardPage) {
-    if w.workshop.taking_over != .Some(page.card.id) { return }
-    w.workshop.taking_over = .None
-    let board: Option<data.Board> = if w.page is .Some(bp) && bp.0.board.id == page.card.board_id { .Some(bp.0.board.clone()) } else { .None }
-    let repo: str = if page.card.rex is .Some(x) && !x.value.repo_path.is_empty() { x.value.repo_path.clone() }
-        else if page.card.t3 is .Some(x) && !x.value.workspace_root.is_empty() { x.value.workspace_root.clone() }
-        else if board is .Some(b) && b.rex is .Some(x) && !x.value.repo_path.is_empty() { x.value.repo_path.clone() }
-        else if board is .Some(b) && b.t3 is .Some(x) && !x.value.workspace_root.is_empty() { x.value.workspace_root.clone() }
-        else if page.card.agent is .Some(a) && a.value.worktree_path is .Some(p) && !p.is_empty() { p.clone() }
-        else { "" }
-    if repo.is_empty() { return }
-    let worktree: str = if page.card.agent is .Some(a) && a.value.worktree_path is .Some(p) && !p.is_empty() { p.clone() } else { repo.clone() }
-    let branch: str = if page.card.agent is .Some(a) && a.value.branch is .Some(b) && !b.is_empty() { b.clone() }
-        else if page.card.rex is .Some(x) && !x.value.base_branch.is_empty() { x.value.base_branch.clone() }
-        else if page.card.t3 is .Some(x) && !x.value.base_branch.is_empty() { x.value.base_branch.clone() }
-        else if board is .Some(b) && b.rex is .Some(x) && !x.value.base_branch.is_empty() { x.value.base_branch.clone() }
-        else if board is .Some(b) && b.t3 is .Some(x) && !x.value.base_branch.is_empty() { x.value.base_branch.clone() }
-        else { "main" }
-    let id = data.WorldId.new("w-card-${base.first_chars(page.card.id.text(), 8)}")
-    w.workshop.screen.take_over(id, repo, worktree, branch)
-    w.asked += 1
-}
-
-/// Optional repo boot recipe file (`clawban-workshop.json`) read when booting a local worktree.
-@derive(std.Json, Eq)
-priv struct RepoRecipe { steps: Vec<data.BootStep> = [] }
-
-priv fn load_repo_steps(repo: str) -> Vec<data.BootStep> needs { std.sys.Fs } {
-    let raw: Option<str> = try std.sys.Fs.read_text(std.path.join(repo, "clawban-workshop.json"))
-    if raw is .Some(text) {
-        if (try std.json.decode<RepoRecipe>(text)) is .Ok(recipe) && !recipe.steps.is_empty() {
-            return recipe.steps
-        }
-    }
-    [data.BootStep { name: "dev-server", command: "/usr/bin/python3", args: ["server.py"], cwd: "", ready_path: "/" }]
-}
-
-/// Tears down any active Multiverse session (emitting `.StopMultiverse`) and closes all 3 `ShellStage` slots (A/B/C).
+/// Detaches native `WKWebView` slots (and closes any active Compare session stopping ONLY Compare-created Worlds).
+/// NEVER stops pre-existing live Worlds!
 priv fn Mac.teardown_workshop_stages(mut a: Mac, host: Option<u64>) needs { shell.Stages } {
     if a.window.workshop.screen.multiverse.active {
-        let wids: Vec<data.WorldId> = [data.WorldId.new(w.id) for w in a.window.workshop.screen.multiverse.worlds]
+        let wids: Vec<data.WorldId> = [data.WorldId.new(wid) for wid in std.mem.replace(mut a.window.workshop.screen.compare_created_worlds, [])]
         let run_id = a.window.workshop.screen.multiverse.run_id.clone()
         let _ = a.window.workshop.screen.multiverse.close()
-        if !wids.is_empty() { a.window.orders.push(.Workshop(.StopMultiverse { run_id, world_ids: wids })) }
+        a.window.workshop.screen.layout = .Single
+        a.window.workshop.screen.split = false
+        a.window.orders.push(.Workshop(.StopMultiverse { run_id, world_ids: wids }))
     }
     if host is .Some(h) {
         provide { WkStage(h, WORKSHOP_SLOT, "") } { a.window.workshop.screen.web.close_live() }
         provide { WkStage(h, WORKSHOP_SLOT_B, "") } { a.window.workshop.screen.web_b.close_live() }
         shell.Stages.close(h, WORKSHOP_SLOT_C)
     }
+    a.window.workshop.screen.auto_opened_url = ""
     a.window.workshop.open_host = .None
 }
 
@@ -193,6 +732,15 @@ priv fn Mac.teardown_workshop_stages(mut a: Mac, host: Option<u64>) needs { shel
 /// Returns `true` when stage state changed and the window needs a fresh frame.
 fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages, ui.WindowHost, std.sys.Fs, std.sys.Random, outside.Hashes } {
     let changed = false
+    if a.window.workshop.pending_wt_probe.take() is .Some(probe) {
+        let br = read_worktree_head_ref(probe.worktree)
+        if br.is_empty() {
+            a.window.workshop.screen.url_error = "Cannot Take Over \"${probe.title}\": this card has no branch or PR head ref yet. Start an agent or open a branch from Jump (⌘K)."
+        } else {
+            a.window.launch_resolved_take_over(TakeOverTarget { id: probe.id, repo: probe.repo, worktree: probe.worktree, branch: br, title: probe.title, compare_base: probe.compare_base })
+        }
+        changed = true
+    }
     let active = a.open && a.window.side.on is .Workshop
     let now_ms = ui.WindowHost.now_ns() / 1_000_000
     if active {
@@ -267,85 +815,73 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
                 }
                 .PickRepo => a.asks.push(.PickFolder { win: .Main })
                 .LoadRepoRecipe { repo } => {
-                    let steps = load_repo_steps(repo)
-                    let root = std.path.parent(repo) ?? repo.clone()
-                    let id = data.WorldId.new("w-local-1")
-                    if a.window.workshop.screen.approved_repos.contains(repo) {
-                        a.window.workshop.screen.active_world = .Some(id.clone())
-                        a.window.workshop.screen.pending_worktree_root = root.clone()
-                        a.window.workshop.screen.last_boot_steps = steps.clone()
-                        a.window.orders.push(.Workshop(.BootWorld { id, repo: repo.clone(), worktree: repo.clone(), worktree_root: root, steps, approved: true }))
-                    } else {
-                        a.window.workshop.screen.prompt_approval(id, repo, repo, root, steps)
+                    match load_repo_steps(repo) {
+                        .Ok(.Some(steps)) => {
+                            let root = std.path.parent(repo) ?? repo.clone()
+                            let id = data.WorldId.new("w-local-1")
+                            a.window.workshop.screen.missing_recipe_repo = ""
+                            if a.window.workshop.screen.approved_repos.contains(repo) {
+                                a.window.workshop.screen.active_world = .Some(id.clone())
+                                a.window.workshop.screen.pending_worktree_root = root.clone()
+                                a.window.workshop.screen.last_boot_steps = steps.clone()
+                                a.window.orders.push(.Workshop(.BootWorld { id, repo: repo.clone(), worktree: repo.clone(), worktree_root: root, steps, approved: true }))
+                            } else {
+                                a.window.workshop.screen.prompt_approval(id, repo, repo, root, steps)
+                            }
+                        }
+                        .Ok(.None) => {
+                            a.window.workshop.screen.missing_recipe_repo = repo.clone()
+                            a.window.workshop.screen.url_error = "No boot recipe found in $repo. Add clawban-workshop.json or .clawban/workshop.json, or paste a running URL."
+                        }
+                        .Err(why) => {
+                            a.window.workshop.screen.missing_recipe_repo = repo.clone()
+                            a.window.workshop.screen.url_error = "No boot recipe found: $why"
+                        }
                     }
                     changed = true
                 }
                 .TakeOverWorld { id, repo, worktree, branch } => {
-                    let steps = load_repo_steps(worktree)
-                    let root = std.path.parent(worktree) ?? worktree.clone()
-                    a.window.workshop.screen.active_world = .Some(id.clone())
-                    a.window.workshop.screen.pending_worktree_root = root.clone()
-                    a.window.workshop.screen.last_boot_steps = steps.clone()
-                    if a.window.workshop.screen.approved_repos.contains(repo) {
-                        a.window.orders.push(.Workshop(.BootWorld { id: id.clone(), repo: repo.clone(), worktree: worktree.clone(), worktree_root: root, steps, approved: true, branch: branch.clone() }))
-                    } else {
-                        a.window.workshop.screen.prompt_approval(id, repo, worktree, root, steps)
+                    match load_repo_steps(repo, worktree) {
+                        .Ok(.Some(steps)) => {
+                            let root = std.path.parent(worktree) ?? worktree.clone()
+                            a.window.workshop.screen.missing_recipe_repo = ""
+                            a.window.workshop.screen.active_world = .Some(id.clone())
+                            a.window.workshop.screen.pending_worktree_root = root.clone()
+                            a.window.workshop.screen.last_boot_steps = steps.clone()
+                            if a.window.workshop.screen.approved_repos.contains(repo) {
+                                a.window.orders.push(.Workshop(.BootWorld { id: id.clone(), repo: repo.clone(), worktree: worktree.clone(), worktree_root: root, steps, approved: true, branch: branch.clone() }))
+                            } else {
+                                a.window.workshop.screen.prompt_approval(id, repo, worktree, root, steps)
+                            }
+                        }
+                        .Ok(.None) => {
+                            a.window.workshop.screen.missing_recipe_repo = repo.clone()
+                            a.window.workshop.screen.url_error = "No boot recipe found in $repo. Add clawban-workshop.json or .clawban/workshop.json, or paste a running URL."
+                        }
+                        .Err(why) => {
+                            a.window.workshop.screen.missing_recipe_repo = repo.clone()
+                            a.window.workshop.screen.url_error = "No boot recipe found: $why"
+                        }
                     }
                     changed = true
                 }
-                .BootWorld { id, repo, worktree, worktree_root, steps, approved, branch } => {
-                    a.window.orders.push(.Workshop(.BootWorld { id: id.clone(), repo: repo.clone(), worktree: worktree.clone(), worktree_root: worktree_root.clone(), steps: steps.clone(), approved, branch: branch.clone() }))
-                    changed = true
-                }
+                .BootWorld { id, repo, worktree, worktree_root, steps, approved, branch } => { a.window.orders.push(.Workshop(.BootWorld { id: id.clone(), repo: repo.clone(), worktree: worktree.clone(), worktree_root: worktree_root.clone(), steps: steps.clone(), approved, branch: branch.clone() })); changed = true }
                 .ApproveAndBoot { id, repo, worktree, worktree_root, steps, branch } => {
                     a.window.orders.push(.Workshop(.ApproveRepo { repo: repo.clone(), commands: steps.clone() }))
                     a.window.orders.push(.Workshop(.BootWorld { id: id.clone(), repo: repo.clone(), worktree: worktree.clone(), worktree_root: worktree_root.clone(), steps: steps.clone(), approved: true, branch: branch.clone() }))
                     changed = true
                 }
-                .CancelWorld { id } => {
-                    a.window.orders.push(.Workshop(.CancelWorld { id: id.clone() }))
-                    changed = true
-                }
-                .StopWorld { id } => {
-                    a.window.orders.push(.Workshop(.StopWorld { id: id.clone() }))
-                    changed = true
-                }
-                .RebuildGraph => {
-                    a.window.orders.push(.Workshop(.RebuildGraph))
-                    changed = true
-                }
-                .StartLearn { repo, extra_routes } => {
-                    a.window.orders.push(.Workshop(.StartLearn { repo: repo.clone(), extra_routes: extra_routes.clone() }))
-                    changed = true
-                }
-                .ProbeLearn { world_id } => {
-                    a.window.orders.push(.Workshop(.ProbeLearn { world_id: world_id.clone() }))
-                    changed = true
-                }
-                .MergeLearn { expected_head, expected_source, snapshot_name } => {
-                    a.window.orders.push(.Workshop(.MergeLearn { expected_head, expected_source, snapshot_name: snapshot_name.clone() }))
-                    changed = true
-                }
-                .QuerySnapshot { snapshot } => {
-                    a.window.orders.push(.Workshop(.QuerySnapshot { snapshot: snapshot.clone() }))
-                    changed = true
-                }
-                .CheckLearnStaleness => {
-                    a.window.orders.push(.Workshop(.CheckLearnStaleness))
-                    changed = true
-                }
-                .ExportLearnRecipe => {
-                    a.window.orders.push(.Workshop(.ExportLearnRecipe))
-                    changed = true
-                }
-                .FreezeCapsule { id, repo, commit, persona, start_route, anchor, schedule_json, assertion_name, expected } => {
-                    a.window.orders.push(.Workshop(.FreezeCapsule { id: id.clone(), repo: repo.clone(), commit: commit.clone(), persona: persona.clone(), start_route: start_route.clone(), anchor: anchor.clone(), schedule_json: schedule_json.clone(), assertion_name: assertion_name.clone(), expected: expected.clone() }))
-                    changed = true
-                }
-                .RunCapsule { repo, base_ref, head_ref, tamper_check } => {
-                    a.window.orders.push(.Workshop(.RunCapsule { repo: repo.clone(), base_ref: base_ref.clone(), head_ref: head_ref.clone(), tamper_check: tamper_check.clone() }))
-                    changed = true
-                }
+                .CancelWorld { id } => { a.window.orders.push(.Workshop(.CancelWorld { id: id.clone() })); changed = true }
+                .StopWorld { id } => { a.window.orders.push(.Workshop(.StopWorld { id: id.clone() })); changed = true }
+                .RebuildGraph => { a.window.orders.push(.Workshop(.RebuildGraph)); changed = true }
+                .StartLearn { repo, extra_routes } => { a.window.orders.push(.Workshop(.StartLearn { repo: repo.clone(), extra_routes: extra_routes.clone() })); changed = true }
+                .ProbeLearn { world_id } => { a.window.orders.push(.Workshop(.ProbeLearn { world_id: world_id.clone() })); changed = true }
+                .MergeLearn { expected_head, expected_source, snapshot_name } => { a.window.orders.push(.Workshop(.MergeLearn { expected_head, expected_source, snapshot_name: snapshot_name.clone() })); changed = true }
+                .QuerySnapshot { snapshot } => { a.window.orders.push(.Workshop(.QuerySnapshot { snapshot: snapshot.clone() })); changed = true }
+                .CheckLearnStaleness => { a.window.orders.push(.Workshop(.CheckLearnStaleness)); changed = true }
+                .ExportLearnRecipe => { a.window.orders.push(.Workshop(.ExportLearnRecipe)); changed = true }
+                .FreezeCapsule { id, repo, commit, persona, start_route, anchor, schedule_json, assertion_name, expected } => { a.window.orders.push(.Workshop(.FreezeCapsule { id: id.clone(), repo: repo.clone(), commit: commit.clone(), persona: persona.clone(), start_route: start_route.clone(), anchor: anchor.clone(), schedule_json: schedule_json.clone(), assertion_name: assertion_name.clone(), expected: expected.clone() })); changed = true }
+                .RunCapsule { repo, base_ref, head_ref, tamper_check } => { a.window.orders.push(.Workshop(.RunCapsule { repo: repo.clone(), base_ref: base_ref.clone(), head_ref: head_ref.clone(), tamper_check: tamper_check.clone() })); changed = true }
                 .DispatchFencedPin { pin } => {
                     let fenced = a.window.workshop.last_fenced.clone() ?? redact.fence_dom("anchor=${pin.primary_anchor} crop=${pin.crop_ref}\n${pin.fenced_preview}", (try std.Uuid.v4()).ok() ?? fallback_uuid(), keys.Redactor.new(), 2048)
                     let payload = format_captain_pin_dispatch(pin, fenced)

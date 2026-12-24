@@ -240,3 +240,335 @@ test "leaving Workshop tab or clicking Close emits StopMultiverse and closes all
         shell.Stages.close_all()
     }
 }
+
+test "Take Over preserves board-level repo fallback, retracts sidebar + Captain, reuses live World, and Back restores exact card without stopping Worlds" {
+    let host: u64 = 104
+    provide { shell.Stages, ui.WindowHost, std.sys.Host, outside.CommonCrypto, outside.AppleHashes } {
+        let r = rig()
+        let b_id = number<base.of.Board>(1)
+        let c_id = number<base.of.Card>(31)
+        let col_id = number<base.of.Column>(11)
+        // Board has repo_path configured; Card has NO card-specific rex/t3 repo and NO worktree_path, only explicit agent branch!
+        let card_rec = data.Card {
+            id: c_id, board_id: b_id, column_id: col_id, title: "Fix Stale Refetch", sort_order: json.Order {}, created_at: base.Moment { ms: 0 }, updated_at: base.Moment { ms: 0 }
+            agent: .Some(json.keep(data.Agent {
+                thread_id: base.TextId<base.of.Thread> { text: "th-31" }, status: .Completed, started_at: base.Moment { ms: 0 }
+                branch: .Some("feat/fix-refetch")
+            }))
+        }
+        let row = data.CardRow { id: c_id, board: b_id, column: col_id, order: json.Order {}, title: "Fix Stale Refetch", agent: .Some(.Completed), branch: .Some("feat/fix-refetch") }
+        r.page(boards(1))
+        let bpage = data.BoardPage {
+            board: data.Board {
+                id: b_id, name: "Harbour", sort_order: json.Order {}, created_at: base.Moment { ms: 0 }
+                columns: [json.keep(data.Column { id: col_id, name: "Doing", role: .InProgress })]
+                rex: .Some(json.keep(data.RexWorkspace { repo_path: "/repo/harbour", repo_title: "Harbour", base_branch: "main" }))
+            }
+            cards: [row.clone()]
+        }
+        r.came(.Page { it: data.Held { read: .Board(b_id), revision: 2, page: .Board(bpage.clone()) } })
+        // Open Captain panel and verify sidebar is visible BEFORE Take Over.
+        r.hear(.Captain)
+        assert !r.a.window.side.hidden && r.a.window.panel.left.open
+
+        // Click Take Over -> sidebar + Captain retract immediately, origin breadcrumb shows Board · Card, w.page clears!
+        r.hear(.Cards { what: .Board(.Picked { id: c_id.text(), what: .Press { what: .TakeOver } }) })
+        assert r.a.window.side.on is .Workshop
+        assert r.a.window.side.hidden && !r.a.window.panel.left.open
+        assert r.a.window.page is .None
+        std.test.assert_eq("crumb", origin_breadcrumb(r.a.window), "Harbour / Fix Stale Refetch")
+        assert r.says("Harbour / Fix Stale Refetch")
+
+        // Deliver CardPage AFTER w.page cleared -> STILL resolves board-level repo `/repo/harbour` + explicit branch `feat/fix-refetch`!
+        r.came(.Page { it: data.Held { read: .Card(c_id), revision: 3, page: .Card(data.CardPage { card: card_rec.clone(), row: row.clone() }) } })
+        assert r.a.window.workshop.screen.outs.any({ o => o is .TakeOverWorld { repo: "/repo/harbour", worktree: "/repo/harbour", branch: "feat/fix-refetch", .. } })
+
+        // Mark World Live -> shows transient hint "Hold ⌥ to inspect anything" once live!
+        let wid = data.WorldId.new("w-card-live")
+        let tok = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        r.came(.Page { it: data.Held { read: .Workshop, revision: 4, page: .Own(.Workshop(data.WorkshopPage {
+            health: .Running { pid: 5001, restarts: 0 }
+            worlds: [data.WorldSummary {
+                id: wid.clone(), repo: "/repo/harbour", worktree: "/repo/harbour", branch: "feat/fix-refetch"
+                state: .Live, url: "http://127.0.0.1:44100", front_door_port: 44100, auth_token: tok
+            }]
+        })) } })
+        assert r.a.sync_workshop(.Some(host))
+        r.hear(.WorkshopTick)
+        assert r.says("Hold") && r.says("to inspect anything")
+
+        // Back (via World Bar breadcrumb or ⌥⌘W) restores exact Board, Card, sidebar, and Captain WITHOUT emitting StopWorld!
+        r.a.window.orders.clear()
+        r.hear(.Workshop { what: .BackToOrigin })
+        assert r.a.sync_workshop(.Some(host))
+        assert r.a.window.side.on == .Board(b_id)
+        assert !r.a.window.side.hidden && r.a.window.panel.left.open
+        assert r.a.window.cards.find == .Some(c_id)
+        assert !r.a.window.orders.any({ o => o is .Workshop(.StopWorld { .. }) })
+
+        // Taking Over the same card again REUSES the already-live World instead of booting a duplicate!
+        r.came(.Page { it: data.Held { read: .Board(b_id), revision: 5, page: .Board(bpage) } })
+        r.a.window.workshop.screen.outs.clear()
+        r.hear(.Cards { what: .Board(.Picked { id: c_id.text(), what: .Press { what: .TakeOver } }) })
+        r.came(.Page { it: data.Held { read: .Card(c_id), revision: 6, page: .Card(data.CardPage { card: card_rec, row }) } })
+        assert !r.a.window.workshop.screen.outs.any({ o => o is .TakeOverWorld { .. } })
+        assert r.a.window.workshop.screen.outs.any({ o => o is .OpenOwned { url: "http://127.0.0.1:44100", .. } })
+        shell.Stages.close_all()
+    }
+}
+
+test "Take Over NEVER silently falls back to main or base_branch when card has no branch/PR ref; resolves PR head ref cleanly" {
+    let r = rig()
+    let b_id = number<base.of.Board>(1)
+    let c_no_branch = number<base.of.Card>(41)
+    let c_pr_only = number<base.of.Card>(42)
+    let col_id = number<base.of.Column>(11)
+    r.page(boards(1))
+    let row_no_br = data.CardRow { id: c_no_branch, board: b_id, column: col_id, order: json.Order {}, title: "Unstarted Idea" }
+    let row_pr = data.CardRow {
+        id: c_pr_only, board: b_id, column: col_id, order: json.Order {}, title: "Fix PR #412"
+        pulls: [data.Pull { number: 412, title: "Fix checkout race", url: "https://github.com/org/repo/pull/412", state: .Open, checks: .Passing, review: .None, branch: .Some("feat/pr-412") }]
+    }
+    let bpage = data.BoardPage {
+        board: data.Board {
+            id: b_id, name: "Harbour", sort_order: json.Order {}, created_at: base.Moment { ms: 0 }
+            columns: [json.keep(data.Column { id: col_id, name: "To Do", role: .Todo })]
+            t3: .Some(json.keep(data.T3Workspace { project_id: base.TextId { text: "p1" }, project_title: "Harbour", workspace_root: "/repo/t3-harbour", base_branch: "main" }))
+        }
+        cards: [row_no_br.clone(), row_pr.clone()]
+    }
+    r.came(.Page { it: data.Held { read: .Board(b_id), revision: 2, page: .Board(bpage.clone()) } })
+
+    // 1. Card with NO agent branch and NO PR head ref -> MUST NOT boot `main`! Surfaces clear error + warning toast.
+    r.hear(.Cards { what: .Board(.Picked { id: c_no_branch.text(), what: .Press { what: .TakeOver } }) })
+    let card_no_br = data.Card { id: c_no_branch, board_id: b_id, column_id: col_id, title: "Unstarted Idea", sort_order: json.Order {}, created_at: base.Moment { ms: 0 }, updated_at: base.Moment { ms: 0 } }
+    r.came(.Page { it: data.Held { read: .Card(c_no_branch), revision: 3, page: .Card(data.CardPage { card: card_no_br, row: row_no_br }) } })
+    assert !r.a.window.workshop.screen.outs.any({ o => o is .TakeOverWorld { .. } })
+    assert r.says("has no agent branch or PR head ref yet") && r.says("Card has no branch yet")
+
+    // Back still restores board & sidebar cleanly!
+    r.hear(.Do { it: .Back })
+    assert r.a.window.side.on == .Board(b_id) && !r.a.window.side.hidden
+    r.came(.Page { it: data.Held { read: .Board(b_id), revision: 4, page: .Board(bpage) } })
+
+    // 2. Card with NO agent, ONLY PR #412 head ref `feat/pr-412` -> resolves `feat/pr-412` cleanly via board t3 workspace_root!
+    r.hear(.Cards { what: .Board(.Picked { id: c_pr_only.text(), what: .Press { what: .TakeOver } }) })
+    let card_pr = data.Card { id: c_pr_only, board_id: b_id, column_id: col_id, title: "Fix PR #412", sort_order: json.Order {}, created_at: base.Moment { ms: 0 }, updated_at: base.Moment { ms: 0 } }
+    r.came(.Page { it: data.Held { read: .Card(c_pr_only), revision: 5, page: .Card(data.CardPage { card: card_pr, row: row_pr }) } })
+    assert r.a.window.workshop.screen.outs.any({ o => o is .TakeOverWorld { repo: "/repo/t3-harbour", branch: "feat/pr-412", .. } })
+
+    // 3. Explicit worktree HEAD helper resolves real git branch without falling back to main.
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "ws-wt-head")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let wt = dir.join("wt")?
+        std.sys.Fs.make_dir_all(std.path.join(wt, ".git"))?
+        std.sys.write_text(std.path.join(std.path.join(wt, ".git"), "HEAD"), "ref: refs/heads/feat/wt-head\n")?
+        assert read_worktree_head_ref(wt) == "feat/wt-head"
+    }
+}
+
+test "No blind python3 server.py fallback: missing recipe surfaces plain-English prompt, .clawban/workshop.json loads cleanly" {
+    let host: u64 = 105
+    provide { shell.Stages, ui.WindowHost, std.sys.Host, outside.CommonCrypto, outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "ws-recipe")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let empty_repo = dir.join("no-recipe")?
+        std.sys.Fs.make_dir_all(empty_repo)?
+
+        let r = rig()
+        r.hear(.Side { what: .Go(.Workshop) })
+        r.a.window.workshop.screen.outs.push(.LoadRepoRecipe { repo: empty_repo.clone() })
+        assert r.a.sync_workshop(.Some(host))
+        r.hear(.WorkshopTick)
+        assert r.a.window.workshop.screen.missing_recipe_repo == empty_repo
+        assert r.says("No boot recipe found")
+        assert !r.a.window.orders.any({ o => o is .Workshop(.BootWorld { .. }) })
+        assert r.a.window.workshop.screen.pending_approval.is_none()
+
+        // Now add `.clawban/workshop.json` -> loads recipe cleanly without python3 fallback!
+        let dot_clawban = std.path.join(empty_repo, ".clawban")
+        std.sys.Fs.make_dir_all(dot_clawban)?
+        std.sys.write_text(std.path.join(dot_clawban, "workshop.json"), "{\"steps\":[{\"name\":\"app\",\"command\":\"/bin/echo\",\"args\":[\"ready\"],\"cwd\":\"\",\"ready_path\":\"/\"}]}")?
+        r.a.window.workshop.screen.outs.push(.LoadRepoRecipe { repo: empty_repo.clone() })
+        assert r.a.sync_workshop(.Some(host))
+        assert r.a.window.workshop.screen.missing_recipe_repo.is_empty()
+        assert r.a.window.workshop.screen.pending_approval is .Some(ap) && ap.commands.len() == 1 && ap.commands[0].command == "/bin/echo"
+        shell.Stages.close_all()
+    }
+}
+
+test "Close Surface keeps pre-existing Worlds alive; Compare stops ONLY Compare-created Worlds; Stop World is explicit" {
+    let host: u64 = 106
+    provide { shell.Stages, ui.WindowHost, std.sys.Host, outside.CommonCrypto, outside.AppleHashes } {
+        let r = rig()
+        r.hear(.Side { what: .Go(.Workshop) })
+        let existing_id = data.WorldId.new("w-existing")
+        r.came(.Page { it: data.Held { read: .Workshop, revision: 1, page: .Own(.Workshop(data.WorkshopPage {
+            health: .Running { pid: 5200, restarts: 0 }
+            worlds: [data.WorldSummary {
+                id: existing_id.clone(), repo: "/work/demo", worktree: "/work/demo", branch: "feat/existing"
+                state: .Live, url: "http://127.0.0.1:45100", front_door_port: 45100, auth_token: "tok-ex"
+            }]
+        })) } })
+        assert r.a.sync_workshop(.Some(host))
+
+        // Open Compare with 1 pre-existing live World (`w-existing`) + 1 Compare-created World (`w-cmp-base`).
+        r.hear(.Workshop { what: .OpenMultiverse { worlds: [
+            ("w-existing", "feat/existing", "http://127.0.0.1:45100", "tok-ex")
+            ("w-cmp-base", "main", "http://127.0.0.1:45101", "tok-base")
+        ] } })
+        assert r.a.sync_workshop(.Some(host))
+        r.a.window.orders.clear()
+
+        // Closing Compare MUST stop ONLY `w-cmp-base`, NEVER `w-existing`!
+        r.hear(.Workshop { what: .CloseMultiverse })
+        assert r.a.sync_workshop(.Some(host))
+        assert r.a.window.orders.any({ o => o is .Workshop(.StopMultiverse { world_ids, .. }) && world_ids == [data.WorldId.new("w-cmp-base")] })
+
+        // Close Surface closes WebView only — NEVER emits StopWorld for `w-existing`!
+        r.a.window.orders.clear()
+        r.hear(.Workshop { what: .CloseStage })
+        assert r.a.sync_workshop(.Some(host))
+        assert !r.a.window.orders.any({ o => o is .Workshop(.StopWorld { .. }) })
+
+        // Explicit Stop World emits StopWorld for `w-existing`.
+        r.hear(.Workshop { what: .StopWorld { id: existing_id.clone() } })
+        assert r.a.sync_workshop(.Some(host))
+        assert r.a.window.orders.any({ o => o is .Workshop(.StopWorld { id }) && id == existing_id })
+        shell.Stages.close_all()
+    }
+}
+
+test "Mission View Proof jumps directly to Workshop Proof Inspector focused on Capsule/AC and Back restores exact Mission & AC" {
+    let r = rig()
+    let b_id = number<base.of.Board>(1)
+    let m_id = number<base.of.Mission>(90)
+    r.page(boards(1))
+    r.board(1)
+    let mpage = screens.missions.made_up_missions()
+    mpage.missions[1].mission.id = m_id
+    mpage.missions[1].mission.title = "Checkout Race Fix"
+    mpage.missions[1].mission.acceptance = [json.keep(data.Acceptance {
+        id: "AC-2", stage_tag: "S1", text: "Single order row on double click", proof_signal: "capsule"
+        status: .Passing, capsule_id: .Some("cap-checkout-2"), capsule_check_digest: .Some("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+        capsule_verdict: .Some(data.CapsuleVerdict { verdict: .Passed, base_red: 3, head_green: 3, base_sha: "aaaa111", head_sha: "bbbb222", check_digest: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" })
+    })]
+    r.missions(1, mpage)
+    assert !r.a.window.side.hidden && r.a.window.panel.left.open
+
+    // Click Mission View Proof on AC-2 -> Workshop opens Inspector.Proof on cap-checkout-2 with retracted sidebar + Captain!
+    r.hear(.Missions { what: .Wish(.ViewProof { mission: m_id, title: "Checkout Race Fix", stage: "S1", ac_id: "AC-2", capsule_id: "cap-checkout-2" }) })
+    assert r.a.window.side.on is .Workshop
+    assert r.a.window.side.hidden && !r.a.window.panel.left.open
+    assert r.a.window.workshop.screen.inspector == .Proof
+    assert r.a.window.workshop.screen.focused_capsule_id == "cap-checkout-2"
+    assert r.says("Checkout Race Fix / AC-2") && r.says("Passed on the current commit")
+
+    // Back returns to Board 1, restores sidebar + Captain panel open, restores Mission tab + AC-2 focus!
+    r.hear(.Workshop { what: .BackToOrigin })
+    assert r.a.window.side.on == .Board(b_id)
+    assert !r.a.window.side.hidden && r.a.window.panel.left.open
+    assert r.a.window.missions.goal == .Some((b_id, m_id))
+    assert r.a.window.missions.screen.focused_ac == "AC-2" && r.a.window.missions.screen.focused_stage == "S1"
+}
+
+test "Universal ⌘K Jump searches Find Agent, PR numbers, Worlds/branches, personas, routes, stale proofs, boards, URLs, and capability-gated actions" {
+    let r = rig()
+    let b1 = number<base.of.Board>(1)
+    let b2 = number<base.of.Board>(2)
+    let c_agent = number<base.of.Card>(51)
+    let m_id = number<base.of.Mission>(91)
+    let col_id = number<base.of.Column>(11)
+    r.page(boards(2))
+    r.came(.Page { it: data.Held { read: .Board(b1), revision: 2, page: .Board(data.BoardPage {
+        board: data.Board {
+            id: b1, name: "Storefront", sort_order: json.Order {}, created_at: base.Moment { ms: 0 }
+            columns: [json.keep(data.Column { id: col_id, name: "Doing", role: .InProgress })]
+            rex: .Some(json.keep(data.RexWorkspace { repo_path: "/repo/store", repo_title: "Storefront", base_branch: "main" }))
+        }
+        cards: [data.CardRow {
+            id: c_agent, board: b1, column: col_id, order: json.Order {}, title: "Fix Checkout Timeout"
+            agent: .Some(.Completed), thread: .Some(base.TextId { text: "th-51" }), branch: .Some("feat/checkout")
+            pulls: [data.Pull { number: 412, title: "Fix timeout", url: "https://github.com/org/repo/pull/412", state: .Open, checks: .Passing, review: .None, branch: .Some("feat/checkout") }]
+        }]
+    }) } })
+    let mpage = screens.missions.made_up_missions()
+    mpage.missions[1].mission.id = m_id
+    mpage.missions[1].mission.title = "Payments Hardening"
+    mpage.missions[1].mission.acceptance = [json.keep(data.Acceptance { id: "AC-3", stage_tag: "S2", text: "Idempotent webhook", proof_signal: "capsule", status: .Passing, capsule_id: .Some("cap-wh-3") })]
+    mpage.missions[1].stale.insert("AC-3", "2 commits behind")
+    r.missions(1, mpage)
+
+    // Populate Workshop live World + learned routes + flows.
+    r.came(.Page { it: data.Held { read: .Workshop, revision: 3, page: .Own(.Workshop(data.WorkshopPage {
+        health: .Running { pid: 6001, restarts: 0 }
+        worlds: [data.WorldSummary { id: data.WorldId.new("w-main"), repo: "/repo/store", worktree: "/repo/store", branch: "main", state: .Live, url: "http://127.0.0.1:46100", front_door_port: 46100, auth_token: "tok-m" }]
+        learn: data.LearnState { repo: "/repo/store", discovered: [data.LearnFact { key: "route:POST:/api/order", kind: "route", method: "POST", route: "/api/order", status: .Proven { when: "now", evidence: "HTTP 200" } }] }
+    })) } })
+    r.a.window.workshop.screen.web.url = "http://127.0.0.1:46100/login?user=alice"
+    r.a.window.workshop.screen.web.status = .Ready
+
+    // 1. Open Universal Jump via ⌘K (Command.FindAgent) from a Board!
+    r.hear(.Do { it: .FindAgent })
+    assert r.a.window.workshop.jump.open && r.says("Find Agent") && r.a.window.workshop.jump.items.len() <= 5
+
+    // 2. Typed query `412` -> PR #412 Take Over.
+    r.a.window.workshop.jump.field.set("412")
+    r.a.window.workshop.jump.refresh(r.a.window.jump_context())
+    assert r.a.window.workshop.jump.items.any({ it => it.title.contains("Take Over PR #412") && it.action is .TakeOverCard { card_id, .. } && card_id == c_agent })
+
+    // 3. Typed query `main` -> Switch World: main.
+    r.a.window.workshop.jump.field.set("main")
+    r.a.window.workshop.jump.refresh(r.a.window.jump_context())
+    assert r.a.window.workshop.jump.items.any({ it => it.title.contains("Switch World: main") && it.action is .SwitchWorld { .. } })
+
+    // 4. Typed query `bob` -> Split Persona: Bob (Web surface).
+    r.a.window.workshop.jump.field.set("bob")
+    r.a.window.workshop.jump.refresh(r.a.window.jump_context())
+    assert r.a.window.workshop.jump.items.any({ it => it.title.contains("Split Persona: Bob") && it.action is .SplitPersona { .. } })
+
+    // 5. Typed query `/api/order` -> Inspect POST /api/order.
+    r.a.window.workshop.jump.field.set("/api/order")
+    r.a.window.workshop.jump.refresh(r.a.window.jump_context())
+    assert r.a.window.workshop.jump.items.any({ it => it.title.contains("Inspect POST /api/order") && it.action is .InspectRoute { .. } })
+
+    // 6. Typed query `stale` -> View stale proof for AC-3.
+    r.a.window.workshop.jump.field.set("stale")
+    r.a.window.workshop.jump.refresh(r.a.window.jump_context())
+    assert r.a.window.workshop.jump.items.any({ it => it.title.contains("View stale proof") && it.action is .ViewMissionProof { ac_id: "AC-3", .. } })
+
+    // 7. Typed query `agent` -> Find Agent lists Fix Checkout Timeout and opens agent chat!
+    r.a.window.workshop.jump.field.set("agent")
+    r.a.window.workshop.jump.refresh(r.a.window.jump_context())
+    assert r.a.window.workshop.jump.items.any({ it => it.title.contains("Agent: Fix Checkout Timeout") && it.action is .OpenAgent { card_id, .. } && card_id == c_agent })
+
+    // 8. Pasted URL -> Open in Workshop!
+    r.a.window.workshop.jump.field.set("https://example.com/checkout")
+    r.a.window.workshop.jump.refresh(r.a.window.jump_context())
+    assert r.a.window.workshop.jump.items[0].action == .OpenUrl { url: "https://example.com/checkout" }
+    r.hear(.Workshop { what: .JumpPick { index: 0 } })
+    assert !r.a.window.workshop.jump.open && r.a.window.side.on is .Workshop
+    assert r.a.window.workshop.screen.outs.any({ o => o is .Open { url: "https://example.com/checkout" } })
+
+    // 9. Inside Workshop with HTTP Surface: capability gating hides Web-only Split Persona & Pin Mode & Delay!
+    r.hear(.Workshop { what: .SetSurface { surface: .Http } })
+    r.a.window.workshop.jump.field.set("bob")
+    r.a.window.workshop.jump.refresh(r.a.window.jump_context())
+    assert !r.a.window.workshop.jump.items.any({ it => it.action is .SplitPersona { .. } })
+    r.a.window.workshop.jump.field.set("pin")
+    r.a.window.workshop.jump.refresh(r.a.window.jump_context())
+    assert !r.a.window.workshop.jump.items.any({ it => it.action is .TogglePinMode })
+    r.a.window.workshop.jump.field.set("")
+    r.a.window.workshop.jump.refresh(r.a.window.jump_context())
+    assert !r.a.window.workshop.jump.items.any({ it => it.action is .DelayResponse { .. } })
+
+    // 10. Board jump (`Board 2`) from Workshop navigates to Board 2!
+    r.hear(.Do { it: .FindAgent })
+    r.a.window.workshop.jump.field.set("Board 2")
+    r.a.window.workshop.jump.refresh(r.a.window.jump_context())
+    let b2_idx = r.a.window.workshop.jump.items.view_of().find_index({ it => it.action == .GoBoard { id: b2 } })
+    assert b2_idx.is_some()
+    r.hear(.Workshop { what: .JumpPick { index: b2_idx ?? 0 } })
+    assert r.a.window.side.on == .Board(b2)
+}

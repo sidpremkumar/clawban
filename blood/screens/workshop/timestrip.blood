@@ -98,6 +98,9 @@ priv fn draw_collapsed_activity_strip(mut v: ui.View<In>, s: Screen, t: kit.Them
             let uncov = s.web.uncovered_count()
             if uncov > 0 { v.text("uncov_lbl", "$uncov uncovered", t.words(mut v, .Micro, .AmberText)) }
             v.space()
+            if s.show_xray_hint && s.web.xray is .None {
+                v.text("xray_hint", "Hold ⌥ to inspect anything", t.words(mut v, .Micro, .TextDim))
+            }
             if s.web.xray is .Some(m) && (!m.spans.is_empty() || !s.mcp.l2_traces.is_empty()) {
                 kit.button(mut v, "open_trace", "Trace", kit.ButtonLook { kind: .Bare, tint: .Some(t.shade(.Cyan)) }, t, .SetInspector { tab: .Trace })
             }
