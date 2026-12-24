@@ -41,7 +41,7 @@ line here is open**, that is until every line says "merged".
 | An agent opens Clawban at a board or card, without the user losing what they are writing | 7 | 6h | in PR #NNN | 75 / 105 |
 | Each pane in Rex has a token of its own for the MCP server | 7 | 6h | in PR #NNN | – |
 | The MCP server that ships has its 55 tools, each for whoever may use it, and refused ones are in the log | 7 | 6h | in PR #NNN | 90 / 390 |
-| A tool says so when nothing really happened because of a dry run: starting, messages, settling, and setting up a board | 7 | 6h | not begun | – |
+| A tool says so when nothing really happened because of a dry run: starting, messages, settling, and setting up a board | 7 | 6h | in PR #NNN | 20 / 65 |
 | The chat | 8 | 3b | merged | – |
 | The captain's panel: starting, replacing and picking a captain, and how full its chat is | 8 | 3c | merged | – |
 | The captain's chat: messages that wait, and links that open | 8 | 3b | merged | 400 / 150, with the next one |
