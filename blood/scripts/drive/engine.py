@@ -56,7 +56,9 @@ CARDS = [
     (2, "Count the ropes", {"mission": ROPES, "agent": "completed", "agent_since": ago(300), "thread": "agent-3", "can_chat": True, "runtime": "t3", "needs": "review", "pulls": [PULL], "to_review": True}),
     (3, "Sweep the pier", {}), (3, "Weed the path", {"mission": ROPES}),
 ]
-cards = [{"board": board_id(1), "column": column_id(c), "id": card_id(16 + i), "order": i + 1, "title": title, **more} for i, (c, title, more) in enumerate(CARDS if MISSIONS else [])]
+# The cards of the stages in missions.json. drive_tests.blood compares them.
+STAGES = {"Count the ropes": 30, "Splice the long ones": 31, "Label the hooks": 32}
+cards = [{"board": board_id(1), "column": column_id(c), "id": card_id(STAGES.get(title, 40 + i)), "order": i + 1, "title": title, **more} for i, (c, title, more) in enumerate(CARDS if MISSIONS else [])]
 
 
 def moved(what):
