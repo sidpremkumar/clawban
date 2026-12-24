@@ -52,6 +52,8 @@ pub struct Owner {
     projects: Vec<data.Named> = []
     /// The lists of pull requests that were read last. In memory only.
     lists: Vec<Listed> = []
+    /// Everybody's threads as a search read them last. In memory only.
+    searched: Option<Searched> = .None
     /// What the agents that wait ask, by their threads. In memory only.
     requests: Map<str, Vec<data.Request>> = Map.new()
     /// What the app said last of what the user looks at. In memory only.
@@ -521,7 +523,9 @@ pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails 
         .Everything => return .Everything(o.boards.value.clone())
         .Pushes { board } => return .Pushes(o.pushing(board))
         .Looking => return o.looking.clone()
+        .Importable { from, board } => if o.why_not(from, board) is .Some(why) { fail data.Refused { why } }
         .AllPulls | .Pulls(_) => if o.listed(what) is .Some(page) { return page }
+        .SearchThreads(_) => return o.found_threads(what)?
         .Settings => return .Settings(o.settings_page())
         .Connections => return .Connections(o.connections())
         .Health => {

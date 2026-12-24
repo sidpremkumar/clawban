@@ -135,6 +135,16 @@ pub fn Screen.leave(mut s: Screen) {
     s.board = move empty
 }
 
+/// The board goes out of sight and stays as it is: nothing is in hand or open any more. A name that is typed counts as when the user goes
+/// elsewhere, and the words for a new card wait in their field.
+pub fn Screen.put_down(mut s: Screen, mut cmds: ui.Cmds<In>) {
+    s.close_lists()
+    let asked = ui.Cmds.new<board.In>()
+    s.board.put_down(mut asked)
+    s.pass(move asked, mut cmds)
+    s.hears_board()
+}
+
 /// Also once another app is in front.
 pub fn Screen.close_lists(mut s: Screen) {
     s.list.close()

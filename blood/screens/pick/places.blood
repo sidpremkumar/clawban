@@ -37,6 +37,14 @@ pub fn repo_of(all: Vec<data.LocalRepo>, folder: str, had: Vec<str>) -> Option<d
     if found.is_some() { found } else { all.find({ repo => !had.contains(repo.path) }) }
 }
 
+/// The repository of a folder that the settings were asked to take, and whether that is the last word. One they `had` isn't: the folder can be
+/// in a new repository inside it, which comes with their next page. Whoever asks keeps the folder until then, or until the user picks a place.
+pub fn added_repo(all: Vec<data.LocalRepo>, folder: str, had: Vec<str>) -> Option<(data.LocalRepo, bool)> {
+    let repo: data.LocalRepo = repo_of(all, folder, had)?
+    let is_last = !had.contains(repo.path)
+    .Some((repo, is_last))
+}
+
 fn Place.row_id(p: Place) -> str { match p { .Project { id, .. } => "project ${id.text}", .Repo { path } => "repo $path" } }
 
 /// The one that is chosen comes first when it isn't in the list, as a folder the user chose or a project that is gone.

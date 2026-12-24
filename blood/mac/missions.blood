@@ -74,12 +74,7 @@ fn Window.mission_went(mut w: Window, n: u64, how: Ended) -> bool {
     let at = w.missions.asked.view_of().find_index({ one => one.0 == n })
     let .Some(i) = at else { return false }
     let .Some((_, mission)) = w.missions.asked.try_remove(i) else { return false }
-    let why = match how {
-        .Did(_) => ""
-        .Refused(why) => if why.quoted == "" { why.words() } else { "${why.words()} ${why.quoted}" }
-        .Gone(gone) => { let said = no_answer(gone); "${said.title} ${said.detail}" }
-    }
-    w.missions.screen.answered(mission, why)
+    w.missions.screen.answered(mission, how.why())
     !(how is .Did(_))
 }
 
@@ -93,7 +88,14 @@ fn Window.heed_missions(mut w: Window) -> str {
                 // Its buttons wait for that. Showing a tab waits for nothing.
                 if (if command is .Mission(what) { what.mission() } else { w.missions.screen.on }) is .Some(id) { w.missions.asked.push((w.count, id)) }
             }
-            .Wish(.Filter(to)) => {
+            .Wish(.Filter(wanted)) => {
+                let to = wanted
+                // The cards are on the board, so in the yard this always shows them.
+                if w.panel.in_yard() {
+                    to = w.missions.screen.on
+                    w.missions.screen.filter = to
+                    w.leave_yard()
+                }
                 w.panel.left.filter_mission = to
                 w.keep_panel()
             }
@@ -107,11 +109,17 @@ fn Window.heed_missions(mut w: Window) -> str {
 }
 
 /// Names the mission in the message the user writes, as a link to it.
-priv fn Window.mention(mut w: Window, id: base.Id<base.of.Mission>) {
+fn Window.mention(mut w: Window, id: base.Id<base.of.Mission>) {
     let .Some(page) = w.missions.page else { return }
     let .Some(row) = page.missions.find({ row => row.mission.id == id }) else { return }
     let title = row.mission.title.replace("[", "(").replace("]", ")").replace("\n", " ")
+    w.puts("[$title](${kit.text.AppLink.new(.Mission, id.text()).url()}) ")
+}
+
+/// Into the message the user writes in the chat on show, if one is.
+fn Window.puts(mut w: Window, text: str) {
+    if w.chats.thread.is_none() { return }
     let now = w.chats.screen.now
-    w.chats.screen.talks[now].draft.insert("[$title](${kit.text.AppLink.new(.Mission, id.text()).url()}) ")
+    w.chats.screen.talks[now].draft.insert(text)
     w.chats.screen.talks[now].draft.focus()
 }
