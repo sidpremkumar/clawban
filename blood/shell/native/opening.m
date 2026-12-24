@@ -4,6 +4,8 @@
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <fcntl.h>
+#include <sys/mount.h>
+#include <sys/param.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -95,4 +97,14 @@ uint64_t shell_folder_next(uint64_t *head, size_t n) {
 void shell_folder_take(uint8_t *text, size_t n) {
     [g_folder.path getBytes:text length:n];
     g_folder.path = nil;
+}
+
+// How many bytes the disk with the folder `path` still has for this user; 0 if that can't be told. Any thread may ask.
+uint64_t shell_room_free(const uint8_t *path, size_t n) {
+    char at[PATH_MAX];
+    struct statfs disk;
+    if (n >= sizeof at || memchr(path, 0, n)) return 0;
+    memcpy(at, path, n), at[n] = 0;
+    uint64_t room;
+    return statfs(at, &disk) || __builtin_mul_overflow(disk.f_bavail, (uint64_t)disk.f_bsize, &room) ? 0 : room;
 }

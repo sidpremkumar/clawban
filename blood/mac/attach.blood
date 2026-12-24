@@ -1,0 +1,90 @@
+/// Files that the user attaches to a message. Each is copied when it is attached, so the agent gets it as it was then, into a folder of its
+/// own in `attachments`, with the mark `engine.UNSENT` beside it. What is in one is never looked at, and none is opened or run.
+namespace mac
+
+/// What the disk keeps free, whatever is attached.
+priv const LEAST_FREE: u64 = 2_000_000_000
+priv const PART: u64 = 1_048_576
+priv const ONLY_USER: u32 = 384 // 0600
+
+/// A copy. `name` is "folder/name", as the engine takes it.
+@derive(Eq, Show) struct Copied { name: str, size: u64 }
+
+/// Copies the file at `path`, which the user picked, dropped or pasted. A link is followed here, once, and the copy has the name of the file
+/// that was read. It may take long, for a file that iCloud has to bring first, so no window waits for it. Once `is_wanted` says no, or
+/// when anything goes wrong, nothing stays. No refusal says the path. `room` is how much the disk with a folder has left.
+fn copy_file(all: Option<files.Folder>, path: str, room: |str| -> u64, is_wanted: || -> bool) -> Copied needs { std.sys.Fs, std.sys.Random } fails { data.Refused } {
+    let .Some(folder) = all else { fail data.Refused { why: "Clawban can't use its folder for files." } }
+    let unread = data.Refused { why: "The file can't be read." }
+    if !path.starts_with("/") || path.contains("\0") { fail unread }
+    let real: str = std.sys.Fs.resolve(path) catch { _ => fail unread }
+    // A pipe would keep it waiting. What was opened is asked what it is, not what stands at the path by now.
+    let from: std.os.Fd = std.sys.Fs.open(real, .ReadNonBlockNoFollow) catch { e => fail data.Refused { why: if e.kind is .NotFound { "The file isn't there any more." } else { unread.why.clone() } } }
+    defer std.sys.Fs.close_quiet(move from)
+    let was: std.sys.Stat = std.sys.Fs.stat_fd(from) catch { _ => fail unread }
+    if was.kind is .Dir { fail data.Refused { why: "Folders can't be attached, only the files in them." } }
+    if !(was.kind is .File) { fail data.Refused { why: "Only plain files can be attached." } }
+    if was.len > engine.MOST_FILE { fail data.Refused { why: "The file is over 200 MB." } }
+    let own: str = try { std.Uuid.v4()?.text().replace("-", "") } catch { std.os.Errno { .. } => fail data.Refused { why: "macOS gave no random number." } }
+    let file: str = engine.file_name(std.path.file_name(real) ?? "")
+    try {
+        let place: str = folder.path_of(own) catch { files.Failed { .. } => fail data.Refused { why: "Clawban can't use its folder for files." } }
+        if room(std.path.parent(place) ?? "") < LEAST_FREE + was.len { fail data.Refused { why: "The disk has less than 2 GB left with this file." } }
+        fill(place, file, from, was, is_wanted)?
+    } catch { data.Refused { why, .. } => {
+        drop_file(folder, own, file)
+        fail data.Refused { why }
+    } }
+    Copied { name: "$own/$file", size: was.len }
+}
+
+priv fn fill(place: str, file: str, from: std.os.Fd, was: std.sys.Stat, is_wanted: || -> bool) needs { std.sys.Fs, std.sys.Random } fails { data.Refused } {
+    let changed = data.Refused { why: "The file changed while it was copied." }
+    try {
+        // The mark comes first, so that whatever a crash leaves is cleared a week later.
+        files.Folder.open(place)?.unlinked()?.save(engine.UNSENT, [])?
+        let to: std.os.Fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(std.path.join(place, file)), .ReadWriteCreateNew, ONLY_USER)?
+        defer std.sys.Fs.close_quiet(move to)
+        let at: u64 = 0
+        loop {
+            if !is_wanted() { fail data.Refused { why: "It was taken out." } }
+            let part = std.bytes.Bytes.new()
+            let n: u64 = std.sys.Fs.read_at(from, at, PART, mut part)?
+            if n == 0 { break }
+            at += n
+            // One that grows would go on for ever.
+            if at > was.len { fail changed }
+            std.sys.Fs.write_all(to, part)?
+        }
+        let now: std.sys.Stat = std.sys.Fs.stat_fd(from)?
+        if at != was.len || now.len != was.len || now.modified.ns != was.modified.ns { fail changed }
+        std.sys.Fs.sync(to, .Ordered)?
+    } catch {
+        data.Refused { why, .. } => fail data.Refused { why }
+        files.Failed { why, .. } => fail data.Refused { why: if why is .DiskFull { "The disk is full." } else { "The file can't be copied." } }
+        std.sys.IoError { kind, .. } => fail data.Refused { why: if kind is .Other { code } && code == std.os.ENOSPC { "The disk is full." } else { "The file can't be copied." } }
+    }
+}
+
+/// Takes a copy away that no message has: one that was cut short, or that the user took out of the box. Nothing else goes, and without the
+/// mark, so once the engine has taken it, nothing does.
+fn drop_copy(all: Option<files.Folder>, name: str) needs { std.sys.Fs } {
+    let .Some(folder) = all else { return }
+    let parts: Vec<str> = name.split("/")
+    if parts.len() == 2 && engine.file_name(parts[1]) == parts[1] { drop_file(folder, parts[0], parts[1]) }
+}
+
+priv fn drop_file(folder: files.Folder, own: str, file: str) needs { std.sys.Fs } {
+    if !engine.is_copy(own) { return }
+    let _ = (try {
+        let place: str = folder.path_of(own)?
+        let is_marked: bool = try { std.sys.Fs.lstat(std.path.join(place, engine.UNSENT))?.kind is .File } catch { std.sys.IoError { .. } => false }
+        if is_marked {
+            let inside: files.Folder = files.Folder.open(place)?.unlinked()?
+            inside.remove(file)?
+            inside.remove(engine.UNSENT)?
+        }
+        // It goes only when nothing is left in it.
+        folder.remove(own)?
+    }).is_ok()
+}

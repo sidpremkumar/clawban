@@ -31,6 +31,8 @@ pub struct SlotAt {
 /// For threads beside the main one, which has all the rest of this. The loop's wait ends, now or as soon as it begins, and `Loop.turn`
 /// comes back: put what the main thread shall find there first.
 pub shareable extern service Waker { fn wake() = "shell_wake"; }
+/// How many bytes the disk with this folder still has, 0 if macOS doesn't say.
+pub shareable extern service Room { fn free(path: [u8]) -> u64 = "shell_room_free"; }
 
 pub extern service Native {
     fn start() = "shell_start";

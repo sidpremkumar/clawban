@@ -106,6 +106,8 @@ priv fn take(all: files.Folder, name: str, at: base.Moment) needs { std.sys.Fs }
     } catch { _ => fail files.Failed { doing: .Remove, name: UNSENT, why: .Gone } }
 }
 
+/// Whether a folder in `attachments` has such a name as the app gives a copy.
+pub fn is_copy(name: str) -> bool { is_name(name) }
 fn is_name(name: str) -> bool {
     let bytes: [u8] = name
     bytes.len() == 32 && bytes.all({ b => b >= '0' && b <= '9' || b >= 'a' && b <= 'f' })
