@@ -73,14 +73,14 @@ test "a canvas's page is marked as ours, and one that is put back counts as whos
         provide { InStore(place, held) } {
             let o: Owner = Owner.start("one", place, held, seen())?
             let folder: files.Folder = Keeper.folder(place.path(), .Canvases)?
-            // Whether the boards can be saved, what is there afterwards, and whether it counts as ours.
-            for (i, (is_saved, page, is_ours)) in [(false, "<p>Older</p>", false), (true, "<p>1</p>", true), (false, "<p>1</p>", true)].enumerate() {
+            // What is published, whether the boards can be saved, what is there afterwards, and whether it counts as ours.
+            for (new, is_saved, page, is_ours) in [("one", false, "<p>Older</p>", false), ("two", true, "<p>two</p>", true), ("three", false, "<p>two</p>", true)] {
                 // A folder has the boards' name, so their save fails.
                 if !is_saved {
                     std.sys.Fs.rename(boards, aside)?
                     std.sys.Fs.create_dir_mode(boards, 448)?
                 }
-                assert (try o.act(drawn_on("c$i", "plan", "<p>$i</p>"), AT)).is_ok() == is_saved
+                assert (try o.act(drawn_on(new, "plan", "<p>$new</p>"), AT)).is_ok() == is_saved
                 if !is_saved {
                     std.sys.Fs.remove_tree(boards)?
                     std.sys.Fs.rename(aside, boards)?
