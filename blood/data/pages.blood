@@ -26,6 +26,8 @@ namespace data
     Chat { thread: base.TextId<base.of.Thread>, most: u32, before: Option<str> }
     /// Boards and cards that fit the words, then the threads and Linear's issues.
     Search(str)
+    /// All that a message can name, for a chat of this board: `Own.Names`. Only for the app.
+    Names { board: base.Id<base.of.Board> }
     SearchThreads(str)
     SearchIssues(str)
     /// One of Linear's issues, by its name such as `ENG-7` or its address there.
@@ -90,6 +92,7 @@ namespace data
     /// The HTML of a page that an agent drew.
     Drawn(str)
     IssueAt(IssueAt)
+    Names(NamesPage)
 }
 
 @derive(std.Json, Eq) pub struct IssueAt {
@@ -100,6 +103,19 @@ namespace data
     pub card: Option<base.Id<base.of.Card>> = .None, pub card_title: str = "", pub card_board: str = ""
     /// The name of its state, or nothing when Linear didn't say.
     pub state: str = ""
+}
+
+/// In the order to list them. `left_out` is how many more there are.
+@derive(std.Json, Eq) pub struct NamesPage { pub rows: Vec<NameRow> = [], pub left_out: u32 = 0 }
+
+@derive(std.Json, Copy, Eq) pub enum NameSort { Mission, Card, Board, Captain, Mate, Canvas }
+
+/// Something the user can name in a message. `id` is the card's, the mission's (also for its mate), the board's (also for its captain) or
+/// the canvas's.
+@derive(std.Json, Eq) pub struct NameRow {
+    pub sort: NameSort, pub id: str, pub title: str, pub board: base.Id<base.of.Board>, pub board_name: str
+    /// Only a card has an issue and a column. `also` is what else it is found by: "#12 fix-export", or a mission's goal.
+    @std.Json(omit_empty: true) pub issue: str = "", @std.Json(omit_empty: true) pub column: str = "", @std.Json(omit_empty: true) pub also: str = ""
 }
 
 /// A worktree of a board's repository. It may go when `why_not` is empty, and only by a `Sweep` that names its `ignored`.

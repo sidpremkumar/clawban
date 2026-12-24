@@ -18,6 +18,14 @@ pub struct Chats {
     /// The read of what can follow a "/" where the open chat's agent works, and whether it came.
     skills: Option<data.Read> = .None
     has_skills: bool = false
+    /// Whether a "/" was being typed after the last message.
+    has_slash: bool = false
+    /// The read of what an "@" can name, from when one begins until it ends, whether it came, and the board whose names the screen has.
+    names: Option<data.Read> = .None
+    has_names: bool = false
+    names_of: Option<base.Id<base.of.Board>> = .None
+    /// What the names in messages link to: the issues and pull requests of the board's cards.
+    linked: Vec<kit.text.LinkedCard> = []
     priv asked: Vec<Asked> = []
     /// The pictures that the shell reads or has read for the chat, each under a number of its own, and the last such number.
     priv pictures: Vec<(u64, str)> = []
@@ -39,6 +47,7 @@ fn Chats.go(mut c: Chats, thread: Option<base.TextId<base.of.Thread>>, name: str
     if c.thread == thread { return }
     c.thread = thread.clone()
     c.before = .None
+    c.has_skills = false
     let key = if thread is .Some(id) { id.text } else { "" }
     let is_new = c.screen.talk_of(key) is .None
     c.screen.open(key, name, who)
@@ -83,6 +92,7 @@ fn Chats.reads(c: Chats) -> Vec<data.Read> {
     let .Some(thread) = c.thread else { return [] }
     let out: Vec<data.Read> = [.Chat { thread: thread.clone(), most: MOST, before: .None }]
     if !c.has_skills && c.skills is .Some(read) { out.push(read.clone()) }
+    if !c.has_names && c.names is .Some(read) { out.push(read.clone()) }
     if c.before is .Some(id) { out.push(.Chat { thread: thread.clone(), most: MOST, before: .Some(id.clone()) }) }
     out
 }
