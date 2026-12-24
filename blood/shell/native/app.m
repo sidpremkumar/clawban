@@ -217,6 +217,11 @@ void shell_secret(uint64_t host, uint64_t is) {
     keep_keys();
 }
 
+void shell_dress(uint64_t host, uint64_t dark) {
+    // Not NSApp's: `read_system` asks that one what the user has chosen in System Settings.
+    shell_window(host).appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+}
+
 @interface ShellWatcher : NSObject
 @end
 @implementation ShellWatcher
