@@ -3,8 +3,8 @@
 namespace screens.page
 
 /// How a page is shown. A `Canvas` has the app's colours and what agents are told a page can use. An `Item` that waits has the colours
-/// too, and nothing to ask or quote with.
-@derive(Copy, Eq) pub enum Kind { Canvas, Item }
+/// too, and nothing to ask or quote with. One that an agent has `Drawn` in a chat is as the agent wrote it: it may count on black on white.
+@derive(Copy, Eq) pub enum Kind { Canvas, Item, Drawn }
 
 /// A page and what goes with it.
 @derive(Eq) pub struct Source {
@@ -24,6 +24,9 @@ pub fn Source.of(it: data.CanvasPage) -> Source {
 
 /// What a mate drew for an item that waits on the user.
 pub fn Source.of_item(html: str) -> Source { Source { html: html.clone(), kind: .Item, name: "" } }
+
+/// What an agent drew in a chat.
+pub fn Source.of_drawn(html: str, title: str) -> Source { Source { html: html.clone(), kind: .Drawn, name: if title == "" { "the page above" } else { "the page \"$title\"" } } }
 
 @derive(Eq) pub enum Got {
     Page(Source)
@@ -112,9 +115,12 @@ pub fn Holder.dress(mut h: Holder, look: kit.Palette, zoom: f32) {
     h.zoom = zoom
     if h.look == look { return }
     h.look = look.clone()
+    if h.is_plain() { return }
     h.page = .None
     h.turn()
 }
+
+priv fn Holder.is_plain(h: Holder) -> bool { h.got is .Some(.Page(it)) && it.kind is .Drawn }
 
 /// Loads the page that is to show, if it isn't the one that does.
 priv fn Holder.turn(mut h: Holder) {
@@ -137,11 +143,13 @@ priv fn Holder.tell(mut h: Holder) {
 
 /// The page to list for the window while it is drawn.
 pub fn Holder.web(h: Holder) -> Vec<kit.WebPage> {
-    if h.page is .Some(p) && !(p.is is .Failed { .. }) { [kit.WebPage { slot: h.slot, version: p.load, zoom: h.zoom, clear: true }] } else { [] }
+    if h.page is .Some(p) && !(p.is is .Failed { .. }) { [kit.WebPage { slot: h.slot, version: p.load, zoom: h.zoom, clear: !h.is_plain() }] } else { [] }
 }
 
 pub fn Holder.web_html(h: Holder, slot: u32) -> str {
-    if slot == h.slot && h.got is .Some(.Page(it)) { kit.themed_page(it.html, h.look, it.kind is .Item) } else { "" }
+    if slot != h.slot { return "" }
+    let .Some(.Page(it)) = h.got else { return "" }
+    if it.kind is .Drawn { it.html.clone() } else { kit.themed_page(it.html, h.look, it.kind is .Item) }
 }
 
 /// Something a page did. True when it was this one.

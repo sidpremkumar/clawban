@@ -37,9 +37,8 @@ pub enum Out {
 
 pub enum In {
     Order { by_board: bool, focus: Option<ui.Id> }
-    Pick { key: str }
-    /// To the next item, or the one before.
-    Step { down: bool }
+    /// The list: another item is picked, or it is scrolled.
+    Find { what: screens.pick.FindIn }
     /// From the list to what answers the picked item, and back.
     ToForm, ToList
     /// The picked item's main step.
@@ -52,7 +51,6 @@ pub enum In {
     More { key: str, ask: str }
     /// Lets the next stages of a mission start.
     Go { key: str }
-    List { what: kit.ScrollIn }
     Pane { what: kit.ScrollIn }
     Drawn(screens.page.CardIn)
 }
@@ -76,13 +74,17 @@ pub struct Bridge {
     lines: Vec<Line> = []
     /// The items in the order of `lines`, by their keys.
     keys: Vec<str> = []
+    /// What the list was measured for: its items are far higher in a narrow window.
+    was_wide: bool = true
+    /// The lines on screen. The picked item's row has the keyboard.
+    list: screens.pick.Rows
+    /// What all is shown of: what is picked in `list`.
     picked: str = ""
     cards: Vec<data.CardPage> = []
     /// Those that ask something, for a decision's number and what a stage waits for.
     missions: Vec<data.MissionRow> = []
     now: base.Moment = base.Moment { ms: 0 }
     listed: base.Moment = base.Moment { ms: 0 }
-    list: kit.Scroll
     pane: kit.Scroll
     /// By the items' keys.
     sent: screens.sent.Sent = screens.sent.Sent.new()
@@ -94,7 +96,7 @@ pub struct Bridge {
 }
 
 /// `slot` is the first of the slots its web pages get.
-pub fn Bridge.new(at: ui.Id, slot: u32) -> Bridge { Bridge { at, list: kit.Scroll.new([]), pane: kit.Scroll.new([GUESS]), pages: screens.page.Cards.new(slot) } }
+pub fn Bridge.new(at: ui.Id, slot: u32) -> Bridge { Bridge { at, list: screens.pick.Rows.new(true), pane: kit.Scroll.new([GUESS]), pages: screens.page.Cards.new(slot) } }
 
 fn Bridge.is_wide(s: Bridge) -> bool { s.width >= TWO_PANES }
 /// How wide the list is that stands beside an item.
@@ -120,7 +122,7 @@ fn Bridge.page_of(s: Bridge, card: base.Id<base.of.Card>) -> Option<data.CardPag
 
 /// A wide window shows one item, a narrow one all that are in sight.
 priv fn Bridge.is_open(s: Bridge, line: u64, key: str) -> bool {
-    let shown = s.list.shown()
+    let shown = s.list.list.shown()
     if s.is_wide() { key == s.picked } else { line >= shown.first && line < shown.end }
 }
 
@@ -138,7 +140,7 @@ priv fn Bridge.show_pages(mut s: Bridge) {
         let .Item { at } = s.lines[i] else { continue }
         if !is_drawn(s.rows[at]) { continue }
         let key = key_of(s.rows[at])
-        if s.is_open(i, key) { wanted.push(screens.page.Wanted { key, title: title_of(s.rows[at]) }) }
+        if s.is_open(i, key) { wanted.push(screens.page.Wanted { key, kind: .Item, title: title_of(s.rows[at]) }) }
     }
     s.pages.shows(wanted)
     for key in s.pages.missing() { if drawn_for(s.rows, key) is .Some(html) { s.pages.came(key, .Page(screens.page.Source.of_item(html))) } }
@@ -210,7 +212,7 @@ priv fn Bridge.order(s: Bridge) -> Vec<u64> {
 }
 
 priv fn Bridge.relist(mut s: Bridge) {
-    let (was, top) = (s.keys.clone(), s.list.first())
+    s.was_wide = s.is_wide()
     s.keys = []
     s.lines = []
     let heading: u64 = 0
@@ -228,33 +230,25 @@ priv fn Bridge.relist(mut s: Bridge) {
         s.keys.push(key_of(row))
         last = .Some(i)
     }
-    let sizes: Vec<f32> = [GUESS for _ in s.lines]
-    s.list.refill(sizes, top)
-    let now = resolved(s.picked, was, s.keys)
-    if now != s.picked { s.pick(now) } else { s.list.kept = s.line_of(now) }
+    settle(mut s.list, [if line is .Item { at } { .Some(key_of(s.rows[at])) } else { .None } for line in s.lines], GUESS)
+    s.follow()
     let keys = s.keys.clone()
     s.sent.troubles.retain({ t => keys.contains(t.key) })
     s.cards.retain({ page => keys.any({ key => key.ends_with(page.card.id.text()) }) })
 }
 
-/// What is picked once the list changed: the same while it is there, else what came after it, else what came before.
-fn resolved(picked: str, was: Vec<str>, now: Vec<str>) -> str {
-    if now.contains(picked) { return picked.clone() }
-    let at = was.view_of().find_index({ key => key == picked }) ?? 0
-    for i in at..was.len() { if now.contains(was[i]) { return was[i].clone() } }
-    for i in 0..at { if now.contains(was[at - 1 - i]) { return was[at - 1 - i].clone() } }
-    if now.is_empty() { "" } else { now[0].clone() }
+/// Other lines. One is always picked: the first, when none was.
+fn settle(mut list: screens.pick.Rows, lines: Vec<Option<str>>, guess: f32) {
+    list.lay(lines, guess)
+    if list.on == "" { for line in lines { if line is .Some(key) && list.pick(key) { return } } }
 }
 
-priv fn Bridge.line_of(s: Bridge, key: str) -> Option<u64> { s.lines.view_of().find_index({ line => if line is .Item { at } { key_of(s.rows[at]) == key } else { false } }) }
-
 /// Another item starts at its top.
-fn Bridge.pick(mut s: Bridge, key: str) {
-    s.picked = key.clone()
+fn Bridge.follow(mut s: Bridge) {
+    if s.list.on == s.picked { return }
+    s.picked = s.list.on.clone()
     s.forget()
     s.pane = kit.Scroll.new([GUESS])
-    // Its row has the keyboard, and stays when it is scrolled out of sight.
-    s.list.kept = s.line_of(key)
 }
 
 // Where things are.
@@ -268,8 +262,8 @@ fn Bridge.main_id(s: Bridge, key: str) -> ui.Id { s.whole_id(key).child("form").
 
 /// Puts the keyboard on the picked item's row. The window calls it when it shows the Bridge.
 pub fn Bridge.to_list(mut s: Bridge, mut cmds: ui.Cmds<In>) {
-    if s.line_of(s.picked) is .Some(line) {
-        s.list.reveal(line)
+    if s.list.line(s.picked) is .Some(line) {
+        s.list.list.go_to(line)
         cmds.focus(s.row_id(s.picked))
     }
 }
@@ -309,11 +303,11 @@ pub fn Bridge.on(mut s: Bridge, move what: In, mut cmds: ui.Cmds<In>) {
             }
             if focus is .Some(id) { cmds.focus(id) }
         }
-        .Pick { key } => if s.keys.contains(key) && key != s.picked { s.pick(key) }
-        .Step { down } => if s.keys.view_of().find_index({ key => key == s.picked }) is .Some(at) {
-            let to = if down { std.num.min(at + 1, s.keys.len() - 1) } else if at > 0 { at - 1 } else { 0 }
-            if to != at { s.pick(s.keys[to].clone()) }
-            s.to_list(mut cmds)
+        .Find { what } => {
+            let steps = what is .Step { .. }
+            let _ = s.list.on(what, mut cmds, finds)
+            s.follow()
+            if steps { s.to_list(mut cmds) }
         }
         .ToForm => s.to_form(mut cmds)
         .ToList => s.to_list(mut cmds)
@@ -329,17 +323,21 @@ pub fn Bridge.on(mut s: Bridge, move what: In, mut cmds: ui.Cmds<In>) {
             if opens { s.outs.push(.Show(place.clone())) }
         }
         .Dismiss { key, card } => s.asks(key, .Card(.DismissTurn { card, dismissed: true }))
-        .List { what } => s.list.on(what, mut cmds, { what => In.List { what } })
         .Pane { what } => s.pane.on(what, mut cmds, { what => In.Pane { what } })
-        .Drawn(what) => s.pages.on(move what)
+        .Drawn(what) => s.pages.on(what)
     }
 }
 
 /// After a layout. True when it has to be laid out again.
 pub fn Bridge.measured<Msg>(mut s: Bridge, w: ui.Scene<Msg>) -> bool {
+    if s.is_wide() != s.was_wide {
+        s.relist()
+        if s.list.line(s.picked) is .Some(line) { s.list.list.go_to(line) }
+        return true
+    }
     let decl: view ui.engine.Decl = w.slab.v.decl
     s.has_keys = if decl.find(s.at) is .Some(all) && decl.find(w.focused()) is .Some(at) { at.to_u64() > all.to_u64() && at.to_u64() < decl.end[all.to_u64()].to_u64() } else { false }
-    let again = s.list.measured(w, s.list_id())
+    let again = s.list.list.measured(w, s.list_id())
     if s.is_wide() && s.pane.measured(w, s.pane_id()) { again = true }
     s.show_pages()
     again
