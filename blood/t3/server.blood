@@ -162,6 +162,12 @@ pub fn link(folder: str) -> Link needs { outside.Web, outside.Secrets, outside.O
     if answer is .Ok(said) { link_in(std.text.from_utf8_lossy(said.body)) } else { .NotRunning }
 }
 
+/// Whether its server answers at all. It needs no token for that.
+pub fn answers(folder: str) -> bool needs { outside.Web, outside.Others } {
+    let port = (try port(folder)).ok() ?? 0
+    port != 0 && (try outside.Web.ask(outside.Request { url: "http://127.0.0.1:$port/api/auth/session", headers: [], timeout_ms: CHECK_MS })).is_ok()
+}
+
 /// T3 answers with the status 200 also without a token.
 fn link_in(session: str) -> Link {
     let said = json.parsed(session)

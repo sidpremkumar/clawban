@@ -40,7 +40,7 @@ pub layer FakeCarries(night: Shared<std.sync.Mutex<Night>>): Carries needs { std
 }
 
 /// The boards change only by `later`: a rule that answers what was noticed isn't here.
-pub layer Sleeps(night: Shared<std.sync.Mutex<Night>>): data.Engine needs { std.sys.Clock } {
+pub layer Sleeps(night: Shared<std.sync.Mutex<Night>>): data.Engine, data.Boards needs { std.sys.Clock } {
     fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
         Shared.with_mutex(night) { mut n =>
             n.asks.push(ask.clone())
@@ -71,6 +71,11 @@ pub layer Sleeps(night: Shared<std.sync.Mutex<Night>>): data.Engine needs { std.
                 _ => data.Page.Everything(n.boards.clone())
             }
         }
+    }
+    /// The same boards as a read has them.
+    fn now() -> Option<Shared<data.Workspace>> fails { data.Gone } {
+        let all: data.Workspace = Shared.with_mutex(night) { mut n => n.reads += 1; n.boards.clone() }
+        .Some(Shared.new(all))
     }
     fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } {
         let now: i64 = moment().ms

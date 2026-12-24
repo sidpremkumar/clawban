@@ -14,7 +14,11 @@ struct KeyRing {
     meanwhile: Vec<data.AppCommand> = [], here: Vec<data.Runtime> = [.T3, .Rex]
 }
 
-layer KeyRings(ring: Shared<std.sync.Mutex<KeyRing>>, signing_in: Shared<std.sync.Mutex<SignIns>>): outside.Accounts, outside.Secrets, outside.RexHooks, outside.AgentTools, outside.Repos, outside.Dictation {
+layer KeyRings(ring: Shared<std.sync.Mutex<KeyRing>>, signing_in: Shared<std.sync.Mutex<SignIns>>): outside.Accounts, outside.Desktop, outside.Secrets, outside.RexHooks, outside.AgentTools, outside.Repos, outside.Dictation {
+    fn grant(wish: data.Wish) -> bool fails { outside.Failed } {
+        told_ring(ring, "wish ${std.json.encode<data.Wish>(wish)}")?
+        Shared.with_mutex(ring) { mut d => d.here.contains(.T3) }
+    }
     fn start() fails { outside.Failed } { told_ring(ring, "listen")? }
     fn stop() -> str fails { outside.Failed } {
         told_ring(ring, "write")?
@@ -199,6 +203,14 @@ test "the look that the app makes by itself starts nothing that only Settings sh
     }
 }
 
+test "a look for T3 Code asks nothing else, and only the user's press opens its app" {
+    let wish: str = "wish ${std.json.encode<data.Wish>(.Show { what: "", app: .Some(data.T3_BUNDLE) })}"
+    let (came, ring) = at_ring([.T3 { opens: false }, .T3 { opens: true }], KeyRing {})
+    assert ring.asked == ["look \"t3\"", wish.clone(), "look \"t3\""] && came.all({ one => if one is .Ok(done) { done.services.len() == 1 && done.ready.is_none() } else { false } })
+    let (missing, there) = at_ring([.T3 { opens: true }], KeyRing { here: [.Rex] })
+    assert there.asked == [wish.clone()] && fault_of(missing[0]) == .Some(.NotReady)
+}
+
 test "how the command lines stand is looked at again, and after a change that one alone" {
     let (came, ring) = at_ring([.Recheck {}, .Tools { cli: .Codex, on: true }], KeyRing {})
     let .Ok(all) = came[0] else { assert false; return }
@@ -351,7 +363,7 @@ test "only the user gets as far as the workers, a sign-in is given up while it w
             let _ = b.ask(listener, app, .Hello { build: "7" })?
             let _ = b.ask(listener, other, .Hello { build: "7" })?
             for by in agents() {
-                for what in [key(data.LINEAR_KEY), .SignIn, .EndSignIn, .Recheck {}, .Recheck { by_itself: .Some(true) }, .ConnectT3, .ConfirmGrafana { address: GRAFANA }, .Tools { cli: .Claude, on: true }, .Tools { cli: .Claude, on: true, of: .Hex }, .Dictate { what: .Start }, .Dictate { what: .Stop }, .Dictate { what: .Cancel }, .AddRepo { folder: "/w/atlas" }, .FindSetting { words: "dark" }, .FetchIcon { url: "https://example.com/a.png" }] {
+                for what in [key(data.LINEAR_KEY), .SignIn, .EndSignIn, .Recheck {}, .Recheck { by_itself: .Some(true) }, .T3 { opens: true }, .T3 { opens: false }, .ConnectT3, .ConfirmGrafana { address: GRAFANA }, .Tools { cli: .Claude, on: true }, .Tools { cli: .Claude, on: true, of: .Hex }, .Dictate { what: .Start }, .Dictate { what: .Stop }, .Dictate { what: .Cancel }, .AddRepo { folder: "/w/atlas" }, .FindSetting { words: "dark" }, .FetchIcon { url: "https://example.com/a.png" }] {
                     b.server.sets_up(mut b.hub, 1, data.Ask { change: "a", by, command: .App(what.clone()) }, what)
                     assert said_by(b.told(listener, desk, app)?) == ONLY_THE_USER
                 }

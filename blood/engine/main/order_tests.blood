@@ -197,7 +197,7 @@ test "the first steps read the keys and keep nothing" {
 }
 
 test "each refused tool is written into the log, also those that wait when the engine ends, but by no quiet engine" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         let dir = std.r#test.TempDir.new_in("/tmp", "refusals")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let denials: std.sync.Channel<data.Denial> = std.sync.Channel.new<data.Denial>(4)

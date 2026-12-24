@@ -130,12 +130,16 @@ test "no secret gets into a notification, whole or cut off, whoever has it made"
     let mate: data.Caller = .MissionMate { board: HOME, mission: OTHERS }
     provide { Real } {
         // The secret, and what stands before it. Rules cut the words of a question after 120 characters, and of a mission's after 200.
-        for (secret, count) in [(key.clone(), 1u64), (own.clone(), 1), (key, 20), (own.clone(), 20), (own.clone(), 37)] {
+        let tries: Vec<(str, u64, str)> = []
+        for hidden: str in ["", "\u{200B}", "\u{1b}[31m", "\u{1b}\u{200B}[31m"] {
+            for (secret, count) in [(key.clone(), 1u64), (own.clone(), 1), (key.clone(), 20), (own.clone(), 20), (own.clone(), 37)] { tries.push((secret.clone(), count, hidden.clone())) }
+        }
+        for (secret, count, hidden) in tries {
             let before: str = std.text.repeat("beds ", count).trim().clone()
             let o: Owner = with_missions()?
             o.redactor.register(own)
             o.boards.value.cards[0].value.agent = .Some(json.keep(idle.clone()))
-            let words: str = "$before $secret for the beds that nobody waters?"
+            let words: str = "$before ${secret[..15]}$hidden${secret[15..]} for the beds that nobody waters?"
             let asks: data.Agent = data.Agent { pending_request_count: 1, status: .Waiting, waiting_request: .Some(words.clone()), ..idle.clone() }
             let all: Vec<data.Ask> = [
                 noticing(.Agent { card: FIRST, agent: .Some(asks), happened: [.Asks] })

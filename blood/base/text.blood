@@ -43,7 +43,7 @@ pub fn cut_after(text: str, most: u64) -> str {
 pub fn noted(text: str, most: u64 = 120) -> str { cut(in_a_line(text).replace("\"", "'"), most, true) }
 
 /// The same for what must arrive whole, such as a mission's goal: neither cut nor with other quotes. It never stands between quotes.
-pub fn in_a_line(text: str) -> str { one_line(printable(one_line(text))) }
+pub fn in_a_line(text: str) -> str { one_line(printable(one_line(without_codes(text)))) }
 
 /// On one line, each run of white space as one space.
 pub fn one_line(text: str) -> str { std.text.join([word.clone() for word in text.split_whitespace()], " ") }

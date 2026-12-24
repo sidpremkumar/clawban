@@ -43,6 +43,8 @@ pub enum Msg {
     Sweep { what: screens.board_settings.SweepIn }
     /// The engine had its time to say where link `n` opens.
     Late { n: u64 }
+    /// What the user is asked while T3 Code is closed.
+    T3 { what: GateIn }
     /// The search, or what can be brought in.
     Finds { what: FindsIn }
     /// ⌘V where nothing takes what is typed, and then what the clipboard has.
@@ -75,7 +77,7 @@ pub enum Msg {
     /// What the engine wished to open, by the wish's number: false when that app isn't on this Mac.
     Opened { number: u64, is: bool }
     /// Whether the app itself, which the user pressed to open, is on this Mac.
-    AppCame { app: shell.AgentApp, is: bool }
+    RexCame { is: bool }
     /// This app for links isn't on this Mac.
     Lacks { app: str }
     /// Whether T3 Code is there for the thread's page that the user pressed.
@@ -134,7 +136,7 @@ fn Mac.restore(mut a: Mac, move back: recover.Start) {
     a.window.missions.screen.bring_back(back.work.missions)
     a.window.making.bring_back(back.work.making)
     a.window.quick.bring_back(back.work.quick)
-    a.notice = "${back.notice} ${a.window.pulls.bring_back(back.work.pulls)}".trim().clone()
+    a.notice = "${back.notice} ${back.work.left} ${a.window.pulls.bring_back(back.work.pulls)}".trim().clone()
 }
 
 /// Before the window opens.
@@ -403,10 +405,11 @@ impl shell.App<Win, Msg> for Mac {
                 a.theme_came(it)
             }
             .Late { n } => a.window.lead_late(n)
+            .T3 { what } => a.window.heed_gate(what, a.open)
             // Without T3 Code on this Mac.
             .PageIn { url, is } => if !is { a.window.chats.asks.push(.OpenWeb { url: url.clone() }) }
             .Opened { number, is } => a.window.orders.push(.Answer { number, granted: is })
-            .AppCame { app, is } => if !is { a.show(kit.Toast { mood: .Warning, title: "${if app == .Rex { "Rex.app" } else { "T3 Code" }} isn't on this Mac.", key: "app" }, mut cmds) }
+            .RexCame { is } => if !is { a.show(kit.Toast { mood: .Warning, title: "Rex.app isn't on this Mac.", key: "app" }, mut cmds) }
             .Lacks { app } => for s in mut a.window.prefs.open { if !s.around.lacks.contains(app) { s.around.lacks.push(app.clone()) } }
             .Again => {
                 a.window.stand = .Starting
@@ -520,6 +523,7 @@ impl shell.App<Win, Msg> for Mac {
         a.window.look(a.open)
         a.window.ask_services(a.open)
         a.window.time_leads(mut cmds)
+        a.window.time_t3(a.open, mut cmds)
         a.window.follow_theme(mut cmds)
         if a.window.rests != rests { cmds.after(std.time.millis(RESTS_MS), .Rested { n: a.window.rests }) }
     }
@@ -634,7 +638,6 @@ fn Trial.look(mut t: Trial, stand: Stand, now_ns: u64) needs { Started } {
     if !t.is_up && !(stand is .Starting) {
         t.is_up = true
         takeover.came_up(t.is_on)
-        if t.is_on { recover.guarded() }
     }
     if !(stand is .There) { t.there_since = .None } else if t.there_since is .None { t.there_since = .Some(now_ns) }
     if !t.was_well && t.there_since is .Some(at) && now_ns - at >= WELL_MS.to_u64() * 1_000_000 {
@@ -689,7 +692,9 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
         if prefs is .Some(from) { says = a.window.save(held, from) }
     }) {
         // Here, so once in each turn, whether the window is told anything or not.
+        let was_up = s.trial.is_up
         s.trial.look(stand, ui.WindowHost.now_ns())
+        if s.trial.is_on && s.trial.is_up && !was_up { recover.guarded() }
         let is = alerts_of(shell.Notices.permission())
         if is != alerts {
             alerts = is
@@ -766,6 +771,12 @@ fn run_beside(
         // From here on nobody opens the app again.
         s.kept.end()
         if !s.trial.is_up { takeover.quit_early() }
+        link.finish(LAST_MS) { came =>
+            // Whoever ends the app by force meanwhile is told of them, too.
+            let _ = s.kept.leaves(link.left())
+            l.tell([Msg.Came { it: it.clone() } for it in came if !(it is .Wished { .. } | .Hangs { .. })]) { mut a => let _ = a.passes_on(mut s, link, times) }
+            let _ = s.kept.leaves(link.left())
+        }
         end_all(link, times)
         std.tasks.Task.join_ok(move threads)
         std.tasks.Task.join_ok(move watching)
@@ -797,7 +808,7 @@ priv fn open_app(word: str) needs { Screen, Live, Started, std.sys.Host, std.tas
     let times = std.sync.Channel.unbounded<ForLogs>()
     defer times.release()
     let logs: Option<files.Folder> = (try held.inner(.Logs)).ok()
-    let (a, s) = began(word, recover.watched(word == takeover.ON_TRIAL))
+    let (a, s) = began(word, recover.watched((try held.inner(.Recovery)).ok(), word == takeover.ON_TRIAL))
     a.has_tray = !is_played()
     a.window.tour.greets = !is_played()
     a.window.diagnosing.bundle = shell.bundle_id()
@@ -816,9 +827,10 @@ priv fn open_app(word: str) needs { Screen, Live, Started, std.sys.Host, std.tas
 /// Only `scripts/drive/play.sh` and `scripts/measure/measure.sh` set it.
 priv fn is_played() -> bool needs { std.sys.Env } { std.sys.Env.var("CLAWBAN_REOPEN") is .Some(_) }
 
-/// Only the window, with a line in it. Nothing is kept: with `is_apart` this isn't the app at its place, and nobody opens it again.
+/// Only the window, with a line in it. The data folder isn't ours, and another Clawban may have it: nothing in it is read or written, and what
+/// wasn't sent waits there for the next start. With `is_apart` this isn't the app at its place either.
 priv fn say_why(word: str, why: data.Refused, is_apart: bool = false) needs { Screen, Live, Started, std.sys.Host } {
-    let (a, s) = began(word, if is_apart { recover.Keep.nowhere() } else { recover.watched(word == takeover.ON_TRIAL) })
+    let (a, s) = began(word, recover.Keep.nowhere())
     a.window.stand = .Apart { why: why.clone(), gave_up: false }
     let l = shell.Loop.open<Mac, Win, Msg>(move a, Live.frame())
     // A reason in words is an answer: no other version of the app would mend that.

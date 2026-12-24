@@ -259,6 +259,10 @@ priv fn edit_board(mut board: data.Board, edit: data.BoardEdit) fails { data.Ref
         .Name(name) => { board.name = named(name)? }
         .Symbol(symbol) => { board.symbol = symbol.clone() }
         .Icon(icon) => put(mut board.icon, icon)
+        .Still { t3, models } => {
+            let (now_t3, now_models): (Option<data.T3Workspace>, Option<data.ByRole<data.T3Model>>) = (if board.t3 is .Some(kept) { .Some(kept.value.clone()) } else { .None }, if board.models is .Some(kept) { .Some(kept.value.clone()) } else { .None })
+            if t3 != now_t3 || models != now_models { fail no_for("The board's settings were changed just now, so nothing was done. Read them again, then ask for what is still needed.", board.name) }
+        }
         // `picture_in` has it already.
         .IconFrom { .. } => {}
         .Linear(link) => put(mut board.linear, link)

@@ -59,7 +59,7 @@ fn opening(bridge: Option<(str, str)>, folder: str, own: str) -> Option<Vec<str>
 fn Finder.is_scoped(f: Finder) -> bool { f.token_file.is_some() }
 
 /// `.None` when no server has been here.
-fn Finder.find(f: Finder) -> Option<Server> needs { std.sys.Fs } fails { Trouble } {
+fn Finder.find(f: Finder) -> Option<Server> needs { std.sys.Fs, files.Notes } fails { Trouble } {
     let own: Option<str> = if f.token_file is .Some(path) { .Some(own_token(path)?) } else { .None }
     let text: str = read(f.folder, f.name, MOST_FILE) ?? return .None
     let said: Address = std.json.decode<Address>(text) catch { std.json.Bad { .. } => return .None }
@@ -67,7 +67,7 @@ fn Finder.find(f: Finder) -> Option<Server> needs { std.sys.Fs } fails { Trouble
     if said.port == 0 || said.token.is_empty() || !fits_header(said.token) { .None } else { .Some(Server { port: said.port, own: said.token.clone(), shown: own ?? said.token.clone() }) }
 }
 
-priv fn own_token(path: str) -> str needs { std.sys.Fs } fails { Trouble } {
+priv fn own_token(path: str) -> str needs { std.sys.Fs, files.Notes } fails { Trouble } {
     if path.trim().is_empty() { fail no("CLAWBAN_TOKEN_FILE is set but empty; refusing fallback to mcp.json.") }
     let text: str = read(std.path.parent(path) ?? "", std.path.file_name(path) ?? "", MOST_TOKEN) ?? fail no("Scoped token file missing, non-regular, or unreadable; refusing fallback to mcp.json.")
     if text.trim().is_empty() { fail no("Scoped token file is empty; refusing fallback to mcp.json.") }
@@ -82,9 +82,9 @@ priv fn fits_header(token: str) -> bool {
 }
 
 /// An ordinary file. A link isn't followed, and no folder is made.
-priv fn read(folder: str, name: str, most: u64) -> Option<str> needs { std.sys.Fs } {
+priv fn read(folder: str, name: str, most: u64) -> Option<str> needs { std.sys.Fs, files.Notes } {
     if !(std.sys.Fs.exists(folder) ?? false) { return .None }
-    let bytes: Option<Vec<u8>> = try { files.Folder.open(folder)?.load(name, most)? } catch { files.Failed { .. } => .None }
+    let bytes: Option<Vec<u8>> = try { files.Folder.open(folder)?.load_here(name, most)? } catch { files.Failed { .. } => .None }
     let text: str = std.text.from_utf8(bytes?) ?? return .None
     .Some(text)
 }

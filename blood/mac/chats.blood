@@ -204,10 +204,10 @@ priv fn says_lost(why: data.Refused) -> bool {
 fn Chats.last_said(c: Chats) -> str { "\n\nlast of the open chat:\n${if c.last.is_empty() { "- nothing" } else { std.text.join(c.last, "\n") }}" }
 
 priv fn in_short(i: data.ChatItem) -> str {
-    let text = base.first_chars(base.one_line(i.text), 220)
+    let text = base.first_chars(keys.Redactor.new().line(i.text), 220)
     match i.body {
         .Words => "- ${match i.by { .User => "user", .Agent => "agent", .Captain => "captain", .MissionMate => "mission mate", .Minion => "minion", .Clawban => "Clawban", .Inbox => "Inbox", .Instructions => "instructions" }}: $text"
-        .Call { output, .. } => "- tool: $text${if output.is_empty() { "" } else { " → ${base.first_chars(base.one_line(output), 100)}" }}"
+        .Call { output, .. } => "- tool: $text${if output.is_empty() { "" } else { " → ${base.first_chars(keys.Redactor.new().line(output), 100)}" }}"
         .Thought => "- (thought)"
         .Question { .. } => "- question: $text"
         .Notice { error } => "- ${if error { "error" } else { "notice" }}: $text"

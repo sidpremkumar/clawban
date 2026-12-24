@@ -75,33 +75,18 @@ fn Moves.look(mut m: Moves, mut boards: data.Workspace, at: base.Moment) {
 
 priv fn Moves.label(m: Moves, card: data.Card) -> str {
     // Cut after the helper.
-    if card.linear is .Some(issue) { issue.value.identifier.clone() } else { "“${base.first_chars(clean_line(m.redactor, card.title), 60)}”" }
-}
-
-/// `text` on one line for a log or a debug text: one helper for both texts. What others wrote goes through here whole, and is cut after it.
-/// The redactor has it first as it came, then as a reader sees it, then on its one line.
-fn clean_line(redactor: keys.Redactor, text: str) -> str { redactor.clean(base.in_a_line(redactor.clean(seen_in(redactor.clean(text))))) }
-
-/// `text` as it is seen: also without the characters of no width that [[base.printable]] leaves for emoji and some scripts. The sign that
-/// begins a terminal's code stays for the redactor, which takes out the whole code.
-priv fn seen_in(text: str) -> str {
-    let out: str = ""
-    for c in std.text.join([base.printable(part) for part in text.split("\u{1b}")], "\u{1b}").chars() {
-        let has_no_width: bool = c == 0xad || c == 0x34f || c == 0x180e || c >= 0x200b && c <= 0x200d || c >= 0x2060 && c <= 0x206f || c >= 0xfe00 && c <= 0xfe0f || c == 0xfeff || c >= 0xe0000 && c <= 0xe0fff
-        if !has_no_width { std.text.push_char(mut out, c) }
-    }
-    out
+    if card.linear is .Some(issue) { issue.value.identifier.clone() } else { "“${base.first_chars(m.redactor.line(card.title), 60)}”" }
 }
 
 /// A line of the log; also what a rule left out, in its own words, as it wrote them.
-fn Moves.log(mut m: Moves, at: base.Moment, line: str) { m.lines.push("${at.text()} ${base.cut(clean_line(m.redactor, line), MOST_LINE)}\n") }
+fn Moves.log(mut m: Moves, at: base.Moment, line: str) { m.lines.push("${at.text()} ${base.cut(m.redactor.line(line), MOST_LINE)}\n") }
 
 /// Adds the lines to `logs/moves.log`. A log that can't be written never stops the work it is about. `append` takes one caller at
 /// a time for a file: this one's is the engine's own thread, which has the `Owner`.
-fn Moves.write(m: Moves, home: str) -> bool needs { std.sys.Fs, Keeper } {
+fn Moves.write(m: Moves, home: str) -> bool needs { Keeper } {
     if m.lines.is_empty() { return true }
     try {
-        Keeper.folder(home, .Logs)?.append("moves.log", std.text.join(m.lines, ""), MOST_LOG)?
+        Keeper.append(Keeper.folder(home, .Logs)?, "moves.log", std.text.join(m.lines, ""), MOST_LOG)?
         true
     } catch { files.Failed { .. } => false, data.Refused { .. } => false }
 }

@@ -148,6 +148,14 @@ test "a board is found by its name and picked, and a search that finds none says
     r.input(.Key { key: .Backspace })
     r.tap("Field Ops")
     assert r.p.sheet is .None && r.p.on == .Some(ios.made_up.board_id(2)) && r.p.place == .Board && r.says("Rotate the staging credentials")
+    // In every alphabet, capitals or not.
+    r.made.boards[2].board.name = "Überlauf"
+    r.made.changed(.Boards)
+    r.tap("Switch board")
+    r.input(.Focus { id: field })
+    r.input(.Commit { text: "über" })
+    assert [f.1.len() for f in r.p.found_boards()] == [1] && r.spot("Rex Runtime") is .None
+    r.tap("Close")
     r.tap("Switch board")
     // What was searched for is forgotten.
     assert r.p.found_boards().len() == 3
