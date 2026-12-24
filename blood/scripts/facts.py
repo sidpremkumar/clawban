@@ -33,9 +33,10 @@ ABOUT = {
     "drop": ("scripts/drop_test.sh", "shell"),
     "box": ("scripts/drive", "shell"),
     "pack": ("pack", "scripts/pack"),
+    "update": ("pack", "scripts/update", "update"),
 }
 # The steps that run scripts/STEP/check.sh as `pack` does, and the programs that each of them starts.
-PROGRAMS = {"build": ("mac",), "engine": ("engine.rounds", "engine.trial"), "mcp": ("engine.rounds", "engine.trial", "mcp.server", "mcp.bridge")}
+PROGRAMS = {"build": ("mac",), "engine": ("engine.rounds", "engine.trial"), "mcp": ("engine.rounds", "engine.trial", "mcp.server", "mcp.bridge"), "update": ("update.trial",)}
 # The most lines of product in all, without the proofs, whatever the steps may take (PLAN.md).
 MOST = 97_000
 CODE = {".blood", ".c", ".h", ".m", ".metal", ".py", ".rs", ".sh", ".swift"}

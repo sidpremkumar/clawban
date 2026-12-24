@@ -1,0 +1,33 @@
+/// The rest of it needs apps, signatures and processes, so it is in `scripts/update/check.sh`.
+namespace update.swap
+
+fn args() -> Vec<str> {
+    [
+        "--apply-update", "--wait", "7", "--dest", "/lab/apps/A.app", "--staged", "/lab/u/ready-1/unpacked/A.app", "--ready-dir", "/lab/u/ready-1"
+        "--exe-rel", "Contents/MacOS/clawban", "--updates", "/lab/u", "--version", "0.1.2", "--sha256", "ab", "--relaunch", "--", "--dest", "/not/this"
+    ]
+}
+
+test "what the older app's updater passes is read, and flags nobody knows are left out" {
+    let note = Note { updates: "/lab/u", version: "0.1.2", sha256: "ab" }
+    let job = Job { wait: 7, dest: "/lab/apps/A.app", staged: "/lab/u/ready-1/unpacked/A.app", ready_dir: "/lab/u/ready-1", exe_rel: "Contents/MacOS/clawban", relaunch: true, note }
+    assert job_in(args()) == .Some(job.clone())
+    let more: Vec<str> = ["--apply-update", "--new-thing", "x", "--new-switch"]
+    for arg in args()[1..] { more.push(arg.clone()) }
+    assert job_in(more) == .Some(job)
+    // Something missing, or a word that belongs to nothing, isn't guessed at.
+    for gone in ["--dest", "--staged", "--ready-dir", "--exe-rel", "--updates"] {
+        let less: Vec<str> = [if arg == gone { "--other" } else { arg.clone() } for arg in args()]
+        std.test.assert_eq(gone, job_in(less).is_none(), true)
+    }
+    assert job_in(["--apply-update", "stray"]).is_none() && job_in(["--apply-update", "--wait", "many"]).is_none()
+}
+
+test "only two words are the older app's updater's" {
+    provide { std.sys.Host, Native } {
+        assert asked(["--stage-warm"]) == .Some(.Ends(0)) && asked(["--apply-update"]) == .Some(.Ends(2))
+        assert asked([]).is_none() && asked(["guard"]).is_none() && asked([ON_TRIAL]).is_none()
+        // Outside an app there is neither a trial nor anything to change.
+        assert began(true).is_none() && asked(args()) is .Some(.Says(_))
+    }
+}

@@ -76,12 +76,14 @@ pub fn bundle_of(program: str) -> Option<(str, str)> needs { std.sys.Fs } fails 
     .Some((real, info))
 }
 
-/// The id in an `Info.plist`, which has to be there once and whole: half a file can be text too.
-priv fn id_in(info: str) -> Option<str> {
-    let after = info.split("<key>CFBundleIdentifier</key>")
+priv fn id_in(info: str) -> Option<str> { value_in(info, "CFBundleIdentifier") }
+
+/// A text in an `Info.plist`, which has to be there once and whole: half a file can be text too.
+pub fn value_in(info: str, key: str) -> Option<str> {
+    let after = info.split("<key>$key</key>")
     if after.len() != 2 || !after[1].trim_start().starts_with("<string>") { return .None }
-    let id = after[1].trim_start()[8..].clone()
-    .Some(id[..id.find("</string>") ?? return .None].clone())
+    let text = after[1].trim_start()[8..].clone()
+    .Some(text[..text.find("</string>") ?? return .None].clone())
 }
 
 /// The bundle that `program` lies in, if `info`, its `Info.plist`, says that it is the installed app.

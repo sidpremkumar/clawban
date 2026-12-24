@@ -1,0 +1,53 @@
+/// Starts as the app does and writes down what becomes of it, in `$HOME/log`. `$HOME/does` and the last number of its build has what it does then, a word each:
+/// `engine` has its engine started, `dies`, `hangs`, `quits` and `up` say how the start ends, and `well` that ten minutes went by.
+namespace update.trial
+
+fn note(build: str, what: str) needs { std.sys.Fs, std.sys.Env } {
+    let _: Option<()> = try {
+        let fd = std.sys.Fs.open("${std.sys.Env.var("HOME") ?? ""}/log", .Append)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, std.bytes.of_str("$build $what\n"))?
+    }
+}
+
+fn run(args: Vec<str>) -> u8 needs { update.swap.Native, std.sys.Fs, std.sys.Random, std.sys.Env, std.sys.Clock, std.sys.Process } {
+    let own = std.sys.Process.self_path() ?? ""
+    let build = if (store.bundle_of(own) ?? .None) is .Some((_, info)) { store.value_in(info, "CFBundleVersion") ?? "" } else { "" }
+    let is_on_trial = (args.get(0) ?? "") == update.swap.ON_TRIAL
+    let limits = update.swap.Limits { quit_ms: 1_500, up_ms: 1_500, alone_ms: 1_000 }
+    let answer: Option<update.swap.Answer> = update.swap.asked(args, limits)
+    if answer.is_none() { answer = update.swap.began(is_on_trial, limits) }
+    match answer {
+        .Some(.Ends(code)) => return code
+        .Some(.Says(why)) => { note(build, "says: $why"); return 1 }
+        .None => ()
+    }
+    note(build, "opens")
+    let does = (std.sys.Fs.read_text("${std.sys.Env.var("HOME") ?? ""}/does${build[std.num.max(build.len(), 1) - 1..]}") ?? "").trim().split(" ")
+    if does.contains("engine") {
+        let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true }
+        if move (try std.sys.spawn_io(std.sys.command("${std.path.parent(own) ?? ""}/clawban-engine"), options)) is .Ok(child) {
+            std.sys.Clock.sleep(std.time.millis(150))
+            // Nobody ends the engine with it, as after a fault.
+            if does.contains("dies") { std.sys.Process.exit(3) }
+            std.sys.Clock.sleep(std.time.millis(60_000))
+            std.sys.IoChild.abort(move child)
+        }
+    }
+    if does.contains("dies") { return 3 }
+    if does.contains("hangs") { std.sys.Clock.sleep(std.time.millis(60_000)) }
+    if does.contains("quits") { update.swap.quit_early(); return 0 }
+    update.swap.came_up(is_on_trial)
+    note(build, "is up")
+    if does.contains("well") { update.swap.is_well() }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, update.swap.Native } {
+        let args: Vec<str> = []
+        let i: u64 = 0
+        while std.sys.Env.arg(i) is .Some(arg) { args.push(arg); i += 1 }
+        run(args)
+    }
+}
