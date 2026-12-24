@@ -14,11 +14,11 @@ const HEARTBEAT_EVERY: u64 = 10
 
 bundle Needs = {
     std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.os.Libc,
-    engine.Codes, outside.CommonCrypto, worlds.Native, worlds.ProxyNative, worlds.OtelNative
+    engine.Codes, outside.CommonCrypto, worlds.Native, worlds.ProxyNative, worlds.OtelNative, work.ChanSys, web.Sys
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, engine.Codes, outside.CommonCrypto, worlds.Native, worlds.ProxyNative, worlds.OtelNative } {
+    provide { std.sys.Host, std.os.Libc, engine.Codes, outside.CommonCrypto, worlds.Native, worlds.ProxyNative, worlds.OtelNative, work.ChanSys, web.Sys } {
         // MANDATORY: MUST be the VERY FIRST call before opening any file or socket.
         if !engine.begins_clean() { return said("it was started with a connection to the engine") }
         std.sys.Process.ignore_sigpipe()
@@ -49,11 +49,15 @@ priv fn run() needs { Needs } fails { Stop } {
     let folder: files.Folder = files.Folder.open(place.path()) catch { e => fail Stop { why: e.text() } }
     let is_dry_run = !is_installed_app(own)
 
-    provide { worlds.LiveWorlds(home), worlds.LiveProxy, worlds.LiveOtel, outside.AppleHashes } {
-        if is_dry_run {
-            provide { outside.DryRunWorlds } { serve_loop(socket, place.path(), folder, is_dry_run)? }
-        } else {
-            serve_loop(socket, place.path(), folder, is_dry_run)?
+    provide { worlds.LiveWorlds(home), worlds.LiveProxy, worlds.LiveOtel, outside.AppleHashes, work.LiveChannels(home), web.Native.Live } {
+        provide { web.Names.Live } {
+            provide { web.Apple } {
+                if is_dry_run {
+                    provide { outside.DryRunWorlds, outside.DryRunChannels } { serve_loop(socket, place.path(), folder, is_dry_run)? }
+                } else {
+                    serve_loop(socket, place.path(), folder, is_dry_run)?
+                }
+            }
         }
     }
 }
@@ -70,16 +74,16 @@ priv fn clear_ready(folder: files.Folder) needs { std.sys.Fs } {
 /// Connects to `engine.sock`, proves `Program.Workshop` CDHash auth via `Heartbeat`, owns the sole `.bdb` World Graph,
 /// and serves world + graph orders until the engine exits.
 priv fn serve_loop(socket: str, place_path: str, folder: files.Folder, is_dry_run: bool)
-    needs { Needs, outside.Worlds, outside.Hashes, worlds.ProxyService, worlds.OtelService } fails { Stop } {
+    needs { Needs, outside.Worlds, outside.Channels, outside.Web, outside.Hashes, worlds.ProxyService, worlds.OtelService } fails { Stop } {
     let pid: u32 = std.os.current_pid()
-    let graph_owner = GraphOwner.open(place_path, folder)?
+    let graph_owner = GraphOwner.open(place_path, folder, is_dry_run)?
     defer GraphOwner.close(move graph_owner)
     let engine_name: str = ""
 
     // Wait briefly for our engine to authenticate us via Own.workshop CDHash + hardened runtime.
     for _ in 0..50u64 {
         let joined: Option<str> = try {
-            let (eng, _) = engine.workshop_hello_and_call(socket, data.BUILD, .Heartbeat { pid, worlds: [], graph: graph_owner.status(), learn: graph_owner.learn_status(), capsule: graph_owner.capsule_status() }, CALL_MS)?
+            let (eng, _) = engine.workshop_hello_and_call(socket, data.BUILD, .Heartbeat { pid, worlds: [], graph: graph_owner.status(), learn: graph_owner.learn_status(), capsule: graph_owner.capsule_status(), mcp: graph_owner.mcp_status() }, CALL_MS)?
             .Some(eng)
         } catch {
             data.Refused { why, .. } => fail Stop { why }
@@ -96,6 +100,7 @@ priv fn serve_loop(socket: str, place_path: str, folder: files.Folder, is_dry_ru
     write_ready(folder, pid, is_dry_run, engine_name)
     let manager = worlds.Manager.new()
     defer {
+        graph_owner.close_mcp_channels()
         manager.stop_all(500)
         clear_ready(folder)
     }
@@ -121,7 +126,7 @@ priv fn serve_loop(socket: str, place_path: str, folder: files.Folder, is_dry_ru
         ticks += 1
 
         if dirty || ticks % HEARTBEAT_EVERY == 0 {
-            let hb: Option<(str, data.WorkshopReply)> = try engine.workshop_hello_and_call(socket, data.BUILD, .Heartbeat { pid, worlds: summaries, graph: graph_owner.status(), learn: graph_owner.learn_status(), capsule: graph_owner.capsule_status() }, CALL_MS)
+            let hb: Option<(str, data.WorkshopReply)> = try engine.workshop_hello_and_call(socket, data.BUILD, .Heartbeat { pid, worlds: summaries, graph: graph_owner.status(), learn: graph_owner.learn_status(), capsule: graph_owner.capsule_status(), mcp: graph_owner.mcp_status() }, CALL_MS)
             let .Some((hb_engine, _)) = hb else { break }
             if hb_engine != engine_name { break }
         }

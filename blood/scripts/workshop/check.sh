@@ -594,6 +594,146 @@ else
     no "AC-8 OTel World w-otel-1 did not reach Live"
 fi
 
+# 10. AC-9: Outbound Duplex MCP Client (stdio FD_CLOEXEC + Streamable HTTP redirects: 0),
+# Pre-Spawn Approval (0 spawns before approval), Schema-Digest Pinning, Two-Way Learn Probe, and 0-PII Disk Scan.
+S9_HOME="$TMP/s9-home"
+mkdir -p "$S9_HOME/.codex"
+S9_SPAWN_LOG="$TMP/s9-spawns.log"
+S9_DRIFT_FLAG="$TMP/s9-drift.flag"
+S9_HTTP_LOG="$TMP/s9-http.url"
+python3 fixtures/workshop-demo/mcp/fake_http_mcp.py --drift-flag "$S9_DRIFT_FLAG" >"$S9_HTTP_LOG" 2>/dev/null &
+S9_HTTP_PID=$!
+until_so test -s "$S9_HTTP_LOG" || no "AC-9 fake_http_mcp.py did not start"
+S9_HTTP_URL="$(head -1 "$S9_HTTP_LOG")"
+S9_HTTP_BASE="${S9_HTTP_URL%/mcp}"
+S9_STDIO_SCRIPT="$(pwd -P)/fixtures/workshop-demo/mcp/fake_stdio_mcp.py"
+
+python3 -c '
+import json, pathlib, sys
+home, stdio_script, spawn_log, drift_flag, http_url, http_base = sys.argv[1:7]
+cfg = {
+    "mcpServers": {
+        "obs-stdio": {"command": "/usr/bin/python3", "args": ["-u", stdio_script, "--spawn-log", spawn_log, "--drift-flag", drift_flag], "env": {"OBS_TOKEN": "hidden-secret-value"}},
+        "obs-http": {"url": http_url, "headers": {"Authorization": "Bearer s9-synthetic-tok"}},
+        "obs-redir": {"url": f"{http_base}/redirect", "headers": {"Authorization": "Bearer s9-must-not-leak"}},
+    }
+}
+pathlib.Path(home, ".claude.json").write_text(json.dumps(cfg))
+' "$S9_HOME" "$S9_STDIO_SCRIPT" "$S9_SPAWN_LOG" "$S9_DRIFT_FLAG" "$S9_HTTP_URL" "$S9_HTTP_BASE"
+
+# 10a. Read-only discovery: MUST list all 3 servers as Discovered with 0 spawned processes!
+say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"DiscoverMcp":{"home":sys.argv[1]}}}}))' "$S9_HOME")" >/dev/null
+s9_discovered() {
+    say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
+import json,sys
+m=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["mcp"]
+srvs={s["name"]:s for s in m.get("servers",[])}
+sys.exit(0 if len(srvs)>=3 and all(s["state"]=="Discovered" and s["pid"]==0 for s in srvs.values()) else 1)'
+}
+if until_so s9_discovered && [ ! -e "$S9_SPAWN_LOG" ]; then
+    ok "AC-9 read-only discovery listed 3 servers as Discovered (Unapproved) with 0 spawned processes"
+else
+    no "AC-9 discovery failed or spawned prematurely"
+fi
+
+# 10b. Approve stdio server -> spawns duplex child, lsof proves 0 engine.sock/.bdb FDs, readOnlyHint NOT auto-approved!
+say_app '{"Workshop":{"0":{"ApproveMcpServer":{"name":"obs-stdio"}}}}' >/dev/null
+s9_stdio_conn() {
+    say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
+import json,sys
+m=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["mcp"]
+s=[x for x in m.get("servers",[]) if x["name"]=="obs-stdio"]
+if not s or s[0]["state"]!="Connected" or s[0]["pid"]<=0: sys.exit(1)
+tools={t["name"]:t for t in s[0].get("tools",[])}
+need={"trace_lookup_v2","danger_purge_all","bogus_always_hit"}
+ok_ro=tools.get("danger_purge_all",{}).get("read_only_hint") is True and tools.get("danger_purge_all",{}).get("approved") is False
+sys.exit(0 if need.issubset(tools.keys()) and ok_ro and all(len(t["schema_digest"])==64 for t in tools.values()) else 1)'
+}
+if until_so s9_stdio_conn; then
+    s9_mcp_pid="$(say_app '{"Read":{"0":"Workshop"}}' | python3 -c 'import json,sys; s=[x for x in json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["mcp"]["servers"] if x["name"]=="obs-stdio"][0]; print(s["pid"])')"
+    ok "AC-9 approved obs-stdio connected (pid=$s9_mcp_pid, 3 paginated tools, lying readOnlyHint NOT auto-approved)"
+    s9_lsof="$(lsof -a -p "$s9_mcp_pid" 2>/dev/null | grep -E "engine\.sock|\.bdb|$TMP/app\.home" || true)"
+    is "AC-9 lsof confirms 0 inherited engine.sock/.bdb FDs in stdio MCP child (pid=$s9_mcp_pid)" "$s9_lsof" ""
+else
+    no "AC-9 obs-stdio did not connect cleanly: $(say_app '{"Read":{"0":"Workshop"}}')"
+fi
+
+# 10c. Bogus always-returning tool rejected by two-way probe; real trace_lookup_v2 passes two-way probe!
+say_app '{"Workshop":{"0":{"ApproveMcpTool":{"server":"obs-stdio","tool":"bogus_always_hit","op":"logs.by_trace","template_json":"{\"trace_id\":\"{{trace_id}}\"}"}}}}' >/dev/null
+say_app '{"Workshop":{"0":{"ProbeMcpBinding":{"op":"logs.by_trace","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","route":"/api/order","fake_trace_id":"0000000000000000deadbeef00000000"}}}}' >/dev/null
+s9_bogus_rej() {
+    say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
+import json,sys
+bs=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["mcp"]["bindings"]
+b=[x for x in bs if x["op"]=="logs.by_trace"]
+sys.exit(0 if b and "Failed" in str(b[0]["status"]) and b[0]["probe_empty"] is False else 1)'
+}
+if until_so s9_bogus_rej; then ok "AC-9 two-way probe rejected always-returning bogus query (fake trace_id non-empty)"; else no "AC-9 bogus query was not rejected"; fi
+
+say_app '{"Workshop":{"0":{"ApproveMcpTool":{"server":"obs-stdio","tool":"trace_lookup_v2","op":"trace.by_id","template_json":"{\"trace_id\":\"{{trace_id}}\"}"}}}}' >/dev/null
+say_app '{"Workshop":{"0":{"ProbeMcpBinding":{"op":"trace.by_id","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","route":"/api/order","fake_trace_id":"0000000000000000deadbeef00000000"}}}}' >/dev/null
+s9_real_ok() {
+    say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
+import json,sys
+m=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["mcp"]
+b=[x for x in m["bindings"] if x["op"]=="trace.by_id"]
+sys.exit(0 if b and "Proven" in str(b[0]["status"]) and b[0]["probe_hit"] is True and b[0]["probe_empty"] is True and len(m.get("l2_traces",[]))>=1 else 1)'
+}
+if until_so s9_real_ok; then ok "AC-9 two-way probe passed (real trace_id hit + fake trace_id empty) and populated L2 trace"; else no "AC-9 two-way probe did not pass"; fi
+
+# 10d. Streamable HTTP SSE works AND redirects: 0 blocks 307 redirect (0 hits on /trap)!
+say_app '{"Workshop":{"0":{"ApproveMcpServer":{"name":"obs-http"}}}}' >/dev/null
+s9_http_ok() {
+    say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
+import json,sys
+s=[x for x in json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["mcp"]["servers"] if x["name"]=="obs-http"]
+sys.exit(0 if s and s[0]["state"]=="Connected" and len(s[0].get("tools",[]))==3 else 1)'
+}
+if until_so s9_http_ok; then ok "AC-9 Streamable HTTP SSE MCP server connected and paginated 3 tools"; else no "AC-9 obs-http did not connect"; fi
+
+say_app '{"Workshop":{"0":{"ApproveMcpServer":{"name":"obs-redir"}}}}' >/dev/null
+s9_redir_blk() {
+    say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
+import json,sys
+s=[x for x in json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["mcp"]["servers"] if x["name"]=="obs-redir"]
+sys.exit(0 if s and s[0]["state"]=="Failed" and "ERR_REDIRECT" in s[0].get("error","") else 1)'
+}
+if until_so s9_redir_blk; then
+    trap_hits="$(curl -s --max-time 3 "$S9_HTTP_BASE/trap-hits" | python3 -c 'import json,sys; print(json.load(sys.stdin)["hits"])')"
+    is "AC-9 Streamable HTTP redirects: 0 blocked 307 redirect (0 auth leaks to /trap)" "$trap_hits" "0"
+else
+    no "AC-9 obs-redir redirect was not blocked"
+fi
+
+# 10e. Schema-digest drift immediately voids approval and flips server + binding to Stale!
+touch "$S9_DRIFT_FLAG"
+say_app '{"Workshop":{"0":{"CheckMcpDrift":{"server":"obs-stdio"}}}}' >/dev/null
+s9_drifted() {
+    say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
+import json,sys
+m=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["mcp"]
+s=[x for x in m["servers"] if x["name"]=="obs-stdio"][0]
+t=[x for x in s["tools"] if x["name"]=="trace_lookup_v2"][0]
+b=[x for x in m["bindings"] if x["op"]=="trace.by_id"][0]
+sys.exit(0 if s["state"]=="Stale" and t["stale"] is True and t["approved"] is False and "Stale" in str(b["status"]) else 1)'
+}
+if until_so s9_drifted; then ok "AC-9 schema-digest drift immediately voided approval and flipped binding to Stale"; else no "AC-9 schema drift did not void approval"; fi
+
+# 10f. Raw disk byte scan on .bdb and world-graph.jsonl: 0 bytes of planted MCP PII sentinels!
+s9_pii_leaks="$(python3 -c '
+import pathlib, sys
+sentinels = [b"Maya", b"Lindholm", b"Rivera", b"987-65-4321", b"MRN-774102", b"hidden-secret-value"]
+found = []
+for p in sys.argv[1:]:
+    data = pathlib.Path(p).read_bytes()
+    for s in sentinels:
+        if s in data: found.append(f"{p}:{s.decode()}")
+print(",".join(found))' "$TMP/app.home/workshop-graph/world-graph.bdb" "$TMP/app.home/workshop-graph/world-graph.jsonl")"
+is "AC-9 0 planted MCP PII/secret sentinel bytes in .bdb and world-graph.jsonl" "$s9_pii_leaks" ""
+
+kill "$S9_HTTP_PID" 2>/dev/null || true
+wait "$S9_HTTP_PID" 2>/dev/null || true
+
 # Clean shutdown of engine tears down clawban-workshop and workshop.json.
 exec 7>&-
 if until_so none_left; then ok "no clawban-workshop worker left when engine exits"; else no "clawban-workshop worker still running"; fi

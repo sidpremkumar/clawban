@@ -10,6 +10,7 @@ pub struct WorkshopState {
     pub graph: data.GraphStatus = data.GraphStatus {}
     pub learn: data.LearnState = data.LearnState {}
     pub capsule: data.CapsuleState = data.CapsuleState {}
+    pub mcp: data.McpState = data.McpState {}
     priv approved_prints: Map<str, str> = Map.new()
     priv approved_commands: Map<str, Vec<data.BootStep>> = Map.new()
     priv pending_orders: Vec<data.WorkshopOrder> = []
@@ -25,6 +26,7 @@ pub fn WorkshopState.page(w: WorkshopState) -> data.WorkshopPage {
         graph: w.graph.clone()
         learn: w.learn.clone()
         capsule: w.capsule.clone()
+        mcp: w.mcp.clone()
     }
 }
 
@@ -43,7 +45,7 @@ pub fn WorkshopState.on_call(mut w: WorkshopState, call: data.WorkshopCall) -> (
             let orders = std.mem.replace(mut w.pending_orders, [])
             (.Orders(orders), false)
         }
-        .Heartbeat { pid, worlds, graph, learn, capsule } => {
+        .Heartbeat { pid, worlds, graph, learn, capsule, mcp } => {
             let before = w.page()
             let is_new_worker = pid != 0 && pid != w.worker_pid
             if is_new_worker {
@@ -65,6 +67,9 @@ pub fn WorkshopState.on_call(mut w: WorkshopState, call: data.WorkshopCall) -> (
             }
             if !capsule.id.is_empty() || !capsule.verdict.is_empty() || !capsule.error.is_empty() {
                 w.capsule = capsule.clone()
+            }
+            if !mcp.servers.is_empty() || !mcp.bindings.is_empty() || !mcp.l2_traces.is_empty() || !mcp.error.is_empty() {
+                w.mcp = mcp.clone()
             }
             // Keep crash-invalidated worlds visible across idle heartbeats until replaced by a fresh boot.
             if !worlds.is_empty() {
@@ -174,6 +179,12 @@ pub fn WorkshopState.on_call(mut w: WorkshopState, call: data.WorkshopCall) -> (
             w.pending_orders.push(.RunCapsule { repo: repo.clone(), base_ref: base_ref.clone(), head_ref: head_ref.clone(), tamper_check: tamper_check.clone() })
             (.Ok, true)
         }
+        .DiscoverMcp { home } => { w.pending_orders.push(.DiscoverMcp { home: home.clone() }); (.Ok, true) }
+        .ApproveMcpServer { name } => { w.pending_orders.push(.ApproveMcpServer { name: name.clone() }); (.Ok, true) }
+        .ApproveMcpTool { server, tool, op, template_json } => { w.pending_orders.push(.ApproveMcpTool { server: server.clone(), tool: tool.clone(), op: op.clone(), template_json: template_json.clone() }); (.Ok, true) }
+        .ProbeMcpBinding { op, trace_id, route, fake_trace_id } => { w.pending_orders.push(.ProbeMcpBinding { op: op.clone(), trace_id: trace_id.clone(), route: route.clone(), fake_trace_id: fake_trace_id.clone() }); (.Ok, true) }
+        .QueryMcpL2 { op, trace_id, route } => { w.pending_orders.push(.QueryMcpL2 { op: op.clone(), trace_id: trace_id.clone(), route: route.clone() }); (.Ok, true) }
+        .CheckMcpDrift { server } => { w.pending_orders.push(.CheckMcpDrift { server: server.clone() }); (.Ok, true) }
     }
 }
 

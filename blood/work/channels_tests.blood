@@ -1,0 +1,30 @@
+/// Live stdio duplex `outside.Channels` tests: pre-approval refusal, duplex frame I/O, byte limit, and FD_CLOEXEC isolation.
+namespace work
+
+test "LiveChannels refuses unapproved open with 0 spawns" {
+    provide { ChanSys } {
+        provide { LiveChannels("/tmp") } {
+            let res = try outside.Channels.open(outside.ChannelOpen { server: "unapproved", program: "/usr/bin/python3", args: ["-c", "print('boom')"], approved: false })
+            assert res is .Err(outside.Failed { fault: .Refused, .. })
+        }
+    }
+}
+
+test "LiveChannels duplex stdio round-trip, byte limit, and FD_CLOEXEC isolation" {
+    provide { ChanSys } {
+        provide { LiveChannels("/tmp") } {
+            let script = "import os,sys,json\nfor l in sys.stdin:\n  d=json.loads(l)\n  if d.get('op')=='fds':\n    fds=[int(x) for x in os.listdir('/dev/fd') if x.isdigit() and int(x)>2]\n    print(json.dumps({'extra':max(0,len(fds)-1)}),flush=True)\n  elif d.get('op')=='big':\n    print('x'*256,flush=True)\n  else:\n    print(json.dumps({'echo':d.get('v')}),flush=True)\n"
+            let .Ok(proc) = (try outside.Channels.open(outside.ChannelOpen { server: "stdio-test", program: "/usr/bin/python3", args: ["-u", "-c", script], approved: true })) else { assert false; return }
+            defer outside.Channels.close(proc.handle)
+            assert proc.pid > 0
+            assert (try outside.Channels.send(proc.handle, "{\"op\":\"echo\",\"v\":42}", 5000)).is_ok()
+            assert (try outside.Channels.recv(proc.handle, 5000, 4096)) == .Ok(.Some("{\"echo\": 42}"))
+
+            assert (try outside.Channels.send(proc.handle, "{\"op\":\"fds\"}", 5000)).is_ok()
+            assert (try outside.Channels.recv(proc.handle, 5000, 4096)) == .Ok(.Some("{\"extra\": 0}"))
+
+            assert (try outside.Channels.send(proc.handle, "{\"op\":\"big\"}", 5000)).is_ok()
+            assert (try outside.Channels.recv(proc.handle, 5000, 32)) is .Err(outside.Failed { fault: .Refused, .. })
+        }
+    }
+}
