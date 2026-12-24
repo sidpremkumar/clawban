@@ -17,6 +17,10 @@ pub enum Came {
     Unread { it: data.Unread }
     /// How the command `n` ended. Nothing asks for it a second time after this.
     Ended { n: u64, how: Ended }
+    /// `Event.PullsLabelled`.
+    Labelled { board: base.Id<base.of.Board>, went: data.LabelsWent }
+    /// News got lost, or another engine is there: what was still to come from it doesn't come any more.
+    Missed
     /// The attached file `id` is copied, or why it isn't.
     Copied { id: u64, how: Result<Copied, str> }
     /// For `carry_out`, or for the window when it opens something: then it answers the wish by its number.
@@ -237,11 +241,13 @@ fn keep_engine(build: str, wants: std.sync.Channel<Need>, came: std.sync.Channel
             engine = news.engine.clone()
             last = news.last
             for event in news.events {
+                if event is .PullsLabelled { board, went } { tell(came, .Labelled { board, went: went.clone() }) }
                 let .Wished { number, wish } = event else { continue }
                 // Yes means that the window has it: whether macOS shows it nobody can tell.
                 if wish is .Show { .. } { tell(came, .Wished { number, wish: wish.clone() }) }
                 else if is_ours(wish) { tell(came, .Wished { number, wish: wish.clone() }); ForApp.answer(number, true, "") } else { ForApp.answer(number, false, "This Clawban can't do that yet.") }
             }
+            if news.missed { tell(came, .Missed) }
             if news.missed || !news.events.is_empty() { let _ = wants.send(.News(news)) }
         }
         if !tries.is_closed() { tell(came, .Apart { why: data.Refused { why: "Clawban's engine stopped. It starts again by itself." }, gave_up: false }) }
@@ -286,6 +292,7 @@ priv fn Reader.reads(mut r: Reader) -> bool needs { data.Engine, std.sys.Clock }
     is_read
 }
 
+priv const NO_ANSWER: str = "Clawban's engine didn't answer."
 /// `fresh` was asked for before the pages were read.
 priv fn Reader.tells(mut r: Reader, came: std.sync.Channel<Came>, is_read: bool, fresh: Vec<(u64, data.Read)>) needs { shell.Waker } {
     let last = r.told
@@ -298,7 +305,7 @@ priv fn Reader.tells(mut r: Reader, came: std.sync.Channel<Came>, is_read: bool,
     for u in r.pages.unread { if !r.refused.contains(u) { tell(came, .Unread { it: u.clone() }) } }
     r.refused = r.pages.unread.clone()
     for (n, what) in fresh {
-        let it: Result<data.Held, data.Refused> = .Err(data.Refused { why: "Clawban's engine didn't answer." })
+        let it: Result<data.Held, data.Refused> = .Err(data.Refused { why: NO_ANSWER })
         if is_read {
             if r.pages.find(what) is .Some(i) { it = .Ok(r.pages.held[i].clone()) }
             for u in r.refused { if u.read == what { it = .Err(u.why.clone()) } }
@@ -308,19 +315,24 @@ priv fn Reader.tells(mut r: Reader, came: std.sync.Channel<Came>, is_read: bool,
 }
 
 /// Reads what is on screen when it is new there or says something else, and tells of what changed. What the engine has to look for outside
-/// is read beside the rest, which doesn't wait for it.
+/// is read beside the rest, which doesn't wait for it. Where a link opens has a thread of its own: the user pressed it and waits.
 fn read_pages(wants: std.sync.Channel<Need>, came: std.sync.Channel<Came>) needs { data.Engine, shell.Waker, std.sys.Clock, std.tasks.Tasks } {
     let far = std.sync.Channel.unbounded<Need>()
+    let links = std.sync.Channel.unbounded<(u64, data.Read)>()
     scope {
         let beside = fork { read_far(far, came) }
-        read_near(wants, far, came)
+        let pressed = fork { read_links(links, came) }
+        read_near(wants, far, links, came)
         far.close()
+        links.close()
         std.tasks.Task.join_ok(move beside)
+        std.tasks.Task.join_ok(move pressed)
     }
     far.release()
+    links.release()
 }
 
-priv fn read_near(wants: std.sync.Channel<Need>, far: std.sync.Channel<Need>, came: std.sync.Channel<Came>) needs { data.Engine, shell.Waker, std.sys.Clock } {
+priv fn read_near(wants: std.sync.Channel<Need>, far: std.sync.Channel<Need>, links: std.sync.Channel<(u64, data.Read)>, came: std.sync.Channel<Came>) needs { data.Engine, shell.Waker, std.sys.Clock } {
     let r = Reader { pages: data.Pages.new() }
     loop {
         let next = r.waits(wants)
@@ -336,12 +348,24 @@ priv fn read_near(wants: std.sync.Channel<Need>, far: std.sync.Channel<Need>, ca
                     let _ = far.send(.Shown([one.clone() for one in reads if engine.is_far(one)]))
                     r.hears(.Shown([one.clone() for one in reads if !engine.is_far(one)]))
                 }
-                .Fresh(n, what) => if engine.is_far(what) { let _ = far.send(.Fresh(n, what.clone())) } else { r.hears(need) }
+                .Fresh(n, what) => if what is .Sources(.Opens { .. }) { let _ = links.send((n, what.clone())) } else if engine.is_far(what) { let _ = far.send(.Fresh(n, what.clone())) } else { r.hears(need) }
             }
             next = wants.try_recv().ok()
         }
         let fresh = std.mem.replace(mut r.fresh, [])
         r.tells(came, r.reads(), fresh)
+    }
+}
+
+/// Asks where each pressed link opens. No screen shows that, so it is no page to keep.
+priv fn read_links(links: std.sync.Channel<(u64, data.Read)>, came: std.sync.Channel<Came>) needs { data.Engine, shell.Waker } {
+    loop {
+        let (n, what) = links.recv() catch { std.sync.ChannelClosed { .. } => return }
+        let it: Result<data.Held, data.Refused> = try { .Ok(data.Held { read: what.clone(), revision: 0, page: data.Engine.read(what)? }) } catch {
+            data.Refused { why, quoted } => .Err(data.Refused { why, quoted })
+            data.Gone { .. } => .Err(data.Refused { why: NO_ANSWER })
+        }
+        tell(came, .Fresh { n, it })
     }
 }
 
