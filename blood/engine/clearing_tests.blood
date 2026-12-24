@@ -76,8 +76,6 @@ test "nothing goes that a message names, nor while the boards or the unsent text
             ("half the boards", [("workspace.json", START[..START.len() / 2].clone())], false, 1)
             ("half the text", [("workspace.json", START), ("recovery/work.json", work[..20].clone())], false, 1)
             ("text that was put aside", [("workspace.json", START), ("recovery/work.json", work.clone()), ("recovery/work-broken.json", work[..20].clone())], false, 1)
-            ("a draft that only iCloud has", [("workspace.json", START), ("recovery/.work.json.icloud", "x")], false, 1)
-            ("text that was put aside and only iCloud has", [("workspace.json", START), ("recovery/work.json", work.clone()), ("recovery/.work-broken.json.icloud", "x")], false, 1)
             ("a folder for the text", [("workspace.json", START), ("recovery/work.json/x", "x")], false, 1)
         ]
         for (what, texts, is_dry_run, stays) in cases {
@@ -91,6 +89,38 @@ test "nothing goes that a message names, nor while the boards or the unsent text
             }
             clears(home, is_dry_run)
             std.test.assert_eq(what, left(home)?.len(), stays)
+        }
+    }
+}
+
+test "nothing goes while a file that could name it is only in iCloud, whether its name is there or one for it" {
+    provide { std.sys.Host } {
+        for (name, by_name) in [("workspace.json", true), ("workspace.json", false), ("recovery/work.json", true), ("recovery/work.json", false), ("recovery/work-broken.json", false)] {
+            let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let home: str = dir.join("home")?
+            copies(home, [PASTED])?
+            std.sys.Fs.make_dir_all("$home/recovery")?
+            for (file, text) in [("workspace.json", START), ("recovery/work.json", "{}")] { std.sys.write_text("$home/$file", text)? }
+            let away: str = "${std.path.parent("$home/$name") ?? ""}/.${std.path.file_name(name) ?? ""}.icloud"
+            if !by_name {
+                if std.sys.Fs.exists("$home/$name")? { std.sys.Fs.remove("$home/$name")? }
+                std.sys.write_text(away, "x")?
+            }
+            let is_away: Shared<std.sync.Mutex<bool>> = Shared.new_mutex<bool>(by_name)
+            defer Shared.release_mutex<bool>(move is_away)
+            let now: base.Moment = base.Moment.at(std.sys.Clock.wall())
+            provide { Plain, files.InCloud("/$name", is_away) } {
+                clear_unsent(home, now, false)
+                std.test.assert_eq("$name, there by its name: $by_name", left(home)?, [PASTED])
+                // Once it is here it names nothing.
+                if by_name { Shared.with_mutex(is_away) { mut a => a = false } } else {
+                    std.sys.Fs.remove(away)?
+                    if name != "recovery/work-broken.json" { std.sys.write_text("$home/$name", if name == "workspace.json" { START } else { "{}" })? }
+                }
+                clear_unsent(home, now, false)
+                std.test.assert_eq("$name is here", left(home)?.len(), 0)
+            }
         }
     }
 }
