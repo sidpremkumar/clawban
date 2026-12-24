@@ -164,7 +164,7 @@ pub layer FakeGrafana(state: Shared<std.sync.Mutex<Known>>): Grafana {
     }
 }
 
-priv fn going(why: Going) -> str { match why { .GivenUp => "given up", .Merged(pulls) => "merged ${std.text.join([p.url.clone() for p in pulls], " ")}", .Swept { merged, ignored, made_again } => "swept ${std.text.join([p.url.clone() for p in merged], " ")} with ${std.text.join(ignored, " ")} and ${std.text.join(made_again, " ")}" } }
+priv fn going(why: Going) -> str { match why { .GivenUp => "given up", .GivenUpAlone => "given up, forks stay", .Merged(pulls) => "merged ${std.text.join([p.url.clone() for p in pulls], " ")}", .Swept { merged, ignored, made_again } => "swept ${std.text.join([p.url.clone() for p in merged], " ")} with ${std.text.join(ignored, " ")} and ${std.text.join(made_again, " ")}" } }
 
 pub layer FakeRepos(state: Shared<std.sync.Mutex<Known>>): Repos {
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed } { named(state, "repos", what)? }

@@ -90,8 +90,8 @@ fn take_line(secrets: Shared<std.sync.Mutex<keys.Redactor>>, line: str, number: 
     let at = base.Moment.parse(json.text_in(all, "timestamp") ?? "")
     let by: data.Speaker = if (json.text_in(message, "role") ?? json.text_in(all, "type") ?? "") == "user" { .User } else { .Agent }
     if json.text_in(message, "content") is .Some(said) {
-        let (text, pictures) = said_by(secrets, by, said)
-        if !text.is_empty() || !pictures.is_empty() { out.push(data.ChatItem { at, by, id: "$id-0", pictures, text }) }
+        let (who, text, pictures) = said_by(secrets, by, said)
+        if !text.is_empty() || !pictures.is_empty() { out.push(data.ChatItem { at, by: who, id: "$id-0", pictures, text }) }
         return
     }
     let blocks = json.objects_in(message, "content") ?? []
@@ -100,8 +100,8 @@ fn take_line(secrets: Shared<std.sync.Mutex<keys.Redactor>>, line: str, number: 
         let item = data.ChatItem { at, by: .Agent, id: "$id-$i", text: "" }
         match json.text_in(block, "type") ?? "" {
             "text" => {
-                let (text, pictures) = said_by(secrets, by, json.text_in(block, "text") ?? "")
-                item.by = by
+                let (who, text, pictures) = said_by(secrets, by, json.text_in(block, "text") ?? "")
+                item.by = who
                 item.text = text
                 item.pictures = pictures
             }
@@ -161,11 +161,12 @@ priv fn call(name: str, input: std.json.Value) -> (data.ChatTool, str) {
 }
 
 /// The words, and the pictures that the user sent as paths. They and Clawban's notes come out first, as cleaning and cutting could change a path. An
-/// agent that writes such a line keeps it.
-priv fn said_by(secrets: Shared<std.sync.Mutex<keys.Redactor>>, by: data.Speaker, text: str) -> (str, Vec<data.ChatPicture>) {
-    if by != .User { return (shown(secrets, text), []) }
+/// agent that writes such a line keeps it. In a pane everything is typed, so who sent it is told by how it begins alone.
+priv fn said_by(secrets: Shared<std.sync.Mutex<keys.Redactor>>, by: data.Speaker, text: str) -> (data.Speaker, str, Vec<data.ChatPicture>) {
+    if by != .User { return (by, shown(secrets, text), []) }
     let (words, pictures) = data.own_words(text)
-    (shown(secrets, words), [data.ChatPicture { name: shown(secrets, p.name), path: p.path.clone() } for p in pictures])
+    let (who, said) = if words.trim().starts_with(LONG_PROMPT) { (data.Speaker.Instructions, words.clone()) } else { data.spoken(words, true) }
+    (who, shown(secrets, said), [data.ChatPicture { name: shown(secrets, p.name), path: p.path.clone() } for p in pictures])
 }
 
 /// Without secrets, and not longer than a reader wants it.

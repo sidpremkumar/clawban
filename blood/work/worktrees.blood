@@ -193,7 +193,7 @@ priv fn check(at: Place, why: outside.Going, seen: Seen) -> outside.Worktree nee
     if out.branch.is_none() {
         if (try said(git(at.path, ["symbolic-ref", "--short", "HEAD"]))) is .Ok(name) { out.branch = .Some(name.trim()) }
     }
-    let is_merged = match why { .Merged(known) => is_in_merged(mut out, known), .Swept { merged, .. } => is_in_merged(mut out, merged), .GivenUp => false }
+    let is_merged = match why { .Merged(known) => is_in_merged(mut out, known), .Swept { merged, .. } => is_in_merged(mut out, merged), .GivenUp | .GivenUpAlone => false }
     let apart = try is_apart(at)
     if apart is .Err(e) { out.why_not.push("Whose repository it has isn't known: ${words(e)}") }
     let is_alone = if apart is .Ok(yes) { yes } else { true }
@@ -352,6 +352,7 @@ fn remove_worktree(path: str, why: outside.Going, allowed: Option<str>) needs { 
     let at = may_go(path, why, true)?
     // The paths that were checked, with every link already followed.
     let run = if at.kind is .Clove { clove(at.repo, if may_run(at.repo, allowed) { ["rm"] } else { ["rm", "--no-teardown"] }) } else { git(at.repo, ["worktree", "remove"]) }
+    if at.kind is .Clove && why is .GivenUpAlone { run.args.push("--keep-forks") }
     run.args.push("--")
     run.args.push(at.path.clone())
     run.reads = false
@@ -360,8 +361,8 @@ fn remove_worktree(path: str, why: outside.Going, allowed: Option<str>) needs { 
     if real(at.path) != .Some(at.path.clone()) || real(at.repo) != .Some(at.repo.clone()) { fail refused("The worktree stays, since another folder took its place meanwhile.") }
     let ran = outside.Programs.run(run)?
     if ran.status == 0 { return }
-    if at.kind is .Clove && says(ran, ["--keep-forks", "forked", "Forked", "has forks"]) {
-        fail outside.Failed { fault: .Refused, why: "The worktree stays, since other clones were made from it.", quoted: ran.errors.trim() }
+    if at.kind is .Clove && !(why is .GivenUpAlone) && says(ran, ["--keep-forks", "forked", "Forked", "has forks"]) {
+        fail outside.Failed { fault: .Refused, why: data.HAS_FORKS, quoted: ran.errors.trim() }
     }
     fail unhappy(run.tool, ran)
 }

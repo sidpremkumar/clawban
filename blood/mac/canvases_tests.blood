@@ -279,3 +279,12 @@ test "a card's page takes the place of the canvas in the panel, which comes back
     r.has_page("reef")
     assert r.web() == "reef $CANVAS_SLOT" && r.a.window.card.on.is_none() && !r.says("Card panel")
 }
+
+test "a canvas has the colours of T3 Code's theme, as the window around it" {
+    let r = at_canvas()
+    set_to(mut r, "clawban-classic", .Dark)
+    let plain = shell.App.page_html(r.a, Win.Main, CANVAS_SLOT)
+    set_to(mut r, "iris", .Dark)
+    let iris = shell.App.page_html(r.a, Win.Main, CANVAS_SLOT)
+    assert iris != plain && iris.ends_with("<p>page reef</p>") && plain.ends_with("<p>page reef</p>")
+}

@@ -87,6 +87,8 @@ pub struct Window {
     been: sidebar.History<Stood> = sidebar.History.new<Stood>()
     /// Whether the board that Back or Forward goes to opens in its yard.
     to_yard: Option<bool> = .None
+    /// The board whose debug text is on its way to the clipboard.
+    debug: Option<base.Id<base.of.Board>> = .None
     /// Whether what is typed goes to the app.
     is_front: bool = false
     is_open: bool = true
@@ -248,6 +250,11 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
                 w.before = page.clone()
                 for s in mut w.prefs.open { s.show_before(page) }
             }
+            .Own(.Debug(text)) => if w.debug is .Some(board) && it.read == .Debug(board) {
+                w.debug = .None
+                w.chats.asks.push(.Copy { text: "$text\n${std.text.join(["\nsession ${thread.text}: ${f.tokens} of ${f.limit} tokens${if f.exact { "" } else { ", about" }}" for (thread, f) in w.panel.filled], "")}${w.chats.last_said()}" })
+                return .Some(kit.Toast { mood: .Success, title: "Copied debug info", detail: "It has words from the board and the chat, so read it before you share it." })
+            }
             .Settings(page) => {
                 w.timings.on = page.settings.app.value.perf_timings
                 w.cards.settle(page.settings)
@@ -276,6 +283,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
                 w.chats.skills_came(it.read, .None)
                 return .None
             }
+            if it.read is .Debug(_) { w.debug = .None }
             // The page or the sheet that asked says it.
             if is_making || w.card.asks.contains(it.read) || w.pulls.misses(it) { return .None }
             if it.read is .Card(id) && w.goal == .Some(.Card(id)) { w.goal = .None }
@@ -330,6 +338,7 @@ fn Window.read(mut w: Window) {
     if on is .Some(board) && (w.panel.has_captain() || w.panel.left.open || w.panel.left.filter_mission.is_some()) { reads.push(.Missions(board)) }
     if w.side.on is .Bridge { for one in w.bridge.reads() { if !reads.contains(one) { reads.push(one.clone()) } } }
     if w.picking is .Some(threads) { reads.push(threads.clone()) }
+    if w.debug is .Some(board) { reads.push(.Debug(board)) }
     if w.goal is .Some(.Card(id)) && !reads.contains(.Card(id)) { reads.push(.Card(id)) }
     if w.goal is .Some(.Mission(id)) { reads.push(.Mission(id)) }
     reads.append_move(w.chats.reads())

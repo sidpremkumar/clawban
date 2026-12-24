@@ -238,6 +238,7 @@ where its packages' rows add up to more.
   starts at the same time as the captain goes first. Why a captain or a minion couldn't start is in `Read.Health` for a day.
 - **A card's agent starts** the same way, and `Seen.starting` has the card from the save that asks for it until `Chairs.card_ended`. From its
   ticket it starts only when the issue that was read is still the card's.
+- **A fresh look** (`Agent.LookAgain`) and what goes past forks (`keep_forks` of `Agent.Settle`) are the user's alone.
 - **An engine that keeps dying starts quiet.** The app counts the deaths nobody planned in `engine-starts.json`: after the third in a row the next engine gets
   `CLAWBAN_QUIET`, and also when the count can't be read or written. Ten minutes of healthy running set it back. A quiet engine changes and
   sends nothing and refuses every command in plain words, never keeping one for later; a change that was done before is still said to be
@@ -707,6 +708,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | Import | `Importable`, `SearchIssues` | asked for with `Fresh`: when it opens, for another app or other words, and at its button to read again. No news does it: the window closes once something was imported, and what a list no longer has right the engine refuses |
 | Settings, tour, themes | `Settings` | `Settings` |
 | Diagnostics, banners | `Health` | `Health` |
+| Copy Debug Info | `Debug(board)`, for the app alone and without secrets; the last 300 events of pull requests are in memory only | when it is pressed |
 | The sidebar's connections | `Connections` | `Settings`, `Health` |
 
 - **An event names what changed**, so a screen reads one page again and never goes through all boards. The app keeps a page
