@@ -7,11 +7,14 @@ static UIWindow *window;
 @end
 @implementation Window
 #if DEBUG
-/// Counts every finger iOS hands to the app, for the UI tests to compare with what was pressed.
+/// Counts the fingers iOS hands to the app, and says where the last came down, for the UI tests to compare with what was pressed.
 - (void)sendEvent:(UIEvent *)event {
     static int fingers;
-    for (UITouch *one in event.allTouches) fingers += one.phase == UITouchPhaseBegan;
-    self.rootViewController.view.accessibilityIdentifier = [NSString stringWithFormat:@"Fingers %d", fingers];
+    for (UITouch *one in event.allTouches) {
+        if (one.phase != UITouchPhaseBegan) continue;
+        CGPoint at = [one locationInView:self];
+        self.rootViewController.view.accessibilityIdentifier = [NSString stringWithFormat:@"Fingers %d %.0f %.0f", ++fingers, at.x, at.y];
+    }
     [super sendEvent:event];
 }
 #endif
