@@ -227,7 +227,7 @@ test "a tool is found in its own folders, and one that is nowhere isn't installe
         assert mac.find("rex", "~/nowhere:$app") == .Some("$app/rex") && mac.find("rex", "~/nowhere").is_none()
         provide { ThisMac(mac, h.state) } {
             let none = failure(try outside.Programs.run(outside.Run { tool: "t3", args: ["a-secret"] }))
-            assert none == outside.Failed { fault: .NotReady, why: "t3 isn't installed where Clawban looks for it." }
+            assert none == outside.Failed { fault: .NotReady, why: "t3 isn't installed where Clawban looks for it." } && missing("gh").kind == .NoGh
             assert failure(try outside.Programs.run(outside.Run { tool: "sh", args: ["-c", "exit"] })) == refused("Clawban doesn't start sh.")
             let nul = rex(["a\0b"])
             assert failure(try outside.Programs.run(nul)).fault is .Refused

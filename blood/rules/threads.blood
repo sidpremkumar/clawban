@@ -267,7 +267,7 @@ priv fn roles_of(agent: data.Agent) -> Vec<data.ColumnRole> {
 /// Puts another thread on a card, which stays where it is and remembers the one it had.
 priv fn switch_thread(mut boards: data.Workspace, board: base.Id<base.of.Board>, id: base.Id<base.of.Card>, asked: base.TextId<base.of.Thread>, now: data.Now) fails { data.Refused } {
     let i: u64 = card_at(boards, id)?
-    if boards.cards[i].value.board_id != board { fail no(data.CARD_GONE) }
+    if boards.cards[i].value.board_id != board { fail data.card_gone() }
     if boards.cards[i].value.pending_archive { fail no(LEAVING) }
     check_free(boards, asked, .None, .Some(id))?
     let thread: data.Thread = now.seen.thread(asked)?

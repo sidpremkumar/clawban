@@ -25,17 +25,23 @@ fn merges(page: data.PullPage) -> Result<bool, str> {
     }
 }
 
+/// Whether each of its checks is on the page, or none is. Else nobody can say that nothing speaks against it.
+fn knows_checks(page: data.PullPage) -> bool { !page.checks_cut && !(page.pull.checks is .Unknown) }
+
 /// What speaks against it though GitHub would take it: "1 check failed, 2 are still running.", or "".
 fn unfinished(page: data.PullPage) -> str {
     let (failed, running) = (page.checks.count { one => one.end is .Failed }, page.checks.count { one => one.end is .Pending })
     let still = if running == 1 { "is still running." } else { "are still running." }
-    if failed == 0 { return if running == 0 { "" } else { "${kit.counted(running, "check")} $still" } }
-    if running == 0 { "${kit.counted(failed, "check")} failed." } else { "${kit.counted(failed, "check")} failed, $running $still" }
+    let counted: str = if failed == 0 { if running == 0 { "" } else { "${kit.counted(running, "check")} $still" } } else if running == 0 { "${kit.counted(failed, "check")} failed." } else { "${kit.counted(failed, "check")} failed, $running $still" }
+    if knows_checks(page) { return counted }
+    // What they all came to GitHub can say of those that aren't here, too.
+    let rest = if failed == 0 && page.pull.checks is .Failing { "A check failed that isn't in the list here." } else { "Not every check is in the list here." }
+    if counted == "" { rest } else { "$counted $rest" }
 }
 
 /// Merge is the button that stands out once nothing is left to do, and nothing was begun to be said.
 fn PullScreen.merge_leads(s: PullScreen, page: data.PullPage) -> bool {
-    page.pull.review is .Approved && merges(page) is .Ok(false) && !page.checks.any({ one => one.end is .Failed }) && !s.acts.is_open && s.acts.pending.is_empty()
+    page.pull.review is .Approved && merges(page) is .Ok(false) && knows_checks(page) && !page.checks.any({ one => one.end is .Failed }) && !s.acts.is_open && s.acts.pending.is_empty()
 }
 
 /// The first press. `as_admin` is what the button said that was pressed.

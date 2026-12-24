@@ -41,7 +41,7 @@ BOOL asked(NSString *option) {
 - (BOOL)act:(uint32_t)what on:(uint64_t)node;
 - (NSArray<NSString *> *)movesOf:(uint64_t)node;
 - (NSString *)wordsFor:(BOOL)hint;
-- (BOOL)move:(uint64_t)node to:(NSString *)column;
+- (BOOL)move:(uint64_t)node to:(NSString *)column at:(NSUInteger)place;
 @end
 
 /// Something Blood drew, as VoiceOver sees it.
@@ -57,9 +57,11 @@ BOOL asked(NSString *option) {
 - (NSArray<UIAccessibilityCustomAction *> *)accessibilityCustomActions {
     if (self.does != UI_A11Y_ACT_PRESS) return nil;
     NSMutableArray *all = [NSMutableArray array];
-    for (NSString *column in [self.view movesOf:self.node])
+    for (NSString *column in [self.view movesOf:self.node]) {
+        NSUInteger place = all.count;
         [all addObject:[[UIAccessibilityCustomAction alloc] initWithName:[@"Move to " stringByAppendingString:column]
-                                                           actionHandler:^BOOL(UIAccessibilityCustomAction *action) { (void)action; return [self.view move:self.node to:column]; }]];
+                                                           actionHandler:^BOOL(UIAccessibilityCustomAction *action) { (void)action; return [self.view move:self.node to:column at:place]; }]];
+    }
     return all;
 }
 @end
@@ -157,6 +159,21 @@ static BOOL called(void (^call)(void)) {
     return NO;
 }
 
+/// Lies where a bar at the right edge has its room, and says when that is another.
+@interface Beside : UIView
+@property(nonatomic, copy) void (^moved)(void);
+@end
+@implementation Beside
+- (void)layoutSubviews { [super layoutSubviews]; self.moved(); }
+@end
+
+#if __IPHONE_OS_VERSION_MAX_ALLOWED < 270100
+// UIKit has it since iOS 27.1, and the SDK of an older Xcode doesn't say so.
+@interface UIViewLayoutRegion (Bars)
++ (UIViewLayoutRegion *)layoutRegionForBarOnEdge:(UIRectEdge)edge extent:(CGFloat)extent;
+@end
+#endif
+
 @implementation PhoneView {
     uint64_t _handle;
     CADisplayLink *_link;
@@ -182,6 +199,12 @@ static BOOL called(void (^call)(void)) {
     /// Sits on the keyboard, or without one on the home indicator.
     UIView *_dock;
     CFTimeInterval _dockMoves;
+    /// From iOS 27.1 on. The clock over it takes more room while something runs in the Dynamic Island.
+    Beside *_beside;
+#if DEBUG
+    /// Something runs in the island, for the UI tests.
+    BOOL _island;
+#endif
 
     /// The web pages by their slots, and what they did while the app slept.
     NSMutableDictionary<NSNumber *, PageView *> *_pages;
@@ -245,6 +268,7 @@ static BOOL called(void (^call)(void)) {
         [_dock.leadingAnchor constraintEqualToAnchor:self.leadingAnchor], [_dock.widthAnchor constraintEqualToConstant:1],
         [_dock.heightAnchor constraintEqualToConstant:1], [_dock.topAnchor constraintEqualToAnchor:self.keyboardLayoutGuide.topAnchor],
     ]];
+    [self findBeside];
 
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     [center addObserver:self selector:@selector(sleep) name:UIApplicationDidEnterBackgroundNotification object:nil];
@@ -252,6 +276,24 @@ static BOOL called(void (^call)(void)) {
     [center addObserver:self selector:@selector(keyboardMoves:) name:UIKeyboardWillChangeFrameNotification object:nil];
     [self registerForTraitChanges:@[UITraitPreferredContentSizeCategory.class] withTarget:self action:@selector(setNeedsLayout)];
     return self;
+}
+
+/// UIKit moves its guide for such a bar with the clock and the island.
+- (void)findBeside {
+    if (@available(iOS 27.1, *)) {
+        if (![UIViewLayoutRegion respondsToSelector:@selector(layoutRegionForBarOnEdge:extent:)]) return;
+        UILayoutGuide *guide = [self layoutGuideForLayoutRegion:[UIViewLayoutRegion layoutRegionForBarOnEdge:UIRectEdgeRight extent:64]];
+        _beside = [Beside new];
+        _beside.userInteractionEnabled = NO;
+        _beside.translatesAutoresizingMaskIntoConstraints = NO;
+        __weak PhoneView *view = self;
+        _beside.moved = ^{ [view setNeedsLayout]; };
+        [self insertSubview:_beside atIndex:0];
+        [NSLayoutConstraint activateConstraints:@[
+            [_beside.leadingAnchor constraintEqualToAnchor:guide.leadingAnchor], [_beside.trailingAnchor constraintEqualToAnchor:guide.trailingAnchor],
+            [_beside.topAnchor constraintEqualToAnchor:guide.topAnchor], [_beside.bottomAnchor constraintEqualToAnchor:guide.bottomAnchor],
+        ]];
+    }
 }
 
 - (void)dealloc {
@@ -291,8 +333,20 @@ static BOOL called(void (^call)(void)) {
     CALayer *dock = moves ? _dock.layer.presentationLayer ?: _dock.layer : _dock.layer;
     float bottom = (float)MAX(safe.bottom, self.bounds.size.height - dock.frame.origin.y);
     BOOL typing = bottom > safe.bottom + 1;
+    float clock = 0, foot = 0;
+    if (_beside.frame.size.height > 0) {
+        clock = (float)CGRectGetMinY(_beside.frame);
+        foot = (float)(self.bounds.size.height - CGRectGetMaxY(_beside.frame));
+    }
+#if DEBUG
+    // A column for the clock at the right, on phones that have none.
+    if (asked(@"-beside")) {
+        safe.right = 84;
+        clock = _island ? 215 : 174;
+    }
+#endif
     int32_t zone = (int32_t)NSTimeZone.localTimeZone.secondsFromGMT;
-    if (![self ran:^(uint64_t h) { phone_room(h, text, (float)safe.left, (float)safe.top, (float)safe.right, bottom, typing, zone); }]) return;
+    if (![self ran:^(uint64_t h) { phone_room(h, text, (float)safe.left, (float)safe.top, (float)safe.right, bottom, typing, zone, clock, foot); }]) return;
     __block uint32_t wants = 0, refills = 0;
     __block Field field = { 0 };
     if (![self ran:^(uint64_t h) { wants = turn(h); }]) return;
@@ -401,6 +455,7 @@ static BOOL called(void (^call)(void)) {
     for (NSArray *one in missed) [self page:[one[0] unsignedIntValue] did:[one[1] intValue] text:one[2]];
 #if DEBUG
     if (asked(@"-fault")) [self ran:^(uint64_t h) { phone_typed(h, NULL, 1, 0); }];
+    _island = !_island;
     if (asked(@"-resizes")) {
         // Large text, and the normal size the next time.
         static BOOL large;
@@ -810,9 +865,9 @@ static BOOL holds(uint8_t role) { return role <= UI_A11Y_ROLE_LIST_ITEM || role 
     NSString *all = [self text:^(uint64_t h, uint8_t *out, uint64_t room) { return phone_moves(h, (int32_t)node, (int32_t)(node >> 32), out, room); }];
     return all.length ? [all componentsSeparatedByString:@"\n"] : @[];
 }
-- (BOOL)move:(uint64_t)node to:(NSString *)column {
+- (BOOL)move:(uint64_t)node to:(NSString *)column at:(NSUInteger)place {
     NSData *name = [column dataUsingEncoding:NSUTF8StringEncoding];
-    [self turn:^uint32_t(uint64_t h) { return phone_move(h, (int32_t)node, (int32_t)(node >> 32), name.bytes, name.length, now()); }];
+    [self turn:^uint32_t(uint64_t h) { return phone_move(h, (int32_t)node, (int32_t)(node >> 32), (uint32_t)place, name.bytes, name.length, now()); }];
     return !_failed;
 }
 

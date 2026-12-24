@@ -264,8 +264,8 @@ def says(thread, by, text):
 def answer(call, gone):
     if "Read" in call:
         found = pull_page(call["Read"]) if pulls else page(call["Read"])
-        if not found and "Card" in call["Read"]: return of("Refused", {"why": "That card no longer exists."})
-        return of("Page", found) if found else of("Refused", {"why": "The made-up engine doesn't have " + json.dumps(call["Read"])[:200]})
+        if not found and "Card" in call["Read"]: return of("Refused", {"why": "That card no longer exists.", "kind": "Gone"})
+        return of("Page", found) if found else of("Refused", {"why": "The made-up engine doesn't have " + json.dumps(call["Read"])[:200], "kind": "Other"})
     if "News" in call:
         what, until = call["News"], time.monotonic() + call["News"]["wait_ms"] / 1000
         with news:
@@ -300,6 +300,7 @@ def answer(call, gone):
                 news.notify_all()
             if "Card" in command and moved(command["Card"]):
                 events.append(of("Changed", of("Board", board_id(1))))
+                if "Delete" in command["Card"]: events.append(of("Changed", of("Card", command["Card"]["Delete"]["card"])))
                 news.notify_all()
             for topic in changes(command):
                 events.append(of("Changed", topic))

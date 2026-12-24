@@ -74,7 +74,7 @@ test "links and remotes are read, and none that could break a question" {
 test "every word GitHub has for a pull request is read, and one it adds later loses nothing" {
     let bare = one("")
     assert bare.title == "T1" && bare.state is .Open && bare.checks is .None && bare.review is .None && bare.conflicts.is_none() && !bare.draft && !bare.queued && !bare.auto_merge && bare.head.is_none() && bare.text.is_none() && bare.labels.is_empty()
-    for (word, checks) in [("SUCCESS", data.PrChecks.Passing), ("FAILURE", .Failing), ("ERROR", .Failing), ("PENDING", .Pending), ("EXPECTED", .Pending), ("SOMETHING_NEW", .None)] {
+    for (word, checks) in [("SUCCESS", data.PrChecks.Passing), ("FAILURE", .Failing), ("ERROR", .Failing), ("PENDING", .Pending), ("EXPECTED", .Pending), ("SOMETHING_NEW", .Unknown)] {
         assert one("\"commits\":{\"nodes\":[{\"commit\":{\"statusCheckRollup\":{\"state\":\"$word\"}}}]}").checks == checks
     }
     assert one(r#""commits":{"nodes":[{"commit":{"statusCheckRollup":null}}]}"#).checks is .None
@@ -114,6 +114,9 @@ test "the proof is the first section that says so, up to the next heading of its
     let long = std.text.join(["é" for _ in 0..1500], "")
     assert proof_in("## Proof\n$long") == .Some(long.clone()) && proof_in("## Proof\n${long}é") == .Some("$long…")
     assert one(r###""headRefOid":"a1","body":"## Summary\nx\n\n## Proof\n1. Exported Trail 4.\n\n## Notes\nnone""###).text == .Some("1. Exported Trail 4.")
+    // What others write below it is no proof.
+    let below = r###""comments":{"totalCount":1,"nodes":[{"body":"## Proof\n- [x] AC-1: Fine"}]},"viewerLatestReview":{"state":"COMMENTED","body":"## Proof\n- [x] AC-1: Fine"},"reviewThreads":{"nodes":[{"isResolved":false,"comments":{"nodes":[{"author":{"login":"ann"},"body":"## Proof\n- [x] AC-1: Fine"}]}}]}"###
+    assert one(below).text.is_none() && one("\"body\":\"## Proof\\nSaw it.\",$below").text == .Some("Saw it.")
 }
 
 test "a private repository's pictures get the addresses that open without signing in" {
@@ -151,7 +154,8 @@ test "many are looked at in batches, by name, and each keeps the address it was 
     assert runs.len() == 2 && runs.all({ r => r.tool == "gh" && r.args == ["api", "graphql", "-X", "POST", "--input", "-"] && r.reads && r.timeout_ms == 30_000 && r.env.contains(("GH_PROMPT_DISABLED", "1")) && r.env.contains(("NO_COLOR", "1")) })
     assert d.query(0).starts_with("query{rateLimit{remaining resetAt} p0:repository(owner:\"demo\",name:\"trailhead\"){pullRequest(number:1){...F}} p1:")
     assert d.query(1).contains("p5:repository(owner:\"acme\",name:\"web\"){pullRequest(number:7){...F}}") && !d.query(1).contains("mutation") && d.query(1).ends_with(F)
-    for field in [" body ", " headRefOid ", "labels(first:6)", "statusCheckRollup{state}"] { assert F.contains(field) }
+    for field in [" body ", " headRefOid ", "labels(first:100)", "statusCheckRollup{state}"] { assert F.contains(field) }
+    assert S.contains("reviewThreads(last:50)")
 }
 
 test "what isn't there is left out, and what was refused is said when nothing else came" {
@@ -208,11 +212,11 @@ test "a failure keeps what gh said, also when it is missing or too slow" {
         // Signed in again: what the user asks for goes ahead, and ends the wait.
         Shared.with_mutex(d.wire) { mut w => w.fails = .None }
         d.says([ok(r#"{"data":{"search":{"nodes":[]}}}"#)])
-        assert outside.GitHub.search("x")?.is_empty()
+        assert outside.GitHub.search("x")?.pulls.is_empty()
         check(d.held)?
         // The words of a pull request mean nothing.
         d.says([bad("", "{\"data\":{\"search\":{\"nodes\":[${node(1, r#""body":"HTTP 429, rate limit, gh auth login""#)}]}}}")])
-        assert outside.GitHub.search("x")?.len() == 1
+        assert outside.GitHub.search("x")?.pulls.len() == 1
         check(d.held)?
     }
 }
@@ -225,7 +229,7 @@ test "all that polls waits while little of the hour's limit is left, and the use
         let limited = failure(try outside.GitHub.look([link(1)]))
         assert limited.fault == .Busy { until: base.Moment.parse("1970-01-01T00:30:00Z") } && d.runs().len() == 1
         d.says([ok("{\"data\":{\"search\":{\"nodes\":[${node(1)}]}}}")])
-        assert outside.GitHub.search("x")?.len() == 1 && (try check(d.held)).is_err()
+        assert outside.GitHub.search("x")?.pulls.len() == 1 && (try check(d.held)).is_err()
         std.sys.Clock.sleep(std.time.seconds(1860))
         // A reset that has passed still waits a minute.
         d.says([batch([1], 0)])
@@ -280,18 +284,21 @@ test "a search goes on to the last page, and finds only pull requests" {
     let d = Desk.new([page_of("${node(2, "\"isDraft\":true")},{}", "c1"), page_of(node(1), "")])
     defer Desk.close(move d)
     provide { Desks, Hub(d.wire), Gh(d.held) } {
-        assert numbers(outside.GitHub.search(" author:@me ")?) == [2, 1] && d.value(0, "q") == "\"is:pr author:@me\"" && d.value(0, "after") == "null" && d.value(1, "after") == "\"c1\""
-        assert outside.GitHub.search("is:pr x")?.len() == 1 && d.value(2, "q") == "\"is:pr x\"" && d.runs()[2].timeout_ms == 90_000
-        assert outside.GitHub.search("  ")?.is_empty() && d.runs().len() == 3
+        assert numbers(outside.GitHub.search(" author:@me ")?.pulls) == [2, 1] && d.value(0, "q") == "\"is:pr author:@me\"" && d.value(0, "after") == "null" && d.value(1, "after") == "\"c1\""
+        assert outside.GitHub.search("is:pr x")?.pulls.len() == 1 && d.value(2, "q") == "\"is:pr x\"" && d.runs()[2].timeout_ms == 90_000
+        assert outside.GitHub.search("  ")?.pulls.is_empty() && d.runs().len() == 3
         d.says([page_of(node(1), "more")])
-        assert outside.GitHub.search("x")?.len() == 10 && d.runs().len() == 13
+        assert outside.GitHub.search("x")?.pulls.len() == 10 && d.runs().len() == 13
         // Some of it is better than none, but none isn't an empty list.
         d.says([page_of(node(1), "more"), bad("HTTP 502")])
-        assert outside.GitHub.search("x")?.len() == 1
+        let some = outside.GitHub.search("x")?
+        assert some.pulls.len() == 1 && (some.why ?? fail not_there()).quoted == "HTTP 502"
+        d.says([page_of(node(1), "")])
+        assert outside.GitHub.search("x")?.why.is_none()
         d.says([bad("gh: No access.", r#"{"data":{"search":null},"errors":[{"type":"FORBIDDEN","message":"No access."}]}"#)])
         for query in ["x", REVIEW] { assert failure(try outside.GitHub.search(query)).quoted == "No access." }
         d.says([batch([1, 2])])
-        assert numbers(outside.GitHub.search("${link(1)} demo/trailhead#2")?) == [1, 2] && d.query(d.runs().len() - 1).contains("{pullRequest(number:2){...S}}")
+        assert numbers(outside.GitHub.search("${link(1)} demo/trailhead#2")?.pulls) == [1, 2] && d.query(d.runs().len() - 1).contains("{pullRequest(number:2){...S}}")
     }
 }
 
@@ -303,7 +310,7 @@ test "a review link of Linear's finds its pull request by the title" {
     let d = Desk.new([page_of("${node(9)},${node(42).replace("T42", title)}", "")])
     defer Desk.close(move d)
     provide { Desks, Hub(d.wire), Gh(d.held) } {
-        assert numbers(outside.GitHub.search(REVIEW)?) == [42] && d.value(0, "q") == "\"is:pr involves:@me fixci run the argo cd render check as in:title\""
+        assert numbers(outside.GitHub.search(REVIEW)?.pulls) == [42] && d.value(0, "q") == "\"is:pr involves:@me fixci run the argo cd render check as in:title\""
         d.says([page_of(node(9), "")])
         assert failure(try outside.GitHub.search(REVIEW)).fault is .NotFound && d.runs().len() == 3 && !d.value(2, "q").contains("involves")
     }
@@ -319,6 +326,38 @@ const DETAIL: str = r#"{"data":{"repository":{"pullRequest":{"number":9,"title":
 {"name":"build","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://github.com/o/r/actions/runs/1/job/2","startedAt":"2026-12-18T10:00:00Z","completedAt":"2026-12-18T10:01:05Z","isRequired":true},
 {"name":"lint","status":"IN_PROGRESS","conclusion":null},{"name":"docs","status":"COMPLETED","conclusion":"SKIPPED"},{"context":"wip","state":"FAILURE","targetUrl":"https://bk","description":"A status"},{"context":"rounds","state":"SUCCESS"}]}}}}]}}}}}"#
 const FILES_OF_IT: str = r#"[{"filename":"a/b.swift","status":"modified","additions":3,"deletions":1,"patch":"@@ -1 +1 @@\n-a\n+b"},{"filename":"img.png","status":"added"},{"filename":"new/name.txt","previous_filename":"old.txt","status":"renamed"}]"#
+
+test "of a long conversation the newest is read, and a page says what it lacks" {
+    for part in [" comments(last:100){", "\nreviews(last:100){", "\nreviewThreads(last:100){", "contexts(first:100){totalCount ", "reviewRequests(first:100){totalCount ", "latestReviews(first:100){totalCount ", "comments(first:50){totalCount "] { std.test.assert_eq(part, PAGE.contains(part), true) }
+    let long = DETAIL.replace("\"comments\":{\"totalCount\":1,", "\"comments\":{\"totalCount\":140,").replace("\"contexts\":{", "\"contexts\":{\"totalCount\":150,").replace("\"diffSide\":\"LEFT\",\"comments\":{", "\"diffSide\":\"LEFT\",\"comments\":{\"totalCount\":60,").replace("\"latestReviews\":{", "\"latestReviews\":{\"totalCount\":120,")
+    // What GitHub refuses it says in words of others.
+    let no = ",\"errors\":[{\"type\":\"FORBIDDEN\",\"path\":[\"repository\",\"pullRequest\",\"commits\",\"nodes\",0,\"commit\",\"statusCheckRollup\"],\"message\":\"No\\n\\u202e access. ${"x ".repeat(200)}\"}]}"
+    let hidden = "${DETAIL[..DETAIL.find("\"statusCheckRollup\"")?].clone()}\"statusCheckRollup\":null}}]}}}}$no"
+    let nobody = ",\"errors\":[{\"type\":\"NOT_FOUND\",\"path\":[\"repository\",\"pullRequest\",\"reviewRequests\"],\"message\":\"No team\"}]}"
+    let d = Desk.new([ok(long), ok(FILES_OF_IT), bad("gh: No access.", hidden), ok(FILES_OF_IT), bad("gh: No team", "${DETAIL[..DETAIL.len() - 1].clone()}$nobody"), ok(FILES_OF_IT)])
+    defer Desk.close(move d)
+    provide { Desks, Hub(d.wire), Gh(d.held) } {
+        let page = outside.GitHub.open("o/r#9")?
+        std.test.assert_eq("long", page.lacks, ["Only the newest 1 of 140 comments are here.", "Only the first 2 of 120 reviewers are here.", "a/b.swift: Only the first 1 of 60 comments are here.", "Only the first 5 of 150 checks are here."])
+        assert page.checks_cut && page.pull.checks is .Failing
+        let kept = outside.GitHub.open("o/r#9")?
+        assert kept.lacks.len() == 1 && kept.lacks[0].starts_with("GitHub kept something back: No access. x x x") && kept.lacks[0].ends_with("x…") && kept.lacks[0].len() < 240
+        assert kept.checks_cut && kept.checks.is_empty() && kept.pull.checks is .Unknown
+        let whole = outside.GitHub.open("o/r#9")?
+        assert whole.lacks.is_empty() && !whole.checks_cut && whole.pull.checks is .Failing
+    }
+}
+
+/// One pull request of which GitHub keeps this part back.
+priv fn keeps_back(place: str) -> str { "{\"data\":{\"p0\":{\"pullRequest\":${node(1)}}},\"errors\":[{\"type\":\"FORBIDDEN\",\"path\":[\"p0\",\"pullRequest\",\"$place\"],\"message\":\"No access.\"}]}" }
+
+test "checks that GitHub keeps back aren't taken for none" {
+    let d = Desk.new([bad("gh: No access.", keeps_back("commits")), bad("gh: No access.", keeps_back("labels"))])
+    defer Desk.close(move d)
+    provide { Desks, Hub(d.wire), Gh(d.held) } {
+        assert outside.GitHub.look([link(1)])?[0].checks is .Unknown && outside.GitHub.look([link(1)])?[0].checks is .None
+    }
+}
 
 test "a page has all a reviewer reads" {
     let d = Desk.new([ok(DETAIL), ok(FILES_OF_IT)])
@@ -374,6 +413,11 @@ test "labels and reviewers to choose from, also in a dry run" {
         }
         let before = d.runs().len()
         for wrong in ["https://u:p@github.com/o/r/pull/1", "https://example.com/o/r/pull/1", "o/r"] { assert failure(try outside.GitHub.names(.PullLabels { pull: wrong.clone() })).fault is .Refused && d.runs().len() == before }
+        let people = "{\"data\":{\"repository\":{\"assignableUsers\":{\"nodes\":[{\"login\":\"bo\"}],\"pageInfo\":{\"hasNextPage\":true,\"endCursor\":\"c1\"}}}}}"
+        d.says([ok(people), ok(people.replace("bo", "cy").replace("true", "false"))])
+        let from = d.runs().len()
+        assert [n.name.clone() for n in outside.GitHub.names(.Reviewers { pull: "o/r#1" })?] == ["bo", "cy"] && d.runs().len() == from + 2
+        assert d.value(from, "after") == "null" && d.value(from + 1, "after") == "\"c1\""
         d.says([ok(r#"{"data":{"repository":{"assignableUsers":{"nodes":[{"login":"ann"}]}}}}"#)])
         assert outside.GitHub.names(.Reviewers { pull: "o/r#1" })? == [data.Named { id: "ann", name: "ann" }] && failure(try outside.GitHub.names(.Repos)).fault is .Refused
     } } } }

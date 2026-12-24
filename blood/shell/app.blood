@@ -24,6 +24,7 @@ pub struct Spec<Win> {
 pub enum Event<Win> {
     /// The window's red button or ⌘W. It stays open until the app changes its list of windows.
     CloseAsked { win: Win }
+    /// The app quits, or says `Ask.Stays` once that is settled.
     QuitAsked
     /// A click on the app's Dock icon.
     Reopened
@@ -79,7 +80,9 @@ pub enum Ask<Win, Msg> {
     Paste { win: Win }
     /// Brings the app before all others, and its windows out of the Dock.
     ToFront
-    /// The same when the user did nothing for it. The window takes no keys for a moment after it came, and no clicks for a shorter one.
+    /// The app was asked to quit, by `QuitAsked`, and stays. Until then whoever asked waits, such as macOS as the Mac restarts.
+    Stays
+    /// The same as `ToFront` when the user did nothing for it. The window takes no keys for a moment after it came, and no clicks for a shorter one.
     Lead
     /// Something to do to the box to write in that `win` shows in `slot`.
     Box { win: Win, slot: u32, order: kit.composer.Order }

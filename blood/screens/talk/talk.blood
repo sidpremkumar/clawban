@@ -56,7 +56,7 @@ priv fn asking(r: data.Request) -> chat.Item {
     let page = r.url.clone().filter({ url => base.is_web(url) }) ?? ""
     if r.kind == .Link && r.choices.is_empty() { return question(r.id, r.kind, if page.is_empty() { r.text.clone() } else { "${r.text}\n$page" }, [], "", .Waiting) }
     let item = question(r.id, r.kind, r.text, r.choices, "", .Waiting)
-    if move std.mem.replace(mut item.body, .Thought { text: "" }) is .Question { text, choices, answer, secret, .. } { item.body = .Question { text, choices, many: r.many, url: page, answer, secret } }
+    if move std.mem.replace(mut item.body, .Thought { text: "" }) is .Question { text, choices, answer, secret, .. } { item.body = .Question { text, choices, many: r.many, url: page, answer, secret, parts: r.asks.map({ q => kit.Part { text: q.text.clone(), many: q.many } }) } }
     item
 }
 

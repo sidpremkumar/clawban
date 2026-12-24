@@ -358,6 +358,32 @@ test "an issue that never was made is asked for again with the same id, but not 
     assert soon.plan() != "" && told.is_empty()
 }
 
+test "a second try whose answer is lost too is looked for and waited for as the first was" {
+    for takes_ids in [true, false] {
+        for arrives in [true, false] {
+            let s: Side = synced([])
+            s.takes_ids = takes_ids
+            let _ = s.adds("Mine")
+            s.mood = .Cut
+            let _ = s.pass()
+            s.mood = if arrives { .Lost } else { .Cut }
+            let _ = s.pass()
+            let made: u64 = if arrives { 1 } else { 0 }
+            // As after a restart: only the file is left.
+            s.w = std.json.decode<data.Workspace>(std.json.encode<data.Workspace>(s.w))?
+            assert s.made == made && s.card(0).linear.is_none()
+            s.mood = .Fine
+            // A minute after the second try, and eleven after the first, Linear's list doesn't have it yet.
+            let soon: Side = s.clone()
+            soon.at = s.at.minus(base.Span.minutes(9))
+            soon.issues = []
+            assert soon.plan() == ""
+            assert s.pass() == [] && s.made == 1 && s.issues.len() == 1 && s.w.cards.len() == 1
+            assert s.card(0).linear.is_some() && s.plan() == ""
+        }
+    }
+}
+
 test "an issue that only might be the card's isn't taken over, and the user is told" {
     // What differs from what was sent.
     for what in ["text", "due", "priority", "time", "early"] {

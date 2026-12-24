@@ -25,6 +25,8 @@ priv fn every_act() -> Vec<(data.PullAct, str, str)> {
         (.Reviewers { add: ["ann", "bo"], remove: [] }, "${POSTED}pulls/4/requested_reviewers --input -", r#"{"reviewers":["ann","bo"]}"#)
         (.Reviewers { add: [], remove: ["bo"] }, "api -X DELETE repos/acme/trailhead/pulls/4/requested_reviewers --input -", r#"{"reviewers":["bo"]}"#)
         (.Labels { add: ["a b", "c"], remove: ["d"] }, "pr edit $PULL --add-label a b,c --remove-label d", "")
+        // `gh` splits them at commas, and a name can have one, or a quotation mark.
+        (.Labels { add: ["a, b", "c"], remove: ["say \"no\"", "d"] }, "pr edit $PULL --add-label \"a, b\",c --remove-label \"say \"\"no\"\"\",d", "")
         (.RerunFailed { check: "https://github.com/Acme/Trailhead/actions/runs/77/job/456" }, "run rerun 77 --failed --repo Acme/Trailhead", "")
         (.Merge { head: HEAD, method: .Squash, as_admin: false }, "pr merge $PULL --squash --match-head-commit $HEAD", "")
         (.Merge { head: HEAD, method: .Merge, as_admin: false }, "pr merge $PULL --merge --match-head-commit $HEAD", "")
@@ -100,7 +102,6 @@ test "what GitHub refuses comes back in its words, and nothing is sent a second 
         (.Labels { add: ["rate limit"], remove: [] }, bad("could not add label: 'rate limit' not found"), "GitHub has no such label.", "rate limit")
         (.Labels { add: ["ai", "help wanted"], remove: [] }, bad("labels not found: ai, help wanted"), "GitHub has no such label.", "ai\nhelp wanted")
         (.Labels { add: ["ai"], remove: [] }, bad("GraphQL: Could not resolve to a PullRequest with the number of 4."), "GitHub has nothing there, or you can't see it.", "")
-        (.Labels { add: ["x"], remove: [] }, bad("error connecting to api.github.com\ncheck your internet connection"), "GitHub refused that.", "error connecting to api.github.com")
         (.Labels { add: ["x"], remove: [] }, bad(""), "GitHub refused that.", "gh ended with status 1.")
         (.Labels { add: ["x"], remove: [] }, bad("no ${"a ".repeat(192)}AKIA${"IOSFODNN7EXAMPLE"}"), "GitHub refused that.", "no ${"a ".repeat(192)}[REDACTED]")
     ] {
@@ -116,6 +117,32 @@ test "what GitHub refuses comes back in its words, and nothing is sent a second 
         }
     }
     for (said, names) in [("could not add label: 'security-audit' not found\n", ["security-audit"].to_vec()), ("could not add label: 'help wanted' not found", ["help wanted"]), ("labels not found: foo, bar", ["foo", "bar"]), ("Label not found: 'foo'", ["foo"]), ("GraphQL: Could not resolve to a PullRequest with the number of 9. (repository.pullRequest)", []), ("HTTP 404: Not Found (https://api.github.com/graphql)", []), ("", [])] { assert missing_in(said) == names }
+}
+
+test "after an answer that was lost nobody knows, and what never got out wasn't sent" {
+    let post = "Post \"https://api.github.com/repos/acme/eof/issues/4/comments\": "
+    for (said, fault) in [
+        ("${post}EOF", outside.Fault.TimedOut), ("${post}unexpected EOF", .TimedOut), ("${post}read tcp 10.0.0.2:5000->10.0.0.3:443: read: connection reset by peer", .TimedOut)
+        ("${post}write: broken pipe", .TimedOut), ("${post}http2: server sent GOAWAY and closed the connection", .TimedOut), ("${post}read tcp 10.0.0.2:5000->10.0.0.3:443: i/o timeout", .TimedOut)
+        ("${post}read tcp 10.0.0.2:5000->10.0.0.3:443: read: operation timed out", .TimedOut), ("${post}http2: client connection lost", .TimedOut), ("${post}write tcp 10.0.0.2:5000->10.0.0.3:443: use of closed network connection", .TimedOut)
+        ("gh: HTTP 502", .TimedOut), ("HTTP 504: Gateway Timeout (https://api.github.com/graphql)", .TimedOut), ("GraphQL: Something went wrong while executing your query.", .TimedOut)
+        ("error connecting to api.github.com\ncheck your internet connection", .Unreachable), ("${post}dial tcp: lookup api.github.com: no such host", .Unreachable)
+        ("${post}dial tcp 10.0.0.3:443: connect: connection refused", .Unreachable), ("${post}dial tcp 10.0.0.3:443: i/o timeout", .Unreachable), ("${post}net/http: TLS handshake timeout", .Unreachable), ("${post}dial tcp 10.0.0.3:443: connect: operation timed out", .Unreachable)
+        ("${post}Validation Failed (HTTP 422)", .Refused)
+    ] {
+        for (act, _, _) in every_act() {
+            let looks = act is .Review { .. }
+            let d = Desk.new(if looks { [ok("$HEAD\n"), bad(said)] } else { [bad(said)] })
+            defer Desk.close(move d)
+            provide { Desks, Hub(d.wire), Gh(d.held) } {
+                assert "$said ${failure(try outside.GitHub.act(PULL, act)).fault == fault}" == "$said true" && d.runs().len() == (if looks { 2 } else { 1 })
+            }
+        }
+    }
+    // The same in the answer itself.
+    let d = Desk.new([ok(r#"{"data":{"addPullRequestReviewThreadReply":null},"errors":[{"message":"Something went wrong while executing your query."}]}"#)])
+    defer Desk.close(move d)
+    provide { Desks, Hub(d.wire), Gh(d.held) } { assert failure(try outside.GitHub.act(PULL, .Reply { thread: "T1", text: "x" })).fault is .TimedOut }
 }
 
 priv fn reference(name: str) -> str { "\"$${CLAWBAN_$name}\"" }
@@ -261,7 +288,7 @@ test "a picture that isn't stored is linked to nowhere, and each failure says at
     provide { Desks, outside.FakeSystem(mac) } { provide { Hub(d.wire) } {
         provide { Gh(d.held) } {
             assert failure(try outside.GitHub.picture(PULL, a_picture(MOST_PNG + 1), false)).why.contains("smaller") && d.runs().is_empty()
-            assert failure(try outside.GitHub.picture(PULL, a_picture(1), false)).why == "The GitHub CLI (gh) isn't signed in."
+            assert failure(try outside.GitHub.picture(PULL, a_picture(1), false)) == outside.Failed { fault: .NotReady, why: "The GitHub CLI (gh) isn't signed in.", kind: .GhSignedOut }
             d.says([ok("")])
             let _ = outside.GitHub.picture(PULL, a_picture(MOST_PNG), false)?
         }

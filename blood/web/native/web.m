@@ -176,6 +176,8 @@ static uint32_t reason(NSError *error) {
         case NSURLErrorCannotFindHost:
         case NSURLErrorDNSLookupFailed: return WEB_E_NOT_FOUND;
         case NSURLErrorCannotConnectToHost:
+        case NSURLErrorInternationalRoamingOff:
+        case NSURLErrorDataNotAllowed:
         case NSURLErrorNotConnectedToInternet: return WEB_E_UNREACHABLE;
         case NSURLErrorServerCertificateHasBadDate:
         case NSURLErrorServerCertificateNotYetValid: return WEB_E_EXPIRED;
@@ -285,6 +287,8 @@ static uint32_t reason(NSError *error) {
     pthread_mutex_lock(&lock);
     uint32_t why = certificateError ? certificateError : reason(error);
     pthread_mutex_unlock(&lock);
+    // The network can go away after the request went out.
+    if (why == WEB_E_UNREACHABLE && t.countOfBytesSent > 0) why = WEB_E_LOST;
     [self fail:why];
 }
 

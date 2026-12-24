@@ -88,4 +88,25 @@ another reason|s/authReason=5/authReason=4/
 the subject said under another number|/AUTHREQ_SUBJECT/s/394\.8/394.88/
 the service said under another number|/AUTHREQ_CTX/s/394\.8/394.88/
 END
+# What the app answers when another track was chosen during the look that found this: Sparkle isn't there, and it is asked as Sparkle asks it.
+cat >"$A/found.m" <<'END'
+#import "update/native/sparkle.m"
+@interface Found : NSObject <State>
+@property Stage stage;
+@end
+@implementation Found
+@end
+int main(void) {
+    for (Stage stage = StageFound; stage <= StageInstalling; stage++) @autoreleasepool {
+        ClawbanDriver *driver = [ClawbanDriver new];
+        Found *state = [Found new];
+        driver.moved = true, state.stage = stage;
+        __block Choice said = ChoiceInstall;
+        [driver showUpdateFoundWithAppcastItem:nil state:state reply:^(Choice choice) { said = choice; }];
+        bool waits = stage == StageInstalling;
+        if (said != (waits ? ChoiceSkip : ChoiceDismiss) || driver.let_go != waits) return 1;
+    }
+}
+END
+if clang -fobjc-arc -I. -framework AppKit -framework Security -framework ServiceManagement "$A/found.m" -o "$A/found" && "$A/found"; then echo "ok    one that waits already is let go when the track changes meanwhile"; else failed=1; echo "FAIL  what the app answers when the track changes during the look"; fi
 exit $failed

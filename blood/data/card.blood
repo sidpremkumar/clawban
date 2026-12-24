@@ -56,7 +56,8 @@ pub fn RexCli.word(cli: RexCli) -> str { match cli { .Claude => "claude", .Codex
 
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum RequestKind { Approval, Question, Secret, Link }
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum PrState { Open, Merged, Closed }
-@derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum PrChecks { Passing, Failing, Pending, None }
+/// What they all came to. `Unknown`: GitHub didn't say. That is no news, nothing is ready with it, and it is in no board's file.
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum PrChecks { Passing, Failing, Pending, None, Unknown }
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "snake_case") pub enum PrReview { Approved, ChangesRequested, ReviewRequired, None }
 
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct PullRequest {
@@ -225,7 +226,7 @@ pub fn Agent.own_worktree(agent: Agent) -> Option<str> {
 pub fn AgentStatus.ended_badly(status: AgentStatus) -> bool { status is .Failed | .Interrupted | .Cancelled | .RolledBack | .Missing }
 pub fn AgentStatus.is_active(status: AgentStatus) -> bool { status is .Preparing | .Queued | .Starting | .Running }
 
-/// Why a worktree wasn't removed, by which a screen knows that the user may take it away all the same, with `keep_forks`.
+/// Why a worktree wasn't removed. By its kind a screen knows that the user may take it away all the same, with `keep_forks`.
 pub const HAS_FORKS: str = "The worktree stays, since other clones were made from it."
 /// What an agent of T3 has as its failure when T3 gave no reason. A card doesn't repeat it.
 pub const NO_DETAILS: str = "The agent's run failed in T3 (no error details)."

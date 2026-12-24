@@ -771,7 +771,8 @@ shows both keeps them apart, and `mcp` marks the second as data.
 - Zoom, widths, scrolling, open tabs and dismissed hints are `ui-state.json` and stay in the app.
 - After a fault `recover` brings back the open screen and the text that wasn't sent, from a file of its own: each chat's
   draft with its pasted pictures, and each message the engine hasn't answered for. That one says that it may have arrived, and a
-  button puts it back into the box. A picture whose file is gone is said. An answer to a question is never kept: it may be a secret.
+  button puts it back into the box. A picture whose file is gone is said. An answer that
+  is half typed in a chat isn't kept. In the Inbox, the Bridge and on a card it is, with the question it is for; a secret never is.
 
 ## The iPhone
 

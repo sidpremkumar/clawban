@@ -16,7 +16,16 @@ const RESOURCE: str = "https://mcp.linear.app/mcp"
 }
 
 /// The sign-in in use, and the text it was saved as.
-struct SignedIn { saved: str = "", tokens: Option<Tokens> = .None }
+/// `unkept`: a renewed one that couldn't be saved yet.
+struct SignedIn { saved: str = "", tokens: Option<Tokens> = .None, unkept: bool = false }
+
+/// Saves the renewed sign-in, but not over one that was taken away or made anew meanwhile. If it can't be saved, it goes on with this one, and the
+/// next use tries again: the one in the file is used up.
+priv fn SignedIn.keep(mut s: SignedIn, tokens: Tokens) needs { outside.Secrets } {
+    let text: str = std.json.encode<Tokens>(tokens)
+    s.unkept = (saved_sign_in() ?? "") != s.saved || (try outside.Secrets.set(outside.LINEAR_SIGN_IN, .Some(outside.Secret.new(text)))).is_err()
+    if !s.unkept { s.saved = text }
+}
 
 @derive(std.Json) struct Granted { access_token: str, refresh_token: Option<str> = .None, expires_in: Option<f64> = .None }
 @derive(std.Json) struct Client { client_id: str }
@@ -131,8 +140,10 @@ priv fn access(state: Shared<std.sync.Mutex<SignedIn>>, rejected: str) -> str ne
         if saved != s.saved || s.tokens.is_none() {
             s.tokens = try std.json.decode<Tokens>(saved)
             s.saved = saved.clone()
+            s.unkept = false
         }
         let .Some(tokens) = s.tokens.clone() else { fail not_connected() }
+        if s.unkept { s.keep(tokens) }
         // A minute early, so that no token runs out on its way.
         let soon: base.Moment = base.Moment.at(std.sys.Clock.wall()).plus(base.Span.seconds(60))
         let is_old: bool = if moment(tokens.expires_at) is .Some(until) { until.ms < soon.ms } else { false }
@@ -148,9 +159,7 @@ priv fn access(state: Shared<std.sync.Mutex<SignedIn>>, rejected: str) -> str ne
         // It may keep the old one and not say so.
         if new.refresh_token.is_none() { new.refresh_token = .Some(old) }
         s.tokens = .Some(new.clone())
-        let text: str = std.json.encode<Tokens>(new)
-        // Not over a sign-in that was taken away or made anew meanwhile. If it can't be saved, it goes on with this one.
-        if (saved_sign_in() ?? "") == saved && (try outside.Secrets.set(outside.LINEAR_SIGN_IN, .Some(outside.Secret.new(text)))).is_ok() { s.saved = text }
+        s.keep(new)
         new.access_token
     }
 }

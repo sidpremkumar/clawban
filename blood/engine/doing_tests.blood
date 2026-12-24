@@ -537,7 +537,7 @@ test "whoever waits for a message hears what became of the turn that ran, and no
 test "a board waits for its project in Linear or its icon from the web, and whoever asked hears how it went" {
     let icon: data.Command = .Board(.Edit { board: HOME, edits: [.IconFrom { path: SITE }] })
     let got: Seen = does([Errand { command: icon, by_user: true, change: "c" }], false, outside.Known {})?
-    assert got.failed.len() == 1 && got.asked == ["lates.over c {\"Refused\":{\"0\":{\"why\":\"No web here.\",\"quoted\":\"\",\"may_have_happened\":false}}}"]
+    assert got.failed.len() == 1 && got.asked == ["lates.over c {\"Refused\":{\"0\":{\"why\":\"No web here.\",\"quoted\":\"\",\"may_have_happened\":false,\"kind\":\"Other\"}}}"]
     for (fault, start) in [(Option<outside.Fault>.None, "{\"Did\""), (.Some(.TimedOut), "{\"Refused\""), (.Some(.DryRun), "{\"Refused\"")] {
         let came: Seen = does([Errand { command: .Board(for_project([team()])), by_user: true, change: "c" }], false, if fault is .Some(why) { failing("linear.new_project", why) } else { outside.Known {} })?
         assert came.asked.len() == 2 && came.asked[0].starts_with("linear.new_project Beds") && came.asked[1].starts_with("lates.over c $start") && came.asked[1].contains("\"may_have_happened\":true") == (fault == .Some(.TimedOut))

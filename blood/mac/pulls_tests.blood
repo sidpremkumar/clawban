@@ -32,6 +32,8 @@ priv fn Rig.comments(mut r: Rig, text: str) {
 }
 priv fn Rig.shows_page(r: Rig, n: u64) -> bool { r.a.window.pulls.page.any({ page => page.url == url(n) }) }
 priv fn Rig.asks_about(r: Rig) -> Option<Leaving> { r.a.window.pulls.asking.clone() }
+/// Whether the window asks for the Mac's restart to be called off.
+priv fn Rig.stays(mut r: Rig) -> bool { shell.App.asks(mut r.a).any({ ask => ask is .Stays }) }
 priv fn Rig.quits(mut r: Rig) -> bool {
     let cmds = ui.Cmds.new<Msg>()
     shell.App.update(mut r.a, Msg.Quit, mut cmds)
@@ -143,6 +145,57 @@ test "a page with unsent words asks before the app quits, and they are there at 
     next.press("Post Comment")
     let sent = next.commands()
     assert sent.len() == 1 && sent[0].1 == .Pull(.Act { pull: url(7), act: .Comment { text: "Half a thought" } })
+}
+
+test "a restart of the Mac waits for the answer about unsent words: Quit lets it go on, and Keep Writing calls it off" {
+    let r = on_seven()
+    r.comments("Half a thought")
+    for _ in 0..2u64 { assert !r.quits() && r.asks_about() == .Some(.Quit) && !r.stays() }
+    r.press("Keep Writing")
+    assert r.stays() && !r.stays() && !r.a.window.is_due
+    assert !r.quits() && !r.stays()
+    r.press("Quit")
+    assert !r.stays() && r.a.window.is_due
+    // The question before the page closes is about no quit.
+    r = on_seven()
+    r.comments("Half a thought")
+    r.press("Close the pull request")
+    r.press("Keep Writing")
+    assert !r.stays()
+}
+
+test "a second quit while the question is open asks nothing new, and Keep Writing says once that the app stays" {
+    let r = on_seven()
+    r.comments("Half a thought")
+    for _ in 0..2u64 {
+        assert !r.quits() && r.asks_about() == .Some(.Quit)
+        assert !r.stays()
+    }
+    r.press("Keep Writing")
+    let said: u64 = 0
+    for ask in shell.App.asks(mut r.a) { if ask is .Stays { said += 1 } }
+    r.hear(.Minute)
+    assert said == 1 && !r.stays()
+    assert r.a.open && !r.a.is_over && r.asks_about() is .None && r.a.window.pulls.has_draft()
+}
+
+test "that the app stays has nothing to do with whether the window is saved: neither when a save is due, nor when one just went" {
+    for quits in [false, true] {
+        let r = on_seven()
+        r.comments("Half a thought")
+        assert !r.quits() && !r.stays()
+        // The window rests, with nothing new to save.
+        r.hear(.Rested { n: r.a.window.rests })
+        let _ = r.a.window.to_save()
+        r.hear(.Rested { n: r.a.window.rests })
+        assert r.a.window.to_save() is .None && r.a.window.is_due
+        r.press(if quits { "Quit" } else { "Keep Writing" })
+        if quits {
+            r.a.window.rests += 1
+            assert r.a.window.to_save() is .Some(_) && !r.a.window.is_due
+        }
+        assert r.stays() == !quits && !r.stays()
+    }
 }
 
 test "an act of the page goes to the engine once, its end is told on the page, and the page is read again then" {

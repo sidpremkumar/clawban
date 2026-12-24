@@ -147,10 +147,10 @@ fn World.pr(mut w: World, at: u64, state: data.PrState) {
     for pull in mut w.pulls { if pull.url == url(at) { pull.state = state } }
 }
 
-/// What GitHub says about it.
-fn World.read_pr(mut w: World, at: u64, text: str, head: Option<str>) {
+/// What GitHub says about it. `body` is the whole description, of which only what GitHub's own reader takes out gets here.
+fn World.read_pr(mut w: World, at: u64, body: str, head: Option<str>) {
     w.pulls = w.pulls.filter { p => p.url != url(at) }
-    w.pulls.push(data.Pull { checks: .None, head: head.clone(), number: 40 + at, review: .None, state: .Open, text: .Some(text.clone()), title: "Stage ${at + 1}", url: url(at) })
+    w.pulls.push(data.Pull { checks: .None, head: head.clone(), number: 40 + at, review: .None, state: .Open, text: github.proof_in(body), title: "Stage ${at + 1}", url: url(at) })
 }
 
 /// The same, but its agent and GitHub each write its address another way. The agent has a newer one, `#99`, which GitHub says is closed.

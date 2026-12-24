@@ -59,7 +59,7 @@ priv fn Errand.do_it(mut e: Errand, what: outside.AgentAct)
             e.tell("queued-run.cancel", [("runId", quoted(message))])?
         }
         .Push { message, deliver } => e.push(message, deliver)?,
-        .Answer { request, picked, text } => e.answer(request, picked, text)?,
+        .Answer { request, picked, text, each } => e.answer(request, picked, text, each)?,
         .Stop => if e.queue()?.active is .Some(run) { e.stop(run, "Stopped by the user", true)? },
         .SetModel { model, options } => {
             let set = checked(e.folder, model, options)?

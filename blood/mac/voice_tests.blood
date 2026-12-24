@@ -92,6 +92,25 @@ test "once the box is out of sight the recording is given up once, after a start
     }
 }
 
+test "a question of the agent's ends the recording, and what was said until then is in the draft" {
+    let asks = data.Request { id: "q", kind: .Question, text: "Which rope?" }
+    let r = at_box(false)
+    r.records()
+    r.chat(1, [], [asks.clone()])
+    r.hear(.Minute)
+    assert r.voice() == "Stop" && r.says("Which rope?") && !r.says("Stop dictation")
+    r.answers_voice(did(["Paint the pier."]))
+    assert r.voice() == "" && r.draft() == "Paint the pier." && r.a.window.speaking.is_none() && r.a.toasts.is_empty()
+    r.chat(1, [])
+    assert r.draft() == "Paint the pier." && r.says(MIC)
+    // One that is given up for another reason stays so, also when the question comes with it.
+    let away = at_box(false)
+    away.records()
+    away.hear(.Captain)
+    away.chat(1, [], [asks.clone()])
+    assert away.voice() == "Cancel" && away.draft() == ""
+}
+
 test "what was said goes only into the draft it was begun in, and to no other when that one is gone" {
     let r = at_box(false)
     r.records()

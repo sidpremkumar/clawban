@@ -163,7 +163,7 @@ priv fn started(
         // Rex knows nothing of pull requests, so nobody else would remember them.
         if new.runs_in() == .Rex { new.pull_requests = there.value.pull_requests.clone() }
     }
-    if card.pending_archive { fail no(data.CARD_GONE) }
+    if card.pending_archive { fail data.card_gone() }
     if (card.hands_off ?? false) && !by_user { fail no_for("The user has taken that card over by now.", card.title) }
     check_free(boards, new.thread_id, new.rex, .Some(card.id))?
     if new.runs_in() == .T3 {

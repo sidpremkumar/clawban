@@ -12,6 +12,8 @@ pub struct Labels {
     /// As the user sees them, each once whatever its case.
     picked: Vec<str>
     all: Option<Result<Vec<data.Named>, str>> = .None
+    /// Of what kind the refusal in `all` was.
+    kind: data.RefusedKind = .Other
     lines: Vec<data.Named> = []
 }
 
@@ -28,6 +30,8 @@ pub fn Labels.new(at: ui.Id, repo: str, picked: Vec<str>) -> Labels {
 }
 
 pub fn Labels.picked(l: Labels) -> Vec<str> { l.picked.clone() }
+/// Of what kind that is.
+pub fn Labels.kind(l: Labels) -> data.RefusedKind { l.kind }
 /// Why there is no list, "" when there is one, and `.None` while nobody knows.
 pub fn Labels.trouble(l: Labels) -> Option<str> { match l.all { .None => .None, .Some(.Ok(_)) => .Some(""), .Some(.Err(why)) => .Some(why.clone()) } }
 /// The user types the names.
@@ -42,8 +46,9 @@ pub fn Labels.pick(mut l: Labels, names: Vec<str>) {
     l.lay()
 }
 
-pub fn Labels.came(mut l: Labels, all: Result<Vec<data.Named>, str>) {
+pub fn Labels.came(mut l: Labels, all: Result<Vec<data.Named>, str>, kind: data.RefusedKind = .Other) {
     l.all = .Some(all.clone())
+    l.kind = kind
     l.lay()
 }
 

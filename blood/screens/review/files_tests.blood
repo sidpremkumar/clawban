@@ -75,6 +75,13 @@ test "a diff has its threads under their lines, those whose line is gone first, 
     for words in ["added line 3: let c = 4", "Why four?", "Because.", "Lost words", "Outdated", "Review thread on src/ui/water.rs:3", "Resolved thread · linus · 1 comment", "GitHub shows no lines for this file", "Renamed. GitHub shows no changed lines.", "Diff of src/new.rs, renamed, before old.rs"] {
         std.test.assert_eq(words, d.says(words), true)
     }
+    // The number of an outdated one is that of an older commit, so it isn't under what has that number now.
+    let page = with_files()
+    page.comments[0].outdated = true
+    page.comments[1].outdated = true
+    let old = on_files(page)
+    std.test.assert_eq("outdated", spots(old), "H0 t0 t1 0 1 2 3 4 5 6 H1 0 1 2 t2 H2 - H3 -")
+    assert old.says("Outdated, on line 3")
     // For a picture GitHub counts no lines, whether it was added or changed.
     for change in [data.FileChange.Added, .Modified] {
         let one = on_files(data.PullPage { files: [data.PullFile { change, added: 0, removed: 0, ..a_file("src/ui/tap.png") }], ..a_page() })

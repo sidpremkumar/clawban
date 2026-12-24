@@ -48,8 +48,9 @@ fn Screen.first(s: Screen, k: Known) -> ui.Id {
 
 fn Screen.look(s: Screen, k: Known, ask: data.Request) -> kit.FormLook {
     let secret = ask.kind == .Secret
+    let (choices, parts) = screens.sent.choices_of(ask)
     kit.FormLook {
-        choices: ask.choices.map({ c => kit.Choice { text: c.label.clone(), title: c.label.clone(), detail: c.detail.clone() ?? "" } }), own: ask.kind is .Question | .Secret
+        choices, parts, rest: s.draft.rest.clone(), own: ask.kind is .Question | .Secret
         many: ask.many && ask.kind == .Question, secret, busy: s.is_at(k, .Answers), picked: s.draft.marks.clone()
         hint: if secret { "Only the agent that asked gets it" } else if ask.choices.is_empty() { "Your answer…" } else { "Or reply in your own words…" }
         trouble: if s.trouble is .Some(it) && it.about == .Answers { std.text.join([part.clone() for part in [it.words(), it.quoted.clone()] if part != ""], " ") } else { "" }
@@ -64,14 +65,15 @@ fn Screen.hears(mut s: Screen, k: Known, ask: str, move what: kit.FormIn, mut cm
         return
     }
     match move what {
-        .Words { what: .Change { change } } => { let _ = s.draft.words.apply_change(change) }
-        .Words { what: .Escape } => cmds.focus(s.opener(agent.value))
+        .Words { what: .Change { change }, of } => s.draft.types(s.look(k, k.requests[0]), of, change)
+        .Words { what: .Escape, .. } => cmds.focus(s.opener(agent.value))
         .Words { .. } => {}
         what => if s.draft.sends(s.look(k, k.requests[0]), what) is .Some(both) {
             let (picked, text) = both
+            let each = s.draft.each(s.look(k, k.requests[0]))
             // A secret is typed again when it couldn't be sent.
             if k.requests[0].kind == .Secret { s.draft = kit.FormDraft {} }
-            s.does(k, .Do(.Agent(.Answer { thread: agent.value.thread_id.clone(), request: ask.clone(), picked, text })))
+            s.does(k, .Do(.Agent(.Answer { thread: agent.value.thread_id.clone(), request: ask.clone(), picked, text, each })))
         }
     }
 }
@@ -146,7 +148,7 @@ fn draw_agent(mut v: ui.View<In>, s: Screen, k: Known, t: kit.Theme) {
 
 priv fn draw_request(mut v: ui.View<In>, s: Screen, k: Known, agent: data.Agent, t: kit.Theme) {
     let one: Option<data.Request> = if k.requests.is_empty() { .None } else { .Some(k.requests[0].clone()) }
-    v.text_box("asks", if one is .Some(ask) { ask.text.clone() } else { agent.waiting_request.clone() ?? "" }, .Fill, .Hug, t.words(mut v, .Body, .Text))
+    v.text_box("asks", if one is .Some(ask) { ask.over() } else { agent.waiting_request.clone() ?? "" }, .Fill, .Hug, t.words(mut v, .Body, .Text))
     if one is .Some(ask) && ask.kind != .Link { kit.form(mut v, "ask-${ask.id}", if ask.kind == .Secret { "The secret" } else { "Your answer" }, s.draft.words, s.look(k, ask), t, { move what => In.Form { ask: ask.id.clone(), what: move what } }) }
     else { note(mut v, "where", "Answer it in T3 Code", .TextDim, t) }
     if one is .Some(ask) && ask.url is .Some(url) && base.is_web(url) { kit.button(mut v, "page", "Open Page", kit.ButtonLook { tip: url.clone() }, t, .Act { act: .Page { url: url.clone() } }) }
@@ -162,7 +164,7 @@ fn draw_trouble(mut v: ui.View<In>, s: Screen, k: Known, why: Trouble, t: kit.Th
             if why.removes && agent.rex is .Some(pane) && (pane.value.pane_count ?? 1) <= 1 && agent.own_worktree().is_some() {
                 for (name, remove_worktree) in [("Retry worktree removal", true), ("Settle pane only", false)] { acts.push((name.clone(), .Do(.Agent(.Settle { card: k.card.id, settled: true, remove_worktree })))) }
             }
-            if why.removes && why.why == data.HAS_FORKS { acts.push(("Remove this clone, keep those made from it", .Do(.Agent(.Settle { card: k.card.id, settled: true, remove_worktree: true, keep_forks: true })))) }
+            if why.removes && why.kind == .HasForks { acts.push(("Remove this clone, keep those made from it", .Do(.Agent(.Settle { card: k.card.id, settled: true, remove_worktree: true, keep_forks: true })))) }
             acts.push(("Detach anyway", .Do(.Agent(.Detach { card: k.card.id }))))
         }
     }

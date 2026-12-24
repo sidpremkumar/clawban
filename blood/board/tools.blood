@@ -119,7 +119,7 @@ pub fn draw_toolbar(mut v: ui.View<ToolIn>, key: str, b: Toolbar, wide: f32, t: 
         // It takes what the buttons leave, and is cut off there.
         v.row("title", ui.Box { w: .Fill, gap: 7.0, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
             if b.icon is .Some(icon) { kit.board_icon(mut v, "icon", icon, t.scaled(16.0), t.color(.TextDim)) }
-            v.text("name", b.title, t.words(mut v, .Title, .Text))
+            kit.one_line(mut v, "name", b.title, t.words(mut v, .Title, .Text))
         }
         if b.tools is .Some(tools) && !b.is_away {
             let needs = ROOMY + (if tools.review { ROOMY_MORE } else { 0.0 }) + (if tools.yard is .Some(_) { ROOMY_MORE } else { 0.0 })

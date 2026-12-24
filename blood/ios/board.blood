@@ -111,7 +111,7 @@ fn draw_held(mut v: ui.View<In>, p: Phone, board: data.BoardPage, held: Held) {
 
 /// The finger rested on a card: it is in hand now. False when there is none under it.
 pub fn Phone.pick_up(mut p: Phone, w: ui.Scene<In>, x: f32, y: f32) -> bool {
-    if p.card.is_some() || p.place != .Board { return false }
+    if p.card.is_some() || p.place != .Board || p.is_covered(w) { return false }
     let .Some(board) = p.board.clone() else { return false }
     for col in 0..p.lanes.len() {
         for i in 0..p.lanes[col].0.len() {
@@ -148,6 +148,27 @@ pub fn Phone.carry(mut p: Phone, w: ui.Scene<In>, x: f32, y: f32, seconds: f32) 
         to = (col, place)
     }
     p.held = .Some(Held { x, y, to, ..held })
+}
+
+/// A card in hand by what doesn't change with the next page of the board, as its places in the lists do: which card, over which column and
+/// before which other one.
+struct InHand { held: Held, card: base.Id<base.of.Card>, from: base.Id<base.of.Column>, column: base.Id<base.of.Column>, before: Option<base.Id<base.of.Card>> }
+
+fn Phone.in_hand(p: Phone) -> Option<InHand> {
+    let (held, board) = (p.held?, p.board.clone()?)
+    let (col, i) = held.to
+    let lane = p.lanes[col].0.clone()
+    .Some(InHand { held, card: board.cards[held.card].id, from: board.cards[held.card].column, column: p.columns[col].id, before: if i < lane.len() { .Some(board.cards[lane[i]].id) } else { .None } })
+}
+
+/// Finds it on the new page. When the card or the column is gone, or somebody else moved the card, nothing is in hand any more.
+fn Phone.hold_on(mut p: Phone, move was: Option<InHand>) {
+    p.held = .None
+    let (.Some(it), .Some(board)) = (move was, p.board.clone()) else { return }
+    let (.Some(card), .Some(col)) = (board.cards.view_of().find_index({ row => row.id == it.card && row.column == it.from }), p.columns.view_of().find_index({ c => c.id == it.column })) else { return }
+    let lane = p.lanes[col].0.clone()
+    let place = lane.view_of().find_index({ i => it.before == .Some(board.cards[i].id) }) ?? lane.len()
+    p.held = .Some(Held { card, to: (col, place), ..it.held })
 }
 
 /// The finger let go, or the phone took it away: only then nothing moves.

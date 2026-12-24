@@ -82,14 +82,13 @@ priv fn Mac.waits_for_press(mut a: Mac, at: data.Place, mut cmds: ui.Cmds<Msg>) 
     a.show(kit.Toast { mood: .Info, title: "An agent wants to show you something.", actions: [kit.ToastAction { name: GO, label: "Show" }], key: GO, stays: true }, mut cmds)
 }
 
-/// The user pressed that button.
+/// The user pressed a button of a toast: that one, or the one that copies an error.
 fn Mac.on_toast(mut a: Mac, what: kit.ToastIn, mut cmds: ui.Cmds<Msg>) {
-    if a.toasts.on(what, mut cmds, { what => .Toasts { what } }) is .Some(.Act { id, name, .. }) && name == GO {
-        a.toasts.dismiss(id)
-        if std.mem.replace(mut a.window.led.to, .None) is .Some(at) {
-            a.window.board_prefs.give_way()
-            a.leave_prefs(mut cmds)
-            a.window.go(Opens { at: .Some(at) })
-        }
+    let did = a.toasts.on(what, mut cmds, { what => .Toasts { what } })
+    if did is .Some(.Copy { text }) { a.asks.push(.Copy { text: text.clone() }) }
+    if did is .Some(.Act { name }) && name == GO && std.mem.replace(mut a.window.led.to, .None) is .Some(at) {
+        a.window.board_prefs.give_way()
+        a.leave_prefs(mut cmds)
+        a.window.go(Opens { at: .Some(at) })
     }
 }

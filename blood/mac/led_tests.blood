@@ -268,3 +268,32 @@ test "in the app's real loop a place opens while nothing on screen changes, and 
         }
     }
 }
+
+test "a place that is gone by the time the user presses says so in a toast of its own" {
+    for (at, is_card) in [(data.Place.Board(number(2)), false), (.Card(number(9)), true)] {
+        let r = rig()
+        r.page(boards(2))
+        r.board(1)
+        r.hear(.Front { is: true })
+        r.hear(.Leads { at: at.clone() })
+        r.hear(.Led)
+        r.page(boards(1))
+        r.press("Show,")
+        if is_card { r.came(.Unread { it: data.Unread { read: .Card(number(9)), why: data.Refused { why: "That isn't there any more." } } }) }
+        assert !r.says("An agent wants to show you something.") && r.says(if is_card { "That isn't there any more." } else { "That is gone." })
+        assert r.a.window.side.on == .Board(number(1)) && r.a.window.goal is .None && r.a.window.led.to is .None
+    }
+}
+
+test "the button of a refusal copies the whole of it" {
+    let r = rig()
+    r.page(boards(1))
+    r.a.toasts = kit.Toasts.new()
+    let cmds = ui.Cmds.new<Msg>()
+    r.a.show(refusal(data.Refused { why: "The disk is full.", quoted: "No space left on the device" }), mut cmds)
+    r.hear(.Led)
+    r.press("Copy full error,")
+    let copied: Vec<str> = []
+    for ask in shell.App.asks(mut r.a) { if ask is .Copy { text } { copied.push(text.clone()) } }
+    assert copied == ["No space left on the device"]
+}

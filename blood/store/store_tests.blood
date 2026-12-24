@@ -499,7 +499,7 @@ test "canvases and icons lie in folders of their own, and no name leads out" {
 
 test "a folder is bare unless an older Clawban left something in it, and its empty folders don't count" {
     provide { std.sys.Host, files.NoNotes } {
-        for (name, wanted) in [("", true), ("ui-state.json", true), ("logs/a.log", true), ("canvases/", true), ("icons/", true), ("tokens/", true), ("icons/a.png", false), ("tokens/registry.json", false), ("rex-state/a", false), ("rex-prompts/a", false), ("outbox.json", false), ("secrets.json", false), (".secrets.json.icloud", false), ("session-restarts.json", false)] {
+        for (name, wanted) in [("", true), ("ui-state.json", true), ("logs/a.log", true), ("canvases/", true), ("icons/", true), ("tokens/", true), ("icons/a.png", false), ("tokens/registry.json", false), ("rex-state/a", false), ("rex-prompts/a", false), ("outbox.json", false), ("secrets.json", false), ("t3-token", false), (".secrets.json.icloud", false), ("session-restarts.json", false)] {
             let dir = std.r#test.TempDir.with_prefix("store")?
             defer std.r#test.TempDir.close_quiet(move dir)
             let place = Place.new(dir.join("data")?)?

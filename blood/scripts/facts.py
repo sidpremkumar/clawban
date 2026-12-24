@@ -28,7 +28,7 @@ KEEPS_OUT = {
 # The steps of check.sh that only some changes need: the folders and files each one is about. Bar, drain, frame, drop and box build
 # parts of `shell`.
 ABOUT = {
-    "hands": ("scripts/measure", "scripts/drive", "scripts/takeover", "scripts/facts.py"),
+    "hands": ("scripts/measure", "scripts/drive", "scripts/takeover", "scripts/update", "scripts/facts.py"),
     "bar": ("scripts/bar_test.sh", "shell"),
     "drain": ("scripts/drain_test.sh", "shell"),
     "frame": ("scripts/frame_test.sh", "shell"),
@@ -143,7 +143,7 @@ def split_deps(text):
 def unseen_sheet(text):
     """Whether a file covers what is under it without one of kit's sheets."""
     return bool(re.search(r"\bdescribe_dialog\(|\bui\.kit\.(dialog|drawer)\(", text)
-                or re.search(r"\bblocks_input: (?!false)", text) and not re.search(r"\bkit\.(plain_)?sheet\(", text))
+                or re.search(r"\bblocks_input: (?!false)", text) and not re.search(r"\bkit\.((plain_)?sheet|question)\(", text))
 
 
 # What writes a log, a notification or a debug text, or opens the folder of the logs. Who adds a place puts it in one of the two lists.

@@ -19,7 +19,7 @@ struct Sent { id: str, after: str, was_taken: bool = false, is_unsure: bool = fa
 @derive(std.Json, Eq) pub struct Message { pub text: str, pub pictures: Vec<str> = [], pub after: str = "", pub is_blind: bool = false }
 
 /// An answer the engine hasn't taken yet, and the question as its page had it.
-struct Answered { item: str, text: str, was: Item }
+struct Answered { item: str, text: str, was: Item, form: kit.FormDraft }
 
 /// The newest entries, as the engine has them now. `more`: there are older ones. What was loaded above them stays.
 pub fn Talk.show(mut c: Talk, page: [Item], more: bool) {
@@ -269,5 +269,5 @@ pub fn Screen.answer_went(mut s: Screen, key: str, item: str, went: bool) {
     let .Some(a) = s.talks[ix].answers.try_remove(at) else { return }
     if went { return }
     s.talks[ix].put(a.was)
-    if s.talks[ix].waiting() is .Some(now) && s.talks[ix].items[now].id == item { s.talks[ix].own.set(a.text) }
+    if s.talks[ix].waiting() is .Some(now) && s.talks[ix].items[now].id == item { s.talks[ix].own.set(a.text); s.talks[ix].form = a.form.clone() }
 }

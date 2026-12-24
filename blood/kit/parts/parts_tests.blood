@@ -588,7 +588,7 @@ test "a skeleton is no wider than its room" {
     }
 }
 
-test "a toast's buttons work, a second press is ignored, and Escape on it dismisses it" {
+test "a toast's buttons work, one with an action goes with the press, and Escape on it dismisses it" {
     let r = rig()
     r.go(9, "error")
     r.key(.Space)
@@ -598,17 +598,10 @@ test "a toast's buttons work, a second press is ignored, and Escape on it dismis
     r.click(foot.child("copy").child("press"))
     assert r.s.said.starts_with("Copied: Checks failed.\n2 of 14")
     r.click(foot.child("retry").child("press"))
-    assert r.s.said == "Running: retry" && r.says(foot.child("retry").child("press")).contains("busy, dimmed")
-    r.s.said = ""
-    r.click(foot.child("retry").child("press"))
-    assert r.s.said == ""
-    // While that runs it stays.
-    r.input(.Focus { id: card })
-    r.key(.Escape)
-    assert !r.s.toasts.is_empty()
-    let cmds = ui.Cmds.new<parts.SceneIn>()
-    r.s.toasts.finish(1, 1, false, mut cmds, { what => .Toasts { what } })
-    r.settle()
+    assert r.s.said == "Running: retry" && r.s.toasts.is_empty()
+    r.go(9, "error")
+    r.key(.Space)
+    r.input(.Focus { id: ui.key("scenes").child("toasts").child("stack").index(2) })
     r.key(.Escape)
     assert r.s.toasts.is_empty()
 }

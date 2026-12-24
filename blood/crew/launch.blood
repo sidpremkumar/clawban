@@ -21,7 +21,7 @@ struct Place { of_card: bool, works_in: outside.Works, model: Option<str>, base_
 pub fn card_launch(
     boards: data.Workspace, settings: data.Settings, seen: data.Seen, id: base.Id<base.of.Card>, how: data.Start, ticket: Option<data.Issue>, fence: base.Fence, can_ask: bool
 ) -> outside.Launch fails { data.Refused } {
-    let .Some(c) = boards.cards.find_index { one => one.value.id == id } else { fail no(data.CARD_GONE) }
+    let .Some(c) = boards.cards.find_index { one => one.value.id == id } else { fail data.card_gone() }
     let card: data.Card = boards.cards[c].value.clone()
     if card.pending_archive { fail no("That card is being deleted.") }
     let .Some(b) = boards.boards.find_index { one => one.value.id == card.board_id } else { fail no("That board no longer exists.") }
