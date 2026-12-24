@@ -19,6 +19,8 @@ pub enum PageIn {
     Diffs { what: kit.ScrollIn }
     /// Folds a file's diff, or unfolds it.
     File { file: u64 }
+    /// Marks a file viewed, or all in a folder, whose path ends in `/`. Once they all are, it takes that back.
+    Viewed { path: str }
     /// Goes to a file's diff, and the keyboard to its header.
     GoTo { file: u64 }
     Talk { talk: u64 }
@@ -104,6 +106,8 @@ pub struct PullScreen {
     laid_for: Option<(f32, f32, f32)> = .None
     width: f32 = 0.0
     tab: Tab = .Talk
+    /// The files that were marked viewed, on a review board.
+    viewed: Option<Vec<str>> = .None
     files: Files
     acts: Acts = Acts.new()
     people: People
@@ -239,6 +243,7 @@ pub fn PullScreen.on(mut s: PullScreen, move input: PageIn, mut cmds: ui.Cmds<Pa
             flip(mut s.files.shut, path)
             s.respot()
         }
+        .Viewed { path } => s.views(path)
         .GoTo { file } => if s.known is .Some(page) && file < page.files.len() {
             s.go_to(file)
             cmds.focus(s.head_id(file))

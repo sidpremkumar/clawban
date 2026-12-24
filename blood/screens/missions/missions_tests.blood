@@ -343,6 +343,9 @@ test "a tab shows its mission, and the filter goes with it" {
         let .Send(msg) = heard(id, from, ui.InputEvent { kind: .Down { button, clicks: 1 }, x: 4.0, y: 5.0, rect: ui.Rect { x: 0.0, y: 0.0, w: 90.0, h: 20.0 }, mods, time_ns: 0 }) else { assert false; return }
         assert if menu { msg is .Menu { mission, .. } && mission == id } else { msg is .Wish(.Mention(mission)) && mission == id }
     }
+    // It lets the wheel by, for the tabs around it.
+    let turn = ui.InputEvent { kind: .Wheel { dx: 30.0, dy: 0.0, precise: true }, x: 4.0, y: 5.0, rect: ui.Rect { x: 9.0, y: 9.0, w: 90.0, h: 24.0 }, mods: ui.Mods {}, time_ns: 0 }
+    assert heard(id, from, turn) is .Pass
     // The live one changed elsewhere, such as by a link. A proposal has no tab.
     for (live, on) in [(1u64, "1"), (3, "1"), (2, "2")] {
         r.board.board.live_mission_id = .Some(made_up_id(live))
@@ -743,4 +746,22 @@ test "the sentences count what they speak of" {
     }
     row.stages = [row.stages[0].clone()]
     assert stages_title(waves(row), 2) == "STAGES · ONE CARD AND ONE PR EACH"
+}
+
+test "the wheel over the field for an answer moves the missions" {
+    let r = asking(true, 300.0)
+    let field = ui.Id.none()
+    for from in 0..60u64 {
+        field = r.find("Your answer")
+        if r.w.rect_of(field) is .Some(q) && q.h > 0.0 && q.y > 120.0 && q.y < 240.0 { break }
+        r.a.s.list.to(from.to_f32() * 20.0)
+        r.settle()
+    }
+    let (q, was) = (r.w.rect_of(field) ?? ui.Rect.zero(), r.a.s.list.offset())
+    assert q.h > 0.0
+    r.input(.Wheel { x: q.x + 20.0, y: q.y + 10.0, dy: 8.0 })
+    std.test.assert_eq("down", r.a.s.list.offset() - was, 8.0)
+    r.input(.Wheel { x: q.x + 20.0, y: q.y + 10.0, dy: -8.0 })
+    std.test.assert_eq("and back", r.a.s.list.offset(), was)
+    assert r.a.s.own[0].asked[0].words.value == "" && r.outs() == ""
 }

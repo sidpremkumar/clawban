@@ -71,6 +71,7 @@ fn Mac.on_cards(mut a: Mac, move what: screens.board.In, mut cmds: ui.Cmds<Msg>)
 /// From the menu bar. Its field is on the board, so the yard is left for it.
 fn Mac.new_card(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     a.window.leave_yard()
+    if a.window.on_queue() { a.window.turn_queue(false) }
     if a.window.page is .None { a.show(kit.Toast { mood: .Info, title: "Open a board first.", key: "later" }, mut cmds) } else { a.ask_cards(mut cmds) { mut w, mut asked => w.cards.screen.new_card(mut asked) } }
 }
 
@@ -135,6 +136,7 @@ fn Window.show_cards(mut w: Window, mut asked: ui.Cmds<screens.board.In>) {
     if std.mem.replace(mut w.cards.find, .None) is .Some(id) { w.cards.screen.show_card(id, mut asked) }
     let was = std.mem.replace(mut w.cards.screen.bar.is_away, w.has_yard())
     if w.has_yard() && !was { w.cards.screen.put_down(mut asked) }
+    if w.cards.screen.bar.tools is .Some(tools) && tools.queue != w.on_queue() { w.cards.screen.bar.tools = .Some(board.Tools { queue: w.on_queue(), ..tools }) }
     if w.cards.screen.bar.tools is .Some(tools) && w.may_have_yard() {
         let missions = if w.missions.page is .Some(them) { them.missions.clone() } else { [] }
         w.cards.screen.bar.tools = .Some(board.Tools { yard: .Some(screens.yard.steps(page.board.id, missions, w.bridge.rows, w.side.now).len()), yard_open: w.has_yard(), ..tools })
@@ -155,7 +157,7 @@ priv fn Window.keep_aside(mut w: Window, on: base.Id<base.of.Board>) {
 fn Mac.heed_cards(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     let later = ""
     for out in std.mem.replace(mut a.window.cards.screen.outs, []) {
-        if out is .Go(.Sidebar) { a.on_side(.Toggle, mut cmds) } else if out is .Go(.LinkCanvas) { a.link_canvas(mut cmds) } else if out is .Go(.NewSession) { a.make(false, "", mut cmds) } else if out is .Go(.FindAgent) { a.find_agent(mut cmds) } else if out is .Go(.Session { column, what }) {
+        if out is .Go(.Sidebar) { a.on_side(.Toggle, mut cmds) } else if out is .Go(.LinkCanvas) { a.link_canvas(mut cmds) } else if out is .Go(.NewSession) { a.make(false, "", mut cmds) } else if out is .Go(.EndReviews) { a.ask_queue(mut cmds) { mut s, mut asked => s.asks_stop(mut asked) } } else if out is .Go(.FindAgent) { a.find_agent(mut cmds) } else if out is .Go(.Session { column, what }) {
             if what is .New { a.make(false, "", mut cmds, .Some(column)) } else { a.import_from(if what is .Rex { .Rex } else { .T3 }, .Some(column), mut cmds) }
         } else if out is .Go(.Import(runtime)) { a.import_from(if runtime is .Rex { .Rex } else { .T3 }, .None, mut cmds) } else if out is .Go(.ImportIssue(column)) { a.import_from(.Linear, column, mut cmds) } else if out is .Go(.Delete(card)) { a.asks_delete(card, mut cmds) } else if out is .Go(.MissingTickets) { a.import_from(.Due, .None, mut cmds) } else { let no = a.window.heed_card(out); if no != "" { later = no } }
     }
@@ -207,13 +209,12 @@ priv fn Window.goes(mut w: Window, to: screens.board.Goes) -> str {
             w.mention_card(card)
         }
         .App(card) => w.show_app(card)
-        .EndReviews => return "Turning reviews off"
-        .Review => return "The list of reviews"
+        .Review => w.turn_queue(true)
         .CaptainsCanvas => w.show_captains_canvas()
         .Yard => w.turn_yard()
         .Settings => w.board_prefs.to = w.on
         // `heed_cards` does these.
-        .Delete(_) | .Sidebar | .LinkCanvas | .NewSession | .Session { .. } | .FindAgent | .Import(_) | .ImportIssue(_) | .MissingTickets => ()
+        .Delete(_) | .EndReviews | .Sidebar | .LinkCanvas | .NewSession | .Session { .. } | .FindAgent | .Import(_) | .ImportIssue(_) | .MissingTickets => ()
     }
     ""
 }
@@ -224,7 +225,7 @@ fn Window.next_due(w: Window) -> Option<u64> {
     for s in w.prefs.open { return s.next_due() }
     for one in w.tour.open { return one.next_due() }
     for s in w.board_prefs.open { return s.next_due() }
-    sooner(sooner(sooner(sooner(w.canvases.next_due(), w.making.next_due()), w.inbox.screen.next_due()), if w.card.on.is_some() { w.card.screen.next_due() } else { .None }), sooner(if w.has_missions() { w.missions.screen.next_due() } else { .None }, if w.page is .Some(_) && !w.has_yard() { w.cards.screen.board.next_due() } else if w.side.on is .Pulls { w.pulls.list.next_due() } else { .None }))
+    sooner(w.crane.next_due(), sooner(sooner(sooner(sooner(w.canvases.next_due(), w.making.next_due()), w.inbox.screen.next_due()), if w.card.on.is_some() { w.card.screen.next_due() } else { .None }), sooner(if w.has_missions() { w.missions.screen.next_due() } else { .None }, if w.on_queue() { w.queue.screen.next_due() } else if w.page is .Some(_) && !w.has_yard() { w.cards.screen.board.next_due() } else if w.side.on is .Pulls { w.pulls.list.next_due() } else { .None })))
 }
 
 /// The first to come of two times.

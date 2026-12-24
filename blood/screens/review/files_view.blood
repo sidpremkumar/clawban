@@ -18,7 +18,8 @@ priv fn draw_both(mut v: ui.View<PageIn>, s: PullScreen, page: data.PullPage, t:
         screens.pick.ask(mut v, "Filter files", "Filter files", s.files.tree, t, { move what => PageIn.Tree { what } }) { _ => }
         let (added, removed): (u64, u64) = (0, 0)
         for file in page.files { added += file.added.to_u64(); removed += file.removed.to_u64() }
-        v.text("sum", "${kit.counted(page.files.len(), "file")} +$added −$removed", t.words(mut v, .Mono, .TextDim))
+        let seen = if s.viewed is .Some(viewed) { " · ${page.files.count({ file => viewed.contains(file.path) })} viewed" } else { "" }
+        v.text("sum", "${kit.counted(page.files.len(), "file")} +$added −$removed$seen", t.words(mut v, .Mono, .TextDim))
         if page.is_cut { v.text_box("cut", "Showing the first ${page.files.len()} files only.", .Fill, .Hug, t.words(mut v, .Meta, .AmberText)) }
         let what: screens.pick.Found = if s.files.leaves.is_empty() { .Nothing { icon: "line.3.horizontal.decrease", title: "No matching files", why: "" } } else { .Here }
         screens.pick.results(mut v, "Changed files", s.files.tree.rows, what, t, { move what => PageIn.Tree { what } }) { mut v, i => draw_leaf(mut v, s, i, page, t) }
@@ -46,15 +47,24 @@ priv fn draw_leaf(mut v: ui.View<PageIn>, s: PullScreen, i: u64, page: data.Pull
     let is_shut = s.files.folded.contains(one.path) && s.files.tree.field.value.trim_view().is_empty()
     let (letter, tone, change) = if one.file is .Some(file) { change_of(page.files[file].change) } else { ("", kit.Tone.TextFaint, if is_shut { "folder, folded" } else { "folder" }) }
     let said: u64 = if one.file is .Some(file) { s.files.talks.count { talk => talk.file == file } } else { 0 }
-    let spoken = "${one.path}, $change${if said > 0 { ", ${kit.counted(said, "review thread")}" } else { "" }}"
+    let (under, n) = s.under(one.path)
+    let is_viewed = n > 0 && n == under.len()
+    let seen = if s.viewed.is_none() { "" } else if one.file.is_none() { ", $n of ${under.len()} viewed" } else if is_viewed { ", viewed" } else { "" }
+    let spoken = "${one.path}, $change$seen${if said > 0 { ", ${kit.counted(said, "review thread")}" } else { "" }}"
+    let row = v.open_row("leaf-${one.path}", ui.Box { align: .Center })
     screens.pick.line(mut v, screens.pick.Line { key: one.path.clone(), title: one.name.clone(), spoken, help: one.path.clone(), at_once: true }, s.files.tree.rows, t, { move what => PageIn.Tree { what } }, { mut v =>
         v.rect("in", ui.Box { w: kit.pt(one.depth.to_f32() * 12.0), h: kit.pt(1.0) })
         kit.symbol(mut v, "icon", if one.file.is_some() { "doc" } else if is_shut { "chevron.right" } else { "chevron.down" }, t.icon(.Micro), t.color(.TextFaint))
     }, { mut v =>
         if said > 0 { v.text("said", "$said", t.words(mut v, .Mono, .Accent)) }
+        if is_viewed && one.file.is_some() { kit.symbol(mut v, "viewed", "checkmark", t.icon(.Micro), t.color(.Green)) }
         if letter != "" { v.text("change", letter, t.words(mut v, .Mono, tone)) }
     })
+    if s.viewed.is_some() && one.file.is_none() { draw_viewed(mut v, "every file in ${one.path}", one.path, is_viewed, t) }
+    v.end(move row)
 }
+
+priv fn draw_viewed(mut v: ui.View<PageIn>, what: str, path: str, on: bool, t: kit.Theme) { kit.icon_button(mut v, "viewed", "Mark $what viewed", if on { "checkmark.circle.fill" } else { "checkmark.circle" }, kit.ButtonLook { kind: .Bare, on: .Some(on) }, t, .Viewed { path: path.clone() }) }
 
 /// The header of a file's diff, which folds it.
 priv fn draw_file(mut v: ui.View<PageIn>, s: PullScreen, i: u64, page: data.PullPage, t: kit.Theme) {
@@ -64,7 +74,7 @@ priv fn draw_file(mut v: ui.View<PageIn>, s: PullScreen, i: u64, page: data.Pull
     v.stack("head-$i", ui.Box { h: kit.pt(t.scaled(20.0) + 14.0), style: v.style(ui.Style { bg: .Some(t.color(.Column)) }) }) { mut v =>
         kit.pressable(mut v, "Diff of ${file.path}, ${change_of(file.change).2}$old, ${file.added} added, ${file.removed} removed", kit.RowLook { help: file.path.clone() }, t, .File { file: i })
         let named = of_file(file.path)
-        v.on_input { move e => mentions(e, named, true) }
+        v.on_input { move e => mentions(e, named) }
         v.describe(if is_open { ui.EXPANDED } else { 0u8 }, "")
         v.on_key(.Down, ui.Mods {}, .Enter { file: i })
         v.row("over", ui.Box { h: .Fill, align: .Center, gap: 4.0, pad: ui.Insets { right: 8.0 } }) { mut v =>
@@ -73,6 +83,7 @@ priv fn draw_file(mut v: ui.View<PageIn>, s: PullScreen, i: u64, page: data.Pull
                 kit.row_name(mut v, if file.was is .Some(was) { "${file.path} ← $was" } else { file.path }, 1.0, t.words(mut v, .Mono, .Text))
                 v.text("size", "+${file.added} −${file.removed}", t.words(mut v, .Mono, .TextDim))
             }
+            if s.viewed is .Some(viewed) { draw_viewed(mut v, file.path, file.path, viewed.contains(file.path), t) }
             kit.icon_button(mut v, "mention", "Mention ${file.path} in the chat", "at", kit.ButtonLook { tip: "Mention in the chat (⌘-click)" }, t, .Do(.Mention(of_file(file.path))))
             if i > 0 { kit.icon_button(mut v, "back", "Previous file, before ${file.path}", "chevron.up", kit.ButtonLook {}, t, .GoTo { file: i - 1 }) }
             if i + 1 < page.files.len() { kit.icon_button(mut v, "next", "Next file, after ${file.path}", "chevron.down", kit.ButtonLook {}, t, .GoTo { file: i + 1 }) }

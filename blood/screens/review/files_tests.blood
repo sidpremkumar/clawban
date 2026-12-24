@@ -162,3 +162,23 @@ test "without room beside it the tree goes above the diffs, and a page without f
     let cut = on_files(data.PullPage { is_cut: true, ..with_files() })
     assert cut.says("Showing the first 4 files only.")
 }
+
+test "on a review board a file is marked viewed, which folds it, and a folder counts and marks all in it" {
+    let d = on_files(with_files())
+    assert !hands.says(d.w).contains("viewed")
+    d.a.s.on_board(.Some(["README.md"]))
+    d.settle()
+    std.test.assert_eq("viewed before", spots(d), "H0 t1 0 1 2 3 4 t0 5 6 H1 H2 - H3 -")
+    assert d.says("4 files") && d.says("1 viewed") && d.says("README.md, changed, viewed") && d.says("src/, folder, 0 of 3 viewed")
+    for (press, files) in [("Mark src/ui/water.rs viewed", "README.md src/ui/water.rs"), ("Mark every file in src/ui/ viewed", "README.md src/ui/tap.png src/ui/water.rs"), ("Mark every file in src/ui/ viewed", "README.md"), ("Mark README.md viewed", "")] {
+        d.press(press)
+        let outs = std.mem.replace(mut d.a.s.outs, [])
+        assert outs.len() == 1 && outs[0] is .Viewed { url, files: now } && url == address(37)
+        for one in outs { if one is .Viewed { files: now, .. } {
+            std.test.assert_eq(press, std.text.join(now, " "), files)
+            d.a.s.on_board(.Some(now.clone()))
+        } }
+        d.settle()
+    }
+    std.test.assert_eq("all open again", spots(d), "H0 t1 0 1 2 3 4 t0 5 6 H1 0 1 2 t2 H2 - H3 -")
+}

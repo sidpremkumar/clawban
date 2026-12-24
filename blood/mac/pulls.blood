@@ -50,6 +50,10 @@ pub struct Pulls {
     place: str = ""
     /// What the window leaves for both.
     room: f32 = 0.0
+    /// A review board's queue has the list's place.
+    in_queue: bool = false
+    /// The captain's panel is open beside them and has the chat.
+    captain: bool = false
 }
 
 priv fn pulls_id() -> ui.Id { ui.key("mac").child("screens").child("rest").child("middle").child("pulls") }
@@ -60,8 +64,15 @@ priv fn pulls_over() -> ui.Id { ui.key("mac").child("pulls-over") }
 fn Pulls.new() -> Pulls { Pulls { list: screens.review.List.new(pulls_id().child("list").child("own").child("all"), pulls_over().child("all")), beside: screens.review.Beside.new(beside_id(), pulls_over().child("buddy")) } }
 
 /// The chat takes the list's place where there is too little room for the three.
-fn Pulls.has_list(p: Pulls) -> bool { p.page.is_empty() || p.room >= LIST_WIDE + PAGE_LEAST + (if p.has_chat() { screens.review.CHAT_WIDE } else { 0.0 }) }
-fn Pulls.has_chat(p: Pulls) -> bool { p.talks && !p.page.is_empty() }
+fn Pulls.has_list(p: Pulls) -> bool { p.page.is_empty() || p.has_room() }
+/// Whether the list and a page fit beside each other, and the chat too if the user wants it.
+fn Pulls.has_room(p: Pulls) -> bool {
+    let (list, page, chat) = if p.in_queue { (screens.review.QUEUE_WIDE, QUEUE_PAGE_LEAST, QUEUE_CHAT_LEAST) } else { (LIST_WIDE, PAGE_LEAST, screens.review.CHAT_WIDE) }
+    p.room >= list + page + (if p.may_talk() { chat } else { 0.0 })
+}
+fn Pulls.may_talk(p: Pulls) -> bool { p.talks && !p.captain }
+fn Pulls.has_chat(p: Pulls) -> bool { p.may_talk() && !p.page.is_empty() }
+fn Pulls.is_on(p: Pulls, url: str) -> bool { p.page.any({ page => data.pull_key(page.url) == data.pull_key(url) }) }
 fn Pulls.has_draft(p: Pulls) -> bool { p.page.any({ it => it.has_draft() }) }
 /// "pull request #37"
 priv fn Pulls.name(p: Pulls) -> str { if !p.page.is_empty() && data.pull_parts(p.page[0].url) is .Some(parts) { "pull request #${parts.1}" } else { "this pull request" } }
@@ -99,8 +110,8 @@ fn Pulls.look(mut p: Pulls, at: base.Moment, zone: base.Span) {
 /// GitHub is asked only while somebody can see the answer.
 fn Window.pull_reads(w: Window) -> Vec<data.Read> {
     let out: Vec<data.Read> = []
-    if !(w.side.on is .Pulls) || !w.is_open || !w.is_seen { return out }
-    if w.pulls.has_list() { out = w.pulls.list.reads() }
+    if !w.shows_pulls() || !w.is_open || !w.is_seen { return out }
+    if w.side.on is .Pulls && w.pulls.has_list() { out = w.pulls.list.reads() }
     for page in w.pulls.page { out.append_move(page.reads()) }
     if w.pulls.has_chat() && w.pulls.board is .Some(board) {
         out.push(.Board(board))
@@ -110,8 +121,9 @@ fn Window.pull_reads(w: Window) -> Vec<data.Read> {
     out
 }
 
-/// The review board whose chats stand beside the page: the first in the sidebar.
+/// The review board whose chats stand beside the page: the one on show, else the first in the sidebar.
 fn Window.pull_board(w: Window) -> Option<base.Id<base.of.Board>> {
+    if w.on_queue() { return w.on }
     for b in w.boards.boards { if b.review.is_some() && !b.completed { return .Some(b.id) } }
     .None
 }
@@ -123,19 +135,20 @@ fn Pulls.mint(mut p: Pulls) needs { std.sys.Random } {
 
 /// Before the pages are asked for: the chat hears of another pull request, and of a board that is gone.
 fn Window.set_beside(mut w: Window) {
-    w.side.names = w.side.on is .Pulls && w.pulls.has_chat()
+    w.set_queue()
+    w.side.names = w.shows_pulls() && w.pulls.has_chat()
     if w.pulls.page.is_empty() { return }
     let (url, known) = (w.pulls.page[0].url.clone(), w.pulls.page[0].read_page())
     w.pulls.beside.goes_to(url, known)
     if w.pull_board() != w.pulls.board {
         w.pulls.board = w.pull_board()
-        w.pulls.beside.on_board(.None)
+        w.pulls.beside.on_board(if w.on_queue() && w.page is .Some((page, _)) { .Some(page.board.clone()) } else { .None })
     }
     w.heed_beside()
 }
 
 /// The thread beside the page, if that is the chat on show.
-fn Window.pull_talk(w: Window) -> Option<(base.TextId<base.of.Thread>, str, str)> { if w.side.on is .Pulls && w.pulls.has_chat() { w.pulls.beside.talk() } else { .None } }
+fn Window.pull_talk(w: Window) -> Option<(base.TextId<base.of.Thread>, str, str)> { if w.shows_pulls() && w.pulls.has_chat() { w.pulls.beside.talk() } else { .None } }
 
 /// What the engine read.
 fn Pulls.takes(mut p: Pulls, it: data.Held) {
@@ -175,14 +188,15 @@ fn Window.ask_pulls(mut w: Window) {
     }
 }
 
-/// What came of that, also when it says the same as before.
-fn Pulls.is_fresh(mut p: Pulls, n: u64, it: Result<data.Held, data.Refused>) {
-    let .Some(i) = p.freshly.view_of().find_index({ one => one.0 == n }) else { return }
-    let .Some((_, read)) = p.freshly.try_remove(i) else { return }
+/// What came of that, also when it says the same as before. It gives what couldn't be read and isn't for one of these.
+fn Pulls.is_fresh(mut p: Pulls, n: u64, it: Result<data.Held, data.Refused>) -> Option<data.Read> {
+    let .Some(i) = p.freshly.view_of().find_index({ one => one.0 == n }) else { return .None }
+    let .Some((_, read)) = p.freshly.try_remove(i) else { return .None }
     match it {
         .Ok(held) => p.takes(held)
-        .Err(why) => { let _ = p.misses(data.Unread { read, why: why.clone() }) }
+        .Err(why) => if !p.misses(data.Unread { read: read.clone(), why: why.clone() }) { return .Some(read) }
     }
+    .None
 }
 
 /// How a command ended. True when it was the page's, and the page says it.
@@ -202,11 +216,13 @@ fn Window.pulls_went(mut w: Window, n: u64, how: Ended) -> bool {
 
 /// Before each layout.
 fn Window.lay_pulls(mut w: Window, t: kit.Theme, measure: |str, ui.Font| -> f32) {
-    w.pulls.room = w.panel.room
-    if !(w.side.on is .Pulls) { return }
+    let is_queue = w.on_queue()
+    w.pulls.room = w.panel.room - (if is_queue { w.beside_wide() } else { 0.0 })
+    if !w.shows_pulls() { return }
     let beside = w.pulls.has_list() && !w.pulls.page.is_empty()
-    w.pulls.list.width = if beside { LIST_WIDE } else { w.panel.room }
-    let wide = if beside { w.panel.room - LIST_WIDE - 1.0 } else { w.panel.room }
+    let list = if is_queue { screens.review.QUEUE_WIDE } else { LIST_WIDE }
+    w.pulls.list.width = if beside { list } else { w.pulls.room }
+    let wide = if beside { w.pulls.room - list - 1.0 } else { w.pulls.room }
     w.pulls.beside.room = wide
     if w.pulls.has_chat() { wide -= w.pulls.beside.wide() }
     for page in mut w.pulls.page { page.prepare(wide, t, measure) }
@@ -214,7 +230,7 @@ fn Window.lay_pulls(mut w: Window, t: kit.Theme, measure: |str, ui.Font| -> f32)
 
 /// After a layout. True when it has to be laid out again.
 fn Pulls.measured(mut p: Pulls, scene: ui.Scene<Msg>, now_ns: u64) -> bool {
-    let again = p.has_list() && p.list.measured(scene, now_ns)
+    let again = !p.in_queue && p.has_list() && p.list.measured(scene, now_ns)
     for page in mut p.page { if page.measured(scene) { again = true } }
     p.beside.measured(scene)
     again
@@ -228,6 +244,7 @@ fn Mac.show_pulls(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
 }
 
 priv fn Mac.to_list(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
+    if a.window.on_queue() { return a.ask_queue(mut cmds) { mut s, mut asked => s.to_rows(mut asked) } }
     let asked = ui.Cmds.new<screens.review.ListIn>()
     a.window.pulls.list.to_rows(mut asked)
     asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Pulls { what: .List { what: move what } } })) })
@@ -252,13 +269,17 @@ fn Mac.on_pulls(mut a: Mac, move it: PullsIn, mut cmds: ui.Cmds<Msg>) {
             a.window.pulls.beside.on(move what, mut asked)
             asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Pulls { what: .Beside { what: move what } } })) })
         }
-        .Chat => a.window.folds_chat(!a.window.pulls.talks)
+        .Chat => a.window.folds_chat(!a.window.pulls.may_talk())
         .Close => if a.window.pulls.has_draft() { a.asks_leave(.Close, mut cmds) } else {
             a.window.end_pull()
             a.to_list(mut cmds)
         }
         .Stay => {
             a.window.pulls.asking = .None
+            if a.window.on_queue() && !a.window.pulls.page.is_empty() {
+                a.window.queue.screen.back_to(a.window.pulls.page[0].url)
+                if a.window.pulls.has_list() { return a.to_list(mut cmds) }
+            }
             cmds.focus(pulls_id().child("page").child("bar").child("close").child("press"))
         }
         .Leave => match std.mem.replace(mut a.window.pulls.asking, .None) {
@@ -280,7 +301,7 @@ fn Mac.leaves_beside(mut a: Mac, mut cmds: ui.Cmds<Msg>) { if a.window.pulls.has
 /// The question before unsent words go, with the page they are on in sight.
 fn Mac.asks_leave(mut a: Mac, why: Leaving, mut cmds: ui.Cmds<Msg>) {
     if why is .Quit { a.come() }
-    a.window.side.on = .Pulls
+    if !a.window.on_queue() { a.window.side.on = .Pulls }
     a.window.pulls.asking = .Some(why.clone())
     cmds.focus(kit.panel_id(pulls_over().child("question")).child("foot").child("cancel").child("press"))
 }
@@ -294,14 +315,14 @@ fn Mac.quits(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
 }
 
 /// The page is gone, with its boxes. What is still on its way is told like anything else then, and never to the next page.
-priv fn Window.end_pull(mut w: Window) {
+fn Window.end_pull(mut w: Window) {
     w.pulls.leave()
     for page in w.pulls.page { for out in page.outs { if out is .Box { slot, order } { w.chats.asks.push(.Box { win: .Main, slot, order: order.clone() }) } } }
     w.pulls.page = []
     w.pulls.asked = []
 }
 
-priv fn Mac.begin_pull(mut a: Mac, url: str) {
+fn Mac.begin_pull(mut a: Mac, url: str) {
     a.window.end_pull()
     let page = screens.review.PullScreen.new(pull_id(), PULL_SLOT, url)
     page.now = a.window.side.now
@@ -315,8 +336,27 @@ priv fn Mac.begin_pull(mut a: Mac, url: str) {
 fn Mac.open_pull(mut a: Mac, url: str, mut cmds: ui.Cmds<Msg>) {
     a.window.led.went = true
     a.window.side.on = .Pulls
-    if a.window.pulls.page.any({ page => data.pull_key(page.url) == data.pull_key(url) }) { return }
+    a.turn_to(url, mut cmds)
+}
+
+/// The same, where the user is.
+fn Mac.turn_to(mut a: Mac, url: str, mut cmds: ui.Cmds<Msg>) {
+    if a.window.pulls.is_on(url) { return }
     if a.window.pulls.has_draft() { a.asks_leave(.To(url.clone()), mut cmds) } else { a.begin_pull(url) }
+}
+
+/// Puts words into the chat beside the page.
+fn Mac.names_beside(mut a: Mac, words: str, mut cmds: ui.Cmds<Msg>) {
+    a.window.folds_chat(true)
+    let asked = ui.Cmds.new<screens.review.BesideIn>()
+    a.window.pulls.beside.mentions(words, mut asked)
+    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Pulls { what: .Beside { what: move what } } })) })
+}
+
+/// Has the engine let go of a list first, and reads it only then.
+fn Window.reads_anew(mut w: Window, read: data.Read) {
+    w.act(.App(.Reread {}))
+    w.pulls.anew.push((w.count, read.clone()))
 }
 
 /// Does what the two gave out.
@@ -338,21 +378,19 @@ fn Mac.heed_pulls(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
                 if i < of_list { a.window.pulls.listed.push((a.window.count, n)) } else if n != 0 { a.window.pulls.asked.push((a.window.count, n)) }
             }
             .Again(read) => a.window.pulls.fresh.push(read.clone())
-            .Anew(read) => {
-                a.window.act(.App(.Reread {}))
-                a.window.pulls.anew.push((a.window.count, read.clone()))
+            .Anew(read) => a.window.reads_anew(read)
+            .Viewed { url, files } => {
+                a.window.queue.screen.marks(url, files)
+                // The queue's own were done before these, and the board is told at once.
+                a.heed_queue(mut cmds)
             }
-            .Mention(words) => {
-                a.window.folds_chat(true)
-                let asked = ui.Cmds.new<screens.review.BesideIn>()
-                a.window.pulls.beside.mentions(words, mut asked)
-                asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Pulls { what: .Beside { what: move what } } })) })
-            }
+            .ToPage | .Reviews => ()
+            .Mention(words) => a.names_beside(words, mut cmds)
             .Box { slot, order } => a.window.chats.asks.push(.Box { win: .Main, slot, order: order.clone() })
         }
     }
     let place = std.mem.replace(mut a.window.pulls.place, "")
-    if place != "" && a.window.side.on is .Pulls {
+    if place != "" && a.window.shows_pulls() {
         let asked = ui.Cmds.new<screens.review.PageIn>()
         let is_there: bool = true
         for page in mut a.window.pulls.page { is_there = page.shows(place, mut asked) }
@@ -373,6 +411,8 @@ fn Window.names_board(mut w: Window, id: base.Id<base.of.Board>) {
 
 /// The user folds the chat away or wants it. Their board remembers it.
 fn Window.folds_chat(mut w: Window, on: bool) {
+    // The captain's panel makes room for it.
+    if on && std.mem.replace(mut w.pulls.captain, false) { w.panel.toggle() }
     if w.pulls.talks == on { return }
     w.pulls.talks = on
     if w.pulls.beside.board_id() is .Some(board) && w.pulls.beside.is_folded() == on { w.act(.Board(.Review { board, edit: .ChatHidden(!on) })) }
@@ -417,15 +457,17 @@ fn Window.heed_beside(mut w: Window) {
 
 /// The messages of the chat beside the page, and its box.
 priv fn draw_room(mut v: ui.View<Msg>, w: Window, t: kit.Theme) {
-    v.scope("talk", { move it: chat.In => Msg.Chat { it: move it } }) { mut v => w.chats.screen.draw_talk(t, mut v, { mut _v, _item => }) }
+    v.scope("talk", { move it: chat.In => Msg.Chat { it: move it } }) { mut v => w.chats.screen.draw_talk(t, mut v, { mut v, item => draw_drawn(w, item, t, mut v) }) }
     v.scope("foot", { move it: chat.In => Msg.Chat { it: move it } }) { mut v => w.chats.screen.draw_foot(t, mut v) }
 }
 
 fn draw_pulls(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     v.row("pulls", ui.Box.fill()) { mut v =>
         let has_page = !w.pulls.page.is_empty()
+        let is_queue = w.on_queue()
         if w.pulls.has_list() {
-            v.col("list", ui.Box { w: if has_page { kit.pt(LIST_WIDE) } else { .Fill }, h: .Fill }) { mut v =>
+            v.col("list", ui.Box { w: if has_page { kit.pt(if is_queue { screens.review.QUEUE_WIDE } else { LIST_WIDE }) } else { .Fill }, h: .Fill }) { mut v =>
+                if is_queue { return v.scope("queue", { move what: screens.review.QueueIn => Msg.Queue { what: move what } }) { mut v => screens.review.draw_queue(mut v, "all", w.queue.screen, t) } }
                 v.scope("own", { move what: screens.review.ListIn => Msg.Pulls { what: .List { what: move what } } }) { mut v => screens.review.draw_list(mut v, "all", w.pulls.list, t) }
             }
             if has_page { v.col("line", ui.Box { w: kit.pt(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Hairline)) }) }) { _ => } }
@@ -433,8 +475,9 @@ fn draw_pulls(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
         for page in w.pulls.page {
             v.col("page", ui.Box.fill()) { mut v =>
                 kit.head(mut v, "bar", kit.HeadLook { title: "Pull Request" }, t) { mut v =>
-                    kit.icon_button(mut v, "chat", if w.pulls.talks { "Hide the chat" } else { "Chat about this pull request" }, "text.bubble", kit.ButtonLook { on: .Some(w.pulls.talks) }, t, .Pulls { what: .Chat })
-                    kit.icon_button(mut v, "close", "Close the pull request", "xmark", kit.ButtonLook {}, t, .Pulls { what: .Close })
+                    kit.icon_button(mut v, "chat", if w.pulls.may_talk() { "Hide the chat" } else { "Chat about this pull request" }, "text.bubble", kit.ButtonLook { on: .Some(w.pulls.may_talk()) }, t, .Pulls { what: .Chat })
+                    // Beside the queue there is always the one that is picked.
+                    if !is_queue || !w.pulls.has_list() { kit.icon_button(mut v, "close", "Close the pull request", "xmark", kit.ButtonLook {}, t, .Pulls { what: .Close }) }
                 }
                 v.scope("own", { move what: screens.review.PageIn => Msg.Pulls { what: .Page { what: move what } } }) { mut v => screens.review.draw_pull(mut v, "all", page, t) }
             }
@@ -451,11 +494,12 @@ fn draw_pulls(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
 
 /// What lies over the window for the two.
 fn draw_pulls_over(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
-    if !(w.side.on is .Pulls) { return }
+    if !w.shows_pulls() { return }
     let .Some(why) = w.pulls.asking else {
         if w.pulls.has_chat() && w.pulls.beside.has_sheet() {
             return v.scope("pulls-over", { move what: screens.review.BesideIn => Msg.Pulls { what: .Beside { what: move what } } }) { mut v => screens.review.draw_new_buddy(mut v, "buddy", w.pulls.beside, t) }
         }
+        if w.on_queue() { return }
         return v.scope("pulls-over", { move what: screens.review.ListIn => Msg.Pulls { what: .List { what: move what } } }) { mut v => screens.review.draw_over(mut v, "all", w.pulls.list, t) }
     }
     let is_quit = why is .Quit

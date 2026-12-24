@@ -155,7 +155,9 @@ def pull_page(read):
         return of("AllPulls", {**pulls["all"], "trouble": DOWN if away[0] else None})
     if read == "Settings": return of("Settings", {"settings": {**pulls["settings"], **settings}})
     if "Board" in read and read["Board"] == pulls["board"]["id"]: return of("Board", {"board": pulls["board"], "cards": []})
-    if "Pulls" in read: return of("Pulls", pulls["all"]["repos"][0]["pulls"])
+    if "Pulls" in read:
+        repo = pulls["all"]["repos"][0]
+        return of("Pulls", {"rest": [{**row, "group": repo["repo"]} for row in repo["pulls"]], "trouble": DOWN if away[0] else None})
     if "Pull" in read: return next((of("Pull", one) for one in pulls["pages"] if one["pull"]["url"] == read["Pull"]), None)
     if "Sources" in read and "Reviewers" in read["Sources"]: return of("Named", pulls["people"])
     if "Sources" in read and "PullLabels" in read["Sources"]: return of("Named", pulls["labels"])

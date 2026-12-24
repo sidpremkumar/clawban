@@ -328,7 +328,7 @@ test "a press with Command names a file, lines, a comment and a check in the cha
     d.a.s.take(.Pull(at_head()))
     d.settle()
     let down = ui.InputEvent { kind: .Down { button: .Left, clicks: 1 }, x: 4.0, y: 5.0, rect: ui.Rect { x: 9.0, y: 9.0, w: 90.0, h: 24.0 }, mods: ui.Mods { cmd: true }, time_ns: 0 }
-    assert mentions(down, "`a.txt`", false) is .Send(.Do(.Mention(words))) && words == "`a.txt`" && mentions(ui.InputEvent { mods: ui.Mods {}, ..down }, "`a.txt`", false) is .Pass
+    assert mentions(down, "`a.txt`") is .Send(.Do(.Mention(words))) && words == "`a.txt`" && mentions(ui.InputEvent { mods: ui.Mods {}, ..down }, "`a.txt`") is .Pass
     let path = d.a.s.paths()[0].clone()
     let at = d.a.s.files.lines[0].view_of().find_index({ line => line.place() is .Some((.Right, _)) }) ?? 0
     let .Some((_, n)) = d.a.s.files.lines[0][at].place() else { assert false; return }

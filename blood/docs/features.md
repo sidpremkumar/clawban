@@ -5,9 +5,8 @@ line here is open**, that is until every line says "merged".
 
 - **State** is one of: not begun, being built, in PR #n, merged. The PR that brings a feature changes its line; a line is never taken out.
 - **Owner** is the card that builds it. "Open" means that nobody has it yet.
-- **(A)** at the end of a feature means that somebody who uses the app daily would miss it or lose work, **(B)** is the rest. A is built first.
+- **(A)** at the end of a feature, **A:** in front of it, or **A** beside "not begun", means that somebody who uses the app daily would miss it or lose work, and **(B)** or **B:** is the rest. A is built first.
 - **Lines** are estimates, product / tests, made before the work. A dash means that nobody has counted. The plan's budget is what counts.
-- **A** beside "not begun" means that somebody who uses the app daily would miss it or lose work, and it is built first. **B** is the rest.
 - A feature that turns up later gets a line here first. [The test map](test-map/README.md) says for each test what covers it; its rows
   that wait for a step are still being gone through for steps 6 to 8, and what they show to be missing is added.
 
@@ -81,8 +80,24 @@ line here is open**, that is until every line says "merged".
 | Settings: what Rex still needs, line by line | 8 | 6e | merged | 112 / 94 |
 | Settings: asking Claude, the last part | 8 | 6e | merged | – |
 | Missions, with their questions | 8 | 6b | merged | 1,609 / 644 |
-| A mission's workbench: its blueprint, and the rail with what it asks | 8 | 3c | in PR #724 | 452 / 313 |
-| The claw that carries an answer to a mission's mate | 8 | 3c | not begun | 250 / 60 |
+| A mission's workbench: its blueprint, and the rail with what it asks | 8 | 3c | merged | 452 / 313 |
+| The claw that carries an answer to a mission's mate | 8 | 3c | merged | 250 / 60 |
+| A: What is half written to a captain, a minion or a mission's mate goes along to the new one when the seat changes | 8 | 3c | merged | 40 / 40 |
+| A: The chat of a card's agent whose thread is gone says so over its box: a new agent that gets what was typed, another thread, or Dismiss; and the same for a seat sends what was typed along | 8 | 3c | merged | 90 / 60 |
+| A: A chat that couldn't be read says why, with Try Again, and doesn't stay at "Opening the chat" | 8 | 3c | merged | 30 / 30 |
+| A: What an agent drew in a chat is shown in the window: its page or canvas as a card, taller or smaller, opened in the canvas tab, and what it says once the canvas is deleted | 8 | 3c | merged | 140 / 90 |
+| A: An agent that waits with a question that can't be answered here: its chat says so, with the button that opens its own app | 8 | 3c | merged | 30 / 25 |
+| A: Over the chat of a card's agent whose loop is paused: that it is stuck and why, with the button that lets it go on | 8 | 3c | merged | 35 / 30 |
+| A: The pull requests of a card's agent over its chat, one as a link and more of them as a menu | 8 | 3c | merged | 40 / 25 |
+| B: A run that failed says why in the chat, and not only that it failed | 8 | 3c | merged | – |
+| B: While an agent works, how many messages wait for it, and what a message that waits is: by whom, and when it goes | 8 | 3c | merged | – |
+| B: What the box of a chat hints at: that it waits for an answer, what Return and the other keys do, and that files go without words | 8 | 3c | merged | – |
+| B: The card of a pull request while the pointer rests on its link in a chat | 8 | 3c | merged | – |
+| B: A press with ⌘ on a link in a message names it in the box | 8 | 3c | merged | – |
+| B: How full a chat is: the state of the handoff notes, which is when they were written, and whether by the one who is there | 8 | 3c | merged | – |
+| B: The state of an agent in words over its chat | 8 | 3c | merged | – |
+| B: What says that a new captain started and got the message | 8 | 3c | merged | – |
+| B: What the Yard's bar says of its chat: its state, how full it is, and the button that opens it in its app | 8 | 6e | not begun | – |
 | The Shipping Yard: its list | 8 | 6e | merged | – |
 | The Shipping Yard in the window, with its chats and the message board | 8 | 6e | merged | – |
 | The Shipping Yard: the board's canvas beside the chats, and asking the captain for one | 8 | 6e | merged | – |
@@ -101,7 +116,7 @@ line here is open**, that is until every line says "merged".
 | Canvases: "Show the Captain's Canvas" and "Link Canvas…" in the board's toolbar | 8 | 6h | merged | 25 / 40 |
 | Canvases: the page of an inbox item, in the Bridge | 8 | 6h | merged | 260 / 150 with the next one |
 | Canvases: the page of an inbox item, in the Inbox, in the same frame | 8 | 6a | in PR #732 | – |
-| Canvases: a page and a canvas in a chat; `mac` gives them their pages with a board's chat | 8 | 6h, 3b | merged | |
+| Canvases: a page and a canvas in a chat, as the chat draws them; the window gives it their pages with the line under A above | 8 | 6h, 3b | merged | |
 | Canvases: a canvas drawn by a Codex agent shows in the chat | 12 | 6h | not begun: open until there is a recording of such a call | – |
 | Canvases: pictures of a page, for the tools of agents and to save | 8 | 6h | not begun | – |
 | The canvas beside a mission's decisions | 8 | 6h | merged | 150 / 50 |
@@ -158,7 +173,8 @@ line here is open**, that is until every line says "merged".
 | Pull requests: the user comments on lines, and sends a review of the commit that was on show | 8 | 6d | merged | 280 / 240 |
 | Pull requests: the user merges the commit that was on show, also as an admin with a press of its own | 8 | 6d | merged | 830 / 380, with the next one |
 | Pull requests: the user asks for reviewers, runs failed checks again, and has the buttons they made themselves | 8 | 6d | merged |  |
-| Pull requests: a review board's queue with its settings, and what was viewed | 8 | 3c | not begun | 540 / 450 |
+| Pull requests: a review board's queue with its settings, and what was viewed | 8 | 3c | merged | 540 / 450 |
+| B: The review bots whose open threads the queue counts can also be picked in the review board's own sheet, and the count calls them by their names, such as Bugbot | 8 | 3c | merged | 25 / 15 |
 | Pull requests: the chat beside the page | 8 | 6d | merged | 365 / 480 |
 | The chat beside a pull request runs in T3 Code only, by design | 8 | 6a | merged | – |
 | Pull requests: the rest of the page of one | 8 | 6d | merged | 200 / – |
@@ -210,7 +226,7 @@ line here is open**, that is until every line says "merged".
 | New Session: in the window, with the form for a board beside it | 8 | 6a | merged | – |
 | New Session and the form for a board: what is typed is there again after a fault, and the same card never starts twice | 8 | 6a | merged | 80 / 50 |
 | Quick add: what is typed is there again after a fault, as in the chats | 8 | 6a | in PR #732 | – |
-| The missions: an answer or a note that is half typed is there again after a fault, and after another board | 8 | 3c | in PR #724 | in the workbench's |
+| The missions: an answer or a note that is half typed is there again after a fault, and after another board | 8 | 3c | merged | in the workbench's |
 | New Session: skills after a slash, similar sessions and a pasted pull request, and its form for a board opened for a suggested project | 8 | 6a, with 6e's lists | in PR #720 | 350 / 150 for this and the next line |
 | An agent opens in its own app: T3 Code, or the browser without it, and Rex | 8 | 6a | in PR #732 | – |
 | A trial by hand: a press opens the thread in T3 Code, in the browser on a Mac without T3 Code, and the pane in Rex; without Rex.app the window says so | 12 | Open | not begun | – |
@@ -247,7 +263,7 @@ line here is open**, that is until every line says "merged".
 | Hangs of the window and slow frames are written to `logs/hangs.log` and `logs/perf.log` | 8 | 6e | merged | 277 / 162 |
 | No other program on the Mac can read a secret while it is typed into a field of the app | 2 | 3b | merged | 55 / 100 |
 | macOS and VoiceOver know a field for a secret as one (`AXSecureTextField`), which Blood can't say yet | 2 | Open | not begun: waits for Blood | – |
-| A list scrolls also while the pointer is over a text field in it | 2 | 3c | not begun: after the claw | 50 / 30 |
+| A list scrolls also while the pointer is over a text field in it | 2 | 3c | merged | 50 / 30 |
 | The iPhone app | 9 | 6b | being built | 3,990 / 1,830 |
 | Rows of the missions, the Bridge and the chat go under each other where there is little room or large text | 9 | 6b | merged | 190 / 113 |
 | The iPhone app's UIKit view, its build and the tests that touch the screen | 9 | 6b | merged | 660 / 180 |

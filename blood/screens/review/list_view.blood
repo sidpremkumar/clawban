@@ -62,7 +62,7 @@ priv fn draw_row(mut v: ui.View<ListIn>, s: List, row: data.PullRow, t: kit.Them
         for (key, by) in [(ui.KeyIn.Up, Step.Up), (.Down, .Down), (.Home, .First), (.End, .Last)] { v.on_key(key, ui.Mods {}, .Move { by }) }
         v.on_key(.Char { ch: 'c' }, ui.Mods { cmd: true }, .Copy { url: url.clone() })
         // A wheel over it reaches nobody else.
-        v.on_input { move e => if kit.menu_press(e).is_some() { .Send(.Menu { url: url.clone() }) } else if e.kind is .Wheel { dx, dy, precise } { .Send(.Scroll { what: .Past { dx, dy, t_ns: e.time_ns, precise } }) } else { .Pass } }
+        v.on_input { move e => if kit.menu_press(e).is_some() { .Send(.Menu { url: url.clone() }) } else { .Pass } }
         v.row("over", ui.Box { h: .Fill, align: .Center, gap: 4.0, pad: ui.Insets { right: 4.0 } }) { mut v =>
             kit.row_face(mut v, 9.0, 7.0) { mut v =>
                 let (icon, tone, _) = screens.pulls.state_of(p)

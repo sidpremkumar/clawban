@@ -66,17 +66,8 @@ fn of_comment(by: str, place: str, text: str) -> str { "${if by == "" { "a" } el
 fn of_check(c: data.PullCheck) -> str { "the ${if c.end is .Failed { "failing " } else { "" }}check “${base.noted(c.name)}”${if c.url is .Some(url) { " (${base.noted(url, MOST_PATH)})" } else { "" }}" }
 fn of_description(url: str) -> str { "the description of $url" }
 
-/// With ⌘ held, a press on what this is drawn over names it in the chat. A wheel over it reaches nobody else, so it goes to the list.
-fn mentions(e: ui.InputEvent, words: str, in_files: bool) -> ui.Reply<PageIn> {
-    match e.kind {
-        .Down { button: .Left, .. } => if e.mods.cmd { .Send(.Do(.Mention(words.clone()))) } else { .Pass }
-        .Wheel { dx, dy, precise } => {
-            let what: kit.ScrollIn = .Past { dx, dy, t_ns: e.time_ns, precise }
-            .Send(if in_files { PageIn.Diffs { what } } else { .Scroll { what } })
-        }
-        _ => .Pass
-    }
-}
+/// With ⌘ held, a press on what this is drawn over names it in the chat.
+fn mentions(e: ui.InputEvent, words: str) -> ui.Reply<PageIn> { if e.kind is .Down { button: .Left, .. } && e.mods.cmd { .Send(.Do(.Mention(words.clone()))) } else { .Pass } }
 
 /// The file and the line that "app/gate.txt:7" or "app/gate.txt:7-9" in an agent's answer stand for.
 pub fn citation(text: str) -> Option<(str, u32)> {
