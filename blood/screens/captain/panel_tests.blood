@@ -9,7 +9,7 @@ struct Rig { a: Shown, w: ui.Scene<Msg>, p: data.BoardPage, revision: u64 = 1 }
 fn draw_shown(a: Shown, mut v: ui.View<Msg>) {
     v.stack("window", ui.Box.fill()) { mut v =>
         v.row("side", ui.Box { justify: .End, ..ui.Box.fill() }) { mut v =>
-            draw(mut v, "panel", a.s, a.t, { move what => Msg.Panel { what: move what } }) { mut v => v.button_box("other", "Another screen", .Fill, .Fill, v.style(ui.Style {}), .Room) }
+            draw(mut v, "panel", a.s, a.t, { move what => Msg.Panel { what: move what } }, { mut v => v.button_box("list", "The list", .Fill, .Fill, v.style(ui.Style {}), .Room) }) { mut v => v.button_box("other", "Another screen", .Fill, .Fill, v.style(ui.Style {}), .Room) }
         }
         v.scope("over", { move what: In => Msg.Panel { what } }) { mut v => draw_over(mut v, a.s, a.t) }
     }

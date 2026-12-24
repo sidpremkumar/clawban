@@ -427,6 +427,13 @@ priv fn Board.let_go(mut b: Board, cancel: bool, mut cmds: ui.Cmds<In>) {
     b.drags(if cancel { .Cancel { attempt } } else { .Drop { attempt } }, mut cmds)
 }
 
+/// Nobody sees the board any more: what is in hand goes back to its place, and a name is taken as it was typed.
+pub fn Board.put_down(mut b: Board, mut cmds: ui.Cmds<In>) {
+    if !(b.drag is .Idle | .Landing { .. }) { b.let_go(true, mut cmds) }
+    b.settle()
+    if b.editing is .Some(.Name { .. }) { b.stop_editing(true) }
+}
+
 /// Ends a landing now, as its data moved already: the row gets its size back.
 priv fn Board.settle(mut b: Board) {
     let .Landing { column, to, .. } = b.drag else { return }

@@ -36,6 +36,7 @@ pub struct Window {
     cards: Cards
     missions: Missions
     inbox: InboxHere
+    yard: screens.yard.Yard
     making: Making = Making {}
     /// The threads that the panel wants to pick a captain from. They are read once.
     picking: Option<data.Read> = .None
@@ -55,7 +56,9 @@ pub struct Window {
     goal: Option<Goal> = .None
     /// What of the panel a link to a board opens.
     part: Option<Part> = .None
-    been: sidebar.History<sidebar.On> = sidebar.History.new<sidebar.On>()
+    been: sidebar.History<Stood> = sidebar.History.new<Stood>()
+    /// Whether the board that Back or Forward goes to opens in its yard.
+    to_yard: Option<bool> = .None
     /// Whether what is typed goes to the app.
     is_front: bool = false
     /// What this engine was last told that the user looks at, and which orders told it so.
@@ -77,7 +80,7 @@ fn Window.new() -> Window {
     let panel = screens.captain.Panel.new(at.child("rest").child("middle").child("panel"), ui.key("mac").child("beside"))
     let side = sidebar.Sidebar.new(at.child("left").child("sidebar"), ui.key("mac").child("over").child("above"))
     side.beside = at.child("rest").child("bar").child("nav").child("beside")
-    Window { side, chats: Chats.new(panel.room_id()), cards: Cards.new(at), missions: Missions.new(panel.room_id()), inbox: InboxHere.new(panel.room_id()), panel, bridge: screens.bridge.Bridge.new(at.child("rest").child("middle").child("bridge").child("all"), BRIDGE_SLOT), orders: [.Show([.Boards, .Bridge, .Connections, .Settings])] }
+    Window { side, chats: Chats.new(panel.room_id()), cards: Cards.new(at), missions: Missions.new(panel.room_id()), inbox: InboxHere.new(panel.room_id()), yard: new_yard(panel.at), panel, bridge: screens.bridge.Bridge.new(at.child("rest").child("middle").child("bridge").child("all"), BRIDGE_SLOT), orders: [.Show([.Boards, .Bridge, .Connections, .Settings])] }
 }
 
 /// Beside the Bridge in the sidebar stands what waits on the user now, the same number as on the Dock.
@@ -227,10 +230,11 @@ fn Window.read(mut w: Window) {
     let on: Option<base.Id<base.of.Board>> = if w.side.on is .Board(board) { .Some(board) } else { .None }
     w.panel_comes(on)
     w.show_missions()
+    w.show_yard()
     w.show_panel()
     w.show_inbox()
     if on is .Some(board) { reads.append_move([data.Read.Board(board), .Inbox(.Some(board))]) }
-    if on is .Some(board) && (w.panel.left.open || w.panel.left.filter_mission.is_some()) { reads.push(.Missions(board)) }
+    if on is .Some(board) && (w.panel.has_captain() || w.panel.left.open || w.panel.left.filter_mission.is_some()) { reads.push(.Missions(board)) }
     if w.side.on is .Bridge { for one in w.bridge.reads() { if !reads.contains(one) { reads.push(one.clone()) } } }
     if w.picking is .Some(threads) { reads.push(threads.clone()) }
     if w.goal is .Some(.Card(id)) && !reads.contains(.Card(id)) { reads.push(.Card(id)) }
@@ -372,11 +376,13 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
             draw_line(w, t, mut v)
             v.row("middle", ui.Box.fill()) { mut v =>
                 if w.side.on is .Bridge { return v.scope("bridge", { move what: screens.bridge.In => Msg.Bridge { what: move what } }) { mut v => screens.bridge.draw(mut v, "all", w.bridge, t) } }
-                v.col("board", ui.Box.fill()) { mut v =>
-                    draw_banners(w, t, mut v)
-                    draw_middle(w, t, mut v)
+                if !w.has_yard() {
+                    v.col("board", ui.Box.fill()) { mut v =>
+                        draw_banners(w, t, mut v)
+                        draw_middle(w, t, mut v)
+                    }
                 }
-                if w.page is .Some(_) { screens.captain.draw(mut v, "panel", w.panel, t, { move what => Msg.Panel { what: move what } }) { mut v => draw_inside(w, t, mut v) } }
+                if w.page is .Some(_) { screens.captain.draw(mut v, "panel", w.panel, t, { move what => Msg.Panel { what: move what } }, { mut v => draw_yard(w, t, mut v) }) { mut v => draw_inside(w, t, mut v) } }
             }
         }
     }
