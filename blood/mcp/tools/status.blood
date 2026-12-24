@@ -16,7 +16,7 @@ struct Report { page: data.BoardPage, cards: Vec<data.Card> }
 
 fn Report.named(r: Report, card: data.Card) -> str {
     let Some(parent) = parent_of(card, r.cards) else { return label(card) }
-    "${label(card)} (subtask of ${if issue_of(parent) is .Some(link) { link.identifier } else { "\"${parent.title}\"" }})"
+    "${label(card)} (subtask of ${if data.issue_of(parent) is .Some(link) { link.value.identifier } else { "\"${parent.title}\"" }})"
 }
 fn Report.placed(r: Report, card: data.Card) -> str { "${r.named(card)} [${column_name(r.page.board, card.column_id)}]" }
 

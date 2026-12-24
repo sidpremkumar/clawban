@@ -163,7 +163,7 @@ priv fn find_card(wanted: str, on: Option<data.BoardPage>) -> data.Card needs { 
     // The same issue can be on several boards, as one for what is due is made each day. The newest on a live board counts.
     let best: Option<data.Card> = .None
     for card in cards {
-        if !(issue_of(card) is .Some(link) && is_same(link.identifier, wanted)) { continue }
+        if !(data.issue_of(card) is .Some(link) && is_same(link.value.identifier, wanted)) { continue }
         let is_better: bool = if best is .Some(old) {
             let (was_live, is_live): (bool, bool) = (live.contains(old.board_id), live.contains(card.board_id))
             (is_live && !was_live) || (is_live == was_live && card.created_at.ms > old.created_at.ms)

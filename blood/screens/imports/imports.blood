@@ -148,13 +148,11 @@ priv fn fields_of(one: data.Importable) -> Vec<str> {
     let .Thread(thread) = one.what else { return [] }
     let out: Vec<str> = [thread.title.clone(), one.project.clone(), status_of(thread), thread.id.text.clone(), thread.folder.clone() ?? ""]
     if thread.pane is .Some(pane) {
-        out.push(cli_name(pane.cli))
+        out.push(pane.cli.title())
         out.push(pane.session_id.text.clone())
     }
     out
 }
-
-fn cli_name(cli: data.RexCli) -> str { match cli { .Claude => "Claude Code", .Codex => "Codex", .Agy => "Antigravity" } }
 
 /// What a thread is doing, or how it ended.
 fn status_of(thread: data.Thread) -> str {
