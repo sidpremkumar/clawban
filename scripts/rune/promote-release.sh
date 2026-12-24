@@ -10,7 +10,7 @@
 # manifest's signature covers; everything else in it stays as it was. The release body ends with "Promoted at `sha`" (HEAD
 # here), which scripts/ci-promote-plan.sh reads, so a label is acted on once.
 #
-# Needs: gh (logged in or GH_TOKEN), git history back to the previous release, xmllint, perl, python3.
+# Needs: gh (logged in or GH_TOKEN), git history back to the previous release, xmllint, perl.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 REPO=${CLAWBAN_RELEASES_REPO:-sidpremkumar/clawban}
@@ -27,7 +27,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-for tool in gh git xmllint perl python3; do command -v "$tool" >/dev/null || die "$tool not found"; done
+for tool in gh git xmllint perl; do command -v "$tool" >/dev/null || die "$tool not found"; done
 gh auth status >/dev/null 2>&1 || die "gh isn't logged in (gh auth login)"
 if [ "$DRY_RUN" = 0 ]; then
   git fetch origin main --quiet
@@ -72,20 +72,7 @@ NOTES_HTML="$NOTES_HTML" perl -0pi -e \
   "$OUT/appcast.xml"
 xmllint --noout "$OUT/appcast.xml" || die "the rewritten appcast.xml isn't valid XML"
 grep -q 'sparkle:edSignature' "$OUT/appcast.xml" || die "the appcast lost its Sparkle signature"
-NOTES="$NOTES" python3 -I - "$OUT/stable.json" "${TAG#v}" <<'PY' || die "stable.json can't be released"
-import json, os, sys
-path, version = sys.argv[1:]
-manifest = json.load(open(path))
-release = manifest["release"]
-if manifest["channel"] != "stable" or release["version"] != version:
-    sys.exit(f"error: stable.json is for {manifest['channel']} {release['version']}, not stable {version}")
-if not all(target.get("signature") for target in release["targets"].values()):
-    sys.exit("error: stable.json isn't signed")
-release["notes"] = os.environ["NOTES"]
-with open(path, "w") as file:
-    json.dump(manifest, file, indent=2, ensure_ascii=False)
-    file.write("\n")
-PY
+NOTES="$NOTES" rust/scripts/xtask.sh manifest-promote "$OUT/stable.json" "${TAG#v}" || die "stable.json can't be released"
 # shellcheck disable=SC2016
 printf '%s\n\nBuilt from `%s`.\nPromoted at `%s`.\n' "$NOTES" "$BUILT" "$MARK" >"$OUT/release-body.md"
 

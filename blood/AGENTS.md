@@ -126,6 +126,7 @@ blood build ios.host --emit staticlib --target ios-sim-arm64 -o build/libphone.a
 | `phone` | `ui` | yes | `proofs/testflight`, a proof with checks of its own: the small iPhone app for TestFlight |
 | `proof` | nothing | no | `proofs/engine-mcp`, a proof with checks of its own: the engine that owns the boards |
 | `proof.server` | `proof` | no | `proofs/engine-mcp/server`: its MCP server, a process of its own |
+| `signtrial` | nothing | yes | `proofs/signtrial`, a proof with checks of its own: whether an app loads a Sparkle that the same certificate signed |
 
 - A new package goes in this table, in `workspace.blood` and in its step of `scripts/budget.txt`.
 - A package that depends on `outside` writes `allow_ffi: true` in that `Dep`. Without it `outside` can lose the right to

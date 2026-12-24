@@ -12,25 +12,31 @@ set -euo pipefail
 # The lock keeps two builds (Xcode and a terminal, say) from packaging into the same folder at once.
 if [ -z "${CLAWBAN_CLEAN_ENV:-}" ]; then
   mkdir -p "$(dirname "$0")/../target"
-  exec lockf -k "$(dirname "$0")/../target/ios-xcframework.lock" env -i CLAWBAN_CLEAN_ENV=1 HOME="$HOME" USER="${USER:-}" TMPDIR="${TMPDIR:-/tmp}" \
-    PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
-    ${DEVELOPER_DIR:+DEVELOPER_DIR="$DEVELOPER_DIR"} /bin/bash "$0" "$@"
+  # Bound the lock wait so a stuck holder can't wedge a runner for the full job timeout, use RUNNER_TEMP when
+  # available, and keep RUNNER_TRACKING_ID across `env -i` so Actions orphan cleanup can see and stop a hung child.
+  exec lockf -k -t "${CLAWBAN_LOCK_TIMEOUT:-300}" "$(dirname "$0")/../target/ios-xcframework.lock" env -i \
+    CLAWBAN_CLEAN_ENV=1 HOME="$HOME" USER="${USER:-}" TMPDIR="${RUNNER_TEMP:-${TMPDIR:-/tmp}}" \
+    PATH="$HOME/.cargo/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin" \
+    ${DEVELOPER_DIR:+DEVELOPER_DIR="$DEVELOPER_DIR"} \
+    ${RUNNER_TRACKING_ID:+RUNNER_TRACKING_ID="$RUNNER_TRACKING_ID"} \
+    /bin/bash "$0" "$@"
 fi
 cd "$(dirname "$0")/.."
 
+echo "build-ios-xcframework: resolving pinned Rune..."
 # --locked: fail here rather than build from a changed Cargo.lock.
-rune="$(cargo metadata --locked --format-version 1 | python3 -c '
-import json, os, sys
-manifest = next(p["manifest_path"] for p in json.load(sys.stdin)["packages"] if p["name"] == "rune")
-print(os.path.abspath(os.path.join(manifest, "../../..")))')"
+rune_manifest="$(cargo metadata --locked --format-version 1 | /usr/bin/jq -r '.packages[] | select(.name == "rune") | .manifest_path')"
+rune="$(cd "$(dirname "$rune_manifest")/../.." && pwd)"
 
+echo "build-ios-xcframework: checking RuneView against $rune..."
 # The Swift package is a copy, because SwiftPM can't use a folder inside another repo. Fail when the pin moves on.
 diff -r -x LICENSE -x .build -x .swiftpm "$rune/ios/RuneView" apps/ios/RuneView >&2 || {
   echo "error: rust/apps/ios/RuneView differs from the pinned Rune. Copy $rune/ios/RuneView over it." >&2
   exit 1
 }
 
-"$rune/scripts/ios-lib" "$PWD/apps/ios" --name ClawbanRune --out "$PWD/target/ios" --deployment-target 18.0
+echo "build-ios-xcframework: running ios-lib..."
+/bin/bash "$rune/scripts/ios-lib" "$PWD/apps/ios" --name ClawbanRune --out "$PWD/target/ios" --deployment-target 18.0
 
 # Only touch what changed, so Xcode doesn't relink for nothing.
 mkdir -p apps/ios/shell/Frameworks

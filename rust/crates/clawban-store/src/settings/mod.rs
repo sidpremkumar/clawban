@@ -38,6 +38,7 @@ pub struct Settings {
     pub review: ReviewSettings,
     pub linear: LinearSettings,
     pub grafana: GrafanaSettings,
+    pub hex: HexSettings,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -332,6 +333,14 @@ pub struct LinearSettings {
 #[serde(rename_all = "camelCase", default)]
 pub struct GrafanaSettings {
     pub url: String,
+}
+
+/// Opt-in Hex (<https://anoma.ly/hex/>) voice dictation and `hex mcp` integration.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HexSettings {
+    /// Off by default: zero binary probes or composer controls until turned on.
+    pub enabled: bool,
 }
 
 #[cfg(test)]

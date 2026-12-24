@@ -42,7 +42,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-for tool in cargo swift ditto git python3 xmllint plutil; do command -v "$tool" >/dev/null || die "$tool not found"; done
+for tool in cargo swift ditto git xmllint plutil; do command -v "$tool" >/dev/null || die "$tool not found"; done
 
 # --- Which keys, before anything is built ---------------------------------------------------------------------------
 MANIFEST_KEY=${CLAWBAN_MANIFEST_KEY_FILE:-$HOME/.clawban-release/sparkle-ed25519.key}
@@ -52,7 +52,7 @@ SPARKLE_PUBLIC=$(project SUPublicEDKey)
 IDENTITY=$(project CODE_SIGN_IDENTITY)
 TEAM=$(project DEVELOPMENT_TEAM)
 # The certificate's SHA-1: the keychain can hold several with that name, and codesign stops at a name that is ambiguous.
-find_identity() { rust/scripts/signing-identity.py find "$IDENTITY" "$TEAM"; }
+find_identity() { rust/scripts/signing-identity.sh find "$IDENTITY" "$TEAM"; }
 
 if [ "$DRY_RUN" = 0 ]; then
   [ -f "$MANIFEST_KEY" ] || die "no manifest key at $MANIFEST_KEY (rust/docs/releasing-rune.md)"
@@ -61,7 +61,7 @@ if [ "$DRY_RUN" = 0 ]; then
   case "$SIGNED_WITH" in "release key "*) ;; *) die "refusing to publish with a lab key: $MANIFEST_KEY isn't the key in scripts/rune/manifest-key.pub" ;; esac
   [ "$BUNDLE_ID" = "$RELEASE_ID" ] || die "rust/apps/mac/rune.toml has the bundle id $BUNDLE_ID, not $RELEASE_ID"
   [ -f "$SPARKLE_KEY" ] || die "no Sparkle key at $SPARKLE_KEY (docs/releasing.md)"
-  [ "$(swift rust/scripts/ed25519.swift public "$SPARKLE_KEY")" = "$SPARKLE_PUBLIC" ] || die "$SPARKLE_KEY isn't the key in project.yml's SUPublicEDKey"
+  [ "$(rust/scripts/ed25519.sh public "$SPARKLE_KEY")" = "$SPARKLE_PUBLIC" ] || die "$SPARKLE_KEY isn't the key in project.yml's SUPublicEDKey"
   SIGNER=$(find_identity)
   command -v gh >/dev/null && gh auth status >/dev/null 2>&1 || die "gh isn't logged in (gh auth login)"
   [ -z "$(git status --porcelain --untracked-files=no)" ] || die "there are uncommitted changes: a release has to be a commit"
@@ -95,15 +95,15 @@ if [ "$DRY_RUN" = 1 ]; then
   echo "signed with: $SIGNED_WITH"
   SIGNER=$(find_identity) || { SIGNER=; echo "note: a dry run goes on without it"; }
 fi
-MANIFEST_PUBLIC=$(swift rust/scripts/ed25519.swift public "$MANIFEST_KEY")
+MANIFEST_PUBLIC=$(rust/scripts/ed25519.sh public "$MANIFEST_KEY")
 ZIP_PUBLIC=$SPARKLE_PUBLIC ZIP_SIGNED_WITH="the Sparkle key in project.yml"
 if [ "$DRY_RUN" = 1 ] && [ ! -f "$SPARKLE_KEY" ]; then
   SPARKLE_KEY=$WORK/sparkle.key
   (umask 077 && head -c 32 /dev/urandom | base64 >"$SPARKLE_KEY")
-  ZIP_PUBLIC=$(swift rust/scripts/ed25519.swift public "$SPARKLE_KEY")
+  ZIP_PUBLIC=$(rust/scripts/ed25519.sh public "$SPARKLE_KEY")
   ZIP_SIGNED_WITH="lab key (Swift copies refuse it)"
 elif [ "$DRY_RUN" = 1 ]; then
-  [ "$(swift rust/scripts/ed25519.swift public "$SPARKLE_KEY")" = "$SPARKLE_PUBLIC" ] || die "$SPARKLE_KEY isn't the key in project.yml's SUPublicEDKey"
+  [ "$(rust/scripts/ed25519.sh public "$SPARKLE_KEY")" = "$SPARKLE_PUBLIC" ] || die "$SPARKLE_KEY isn't the key in project.yml's SUPublicEDKey"
 fi
 if [ -n "$SIGNER" ]; then
   SIGN_HOME=$HOME APP_SIGNED_WITH="$IDENTITY, SHA-1 $SIGNER"
@@ -142,7 +142,7 @@ for name in clawban clawban-mcp clawban-mcp-bridge clawban-rex-hook; do
 done
 echo "  codesign --verify --deep --strict: ok"
 # Would installed copies accept it? A lab certificate is one that they refuse.
-[ "$SIGN_HOME" != "$HOME" ] || rust/scripts/signing-identity.py check "$APP" "$BUNDLE_ID" "$IDENTITY" "$TEAM"
+[ "$SIGN_HOME" != "$HOME" ] || rust/scripts/signing-identity.sh check "$APP" "$BUNDLE_ID" "$IDENTITY" "$TEAM"
 echo "  Info.plist: $(plist CFBundleIdentifier), $(plist CFBundleShortVersionString) ($(plist CFBundleVersion)), SUPublicEDKey as in project.yml"
 echo "  app signed with: $APP_SIGNED_WITH"
 
@@ -151,14 +151,14 @@ say "Packaging $ZIP"
 ditto -c -k --sequesterRsrc --keepParent "$APP" "$OUT/$ZIP"
 ATTRS=$("$(rust/scripts/sparkle.sh)/bin/sign_update" --ed-key-file "$SPARKLE_KEY" "$OUT/$ZIP") || die "Sparkle signing failed"
 SIGNATURE=$(sed -n 's/.*sparkle:edSignature="\([^"]*\)".*/\1/p' <<<"$ATTRS")
-swift rust/scripts/ed25519.swift verify "$ZIP_PUBLIC" "$SIGNATURE" "$OUT/$ZIP" || die "the zip's Sparkle signature is wrong"
+rust/scripts/ed25519.sh verify "$ZIP_PUBLIC" "$SIGNATURE" "$OUT/$ZIP" || die "the zip's Sparkle signature is wrong"
 echo "  $(du -h "$OUT/$ZIP" | cut -f1 | tr -d ' '), signed for Sparkle with: $ZIP_SIGNED_WITH"
 
-# Notes as today: scripts/beta-notes.py groups the commits by beta for Sparkle's window. The release body names the commit,
+# Notes as today: clawban-xtask beta-notes groups the commits by beta for Sparkle's window. The release body names the commit,
 # which scripts/ci-release-plan.sh compares the next push with.
 NOTES=(--version "$VERSION" --build "$BUILD" --html-out "$OUT/notes.html" --notes-out "$OUT/notes.md")
 if [ "$DRY_RUN" = 1 ]; then NOTES+=(--dry-run); else NOTES+=(--repo "$REPO"); fi
-python3 -I scripts/beta-notes.py "${NOTES[@]}"
+rust/scripts/xtask.sh beta-notes "${NOTES[@]}"
 # shellcheck disable=SC2016
 printf '%s\n\nBuilt from `%s` (build `%s`).\n' "$(cat "$OUT/notes.md")" "$SHA" "$BUILD" >"$OUT/release-body.md"
 scripts/rune/appcast.sh "$VERSION" "$BUILD" "$URL" "$ATTRS" "$OUT/notes.html" >"$OUT/appcast.xml"
@@ -172,16 +172,7 @@ done
 [ "$(plist ClawbanUpdatePublicKey)" = "$MANIFEST_PUBLIC" ] || die "the bundle doesn't trust the key that signed its manifests"
 SHA256=$(shasum -a 256 "$OUT/$ZIP" | cut -d' ' -f1)
 say "Manifests"
-python3 -I - "$SHA256" "$OUT/beta.json" "$OUT/stable.json" <<'PY'
-import json, sys
-for path in sys.argv[2:]:
-    manifest = json.load(open(path))
-    target = manifest["release"]["targets"]["darwin-aarch64"]
-    if target["sha256"] != sys.argv[1] or not target.get("signature"):
-        sys.exit(f"error: {path} has the wrong checksum, or no signature")
-    print(f"  {manifest['channel']}.json: channel {manifest['channel']}, version {manifest['release']['version']}, "
-          f"sequence {manifest['sequence']}\n    sha256 {target['sha256']}")
-PY
+rust/scripts/xtask.sh manifest-check "$SHA256" "$OUT/beta.json" "$OUT/stable.json"
 echo "  signed with: $SIGNED_WITH"
 
 # --- Upload ---------------------------------------------------------------------------------------------------------

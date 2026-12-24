@@ -373,6 +373,57 @@ fn status_line(snapshot: &Snapshot) -> String {
 }
 
 #[cfg(test)]
+impl Updates {
+    /// A real updater wired to a test `Platform`, with no timers or macOS defaults I/O on startup.
+    pub(crate) fn for_test(
+        platform: Arc<dyn Platform>,
+        track: Track,
+        quit: Option<QuitRequester>,
+    ) -> Self {
+        let identity = crate::identity::tests::lab();
+        let settings = Settings::of(&identity).unwrap();
+        let mut config = settings.updater(&identity, track, false);
+        config.initial_delay = std::time::Duration::from_secs(3600);
+        let service = UpdaterService::start(
+            &config,
+            Box::new(move || Some(platform)),
+            None,
+            None,
+            quit,
+            None,
+        );
+        Self {
+            settings,
+            service,
+            track,
+            is_automatic: false,
+            installs_by_itself: true,
+            install: None,
+            is_asked_for: false,
+            refused: None,
+            version: identity.version,
+            build: None,
+            log: None,
+            logged: String::new(),
+        }
+    }
+
+    pub(crate) fn wait_until(&mut self, tx: &mut Tx, ready: impl Fn(&View) -> bool) {
+        for _ in 0..500 {
+            self.poll(tx);
+            if ready(&self.service.snapshot().state) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!(
+            "timed out waiting for updater; state is {:?}",
+            self.service.snapshot().state
+        );
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use rune_update::platform::StageStep;
     use rune_update::service::Progress;

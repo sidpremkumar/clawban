@@ -8,7 +8,8 @@ use serde_json::Value;
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum PageMessage {
-    /// The page asks for a link to be opened: a click on one, or `clawban.open`. Nothing has opened it yet.
+    /// The page asks for a link to be opened: a click on one, or `clawban.open`. Nothing has opened it yet. It only
+    /// comes right after a real click, and once for each.
     Open { link: String },
     /// `clawban.query(name)`. Answer with [`WebView::reply`](super::WebView::reply).
     Query {
@@ -38,6 +39,8 @@ pub struct Pick {
 pub enum MessageError {
     #[error("it came from a frame inside the page")]
     NotMainFrame,
+    #[error("it wants a link opened, and the user didn't click")]
+    NoClick,
     #[error("it isn't a message this app knows: {0}")]
     Unreadable(String),
 }
@@ -49,7 +52,8 @@ pub enum PageEvent {
     LoadFailed(String),
     Message(PageMessage),
     Picked(Pick),
-    /// The page tried to go somewhere else. `clicked` is true for a link the user clicked.
+    /// The page tried to go somewhere else. `clicked` is true for a link the user clicked, not for one
+    /// a script did.
     NavigationRefused {
         url: String,
         clicked: bool,

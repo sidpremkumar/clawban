@@ -16,7 +16,7 @@
 # The lab's Swift app has no boards: how the real one's are taken over is tested in clawban-store (`takeover`).
 #
 # With APPLE_SIGN_IDENTITY set to an identity's name, every build is signed with it and checked by the policy that ships: an
-# Apple Development certificate of our team. Which certificate that is: signing-identity.py, as in a release.
+# Apple Development certificate of our team. Which certificate that is: signing-identity.sh, as in a release.
 # Without it the builds are self-signed. macOS won't start a self-signed app that names a team, so then 1, 2 and 4 accept any
 # valid signature, and the team check in 3 stops at "Update ready" for the right team.
 #
@@ -40,7 +40,7 @@ TEAM=LABTEAMAAA OTHER_TEAM=LABTEAMBBB
 APPLE=${APPLE_SIGN_IDENTITY:-}
 unset APPLE_SIGN_IDENTITY
 if [ -n "$APPLE" ]; then
-  APPLE=$(scripts/signing-identity.py find "$APPLE" "$(sed -n 's/^ *DEVELOPMENT_TEAM: *//p' ../project.yml | head -1)")
+  APPLE=$(scripts/signing-identity.sh find "$APPLE" "$(sed -n 's/^ *DEVELOPMENT_TEAM: *//p' ../project.yml | head -1)")
 fi
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 
@@ -97,14 +97,16 @@ lab_signing_setup "$LAB/signing" $TEAM $OTHER_TEAM
 
 SIGNER=$(scripts/bundle-mac.sh --tool rune-update-sign)
 (umask 077 && head -c 32 /dev/urandom | base64 >"$LAB/feed.key")
-PUBLIC_KEY=$(swift scripts/ed25519.swift manifest-public "$LAB/feed.key")
+PUBLIC_KEY=$(scripts/ed25519.sh manifest-public "$LAB/feed.key")
 "$SIGNER" keygen --out "$LAB/wrong.key" >/dev/null
 SPARKLE=$(scripts/sparkle.sh)
 
 # --- Builds ---------------------------------------------------------------------------------------------------------
-PORT=$(/usr/bin/python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
-/usr/bin/python3 -I -m http.server --bind 127.0.0.1 --directory "$WWW" "$PORT" >"$LAB/server.log" 2>&1 &
+scripts/xtask.sh lab-serve "$WWW" "$LAB/server.port" >"$LAB/server.log" 2>&1 &
 SERVER=$!
+for _ in $(seq 1 200); do [ -s "$LAB/server.port" ] && break; sleep 0.05; done
+[ -s "$LAB/server.port" ] || die "lab HTTP server didn't start"
+PORT=$(cat "$LAB/server.port")
 
 if [ -n "$APPLE" ]; then
   cp /usr/bin/true "$LAB/probe"
@@ -283,14 +285,7 @@ refuses() { # <what>: the beta feed now offers something bad
 publish beta $BAD 11 good
 cp "$WWW/good.zip" "$LAB/good.zip"
 # One byte, same size: only the hash can tell.
-/usr/bin/python3 -I - "$WWW/good.zip" <<'PY'
-import sys
-with open(sys.argv[1], "r+b") as f:
-    f.seek(1_000_000)
-    byte = f.read(1)[0]
-    f.seek(1_000_000)
-    f.write(bytes([byte ^ 1]))
-PY
+scripts/xtask.sh lab-tamper "$WWW/good.zip"
 refuses "tampered archive"
 mv "$LAB/good.zip" "$WWW/good.zip"
 publish beta $BAD 12 good wrong.key
@@ -330,6 +325,10 @@ publish beta $OLD 20 old
 echo "<ul><li>Lab</li></ul>" >"$LAB/notes.html"
 ../scripts/rune/appcast.sh $OLD 202601010001 "http://127.0.0.1:$PORT/old.zip" \
   "$("$SPARKLE/bin/sign_update" --ed-key-file "$LAB/feed.key" "$WWW/old.zip")" "$LAB/notes.html" >"$WWW/appcast.xml"
+# Swift copies must still take an update that says it needs Apple Silicon, as every release does.
+grep -Fq '<sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>' "$WWW/appcast.xml" || die "the feed has no arm64 line"
+say "  the feed asks for arm64; the Swift app has Sparkle $(plutil -extract CFBundleShortVersionString raw \
+  "$APP/Contents/Frameworks/Sparkle.framework/Versions/B/Resources/Info.plist"), on $(uname -m)"
 launch
 expect "^$SWIFT swift beta started"
 expect "^$SWIFT swift Update ready: $OLD"

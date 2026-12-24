@@ -22,7 +22,9 @@ pub use cards::CardDetail;
 pub use missions::{MissionState, StageState};
 pub use pages::Loadable;
 pub(crate) use pages::{Pages, read as read_page};
-pub use panel::{captain_chat_shows, captain_width, mission_filter, shows_shipping_yard};
+pub use panel::{
+    PanelPage, captain_chat_shows, captain_width, mission_filter, shows_shipping_yard,
+};
 
 use std::sync::Arc;
 

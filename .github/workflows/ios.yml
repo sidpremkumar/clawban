@@ -23,7 +23,9 @@ on:
       - 'project.yml'
       - '.github/workflows/ios.yml'
       - 'scripts/testflight.sh'
-      - 'scripts/ios-signing.py'
+      - 'rust/xtask/src/asc.rs'
+      - 'rust/xtask/src/ios_signing.rs'
+      - 'rust/xtask/src/testflight_status.rs'
   workflow_dispatch:
     inputs:
       force:
@@ -40,35 +42,65 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, clawban-build-mac]
     timeout-minutes: 60
+    outputs:
+      plan: ${{ steps.plan.outputs.plan }}
     steps:
       - uses: actions/checkout@v4
         with:
+          # Push to main needs tags so scripts/ci-ios-plan.sh can skip non-iOS commits before building.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 1 || 0 }}
           clean: false
 
+      - name: Plan
+        id: plan
+        timeout-minutes: 5
+        env:
+          EVENT: ${{ github.event_name }}
+          FORCE: ${{ inputs.force }}
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          if [ "$EVENT" = "pull_request" ]; then
+            plan=build
+          elif [ "$FORCE" = "true" ]; then
+            plan=testflight
+          else
+            plan=$(./scripts/ci-ios-plan.sh -v)
+          fi
+          echo "plan=$plan" >> "$GITHUB_OUTPUT"
+          echo "### iOS plan: \`$plan\` ($(git rev-parse --short HEAD))" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Install XcodeGen
+        if: steps.plan.outputs.plan != 'none'
         run: command -v xcodegen >/dev/null || brew install xcodegen
 
       # The runner is a LaunchAgent, so it doesn't read the shell profile that puts Cargo on PATH.
       - name: Find rustup
+        if: steps.plan.outputs.plan != 'none'
         run: |
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           PATH="$HOME/.cargo/bin:$PATH"
           command -v rustup >/dev/null || { echo "::error::Install rustup on this Mac once: https://rustup.rs"; exit 1; }
 
       - name: Install the pinned toolchain and the iPhone targets
+        if: steps.plan.outputs.plan != 'none'
         working-directory: rust
         run: |
           rustup toolchain install
           rustup target add aarch64-apple-ios aarch64-apple-ios-sim
 
       - name: Build the XCFramework
+        if: steps.plan.outputs.plan != 'none'
+        timeout-minutes: 15
         run: rust/scripts/build-ios-xcframework.sh
 
       - name: Generate the Xcode project
+        if: steps.plan.outputs.plan != 'none'
         run: xcodegen generate
 
       # A generic device build: no signing, and no simulator needed on the build Mac.
       - name: Build
+        if: steps.plan.outputs.plan != 'none'
+        timeout-minutes: 20
         run: |
           mkdir -p build
           status=0
@@ -81,7 +113,7 @@ jobs:
 
   testflight:
     needs: build
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.build.outputs.plan == 'testflight'
     runs-on: [self-hosted, clawban-build-mac]
     timeout-minutes: 60
     concurrency:
@@ -99,8 +131,10 @@ jobs:
 
       - name: Plan
         id: plan
+        timeout-minutes: 5
         env:
           FORCE: ${{ inputs.force }}
+          TMPDIR: ${{ runner.temp }}
         run: |
           if [ "$FORCE" = "true" ]; then plan=testflight; else plan=$(./scripts/ci-ios-plan.sh -v); fi
           echo "plan=$plan" >> "$GITHUB_OUTPUT"
@@ -121,6 +155,10 @@ jobs:
 
       - name: Upload to TestFlight
         if: steps.plan.outputs.plan == 'testflight'
+        timeout-minutes: 25
+        env:
+          # Don't hold a self-hosted build runner hostage for 15-20 min polling App Store Connect after upload + tag.
+          NO_WAIT: "1"
         run: |
           set -o pipefail
           mkdir -p build/ios

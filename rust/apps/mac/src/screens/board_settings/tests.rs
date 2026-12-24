@@ -1,6 +1,7 @@
 //! The board settings on the demo's boards, by mouse and by keyboard.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use std::time::Duration;
 
 use clawban_domain::agent_runtime::{RexCli, RuntimeKind};
@@ -14,7 +15,8 @@ use clawban_engine::command::{
     BoardCommand, BoardDraft, BoardField, CardCommand, CardField, ColumnsDraft,
 };
 use clawban_engine::crew::CrewError;
-use clawban_integrations::worktree::{SweepIssue, SweepResult};
+use clawban_integrations::process::{FakeRunner, Output, Tool};
+use clawban_integrations::worktree::{SweepIssue, SweepResult, Worktrees};
 use clawban_store::settings::local_repos::LocalRepo;
 use rune::{Key, TextEdit};
 
@@ -24,6 +26,7 @@ use super::draft::{
 use super::worktrees::{Trees, size};
 use super::*;
 use crate::screens::settings::fixtures;
+use crate::screens::settings::repos::Tree;
 use crate::screens::settings::testing::{NONE, check_keyboard, golden, rig_at, scenes_of, type_in};
 use crate::shell::route::Sheet as Shown;
 use crate::testing::Rig;
@@ -688,6 +691,39 @@ fn only_clean_trees_of_our_own_are_picked_at_first() {
         "{warning}"
     );
     assert_eq!(trees.found.unwrap().len(), fixtures::trees().len() - 1);
+}
+
+/// The first reason alone would hide a private file until the others are gone.
+#[test]
+fn a_kept_tree_says_every_reason() {
+    let folder = tempfile::tempdir().unwrap();
+    let repo = folder.path().join("trailhead");
+    let worktree = folder.path().join("trailhead.worktrees/share-links");
+    for folder in [&repo, &worktree] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    std::fs::write(worktree.join(".env"), "KEY=1").unwrap();
+    let list = format!(
+        "worktree {}\nHEAD 41e8ac73f785\nbranch refs/heads/feat/share-links\n",
+        worktree.display()
+    );
+    let runner = FakeRunner::new(move |call| {
+        let has = |word: &str| call.args_text().iter().any(|arg| arg == word);
+        Ok(Output::ok(match call.tool {
+            Tool::Gh => "[]",
+            Tool::Git if has("list") && has("worktree") => list.as_str(),
+            Tool::Git if has("status") => "!! .env\0",
+            Tool::Git if has("rev-list") => "0",
+            Tool::Git if has("--git-common-dir") || has("--git-dir") => "/",
+            _ => "",
+        }))
+    });
+    let worktrees = Worktrees::new(Arc::new(runner), folder.path());
+    let found = worktrees.discover(&repo, &BTreeMap::new(), &[]);
+    let kept: Vec<_> = found.into_iter().map(|c| Tree::from(c).kept).collect();
+    let words =
+        "Ignored file not saved anywhere else: .env; No PR found for branch feat/share-links";
+    assert_eq!(kept, [Some(words.to_owned())]);
 }
 
 #[test]

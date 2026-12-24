@@ -18,7 +18,7 @@ use super::height::{
 };
 use super::model::Id;
 use super::pr::{CardPr, pr_icon, pr_label};
-use crate::effects::running_border;
+use crate::effects::{COMET, drawn_by_rune, running_border};
 use crate::theme::{Theme, ThemeColor};
 use crate::tokens::{MEDIUM, REGULAR, SEMIBOLD, TypeRole, radius};
 use crate::ui::icons::{self, glyph};
@@ -51,6 +51,7 @@ pub struct CardView<'a, S: 'static> {
     editor: Option<El>,
     height: Option<f32>,
     carried: Option<Carried<'a>>,
+    enlarged: bool,
     press: Option<OnCard<S>>,
 }
 
@@ -67,6 +68,7 @@ impl<'a, S: 'static> CardView<'a, S> {
             editor: None,
             height: None,
             carried: None,
+            enlarged: false,
             press: None,
         }
     }
@@ -117,6 +119,12 @@ impl<'a, S: 'static> CardView<'a, S> {
         self
     }
 
+    /// The column it is in is drawn larger than it is.
+    pub(crate) fn enlarged(mut self, on: bool) -> Self {
+        self.enlarged = on;
+        self
+    }
+
     pub fn on_press(self, f: impl Fn(&mut S, &Id, CardPress, &mut Tx) + 'static) -> Self {
         self.wired(Some(Rc::new(f)))
     }
@@ -139,7 +147,16 @@ impl<'a, S: 'static> CardView<'a, S> {
         format!("{}-{part}", self.id)
     }
 
-    pub fn build(mut self, theme: &Theme, width: f32) -> El {
+    pub fn build(self, theme: &Theme, width: f32) -> El {
+        // A native view can't be turned or scaled along with what it is in.
+        if self.carried.is_some() || self.enlarged {
+            drawn_by_rune(|| self.whole(theme, width))
+        } else {
+            self.whole(theme, width)
+        }
+    }
+
+    fn whole(mut self, theme: &Theme, width: f32) -> El {
         let editor = self.editor.take();
         let face = self.face;
         let height = self
@@ -266,11 +283,10 @@ impl<'a, S: 'static> CardView<'a, S> {
         }
         let plain = alert.is_none() && !self.selected && !self.ringed;
         if working && self.lively && plain {
-            const RIM: f32 = 1.6;
             let inside = card
-                .size(width - 2.0 * RIM, height - 2.0 * RIM)
+                .size(width - 2.0 * COMET, height - 2.0 * COMET)
                 .clip_soft(0.0);
-            return running_border(p.working(), radius::LG, inside).size(width, height);
+            return running_border(p.working(), radius::LG, size, inside);
         }
         card.border(line, border.color())
             .hover_border(hover_border.color())

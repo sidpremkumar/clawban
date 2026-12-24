@@ -1,3 +1,6 @@
+mod last_checks;
+mod lost;
+
 use std::collections::BTreeSet;
 use std::fs::{self, File, FileTimes};
 use std::os::unix::fs::symlink;
@@ -34,6 +37,19 @@ fn pr(number: u64, branch: &str, state: PrState, head: &str) -> PrDetails {
     pr.head_sha = Some(head.to_owned());
     pr.merged_at = (state == PrState::Merged).then_some(Timestamp::from_unix(LATER));
     pr
+}
+
+/// What `gh pr list` says about pull requests from the project's own branches.
+fn on_github(prs: &[PrDetails]) -> String {
+    let own = r#""headRepository":{"name":"r"},"headRepositoryOwner":{"login":"o"}"#;
+    let prs = prs.iter().map(|pr| {
+        let (state, url) = (pr.state.as_str().to_uppercase(), &pr.url);
+        let head = pr.head_sha.as_deref().unwrap();
+        let merged = pr.merged_at.map(|at| format!(r#""mergedAt":"{at}","#));
+        let merged = merged.unwrap_or_default();
+        format!(r#"{{"state":"{state}","headRefOid":"{head}",{merged}"url":"{url}",{own}}}"#)
+    });
+    format!("[{}]", prs.collect::<Vec<_>>().join(","))
 }
 
 /// The words of every call to a command that would change something.
@@ -152,11 +168,25 @@ fn git_is_used_when_clove_is_missing() {
 struct RealGit {
     git: SystemRunner,
     open: Mutex<String>,
+    /// What `gh pr list` says. `None` when it can't be asked.
+    prs: Mutex<Option<String>>,
+    /// Sees every call first, and may answer it.
+    before: Mutex<Option<Before>>,
 }
+
+type Before = Box<dyn FnMut(&Invocation) -> Option<Output> + Send>;
 
 impl ProcessRunner for RealGit {
     fn run(&self, invocation: &Invocation) -> Result<Output, ProcessError> {
+        let mut before = self.before.lock().unwrap();
+        if let Some(answer) = before.as_mut().and_then(|before| before(invocation)) {
+            return Ok(answer);
+        }
         match invocation.tool {
+            Tool::Gh => match &*self.prs.lock().unwrap() {
+                Some(prs) => Ok(Output::ok(prs.clone())),
+                None => Ok(Output::failed(1, "not signed in")),
+            },
             Tool::Git => self.git.run(&invocation.clone().timeout(PATIENT)),
             Tool::Lsof => Ok(Output::ok(self.open.lock().unwrap().clone())),
             other => Err(ProcessError::NotInstalled(other)),
@@ -178,6 +208,8 @@ impl RealRepo {
             runner: Arc::new(RealGit {
                 git: SystemRunner::new(),
                 open: Mutex::default(),
+                prs: Mutex::default(),
+                before: Mutex::default(),
             }),
         };
         let repo = real.machine.repo.clone();
@@ -228,14 +260,18 @@ impl RealRepo {
         self.worktrees().create(&new).unwrap()
     }
 
-    fn remove(&self, path: &Path, force: bool) -> Result<(), WorktreeError> {
+    fn remove(&self, path: &Path) -> Result<(), WorktreeError> {
         let target = target(&self.machine, path, Policy::LocalOnly);
-        let options = RemoveOptions {
-            force,
-            ..RemoveOptions::default()
-        };
+        let options = RemoveOptions::default();
         self.worktrees()
             .remove(&target, options, Confirmed::by_user(path))
+    }
+
+    /// The one pull request there is, merged with the commit `path` is at.
+    fn merged(&self, path: &Path) -> [PrDetails; 1] {
+        let known = [pr(1, "feat/x", PrState::Merged, &self.head(path))];
+        *self.runner.prs.lock().unwrap() = Some(on_github(&known));
+        known
     }
 }
 
@@ -276,38 +312,36 @@ fn real_git_makes_worktrees_and_keeps_those_with_work_in_them() {
 
     // Uncommitted.
     fs::write(path.join("notes.txt"), "work\n").unwrap();
-    assert_eq!(
-        real.remove(path, false),
-        Err(WorktreeError::Dirty(path.clone()))
-    );
+    assert_eq!(real.remove(path), Err(WorktreeError::Dirty(path.clone())));
 
     // Committed but not pushed.
     real.commit(path, "notes.txt");
-    let why = unsafe_because(real.remove(path, false));
+    let why = unsafe_because(real.remove(path));
     assert_eq!(why, [Violation::Unpushed { count: 1 }]);
     real.git(path, &["push", "-q", "origin", "HEAD"]);
 
-    // Open in a program. Not even force gets past that.
+    // Open in a program.
     *real.runner.open.lock().unwrap() = open(777, "vim", &path.join("README.md"));
-    for force in [false, true] {
-        let why = unsafe_because(real.remove(path, force));
-        assert!(matches!(&why[..], [Violation::Occupied(by)] if by.pid == 777));
-    }
+    let why = unsafe_because(real.remove(path));
+    assert!(matches!(&why[..], [Violation::Occupied(by)] if by.pid == 777));
     real.runner.open.lock().unwrap().clear();
 
     // Through a link, although the link is where worktrees go.
     let link = path.with_file_name("link");
     symlink(path, &link).unwrap();
-    assert_eq!(unsafe_because(real.remove(&link, true)), [Violation::Link]);
+    assert_eq!(unsafe_because(real.remove(&link)), [Violation::Link]);
 
     assert!(path.join("notes.txt").exists());
-    real.remove(path, false).unwrap();
+    real.remove(path).unwrap();
     assert!(!path.exists());
 
     let dirty = real.create("clawban/given-up").path;
     fs::write(dirty.join("notes.txt"), "work\n").unwrap();
-    real.remove(&dirty, true).unwrap();
-    assert!(!dirty.exists());
+    assert_eq!(
+        real.remove(&dirty),
+        Err(WorktreeError::Dirty(dirty.clone()))
+    );
+    assert!(dirty.join("notes.txt").exists());
 }
 
 #[test]
@@ -335,6 +369,7 @@ fn a_squashed_pull_request_covers_its_commits() {
     // The branch is deleted, so no remote has the commits.
     machine.say(|says| (says.ahead, says.nowhere) = (None, 3));
     let known = [pr(42, "feat/x", PrState::Merged, HEAD)];
+    machine.say(|says| says.prs = on_github(&known));
     let target = Target {
         known_prs: &known,
         ..target(&machine, &path, Policy::Merged)
@@ -355,8 +390,9 @@ fn a_pull_request_has_to_be_merged_with_the_same_commit() {
         let target = target(&machine, &path, Policy::Merged);
         machine.worktrees().0.check(&target).violations
     };
+    let own = r#""headRepository":{"name":"r"},"headRepositoryOwner":{"login":"o"}"#;
     let one = |state: &str, head: &str, merged: &str| {
-        format!(r#"{{"state":"{state}","headRefOid":"{head}",{merged},"url":"{url}"}}"#)
+        format!(r#"{{"state":"{state}","headRefOid":"{head}",{merged},"url":"{url}",{own}}}"#)
     };
 
     let closed = violations(format!("[{}]", one("CLOSED", HEAD, r#""mergedAt":null"#)));
@@ -444,16 +480,13 @@ fn a_program_in_the_worktree_keeps_it() {
 }
 
 #[test]
-fn force_gets_past_lost_work_only() {
+fn nothing_gets_past_where_it_is_and_who_is_in_it() {
     let machine = Machine::new();
     let path = machine.folder("app.worktrees/a");
     let refusals = |path: &Path| {
         let (worktrees, runner) = machine.worktrees();
         let target = target(&machine, path, Policy::LocalOnly);
-        let options = RemoveOptions {
-            force: true,
-            ..RemoveOptions::default()
-        };
+        let options = RemoveOptions::default();
         let why = unsafe_because(worktrees.remove(&target, options, Confirmed::by_user(path)));
         assert_eq!(changes(&runner), Vec::<Vec<String>>::new());
         why
@@ -516,6 +549,7 @@ fn a_file_changed_after_the_merge_keeps_it() {
     let mut merged = pr(55, "feat/x", PrState::Merged, HEAD);
     merged.merged_at = Some(Timestamp::from_unix(2_000_000));
     let known = [merged];
+    machine.say(|says| says.prs = on_github(&known));
     let violations = || {
         // Making the files changed the folders just now.
         for folder in folders {
@@ -559,6 +593,7 @@ fn a_sweep_takes_only_what_is_merged_and_still_free() {
         pr(3, "feat/closed", PrState::Closed, &heads[2]),
         pr(4, "feat/dirty", PrState::Merged, &heads[3]),
     ];
+    machine.say(|says| says.prs = on_github(&known));
 
     let says = Arc::clone(&machine.says);
     let (own, both) = (heads.clone(), [merged.clone(), untracked.clone()]);

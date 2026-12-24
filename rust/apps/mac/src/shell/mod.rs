@@ -3,6 +3,7 @@
 pub mod after_panic;
 pub mod command;
 pub mod dialogs;
+pub mod dictation;
 mod dispatch;
 pub mod drafts;
 pub mod history;
@@ -20,6 +21,7 @@ pub mod sending;
 pub mod sidebar;
 pub mod state;
 pub mod states;
+pub mod t3_gate;
 pub mod takeover;
 pub mod toolbar;
 pub mod views;
@@ -33,5 +35,7 @@ mod goldens;
 mod outside_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod update_menu_tests;
 #[cfg(test)]
 mod visible_tests;

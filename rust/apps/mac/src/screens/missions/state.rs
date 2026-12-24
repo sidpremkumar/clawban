@@ -37,6 +37,16 @@ pub enum Ask {
     FinishAnyway(MissionId),
 }
 
+impl Ask {
+    pub const fn mission(self) -> MissionId {
+        match self {
+            Self::Cancel { mission, .. }
+            | Self::ApproveAnyway(mission)
+            | Self::FinishAnyway(mission) => mission,
+        }
+    }
+}
+
 /// The lens the user picked, for the review it was picked in. A new review opens on its own worst.
 #[derive(Clone, Debug)]
 struct PickedLens {

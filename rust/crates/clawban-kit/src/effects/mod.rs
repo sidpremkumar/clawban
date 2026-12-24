@@ -4,6 +4,7 @@
 //! something else ends it does so at [`CALM`] frames a second. Where someone asked for less motion they hold still, except
 //! the spinner and the bands, which would read as stuck.
 
+mod native;
 mod spark;
 
 use std::f32::consts::{FRAC_PI_2, TAU};
@@ -11,7 +12,10 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 use rune::{Color, Easing, El, LineCap, LoopSpec, Shadow, ShadowBeat, ShadowSequence, Shape, el};
 
 use crate::theme::{Theme, ThemeColor};
+use native::Loop;
 
+pub(crate) use native::drawn_by_rune;
+pub use native::with_native_loops;
 pub use spark::{Line, SPARK_SECONDS, done_spark, spark_line, spark_scale};
 
 /// How often a second what moves without an end is drawn: agents work for hours, and at a display's own 120 one small
@@ -19,8 +23,21 @@ pub use spark::{Line, SPARK_SECONDS, done_spark, spark_line, spark_scale};
 /// enough to have the whole window drawn at the display's rate.
 pub(crate) const CALM: f32 = 30.0;
 
+/// Seconds for one turn of the spinner.
+const TURN: f64 = 0.9;
+/// Where its arc starts and ends as a turn begins, in turns clockwise from three o'clock.
+const ARC: [f32; 2] = [0.12, 0.78];
+
 /// A small turning arc: work is going on.
 pub fn spinner(color: Color, size: f32, line: f32) -> El {
+    let ink = color;
+    if let Some(arc) = native::slot(Loop::Arc { ink, size, line }, [size, size]) {
+        return el()
+            .size(size, size)
+            .shrink_by(0.0)
+            .a11y_hidden()
+            .child(arc);
+    }
     el().size(size, size)
         .shrink_by(0.0)
         .shape_with(move |[w, h], _| {
@@ -29,44 +46,77 @@ pub fn spinner(color: Color, size: f32, line: f32) -> El {
                 let (y, x) = (turn * TAU).sin_cos();
                 (w / 2.0 + radius * x, h / 2.0 + radius * y)
             };
-            let ((x0, y0), (x1, y1)) = (at(0.12), at(0.78));
+            let ((x0, y0), (x1, y1)) = (at(ARC[0]), at(ARC[1]));
             let arc = format!("M{x0} {y0}A{radius} {radius} 0 1 1 {x1} {y1}");
             Shape::new().stroke_svg(&arc, line, LineCap::Round, color)
         })
-        .looping(LoopSpec::rotation(0.9).essential(true).fps(CALM))
+        .looping(LoopSpec::rotation(TURN).essential(true).fps(CALM))
         .a11y_hidden()
 }
 
 /// How thick the comet round a working card is.
-const COMET: f32 = 1.6;
+pub const COMET: f32 = 1.6;
 
-/// A comet of light running round `face` while an agent works on it. `face` has to be opaque, and is drawn
-/// [`COMET`](self) points inside the edge this returns.
-pub fn running_border(color: ThemeColor, radius: f32, face: El) -> El {
+/// Seconds for its way round.
+const LAP: f64 = 2.4;
+/// How strong the line it runs on is.
+const TRACK: f64 = 0.28;
+
+/// What the comet adds to the line under it, by how far round it is.
+#[cfg(target_os = "macos")]
+fn comet(color: ThemeColor) -> [(f32, Color); 5] {
+    // Together with the line this is as strong as what Rune draws at once.
+    let head = (0.9 - TRACK) / (1.0 - TRACK);
+    [
+        (0.0, color.faded(0.0)),
+        (0.62, color.faded(0.0)),
+        (0.9, color.color()),
+        (0.95, ThemeColor::WHITE.faded(head)),
+        (1.0, ThemeColor::WHITE.faded(0.0)),
+    ]
+}
+
+/// A comet of light running round `face` while an agent works on it, `width` by `height` in all. `face` has to be
+/// opaque, and is drawn [`COMET`](self) points inside that.
+pub fn running_border(color: ThemeColor, radius: f32, [width, height]: [f32; 2], face: El) -> El {
+    let face = face.radius((radius - COMET).max(0.0));
+    let ink = color;
+    if let Some(light) = native::slot(Loop::Comet { ink, radius }, [width, height]) {
+        let line = el().w_full().h_full().padding(COMET).radius(radius);
+        let line = line.fill(color.faded(TRACK)).child(face);
+        return el().size(width, height).child(line).child(light);
+    }
     let stops = [
-        (0.0, color.faded(0.28)),
-        (0.62, color.faded(0.28)),
+        (0.0, color.faded(TRACK)),
+        (0.62, color.faded(TRACK)),
         (0.9, color.color()),
         (0.95, ThemeColor::WHITE.faded(0.9)),
-        (1.0, color.faded(0.28)),
+        (1.0, color.faded(TRACK)),
     ];
     let light = el()
         .padding(COMET)
         .radius(radius)
         .conic_gradient([0.5, 0.5], 0.0, stops)
-        .looping(LoopSpec::conic_angle(2.4).fps(CALM))
-        .child(face.radius((radius - COMET).max(0.0)));
+        .looping(LoopSpec::conic_angle(LAP).fps(CALM))
+        .child(face);
     // What loops can't also be moved, and a card with this border has to step aside for another.
-    el().child(light)
+    el().size(width, height).child(light)
 }
+
+/// How far a pulsing dot's ring grows, in points, and in how many seconds.
+const PULSE: f32 = 4.2;
+const BEAT: f64 = 1.2;
+/// How strong the ring is at first.
+#[cfg(target_os = "macos")]
+const RING: f64 = 0.8 * 0.35;
 
 /// A dot that pulses outwards. The ring is a shadow: Rune draws a scale that loops at the display's own rate, whatever
 /// pace it is given.
 pub fn pulse_dot(color: ThemeColor, size: f32) -> El {
-    const RING: &[ShadowBeat] = &[
+    const BEATS: &[ShadowBeat] = &[
         ShadowBeat::new(0.0).alpha(0.8),
-        ShadowBeat::new(1.2)
-            .spread(4.2)
+        ShadowBeat::new(BEAT)
+            .spread(PULSE)
             .alpha(0.0)
             .easing(Easing::EASE_OUT),
     ];
@@ -78,13 +128,18 @@ pub fn pulse_dot(color: ThemeColor, size: f32) -> El {
         color: color.faded(0.35),
         inset: false,
     };
-    el().size(size, size)
-        .shrink_by(0.0)
-        .a11y_hidden()
-        .radius(size / 2.0)
-        .fill(color.color())
-        .box_shadow(ring)
-        .looping(LoopSpec::shadow(ShadowSequence::new(RING).repeating()).fps(CALM))
+    let dot = el().size(size, size).shrink_by(0.0).a11y_hidden();
+    let dot = dot.radius(size / 2.0).fill(color.color());
+    if let Some(ring) = native::slot(Loop::Ring { ink: color, size }, [size, size]) {
+        return dot.child(ring);
+    }
+    dot.box_shadow(ring)
+        .looping(LoopSpec::shadow(ShadowSequence::new(BEATS).repeating()).fps(CALM))
+}
+
+/// The arms of the claw on a card while its agent works, where macOS moves them.
+pub(crate) fn claw_arms(ink: Color, size: f32) -> Option<El> {
+    native::slot(Loop::Claw { ink, size }, [size, size])
 }
 
 /// A band of `color` sweeping across something `width` points wide.
@@ -167,7 +222,14 @@ mod tests {
         type Effect = fn(Palette) -> El;
         let all: [Effect; 6] = [
             |p| spinner(p.text.color(), 10.0, 1.5),
-            |p| running_border(p.working(), 8.0, el().size(80.0, 40.0).fill(p.card.color())),
+            |p| {
+                running_border(
+                    p.working(),
+                    8.0,
+                    [80.0, 40.0],
+                    el().w_full().h_full().fill(p.card.color()),
+                )
+            },
             |p| pulse_dot(p.amber, 6.0),
             |p| loading_bar(p.blue, 80.0),
             |p| {

@@ -15,10 +15,9 @@ use crate::startup::{Found, ImportRefused, Session, StartupError};
 pub fn view(app: &AppState, theme: &Theme) -> El {
     match &app.phase {
         Phase::FirstLaunch { refused, .. } => first_launch(theme, refused.as_deref()),
-        Phase::TakingOver(_) => {
-            LoadingState::Spinner("Backing up and importing your boards…".to_owned()).build(theme)
+        Phase::TakingOver(_) | Phase::Importing => {
+            LoadingState::Spinner("Importing your boards…".to_owned()).build(theme)
         }
-        Phase::Importing => LoadingState::Spinner("Importing your boards…".to_owned()).build(theme),
         Phase::Failed(why) => failed(theme, why),
         Phase::Ready(_) => no_board(app, theme),
     }

@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # scripts/ci-promote-plan.sh — should the push-to-main release (.github/workflows/rune-release.yml) also promote
 # the newest beta to a release that every copy gets? Prints one word:
 #
@@ -23,8 +23,8 @@ say() { if [ "$VERBOSE" = "-v" ]; then printf '%s\n' "$@" >&2; fi; }
 
 # Asked for by name: with a beta per merge, a list of the newest builds soon doesn't reach back to it.
 body=$(gh api "repos/$REPO/releases/latest" --jq '.body // ""')
-mark=$(sed -n 's/.*Promoted at `\([0-9a-f]*\)`.*/\1/p' <<< "$body" | head -1)
-[ -n "$mark" ] || mark=$(sed -n 's/.*Built from `\([0-9a-f]*\)`.*/\1/p' <<< "$body" | head -1)
+mark=$(printf '%s\n' "$body" | sed -n 's/.*Promoted at `\([0-9a-f]*\)`.*/\1/p' | head -1)
+[ -n "$mark" ] || mark=$(printf '%s\n' "$body" | sed -n 's/.*Built from `\([0-9a-f]*\)`.*/\1/p' | head -1)
 base=""
 [ -n "$mark" ] && base=$(git rev-parse --verify --quiet "$mark^{commit}" || true)
 if [ -z "$base" ] || ! git merge-base --is-ancestor "$base" HEAD; then
@@ -48,7 +48,7 @@ done < <(gh pr list --repo "$REPO" --state merged --base main --label "$LABEL" -
 
 # A commit pushed straight to main that asks for it.
 for c in $(git rev-list "$range"); do
-  if git log -1 --format=%B "$c" | grep -qiE '^[[:space:]]*release:[[:space:]]*stable'; then
+  if git log -1 --format=%B "$c" | /usr/bin/grep -iE '^[[:space:]]*release:[[:space:]]*stable' >/dev/null; then
     say "  ${c:0:7} asks for a release: $(git log -1 --format=%s "$c")"
     echo promote; exit 0
   fi

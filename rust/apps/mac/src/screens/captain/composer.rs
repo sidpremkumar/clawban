@@ -1,7 +1,7 @@
 //! What stands under the transcript: the request the agent waits for, or the box to write to it in.
 
 use clawban_domain::agent_runtime::RuntimeKind;
-use clawban_domain::ids::BoardId;
+use clawban_domain::ids::{BoardId, ThreadId};
 use clawban_engine::command::{PanelEdit, UiCommand};
 use clawban_kit::chat::{FormActions, FormReply, request_form};
 use clawban_kit::composer::{Composer, ComposerActions, ComposerKey, SendButton};
@@ -17,6 +17,7 @@ use super::recovery::Notice;
 use super::subject::{Subject, Who};
 use super::{mentions, model};
 use crate::shell::command::Command;
+use crate::shell::dictation;
 use crate::shell::state::AppState;
 
 /// What the form needs beside its questions, and the folded inbox.
@@ -74,6 +75,13 @@ pub fn view(app: &AppState, theme: &Theme, subject: &Subject, chat: &Chat, panel
     let providers = app.chats().map(Chats::providers).unwrap_or_default();
     for control in model::controls(theme, subject, chat, providers) {
         composer = composer.control(control);
+    }
+    for control in dictation::controls(
+        app,
+        theme,
+        dictation::Target::Chat(subject.thread().clone()),
+    ) {
+        composer = composer.extra(control);
     }
     if !matches!(subject.who, Who::Agent(_)) {
         composer = composer.extra(copy_debug(theme, subject));
@@ -281,6 +289,12 @@ impl AppState {
         } else {
             self.run(Command::ClosePanel, tx);
         }
+    }
+
+    /// Inserts a Hex dictation transcript into a chat composer and focuses it.
+    pub fn insert_chat_dictation(&mut self, thread: &ThreadId, text: &str, tx: &mut Tx) {
+        dictation::insert_transcript(&mut self.chats_mut().chat(thread).draft, text);
+        tx.focus_when_shown_in(region(thread), FIELD, false);
     }
 }
 

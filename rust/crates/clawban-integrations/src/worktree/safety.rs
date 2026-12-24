@@ -1,19 +1,18 @@
 //! The checks a worktree has to pass before it's removed. A check that can't be made counts as failed.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
-use clawban_domain::pr::{PrDetails, PrState};
 use clawban_domain::time::Timestamp;
 
+use super::clone::Shared;
 use super::occupants::{self, Occupant};
 use super::parse::{self, GitWorktree};
 use super::state::Checked;
-use super::{Target, WorktreeError, git, in_repo, paths};
-use crate::git::is_valid_ref;
-use crate::process::{Invocation, ProcessError, ProcessRunner, Tool};
+use super::violation::NAMED;
+use super::{Target, WorktreeError, git, in_repo, paths, private};
+use crate::process::{Invocation, Output, ProcessError, ProcessRunner};
 
-const GH: Duration = Duration::from_secs(10);
+pub use super::violation::Violation;
 
 /// How much has to be true.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,115 +33,6 @@ pub struct VerifiedPr {
     pub merged_at: Option<Timestamp>,
 }
 
-/// A reason not to remove a worktree.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Violation {
-    NoBranch,
-    NoPr {
-        branch: String,
-    },
-    ClosedUnmerged {
-        url: Option<String>,
-    },
-    NotMerged {
-        state: String,
-    },
-    ManyPrs {
-        count: usize,
-        branch: String,
-    },
-    PrUnknown(String),
-    NoMergedHead,
-    /// The worktree has other commits than the merged pull request.
-    OtherHead {
-        worktree: String,
-        merged: String,
-    },
-    HeadUnknown(String),
-    Uncommitted {
-        count: usize,
-    },
-    UncommittedUnknown(String),
-    Unpushed {
-        count: u64,
-    },
-    UnpushedUnknown(String),
-    /// A program has something in it open.
-    Occupied(Occupant),
-    OccupantsUnknown(String),
-    MainRepo,
-    /// `git worktree lock`, with the reason given.
-    Locked(String),
-    LockUnknown(String),
-    Unresolvable(PathBuf),
-    /// The path is a link to somewhere else.
-    Link,
-    /// Not in a folder where this repo's worktrees are.
-    OutsideManagedRoot,
-    ChangedAfterMerge {
-        file: String,
-    },
-    NoMergeTime,
-}
-
-impl Violation {
-    /// Whether not even `force` gets past it.
-    pub const fn is_hard(&self) -> bool {
-        matches!(
-            self,
-            Self::Occupied(_)
-                | Self::OccupantsUnknown(_)
-                | Self::MainRepo
-                | Self::Locked(_)
-                | Self::LockUnknown(_)
-                | Self::Unresolvable(_)
-                | Self::Link
-                | Self::OutsideManagedRoot
-        )
-    }
-
-    /// The reason in a few words, as in "Kept: 2 unpushed commits".
-    pub fn summary(&self) -> String {
-        let counted = |count: u64, what: &str| match count {
-            1 => format!("1 {what}"),
-            _ => format!("{count} {what}s"),
-        };
-        let short = |sha: &str| sha.get(..7).unwrap_or(sha).to_owned();
-        match self {
-            Self::NoBranch => "Detached HEAD (no branch to verify PR)".to_owned(),
-            Self::NoPr { branch } => format!("No PR found for branch {branch}"),
-            Self::ClosedUnmerged { .. } => "PR closed without merge".to_owned(),
-            Self::NotMerged { state } => format!("PR is {}, not merged", state.to_lowercase()),
-            Self::ManyPrs { count, branch } => {
-                format!("Ambiguous PR match ({count} PRs for {branch})")
-            }
-            Self::PrUnknown(why) => format!("PR check failed: {why}"),
-            Self::NoMergedHead => "Merged PR is missing head commit SHA".to_owned(),
-            Self::OtherHead { worktree, merged } => format!(
-                "HEAD ({}) does not match merged PR ({})",
-                short(worktree),
-                short(merged)
-            ),
-            Self::HeadUnknown(why) => format!("Could not read HEAD: {why}"),
-            Self::Uncommitted { count } => counted(*count as u64, "uncommitted change"),
-            Self::UncommittedUnknown(why) => format!("Working tree check failed: {why}"),
-            Self::Unpushed { count } => counted(*count, "unpushed commit"),
-            Self::UnpushedUnknown(why) => format!("Unpushed commit check failed: {why}"),
-            Self::Occupied(by) => format!("Occupied by {} (pid {})", by.command, by.pid),
-            Self::OccupantsUnknown(why) => format!("Process check failed: {why}"),
-            Self::MainRepo => "Main repository root".to_owned(),
-            Self::Locked(why) if why.is_empty() => "Worktree is locked".to_owned(),
-            Self::Locked(why) => format!("Worktree is locked ({why})"),
-            Self::LockUnknown(why) => format!("Lock check failed: {why}"),
-            Self::Unresolvable(path) => format!("Unresolvable path: {}", path.display()),
-            Self::Link => "The path is a link to another folder".to_owned(),
-            Self::OutsideManagedRoot => "Outside allowed worktree root".to_owned(),
-            Self::ChangedAfterMerge { file } => format!("File modified after merge ({file})"),
-            Self::NoMergeTime => "Merged PR is missing merge timestamp".to_owned(),
-        }
-    }
-}
-
 /// What the checks found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Report {
@@ -154,6 +44,8 @@ pub struct Report {
     pub head: Option<String>,
     pub pr: Option<VerifiedPr>,
     pub violations: Vec<Violation>,
+    /// What of a clone may go only because the project has it too.
+    pub(super) shared: Shared,
     policy: Policy,
 }
 
@@ -170,19 +62,15 @@ impl Report {
         self
     }
 
-    pub fn has_hard_violation(&self) -> bool {
-        self.violations.iter().any(Violation::is_hard)
-    }
-
     /// Every reason, in a few words each.
     pub fn reasons(&self) -> String {
         let reasons: Vec<String> = self.violations.iter().map(Violation::summary).collect();
         reasons.join("; ")
     }
 
-    pub(super) fn verdict(&self, force: bool) -> Checked {
+    pub(super) fn verdict(&self) -> Checked {
         let is_occupied = |violation| matches!(violation, &Violation::Occupied(_));
-        if self.is_safe() || (force && !self.has_hard_violation()) {
+        if self.is_safe() {
             Checked::Safe
         } else if self.violations.iter().any(is_occupied) {
             Checked::Occupied
@@ -195,8 +83,8 @@ impl Report {
     pub fn into_error(self) -> WorktreeError {
         let is_dirty = |violation| matches!(violation, &Violation::Uncommitted { .. });
         let is_plainly_dirty = self.policy == Policy::LocalOnly
-            && !self.has_hard_violation()
-            && self.violations.iter().any(is_dirty);
+            && !self.is_safe()
+            && self.violations.iter().all(is_dirty);
         match is_plainly_dirty {
             true => WorktreeError::Dirty(self.worktree),
             false => WorktreeError::Unsafe(Box::new(self)),
@@ -217,12 +105,38 @@ pub(super) fn said(
     invocation: &Invocation,
     command: &str,
 ) -> Result<Vec<u8>, String> {
+    answered(runner, invocation, command).map(|output| output.stdout)
+}
+
+/// The same, where a warning means that the answer isn't complete.
+pub(super) fn said_without_warning(
+    runner: &dyn ProcessRunner,
+    invocation: &Invocation,
+    command: &str,
+) -> Result<Vec<u8>, String> {
+    let output = answered(runner, invocation, command)?;
+    let warnings = output.stderr_text();
+    match warnings
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+    {
+        Some(warning) => Err(warning.to_owned()),
+        None => Ok(output.stdout),
+    }
+}
+
+fn answered(
+    runner: &dyn ProcessRunner,
+    invocation: &Invocation,
+    command: &str,
+) -> Result<Output, String> {
     let output = runner.run(invocation).map_err(|error| match error {
         ProcessError::TimedOut { .. } => format!("{command} timed out."),
         other => format!("{other}."),
     })?;
     if output.is_success() {
-        return Ok(output.stdout);
+        return Ok(output);
     }
     let said = output.stderr_text().trim().to_owned();
     Err(match said.is_empty() {
@@ -249,6 +163,7 @@ pub(super) fn check(runner: &dyn ProcessRunner, target: &Target<'_>, seen: &Seen
         head: None,
         pr: None,
         violations: Vec::new(),
+        shared: Shared::default(),
         policy: target.policy,
     };
     let (repo, path) = match (target.repo.canonicalize(), target.path.canonicalize()) {
@@ -275,22 +190,26 @@ pub(super) fn check(runner: &dyn ProcessRunner, target: &Target<'_>, seen: &Seen
     checks.lock(&mut report, seen);
     checks.occupants(&mut report, seen);
     checks.uncommitted(&mut report);
+    checks.under_way(&mut report);
+    checks.content(&mut report);
+    let is_clone = checks.is_clone();
     let is_unborn = checks.head_and_branch(&mut report);
     let is_all_merged = target.policy == Policy::Merged && checks.pull_request(&mut report);
-    if !is_all_merged && !is_unborn {
-        checks.unpushed(&mut report);
-    }
+    let is_head_counted =
+        is_all_merged || (!is_unborn && checks.unpushed(&mut report, is_clone == Ok(true)));
+    checks.rest_of_clone(&mut report, is_clone, is_head_counted, is_unborn);
     if target.policy == Policy::Merged {
         checks.changed_since_merge(&mut report);
     }
     report
 }
 
-struct Checks<'a> {
-    runner: &'a dyn ProcessRunner,
-    target: &'a Target<'a>,
-    repo: &'a Path,
-    path: &'a Path,
+pub(super) struct Checks<'a> {
+    pub(super) runner: &'a dyn ProcessRunner,
+    pub(super) target: &'a Target<'a>,
+    /// With all links followed, as is `path`.
+    pub(super) repo: &'a Path,
+    pub(super) path: &'a Path,
 }
 
 impl Checks<'_> {
@@ -355,20 +274,30 @@ impl Checks<'_> {
     }
 
     fn uncommitted(&self, report: &mut Report) {
-        match self.git(
-            "git status",
-            &["status", "--porcelain", "--untracked-files=all"],
-        ) {
-            Ok(status) => {
-                let count = status
-                    .lines()
-                    .filter(|line| !line.trim().is_empty())
-                    .count();
-                if count > 0 {
-                    report.violations.push(Violation::Uncommitted { count });
-                }
-            }
-            Err(why) => report.violations.push(Violation::UncommittedUnknown(why)),
+        let args = [
+            "status",
+            "--porcelain",
+            "-z",
+            "--ignored=matching",
+            "--untracked-files=all",
+        ];
+        // It only warns about a folder it can't read, and ends well.
+        let status = match self.git_without_warning("git status", &args) {
+            Ok(status) => parse::status(&status),
+            Err(why) => return report.violations.push(Violation::UncommittedUnknown(why)),
+        };
+        if status.changed > 0 {
+            report.violations.push(Violation::Uncommitted {
+                count: status.changed,
+            });
+        }
+        let private = private::only_here(self.path, self.repo, &status.ignored);
+        if !private.is_empty() {
+            let files = private.iter().take(NAMED);
+            report.violations.push(Violation::IgnoredOnlyHere {
+                files: files.map(|file| file.display().to_string()).collect(),
+                count: private.len(),
+            });
         }
     }
 
@@ -403,112 +332,33 @@ impl Checks<'_> {
         is_unborn
     }
 
-    /// Finds the pull request. Says whether it is merged with exactly the commit the worktree is at: then nothing in it
-    /// is unpushed, even when it was squashed and its branch deleted.
-    fn pull_request(&self, report: &mut Report) -> bool {
-        let Some(branch) = &report.branch else {
-            report.violations.push(Violation::NoBranch);
-            return false;
-        };
-        let pr = match self.find_pr(branch) {
-            Ok(pr) => pr,
-            Err(violation) => {
-                report.violations.push(violation);
-                return false;
-            }
-        };
-        let violation = match pr.state.as_str() {
-            "CLOSED" => Some(Violation::ClosedUnmerged {
-                url: pr.url.clone(),
-            }),
-            "MERGED" => match (&pr.head, &report.head) {
-                (None, _) => Some(Violation::NoMergedHead),
-                (_, None) => Some(Violation::HeadUnknown(
-                    "Worktree has no HEAD commit.".into(),
-                )),
-                (Some(merged), Some(head)) if merged.eq_ignore_ascii_case(head) => None,
-                (Some(merged), Some(head)) => Some(Violation::OtherHead {
-                    worktree: head.clone(),
-                    merged: merged.clone(),
-                }),
-            },
-            state => Some(Violation::NotMerged {
-                state: state.to_owned(),
-            }),
-        };
-        report.pr = Some(pr);
-        let is_merged = violation.is_none();
-        report.violations.extend(violation);
-        is_merged
-    }
-
-    fn find_pr(&self, branch: &str) -> Result<VerifiedPr, Violation> {
-        let many = |count| Violation::ManyPrs {
-            count,
-            branch: branch.to_owned(),
-        };
-        let known = self.target.known_prs.iter();
-        let known: Vec<&PrDetails> = known
-            .filter(|pr| pr.head_ref_name.as_deref() == Some(branch))
-            .collect();
-        if known.len() > 1 {
-            return Err(many(known.len()));
-        }
-        if let Some(pr) = known.first()
-            // Older records of a merged one lack what has to be compared.
-            && (pr.state != PrState::Merged || (pr.head_sha.is_some() && pr.merged_at.is_some()))
-        {
-            return Ok(VerifiedPr {
-                url: Some(pr.url.clone()),
-                state: pr.state.as_str().to_uppercase(),
-                head: pr.head_sha.clone(),
-                merged_at: pr.merged_at,
-            });
-        }
-        if !is_valid_ref(branch) {
-            let why = format!("Unsafe branch name \"{branch}\".");
-            return Err(Violation::PrUnknown(why));
-        }
-        let args = ["pr", "list", "--head", branch, "--state", "all"];
-        let fields = ["--json", "state,headRefOid,mergedAt,url"];
-        let run = Invocation::new(Tool::Gh, args.into_iter().chain(fields))
-            .in_folder(self.repo)
-            .timeout(GH);
-        let json = said(self.runner, &run, "gh pr list").map_err(Violation::PrUnknown)?;
-        let mut prs = parse::gh_prs(&json)
-            .ok_or_else(|| Violation::PrUnknown("Malformed JSON from gh pr list.".to_owned()))?;
-        if prs.len() > 1 {
-            return Err(many(prs.len()));
-        }
-        let pr = prs.pop().ok_or_else(|| Violation::NoPr {
-            branch: branch.to_owned(),
-        })?;
-        let trimmed = |text: Option<String>| {
-            let text = text?.trim().to_owned();
-            (!text.is_empty()).then_some(text)
-        };
-        Ok(VerifiedPr {
-            merged_at: pr.merged_at(),
-            state: pr.state.trim().to_uppercase(),
-            head: trimmed(pr.head_ref_oid),
-            url: trimmed(pr.url),
-        })
-    }
-
-    fn unpushed(&self, report: &mut Report) {
+    /// Counts the commits of what is checked out that would go with it. Says whether it found any.
+    fn unpushed(&self, report: &mut Report, is_clone: bool) -> bool {
         // Without an upstream, whatever no remote has counts.
-        let count = self
-            .count(&["rev-list", "--count", "@{u}..HEAD"])
-            .or_else(|_| self.count(&["rev-list", "--count", "HEAD", "--not", "--remotes"]));
-        match count {
-            Ok(0) => {}
-            Ok(count) => report.violations.push(Violation::Unpushed { count }),
-            Err(why) => report.violations.push(Violation::UnpushedUnknown(why)),
-        }
+        let (ahead, nowhere) = (["@{u}..HEAD"], ["HEAD", "--not", "--remotes"]);
+        let count = if is_clone {
+            let commits = self.commits(&ahead).or_else(|_| self.commits(&nowhere));
+            commits.and_then(|commits| Ok(self.only_in_clone(report, commits)?.len() as u64))
+        } else {
+            self.count(&ahead).or_else(|_| self.count(&nowhere))
+        };
+        let violation = match count {
+            Ok(0) => return false,
+            Ok(count) => Violation::Unpushed { count },
+            Err(why) => Violation::UnpushedUnknown(why),
+        };
+        let is_found = matches!(violation, Violation::Unpushed { .. });
+        report.violations.push(violation);
+        is_found
     }
 
-    fn count(&self, args: &[&str]) -> Result<u64, String> {
-        let count = self.git("git rev-list", args)?;
+    fn commits(&self, which: &[&str]) -> Result<Vec<String>, String> {
+        let commits = self.git("git rev-list", &[&["rev-list"], which].concat())?;
+        Ok(commits.lines().map(str::to_owned).collect())
+    }
+
+    fn count(&self, which: &[&str]) -> Result<u64, String> {
+        let count = self.git("git rev-list", &[&["rev-list", "--count"], which].concat())?;
         let count = count.trim().parse();
         count.map_err(|_| "Unexpected output from git rev-list.".to_owned())
     }
@@ -528,6 +378,14 @@ impl Checks<'_> {
     fn git(&self, command: &str, args: &[&str]) -> Result<String, String> {
         let output = said(self.runner, &git(in_repo(self.path, args)), command)?;
         Ok(String::from_utf8_lossy(&output).into_owned())
+    }
+
+    pub(super) fn git_without_warning(
+        &self,
+        command: &str,
+        args: &[&str],
+    ) -> Result<Vec<u8>, String> {
+        said_without_warning(self.runner, &git(in_repo(self.path, args)), command)
     }
 }
 

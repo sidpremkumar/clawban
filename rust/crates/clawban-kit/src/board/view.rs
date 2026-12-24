@@ -49,6 +49,8 @@ pub(super) struct Wiring<S: 'static> {
     pub looks: Rc<dyn Fn(&str) -> ColumnLook>,
     pub selected: Option<Id>,
     pub lively: bool,
+    /// The column in hand, which is drawn larger.
+    pub enlarged: Option<Id>,
     /// Another width than the theme's, for every column.
     column_width: Option<f32>,
     /// Whether columns have their buttons. Cards can be pressed either way.
@@ -68,6 +70,7 @@ impl<S: 'static> Clone for Wiring<S> {
             looks: self.looks.clone(),
             selected: self.selected.clone(),
             lively: self.lively,
+            enlarged: self.enlarged.clone(),
             column_width: self.column_width,
             controls: self.controls,
             empty: self.empty.clone(),
@@ -163,6 +166,7 @@ impl<S: 'static> Board<S> {
                 looks: Rc::new(|_| ColumnLook::default()),
                 selected: None,
                 lively: false,
+                enlarged: None,
                 column_width: None,
                 controls: true,
                 empty: "No cards".into(),
@@ -238,6 +242,7 @@ impl<S: 'static> Board<S> {
     /// a side. Meanwhile [`BoardFrames::column`](super::BoardFrames::column) says where each column would be with none
     /// in hand.
     pub fn moving_column(mut self, moving: Option<MovingColumn>) -> Self {
+        self.wiring.enlarged = moving.as_ref().map(|moving| moving.column.clone());
         self.moving = moving;
         self
     }

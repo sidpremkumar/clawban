@@ -2,16 +2,21 @@
 //!
 //! A worktree can hold the only copy of somebody's work, so removal is guarded three times over: it needs a
 //! [`Confirmed`] made for that very path, it runs every check of [`safety`] again right before it deletes, and
-//! [`state`] has no way to a deletion that doesn't go through those checks.
+//! [`state`] has no way to a deletion that doesn't go through those checks. There is no way to force one.
 
+mod clone;
+mod content;
 mod discover;
 mod occupants;
 mod parse;
 mod paths;
+mod private;
+mod pull;
 pub mod safety;
 pub mod state;
 #[cfg(test)]
 pub(crate) mod testing;
+mod violation;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -122,8 +127,6 @@ pub struct RemoveOptions {
     pub approve_clove_steps: bool,
     /// Keep Clove clones made from this one.
     pub keep_forks: bool,
-    /// Remove it although work in it would be lost. Never gets past a violation that [`Violation::is_hard`].
-    pub force: bool,
 }
 
 /// Makes, checks and removes worktrees. Every call blocks.
@@ -272,7 +275,7 @@ impl Worktrees {
             let event = match effect {
                 Effect::Check => {
                     let checked = self.check(target);
-                    let verdict = checked.verdict(options.force);
+                    let verdict = checked.verdict();
                     if verdict != Checked::Safe {
                         result = Err(checked.clone().into_error());
                     }
@@ -301,8 +304,17 @@ impl Worktrees {
         options: RemoveOptions,
         report: Option<Report>,
     ) -> Result<(), WorktreeError> {
-        // The paths that were checked, with every link in them already followed.
-        let Some((repo, path)) = report.and_then(|report| report.canonical) else {
+        let Some(mut report) = report else {
+            return Err(WorktreeError::BadRepo(target.repo.to_owned()));
+        };
+        // The checks took a moment, and only what they looked at may go. The paths are last: nothing runs after them.
+        let is_as_checked = clone::still_shared(&*self.runner, &report);
+        if let Err(changed) = is_as_checked.and_then(|()| still_there(target, &report)) {
+            report.violations.push(changed);
+            return Err(report.into_error());
+        }
+        // With every link in them already followed.
+        let Some((repo, path)) = report.canonical else {
             return Err(WorktreeError::BadRepo(target.repo.to_owned()));
         };
         let is_clove = target.kind == WorktreeKind::Clove;
@@ -312,9 +324,6 @@ impl Worktrees {
         };
         if is_clove && !options.approve_clove_steps {
             args.push("--no-teardown".into());
-        }
-        if options.force {
-            args.push("--force".into());
         }
         if is_clove && options.keep_forks {
             args.push("--keep-forks".into());
@@ -363,6 +372,21 @@ impl Worktrees {
             _ => other(common),
         }
     }
+}
+
+/// Whether the project and the worktree are still the folders that were checked.
+fn still_there(target: &Target<'_>, report: &Report) -> Result<(), Violation> {
+    let (repo, path) = report
+        .canonical
+        .as_ref()
+        .map(|(repo, path)| (repo, path))
+        .unzip();
+    for (given, checked) in [(target.repo, repo), (target.path, path)] {
+        if given.canonicalize().ok().as_ref() != checked || checked.is_none() {
+            return Err(Violation::Moved(given.to_owned()));
+        }
+    }
+    Ok(())
 }
 
 #[derive(Debug, PartialEq, Eq)]
