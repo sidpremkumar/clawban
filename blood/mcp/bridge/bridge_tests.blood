@@ -27,7 +27,7 @@ priv fn wrote(folder: files.Folder, port: u16, token: str) -> bool needs { std.s
 }
 
 const HERE: u32 = 2_130_706_433
-priv const SOON: Patience = Patience { health: 300, list: 300, call: 300, long: 300, look: 10, looks: 6, alone: 2, token: 5, tokens: 3 }
+priv const SOON: Patience = Patience { health: 300, list: 300, call: 300, look: 10, looks: 6, alone: 2, token: 5, tokens: 3 }
 
 /// Plays the script, one connection after the other. Whoever comes after its end finds nobody.
 priv fn play(listener: std.os.Fd, script: Vec<Plays>, seen: Shared<std.sync.Mutex<Seen>>) needs { std.sys.Net, std.sys.Clock, outside.Hashes } {
@@ -166,7 +166,7 @@ test "the agent gets its answer whatever becomes of the server, and nothing is d
 
 test "a call is answered before the agent's program gives up, and one that waits hears what came of it" {
     // Many give up after 60 seconds. The engine is given 330 for the longest there is, and T3 Code 75 for one act.
-    assert Patience {}.call == 50_000 && Patience {}.long == 350_000
+    assert Patience {}.call == 50_000 && LONG == 350_000
     provide { std.sys.Host, Closed, outside.CommonCrypto } { provide { outside.AppleHashes } {
         for (who, ms) in [("claude-code", 350_000u64), ("codex-mcp-client", 50_000), ("", 50_000)] {
             let b: Bridge = Bridge { app: App { finder: Finder { folder: "/tmp/clawban-no-such", name: "mcp.json", token_file: .None }, patience: Patience {} }, context: context(env_in("")) }

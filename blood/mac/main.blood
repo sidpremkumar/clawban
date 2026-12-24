@@ -61,9 +61,8 @@ pub enum Msg {
     Link { url: str }
     /// A click on a notification.
     Clicked { at: Opens }
-    /// An agent opens a place, and after that the number keys count again.
+    /// An agent opens a place.
     Leads { at: data.Place }
-    Hears { n: u64 }
     Quit
 }
 
@@ -278,7 +277,7 @@ impl shell.App<Win, Msg> for Mac {
             .Yard { what } => a.on_yard(what.clone(), mut cmds)
             .Bench { what } => a.window.drag_bench(what)
             .Making { what } => a.on_making(what.clone(), mut cmds)
-            .MissionKey { key, mods, down } => if !down || !a.window.led.is_deaf { a.window.missions.screen.key(key, mods, down) }
+            .MissionKey { key, mods, down } => a.window.missions.screen.key(key, mods, down)
             .Tray { what } => a.on_tray(what, mut cmds)
             .Quick { it } => a.on_quick(it, mut cmds)
             .Banner { does } => {
@@ -334,7 +333,6 @@ impl shell.App<Win, Msg> for Mac {
                 a.window.go(at)
             }
             .Leads { at } => a.leads(at, mut cmds)
-            .Hears { n } => if n == a.window.led.count { a.window.led.is_deaf = false }
             .Quit => {
                 a.window.is_due = true
                 a.window.card.screen.save()

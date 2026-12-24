@@ -4,7 +4,7 @@ namespace mac
 priv fn Rig.leads(mut r: Rig, n: u64) -> bool {
     r.hear(.Leads { at: .Board(number(n)) })
     let comes = false
-    for ask in shell.App.asks(mut r.a) { if ask is .ToFront { comes = true } }
+    for ask in shell.App.asks(mut r.a) { if ask is .Lead { comes = true } }
     comes
 }
 
@@ -52,22 +52,22 @@ test "a sheet stays with what is in it, and so does a secret that is typed: the 
     }
 }
 
-test "a number that the user was just typing elsewhere answers no question, and a little later one does" {
-    let r = at_missions()
-    let asks = r.asked()
-    let _ = r.commands()
-    assert r.leads(1)
-    r.key('1', true)
-    r.key('1', false)
-    assert r.commands().is_empty()
-    // An older moment doesn't end a newer one.
-    assert r.leads(1)
-    r.hear(.Hears { n: 1 })
-    r.key('1', true)
-    r.key('1', false)
-    assert r.commands().is_empty()
-    r.hear(.Hears { n: 2 })
-    r.key('1', true)
-    let sent = r.commands()
-    assert sent.len() == 1 && sent[0].1 is .Mission(.Answer { mission, .. }) && mission == asks.id
+test "who is in Clawban already isn't led away, and gets there with a press" {
+    for is_quick in [false, true] {
+        let r = rig()
+        r.page(boards(2))
+        r.board(1)
+        if is_quick { r.a.window.quick.open() } else { r.hear(.Front { is: true }) }
+        assert !r.leads(2) && r.a.window.side.on == .Board(number(1)) && r.says("An agent wants to show you something.")
+        r.press("Show")
+        assert r.a.window.side.on == .Board(number(2))
+    }
+    // The app may be in front without its window, and a window that nobody sees has no keyboard.
+    for hides in [Msg.Closed, .Chat { it: .Seen { seen: false } }] {
+        let r = rig()
+        r.page(boards(2))
+        r.hear(.Front { is: true })
+        r.hear(hides)
+        assert r.leads(2) && r.a.window.side.on == .Board(number(2))
+    }
 }

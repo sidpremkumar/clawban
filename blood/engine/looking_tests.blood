@@ -105,6 +105,14 @@ test "an agent has the app show a place, and hears it when Clawban isn't open or
         b.server.owner.is_dry_run = false
         assert b.ask(at.listener, agent, what.clone())? is .Did(answer) && answer.dry_run.is_none()
         assert b.ask(at.listener, app, .News { engine: "one", after: before, wait_ms: 0 })? is .News(news) && news.events == [data.Event.Wished { number: 1, wish: .ComeForward(.Card(FIRST)) }]
+        // Whoever asks next, within half a minute it comes no second time.
+        let last: u64 = b.server.owner.last()
+        for by in [data.Caller.Captain { board: HOME }, .Agent] {
+            let again: data.Call = .Act(data.Ask { change: "b", by, command: .App(.Open { at: .Board(HOME) }) })
+            assert is_refused(b.ask(at.listener, agent, again)?, "Clawban was just opened for the user, so it wasn't again. Give the user the link instead.") && b.server.owner.last() == last
+        }
+        b.server.led = .Some(std.sys.Clock.now().saturating_sub(LED_NS))
+        assert b.ask(at.listener, agent, what.clone())? is .Did(_) && b.server.owner.last() == last + 1
         // No other program hears of it, and it is in no file.
         assert b.ask(at.listener, agent, .News { engine: "one", after: before, wait_ms: 0 })? is .News(others) && others.events.is_empty()
         assert !std.sys.Fs.exists(at.dir.join(FILE)?)?

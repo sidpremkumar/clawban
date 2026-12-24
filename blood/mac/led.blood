@@ -1,29 +1,26 @@
-/// An agent has Clawban open a place. Nobody pressed anything here, so nothing of the user's is lost by it and none of their keys counts as
-/// an answer, also when they were just typing in another app.
+/// An agent has Clawban open a place. Nobody pressed anything here, so nothing of the user's is lost by it. That what they type in another
+/// app at that moment does nothing here is the shell's part (`shell.Ask.Lead`).
 namespace mac
 
-/// For so long after the window came by itself a number key answers no question.
-priv const DEAF_MS: i64 = 1_500
 /// The name of the button of the toast.
 priv const GO: str = "led"
 
 struct Led {
     /// Where an agent wanted to lead the user, while they were busy.
     to: Option<data.Place> = .None
-    /// How often the window came by itself, and whether that is just now.
-    count: u64 = 0
-    is_deaf: bool = false
     /// Whether the user was in a field for a secret since they last went elsewhere: going elsewhere would drop it.
     has_secret: bool = false
 }
 
-/// The window comes to the front. It stays where it is while a sheet is open or a secret is typed, and says that there is something to see.
+/// The window comes to the front. While the user is in Clawban already, a sheet is open or a secret is typed, it stays where it is and says
+/// that there is something to see.
 fn Mac.leads(mut a: Mac, at: data.Place, mut cmds: ui.Cmds<Msg>) {
-    a.come()
-    a.window.led.count += 1
-    a.window.led.is_deaf = true
-    cmds.after(std.time.millis(DEAF_MS), .Hears { n: a.window.led.count })
-    if a.window.led.has_secret || !a.window.making.session.is_empty() || !a.window.making.form.is_empty() || a.window.card.sheets.shown().is_some() {
+    let is_here: bool = a.window.is_front && a.open && a.window.is_seen || a.window.quick.on
+    if !is_here {
+        a.reopen()
+        a.asks.push(.Lead)
+    }
+    if is_here || a.window.led.has_secret || !a.window.making.session.is_empty() || !a.window.making.form.is_empty() || a.window.card.sheets.shown().is_some() {
         a.window.led.to = .Some(at.clone())
         a.show(kit.Toast { mood: .Info, title: "An agent wants to show you something.", actions: [kit.ToastAction { name: GO, label: "Show" }], key: GO, stays: true }, mut cmds)
         return

@@ -53,7 +53,7 @@ priv fn Bridge.run(mut b: Bridge, method: str, params: std.json.Value) -> str ne
     match method {
         "initialize" => {
             let asked: str = json.text_in(params, "protocolVersion") ?? ""
-            if json.object_in(params, "clientInfo") is .Some(client) && json.text_in(client, "name") == .Some(PATIENT) { b.app.patience.call = b.app.patience.long }
+            if json.object_in(params, "clientInfo") is .Some(client) && json.text_in(client, "name") == .Some(PATIENT) { b.app.patience.call = LONG }
             "{\"protocolVersion\":${quoted(if asked.is_empty() { PROTOCOL } else { asked })},\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"clawban\",\"version\":\"${data.BUILD}\"},\"instructions\":${quoted(INSTRUCTIONS)}}"
         }
         "ping" => "{}"

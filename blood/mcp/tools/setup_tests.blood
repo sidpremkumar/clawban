@@ -150,7 +150,7 @@ test "nobody who is held to a board sets up another one or has a file read, and 
         assert own.asks.is_empty() && own.why == IMAGE_PATH && reason_of(refused(own.why)) == "image_path_interactive_only"
     }
     let no: data.Pretend = data.Pretend { refuses: .Some(data.Refused { why: "Only the user." }) }
-    assert with_engine(equipped(), a_call("set_board_icon", r#"{"image_path":"/a.png"}"#, .Agent, false), no).why == "Only the user."
+    assert with_engine(equipped(), a_call("set_board_icon", r#"{"board":"Garden","image_path":"/a.png"}"#, .Agent, false), no).why == "Only the user."
 }
 
 test "what goes wrong with the crew of a new board is told, and is no failure" {

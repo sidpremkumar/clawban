@@ -5,16 +5,18 @@ namespace mcp.bridge
 shareable service Opens { fn open(args: [str]) -> bool; }
 
 /// How long it waits, in milliseconds. Many an agent's program gives up on a tool after a minute and tells the agent only that it failed,
-/// so a call is answered before that, with looking for the server included. One that waits as long as it takes hears it from the server,
-/// which gives up on the engine sooner than `long`.
+/// so a call is answered before that, with looking for the server included. One that waits as long as it takes has [[LONG]].
 @derive(Copy) struct Patience {
-    health: u64 = 2_000, list: u64 = 15_000, call: u64 = 50_000, long: u64 = 350_000
+    health: u64 = 2_000, list: u64 = 15_000, call: u64 = 50_000
     /// Between two looks for a server that is starting, and how often it looks. After `alone` of them the app is opened, if there was
     /// a server until now: then the engine is most likely starting anew.
     look: u64 = 400, looks: u64 = 30, alone: u64 = 10
     /// Between two tries with the token of a pane that is just starting.
     token: u64 = 300, tokens: u64 = 6
 }
+
+/// The server gives up on the engine sooner than that.
+const LONG: u64 = 350_000
 
 bundle World = { Net, Opens, std.sys.Fs, std.sys.Random, outside.Hashes }
 
