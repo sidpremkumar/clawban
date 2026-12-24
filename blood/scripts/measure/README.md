@@ -59,6 +59,12 @@ The script that says which of the three it is, and judges Blood's memory by the 
 figures are taken. It wants five runs a side, taken in turn; one side may be two runs ahead, because a spoiled run is repeated at the end.
 **It and whatever else serves only this proof go out again once the verdict is written down**, and their lines go back to step 8.
 
+## An app that somebody uses
+`beside.sh /Applications/An.app MINUTES` only looks, once a minute with `ps`: resident memory and CPU time of the app and its helpers, those
+that run at the start. It starts, ends and asks nothing, and reads no arguments and no files, so it may run while the app is used. A fair
+pair is two runs on the same Mac with the same boards, one before a change of the app and one after it. Resident memory isn't the footprint
+of the other tables, so the two are never compared.
+
 ## Nobody at the Mac
 The window lies over the user's, so a run starts only when nobody has touched the Mac for 5 minutes, the screen is neither locked nor
 asleep, no app is in full screen (a window as large as the screen is fine), no microphone is in use, and nothing keeps the display

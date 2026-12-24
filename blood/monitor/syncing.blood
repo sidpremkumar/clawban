@@ -57,7 +57,13 @@ fn Syncer.pass(mut s: Syncer, board: base.Id<base.of.Board>, before: data.Worksp
     }
     s.read_teams()?
     // As they are now: what is written to Linear hangs on them.
-    let boards: data.Workspace = everything()? ?? before.clone()
+    let .Some(all) = move data.Boards.now()? else { return s.pass_on(board, before)? }
+    defer Shared.release(move all)
+    let came: Result<(), data.Gone> = Shared.with(all) { boards => try { s.pass_on(board, boards)? } }
+    came?
+}
+
+priv fn Syncer.pass_on(mut s: Syncer, board: base.Id<base.of.Board>, boards: data.Workspace) needs { Syncs } fails { data.Gone } {
     let link: data.LinearLink = link_of(boards, board) ?? {
         s.passes.sends(board, [], moment())
         return

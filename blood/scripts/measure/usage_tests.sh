@@ -66,6 +66,8 @@ done <<'END'
 locked 0 since 400|the screen isn't locked
 locked ? since 400|nobody can tell whether
 END
+start "idle 0 locked 1" locked; ended 0 ""
+start "idle 400 locked 0" locked; ended 1 ""
 start "idle 400" touched nobody; ended 2 "usage: "
 start "idle 0" touched $$; ended 0 "someone used this Mac"
 true & gone=$!; wait $gone

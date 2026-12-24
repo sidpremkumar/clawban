@@ -203,7 +203,7 @@ pub fn Watcher.round(mut w: Watcher, boards: data.Workspace, now: base.Moment) -
     if w.asks.contains(.GitHub) {
         w.find_new(all, boards)
         next = sooner(next, w.read(all, boards, now)?)
-        next = sooner(next, w.announce(boards, now)?)
+        next = sooner(next, w.announce(all, now)?)
         next = sooner(next, w.tell_watched(boards, now)?)
         next = sooner(next, w.label(all, boards, now)?)
     }
@@ -640,12 +640,6 @@ fn ask_engine(change: str, move what: data.Command) -> bool needs { data.Engine 
         let _ = data.Engine.act(ask)?
         true
     } catch { data.Refused { .. } => false, _ => ? }
-}
-
-/// All the boards, or `.None` when the engine has none to give now.
-fn everything() -> Option<data.Workspace> needs { data.Engine } fails { data.Gone } {
-    let page: data.Page = try { data.Engine.read(.Everything)? } catch { data.Refused { .. } => { return .None }, _ => ? }
-    if page is .Everything(boards) { .Some(boards) } else { .None }
 }
 
 /// Whether an event is a reason to read the boards again.

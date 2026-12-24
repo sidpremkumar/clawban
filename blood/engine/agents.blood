@@ -83,19 +83,25 @@ priv fn not_started(card: base.Id<base.of.Card>, how: data.Start, came: outside.
 /// Reads the card's issue first, if the agent is to start from it. In a folder without git the agent works in the folder itself.
 priv fn begin_with(card: base.Id<base.of.Card>, how: data.Start, by_user: bool) -> Result<Ready, outside.Failed> needs { Reach } fails { data.Gone } {
     let (ticket, there): (Option<data.Issue>, data.Start) = (.None, how.clone())
-    if boards_now()? is .Some(boards) {
-        for c in boards.cards {
-            if c.value.id != card { continue }
-            // Without an issue `card_launch` says so.
-            if how.from_ticket && data.issue_of(c.value) is .Some(issue) {
-                match (try read_issue(issue.value)) { .Ok(read) => { ticket = .Some(read) }, .Err(why) => return .Err(why) }
-            }
-            for b in boards.boards {
-                if b.value.id == c.value.board_id && crew.repo_folder(c.value, b.value, how) is .Some(folder) && (try outside.Repos.repo(folder)) is .Err(why) && why.fault == .NotFound { there.worktree = .Some(false) }
-            }
+    if data.of_boards({ boards => starts_from(boards, card, how) })? is .Some((issue, folder)) {
+        // Without an issue `card_launch` says so.
+        if how.from_ticket && issue is .Some(link) {
+            match (try read_issue(link)) { .Ok(read) => { ticket = .Some(read) }, .Err(why) => return .Err(why) }
         }
+        if folder is .Some(path) && (try outside.Repos.repo(path)) is .Err(why) && why.fault == .NotFound { there.worktree = .Some(false) }
     }
     try Chairs.card(card, there, by_user, ticket)
+}
+
+/// The card's issue, and the folder that its agent would start in.
+priv fn starts_from(boards: data.Workspace, card: base.Id<base.of.Card>, how: data.Start) -> (Option<data.IssueLink>, Option<str>) {
+    let (issue, folder): (Option<data.IssueLink>, Option<str>) = (.None, .None)
+    for c in boards.cards {
+        if c.value.id != card { continue }
+        if data.issue_of(c.value) is .Some(link) { issue = .Some(link.value.clone()) }
+        for b in boards.boards { if b.value.id == c.value.board_id { folder = crew.repo_folder(c.value, b.value, how) } }
+    }
+    (issue, folder)
 }
 
 priv fn read_issue(issue: data.IssueLink) -> data.Issue needs { outside.Linear } fails { outside.Failed } {

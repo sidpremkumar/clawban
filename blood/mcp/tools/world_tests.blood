@@ -85,7 +85,7 @@ fn World.pages(w: World) -> Vec<(data.Read, data.Page)> {
 fn row_of(card: data.Card) -> data.CardRow { data.CardRow { board: card.board_id, column: card.column_id, id: card.id, order: card.sort_order, title: card.title.clone() } }
 
 /// What a tool did: what it said, or the words of its refusal, and what the engine was asked.
-struct Did { said: Option<Said> = .None, why: str = "", unsure: bool = false, gone: Option<data.Gone> = .None, asks: Vec<data.Ask> = [], reads: Vec<data.Read> = [], waited_ms: i64 = 0 }
+struct Did { said: Option<Said> = .None, why: str = "", quoted: str = "", unsure: bool = false, gone: Option<data.Gone> = .None, asks: Vec<data.Ask> = [], reads: Vec<data.Read> = [], waited_ms: i64 = 0 }
 
 /// A clock on which only a wait takes time. After each wait the engine shows the next of `pages` in place of the old one.
 struct Waits { ms: i64 = 0, pages: Vec<(data.Read, data.Page)> = [] }
@@ -115,7 +115,7 @@ fn with_engine(w: World, call: Call, move engine: data.Pretend = data.Pretend {}
     defer Shared.release_mutex<Waits>(move waits)
     let did: Did = Did {}
     provide { data.FakeEngine(state), Waiting(waits, state) } {
-        did.said = try { .Some(run(call)?) } catch { data.Refused { why, may_have_happened, .. } => { did.why = why; did.unsure = may_have_happened; .None }, data.Gone { may_have_acted } => { did.gone = .Some(data.Gone { may_have_acted }); .None } }
+        did.said = try { .Some(run(call)?) } catch { data.Refused { why, quoted, may_have_happened } => { did.why = why; did.quoted = quoted; did.unsure = may_have_happened; .None }, data.Gone { may_have_acted } => { did.gone = .Some(data.Gone { may_have_acted }); .None } }
     }
     Shared.with_mutex(state) { mut s =>
         did.asks = s.asks.clone()

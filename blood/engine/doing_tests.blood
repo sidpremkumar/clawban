@@ -3,7 +3,7 @@ namespace engine
 const TREE: str = "/work/garden-water"
 
 /// The first card has an agent: in a pane of Rex, or a thread of T3 Code. The board's repository is `/work/garden`.
-fn with_agent(in_rex: bool, kind: data.WorktreeKind = .Git, steps: Option<bool> = .None) -> data.Page fails { std.json.Bad } {
+fn with_agent(in_rex: bool, kind: data.WorktreeKind = .Git, steps: Option<bool> = .None) -> data.Workspace fails { std.json.Bad } {
     let boards: data.Workspace = std.json.decode<json.Kept<data.Workspace>>(START)?.value
     let pane = data.RexPane {
         agent_id: base.TextId<base.of.Agent> { text: "cb_1" }, block_id: base.TextId<base.of.RexBlock> { text: "b" }, cli: .Claude
@@ -14,7 +14,7 @@ fn with_agent(in_rex: bool, kind: data.WorktreeKind = .Git, steps: Option<bool> 
         status: .Completed, thread_id: base.TextId<base.of.Thread> { text: "t" }, worktree_path: .Some(TREE)
     }))
     boards.boards[0].value.rex = .Some(json.keep(data.RexWorkspace { approve_clove_steps: steps, repo_path: "/work/garden", repo_title: "garden" }))
-    .Everything(boards)
+    boards
 }
 
 /// An app that shows whatever it is told to.
@@ -89,14 +89,14 @@ struct Seen { asked: Vec<str>, told: Vec<data.Noticed>, failed: Vec<(u64, outsid
 
 fn does(errands: Vec<Errand>, in_rex: bool, move known: outside.Known) -> Seen fails { std.json.Bad, data.Gone } { does_on(with_agent(in_rex)?, errands, known)? }
 
-fn does_on(page: data.Page, errands: Vec<Errand>, move known: outside.Known, offer: Chair = .NotNeeded, lasts: Option<u64> = .None, settings: Option<data.Page> = .None) -> Seen fails { data.Gone } {
+fn does_on(boards: data.Workspace, errands: Vec<Errand>, move known: outside.Known, offer: Chair = .NotNeeded, lasts: Option<u64> = .None, settings: Option<data.Page> = .None) -> Seen fails { data.Gone } {
     // A worktree is where its path says, unless the test has a link there.
     let places: Vec<str> = [one.path.clone() for one in known.worktrees]
     places.push(TREE.clone())
     for path in places { if !known.links.any({ link => link.0 == path }) { known.links.push((path.clone(), path.clone(), "/work/garden")) } }
     let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(move known)
     defer Shared.release_mutex<outside.Known>(move state)
-    let engine: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { pages: if settings is .Some(all) { [(.Everything, page.clone()), (.Settings, all.clone())] } else { [(.Everything, page.clone())] }, lasts })
+    let engine: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { boards: .Some(boards.clone()), pages: if settings is .Some(all) { [(.Settings, all.clone())] } else { [] }, lasts })
     defer Shared.release_mutex<data.Pretend>(move engine)
     let pocket: Shared<std.sync.Mutex<Kept>> = Shared.new_mutex<Kept>(Kept.new())
     defer Shared.release_mutex<Kept>(move pocket)
@@ -173,9 +173,9 @@ test "only the user's own hand gives the work in a worktree up, and lets the rep
         assert by_hand.asked == ["repos.can_remove $TREE given up", "$act by the user", "passes.revoke cb_1", "agents.at_work", "repos.repo $TREE", "repos.remove $TREE given up${if steps == .Some(true) { " with steps" } else { "" }}"]
         // A card with a place of its own follows its board's switch for the same repository, and has none for another.
         for repo in ["/work/garden", "/work/pond"] {
-            let moved: data.Workspace = if with_agent(true, .Git, steps)? is .Everything(all) { all.clone() } else { data.Workspace {} }
+            let moved: data.Workspace = with_agent(true, .Git, steps)?
             moved.cards[0].value.rex = .Some(json.keep(data.RexWorkspace { approve_clove_steps: .Some(true), repo_path: repo.clone(), repo_title: "own" }))
-            let asked: Vec<str> = does_on(.Everything(moved), [settling(true)], outside.Known {})?.asked.clone()
+            let asked: Vec<str> = does_on(moved, [settling(true)], outside.Known {})?.asked.clone()
             assert asked[asked.len() - 1] == "repos.remove $TREE given up${if steps == .Some(true) && repo == "/work/garden" { " with steps" } else { "" }}"
         }
         // Through MCP, by a mate or by a rule: its pull request has to be merged, and Git looks whether it is.
@@ -206,7 +206,7 @@ test "the user allows a repository's commands on each board: settling a card run
 }
 
 test "a card that is settled, by hand or by itself, leaves its worktree to anybody else at work in it, and when it can't be told" {
-    let others: data.Workspace = if with_agent(true)? is .Everything(all) { all.clone() } else { data.Workspace {} }
+    let others: data.Workspace = with_agent(true)?
     let second: data.Card = others.cards[0].value.clone()
     second.id = base.Id<base.of.Card> { uuid: std.Uuid { hi: 9, lo: 9 } }
     second.title = "Prune"
@@ -230,7 +230,7 @@ test "a card that is settled, by hand or by itself, leaves its worktree to anybo
         for (boards, there, why) in cases {
             let known: outside.Known = there.clone()
             known.pulls = [merged.clone()]
-            let came: Seen = does_on(.Everything(boards.clone()), [settling(by_user)], known)?
+            let came: Seen = does_on(boards, [settling(by_user)], known)?
             // The card is settled all the same, and its pane closed.
             assert came.told.len() == 1 && came.told[0] is .Agent { agent: .Some(agent), .. } && agent.settled == .Some(true)
             assert came.asked.any({ a => a.starts_with("agents.act t ") }) && came.asked.any({ a => a.starts_with("repos.remove") }) == (why == "")
@@ -293,8 +293,7 @@ test "taking the agent off a card lets go of a pane and leaves a thread be" {
 }
 
 test "the threads of a completed board's coordinators are filed away and taken back out, and one that fails keeps none of the others" {
-    let page: data.Page = with_agent(false)?
-    let .Everything(boards) = page else { assert false; return }
+    let boards: data.Workspace = with_agent(false)?
     boards.boards[0].value.captain = .Some(json.keep(data.Coordinator { started_at: AT, thread_id: base.TextId<base.of.Thread> { text: "captain" } }))
     let mate: data.Coordinator = data.Coordinator { started_at: AT, thread_id: base.TextId<base.of.Thread> { text: "mate" } }
     boards.missions.insert(HOME.text(), [json.keep(data.Mission { goal: "Grow", id: MISSION, mate: .Some(json.keep(mate)), title: "Grow" })])
@@ -302,16 +301,16 @@ test "the threads of a completed board's coordinators are filed away and taken b
         // Nobody is the minion.
         let seats: Vec<data.Seat> = [.Captain, .Minion, .MissionMate(MISSION)]
         let errands: Vec<Errand> = [Errand { command: .Crew(.Settle { board: HOME, seat, settled }), by_user: false } for seat in seats]
-        let came: Seen = does_on(.Everything(boards.clone()), errands, failing("agents.act captain", .Unreachable))?
+        let came: Seen = does_on(boards, errands, failing("agents.act captain", .Unreachable))?
         assert came.asked == ["agents.act captain {\"Settle\":{\"0\":$settled}}", "agents.act mate {\"Settle\":{\"0\":$settled}}"]
         assert came.failed.len() == 1 && came.failed[0].0 == 0 && came.told.is_empty()
     }
     // A pane's token ends with it, also when Rex isn't there any more.
-    let .Everything(paned) = with_agent(true)? else { assert false; return }
+    let paned: data.Workspace = with_agent(true)?
     let .Some(agent) = paned.cards[0].value.agent.clone() else { assert false; return }
     boards.boards[0].value.captain = .Some(json.keep(data.Coordinator { rex: agent.value.rex.clone(), started_at: AT, thread_id: text_id("pane") }))
     for (settled, fault, ends) in [(true, outside.Fault.Unreachable, true), (true, .TimedOut, false), (false, .Unreachable, false)] {
-        let came: Seen = does_on(.Everything(boards.clone()), [Errand { command: .Crew(.Settle { board: HOME, seat: .Captain, settled }), by_user: false }], failing("agents.act pane", fault))?
+        let came: Seen = does_on(boards, [Errand { command: .Crew(.Settle { board: HOME, seat: .Captain, settled }), by_user: false }], failing("agents.act pane", fault))?
         assert came.failed.is_empty() == ends && came.asked.contains("passes.revoke cb_1") == ends
     }
 }
@@ -342,14 +341,14 @@ test "a paused loop goes on after the user wrote to the agent, and not when the 
     provide { files.Fake, rules.Rules, Syncs, NoMissions, Plain, OnThisMac } {
         for (known, goes_on) in [(outside.Known {}, true), (failing("agents.act", .TimedOut), false)] {
             let o: Owner = opened("one")?
-            let .Everything(boards) = with_agent(false)? else { assert false; return }
+            let boards: data.Workspace = with_agent(false)?
             let .Some(agent) = boards.cards[0].value.agent.clone() else { assert false; return }
             agent.value.loop_guard = .Some(json.keep(data.LoopGuard { bounce_count: 3, kind: .CiLoop, paused_at: .Some(AT) }))
             boards.cards[0].value.agent = .Some(agent)
             o.boards.value = boards.clone()
             let send: data.Command = .Agent(.Send { thread: base.TextId<base.of.Thread> { text: "t" }, text: "Go on.", deliver: .Steer })
             let done: Done = o.act_all([data.Ask { change: "a", by: .User, command: send }], AT)
-            let came: Seen = does_on(.Everything(o.boards.value.clone()), done.after, known.clone())?
+            let came: Seen = does_on(o.boards.value, done.after, known.clone())?
             for what in came.told { let _ = o.act(data.Ask { change: "", by: .Clawban, command: .Noticed(what.clone()) }, AT)? }
             assert came.asked.filter({ a => a.starts_with("agents.act") }).len() == 1 && o.boards.value.cards[0].value.agent is .Some(now) && now.value.loop_guard.is_none() == goes_on
         }
@@ -362,13 +361,13 @@ test "what is new in the Inbox goes along with the user's words, counts as heard
         for (known, hears, tries) in [(outside.Known {}, true, 1u64), (failing("agents.act", .Unreachable), false, 2), (failing("agents.act", .TimedOut), false, 1)] {
             let o: Owner = opened("one")?
             let (captain, minion): (base.TextId<base.of.Thread>, base.TextId<base.of.Thread>) = (base.TextId<base.of.Thread> { text: "captain" }, base.TextId<base.of.Thread> { text: "minion" })
-            let .Everything(boards) = with_agent(false)? else { assert false; return }
+            let boards: data.Workspace = with_agent(false)?
             boards.boards[0].value.captain = .Some(json.keep(data.Coordinator { started_at: AT, thread_id: captain.clone() }))
             boards.boards[0].value.minion = .Some(json.keep(data.Coordinator { started_at: AT, thread_id: minion }))
             boards.boards[0].value.inbox = [json.keep(data.InboxItem { created_at: AT, detail: "", id: base.TextId<base.of.InboxItem> { text: "ib-1" }, kind: .Fyi, summary: "Planted" })]
             o.boards.value = boards.clone()
             let ask: data.Ask = data.Ask { change: "a", by: .User, command: .Agent(.Send { thread: captain, text: "Go on.", deliver: .Steer }) }
-            let came: Seen = does_on(.Everything(o.boards.value.clone()), o.act_all([ask.clone()], AT).after, known.clone())?
+            let came: Seen = does_on(o.boards.value.clone(), o.act_all([ask.clone()], AT).after, known.clone())?
             let sent: Vec<str> = came.asked.filter({ a => a.starts_with("agents.act captain") })
             assert sent.len() == tries && came.asked.any({ a => a.starts_with("chairs.sent ") }) && sent[0].contains("Go on.\\n\\n${data.NOTE_NEW} (") && sent[0].contains("ib-1") && came.told.len() == if hears { 1 } else { 0 }
             // The app may ask again when the answer got lost, before the engine heard how it went, and after.
@@ -475,23 +474,22 @@ test "after an act that may have changed something outside, whoever watches it l
 }
 
 test "a completed board asks for T3 Code once, and says once that it isn't connected" {
-    if with_agent(false)? is .Everything(boards) {
-        boards.cards[1].value.agent = boards.cards[0].value.agent.clone()
-        let all: Vec<Errand> = [Errand { command: .Agent(.Settle { card, settled: true, remove_worktree: false }), by_user: true } for card in [FIRST, SECOND, FIRST]]
-        let act: str = "agents.act t {\"Settle\":{\"0\":true}}"
-        for (fault, said) in [(outside.Fault.NotReady, 1u64), (.TimedOut, 3)] {
-            let came: Seen = does_on(.Everything(boards.clone()), all, failing("agents.act", fault))?
-            assert came.failed.len() == said && came.asked == (if said == 1 { ["$act by the user", act.clone(), act.clone()] } else { Vec.filled(3, "$act by the user") })
-        }
-        // They are one job, and an agent that starts on one of the cards afterwards waits for all of it.
-        let t: Todo = Todo { jobs: lanes([all[0].clone(), to_thread("a"), all[1].clone()]) }
-        for job in lanes([Errand { command: .Agent(.Start { card: SECOND, how: how() }), by_user: true }]) { t.jobs.push(job.clone()) }
-        assert t.jobs.len() == 3 && t.begin() is .Some(one) && one.lanes == [FIRST.text(), SECOND.text()] && t.begin() is .Some(other) && other.lanes == ["a"] && t.begin().is_none()
-        t.busy = [FIRST.text()]
-        t.jobs.push(Job { lanes: [FIRST.text(), "b"], work: .Errands([]) })
-        t.jobs.push(Job { lanes: ["b"], work: .Errands([]) })
-        assert t.begin() is .Some(start) && start.lanes == [SECOND.text()] && t.begin().is_none()
+    let boards: data.Workspace = with_agent(false)?
+    boards.cards[1].value.agent = boards.cards[0].value.agent.clone()
+    let all: Vec<Errand> = [Errand { command: .Agent(.Settle { card, settled: true, remove_worktree: false }), by_user: true } for card in [FIRST, SECOND, FIRST]]
+    let act: str = "agents.act t {\"Settle\":{\"0\":true}}"
+    for (fault, said) in [(outside.Fault.NotReady, 1u64), (.TimedOut, 3)] {
+        let came: Seen = does_on(boards, all, failing("agents.act", fault))?
+        assert came.failed.len() == said && came.asked == (if said == 1 { ["$act by the user", act.clone(), act.clone()] } else { Vec.filled(3, "$act by the user") })
     }
+    // They are one job, and an agent that starts on one of the cards afterwards waits for all of it.
+    let t: Todo = Todo { jobs: lanes([all[0].clone(), to_thread("a"), all[1].clone()]) }
+    for job in lanes([Errand { command: .Agent(.Start { card: SECOND, how: how() }), by_user: true }]) { t.jobs.push(job.clone()) }
+    assert t.jobs.len() == 3 && t.begin() is .Some(one) && one.lanes == [FIRST.text(), SECOND.text()] && t.begin() is .Some(other) && other.lanes == ["a"] && t.begin().is_none()
+    t.busy = [FIRST.text()]
+    t.jobs.push(Job { lanes: [FIRST.text(), "b"], work: .Errands([]) })
+    t.jobs.push(Job { lanes: ["b"], work: .Errands([]) })
+    assert t.begin() is .Some(start) && start.lanes == [SECOND.text()] && t.begin().is_none()
 }
 
 test "whoever waits for a message hears what became of the turn that ran, and none is sent twice when it may be there" {
@@ -561,7 +559,7 @@ test "the user's own button runs the command that the settings have now, once, a
     // A board's own button counts for as long as the settings have none.
     let own: data.SettingsPage = data.SettingsPage { settings: data.Settings {} }
     own.settings.review.value.actions = .Some([])
-    let boards: data.Page = with_agent(false)?
+    let boards: data.Workspace = with_agent(false)?
     let came: Seen = does_on(boards, [press.clone()], outside.Known {}, .NotNeeded, .None, .Some(.Settings(all.clone())))?
     assert came.asked.len() == 2 && came.asked[0] == "github.run $pull ship xoxb-1" && came.asked[1].contains("1 asked") && came.failed.is_empty()
     let gone: Seen = does_on(boards, [press.clone()], outside.Known {}, .NotNeeded, .None, .Some(.Settings(own)))?

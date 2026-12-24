@@ -20,7 +20,7 @@ test "a board's worktrees come with why each stays, what goes along and the card
     assert rows[0].why_not.is_empty() && rows[0].ignored == ["notes.txt"] && rows[0].made_again == [data.MadeAgain { path: "build", bytes: .Some(1_024) }] && rows[0].card.is_none()
     assert rows[1].why_not == ["1 uncommitted change"] && rows[0].pull == .Some("u/7") && rows[0].head == .Some("abc") && rows[1].pull.is_none()
     // The card's, on this board alone. An agent that works keeps it, and one that is done doesn't.
-    let boards: data.Workspace = if with_agent(true)? is .Everything(all) { all.clone() } else { data.Workspace {} }
+    let boards: data.Workspace = with_agent(true)?
     let own: Vec<data.WorktreeRow> = with_cards(boards, HOME, rows)
     assert own[0].card == .Some(FIRST) && own[0].title == boards.cards[0].value.title && own[0].why_not.is_empty() && own[1].card.is_none()
     assert with_cards(boards, YARD, rows)[0].card.is_none()
@@ -92,7 +92,7 @@ test "a sweep takes what the user ticked, one after the other, and says why the 
 }
 
 test "the user allows a repository's commands on each board: a sweep over two repositories runs them only for the one in Rex" {
-    let boards: data.Workspace = if with_agent(true, .Git, .Some(true))? is .Everything(all) { all.clone() } else { data.Workspace {} }
+    let boards: data.Workspace = with_agent(true, .Git, .Some(true))?
     boards.boards[0].value.t3 = .Some(json.keep(data.T3Workspace { project_id: base.TextId<base.of.Project> { text: "p" }, project_title: "Patch", workspace_root: "/work/patch" }))
     let picks: Vec<data.SweepPick> = [data.SweepPick { path: POND.clone() }, data.SweepPick { path: TREE.clone() }]
     // Whose worktree the second one is: T3 Code's repository, or one that git doesn't name.
@@ -100,7 +100,7 @@ test "the user allows a repository's commands on each board: a sweep over two re
         let known: outside.Known = trees()
         known.worktrees = [tree(), tree(POND, "pond")]
         known.links = [(POND.clone(), POND.clone(), "/work/garden"), (TREE.clone(), TREE.clone(), project.clone())]
-        let (reply, removed) = swept(does_on(.Everything(boards.clone()), [sweeping(picks)], known)?)?
+        let (reply, removed) = swept(does_on(boards, [sweeping(picks)], known)?)?
         assert reply == did(data.Swept { gone: [POND.clone(), TREE.clone()] }) && removed.len() == 2
         assert removed[0].starts_with("repos.remove $POND ") && removed[0].ends_with(" with steps")
         assert removed[1].starts_with("repos.remove $TREE ") && !removed[1].ends_with(" with steps")
@@ -111,14 +111,14 @@ test "a pane at work keeps its worktree when the boards have nothing but its bar
     let who: base.TextId<base.of.Thread> = base.TextId<base.of.Thread> { text: "01a2726e-b61e-7f43-9f7e-50d7a73c0b42" }
     let at_first = base.Moment { ms: 0 }
     for kind in ["handoff", "past thread", "watch", "asked"] {
-        let boards: data.Workspace = if with_agent(true)? is .Everything(all) { all.clone() } else { data.Workspace {} }
+        let boards: data.Workspace = with_agent(true)?
         match kind {
             "handoff" => boards.boards[0].value.handoff_digest = .Some(json.keep(data.HandoffDigest { path_or_canvas: "/tmp/h.md", session_id: who.clone(), written_at: at_first }))
             "past thread" => boards.cards[0].value.past_thread_ids = [who.clone()]
             "watch" => boards.boards[0].value.watched_prs = [json.keep(data.PrWatch { number: 7, since: at_first, thread_id: who.clone(), url: "https://example.com/7" })]
             _ => boards.asked = [json.keep(data.Asked { at: at_first, board: HOME, card: FIRST, seat: .Captain, thread: who.clone() })]
         }
-        let (reply, removed) = swept(does_on(.Everything(boards), [sweeping([data.SweepPick { path: TREE.clone() }])], trees([at(TREE)]))?)?
+        let (reply, removed) = swept(does_on(boards, [sweeping([data.SweepPick { path: TREE.clone() }])], trees([at(TREE)]))?)?
         std.test.assert_eq(kind, removed.is_empty() && reply == did(data.Swept { stayed: [stayed(TREE, "An agent works or waits in it: Dig")] }), true)
     }
 }
@@ -161,7 +161,7 @@ priv fn made_for(at_work: Vec<outside.AtWork>) -> outside.Known { outside.Known 
 
 /// The boards with the first card's agent at work in the project's folder, and that folder as the board has it.
 priv fn in_project(folder: str = "/work/garden", status: data.AgentStatus = .Running) -> data.Workspace fails { std.json.Bad } {
-    let .Everything(all) = with_agent(true)? else { return data.Workspace {} }
+    let all: data.Workspace = with_agent(true)?
     let boards: data.Workspace = all.clone()
     boards.cards[0].value.title = "Dig"
     if boards.cards[0].value.agent is .Some(agent) { boards.cards[0].value.agent = .Some(json.keep(data.Agent { status, worktree_path: .None, ..agent.value.clone() })) }
@@ -195,7 +195,7 @@ test "in the sweep, anybody at work in the project or a worktree of it keeps eve
     let picks: Vec<data.SweepPick> = [data.SweepPick { path: SUB.clone() }, data.SweepPick { path: BESIDE.clone() }]
     let went: data.Reply = did(data.Swept { gone: [BESIDE.clone()], stayed: [stayed(SUB, PROJECTS)] })
     // Who the app says is there, and a card's agent, also with the folder that the board has by a link.
-    let cases: Vec<(data.Page, Vec<outside.AtWork>)> = [(with_agent(true)?, [at("/work/garden")]), (with_agent(true)?, [at("/link/src")]), (with_agent(true)?, [at("/t3/garden-7")]), (.Everything(in_project()?), []), (.Everything(in_project("/link")?), [])]
+    let cases: Vec<(data.Workspace, Vec<outside.AtWork>)> = [(with_agent(true)?, [at("/work/garden")]), (with_agent(true)?, [at("/link/src")]), (with_agent(true)?, [at("/t3/garden-7")]), (in_project()?, []), (in_project("/link")?, [])]
     for (boards, there) in cases {
         let (reply, removed) = swept(does_on(boards, [sweeping(picks)], made_for(there))?)?
         assert reply == went && removed.len() == 1 && removed[0].starts_with("repos.remove $BESIDE ")
