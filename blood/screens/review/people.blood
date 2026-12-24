@@ -1,0 +1,106 @@
+/// Who reviews the pull request: the user asks somebody, asks again, or takes a request back. Each goes to GitHub once, at the user's press.
+namespace screens.review
+
+const PEOPLE: str = "people"
+/// How many of them are listed, and how high that list is.
+priv const LISTED: u64 = 40
+priv const LIST_HIGH: f32 = 180.0
+
+/// Whom to ask, while the user looks for them.
+struct People {
+    finder: screens.pick.Finder
+    /// None while GitHub is asked who there is.
+    all: Option<Result<Vec<data.Named>, str>> = .None
+    found: Vec<str> = []
+    is_open: bool = false
+}
+
+fn People.new(at: ui.Id) -> People { People { finder: screens.pick.Finder.new(at) } }
+
+fn PullScreen.people_read(s: PullScreen) -> data.Read { .Sources(.Reviewers { pull: s.url.clone() }) }
+
+/// Who can be asked, or why nobody knows.
+pub fn PullScreen.people_came(mut s: PullScreen, came: Result<Vec<data.Named>, str>) {
+    s.people.all = .Some(came.clone())
+    s.sift()
+}
+
+/// Whoever isn't asked already and didn't write it, by what is typed.
+fn PullScreen.sift(mut s: PullScreen) {
+    s.people.found = []
+    if s.known is .Some(page) && s.people.all is .Some(.Ok(all)) {
+        let words = std.text.ascii_lower_str(s.people.finder.field.value.trim().clone())
+        for one in all {
+            let is_out = page.pull.by == .Some(one.id.clone()) || page.reviewers.any({ who => !who.is_team && who.name == one.id && who.verdict.is_none() })
+            if !is_out && std.text.ascii_lower_str(one.id.clone()).contains(words) && s.people.found.len() < LISTED { s.people.found.push(one.id.clone()) }
+        }
+    }
+    s.people.finder.rows.lay([.Some(name.clone()) for name in s.people.found], 32.0)
+}
+
+fn PullScreen.looks_for(mut s: PullScreen, on: bool, mut cmds: ui.Cmds<PageIn>) {
+    s.people.is_open = on
+    s.people.finder.field.set("")
+    s.people.all = .None
+    s.sift()
+    if on { s.people.finder.to_field(mut cmds) } else { cmds.focus(s.reviewers_id().child("foot").child("ask").child("press")) }
+}
+
+fn PullScreen.seeks(mut s: PullScreen, what: screens.pick.FindIn, mut cmds: ui.Cmds<PageIn>) {
+    if what is .Field { what: .Escape } { return s.looks_for(false, mut cmds) }
+    match s.people.finder.on(what, mut cmds, { move what => PageIn.Seek { what } }) {
+        .Typed => s.sift()
+        // Somebody who isn't in the list is asked by their name.
+        .Take => {
+            let name: str = if s.people.found.is_empty() { s.people.finder.field.value.clone() } else { s.people.finder.rows.on.clone() }
+            s.asks_people(name, true, mut cmds)
+        }
+        .Again => { s.people.all = .None; s.outs.push(.Again(s.people_read())) }
+        _ => {}
+    }
+}
+
+/// Asks for a review, or takes that back.
+fn PullScreen.asks_people(mut s: PullScreen, name: str, on: bool, mut cmds: ui.Cmds<PageIn>) {
+    let login: str = name.trim().replace("@", "")
+    if login == "" || login.contains(" ") || s.acts.sent.is_busy(PEOPLE) { return }
+    if s.people.is_open { s.looks_for(false, mut cmds) }
+    s.asks(PEOPLE, .Reviewers { add: if on { [login.clone()] } else { [] }, remove: if on { [] } else { [login.clone()] } }, if on { "Review requested from $login." } else { "Removed the request to $login." })
+}
+
+fn PullScreen.reviewers_id(s: PullScreen) -> ui.Id { s.at.child("body").child("list").child("rows").child("strip").child("reviewers") }
+
+/// What can be done about a reviewer. GitHub takes no request for a team here.
+fn draw_asked(mut v: ui.View<PageIn>, s: PullScreen, one: data.Reviewer, t: kit.Theme) {
+    if one.is_team { return }
+    let is_busy = s.acts.sent.is_busy(PEOPLE)
+    v.space()
+    kit.icon_button(mut v, "again", "Ask ${one.name} again for a review", "arrow.clockwise", kit.ButtonLook { disabled: is_busy }, t, .Reviewer { name: one.name.clone(), on: true })
+    if one.verdict.is_none() { kit.icon_button(mut v, "remove", "Take back the request to ${one.name}", "xmark", kit.ButtonLook { disabled: is_busy }, t, .Reviewer { name: one.name.clone(), on: false }) }
+    if web("https://github.com/${one.name}") is .Some(wish) { kit.icon_button(mut v, "profile", "Open the profile of ${one.name}", "arrow.up.right.square", kit.ButtonLook {}, t, .Do(wish)) }
+}
+
+/// Under the reviewers: the button that asks somebody else, and the search it opens.
+fn draw_people(mut v: ui.View<PageIn>, s: PullScreen, t: kit.Theme) {
+    v.row("foot", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+        kit.button(mut v, "ask", if s.people.is_open { "Cancel" } else { "Ask for a Review" }, kit.ButtonLook { icon: if s.people.is_open { "" } else { "plus" }, busy: s.acts.sent.is_busy(PEOPLE) }, t, .Look { on: !s.people.is_open })
+        draw_came(mut v, s.acts.note(PEOPLE), t)
+    }
+    if !s.people.is_open { return }
+    v.col("people", ui.Box { max_w: t.scaled(340.0), h: kit.pt(t.scaled(LIST_HIGH)), gap: 6.0 }) { mut v =>
+        v.describe(0, "Ask for a review")
+        screens.pick.keys(mut v, { move what => PageIn.Seek { what } })
+        v.key(.Escape, ui.Mods {}, .Look { on: false })
+        screens.pick.ask(mut v, "Search people", "Search people, or type a GitHub login", s.people.finder, t, { move what => PageIn.Seek { what } }) { _ => }
+        let typed: str = s.people.finder.field.value.trim().clone()
+        let what: screens.pick.Found = match s.people.all {
+            .None => .Looking { title: "Reading who can review…" }
+            .Some(.Err(why)) => .Failed { title: "GitHub didn't say who can review", why: "$why You can still type a login and press Return." }
+            .Some(.Ok(_)) => if !s.people.found.is_empty() { .Here } else if typed == "" { .Nothing { icon: "person", title: "Nobody else to ask", why: "" } } else { .Nothing { icon: "person", title: "No one matches", why: "Press Return to ask “$typed” anyway." } }
+        }
+        screens.pick.results(mut v, "People", s.people.finder.rows, what, t, { move what => PageIn.Seek { what } }) { mut v, i =>
+            let name = s.people.found[i].clone()
+            screens.pick.line(mut v, screens.pick.Line { key: name.clone(), title: name.clone(), spoken: "Ask $name for a review", at_once: true }, s.people.finder.rows, t, { move what => PageIn.Seek { what } }, { _ => }, { _ => })
+        }
+    }
+}

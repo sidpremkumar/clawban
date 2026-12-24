@@ -16,12 +16,17 @@ pub enum MakingIn {
     Turn
 }
 
+/// In the place of a chat's key: who files are being picked for.
+const NEW_SESSION: str = "new session"
+
 /// What was typed before a fault, for `recover`: one session for a board at most, and a new board.
 @derive(std.Json, Eq) struct Unmade { sessions: Vec<screens.session.Unsent> = [], board: Option<screens.board_settings.Unsent> = .None }
 
 pub struct Making {
     /// None or one of each.
     session: Vec<screens.session.Session> = []
+    /// The number of the file attached last in any sheet. The chats' own numbers never get this far.
+    files: u64 = 1_000_000_000_000
     form: Vec<screens.board_settings.Screen> = []
     on_board: bool = false
     /// The id of the next session's card. Each sheet has one of its own.
@@ -55,6 +60,16 @@ fn Window.unsent_making(w: Window) -> str {
 }
 fn Making.bring_back(mut m: Making, unsent: str) { m.kept = std.json.decode<Unmade>(unsent) ?? Unmade {} }
 
+/// Without the files that aren't there any more, which `gone` counts, as `without_gone` does for the chats.
+fn without_lost(unsent: str, mut gone: u64) -> str needs { std.sys.Fs } {
+    let all = std.json.decode<Unmade>(unsent) ?? return unsent.clone()
+    for one in mut all.sessions {
+        gone += drop_gone(mut one.pictures) + one.copying.len()
+        one.copying = []
+    }
+    std.json.encode(all)
+}
+
 /// For the next session, as the window can't make up an id while it handles a message.
 fn Making.mint(mut m: Making) needs { std.sys.Random } {
     if m.card is .None { m.card = try { .Some(base.Id<base.of.Card> { uuid: std.Uuid.v4()? }) } catch { std.os.Errno { .. } => .None } }
@@ -78,7 +93,8 @@ fn Window.new_session(mut w: Window, column: Option<base.Id<base.of.Column>>, t:
     if back is .Some(one) && into is .None && page.board.columns.any({ has => one.column == .Some(has.value.id) }) { into = one.column }
     w.making.on_board = false
     w.making.session.push(screens.session.Session.new(making_id().child("session").child("new"), SESSION_SLOT, card, page, into, settings, t))
-    if back is .Some(one) { for s in mut w.making.session { s.bring_back(one.prompt) } }
+    for s in mut w.making.session { s.files = w.making.files }
+    if back is .Some(one) { for s in mut w.making.session { s.bring_back(one.prompt, one.pictures) } }
     ""
 }
 
@@ -230,7 +246,16 @@ fn Mac.heed_making(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
             }
             .Ask(what) => a.window.asks_for(what)
             .ChooseFolder => a.window.ask_folder(.Session)
-            .Box { slot, order } => a.asks.push(.Box { win: .Main, slot, order: order.clone() })
+            .PickFiles => {
+                a.window.chats.picks_for = NEW_SESSION
+                a.window.chats.asks.push(.PickFiles { win: .Main })
+            }
+            .CopyFile { id, path } => {
+                a.window.making.files = id
+                a.window.orders.push(.File(.Copy { id, path: path.clone() }))
+            }
+            .LeaveFile { id } => a.window.orders.push(.File(.Stop { id }))
+            .Box { slot, order } => a.window.orders_box(slot, order)
             .Say { text } => a.show(kit.Toast { mood: .Info, title: text.clone(), key: "session" }, mut cmds)
             .Board => turns = true
             .Go { card, chat } => a.window.heads(.Some(.Card(card)), if chat { .Some(.Agent(card)) } else { .None })
@@ -271,7 +296,15 @@ fn Mac.heed_making(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
 /// The one that isn't on show goes too, with its box. What is still on its way is told like anything else then, and never to the next sheet.
 priv fn Mac.end_making(mut a: Mac) {
     a.window.making.leave()
-    for s in a.window.making.session { for out in s.outs { if out is .Box { slot, order } { a.asks.push(.Box { win: .Main, slot, order: order.clone() }) } } }
+    let outs: Vec<screens.session.Out> = []
+    for s in mut a.window.making.session {
+        s.close()
+        outs.append_move(std.mem.replace(mut s.outs, []))
+    }
+    for out in outs {
+        if out is .Box { slot, order } { a.window.orders_box(slot, order) }
+        if out is .LeaveFile { id } { a.window.orders.push(.File(.Stop { id })) }
+    }
     for f in a.window.making.form { for out in f.outs { if out is .Box { slot, order } { a.asks.push(.Box { win: .Main, slot, order: order.clone() }) } } }
     a.window.making.session = []
     a.window.making.form = []

@@ -132,8 +132,7 @@ priv fn Tokens.forget(t: Tokens, agent: base.TextId<base.of.Agent>, mut redactor
     let _: Option<()> = try { .Some(t.folder.remove(token_file(agent)?)?) } catch { data.Refused { .. } => .None, files.Failed { .. } => .None }
 }
 
-/// Ends the tokens of these agents. In memory they are gone in any case. A list that couldn't be written names panes that are
-/// gone, which `end_gone` finds after the next start.
+/// Ends the tokens of these agents. In memory they are gone in any case, and the next list that can be written is without them.
 pub fn Tokens.revoke(mut t: Tokens, agents: Vec<base.TextId<base.of.Agent>>, mut redactor: keys.Redactor) needs { std.sys.Fs, std.sys.Random } {
     if agents.is_empty() { return }
     for agent in agents { t.forget(agent, mut redactor) }
@@ -149,11 +148,16 @@ pub fn Tokens.blocks(t: Tokens) -> Vec<base.TextId<base.of.RexBlock>> {
 }
 
 /// Ends those of panes that are gone for sure, as `outside.Sight.Gone` says it. Rex's list of its panes says less: it leaves out a session
-/// that doesn't answer.
-pub fn Tokens.end_gone(mut t: Tokens, blocks: Vec<base.TextId<base.of.RexBlock>>, mut redactor: keys.Redactor) needs { std.sys.Fs, std.sys.Random } {
+/// that doesn't answer. One that was made up to `since` stays, and so does one that doesn't say when.
+pub fn Tokens.end_gone(mut t: Tokens, blocks: Vec<base.TextId<base.of.RexBlock>>, since: Option<base.Moment>, mut redactor: keys.Redactor) needs { std.sys.Fs, std.sys.Random } {
     let gone: Vec<base.TextId<base.of.Agent>> = []
-    for one in t.panes { if one.value.block is .Some(block) && blocks.contains(block) { gone.push(one.value.agent.clone()) } }
+    for one in t.panes { if one.value.block is .Some(block) && blocks.contains(block) && is_after(one, since) { gone.push(one.value.agent.clone()) } }
     t.revoke(gone, mut redactor)
+}
+priv fn is_after(one: json.Kept<PaneToken>, since: Option<base.Moment>) -> bool {
+    let .Some(start) = since else { return true }
+    let .Some(made) = one.extras.find({ extra => extra.key == "createdAt" }) else { return false }
+    (try std.json.decode<f64>(made.raw)) is .Ok(seconds) && base.Moment.from_apple_seconds(seconds).ms > start.ms
 }
 
 /// Ends those of everybody on a board.

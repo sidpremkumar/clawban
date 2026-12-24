@@ -9,9 +9,17 @@ layer Its(owner: Shared<std.sync.Mutex<Owner>>): data.Engine needs { Rules, Save
 }
 /// What becomes of the card: `Linked` before the start is made ready, and `Deleted` after it.
 /// `RexOff` is so from the beginning.
-enum Meanwhile { Nothing, RexOff, Linked(Option<data.IssueLink>), Deleted }
+/// With `Unreviewed` the board stops being a review board while a chat for it starts.
+enum Meanwhile { Nothing, RexOff, Linked(Option<data.IssueLink>), Deleted, Unreviewed }
 layer ItsChairs(owner: Shared<std.sync.Mutex<Owner>>, meanwhile: Meanwhile): Chairs needs { Rules, Saves } {
-    fn chair(command: data.Command) -> Chair fails { outside.Failed } { fail failed(.NotFound, "No seat.") }
+    fn chair(command: data.Command) -> Chair fails { outside.Failed } {
+        let came: Granted = Shared.with_mutex(owner) { mut o =>
+            let it: Granted = o.grant(.Chair(command.clone()), AT)
+            if meanwhile is .Unreviewed { o.boards.value.boards[0].value.review = .None }
+            it
+        }
+        match came { .Chair(it) => it, .Not(why) => fail why, _ => fail gone_now() }
+    }
     fn ended(board: base.Id<base.of.Board>, seat: data.Seat, trouble: Option<str>) {}
     fn card(card: base.Id<base.of.Card>, how: data.Start, by_user: bool, ticket: Option<data.Issue>) -> Ready fails { outside.Failed } {
         Shared.with_mutex(owner) { mut o =>
@@ -21,6 +29,7 @@ layer ItsChairs(owner: Shared<std.sync.Mutex<Owner>>, meanwhile: Meanwhile): Cha
             match answer { .Ready(it) => it, .Not(why) => fail why, _ => fail gone_now() }
         }
     }
+    fn chat_ended(board: base.Id<base.of.Board>, chat: str) { let _ = Shared.with_mutex(owner) { mut o => o.grant(.ChatEnded { board, chat: chat.clone() }, AT) } }
     fn acted(on: data.Topic) {}
     fn sent(turn: u64) {}
     fn left(why: str) { let _ = Shared.with_mutex(owner) { mut o => o.grant(.Failed(why.clone()), AT) } }

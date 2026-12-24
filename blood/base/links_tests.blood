@@ -1,0 +1,23 @@
+namespace base
+
+priv const ENVIRONMENT: str = "11111111-2222-4333-8444-555555555555"
+
+test "a thread's page is put together from its checked parts, and any other address is none" {
+    let page = "https://app.t3.codes/threads/$ENVIRONMENT/mcp%3At-1"
+    for link in [page.clone(), "https://app.t3.codes/threads/$ENVIRONMENT/mcp:t-1", "https://app.t3.codes/threads/${std.text.upper(ENVIRONMENT)}/mcp%3at-1"] {
+        assert thread_page(link, "mcp:t-1") == .Some(page.clone())
+    }
+    assert thread_page("https://app.t3.codes/threads/$ENVIRONMENT/t_1", "t_1") == .Some("https://app.t3.codes/threads/$ENVIRONMENT/t_1")
+    // Another thread than the one that was asked for, also by its case or without its beginning.
+    for thread in ["mcp:t-2", "t-1", "MCP:t-1", "mcp%3At-1", ""] { assert thread_page(page, thread).is_none() }
+    let rest = "threads/$ENVIRONMENT/t"
+    for link in [
+        "", "t", "http://app.t3.codes/$rest", "HTTPS://app.t3.codes/$rest", "t3code://app.t3.codes/$rest", "file:///app.t3.codes/$rest", "https://t3.codes/$rest", "https://x.app.t3.codes/$rest"
+        "https://app.t3.codes.example.com/$rest", "https://app.t3.codes@example.com/$rest", "https://me@app.t3.codes/$rest", "https://me:pw@app.t3.codes/$rest", "https://app.t3.codes:443/$rest", "https://app.t3.codes./$rest"
+        "https://app.t3.codes/$rest?a=b", "https://app.t3.codes/$rest#a", "https://app.t3.codes/$rest/", "https://app.t3.codes/$rest/more", "https://app.t3.codes//$rest", "https://app.t3.codes/x/$ENVIRONMENT/t"
+        "https://app.t3.codes/threads/e/t", "https://app.t3.codes/threads//t", "https://app.t3.codes/threads/$ENVIRONMENT/", "https://app.t3.codes/threads/$ENVIRONMENT", " https://app.t3.codes/$rest"
+        "https://app.t3.codes/$rest ", "https://app.t3.codes/$rest\n", "https://app.t3.codes/threads/$ENVIRONMENT/%74", "https://app.t3.codes/threads/$ENVIRONMENT/t%2F..", "https://app.t3.codes/threads/$ENVIRONMENT/.."
+    ] { assert thread_page(link, "t").is_none() }
+    // An id that is no id opens nothing, whatever T3 calls it.
+    for thread in ["-t", ".", "..", "t%253A", "a b", "a?b", "ä", "t".repeat(201)] { assert thread_page("https://app.t3.codes/threads/$ENVIRONMENT/$thread", thread).is_none() }
+}
