@@ -19,9 +19,12 @@ layer OwnAccounts(home: str, secrets: Shared<std.sync.Mutex<keys.Redactor>>, sig
     }
     fn connect_t3() fails { outside.Failed } { t3.connect()? }
     fn stands(service: data.Service) -> data.ServiceRow {
+        let is_closed: bool = false
         let (state, says): (data.ServiceState, str) = match service {
             .T3 => if !is_found(.T3) { (.NeedsSetup, "T3 Code's command wasn't found (~/.t3/bin/t3).") } else {
-                match t3.link("$home/.t3") {
+                let link: t3.Link = t3.link("$home/.t3")
+                is_closed = link is .NotRunning || link is .NotConnected && !t3.answers("$home/.t3")
+                match link {
                     .Connected => (.Works, "Connected")
                     .NotConnected => (.NeedsSetup, "Clawban can see threads but can't settle or rename them until you connect it.")
                     .NotRunning => (.Refused, "Not reachable. Is T3 Code running?")
@@ -32,7 +35,7 @@ layer OwnAccounts(home: str, secrets: Shared<std.sync.Mutex<keys.Redactor>>, sig
             .Linear => if without([data.LINEAR_SIGN_IN, data.LINEAR_KEY]) is .Some(off) { off } else { by_whom(try outside.Linear.who()) }
             .Grafana => if without([data.GRAFANA_TOKEN]) is .Some(off) { off } else { by_whom(try grafana()) }
         }
-        data.ServiceRow { service, state, says: Shared.with_mutex(secrets) { mut r => r.clean(says) } }
+        data.ServiceRow { service, state, says: Shared.with_mutex(secrets) { mut r => r.clean(says) }, is_closed }
     }
     fn needs() -> outside.Needs {
         let rows: Vec<data.NeedRow> = rex.needs(secrets)

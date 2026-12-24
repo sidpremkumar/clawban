@@ -1,5 +1,5 @@
 #!/bin/bash
-# Plays play.sh with made-up facts and a script in the app's place, after usage_tests.py. No window, no focus.
+# Plays play.sh with made-up facts and a script in the app's place, after usage_tests.sh. No window, no focus.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 if ! why="$(scripts/facts.py busy)"; then echo "OK: not played, $why"; exit 0; fi

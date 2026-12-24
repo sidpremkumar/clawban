@@ -59,6 +59,18 @@ test "an issue is named by its name in any case, or by its address at Linear and
     ] { std.test.assert_eq(text, issue_named(text) ?? "", name.clone()) }
 }
 
+test "a review link of Linear's gives the title in it, however it was pasted, and nothing else does" {
+    let cases: [(str, str)] = [
+        ("https://linear.app/acme/review/plan-the-pier-0123456789ab", "plan-the-pier"), (" linear.app/acme/review/plan-the-pier-0123456789ab\n", "plan-the-pier")
+        ("https://WWW.Linear.App/acme/review/plan-the-pier-0123456789ab/files?a=1#c2", "plan-the-pier"), ("https://linear.app/acme/review/plan-the-pier", "plan-the-pier")
+        // Twelve letters that aren't all hex digits are a word of the title.
+        ("https://linear.app/acme/review/a-lighthouse12", "a-lighthouse12"), ("https://linear.app/acme/review/-0123456789ab", ""), ("https://linear.app/acme/review/", "")
+        ("https://linear.app/demo/issue/ABC-12/something", ""), ("https://github.com/o/r/pull/1", ""), ("https://linear.app.evil.example/acme/review/plan-0123456789ab", ""), ("x", ""), ("", "")
+        ("https://linear.app/acme/review/plan-0123456789ab and more", "")
+    ]
+    for (text, title) in cases { std.test.assert_eq(text, title_in_review(text) ?? "", title.clone()) }
+}
+
 test "the issues a text names are found anywhere in it, each once and in order, and a link counts for its own alone" {
     let cases: Vec<(str, Vec<str>)> = [
         ("Fix PLA-1806 please", ["PLA-1806"]), ("see https://linear.app/acme/issue/ENG-42/some-title", ["ENG-42"]), ("pla-1806 is broken", ["PLA-1806"]), ("PLA-7 then PLA-8, PLA-7", ["PLA-7", "PLA-8"])
@@ -87,4 +99,20 @@ test "an agent's pull requests say how it is, and while one isn't known the othe
     ]
     for (status, pulls, says) in cases { std.test.assert_eq(says, status.words(pulls, false), says) }
     assert AgentStatus.Missing.words([], true) == "Pane missing"
+}
+
+test "a pull request's repository is read in small letters, and a check's run only from GitHub Actions" {
+    for (url, repo) in [("https://github.com/Acme/Garden/pull/7", "acme/garden"), ("github.com/acme/garden/pull/7/files", "acme/garden"), ("https://github.com/acme/garden", ""), ("https://example.com/acme/garden/pull/7", ""), ("", "")] {
+        std.test.assert_eq(url, pull_repo(url), repo)
+    }
+    assert actions_run("https://GitHub.com/Acme/garden/actions/runs/123/job/456") == .Some(("Acme/garden", 123))
+    for url in ["https://github.com/acme/garden/actions/runs/x7", "https://github.com/acme/garden/runs/7", "https://example.com/acme/garden/actions/runs/7", ""] { assert actions_run(url).is_none() }
+}
+
+test "a row counts as merged by what its agent says, not by the pull requests that could be read" {
+    let cases: [(AgentStatus, Vec<Option<PrState>>, bool); 4] = [(.Completed, [.Some(.Merged)], true), (.Completed, [.Some(.Merged), .None], false), (.Completed, [.Some(.Merged), .Some(.Open)], false), (.Running, [.Some(.Merged)], false)]
+    for (status, pulls, merged) in cases {
+        let row = CardRow { board: base.Id { uuid: std.Uuid { hi: 1, lo: 1 } }, column: base.Id { uuid: std.Uuid { hi: 1, lo: 2 } }, id: base.Id { uuid: std.Uuid { hi: 1, lo: 3 } }, order: json.Order { value: 1.0 }, title: "Mend the pier", says: .Some(status.words(pulls, false)) }
+        assert row.is_merged() == merged
+    }
 }

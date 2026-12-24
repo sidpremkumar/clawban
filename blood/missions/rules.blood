@@ -125,22 +125,24 @@ fn site_of(boards: data.Workspace, board: u64, settings: data.Settings, seen: da
     Site { board: boards.boards[board].value, cards: boards.cards, pulls: seen.pulls, starting: seen.starting, most: data.stages_at_once(settings.missions.value.max_parallel_stages) }
 }
 
+/// Where a card is, and the mission it is in. A card may outlive its mission; then nothing holds it.
+priv fn in_mission(boards: data.Workspace, card: base.Id<base.of.Card>) -> Option<(u64, base.Id<base.of.Mission>, Found)> {
+    let at: u64 = boards.cards.find_index({ c => c.value.id == card })?
+    let id: base.Id<base.of.Mission> = boards.cards[at].value.mission_id?
+    if (try find(boards, id)) is .Ok(found) { .Some((at, id, found)) } else { .None }
+}
+
 /// Whether an agent may start on a card, for its mission's sake: asked before, and again when it has its thread, `new`, as others may
 /// have started meanwhile. One that is on the card already was let in.
 priv fn may_start(boards: data.Workspace, settings: data.Settings, seen: data.Seen, card: base.Id<base.of.Card>, new: Option<base.TextId<base.of.Thread>>, worktree: Option<bool>) fails { data.Refused } {
-    let .Some(at) = boards.cards.find_index({ c => c.value.id == card }) else { return }
+    let .Some((at, _, found)) = in_mission(boards, card) else { return }
     if new is .Some(thread) && boards.cards[at].value.agent is .Some(on) && data.same_thread(on.value.thread_id, thread) { return }
-    let .Some(id) = boards.cards[at].value.mission_id else { return }
-    // A card may outlive its mission; then nothing holds it.
-    let .Ok(found) = try find(boards, id) else { return }
     check_start(boards.missions.values_view()[found.list][found.at].value, site_of(boards, found.board, settings, seen), card, worktree)?
 }
 
 /// Whether an agent may take a card out of its mission, or into another one.
 priv fn may_leave(boards: data.Workspace, card: base.Id<base.of.Card>, to: Option<base.Id<base.of.Mission>>) fails { data.Refused } {
-    let .Some(at) = boards.cards.find_index({ c => c.value.id == card }) else { return }
-    let .Some(id) = boards.cards[at].value.mission_id else { return }
-    let .Ok(found) = try find(boards, id) else { return }
+    let .Some((_, id, found)) = in_mission(boards, card) else { return }
     if to == .Some(id) { return }
     let m: view data.Mission = boards.missions.values_view()[found.list][found.at].value
     if to.is_some() && m.phase.is_open() { fail no("That card belongs to another open mission; take it out of that one first.", m.title) }

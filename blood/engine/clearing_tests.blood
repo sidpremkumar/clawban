@@ -146,6 +146,30 @@ test "nothing goes while a file that could name it is only in iCloud, whether it
     }
 }
 
+test "nothing goes while the folder of the copies, a copy's own or the one with the drafts is only in iCloud" {
+    provide { std.sys.Host } {
+        for name in ["attachments", "attachments/$PASTED", "recovery", ".recovery.icloud"] {
+            let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let home: str = dir.join("home")?
+            copies(home, [PASTED])?
+            std.sys.write_text("$home/workspace.json", START)?
+            if name == ".recovery.icloud" { std.sys.write_text("$home/$name", "x")? }
+            let is_away: Shared<std.sync.Mutex<bool>> = Shared.new_mutex<bool>(true)
+            defer Shared.release_mutex<bool>(move is_away)
+            let now: base.Moment = base.Moment.at(std.sys.Clock.wall())
+            provide { Plain, files.InCloud("/$name", is_away) } {
+                clear_unsent(home, now, false)
+                std.test.assert_eq("$name is away", (left(home)?, std.sys.Fs.list("$home/attachments/$PASTED")?.len()), ([PASTED], 2))
+                if name.starts_with(".") { std.sys.Fs.remove("$home/$name")? }
+                Shared.with_mutex(is_away) { mut a => a = false }
+                clear_unsent(home, now, false)
+                std.test.assert_eq("$name is here", left(home)?.len(), 0)
+            }
+        }
+    }
+}
+
 test "a copy that can't be removed stays, and the others go" {
     provide { std.sys.Host, std.os.Libc } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?

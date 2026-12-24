@@ -45,6 +45,8 @@ priv struct Pane<Win, Msg> {
     /// The size the app last got `prepare` for, while nothing in it changed since.
     ready: Option<ui.Size> = .None
     under_tray: bool = false
+    /// It comes up behind the app that the user is in.
+    behind: bool = false
     /// Whether the display wakes us for each of its frames.
     ticking: bool = false
     /// How many times in a row its newest frame didn't get on screen.
@@ -73,6 +75,8 @@ pub struct Loop<A, Win, Msg> {
     priv opened: u64 = 0
     /// The last of the app's own times that was answered.
     priv looked: Option<u64> = .None
+    /// The windows that open first leave the user in the app they are in. Whatever opens later comes to the front.
+    pub is_behind: bool = false
     priv live: std.ffi.CFn<ui.LiveEventCAbi>
     priv quit: bool = false
 }
@@ -179,7 +183,7 @@ priv fn Loop.sync_windows<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clo
             l.opened += 1
             let scene = ui.Scene.open_in<Msg>(l.opened, ROOM, spec.w, spec.h)
             if l.system is .Some(is) { scene.prefer(motion_of(is)) }
-            l.panes.push(Pane { win, title: spec.title.clone(), shell: move sh, scene: move scene, under_tray: spec.under_tray })
+            l.panes.push(Pane { win, title: spec.title.clone(), shell: move sh, scene: move scene, under_tray: spec.under_tray, behind: l.is_behind && !spec.under_tray })
         }
         for p in mut l.panes {
             if p.win != win { continue }
@@ -201,6 +205,7 @@ priv fn Loop.sync_windows<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clo
             }
         }
     }
+    l.is_behind = false
 }
 
 /// Closes the windows the app no longer lists. Only `turn` may, as nothing holds a place in `panes` there.
@@ -561,7 +566,10 @@ fn Pane.frame<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, mut s
     }
     if p.wanted && !p.shown {
         if p.under_tray { Native.under_tray(p.shell.host_handle()) }
+        if p.behind { Native.stay_back(1) }
         p.shell.set_visible(true)
+        if p.behind { Native.stay_back(0) }
+        p.behind = false
         p.shown = true
     }
 }
@@ -714,10 +722,14 @@ pub fn live_frame<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.
 }
 
 /// Gives one event to the window it is for.
-priv fn Loop.route<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, i: u64, ev: ui.engine.HostEvent) needs { ui.WindowHost, Native } {
+fn Loop.route<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, i: u64, ev: ui.engine.HostEvent) needs { ui.WindowHost, Native } {
     let win = l.panes[i].win
     let quits = ev.kind == ui.engine.EV_QUIT
-    if quits && (ev.mods & ui.QUIT_APP) != 0 { return l.hear(.QuitAsked) }
+    if quits && (ev.mods & ui.QUIT_APP) != 0 {
+        l.hear(.QuitAsked)
+        if !l.quit { Native.stays() }
+        return
+    }
     if ev.kind == ui.EV_REOPEN { return l.hear(.Reopened) }
     // An event before this one may have ended the window, and the app can't draw it then.
     if l.panes[i].gone || l.seat.changed && !App.windows(l.seat.app).view_of().any({ s => s.win == win }) { return }

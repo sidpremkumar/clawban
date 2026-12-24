@@ -21,8 +21,8 @@ pub linear struct Held {
     /// Everything with it fails with `Gone` once the data folder was moved or replaced. The engine gives it to `keys.Stored` too.
     pub folder: files.Folder
     boards: Boards
-    /// What the file that `open` read looked like.
-    seen: Option<std.sys.Stat>
+    /// The hash of what `open` read.
+    opened: Option<Vec<u8>>
     /// The boards from before this process were copied, or it was tried.
     is_backed_up: bool
     /// Whether the disk keeps a note on a file. `.None` before anything showed it.
@@ -157,7 +157,7 @@ pub fn Held.take(place: Place, who: Who) -> Held needs { std.sys.Fs, files.Notes
     folder = folder.known_by(lock.0, lock.1)
     // The lock holds without the note.
     let _ = has_left_note(fd)
-    Held { fd: move fd, lock, who, place: place.clone(), folder, boards: .Closed, seen: .None, is_backed_up: false }
+    Held { fd: move fd, lock, who, place: place.clone(), folder, boards: .Closed, opened: .None, is_backed_up: false }
 }
 
 pub fn Held.release(move h: Held) needs { std.sys.Fs } {
@@ -198,7 +198,7 @@ fn Held.has_sign(h: Held) -> bool needs { std.sys.Fs } {
 /// One of the folders in the data folder, made for this user alone when it isn't there. A link in its place is refused, also later.
 /// `files.Folder` takes no name that leads out of it, and its files are this user's alone. It is ours only as long as the data folder is.
 pub fn Held.inner(h: Held, which: Inner) -> files.Folder needs { std.sys.Fs } fails { files.Failed } {
-    let name = match which { .Canvases => "canvases", .Icons => "icons", .Logs => "logs", .Digests => "digests", .Renders => "renders", .States => "rex-state", .Prompts => "rex-prompts", .Tokens => "tokens", .Attachments => "attachments", .Asks => "asks" }
+    let name = match which { .Canvases => "canvases", .Icons => "icons", .Logs => "logs", .Digests => "digests", .Renders => "renders", .States => "rex-state", .Prompts => "rex-prompts", .Tokens => "tokens", .Attachments => "attachments", .Asks => "asks", .Recovery => "recovery" }
     let path = "${h.place.path()}/$name"
     if !h.folder.is_same() { fail files.Failed { doing: .Open, name, why: .Gone } }
     files.Folder.open(path)?.known_by(h.lock.0, h.lock.1).unlinked()?
@@ -211,4 +211,6 @@ pub fn Held.inner(h: Held, which: Inner) -> files.Folder needs { std.sys.Fs } fa
     States, Prompts, Tokens
     /// Empty: Claude Code is asked in it, so that it reads no project's instructions.
     Asks
+    /// What `recover` keeps of the app: unsent text, and how it ended.
+    Recovery
 }

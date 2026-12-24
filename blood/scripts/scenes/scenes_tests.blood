@@ -266,7 +266,9 @@ test "each scene is drawn, and says what it shows" {
         let sh = ui.Window.headless(.Dark)
         let a = Seat { s: Scenes.new(.Some(SCENES[i].0), few_columns(), true) }
         let scene = ui.Scene.open<Msg>(8192, WIDTH, HEIGHT)
-        let settled = { let _ = shell.App.asks(mut a.s); settle(mut a, mut scene, mut sh) } // The worktrees ask for what they show.
+        // The worktrees ask for what they show.
+        let _ = shell.App.asks(mut a.s)
+        let settled = settle(mut a, mut scene, mut sh)
         let says = std.text.join([scene.a11y.speak(n.id) for n in scene.a11y.curr.nodes], "\n")
         if !settled || !says.contains(words[i]) { missing.push(SCENES[i].1.clone()) }
     }

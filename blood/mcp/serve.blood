@@ -80,7 +80,7 @@ fn Server.new(move listener: std.os.Fd, limits: Limits) -> (Server, engine.Hub) 
 /// Serves until the engine is gone and all that was asked by then has its answer, or the time for that is up. With `is_program` the
 /// process ends then, whatever still goes on.
 pub fn serve(move listener: std.os.Fd, folder: files.Folder, limits: Limits, is_program: bool)
-    needs { Sockets, Working, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, std.os.Libc } fails { data.Refused } {
+    needs { Sockets, Working, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, std.os.Libc, files.Notes } fails { data.Refused } {
     let (s, hub): (Server, engine.Hub) = Server.new(move listener, limits)?
     let bell: std.sys.Waker = hub.bell() catch { _ => fail data.Refused { why: "The MCP server can't wait for its calls." } }
     defer std.sys.Waker.release(move bell)
@@ -170,7 +170,7 @@ priv fn note(reason: str, asked: Request, known: data.Known) needs { Notes } {
 }
 
 priv fn Server.run(mut s: Server, mut hub: engine.Hub, folder: files.Folder, jobs: std.sync.Channel<Job>, told: std.sync.Channel<Told>)
-    needs { Sockets, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { data.Refused } {
+    needs { Sockets, std.sys.Fs, std.sys.Random, std.sys.Stdio, files.Notes } fails { data.Refused } {
     while !s.is_over() {
         let events: Vec<engine.Happened> = hub.next(s.until ?? engine.FOREVER) catch { e => fail data.Refused { why: "The MCP server can't go on: ${e.kind.message()}" } }
         for what in events {
@@ -224,8 +224,8 @@ priv fn Server.write_address(s: Server, folder: files.Folder) needs { std.sys.Fs
 
 /// Takes the file away, unless another server has written its own by now. If it stays, whoever goes by it finds nobody who can prove to
 /// be the server.
-priv fn Server.withdraw(s: Server, folder: files.Folder) needs { std.sys.Fs, std.sys.Stdio } {
-    let there: Option<Vec<u8>> = folder.load(FILE, 4_096) catch { e => return std.sys.Stdio.eprintln(e.text()) }
+priv fn Server.withdraw(s: Server, folder: files.Folder) needs { std.sys.Fs, std.sys.Stdio, files.Notes } {
+    let there: Option<Vec<u8>> = folder.load_here(FILE, 4_096) catch { e => return std.sys.Stdio.eprintln(e.text()) }
     let .Some(bytes) = there else { return }
     let address: Address = std.json.decode<Address>(std.text.from_utf8_lossy(bytes)) ?? return
     if address.token != s.token.exposed() { return }

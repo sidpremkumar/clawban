@@ -38,6 +38,8 @@ for name, n in BOARDS:
 # A case with the line "engine full" has a board with cards and missions, any other an empty one.
 FULL = os.path.join(HOME, "missions.json")
 MISSIONS = json.load(open(FULL)) if os.path.exists(FULL) else {}
+# There while T3 Code doesn't run, in a case with the line "engine closed".
+CLOSED = os.path.join(HOME, "t3-closed")
 
 
 def moving(colours, side=16):
@@ -52,7 +54,25 @@ def moving(colours, side=16):
     return out + b";"
 
 
+# The Garden of such a case: its captain drew a page and a canvas and has little room left, and its mission asks. Who sits in a seat can change,
+# and a board can go.
+seats, gone = {n: f"captain-{n}" for _, n in BOARDS}, set()
+PLAN = "<html><body><h1>The beds</h1><p>Beans in the south, kale in the north.</p></body></html>"
+def drew(title, what): return {**entry("agent", title), "body": {"Call": {"tool": "mcp", "input": "", "output": "", "drawn": what}}}
+ASKS = [
+    {"id": "00000000-0000-4000-8000-0000000000E1", "question": "Which beds first?", "context": "The south ones get the sun earlier.", "options": ["The south beds (Recommended)", "The north beds"]},
+    {"id": "00000000-0000-4000-8000-0000000000E2", "question": "Who waters them?", "options": ["The crew", "A timer"]},
+]
+BEDS = {
+    "id": "00000000-0000-4000-8000-0000000000E0", "title": "Plant the beds", "goal": "Something grows in each bed by June.", "phase": "planning", "autonomy": "pause_each_stage",
+    "canvasID": "berths", "questions": ASKS, "decisions": [], "mate": {"startedAt": "2026-03-01T09:00:00Z", "threadID": "mate-2"},
+}
 if MISSIONS:
+    talks["captain-2"] += [
+        drew("Drew the plan of the beds", {"Page": {"height": 160, "path": "/made-up/beds.html", "title": "The plan of the beds"}}), entry("agent", "That is the plan. The berths beside the garden are on a canvas."),
+        drew("Drew a canvas", {"Canvas": {"canvas": "berths"}}), entry("agent", "Both are up to date."),
+    ]
+    talks["mate-2"] = [entry("user", "Plan the beds."), entry("agent", "I ask for one decision at a time.")]
     os.makedirs(os.path.join(HOME, "icons"), exist_ok=True)
     with open(os.path.join(HOME, "icons", "lamp.gif"), "wb") as lamp: lamp.write(moving(["d03030", "3050d0"]))
 
@@ -138,7 +158,41 @@ def moved(what):
     if "Add" in what:
         for one in what["Add"]["cards"]: cards.append({"board": board_id(1), "column": one.get("column") or column_id(0), "id": card_id(60 + len(cards)), "order": len(cards) + 1, "title": one["title"]})
         return True
+    if "Delete" in what:
+        cards[:] = [c for c in cards if c["id"] != what["Delete"]["card"]]
+        return True
     return False
+
+
+def reviewed(edit):
+    """What the user does with the queue of the review board."""
+    review = pulls["board"]["review"]
+    for name, key in [("Selected", "selected"), ("ShowsKanban", "showsKanban"), ("ChatHidden", "chatHidden"), ("CollapsedRepos", "collapsedRepos")]:
+        if name in edit: review[key] = edit[name]
+    if "Seen" in edit: review.setdefault("seen", {}).update({one: ago(0) for one in edit["Seen"]["pulls"]})
+
+
+def changes(command):
+    """What else a command changes, and the pages that are new after it."""
+    on_board = command.get("Board", {})
+    if "Delete" in on_board:
+        gone.add(on_board["Delete"]["board"])
+        return ["Boards"]
+    if "Review" in on_board and pulls:
+        reviewed(on_board["Review"]["edit"])
+        return [of("Board", pulls["board"]["id"])]
+    if "Replace" in command.get("Crew", {}):
+        n = next(n for _, n in BOARDS if board_id(n) == command["Crew"]["Replace"]["board"])
+        seats[n] = f"captain-{n}-next"
+        talks[seats[n]] = [entry("agent", "I have the notes of the captain before me.")]
+        return [of("Board", board_id(n)), "Boards"]
+    if "Answer" in command.get("Mission", {}):
+        said = command["Mission"]["Answer"]
+        one = next(q for q in ASKS if q["id"] == said["question"])
+        ASKS.remove(one)
+        BEDS["decisions"].append({"answer": said["answer"], "answeredAt": ago(0), "number": len(BEDS["decisions"]) + 1, "question": one["question"]})
+        return [of("Missions", board_id(2))]
+    return []
 
 
 # As the user has them. The menu has Dark and Light only for a theme with both: not while it follows T3 Code's, and not for Clawban Classic.
@@ -166,23 +220,24 @@ def pull_page(read):
 
 def page(read, more=()):
     if read == "Boards":
-        return of("Boards", {"boards": [{"id": board_id(n), "name": name, "symbol": "tray", "open": n, **({"icon": {"image": {"fileName": "lamp.gif"}}} if MISSIONS and n == 2 else {})} for name, n in BOARDS] + list(more)})
+        return of("Boards", {"boards": [{"id": board_id(n), "name": name, "symbol": "tray", "open": n, **({"icon": {"image": {"fileName": "lamp.gif"}}} if MISSIONS and n == 2 else {})} for name, n in BOARDS if board_id(n) not in gone] + list(more)})
     if "Board" in read:
         for name, n in BOARDS:
-            if read["Board"] == board_id(n):
-                captain = {"startedAt": "2026-03-01T09:00:00Z", "threadID": f"captain-{n}"}
-                return of("Board", {"board": {"id": board_id(n), "name": name, "createdAt": "2026-03-01T09:00:00Z", "sortOrder": n, "columns": [{"id": column_id(i), "name": c, "role": role, **more} for i, (c, role, more) in enumerate(COLUMNS)] if MISSIONS and n == 1 else [], "captain": captain, "crewMessages": CREW if MISSIONS and n == 1 else []}, "cards": cards if n == 1 else []})
+            if read["Board"] == board_id(n) and read["Board"] not in gone:
+                captain = {"startedAt": "2026-03-01T09:00:00Z", "threadID": seats[n]}
+                return of("Board", {"board": {"id": board_id(n), "name": name, "createdAt": "2026-03-01T09:00:00Z", "sortOrder": n, "columns": [{"id": column_id(i), "name": c, "role": role, **more} for i, (c, role, more) in enumerate(COLUMNS)] if MISSIONS and n == 1 else [], "captain": captain, "localCanvases": CANVASES[1:] if MISSIONS and n == 2 else [], "crewMessages": CREW if MISSIONS and n == 1 else []}, "cards": cards if n == 1 else []})
     if "Chat" in read and read["Chat"]["thread"] in talks:
         what = read["Chat"]
         items = talks[what["thread"]]
         if what.get("before"):
             items = items[:[i["id"] for i in items].index(what["before"])]
         thread = {"id": what["thread"], "runtime": "t3", "status": "idle", "title": "Captain" if what["thread"].startswith("captain") else "Review"}
-        return of("Chat", {"items": items[-what["most"]:], "more": len(items) > what["most"], "thread": thread})
+        full = {"filled": {"tokens": 172_000, "limit": 200_000, "exact": True}} if MISSIONS and what["thread"] == "captain-2" else {}
+        return of("Chat", {"items": items[-what["most"]:], "more": len(items) > what["most"], "thread": thread, **full})
     if "Card" in read:
         row = next((c for c in cards if c["id"] == read["Card"]), None)
         return row and of("Card", card_page(row))
-    if "Canvases" in read: return of("Canvases", {"canvases": [{"canvas": c} for c in CANVASES] if MISSIONS and read["Canvases"]["board"] == board_id(1) else []})
+    if "Canvases" in read: return of("Canvases", {"canvases": [{"canvas": c} for c in (CANVASES if read["Canvases"]["board"] == board_id(1) else CANVASES[1:])] if MISSIONS else []})
     if "Canvas" in read:
         one = next((c for c in CANVASES if c["id"] == read["Canvas"]["canvas"]), None)
         return one and of("Canvas", {"canvas": one, "html": HTML if one is DRAWN else BERTHS})
@@ -190,10 +245,12 @@ def page(read, more=()):
     if "Names" in read: return of("Own", of("Names", {}))
     if "Sessions" in read: return of("Own", of("Sessions", {}))
     if "Inbox" in read: return of("Inbox", INBOX if MISSIONS and read["Inbox"] in (None, board_id(1)) else [])
-    if "Missions" in read: return of("Missions", MISSIONS if read["Missions"] == board_id(1) else {})
-    if read == "Connections": return of("Connections", {"rows": SERVICES if MISSIONS else []})
+    if "Missions" in read: return of("Missions", MISSIONS if read["Missions"] == board_id(1) else {"missions": [{"done": 0, "mission": BEDS}]} if MISSIONS else {})
+    if "Drawn" in read: return of("Own", of("Drawn", PLAN))
+    if read == "Connections": return of("Connections", {"rows": SERVICES if MISSIONS else [], "t3": "Closed" if os.path.exists(CLOSED) else "Fine"})
     if read == "Settings": return of("Settings", {"settings": settings, "services": SERVICES if MISSIONS else []})
     if read == "Before": return of("Own", of("Before", {}))
+    if read == "Health": return of("Health", [])
     return of("Bridge", []) if read == "Bridge" else None
 
 
@@ -207,6 +264,7 @@ def says(thread, by, text):
 def answer(call, gone):
     if "Read" in call:
         found = pull_page(call["Read"]) if pulls else page(call["Read"])
+        if not found and "Card" in call["Read"]: return of("Refused", {"why": "That card no longer exists."})
         return of("Page", found) if found else of("Refused", {"why": "The made-up engine doesn't have " + json.dumps(call["Read"])[:200]})
     if "News" in call:
         what, until = call["News"], time.monotonic() + call["News"]["wait_ms"] / 1000
@@ -223,6 +281,13 @@ def answer(call, gone):
         if change in seen: return DID
         seen.add(change)
         if "Reread" in command.get("App", {}): away[0] = not away[0]
+        if command.get("App", {}).get("T3", {}).get("opens") and os.path.exists(CLOSED):
+            # Nothing opens for real. It takes a moment, so that there is a picture of the wait.
+            time.sleep(1)
+            os.unlink(CLOSED)
+            with news:
+                events.append(of("Changed", "Connections"))
+                news.notify_all()
         on_pull = command.get("Pull", {}).get("Act", {}).get("act", {})
         if "Run" in on_pull: return of("Did", {"made": [], "notes": ["Staged at https://stage.example.com/37"]})
         # GitHub takes nothing here, so what a page says then can be seen.
@@ -235,6 +300,9 @@ def answer(call, gone):
                 news.notify_all()
             if "Card" in command and moved(command["Card"]):
                 events.append(of("Changed", of("Board", board_id(1))))
+                news.notify_all()
+            for topic in changes(command):
+                events.append(of("Changed", topic))
                 news.notify_all()
         if "Send" in sent:
             thread, text = sent["Send"]["thread"], sent["Send"]["text"]

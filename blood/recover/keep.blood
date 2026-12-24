@@ -25,6 +25,8 @@ pub struct Work {
     pub missions: str = ""
     /// What was written about a pull request, the same way.
     pub pulls: str = ""
+    /// A sentence about what the engine wasn't heard to have done when the app quit. The first save of the next start takes it away.
+    pub left: str = ""
 }
 
 @derive(Eq, Show)
@@ -101,6 +103,9 @@ pub fn Keep.save(mut k: Keep, move work: Work) -> bool needs { std.sys.Fs, std.s
     k.saved = move work
     true
 }
+
+/// [[Work.left]], beside what was saved last.
+pub fn Keep.leaves(mut k: Keep, left: str) -> bool needs { std.sys.Fs, std.sys.Random, files.Notes } { k.save(Work { left: left.clone(), ..k.saved.clone() }) }
 
 /// When the app stopped by a fault, the oldest first.
 fn Keep.faults(k: Keep) -> Vec<base.Moment> needs { std.sys.Fs, files.Notes } { std.json.decode<Vec<base.Moment>>(k.get("faults.json")) ?? [] }
