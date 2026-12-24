@@ -17,7 +17,7 @@ priv fn draw_question(mut v: ui.View<In>, s: Screen, m: data.Mission, q: data.Qu
             kit.row_name(mut v, "${m.title} asks", 1.0, t.strong(mut v, .Meta, .Text))
             kit.button(mut v, "open", "Open mission", kit.ButtonLook { kind: .Bare, tip: "Its own tab, to talk it through with its mate" }, t, .Tab { mission: .Some(id) })
         } }
-        sum(mut v, "tag", decision_tag(m, q), if own || of == 1 { "" } else { "1 of $of" }, .TextFaint, t)
+        sum(mut v, "tag", s.inside(), decision_tag(m, q), if own || of == 1 { "" } else { "1 of $of" }, .TextFaint, t)
         v.text_box("question", q.question, .Fill, .Hug, t.words(mut v, .Title, .Text))
         let background = q.context ?? ""
         if background.trim() != "" { kit.long_text(mut v, "background", background, kit.LongLook { open: s.own[o].asked[a].open, role: .Meta }, t, .Background { mission: id, question: q.id }) }
