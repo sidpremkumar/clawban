@@ -9,7 +9,7 @@ priv const NOTHING: str = "Nothing on the message board yet. Each mission's mate
 fn Inbox.crew_room(s: Inbox) -> f32 { std.num.max(std.num.min(s.wide - 2.0 * PAD, WIDE), 0.0) }
 
 fn draw_crew(mut v: ui.View<In>, s: Inbox, t: kit.Theme) {
-    kit.scroll(mut v, "messages", "Message board", s.crew.scroll, kit.ScrollLook { bars: s.bars }, t, { what => In.Crew { what: .List { what } } }) { mut v, i =>
+    kit.scroll(mut v, "messages", "Message board", s.crew.scroll, kit.ScrollLook {}, t, { what => In.Crew { what: .List { what } } }) { mut v, i =>
         let one = s.crew.at_line(i)
         let key = if one is .Some(it) { message_key(it) } else { "head" }
         v.row(key, ui.Box { justify: .Center, pad: ui.Insets { left: 12.0, right: 12.0, top: if i == 0 { 12.0 } else { 0.0 }, bottom: 10.0 } }) { mut v =>

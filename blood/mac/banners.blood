@@ -10,7 +10,7 @@ fn uses_of(board: data.Board) -> Uses {
     Uses { t3, rex, is_first: !t3 && !rex && board.linear is .None && board.name == data.FIRST_BOARD }
 }
 
-@derive(Copy, Eq) enum BannerDo { OpenRex, EnableRex, Dismiss, OpenOlder, CloseOlder, OpenTroubles, CloseTroubles, StartNormally }
+@derive(Copy, Eq) enum BannerDo { OpenRex, EnableRex, Dismiss, OpenOlder, CloseOlder, OpenTroubles, CloseTroubles, StartNormally, CloseLanding }
 
 @derive(Eq) struct Banner {
     id: str, says: str, icon: str, tone: kit.Tone = .Amber
@@ -64,6 +64,7 @@ fn Window.heed_banner(mut w: Window, does: BannerDo) {
         .CloseOlder => w.act(.Crew(.FromBefore(.Close)))
         .OpenTroubles => w.prefs.to = .Some("diagnostics")
         .CloseTroubles => w.read_troubles = w.troubles.clone()
+        .CloseLanding => w.landed = .None
         // Until the next engine says how it was started.
         .StartNormally => {
             w.quiet = ""
@@ -77,6 +78,7 @@ fn Window.heed_banner(mut w: Window, does: BannerDo) {
 }
 
 fn draw_banners(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    if w.landing() is .Some(b) { draw_banner(b, t, mut v) }
     for b in w.banners() { draw_banner(b, t, mut v) }
 }
 

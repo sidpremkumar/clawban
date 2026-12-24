@@ -30,7 +30,6 @@ pub struct Offers {
     names: Vec<Offer> = []
     /// How many more names there are than those that came.
     left_out: u32 = 0
-    pub bars: kit.Bars = .WhenScrolling
     skills: Vec<Offer> = []
     listed: Vec<Offer> = []
     /// Which of them has the light.
@@ -213,7 +212,7 @@ pub fn Offers.draw<Msg: std.Clone>(o: Offers, key: str, most: f32, t: kit.Theme,
     v.col(key, ui.Box { w: .Fill, h: kit.pt(high), pad: ui.Insets.all(ROOM), style: v.style(frame) }) { mut v =>
         let label = if is_skills { "Skills" } else { "Mentions" }
         v.describe(0, label)
-        kit.scroll(mut v, "list", label, o.list, kit.ScrollLook { bars: o.bars, inside: true }, t, { what => wrap(.Scroll { what }) }) { mut v, i => o.draw_offer(i, row, t, mut v, wrap) }
+        kit.scroll(mut v, "list", label, o.list, kit.ScrollLook { inside: true }, t, { what => wrap(.Scroll { what }) }) { mut v, i => o.draw_offer(i, row, t, mut v, wrap) }
         if !more.is_empty() { v.row("more", ui.Box { w: .Fill, h: kit.pt(row), align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v => kit.one_line(mut v, "words", more, t.words(mut v, .Meta, .TextDim)) } }
     }
 }

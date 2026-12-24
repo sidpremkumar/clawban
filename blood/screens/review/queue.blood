@@ -120,7 +120,6 @@ pub fn Queue.show(mut s: Queue, page: data.BoardPage) {
     let picked: str = if review.value.selected is .Some(pr) { name_of(pr.value) } else { "" }
     if s.board != .Some(page.board.id) {
         let fresh = Queue { now: s.now, zone_minutes: s.zone_minutes, bots: s.bots.clone(), form: s.form.clone(), board: .Some(page.board.id), on: picked.clone(), ..Queue.new(s.at, s.above) }
-        fresh.find.rows.bars = s.find.rows.bars
         fresh.outs = std.mem.replace(mut s.outs, [])
         s = move fresh
     } else if s.picks.view_of().find_index({ one => one == picked }) is .Some(i) { s.picks = [one.clone() for one in s.picks[i + 1..]] } else if s.picks.is_empty() { s.on = picked }
@@ -438,4 +437,3 @@ pub fn Queue.measured<Msg>(mut s: Queue, w: ui.Scene<Msg>, now_ns: u64) -> bool 
     s.layers.measured(w, now_ns) || again
 }
 pub fn Queue.next_due(s: Queue) -> Option<u64> { s.layers.next_due() }
-pub fn Queue.set_bars(mut s: Queue, bars: kit.Bars) { s.find.rows.bars = bars }
