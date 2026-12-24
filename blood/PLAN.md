@@ -113,7 +113,7 @@ engine's side of the settings, `engine/settings.blood` and `engine/checking.bloo
 - Tests are `*_tests.blood`, `*Tests.swift` and `blood/scripts/`. In `blood/proofs/`, a script that only starts, checks or pictures a proof
   counts as a test too: `scripts/`, `tests/`, `proof.*`, `drive.*` and `check-*`. Code that is part of a proof's app, or that the real app will
   take over, is product.
-- `blood/scripts/store/check.sh` and its Rust program use the crates in `rust/`, so step 12 removes that part with `rust/`. The same goes for
+- `blood/scripts/store/check.sh` has its boards in `samples/`. Only its Rust program uses the crates in `rust/`, so step 12 removes that part with `rust/`; until then the check names what it can't run. The same goes for
   `blood/scripts/engine/trial/back.py`, which reads made-up boards with the older store.
 - Step 12 removes `blood/proofs/`, so `blood/scripts/facts.py lines` also prints the total without it. Beside the lines of product it prints
   their characters. Those have no limit: they show whether code got shorter or only denser.
