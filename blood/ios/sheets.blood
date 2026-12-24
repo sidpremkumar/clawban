@@ -3,11 +3,18 @@ namespace ios
 
 @derive(Copy, Eq, Show) pub enum Sheet { Boards, Settings }
 
-priv fn sheet_id(at: ui.Id) -> ui.Id { at.child("sheet") }
+pub fn sheet_id(at: ui.Id) -> ui.Id { at.child("sheet") }
 priv fn Sheet.title(s: Sheet) -> str { match s { .Boards => "Switch board", .Settings => "Settings" } }
 
 /// Something lies over the screen, so that nothing of UIKit's may stand there.
 fn Phone.is_covered(p: Phone, w: ui.Scene<In>) -> bool { p.sheet.is_some() || kit.is_there(w, p.at.child("asks").child("over")) }
+
+/// Whether that place is on the title of the sheet in front, whichever that is: there a finger pulls the sheet away.
+pub fn is_on_title(w: ui.Scene<In>, x: f32, y: f32) -> bool {
+    let front = ui.Id.none()
+    for id in w.slab.v.decl.id { if w.a11y.node(id) is .Some(sem) && sem.role is .Dialog { front = id } }
+    w.rect_of(front.child("head")) is .Some(r) && r.contains(x, y)
+}
 
 fn Phone.measured_sheet(mut p: Phone, w: ui.Scene<In>) -> bool { p.sheet.is_some() && p.found.measured(w, kit.sheet_list(sheet_id(p.at))) }
 

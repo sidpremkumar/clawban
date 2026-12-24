@@ -95,18 +95,22 @@ test "a file that says nothing, a folder that can't be made and one that is gone
         std.sys.Fs.create_dir_mode(AT, 448)?
         let bad: Vec<Vec<u8>> = [std.bytes.of_str(text) for text in ["", "{", "[]", "{\"drafts\":[{\"to\":1}]}", "{\"drafts\":[{\"to\":\"a\",\"text\":\"b\"}],\"tray\":\"{\"}"]]
         bad.push([0xffu8, 0xfe, 0x7b])
-        for bytes in bad {
+        for i in 0..bad.len() {
             let f = files.Folder.open(AT)?
-            f.save("unsent-1.json", bytes.clone())?
-            let h = Host.open(AT, 0)
-            assert h.phone.drafts.is_empty() && h.phone.trouble == UNREADABLE
-            // It stays on the disk as it is, whatever is typed, sent or fails.
+            f.save("unsent-1.json", bad[i].clone())?
+            // It is said once, whether the app comes from a fault or not, and then the file has a name of its own.
+            let h = Host.open(AT, (i % 2).to_u32())
+            assert h.phone.drafts.is_empty() && h.phone.trouble == UNREADABLE && !std.sys.Fs.exists("$AT/unsent-1.json")?
             for typed in [true, false] {
                 h.phone.drafts = [drafted("a", "one") for _ in 0..1 if typed]
-                assert h.save() && f.load("unsent-1.json", 1000)? == .Some(bytes.clone())
+                assert h.save()
             }
-            for faults in [1u32, 2] { assert Host.open(AT, faults).phone.drafts.is_empty() }
-            assert f.load("unsent-1.json", 1000)? == .Some(bytes.clone())
+            for faults in [0u32, 1, 2] {
+                let again = Host.open(AT, faults)
+                assert again.phone.drafts.is_empty() && again.phone.trouble == ""
+            }
+            // None of them takes the place of another.
+            for n in 0..i + 1 { assert f.load("damaged-${n + 1}.json", 1000)? == .Some(bad[n].clone()) }
         }
         let nowhere = Host.open("", 0)
         nowhere.phone.drafts = [drafted("a", "one")]
@@ -199,5 +203,27 @@ test "a swipe that starts on a field scrolls the list" {
         for n in 0..5u64 { let _ = h.event(0, ui.engine.HostEvent { kind: ui.engine.EV_SCROLL, mods: ui.engine.WHEEL_PRECISE, a: 0, b: -40 * 16, t_ns: 30 + n }, true) }
         for n in 0..3u64 { let _ = h.turn(0, 50 + n) }
         assert at.h > 0.0 && at.y - (h.surface.window.rect_of(field) ?? ui.Rect.zero()).y > 150.0
+    }
+}
+
+test "a sheet that is pulled down at its title goes, once, and what is under it stays where it is" {
+    provide { ui.WindowHost, std.sys.Clock.Test } {
+        // Where the finger begins, how far it goes in each step, and whether the sheet is gone then.
+        for (on_title, steps, gone) in [(true, [50i32, 50, 50], true), (true, [30i32, 30, -30], false), (true, [-50i32, -50, 60], false), (false, [50i32, 50, 50], false)] {
+            let h = Host.new()
+            h.phone.place = .Inbox
+            let _ = h.event(0, ui.engine.HostEvent { kind: ui.engine.EV_RESIZE, mods: 0, a: 402 * 16, b: 874 * 16, t_ns: 1 }, true)
+            h.phone.on(.Sheet { which: .Some(.Boards) }, mut ui.Cmds.new<ios.In>())
+            for n in 0..6u64 { let _ = h.turn(0, 2 + n) }
+            let title = h.surface.window.rect_of(kit.panel_id(ios.sheet_id(h.phone.at)).child("head")) ?? ui.Rect.zero()
+            assert title.h >= 44.0
+            let (a, b) = (((title.x + 60.0) * 16.0).to_i32(), ((title.y + title.h / 2.0 + (if on_title { 0.0 } else { 200.0 })) * 16.0).to_i32())
+            for (kind, a, b) in [(ui.engine.EV_DOWN, a, b), (ui.engine.EV_BLUR, 0, 0), (ui.engine.EV_MOVE, a, b)] { let _ = h.event(0, ui.engine.HostEvent { kind, mods: 0, a, b, t_ns: 20 }, true) }
+            for by in steps { let _ = h.event(0, ui.engine.HostEvent { kind: ui.engine.EV_SCROLL, mods: ui.engine.WHEEL_PRECISE, a: 0, b: by * 16, t_ns: 30 }, true) }
+            assert h.phone.sheet.is_none() == gone && h.phone.place == .Inbox
+            // The next finger scrolls again.
+            let _ = h.event(0, ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: 0, a: 100 * 16, b: 5 * 16, t_ns: 40 }, true)
+            assert h.pull.is_none()
+        }
     }
 }
