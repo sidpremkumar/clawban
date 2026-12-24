@@ -12,7 +12,7 @@ priv fn Window.has_hex(w: Window) -> bool { w.prefs.page is .Some((page, _)) && 
 priv fn Window.dictates(mut w: Window, what: data.Dictate) { w.act(.App(.Dictate { what })) }
 
 /// Whether the user has that box before them, with its buttons.
-priv fn Window.sees_box(w: Window, box: VoiceBox) -> bool {
+priv fn Window.has_voice_box(w: Window, box: VoiceBox) -> bool {
     if !w.is_open { return false }
     match box {
         .Chat(key) => w.chats.screen.talks[w.chats.screen.now].key == key && w.chats.screen.has_box() && w.shows_drawn() && (w.pull_talk().is_some() || w.panel.is_on() && w.panel.inside() is .Talk(_))
@@ -23,7 +23,7 @@ priv fn Window.sees_box(w: Window, box: VoiceBox) -> bool {
 /// The user pressed the microphone at that box, or what gives the dictation up.
 fn Window.speaks(mut w: Window, box: VoiceBox, what: kit.composer.VoicePress) {
     let .Some(one) = w.speaking.clone() else {
-        if what == .Cancel || !w.has_hex() || !w.sees_box(box) { return }
+        if what == .Cancel || !w.has_hex() || !w.has_voice_box(box) { return }
         w.dictates(.Start)
         w.speaking = .Some(Speaking { box: box.clone(), step: .Starts, n: w.count })
         return
@@ -71,7 +71,7 @@ priv fn Window.writes(mut w: Window, box: VoiceBox, text: str) {
 
 /// After each message.
 fn Window.heed_voice(mut w: Window) {
-    if w.speaking is .Some(one) && !one.is_left && (!w.has_hex() || !w.sees_box(one.box)) { w.stops_speaking() }
+    if w.speaking is .Some(one) && !one.is_left && (!w.has_hex() || !w.has_voice_box(one.box)) { w.stops_speaking() }
     let (is_on, one) = (w.has_hex(), w.speaking.clone())
     w.chats.screen.voice = voice_in(is_on, one, .Chat(w.chats.screen.talks[w.chats.screen.now].key.clone()))
     for s in mut w.making.session { s.voice = voice_in(is_on, one, .Session(s.card)) }
