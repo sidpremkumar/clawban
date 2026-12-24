@@ -139,3 +139,29 @@ test "an address from a card's page opens only if it is one of the web" {
     r.hear(.Minute)
     assert [url.clone() for ask in shell.App.asks(mut r.a) if ask is .OpenWeb { url }] == ["https://example.com/pull/1"]
 }
+
+test "syncing from the menu bar shows on the board, and a second press starts no other" {
+    let r = on_board()
+    r.page(.Connections(data.Connections { rows: [data.ServiceRow { service: .Linear, state: .Works }] }))
+    assert r.a.window.cards.screen.can_sync
+    let page = harbour()
+    page.board.linear = .Some(json.keep(data.LinearLink { team_id: base.TextId { text: "t" }, team_key: "HRB", team_name: "Harbour" }))
+    r.shows(page)
+    r.hear(.Do { it: .SyncLinear })
+    r.hear(.Do { it: .SyncLinear })
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .Board(.Sync { board: number(1) }) && r.a.window.cards.screen.next.syncing
+    r.came(.Ended { n: sent[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+    assert !r.a.window.cards.screen.next.syncing
+    r.page(.Connections(data.Connections { rows: [data.ServiceRow { service: .Linear, state: .Off }] }))
+    assert !r.a.window.cards.screen.can_sync
+}
+
+test "a link in the sidebar opens only in the browser" {
+    let r = on_board()
+    let _ = r.commands()
+    for (url, opens) in [("https://linear.app/harbour", true), ("clawban://board/${number<base.of.Board>(2).text()}", false), ("file:///etc/hosts", false)] {
+        r.hear(.Side { what: .Browse { url: url.clone() } })
+        assert r.opened() == (if opens { [url.clone()] } else { [] }) && r.a.window.side.on == .Board(number(1))
+    }
+}

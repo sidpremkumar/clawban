@@ -84,8 +84,13 @@ test "a missing list of models is said, but not to who has Rex alone" {
     r.settle()
     assert r.says().contains("T3 Code has no models.")
     all.rex.value.enabled = true
-    r.revision += 1
-    r.a.s.show(data.SettingsPage { settings: all, services: [data.ServiceRow { service: .T3, state: .Off }] }, r.revision)
-    r.settle()
-    assert !r.says().contains("T3 Code has no models.")
+    // Before the first look nobody knows whether T3 Code is there, and afterwards it "needs setup" on every Mac without a token.
+    for (is_known, has_t3, state) in [(false, false, data.ServiceState.Unchecked), (true, false, .NeedsSetup), (true, true, .NeedsSetup)] {
+        let page = data.SettingsPage { settings: all.clone(), services: [data.ServiceRow { service: .T3, state }] }
+        if is_known { page.ready.insert(data.T3_APP.clone(), has_t3) }
+        r.revision += 1
+        r.a.s.show(page, r.revision)
+        r.settle()
+        assert r.says().contains("T3 Code has no models.") == (!is_known || has_t3)
+    }
 }

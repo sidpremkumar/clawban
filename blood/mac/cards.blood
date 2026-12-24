@@ -4,7 +4,7 @@ namespace mac
 
 /// What the board is told besides its page.
 @derive(Eq) priv struct Given {
-    at: base.Moment, zone: base.Span, inbox: u64, open: bool, runtime: data.Runtime, themed: u64
+    at: base.Moment, zone: base.Span, inbox: u64, open: bool, can_sync: bool, runtime: data.Runtime, themed: u64
     mission: Option<data.MissionRow>, look: data.SettingsAppearance
 }
 
@@ -73,6 +73,11 @@ fn Mac.new_card(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     if a.window.page is .None { a.show(kit.Toast { mood: .Info, title: "Open a board first.", key: "later" }, mut cmds) } else { a.ask_cards(mut cmds) { mut w, mut asked => w.cards.screen.new_card(mut asked) } }
 }
 
+/// From the menu bar. The board's screen shows that it goes on and starts no second one, but it may not have its page yet.
+fn Mac.sync(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
+    if a.window.page is .Some(_) { a.on_cards(.Option(.Sync), mut cmds) } else if a.window.board() is .Some(row) { a.window.act(.Board(.Sync { board: row.id })) }
+}
+
 /// What the engine's threads brought for the board's own questions. Whoever keeps the window says why something failed.
 fn Mac.cards_came(mut a: Mac, came: Came, mut cmds: ui.Cmds<Msg>) {
     match came {
@@ -99,7 +104,7 @@ fn Window.show_cards(mut w: Window, mut asked: ui.Cmds<screens.board.In>) {
     }
     let mission: Option<data.MissionRow> = .None
     if w.panel.left.filter_mission is .Some(id) && w.missions.page is .Some(them) { mission = them.missions.find({ one => one.mission.id == id }) }
-    let given = Given { at: w.side.now, zone: w.cards.zone, inbox: w.panel.inbox, open: w.panel.left.open, runtime: w.cards.runtime, themed: w.cards.themed, mission, look: w.cards.look.clone() }
+    let given = Given { at: w.side.now, zone: w.cards.zone, inbox: w.panel.inbox, open: w.panel.left.open, can_sync: w.side.can_sync, runtime: w.cards.runtime, themed: w.cards.themed, mission, look: w.cards.look.clone() }
     let is_other = w.cards.given != .Some(given.clone())
     if is_other {
         w.cards.screen.site.now = screens.board.Now { at: given.at, zone: given.zone }
@@ -107,6 +112,7 @@ fn Window.show_cards(mut w: Window, mut asked: ui.Cmds<screens.board.In>) {
         w.cards.screen.site.look = given.look.clone()
         w.cards.screen.inbox = given.inbox
         w.cards.screen.captain_open = given.open
+        w.cards.screen.can_sync = given.can_sync
         w.cards.screen.runtime = given.runtime
     }
     w.cards.screen.show(page, revision, mut asked)
@@ -134,8 +140,7 @@ priv fn Window.heed_card(mut w: Window, out: screens.board.Out) -> str {
             w.cards.asked.push((w.count, n))
         }
         .Fresh { n } => if w.on is .Some(board) { w.orders.push(.Fresh { n, read: .Board(board) }) }
-        // A page of the board named it, so nothing but a web address counts.
-        .Browse { url } | .Pull { url, .. } => if base.is_web(url) { w.press_link(url) }
+        .Browse { url } | .Pull { url, .. } => w.open_web(url)
         .Copy { text } => w.chats.asks.push(.Copy { text: text.clone() })
         .Menu { .. } => w.cards.screen.outs.push(out.clone())
         .Say { text } => w.chats.asks.push(.Say { text: text.clone() })
@@ -172,9 +177,9 @@ priv fn Window.goes(mut w: Window, to: screens.board.Goes) -> str {
     ""
 }
 
-/// When the missions or the board have something to show by themselves.
+/// When a screen has something to show by itself.
 fn Window.next_due(w: Window) -> Option<u64> {
-    sooner(if w.has_missions() { w.missions.screen.next_due() } else { .None }, if w.page is .Some(_) { w.cards.screen.board.next_due() } else { .None })
+    sooner(w.inbox.screen.next_due(), sooner(if w.has_missions() { w.missions.screen.next_due() } else { .None }, if w.page is .Some(_) { w.cards.screen.board.next_due() } else { .None }))
 }
 
 /// The first to come of two times.

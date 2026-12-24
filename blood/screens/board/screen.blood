@@ -47,6 +47,8 @@ pub struct Screen {
     /// How many of the inbox's items wait for the user.
     pub inbox: u64 = 0
     pub captain_open: bool = false
+    /// Linear is connected.
+    pub can_sync: bool = false
     /// Where agents start on a board that says nothing of it.
     pub runtime: data.Runtime = .T3
     pub board: board.Board, pub next: board.NextBar, pub list: board.List
@@ -484,7 +486,7 @@ fn Screen.apps(s: Screen) -> Vec<str> {
 priv fn Screen.options(s: Screen) -> board.Options {
     let .Some(page) = s.page else { return board.Options {} }
     board.Options {
-        shows_done: s.site.shows_done, review: page.board.review.is_some(), linear: page.board.linear.is_some(), syncing: s.is_syncing(), can_sync: true
+        shows_done: s.site.shows_done, review: page.board.review.is_some(), linear: page.board.linear.is_some(), syncing: s.is_syncing(), can_sync: s.can_sync
         opens_linear: s.team_page().is_some(), due_today: page.board.due_today.is_some(), captains_canvas: page.main_canvas.is_some()
         canvases: [board.LinkedCanvas { id: c.value.id.text.clone(), title: c.value.title.clone() } for c in page.board.linked_canvases]
     }
