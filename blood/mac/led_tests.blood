@@ -38,6 +38,8 @@ test "a sheet stays with what is in it, and so does a secret that is typed: the 
             if way == 1 { r.a.window.making.card = .Some(number(77)) }
             r.hear(.Do { it: if way == 1 { .NewTask } else { .NewBoard } })
         }
+        // They are in another app by now.
+        r.hear(.Front { is: false })
         let _ = r.commands()
         assert r.is_led(2) && r.a.window.side.on == .Board(number(1)) && r.says("An agent wants to show you something.")
         assert r.commands().is_empty()
@@ -47,7 +49,8 @@ test "a sheet stays with what is in it, and so does a secret that is typed: the 
             let sent = r.commands()
             assert sent.len() == 1 && sent[0].1 is .Agent(.Answer { text, .. }) && text == .Some("made-up-key")
         } else if way == 3 { assert r.a.window.prefs.is_open() } else if way == 4 { assert r.a.window.finds.is_open() } else { assert r.a.window.making.session.len() + r.a.window.making.form.len() == 1 }
-        r.press("Show")
+        // The search has a "Show on Board" of its own.
+        r.press("Show,")
         assert r.a.window.side.on == .Board(number(2)) && !r.a.window.prefs.is_open() && !r.says("An agent wants to show you something.")
     }
 }

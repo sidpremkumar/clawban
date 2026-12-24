@@ -42,6 +42,8 @@ pub struct Owner {
     not_before: base.Moment = base.Moment { ms: 0 }
     /// Captains, minions and mates that are being started, or couldn't be.
     starts: Vec<Begun> = []
+    /// The review chats that are being started, by their boards and keys.
+    chats: Vec<(base.Id<base.of.Board>, str)> = []
     /// What is on its way to Linear: a board and a card for each push without an answer.
     pushes: Vec<(base.Id<base.of.Board>, base.Id<base.of.Card>)> = []
     /// How the services stood when somebody asked them last, and which secrets there are. In memory only.
@@ -52,6 +54,8 @@ pub struct Owner {
     heard: Vec<Heard> = []
     /// The user's projects in Linear, as its loop said them last. In memory only.
     projects: Vec<data.Named> = []
+    /// The board whose pull requests the user had looked at last with Refresh. In memory only.
+    looked: Option<(base.Id<base.of.Board>, base.Moment)> = .None
     /// The lists of pull requests that were read last. In memory only.
     lists: Vec<Listed> = []
     /// Everybody's threads as a search read them last. In memory only.
@@ -261,7 +265,7 @@ priv fn make(home: str, mut kept: json.Kept<data.Workspace>, settings: data.Sett
         // The rules allowed it, else it wouldn't follow.
         let command: data.Command = if i > 0 && wanted(todo[i]) is .Some((board, path)) { moves.picture(board, path)? } else { todo[i].clone() }
         // It would be remembered with the change, and nobody but the app knows it anyway.
-        if command is .App(.Look { .. }) { fail data.Refused { why: "Only the app says what the user looks at." } }
+        if command is .App(.Look { .. } | .Reread { .. }) { fail data.Refused { why: "Only the app says what the user looks at." } }
         if i == 0 && command is .App(what) {
             if ask.by != .User { fail data.Refused { why: ONLY_THE_USER } }
             if !is_built(what) { fail data.Refused { why: NOT_YET } }
@@ -463,7 +467,7 @@ pub fn is_outside(command: data.Command) -> bool {
     match command {
         .Agent(what) => !(what is .ResetLoop { .. })
         .App(_) => true
-        .Crew(what) => what is .Start { .. } || what is .Replace { .. } || what is .Settle { .. } || what is .Tell { .. } || what is .NotifyUser { .. }
+        .Crew(what) => what is .Start { .. } || what is .Replace { .. } || what is .Review { .. } || what is .Settle { .. } || what is .Tell { .. } || what is .NotifyUser { .. }
         .Pull(what) => what is .Act { .. }
         // By name, so that a new one doesn't pass for a change of the boards unseen.
         .Card(what) => match what {

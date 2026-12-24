@@ -192,6 +192,11 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
                 return
             }
             if ask.command is .App(what) && is_set_up(what) { return s.sets_up(mut hub, id, ask, what) }
+            if ask.command is .App(.Reread { board }) {
+                if ask.by != .User { return say(mut hub, id, .Refused(data.Refused { why: ONLY_THE_USER }), false) }
+                if board is .Some(on) { s.owner.looks_anew(on, today()) } else { s.reread() }
+                return say(mut hub, id, .Did(data.Answer { made: [], notes: [] }), false)
+            }
             if ask.command is .App(.Open { at }) { return say(mut hub, id, s.opens(at), false) }
             let .App(.Look { at, chat }) = ask.command else { return acts.push((id, ask)) }
             // Only the app gets here with it, and nothing of it is saved.
