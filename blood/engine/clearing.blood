@@ -2,7 +2,6 @@
 /// anything is in doubt they stay.
 namespace engine
 
-const LEFTOVER: str = ".clawban-tmp"
 /// What the mark is called once its copy is being cleared. No file of the user's in there has a dot in front.
 const CLEARING: str = ".clearing"
 /// As much as `store` reads of the boards.
@@ -39,7 +38,7 @@ priv fn unsent_in(all: files.Folder, name: str, before: std.time.Timestamp, sinc
     for entry in all_in {
         let stat: std.sys.Stat = std.sys.Fs.lstat(std.path.join(path, entry.name)) ?? return .None
         if !(stat.kind is .File) || stat.modified.ns >= before.ns || stat.modified.ns <= since { return .None }
-        if entry.name == UNSENT { is_marked = true } else if !(entry.name.starts_with(".") && entry.name.ends_with(LEFTOVER)) {
+        if entry.name == UNSENT { is_marked = true } else if !files.is_leftover(entry.name) {
             if !file.is_empty() || entry.name != data.PICTURE_FILE && file_name(entry.name) != entry.name { return .None }
             file = entry.name.clone()
         }

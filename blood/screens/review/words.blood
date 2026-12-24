@@ -70,18 +70,7 @@ fn of_description(url: str) -> str { "the description of $url" }
 fn mentions(e: ui.InputEvent, words: str) -> ui.Reply<PageIn> { if e.kind is .Down { button: .Left, .. } && e.mods.cmd { .Send(.Do(.Mention(words.clone()))) } else { .Pass } }
 
 /// The file and the line that "app/gate.txt:7" or "app/gate.txt:7-9" in an agent's answer stand for.
-pub fn citation(text: str) -> Option<(str, u32)> {
-    let words: str = text.trim().replace("`", "")
-    let found: Option<u64> = try words.rfind(":")
-    let at = found?
-    let path: str = words[..at].clone()
-    let lines: str = words[at + 1..].clone()
-    if path == "" || !(path.contains("/") || path.contains(".")) || path.contains(" ") { return .None }
-    let first: str = lines.split("-")[0].clone()
-    if first == "" || first.len() > 7 || first.skip_bytes(0, std.text.is_ascii_digit) != first.len() { return .None }
-    let line: Option<u64> = try std.text.parse_u64(first)
-    .Some((path, line?.to_u32()))
-}
+pub fn citation(text: str) -> Option<(str, u32)> { kit.text.place_in(text.trim().replace("`", "")) }
 
 /// Shows that place in the files. False when the pull request doesn't change its file.
 pub fn PullScreen.shows(mut s: PullScreen, place: str, mut cmds: ui.Cmds<PageIn>) -> bool {
