@@ -158,7 +158,7 @@ class Chosen(unittest.TestCase):
             (["b/b.blood"], {"build", "mcp"}, []),
             (["a/x.blood"], {"build", "engine", "mcp"}, []),
             (["a/c/x.blood"], native, ["a.c"]),
-            (["b/b.blood", "a/c/native/x.c", "shell/native/menu.m"], native | {"bar", "drain", "frame", "box", "build", "mcp"}, ["a.c", "shell"]),
+            (["b/b.blood", "a/c/native/x.c", "shell/native/menu.m"], native | {"bar", "drain", "frame", "drop", "box", "build", "mcp"}, ["a.c", "shell"]),
             (["scripts/drive/box_tests.m"], {"hands", "box"}, []),
             (["scripts/bar_test.sh"], {"bar"}, []),
             (["scripts/engine/check.sh"], native | {"engine", "mcp"}, ["engine.rounds"]),
@@ -344,6 +344,15 @@ class Alone(unittest.TestCase):
     def test_it_runs_under_nice(self):
         nice = self.start("/bin/bash", "-c", "ps -o nice= -p $$").stdout.readline()
         self.assertEqual(int(nice), min(os.nice(0) + 10, 19))
+
+
+class Sheets(unittest.TestCase):
+    def test_what_covers_the_window_without_kit_is_found(self):
+        for text, found in (("ui.Style { overlay: true, blocks_input: true }", True), ("v.describe_dialog()", True), ("ui.kit.dialog(mut v, key)", True),
+                            ("blocks_input: true } kit.sheet(mut v, key)", False), ("blocks_input: s.open } kit.plain_sheet(mut v)", False),
+                            ("ui.Style { overlay: true, blocks_input: false }", False), ("kit.sheet(mut v, key)", False)):
+            with self.subTest(text=text):
+                self.assertEqual(facts.unseen_sheet(text), found)
 
 
 class Lint(unittest.TestCase):

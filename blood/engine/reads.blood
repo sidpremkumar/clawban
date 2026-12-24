@@ -6,6 +6,8 @@ namespace engine
 const MOST_READS: u64 = 4
 /// Before the lane of each.
 const READS: str = "read "
+/// A chat is on this Mac, so it is read quickly, and waits for none of the others.
+const CHATS: str = "chat "
 /// How long a list is good: of all pull requests, and of a review board, whose screen asks again and again.
 const ALL_FOR: base.Span = base.Span { ms: 120_000 }
 const REVIEWS_FOR: base.Span = base.Span { ms: 45_000 }
@@ -20,7 +22,7 @@ const MOST_FOUND: u64 = 500
 const DRAWN_IN: str = ".t3/userdata/attachments"
 const MOST_DRAWN: u64 = 2_000_000
 
-/// What a list is made of: folders or searches, and the addresses of pull requests that it has in any case. For issues `from` is today. `cards` is only for worktrees: whose
+/// What a list is made of: folders or searches, and the addresses of pull requests that it has in any case. For issues `from` is today, for the theme the one the settings name. `cards` is only for worktrees: whose
 /// agents work, and where.
 @derive(Eq) pub struct Needed { pub from: Vec<str> = [], pub named: Vec<str> = [], pub cards: Vec<outside.AtWork> = [], pub apps: Vec<data.Runtime> = [] }
 /// Where the user keeps the skills of the agents' command lines. `claude` is `$CLAUDE_CONFIG_DIR`.
@@ -31,18 +33,33 @@ priv fn Homes.whole(h: Homes, folder: str) -> str { if folder == "~" || folder.s
 /// Who searches in the threads waits for one reading, whatever their words are, which `words` has.
 struct Reading { what: data.Read, guests: Vec<u64>, later: Vec<u64> = [], words: Vec<(u64, str)> = [] }
 /// A review board's are all in `rest`.
-struct Listed { what: data.Read, wants: Needed, at: base.Moment, page: data.PullsPage }
+struct Listed { what: data.Read, wants: Needed, at: base.Moment, page: data.PullsPage, is_old: bool = false }
 /// The threads of these `apps`.
 struct Searched { apps: Vec<data.Runtime>, at: base.Moment, found: data.FoundThreads }
 
+/// T3 Code's theme, as it was read last.
+pub shareable service Looks {
+    /// `picked` is the theme in the settings. T3's files are looked at only while that one can be T3's, or with `picks`: the user has all
+    /// themes on show then.
+    fn look(picked: str, picks: bool) -> data.ThemePage;
+}
+pub layer InT3(follower: Shared<std.sync.Mutex<themes.Follower>>): Looks needs { outside.Others } {
+    fn look(picked: str, picks: bool) -> data.ThemePage {
+        Shared.with_mutex(follower) { mut f =>
+            let _ = if picks { f.refresh(picked) } else { f.look(picked) }
+            f.page()
+        }
+    }
+}
+
 /// Whether it may be read outside, which takes long.
-pub fn is_far(what: data.Read) -> bool { what is .Pull(_) || what is .SearchIssues(_) || what is .SearchThreads(_) || what is .IssueAt(_) || what is .Sources(_) || what is .AllPulls || what is .Pulls(_) || what is .Query { .. } || what is .Drawn { .. } || what is .Importable { .. } }
+pub fn is_far(what: data.Read) -> bool { what is .Pull(_) || what is .SearchIssues(_) || what is .SearchThreads(_) || what is .IssueAt(_) || what is .Sources(_) || what is .AllPulls || what is .Pulls(_) || what is .Query { .. } || what is .Drawn { .. } || what is .Theme { .. } || what is .Importable { .. } || what is .Chat { .. } }
 
 /// What is to be read outside for it. `.None` when the engine has it: a list that was read lately, or a page of the boards.
 fn Owner.wants(o: Owner, what: data.Read, at: base.Moment) -> Option<Needed> {
     let out: Needed = Needed {}
     match what {
-        .Pull(_) | .SearchIssues(_) | .IssueAt(_) | .Query { .. } | .Drawn { .. } => return .Some(out)
+        .Pull(_) | .SearchIssues(_) | .IssueAt(_) | .Query { .. } | .Drawn { .. } | .Chat { .. } => return .Some(out)
         .SearchThreads(words) => {
             if words.trim().is_empty() { return .None }
             out.apps = if o.settings.value.rex.value.enabled { [.T3, .Rex] } else { [.T3] }
@@ -51,6 +68,10 @@ fn Owner.wants(o: Owner, what: data.Read, at: base.Moment) -> Option<Needed> {
             return if last.apps == out.apps && age >= 0 && age < THREADS_FOR.ms { .None } else { .Some(out) }
         }
         .Importable { from, board } => return o.wants_importable(from, board)
+        .Theme { .. } => {
+            out.from = [o.settings.value.appearance.value.theme.clone()]
+            return .Some(out)
+        }
         .Sources(source) => {
             if source is .Worktrees { board } {
                 for b in o.boards.value.boards { if b.value.id == board { out.from = places(b.value) } }
@@ -73,7 +94,7 @@ fn Owner.wants(o: Owner, what: data.Read, at: base.Moment) -> Option<Needed> {
     }
     let i: u64 = o.lists.find_index({ l => l.what == what }) ?? return .Some(out)
     let age: i64 = at.since(o.lists[i].at).ms
-    if o.lists[i].wants == out && age >= 0 && age < (if what is .AllPulls { ALL_FOR } else { REVIEWS_FOR }).ms { .None } else { .Some(out) }
+    if !o.lists[i].is_old && o.lists[i].wants == out && age >= 0 && age < (if what is .AllPulls { ALL_FOR } else { REVIEWS_FOR }).ms { .None } else { .Some(out) }
 }
 
 /// Where the boards that go on have their repositories, each once. The list of all pull requests is asked for there.
@@ -163,6 +184,24 @@ priv fn renewed(mut rows: Vec<data.PullRow>, key: str, pull: data.Pull) -> bool 
     now != was
 }
 
+/// `AppCommand.Reread`. A list that is being read now is as new as can be. How long GitHub said to wait `github` knows, and asks nothing until then.
+fn Server.reread(mut s: Server) { for one in mut s.owner.lists { if !s.reading.any({ r => r.what == one.what }) { one.is_old = true } } }
+
+/// How long ago is "just done".
+const JUST_NOW: base.Span = base.Span { ms: 10_000 }
+/// The same for a board's cards: the watcher looks at them now, and asks nothing while GitHub said to wait. Another board's press is its own.
+fn Owner.looks_anew(mut o: Owner, board: base.Id<base.of.Board>, at: base.Moment) {
+    let is_early: bool = if o.looked is .Some((last, when)) { last == board && at.ms >= when.ms && at.since(when).ms < JUST_NOW.ms } else { false }
+    if is_early { return }
+    o.looked = .Some((board, at))
+    let out: Vec<data.Topic> = []
+    for card in o.boards.value.cards {
+        if card.value.board_id != board || card.value.pending_archive { continue }
+        for pull in pulls(card.value) { if !(pull.value.state is .Some(.Merged | .Closed)) { out.push(.LookAtPull(pull.value.url.clone())) } }
+    }
+    o.tell(out)
+}
+
 /// Lets the connection `id` wait for a page from outside. False when the engine has it.
 fn Server.reads(mut s: Server, mut hub: Hub, id: u64, what: data.Read) -> bool needs { Serves } {
     let wants: Needed = s.owner.wants(what, today()) ?? return false
@@ -204,6 +243,8 @@ priv fn Server.keeps_far(mut s: Server, what: data.Read, wants: Needed, came: Re
         return s.owner.read(what)?
     }
     if what is .Importable { .. } { return s.owner.importable(what, page)? }
+    // How full a coordinator's session is, `crew` measures.
+    if page is .Chat(chat) && s.owner.found.find({ one => data.same_thread(one.thread, chat.thread.id) }) is .Some(one) { return .Chat(data.ChatPage { filled: one.filled, ..chat.clone() }) }
     if page is .Own(.Worktrees(rows)) && what is .Sources(.Worktrees { board }) { return .Own(.Worktrees(with_cards(s.owner.boards.value, board, rows))) }
     if page is .Own(.IssueAt(found)) { return .Own(.IssueAt(on_boards(s.owner.boards.value, found))) }
     let .AllPulls(list) = page.clone() else { return page }
@@ -216,7 +257,7 @@ priv fn Server.keeps_far(mut s: Server, what: data.Read, wants: Needed, came: Re
 }
 
 /// On a worker's thread. A review board's list comes as a `PullsPage`, too.
-fn read_far(what: data.Read, wants: Needed, homes: Homes) -> data.Page needs { outside.Agents, outside.Repos, outside.Linear, outside.GitHub, outside.Grafana, outside.Others, Passes } fails { outside.Failed } {
+fn read_far(what: data.Read, wants: Needed, homes: Homes) -> data.Page needs { outside.Agents, outside.Repos, outside.Linear, outside.GitHub, outside.Grafana, outside.Others, Passes, Looks } fails { outside.Failed } {
     match what {
         .Pull(url) => .Pull(outside.GitHub.open(url)?)
         .SearchIssues(words) => .Issues(outside.Linear.issues(.Words(words.clone()))?)
@@ -224,7 +265,9 @@ fn read_far(what: data.Read, wants: Needed, homes: Homes) -> data.Page needs { o
         .Importable { from, .. } => read_importable(from, wants)?
         .IssueAt(text) => .Own(.IssueAt(issue_at(text)?))
         .Query { query, minutes } => .Query(outside.Grafana.query(query, minutes)?)
+        .Chat { thread, most, before } => .Chat(outside.Agents.chat(thread, most, before)?)
         .Drawn { path } => .Own(.Drawn(drawn_page(path, "${homes.home}/$DRAWN_IN")?))
+        .Theme { picks } => .Own(.Theme(Looks.look(wants.from[0], picks)))
         .AllPulls | .Pulls(_) => .AllPulls(all_pulls(what is .AllPulls, wants, homes))
         .Sources(source) => match source {
             .Threads { project } => .Threads(outside.Agents.threads(project, .Some(.T3))?)

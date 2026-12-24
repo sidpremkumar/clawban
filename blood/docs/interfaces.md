@@ -535,7 +535,8 @@ ones without a certificate our own builds have. A path or a pid could be another
   user didn't choose the project's folder.
 - **Who made a call to the MCP server** the engine says, with `Read.Who`: by the hash of a pane's token, or by the pane or the thread the
   caller names. The token itself never leaves the server. `engine.Bearers` has the panes' tokens and takes what was refused, which
-  `rex.note_denied` writes into `rex-audit.log`.
+  `engine.main.run` has `rex.note_denied` write into `rex-audit.log`. A tool that refuses its caller what isn't theirs gives a word for
+  that log with it, `mcp.tools.reason_of`.
 - **The engine starts the MCP server** with `engine.keep_server`, and again after it ended, with a pause that grows up to a minute.
 - An agent no board knows is `Caller.Agent`, never `User`. `Clawban` and `Noticed` come only from inside the engine.
 - `rex.know(state, pane, folder)` gets the folder from the engine: the card's worktree, or else the board's repository, from its own
@@ -552,8 +553,10 @@ Three things have to hold before any app starts the engine:
    (`DYLD_INSERT_LIBRARIES`) and its code would still be ours. The engine asks macOS for that of the running process, and says no
    to one without, the app and the MCP server too. Builds for tests get in by being signed for it as well, which takes no
    certificate: `codesign --force --options runtime --sign - <program>`. The engine has no switch, setting or debug build that lets
-   others in. Whatever packs the app signs it so, and gives it no entitlement that opens it again, such as
-   `com.apple.security.cs.allow-dyld-environment-variables`, `disable-library-validation` or `get-task-allow`.
+   others in. Whatever packs the app signs it so (`pack/pack.sh`). A program with an entitlement that opens it again is told no, and so is one
+   that can't be read: `allow-dyld-environment-variables` and `get-task-allow` always, `disable-library-validation` too, except on the app of
+   an engine that is itself signed without a certificate and isn't the installed Clawban's. An engine with a certificate takes only programs that Apple's
+   certificate for its own team signed: macOS checks the certificate itself, not only the team that the signature names.
 2. **The app and the MCP server call `engine.begins_clean()` first in `main`** and end at once when it says false. It closes all they
    were started with above 2, and says false when 0, 1 or 2 leads to `engine.sock`. It is written; steps 7 and 8 call it.
 3. **The engine finds the two programs beside its own**, as `Clawban` and `clawban-mcp-server`, and only macOS says where that is
@@ -887,7 +890,7 @@ What Rust has more than once, or only because of Rust or Rune. The new packages 
 | The iPhone | As in the Rust app today: a fake engine and no connection, with the same pages as the Mac |
 | Keys and tokens | In `secrets.json` (0600), as in the Rust app, so that going back loses nothing |
 | A secret while it is typed | `shell` has macOS keep the keys from other programs while a `kit.field` with `secret` has them, so a secret never goes into any other kind of field |
-| The old names `set_master`, `tell_master` and their arguments | They go on working, as other names in `mcp.tools` |
+| The old names `set_master`, `tell_master` and their arguments | They go on working: `mcp.Request` puts the new ones in their place |
 | The dry run; Diagnostics with its timings | Both stay. Every build but the installed app is a dry run, and no switch such as `--live` changes that |
 | Boards missing, and the user wants to begin anew | Decided: no button to begin anew. The words name the folder and say that nothing was written, and which file beside it to move away |
 | The engine beside the app | Yes, on the captain's six conditions, see [Three programs](#three-programs) |

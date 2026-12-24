@@ -1,6 +1,9 @@
 namespace mcp.tools
 
 fn noted() -> data.Pretend { data.Pretend { answers: [data.Answer { made: [], notes: ["It waits until T3 Code is back."] }] } }
+/// However many things are asked of it, nothing happens outside.
+fn dry_run() -> data.Pretend { data.Pretend { answers: Vec.filled(4, data.Answer { made: [], notes: [], dry_run: .Some(true) }) } }
+fn dried(w: World, tool: str, args: str, by: data.Caller = .Agent) -> Did { with_engine(w, a_call(tool, args, by, false), dry_run()) }
 /// In Rex it is the seat's own new session, in the place of who sits there.
 fn crew_start(seat: data.Seat, rex: Option<data.RexChoice> = .None) -> data.Command {
     .Crew(.Start { board: garden(), seat, how: data.Start { runtime: if rex.is_some() { .Some(.Rex) } else { .None }, rex: rex.clone(), replace: rex.is_some() } })
@@ -96,4 +99,37 @@ test "nobody who is held to a board tells, seats or starts anybody on another on
     }
     // A captain that isn't held may look at another board, and still tells nobody's mate there.
     assert does(w, "tell_mission_mate", "{$house,\"mission\":\"spring\",\"text\":\"x\"}", roles(GARDEN)[0]).why.contains("is for \"House\"'s captain")
+}
+
+test "in a dry run nobody is said to be started, seated in a new session or told" {
+    let w: World = crewed()
+    let (captain, mate): (data.Caller, data.Caller) = (roles(GARDEN)[0], roles(GARDEN)[1])
+    let minion: Did = dried(w, "tell_minion", r#"{"message":"x"}"#, captain)
+    assert minion.words() == "This is a dry run: the message would have been sent to the minion of \"Garden\", and nothing was." && minion.at("thread_id") == "t-minion"
+    assert dried(w, "tell_mission_mate", r#"{"mission":"spring","text":"x"}"#, captain).words() == "Kept on the message board. This is a dry run: the mate of \"Spring\" would have been told, and nothing was."
+    // It still waits for the user's answer in its own chat.
+    let told: str = dried(w, "notify_user", r#"{"message":"x"}"#, captain).words()
+    assert told.starts_with("This is a dry run: the user would have been notified, and nothing was.") && !told.contains("Notified the user") && told.contains("AskUserQuestion")
+    let post: Did = dried(w, "post_to_board", r#"{"text":"x"}"#, mate)
+    assert post.words() == "Posted to the board. This is a dry run: the board's captain would have been told, and nothing was." && post.at("delivered") == "false"
+    let asked: Did = asks(w, r#"{"board":"garden","question":"Hi?"}"#, [], .Agent, "t-review", dry_run())
+    assert asked.words() == "This is a dry run: \"Garden\"'s captain would have been asked, and nothing was." && asked.waited_ms == 0 && asked.at("answered") == "false"
+    let set: fn(World, str) -> str = { w, args => dried(w, "set_mate", "{\"board\":\"garden\"$args}").words() }
+    assert set(w, r#","clear":true"#) == "Removed the captain from \"Garden\". [Open in Clawban](clawban://board/${board_id(GARDEN)})"
+    // A seat is only written down, which happens in a dry run too.
+    assert set(w, r#","thread_id":"t-9""#).starts_with("Thread t-9 is now the captain of \"Garden\". [")
+    w.boards[0].captain = .Some(json.keep(data.Coordinator { rex: .Some(json.keep(a_pane("session:a", "window:1", "block:1"))), started_at: NOW, thread_id: a_thread("rex:block:1") }))
+    assert set(w, r#","clear":true"#).starts_with("Removed the captain from \"Garden\". This is a dry run, so its pane wasn't let go of. [")
+    w.settings = equipped().settings.clone()
+    w.boards[0].rex = .Some(json.keep(data.RexWorkspace { repo_path: "/code/beds", repo_title: "beds" }))
+    assert set(w, "").starts_with("This is a dry run: a Rex captain would have been started for \"Garden\", and nothing was. [")
+    let bare: World = crewed()
+    bare.boards[0].t3 = .Some(json.keep(t3_place("g")))
+    bare.boards[0].minion = .None
+    let start: fn(World) -> str = { w => dried(w, "start_mate", r#"{"board":"garden"}"#).words() }
+    assert start(bare).starts_with("\"Garden\": This is a dry run: a minion would have been started, and nothing was. [")
+    bare.boards[0].captain = .None
+    assert start(bare).starts_with("\"Garden\": This is a dry run: a captain and a minion would have been started, and nothing was. [")
+    bare.boards[0].minion = a_seat("t-minion")
+    assert start(bare).starts_with("\"Garden\": This is a dry run: a captain would have been started, and nothing was. [")
 }

@@ -13,10 +13,12 @@ pub shareable service Copies {
     fn take(id: u64, path: str, asks: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>) -> Copied fails { data.Refused };
     /// See [[drop_copy]].
     fn let_go(path: str);
+    /// The file at `path` was copied, or isn't wanted any more. It goes if another app wrote it for this.
+    fn done(path: str);
 }
 
-/// `all`: the folder of all copies, or none when it can't be used.
-layer InFolder(all: Option<files.Folder>): Copies needs { shell.Room, std.sys.Fs, std.sys.Random } {
+/// `all`: the folder of all copies, or none when it can't be used. `pasted`: where other apps write what they promised, if they may.
+layer InFolder(all: Option<files.Folder>, pasted: str): Copies needs { shell.Room, std.sys.Fs, std.sys.Random } {
     fn keep(paths: Vec<str>) -> Vec<str> fails { data.Refused } {
         let names: Vec<str> = []
         for path in paths {
@@ -37,6 +39,7 @@ layer InFolder(all: Option<files.Folder>): Copies needs { shell.Room, std.sys.Fs
         copy_file(all, id, path, { place => shell.Room.free(std.bytes.of_str(place)) }, asks, going)?
     }
     fn let_go(path: str) { drop_copy(all, path) }
+    fn done(path: str) { let _ = pasted != "" && shell.forget_in(pasted, path) }
 }
 
 /// A draft may wait for longer than the week after which the engine takes a marked copy for none any more. Where the mark is gone, a message
@@ -75,10 +78,19 @@ priv fn remove(all: Option<files.Folder>, names: [str]) needs { std.sys.Fs } {
     }
 }
 
-/// The message as the engine gets it, and the names of the copies that were made for it.
+/// The message or the new session's prompt as the engine gets it, and the names of the copies that were made for it.
 fn with_copies(ask: data.Ask) -> (data.Ask, Vec<str>) needs { Copies } fails { data.Refused } {
-    let .Agent(.Send { thread, text, deliver, reset_loop, pictures }) = ask.command else { return (ask.clone(), []) }
-    if pictures.is_empty() { return (ask.clone(), []) }
-    let names: Vec<str> = Copies.keep(pictures)?
-    (data.Ask { command: .Agent(.Send { thread: thread.clone(), text: text.clone(), deliver, reset_loop, pictures: names.clone() }), ..ask.clone() }, names)
+    let given: Vec<str> = match ask.command {
+        .Agent(.Send { pictures, .. }) => pictures.clone()
+        .Agent(.QuickTask { pictures, .. }) => pictures.clone()
+        _ => []
+    }
+    if given.is_empty() { return (ask.clone(), []) }
+    let names: Vec<str> = Copies.keep(given)?
+    let command: data.Command = match ask.command {
+        .Agent(.Send { thread, text, deliver, reset_loop, .. }) => .Agent(.Send { thread: thread.clone(), text: text.clone(), deliver, reset_loop, pictures: names.clone() })
+        .Agent(.QuickTask { board, column, ticket, hands_off, how, edits, card, .. }) => .Agent(.QuickTask { board, column, ticket, hands_off, how: how.clone(), edits: edits.clone(), card, pictures: names.clone() })
+        other => other.clone()
+    }
+    (data.Ask { command, ..ask.clone() }, names)
 }

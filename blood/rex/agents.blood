@@ -17,7 +17,6 @@ const LOOKS: u32 = 8
 const AGAIN: std.time.Duration = std.time.Duration { ns: 50_000_000 }
 /// How long a start waits for others that are opening a pane.
 const TURN_MS: u64 = 20_000
-const REX_APP: str = "com.superlogical.rex"
 
 pub layer Rex(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, places: Places): outside.Agents
     needs { outside.Programs, outside.Others, outside.Desktop, std.sys.Clock, std.sys.Fs, std.sys.Random } {
@@ -245,8 +244,9 @@ fn show(secrets: Shared<std.sync.Mutex<keys.Redactor>>, pane: data.RexPane)
     let _ = change_rex(secrets, ["--autostart=false", "block", "focus", "-s", session, block], "", "switched to the pane") catch {
         e => { if trouble.is_none() { trouble = .Some(e) }; "" }
     }
-    let _ = outside.Desktop.grant(.Show { what: "", app: .Some(REX_APP) })?
+    let is_here = outside.Desktop.grant(.Show { what: "", app: .Some(data.REX_BUNDLE) })?
     if trouble is .Some(e) { fail e }
+    if !is_here { fail outside.Failed { fault: .NotReady, why: "Rex.app isn't on this Mac, so there is nothing to show its pane in." } }
 }
 
 /// Rex.app in what `rex client ls` prints, if it is there and connected.

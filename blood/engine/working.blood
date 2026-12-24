@@ -42,7 +42,7 @@ pub layer InWorks(todo: Shared<std.sync.Mutex<Todo>>, bell: std.sync.Sink<bool>)
         let lane: str = if what is .SignIn { "sign-in $change" } else { lane_of(.App(what.clone())) }
         hand_out(todo, bell, [Job { lanes: [lane], work: .SetUp { change: change.clone(), what: what.clone(), grafana: grafana.clone(), repos: repos.clone() } }])
     }
-    fn read(what: data.Read, wants: Needed) { hand_out(todo, bell, [Job { lanes: ["$READS${std.json.encode<data.Read>(what)}"], work: .Read { what: what.clone(), wants: wants.clone() } }]) }
+    fn read(what: data.Read, wants: Needed) { hand_out(todo, bell, [Job { lanes: ["${if what is .Chat { .. } { CHATS } else { READS }}${std.json.encode<data.Read>(what)}"], work: .Read { what: what.clone(), wants: wants.clone() } }]) }
 }
 
 priv fn hand_out(todo: Shared<std.sync.Mutex<Todo>>, bell: std.sync.Sink<bool>, jobs: Vec<Job>) {
@@ -77,9 +77,13 @@ priv fn lane_of(command: data.Command) -> str {
         }
         .Crew(what) => match what {
             .NotifyUser { .. } | .FromBefore(_) => NOTICES
-            .Start { board, .. } | .Replace { board, .. } | .Settle { board, .. } | .Seat { board, .. } | .Tell { board, .. } | .SendAgain { board } | .SendInbox { board } | .Post { board, .. } => board.text()
+            .Start { board, .. } | .Replace { board, .. } | .Review { board, .. } | .Reviewing { board, .. } | .Settle { board, .. } | .Seat { board, .. } | .Tell { board, .. } | .SendAgain { board } | .SendInbox { board } | .AskForCanvas { board } | .Post { board, .. } => board.text()
         }
-        .Pull(what) => match what { .Act { pull, .. } | .Watch { pull, .. } | .Unwatch { pull, .. } => data.pull_key(pull) }
+        .Pull(what) => match what {
+            // It can take minutes, and nothing else that the user does there waits for it.
+            .Act { pull, act: .Run { action } } => "own $action ${data.pull_key(pull)}"
+            .Act { pull, .. } | .Watch { pull, .. } | .Unwatch { pull, .. } => data.pull_key(pull)
+        }
         .Card(_) => "linear"
         // One at a time, on whichever board.
         .Board(what) => if what is .Sweep { .. } { "sweep" } else { "projects" }
@@ -96,7 +100,7 @@ priv fn lane_of(command: data.Command) -> str {
             .RexHook { cli, .. } => "hook ${std.json.encode<data.RexCli>(cli)}"
             .Tools { cli, .. } => "tools ${std.json.encode<data.RexCli>(cli)}"
             .Clove { folder, .. } => "clove $folder"
-            .Look { .. } | .Open { .. } => "window"
+            .Look { .. } | .Open { .. } | .Reread { .. } => "window"
         }
         .Mission(_) | .Inbox(_) | .Noticed(_) => "boards"
     }
@@ -109,7 +113,7 @@ fn Todo.begin(mut t: Todo) -> Option<Job> {
     for i in 0..t.jobs.len() {
         let is_free: bool = !t.jobs[i].lanes.any({ lane => held.contains(lane) })
         for lane in t.jobs[i].lanes { held.push(lane.clone()) }
-        if !is_free || (is_full && t.jobs[i].work is .Read { .. }) { continue }
+        if !is_free || (is_full && t.jobs[i].lanes.any({ lane => lane.starts_with(READS) })) { continue }
         let job: Job = t.jobs.try_remove(i)?
         for lane in job.lanes { t.busy.push(lane.clone()) }
         return .Some(job)
@@ -141,7 +145,7 @@ pub layer InJobs(todo: Shared<std.sync.Mutex<Todo>>, rings: std.sync.Channel<boo
 }
 
 /// Does all of it until `Works.close`, on threads of its own.
-pub fn work_off(homes: Homes, count: u64 = WORKERS) needs { Reach, outside.Grafana, outside.Others, Posts, SettingUp, Jobs, std.tasks.Tasks } {
+pub fn work_off(homes: Homes, count: u64 = WORKERS) needs { Reach, outside.Grafana, outside.Others, Looks, Posts, SettingUp, Jobs, std.tasks.Tasks } {
     if count == 1 { return work(homes) }
     scope {
         let one = fork { work(homes) }
@@ -150,7 +154,7 @@ pub fn work_off(homes: Homes, count: u64 = WORKERS) needs { Reach, outside.Grafa
     }
 }
 
-priv fn work(homes: Homes) needs { Reach, outside.Grafana, outside.Others, Posts, SettingUp, Jobs } {
+priv fn work(homes: Homes) needs { Reach, outside.Grafana, outside.Others, Looks, Posts, SettingUp, Jobs } {
     loop {
         let .Some(job) = Jobs.next() else { return }
         do_job(job.work, homes)
@@ -158,7 +162,7 @@ priv fn work(homes: Homes) needs { Reach, outside.Grafana, outside.Others, Posts
     }
 }
 
-priv fn do_job(work: Work, homes: Homes) needs { Reach, outside.Grafana, outside.Others, Posts, SettingUp } {
+priv fn do_job(work: Work, homes: Homes) needs { Reach, outside.Grafana, outside.Others, Looks, Posts, SettingUp } {
     match work {
         // An engine that is gone needs no word of it.
         .Errands(errands) => {

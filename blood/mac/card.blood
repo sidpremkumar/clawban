@@ -130,7 +130,7 @@ fn Window.heed_page(mut w: Window, out: screens.card.Out) -> str {
             w.cards.find = .Some(card)
         }
         .Chat(card) => w.panel.open_agent(card)
-        .App { .. } => return "Opening the agent's app"
+        .App { card, .. } => w.show_app(card)
         .Copy { text } => w.chats.asks.push(.Copy { text: text.clone() })
         .Box { slot, order } => w.chats.asks.push(.Box { win: .Main, slot, order: order.clone() })
         .Say { text } => w.chats.asks.push(.Say { text: text.clone() })

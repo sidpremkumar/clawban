@@ -42,6 +42,8 @@ pub struct Owner {
     not_before: base.Moment = base.Moment { ms: 0 }
     /// Captains, minions and mates that are being started, or couldn't be.
     starts: Vec<Begun> = []
+    /// The review chats that are being started, by their boards and keys.
+    chats: Vec<(base.Id<base.of.Board>, str)> = []
     /// What is on its way to Linear: a board and a card for each push without an answer.
     pushes: Vec<(base.Id<base.of.Board>, base.Id<base.of.Card>)> = []
     /// How the services stood when somebody asked them last, and which secrets there are. In memory only.
@@ -52,6 +54,8 @@ pub struct Owner {
     heard: Vec<Heard> = []
     /// The user's projects in Linear, as its loop said them last. In memory only.
     projects: Vec<data.Named> = []
+    /// The board whose pull requests the user had looked at last with Refresh. In memory only.
+    looked: Option<(base.Id<base.of.Board>, base.Moment)> = .None
     /// The lists of pull requests that were read last. In memory only.
     lists: Vec<Listed> = []
     /// Everybody's threads as a search read them last. In memory only.
@@ -177,7 +181,7 @@ priv fn Owner.act_on(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
             return Done { after: o.begin(move after, asks, mut answers, at), answers }
         }
         for errand in without_card(o.boards.value, next.value) { after.push(errand.clone()) }
-        let failed: Option<data.Refused> = if (try moves.save_pictures(o.home, next.value)) is .Err(why) { .Some(why) } else { o.commit(next, at) }
+        let failed: Option<data.Refused> = o.saves(moves, next, at)
         if failed is .Some(why) {
             let _ = moves.drop_pictures(o.home)
             let none: Vec<Result<data.Answer, data.Refused>> = []
@@ -199,6 +203,15 @@ priv fn without_card(old: data.Workspace, new: data.Workspace) -> Vec<Errand> {
         }
     }
     out
+}
+
+/// The files that belong to the change, then the boards. When one of them can't be saved, what was there before is there again.
+priv fn Owner.saves(mut o: Owner, moves: Moves, move next: json.Kept<data.Workspace>, at: base.Moment) -> Option<data.Refused> needs { Rules, Saves } {
+    if (try moves.save_pictures(o.home, next.value)) is .Err(why) { return .Some(why) }
+    let was: Vec<OldPage> = moves.save_pages(o.home, next.value) catch { why => return .Some(why) }
+    let failed: Option<data.Refused> = o.commit(next, at)
+    if failed.is_some() { let _ = put_back(o.home, was) }
+    failed
 }
 
 /// Puts `next` on the disk, then in the place of the boards, and tells what changed. Else it says why not, and all is as it was.
@@ -252,7 +265,7 @@ priv fn make(home: str, mut kept: json.Kept<data.Workspace>, settings: data.Sett
         // The rules allowed it, else it wouldn't follow.
         let command: data.Command = if i > 0 && wanted(todo[i]) is .Some((board, path)) { moves.picture(board, path)? } else { todo[i].clone() }
         // It would be remembered with the change, and nobody but the app knows it anyway.
-        if command is .App(.Look { .. }) { fail data.Refused { why: "Only the app says what the user looks at." } }
+        if command is .App(.Look { .. } | .Reread { .. }) { fail data.Refused { why: "Only the app says what the user looks at." } }
         if i == 0 && command is .App(what) {
             if ask.by != .User { fail data.Refused { why: ONLY_THE_USER } }
             if !is_built(what) { fail data.Refused { why: NOT_YET } }
@@ -265,7 +278,7 @@ priv fn make(home: str, mut kept: json.Kept<data.Workspace>, settings: data.Sett
             if i > 0 { fail data.Refused { why: "What only the user says about a mission can't follow from another change." } }
             if ask.by != .User { fail data.Refused { why: "Only the user says that about a mission." } }
         }
-        if command is .Agent(.Send { pictures, .. }) && !pictures.is_empty() && ask.by != .User { fail data.Refused { why: "Only the user sends pictures. Nothing was sent." } }
+        if ask.by != .User && !attached_to(command).is_empty() { fail data.Refused { why: "Only the user sends pictures. Nothing was ${if command is .Agent(.Send { .. }) { "sent" } else { "started" }}." } }
         // Whatever the rules say to it, and whoever asks, also Clawban itself.
         if i == 0 && (command is .Card(.PushIssue(_)) || command is .Card(.MoveIssue { .. })) { fail data.Refused { why: "Only what a rule planned goes to Linear." } }
         if i == 0 && command is .Crew(.Settle { .. }) { fail data.Refused { why: "Only what a rule planned settles a board's coordinators." } }
@@ -301,6 +314,7 @@ priv fn make(home: str, mut kept: json.Kept<data.Workspace>, settings: data.Sett
             if !was.is_empty() { kept.value.let_go(was) }
             moves.look(mut kept.value, at)
             for line in came.log { moves.log(at, line) }
+            if command is .Canvas(.Publish { html, .. }) && came.answer.made.len() == 1 && came.answer.made[0] is .Canvas(id) { moves.pages.push((id.text.clone(), html.clone())) }
             if i == 0 { answer = came.answer }
             for command in move came.next { todo.push(command) }
         }
@@ -319,8 +333,9 @@ priv fn make(home: str, mut kept: json.Kept<data.Workspace>, settings: data.Sett
         let is_theirs: bool = is_the_ask(ask.command, answer, command)
         let asked_by: Option<(base.Id<base.of.Board>, data.Seat)> = if is_theirs { seat_as(ask.by) } else { .None }
         let change: str = if is_kept && ask.command.takes_long() && (is_theirs || is_their_message(ask.command, command)) { ask.change.clone() } else { "" }
-        let errand: Errand = if ask.by == .User { reminding(kept.value, settings, seen, command)? } else { Errand { command: move command, by_user: false } }
+        let errand: Errand = if ask.by == .User { reminding(kept.value, settings, seen, command, moves.redactor)? } else { Errand { command: move command, by_user: false } }
         errand.command = attached(home, without_secrets(errand.command, moves.redactor), at)?
+        if is_theirs { errand.command = starting_with(home, errand.command, ask.command, at)? }
         after.push(Errand { by_user: ask.by == .User && is_theirs, asked_by, change, ..errand })
     }
     drop_completed(mut kept.value, at)
@@ -334,22 +349,22 @@ priv fn make(home: str, mut kept: json.Kept<data.Workspace>, settings: data.Sett
     answer
 }
 
-/// A notification stays on the screen and in macOS's list, so no secret is in it. Every one comes by here, whatever made it. A rule
-/// may have cut a secret short, which nobody knows for one any more: so a long word that is cut goes too.
+/// A notification stays on the screen and in macOS's list, so no secret is in it. Every one comes by here, whatever made it.
 priv fn without_secrets(command: data.Command, redactor: keys.Redactor) -> data.Command {
     let .Crew(.NotifyUser { board, card, mission, title, text, action, kind, item }) = command else { return command.clone() }
-    let safe: Vec<str> = []
-    for words in [title.clone(), text.clone()] {
-        let parts: Vec<str> = redactor.clean(words).split("…")
-        for i in 1..parts.len() {
-            let b: [u8] = parts[i - 1]
-            let from: u64 = b.len()
-            while from > 0 && b[from - 1] > 32 && b[from - 1] < 127 { from -= 1 }
-            if b.len() - from >= 12 { parts[i - 1] = parts[i - 1][..from].clone() }
-        }
-        safe.push(std.text.join(parts, "…"))
+    .Crew(.NotifyUser { board, card, mission, title: hidden_in(title, redactor), text: hidden_in(text, redactor), action: action.clone(), kind, item: item.clone() })
+}
+
+/// A rule may have cut a secret short, which nobody knows for one any more: so a long word that is cut goes too.
+priv fn hidden_in(words: str, redactor: keys.Redactor) -> str {
+    let parts: Vec<str> = redactor.clean(words).split("…")
+    for i in 1..parts.len() {
+        let b: [u8] = parts[i - 1]
+        let from: u64 = b.len()
+        while from > 0 && b[from - 1] > 32 && b[from - 1] < 127 { from -= 1 }
+        if b.len() - from >= 12 { parts[i - 1] = parts[i - 1][..from].clone() }
     }
-    .Crew(.NotifyUser { board, card, mission, title: safe[0].clone(), text: safe[1].clone(), action: action.clone(), kind, item: item.clone() })
+    std.text.join(parts, "…")
 }
 
 /// Whether what follows is the very thing that was asked for. The rules put a start in another form, of the card they made for it or
@@ -414,11 +429,12 @@ priv fn is_their_message(asked: data.Command, command: data.Command) -> bool {
 }
 
 /// The user's words to a coordinator, with what is new and what waits for the user, so that an answer in the chat settles that too.
-/// A mate that is settled, or whose mission is over, has nothing to settle there any more.
-priv fn reminding(boards: data.Workspace, settings: data.Settings, seen: data.Seen, command: data.Command) -> Errand needs { Rules, std.sys.Random } fails { data.Refused } {
+/// A mate that is settled, or whose mission is over, has nothing to settle there any more. The notes stand behind the user's own words,
+/// which stay as they are, and settle nothing by themselves. Others wrote what is in them, so no secret of the user's goes along.
+priv fn reminding(boards: data.Workspace, settings: data.Settings, seen: data.Seen, command: data.Command, redactor: keys.Redactor) -> Errand needs { Rules, std.sys.Random } fails { data.Refused } {
     if command is .Agent(.Send { thread, text, deliver, reset_loop, pictures }) && seat_of(boards, thread) is .Some((board, seat)) && boards.seats_on(board).any({ one => one.0 == seat }) {
         let aside: data.Aside = data.BoardRules.reminders(boards, board, seat, base.Fence.new(new_ids(1)?[0]))
-        let words: str = "$text${aside.text}${data.MissionRules.reminders(boards, settings, seen, board, seat)}"
+        let words: str = "$text${hidden_in("${aside.text}${data.MissionRules.reminders(boards, settings, seen, board, seat)}", redactor)}"
         let heard: Option<data.Noticed> = if aside.notes.is_empty() { .None } else { .Some(.Heard { board, seat, thread: thread.clone(), notes: aside.notes }) }
         return Errand { command: .Agent(.Send { thread: thread.clone(), text: words, deliver, reset_loop, pictures: pictures.clone() }), by_user: false, heard }
     }
@@ -451,7 +467,7 @@ pub fn is_outside(command: data.Command) -> bool {
     match command {
         .Agent(what) => !(what is .ResetLoop { .. })
         .App(_) => true
-        .Crew(what) => what is .Start { .. } || what is .Replace { .. } || what is .Settle { .. } || what is .Tell { .. } || what is .NotifyUser { .. }
+        .Crew(what) => what is .Start { .. } || what is .Replace { .. } || what is .Review { .. } || what is .Settle { .. } || what is .Tell { .. } || what is .NotifyUser { .. }
         .Pull(what) => what is .Act { .. }
         // By name, so that a new one doesn't pass for a change of the boards unseen.
         .Card(what) => match what {

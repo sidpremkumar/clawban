@@ -29,6 +29,25 @@ test "a new user's boards are saved at once, so settings alone never look like l
     }
 }
 
+test "a first board that couldn't be saved is made at the next start, and then stays the only one" {
+    provide { std.sys.Host, TitleRules, NoMissions, Syncs, OnThisMac, files.NoNotes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place: store.Place = store.Place.new(dir.join("data")?)?
+        let first: fn(u64) -> data.Workspace = { n => data.Workspace { boards: [json.keep(data.Board { created_at: seen().at, id: base.Id { uuid: std.Uuid { hi: 1, lo: n } }, name: "Garden", sort_order: json.Order { value: 1.0 } })] } }
+        for turn in 0..3u64 {
+            let held: Shared<std.sync.Mutex<store.Held>> = hold(place)?
+            defer let_go(move held)
+            if turn == 0 {
+                provide { Moved } { assert (try Owner.start("one", place, held, seen(), first(1))).is_err() }
+                assert !std.sys.Fs.exists(dir.join("data/workspace.json")?)?
+                continue
+            }
+            provide { InStore(place, held) } { assert Owner.start("one", place, held, seen(), first(turn + 1))?.boards.value == first(2) }
+        }
+    }
+}
+
 test "a save by the engine keeps yesterday's boards, and stops when the folder isn't ours any more" {
     provide { std.sys.Host, TitleRules, NoMissions, Syncs, OnThisMac, files.NoNotes } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
@@ -53,6 +72,43 @@ test "a save by the engine keeps yesterday's boards, and stops when the folder i
             assert titles(o)[0] == "Mow" && o.trouble.is_some()
             assert text_of(dir.join("data/workspace.json")?)? == "theirs" && text_of(dir.join("away/workspace.json")?)? == ours
             assert std.sys.Fs.list(place.path())?.len() == 1
+        }
+    }
+}
+
+test "a canvas's page is marked as ours, and one that is put back counts as whose it was" {
+    let marks: Shared<std.sync.Mutex<Map<str, Vec<u8>>>> = Shared.new_mutex<Map<str, Vec<u8>>>(Map.new())
+    defer Shared.release_mutex<Map<str, Vec<u8>>>(move marks)
+    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, OnThisMac, InMind(marks) } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place: store.Place = store.Place.new(dir.join("data")?)?
+        let (boards, aside): (str, str) = (dir.join("data/workspace.json")?, dir.join("aside.json")?)
+        std.sys.Fs.make_dir_all(dir.join("data/canvases")?)?
+        std.sys.write_text(boards, START)?
+        std.sys.write_text(dir.join("data/canvases/plan.html")?, "<p>Older</p>")?
+        let held: Shared<std.sync.Mutex<store.Held>> = hold(place)?
+        defer let_go(move held)
+        provide { InStore(place, held) } {
+            let o: Owner = Owner.start("one", place, held, seen())?
+            let folder: files.Folder = Keeper.folder(place.path(), .Canvases)?
+            // What is published, whether the boards can be saved, what is there afterwards, and whether it counts as ours.
+            for (new, is_saved, page, is_ours) in [("one", false, "<p>Older</p>", false), ("two", true, "<p>two</p>", true), ("three", false, "<p>two</p>", true)] {
+                // A folder has the boards' name, so their save fails.
+                if !is_saved {
+                    std.sys.Fs.rename(boards, aside)?
+                    std.sys.Fs.create_dir_mode(boards, 448)?
+                }
+                assert (try o.act(drawn_on(new, "plan", "<p>$new</p>"), AT)).is_ok() == is_saved
+                if !is_saved {
+                    std.sys.Fs.remove_tree(boards)?
+                    std.sys.Fs.rename(aside, boards)?
+                }
+                assert text_of(folder.path_of("plan.html")?)? == page && folder.has_note("plan.html", files.Notes.hash(std.bytes.of_str(page))) == is_ours
+            }
+            // So the next start sees nobody else's work, and makes no further copy.
+            let _ = Owner.start("two", place, held, seen())?
+            assert std.sys.Fs.list(place.path())?.filter({ entry => entry.name.starts_with("older-clawban-") }).len() == 1
         }
     }
 }
