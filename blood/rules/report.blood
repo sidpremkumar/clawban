@@ -38,7 +38,7 @@ priv fn tell_of(mut boards: data.Workspace, i: u64, what: Vec<data.Happening>, n
     }
     // The question goes to whoever talks with the user, who passes the answer on.
     let talks: data.Seat = if hears == .Minion && boards.boards[b].value.captain.is_some() { .Captain } else { hears }
-    let lines: Vec<(data.Seat, str)> = []
+    let (lines, about): (Vec<(data.Seat, str)>, Vec<data.PullNews>) = ([], [])
     for one in what {
         if of_pull(one) is .Some(url) && watches(boards, board, hears, url) { continue }
         if one is .PullChanged { pull, .. } && data.pull_parts(pull) is .Some((_, number)) && agent.watches_pull(number) { continue }
@@ -50,11 +50,12 @@ priv fn tell_of(mut boards: data.Workspace, i: u64, what: Vec<data.Happening>, n
             if reply_of(agent, one, fence) is .Some(reply) { lines.push((who, card_line(card, reply))) }
         }
         lines.push((hears, card_line(card, text)))
+        if news_of(one) is .Some(news) { about.push(news.clone()) }
     }
     for seat in [hears, talks, asker ?? hears] {
         let mine: Vec<str> = [line.clone() for (to, line) in lines if to == seat]
         lines = lines.filter { one => one.0 != seat }
-        if !mine.is_empty() { out.next.push(.Crew(.Tell { board, seat, card: .Some(card.id), text: message_of(mine), notes: [] })) }
+        if !mine.is_empty() { out.next.push(.Crew(.Tell { board, seat, card: .Some(card.id), text: message_of(mine), notes: [], about: if seat == hears { std.mem.replace(mut about, []) } else { [] } })) }
     }
 }
 
@@ -68,20 +69,20 @@ priv fn for_user(card: data.Card, agent: data.Agent, what: data.Happening) -> Op
                 .Some(.Secret) => "Agent needs a secret"
                 _ => "Agent needs your input"
             }
-            .Some((title, "${label(card)}${if agent.waiting_request is .Some(asks) { " — ${cap(one_line(asks), 120)}" } else { "" }}"))
+            .Some((title, "${label(card)}${if agent.waiting_request is .Some(asks) { " — ${base.noted(asks, 120)}" } else { "" }}"))
         }
-        .PullReady { pull, title } => .Some(("PR ready for review", "${label(card)} — #${number_of(pull)}${if title.is_empty() { "" } else { " ${cap(one_line(title), 80)}" }}"))
+        .PullReady { pull, title } => .Some(("PR ready for review", "${label(card)} — #${number_of(pull)}${if title.is_empty() { "" } else { " ${base.noted(title, 80)}" }}"))
         _ => .None
     }
 }
 
-priv fn label(card: data.Card) -> str { "${if data.issue_of(card) is .Some(link) { "${link.value.identifier} " } else { "" }}${card.title}" }
+priv fn label(card: data.Card) -> str { base.noted("${if data.issue_of(card) is .Some(link) { "${link.value.identifier} " } else { "" }}${card.title}") }
 priv fn number_of(url: str) -> str { if data.pull_parts(url) is .Some(parts) { "${parts.1}" } else { "?" } }
 
 /// `[Clawban] PLA-1 "Title": <text>. Card: clawban://card/<id>.`
 priv fn card_line(card: data.Card, text: str) -> str {
-    let issue: str = if data.issue_of(card) is .Some(link) { "${link.value.identifier} " } else { "" }
-    "[Clawban] $issue\"${cap(one_line(card.title), 60)}\": $text. Card: clawban://card/${card.id.text()}."
+    let issue: str = if data.issue_of(card) is .Some(link) { "${base.noted(link.value.identifier, 20)} " } else { "" }
+    "[Clawban] $issue\"${base.noted(card.title, 60)}\": $text. Card: clawban://card/${card.id.text()}."
 }
 
 /// One message from the lines, with a notice for each fence in them.
@@ -95,7 +96,7 @@ priv fn message_of(lines: Vec<str>) -> str {
 }
 
 /// What an agent wrote, marked as its own.
-priv fn quoted(text: Option<str>, most: u64, fence: base.Fence) -> str { if text is .Some(words) { " — ${fence.inline(cap(one_line(words), most))}" } else { "" } }
+priv fn quoted(text: Option<str>, most: u64, fence: base.Fence) -> str { if text is .Some(words) { " — ${fence.inline(base.noted(words, most))}" } else { "" } }
 
 priv fn said_of(agent: data.Agent, what: data.Happening, fence: base.Fence) -> str {
     match what {
@@ -105,7 +106,7 @@ priv fn said_of(agent: data.Agent, what: data.Happening, fence: base.Fence) -> s
                 "${said}If it asked the user a question, ask them it here with your question tool (`clawban_read_agent` shows the exact questions and options), then pass on exactly what they answer with `clawban_answer_agent`; never answer it yourself, and don't send them to T3. An approval or a secret is theirs alone: tell them to use the card's Answer button in Clawban"
             }
         }
-        .Answered { text } => "the user answered the agent's question${if text is .Some(words) { " — \"${cap(one_line(words), WORDS)}\"" } else { "" }}. The agent has it; just note it, don't repeat it to the agent"
+        .Answered { text } => "the user answered the agent's question${if text is .Some(words) { " — \"${base.noted(words, WORDS)}\"" } else { "" }}. The agent has it; just note it, don't repeat it to the agent"
         .Finished => "agent finished${quoted(agent.last_message, LAST_WORDS, fence)}. Its run has ended, so it is doing nothing until someone messages it. Read it (`clawban_read_agent`) before deciding: the quote may be cut. If it ends with a plan, a proposal or questions for the user, it is waiting on them: bring it to them as an Inbox item whose summary is the one concrete thing they do next (\"Run terraform apply in monitoring/\"), since that line is what their \"Your Turn\" list shows. If it stopped partway, saying what it would do next, send it on with `clawban_send_to_agent`. Otherwise move the plan on"
         .Stopped => match agent.status { .Missing => "agent's thread is missing", .Interrupted => "agent stopped (interrupted)", .RolledBack => "agent stopped (rolled back)", _ => "agent stopped (cancelled)" }
         .Failed => {
@@ -118,12 +119,12 @@ priv fn said_of(agent: data.Agent, what: data.Happening, fence: base.Fence) -> s
         .PullReady { pull, title } => "${pull_words(pull, title, fence)} is green and ready for review: $pull. Clawban has already told the user, so don't notify them about it again. Look it over (`clawban_read_agent`), make sure the board and canvas show it, and carry on with the next ready card"
         .ChecksFail { pull, title } => "${pull_words(pull, title, fence)} has failing checks: $pull. If its agent is still working it may already be on it (`clawban_read_agent`); if it has finished or stalled, send it feedback to fix the checks. Ask the user only if the failure is theirs to decide"
         .PullChanged { pull, title, change } => change_words(pull, pull_words(pull, title, fence), change)
-        .UserWrote { text, via } => "the user messaged the agent directly (in ${via_name(via)}, not through you) — \"${cap(one_line(text), WORDS)}\". Take it as their direction for this card: update the card, plan and canvas so you aren't working against it, and don't repeat it to the agent"
+        .UserWrote { text, via } => "the user messaged the agent directly (in ${via_name(via)}, not through you) — \"${base.noted(text, WORDS)}\". Take it as their direction for this card: update the card, plan and canvas so you aren't working against it, and don't repeat it to the agent"
     }
 }
 
 /// Whoever opens a pull request writes its title.
-priv fn pull_words(url: str, title: str, fence: base.Fence) -> str { "PR #${number_of(url)}${if title.trim().is_empty() { "" } else { " ${fence.inline(cap(one_line(title), 100))}" }}" }
+priv fn pull_words(url: str, title: str, fence: base.Fence) -> str { "PR #${number_of(url)}${if title.trim().is_empty() { "" } else { " ${fence.inline(base.noted(title, 100))}" }}" }
 priv fn via_name(via: data.Via) -> str { if via == .T3 { "T3" } else { "Clawban" } }
 
 priv fn change_words(url: str, name: str, change: data.PullChange) -> str {
@@ -150,6 +151,18 @@ priv fn of_pull(what: data.Happening) -> Option<str> {
     match what { .PullMerged { pull } | .PullReady { pull, .. } | .ChecksFail { pull, .. } | .PullChanged { pull, .. } => .Some(pull.clone()), _ => .None }
 }
 
+priv fn news_of(what: data.Happening) -> Option<data.PullNews> {
+    let (pull, step): (str, data.PullStep) = match what {
+        .PullOpened { pull } => (pull.clone(), .Opened)
+        .PullMerged { pull } => (pull.clone(), .Merged)
+        .PullReady { pull, .. } => (pull.clone(), .Ready)
+        .ChecksFail { pull, .. } => (pull.clone(), .ChecksFail)
+        .PullChanged { pull, change, .. } => (pull.clone(), .Changed(change))
+        _ => return .None
+    }
+    .Some(data.PullNews { pull, what: step })
+}
+
 priv fn watches(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, url: str) -> bool {
     let .Some(who) = sits(boards, board, seat) else { return false }
     let key: str = data.pull_key(url)
@@ -163,7 +176,7 @@ priv fn open_asks(mut board: data.Board, card: base.Id<base.of.Card>, at: base.M
         let item: data.InboxItem = board.inbox[i].value.clone()
         if !is_ask(item) || card_of(item) != .Some(card) { continue }
         board.inbox[i].value.user_spoke_at = .Some(at)
-        if asks.len() < MOST_ITEMS { asks.push("${item.id.text} [${kind_name(item.kind)}] ${fence.inline(cap(one_line(data.without_tag(item.summary)), 140))}") }
+        if asks.len() < MOST_ITEMS { asks.push("${item.id.text} [${kind_name(item.kind)}] ${fence.inline(base.noted(data.without_tag(item.summary), 140))}") }
     }
     if asks.is_empty() { return "" }
     ". Still open in the Inbox about this card: ${std.text.join(asks, "; ")}. If what the user just said answers or overtakes one, clear it now with clawban_inbox_resolve {item, answer} (the board's minion: that withdraws its own item, `answer` is why; a captain: `answer` is the user's answer, in their words), so they aren't asked again. If it doesn't, leave it"
@@ -185,6 +198,6 @@ priv fn hear_of_asks(mut boards: data.Workspace, b: u64, card: data.Card, agent:
     let board: view data.Board = boards.boards[b].value
     if asks.is_empty() || board.completed_at.is_some() || is_crew(boards, board, agent.thread_id) { return }
     let seat: data.Seat = if board.minion.is_some() { .Minion } else if board.captain.is_some() { .Captain } else { return }
-    let words: str = "the user wrote to the agent directly (in $via) — \"${cap(one_line(text), WORDS)}\". This card isn't yours to steer; this is only about your Inbox items$asks"
+    let words: str = "the user wrote to the agent directly (in $via) — \"${base.noted(text, WORDS)}\". This card isn't yours to steer; this is only about your Inbox items$asks"
     out.next.push(.Crew(.Tell { board: card.board_id, seat, card: .None, text: message_of([card_line(card, words)]), notes: [] }))
 }

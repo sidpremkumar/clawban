@@ -299,6 +299,59 @@ priv fn cloned(y: Yard, name: str) -> str needs { outside.Programs, std.sys.Fs }
     path
 }
 
+/// It stays for that, whether its forks were to stay or not.
+priv fn keeps(y: Yard, path: str, said: str) -> bool needs { outside.Repos } {
+    stays(path, .GivenUpAlone) == said && stays(path, .GivenUp) == said && failure(try outside.Repos.remove(path, .GivenUpAlone, .Some(y.app.clone()))).fault is .Refused
+}
+
+test "a clone that others were made from goes alone, by the same checks as any other and by nothing but Clove" {
+    provide { Yards } {
+        let y = Yard.new()?
+        defer Yard.close(move y)
+        provide { ThisMac(y.mac(), y.home.state), OtherFiles, Stage(y.cast), Checkouts(y.home.path) } {
+            y.settle()?
+            let (path, fork_of_it, tree) = (cloned(y, "feat-x")?, cloned(y, "feat-y")?, made(y, "feat/git")?)
+            y.say("clove", "")
+            y.say("clove rm", "{}")
+            let _ = y.changes()
+            std.sys.write_text("$path/one.txt", "work")?
+            assert keeps(y, path, "1 uncommitted change.")
+            let _ = commit(path, "one.txt")?
+            assert keeps(y, path, "1 unpushed commit.")
+            let _ = by_hand(path, ["push", "-q", "origin", "HEAD"])?
+            std.sys.write_text("$path/README.md", "mine")?
+            let _ = by_hand(path, ["stash", "-q"])?
+            assert keeps(y, path, "It has a stash that the project doesn't have.")
+            let _ = by_hand(path, ["stash", "drop", "-q"])?
+            y.opened("$path/src")
+            assert failure(try outside.Repos.remove(path, .GivenUpAlone, .None)).why == "The worktree stays. vim (pid 777) is using it."
+            y.say("lsof", "", 1)
+            assert failure(try outside.Repos.remove(path, .GivenUpAlone, .None)).why.contains("Whether a program uses it isn't known")
+            y.say("lsof", "")
+            assert y.changes().is_empty()
+            // When Clove doesn't do it, nobody does: it is asked once, and nothing else runs.
+            for (why, option) in [(outside.Going.GivenUp, ""), (.GivenUpAlone, "--keep-forks ")] {
+                for errors in ["Clone has forks; pass --keep-forks", "error: unexpected argument '--keep-forks' found", "The disk is full"] {
+                    y.say("clove rm", "", 1, errors)
+                    let got = failure(try outside.Repos.remove(path, why, .None))
+                    assert (got.why == data.HAS_FORKS) == (why is .GivenUp && errors.contains("forks"))
+                    assert y.changes() == ["clove -C ${y.app} rm --no-teardown $option-- $path"]
+                    assert std.sys.Fs.exists("$path/README.md")? && std.sys.Fs.exists("$fork_of_it/README.md")?
+                }
+            }
+            // The repository's own commands run only when the user allows them.
+            y.say("clove rm", "{}")
+            for (allowed, words) in [(Option<str>.None, "--no-teardown "), (.Some(fork_of_it.clone()), "--no-teardown "), (.Some(y.app.clone()), "")] {
+                outside.Repos.remove(path, .GivenUpAlone, allowed)?
+                assert y.changes() == ["clove -C ${y.app} rm $words--keep-forks -- $path"] && std.sys.Fs.exists("$fork_of_it/README.md")?
+            }
+            // Git knows no clones of a worktree.
+            outside.Repos.remove(tree, .GivenUpAlone, .None)?
+            assert y.changes() == ["git -C ${y.app} worktree remove -- $tree"]
+        }
+    }
+}
+
 test "a worktree stays when git can't read all of it" {
     provide { Yards } {
         let y = Yard.new()?
@@ -755,8 +808,9 @@ test "a repository's worktrees are listed in order with their size, and why each
             y.say("clove rm", "", 1, "Clone has forks; pass --keep-forks")
             assert failure(try outside.Repos.remove(clone, .Merged(merged.clone()), .None)).why == "The worktree stays, since other clones were made from it."
             y.say("clove rm", "{}")
+            outside.Repos.remove(clone, .GivenUpAlone, .None)?
             outside.Repos.remove(clone, .Merged(merged), .Some(y.app.clone()))?
-            assert y.changes() == ["clove -C ${y.app} rm --no-teardown -- $clone", "clove -C ${y.app} rm -- $clone"]
+            assert y.changes() == ["clove -C ${y.app} rm --no-teardown -- $clone", "clove -C ${y.app} rm --no-teardown --keep-forks -- $clone", "clove -C ${y.app} rm -- $clone"]
         }
     }
 }
@@ -829,7 +883,7 @@ test "in a dry run no worktree is made or removed, and no t3.json is changed" {
             let _ = y.changes()
             provide { outside.DryRun(.Dry) } { provide { Checkouts(y.home.path) } {
                 assert outside.Repos.names(.Branches { folder: y.app.clone() })?.len() == 2 && stays(path, .GivenUp).is_empty()
-                assert failure(try outside.Repos.remove(path, .GivenUp, .Some(y.app.clone()))).fault is .DryRun
+                for why in [outside.Going.GivenUp, .GivenUpAlone] { assert failure(try outside.Repos.remove(path, why, .Some(y.app.clone()))).fault is .DryRun }
                 for kind in [data.WorktreeKind.Git, .Clove] { assert failure(try outside.Repos.make(y.app, "feat/y", "main", kind, .Some(y.app.clone()))).fault is .DryRun }
                 y.say("clove", "")
                 assert failure(try outside.Repos.make(y.app, "feat/y", "main", .Clove, .Some(y.app.clone()))).fault is .DryRun
