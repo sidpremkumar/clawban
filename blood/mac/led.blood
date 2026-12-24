@@ -15,10 +15,18 @@ struct Led {
     to: Option<data.Place> = .None
     /// Whether the user was in a field for a secret since they last went elsewhere: going elsewhere would drop it.
     has_secret: bool = false
-    /// Where the user was when `next` came, and whether they went on their way elsewhere since, as with a notification.
-    from: sidebar.On = .Nothing
-    card: Option<base.Id<base.of.Card>> = .None
+    /// Where the user was when `next` came.
+    from: Spot = Spot {}
+    /// Whether they are on their way somewhere since (`Window.heads`), which may be the place they are at.
     went: bool = false
+}
+
+/// All that says where the window stands. `yard` is `.None` until the board's page says whether it opens in its yard.
+@derive(Eq) struct Spot { on: sidebar.On = .Nothing, card: Option<base.Id<base.of.Card>> = .None, pull: str = "", covered: bool = false, yard: Option<bool> = .None }
+
+fn Window.spot(w: Window) -> Spot {
+    let pull = if w.pulls.page.is_empty() { "" } else { w.pulls.page[0].url.clone() }
+    Spot { on: w.side.on, card: w.card.on, pull, covered: w.panel.covered, yard: if w.stands() is .Some(it) { .Some(it.yard) } else { .None } }
 }
 
 /// The window comes to the front. While the user is in Clawban already, a sheet is open, a secret is typed or the pull request in sight has
@@ -31,14 +39,17 @@ fn Mac.leads(mut a: Mac, at: data.Place, mut cmds: ui.Cmds<Msg>) {
     }
     if is_here { return a.waits_for_press(at, mut cmds) }
     a.window.led.next = .Some(at.clone())
-    a.window.led.from = a.window.side.on
-    a.window.led.card = a.window.card.on
+    a.window.led.from = a.window.spot()
     a.window.led.went = false
     cmds.after(LAID, .Led)
 }
 
-/// Whether the user went elsewhere since `next` came, in whatever way: most of them say so in `went`, and the rest shows in where they are.
-priv fn Window.went_on(w: Window) -> bool { w.led.went || !(w.led.from is .Nothing) && (w.side.on != w.led.from || w.card.on != w.led.card) }
+/// Whether the user went elsewhere since `next` came, in whatever way. A page that came meanwhile is no way of theirs.
+priv fn Window.went_on(w: Window) -> bool {
+    let (was, now) = (w.led.from.clone(), w.spot())
+    if was.yard.is_none() || now.yard.is_none() { was.yard = now.yard }
+    w.led.went || !(was.on is .Nothing) && now != was
+}
 
 priv fn Window.is_at(w: Window, at: data.Place) -> bool { match at { .Board(id) => w.side.on == .Board(id), .Card(id) => w.card.on == .Some(id), _ => false } }
 

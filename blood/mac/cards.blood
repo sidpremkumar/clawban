@@ -20,6 +20,8 @@ struct Cards {
     /// Counts the themes: one can't be compared with another.
     themed: u64 = 0
     zone: base.Span = base.Span { ms: 0 }
+    /// The pull requests whose repository's labels are being read, each by the number of its order.
+    labels: Vec<(u64, str)> = []
 }
 
 /// `at` is the scope of all screens.
@@ -84,6 +86,10 @@ fn Mac.cards_came(mut a: Mac, came: Came, mut cmds: ui.Cmds<Msg>) {
     match came {
         .Ended { n, how } => if take_own(mut a.window.cards.asked, n) is .Some(own) { a.ask_cards(mut cmds) { mut w, mut asked => w.cards.screen.went(own, how.plain(), mut asked) } }
         .Fresh { n, it } => {
+            if a.window.cards.labels.view_of().find_index({ one => one.0 == n }) is .Some(i) && a.window.cards.labels.try_remove(i) is .Some((_, pull)) {
+                let all: Result<Vec<str>, str> = match it { .Ok(held) => .Ok(if held.page is .Named(all) { [one.name.clone() for one in all] } else { [] }), .Err(why) => .Err(in_one(refusal(why))) }
+                return a.window.cards.screen.list.labels_came(pull, all)
+            }
             // The canvases ask for pages, too.
             let .Some(own) = take_own(mut a.window.cards.asked, n) else { return }
             if it is .Ok(held) && held.page is .Board(page) {
@@ -163,6 +169,11 @@ priv fn Window.heed_card(mut w: Window, out: screens.board.Out) -> str {
         .Pull { url, on: .Linear } => w.in_linear(url)
         .Copy { text } => w.chats.asks.push(.Copy { text: text.clone() })
         .Menu { .. } => w.cards.screen.outs.push(out.clone())
+        .Labels { pull } => {
+            w.count += 1
+            w.cards.labels.push((w.count, pull.clone()))
+            w.orders.push(.Fresh { n: w.count, read: .Sources(.PullLabels { pull: pull.clone() }) })
+        }
         .Say { text } => w.chats.asks.push(.Say { text: text.clone() })
         .Go(goes) => return w.goes(goes)
     }

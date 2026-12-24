@@ -280,11 +280,13 @@ fn Mac.asks_leave(mut a: Mac, why: Leaving, mut cmds: ui.Cmds<Msg>) {
     cmds.focus(kit.panel_id(pulls_over().child("question")).child("foot").child("cancel").child("press"))
 }
 
-/// What is typed on a card's page goes to the engine first, and so does a name that is typed on the board.
+/// What is typed on a card's page goes to the engine first, and so does a name that is typed on the board or in the sidebar.
 fn Mac.quits(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     a.window.is_due = true
     a.window.card.screen.save()
     a.ask_cards(mut cmds) { mut w, mut asked => w.cards.screen.put_down(mut asked) }
+    a.window.side.put_down()
+    let _ = a.window.heed()
     cmds.quit()
 }
 
@@ -308,7 +310,6 @@ priv fn Mac.begin_pull(mut a: Mac, url: str) {
 
 /// Shows the page of that pull request, unless another one there has unsent words: then the user is asked first.
 fn Mac.open_pull(mut a: Mac, url: str, mut cmds: ui.Cmds<Msg>) {
-    a.window.led.went = true
     a.window.side.on = .Pulls
     if a.window.pulls.page.any({ page => data.pull_key(page.url) == data.pull_key(url) }) { return }
     if a.window.pulls.has_draft() { a.asks_leave(.To(url.clone()), mut cmds) } else { a.begin_pull(url) }

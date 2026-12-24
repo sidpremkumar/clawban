@@ -13,6 +13,8 @@ namespace screens.board
     Browse { url: str }
     Pull { url: str, on: board.Site }
     Copy { text: str }
+    /// What labels the repository of this pull request has, for `board.List.labels_came`.
+    Labels { pull: str }
     /// Opens the menu that `Screen.menu` makes, at a point of the window.
     Menu { of: Of, x: f32, y: f32 }
     /// For a screen reader.
@@ -71,6 +73,8 @@ pub struct Screen {
     syncing: Vec<(u64, base.Id<base.of.Board>)> = []
     /// Cards whose agent is being settled, or brought back.
     settles: Vec<(u64, base.Id<base.of.Card>)> = []
+    /// Pull requests whose labels are being changed.
+    labels: Vec<(u64, str)> = []
     /// Cards whose agent is being started. Each stays until its command failed, or a page came after it was done: that one says how it is.
     starts: Vec<Starting> = []
     adds: Vec<Adding> = []
@@ -269,6 +273,10 @@ pub fn Screen.went(mut s: Screen, n: u64, how: data.How, mut cmds: ui.Cmds<In>) 
     } else if s.syncing.view_of().find_index({ one => one.0 == n }) is .Some(i) {
         let _ = s.syncing.try_remove(i)
         shows = true
+    } else if s.labels.view_of().find_index({ one => one.0 == n }) is .Some(i) {
+        if s.labels.try_remove(i) is .Some((_, url)) { s.list.labelling.retain({ one => one != url }) }
+        // The board has them once GitHub was looked at again.
+        if s.page is .Some(page) && !failed { let _ = s.asks(.App(.Reread { board: .Some(page.board.id) })) }
     } else if s.settles.view_of().find_index({ one => one.0 == n }) is .Some(i) {
         let _ = s.settles.try_remove(i)
         shows = true
@@ -452,6 +460,12 @@ priv fn Screen.hears_bars(mut s: Screen, mut cmds: ui.Cmds<In>) {
             .CopyCard { card } => if s.row(card) is .Some(row) { s.outs.push(.Copy { text: row.issue_url.clone() ?? first_pull(row) ?? "clawban://card/$card" }) }
             // What comes of it shows on the cards like any other look at GitHub.
             .Refresh => if s.page is .Some(page) { let _ = s.asks(.App(.Reread { board: .Some(page.board.id) })) }
+            .Labels { url } => if is_web(url) { s.outs.push(.Labels { pull: url.clone() }) }
+            .Label { url, name, on } => if is_web(url) && !s.list.labelling.contains(url) {
+                let act: data.PullAct = .Labels { add: if on { [name.clone()] } else { [] }, remove: if on { [] } else { [name.clone()] } }
+                s.labels.push((s.asks(.Pull(.Act { pull: url.clone(), act })), url.clone()))
+                s.list.labelling.push(url.clone())
+            }
             .Menu { row, x, y } => s.outs.push(.Menu { of: .Row(row), x, y })
         }
     }

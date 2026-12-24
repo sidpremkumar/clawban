@@ -11,6 +11,21 @@ namespace mac
 /// How many characters of a title the menu shows: it is as wide as its longest line.
 priv const TITLE: u64 = 60
 
+/// What the agent is at, in a word or two.
+priv fn state_of(c: data.CardRow, group: data.AgentGroup) -> str {
+    let (open, is_merged) = (c.pulls.count { p => p.state is .Open }, c.pulls.any({ p => p.state is .Merged }))
+    match group {
+        .NeedsInput => "Needs input", .YourTurn => "Your turn", .Running => "Running"
+        .Failed if c.agent is .Some(.Missing) => if c.runtime is .Some(.Rex) { "Pane missing" } else { "Thread missing" }
+        .Failed => "Failed"
+        .Background => base.cut_after(c.says ?? "Waiting", 30)
+        _ if c.agent is .Some(is) && is.is_active() => "Running"
+        _ if open > 0 => if open == 1 { "PR open" } else { "$open PRs open" }
+        _ if is_merged => "PR merged"
+        _ => match c.agent { .Some(.Interrupted | .Cancelled | .RolledBack) => "Stopped", .Some(.Waiting) => "Needs input", _ => "Finished" }
+    }
+}
+
 /// The agents stand under what they are up to, the most urgent first, as in the sidebar.
 fn tray_of(page: data.BoardsPage, now: base.Moment) -> shell.Tray<Msg> {
     let m = shell.Menu.new<Msg>()
@@ -20,7 +35,7 @@ fn tray_of(page: data.BoardsPage, now: base.Moment) -> shell.Tray<Msg> {
             if c.group(now) != .Some(group) { continue }
             if is_first { m.item_if(false, group.label(), .Tray { what: .Open }) }
             is_first = false
-            m.item(base.cut_after(c.title, TITLE), .Tray { what: .Agent { card: c.id, what: if sidebar.has_app(c) { .OpenApp } else { .Card } } })
+            m.item("${base.cut_after(c.title, TITLE)} · ${state_of(c, group)}", .Tray { what: .Agent { card: c.id, what: if sidebar.has_app(c) { .OpenApp } else { .Card } } })
         }
         if !is_first { m.line() }
     }

@@ -13,9 +13,7 @@ const AGAIN_MS: i64 = 60_000
     at: Option<base.Moment> = .None
     /// The user opened the list of services, so it is asked again before its time.
     wants: bool = false
-    /// The display is off: the Mac sleeps, or soon will.
-    is_dark: bool = false
-    /// The window is in front, and the display is on.
+    /// The window is in front, and can be seen.
     is_front: bool = false
     /// The user came back, so a look that failed is made once more before its time. What was wrong may be over, such as a network that was away.
     again: bool = false
@@ -24,10 +22,10 @@ const AGAIN_MS: i64 = 60_000
 /// After each message. While nobody can see the window nothing is asked, and what is due waits until somebody can. A quiet engine would
 /// refuse it, and the next one is asked as soon as it is there.
 fn Window.ask_services(mut w: Window, is_open: bool) {
-    let is_front = is_open && w.is_seen && w.is_front && !w.asking.is_dark
+    let is_front = is_open && w.is_seen && w.is_front
     if is_front && !w.asking.is_front { w.asking.again = true }
     w.asking.is_front = is_front
-    if !is_open || !w.is_seen || w.quiet != "" || w.asking.is_dark || !(w.stand is .There) || w.asking.n is .Some(_) { return }
+    if !is_open || !w.is_seen || w.quiet != "" || !(w.stand is .There) || w.asking.n is .Some(_) { return }
     let now = w.side.now.ms
     // A clock that was put back doesn't stop it.
     let is_due = if w.asking.at is .Some(at) { now >= at.ms + ASKS_EVERY_MS || now < at.ms } else { true }

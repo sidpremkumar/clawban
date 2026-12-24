@@ -184,3 +184,15 @@ test "the columns, the cards and those at work have their colors as long as the 
     r.shows(board_page(2, false))
     assert r.a.window.cards.screen.board.tint && r.a.window.cards.screen.board.cols.len() == 0
 }
+
+test "the labels for a right click in the board's list are read, and what came goes to that list" {
+    let r = on_board()
+    let url = "https://github.com/acme/harbor/pull/7"
+    let labels = data.Read.Sources(.PullLabels { pull: url.clone() })
+    r.hear(.Cards { what: .List(.Do { out: .Labels { url: url.clone() } }) })
+    let n: u64 = 0
+    for one in std.mem.replace(mut r.a.window.orders, []) { if one is .Fresh { n: own, read } && read == labels { n = own } }
+    assert n > 0 && r.a.window.cards.labels.len() == 1
+    r.came(.Fresh { n, it: .Ok(data.Held { read: labels.clone(), revision: 1, page: .Named([data.Named { id: "docs", name: "docs" }]) }) })
+    assert r.a.window.cards.labels.is_empty() && r.a.toasts.is_empty()
+}
