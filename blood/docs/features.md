@@ -82,7 +82,7 @@ line here is open**, that is until every line says "merged".
 | Board settings | 8 | 6g | being built | 1,900 / 600 |
 | The board in the app's window: its cards as the engine has them, and what the user does with them goes to the engine | 8 | 3b | merged | – |
 | The other screens in the app's window: the Bridge, Missions and Settings | 8 | 3b | being built: the Bridge and Missions are merged | – |
-| A card's page in the app's window, in the panel's place, with its sheets | 8 | 3c | being built | 420 / 330 |
+| A card's page in the app's window, in the panel's place, with its sheets | 8 | 3c | in PR #701 | 520 / 400 |
 | Why a card stays in its column, and where it goes next | 8 | 3c | merged | 90 / – |
 | Days in words, such as "Tomorrow" and "5m ago" | 8 | 3c | merged | 50 / – |
 | On a card's face: filed away, only on this Mac, and subtasks that were cancelled | 8 | 6a | being built | 15 / – |
@@ -106,8 +106,10 @@ line here is open**, that is until every line says "merged".
 | The question before a board is completed, with what will be settled and what is skipped | 8 | 6g | not begun | 75 / 30 |
 | Pull requests: their pages and lists | 8 | 6d | being built | 3,000 / 889 |
 | Quick add from the menu bar, with the board picked in it | 8 | 6e | merged | 234 / 152 |
-| Search, and what a new session's words are about already | 8 | 6f | in PR #687 | 966 / 191, with the next line |
-| Import: Linear's issues, T3's sessions and Rex's panes | 8 | 6f | being built | |
+| Search, and what a new session's words are about already | 8 | 6f | merged | 966 / 191, with the next line |
+| Import: Linear's issues, T3's sessions and Rex's panes: what the engine gives for it | 8 | 6f | in PR #694 | |
+| Import: its window | 8 | 6f | being built | |
+| The search's section "Threads": T3's threads and Rex's panes that no card has, and which app couldn't be read | 8 | 6f, once 6h's `SearchThreads` is merged | not begun | – |
 | New Session: its sheet, from the prompt to the start | 8 | 6a | merged | – |
 | New Session: in the window, with the form for a board, skills after a slash, files and similar sessions | 8 | 6a | not begun | 350 / 150 |
 | New Session: the form for a board | 8 | 6g | merged | |

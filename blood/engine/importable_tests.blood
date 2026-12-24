@@ -1,0 +1,79 @@
+namespace engine
+
+priv fn from_app(id: str, runtime: data.Runtime) -> data.Thread {
+    data.Thread { id: text_id(id), project: if runtime == .T3 { .Some(base.TextId<base.of.Project> { text: "p" }) } else { .None }, runtime, status: .Idle, title: id.clone() }
+}
+priv fn taking_in(from: data.Source) -> data.Read { .Importable { from: from.clone(), board: .Some(HOME) } }
+/// What an owner with these boards answers once it was read, and what was asked for it.
+priv fn taken_in(o: Owner, from: data.Source, known: outside.Known) -> (Result<data.Page, data.Refused>, Vec<str>) needs { Rules } {
+    let what: data.Read = taking_in(from)
+    let .Some(wants) = o.wants(what, AT) else { return ((try o.read(what)), []) }
+    let (came, asked) = far(what, wants, known.clone())
+    match came { .Ok(page) => ((try o.importable(what, page)), asked), .Err(why) => (.Err(data.Refused { why: why.why.clone() }), asked) }
+}
+
+test "what a board can take in is read from one app alone, and a failure is said and never an empty list" {
+    provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, OnThisMac } {
+        let o: Owner = opened("one")?
+        o.settings.value.rex.value.enabled = true
+        o.boards.value.cards[0].value.agent = .Some(json.keep(data.Agent { started_at: AT, status: .Running, thread_id: text_id("mcp:T-1") }))
+        let known: outside.Known = outside.Known {
+            threads: [from_app("t-1", .T3), from_app("t-2", .T3), from_app("rex:block:1", .Rex)], names: [(data.Source.Projects, [data.Named { id: "p", name: "Garden beds" }])]
+        }
+        let (came, asked) = taken_in(o, .Threads { project: .None }, known)
+        let .Ok(.Own(.Importable(rows))) = came else { assert false; return }
+        assert rows.len() == 2 && rows[0].on is .Some(on) && on.card == FIRST && on.board == HOME && on.name == "Garden" && rows[1].on.is_none() && rows[1].project == "Garden beds"
+        assert asked.len() == 2 && asked[1] == "agents.threads \"t3\""
+        let (came, asked) = taken_in(o, .Panes, known)
+        assert came is .Ok(.Own(.Importable(rows))) && rows.len() == 1 && rows[0].project == "" && asked == ["agents.threads \"rex\""]
+        for (from, app) in [(data.Source.Threads { project: .None }, "t3"), (.Panes, "rex")] {
+            assert taken_in(o, from, outside.Known { fails: [("agents.threads \"$app\"", failed(.NotReady, "It isn't running."))], ..known.clone() }).0 is .Err(why) && why.why == "It isn't running."
+        }
+    }
+}
+
+test "nothing is read for Rex while it is turned off, for a board that has no day, or for one that is gone" {
+    provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, OnThisMac } {
+        let o: Owner = opened("one")?
+        let due: data.Source = .DueIssues { overdue: false }
+        for (from, says) in [(data.Source.Panes, "Rex is turned off in Settings."), (due.clone(), "This board isn't a Due Today board."), (.Projects, "Nothing can be imported from there.")] {
+            let (came, asked) = taken_in(o, from, outside.Known {})
+            assert came is .Err(why) && why.why == says && asked.is_empty()
+        }
+        // It may be turned off, or the board deleted, while it is being read.
+        assert (try o.importable(taking_in(.Panes), .Own(.Importable([])))) is .Err(why) && why.why == "Rex is turned off in Settings."
+        // The day and the overdue ones are the board's own.
+        for overdue in [false, true] {
+            o.boards.value.boards[0].value.due_today = .Some(json.keep(data.DueToday { day: "2026-03-14", include_overdue: overdue }))
+            let (came, asked) = taken_in(o, due, outside.Known {})
+            assert came is .Ok(.Own(.Importable(rows))) && rows.is_empty() && asked == ["linear.issues ${std.json.encode<outside.IssueQuery>(.Due { day: "2026-03-14", overdue })}"]
+        }
+        o.boards.value.boards.clear()
+        assert taken_in(o, due, outside.Known {}).0 is .Err(why) && why.why == "That board isn't there any more."
+        // Somebody without any board can still import from an app, but has no day.
+        o.settings.value.rex.value.enabled = true
+        let any: data.Read = .Importable { from: .Panes, board: .None }
+        assert o.wants(any, AT).is_some() && (try o.importable(any, .Own(.Importable([data.Importable { what: .Thread(from_app("rex:block:1", .Rex)) }])))) is .Ok(.Own(.Importable(rows))) && rows.len() == 1
+        assert (try o.read(.Importable { from: due, board: .None })) is .Err(why) && why.why == "This board isn't a Due Today board."
+    }
+}
+
+test "only the app gets what can be imported, and nothing is asked for anybody else" {
+    let asked: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+    defer Shared.release_mutex<Vec<str>>(move asked)
+    for (program, count) in [(data.Program.Server, 0u64), (.App, 1)] {
+        provide { std.sys.Host, Titles, From(.Some(program)), Far(asked), NoBearers } {
+            let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+            defer std.sys.Net.close_quiet(move listener)
+            let b: Bench = bench(dir.path(), listener)?
+            let one: std.os.Fd = b.joined(listener, .Some(program))?
+            defer std.sys.Net.close_quiet(move one)
+            let _ = b.ask(listener, one, .Hello { build: "7" })?
+            send(one, "${std.json.encode<Asks>(Asks { v: data.WIRE, call: .Read(taking_in(.Threads { project: .None })) })}\n")?
+            b.server.turn(mut b.hub, listener)?
+            assert Shared.with_mutex(asked) { mut all => all.len() } == count && b.server.reading.len() == count
+        }
+    }
+}
