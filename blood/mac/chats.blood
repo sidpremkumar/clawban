@@ -23,6 +23,7 @@ pub struct Chats {
     priv pictures: Vec<(u64, str)> = []
     priv last_picture: u64 = 0
     asks: Vec<shell.Ask<Win, Msg>> = []
+    models: Models = Models {}
 }
 
 /// `room` is what it is drawn in, as "talk" and "foot". Until a chat is opened the screen has one that nobody sees.
@@ -82,6 +83,7 @@ priv fn drop_gone(mut pictures: Vec<str>) -> u64 needs { std.sys.Fs } {
 fn Chats.reads(c: Chats) -> Vec<data.Read> {
     let .Some(thread) = c.thread else { return [] }
     let out: Vec<data.Read> = [.Chat { thread: thread.clone(), most: MOST, before: .None }]
+    if c.models.reads(thread) { out.push(MODELS.clone()) }
     if !c.has_skills && c.skills is .Some(read) { out.push(read.clone()) }
     if c.before is .Some(id) { out.push(.Chat { thread: thread.clone(), most: MOST, before: .Some(id.clone()) }) }
     out
@@ -99,6 +101,8 @@ fn Chats.page(mut c: Chats, read: data.Read, page: data.ChatPage) {
         }
         return
     }
+    c.models.has(page)
+    c.dress(at)
     for r in page.requests { if !page.items.any({ i => i.id == r.id }) { items.push(asking(r)) } }
     for i in page.waiting { items.push(chat.Item { waits: true, ..item_of(i) }) }
     c.screen.talks[at].show(items, page.more)
@@ -200,6 +204,7 @@ fn Window.heed_chat(mut w: Window, move outs: Vec<chat.Out>) {
                 w.act(.Agent(match what { .TakeBack => .Unsend { thread, message }, .Steer => .Push { thread, message, deliver: .Steer }, .Now => .Push { thread, message, deliver: .Interrupt } }))
                 w.chats.asked.push(Asked { n: w.count, key, id: item, what: .Queued })
             }
+            .Set { chat: key, key: which } => if w.chats.models.menu(key, which) is .Some((x, y, menu)) { w.chats.asks.push(.Menu { win: .Main, x, y, menu: move menu }) }
             .Stop { chat: key } => {
                 w.act(.Agent(.Stop { thread: thread_of(key) }))
                 w.chats.asked.push(Asked { n: w.count, key, id: "", what: .Stopped })

@@ -14,6 +14,8 @@ pub enum Out {
     Answer { chat: str, item: str, text: str, picked: Vec<str>, secret: bool }
     /// The view is near the top: `Talk.older` takes what comes.
     Older { chat: str }
+    /// The menu of that `Setting`, at its button.
+    Set { chat: str, key: str }
     /// A web address, or a link of Clawban's own.
     Open { url: str }
     /// A picture or a video on this Mac, by its name only. `path` may start with `~/`. Open it only through the
@@ -79,6 +81,7 @@ pub enum In {
     /// The message that may not have arrived goes back into the box.
     TakeBack
     Queue { item: str, what: Queue }
+    Set { key: str }
     Picture { path: str, image: Option<ui.ImageId>, w: f32, h: f32 }
     Seen { seen: bool }
     Drawn { item: str, what: kit.WebPress }
@@ -360,6 +363,7 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
             .Escape | .Leave => {}
         }
         .Reply => s.reply()
+        .Set { key } => s.outs.push(.Set { chat: s.talks[s.now].key.clone(), key })
         .Aside { on } => s.talks[now].aside = on
         .TakeBack => if s.talks[now].doubted() is .Some(id) { s.talks[now].take_back(id) }
         .Queue { item, what } => s.queue(item, what)

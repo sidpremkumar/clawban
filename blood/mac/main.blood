@@ -26,6 +26,8 @@ pub enum Msg {
     /// A button over the board.
     Banner { does: BannerDo }
     Chat { it: chat.In }
+    /// A line of a menu under the chat's box.
+    Model { it: Choice }
     Panel { what: screens.captain.In }
     /// The button that shows the captain's panel or hides it.
     Captain
@@ -220,6 +222,7 @@ impl shell.App<Win, Msg> for Mac {
                 asked.drain({ move effect => cmds.push((move effect).map({ move it => Msg.Chat { it: move it } })) })
                 a.window.heed_chat(a.window.chats.screen.take())
             }
+            .Model { it } => a.window.choose(it)
             .Side { what } => a.on_side(what.clone(), mut cmds)
             .Panel { what } => a.on_panel(what, mut cmds)
             .Captain => a.window.panel.toggle()
@@ -344,6 +347,7 @@ impl shell.App<Win, Msg> for Mac {
         if a.window.page is .Some(_) && a.window.cards.screen.measured(scene, now_ns) { moved = true }
         if a.window.has_missions() && a.window.missions.screen.measured(scene, now_ns) { moved = true }
         if a.window.chats.screen.laid_out(scene) { moved = true }
+        a.window.chats.models.measured(scene, a.window.panel.room_id().child("foot"))
         if a.window.inbox.screen.measured(scene, now_ns) { moved = true }
         // The view came to where older entries are to be read.
         let had = a.window.orders.len()
