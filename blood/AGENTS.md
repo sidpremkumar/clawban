@@ -23,7 +23,8 @@ Blood is exactly 0.0.20, unpatched. `blood guide list` has its manual, `blood sh
 `shell/native/` knows three things about Blood's views that Blood doesn't promise: it hands clicks, the wheel and keys to any view
 beside its own, and keeps them only where a dialog covers all of that view (`slots.m`, for native views in dialogs); the one that takes keys is of
 the class `UiMetalView` (`composer.m`, for a box to write in that gives up the keyboard); and all their classes start with `Ui`
-(`app.m`, for right clicks). These cases fail when that changes; `check.sh` can't tell.
+(`app.m`, for right clicks). These cases fail when that changes; `check.sh` can't tell. `kit/scroll/view.blood` knows a fourth: what a row
+answered to the wheel stands in the `ui.View` after it is drawn, so the list can take what its rows let by. The tests of `kit` tell.
 
 **GitHub's CI doesn't test Blood, so you do.** Before you hand a PR over, merge the current `feat/blood-port` into your
 branch, run `blood/scripts/check.sh` on the result, and say in the PR text that you did.

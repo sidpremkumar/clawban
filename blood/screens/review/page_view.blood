@@ -144,7 +144,7 @@ priv fn draw_check(mut v: ui.View<PageIn>, s: PullScreen, i: u64, c: data.PullCh
         // Whoever set the check up chose where its details are.
         if c.url is .Some(url) && web(url) is .Some(wish) { kit.pressable(mut v, label, kit.RowLook { help: "Open its page" }, t, .Do(wish)) } else { v.text_box("press", "", .Fill, .Fill, v.style(ui.Style {})); v.describe(ui.READ_ONLY, label) }
         let named = of_check(c)
-        v.on_input { move e => mentions(e, named, false) }
+        v.on_input { move e => mentions(e, named) }
         v.row("over", ui.Box { h: .Fill, align: .Center, gap: 6.0, pad: ui.Insets { right: 8.0 } }) { mut v =>
             kit.row_face(mut v, 8.0, 7.0) { mut v =>
                 kit.symbol(mut v, "icon", icon, t.icon(.Meta), t.color(tone))
@@ -183,7 +183,7 @@ fn draw_card(mut v: ui.View<PageIn>, key: str, s: PullScreen, at: u64, top: f32,
             if web(one.url) is .Some(wish) { kit.icon_button(mut v, "open", "Open this comment on GitHub", "arrow.up.right.square", kit.ButtonLook {}, t, .Do(wish)) }
         }
         let named = s.said_named(at)
-        v.on_input { move e => mentions(e, named, s.tab is .Files) }
+        v.on_input { move e => mentions(e, named) }
         if one.text == "" { if at == 0 { v.text("none", "No description provided.", t.words(mut v, .Body, .TextFaint)) }; return }
         one.laid.draw(kit.text.Paint { bands: [], top, bottom }, t, if at < s.talked { talk } else { beside }, mut v, { act => match act { .Open { link } => PageIn.Link { at, link }, .CopyCode { pane } => .Code { at, pane } } }, { move e => hears(one.laid, at, s.tab is .Files, named, e) })
     }
@@ -191,7 +191,7 @@ fn draw_card(mut v: ui.View<PageIn>, key: str, s: PullScreen, at: u64, top: f32,
 
 /// A press on a link opens it. A wheel that moves code sideways moves it, and else the page.
 fn hears(l: kit.text.Laid, at: u64, in_files: bool, named: str, e: ui.InputEvent) -> ui.Reply<PageIn> {
-    if e.mods.cmd && e.kind is .Down { .. } { return mentions(e, named, in_files) }
+    if e.mods.cmd && e.kind is .Down { .. } { return mentions(e, named) }
     match e.kind {
         .Down { button: .Left, .. } => { let link = l.link_under(e.x, e.y); if link > 0 { .Send(.Link { at, link }) } else { .Pass } }
         .Wheel { dx, dy, precise } => if dx.abs() > dy.abs() { .Send(.Slide { at, x: e.x, y: e.y, by: dx }) } else {

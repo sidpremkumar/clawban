@@ -57,7 +57,6 @@ priv fn draw_repo(mut v: ui.View<QueueIn>, s: Queue, repo: str, count: u64, fres
                         .Move => if held { .Move { y } } else { return .Pass }
                         .Up { button: .Left } => .Up
                         .Cancel | .Key { key: .Escape, .. } => if held { .Lost } else { return .Pass }
-                        .Wheel { dx, dy, precise } => return .Send(.Find { what: .List { what: .Past { dx, dy, t_ns: e.time_ns, precise } } })
                         _ => return .Pass
                     }
                     .Send(.Haul { repo: repo.clone(), what })
@@ -128,12 +127,8 @@ priv fn draw_queued(mut v: ui.View<QueueIn>, s: Queue, i: u64, p: data.Pull, t: 
 
 fn queued_heard(name: str, e: ui.InputEvent) -> ui.Reply<QueueIn> {
     if kit.menu_press(e).is_some() { return .Send(.Menu { of: .Pull(name.clone()) }) }
-    match e.kind {
-        // With Command it is named in the chat, and the page stays.
-        .Down { button: .Left, .. } if e.mods.cmd => .Send(.Name { pull: name.clone() })
-        .Wheel { dx, dy, precise } => .Send(.Find { what: .List { what: .Past { dx, dy, t_ns: e.time_ns, precise } } })
-        _ => .Pass
-    }
+    // With Command it is named in the chat, and the page stays.
+    if e.kind is .Down { button: .Left, .. } && e.mods.cmd { .Send(.Name { pull: name.clone() }) } else { .Pass }
 }
 
 priv fn draw_queue_row(mut v: ui.View<QueueIn>, s: Queue, p: data.Pull, t: kit.Theme) {

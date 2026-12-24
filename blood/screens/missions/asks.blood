@@ -36,6 +36,6 @@ priv fn draw_question(mut v: ui.View<In>, s: Screen, m: data.Mission, q: data.Qu
         let background = q.context ?? ""
         if background.trim() != "" { kit.long_text(mut v, "background", background, kit.LongLook { open: s.own[o].asked[a].open, role: .Meta }, t, .Background { mission: id, question: q.id }) }
         let question = q.id
-        kit.form(mut v, "form", "Your answer", s.own[o].asked[a].words, s.form(m, q), t, { move what => if what is .Words { what: .Past { what: list } } { In.Scroll { what: list } } else { In.Answer { mission: id, question, what: move what } } })
+        kit.form(mut v, "form", "Your answer", s.own[o].asked[a].words, s.form(m, q), t, { move what => In.Answer { mission: id, question, what: move what } })
     }
 }

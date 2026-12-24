@@ -53,12 +53,7 @@ pub fn line<Msg: std.Clone>(mut v: ui.View<Msg>, l: Line, rows: Rows, t: kit.The
         kit.pressable(mut v, spoken, kit.RowLook { chosen, help: l.help.clone() }, t, send(.Line { key: l.key.clone(), takes: l.at_once }))
         if !l.at_once {
             let twice = send(.Line { key: l.key.clone(), takes: true })
-            v.on_input { move e => match e.kind {
-                .Down { button: .Left, clicks: 2 } => .Send(twice.clone())
-                // Nobody else gets it then.
-                .Wheel { dx, dy, precise } => .Send(send(.List { what: .Past { dx, dy, t_ns: e.time_ns, precise } }))
-                _ => .Pass
-            } }
+            v.on_input { move e => if e.kind is .Down { button: .Left, clicks: 2 } { .Send(twice.clone()) } else { .Pass } }
         }
         kit.row_face(mut v, kit.SPACE_MD, kit.SPACE_MD) { mut v =>
             before(mut v)

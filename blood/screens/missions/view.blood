@@ -83,7 +83,7 @@ priv fn hears_menu(mut v: ui.View<In>, mission: base.Id<base.of.Mission>) {
 
 fn heard(mission: base.Id<base.of.Mission>, from: ui.Id, e: ui.InputEvent) -> ui.Reply<In> {
     if kit.menu_press(e) is .Some(_) { return .Send(.Menu { mission, from }) }
-    if e.kind is .Down { button: .Left, .. } && e.mods.cmd { .Send(.Wish(.Mention(mission))) } else if e.kind is .Wheel { dx, dy, precise } { .Send(.Tabs { what: .Past { dx, dy, t_ns: e.time_ns, precise } }) } else { .Pass }
+    if e.kind is .Down { button: .Left, .. } && e.mods.cmd { .Send(.Wish(.Mention(mission))) } else { .Pass }
 }
 
 fn small(mut v: ui.View<In>, key: str, text: str, tone: kit.Tone, t: kit.Theme) { v.text_box(key, text, .Fill, .Hug, t.words(mut v, .Meta, tone)) }

@@ -149,7 +149,7 @@ priv fn draw_row(mut v: ui.View<In>, s: Screen, row: tables.Setting, t: kit.Them
             }
         } else if row.key == "missions.maxParallelStages" { draw_stages(mut v, s, row, t) } else if row.key == TEMPLATE {
             v.text("name", row.title, t.words(mut v, .Body, .TextDim))
-            kit.field(mut v, "control", row.title, s.template, kit.FieldLook { hint: "myapp://pr/{owner}/{repo}/{number}", role: .Mono, all_keys: true, in_list: true }, t, { move what => if what is .Past { what: list } { In.Scroll { what: list } } else { In.Template { what: move what } } })
+            kit.field(mut v, "control", row.title, s.template, kit.FieldLook { hint: "myapp://pr/{owner}/{repo}/{number}", role: .Mono, all_keys: true }, t, { move what => In.Template { what: move what } })
         } else if long_at(row.key) is .Some(at) {
             s.texts[at].draft.draw_plain("control", s.slot + at.to_u32(), if at == 0 { 5 } else { 4 }, t, mut v, .Focus { at })
         }

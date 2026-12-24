@@ -68,7 +68,7 @@ priv fn draw_bar(mut v: ui.View<In>, s: Screen, on: base.TextId<base.of.Canvas>,
 /// What a tab hears besides its press.
 priv fn heard(id: base.TextId<base.of.Canvas>, e: ui.InputEvent) -> ui.Reply<In> {
     if kit.menu_press(e) is .Some(press) { return .Send(.Menu { of: .Tab(id.clone()), at: if press.by_key { .None } else { .Some((press.x, press.y)) } }) }
-    if e.kind is .Down { button: .Left, .. } && e.mods.cmd { .Send(.Mention(id.clone())) } else if e.kind is .Wheel { dx, dy, precise } { .Send(.Tabs { what: .Past { dx, dy, t_ns: e.time_ns, precise } }) } else { .Pass }
+    if e.kind is .Down { button: .Left, .. } && e.mods.cmd { .Send(.Mention(id.clone())) } else { .Pass }
 }
 
 priv fn draw_tab(mut v: ui.View<In>, c: data.Canvas, on: bool, t: kit.Theme) {

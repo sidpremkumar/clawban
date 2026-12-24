@@ -47,7 +47,7 @@ priv const WORDS: f32 = 150.0
 /// How high a line of text is, for each point of its size.
 priv const LINE: f32 = 1.19
 
-/// Return in the field comes as `Send`, so `Words` never has a `Submit`. Its `Past` is for the list that the form stands in. Escape and leaving the field come as `Words`.
+/// Return in the field comes as `Send`, so `Words` never has a `Submit`. Escape and leaving the field come as `Words`.
 pub enum FormIn { Pick { ix: u64 }, Words { what: FieldIn }, Send }
 
 /// The field of the form with that id, to give it the focus.
@@ -101,7 +101,7 @@ pub fn form<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, label: str, words: ui
         if f.own {
             let under = f.room > 0.0 && f.room - button_width(mut v, "Send", t) - 6.0 < t.scaled(WORDS)
             let own = if under { v.open_col("own", ui.Box { gap: 6.0 }) } else { v.open_row("own", ui.Box { align: .Center, gap: 6.0 }) }
-            v.col("words", ui.Box {}) { mut v => field(mut v, "field", label, words, FieldLook { hint: f.hint.clone(), disabled: f.disabled, secret: f.secret, all_keys: true, in_list: true }, t, { move what => send(if what is .Submit { .Send } else { .Words { what: move what } }) }) }
+            v.col("words", ui.Box {}) { mut v => field(mut v, "field", label, words, FieldLook { hint: f.hint.clone(), disabled: f.disabled, secret: f.secret, all_keys: true }, t, { move what => send(if what is .Submit { .Send } else { .Words { what: move what } }) }) }
             button(mut v, "send", "Send", ButtonLook { kind: .Primary, busy: f.busy, disabled: f.disabled || (words.value.trim() == "" && f.picked.len() == 0) }, t, send(.Send))
             v.end(move own)
         }

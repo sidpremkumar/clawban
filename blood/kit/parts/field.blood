@@ -11,8 +11,6 @@ pub struct FieldLook {
     pub secret: bool = false
     /// Asks for `Escape` and `Leave` too. Without it, Escape goes to the sheet or popover the field is in.
     pub all_keys: bool = false
-    /// With `all_keys`, in a list: a wheel over the field comes as `Past`, for the list around it. Blood gives it to nobody else then.
-    pub in_list: bool = false
 }
 
 pub enum FieldIn {
@@ -23,8 +21,6 @@ pub enum FieldIn {
     Escape
     /// The focus went elsewhere.
     Leave
-    /// For the list's own `on`. Only with `FieldLook.in_list`.
-    Past { what: ScrollIn }
 }
 
 /// Stands beside the text of a field for a secret. No view has it as its key, or what is beside that would pass for a secret too.
@@ -69,11 +65,7 @@ pub fn field<Msg: std.Clone>(
         v.on_key(.Enter, ui.Mods {}, send(.Submit))
         if look.all_keys {
             v.on_key(.Escape, ui.Mods {}, send(.Escape))
-            v.on_input { move e => match e.kind {
-                .Blur => .Send(send(.Leave))
-                .Wheel { dx, dy, precise } if look.in_list => .Send(send(.Past { what: .Past { dx, dy, t_ns: e.time_ns, precise } }))
-                _ => .Pass
-            } }
+            v.on_input { move e => if e.kind is .Blur { .Send(send(.Leave)) } else { .Pass } }
         }
         // After the keys, which belong to what stands before them.
         if look.secret { v.rect(SECRET, ui.Box { w: pt(0.0), h: pt(0.0) }) }
