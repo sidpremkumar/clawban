@@ -242,9 +242,11 @@ priv fn field_id() -> ui.Id { ui.key("page").child("field") }
 priv fn other_id() -> ui.Id { ui.key("page").child("other") }
 
 /// The app has the field in the left window or not, and the keyboard goes to `to` there.
-fn Loop.fields(mut l: Loop<Desk, Side, Wrote>, on: bool, to: ui.Id) {
+fn Loop.fields(mut l: Loop<Desk, Side, Wrote>, on: bool, to: ui.Id) needs { ui.WindowHost } {
     l.seat.app.has_field = on
     l.panes[0].scene.invalidate()
+    // Nothing can have the keyboard before it is there.
+    if on { l.outline(0) }
     l.panes[0].scene.input(mut l.seat, .Focus { id: to })
 }
 
@@ -254,8 +256,6 @@ fn field_goes(done: [ui.engine.HostEvent], heard: Option<kit.composer.Heard>, to
     let l = desk()
     l.seat.app.has_other = to == other_id()
     l.panes[0].seen = true
-    l.fields(true, ui.Id.none())
-    l.outline(0)
     l.fields(true, field_id())
     l.show(0)
     assert l.panes[0].typing && !l.panes[0].lost
@@ -278,11 +278,13 @@ test "a field that goes while the user types has the keys rest, and one they lea
             ("Escape", ui.engine.HOST_KEY_ESCAPE, false, false)
         ] {
             let key = if code == 0 { [] } else { one_key(ui.engine.EV_KEY, 0, code) }
-            for (to, rests) in [(next_id(), elsewhere), (other_id(), elsewhere), (ui.Id.none(), nowhere)] {
-                assert "$what ${field_goes(key, .None, to).rests()}" == "$what $rests"
-                // The field went before the key: that was meant for the field and does nothing, whichever it is.
-                let l = field_goes(key, .None, to, true)
-                assert "$what ${l.rests()} ${l.seat.app.keys.len()} ${l.seat.app.sent_after.len()}" == "$what true 0 0"
+            for (at, to, rests) in [("a button", next_id(), elsewhere), ("a field", other_id(), elsewhere), ("nowhere", ui.Id.none(), nowhere)] {
+                assert "$what $at ${field_goes(key, .None, to).rests()}" == "$what $at $rests"
+                // The field went before the key: that was meant for the field and does nothing, whichever it is, and nor does the rest.
+                let rest = key.clone()
+                for (kind, code) in [(ui.engine.EV_KEY, 49i32), (ui.engine.EV_TEXT, 49), (ui.engine.EV_KEY, ui.engine.HOST_KEY_ENTER)] { rest.append_move(one_key(kind, 0, code)) }
+                let l = field_goes(rest, .None, to, true)
+                assert "$what $at ${l.rests()} ${l.seat.app.keys.len()} ${l.seat.app.sent_after.len()}" == "$what $at true 0 0"
             }
         }
         // The same from a box, in both orders. Its text is no key that brings somebody on.
@@ -319,7 +321,7 @@ test "the keys rest when another field has the keyboard by itself, and count onc
         l.show(0)
         assert l.panes[0].typing && !l.panes[0].lost && l.rests()
         // The field is back but hasn't the keyboard yet.
-        l.fields(true, ui.Id.none())
+        l.fields(true, other_id())
         l.show(0)
         assert l.rests()
         l.fields(true, field_id())

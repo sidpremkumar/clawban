@@ -33,6 +33,8 @@ priv struct Pane<Win, Msg> {
     /// Where the keyboard was at its last frame, and the field that went by itself last.
     at: ui.Id = ui.Id.none()
     missing: ui.Id = ui.Id.none()
+    /// It went in the middle of what is being answered, so the keys left in there are none for what is there now.
+    deaf: bool = false
     /// Whether they went elsewhere since the last frame, with a click, Escape or a pick, or pressed a key that may bring them on.
     left: bool = false
     moved: bool = false
@@ -109,6 +111,7 @@ impl<A: App<Win, Msg>, Win, Msg> ui.App<Msg> for Seat<A, Win> {
 fn Loop.answer<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, i: u64, move boxes: Vec<(u32, kit.composer.Heard)>, events: [ui.engine.HostEvent]) needs { ui.WindowHost, Native, Composers, std.sys.Fs } {
     let win = l.panes[i].win
     for (slot, heard) in move boxes { l.hear_box(win, slot, move heard) }
+    l.panes[i].deaf = false
     for ev in events { l.route(i, ev) }
 }
 
@@ -719,10 +722,13 @@ priv fn Loop.route<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + st
     // An event before this one may have ended the window, and the app can't draw it then.
     if l.panes[i].gone || l.seat.changed && !App.windows(l.seat.app).view_of().any({ s => s.win == win }) { return }
     if quits { return l.hear(.CloseAsked { win }) }
-    if is_held_press(l.panes[i].scene, ev) { return }
+    if !l.panes[i].lays_out(mut l.seat, ev) || is_held_press(l.panes[i].scene, ev) { return }
     let is_free = is_free(l.panes[i].scene)
-    let .Some(goes_on) = l.panes[i].take(mut l.seat, ev) else { return }
-    if ev.kind == ui.engine.EV_DOWN { l.panes[i].left = true }
+    let goes_on = l.panes[i].take(mut l.seat, ev)
+    if ev.kind == ui.engine.EV_DOWN {
+        l.panes[i].left = true
+        l.panes[i].deaf = false
+    }
     if ev.kind == ui.engine.EV_KEY { l.panes[i].did(ui.engine.mac_key(ev.a)) }
     if !goes_on { l.quit = true }
     let down = ev.kind == ui.engine.EV_KEY && (ev.mods & ui.engine.MOD_REPEAT) == 0 && is_free
@@ -743,13 +749,20 @@ priv fn is_held_press<Msg>(w: ui.Scene<Msg>, ev: ui.engine.HostEvent) -> bool {
     key is .Enter || key is .Space && w.field_route(w.focused()).is_none()
 }
 
-/// False when the app asked to end, and `.None` for a key that was meant for a field which has gone.
-priv fn Pane.take<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut p: Pane<Win, Msg>, mut seat: Seat<A, Win>, ev: ui.engine.HostEvent) -> Option<bool> needs { ui.WindowHost, Native } {
-    // A key has to find what the click before it opened, so that is laid out first.
-    if p.seen && p.scene.needs_routes_step() && ui.engine.ev_needs_routes(ev) {
+/// Before an event that has to find what the ones before it changed. False for a key that was meant for a field which has gone.
+priv fn Pane.lays_out<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut p: Pane<Win, Msg>, mut seat: Seat<A, Win>, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost, Native } {
+    let types = ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT || ev.kind == ui.engine.EV_PREEDIT || ev.kind == ui.engine.EV_COMMIT
+    // A key has to find what the click before it opened. And where the user typed, the field may have gone or lost the keyboard.
+    let at = p.scene.focused()
+    if p.seen && (p.scene.needs_routes_step() && ui.engine.ev_needs_routes(ev) || types && p.typing && (at != p.at || p.scene.field_route(at).is_none())) {
         p.frame(mut seat)
-        if p.lost && ev.kind == ui.engine.EV_KEY { return .None }
+        if p.lost && types { p.deaf = true }
     }
+    !(p.deaf && types)
+}
+
+/// False when the app asked to end.
+priv fn Pane.take<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut p: Pane<Win, Msg>, mut seat: Seat<A, Win>, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost } {
     seat.win = .Some(p.win)
-    .Some(p.shell.route_event(ev, mut p.scene, mut seat))
+    p.shell.route_event(ev, mut p.scene, mut seat)
 }

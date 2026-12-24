@@ -133,7 +133,7 @@ test "text and Return leave the chat box as it is, and Return and Space answer n
 }
 
 /// Presses a key and lets it go. Whether the app heard of it, as it would for one that answers a question.
-priv fn Loop.hears(mut l: Loop<Desk, Side, Wrote>, code: u16, at: f64, flags: u64 = 0) -> bool needs { Queue, ui.WindowHost, Composers, std.sys.Fs, std.test.Asserts } {
+priv fn Loop.hears(mut l: Loop<Desk, Side, Wrote>, code: u16, at: f64, flags: u64 = 0) -> bool needs { Queue, ui.WindowHost, Composers, std.sys.Fs } {
     let before = l.seat.app.keys.len()
     if passed(key(DOWN, code, at, 0, flags)) != 0 { l.answer(0, [], one_key(ui.engine.EV_KEY, 0, 49)) }
     let _ = passed(key(UP, code, at + 0.01, 0, flags))
