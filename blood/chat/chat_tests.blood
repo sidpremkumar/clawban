@@ -787,9 +787,9 @@ test "a pasted picture shows over the box, and its file goes when it is taken of
     assert read_out(w).contains("Button: Picture 1") && read_out(w).contains("Button: Picture 2")
     assert a.s.talks[0].sendable() && !a.forgot("/tmp/pasted-1.png") && a.s.talks[0].draft.pictures.len() == 2
     // A press opens it, and it is shown once the app has it.
-    assert ["/tmp/pasted-1.png", "/tmp/pasted-2.png"].all({ of => a.outs.any({ o => o is .Picture { path } && path == of }) })
+    for of in ["/tmp/pasted-1.png", "/tmp/pasted-2.png"] { assert a.outs.any({ o => o is .Picture { path } && path == of }) }
     heard(mut a, mut w, .Picture { path: "/tmp/pasted-1.png", image: .Some(ui.ImageId { raw: 7 }), w: 400.0, h: 100.0 })
-    let image = w.slab.v.decl.find(a.s.writing().child("attached").child("picture0").child("thumb"))
+    let image = w.slab.v.decl.find(a.s.id.child("chat").child("write").child("middle").child("attached").child("picture0").child("thumb"))
     assert image is .Some(at) && w.slab.laid.target[at.to_u64()].w == 56.0 && w.slab.laid.target[at.to_u64()].h == 14.0
     heard(mut a, mut w, .OpenShot { path: "/tmp/pasted-1.png" })
     assert a.outs.any({ o => o is .File { path } && path == "/tmp/pasted-1.png" }) && a.s.talks[0].draft.pictures.len() == 2 && read_out(w).contains("Button: Take Picture 1 out again")

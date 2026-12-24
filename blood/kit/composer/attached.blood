@@ -100,7 +100,7 @@ pub fn Draft.draw_attached<Msg: std.Clone>(d: Draft, key: str, room: f32, t: kit
     kit.flow(mut v, key, room, 6.0, widths) { mut v, i =>
         let name: str = names[i].clone() ?? shown[i].clone()
         v.row("picture$i", ui.Box { w: .Hug, gap: 2.0, align: .Center }) { mut v =>
-            let open = if i < there { opens(i) } else { .None }
+            let open: Option<Msg> = if i < there { opens(i) } else { .None }
             if thumbs[i] is .Some((image, w, h)) {
                 v.col("thumb", ui.Box { w: kit.pt(w), h: kit.pt(h), style: v.style(ui.Style { radius: kit.RADIUS_SM, clip_children: true }) }) { mut v =>
                     if open is .Some(msg) { v.on_click(msg.clone()) }

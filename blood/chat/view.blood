@@ -268,6 +268,9 @@ priv fn draw_playable(long: str, t: kit.Theme, mut v: ui.View<In>) {
     }
 }
 
+/// What a press on a file that goes with the message does.
+priv fn Screen.opens(_s: Screen, path: str) -> Option<In> { if leaving(path).is_some() { .Some(.OpenShot { path: path.clone() }) } else { .None } }
+
 /// A picture that goes with the message, once the app has its pixels: with its size.
 priv fn Screen.thumb(s: Screen, path: str) -> Option<(ui.ImageId, f32, f32)> {
     let .Some(at) = s.pixels.view_of().find_index({ one => one.path == path }) else { return .None }
@@ -282,8 +285,7 @@ priv fn Screen.draw_box(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
         v.col("middle", ui.Box { w: .Fill, max_w: if s.readable > 0.0 { s.readable - EDGE * 2.0 } else { 0.0 }, gap: 6.0 }) { mut v =>
             s.offers.draw("offers", t.scaled(OFFERS), t, mut v) { move what => .Offer { what: move what } }
             if c.waiting() is .Some(_) { kit.button(mut v, "back", "Answer the question", kit.ButtonLook { icon: "questionmark.bubble.fill" }, t, .Aside { on: false }) }
-            let opens = { ix => if leaving(c.draft.pictures[ix]).is_some() { .Some(In.OpenShot { path: c.draft.pictures[ix].clone() }) } else { .None } }
-            c.draft.draw_attached("attached", c.laid_for.w, t, mut v, { what => match what { .Picture { ix } => In.Detach { ix }, .File { id } => In.Uncopy { id } } }, opens, { path => s.thumb(path) })
+            c.draft.draw_attached("attached", c.laid_for.w, t, mut v, { what => match what { .Picture { ix } => In.Detach { ix }, .File { id } => In.Uncopy { id } } }, { ix => s.opens(c.draft.pictures[ix]) }, { path => s.thumb(path) })
             if c.doubted() is .Some(_) { kit.button(mut v, "doubted", "Write It Again", kit.ButtonLook { icon: "arrow.uturn.down", tip: "A message may not have arrived. This puts it back into the box." }, t, .TakeBack) }
             if c.trouble != "" { v.text_box("trouble", c.trouble, .Fill, .Hug, t.words(mut v, .Meta, .AmberText)) }
             let stops = c.running && !c.sendable()
