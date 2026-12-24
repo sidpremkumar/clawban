@@ -13,6 +13,8 @@ priv fn draw_both(mut v: ui.View<PageIn>, s: PullScreen, page: data.PullPage, t:
     let (wide, high) = if s.is_stacked() { (ui.Sizing.Fill, kit.pt(TREE_HIGH)) } else { (kit.pt(TREE_WIDE - 1.0), ui.Sizing.Fill) }
     v.col("tree", ui.Box { w: wide, h: high, gap: 6.0, pad: ui.Insets.all(8.0), style: v.style(ui.Style { bg: .Some(t.color(.Sidebar)), clip_children: true }) }) { mut v =>
         screens.pick.keys(mut v, { move what => PageIn.Tree { what } })
+        // While nothing is typed, the arrows have nothing to do in the field.
+        if s.files.tree.field.value == "" { for (key, on) in [(ui.KeyIn.Left, true), (.Right, false)] { v.key(key, ui.Mods {}, .Shut { on }) } }
         screens.pick.ask(mut v, "Filter files", "Filter files", s.files.tree, t, { move what => PageIn.Tree { what } }) { _ => }
         let (added, removed): (u64, u64) = (0, 0)
         for file in page.files { added += file.added.to_u64(); removed += file.removed.to_u64() }
@@ -71,6 +73,7 @@ priv fn draw_file(mut v: ui.View<PageIn>, s: PullScreen, i: u64, page: data.Pull
                 kit.row_name(mut v, if file.was is .Some(was) { "${file.path} ← $was" } else { file.path }, 1.0, t.words(mut v, .Mono, .Text))
                 v.text("size", "+${file.added} −${file.removed}", t.words(mut v, .Mono, .TextDim))
             }
+            kit.icon_button(mut v, "mention", "Mention ${file.path} in the chat", "at", kit.ButtonLook { tip: "Mention in the chat (⌘-click)" }, t, .Do(.Mention(of_file(file.path))))
             if i > 0 { kit.icon_button(mut v, "back", "Previous file, before ${file.path}", "chevron.up", kit.ButtonLook {}, t, .GoTo { file: i - 1 }) }
             if i + 1 < page.files.len() { kit.icon_button(mut v, "next", "Next file, after ${file.path}", "chevron.down", kit.ButtonLook {}, t, .GoTo { file: i + 1 }) }
         }

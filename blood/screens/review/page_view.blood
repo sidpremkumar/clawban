@@ -37,6 +37,11 @@ pub fn draw_pull(mut v: ui.View<PageIn>, key: str, s: PullScreen, t: kit.Theme) 
     }
 }
 
+/// Copies a link, and shows for a moment that it did.
+fn draw_copy<Msg: std.Clone>(mut v: ui.View<Msg>, name: str, is_done: bool, t: kit.Theme, does: Msg) {
+    kit.icon_button(mut v, "copy", name, if is_done { "checkmark" } else { "link" }, kit.ButtonLook { tint: if is_done { .Some(t.shade(.Green)) } else { .None }, tip: if is_done { "Copied the link" } else { "" } }, t, does.clone())
+}
+
 priv fn draw_github(mut v: ui.View<PageIn>, s: PullScreen, t: kit.Theme) {
     if on_github(s.url) is .Some(wish) { kit.button(mut v, "github", "Open on GitHub", kit.ButtonLook { icon: "arrow.up.right.square" }, t, .Do(wish)) }
 }
@@ -50,7 +55,7 @@ priv fn draw_head(mut v: ui.View<PageIn>, s: PullScreen, page: data.PullPage, t:
             v.text_box("words", screens.pulls.title_of(p), .Fill, .Hug, t.words(mut v, .Title, .Text))
             v.text("number", "#${p.number}", t.words(mut v, .Mono, .TextFaint))
             kit.icon_button(mut v, "again", "Read it again", "arrow.clockwise", kit.ButtonLook { busy: s.is_reading }, t, .Again)
-            kit.icon_button(mut v, "copy", "Copy the link", "link", kit.ButtonLook {}, t, .Do(.Copy(p.url.clone())))
+            draw_copy(mut v, "Copy the link", s.copied.is_on(p.url), t, PageIn.CopyLink)
             draw_github(mut v, s, t)
         }
         v.row("about", ui.Box { align: .Center, gap: 8.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
@@ -58,6 +63,7 @@ priv fn draw_head(mut v: ui.View<PageIn>, s: PullScreen, page: data.PullPage, t:
             if p.branch.clone() is .Some(branch) { kit.badge(mut v, "branch", if page.base == "" { cut(branch) } else { "${cut(branch)} → ${cut(page.base)}" }, kit.BadgeLook { as_: .Mono, tip: if page.base == "" { branch.clone() } else { "$branch → ${page.base}" } }, t) }
             if screens.pulls.size_of(p) != "" { v.text("size", "${screens.pulls.size_of(p)} in ${kit.counted(page.changed.to_u64(), "file")}", t.words(mut v, .Mono, .TextDim)) }
             if screens.pulls.is_live(p) && p.conflicts == .Some(true) { kit.badge(mut v, "conflicts", "Conflicts", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Red)) }, t) }
+            if p.review is .Approved | .ChangesRequested && screens.pulls.review_of(p) is .Some((words, icon, tone)) { kit.badge(mut v, "verdict", words, kit.BadgeLook { as_: .Pill, icon, tint: .Some(t.shade(tone)) }, t) }
             if screens.pulls.queue_of(p) != "" { v.text("queue", screens.pulls.queue_of(p), t.words(mut v, .Meta, .TextDim)) }
             if p.updated_at is .Some(at) { v.text("updated", "updated ${long_ago(at, s.now)}", t.words(mut v, .Meta, .TextFaint)) }
         }
@@ -144,6 +150,7 @@ priv fn draw_check(mut v: ui.View<PageIn>, s: PullScreen, i: u64, c: data.PullCh
             kit.row_face(mut v, 8.0, 7.0) { mut v =>
                 kit.symbol(mut v, "icon", icon, t.icon(.Meta), t.color(tone))
                 kit.row_name(mut v, c.name, 1.0, t.words(mut v, .Meta, .Text))
+                if note != "" { kit.one_line(mut v, "note", note, t.words(mut v, .Meta, .TextFaint)) }
                 if c.required { v.text("required", "required", t.words(mut v, .Micro, .TextFaint)) }
                 if c.took_ms is .Some(ms) { v.text("took", took(ms), t.words(mut v, .Mono, .TextFaint)) }
             }
@@ -160,7 +167,7 @@ priv fn draw_said(mut v: ui.View<PageIn>, s: PullScreen, row: u64, at: u64, page
         let top = s.list.offset() - s.list.top(row) - 400.0
         draw_card(mut v, "card", s, at, top, top + s.list.view() + 800.0, t)
         let (all, open) = s.threads()
-        if at == 0 && all > 0 { v.text("threads", "${kit.counted(all, "review thread")}, $open unresolved", t.words(mut v, .Meta, .TextDim)) }
+        if at == 0 && all > 0 { v.row("threads", ui.Box {}) { mut v => kit.button(mut v, "go", "${kit.counted(all, "review thread")}, $open unresolved", kit.ButtonLook { kind: .Bare, tip: "Show them in the files" }, t, .Tab { ix: 1, focus: .None }) } }
     }
 }
 

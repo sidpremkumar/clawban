@@ -80,7 +80,7 @@ class Clawban:
         self.home, app = self.top / "data", self.top / "app"
         for folder in app, self.home / "tokens", self.home / "canvases" / GARDEN, self.top / "user":
             folder.mkdir(parents=True, mode=0o700)
-        for name, built in ("Clawban", "engine-rounds"), ("clawban-engine", "engine-trial"), ("clawban-mcp-server", "clawban-mcp-server"), ("clawban-mcp", "clawban-mcp"):
+        for name, built in ("clawban", "engine-rounds"), ("clawban-engine", "engine-trial"), ("clawban-mcp-server", "clawban-mcp-server"), ("clawban-mcp", "clawban-mcp"):
             shutil.copy(ROOT / "build" / built, app / name)
             subprocess.run(["codesign", "--force", "--options", "runtime", "--sign", "-", app / name], check=True, capture_output=True, timeout=30)
         (self.home / "workspace.json").write_text(json.dumps(workspace()))
@@ -89,7 +89,7 @@ class Clawban:
         self.noted = []
         self.said = open(self.top / "said", "wb")
         env = {"HOME": str(self.top / "user"), "TMPDIR": str(self.top), "CLAWBAN_HOME": str(self.home), "WITH_SERVER": "1"}
-        self.app = subprocess.Popen([app / "Clawban", "hold"], env=env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=self.said)
+        self.app = subprocess.Popen([app / "clawban", "hold"], env=env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=self.said)
 
     def __enter__(self):
         end = time.monotonic() + 30

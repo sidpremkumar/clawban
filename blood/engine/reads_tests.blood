@@ -407,7 +407,8 @@ test "the list of all pull requests is good for two minutes, keeps what can't be
         o.list(.AllPulls, wants, data.PullsPage { repos: [data.RepoPulls { repo: "acme/garden", pulls: [pull_row(pull_at(7))] }], rest: [pull_row(pull_at(9))] }, AT)
         // Its time, and whether it has to be read again. A clock that was set back makes it old.
         for (ms, is_old) in [(0i64, false), (119_999, false), (120_000, true), (-1, true)] { assert o.wants(.AllPulls, after_ms(ms)).is_some() == is_old }
-        assert o.read(.AllPulls)? is .AllPulls(page) && page.repos[0].pulls[0].card == .Some(FIRST) && page.rest[0].card.is_none()
+        assert o.read(.AllPulls)? is .AllPulls(page) && page.repos[0].pulls[0].card == .Some(FIRST) && page.rest[0].card.is_none() && page.rest[0].card_title == ""
+        for card in o.boards.value.cards { if card.value.id == FIRST { assert o.read(.AllPulls)? is .AllPulls(page) && card.value.title != "" && page.repos[0].pulls[0].card_title == card.value.title } }
         // What a loop sees goes in, without what a loop doesn't read. The same again is no news.
         let seen: data.Pull = data.Pull { by: .None, comments: 0, checks: .Failing, ..pull_at(7) }
         for count in [1u64, 1] {
