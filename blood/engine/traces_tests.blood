@@ -181,7 +181,7 @@ test "a canvas's page is saved before the boards, and when they can't be saved t
         assert (try o.act(drawn_on("k", "beds", "<p>Beds</p>"), AT)).is_err() && std.sys.Fs.read_text(elsewhere)? == "<p>Not ours</p>" && std.sys.Fs.lstat(beds)?.kind is .Symlink
         // Nor does the id of an old canvas lead anywhere else.
         o.boards.value.boards[0].value.canvases.push(json.keep(data.Canvas { id: base.TextId<base.of.Canvas> { text: "../elsewhere" }, title: "Old", updated_at: AT }))
-        assert (try o.act(drawn_on("l", "../elsewhere", "<p>Out</p>"), AT)).is_err() && std.sys.Fs.read_text(elsewhere)? == "<p>Not ours</p>"
+        assert (try o.act(drawn_on("l", "../elsewhere", "<p>Out</p>"), AT)) is .Err(why) && why.why == OLD_ID && std.sys.Fs.read_text(elsewhere)? == "<p>Not ours</p>"
         // What the rules refuse writes nothing, also over a page that is there.
         let elses: data.Ask = data.Ask { by: .Captain { board: base.Id<base.of.Board> { uuid: std.Uuid { hi: 2, lo: 2 } } }, ..drawn_on("m", "plan", "<p>Six</p>") }
         assert (try o.act(elses, AT)).is_err() && std.sys.Fs.read_text(plan)? == "<p>Three</p>"

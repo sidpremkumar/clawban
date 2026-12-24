@@ -63,6 +63,9 @@ fn Moves.save_pictures(m: Moves, home: str, next: data.Workspace) needs { Keeper
     }
 }
 
+/// An id that is no plain name could lead out of the folder.
+const OLD_ID: str = "This canvas is an old one whose id can't be the name of a file, so its page can't be saved and nothing was changed. Publish it without an id to make a new canvas."
+
 /// The pages, also before the save. It gives those files as they were, for [[put_back]]. A canvas that something later in the batch took
 /// away gets none, and of two pages for one canvas the last counts.
 fn Moves.save_pages(m: Moves, home: str, next: data.Workspace) -> Vec<(str, Option<Vec<u8>>)> needs { Keeper, std.sys.Fs, std.sys.Random } fails { data.Refused } {
@@ -73,9 +76,11 @@ fn Moves.save_pages(m: Moves, home: str, next: data.Workspace) -> Vec<(str, Opti
     for (id, html) in m.pages {
         let name: str = "$id.html"
         if !next.boards.any({ b => b.value.canvases.any({ c => c.value.id.text == id }) }) { continue }
+        if !now.contains_str("canvases/${name.lower()}") {
+            let _ = put_back(home, was)
+            fail data.Refused { why: OLD_ID }
+        }
         try {
-            // An old canvas may have an id that is no plain name and leads out of the folder.
-            if !now.contains_str("canvases/${name.lower()}") { fail files.Failed { doing: .Save, name: name.clone(), why: .NotAFile } }
             let old: Option<Vec<u8>> = folder.load(name, MOST_BYTES)?
             folder.save(name, std.bytes.of_str(html))?
             was.push((name, old))
