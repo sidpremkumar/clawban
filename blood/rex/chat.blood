@@ -13,7 +13,7 @@ struct Chat { tail: Tail = Tail {}, captured_at: Option<u64> = .None, screen: st
 /// The newest `most` entries, or those before the one with the id `before`: none once that one is gone. Rex can say nothing of messages that wait, and what an
 /// agent asks is answered in Rex. The thread's status is only what the hook said and events told: [[look]] asks Rex.
 fn chat(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, places: Places, pane: data.RexPane, most: u32, before: Option<str>)
-    -> data.ChatPage needs { outside.Programs, outside.Others, std.sys.Clock, std.sys.Fs } fails { outside.Failed } {
+    -> data.ChatPage needs { outside.Programs, outside.Others, std.sys.Clock, std.sys.Fs, files.Notes } fails { outside.Failed } {
     let id = thread_of(pane.block_id)
     // Taken out while it is read, so that nothing waits for a file. A second reader meanwhile begins afresh.
     let (folder, chat) = Shared.with_mutex(state) { mut known => (known.folders.lookup(id.text) ?? "", known.chats.remove(id.text) ?? Chat {}) }

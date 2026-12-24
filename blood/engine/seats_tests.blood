@@ -106,6 +106,14 @@ test "nobody is replaced before they left a handoff, for which they are asked on
         // It is as old as its file, which the disk in memory dates at its beginning.
         let at: base.Moment = base.Moment.at(std.sys.Fs.lstat("$FOLDER/digests/${HOME.text()}.md")?.modified)
         o.starts = [Begun { board: HOME, seat: .Captain, is_asked: true }]
+        // Neither the file nor a canvas is passed over while only iCloud has it.
+        let known: json.Kept<data.Workspace> = o.boards.clone()
+        o.boards.value.boards[0].value.canvases = [json.keep(data.Canvas { id: base.TextId<base.of.Canvas> { text: "left" }, title: "Handoff", updated_at: at })]
+        o.boards.value.boards[0].value.handoff_digest = .Some(json.keep(data.HandoffDigest { path_or_canvas: "canvas:left", session_id: text_id("captain"), written_at: at }))
+        for name in ["${HOME.text()}.md", "left.html"] {
+            provide { InCloud(name) } { assert (try o.chair(replace, at)) is .Err(no) && no.why.contains("/$name is only in iCloud") }
+        }
+        o.boards = known
         assert o.chair(replace, at)? is .Free { launch, handoff: .Some(left), .. } && left.session_id.text == "captain" && launch.prompt.contains("Water.")
         o.boards.value.boards[0].value.captain = .None
         assert (try chair_of(mut o, .Crew(.Replace { board: HOME, seat: .Captain, without_handoff: true }), true)).is_err()

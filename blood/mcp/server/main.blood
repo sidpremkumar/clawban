@@ -12,12 +12,12 @@ pub fn main() -> u8 {
         // Before anything else is opened.
         if !engine.begins_clean() { return said("it was started with a connection to the engine") }
         std.sys.Process.ignore_sigpipe()
-        try { run()?; 0 } catch { Stop { why } => said(why) }
+        provide { outside.AppleHashes, store.Attributes } { provide { store.FileNotes } { try { run()?; 0 } catch { Stop { why } => said(why) } } }
     }
 }
 priv fn said(why: str) -> u8 needs { std.sys.Stdio } { std.sys.Stdio.eprintln("clawban-mcp-server: $why"); 1 }
 
-priv fn run() needs { Needs } fails { Stop } {
+priv fn run() needs { Needs, files.Notes } fails { Stop } {
     let (told, home): (str, str) = (std.sys.Env.var("CLAWBAN_HOME") ?? "", std.sys.Env.var("HOME") ?? "")
     if told.is_empty() || home.is_empty() { fail Stop { why: "The engine has to say which folder is its own, and which the user's." } }
     let place: store.Place = store.Place.for_program(engine.own_program() ?? "", .Some(told), home) catch { e => fail Stop { why: e.text() } }
