@@ -183,22 +183,22 @@ priv fn Errand.interrupt(mut e: Errand, text: str)
     if !idle { e.connected()? }
     e.say(text)?
     if idle { return }
-    e.put_first(text) catch { why => fail if why.fault == .TurnGoesOn { why.clone() } else { outside.Failed {
+    e.put_first(text, before) catch { why => fail if why.fault == .TurnGoesOn { why.clone() } else { outside.Failed {
         fault: .TurnGoesOn, why: "The message is in T3's queue, but Clawban couldn't stop the agent's old turn. ${why.why}", quoted: why.quoted.clone(),
     } } }
 }
 
-priv fn Errand.put_first(mut e: Errand, text: str)
+priv fn Errand.put_first(mut e: Errand, text: str, before: Queue)
     needs { Sqlite, outside.Sockets, outside.Programs, outside.Secrets, outside.Others, std.sys.Clock, std.sys.Random } fails { outside.Failed } {
     let shows = e.due.sooner(SHOWS_MS)
     let queue = e.queue()?
-    let run = queue.newest_with(text)
+    let run = queue.newest_with(text, before)
     while run.is_none() {
         // The agent has it already, or T3 is slow to write it down. Either way it isn't lost.
         if queue.active.is_none() || shows.left() == 0 { return }
         std.sys.Clock.sleep(PAUSE)
         queue = e.queue()?
-        run = queue.newest_with(text)
+        run = queue.newest_with(text, before)
     }
     // It may have asked meanwhile. Then the message stays in the queue.
     if (try e.is_asking()).ok() != .Some(false) { return }
