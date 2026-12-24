@@ -131,7 +131,7 @@ line here is open**, that is until every line says "merged".
 | The search and the import window in the app's window | 8 | 6f | in PR #727 | 260 / 235 |
 | Pull requests: the list and the page of one in the app's window | 8 | 6d | not begun | – |
 | Getting Started and Diagnostics in the app's window, and the Bridge from the menu bar | 8 | 6f, after the search | in PR #727 | 140 / 150 |
-| macOS is asked to allow notifications, its settings are opened and a test is sent, each at a press in Settings or the tour | 8 | 6f | in PR #727 | 85 / 30 |
+| macOS is asked to allow notifications at a press in Settings or the tour, or else when the first one comes; its settings are opened and a test is sent at a press | 8 | 6f | in PR #727 | 85 / 30 |
 | Mended from the review of #727: only the board its own command made leads there, the search and the import open over no other sheet, and the lists of all sheets have the system's scroll bars | 8 | 6f | open until PR #728 is merged | 50 / 110 |
 | ⌘V outside a field: a pull request's or issue's link goes to the one agent that has it, or into the search | 8 | 6f | in PR #727 | 45 / 35 |
 | A: the mouse's own Back and Forward buttons go back and forward, as the tips of the two buttons say already | 8 | 6f | not begun | 30 / 20 |
