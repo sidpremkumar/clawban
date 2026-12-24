@@ -44,7 +44,7 @@ test "signing in to Linear waits, can be given up, and only the last one counts"
     assert r.outs() == "{\"SetSecret\":{\"name\":\"linear-oauth\",\"value\":null}} "
 }
 
-test "a key is sent at its button, stays when it is refused, and is forgotten when it is kept" {
+test "a key is sent at its button and is out of its field from then on, also when it is refused" {
     let r = rig(1200.0)
     r.go("integrations")
     assert !r.says().contains("Linear API key")
@@ -56,7 +56,11 @@ test "a key is sent at its button, stays when it is refused, and is forgotten wh
     r.input(.Key { key: .Enter })
     assert r.outs() == SAVE_LINEAR
     r.told(.Key(data.LINEAR_KEY.clone()), "Linear refused the key.", true)
-    assert r.says().contains("Linear refused the key.") && r.a.s.services.key.value == " lin_made_up "
+    assert r.says().contains("Linear refused the key.") && r.a.s.services.key.value == ""
+    r.press("Save & Test")
+    assert r.outs() == ""
+    r.press("Linear API key")
+    r.types("lin_made_up")
     r.press("Save & Test")
     assert r.outs() == SAVE_LINEAR
     r.told(.Key(data.LINEAR_KEY.clone()), "Connected as Ada", false)
@@ -83,17 +87,20 @@ test "Grafana's address is saved by its button alone, and the token is tried aft
     r.waits()
     r.press("Service-account token")
     r.types("glsa_made_up")
+    // It goes with its page.
     r.go("links")
     r.go("integrations")
-    assert r.outs() == ""
-    // News from the engine takes nothing away.
-    r.news(data.Settings {})
+    assert r.outs() == "" && r.a.s.services.token.value == ""
     let tries: u64 = 0
     // The second time, after the engine couldn't save the address.
     for why in ["The disk is full.", ""] {
-        r.press("Grafana address")
+        r.press("Service-account token")
+        r.types("glsa_made_up")
+        // News from the engine takes nothing away.
+        r.news(data.Settings {})
         r.input(.Key { key: .Enter })
         std.test.assert_eq("$tries", r.outs(), "grafana.url=\"https://grafana.example.com\" ")
+        assert r.a.s.services.token.value == ""
         r.a.s.answered("grafana.url", why)
         r.settle()
         assert r.outs() == (if why == "" { SAVE_TOKEN } else { "" }) && r.says().contains(why) && r.a.s.services.address.value == "https://grafana.example.com"
@@ -129,7 +136,7 @@ test "a kept token goes only to the address it was entered for, and one that oth
         r.press("Service-account token")
         r.types("glsa_made_up")
         r.input(.Key { key: .Enter })
-        std.test.assert_eq("takes $typed", r.a.s.is_busy(.Key(data.GRAFANA_TOKEN.clone())) || r.a.s.services.tries || sends, typed != "" && !typed.contains("ftp") && !typed.contains("@"))
+        std.test.assert_eq("takes $typed", r.a.s.is_busy(.Key(data.GRAFANA_TOKEN.clone())) || r.a.s.services.tries.is_some() || sends, typed != "" && !typed.contains("ftp") && !typed.contains("@"))
     }
 }
 
@@ -256,4 +263,45 @@ test "a kind of column gets a colour of its own, and all go back to the theme's"
     assert r.says().contains("#00FF88")
     r.press("Reset All")
     assert r.outs() == "appearance.roleColors={} "
+}
+
+test "a key that is typed stays in its field while that is scrolled away, and goes with it once it isn't shown any more" {
+    for (section, field) in [("linear", "Linear API key"), ("grafana", "Service-account token")] {
+        for way in ["fold", "page", "file", "close"] {
+            let r = rig(130.0)
+            r.go("integrations")
+            r.tell(.Fold { key: BY_KEY.clone() })
+            r.tell(.Jump { section: section.clone() })
+            let focus = r.a.s.section_id(section).child(if section == "linear" { "key" } else { "token" }).child("text")
+            for _ in 0..12 {
+                let is_low = if r.w.rect_of(focus) is .Some(at) { at.y + at.h > 125.0 } else { true }
+                if is_low { r.tell(.Scroll { what: .LineDown }) }
+            }
+            r.press(field)
+            assert r.w.focused() == focus
+            r.types("made_up")
+            // A long answer in the other section makes the page high enough.
+            r.told(.Key(if section == "linear" { data.GRAFANA_TOKEN.clone() } else { data.LINEAR_KEY.clone() }), "It says no. ".repeat(200), true)
+            r.tell(.Scroll { what: if section == "linear" { .End } else { .Home } })
+            let at = r.a.s.list.shown()
+            let kept = r.a.s.list.kept ?? 99
+            std.test.assert_eq("$section: $kept of ${at.first} to ${at.end}", kept != 99 && (kept < at.first || kept >= at.end), true)
+            assert r.w.focused() == focus
+            r.types("_key")
+            let typed = (r.a.s.services.key.value.clone(), r.a.s.services.token.value.clone())
+            assert typed == (if section == "linear" { ("made_up_key", "") } else { ("", "made_up_key") })
+            let says = r.w.a11y.speak(focus)
+            std.test.assert_eq(says, says.contains(field) && says.contains("***") && !says.contains("made_up"), true)
+            match way {
+                "fold" => if section == "linear" { r.tell(.Fold { key: BY_KEY.clone() }) } else { continue }
+                "page" => r.go("links")
+                "file" => {
+                    let page = data.SettingsPage { settings: data.Settings {}, services: [data.ServiceRow { service: if section == "linear" { .Linear } else { .Grafana }, state: .Unreadable }] }
+                    r.page(page)
+                }
+                _ => r.tell(.Close)
+            }
+            assert r.a.s.services.key.value == "" && r.a.s.services.token.value == "" && r.a.s.list.kept is .None
+        }
+    }
 }

@@ -85,6 +85,10 @@ test "the first message says what the pull request is, that nothing is to be cha
     assert !cut.contains("a".repeat(6_000)) && cut.contains("- f299 ") && !cut.contains("- f300 ") && [line.clone() for line in cut.split("\n") if line.contains(" by linus: ")].len() == 20
     assert prompts(a_page()).len() == 4 && prompts(data.PullPage { checks: [], ..a_page() }).len() == 3
     let buddy = buddy_opening("Owl", "acme/garden")
+    // Both may ask another board's captain or a mission's mate that the user links, and look at a canvas.
+    for first in [text.clone(), buddy.clone()] {
+        for words in ["clawban_ask_board_mate", "[Captain: Name](clawban://board/<board id>/mate)", "[Mate: Title](clawban://mission/<mission id>)", "board=<board id>", "mission=<mission id>", "clawban_canvas_get"] { std.test.assert_eq(words, first.contains(words), true) }
+    }
     assert buddy.contains("called \"Owl\", mostly for reviewing PRs in acme/garden.") && buddy.contains("Don't start reviewing anything until I ask.") && buddy.ends_with("Reply with just \"Ready.\"") && !buddy_opening("Owl", "").contains("mostly")
 }
 

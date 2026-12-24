@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.."
 export PATH="$HOME/.blood/bin:$PATH"
 scripts/facts.py busy
 # PublicWaits.c is written for exactly this Blood. After an update, read what waits.py says before changing it.
-want="blood 0.0.19 (#54f5e63e, store vintage #c0ae8ad1)"
+want="blood 0.0.20 (#9858feae, store vintage #c0ae8ad1)"
 [ "$(blood --version)" = "$want" ] || { echo "error: this needs $want" >&2; exit 1; }
 
 out=build/ios sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)

@@ -159,7 +159,8 @@ test "what was written comes back after a fault, with what nobody knows about, a
     next.settle()
     assert next.a.s.has_draft() && asked(mut next).is_empty() && next.a.s.acts.pending.len() == 1 && next.a.s.acts.is_open && next.says("On the whole fine")
     // It isn't an approval any more: nobody approves by what they picked before a fault.
-    assert next.a.s.acts.verdict == .Comment && next.a.s.acts.boxes[0].text == "Half a thought"
+    assert next.a.s.acts.verdict == .Comment
+    std.test.assert_eq("the comment", next.a.s.acts.boxes[0].text, "Half a thought")
     assert next.says("Clawban closed before GitHub answered. It may have been done all the same.")
     // And the first press on Submit says to look at the commits first.
     tell(mut next, .Send { field: .Summary })

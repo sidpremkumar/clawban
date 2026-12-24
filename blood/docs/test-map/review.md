@@ -5,18 +5,18 @@ Which Blood test covers them; [README](README.md) says how to read this. The rul
 
 | Rust test | Blood |
 | --- | --- |
-| `mac/src/screens/prs/goldens.rs` `the_open_ones` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/prs/goldens.rs` `all_of_them` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/prs/goldens.rs` `which_to_review` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/prs/goldens.rs` `one_under_the_pointer` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/prs/goldens.rs` `a_repo_without_open_ones` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/prs/goldens.rs` `a_search_without_a_match` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/prs/goldens.rs` `being_read` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/prs/goldens.rs` `without_gh` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/prs/goldens.rs` `signed_out_of_gh` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/prs/goldens.rs` `out_of_requests` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/prs/goldens.rs` `offline` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/prs/goldens.rs` `refused` | later: step 8: its picture, at the end of the step |
+| `mac/src/screens/prs/goldens.rs` `the_open_ones` | `scripts/drive/cases/mac/pulls.txt`, picture `02-open` |
+| `mac/src/screens/prs/goldens.rs` `all_of_them` | `scripts/drive/cases/mac/pulls.txt`, picture `03-all` |
+| `mac/src/screens/prs/goldens.rs` `which_to_review` | `scripts/drive/cases/mac/pulls.txt`, picture `04-which-to-review` |
+| `mac/src/screens/prs/goldens.rs` `one_under_the_pointer` | `scripts/drive/cases/mac/pulls.txt`, picture `02-open`, which has the pointer over a row |
+| `mac/src/screens/prs/goldens.rs` `a_repo_without_open_ones` | `scripts/drive/cases/mac/pulls.txt`, picture `02-open`: acme/lamps has none |
+| `mac/src/screens/prs/goldens.rs` `a_search_without_a_match` | `scripts/drive/cases/mac/pulls.txt`, picture `05-no-match` |
+| `mac/src/screens/prs/goldens.rs` `being_read` | `scripts/drive/cases/mac/pulls.txt`, picture `01-reading` |
+| `mac/src/screens/prs/goldens.rs` `without_gh` | `scripts/drive/cases/mac/pulls.txt`, picture `06-offline`: only the words are others here, and `mac/pulls_tests.blood` "why the list or a page can't be read stands in its place, and Try Again reads it anew" holds where they stand |
+| `mac/src/screens/prs/goldens.rs` `signed_out_of_gh` | `scripts/drive/cases/mac/pulls.txt`, picture `06-offline`: only the words are others here, and `mac/pulls_tests.blood` "why the list or a page can't be read stands in its place, and Try Again reads it anew" holds where they stand |
+| `mac/src/screens/prs/goldens.rs` `out_of_requests` | `scripts/drive/cases/mac/pulls.txt`, picture `06-offline`: only the words are others here, and `mac/pulls_tests.blood` "why the list or a page can't be read stands in its place, and Try Again reads it anew" holds where they stand |
+| `mac/src/screens/prs/goldens.rs` `offline` | `scripts/drive/cases/mac/pulls.txt`, picture `06-offline` |
+| `mac/src/screens/prs/goldens.rs` `refused` | `scripts/drive/cases/mac/pulls.txt`, picture `06-offline`: only the words are others here, and `mac/pulls_tests.blood` "why the list or a page can't be read stands in its place, and Try Again reads it anew" holds where they stand |
 | `mac/src/screens/prs/tests.rs` `only_open_and_draft_prs_are_reviewable` | `screens/review/list_tests.blood` "review opens the only one, or lets the user choose among those that are open" |
 | `mac/src/screens/prs/tests.rs` `github_state_wins_over_the_runtimes` | `rules/search_tests.blood` "a board lists its cards' pull requests once, and a review board what was found, by repo" |
 | `mac/src/screens/prs/tests.rs` `the_most_urgent_comes_first` | `screens/review/list_tests.blood` "the most urgent of a repository comes first, those of the boards before the others, and one with nothing to show says so" |
@@ -45,25 +45,25 @@ Which Blood test covers them; [README](README.md) says how to read this. The rul
 | `mac/src/screens/prs/tests.rs` `the_menu_has_the_repos_labels_with_a_check_on_its_own` | `screens/review/list_tests.blood` "a pull request's labels go on and off with one press each, and only once GitHub answered the last one", `mac/pulls_tests.blood` "the labels of one in the list are read while they are open, and a change goes to the engine as the user's" |
 | `mac/src/screens/prs/tests.rs` `picking_a_label_is_a_dry_run_without_leave` | `screens/review/list_tests.blood` "a pull request's labels go on and off with one press each, and only once GitHub answered the last one", `github/acts_tests.blood` "each act is sent once with its words as input, and in a dry run not at all" |
 | `mac/src/screens/prs/tests.rs` `with_leave_a_label_goes_on_and_off_once_each` | `screens/review/list_tests.blood` "a pull request's labels go on and off with one press each, and only once GitHub answered the last one" |
-| `mac/src/screens/pr_review/goldens.rs` `one_on_show` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/pr_review/goldens.rs` `its_checks` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/pr_review/goldens.rs` `its_files` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/pr_review/goldens.rs` `its_files_beside_the_chat` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/pr_review/goldens.rs` `a_comment_on_lines` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/pr_review/goldens.rs` `ending_a_review` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/pr_review/goldens.rs` `own_buttons_in_a_menu` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/pr_review/goldens.rs` `own_buttons_in_the_bar` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/pr_review/goldens.rs` `the_chat` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/pr_review/goldens.rs` `a_merge_to_confirm` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/pr_review/goldens.rs` `adding_one` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/pr_review/goldens.rs` `its_settings` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/pr_review/goldens.rs` `being_read` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/pr_review/goldens.rs` `an_empty_queue` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/pr_review/goldens.rs` `offline` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/pr_review/goldens.rs` `one_that_cant_be_read` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/pr_review/goldens.rs` `files_that_cant_be_read` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/pr_review/goldens.rs` `a_diff_too_large` | later: step 8: its picture, at the end of the step |
-| `mac/src/screens/pr_review/goldens.rs` `an_action_that_failed` | later: step 8: its picture, at the end of the step |
+| `mac/src/screens/pr_review/goldens.rs` `one_on_show` | `scripts/drive/cases/mac/pulls.txt`, picture `07-page` |
+| `mac/src/screens/pr_review/goldens.rs` `its_checks` | `scripts/drive/cases/mac/pulls.txt`, picture `08-checks` |
+| `mac/src/screens/pr_review/goldens.rs` `its_files` | `scripts/drive/cases/mac/pulls.txt`, picture `09-files` |
+| `mac/src/screens/pr_review/goldens.rs` `its_files_beside_the_chat` | `scripts/drive/cases/mac/pulls-page.txt`, picture `15-files-beside-chat` |
+| `mac/src/screens/pr_review/goldens.rs` `a_comment_on_lines` | `scripts/drive/cases/mac/pulls-page.txt`, picture `10-on-lines` |
+| `mac/src/screens/pr_review/goldens.rs` `ending_a_review` | `scripts/drive/cases/mac/pulls-page.txt`, picture `11-review` |
+| `mac/src/screens/pr_review/goldens.rs` `own_buttons_in_a_menu` | `scripts/drive/cases/mac/pulls-page.txt`, picture `14-chat`: where there is little room the buttons go on in another line, and no menu takes them |
+| `mac/src/screens/pr_review/goldens.rs` `own_buttons_in_the_bar` | `scripts/drive/cases/mac/pulls.txt`, picture `07-page` |
+| `mac/src/screens/pr_review/goldens.rs` `the_chat` | `scripts/drive/cases/mac/pulls-page.txt`, picture `14-chat` |
+| `mac/src/screens/pr_review/goldens.rs` `a_merge_to_confirm` | `scripts/drive/cases/mac/pulls-page.txt`, picture `12-merge` |
+| `mac/src/screens/pr_review/goldens.rs` `adding_one` | later: step 8: the queue of a review board |
+| `mac/src/screens/pr_review/goldens.rs` `its_settings` | later: step 8: the settings of a review board |
+| `mac/src/screens/pr_review/goldens.rs` `being_read` | `scripts/drive/cases/mac/pulls.txt`, picture `01-reading`: a page that is being read looks the same, with its own words |
+| `mac/src/screens/pr_review/goldens.rs` `an_empty_queue` | later: step 8: the queue of a review board |
+| `mac/src/screens/pr_review/goldens.rs` `offline` | `scripts/drive/cases/mac/pulls.txt`, picture `06-offline` |
+| `mac/src/screens/pr_review/goldens.rs` `one_that_cant_be_read` | `scripts/drive/cases/mac/pulls-page.txt`, picture `17-not-read` |
+| `mac/src/screens/pr_review/goldens.rs` `files_that_cant_be_read` | not needed: a page brings its files along, so they can't fail alone. `mac/pulls_tests.blood` "why the list or a page can't be read stands in its place, and Try Again reads it anew" is for the page |
+| `mac/src/screens/pr_review/goldens.rs` `a_diff_too_large` | `scripts/drive/cases/mac/pulls-page.txt`, picture `15-files-beside-chat`: tests/recorded.json |
+| `mac/src/screens/pr_review/goldens.rs` `an_action_that_failed` | `scripts/drive/cases/mac/pulls-page.txt`, picture `13-refused` |
 | `mac/src/screens/pr_review/tests.rs` `it_lays_out_with_its_queue_and_the_first_one` | later: step 8: the queue of a review board |
 | `mac/src/screens/pr_review/tests.rs` `a_review_board_can_show_its_cards_instead` | later: step 8: the queue of a review board |
 | `mac/src/screens/pr_review/tests.rs` `the_switch_goes_to_the_cards_and_back` | later: step 8: the queue of a review board |
@@ -84,7 +84,7 @@ Which Blood test covers them; [README](README.md) says how to read this. The rul
 | `mac/src/screens/pr_review/tests.rs` `a_file_is_marked_viewed_from_the_tree` | later: step 8: the queue of a review board, which keeps what was viewed |
 | `mac/src/screens/pr_review/tests.rs` `a_place_in_an_answer_leads_to_its_line` | `screens/review/beside_tests.blood` "a press with Command names a file, lines, a comment and a check in the chat, and a place in an answer shows its line", `mac/pulls_tests.blood` "a place named in the chat leads to its line, and what is named with Command goes into its box" |
 | `mac/src/screens/pr_review/tests.rs` `a_ticket_in_a_description_opens_where_the_user_has_them_open` | later: step 8: the window sends a link to Linear where the settings say |
-| `mac/src/screens/pr_review/tests.rs` `another_pull_request_opens_at_its_top` | later: step 8: the queue of a review board |
+| `mac/src/screens/pr_review/tests.rs` `another_pull_request_opens_at_its_top` | not needed: `Mac.opens_pull` makes a page anew for each pull request, so none begins where another one was left |
 | `mac/src/screens/pr_review/tests.rs` `without_live_nothing_is_posted_and_nothing_runs` | `screens/review/acts_tests.blood` "a comment goes out once, by its button or ⌘Return, and its words stay until GitHub has them", `github/acts_tests.blood` "each act is sent once with its words as input, and in a dry run not at all" |
 | `mac/src/screens/pr_review/tests.rs` `approving_shows_the_dry_run_notice` | `screens/review/lines_tests.blood` "an approval in a dry run says so and keeps its words, and its choices fit a narrow page" |
 | `mac/src/screens/pr_review/tests.rs` `the_choices_of_a_review_fit_a_narrow_pane` | `screens/review/lines_tests.blood` "an approval in a dry run says so and keeps its words, and its choices fit a narrow page" |
@@ -130,13 +130,13 @@ Which Blood test covers them; [README](README.md) says how to read this. The rul
 | `mac/src/screens/pr_review/tests/diff_keys.rs` `the_arrow_keys_share_the_diff` | `screens/review/lines_tests.blood` "the arrows go along the lines that can be written about, and Shift takes more of one part", for where each key goes. Blood keeps a diff's lines in one place, which no key press copies |
 | `mac/src/screens/pr_review/tests/drafts.rs` `what_is_written_about_a_pull_request_is_a_draft` | `mac/pulls_tests.blood` "a page with unsent words asks before the app quits, and they are there at the next start", `screens/review/people_tests.blood` "what was written comes back after a fault, with what nobody knows about, and nothing goes out by itself" |
 | `mac/src/screens/pr_review/tests/drafts.rs` `a_question_is_a_draft_while_its_board_is_there` | later: step 8: what the user has begun to write about a pull request |
-| `mac/src/screens/pr_review/tests/drafts.rs` `a_comment_goes_with_its_deleted_board` | later: step 8: what the user has begun to write about a pull request |
-| `mac/src/screens/pr_review/tests/drafts.rs` `a_comment_goes_when_its_board_stops_being_for_reviews` | later: step 8: what the user has begun to write about a pull request |
+| `mac/src/screens/pr_review/tests/drafts.rs` `a_comment_goes_with_its_deleted_board` | not needed: the words belong to the pull request here, and the list over all boards leads to it whatever becomes of a board, so none takes them along |
+| `mac/src/screens/pr_review/tests/drafts.rs` `a_comment_goes_when_its_board_stops_being_for_reviews` | not needed: the words belong to the pull request here, and the list over all boards leads to it whatever becomes of a board, so none takes them along |
 | `mac/src/screens/pr_review/tests/drafts.rs` `a_comment_on_a_living_review_board_is_kept_and_holds_an_update_back` | later: step 8: what the user has begun to write about a pull request |
-| `mac/src/screens/pr_review/tests/drafts.rs` `a_comment_on_a_pull_request_of_two_boards_lives_as_long_as_either` | later: step 8: what the user has begun to write about a pull request |
+| `mac/src/screens/pr_review/tests/drafts.rs` `a_comment_on_a_pull_request_of_two_boards_lives_as_long_as_either` | not needed: the words belong to the pull request here, and the list over all boards leads to it whatever becomes of a board, so none takes them along |
 | `mac/src/screens/pr_review/tests/drafts.rs` `a_board_that_stops_being_for_reviews_forgets_its_sheet_and_questions` | later: step 8: what the user has begun to write about a pull request |
-| `mac/src/screens/pr_review/tests/drafts.rs` `one_that_left_the_queue_is_let_go_of_with_its_diffs` | later: step 8: what the user has begun to write about a pull request |
-| `mac/src/screens/pr_review/tests/drafts.rs` `what_the_user_wrote_is_never_let_go_of` | later: step 8: what the user has begun to write about a pull request |
+| `mac/src/screens/pr_review/tests/drafts.rs` `one_that_left_the_queue_is_let_go_of_with_its_diffs` | not needed: the window holds the page of one pull request, and lets go of it when it closes or another one takes its place |
+| `mac/src/screens/pr_review/tests/drafts.rs` `what_the_user_wrote_is_never_let_go_of` | `mac/pulls_tests.blood` "a page with unsent words asks before another pull request takes its place" |
 | `mac/src/screens/pr_review/tests/drafts.rs` `a_deleted_board_takes_its_queue_and_pull_requests_with_it` | later: step 8: what the user has begun to write about a pull request |
 | `mac/src/screens/pr_review/tests/hidden.rs` `an_hour_hidden_asks_nothing_and_showing_reads_the_queue_and_the_open_one_once` | later: step 8: a review board that is out of sight |
 | `mac/src/screens/pr_review/tests/hidden.rs` `a_moment_hidden_reads_nothing_early_and_keeps_the_pace` | later: step 8: a review board that is out of sight |

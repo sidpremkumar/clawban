@@ -211,13 +211,13 @@ test "older entries are asked for once, above the first there is, and only they 
 }
 
 /// What the window asked of the thread that copies files.
-priv fn Rig.files(mut r: Rig) -> Vec<FileNeed> {
+fn Rig.files(mut r: Rig) -> Vec<FileNeed> {
     let out: Vec<FileNeed> = []
     for one in r.a.window.orders { if one is .File(need) { out.push(need.clone()) } }
     r.a.window.orders.retain { one => !(one is .File(_)) }
     out
 }
-priv fn lies(n: u64, name: str) -> str { "/lab/attachments/${"0123456789abcdef".repeat(2)[1..]}$n/$name" }
+fn lies(n: u64, name: str) -> str { "/lab/attachments/${"0123456789abcdef".repeat(2)[1..]}$n/$name" }
 
 test "files that were picked, dropped or pasted are copied for the chat that asked, and come back with a message that was refused" {
     let r = rig()

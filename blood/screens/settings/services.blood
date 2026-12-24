@@ -30,8 +30,8 @@ struct Services {
     token: ui.TextField = ui.TextField {}
     /// The address was typed and isn't saved.
     typed: bool = false
-    /// Grafana is tried as soon as its address is saved.
-    tries: bool = false
+    /// Grafana is tried with this token as soon as its address is saved, or with the one that is kept for "".
+    tries: Option<str> = .None
     busy: Vec<Job> = []
     /// Sign-ins that were given up and haven't answered yet.
     given_up: u32 = 0
@@ -67,6 +67,7 @@ fn Screen.type_in(mut s: Screen, which: Entry, move what: kit.FieldIn) {
         .Change { change } => {
             let _ = match which { .LinearKey => s.services.key.apply_change(change), .Address => s.services.address.apply_change(change), .Token => s.services.token.apply_change(change), .Arg => s.agents.arg.apply_change(change) }
             if which is .Address { s.services.typed = true }
+            if which is .LinearKey { s.keep_row("linear") } else if which is .Token { s.keep_row("grafana") }
         }
         .Submit => s.press(match which { .LinearKey => .KeepKey, .Arg => .AddArg, _ => .KeepGrafana })
         _ => ()
@@ -93,7 +94,9 @@ fn Screen.press(mut s: Screen, what: Press) {
         .SignOut => s.start(.SetSecret { name: data.LINEAR_SIGN_IN.clone(), value: .None })
         .KeepKey => if s.services.key.value.trim() != "" && !s.linear_busy() {
             s.services.linear = .None
-            s.start(.SetSecret { name: data.LINEAR_KEY.clone(), value: .Some(s.services.key.value.trim().clone()) })
+            // Out of its field at once, so that a refusal can't bring it back.
+            let key = std.mem.replace(mut s.services.key, ui.TextField {}).value.trim().clone()
+            s.start(.SetSecret { name: data.LINEAR_KEY.clone(), value: .Some(key) })
         }
         .RemoveKey => s.start(.SetSecret { name: data.LINEAR_KEY.clone(), value: .None })
         .KeepGrafana => s.keep_grafana()
@@ -107,7 +110,7 @@ fn Screen.press(mut s: Screen, what: Press) {
 }
 
 priv fn Screen.linear_busy(s: Screen) -> bool { s.is_busy(.SignIn) || s.is_busy(.Key(data.LINEAR_KEY.clone())) || s.is_busy(.Key(data.LINEAR_SIGN_IN.clone())) }
-priv fn Screen.grafana_busy(s: Screen) -> bool { s.services.tries || s.is_busy(.Look) || s.is_busy(.Key(data.GRAFANA_TOKEN.clone())) }
+priv fn Screen.grafana_busy(s: Screen) -> bool { s.services.tries.is_some() || s.is_busy(.Look) || s.is_busy(.Key(data.GRAFANA_TOKEN.clone())) }
 priv fn Screen.can_keep_grafana(s: Screen) -> bool {
     !s.grafana_busy() && base.web_address(s.services.address.value) is .Some(_) && (s.is_token_for(s.services.address.value) || s.services.token.value.trim() != "")
 }
@@ -125,21 +128,21 @@ priv fn Screen.keep_grafana(mut s: Screen) {
     s.services.grafana = .None
     s.services.typed = false
     let address = std.json.encode<str>(s.services.address.value.trim())
-    if s.value(ADDRESS) == address { s.try_grafana() } else {
-        s.services.tries = true
+    let token = std.mem.replace(mut s.services.token, ui.TextField {}).value.trim().clone()
+    if s.value(ADDRESS) == address { s.try_grafana(token) } else {
+        s.services.tries = .Some(token)
         s.set(ADDRESS, address)
     }
 }
 
-priv fn Screen.try_grafana(mut s: Screen) {
-    let token = s.services.token.value.trim().clone()
-    s.start(if token == "" { .Recheck } else { .SetSecret { name: data.GRAFANA_TOKEN.clone(), value: .Some(token) } })
+priv fn Screen.try_grafana(mut s: Screen, token: str) {
+    s.start(if token == "" { .Recheck } else { .SetSecret { name: data.GRAFANA_TOKEN.clone(), value: .Some(token.clone()) } })
 }
 
 /// How the engine took the address.
 fn Screen.address_answered(mut s: Screen, why: str) {
     if why != "" { s.services.typed = true }
-    if std.mem.replace(mut s.services.tries, false) && why == "" { s.try_grafana() }
+    if std.mem.replace(mut s.services.tries, .None) is .Some(token) && why == "" { s.try_grafana(token) }
 }
 
 /// How something that took a while went, in words without a key or a part of one.
@@ -152,10 +155,8 @@ pub fn Screen.told(mut s: Screen, job: Job, words: str, failed: bool) {
     let said: Option<Said> = if words == "" { .None } else { .Some(Said { words: words.clone(), bad: failed }) }
     match job {
         .Key(name) => if name == data.GRAFANA_TOKEN {
-            if !failed { s.services.token = ui.TextField {} }
             s.services.grafana = move said
         } else if name == data.T3_TOKEN { s.told_agents(job, move said) } else {
-            if !failed && name == data.LINEAR_KEY { s.services.key = ui.TextField {} }
             s.services.linear = move said
         }
         .SignIn => s.services.linear = move said
@@ -165,10 +166,19 @@ pub fn Screen.told(mut s: Screen, job: Job, words: str, failed: bool) {
     }
 }
 
-/// Keys that were typed and not kept go with the window.
-fn Screen.forget_keys(mut s: Screen) {
+/// Without a window or an engine nobody can take a key.
+pub fn Screen.drop_secrets(mut s: Screen) {
+    s.services.tries = .None
     s.services.key = ui.TextField {}
     s.services.token = ui.TextField {}
+}
+
+/// After each layout: no field on show, no key. It may have gone with its page, its fold, or a file of keys that can't be read any more.
+/// One that is only scrolled away is still drawn: see `Scroll.kept`.
+fn Screen.drop_unseen<Msg>(mut s: Screen, w: ui.Scene<Msg>) {
+    if !kit.is_there(w, s.section_id("linear").child("key").child("text")) { s.services.key = ui.TextField {} }
+    if !kit.is_there(w, s.section_id("grafana").child("token").child("text")) { s.services.token = ui.TextField {} }
+    if s.services.key.value == "" && s.services.token.value == "" { s.list.kept = .None }
 }
 
 priv const NO_PART: u64 = 256
@@ -201,6 +211,20 @@ priv fn secret_look(is_kept: bool, hint: str, busy: bool) -> kit.FieldLook {
     kit.FieldLook { hint: if is_kept { "Saved — type to replace" } else { hint.clone() }, role: .Mono, secret: true, disabled: busy }
 }
 
+/// Whether the field of a section's key is shown, if the section is.
+fn Screen.shows_key(s: Screen, section: str) -> bool { if section == "linear" { !s.is_unreadable(.Linear) && s.is_open(BY_KEY) } else { section == "grafana" && !s.is_unreadable(.Grafana) } }
+
+/// The field of a section's key. It stands alone where its section is scrolled away: there is a point of room, and the field has to be in it.
+fn draw_key(mut v: ui.View<In>, s: Screen, section: str, t: kit.Theme) {
+    if section == "linear" {
+        kit.field(mut v, "key", "Linear API key", s.services.key, secret_look(s.has_secret(data.LINEAR_KEY), "lin_api_…", s.linear_busy()), t, { move what => In.Entry { which: .LinearKey, what: move what } })
+    } else {
+        let kept = s.has_secret(data.GRAFANA_TOKEN)
+        let moved = kept && base.web_address(s.services.address.value) is .Some(_) && !s.is_token_for(s.services.address.value)
+        kit.field(mut v, "token", "Service-account token", s.services.token, secret_look(kept && !moved, if moved { "Enter it again for this address" } else { "glsa_…" }, s.grafana_busy()), t, { move what => In.Entry { which: .Token, what: move what } })
+    }
+}
+
 fn draw_linear(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     draw_stands(mut v, s, .Linear, t)
     // Without its file of keys nobody knows what is kept, and saving one would lose the others.
@@ -223,7 +247,7 @@ fn draw_linear(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     kit.fold(mut v, "by-key", "Use a personal API key instead", open, t, .Fold { key: BY_KEY.clone() }) { _ => () }
     if open {
         let kept = s.has_secret(data.LINEAR_KEY)
-        kit.field(mut v, "key", "Linear API key", s.services.key, secret_look(kept, "lin_api_…", busy), t, { move what => In.Entry { which: .LinearKey, what: move what } })
+        draw_key(mut v, s, "linear", t)
         buttons(mut v, "with-key") { mut v =>
             kit.button(mut v, "test", "Save & Test", kit.ButtonLook { busy: s.is_busy(.Key(data.LINEAR_KEY.clone())), disabled: busy || s.services.key.value.trim() == "" }, t, .Press(.KeepKey))
             if kept { kit.button(mut v, "remove", "Remove Key", kit.ButtonLook { tint: .Some(t.shade(.RedText)), disabled: busy }, t, .Press(.RemoveKey)) }
@@ -248,9 +272,8 @@ fn draw_grafana(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     if s.is_unreadable(.Grafana) { return }
     let kept = s.has_secret(data.GRAFANA_TOKEN)
     let busy = s.grafana_busy()
-    let moved = kept && base.web_address(s.services.address.value) is .Some(_) && !s.is_token_for(s.services.address.value)
     v.text("token-name", "Service-account token", t.words(mut v, .Body, .TextDim))
-    kit.field(mut v, "token", "Service-account token", s.services.token, secret_look(kept && !moved, if moved { "Enter it again for this address" } else { "glsa_…" }, busy), t, { move what => In.Entry { which: .Token, what: move what } })
+    draw_key(mut v, s, "grafana", t)
     buttons(mut v, "buttons") { mut v =>
         kit.button(mut v, "test", "Save & Test", kit.ButtonLook { busy, disabled: !busy && !s.can_keep_grafana() }, t, .Press(.KeepGrafana))
         if kept { kit.button(mut v, "remove", "Remove Token", kit.ButtonLook { tint: .Some(t.shade(.RedText)), disabled: busy }, t, .Press(.RemoveToken)) }

@@ -14,7 +14,7 @@ pub fn PullScreen.settle(mut s: PullScreen, page: data.SettingsPage) {
     s.buttons = [one.value.clone() for one in page.settings.review.value.actions ?? page.board_actions]
 }
 
-/// `command` is what was on show in the button's tooltip: another one under that id by now isn't what the user pressed.
+/// Only the id goes along. A button that was changed in the settings since does what it says there now.
 fn PullScreen.runs(mut s: PullScreen, id: str) {
     let .Some(one) = s.buttons.find({ one => one.id == id }) else { return }
     if s.acts.sent.is_busy(own_key(id)) { return }

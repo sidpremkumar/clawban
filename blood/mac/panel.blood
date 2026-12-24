@@ -130,6 +130,8 @@ fn draw_inside(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     match w.panel.inside() {
         .Talk(_) => {
             draw_missions(w, t, mut v, false)
+            // The workbench folds the chat away while there is something to decide.
+            if w.missions.screen.hides_chat() { return draw_inbox_tray(w, t, mut v) }
             v.scope("talk", { move it: chat.In => Msg.Chat { it: move it } }) { mut v => w.chats.screen.draw_talk(t, mut v, { mut _v, _item => }) }
             draw_inbox_tray(w, t, mut v)
             v.scope("foot", { move it: chat.In => Msg.Chat { it: move it } }) { mut v => w.chats.screen.draw_foot(t, mut v) }
