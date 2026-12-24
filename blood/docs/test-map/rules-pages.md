@@ -78,7 +78,7 @@
 | `clawban-domain/src/no_io_tests.rs` `grouped_imports_are_fine_unless_they_do_io` | not covered: `rules` may use only the packages that its row in AGENTS.md names, none of which reads a file, a clock or the network, and `scripts/facts.py deps` checks that |
 | `clawban-domain/src/agent_runtime.rs` `rex_is_reachable_only_once_turned_on` | `engine/agents_tests.blood` "while Rex is turned off no agent starts there, and the one that is there stays", `screens/session/session_tests.blood` "a new session runs where its board works, and else where the setting says" |
 | `clawban-domain/src/agent_runtime.rs` `a_new_session_runs_where_its_board_works_and_else_where_the_setting_says` | `screens/session/session_tests.blood` "a new session runs where its board works, and else where the setting says"; that nothing starts in Rex while it is turned off is in `engine/agents_tests.blood` "while Rex is turned off no agent starts there, and the one that is there stays" |
-| `clawban-domain/src/pr/tests.rs` `formats_number_repo_and_title` | later: step 8: the board names a card after the link that was pasted |
+| `clawban-domain/src/pr/tests.rs` `formats_number_repo_and_title` | `screens/board/page_tests.blood` "a card named after a pasted pull request gets its title once GitHub answers, unless the user named it since" |
 | `clawban-domain/src/pr/tests.rs` `recognizes_pr_links_only` | `github/reading_tests.blood` "links and remotes are read, and none that could break a question" |
 | `clawban-domain/src/pr/tests.rs` `pr_line_names_what_matters` | not covered: nothing in the app calls the function |
 | `clawban-domain/src/pr/tests.rs` `github_refs_parse_links_and_shorthand` | `mcp/tools/lookup_tests.blood` "a card is found as agents name it" |

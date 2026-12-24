@@ -1,23 +1,7 @@
 /// Which function does which tool. Whether the caller may use it at all, the server asked before.
 namespace mcp.tools
 
-/// A call as it is meant today, without `clawban_`: threads from when captains were called masters still use those names. The new name
-/// counts when both are there. The server asks this too, before it looks up who may use the tool.
-pub fn with_new_names(tool: str, args: std.json.Value) -> (str, std.json.Value) {
-    let name: str = tool.strip_prefix("clawban_") ?? tool.clone()
-    let now: str = match name { "set_master" => "set_mate", "tell_master" => "tell_mate", _ => name }
-    let .Object { keys, values } = args else { return (now, args.clone()) }
-    let out: std.json.ObjectBuilder = std.json.object()
-    for i in 0..keys.len() {
-        let key: str = match keys[i] { "make_me_master" => "make_me_mate", "master_thread_id" => "mate_thread_id", "start_master" => "start_mate", _ => keys[i].clone() }
-        if key != keys[i] && args.get_view(key).is_some() { continue }
-        let is_captain: bool = key == "by" && (values[i].as_str() ?? "") is "master" | "mate"
-        out.push(key, if is_captain { .Str { value: "captain" } } else { values[i].clone() })
-    }
-    (now, out.finish())
-}
-
-/// `call.tool` is one of `tables.tools()`.
+/// `call.tool` is one of `tables.tools()`, by its name of today: `mcp.Request` has the old ones replaced.
 pub fn run(call: Call) -> Said needs { data.Engine, std.sys.Clock } fails { data.Refused, data.Gone } {
     match call.tool {
         "list_boards" => list_boards(call)?

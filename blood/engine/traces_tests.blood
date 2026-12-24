@@ -142,3 +142,50 @@ test "no secret gets into the log, whole or cut off, and none makes a second lin
         assert !log.contains("made-up") && !log.contains("abc") && !log.contains("half") && log.split("\n").len() == 4
     }
 }
+
+fn drawn_on(change: str, id: str, html: str) -> data.Ask {
+    data.Ask { change: change.clone(), by: .Captain { board: HOME }, command: .Canvas(.Publish { board: HOME, canvas: data.CanvasDraft { id: .Some(base.TextId<base.of.Canvas> { text: id.clone() }) }, html: html.clone() }) }
+}
+
+test "a canvas's page is saved before the boards, and when they can't be saved the one before it is there again" {
+    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, Plain, OnThisMac } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let o: Owner = Owner.new("one", dir.path(), std.json.decode<json.Kept<data.Workspace>>(START)?, data.Settings {}, data.Seen { at: AT, zone_minutes: 0 })?
+        let (plan, beds): (str, str) = (dir.join("canvases/plan.html")?, dir.join("canvases/beds.html")?)
+        assert o.act(drawn_on("a", "plan", "<p>One</p>"), AT)?.made == [data.Place.Canvas(base.TextId<base.of.Canvas> { text: "plan" })]
+        assert std.sys.Fs.read_text(plan)? == "<p>One</p>"
+        // Of two at once the last counts, and one that is gone again leaves nothing.
+        let gone: data.Ask = data.Ask { change: "e", by: .User, command: .Canvas(.Delete { board: HOME, canvas: base.TextId<base.of.Canvas> { text: "beds" } }) }
+        let done: Done = o.act_all([drawn_on("b", "plan", "<p>Two</p>"), drawn_on("c", "plan", "<p>Three</p>"), drawn_on("d", "beds", "<p>Beds</p>"), gone], AT)
+        assert done.answers.all({ a => a.is_ok() }) && std.sys.Fs.read_text(plan)? == "<p>Three</p>" && !there(beds)
+        // A page that the rules refuse is nowhere.
+        assert (try o.act(drawn_on("f", "../out", "<p>Out</p>"), AT)).is_err() && !there(dir.join("out.html")?)
+        // A folder has the boards' name, so their save fails.
+        std.sys.Fs.rename(dir.join("workspace.json")?, dir.join("kept.json")?)?
+        std.sys.Fs.create_dir_mode(dir.join("workspace.json")?, 448)?
+        let failed: Done = o.act_all([drawn_on("g", "plan", "<p>Four</p>"), drawn_on("h", "beds", "<p>Beds</p>"), drawn_on("i", "plan", "<p>Five</p>")], AT)
+        assert failed.answers.all({ a => a.is_err() }) && std.sys.Fs.read_text(plan)? == "<p>Three</p>" && !there(beds)
+        assert o.boards.value.boards[0].value.canvases.len() == 1
+        // Nor are the boards changed when the page can't be saved.
+        std.sys.Fs.remove_tree(dir.join("workspace.json")?)?
+        std.sys.Fs.rename(dir.join("kept.json")?, dir.join("workspace.json")?)?
+        std.sys.Fs.create_dir_mode(beds, 448)?
+        assert (try o.act(drawn_on("j", "beds", "<p>Beds</p>"), AT)) is .Err(why) && why.why == "The canvas's page couldn't be saved, so nothing was changed."
+        assert o.boards.value.boards[0].value.canvases.len() == 1 && std.sys.Fs.read_text(plan)? == "<p>Three</p>"
+        // A link in its place is neither followed nor replaced.
+        std.sys.Fs.remove_tree(beds)?
+        let elsewhere: str = dir.join("elsewhere.html")?
+        std.sys.write_text(elsewhere, "<p>Not ours</p>")?
+        std.sys.Fs.symlink(elsewhere, beds)?
+        assert (try o.act(drawn_on("k", "beds", "<p>Beds</p>"), AT)).is_err() && std.sys.Fs.read_text(elsewhere)? == "<p>Not ours</p>" && std.sys.Fs.lstat(beds)?.kind is .Symlink
+        // Nor does the id of an old canvas lead anywhere else.
+        o.boards.value.boards[0].value.canvases.push(json.keep(data.Canvas { id: base.TextId<base.of.Canvas> { text: "../elsewhere" }, title: "Old", updated_at: AT }))
+        assert (try o.act(drawn_on("l", "../elsewhere", "<p>Out</p>"), AT)) is .Err(why) && why.why == OLD_ID && std.sys.Fs.read_text(elsewhere)? == "<p>Not ours</p>"
+        // What the rules refuse writes nothing, also over a page that is there: a page too big, and one for a board that isn't there.
+        assert (try o.act(drawn_on("m", "plan", std.text.repeat("x", 2_000_001)), AT)).is_err() && std.sys.Fs.read_text(plan)? == "<p>Three</p>"
+        let nowhere: base.Id<base.of.Board> = base.Id<base.of.Board> { uuid: std.Uuid { hi: 2, lo: 2 } }
+        let lost: data.Ask = data.Ask { change: "n", by: .Captain { board: HOME }, command: .Canvas(.Publish { board: nowhere, canvas: data.CanvasDraft { id: .Some(base.TextId<base.of.Canvas> { text: "plan" }) }, html: "<p>Six</p>" }) }
+        assert (try o.act(lost, AT)).is_err() && std.sys.Fs.read_text(plan)? == "<p>Three</p>"
+    }
+}

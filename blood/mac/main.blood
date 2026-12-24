@@ -29,6 +29,8 @@ pub enum Msg {
     Bench { what: kit.EdgeIn }
     /// New Session, or the form for a new board.
     Making { what: MakingIn }
+    /// The search, or what can be brought in.
+    Finds { what: FindsIn }
     /// The user picked these for the chat that asked.
     Files { paths: Vec<str> }
     /// A number key, which answers the question on show.
@@ -64,6 +66,8 @@ pub enum Msg {
     Link { url: str }
     /// A click on a notification.
     Clicked { at: Opens }
+    /// An agent opens a place.
+    Leads { at: data.Place }
     Quit
 }
 
@@ -178,6 +182,9 @@ fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
         .SyncLinear => return a.sync(mut cmds)
         .NewTask => return a.make(false, "", mut cmds)
         .NewBoard => return a.make(true, "", mut cmds)
+        .FindAgent => return a.find_agent(mut cmds)
+        .ImportSession => return a.import_from(a.window.imports_from(), .None, mut cmds)
+        .ImportLinearIssue => return a.import_from(.Linear, .None, mut cmds)
         // The cards that make the screens answer the others.
         _ => {
             a.not_yet("That", mut cmds)
@@ -207,7 +214,7 @@ impl shell.App<Win, Msg> for Mac {
     fn menus(a: Self) -> shell.Menu<Msg> {
         // Of the board on show, so that one has to be linked.
         let linked: bool = a.window.board() is .Some(row) && row.linear
-        let state = MenuState { can_sync_linear: linked && a.window.side.can_sync, has_yard: a.window.may_have_yard(), ..a.menu.clone() }
+        let state = MenuState { can_sync_linear: linked && a.window.side.can_sync, has_rex: a.window.cards.runtime == .Rex, has_yard: a.window.may_have_yard(), ..a.menu.clone() }
         a.window.set_themes(mut state)
         menu_bar(state)
     }
@@ -242,7 +249,7 @@ impl shell.App<Win, Msg> for Mac {
 
     fn update(mut a: Self, msg: Msg, mut cmds: ui.Cmds<Msg>) {
         a.changes += 1
-        let (rests, on) = (a.window.rests, a.window.side.on)
+        let (rests, on, had_prefs) = (a.window.rests, a.window.side.on, a.window.prefs.is_open())
         match msg {
             .Do { it } => a.run(it, mut cmds)
             .System { is } => {
@@ -259,8 +266,7 @@ impl shell.App<Win, Msg> for Mac {
                 a.set_theme()
                 a.tell(std.mem.replace(mut a.notice, ""), mut cmds)
             }
-            // None of them has a button of its own.
-            .Toasts { what } => { let _ = a.toasts.on(what, mut cmds, { what => .Toasts { what } }) }
+            .Toasts { what } => a.on_toast(what, mut cmds)
             // Under Settings no chat is in sight, so files that are picked or dropped then go nowhere.
             .Files { .. } | .Chat { it: .Typed { heard: .Files { .. }, .. } } if a.window.prefs.is_open() => ()
             .Chat { it } => {
@@ -293,6 +299,7 @@ impl shell.App<Win, Msg> for Mac {
             .Yard { what } => a.on_yard(what.clone(), mut cmds)
             .Bench { what } => a.window.drag_bench(what)
             .Making { what } => a.on_making(what.clone(), mut cmds)
+            .Finds { what } => a.on_finds(what, mut cmds)
             .MissionKey { key, mods, down } => a.window.missions.screen.key(key, mods, down)
             .Tray { what } => a.on_tray(what, mut cmds)
             .Quick { it } => a.on_quick(it, mut cmds)
@@ -355,6 +362,7 @@ impl shell.App<Win, Msg> for Mac {
                 a.leave_prefs(mut cmds)
                 a.window.go(at)
             }
+            .Leads { at } => a.leads(at, mut cmds)
             .Quit => {
                 a.leave_prefs(mut cmds)
                 a.window.is_due = true
@@ -371,13 +379,15 @@ impl shell.App<Win, Msg> for Mac {
         a.window.heed_canvases()
         let unopened = a.window.heed_inbox()
         if unopened != "" { a.not_yet(unopened, mut cmds) }
-        // The form for a new board may lead to Settings.
+        // The form for a new board may lead to Settings, and so may the import.
         a.heed_making(mut cmds)
+        a.heed_finds(mut cmds)
         a.open_prefs(mut cmds)
         let undone = a.window.heed_prefs()
         if undone != "" { a.not_yet(undone, mut cmds) }
         // New Session, which may have the keyboard again.
         a.heed_making(mut cmds)
+        if had_prefs && !a.window.prefs.is_open() { a.to_finds(mut cmds) }
         if a.window.arrive() is .Some(toast) { a.show(toast, mut cmds) }
         if a.window.side.on is .Bridge && !(on is .Bridge) { a.show_bridge(mut cmds) }
         let later = a.window.heed_panel()
@@ -431,6 +441,7 @@ impl shell.App<Win, Msg> for Mac {
             a.window.quick.laid_out(scene)
             return false
         }
+        if kit.types_secret(scene) { a.window.led.has_secret = true }
         let moved = a.window.side.measured(scene)
         if a.window.panel.measured(scene) { moved = true }
         // Those that can have a secret in a field hear of a window without them, too.
@@ -444,7 +455,7 @@ impl shell.App<Win, Msg> for Mac {
         a.window.chats.models.measured(scene, a.window.panel.room_id().child("foot"))
         if a.window.inbox.screen.measured(scene, now_ns) { moved = true }
         if a.window.canvases.measured(scene, now_ns) { moved = true }
-        if !a.window.prefs.is_open() && a.window.making.measured(scene, now_ns) { moved = true }
+        if !a.window.prefs.is_open() && (if a.window.finds.is_open() { a.window.finds.measured(scene) } else { a.window.making.measured(scene, now_ns) }) { moved = true }
         for s in mut a.window.prefs.open { if s.measured(scene, now_ns) { moved = true } }
         // The view came to where older entries are to be read.
         let had = a.window.orders.len()
@@ -499,7 +510,13 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
         if prefs is .Some(from) { says = a.window.save(held, from) }
     }) {
         if says != "" { l.send(.NotLeft { why: std.mem.replace(mut says, "") }) }
-        for it in link.take() { if it is .Wished { wish } { if gets_out(wish, is_played()) { carry_out(wish) } } else { l.send(.Came { it: it.clone() }) } }
+        for it in link.take() {
+            match it {
+                .Wished { wish: .ComeForward(at) } => l.send(.Leads { at: at.clone() })
+                .Wished { wish } => if gets_out(wish, is_played()) { carry_out(wish) }
+                _ => l.send(.Came { it: it.clone() })
+            }
+        }
         if shell.next_click() is .Some(text) { l.send(.Clicked { at: opened_by(text) }) }
         if shell.next_link() is .Some(url) { l.send(.Link { url }) }
         let now = base.Moment.at(std.sys.Clock.wall())

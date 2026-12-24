@@ -17,7 +17,7 @@
 | `mac/src/shell/tests.rs` `back_from_a_shipping_yard_closes_it_and_forward_opens_it_again` | `mac/yard_tests.blood` "Back leaves the yard and Forward opens it again" |
 | `mac/src/shell/tests.rs` `an_open_session_sheet_keeps_its_draft_under_every_kind_of_link` | later: step 8: the session sheets come with the import screen |
 | `mac/src/shell/tests.rs` `only_a_sheet_with_something_in_it_has_a_draft` | later: step 8: the session sheets come with the import screen |
-| `mac/src/shell/tests.rs` `a_session_is_imported_from_where_the_board_runs_its_agents` | later: step 8: the session sheets come with the import screen |
+| `mac/src/shell/tests.rs` `a_session_is_imported_from_where_the_board_runs_its_agents` | `mac/finds_tests.blood` "Rex is turned on only by the user's press, and the board its panes get doesn't take the user there", "a thread is imported once onto the board the import was opened for, and what went wrong is said there" and "without a board only Rex's panes can be brought in" |
 | `mac/src/shell/tests.rs` `a_click_on_a_board_shows_it` | `sidebar/sidebar_tests.blood` "a click on a board shows it, and it is marked" |
 | `mac/src/shell/tests.rs` `a_completed_board_has_a_check_in_its_row` | `sidebar/sidebar_tests.blood` "a completed board has a check in its row, under a title that folds" |
 | `mac/src/shell/tests.rs` `return_opens_the_board_that_has_the_focus` | `sidebar/sidebar_tests.blood` "Return and VoiceOver open the board they are on" |

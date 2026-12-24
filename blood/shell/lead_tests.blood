@@ -1,0 +1,128 @@
+/// What the user types and clicks as the window comes forward by itself. The events go through the app's own queue here, and nothing comes
+/// to the front: the test says when it would have.
+namespace shell
+
+priv extern service Leads {
+    fn led() = "shell_led";
+    fn led_front() = "shell_led_front";
+    fn up_for(object: u64, selector: u64) -> f64 = "objc_msgSend";
+    fn next(app: u64, selector: u64, mask: u64, until: u64, mode: u64, dequeue: u8) -> u64 = "objc_msgSend";
+    fn post(app: u64, selector: u64, event: u64, at_start: u8) = "objc_msgSend";
+}
+priv bundle Queue = { Native, Objects, RunLoop, Leads }
+
+const RETURN: u16 = 36
+const SPACE: u16 = 49
+const V: u16 = 9
+priv const DOWN: u64 = 10
+priv const UP: u64 = 11
+
+/// When the window came, by the clock of the events.
+priv fn came() -> f64 needs { Queue } {
+    Native.start()
+    Leads.led()
+    Leads.led_front()
+    let info = Objects.ask(Objects.class(c"NSProcessInfo"), Objects.selector(c"processInfo"))
+    Leads.up_for(info, Objects.selector(c"systemUptime"))
+}
+priv fn key(kind: u64, code: u16, at: f64, repeats: u8 = 0, flags: u64 = 0) -> u64 needs { Queue } {
+    let make = Objects.selector(c"keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:")
+    let text = RunLoop.text(0, if code == RETURN { c"\r" } else if code == SPACE { c" " } else { c"v" }, 0x0800_0100)
+    Objects.key(Objects.class(c"NSEvent"), make, kind, 0.0, 0.0, flags, at, 0, 0, text, text, repeats, code)
+}
+priv fn mouse(kind: u64, at: f64) -> u64 needs { Queue } {
+    let make = Objects.selector(c"mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:")
+    Objects.mouse(Objects.class(c"NSEvent"), make, kind, 9.0, 9.0, 0, at, 0, 0, 1, 1, 1.0)
+}
+
+/// The event as the loop takes it off the queue, 0 when it never gets out.
+priv fn passed(event: u64) -> u64 needs { Queue } {
+    let app = Objects.ask(Objects.class(c"ShellApplication"), Objects.selector(c"sharedApplication"))
+    let kind = Objects.ask(event, Objects.selector(c"type"))
+    Leads.post(app, Objects.selector(c"postEvent:atStart:"), event, 0)
+    Native.listen()
+    Leads.next(app, Objects.selector(c"nextEventMatchingMask:untilDate:inMode:dequeue:"), 1 << kind, 0, RunLoop.text(0, c"kCFRunLoopDefaultMode", 0x0800_0100), 1)
+}
+
+test "no key counts for a moment after the window came by itself, in no place and with no other key held" {
+    provide { Native, Objects, RunLoop, Leads } {
+        let front = came()
+        for flags in [0u64, 1 << 17, 1 << 18, 1 << 19, COMMAND, COMMAND | 1 << 17] {
+            for code in [RETURN, SPACE, V] {
+                for after in [-0.2f64, 0.0, 1.0] { assert passed(key(DOWN, code, front + after, 0, flags)) == 0 && passed(key(UP, code, front + after, 0, flags)) == 0 }
+                for (kind, after) in [(DOWN, 1.6f64), (UP, 1.7)] { assert passed(key(kind, code, front + after, 0, flags)) != 0 }
+            }
+        }
+    }
+}
+
+test "a key held from before stays dead until it is let go" {
+    provide { Native, Objects, RunLoop, Leads } {
+        let front = came()
+        assert passed(key(DOWN, RETURN, front + 0.1)) == 0
+        for after in [1.0f64, 1.6, 9.0] { assert passed(key(DOWN, RETURN, front + after, 1)) == 0 }
+        // One that went down before the window came is only heard of as it repeats.
+        assert passed(key(DOWN, SPACE, front + 2.0, 1)) == 0 && passed(key(UP, SPACE, front + 2.1)) == 0
+        assert passed(key(UP, RETURN, front + 9.1)) == 0
+        for (kind, repeats) in [(DOWN, 0u8), (DOWN, 1), (UP, 0)] { assert passed(key(kind, RETURN, front + 9.2, repeats)) != 0 }
+    }
+}
+
+test "whoever types on writes nothing here until they pause, and a held key is no typing" {
+    provide { Native, Objects, RunLoop, Leads } {
+        let front = came()
+        for after in [0.3f64, 0.7, 1.1, 1.45, 1.8, 2.2] { for kind in [DOWN, UP] { assert passed(key(kind, V, front + after)) == 0 } }
+        // Return right behind the last letter, and still held.
+        assert passed(key(DOWN, RETURN, front + 2.6)) == 0
+        for after in [2.9f64, 3.0, 3.05] { assert passed(key(DOWN, RETURN, front + after, 1)) == 0 }
+        // Then keys count, however fast they come.
+        for after in [3.1f64, 3.2, 3.3] { for kind in [DOWN, UP] { assert passed(key(kind, V, front + after)) != 0 } }
+        assert passed(key(DOWN, RETURN, front + 3.4, 1)) == 0
+    }
+}
+
+test "a click in the first half second does nothing, and nor does what is left of it later" {
+    provide { Native, Objects, RunLoop, Leads } {
+        let front = came()
+        // The left button's press, its release and its drag, and the right one's.
+        for (down, up, drag) in [(1u64, 2u64, 6u64), (3, 4, 7)] {
+            assert passed(mouse(down, front + 0.4)) == 0 && passed(mouse(drag, front + 0.7)) == 0 && passed(mouse(up, front + 0.8)) == 0
+            for kind in [down, drag, up] { assert passed(mouse(kind, front + 0.9)) != 0 }
+        }
+        // Until it really is in front, however long macOS takes for it, nothing counts at all.
+        Leads.led()
+        assert passed(mouse(1, front + 3.0)) == 0 && passed(key(DOWN, V, front + 3.0)) == 0
+    }
+}
+
+test "text and Return leave the chat box as it is, and Return and Space answer no button, until the moment is over" {
+    provide { ui.WindowHost, Native, Composers, files.Fake, Objects, RunLoop, Leads } {
+        let front = came()
+        let box = Objects.ask(Objects.class(c"Composer"), Objects.selector(c"new"))
+        let heard = Objects.ask(Objects.class(c"NSMutableArray"), Objects.selector(c"new"))
+        Objects.give(box, Objects.selector(c"setString:"), RunLoop.text(0, c"Half a message", 0x0800_0100))
+        Objects.give(box, Objects.selector(c"setEvents:"), heard)
+        let l = desk()
+        l.panes[0].seen = false
+        // The button has the keyboard.
+        l.hear_box(.Left, 1, .Focus)
+        l.outline(0)
+        for (after, counts) in [(0.2f64, false), (1.0, false), (1.6, true)] {
+            for code in [V, RETURN, SPACE] {
+                let event = passed(key(DOWN, code, front + after))
+                assert (event != 0) == counts
+                if event == 0 { continue }
+                // Each gets what came off the queue, as the window would hand it on.
+                if code == RETURN { Objects.give(box, Objects.selector(c"keyDown:"), event) }
+                if code != V { l.answer(0, [], one_key(ui.engine.EV_KEY, 0, if code == RETURN { ui.engine.HOST_KEY_ENTER } else { 32 })) }
+                l.outline(0)
+                let _ = passed(key(UP, code, front + after))
+                l.answer(0, [], one_key(ui.engine.EV_KEY_UP, 0, if code == RETURN { ui.engine.HOST_KEY_ENTER } else { 32 }))
+            }
+            assert Objects.ask(heard, Objects.selector(c"count")) == (if counts { 1 } else { 0 })
+            assert l.seat.app.sent_after.len() == (if counts { 2 } else { 0 })
+            assert Objects.ask(Objects.ask(box, Objects.selector(c"string")), Objects.selector(c"length")) == 14
+        }
+        Native.listen()
+    }
+}
