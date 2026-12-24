@@ -47,7 +47,7 @@ missing="$(comm -23 "$T/built" "$T/counted")"
 is "of $(wc -l <"$T/built" | tr -d ' ') files that the five programs are built from, those that wouldn't count" "${missing:-none}" none
 # What else counts goes into the bundle, or makes it.
 more="$(command git -C "$root" ls-files -co --exclude-standard blood | counts | sort | comm -13 "$T/built" - | tr '\n' ' ')"
-is "what counts besides" "$more" "blood/pack/AppIcon.icns blood/pack/info.sh blood/pack/pack.sh blood/pack/sparkle.sh blood/pack/switch blood/pack/toolchain.sh "
+is "what counts besides" "$more" "blood/pack/AppIcon.icns blood/pack/first-beta.txt blood/pack/info.sh blood/pack/pack.sh blood/pack/sparkle.sh blood/pack/switch blood/pack/toolchain.sh "
 
 is "on, a change of the app" "$(plan on Change blood/mac/main.blood)" release
 is "on, a change of the text for the captain" "$(plan on Change blood/prompts/captain.md)" release
