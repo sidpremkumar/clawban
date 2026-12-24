@@ -1,5 +1,5 @@
 #!/bin/bash
-# Packs five programs that do nothing, breaks the app in one way after the other, and sees that pack/check.py names each. It starts none of them.
+# Packs five programs that do nothing, breaks the app in one way after the other, and sees that pack/check.sh names each. It starts none of them.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
 T="$(mktemp -d /tmp/clawban-pack.XXXXXX)" && [ -n "$T" ] || exit 1
@@ -13,25 +13,36 @@ for name in clawban clawban-engine clawban-mcp-server clawban-mcp clawban-rex-ho
 export PACK_VERSION=0.1.7 PACK_BUILD=202612230000
 if pack/pack.sh "$T/good.app" --built "$T/programs" >"$T/said" 2>&1; then ok "an app is packed: $(tail -1 "$T/said" | sed "s#$T/##")"; else no "the app isn't packed: $(cat "$T/said")"; exit 1; fi
 
-# finds WORDS COMMAND..: after that command, in the folder of a copy, the check fails with these words. `seal` signs the copy again.
+# finds WORDS COMMAND..: after that command, in the folder of a copy, the check fails with these words. `seal` signs the copy again. Four at a
+# time, each in a folder $W of its own; `found` says how those went that are still to be told.
+n=0
 finds() {
+    n=$((n + 1)); W="$T/$n"; mkdir "$W"; look "$@" >"$W/said" &
+    [ $((n % 4)) != 0 ] || found
+}
+found() {
+    wait
+    for said in "$T"/[0-9]*/said; do [ -e "$said" ] || continue; cat "$said"; [[ "$(cat "$said")" == ok* ]] || failed=1; done
+    rm -rf "$T"/[0-9]*
+}
+look() {
     local words="$1"; shift
-    rm -rf "$T/bad.app"; ditto "$T/good.app" "$T/bad.app"
-    (cd "$T/bad.app/Contents" && "$@") >/dev/null 2>&1 || { no "$words: the app can't be broken so"; return; }
-    if pack/check.py "$T/bad.app" --id "$id" --version 0.1.7 --build 202612230000 --team none >"$T/found"; then no "nobody saw: $words"
-    elif grep -q "WRONG .*$words" "$T/found"; then ok "found: $words"; else no "$words isn't among: $(cat "$T/found")"; fi
+    ditto "$T/good.app" "$W/bad.app"
+    (cd "$W/bad.app/Contents" && "$@") >/dev/null 2>&1 || { no "$words: the app can't be broken so"; return; }
+    if pack/check.sh "$W/bad.app" --id "$id" --version 0.1.7 --build 202612230000 --team none >"$W/found"; then no "nobody saw: $words"
+    elif grep -q "WRONG .*$words" "$W/found"; then ok "found: $words"; else no "$words isn't among: $(cat "$W/found")"; fi
 }
 seal() { codesign --force --options runtime --identifier "$id" --sign - "$@" .. ; }
-gives() { echo "<plist version=\"1.0\"><dict><key>com.apple.security.$1</key><true/></dict></plist>" >"$T/right"; seal --entitlements "$T/right"; }
-engine_gives() { echo '<plist version="1.0"><dict><key>com.apple.security.get-task-allow</key><true/></dict></plist>' >"$T/right"; codesign --force --options runtime --identifier "$id.clawban-engine" --entitlements "$T/right" --sign - MacOS/clawban-engine && seal; }
+gives() { echo "<plist version=\"1.0\"><dict><key>com.apple.security.$1</key><true/></dict></plist>" >"$W/right"; seal --entitlements "$W/right"; }
+engine_gives() { echo '<plist version="1.0"><dict><key>com.apple.security.get-task-allow</key><true/></dict></plist>' >"$W/right"; codesign --force --options runtime --identifier "$id.clawban-engine" --entitlements "$W/right" --sign - MacOS/clawban-engine && seal; }
 for right in get-task-allow cs.allow-dyld-environment-variables; do finds "clawban has the entitlement com.apple.security.$right" gives "$right"; done
 finds "clawban-engine has the entitlement com.apple.security.get-task-allow" engine_gives
-loads() { echo '<plist version="1.0"><dict><key>com.apple.security.cs.disable-library-validation</key><true/></dict></plist>' >"$T/right"; codesign --force --options runtime --identifier "$id.$1" --entitlements "$T/right" --sign - "MacOS/$1" && seal; }
+loads() { echo '<plist version="1.0"><dict><key>com.apple.security.cs.disable-library-validation</key><true/></dict></plist>' >"$W/right"; codesign --force --options runtime --identifier "$id.$1" --entitlements "$W/right" --sign - "MacOS/$1" && seal; }
 for name in clawban-engine clawban-mcp-server; do finds "$name has the entitlement com.apple.security.cs.disable-library-validation" loads "$name"; done
 silent() { plutil -replace SUAllowsAutomaticUpdates -bool true Info.plist && seal; }
-finds "SUAllowsAutomaticUpdates is True" silent
+finds "SUAllowsAutomaticUpdates is true" silent
 unsigned_feed() { plutil -remove SURequireSignedFeed Info.plist && seal; }
-finds "SURequireSignedFeed is None" unsigned_feed
+finds "SURequireSignedFeed is missing" unsigned_feed
 half() { plutil -insert SUFeedURL -string https://example.com/feed Info.plist && seal; }
 finds "it has only some of SUFeedURL" half
 stranger() { cp MacOS/clawban-mcp Frameworks/Sparkle.framework/Versions/B/Helper && codesign --force --options runtime --sign - Frameworks/Sparkle.framework && seal; }
@@ -57,16 +68,30 @@ out() { ln -s /etc/hosts Resources/hosts && seal; }
 finds "hosts leads out of the app" out
 newer() { clang -arch arm64 -mmacosx-version-min=26.0 "$T/one.c" -o MacOS/clawban-mcp && codesign --force --options runtime --identifier "$id.clawban-mcp" --sign - MacOS/clawban-mcp && seal; }
 finds "clawban-mcp doesn't run on macOS" newer
-library() { echo 'int seven(void) { return 7; }' >"$T/two.c"; clang -arch arm64 -dynamiclib "$T/two.c" -install_name @rpath/two.dylib -o "$T/two.dylib" && echo 'int seven(void); int main(void) { return seven(); }' >"$T/three.c" && clang -arch arm64 -mmacosx-version-min=15.0 "$T/three.c" "$T/two.dylib" -o MacOS/clawban-mcp && codesign --force --options runtime --identifier "$id.clawban-mcp" --sign - MacOS/clawban-mcp && seal; }
+library() { echo 'int seven(void) { return 7; }' >"$W/two.c"; clang -arch arm64 -dynamiclib "$W/two.c" -install_name @rpath/two.dylib -o "$W/two.dylib" && echo 'int seven(void); int main(void) { return seven(); }' >"$W/three.c" && clang -arch arm64 -mmacosx-version-min=15.0 "$W/three.c" "$W/two.dylib" -o MacOS/clawban-mcp && codesign --force --options runtime --identifier "$id.clawban-mcp" --sign - MacOS/clawban-mcp && seal; }
 finds "clawban-mcp needs @rpath/two.dylib" library
-where() { echo "const char *at = \"$HOME/made-up\"; int main(void) { return !at; }" >"$T/four.c"; clang -arch arm64 -mmacosx-version-min=15.0 "$T/four.c" -o MacOS/clawban-mcp && codesign --force --options runtime --identifier "$id.clawban-mcp" --sign - MacOS/clawban-mcp && seal; }
+where() { echo "const char *at = \"$HOME/made-up\"; int main(void) { return !at; }" >"$W/four.c"; clang -arch arm64 -mmacosx-version-min=15.0 "$W/four.c" -o MacOS/clawban-mcp && codesign --force --options runtime --identifier "$id.clawban-mcp" --sign - MacOS/clawban-mcp && seal; }
 finds "has the path of a home folder" where
+says() { plutil -replace "$@" Info.plist && seal; }
+finds "the program that starts is clawban-mcp" says CFBundleExecutable -string clawban-mcp
+finds "the lowest macOS is 26.0" says LSMinimumSystemVersion -string 26.0
+finds "SUEnableAutomaticChecks is true" says SUEnableAutomaticChecks -bool true
+finds "SUVerifyUpdateBeforeExtraction is false" says SUVerifyUpdateBeforeExtraction -bool false
+finds "CFBundleShortVersionString is 0.1.8" says CFBundleShortVersionString -string 0.1.8
+finds "SUFeedURL has no text" says SUFeedURL -string ""
+finds "Info.plist can't be read" sed -i '' '/^<.dict>/d' Info.plist
+finds "clawban-mcp can't be read" chmod 000 MacOS/clawban-mcp
+intel() { clang -arch x86_64 -mmacosx-version-min=15.0 "$T/one.c" -o MacOS/clawban-mcp && codesign --force --options runtime --identifier "$id.clawban-mcp" --sign - MacOS/clawban-mcp && seal; }
+finds "what clawban-mcp runs on is x86_64" intel
+bare() { codesign --remove-signature MacOS/clawban-mcp; }
+finds "who signed its programs is none unknown" bare
+found
 
 # Only an app for development is let off: the same app under another id isn't.
-if pack/check.py "$T/good.app" --id com.example.app --team none >"$T/found"; then no "another id was let off"
+if pack/check.sh "$T/good.app" --id com.example.app --team none >"$T/found"; then no "another id was let off"
 elif grep -q "WRONG clawban has the entitlement com.apple.security.cs.disable-library-validation" "$T/found"; then ok "found: that entitlement under another id"; else no "$(cat "$T/found")"; fi
-if pack/check.py "$T/good.app" --id "$id" --team ABCDE12345 >"$T/found"; then no "an app without a certificate passed for one of a team"
-elif grep -q "WRONG who signed its programs is \['none'\] instead of \['ABCDE12345'\]" "$T/found"; then ok "found: an app without a certificate where a team is wanted"; else no "$(cat "$T/found")"; fi
+if pack/check.sh "$T/good.app" --id "$id" --team ABCDE12345 >"$T/found"; then no "an app without a certificate passed for one of a team"
+elif grep -q "WRONG who signed its programs is none instead of ABCDE12345" "$T/found"; then ok "found: an app without a certificate where a team is wanted"; else no "$(cat "$T/found")"; fi
 
 # A compiler that has everything built already, for what isn't done with --built.
 made="$(sed -n 's/^WANTED="\(.*\)"$/\1/p' scripts/check.sh)"
