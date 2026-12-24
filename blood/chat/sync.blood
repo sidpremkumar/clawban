@@ -3,16 +3,20 @@
 namespace chat
 
 /// A message that no page has yet. It stands at the end. `after` is the last one that a page had when it was sent.
-struct Sent { id: str, after: str, was_taken: bool = false, is_unsure: bool = false }
+/// `held`: its words and pictures, once a page seems to have it, as the entry `as_`, but the engine hasn't answered. That may be another
+/// message with the same words. `is_blind`: no page had come when it was sent, so nobody knows which entries are older.
+struct Sent { id: str, after: str, was_taken: bool = false, is_unsure: bool = false, held: Option<(str, Vec<str>)> = .None, as_: str = "", is_blind: bool = false }
 
 /// What the user wrote in the chat `key` and the engine doesn't surely have, so that it comes back when the app opens again.
 @derive(std.Json, Eq) pub struct Unsent { pub key: str, pub draft: str = "", pub pictures: Vec<str> = [], pub sent: Vec<Message> = []
     /// The names of attached files that were still being copied. Nobody goes on with them, so whoever brings this back says that they are gone.
     pub copying: Vec<str> = []
     @std.Json(omit_empty: true) pub place: str = ""
+    /// Entries that are other messages than those in `sent`, whatever their words.
+    @std.Json(omit_empty: true) pub others: Vec<str> = []
 }
 /// `after` is the entry it was sent below.
-@derive(std.Json, Eq) pub struct Message { pub text: str, pub pictures: Vec<str> = [], pub after: str = "" }
+@derive(std.Json, Eq) pub struct Message { pub text: str, pub pictures: Vec<str> = [], pub after: str = "", pub is_blind: bool = false }
 
 /// An answer the engine hasn't taken yet, and the question as its page had it.
 struct Answered { item: str, text: str, was: Item }
@@ -20,9 +24,9 @@ struct Answered { item: str, text: str, was: Item }
 /// The newest entries, as the engine has them now. `more`: there are older ones. What was loaded above them stays.
 pub fn Talk.show(mut c: Talk, page: [Item], more: bool) {
     c.opening = false
+    c.is_known = true
     c.unread = ""
-    let own = [i.clone() for i in c.items if c.sent.any({ s => s.id == i.id })]
-    let list = [i.clone() for i in c.items if !own.any({ o => o.id == i.id })]
+    let list = c.others()
     let at = if page.len() == 0 { Option<u64>.None } else { list.view_of().find_index({ i => i.id == page[0].id }) }
     // Between what was here and a page that begins later there may be others, so those come from the engine again.
     if at is .None || at == .Some(0) {
@@ -31,24 +35,53 @@ pub fn Talk.show(mut c: Talk, page: [Item], more: bool) {
     }
     list.truncate(at ?? 0)
     list.append_move([c.as_answered(i) for i in page])
+    // A question that was answered elsewhere isn't asked again, whatever comes of the answer from here.
+    c.answers.retain { a => list.any({ i => i.id == a.item }) && !page.any({ i => i.id == a.item && !(i.state is .Waiting) }) }
+    c.stand(move list)
+}
+
+/// What pages had.
+priv fn Talk.others(c: Talk) -> Vec<Item> { [i.clone() for i in c.items if !c.sent.any({ s => s.id == i.id })] }
+
+/// Below `list` stands what it doesn't have of the user's.
+priv fn Talk.stand(mut c: Talk, move list: Vec<Item>) {
+    let own = [i.clone() for i in c.items if c.sent.any({ s => s.id == i.id })]
     let left = c.unseen(list, own)
-    c.sent.retain { s => left.any({ i => i.id == s.id }) }
+    let last = ""
+    for i in list { if !i.waits { last = i.id.clone() } }
+    for s in mut c.sent {
+        if left.any({ i => i.id == s.id }) {
+            // Whatever comes from now on is newer.
+            if s.is_blind && c.is_known { s.after = last.clone(); s.is_blind = false }
+        } else if !s.was_taken && !s.is_unsure {
+            for i in own { if i.id == s.id && i.body is .Words { text, pictures, .. } { s.held = .Some((text.clone(), pictures.clone())) } }
+        }
+    }
+    c.sent.retain { s => s.held.is_some() || left.any({ i => i.id == s.id }) }
     if c.sent.is_empty() { c.found = [] }
     list.append_move(move left)
     c.take_items(move list)
 }
 
-/// Those of `own` that aren't in `list`: another message of the user's, further down and with the same words, is the same one.
+/// Those of `own` that aren't in `list`: another message of the user's, further down and with the same words, is the same one. An entry goes to one
+/// that was sent before it goes to one that may not have been, and to one with just its words before one that T3 may have added to.
 priv fn Talk.unseen(mut c: Talk, list: [Item], own: [Item]) -> Vec<Item> {
-    let left: Vec<Item> = []
-    for i in own {
-        let .Some(at) = c.sent.view_of().find_index({ s => s.id == i.id }) else { continue }
-        let (after, was_taken, words) = (c.sent[at].after.clone(), c.sent[at].was_taken, i.source().trim())
-        let from = if list.find_index({ l => l.id == after }) is .Some(place) { place + 1 } else { 0 }
-        let there = list[from..].find_index({ l => l.by.is_empty() && l.body is .Words { who: .You, text, .. } && !c.found.contains(l.id) && (was_taken || text.contains(words)) })
-        if there is .Some(n) { c.found.push(list[from + n].id.clone()) } else { left.push(i.clone()) }
+    let seen: Vec<str> = []
+    for (is_unsure, whole) in [(false, true), (false, false), (true, true), (true, false)] {
+        for i in own {
+            let .Some(at) = c.sent.view_of().find_index({ s => s.id == i.id }) else { continue }
+            if seen.contains(i.id) || c.sent[at].is_unsure != is_unsure || is_unsure && c.sent[at].is_blind { continue }
+            let (after, was_taken, words) = (c.sent[at].after.clone(), c.sent[at].was_taken, i.source().trim())
+            let from = if list.find_index({ l => l.id == after }) is .Some(place) { place + 1 } else { 0 }
+            let there = list[from..].find_index({ l => l.by.is_empty() && l.body is .Words { who: .You, text, .. } && !c.found.contains(l.id) && (text.trim() == words || !whole && (was_taken || text.trim().starts_with("$words\n"))) })
+            if there is .Some(n) {
+                seen.push(i.id.clone())
+                c.sent[at].as_ = list[from + n].id.clone()
+                c.found.push(list[from + n].id.clone())
+            }
+        }
     }
-    left
+    [i.clone() for i in own if !seen.contains(i.id)]
 }
 
 /// A question that was answered here a moment ago stays answered while the engine takes the answer.
@@ -105,9 +138,11 @@ pub fn Screen.unsent(s: Screen) -> Vec<Unsent> {
         let one = Unsent { key: c.key.clone(), draft: c.draft.markdown(), pictures: c.draft.pictures.clone(), copying: [f.name.clone() for f in c.draft.copying], place: c.place.clone() }
         for m in c.sent {
             if m.was_taken { continue }
-            if c.find(m.id) is .Some(at) && c.items[at].body is .Words { text, pictures, .. } { one.sent.push(Message { text: text.clone(), pictures: pictures.clone(), after: m.after.clone() }) }
+            let words: Option<(str, Vec<str>)> = if m.held is .Some(it) { .Some(it.clone()) } else if c.find(m.id) is .Some(at) && c.items[at].body is .Words { text, pictures, .. } { .Some((text.clone(), pictures.clone())) } else { .None }
+            if words is .Some((text, pictures)) { one.sent.push(Message { text: text.clone(), pictures: pictures.clone(), after: m.after.clone(), is_blind: m.is_blind }) }
         }
         for a in c.asking { if a.what is .TakeBack { one.sent.push(Message { text: a.text.clone(), pictures: a.pictures.clone(), after: a.after.clone() }) } }
+        if !one.sent.is_empty() { one.others = [id.clone() for id in c.found if !c.sent.any({ m => m.as_ == id }) && !c.asking.any({ a => a.item == id })] }
         if !one.draft.trim_view().is_empty() || !one.pictures.is_empty() || !one.copying.is_empty() || !one.sent.is_empty() { out.push(move one) }
     }
     out
@@ -123,9 +158,25 @@ pub fn Screen.bring_back(mut s: Screen, all: [Unsent]) {
         c.draft.pictures = one.pictures.clone()
         // There is no box yet. It gets the words once it is there.
         let _ = c.draft.take_orders()
-        for m in one.sent { c.keep_unsure(m.text, m.pictures.clone(), m.after) }
+        c.found = one.others.clone()
+        for m in one.sent { c.keep_unsure(m.text, m.pictures.clone(), m.after, m.is_blind) }
         s.talks.push(move c)
     }
+}
+
+/// Where the conversation `key` is. One that nobody has opened yet begins empty, as in `bring_back`.
+pub fn Screen.holds(mut s: Screen, key: str) -> u64 {
+    if s.talk_of(key) is .Some(ix) { return ix }
+    let c = Talk.new(key, "", "", [])
+    c.opening = true
+    s.talks.push(move c)
+    s.talks.len() - 1
+}
+
+/// Puts words into the box of the conversation at `ix`, whether it shows or not. A box that isn't there yet gets all of them once it is.
+pub fn Screen.adds(mut s: Screen, ix: u64, words: str) {
+    s.talks[ix].draft.insert(words)
+    if s.talks[ix].dressed is .None { let _ = s.talks[ix].draft.take_orders() }
 }
 
 /// The first entry that a page had.
@@ -134,39 +185,64 @@ pub fn Talk.oldest(c: Talk) -> Option<str> { if c.items.is_empty() || c.sent.any
 /// The engine has message `id`. It stays until a page has it too.
 pub fn Screen.taken(mut s: Screen, key: str, id: str) {
     let .Some(ix) = s.talk_of(key) else { return }
+    s.talks[ix].sent = s.talks[ix].sent.filter({ m => m.id != id || m.held.is_none() })
     for m in mut s.talks[ix].sent { if m.id == id { m.was_taken = true } }
 }
 
 /// Message `id` wasn't sent. Its words and pictures are in the box again, before what was typed since.
 pub fn Screen.not_sent(mut s: Screen, key: str, id: str) { if s.talk_of(key) is .Some(ix) { s.talks[ix].take_back(id) } }
 
-fn Talk.take_back(mut c: Talk, id: str) {
-    let .Some(at) = c.find(id) else { return }
-    let .Words { text, pictures, .. } = c.items[at].body.clone() else { return }
+priv fn Talk.take_back(mut c: Talk, id: str) { if c.drop_sent(id) is .Some((text, pictures)) { c.give_back(text, pictures.clone()) } }
+
+/// Message `id` isn't in the chat any more. Gives its words and pictures.
+fn Talk.drop_sent(mut c: Talk, id: str) -> Option<(str, Vec<str>)> {
+    if c.let_go(id) is .Some(it) {
+        let rest = c.others()
+        c.stand(move rest)
+        return .Some(it.clone())
+    }
+    let at = c.find(id)?
+    let .Words { text, pictures, .. } = c.items[at].body.clone() else { return .None }
     c.sent.retain { m => m.id != id }
     c.take_items([i.clone() for i in c.items if i.id != id])
-    c.give_back(text, move pictures)
+    .Some((text.clone(), pictures.clone()))
+}
+
+/// The entry that was taken for message `id` is another one. Gives what `id` said, which isn't among the sent any more.
+priv fn Talk.let_go(mut c: Talk, id: str) -> Option<(str, Vec<str>)> {
+    let at = c.sent.view_of().find_index({ m => m.id == id && m.held.is_some() })?
+    let m = c.sent.try_remove(at)?
+    c.found.retain { one => one != m.as_ }
+    m.held
 }
 
 /// Into the box, before what was typed since.
 fn Talk.give_back(mut c: Talk, text: str, move pictures: Vec<str>) {
     let typed = c.draft.markdown()
-    c.draft.set(if typed.trim_view().is_empty() { text.clone() } else { "$text\n\n$typed" })
+    if !text.is_empty() { c.draft.set(if typed.trim_view().is_empty() { text.clone() } else { "$text\n\n$typed" }) }
     pictures.append_move(c.draft.take_pictures())
     c.draft.pictures = move pictures
 }
 
 /// A message below the entry `after` that may be there or not.
-fn Talk.keep_unsure(mut c: Talk, text: str, move pictures: Vec<str>, after: str) {
+fn Talk.keep_unsure(mut c: Talk, text: str, move pictures: Vec<str>, after: str, is_blind: bool = false) {
     c.count += 1
     let id = "sent-${c.count}"
-    c.sent.push(Sent { id: id.clone(), after: after.clone() })
+    c.sent.push(Sent { id: id.clone(), after: after.clone(), is_blind })
     c.put(Item { id: id.clone(), body: .Words { who: .You, text: text.clone(), pictures: move pictures } })
     c.doubt(id)
 }
 
 /// Nobody knows whether message `id` got through. It stays and says so until a page has it: only the user sends it again.
-pub fn Screen.unsure(mut s: Screen, key: str, id: str) { if s.talk_of(key) is .Some(ix) { s.talks[ix].doubt(id) } }
+pub fn Screen.unsure(mut s: Screen, key: str, id: str) {
+    let .Some(ix) = s.talk_of(key) else { return }
+    let (after, is_blind) = if s.talks[ix].sent.find({ m => m.id == id }) is .Some(m) { (m.after.clone(), m.is_blind) } else { return }
+    if s.talks[ix].let_go(id) is .Some((text, pictures)) {
+        s.talks[ix].keep_unsure(text, pictures.clone(), after, is_blind)
+        let rest = s.talks[ix].others()
+        s.talks[ix].stand(move rest)
+    } else { s.talks[ix].doubt(id) }
+}
 
 priv fn Talk.doubt(mut c: Talk, id: str) {
     let .Some(at) = c.find(id) else { return }

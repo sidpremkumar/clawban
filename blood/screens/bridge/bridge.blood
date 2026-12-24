@@ -336,7 +336,7 @@ pub fn Bridge.on(mut s: Bridge, move what: In, mut cmds: ui.Cmds<In>) {
         .Submit => s.submit(mut cmds)
         .Form { key, ask, what } => s.heard(key, ask, move what, mut cmds)
         .More { key, ask } => if s.item(key) is .Some(row) && s.asked(row) is .Some(it) && it.id == ask {
-            let i = s.sent.typing(key, ask, it.kind == .Secret)
+            let i = s.sent.typing(key, ask, it.kind != .Question, it.who)
             s.sent.typed[i].more = !s.sent.typed[i].more
         }
         .Go { key } => s.go_on(key)

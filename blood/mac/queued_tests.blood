@@ -17,3 +17,19 @@ test "what the user does with a message that waits goes to its chat, and its wor
         assert r.draft() == if what is .TakeBack { "Light the lamp" } else { "" }
     }
 }
+
+test "a waiting message with a key in it comes back without the key, as the engine masks it, and the chat says so" {
+    for (text, back, says) in [
+        ("Use ghp_${"1234567890abcdefghijklmnopQRSTUV"} here", "Use [REDACTED] here", "was left out"), ("-----BEGIN PRIVATE KEY-----\nabc", "", "was only something")
+        ("lin_api_${"abcdefghijklmnopqrstuv"}", "", "was only something")
+    ] {
+        let r = rig()
+        r.page(boards(1))
+        r.board(1)
+        r.chat(1, [entry("a", .Agent, "On it")], [], .None, [entry("q1", .User, keys.Redactor.new().clean(text))])
+        r.hear(.Chat { it: .Queue { item: "q1", what: .TakeBack } })
+        r.came(.Ended { n: r.commands()[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+        std.test.assert_eq("the box", r.draft(), back)
+        assert r.says(says) && r.says("Type it again.")
+    }
+}

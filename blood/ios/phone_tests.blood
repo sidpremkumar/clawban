@@ -850,7 +850,8 @@ test "what the captain asks stands in the place of the box, and is answered once
             r.input(.Commit { text: typed.clone() })
         }
         // It wasn't taken: the question is there again, with why, and a secret is said nowhere.
-        r.w.input_with(mut r.p, .Focus { id: answer_id(r.p.at) }, draw, hear)
+        let field = r.p.talk.own_field()
+        r.w.input_with(mut r.p, .Focus { id: field }, draw, hear)
         r.w.input_with(mut r.p, .Key { key: .Enter }, draw, hear)
         assert r.p.todo.len() == 1
         provide { Quotes() } { let _ = r.p.turn(r.now) }
@@ -878,7 +879,8 @@ test "an answer in the captain's chat goes out once, and not at all when the que
             let before = r.made.talks[0].items.len()
             assert r.to_field("Your own answer")
             r.input(.Commit { text: "hunter2" })
-            r.w.input_with(mut r.p, .Focus { id: answer_id(r.p.at) }, draw, hear)
+            let field = r.p.talk.own_field()
+            r.w.input_with(mut r.p, .Focus { id: field }, draw, hear)
             // A second press while the first is on its way sends nothing.
             for _ in 0..2 { r.w.input_with(mut r.p, .Key { key: .Enter }, draw, hear) }
             assert r.p.todo.len() == 1

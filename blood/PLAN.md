@@ -254,7 +254,7 @@ Captain, missions, card, PR review, settings, canvases, bridge, inbox, search, i
 
 ### 9 iPhone
 
-*Budget: 4,618 lines, 2,485 of tests.*
+*Budget: 4,615 lines, 2,487 of tests.*
 
 The iPhone app, compared with the Rust one; on a real iPhone if the user can lend one.
 

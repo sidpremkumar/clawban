@@ -107,6 +107,7 @@ line here is open**, that is until every line says "merged" or "not built".
 | B: While an agent works, how many messages wait for it, and what a message that waits is: by whom, and when it goes | 8 | 3c | merged | – |
 | B: What the box of a chat hints at: that it waits for an answer, what Return and the other keys do, and that files go without words | 8 | 3c | merged | – |
 | B: The card of a pull request while the pointer rests on its link in a chat | 8 | 3c | merged | – |
+| B: A pull request's link in a chat, on the Mac and the phone: the start of the title in place of a bare number or address, and a small mark of its state behind the link | 8 | 6a | not begun | – |
 | B: A press with ⌘ on a link in a message names it in the box | 8 | 3c | merged | – |
 | B: How full a chat is: the state of the handoff notes, which is when they were written, and whether by the one who is there | 8 | 3c | merged | – |
 | B: The state of an agent in words over its chat | 8 | 3c | merged | – |
