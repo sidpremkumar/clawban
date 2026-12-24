@@ -9,8 +9,8 @@ pub enum Came {
     /// None is, and why. With `gave_up` only `Link.again` starts one.
     Apart { why: data.Refused, gave_up: bool }
     Page { it: data.Held }
-    /// The page that `Link.fresh` asked for by this number, or `.None` when it can't be read.
-    Fresh { n: u64, it: Option<data.Held> }
+    /// The page that `Link.fresh` asked for by this number, or why it can't be read.
+    Fresh { n: u64, it: Result<data.Held, data.Refused> }
     /// The engine refused it. What was there of it before stays right until something else comes.
     Unread { it: data.Unread }
     /// How the command `n` ended. Nothing asks for it a second time after this.
@@ -229,8 +229,12 @@ fn read_pages(wants: std.sync.Channel<Need>, came: std.sync.Channel<Came>) needs
         for u in pages.unread { if !refused.contains(u) { tell(came, .Unread { it: u.clone() }) } }
         refused = pages.unread.clone()
         for (n, what) in fresh {
-            let at: Option<u64> = if is_read && !refused.any({ u => u.read == what }) { pages.find(what) } else { .None }
-            tell(came, .Fresh { n, it: if at is .Some(i) { .Some(pages.held[i].clone()) } else { .None } })
+            let it: Result<data.Held, data.Refused> = .Err(data.Refused { why: "Clawban's engine didn't answer." })
+            if is_read {
+                if pages.find(what) is .Some(i) { it = .Ok(pages.held[i].clone()) }
+                for u in refused { if u.read == what { it = .Err(u.why.clone()) } }
+            }
+            tell(came, .Fresh { n, it })
         }
     }
 }
