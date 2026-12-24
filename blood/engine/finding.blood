@@ -21,7 +21,7 @@ fn find_setting(home: str, words: str) -> data.Answer needs { Finds } fails { ou
         args: ["-p", question(), "--model", "haiku", "--tools", "", "--disallowedTools", "mcp__*", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence", "--settings", NO_HOOKS]
         env: [("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1"), ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")]
     })?
-    if came.status != 0 { fail outside.Failed { fault: .Refused, why: "Claude Code gave no answer.", quoted: base.first_chars(came.errors.trim(), LONGEST_COMPLAINT) } }
+    if came.status != 0 { fail outside.Failed { fault: .Refused, why: "Claude Code gave no answer.", quoted: base.start_of(came.errors, LONGEST_COMPLAINT) } }
     told_of(sections_in(came.output))
 }
 

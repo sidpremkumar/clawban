@@ -146,6 +146,7 @@ test "a start that may have happened says so" {
             let (said, got) = started(launch(.None, .None, .None), "", play)?
             assert failure(got).fault == .TimedOut && said.len() == 1
         }
+        std.test.assert_eq("cut", failure(started(launch(.None, .None, .None), "", says("${"a ".repeat(142)}AKIA${"IOSFODNN7EXAMPLE"}"))?.1).quoted, "${"a ".repeat(142)}[REDACTED]")
         let (_, refused) = started(launch(.None, .None, .None), "", World { ran: [outside.Ran { status: 1, output: "", errors: "No such project" }] })?
         assert failure(refused).fault == .Refused && failure(refused).quoted == "No such project"
     }
