@@ -30,7 +30,7 @@ pub fn draw_pull(mut v: ui.View<PageIn>, key: str, s: PullScreen, t: kit.Theme) 
         }
         if s.tab is .Files { return draw_files(mut v, s, page, t) }
         v.col("body", ui.Box.fill()) { mut v =>
-            kit.scroll(mut v, "list", "The pull request", s.list, kit.ScrollLook { bars: s.bars, takes_keys: true }, t, { what => PageIn.Scroll { what } }) { mut v, i =>
+            kit.scroll(mut v, "list", "The pull request", s.list, kit.ScrollLook { takes_keys: true }, t, { what => PageIn.Scroll { what } }) { mut v, i =>
                 match s.rows[i] {
                     .Reviewers => draw_reviewers(mut v, s, page, t)
                     .Check(at) => draw_check(mut v, s, at, page.checks[at], t)

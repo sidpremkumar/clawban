@@ -85,6 +85,12 @@ pub struct Owner {
     settled: Vec<str> = []
     /// What the sidebar showed after the last change, to tell whether it shows something else now.
     sidebar: Option<data.Page> = .None
+    /// Goes up whenever the boards, the settings or what was seen may make another page of the sidebar or the Bridge, whatever command it
+    /// was. Neither is made anew at the same number: a page never takes the time. The boards and settings count by themselves, but whoever
+    /// adds something to `data.Seen` that the sidebar or the Bridge shows has to raise this where it is set.
+    revision: u64 = 0
+    /// The one that `sidebar` is of.
+    sidebar_at: u64 = 0
     priv events: Vec<data.Event> = []
     /// How many events went before those in `events`.
     priv gone: u64 = 0
@@ -130,6 +136,8 @@ fn Owner.act_with(mut o: Owner, ask: data.Ask, found: data.Seen, at: base.Moment
     o.seen = data.Seen { issues: found.issues.clone(), due: found.due.clone(), states: found.states.clone(), threads: found.threads.clone(), projects: found.projects.clone(), files: found.files.clone(), ..was.clone() }
     let done: Done = o.act_all([ask.clone()], at)
     o.seen = data.Seen { at: o.seen.at, pulls: o.seen.pulls.clone(), starting: o.seen.starting.clone(), ..was }
+    // The sidebar was looked at with what was found for this one alone.
+    o.revision += 1
     done
 }
 
@@ -217,13 +225,20 @@ fn Owner.saves(mut o: Owner, moves: Moves, move next: json.Kept<data.Workspace>,
     if o.hushed() is .Some(why) { return .Some(why) }
     if (try moves.save_pictures(o.home, next.value)) is .Err(why) { return .Some(why) }
     let was: Vec<OldPage> = moves.save_pages(o.home, next.value) catch { why => return .Some(why) }
-    let failed: Option<data.Refused> = o.commit(next, at)
+    let failed: Option<data.Refused> = o.put(next, at)
     if failed.is_some() { let _ = put_back(o.home, was) }
     failed
 }
 
 /// Puts `next` on the disk, then in the place of the boards, and tells what changed. Else it says why not, and all is as it was.
 fn Owner.commit(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.Moment) -> Option<data.Refused> needs { Rules, Saves } {
+    let failed: Option<data.Refused> = o.put(next, at)
+    if failed.is_none() && o.sidebar_changed() { o.tell([.Boards]) }
+    failed
+}
+
+/// [[Owner.commit]] without the sidebar, which [[Owner.act_all]] looks at once for all asks.
+priv fn Owner.put(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.Moment) -> Option<data.Refused> needs { Rules, Saves } {
     if o.hushed() is .Some(why) { return .Some(why) }
     note_removals(o.boards.value, mut next)
     if (try Keeper.save(o.home, next)) is .Err(why) {
@@ -235,13 +250,27 @@ fn Owner.commit(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.Mom
     let (before, now): (Vec<data.Trouble>, Vec<data.Trouble>) = (undelivered(o.boards.value), undelivered(next.value))
     for id in done_with(o.boards.value, next.value) { o.settled.push(id.clone()) }
     let is_shown: bool = waiting(o.boards.value) != waiting(next.value) || o.boards.value.before.is_some() && o.boards.value.before != next.value.before
+        || last_sync(o.boards.value) != last_sync(next.value)
+    if !is_same_to_see(mut o.boards.value, mut next.value) { o.revision += 1 }
     o.boards = next
-    if o.sidebar_changed() { topics.push(.Boards) }
     let is_forgotten: bool = o.forget_gone()
     if o.trouble.take().is_some() || before != now || is_forgotten || is_shown { topics.push(.Health) }
     o.tell(topics)
     remove_noted(mut o.boards, o.home)
     .None
+}
+
+/// Whether nothing differs but the messages that wait and the changes that were answered, neither of which the sidebar or the Bridge
+/// has. All else counts, also what is new in `data.Workspace`.
+priv fn is_same_to_see(mut old: data.Workspace, mut new: data.Workspace) -> bool {
+    let (letters, changes) = (std.mem.replace(mut old.outbox, []), std.mem.replace(mut old.changes, []))
+    let (new_letters, new_changes) = (std.mem.replace(mut new.outbox, []), std.mem.replace(mut new.changes, []))
+    let is_same: bool = old == new
+    old.outbox = letters
+    old.changes = changes
+    new.outbox = new_letters
+    new.changes = new_changes
+    is_same
 }
 
 /// One command.
@@ -562,7 +591,7 @@ fn Owner.troubles(o: Owner, of: Option<base.Id<base.of.Board>> = .None) -> Vec<d
     if o.left_behind is .Some(trouble) { troubles.push(trouble.clone()) }
     if o.without_notes is .Some(since) { troubles.push(data.Trouble { since, text: "The disk with your boards can't mark what this Clawban wrote. If another Clawban saves there, or a save is cut off, the next start holds back what is under way and makes a further copy.", in_files: true }) }
     if o.dry_run is .Some(since) { troubles.push(data.Trouble { since, text: "Nothing is done outside, this is a dry run: messages to captains, minions and mission mates aren't sent either." }) }
-    for trouble in undelivered(o.boards.value, of) { troubles.push(trouble.clone()) }
+    for trouble in undelivered(o.boards.value, of, of.is_some()) { troubles.push(trouble.clone()) }
     // In a dry run nobody can start, and one line says so.
     if !o.is_dry_run { for trouble in o.unseated(of) { troubles.push(trouble.clone()) } }
     if of.is_none() { for trouble in o.undone { if o.seen.at.since(trouble.since).ms <= SAID_FOR.ms { troubles.push(trouble.clone()) } } }
@@ -573,6 +602,7 @@ fn Owner.troubles(o: Owner, of: Option<base.Id<base.of.Board>> = .None) -> Vec<d
 pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails { data.Refused } {
     match what {
         .Everything => return .Everything(o.boards.value.clone())
+        .Boards => if o.sidebar_at == o.revision && o.sidebar is .Some(page) { return page.clone() }
         .Pushes { board } => return .Pushes(o.pushing(board))
         .Looking => return o.looking.clone()
         .Importable { from, board } => if o.why_not(from, board) is .Some(why) { fail data.Refused { why } }

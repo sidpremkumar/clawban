@@ -310,3 +310,69 @@ test "in a dry run a message isn't tried again, and the user is told once" {
         }
     }
 }
+
+test "a letter goes at its own moment and once, also when the clock jumps" {
+    provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
+        // When somebody asks what is due after the first try failed at `AT`, and whether it goes then: 30 seconds after, and not before.
+        for (jumps, goes) in [([0i64, 29, 30], 30i64), ([-3_600, 29, 31], 31), ([3_600, 3_601, 3_602], 3_600), ([-3_600, -7_200, 30], 30), ([29, -3_600, 30], 30)] {
+            let o: Owner = opened("one")?
+            o.boards.value.outbox = []
+            seat_somebody(mut o)
+            let _ = o.act(asking("$goes ${jumps[0]}", "tell one"), AT)?
+            // The clock was set back after it was written: not before the clock is there again.
+            assert o.due(later(-60)).is_empty() && o.next_due() == .Some(AT)
+            let first: Vec<Message> = o.due(AT)
+            // While it is on its way no other time brings it again.
+            for at in [-3_600i64, 0, 3_600] { assert first.len() == 1 && o.due(later(at)).is_empty() }
+            // Nor does it go to somebody else who gets the seat meanwhile, for whom nothing is on its way yet.
+            let before: json.Kept<data.Workspace> = o.boards.clone()
+            o.boards.value.boards[0].value.captain = .Some(json.keep(data.Coordinator { started_at: AT, thread_id: base.TextId<base.of.Thread> { text: "another" } }))
+            assert o.boards != before && o.due(later(0)).is_empty()
+            o.boards = before
+            o.sent(first[0].id, .Failed { why: "" }, AT)
+            let went: Vec<i64> = []
+            for at in jumps {
+                assert went.is_empty() == (o.next_due() == .Some(later(30)))
+                for m in o.due(later(at)) { assert m.id == first[0].id && m.may_be_there; went.push(at) }
+            }
+            assert went == [goes]
+            o.sent(first[0].id, .Arrived, later(goes))
+            for at in [-3_600i64, goes, 99_999] { assert o.due(later(at)).is_empty() && o.next_due().is_none() }
+        }
+        // More than a day ahead it isn't news any more, and it is noted as given up.
+        let o: Owner = opened("one")?
+        seat_somebody(mut o)
+        let _ = o.act(asking("late", "tell one"), AT)?
+        assert o.due(later(86_401)).is_empty() && letters(opened("two")?)[0].given_up.is_some() && o.due(AT).is_empty()
+    }
+}
+
+/// How often memory is asked for in 20 turns of an engine with so many cards, and in one save.
+priv fn takes(cards: u64) -> (u64, u64) needs { Rules, Saves } fails { files.Failed, std.json.Bad, data.Refused } {
+    let o: Owner = opened("one")?
+    seat_somebody(mut o)
+    o.boards.value.outbox = []
+    for i in 2..cards {
+        let card: json.Kept<data.Card> = o.boards.value.cards[1].clone()
+        card.value.id = base.Id<base.of.Card> { uuid: std.Uuid { hi: 9, lo: i } }
+        card.value.notes = std.text.repeat("Walk the pier. ", 9)
+        o.boards.value.cards.push(card)
+    }
+    // One that waits for its next try, and one that was given up.
+    for (id, given_up) in [("waits", Option<str>.None), ("over", .Some("It is down."))] {
+        o.boards.value.outbox.push(json.keep(data.Letter { at: later(60), board: HOME, given_up: given_up.clone(), id: id.clone(), lines: [json.keep(data.LetterLine { text: "Water the beds" })], seat: .Captain, since: AT }))
+    }
+    let start: u64 = std.perf.heap_allocs()
+    for _ in 0..20u64 { assert o.due(AT).is_empty() && o.next_due() == .Some(later(60)) }
+    let turns: u64 = std.perf.heap_allocs() - start
+    assert o.due(later(60)).len() == 1
+    (turns, std.perf.heap_allocs() - start - turns)
+}
+
+test "a turn of the engine without a letter that is due copies no boards" {
+    provide { files.Fake, Titles } {
+        let (few, many): ((u64, u64), (u64, u64)) = (takes(2)?, takes(500)?)
+        // The count does see a copy: a letter that goes is saved with all cards.
+        assert few.0 == many.0 && many.1 > few.1 + 498
+    }
+}

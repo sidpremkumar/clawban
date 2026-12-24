@@ -191,6 +191,7 @@ fn Talk.lay(c: Talk, row: Row, room: Room, t: kit.Theme, index: kit.text.LinkInd
             n.markdown(source, 0.0, n.h, room, c, index, mut sizes, measure)
             if item.is_live() && open_code(source) is .Some(at) { n.tail = .Some(row.from.to_u64() + at) }
             if link is .Some(l) { n.press(.Follow { url: l.url(), label: l.place.label() }, 0.0, n.h + 8.0, t.control(), t, measure) }
+            n.make_room(c.room_under(row), room.w)
         }
         .Call { .. } | .Thought { .. } => {
             n.work(c, row, room, t, mut sizes, measure)

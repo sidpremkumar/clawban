@@ -361,3 +361,34 @@ test "a captain who has no place to work leads to the settings of the board on s
     r.presses(.Settings)
     assert r.shows_own(1) && !r.says("isn't in this version yet") && r.commands().is_empty()
 }
+
+test "a sheet that closes and leads to a board's settings or the form for a new board isn't in their way" {
+    let r = crewed()
+    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+    r.shows(board_page(1, false))
+    for (way, is_form) in [(Msg.Panel { what: .Settings }, false), (.Side { what: .Settings(number(1)) }, false), (.Side { what: .NewBoard }, true)] {
+        r.presses(.PickThread)
+        assert r.a.window.is_asked()
+        // The layout still has the sheet while both are heard.
+        let _ = r.at_once([.Panel { what: .Pick { what: .Close } }, way.clone()])
+        assert r.a.window.is_asked() && r.a.window.board_prefs.is_open() != is_form && r.a.window.making.is_open() == is_form
+        r.hear(.Minute)
+        assert r.a.window.sheets == 1 && !r.a.window.is_asked()
+        r.a.window.board_prefs.open = []
+        r.a.window.making.session = []
+        r.a.window.making.form = []
+        r.hear(.Minute)
+    }
+}
+
+test "a board's settings whose page comes late don't open over a question that came meanwhile" {
+    for asks in [false, true] {
+        let r = on_board()
+        r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+        r.hear(.Side { what: .Settings(number(2)) })
+        assert !r.a.window.board_prefs.is_open()
+        if asks { r.hear(.Side { what: .Ask(.Delete(number(1))) }) }
+        r.shows(board_page(2, false))
+        assert r.a.window.board_prefs.is_open() == !asks && r.a.window.is_asked() == asks && r.a.window.sheets == 1
+    }
+}

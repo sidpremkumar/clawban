@@ -49,7 +49,7 @@ priv fn Call.check_parent(call: Call, card: data.Card, board: data.Board) needs 
     let .Some(parts) = subtasks_info(card, board, cards_on(board.id)?) else { return }
     let names: Vec<str> = [part.identifier.clone() ?? "\"${part.title}\"" for part in parts.children]
     let more: str = if names.len() > 6 { ", and ${names.len() - 6} more" } else { "" }
-    let own: str = if issue_of(card) is .Some(link) { link.identifier } else { "\"${card.title}\"" }
+    let own: str = if data.issue_of(card) is .Some(link) { link.value.identifier } else { "\"${card.title}\"" }
     fail refused("$own is a parent of ${listed(names.slice(0, std.num.min(6, names.len())))}$more: start agents on the subtasks; pass `parent_ok: true` to start one on the parent anyway. ${open_in_clawban(card_link(card.id))}")
 }
 

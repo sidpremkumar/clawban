@@ -157,3 +157,23 @@ test "an answer that is kept says no more than before unless there is more to sa
     let full: Answer = Answer { dry_run: .Some(true), drawn: .Some(Drawn { across: 2200, bytes: 9, down: 40, height: 20, path: "/p.png", width: 1100 }), made: [], notes: [], swept: .Some(Swept { gone: ["/w/1"], stayed: [Stayed { path: "/w/2", why: "Busy." }], unsure: .Some("/w/3") }) }
     assert std.json.decode<Answer>(std.json.encode<Answer>(full))? == full
 }
+
+test "a list of the services has those in use, and Linear's row says how the boards sync" {
+    let rows: Vec<ServiceRow> = [ServiceRow { service, state: .Works, says: "Hi." } for service in [Service.T3, .Rex, .Linear, .Grafana]]
+    let all: Connections = Connections { rows: rows.clone() }
+    assert all.listed() == rows
+    all.only_rex = true
+    assert all.listed() == [rows[1].clone(), rows[2].clone(), rows[3].clone()]
+    all.only_rex = false
+    all.rows[1].state = .Off
+    assert all.listed() == [rows[0].clone(), rows[2].clone(), rows[3].clone()]
+    // What the key says stays in `rows`, by which an issue can be brought in from another project.
+    all.sync_failed = .Some("HTTP 500")
+    for (state, shown, says) in [(ServiceState.Works, ServiceState.Refused, "HTTP 500"), (.Unchecked, .Refused, "HTTP 500"), (.Refused, .Refused, "Hi."), (.Unreadable, .Unreadable, "Hi."), (.Off, .Off, "Hi.")] {
+        all.rows[2].state = state
+        let row: ServiceRow = all.listed()[1].clone()
+        assert row.state == shown && row.says == says && all.rows[2].state == state
+    }
+    all.needs_linear = true
+    assert all.listed()[1].state == .NeedsSetup && all.listed()[1].says == "Sign in to sync your Linear boards."
+}

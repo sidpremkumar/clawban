@@ -13,8 +13,9 @@ struct ChatPages {
     names: Map<str, str> = Map.new()
 }
 
-priv fn read_of(what: chat.Drew) -> data.Read {
-    match what { .Page { path, .. } => .Drawn { path: path.clone() }, .Canvas { id } => .Canvas { canvas: base.TextId { text: id.clone() }, minutes: 0 } }
+/// What the phone hangs under a message is no page. The Mac has none of that.
+priv fn read_of(what: chat.Drew) -> Option<data.Read> {
+    match what { .Page { path, .. } => .Some(.Drawn { path: path.clone() }), .Canvas { id } => .Some(.Canvas { canvas: base.TextId { text: id.clone() }, minutes: 0 }), .Live => .None }
 }
 
 /// These are in view now.
@@ -25,6 +26,7 @@ fn ChatPages.shows(mut p: ChatPages, all: Vec<chat.Drawing>) {
         wanted.push(match one.what {
             .Page { title, .. } => screens.page.Wanted { key: one.item.clone(), kind: .Drawn, title: title.clone() }
             .Canvas { id } => screens.page.Wanted { key: one.item.clone(), kind: .Canvas, title: p.names.get_cloned(id) ?? "Canvas" }
+            .Live => continue
         })
     }
     p.cards.shows(wanted)
@@ -39,7 +41,9 @@ fn ChatPages.leave(mut p: ChatPages) {
 /// A canvas is read as long as it is in view, so that a new version shows, and a page until it is there.
 fn ChatPages.reads(p: ChatPages) -> Vec<data.Read> {
     let missing = p.cards.missing()
-    [read_of(one.what) for one in p.all if one.what is .Canvas { .. } || missing.contains(one.item)]
+    let out: Vec<data.Read> = []
+    for one in p.all { if (one.what is .Canvas { .. } || missing.contains(one.item)) && read_of(one.what) is .Some(read) { out.push(read) } }
+    out
 }
 
 /// Takes what came of a read. False when none of these is in view for it.
@@ -50,7 +54,7 @@ fn ChatPages.takes(mut p: ChatPages, read: data.Read, came: Result<data.Page, da
     }
     let (is_one, named) = (false, false)
     for one in p.all.clone() {
-        if read_of(one.what) != read { continue }
+        if read_of(one.what) != .Some(read.clone()) { continue }
         is_one = true
         match came {
             .Ok(.Own(.Drawn(html))) => p.cards.came(one.item, .Page(screens.page.Source.of_drawn(html, if one.what is .Page { title, .. } { title } else { "" })))
@@ -87,7 +91,7 @@ fn Window.press_drawn(mut w: Window, item: str, what: kit.WebPress) {
     let .Some(one) = w.chats.pages.all.find({ one => one.item == item }) else { return }
     if what is .Open && one.what is .Canvas { id } { return w.show_canvas(base.TextId { text: id.clone() }) }
     w.chats.pages.cards.on(screens.page.CardIn { key: item.clone(), what })
-    if what is .Again && w.chats.pages.cards.missing().contains(item) { w.pulls.fresh.push(read_of(one.what)) }
+    if what is .Again && w.chats.pages.cards.missing().contains(item) && read_of(one.what) is .Some(read) { w.pulls.fresh.push(read) }
 }
 
 /// Does what the pages gave out, and tells them of the board that the chat is on.

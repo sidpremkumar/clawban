@@ -30,7 +30,6 @@ pub struct Tour {
     pub at: ui.Id
     pub outs: Vec<Out> = []
     pub setup: screens.settings.Screen
-    pub bars: kit.Bars = .WhenScrolling
     /// Nothing may move: the picture shows its clearest moment.
     pub still: bool = false
     step: Step = .Welcome
@@ -72,9 +71,7 @@ pub fn Tour.on(mut s: Tour, move input: In, mut cmds: ui.Cmds<In>) {
         .NewBoard => s.leave(.NewBoard)
         .Settings { section } => s.leave(.Settings { section })
         .Set { what } => {
-            let mine = ui.Cmds.new<screens.settings.In>()
-            s.setup.on(move what, mut mine)
-            mine.drain({ move effect => cmds.push((move effect).map({ move what => In.Set { what: move what } })) })
+            kit.give(move what, mut cmds, { move what => In.Set { what: move what } }) { move what, mut mine => s.setup.on(move what, mut mine) }
         }
         .Scroll { what } => s.list.on(what, mut cmds, { what => .Scroll { what } })
     }
@@ -110,7 +107,7 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Tour, t: kit.Theme) {
     kit.sheet(mut v, key, look, t, .Close, { mut _v => }, { mut v =>
         draw_picture(mut v, s.step, s.moment(), t)
         kit.rule(mut v, "line", t)
-        kit.scroll(mut v, "words", s.step.title(), s.list, kit.ScrollLook { bars: s.bars }, t, { what => In.Scroll { what } }) { mut v, _ => draw_words(mut v, s, t) }
+        kit.scroll(mut v, "words", s.step.title(), s.list, kit.ScrollLook {}, t, { what => In.Scroll { what } }) { mut v, _ => draw_words(mut v, s, t) }
     }, { mut v =>
         // A key that is taken here never gets to a field, where it moves the caret.
         if !s.setup.has_field(s.step.sets_up()) {

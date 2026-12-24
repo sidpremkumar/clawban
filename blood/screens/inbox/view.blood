@@ -21,7 +21,7 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Inbox, t: kit.Theme) {
             kit.rule(mut v, "under", t)
         }
         if s.shows_crew() { draw_crew(mut v, s, t) } else {
-            kit.scroll(mut v, "list", "Inbox", s.tab.scroll, kit.ScrollLook { bars: s.bars }, t, { what => In.List { what } }) { mut v, i => draw_line(mut v, s, false, i, t) }
+            kit.scroll(mut v, "list", "Inbox", s.tab.scroll, kit.ScrollLook {}, t, { what => In.List { what } }) { mut v, i => draw_line(mut v, s, false, i, t) }
         }
     }
 }
@@ -40,7 +40,7 @@ pub fn draw_tray(mut v: ui.View<In>, key: str, s: Inbox, tallest: f32, t: kit.Th
         if s.tray_open {
             let tall = std.num.min(s.tray.scroll.total(), std.num.max(tallest, LEAST))
             v.col("room", ui.Box { h: kit.pt(tall) }) { mut v =>
-                kit.scroll(mut v, "list", "What the minion brought", s.tray.scroll, kit.ScrollLook { bars: s.bars }, t, { what => In.TrayList { what } }) { mut v, i => draw_line(mut v, s, true, i, t) }
+                kit.scroll(mut v, "list", "What the minion brought", s.tray.scroll, kit.ScrollLook {}, t, { what => In.TrayList { what } }) { mut v, i => draw_line(mut v, s, true, i, t) }
             }
         }
     }

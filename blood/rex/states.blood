@@ -9,6 +9,8 @@ pub const STATES: str = "rex-state"
 /// The largest state file that is read.
 const MOST: u64 = 262_144
 const KEEP: base.Span = base.Span.days(7)
+/// So begins the name of every file of ours here, as [[base.is_agent]] has it. Nothing else is cleared.
+const OURS: str = "cb_"
 
 /// What the hook last said about an agent.
 @derive(Eq) pub struct Said {
@@ -56,8 +58,8 @@ priv fn cleaned(secrets: Shared<std.sync.Mutex<keys.Redactor>>, said: Option<str
 pub fn clear_old(places: Places, now: base.Moment, since: Option<base.Moment>, panes: Vec<data.RexPane>) needs { std.sys.Fs } fails { files.Failed } {
     let before = std.time.Timestamp { ns: now.minus(KEEP).ms * 1_000_000 }
     let after: Option<std.time.Timestamp> = since.map({ move at => std.time.Timestamp { ns: (at.ms + 1) * 1_000_000 } })
-    let _ = places.states.unlinked()?.remove_older(".json", before, "", after, [base.state_file(pane.agent_id.text, pane.block_id.text) for pane in panes])?
-    let _ = places.prompts.unlinked()?.remove_older(PROMPT, before, "", after, ["${pane.agent_id.text}$PROMPT" for pane in panes])?
+    let _ = places.states.unlinked()?.remove_older(".json", before, OURS, after, [base.state_file(pane.agent_id.text, pane.block_id.text) for pane in panes])?
+    let _ = places.prompts.unlinked()?.remove_older(PROMPT, before, OURS, after, ["${pane.agent_id.text}$PROMPT" for pane in panes])?
 }
 
 /// How a pane's program ended.

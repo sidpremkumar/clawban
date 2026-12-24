@@ -18,7 +18,7 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Bridge, t: kit.Theme) {
         draw_header(mut v, s, t)
         v.row("body", ui.Box.fill()) { mut v =>
             if s.keys.is_empty() { return kit.empty_state(mut v, "empty", .Empty, "checkmark.circle", "Nothing needs you", "Decisions, questions and finished work from every board show up here.", t) { _ => } }
-            let look = kit.ScrollLook { bars: s.bars }
+            let look = kit.ScrollLook {}
             v.col("side", ui.Box { w: if s.is_wide() { kit.pt(s.side()) } else { .Fill }, h: .Fill }) { mut v => draw_side(mut v, s, look, t) }
             if !s.is_wide() { return }
             v.rect("line", ui.Box { w: kit.pt(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.HairlineStrong)) }) })
@@ -165,6 +165,10 @@ priv fn draw_whole(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, names_boa
         if row.what is .Card { row: card, .. } && card.needs != .Some(.Answer) { draw_card(mut v, s, key_of(row), card, t) } else { draw_other(mut v, s, row, t) }
     }
 }
+
+/// The same item where something else than the list shows it, narrow and never picked, such as a chat that names it. `Bridge.live` has the
+/// place of its view, "whole".
+pub fn draw_live(mut v: ui.View<In>, s: Bridge, key: str, names_board: bool, t: kit.Theme) { if s.item(key) is .Some(row) { draw_whole(mut v, s, row, names_board, t) } }
 
 /// The well every form stands in.
 @inline

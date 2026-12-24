@@ -3,6 +3,7 @@
 /// With `WITH_SERVER` it keeps the MCP server running beside it, for `scripts/mcp/check.sh`. The panes' tokens in that folder count, and
 /// a refused tool goes into the log there, as with the real one. A few threads there wait for somebody's answer.
 /// Without that server, Linear is asked at once and never answers, as an app in trouble does. A message to `trap` is a mistake of ours that ends the engine.
+/// With `DIES_AT`, a number from 1 on, it kills itself right before that change to a file or a folder, for `back.py`.
 namespace engine.trial
 
 priv fn nothing() -> outside.Failed { outside.Failed { fault: .NotReady, why: "This is a trial, with nothing outside." } }
@@ -111,8 +112,35 @@ layer NoRex: outside.RexStirs needs { std.sys.Clock, std.sys.Stdio } {
 }
 layer Utc: engine.Zone { fn minutes() -> i64 { 0 } }
 
+/// Every change to the disk that this Clawban's own files are made with. `done` counts them, from whichever thread they come.
+layer Dies(at: u64, done: Shared<std.sync.Mutex<u64>>): std.sys.Fs needs { std.sys.Fs, std.sys.Process } {
+    fn rename(from: str, to: str) fails { std.sys.IoError } { one_more(at, done); std.sys.Fs.rename(from, to)? }
+    fn remove(path: str) fails { std.sys.IoError } { one_more(at, done); std.sys.Fs.remove(path)? }
+    fn remove_tree(path: str) fails { std.sys.IoError } { one_more(at, done); std.sys.Fs.remove_tree(path)? }
+    fn create_dir_mode(path: str, mode: u32) fails { std.sys.IoError } { one_more(at, done); std.sys.Fs.create_dir_mode(path, mode)? }
+    fn open_mode_os(path: std.path.OsPath, how: std.sys.OpenHow, mode: u32) -> std.os.Fd fails { std.sys.IoError } {
+        if !(how is .Read || how is .ReadNonBlock || how is .ReadNonBlockNoFollow) { one_more(at, done) }
+        std.sys.Fs.open_mode_os(path, how, mode)?
+    }
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } { one_more(at, done); std.sys.Fs.write_all(fd, bytes)? }
+    fn write_at(fd: std.os.Fd, at_byte: u64, bytes: [u8]) -> u64 fails { std.sys.IoError } { one_more(at, done); std.sys.Fs.write_at(fd, at_byte, bytes)? }
+    fn truncate(fd: std.os.Fd, len: u64) fails { std.sys.IoError } { one_more(at, done); std.sys.Fs.truncate(fd, len)? }
+    ..
+}
+priv fn one_more(at: u64, done: Shared<std.sync.Mutex<u64>>) needs { std.sys.Process } {
+    let n: u64 = Shared.with_mutex(done) { mut d => d += 1; d }
+    if n == at { let _ = (try std.sys.Process.kill(std.os.current_pid().to_u64(), 9)).is_ok() }
+}
+
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, outside.CommonCrypto, store.Attributes, engine.Codes, engine.Limits, std.tasks.PoolTasks } { provide { outside.AppleHashes } { provide { store.FileNotes } { begin() } } }
+    provide { std.sys.Host, std.os.Libc, outside.CommonCrypto, store.Attributes, engine.Codes, engine.Limits, std.tasks.PoolTasks } { provide { outside.AppleHashes } { provide { store.FileNotes } {
+        let at: u64 = std.num.parse_u64(std.sys.Env.var("DIES_AT") ?? "") ?? 0
+        if at == 0 { begin() } else {
+            let done: Shared<std.sync.Mutex<u64>> = Shared.new_mutex<u64>(0)
+            defer Shared.release_mutex<u64>(move done)
+            provide { Dies(at, done) } { begin() }
+        }
+    } } }
 }
 
 bundle Needs = { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.os.Libc, engine.Codes, engine.Limits, outside.Hashes, files.Notes, std.tasks.Tasks }

@@ -3,18 +3,6 @@ namespace linear
 
 const GONE_STATE: str = "Linear sync (its Linear state was removed)"
 
-/// The state for an issue whose card on a board of the user's own went to a column: the one with the column's name, else the
-/// first for its role. `.None` leaves the issue where it is.
-pub fn state_for(states: Vec<data.Named>, role: data.ColumnRole, column: str) -> Option<data.Named> {
-    let name: str = std.text.lower(column)
-    for state in states { if std.text.lower(state.name) == name { return .Some(state.clone()) } }
-    for state in states { if state.column_role() == role { return .Some(state.clone()) } }
-    // A team without a review state has its reviews in progress, and the other way round.
-    if role != .InProgress && role != .Review { return .None }
-    for state in states { if state.more == "started" { return .Some(state.clone()) } }
-    .None
-}
-
 priv fn state_id(text: str) -> Option<base.TextId<base.of.LinearState>> { .Some(base.TextId<base.of.LinearState> { text: text.clone() }) }
 
 priv fn column_of(columns: Vec<json.Kept<data.Column>>, state: str) -> Option<u64> {
