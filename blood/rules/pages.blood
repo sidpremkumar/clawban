@@ -31,6 +31,14 @@ priv fn page_of(boards: data.Workspace, what: data.Read, seen: data.Seen) -> Opt
             let .Ok(b) = try board_at(boards, board) else { return .None }
             .Some(.Canvases(canvases_page(boards, boards.boards[b].value)))
         }
+        .Importable { from, board } => {
+            let of: Option<data.Board> = .None
+            if board is .Some(id) {
+                let .Ok(b) = try board_at(boards, id) else { return .None }
+                of = .Some(boards.boards[b].value.clone())
+            }
+            .Some(.Own(.Importable(importable(boards, of, from, seen))))
+        }
         .Names { board } => {
             let .Ok(b) = try board_at(boards, board) else { return .None }
             .Some(.Own(.Names(names_page(boards, boards.boards[b].value))))
