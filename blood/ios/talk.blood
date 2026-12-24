@@ -6,6 +6,8 @@ namespace ios
 const MOST: u32 = 100
 /// What the missions leave of the chat, and the least they get themselves.
 const CHAT_LEAST: f32 = 60.0
+/// The same when it says that there is nothing in it.
+priv const EMPTY_LEAST: f32 = 140.0
 const MISSIONS_LEAST: f32 = 44.0
 /// The most of the screen that a question takes. In a higher one the finger scrolls.
 priv const ASKS_MOST: f32 = 0.7
@@ -83,7 +85,7 @@ fn Phone.measured_talk(mut p: Phone, w: ui.Scene<In>, main: ui.Rect) -> bool {
     let (main_at, at) = (main_id(p.at), captain_id(p.at))
     let all = at.child("missions").child("all")
     let taken = p.room.top + high(w, main_at.child("header")) + high(w, main_at.child("trouble")) + high(w, at.child("foot")) + high(w, tray_id(p.at)) + high(w, all) - high(w, all.child("body"))
-    let most = std.num.max(main.h - taken - CHAT_LEAST, MISSIONS_LEAST).round()
+    let most = std.num.max(main.h - taken - (if p.talk.talks[p.talk.now].is_empty() { EMPTY_LEAST } else { CHAT_LEAST }), MISSIONS_LEAST).round()
     let again = most != p.crew.most || p.high != main.h
     p.crew.most = most
     p.high = main.h
@@ -156,7 +158,10 @@ fn draw_captain(mut v: ui.View<In>, p: Phone, cramped: bool) {
 
 /// The entries of the chat, or `none` when there is nobody to talk to.
 fn draw_chat(mut v: ui.View<In>, p: Phone, none: str) {
-    let t = p.t
+    let c = p.talk.talks[p.talk.now]
+    let t = if c.is_empty() { p.low } else { p.t }
+    // Over the keyboard there is no room to say that it is empty.
+    if c.is_empty() && c.unread == "" && p.room.typing { return v.rect("nothing", ui.Box { w: .Fill, h: .Fill }) }
     if p.thread().is_none() {
         v.col("nobody", ui.Box { w: .Fill, h: .Fill }) { mut v => kit.empty_state(mut v, "chat", .Empty, "bubble.left", none, "", t) { mut _ => {} } }
     } else { v.scope("talk", { move it: chat.In => In.Talk { it: move it } }) { mut v => p.talk.draw_talk(t, mut v, { mut v, item => p.draw_live(item, mut v) }) } }

@@ -478,6 +478,20 @@ test "in the largest text no badge breaks its words, and the parts of a card's f
     }
 }
 
+test "in the largest text an empty chat says so between the missions and what waits, and not over them" {
+    let r = rig(.Captain, 0, 402.0, 874.0, Room { top: 59.0, bottom: 34.0, text: 3.1 })
+    for i in 0..r.made.talks.len() { r.made.talks[i].items = [] }
+    r.p.pages.again(newest(r.p.thread() ?? ios.made_up.thread("none")))
+    r.settle()
+    let at = captain_id(r.p.at)
+    let words = r.w.rect_of(at.child("talk").child("chat").child("body").child("nothing").child("words")) ?? ui.Rect.zero()
+    let (over, under) = (r.w.rect_of(at.child("missions").child("all")) ?? ui.Rect.zero(), r.w.rect_of(tray_id(r.p.at)) ?? ui.Rect.zero())
+    assert r.says("No messages yet") && over.h > 0.0 && words.y >= over.y + over.h && under.y > 0.0 && words.y + words.h <= under.y
+    let _ = r.p.set_room(Room { typing: true, ..r.p.room })
+    r.settle()
+    assert !r.says("No messages yet")
+}
+
 test "a chat that can't be read says why and is tried again at a press, and one that could be read stays" {
     let r = rig(.Board)
     let kept = r.made.talks.clone()
