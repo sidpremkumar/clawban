@@ -36,6 +36,8 @@ BOOL pageOpens(NSURL *url, NSTimeInterval since) {
     WKNavigation *_load;
     int _loads, _posts;
     BOOL _loaded;
+    /// How many times its own size the page is.
+    CGFloat _zoom;
     /// What the app said before the page could hear it.
     NSMutableArray<NSArray<NSString *> *> *_told;
     /// When the user last pressed something in it; 0 once that has opened something. And since when posts are counted.
@@ -65,6 +67,7 @@ static WKWebViewConfiguration *lockedDown(void) {
     if (!(self = [super initWithFrame:CGRectMake(0, 0, 390, 60)])) return nil;
     self.clipsToBounds = YES;
     _scrolls = scrolls;
+    _zoom = 1;
     _did = did;
     WKWebViewConfiguration *config = lockedDown();
     __weak PageView *view = self;
@@ -109,11 +112,19 @@ static WKWebViewConfiguration *lockedDown(void) {
     if (CGRectIsNull(shows)) shows = CGRectMake(rect.origin.x, rect.origin.y, rect.size.width, 0);
     CGRect page = CGRectOffset(rect, -shows.origin.x, -shows.origin.y);
     if (!CGRectEqualToRect(self.frame, shows)) self.frame = shows;
-    BOOL other = _web.frame.size.width != page.size.width || _web.pageZoom != zoom;
+    BOOL other = _web.frame.size.width != page.size.width || _zoom != zoom;
     if (!CGRectEqualToRect(_web.frame, page)) _web.frame = page;
-    if (_web.pageZoom != zoom) _web.pageZoom = zoom;
+    _zoom = zoom;
+    if (other && _loaded) [self fit];
+}
+
+/// Larger text gets shorter lines, not a page that is cut off at the right, as `pageZoom` would leave it.
+- (void)fit {
+    NSString *wide = [NSString stringWithFormat:@"width=%.0f, initial-scale=%.3f", floor(_web.frame.size.width / _zoom), _zoom];
+    [_web callAsyncJavaScript:@"document.querySelector('meta[name=viewport]')?.setAttribute('content', wide)" arguments:@{ @"wide": wide }
+                      inFrame:nil inContentWorld:ours() completionHandler:nil];
     // On its side the phone leaves more room for each line. What scrolls by itself needs no room.
-    if (other && _loaded && !_scrolls) [self measure];
+    if (!_scrolls) [self measure];
 }
 
 - (void)tell:(NSString *)name json:(NSString *)json {
@@ -176,7 +187,8 @@ static WKWebViewConfiguration *lockedDown(void) {
     _loaded = YES;
     for (NSArray<NSString *> *one in _told) [self tell:one[0] json:one[1]];
     _told = nil;
-    [self measure];
+    if (_zoom != 1) [self fit];
+    if (_scrolls || _zoom == 1) [self measure];
 }
 - (void)webView:(WKWebView *)web didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
     (void)web;

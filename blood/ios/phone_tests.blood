@@ -378,9 +378,68 @@ test "boards without cards or missions say so, and the made-up engine refuses wh
     r.p.wants(.Card(.Delete { card: ios.made_up.card_id(212) }))
     r.settle()
     assert r.p.trouble.starts_with("These boards are made up")
+    // A board that is gone gives way to the first one there is, and says so.
     r.p.on = .Some(ios.made_up.board_id(77))
     r.settle()
-    assert r.p.board is .None && r.p.pages.unread.len() == 1
+    assert r.p.on == .Some(ios.made_up.board_id(0)) && r.says("Add review step to the ship flow") && r.says("That board is gone.")
+    r.p.card = .Some(ios.made_up.card_id(212))
+    r.settle()
+    r.made.boards = []
+    r.made.changed(.Boards)
+    r.settle()
+    assert r.p.on is .None && r.p.card is .None && r.says("No boards yet") && !r.says("doesn't answer") && !r.says("Switch Board")
+}
+
+/// An engine that nobody can reach.
+layer Nobody: data.Engine {
+    fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } { let _ = ask; fail data.Gone { may_have_acted: false } }
+    fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } { let _ = what; fail data.Gone { may_have_acted: false } }
+    fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } { let _ = (after, wait_ms, engine.len()); fail data.Gone { may_have_acted: false } }
+}
+
+test "without a connection every screen says so, keeps what it had, and asks again by itself" {
+    let r = Rig { p: Phone.new(ui.key(ROOT)), w: ui.Scene.open<In>(16_384, 393.0, 852.0), made: ios.made_up.MadeUp.new() }
+    let _ = r.p.set_room(Room { top: 59.0, bottom: 34.0 })
+    assert provide { Nobody } { r.p.turn(r.now) } && !provide { Nobody } { r.p.turn(r.now) }
+    r.lay()
+    assert r.says("Clawban doesn't answer.") && r.says("Your boards show as soon as it does.") && r.p.next_look() == .Some(r.now.plus(AGAIN))
+    r.settle()
+    assert !r.says("doesn't answer") && r.spot("Message board").is_some() && !r.p.is_away
+    // What was read stays. On each screen it is said once.
+    for n in 0..6u64 {
+        let what: In = match n { 0 => .Go { place: .Captain }, 1 => .Go { place: .Inbox }, 2 => .Go { place: .Board }, 3 => .Open { card: ios.made_up.card_id(208) }, 4 => .Wall { on: true }, _ => .Over { on: true } }
+        let r = rig()
+        r.p.on(move what, mut ui.Cmds.new<In>())
+        r.settle()
+        let before = r.words().len()
+        let _ = provide { Nobody } { r.p.turn(r.now) }
+        r.lay()
+        assert r.words().count({ w => w.contains("Clawban doesn't answer. This is how it was.") }) == 1 && before > 5
+    }
+    // Words that nobody got stay in the box, and a board that was never read has a way back to the others.
+    r.p.typed("Hold it")
+    r.p.on(.Send, mut ui.Cmds.new<In>())
+    let _ = provide { Nobody } { r.p.turn(r.now) }
+    r.lay()
+    assert r.p.draft() == "Hold it" && r.says("Clawban didn't answer.")
+    r.p.on(.Pick { board: ios.made_up.board_id(1) }, mut ui.Cmds.new<In>())
+    let _ = provide { Nobody } { r.p.turn(r.now) }
+    r.lay()
+    assert r.says("Your boards show as soon as it does.") && r.spot("Switch Board").is_some()
+    r.settle()
+    assert r.says("Rex Runtime") && !r.p.is_away
+}
+
+test "in the largest text the bar keeps the name on one line, and the box to write in stays on the screen" {
+    for name in ["Clawban", "Donaudampfschifffahrtsgesellschaftskapitänsmütze"] {
+        let r = rig(.Captain, 0, 402.0, 874.0, Room { top: 59.0, bottom: 34.0, text: 3.1 })
+        r.made.boards[0].board.name = name.clone()
+        r.made.touched(0, ios.made_up.card_id(212))
+        r.settle()
+        let (bar, box_) = (r.spot(hands.spoken("Switch board, current board $name")) ?? ui.Rect.zero(), r.w.surface(SLOT_TEXT))
+        assert bar.w > 120.0 && bar.h >= 44.0 && bar.h < 60.0
+        assert box_ is .Some(at) && at.visible && at.rect.h > 60.0 && at.rect.y + at.rect.h <= 874.0 - 34.0
+    }
 }
 
 test "a chat that can't be read says why and is tried again at a press, and one that could be read stays" {

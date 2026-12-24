@@ -60,7 +60,8 @@ priv fn draw_header(mut v: ui.View<In>, s: Bridge, t: kit.Theme) {
 /// The list, and beside the picked item also the keys that work in it.
 priv fn draw_side(mut v: ui.View<In>, s: Bridge, look: kit.ScrollLook, t: kit.Theme) {
     kit.scroll(mut v, "list", "Waiting on you", s.list.list, look, t, { what => finds(.List { what }) }) { mut v, i => draw_line(mut v, s, i, t) }
-    if !s.is_wide() { return }
+    // A phone has no such keys.
+    if !s.is_wide() || t.touch() > 0.0 { return }
     kit.rule(mut v, "above", t)
     v.row("keys", ui.Box { pad: ui.Insets.xy(12.0, 6.0), style: v.style(ui.Style { clip_children: true }) }) { mut v => v.text("words", "↑↓ select · ⏎ focus form · ⌘⏎ submit", t.words(mut v, .Micro, .TextFaint)) }
 }
@@ -88,7 +89,8 @@ priv fn draw_item(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.The
 /// The part of an item in the list that is pressed, and that the keyboard is on. What is seen lies over it.
 priv fn draw_press(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme) {
     let (key, clear) = (key_of(row), ui.Color.clear())
-    let chosen = key == s.picked
+    // Where all of each item shows, only the keyboard has to know which one is picked.
+    let chosen = key == s.picked && (s.is_wide() || t.touch() == 0.0)
     let (rest, over) = if chosen { (t.color(.SelectionFill), t.color(.SelectionFill)) } else { (clear, t.color(.CardHover)) }
     let style = ui.Style {
         font: ui.Font.sized(0.0, 0), color: .Some(clear), radius: kit.RADIUS_MD, border_w: 1.0, border: .Some(if chosen { t.color(.SelectionBorder) } else { clear })

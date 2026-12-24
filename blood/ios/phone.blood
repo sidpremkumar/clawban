@@ -103,6 +103,8 @@ pub struct Phone {
     pub tells: Vec<str> = []
     /// The canvas is to be handed to another app.
     pub shares: bool = false
+    /// Nobody answers. What is on the screen is from before.
+    pub is_away: bool = false
     /// Why the engine did something not, in its words.
     pub trouble: str = ""
     /// The wall clock at the last turn: whether a coordinator still has a card goes by it.
@@ -323,10 +325,12 @@ pub fn Phone.turn(mut p: Phone, now: base.Moment) -> bool needs { data.Engine } 
         p.went(one.1, how)
     }
     p.heed()
-    let changed = asked.len() > 0 || p.trouble != was || p.waiting() != waited
+    let (changed, was_away) = (asked.len() > 0 || p.trouble != was || p.waiting() != waited, p.is_away)
     // The boards say which one is first, and that one's page whose chat is next: each round reads what the one before found.
     for _ in 0..3 {
-        if !p.hear() { return changed }
+        p.is_away = !p.hear()
+        if p.is_away != was_away { changed = true }
+        if p.is_away { return changed }
         let fed = p.feed()
         let (took, drawn) = (p.take(), p.take_canvas())
         p.heed_pages()
@@ -386,7 +390,8 @@ priv fn Phone.take(mut p: Phone) -> bool {
     for held in p.pages.held {
         match held.page {
             .Boards(page) => {
-                if first is .None && page.boards.len() > 0 { first = .Some(page.boards[0].id) }
+                // Also when the one on screen is gone, or never was.
+                if !page.boards.any({ b => first == .Some(b.id) }) { first = if page.boards.is_empty() { .None } else { .Some(page.boards[0].id) } }
                 p.boards = page.clone()
                 p.bridge.icons = [(b.id, kit.BoardIcon.Symbol { name: b.symbol.clone() }) for b in page.boards]
             }
@@ -398,7 +403,16 @@ priv fn Phone.take(mut p: Phone) -> bool {
             _ => {}
         }
     }
-    if first != p.on { p.on = first; return true }
+    if first != p.on {
+        if p.on.is_some() {
+            let place = p.place
+            p.go(place, .None, .None)
+            p.trouble = "That board is gone."
+            p.filter = .None
+        }
+        p.on = first
+        return true
+    }
     if p.card is .Some(card) {
         // A link knows the card and not its board, and may be to one that is gone.
         if open is .Some(page) && p.on != .Some(page.row.board) { p.on = .Some(page.row.board); p.filter = .None; return true }
@@ -655,6 +669,8 @@ fn Phone.hears(mut p: Phone, move input: In, mut cmds: ui.Cmds<In>) {
 /// When the host has to call `turn` and draw again though nothing happened: how long something waits is said in minutes, and a card
 /// that a coordinator has is the user's after a while.
 pub fn Phone.next_look(p: Phone) -> Option<base.Moment> {
+    // Nothing else would tell that somebody answers again.
+    if p.is_away { return .Some(p.now.plus(AGAIN)) }
     let next = p.bridge.next_look()?
     if p.tray_open && p.is_with_captain() { return .Some(next) }
     if !p.is_over && p.live.any({ one => one.rows.any({ row => row is .Asks { .. } }) }) { return .Some(next) }
@@ -663,6 +679,8 @@ pub fn Phone.next_look(p: Phone) -> Option<base.Moment> {
     p.bridge.next_unheld(p.now)
 }
 
+/// How long after nobody answered to ask again.
+pub const AGAIN: base.Span = base.Span { ms: 3000 }
 /// When to look for a reply.
 priv const LOOK_AFTER_MS: i64 = 1050
 

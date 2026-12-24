@@ -36,14 +36,14 @@ fn draw_sheet(mut v: ui.View<In>, p: Phone, which: Sheet) {
 
 /// The boards whose names have what is searched for, by section, and last those in none.
 fn Phone.found_boards(p: Phone) -> Vec<(str, Vec<data.BoardRow>)> {
-    let wanted = std.text.ascii_lower_str(p.search.value.trim())
+    let wanted = std.text.lower(p.search.value.trim())
     let out: Vec<(str, Vec<data.BoardRow>)> = []
     let known = p.boards.sections
     for i in 0..known.len() + 1 {
         let rows: Vec<data.BoardRow> = []
         for b in p.boards.boards {
             let here = if i < known.len() { b.section == .Some(known[i].id) } else { b.section is .None || !known.any({ s => b.section == .Some(s.id) }) }
-            if here && std.text.ascii_lower_str(b.name).contains(wanted) { rows.push(b.clone()) }
+            if here && std.text.lower(b.name).contains(wanted) { rows.push(b.clone()) }
         }
         if rows.len() > 0 { out.push((if i < known.len() { known[i].name.clone() } else { "Boards" }, rows)) }
     }

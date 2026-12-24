@@ -73,7 +73,7 @@ fn Phone.posts(mut p: Phone, mut cmds: ui.Cmds<In>) {
 fn draw_wall(mut v: ui.View<In>, p: Phone, cramped: bool) {
     let t = p.t
     v.col("wall", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        if !cramped { page_bar(mut v, "Message board", .Wall { on: false }, t) { mut _v => } }
+        if !cramped { page_bar(mut v, "Message board", .Wall { on: false }, p.low) { mut _v => } }
         v.scope("list", { move what: screens.inbox.In => In.Tray { what: move what } }) { mut v => screens.inbox.draw_messages(mut v, "all", p.tray, t) }
         trouble(mut v, p, 4.0)
         let to = if p.reader() is .Some(one) { one.name() } else { "Pick someone" }
