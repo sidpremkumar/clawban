@@ -59,13 +59,13 @@ The last two columns are filled in as each step closes.
 | Step | Product code | Tests | Product code, counted | Tests, counted |
 | --- | ---: | ---: | --- | --- |
 | [1 Measuring](#1-measuring) | 0 | 1,300 | | |
-| [2 Window](#2-window) | 13,980 | 10,090 | | |
+| [2 Window](#2-window) | 14,000 | 10,120 | | |
 | [3 Board and chat](#3-board-and-chat) | 8,590 | 4,580 | | |
 | [4 Early proofs](#4-early-proofs) | 0 | 0 | 2,361 | 1,093 |
-| [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 7,230 | 4,350 | | |
+| [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 7,230 | 4,320 | | |
 | [6 Data, rules and engine](#6-data-rules-and-engine) | 27,860 | 29,100 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,150 | 4,910 | | |
-| [8 Other Mac screens](#8-other-mac-screens) | 27,530 | 19,800 | | |
+| [8 Other Mac screens](#8-other-mac-screens) | 27,510 | 19,800 | | |
 | [9 iPhone](#9-iphone) | 3,000 | 1,000 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 2,000 | 440 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 660 | 0 | | |

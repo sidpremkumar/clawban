@@ -172,6 +172,35 @@ test "who is in Clawban already isn't led away, and gets there with a press" {
     }
 }
 
+test "whoever goes elsewhere themselves while a place waits isn't taken away from there, and gets there with a press" {
+    let ways: [(str, Msg, sidebar.On); 7] = [
+        ("a notification", .Clicked { at: Opens { at: .Some(.Board(number(3))) } }, .Board(number(3)))
+        ("a link", .Link { url: "clawban://board/${number<base.of.Board>(3).text()}" }, .Board(number(3)))
+        ("the sidebar", .Side { what: .Go(.Board(number(3))) }, .Board(number(3)))
+        ("the menu bar", .Do { it: .PullRequests }, .Pulls)
+        ("a card", .Minute, .Board(number(1)))
+        // It is where the agent wanted to lead them, so there is nothing more to say.
+        ("the same place", .Clicked { at: Opens { at: .Some(.Board(number(2))) } }, .Board(number(2)))
+        ("nothing", .Minute, .Board(number(2)))
+    ]
+    for (way, msg, there) in ways {
+        let r = crewed()
+        r.page(boards(3))
+        r.hear(.Chat { it: .Seen { seen: false } })
+        r.hear(.Front { is: false })
+        r.hear(.Leads { at: .Board(number(2)) })
+        if way == "a card" { r.opens_card(9) } else { r.hear(msg.clone()) }
+        r.hear(.Chat { it: .Seen { seen: true } })
+        r.hear(.Led)
+        let says = way != "the same place" && way != "nothing"
+        assert r.a.window.side.on == there && r.a.toasts.is_empty() == !says && r.a.window.led.next.is_none()
+        if says {
+            r.press("Show,")
+            assert r.a.window.side.on == .Board(number(2))
+        }
+    }
+}
+
 test "in the app's real loop a place opens while nothing on screen changes, and then no timer goes on" {
     provide { ui.WindowHost, shell.Native } {
         for has_sheet in [false, true] {
