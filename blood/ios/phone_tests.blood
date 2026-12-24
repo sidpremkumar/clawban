@@ -124,32 +124,62 @@ test "an answer goes to the agent, which works again and replies a second later"
     assert r.p.trouble == ANSWERED && r.chat().len() == 3
 }
 
-test "an answer goes once from each place that takes one, and not at all when somebody else gave it meanwhile" {
-    let (thread, mission) = (ios.made_up.card_thread("CLW-212"), ios.made_up.mission_id(2))
-    // On the card, in the Inbox, and in the plan of a mission. The tray and the chat have tests of their own.
-    for way in ["card", "inbox", "mission"] {
-        for (times, elsewhere) in [(1u32, false), (2, false), (1, true)] {
-            let r = if way == "card" { rig(.Board, 212) } else if way == "inbox" { rig(.Inbox, 0, 393.0, 3000.0) } else { rig(.Captain, 0, 393.0, 1600.0) }
-            if way == "mission" { r.p.on(.OpenMission { mission }, mut ui.Cmds.new<In>()); r.settle() }
-            let talk = r.made.talks.view_of().find_index({ t => t.of == thread }) ?? 0
-            let (said, decided) = (r.made.talks[talk].items.len(), r.made.missions[2].1.mission.decisions.len())
+/// Every command that answers, from every place of the phone that sends it, with the button. The first of a chat's is picked and then sent.
+priv const ANSWERS: [(str, str, str); 13] = [
+    ("agent", "card", "Send answer"), ("agent", "inbox", "Only warn, and let me merge anyway"), ("agent", "tray", "Only warn, and let me merge anyway"), ("agent", "message", "Only warn, and let me merge anyway")
+    ("captain", "captain", "Send answer")
+    ("mission", "inbox", "Whole screen"), ("mission", "missions", "Whole screen"), ("mission", "message", "Whole screen")
+    ("answer", "tray", "Send it like this"), ("own words", "tray", "Send"), ("dismiss", "tray", "Dismiss"), ("discuss", "tray", "Discuss with captain")
+    ("mission", "tab", "Whole screen")
+]
+
+/// The phone where that can be pressed, and the part of the screen it is in.
+priv fn asked_at(what: str, place: str) -> (Rig, ui.Id) {
+    let is_item = what == "answer" || what == "own words" || what == "dismiss" || what == "discuss"
+    let r = if place == "card" { rig(.Board, 212) } else if place == "inbox" || is_item { rig(.Inbox, 0, 393.0, 3000.0) } else { rig(.Captain, 0, 393.0, 4000.0) }
+    if is_item { r.tap("Open Inbox") }
+    if place == "tray" && !is_item { let _ = r.press_in(tray_id(r.p.at), "Inbox: 1 agent waiting") }
+    if place == "tab" { r.p.on(.OpenMission { mission: ios.made_up.mission_id(2) }, mut ui.Cmds.new<In>()); r.settle() }
+    if what == "captain" { r.asks(data.Request { id: "q", kind: .Question, text: "Which one?", choices: [data.InboxOption { label: "This one" }] }) }
+    if place == "card" || place == "captain" { r.press(if place == "card" { "Only warn, and let me merge anyway" } else { "This one" }, 1); r.lay() }
+    if what == "own words" {
+        for id in r.w.slab.v.decl.id { if is_in(r.w, id, tray_id(r.p.at)) && r.w.a11y.speak(id).contains("text field") { r.input(.Focus { id }); break } }
+        r.input(.Commit { text: "Not yet" })
+    }
+    let part = if place == "tray" { tray_id(r.p.at) } else if place == "message" { captain_id(r.p.at).child("talk").child("chat") } else if place == "missions" || place == "tab" { captain_id(r.p.at).child("missions").child("all") } else { main_id(r.p.at) }
+    (r, part)
+}
+
+test "every answer goes once from every place that gives it, and not at all when somebody else answered meanwhile" {
+    for (what, place, button) in ANSWERS {
+        for (times, elsewhere) in [(1u64, false), (2, false), (1, true), (2, true)] {
+            let (r, part) = asked_at(what, place)
             if elsewhere {
-                r.made.talks[talk].requests = []
-                r.made.changed(.Chat(thread.clone()))
+                for i in 0..r.made.talks.len() { if r.made.talks[i].requests.len() > 0 { r.made.talks[i].requests = []; r.made.changed(.Chat(r.made.talks[i].of.clone())) } }
                 r.made.changed(.Card(ios.made_up.card_id(212)))
                 r.made.missions[2].1.mission.questions = []
                 r.made.changed(.Missions(ios.made_up.board_id(0)))
+                r.made.items[0].1.resolved_at = .Some(r.now)
+                r.made.changed(.Inbox(ios.made_up.board_id(3)))
             }
-            // A question in a chat is picked first and then sent.
-            if way == "card" { r.press("Only warn, and let me merge anyway", 1); r.lay() }
-            r.press(if way == "mission" { "Whole screen" } else if way == "card" { "Send answer" } else { "Only warn, and let me merge anyway" }, times)
-            assert r.p.todo.len() == 1
-            r.settle()
-            let went = (r.made.talks[talk].items.len() - said) + (r.made.missions[2].1.mission.decisions.len() - decided)
-            assert went == (if elsewhere { 0 } else { 1 }) && r.p.todo.is_empty()
-            assert elsewhere == (r.says(ANSWERED) || r.p.trouble == ANSWERED)
+            let before = r.made.came
+            let pressed = r.press_in(part, button, times)
+            let case = "$what $place $times $elsewhere"
+            assert "$case $pressed ${r.made.came - before}" == "$case true ${if elsewhere { 0u64 } else { 1 }}"
+            assert r.p.todo.is_empty() && "$case ${r.says(ANSWERED) || r.p.trouble == ANSWERED}" == "$case $elsewhere"
         }
     }
+}
+
+test "what the phone looks at first are the answers, whoever gives them, and no other command" {
+    let (thread, mission, board, item) = (ios.made_up.card_thread("CLW-212"), ios.made_up.mission_id(2), ios.made_up.board_id(3), base.TextId<base.of.InboxItem> { text: "digest" })
+    let answers: Vec<data.Command> = [
+        .Agent(.Answer { thread: thread.clone(), request: "q", picked: [], text: .None }), .Mission(.Answer { mission, question: ios.made_up.made(5, 0), answer: "" })
+        .Inbox(.Answer { board, item: item.clone(), answer: "", on_own: false }), .Inbox(.Dismiss { board, item: item.clone(), on_own: false }), .Inbox(.Discuss { board, item: item.clone(), on: true })
+    ]
+    let others: Vec<data.Command> = [.Agent(.Send { thread: thread.clone(), text: "", deliver: .AfterTurn }), .Mission(.Continue { mission, stage: .None }), .Inbox(.Withdraw { board, item: item.clone(), why: "" }), .Card(.MarkRead { card: .None })]
+    for one in answers { assert answers_to(one).is_some() }
+    for one in others { assert answers_to(one).is_none() }
 }
 
 test "a mission's question is answered once, and the answer is its next decision" {

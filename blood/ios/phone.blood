@@ -217,34 +217,60 @@ pub fn Phone.thread(p: Phone) -> Option<base.TextId<base.of.Thread>> {
 
 priv const ANSWERED: str = "That was answered already, so nothing was sent."
 
+/// What is asked once, on whichever screen.
+enum Asked {
+    Agent { thread: base.TextId<base.of.Thread>, request: str }
+    Mission { mission: base.Id<base.of.Mission>, question: base.Id<base.of.Question> }
+    Item { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem> }
+}
+
+/// What a command answers, if it does. By name, so that a new one is decided on; an answer among the groups that have none now would belong
+/// into this list. The engine itself looks which plan or change a press on Approve is for.
+fn answers_to(command: data.Command) -> Option<Asked> {
+    match command {
+        .Agent(what) => match what {
+            .Answer { thread, request, .. } => .Some(.Agent { thread: thread.clone(), request: request.clone() })
+            .Start { .. } | .QuickTask { .. } | .Send { .. } | .ResetLoop { .. } | .Unsend { .. } | .Push { .. } | .Stop { .. } | .Show { .. } | .SetModel { .. } | .Rename { .. } | .LookAgain { .. } | .Settle { .. } | .Detach { .. } | .Import { .. } => .None
+        }
+        .Mission(what) => match what {
+            .Answer { mission, question, .. } => .Some(.Mission { mission, question })
+            .Propose { .. } | .Plan { .. } | .ShowLive { .. } | .Approve { .. } | .SendBack { .. } | .Continue { .. } | .ResolveAmendment { .. } | .Rerun { .. } | .FinishAnyway { .. } | .Cancel { .. } | .SyncToLinear { .. } | .Edit { .. } | .Ask { .. } | .Submit { .. } | .RequestReview { .. } | .Review { .. } | .Prove { .. } | .Amend { .. } | .Escaped { .. } | .RequestChecks { .. } | .Check { .. } | .Cards { .. } => .None
+            // The phone sends none, and what is in one goes together or not at all.
+            .Together(_) => .None
+        }
+        .Inbox(what) => match what {
+            .Answer { board, item, .. } => .Some(.Item { board, item: item.clone() })
+            .Dismiss { board, item, .. } => .Some(.Item { board, item: item.clone() })
+            .Discuss { board, item, .. } => .Some(.Item { board, item: item.clone() })
+            .Add { .. } | .Withdraw { .. } => .None
+        }
+        .Board(_) | .Card(_) | .Crew(_) | .Canvas(_) | .Pull(_) | .App(_) | .Noticed(_) => .None
+    }
+}
+
 /// Whether the pages say that nobody asks that any more. Where they don't say, the engine knows.
-priv fn Phone.is_answered(p: Phone, command: data.Command) -> bool {
+priv fn Phone.is_answered(p: Phone, asked: Asked) -> bool {
     let gone = false
     for held in p.pages.held {
-        match command {
-            .Inbox(.Answer { board, item, .. }) | .Inbox(.Dismiss { board, item, .. }) | .Inbox(.Discuss { board, item, .. }) =>
-                if held.read == .Inbox(.Some(board)) && held.page is .Inbox(rows) { return !rows.any({ row => row.item.id == item && row.item.resolved_at.is_none() }) }
-            .Agent(.Answer { thread, request, .. }) => {
-                let asked: Option<bool> = match held.page {
+        match asked {
+            .Item { board, item } => if held.read == .Inbox(.Some(board)) && held.page is .Inbox(rows) { return !rows.any({ row => row.item.id == item && row.item.resolved_at.is_none() }) }
+            .Agent { thread, request } => {
+                let still: Option<bool> = match held.page {
                     .Card(page) => if page.row.thread == .Some(thread.clone()) { .Some(page.requests.any({ r => r.id == request })) } else { .None }
                     .Chat(page) => if page.thread.id == thread { .Some(page.requests.any({ r => r.id == request })) } else { .None }
                     _ => .None
                 }
                 // The card and its chat are read one after the other: the one that still has it may be the newer.
-                if asked == .Some(true) { return false }
-                if asked == .Some(false) { gone = true }
+                if still == .Some(true) { return false }
+                if still == .Some(false) { gone = true }
             }
-            .Mission(.Answer { mission, question, .. }) => if held.page is .Missions(page) {
+            .Mission { mission, question } => if held.page is .Missions(page) {
                 for row in page.missions { if row.mission.id == mission { return !row.mission.questions.any({ q => q.value.id == question }) } }
             }
-            _ => return false
         }
     }
     gone
 }
-
-/// Whether it answers something that is asked once, on whichever screen that was pressed.
-priv fn is_answer(command: data.Command) -> bool { command is .Agent(.Answer { .. }) | .Mission(.Answer { .. }) | .Inbox(.Answer { .. }) | .Inbox(.Dismiss { .. }) | .Inbox(.Discuss { .. }) }
 
 /// Why something wasn't done, and whether it may have been all the same: then the user looks before they do it again.
 priv fn failed(why: str, unsure: bool, was_message: bool) -> str {
@@ -278,13 +304,14 @@ pub fn Phone.turn(mut p: Phone, now: base.Moment) -> bool needs { data.Engine } 
     p.show_tray()
     let asked = std.mem.take(mut p.todo)
     // What waits may have been answered elsewhere. Then nothing is sent, and the user hears so also once it is off the screen.
-    let answers: Vec<data.Command> = [one.0.clone() for one in asked if is_answer(one.0)]
+    let answers: Vec<Asked> = []
+    for one in asked { if answers_to(one.0) is .Some(it) { answers.push(it) } }
     if answers.len() > 0 { let _ = p.hear() }
     let refused = false
     for one in asked {
         p.asked += 1
         p.trouble = ""
-        let how: data.How = if is_answer(one.0) && p.is_answered(one.0) { .Refused(data.Refused { why: ANSWERED }) } else { try {
+        let how: data.How = if answers_to(one.0) is .Some(it) && p.is_answered(it) { .Refused(data.Refused { why: ANSWERED }) } else { try {
             let _ = data.Engine.act(data.Ask { change: "phone-${p.asked}", by: .User, command: one.0.clone() })?
             .Done
         } catch {

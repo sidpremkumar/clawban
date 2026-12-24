@@ -52,6 +52,8 @@ pub struct MadeUp {
     pub items: Vec<(base.Id<base.of.Board>, data.InboxItem)> = []
     /// What stands on the message boards.
     pub posts: Vec<(base.Id<base.of.Board>, data.CrewMessage)> = []
+    /// How many commands came, also those it refused.
+    came: u64 = 0
 }
 
 /// One card of the fixture: its number, title and column, what it says, where it runs, and what its agent said last.
@@ -221,6 +223,7 @@ priv fn MadeUp.post(mut m: MadeUp, board: base.Id<base.of.Board>, from: str, to:
 pub fn MadeUp.begin(mut m: MadeUp, now: base.Moment) {
     m.since = .Some(base.Moment { ms: now.ms - WAITS })
     for one in mut m.items { one.1.created_at = base.Moment { ms: now.ms - WAITS } }
+    for one in mut m.posts { one.1.created_at = base.Moment { ms: now.ms - WAITS } }
 }
 
 /// It is `to` now: replies that are due come in.
@@ -312,6 +315,7 @@ priv fn MadeUp.resolve(mut m: MadeUp, item: base.TextId<base.of.InboxItem>, word
 }
 
 fn MadeUp.act(mut m: MadeUp, command: data.Command) fails { data.Refused } {
+    m.came += 1
     match command {
         .Card(.Move { card, column, before }) => m.move_card(card, column, before)?
         .Card(.Edit { card, edits }) => if m.find(card) is .Some((b, i)) {

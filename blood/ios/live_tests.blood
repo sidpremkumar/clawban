@@ -10,15 +10,7 @@ priv fn Rig.under(r: Rig, name: str) -> Option<ui.Id> {
 }
 
 /// Presses it as often in one go: the engine has its turn only after that.
-priv fn Rig.press_under(mut r: Rig, name: str, times: u64 = 1) -> bool {
-    let .Some(id) = r.under(name) else { return false }
-    let at = r.w.rect_of(id) ?? ui.Rect.zero()
-    let (x, y) = (at.x + at.w / 2.0, at.y + std.num.min(at.h / 2.0, 30.0))
-    for _ in 0..times { for ev in [ui.Input.Down { x, y }, .Up { x, y }] { r.w.input_with(mut r.p, ev, draw, hear) } }
-    assert r.p.todo.len() <= 1
-    r.settle()
-    true
-}
+priv fn Rig.press_under(mut r: Rig, name: str, times: u64 = 1) -> bool { r.press_in(captain_id(r.p.at).child("talk").child("chat"), name, times) }
 
 /// The captain says something more.
 priv fn Rig.captain_says(mut r: Rig, id: str, text: str) {
