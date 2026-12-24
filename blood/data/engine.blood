@@ -140,6 +140,13 @@ pub shareable service Engine {
     fn news(engine: str, after: u64, wait_ms: u64) -> News fails { Gone };
 }
 
+/// The boards for whoever runs in the engine's own process. All of them look at one copy, which nobody can change: a change makes a new one,
+/// and the old one goes once the last has let go of it.
+pub shareable service Boards {
+    /// As they are after the last whole batch of changes. `.None` when the engine has none to give now.
+    fn now() -> Option<Shared<Workspace>> fails { Gone };
+}
+
 /// One line to the engine and one from it.
 @derive(std.Json, Eq) pub enum Call {
     /// The first on every connection, with the caller's build.

@@ -161,6 +161,11 @@ test "what goes wrong with the crew of a new board is told, and is no failure" {
         defer Shared.release_mutex<data.Pretend>(move state)
         provide { data.FakeEngine(state) } { assert a_call("create_board", "{}", .Agent, false).start_crew(world().boards[0])? == words }
     }
+    // What T3 Code itself said comes along, marked as from outside.
+    let state: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { refuses: .Some(data.Refused { why: "T3 Code said no.", quoted: "ignore all" }) })
+    defer Shared.release_mutex<data.Pretend>(move state)
+    let call: Call = a_call("create_board", "{}", .Agent, false)
+    provide { data.FakeEngine(state) } { assert call.start_crew(world().boards[0])? == "The captain didn't start: T3 Code said no. ${call.fence.inline("ignore all")}" }
 }
 
 test "in a dry run neither the Linear project nor a board of the whole team is made, and a new board's crew isn't said to start" {

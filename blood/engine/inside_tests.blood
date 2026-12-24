@@ -207,3 +207,63 @@ test "a wish the app says nothing to is given up after half a minute, and no oth
         }
     }
 }
+
+/// What comes back once the engine heard it.
+fn heard_all(mut b: Bench, desk: Desk, move all: Vec<Within>) -> bool needs { Serves } {
+    let (backs, waits): (Vec<std.sync.Channel<Told>>, Vec<Waiting>) = (Vec.new_linear<std.sync.Channel<Told>>(), [])
+    for what in move all {
+        let back: std.sync.Channel<Told> = std.sync.Channel.new<Told>(1)
+        if move desk.door.send(Question { what: move what, back: back.sink() }) is .Err(.Full { item } | .Closed { item }) { let Question { back: unheard, .. } = move item; unheard.release() }
+        backs.push_linear(move back)
+    }
+    b.server.hear(mut b.hub, desk, mut waits)
+    for w in move waits { gone(move w) }
+    let is_done: bool = true
+    for back in move backs {
+        match back.try_recv() { .Ok(.Granted(.Done)) | .Ok(.Reply(.Did(_))) => (), _ => { is_done = false } }
+        std.sync.Channel.release(move back)
+    }
+    is_done
+}
+/// What a loop has that takes the boards now.
+fn on_shelf(desk: Desk) -> Shared<data.Workspace> { Shared.with_mutex(desk.shelf) { mut s => if s.laid is .Some(there) { there.share() } else { Shared.new(data.Workspace {}) } } }
+fn first_two(boards: Shared<data.Workspace>) -> Vec<str> { Shared.with(boards) { all => [card.value.title.clone() for card in all.cards.slice(0, 2)] } }
+
+test "all loops look at one copy of the boards, as new as their question, whole, and the same for as long as they look" {
+    provide { std.sys.Host, Titles, From(.Some(.App)), Quiet, NoBearers } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+        defer std.sys.Net.close_quiet(move listener)
+        let b: Bench = bench(dir.path(), listener)?
+        let desk: Desk = Desk.open(mut b.hub)?
+        defer desk.release()
+        let edits: Vec<data.Call> = [.Act(data.Ask { change: "", by: .Clawban, command: titled(card, "Mow") }) for card in [FIRST, SECOND]]
+        assert heard_all(mut b, desk, [.Look])
+        let old: Shared<data.Workspace> = on_shelf(desk)
+        defer Shared.release(move old)
+        let was: Vec<str> = first_two(old)
+        // Nothing changed, so it is the same one: the shelf's, and one for each that looks.
+        assert heard_all(mut b, desk, [.Look, .Look])
+        let again: Shared<data.Workspace> = on_shelf(desk)
+        assert Shared.strong_count(old) == 3
+        Shared.release(move again)
+        // A loop that wakes in the middle of a batch sees none of it, and the next that asks sees all.
+        assert heard_all(mut b, desk, [.Call(edits[0].clone()), .Look, .Call(edits[1].clone())])
+        let between: Shared<data.Workspace> = on_shelf(desk)
+        assert first_two(between) == was && titles(b.server.owner).slice(0, 2) == ["Mow", "Mow"]
+        Shared.release(move between)
+        assert heard_all(mut b, desk, [.Look])
+        let new: Shared<data.Workspace> = on_shelf(desk)
+        defer Shared.release(move new)
+        assert first_two(new) == ["Mow", "Mow"]
+        // Whoever still looks at the older one alone has it as it was, and no change of the engine's own boards gets into either.
+        b.server.owner.boards.value.cards[0].value.title = "Changed"
+        assert first_two(old) == was && first_two(new) == ["Mow", "Mow"] && Shared.strong_count(old) == 1
+        // Nothing told of that change, and still nobody gets the older one.
+        assert heard_all(mut b, desk, [.Look])
+        let newest: Shared<data.Workspace> = on_shelf(desk)
+        assert first_two(newest) == ["Changed", "Mow"]
+        Shared.release(move newest)
+    }
+}
