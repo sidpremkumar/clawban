@@ -1,0 +1,167 @@
+/// The board in the app's window, on pages and answers that the test brings.
+namespace mac
+
+priv fn lane(n: u64, name: str, role: data.ColumnRole) -> json.Kept<data.Column> { json.keep(data.Column { id: number(n), name: name.clone(), role }) }
+priv fn plain_row(n: u64, title: str, column: u64 = 70) -> data.CardRow { data.CardRow { board: number(1), column: number(column), id: number(n), order: json.Order {}, title: title.clone() } }
+/// Two cards in To Do of board 1, and an empty Doing.
+priv fn harbour() -> data.BoardPage {
+    let p = board_page(1, true)
+    p.board.columns = [lane(70, "To Do", .Todo), lane(71, "Doing", .InProgress)]
+    p.cards.push(plain_row(21, "Paint the pier"))
+    p
+}
+priv fn on_board() -> Rig {
+    let r = rig()
+    r.page(boards(2))
+    r.shows(harbour())
+    r
+}
+priv fn card_id(n: u64) -> str { number<base.of.Card>(n).text() }
+priv fn Rig.moves(mut r: Rig, n: u64, to: u64) { r.hear(.Cards { what: .Board(.Picked { id: card_id(n), what: .MoveTo { column: number<base.of.Column>(to).text() } }) }) }
+priv fn Rig.titles(mut r: Rig, title: str) {
+    r.hear(.Do { it: .NewCard })
+    r.hear(.Cards { what: .Board(.Field { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: title.clone() } } }) })
+}
+/// The number of the page that is asked for again, if one is.
+priv fn Rig.wants(r: Rig) -> Option<u64> {
+    for one in r.a.window.orders { if one is .Fresh { n, read } && read == .Board(number(1)) { return .Some(n) } }
+    .None
+}
+/// In which column the board has the card.
+priv fn Rig.lane_of(r: Rig, n: u64) -> str {
+    for c in r.a.window.cards.screen.board.cols { if c.cards.any({ card => card.id == card_id(n) }) { return c.title.clone() } }
+    ""
+}
+
+test "a card that is moved stays there past an older page, until the board is read again after that" {
+    let r = on_board()
+    assert r.says("Paint the pier") && r.says("Rotate the lamps") && r.says("Doing")
+    r.moves(21, 71)
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 is .Card(.Move { card, column, .. }) && card == number(21) && column == number(71) && r.lane_of(21) == "Doing"
+    // The engine wrote this one before it heard of the move, and a minute passes.
+    let older = harbour()
+    older.cards.push(plain_row(22, "Mend the net"))
+    r.shows(older.clone())
+    r.hear(.Now { at: base.Moment { ms: 60_000 } })
+    assert r.lane_of(21) == "Doing" && r.wants() is .None
+    r.came(.Ended { n: sent[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+    let .Some(n) = r.wants() else { assert false; return }
+    let after = older.clone()
+    after.cards[1].column = number(71)
+    let held = data.Held { read: .Board(number(1)), revision: 90, page: .Board(after) }
+    r.came(.Page { it: held.clone() })
+    r.came(.Fresh { n, it: .Some(held) })
+    assert r.lane_of(21) == "Doing" && r.says("Mend the net") && r.commands().is_empty()
+    // One that failed goes back, and the window says why.
+    r.moves(21, 70)
+    r.came(.Ended { n: r.commands()[0].0, how: .Refused(data.Refused { why: "Linear said no." }) })
+    assert r.lane_of(21) == "Doing" && r.says("Linear said no.")
+}
+
+test "a board isn't stuck when its page can't be read again" {
+    let r = on_board()
+    r.moves(21, 71)
+    r.came(.Ended { n: r.commands()[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+    let .Some(n) = r.wants() else { assert false; return }
+    r.came(.Fresh { n, it: .None })
+    let next = harbour()
+    next.cards[1].title = "Paint the boat"
+    r.shows(next)
+    assert r.says("Paint the boat")
+}
+
+test "a title that wasn't sent comes back in its field, unless its board is gone" {
+    let r = on_board()
+    r.titles("Oil the winch")
+    assert r.commands().is_empty() && r.a.work().cards.contains("Oil the winch")
+    // On another board it waits for this one.
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    let kept = r.a.work()
+    assert kept.cards.contains("Oil the winch")
+    let next = rig()
+    next.a.restore(recover.Start { work: kept.clone() })
+    assert next.a.work().cards == kept.cards
+    next.page(boards(2))
+    next.shows(harbour())
+    assert next.a.window.cards.screen.board.written() is .Some((_, title)) && title == "Oil the winch" && next.commands().is_empty()
+    next.page(.Boards(data.BoardsPage { boards: [data.BoardRow { id: number(2), name: "Board 2", symbol: "tray" }] }))
+    assert next.a.work().cards == ""
+}
+
+test "the board's own buttons open what is there, and what isn't yet is named" {
+    let r = on_board()
+    r.press("Captain")
+    assert r.says("Captain panel")
+    r.hear(.Cards { what: .Board(.Picked { id: card_id(9), what: .Press { what: .Chat } }) })
+    assert r.a.window.chats.thread == .Some(chat_of("agent"))
+    r.hear(.Cards { what: .Tools(.Press { what: .NewMore }) })
+    let has_menu = false
+    for ask in shell.App.asks(mut r.a) { if ask is .Menu { menu, .. } { has_menu = menu.lines().contains("New Card") } }
+    assert has_menu
+    r.press("Hide Sidebar")
+    assert r.a.window.side.hidden && r.says("Show Sidebar") && r.says("Back")
+    r.hear(.Cards { what: .Board(.Picked { id: card_id(21), what: .Press { what: .OpenApp } }) })
+    assert r.says("isn't in this version yet")
+    r.hear(.Side { what: .Go(.Bridge) })
+    assert r.says("The Bridge") && !r.says("Paint the pier")
+}
+
+test "only a mission's cards show with its filter, also while the panel is closed" {
+    let r = at_missions_of(harbour())
+    let id = screens.missions.made_up_missions().missions[0].mission.id
+    let some = harbour()
+    some.cards[1].mission = .Some(id)
+    r.shows(some)
+    r.hear(.Missions { what: .Tab { mission: .Some(id) } })
+    r.hear(.Missions { what: .Wish(.Filter(.Some(id))) })
+    r.hear(.Captain)
+    assert r.a.window.reads.contains(.Missions(number(1))) && r.lane_of(21) == "To Do" && r.lane_of(9) == ""
+    // A link to a card that the filter hides ends it.
+    r.hear(.Bridge { what: .Show(.Card(number(9))) })
+    let card = data.Card { board_id: number(1), column_id: number(70), created_at: base.Moment { ms: 0 }, id: number(9), sort_order: json.Order {}, title: "Rotate the lamps", updated_at: base.Moment { ms: 0 } }
+    r.came(.Page { it: data.Held { read: .Card(number(9)), revision: 91, page: .Card(data.CardPage { card, row: plain_row(9, "Rotate the lamps") }) } })
+    assert r.lane_of(9) == "To Do" && left_of(r, 1).filter_mission is .None
+}
+priv fn at_missions_of(p: data.BoardPage) -> Rig {
+    let r = rig()
+    r.page(boards(2))
+    r.shows(p.clone())
+    r.hear(.Captain)
+    r.missions(1, screens.missions.made_up_missions())
+    r
+}
+
+test "an address from a card's page opens only if it is one of the web" {
+    let r = on_board()
+    let _ = shell.App.asks(mut r.a)
+    for url in ["file:///usr/bin/true", "https://example.com/pull/1"] { r.a.window.cards.screen.outs.push(.Pull { url: url.clone(), on: .Chosen }) }
+    r.hear(.Minute)
+    assert [url.clone() for ask in shell.App.asks(mut r.a) if ask is .OpenWeb { url }] == ["https://example.com/pull/1"]
+}
+
+test "syncing from the menu bar shows on the board, and a second press starts no other" {
+    let r = on_board()
+    r.page(.Connections(data.Connections { rows: [data.ServiceRow { service: .Linear, state: .Works }] }))
+    assert r.a.window.cards.screen.can_sync
+    let page = harbour()
+    page.board.linear = .Some(json.keep(data.LinearLink { team_id: base.TextId { text: "t" }, team_key: "HRB", team_name: "Harbour" }))
+    r.shows(page)
+    r.hear(.Do { it: .SyncLinear })
+    r.hear(.Do { it: .SyncLinear })
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .Board(.Sync { board: number(1) }) && r.a.window.cards.screen.next.syncing
+    r.came(.Ended { n: sent[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+    assert !r.a.window.cards.screen.next.syncing
+    r.page(.Connections(data.Connections { rows: [data.ServiceRow { service: .Linear, state: .Off }] }))
+    assert !r.a.window.cards.screen.can_sync
+}
+
+test "a link in the sidebar opens only in the browser" {
+    let r = on_board()
+    let _ = r.commands()
+    for (url, opens) in [("https://linear.app/harbour", true), ("clawban://board/${number<base.of.Board>(2).text()}", false), ("file:///etc/hosts", false)] {
+        r.hear(.Side { what: .Browse { url: url.clone() } })
+        assert r.opened() == (if opens { [url.clone()] } else { [] }) && r.a.window.side.on == .Board(number(1))
+    }
+}

@@ -243,7 +243,7 @@ priv fn create_review(mut boards: data.Workspace, preset: data.ReviewPreset, now
 /// The board of someone who starts Clawban for the first time. Does nothing once there is a board.
 pub fn first_board(mut boards: data.Workspace, now: data.Now) fails { data.Refused } {
     if !boards.boards.is_empty() { return }
-    let id: base.Id<base.of.Board> = create_board(mut boards, "Chores", [], [.Symbol("house")], now)?
+    let id: base.Id<base.of.Board> = create_board(mut boards, data.FIRST_BOARD, [], [.Symbol("house")], now)?
     let column: base.Id<base.of.Column> = boards.boards[0].value.columns[0].value.id
     let hints: Vec<(str, str)> = [("Drag me to Doing", ""), ("Make a Linear board from the + button", "Connect Linear in Settings (⌘,) first.")]
     for i in 0..hints.len() {
