@@ -25,6 +25,8 @@ priv const MOST_COMPARED: u64 = 67_108_864
 /// In all ignored folders of a worktree together.
 priv const MOST_LOOKED_AT: u64 = 20_000
 priv const LOOK_MS: u64 = 10_000
+/// Nobody reads a longer list of names before they say yes to it.
+priv const MOST_NAMED: u64 = 100
 /// More commits of a clone alone aren't asked about.
 priv const MOST_COMMITS: u64 = 1_000
 
@@ -72,48 +74,37 @@ priv fn look_at_ignored(mut out: outside.Worktree, repo: str, ignored: Vec<str>,
         let name = file_name(bare)
         let is_owned = is_whole && OWNED.any({ one => one.0 == name && (one.1 == "" || is_file("${out.path}/$bare/${one.1}")) })
         let is_made_again = is_owned || is_whole && MADE_AGAIN.any({ one => one == name })
-        let is_there_too = look_into(mut out, repo, bare, if is_owned { 1 } else { DEEPEST }, !is_made_again, mut left)
+        if is_made_again { out.made_again.push(data.MadeAgain { path: bare.clone() }) }
+        look_into(mut out, repo, bare, if is_owned { 1 } else { DEEPEST }, !is_made_again, mut left)
         // Python's packages that are worked on lie here, each a repository of its own.
-        if is_owned && is_folder("${out.path}/$bare/src") && name == ".venv" { let _ = look_into(mut out, repo, "$bare/src", 2, false, mut left) }
-        // Of a precious file the reasons say it already.
-        if !is_made_again && !is_there_too && (is_whole || !is_precious(name)) { out.ignored.push(path.clone()) }
+        if is_owned && is_folder("${out.path}/$bare/src") && name == ".venv" { look_into(mut out, repo, "$bare/src", 2, false, mut left) }
     }
+    if out.ignored.len() > MOST_NAMED { note(mut out, "It holds more files that git ignores than can be shown") }
 }
 
-/// Looks for precious files and for repositories at `path` and `depth` folders below it. Says whether the project has all of it too,
-/// which only holds with `compares`.
-priv fn look_into(mut out: outside.Worktree, repo: str, path: str, depth: u64, compares: bool, mut left: Left) -> bool needs { std.sys.Fs, std.sys.Clock } {
+/// Looks for precious files and for repositories at `path` and `depth` folders below it. With `names` every other file that the project
+/// doesn't have too goes into `ignored`.
+priv fn look_into(mut out: outside.Worktree, repo: str, path: str, depth: u64, names: bool, mut left: Left) needs { std.sys.Fs, std.sys.Clock } {
     let (whole, name) = ("${out.path}/$path", file_name(path))
     if left.files == 0 || std.sys.Clock.now() >= left.until {
-        note(mut out, "Git ignores more in it than can be looked at")
-        return false
+        return note(mut out, "Git ignores more in it than can be looked at")
     }
     left.files -= 1
-    if (try std.sys.Fs.lstat(whole)).is_err() {
-        note(mut out, "What git ignores can't be read: $path")
-        return false
-    }
+    if (try std.sys.Fs.lstat(whole)).is_err() { return note(mut out, "What git ignores can't be read: $path") }
     if !is_folder(whole) {
         // Nobody misses what the Finder makes for itself.
-        if name == ".DS_Store" { return true }
-        let is_there_too = (compares || is_precious(name)) && is_same(whole, "$repo/$path")
-        if is_precious(name) && !is_there_too { note(mut out, "An ignored file is nowhere else: $path") }
-        return is_there_too
+        if name == ".DS_Store" || !(names || is_precious(name)) || is_same(whole, "$repo/$path") { return }
+        if is_precious(name) { return note(mut out, "An ignored file is nowhere else: $path") }
+        return out.ignored.push(path.clone())
     }
-    if depth == 0 { return false }
+    if depth == 0 { return }
     let found = try std.sys.Fs.list(whole)
-    let .Ok(inside) = found else {
-        note(mut out, "What git ignores can't be read: $path")
-        return false
-    }
+    let .Ok(inside) = found else { return note(mut out, "What git ignores can't be read: $path") }
     // A repository without files of its own has these right in it.
     if inside.any({ one => one.name == ".git" }) || inside.filter({ one => one.name == "HEAD" || one.name == "objects" || one.name == "refs" }).len() == 3 {
-        note(mut out, "Another repository is inside it: $path")
-        return false
+        return note(mut out, "Another repository is inside it: $path")
     }
-    let is_there_too = true
-    for one in inside { if !look_into(mut out, repo, "$path/${one.name}", depth - 1, compares && is_there_too, mut left) { is_there_too = false } }
-    is_there_too
+    for one in inside { look_into(mut out, repo, "$path/${one.name}", depth - 1, names, mut left) }
 }
 
 priv fn is_file(path: str) -> bool needs { std.sys.Fs } { if (try std.sys.Fs.lstat(path)) is .Ok(it) { it.kind is .File } else { false } }

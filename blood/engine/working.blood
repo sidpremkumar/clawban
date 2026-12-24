@@ -81,7 +81,8 @@ priv fn lane_of(command: data.Command) -> str {
         }
         .Pull(what) => match what { .Act { pull, .. } | .Watch { pull, .. } | .Unwatch { pull, .. } => data.pull_key(pull) }
         .Card(_) => "linear"
-        .Board(_) => "projects"
+        // One at a time, on whichever board.
+        .Board(what) => if what is .Sweep { .. } { "sweep" } else { "projects" }
         .Canvas(_) => "canvas"
         .App(what) => match what {
             .SignIn => "sign-in"
