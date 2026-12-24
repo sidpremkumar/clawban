@@ -3,10 +3,10 @@ namespace mac
 
 /// Who asked for it last. Of a user who picks none the shell says nothing, so this stays until the next one asks: whoever asks takes the
 /// place of the one before, and a folder goes to that one alone, once.
-enum FolderFor { Card(base.Id<base.of.Card>), Session, NewBoard, Settings }
+@derive(Copy) enum FolderFor { Card(base.Id<base.of.Card>), Session, NewBoard, Settings }
 
-fn Window.ask_folder(mut w: Window, move whom: FolderFor) {
-    w.folder_for = .Some(move whom)
+fn Window.ask_folder(mut w: Window, whom: FolderFor) {
+    w.folder_for = .Some(whom)
     w.chats.asks.push(.PickFolder { win: .Main })
 }
 
