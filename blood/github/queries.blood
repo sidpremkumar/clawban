@@ -2,26 +2,26 @@
 namespace github
 
 /// What is read of each pull request, however often. A whole batch costs one point of the hour's 5,000.
-const F: str = "fragment F on PullRequest{number url title body state isDraft reviewDecision additions deletions headRefName headRefOid createdAt mergedAt mergeable isInMergeQueue mergeQueueEntry{position} autoMergeRequest{enabledAt} labels(first:6){nodes{name color}} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}"
+const F: str = "fragment F on PullRequest{number url title body state isDraft reviewDecision additions deletions headRefName headRefOid createdAt mergedAt mergeable isInMergeQueue mergeQueueEntry{position} autoMergeRequest{enabledAt} labels(first:100){nodes{name color}} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}"
 
 /// The rest a list shows.
-const S: str = "fragment S on PullRequest{...F viewerDidAuthor updatedAt author{login} comments{totalCount} viewerLatestReview{state} viewerLatestReviewRequest{id} reviewThreads(first:50){nodes{isResolved comments(first:1){nodes{author{login}}}}}}"
+const S: str = "fragment S on PullRequest{...F viewerDidAuthor updatedAt author{login} comments{totalCount} viewerLatestReview{state} viewerLatestReviewRequest{id} reviewThreads(last:50){nodes{isResolved comments(first:1){nodes{author{login}}}}}}"
 
 const LIMIT: str = "rateLimit{remaining resetAt}"
 
 const SEARCH: str = "query($$q:String!,$$after:String){$LIMIT search(query:$$q,type:ISSUE,first:50,after:$$after){nodes{...S} pageInfo{hasNextPage endCursor}}}$S$F"
 
-const REVIEWERS: str = "query($$owner:String!,$$name:String!){$LIMIT repository(owner:$$owner,name:$$name){assignableUsers(first:100){nodes{login}}}}"
+const REVIEWERS: str = "query($$owner:String!,$$name:String!,$$after:String){$LIMIT repository(owner:$$owner,name:$$name){assignableUsers(first:100,after:$$after){nodes{login} pageInfo{hasNextPage endCursor}}}}"
 
-/// All that a page of its own shows but the files, whose diffs aren't in GraphQL.
+/// All that a page of its own shows but the files, whose diffs aren't in GraphQL. Of a conversation longer than this it is the newest part.
 const PAGE: str = r#"query($owner:String!,$name:String!,$number:Int!){rateLimit{remaining resetAt} repository(owner:$owner,name:$name){pullRequest(number:$number){
 number url title body bodyHTML state isDraft baseRefName headRefName headRefOid createdAt mergedAt additions deletions changedFiles reviewDecision mergeable mergeStateStatus
-viewerCanMergeAsAdmin viewerDidAuthor updatedAt isInMergeQueue mergeQueueEntry{position} autoMergeRequest{enabledAt} author{login} labels(first:20){nodes{name color}}
-reviewRequests(first:20){nodes{requestedReviewer{__typename ...on User{login} ...on Team{name}}}} viewerLatestReview{state} viewerLatestReviewRequest{id}
-latestReviews(first:30){nodes{state author{login}}} comments(first:100){totalCount nodes{body bodyHTML createdAt url author{login}}}
-reviews(first:100){nodes{state body bodyHTML submittedAt url author{login}}}
-reviewThreads(first:100){nodes{id isResolved isOutdated path line startLine originalLine diffSide comments(first:50){nodes{body createdAt url author{login}}}}}
-commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:100){nodes{__typename
+viewerCanMergeAsAdmin viewerDidAuthor updatedAt isInMergeQueue mergeQueueEntry{position} autoMergeRequest{enabledAt} author{login} labels(first:100){nodes{name color}}
+reviewRequests(first:100){totalCount nodes{requestedReviewer{__typename ...on User{login} ...on Team{name}}}} viewerLatestReview{state} viewerLatestReviewRequest{id}
+latestReviews(first:100){totalCount nodes{state author{login}}} comments(last:100){totalCount nodes{body bodyHTML createdAt url author{login}}}
+reviews(last:100){totalCount nodes{state body bodyHTML submittedAt url author{login}}}
+reviewThreads(last:100){totalCount nodes{id isResolved isOutdated path line startLine originalLine diffSide comments(first:50){totalCount nodes{body createdAt url author{login}}}}}
+commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:100){totalCount nodes{__typename
 ...on CheckRun{name status conclusion detailsUrl startedAt completedAt isRequired(pullRequestNumber:$number)}
 ...on StatusContext{context state targetUrl description isRequired(pullRequestNumber:$number)}}}}}}}}}}"#
 

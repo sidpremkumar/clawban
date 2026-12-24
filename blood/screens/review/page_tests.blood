@@ -116,6 +116,21 @@ test "the header says that it was approved or that changes are asked for, and a 
     }
 }
 
+test "a page says what it lacks, and counts no checks that it doesn't have" {
+    let page = data.PullPage { checks_cut: true, lacks: ["Only the first 4 of 150 checks are here."], ..a_page() }
+    let d = desk()
+    d.a.s.take(.Pull(page.clone()))
+    d.settle()
+    assert d.says("Only the first 4 of 150 checks are here.") && d.says("Checks: 1 failed, 1 running, 2 passed, and more · ")
+    page.checks = []
+    page.pull.checks = .Unknown
+    d.a.s.take(.Pull(page))
+    d.settle()
+    assert d.says("Checks not known · ") && !d.says("No checks")
+    d.press("Checks not known")
+    assert d.says("GitHub didn't say how the checks stand.") && !d.says("No CI checks reported yet.")
+}
+
 test "the checks fold out with those that failed first, and open their page if it is one of the web" {
     let d = read()
     assert !d.says("hasn't reviewed yet")
@@ -191,5 +206,5 @@ test "branches, times and sums are said short" {
     for (ms, says) in [(9_000u64, "9s"), (75_000, "1m 15s"), (7_260_000, "2h 1m")] { std.test.assert_eq(says, took(ms), says) }
     let one = data.Reviewer { name: "a", verdict: .Some(.ChangesRequested) }
     std.test.assert_eq("reviewers", reviewers_line([one]), "0 of 1 approved, 1 asked for changes")
-    std.test.assert_eq("checks", checks_line([check("a", .Skipped, "")]), "Checks skipped")
+    std.test.assert_eq("checks", checks_line(data.PullPage { checks: [check("a", .Skipped, "")], ..a_page() }), "Checks skipped")
 }

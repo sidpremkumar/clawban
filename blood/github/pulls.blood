@@ -9,20 +9,18 @@ const READING_MS: u64 = 30_000
 const FINDING_MS: u64 = 15_000
 const REVIEWING_MS: u64 = 90_000
 
-/// What was read, and why some of it wasn't. It fails only when nothing was.
-struct Found { pulls: Vec<data.Pull> = [], why: Option<outside.Failed> = .None }
-
-fn Found.result(move f: Found) -> Vec<data.Pull> fails { outside.Failed } {
+/// It fails only when nothing was found.
+priv fn whole(move f: outside.FoundPulls) -> outside.FoundPulls fails { outside.Failed } {
     if f.pulls.is_empty() { if f.why is .Some(why) { fail why.clone() } }
-    f.pulls
+    f
 }
 
 /// Pull requests by their address, in batches. Each has the address it was asked for with, whatever GitHub calls it since. `polls`: not
 /// for the user, so it waits when the limit is near.
-fn read_named(held: Shared<std.sync.Mutex<Held>>, urls: Vec<str>, fields: str, polls: bool) -> Vec<data.Pull> needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+fn read_named(held: Shared<std.sync.Mutex<Held>>, urls: Vec<str>, fields: str, polls: bool) -> outside.FoundPulls needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
     let known: Vec<(str, PullId)> = []
     for url in urls { if PullId.parse(url) is .Some(id) { if !known.any({ k => k.0 == url }) { known.push((url.clone(), id)) } } }
-    let found = Found {}
+    let found = outside.FoundPulls {}
     let from: u64 = 0
     while from < known.len() {
         if polls { if (try check(held)) is .Err(why) {
@@ -36,14 +34,14 @@ fn read_named(held: Shared<std.sync.Mutex<Held>>, urls: Vec<str>, fields: str, p
             .Ok(answer) => {
                 for i in 0..batch.len() {
                     let .Some(node) = pull_in(answer.data, "p$i") else { continue }
-                    if pull_of(node, .Some(batch[i].0.clone())) is .Some(pull) { found.pulls.push(pull) }
+                    if pull_of(node, .Some(batch[i].0.clone()), answer.hides_checks) is .Some(pull) { found.pulls.push(pull) }
                 }
                 if answer.refused is .Some(why) { if why.fault != .NotFound { found.why = .Some(why) } }
             }
             .Err(why) => { found.why = .Some(why) }
         }
     }
-    (move found).result()?
+    whole(move found)?
 }
 
 fn pull_in(data: std.json.Value, repo: str) -> Option<std.json.Value> {
@@ -63,7 +61,7 @@ fn read_branches(held: Shared<std.sync.Mutex<Held>>, folder: str, branches: Vec<
     if names.is_empty() { return [] }
     check(held)?
     let repo = repo_in(folder)?
-    let found = Found {}
+    let found = outside.FoundPulls {}
     let from: u64 = 0
     while from < names.len() {
         if (try check(held)) is .Err(why) {
@@ -83,7 +81,7 @@ fn read_branches(held: Shared<std.sync.Mutex<Held>>, folder: str, branches: Vec<
                         if main.is_empty() || batch[i] == main { continue }
                         for node in nodes(all, "p$i") {
                             let is_ours: bool = if node.get_view("isCrossRepository") is .Some(word) { word.as_bool() == .Some(false) } else { false }
-                            if is_ours && pull_of(node, .None) is .Some(pull) { found.pulls.push(pull) }
+                            if is_ours && pull_of(node, .None, answer.hides_checks) is .Some(pull) { found.pulls.push(pull) }
                         }
                     }
                 }
@@ -92,24 +90,24 @@ fn read_branches(held: Shared<std.sync.Mutex<Held>>, folder: str, branches: Vec<
             .Err(why) => { found.why = .Some(why) }
         }
     }
-    (move found).result()?
+    whole(move found)?.pulls.clone()
 }
 
 /// What a search in GitHub's own words finds, or the pull requests whose addresses stand there, or the one that a review link of
 /// Linear's is about. It asks also while polling waits.
-fn read_search(held: Shared<std.sync.Mutex<Held>>, query: str) -> Vec<data.Pull> needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+fn read_search(held: Shared<std.sync.Mutex<Held>>, query: str) -> outside.FoundPulls needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
     let words = [word.clone() for word in query.trim().split_whitespace()]
-    if words.is_empty() { return [] }
+    if words.is_empty() { return outside.FoundPulls {} }
     if words.all({ word => PullId.parse(word).is_some() }) { return read_named(held, words, "S", false)? }
-    if data.title_in_review(query) is .Some(slug) { return read_titled(held, slug)? }
+    if data.title_in_review(query) is .Some(slug) { return outside.FoundPulls { pulls: read_titled(held, slug)? } }
     // Without that it would find issues as well.
     let asked = if query.contains("is:pr") || query.contains("type:pr") { query.trim().clone() } else { "is:pr ${query.trim()}" }
     let found = search(held, asked, PAGES)?
-    (move found).result()?
+    whole(move found)?
 }
 
-priv fn search(held: Shared<std.sync.Mutex<Held>>, query: str, pages: u64) -> Found needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
-    let found = Found {}
+priv fn search(held: Shared<std.sync.Mutex<Held>>, query: str, pages: u64) -> outside.FoundPulls needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    let found = outside.FoundPulls {}
     let after = "null"
     for _ in 0..pages {
         let got = try ask(held, SEARCH, [("q", quoted(query)), ("after", after.clone())], true, REVIEWING_MS)
@@ -119,15 +117,18 @@ priv fn search(held: Shared<std.sync.Mutex<Held>>, query: str, pages: u64) -> Fo
         }
         let answer = got?
         // An issue comes back empty.
-        for node in nodes(answer.data, "search") { if pull_of(node, .None) is .Some(pull) { found.pulls.push(pull) } }
+        for node in nodes(answer.data, "search") { if pull_of(node, .None, answer.hides_checks) is .Some(pull) { found.pulls.push(pull) } }
         if answer.refused is .Some(why) { found.why = .Some(why) }
-        let .Some(all) = answer.data.get_view("search") else { break }
-        let .Some(page) = all.get_view("pageInfo") else { break }
-        let .Some(cursor) = json.text_in(page, "endCursor") else { break }
-        if !is_true(page, "hasNextPage") { break }
-        after = quoted(cursor)
+        let next = next_in(answer.data, "search") ?? break
+        after = next
     }
     found
+}
+
+/// Where the list `key` goes on, ready for the next question.
+fn next_in(from: std.json.Value, key: str) -> Option<str> {
+    let page = json.object_in(from.get_view(key)?, "pageInfo")?
+    if is_true(page, "hasNextPage") { .Some(quoted(json.text_in(page, "endCursor")?)) } else { .None }
 }
 
 /// Whether a title makes the same words, or the start of them: Linear cuts long ones.
@@ -153,8 +154,8 @@ priv fn read_titled(held: Shared<std.sync.Mutex<Held>>, slug: str) -> Vec<data.P
     fail why ?? not_there()
 }
 
-/// `.None` without a number or an address. A word GitHub has added since reads as "none" or "unknown", so that it doesn't lose the rest.
-fn pull_of(node: std.json.Value, asked: Option<str>) -> Option<data.Pull> {
+/// `.None` without a number or an address. A word GitHub has added since reads as none or unknown, so that it doesn't lose the rest.
+fn pull_of(node: std.json.Value, asked: Option<str>, hides_checks: bool = false) -> Option<data.Pull> {
     let threads: Map<str, u32> = Map.new()
     for thread in nodes(node, "reviewThreads") {
         if is_true(thread, "isResolved") { continue }
@@ -168,7 +169,7 @@ fn pull_of(node: std.json.Value, asked: Option<str>) -> Option<data.Pull> {
     let place: Option<u32> = if node.get_view("mergeQueueEntry") is .Some(entry) { small_in(entry, "position") } else { .None }
     let review: Option<str> = if node.get_view("viewerLatestReview") is .Some(last) { json.text_in(last, "state") } else { .None }
     .Some(data.Pull {
-        added: small_in(node, "additions"), auto_merge: has(node, "autoMergeRequest"), branch: json.text_in(node, "headRefName"), checks: checks_of(node)
+        added: small_in(node, "additions"), auto_merge: has(node, "autoMergeRequest"), branch: json.text_in(node, "headRefName"), checks: checks_of(node, hides_checks)
         conflicts: match json.text_in(node, "mergeable") ?? "" { "CONFLICTING" => .Some(true), "MERGEABLE" => .Some(false), _ => .None }
         created_at: time_in(node, "createdAt"), draft: is_true(node, "isDraft"), head: json.filled(node, "headRefOid"), labels: labels_of(nodes(node, "labels"))
         merged_at: time_in(node, "mergedAt"), number: json.number_in(node, "number")?
@@ -184,10 +185,10 @@ fn pull_of(node: std.json.Value, asked: Option<str>) -> Option<data.Pull> {
     })
 }
 
-/// The checks of its last commit, folded into one.
-priv fn checks_of(node: std.json.Value) -> data.PrChecks {
-    let .Some(rollup) = rollup(node) else { return .None }
-    match json.text_in(rollup, "state") ?? "" { "SUCCESS" => .Passing, "FAILURE" | "ERROR" => .Failing, "PENDING" | "EXPECTED" => .Pending, _ => .None }
+/// The checks of its last commit, folded into one by GitHub, however many there are.
+priv fn checks_of(node: std.json.Value, hides_checks: bool) -> data.PrChecks {
+    let .Some(rollup) = rollup(node) else { return if hides_checks { .Unknown } else { .None } }
+    match json.text_in(rollup, "state") ?? "" { "SUCCESS" => .Passing, "FAILURE" | "ERROR" => .Failing, "PENDING" | "EXPECTED" => .Pending, _ => .Unknown }
 }
 
 fn rollup(node: std.json.Value) -> Option<std.json.Value> {

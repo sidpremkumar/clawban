@@ -28,9 +28,17 @@ test "what a watcher hears is what changed since it was last told, and at first 
 test "a pull request can be merged once nothing stands in its way" {
     assert READY.can_merge() && data.PrSeen { checks: .None, review: .None, ..WAITS }.can_merge()
     for not_yet in [
-        data.PrSeen { review: .ReviewRequired, ..READY }, data.PrSeen { checks: .Pending, ..READY }, data.PrSeen { conflicting: true, ..READY }
+        data.PrSeen { review: .ReviewRequired, ..READY }, data.PrSeen { checks: .Pending, ..READY }, data.PrSeen { checks: .Unknown, ..READY }, data.PrSeen { conflicting: true, ..READY }
         data.PrSeen { is_draft: true, ..READY }, data.PrSeen { in_merge_queue: true, ..READY }, data.PrSeen { state: .Merged, ..READY }
     ] { assert !not_yet.can_merge() }
+    // Checks that nobody knows are no news and in no board's file, and nothing that comes after them is lost.
+    let (dark, red): (data.PrSeen, data.PrSeen) = (data.PrSeen { checks: .Unknown, ..READY }, data.PrSeen { checks: .Failing, ..READY })
+    assert dark.summary() == "open · approved · checks not known · no conflicts"
+    for (last, news) in [(READY, ["checks passing", "ready to merge"].to_vec()), (red, ["checks passing", "ready to merge"].to_vec())] {
+        assert dark.news_since(.Some(last)).is_empty() && !(dark.noted(.Some(last)).checks is .Unknown)
+        std.test.assert_eq("after it", READY.news_since(.Some(dark.noted(.Some(last)))), news)
+    }
+    assert red.news_since(.Some(dark.noted(.Some(red)))).is_empty() && red.news_since(.Some(dark.noted(.Some(READY)))) == ["checks failing"] && READY.noted(.Some(red)) == READY
     // That GitHub still works out the conflicts is no change.
     let pull: data.Pull = data.Pull { checks: .Passing, number: 7, review: .Approved, state: .Open, title: "", url: "" }
     assert pull.stands() == READY && data.Pull { conflicts: .Some(false), ..pull }.stands() == READY
