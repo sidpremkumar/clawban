@@ -241,16 +241,18 @@ fn draw_linear(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     if s.is_unreadable(.Linear) { return }
     let busy = s.linear_busy()
     buttons(mut v, "sign-in") { mut v =>
-        if s.has_secret(data.LINEAR_SIGN_IN) {
+        let is_in = s.has_secret(data.LINEAR_SIGN_IN)
+        // One that has run out can be renewed right here.
+        if is_in && !s.services.rows.view_of().any({ row => row.service == .Linear && row.state is .NeedsSetup }) {
             kit.symbol(mut v, "mark", "checkmark.circle.fill", t.icon(.Meta), t.color(.Green))
             v.text("in", "Signed in with Linear", t.words(mut v, .Body, .Text))
             v.space()
-            kit.button(mut v, "out", "Sign Out", kit.ButtonLook { tint: .Some(t.shade(.RedText)), disabled: busy }, t, .Press(.SignOut))
         } else {
             let waits = s.is_busy(.SignIn)
             kit.button(mut v, "go", if waits { "Waiting for Linear in your browser…" } else { "Sign in with Linear" }, kit.ButtonLook { kind: .Primary, busy: waits, disabled: busy && !waits }, t, .Press(.SignIn))
             if waits { kit.button(mut v, "cancel", "Cancel", kit.ButtonLook {}, t, .Press(.GiveUp)) }
         }
+        if is_in { kit.button(mut v, "out", "Sign Out", kit.ButtonLook { tint: .Some(t.shade(.RedText)), disabled: busy }, t, .Press(.SignOut)) }
     }
     kit.rule(mut v, "line", t)
     let open = s.is_open(BY_KEY)

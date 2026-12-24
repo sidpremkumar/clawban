@@ -103,7 +103,7 @@ blood build ios.host --emit staticlib --target ios-sim-arm64 -o build/libphone.a
 | `screens.yard` | `base`, `data`, `hands`, `json`, `kit`, `ui` | no | The Shipping Yard's list, in `screens/yard`: what is next on a board, its chats, missions and agents, from the pages `Board`, `Missions` and `Bridge`. `Yard.show`, `pick`, `look`, `on`, `draw`; which chat was asked for waits in `outs`. `steps` is what the toolbar counts. `hands` only for its tests |
 | `themes` | `base`, `data`, `json`, `outside` | no | The theme that is picked in T3 Code, read from its files and followed: `themes.Follower` |
 | `tables` | nothing | no | The settings and the MCP tools, a row each |
-| `keys` | `base`, `files`, `outside` | no | Keys and tokens in `secrets.json`, and taking them out of whatever is logged |
+| `keys` | `base`, `data`, `files`, `outside` | no | Keys and tokens in `secrets.json`, and taking them out of whatever is logged |
 | `github` | `base`, `data`, `json`, `outside` | no | `outside.GitHub` for real, through the `gh` command, and `outside.Grafana` over its API |
 | `work` | `base`, `data`, `json`, `outside` | yes | `outside.Programs`, `outside.Others` and `outside.Repos` for real: programs on this Mac, the files of other programs, and git, Clove and worktrees |
 | `store` | `base`, `data`, `files`, `json`, `outside` | no | The data folder: which one, who has it, `workspace.json` and the settings, read with every doubt refused |

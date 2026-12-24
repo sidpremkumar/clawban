@@ -334,7 +334,7 @@ test "a clone that others were made from goes alone, by the same checks as any o
                 for errors in ["Clone has forks; pass --keep-forks", "error: unexpected argument '--keep-forks' found", "The disk is full"] {
                     y.say("clove rm", "", 1, errors)
                     let got = failure(try outside.Repos.remove(path, why, .None))
-                    assert (got.why == data.HAS_FORKS) == (why is .GivenUp && errors.contains("forks"))
+                    assert (got.kind == .HasForks) == (got.why == data.HAS_FORKS) && (got.why == data.HAS_FORKS) == (why is .GivenUp && errors.contains("forks"))
                     assert y.changes() == ["clove -C ${y.app} rm --no-teardown $option-- $path"]
                     assert std.sys.Fs.exists("$path/README.md")? && std.sys.Fs.exists("$fork_of_it/README.md")?
                 }

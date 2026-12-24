@@ -36,3 +36,8 @@ pub fn one_line<Msg>(mut v: ui.View<Msg>, key: str, text: str, style: ui.StyleId
         v.row("line", ui.Box { w: .Hug, min_w: 100_000.0 }) { mut v => v.text("words", text, style) }
     }
 }
+
+/// The same, no wider than its text is in `font`, so that something can stand right behind it.
+pub fn short_line<Msg>(mut v: ui.View<Msg>, key: str, text: str, style: ui.StyleId, font: ui.Font) {
+    v.row(key, ui.Box { w: .Fill, max_w: std.f32.ceil(v.measure_text(text, font)) + 1.0 }) { mut v => one_line(mut v, "cut", text, style) }
+}

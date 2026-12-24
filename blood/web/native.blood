@@ -89,6 +89,12 @@ pub fn Trouble.failed(t: Trouble) -> outside.Failed {
     outside.Failed { fault, why }
 }
 
+/// The same for a request that changes something. When its answer is lost, or can't be taken, it may be done all the same.
+fn Trouble.of_change(t: Trouble) -> outside.Failed {
+    let why = t.failed()
+    if t.code is 1 | 5 | 13 | 16 { outside.Failed { fault: .TimedOut, why: "${why.why} Nobody knows whether it was done." } } else { why }
+}
+
 /// Waits for what an exchange brings. It ends with [[Watch.close]], and the exchange itself with `Native.close`.
 pub linear struct Watch {
     priv id: u64

@@ -77,7 +77,7 @@ layer FarEngine(state: Shared<std.sync.Mutex<Far>>): data.Engine, data.EngineHos
         Shared.with_mutex(state) { mut f =>
             if f.held > 0 {
                 f.held -= 1
-                fail data.Refused { why: store.IN_USE }
+                fail data.Refused { why: "Somebody has it.", kind: .Held }
             }
             f.starts += 1
             if !f.can_start { fail data.Refused { why: "Clawban's engine stopped several times in a row." } }
@@ -93,7 +93,7 @@ layer FarEngine(state: Shared<std.sync.Mutex<Far>>): data.Engine, data.EngineHos
             !f.is_up && f.held == 0 && f.quiet != ""
         }
         if is_ours { return }
-        fail data.Refused { why: HELD }
+        fail held()
     }
 }
 

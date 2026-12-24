@@ -173,7 +173,9 @@ test "a link opens its card, also one that is open, and a card that is gone or o
     r.card(page_of(9, "Rotate the lamps"))
     r.boxes(CARD_SLOT, "Oil them")
     r.came(.Unread { it: data.Unread { read: .Card(number(9)), why: data.Refused { why: data.CARD_GONE } } })
-    assert !r.says("Card panel") && r.says(data.CARD_GONE) && r.commands().is_empty() && r.a.work().card == ""
+    assert r.says("Card panel")
+    r.came(.Unread { it: data.Unread { read: .Card(number(9)), why: data.Refused { why: "Nobody has that one.", kind: .Gone } } })
+    assert !r.says("Card panel") && r.says("Nobody has that one.") && r.commands().is_empty() && r.a.work().card == ""
     // With another board the page goes.
     r.opens_card(21)
     r.hear(.Side { what: .Go(.Board(number(2))) })

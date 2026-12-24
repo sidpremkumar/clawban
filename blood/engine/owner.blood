@@ -606,6 +606,8 @@ fn Owner.troubles(o: Owner, of: Option<base.Id<base.of.Board>> = .None) -> Vec<d
 pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails { data.Refused } {
     match what {
         .Everything => return .Everything(o.boards.value.clone())
+        // One that is only kept until Linear has put its issue away is gone for whoever looks.
+        .Card(id) => if !o.boards.value.cards.any({ c => c.value.id == id && !c.value.pending_archive }) { fail not_there(.Gone) }
         .Boards => if o.sidebar_at == o.revision && o.sidebar is .Some(page) { return page.clone() }
         .Pushes { board } => return .Pushes(o.pushing(board))
         .Looking => return o.looking.clone()
@@ -630,5 +632,6 @@ pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails 
         return with_suggested(page, o.boards.value, o.projects, o.settings.value.rex.value.enabled)
     }
     if missions is .Some(page) { return page }
-    fail data.Refused { why: "That isn't there any more." }
+    fail not_there(.Other)
 }
+priv fn not_there(kind: data.RefusedKind) -> data.Refused { data.Refused { why: "That isn't there any more.", kind } }

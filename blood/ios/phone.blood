@@ -321,7 +321,7 @@ pub fn Phone.turn(mut p: Phone, now: base.Moment) -> bool needs { data.Engine } 
             .Done
         } catch {
             // What is quoted of a secret may be the secret.
-            data.Refused { why, quoted, may_have_happened } => .Refused(data.Refused { why, quoted: if one.1 is .Bridge { secret: true, .. } | .Tray { secret: true, .. } | .Talk { secret: true, .. } { "" } else { quoted }, may_have_happened })
+            data.Refused { why, quoted, may_have_happened, kind } => .Refused(data.Refused { why, kind, quoted: if one.1 is .Bridge { secret: true, .. } | .Tray { secret: true, .. } | .Talk { secret: true, .. } { "" } else { quoted }, may_have_happened })
             data.Gone { may_have_acted } => .Gone(data.Gone { may_have_acted })
         } }
         if how is .Refused(_) { refused = true }

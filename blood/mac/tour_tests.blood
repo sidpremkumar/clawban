@@ -171,6 +171,10 @@ test "Diagnostics takes the board's place, reads the log each time it is asked, 
     assert std.mem.replace(mut r.a.window.diagnosing.reads, false)
     r.hear(.Hangs { text: "", why: "The log is too large." })
     assert r.says("The log is too large.")
+    assert r.says("This build doesn't update itself.")
+    r.a.window.updating.its.is_on = true
+    r.hear(.Minute)
+    assert !r.says("This build doesn't update itself.") && r.says(r.a.window.updating.its.says())
     // News of the boards doesn't take the user away from it.
     r.page(boards(2))
     assert r.a.window.diagnosing.is_open()

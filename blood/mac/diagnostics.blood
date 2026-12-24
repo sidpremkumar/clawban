@@ -26,7 +26,7 @@ fn Window.show_diagnostics(mut w: Window) {
     if !w.diagnosing.is_open() { return }
     if !(w.side.on is .Nothing) { return w.diagnosing.open.clear() }
     let (beta, timings) = if w.prefs.page is .Some((page, _)) { (page.settings.app.value.beta_updates, page.settings.app.value.perf_timings) } else { (false, false) }
-    let facts = screens.tour.facts(screens.settings.Around { version: data.BUILD.clone() }, if w.diagnosing.bundle == "" { "None" } else { w.diagnosing.bundle }, beta, timings)
+    let facts = screens.tour.facts(screens.settings.Around { version: data.BUILD.clone(), updates: w.updating.on_show() }, if w.diagnosing.bundle == "" { "None" } else { w.diagnosing.bundle }, beta, timings)
     let outs: Vec<screens.tour.Asked> = []
     for one in mut w.diagnosing.open {
         one.facts = facts.clone()

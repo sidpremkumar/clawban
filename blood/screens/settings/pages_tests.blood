@@ -44,6 +44,17 @@ test "signing in to Linear waits, can be given up, and only the last one counts"
     assert r.outs() == "{\"SetSecret\":{\"name\":\"linear-oauth\",\"value\":null}} "
 }
 
+test "a Linear sign-in that ran out can be renewed without signing out first" {
+    let r = rig(1200.0)
+    r.go("integrations")
+    let page = kept([data.LINEAR_SIGN_IN])
+    page.services = [data.ServiceRow { service: .Linear, state: .NeedsSetup, says: "Your Linear sign-in expired." }]
+    r.page(page.clone())
+    assert r.says().contains("expired") && !r.says().contains("Signed in with Linear") && r.says().contains("Sign Out")
+    r.press("Sign in with Linear")
+    assert r.outs() == "\"SignIn\" "
+}
+
 test "a key is sent at its button and is out of its field from then on, also when it is refused" {
     let r = rig(1200.0)
     r.go("integrations")

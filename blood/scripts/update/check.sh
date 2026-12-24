@@ -6,7 +6,8 @@
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
 export PATH="$PATH:$HOME/.blood/bin"
-nice blood --db build/db/build build update.trial.main -o build/update-trial || exit 1
+if ! why="$(scripts/facts.py busy)"; then echo "FAIL  busy: $why"; exit 1; fi
+scripts/facts.py build update.trial:update-trial || exit 1
 [ build/usage -nt scripts/measure/usage.swift ] || swiftc -O scripts/measure/usage.swift -o build/usage || exit 1
 sparkle="$(pack/sparkle.sh)" || exit 1
 failed=0 id="dev.clawban.blood.updates.$(openssl rand -hex 6)"

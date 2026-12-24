@@ -248,7 +248,13 @@ test "a refresh doesn't bring back a sign-in that was taken away, and goes on wh
             let left: str = Shared.with_mutex(state) { mut s => s.secrets.lookup("linear-oauth") ?? "" }
             assert left.is_empty() == goes && left.contains(after) && !left.contains("fresh\"")
             // Its refresh token is used up, so the new token has to be remembered.
-            if !keeps { assert told_who() == "Ada" && paths(state) == "/token /mcp /mcp" }
+            if !keeps {
+                assert told_who() == "Ada" && paths(state) == "/token /mcp /mcp"
+                // There is room again: the next use keeps it, without asking for another.
+                Shared.with_mutex(state) { mut s => s.keeps = true }
+                assert told_who() == "Ada" && paths(state) == "/token /mcp /mcp /mcp"
+                assert Shared.with_mutex(state) { mut s => (s.secrets.lookup("linear-oauth") ?? "").contains("fresh\"") }
+            }
         } }
     }
 }

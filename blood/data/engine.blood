@@ -118,7 +118,26 @@ pub const REX_BUNDLE: str = "com.superlogical.rex"
 /// Clawban's own words for the user or the agent. Text from outside never stands in `why`; it comes as `quoted`. With
 /// `may_have_happened` nobody knows whether it was done outside, as no answer came in time: a screen says so and offers a look, and
 /// nothing asks for it again by itself.
-@derive(std.Json, Eq, Show) pub struct Refused { pub why: str, pub quoted: str = "", pub may_have_happened: bool = false }
+@derive(std.Json, Eq, Show) pub struct Refused { pub why: str, pub quoted: str = "", pub may_have_happened: bool = false, pub kind: RefusedKind = .Other }
+/// For who does more about it than say it. Whoever refuses sets it, and nobody guesses it from words, which may change. `Other` is that
+/// nobody said, so whoever asks takes the careful way. That is also how one from another build reads that this one doesn't know.
+/// `Gone`: what it was about isn't there any more. `HasForks`: a worktree stays, since other clones were made from it. `GrafanaUnset`: it has no
+/// address, or no token for that one. `NoGh`: `gh` isn't installed, and `GhSignedOut`: nobody is signed in with it. `Held`: another Clawban has the data
+/// folder. `Away`: iCloud hasn't brought a file to this Mac yet, so what is in it isn't known.
+@derive(Copy, Eq, Show) pub enum RefusedKind { Other, Gone, HasForks, GrafanaUnset, NoGh, GhSignedOut, Held, Away }
+pub const KINDS: [RefusedKind; 8] = [.Other, .Gone, .HasForks, .GrafanaUnset, .NoGh, .GhSignedOut, .Held, .Away]
+impl std.Json for RefusedKind {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { std.json.put_str(mut out, mut at, "$x") }
+    fn from_json(bytes: [u8], mut at: u64) -> RefusedKind fails { std.json.Bad } {
+        let start: u64 = at
+        std.json.skip_value(bytes, mut at)?
+        let said = std.text.from_utf8_lossy(bytes[start..at]).trim()
+        for kind in KINDS { if said == "\"$kind\"" { return kind } }
+        .Other
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, _depth: u64) -> RefusedKind fails { std.json.Bad } { std.Json.from_json(bytes, mut at)? }
+    fn absent() -> RefusedKind fails { std.json.Bad } { .Other }
+}
 /// Why, and that it may be done, if so.
 pub fn Refused.words(no: Refused) -> str { if no.may_have_happened { "${no.why} It may have happened all the same." } else { no.why.clone() } }
 /// The same for an agent, which hears what to do about it, too.

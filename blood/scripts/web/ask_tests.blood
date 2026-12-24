@@ -64,6 +64,10 @@ priv fn cases(ports: Ports) -> Vec<Case> {
     let nul = get("$good/json")
     nul.headers.push(outside.Header { name: "X-Other\0a\0X-Smuggled", value: outside.Secret.new("b") })
     let card = "200 {\"title\": \"A made-up card\", \"count\": 3}"
+    let looks = post("$good/cut", "a query")
+    looks.reads = true
+    let long = post("$good/big?bytes=100001&length=1", "a change")
+    long.max_bytes = 100_000
     let methods = "Only GET and POST can be sent, and a GET has no body."
     [
         Case { name: "GET over https", request: get("$good/json"), expected: card.clone() },
@@ -78,6 +82,12 @@ priv fn cases(ports: Ports) -> Vec<Case> {
         Case { name: "exactly the limit", request: fits, expected: "200 100000 bytes" },
         Case { name: "cut short", request: get("$good/cut"), expected: "The connection was lost." },
         Case { name: "hangs up", request: get("$good/hangup"), expected: "The connection was lost." },
+        // What was sent may be done. A query does nothing, and what never got there isn't.
+        Case { name: "a change, cut short", request: post("$good/cut", "a change"), expected: "The connection was lost. Nobody knows whether it was done." },
+        Case { name: "a change, hangs up", request: post("$good/hangup", "a change"), expected: "The connection was lost. Nobody knows whether it was done." },
+        Case { name: "a change, too large an answer", request: long, expected: "The answer is over the limit. Nobody knows whether it was done." },
+        Case { name: "a query, cut short", request: looks, expected: "The connection was lost." },
+        Case { name: "a change nobody listens to", request: post("https://localhost:${ports.closed}/", "a change"), expected: "The server couldn't be reached." },
         Case { name: "no such name", request: get("https://nobody.invalid/"), expected: "The server couldn't be found." },
         Case { name: "nobody listens", request: get("https://localhost:${ports.closed}/"), expected: "The server couldn't be reached." },
         Case { name: "expired", request: get("https://localhost:${ports.expired}/json"), expected: "The server's certificate has expired." },
@@ -148,7 +158,7 @@ test "a post carries its headers and its body, and nothing about the user" {
             assert !said.contains("cookie")
             assert whole.headers.lookup("content-type") == .Some("application/json")
             // A POST the server hangs up on isn't sent again.
-            assert outcome(post("https://localhost:${ports.good}/hangup?key=once", "{}")) == "The connection was lost."
+            assert outcome(post("https://localhost:${ports.good}/hangup?key=once", "{}")) == "The connection was lost. Nobody knows whether it was done."
             assert arrived(ports, "once") == "POST/hangup"
         }?
     }
