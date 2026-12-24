@@ -254,6 +254,52 @@ void shell_start(void) {
     shell_drain();
 }
 
+// MARK: The end
+
+// When somebody else has the app quit, such as macOS as the user logs out or restarts the Mac, it is answered only once that is settled:
+// by the end of this program, or by `shell_stays`. AppKit would say at once that the user cancelled it, for Blood has the app quit by itself
+// a moment later, and macOS would give up the restart.
+static NSAppleEventManagerSuspensionID g_quit;
+void shell_stays(void) {
+    if (!g_quit) return;
+    NSAppleEventManager *events = NSAppleEventManager.sharedAppleEventManager;
+    [[events replyAppleEventForSuspensionID:g_quit] setParamDescriptor:[NSAppleEventDescriptor descriptorWithInt32:userCanceledErr] forKeyword:keyErrorNumber];
+    [events resumeWithSuspensionID:g_quit];
+    g_quit = NULL;
+}
+
+@interface ShellQuits : NSObject
+@end
+@implementation ShellQuits
+- (void)quit:(NSAppleEventDescriptor *)event reply:(NSAppleEventDescriptor *)reply {
+    (void)event, (void)reply;
+    shell_stays();
+    g_quit = [NSAppleEventManager.sharedAppleEventManager suspendCurrentAppleEvent];
+    // Blood's own, which the menu bar has too.
+    [NSApp sendAction:NSSelectorFromString(@"cmdQuit:") to:NSApp.delegate from:nil];
+}
+@end
+
+// Once AppKit has its own handler, which this takes the place of.
+void shell_hear_quits(void) {
+    static ShellQuits *quits;
+    if (quits) return;
+    quits = [ShellQuits new];
+    [NSAppleEventManager.sharedAppleEventManager setEventHandler:quits andSelector:@selector(quit:reply:) forEventClass:kCoreEventClass andEventID:kAEQuitApplication];
+}
+
+// Only for tests: has this program itself told to quit, as macOS would, and says whether that waits for its answer.
+uint64_t shell_quit_waits(uint64_t comes) {
+    AppleEvent reply = {typeNull, NULL};
+    NSAppleEventDescriptor *own = NSAppleEventDescriptor.currentProcessDescriptor;
+    NSAppleEventDescriptor *quit = [NSAppleEventDescriptor appleEventWithEventClass:kCoreEventClass eventID:kAEQuitApplication targetDescriptor:own returnID:kAutoGenerateReturnID transactionID:kAnyTransactionID];
+    if (comes && !AECreateAppleEvent(kCoreEventClass, kAEAnswer, own.aeDesc, kAutoGenerateReturnID, kAnyTransactionID, &reply)) {
+        [NSAppleEventManager.sharedAppleEventManager dispatchRawAppleEvent:quit.aeDesc withRawReply:&reply handlerRefCon:(SRefCon)&reply];
+        AEDisposeDesc(&reply);
+    }
+    return g_quit != NULL;
+}
+
 // MARK: Windows
 
 // Whether the display is off. A Mac that sleeps wakes for a moment now and then with it off, and the window in front counts as seen then.
@@ -279,6 +325,7 @@ void shell_watch(uint64_t host) {
     // Once for all windows, as some open again and again.
     static id seen;
     if (seen) return;
+    shell_hear_quits();
     seen = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidChangeOcclusionStateNotification object:nil queue:nil
         usingBlock:^(NSNotification *n) { (void)n; shell_wake(); }];
     for (NSNotificationName name in @[NSWorkspaceScreensDidSleepNotification, NSWorkspaceScreensDidWakeNotification])
