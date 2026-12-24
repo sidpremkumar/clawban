@@ -145,6 +145,16 @@ test "every setting of a board can be edited" {
     assert w.boards[0].value.captain_instructions.is_none() && w.boards[0].value.notify_captain.is_none() && w.boards[0].value.icon.is_none()
 }
 
+test "the yes to a repository's own commands doesn't go along to another repository" {
+    let w: data.Workspace = world()
+    let garden: data.RexWorkspace = data.RexWorkspace { repo_path: "/work/garden", repo_title: "Garden", approve_clove_steps: .Some(true) }
+    for (place, wanted) in [(garden, Option<bool>.Some(true)), (data.RexWorkspace { repo_path: "/work/pond", repo_title: "Pond" }, .None)] {
+        assert board_does(mut w, .Edit { board: b(GARDEN), edits: [.Rex(.Some(place.clone()))] }) == ""
+        let .Some(now) = w.boards[0].value.rex.clone() else { assert false; return }
+        assert now.value.repo_path == place.repo_path && now.value.approve_clove_steps == wanted
+    }
+}
+
 test "completing counts the first time, and reopening forgets it" {
     let w: data.Workspace = world()
     assert board_does(mut w, .Complete { board: b(GARDEN), done: true }) == "" && w.boards[0].value.completed_at == .Some(now().seen.at)

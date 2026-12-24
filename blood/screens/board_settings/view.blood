@@ -51,6 +51,7 @@ pub fn draw_over(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
         for one in all { items.push(kit.MenuItem { label: one.name.clone(), on: .Some(if now is .Some(chosen) { chosen.id == one.id } else { false }) }) }
         kit.menu(mut v, key, if is_team { "Team" } else { "Project" }, s.layers.open[0], items, t.scaled(CHOICE), t, { what => In.Choose { what } })
     }
+    if s.layers.open.len() > 0 && s.menu is .Some(menu) && menu is .Place | .Branch | .Model { .. } | .Cli { .. } { draw_rows(mut v, key, s, menu, t) }
     kit.tooltip(mut v, s.layers, t)
 }
 
@@ -72,6 +73,7 @@ priv fn draw_part(mut v: ui.View<In>, s: Screen, part: Part, t: kit.Theme) {
                 if link.value.last_sync_error is .Some(why) { draw_note(mut v, "failed", why, t, .RedText) }
             }
         }
+        .Agents => draw_agents(mut v, s, t)
         .Review => kit.group(mut v, "review", kit.GroupLook { title: "Pull request review", icon: "eye" }, t) { mut v =>
             kit.toggle(mut v, "on", "Review pull requests on this board", kit.ToggleLook { on: s.draft.is_review }, t, .Review)
             draw_note(mut v, "note", if s.draft.is_review { REVIEWED } else { NOT_REVIEWED }, t)
@@ -145,6 +147,10 @@ priv fn draw_captain(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
             v.text("words-are", "Instructions for this board's captain", t.words(mut v, .Body, .TextDim))
             s.text.draw_plain("words", s.slot, 4, t, mut v, .Focus)
             draw_note(mut v, "reads", if f.kind is .Day { "Without any, those for a day's board in Settings count." } else { "Added to the global instructions in Settings." }, t)
+            if !(f.kind is .Day) {
+                kit.rule(mut v, "line", t)
+                draw_starts(mut v, s.draft.agents, t)
+            }
         }
         return
     }
