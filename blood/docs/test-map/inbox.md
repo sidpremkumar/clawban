@@ -12,7 +12,7 @@
 | `mac/src/screens/inbox/tests.rs` `an_answer_a_minion_waits_for_is_a_dry_run` | later: step 8: the window: a message that goes outside says when nothing was sent |
 | `mac/src/screens/inbox/tests.rs` `discussing_an_item_is_a_dry_run` | later: step 8: the window: a message that goes outside says when nothing was sent |
 | `mac/src/screens/inbox/tests.rs` `what_is_typed_stays_while_something_else_changes` | `screens/inbox/inbox_tests.blood` "an item is answered with an option or in own words, once, and the words stay when they weren't sent" |
-| `mac/src/screens/inbox/tests.rs` `the_inbox_has_the_message_board_as_its_second_page` | later: step 8: `screens.inbox`: the message board between the coordinators |
+| `mac/src/screens/inbox/tests.rs` `the_inbox_has_the_message_board_as_its_second_page` | `screens/inbox/crew_tests.blood` "the message board shows who told whom, about which mission, and says when there is nothing" |
 | `mac/src/screens/inbox/tests.rs` `tab_reaches_every_control` | `screens/inbox/inbox_tests.blood` "Tab reaches every control, and what is typed stays while its form is out of sight" |
 | `mac/src/screens/inbox/tests.rs` `the_tray_opens_with_the_keyboard_and_only_over_the_captains_chat` | later: step 8: the window: the tray stands over the captain's chat and no other |
 | `mac/src/screens/inbox/tests.rs` `a_board_with_nothing_in_its_inbox_has_no_tray` | `screens/inbox/inbox_tests.blood` "the tab has the agents that wait, then the minion's items, the newest first and those with the captain last" |
