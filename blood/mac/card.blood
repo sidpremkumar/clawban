@@ -14,6 +14,8 @@ struct CardHere {
     page: Option<(data.CardPage, u64)> = .None
     /// Those that the engine sent for whatever is on show, such as the inbox: it doesn't send one again because the card opens too.
     known: Vec<(data.CardPage, u64)> = []
+    /// A sheet that opens once the page of its card is there, as that needn't be on show.
+    sheet: Option<(screens.card.SheetFor, base.Id<base.of.Card>)> = .None
     /// The card that a link leads to, once its board is on show.
     next: Option<base.Id<base.of.Card>> = .None
     /// Which pages the screen has, and how many there were.
@@ -99,7 +101,8 @@ priv fn Mac.heed_pages(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
                 a.window.card.next = .Some(card)
                 a.window.cards.find = .Some(card)
             }
-            .Closed => a.ask_page(mut cmds) { mut s, mut asked => s.to_menu(mut asked) }
+            .Closed => if a.window.card.on.is_some() { a.ask_page(mut cmds) { mut s, mut asked => s.to_menu(mut asked) } }
+                else { a.ask_cards(mut cmds) { mut w, mut asked => w.cards.screen.take_keys(mut asked) } }
         }
     }
     if later != "" { a.not_yet(later, mut cmds) }
@@ -122,7 +125,8 @@ fn Window.heed_page(mut w: Window, out: screens.card.Out) -> str {
             .Look => return "Looking at an agent at once"
             .Labels | .LinkIssue => ()
         }
-        .Reveal { .. } => return "Showing a folder in the Finder"
+        // A folder is only shown there, never opened.
+        .Reveal { path } => w.chats.asks.push(.OpenMedia { path: path.clone() })
         // Its address, like that of a page an agent named, comes from outside: nothing but a web address opens.
         .OpenIssue { url, .. } | .Page { url } | .Pull { url } => w.open_web(url)
         .Show(card) => {
@@ -139,9 +143,20 @@ fn Window.heed_page(mut w: Window, out: screens.card.Out) -> str {
     ""
 }
 
+priv fn CardHere.page_of(c: CardHere, card: base.Id<base.of.Card>) -> Option<(data.CardPage, u64)> {
+    if c.page is .Some(page) && page.0.card.id == card { return .Some(page.clone()) }
+    c.known.find({ it => it.0.card.id == card })
+}
+
+/// Opens a sheet of a card that may not be on show. A page of it that nobody reads any more may be old, so it is read again.
+fn Window.wants_sheet(mut w: Window, which: screens.card.SheetFor, card: base.Id<base.of.Card>) {
+    if !w.reads.contains(.Card(card)) { w.card.known.retain { it => it.0.card.id != card } }
+    w.card.sheet = .Some((which, card))
+}
+
 priv fn Mac.open_sheet(mut a: Mac, which: screens.card.SheetFor, card: base.Id<base.of.Card>, mut cmds: ui.Cmds<Msg>) {
-    let (.Some((page, _)), .Some((board, _))) = (a.window.card.page.clone(), a.window.page.clone()) else { return }
-    if page.card.id != card { return }
+    let (.Some((page, _)), .Some((board, _))) = (a.window.card.page_of(card), a.window.page.clone()) else { return }
+    if page.card.board_id != board.board.id { return }
     a.ask_sheets(mut cmds) { mut s, mut asked => s.open(which, page, board, mut asked) }
 }
 
@@ -194,7 +209,10 @@ fn Mac.card_came(mut a: Mac, came: Came, mut cmds: ui.Cmds<Msg>) {
             a.window.card.known.push((one.clone(), it.revision))
             if a.window.card.on == .Some(one.card.id) { a.window.card.page = .Some((one.clone(), it.revision)) }
         }
-    } else if a.window.card.on is .Some(card) && read == .Card(card) && why == data.CARD_GONE { a.window.close_card(true) }
+    } else {
+        if a.window.card.sheet is .Some((_, card)) && read == .Card(card) { a.window.card.sheet = .None }
+        if a.window.card.on is .Some(card) && read == .Card(card) && why == data.CARD_GONE { a.window.close_card(true) }
+    }
     if !a.window.card.asks.contains(read) { return }
     a.window.card.asks.retain { one => one != read }
     match read {
@@ -211,6 +229,13 @@ fn Mac.card_came(mut a: Mac, came: Came, mut cmds: ui.Cmds<Msg>) {
 fn Mac.show_page(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     // Somebody opened the panel, or another board is on show.
     if a.window.card.on.is_some() && !a.window.panel.covered { a.window.close_card() }
+    if a.window.card.sheet is .Some((which, card)) {
+        if a.window.cards.screen.on_show().is_none() { a.window.card.sheet = .None }
+        else if a.window.card.page_of(card).is_some() {
+            a.window.card.sheet = .None
+            a.open_sheet(which, card, mut cmds)
+        }
+    }
     a.window.card.screen.now = a.window.side.now
     a.window.card.screen.zone = a.window.cards.zone
     a.window.card.sheets.now = a.window.side.now
@@ -241,6 +266,7 @@ fn Window.leaves_card(mut w: Window) {
 fn Window.card_reads(w: Window) -> Vec<data.Read> {
     let out: Vec<data.Read> = [one.clone() for one in w.card.asks]
     if w.card.on is .Some(card) { out.push(.Card(card)) }
+    if w.card.sheet is .Some((_, card)) && w.card.on != .Some(card) { out.push(.Card(card)) }
     out
 }
 

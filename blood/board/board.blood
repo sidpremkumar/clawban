@@ -2,9 +2,34 @@
 /// done waits in `asks`, and what the user did in `outs`.
 namespace board
 
-/// Something pressed on a card besides the card itself.
+/// Something pressed on a card besides the card itself, or picked in its menu.
 @derive(Copy, Eq, Show)
-pub enum Press { Start, Answer, Chat, OpenApp, Pulls }
+pub enum Press {
+    Start, Answer, Chat, OpenApp, Pulls
+    /// The page of its issue, or the card it is part of.
+    Issue, Parent
+    CopyIssue, LinkIssue
+    /// Its only pull request, on GitHub whatever the settings say; or that one's address.
+    PullOnGitHub, CopyPull
+    /// The labels of its pull requests, or another thread for it.
+    Labels, Thread
+    /// Turns it on, or off again.
+    HandsOff
+    /// Files its agent away, or brings it back.
+    Settle
+    /// It isn't the user's turn after all.
+    Dismiss
+    /// Its name goes into the message that the user writes.
+    Mention
+}
+
+/// Where a session comes from that gets a card in a column: a new one, or one of T3's or Rex's.
+@derive(Copy, Eq, Show)
+pub enum Session { New, T3, Rex }
+
+/// What the menus offer besides what is on the board: the other boards by id and name, and where agents run on this one, first the
+/// one it starts them in.
+pub struct Around { pub boards: Vec<(str, str)> = [], pub apps: Vec<str> = [] }
 
 /// What someone did, for whoever keeps the cards. The board shows moves, names, priorities, colours and collapsing at once;
 /// the rest waits for new cards through `show`.
@@ -15,15 +40,18 @@ pub enum Out {
     Moved { card: str, column: str, at: u64 }
     Renamed { card: str, title: str }
     Prioritised { card: str, to: Priority }
+    ToBoard { card: str, board: str }
     Deleted { card: str }
     /// A new card's title, typed at the end of a column.
     Added { column: str, title: str }
     ColumnMoved { column: str, at: u64 }
     ColumnRenamed { column: str, name: str }
-    Coloured { column: str, to: kit.Srgb }
+    /// Without a colour it has its usual one again.
+    Coloured { column: str, to: Option<kit.Srgb> }
     Collapsed { column: str, is: bool }
     /// Issues from Linear are to come into this column.
     Imports { column: str }
+    Sessions { column: str, what: Session }
     /// A click beside the columns, while something is open that it closes: see `Board.closes`.
     Beside
 }
@@ -51,6 +79,8 @@ pub enum In {
     Across { what: kit.ScrollIn }
     Landed { attempt: u64 }
     Pressed { at: Slot, what: Press }
+    /// With the Command key.
+    Named { at: Slot }
     /// From a menu, about the card or column with this id: new cards may have come while the menu was open.
     Picked { id: str, what: Pick }
     Rename { on: Part }
@@ -67,15 +97,19 @@ pub enum Pick {
     Rename
     /// To the end of another column.
     MoveTo { column: str }
+    ToBoard { board: str }
     Top
     Bottom
     Rank { to: Priority }
     Press { what: Press }
     Delete
     Add
+    Import
+    Session { what: Session }
     Left
     Right
     Paint { to: kit.Srgb }
+    Unpaint
     Collapse { is: bool }
 }
 
@@ -101,6 +135,7 @@ pub struct Board {
     pub bars: kit.Bars = .WhenScrolling
     /// A click beside the columns closes something of the window's.
     pub closes: bool = false
+    pub around: Around = Around {}
     /// Where the pointer went down beside the columns.
     beside: Option<Pt> = .None
     pub asks: Vec<Ask> = []
@@ -682,6 +717,7 @@ priv fn Board.picked(mut b: Board, id: str, what: Pick, mut cmds: ui.Cmds<In>) {
                 b.outs.push(.Prioritised { card: id.clone(), to })
             }
             .Press { what: button } => b.outs.push(.Pressed { card: id.clone(), what: button })
+            .ToBoard { board } => b.outs.push(.ToBoard { card: id.clone(), board: board.clone() })
             .Delete => b.outs.push(.Deleted { card: id.clone() })
             _ => {}
         }
@@ -696,8 +732,12 @@ priv fn Board.picked(mut b: Board, id: str, what: Pick, mut cmds: ui.Cmds<In>) {
         .Right => if col + 1 < b.cols.len() { b.send(held, Slot { col: col + 1, ix: 0 }, mut cmds) }
         .Paint { to } => {
             b.cols[col].color = to
-            b.outs.push(.Coloured { column: id.clone(), to })
+            b.outs.push(.Coloured { column: id.clone(), to: .Some(to) })
         }
+        // Which one that is only the keeper knows.
+        .Unpaint => b.outs.push(.Coloured { column: id.clone(), to: .None })
+        .Import => b.outs.push(.Imports { column: id.clone() })
+        .Session { what } => b.outs.push(.Sessions { column: id.clone(), what })
         .Collapse { is } => b.collapse(col, is)
         _ => {}
     }
@@ -755,6 +795,7 @@ pub fn Board.on(mut b: Board, move input: In, mut cmds: ui.Cmds<In>) {
         .Across { what } => b.across.on(what, mut cmds, { in_ => .Across { what: in_ } })
         .Landed { attempt } => if b.drag is .Landing { attempt: current, .. } && current == attempt { b.settle() }
         .Pressed { at, what } => if b.has_card(at) { b.outs.push(.Pressed { card: b.cols[at.col].cards[at.ix].id.clone(), what }) }
+        .Named { at } => if b.is_free() && b.has_card(at) { b.outs.push(.Pressed { card: b.cols[at.col].cards[at.ix].id.clone(), what: .Mention }) }
         .Picked { id, what } => b.picked(id, what, mut cmds)
         .Rename { on } => if b.is_free() && b.has(on) { b.rename(on, mut cmds) }
         .Collapse { col, is } => if b.is_free() && col < b.cols.len() { b.collapse(col, is) }

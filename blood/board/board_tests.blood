@@ -570,22 +570,22 @@ test "a card's menu and a column's do what they say, and only what they can" {
     let lines = r.a.b.card_menu<In>(at, { what => what.clone() }).lines()
     for words in ["Rename", "Move to", "Column b", "Bottom of Column", "Priority", "Urgent", "Delete"] { assert lines.contains(words) }
     // Nothing for an agent on a card that has none.
-    assert !lines.contains("Start Agent") && !lines.contains("Open Chat") && !lines.contains("Pull Request")
+    assert lines.contains("Start Agent in T3") && !lines.contains("Open Chat") && !lines.contains("Open in T3") && !lines.contains("Open PR #3")
     r.a.b.cols[0].cards[1].agent = .Waiting { asks: "Needs an answer", detail: "" }
     r.a.b.cols[0].cards[1].pulls = [Pull { number: 3 }]
     let lines = r.a.b.card_menu<In>(Slot { col: 0, ix: 1 }, { what => what.clone() }).lines()
-    for words in ["Answer", "Open Chat", "Open in T3", "Open Pull Request"] { assert lines.contains(words) }
+    for words in ["Answer", "Open Chat", "Open in T3", "Open PR #3"] { assert lines.contains(words) }
     // One that is only starting has no chat and no thread yet.
     r.a.b.cols[0].cards[1].agent = .Starting
     let lines = r.a.b.card_menu<In>(Slot { col: 0, ix: 1 }, { what => what.clone() }).lines()
-    assert lines.contains("Open Pull Request") && !lines.contains("Open Chat") && !lines.contains("Open in T3") && !lines.contains("Start Agent")
+    assert lines.contains("Open PR #3") && !lines.contains("Open Chat") && !lines.contains("Open in T3") && !lines.contains("Start Agent in T3")
     r.tell(.Picked { id: "a0", what: .MoveTo { column: "b" } })
     assert r.ids(1) == "b0 b1 a0 " && r.outs() == [Out.Moved { card: "a0", column: "b", at: 2 }]
     r.tell(.Landed { attempt: 1 })
     r.stands_well()
     for (id, what) in [("a1", Pick.Rank { to: .High }), ("a1", .Delete), ("a", .Paint { to: kit.white(1.0) }), ("a", .Right)] { r.tell(.Picked { id: id.clone(), what: what.clone() }) }
     assert r.outs() == [
-        Out.Prioritised { card: "a1", to: .High }, .Deleted { card: "a1" }, .Coloured { column: "a", to: kit.white(1.0) }, .ColumnMoved { column: "a", at: 1 }
+        Out.Prioritised { card: "a1", to: .High }, .Deleted { card: "a1" }, .Coloured { column: "a", to: .Some(kit.white(1.0)) }, .ColumnMoved { column: "a", at: 1 }
     ]
     let lines = r.a.b.column_menu<In>(0, { what => what.clone() }).lines()
     for words in ["Add Card", "Rename", "Color", "Teal", "Move Left", "Move Right", "Collapse Column"] { assert lines.contains(words) }

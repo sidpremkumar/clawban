@@ -12,6 +12,9 @@ pub struct Site {
     pub theme: kit.Theme
 }
 
+/// Of an agent that finished without a pull request, for who wonders what to do about it.
+priv const YOUR_TURN: str = "The agent finished without opening a pull request and nothing is running, so the next step is yours. This goes away when you reply, when a pull request opens or when the card is done. Nothing left to do? Settle the agent in the card's menu."
+
 priv fn is_closed(role: data.ColumnRole) -> bool { role is .Done | .Canceled }
 priv fn role_of(page: data.BoardPage, card: data.CardRow) -> data.ColumnRole {
     for c in page.board.columns { if c.value.id == card.column { return c.value.role } }
@@ -50,6 +53,8 @@ pub fn columns(page: data.BoardPage, site: Site) -> Vec<board.Column> {
 
 priv fn card(page: data.BoardPage, row: data.CardRow, names: Map<str, str>, site: Site) -> board.Card {
     let (closed, starts) = (is_closed(role_of(page, row)), page.starting.contains(row.id))
+    let in_rex = if row.runtime is .Some(runs) { runs == .Rex } else { page.board.rex.is_some() }
+    let asks: Option<data.Needs> = if starts { .None } else { row.asks(site.now.at) }
     board.Card {
         id: row.id.text(), title: row.title.clone(), issue: row.issue.clone() ?? "", hands_off: row.hands_off, labels: row.labels.clone()
         who: if row.assignee is .Some(who) { .Some(board.Person { name: who.name.clone(), you: who.is_you }) } else { .None }
@@ -57,9 +62,13 @@ priv fn card(page: data.BoardPage, row: data.CardRow, names: Map<str, str>, site
         due: if row.due is .Some(day) { .Some(board.Due { text: day.due_words(site.now.at, site.now.zone), late: !closed && day.is_late(site.now.at, site.now.zone) }) } else { .None }
         parent: if row.parent is .Some(whole) { names.get_cloned_str(whole.text()) ?? "" } else { "" }
         subtasks: if row.subtasks.len() == 2 { .Some(board.Subtasks { done: row.subtasks[0].to_u64(), all: row.subtasks[1].to_u64() }) } else { .None }
-        agent: agent(page, row, closed, site.now), settled: if row.agent.is_some() && row.agent != .Some(.Missing) { .Some(row.settled) } else { .None }
+        agent: agent(page, row, closed, site.now), settled: if row.agent.is_some() && row.agent != .Some(.Missing) && !(in_rex && row.settled) { .Some(row.settled) } else { .None }
         stuck: if row.stuck is .Some(guard) && !starts { guard.badge() } else { "" }, stuck_by: if row.stuck is .Some(guard) && !starts { guard.summary.clone() ?? "" } else { "" }, pulls: [pull(p) for p in row.pulls]
         mission: if row.mission is .Some(id) { id.text() } else { "" }
+        in_rex, chats: row.can_chat, your_turn: asks is .Some(.Review | .Look), has_place: row.agent.is_some() || has_workspace(page.board)
+        parent_id: if row.parent is .Some(whole) && names.get_cloned_str(whole.text()).is_some() { whole.text() } else { "" }
+        // The face has room for two lines of it.
+        help: match asks { .Some(.Failed) => row.failure.clone() ?? "", .Some(.Answer) => row.says.clone() ?? "", .Some(_) => YOUR_TURN.clone(), .None => "" }
     }
 }
 
