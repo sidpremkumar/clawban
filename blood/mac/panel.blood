@@ -104,8 +104,8 @@ fn Window.heed_panel(mut w: Window) -> str {
             .Menu { which, x, y } => w.chats.asks.push(.Menu { win: .Main, x, y, menu: w.panel.menu(which, { move what => Msg.Panel { what: move what } }) })
             .Say { text } => w.chats.asks.push(.Say { text: text.clone() })
             .CopyLink(board) => w.chats.asks.push(.Copy { text: "clawban://board/${board.text()}" })
+            .Settings(board) => w.board_prefs.to = .Some(board)
             .CopyDebug(board) => w.debug = .Some(board)
-            .Settings(_) => later = "Board settings"
             .ShowCard(card) => {
                 w.open_card(card)
                 w.cards.find = .Some(card)

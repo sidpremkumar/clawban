@@ -136,6 +136,7 @@ pub fn Screen.leave(mut s: Screen) {
     let empty = board.Board.new(s.board.at, [])
     empty.bars = s.board.bars
     empty.tint = s.board.tint
+    empty.loud = s.board.loud
     empty.less_motion = s.board.less_motion
     s.board = move empty
 }
@@ -159,6 +160,8 @@ pub fn Screen.close_lists(mut s: Screen) {
 /// Shows the page again, as another minute or another theme wants.
 pub fn Screen.again(mut s: Screen, mut cmds: ui.Cmds<In>) {
     let .Some(page) = s.page else { return }
+    s.board.tint = s.site.look.status_colors
+    s.board.loud = s.site.look.loud_working_cards
     s.board.show(board.narrowed(s.with_settling(page, s.site), s.filter))
     fill_next(mut s.next, page, s.inbox, s.is_syncing(), s.site)
     s.bar.title = page.board.name.clone()

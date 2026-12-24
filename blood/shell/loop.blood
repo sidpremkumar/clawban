@@ -373,6 +373,7 @@ fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.S
             .OpenWeb { url } => Native.open_web(std.bytes.of_str(url))
             .OpenFirst { apps, url } => if !opens_first(apps, { app => Native.open_app(std.bytes.of_str(app)) }) { Native.open_web(std.bytes.of_str(url)) }
             .OpenIn { app, page, opened, missing } => l.send(if is_for(app, page) && Native.open_in(if app == .T3 { 1 } else { 2 }, std.bytes.of_str(page)) == 1 { opened } else { missing })
+            .Lacks { url, missing } => if Native.takes(std.bytes.of_str(url)) == 0 { l.send(missing) }
             .PickFolder { win } => { if l.host_of(win) is .Some(host) { Native.pick(host, 0) } }
             .PickFiles { win } => { if l.host_of(win) is .Some(host) { Native.pick(host, 1) } }
             .PickPicture { win } => { if l.host_of(win) is .Some(host) { Native.pick(host, 2) } }
