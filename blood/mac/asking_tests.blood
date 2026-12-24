@@ -75,12 +75,13 @@ test "after a look that failed, as without a network, and after a long sleep the
             assert r.new_looks().is_empty()
         }
         // The Mac sleeps, and wakes for a moment now and then with its display off.
-        for n in [200i64, 300] {
-            r.hear(.Now { at: base.Moment { ms: n * 60_000 }, is_dark: true })
+        r.hear(.Chat { it: .Seen { seen: false } })
+        for n in [200i64, 300, 700] {
+            r.minutes(n)
             assert r.new_looks().is_empty()
         }
         // After those hours there is one look, and not one for each five minutes.
-        r.minutes(700)
+        r.hear(.Chat { it: .Seen { seen: true } })
         let second = r.new_looks()
         assert second.len() == 1
         r.came(.Ended { n: second[0], how: how.clone() })
@@ -144,9 +145,10 @@ test "when the Mac wakes before its network is back, the services are asked once
     r.hear(.Front { is: true })
     r.came(.Joined)
     r.finds(.Works)
-    r.hear(.Now { at: base.Moment { ms: 200 * 60_000 }, is_dark: true })
-    assert r.new_looks().is_empty()
+    r.hear(.Chat { it: .Seen { seen: false } })
     r.minutes(300)
+    assert r.new_looks().is_empty()
+    r.hear(.Chat { it: .Seen { seen: true } })
     r.finds(.Refused)
     assert r.new_looks().is_empty()
     r.minutes(301)
