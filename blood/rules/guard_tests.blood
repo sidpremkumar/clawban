@@ -210,7 +210,8 @@ test "while Rex is turned off the place of the quick task says whether it goes t
         let w: data.Workspace = shared_garden()
         if board_in_rex { w.boards[0].value.rex = .Some(json.keep(a_rex_folder("trail", false))) } else { w.boards[0].value.t3 = .Some(json.keep(a_folder("trail", false))) }
         let place: data.CardEdit = if card_in_rex { .Rex(.Some(a_rex_folder("shed", false))) } else { .T3(.Some(a_folder("p-2", false))) }
-        assert run(mut w, a_task([place], .None, .None), .User) == (if card_in_rex { off.clone() } else { "" })
+        let why: str = run(mut w, a_task([place], .None, .None), .User)
+        assert if card_in_rex { why == off } else { why == "" }
     }
 }
 

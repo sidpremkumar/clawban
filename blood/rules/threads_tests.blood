@@ -215,11 +215,15 @@ test "a quick task's card has the place and the labels it was given, and the boa
 test "with one thing that a quick task doesn't take there is no card, no agent, and the board remembers no project" {
     let (t3, rex): (data.CardEdit, data.CardEdit) = (.T3(.Some(a_place("p-2"))), .Rex(.Some(a_rex_folder("shed", false))))
     let others: Vec<data.CardEdit> = [.Title("T"), .Notes("N"), .Priority(1), .Due(.None), .Labels(["a"]), .Mission(.None), .TitleFollowsThread(false), .T3(.None), .Rex(.None), t3.clone(), rex.clone(), .PrLabels(.None)]
+    let settings: data.Settings = data.Settings {}
+    settings.rex.value.enabled = true
     for other in others {
         let w: data.Workspace = world()
         w.boards[0].value.t3 = .Some(json.keep(a_place("p-1")))
-        // `why_not` says so when anything changed.
-        assert why_not(mut w, a_task([.PrLabels(.Some(["bug"])), t3.clone(), other.clone()], .None, .None), saw([])) == "A new session takes one place to work and the labels of its pull requests, and nothing else."
+        let before: data.Workspace = w.clone()
+        let task: data.Command = a_task([.PrLabels(.Some(["bug"])), t3.clone(), other.clone()], .None, .None)
+        let why: str = try { let _ = with_issues(mut w, task, saw([]), settings)?; "" } catch { data.Refused { why: said, .. } => said }
+        assert why == "A new session takes one place to work and the labels of its pull requests, and nothing else." && w == before
     }
     for (place, runtime) in [(t3, data.Runtime.Rex), (rex, .T3)] {
         let w: data.Workspace = world()

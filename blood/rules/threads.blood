@@ -53,10 +53,10 @@ priv fn quick_task(
 
     let column: base.Id<base.of.Column> = column_among(boards.boards[b].value, asked, [.InProgress, .Todo])?
     let card: data.Card = new_card(boards, b, column, task_title(prompt), ticket, now)?
-    if own_id is .Some(id) {
+    if own_id is .Some(own) {
         if by != .User { fail no("Only the user's app chooses the id of a new card.") }
-        if boards.cards.any({ old => old.value.id == id }) { fail no_for("That card is there already.", card.title) }
-        card.id = id
+        if boards.cards.any({ old => old.value.id == own }) { fail no_for("That card is there already.", card.title) }
+        card.id = own
     }
     edit_card(mut card, edits, boards, by)?
     card.notes = prompt.clone()
