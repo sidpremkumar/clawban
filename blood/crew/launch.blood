@@ -34,8 +34,8 @@ pub fn card_launch(
     }
 
     if how.from_ticket && ticket.is_none() {
-        let .Some(issue) = issue_of(card) else { fail no("This card has no Linear issue to start from.") }
-        fail no("Couldn't fetch ${issue.identifier}: it hasn't been read from Linear. Nothing was started.")
+        let .Some(issue) = data.issue_of(card) else { fail no("This card has no Linear issue to start from.") }
+        fail no("Couldn't fetch ${issue.value.identifier}: it hasn't been read from Linear. Nothing was started.")
     }
 
     let place: Place = place_of(card, board, settings, how, runtime)?
@@ -129,14 +129,8 @@ priv fn title_of(card: data.Card, board: data.Board, in_t3: bool, can_ask: bool)
     if !in_t3 { return card.title.clone() }
     let follows: bool = card.title_follows_thread ?? false
     if follows && can_ask { return "" }
-    if issue_of(card) is .Some(issue) { if !follows { return data.with_mark("${issue.identifier} ${card.title}", board.name) } }
+    if data.issue_of(card) is .Some(issue) { if !follows { return data.with_mark("${issue.value.identifier} ${card.title}", board.name) } }
     data.with_mark(card.title, board.name)
-}
-
-/// The issue the card is about: the one it syncs with, else the one it was copied from.
-pub fn issue_of(card: data.Card) -> Option<data.IssueLink> {
-    if card.linear is .Some(link) { return .Some(link.value.clone()) }
-    if card.imported_from is .Some(link) { .Some(link.value.clone()) } else { .None }
 }
 
 /// The card's own branch. Linear links a branch to its issue when the name has the issue's id in it.
@@ -149,5 +143,5 @@ fn branch_for(card: data.Card) -> str {
     }
     if slug.ends_with("-") { slug = slug[..slug.len() - 1].clone() }
     if slug.len() > BRANCH_TITLE { slug = slug[..BRANCH_TITLE].clone() }
-    if issue_of(card) is .Some(issue) { "clawban/${std.text.lower(issue.identifier)}-$slug" } else { "clawban/$slug-${std.text.lower(card.id.text())[..4]}" }
+    if data.issue_of(card) is .Some(issue) { "clawban/${std.text.lower(issue.value.identifier)}-$slug" } else { "clawban/$slug-${std.text.lower(card.id.text())[..4]}" }
 }

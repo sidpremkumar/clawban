@@ -69,6 +69,7 @@ fn Window.show_missions(mut w: Window) {
 
 /// Lets the missions do something, and passes on what they want of the keyboard and the clock.
 fn Mac.on_missions(mut a: Mac, move what: screens.missions.In, mut cmds: ui.Cmds<Msg>) {
+    if what is .Tab { .. } { a.window.led.went = true }
     kit.give(move what, mut cmds, { move what => Msg.Missions { what: move what } }) { move what, mut asked => a.window.missions.screen.on(move what, mut asked) }
 }
 

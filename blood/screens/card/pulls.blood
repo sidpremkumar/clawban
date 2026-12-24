@@ -133,7 +133,7 @@ fn draw_pulls(mut v: ui.View<In>, p: Pulls, now: base.Moment, t: kit.Theme) {
         }
         return
     }
-    let several = p.all.any({ one => screens.pulls.repo_of(one) != screens.pulls.repo_of(p.all[0]) })
+    let several = p.all.any({ one => data.pull_repo(one.url) != data.pull_repo(p.all[0].url) })
     let tall = std.num.min(p.list.total(), t.scaled(if p.wide { MOST_WIDE } else { MOST }))
     v.stack("place", ui.Box { h: kit.pt(tall) }) { mut v =>
         kit.scroll(mut v, "list", "Pull requests", p.list, kit.ScrollLook { inside: p.list.can_move() }, t, { what => In.Pulls { what: .List { what } } }) { mut v, i => draw_pull(mut v, p.found[i], p.copied.is_on(p.found[i].url), several, now, t) }

@@ -17,9 +17,7 @@ fn Window.follows_t3(w: Window) -> bool { w.is_open && w.is_seen && w.stand is .
 fn Window.follow_theme(mut w: Window, mut cmds: ui.Cmds<Msg>) {
     if w.themes.rests || !w.follows_t3() { return }
     w.themes.rests = true
-    w.count += 1
-    w.themes.asked = .Some(w.count)
-    w.orders.push(.Fresh { n: w.count, read: .Theme { picks: w.prefs.is_open() } })
+    w.themes.asked = .Some(w.asks_anew(.Theme { picks: w.prefs.is_open() }))
     cmds.after(std.time.millis(THEME_MS), .Theme)
 }
 

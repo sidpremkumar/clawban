@@ -140,7 +140,7 @@ fn List.relist(mut s: List) {
     }
     for i in visible(s.all, s.filter, s.query.value) {
         let repo = screens.pulls.repo_of(s.all[i].pull)
-        if groups.view_of().find_index({ one => one.0 == repo }) is .Some(g) { groups[g].1.push(i) } else { groups.push((repo, [i])) }
+        if groups.view_of().find_index({ one => std.text.eq_ignore_ascii_case(one.0, repo) }) is .Some(g) { groups[g].1.push(i) } else { groups.push((repo, [i])) }
     }
     let top = s.list.first()
     s.lines = []
