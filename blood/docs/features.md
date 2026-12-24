@@ -41,8 +41,8 @@ line here is open**, that is until every line says "merged".
 | The captain's panel: starting, replacing and picking a captain, and how full its chat is | 8 | 3c | merged | – |
 | The captain's chat: messages that wait, and links that open | 8 | 3b | merged | 400 / 150, with the next one |
 | The captain's chat: sending pasted pictures | 8 | 3b; the engine's part 6c | merged | |
-| The captain's chat: its model | 8 | 3c | not begun | with the line above |
-| Skills after a slash in a chat | 8 | 6e | in PR #680 | – |
+| The captain's chat: its model | 8 | 3c | in PR #684 | 230 / 70 |
+| Skills after a slash in a chat | 8 | 6e | merged | – |
 | What an "@" lists in a chat, and links to pull requests and issues in messages | 8 | 6e | not begun | 200 / 150 |
 | Attached files in a chat | 8 | 6e | not begun | 300 / 150 |
 | Notes for a coordinator that go with a message | 8 | 6e | not begun | 100 / 60 |
@@ -75,7 +75,7 @@ line here is open**, that is until every line says "merged".
 | The card's page: its agent with the main button, and its pull requests | 8 | 3c | merged | |
 | The card's page: starting an agent | 8 | 3c | merged | |
 | The card's sheets for labels and for its thread | 8 | 3c | merged | |
-| The card's sheet for a ticket in Linear | 8 | 3c | in PR #686 | 230 / 165 |
+| The card's sheet for a ticket in Linear | 8 | 3c | merged | 230 / 165 |
 | The rows to pick a model from, for every screen that asks for one | 8 | 3c | merged | – |
 | The rows to pick a project, a repository or a folder from | 8 | 6g | merged | 59 / 32 |
 | The rows to pick labels from | 8 | 3c | in PR #672 | 45 / 20 |
