@@ -359,6 +359,25 @@ static bool is_ours(id<NSDraggingInfo> drag) { return drag.draggingSource && (ha
 }
 @end
 
+// What is dropped anywhere on a chat goes to its box. The app draws the chat over a slot of its own for this; clicks and the wheel
+// pass through it, while AppKit finds it for a drag all the same.
+@interface DropZone : NSView
+@property (weak) Composer *box;
+@end
+@implementation DropZone
+- (NSView *)hitTest:(NSPoint)point { (void)point; return nil; }
+- (BOOL)isAccessibilityElement { return NO; }
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)drag {
+    // Other things, such as text, only go to the box itself.
+    bool files = has_files(drag.draggingPasteboard) || has_promised(drag.draggingPasteboard);
+    return files && self.box && !shell_slot_covered(self) ? [self.box draggingEntered:drag] : NSDragOperationNone;
+}
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)drag { return self.box.over ? [self.box draggingUpdated:drag] : NSDragOperationNone; }
+- (void)draggingExited:(id<NSDraggingInfo>)drag { if (self.box.over) [self.box draggingExited:drag]; }
+- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)drag { return self.box.over && [self.box prepareForDragOperation:drag]; }
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)drag { return self.box.over && [self.box performDragOperation:drag]; }
+@end
+
 // MARK: Boxes by window and slot
 
 static NSMapTable<NSWindow *, NSMutableDictionary<NSNumber *, Composer *> *> *g_boxes;
@@ -396,6 +415,9 @@ static NSRange range(NSString *s, uint64_t from, uint64_t to) {
     return NSMakeRange(start, walk(s, to, &at, &done) - start);
 }
 
+// The slot of a box's `DropZone` (`DROPS` in kit/composer).
+static const uint32_t ZONE = 1u << 31;
+
 void shell_composer_open(uint64_t host, uint32_t slot) {
     NSWindow *w = shell_window(host);
     if (!w || box(host, slot)) return;
@@ -413,6 +435,8 @@ void shell_composer_open(uint64_t host, uint32_t slot) {
     c.drops = [NSMutableArray new];
     c.undoes = [NSUndoManager new];
     c.verticallyResizable = YES;
+    // Else it stays as high as it was made, and a box of one line shows a scroll bar.
+    c.minSize = NSZeroSize;
     c.autoresizingMask = NSViewWidthSizable;
     c.maxSize = NSMakeSize(CGFLOAT_MAX, CGFLOAT_MAX);
     c.textContainer.widthTracksTextView = YES;
@@ -430,11 +454,15 @@ void shell_composer_open(uint64_t host, uint32_t slot) {
     scroll.documentView = c;
     [g_boxes objectForKey:w][@(slot)] = c;
     shell_slot_put(host, slot, scroll);
+    DropZone *zone = [DropZone new];
+    zone.box = c;
+    [zone registerForDraggedTypes:[@[NSPasteboardTypeFileURL] arrayByAddingObjectsFromArray:NSFilePromiseReceiver.readableDraggedTypes]];
+    shell_slot_put(host, slot | ZONE, zone);
 }
 
 void shell_composer_close(uint64_t host, uint32_t slot) {
     if (!box(host, slot)) return;
-    shell_slot_put(host, slot, nil);
+    shell_slot_put(host, slot, nil), shell_slot_put(host, slot | ZONE, nil);
     [[g_boxes objectForKey:shell_window(host)] removeObjectForKey:@(slot)];
 }
 

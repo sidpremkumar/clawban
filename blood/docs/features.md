@@ -128,7 +128,7 @@ line here is open**, that is until every line says "merged".
 | One list says which addresses are Linear's, for the window and the engine | 8 | 6g | in PR #NEXT | – |
 | Settings: whether macOS lets Clawban notify, asking for it, and a test notification | 8 | 6f | not begun: B | – |
 | The board in the app's window: its cards as the engine has them, and what the user does with them goes to the engine | 8 | 3b | merged | – |
-| The other screens in the app's window: the Bridge, Missions and Settings | 8 | 3b | being built: the Bridge and Missions are merged, Settings is in PR #700 | – |
+| The other screens in the app's window: the Bridge, Missions and Settings | 8 | 3b | merged | – |
 | A card's page in the app's window, in the panel's place, with its sheets | 8 | 3c | merged | 510 / 510 |
 | Why a card stays in its column, and where it goes next | 8 | 3c | merged | 90 / – |
 | Days in words, such as "Tomorrow" and "5m ago" | 8 | 3c | merged | 50 / – |
@@ -155,7 +155,7 @@ line here is open**, that is until every line says "merged".
 | What the window asks for while it hears an answer goes out at once. Now it waits for the next event, so after Refresh the list of all pull requests stays on "Reading the pull requests" until then | 8 | 3b, in the next PR | being built | – |
 | Why GitHub is silent, in the list of pull requests | 8 | 6d | merged | 20 / – |
 | A pull request's link that is pasted names its card, also from the menu bar | 8 | 6f, with search | merged | 85 / 170 |
-| Times on screen are renewed every minute, but not in a hidden window | 8 | 3b | not begun | 15 / – |
+| Times on screen are renewed every minute, but not in a hidden window | 8 | 3b | being built | 15 / – |
 | The captain's panel comes back as it was left, and what closes or covers it | 8 | 3b | being built | 150 / – |
 | `--demo`: made-up boards in a folder of their own, never in the folder of the installed app | 8 | 6a, with the program | in PR #NNN | 136 / – |
 | The first board of a new user, with its two hints | 6 | 6a | in PR #NNN | – |
@@ -208,7 +208,18 @@ line here is open**, that is until every line says "merged".
 | The menu bar item with its popover | 8 | 6e | merged | 180 / 50 |
 | Where a `clawban://` link and Back and Forward lead | 8 | 6c | merged | 120 / 40 |
 | A `clawban://` link to a mission opens it on its board | 8 | 6g | in PR #738 | – |
-| The length and the still picture of a video in a chat | 8 | 3b | not begun | 80 / 25 |
+| The length and the still picture of a video in a chat | 8 | 3b | being built | 80 / 25 |
+| A: Files dropped anywhere on a chat go with the message, not only on its box, and the whole chat says so while they are over it | 8 | 3b | being built | 60 / 40 |
+| A: The mouse's own back and forward buttons do what Back and Forward do | 8 | 3b | being built | 25 / 15 |
+| A: Beside a pull request's page its chat takes only its own width. Now it gets half the room, with an empty strip on its right | 8 | 3b | being built | 5 / 15 |
+| B: A file or picture that goes with a message shows what it is, a picture or a video opens when it is pressed, and has a button of its own that takes it out again. Now a press takes it out | 8 | 3b | being built | 60 / 30 |
+| B: An empty comment box shows no scroll bar | 8 | 3b | being built | 2 / 5 |
+| B: Beside a page, the counts over the list of pull requests stay on one line | 8 | 3b | being built | 5 / 5 |
+| B: The first message of a chat beside a pull request keeps its distance from the line over it | 8 | 3b | being built | 3 / 5 |
+| A: QA with real windows and a real mouse: the buttons in the window's top bar answer, dragging the bar moves the window, and two presses on it do what the system's settings say | 12 | 3b | not begun | – |
+| B: QA with real windows: into full screen and back, minimized, and closed and opened again, with what was typed still there and the window's own buttons in their place | 12 | 3b | not begun | – |
+| A: QA with a real window: while another window covers it, a board's change and an answer in a chat both arrive without a touch | 12 | 3b | not begun | – |
+| B: That a web playlist named `.mov` asks no server is what macOS does by itself, and no doing of the app: look at those cases of `picture_tests.m` again when a new macOS changes it | 12 | 3b | not begun | – |
 | The texts for a bug report and for a chat's debug text | 8 | 6e | in review | 100 / 30 |
 | The log of pull request events for each coordinator, which a chat's debug text shows | 8 | 6e | in review | 60 / 20 |
 | The debug text also has how each chat's run stands and how full it is, Rex's panes and hooks, and the mates of missions (B) | 8 | 6e | not begun | – |

@@ -24,6 +24,8 @@ pub enum Out {
     Collapsed { column: str, is: bool }
     /// Issues from Linear are to come into this column.
     Imports { column: str }
+    /// A click with Command, while `Board.names`: the card is to be named in what the user writes.
+    Named { card: str }
     /// A click beside the columns, while something is open that it closes: see `Board.closes`.
     Beside
 }
@@ -37,7 +39,7 @@ pub enum Part { Card { at: Slot }, Header { col: u64 } }
 
 /// Everything the board hears, from its own views, menus and timers. Points are the window's.
 pub enum In {
-    Down { on: Part, x: f32, y: f32, clicks: u32 }
+    Down { on: Part, x: f32, y: f32, clicks: u32, cmd: bool = false }
     Context { on: Part, at: kit.MenuPress }
     Move { x: f32, y: f32, t_ns: u64 }
     Up
@@ -103,6 +105,10 @@ pub struct Board {
     pub bars: kit.Bars = .WhenScrolling
     /// A click beside the columns closes something of the window's.
     pub closes: bool = false
+    /// There is a message that a card can be named in.
+    pub names: bool = false
+    /// How far to the side it goes once the layout says how wide it is.
+    aims: Option<f32> = .None
     /// Where the pointer went down beside the columns.
     beside: Option<Pt> = .None
     pub asks: Vec<Ask> = []
@@ -176,6 +182,12 @@ pub fn Board.new(at: ui.Id, move cols: Vec<Column>) -> Board {
     let across = kit.Scroll.new(rows_across([width(c) for c in cols]), .Across)
     Board { at, cols: move cols, across: move across, lanes: move lanes, name: kit.NameEdit.new() }
 }
+
+/// How far it is scrolled to the side.
+pub fn Board.aside(b: Board) -> f32 { b.aims ?? b.across.offset() }
+
+/// Goes there, or as far as there are columns, with the next layout.
+pub fn Board.to_side(mut b: Board, x: f32) { b.aims = if x.is_finite() && x > 0.0 { .Some(x) } else { .None } }
 
 // New cards. Whatever is in hand, open or on screen is found again by its id.
 
@@ -707,9 +719,10 @@ priv fn Board.picked(mut b: Board, id: str, what: Pick, mut cmds: ui.Cmds<In>) {
 
 pub fn Board.on(mut b: Board, move input: In, mut cmds: ui.Cmds<In>) {
     match move input {
-        .Down { on, x, y, clicks } => {
+        .Down { on, x, y, clicks, cmd } => {
             let _ = b.is_free()
             if !b.has(on) { return }
+            if cmd && b.names { if on is .Card { at } { return b.outs.push(.Named { card: b.cols[at.col].cards[at.ix].id.clone() }) } }
             b.pointer = Pt { x, y }
             if on is .Header { .. } && clicks == 2 { return b.rename(on, mut cmds) }
             let held = held_of(on)

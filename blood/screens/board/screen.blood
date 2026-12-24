@@ -22,6 +22,8 @@ namespace screens.board
 /// Where the user wants to go that isn't on this screen.
 @derive(Eq) pub enum Goes {
     Card(base.Id<base.of.Card>)
+    /// The card is to be named in the message the user writes.
+    Mention(base.Id<base.of.Card>)
     /// The card that is open beside the board closes.
     NoCard
     /// Its agent's chat, or the app its agent runs in.
@@ -369,6 +371,7 @@ priv fn Screen.hears_board(mut s: Screen) {
             .ColumnRenamed { column, name } => s.edits_column(on, column, .Name(name.clone()))
             .Coloured { column, to } => s.edits_column(on, column, .Color(.Some(to.hex())))
             .Collapsed { column, is } => s.edits_column(on, column, .Collapsed(is))
+            .Named { card } => if base.Id.parse<base.of.Card>(card) is .Some(id) { s.outs.push(.Go(.Mention(id))) }
             .Beside => s.outs.push(.Go(.NoCard))
             .Imports { column } => s.outs.push(.Go(.ImportIssue(base.Id.parse<base.of.Column>(column))))
         }

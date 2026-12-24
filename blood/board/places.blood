@@ -107,6 +107,10 @@ pub fn Board.measured<Msg>(mut b: Board, w: ui.Scene<Msg>, now_ns: u64) -> bool 
     let .Some(area) = rect_of(w, b.at) else { return false }
     b.area = area
     let again = b.across.measured(w, b.at.child(ACROSS))
+    if std.mem.replace(mut b.aims, .None) is .Some(x) {
+        b.across.to(x)
+        again = true
+    }
     if b.fly(now_ns) { again = true }
     if b.settle_swing(now_ns) { again = true }
     for i in 0..b.cols.len() {
