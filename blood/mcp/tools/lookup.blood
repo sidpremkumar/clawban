@@ -3,6 +3,20 @@
 /// A caller that is held to its board never hears what another one is called: it is refused before anything is looked up there.
 namespace mcp.tools
 
+const OTHER_CARD: str = "Access denied: a card agent can only access its own card."
+const AUTO_MOVE: str = "Card agents cannot change `auto_move`."
+const IMAGE_PATH: str = "`image_path` is restricted to interactive callers."
+priv fn off_board(role: str) -> str { "Access denied: this $role caller is scoped to its own board." }
+
+/// The word for the log when a tool refused somebody what isn't theirs, "" for any other refusal. Each of these has one sentence and no
+/// other text in it, so nothing that an agent wrote can pass for one.
+pub fn reason_of(no: data.Refused) -> str {
+    for (why, reason) in [(OTHER_CARD, "cross_card"), (AUTO_MOVE, "card_cannot_toggle_auto_move"), (IMAGE_PATH, "image_path_interactive_only"), (MINION_DECIDES, "minion_cannot_approve_or_hold")] {
+        if no.why == why { return reason.clone() }
+    }
+    if ["mate", "minion", "card"].any({ role => no.why == off_board(role) }) { "cross_board" } else { "" }
+}
+
 priv fn refused(why: str) -> data.Refused { data.Refused { why: why.clone() } }
 
 /// Without regard to case.
@@ -78,7 +92,7 @@ pub fn Call.board(call: Call, text: str) -> data.BoardPage needs { data.Engine }
     let id: Option<base.Id<base.of.Board>> = base.Id.parse<base.of.Board>(wanted)
     if id.is_none() && linked(wanted) is .Some(place) { id = call.board_of(place)? }
     if call.only_board() is .Some(own) {
-        if id is .Some(other) && other != own { fail refused("Access denied: this ${role(call.by)} caller is scoped to its own board.") }
+        if id is .Some(other) && other != own { fail refused(off_board(role(call.by))) }
         let page: data.BoardPage = call.own_page(own)?
         if id.is_some() || std.text.lower(page.board.name).contains(std.text.lower(wanted)) || base.bare(page.board.name) == base.bare(wanted) { return page }
         fail refused("Access denied or board \"$wanted\" not found in caller's scope.")
@@ -125,7 +139,7 @@ pub fn Call.card(call: Call) -> data.Card needs { data.Engine } fails { data.Ref
     let wanted: str = call.words("card")? ?? { fail refused("Missing `card`. Pass a card id, Linear identifier (ENG-12), exact title, or a GitHub PR/branch URL.") }
     let on: Option<data.BoardPage> = if call.words("board")? is .Some(named) { .Some(call.board(named)?) } else if call.only_board() is .Some(own) { .Some(call.own_page(own)?) } else { .None }
     let card: data.Card = find_card(wanted, on)?
-    if call.is_confined && call.by is .CardAgent { card: own, .. } && own != card.id { fail refused("Access denied: a card agent can only access its own card.") }
+    if call.is_confined && call.by is .CardAgent { card: own, .. } && own != card.id { fail refused(OTHER_CARD) }
     card
 }
 

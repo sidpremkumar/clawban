@@ -31,16 +31,6 @@ test "every tool takes what its row says, and passes over what it doesn't know" 
     assert does(world(), "nope", "{}").why == "Unknown tool \"clawban_nope\". Call tools/list to see the clawban_* tools."
 }
 
-test "the names from when captains were called masters still work" {
-    for (tool, args, name, now) in [
-        ("clawban_set_master", r#"{"master_thread_id":"t","by":"master"}"#, "set_mate", r#"{"mate_thread_id":"t","by":"captain"}"#), ("tell_master", r#"{"by":"captain","n":1}"#, "tell_mate", r#"{"by":"captain","n":1}"#)
-        ("clawban_x", r#"{"start_master":true,"start_mate":false,"make_me_master":true,"by":"user"}"#, "x", r#"{"start_mate":false,"make_me_mate":true,"by":"user"}"#), ("x", "[]", "x", "[]")
-    ] {
-        let (came, all): (str, std.json.Value) = with_new_names(tool, std.json.Value.parse(args)?)
-        assert came == name && all.encode() == now
-    }
-}
-
 test "an argument of the wrong kind is refused by its name" {
     let call: Call = a_call("add_cards", r#"{"n":5,"t":"yes","half":1.5,"list":["a",2],"objects":[{},3],"none":null,"blank":"  "}"#, .Agent, false)
     assert (try call.text("n")) is .Err(no) && no.why == "clawban_add_cards: `n` must be text. See the tool's schema for what it takes."

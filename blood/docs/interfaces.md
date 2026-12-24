@@ -496,7 +496,8 @@ ones without a certificate our own builds have. A path or a pid could be another
   user didn't choose the project's folder.
 - **Who made a call to the MCP server** the engine says, with `Read.Who`: by the hash of a pane's token, or by the pane or the thread the
   caller names. The token itself never leaves the server. `engine.Bearers` has the panes' tokens and takes what was refused, which
-  `rex.note_denied` writes into `rex-audit.log`.
+  `engine.main.run` has `rex.note_denied` write into `rex-audit.log`. A tool that refuses its caller what isn't theirs gives a word for
+  that log with it, `mcp.tools.reason_of`.
 - **The engine starts the MCP server** with `engine.keep_server`, and again after it ended, with a pause that grows up to a minute.
 - An agent no board knows is `Caller.Agent`, never `User`. `Clawban` and `Noticed` come only from inside the engine.
 - `rex.know(state, pane, folder)` gets the folder from the engine: the card's worktree, or else the board's repository, from its own
@@ -843,7 +844,7 @@ What Rust has more than once, or only because of Rust or Rune. The new packages 
 | The iPhone | As in the Rust app today: a fake engine and no connection, with the same pages as the Mac |
 | Keys and tokens | In `secrets.json` (0600), as in the Rust app, so that going back loses nothing |
 | A secret while it is typed | `shell` has macOS keep the keys from other programs while a `kit.field` with `secret` has them, so a secret never goes into any other kind of field |
-| The old names `set_master`, `tell_master` and their arguments | They go on working, as other names in `mcp.tools` |
+| The old names `set_master`, `tell_master` and their arguments | They go on working: `mcp.Request` puts the new ones in their place |
 | The dry run; Diagnostics with its timings | Both stay. Every build but the installed app is a dry run, and no switch such as `--live` changes that |
 | Boards missing, and the user wants to begin anew | Decided: no button to begin anew. The words name the folder and say that nothing was written, and which file beside it to move away |
 | The engine beside the app | Yes, on the captain's six conditions, see [Three programs](#three-programs) |

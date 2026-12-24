@@ -164,3 +164,24 @@ test "a mission is found by id, link or name, and a mate has only its own" {
     assert mission_named(w, on, "beds", mate).starts_with("You are the mate for \"Spring\" only; \"Summer beds\" has its own mate")
     assert mission_named(w, on, "", .MissionMate { board: on.id, mission: n<base.of.Mission>(8) }) == "Your mission no longer exists on \"Garden\"."
 }
+
+test "whoever asks for what isn't theirs is refused with a word for the log, and nothing else that is refused has one" {
+    let w: World = world()
+    for by in roles(GARDEN) {
+        assert reason_of(refused(held(w, "get_board", args("board", board_id(HOUSE)), by).why)) == "cross_board"
+        for text in ["House", "nope"] { assert reason_of(refused(held(w, "get_board", args("board", text), by).why)) == "" }
+    }
+    let own: data.Caller = roles(GARDEN)[3]
+    assert reason_of(refused(held(w, "update_card", args("card", card_id(12)), own).why)) == "cross_card"
+    for flag in ["true", "false"] {
+        let did: Did = held(w, "update_card", args("card", card_id(11), ",\"auto_move\":$flag,\"title\":\"x\""), own)
+        assert did.why == AUTO_MOVE && did.asks.is_empty() && reason_of(refused(did.why)) == "card_cannot_toggle_auto_move"
+    }
+    // The captain may, and so may the agent of a thread that the user started.
+    for (by, is_held) in [(roles(GARDEN)[0], true), (own, false)] {
+        assert with_engine(w, a_call("update_card", args("card", card_id(11), ",\"auto_move\":false"), by, is_held)).asks.len() == 1
+    }
+    assert reason_of(refused(MINION_DECIDES)) == "minion_cannot_approve_or_hold"
+    // Such a sentence inside of another one is somebody's text.
+    assert reason_of(refused("$OTHER_CARD and more")) == "" && reason_of(refused("No card \"$OTHER_CARD\" on board \"Garden\".")) == ""
+}

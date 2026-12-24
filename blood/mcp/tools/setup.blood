@@ -247,6 +247,7 @@ priv fn set_board_icon(call: Call) -> Said needs { data.Engine } fails { data.Re
     if sign is .Some(text) { edit = .Icon(.Some(emoji(text)?)) }
     if address is .Some(url) { edit = web_picture(url)? }
     if path is .Some(file) {
+        if call.by != .Agent { fail refused(IMAGE_PATH) }
         if !call.in_home(file).starts_with("/") { fail refused("image_path must be an absolute path.") }
         edit = .IconFrom { path: call.in_home(file) }
     }

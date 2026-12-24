@@ -6,7 +6,7 @@
 | --- | --- |
 | `clawban-mcp/src/registry_tests.rs` `every_definition_is_the_swift_apps` | `tables/tools_tests.blood` "the tools are the recorded ones, name by name and argument by argument" |
 | `clawban-mcp/src/registry_tests.rs` `a_tool_is_filed_under_the_name_in_its_definition` | `tables/tools_tests.blood` "the tools are the recorded ones, name by name and argument by argument". A tool's definition is made from its row, so there is one name |
-| `clawban-mcp/src/registry_tests.rs` `the_names_from_when_captains_were_masters_still_work` | `mcp/call_tests.blood` "the names from when captains were masters still work", `mcp/tools/call_tests.blood` "the names from when captains were called masters still work" |
+| `clawban-mcp/src/registry_tests.rs` `the_names_from_when_captains_were_masters_still_work` | `mcp/call_tests.blood` "the names from when captains were masters still work" |
 | `clawban-mcp/src/registry_tests.rs` `a_call_needs_only_a_name` | `mcp/call_tests.blood` "a call needs only a name" |
 | `clawban-mcp/src/registry_tests.rs` `an_answer_is_mcp_content` | `mcp/marks_tests.blood` "an answer is MCP content, and a refusal's quoted words are marked" |
 | `clawban-mcp/src/authz/tests.rs` `the_lists_are_the_swift_apps` | `tables/tools_tests.blood` "each role has the recorded tools" |
@@ -16,9 +16,9 @@
 | `clawban-mcp/src/authz/tests.rs` `the_user_may_use_every_tool` | `mcp/guard_tests.blood` "the user's own agents may use every tool, and a coordinator that isn't confined all but theirs" |
 | `clawban-mcp/src/authz/tests.rs` `everybody_is_who_the_boards_say` | `engine/known_tests.blood` "who calls is known by its token, else by a pane or a thread that is on a board" |
 | `clawban-mcp/src/authz/tests.rs` `only_a_t3_agent_clawban_started_is_confined` | `engine/known_tests.blood` "who calls is known by its token, else by a pane or a thread that is on a board" |
-| `clawban-mcp/src/authz/tests.rs` `a_confined_caller_stays_on_its_own_board` | later: step 7: the MCP server, `mcp` |
-| `clawban-mcp/src/authz/tests.rs` `a_card_agent_reaches_only_its_own_card` | later: step 7: the MCP server, `mcp` |
-| `clawban-mcp/src/authz/tests.rs` `a_coordinator_cant_have_a_file_read_as_an_icon` | later: step 7: the MCP server, `mcp` |
+| `clawban-mcp/src/authz/tests.rs` `a_confined_caller_stays_on_its_own_board` | `mcp/tools/lookup_tests.blood` "who is held to a board gets no other one, and doesn't hear what others are called", and the log's word in "whoever asks for what isn't theirs is refused with a word for the log, and nothing else that is refused has one"; every tool that takes a board, through the real server in `scripts/mcp/tools.py`, `keeps_each_on_its_board` |
+| `clawban-mcp/src/authz/tests.rs` `a_card_agent_reaches_only_its_own_card` | `mcp/tools/lookup_tests.blood` "who is held to a board finds only its cards, and a card's agent only its own", and `auto_move` and the log's words in "whoever asks for what isn't theirs is refused with a word for the log, and nothing else that is refused has one"; through the real server in `scripts/mcp/tools.py`, `keeps_what_is_the_users` |
+| `clawban-mcp/src/authz/tests.rs` `a_coordinator_cant_have_a_file_read_as_an_icon` | `mcp/tools/setup_tests.blood` "nobody who is held to a board sets up another one or has a file read, and the rules' word on a file is passed on"; through the real server in `scripts/mcp/tools.py`, `keeps_what_is_the_users` |
 | `clawban-mcp/src/authz/tests.rs` `a_token_works_only_in_its_own_pane` | `mcp/guard_tests.blood` "a token works only in its own pane" |
 | `clawban-mcp/src/authz/tests.rs` `a_pane_nobody_knows_is_no_way_out_of_a_thread` | `engine/known_tests.blood` "who calls is known by its token, else by a pane or a thread that is on a board", and the tool it may not use in `mcp/guard_tests.blood` "the user's own agents may use every tool, and a coordinator that isn't confined all but theirs" |
 | `clawban-mcp/src/authz/tests.rs` `a_token_keeps_its_scope_when_the_board_is_gone` | `engine/known_tests.blood` "who calls is known by its token, else by a pane or a thread that is on a board". That the tools then refuse other boards comes with `mcp.tools` |
@@ -34,7 +34,7 @@
 | `clawban-mcp/src/tools/tests.rs` `a_board_is_found_by_its_name_without_the_accents` | `mcp/tools/lookup_tests.blood` "a board is found by its name without the accents" |
 | `clawban-mcp/src/tools/tests.rs` `a_blank_board_means_the_callers_own_as_long_as_it_is_there` | `mcp/tools/lookup_tests.blood` "without a board it is the caller's own, as long as it is there" |
 | `clawban-mcp/src/tools/tests.rs` `a_board_is_found_as_agents_name_it` | `mcp/tools/lookup_tests.blood` "a board is found as agents name it" |
-| `clawban-mcp/src/tools/tests.rs` `prose_on_a_board_is_fenced_and_keys_are_not` | later: step 7: the MCP server, `mcp`, marks it by its keys. Which key it stands under is in `mcp/tools/boards_tests.blood` "a card says what its agent does, and nothing of it when the user handles the card" |
+| `clawban-mcp/src/tools/tests.rs` `prose_on_a_board_is_fenced_and_keys_are_not` | `mcp/tools/boards_tests.blood` "a card says what its agent does, and nothing of it when the user handles the card" has the key it stands under, marked by its keys in `mcp/marks_tests.blood` "prose is marked, and what other things are looked up by is not" |
 | `clawban-mcp/src/tools/tests.rs` `a_hands_off_card_shows_nothing_of_its_agent` | `mcp/tools/boards_tests.blood` "a card says what its agent does, and nothing of it when the user handles the card" |
 | `clawban-mcp/src/tools/tests.rs` `a_card_says_what_is_set_on_it` | `mcp/tools/boards_tests.blood` "a card says what is set on it"; its parent and subtasks in "a board shows whose subtasks are whose" |
 | `clawban-mcp/src/tools/tests.rs` `a_card_is_found_as_agents_name_it` | `mcp/tools/lookup_tests.blood` "a card is found as agents name it" |
@@ -116,7 +116,7 @@
 | `clawban-mcp/src/tools/tests/messages.rs` `the_captain_asks_the_user_an_agents_question_and_passes_the_answer_on` | `mcp/tools/agents_tests.blood` "the user's answer to an agent's question is passed on" |
 | `clawban-mcp/src/tools/tests/messages.rs` `what_isnt_a_question_waits_for_the_users_button` | `mcp/tools/agents_tests.blood` "an approval, a secret and a sign-in are the user's to answer, whoever asks" |
 | `clawban-mcp/src/tools/tests/messages.rs` `an_agents_thread_is_read_from_its_end` | `mcp/tools/agents_tests.blood` "an agent's chat is read from its end, with what it asks" |
-| `clawban-mcp/src/tools/tests/messages.rs` `what_an_agent_wrote_is_fenced` | later: step 7: the MCP server, `mcp`, marks it by its keys |
+| `clawban-mcp/src/tools/tests/messages.rs` `what_an_agent_wrote_is_fenced` | `mcp/tools/agents_tests.blood` "an agent's chat is read from its end, with what it asks" has the key it stands under, marked by its keys in `mcp/marks_tests.blood` "prose is marked, and what other things are looked up by is not" |
 | `clawban-mcp/src/tools/tests/messages.rs` `a_message_waits_its_turn_or_doesnt` | `mcp/tools/agents_tests.blood` "a message waits its turn or doesn't, and not when the agent asks the user something" |
 | `clawban-mcp/src/tools/tests/messages.rs` `an_agent_that_watches_its_pull_request_takes_messages` | `mcp/tools/agents_tests.blood` "a message waits its turn or doesn't, and not when the agent asks the user something" |
 | `clawban-mcp/src/tools/tests/messages.rs` `an_agent_with_an_open_question_takes_no_messages` | `mcp/tools/agents_tests.blood` "a message waits its turn or doesn't, and not when the agent asks the user something" |
@@ -187,7 +187,7 @@
 | `clawban-mcp/src/tools/tests/inbox.rs` `a_sketch_is_drawn_unless_there_is_a_page` | `mcp/tools/inbox_tests.blood` "a sketch is drawn into the inbox, unless there is a page or it is too big" |
 | `clawban-mcp/src/tools/tests/inbox.rs` `a_plain_message_is_a_decision_with_a_summary_of_its_own` | `mcp/tools/inbox_tests.blood` "what the minion says has to make sense", `rules/inbox_tests.blood` "a new item is open, from now, and has a short summary" |
 | `clawban-mcp/src/tools/tests/inbox.rs` `a_board_without_a_crew_has_nobody_to_tell` | `mcp/tools/inbox_tests.blood` "only a board's minion tells the captain" |
-| `clawban-mcp/src/tools/tests/inbox.rs` `an_inbox_fences_only_prose` | later: step 7: the MCP server, `mcp`, marks it by its keys. Which key it stands under is in `mcp/tools/inbox_tests.blood` "an inbox shows what is open, and what is settled when asked" |
+| `clawban-mcp/src/tools/tests/inbox.rs` `an_inbox_fences_only_prose` | `mcp/tools/inbox_tests.blood` "an inbox shows what is open, and what is settled when asked" has the key it stands under, marked by its keys in `mcp/marks_tests.blood` "prose is marked, and what other things are looked up by is not" |
 | `clawban-mcp/src/tools/tests/inbox.rs` `resolved_items_are_shown_when_asked_for` | `mcp/tools/inbox_tests.blood` "an inbox shows what is open, and what is settled when asked" |
 | `clawban-mcp/src/tools/tests/inbox.rs` `a_mission_mate_resolves_the_boards_item_and_the_minion_hears_it` | `mcp/tools/inbox_tests.blood` "an item is resolved for the user, dismissed, or held", `rules/inbox_tests.blood` "an item is settled in the words of whoever did it, and the minion hears what it waits for" |
 | `clawban-mcp/src/tools/tests/inbox.rs` `an_item_stays_open_when_the_minion_cant_be_told` | `engine/outbox_tests.blood` "a message that fails is tried five times, then the user hears of it and can send it again", `mcp/tools/inbox_tests.blood` "nobody is said to have heard who hasn't". The item is settled at once, and the message to the minion stays owed |
