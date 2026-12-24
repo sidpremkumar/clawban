@@ -200,7 +200,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
             }
             .Own(.Debug(text)) => if w.debug is .Some(board) && it.read == .Debug(board) {
                 w.debug = .None
-                w.chats.asks.push(.Copy { text: "$text\n${w.chats.last_said()}" })
+                w.chats.asks.push(.Copy { text: "$text\n${std.text.join(["\nsession ${thread.text}: ${f.tokens} of ${f.limit} tokens${if f.exact { "" } else { ", about" }}" for (thread, f) in w.panel.filled], "")}${w.chats.last_said()}" })
                 return .Some(kit.Toast { mood: .Success, title: "Copied debug info" })
             }
             .Settings(page) => {

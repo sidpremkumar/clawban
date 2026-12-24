@@ -131,7 +131,7 @@ test "the board's debug text is read once, copied with the end of the open chat,
     let copied: Vec<str> = []
     for one in shell.App.asks(mut r.a) { if one is .Copy { text } { copied.push(text.clone()) } }
     assert r.a.toasts.len() == 1 && !r.a.window.reads.contains(read)
-    assert copied == ["Clawban debug\n\nlast of the open chat:\n- minion: The pier is painted."]
+    assert copied == ["Clawban debug\n\n\nlast of the open chat:\n- minion: The pier is painted."]
     r.presses(.CopyDebug)
     r.came(.Unread { it: data.Unread { read: read.clone(), why: data.Refused { why: "That isn't there any more." } } })
     assert !r.a.window.reads.contains(read) && r.a.toasts.len() == 2
