@@ -190,12 +190,41 @@ struct Family { parents: Map<u64, u64>, done: Map<u64, u32>, all: Map<u64, u32> 
 
 priv fn nobody() -> Family { Family { parents: Map.new(), done: Map.new(), all: Map.new() } }
 
-priv fn family_of(boards: data.Workspace, board: data.Board) -> Family {
-    let family: Family = nobody()
+/// The cards of one board, to look up [[data.parent_of]] for each of them: that one walks over all cards every time.
+struct Tree { cards: Vec<u64> = [], by_id: Map<base.Id<base.of.Card>, u64> = Map.new(), by_issue: Map<str, u64> = Map.new() }
+
+fn tree_of(boards: data.Workspace, board: base.Id<base.of.Board>) -> Tree {
+    let tree: Tree = Tree {}
+    let by_issue: bool = false
     for i in 0..boards.cards.len() {
         let card: view data.Card = boards.cards[i].value
-        if card.board_id != board.id || card.pending_archive { continue }
-        let Some(parent) = data.parent_of(boards, card) else { continue }
+        if card.board_id != board || card.pending_archive { continue }
+        tree.cards.push(i)
+        by_issue = by_issue || card.parent_identifier.is_some()
+        if tree.by_id.lookup(card.id).is_none() { tree.by_id.insert(card.id, i) }
+    }
+    if !by_issue { return tree }
+    for i in tree.cards {
+        let .Some(link) = data.issue_of(boards.cards[i].value) else { continue }
+        let name: str = std.text.upper(link.value.identifier)
+        if tree.by_issue.lookup(name).is_none() { tree.by_issue.insert(name, i) }
+    }
+    tree
+}
+
+fn Tree.parent_of(t: Tree, card: data.Card) -> Option<u64> {
+    let at: Option<u64> = if card.parent_card_id is .Some(id) { t.by_id.lookup(id) } else { .None }
+    if at.is_none() && card.parent_identifier is .Some(name) { at = t.by_issue.lookup(std.text.upper(name)) }
+    // None is a part of itself.
+    if at is .Some(i) && t.by_id.lookup(card.id) == .Some(i) { .None } else { at }
+}
+
+priv fn family_of(boards: data.Workspace, board: data.Board) -> Family {
+    let family: Family = nobody()
+    let tree: Tree = tree_of(boards, board.id)
+    for i in tree.cards {
+        let card: view data.Card = boards.cards[i].value
+        let Some(parent) = tree.parent_of(card) else { continue }
         family.parents.insert(i, parent)
         let role: Option<data.ColumnRole> = if column_at(board, card.column_id) is .Some(c) { .Some(board.columns[c].value.role) } else { .None }
         // What was given up is no part any more.

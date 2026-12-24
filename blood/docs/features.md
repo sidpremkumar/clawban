@@ -1,9 +1,9 @@
 # What is still to be built
 
 Every feature the app still lacks, with who builds it and how far it is. **Step 12 of [the plan](../PLAN.md#12-qa) doesn't close while a
-line here is open**, that is until every line says "merged".
+line here is open**, that is until every line says "merged" or "not built".
 
-- **State** is one of: not begun, being built, in PR #n, merged. The PR that brings a feature changes its line; a line is never taken out.
+- **State** is one of: not begun, being built, in PR #n, merged, or not built, with the reason. The PR that brings a feature changes its line; a line is never taken out.
 - **Owner** is the card that builds it. "Open" means that nobody has it yet.
 - **(A)** at the end of a feature means that somebody who uses the app daily would miss it or lose work, **(B)** is the rest. A is built first.
 - **Lines** are estimates, product / tests, made before the work. A dash means that nobody has counted. The plan's budget is what counts.
@@ -122,7 +122,7 @@ line here is open**, that is until every line says "merged".
 | The settings for links say which of the apps aren't on this Mac | 8 | 6g | in PR #NEXT | 40 / 25 |
 | Return in the search of Settings asks Claude when nothing was found, and Claude's first answer opens by itself | 8 | 6g | in PR #NEXT | 10 / 15 |
 | "Cards at work stand out" in Settings changes how a card with a working agent looks | 8 | 6g | in PR #NEXT | 20 / 15 |
-| Settings show which of Clawban's files need the user, and "Check Again" tries to save them once more | 8 | 6g | in PR #NEXT | 45 / 40 |
+| Settings show all that is wrong with the engine, and "Check Again" tries to save Clawban's own files once more | 8 | 6g | in PR #NEXT | 45 / 40 |
 | An address for a board's icon shows its picture before Save | 8 | 6g | in PR #NEXT | 90 / 60 |
 | A board's settings don't open over New Session or the form for a new board | 8 | 6g | in PR #NEXT | 1 / 7 |
 | One list says which addresses are Linear's, for the window and the engine | 8 | 6g | in PR #NEXT | – |
@@ -218,6 +218,10 @@ line here is open**, that is until every line says "merged".
 | No other program on the Mac can read a secret while it is typed into a field of the app | 2 | 3b | merged | 55 / 100 |
 | macOS and VoiceOver know a field for a secret as one (`AXSecureTextField`), which Blood can't say yet | 2 | Open | not begun: waits for Blood | – |
 | A list scrolls also while the pointer is over a text field in it | 2 | 3c | not begun: after the claw | 50 / 30 |
+| The window says what is wrong with the engine itself: boards or settings that can't be saved, messages that were given up, starts that failed, a disk that takes no notes. The engine lists it already | 8 | 6c | being built | 90 / 90 |
+| What macOS draws in the window, such as menus and dialogs, is light or dark as the theme is | 8 | 6c | being built | 20 / 10 |
+| **Needed before real data:** of the agents' files in `rex-state` and `rex-prompts` only our own are ever cleared, and a file with a byte that is no text counts as unread, both where it names pictures and in the list of the agents' tokens | 6 | 6c | being built | 15 / 40 |
+| Boards of the earlier Clawban (`store.json`) are not taken over, neither from the folder nor from a copy that the user picks at the first start: this app imports nothing from there. Such a folder never counts as a new user's; the window says which version to open first | 10 | – | not built, for that reason | – |
 | The iPhone app | 9 | 6b | being built | 3,990 / 1,830 |
 | Rows of the missions, the Bridge and the chat go under each other where there is little room or large text | 9 | 6b | merged | 190 / 113 |
 | The iPhone app's UIKit view, its build and the tests that touch the screen | 9 | 6b | merged | 660 / 180 |

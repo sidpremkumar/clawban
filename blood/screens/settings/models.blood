@@ -12,9 +12,8 @@ const MODELS: str = "t3.models"
 /// T3 Code's models as the engine gave them last, and why it couldn't. `picks` is the default model that is on its way into the settings.
 struct Models { all: Option<Vec<data.Named>> = .None, why: str = "", picks: Option<data.T3Model> = .None }
 
-/// The page to ask the engine for: the models while they show, whose answer goes to `Screen.show_models` or `Screen.no_models`, and what is
-/// wrong with Clawban's files where that stands.
-pub fn Screen.reads(s: Screen) -> Vec<data.Read> { match s.page { "t3" => [.Sources(.Models(.T3))], "system" => [.Health], _ => [] } }
+/// The page to ask the engine for, while the models show. Its answer goes to `Screen.show_models`, or `Screen.no_models`.
+pub fn Screen.reads(s: Screen) -> Vec<data.Read> { if s.page == "t3" { [.Sources(.Models(.T3))] } else { [] } }
 
 pub fn Screen.show_models(mut s: Screen, all: Vec<data.Named>) { s.models = Models { all: .Some(all.clone()), picks: s.models.picks.clone() } }
 

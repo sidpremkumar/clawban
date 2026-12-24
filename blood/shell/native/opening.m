@@ -79,6 +79,7 @@ void shell_pick(uint64_t host, uint64_t files) {
     NSWindow *window = shell_window(host);
     if (!window || window.attachedSheet) return;
     NSOpenPanel *panel = NSOpenPanel.openPanel;
+    panel.appearance = window.appearance;
     panel.canChooseFiles = files != 0, panel.allowsMultipleSelection = files == 1, panel.canChooseDirectories = !files;
     if (files == 2) panel.allowedContentTypes = @[UTTypePNG, UTTypeJPEG, UTTypeGIF, UTTypeWebP], panel.message = @"Choose a picture for the board.";
     [panel beginSheetModalForWindow:window completionHandler:^(NSModalResponse answer) {

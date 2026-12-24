@@ -70,10 +70,13 @@ pub struct Window {
     asking: Asking = Asking {}
     /// What waits from an older Clawban.
     before: data.BeforePage = data.BeforePage {}
+    /// What is wrong with the engine, and what of it the user has read. The same again is something new.
+    troubles: Vec<data.Trouble> = []
+    read_troubles: Vec<data.Trouble> = []
     /// Why the engine is quiet, or "".
     quiet: str = ""
     /// The pages on screen, as they were asked for last.
-    reads: Vec<data.Read> = [.Boards, .Bridge, .Connections, .Settings, .Before]
+    reads: Vec<data.Read> = [.Boards, .Bridge, .Connections, .Settings, .Before, .Health]
     stand: Stand = .Starting
     orders: Vec<ToLink> = []
     /// How many frames gave orders.
@@ -123,7 +126,7 @@ fn Window.new() -> Window {
     let panel = screens.captain.Panel.new(at.child("rest").child("middle").child("panel"), ui.key("mac").child("beside"))
     let side = sidebar.Sidebar.new(at.child("left").child("sidebar"), ui.key("mac").child("over").child("above"))
     side.beside = at.child("rest").child("bar").child("nav").child("beside")
-    Window { side, chats: Chats.new(panel.room_id()), cards: Cards.new(at), card: CardHere.new(at.child("rest").child("middle")), missions: Missions.new(panel.room_id()), inbox: InboxHere.new(panel.room_id()), canvases: Canvases.new(panel.room_id()), yard: new_yard(panel.at), panel, bridge: screens.bridge.Bridge.new(at.child("rest").child("middle").child("bridge").child("all"), BRIDGE_SLOT), orders: [.Show([.Boards, .Bridge, .Connections, .Settings, .Before])] }
+    Window { side, chats: Chats.new(panel.room_id()), cards: Cards.new(at), card: CardHere.new(at.child("rest").child("middle")), missions: Missions.new(panel.room_id()), inbox: InboxHere.new(panel.room_id()), canvases: Canvases.new(panel.room_id()), yard: new_yard(panel.at), panel, bridge: screens.bridge.Bridge.new(at.child("rest").child("middle").child("bridge").child("all"), BRIDGE_SLOT), orders: [.Show([.Boards, .Bridge, .Connections, .Settings, .Before, .Health])] }
 }
 
 /// Beside the Bridge in the sidebar stands what waits on the user now, the same number as on the Dock.
@@ -256,7 +259,11 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
                 w.before = page.clone()
                 for s in mut w.prefs.open { s.show_before(page) }
             }
-            .Health(all) => for s in mut w.prefs.open { s.around.troubles = [one.text.clone() for one in all if one.in_files] }
+            .Health(troubles) => {
+                w.troubles = troubles.clone()
+                w.read_troubles.retain { one => troubles.contains(one) }
+                for s in mut w.prefs.open { s.around.troubles = troubles.clone() }
+            }
             .Own(.Debug(text)) => if w.debug is .Some(board) && it.read == .Debug(board) {
                 w.debug = .None
                 w.chats.asks.push(.Copy { text: "$text\n${std.text.join(["\nsession ${thread.text}: ${f.tokens} of ${f.limit} tokens${if f.exact { "" } else { ", about" }}" for (thread, f) in w.panel.filled], "")}${w.chats.last_said()}" })
@@ -330,7 +337,7 @@ fn Window.drop_secrets(mut w: Window) {
 
 /// After each message and each frame: the engine's pages for what is on screen now.
 fn Window.read(mut w: Window) {
-    let reads: Vec<data.Read> = [.Boards, .Bridge, .Connections, .Settings, .Before]
+    let reads: Vec<data.Read> = [.Boards, .Bridge, .Connections, .Settings, .Before, .Health]
     let on: Option<base.Id<base.of.Board>> = if w.side.on is .Board(board) { .Some(board) } else { .None }
     w.panel_comes(on)
     w.show_missions()
@@ -510,6 +517,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
             draw_bar(w, t, mut v)
             draw_line(w, t, mut v)
             if quiet_line(w.quiet) is .Some(b) { draw_banner(b, t, mut v) }
+            if w.trouble_line() is .Some(b) { draw_banner(b, t, mut v) }
             if older_line(w.before) is .Some(b) { draw_banner(b, t, mut v) }
             v.row("middle", ui.Box.fill()) { mut v =>
                 if w.diagnosing.is_open() { return draw_diagnostics(w, t, mut v) }

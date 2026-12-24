@@ -104,7 +104,7 @@ test "a command goes to the engine once, and nothing sends it again when the ans
 test "without an engine the boards stay, a line says why, and only the user starts one that was given up" {
     let r = rig()
     r.hear(.Now { at: base.Moment { ms: 0 } })
-    assert r.says("Starting Clawban's engine") && r.a.window.orders == [ToLink.Show([.Boards, .Bridge, .Connections, .Settings, .Before])]
+    assert r.says("Starting Clawban's engine") && r.a.window.orders == [ToLink.Show([.Boards, .Bridge, .Connections, .Settings, .Before, .Health])]
     // An older engine still has them: that isn't the same as having none.
     r.came(.Apart { why: data.Refused { why: HELD }, gave_up: false })
     assert r.says(HELD) && r.says("Your boards aren't open yet") && !r.says("No board") && !r.says("Try Again")
