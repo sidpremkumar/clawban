@@ -109,6 +109,16 @@ test "a command, its answer and an event read back as they were sent" {
     assert std.json.decode<Reply>(std.json.encode<Reply>(news))? == news
 }
 
+test "of what kind a refusal is reads back, and one that nobody said or this build doesn't know is another" {
+    for kind in [RefusedKind.Other, .Gone] {
+        let no: Reply = .Refused(Refused { why: "No.", kind })
+        assert std.json.decode<Reply>(std.json.encode<Reply>(no))? == no
+    }
+    for said in ["", ",\"kind\":\"Later\"", ",\"kind\":\"gone\"", ",\"kind\":null", ",\"kind\":7", ",\"kind\":{\"Gone\":{}}"] {
+        std.test.assert_eq(said, std.json.decode<Refused>("{\"why\":\"${CARD_GONE}\"$said}")?, Refused { why: CARD_GONE })
+    }
+}
+
 test "what a sync sends and what came of it read back, and an old issue says no less than it did" {
     let link: IssueLink = IssueLink { identifier: "GAR-1", issue_id: base.TextId<base.of.LinearIssue> { text: "i-1" }, url: "https://example.com/GAR-1" }
     let change: IssueChange = IssueChange { due: .Some(""), id: .Some(link.issue_id.clone()), milestone: .Some(base.TextId<base.of.LinearMilestone> { text: "" }), title: .Some("Rain") }

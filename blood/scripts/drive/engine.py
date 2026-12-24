@@ -135,6 +135,9 @@ def moved(what):
         cards.insert(next((i for i, c in enumerate(cards) if c["id"] == go.get("before")), len(cards)), one)
         for i, c in enumerate(cards): c["order"] = i + 1
         return True
+    if "Delete" in what:
+        cards[:] = [c for c in cards if c["id"] != what["Delete"]["card"]]
+        return True
     if "Add" in what:
         for one in what["Add"]["cards"]: cards.append({"board": board_id(1), "column": one.get("column") or column_id(0), "id": card_id(60 + len(cards)), "order": len(cards) + 1, "title": one["title"]})
         return True
@@ -207,7 +210,8 @@ def says(thread, by, text):
 def answer(call, gone):
     if "Read" in call:
         found = pull_page(call["Read"]) if pulls else page(call["Read"])
-        return of("Page", found) if found else of("Refused", {"why": "The made-up engine doesn't have " + json.dumps(call["Read"])[:200]})
+        kind = "Gone" if "Card" in call["Read"] else "Other"
+        return of("Page", found) if found else of("Refused", {"why": "The made-up engine doesn't have " + json.dumps(call["Read"])[:200], "kind": kind})
     if "News" in call:
         what, until = call["News"], time.monotonic() + call["News"]["wait_ms"] / 1000
         with news:
@@ -235,6 +239,7 @@ def answer(call, gone):
                 news.notify_all()
             if "Card" in command and moved(command["Card"]):
                 events.append(of("Changed", of("Board", board_id(1))))
+                if "Delete" in command["Card"]: events.append(of("Changed", of("Card", command["Card"]["Delete"]["card"])))
                 news.notify_all()
         if "Send" in sent:
             thread, text = sent["Send"]["thread"], sent["Send"]["text"]

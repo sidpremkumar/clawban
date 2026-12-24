@@ -194,7 +194,7 @@ test "a sheet asked for on the board waits for its card's page, opens without th
     assert !r.says("Link Linear Ticket") && !r.says("Card panel") && r.a.window.card.sheet.is_none()
     // One whose card is gone doesn't open later, for another.
     r.hear(.Cards { what: .Board(.Picked { id: card_id(21), what: .Press { what: .Labels } }) })
-    r.came(.Unread { it: data.Unread { read: .Card(number(21)), why: data.Refused { why: data.CARD_GONE } } })
+    r.came(.Unread { it: data.Unread { read: .Card(number(21)), why: data.card_gone() } })
     assert r.a.window.card.sheet.is_none() && !r.says("PR Labels")
 }
 
