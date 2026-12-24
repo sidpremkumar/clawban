@@ -24,7 +24,7 @@ fn act_on(held: Shared<std.sync.Mutex<Held>>, pull: str, what: data.PullAct) nee
             for c in comments { on_lines.push(on_line(c)?) }
             if !on_lines.is_empty() { parts.push(("comments", list(on_lines))) }
             // GitHub would put it on the old commit and say nothing. For a merge it compares them itself.
-            if !head.is_empty() && printed(held, gh(["api", path, "--jq", ".head.sha"], true, REVIEWING_MS))?.trim() != head { fail refused("It wasn't sent: the pull request has other commits than the ones you looked at. Refresh it to see them.") }
+            if !head.is_empty() && printed(held, gh(["api", path.clone(), "--jq", ".head.sha"], true, REVIEWING_MS))?.trim() != head { fail refused("It wasn't sent: the pull request has other commits than the ones you looked at. Refresh it to see them.") }
             let _ = send(held, "POST", "$path/reviews", object(parts))?
         }
         .Reply { thread, text } => change(held, REPLY, [("id", quoted(thread)), ("body", quoted(text))])?

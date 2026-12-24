@@ -182,7 +182,7 @@ fn Screen.menu_of(s: Screen) -> Menu {
         if icon_name(now) == now { choices.push((now.clone(), now.clone())) }
         return Menu { title: "Icon", choices, now }
     }
-    if s.menu == ARGS { return Menu { title: "CLI", choices: arg_choices(), now: cli_id(s.agents.cli) } }
+    if s.menu == ARGS { return Menu { title: "CLI", choices: arg_choices(), now: s.agents.cli.word() } }
     if s.menu.starts_with(MODEL_OF) { return s.models_menu(s.menu[MODEL_OF.len()..]) }
     let one = setting(s.menu)
     if s.menu == THEME { for tile in s.tiles { choices.push((std.json.encode<str>(tile.offer.id), tile.offer.name.clone())) } } else { choices = one.choices.clone() }

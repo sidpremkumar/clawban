@@ -75,7 +75,11 @@ fn Server.is_late(s: Server, change: str) -> bool { !change.is_empty() && s.late
 
 /// For a change whose end nobody saw.
 pub fn not_known(command: data.Command) -> data.Reply {
-    let why: str = if command is .Canvas(.Draw { .. }) { NOT_KNOWN } else { "Clawban doesn't know whether that was done. Look before you ask for it again." }
+    let why: str = match command {
+        .Canvas(.Draw { .. }) => NOT_KNOWN
+        .Pull(_) => "Clawban doesn't know whether that was done. Look on GitHub before you ask for it again."
+        _ => "Clawban doesn't know whether that was done. Look before you ask for it again."
+    }
     .Refused(data.Refused { why, may_have_happened: true })
 }
 

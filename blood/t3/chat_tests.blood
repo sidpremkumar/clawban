@@ -27,7 +27,7 @@ priv fn page_of(id: str, sql: str, most: u32 = 100, before: Option<str> = .None,
     let system = Shared.new_mutex<outside.System>(outside.System { files, folders })
     defer Shared.release_mutex<outside.System>(move system)
     let db = Db.at(made(home.path(), "${sample(true)?}$sql")?)
-    let page = provide { outside.FakeSystem(system) } { try db.chat("/t3", id, most, before) { text => text.replace("hunter2hunter2", "[REDACTED]") } }
+    let page = provide { outside.FakeSystem(system) } { try db.chat("/t3", id, most, before) { text => text.replace("hunter2hunter2", "[REDACTED]").replace("hunter2\nhunter2", "[REDACTED]") } }
     db.close()
     page?
 }
@@ -142,8 +142,8 @@ test "what waits can be answered here, unless only T3 can take the answer" {
         assert page_of("thread-maps", "")?.requests.len() == 1 && page_of("thread-maps", "")?.items.len() == 8
         let waiting = page_of("t", BUSY)?.waiting
         assert [w.id.clone() for w in waiting] == ["r2", "r3"] && waiting[0].text == "first"
-        let pasted = page_of("t", BUSY.replace("first", "first\\n\\n[Clawban] Also new in the Inbox: two\\n[Attached image, sent as a file path. Open it to view it: /a/image.png]"))?.waiting[0]
-        assert pasted.text == "first" && pasted.pictures == [data.ChatPicture { name: "image.png", path: "/a/image.png" }]
+        let pasted = page_of("t", BUSY.replace("first", "hunter2\\n[Attached image, sent as a file path. Open it to view it: /a/hunter2hunter2.png]\\nhunter2\\n\\n[Clawban] Also new in the Inbox: two\\n[Attached image, sent as a file path. Open it to view it: /a/image.png]"))?.waiting[0]
+        assert pasted.text == "[REDACTED]" && pasted.pictures == [data.ChatPicture { name: "[REDACTED].png", path: "/a/hunter2hunter2.png" }, data.ChatPicture { name: "image.png", path: "/a/image.png" }]
     }
 }
 
@@ -177,7 +177,7 @@ test "pictures come out of a message's text, each once, and only from T3's folde
     let record = "\"context\":{\"records\":[{\"kind\":\"image\",\"contextId\":\"c\",\"attachmentId\":\"a-1\",\"label\":\"Shot\",\"mimeType\":\"image/jpeg\"}]}"
     let cases: Vec<(str, str, str, str)> = [
         ("Look", attached.clone(), "Look", "shot.PNG=/t3/userdata/attachments/a-1.png"),
-        ("Wrong?\n\n${IMAGE_PATH}/tmp/a b.png]", "", "Wrong?", "a b.png=/tmp/a b.png"),
+        ("Wrong?\n\n${data.IMAGE_PATH}/tmp/a b.png]", "", "Wrong?", "a b.png=/tmp/a b.png"),
         ("this\n![x](t3-context://v1/image/c)", "$attached,$record", "this", "shot.PNG=/t3/userdata/attachments/a-1.png"),
         ("a\n\n![x](t3-context://v1/image/c)\n\nb", record.replace("a-1", "b-2"), "a\n\nb", "Shot=/t3/userdata/attachments/b-2.jpg"),
         // One that nothing is known of stays to be seen, unless it can be one of those attached.
@@ -186,7 +186,11 @@ test "pictures come out of a message's text, each once, and only from T3's folde
         // The ending isn't what the name says, so it is looked up.
         ("Look", "\"attachments\":[{\"type\":\"image\",\"id\":\"moved\",\"name\":\"x.png\"}]", "Look", "x.png=/t3/userdata/attachments/moved.webp"),
         // Notes that Clawban adds aren't the user's words.
-        ("Retry?\n\n${IMAGE_PATH}/tmp/s.png]\n\n${NOTES[0]}:\n- x\n${IMAGE_PATH}/tmp/t.png]", "", "Retry?", "s.png=/tmp/s.png t.png=/tmp/t.png"),
+        ("Retry?\n\n${data.IMAGE_PATH}/tmp/s.png]\n\n${data.NOTE_NEW}:\n- x\n${data.IMAGE_PATH}/tmp/t.png]", "", "Retry?", "s.png=/tmp/s.png t.png=/tmp/t.png"),
+        // Secrets go, and only from the words: beside a picture, and in two halves that taking one out puts together.
+        ("hunter2hunter2\n${data.IMAGE_PATH}/tmp/hunter2hunter2/s.png]", "", "[REDACTED]", "s.png=/tmp/hunter2hunter2/s.png"),
+        ("Is it hunter2\n${data.IMAGE_PATH}/tmp/s.png]\nhunter2?", "", "Is it [REDACTED]?", "s.png=/tmp/s.png"),
+        ("Is it hunter2![x](t3-context://v1/image/c)hunter2?", record.clone(), "Is it [REDACTED]?", "Shot=/t3/userdata/attachments/a-1.png"),
     ]
     provide { std.sys.Host, Sqlite, Writer } {
         for (text, more, said, pictures) in cases {

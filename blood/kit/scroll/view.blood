@@ -206,7 +206,7 @@ priv fn Scroll.follow_focus<Msg>(mut s: Scroll, w: ui.Scene<Msg>, node: u64) -> 
     if at.to_u64() <= node + 1 || at.to_u64() >= w.slab.v.decl.end[node].to_u64() { return false }
     let (r, view) = (w.slab.laid.target[at.to_u64()], w.slab.laid.target[node])
     let was = s.offset()
-    let peek = s.view() * PEEK
+    let peek = s.view() * s.peek
     if s.way is .Down { s.reveal_part(was + r.y - view.y - peek, was + r.y + r.h - view.y + peek) }
     else { s.reveal_part(was + r.x - view.x - peek, was + r.x + r.w - view.x + peek) }
     s.offset() != was

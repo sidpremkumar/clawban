@@ -1,6 +1,7 @@
 # The iPhone app
 
-What the tests of `rust/apps/ios` became.
+What the tests of `rust/apps/ios` became. `ios/app/PhoneTests.swift` has what only a finger on a screen shows: that no tap is lost, also
+right after the app comes back, that a card is dragged and columns scroll, that typing reaches the box, and what a fault does.
 
 ## `ios/src/tests.rs`
 

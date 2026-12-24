@@ -1,8 +1,8 @@
 /// The sheet worked with a pointer, a keyboard or a screen reader, without a window and without an engine.
 namespace screens.board_settings
 
-priv struct Shown { s: Screen, t: kit.Theme }
-priv struct Rig { a: Shown, w: ui.Scene<In>, page: data.BoardPage, revision: u64 = 1 }
+struct Shown { s: Screen, t: kit.Theme }
+struct Rig { a: Shown, w: ui.Scene<In>, page: data.BoardPage, revision: u64 = 1 }
 
 priv fn draw_shown(a: Shown, mut v: ui.View<In>) {
     v.stack("window", ui.Box.fill()) { mut v =>
@@ -11,28 +11,28 @@ priv fn draw_shown(a: Shown, mut v: ui.View<In>) {
     }
 }
 
-priv fn id<K>(n: u64) -> base.Id<K> { base.Id { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + n } } }
+fn id<K>(n: u64) -> base.Id<K> { base.Id { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + n } } }
 priv fn column(n: u64, name: str, role: data.ColumnRole) -> json.Kept<data.Column> { json.keep(data.Column { id: id(n), name: name.clone(), role }) }
 
 /// A board of the user's own, and the same as a Linear team has it.
-priv fn chores() -> data.BoardPage {
+fn chores() -> data.BoardPage {
     data.BoardPage { board: data.Board { created_at: base.Moment { ms: 0 }, id: id(1), name: "Chores", sort_order: json.Order { value: 1.0 }, columns: [column(10, "To Do", .Todo), column(11, "Doing", .InProgress), column(12, "Done", .Done)] } }
 }
-priv fn from_linear() -> data.BoardPage {
+fn from_linear() -> data.BoardPage {
     let p = chores()
     p.board.linear = .Some(json.keep(data.LinearLink { team_id: base.TextId { text: "t1" }, team_key: "HRB", team_name: "Harbour" }))
     p
 }
 
 /// As high as all of the page, so that each control is there to press.
-priv fn rig(move page: data.BoardPage) -> Rig {
+fn rig(move page: data.BoardPage) -> Rig {
     let t = kit.Theme.new(.Dark)
     let s = Screen.new(ui.key("window").child("sheet"), 10, page, 1, data.Settings {}, t)
     rig_of(move s, t, move page)
 }
 
 /// A new board's form.
-priv fn rig_new(settings: data.Settings) -> Rig {
+fn rig_new(settings: data.Settings) -> Rig {
     let t = kit.Theme.new(.Dark)
     rig_of(Screen.new_board(ui.key("window").child("form"), 10, settings, "2026-03-14", t), t, chores())
 }
@@ -45,78 +45,65 @@ priv fn rig_of(move s: Screen, t: kit.Theme, move page: data.BoardPage) -> Rig {
     r
 }
 
-priv fn Rig.settle(mut r: Rig) {
-    let shell = ui.FakeShell {}
-    r.w.invalidate()
-    for _ in 0..6 {
-        let _ = r.w.step_with(r.a, mut shell, ui.OutlineText {}, draw_shown)
-        if !r.a.s.measured(r.w, 0) { return }
-        r.w.invalidate()
-    }
-    assert false
-}
+fn Rig.settle(mut r: Rig) { hands.settle(mut r.a, mut r.w, { a, mut v => draw_shown(a, mut v) }, { mut a, w => a.s.measured(w, 0) }) }
 
 priv fn hear(mut a: Shown, move m: In, move cmds: ui.Cmds<In>) -> ui.Cmds<In> {
     a.s.on(move m, a.t, mut cmds)
     move cmds
 }
 
-priv fn Rig.input(mut r: Rig, ev: ui.Input) {
+fn Rig.input(mut r: Rig, ev: ui.Input) {
     r.w.input_with(mut r.a, ev, draw_shown, hear)
     r.settle()
 }
 
 /// Something done in a native box, or in a part that has tests of its own.
-priv fn Rig.tell(mut r: Rig, move what: In) {
+fn Rig.tell(mut r: Rig, move what: In) {
     let _ = hear(mut r.a, move what, ui.Cmds.new<In>())
     r.settle()
 }
 
 /// The engine has another page.
-priv fn Rig.news(mut r: Rig) {
+fn Rig.news(mut r: Rig) {
     r.revision += 1
     r.a.s.show(r.page, r.revision)
     r.settle()
 }
 
 /// Shows that group of the page.
-priv fn Rig.go(mut r: Rig, part: Part) {
+fn Rig.go(mut r: Rig, part: Part) {
     let parts = r.a.s.parts()
     for i in 0..parts.len() { if parts[i] == part { r.a.s.list.to(r.a.s.list.top(i)) } }
     r.settle()
 }
 
-priv fn Rig.says(r: Rig) -> str {
-    let out = ""
-    for n in r.w.a11y.curr.nodes { out.push(r.w.a11y.speak(n.id)); out.push("\n") }
-    out
+fn Rig.says(r: Rig) -> str { hands.says(r.w) }
+fn Rig.press(mut r: Rig, name: str) needs { std.test.Asserts } {
+    // What is further down or up is brought to the middle first, as with the wheel.
+    let q = hands.rect(r.w, hands.find(r.w, name))
+    if r.a.s.layers.open.is_empty() && q.w > 0.0 && (q.y < 100.0 || q.y + q.h > 560.0) {
+        r.a.s.list.to(r.a.s.list.offset() + q.y - 300.0)
+        r.settle()
+    }
+    for ev in hands.press(r.w, name) { r.input(ev) }
 }
 
-/// Presses what a screen reader calls `name`.
-priv fn Rig.press(mut r: Rig, name: str) {
-    let at = ui.Id.none()
-    for n in r.w.a11y.curr.nodes { if at.is_none() && r.w.a11y.speak(n.id).starts_with(name) && !r.w.a11y.speak(n.id).ends_with(", text") { at = n.id } }
-    let .Some(q) = r.w.rect_of(at) else { assert name == ""; return }
-    let (x, y) = (q.x + q.w / 2.0, q.y + q.h / 2.0)
-    r.input(.Move { x, y })
-    r.input(.Down { x, y })
-    r.input(.Up { x, y })
-}
-
-priv fn Rig.types(mut r: Rig, field: str, text: str) {
+fn Rig.types(mut r: Rig, field: str, text: str) needs { std.test.Asserts } {
     r.press(field)
     for _ in 0..16 { r.input(.Key { key: .Backspace }) }
     r.input(.Commit { text: text.clone() })
 }
 
 /// What was asked of the engine and of the app. Orders to the box don't count.
-priv fn Rig.outs(mut r: Rig) -> str {
+fn Rig.outs(mut r: Rig) -> str {
     let out = ""
     for one in std.mem.replace(mut r.a.s.outs, []) {
         match one {
             .Do(command) => out.push("${std.json.encode(command)} ")
             .Ask(what) => out.push("${std.json.encode(what)} ")
             .ChooseImage => out.push("choose ")
+            .ChooseFolder => out.push("folder ")
+            .AddRepo { folder } => out.push("add $folder ")
             .Delete { .. } => out.push("delete ")
             .Settings => out.push("settings ")
             .Close => out.push("close ")
@@ -127,7 +114,7 @@ priv fn Rig.outs(mut r: Rig) -> str {
 }
 
 /// The parts of the one command that Save sends.
-priv fn Rig.saves(mut r: Rig) -> Vec<data.BoardCommand> {
+fn Rig.saves(mut r: Rig) -> Vec<data.BoardCommand> needs { std.test.Asserts } {
     r.press("Save")
     let all = std.mem.replace(mut r.a.s.outs, [])
     for one in all { if one is .Do(.Board(.Together(parts))) { return parts.clone() } }
@@ -345,7 +332,7 @@ test "the icon is a symbol, the emoji typed last, or a picture that is read when
     other.a.s.chose("/pictures/ship.png")
     other.settle()
     assert other.says().contains("ship.png")
-    assert other.a.s.draft.changes("") == [.Edit { board: id(1), edits: [.IconFrom { path: "/pictures/ship.png" }] }]
+    assert other.a.s.draft.changes("", data.Settings {}) == [.Edit { board: id(1), edits: [.IconFrom { path: "/pictures/ship.png" }] }]
     // An address takes the file's place.
     other.types("Image address", "https://example.com/a.png")
     assert other.saves() == [.Edit { board: id(1), edits: [.IconFrom { path: "https://example.com/a.png" }] }]
@@ -429,11 +416,11 @@ test "a column's color says where it comes from" {
     }
 }
 
-test "every control has a name and is reached with Tab" {
-    let r = rig(chores())
+/// What a screen reader says of each control that Tab goes to, from the board's name on.
+fn Rig.tabs(mut r: Rig, times: u64) -> str needs { std.test.Asserts } {
     r.press("Board name")
     let (seen, boxes): (str, u64) = ("", 0)
-    for _ in 0..70 {
+    for _ in 0..times {
         r.input(.Key { key: .Tab })
         let says = r.w.a11y.speak(r.w.focused())
         if says == "" { boxes += 1 }
@@ -441,5 +428,16 @@ test "every control has a name and is reached with Tab" {
     }
     // Only the native box, which says its own name. The keys went round almost twice.
     assert boxes <= 2
-    for name in ["cart", "Emoji", "Review pull requests", "Color of Doing", "Name of Doing", "Role of Doing", "Move Doing up", "Remove Doing", "Add Column", "Open Settings", "Delete Board", "Cancel", "Save"] { assert seen.contains(name) }
+    seen
+}
+
+test "every control has a name and is reached with Tab" {
+    let r = rig(chores())
+    let seen = r.tabs(70)
+    for name in ["cart", "Emoji", "Hand cards", "Settle T3", "Review pull requests", "Color of Doing", "Name of Doing", "Role of Doing", "Move Doing up", "Remove Doing", "Add Column", "Open Settings", "Delete Board", "Cancel", "Save"] { assert seen.contains(name) }
+    let page = chores()
+    page.board.rex = .Some(json.keep(data.RexWorkspace { repo_path: "/made-up/kettle", repo_title: "Kettle" }))
+    let rex = rig(move page)
+    let more = rex.tabs(80)
+    for name in ["Hand cards", "Repository", "Give each agent", "Base branch", "Create worktrees with Clove", "Run the repository's Clove", "Remove clean worktrees", "Move cards", "Move to In Review", "Settle Rex", "Captain command line", "Card agents command line", "Review pull requests", "Remove Doing", "Delete Board", "Save"] { assert more.contains(name) }
 }

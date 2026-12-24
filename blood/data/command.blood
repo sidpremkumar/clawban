@@ -56,8 +56,10 @@ pub fn Command.takes_long(command: Command) -> bool {
         }
         // A project in Linear, an icon from the web, or worktrees.
         .Board(what) => what is .Sweep { .. } || what.asks_first()
+        // The user's words stay in their box until GitHub has them.
+        .Pull(what) => match what { .Act { .. } => true, .Watch { .. } | .Unwatch { .. } => false }
         // The sync makes a ticket later, and the card shows it.
-        .Card(_) | .Mission(_) | .Inbox(_) | .Pull(_) | .Noticed(_) => false
+        .Card(_) | .Mission(_) | .Inbox(_) | .Noticed(_) => false
     }
 }
 
@@ -379,6 +381,19 @@ pub const INSTRUCTIONS: u32 = 28
     Cards { mission: base.Id<base.of.Mission>, add: Vec<base.Id<base.of.Card>>, remove: Vec<base.Id<base.of.Card>> }
     /// One tool call that does several things: all of them, in this order, or none. None of them is a `Together`.
     Together(Vec<MissionCommand>)
+}
+
+/// The mission it is about. One that isn't there yet has no id, and `Together` may be about several.
+pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mission>> {
+    match what {
+        .Propose { .. } | .ShowLive { .. } | .Together(_) => .None
+        .Plan { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Answer { mission, .. } => .Some(mission)
+        .Continue { mission, .. } | .ResolveAmendment { mission, .. } | .Rerun { mission } | .FinishAnyway { mission } => .Some(mission)
+        .Cancel { mission, .. } | .SyncToLinear { mission, .. } | .Edit { mission, .. } | .Ask { mission, .. } => .Some(mission)
+        .Submit { mission, .. } | .RequestReview { mission } | .Review { mission, .. } | .Prove { mission, .. } => .Some(mission)
+        .Amend { mission, .. } | .Escaped { mission, .. } | .RequestChecks { mission, .. } | .Check { mission, .. } => .Some(mission)
+        .Cards { mission, .. } => .Some(mission)
+    }
 }
 
 /// A stage as a plan may bring it. Its card, proof, times and Continue are the rules' to set, so there is no room for them.

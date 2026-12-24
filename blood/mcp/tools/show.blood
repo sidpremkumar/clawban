@@ -252,11 +252,7 @@ fn Call.card_info(call: Call, card: data.Card, board: data.Board, among: Vec<dat
         if syncs && !local { info.linear = value_of("pending sync") }
         if card.imported_from is .Some(link) { info.imported_from = .Some(IssueInfo { syncs: .Some(false), ..issue_info(link.value) }) }
     }
-    if card.pr_label_override is .Some(own) { info.pr_labels = .Some(data.tidy_labels(own)) } else if !card.pr_labels.is_empty() {
-        let both: Vec<str> = board.pr_labels.clone()
-        for one in card.pr_labels { both.push(one.clone()) }
-        info.pr_labels = .Some(data.tidy_labels(both))
-    }
+    if card.pr_label_override.is_some() || !card.pr_labels.is_empty() { info.pr_labels = .Some(data.labels_for(card, board)) }
     if card.due_date is .Some(due) { info.due_date = .Some(call.day(due)) }
     if hands_off { info.hands_off_note = .Some("$HANDS_OFF No agent details are shown.") } else if card.agent is .Some(agent) {
         info.auto_move = .Some(card.auto_move ?? true)
