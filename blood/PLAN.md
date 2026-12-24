@@ -69,8 +69,8 @@ The last two columns are filled in as each step closes.
 | [8 Other Mac screens](#8-other-mac-screens) | 30,661 | 24,651 | | |
 | [9 iPhone](#9-iphone) | 4,618 | 2,485 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 1,513 | 1,316 | | |
-| [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 660 | 0 | | |
-| **Total** | **102,552** | **90,740** | | |
+| [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 231 | 0 | | |
+| **Total** | **102,123** | **90,740** | | |
 
 Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
 and 40,000 stands. Another 250 came from step 8's tests: 125 for measuring only when nobody is at the Mac, and 125 for memory
@@ -82,7 +82,7 @@ too low, and no feature was added for it. **Product code, counted without the pr
 the working limit, which the captain allowed, until one clean-up round over all the code, after the features are in and before step 11.** It is
 a loan until the clean-up round, after which it is below 101,000 again. Then
 the saving is measured, and the final number is settled with it, below 101,000. That round takes out what is written twice, and no feature,
-test or check is cut for it. The rows add up to 102,552. Below that, lines may move between steps when the pull request names it.
+test or check is cut for it. The rows add up to 102,123. Below that, lines may move between steps when the pull request names it.
 Step 4 is three proofs, and step 12 removes them, so its row is 0. Until then
 `blood/scripts/budget.txt` allows them the lines they have.
 
@@ -273,7 +273,7 @@ Bundling, signing and Sparkle updates, with the Rust app updating to Blood and b
 
 ### 11 Comparison
 
-*Budget: 660 lines together with step 12, no tests.*
+*Budget: 231 lines together with step 12, no tests.*
 
 Comparison with the whole Rust app, screen by screen, and data safety on copies of made-up data: Rust to Blood, back to Rust, and after a
 crash.
