@@ -50,6 +50,9 @@ fn Scenes.heed(mut s: Scenes) -> bool {
     let again = false
     for out in move s.chat[0].take() {
         match move out {
+            // Nothing is copied here.
+            .CopyFile { id, path } => { let _ = s.chat[0].copied(id, .Ok("/attachments/0123456789abcdef0123456789abcdef/${kit.text.file_name(path)}")) }
+            .LeaveFile { .. } | .PickFiles { .. } => ()
             .Queue { chat: key, item, .. } => s.chat[0].queue_went(key, item, .Did)
             .Send { chat: key, pictures, .. } => {
                 s.sent.append_move(move pictures)

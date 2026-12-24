@@ -3,7 +3,7 @@ namespace chat
 
 /// What only the app can do. `Screen.take` hands these over.
 pub enum Out {
-    /// The user wrote this. `pictures` are paths. Their files stay, for the agent and for the message's
+    /// The user wrote this. `pictures` are paths, of attached files too. Their files stay, for the agent and for the message's
     /// bubble: whoever takes this calls `received` once it needs them no more, which removes them with `Order.Forget`.
     /// `steer`: into the running turn, and not after it. `taken`, `not_sent` or `unsure` says how it went.
     Send { chat: str, id: str, text: str, pictures: Vec<str>, steer: bool }
@@ -29,6 +29,12 @@ pub enum Out {
     /// A picture came near the view, or left it. `In.Picture` answers with its pixels.
     Picture { path: str }
     DropPicture { path: str }
+    /// The user attached this file, by whatever they named. It has to be copied, and `Screen.copied` says how that went.
+    CopyFile { id: u64, path: str }
+    /// They took it out again before that.
+    LeaveFile { id: u64 }
+    /// They want to pick files for this chat: `Screen.attach` takes them.
+    PickFiles { chat: str }
     /// Which drawn pages are in view, whenever that changes: none once the chat leaves the screen, but it can't tell that a panel closed.
     Drew { chat: str, all: Vec<Drawing> }
     /// Something was pressed on the frame of one.
@@ -72,8 +78,12 @@ pub enum In {
     Press { on: kit.composer.Press }
     Typed { slot: u32, heard: kit.composer.Heard }
     Offer { what: kit.composer.OfferIn }
-    /// Takes a pasted picture out again.
+    /// Takes a pasted picture or an attached file out again.
     Detach { ix: u64 }
+    /// The same for one that is still being copied.
+    Uncopy { id: u64 }
+    /// The user wants to pick files.
+    Attach
     Pick { ix: u64 }
     Own { what: kit.FieldIn }
     Reply
@@ -116,6 +126,8 @@ pub struct Screen {
     /// The text the keyboard is on: its row and which of the row's texts.
     focused: Option<(u64, u32, u32)> = .None
     pixels: Vec<Pixels> = []
+    /// How many files were attached so far.
+    files: u64 = 0
     /// What the last `Out.Drew` said.
     drawn: Vec<Drawing> = []
 }
@@ -130,6 +142,10 @@ struct Pixels { path: str, image: Option<ui.ImageId> = .None, w: f32 = 0.0, h: f
 const EDGE: f32 = 16.0
 /// Said and shown when a pasted picture couldn't be kept.
 const UNREAD: str = "The picture couldn't be read, so it doesn't go with the message."
+/// As many pictures and files as the engine takes with one message.
+const MOST_FILES: u64 = 10
+const TOO_MANY: str = "A message can have $MOST_FILES pictures and files, so not all of them are attached."
+const PROMISED: str = "The app this comes from hasn't saved it as a file yet. Save it first, then attach the file."
 
 /// `id` is where `draw` is called: the scope around it.
 pub fn Screen.new(move talks: Vec<Talk>, id: ui.Id) -> Screen { Screen { talks: move talks, id } }
@@ -157,7 +173,10 @@ pub fn Screen.received(mut s: Screen, pictures: [str]) {
 
 /// The screen goes, and with it the drafts and the files of the pictures pasted into them.
 pub fn Screen.close(mut s: Screen) -> Vec<Out> {
-    for c in mut s.talks { c.draft.close() }
+    for c in mut s.talks {
+        for one in std.mem.replace(mut c.draft.copying, []) { s.outs.push(.LeaveFile { id: one.id }) }
+        c.draft.close()
+    }
     s.take()
 }
 
@@ -347,22 +366,27 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
             let ix = slot.to_u64() - 1
             if ix >= s.talks.len() { return }
             if heard is .Focus && ix == now { cmds.focus(kit.composer.stop_id(s.writing(), "box")) }
-            if heard is .PictureComing { s.talks[ix].unread = false }
+            if heard is .PictureComing { s.talks[ix].trouble = "" }
+            if heard is .Files { paths } && !s.talks[ix].draft.plain { return s.attach(s.talks[ix].key.clone(), paths) }
             let sendable = s.talks[ix].sendable()
             match s.talks[ix].draft.hear(move heard, sendable) {
                 .Some(.Send) => s.send(ix, false)
                 .Some(.Steer) => s.send(ix, true)
                 .Some(.List { key }) => if ix == now { let _ = s.offers.key(key, mut s.talks[now].draft) }
                 .Some(.Look) => if ix == now { s.offers.look(mut s.talks[s.now].draft) }
-                .Some(.NoPicture) => {
-                    s.talks[ix].unread = true
-                    s.outs.push(.Say { text: UNREAD, urgent: true })
-                }
+                .Some(.NoPicture) => s.troubles(ix, UNREAD)
+                .Some(.NoFile) => s.troubles(ix, PROMISED)
                 .Some(.Picture) | .None => {}
             }
         }
         .Offer { what } => s.offers.on(move what, mut s.talks[now].draft, mut cmds, { move what => .Offer { what } })
         .Detach { ix } => s.talks[now].draft.drop_picture(ix)
+        .Uncopy { id } => if s.talks[now].draft.copying.any({ one => one.id == id }) {
+            s.outs.push(.LeaveFile { id })
+            // Whatever Return waited for, it was with this file.
+            let _ = s.talks[now].draft.copied(id, .None)
+        }
+        .Attach => s.outs.push(.PickFiles { chat: s.talks[now].key.clone() })
         .Pick { ix } => {
             let many = if s.talks[now].waiting() is .Some(at) { s.talks[now].items[at].body is .Question { many: true, .. } } else { false }
             let was = std.mem.replace(mut s.talks[now].picked, [])
@@ -475,6 +499,44 @@ fn Screen.show(mut s: Screen, ix: u64) {
     s.offers.look_again(mut s.talks[s.now].draft)
 }
 
+/// Says why something doesn't go with the message, over its box and aloud.
+priv fn Screen.troubles(mut s: Screen, ix: u64, why: str) {
+    s.talks[ix].trouble = why.clone()
+    s.outs.push(.Say { text: why.clone(), urgent: true })
+}
+
+/// The user attached these files to what is written in the chat `key`.
+pub fn Screen.attach(mut s: Screen, key: str, paths: [str]) {
+    let .Some(ix) = s.talk_of(key) else { return }
+    s.talks[ix].trouble = ""
+    for path in paths {
+        let d = s.talks[ix].draft
+        if d.pictures.len() + d.coming + d.copying.len() >= MOST_FILES { return s.troubles(ix, TOO_MANY) }
+        s.files += 1
+        s.talks[ix].draft.copying.push(kit.composer.Copying { id: s.files, name: base.one_line(base.printable(kit.text.file_name(path).to_owned())) })
+        s.outs.push(.CopyFile { id: s.files, path: path.clone() })
+    }
+}
+
+/// The conversation whose message file `id` is copied for.
+pub fn Screen.waits_for(s: Screen, id: u64) -> Option<u64> {
+    for ix in 0..s.talks.len() { for one in s.talks[ix].draft.copying { if one.id == id { return .Some(ix) } } }
+    .None
+}
+
+/// How copying file `id` went: where the copy is, or why there is none. False when nobody waits for it any more, so its copy has to go.
+pub fn Screen.copied(mut s: Screen, id: u64, how: Result<str, str>) -> bool {
+    let .Some(ix) = s.waits_for(id) else { return false }
+    match how {
+        .Ok(path) => if s.talks[ix].draft.copied(id, .Some(path.clone())) is .Some(want) { s.send(ix, want is .Steer) }
+        .Err(why) => {
+            for one in s.talks[ix].draft.copying.clone() { if one.id == id { s.troubles(ix, "${one.name} isn't attached. $why") } }
+            let _ = s.talks[ix].draft.copied(id, .None)
+        }
+    }
+    true
+}
+
 /// Sends what is written in conversation `now`, which needn't be the one that shows.
 priv fn Screen.send(mut s: Screen, now: u64, steer: bool) {
     if !s.talks[now].sendable() { return }
@@ -491,7 +553,7 @@ priv fn Screen.send(mut s: Screen, now: u64, steer: bool) {
     s.talks[now].put(Item { id: id.clone(), body: .Words { who: .You, text: text.clone(), pictures: pictures.clone() } })
     s.talks[now].scroll.to_end()
     s.talks[now].aside = false
-    s.talks[now].unread = false
+    s.talks[now].trouble = ""
     s.outs.push(.Send { chat: s.talks[now].key.clone(), id, text, pictures: move pictures, steer })
     s.talks[now].draft.set("")
     if now == s.now { s.offers.look(mut s.talks[s.now].draft) }
