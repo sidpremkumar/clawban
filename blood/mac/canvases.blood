@@ -13,7 +13,7 @@ struct CanvasSpot {
     screen: screens.canvases.Screen
     /// Which of the board's pages it was given last. `.None` while it is out of sight: then it has no page either.
     news: Option<u64> = .None
-    /// The canvas on show, then what its page asked Grafana.
+    /// The canvas on show, then what its page waits for from Grafana.
     reads: Vec<data.Read> = []
 }
 
@@ -21,7 +21,8 @@ struct Canvases {
     spots: Vec<CanvasSpot>
     /// Whether a screen has one beside it.
     is_beside: bool = false
-    /// Whether anybody can see the window.
+    is_open: bool = true
+    /// Whether anybody can see the window. One that is only covered keeps its pages, so that the user finds their place again.
     is_seen: bool = true
     page: Option<(base.Id<base.of.Board>, data.CanvasesPage)> = .None
     /// Goes up with each page of the canvases or of a board.
@@ -66,7 +67,7 @@ fn Canvases.dress(mut c: Canvases, bars: kit.Bars, t: kit.Theme) {
 }
 
 priv fn Window.shows_canvas(w: Window, at: u64) -> bool {
-    if !w.canvases.is_seen || !(w.canvases.page is .Some((board, _)) && w.on == .Some(board)) || w.page.is_none() { return false }
+    if !w.canvases.is_open || !(w.canvases.page is .Some((board, _)) && w.on == .Some(board)) || w.page.is_none() { return false }
     if at == BESIDE { w.canvases.is_beside } else { w.has_canvas_tab() }
 }
 priv fn Window.has_canvas_tab(w: Window) -> bool { w.page.is_some() && w.panel.left.open && w.panel.inside() is .Canvas(_) }
@@ -108,7 +109,7 @@ priv fn CanvasSpot.turn(mut s: CanvasSpot) -> Option<data.Read> {
 /// The pages they need beside that of the board.
 fn Window.canvas_reads(w: Window) -> Vec<data.Read> {
     let .Some(board) = w.on else { return [] }
-    if w.page.is_none() || !w.canvases.is_seen || !(w.canvases.is_beside || w.has_canvas_tab()) { return [] }
+    if w.page.is_none() || !w.canvases.is_open || !(w.canvases.is_beside || w.has_canvas_tab()) { return [] }
     let out = [data.Read.Canvases { board }]
     for s in w.canvases.spots { for r in s.reads { out.push(r.clone()) } }
     out
@@ -146,6 +147,8 @@ fn Window.canvases_take(mut w: Window, what: Came) -> bool {
                 for u in w.canvases.refused { if u.read == read { why = u.why.clone() } }
                 w.canvases.take(read, .Err(why))
             }
+            // It is read only when a page asks.
+            if read is .Query { .. } { for s in mut w.canvases.spots { s.reads = [r.clone() for r in s.reads if r != read] } }
         }
         _ => ()
     }
@@ -180,8 +183,11 @@ fn Canvases.web(c: Canvases) -> Vec<kit.WebPage> {
 }
 fn Canvases.web_html(c: Canvases, slot: u32) -> str { std.text.join([s.screen.page.web_html(slot) for s in c.spots], "") }
 
-/// What a page does. One that went out of sight has nothing more to say.
-fn Canvases.heard(mut c: Canvases, slot: u32, it: kit.WebEvent) { for s in mut c.spots { if s.news.is_some() { let _ = s.screen.page.heard(slot, it) } } }
+/// What a page does. One that went out of sight has nothing more to say, and in a window that nobody sees nobody clicks.
+fn Canvases.heard(mut c: Canvases, slot: u32, it: kit.WebEvent) {
+    if !c.is_seen && it is .Link { .. } | .Picked(_) { return }
+    for s in mut c.spots { if s.news.is_some() { let _ = s.screen.page.heard(slot, it) } }
+}
 
 fn Mac.on_canvases(mut a: Mac, at: u64, move what: screens.canvases.In, mut cmds: ui.Cmds<Msg>) {
     // A press may come after the board it was meant for.
@@ -214,6 +220,8 @@ fn Window.heed_canvases(mut w: Window) {
                 .Follow { url } => w.press_link(url)
                 .Quote { text } => w.quote(text)
                 .Tell { slot, name, json: said } => w.chats.asks.push(.Tell { win: .Main, slot, name: name.clone(), json: said.clone() })
+                // Once somebody sees the window. A page asks for the same only once until it has its answer.
+                .Ask { .. } if !w.canvases.is_seen => w.canvases.spots[at].screen.page.outs.push(out.clone())
                 .Ask { query, minutes } => {
                     let read = data.Read.Query { query: query.clone(), minutes }
                     if !w.canvases.spots[at].reads.contains(read) { w.canvases.spots[at].reads.push(read.clone()) }

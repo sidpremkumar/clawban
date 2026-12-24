@@ -62,7 +62,7 @@ line here is open**, that is until every line says "merged".
 | Canvases: what a page can use, which is the app's colours, styles, charts and diagrams | 8 | 6h | merged | – |
 | Canvases: the page on show, with its board, its links, and a part of it quoted in the chat | 8 | 6h | merged | 330 / 200, with the next one |
 | Canvases: the queries of the page on show, and the button that runs them again | 8 | 6h | merged |  |
-| Canvases: in the window, in the captain's panel, and beside a screen that asks for one | 8 | 6h | in PR #NNN | 260 / 170 |
+| Canvases: in the window, in the captain's panel, and beside a screen that asks for one | 8 | 6h | in PR #688 | 260 / 170 |
 | Canvases: the page of an inbox item, in the Bridge | 8 | 6h | merged | 260 / 150 with the next one |
 | Canvases: the page of an inbox item, in the Inbox, in the same frame | 8 | 6a | not begun | – |
 | Canvases: a page and a canvas in a chat; `mac` gives them their pages with a board's chat | 8 | 6h, 3b | in PR #679 | |
