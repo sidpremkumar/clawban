@@ -27,9 +27,12 @@ pub enum FieldIn {
 priv const SECRET: str = "is a secret"
 
 /// Whether what is typed now is a secret, so that a phone's own keyboard learns, suggests and keeps nothing of it.
-pub fn types_secret<Msg>(w: ui.Scene<Msg>) -> bool {
+pub fn types_secret<Msg>(w: ui.Scene<Msg>) -> bool { is_secret(w, w.focused()) }
+
+/// Whether that is a field for a secret, with the focus or without.
+pub fn is_secret<Msg>(w: ui.Scene<Msg>, id: ui.Id) -> bool {
     let decl: view ui.engine.Decl = w.slab.v.decl
-    let .Some(at) = decl.find(w.focused()) else { return false }
+    let .Some(at) = decl.find(id) else { return false }
     decl.find(decl.id[decl.parent[at.to_u64()].to_u64()].child(SECRET)).is_some()
 }
 
