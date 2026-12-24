@@ -138,11 +138,63 @@ test "the arrows stop at the ends, Return goes to what answers, and Escape back 
     assert r.asked() == "chat 6"
 }
 
+test "the picked row that was scrolled out of sight still hears the arrows, Home and End, and is still said" {
+    let many: Vec<data.BridgeRow> = [waits(1, true, 1, .Card { row: card(100 + n, "Lamp $n.", .Look), requests: [] }) for n in 0..40]
+    for (key, on) in [(ui.KeyIn.Down, "Lamp 6."), (.Up, "Lamp 4."), (.Home, "Lamp 0."), (.End, "Lamp 39.")] { for (from, width) in [(1000.0f32, 1000.0f32), (600.0, 600.0), (1000.0, 600.0)] {
+        let r = rig(many.clone(), from)
+        // Also after the window was made narrow.
+        r.a.s.width = width
+        r.settle()
+        for _ in 0..5 { r.key(.Down) }
+        for _ in 0..20 { r.input(.Wheel { x: 50.0, y: 300.0, dy: 200.0 }) }
+        assert r.on() == "Lamp 5." && r.a.s.list.list.shown().first > 8 && r.focused().starts_with("Lamp 5.")
+        r.key(key)
+        std.test.assert_eq("from $from to $width", "${r.on()} ${r.focused().starts_with(on)}", "$on true")
+        let (row, list) = (r.w.rect_of(r.a.s.row_id(r.a.s.picked)) ?? ui.Rect.zero(), r.w.rect_of(r.a.s.list_id()) ?? ui.Rect.zero())
+        std.test.assert_eq("$on in sight in $width", row.h > 10.0 && row.y >= list.y - 1.0 && row.y < list.y + list.h, true)
+    } }
+}
+
+/// Whether the picked row has the keyboard, is said, and stands in the list's view.
+fn Rig.has_row(r: Rig, title: str) -> bool {
+    let (row, list) = (r.w.rect_of(r.a.s.row_id(r.a.s.picked)) ?? ui.Rect.zero(), r.w.rect_of(r.a.s.list_id()) ?? ui.Rect.zero())
+    r.on().starts_with(title) && r.w.focused() == r.a.s.row_id(r.a.s.picked) && r.focused().starts_with(title) && row.h > 10.0 && row.y >= list.y - 1.0 && row.y < list.y + list.h
+}
+
+test "a row that is far higher than guessed keeps the keyboard when it is gone to, at any zoom, and when the window or the zoom changes" {
+    let most = kit.Zoom.actual()
+    for _ in 0..20 { most = most.larger() }
+    let long = std.text.join(["and the lamp beside it" for _ in 0..60], " ")
+    // Only the last is so high, or all of them are.
+    for all in [false, true] { for zoom in [kit.Zoom.actual(), most] { for width in [1000.0f32, 600.0] {
+        let case = "all $all, zoom ${zoom.factor()}, width $width"
+        let r = rig([waits(1, true, 1, .Card { row: card(100 + n, if all || n == 39 { "Lamp $n. $long" } else { "Lamp $n." }, .Look), requests: [] }) for n in 0..40], width)
+        r.a.t = kit.Theme.new(.Dark, .Mac, zoom)
+        r.settle()
+        for (key, on) in [(ui.KeyIn.End, 39u64), (.Up, 38), (.Down, 39), (.Home, 0), (.Down, 1), (.End, 39)] {
+            r.key(key)
+            std.test.assert_eq("$case: $on", r.has_row("Lamp $on."), true)
+        }
+        if width < TWO_PANES { assert (r.w.rect_of(r.a.s.row_id(r.a.s.picked)) ?? ui.Rect.zero()).h > 400.0 }
+        r.a.s.width = 1600.0 - width
+        r.settle()
+        // The row is in another box then, and the keyboard doesn't go there by itself yet.
+        r.does({ mut s, mut cmds => s.to_list(mut cmds) })
+        std.test.assert_eq("$case: the other width", r.has_row("Lamp 39."), true)
+        r.a.t = kit.Theme.new(.Dark, .Mac, if zoom == most { kit.Zoom.actual() } else { most })
+        r.settle()
+        std.test.assert_eq("$case: the other zoom", r.has_row("Lamp 39."), true)
+    } } }
+}
+
 test "when the picked item is gone the next is picked, or the one before the last" {
     let all: Vec<str> = ["a", "b", "c", "d"]
     for (picked, now, then) in [("", "a b", "a"), ("b", "a b c d", "b"), ("b", "a c d", "c"), ("a", "b c d", "b"), ("d", "a b c", "c"), ("c", "a", "a"), ("x", "b", "b"), ("b", "", "")] {
-        let left: Vec<str> = [key.clone() for key in now.split(" ") if key != ""]
-        std.test.assert_eq("$picked of $now", resolved(picked, all, left), then.clone())
+        let list = screens.pick.Rows.new(true)
+        list.lay([.Some(key.clone()) for key in all], 48.0)
+        list.on = picked.clone()
+        settle(mut list, [.Some(key.clone()) for key in now.split(" ") if key != ""], 48.0)
+        std.test.assert_eq("$picked of $now", list.on, then.clone())
     }
     let r = rig(one_of_each(), 1000.0)
     r.key(.Down)
@@ -199,7 +251,7 @@ test "every kind of item is reached with Tab and has a name, beside the list and
             for _ in 0..30 { r.key(.Tab); heard.push(r.focused()) }
             // Escape in another item's field leads to that item.
             let key = r.a.s.keys[i].clone()
-            r.does({ mut s, mut cmds => s.on(.Pick { key: key.clone() }, mut cmds); s.to_list(mut cmds) })
+            r.does({ mut s, mut cmds => s.on(.Find { what: .Line { key: key.clone(), takes: false } }, mut cmds); s.to_list(mut cmds) })
         }
         for name in ["Priority", "Board", "Harbour", "Garden", "Open Card", "Dismiss", "#41", "Continue to Wave 2 (S2, S3)"] { std.test.assert_eq(name, heard.any({ said => said.starts_with(name) }), true) }
         assert heard.all({ said => said != "" && !said.starts_with(",") })
@@ -239,7 +291,7 @@ test "the page that was drawn for an item stands in it, whole when the user want
     assert r.says().contains("Show less")
     assert r.a.s.pages.heard(7, .Link { url: "clawban://board/1" })
     assert r.asked() == "" && r.a.s.pages.outs == [.Follow { url: "clawban://board/1" }]
-    r.does({ mut s, mut cmds => s.on(.Step { down: true }, mut cmds) })
+    r.does({ mut s, mut cmds => s.on(.Find { what: .Step { by: .Down } }, mut cmds) })
     assert r.pages() == "<p>Sea</p>" && !r.says().contains("Show less")
     r.key(.Down)
     assert r.pages() == "" && !r.says().contains("Page:")
@@ -271,5 +323,25 @@ test "how much waits and the order share the bar at the usual size, and in large
         let order = r.w.rect_of((if under { parts.child("line").index(1) } else { parts }).child("order")) ?? ui.Rect.zero()
         assert waits.h > 0.0 && order.w > 0.0 && order.x + order.w <= width && order.y + order.h <= all.y + all.h
         if under { assert order.y >= waits.y + waits.h } else { assert order.x >= waits.x + waits.w && order.x + order.w == width - kit.SPACE_LG && all.h == (if device is .IPhone { 52.0 } else { 36.0 }) }
+    }
+}
+
+test "all of an item stays in its window, just wide enough for two panes or narrow with the largest text, and Return still finds its main button" {
+    for (width, device, text) in [(1000.0f32, kit.Device.Mac, 1.0f32), (1000.0, .Mac, 1.8), (720.0, .Mac, 1.0), (720.0, .Mac, 1.8), (375.0, .IPhone, 1.0), (375.0, .IPhone, 3.1)] {
+        for n in 0..6u64 {
+            let rows: Vec<data.BridgeRow> = [one_of_each()[n].clone()]
+            let pulls: Vec<data.Pull> = [data.Pull { checks: .None, number: 1041 + i, review: .None, state: .Open, title: "", url: "https://github.com/acme/garden/pull/${1041 + i}" } for i in 0..8u64]
+            let what = rows[0].what.clone()
+            if move what is .Card { row: card, requests } { rows[0].what = .Card { row: data.CardRow { pulls, ..card }, requests } }
+            let r = rig(move rows, width)
+            r.a.t = kit.Theme.new(.Dark, device, kit.Zoom.of_phone(text))
+            r.w.input_with(mut r.a, .Resize { width, height: 4000.0 }, draw_shown, hear)
+            r.settle()
+            for node in r.w.a11y.curr.nodes { if r.w.rect_of(node.id) is .Some(at) { assert at.x >= 0.0 && at.x + at.w <= width } }
+            let (main, wide) = (r.w.rect_of(r.button("main")) ?? ui.Rect.zero(), text == 1.0)
+            assert main.h > 0.0 && r.w.rect_of(r.a.s.main_id(r.a.s.picked)) == .Some(main)
+            // Beside each other at the usual size, each under the last at the largest.
+            if text != 1.8 && r.w.rect_of(r.button("card")) is .Some(at) { assert if wide { at.y == main.y } else { at.y >= main.y + main.h && at.x == main.x } }
+        }
     }
 }

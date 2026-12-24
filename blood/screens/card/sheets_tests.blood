@@ -7,7 +7,9 @@ struct SheetRig { a: Sheeted, w: ui.Scene<SheetIn>, page: data.CardPage, board: 
 priv fn draw_sheeted(a: Sheeted, mut v: ui.View<SheetIn>) { v.stack("window", ui.Box.fill()) { mut v => draw_sheet(mut v, "sheet", a.s, a.t) } }
 priv fn hear_sheet(mut a: Sheeted, move m: SheetIn, move cmds: ui.Cmds<SheetIn>) -> ui.Cmds<SheetIn> {
     a.s.on(move m, mut cmds)
-    move cmds
+    // The one timer is for the typing to rest, which `rests` says.
+    let (_, rest) = hands.timers(mut cmds)
+    move rest
 }
 
 priv fn sheet(which: SheetFor, change: |mut Made| -> ()) -> SheetRig {
@@ -45,7 +47,12 @@ fn SheetRig.outs(mut r: SheetRig) -> str {
         match one {
             .Do { command: .Card(.Edit { edits, .. }), .. } => for edit in edits { out.push(if edit is .PrLabels(own) { if own is .Some(names) { "own=${std.text.join(names, ",")}" } else { "the board's" } } else { "something else" }) }
             .Do { command: .Agent(.Import { thread, card, .. }), .. } => out.push("switch ${thread.text}${if card == .Some(id(2)) { "" } else { " elsewhere" }}")
+            .Do { command: .Card(.LinkIssue { issue, take_title, board, .. }), .. } => out.push("link $issue${if take_title { "" } else { ", own title" }}${if board is .Some(_) { ", moves" } else { "" }}")
             .Do { .. } => out.push("something else")
+            .Read(.SearchIssues(words)) => out.push("search $words")
+            .Read(.IssueAt(name)) => out.push("look up $name")
+            .Read(_) => out.push("reads something else")
+            .Moved { board, .. } => out.push("to board ${if board == id(9) { "Trailhead" } else { "?" }}")
             .Ask(.Labels { folder }) => out.push("labels of $folder")
             .Ask(.Threads { project: .None }) => out.push("threads")
             .Ask(_) => out.push("asks something else")

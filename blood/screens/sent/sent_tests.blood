@@ -65,7 +65,14 @@ test "a secret goes as it is sent, isn't kept, and no refusal quotes it" {
     assert words(s) == "Yes|made-up-key"
     s.keep("b", { _, _ => true })
     assert words(s) == "Yes"
+    types(mut s, "c", "1", "made-up-key", true)
+    assert !s.written().contains("made-up-key")
+    // Out of sight there is none at all.
+    s.leave()
+    assert words(s) == "Yes"
     let after = Sent.new()
-    after.bring_back(s.unsent())
+    after.read_back("")
+    assert after.written() == ""
+    after.read_back(s.written())
     assert words(after) == "Yes" && after.unsent() == s.unsent()
 }

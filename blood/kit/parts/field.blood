@@ -119,10 +119,12 @@ pub fn NameEdit.end(mut n: NameEdit, save: bool) -> Option<str> {
 @derive(Copy, Eq)
 pub struct ToggleLook { pub on: bool = false, pub disabled: bool = false }
 
+const TOGGLE_BOX: f32 = 16.0
+
 /// A check box with its name beside it.
 pub fn toggle<Msg>(mut v: ui.View<Msg>, key: str, label: str, look: ToggleLook, t: Theme, move msg: Msg) {
     let ToggleLook { on, disabled } = look
-    let box_ = t.scaled(16.0)
+    let box_ = t.scaled(TOGGLE_BOX)
     let h = std.num.max(t.scaled(20.0), t.touch())
     let dim = if disabled { 0.45 } else { 1.0 }
     v.stack(key, ui.Box { w: .Hug, h: pt(h) }) { mut v =>

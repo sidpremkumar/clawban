@@ -62,7 +62,7 @@ pub shareable service ForApp {
     fn listen(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone };
 }
 
-pub bundle Threads = { Copies, data.Engine, data.EngineHost, ForApp, shell.Waker }
+pub bundle Threads = { Copies, data.Engine, data.EngineHost, ForApp, shell.Waker, std.sys.Clock }
 
 pub fn Link.new() -> Link {
     Link {
@@ -188,27 +188,37 @@ fn keep_engine(build: str, wants: std.sync.Channel<Need>, came: std.sync.Channel
 }
 
 /// Reads what is on screen when it is new there or says something else, and tells of what changed.
-fn read_pages(wants: std.sync.Channel<Need>, came: std.sync.Channel<Came>) needs { data.Engine, shell.Waker } {
+fn read_pages(wants: std.sync.Channel<Need>, came: std.sync.Channel<Came>) needs { data.Engine, shell.Waker, std.sys.Clock } {
     let (pages, shown, told): (data.Pages, Vec<data.Read>, u64) = (data.Pages.new(), [], 0)
     let refused: Vec<data.Unread> = []
+    // Until an old page may be read again that rests.
+    let due: Option<u64> = .None
     loop {
-        let need: Need = wants.recv() catch { std.sync.ChannelClosed { .. } => return }
+        let next: Option<Need> = if due is .Some(wait) { wants.recv_timeout(wait).ok() } else { (try wants.recv()).ok() }
+        if next is .None && wants.is_closed() { return }
         let fresh: Vec<(u64, data.Read)> = []
         // All that waits, so that ten events read a page once.
-        loop {
+        while move next is .Some(need) {
             match need {
                 .News(news) => pages.heard(news)
-                .Shown(reads) => shown = reads.clone()
+                .Shown(reads) => {
+                    // What left the screen is read anew when it is back, also if both came while another page was read.
+                    pages.held.retain { h => reads.contains(h.read) }
+                    pages.unread.retain { u => reads.contains(u.read) }
+                    refused.retain { u => reads.contains(u.read) }
+                    shown = reads.clone()
+                }
                 .Fresh(n, what) => {
                     pages.again(what)
                     fresh.push((n, what.clone()))
                 }
             }
-            let .Ok(next) = wants.try_recv() else { break }
-            need = move next
+            next = wants.try_recv().ok()
         }
         // Without an engine it stays old, and the next one's first news has all of it read again.
-        let is_read = (try pages.refresh(shown)).is_ok()
+        let now = std.sys.Clock.now()
+        let is_read = (try pages.refresh(shown, .Some(now))).is_ok()
+        due = pages.due(now)
         let last = told
         for h in pages.held {
             if h.revision <= told { continue }

@@ -3,7 +3,7 @@ namespace mac
 
 priv struct Far {
     /// How often the folder is still held: first by an older engine that answers, then by one that doesn't. How many engines there were. Nobody is there while `is_up` is false, and `can_start` says whether one comes up.
-    engine: u64 = 1, is_up: bool = true, held: u64 = 0, can_start: bool = true, starts: u64 = 0
+    engine: u64 = 1, is_up: bool = true, held: u64 = 0, can_start: bool = true, starts: u64 = 0, searches: u64 = 0
     events: Vec<data.Event> = [], name: str = "Garden", asks: Vec<data.Command> = [], answered: Vec<(u64, bool)> = []
     /// A picture to draw and a sign-in wait for this.
     may_go_on: bool = false
@@ -25,9 +25,13 @@ layer FarEngine(state: Shared<std.sync.Mutex<Far>>): data.Engine, data.EngineHos
         data.Answer { made: [], notes: [] }
     }
     fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } {
-        if !(what is .Boards) { fail data.Refused { why: "That board is gone." } }
+        if !(what is .Boards | .Search(_)) { fail data.Refused { why: "That board is gone." } }
         Shared.with_mutex(state) { mut f =>
             if !f.is_up { fail data.Gone { may_have_acted: false } }
+            if what is .Search(_) {
+                f.searches += 1
+                return .Search(data.SearchPage { boards: [data.BoardRow { id: base.Id { uuid: std.Uuid { hi: 1, lo: f.searches } }, name: "Garden", symbol: "leaf" }] })
+            }
             .Boards(data.BoardsPage { suggested: [data.Named { id: "p", name: f.name.clone() }] })
         }
     }
@@ -147,6 +151,35 @@ test "a page asked for once more comes back though it says the same, and it is s
             ok.push(next(l) is .Some(.Unread { .. }))
             l.fresh(4, .Bridge)
             ok.push(next(l) is .Some(.Fresh { n: 4, it: .None }))
+            // One that left the screen and is back is tried again, however soon it is back.
+            for _ in 0..20 {
+                l.show([.Boards])
+                l.show([.Boards, .Bridge])
+                ok.push(next(l) is .Some(.Unread { .. }))
+            }
+            ok
+        }
+        assert !held.contains(false)
+    }
+}
+
+test "however much changes, an open search is read again a second later, and then without more news" {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
+        let held = with_link(Far {}) { l, state =>
+            let ok: Vec<bool> = []
+            l.show([.Search("w")])
+            // The engine's first news has the page read again, whether it was there before or not.
+            let first = 0u64
+            while first == 0 { if next(l) is .Some(.Page { .. }) { first = std.sys.Clock.now() } }
+            for _ in 0..50 {
+                set(state) { mut f => f.events.push(.Changed(.Boards)) }
+                moment()
+            }
+            ok.push(next(l) is .Some(.Page { .. } | .Joined))
+            for _ in 0..1500 { moment() }
+            let count = Shared.with_mutex(state) { mut f => f.searches }
+            let rests = (std.sys.Clock.now() - first) / data.REST
+            ok.push(count >= 2 && count <= rests + 2)
             ok
         }
         assert !held.contains(false)

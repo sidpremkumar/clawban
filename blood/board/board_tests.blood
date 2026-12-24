@@ -658,6 +658,21 @@ priv fn Rig.all_says(r: Rig) -> str {
     out
 }
 
+test "the pointer on what an agent does learns why the card stays, and a click there still opens the card" {
+    for (agent, key) in [(Agent.Working { since: "4m", help: "Stays in Doing." }, "works"), (.Holding { says: "Watching PR #7", help: "Stays in Doing." }, "holds")] {
+        let r = one_card(Card { id: "x", title: "X", agent: agent.clone() })
+        let at = r.rect(r.a.b.card_id(Slot { col: 0, ix: 0 }).child("face").child("body").child(key))
+        r.input(.Move { x: at.x + 30.0, y: at.y + at.h / 2.0 })
+        let layers = kit.Layers.new()
+        let _ = layers.measured(r.w, 1)
+        let _ = layers.measured(r.w, 900_000_000)
+        assert layers.tip is .Some(tip) && tip.text == "Stays in Doing."
+        r.down(at.x + 30.0, at.y + at.h / 2.0)
+        r.input(.Up { x: at.x + 30.0, y: at.y + at.h / 2.0 })
+        assert r.outs() == [Out.Opened { card: "x" }]
+    }
+}
+
 test "what a screen reader hears of columns, cards and their buttons" {
     let r = rig(everything())
     let heard = r.all_says()

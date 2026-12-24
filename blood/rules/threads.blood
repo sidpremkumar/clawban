@@ -6,9 +6,9 @@ const PAST_THREADS: u64 = 20
 /// Nothing starts or comes on a card that is on its way out: its agent would be stopped at once.
 const LEAVING: str = "That card is being deleted."
 
-priv fn agent_command(mut boards: data.Workspace, command: data.AgentCommand, now: data.Now) -> data.Outcome fails { data.Refused } {
+priv fn agent_command(mut boards: data.Workspace, command: data.AgentCommand, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
     match command {
-        .QuickTask { board, column, ticket, hands_off, how } => quick_task(mut boards, board, column, ticket, hands_off, how, now)?
+        .QuickTask { board, column, ticket, hands_off, how, edits, card } => quick_task(mut boards, board, column, ticket, hands_off, how, edits, card, by, now)?
         .Import { board, thread, card: .None, column, ticket, hands_off, title, cli } => {
             let b: u64 = board_at(boards, board)?
             check_free(boards, thread, .None, .None)?
@@ -37,19 +37,28 @@ priv fn agent_command(mut boards: data.Workspace, command: data.AgentCommand, no
 
 /// Makes the card, and then its agent is started like any other.
 priv fn quick_task(
-    mut boards: data.Workspace, id: base.Id<base.of.Board>, asked: Option<base.Id<base.of.Column>>, ticket: Option<bool>, hands_off: bool, how: data.Start, now: data.Now
+    mut boards: data.Workspace, id: base.Id<base.of.Board>, asked: Option<base.Id<base.of.Column>>, ticket: Option<bool>, hands_off: bool, how: data.Start
+    edits: Vec<data.CardEdit>, own_id: Option<base.Id<base.of.Card>>, by: data.Caller, now: data.Now
 ) -> data.Outcome fails { data.Refused } {
     let b: u64 = board_at(boards, id)?
     let prompt: str = (how.prompt ?? "").trim()
     if prompt.is_empty() { fail no("Say what the agent should do.") }
+    check_first_edits(edits, how)?
+    let there: data.Board = aimed(boards.boards[b].value, edits)
     let project: Option<base.TextId<base.of.Project>> = .None
-    if boards.boards[b].value.rex is .Some(rex) { project = .Some(base.TextId<base.of.Project> { text: rex.value.repo_path.clone() }) }
-    if boards.boards[b].value.t3 is .Some(t3) { if project.is_none() || how.runtime == .Some(.T3) { project = .Some(t3.value.project_id.clone()) } }
+    if there.rex is .Some(rex) { project = .Some(base.TextId<base.of.Project> { text: rex.value.repo_path.clone() }) }
+    if there.t3 is .Some(t3) { if project.is_none() || how.runtime == .Some(.T3) { project = .Some(t3.value.project_id.clone()) } }
     if project.is_none() { fail no_for("Choose where that board's agents work first.", boards.boards[b].value.name) }
-    let in_t3: bool = (how.runtime ?? (if boards.boards[b].value.rex.is_some() { .Rex } else { .T3 })) == .T3
+    let in_t3: bool = (how.runtime ?? (if there.rex.is_some() { .Rex } else { .T3 })) == .T3
 
     let column: base.Id<base.of.Column> = column_among(boards.boards[b].value, asked, [.InProgress, .Todo])?
     let card: data.Card = new_card(boards, b, column, task_title(prompt), ticket, now)?
+    if own_id is .Some(own) {
+        if by != .User { fail no("Only the user's app chooses the id of a new card.") }
+        if boards.cards.any({ old => old.value.id == own }) { fail no_for("That card is there already.", card.title) }
+        card.id = own
+    }
+    edit_card(mut card, edits, boards, by)?
     card.notes = prompt.clone()
     card.hands_off = flag(hands_off)
     card.title_follows_thread = flag(in_t3)
@@ -61,6 +70,22 @@ priv fn quick_task(
     let own: data.Start = how.clone()
     own.prompt = .None
     data.Outcome { answer: data.Answer { made: [.Card(made)], notes: [] }, next: [.Agent(.Start { card: made, how: own })] }
+}
+
+/// What is set on a card before its agent starts: one place, with the runtime that belongs to it, and its pull requests' labels.
+priv fn check_first_edits(edits: Vec<data.CardEdit>, how: data.Start) fails { data.Refused } {
+    let places: Vec<WorkPlace> = card_spots(edits)
+    let labels: u64 = edits.filter({ edit => edit is .PrLabels(_) }).len()
+    if places.len() > 1 || labels > 1 || places.len() + labels != edits.len() { fail no("A new session takes one place to work and the labels of its pull requests, and nothing else.") }
+    if places.len() == 1 && how.runtime is .Some(asked) { if (asked == .Rex) != places[0].is_rex { fail no("That session is to run in one app and work in a place of the other.") } }
+}
+
+/// The board as an agent on a new card with these edits sees it: with a place of the card's own, neither of the board's is there.
+priv fn aimed(board: data.Board, edits: Vec<data.CardEdit>) -> data.Board {
+    let own: data.Board = board.clone()
+    if !card_spots(edits).is_empty() { own.t3 = .None; own.rex = .None }
+    for edit in edits { match edit { .T3(.Some(at)) => put(mut own.t3, .Some(at.clone())), .Rex(.Some(at)) => put(mut own.rex, .Some(at.clone())), _ => {} } }
+    own
 }
 
 /// A prompt's first line with a letter or number in it, else its first line: a pasted block opens with a bare ```.
