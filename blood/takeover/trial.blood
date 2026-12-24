@@ -99,16 +99,25 @@ priv fn Trial.was_up(t: Trial) -> bool needs { std.sys.Fs } { read_state(t.app) 
 priv fn Trial.back(t: Trial, id: str, limits: Limits) -> Went needs { Native, std.sys.Fs, std.sys.Random } {
     if t.was_up() { return .Stuck { why: WAS_UP } }
     if !is_ours(t.kept(), id) || build_of(t.kept()) != .Some(t.state.old) { return .Stuck { why: "The new app didn't open, and the older one beside it isn't whole. Install Clawban again." } }
-    // First, or the older one would put the same update in again.
-    if !t.state.note.tell("The new version didn't open, so the older one is back. Your boards are as the new version left them.", CRASHED) {
+    // First, or the older one would put the same update in again. A kill can come before the change, so these words don't say that it was made.
+    if !t.state.note.tell("The new version didn't open. Your boards are as it left them.", CRASHED) {
         return .Stuck { why: "The new app didn't open, and the older one can't be told. Open Clawban again." }
     }
-    // Directly before it, as the user may have opened the new one again. Such a start ends by itself, see [[began]].
-    if Native.alone(std.bytes.of_str(t.app), limits.alone_ms) != 1 { return .Stuck { why: "The new app didn't open the last time, and a part of it is still running. Open Clawban again in a minute." } }
-    if t.was_up() { return .Stuck { why: WAS_UP } }
-    let error = Native.trade(std.bytes.of_str(t.kept()), std.bytes.of_str(t.app))
-    if error != 0 { return .Stuck { why: "The new app didn't open, and the older one can't go back (macOS error $error)." } }
+    let why = t.trades_back(limits)
+    if why != "" {
+        t.state.note.take_back()
+        return .Stuck { why }
+    }
     opened(Found { path: t.app.clone(), id: id.clone(), build: t.state.old }, t.state.exe_rel)
+}
+
+/// Why the older one isn't in its place, or "".
+priv fn Trial.trades_back(t: Trial, limits: Limits) -> str needs { Native, std.sys.Fs } {
+    // Directly before it, as the user may have opened the new one again. Such a start ends by itself, see [[began]].
+    if Native.alone(std.bytes.of_str(t.app), limits.alone_ms) != 1 { return "The new app didn't open the last time, and a part of it is still running. Open Clawban again in a minute." }
+    if t.was_up() { return WAS_UP }
+    let error = Native.trade(std.bytes.of_str(t.kept()), std.bytes.of_str(t.app))
+    if error != 0 { "The new app didn't open, and the older one can't go back (macOS error $error)." } else { "" }
 }
 
 /// An app that is on trial opens. When the start before this one never came up, in this login, and wasn't quit, the older app goes back and
@@ -139,7 +148,11 @@ pub fn began(is_on_trial: bool, limits: Limits = Limits {}) -> Option<Answer> ne
 
 /// The window is there, and the engine has answered or said in words why it can't: no older app would mend that.
 pub fn came_up(is_on_trial: bool) needs { Native, std.sys.Fs, std.sys.Random } {
-    if app_at(program_of(0)) is .Some(own) && read_state(own.path) is .Some(state) && state.new == own.build && !state.is_up { let _ = save_state(own.path, State { begun: .None, is_up: true, ..state.clone() }) }
+    if app_at(program_of(0)) is .Some(own) && read_state(own.path) is .Some(state) && state.new == own.build && !state.is_up {
+        // One that a cut way back left. It goes first: a cut here has the next start write it again, or nobody.
+        state.note.take_back()
+        let _ = save_state(own.path, State { begun: .None, is_up: true, ..state.clone() })
+    }
     if is_on_trial { Native.say_up() }
 }
 
@@ -161,7 +174,10 @@ pub fn quit_early() needs { Native, std.sys.Fs, std.sys.Random } {
 /// The app has been well for ten minutes, so the older one goes.
 pub fn is_well() needs { Native, std.sys.Fs } {
     let own = app_at(program_of(0)) ?? return
-    let t = Trial.of(own.path) catch { NotFree { .. } => return }
+    if !(std.sys.Fs.exists("${folder_for(own.path)}/state.json") ?? true) { return }
+    let fd = locked(own.path) catch { NotFree { .. } => return }
+    // One that can't be read is about nothing any more. It goes too, or the older app's messages would wait for good, see [[may_go_back]].
+    let t = Trial { app: own.path.clone(), fd, state: read_state(own.path) ?? State {} }
     // A note about neither of the two is an older trial's: another update came in before that one was up.
     let is_over = t.state.is_up || t.state.new != own.build && t.state.old != own.build
     if is_over { t.clear() } else { t.release() }

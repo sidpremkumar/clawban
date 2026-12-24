@@ -97,6 +97,34 @@ for _ in $(seq 200); do [ -s "$T/holds" ] && break; sleep 0.02; done
 "$place/$bin/clawban"; code=$?; ends "opened while the older one is about to go back: it ends quietly" 0 2 1 "2 opens;"; kill $!; wait $! 2>/dev/null
 chmod 400 "$T/lab/apps/.clawban-update/lock"; "$place/$bin/clawban"; code=$?; ends "but it opens where the lock can't be had at all" 0 2 1 "2 opens;2 opens;2 is up;"
 
+# On its way back something is in the way: the new one stays, and nothing may say that the older one is back.
+error="$T/lab/updates/apply-error.json" state="$T/lab/apps/.clawban-update/state.json"
+untold() { [ ! -e "$error" ] && ok "$1: and no note about it stays" || no "$1: a note stays: $(cat "$error")"; }
+told() { for _ in $(seq 200); do [ -s "$error" ] && return; sleep 0.01; done; no "no note was written at all"; }
+# Until then it is this script itself, and a signal would have it clear the lab away.
+is_there() { for _ in $(seq 200); do [[ "$(ps -o comm= -p "$1")" == "$place/"* ]] && return; sleep 0.01; done; no "it doesn't run at all"; }
+# stuck: its first start died, and a program out of it runs that nobody may end.
+stuck() { lays old new; plays up; echo dies >"$HOME/does2"; "$place/$bin/clawban"; : >"$HOME/log"; echo up >"$HOME/does2"; "$place/$bin/clawban-mcp-server" & holds=$!; sleepers+=($holds); is_there $holds; }
+stuck; "$place/$bin/clawban"; code=$?; ends "a part of it still runs: the new one stays" 1 2 1 "2 says: *still running*;"; untold "still running"; kill $holds; wait $holds 2>/dev/null
+stuck; "$place/$bin/clawban" & one=$!; told; sed -i '' 's/"is_up":false/"is_up":true/' "$state"; kill $holds; wait $holds 2>/dev/null; wait $one; code=$?
+ends "it was up after all: the new one stays" 1 2 1 "2 says: *ended again*;"; untold "up after all"
+stuck; kill $holds; wait $holds 2>/dev/null; chmod 500 "$T/lab/apps"; "$place/$bin/clawban"; code=$?; ends "the two can't change places: the new one stays" 1 2 1 "2 says: *can't go back*;"; untold "no change"; chmod 700 "$T/lab/apps"
+for then in "goes back" "comes up"; do
+    stuck; "$place/$bin/clawban" & one=$!; told; kill -9 $one; wait $one 2>/dev/null; kill $holds; wait $holds 2>/dev/null
+    grep -q "didn't open. Your boards are as it left them." "$error" && [ "$(build "$place")" = 2 ] && ok "a kill between the note and the change: its words are true" || no "a kill between the note and the change: $(build "$place") $(cat "$error")"
+    [ "$then" = "goes back" ] || sed -i '' 's/"session":[0-9]*/"session":1/' "$state"
+    "$place/$bin/clawban"; code=$?; settles "is up"
+    if [ "$then" = "goes back" ]; then ends "and the next start has the older one back" 0 1 2 "1 opens;1 is up;"; grep -q replacement_crashed "$error" && ok "which reads it" || no "which has nothing to read"
+    else ends "and one that comes up stays" 0 2 1 "2 opens;2 is up;"; untold "comes up"; fi
+done 2>/dev/null
+
+# The note about the two can't be read.
+lays old new; plays up; echo "{" >"$state"; "$place/$bin/clawban"; code=$?; ends "a note that can't be read: nothing goes yet" 0 2 1 "2 opens;2 is up;"; has "" "unreadable"
+rm "$T/holds"; echo well >"$HOME/does2"; /usr/bin/python3 -I -c 'import fcntl, sys, time; f = open(sys.argv[1], "a"); fcntl.flock(f, fcntl.LOCK_EX); print("has it", flush=True); time.sleep(30)' "$T/lab/apps/.clawban-update/lock" >"$T/holds" & sleepers+=($!)
+for _ in $(seq 200); do [ -s "$T/holds" ] && break; sleep 0.02; done
+"$place/$bin/clawban"; has "" "unreadable, and another one has the lock"; [ -e "$state" ] && ok "and it stays" || no "it went without the lock"; kill $!; wait $! 2>/dev/null
+: >"$HOME/log"; "$place/$bin/clawban"; code=$?; ends "ten good minutes later it goes, with the older app" 0 2 - "2 opens;2 is up;"; has 2 "unreadable, but well"
+
 # Another update came in by itself before this one was ever up.
 lays old new; plays up; rm -rf "$place"; cp -Rc "$T/newer.app" "$place"; echo well >"$HOME/does3"; "$place/$bin/clawban"; code=$?; ends "a note about two other apps goes once this one is well" 0 3 - "3 opens;3 is up;"
 

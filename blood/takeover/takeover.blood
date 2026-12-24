@@ -217,6 +217,9 @@ fn Note.tell(n: Note, why: str, kind: str) -> bool needs { std.sys.Fs, std.sys.R
     try { files.Folder.open(n.updates)?.save("apply-error.json", std.bytes.of_str(text))?; true } catch { files.Failed { .. } => false }
 }
 
+/// The older app isn't back after all, so it has nothing to read.
+fn Note.take_back(n: Note) needs { std.sys.Fs } { if n.updates != "" { let _ = (try std.sys.Fs.remove("${n.updates}/apply-error.json")).is_ok() } }
+
 /// What the older app's updater wants of this start. `.None` for any other start: see [[began]].
 pub fn asked(args: Vec<str>, limits: Limits = Limits {}) -> Option<Answer> needs { Native, std.sys.Fs, std.sys.Random } {
     match args.get(0) ?? "" {
