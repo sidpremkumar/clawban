@@ -18,7 +18,7 @@ priv fn left(home: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError
     all
 }
 priv fn clears(home: str, is_dry_run: bool = false) needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
-    provide { Plain } { clear_unsent(home, base.Moment.at(std.sys.Clock.wall()), is_dry_run) }
+    provide { Plain, files.NoNotes } { clear_unsent(home, base.Moment.at(std.sys.Clock.wall()), is_dry_run) }
 }
 
 test "only a copy of ours that no message took for a week goes, and nothing beside it" {
@@ -76,6 +76,8 @@ test "nothing goes that a message names, nor while the boards or the unsent text
             ("half the boards", [("workspace.json", START[..START.len() / 2].clone())], false, 1)
             ("half the text", [("workspace.json", START), ("recovery/work.json", work[..20].clone())], false, 1)
             ("text that was put aside", [("workspace.json", START), ("recovery/work.json", work.clone()), ("recovery/work-broken.json", work[..20].clone())], false, 1)
+            ("a draft that only iCloud has", [("workspace.json", START), ("recovery/.work.json.icloud", "x")], false, 1)
+            ("text that was put aside and only iCloud has", [("workspace.json", START), ("recovery/work.json", work.clone()), ("recovery/.work-broken.json.icloud", "x")], false, 1)
             ("a folder for the text", [("workspace.json", START), ("recovery/work.json/x", "x")], false, 1)
         ]
         for (what, texts, is_dry_run, stays) in cases {
@@ -196,7 +198,7 @@ test "an attached file that no message took for a week goes with its folder, and
 }
 
 test "a copy from before this Clawban had the folder stays, a pasted picture and an attached file, and one from since goes" {
-    provide { std.sys.Host, Plain } {
+    provide { std.sys.Host, Plain, files.NoNotes } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let home: str = dir.join("home")?
