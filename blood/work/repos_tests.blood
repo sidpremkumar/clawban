@@ -16,7 +16,8 @@ priv layer Stage(cast: Shared<std.sync.Mutex<Cast>>): outside.Programs needs { o
                 c.changes.push(line.clone())
                 c.least_ms = std.num.min<u64>(c.least_ms, what.timeout_ms)
             }
-            if Shared.with_mutex(cast) { mut c => c.is_late } { fail outside.Failed { fault: .TimedOut, why: "git took too long and was ended." } }
+            let is_late: bool = Shared.with_mutex(cast) { mut c => c.is_late }
+            if is_late { fail outside.Failed { fault: .TimedOut, why: "git took too long and was ended." } }
         }
         let word = if what.args[0] == "-C" { what.args[2].clone() } else { what.args[0].clone() }
         if answer(cast, "${what.tool} $word") is .Some(ran) { return ran.clone() }
