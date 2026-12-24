@@ -20,27 +20,47 @@ fn set_underway(mut boards: json.Kept<data.Workspace>, list: Vec<Underway>) {
 /// Whether an engine ended while somebody was starting there, and the user hasn't asked for another since.
 fn is_left(boards: json.Kept<data.Workspace>, board: base.Id<base.of.Board>, seat: data.Seat) -> bool { underway(boards).any({ u => u.is_left && u.what == .Seat { board, seat } }) }
 
+/// Whether somebody is there who began since, so that nobody has to look whether the start brought anybody. A chat of a board that isn't for
+/// reviews any more counts as there.
+priv fn has_come(boards: data.Workspace, u: Underway) -> bool {
+    match u.what {
+        .Card(card) => boards.cards.any({ c => c.value.id == card && c.value.agent is .Some(agent) && agent.value.started_at.ms >= u.since.ms })
+        .Seat { board, seat } => seated(boards, board, seat).0 is .Some(who) && who.started_at.ms >= u.since.ms
+        .Chat { board, chat } => has_chat(boards, board, chat, u.since)
+    }
+}
+
+/// Whether this engine is starting somebody there now.
+priv fn Owner.is_begun(o: Owner, what: Starting) -> bool {
+    match what { .Card(card) => o.seen.starting.contains(card), .Seat { board, seat } => o.is_starting(board, seat), .Chat { board, chat } => o.chats.any({ one => one.0 == board && one.1 == chat }) }
+}
+
+/// The note goes in the very save that puts somebody there: whichever engine reads the file finds the one or the other, never both and
+/// never neither. Only a change that brought them takes it out. Whatever else ends a start does it by `Owner.start_over`.
+///
 /// Before the save, so that nothing begins outside that isn't noted. Whoever takes a seat by hand ends what was left there, and so does the
 /// user who empties it; an agent that empties it doesn't.
 fn Owner.note_starts(o: Owner, mut next: json.Kept<data.Workspace>, after: Vec<Errand>, asks: Vec<data.Ask>, answers: Vec<Result<data.Answer, data.Refused>>, at: base.Moment) {
     let list: Vec<Underway> = underway(next)
+    list.retain({ u => u.is_left || has_come(o.boards.value, u) || !has_come(next.value, u) })
     for i in 0..asks.len() {
         if answers[i].is_ok() && asks[i].command is .Crew(.Seat { board, seat, thread }) && (thread.is_some() || asks[i].by == .User) { list.retain({ u => !u.is_left || u.what != .Seat { board, seat } }) }
     }
     for errand in after {
         let what: Starting = if errand.command is .Agent(.Start { card, .. }) { .Card(card) } else if seat_for(errand.command) is .Some((board, seat)) { .Seat { board, seat } } else if chat_for(errand.command) is .Some((board, chat)) { .Chat { board, chat } } else { continue }
-        if (what is .Seat { board, seat } && o.holds_off(board, seat, asks, at)) || list.any({ u => u.what == what && !u.is_left }) { continue }
+        if (what is .Seat { board, seat } && o.holds_off(board, seat, asks, at)) || list.any({ u => u.what == what && !u.is_left }) || o.is_begun(what) { continue }
         list.retain({ u => u.what != what })
         list.push(Underway { what, since: at })
     }
     set_underway(mut next, list)
 }
 
-/// However it went. Should the save fail, the next engine looks whether somebody came since.
+/// However it went. Nothing is saved when the note went with whoever came. Should the save fail, the next engine looks whether somebody came since.
 fn Owner.start_over(mut o: Owner, what: Starting, at: base.Moment) needs { Rules, Saves } {
+    if !underway(o.boards).any({ u => u.what == what }) { return }
     let next: json.Kept<data.Workspace> = o.boards.clone()
     set_underway(mut next, underway(next).filter({ u => u.what != what }))
-    if next != o.boards { let _ = o.commit(next, at) }
+    let _ = o.commit(next, at)
 }
 
 /// Before an engine does anything else: says of each start of the one before that brought nobody that it may be running. A seat stays noted until the user asks for it.
@@ -49,15 +69,12 @@ fn Owner.say_left(mut o: Owner, at: base.Moment) -> Vec<Errand> needs { Rules, S
     let (was, list, says): (Vec<Underway>, Vec<Underway>, Vec<data.Noticed>) = (underway(o.boards), [], [])
     for u in was {
         match u.what {
-            .Card(card) => {
-                let came: bool = o.boards.value.cards.any({ c => c.value.id == card && c.value.agent is .Some(agent) && agent.value.started_at.ms >= u.since.ms })
-                if !came { says.push(.StartFailed { card, why: LEFT }) }
-            }
+            .Card(card) => if !has_come(o.boards.value, u) { says.push(.StartFailed { card, why: LEFT }) }
             // Whoever looks at that board sees whether it is there. Nobody but the user starts one, so nothing has to wait for them.
-            .Chat { board, chat } => if !o.has_chat(board, chat, u.since) { o.failed(CHAT_LEFT, at) }
+            .Chat { .. } => if !has_come(o.boards.value, u) { o.failed(CHAT_LEFT, at) }
             .Seat { board, seat } => {
                 let (sits, is_there): (Option<data.Coordinator>, bool) = seated(o.boards.value, board, seat)
-                if (sits is .Some(who) && who.started_at.ms >= u.since.ms) || !is_there { continue }
+                if has_come(o.boards.value, u) || !is_there { continue }
                 o.starts.push(Begun { board, seat, is_asked: false, ended: .Some(data.Trouble { since: at, text: LEFT }) })
                 list.push(Underway { is_left: true, ..u.clone() })
                 if !u.is_left && sits.is_none() && seat is .MissionMate(mission) { says.push(.MateFailed { mission, why: LEFT }) }
