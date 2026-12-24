@@ -212,3 +212,22 @@ test "a page that only a layout brings into view is loaded in the next turn, whi
         Native.page_keep(0, [])
     }
 }
+
+test "what an app asks for while it is told something is taken out at once, with no frame and no event, also of a window that isn't seen" {
+    provide { ui.WindowHost } {
+        for seen in [true, false] {
+            let l = Loop<Pair, Two, Told> { live: std.ffi.CFn.null<ui.LiveEventCAbi>(), bar: Menu.new<Told>(), seat: Seat { app: Pair { theme: kit.Theme.new(.Dark), open: [.First], left: [.First], draft: kit.composer.Draft.new("") }, win: .None, changed: false } }
+            l.panes.push(Pane { win: Two.First, title: "", shell: ui.Window.headless(.Dark), scene: ui.Scene.open<Told>(32, 100.0, 100.0), seen })
+            // The box has an order of its own from the start.
+            let _ = l.seat.app.draft.take_orders()
+            let (taken, times): (u64, u64) = (0, 0)
+            l.tell([]) { mut a => times += 1 }
+            // Each of the two asks for two things, and all four are out in one go.
+            l.tell([.Open, .Open]) { mut a =>
+                times += 1
+                taken += App.asks(mut a).len()
+            }
+            assert (taken, times) == (4, 1) && l.seat.app.asks.is_empty()
+        }
+    }
+}
