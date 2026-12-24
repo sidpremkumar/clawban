@@ -204,6 +204,8 @@ test "a page that an agent names has a button in the chat only at a web address"
     }
 }
 
+priv fn Rig.is_stopping(r: Rig) -> bool { r.a.window.chats.screen.talks[r.a.window.chats.screen.now].is_stopping() }
+
 test "an agent is stopped once, the button says that it is under way, and it may be pressed again when that failed" {
     let r = rig()
     r.page(boards(1))
@@ -216,11 +218,11 @@ test "an agent is stopped once, the button says that it is under way, and it may
     for i in 0..ends.len() {
         r.press("Stop")
         let asked = r.commands()
-        assert asked.len() == 1 && asked[0].1 == .Agent(.Stop { thread: chat_of("captain-1") }) && r.a.window.chats.screen.talks[0].is_stopping()
+        assert asked.len() == 1 && asked[0].1 == .Agent(.Stop { thread: chat_of("captain-1") }) && r.is_stopping()
         // A key or a press that comes before the answer.
         r.hear(.Chat { it: .Press { on: .Stop } })
         assert r.commands().is_empty()
         r.came(.Ended { n: asked[0].0, how: ends[i].clone() })
-        assert !r.a.window.chats.screen.talks[0].is_stopping() && r.says(says[i])
+        assert !r.is_stopping() && r.says(says[i])
     }
 }
