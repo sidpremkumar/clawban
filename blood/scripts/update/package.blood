@@ -1,0 +1,10 @@
+/// Test only: `update` in an app without a window, for `check.sh` here.
+Package {
+    name: "update.trial"
+    entry: "update.trial.main"
+    deps: [Dep { name: "update", source: .Path { path: "../../update" }, caps: [], allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["trial_*"]
+        macos: Link { c_sources: ["turns.m"], c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra", "-Werror"], frameworks: ["AppKit"] }
+    }
+}

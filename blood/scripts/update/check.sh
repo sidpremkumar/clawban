@@ -1,0 +1,78 @@
+#!/bin/bash
+# Updates by Sparkle in an app without a window (main.blood): what is offered, fetched, refused and put in. All of it is in a folder of its own, with
+# an id, a key and a server on this Mac that are made for the run. Usage: check.sh [--reads]
+# --reads stops before anything is unpacked: Sparkle starts its installer for that.
+set -uo pipefail
+cd "$(dirname "$0")/../.." || exit 1
+export PATH="$PATH:$HOME/.blood/bin"
+nice blood --db build/db/build build update.trial.main -o build/update-trial || exit 1
+sparkle="$(pack/sparkle.sh)" || exit 1
+id="dev.clawban.blood.updates$$" failed=0
+T="$(mktemp -d /tmp/clawban-update.XXXXXX)" && T="$(cd "$T" && pwd -P)" && [ -n "$T" ] || exit 1
+# Sparkle writes under the id into the user's own Library, so only what has this run's id goes.
+trap 'kill $server 2>/dev/null; defaults delete "$id" >/dev/null 2>&1; rm -rf "$HOME/Library/Caches/$id" "$HOME/Library/HTTPStorages/$id" "$T"' EXIT
+mkdir "$T/www"
+swift -e 'import CryptoKit
+let key = Curve25519.Signing.PrivateKey()
+print(key.rawRepresentation.base64EncodedString(), key.publicKey.rawRepresentation.base64EncodedString())' >"$T/keys" || exit 1
+read -r secret public <"$T/keys" && echo "$secret" >"$T/key"
+/usr/bin/python3 -I -u -c 'import functools, http.server as h, sys
+class Quiet(h.SimpleHTTPRequestHandler):
+    def log_message(self, *_): pass
+s = h.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=sys.argv[1])); print(s.server_port, flush=True); s.serve_forever()' "$T/www" >"$T/port" &
+server=$!
+for _ in {1..50}; do [ -s "$T/port" ] && break; sleep 0.1; done
+at="http://127.0.0.1:$(cat "$T/port")"
+
+# app NAME BUILD REQUIREMENT: one with only this program in it.
+app() {
+    local in="$T/$1/It.app/Contents" pair one
+    mkdir -p "$in/MacOS" "$in/Frameworks" && cp build/update-trial "$in/MacOS/it" && ditto "$sparkle/Sparkle.framework" "$in/Frameworks/Sparkle.framework" || exit 1
+    plutil -create xml1 "$in/Info.plist"
+    for pair in CFBundleExecutable=it "CFBundleIdentifier=$id" CFBundleName=It CFBundlePackageType=APPL "CFBundleShortVersionString=0.1.$2" "CFBundleVersion=$2" \
+        "SUFeedURL=$at/feed.xml" "ClawbanBetaFeedURL=$at/beta.xml" "SUPublicEDKey=$public" "ClawbanUpdateRequirement=$3"; do plutil -insert "${pair%%=*}" -string "${pair#*=}" "$in/Info.plist"; done
+    for one in SUAllowsAutomaticUpdates SUEnableAutomaticChecks; do plutil -insert $one -bool false "$in/Info.plist"; done
+    for one in LSBackgroundOnly SURequireSignedFeed SUVerifyUpdateBeforeExtraction; do plutil -insert $one -bool true "$in/Info.plist"; done
+    plutil -insert NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true}' "$in/Info.plist"
+    echo '<plist version="1.0"><dict><key>com.apple.security.cs.disable-library-validation</key><true/></dict></plist>' >"$T/rights"
+    codesign --force --options runtime --sign - "$in/Frameworks/Sparkle.framework" 2>/dev/null && codesign --force --options runtime --entitlements "$T/rights" --sign - "$T/$1/It.app" 2>/dev/null || exit 1
+}
+# offer NAME BUILD: the feed has that app, both signed with the run's key.
+offer() {
+    local zip="$T/www/$1.zip" signed
+    [ -e "$zip" ] || ditto -c -k --keepParent "$T/$1/It.app" "$zip"
+    signed="$("$sparkle/bin/sign_update" --ed-key-file "$T/key" "$zip")" || exit 1
+    echo "<rss version=\"2.0\" xmlns:sparkle=\"http://www.andymatuschak.org/xml-namespaces/sparkle\"><channel><item><title>It</title><sparkle:version>$2</sparkle:version><sparkle:shortVersionString>0.1.$2</sparkle:shortVersionString><enclosure url=\"$at/$1.zip\" type=\"application/octet-stream\" $signed/></item></channel></rss>" >"$T/www/feed.xml"
+    "$sparkle/bin/sign_update" --ed-key-file "$T/key" "$T/www/feed.xml" >/dev/null || exit 1
+}
+# Starts a fresh old copy. `is` is how it has to end and what it has to have said.
+old() { rm -rf "$T/run" && mkdir "$T/run" && ditto "$T/old/It.app" "$T/run/It.app"; }
+is() { if [ "$1" = "$2" ] && grep -q "$3" "$T/run/log"; then echo "ok    $what"; else failed=1; echo "FAIL  $what: ended with $1"; sed 's/^/        /' "$T/run/log"; fi; }
+build_is() { local has; has="$(plutil -extract CFBundleVersion raw "$T/run/It.app/Contents/Info.plist")"; if [ "$has" = "$1" ]; then echo "ok    $what"; else failed=1; echo "FAIL  $what: build $has"; fi; }
+
+app new 2 none
+app old 1 "cdhash H\"$(codesign -dvvv "$T/new/It.app" 2>&1 | sed -n 's/^CDHash=//p')\""
+app other 2 changed
+offer new 2
+what="a new build that the feed has is found"; old; "$T/run/It.app/Contents/MacOS/it" look; is $? 0 "^found 0.1.2"
+what="the same build again is none"; offer new 1; old; "$T/run/It.app/Contents/MacOS/it" look; is $? 2 "^none"
+offer new 2; sed -i '' 's/0\.1\.2/0.1.9/' "$T/www/feed.xml"
+what="a feed that was changed after it was signed is refused"; old; "$T/run/It.app/Contents/MacOS/it" look; is $? 2 "^refused"
+if [ "${1:-}" != --reads ]; then
+    offer new 2; echo more >>"$T/www/new.zip"
+    what="an archive that was changed after it was signed is refused"; old; "$T/run/It.app/Contents/MacOS/it" fetch; is $? 2 "^refused"
+    rm "$T/www/new.zip"; offer other 2
+    what="an app that somebody else signed is refused, though the feed and the archive are right"; old; "$T/run/It.app/Contents/MacOS/it" fetch; is $? 2 "it isn't signed by the maker of this app"
+    sleep 5; what="and doesn't go in when the app has ended"; build_is 1
+    offer new 2
+    what="the right one is ready"; old; "$T/run/It.app/Contents/MacOS/it" install; is $? 0 "^ready"
+    for _ in {1..60}; do grep -q "^opened" "$T/run/log" && break; sleep 0.5; done
+    what="it takes the old one's place"; build_is 2
+    what="and is opened"; is 0 0 "^opened"
+    # Whoever kills the app between Sparkle's unpacking and our look at the app: what happens then is only told, not judged.
+    offer other 2; old; "$T/run/It.app/Contents/MacOS/it" hold & held=$!
+    for _ in {1..600}; do grep -q "^unpacking" "$T/run/log" 2>/dev/null && break; sleep 0.05; done
+    kill -9 $held; wait $held 2>/dev/null; sleep 10
+    echo "note  after a kill while an app of somebody else was unpacked, build $(plutil -extract CFBundleVersion raw "$T/run/It.app/Contents/Info.plist") is there (1 is the old one)"
+fi
+exit $failed
