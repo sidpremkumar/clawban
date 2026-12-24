@@ -348,7 +348,7 @@ priv fn all_pulls(of_repos: bool, wants: Needed, homes: Homes) -> data.PullsPage
     for one in wants.from {
         // A folder that has no repository on GitHub has no pull requests either.
         let repo: str = if of_repos { (try outside.GitHub.repo(homes.whole(one))).ok() ?? { continue } } else { "" }
-        if of_repos && out.repos.any({ r => r.repo == repo }) { continue }
+        if of_repos && out.repos.any({ r => std.text.eq_ignore_ascii_case(r.repo, repo) }) { continue }
         match (try outside.GitHub.search(if of_repos { "repo:$repo is:pr is:open sort:created-desc" } else { one.clone() })) {
             .Ok(found) => {
                 let rows: Vec<data.PullRow> = [data.PullRow { pull: pull.clone() } for pull in found if pull.state == .Open && known.insert(data.pull_key(pull.url))]
