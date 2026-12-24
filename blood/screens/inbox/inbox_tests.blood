@@ -189,6 +189,15 @@ test "an item's full message is drawn as Markdown, and its links and its code ar
     assert r.shown() == [Place.Page { url: "https://example.com/plan" }, .Link { url: "clawban://card/$card" }]
     for pane in 0..3u32 { r.a.s.on(.Told { key: key.clone(), in_tray: true, what: .Copy { pane } }, mut ui.Cmds.new<In>()) }
     assert r.a.s.outs.len() == 1 && r.a.s.outs[0] is .Copy { text } && text.trim() == "let lamp = 1"
+    // That was in the tray, which isn't on show, so no button of the tab says so until its own code is copied, and then for a moment.
+    r.settle()
+    assert !r.says().contains("Copied") && r.a.s.copied.is_on((key.clone(), true, 1))
+    r.a.s.on(.Told { key: key.clone(), in_tray: false, what: .Copy { pane: 1 } }, mut ui.Cmds.new<In>())
+    r.settle()
+    assert r.says().contains("Copied")
+    r.a.s.on(.Copied { turn: 2 }, mut ui.Cmds.new<In>())
+    r.settle()
+    assert !r.says().contains("Copied")
     // Another zoom lays it out again, and a message that is closed or answered is laid out no more.
     r.a.t = kit.Theme.new(.Light, .Mac, kit.Zoom.nearest(1.5))
     r.settle()

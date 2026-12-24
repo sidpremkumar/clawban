@@ -57,6 +57,7 @@ pub enum In {
     /// What waits for the user, or the message board.
     Page { pick: kit.Pick }
     Crew { what: CrewIn }
+    Copied { turn: u64 }
 }
 
 @derive(Copy, Eq) enum Group { Agents, Minion, Review }
@@ -100,6 +101,8 @@ pub struct Inbox {
     /// What is selected, in the one message `chosen_in`: its item, and whether that is the one in the tray.
     chosen: kit.text.Selection = kit.text.Selection {}
     chosen_in: (str, bool)
+    /// Whose code was copied last, and which of it, counted from 1.
+    copied: kit.Copied<(str, bool, u32)> = kit.Copied.new<(str, bool, u32)>()
     /// The words were laid out again or all taken at once, so where the selected ones are isn't known yet.
     is_stale: bool = false
     /// Where the pointer went down on a link, until it moves away or goes up.
@@ -315,7 +318,8 @@ pub fn Inbox.on(mut s: Inbox, move what: In, mut cmds: ui.Cmds<In>) {
             let i = s.sent.typing(key, row.item.id.text)
             s.sent.typed[i].more = !s.sent.typed[i].more
         }
-        .Told { key, in_tray, what } => s.on_told(key, in_tray, what)
+        .Told { key, in_tray, what } => s.on_told(key, in_tray, what, mut cmds)
+        .Copied { turn } => s.copied.ends(turn)
         .Drawn { what } => s.pages.on(what)
         .Dismiss { key } => if s.item(key) is .Some(row) { s.asks_for(key, .Inbox(.Dismiss { board: row.board, item: row.item.id.clone(), on_own: false })) }
         .Discuss { key } => if s.item(key) is .Some(row) { s.asks_for(key, .Inbox(.Discuss { board: row.board, item: row.item.id.clone(), on: true })) }

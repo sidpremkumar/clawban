@@ -133,7 +133,7 @@ priv fn place_of(url: str) -> Option<Place> {
     if base.is_web(url) { .Some(.Page { url: url.clone() }) } else if kit.text.AppLink.parse(url) is .Some(_) { .Some(.Link { url: url.clone() }) } else { .None }
 }
 
-fn Inbox.on_told(mut s: Inbox, key: str, in_tray: bool, what: ToldIn) {
+fn Inbox.on_told(mut s: Inbox, key: str, in_tray: bool, what: ToldIn, mut cmds: ui.Cmds<In>) {
     let .Some(i) = s.told_at(key, in_tray) else { return }
     let is_here = s.chosen.of != 0 && s.chosen_in == (key.clone(), in_tray)
     match what {
@@ -152,7 +152,7 @@ fn Inbox.on_told(mut s: Inbox, key: str, in_tray: bool, what: ToldIn) {
             let link = if s.on_link.is_some() { s.told[i].laid.link_under(x, y) } else { 0 }
             if link > 0 {
                 s.choose_none()
-                s.on_told(key, in_tray, .Link { link })
+                s.on_told(key, in_tray, .Link { link }, mut cmds)
             } else { s.chosen.release() }
             s.on_link = .None
         }
@@ -174,7 +174,10 @@ fn Inbox.on_told(mut s: Inbox, key: str, in_tray: bool, what: ToldIn) {
             if place_of(s.told[i].laid.links[link.to_u64() - 1]) is .Some(place) { s.outs.push(.Show(place)) }
         }
         .Copy { pane } => if pane > 0 && pane.to_u64() <= s.told[i].laid.panes.len() {
-            if s.told[i].laid.panes[pane.to_u64() - 1].code is .Some(r) { s.outs.push(.Copy { text: s.told[i].laid.text[r.from..r.to].clone() }) }
+            if s.told[i].laid.panes[pane.to_u64() - 1].code is .Some(r) {
+                s.outs.push(.Copy { text: s.told[i].laid.text[r.from..r.to].clone() })
+                s.copied.shows((key.clone(), in_tray, pane), mut cmds, { turn => In.Copied { turn } })
+            }
         }
         .Slide { x, y, by } => { let _ = s.told[i].laid.slide(x, y, by) }
     }
@@ -184,7 +187,8 @@ fn draw_told(mut v: ui.View<In>, s: Inbox, key: str, in_tray: bool, t: kit.Theme
     let .Some(i) = s.told_at(key, in_tray) else { return }
     let one: view Told = s.told[i]
     let is_here = s.chosen.of != 0 && s.chosen_in == (key.clone(), in_tray)
-    let paint = kit.text.Paint { bands: if is_here { s.chosen.bands[..] } else { [] }, top: 0.0, bottom: one.laid.h, focused: s.focused == .Some((key.clone(), in_tray)) }
+    let copied: u32 = if s.copied.now() is .Some(it) && it.0 == key && it.1 == in_tray { it.2 } else { 0 }
+    let paint = kit.text.Paint { bands: if is_here { s.chosen.bands[..] } else { [] }, top: 0.0, bottom: one.laid.h, copied, focused: s.focused == .Some((key.clone(), in_tray)) }
     let dragging = is_here && s.chosen.dragging
     one.laid.draw(paint, t, one.wide, mut v, { act => In.Told { key: key.clone(), in_tray, what: match act { .Open { link } => .Link { link }, .CopyCode { pane } => .Copy { pane } } } }, { move e => hears(dragging, key, in_tray, e) })
 }
