@@ -106,6 +106,7 @@ line here is open**, that is until every line says "merged".
 | Pull requests: their pages and lists | 8 | 6d | being built | 3,000 / 889 |
 | Quick add from the menu bar, with the board picked in it | 8 | 6e | merged | 234 / 152 |
 | Search, and what a new session's words are about already | 8 | 6f | in PR #687 | 966 / 191, with the next line |
+| The search's section "Threads": T3's threads and Rex's panes that no card has, and which app couldn't be read | 8 | 6f, once 6h's `SearchThreads` is merged | not begun | – |
 | Import: Linear's issues, T3's sessions and Rex's panes | 8 | 6f | being built | |
 | New Session: its sheet, from the prompt to the start | 8 | 6a | merged | – |
 | New Session: in the window, with the form for a board, skills after a slash, files and similar sessions | 8 | 6a | not begun | 350 / 150 |
