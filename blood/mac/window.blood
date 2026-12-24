@@ -107,6 +107,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
     }
     if what is .Ended { n, how } {
         let _ = w.chats.ended(n, how)
+        w.chats.model_ended(n, how is .Did(_))
         // The screen says it where the user pressed.
         if w.panel_went(n, how) || w.bridge_went(n, how) || w.mission_went(n, how) || w.inbox_went(n, how) { return .None }
     }
@@ -141,6 +142,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
             }
             .Missions(page) => if w.on is .Some(board) && it.read == .Missions(board) { w.missions.takes(page) }
             .Inbox(rows) => if w.on is .Some(board) && it.read == .Inbox(.Some(board)) { w.panel.inbox = [row.needs_user for row in rows if row.needs_user].len() }
+            .Named(all) => if it.read == MODELS { w.chats.lists(.Ok(all.clone())) }
             .Threads(threads) => w.found(it.read, .Ok(threads.clone()))
             .Chat(page) => {
                 w.chats.page(it.read, page)
@@ -153,6 +155,11 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         .Unread { it } => {
             if w.picking == .Some(it.read.clone()) {
                 w.found(it.read, .Err(it.why.why.clone()))
+                return .None
+            }
+            // The button says why. What the chat itself says is still right.
+            if it.read == MODELS {
+                w.chats.lists(.Err(it.why.why.clone()))
                 return .None
             }
             if it.read is .Card(id) && w.goal == .Some(.Card(id)) { w.goal = .None }

@@ -56,6 +56,8 @@ fn Scenes.heed(mut s: Scenes) -> bool {
                 s.begin_answer(key)
             }
             .Answer { chat: key, .. } => s.begin_answer(key)
+            // No scene has a setting.
+            .Set { .. } => ()
             .Stop { .. } => if std.mem.replace(mut s.answer, .None) is .Some(a) {
                 a.stop(mut s.chat[0])
                 s.done_with_pictures()

@@ -1,0 +1,47 @@
+/// What can be set for the agent that a message goes to, on buttons under the box: its model, and how hard it thinks. The app says
+/// what there is, and opens the menu.
+namespace chat
+
+@derive(Eq) pub struct Setting {
+    /// Its name in `Out.Set`, and for `setting_id`.
+    pub key: str
+    /// How it is set, such as the model's name.
+    pub shown: str
+    pub icon: str = ""
+    /// What it is, for the pointer and for VoiceOver.
+    pub says: str
+    /// Whether a press opens a menu. Else it is only shown.
+    pub opens: bool = true
+    /// Something else was picked, and the agent's app hasn't answered yet.
+    pub busy: bool = false
+}
+
+/// Where the button of that setting is, in the box that `draw_foot` drew inside `foot`.
+pub fn setting_id(foot: ui.Id, key: str) -> ui.Id {
+    foot.child("chat").child("write").child("middle").child("box").child("tools").child("left").child(key).child("press")
+}
+
+/// Left of the send button, which keeps its place: a long name is cut to the room there is. While a picture comes the line says so instead.
+fn Screen.draw_settings(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
+    let c = s.talks[s.now]
+    if c.draft.coming > 0 || s.wide <= 0.0 { return }
+    let wide = if s.readable > 0.0 { std.num.min(s.wide, s.readable) } else { s.wide }
+    let room = wide - 2.0 * EDGE - 20.0 - kit.button_width(mut v, "Send", t) - 8.0
+    // The last ones are short, so the first takes what they leave.
+    for i in 1..c.settings.len() { room -= kit.button_width(mut v, c.settings[i].shown, t, true) + 4.0 }
+    for i in 0..c.settings.len() {
+        let one = c.settings[i]
+        let shown = if i == 0 { fitting(mut v, one, room, t) } else { one.shown.clone() }
+        kit.button(mut v, one.key, shown, kit.ButtonLook { kind: .Bare, icon: one.icon.clone(), disabled: !one.opens, busy: one.busy, tip: one.says.clone() }, t, .Set { key: one.key.clone() })
+    }
+}
+
+priv fn fitting(mut v: ui.View<In>, one: Setting, room: f32, t: kit.Theme) -> str {
+    let most = one.shown.char_count()
+    let out = one.shown.clone()
+    while most > 1 && kit.button_width(mut v, out, t, one.busy || one.icon != "") > room {
+        most -= 1
+        out = base.cut(one.shown, most, true)
+    }
+    out
+}
