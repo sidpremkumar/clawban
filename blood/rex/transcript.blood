@@ -157,11 +157,11 @@ priv fn call(name: str, input: std.json.Value) -> (data.ChatTool, str) {
     (tool, "$did `$what`")
 }
 
-/// The words, and the pictures that the user sent as paths. They come out first, as cleaning and cutting could change a path. An
+/// The words, and the pictures that the user sent as paths. They and Clawban's notes come out first, as cleaning and cutting could change a path. An
 /// agent that writes such a line keeps it.
 priv fn said_by(secrets: Shared<std.sync.Mutex<keys.Redactor>>, by: data.Speaker, text: str) -> (str, Vec<data.ChatPicture>) {
     if by != .User { return (shown(secrets, text), []) }
-    let (words, pictures) = data.without_paths(text)
+    let (words, pictures) = data.own_words(text)
     (shown(secrets, words), [data.ChatPicture { name: shown(secrets, p.name), path: p.path.clone() } for p in pictures])
 }
 
