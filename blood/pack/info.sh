@@ -1,0 +1,13 @@
+#!/bin/bash
+# Writes the Info.plist of an app. Usage: info.sh FILE ID VERSION BUILD. It writes only that file; which id an app may have, pack.sh decides.
+set -euo pipefail
+plist="$1" id="$2" version="$3" build="$4"
+# As text: the engine and the bridge read their app's id there (`store.bundle_of`).
+plutil -create xml1 "$plist"
+for pair in CFBundleDevelopmentRegion=en CFBundleExecutable=Clawban CFBundleIconFile=AppIcon "CFBundleIdentifier=$id" CFBundleInfoDictionaryVersion=6.0 \
+    "CFBundleDisplayName=Clawban Blood" CFBundleName=Clawban CFBundlePackageType=APPL "CFBundleShortVersionString=$version" "CFBundleVersion=$build" \
+    LSApplicationCategoryType=public.app-category.productivity LSMinimumSystemVersion=15.0 NSPrincipalClass=NSApplication; do
+    plutil -insert "${pair%%=*}" -string "${pair#*=}" "$plist"
+done
+for key in NSHighResolutionCapable NSSupportsAutomaticGraphicsSwitching; do plutil -insert $key -bool true "$plist"; done
+plutil -insert CFBundleURLTypes -json "[{\"CFBundleURLName\":\"$id\",\"CFBundleURLSchemes\":[\"clawban-${id##*.}\"]}]" "$plist"

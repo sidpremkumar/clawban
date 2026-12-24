@@ -12,6 +12,8 @@ blood/scripts/store/check.sh                                 # after a change to
 blood/scripts/engine/check.sh                                # check.sh runs it after a change to what the engine is built from: kills the engine 100 times while it saves, and all of the next line, a minute
 blood/scripts/engine/trial/check.py                          # after a change to how the engine's program begins or ends: the same order with nothing outside, 10 seconds
 blood/scripts/mcp/check.sh                                   # check.sh runs it after a change to that or to mcp: engine, server and bridge as programs, 10 seconds
+blood/scripts/pack/check.sh                                  # after a change to pack: apps that are wrong in one way each, 20 seconds
+blood/pack/pack.sh build/pack/Clawban.app                    # packs the last commit as an app of its own id, without a certificate, and looks it over
 blood/scripts/drive/play.sh PACKAGE CASE OUT                 # plays scripts/drive/cases/PACKAGE/CASE.txt into the app
 blood/scripts/drive/play.sh mac window /tmp/blood-window     # the app's window without an engine
 blood/scripts/drive/play.sh probe events /tmp/blood-probe    # the harness itself: after a change to it
@@ -161,7 +163,7 @@ blood build ios.host --emit staticlib --target ios-sim-arm64 -o build/libphone.a
 | `kit.flow(v, key, room, gap, widths) { v, i => … }` | A row whose parts go under each other where `room` is less than they take. For any row that also stands on an iPhone or in a narrow panel; `badge_width`, `button_width`, `segmented_width`, `toggle_width` say what a part takes, `.Whole` keeps every part's name for what the focus is sent to, and `ButtonLook.room` lets a long button go on in a second line |
 | `kit.sheet_body(v, title, list, bars, t, send) { v => … }` | The body of a `kit.sheet` that can be higher than its room, as at the largest text or over a phone's keyboard. The screen keeps `list`, a `Scroll` of one row, and calls its `measured` with `kit.sheet_list`; `SheetLook.taken` is what a phone's clock and keyboard take |
 | `kit.menu_press(e)` | Whether an input event asks for a menu, where, and whether by key. For every `on_input` of something that has one |
-| `kit.Layers`, with `sheet`, `foot`, `popover`, `menu`, `tooltip` | What lies over a screen, and where the focus goes back to |
+| `kit.Layers`, with `sheet`, `foot`, `popover`, `menu`, `tooltip` | What lies over a screen, and where the focus goes back to. A sheet or a question is always a `sheet` or a `plain_sheet`: `kit.sheets(scene)` counts those, and an agent's place waits while one is open. `facts.py` refuses any other |
 | `kit.composer.Offers` | What a `/` or an `@` lists over a box to write in: skills or names, as `Offer`s. `look` after each change of the draft, `key` before the box, `on`, `draw`, and `measured` after a layout |
 | `kit.CanvasUse.of(scene)` | For the tests of what draws on a canvas: assert `!….lost`. Blood takes 128 triangles and 256 strokes a canvas and drops the rest without a word |
 | `kit.Toasts` | The stack of toasts and their timers. Hand `to_say()` on in `asks`, or VoiceOver is silent about them |

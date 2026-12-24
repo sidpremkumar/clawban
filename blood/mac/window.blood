@@ -48,6 +48,11 @@ pub struct Window {
     themes: Looks = Looks {}
     making: Making = Making {}
     led: Led = Led {}
+    /// How many sheets lay over the window in its last layout, whosever they are. While there is one, only the user goes elsewhere, as what is
+    /// typed there would be gone.
+    sheets: u64 = 0
+    /// Whether it was laid out since the last message, so that `sheets` is what there is now. One that nobody sees isn't.
+    is_laid: bool = false
     pulls: Pulls = Pulls.new()
     finds: Finds = Finds {}
     /// The threads that the user pressed to see in their own app, each with its command. Only for these the window opens anything. When it

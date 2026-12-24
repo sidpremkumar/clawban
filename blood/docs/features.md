@@ -39,13 +39,20 @@ line here is open**, that is until every line says "merged".
 | The program keeps the MCP server running | 6 | 6a, right after the program | merged | 10 / – |
 | An engine says which starts of agents the one before it left unfinished | 6 | 6a | merged | 74 / 44 |
 | The small jobs around Rex, and ending the tokens of panes that are gone | 6 | 6a | in PR #NNN | – |
-| The page of a canvas that an agent publishes is kept, or the change is refused | 7 | 6h | in PR #729 | 40 / 45 |
-| A chat is read by the engine, for the app and for the agents' tools, and agents get only the chats that are theirs | 7 | 6h | in PR #729 | 25 / 45 |
-| An agent opens Clawban at a board or card, without the user losing what they are writing | 7 | 6h | in PR #729 | 75 / 105 |
-| Each pane in Rex has a token of its own for the MCP server | 7 | 6h | in PR #729 | – |
-| The MCP server that ships has its 55 tools, each for whoever may use it, and refused ones are in the log | 7 | 6h | in PR #729 | 90 / 390 |
-| A tool says so when nothing really happened because of a dry run: starting, messages, settling, and setting up a board | 7 | 6h | in PR #729 | 20 / 65 |
-| A tool that takes long tells the agent so before the agent's own program gives up waiting | 7 | 6h | in PR #729 | 20 / 25 |
+| The page of a canvas that an agent publishes is kept, or the change is refused | 7 | 6h | merged | 40 / 45 |
+| A chat is read by the engine, for the app and for the agents' tools, and agents get only the chats that are theirs | 7 | 6h | merged | 25 / 45 |
+| An agent opens Clawban at a board or card, without the user losing what they are writing | 7 | 6h | merged | 75 / 105 |
+| Each pane in Rex has a token of its own for the MCP server | 7 | 6h | merged | – |
+| The MCP server that ships has its 55 tools, each for whoever may use it, and refused ones are in the log | 7 | 6h | merged | 90 / 390 |
+| A tool says so when nothing really happened because of a dry run: starting, messages, settling, and setting up a board | 7 | 6h | merged | 20 / 65 |
+| A tool that takes long tells the agent so before the agent's own program gives up waiting | 7 | 6h | merged | 20 / 25 |
+| Whatever sheet the user has open, an agent that opens a place leaves it there: every sheet counts by itself, also one that is built later. **Has to be in before anyone uses this on real data** | 7 | 6h | in PR #735 | 70 / 140 |
+| `clawban_notify_user` says in a dry run that nobody was notified. **Has to be in before anyone uses this on real data** | 7 | 6h | in PR #735 | 1 / 3 |
+| A: how T3 Code, Rex, Linear and Grafana are doing is asked by itself: at the start, every five minutes while the app is seen, and when the list in the sidebar opens. Now only a button in Settings asks, so the sidebar, the lines over a board and the offer of Rex know nothing until then | 8 | 6h | being built | 50 / 125 |
+| B: the sidebar's list of services leaves out T3 Code where only Rex is used and Rex where it is off, and says how long ago Linear synced, or why it didn't | 8 | Open | not begun | 25 / 20 |
+| B: the board list of Quick add shows each board's icon | 8 | 6h | not begun | 10 / 5 |
+| B: the agents in the menu of the menu bar item have their state beside their name; now they are grouped by it | 8 | 6h | not begun | 10 / 5 |
+| B: a right click on a pull request in the board's list offers its labels, as in the list of all pull requests | 8 | 6h | not begun | 40 / 25 |
 | The chat | 8 | 3b | merged | – |
 | The captain's panel: starting, replacing and picking a captain, and how full its chat is | 8 | 3c | merged | – |
 | The captain's chat: messages that wait, and links that open | 8 | 3b | merged | 400 / 150, with the next one |
@@ -181,4 +188,4 @@ line here is open**, that is until every line says "merged".
 | What wasn't sent on the iPhone is there again after a fault, in a file that is private from the start | 9 | 6b | not begun | – |
 | VoiceOver reads the iPhone app and works its controls | 9 | 6b | not begun | – |
 | The iPhone app runs on a real phone and goes through TestFlight, which the user does | 9 | Open | not begun | – |
-| Updates, signing, and the switch to the new app | 10 | 6g | not begun | 2,000 / 1,000 |
+| Updates, signing, and the switch to the new app | 10 | 3b | being built | 1,900 / 440 |
