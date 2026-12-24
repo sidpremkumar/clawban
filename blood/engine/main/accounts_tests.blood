@@ -40,7 +40,7 @@ layer Outdoors(town: Shared<std.sync.Mutex<Town>>, signing_in: Shared<std.sync.M
             if t.secrets.lookup(name) is .Some(text) { .Some(outside.Secret.new(text)) } else { .None }
         }
     }
-    fn sha256(bytes: Vec<u8>) -> Vec<u8> { Vec.from_fn(32, { _ => 7 }) }
+    fn sha256(bytes: [u8]) -> Vec<u8> { Vec.from_fn(32, { _ => 7 }) }
     fn may_set() fails { outside.Failed } {}
     fn set(name: str, value: Option<outside.Secret>) fails { outside.Failed } { Shared.with_mutex(town) { mut t => t.wrote.push("$name ${value.is_some()}") } }
     fn find(tool: str) -> Option<str> { Shared.with_mutex(town) { mut t => if if tool == "rex" { t.has_rex } else { t.has_t3 } { .Some("/bin/$tool") } else { .None } } }
