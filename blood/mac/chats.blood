@@ -149,11 +149,12 @@ fn drop_gone(mut pictures: Vec<str>) -> u64 needs { std.sys.Fs } {
 /// What is in the box of the chat on show.
 fn Chats.words(c: Chats) -> str { if c.thread.is_some() { c.screen.talks[c.screen.now].draft.markdown() } else { "" } }
 
-/// The chat `from` goes on in the chat `to`: what its box has goes along, but for the words that `to` had as its first message.
+/// The chat `from` goes on in the chat `to`, which may not show: what its box has goes along, but for the words that `to` had as its first message.
 fn Chats.moves(mut c: Chats, from: str, to: str, sent: str) {
-    let (.Some(a), .Some(b)) = (c.screen.talk_of(from), c.screen.talk_of(to)) else { return }
+    let .Some(a) = c.screen.talk_of(from) else { return }
+    let b = c.screen.holds(to)
     c.carries(a, b, sent)
-    c.screen.talks[b].draft.focus()
+    if b == c.screen.now { c.screen.talks[b].draft.focus() }
 }
 
 priv fn Chats.carries(mut c: Chats, a: u64, b: u64, sent: str) {
@@ -162,7 +163,7 @@ priv fn Chats.carries(mut c: Chats, a: u64, b: u64, sent: str) {
     c.screen.talks[a].draft.set("")
     c.screen.talks[a].draft.pictures = []
     let _ = c.screen.talks[a].draft.take_orders()
-    if words.trim() != "" { c.screen.talks[b].draft.insert(words) }
+    if words.trim() != "" { c.screen.adds(b, words) }
     c.screen.talks[b].draft.pictures.append_move(move pictures)
 }
 

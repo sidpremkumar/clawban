@@ -161,6 +161,21 @@ pub fn Screen.bring_back(mut s: Screen, all: [Unsent]) {
     }
 }
 
+/// Where the conversation `key` is. One that nobody has opened yet begins empty, as in `bring_back`.
+pub fn Screen.holds(mut s: Screen, key: str) -> u64 {
+    if s.talk_of(key) is .Some(ix) { return ix }
+    let c = Talk.new(key, "", "", [])
+    c.opening = true
+    s.talks.push(move c)
+    s.talks.len() - 1
+}
+
+/// Puts words into the box of the conversation at `ix`, whether it shows or not. A box that isn't there yet gets all of them once it is.
+pub fn Screen.adds(mut s: Screen, ix: u64, words: str) {
+    s.talks[ix].draft.insert(words)
+    if s.talks[ix].dressed is .None { let _ = s.talks[ix].draft.take_orders() }
+}
+
 /// The first entry that a page had.
 pub fn Talk.oldest(c: Talk) -> Option<str> { if c.items.is_empty() || c.sent.any({ s => s.id == c.items[0].id }) { .None } else { .Some(c.items[0].id.clone()) } }
 
