@@ -268,12 +268,13 @@ pub fn draw_sheet(mut v: ui.View<SheetIn>, key: str, s: Sheets, t: kit.Theme) {
         .Thread(_) => (kit.SheetLook { title: "Switch Thread", icon: "arrow.triangle.2.circlepath", subtitle: "Pick which T3 thread “$name” follows. Use this when the work moved to a new thread.", w: t.scaled(560.0), h: t.scaled(420.0) },
             kit.Foot { go: "Switch", key: "switch", words: "Its current thread stays in T3 and can be switched back to.", can_go: o.does().is_some(), busy: o.sent.is_some() })
     }
+    let wide = look.wide(v.vp())
     kit.sheet(mut v, key, look, t, .Close, { mut _v => }, { mut v =>
         v.col("all", ui.Box { w: .Fill, h: .Fill, gap: kit.SPACE_MD, pad: ui.Insets.all(kit.SPACE_XL) }) { mut v =>
             match o.kind { .Labels(l) => draw_labelling(mut v, o, l, t), .Thread(w) => draw_switching(mut v, w, s.now, t) }
             screens.pick.trouble(mut v, o.why, t)
         }
-    }, { mut v => kit.foot(mut v, foot, t, .Close, .Go) })
+    }, { mut v => kit.foot(mut v, kit.Foot { wide, ..foot }, t, .Close, .Go) })
 }
 
 priv fn draw_labelling(mut v: ui.View<SheetIn>, o: Opened, l: Labelling, t: kit.Theme) {
