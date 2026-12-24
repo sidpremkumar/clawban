@@ -7,6 +7,7 @@ line here is open**, that is until every line says "merged".
 - **Owner** is the card that builds it. "Open" means that nobody has it yet.
 - **(A)** at the end of a feature, **A:** in front of it, or **A** beside "not begun", means that somebody who uses the app daily would miss it or lose work, and **(B)** or **B:** is the rest. A is built first.
 - **Lines** are estimates, product / tests, made before the work. A dash means that nobody has counted. The plan's budget is what counts.
+- Read up to `main` at 4d34c6ede, and once more right before `feat/blood-port` goes into `main`.
 - A feature that turns up later gets a line here first. [The test map](test-map/README.md) says for each test what covers it; its rows
   that wait for a step are still being gone through for steps 6 to 8, and what they show to be missing is added.
 
@@ -264,11 +265,11 @@ line here is open**, that is until every line says "merged".
 | No other program on the Mac can read a secret while it is typed into a field of the app | 2 | 3b | merged | 55 / 100 |
 | macOS and VoiceOver know a field for a secret as one (`AXSecureTextField`), which Blood can't say yet | 2 | Open | not begun: waits for Blood | – |
 | A list scrolls also while the pointer is over a text field in it | 2 | 3c | merged | 50 / 30 |
-| A: when a board's agents run in T3 Code and it is installed but doesn't run, the window says so before anything else, with a button that opens T3 Code and one to go on without it. It goes by itself once T3 Code answers, and one missed answer, as at a restart, doesn't bring it up | 8 | Open | not begun | 70 / 80 |
-| A: Hex can be turned on in Settings: off until then, and nothing is asked of it. Its page says whether it is installed, runs and is ready to listen, and what to do if not; the list of services has it only while it is on | 8 | Open | not begun | 220 / 160 |
-| A: with Hex on, a microphone in the box of a chat and of New Session: a press begins, the next one puts the words into that box, and a cross drops them. Nothing is sent by itself, and the words never go into another box | 8 | Open | not begun | 190 / 170 |
-| B: Settings add Hex's MCP server to Claude Code, Codex and Antigravity, mend or remove it, and offer the lines to copy; nothing else in those files changes, and a copy of each is kept | 8 | Open | not begun | 150 / 140 |
-| B: "Back to the captain" over an agent's chat leads to the captain's chat also when the Inbox or a canvas was open before | 8 | Open | not begun | 2 / 8 |
+| A: when a board's agents run in T3 Code and it is installed but doesn't run, the window says so before anything else, with a button that opens T3 Code and one to go on without it. It goes by itself once T3 Code answers, and one missed answer, as at a restart, doesn't bring it up | 8 | 6a | not begun | 70 / 80 |
+| Hex: its page in Settings, dictation, and its MCP server | 8 | 6f | not begun: 6f sizes it, and says what is A | – |
+| B: "Back to the captain" over an agent's chat leads to the captain's chat also when the Inbox or a canvas was open before | 8 | 3c | being built | 5 / 17 |
+| A: a worktree stays when one of its folders is a repository of its own, also when that can't be found out or takes too long. The reason names the folder | 6 | 3c | being built | 14 / 61 |
+| A: a page may copy only after the user's own press in it, and connects to nothing ahead of a click | 8 | 3c | being built | 31 / 73 |
 | The iPhone app | 9 | 6b | being built | 3,990 / 1,830 |
 | Rows of the missions, the Bridge and the chat go under each other where there is little room or large text | 9 | 6b | merged | 190 / 113 |
 | The iPhone app's UIKit view, its build and the tests that touch the screen | 9 | 6b | merged | 660 / 180 |
