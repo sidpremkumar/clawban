@@ -138,6 +138,21 @@ priv fn check_free(boards: data.Workspace, thread: base.TextId<base.of.Thread>, 
     }
 }
 
+/// The threads and panes that `check_free` refuses, each by its `data.thread_key`: to look many up.
+priv fn held_threads(boards: data.Workspace) -> std.Set<str> {
+    let out: std.Set<str> = std.Set.new()
+    for (_, one) in coordinators(boards) {
+        if one.runs_in() == .T3 { let _ = out.insert(data.thread_key(one.thread_id)) }
+        if one.rex is .Some(pane) { let _ = out.insert("rex:${pane.value.block_id.text}") }
+    }
+    for card in boards.cards {
+        let .Some(agent) = card.value.agent.clone() else { continue }
+        if !card.value.pending_archive && agent.value.runs_in() == .T3 { let _ = out.insert(data.thread_key(agent.value.thread_id)) }
+        if agent.value.rex is .Some(pane) { let _ = out.insert("rex:${pane.value.block_id.text}") }
+    }
+    out
+}
+
 /// Everyone who coordinates, with the board's name: captains, minions, and the mates that missions still have.
 priv fn coordinators(boards: data.Workspace) -> Vec<(str, data.Coordinator)> {
     let all: Vec<(str, data.Coordinator)> = []

@@ -138,3 +138,14 @@ test "a thread that no card has is found by its title, the best first, then the 
     let all: str = found(w, many, "pond")
     assert all.starts_with("best,59,58,") && all.ends_with(",11")
 }
+
+test "a thread that no card may take isn't found, by any of its names, and one that `check_free` lets go is" {
+    let w: data.Workspace = searched([("One", 0, 0, ""), ("Two", 0, 0, "")])
+    w.cards[1].value.pending_archive = true
+    w.boards[0].value.captain = .Some(json.keep(data.Coordinator { started_at: NOW, thread_id: base.TextId<base.of.Thread> { text: "cap-1" } }))
+    for i in 0..2 { if w.cards[i].value.agent is .Some(agent) { w.cards[i].value.agent = .Some(json.keep(data.Agent { thread_id: base.TextId<base.of.Thread> { text: "Old:ABC-$i" }, ..agent.value.clone() })) } }
+    for (id, is_free) in [("abc-0", false), ("mcp:ABC-0", false), ("abc-1", true), ("CAP-1", false), ("abc-2", true)] {
+        assert found_threads(w, [titled(id, "Pond", 1)], "pond").is_empty() != is_free
+        assert (try check_free(w, base.TextId<base.of.Thread> { text: id.clone() }, .None, .None)).is_ok() == is_free
+    }
+}

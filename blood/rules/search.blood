@@ -58,14 +58,13 @@ priv fn search_page(boards: data.Workspace, text: str, seen: data.Seen) -> data.
 /// A search gives no more threads than these.
 const MOST_THREADS: u64 = 50
 
-/// The threads whose titles fit and that no card has, the best first, then the latest change. A card's is found by the card.
+/// The threads whose titles fit and that a card may take, the best first, then the latest change. A card's is found by the card.
 priv fn found_threads(boards: data.Workspace, threads: Vec<data.Thread>, text: str) -> Vec<data.Thread> {
     let wanted: str = base.bare(text)
-    let on_cards: std.Set<str> = std.Set.new()
-    for card in boards.cards { if card.value.agent is .Some(agent) { let _ = on_cards.insert(agent.value.thread_id.text.clone()) } }
+    let held: std.Set<str> = held_threads(boards)
     let found: Vec<(i64, i64, data.Thread)> = []
     for t in threads {
-        if on_cards.contains(t.id.text) { continue }
+        if held.contains(data.thread_key(t.id)) { continue }
         if score(wanted, base.bare(t.title)) is .Some(points) { found.push((points, (t.updated_at ?? t.created_at ?? base.Moment { ms: 0 }).ms, t.clone())) }
     }
     found.sort_by { a, b => if a.0 != b.0 { b.0.cmp(a.0) } else { b.1.cmp(a.1) } }

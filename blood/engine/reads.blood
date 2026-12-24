@@ -11,6 +11,8 @@ const ALL_FOR: base.Span = base.Span { ms: 120_000 }
 const REVIEWS_FOR: base.Span = base.Span { ms: 45_000 }
 /// The threads to search in: the words change with every key.
 const THREADS_FOR: base.Span = base.Span { ms: 30_000 }
+/// Has them all read. Nobody is asked for a search without words.
+const ALL_THREADS: data.Read = data.Read.SearchThreads("")
 /// A search gives no more.
 const MOST_FOUND: u64 = 500
 
@@ -26,7 +28,8 @@ pub struct Homes { pub home: str, pub claude: Option<str> = .None }
 /// T3 Code may name a project's folder from the user's own, as `~/…`, and neither `gh`, `git` nor a look at files knows that way.
 priv fn Homes.whole(h: Homes, folder: str) -> str { if folder == "~" || folder.starts_with("~/") { "${h.home}${folder[1..]}" } else { folder.clone() } }
 /// `later` asked when it had begun. What they get is read after that, for they may have changed something in between.
-struct Reading { what: data.Read, guests: Vec<u64>, later: Vec<u64> = [] }
+/// Who searches in the threads waits for one reading, whatever their words are, which `words` has.
+struct Reading { what: data.Read, guests: Vec<u64>, later: Vec<u64> = [], words: Vec<(u64, str)> = [] }
 /// A review board's are all in `rest`.
 struct Listed { what: data.Read, wants: Needed, at: base.Moment, page: data.PullsPage }
 /// The threads of these `apps`.
@@ -163,6 +166,14 @@ priv fn renewed(mut rows: Vec<data.PullRow>, key: str, pull: data.Pull) -> bool 
 fn Server.reads(mut s: Server, mut hub: Hub, id: u64, what: data.Read) -> bool needs { Serves } {
     let wants: Needed = s.owner.wants(what, today()) ?? return false
     s.waits_for(mut hub, id, s.guests.lookup(id) ?? return true)
+    if what is .SearchThreads(words) {
+        // The words change with every key, and the threads are the same for all of them.
+        if s.reading.find_index({ r => r.what is .SearchThreads(_) }) is .Some(i) { s.reading[i].words.push((id, words.clone())) } else {
+            s.reading.push(Reading { what: ALL_THREADS, guests: [], words: [(id, words.clone())] })
+            Outside.read(ALL_THREADS, wants)
+        }
+        return true
+    }
     if s.reading.find_index({ r => r.what == what }) is .Some(i) { s.reading[i].later.push(id) } else {
         s.reading.push(Reading { what: what.clone(), guests: [id] })
         Outside.read(what, wants)
@@ -173,9 +184,12 @@ fn Server.reads(mut s: Server, mut hub: Hub, id: u64, what: data.Read) -> bool n
 /// Answers those who asked before it began, and has it read anew for the others.
 fn Server.has_read(mut s: Server, mut hub: Hub, what: data.Read, wants: Needed, came: Result<data.Page, data.Refused>) needs { Serves } {
     let i: u64 = s.reading.find_index({ r => r.what == what }) ?? return
-    let Reading { guests, later, .. } = s.reading.try_remove(i) ?? return
+    let Reading { guests, later, words, .. } = s.reading.try_remove(i) ?? return
     let reply: data.Reply = match (try s.keeps_far(what, wants, came)) { .Ok(page) => .Page(page), .Err(why) => .Refused(why) }
     s.answer(mut hub, guests, reply)
+    if reply is .Refused(_) { s.answer(mut hub, [one.0 for one in words], reply) } else {
+        for (id, some) in words { s.answer(mut hub, [id], match (try s.owner.read(.SearchThreads(some.clone()))) { .Ok(page) => .Page(page), .Err(why) => .Refused(why) }) }
+    }
     for id in later {
         if s.guests.lookup(id) is .Some(guest) && guest.waits_late && !s.reads(mut hub, id, what) { s.answer(mut hub, [id], reply) }
     }

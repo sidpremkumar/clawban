@@ -84,6 +84,47 @@ test "whoever wants a page from outside waits for it, nobody else does, and who 
     }
 }
 
+fn Bench.searches(mut b: Bench, listener: std.os.Fd, from: std.os.Fd, words: str) needs { Serves } fails { std.sys.IoError } {
+    send(from, "${std.json.encode<Asks>(Asks { v: data.WIRE, call: .Read(.SearchThreads(words.clone())) })}\n")?
+    b.server.turn(mut b.hub, listener)?
+}
+
+test "who searches in the threads while they are read waits for that one reading, and each gets what fits their own words" {
+    let asked: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+    defer Shared.release_mutex<Vec<str>>(move asked)
+    provide { std.sys.Host, Titles, From(.Some(.App)), Far(asked), NoBearers } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+        defer std.sys.Net.close_quiet(move listener)
+        let b: Bench = bench(dir.path(), listener)?
+        let first: std.os.Fd = b.joined(listener, .Some(.App))?
+        defer std.sys.Net.close_quiet(move first)
+        let again: std.os.Fd = b.joined(listener, .Some(.App))?
+        defer std.sys.Net.close_quiet(move again)
+        let third: std.os.Fd = b.joined(listener, .Some(.App))?
+        defer std.sys.Net.close_quiet(move third)
+        let hello: data.Call = .Hello { build: "7" }
+        let _ = b.ask(listener, first, hello.clone())?
+        let _ = b.ask(listener, again, hello.clone())?
+        let _ = b.ask(listener, third, hello)?
+        let all: data.Page = .Own(.FoundThreads(data.FoundThreads { threads: [data.Thread { id: text_id("far-$title"), runtime: .T3, status: .Idle, title: title.clone(), updated_at: .Some(after_ms(if title == "Mole" { 1 } else { 0 })) } for title in ["Mole", "Moor"]] }))
+        for is_read in [false, true] {
+            b.searches(listener, first, "mo")?
+            b.searches(listener, again, "moo")?
+            b.searches(listener, third, "mole")?
+            assert Shared.with_mutex(asked) { mut all => all.len() } == (if is_read { 2 } else { 1u64 }) && b.server.reading.len() == 1
+            b.server.has_read(mut b.hub, ALL_THREADS, Needed { apps: [.T3] }, if is_read { .Ok(all.clone()) } else { .Err(data.Refused { why: "Gone." }) })
+            let said: Vec<str> = [b.line(listener, first)?, b.line(listener, again)?, b.line(listener, third)?]
+            for (i, titles) in [(0u64, "Mole,Moor"), (1, "Moor"), (2, "Mole")] {
+                let reply: data.Reply = std.json.decode<Says>(said[i])?.reply
+                if is_read { assert reply is .Page(.Own(.FoundThreads(found))) && std.text.join([one.title.clone() for one in found.threads], ",") == titles } else { assert is_refused(reply, "Gone.") }
+            }
+            assert b.server.reading.is_empty()
+        }
+    }
+}
+
 test "four pages are read at once, and what the user does never waits for them" {
     let t: Todo = Todo { jobs: [Job { lanes: ["$READS$n"], work: .Read { what: .Pull("$n"), wants: Needed {} } } for n in 0..6] }
     for job in lanes([to_thread("a")]) { t.jobs.push(job.clone()) }
