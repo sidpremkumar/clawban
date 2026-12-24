@@ -4,7 +4,7 @@ set -euo pipefail
 plist="$1" id="$2" version="$3" build="$4"
 # As text: the engine and the bridge read their app's id there (`store.bundle_of`).
 plutil -create xml1 "$plist"
-for pair in CFBundleDevelopmentRegion=en CFBundleExecutable=Clawban CFBundleIconFile=AppIcon "CFBundleIdentifier=$id" CFBundleInfoDictionaryVersion=6.0 \
+for pair in CFBundleDevelopmentRegion=en CFBundleExecutable=clawban CFBundleIconFile=AppIcon "CFBundleIdentifier=$id" CFBundleInfoDictionaryVersion=6.0 \
     "CFBundleDisplayName=Clawban Blood" CFBundleName=Clawban CFBundlePackageType=APPL "CFBundleShortVersionString=$version" "CFBundleVersion=$build" \
     LSApplicationCategoryType=public.app-category.productivity LSMinimumSystemVersion=15.0 NSPrincipalClass=NSApplication; do
     plutil -insert "${pair%%=*}" -string "${pair#*=}" "$plist"

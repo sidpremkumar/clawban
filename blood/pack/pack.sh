@@ -28,7 +28,7 @@ version="${PACK_VERSION:-0.1.$(git -C "$root" rev-list --count HEAD)}" build="${
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$build" =~ ^[0-9]{12}$ ]] || die "$version ($build) is no version"
 # <name in the bundle>:<program>. The Rust app looks for its update's program under this first name in small letters, agents' settings name
 # clawban-mcp and clawban-rex-hook, and the engine finds the other two beside itself.
-programs=(Clawban:mac clawban-engine:engine.main clawban-mcp-server:mcp.server clawban-mcp:mcp.bridge clawban-rex-hook:rex.hook)
+programs=(clawban:mac clawban-engine:engine.main clawban-mcp-server:mcp.server clawban-mcp:mcp.bridge clawban-rex-hook:rex.hook)
 
 if [ -z "$built" ]; then
     blood="${BLOOD:-$HOME/.blood/bin/blood}" wanted="$(sed -n 's/^WANTED="\(.*\)"$/\1/p' "$root/scripts/check.sh")"
@@ -62,7 +62,7 @@ for one in "${programs[@]:1}"; do
     cp "$built/${one%%:*}" "$app/Contents/MacOS/"
     seal --identifier "$id.${one%%:*}" "$app/Contents/MacOS/${one%%:*}"
 done
-cp "$built/Clawban" "$app/Contents/MacOS/"
+cp "$built/clawban" "$app/Contents/MacOS/"
 seal --identifier "$id" "$app"
 /usr/bin/python3 -I "$root/pack/check.py" "$app" --id "$id" --version "$version" --build "$build" || die "the app isn't right, so it is no build"
 echo "$app $version ($build)"
