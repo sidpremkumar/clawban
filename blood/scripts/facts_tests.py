@@ -62,10 +62,10 @@ class Beside(unittest.TestCase):
 
 class Lines(unittest.TestCase):
     def test_what_only_runs_tests_counts_as_tests(self):
-        tests = "base/ids_tests.blood scripts/drive/drive.m phone/ui/PhoneTests.swift proofs/a/proof.py proofs/a/tests/proof.sh proofs/a/scripts/x/y.sh"
+        tests = "base/ids_tests.blood scripts/drive/drive.m fixtures/workshop-demo/server.py fixtures/a/b.blood phone/ui/PhoneTests.swift proofs/a/proof.py proofs/a/tests/proof.sh proofs/a/scripts/x/y.sh"
         for file in (tests + " proofs/a/native/drive.m proofs/a/check-archive.sh").split():
             self.assertTrue(facts.is_test(file), file)
-        for file in "base/ids.blood shell/native/drive.m kit/scripts/a.blood proofs/a/src/app.blood proofs/a/native/mac.m proofs/a/upload.sh".split():
+        for file in "base/ids.blood shell/native/drive.m kit/scripts/a.blood workshop/surface.blood proofs/a/src/app.blood proofs/a/native/mac.m proofs/a/upload.sh".split():
             self.assertFalse(facts.is_test(file), file)
 
     def counted(self, budget, have, **limits):
@@ -84,6 +84,27 @@ class Lines(unittest.TestCase):
         self.assertEqual(facts.MOST, 88_000)
         self.assertEqual(self.counted("4 20 5 a\n", (10, 5), MOST=10)[0], "")
         self.assertEqual(self.counted("4 20 5 a\n", (11, 5), MOST=10)[0], "11 lines of product without proofs/, 1 over the 10 for all steps")
+
+    def test_workshop_budget_is_isolated_from_port_cap_and_excludes_third_party(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root, said = pathlib.Path(folder), io.StringIO()
+            (root / "scripts").mkdir()
+            (root / "scripts/budget.txt").write_text("4 20 5 a\nW 15 10 workshop fixtures third_party\n")
+            files = ["a/b.blood", "workshop/c.blood", "fixtures/demo/server.py", "third_party/v/lib.c"]
+            for name, count in zip(files, (10, 12, 8, 500)):
+                p = root / name
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text("x\n" * count)
+            with mock.patch.multiple(facts, ROOT=root, files=lambda: files, MOST=10), contextlib.redirect_stdout(said):
+                self.assertEqual(facts.lines(), [])
+            out = said.getvalue()
+            self.assertIn("step W: product 12 of 15, tests 8 of 10", out)
+            self.assertIn("without proofs/, which step 12 removes: product 10, tests 0", out)
+            self.assertIn("vendored (third_party/): 500", out)
+            # Step W still enforces its own product cap independently of MOST.
+            (root / "workshop/c.blood").write_text("x\n" * 16)
+            with mock.patch.multiple(facts, ROOT=root, files=lambda: files, MOST=10), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(facts.lines(), ["step W has 16 lines of product, 1 over its budget"])
 
     def test_an_accepted_overrun_is_printed_and_ends_at_its_number(self):
         line = "accepted 4 12 7 the captain said so"
@@ -149,7 +170,7 @@ class Chosen(unittest.TestCase):
                 self.assertEqual((run.get("asan", []), run.get("ubsan", [])), (names, names))
 
     def test_code_that_nobody_has_is_named(self):
-        files = ["a/x.blood", "gone/x.blood", "c.m", "README.md", "scripts/new.sh", "proofs/x/x.m", "workspace.blood"]
+        files = ["a/x.blood", "gone/x.blood", "c.m", "README.md", "scripts/new.sh", "proofs/x/x.m", "fixtures/demo/server.py", "third_party/lib/a.c", "workspace.blood"]
         self.assertEqual(facts.strangers(files, self.HAVE), ["gone/x.blood", "c.m"])
 
     def test_everything_runs_when_it_cant_tell(self):

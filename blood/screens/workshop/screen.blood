@@ -1,0 +1,73 @@
+/// Workshop L0 screen state and updates. Pure values; `mac/workshop.blood` binds `outs` to `shell.Stages`.
+namespace screens.workshop
+
+pub enum In {
+    UrlField { what: kit.FieldIn }
+    Open
+    Reload
+    CloseStage
+    FocusUrl
+    PickRepo
+}
+
+@derive(Eq, Show)
+pub enum Out {
+    Open { url: str }
+    CloseStage
+    PickRepo
+}
+
+pub struct Screen {
+    pub at: ui.Id
+    pub slot: u32
+    pub web: workshop.Web
+    pub url_field: ui.TextField = ui.TextField {}
+    pub url_error: str = ""
+    pub selected_repo: str = ""
+    pub outs: Vec<Out> = []
+}
+
+pub fn Screen.new(at: ui.Id, slot: u32) -> Screen { Screen { at, slot, web: workshop.Web.new() } }
+
+pub fn Screen.url_field_id(s: Screen) -> ui.Id { s.at.child("bar").child("url_box").child("url").child("text") }
+
+pub fn Screen.stage_visible(s: Screen) -> bool { s.web.status is .Loading | .Ready }
+
+pub fn Screen.draft_url(s: Screen) -> str {
+    let typed = s.url_field.value.trim()
+    if !typed.is_empty() { typed.clone() } else { s.web.url.clone() }
+}
+
+pub fn Screen.restore_draft(mut s: Screen, draft: str) {
+    if !draft.trim().is_empty() { s.url_field.set(draft.trim()) }
+}
+
+/// Applies a validated URL submission: emits `Out.Open` or surfaces an inline validation message.
+priv fn Screen.submit_url(mut s: Screen, mut cmds: ui.Cmds<In>) {
+    let .Some(clean) = workshop.normalize_url(s.url_field.value) else {
+        s.url_error = "Enter a full http:// or https:// URL."
+        cmds.focus(s.url_field_id())
+        return
+    }
+    s.url_error = ""
+    s.url_field.set(clean)
+    s.outs.push(.Open { url: clean })
+}
+
+pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
+    match move what {
+        .UrlField { what: .Change { change } } => {
+            s.url_field.apply_change(change)
+            s.url_error = ""
+        }
+        .UrlField { what: .Submit } | .Open => s.submit_url(mut cmds)
+        .UrlField { what: .Escape | .Leave } => ()
+        .Reload => if !s.web.url.is_empty() { s.outs.push(.Open { url: s.web.url.clone() }) }
+        .CloseStage => {
+            s.url_error = ""
+            s.outs.push(.CloseStage)
+        }
+        .FocusUrl => cmds.focus(s.url_field_id())
+        .PickRepo => s.outs.push(.PickRepo)
+    }
+}

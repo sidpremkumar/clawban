@@ -4,7 +4,7 @@
 # draws that layer into a picture. No window is ever put on the screen, and Blood isn't in it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-awk '/^priv fn Pane.frame</ { on = 1 } on && /Native.frame_out\(/ { out = 1 } on && /\.present\(/ { n++; between = out } on && /^}/ { on = 0 }
+awk '/^(priv )?fn Pane.frame</ { on = 1 } on && /Native.frame_out\(/ { out = 1 } on && /\.present\(/ { n++; between = out } on && /^}/ { on = 0 }
     END { exit !(n == 1 && between) }' shell/loop.blood || { echo "Pane.frame doesn't call Native.frame_out before it shows the frame"; exit 1; }
 mkdir -p build
 clang -std=c23 -fobjc-arc -Wall -Wextra -Werror -Ishell/native -framework AppKit -framework QuartzCore -framework Metal -x objective-c - \

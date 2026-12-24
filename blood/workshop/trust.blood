@@ -1,0 +1,99 @@
+/// URL trust classification (Decision D5): Owned, Preview, or Foreign (default).
+namespace workshop
+
+@derive(Copy, Eq, Show)
+pub enum TrustTier {
+    Owned
+    Preview
+    Foreign
+}
+
+pub fn TrustTier.default() -> TrustTier { .Foreign }
+
+pub fn TrustTier.label(t: TrustTier) -> str {
+    match t {
+        .Owned => "Owned"
+        .Preview => "Preview"
+        .Foreign => "Foreign"
+    }
+}
+
+pub fn TrustTier.allows_write_duplication(t: TrustTier) -> bool { !(t is .Foreign) }
+
+pub fn TrustTier.allows_agent_clicks(t: TrustTier) -> bool { t is .Owned }
+
+pub fn TrustTier.explanation(t: TrustTier) -> str {
+    match t {
+        .Foreign => "Look, delay, and drop only; write duplication and agent clicks disabled"
+        .Preview => "Preview target: inspect, delay, drop, and write duplication enabled; agent clicks disabled"
+        .Owned => "Owned repo target: inspect, delay, drop, write duplication, and agent clicks enabled"
+    }
+}
+
+/// Hosts explicitly promoted from Foreign to Owned or Preview (e.g. from approved repo config).
+@derive(Eq, Show)
+pub struct TrustPolicy {
+    pub owned_hosts: Vec<str> = []
+    pub preview_hosts: Vec<str> = []
+}
+
+priv fn find_first(s: str, needle: str) -> Option<u64> { (try s.find(needle)).ok() }
+
+priv fn lower_ascii(s: str) -> str {
+    let out: Vec<u8> = []
+    for b in std.bytes.of_str(s) {
+        out.push(if b >= 65 && b <= 90 { b + 32 } else { b })
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+/// Trims and validates an `http://` or `https://` URL. Refuses other schemes, empty hosts, and control/space characters.
+pub fn normalize_url(raw: str) -> Option<str> {
+    let s = raw.trim()
+    if s.is_empty() { return .None }
+    for b in std.bytes.of_str(s) {
+        if b <= 32 || b == 127 { return .None }
+    }
+    let prefix = if s.len() >= 7 && std.text.eq_ignore_ascii_case(s[..7], "http://") { 7u64 }
+        else if s.len() >= 8 && std.text.eq_ignore_ascii_case(s[..8], "https://") { 8u64 }
+        else { return .None }
+    let rest = s[prefix..]
+    let host_end = find_first(rest, "/") ?? find_first(rest, "?") ?? find_first(rest, "#") ?? rest.len()
+    let authority = rest[..host_end]
+    if authority.is_empty() || authority.starts_with(":") { return .None }
+    .Some(s.clone())
+}
+
+/// Lowercased `host` (without port) from a validated `http`/`https` URL.
+pub fn url_host(url: str) -> Option<str> {
+    let s = normalize_url(url)?
+    let prefix = if s.len() >= 8 && std.text.eq_ignore_ascii_case(s[..8], "https://") { 8u64 } else { 7u64 }
+    let rest = s[prefix..]
+    let end = find_first(rest, "/") ?? find_first(rest, "?") ?? find_first(rest, "#") ?? rest.len()
+    let authority = rest[..end]
+    let after_at = match find_first(authority, "@") { .Some(i) => authority[i + 1..], .None => authority }
+    let host = if after_at.starts_with("[") {
+        let close = find_first(after_at, "]")?
+        after_at[..close + 1]
+    } else {
+        match find_first(after_at, ":") { .Some(i) => after_at[..i], .None => after_at }
+    }
+    if host.is_empty() { return .None }
+    .Some(lower_ascii(host))
+}
+
+priv fn host_matches(host: str, list: Vec<str>) -> bool {
+    for item in list {
+        let target = lower_ascii(item.trim())
+        if !target.is_empty() && target == host { return true }
+    }
+    false
+}
+
+/// Classifies a URL under `policy`. Unknown or unapproved URLs always default to `Foreign`.
+pub fn classify_url(url: str, policy: TrustPolicy) -> TrustTier {
+    let .Some(host) = url_host(url) else { return .Foreign }
+    if host_matches(host, policy.owned_hosts) { return .Owned }
+    if host_matches(host, policy.preview_hosts) { return .Preview }
+    .Foreign
+}

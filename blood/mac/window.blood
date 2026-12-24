@@ -36,6 +36,7 @@ pub struct Window {
     cards: Cards
     missions: Missions
     inbox: InboxHere
+    workshop: WorkshopHere
     /// The threads that the panel wants to pick a captain from. They are read once.
     picking: Option<data.Read> = .None
     /// How the services stand.
@@ -76,7 +77,7 @@ fn Window.new() -> Window {
     let panel = screens.captain.Panel.new(at.child("rest").child("middle").child("panel"), ui.key("mac").child("beside"))
     let side = sidebar.Sidebar.new(at.child("left").child("sidebar"), ui.key("mac").child("over").child("above"))
     side.beside = at.child("rest").child("bar").child("nav").child("beside")
-    Window { side, chats: Chats.new(panel.room_id()), cards: Cards.new(at), missions: Missions.new(panel.room_id()), inbox: InboxHere.new(panel.room_id()), panel, bridge: screens.bridge.Bridge.new(at.child("rest").child("middle").child("bridge").child("all"), BRIDGE_SLOT), orders: [.Show([.Boards, .Bridge, .Connections, .Settings])] }
+    Window { side, chats: Chats.new(panel.room_id()), cards: Cards.new(at), missions: Missions.new(panel.room_id()), inbox: InboxHere.new(panel.room_id()), workshop: WorkshopHere.new(at), panel, bridge: screens.bridge.Bridge.new(at.child("rest").child("middle").child("bridge").child("all"), BRIDGE_SLOT), orders: [.Show([.Boards, .Bridge, .Connections, .Settings])] }
 }
 
 /// Beside the Bridge in the sidebar stands what waits on the user now, the same number as on the Dock.
@@ -328,6 +329,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
             draw_line(w, t, mut v)
             v.row("middle", ui.Box.fill()) { mut v =>
                 if w.side.on is .Bridge { return v.scope("bridge", { move what: screens.bridge.In => Msg.Bridge { what: move what } }) { mut v => screens.bridge.draw(mut v, "all", w.bridge, t) } }
+                if w.side.on is .Workshop { return v.scope("workshop", { move what: screens.workshop.In => Msg.Workshop { what: move what } }) { mut v => screens.workshop.draw(mut v, "all", w.workshop.screen, t) } }
                 v.col("board", ui.Box.fill()) { mut v =>
                     draw_banners(w, t, mut v)
                     draw_middle(w, t, mut v)

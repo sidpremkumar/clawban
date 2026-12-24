@@ -1,0 +1,71 @@
+/// UI tests for the Workshop L0 screen: empty state, URL submission, Foreign banner, stage slot, and Option X-Ray HUD.
+namespace screens.workshop
+
+struct State { s: Screen, t: kit.Theme }
+struct Rig { a: State, w: ui.Scene<In> }
+
+fn rig() -> Rig {
+    let r = Rig { a: State { s: Screen.new(ui.key("workshop"), 42), t: kit.Theme.new(.Dark) }, w: ui.Scene.open<In>(2048, 1000.0, 700.0) }
+    r.w.prefer(.Instant)
+    r.step()
+    r
+}
+
+priv fn shown(a: State, mut v: ui.View<In>) { draw(mut v, "workshop", a.s, a.t) }
+
+fn Rig.step(mut r: Rig) {
+    let host = ui.FakeShell {}
+    r.w.invalidate()
+    let _ = r.w.step_with(r.a, mut host, ui.OutlineText {}, shown)
+}
+
+fn Rig.on(mut r: Rig, move what: In) {
+    let cmds = ui.Cmds.new<In>()
+    r.a.s.on(move what, mut cmds)
+    r.step()
+}
+
+fn Rig.says(r: Rig, text: str) -> bool { r.w.a11y.curr.nodes.view_of().any({ n => r.w.a11y.speak(n.id).contains(text) }) }
+
+test "empty state shows paste URL and select repo actions and rejects invalid URLs" {
+    let r = rig()
+    assert r.says("Open a live app in Workshop") && r.says("Paste URL") && r.says("Select Repo")
+    assert r.w.surfaces().len == 0
+
+    r.a.s.url_field.set("javascript:alert(1)")
+    r.on(.Open)
+    assert r.says("Enter a full http:// or https:// URL.") && r.a.s.outs.is_empty()
+
+    r.on(.PickRepo)
+    assert r.a.s.outs == [.PickRepo]
+}
+
+test "opening a local URL renders Foreign tier explanation, live stage slot, and Option X-Ray match" {
+    let r = rig()
+    r.a.s.url_field.set("http://127.0.0.1:4123")
+    r.on(.Open)
+    assert r.a.s.outs == [.Open { url: "http://127.0.0.1:4123" }]
+
+    // Simulate live stage open + load + POST /api/order + Option hover.
+    r.a.s.web.url = "http://127.0.0.1:4123"
+    r.a.s.web.tier = .Foreign
+    r.a.s.web.status = .Ready
+    r.a.s.web.apply(.Request(workshop.RequestRecord { id: 1, transport: "fetch", method: "POST", url: "/api/order", status: 200, duration_ms: 4.2, click_selector: "button#order-btn" }))
+    r.a.s.web.apply(.Mutated { id: 1, selectors: ["span#order-count"] })
+    r.a.s.web.apply(.Hovered(workshop.XrayHit { selector: "span#order-count", chain: ["span#order-count", "div#order-result"], tag: "span", text: "1" }))
+    r.step()
+
+    assert r.w.surfaces().len == 1 && r.w.surfaces()[0].slot_id == 42
+    assert r.says("Foreign tier") && r.says("Look, delay, and drop only; write duplication and agent clicks disabled")
+    assert r.says("span#order-count") && r.says("POST /api/order | 200 | 4.2 ms")
+
+    // When an editable input has focus, Option X-Ray shows paused state and hides previous hit.
+    r.a.s.web.apply(.XrayCleared { suppressed: true })
+    r.step()
+    assert r.says("Option X-Ray paused while typing in an editable input") && !r.says("span#order-count")
+
+    // Closing emits CloseStage.
+    r.a.s.outs.clear()
+    r.on(.CloseStage)
+    assert r.a.s.outs == [.CloseStage]
+}
