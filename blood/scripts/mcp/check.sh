@@ -26,7 +26,7 @@ sign() { codesign --force "${@:2}" --sign - "$1" 2>/dev/null || exit 1; }
 # The app's folder, with a server that is signed as told.
 bundle() {
     mkdir "$TMP/$1" "$TMP/$1.home" || exit 1
-    for one in rounds:Clawban trial:clawban-engine; do cp "build/engine-${one%:*}" "$TMP/$1/${one#*:}" && sign "$TMP/$1/${one#*:}" --options runtime; done
+    for one in rounds:clawban trial:clawban-engine; do cp "build/engine-${one%:*}" "$TMP/$1/${one#*:}" && sign "$TMP/$1/${one#*:}" --options runtime; done
     cp build/clawban-mcp "$TMP/$1/" && cp build/clawban-mcp-server "$TMP/$1/" && sign "$TMP/$1/clawban-mcp-server" "${@:2}"
 }
 # The servers of this folder, by pid. There may be others on this Mac, which are nobody's business here.
@@ -59,7 +59,7 @@ if grep -q "started with a connection to the engine" "$TMP/why"; then ok "and sa
 is "with one as descriptor 5 it closes that and goes on" "$(started_with 5 </dev/null)" "closed and goes on"
 
 # The app, which starts the engine, which starts the server.
-hold() { WITH_SERVER=1 HOME="$TMP/none" CLAWBAN_HOME="$TMP/$1.home" "$TMP/$1/Clawban" hold; }
+hold() { WITH_SERVER=1 HOME="$TMP/none" CLAWBAN_HOME="$TMP/$1.home" "$TMP/$1/clawban" hold; }
 # The engine hears only from a server that nobody can have loaded code into. Beside all the rest.
 stranger() {
     mkfifo "$TMP/open.lines"

@@ -18,7 +18,7 @@ priv fn page_of(boards: data.Workspace, what: data.Read, seen: data.Seen) -> Opt
         .Bridge => .Some(.Bridge(bridge_rows(boards, seen)))
         .Pulls(id) => {
             let .Ok(b) = try board_at(boards, id) else { return .None }
-            .Some(.Pulls(pull_rows(boards, boards.boards[b].value, seen)))
+            .Some(.Pulls(data.PullsPage { rest: pull_rows(boards, boards.boards[b].value, seen) }))
         }
         .Canvas { canvas, .. } => {
             for board in boards.boards {
@@ -109,7 +109,7 @@ priv fn completed_ms(board: data.Board) -> i64 { if board.completed_at is .Some(
 priv fn board_row(boards: data.Workspace, board: data.Board, turns: Vec<(u64, Turn)>) -> data.BoardRow {
     let row: data.BoardRow = data.BoardRow {
         completed: board.completed_at.is_some(), icon: if board.icon is .Some(icon) { .Some(icon.value.clone()) } else { .None }
-        id: board.id, linear: board.linear.is_some(), name: board.name.clone(), section: board.section_id, symbol: board.symbol.clone()
+        id: board.id, linear: board.linear.is_some(), name: board.name.clone(), section: board.section_id, symbol: board.symbol.clone(), today: board.due_today.is_some()
     }
     if board.review is .Some(review) { row.review = review.value.preset }
     if board.linear is .Some(link) { row.trouble = link.value.last_sync_error.clone() }
@@ -186,9 +186,9 @@ priv fn card_page(boards: data.Workspace, id: base.Id<base.of.Card>, seen: data.
 }
 
 /// Which card of a board is a part of which: by the place of the part in `Workspace.cards`, that of the whole.
-struct Family { parents: Map<u64, u64>, done: Map<u64, u32>, all: Map<u64, u32> }
+struct Family { parents: Map<u64, u64>, done: Map<u64, u32>, all: Map<u64, u32>, canceled: Map<u64, u32> }
 
-priv fn nobody() -> Family { Family { parents: Map.new(), done: Map.new(), all: Map.new() } }
+priv fn nobody() -> Family { Family { parents: Map.new(), done: Map.new(), all: Map.new(), canceled: Map.new() } }
 
 /// The cards of one board, to look up [[data.parent_of]] for each of them: that one walks over all cards every time.
 struct Tree { cards: Vec<u64> = [], by_id: Map<base.Id<base.of.Card>, u64> = Map.new(), by_issue: Map<str, u64> = Map.new() }
@@ -228,7 +228,7 @@ priv fn family_of(boards: data.Workspace, board: data.Board) -> Family {
         family.parents.insert(i, parent)
         let role: Option<data.ColumnRole> = if column_at(board, card.column_id) is .Some(c) { .Some(board.columns[c].value.role) } else { .None }
         // What was given up is no part any more.
-        if role == .Some(.Canceled) { continue }
+        if role == .Some(.Canceled) { family.canceled.insert(parent, (family.canceled.lookup(parent) ?? 0) + 1); continue }
         family.all.insert(parent, (family.all.lookup(parent) ?? 0) + 1)
         if role == .Some(.Done) { family.done.insert(parent, (family.done.lookup(parent) ?? 0) + 1) }
     }
@@ -244,7 +244,8 @@ priv fn row_of(boards: data.Workspace, board: data.Board, i: u64, turn: Turn, fa
     let row: data.CardRow = data.CardRow {
         board: card.board_id, column: card.column_id, due: card.due_date, hands_off: card.hands_off ?? false, held_until: turn.held_until, id: card.id
         labels: card.labels.clone(), mission: card.mission_id, needs: turn.needs, order: card.sort_order, priority: card.priority
-        title: card.title.clone(), waiting_since: turn.since
+        title: card.title.clone(), waiting_since: turn.since, canceled: family.canceled.lookup(i) ?? 0, linear_column: pinned_column(card, board)
+        linear_sync: if board.linear.is_none() { .InStep } else if card.local_only ?? false { .OnlyHere } else if card.dirty { .Waiting } else { .InStep }
     }
     if data.issue_of(card) is .Some(link) {
         row.issue = .Some(link.value.identifier.clone())
@@ -252,6 +253,7 @@ priv fn row_of(boards: data.Workspace, board: data.Board, i: u64, turn: Turn, fa
         if link.value.assignee.clone() is .Some(who) { row.assignee = .Some(who.value.clone()) }
     }
     if family.parents.lookup(i) is .Some(parent) { row.parent = .Some(boards.cards[parent].value.id) }
+    else if card.parent_card_id.is_none() && card.parent_identifier is .Some(name) && std.text.upper(name) != std.text.upper(row.issue ?? "") { row.parent_issue = .Some(name.clone()) }
     if family.all.lookup(i) is .Some(all) { row.subtasks = [family.done.lookup(i) ?? 0, all] }
     if card.agent.clone() is .Some(kept) {
         let agent: data.Agent = kept.value
@@ -269,6 +271,8 @@ priv fn row_of(boards: data.Workspace, board: data.Board, i: u64, turn: Turn, fa
         for pull in agent.pull_requests { if pull_row(pull.value, known) is .Some(one) { row.pulls.push(one) } }
         row.says = .Some(says(board, card, agent, turn))
         row.settled = agent.settled ?? false
+        row.turn_dismissed = agent.turn_dismissed ?? false
+        row.moves = if !card.moves_with(board, agent).0 { .Never } else if card.auto_move ?? true { .Along } else if card.auto_move_off_by_move ?? false { .Reopened } else { .Stays }
         row.stays = stays(card, board, agent)
         if agent.needs_input() { row.asks_for = agent.waiting_kind }
         if agent.stuck() is .Some(guard) { row.stuck = .Some(data.LoopGuard { seen_attempt_keys: [], last_failure_signature: .None, ..guard }) }

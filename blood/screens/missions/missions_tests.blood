@@ -343,6 +343,9 @@ test "a tab shows its mission, and the filter goes with it" {
         let .Send(msg) = heard(id, from, ui.InputEvent { kind: .Down { button, clicks: 1 }, x: 4.0, y: 5.0, rect: ui.Rect { x: 0.0, y: 0.0, w: 90.0, h: 20.0 }, mods, time_ns: 0 }) else { assert false; return }
         assert if menu { msg is .Menu { mission, .. } && mission == id } else { msg is .Wish(.Mention(mission)) && mission == id }
     }
+    // It lets the wheel by, for the tabs around it.
+    let turn = ui.InputEvent { kind: .Wheel { dx: 30.0, dy: 0.0, precise: true }, x: 4.0, y: 5.0, rect: ui.Rect { x: 9.0, y: 9.0, w: 90.0, h: 24.0 }, mods: ui.Mods {}, time_ns: 0 }
+    assert heard(id, from, turn) is .Pass
     // The live one changed elsewhere, such as by a link. A proposal has no tab.
     for (live, on) in [(1u64, "1"), (3, "1"), (2, "2")] {
         r.board.board.live_mission_id = .Some(made_up_id(live))
@@ -653,6 +656,18 @@ test "at the usual size a stage and its words share a row, and in large text the
     }
 }
 
+/// Whether a long name is only cut off: what it stands in, all the way out, ends before the window's edge, and cuts it there.
+priv fn is_cut(w: ui.Scene<In>, id: ui.Id, edge: f32) -> bool {
+    let .Some(at) = w.slab.v.decl.find(id) else { return false }
+    let (cut, up) = (w.slab.shown.clip[at.to_u64()], w.slab.v.decl.parent[at.to_u64()])
+    while up.to_u64() < w.slab.shown.laid.len() {
+        let row = w.slab.shown.laid[up.to_u64()]
+        if row.x + row.w > edge { return false }
+        up = w.slab.v.decl.parent[up.to_u64()]
+    }
+    cut.x + cut.w < edge
+}
+
 test "on a phone nothing of a mission sticks out at the side, at the usual size and the largest" {
     for text in [1.0f32, 3.1] {
         for tab in 0..4u64 {
@@ -669,7 +684,7 @@ test "on a phone nothing of a mission sticks out at the side, at the usual size 
             }
             if tab > 0 { r.a.s.open(.Some(made_up_id(tab))) }
             r.news()
-            for node in r.w.a11y.curr.nodes { if r.w.rect_of(node.id) is .Some(at) && !r.w.a11y.speak(node.id).contains("tab") { assert at.x + at.w <= 375.0 || at.y < 60.0 * text } }
+            for node in r.w.a11y.curr.nodes { if r.w.rect_of(node.id) is .Some(at) && !r.w.a11y.speak(node.id).contains("tab") { assert at.x + at.w <= 375.0 || at.y < 60.0 * text || is_cut(r.w, node.id, 375.0) } }
         }
     }
 }
@@ -731,4 +746,22 @@ test "the sentences count what they speak of" {
     }
     row.stages = [row.stages[0].clone()]
     assert stages_title(waves(row), 2) == "STAGES · ONE CARD AND ONE PR EACH"
+}
+
+test "the wheel over the field for an answer moves the missions" {
+    let r = asking(true, 300.0)
+    let field = ui.Id.none()
+    for from in 0..60u64 {
+        field = r.find("Your answer")
+        if r.w.rect_of(field) is .Some(q) && q.h > 0.0 && q.y > 120.0 && q.y < 240.0 { break }
+        r.a.s.list.to(from.to_f32() * 20.0)
+        r.settle()
+    }
+    let (q, was) = (r.w.rect_of(field) ?? ui.Rect.zero(), r.a.s.list.offset())
+    assert q.h > 0.0
+    r.input(.Wheel { x: q.x + 20.0, y: q.y + 10.0, dy: 8.0 })
+    std.test.assert_eq("down", r.a.s.list.offset() - was, 8.0)
+    r.input(.Wheel { x: q.x + 20.0, y: q.y + 10.0, dy: -8.0 })
+    std.test.assert_eq("and back", r.a.s.list.offset(), was)
+    assert r.a.s.own[0].asked[0].words.value == "" && r.outs() == ""
 }

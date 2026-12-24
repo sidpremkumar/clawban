@@ -50,11 +50,11 @@ The tabs, the proposal, the plan, the build and the closing checks are `screens.
 | `mac/src/screens/missions/tests.rs` `a_popover_opens_and_closes_with_the_keyboard` | `screens/missions/missions_tests.blood` "every control is reached with Tab, has a name, and gets the focus back" |
 | `mac/src/screens/missions/workbench/bay.rs` `the_bay_says_what_the_mate_does_before_what_it_waits_for` | `screens/missions/bench_tests.blood` "how far a mission is and what its mate does are in a few words" |
 | `mac/src/screens/missions/workbench/blueprint.rs` `criteria_met_on_an_older_commit_are_counted_apart` | `screens/missions/bench_tests.blood` "how far a mission is and what its mate does are in a few words" |
-| `mac/src/screens/missions/workbench/claw.rs` `a_crate_says_the_answer_in_a_few_words` | later: step 8: the claw that carries an answer |
-| `mac/src/screens/missions/workbench/claw.rs` `it_leans_the_same_both_ways_and_never_far` | later: step 8: the claw that carries an answer |
-| `mac/src/screens/missions/workbench/claw.rs` `with_less_motion_or_nowhere_to_go_the_answer_is_there_at_once` | later: step 8: the claw that carries an answer |
-| `mac/src/screens/missions/workbench/claw.rs` `a_crate_is_carried_to_the_bay_and_the_note_goes_away` | later: step 8: the claw that carries an answer |
-| `mac/src/screens/missions/workbench/claw.rs` `a_second_answer_takes_the_claw_over` | later: step 8: the claw that carries an answer |
+| `mac/src/screens/missions/workbench/claw.rs` `a_crate_says_the_answer_in_a_few_words` | `mac/claw_tests.blood` "a crate says the answer in a few words" |
+| `mac/src/screens/missions/workbench/claw.rs` `it_leans_the_same_both_ways_and_never_far` | `board/claw_tests.blood` "what is no card is carried from its middle to a point, and leans the same both ways" |
+| `mac/src/screens/missions/workbench/claw.rs` `with_less_motion_or_nowhere_to_go_the_answer_is_there_at_once` | `mac/claw_tests.blood` "only what the engine took is carried, and with less motion or nowhere to go it is there at once" |
+| `mac/src/screens/missions/workbench/claw.rs` `a_crate_is_carried_to_the_bay_and_the_note_goes_away` | `mac/claw_tests.blood` "a crate is carried to the mate, whose badge says so for a while, and a second one takes the claw over" |
+| `mac/src/screens/missions/workbench/claw.rs` `a_second_answer_takes_the_claw_over` | `mac/claw_tests.blood` "a crate is carried to the mate, whose badge says so for a while, and a second one takes the claw over" |
 | `mac/src/screens/missions/workbench/rail.rs` `the_open_chat_leaves_room_for_what_is_asked` | `screens/missions/bench_tests.blood` "the chat is folded while there is something to decide, until the user shows it or writes in it" |
 | `mac/src/screens/missions/workbench/tests.rs` `tab_reaches_every_control` | `screens/missions/bench_tests.blood` "Tab reaches all of the workbench" |
 | `mac/src/screens/missions/workbench/tests.rs` `an_agent_that_is_gone_leaves_the_workbench_as_it_was` | `mac/workbench_tests.blood` "the canvas goes with the chat it stands beside, and is back with it" |
@@ -63,8 +63,8 @@ The tabs, the proposal, the plan, the build and the closing checks are `screens.
 | `mac/src/screens/missions/workbench/tests.rs` `a_question_further_back_can_go_first` | `screens/missions/bench_tests.blood` "a number answers the question that goes first, once, and the next one is asked" |
 | `mac/src/screens/missions/workbench/tests.rs` `numbers_typed_in_the_chat_answer_nothing` | `screens/missions/bench_tests.blood` "no number answers while the user types, holds a key, is asked over it or looks at another window" |
 | `mac/src/screens/missions/workbench/tests.rs` `the_chat_is_folded_while_something_is_asked` | `screens/missions/bench_tests.blood` "the chat is folded while there is something to decide, until the user shows it or writes in it" |
-| `mac/src/screens/missions/workbench/tests.rs` `the_claw_takes_an_answer_to_the_mate` | later: step 8: the claw that carries an answer |
-| `mac/src/screens/missions/workbench/tests.rs` `an_approved_plan_is_carried_too` | later: step 8: the claw that carries an answer |
+| `mac/src/screens/missions/workbench/tests.rs` `the_claw_takes_an_answer_to_the_mate` | `mac/workbench_tests.blood` "the claw takes an answer and an approved plan to the mate, once the engine has them, and another mission ends that" |
+| `mac/src/screens/missions/workbench/tests.rs` `an_approved_plan_is_carried_too` | `mac/workbench_tests.blood` "the claw takes an answer and an approved plan to the mate, once the engine has them, and another mission ends that" |
 | `mac/src/screens/missions/workbench/tests.rs` `another_mission_starts_afresh` | `screens/missions/bench_tests.blood` "a number answers the question that goes first, once, and the next one is asked" |
 | `mac/src/screens/missions/workbench/tests.rs` `both_ways_back_to_the_board` | `mac/workbench_tests.blood` "Workbench opens the yard with the mission's canvas beside what it asks, and both ways lead back to the board" |
 | `mac/src/screens/missions/workbench/tests.rs` `the_right_side_stays_between_its_widths` | `mac/workbench_tests.blood` "the mission's column stays between its widths" |

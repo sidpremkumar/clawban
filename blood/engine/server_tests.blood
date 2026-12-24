@@ -35,7 +35,9 @@ test "beside the engine only the server's own program counts, and the bridge is 
     provide { std.sys.Host, Codes } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
-        for (name, program) in [("Clawban", "/bin/cat"), ("clawban-mcp", "/bin/sleep"), ("clawban-mcp-bridge", "/bin/sleep")] { std.sys.Fs.symlink(program, dir.join(name)?)? }
+        for (name, program) in [("clawban", "/bin/cat"), ("clawban-mcp", "/bin/sleep"), ("clawban-mcp-bridge", "/bin/sleep")] { std.sys.Fs.symlink(program, dir.join(name)?)? }
+        // Most disks take any case for the same, but not all. `pack/info.sh` and `pack/check.py` have these names too.
+        assert (APP, SERVER) == ("clawban", "clawban-mcp-server")
         assert Own.in_folder(dir.path()).server.is_none()
         std.sys.Fs.symlink("/bin/ls", dir.join("clawban-mcp-server")?)?
         let own: Own = Own.in_folder(dir.path())

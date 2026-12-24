@@ -1,0 +1,153 @@
+/// The two sheets of a review board: a pull request that the user adds by its link, and what the board searches for.
+namespace screens.review
+
+/// What a board searches for when the user leaves it nothing.
+const USUAL: str = "is:pr is:open review-requested:@me"
+
+/// `looks` is a link of Linear's that GitHub is asked about.
+struct Adding { link: ui.TextField = ui.TextField {}, looks: str = "", why: str = "" }
+/// `first` is how it was when it opened, and `stops` that the user is asked whether the board is no review board any more.
+struct Searching { queries: Vec<ui.TextField>, own: bool, first: (Vec<str>, bool), stops: bool = false, list: kit.Scroll }
+
+enum Form { Add(Adding), Settings(Searching) }
+
+pub enum FormIn {
+    Close
+    Go
+    Link { what: kit.FieldIn }
+    /// Puts in what the board's cards have.
+    FromCards
+    Query { at: u64, what: kit.FieldIn }
+    More
+    Less { at: u64 }
+    Own
+    ShowHidden
+    /// Another bot whose open threads are counted, or one less. That is at once, and for every review board.
+    Bot { login: str }
+    /// The buttons are the same for every review board, so they are in Clawban's settings.
+    Shared
+    AskStop { on: bool }
+    Stop
+    Scroll { what: kit.ScrollIn }
+}
+
+fn Searching.said(f: Searching) -> Vec<str> { [one.value.trim().clone() for one in f.queries if !one.value.trim_view().is_empty()] }
+
+fn Form.has_draft(f: Form) -> bool { match f { .Add(add) => !add.link.value.trim_view().is_empty(), .Settings(it) => (it.said(), it.own) != it.first } }
+
+/// "is a review link of Linear's": `https://linear.app/acme/review/some-words-0123456789ab`.
+fn is_linear_review(text: str) -> bool {
+    let parts = [part.clone() for part in text.trim().split("/") if part != ""]
+    parts.len() >= 5 && (parts[1] == "linear.app" || parts[1] == "www.linear.app") && parts[3] == "review"
+}
+fn Adding.can_go(add: Adding) -> bool { add.looks == "" && (pr_of(add.link.value).is_some() || is_linear_review(add.link.value)) }
+
+/// Those of the board's cards that nobody added yet.
+fn Queue.from_cards(s: Queue) -> Vec<data.ReviewPr> { [pr.clone() for pr in s.cards if !s.config.pinned.any({ one => one.value == pr })] }
+
+fn Queue.form_now(s: Queue) -> Form {
+    let queries: Vec<ui.TextField> = [ui.TextField { value: query.clone() } for query in s.config.queries]
+    if queries.is_empty() { queries.push(ui.TextField {}) }
+    let own = s.config.shows_own ?? false
+    let form = Searching { queries, own, first: ([], own), list: kit.Scroll.new([400.0]) }
+    form.first = (form.said(), own)
+    .Settings(form)
+}
+
+fn Queue.form_body(s: Queue) -> ui.Id { kit.panel_id(s.above).child("body") }
+priv fn Queue.query_id(s: Queue, at: u64) -> ui.Id { kit.sheet_list(s.above).child("rows").child("strip").child("all").child("query-$at").child("text").child("text") }
+
+fn Queue.begins(mut s: Queue, form: Form, mut cmds: ui.Cmds<QueueIn>) {
+    let .Some(board) = s.board else { return }
+    s.asked = .None
+    cmds.focus(if form is .Add(_) { s.form_body().child("all").child("link").child("text") } else { s.query_id(0) })
+    s.form = .Some((board, form.clone()))
+}
+/// Its settings with the question that ends the reviews, for the board's own menu.
+pub fn Queue.asks_stop(mut s: Queue, mut cmds: ui.Cmds<QueueIn>) {
+    s.begins(s.form_now(), mut cmds)
+    s.on_form(.AskStop { on: true }, mut cmds)
+}
+
+/// The board that is on show has a form open.
+pub fn Queue.has_form(s: Queue) -> bool { if s.form is .Some(open) { s.board == .Some(open.0) } else { false } }
+
+/// GitHub found what the link of Linear's stands for.
+fn Queue.found(mut s: Queue, what: data.Read, page: data.PullPage) {
+    if s.form is .Some((board, .Add(add))) && add.looks != "" && what == .Pull(add.looks.clone()) && s.board == .Some(board) && pr_of(page.pull.url) is .Some(pr) { s.pins([pr]) }
+}
+
+fn Queue.on_form(mut s: Queue, move input: FormIn, mut cmds: ui.Cmds<QueueIn>) {
+    let .Some((board, form)) = std.mem.replace(mut s.form, .None) else { return }
+    if s.board != .Some(board) { s.form = .Some((board, form)); return }
+    match move form {
+        .Add(add) => {
+            match move input {
+                .Close => return s.to_rows(mut cmds)
+                .Link { what: .Change { change } } => {
+                    let _ = add.link.apply_change(change)
+                    // Another link: what is looked for isn't wanted any more.
+                    add.looks = ""
+                    add.why = ""
+                }
+                .Go | .Link { what: .Submit } => if add.can_go() {
+                    if pr_of(add.link.value) is .Some(pr) {
+                        s.pins([pr])
+                        return s.to_rows(mut cmds)
+                    }
+                    add.looks = add.link.value.trim().clone()
+                    add.why = ""
+                }
+                .FromCards => {
+                    let all = s.from_cards()
+                    s.pins(all)
+                    return s.to_rows(mut cmds)
+                }
+                _ => {}
+            }
+            s.form = .Some((board, .Add(add)))
+        }
+        .Settings(it) => {
+            match move input {
+                .Close => return s.to_rows(mut cmds)
+                .Go | .Query { what: .Submit, .. } => {
+                    let said = it.said()
+                    if said.is_empty() { said = [USUAL] }
+                    if said != s.config.queries { s.edit(.Queries(said)) }
+                    if it.own != it.first.1 { s.edit(.ShowsOwn(it.own)) }
+                    return s.to_rows(mut cmds)
+                }
+                .Query { at, what: .Change { change } } => if at < it.queries.len() { let _ = it.queries[at].apply_change(change) }
+                .More => {
+                    it.queries.push(ui.TextField {})
+                    cmds.focus(s.query_id(it.queries.len() - 1))
+                }
+                .Less { at } => if at < it.queries.len() && it.queries.len() > 1 {
+                    let _ = it.queries.try_remove(at)
+                    cmds.focus(s.query_id(std.num.min(at, it.queries.len() - 1)))
+                }
+                .Own => it.own = !it.own
+                .ShowHidden => {
+                    s.config.hidden = []
+                    s.edit(.Hidden([]))
+                }
+                .Bot { login } => {
+                    s.bots = data.flip_bot(s.bots, login)
+                    s.outs.push(.Do { n: 0, command: .App(.Set { key: data.BOTS_ON, value: std.json.encode(s.bots) }) })
+                }
+                .Shared => s.outs.push(.Reviews)
+                .AskStop { on } => {
+                    it.stops = on
+                    cmds.focus(kit.panel_id(s.above).child("foot").child(if on { "cancel" } else { "stop" }).child("press"))
+                }
+                .Stop => if it.stops {
+                    s.outs.push(.Do { n: 0, command: .Board(.Edit { board, edits: [.Review(false)] }) })
+                    return
+                }
+                .Scroll { what } => it.list.on(what, mut cmds, { what => QueueIn.Form { what: .Scroll { what } } })
+                _ => {}
+            }
+            s.form = .Some((board, .Settings(it)))
+        }
+    }
+}

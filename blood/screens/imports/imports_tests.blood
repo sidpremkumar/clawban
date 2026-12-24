@@ -84,7 +84,7 @@ priv fn Rig.types(mut r: Rig, words: str) {
     r.answer()
 }
 priv fn Rig.press(mut r: Rig, name: str) needs { std.test.Asserts } { for ev in hands.press(r.w, name) { r.input(ev) } }
-priv fn Rig.says(r: Rig, words: str) -> bool { hands.says(r.w).contains(words) }
+priv fn Rig.says(r: Rig, words: str) -> bool { hands.says(r.w).contains(hands.spoken(words)) }
 /// The commands since the last time, and how the first of them went.
 priv fn Rig.went(mut r: Rig, came: Result<data.Answer, data.Refused>) -> Vec<data.Command> {
     let (out, first): (Vec<data.Command>, u64) = ([], 0)

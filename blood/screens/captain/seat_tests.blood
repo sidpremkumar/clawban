@@ -62,6 +62,34 @@ test "a full chat warns in the line, and its captain is replaced once, by whoeve
     assert r.outs() == "do 3 captain is nobody"
 }
 
+priv fn notes_by(name: str, at: i64) -> data.HandoffDigest { data.HandoffDigest { path_or_canvas: "canvas:notes", session_id: thread(name), written_at: base.Moment { ms: at } } }
+
+test "over a full chat it says who left notes, and how long ago" {
+    let r = rig(two())
+    r.a.s.now = base.Moment { ms: 10_000_000 }
+    r.a.s.filled = [(thread("captain"), filled(170_000, true)), (thread("minion"), filled(170_000, true)), (thread("mate"), filled(170_000, true))]
+    r.settle()
+    r.click(r.own(["crew", "full", "press"]))
+    assert r.says().contains("Clawban knows of no notes from it yet.")
+    r.p.board.handoff_digest = .Some(json.keep(notes_by("captain", 9_280_000)))
+    r.p.board.minion_handoff_digest = .Some(json.keep(notes_by("minion", 1_000_000)))
+    r.news()
+    assert r.says().contains("It left notes 12m ago.")
+    // Those of the one before don't count for a new one, which the engine asks for its own.
+    r.p.board.handoff_digest = .Some(json.keep(notes_by("captain 0", 2_800_000)))
+    r.news()
+    assert r.says().contains("The last notes are from another session, 2h ago.")
+    // Each seat has its own.
+    let mission = id(5)
+    let .Some(k) = r.a.s.known.clone() else { assert false; return }
+    let .Some(minion) = k.minion.clone() else { assert false; return }
+    let mate = Sitter { thread: thread("mate"), is: .Ready }
+    assert r.a.s.notes_words(k, .Minion, minion) == "It left notes 2h ago."
+    assert r.a.s.notes_words(k, .MissionMate(mission), mate) == "Clawban knows of no notes from it yet."
+    r.a.s.mate_notes = [(data.Seat.MissionMate(mission), notes_by("mate", 9_990_000))]
+    assert r.a.s.notes_words(k, .MissionMate(mission), mate) == "It left notes 10s ago."
+}
+
 test "a new session is started in the place of the captain whom the user sees" {
     let r = rig(crewed())
     r.a.s.on(.Run { wish: .Start, seat: .Captain, turn: r.a.s.turn }, mut ui.Cmds.new<In>())
@@ -145,7 +173,7 @@ test "the captain's menu, the chats to switch to, and the app they are in" {
     r.a.s.on(.Switch { card: .Some(id(9)) }, mut ui.Cmds.new<In>())
     r.settle()
     r.click(r.own(["bar", "app", "press"]))
-    assert r.outs() == "open minion; link; debug; keep; open agent" && r.a.s.talk() == .Some(thread("agent"))
+    assert r.outs() == "open minion; link; debug; keep; opened; open agent" && r.a.s.talk() == .Some(thread("agent"))
     r.a.s.on(.Switch { card: .None }, mut ui.Cmds.new<In>())
     // A minion starts by itself, too, and says so if it can't. In Rex no thread can be picked.
     r.p.board.minion = .None

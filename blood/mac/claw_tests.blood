@@ -1,0 +1,61 @@
+/// The claw that carries an answer to the mission's mate, without a window.
+namespace mac
+
+priv const SECOND: u64 = 1_000_000_000
+
+priv fn spot(x: f32, y: f32, w: f32, h: f32) -> Option<ui.Rect> { .Some(ui.Rect { x, y, w, h }) }
+/// The card under the mate's badge, as the workbench has them.
+priv fn stands() -> (Option<ui.Rect>, Option<ui.Rect>) { (spot(700.0, 200.0, 300.0, 200.0), spot(600.0, 60.0, 80.0, 20.0)) }
+/// Command 7 sends an answer from there.
+priv fn loaded(load: Load) -> Crane {
+    let c = Crane {}
+    let _ = c.measured(stands(), SECOND)
+    c.waits = .Some((7, load.clone(), c.card))
+    c
+}
+
+test "a crate says the answer in a few words" {
+    assert load_of(5, "Contract-only seam (Recommended)") == Load { tag: "D5", summary: "Contract-only seam" }
+    let long = load_of(5, "A very long answer of the user's own that has to stay short on the crate").summary
+    assert long.char_count() == 34 && long.ends_with("…") && long.starts_with("A very long answer")
+    assert Load { tag: "Approve", summary: "The plan", approves: true }.arrived() == "Plan approved · sent to mate"
+}
+
+test "only what the engine took is carried, and with less motion or nowhere to go it is there at once" {
+    let c = loaded(load_of(5, "Hemp"))
+    c.sets_off(6, true)
+    c.sets_off(7, false)
+    c.sets_off(7, true)
+    assert !c.measured(stands(), SECOND) && c.says == "" && c.next_due().is_none()
+    for why in ["less motion", "no card", "no mate"] {
+        let c = loaded(load_of(5, "Hemp"))
+        c.is_still = why == "less motion"
+        if why == "no card" { c.waits = .Some((7, load_of(5, "Hemp"), .None)) }
+        c.sets_off(7, true)
+        let ends = if why == "no mate" { (stands().0, Option<ui.Rect>.None) } else { stands() }
+        assert c.measured(ends, SECOND) && c.trip.is_none()
+        std.test.assert_eq(why, c.says, "Sent D5 to mate")
+        assert !c.measured(ends, SECOND * 2) && c.next_due() == .Some(SECOND * 5) && c.measured(ends, SECOND * 5) && c.says == "" && c.next_due().is_none()
+    }
+}
+
+test "a crate is carried to the mate, whose badge says so for a while, and a second one takes the claw over" {
+    let c = loaded(load_of(5, "Hemp"))
+    c.sets_off(7, true)
+    assert c.measured(stands(), SECOND) && c.says == "Catching D5…" && c.next_due() is .Some(_)
+    // The question is gone from the workbench meanwhile.
+    let gone = (Option<ui.Rect>.None, stands().1)
+    assert c.measured(gone, SECOND + SECOND / 2) && c.says == "Catching D5…"
+    c.waits = .Some((8, load_of(6, "Both"), stands().0))
+    c.sets_off(8, true)
+    assert c.measured(gone, SECOND * 2) && c.says == "Catching D6…"
+    let (now, landed) = (SECOND * 2, 0u64)
+    while c.next_due() is .Some(due) && now < SECOND * 20 {
+        now = due
+        let _ = c.measured(gone, now)
+        if landed == 0 && c.says == "Sent D6 to mate" { landed = now }
+    }
+    let took = (landed - SECOND * 2).to_f32() / 1.0e9
+    assert took > 1.0 && took < 4.0 && c.says == "" && c.trip.is_none()
+    std.test.assert_eq("how long the badge says so", now - landed, SAYS_NS)
+}

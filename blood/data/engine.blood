@@ -94,7 +94,7 @@ pub const REX_BUNDLE: str = "com.superlogical.rex"
 @derive(std.Json, Eq) pub enum Wish {
     /// Another one with the same `id` takes its place. A click opens `at`, which is on `board`.
     Notify { id: str, title: str, text: str, at: Option<Place>, board: Option<base.Id<base.of.Board>>, sound: bool }
-    Clear { ids: Vec<str> }, Badge(u32), Play(Sound), ComeForward(Place), HasApp(str)
+    Clear { ids: Vec<str> }, Badge(u32), Play(Sound), ComeForward(Place)
     /// A thread's page by `base.thread_page`, in the app `T3_BUNDLE` or, without one, in the browser. Or an empty `what`, which brings
     /// `REX_BUNDLE` to the front. The app refuses anything else, and what its user didn't just press for. False: that app isn't there.
     Show { what: str, app: Option<str> }
@@ -144,7 +144,7 @@ pub shareable service Engine {
     Quit
     Act(Ask)
     Read(Read)
-    /// `granted` is the answer to `HasApp`, and else whether it was done; `why` when it wasn't.
+    /// `granted` is whether it was done; `why` when it wasn't.
     Granted { number: u64, granted: bool, why: str }
     News { engine: str, after: u64, wait_ms: u64 }
     /// The MCP server refused somebody a tool. It is only written down.

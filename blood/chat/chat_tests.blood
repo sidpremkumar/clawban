@@ -447,6 +447,61 @@ test "a click opens a link, and a right click finds it for the menu" {
     assert links.len() == 2 && links[0] == "https://x.test/item" && links[1] == "https://x.test/quote"
 }
 
+test "a click with Command names a link in the box, and opens nothing" {
+    let card = "clawban://card/99999999-2222-3333-4444-555555555555"
+    for (says, url, there) in [("notes", "https://example.com/notes", true), ("PLA-7 [new]", card, true), ("plan", "/pictures/pier.png", false)] {
+        let (a, w) = staged([talk([words("a", .Agent, "See ${base.link_to(says, url)} first.")])])
+        let (x, y) = a.find(says[..4])
+        let l = a.s.talks[0].near[0].row
+        heard(mut a, mut w, .Hand { it: .Down { x: x + 5.0, y, clicks: 1, extend: false, seq: l.seq, part: l.part, bit: 0 } })
+        heard(mut a, mut w, .Hand { it: .Up { names: true } })
+        a.frame(mut w)
+        assert !a.outs.any({ o => o is .Open { .. } | .File { .. } })
+        same(a.s.talks[0].draft.markdown(), if there { "${base.link_to(says, url)} " } else { "" })
+    }
+}
+
+priv fn shows_tip(a: Stage) -> bool { a.s.resting is .Some(rest) && rest.shows }
+
+test "a pull request's link tells how it stands once the pointer rests on it" {
+    let url = "https://github.com/Acme/web/pull/12/files"
+    let (a, w) = staged([talk([words("a", .Agent, "See [the gate]($url) and [notes](https://example.com/notes).")])])
+    let _ = a.s.about.insert("acme/web#12", "acme/web #12\nMend the gate")
+    // With a real pointer: over the link, and off the text beside it.
+    let (x, y) = a.find("the gate")
+    play(mut a, mut w, [.Move { x: x + 5.0, y }])
+    wait(mut a, mut w, 600)
+    assert shows_tip(a) && a.s.resting is .Some(rest) && rest.url == url && (rest.at.x - x).abs() < 1.0
+    play(mut a, mut w, [.Move { x: a.find("See").0 + 2.0, y }])
+    assert a.s.resting is .None
+    play(mut a, mut w, [.Move { x: x + 5.0, y }])
+    wait(mut a, mut w, 600)
+    play(mut a, mut w, [.Move { x: W / 2.0, y: H - 5.0 }])
+    a.frame(mut w)
+    assert a.s.resting is .None
+    let at = ui.Rect.new(40.0, 60.0, 50.0, 18.0)
+    heard(mut a, mut w, .Hand { it: .Rest { url: url.clone(), at } })
+    wait(mut a, mut w, 300)
+    assert !shows_tip(a)
+    wait(mut a, mut w, 300)
+    assert shows_tip(a)
+    // It goes as the pointer moves on, and comes for nothing that nobody knows anything of.
+    heard(mut a, mut w, .Hand { it: .Rest { url: "", at } })
+    assert a.s.resting is .None
+    heard(mut a, mut w, .Hand { it: .Rest { url: "https://example.com/notes", at } })
+    wait(mut a, mut w, 700)
+    assert !shows_tip(a)
+    // One that was only passed over doesn't come late.
+    heard(mut a, mut w, .Hand { it: .Rest { url: url.clone(), at } })
+    heard(mut a, mut w, .Hand { it: .Rest { url: "", at } })
+    heard(mut a, mut w, .Hand { it: .Rest { url: url.clone(), at } })
+    wait(mut a, mut w, 300)
+    heard(mut a, mut w, .Scroll { what: .Wheel { by: -10.0, t_ns: a.now, precise: true } })
+    wait(mut a, mut w, 700)
+    assert a.s.resting is .None
+    for (one, key) in [(url, "acme/web#12"), ("https://github.com/acme/web/issues/12", ""), ("https://example.com/acme/web/pull/12", "")] { same(pull_key(one), key) }
+}
+
 test "code is copied, and says so for a moment" {
     let (a, w) = staged([talk([words("a", .Agent, "```sh\nharbour check\n```")])])
     let seq = a.s.talks[0].first
@@ -567,6 +622,20 @@ test "a picture is asked for near the view only, and let go when it leaves or th
     assert a.has_shot() && a.outs.len() == 2
     heard(mut a, mut w, .Latest)
     assert [1u64 for o in a.outs if o is .DropPicture { .. }].len() == 2
+}
+
+priv fn heard_of(w: ui.Scene<In>) -> str { std.text.join([w.a11y.speak(n.id) for n in w.a11y.curr.nodes], "\n") }
+
+test "a video near the view shows a still with how long it is, and its name when there is none" {
+    let (a, w) = staged([talk([words("clip", .Agent, "![The tide](/tmp/tide.mp4)")])])
+    assert a.outs.any({ o => o is .Picture { path } && path == "/tmp/tide.mp4" }) && heard_of(w).contains("Video: The tide")
+    heard(mut a, mut w, .Picture { path: "/tmp/tide.mp4", image: .Some(ui.ImageId { raw: 7 }), w: 1280.0, h: 720.0, ms: 75_400 })
+    assert heard_of(w).contains("Video: The tide, 1:15")
+    assert a.s.talks[0].near[0].shots[0].at.h <= 400.0 && a.s.talks[0].near[0].shots[0].at.w <= 640.0
+    // Its pixels went, or the file did: the name stands there again.
+    heard(mut a, mut w, .Picture { path: "/tmp/tide.mp4", image: .None, w: 0.0, h: 0.0 })
+    assert heard_of(w).contains("Video: The tide") && !heard_of(w).contains("1:15")
+    for (ms, words) in [(0u64, ""), (400, "0:00"), (7_000, "0:07"), (59_600, "1:00"), (750_000, "12:30"), (3_723_000, "1:02:03")] { assert length_words(ms) == words }
 }
 
 test "only a path that is surely a picture's is ever read" {
@@ -764,7 +833,29 @@ test "each box has a name and a hint that says who reads it, also where a questi
     same(a.dressed(2), hint)
     a.outs.clear()
     heard(mut a, mut w, .Aside { on: true })
-    same(a.dressed(2), "")
+    same(a.dressed(2), "Message: Message ${a.s.talks[1].called()} (waits until you've answered)…")
+}
+
+test "the empty box says when its message goes, and the line over it how many wait" {
+    let (a, w) = staged([harbour()])
+    a.outs.clear()
+    a.s.talks[0].running = true
+    a.frame(mut w)
+    same(a.dressed(1), "Message: Message the captain (⏎ waits for the end of the turn)…")
+    same(a.s.talks[0].line(), "The captain is working…")
+    a.outs.clear()
+    a.s.talks[0].steers = true
+    for n in 0..2 { a.s.talks[0].put(Item { waits: true, ..words("wait$n", .You, "Later") }) }
+    a.frame(mut w)
+    same(a.dressed(1), "Message: Message the captain (⏎ waits for the end of the turn, ⌘⇧⏎ steers)…")
+    same(a.s.talks[0].line(), "The captain is working… · 2 messages waiting")
+    a.s.talks[0].running = false
+    a.s.talks[0].note = "Interrupted"
+    same(a.s.talks[0].line(), "Interrupted")
+    a.outs.clear()
+    a.s.talks[0].draft.pictures = ["/pictures/pier.png"]
+    a.frame(mut w)
+    same(a.dressed(1), "Message: Add a message, or just send the files")
 }
 
 test "a pasted picture shows over the box, and its file goes when it is taken off" {
@@ -772,6 +863,13 @@ test "a pasted picture shows over the box, and its file goes when it is taken of
     for name in ["pasted-1", "pasted-2"] { paste(mut a, mut w, 1, "/tmp/$name.png") }
     assert read_out(w).contains("Button: Picture 1") && read_out(w).contains("Button: Picture 2")
     assert a.s.talks[0].sendable() && !a.forgot("/tmp/pasted-1.png") && a.s.talks[0].draft.pictures.len() == 2
+    // A press opens it, and it is shown once the app has it.
+    for of in ["/tmp/pasted-1.png", "/tmp/pasted-2.png"] { assert a.outs.any({ o => o is .Picture { path } && path == of }) }
+    heard(mut a, mut w, .Picture { path: "/tmp/pasted-1.png", image: .Some(ui.ImageId { raw: 7 }), w: 400.0, h: 100.0 })
+    let image = w.slab.v.decl.find(a.s.id.child("chat").child("write").child("middle").child("attached").child("picture0").child("thumb"))
+    assert image is .Some(at) && w.slab.laid.target[at.to_u64()].w == 56.0 && w.slab.laid.target[at.to_u64()].h == 14.0
+    heard(mut a, mut w, .OpenShot { path: "/tmp/pasted-1.png" })
+    assert a.outs.any({ o => o is .File { path } && path == "/tmp/pasted-1.png" }) && a.s.talks[0].draft.pictures.len() == 2 && read_out(w).contains("Button: Take Picture 1 out again")
     heard(mut a, mut w, .Detach { ix: 5 })
     heard(mut a, mut w, .Detach { ix: 0 })
     assert a.forgot("/tmp/pasted-1.png") && !a.forgot("/tmp/pasted-2.png") && read_out(w).contains("Button: Picture 1") && !read_out(w).contains("Button: Picture 2")
@@ -830,6 +928,17 @@ test "Send pressed right behind a paste waits for the picture, and none is left 
     typed(mut a, mut w, "And this")
     heard(mut a, mut w, .Press { on: .Send })
     assert a.sent() == 2 && a.outs.any({ o => o is .Send { text, pictures, .. } && text == "And this" && pictures.is_empty() })
+}
+
+test "files over a chat are taken anywhere on it, unless a question has the box's place" {
+    let (a, w) = staged([harbour(), talk([asks("q", ["Yes", "No"])])])
+    let zone = a.s.id.child("chat").child("body").child("drops")
+    heard(mut a, mut w, .Typed { slot: 1, heard: .Over { is: true } })
+    assert read_out(w).contains("Drop files to attach") && w.slab.v.decl.find(zone) is .Some(at) && w.slab.laid.target[at.to_u64()] == a.s.view
+    heard(mut a, mut w, .Typed { slot: 1, heard: .Over { is: false } })
+    assert !read_out(w).contains("Drop files to attach")
+    heard(mut a, mut w, .Show { pick: kit.Pick { ix: 1, focus: .None } })
+    assert w.slab.v.decl.find(zone) is .None
 }
 
 /// Where a copy of an attached file lies.

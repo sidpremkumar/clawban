@@ -4,7 +4,7 @@ namespace mac
 fn number<K>(n: u64) -> base.Id<K> { base.Id { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + n } } }
 fn boards(count: u64) -> data.Page { .Boards(data.BoardsPage { boards: [data.BoardRow { id: number(n + 1), name: "Board ${n + 1}", symbol: "tray", open: 2 } for n in 0..count] }) }
 
-struct Rig { a: Mac, w: ui.Scene<Msg>, revision: u64 = 0, looks: Vec<data.Command> = [] }
+struct Rig { a: Mac, w: ui.Scene<Msg>, revision: u64 = 0, looks: Vec<data.Command> = [], size: ui.Size = ui.Size { w: 1280.0, h: 800.0 } }
 
 fn rig() -> Rig {
     let r = Rig { a: Mac { theme: kit.Theme.new(.Dark) }, w: ui.Scene.open<Msg>(4096, 1280.0, 800.0) }
@@ -19,7 +19,7 @@ fn Rig.hear(mut r: Rig, move msg: Msg) {
     let (cmds, host) = (ui.Cmds.new<Msg>(), ui.FakeShell {})
     shell.App.update(mut r.a, msg, mut cmds)
     for _ in 0..4 {
-        shell.App.prepare(mut r.a, Win.Main, ui.Size { w: 1280.0, h: 800.0 }, { text, _ => text.char_count().to_f32() * 7.0 }, { _, _, at => [b.to_f32() * 7.0 for b in at] })
+        shell.App.prepare(mut r.a, Win.Main, r.size, { text, _ => text.char_count().to_f32() * 7.0 }, { _, _, at => [b.to_f32() * 7.0 for b in at] })
         r.w.invalidate()
         let _ = r.w.step_with(r.a, mut host, ui.OutlineText {}, shown)
         if !shell.App.laid_out(mut r.a, Win.Main, r.w, 0) { return }
@@ -49,8 +49,7 @@ fn Rig.page(mut r: Rig, move page: data.Page) {
     r.came(.Page { it: data.Held { read: .Boards, revision: r.revision, page: move page } })
 }
 /// Whether VoiceOver finds it.
-/// Only plain letters: what a screen reader hears has a "?" here for any other, also for "…".
-fn Rig.says(r: Rig, text: str) -> bool { r.w.a11y.curr.nodes.view_of().any({ n => r.w.a11y.speak(n.id).contains(text) }) }
+fn Rig.says(r: Rig, text: str) -> bool { hands.says(r.w).contains(hands.spoken(text)) }
 /// The commands that wait for the engine, which gets them now.
 fn Rig.commands(mut r: Rig) -> Vec<(u64, data.Command)> {
     let out: Vec<(u64, data.Command)> = []
@@ -99,6 +98,40 @@ test "a command goes to the engine once, and nothing sends it again when the ans
     assert r.says("Linear said no.") && r.says("limit reached")
     r.came(.Joined)
     assert r.commands().is_empty()
+}
+
+test "a window without any board offers what helps: a new one, Getting Started, and Rex where only that is there" {
+    let r = rig()
+    r.came(.Joined)
+    r.page(.Boards(data.BoardsPage {}))
+    assert r.says("Make a board for chores") && r.says("Getting Started") && !r.says("Pick one in the sidebar.") && !r.says("Rex")
+    r.came(.Page { it: data.Held { read: .Connections, revision: 1, page: .Connections(data.Connections { offers_rex: true }) } })
+    // What is heard has "?" for each letter that isn't plain, so the dots are left out.
+    assert r.says("Use Rex Runtime") && r.says("Getting Started") && r.says("New Board")
+    // Completed ones are out of sight, so the same helps.
+    r.page(.Boards(data.BoardsPage { boards: [data.BoardRow { id: number(1), name: "Old", symbol: "tray", completed: true }] }))
+    assert r.says("New Board")
+    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+    r.a.window.making.card = .Some(number(77))
+    r.press("New Board…")
+    assert r.a.window.making.is_open()
+}
+
+test "a time on screen goes on with each minute, and in a hidden window once it shows again" {
+    let r = rig()
+    r.page(boards(1))
+    let page = data.BoardPage { board: data.Board { created_at: base.Moment { ms: 0 }, id: number(1), name: "Board 1", sort_order: json.Order {}, columns: [json.keep(data.Column { id: number(70), name: "Doing", role: .InProgress })] } }
+    page.cards = [data.CardRow { agent: .Some(.Running), agent_since: .Some(base.Moment { ms: 0 }), board: number(1), column: number(70), id: number(9), order: json.Order {}, thread: .Some(chat_of("agent")), title: "Rotate the lamps" }]
+    r.revision += 1
+    r.came(.Page { it: data.Held { read: .Board(number(1)), revision: r.revision, page: .Board(page) } })
+    r.hear(.Now { at: base.Moment { ms: 5 * 60_000 } })
+    assert r.says("5m")
+    r.hear(.Now { at: base.Moment { ms: 6 * 60_000 } })
+    assert r.says("6m") && !r.says("5m")
+    r.hear(.Chat { it: .Seen { seen: false } })
+    r.hear(.Now { at: base.Moment { ms: 7 * 60_000 } })
+    r.hear(.Chat { it: .Seen { seen: true } })
+    assert r.says("7m")
 }
 
 test "without an engine the boards stay, a line says why, and only the user starts one that was given up" {
@@ -207,7 +240,7 @@ test "an app that a script of ours plays shows no notification, as macOS would a
 
 test "the app takes the wishes that it can carry out, and says no to the others" {
     for wish in [data.Wish.ComeForward(.Board(number(2))), .Badge(1), .Clear { ids: [] }, .Play(.Finished)] { assert is_ours(wish) }
-    for wish in [data.Wish.HasApp("made.up"), .Show { what: "https://example.com", app: .None }] { assert !is_ours(wish) }
+    assert !is_ours(.Show { what: "https://example.com", app: .None })
 }
 
 test "a click on a notification opens the window at its board, also before the first page, and says so when that is gone" {

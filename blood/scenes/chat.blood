@@ -25,9 +25,9 @@ fn made_up_chat(works: bool) -> chat.Screen {
 }
 
 /// What the chat hears of picture `id`. Without an image it stays a frame with its name.
-fn Scenes.pictured(s: Scenes, id: u64, image: Option<ui.ImageId>, w: f32, h: f32) -> Option<Msg> {
+fn Scenes.pictured(s: Scenes, id: u64, image: Option<ui.ImageId>, w: f32, h: f32, ms: u64) -> Option<Msg> {
     let at = s.pictures.view_of().find_index({ p => p.0 == id })?
-    .Some(.Chat { it: .Picture { path: s.pictures[at].1.clone(), image, w, h } })
+    .Some(.Chat { it: .Picture { path: s.pictures[at].1.clone(), image, w, h, ms } })
 }
 
 /// The agent has read what it was sent, or won't any more.
@@ -67,6 +67,8 @@ fn Scenes.heed(mut s: Scenes) -> bool {
             }
             // No made-up message drew anything.
             .Drew { .. } | .Pressed { .. } => ()
+            // Every made-up chat is there.
+            .Again { .. } => ()
             .Older { chat: key } => {
                 let .Some(at) = s.chat[0].talks.view_of().find_index({ c => c.key == key }) else { continue }
                 s.pages += 1

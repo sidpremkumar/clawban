@@ -7,8 +7,10 @@ pub const PROMISED: str = "The app this comes from didn't hand it over as a file
 pub const UNREAD: str = "The picture couldn't be read, so it doesn't go with the message."
 /// The most room for a file's name.
 priv const NAME: f32 = 220.0
+/// And for a picture.
+priv const THUMB: (f32, f32) = (56.0, 36.0)
 
-/// What pressing one of the row takes out again.
+/// What the button behind one of the row takes out again.
 @derive(Copy, Eq, Show)
 pub enum TakeOut {
     /// One of `Draft.pictures`.
@@ -81,16 +83,40 @@ pub fn cut_to(text: str, w: f32, font: ui.Font, measure: |str, ui.Font| -> f32) 
     "${text[..low].trim_end_view()}…"
 }
 
-/// A button for each, in as many rows of `room` as they need. Pressing one takes it out. With none it draws nothing.
-pub fn Draft.draw_attached<Msg>(d: Draft, key: str, room: f32, t: kit.Theme, mut v: ui.View<Msg>, on: |TakeOut| -> Msg) {
+/// Each with a button that takes it out, in as many rows of `room` as they need. With none it draws nothing. `opens` says what a press on the
+/// picture with that number in `pictures` does, if anything, and `thumb` has the pixels of a path and their size.
+pub fn Draft.draw_attached<Msg: std.Clone>(d: Draft, key: str, room: f32, t: kit.Theme, mut v: ui.View<Msg>, on: |TakeOut| -> Msg, opens: |u64| -> Option<Msg>, thumb: |str| -> Option<(ui.ImageId, f32, f32)>) {
     let (there, copying) = (d.pictures.len(), d.copying.len())
     if there + copying == 0 { return }
     let font = t.font_in(.Meta, ui.FACE_SEMIBOLD)
     let names: Vec<Option<str>> = [if i < there { attached_name(d.pictures[i]) } else { .Some(d.copying[i - there].name.clone()) } for i in 0..there + copying]
     let shown: Vec<str> = [if names[i] is .Some(name) { cut_to(name, t.scaled(NAME), font, { text, font => v.measure_text(text, font) }) } else { "Picture ${i + 1}" } for i in 0..names.len()]
-    let widths: Vec<f32> = [kit.button_width(mut v, text, t, true) for text in shown]
+    let thumbs: Vec<Option<(ui.ImageId, f32, f32)>> = [if i < there { thumb(d.pictures[i]) } else { .None } for i in 0..there + copying]
+    for one in mut thumbs { if one is .Some((image, w, h)) {
+        let by = std.num.min(std.num.min(THUMB.0 / std.num.max(w, 1.0), THUMB.1 / std.num.max(h, 1.0)), 1.0)
+        one = .Some((image, (w * by).round(), (h * by).round()))
+    } }
+    let widths: Vec<f32> = [kit.button_width(mut v, shown[i], t, true) + t.icon_button() + 2.0 + (if thumbs[i] is .Some((_, w, _)) { w + 2.0 } else { 0.0 }) for i in 0..shown.len()]
     kit.flow(mut v, key, room, 6.0, widths) { mut v, i =>
-        let tip = if names[i] is .Some(name) { if i < there { "Take $name out again" } else { "$name is being copied. Take it out again" } } else { "Take it out again" }
-        kit.button(mut v, "picture$i", shown[i], kit.ButtonLook { icon: if names[i].is_some() { "doc" } else { "photo" }, busy: i >= there, tip }, t, on(if i < there { TakeOut.Picture { ix: i } } else { TakeOut.File { id: d.copying[i - there].id } }))
+        let name: str = names[i].clone() ?? shown[i].clone()
+        v.row("picture$i", ui.Box { w: .Hug, gap: 2.0, align: .Center }) { mut v =>
+            let open: Option<Msg> = if i < there { opens(i) } else { .None }
+            if thumbs[i] is .Some((image, w, h)) {
+                v.col("thumb", ui.Box { w: kit.pt(w), h: kit.pt(h), style: v.style(ui.Style { radius: kit.RADIUS_SM, clip_children: true }) }) { mut v =>
+                    if open is .Some(msg) { v.on_click(msg.clone()) }
+                    v.decorative()
+                    v.image("pixels", ui.Size { w, h }, image)
+                    v.decorative()
+                }
+            }
+            let icon = if thumbs[i].is_some() { "" } else if names[i].is_some() { "doc" } else { "photo" }
+            if open is .Some(msg) { kit.button(mut v, "open", shown[i], kit.ButtonLook { icon, tip: "Open $name" }, t, msg.clone()) }
+            else { v.row("file", ui.Box { w: .Hug, h: kit.pt(t.control()), gap: 5.0, align: .Center, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
+                if i >= there { kit.spinner(mut v, "busy", .Blue, t.icon(.Meta)) } else if icon != "" { kit.symbol(mut v, "icon", icon, t.icon(.Meta), t.color(.TextDim)) }
+                v.text("name", shown[i], t.strong(mut v, .Meta, .Text))
+                kit.tip(mut v, if i < there { name } else { "$name is being copied" })
+            } }
+            kit.icon_button(mut v, "out", "Take $name out again", "xmark", kit.ButtonLook {}, t, on(if i < there { TakeOut.Picture { ix: i } } else { TakeOut.File { id: d.copying[i - there].id } }))
+        }
     }
 }

@@ -7,6 +7,7 @@ priv fn a_page(n: u64) -> data.PullPage { data.PullPage { base: "main", merge: .
 /// The window on the pull requests, with 7 and 8 in the list.
 priv fn on_list() -> Rig {
     let r = rig()
+    r.a.window.pulls.beside.fence = .Some(base.Fence.new(std.Uuid { hi: 1, lo: 2 }))
     r.page(boards(2))
     r.hear(.Do { it: .PullRequests })
     r.reads_as(.AllPulls, .AllPulls(data.PullsPage { repos: [data.RepoPulls { repo: "acme/garden", pulls: [data.PullRow { pull: a_pull(7) }, data.PullRow { pull: a_pull(8), card: .Some(number(4)) }] }] }))
@@ -260,6 +261,9 @@ priv fn started_in(r: Rig) -> Vec<(u64, data.ReviewChat)> {
 
 test "the chat stands beside the page once the user wants it, and starts with one press" {
     let r = on_seven()
+    // What the list says of itself is one line, however little room there is.
+    let says = r.w.rect_of(r.a.window.pulls.list.at.child("header").child("summary"))
+    assert says is .Some(at) && at.h > 0.0 && at.h < 20.0
     assert !r.says("Who do you want to talk to?") && !r.a.window.reads.contains(.Board(number(REVIEWS)))
     r = talking([])
     assert r.says("Who do you want to talk to?") && r.a.window.reads.contains(.Board(number(REVIEWS))) && r.a.window.reads.contains(.Pulls(number(REVIEWS))) && started_in(r).is_empty()
@@ -273,6 +277,11 @@ test "the chat stands beside the page once the user wants it, and starts with on
     assert r.a.window.chats.thread == .Some(chat_of("review-7")) && r.a.window.reads.contains(review_chat("review-7")) && !r.a.window.reads.contains(.Pulls(number(REVIEWS)))
     r.thread_page("review-7", .Running, "The hinge comes first.")
     assert r.says("The hinge comes first.") && r.says("Gate 7 squeaks.")
+    // The chat has its own width, up to the window's edge, and the page all that is left.
+    let (.Some(page), .Some(chat)) = (r.w.rect_of(pull_id()), r.w.rect_of(beside_id())) else { assert false; return }
+    assert chat.w == screens.review.CHAT_WIDE && chat.x + chat.w == 1280.0 && page.x + page.w == chat.x
+    let (.Some(room), .Some(messages)) = (r.w.rect_of(r.a.window.pulls.beside.room_id()), r.w.rect_of(r.a.window.chats.screen.list_id())) else { assert false; return }
+    assert messages.y - room.y == kit.SPACE_SM
     r.press("Hide the chat")
     assert r.a.window.chats.thread is .None && r.says("Mend gate 8") && !r.a.window.reads.contains(review_chat("review-7"))
 }
@@ -289,6 +298,17 @@ test "a message goes to the chat on show, and the page's own words are another m
     r.hear(.Side { what: .Go(.Board(number(1))) })
     r.board(1)
     assert r.a.window.chats.thread == .Some(chat_of("captain-1")) && r.a.window.chat_room() == r.a.window.panel.room_id()
+}
+
+test "the chat beside a pull request opens in its own app, through the engine" {
+    let r = talking([(GARDEN, "review-7")])
+    r.thread_page("review-7", .Idle, "Ask me.")
+    let _ = r.commands()
+    r.a.window.pulls.beside.outs.push(.OpenApp { thread: chat_of("review-7") })
+    r.a.window.heed_beside()
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .Agent(.Show { thread: chat_of("review-7") }) && r.a.toasts.is_empty()
+    assert !shell.App.asks(mut r.a).any({ one => one is .OpenWeb { .. } | .OpenIn { .. } })
 }
 
 test "Escape in the chat's box goes back to the page, and leaves the chat" {
@@ -320,6 +340,13 @@ test "a place named in the chat leads to its line, and what is named with Comman
     let next = rig()
     next.a.restore(recover.Start { work: r.a.work() })
     assert next.a.window.pulls.beside.unsent() == r.a.window.pulls.beside.unsent() && next.a.notice == ""
+}
+
+test "from a chat that has no project yet the user gets to the settings of its board" {
+    let r = talking([])
+    assert r.a.window.board_prefs.to is .None && !r.a.window.board_prefs.is_open()
+    r.hear(.Pulls { what: .Beside { what: .Do(.Settings) } })
+    assert r.a.window.board_prefs.to == .Some(number(REVIEWS)) && r.a.window.reads.contains(.Board(number(REVIEWS)))
 }
 
 test "a question that was brought back waits for its board, and goes only once the engine says that this board is gone" {

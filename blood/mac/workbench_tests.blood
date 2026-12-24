@@ -264,3 +264,113 @@ test "whatever is put into the box of a chat that the user hid shows it, and sen
         std.test.assert_eq("what is seen, by $way", (r.says("plan.pdf"), r.says("Which rope?"), sent.len()), (way == "file", way == "answer", if way == "message" || way == "answer" { 1u64 } else { 0 }))
     }
 }
+
+test "the claw takes an answer and an approved plan to the mate, once the engine has them, and another mission ends that" {
+    for (approves, says) in [(false, "Catching D"), (true, "Catching Approve")] {
+        let r = at_ropes()
+        let page = screens.missions.made_up_missions()
+        let i: u64 = if approves { 0 } else { 1 }
+        if !approves { page.missions[1].mission.questions = [json.keep(data.Question { id: number(70), question: "Hemp or steel?", options: ["Hemp", "Steel"] })] }
+        r.missions(1, page)
+        r.hear(.Missions { what: .Wish(.Workbench(page.missions[i].mission.id)) })
+        // That its tab is the open one goes to the engine with the next event.
+        r.hear(.Front { is: true })
+        let _ = r.commands()
+        if approves {
+            // The next test goes by the buttons.
+            r.hear(.Missions { what: .Ask { mission: page.missions[0].mission.id, act: .ApproveAnyway, from: ui.Id.none() } })
+            std.test.assert_eq("it asks", r.says("before the 5-lens review finishes?"), true)
+            r.hear(.Missions { what: .Yes })
+        } else { r.press("Hemp") }
+        let sent = r.commands()
+        std.test.assert_eq("$says: ${sent.len()} commands, on the way, waits, at the bench", (sent.len(), r.says("Catching"), r.a.window.crane.waits is .Some(_), r.a.window.missions.screen.is_at_bench), (1u64, false, true, true))
+        r.came(.Ended { n: sent[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+        std.test.assert_eq("$says, a trip, more to come, commands", (r.says(says), r.a.window.crane.trip is .Some(_), r.a.window.next_due() is .Some(_), r.commands().len()), (true, true, true, 0u64))
+        r.hear(.Missions { what: .Wish(.Workbench(page.missions[1 - i].mission.id)) })
+        assert !r.says("Catching") && r.a.window.crane.trip.is_none()
+    }
+}
+
+priv fn Rig.sized(mut r: Rig, w: f32, h: f32) {
+    r.size = ui.Size { w, h }
+    r.w.input_with(mut r.a, .Resize { width: w, height: h }, shown, heard)
+    r.hear(.Front { is: true })
+}
+/// The last that a screen reader calls so: what lies over the window comes after what is under it.
+priv fn Rig.last(r: Rig, name: str) -> ui.Id {
+    let at = ui.Id.none()
+    for n in r.w.a11y.curr.nodes { if r.w.a11y.speak(n.id).starts_with(name) { at = n.id } }
+    at
+}
+priv fn Rig.clicks_last(mut r: Rig, name: str) {
+    for ev in hands.click(r.w, r.last(name)) { r.w.input_with(mut r.a, ev, shown, heard) }
+    r.hear(.Front { is: true })
+}
+/// The list with what the mission asks. The line that makes its column wider has the same name.
+priv fn Rig.asks_at(r: Rig) -> ui.Rect {
+    for n in r.w.a11y.curr.nodes { if r.w.a11y.speak(n.id) == "group, Mission" && hands.rect(r.w, n.id).w > 100.0 { return hands.rect(r.w, n.id) } }
+    ui.Rect.zero()
+}
+/// Turns the wheel over what the mission asks until all of `name` shows there. Says where it was when it never does.
+priv fn Rig.wheels_to(mut r: Rig, name: str) -> str {
+    let last = ""
+    for _ in 0..100 {
+        let (at, list) = (hands.rect(r.w, r.last(name)), r.asks_at())
+        if at.h > 0.0 && at.y >= list.y && at.y + at.h <= list.y + list.h && at.x >= list.x && at.x + at.w <= list.x + list.w && list.y + list.h <= r.size.h && list.x + list.w <= r.size.w { return "" }
+        last = "$name at ${at.x} ${at.y}, ${at.w} by ${at.h}; the list at ${list.x} ${list.y}, ${list.w} by ${list.h}"
+        r.w.input_with(mut r.a, .Wheel { x: list.x + list.w / 2.0, y: list.y + list.h / 2.0, dy: 40.0 }, shown, heard)
+        r.hear(.Front { is: true })
+    }
+    last
+}
+
+test "the user gets to Approve anyway at the workbench and presses it, also in the smallest window" {
+    for (w, h) in [(1280.0f32, 800.0f32), (900.0, 560.0)] {
+        let r = at_ropes()
+        r.sized(w, h)
+        let id = screens.missions.made_up_missions().missions[0].mission.id
+        r.hear(.Missions { what: .Wish(.Workbench(id)) })
+        // That its tab is the open one goes to the engine with the next event.
+        r.hear(.Front { is: true })
+        let _ = r.commands()
+        let found = r.wheels_to("Approve anyway")
+        std.test.assert_eq("$w by $h, in view: $found", found, "")
+        r.clicks_last("Approve anyway")
+        let (asks, out) = (r.says("before the 5-lens review finishes?"), r.commands().len())
+        std.test.assert_eq("$w by $h, it asks first: $asks, $out", (asks, out), (true, 0u64))
+        let yes = hands.rect(r.w, r.last("Approve anyway"))
+        std.test.assert_eq("$w by $h, the sheet's button ends at ${yes.x + yes.w} ${yes.y + yes.h}", yes.h > 0.0 && yes.x >= 0.0 && yes.y >= 0.0 && yes.x + yes.w <= w && yes.y + yes.h <= h, true)
+        r.clicks_last("Approve anyway")
+        let sent = r.commands()
+        std.test.assert_eq("$w by $h, sent", sent.len(), 1u64)
+        assert sent[0].1 is .Mission(.Approve { mission, skip_review, .. }) && mission == id && skip_review
+        assert r.a.window.crane.waits is .Some(_)
+    }
+}
+
+test "the user approves a reviewed plan at the workbench with one press, also in the smallest window, and it goes once" {
+    for (w, h) in [(1280.0f32, 800.0f32), (900.0, 560.0)] {
+        let r = at_ropes()
+        r.sized(w, h)
+        let page = screens.missions.made_up_missions()
+        let (id, name) = (page.missions[0].mission.id, "Approve and make 4 cards")
+        page.missions[0].mission.review = .Some(json.keep(screens.missions.made_up_review(2)))
+        page.missions[0].next = [.Approve, .SendBack, .Cancel(data.CancelPreview {})]
+        r.missions(1, page)
+        r.hear(.Missions { what: .Wish(.Workbench(id)) })
+        // That its tab is the open one goes to the engine with the next event.
+        r.hear(.Front { is: true })
+        let _ = r.commands()
+        let found = r.wheels_to(name)
+        std.test.assert_eq("$w by $h, in view: $found", found, "")
+        std.test.assert_eq("$w by $h, still waits for its review", r.says("Approve anyway"), false)
+        // Twice on the same place: the second press finds it on its way.
+        let press = hands.click(r.w, r.last(name))
+        for _ in 0..2 { for ev in press { r.w.input_with(mut r.a, ev, shown, heard) } }
+        r.hear(.Front { is: true })
+        let sent = r.commands()
+        std.test.assert_eq("$w by $h, sent", sent.len(), 1u64)
+        assert sent[0].1 is .Mission(.Approve { mission, plan_revision, skip_review }) && mission == id && plan_revision == .Some(2) && !skip_review
+        assert r.a.window.crane.waits is .Some(_)
+    }
+}

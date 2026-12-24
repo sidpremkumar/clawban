@@ -1,9 +1,12 @@
-// Pictures from files: decoded on a thread of their own, small enough for where they are shown, and then given to Blood for one
+// Pictures from files, and stills of videos: decoded on a thread of their own, small enough for where they are shown, and then given to Blood for one
 // window.
 #import "shell.h"
+#import <AVFoundation/AVFoundation.h>
 #import <Accelerate/Accelerate.h>
 #import <ImageIO/ImageIO.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <fcntl.h>
+#include <objc/runtime.h>
 #include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/resource.h>
@@ -20,6 +23,8 @@ static double const MOST_PIXELS = 50e6;
 static uint64_t const MOST_SIDE = 4096;
 // How many may lie decoded until the loop takes them.
 enum { WAITING = 2 };
+// How long macOS gets for a video, each time it is asked something.
+static int64_t const FILM_WAIT = 10 * NSEC_PER_SEC;
 // An animated picture with more than this stands still: so many pixels a side, pictures, bytes of them for all that move, and pixels to
 // decode for one.
 enum { MOVING_SIDE = 96, MOST_FRAMES = 300, MOST_MOVING = 64 << 20 };
@@ -28,6 +33,8 @@ static double const MOST_WORK = 600e6;
 @interface ShellPicture : NSObject
 @property uint64_t host, number;
 @property size_t w, h;
+// How long the video is, 0 when that isn't known.
+@property uint64_t ms;
 @property NSData *pixels;
 // Blood's number, once it is shown.
 @property uint64_t image;
@@ -95,18 +102,25 @@ static NSString *place(NSString *path) {
     return at;
 }
 
-// Copied, not mapped: a mapped file that gets shorter meanwhile ends the app. A pipe or a device never gets to `read`. What is looked at
-// is the open file, so nobody can put another in its place.
+// Opens a file that has something in it and lies on this Mac, or gives -1. A pipe or a device never gets to `read`. What is looked at is
+// the open file, so nobody can put another in its place.
+static int opened(NSString *real, struct stat *is) {
+    int file = real ? open(real.UTF8String, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW_ANY) : -1;
+    struct statfs disk;
+    if (file >= 0 && !fstatfs(file, &disk) && disk.f_flags & MNT_LOCAL && !fstat(file, is) && S_ISREG(is->st_mode) && is->st_size > 0) return file;
+    if (file >= 0) close(file);
+    return -1;
+}
+
+// Copied, not mapped: a mapped file that gets shorter meanwhile ends the app.
 static NSData *contents(NSString *path) {
     // A file that is only in the cloud stays there.
     int was = getiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD);
     if (setiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD, IOPOL_MATERIALIZE_DATALESS_FILES_OFF)) return nil;
-    NSString *real = place(path);
-    int file = real ? open(real.UTF8String, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW_ANY) : -1;
     struct stat is;
-    struct statfs disk;
+    int file = opened(place(path), &is);
     NSMutableData *all = nil;
-    if (file >= 0 && !fstatfs(file, &disk) && disk.f_flags & MNT_LOCAL && !fstat(file, &is) && S_ISREG(is.st_mode) && is.st_size > 0 && is.st_size <= MOST_BYTES) {
+    if (file >= 0 && is.st_size <= MOST_BYTES) {
         all = [NSMutableData dataWithLength:(NSUInteger)is.st_size];
         size_t got = 0;
         for (ssize_t n; got < all.length && (n = read(file, (char *)all.mutableBytes + got, all.length - got)) > 0;) got += (size_t)n;
@@ -138,6 +152,47 @@ static NSImage *drawing(NSData *file) {
     return is.size.width >= 1 && is.size.height >= 1 && is.size.width * is.size.height <= MOST_PIXELS ? is : nil;
 }
 
+// Whether macOS answered in time, by `done`.
+static bool in_time(dispatch_semaphore_t done) { return !dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, FILM_WAIT)); }
+
+// A picture from near the start of a video, which the caller releases, and its length. NULL when this Mac can't play it. macOS gets the open
+// file that was looked at, and not its path, where another may lie by now. What it refers to outside itself isn't followed.
+static CGImageRef film(ShellPicture *p, NSString *path, double most_w, double most_h) {
+    struct stat is;
+    NSString *real = place(path);
+    int file = opened(real, &is);
+    if (file < 0) return NULL;
+    NSFileHandle *open = [[NSFileHandle alloc] initWithFileDescriptor:file closeOnDealloc:YES];
+    // It is only in the cloud, and stays there.
+    if (is.st_flags & SF_DATALESS) return NULL;
+    // Without a name, macOS has to hear which kind it is.
+    NSString *kind = [UTType typeWithFilenameExtension:path.pathExtension].preferredMIMEType ?: @"video/quicktime";
+    NSDictionary *own = @{ AVURLAssetReferenceRestrictionsKey: @(AVAssetReferenceRestrictionForbidAll), AVURLAssetOverrideMIMETypeKey: kind };
+    AVURLAsset *video = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:[NSString stringWithFormat:@"/dev/fd/%d", file]] options:own];
+    // It stays open as long as macOS has the video, also after a wait that ran out: its number must not become another file's meanwhile.
+    static char FILE_OF;
+    objc_setAssociatedObject(video, &FILE_OF, open, OBJC_ASSOCIATION_RETAIN);
+    dispatch_semaphore_t known = dispatch_semaphore_create(0), drawn = dispatch_semaphore_create(0);
+    [video loadValuesAsynchronouslyForKeys:@[@"playable", @"duration"] completionHandler:^{ dispatch_semaphore_signal(known); }];
+    if (!in_time(known)) { [video cancelLoading]; return NULL; }
+    if (!video.playable) return NULL;
+    double seconds = CMTIME_IS_NUMERIC(video.duration) ? fmax(0, CMTimeGetSeconds(video.duration)) : 0;
+    p.ms = (uint64_t)fmin(seconds * 1000, UINT32_MAX);
+    AVAssetImageGenerator *from = [AVAssetImageGenerator assetImageGeneratorWithAsset:video];
+    from.appliesPreferredTrackTransform = YES;
+    from.maximumSize = CGSizeMake(fmax(1, most_w), fmax(1, most_h));
+    __block CGImageRef still = NULL;
+    // A little way in: the very first picture of a video that was cut is often black.
+    [from generateCGImageAsynchronouslyForTime:CMTimeMakeWithSeconds(fmin(1, seconds / 4), 600) completionHandler:^(CGImageRef image, CMTime at, NSError *why) {
+        (void)at, (void)why;
+        still = CGImageRetain(image);
+        dispatch_semaphore_signal(drawn);
+    }];
+    if (in_time(drawn)) return still;
+    [from cancelAllCGImageGeneration];
+    return NULL;
+}
+
 // The pixels of `image`, or of `drawn`, as Blood wants them.
 static NSData *pixels_of(CGImageRef image, NSImage *drawn, size_t w, size_t h) {
     size_t size = w * h * 4;
@@ -157,6 +212,14 @@ static NSData *pixels_of(CGImageRef image, NSImage *drawn, size_t w, size_t h) {
     if (to) vImageUnpremultiplyData_RGBA8888(&all, &all, kvImageNoFlags);
     CGContextRelease(to), CGColorSpaceRelease(srgb);
     return to ? pixels : nil;
+}
+
+// Gives `p` the pixels of one of the two, `image` or `drawn`.
+static void paint(ShellPicture *p, CGImageRef image, NSImage *drawn, double most_w, double most_h) {
+    double by = drawn ? fit(drawn.size.width, drawn.size.height, most_w, most_h) : 0;
+    p.w = drawn ? (size_t)fmax(1, floor(drawn.size.width * by)) : CGImageGetWidth(image);
+    p.h = drawn ? (size_t)fmax(1, floor(drawn.size.height * by)) : CGImageGetHeight(image);
+    p.pixels = pixels_of(image, drawn, p.w, p.h);
 }
 
 // One of the pictures in a file, at most `side` pixels wide and high.
@@ -216,11 +279,7 @@ static void decode(ShellPicture *p, NSData *file, bool svg, double most_w, doubl
     }
     CFRelease(source);
     NSImage *drawn = !image && svg ? drawing(file) : nil;
-    if (!image && !drawn) return;
-    double by = drawn ? fit(drawn.size.width, drawn.size.height, most_w, most_h) : 0;
-    p.w = drawn ? (size_t)fmax(1, floor(drawn.size.width * by)) : CGImageGetWidth(image);
-    p.h = drawn ? (size_t)fmax(1, floor(drawn.size.height * by)) : CGImageGetHeight(image);
-    p.pixels = pixels_of(image, drawn, p.w, p.h);
+    if (image || drawn) paint(p, image, drawn, most_w, most_h);
     CGImageRelease(image);
 }
 
@@ -244,9 +303,11 @@ void shell_pictures_drop(uint64_t host) {
 // A message may name any path: `contents` and `is_shown` say what is read and shown of it.
 // Asked again under the same number, the new one takes the place of the old, which stays until then.
 void shell_picture_ask(uint64_t host, uint64_t number, const uint8_t *path, size_t n, uint64_t most_w, uint64_t most_h, uint64_t moves) {
-    static dispatch_queue_t queue;
+    // A video takes macOS longer, so no picture waits for one.
+    static dispatch_queue_t queue, films;
     if (!queue) {
-        queue = dispatch_queue_create("pictures", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_DEFAULT, 0));
+        dispatch_queue_attr_t one = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_DEFAULT, 0);
+        queue = dispatch_queue_create("pictures", one), films = dispatch_queue_create("films", one);
         g_all = [NSMutableArray new], g_done = [NSMutableArray new], g_room = dispatch_semaphore_create(WAITING);
     }
     for (ShellPicture *old in g_all.copy) if (old.host == host && old.number == number && !old.image) drop(old);
@@ -255,10 +316,17 @@ void shell_picture_ask(uint64_t host, uint64_t number, const uint8_t *path, size
     [g_all addObject:p];
     NSString *at = [[NSString alloc] initWithBytes:path length:n encoding:NSUTF8StringEncoding] ?: @"";
     if ([at hasPrefix:@"~/"]) at = [NSHomeDirectory() stringByAppendingString:[at substringFromIndex:1]];
-    dispatch_async(queue, ^{
-        dispatch_semaphore_wait(g_room, DISPATCH_TIME_FOREVER);
-        // What was scrolled away before its turn came isn't read at all.
-        @autoreleasepool { if (!p.dropped) decode(p, contents(at), [at.pathExtension.lowercaseString isEqual:@"svg"], fmin(most_w, MOST_SIDE), fmin(most_h, MOST_SIDE)); }
+    double w = fmin(most_w, MOST_SIDE), h = fmin(most_h, MOST_SIDE);
+    bool is_film = [[UTType typeWithFilenameExtension:at.pathExtension] conformsToType:UTTypeMovie];
+    // What was scrolled away before its turn came isn't read at all.
+    dispatch_async(is_film ? films : queue, ^{
+        @autoreleasepool {
+            CGImageRef still = is_film && !p.dropped ? film(p, at, w, h) : NULL;
+            dispatch_semaphore_wait(g_room, DISPATCH_TIME_FOREVER);
+            if (still) paint(p, still, nil, w, h);
+            else if (!is_film && !p.dropped) decode(p, contents(at), [at.pathExtension.lowercaseString isEqual:@"svg"], w, h);
+            CGImageRelease(still);
+        }
         @synchronized(g_room) { [g_done addObject:p]; }
         shell_wake();
     });
@@ -308,9 +376,9 @@ uint64_t shell_pictures_step(uint64_t host, uint64_t now, uint64_t *next, size_t
 }
 
 // Gives Blood the next decoded picture and says which it is: host, number, Blood's number (0: it can't be shown), width and
-// height in pixels. 0 when there is none.
+// height in pixels, and a video's length in milliseconds. 0 when there is none.
 uint64_t shell_picture_next(uint64_t *out, size_t cap) {
-    while (g_room && cap >= 5) {
+    while (g_room && cap >= 6) {
         ShellPicture *p;
         @synchronized(g_room) {
             p = g_done.firstObject;
@@ -325,7 +393,7 @@ uint64_t shell_picture_next(uint64_t *out, size_t cap) {
         for (ShellPicture *old in g_all.copy) if (old.host == p.host && old.number == p.number && (old != p || !image)) drop(old);
         p.image = image;
         if (image && p.file) move_later(p);
-        out[0] = p.host, out[1] = p.number, out[2] = image, out[3] = p.w, out[4] = p.h;
+        out[0] = p.host, out[1] = p.number, out[2] = image, out[3] = p.w, out[4] = p.h, out[5] = p.ms;
         return 1;
     }
     return 0;

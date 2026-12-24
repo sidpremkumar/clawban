@@ -17,7 +17,7 @@ OLDER = BUILD / "release/storage-rust-check"
 TEXT = "Unsent, made up"
 # What only this Clawban writes. The older one keeps the first without using them, and leaves the others out when it saves: whose word an answer or a
 # Continue was. The answer itself stays, and here a missing one means that nobody knows.
-OURS = {"before", "asked", "changes", "outbox"}
+OURS = {"before", "asked", "changes", "outbox", "taken"}
 LEFT_OUT = {"resolvedBy", "resolvedOnOwn", "answeredBy", "continuedBy"}
 
 
@@ -57,8 +57,8 @@ def goes_back(t, writes=False):
 
 
 def places_of_the_message(home):
-    out = [name for name in ("outbox.json", "outbox.json.taken") if (home / name).exists() and TEXT in (home / name).read_text()]
-    return out + ["workspace.json"] * (TEXT in json.dumps(boards_in(home).get("outbox", [])))
+    left = home / "outbox.json"
+    return ["outbox.json"] * (left.exists() and TEXT in left.read_text()) + ["workspace.json"] * (TEXT in json.dumps(boards_in(home).get("outbox", [])))
 
 
 def with_a_message(t):
@@ -211,6 +211,9 @@ def what_only_ours_has(t):
     was = boards_in(t.home)
     missing = {at for at, _ in leaves(boards)} - {at for at, _ in leaves(was)}
     assert not {at for at in missing if at.split(".")[-1] in LEFT_OUT}, missing
+    # A start that isn't cut off takes this one out again by itself.
+    was["taken"] = ["made-up-batch"]
+    (t.home / "workspace.json").write_text(json.dumps(was))
     goes_back_with(t, was)
     print(f"      the older store keeps {len(OURS)} records of ours and leaves out {', '.join(sorted(LEFT_OUT))}")
 

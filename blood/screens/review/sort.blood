@@ -22,6 +22,12 @@ fn tab_of(filter: screens.pick.Filter) -> u64 {
     Copy(str)
     /// Shows the card on its board.
     Card(base.Id<base.of.Card>)
+    /// The keyboard goes from the queue to the page beside it.
+    ToPage
+    /// Opens the page about reviews in Clawban's settings.
+    Reviews
+    /// All files of the page's pull request that are marked viewed now, for the board it is shown on.
+    Viewed { url: str, files: Vec<str> }
     /// `went` hears how it ended, by its number.
     Do { n: u64, command: data.Command }
     /// Has a page read again. It comes back as each does, also when it says the same.
@@ -43,3 +49,11 @@ fn visible(all: Vec<data.PullRow>, filter: screens.pick.Filter, query: str) -> V
     for i in 0..all.len() { if places.lookup(all[i].pull.url).is_none() { places.insert(all[i].pull.url.clone(), i) } }
     [places.lookup(p.url) ?? 0 for p in screens.pick.found(screens.pick.listed([row.pull.clone() for row in all]), filter, query)]
 }
+
+/// The link that was copied last, for as long as its button says so.
+@derive(Eq) struct Copied { url: str = "", turn: u64 = 0 }
+
+fn Copied.is_on(c: Copied, url: str) -> bool { url != "" && c.url == url }
+/// The number to give to `ends`, which does nothing once another one was copied.
+fn Copied.shows(mut c: Copied, url: str) -> u64 { c.url = url.clone(); c.turn += 1; c.turn }
+fn Copied.ends(mut c: Copied, turn: u64) { if turn == c.turn { c.url = "" } }
