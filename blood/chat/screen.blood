@@ -460,7 +460,7 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
         .Reply => s.reply()
         .Set { key } => s.outs.push(.Set { chat: s.talks[s.now].key.clone(), key })
         .Aside { on } => s.talks[now].aside = on
-        .TakeBack => if s.talks[now].doubted() is .Some(id) { s.talks[now].take_back(id) }
+        .TakeBack => if s.talks[now].doubted() is .Some(id) && s.talks[now].drop_sent(id) is .Some((text, pictures)) { s.give_shown(now, text, pictures.clone()) }
         .Queue { item, what } => s.queue(item, what)
         .Picture { path, image, w, h, ms } => {
             let known = s.talks[now].size_of(path)
@@ -569,7 +569,7 @@ fn Screen.show(mut s: Screen, ix: u64) {
 }
 
 /// Says why something doesn't go with the message, over its box and aloud.
-priv fn Screen.troubles(mut s: Screen, ix: u64, why: str) {
+fn Screen.troubles(mut s: Screen, ix: u64, why: str) {
     s.talks[ix].trouble = why.clone()
     s.outs.push(.Say { text: why.clone(), urgent: true })
 }

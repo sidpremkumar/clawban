@@ -174,17 +174,20 @@ pub fn Screen.taken(mut s: Screen, key: str, id: str) {
 /// Message `id` wasn't sent. Its words and pictures are in the box again, before what was typed since.
 pub fn Screen.not_sent(mut s: Screen, key: str, id: str) { if s.talk_of(key) is .Some(ix) { s.talks[ix].take_back(id) } }
 
-fn Talk.take_back(mut c: Talk, id: str) {
-    if c.let_go(id) is .Some((text, pictures)) {
+priv fn Talk.take_back(mut c: Talk, id: str) { if c.drop_sent(id) is .Some((text, pictures)) { c.give_back(text, pictures.clone()) } }
+
+/// Message `id` isn't in the chat any more. Gives its words and pictures.
+fn Talk.drop_sent(mut c: Talk, id: str) -> Option<(str, Vec<str>)> {
+    if c.let_go(id) is .Some(it) {
         let rest = c.others()
         c.stand(move rest)
-        return c.give_back(text, pictures.clone())
+        return .Some(it.clone())
     }
-    let .Some(at) = c.find(id) else { return }
-    let .Words { text, pictures, .. } = c.items[at].body.clone() else { return }
+    let at = c.find(id)?
+    let .Words { text, pictures, .. } = c.items[at].body.clone() else { return .None }
     c.sent.retain { m => m.id != id }
     c.take_items([i.clone() for i in c.items if i.id != id])
-    c.give_back(text, move pictures)
+    .Some((text.clone(), pictures.clone()))
 }
 
 /// The entry that was taken for message `id` is another one. Gives what `id` said, which isn't among the sent any more.
@@ -198,7 +201,7 @@ priv fn Talk.let_go(mut c: Talk, id: str) -> Option<(str, Vec<str>)> {
 /// Into the box, before what was typed since.
 fn Talk.give_back(mut c: Talk, text: str, move pictures: Vec<str>) {
     let typed = c.draft.markdown()
-    c.draft.set(if typed.trim_view().is_empty() { text.clone() } else { "$text\n\n$typed" })
+    if !text.is_empty() { c.draft.set(if typed.trim_view().is_empty() { text.clone() } else { "$text\n\n$typed" }) }
     pictures.append_move(c.draft.take_pictures())
     c.draft.pictures = move pictures
 }

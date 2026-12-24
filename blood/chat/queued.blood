@@ -67,6 +67,20 @@ fn Screen.queue(mut s: Screen, item: str, what: Queue) {
     s.outs.push(.Queue { chat: key, item: item.clone(), what })
 }
 
+/// What the engine writes where it took a secret out.
+priv const MARKS: [str; 2] = ["[REDACTED PEM PRIVATE KEY]", "[REDACTED]"]
+const LEFT_OUT: str = "Something that looked like a secret was left out. Type it again."
+const ONLY_SECRET: str = "The message was only something that looked like a secret. Type it again."
+
+/// Words that a page showed, into the box. No page has a secret, so the user hears when one is missing.
+fn Screen.give_shown(mut s: Screen, ix: u64, text: str, move pictures: Vec<str>) {
+    let rest = text.clone()
+    for mark in MARKS { rest = rest.replace(mark, "") }
+    let is_all = rest != text && rest.trim_view().is_empty()
+    s.talks[ix].give_back(if is_all { "" } else { text.clone() }, move pictures)
+    if rest != text { s.troubles(ix, if is_all { ONLY_SECRET } else { LEFT_OUT }) }
+}
+
 /// How that went. After Take back the words and pictures are in the box again. When nobody knows whether it was taken back, they stay in the chat as a
 /// message that may not have arrived, until a page has it.
 pub fn Screen.queue_went(mut s: Screen, key: str, item: str, went: Went) {
@@ -76,5 +90,5 @@ pub fn Screen.queue_went(mut s: Screen, key: str, item: str, went: Went) {
     if a.what != .TakeBack || went is .Not { return }
     s.talks[ix].take_items([i.clone() for i in s.talks[ix].items if i.id != item])
     s.talks[ix].found = [id.clone() for id in s.talks[ix].found if id != item]
-    if went is .Did { s.talks[ix].give_back(a.text, a.pictures.clone()) } else { s.talks[ix].keep_unsure(a.text, a.pictures.clone(), a.after) }
+    if went is .Did { s.give_shown(ix, a.text, a.pictures.clone()) } else { s.talks[ix].keep_unsure(a.text, a.pictures.clone(), a.after) }
 }
