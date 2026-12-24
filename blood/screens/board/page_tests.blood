@@ -61,7 +61,10 @@ test "a column has the user's colour, else Linear's, else the user's for its kin
     let p = page([])
     assert first(p, with(false, true)) == screens.theme.role_shade(.Todo, site().theme)
     assert first(p, with(true, true)) == hex("#0000ff")
+    // One that an old board saved, and that isn't Linear's, never counted.
     p.board.columns[0].value.color_hex = .Some("#00ff00")
+    assert first(p, with(true, true)) == hex("#0000ff")
+    p.board.columns[0].value.color_from_linear = .Some(true)
     assert first(p, with(true, true)) == hex("#00ff00")
     assert first(p, with(true, false)) == hex("#0000ff")
     p.board.columns[0].value.custom_color_hex = .Some("#ff0000")

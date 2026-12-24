@@ -203,3 +203,41 @@ test "a session that is made or imported from a column's menu comes into that co
     ask(mut other, .T3)
     assert other.a.window.finds.is_open() && other.says("Import T3 Session")
 }
+
+/// The harbour with columns that a window doesn't hold beside each other.
+priv fn long_board(n: u64) -> data.BoardPage {
+    let p = board_page(n, true)
+    p.board.columns = [lane(n * 100 + i, "Pier $i", .Todo) for i in 0..12u64]
+    p.cards = []
+    p
+}
+priv fn Rig.wheels(mut r: Rig, by: f32) { r.hear(.Cards { what: .Board(.Across { what: .Past { dx: by, dy: 0.0, t_ns: 1, precise: true } }) }) }
+priv fn Rig.across(r: Rig) -> f32 { r.a.window.cards.screen.board.across_by() ?? -1.0 }
+
+test "each board is as far to the side as it was left, also after a restart, and what makes no sense in the file counts as the start" {
+    let r = rig()
+    r.page(boards(2))
+    r.shows(long_board(1))
+    assert r.across() == 0.0 && r.a.window.left.value.boards.value.scroll_x.len() == 0
+    let rests = r.a.window.rests
+    r.wheels(340.0)
+    let far = r.across()
+    let at: str = number<base.of.Board>(1).text()
+    assert far > 100.0 && r.a.window.rests > rests && r.a.window.left.value.boards.value.scroll_x.get_cloned_str(at) == .Some(std.f64.round(far.to_f64()))
+    // Nothing is written again while nothing moves.
+    let rests = r.a.window.rests
+    r.hear(.Front { is: true })
+    assert r.a.window.rests == rests
+    let left = std.json.encode(r.a.window.left)
+    r.a.window.side.on = .Board(number(2))
+    r.shows(long_board(2))
+    assert r.across() == 0.0
+    // The next start of the app.
+    for (kept, want) in [(left.clone(), far), (left.replace("${std.f64.round(far.to_f64())}", "-40"), 0.0f32)] {
+        let next = rig()
+        next.a.window.left = std.json.decode<json.Kept<Left>>(kept) ?? json.keep(Left {})
+        next.page(boards(2))
+        next.shows(long_board(1))
+        assert (next.across() - want).abs() < 1.0
+    }
+}

@@ -123,7 +123,9 @@ fn Window.show_cards(mut w: Window, mut asked: ui.Cmds<screens.board.In>) {
         w.cards.screen.boards = given.boards.clone()
     }
     w.cards.screen.board.closes = w.card.on.is_some()
+    let came = w.cards.screen.on_show() != .Some(page.board.id)
     w.cards.screen.show(page, revision, mut asked)
+    w.keep_across(page.board.id, came)
     // What the user just did stays: the page after it brings the rest.
     if is_other && !w.cards.screen.is_ahead() {
         w.cards.given = .Some(given)
@@ -136,6 +138,17 @@ fn Window.show_cards(mut w: Window, mut asked: ui.Cmds<screens.board.In>) {
         let missions = if w.missions.page is .Some(them) { them.missions.clone() } else { [] }
         w.cards.screen.bar.tools = .Some(board.Tools { yard: .Some(screens.yard.steps(page.board.id, missions, w.bridge.rows, w.side.now).len()), yard_open: w.has_yard(), ..tools })
     }
+}
+
+/// A board that comes on show is as far to the side as it was left, and what it is scrolled to is kept.
+priv fn Window.keep_across(mut w: Window, on: base.Id<base.of.Board>, came: bool) {
+    let left = w.left.value.boards.value.scroll_x.get(on.text()) ?? 0.0
+    if came { return w.cards.screen.board.go_across(left.to_f32()) }
+    let .Some(by) = w.cards.screen.board.across_by() else { return }
+    let now = std.f64.round(by.to_f64())
+    if now == std.f64.round(std.num.max(left, 0.0)) { return }
+    let _ = w.left.value.boards.value.scroll_x.insert(on.text(), now)
+    w.rests += 1
 }
 
 /// Does what the board gave out, but for a menu, which waits for its place. Whatever the app can't do yet is named.

@@ -41,6 +41,32 @@ fn draw_carried(mut v: ui.View<In>, card: Card, at: Slot, id: ui.Id, column: Col
     }
 }
 
+/// How wide the two buttons in a card's corner are, about.
+const TOOLS: f32 = 56.0
+
+/// Next to nothing: Tab passes by what can't be seen at all.
+priv const UNSEEN: f32 = 0.0003
+
+/// The card's column and its name, each a button. They are in its corner while the pointer is on the card or the keyboard on one of them.
+fn draw_tools(mut v: ui.View<In>, at: Slot, column: Column, here: bool, t: kit.Theme) {
+    let look = ui.Style { opacity: if here { 1.0 } else { UNSEEN }, hover_opacity: .Some(1.0), inherit_hover: true }
+    v.row("tools", ui.Box { w: .Fill, justify: .End, pad: ui.Insets { top: 5.0, right: 7.0 }, style: v.style(look) }) { mut v =>
+        let edge = ui.Style { bg: .Some(t.color(.CardHover)), border: .Some(t.color(.HairlineStrong)), border_w: 1.0, radius: kit.RADIUS_MD }
+        v.row("both", ui.Box { align: .Center, style: v.style(edge) }) { mut v =>
+            v.stack("move", ui.Box { w: .Hug, h: kit.pt(t.icon_button()) }) { mut v =>
+                hidden(mut v, "Change column", false, t, .Moves { at })
+                v.row("face", ui.Box { h: .Fill, align: .Center, gap: 4.0, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+                    v.decorative()
+                    kit.dot(mut v, "dot", 7.0, column.color.color())
+                    kit.symbol(mut v, "more", "chevron.up.chevron.down", t.icon(.Micro), t.color(.TextDim))
+                }
+                kit.tip(mut v, "Change column")
+            }
+            kit.icon_button(mut v, "rename", "Rename card", "pencil", kit.ButtonLook {}, t, .Rename { on: .Card { at } })
+        }
+    }
+}
+
 /// The face of a card, as wide as the box it is in. `name` is the field its title is edited in, while it is.
 fn draw_face(mut v: ui.View<In>, card: Card, at: Slot, id: ui.Id, column: Column, look: FaceLook, name: Option<ui.TextField>, t: kit.Theme) {
     let banded = has_band(card)
@@ -123,7 +149,7 @@ priv fn mark(mut v: ui.View<In>, key: str, icon: str, says: str, ink: kit.Tone, 
 }
 
 /// Words that are pressed without looking like a button. `says` is what a press does.
-priv fn pressed_words(mut v: ui.View<In>, key: str, says: str, t: kit.Theme, move msg: In, words: |mut ui.View<In>|) {
+fn pressed_words(mut v: ui.View<In>, key: str, says: str, t: kit.Theme, move msg: In, words: |mut ui.View<In>|) {
     v.stack(key, ui.Box.hug()) { mut v =>
         v.stack("face", ui.Box.hug()) { mut v => v.decorative(); words(mut v) }
         kit.tip(mut v, says)

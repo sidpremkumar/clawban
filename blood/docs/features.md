@@ -114,9 +114,9 @@ line here is open**, that is until every line says "merged".
 | A click with Command names a card in the message that is being written | 8 | 6a | being built: B | 10 / 10 |
 | The folder an agent works in is shown in the Finder | 8 | 6a | being built: B | 5 / – |
 | A column gets its usual colour back from its menu | 8 | 6a | being built: B | 10 / 5 |
-| A column gets a colour of the user's own from its menu, with the picker of the board's settings | 8 | 6a | not begun: B | 60 / 30 |
-| A board is as far to the side as it was left, also after a restart | 8 | 6a | not begun: B | 25 / 25 |
-| A button on a card's face for its name and its column, without the menu | 8 | 6a | not begun: B | 25 / 15 |
+| A column gets a colour of the user's own from its menu, with the picker of the board's settings | 8 | 6a | being built: B | 60 / 30 |
+| A board is as far to the side as it was left, also after a restart | 8 | 6a | being built: B | 25 / 25 |
+| A button on a card's face for its name and its column, without the menu | 8 | 6a | being built: B | 25 / 15 |
 | What is wrong with the board's services, over the board: Linear, or an app for agents that doesn't answer, with Start Rex | 8 | 6c | merged | 110 / 60 |
 | Pull requests: the list of all, and the page of one to read | 8 | 6d | merged | 790 / 390 |
 | Pull requests: the files as a tree, their diffs, and the threads on their lines, to read | 8 | 6d | merged | 400 / 140 |

@@ -1435,7 +1435,7 @@ test "a column's menu brings sessions in from where the board's agents run, and 
 }
 
 /// Everything a screen reader hears of what is drawn.
-priv fn Rig.hears(r: Rig, words: str) -> bool { r.w.a11y.curr.nodes.view_of().any({ n => r.w.a11y.speak(n.id).contains(words) }) }
+priv fn Rig.hears(r: Rig, words: str) -> bool { hands.says(r.w).contains(hands.spoken(words)) }
 
 test "a card's face says that it stays, where Linear has it, how it stands with Linear, and what it is a part of" {
     let r = one_card(Card { id: "x", title: "X", stays: "Auto-move off: made up", linear_column: "Shipped", cloud: .Waiting, hands_off: true, parent: "HRB-9", subtasks: .Some(Subtasks { all: 0, done: 0, canceled: 2 }) })
@@ -1453,4 +1453,67 @@ test "a click with Command names the card instead of opening it" {
     assert r.outs() == [Out.Pressed { card: "a1", what: .Mention }]
     r.tell(.Named { at: Slot { col: 0, ix: 9 } })
     assert r.outs().is_empty()
+}
+
+test "a column's dot and its menu ask for a colour of the user's own, also for one that is collapsed, and a column that is gone has no button" {
+    let cols = cols([1, 0])
+    cols[1].collapsed = true
+    let r = rig(move cols)
+    for (col, id) in [(0u64, "a"), (1, "b")] {
+        r.click(r.a.b.colour_id(id))
+        assert r.outs() == [Out.Colours { column: id.clone() }] && r.a.b.cols[col].collapsed == (col == 1)
+    }
+    assert r.hears("Change Column a color") && r.a.b.column_menu<In>(0, { what => what.clone() }).lines().contains("Custom Color…")
+    r.tell(.Picked { id: "a", what: .Colours })
+    r.tell(.Colours { col: 7 })
+    assert r.outs() == [Out.Colours { column: "a" }] && r.a.b.colour_id("gone").is_none()
+}
+
+test "a card's corner has its column and its name, which open the menu of the columns and the field, and no press there opens the card" {
+    let r = rig(cols([2, 1]))
+    let at = Slot { col: 0, ix: 1 }
+    r.click(r.a.b.tool_id(at, "move"))
+    let asks = std.mem.replace(mut r.a.b.asks, [])
+    let card = r.card(0, 1)
+    assert asks.len() == 1 && asks[0] is .MoveMenu { at: Slot { col: 0, ix: 1 }, x, y } && x > card.x && x < card.x + card.w && y > card.y && y < card.y + card.h
+    let lines = r.a.b.move_menu<In>(at, { what => what.clone() }).lines()
+    assert lines.contains("Column a") && lines.contains("Column b") && !lines.contains("Top of Column") && !lines.contains("Delete")
+    r.click(r.a.b.tool_id(at, "rename"))
+    assert r.a.b.editing == .Some(.Name { of: .Card { at } }) && r.outs().is_empty() && r.rect(r.a.b.tool_id(at, "rename")).w <= 0.0
+    // A card that went meanwhile has no menu.
+    r.tell(.Moves { at: Slot { col: 0, ix: 9 } })
+    assert r.a.b.asks.is_empty() && r.a.b.move_menu<In>(Slot { col: 0, ix: 9 }, { what => what.clone() }).lines() == ""
+}
+
+test "the buttons in a card's corner show while the pointer is on the card or the keyboard on one of them" {
+    let r = rig(cols([2]))
+    let shows: fn(Rig, u64) -> bool = { r, ix =>
+        let node = r.w.slab.v.decl.find(r.a.b.card_id(Slot { col: 0, ix }).child("tools"))
+        if node is .Some(n) { r.w.slab.v.decl.styles[r.w.slab.v.decl.style[n.to_u64()].to_u64()].opacity > 0.5 } else { false }
+    }
+    assert !shows(r, 0) && !shows(r, 1)
+    let tool = r.a.b.tool_id(Slot { col: 0, ix: 1 }, "move")
+    for _ in 0..24 { if r.w.focused() != tool { r.key(.Tab) } }
+    assert r.w.focused() == tool && shows(r, 1) && !shows(r, 0)
+}
+
+test "a board goes as far to the side as it was, once it is laid out and as far as it can, until somebody else scrolls it" {
+    let r = rig(cols([1, 1, 1, 1, 1, 1, 1, 1]))
+    assert r.a.b.across_by() == .Some(0.0)
+    r.a.b.go_across(420.0)
+    assert r.a.b.across_by() is .None
+    r.settle()
+    assert r.a.b.across_by() is .Some(by) && (by - 420.0).abs() < 1.0
+    // Further than there is: it stays at the end and says nothing yet, as the window may only be wide for now.
+    r.a.b.go_across(90_000.0)
+    r.settle()
+    assert r.a.b.across_by() is .None && r.a.b.across.offset() == r.a.b.across.most()
+    r.tell(.Across { what: .Past { dx: -200.0, dy: 0.0, t_ns: r.now, precise: true } })
+    assert r.a.b.across_by() is .Some(by) && by < r.a.b.across.most() - 100.0
+    // Before any layout nobody knows how far, and a card that is to be shown goes first.
+    let new = Board.new(ui.key("window").child("board"), cols([1, 1, 1, 1, 1, 1, 1, 1]))
+    assert new.across_by() is .None
+    new.go_across(900.0)
+    assert new.show_card("a0", mut ui.Cmds.new<In>()) && new.goes is .None
+    for bad in [0.0f32, -3.0] { new.go_across(bad); assert new.goes is .None }
 }

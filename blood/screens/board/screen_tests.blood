@@ -386,3 +386,58 @@ test "a card goes to another board, and a column gets sessions and its usual col
     let paints = r.does(.Board(.Picked { id: column.text(), what: .Unpaint }))
     assert paints.len() == 1 && paints[0] is .Do { .. }
 }
+
+/// The colours that were saved, for which column, and nothing else.
+priv fn colours_of(outs: Vec<Out>) -> str {
+    std.text.join([if one is .Do { command: .Board(.EditColumn { column, edit: .Color(to), .. }), .. } { "${column == id(11)} ${to ?? "none"}" } else { "something else" } for one in outs], "|")
+}
+
+test "a column gets any colour from the picker under its dot, saved at each choice, and its usual one back" {
+    let r = rig(few())
+    let todo = id<base.of.Column>(11).text()
+    r.click(r.s.board.colour_id(todo))
+    assert hands.says(r.w).contains("Color of To Do") && hands.says(r.w).contains("Hex color")
+    let edit: fn(mut Rig, kit.ColourIn) -> Vec<Out> = { mut r, what => let outs = r.does(.Colour(what.clone())); r.settle(); outs }
+    assert edit(mut r, .Hex { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "#12AB34" } }).is_empty()
+    // What is typed there is no colour yet.
+    assert r.s.board.cols[0].color.hex() != "#12AB34"
+    if r.s.paints is .Some(_) { r.s.paints = .Some(Painting { column: todo.clone(), custom: .None, picker: kit.ColourPicker.new(kit.parse_hex("#12AB34") ?? kit.white(1.0)) }) }
+    assert colours_of(edit(mut r, .Apply)) == "true #12AB34" && r.s.board.cols[0].color.hex() == "#12AB34"
+    r.settle()
+    assert hands.says(r.w).contains("Custom color")
+    // A drag shows its colour, and saves once it is let go.
+    assert edit(mut r, .Hue { h: 0.6, done: false }).is_empty() && edit(mut r, .Hue { h: 0.6, done: true }).len() == 1
+    assert colours_of(edit(mut r, .Reset)) == "true none"
+    let _ = r.does(.Shut)
+    r.settle()
+    assert !hands.says(r.w).contains("Color of To Do") && edit(mut r, .Reset).is_empty()
+}
+
+test "the picker of a column goes with the column, with the board and once the board is out of sight" {
+    let r = rig(few())
+    let open: fn(mut Rig) = { mut r =>
+        let _ = r.does(.Board(.Picked { id: id<base.of.Column>(11).text(), what: .Colours }))
+        r.settle()
+        assert r.s.paints is .Some(_) && r.s.layers.open.len() == 1
+    }
+    let shut: fn(Rig) -> bool = { r => r.s.paints is .None && r.s.layers.open.is_empty() }
+    open(mut r)
+    r.s.put_down(mut ui.Cmds.new<In>())
+    assert shut(r)
+    open(mut r)
+    r.p.board.columns[0].value.hidden = true
+    r.news()
+    assert shut(r)
+    r.p.board.columns[0].value.hidden = false
+    r.news()
+    open(mut r)
+    r.s.leave()
+    assert shut(r)
+}
+
+test "the button in a card's corner opens the menu of the columns, which moves the card" {
+    let r = rig(few())
+    let outs = r.does(.Board(.Moves { at: board.Slot { col: 0, ix: 0 } }))
+    assert outs.len() == 1 && outs[0] is .Menu { of: .Move(at), .. } && at == board.Slot { col: 0, ix: 0 }
+    assert r.s.menu<In>(.Move(board.Slot { col: 0, ix: 0 }), { move what => what }).lines().contains("Doing")
+}

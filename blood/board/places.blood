@@ -39,6 +39,10 @@ priv fn strip(list: ui.Id) -> ui.Id { list.child("rows").child("strip") }
 
 fn Board.column_id(b: Board, col: u64) -> ui.Id { strip(b.at.child(ACROSS)).child(b.cols[col].id).child("column") }
 fn Board.header_id(b: Board, col: u64) -> ui.Id { b.column_id(col).child("body").child("header") }
+/// The button on its dot, which its colour is chosen from. A column that isn't on the board any more has none.
+pub fn Board.colour_id(b: Board, column: str) -> ui.Id { if column_at(b.cols, column) is .Some(col) { b.header_id(col).child("colour").child("press") } else { ui.Id.none() } }
+/// The buttons in a card's corner.
+fn Board.tool_id(b: Board, at: Slot, which: str) -> ui.Id { b.card_id(at).child("tools").child("both").child(which).child("press") }
 /// The list of a column's cards.
 pub fn Board.list_id(b: Board, col: u64) -> ui.Id { b.column_id(col).child("body").child(CARDS) }
 pub fn Board.card_id(b: Board, at: Slot) -> ui.Id {
@@ -107,6 +111,12 @@ pub fn Board.measured<Msg>(mut b: Board, w: ui.Scene<Msg>, now_ns: u64) -> bool 
     let .Some(area) = rect_of(w, b.at) else { return false }
     b.area = area
     let again = b.across.measured(w, b.at.child(ACROSS))
+    if b.goes_there() { again = true }
+    // The buttons in a card's corner show while they have the keyboard.
+    if b.focus != w.focused() {
+        b.focus = w.focused()
+        again = true
+    }
     if b.fly(now_ns) { again = true }
     if b.settle_swing(now_ns) { again = true }
     for i in 0..b.cols.len() {
@@ -147,6 +157,29 @@ pub fn Board.measured<Msg>(mut b: Board, w: ui.Scene<Msg>, now_ns: u64) -> bool 
         }
     } else if open is .Some(at) && b.show_gap(held.column, at) { again = true }
     again
+}
+
+/// Scrolls the board sideways, as far as it was once. It may not be laid out yet, or its window is too wide for that just now: it goes on
+/// until it is there or somebody else scrolls it.
+pub fn Board.go_across(mut b: Board, offset: f32) {
+    b.goes = if offset > 0.0 { .Some(offset) } else { .None }
+    b.went = .None
+}
+
+/// How far it is scrolled to the side, or none while it isn't yet where it should be.
+pub fn Board.across_by(b: Board) -> Option<f32> { if b.goes.is_some() || b.area.w <= 0.0 { .None } else { .Some(b.across.offset()) } }
+
+priv fn Board.goes_there(mut b: Board) -> bool {
+    let .Some(to) = b.goes else { return false }
+    let was = b.across.offset()
+    if b.went is .Some(left) && (left - was).abs() > 0.5 {
+        b.goes = .None
+        return false
+    }
+    b.across.to(std.num.min(to, b.across.most()))
+    b.went = .Some(b.across.offset())
+    if b.across.offset() + 0.5 >= to { b.goes = .None }
+    b.across.offset() != was
 }
 
 /// Scrolls so that the gap shows, for a move by the keyboard and for something that goes back to where it was.

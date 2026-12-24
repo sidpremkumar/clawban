@@ -26,8 +26,7 @@ priv fn has_workspace(on: data.Board) -> bool { on.t3.is_some() || on.rex.is_som
 
 /// The user's own colour, Linear's, the user's for its kind, or the theme's.
 priv fn colour(c: data.Column, site: Site) -> kit.Srgb {
-    let synced: Option<str> = if site.look.sync_linear_status_colors { c.color_hex.clone() } else { .None }
-    for hex in [c.custom_color_hex.clone(), synced] {
+    for hex in [c.custom_color_hex.clone(), screens.theme.synced_colour(c, site.look)] {
         if hex is .Some(text) { if kit.parse_hex(text) is .Some(color) { return color } }
     }
     screens.theme.role_colour(c.role, site.look, site.theme)

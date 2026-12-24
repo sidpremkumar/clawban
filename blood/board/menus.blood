@@ -13,7 +13,7 @@ pub fn Board.card_menu<Msg>(b: Board, at: Slot, send: |In| -> Msg) -> shell.Menu
     let card = b.cols[at.col].cards[at.ix]
     m.item("Rename", send(about(card.id, .Rename)))
     m.begin("Move to")
-    for c in b.cols { m.choice(c.title, send(about(card.id, .MoveTo { column: c.id.clone() })), c.id == b.cols[at.col].id) }
+    b.columns_for(mut m, at, send)
     m.line()
     m.item_if(at.ix > 0, "Top of Column", send(about(card.id, .Top)))
     m.item_if(at.ix + 1 < b.cols[at.col].cards.len(), "Bottom of Column", send(about(card.id, .Bottom)))
@@ -59,6 +59,18 @@ pub fn Board.card_menu<Msg>(b: Board, at: Slot, send: |In| -> Msg) -> shell.Menu
     m
 }
 
+/// The columns, of which the card is in one.
+priv fn Board.columns_for<Msg>(b: Board, mut m: shell.Menu<Msg>, at: Slot, send: |In| -> Msg) {
+    for c in b.cols { m.choice(c.title, send(about(b.cols[at.col].cards[at.ix].id, .MoveTo { column: c.id.clone() })), c.id == b.cols[at.col].id) }
+}
+
+/// The same alone, from the button on the card's face.
+pub fn Board.move_menu<Msg>(b: Board, at: Slot, send: |In| -> Msg) -> shell.Menu<Msg> {
+    let m = shell.Menu.new<Msg>()
+    if b.has_card(at) { b.columns_for(mut m, at, send) }
+    m
+}
+
 pub fn Board.column_menu<Msg>(b: Board, col: u64, send: |In| -> Msg) -> shell.Menu<Msg> {
     let m = shell.Menu.new<Msg>()
     if col >= b.cols.len() { return m }
@@ -75,6 +87,7 @@ pub fn Board.column_menu<Msg>(b: Board, col: u64, send: |In| -> Msg) -> shell.Me
         m.choice(s.name, send(about(c.id, .Paint { to })), c.color.hex() == s.hex)
     }
     m.line()
+    m.item("Custom Color…", send(about(c.id, .Colours)))
     m.item("Usual Color", send(about(c.id, .Unpaint)))
     m.end()
     m.line()

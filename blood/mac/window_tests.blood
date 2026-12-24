@@ -49,7 +49,7 @@ fn Rig.page(mut r: Rig, move page: data.Page) {
     r.came(.Page { it: data.Held { read: .Boards, revision: r.revision, page: move page } })
 }
 /// Whether VoiceOver finds it.
-fn Rig.says(r: Rig, text: str) -> bool { r.w.a11y.curr.nodes.view_of().any({ n => r.w.a11y.speak(n.id).contains(text) }) }
+fn Rig.says(r: Rig, text: str) -> bool { hands.says(r.w).contains(hands.spoken(text)) }
 /// The commands that wait for the engine, which gets them now.
 fn Rig.commands(mut r: Rig) -> Vec<(u64, data.Command)> {
     let out: Vec<(u64, data.Command)> = []
