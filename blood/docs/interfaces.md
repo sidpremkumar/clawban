@@ -628,7 +628,8 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | Bridge | `Bridge` | `Boards`, any `Card`, `Inbox` or `Missions` |
 | Pull requests, review board | `AllPulls`, `Pulls(board)`, `Pull(url)` | `AllPulls`, `Pulls(board)`, `Pull(url)` |
 | Canvases | `Board(id)`, `Canvas` | `Board(id)`, `Canvas(id)` |
-| Search, quick task, import | `Search`, `Sources` | each time it opens |
+| Search, a new session | `Search`, `Sessions` | `Boards`, any `Board` or `Card`, once a second at most |
+| Quick task, import | `Sources` | each time it opens |
 | Settings, tour, themes | `Settings` | `Settings` |
 | Diagnostics, banners | `Health` | `Health` |
 | The sidebar's connections | `Connections` | `Settings`, `Health` |
@@ -637,7 +638,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
   as long as its topic is on screen, and reads again at most once a frame.
 - **A keystroke or a redraw goes through no boards at all.** The app holds its pages in `data.Pages`: each is one value that
   nobody changes, with a `revision`. `heard(news)` notes what is old, `refresh(shown)` reads only that before a frame, and a
-  page that reads the same keeps its revision. One that the engine refuses goes to `unread` with the reason, and the others are read. What a screen makes of one (a sorted list) is a `data.Made`, good until the
+  page that reads the same keeps its revision. One that the engine refuses goes to `unread` with the reason, and the others are read. What goes through all cards, `Search` and `Sessions`, is read again a second after the last time at the earliest (`data.REST`), however much changes meanwhile; `due` says when. What a screen makes of one (a sorted list) is a `data.Made`, good until the
   revision changes, or the minute where the clock matters. A test shows that 100 redraws ask for nothing. Text being typed
   stays in the screen until it is sent.
 - A change to a card says `Card(id)` and `Board(its board)`, and `Boards` only when a count, a name or an agent in the sidebar changed.

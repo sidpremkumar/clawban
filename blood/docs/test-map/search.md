@@ -9,7 +9,7 @@
 | `mac/src/screens/search/tests.rs` `escape_closes_it` | `screens/search/search_tests.blood` "every control is reached with Tab and has a name, and Escape and Close close it" |
 | `mac/src/screens/search/tests.rs` `it_says_when_nothing_matches` | `screens/search/search_tests.blood` "Return before the engine has answered opens what those words find, and a late page changes nothing" |
 | `mac/src/screens/search/tests.rs` `every_control_is_reached_with_tab_and_has_a_name` | `screens/search/search_tests.blood` "every control is reached with Tab and has a name, and Escape and Close close it" |
-| `mac/src/screens/search/tests.rs` `it_searches_again_only_for_another_query_or_other_boards` | `data/held_tests.blood` "a redraw with the same revision asks for nothing" |
+| `mac/src/screens/search/tests.rs` `it_searches_again_only_for_another_query_or_other_boards` | `data/held_tests.blood` "an open search is read again at news of a card, but once a second at most, and other words at once" and "a page is read again only for what it shows" |
 | `mac/src/screens/search/goldens.rs` `agents_and_what_else_matches` | later: step 8: its picture, at the end of the step |
 | `mac/src/screens/search/goldens.rs` `a_pull_requests_number` | later: step 8: its picture, at the end of the step |
 | `mac/src/screens/search/goldens.rs` `nothing_found` | later: step 8: its picture, at the end of the step |
