@@ -2,6 +2,7 @@
 #pragma once
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
+#import <WebKit/WebKit.h>
 #include <stdint.h>
 
 // Exported by Blood 0.0.20 (pkg/ui/mac/ui_abi.h).
@@ -52,6 +53,10 @@ void shell_slots_place(uint64_t host, const SlotAt *at, size_t count);
 
 // Has every page outline and take what the user points at with ⌘ held: a script for our own world (pick.m).
 extern NSString *const SHELL_PICK;
+
+// Calls a JavaScript function in the page with `values`, which JSON must have a way to write, and gives `then` what it returns. Never as
+// the user's press: a page may copy only after a real one (page.m).
+void shell_page_run(WKWebView *page, WKContentWorld *world, NSString *function, NSArray *values, void (^then)(id found));
 
 // Keeps the folder that the user picked over that window until the loop takes it (opening.m).
 void shell_folder_keep(uint64_t host, const uint8_t *path, size_t n);

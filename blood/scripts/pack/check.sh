@@ -87,8 +87,14 @@ finds "the lowest macOS is 26.0" says LSMinimumSystemVersion -string 26.0
 finds "SUEnableAutomaticChecks is true" says SUEnableAutomaticChecks -bool true
 finds "SUVerifyUpdateBeforeExtraction is false" says SUVerifyUpdateBeforeExtraction -bool false
 finds "CFBundleShortVersionString is 0.1.8" says CFBundleShortVersionString -string 0.1.8
+finds 'CFBundleShortVersionString is 0.1.7\\n instead' says CFBundleShortVersionString -string $'0.1.7\n'
+finds 'CFBundleVersion is 202612230000\\n instead' says CFBundleVersion -string $'202612230000\n'
+finds 'the lowest macOS is 15.0\\n instead' says LSMinimumSystemVersion -string $'15.0\n'
 finds "SUFeedURL has no text" says SUFeedURL -string ""
 finds "Info.plist can't be read" sed -i '' '/^<.dict>/d' Info.plist
+# What macOS reads, though it isn't strict XML: words after the end, an attribute without quotes, two dashes in a comment.
+loose() { sed -i '' "$1" Info.plist && plutil -lint -s Info.plist && seal; }
+for one in 's#^</plist>#&more#' 's#^<dict>#<dict a=b>#' 's#^<dict>#<!-- a -- b -->&#'; do finds "Info.plist can't be read" loose "$one"; done
 finds "clawban-mcp can't be read" chmod 000 MacOS/clawban-mcp
 finds "its name is Clawban instead of Clawban Blood" says CFBundleDisplayName -string Clawban
 finds "the links it takes is clawban instead of clawban-pack" says CFBundleURLTypes.0.CFBundleURLSchemes.0 -string clawban
@@ -158,6 +164,13 @@ pack/check.sh "$T/good.app" --id "$id" --team ABCDE12345 --release >"$T/found"
 for one in "its name is Clawban Blood instead of Clawban" "the links it takes is clawban-pack instead of clawban" "a release has to say where its updates come from"; do
     if grep -q "WRONG $one" "$T/found"; then ok "found: $one"; else no "$one isn't among: $(cat "$T/found")"; fi
 done
+# Without PACK_VERSION it counts the commits, and a shallow clone hasn't all of them. The whole one gets past that, to the programs it doesn't have.
+mkdir -p "$T/whole/blood/pack" && cp pack/pack.sh "$T/whole/blood/pack/" && git init -q "$T/whole" && git -C "$T/whole" add -A || exit 1
+for one in 1 2; do git -C "$T/whole" -c user.name=Mara -c user.email=mara@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m "$one" || exit 1; done
+git clone -q --depth 1 "file://$T/whole" "$T/shallow" || exit 1
+refuses "this is a shallow clone" -u PACK_VERSION "$T/shallow/blood/pack/pack.sh" "$T/other.app" --built "$T/programs"
+refuses "pack/sparkle.sh: No such file" -u PACK_VERSION "$T/whole/blood/pack/pack.sh" "$T/other.app" --built "$T/programs"
+refuses "pack/sparkle.sh: No such file" "$T/shallow/blood/pack/pack.sh" "$T/other.app" --built "$T/programs"
 # A wrong app never gets to the place of a good one, and nothing is left of it.
 cp -R "$T/programs" "$T/newer" && clang -arch arm64 -mmacosx-version-min=26.0 "$T/one.c" -o "$T/newer/clawban-mcp"
 was="$(codesign -dvvv "$T/good.app" 2>&1 | grep ^CDHash=)"

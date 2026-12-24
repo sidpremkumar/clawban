@@ -69,8 +69,8 @@ pub fn in_words(words: str, found: Option<std.json.Value>, under: str, fence: ba
     if found is .Some(value) { "$words\n\n${std.json.encode_pretty<std.json.Value>(marked(value, under, fence))}" } else { words.clone() }
 }
 
-/// Why nothing was done.
-pub fn refusal(why: data.Refused, fence: base.Fence) -> str { if why.quoted.is_empty() { why.words() } else { "${why.words()}\n${fence.block(why.quoted)}" } }
+/// Why nothing was done, or that nobody knows and the agent has to look.
+pub fn refusal(why: data.Refused, fence: base.Fence) -> str { if why.quoted.is_empty() { why.to_agent() } else { "${why.to_agent()}\n${fence.block(why.quoted)}" } }
 pub fn unanswered(gone: data.Gone) -> str {
     if gone.may_have_acted { "Clawban didn't answer in time. It may have happened all the same, so look before you try again." } else { "Clawban isn't running, or it didn't answer. Nothing was done." }
 }

@@ -239,7 +239,8 @@ jobs:
 
       # With the switch on: a clean copy of the commit, in a folder in the job's temporary one. Each step after this one works
       # in there and begins with "env", which puts the build folders and caches there too. Nothing is installed, no keychain or
-      # setting is changed, and the last step removes the folder. The first step that fails ends the job.
+      # setting is changed, and the last step removes the folder. The three steps after "Which certificate" need the certificate and
+      # not each other: each runs whatever came of the one before, and the job fails if any of them did.
       - name: A folder for all of it
         id: blood
         if: steps.app.outputs.app == 'blood'
@@ -279,6 +280,7 @@ jobs:
 
       # The one that a release takes, by the same tool. The log says its kind and its team.
       - name: Which certificate
+        id: certificate
         if: steps.app.outputs.app == 'blood'
         timeout-minutes: 2
         env:
@@ -314,7 +316,7 @@ jobs:
           [ "$(tail -1 "$FOLDER/trial.log")" = "ANSWER: it loads without the entitlement" ]
 
       - name: Whom the engine listens to
-        if: steps.app.outputs.app == 'blood'
+        if: ${{ !cancelled() && steps.app.outputs.app == 'blood' && steps.certificate.outcome == 'success' }}
         timeout-minutes: 20
         env:
           FOLDER: ${{ steps.blood.outputs.folder }}
@@ -323,7 +325,7 @@ jobs:
           quiet env SIGNED_IN="$FOLDER" blood/scripts/pack/signed.sh "$(cat "$FOLDER/certificate")" "$(cat "$FOLDER/team")"
 
       - name: Blood's dry run
-        if: steps.app.outputs.app == 'blood'
+        if: ${{ !cancelled() && steps.app.outputs.app == 'blood' && steps.certificate.outcome == 'success' }}
         timeout-minutes: 30
         env:
           FOLDER: ${{ steps.blood.outputs.folder }}

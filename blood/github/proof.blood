@@ -51,12 +51,13 @@ priv fn heading(line: str) -> Option<(u64, str)> {
     let from = at
     while at < bytes.len() && bytes[at] == '#' { at += 1 }
     if from > 3 || at == from || at - from > 6 || (at < bytes.len() && bytes[at] != ' ' && bytes[at] != '\t') { return .None }
-    let (start, end) = (at, bytes.len())
-    while end > start && std.text.is_ascii_space(bytes[end - 1]) { end -= 1 }
+    let title: str = base.trimmed(line[at..])
+    let bytes = std.bytes.of_str(title)
+    let (start, end): (u64, u64) = (0, bytes.len())
     while end > start && bytes[end - 1] == '#' { end -= 1 }
     while end > start && is_decoration(bytes[end - 1]) { end -= 1 }
     while start < end && is_decoration(bytes[start]) { start += 1 }
-    .Some((at - from, std.text.ascii_lower_str(line[start..end].clone())))
+    .Some((at - from, std.text.ascii_lower_str(base.trimmed(title[start..end]))))
 }
 
 priv fn is_decoration(b: u8) -> bool { b == '*' || b == '_' || b == ':' || b == '`' || std.text.is_ascii_space(b) }

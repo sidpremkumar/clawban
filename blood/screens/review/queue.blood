@@ -76,6 +76,10 @@ pub fn Queue.new(at: ui.Id, above: ui.Id) -> Queue {
 
 pub fn name_of(pr: data.ReviewPr) -> str { "${pr.repo}#${pr.number}" }
 fn named_pull(p: data.Pull) -> str { "${screens.pulls.repo_of(p)}#${p.number}" }
+/// GitHub tells no two repositories apart by capitals, and the board has them as somebody typed them.
+priv fn same(repo: str, other: str) -> bool { std.text.eq_ignore_ascii_case(repo, other) }
+priv fn has(repos: Vec<str>, repo: str) -> bool { repos.any({ one => same(one, repo) }) }
+fn is_one(a: data.ReviewPr, b: data.ReviewPr) -> bool { a.number == b.number && same(a.repo, b.repo) }
 /// The one with that name, or that address.
 fn pr_of(text: str) -> Option<data.ReviewPr> {
     if data.pull_parts(text) is .Some((repo, number)) { return .Some(data.ReviewPr { number, repo }) }
@@ -195,7 +199,7 @@ fn Queue.flags(s: Queue, p: data.Pull) -> bool { s.is_new(p) && named_pull(p) !=
 /// The repositories in their order, also those that the search leaves out.
 fn Queue.repos(s: Queue) -> Vec<str> {
     let out: Vec<str> = []
-    for row in s.rows() { if !out.contains(row.group) { out.push(row.group.clone()) } }
+    for row in s.rows() { if !has(out, row.group) { out.push(row.group.clone()) } }
     out
 }
 
@@ -205,9 +209,9 @@ fn Queue.relist(mut s: Queue) {
     let keys: Vec<Option<str>> = []
     s.lines = []
     for repo in s.repos() {
-        let some = [i for i in 0..rows.len() if rows[i].group == repo && fits(rows[i].pull, words)]
+        let some = [i for i in 0..rows.len() if same(rows[i].group, repo) && fits(rows[i].pull, words)]
         if some.is_empty() { continue }
-        let folded = words.is_empty() && s.config.collapsed_repos.contains(repo)
+        let folded = words.is_empty() && has(s.config.collapsed_repos, repo)
         s.lines.push(.Repo { repo: repo.clone(), count: some.len(), fresh: [i for i in some if s.flags(rows[i].pull)].len(), folded })
         keys.push(.None)
         if folded { continue }
@@ -317,8 +321,8 @@ priv fn Queue.hides(mut s: Queue, name: str) {
     let pr = pr_of(name) ?? return
     s.config.hidden.push(json.keep(pr.clone()))
     s.edit(.Hidden([one.value.clone() for one in s.config.hidden]))
-    if s.config.pinned.any({ one => one.value == pr }) {
-        s.config.pinned.retain { one => one.value != pr }
+    if s.config.pinned.any({ one => is_one(one.value, pr) }) {
+        s.config.pinned.retain { one => !is_one(one.value, pr) }
         s.edit(.Pinned([one.value.clone() for one in s.config.pinned]))
     }
     if name != s.on { return }
@@ -336,8 +340,8 @@ priv fn Queue.hides(mut s: Queue, name: str) {
 /// Puts some into the queue by hand, and shows it when it is one.
 fn Queue.pins(mut s: Queue, prs: Vec<data.ReviewPr>) {
     for pr in prs {
-        s.config.hidden.retain { one => one.value != pr }
-        if !s.config.pinned.any({ one => one.value == pr }) { s.config.pinned.push(json.keep(pr.clone())) }
+        s.config.hidden.retain { one => !is_one(one.value, pr) }
+        if !s.config.pinned.any({ one => is_one(one.value, pr) }) { s.config.pinned.push(json.keep(pr.clone())) }
     }
     s.edit(.Pinned([one.value.clone() for one in s.config.pinned]))
     s.edit(.Hidden([one.value.clone() for one in s.config.hidden]))
@@ -366,7 +370,7 @@ priv fn Queue.hauls(mut s: Queue, repo: str, what: Hauled) {
 }
 
 priv fn Queue.folds(mut s: Queue, repo: str) {
-    flip(mut s.config.collapsed_repos, repo)
+    if has(s.config.collapsed_repos, repo) { s.config.collapsed_repos.retain { one => !same(one, repo) } } else { s.config.collapsed_repos.push(repo.clone()) }
     s.edit(.CollapsedRepos(s.config.collapsed_repos.clone()))
     s.relist()
 }

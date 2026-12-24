@@ -82,15 +82,18 @@ fn runs_in(row: data.CardRow) -> str { if row.runtime == .Some(.Rex) { "Rex" } e
 /// The face of a card, as wide as its box: its issue, title, and what it wants or does.
 priv fn face(mut v: ui.View<In>, p: Phone, row: data.CardRow) {
     let t = p.t
+    let pull = if row.pulls.len() > 0 { " · #${row.pulls[0].number}" } else { "" }
+    let (issue, runs) = ((row.issue ?? "").clone(), "${runs_in(row)}$pull")
+    let sign = if row.priority > 0 { t.icon(.Micro) * 1.3 + 6.0 } else { 0.0 }
+    let widths = [v.measure_text(issue, t.font(.Mono)) + sign, v.measure_text(runs, t.font(.Micro))]
     let (done, wants) = (p.column_of(row) is .Some(c) && c.role is .Done, headline_of(row, p.now))
     let edge = if row.asks(p.now) == .Some(.Failed) { t.laid(t.shade(.Red), 0.8) } else if wants != "" { t.laid(t.shade(.Amber), 0.8) } else { t.color(.CardBorder) }
     let look = ui.Style { bg: .Some(t.color(.Card)), border_w: 1.0, border: .Some(edge), radius: kit.RADIUS_LG, pad: ui.Insets.xy(11.0, 9.0) }
     v.col("card", ui.Box { w: .Fill, gap: 5.0, style: v.style(look) }) { mut v =>
-        v.row("meta", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-            if row.issue is .Some(issue) { v.text("issue", issue, t.words(mut v, .Mono, .TextFaint)) }
+        kit.flow(mut v, "meta", column_width(p.wide) - 2.0 * (INSET + 12.0), 6.0, widths) { mut v, i =>
+            if i == 1 { return v.text("labels", runs, t.words(mut v, .Micro, .TextFaint)) }
+            if issue != "" { v.text("issue", issue, t.words(mut v, .Mono, .TextFaint)) }
             if row.priority > 0 { kit.symbol(mut v, "priority", if row.priority == 1 { "exclamationmark.square.fill" } else { "cellularbars" }, t.icon(.Micro), t.color(match row.priority { 1 => .RedText, 2 => .AmberText, _ => .TextFaint })) }
-            let pull = if row.pulls.len() > 0 { " · #${row.pulls[0].number}" } else { "" }
-            v.text("labels", "${runs_in(row)}$pull", t.words(mut v, .Micro, .TextFaint))
         }
         v.text_box("title", row.title, .Fill, .Hug, t.strong(mut v, .Body, if done { .TextDim } else { .Text }))
         if wants != "" { v.text_box("wants", wants, .Fill, .Hug, t.strong(mut v, .Meta, .Text)) }

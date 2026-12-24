@@ -32,11 +32,8 @@ fn PullScreen.has_run(mut s: PullScreen, key: str, notes: Vec<str>) {
 /// The run of GitHub Actions that a failed check belongs to, by its address.
 fn run_of(check: data.PullCheck) -> Option<str> {
     if !(check.end is .Failed) { return .None }
-    let parts: Vec<str> = (check.url.clone() ?? "").split("/")
-    let at = parts.view_of().find_index({ part => part == "runs" })?
-    if parts.len() < 6 || parts[2] != "github.com" || at + 1 >= parts.len() || parts[at - 1] != "actions" { return .None }
-    let run: str = parts[at + 1].split("?")[0].clone()
-    if run != "" && run.skip_bytes(0, { b => b >= '0' && b <= '9' }) == run.len() { .Some(run) } else { .None }
+    let (_, run) = data.actions_run(check.url.clone()?)?
+    .Some("$run")
 }
 
 fn PullScreen.reruns(mut s: PullScreen, check: u64) {

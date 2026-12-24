@@ -1,12 +1,11 @@
 #!/bin/bash
 # Does an app with the hardened runtime, and without the entitlement for it, load a Sparkle that the same certificate signed?
-# Usage: trial.sh [CERTIFICATE]. With the SHA-1 of one, its last line has to be the ANSWER. Without, all is signed ad hoc and nothing of it is
-# started: that only shows that the bundles and the look at their entitlements are right.
+# Usage: trial.sh [CERTIFICATE]. With the SHA-1 of one, its last line has to be the ANSWER. NO ANSWER, with exit 10, is no pass: this Mac loads one of no
+# team as well. Without a certificate all is signed ad hoc and nothing of it is started: that only shows that the bundles and the look at them are right.
 # Its folder is made in TRIAL_IN, /tmp without it, and goes at the end. It stops at the first thing that isn't as expected.
 set -euo pipefail
 SRC="$(cd "$(dirname "$0")" && pwd)"; export PATH="$PATH:$HOME/.blood/bin" MACOSX_DEPLOYMENT_TARGET=15.0
-KEY="${1:--}" ID=com.example.signtrial
-[ $# = 0 ] || [[ $# = 1 && "$KEY" =~ ^[0-9A-F]{40}$ ]] || { echo "STOP: a certificate's SHA-1, or nothing"; exit 1; }
+KEY="${1:--}" ID=com.example.signtrial; [ $# = 0 ] || [[ $# = 1 && "$KEY" =~ ^[0-9A-F]{40}$ ]] || { echo "STOP: a certificate's SHA-1, or nothing"; exit 1; }
 T="$(mktemp -d "${TRIAL_IN:-/tmp}/trial.XXXXXX")" && T="$(cd "$T" && pwd -P)" && [ -n "$T" ] || exit 1
 trap 'rm -rf "$T"' EXIT
 # At most this many seconds: a codesign that waits for an answer to a question of macOS's is ended, and with it the question.
@@ -44,7 +43,7 @@ codesign --verify --deep --strict "$T/A/Signtrial.app"
 if [ "$KEY" != - ]; then
     A=0; within 20 "$T/A/Signtrial.app/Contents/MacOS/signtrial" || A=$?; echo "A, same team: exit $A"
     [ "$A" = 0 ] || { echo "STOP: it does not load"; exit 1; }
-    B=0; within 20 "$T/B/Signtrial.app/Contents/MacOS/signtrial" || B=$?; echo "B, a Sparkle of no team doesn't load: exit $B (has to be 1)"
+    B=0; within 20 "$T/B/Signtrial.app/Contents/MacOS/signtrial" || B=$?; echo "B, a Sparkle of no team: exit $B (1 is that it doesn't load)"
     entitlements "$T/A/Signtrial.app"
 else
     # Ad hoc has no team, so exactly that has to be what is wrong with A.
@@ -67,5 +66,6 @@ if entitlements "$T/C.app" >"$T/found"; then echo "FAIL: no hardened runtime, an
 grep -q "signtrial .*no hardened runtime" "$T/found" || { echo "FAIL: the missing hardened runtime isn't named"; exit 1; }
 echo "the check finds a program without the hardened runtime"
 [ "$KEY" != - ] || { echo "READY: nothing was started, no certificate was used"; exit 0; }
-[ "$B" = 1 ] || { echo "NO ANSWER: B loaded too, so nothing was checked"; exit 1; }
+[ "$B" != 0 ] || { echo "NO ANSWER: this Mac doesn't tell the two apart"; exit 10; }
+[ "$B" = 1 ] || { echo "STOP: B ended with $B before it said whether it loads"; exit 1; }
 echo "ANSWER: it loads without the entitlement"
