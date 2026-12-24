@@ -163,3 +163,51 @@ test "a link that the engine says nothing about opens in the browser, and one th
     for msg in [Msg.Link { url: ticket.clone() }, .Chat { it: .Open { url: "linear://linear.app/v/issue/PLA-1" } }, .Side { what: .Browse { url: "donzo://task/t" } }, .Side { what: .Browse { url: "file:///linear.app/v" } }] { r.hear(msg.clone()) }
     assert r.questions().is_empty() && r.leaves().is_empty()
 }
+
+/// The user presses this link. The links that got a time by that: their numbers.
+priv fn Rig.goes_to(mut r: Rig, url: str) -> Vec<u64> {
+    let (cmds, out): (ui.Cmds<Msg>, Vec<u64>) = (ui.Cmds.new<Msg>(), [])
+    shell.App.update(mut r.a, Msg.Chat { it: .Open { url: url.clone() } }, mut cmds)
+    while cmds.pop() is .Some(effect) { if move effect is .After { msg: .Late { n }, .. } { out.push(n) } }
+    out
+}
+priv fn word_on(ticket: str, n: u64) -> Came { .Fresh { n, it: .Ok(data.Held { read: .Sources(.Opens { url: ticket.clone() }), revision: 1, page: .Own(.Opens(data.Opening { apps: ["linear://linear.app/v/issue/PLA-1"] })) }) } }
+
+test "a link that the engine takes too long over opens in the browser, and a late word opens nothing" {
+    let r = rig()
+    r.page(boards(1))
+    let _ = r.questions()
+    let (ticket, pull) = ("https://linear.app/v/issue/PLA-1", "https://github.com/acme/pond/pull/7")
+    let in_app = "linear://linear.app/v/issue/PLA-1 $ticket"
+    // In time: the end of the time does nothing more.
+    let first = r.goes_to(ticket)
+    assert first.len() == 1 && first[0] == r.questions()[0].0
+    r.came(word_on(ticket, first[0]))
+    assert r.leaves() == [in_app.clone()]
+    r.hear(.Late { n: first[0] })
+    assert r.leaves().is_empty()
+    // A second press meanwhile neither asks again nor gives it more time, and other links have their own.
+    let slow = r.goes_to(ticket)
+    assert r.goes_to(ticket).is_empty() && r.questions().len() == 1
+    let other = r.goes_to(pull)
+    assert other.len() == 1 && other[0] != slow[0] && r.leaves().is_empty()
+    r.hear(.Late { n: slow[0] })
+    assert r.leaves() == [ticket.clone()]
+    r.came(word_on(ticket, slow[0]))
+    assert r.leaves().is_empty()
+    r.hear(.Late { n: other[0] })
+    assert r.leaves() == [pull.clone()]
+    // A press after that is a new one, which the late word of the last one says nothing about.
+    let again = r.goes_to(ticket)
+    r.came(word_on(ticket, slow[0]))
+    r.hear(.Late { n: slow[0] })
+    assert again.len() == 1 && again[0] != slow[0] && r.leaves().is_empty()
+    r.came(word_on(ticket, again[0]))
+    assert r.leaves() == [in_app.clone()]
+    // The time goes with the window, so the link opens as it closes.
+    let last = r.goes_to(ticket)
+    r.hear(.Closed)
+    assert r.leaves() == [ticket.clone()]
+    r.came(word_on(ticket, last[0]))
+    assert r.leaves().is_empty()
+}

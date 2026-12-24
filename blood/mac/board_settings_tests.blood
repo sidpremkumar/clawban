@@ -135,6 +135,7 @@ test "the app's settings open over a board's and leave them as they were, and a 
     assert !r.a.window.making.is_open() && r.says("Save or cancel the board's settings first.") && r.shows_own(1) && r.commands().is_empty()
     r.press("Cancel")
     r.hear(.Do { it: .BoardSettings })
+    r.a.window.making.card = .Some(number(77))
     r.hear(.Do { it: .NewTask })
     assert r.a.window.making.is_open() && !r.a.window.board_prefs.is_open()
     // Files that come while it is open go nowhere.

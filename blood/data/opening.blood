@@ -82,9 +82,9 @@ pub fn may_be_own(address: str) -> bool {
     let start: str = address[..colon].clone()
     let scheme: str = std.text.lower(start)
     if start.is_empty() || !std.text.is_ascii_alpha(start.byte(0)) || !std.bytes.of_str(start).all({ b => std.text.is_ascii_alnum(b) || b == '-' || b == '.' || b == '+' }) { return false }
-    if scheme.starts_with("clawban") || address.len() == colon + 1 { return false }
+    if scheme.starts_with("clawban") || scheme.starts_with("x-apple") || address.len() == colon + 1 { return false }
     // They lead to a file, a program, a script, another computer or macOS's own settings.
-    if scheme is "file" | "javascript" | "data" | "about" | "blob" | "vbscript" | "applescript" | "smb" | "afp" | "ftp" | "ssh" | "telnet" | "x-apple.systempreferences" { return false }
+    if scheme is "file" | "javascript" | "data" | "about" | "blob" | "vbscript" | "applescript" | "smb" | "afp" | "nfs" | "cifs" | "vnc" | "ftp" | "sftp" | "ssh" | "telnet" | "x-man-page" | "shortcuts" { return false }
     if scheme is "http" | "https" { return base.is_web(address) }
     true
 }

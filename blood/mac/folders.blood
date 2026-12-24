@@ -26,7 +26,7 @@ fn Window.took_folder(mut w: Window, path: str) {
 fn Window.took_picture(mut w: Window, path: str) {
     let whom = std.mem.replace(mut w.folder_for, .None)
     // The file may be another one now than when it was picked before.
-    if whom is .Some(.NewIcon | .BoardIcon) { w.icons.forget(path, mut w.chats.asks) }
+    if whom is .Some(.NewIcon | .BoardIcon) { w.icons.forget(.Chosen { path: path.clone() }, mut w.chats.asks) }
     match whom {
         .Some(.NewIcon) => for f in mut w.making.form { f.chose(path) }
         .Some(.BoardIcon) => for s in mut w.board_prefs.open { s.chose(path) }

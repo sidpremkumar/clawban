@@ -55,12 +55,29 @@ test "a board's saved picture is read once and shown wherever its icon is, and l
 
 test "a saved icon is only ever read from its folder" {
     let (r, ids): (Rig, Map<str, u64>) = (at_icons(), Map.new())
-    let names: Vec<str> = ["../boards.json", "..", "", ".hidden.png", "a/b.png", "a\0.png"]
+    let names: Vec<str> = ["/made-up/x.png", "/made-up/icons/a-1.png", "../boards.json", "..", "", ".hidden.png", "a/b.png", "a\0.png"]
     r.has_boards([with_icon(n + 1, names[n]) for n in 0..names.len()])
     assert r.wishes(mut ids).is_empty()
     r.a.window.icons.folder = ""
     r.has_boards([with_icon(1, "a-1.png")])
     assert r.wishes(mut ids).is_empty()
+    // Nor for the settings of that board, or beside the form for a new one. The same path is read once the user picks it, and then only the
+    // sheet shows it.
+    for on_form in [false, true] {
+        let r = at_icons()
+        r.has_boards([with_icon(1, "/made-up/x.png")])
+        r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+        let page = board_page(1, false)
+        page.board.icon = .Some(json.keep(data.BoardIcon { image: .Some(json.keep(data.IconImage { file_name: "/made-up/x.png" })) }))
+        r.brings(.Board(number(1)), .Board(page))
+        r.hear(.Do { it: if on_form { .NewBoard } else { .BoardSettings } })
+        assert (if on_form { r.a.window.making.shows_form() } else { r.a.window.board_prefs.is_open() }) && r.wishes(mut ids).is_empty()
+        r.icon_wish(on_form)
+        r.shell_says(.PictureFile { win: .Main, path: "/made-up/x.png" })
+        assert r.wishes(mut ids) == ["pick", "read /made-up/x.png"]
+        r.read_as(ids.get_cloned_str("/made-up/x.png") ?? 0, 5)
+        assert r.shows_it(on_form) && r.icon(0) == "tray"
+    }
     // Many boards don't take all the pictures that a window can have.
     let many = at_icons()
     many.has_boards([with_icon(n + 1, "p-$n.png") for n in 0..300])
@@ -82,14 +99,14 @@ test "a picture is chosen for the sheet that asked, shows in it, and is read whe
         r.shell_says(.PictureFile { win: .Main, path: "/made-up/pond.png" })
         assert r.says("pond.png") && r.wishes(mut ids) == ["read /made-up/pond.png"]
         r.read_as(ids.get_cloned_str("/made-up/pond.png") ?? 0, 5)
-        assert r.shows_pond(on_form)
+        assert r.shows_it(on_form)
         // One picture for one press.
         r.shell_says(.PictureFile { win: .Main, path: "/made-up/hill.png" })
         assert !r.says("hill.png") && r.wishes(mut ids).is_empty()
         if !on_form {
             r.press("Save")
             let sent = r.commands()
-            assert sent.len() == 1 && sent[0].1 is .Board(.Edit { edits, .. }) && edits == [data.BoardEdit.IconFrom { path: "/made-up/pond.png" }]
+            assert sent.len() == 1 && sent[0].1 == .Board(.Together([.Edit { board: number(1), edits: [.IconFrom { path: "/made-up/pond.png" }] }]))
             // The engine's reason stays in the sheet.
             r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "The picture is over 5 MB." }) })
             assert r.says("The picture is over 5 MB.") && r.a.toasts.is_empty()
@@ -97,7 +114,7 @@ test "a picture is chosen for the sheet that asked, shows in it, and is read whe
         // The same file again may have something else in it by now.
         r.icon_wish(on_form)
         r.shell_says(.PictureFile { win: .Main, path: "/made-up/pond.png" })
-        assert r.wishes(mut ids).len() == 3 && !r.shows_pond(on_form)
+        assert r.wishes(mut ids).len() == 3 && !r.shows_it(on_form)
         r.shell_says(.NoPicture { win: .Main, id: ids.get_cloned_str("/made-up/pond.png") ?? 0 })
         assert r.says("can't show this file as a picture") && r.a.toasts.is_empty()
         // A sheet that opens later gets none that an earlier one asked for.
@@ -109,10 +126,7 @@ test "a picture is chosen for the sheet that asked, shows in it, and is read whe
         assert !r.says("late.png") && r.wishes(mut ids).is_empty()
     }
 }
-priv fn Rig.shows_pond(r: Rig, on_form: bool) -> bool {
-    let all = if on_form { r.a.window.making.form[0].pictures.clone() } else { r.a.window.board_prefs.open[0].pictures.clone() }
-    all.contains_str("/made-up/pond.png")
-}
+priv fn Rig.shows_it(r: Rig, on_form: bool) -> bool { (if on_form { r.a.window.making.form[0].face.clone() } else { r.a.window.board_prefs.open[0].face.clone() }).is_some() }
 priv fn Rig.icon_wish(mut r: Rig, on_form: bool) {
     if on_form { for f in mut r.a.window.making.form { f.outs.push(.ChooseImage) } } else { for s in mut r.a.window.board_prefs.open { s.outs.push(.ChooseImage) } }
     r.hear(.Minute)

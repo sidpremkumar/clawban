@@ -140,17 +140,21 @@ priv fn draw_general(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     }
 }
 
-/// The picture that is its icon: the path of the chosen one, or the name of the saved one's file.
-pub fn Screen.picture(s: Screen) -> Option<str> {
-    if s.draft.file != "" { return .Some(s.draft.file.clone()) }
-    if s.draft.was.icon is .Some(icon) && icon.value.image is .Some(image) { .Some(image.value.file_name.clone()) } else { .None }
+/// A picture for an icon. The two are never mixed up: a saved name comes from a file that others write too, and only what the user picked in
+/// macOS's panel may be a path.
+@derive(Eq) pub enum Picture { Saved { name: str }, Chosen { path: str } }
+
+/// The picture that is its icon.
+pub fn Screen.picture(s: Screen) -> Option<Picture> {
+    if s.draft.file != "" { return .Some(.Chosen { path: s.draft.file.clone() }) }
+    if s.draft.was.icon is .Some(icon) && icon.value.image is .Some(image) { .Some(.Saved { name: image.value.file_name.clone() }) } else { .None }
 }
 /// The icon as it will be, as far as its picture is there.
 fn Screen.icon(s: Screen) -> kit.BoardIcon {
     let d = s.draft
     if d.icon is .Emoji && last_emoji(d.emoji.value) is .Some(text) { return .Emoji { text } }
     if d.icon is .Image {
-        if s.pictures.get_cloned_str(s.picture() ?? "") is .Some(it) { return it.clone() }
+        if s.face is .Some(it) { return it.clone() }
     }
     .Symbol { name: d.symbol.clone() }
 }

@@ -84,8 +84,8 @@ pub struct Screen {
     /// Of the native box with the captain's instructions.
     pub slot: u32
     pub bars: kit.Bars = .WhenScrolling
-    /// The board's saved picture by its file's name, and one that was just chosen by its path, once the app has loaded them.
-    pub pictures: Map<str, kit.BoardIcon> = Map.new()
+    /// What `picture` names, once the app has loaded it.
+    pub face: Option<kit.BoardIcon> = .None
     /// The path of a chosen one that can't be shown.
     pub unshown: str = ""
     pub outs: Vec<Out> = []
@@ -287,6 +287,7 @@ pub fn Screen.chose(mut s: Screen, path: str) {
     s.draft.icon = .Image
     s.draft.file = path.clone()
     s.unshown = ""
+    s.face = .None
     s.draft.address = ui.TextField {}
 }
 

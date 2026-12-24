@@ -20,7 +20,7 @@ pub enum Msg {
     /// The same for a picture as a board's icon.
     PictureFile { path: str }
     /// A board's icon was read, or can't be shown.
-    Icon { name: str, is: Option<kit.BoardIcon> }
+    Icon { of: screens.board_settings.Picture, is: Option<kit.BoardIcon> }
     /// What a web page in the window says.
     Page { slot: u32, it: kit.WebEvent }
     Missions { what: screens.missions.In }
@@ -35,6 +35,8 @@ pub enum Msg {
     Making { what: MakingIn }
     BoardPrefs { what: screens.board_settings.In }
     Sweep { what: screens.board_settings.SweepIn }
+    /// The engine had its time to say where link `n` opens.
+    Late { n: u64 }
     /// The user picked these for the chat that asked.
     Files { paths: Vec<str> }
     /// A number key, which answers the question on show.
@@ -304,7 +306,7 @@ impl shell.App<Win, Msg> for Mac {
             .Card { what } => a.on_card(what, mut cmds)
             .Folder { path } => a.window.took_folder(path)
             .PictureFile { path } => a.window.took_picture(path)
-            .Icon { name, is } => a.window.took_icon(name, is.clone())
+            .Icon { of, is } => a.window.took_icon(of, is.clone())
             .Cards { what } => a.on_cards(what.clone(), mut cmds)
             .Page { slot, it } => a.window.page_heard(slot, it)
             .Missions { what } => a.on_missions(what.clone(), mut cmds)
@@ -331,6 +333,7 @@ impl shell.App<Win, Msg> for Mac {
                 a.cards_came(it, mut cmds)
                 a.card_came(it, mut cmds)
             }
+            .Late { n } => a.window.lead_late(n)
             .Again => {
                 a.window.stand = .Starting
                 a.window.orders.push(.Again)
@@ -360,6 +363,8 @@ impl shell.App<Win, Msg> for Mac {
                 a.open = false
                 a.leave_prefs(mut cmds)
                 a.window.shows_chat(false)
+                // The time that a link has goes with the window.
+                a.window.leads_end()
                 a.window.inbox.screen.leave()
                 a.window.leaves_card()
                 a.window.making.leave()
@@ -417,6 +422,7 @@ impl shell.App<Win, Msg> for Mac {
         // What the page closed or opened.
         a.window.read()
         a.window.look(a.open)
+        a.window.time_leads(mut cmds)
         if a.window.rests != rests { cmds.after(std.time.millis(RESTS_MS), .Rested { n: a.window.rests }) }
     }
 

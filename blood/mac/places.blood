@@ -39,7 +39,7 @@ priv fn has_choice(url: str) -> bool {
 
 /// Takes the engine's word on where a link opens. Without one it opens in the browser, so that a press is never lost.
 fn Window.leads_take(mut w: Window, what: Came) -> bool {
-    if what is .Apart { .. } { for (_, url) in std.mem.replace(mut w.leads, []) { w.chats.asks.push(.OpenWeb { url: url.clone() }) } }
+    if what is .Apart { .. } { w.leads_end() }
     let .Fresh { n, it } = what else { return false }
     let i = w.leads.find_index({ one => one.0 == n }) ?? return false
     let url = w.leads[i].1.clone()
@@ -47,6 +47,23 @@ fn Window.leads_take(mut w: Window, what: Came) -> bool {
     let apps: Vec<str> = if it is .Ok(held) && held.page is .Own(.Opens(all)) { all.checked(url) } else { [] }
     w.chats.asks.push(if apps.is_empty() { .OpenWeb { url } } else { .OpenFirst { apps, url } })
     true
+}
+
+/// Nobody waits for the engine's word any more.
+fn Window.leads_end(mut w: Window) { for (_, url) in std.mem.replace(mut w.leads, []) { w.chats.asks.push(.OpenWeb { url: url.clone() }) } }
+
+/// How long the engine has. It may be reading something slow, and the user waits for a page.
+priv const LEAD_MS: i64 = 1_500
+/// After each message: gives each new link its time.
+fn Window.time_leads(mut w: Window, mut cmds: ui.Cmds<Msg>) {
+    for (n, _) in w.leads { if n > w.leads_timed { cmds.after(std.time.millis(LEAD_MS), .Late { n }) } }
+    w.leads_timed = w.count
+}
+/// The time is over: what is still on its way opens in the browser, and an answer that comes later opens nothing.
+fn Window.lead_late(mut w: Window, n: u64) {
+    let i = w.leads.find_index({ one => one.0 == n }) ?? return
+    w.chats.asks.push(.OpenWeb { url: w.leads[i].1.clone() })
+    w.leads.retain { one => one.0 != n }
 }
 
 /// Where the user goes from here on, or `.None` for somewhere by hand. Whatever they were on their way to before is over.

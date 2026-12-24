@@ -24,7 +24,7 @@ test "the user's own address for a pull request is filled in from the link's che
 
 test "an address for a file, a script, another computer or Clawban itself is never the user's own one, however it is written" {
     for scheme in [
-        "file", "javascript", "data", "about", "blob", "vbscript", "applescript", "smb", "afp", "ftp", "ssh", "telnet", "x-apple.systempreferences", "clawban", "clawban-runelab", "clawban-dev", "FILE", "JavaScript", "Clawban", " file", "file ", "\tdata", "java script", "bloCK", "ſsh"
+        "file", "javascript", "data", "about", "blob", "vbscript", "applescript", "smb", "afp", "ftp", "ssh", "telnet", "x-apple.systempreferences", "x-apple", "x-apple-reminderkit", "X-Apple.Anything", "vnc", "nfs", "cifs", "sftp", "x-man-page", "shortcuts", "clawban", "clawban-runelab", "clawban-dev", "FILE", "JavaScript", "Clawban", " file", "file ", "\tdata", "java script", "bloCK", "ſsh"
     ] {
         assert !may_be_own("$scheme://a/7") && !may_be_own("$scheme:7") && own_address("$scheme://a/{number}", POND).is_none() && own_address("$scheme:{number}", POND).is_none()
     }
