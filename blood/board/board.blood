@@ -720,7 +720,7 @@ pub fn Board.on(mut b: Board, move input: In, mut cmds: ui.Cmds<In>) {
         .Down { on, x, y, clicks, cmd } => {
             let _ = b.is_free()
             if !b.has(on) { return }
-            if cmd && b.names && on is .Card { at } { return b.outs.push(.Named { card: b.cols[at.col].cards[at.ix].id.clone() }) }
+            if cmd && b.names { if on is .Card { at } { return b.outs.push(.Named { card: b.cols[at.col].cards[at.ix].id.clone() }) } }
             b.pointer = Pt { x, y }
             if on is .Header { .. } && clicks == 2 { return b.rename(on, mut cmds) }
             let held = held_of(on)
