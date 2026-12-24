@@ -120,5 +120,12 @@ priv fn draw_talk(mut v: ui.View<PageIn>, s: PullScreen, i: u64, page: data.Pull
         if !is_open { return }
         if talk.outdated { v.text("outdated", if talk.line == "" { "Outdated" } else { "Outdated, on line ${talk.line}" }, t.words(mut v, .Micro, .TextDim)) }
         for at in talk.said { draw_card(mut v, "card-$at", s, at, -1.0e9, 1.0e9, t) }
+        if s.acts.to == talk.id { return draw_write(mut v, s, .Reply, t) }
+        let ends = end_key(talk.id)
+        v.row("foot", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            kit.button(mut v, "reply", "Reply", kit.ButtonLook {}, t, .Reply { thread: talk.id.clone() })
+            kit.button(mut v, "end", if talk.resolved { "Reopen" } else { "Resolve Conversation" }, kit.ButtonLook { busy: s.acts.sent.is_busy(ends) }, t, .End { thread: talk.id.clone(), resolved: !talk.resolved })
+            draw_came(mut v, if s.acts.note(ends).0 != "" { s.acts.note(ends) } else { s.acts.note(talk.id) }, t)
+        }
     }
 }
