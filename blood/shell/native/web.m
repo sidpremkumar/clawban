@@ -39,7 +39,8 @@ uint64_t shell_open_in(uint64_t app, const uint8_t *page, size_t n) {
     if (!there) return 0;
     NSWorkspaceOpenConfiguration *how = [NSWorkspaceOpenConfiguration configuration];
     NSURL *shown = to.URL;
-    void (^done)(NSRunningApplication *, NSError *) = ^(NSRunningApplication *app, NSError *error) {
+    void (^done)(NSRunningApplication *, NSError *) = ^(NSRunningApplication *opened, NSError *error) {
+        (void)opened;
         dispatch_async(dispatch_get_main_queue(), ^{
             went(shown, error == nil, ^BOOL(NSURL *url) { return [NSWorkspace.sharedWorkspace openURL:url]; }, ^{ NSBeep(); });
         });

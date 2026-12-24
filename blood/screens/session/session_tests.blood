@@ -443,7 +443,7 @@ test "a slash lists the skills of the place, a key puts one into the prompt, and
 priv fn copy_of(name: str) -> str { "/lab/attachments/0123456789abcdef0123456789abcdef/$name" }
 
 test "pictures and files go with the prompt, once all are there, and what was taken out doesn't" {
-    let r = in_t3(harbour())
+    let r = in_t3(harbour(.Some(t3("pier"))))
     r.writes("Paint it like this")
     r.press("Attach files")
     assert r.outs().any({ one => one == .PickFiles })
@@ -464,7 +464,7 @@ test "pictures and files go with the prompt, once all are there, and what was ta
 }
 
 test "a file that can't be copied is said and starts nothing, there are ten at most, and closing lets go of all" {
-    let r = in_t3(harbour())
+    let r = in_t3(harbour(.Some(t3("pier"))))
     r.writes("Paint")
     r.a.s.attach(["/home/one.pdf"])
     let _ = r.outs()
@@ -488,7 +488,7 @@ test "a file that can't be copied is said and starts nothing, there are ten at m
 }
 
 test "a pull request's address with a picture is for a new session" {
-    let r = in_t3(harbour())
+    let r = in_t3(harbour(.Some(t3("pier"))))
     r.writes("https://github.com/acme/pier/pull/7")
     assert r.a.s.pasted().1
     r.hears(.PictureComing)

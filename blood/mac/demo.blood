@@ -6,10 +6,10 @@ namespace mac
 const NO_DEMO: str = "The demo is only in a development build of Clawban."
 
 /// How it ended. `program` is this one, and the demo's folder is in `top`.
-fn show_demo(program: str, top: str) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock, std.sys.Process, std.sys.Stdio } {
-    let why: str = try {
+fn show_demo(program: str, top: str) -> u8 needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Process, std.sys.Stdio } {
+    let ended: Option<str> = try {
         // One that can't say which app it belongs to has none either.
-        if (store.installed_app(program) catch { _ => .Some("") }).is_some() { NO_DEMO } else {
+        if (store.installed_app(program) ?? .Some("")).is_some() { NO_DEMO } else {
             let folder = "$top/demo-${std.Uuid.v4()?.text()[..8]}"
             defer { let _ = (try std.sys.Fs.remove_tree(folder)).is_ok() }
             fill_demo(folder, base.Moment.at(std.sys.Clock.wall()))?
@@ -19,7 +19,8 @@ fn show_demo(program: str, top: str) -> u8 needs { std.sys.Fs, std.sys.Env, std.
             let _ = (try std.sys.IoChild.wait(move child)).is_ok()
             return 0
         }
-    } catch { _ => "The demo's folder can't be made." }
+    }
+    let why = ended ?? "The demo's folder can't be made."
     let _ = (try std.sys.Stdio.write_err_bytes(std.bytes.of_str("$why\n"))).is_ok()
     1
 }
