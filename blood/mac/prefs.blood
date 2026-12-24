@@ -45,6 +45,7 @@ fn Mac.open_prefs(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
         s.show(page, revision)
         s.themes(a.window.prefs.known.clone(), a.system.dark)
         a.window.chats.models.tell(mut s)
+        s.show_before(a.window.before)
         cmds.focus(s.search_id())
         a.window.prefs.open.push(move s)
         a.window.prefs.turn += 1
@@ -122,8 +123,8 @@ fn Window.heed_prefs(mut w: Window) -> str {
             .Copy { text } => w.chats.asks.push(.Copy { text: text.clone() })
             .Close => {
                 w.prefs.open.clear()
-                // New Session is there again, with the keyboard where it was opened.
-                if !w.making.shows_form() { for s in mut w.making.session { s.on(.Focus, mut ui.Cmds.new<screens.session.In>()) } }
+                // The search and the import get the keyboard back from the app.
+                if !w.finds.is_open() { w.making.comes_back() }
             }
             .Wish(.PickRepo) => w.ask_folder(.Settings)
             .Wish(.LinearKeys) => w.open_web(LINEAR_KEYS)

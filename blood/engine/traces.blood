@@ -20,13 +20,15 @@ struct Moves {
     lines: Vec<str>
     /// Files for `icons`, by their names.
     pictures: Vec<(str, Vec<u8>)>
+    /// What was drawn on canvases, by their ids, the newest last.
+    pages: Vec<(str, str)>
     redactor: keys.Redactor
 }
 
 fn Moves.new(boards: data.Workspace, on_way: Map<str, OnWay>, redactor: keys.Redactor) -> Moves {
     let seen: Map<base.Id<base.of.Card>, json.Kept<data.CardMove>> = Map.new()
     for c in boards.cards { if c.value.last_move is .Some(last) { seen.insert(c.value.id, last.clone()) } }
-    let m: Moves = Moves { seen, held: Map.new(), watched: Map.new(), on_way: on_way.clone(), lines: [], pictures: [], redactor: redactor.clone() }
+    let m: Moves = Moves { seen, held: Map.new(), watched: Map.new(), on_way: on_way.clone(), lines: [], pictures: [], pages: [], redactor: redactor.clone() }
     m.note(boards)
     m
 }
@@ -92,7 +94,7 @@ priv fn is_plain(name: str) -> bool {
 }
 
 /// The files the boards need. In small letters, for the disk takes `A.png` and `a.png` for one.
-priv fn needed(boards: data.Workspace) -> Map<str, str> {
+fn needed(boards: data.Workspace) -> Map<str, str> {
     let out: Map<str, str> = Map.new()
     for b in boards.boards {
         for c in b.value.canvases { if is_plain(c.value.id.text) { note(mut out, "canvases/${c.value.id.text}.html") } }

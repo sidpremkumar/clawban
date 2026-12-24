@@ -194,3 +194,24 @@ test "an attached file that no message took for a week goes with its folder, and
         std.test.assert_eq("what stays", left(home)?, [named("1"), named("2"), named("3"), named("4"), named("5")])
     }
 }
+
+test "a copy from before this Clawban had the folder stays, a pasted picture and an attached file, and one from since goes" {
+    provide { std.sys.Host, Plain } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home: str = dir.join("home")?
+        // Nine days ago this Clawban first had the folder. The last one has its file from before that, and its mark from since.
+        for (digit, file, days, marked) in [("0", "plan.pdf", 10i64, 10i64), ("1", "image.png", 10, 10), ("2", "plan.pdf", 8, 8), ("3", "image.png", 8, 8), ("4", "plan.pdf", 10, 8)] {
+            attach(home, named(digit), file)?
+            aged("$home/attachments/${named(digit)}/$file", days)?
+            aged("$home/attachments/${named(digit)}/unsent", marked)?
+        }
+        std.sys.write_text("$home/workspace.json", START)?
+        let now: base.Moment = base.Moment.at(std.sys.Clock.wall())
+        clear_unsent(home, now, false, .Some(now.minus(base.Span.days(9))))
+        std.test.assert_eq("what stays", left(home)?, [named("0"), named("1"), named("4")])
+        for (digit, file) in [("0", "plan.pdf"), ("1", "image.png"), ("4", "plan.pdf")] { assert std.sys.Fs.exists("$home/attachments/${named(digit)}/$file")? && std.sys.Fs.exists("$home/attachments/${named(digit)}/unsent")? }
+        clear_unsent(home, now, false)
+        assert left(home)?.is_empty()
+    }
+}

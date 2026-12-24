@@ -37,6 +37,8 @@ pub enum Msg {
     Sweep { what: screens.board_settings.SweepIn }
     /// The engine had its time to say where link `n` opens.
     Late { n: u64 }
+    /// The search, or what can be brought in.
+    Finds { what: FindsIn }
     /// The user picked these for the chat that asked.
     Files { paths: Vec<str> }
     /// A number key, which answers the question on show.
@@ -70,6 +72,8 @@ pub enum Msg {
     Link { url: str }
     /// A click on a notification.
     Clicked { at: Opens }
+    /// An agent opens a place.
+    Leads { at: data.Place }
     Quit
 }
 
@@ -91,7 +95,7 @@ pub struct Mac {
     notice: str = ""
 }
 
-fn Mac.work(a: Mac) -> recover.Work { recover.Work { chats: a.window.chats.unsent(), cards: a.window.unsent_cards(), inbox: a.window.inbox.screen.unsent(), bridge: a.window.bridge.unsent(), card: a.window.card.unsent(), making: a.window.unsent_making() } }
+fn Mac.work(a: Mac) -> recover.Work { recover.Work { chats: a.window.chats.unsent(), cards: a.window.unsent_cards(), inbox: a.window.inbox.screen.unsent(), bridge: a.window.bridge.unsent(), card: a.window.card.unsent(), missions: a.window.missions.screen.unsent(), making: a.window.unsent_making() } }
 
 fn Mac.restore(mut a: Mac, move back: recover.Start) {
     a.window.chats.bring_back(back.work.chats)
@@ -99,6 +103,7 @@ fn Mac.restore(mut a: Mac, move back: recover.Start) {
     a.window.inbox.screen.bring_back(back.work.inbox)
     a.window.bridge.bring_back(back.work.bridge)
     a.window.card.bring_back(back.work.card)
+    a.window.missions.screen.bring_back(back.work.missions)
     a.window.making.bring_back(back.work.making)
     a.notice = back.notice.clone()
 }
@@ -195,6 +200,9 @@ fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
         .SyncLinear => return a.sync(mut cmds)
         .NewTask => return a.make(false, "", mut cmds)
         .NewBoard => return a.make(true, "", mut cmds)
+        .FindAgent => return a.find_agent(mut cmds)
+        .ImportSession => return a.import_from(a.window.imports_from(), .None, mut cmds)
+        .ImportLinearIssue => return a.import_from(.Linear, .None, mut cmds)
         // The cards that make the screens answer the others.
         _ => {
             a.not_yet("That", mut cmds)
@@ -224,7 +232,7 @@ impl shell.App<Win, Msg> for Mac {
     fn menus(a: Self) -> shell.Menu<Msg> {
         // Of the board on show, so that one has to be linked.
         let linked: bool = a.window.board() is .Some(row) && row.linear
-        let state = MenuState { can_sync_linear: linked && a.window.side.can_sync, has_yard: a.window.may_have_yard(), ..a.menu.clone() }
+        let state = MenuState { can_sync_linear: linked && a.window.side.can_sync, has_rex: a.window.cards.runtime == .Rex, has_yard: a.window.may_have_yard(), ..a.menu.clone() }
         a.window.set_themes(mut state)
         menu_bar(state)
     }
@@ -263,7 +271,7 @@ impl shell.App<Win, Msg> for Mac {
 
     fn update(mut a: Self, msg: Msg, mut cmds: ui.Cmds<Msg>) {
         a.changes += 1
-        let (rests, on) = (a.window.rests, a.window.side.on)
+        let (rests, on, had_prefs) = (a.window.rests, a.window.side.on, a.window.prefs.is_open())
         match msg {
             .Do { it } => a.run(it, mut cmds)
             .System { is } => {
@@ -282,8 +290,7 @@ impl shell.App<Win, Msg> for Mac {
                 a.set_theme()
                 a.tell(std.mem.replace(mut a.notice, ""), mut cmds)
             }
-            // None of them has a button of its own.
-            .Toasts { what } => { let _ = a.toasts.on(what, mut cmds, { what => .Toasts { what } }) }
+            .Toasts { what } => a.on_toast(what, mut cmds)
             // Under Settings no chat is in sight, so files that are picked or dropped then go nowhere.
             .Files { .. } | .Chat { it: .Typed { heard: .Files { .. }, .. } } if a.window.prefs.is_open() || a.window.board_prefs.is_open() => ()
             .Chat { it } => {
@@ -296,7 +303,9 @@ impl shell.App<Win, Msg> for Mac {
             }
             .Model { it } => a.window.choose(it)
             .Files { paths } => {
+                let was = a.window.chats.in_box()
                 a.window.chats.screen.attach(a.window.chats.picks_for, paths)
+                a.window.shows_new(was)
                 a.window.heed_chat(a.window.chats.screen.take())
             }
             .Side { what } => a.on_side(what.clone(), mut cmds)
@@ -318,6 +327,7 @@ impl shell.App<Win, Msg> for Mac {
             .Making { what } => a.on_making(what.clone(), mut cmds)
             .BoardPrefs { what } => a.on_board_prefs(what.clone(), mut cmds)
             .Sweep { what } => a.on_sweep(what.clone(), mut cmds)
+            .Finds { what } => a.on_finds(what, mut cmds)
             .MissionKey { key, mods, down } => a.window.missions.screen.key(key, mods, down)
             .Tray { what } => a.on_tray(what, mut cmds)
             .Quick { it } => a.on_quick(it, mut cmds)
@@ -384,6 +394,7 @@ impl shell.App<Win, Msg> for Mac {
                 a.leave_prefs(mut cmds)
                 a.window.go(at)
             }
+            .Leads { at } => a.leads(at, mut cmds)
             .Quit => {
                 a.leave_prefs(mut cmds)
                 a.window.is_due = true
@@ -400,16 +411,18 @@ impl shell.App<Win, Msg> for Mac {
         a.window.heed_canvases()
         let unopened = a.window.heed_inbox()
         if unopened != "" { a.not_yet(unopened, mut cmds) }
-        // The form for a new board may lead to Settings.
+        // The form for a new board may lead to Settings, and so may the import.
         a.heed_making(mut cmds)
         // So may a board's settings.
         a.open_board_prefs(mut cmds)
         a.heed_board_prefs(mut cmds)
+        a.heed_finds(mut cmds)
         a.open_prefs(mut cmds)
         let undone = a.window.heed_prefs()
         if undone != "" { a.not_yet(undone, mut cmds) }
         // New Session, which may have the keyboard again.
         a.heed_making(mut cmds)
+        if had_prefs && !a.window.prefs.is_open() { a.to_finds(mut cmds) }
         if a.window.arrive() is .Some(toast) { a.show(toast, mut cmds) }
         if a.window.side.on is .Bridge && !(on is .Bridge) { a.show_bridge(mut cmds) }
         let later = a.window.heed_panel()
@@ -435,7 +448,7 @@ impl shell.App<Win, Msg> for Mac {
             .System { is } => .Some(.System { is })
             .Page { slot, it, .. } => .Some(.Page { slot, it: it.clone() })
             // A key that is let go counts wherever it went down.
-            .Key { win: .Main, key, mods, down } => if kit.digit(key, ui.Mods {}).is_some() && (!down || a.window.has_missions()) { .Some(.MissionKey { key, mods, down }) } else { .None }
+            .Key { win: .Main, key, mods, down } => if kit.digit(key, ui.Mods {}).is_some() && (!down || (a.window.is_open && a.window.has_missions())) { .Some(.MissionKey { key, mods, down }) } else { .None }
             .Key { .. } => .None
             .Files { paths, .. } => .Some(.Files { paths: paths.clone() })
             .Folder { path, .. } => .Some(.Folder { path: path.clone() })
@@ -464,6 +477,7 @@ impl shell.App<Win, Msg> for Mac {
             a.window.quick.laid_out(scene)
             return false
         }
+        if kit.types_secret(scene) { a.window.led.has_secret = true }
         let moved = a.window.side.measured(scene)
         if a.window.panel.measured(scene) { moved = true }
         // Those that can have a secret in a field hear of a window without them, too.
@@ -477,8 +491,8 @@ impl shell.App<Win, Msg> for Mac {
         a.window.chats.models.measured(scene, a.window.panel.room_id().child("foot"))
         if a.window.inbox.screen.measured(scene, now_ns) { moved = true }
         if a.window.canvases.measured(scene, now_ns) { moved = true }
-        if !a.window.prefs.is_open() && a.window.making.measured(scene, now_ns) { moved = true }
         if !a.window.prefs.is_open() && a.window.board_prefs.measured(scene, now_ns) { moved = true }
+        if !a.window.prefs.is_open() && (if a.window.finds.is_open() { a.window.finds.measured(scene) } else { a.window.making.measured(scene, now_ns) }) { moved = true }
         for s in mut a.window.prefs.open { if s.measured(scene, now_ns) { moved = true } }
         // The view came to where older entries are to be read.
         let had = a.window.orders.len()
@@ -505,7 +519,7 @@ fn live_frame(host: u64, ev: ui.engine.HostEvent, place: u64) -> u64 needs { ui.
 /// How the saving goes: what was saved last, whether that went well, and whether the user knows.
 priv struct Saving { kept: recover.Keep, seen: u64 = 0, saved: bool = true, told: bool = true }
 
-bundle Screen = { ui.WindowHost, shell.Native, shell.Composers, std.sys.Fs, std.sys.Random }
+bundle Screen = { ui.WindowHost, shell.Native, shell.Composers, std.sys.Fs, std.sys.Random, files.Notes }
 
 /// A turn, with `hand` for what else is taken out of the app.
 priv fn turn(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, hand: |mut Mac|) -> bool needs { Screen } {
@@ -533,7 +547,13 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
         if prefs is .Some(from) { says = a.window.save(held, from) }
     }) {
         if says != "" { l.send(.NotLeft { why: std.mem.replace(mut says, "") }) }
-        for it in link.take() { if it is .Wished { wish } { if gets_out(wish, is_played()) { carry_out(wish) } } else { l.send(.Came { it: it.clone() }) } }
+        for it in link.take() {
+            match it {
+                .Wished { wish: .ComeForward(at) } => l.send(.Leads { at: at.clone() })
+                .Wished { wish } => if gets_out(wish, is_played()) { carry_out(wish) }
+                _ => l.send(.Came { it: it.clone() })
+            }
+        }
         if shell.next_click() is .Some(text) { l.send(.Clicked { at: opened_by(text) }) }
         if shell.next_link() is .Some(url) { l.send(.Link { url }) }
         let now = base.Moment.at(std.sys.Clock.wall())
@@ -633,7 +653,7 @@ priv fn began(word: str) -> (Mac, Saving) needs { recover.Native, std.sys.Host }
 
 /// "guard" and "stopped" are for the app itself, see `recover/guard.blood`.
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, shell.Native, shell.Links, shell.Notices, shell.Room, shell.Waker, shell.Watch, shell.Composers, recover.Native, engine.Codes, std.tasks.PoolTasks, Live } {
+    provide { std.sys.Host, ui.WindowHost, shell.Native, shell.Links, shell.Notices, shell.Room, shell.Waker, shell.Watch, shell.Composers, recover.Native, engine.Codes, std.tasks.PoolTasks, Live, outside.CommonCrypto, store.Attributes } { provide { outside.AppleHashes } { provide { store.FileNotes } {
         // Before anything is opened. Else somebody could speak to the engine in our name.
         if !engine.begins_clean() { return 1 }
         let word = std.sys.Env.arg(0) ?? ""
@@ -647,5 +667,5 @@ pub fn main() -> u8 {
         }
         open_app(word)
         0
-    }
+    } } }
 }

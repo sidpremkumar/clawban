@@ -4,7 +4,7 @@
 #import <QuartzCore/QuartzCore.h>
 #include <stdint.h>
 
-// Exported by Blood 0.0.19 (pkg/ui/mac/ui_abi.h).
+// Exported by Blood 0.0.20 (pkg/ui/mac/ui_abi.h).
 void *blood_mac_nswindow(uint64_t host);
 uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b);
 // 0 once the GPU is done with a window's last frame (token 0).
@@ -19,6 +19,9 @@ bool shell_any_seen(void);
 
 // Ends the loop's wait, so that it looks around again. Works from any thread (app.m).
 void shell_wake(void);
+// Brings the app before all others (tray.m).
+void shell_to_front(void);
+
 // The paths of files, with a NUL behind each.
 static inline NSData *shell_paths(NSArray<NSURL *> *files) {
     NSMutableData *all = [NSMutableData new];

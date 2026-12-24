@@ -58,7 +58,7 @@ priv fn crew_command(mut boards: data.Workspace, command: data.CrewCommand, by: 
         .NotifyUser { .. } => { next = notify_user(boards, command, by)? }
         .SendInbox { board } => { next = send_inbox(boards, board, by, now)? }
         // The messages that wait are the engine's own, and it never asks the rules about them.
-        .SendAgain { .. } => fail no("Only the engine sends messages again.")
+        .SendAgain { .. } | .FromBefore(_) => fail no("Only the engine sends messages again.")
     }
     data.Outcome { answer: data.Answer { made: [], notes: [] }, next }
 }

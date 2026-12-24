@@ -143,14 +143,14 @@ test "the board for today is asked for with what it is to be, and says what came
     assert does(equipped(), "create_due_today_board", r#"{"runtime":"rex","repo":"/tmp/alpha"}"#).asks.is_empty()
 }
 
-test "nobody who is held to a board sets up another one, and the rules' word on a file is passed on" {
+test "nobody who is held to a board sets up another one or has a file read, and the rules' word on a file is passed on" {
     for by in roles(GARDEN) {
         for (tool, args) in [("update_board", r#"{"board":"House","name":"x"}"#), ("set_board_icon", "{\"board\":\"${board_id(HOUSE)}\",\"emoji\":\"🚀\"}"), ("set_board_icon", r#"{"board_id":"House","clear":true}"#)] { assert held(equipped(), tool, args, by).is_no() }
         let own: Did = held(equipped(), "set_board_icon", r#"{"image_path":"/a.png"}"#, by)
-        assert own.asks.len() == 1 && own.asks[0].by == by
+        assert own.asks.is_empty() && own.why == IMAGE_PATH && reason_of(refused(own.why)) == "image_path_interactive_only"
     }
     let no: data.Pretend = data.Pretend { refuses: .Some(data.Refused { why: "Only the user." }) }
-    assert with_engine(equipped(), a_call("set_board_icon", r#"{"image_path":"/a.png"}"#, roles(GARDEN)[0], true), no).why == "Only the user."
+    assert with_engine(equipped(), a_call("set_board_icon", r#"{"board":"Garden","image_path":"/a.png"}"#, .Agent, false), no).why == "Only the user."
 }
 
 test "what goes wrong with the crew of a new board is told, and is no failure" {
@@ -160,4 +160,14 @@ test "what goes wrong with the crew of a new board is told, and is no failure" {
         defer Shared.release_mutex<data.Pretend>(move state)
         provide { data.FakeEngine(state) } { assert a_call("create_board", "{}", .Agent, false).start_crew(world().boards[0])? == words }
     }
+}
+
+test "in a dry run neither the Linear project nor a board of the whole team is made, and a new board's crew isn't said to start" {
+    let project: Did = dried(equipped(), "create_board", r#"{"name":"Beds","kind":"linear","linear_team":"GAR","create_linear_project":{"name":"New beds"}}"#)
+    assert project.asks.len() == 1 && project.words() == "This is a dry run: the Linear project \"New beds\" and the board \"Beds\" for it would have been made, and nothing was."
+    // A board of the user's own is only written down.
+    let engine: data.Pretend = dry_run()
+    engine.answers[0].made = [.Board(n<base.of.Board>(GARDEN))]
+    let own: Did = with_engine(equipped(), a_call("create_board", r#"{"name":"Work","t3_project":"garden","start_mate":true}"#, .Agent, false), engine)
+    assert own.words().starts_with("Created board \"Work\" (personal).") && own.words().ends_with("This is a dry run: a captain and a minion would have been started, and nothing was.")
 }

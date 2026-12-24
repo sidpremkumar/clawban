@@ -145,6 +145,35 @@ test "the app's settings open over a board's and leave them as they were, and a 
     assert r.a.window.orders.len() == had
 }
 
+test "the search and the import take the place of a board's settings unless something changed there, and an agent that leads elsewhere waits" {
+    for other in [Command.FindAgent, .ImportSession, .ImportLinearIssue] {
+        let r = on_board()
+        r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+        r.hear(.Do { it: other })
+        assert r.a.window.finds.is_open()
+        r.hear(.Do { it: .BoardSettings })
+        assert r.a.window.finds.is_open() && !r.a.window.board_prefs.is_open()
+        r.a.window.finds = Finds {}
+        // Nor do they come by themselves once that has closed.
+        r.hear(.Minute)
+        assert !r.a.window.board_prefs.is_open()
+        r.hear(.Do { it: .BoardSettings })
+        assert r.a.window.board_prefs.is_open()
+        r.renames("Pond")
+        r.hear(.Do { it: other })
+        assert !r.a.window.finds.is_open() && r.a.window.board_prefs.is_open() && r.says("Save or cancel the board's settings first.")
+        let cmds = ui.Cmds.new<Msg>()
+        r.a.leads(.Board(number(2)), mut cmds)
+        assert r.a.window.led.to == .Some(.Board(number(2))) && r.a.window.board_prefs.is_open()
+        // Without a change they go, and what was asked for opens.
+        r.on_own(.Close)
+        r.hear(.Do { it: .BoardSettings })
+        assert r.a.window.board_prefs.is_open()
+        r.hear(.Do { it: other })
+        assert r.a.window.finds.is_open() && !r.a.window.board_prefs.is_open()
+    }
+}
+
 test "a list that can't be read is said in the sheet, and Delete asks as the sidebar does" {
     let r = at_board()
     assert r.waits_for(.Projects)

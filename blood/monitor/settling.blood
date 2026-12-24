@@ -59,8 +59,16 @@ priv fn placed(boards: data.Workspace, id: base.Id<base.of.Card>) -> Option<(u64
     .Some((card, board))
 }
 
+/// Whether the card came to where it is before this Clawban began. Then the user settles it, also when its words were changed since.
+priv fn lay_there(boards: data.Workspace, card: data.Card) -> bool {
+    let came: base.Moment = if card.last_move is .Some(last) { last.value.at } else { card.created_at }
+    let is_new: bool = card.agent is .Some(agent) && !boards.is_old(agent.value.started_at)
+    boards.is_old(card.updated_at) || (boards.is_old(came) && !is_new)
+}
+
 priv fn judge(boards: data.Workspace, coordinators: Vec<base.TextId<base.of.Thread>>, id: base.Id<base.of.Card>) -> Verdict {
     let (card, board) = placed(boards, id) ?? { return .Leave }
+    if lay_there(boards, boards.cards[card].value) { return .Leave }
     verdict(boards.cards[card].value, boards.boards[board].value, coordinators)
 }
 

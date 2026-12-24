@@ -103,7 +103,7 @@ test "a command goes to the engine once, and nothing sends it again when the ans
 test "without an engine the boards stay, a line says why, and only the user starts one that was given up" {
     let r = rig()
     r.hear(.Now { at: base.Moment { ms: 0 } })
-    assert r.says("Starting Clawban's engine") && r.a.window.orders == [ToLink.Show([.Boards, .Bridge, .Connections, .Settings])]
+    assert r.says("Starting Clawban's engine") && r.a.window.orders == [ToLink.Show([.Boards, .Bridge, .Connections, .Settings, .Before])]
     // An older engine still has them: that isn't the same as having none.
     r.came(.Apart { why: data.Refused { why: HELD }, gave_up: false })
     assert r.says(HELD) && r.says("Your boards aren't open yet") && !r.says("No board") && !r.says("Try Again")
@@ -202,6 +202,11 @@ test "the sidebar's agents stay folded the next time, and one is marked as read 
 test "an app that a script of ours plays shows no notification, as macOS would ask the user for the permission" {
     let note: data.Wish = .Notify { id: "n", title: "t", text: "t", at: .None, board: .None, sound: false }
     assert gets_out(note, false) && !gets_out(note, true) && gets_out(.Badge(1), true)
+}
+
+test "the app takes the wishes that it can carry out, and says no to the others" {
+    for wish in [data.Wish.ComeForward(.Board(number(2))), .Badge(1), .Clear { ids: [] }, .Play(.Finished)] { assert is_ours(wish) }
+    for wish in [data.Wish.HasApp("made.up"), .Show { what: "https://example.com", app: .None }] { assert !is_ours(wish) }
 }
 
 test "a click on a notification opens the window at its board, also before the first page, and says so when that is gone" {
