@@ -19,7 +19,7 @@ blood/scripts/drive/play.sh mac window /tmp/blood-window     # the app's window 
 blood/scripts/drive/play.sh probe events /tmp/blood-probe    # the harness itself: after a change to it
 ```
 
-Blood is exactly 0.0.19, unpatched. `blood guide list` has its manual, `blood show SYM` any symbol's source.
+Blood is exactly 0.0.20, unpatched. `blood guide list` has its manual, `blood show SYM` any symbol's source.
 
 **At every Blood update**, also play `drive/play.sh windows dialog`, `windows boxes`, `mac menus`, `mac write` and `mac recover`.
 `shell/native/` knows three things about Blood's views that Blood doesn't promise: it hands clicks, the wheel and keys to any view
@@ -50,7 +50,7 @@ blood build ios.host --emit staticlib --target ios-sim-arm64 -o build/libphone.a
 | `files` | nothing | no | Small private files, each replaced whole or not at all: `files.Folder` |
 | `kit` | `base`, `hands`, `ui`, `ui.tokens` | no | The parts screens are made of, and `kit/theme`. `hands` only for its tests |
 | `shell` | `base`, `files`, `kit`, `ui`, `ui.app`, `ui.authority`, `ui.doc`, `ui.tokens` | yes | The main loop and all Objective-C (card 2b makes it) |
-| `mac` | `base`, `chat`, `data`, `engine`, `files`, `hands`, `json`, `keys`, `kit`, `recover`, `screens.board`, `screens.board_settings`, `screens.bridge`, `screens.canvases`, `screens.captain`, `screens.card`, `screens.inbox`, `screens.missions`, `screens.page`, `screens.pick`, `screens.session`, `screens.settings`, `screens.theme`, `screens.tour`, `screens.yard`, `shell`, `sidebar`, `store`, `ui`, `ui.app`, `ui.tokens` | no | The Mac app's entry. `hands` only for its tests |
+| `mac` | `base`, `chat`, `data`, `engine`, `files`, `hands`, `json`, `keys`, `kit`, `outside`, `recover`, `screens.board`, `screens.board_settings`, `screens.bridge`, `screens.canvases`, `screens.captain`, `screens.card`, `screens.inbox`, `screens.missions`, `screens.page`, `screens.pick`, `screens.session`, `screens.settings`, `screens.theme`, `screens.tour`, `screens.yard`, `shell`, `sidebar`, `store`, `ui`, `ui.app`, `ui.tokens` | no | The Mac app's entry. `hands` only for its tests |
 | `recover` | `base`, `files`, `store` | yes | The Mac app after a fault: the guard, the report, what was typed |
 | `board` | `hands`, `kit`, `shell`, `ui` | no | The board screen: plain values in, plain messages out. `hands` only for its tests |
 | `chat` | `base`, `kit`, `ui` | no | The chat screen: a conversation as plain values, its rows, selecting over messages, and the box. `take_skills` gives the open one what a `/` lists |
@@ -76,7 +76,7 @@ blood build ios.host --emit staticlib --target ios-sim-arm64 -o build/libphone.a
 | `mcp` | `base`, `data`, `engine`, `files`, `json`, `outside`, `skills`, `tables` | yes | The MCP server: who calls, which tools they may use, and what in an answer is marked as somebody else's words |
 | `mcp.bridge` | `base`, `data`, `files`, `json`, `outside`, `store` | yes | `clawban-mcp`, a program of its own in `mcp/bridge`: agents' command lines start it, and it passes their calls on to the MCP server |
 | `mcp.server` | `base`, `data`, `engine`, `files`, `mcp`, `outside`, `store` | yes | `clawban-mcp-server`, `mcp` as a program of its own in `mcp/server`: the engine starts it beside itself and keeps it running |
-| `engine` | `base`, `crew`, `data`, `files`, `json`, `keys`, `missions`, `outside`, `rex`, `rules`, `skills`, `store`, `tables` | yes | The one owner of the boards: commands in turn, saves, events, and `engine.sock`. `rules` and `missions` only for its tests |
+| `engine` | `base`, `crew`, `data`, `files`, `json`, `keys`, `linear`, `missions`, `monitor`, `outside`, `rex`, `rules`, `skills`, `store`, `tables` | yes | The one owner of the boards: commands in turn, saves, events, and `engine.sock`. `linear`, `missions`, `monitor` and `rules` only for its tests |
 | `engine.main` | `base`, `crew`, `data`, `engine`, `files`, `github`, `json`, `keys`, `linear`, `mcp`, `missions`, `monitor`, `outside`, `rex`, `rules`, `store`, `t3`, `web`, `work` | yes | `clawban-engine`, the program in the bundle. `main.blood` puts the live parts together; `order.blood` has how it begins, runs and ends, also for the trial program in `scripts/engine/trial`. A development build still reads `$HOME/.t3` and the like, so it refuses the user's own `HOME` and is only started with a throwaway one |
 | `linear` | `base`, `data`, `json`, `outside`, `rules` | no | Linear: the plan of a sync, `linear.Sync`, which fills in `data.SyncRules`, and `linear.Live`, which fills in `outside.Linear`. `rules` only for its tests |
 | `web` | `base`, `outside` | yes | `outside.Web` and `outside.Sockets` through Apple's networking |
@@ -101,10 +101,10 @@ blood build ios.host --emit staticlib --target ios-sim-arm64 -o build/libphone.a
 | `keys` | `files`, `outside` | no | Keys and tokens in `secrets.json`, and taking them out of whatever is logged |
 | `github` | `base`, `data`, `json`, `outside` | no | `outside.GitHub` for real, through the `gh` command, and `outside.Grafana` over its API |
 | `work` | `base`, `data`, `json`, `outside` | yes | `outside.Programs`, `outside.Others` and `outside.Repos` for real: programs on this Mac, the files of other programs, and git, Clove and worktrees |
-| `store` | `base`, `data`, `files`, `json` | no | The data folder: which one, who has it, `workspace.json` and the settings, read with every doubt refused |
+| `store` | `base`, `data`, `files`, `json`, `outside` | no | The data folder: which one, who has it, `workspace.json` and the settings, read with every doubt refused |
 | `engine.rounds` | `base`, `data`, `engine`, `json`, `store` | yes | Test only: an app that kills its engine again and again, for `scripts/engine/check.sh`, and one that says single things to it, for the check of `engine.trial` |
-| `engine.trial` | `base`, `data`, `engine`, `engine.main`, `json`, `linear`, `missions`, `monitor`, `outside`, `rules`, `store` | yes | Test only: `clawban-engine`'s own order with nothing outside, for `scripts/engine/trial/check.py`. Never in the bundle |
-| `store.rounds` | `base`, `data`, `files`, `json`, `store` | no | Test only: `store` as a program, for `scripts/store/check.sh` |
+| `engine.trial` | `base`, `data`, `engine`, `engine.main`, `files`, `json`, `linear`, `missions`, `monitor`, `outside`, `rules`, `store` | yes | Test only: `clawban-engine`'s own order with nothing outside, for `scripts/engine/trial/check.py`. Never in the bundle |
+| `store.rounds` | `base`, `data`, `files`, `json`, `outside`, `store` | no | Test only: `store` as a program, for `scripts/store/check.sh` |
 | `hands` | `ui` | no | Test only: works a screen as someone does with a pointer, a keyboard or a screen reader. `settle`, `says`, `spoken`, `find`, `rect`, `click`, `press`, `timers`, `focuses`. A screen has it in `test_deps`, and its tests write none of that again |
 | `probe` | `ui`, `ui.app` | no | Test only: the window `scripts/drive/cases/probe` checks the harness with |
 | `webtest` | `outside`, `web` | yes | Test only: `scripts/web`, a server on this Mac and the tests of `web` against it |

@@ -22,6 +22,8 @@ pub struct Owner {
     pub trouble: Option<data.Trouble> = .None
     /// The same of the settings.
     settings_trouble: Option<data.Trouble> = .None
+    /// Since when it is known that the data folder's disk takes no notes, see [[store.Held.keep_older]].
+    without_notes: Option<base.Moment> = .None
     /// The data folder, by its path.
     home: str
     /// The same as it is held: everything with it fails once it was moved or replaced.
@@ -69,6 +71,8 @@ pub struct Owner {
     undone: Vec<data.Trouble> = []
     /// Why the Rust app's unsent messages couldn't be taken over.
     left_behind: Option<data.Trouble> = .None
+    /// The newest copy of the files as an older Clawban left them.
+    older: Option<data.OlderCopy> = .None
     /// The notifications of what was settled since `tell_app` looked.
     settled: Vec<str> = []
     /// What the sidebar showed after the last change, to tell whether it shows something else now.
@@ -208,10 +212,11 @@ fn Owner.commit(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.Mom
     let topics: Vec<data.Topic> = changed(o.boards.value, next.value)
     let (before, now): (Vec<data.Trouble>, Vec<data.Trouble>) = (undelivered(o.boards.value), undelivered(next.value))
     for id in done_with(o.boards.value, next.value) { o.settled.push(id.clone()) }
+    let is_shown: bool = waiting(o.boards.value) != waiting(next.value) || o.boards.value.before.is_some() && o.boards.value.before != next.value.before
     o.boards = next
     if o.sidebar_changed() { topics.push(.Boards) }
     let is_forgotten: bool = o.forget_gone()
-    if o.trouble.take().is_some() || before != now || is_forgotten { topics.push(.Health) }
+    if o.trouble.take().is_some() || before != now || is_forgotten || is_shown { topics.push(.Health) }
     o.tell(topics)
     remove_noted(mut o.boards, o.home)
     .None
@@ -276,6 +281,10 @@ priv fn make(home: str, mut kept: json.Kept<data.Workspace>, settings: data.Sett
             if i > 0 || ask.by != .User { fail data.Refused { why: "Only the user sends given-up messages again." } }
             answer = send_again(mut kept.value, board, at)
             made = true
+        } else if command is .Crew(.FromBefore(act)) {
+            if i > 0 || ask.by != .User { fail data.Refused { why: "Only the user says what becomes of what is from before." } }
+            made = true
+            do_with_before(mut kept.value, act, at)?
         } else if i > 0 && is_outside(command) {
             outside.push(command)
         } else {
@@ -283,10 +292,13 @@ priv fn make(home: str, mut kept: json.Kept<data.Workspace>, settings: data.Sett
             // Before the rule has its hands on the boards: nothing says that one that refuses left them alone.
             made = true
             let had: Option<data.Coordinator> = if i == 0 && command is .Crew(.Seat { board, seat, .. }) { seated(kept.value, board, seat).0 } else { .None }
+            let was: Vec<json.Kept<data.Card>> = if i == 0 && ask.by == .User && command is .Card(_) && kept.value.before is .Some(old) && !old.value.unsent.is_empty() { kept.value.cards.clone() } else { [] }
             let came: data.Outcome = apply(mut kept.value, settings, command, if i == 0 { ask.by } else { data.Caller.Clawban }, now)?
             // Its pane would stay, with a token that still speaks for the seat.
             if had is .Some(who) && who.rex.is_some() { after.push(Errand { command: command.clone(), by_user: ask.by == .User, leaver: had }) }
             if command is .Board(.Delete { .. }) { after.push(Errand { command: command.clone(), by_user: ask.by == .User }) }
+            if i == 0 && ask.by == .User && command is .Agent(.Send { thread, .. }) { kept.value.wrote_to(thread) }
+            if !was.is_empty() { kept.value.let_go(was) }
             moves.look(mut kept.value, at)
             for line in came.log { moves.log(at, line) }
             if i == 0 { answer = came.answer }
@@ -527,11 +539,13 @@ pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails 
         .AllPulls | .Pulls(_) => if o.listed(what) is .Some(page) { return page }
         .SearchThreads(_) => return o.found_threads(what)?
         .Settings => return .Settings(o.settings_page())
+        .Before => return .Own(.Before(o.before_page()))
         .Connections => return .Connections(o.connections())
         .Health => {
             let troubles: Vec<data.Trouble> = []
             for trouble in [o.trouble.clone(), o.settings_trouble.clone()] { if trouble is .Some(one) { troubles.push(one.clone()) } }
             if o.left_behind is .Some(trouble) { troubles.push(trouble.clone()) }
+            if o.without_notes is .Some(since) { troubles.push(data.Trouble { since, text: "The disk with your boards can't mark what this Clawban wrote. If another Clawban saves there, or a save is cut off, the next start holds back what is under way and makes a further copy." }) }
             if o.dry_run is .Some(since) { troubles.push(data.Trouble { since, text: "Nothing is done outside, this is a dry run: messages to captains, minions and mission mates aren't sent either." }) }
             for trouble in undelivered(o.boards.value) { troubles.push(trouble.clone()) }
             // In a dry run nobody can start, and one line says so.

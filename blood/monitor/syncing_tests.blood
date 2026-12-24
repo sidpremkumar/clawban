@@ -104,6 +104,18 @@ test "the board of the day is asked for if the user wants it or it is there, fir
     }
 }
 
+test "the board of the day isn't made by itself in the first 24 hours on an older folder, and one that is there is filled" {
+    // Since when this Clawban has the folder, the day of the board there is, and how often it is asked for in 21 seconds.
+    for (since_s, day, times) in [(0i64, "", 0u64), (-86_000, "", 0), (-86_401, "", 1), (0, "1970-01-01", 1)] {
+        let (w, page): (data.Workspace, data.SettingsPage) = (boards([]), data.SettingsPage { settings: data.Settings {} })
+        w.before = .Some(json.keep(data.Before { since: at(since_s) }))
+        if !day.is_empty() { w.boards[0].value.due_today = .Some(json.keep(data.DueToday { day: day.clone() })) }
+        page.settings.due_today.value.auto = true
+        let got: Synced = provide { std.sys.Clock.Test } { sync_through(Night { boards: w.clone(), ends_s: 21, settings: page.clone() }, outside.Known {}, 0) }
+        assert got.told == ["day" for _ in 0..times]
+    }
+}
+
 test "projects to suggest are said when they are others, stay when Linear can't be read, and go with the sign-in" {
     let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night { boards: boards([]), ends_s: 9000 })
     defer Shared.release_mutex<Night>(move night)

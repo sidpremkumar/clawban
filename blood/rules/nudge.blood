@@ -41,7 +41,7 @@ priv fn nudge(mut boards: data.Workspace, b: u64, i: u64, at: base.Moment, mut o
     if !failed && !agent.gave_back() { return }
     let began: Option<base.Moment> = if failed { agent.failed_at } else { agent.last_finished_at }
     let since: base.Moment = began ?? agent.updated_at ?? { return }
-    if at.ms < since.plus(FIRST_NUDGE).ms || at.ms > since.plus(HELD_FOR).ms { return }
+    if boards.is_old(since) || at.ms < since.plus(FIRST_NUDGE).ms || at.ms > since.plus(HELD_FOR).ms { return }
     if boards.boards[b].value.inbox.any({ item => (item.value.resolved_at.is_none() || item.value.created_at.ms >= since.ms) && card_of(item.value) == .Some(card.id) }) { return }
     let .Some(seat) = heard_by(boards, boards.boards[b].value, card, agent) else { return }
     let .Some(next) = next_time(agent.nudge, since, at, NUDGE_AGAIN) else { return }
@@ -65,7 +65,7 @@ priv fn remind(mut boards: data.Workspace, b: u64, i: u64, hours: i64, at: base.
     let card: data.Card = boards.cards[i].value.clone()
     let board: data.Board = boards.boards[b].value.clone()
     let since: base.Moment = turn.since ?? { return }
-    if at.ms < since.plus(base.Span.hours(std.num.max<i64>(hours, 1))).ms || at.ms > since.plus(TOO_OLD).ms { return }
+    if boards.is_old(since) || at.ms < since.plus(base.Span.hours(std.num.max<i64>(hours, 1))).ms || at.ms > since.plus(TOO_OLD).ms { return }
     if turn.held_until is .Some(until) && at.ms <= until.ms { return }
     if board.inbox.any({ item => is_ask(item.value) && card_of(item.value) == .Some(card.id) && (item.value.discussed_at.is_some() || item.value.user_spoke_at.is_some()) }) { return }
     let .Some(kept) = card.agent.clone() else { return }

@@ -182,7 +182,7 @@ fn pull_of(node: std.json.Value, asked: Option<str>) -> Option<data.Pull> {
     .Some(data.Pull {
         added: small_in(node, "additions"), auto_merge: has(node, "autoMergeRequest"), branch: json.text_in(node, "headRefName"), checks: checks_of(node)
         conflicts: match json.text_in(node, "mergeable") ?? "" { "CONFLICTING" => .Some(true), "MERGEABLE" => .Some(false), _ => .None }
-        draft: is_true(node, "isDraft"), head: json.filled(node, "headRefOid"), labels: labels_of(nodes(node, "labels"))
+        created_at: time_in(node, "createdAt"), draft: is_true(node, "isDraft"), head: json.filled(node, "headRefOid"), labels: labels_of(nodes(node, "labels"))
         merged_at: time_in(node, "mergedAt"), number: json.number_in(node, "number")?
         // An entry means that it waits there, whatever the flag says.
         place, queued: is_true(node, "isInMergeQueue") || has(node, "mergeQueueEntry"), removed: small_in(node, "deletions")

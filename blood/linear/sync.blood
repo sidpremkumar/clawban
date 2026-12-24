@@ -85,6 +85,7 @@ priv fn pull(mut boards: data.Workspace, remote: Remote, now: data.Now, mut told
             }
         }
         let card: data.Card = boards.cards[i].value.clone()
+        if card.is_unsent() && boards.keeps_unsent(card.id) { continue }
         let push: data.IssuePush = data.IssuePush { board: remote.board, card: card.id, issue: .None, team: link.value.team_id.clone(), project: link.value.project_id.clone(), sent: card_fields(card, boards.boards[b].value, now.seen) }
         let .Some(own) = card.linear.clone() else {
             if card.pending_archive { gone.push(i) } else if card.dirty {
@@ -308,7 +309,9 @@ priv fn merge(mut boards: data.Workspace, i: u64, b: u64, issue: data.Issue, mut
         card.parent_identifier = issue.parent.clone()
         card.parent_card_id = .None
     }
-    merge_milestone(mut card, mut link.value, issue.link.milestone_id, issue.milestone_known, mut push, look)
+    // It was so before the first start, so it waits like the card's other changes.
+    let is_held: bool = boards.keeps_unsent(card.id)
+    merge_milestone(mut card, mut link.value, issue.link.milestone_id, issue.milestone_known, is_held, mut push, look)
 
     let is_settled: bool = is_empty(push.change)
     if is_settled {
@@ -342,7 +345,9 @@ priv fn take_over(mut boards: data.Workspace, i: u64, b: u64, take: data.IssueCh
             if columns[to].value.id != card.column_id {
                 let from: str = "?"
                 for column in columns[..] { if column.value.id == card.column_id { from = column.value.name.clone() } }
-                card.last_move = .Some(json.keep(data.CardMove { at: seen.at, by: MOVED, from, to: columns[to].value.name.clone() }))
+                // From before the first start it is old, and nothing follows from it.
+                let moved_at: base.Moment = if at is .Some(then) && boards.is_old(then) { then } else { seen.at }
+                card.last_move = .Some(json.keep(data.CardMove { at: moved_at, by: MOVED, from, to: columns[to].value.name.clone() }))
                 card.sort_order = top(boards, columns[to].value.id)
                 card.column_id = columns[to].value.id
             }
@@ -368,12 +373,12 @@ priv fn synced_with(card: data.Card, look: Look) -> Option<str> {
 }
 
 /// Sends the card's milestone, or takes over the one Linear has.
-priv fn merge_milestone(mut card: data.Card, mut link: data.IssueLink, reported: Option<base.TextId<base.of.LinearMilestone>>, is_said: bool, mut push: data.IssuePush, look: Look) {
+priv fn merge_milestone(mut card: data.Card, mut link: data.IssueLink, reported: Option<base.TextId<base.of.LinearMilestone>>, is_said: bool, is_held: bool, mut push: data.IssuePush, look: Look) {
     let ours: Option<str> = milestone_for(card, look)
     if !is_said || reported == link.milestone_id {
         if ours is .Some(to) {
             let known: str = if link.milestone_id is .Some(m) { m.text.clone() } else { "" }
-            if to != known { push.change.milestone = milestone_id(to) }
+            if to != known && !is_held { push.change.milestone = milestone_id(to) }
         }
         return
     }
