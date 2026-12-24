@@ -35,8 +35,8 @@ test "the list switches the chat: a mission's, an agent's, the message board's, 
     let r = in_yard()
     // The panel beside the board was left on the minion: the yard has no tabs.
     r.a.window.panel.left.tab = .Minion
-    r.missions(1, screens.missions.made_up_missions())
-    let id = screens.missions.made_up_missions().missions[0].mission.id
+    r.missions(1, samples.missions())
+    let id = samples.missions().missions[0].mission.id
     let _ = r.commands()
     r.yards(.Mission(id))
     let sent = r.commands()
@@ -52,7 +52,7 @@ test "the list switches the chat: a mission's, an agent's, the message board's, 
 
 test "a mission that is over leaves the board's chat" {
     let r = in_yard()
-    let page = screens.missions.made_up_missions()
+    let page = samples.missions()
     let id = page.missions[0].mission.id
     r.missions(1, page)
     r.yards(.Mission(id))
@@ -231,8 +231,8 @@ test "an open list closes when the yard opens, and the board's tools are there a
 test "the board's toolbar opens the yard and closes it, and counts what waits there" {
     let r = beside_yard()
     assert r.a.window.reads.contains(.Missions(number(1)))
-    let page = screens.missions.made_up_missions()
-    page.missions = [screens.missions.made_up_plan()]
+    let page = samples.missions()
+    page.missions = [samples.plan()]
     r.missions(1, page)
     r.press("Shipping Yard · 1")
     assert r.is_yard(1)
