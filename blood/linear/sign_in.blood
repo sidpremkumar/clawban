@@ -140,7 +140,7 @@ priv fn access(state: Shared<std.sync.Mutex<SignedIn>>, rejected: str) -> str ne
         let .Some(old) = tokens.refresh_token.clone() else { fail expired() }
         let new: Tokens = granted([("grant_type", "refresh_token"), ("refresh_token", old.clone()), ("client_id", tokens.client_id.clone()), ("resource", RESOURCE)], tokens.client_id) catch { why => match why.fault {
             .Refused => fail expired()
-            .DryRun => fail failed(.DryRun, "The Linear sign-in has run out, and a dry run doesn't renew it. Start Clawban once without the dry run.")
+            .DryRun => fail failed(.DryRun, "The Linear sign-in has run out and isn't renewed now. ${why.why}")
             // Not `TimedOut`: that would say that nobody knows about the change this token was for.
             .TimedOut => fail failed(.Unreachable, "Linear's sign-in server took too long to answer.")
             _ => fail why

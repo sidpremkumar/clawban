@@ -163,7 +163,7 @@ fn went(play: World, sql: str, thread_id: str, what: outside.AgentAct) -> Went
     let got: Option<outside.Failed> = .None
     let kept: Option<str> = .None
     provide { std.sys.Random.Fixed, outside.FakeSystem(system) } { provide { MadeUp(world) } {
-        let done = if play.dry { provide { outside.DryRun } { try act(folder, thread(thread_id), what, play.by_user) } } else { try act(folder, thread(thread_id), what, play.by_user) }
+        let done = if play.dry { provide { outside.DryRun(.Dry) } { try act(folder, thread(thread_id), what, play.by_user) } } else { try act(folder, thread(thread_id), what, play.by_user) }
         if done is .Err(why) { got = .Some(why.clone()) }
         if (try outside.Secrets.get(outside.T3_TOKEN)).ok() is .Some(.Some(secret)) { kept = .Some(secret.expose()) }
     } }

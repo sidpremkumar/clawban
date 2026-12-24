@@ -216,7 +216,7 @@ priv fn Owner.sort_out(o: Owner, mut boards: data.Workspace, at: base.Moment) ne
 
 /// What goes out now. It is noted in the file before, so that the next engine knows of it. When that fails nothing goes.
 pub fn Owner.due(mut o: Owner, at: base.Moment) -> Vec<Message> needs { Rules, Saves } {
-    if at.ms < o.not_before.ms { return [] }
+    if o.is_quiet || at.ms < o.not_before.ms { return [] }
     let next: json.Kept<data.Workspace> = o.boards.clone()
     o.sort_out(mut next.value, at)
     let (out, before): (Vec<Message>, Vec<(str, OnWay)>) = ([], [])
@@ -311,6 +311,7 @@ priv fn Owner.after_hold(o: Owner, l: data.Letter, too_old: base.Moment) -> base
 
 /// When `due` has something next, be it to send or to give up.
 pub fn Owner.next_due(o: Owner) -> Option<base.Moment> {
+    if o.is_quiet { return .None }
     let boards: data.Workspace = o.boards.value.clone()
     let (first, next): (Vec<u64>, Option<base.Moment>) = (first_in_line(boards.outbox), .None)
     for i in 0..boards.outbox.len() {

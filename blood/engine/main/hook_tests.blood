@@ -1,7 +1,7 @@
 namespace engine.main
 
 test "the folder the hook is told to write to is the one its states are read from, and it, the prompts and the tokens are this user's alone" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, files.NoNotes } {
         let dir = std.r#test.TempDir.with_prefix("hook")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let place: store.Place = store.Place.new(dir.join("data")?)?

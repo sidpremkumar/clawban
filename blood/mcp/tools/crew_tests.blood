@@ -107,6 +107,9 @@ test "in a dry run nobody is said to be started, seated in a new session or told
     let minion: Did = dried(w, "tell_minion", r#"{"message":"x"}"#, captain)
     assert minion.words() == "This is a dry run: the message would have been sent to the minion of \"Garden\", and nothing was." && minion.at("thread_id") == "t-minion"
     assert dried(w, "tell_mission_mate", r#"{"mission":"spring","text":"x"}"#, captain).words() == "Kept on the message board. This is a dry run: the mate of \"Spring\" would have been told, and nothing was."
+    // It still waits for the user's answer in its own chat.
+    let told: str = dried(w, "notify_user", r#"{"message":"x"}"#, captain).words()
+    assert told.starts_with("This is a dry run: the user would have been notified, and nothing was.") && !told.contains("Notified the user") && told.contains("AskUserQuestion")
     let post: Did = dried(w, "post_to_board", r#"{"text":"x"}"#, mate)
     assert post.words() == "Posted to the board. This is a dry run: the board's captain would have been told, and nothing was." && post.at("delivered") == "false"
     let asked: Did = asks(w, r#"{"board":"garden","question":"Hi?"}"#, [], .Agent, "t-review", dry_run())

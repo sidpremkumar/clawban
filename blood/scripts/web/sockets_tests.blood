@@ -133,7 +133,7 @@ test "closing a socket wakes the task that waits for it, and the server sees it 
 test "in a dry run a socket opens and hears, and says only what reads" {
     let fake: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System {})
     defer Shared.release_mutex<outside.System>(move fake)
-    provide { std.sys.Host, Sys, Trusting, outside.FakeSystem(fake) } { provide { web.AppleSockets } { provide { outside.DryRun } {
+    provide { std.sys.Host, Sys, Trusting, outside.FakeSystem(fake) } { provide { web.AppleSockets } { provide { outside.DryRun(.Dry) } {
         with_server<std.tasks.NoError> { ports =>
             let socket = outside.Sockets.open("ws://127.0.0.1:${ports.plain}/ws", []) catch { outside.Failed { .. } => { assert false; return } }
             assert (try outside.Sockets.send(socket, "a change", false)).is_err()

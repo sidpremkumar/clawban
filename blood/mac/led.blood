@@ -5,28 +5,61 @@ namespace mac
 /// The name of the button of the toast.
 priv const GO: str = "led"
 
+/// How long until it is looked again whether the window was laid out.
+const LAID: std.time.Duration = std.time.millis(15)
+
 struct Led {
+    /// Where an agent leads the user once the window is laid out as it is now, for only then it is known whether a sheet is open.
+    next: Option<data.Place> = .None
     /// Where an agent wanted to lead the user, while they were busy.
     to: Option<data.Place> = .None
     /// Whether the user was in a field for a secret since they last went elsewhere: going elsewhere would drop it.
     has_secret: bool = false
+    /// Where the user was when `next` came, and whether they went on their way elsewhere since, as with a notification.
+    from: sidebar.On = .Nothing
+    card: Option<base.Id<base.of.Card>> = .None
+    went: bool = false
 }
 
-/// The window comes to the front. While the user is in Clawban already, a sheet or Settings are open, a secret is typed or the pull request
-/// in sight has unsent words, it stays where it is and says that there is something to see.
+/// The window comes to the front. While the user is in Clawban already, a sheet is open, a secret is typed or the pull request in sight has
+/// unsent words, it stays where it is and says that there is something to see.
 fn Mac.leads(mut a: Mac, at: data.Place, mut cmds: ui.Cmds<Msg>) {
     let is_here: bool = a.window.is_front && a.open && a.window.is_seen || a.window.quick.on
     if !is_here {
         a.reopen()
         a.asks.push(.Lead)
     }
-    let writes: bool = a.window.side.on is .Pulls && a.window.pulls.has_draft()
-    if is_here || writes || a.window.led.has_secret || a.window.prefs.is_open() || a.window.making.is_open() || a.window.finds.is_open() || a.window.board_prefs.is_open() || a.window.card.sheets.shown().is_some() {
-        a.window.led.to = .Some(at.clone())
-        a.show(kit.Toast { mood: .Info, title: "An agent wants to show you something.", actions: [kit.ToastAction { name: GO, label: "Show" }], key: GO, stays: true }, mut cmds)
+    if is_here { return a.waits_for_press(at, mut cmds) }
+    a.window.led.next = .Some(at.clone())
+    a.window.led.from = a.window.side.on
+    a.window.led.card = a.window.card.on
+    a.window.led.went = false
+    cmds.after(LAID, .Led)
+}
+
+/// Whether the user went elsewhere since `next` came, in whatever way: `heads` hears of most, and the rest shows in where they are.
+priv fn Window.went_on(w: Window) -> bool { w.led.went || !(w.led.from is .Nothing) && (w.side.on != w.led.from || w.card.on != w.led.card) }
+
+priv fn Window.is_at(w: Window, at: data.Place) -> bool { match at { .Board(id) => w.side.on == .Board(id), .Card(id) => w.card.on == .Some(id), _ => false } }
+
+/// Goes there if nothing is in the way and the user didn't go elsewhere meanwhile. A window that is closed, minimised or behind another isn't laid out, so the place waits until somebody
+/// sees it.
+fn Mac.led(mut a: Mac, was_laid: bool, mut cmds: ui.Cmds<Msg>) {
+    let .Some(at) = a.window.led.next.clone() else { return }
+    if !was_laid {
+        if a.open && a.window.is_seen { cmds.after(LAID, .Led) }
         return
     }
-    a.window.go(Opens { at: .Some(at.clone()) })
+    a.window.led.next = .None
+    let went = a.window.went_on()
+    if went && a.window.is_at(at) { return }
+    let writes: bool = a.window.side.on is .Pulls && a.window.pulls.has_draft()
+    if went || writes || a.window.led.has_secret || a.window.sheets > 0 { a.waits_for_press(at, mut cmds) } else { a.window.go(Opens { at: .Some(at.clone()) }) }
+}
+
+priv fn Mac.waits_for_press(mut a: Mac, at: data.Place, mut cmds: ui.Cmds<Msg>) {
+    a.window.led.to = .Some(at.clone())
+    a.show(kit.Toast { mood: .Info, title: "An agent wants to show you something.", actions: [kit.ToastAction { name: GO, label: "Show" }], key: GO, stays: true }, mut cmds)
 }
 
 /// The user pressed that button.

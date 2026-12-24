@@ -32,8 +32,9 @@ ABOUT = {
     "frame": ("scripts/frame_test.sh", "shell"),
     "drop": ("scripts/drop_test.sh", "shell"),
     "box": ("scripts/drive", "shell"),
+    "pack": ("pack", "scripts/pack"),
 }
-# The steps that run scripts/STEP/check.sh, and the programs that each of them starts.
+# The steps that run scripts/STEP/check.sh as `pack` does, and the programs that each of them starts.
 PROGRAMS = {"build": ("mac",), "engine": ("engine.rounds", "engine.trial"), "mcp": ("engine.rounds", "engine.trial", "mcp.server", "mcp.bridge")}
 # The most lines of product in all, without the proofs, whatever the steps may take (PLAN.md).
 MOST = 97_000
@@ -136,6 +137,12 @@ def split_deps(text):
     return (names(text[start.end():end]), names(text[:start.start()] + text[end:])) if start else ([], names(text))
 
 
+def unseen_sheet(text):
+    """Whether a file covers what is under it without one of kit's sheets."""
+    return bool(re.search(r"\bdescribe_dialog\(|\bui\.kit\.(dialog|drawer)\(", text)
+                or re.search(r"\bblocks_input: (?!false)", text) and not re.search(r"\bkit\.(plain_)?sheet\(", text))
+
+
 def deps():
     table, bad = allowed(), []
     if not table:
@@ -159,6 +166,9 @@ def deps():
     own = tuple(f"{name}/" for name in table)
     bad += [f"{f}: draw see-through colours with Theme.laid, not scale_alpha" for f in files()
             if f.startswith(own) and f.endswith(".blood") and "scale_alpha(" in (ROOT / f).read_text()]
+    # The window asks `kit.sheets` whether a sheet is open, before an agent or a key takes the user elsewhere.
+    bad += [f"{f}: draw what covers the window with kit.sheet or kit.plain_sheet, or kit.sheets misses it" for f in files()
+            if f.startswith(own) and f.endswith(".blood") and not f.startswith("kit/") and not is_test(f) and unseen_sheet((ROOT / f).read_text())]
     bad += [f"{f}: only ios/host.blood and tests may name the made-up engine" for f in files()
             if re.fullmatch(r"ios/(?!host|made_up).*(?<!_tests)\.blood", f) and "made_up." in (ROOT / f).read_text()]
     return bad

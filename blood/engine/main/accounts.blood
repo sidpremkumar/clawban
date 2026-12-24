@@ -75,3 +75,28 @@ priv fn by_whom(whose: Result<str, outside.Failed>) -> (data.ServiceState, str) 
         .Err(why) => (if why.fault == .NotReady { .NeedsSetup } else { .Refused }, why.why.clone())
     }
 }
+
+/// `outside.Accounts`, and what can't be read now of the agents' tokens is said under Rex: without them its agents can't use Clawban's tools.
+layer WithTokens(tokens: Shared<std.sync.Mutex<engine.Tokens>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>): outside.Accounts needs { outside.Accounts, std.sys.Fs, files.Notes } {
+    fn stands(service: data.Service) -> data.ServiceRow {
+        let row: data.ServiceRow = outside.Accounts.stands(service)
+        if service == .Rex { troubled(row, trouble_in(tokens, secrets)) } else { row }
+    }
+    fn needs() -> outside.Needs {
+        let (all, trouble): (outside.Needs, str) = (outside.Accounts.needs(), trouble_in(tokens, secrets))
+        if trouble != "" { all.rows.push(data.NeedRow { name: "Agents' tokens", state: .Warning, says: trouble.clone() }) }
+        outside.Needs { rex: troubled(all.rex, trouble), rows: all.rows }
+    }
+    ..
+}
+
+/// What else is wrong with Rex is said first.
+priv fn troubled(row: data.ServiceRow, trouble: str) -> data.ServiceRow {
+    if trouble == "" || row.state != .Works { row.clone() } else { data.ServiceRow { state: .NeedsSetup, says: trouble.clone(), ..row.clone() } }
+}
+
+/// The first thing that can't be read, or "".
+priv fn trouble_in(tokens: Shared<std.sync.Mutex<engine.Tokens>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>) -> str needs { std.sys.Fs, files.Notes } {
+    let all: Vec<data.Refused> = Shared.with_mutex(tokens) { mut t => { Shared.with_mutex(secrets) { mut r => t.look_again(mut r) }; t.troubles() } }
+    if all.is_empty() { "" } else { all[0].why.clone() }
+}

@@ -102,7 +102,7 @@ test "in a dry run only what reads reaches the server" {
     let fake: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System {})
     defer Shared.release_mutex<outside.System>(move fake)
     // The fake stands for programs and the Mac, which the gate wants too.
-    provide { std.sys.Host, Sys, Trusting, outside.FakeSystem(fake) } { provide { web.Names.Live, web.Apple } { provide { outside.DryRun } {
+    provide { std.sys.Host, Sys, Trusting, outside.FakeSystem(fake) } { provide { web.Names.Live, web.Apple } { provide { outside.DryRun(.Dry) } {
         with_server<std.tasks.NoError> { ports =>
             let url = "https://localhost:${ports.good}/echo?key=dry"
             assert outcome(post(url, "a change")) == "This is a dry run, so Clawban didn't send a request."
