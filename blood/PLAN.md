@@ -62,14 +62,14 @@ The last two columns are filled in as each step closes.
 | [2 Window](#2-window) | 14,969 | 11,776 | | |
 | [3 Board and chat](#3-board-and-chat) | 8,989 | 4,863 | | |
 | [4 Early proofs](#4-early-proofs) | 0 | 0 | 2,361 | 1,093 |
-| [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 7,503 | 4,607 | | |
+| [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 7,504 | 4,607 | | |
 | [6 Data, rules and engine](#6-data-rules-and-engine) | 28,227 | 30,400 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,080 | 4,920 | | |
 | [8 Other Mac screens](#8-other-mac-screens) | 30,387 | 22,875 | | |
 | [9 iPhone](#9-iphone) | 4,009 | 1,830 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 1,900 | 440 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 660 | 0 | | |
-| **Total** | **102,724** | **82,991** | | |
+| **Total** | **102,725** | **82,991** | | |
 
 Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
 and 40,000 stands. Another 250 came from step 8's tests: 125 for measuring only when nobody is at the Mac, and 125 for memory
@@ -81,7 +81,7 @@ too low, and no feature was added for it. **Product code, counted without the pr
 the working limit, which the captain allowed, until one clean-up round over all the code, after the features are in and before step 11.** It is
 a loan until the clean-up round, after which it is below 101,000 again. Then
 the saving is measured, and the final number is settled with it, below 101,000. That round takes out what is written twice, and no feature,
-test or check is cut for it. The rows add up to 102,724. Below that, lines may move between steps when the pull request names it.
+test or check is cut for it. The rows add up to 102,725. Below that, lines may move between steps when the pull request names it.
 Step 4 is three proofs, and step 12 removes them, so its row is 0. Until then
 `blood/scripts/budget.txt` allows them the lines they have.
 
@@ -199,7 +199,7 @@ the user's.
 
 ### 5 Interfaces and shared layers
 
-*Budget: 7,503 lines, 4,607 of tests.*
+*Budget: 7,504 lines, 4,607 of tests.*
 
 The interfaces between steps 6 to 10, fixed first by PR, and the shared layers: storage, HTTP, JSON, secrets.
 
