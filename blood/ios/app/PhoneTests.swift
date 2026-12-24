@@ -373,6 +373,20 @@ final class PhoneTests: XCTestCase {
         XCTAssertEqual(said("pressed "), ["pressed true,true,true"])
     }
 
+    /// The user leaves for a moment and comes back with text of the normal size.
+    func testAnOpenPageFollowsTheTextSizeBackToNormal() {
+        open("-press", "-smaller", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL")
+        app.buttons["Canvas"].tap()
+        let wide = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'wide '")).firstMatch
+        XCTAssertTrue(wide.waitForExistence(timeout: 10))
+        let all = "wide \(Int(app.webViews.firstMatch.frame.width))"
+        let narrower = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label != %@", all), object: wide)
+        XCTAssertEqual(XCTWaiter.wait(for: [narrower], timeout: 10), .completed, "in large text it is laid out narrower")
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(wide.wait(for: \.label, toEqual: all, timeout: 10), wide.label)
+    }
+
     /// On its side the phone shows it beside the chat.
     func testOnItsSideTheCanvasIsBesideTheChat() {
         open()

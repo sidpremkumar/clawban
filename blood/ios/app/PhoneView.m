@@ -401,6 +401,7 @@ static BOOL called(void (^call)(void)) {
     for (NSArray *one in missed) [self page:[one[0] unsignedIntValue] did:[one[1] intValue] text:one[2]];
 #if DEBUG
     if (asked(@"-fault")) [self ran:^(uint64_t h) { phone_typed(h, NULL, 1, 0); }];
+    if (asked(@"-smaller")) self.traitOverrides.preferredContentSizeCategory = UIContentSizeCategoryLarge;
 #endif
 }
 

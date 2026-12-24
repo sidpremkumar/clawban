@@ -22,7 +22,7 @@ static NSString *const HEARS = @"(async () => {"
     "} })()";
 static NSString *const FITS = @"(async () => { for (;;) {"
     "let wide; try { wide = await webkit.messageHandlers.fits.postMessage(''); } catch { return; }"
-    "if (wide) document.querySelector('meta[name=viewport]')?.setAttribute('content', wide);"
+    "document.querySelector('meta[name=viewport]')?.setAttribute('content', wide);"
     "webkit.messageHandlers.ours.postMessage(Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0));"
     "} })()";
 
@@ -162,11 +162,12 @@ static WKWebViewConfiguration *lockedDown(void) {
 
 #if DEBUG
 // For the UI tests: the page says whether the user pressed something and whether it may copy, as it is told of the board, right after
-// that, as it is turned, and at a press. It copies nothing.
+// that, as it is turned, and at a press. It copies nothing. It also says how wide it is laid out.
 static NSString *const ASKS = @"<script>{ const say = when => { const p = document.createElement('p'), it = navigator.userActivation;"
     "p.textContent = when + [it.isActive, it.hasBeenActive, document.queryCommandEnabled('copy')].join(); document.body.prepend(p); };"
     "window.__clawbanBoard = () => { say('told '); setTimeout(() => say('after ')); };"
-    "addEventListener('resize', () => setTimeout(() => say('turned '), 200));"
+    "const wide = document.createElement('p'), lays = () => { wide.textContent = 'wide ' + innerWidth; }; document.body.prepend(wide); lays();"
+    "addEventListener('resize', () => { lays(); setTimeout(() => say('turned '), 200); });"
     "const press = document.createElement('button'); press.textContent = 'Press'; press.onclick = () => say('pressed '); document.body.prepend(press); }</script>";
 #endif
 
@@ -201,9 +202,10 @@ static NSString *const ASKS = @"<script>{ const say = when => { const p = docume
     if (other && _loaded) [self fit];
 }
 
-/// Larger text gets shorter lines, not a page that is cut off at the right, as `pageZoom` would leave it.
+/// Larger text gets shorter lines, not a page that is cut off at the right, as `pageZoom` would leave it. At its own size again the page is
+/// told so too.
 - (void)fit {
-    [_fits say:_zoom == 1 ? @"" : [NSString stringWithFormat:@"width=%.0f, initial-scale=%.3f", floor(_web.frame.size.width / _zoom), _zoom]];
+    [_fits say:_zoom == 1 ? @"width=device-width, initial-scale=1" : [NSString stringWithFormat:@"width=%.0f, initial-scale=%.3f", floor(_web.frame.size.width / _zoom), _zoom]];
 }
 
 - (void)tell:(NSString *)name json:(NSString *)json {
