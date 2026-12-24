@@ -1,9 +1,12 @@
-/// An item's full message: its Markdown laid out for the tab and for the tray, and what is done in it.
+/// An item's full message: its Markdown laid out for the tab and for the tray, what is selected and done in it, and the page that was drawn
+/// for it. The words on the message board are laid out here too, as they are, so that they can be selected the same way.
 namespace screens.inbox
 
 /// What is around the words of an item, on both sides together: the well's room and its border.
 priv const AROUND: f32 = 22.0
 priv const NARROWEST: f32 = 80.0
+/// How far a hand moves that only presses.
+priv const STILL: f32 = 3.0
 
 /// One that is open, as wide as it is there.
 struct Told { key: str, in_tray: bool, text: str, wide: f32, zoom: f32, laid: kit.text.Laid }
@@ -14,6 +17,16 @@ pub enum ToldIn {
     Copy { pane: u32 }
     /// Code that is wider than its room.
     Slide { x: f32, y: f32, by: f32 }
+    /// The pointer on the words. Until it goes up they have it, wherever it is.
+    Down { x: f32, y: f32, clicks: u32, extend: bool }
+    Move { x: f32, y: f32 }
+    Up { x: f32, y: f32 }
+    Lost
+    /// ⌘C and ⌘A.
+    CopyChosen
+    All
+    Focus
+    Blur
 }
 
 /// What there is to read beside the summary, if anything.
@@ -22,18 +35,32 @@ fn detail_of(item: data.InboxItem) -> str {
     if detail == item.summary || detail == data.without_tag(item.summary) { "" } else { detail }
 }
 
-fn Inbox.is_open(s: Inbox, row: data.InboxRow) -> bool { detail_of(row.item) != "" && s.sent.draft(item_key(row), row.item.id.text) is .Some(it) && it.more }
+/// The page a mate drew for the item `key`.
+fn drawn_for(rows: [data.InboxRow], key: str) -> Option<str> {
+    for row in rows { if row.item.resolved_at.is_none() && is_drawn(row) && item_key(row) == key { return row.item.html.clone() } }
+    .None
+}
+priv fn is_drawn(row: data.InboxRow) -> bool { row.item.html is .Some(html) && !html.trim_view().is_empty() }
+fn has_more(row: data.InboxRow) -> bool { detail_of(row.item) != "" || is_drawn(row) }
+
+fn Inbox.is_open(s: Inbox, row: data.InboxRow) -> bool { has_more(row) && s.sent.draft(item_key(row), row.item.id.text) is .Some(it) && it.more }
 
 priv fn room_in(all: f32, side: f32) -> f32 { if all <= 0.0 { 0.0 } else { std.num.max(std.num.min(all - 2.0 * side, READABLE) - AROUND, NARROWEST) } }
 
 /// Lays out the messages that are open, once for each width. The window calls it before it draws, with the width of the tab and of the
 /// tray, or 0 for the one that isn't on show.
-pub fn Inbox.prepare(mut s: Inbox, tab: f32, tray: f32, t: kit.Theme, measure: |str, ui.Font| -> f32) {
+pub fn Inbox.prepare(mut s: Inbox, tab: f32, tray: f32, t: kit.Theme, measure: |str, ui.Font| -> f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {
     s.wide = tab
     s.in_tab = room_in(tab, SIDE)
     s.in_tray = room_in(tray, TRAY_SIDE)
-    let (zoom, out): (f32, Vec<Told>) = (t.zoom.factor(), [])
-    let open: Vec<(str, str)> = [(item_key(row), detail_of(row.item)) for row in s.rows if row.item.resolved_at.is_none() && s.is_open(row)]
+    s.lay_told(t.zoom.factor(), measure)
+    s.settle(t.zoom.factor(), stops)
+    s.show_pages()
+}
+
+priv fn Inbox.lay_told(mut s: Inbox, zoom: f32, measure: |str, ui.Font| -> f32) {
+    let out: Vec<Told> = s.lay_crew(zoom, measure)
+    let open: Vec<(str, str)> = [(item_key(row), detail_of(row.item)) for row in s.rows if row.item.resolved_at.is_none() && s.is_open(row) && detail_of(row.item) != ""]
     for (key, text) in open {
         for (in_tray, wide) in [(false, s.in_tab), (true, s.in_tray)] {
             if wide <= 0.0 { continue }
@@ -42,10 +69,63 @@ pub fn Inbox.prepare(mut s: Inbox, tab: f32, tray: f32, t: kit.Theme, measure: |
                 continue
             }
             let laid = kit.text.lay_message(kit.text.parse_blocks(text), wide, zoom, kit.text.LinkIndex {}, { words, font => s.sizes.of(words, font, measure) })
+            if s.chosen_in == (key.clone(), in_tray) { s.is_stale = true }
             out.push(Told { key: key.clone(), in_tray, text: text.clone(), wide, zoom, laid: move laid })
         }
     }
     s.told = move out
+}
+
+/// The words of the messages in sight, and of the one that something is selected in.
+priv fn Inbox.lay_crew(mut s: Inbox, zoom: f32, measure: |str, ui.Font| -> f32) -> Vec<Told> {
+    let out: Vec<Told> = []
+    if s.wide <= 0.0 || !s.shows_crew() { return out }
+    let (wide, shown): (f32, ui.ListAt) = (std.num.max(s.crew_room() - AROUND, NARROWEST), s.crew.scroll.shown())
+    for line in 0..s.crew.scroll.len() {
+        let .Some(one) = s.crew.at_line(line) else { continue }
+        let key = message_key(one)
+        if (line < shown.first || line >= shown.end) && s.chosen_in.0 != key { continue }
+        if s.told.view_of().find_index({ it => it.key == key && it.text == one.text && it.wide == wide && it.zoom == zoom }) is .Some(i) {
+            if s.told.try_remove(i) is .Some(it) { out.push(move it) }
+            continue
+        }
+        let laid = kit.text.Laid {}
+        laid.add([kit.text.Span { text: one.text.clone() }], kit.text.Spot { width: wide }, zoom, "\n", { words, font => s.sizes.of(words, font, measure) })
+        if s.chosen_in.0 == key { s.is_stale = true }
+        out.push(Told { key, in_tray: false, text: one.text.clone(), wide, zoom, laid: move laid })
+    }
+    out
+}
+fn message_key(one: data.CrewMessage) -> str { "message-${one.id.text()}" }
+
+/// Looks up what was pressed, and gives out what is to be copied and said.
+priv fn Inbox.settle(mut s: Inbox, zoom: f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {
+    if s.chosen.of == 0 { return }
+    let .Some(i) = s.told_at(s.chosen_in.0, s.chosen_in.1) else { return s.choose_none() }
+    if std.mem.replace(mut s.is_stale, false) { s.chosen.place(s.told[i].laid, zoom, stops) }
+    let _ = s.chosen.settle(s.told[i].laid, zoom, stops)
+    if s.chosen.take_copied() is .Some(text) { s.outs.push(.Copy { text }) }
+    if s.chosen.take_said() is .Some(text) { s.outs.push(.Say { text }) }
+}
+
+priv fn Inbox.choose_none(mut s: Inbox) {
+    s.chosen.clear()
+    s.on_link = .None
+}
+
+fn Inbox.told_at(s: Inbox, key: str, in_tray: bool) -> Option<u64> { s.told.view_of().find_index({ it => it.key == key && it.in_tray == in_tray }) }
+
+/// Puts the pages of the items in the window that are open where they can be seen.
+priv fn Inbox.show_pages(mut s: Inbox) {
+    let wanted: Vec<screens.page.Wanted> = []
+    if (s.wide > 0.0 && !s.shows_crew()) || (s.in_tray > 0.0 && s.tray_open) {
+        for row in s.rows {
+            if row.item.resolved_at.is_some() || !is_drawn(row) || !s.is_open(row) { continue }
+            wanted.push(screens.page.Wanted { key: item_key(row), kind: .Item, title: data.without_tag(row.item.summary) })
+        }
+    }
+    s.pages.shows(wanted)
+    for key in s.pages.missing() { if drawn_for(s.rows, key) is .Some(html) { s.pages.came(key, .Page(screens.page.Source.of_item(html))) } }
 }
 
 /// A link goes to a page of the web or to a place in the app, and nowhere else.
@@ -54,8 +134,42 @@ priv fn place_of(url: str) -> Option<Place> {
 }
 
 fn Inbox.on_told(mut s: Inbox, key: str, in_tray: bool, what: ToldIn) {
-    let .Some(i) = s.told.view_of().find_index({ it => it.key == key && it.in_tray == in_tray }) else { return }
+    let .Some(i) = s.told_at(key, in_tray) else { return }
+    let is_here = s.chosen.of != 0 && s.chosen_in == (key.clone(), in_tray)
     match what {
+        .Down { x, y, clicks, extend } => {
+            if !is_here { s.choose_none() }
+            s.chosen_in = (key.clone(), in_tray)
+            s.chosen.press(1, x, y, clicks, extend)
+            s.on_link = if clicks == 1 && !extend && s.told[i].laid.link_under(x, y) > 0 { .Some((x, y)) } else { .None }
+        }
+        .Move { x, y } => if is_here {
+            s.chosen.drag(x, y)
+            if s.on_link is .Some((from_x, from_y)) && (x - from_x).abs() + (y - from_y).abs() > STILL { s.on_link = .None }
+        }
+        .Up { x, y } => if is_here {
+            // A link opens when the pointer goes up where it went down. A drag that begins on one selects its words.
+            let link = if s.on_link.is_some() { s.told[i].laid.link_under(x, y) } else { 0 }
+            if link > 0 {
+                s.choose_none()
+                s.on_told(key, in_tray, .Link { link })
+            } else { s.chosen.release() }
+            s.on_link = .None
+        }
+        .Lost => if is_here {
+            s.chosen.dragging = false
+            s.on_link = .None
+        }
+        .CopyChosen => if is_here { s.chosen.ask_copy() }
+        .All => {
+            s.chosen_in = (key.clone(), in_tray)
+            s.on_link = .None
+            s.chosen.all(1, s.told[i].laid)
+            s.outs.push(.Say { text: s.chosen.said(s.told[i].laid) })
+            s.is_stale = true
+        }
+        .Focus => s.focused = .Some((key.clone(), in_tray))
+        .Blur => if s.focused == .Some((key.clone(), in_tray)) { s.focused = .None }
         .Link { link } => if link > 0 && link.to_u64() <= s.told[i].laid.links.len() {
             if place_of(s.told[i].laid.links[link.to_u64() - 1]) is .Some(place) { s.outs.push(.Show(place)) }
         }
@@ -67,20 +181,30 @@ fn Inbox.on_told(mut s: Inbox, key: str, in_tray: bool, what: ToldIn) {
 }
 
 fn draw_told(mut v: ui.View<In>, s: Inbox, key: str, in_tray: bool, t: kit.Theme) {
-    let .Some(i) = s.told.view_of().find_index({ it => it.key == key && it.in_tray == in_tray }) else { return }
+    let .Some(i) = s.told_at(key, in_tray) else { return }
     let one: view Told = s.told[i]
-    let paint = kit.text.Paint { bands: [], top: 0.0, bottom: one.laid.h }
-    one.laid.draw(paint, t, one.wide, mut v, { act => In.Told { key: key.clone(), in_tray, what: match act { .Open { link } => .Link { link }, .CopyCode { pane } => .Copy { pane } } } }, { move e => hears(one.laid, key, in_tray, e) })
+    let is_here = s.chosen.of != 0 && s.chosen_in == (key.clone(), in_tray)
+    let paint = kit.text.Paint { bands: if is_here { s.chosen.bands[..] } else { [] }, top: 0.0, bottom: one.laid.h, focused: s.focused == .Some((key.clone(), in_tray)) }
+    let dragging = is_here && s.chosen.dragging
+    one.laid.draw(paint, t, one.wide, mut v, { act => In.Told { key: key.clone(), in_tray, what: match act { .Open { link } => .Link { link }, .CopyCode { pane } => .Copy { pane } } } }, { move e => hears(dragging, key, in_tray, e) })
 }
 
-/// A press on a link opens it. A wheel that moves code sideways moves it, and else the list.
-priv fn hears(l: kit.text.Laid, key: str, in_tray: bool, e: ui.InputEvent) -> ui.Reply<In> {
-    match e.kind {
-        .Down { button: .Left, .. } => { let link = l.link_under(e.x, e.y); if link > 0 { .Send(.Told { key: key.clone(), in_tray, what: .Link { link } }) } else { .Pass } }
+/// A wheel that moves code sideways moves it, and else the list.
+priv fn hears(dragging: bool, key: str, in_tray: bool, e: ui.InputEvent) -> ui.Reply<In> {
+    let what: ToldIn = match e.kind {
+        .Down { button: .Left, clicks } => .Down { x: e.x, y: e.y, clicks, extend: e.mods.shift }
+        .Move => if dragging { .Move { x: e.x, y: e.y } } else { return .Pass }
+        .Up { .. } => if dragging { .Up { x: e.x, y: e.y } } else { return .Pass }
+        .Cancel => if dragging { .Lost } else { return .Pass }
+        .Focus => .Focus
+        .Blur => .Blur
+        .Key { key: pressed, .. } if pressed == .Char { ch: 'c' } && e.mods.cmd => .CopyChosen
+        .Key { key: pressed, .. } if pressed == .Char { ch: 'a' } && e.mods.cmd => .All
         .Wheel { dx, dy, precise } => {
             let what = kit.ScrollIn.Wheel { by: dy, t_ns: e.time_ns, precise }
-            if dx.abs() > dy.abs() { .Send(.Told { key: key.clone(), in_tray, what: .Slide { x: e.x, y: e.y, by: dx } }) } else if in_tray { .Send(.TrayList { what }) } else { .Send(.List { what }) }
+            if dx.abs() > dy.abs() { .Slide { x: e.x, y: e.y, by: dx } } else { return if in_tray { .Send(.TrayList { what }) } else if key.starts_with("message-") { .Send(.Crew { what: .List { what } }) } else { .Send(.List { what }) } }
         }
-        _ => .Pass
+        _ => return .Pass
     }
+    .Send(.Told { key: key.clone(), in_tray, what })
 }

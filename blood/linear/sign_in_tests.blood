@@ -247,11 +247,11 @@ test "a dry run asks with a sign-in that still holds, renews none and changes no
     defer Shared.release_mutex<outside.System>(move state)
     let saved: str = signed_in("fresh", HOUR).secrets.lookup("linear-oauth") ?? ""
     let old: str = signed_in("old", "1969-12-31T23:59:50Z").secrets.lookup("linear-oauth") ?? ""
-    provide { outside.CommonCrypto, outside.AppleHashes, std.sys.Net.Live, std.sys.Random.Live, outside.FakeSystem(state), std.sys.Clock.Test } { provide { outside.DryRun } { provide { Live } {
+    provide { outside.CommonCrypto, outside.AppleHashes, std.sys.Net.Live, std.sys.Random.Live, outside.FakeSystem(state), std.sys.Clock.Test } { provide { outside.DryRun(.Dry) } { provide { Live } {
         for (sign_in, asks) in [(saved, 1u64), (old, 0)] {
             Shared.with_mutex(state) { mut s => { s.secrets.insert("linear-oauth", sign_in.clone()); s.asked = [] } }
             let read: str = told_who()
-            assert read.starts_with("DryRun: The Linear sign-in has run out, and a dry run doesn't renew it.") == (asks == 0)
+            assert read.starts_with("DryRun: The Linear sign-in has run out and isn't renewed now. This is a dry run") == (asks == 0)
             let whys: Vec<outside.Failed> = [
                 (try outside.Linear.save(.None, data.IssueChange { title: .Some("x") })).error()?, (try outside.Linear.save(an_id("i"), data.IssueChange {})).error()?
                 (try outside.Linear.save_milestone("p", .None, "n", "")).error()?, (try outside.Linear.new_project("n", .None, ["t"])).error()?

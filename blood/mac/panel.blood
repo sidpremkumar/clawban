@@ -114,12 +114,17 @@ fn Window.heed_panel(mut w: Window) -> str {
             .Say { text } => w.chats.asks.push(.Say { text: text.clone() })
             .CopyLink(board) => w.chats.asks.push(.Copy { text: "clawban://board/${board.text()}" })
             .Pull { url } => w.press_link(url)
+            .CopyDebug(board) => w.debug = .Some(board)
             .Settings(_) => later = "Board settings"
             .ShowCard(card) => {
                 w.open_card(card)
                 w.cards.find = .Some(card)
             }
-            .OpenChat(_) | .OpenApp(_) => later = "Opening the agent's app"
+            .OpenChat(thread) => w.show_thread(thread)
+            .OpenApp(runtime) => {
+                let app: shell.AgentApp = if runtime is .Rex { .Rex } else { .T3 }
+                w.chats.asks.push(.OpenIn { app, page: "", opened: .AppCame { app, is: true }, missing: .AppCame { app, is: false } })
+            }
         }
     }
     later

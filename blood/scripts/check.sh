@@ -92,7 +92,7 @@ for name in ${again[@]+"${again[@]}"}; do
 done
 
 # These start real programs and have the same database as the build, so they come last, one after the other.
-for name in engine mcp; do
+for name in engine mcp pack; do
     runs $name || continue
     if own "scripts/$name/check.sh" >"$logs/$name.log" 2>&1; then echo "ok    $name: $(tail -1 "$logs/$name.log")"; else
         failed=1; echo "FAIL  $name"; tail -40 "$logs/$name.log" | sed 's/^/        /'

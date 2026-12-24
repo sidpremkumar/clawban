@@ -21,6 +21,14 @@ pub fn cut_after(text: str, most: u64) -> str {
     if start == text { start } else { "$start…" }
 }
 
+/// What others wrote, such as a title from Linear or GitHub, a name or an agent's summary, for what Clawban itself writes to a coordinator:
+/// on one line, without hidden characters, and in at most `most` characters. So it can't pass for a line of Clawban's own, nor end the
+/// quotes that Clawban puts around it. All such text goes through here or [[in_a_line]], and only what the user typed stays as it is.
+pub fn noted(text: str, most: u64 = 120) -> str { cut(in_a_line(text).replace("\"", "'"), most, true) }
+
+/// The same for what must arrive whole, such as a mission's goal: neither cut nor with other quotes. It never stands between quotes.
+pub fn in_a_line(text: str) -> str { one_line(printable(one_line(text))) }
+
 /// On one line, each run of white space as one space.
 pub fn one_line(text: str) -> str { std.text.join([word.clone() for word in text.split_whitespace()], " ") }
 

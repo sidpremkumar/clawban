@@ -272,10 +272,11 @@ int main(void) {
             check("a file that is dragged from inside the app isn't taken, nor told", [NSString stringWithFormat:@"%lu %d %@%@", over, took, heard_all(), g_box.string], @"0 0 ");
         }
         ((Dragged *)drag).draggingSource = nil;
-        // A mail or a photo, which its app writes once it is told where.
+        // A mail or a photo, which its app writes once it is told where. The first drop's number is above the lowest byte. What comes of it is in
+        // scripts/drop_test.sh.
         [g_board clearContents], [g_board writeObjects:@[[[NSFilePromiseProvider alloc] initWithFileType:@"public.jpeg" delegate:(id)drag]]];
         took = [g_box draggingEntered:drag] && [g_box performDragOperation:drag];
-        check("a file that is only promised isn't taken, and is told", [NSString stringWithFormat:@"%d %@%@", took, heard_all(), g_box.string], [NSString stringWithFormat:@"0 %d %d %d ", OVER, AWAY, PROMISED]);
+        check("a file that is only promised is taken, and told at once", [NSString stringWithFormat:@"%d %@%@", took, heard_all(), g_box.string], [NSString stringWithFormat:@"1 %d %d %d ", OVER, AWAY, PROMISED | 1 << 8]);
         // A link to a page is text, as before.
         [g_board clearContents], [g_board writeObjects:@[[NSURL URLWithString:@"https://example.com/a"]]];
         check("a web address isn't a file", [NSString stringWithFormat:@"%d", [g_box validateUserInterfaceItem:paste]], @"0");

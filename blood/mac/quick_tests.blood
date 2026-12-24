@@ -89,6 +89,44 @@ test "what is typed stays until its card is there" {
     assert s.r.a.window.quick.title.value == "Oil the hinge and the lock"
 }
 
+/// The app after a fault, with what was left.
+priv fn Small.falls(s: Small) -> Small {
+    let next = small()
+    next.r.a.restore(recover.Start { work: s.r.a.work() })
+    next.r.page(boards(2))
+    next.r.hear(.Closed)
+    next.r.hear(.Tray { what: .QuickAdd })
+    next.settings(.Some(number(2)))
+    next.draws()
+    next
+}
+
+test "after a fault the title is there again, and one that was on its way is named and not added by itself" {
+    assert opened().r.a.work().quick == ""
+    let s = opened()
+    s.types("Oil the hinge")
+    s.does(.Field { it: .Escape })
+    let back = s.falls()
+    assert back.r.a.window.quick.title.value == "Oil the hinge" && back.says("Return adds it") && !back.says("Look first")
+    back.does(.Field { it: .Submit })
+    // It stops before the answer.
+    let again = back.falls()
+    assert again.r.a.window.quick.title.value == "Oil the hinge" && again.says("stopped while it added this. Look first whether it is there.")
+    for one in again.r.commands() { assert !(one.1 is .Card(.Add { .. })) }
+    // A second fault forgets nothing, and typing on ends it.
+    assert again.falls().says("Look first")
+    let typed = back.falls()
+    typed.does(.Field { it: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "!" } } })
+    assert !typed.says("Look first") && typed.says("Return adds it")
+    // Typed on while the first was on its way: both are kept, each as what it is.
+    back.types("Oil the lock")
+    let both = back.falls()
+    assert both.r.a.window.quick.title.value == "Oil the lock" && both.says("while it added ") && both.says("Oil the hinge")
+    both.does(.Field { it: .Submit })
+    both.ends(both.r.a.window.count, answer())
+    assert both.r.a.window.quick.title.value == "" && both.r.a.work().quick == ""
+}
+
 test "the board is picked from a list and kept, and nothing is added before it is known" {
     let s = small()
     s.r.hear(.Tray { what: .QuickAdd })

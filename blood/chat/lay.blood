@@ -87,18 +87,6 @@ priv fn Near.byline(mut n: Near, says: str, right: bool, room: Room, t: kit.Them
 
 fn line_h(role: kit.TextRole, t: kit.Theme) -> f32 { (t.font(role).effective_pt() * 1.25).ceil() }
 
-/// `text` with "…" where it is wider than `w`.
-fn cut_to(text: str, w: f32, font: ui.Font, measure: |str, ui.Font| -> f32) -> str {
-    if measure(text, font) <= w { return text.clone() }
-    let (low, high) = (0u64, text.len())
-    while low < high {
-        let middle = text.floor_char_boundary((low + high + 1) / 2)
-        if middle <= low { break }
-        if measure("${text[..middle]}…", font) <= w { low = middle } else { high = middle - 1 }
-    }
-    "${text[..low].trim_end_view()}…"
-}
-
 /// The Copy button, and the room left of it.
 priv const COPY_ROOM: f32 = 60.0
 
@@ -323,7 +311,7 @@ priv fn Near.fold(mut n: Near, move f: Fold, t: kit.Theme, measure: |str, ui.Fon
     f.at = ui.Rect.new(f.at.x, n.h, f.at.w, line_h(.Meta, t) + 4.0)
     // The icon, the mark of its state, the arrow and the count of what failed keep their room.
     let taken = 60.0 + (if f.failed.is_empty() { 0.0 } else { measure(f.failed, t.font(.Mono)) + 6.0 })
-    f.text = cut_to(f.text, std.num.max(f.at.w - taken, 20.0), t.font(.Meta), measure)
+    f.text = kit.composer.cut_to(f.text, std.num.max(f.at.w - taken, 20.0), t.font(.Meta), measure)
     n.h += f.at.h
     n.folds.push(move f)
 }

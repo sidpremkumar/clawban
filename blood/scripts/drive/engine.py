@@ -38,6 +38,25 @@ for name, n in BOARDS:
 # A case with the line "engine full" has a board with cards and missions, any other an empty one.
 FULL = os.path.join(HOME, "missions.json")
 MISSIONS = json.load(open(FULL)) if os.path.exists(FULL) else {}
+
+
+def moving(colours, side=16):
+    """A GIF of a picture in each colour, half a second each."""
+    out = b"GIF89a" + bytes([side, 0, side, 0, 0x91, 0, 0]) + b"".join(bytes.fromhex(c) for c in (colours + ["000000"] * 4)[:4]) + b"\x21\xff\x0bNETSCAPE2.0\x03\x01\0\0\0"
+    for i in range(len(colours)):
+        # Codes of 3 bits, with a new table (4) after two pixels, so that they never get longer. 5 is the end.
+        codes = [4, i, i] * (side * side // 2) + [5]
+        bits = sum(code << 3 * at for at, code in enumerate(codes)).to_bytes(len(codes) * 3 // 8 + 1, "little")
+        blocks = b"".join(bytes([len(bits[at:at + 255])]) + bits[at:at + 255] for at in range(0, len(bits), 255))
+        out += b"\x21\xf9\x04\0\x32\0\0\0\x2c\0\0\0\0" + bytes([side, 0, side, 0, 0, 2]) + blocks + b"\0"
+    return out + b";"
+
+
+if MISSIONS:
+    os.makedirs(os.path.join(HOME, "icons"), exist_ok=True)
+    with open(os.path.join(HOME, "icons", "lamp.gif"), "wb") as lamp: lamp.write(moving(["d03030", "3050d0"]))
+
+
 def column_id(n): return f"00000000-0000-4000-8000-0000000000C{n}"
 def card_id(n): return f"00000000-0000-4000-8000-0000000000{n:02X}"
 def ago(minutes): return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - minutes * 60))
@@ -109,7 +128,7 @@ def pull_page(read):
 
 def page(read, more=()):
     if read == "Boards":
-        return of("Boards", {"boards": [{"id": board_id(n), "name": name, "symbol": "tray", "open": n} for name, n in BOARDS] + list(more)})
+        return of("Boards", {"boards": [{"id": board_id(n), "name": name, "symbol": "tray", "open": n, **({"icon": {"image": {"fileName": "lamp.gif"}}} if MISSIONS and n == 2 else {})} for name, n in BOARDS] + list(more)})
     if "Board" in read:
         for name, n in BOARDS:
             if read["Board"] == board_id(n):
@@ -126,7 +145,8 @@ def page(read, more=()):
     if "Missions" in read: return of("Missions", MISSIONS if read["Missions"] == board_id(1) else {})
     if read == "Connections": return of("Connections", {"rows": []})
     if read == "Before": return of("Own", of("Before", {}))
-    if read == "Settings": return of("Settings", {"settings": {}})
+    # The menu has Dark and Light only for a theme with both.
+    if read == "Settings": return of("Settings", {"settings": {"appearance": {"theme": "t3-default", "mode": "system"}}})
     return of("Bridge", []) if read == "Bridge" else None
 
 

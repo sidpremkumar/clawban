@@ -121,7 +121,7 @@ fn Window.heed_page(mut w: Window, out: screens.card.Out) -> str {
             .Folder => {
                 w.ask_folder(.Card(card))
             }
-            .Look => return "Looking at an agent at once"
+            .Look => if w.card.page is .Some((page, _)) && page.card.id == card && page.card.agent is .Some(agent) { w.act(.Agent(.LookAgain { thread: agent.value.thread_id.clone() })) }
             .Labels | .LinkIssue => ()
         }
         .Reveal { .. } => return "Showing a folder in the Finder"
@@ -132,7 +132,7 @@ fn Window.heed_page(mut w: Window, out: screens.card.Out) -> str {
             w.cards.find = .Some(card)
         }
         .Chat(card) => w.panel.open_agent(card)
-        .App { .. } => return "Opening the agent's app"
+        .App { card, .. } => w.show_app(card)
         .Copy { text } => w.chats.asks.push(.Copy { text: text.clone() })
         .Box { slot, order } => w.chats.asks.push(.Box { win: .Main, slot, order: order.clone() })
         .Say { text } => w.chats.asks.push(.Say { text: text.clone() })

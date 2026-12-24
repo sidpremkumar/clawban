@@ -46,6 +46,8 @@ pub enum Out {
     CopyLink(base.Id<base.of.Board>)
     /// A pull request of the card's agent.
     Pull { url: str }
+    /// What the engine knows of the board, for a bug report: `Read.Debug`.
+    CopyDebug(base.Id<base.of.Board>)
     ShowCard(base.Id<base.of.Card>)
     /// The user looks there for what may have been started.
     OpenApp(data.Runtime)
@@ -73,6 +75,7 @@ pub enum In {
     Agent { what: ForAgent }
     Pull { url: str }
     CopyLink
+    CopyDebug
     /// Takes away what didn't work.
     Dismiss
     Pick { what: PickIn }
@@ -456,6 +459,7 @@ pub fn Panel.on(mut s: Panel, what: In, mut cmds: ui.Cmds<In>) {
         }
         .Pull { url } => s.outs.push(.Pull { url: url.clone() })
         .CopyLink => s.outs.push(.CopyLink(k.id))
+        .CopyDebug => s.outs.push(.CopyDebug(k.id))
         .Dismiss => s.trouble = .None
         .Settings => s.outs.push(.Settings(k.id))
         .OpenApp => if s.trouble is .Some(t) && t.look is .Some(app) { s.outs.push(.OpenApp(app)) }

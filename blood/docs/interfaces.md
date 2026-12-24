@@ -238,6 +238,12 @@ where its packages' rows add up to more.
   starts at the same time as the captain goes first. Why a captain or a minion couldn't start is in `Read.Health` for a day.
 - **A card's agent starts** the same way, and `Seen.starting` has the card from the save that asks for it until `Chairs.card_ended`. From its
   ticket it starts only when the issue that was read is still the card's.
+- **A fresh look** (`Agent.LookAgain`) and what goes past forks (`keep_forks` of `Agent.Settle`) are the user's alone.
+- **An engine that keeps dying starts quiet.** The app counts the deaths nobody planned in `engine-starts.json`: after the third in a row the next engine gets
+  `CLAWBAN_QUIET`, and also when the count can't be read or written. Ten minutes of healthy running set it back. A quiet engine changes and
+  sends nothing and refuses every command in plain words, never keeping one for later; a change that was done before is still said to be
+  done. Pages are read as always. It ends only with the user's Start Normally.
+  It says in its `Hello` that it is quiet, and the app's line over the boards follows that. In the installed app too it stands behind `outside.DryRun`. After five deaths within ten minutes no engine is started until the user asks.
 - **What the engine gives out is done by `engine.work_off`**, twelve things at once, until its process ends. What is for the same thread, card, board
   or pull request goes in its order, and so does all that goes to Linear; nothing else waits for it. How long a call may take is for the live
   services to say: nobody can call one off, and one without an answer keeps its worker. Whoever carries out errands never lets an
@@ -413,6 +419,14 @@ folder puts it there and saves it with `Folder.save_noted`, or `scripts/engine/t
 - The copy is `older-clawban-<date>` in the data folder. It is made as `.older-clawban.clawban-tmp`, each file synced, read back and
   compared, and renamed last, so half of one never counts. When it can't be made, the engine doesn't start, nothing is changed, and the
   user reads why.
+- **Every file there counts, at any depth.** Left out by name are only `.DS_Store` and `.localized`, which are macOS's own, and `.<name>.clawban-tmp`, half a
+  save (`NOT_COPIED`). Any other name with a dot in front is copied. Links aren't followed.
+- **A file that iCloud hasn't brought to this Mac** has the start refused, the app's and the engine's: `Held.take` looks for one before it writes
+  anything, a lock included, and the user reads which it is. It looks only at what the copy is meant to hold: a picture of an old message that
+  is away keeps nobody out, and nothing at a start removes or replaces one. macOS marks such a file as dataless, or `.<name>.icloud` is in its place. The mark is read without opening the file, as reading it would wait for iCloud.
+  Once the file is there, the next start works.
+- **A file that isn't in the copy and is away** (`Folder.load_here`) counts as one that can't be read: the engine starts all the same and doesn't wait,
+  Settings says so, and what would change it is refused with the reason and not saved over it. It is looked at again at each use.
 - **Who wrote last?** Each file on the list has a note of its content's hash as an extended attribute, put on the temporary file before
   the rename. A file whose note is missing or doesn't fit was written by somebody else. Then there is a further copy beside the first, and
   the start counts as a first one again if it was `workspace.json`. No copy is ever replaced, and only the user deletes one.
@@ -533,6 +547,10 @@ ones without a certificate our own builds have. A path or a pid could be another
 - **What somebody asks for goes to `BoardRules.apply` with their `Ask.by` before anything is done outside**, also `Start`,
   `Send`, `Watch` and the like. There an agent is refused for a hands-off card, and for `Start.worktree: false` where the
   user didn't choose the project's folder.
+- **The list of tokens says only that there was one; whether it works the boards say, at each call** (`Tokens.whose`). Its board is there, and the card, the
+  seat or the mission that it was made for names its agent by `rex.agent_id`. Named anywhere else it hears `Nobody`: no agent in Rex changes its
+  card or its seat. So does one that is settled or whose board is gone. One that no board names hears `NotYet`, as it may be just starting. Neither opens
+  a tool. That ends no token: `revoke`, `end_on` and `end_gone` do. Whoever gives a pane to somebody new adds the place to `agent_named`.
 - **Who made a call to the MCP server** the engine says, with `Read.Who`: by the hash of a pane's token, or by the pane or the thread the
   caller names. The token itself never leaves the server. `engine.Bearers` has the panes' tokens and takes what was refused, which
   `engine.main.run` has `rex.note_denied` write into `rex-audit.log`. A tool that refuses its caller what isn't theirs gives a word for
@@ -553,8 +571,10 @@ Three things have to hold before any app starts the engine:
    (`DYLD_INSERT_LIBRARIES`) and its code would still be ours. The engine asks macOS for that of the running process, and says no
    to one without, the app and the MCP server too. Builds for tests get in by being signed for it as well, which takes no
    certificate: `codesign --force --options runtime --sign - <program>`. The engine has no switch, setting or debug build that lets
-   others in. Whatever packs the app signs it so, and gives it no entitlement that opens it again, such as
-   `com.apple.security.cs.allow-dyld-environment-variables`, `disable-library-validation` or `get-task-allow`.
+   others in. Whatever packs the app signs it so (`pack/pack.sh`). A program with an entitlement that opens it again is told no, and so is one
+   that can't be read: `allow-dyld-environment-variables` and `get-task-allow` always, `disable-library-validation` too, except on the app of
+   an engine that is itself signed without a certificate and isn't the installed Clawban's. An engine with a certificate takes only programs that Apple's
+   certificate for its own team signed: macOS checks the certificate itself, not only the team that the signature names.
 2. **The app and the MCP server call `engine.begins_clean()` first in `main`** and end at once when it says false. It closes all they
    were started with above 2, and says false when 0, 1 or 2 leads to `engine.sock`. It is written; steps 7 and 8 call it.
 3. **The engine finds the two programs beside its own**, as `Clawban` and `clawban-mcp-server`, and only macOS says where that is
@@ -641,7 +661,8 @@ shows both keeps them apart, and `mcp` marks the second as data.
   any other caller checks for it. A `GET` passes, and so do loading a file or a key and what says that it `reads`: a `Request`, a `Run`, a message to
   a socket. Everything else is held back, so what forgets to say it is too. It fails with `Fault.DryRun`: the caller tells it
   from a real refusal by that, never by the text, and doesn't try again. Of our own folder only the keys are behind this gate:
-  `Secrets.may_set` is asked before one is tried on its service.
+  `Secrets.may_set` is asked before one is tried on its service. It is given a `Wall`, the reason that the user reads: `.Dry`, or `.Quiet` for an engine
+  that was started quiet. `Owner.is_dry_run` is only the first.
 - **Where the engine lies decides whether it is a dry run, and nothing it is told**: in the installed app everything is real, and every
   other build is a dry run. When nobody can tell, it doesn't begin. No argument, variable or switch changes that in either direction. A dry run
   still reads `$HOME/.t3` and the like, so a development build refuses the user's own `HOME`, and a trial gives it a throwaway folder.
@@ -684,6 +705,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | Import | `Importable`, `SearchIssues` | asked for with `Fresh`: when it opens, for another app or other words, and at its button to read again. No news does it: the window closes once something was imported, and what a list no longer has right the engine refuses |
 | Settings, tour, themes | `Settings` | `Settings` |
 | Diagnostics, banners | `Health` | `Health` |
+| Copy Debug Info | `Debug(board)`, for the app alone and without secrets; the last 300 events of pull requests are in memory only | when it is pressed |
 | The sidebar's connections | `Connections` | `Settings`, `Health` |
 
 - **An event names what changed**, so a screen reads one page again and never goes through all boards. The app keeps a page

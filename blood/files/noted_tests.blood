@@ -10,6 +10,7 @@ priv layer Tells(did: Shared<std.sync.Mutex<Vec<str>>>, note: Shared<std.sync.Mu
         takes
     }
     fn read(_fd: std.os.Fd) -> Vec<u8> { Shared.with_mutex(note) { mut n => n.clone() } }
+    fn is_here(_path: str) -> bool { true }
 }
 priv layer Watched(did: Shared<std.sync.Mutex<Vec<str>>>): std.sys.Fs needs { std.sys.Fs } {
     fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } { Shared.with_mutex(did) { mut d => d.push("write") }; std.sys.Fs.write_all(fd, bytes)? }

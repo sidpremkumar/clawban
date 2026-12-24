@@ -130,6 +130,20 @@ test "a worktree stays while Rex doesn't run, and goes once the card is settled 
     assert again.failed.is_empty() && again.told.len() == 1 && again.asked.contains("repos.remove $TREE given up")
 }
 
+test "forks stay only at the user's own word, and nobody else's removal goes past them" {
+    let settle: data.Command = .Agent(.Settle { card: FIRST, settled: true, remove_worktree: true, keep_forks: true })
+    let by_hand: Seen = does([Errand { command: settle.clone(), by_user: true }], true, outside.Known {})?
+    assert by_hand.failed.is_empty() && by_hand.asked.contains("repos.remove $TREE given up, forks stay")
+    let by_itself: Seen = does([Errand { command: settle.clone(), by_user: false }], true, outside.Known {})?
+    assert !by_itself.asked.any({ line => line.contains("forks stay") })
+}
+
+test "a fresh look at an agent does nothing to it, and whoever watches it looks at once" {
+    let came: Seen = does([Errand { command: .Agent(.LookAgain { thread: text_id("t") }), by_user: true }], false, outside.Known {})?
+    assert came.failed.is_empty() && came.told.is_empty() && !came.asked.any({ line => line.starts_with("agents.act") })
+    assert looked_at(.Agent(.LookAgain { thread: text_id("t") })) == .Some(.LookAtThread(text_id("t")))
+}
+
 test "a card without a worktree to remove is settled also while Rex doesn't run" {
     // Whether the agent is in Rex, whether Clawban made its worktree, and whether it was to go.
     let cases: Vec<(bool, data.WorktreeKind, bool, outside.Fault, bool)> = [
@@ -235,8 +249,8 @@ test "whatever the user asks for that ends as a dry run is refused, unless the b
     let refused: u64 = 0
     for in_rex in [true, false] {
         for one in all {
-            // Of the settings `set_up` answers, a quick task comes as the start of its card, and an icon is only read.
-            if !one.takes_long() || (one is .App(what) && is_set_up(what)) || one is .Agent(.QuickTask { .. }) || one is .Board(.Edit { .. }) { continue }
+            // Of the settings `set_up` answers, a quick task comes as the start of its card, and an icon and a fresh look only read.
+            if !one.takes_long() || (one is .App(what) && is_set_up(what)) || one is .Agent(.QuickTask { .. } | .LookAgain { .. }) || one is .Board(.Edit { .. }) { continue }
             // Nothing in T3 Code has to be done for this one, so it isn't held back.
             let leaves: bool = !in_rex && one is .Agent(.Detach { .. })
             let command: data.Command = if one is .Board(.Sweep { .. }) { .Board(.Sweep { board: HOME, picks: [data.SweepPick { path: TREE.clone() }] }) } else { one.clone() }
@@ -524,6 +538,13 @@ test "a board waits for its project in Linear or its icon from the web, and whoe
     for (fault, start) in [(Option<outside.Fault>.None, "{\"Did\""), (.Some(.TimedOut), "{\"Refused\""), (.Some(.DryRun), "{\"Refused\"")] {
         let came: Seen = does([Errand { command: .Board(for_project([team()])), by_user: true, change: "c" }], false, if fault is .Some(why) { failing("linear.new_project", why) } else { outside.Known {} })?
         assert came.asked.len() == 2 && came.asked[0].starts_with("linear.new_project Beds") && came.asked[1].starts_with("lates.over c $start") && came.asked[1].contains("\"may_have_happened\":true") == (fault == .Some(.TimedOut))
+    }
+}
+
+test "of an agent that didn't start, the card says that its files have to be sent again" {
+    for (words, says) in [("${data.IMAGE_PATH}/tmp/a/image.png]", true), ("${data.FILE_PATH}/tmp/a/tide.txt]", true), ("Dig", false)] {
+        let came: Seen = does([Errand { command: .Agent(.Start { card: FIRST, how: digs(.Some(words.clone())) }), by_user: true }], false, failing("agents.start", .Unreachable))?
+        assert came.told.len() == 1 && came.told[0] is .StartFailed { why, .. } && why.contains("send that again in the agent's chat") == says
     }
 }
 

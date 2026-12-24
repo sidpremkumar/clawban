@@ -1,5 +1,5 @@
 /// Quick add: a small window under the item in the menu bar, for a new card in one line. What is typed stays until its card is there, also
-/// when the window closes.
+/// when the window closes, and after a fault.
 namespace mac
 
 pub enum QuickIn {
@@ -21,12 +21,30 @@ pub struct Quick {
     board: Option<data.Board> = .None
     /// What waits for the engine's answer: the command, the title as it was typed and where it goes.
     waits: Option<(u64, str, str)> = .None
+    /// The title of a card that was on its way when the app stopped. Nobody knows whether it was made, so the user is told until they type on.
+    maybe: str = ""
     /// How the last one went.
     said: str = ""
     is_bad: bool = false
     /// Where the list of boards opens.
     at_x: f32 = 0.0
     at_y: f32 = 0.0
+}
+
+/// For `recover`: what is in the field, and the title that may be a card already.
+@derive(std.Json)
+priv struct QuickLeft { title: str = "", maybe: str = "" }
+
+fn Quick.unsent(q: Quick) -> str {
+    let left = QuickLeft { title: q.title.value.clone(), maybe: if q.waits is .Some(sent) { sent.1.clone() } else { q.maybe.clone() } }
+    if left.title.trim() == "" && left.maybe == "" { "" } else { std.json.encode(left) }
+}
+
+/// The same, when the app opens. Nothing is added by itself: it could be there twice.
+fn Quick.bring_back(mut q: Quick, unsent: str) {
+    let left = std.json.decode<QuickLeft>(unsent) ?? QuickLeft {}
+    q.title.set(left.title)
+    q.maybe = left.maybe.clone()
 }
 
 fn Quick.open(mut q: Quick) {
@@ -85,6 +103,7 @@ priv fn Window.quick_add(mut w: Window) {
     let .Some(command) = new.command() else { return }
     w.act(move command)
     w.quick.waits = .Some((w.count, new.title.clone(), place))
+    w.quick.maybe = ""
     w.quick.said = ""
     w.quick.is_bad = false
 }
@@ -94,7 +113,10 @@ priv fn title_field() -> ui.Id { ui.key("quick").child("new").child("title").chi
 fn Mac.on_quick(mut a: Mac, it: QuickIn, mut cmds: ui.Cmds<Msg>) {
     match it {
         .Field { it: what } => match what {
-            .Change { change } => { let _ = a.window.quick.title.apply_change(change) }
+            .Change { change } => {
+                let _ = a.window.quick.title.apply_change(change)
+                a.window.quick.maybe = ""
+            }
             .Submit => a.window.quick_add()
             .Escape => a.window.quick.on = false
             .Leave => {}
@@ -140,7 +162,8 @@ fn draw_quick(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
             kit.button(mut v, "board", if name.char_count() > 16 { "${base.first_chars(name, 15)}…" } else { name }, kit.ButtonLook { icon: "chevron.up.chevron.down", disabled: on is .None }, t, .Quick { it: .Boards })
         }
         let q = w.quick
-        let line = if q.waits is .Some(_) { "Adding it" } else if q.said != "" { q.said.clone() } else { "Return adds it to the board." }
-        v.text_box("line", line, .Fill, .Hug, t.words(mut v, .Meta, if q.is_bad { .RedText } else { .TextDim }))
+        let lost = if q.maybe == q.title.value { "this" } else { "“${base.cut_after(q.maybe, 40)}”" }
+        let line = if q.waits is .Some(_) { "Adding it" } else if q.said != "" { q.said.clone() } else if q.maybe != "" { "Clawban stopped while it added $lost. Look first whether it is there." } else { "Return adds it to the board." }
+        v.text_box("line", line, .Fill, .Hug, t.words(mut v, .Meta, if q.is_bad || q.waits is .None && q.said == "" && q.maybe != "" { .RedText } else { .TextDim }))
     }
 }

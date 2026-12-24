@@ -60,6 +60,7 @@ impl App<Two, Told> for Pair {
             .CloseAsked { .. } => .Some(.Close)
             .Folder { win: .Second, path: "/work/Gärten" } => .Some(.Open)
             .Files { win: .Second, paths } if paths == ["/work/a b.pdf", "/work/Gärten.txt"] => .Some(.Open)
+            .PictureFile { win: .Second, path: "/work/mole.png" } => .Some(.Open)
             .Front { is: false } => .Some(.Open)
             _ => .None
         }
@@ -117,9 +118,25 @@ test "a window that ends inside AppKit's own loop keeps its place, and the menu 
 
 priv extern service Picking { fn keep(host: u64, files: u64, paths: [u8]) = "shell_picked_keep"; }
 
-test "a folder or files the user picked are told once, to the window that is still there" {
+test "T3 Code gets no page or a thread's as it was put together, and Rex gets none" {
+    let page = "https://app.t3.codes/threads/11111111-2222-4333-8444-555555555555/mcp%3At"
+    assert is_for(.T3, page) && is_for(.Rex, "") && is_for(.T3, "") && !is_for(.Rex, page)
+    for odd in ["https://example.com", "https://app.t3.codes/threads", "$page?a=b", "$page#a", "$page/", page.replace("%3A", ":"), page.replace("https", "http"), "file:///usr/bin/true"] { assert !is_for(.T3, odd) }
+}
+
+test "a page that an agent's app can't show goes to the browser, and only when that can't either there is a beep" {
+    provide { Native } {
+        let page = std.bytes.of_str("https://app.t3.codes/threads/11111111-2222-4333-8444-555555555555/mcp%3At")
+        // Nothing is opened here: 1 stands for the browser, 2 for the beep.
+        assert Native.open_went(page, 1, 1) == 0 && Native.open_went(page, 0, 1) == 1 && Native.open_went(page, 0, 0) == 3
+        // An app without a page has none for the browser.
+        assert Native.open_went(std.bytes.of_str(""), 0, 1) == 2 && Native.open_went(std.bytes.of_str(""), 1, 1) == 0
+    }
+}
+
+test "a folder, files or a picture the user picked are told once, to the window that is still there" {
     provide { ui.WindowHost, Native, Picking } {
-        for (files, paths) in [(0u64, "/work/Gärten"), (1, "/work/a b.pdf\0/work/Gärten.txt\0")] {
+        for (files, paths) in [(0u64, "/work/Gärten"), (1, "/work/a b.pdf\0/work/Gärten.txt\0"), (2, "/work/mole.png\0")] {
             let app = Pair { theme: kit.Theme.new(.Dark), open: [.First, .Second], left: [.First], draft: kit.composer.Draft.new("") }
             let bar = App.menus(app)
             let l = Loop<Pair, Two, Told> { live: std.ffi.CFn.null<ui.LiveEventCAbi>(), bar: move bar, seat: Seat { app: move app, win: .None } }
@@ -210,5 +227,32 @@ test "a page that only a layout brings into view is loaded in the next turn, whi
         // Frames that miss the display aside, which a window without a host always does, nothing ends the wait early.
         assert !l.panes[0].scene.wants_frame_now() && l.panes[0].scene.next_deadline_ns().is_none() && wait_ms(0, false, .None, 0) == LONG_MS
         Native.page_keep(0, [])
+    }
+}
+
+test "an address opens in the first app that takes it, and an app that fails with it ends the search" {
+    // What each app says, 0 for none that takes it, and how many are asked.
+    let cases: Vec<(Vec<u64>, bool, u64)> = [([0, 1, 1], true, 2), ([1, 1], true, 1), ([0, 0], false, 2), ([2, 1], false, 1), ([0, 2, 1], false, 2), ([], false, 0)]
+    for (says, opened, asked) in cases {
+        let (apps, seen): (Vec<str>, u64) = (["$n" for n in 0..says.len()], 0)
+        assert opens_first(apps, { app => seen += 1; says[(std.text.parse_u64(app) ?? 0)] }) == opened && seen == asked
+    }
+}
+
+test "animated pictures move only in a window that is seen, and never with less motion" {
+    provide { ui.WindowHost } {
+        let p = Pane { win: Two.First, title: "", shell: ui.Window.headless(.Dark), scene: ui.Scene.open<Told>(32, 100.0, 100.0) }
+        let asked: u64 = 0
+        // Whether it is seen, whether macOS wants less motion, what a step answers, and then the next moment, whether a frame is to be shown again, and
+        // whether it was asked at all.
+        for (seen, still, says, due, stale, asks) in [
+            (false, false, (true, 50u64), Option<u64>.None, false, 0u64), (true, true, (true, 50), .None, false, 0), (false, true, (true, 50), .None, false, 0),
+            (true, false, (false, 0), .None, false, 1), (true, false, (false, 50), .Some(50), false, 1), (true, false, (true, 90), .Some(90), true, 1)
+        ] {
+            p.seen = seen
+            p.stale = false
+            asked = 0
+            assert Pane.move_pictures(mut p, still, { _ => asked += 1; says }) == due && p.stale == stale && asked == asks
+        }
     }
 }

@@ -52,24 +52,43 @@ priv fn folder_in(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>, 
     match move found { .Ok(folder) => folder, .Err(e) => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
 }
 
-/// Reads the boards and the settings once, at the start of the engine. A new user's are saved at once: a folder with settings and no boards would
-/// be taken for one that lost them. After any refusal nothing was written, and nothing can be.
-pub fn Owner.start(name: str, place: store.Place, held: Shared<std.sync.Mutex<store.Held>>, move seen: data.Seen) -> Owner needs { Rules, Saves, files.Notes } fails { data.Refused } {
+/// What an older Clawban may have left there without any boards. This one writes none of it before its first save.
+priv const NOT_OURS: [str; 7] = ["icons", "outbox.json", "rex-prompts", "rex-state", "secrets.json", "session-restarts.json", "tokens"]
+
+/// Whether the folder was read to its end and none of `NOT_OURS` is in it; other names don't count, nor does an empty folder: every start of the
+/// engine makes some of these, and a quiet one leaves them so. That there are no boards, no copy of any
+/// and no sign that there were some, `store` said already.
+priv fn is_bare(home: str) -> bool needs { std.sys.Fs } {
+    let all = std.sys.Fs.list(home) catch { std.sys.IoError { .. } => return false }
+    for entry in all {
+        let name = store.name_here(entry.name)
+        if !NOT_OURS.any({ one => one == name }) { continue }
+        let is_empty: bool = entry.kind is .Dir && (try std.sys.Fs.list("$home/${entry.name}")) is .Ok(inside) && inside.is_empty()
+        if !is_empty { return false }
+    }
+    true
+}
+
+/// Reads the boards and the settings once, at the start of the engine. Where there are none and never were, they are saved at once, with
+/// `first` unless something of `NOT_OURS` is there: a folder with settings and no boards would be taken for one that lost them. A quiet one
+/// makes no first board, saves nothing, clears nothing away and makes no copy: the next ordinary start does. After any refusal nothing was
+/// written, and nothing can be.
+pub fn Owner.start(name: str, place: store.Place, held: Shared<std.sync.Mutex<store.Held>>, move seen: data.Seen, first: data.Workspace = data.Workspace {}, is_quiet: bool = false) -> Owner needs { Rules, Saves, files.Notes } fails { data.Refused } {
     let found: data.Opened = Shared.with_mutex(held) { mut h => h.open() }
     if found.refusal(place.path()) is .Some(why) { fail why }
-    let boards: json.Kept<data.Workspace> = if found is .Boards(there) { there.clone() } else { json.keep(data.Workspace {}) }
+    let boards: json.Kept<data.Workspace> = if found is .Boards(there) { there.clone() } else { json.keep(if !is_quiet && is_bare(place.path()) { first.clone() } else { data.Workspace {} }) }
     let now: Map<str, str> = needed(boards.value)
-    let older: store.Older = Shared.with_mutex(held) { mut h =>
+    let older: store.Older = if is_quiet { store.Older { is_first: false } } else { Shared.with_mutex(held) { mut h =>
         // This Clawban takes those away itself.
         h.keep_older(seen.at, { name => name == RUSTS || (name.contains("/") && !now.contains_str(name.lower())) }) catch { e => fail data.Refused { why: e.text() } }
-    }
+    } }
     if older.is_first { hold_back(mut boards, seen.at) }
-    if found is .New || older.is_first { Keeper.save(place.path(), boards)? }
+    if !is_quiet && (found is .New || older.is_first) { Keeper.save(place.path(), boards)? }
     let since: Option<base.Moment> = boards.value.before.clone().map({ move b => b.value.since })
-    Shared.with_mutex(held) { mut h => h.clear_leftovers(since) }
+    if !is_quiet { Shared.with_mutex(held) { mut h => h.clear_leftovers(since) } }
     // Only now: nothing is written beside boards that can't be read, not even a copy of the settings.
-    let settings: store.Prefs<data.Settings> = Shared.with_mutex(held) { mut h => h.prefs<data.Settings>(SETTINGS, seen.at) catch { e => fail data.Refused { why: e.text() } } }
-    let o: Owner = Owner.new(name, place.path(), boards, settings.file.value.clone(), seen)?
+    let settings: store.Prefs<data.Settings> = Shared.with_mutex(held) { mut h => h.prefs<data.Settings>(SETTINGS, seen.at, !is_quiet) catch { e => fail data.Refused { why: e.text() } } }
+    let o: Owner = Owner.new(name, place.path(), boards, settings.file.value.clone(), seen, is_quiet)?
     o.settings = settings.file
     let is_unmarked: bool = Shared.with_mutex(held) { mut h => h.is_without_notes() }
     if is_unmarked { o.without_notes = .Some(o.seen.at) }

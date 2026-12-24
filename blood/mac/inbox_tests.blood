@@ -206,6 +206,39 @@ test "from the inbox the user comes to a card, its chat and a web page, and a pa
     assert r.a.window.goal == .Some(.Card(number(9))) && r.a.window.part is .None
     r.hears(.Show(.Link { url: "clawban://board/${number<base.of.Board>(2).text()}" }))
     assert r.a.window.side.on == .Board(number(2))
-    r.hears(.Show(.App { card: number(9), is_rex: false }))
-    assert r.says("Opening the agent's app isn't in this version yet.")
+    // No row says where that agent runs, so its card shows.
+    r.hears(.Show(.App { card: number(8), is_rex: false }))
+    assert r.a.window.goal == .Some(.Card(number(8)))
+}
+
+test "an item's page is in the window beside the board only while its inbox shows, and its links open like every other" {
+    let r = crewed_inbox()
+    let row = item("ib-1", "Which map?")
+    row.item.html = .Some("<p>Topo</p>")
+    r.items([row])
+    r.tab(.Inbox)
+    assert shell.App.pages(r.a, Win.Main).is_empty()
+    r.press("Full message")
+    let pages = shell.App.pages(r.a, Win.Main)
+    assert pages.len() == 1 && pages[0].slot == INBOX_PAGES && shell.App.page_html(r.a, Win.Main, INBOX_PAGES).ends_with("<p>Topo</p>")
+    let _ = r.opened()
+    for (url, opens) in [("https://example.com/map", true), ("javascript:alert(1)", false), ("file:///etc/hosts", false)] {
+        r.hear(.Page { slot: INBOX_PAGES, it: .Link { url: url.clone() } })
+        assert r.opened() == (if opens { [url.clone()] } else { [] })
+    }
+    r.tab(.Minion)
+    assert shell.App.pages(r.a, Win.Main).is_empty()
+    r.hear(.Page { slot: INBOX_PAGES, it: .Link { url: "https://example.com/late" } })
+    assert r.opened().is_empty()
+}
+
+test "words that are selected in the inbox reach the clipboard when they are copied" {
+    let r = crewed_inbox()
+    r.tab(.Inbox)
+    r.items([item("ib-1", "Which colour?", "Teal or slate")])
+    r.press("Full message")
+    for what in [screens.inbox.ToldIn.All, .CopyChosen] { r.hears(.Told { key: item_key("ib-1"), in_tray: false, what }) }
+    let copied: Vec<str> = []
+    for one in shell.App.asks(mut r.a) { if one is .Copy { text } { copied.push(text.clone()) } }
+    assert copied == ["Teal or slate"]
 }

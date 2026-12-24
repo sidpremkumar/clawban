@@ -74,7 +74,7 @@ priv fn Rig.tab(mut r: Rig, filter: screens.pick.Filter) {
 priv fn Rig.says(r: Rig, words: str) -> bool { hands.says(r.w).contains(hands.spoken(words)) }
 priv fn Rig.numbers(r: Rig) -> str { std.text.join(["${(data.pull_parts(url) ?? ("", 0)).1}" for url in r.a.s.urls], " ") }
 fn wished(mut outs: Vec<Wish>) -> str {
-    std.text.join([match one { .ToPage => "to the page", .Reviews => "settings", .Viewed { files, .. } => "viewed ${std.text.join(files, " ")}", .Pull(url) => "pull $url", .Web(url) => "web $url", .Linear(url) => "linear $url", .Copy(text) => "copy $text", .Mention(words) => "mention $words", .Again(_) => "again", .Anew(_) => "anew", .Card(card) => if card == id(4) { "card 4" } else { "card" }, .Do { n, .. } => "do $n", .Box { slot, .. } => "box $slot" } for one in std.mem.replace(mut outs, [])], "; ")
+    std.text.join([match one { .ToPage => "to the page", .Reviews => "settings", .Viewed { files, .. } => "viewed ${std.text.join(files, " ")}", .Pull(url) => "pull $url", .Web(url) => "web $url", .Link(url) => "link $url", .Linear(url) => "linear $url", .Copy(text) => "copy $text", .Mention(words) => "mention $words", .Again(_) => "again", .Anew(_) => "anew", .Card(card) => if card == id(4) { "card 4" } else { "card" }, .Do { n, .. } => "do $n", .Box { slot, .. } => "box $slot" } for one in std.mem.replace(mut outs, [])], "; ")
 }
 priv fn Rig.outs(mut r: Rig) -> str { wished(mut r.a.s.outs) }
 

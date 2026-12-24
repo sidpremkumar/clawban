@@ -118,9 +118,9 @@ user did; what it needs from the engine or from other screens waits for their st
 | `mac/src/screens/board/header_drag.rs` `a_column_that_ends_where_it_was_moves_nothing` | `board/board_tests.blood` "a column that ends where it was, or hardly moved, moves nothing" |
 | `mac/src/screens/board/header_drag.rs` `a_column_let_go_of_outside_the_board_goes_home` | `board/board_tests.blood` "a column is dragged past those whose middle it passed, and the gap is where it lands" |
 | `mac/src/screens/board/header_drag.rs` `a_click_beside_the_columns_is_a_click_on_the_board` | `board/board_tests.blood` "a click beside the columns says so while something is open that it closes, and one on a column or a card never does" |
-| `mac/src/screens/board/desk_tests.rs` `an_agent_starts_through_the_monitor_which_refuses_a_second_one` | later: step 6: agents, GitHub and triage |
-| `mac/src/screens/board/desk_tests.rs` `a_thread_is_settled_through_the_monitor` | later: step 6: agents, GitHub and triage |
-| `mac/src/screens/board/desk_tests.rs` `pull_requests_have_the_titles_the_monitor_read` | later: step 6: agents, GitHub and triage |
+| `mac/src/screens/board/desk_tests.rs` `an_agent_starts_through_the_monitor_which_refuses_a_second_one` | `crew/launch_tests.blood` "a start is refused while the agent works or is starting, and where there is nowhere to work", `engine/agents_tests.blood` "one agent starts at a time on a card, and the rules see the others that are starting, also in one save" |
+| `mac/src/screens/board/desk_tests.rs` `a_thread_is_settled_through_the_monitor` | `t3/act_tests.blood` "nothing gets past a dry run", `rules/noticed_tests.blood` "a thread is settled for one stay in Done, and leaving Done unsettles nothing" |
+| `mac/src/screens/board/desk_tests.rs` `pull_requests_have_the_titles_the_monitor_read` | `rules/search_tests.blood` "a board lists its cards' pull requests once, and a review board what was found, by repo" |
 | `mac/src/screens/board/desk_tests.rs` `triage_hears_what_the_user_looks_at` | later: step 6: agents, GitHub and triage |
 | `mac/src/screens/board/desk_tests.rs` `a_runtime_that_does_not_answer_is_named_over_the_board` | later: step 6: agents, GitHub and triage |
 | `mac/src/screens/board/desk_tests.rs` `the_pull_requests_say_why_github_is_silent` | later: step 6: agents, GitHub and triage |
@@ -168,7 +168,7 @@ user did; what it needs from the engine or from other screens waits for their st
 | `mac/src/screens/board/next.rs` `an_agent_being_started_counts_as_working_once` | `screens/board/page_tests.blood` "an agent being started counts as working once" |
 | `mac/src/screens/board/next.rs` `a_picked_mission_says_how_far_it_is` | `screens/board/page_tests.blood` "a picked mission shows its cards alone and says how far it is" |
 | `mac/src/screens/board/next.rs` `linear_says_its_project_then_when_it_synced_then_what_failed` | `screens/board/page_tests.blood` "Linear says its project, then when it synced, then what failed" |
-| `mac/src/screens/board/tests.rs` `a_card_dragged_across_columns_lands_in_the_gap_and_stays_there_after_a_restart` | later: step 6: that it is stored. Where it lands is in `board/board_tests.blood` "the others make room, and the card lands exactly where the gap was" |
+| `mac/src/screens/board/tests.rs` `a_card_dragged_across_columns_lands_in_the_gap_and_stays_there_after_a_restart` | `board/board_tests.blood` "the others make room, and the card lands exactly where the gap was", `rules/moves_tests.blood` "a drop goes where it was dropped, and anyone else's move to the top", `engine/owner_tests.blood` "a change is on the disk before it is answered, and the same one again changes nothing" |
 | `mac/src/screens/board/tests.rs` `escape_puts_a_held_card_back` | `board/board_tests.blood` "Escape, a drop outside the board and a lost pointer put the card back"; played in `scripts/drive/cases/board/drag.txt` |
 | `mac/src/screens/board/tests.rs` `a_card_moves_with_the_keyboard_alone` | `board/board_tests.blood` "a card moves with the keyboard alone, and says where it is" |
 | `mac/src/screens/board/tests.rs` `a_header_dragged_past_the_next_column_changes_their_order` | `board/board_tests.blood` "a column is dragged past those whose middle it passed, and the gap is where it lands"; played in `scripts/drive/cases/board/drag.txt` |

@@ -106,7 +106,7 @@ test "the board's own buttons open what is there, and what isn't yet is named" {
     r.press("Hide Sidebar")
     assert r.a.window.side.hidden && r.says("Show Sidebar") && r.says("Back")
     r.hear(.Cards { what: .Board(.Picked { id: card_id(21), what: .Press { what: .OpenApp } }) })
-    assert r.says("isn't in this version yet")
+    assert !r.says("isn't in this version yet")
     r.hear(.Side { what: .Go(.Bridge) })
     assert r.says("The Bridge") && !r.says("Paint the pier")
 }
@@ -164,7 +164,7 @@ test "syncing from the menu bar shows on the board, and a second press starts no
 test "a link in the sidebar opens only in the browser" {
     let r = on_board()
     let _ = r.commands()
-    for (url, opens) in [("https://linear.app/harbour", true), ("clawban://board/${number<base.of.Board>(2).text()}", false), ("file:///etc/hosts", false)] {
+    for (url, opens) in [("https://example.com/harbour", true), ("clawban://board/${number<base.of.Board>(2).text()}", false), ("file:///etc/hosts", false)] {
         r.hear(.Side { what: .Browse { url: url.clone() } })
         assert r.opened() == (if opens { [url.clone()] } else { [] }) && r.a.window.side.on == .Board(number(1))
     }

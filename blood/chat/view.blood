@@ -235,9 +235,6 @@ priv fn Screen.draw_shot(s: Screen, p: Shot, i: u64, left: f32, t: kit.Theme, mu
     }
 }
 
-/// The most room for a file's name over the box.
-priv const NAME: f32 = 220.0
-
 /// The box to write in, the list over it, and the pictures and files that go with the message.
 priv fn Screen.draw_box(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
     let c = s.talks[s.now]
@@ -245,17 +242,7 @@ priv fn Screen.draw_box(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
         v.col("middle", ui.Box { w: .Fill, max_w: if s.readable > 0.0 { s.readable - EDGE * 2.0 } else { 0.0 }, gap: 6.0 }) { mut v =>
             s.offers.draw("offers", t.scaled(OFFERS), t, mut v) { move what => .Offer { what: move what } }
             if c.waiting() is .Some(_) { kit.button(mut v, "back", "Answer the question", kit.ButtonLook { icon: "questionmark.bubble.fill" }, t, .Aside { on: false }) }
-            let (there, copying) = (c.draft.pictures.len(), c.draft.copying.len())
-            if there + copying > 0 {
-                let font = t.font_in(.Meta, ui.FACE_SEMIBOLD)
-                let names: Vec<Option<str>> = [if i < there { attached_name(c.draft.pictures[i]) } else { .Some(c.draft.copying[i - there].name.clone()) } for i in 0..there + copying]
-                let shown: Vec<str> = [if names[i] is .Some(name) { cut(mut v, name, t.scaled(NAME), font) } else { "Picture ${i + 1}" } for i in 0..names.len()]
-                let widths: Vec<f32> = [kit.button_width(mut v, text, t, true) for text in shown]
-                kit.flow(mut v, "attached", c.laid_for.w, 6.0, widths) { mut v, i =>
-                    let tip = if names[i] is .Some(name) { if i < there { "Take $name out again" } else { "$name is being copied. Take it out again" } } else { "Take it out again" }
-                    kit.button(mut v, "picture$i", shown[i], kit.ButtonLook { icon: if names[i].is_some() { "doc" } else { "photo" }, busy: i >= there, tip }, t, if i < there { .Detach { ix: i } } else { .Uncopy { id: c.draft.copying[i - there].id } })
-                }
-            }
+            c.draft.draw_attached("attached", c.laid_for.w, t, mut v, { what => match what { .Picture { ix } => In.Detach { ix }, .File { id } => In.Uncopy { id } } })
             if c.doubted() is .Some(_) { kit.button(mut v, "doubted", "Write It Again", kit.ButtonLook { icon: "arrow.uturn.down", tip: "A message may not have arrived. This puts it back into the box." }, t, .TakeBack) }
             if c.trouble != "" { v.text_box("trouble", c.trouble, .Fill, .Hug, t.words(mut v, .Meta, .AmberText)) }
             let stops = c.running && !c.sendable()
