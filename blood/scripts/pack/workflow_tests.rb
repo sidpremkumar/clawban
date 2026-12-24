@@ -62,7 +62,7 @@ class World
     stand_in("#{@repo}/blood/scripts/check.sh", "blood-check", 'command -v blood >/dev/null || exit 9')
     stand_in("#{@repo}/blood/pack/publish.sh", "blood-publish", 'echo "BLOOD=$BLOOD PACK_SIGN=${PACK_SIGN:-}" >>"$CALLS.sign"')
     stand_in("#{@repo}/blood/pack/promote.sh", "blood-promote")
-    stand_in("#{@repo}/blood/proofs/signtrial/trial.sh", "trial", "echo 'Authority=#{NAME}'; case \" $FAIL \" in *' no-answer '*) echo 'NO ANSWER' ;; *) echo 'ANSWER: it loads without the entitlement' ;; esac")
+    stand_in("#{@repo}/blood/proofs/signtrial/trial.sh", "trial", "echo 'Authority=#{NAME}'; case \" $FAIL \" in *' no-answer '*) echo 'NO ANSWER'; exit 10 ;; *' no-words '*) ;; *) echo 'ANSWER: it loads without the entitlement' ;; esac")
     stand_in("#{@repo}/blood/scripts/pack/signed.sh", "signed")
     stand_in("#{at}/bin/rustup", "rustup", '[ "$1 $2" != "toolchain list" ] || case " $FAIL " in *" no-rust "*) echo stable-aarch64 ;; *) echo 1.99.0-aarch64-apple-darwin ;; esac')
     stand_in("#{at}/bin/cargo", "cargo")
@@ -100,9 +100,10 @@ class World
   end
   # An `if` of the workflow, or a text with ${{ }}. What it doesn't know stops the test.
   def value(text, known)
-    code = text.gsub(/'[^']*'|\b(?:github|needs|steps|runner)(?:\.[\w-]+)+/) { |one| (one.start_with?("'") ? one[1..-2] : known.fetch(one) { one.start_with?("steps.", "needs.", "github.event.") ? "" : raise(one) }).dump }
-    code = code.gsub("always()", "true")
-    raise "what is #{code}" unless code.gsub(/"(?:[^"\\]|\\.)*"/, "").match?(/\A(?:[\s()!=&|]|true)*\z/)
+    code = text[/\A\s*\$\{\{(.*)\}\}\s*\z/m, 1] || text
+    code = code.gsub(/'[^']*'|\b(?:github|needs|steps|runner)(?:\.[\w-]+)+/) { |one| (one.start_with?("'") ? one[1..-2] : known.fetch(one) { one.start_with?("steps.", "needs.", "github.event.") ? "" : raise(one) }).dump }
+    code = code.gsub("always()", "true").gsub("cancelled()", "false")
+    raise "what is #{code}" unless code.gsub(/"(?:[^"\\]|\\.)*"/, "").match?(/\A(?:[\s()!=&|]|true|false)*\z/)
     eval(code) # rubocop:disable Security/Eval
   end
 
@@ -119,7 +120,8 @@ class World
     known, path, good = @github.merge(@given || {}), [], true
     job["steps"].each_with_index do |step, i|
       wants = step["if"].to_s
-      next unless (good || wants.include?("always()")) && (wants.empty? || value(wants, known))
+      known["steps.#{step["id"]}.outcome"] = "skipped"
+      next unless (good || wants.match?(/always\(\)|cancelled\(\)/)) && (wants.empty? || value(wants, known))
       next unless step["run"]
       out, add = "#{@at}/out#{i}", "#{@at}/path#{i}"
       File.write(out, ""); File.write(add, "")
@@ -129,6 +131,7 @@ class World
       said, done = Open3.capture2e(env, "/bin/bash", "-e", "#{@at}/step.sh", chdir: File.join(@repo, step["working-directory"].to_s), unsetenv_others: true)
       @log << said
       good &&= done.success?
+      known["steps.#{step["id"]}.outcome"] = done.success? ? "success" : "failure"
       File.readlines(out, chomp: true).each { |one| key, is = one.split("=", 2); known["steps.#{step["id"]}.outputs.#{key}"] = is }
       path += File.readlines(add, chomp: true)
     end
@@ -191,8 +194,13 @@ case_of("Run workflow, off: today's dry run alone", %w[rust-publish], jobs: ["dr
     ok("  the log says kind and team", w.log.include?("Apple Development, team #{TEAM}") && w.log.include?("Authority=(the certificate)"), w.log)
   end
 end
-DRY.each_with_index { |one, i| case_of("#{one} fails: nothing after it, and nothing is left", DRY[0..i], jobs: ["dry-run"], switch: "on\n", event: "workflow_dispatch", fails: one, good: false) }
-case_of("the signing trial has no answer: nothing after it", DRY[0..3], switch: "on\n", event: "workflow_dispatch", fails: "no-answer", good: false)
+DRY[0..2].each_with_index { |one, i| case_of("#{one} fails: nothing after it, and nothing is left", DRY[0..i], jobs: ["dry-run"], switch: "on\n", event: "workflow_dispatch", fails: one, good: false) }
+# With the certificate found, each of the three that need it runs. The job fails all the same, and what runs last is still a dry run.
+["trial", "no-answer", "no-words", "signed", "trial signed", "no-answer signed blood-publish", "blood-publish"].each do |fails|
+  case_of("#{fails}, of the last three: all of them run, the job fails and nothing is left", DRY, jobs: ["dry-run"], switch: "on\n", event: "workflow_dispatch", fails: fails, good: false) do |w|
+    ok("  and it uploads nothing", w.calls.last.start_with?("blood-publish --dry-run --out #{w.temp}/blood.") && w.notes.none? { |one| one.start_with?("gh ") }, w.notes)
+  end
+end
 case_of("the pinned Rust isn't there: nothing is installed", [], switch: "on\n", event: "workflow_dispatch", fails: "no-rust", good: false)
 
 case_of("the folder's path has 75 letters: all of it runs", DRY, jobs: ["dry-run"], switch: "on\n", event: "workflow_dispatch", letters: 75)
@@ -204,6 +212,8 @@ at_once do
   ok("it starts by a push to main or by hand, and by nothing else", on == { "push" => { "branches" => ["main"] }, "workflow_dispatch" => nil }, on)
   dry = FLOW["jobs"]["dry-run"]
   ok("the dry run may only read", FLOW["permissions"] == { "contents" => "read" } && dry["permissions"] == { "contents" => "read" } && !dry.key?("env"), dry["permissions"])
+  calls = dry["steps"].map { |one| one["run"] }.compact.join("\n").lines.grep(/publish|promote|\bgh /)
+  ok("it can only publish as a dry run", calls.size == 2 && calls.all? { |one| one.match?(/publish(-update)?\.sh --dry-run /) }, calls)
   uses = dry["steps"].map { |one| one["uses"] }.compact
   ok("it leaves no token in its checkout", uses == ["actions/checkout@v4"] && dry["steps"][0]["with"]["persist-credentials"] == false, dry["steps"][0])
   FLOW["jobs"].each do |name, job|

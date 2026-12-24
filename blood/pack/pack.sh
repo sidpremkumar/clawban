@@ -50,6 +50,7 @@ if [ -n "$release" ]; then
     [ -n "${PACK_FEED:-}" ] && [ -n "${PACK_BETA_FEED:-}" ] && [ -n "${PACK_KEY:-}" ] || die "a release has to say where its updates come from: PACK_FEED, PACK_BETA_FEED and PACK_KEY"
     id=com.sidpremkumar.clawban
 fi
+[ -n "${PACK_VERSION:-}" ] || [ "$(git -C "$root" rev-parse --is-shallow-repository)" = false ] || die "this is a shallow clone, and the version is the number of commits"
 version="${PACK_VERSION:-0.1.$(git -C "$root" rev-list --count HEAD)}" build="${PACK_BUILD:-$(date -u +%Y%m%d%H%M)}"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$build" =~ ^[0-9]{12}$ ]] || die "$version ($build) is no version"
 # Where updates come from, and what one has to be signed like. Without these, the app never looks for one.

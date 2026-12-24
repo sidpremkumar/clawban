@@ -35,6 +35,7 @@ theirs() {
     tail -1 "$T/heard"
 }
 # tries WHAT DEVELOPMENT RELEASE NAME HOW..: a fresh engine, and beside it a program of that name signed so, or macOS's own. It is taken or refused, or macOS doesn't let it run.
+# What has to come of it is one of these, or two with " or " between them.
 tries() {
     local what="$1" wants="$2" name="$4" by=ours said
     [ "$cert" = - ] || wants="$3"
@@ -49,14 +50,15 @@ tries() {
     [ $? != 137 ] || said="killed by macOS"
     stop
     case "$said" in *'"Page"'*) said=taken ;; *"take that from this program"*) said=refused ;; esac
-    if [ "$said" = "$wants" ]; then echo "ok    $what: $said"; else echo "FAIL  $what: $(cut -c1-200 <<<"$said") instead of $wants"; failed=1; fi
+    if [[ " or $wants or " = *" or $said or "* ]]; then echo "ok    $what: $said"; else echo "FAIL  $what: $(cut -c1-200 <<<"$said") instead of $wants"; failed=1; fi
 }
 hard=(--options runtime)
 if [ "$cert" = - ]; then echo "note  an engine for development, everything signed ad hoc"; else echo "note  an engine signed for team $team"; fi
 tries "its own app" taken taken Clawban "${hard[@]}" --sign "$cert"
 tries "its own MCP server" taken taken clawban-mcp-server "${hard[@]}" --sign "$cert"
 tries "an app that nobody's certificate signed" taken refused Clawban "${hard[@]}" --sign -
-tries "one that only says it is of the team $team" "killed by macOS" "killed by macOS" Clawban "${hard[@]}" --team-identifier "$team" --sign -
+# Not every Mac ends this one. Where it runs, the engine has to refuse it.
+tries "one that only says it is of the team $team" "killed by macOS" "killed by macOS or refused" Clawban "${hard[@]}" --team-identifier "$team" --sign -
 tries "a program that Apple's certificate signed for somebody else, macOS's nc" taken refused Clawban nc
 right cs.disable-library-validation
 tries "its own app, which may load any library" taken refused Clawban "${hard[@]}" --entitlements "$T/right" --sign "$cert"
