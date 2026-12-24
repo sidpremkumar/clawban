@@ -7,10 +7,10 @@ native=shell/native frameworks="-framework Accelerate -framework AppKit -framewo
 # shellcheck disable=SC2086 # the frameworks are a list
 build() { clang -std=c23 -fobjc-arc -Wall -Wextra -Werror $frameworks "$@"; }
 build -lz -Dgetmntinfo_r_np=disks scripts/drive/picture_tests.m $native/picture.m -o build/drive/picture_tests & pictures=$!
-build scripts/drive/slot_tests.m $native/{app,composer,menu,moving,slots}.m -o build/drive/slot_tests & slots=$!
-build -DEnableSecureEventInput=keys_kept -DDisableSecureEventInput=keys_let_go scripts/drive/secret_tests.m $native/{app,composer,menu,moving,slots}.m -o build/drive/secret_tests & secret=$!
+build scripts/drive/slot_tests.m $native/{app,composer,menu,moving,slots,tray}.m -o build/drive/slot_tests & slots=$!
+build -DEnableSecureEventInput=keys_kept -DDisableSecureEventInput=keys_let_go scripts/drive/secret_tests.m $native/{app,composer,menu,moving,slots,tray}.m -o build/drive/secret_tests & secret=$!
 build -DNSBeep=beeped scripts/drive/opening_tests.m $native/opening.m $native/web.m -o build/drive/opening_tests & opening=$!
-build scripts/drive/box_tests.m $native/app.m $native/composer.m -o build/drive/box_tests
+build scripts/drive/box_tests.m $native/app.m $native/composer.m $native/menu.m $native/tray.m -o build/drive/box_tests
 wait $pictures
 wait $slots
 wait $opening
