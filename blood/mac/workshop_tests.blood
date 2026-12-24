@@ -657,7 +657,7 @@ test "a World page that navigates itself elsewhere loses its tier and its traffi
     }
 }
 
-test "the stage itself refuses duplicate, delay and hold rules on a page no World owns" {
+test "the stage itself keeps only delay and drop rules on a page no World owns" {
     let host: u64 = 123
     // (page, the World's front door owns it)
     let cases: Vec<(str, bool)> = [("https://example.com/", false), ("http://127.0.0.1:45401", true)]
@@ -678,9 +678,13 @@ test "the stage itself refuses duplicate, delay and hold rules on a page no Worl
             r.a.window.workshop.screen.outs.push(.SyncSchedule)
             assert r.a.sync_workshop(.Some(host))
             let kept = r.a.window.workshop.screen.web.schedule.rules.len()
-            assert kept == (if owned { 4 } else { 1 })
+            assert kept == (if owned { 4 } else { 2 })
             assert r.a.window.workshop.screen.web.last_refusal.is_some() == !owned
-            if !owned { assert r.a.window.workshop.screen.web.schedule.rules[0].action is .Drop }
+            if !owned {
+                let rules = r.a.window.workshop.screen.web.schedule.rules.clone()
+                assert rules[0].action is .Delay { .. } && rules[1].action is .Drop
+                assert r.a.window.workshop.screen.web.last_refusal is .Some(why) && why.reason.contains("Look, delay, and drop only")
+            }
             shell.Stages.close_all()
         }
     }

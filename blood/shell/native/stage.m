@@ -688,7 +688,7 @@ static bool stage_url_is_owned(NSURL *u, uint16_t port) {
         && u.port != nil && u.port.unsignedIntValue == port;
 }
 
-// The schedule a page no World owns may run (D5): marked Foreign, without its duplicate, delay and hold rules.
+// The schedule a page no World owns may run (D5): marked Foreign, with only its delay and drop rules.
 static NSString *stage_schedule_unowned(NSString *schedJson, NSMutableArray *refusedIds) {
     NSData *data = schedJson.length ? [schedJson dataUsingEncoding:NSUTF8StringEncoding] : nil;
     id obj = data ? [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:nil] : nil;
@@ -697,7 +697,7 @@ static NSString *stage_schedule_unowned(NSString *schedJson, NSMutableArray *ref
     id rules = obj[@"rules"];
     for (id rule in [rules isKindOfClass:NSArray.class] ? rules : @[]) {
         if (![rule isKindOfClass:NSDictionary.class]) continue;
-        if ([rule[@"action"] isEqual:@"drop"]) [kept addObject:rule];
+        if ([@[@"delay", @"drop"] containsObject:rule[@"action"] ?: @""]) [kept addObject:rule];
         else if ([rule[@"id"] isKindOfClass:NSNumber.class]) [refusedIds addObject:rule[@"id"]];
     }
     obj[@"rules"] = kept;
@@ -1064,7 +1064,7 @@ void shell_stage_set_schedule(uint64_t host, uint32_t slot, const uint8_t *json,
         if (!clean) return;
         for (NSNumber *rule in refused) {
             [stage emit:STAGE_NET text:[NSString stringWithFormat:@"{\"kind\":\"refused\",\"ruleId\":%@,\"tier\":\"Foreign\",\"method\":\"\",\"url\":\"\","
-                "\"reason\":\"Blocked on Foreign tier (D5): duplicate, delay and hold rules run only on a page of your own World.\"}", rule]];
+                "\"reason\":\"Blocked on Foreign tier (D5): duplicate and hold rules run only on a page of your own World. Look, delay, and drop only.\"}", rule]];
         }
     }
     g_stage_schedules[k] = clean;
