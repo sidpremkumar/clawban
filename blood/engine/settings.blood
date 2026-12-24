@@ -11,12 +11,12 @@ const ONLY_THE_USER: str = "Only the user changes how Clawban is set up."
 fn Owner.choose(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Map<u64, Result<data.Answer, data.Refused>> needs { data.BoardRules, Keeper } {
     let out: Map<u64, Result<data.Answer, data.Refused>> = Map.new()
     for i in 0..asks.len() {
-        let came: Result<(), data.Refused> = match asks[i].command {
-            .App(.Set { key, value }) => if asks[i].by == .User { try o.set(key, value, at) } else { .Err(data.Refused { why: "Only the user changes a setting." }) }
+        let came: Result<Vec<str>, data.Refused> = match asks[i].command {
+            .App(.Set { key, value }) => if asks[i].by == .User { try { o.set(key, value, at)?; [] } } else { .Err(data.Refused { why: "Only the user changes a setting." }) }
             .App(.SaveAgain) => if asks[i].by == .User { try o.save_again(at) } else { .Err(data.Refused { why: ONLY_THE_USER.clone() }) }
             _ => continue
         }
-        out.insert(i, match came { .Ok(_) => .Ok(data.Answer { made: [], notes: [] }), .Err(why) => .Err(why.clone()) })
+        out.insert(i, match came { .Ok(notes) => .Ok(data.Answer { made: [], notes: notes.clone() }), .Err(why) => .Err(why.clone()) })
     }
     out
 }
@@ -47,8 +47,15 @@ priv fn Owner.set(mut o: Owner, key: str, value: str, at: base.Moment) needs { d
 priv fn still(was: Option<data.Trouble>, why: data.Refused, at: base.Moment) -> data.Trouble { data.Trouble { since: if was is .Some(old) { old.since } else { at }, text: why.why.clone(), in_files: true } }
 
 /// The boards and the settings as they are in memory, put on the disk again where that failed last time. The one doesn't wait for the other.
-priv fn Owner.save_again(mut o: Owner, at: base.Moment) needs { Keeper } fails { data.Refused } {
-    if o.trouble.is_none() && o.settings_trouble.is_none() { return }
+/// Says what no save mends, so that nobody takes it for mended.
+priv fn Owner.save_again(mut o: Owner, at: base.Moment) -> Vec<str> needs { Keeper } fails { data.Refused } {
+    let stays: Vec<str> = []
+    if o.left_behind is .Some(_) { stays.push("What an older Clawban left is tried again when Clawban's engine starts next.") }
+    if o.without_notes is .Some(_) { stays.push("The disk with your boards still can't mark what Clawban wrote, and saving again doesn't change that.") }
+    if o.trouble.is_none() && o.settings_trouble.is_none() {
+        if stays.is_empty() { return stays }
+        fail data.Refused { why: std.text.join(stays, " ") }
+    }
     let failed: Option<data.Refused> = .None
     if o.trouble.is_some() {
         let came = try Keeper.save(o.home, o.boards)
@@ -62,6 +69,10 @@ priv fn Owner.save_again(mut o: Owner, at: base.Moment) needs { Keeper } fails {
     }
     o.tell([.Health])
     if failed is .Some(why) { fail why }
+    if stays.is_empty() { return stays }
+    let out: Vec<str> = ["Your boards and settings are saved again."]
+    out.append_move(stays)
+    out
 }
 
 /// An agent never starts with what `rex.allowed` leaves out, so nothing of that is added to the settings. What is there already may stay or go.

@@ -823,6 +823,13 @@ test "Clove is turned on and off in a repository's t3.json" {
                 outside.Repos.set_clove(y.app, false)?
                 assert !std.sys.Fs.exists(file)?
             }
+            // The user's file has each of its bytes again.
+            let text: Vec<u8> = std.bytes.of_str("{\n\t\"zeta\": 2.50,\n\t\"alpha\": { \"b\":1, \"a\":[ ] }\n}")
+            std.sys.Fs.write(file, text)?
+            outside.Repos.set_clove(y.app, true)?
+            assert outside.Repos.repo(y.app)?.layout is .Clove && std.sys.Fs.read(file)? != text
+            outside.Repos.set_clove(y.app, false)?
+            assert std.sys.Fs.read(file)? == text
             std.sys.Fs.write(file, [0x7B, 0xFF, 0x7D])?
             assert outside.Repos.repo(y.app)?.layout is .Broken && failure(try outside.Repos.set_clove(y.app, true)).fault is .Refused
             assert std.sys.Fs.read(file)? == [0x7B, 0xFF, 0x7D]

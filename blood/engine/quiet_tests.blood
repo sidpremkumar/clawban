@@ -69,7 +69,7 @@ test "in a quiet engine no command of anybody changes a file, sends a message or
                     let boards: json.Kept<data.Workspace> = o.boards.clone()
                     let commands: Vec<data.Command> = [any_command(mut d, o.boards.value) for _ in 0..60]
                     commands.append_move([
-                        .App(.Set { key: "app.perfTimings", value: "true" }), .Agent(.Send { thread: base.TextId { text: "t" }, text: "Go on", deliver: .AfterTurn }), .Crew(.Post { board: HOME, mission: .None, to: .None, text: "Go on" })
+                        .App(.Set { key: "app.perfTimings", value: "true" }), .App(.SaveAgain), .App(.Clove { folder: "/w/garden", on: true }), .Agent(.Send { thread: base.TextId { text: "t" }, text: "Go on", deliver: .AfterTurn }), .Crew(.Post { board: HOME, mission: .None, to: .None, text: "Go on" })
                         .Crew(.FromBefore(.Send("due"))), .Crew(.SendAgain { board: HOME }), .Noticed(.StartFailed { card: FIRST, why: "gone" })
                     ])
                     for n in 0..commands.len() {
@@ -112,6 +112,7 @@ test "a quiet engine tells everybody that it is, takes nothing for later, and st
         // A key goes past the rules, a message waits for its end, and a start takes long: each has a way of its own in an ordinary engine.
         for command in [
             titled(FIRST, "Prune"), .App(.SetSecret { name: "linear", value: .Some("k-one") }), .App(.SignIn), .Agent(.Send { thread: base.TextId { text: "t" }, text: "Go on", deliver: .AfterTurn })
+            .App(.SaveAgain), .App(.Clove { folder: "/w/garden", on: true }), .App(.FetchIcon { url: "https://example.com/a.png" })
             .Agent(.Answer { thread: base.TextId { text: "t" }, request: "r", picked: ["allow"], text: .None }), .Crew(.Start { board: HOME, seat: .Captain, how: data.Start {} })
         ] {
             for _ in 0..2 { assert is_refused(b.ask(at.listener, app, .Act(data.Ask { change: "one", by: .User, command: command.clone() }))?, IS_QUIET) }

@@ -257,7 +257,7 @@ pub fn Screen.added(mut s: Screen, why: str) {
 /// the settings.
 pub fn Screen.crew(s: Screen, board: base.Id<base.of.Board>) -> Vec<data.Command> {
     let is_day = if s.fresh is .Some(f) { f.kind is .Day } else { true }
-    // Whoever starts then gets their worktree that way already.
+    // The engine may do these side by side. The captain and the minion work in the folder itself, so neither start waits for that file.
     let out: Vec<data.Command> = if s.draft.agents.clove_command() is .Some(clove) { [clove] } else { [] }
     if is_day || !s.draft.agents.on || !s.draft.agents.starts { return out }
     out.append_move([.Crew(.Start { board, seat: .Captain, how: data.Start {} }), .Crew(.Start { board, seat: .Minion, how: data.Start {} })])

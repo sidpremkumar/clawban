@@ -38,6 +38,21 @@ test "turning Clove on and off again leaves each byte of a t3.json as it was" {
     assert off(first) == .Some("{\n  \"iconPath\": \"a.png\"\n}")
 }
 
+test "Clove goes into a t3.json and out again with every other key, their order and each byte as they were, however it is written" {
+    for text in [
+        T3_FILE, r#"{"zeta": 1, "alpha": {"z": [1, 2.50, 1e3], "a": "\u00e9 é"}, "mid": null}"#, "{\n\t\"b\": 2,\n\t\"a\": 1\n}", "{\r\n  \"b\": 2,\r\n  \"a\": 1\r\n}\r\n"
+        "{ \"b\" :2 ,\n\n   \"a\":[ ],\"$$schema\":\"x\" }\n\n", "  {\n\"scripts\": [\n{\"worktreeLayout\": 5}\n]}"
+    ] {
+        let (_, was) = json.root_of(std.bytes.of_str(text)) ?? fail refused("no file")
+        let with = on(text)
+        let (_, now) = json.root_of(std.bytes.of_str(with)) ?? fail refused(with)
+        let keys: Vec<str> = [m.key.clone() for m in was.members()]
+        keys.push(LAYOUT.clone())
+        assert [m.key.clone() for m in now.members()] == keys
+        std.test.assert_eq("back", off(with) ?? "gone", text)
+    }
+}
+
 test "a layout of the user's own and a broken t3.json are left alone" {
     let own = r#"{"worktreeLayout": {"create": "./layout.sh"}}"#
     assert on(own) == "refused" && off(own) == .Some(own) && on("{\"a\": ") == "refused" && off("{\"a\": ") == .Some("{\"a\": ")
