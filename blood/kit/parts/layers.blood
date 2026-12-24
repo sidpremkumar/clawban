@@ -35,6 +35,8 @@ pub struct Layers {
     pub tip: Option<Tip> = .None
     priv over: ui.Id = ui.Id.none()
     priv over_ns: u64 = 0
+    /// Was pressed: whoever pressed it knows what it is, so it says nothing more until the pointer has left it.
+    priv hushed: ui.Id = ui.Id.none()
 }
 
 pub fn Layers.new() -> Layers { Layers {} }
@@ -71,7 +73,9 @@ pub fn Layers.measured<Msg>(mut l: Layers, w: ui.Scene<Msg>, now_ns: u64) -> boo
             changed = true
         }
     }
-    let over = if w.pressed().is_none() { w.hovered() } else { ui.Id.none() }
+    let hovered = w.hovered()
+    if !w.pressed().is_none() { l.hushed = hovered } else if hovered != l.hushed { l.hushed = ui.Id.none() }
+    let over = if l.hushed.is_none() { hovered } else { ui.Id.none() }
     if over != l.over {
         l.over = over
         l.over_ns = now_ns

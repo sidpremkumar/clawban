@@ -106,6 +106,32 @@ test "the line drops what matters least as it narrows, and says a failed sync at
     assert !z.shows(z.next(["facts", "repo"]))
 }
 
+test "with too little room even for the narrowest line, whole parts go and no two touch" {
+    let r = bars(420.0)
+    let parts: Vec<Vec<str>> = [["lead", "first"], ["facts", "linear"], ["lead", "inbox"], ["lead", "more"], ["facts", "counts", "working"], ["facts", "counts", "open"]]
+    let most: u64 = parts.len()
+    for i in 0..13 {
+        let wide = 420.0 - 20.0 * i.to_f32()
+        r.a.wide = wide
+        r.settle()
+        let shown: u64 = 0
+        for part in parts { if r.shows(r.next(part)) { shown += 1 } }
+        // They go from the end of the list, one after another, and none comes back.
+        assert shown <= most && shown >= 2
+        for k in 0..parts.len() { assert r.shows(r.next(parts[k])) == (k < shown) }
+        most = shown
+        // Each ends before the next begins, from left to right.
+        let end: f32 = 0.0
+        for k in [0u64, 3, 2, 4, 5, 1] {
+            if k >= shown { continue }
+            let .Some(at) = r.w.rect_of(r.next(parts[k])) else { assert false; return }
+            if shown > 2 { assert at.x >= end && at.x + at.w <= wide }
+            end = at.x + at.w
+        }
+    }
+    assert most == 2
+}
+
 test "the first card, the others and the counts are a press away" {
     let r = bars(1300.0)
     r.click(r.next(["lead", "first", "show", "press"]))
