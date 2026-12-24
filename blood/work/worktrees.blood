@@ -4,8 +4,9 @@
 /// check again right before, a check that can't be made counts as failed, and there is no option to go past one.
 namespace work
 
-const CHANGE_MS: u64 = 30_000
-const CLOVE_MS: u64 = 60_000
+/// For making one and for removing one. Ended half way, either leaves a broken worktree, and one with many build files takes minutes. The app
+/// waits 330 s for all that a command does.
+const CHANGE_MS: u64 = 180_000
 const SIZE_MS: u64 = 3_000
 const CLONE_PATHS: [str; 3] = ["path", "worktree_path", "dir"]
 
@@ -390,7 +391,7 @@ fn make_worktree(folder: str, home: str, kind: data.WorktreeKind, branch: str, b
             clove(repo, if may_run(repo, allowed) { ["new", name.clone(), "--base", base_branch.clone(), "--json"] } else { ["new", name.clone(), "--base", base_branch.clone(), "--no-setup", "--json"] })
         } else { git(repo, ["worktree", "add", "-b", name.clone(), "--", path.clone(), base_branch.clone()]) }
         run.reads = false
-        run.timeout_ms = if by_clove { CLOVE_MS } else { CHANGE_MS }
+        run.timeout_ms = CHANGE_MS
         let ran = outside.Programs.run(run)?
         if ran.status == 0 {
             if !by_clove { return outside.Made { path, branch: name, kind: .Git } }

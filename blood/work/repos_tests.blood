@@ -2,15 +2,20 @@
 /// say what a test wants.
 namespace work
 
-/// What the programs answer, by the tool and the word after its folder, and each call that would change something.
-struct Cast { says: Map<str, outside.Ran> = Map.new(), changes: Vec<str> = [] }
+/// What the programs answer, by the tool and the word after its folder, each call that would change something, and the least time one had.
+struct Cast { says: Map<str, outside.Ran> = Map.new(), changes: Vec<str> = [], least_ms: u64 = PATIENT_MS }
 
 /// Passes git on, unless the test has an answer for it. `clove` is there once it has one.
 priv layer Stage(cast: Shared<std.sync.Mutex<Cast>>): outside.Programs needs { outside.Programs } {
     fn find(tool: str) -> Option<str> { if answer(cast, tool).is_some() { .Some("/bin/$tool") } else { .None } }
     fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } {
         let line = "${what.tool} ${std.text.join(what.args, " ")}"
-        if !what.reads { Shared.with_mutex(cast) { mut c => c.changes.push(line.clone()) } }
+        if !what.reads {
+            Shared.with_mutex(cast) { mut c =>
+                c.changes.push(line.clone())
+                c.least_ms = std.num.min<u64>(c.least_ms, what.timeout_ms)
+            }
+        }
         let word = if what.args[0] == "-C" { what.args[2].clone() } else { what.args[0].clone() }
         if answer(cast, "${what.tool} $word") is .Some(ran) { return ran.clone() }
         if what.tool != "git" { if answer(cast, what.tool) is .Some(ran) { return ran.clone() } else { fail outside.Failed { fault: .NotReady, why: "${what.tool} isn't installed." } } }
@@ -58,6 +63,9 @@ priv fn Yard.changes(y: Yard) -> Vec<str> { Shared.with_mutex(y.cast) { mut c =>
     c.changes.clear()
     all
 } }
+
+/// Git deletes about 8,000 files in a second, and one that is ended half way leaves a broken worktree. The app waits 330 s for all of it.
+priv fn Yard.had_time(y: Yard) -> bool { Shared.with_mutex(y.cast) { mut c => c.least_ms >= 180_000 && c.least_ms <= 240_000 } }
 
 /// `vim` has this open.
 priv fn Yard.opened(y: Yard, path: str) { y.say("lsof", "p1\ncFinder\nfcwd\nn${y.app}\np777\ncvim\nfcwd\nn$path\n") }
@@ -158,7 +166,7 @@ test "a worktree is made by git or by Clove, with another name when the first is
             y.say("clove new", "", 1, "error: branch 'feat/z' already exists")
             assert failure(try outside.Repos.make(y.app, "feat/z", "main", .Clove, .None)).quoted.contains("already exists")
             let tried = y.changes()
-            assert tried.len() == 2 && tried[1].contains(" new feat/z-")
+            assert tried.len() == 2 && tried[1].contains(" new feat/z-") && y.had_time()
             for lost in ["", "~", "~ann/x", "x"] {
                 y.say("clove new", "{\"path\":\"$lost\"}")
                 assert failure(try outside.Repos.make(y.app, "feat/z", "main", .Clove, .None)).fault is .Unreadable
@@ -200,7 +208,7 @@ test "a worktree with work that is only there stays, and so does one that is in 
             y.opened("$path-old/src")
             assert y.changes().is_empty() && std.sys.Fs.exists("$path/one.txt")?
             outside.Repos.remove(path, .GivenUp, .None)?
-            assert !std.sys.Fs.exists(path)? && y.changes() == ["git -C ${y.app} worktree remove -- $path"]
+            assert !std.sys.Fs.exists(path)? && y.changes() == ["git -C ${y.app} worktree remove -- $path"] && y.had_time()
             assert failure(try outside.Repos.remove(path, .GivenUp, .None)).fault is .NotFound
         }
     }
