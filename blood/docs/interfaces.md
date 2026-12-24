@@ -838,6 +838,7 @@ What Rust has more than once, or only because of Rust or Rune. The new packages 
 | The Swift app's boards and preferences | Not taken over (the captain): [one rule](#a-folder-with-only-the-old-swift-data) instead |
 | The iPhone | As in the Rust app today: a fake engine and no connection, with the same pages as the Mac |
 | Keys and tokens | In `secrets.json` (0600), as in the Rust app, so that going back loses nothing |
+| A secret while it is typed | `shell` has macOS keep the keys from other programs while a `kit.field` with `secret` has them, so a secret never goes into any other kind of field |
 | The old names `set_master`, `tell_master` and their arguments | They go on working, as other names in `mcp.tools` |
 | The dry run; Diagnostics with its timings | Both stay. Every build but the installed app is a dry run, and no switch such as `--live` changes that |
 | Boards missing, and the user wants to begin anew | Decided: no button to begin anew. The words name the folder and say that nothing was written, and which file beside it to move away |

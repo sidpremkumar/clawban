@@ -65,8 +65,14 @@ pub fn repo_folder(card: data.Card, board: data.Board, how: data.Start) -> Optio
     if folder.is_empty() || !(how.worktree ?? !(in_folder ?? false)) { .None } else { .Some(folder) }
 }
 
-/// Where its agents work in each of the two apps: as the card itself says, else as its board.
-pub fn rex_of(card: data.Card, board: data.Board) -> Option<json.Kept<data.RexWorkspace>> { if card.rex.is_some() { card.rex.clone() } else { board.rex.clone() } }
+/// Where its agents work in each of the two apps: as the card itself says, else as its board. The user allows a repository's commands
+/// on each board: what counts is the switch of the card's board as it is now, and only for that board's own repository.
+pub fn rex_of(card: data.Card, board: data.Board) -> Option<json.Kept<data.RexWorkspace>> {
+    let .Some(own) = card.rex.clone() else { return board.rex.clone() }
+    own.value = own.value.for_another_board()
+    if board.rex is .Some(at) && at.value.repo_path == own.value.repo_path { own.value.approve_clove_steps = at.value.approve_clove_steps }
+    .Some(own)
+}
 pub fn t3_of(card: data.Card, board: data.Board) -> Option<json.Kept<data.T3Workspace>> { if card.t3.is_some() { card.t3.clone() } else { board.t3.clone() } }
 
 priv fn filled(text: Option<str>) -> Option<str> {

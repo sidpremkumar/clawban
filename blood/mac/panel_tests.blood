@@ -105,3 +105,16 @@ test "the threads to pick a captain from are read once, and why there are none i
     r.came(.Page { it: data.Held { read: read.clone(), revision: 9, page: .Threads([data.Thread { id: chat_of("t1"), runtime: .T3, status: .Idle, title: "Tide tables" }]) } })
     assert r.says("Tide tables") && !r.a.window.reads.contains(read)
 }
+
+test "beside the widest panel the board scrolls until its last column is whole" {
+    let r = crewed()
+    let page = board_page(1, true)
+    for n in 0..6u64 { page.board.columns.push(json.keep(data.Column { id: number(70 + n), name: "Column $n", role: .Todo })) }
+    r.shows(page)
+    let (panel, strip) = (r.a.window.panel.at, r.a.window.cards.screen.board.at.child("across").child("rows").child("strip"))
+    r.a.window.panel.width = 5_000.0
+    r.hear(.Cards { what: .Board(.Across { what: .End }) })
+    let .Some(edge) = r.w.rect_of(panel) else { assert false; return }
+    let .Some(last) = r.w.rect_of(strip.child(number<base.of.Column>(75).text()).child("column")) else { assert false; return }
+    assert edge.w > 700.0 && last.w > 200.0 && last.x + last.w <= edge.x
+}
