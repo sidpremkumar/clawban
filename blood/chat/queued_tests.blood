@@ -55,6 +55,24 @@ test "a message that was taken back is in the box, before what was typed since, 
     }
 }
 
+test "Take back brings a message's pictures along, also when nobody knows how it went, and leaves one alone whose words aren't there yet" {
+    for went in [Went.Did, .Unsure] {
+        let (a, w) = waiting()
+        let shot: str = "/h/attachments/0a/image.png"
+        let own: Item = Item { waits: true, id: "q1", body: .Words { who: .You, text: "", pictures: [] } }
+        a.s.talks[0].show([own.clone()], false)
+        heard(mut a, mut w, .Queue { item: "q1", what: .TakeBack })
+        assert a.asked().is_empty()
+        own.body = .Words { who: .You, text: "Like this", pictures: [shot.clone()] }
+        a.s.talks[0].show([own], false)
+        heard(mut a, mut w, .Queue { item: "q1", what: .TakeBack })
+        assert a.asked() == [Queue.TakeBack] && a.s.unsent()[0].sent[0].pictures == [shot.clone()]
+        a.s.queue_went(TALK, "q1", went)
+        let left: Unsent = a.s.unsent()[0].clone()
+        assert if went is .Did { left.draft == "Like this" && left.pictures == [shot] && left.sent.is_empty() } else { left.draft.is_empty() && left.sent[0].text == "Like this" && left.sent[0].pictures == [shot] }
+    }
+}
+
 test "when nobody knows whether a message was taken back, it stays and says so until a page has it" {
     for still_waits in [true, false] {
         let (a, w) = waiting()

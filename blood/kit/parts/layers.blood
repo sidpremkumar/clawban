@@ -178,12 +178,13 @@ fn cover<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, dim: Option<ui.Color>, o
 pub fn popover<Msg: std.Clone>(
     mut v: ui.View<Msg>, key: str, label: str, layer: Layer, wide: f32, t: Theme, move close: Msg, body: |mut ui.View<Msg>| -> (),
 ) {
-    let p = place(layer.at, wide, 280.0, v.vp())
+    let w = std.num.min(wide, v.vp().w - EDGE * 2.0)
+    let p = place(layer.at, w, 280.0, v.vp())
     let outside = v.scope_id().child(key).child("outside")
     cover(mut v, key, .None, true, move close) { mut v =>
         v.col("place", ui.Box { w: .Fill, h: .Fill, justify: if p.under { .Start } else { .End }, pad: ui.Insets { left: p.left, top: p.top, bottom: p.bottom } }) { mut v =>
-            raised(mut v, pt(wide), RADIUS_LG, t) { mut v =>
-                v.col("panel", ui.Box { w: pt(wide), h: .Hug, style: v.style(floating(t, .Column, RADIUS_LG, ui.Insets.zero()).with_focus_for(outside)) }) { mut v => body(mut v) }
+            raised(mut v, pt(w), RADIUS_LG, t) { mut v =>
+                v.col("panel", ui.Box { w: pt(w), h: .Hug, style: v.style(floating(t, .Column, RADIUS_LG, ui.Insets.zero()).with_focus_for(outside)) }) { mut v => body(mut v) }
                 v.describe(ui.EXPANDED, label)
             }
         }
@@ -252,11 +253,14 @@ pub struct Foot {
 
 /// The end of a `sheet`: a few words, the button that closes it, which is `cancel`, and the one that does what it is for.
 pub fn foot<Msg>(mut v: ui.View<Msg>, f: Foot, t: Theme, move close: Msg, move go: Msg) {
-    v.row("says", ui.Box { w: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+    // Where the window leaves too little for both beside each other, each has half of it, and its words go on in a second line.
+    let half = (v.vp().w - 2.0 * (EDGE + SPACE_XL) - SPACE_MD) / 2.0
+    let room = if button_width(mut v, f.close, t) + button_width(mut v, f.go, t, f.busy) > half * 2.0 { half } else { 0.0 }
+    if f.words != "" || room == 0.0 { v.row("says", ui.Box { w: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
         if f.words != "" { v.text_box("words", f.words, .Fill, .Hug, t.words(mut v, .Meta, if f.wrong { .RedText } else { .TextFaint })) }
-    }
-    button(mut v, "cancel", f.close, ButtonLook {}, t, move close)
-    button(mut v, f.key, f.go, ButtonLook { kind: if f.danger { .PrimaryDanger } else { .Primary }, disabled: !f.can_go, busy: f.busy }, t, move go)
+    } }
+    button(mut v, "cancel", f.close, ButtonLook { room }, t, move close)
+    button(mut v, f.key, f.go, ButtonLook { kind: if f.danger { .PrimaryDanger } else { .Primary }, disabled: !f.can_go, busy: f.busy, room }, t, move go)
 }
 
 /// A line across.

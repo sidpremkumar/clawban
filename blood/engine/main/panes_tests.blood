@@ -38,7 +38,7 @@ priv fn a_house() -> data.Workspace {
 }
 priv fn ran(output: str) -> outside.Ran { outside.Ran { status: 0, output: output.clone(), errors: "" } }
 /// What Rex answers to one look at `count` panes, all in one session, whose programs run.
-priv fn rex_says(count: u64) -> Vec<outside.Ran> {
+priv fn answers_of(count: u64) -> Vec<outside.Ran> {
     let all: Vec<outside.Ran> = [ran(r#"{"session_id":"SESSION","label":"s","windows":[{"window_id":"window:01","label":"w","layers":[{"blocks":[{"block_id":"block:01"},{"block_id":"block:02"},{"block_id":"block:03"},{"block_id":"block:04"},{"block_id":"block:05"},{"block_id":"block:06"}]}]}]}"#.replace("SESSION", SESSION))]
     for _ in 0..count { all.push(ran(r#"{"last_exit":null,"foreground":{"name":"claude","argv0":"claude"}}"#)) }
     all
@@ -47,21 +47,42 @@ priv fn reads(b: Both) -> u64 { Shared.with_mutex(b.boards) { mut p => p.reads.l
 
 test "an engine that starts on boards with panes sees each at the first look, and one that comes with a card later" {
     provide { files.Fake, std.sys.Clock.Test } {
-        let b = Both.new(outside.Known {}, outside.System { ran: rex_says(5) }, [(.Everything, .Everything(a_house()))])?
+        let b = Both.new(outside.Known {}, outside.System { ran: answers_of(5) }, [(.Everything, .Everything(a_house()))])?
         defer Both.close(move b)
         provide { data.FakeEngine(b.boards), outside.FakeAgents(b.t3), outside.FakeSystem(b.system) } { provide { WithRex(b.panes, b.secrets, b.places) } {
             let all: Vec<base.TextId<base.of.Thread>> = [pane_no(n) for n in 1u64..6]
             assert words(outside.Agents.look(all)?) == [one.text.clone() for one in all] && reads(b) == 1
             // Now they are known, so the boards aren't read for them again. For a thread of T3 Code they never are.
-            Shared.with_mutex(b.system) { mut s => s.ran = rex_says(5) }
+            Shared.with_mutex(b.system) { mut s => s.ran = answers_of(5) }
             assert outside.Agents.look(all)?.len() == 5 && outside.Agents.look([id("t-1")])?.len() == 1 && reads(b) == 1
             // No board has it: then it isn't asked of Rex. Later a card comes with it.
             assert words(outside.Agents.look([pane_no(6)])?) == ["Clawban hasn't read that pane."] && reads(b) == 2
             let more: data.Workspace = a_house()
             more.cards.push(a_card(6, 1, .None))
             Shared.with_mutex(b.boards) { mut p => p.pages = [(.Everything, .Everything(more.clone()))] }
-            Shared.with_mutex(b.system) { mut s => s.ran = rex_says(1) }
+            Shared.with_mutex(b.system) { mut s => s.ran = answers_of(1) }
             assert words(outside.Agents.look([pane_no(6)])?) == [pane_no(6).text] && reads(b) == 3
+        } }
+    }
+}
+
+test "a list of all panes that comes first takes no pane from its card, and one from the list is filled in when a card has it" {
+    provide { files.Fake, std.sys.Clock.Test } {
+        let b = Both.new(outside.Known {}, outside.System { ran: listing() }, [(.Everything, .Everything(a_house()))])?
+        defer Both.close(move b)
+        provide { data.FakeEngine(b.boards), outside.FakeAgents(b.t3), outside.FakeSystem(b.system) } { provide { WithRex(b.panes, b.secrets, b.places) } {
+            let all = outside.Agents.threads(.None)?
+            assert all.len() == 6 && all[0].pane.clone().map({ move pane => pane.agent_id }) == .Some(a_pane(1).agent_id)
+            // The sixth is on no board, so its agent's id is made up and it has no folder yet.
+            let .Some(listed) = all[5].pane.clone() else { std.test.fail_msg("no pane"); return }
+            assert rex.is_told(b.panes, pane_no(1)) && !rex.is_told(b.panes, pane_no(6)) && listed.agent_id != a_pane(6).agent_id
+            // Imported, the card has the pane as the list had it.
+            let more: data.Workspace = a_house()
+            more.cards.push(a_card(6, 1, .None))
+            Shared.with_mutex(b.boards) { mut p => p.pages = [(.Everything, .Everything(more.clone()))] }
+            Shared.with_mutex(b.system) { mut s => s.ran = answers_of(1) }
+            assert words(outside.Agents.look([pane_no(6)])?) == [pane_no(6).text] && rex.is_told(b.panes, pane_no(6))
+            assert rex.pane_of(b.panes, pane_no(6)).map({ move pane => pane.agent_id }) == .Some(a_pane(6).agent_id)
         } }
     }
 }
@@ -78,14 +99,31 @@ test "whatever is asked first of a pane from before, it is known by then, and bo
                         0 => (try outside.Agents.act(pane_no(1), .Stop, true)).is_ok(), 1 => (try outside.Agents.chat(pane_no(1), 5, .None)).is_ok()
                         2 => (try outside.Agents.runs([pane_no(1)])).is_ok(), _ => (try outside.Agents.filled([pane_no(1)])).is_ok()
                     }
-                    assert rex.pane_of(b.panes, pane_no(1)).is_some() == is_there && rex.pane_of(b.panes, pane_no(2)).is_none()
+                    assert rex.is_told(b.panes, pane_no(1)) == is_there && rex.is_told(b.panes, pane_no(5)) == is_there
                 }
             } }
         }
     }
 }
 
-test "a pane works in its card's worktree, or else in the repository of the board" {
+/// What Rex answers to a list of all panes: its one session, its windows, and the program of each of the six.
+priv fn listing() -> Vec<outside.Ran> {
+    let all: Vec<outside.Ran> = [ran(r#"{"sessions":[{"session_id":"SESSION","label":"s"}]}"#.replace("SESSION", SESSION))]
+    for one in answers_of(6) { all.push(one.clone()) }
+    all
+}
+
+test "a pane works in its card's worktree, or else in the repository of the card or the board, also that of a mission's mate until it is settled" {
     let found: Vec<str> = ["${pane.block_id.text} $folder" for (pane, folder) in panes_on(a_house())]
     std.test.assert_eq("folders", std.text.join(found, ", "), "block:01 /work/trees/water, block:02 /work/garden, block:03 /work/garden, block:04 /work/shed, block:05 ")
+    // A card that names its own place, and a mission that is over: its mate still has to be settled through its pane.
+    let house: data.Workspace = data.Workspace { cards: [a_card(1, 1, .None), a_card(2, 2, .None)], ..a_house() }
+    house.cards[0].value.rex = .Some(json.keep(data.RexWorkspace { repo_path: "/work/pond", repo_title: "Pond" }))
+    house.cards[1].value.t3 = .Some(json.keep(data.T3Workspace { project_id: base.TextId<base.of.Project> { text: "q" }, project_title: "Barn", workspace_root: "/work/barn" }))
+    for (phase, settled, mate) in [(data.Phase.Build, false, "block:06 /work/shed"), (.Done, false, "block:06 /work/shed"), (.Cancelled, false, "block:06 /work/shed"), (.Done, true, "")] {
+        let who = data.Coordinator { rex: .Some(json.keep(a_pane(6))), runtime: .Some(.Rex), started_at: moment0(), thread_id: pane_no(6), settled: .Some(settled) }
+        house.missions.insert(board_no(2).text(), [json.keep(data.Mission { goal: "Dry feet", id: base.Id<base.of.Mission> { uuid: std.Uuid { hi: 4, lo: 1 } }, title: "Shed", phase, mate: .Some(json.keep(who)) })])
+        let all: Vec<str> = ["${pane.block_id.text} $folder" for (pane, folder) in panes_on(house)]
+        std.test.assert_eq("own places", std.text.join(all, ", "), "block:01 /work/pond, block:03 /work/garden, block:02 /work/barn${if mate == "" { "" } else { ", $mate" }}")
+    }
 }
