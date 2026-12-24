@@ -2,9 +2,14 @@
 /// a `Holder`, gives it a source, draws it in its place and passes on what waits in `outs`.
 namespace screens.page
 
+/// How a page is shown. A `Canvas` has the app's colours and what agents are told a page can use. An `Item` that waits has the colours
+/// too, and nothing to ask or quote with.
+@derive(Copy, Eq) pub enum Kind { Canvas, Item }
+
 /// A page and what goes with it.
 @derive(Eq) pub struct Source {
     pub html: str
+    pub kind: Kind = .Canvas
     /// What a quote of it calls it, such as `the canvas "Status" (v2)`.
     pub name: str
     pub version: u32 = 1
@@ -17,7 +22,10 @@ pub fn Source.of(it: data.CanvasPage) -> Source {
     Source { html: it.html.clone(), name: "the canvas \"${it.canvas.title}\" (v${it.canvas.version})", version: it.canvas.version, queries: it.canvas.queries.clone() }
 }
 
-pub enum Got {
+/// What a mate drew for an item that waits on the user.
+pub fn Source.of_item(html: str) -> Source { Source { html: html.clone(), kind: .Item, name: "" } }
+
+@derive(Eq) pub enum Got {
     Page(Source)
     /// It couldn't be read.
     Failed { why: str }
@@ -133,7 +141,7 @@ pub fn Holder.web(h: Holder) -> Vec<kit.WebPage> {
 }
 
 pub fn Holder.web_html(h: Holder, slot: u32) -> str {
-    if slot == h.slot && h.got is .Some(.Page(it)) { kit.themed_page(it.html, h.look) } else { "" }
+    if slot == h.slot && h.got is .Some(.Page(it)) { kit.themed_page(it.html, h.look, it.kind is .Item) } else { "" }
 }
 
 /// Something a page did. True when it was this one.
@@ -147,7 +155,7 @@ pub fn Holder.heard(mut h: Holder, slot: u32, it: kit.WebEvent) -> bool {
         }
         .Failed { why } => if h.page.clone() is .Some(p) { h.page = .Some(OnShow { is: .Failed { why: why.clone() }, ..p }) }
         .Link { url } => h.outs.push(.Follow { url: url.clone() })
-        .Picked(part) => if h.page is .Some(_) && h.got is .Some(.Page(it)) { h.outs.push(.Quote { text: kit.page_quote(it.name, part) }) }
+        .Picked(part) => if h.page is .Some(_) && h.got is .Some(.Page(it)) && it.name != "" { h.outs.push(.Quote { text: kit.page_quote(it.name, part) }) }
         .Said { text } => h.asked(text)
         // A page goes nowhere by itself.
         .Refused { .. } => ()
