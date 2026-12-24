@@ -109,7 +109,11 @@ priv fn Frames.chat(mut f: Frames, kind: Kind, title: str, what: Got) {
     f.settle()
 }
 /// As high as it was said to be before it was drawn.
-priv fn Frames.is_right(f: Frames) -> bool needs { std.test.Asserts } { std.test.assert_eq("height", hands.rect(f.w, ui.key("window").child("a")).h, f.a.c.height("a", f.a.t)); hands.rect(f.w, ui.key("window").child("a")).h == f.a.c.height("a", f.a.t) }
+priv fn Frames.is_right(f: Frames) -> bool needs { std.test.Asserts } {
+    let (is, said): (f32, f32) = (hands.rect(f.w, ui.key("window").child("a")).h, f.a.c.height("a", f.a.t))
+    assert is == said
+    true
+}
 
 test "a canvas in a chat is told of its board, gets taller, and is opened by whoever knows where it lives" {
     let f = frames("")

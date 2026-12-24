@@ -18,6 +18,11 @@ priv fn Stage.room(a: Stage, item: str) -> f32 {
     for n in c.near { if c.item(n.row.seq).id == item { return if n.drawn is .Some(p) { p.h } else { 0.0 } } }
     -1.0
 }
+/// Also for one that is out of view.
+priv fn Stage.has_room(a: Stage, item: str) -> bool {
+    let c = a.s.talks[a.s.now]
+    if c.find(item) is .Some(at) { c.room_for(c.first + at).is_some() } else { false }
+}
 
 test "what a call drew stands under it, in the room it is said to need, and folds with no other work" {
     let (a, w) = staged([talk([words("a", .You, "Draw it"), Item { id: "b", body: .Thought { text: "Hm" } }, page("c"), Item { id: "d", body: .Thought { text: "So" } }])])
@@ -40,14 +45,14 @@ test "a canvas shows under the last call that drew it alone" {
     assert a.drew() == "captain a,b" && a.room("a") > 0.0
     a.s.talks[0].put(Item { state: .Running, ..drew("d", canvas) })
     a.frame(mut w)
-    assert a.drew() == "captain b,d" && a.room("a") == 0.0 && a.room("b") > 0.0
+    assert a.drew() == "captain b,d" && !a.has_room("a") && a.has_room("b")
     // A call that has its answer only later.
     a.s.talks[0].put(Item { id: "e", body: .Call { tool: .Mcp, summary: "Called draw", input: "", output: "" }, state: .Running })
     a.frame(mut w)
     assert a.drew() == ""
     a.s.talks[0].put(drew("e", canvas))
     a.frame(mut w)
-    assert a.drew() == "captain b,e" && a.room("d") == 0.0
+    assert a.drew() == "captain b,e" && !a.has_room("d") && a.has_room("e")
 }
 
 test "only what is in view is named, and nothing once another chat comes or nobody sees the window" {
