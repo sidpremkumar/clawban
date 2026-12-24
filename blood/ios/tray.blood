@@ -1,0 +1,78 @@
+/// The Inbox's tray over the captain's chat, as on the Mac: what the board's agents ask and what the minion brought, answered in place.
+/// "Open Inbox" in the Bridge leads to it. A page that was drawn for an item stands in it. The message board has a text view of the Mac's and isn't on the phone yet.
+namespace ios
+
+/// The most of the screen that the open tray takes, and beside a question, which has more to say.
+priv const TRAY_MOST: f32 = 0.4
+priv const TRAY_BESIDE: f32 = 0.25
+
+fn tray_id(at: ui.Id) -> ui.Id { captain_id(at).child("tray").child("all") }
+
+/// The tray is there with the captain's chat and with nobody else's.
+fn Phone.is_with_captain(p: Phone) -> bool {
+    p.card.is_none() && p.place is .Captain && !p.is_over && p.crew.on.is_none() && p.board is .Some(board) && board.board.captain.is_some()
+}
+
+/// Out of sight it forgets a secret that is half typed. Other words stay.
+fn Phone.show_tray(mut p: Phone) {
+    let on: Option<base.Id<base.of.Board>> = if p.is_with_captain() { p.on } else { .None }
+    p.tray.show(on)
+}
+
+/// What it needs beside the pages the phone has anyway. The missions are for its message board.
+fn Phone.tray_reads(p: Phone) -> Vec<data.Read> { if p.is_with_captain() { [r.clone() for r in p.tray.reads() if !(r is .Missions(_))] } else { [] } }
+
+fn Phone.in_tray(mut p: Phone, move what: screens.inbox.In, mut cmds: ui.Cmds<In>) {
+    if what is .Tray { p.tray_open = !p.tray_open }
+    let asked = ui.Cmds.new<screens.inbox.In>()
+    p.tray.on(move what, mut asked)
+    asked.drain({ move effect => cmds.push((move effect).map({ move what => In.Tray { what: move what } })) })
+}
+
+/// Does what the tray gave out.
+fn Phone.heed_tray(mut p: Phone) {
+    for out in std.mem.take(mut p.tray.outs) {
+        match out {
+            .Do { n, command, secret } => p.todo.push((command.clone(), .Tray { n, secret }))
+            .Show(.Card(id)) | .Show(.Chat(id)) | .Show(.App { card: id, .. }) => {
+                let place = p.place
+                p.go(place, .None, .Some(id))
+            }
+            .Show(.Page { url }) => p.link(url)
+            .Show(.Link { url }) => p.follow(url)
+            .Say { text } => p.says.push(text.clone())
+            .Copy { text } => p.copies.push(text.clone())
+            // Only the message board has one.
+            .Box { .. } => {}
+        }
+    }
+}
+
+/// To the Inbox of a board, once that is there.
+fn Phone.to_tray(mut p: Phone, board: base.Id<base.of.Board>) {
+    p.go(.Captain, .Some(board), .None)
+    p.wants_tray = true
+    p.reach_tray()
+}
+
+fn Phone.reach_tray(mut p: Phone) {
+    if !p.wants_tray || !(p.board is .Some(now) && p.on == .Some(now.board.id)) { return }
+    p.wants_tray = false
+    if p.crew.on.is_some() { p.crew.open(.None) }
+    if !p.tray_open { p.in_tray(.Tray, mut ui.Cmds.new<In>()) }
+}
+
+/// Between the chat and its box. `whole`: the keyboard is for a field in it, so it has all the room there is.
+fn draw_tray(mut v: ui.View<In>, p: Phone, whole: bool) {
+    if !p.is_with_captain() || !p.tray.has_tray() { return }
+    let all = if p.high > 0.0 { p.high } else { v.vp().h }
+    let most = all * (if whole { 1.0 } else if p.talk.has_box() { TRAY_MOST } else { TRAY_BESIDE })
+    v.scope("tray", { move what: screens.inbox.In => In.Tray { what: move what } }) { mut v => screens.inbox.draw_tray(mut v, "all", p.tray, most, p.bars(v.vp().h)) }
+}
+
+/// Whether the field with the focus is in there.
+fn is_in(w: ui.Scene<In>, id: ui.Id, all: ui.Id) -> bool {
+    let decl: view ui.engine.Decl = w.slab.v.decl
+    let (.Some(a), .Some(i)) = (decl.find(all), decl.find(id)) else { return false }
+    i.to_u64() > a.to_u64() && i.to_u64() < decl.end[a.to_u64()].to_u64()
+}

@@ -87,6 +87,8 @@ namespace data
     Threads { project: Option<base.TextId<base.of.Project>> }, Panes, DueIssues { overdue: bool }
     /// Those of the board's repository, as `Own.Worktrees`.
     Worktrees { board: base.Id<base.of.Board> }
+    /// How agents get their worktrees in a folder, as `Own.Repo`.
+    Repo { folder: str }
     /// Where a web address opens by the settings `links`, as `Own.Opens`.
     Opens { url: str }
 }
@@ -115,6 +117,7 @@ namespace data
     MissionOn(base.Id<base.of.Board>)
     Names(NamesPage)
     Opens(Opening)
+    Repo(RepoPage)
     Sessions(SessionsPage)
     Theme(ThemePage)
     Worktrees(Vec<WorktreeRow>)
@@ -126,6 +129,13 @@ namespace data
     /// It was looked for, and there is no sign of T3 Code.
     pub is_missing: bool = false
 }
+
+/// How the `t3.json` of a repository has T3 Code make worktrees: in its own way, with Clove, or with a command of the user's, which
+/// Clawban leaves alone. `Broken`: the file can't be read.
+@derive(std.Json, Copy, Eq) pub enum Layout { Plain, Clove, Other, Broken }
+
+/// Without git agents work in the folder itself, and the rest says nothing. `has_clove`: it is installed on this Mac.
+@derive(std.Json, Copy, Eq) pub struct RepoPage { pub is_git: bool = false, pub layout: Layout = .Plain, pub has_clove: bool = false }
 
 /// `trouble` names the apps that couldn't be read, so that nobody takes `threads` for all there are.
 @derive(std.Json, Eq) pub struct FoundThreads { pub threads: Vec<Thread> = [], pub trouble: Option<str> = .None }
@@ -608,4 +618,6 @@ pub fn Connections.row_of(all: Connections, service: Service) -> Option<ServiceR
 @derive(std.Json, Eq) pub struct Trouble {
     /// Which setting mends it, by its key.
     pub setting: Option<str> = .None, pub since: base.Moment, pub text: str
+    /// It is about Clawban's own files.
+    pub in_files: bool = false
 }

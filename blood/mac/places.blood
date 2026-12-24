@@ -42,10 +42,7 @@ fn Window.open_web(mut w: Window, url: str) {
 }
 
 /// Whether the settings have a say in it.
-priv fn has_choice(url: str) -> bool {
-    let at = std.url.parse(url) ?? return false
-    data.pull_parts(url).is_some() || at.host is "linear.app" | "www.linear.app" | "linear.review" | "www.linear.review"
-}
+priv fn has_choice(url: str) -> bool { data.pull_parts(url).is_some() || data.linear_app(url).is_some() }
 
 /// Takes the engine's word on where a link opens. Without one it opens in the browser, so that a press is never lost.
 fn Window.leads_take(mut w: Window, what: Came) -> bool {

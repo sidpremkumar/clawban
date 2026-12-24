@@ -24,7 +24,7 @@ test "what belongs together is done in its order, and nothing else waits for it"
     let draw: data.Command = .Canvas(.Draw { board: HOME, canvas: base.TextId<base.of.Canvas> { text: "plan" }, path: .None, width: 800, scale: 2, pull: .None })
     let notify: data.Command = .Crew(.NotifyUser { board: .Some(HOME), card: .None, mission: .None, title: "Done", text: "", action: .None })
     let move_it: data.Command = .Card(.MoveIssue { issue: base.TextId<base.of.LinearIssue> { text: "i" }, role: .Done, column: "Done" })
-    let all: Vec<data.Command> = [draw, .App(.SignIn), .App(.EndSignIn), .App(.Recheck {}), notify, .App(.RexHook { cli: .Claude, on: true }), .App(.Clove { folder: "/w", on: true }), seating(.Captain), move_it.clone()]
+    let all: Vec<data.Command> = [draw, .App(.SignIn), .App(.EndSignIn), .App(.Recheck {}), .App(.FetchIcon { url: "https://example.com/a.png" }), notify, .App(.RexHook { cli: .Claude, on: true }), .App(.Clove { folder: "/w", on: true }), seating(.Captain), move_it.clone()]
     let each: Vec<Job> = lanes([Errand { command: command.clone(), by_user: true } for command in all])
     assert each.len() == all.len() && lanes([pushes[0].clone(), Errand { command: move_it, by_user: false }]).len() == 1
 }

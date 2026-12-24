@@ -6,7 +6,7 @@ namespace mac
 priv const OWN_SLOT: u32 = 810_000
 
 /// What a command from the settings is for. After `Labels { then: true }` the board has the labels, and its open pull requests are to get them.
-@derive(Copy) priv enum OfBoard { Save, Repo, Labels { then: bool } }
+priv enum OfBoard { Save, Repo, Labels { then: bool }, Image { url: str } }
 
 struct BoardPrefs {
     /// None or one of each.
@@ -71,6 +71,7 @@ fn BoardPrefs.takes(mut p: BoardPrefs, it: data.Held) {
             for s in mut p.open { s.show(page, it.revision) }
         }
         .Named(all) => if it.read is .Sources(what) { p.hears(what, .Ok(all.clone())) }
+        .Own(.Repo(page)) => if it.read is .Sources(what) && what is .Repo { folder } && p.stops(what) { for s in mut p.open { s.looked(folder, page) } }
         .Own(.Worktrees(rows)) => if it.read is .Sources(what) && p.stops(what) { for s in mut p.sweep { if is_of(what, s.board) { s.heard(.Ok(rows.clone())) } } }
         _ => ()
     }
@@ -114,10 +115,14 @@ fn Window.board_prefs_went(mut w: Window, n: u64, how: Ended) -> bool {
     // Closed in between, the settings can't ask for the second half of what the user pressed.
     if what is .Labels { then: true } && !is_now && why == "" && w.board_prefs.page is .Some((page, _)) { w.label_pulls(page.board.id, turn) }
     if what is .Labels { then: false } && why != "" { w.board_prefs.labels.retain { one => one.1 != turn } }
-    if !is_now { return false }
-    for s in mut w.board_prefs.open { match what { .Save => s.answered(why), .Repo => s.added(why), .Labels { .. } => s.labelling(why) } }
-    why != ""
+    // The path of a picture is no sentence.
+    if !is_now { return why == "" && what is .Image { .. } }
+    for s in mut w.board_prefs.open { match what { .Save => s.answered(why), .Repo => s.added(why), .Labels { .. } => s.labelling(why), .Image { url } => s.fetched(url, picture_in(how)) } }
+    why != "" || what is .Image { .. }
 }
+
+/// The copy of a picture from the web that the engine fetched, or why there is none.
+fn picture_in(how: Ended) -> Result<str, str> { if how is .Did(answer) { if answer.notes.len() == 1 { .Ok(answer.notes[0].clone()) } else { .Err("There is no picture at that address.") } } else { .Err(how.why()) } }
 
 /// The user looks and decides: an answer that got lost isn't asked for again.
 priv fn BoardPrefs.swept(mut p: BoardPrefs, how: Ended) {
@@ -224,7 +229,13 @@ fn Mac.heed_board_prefs(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
             .ChooseFolder => a.window.ask_folder(.Board)
             .Box { slot, order } => a.asks.push(.Box { win: .Main, slot, order: order.clone() })
             .ChooseImage => a.window.ask_folder(.BoardIcon)
+            .FetchImage { url } => {
+                a.window.act(.App(.FetchIcon { url: url.clone() }))
+                a.window.board_prefs.asked.push((a.window.count, turn, .Image { url: url.clone() }))
+            }
             .Settings => a.window.prefs.to = .Some("")
+            .Web { url } => a.window.open_web(url)
+            .Copy { text } => a.asks.push(.Copy { text: text.clone() })
             .Delete { board } => a.on_side(.Ask(.Delete(board)), mut cmds)
             .Worktrees { board, from } => {
                 a.window.board_prefs.from = .Some(from)

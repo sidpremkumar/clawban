@@ -204,9 +204,9 @@ test "pictures of canvases go after a week, and nothing else in their folder" {
         defer std.r#test.TempDir.close_quiet(move dir)
         let (home, now): (str, base.Moment) = (dir.path().clone(), base.Moment.at(std.sys.Clock.wall()))
         std.sys.Fs.make_dir_all("$home/renders")?
-        for name in ["renders/canvas-a.png", "renders/canvas-b.png", "renders/canvas-c.txt", "renders/other.png", "own.png"] { std.sys.write_text("$home/$name", "x")? }
+        for name in ["renders/canvas-a.png", "renders/canvas-b.png", "renders/canvas-c.txt", "renders/icon-a.img", "renders/icon-b.png", "renders/other.png", "own.png"] { std.sys.write_text("$home/$name", "x")? }
         std.sys.Fs.symlink("$home/own.png", "$home/renders/canvas-link.png")?
-        let after: Vec<(i64, u64)> = [(6, 5), (8, 3)]
+        let after: Vec<(i64, u64)> = [(6, 7), (8, 4)]
         for (days, left) in after {
             clear_renders(home, base.Moment { ms: now.ms + days * 86_400_000 }, .None)
             assert std.sys.Fs.list("$home/renders")?.len() == left && std.sys.Fs.read_text("$home/own.png")? == "x"

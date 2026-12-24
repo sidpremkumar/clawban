@@ -1,0 +1,148 @@
+/// The canvas of the board, or of the mission whose chat is open: beside the chat where there is room for both, or over everything with
+/// a box to ask for a change in. Its page is a web view of UIKit's, as are the pages of the items in the Inbox.
+namespace ios
+
+/// The place of the canvas. Those of the Inbox begin at `PAGE_SLOT`.
+pub const SLOT_CANVAS: u32 = 2
+/// Captain has the canvas beside it from this width.
+priv const SPLIT: f32 = 600.0
+priv const GUTTER: f32 = 20.0
+
+/// Which canvas goes with the chat on Captain.
+pub fn Phone.canvas_of(p: Phone) -> Option<base.TextId<base.of.Canvas>> {
+    if p.crew.on is .Some(id) {
+        for m in p.missions { if m.mission.id == id { return m.mission.canvas_id.clone() } }
+        return .None
+    }
+    p.board?.main_canvas.clone()
+}
+
+fn Phone.is_split(p: Phone) -> bool { p.card.is_none() && p.place is .Captain && !p.is_over && p.wide >= SPLIT && p.canvas_of().is_some() }
+
+/// Whether it can be seen now.
+fn Phone.shows_canvas(p: Phone) -> bool { p.is_split() || p.is_over }
+
+fn Phone.canvas_read(p: Phone) -> Option<data.Read> { if p.shows_canvas() { .Some(.Canvas { canvas: p.canvas_of()?, minutes: 0 }) } else { .None } }
+
+/// Takes the canvas's page, or why there is none. One that goes out of sight stays as it is, so that it is there at once when the user
+/// comes back to it. True when something on screen changed.
+fn Phone.take_canvas(mut p: Phone) -> bool {
+    let of = p.canvas_of()
+    if of is .None { p.is_over = false }
+    p.drawn.wants(if of is .Some(id) { id.text.clone() } else { "" })
+    p.drawn.now = p.now
+    p.drawn.zone = base.Span { ms: p.room.zone_s.to_i64() * 1000 }
+    p.drawn.on_board(p.board)
+    let .Some(read) = p.canvas_read() else { return false }
+    let was = p.has_canvas.clone()
+    if p.pages.unread.find({ u => u.read == read }) is .Some(gone) {
+        p.has_canvas = .Some((read, 0))
+        if p.has_canvas == was { return false }
+        p.canvas = .None
+        p.drawn.came(.Failed { why: "${gone.why.why} ${gone.why.quoted}".trim().clone() })
+        return true
+    }
+    let .Some(at) = p.pages.find(read) else { return false }
+    let .Canvas(page) = p.pages.held[at].page else { return false }
+    p.has_canvas = .Some((read, p.pages.held[at].revision))
+    if p.has_canvas == was { return false }
+    p.canvas = .Some(page.canvas.clone())
+    p.drawn.came(.Page(screens.page.Source.of(page)))
+    true
+}
+
+/// What the pages want of the app.
+fn Phone.heed_pages(mut p: Phone) {
+    let all = std.mem.take(mut p.drawn.outs)
+    all.append_move(std.mem.take(mut p.bridge.pages.outs))
+    all.append_move(std.mem.take(mut p.tray.pages.outs))
+    for out in all {
+        match out {
+            .Follow { url } => p.follow(url)
+            .Tell { slot, name, json } => p.tells.push("$slot\n$name\n$json")
+            // The page draws that it found nothing, and why.
+            .Ask { query, minutes } => p.drawn.answered(query, minutes, .Err(data.Refused { why: "The iPhone can't ask Grafana yet." }))
+            .Again => {
+                p.has_canvas = .None
+                if p.canvas_read() is .Some(read) { p.pages.again(read) }
+            }
+            // Parts of a page are picked with a key and the pointer.
+            .Quote { .. } => {}
+            // Its button is only there when Grafana isn't set up, which the answer above never says.
+            .Settings => {}
+        }
+    }
+}
+
+/// The web pages there are now, whether or not they can be seen.
+pub fn Phone.web(p: Phone) -> Vec<kit.WebPage> {
+    let all = p.drawn.web()
+    if p.card.is_none() && p.place is .Inbox { all.append_move(p.bridge.pages.web()) }
+    if p.is_with_captain() { all.append_move(p.tray.pages.web()) }
+    all
+}
+pub fn Phone.web_html(p: Phone, slot: u32) -> str { if slot == SLOT_CANVAS { p.drawn.web_html(slot) } else if slot >= TRAY_SLOT { p.tray.pages.web_html(slot) } else { p.bridge.pages.web_html(slot) } }
+
+priv fn Phone.is_on_show(p: Phone, slot: u32) -> bool {
+    if slot == SLOT_CANVAS { p.shows_canvas() } else if slot >= TRAY_SLOT { p.is_with_captain() && p.tray_open } else { p.place is .Inbox && p.card.is_none() }
+}
+
+/// Something a page did. One that is out of sight opens nothing.
+pub fn Phone.page_heard(mut p: Phone, slot: u32, it: kit.WebEvent) {
+    if it is .Link { .. } && (p.sheet.is_some() || !p.is_on_show(slot)) { return }
+    if !p.drawn.heard(slot, it) && !p.tray.pages.heard(slot, it) { let _ = p.bridge.pages.heard(slot, it) }
+    p.heed_pages()
+}
+
+/// The box under the canvas has words of its own.
+fn canvas_box(id: base.TextId<base.of.Canvas>) -> base.TextId<base.of.Thread> { base.TextId<base.of.Thread> { text: "canvas ${id.text}" } }
+
+/// What is asked about the canvas, for whoever drew it.
+fn Phone.about_canvas(p: Phone, text: str) -> str {
+    let name = if p.canvas is .Some(c) { "the canvas \"${c.title}\" (v${c.version})" } else { "the canvas" }
+    "${kit.page_quote(name, kit.WebPart { tag: "", at: "", words: "" })}\n\n$text"
+}
+
+priv fn Phone.canvas_title(p: Phone) -> str { if p.canvas is .Some(c) && c.title != "" { c.title.clone() } else { "Canvas" } }
+
+priv fn draw_page(mut v: ui.View<In>, p: Phone) {
+    v.scope("page", { move what: screens.page.In => In.Canvas { what: move what } }) { mut v => screens.page.draw(mut v, "all", p.drawn, p.canvas_title(), p.t) }
+}
+
+/// How wide the chat is with the canvas beside it.
+fn chat_width(wide: f32) -> f32 { ((wide - GUTTER) / 2.0).floor() }
+
+/// Beside the chat.
+fn draw_pane(mut v: ui.View<In>, p: Phone, wide: f32) {
+    let t = p.t
+    v.rect("gutter", ui.Box { w: kit.pt(GUTTER), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)) }) })
+    v.col("pane", ui.Box { w: kit.pt(wide), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Card)) }) }) { mut v =>
+        v.row("title", ui.Box { w: .Fill, min_h: t.touch(), gap: 10.0, align: .Center, pad: ui.Insets { left: 14.0, right: 6.0 } }) { mut v =>
+            kit.symbol(mut v, "icon", "doc.text", t.icon(.Title), soft(.Accent).color())
+            v.col("words", ui.Box { w: .Fill, gap: 2.0, pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
+                v.text_box("name", p.canvas_title(), .Fill, .Hug, t.strong(mut v, .Body, .Text))
+                if p.canvas is .Some(c) && c.summary is .Some(says) { v.text_box("about", says, .Fill, .Hug, t.words(mut v, .Meta, .TextDim)) }
+            }
+            kit.icon_button(mut v, "whole", "Open the canvas", "arrow.up.left.and.arrow.down.right", kit.ButtonLook {}, t, .Over { on: true })
+        }
+        draw_page(mut v, p)
+    }
+}
+
+/// Over everything.
+fn draw_over(mut v: ui.View<In>, p: Phone, cramped: bool) {
+    let t = p.t
+    v.col("canvas", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        if !cramped {
+            v.row("bar", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)), pad: ui.Insets.xy(8.0, 4.0) }) }) { mut v =>
+                kit.icon_button(mut v, "close", "Close", "xmark", kit.ButtonLook {}, t, .Over { on: false })
+                v.text_box("title", p.canvas_title(), .Fill, .Hug, t.strong(mut v, .Body, .Text))
+                kit.icon_button(mut v, "share", "Share", "square.and.arrow.up", kit.ButtonLook { disabled: p.drawn.web().is_empty() }, t, .Share)
+            }
+            kit.rule(mut v, "rule", t)
+        }
+        draw_page(mut v, p)
+        if p.trouble != "" { v.row("trouble", ui.Box { w: .Fill, pad: ui.Insets.xy(SIDE, 4.0) }) { mut v => sentence(mut v, "why", p.trouble, .RedText, t) } }
+        composer(mut v, p, p.hint())
+    }
+}

@@ -11,8 +11,12 @@ priv const STATUS: f32 = 170.0
 priv const CRAMPED: f32 = 300.0
 /// The place of UIKit's text view, which the phone lays over the box.
 pub const SLOT_TEXT: u32 = 1
-/// The first place for web pages in the Inbox, which the phone doesn't show yet.
+/// The first place for web pages in the Inbox.
 const PAGE_SLOT: u32 = 100
+/// The first of those in the tray.
+const TRAY_SLOT: u32 = 1_000_000
+/// That of the message board, which the phone doesn't draw.
+const SLOT_BOARD: u32 = 3
 
 /// "Needs you", "Working" and Rex in small text: the tones themselves are too dark for that.
 fn soft(tone: kit.Tone) -> kit.Srgb { hex(if tone is .Purple { "#B897FF" } else { "#7D9DFF" }) }
@@ -37,7 +41,7 @@ fn sentence(mut v: ui.View<In>, key: str, text: str, tone: kit.Tone, t: kit.Them
 
 /// Something to press that looks like what is drawn in it, and says `name`.
 @inline
-fn tap(mut v: ui.View<In>, key: str, name: str, w: ui.Sizing, b: ui.Box, t: kit.Theme, move msg: In, face: |mut ui.View<In>| -> ()) {
+fn tap(mut v: ui.View<In>, key: str, name: str, w: ui.Sizing, b: ui.Box, t: kit.Theme, move msg: In, on: bool = false, face: |mut ui.View<In>| -> ()) {
     v.stack(key, ui.Box { w, h: .Hug }) { mut v =>
         v.row("face", ui.Box { w: if w is .Hug { .Hug } else { .Fill }, ..b }) { mut v =>
             v.decorative()
@@ -46,6 +50,7 @@ fn tap(mut v: ui.View<In>, key: str, name: str, w: ui.Sizing, b: ui.Box, t: kit.
         let clear = ui.Color.clear()
         let over = v.style(ui.Style { radius: kit.RADIUS_LG, bg: .Some(clear), hover_bg: .Some(clear), pressed_bg: .Some(t.wash(0.08)), color: .Some(clear), pad: ui.Insets.zero(), font: ui.Font.sized(0.0, 0) })
         v.button_box("press", name, .Fill, .Fill, over, move msg)
+        if on { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
     }
 }
 
@@ -95,7 +100,7 @@ fn pull_line(mut v: ui.View<In>, pull: data.Pull, t: kit.Theme) {
 
 /// The box a message is typed in, at the foot of a screen. UIKit's text view lies over its slot; Blood draws what it would say when empty.
 fn composer(mut v: ui.View<In>, p: Phone, hint: str) {
-    let t = p.t
+    let t = p.bars(v.vp().h)
     let empty = p.draft().trim_view().is_empty()
     let high = std.num.max(std.num.min(p.draft_h, t.scaled(120.0)), t.touch())
     v.row("composer", ui.Box { w: .Fill, gap: 8.0, align: .End, pad: ui.Insets.xy(12.0, 8.0) }) { mut v =>
@@ -115,7 +120,11 @@ fn composer(mut v: ui.View<In>, p: Phone, hint: str) {
 
 /// What the box is for, or why nobody would read it, which UIKit's text view says to VoiceOver.
 pub fn Phone.hint(p: Phone) -> str {
-    if p.open is .Some(page) { return if p.thread().is_some() { "Message the agent on ${page.row.issue ?? page.row.title}" } else { "No agent works on this card yet" } }
+    if p.is_over && p.thread().is_some() { return "Ask for a change to this canvas" }
+    if p.card is .Some(_) {
+        let on = if p.open is .Some(page) { " on ${page.row.issue ?? page.row.title}" } else { "" }
+        return if p.thread().is_some() { "Message the agent$on" } else { "No agent works on this card yet" }
+    }
     match (p.crew.on, p.thread().is_some()) {
         (.Some(_), true) => "Message the mission's mate"
         (.Some(_), false) => "This mission has no mate now"
@@ -138,7 +147,8 @@ pub fn draw(p: Phone, mut v: ui.View<In>) {
                 if r.top > 0.0 { v.rect("clock", ui.Box { w: .Fill, h: kit.pt(r.top), style: bar }) }
                 // A phone on its side leaves next to nothing over the keyboard.
                 let cramped = r.typing && window.h - r.top - r.bottom < t.scaled(CRAMPED)
-                if p.card is .Some(_) && p.open is .Some(page) { draw_card(mut v, p, page, wide, rail || cramped) }
+                if p.is_over { draw_over(mut v, p, cramped) }
+                else if p.card is .Some(_) && p.open is .Some(page) { draw_card(mut v, p, page, wide, rail || cramped) }
                 else if p.board is .Some(board) {
                     if !cramped { header(mut v, p, board, wide, rail) }
                     if p.trouble != "" { v.row("trouble", ui.Box { w: .Fill, pad: ui.Insets.xy(SIDE, 8.0) }) { mut v => sentence(mut v, "why", p.trouble, .RedText, t) } }
@@ -146,16 +156,21 @@ pub fn draw(p: Phone, mut v: ui.View<In>) {
                         .Board => draw_board(mut v, p, board, wide)
                         .Inbox => v.scope("inbox", { move what: screens.bridge.In => In.Bridge { what: move what } }) { mut v => screens.bridge.draw(mut v, "all", p.bridge, t) }
                         .Captain => {
-                            v.scope("missions", { move what: screens.missions.In => In.Missions { what: move what } }) { mut v => screens.missions.draw(mut v, "all", p.crew, t) }
-                            kit.empty_state(mut v, "soon", .Empty, "sparkles", if p.crew.on is .Some(_) { "Mission mate" } else { "Captain" }, "This chat comes with the next part of the app.", t) { mut _ => {} }
+                            let beside = p.is_split() && !cramped
+                            let half = chat_width(wide)
+                            v.row("both", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                                v.col("chat", ui.Box { w: if beside { kit.pt(half) } else { .Fill }, h: .Fill }) { mut v => draw_captain(mut v, p, cramped) }
+                                if beside { draw_pane(mut v, p, half) }
+                            }
                         }
                     }
                 }
             }
-            if rail { draw_rail(mut v, p, r.right) }
+            if rail && !p.is_over { draw_rail(mut v, p, r.right) }
         }
         if p.held is .Some(held) && p.board is .Some(board) { draw_held(mut v, p, board, held) }
         if p.place is .Captain && p.card is .None { v.scope("asks", { move what: screens.missions.In => In.Missions { what: move what } }) { mut v => screens.missions.draw_over(mut v, "over", p.crew, t) } }
+        if p.sheet is .Some(which) { draw_sheet(mut v, p, which) }
     }
 }
 
@@ -166,12 +181,18 @@ priv const PLACES: [(Place, str, str); 3] = [(.Captain, "Captain", "sparkles"), 
 
 /// The board's name, and under it the three places. The rail has those where there is one.
 priv fn header(mut v: ui.View<In>, p: Phone, board: data.BoardPage, wide: f32, rail: bool) {
-    let t = p.t
+    let t = p.bars(v.vp().h)
     let bar = v.style(ui.Style { bg: .Some(t.color(.Toolbar)), pad: ui.Insets { left: SIDE, right: SIDE, top: 4.0, bottom: 10.0 } })
     v.col("header", ui.Box { w: .Fill, gap: 8.0, style: bar }) { mut v =>
         v.row("name", ui.Box { w: .Fill, min_h: t.touch(), gap: 9.0, align: .Center }) { mut v =>
-            kit.board_icon(mut v, "icon", .Symbol { name: board.board.symbol.clone() }, t.scaled(24.0), t.color(.Accent))
-            headline(mut v, "words", board.board.name, .Fill, t)
+            tap(mut v, "switch", "Switch board, current board ${board.board.name}", .Fill, ui.Box { min_h: t.touch(), gap: 9.0, align: .Center }, t, .Sheet { which: .Some(.Boards) }) { mut v =>
+                kit.board_icon(mut v, "icon", .Symbol { name: board.board.symbol.clone() }, t.scaled(24.0), t.color(.Accent))
+                headline(mut v, "words", board.board.name, .Fill, t)
+                kit.symbol(mut v, "more", "chevron.down", t.icon(.Meta), t.color(.TextDim))
+            }
+            if rail { return }
+            if p.place is .Captain && p.canvas_of().is_some() && !p.is_split() { kit.icon_button(mut v, "canvas", "Canvas", "doc.text", kit.ButtonLook {}, t, .Over { on: true }) }
+            kit.icon_button(mut v, "settings", "Settings", "gearshape", kit.ButtonLook {}, t, .Sheet { which: .Some(.Settings) })
         }
         if rail { return }
         let waiting = p.waiting()
@@ -192,7 +213,7 @@ priv fn rail_face(mut v: ui.View<In>, icon: str, name: str, ink: ui.Color, badge
 
 priv fn rail_button(mut v: ui.View<In>, icon: str, name: str, ink: ui.Color, on: bool, badge: u64, t: kit.Theme, move msg: In) {
     v.stack("rail-$name", ui.Box { w: .Fill, style: v.style(ui.Style { radius: kit.RADIUS_LG, bg: if on { .Some(t.color(.CardHover)) } else { .None } }) }) { mut v =>
-        tap(mut v, "tap", if badge > 0 { "$name, $badge" } else { name.clone() }, .Fill, ui.Box {}, t, move msg) { mut v => rail_face(mut v, icon, name, ink, badge, t) }
+        tap(mut v, "tap", if badge > 0 { "$name, $badge" } else { name.clone() }, .Fill, ui.Box {}, t, move msg, on) { mut v => rail_face(mut v, icon, name, ink, badge, t) }
     }
 }
 
@@ -218,6 +239,9 @@ priv fn draw_rail(mut v: ui.View<In>, p: Phone, wide: f32) {
                             let on = place == p.place
                             rail_button(mut v, icon, name, t.color(if on { .Text } else { .TextDim }), on, if place is .Inbox { p.waiting() } else { 0 }, t, .Go { place })
                         }
+                        if p.place is .Captain && p.canvas_of().is_some() { rail_button(mut v, "doc.text", "Canvas", dim, false, 0, t, .Over { on: true }) }
+                        rail_button(mut v, "square.stack", "Boards", dim, false, 0, t, .Sheet { which: .Some(.Boards) })
+                        rail_button(mut v, "gearshape", "Settings", dim, false, 0, t, .Sheet { which: .Some(.Settings) })
                     }
                 }
             }

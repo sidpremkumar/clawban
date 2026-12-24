@@ -3,10 +3,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 mkdir -p build/drive
-native=shell/native frameworks="-framework Accelerate -framework AppKit -framework Carbon -framework ImageIO -framework QuartzCore -framework UniformTypeIdentifiers"
+native=shell/native frameworks="-framework AVFoundation -framework Accelerate -framework AppKit -framework Carbon -framework CoreMedia -framework CoreVideo -framework ImageIO -framework QuartzCore -framework UniformTypeIdentifiers"
 # shellcheck disable=SC2086 # the frameworks are a list
 build() { clang -std=c23 -fobjc-arc -Wall -Wextra -Werror $frameworks "$@"; }
-build -lz -Dgetmntinfo_r_np=disks scripts/drive/picture_tests.m $native/picture.m -o build/drive/picture_tests & pictures=$!
+build -lz -Dgetmntinfo_r_np=disks -Dfstatfs=looked scripts/drive/picture_tests.m $native/picture.m -o build/drive/picture_tests & pictures=$!
 build scripts/drive/slot_tests.m $native/{app,composer,menu,moving,slots,tray}.m -o build/drive/slot_tests & slots=$!
 build -DEnableSecureEventInput=keys_kept -DDisableSecureEventInput=keys_let_go scripts/drive/secret_tests.m $native/{app,composer,menu,moving,slots,tray}.m -o build/drive/secret_tests & secret=$!
 build -DNSBeep=beeped scripts/drive/opening_tests.m $native/opening.m $native/web.m -o build/drive/opening_tests & opening=$!
