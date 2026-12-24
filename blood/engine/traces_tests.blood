@@ -175,6 +175,11 @@ test "a canvas's page is saved before the boards, and when they can't be saved t
         assert o.boards.value.boards[0].value.canvases.len() == 1 && std.sys.Fs.read_text(plan)? == "<p>Three</p>"
         // A link in its place is neither followed nor replaced.
         std.sys.Fs.remove_tree(beds)?
+        // Nor while only iCloud has the page that is there: it would go with the new one, if the boards couldn't be saved then.
+        let away: str = "${std.path.parent(beds) ?? ""}/.beds.html.icloud"
+        std.sys.write_text(away, "x")?
+        assert (try o.act(drawn_on("j2", "beds", "<p>Beds</p>"), AT)) is .Err(no) && no.why.contains("couldn't be saved") && !there(beds) && std.sys.Fs.read_text(away)? == "x"
+        std.sys.Fs.remove(away)?
         let elsewhere: str = dir.join("elsewhere.html")?
         std.sys.write_text(elsewhere, "<p>Not ours</p>")?
         std.sys.Fs.symlink(elsewhere, beds)?

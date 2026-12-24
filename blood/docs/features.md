@@ -26,8 +26,9 @@ line here is open**, that is until every line says "merged".
 | A fresh look at a card's agent when the user asks for one | 6 | 6c | not begun | – |
 | Copies of pasted pictures that no message needs are cleared when the engine starts. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | merged | – |
 | Filing an agent's thread away while its forks stay | 6 | 6c, 6d | not begun | – |
-| The first start in the folder of an older Clawban: a copy first, nothing old goes out by itself, and the way back. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | in review | – |
-| An engine that keeps dying: when it isn't started again, a quiet start, and why one didn't start. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | not begun | – |
+| The first start in the folder of an older Clawban: a copy first, nothing old goes out by itself, and the way back. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | merged | – |
+| An engine that keeps dying: when it isn't started again, a quiet start, and why one didn't start. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | in review | – |
+| The copy of an older Clawban's files is whole or there is none: one that iCloud hasn't brought to this Mac has the start refused, by its name, before anything is written. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | in review | – |
 | Which board syncs an issue, and whether an issue that was found fits the board | 6 | 6g | not begun | 20 / – |
 | What an agent waits with reaches the Bridge and its card | 6 | 6f | merged | – |
 | The card's page says which card its own is part of | 6 | 3c | merged | – |
@@ -119,6 +120,7 @@ line here is open**, that is until every line says "merged".
 | Pull requests: the user asks for reviewers, runs failed checks again, and has the buttons they made themselves | 8 | 6d | in the PR for all pull requests |  |
 | Pull requests: a review board's queue with its settings, and what was viewed | 8 | 3c | not begun | 540 / 450 |
 | Pull requests: the chat beside the page | 8 | 6d | in the PR for all pull requests | 365 / 480 |
+| The chat beside a pull request runs in T3 Code only, by design | 8 | 6a | merged | – |
 | Pull requests: the rest of the page of one | 8 | 6d | in the PR for all pull requests | 200 / – |
 | Pull requests: Try Again where a page or a list couldn't be read | 8 | 6d | in the PR for all pull requests | 40 / 30 |
 | Pull requests: pictures of the pages for the tests | 8 | 6d | in the PR for all pull requests | – / 100 |

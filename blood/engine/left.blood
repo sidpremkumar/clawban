@@ -45,6 +45,7 @@ fn Owner.start_over(mut o: Owner, what: Starting, at: base.Moment) needs { Rules
 
 /// Before an engine does anything else: says of each start of the one before that brought nobody that it may be running. A seat stays noted until the user asks for it.
 fn Owner.say_left(mut o: Owner, at: base.Moment) -> Vec<Errand> needs { Rules, Saves } {
+    if o.is_quiet { return [] }
     let (was, list, says): (Vec<Underway>, Vec<Underway>, Vec<data.Noticed>) = (underway(o.boards), [], [])
     for u in was {
         match u.what {

@@ -7,6 +7,8 @@ priv struct Far {
     events: Vec<data.Event> = [], name: str = "Garden", asks: Vec<data.Command> = [], answered: Vec<(u64, bool)> = []
     /// A picture to draw and a sign-in wait for this.
     may_go_on: bool = false
+    /// Why it is quiet, and how often the user ended that.
+    quiet: str = "", left: u64 = 0
     /// How many searches in the threads began. Each waits for `may_go_on` too, and fails when it is for "no".
     far: u64 = 0
 }
@@ -45,12 +47,13 @@ layer FarEngine(state: Shared<std.sync.Mutex<Far>>): data.Engine, data.EngineHos
     }
     fn news(_engine: str, _after: u64, _wait_ms: u64) -> data.News fails { data.Gone } { fail data.Gone { may_have_acted: false } }
     fn listen(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } {
+        let until = std.sys.Clock.now() + wait_ms * MS
         loop {
             let news: Option<data.News> = Shared.with_mutex(state) { mut f =>
                 if !f.is_up { fail data.Gone { may_have_acted: false } }
                 let (now, last): (str, u64) = ("${f.engine}", f.events.len())
                 if now != engine { .Some(data.News { engine: now, last, missed: true, events: [] }) }
-                else if last > after { .Some(data.News { engine: now, last, events: f.events.slice(after, last) }) } else { .None }
+                else if last > after || std.sys.Clock.now() >= until { .Some(data.News { engine: now, last, events: f.events.slice(after, last) }) } else { .None }
             }
             if news is .Some(some) { return some.clone() }
             moment()
@@ -58,6 +61,13 @@ layer FarEngine(state: Shared<std.sync.Mutex<Far>>): data.Engine, data.EngineHos
     }
     fn answer(number: u64, granted: bool, why: str) { Shared.with_mutex(state) { mut f => f.answered.push((number, granted)) } }
     fn quit() {}
+    fn why_quiet() -> str { Shared.with_mutex(state) { mut f => f.quiet.clone() } }
+    fn leave_quiet() {
+        Shared.with_mutex(state) { mut f =>
+            f.quiet = ""
+            f.left += 1
+        }
+    }
     fn hello(mine: str) -> Option<str> { Shared.with_mutex(state) { mut f => if f.held > 2 { .Some("older") } else if f.is_up { .Some(mine.clone()) } else { .None } } }
     fn start() fails { data.Refused } {
         Shared.with_mutex(state) { mut f =>
@@ -73,7 +83,11 @@ layer FarEngine(state: Shared<std.sync.Mutex<Far>>): data.Engine, data.EngineHos
         }
     }
     fn end() fails { data.Refused } {
-        Shared.with_mutex(state) { mut f => f.held -= 1 }
+        let is_ours = Shared.with_mutex(state) { mut f =>
+            if f.held == 0 { f.is_up = false } else { f.held -= 1 }
+            !f.is_up && f.held == 0 && f.quiet != ""
+        }
+        if is_ours { return }
         fail data.Refused { why: HELD }
     }
 }
@@ -411,6 +425,40 @@ test "while an older engine has the boards the window says so once, and gets the
         let held = with_link(Far { is_up: false, held: 3 }) { l, state =>
             let ok: Vec<bool> = [next(l) is .Some(.Apart { gave_up: false, why }) && why.why == HELD, next(l) is .Some(.Joined)]
             set(state) { mut f => ok.push(f.held == 0 && f.starts == 1) }
+            ok
+        }
+        assert !held.contains(false)
+    }
+}
+
+test "the window hears that the engine is quiet, and only the button for it ends that" {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
+        let held = with_link(Far { quiet: "It died." }) { l, state =>
+            let ok: Vec<bool> = [next(l) is .Some(.Quiet { why: "It died." }), next(l) is .Some(.Joined)]
+            // "Try Again" is for one that isn't there.
+            l.again()
+            for _ in 0..50 { moment() }
+            set(state) { mut f => ok.push(f.left == 0 && f.is_up && f.starts == 0) }
+            l.start_normally()
+            ok.push(next(l) is .Some(.Apart { gave_up: false, .. }))
+            ok.push(next(l) is .Some(.Quiet { why: "" }) && next(l) is .Some(.Joined))
+            set(state) { mut f => ok.push(f.left == 1 && f.starts == 1) }
+            ok
+        }
+        assert !held.contains(false)
+    }
+}
+
+test "when even the quiet engine is given up, Try Again starts a quiet one, and what was pressed before counts for nothing" {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
+        let held = with_link(Far { quiet: "It died.", is_up: false, can_start: false }) { l, state =>
+            let ok: Vec<bool> = [next(l) is .Some(.Quiet { .. }), next(l) is .Some(.Apart { gave_up: true, .. })]
+            l.again()
+            ok.push(next(l) is .Some(.Quiet { why: "It died." }) && next(l) is .Some(.Apart { gave_up: true, .. }))
+            set(state) { mut f => f.can_start = f.left == 0 }
+            l.start_normally()
+            ok.push(next(l) is .Some(.Quiet { why: "" }) && next(l) is .Some(.Joined))
+            set(state) { mut f => ok.push(f.left == 1 && f.starts == 3) }
             ok
         }
         assert !held.contains(false)
