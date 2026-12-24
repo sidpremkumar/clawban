@@ -21,9 +21,10 @@ pub layer HexDictation(voice: Shared<std.sync.Mutex<Voice>>): outside.Dictation 
         }
     }
     fn stop() -> str fails { outside.Failed } {
-        Shared.with_mutex(voice) { mut v => v.records = false }
+        let was_ours: bool = Shared.with_mutex(voice) { mut v => std.mem.replace(mut v.records, false) }
         let reply: HexReply = hex(["dictation", "stop", "--print", "--json"], "transcript", HEX_WRITES_MS) catch { why => {
-            give_up(why)
+            // A recording of ours never goes on behind the user's back, whatever Hex said. In these three cases there is none.
+            if was_ours && why.fault != .NotReady && why.fault != .DryRun && why != heard_nothing() { call_off() } else { give_up(why) }
             // What an ended program had printed by then may be what was said.
             fail if why.fault == .TimedOut { outside.Failed { quoted: "", ..why } } else { why }
         } }
@@ -37,7 +38,7 @@ pub layer HexDictation(voice: Shared<std.sync.Mutex<Voice>>): outside.Dictation 
     }
     fn rest() {
         Shared.with_mutex(voice) { mut v =>
-            if v.records { let _ = hex(["dictation", "cancel", "--json"], "done") catch { outside.Failed { .. } => HexReply {} } }
+            if v.records { call_off() }
             v.records = false
             v.is_over = true
         }
@@ -45,7 +46,8 @@ pub layer HexDictation(voice: Shared<std.sync.Mutex<Voice>>): outside.Dictation 
 }
 
 /// Hex may record all the same when its answer never came or makes no sense. When it said no, it is left alone: it may write for the user elsewhere.
-priv fn give_up(why: outside.Failed) needs { outside.Programs } { if why.fault == .TimedOut || why.fault == .Unreadable { let _ = hex(["dictation", "cancel", "--json"], "done") catch { outside.Failed { .. } => HexReply {} } } }
+priv fn give_up(why: outside.Failed) needs { outside.Programs } { if why.fault == .TimedOut || why.fault == .Unreadable { call_off() } }
+priv fn call_off() needs { outside.Programs } { let _ = hex(["dictation", "cancel", "--json"], "done") catch { outside.Failed { .. } => HexReply {} } }
 
 /// Only text: no sign in it does anything.
 priv fn wrote(text: str) -> str { base.cut(std.text.join([base.in_a_line(line) for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n")], "\n").trim(), HEX_WROTE) }
