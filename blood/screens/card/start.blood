@@ -84,13 +84,7 @@ priv fn Screen.finds_repo(mut s: Screen) {
     let .Some(p) = s.placing.clone() else { return }
     let .Some(folder) = p.folder else { return }
     if !p.is_done { return }
-    let found: Option<data.LocalRepo> = .None
-    // The folder can be somewhere in the repository, and one repository in another.
-    for repo in s.around.repos {
-        if (repo.path == folder || folder.starts_with("${repo.path}/")) && repo.path.len() > (if found is .Some(best) { best.path.len() } else { 0 }) { found = .Some(repo.clone()) }
-    }
-    if found.is_none() { found = s.around.repos.find({ repo => !p.had.contains(repo.path) }) }
-    if found is .Some(repo) { s.places(p.k, rex_at(repo)) }
+    if screens.pick.repo_of(s.around.repos, folder, p.had) is .Some(repo) { s.places(p.k, rex_at(repo)) }
 }
 
 priv fn rex_at(repo: data.LocalRepo) -> data.CardEdit {
@@ -206,20 +200,8 @@ fn Screen.picks_thinking(mut s: Screen, k: Known, id: str) {
 
 priv fn says_only(words: str) -> (kit.MenuItem, Act) { (kit.MenuItem { label: words.clone(), disabled: true }, .Nothing) }
 
-/// Rows as entries. What they belong to stands over them where there is more than one, or `always`.
 priv fn entries(rows: Vec<screens.pick.Row>, always: bool, act: |str| -> Act) -> Vec<(kit.MenuItem, Act)> {
-    let heads: Vec<str> = []
-    for one in rows { if one.under != "" && !heads.contains(one.under) { heads.push(one.under.clone()) } }
-    let (out, under): (Vec<(kit.MenuItem, Act)>, str) = ([], "")
-    for one in rows {
-        if one.under != under && (always || heads.len() > 1) {
-            let (head, none) = says_only(one.under)
-            out.push((kit.MenuItem { group: out.len() > 0, ..head }, none))
-        }
-        under = one.under.clone()
-        out.push((kit.MenuItem { label: one.words.clone(), on: .Some(one.chosen), disabled: !one.can_pick }, act(one.id)))
-    }
-    out
+    [(it.clone(), if id is .Some(own) { act(own) } else { .Nothing }) for (it, id) in screens.pick.entries(rows, always)]
 }
 
 fn Screen.models_menu(s: Screen, k: Known) -> Vec<(kit.MenuItem, Act)> { entries(s.start.choices.models(s.offer(k)), false, { id => .Model { id: id.clone() } }) }
@@ -285,13 +267,11 @@ priv fn draw_choices(mut v: ui.View<In>, s: Screen, k: Known, runtime: data.Runt
         let (models, thinking) = (s.start.choices.models(o), s.start.choices.thinking(o))
         if !o.models.is_empty() || s.start.choices.uses(o).0.is_some() { v.row("models", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
             v.text("name", "Model", t.words(mut v, .Meta, .TextDim))
-            kit.menu_button(mut v, "model", "T3 model", chosen_of(models), .Fill, s.layers, t, { what => In.Under { which: .Model, what } })
-            if thinking.len() > 0 { kit.menu_button(mut v, "thinking", thinking[0].under, chosen_of(thinking), .Fill, s.layers, t, { what => In.Under { which: .Thinking, what } }) }
+            kit.menu_button(mut v, "model", "T3 model", screens.pick.chosen_of(models), .Fill, s.layers, t, { what => In.Under { which: .Model, what } })
+            if thinking.len() > 0 { kit.menu_button(mut v, "thinking", thinking[0].under, screens.pick.chosen_of(thinking), .Fill, s.layers, t, { what => In.Under { which: .Thinking, what } }) }
         } }
     }
     s.extra.draw_plain("extra", s.slot + 1, 1, t, mut v, .Focus { at: 1 })
     kit.toggle(mut v, "worktree", "New worktree off ${k.place(runtime).1}", kit.ToggleLook { on: s.in_worktree(k, runtime) }, t, .Start { what: .Worktree })
     if data.issue_of(k.card).is_some() { kit.toggle(mut v, "ticket", "Linear ticket as the prompt", kit.ToggleLook { on: !s.start.choices.skips_ticket }, t, .Start { what: .Ticket }) }
 }
-
-priv fn chosen_of(rows: Vec<screens.pick.Row>) -> str { if rows.find({ one => one.chosen }) is .Some(one) { one.words.clone() } else { "Default" } }

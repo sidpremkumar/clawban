@@ -203,6 +203,14 @@ test "an agent gets only what a tool does" {
     }
 }
 
+test "a quick task without edits or an id is written as it always was, and an old one has none" {
+    let plain: Command = .Agent(.QuickTask { board: board(), column: .None, ticket: .None, hands_off: false, how: start() })
+    let text: str = std.json.encode<Command>(plain)
+    assert !text.contains("edits") && !text.contains("\"card\"") && std.json.decode<Command>(text)? == plain
+    let own: Command = .Agent(.QuickTask { board: board(), column: .None, ticket: .None, hands_off: false, how: start(), edits: [.PrLabels(.Some(["bug"]))], card: .Some(card()) })
+    assert !own.has_tool() && std.json.decode<Command>(std.json.encode<Command>(own))? == own
+}
+
 test "a draft has no room for the user's word, or for what only the rules know" {
     let at: str = "\"2026-03-01T09:00:00Z\""
     let sly: Vec<(Command, str, str)> = [
