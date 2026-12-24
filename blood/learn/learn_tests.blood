@@ -1,7 +1,7 @@
 /// Comprehensive tests for `blood/learn/` (S6 AC-6):
 /// 1. Pass 1 static discovery: 0 subprocesses, manifests/scripts/compose/routes/personas, all `NotTried`, `Clean` writes on `learn/<id>` only.
 /// 2. Unapproved repo refusal: Pass 2/3 fails closed (`ERR_UNAPPROVED`) with 0 HTTP probes.
-/// 3. Live Pass 2/3 probe against real `fixtures/workshop-demo/server.py` behind the S4 front door:
+/// 3. Live Pass 2/3 probe against real `scripts/workshop/fixtures/workshop-demo/server.py` behind the S4 front door:
 ///    valid routes + personas turn `Proven`, planted `/api/does-not-exist` turns `Failed` (HTTP 404), stop + reboot cleanly.
 /// 4. Guarded merge (`--if-head --if-source`): rejects stale heads, promotes ONLY `Proven` facts to `main`,
 ///    never promotes `/api/does-not-exist`, pins ~4.5 KiB commit snapshot, and answers historical time-travel queries after `main` edits.
@@ -16,11 +16,11 @@ priv fn file_exists(path: str) -> bool needs { std.sys.Fs } {
 
 priv fn demo_server_path() -> str needs { std.sys.Env, std.sys.Fs } {
     let cwd = std.sys.Env.var("PWD") ?? "."
-    let direct = std.path.join(cwd, "fixtures/workshop-demo/server.py")
+    let direct = std.path.join(cwd, "scripts/workshop/fixtures/workshop-demo/server.py")
     if file_exists(direct) { return direct }
-    let nested = std.path.join(cwd, "blood/fixtures/workshop-demo/server.py")
+    let nested = std.path.join(cwd, "blood/scripts/workshop/fixtures/workshop-demo/server.py")
     if file_exists(nested) { return nested }
-    let parent = std.path.join(cwd, "../fixtures/workshop-demo/server.py")
+    let parent = std.path.join(cwd, "../scripts/workshop/fixtures/workshop-demo/server.py")
     if file_exists(parent) { return parent }
     direct
 }
@@ -297,11 +297,11 @@ test "end-to-end live probe on workshop-demo rejects /api/does-not-exist, guarde
 
 priv fn gauntlet_root_path() -> str needs { std.sys.Env, std.sys.Fs } {
     let cwd = std.sys.Env.var("PWD") ?? "."
-    for rel in ["fixtures/workshop-gauntlet", "blood/fixtures/workshop-gauntlet", "../fixtures/workshop-gauntlet"] {
+    for rel in ["scripts/workshop/fixtures/workshop-gauntlet", "blood/scripts/workshop/fixtures/workshop-gauntlet", "../scripts/workshop/fixtures/workshop-gauntlet"] {
         let p = std.path.join(cwd, rel)
         if (try std.sys.Fs.exists(p)) == .Ok(true) { return p }
     }
-    std.path.join(cwd, "fixtures/workshop-gauntlet")
+    std.path.join(cwd, "scripts/workshop/fixtures/workshop-gauntlet")
 }
 
 test "Pass 1 Repo Learn discovers all 4 synthetic gauntlet archetypes with 0 subprocesses and detects worker 0-route gap" {

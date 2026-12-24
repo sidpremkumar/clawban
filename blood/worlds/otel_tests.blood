@@ -29,7 +29,7 @@ test "ingest_otlp_json scrubs SQL literals before entering OtelRing and enforces
     let ring = OtelRing.new(600)
     let redactor = keys.Redactor.new()
     let raw = """
-{"resourceSpans":[{"scopeSpans":[{"spans":[{"traceId":"4bf92f3577b34da6a3ce929d0e0e4736","spanId":"00f067aa0ba902b7","parentSpanId":"b7ad6b7169203331","name":"SQL orders","startTimeUnixNano":"1700000000000000000","endTimeUnixNano":"1700000000002500000","attributes":[{"key":"db.statement","value":{"stringValue":"INSERT INTO orders (customer, email, ssn, mrn) VALUES ('Jane Doe', 'jane.doe@clinic.example', '123-45-6789', 987654321)"}},{"key":"code.filepath","value":{"stringValue":"fixtures/workshop-demo/server.py"}},{"key":"code.lineno","value":{"intValue":"412"}},{"key":"code.function","value":{"stringValue":"DemoHandler.do_POST"}}]}]}]}]}
+{"resourceSpans":[{"scopeSpans":[{"spans":[{"traceId":"4bf92f3577b34da6a3ce929d0e0e4736","spanId":"00f067aa0ba902b7","parentSpanId":"b7ad6b7169203331","name":"SQL orders","startTimeUnixNano":"1700000000000000000","endTimeUnixNano":"1700000000002500000","attributes":[{"key":"db.statement","value":{"stringValue":"INSERT INTO orders (customer, email, ssn, mrn) VALUES ('Jane Doe', 'jane.doe@clinic.example', '123-45-6789', 987654321)"}},{"key":"code.filepath","value":{"stringValue":"scripts/workshop/fixtures/workshop-demo/server.py"}},{"key":"code.lineno","value":{"intValue":"412"}},{"key":"code.function","value":{"stringValue":"DemoHandler.do_POST"}}]}]}]}]}
 """
     let added = ingest_otlp_json(raw, redactor, mut ring)
     assert added.len() == 1 && ring.len() == 1
@@ -37,7 +37,7 @@ test "ingest_otlp_json scrubs SQL literals before entering OtelRing and enforces
     assert sp.trace_id == "4bf92f3577b34da6a3ce929d0e0e4736"
     assert sp.normalized_sql == "INSERT INTO orders (customer, email, ssn, mrn) VALUES (?, ?, ?, ?)"
     assert !sp.normalized_sql.contains("Jane") && !sp.normalized_sql.contains("jane.doe") && !sp.normalized_sql.contains("123-45-6789") && !sp.normalized_sql.contains("987654321")
-    assert sp.table == "orders" && sp.file_line == "fixtures/workshop-demo/server.py:412" && sp.symbol == "DemoHandler.do_POST"
+    assert sp.table == "orders" && sp.file_line == "scripts/workshop/fixtures/workshop-demo/server.py:412" && sp.symbol == "DemoHandler.do_POST"
     assert sp.duration_ms >= 2.4 && sp.duration_ms <= 2.6
 
     // Push additional spans past the 600-byte cap -> FIFO eviction keeps ring <= cap_bytes.
@@ -141,7 +141,7 @@ print(tp)
             }
             let spans = ring.all()
             assert spans.len() >= 2
-            assert spans.any({ s => s.trace_id == want_tid && s.name == "POST /api/order" && s.file_line.starts_with("fixtures/workshop-demo/server.py:") })
+            assert spans.any({ s => s.trace_id == want_tid && s.name == "POST /api/order" && s.file_line.starts_with("scripts/workshop/fixtures/workshop-demo/server.py:") })
             assert spans.any({ s => s.trace_id == want_tid && s.table == "orders" && s.normalized_sql.contains("VALUES (?, ?, ?, ?)") })
             // Zero SQL literal sentinel bytes stored in ring!
             for s in spans {

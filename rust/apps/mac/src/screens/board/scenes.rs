@@ -4,7 +4,7 @@ use clawban_domain::board::LinearLink;
 use clawban_domain::board::card_refs::Filter;
 use clawban_domain::board::column::ColumnRole;
 use clawban_domain::card::Card;
-use clawban_domain::card::agent::AgentStatus;
+use clawban_domain::card::agent::{AgentStatus, CardAgent};
 use clawban_domain::ids::{CardId, ColumnId};
 use clawban_domain::pr::list::PrFilter;
 use clawban_engine::command::{
@@ -24,7 +24,18 @@ use crate::shell::state::AppState;
 pub const ALL: &[Scene] = &[
     ("board/busy", busy),
     ("board/dragging", dragging),
-    ("board/moving-column", moving_column),
+    ("board/dragging-agent", |app| {
+        busy(app);
+        hold(app, |card| {
+            card.agent.as_ref().is_some_and(CardAgent::is_working)
+        });
+    }),
+    ("board/moving-column", |app| {
+        moving_column(app, ColumnRole::Todo)
+    }),
+    ("board/moving-agents", |app| {
+        moving_column(app, ColumnRole::InProgress);
+    }),
     ("board/empty-column", empty_column),
     ("board/loading", loading),
     ("board/not-connected", not_connected),
@@ -71,13 +82,17 @@ fn card(app: &AppState, fits: impl Fn(&Card) -> bool) -> Option<CardId> {
 
 pub fn dragging(app: &mut AppState) {
     busy(app);
-    let (Some(todo), Some(to)) = (
-        column(app, ColumnRole::Todo),
-        column(app, ColumnRole::InProgress),
-    ) else {
+    if let Some(todo) = column(app, ColumnRole::Todo) {
+        hold(app, |card| card.column_id == todo);
+    }
+}
+
+/// The first card like this in a hand, over the column where agents work.
+fn hold(app: &mut AppState, is_it: impl Fn(&Card) -> bool) {
+    let Some(to) = column(app, ColumnRole::InProgress) else {
         return;
     };
-    let Some(held) = card(app, |c| c.column_id == todo) else {
+    let Some(held) = card(app, is_it) else {
         return;
     };
     app.sync_board(None);
@@ -87,9 +102,9 @@ pub fn dragging(app: &mut AppState) {
     }
 }
 
-fn moving_column(app: &mut AppState) {
+fn moving_column(app: &mut AppState, role: ColumnRole) {
     busy(app);
-    let Some(held) = column(app, ColumnRole::Todo) else {
+    let Some(held) = column(app, role) else {
         return;
     };
     if let Some(screen) = app.board_screen_mut() {

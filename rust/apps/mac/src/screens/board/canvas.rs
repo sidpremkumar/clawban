@@ -113,8 +113,8 @@ fn pointed(app: &AppState, theme: &Theme, state: &BoardState) -> Option<El> {
     Some(ring)
 }
 
-/// What stands in for the columns until a new board has them.
-pub fn skeleton(theme: &Theme) -> El {
+/// What stands in for the columns until a new board has them. Light runs over it while they are on their way.
+pub fn skeleton(theme: &Theme, is_loading: bool) -> El {
     let p = &theme.p;
     let bar = |width: f32, height: f32, ink: f64| {
         el().size(width, height)
@@ -150,13 +150,21 @@ pub fn skeleton(theme: &Theme) -> El {
             .border(1.0, p.hairline.color())
             .child(el().px(4.0).py(6.0).child(bar(90.0, 12.0, 0.07)))
             .children(cards);
-        shimmer(theme, width, radius::LG, face)
+        if is_loading {
+            shimmer(theme, width, radius::LG, face)
+        } else {
+            face.radius(radius::LG).clip_rounded(radius::LG)
+        }
     };
     row()
         .key("board-loading")
         .role("status")
-        .label("Loading the board")
-        .busy(true)
+        .label(if is_loading {
+            "Loading the board"
+        } else {
+            "No columns yet"
+        })
+        .busy(is_loading)
         .w_full()
         .grow(1.0)
         .min_h(0.0)

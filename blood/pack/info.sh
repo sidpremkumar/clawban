@@ -1,13 +1,15 @@
 #!/bin/bash
-# Writes the Info.plist of an app. Usage: info.sh FILE ID VERSION BUILD. It writes only that file; which id an app may have, pack.sh decides.
+# Writes the Info.plist of an app. Usage: info.sh FILE ID VERSION BUILD [--release]. It writes only that file; which id an app may have, pack.sh
+# decides. A release has the name Clawban and the links clawban:, any other build a name and links of its own.
 set -euo pipefail
-plist="$1" id="$2" version="$3" build="$4"
+plist="$1" id="$2" version="$3" build="$4" name="Clawban Blood" links="clawban-${2##*.}"
+[ "${5:-}" != --release ] || name=Clawban links=clawban
 # As text: the engine and the bridge read their app's id there (`store.bundle_of`).
 plutil -create xml1 "$plist"
 for pair in CFBundleDevelopmentRegion=en CFBundleExecutable=clawban CFBundleIconFile=AppIcon "CFBundleIdentifier=$id" CFBundleInfoDictionaryVersion=6.0 \
-    "CFBundleDisplayName=Clawban Blood" CFBundleName=Clawban CFBundlePackageType=APPL "CFBundleShortVersionString=$version" "CFBundleVersion=$build" \
+    "CFBundleDisplayName=$name" CFBundleName=Clawban CFBundlePackageType=APPL "CFBundleShortVersionString=$version" "CFBundleVersion=$build" \
     LSApplicationCategoryType=public.app-category.productivity LSMinimumSystemVersion=15.0 NSPrincipalClass=NSApplication; do
     plutil -insert "${pair%%=*}" -string "${pair#*=}" "$plist"
 done
 for key in NSHighResolutionCapable NSSupportsAutomaticGraphicsSwitching; do plutil -insert $key -bool true "$plist"; done
-plutil -insert CFBundleURLTypes -json "[{\"CFBundleURLName\":\"$id\",\"CFBundleURLSchemes\":[\"clawban-${id##*.}\"]}]" "$plist"
+plutil -insert CFBundleURLTypes -json "[{\"CFBundleURLName\":\"$id\",\"CFBundleURLSchemes\":[\"$links\"]}]" "$plist"

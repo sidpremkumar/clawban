@@ -10,7 +10,7 @@ use clawban_store::settings::{LinearTarget, Links, PrTarget};
 use url::Url;
 
 /// T3 Code's desktop app. It takes `https://app.t3.codes/…` links, which a browser would bounce through a page.
-const T3_APP: &str = "com.t3tools.t3code";
+pub const T3_APP: &str = "com.t3tools.t3code";
 
 /// What the user hears when a link isn't opened.
 pub const NOT_WEB: &str = "That link isn't a web address, so Clawban didn't open it";

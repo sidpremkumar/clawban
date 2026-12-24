@@ -160,11 +160,11 @@ test "Generic HTTP/JSON/header/status/body assertions evaluate live responses ac
 
 priv fn fixture_path(rel_under_fixtures: str) -> str needs { std.sys.Env, std.sys.Fs } {
     let cwd = std.sys.Env.var("PWD") ?? "."
-    for prefix in ["fixtures", "blood/fixtures", "../fixtures"] {
+    for prefix in ["scripts/workshop/fixtures", "blood/scripts/workshop/fixtures", "../scripts/workshop/fixtures"] {
         let p = std.path.join(std.path.join(cwd, prefix), rel_under_fixtures)
         if (try std.sys.Fs.exists(p)) == .Ok(true) { return p }
     }
-    std.path.join(std.path.join(cwd, "fixtures"), rel_under_fixtures)
+    std.path.join(std.path.join(cwd, "scripts/workshop/fixtures"), rel_under_fixtures)
 }
 
 priv fn count_worktrees(repo: str) -> u64 needs { std.sys.Process } {

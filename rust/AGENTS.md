@@ -33,6 +33,7 @@ dependencies included.
 | `apps/mac`, `apps/ios`, `apps/workbench` | wiring and views | any |
 | `bins/clawban-mcp-bridge` | the stdio MCP bridge | nothing |
 | `bins/clawban-rex-hook` | the Rex hook | rex-protocol |
+| `xtask` | CI, layout, test-map and release tooling | nothing |
 
 Only the kit and the apps use Rune. Integrations get secrets through the `SecretSource` trait in
 `clawban_domain::secrets`, which the store implements.
@@ -58,9 +59,9 @@ source files in a folder. Split by responsibility before you reach them.
 
 ### Unsafe
 
-`unsafe_code` is denied. Three modules may open with `#![allow(unsafe_code)]`, and every block in them needs a
-`// SAFETY:` comment: `clawban-kit`'s `webview`, `apps/ios/src/ffi.rs` (exported functions) and
-`apps/mac/src/platform/`.
+`unsafe_code` is denied. Four modules may open with `#![allow(unsafe_code)]`, and every block in them needs a
+`// SAFETY:` comment: `clawban-kit`'s `webview` and `effects/native/layers.rs`, `apps/ios/src/ffi.rs` (exported
+functions) and `apps/mac/src/platform/`.
 
 ### Banned calls
 
@@ -78,6 +79,7 @@ in the whole workspace, tests included. This is the closed list of places that m
 | `bins/clawban-mcp-bridge/src/main.rs` | reads `CLAWBAN_HOME`, since it can't import the store |
 | `bins/clawban-mcp-bridge/src/launch.rs` | opens the installed app it is a part of |
 | `main` of `apps/mac`, `apps/workbench` and `apps/ios` (`src/lib.rs`) | process start |
+| `xtask/src/sys.rs` and `xtask/tests/` | CI and release tooling invokes external tools, reads env vars, and runs release script tests |
 
 `check-layout.sh` rejects the attribute anywhere else. Don't get around it with another call that reads the same thing.
 

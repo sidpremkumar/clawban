@@ -98,11 +98,11 @@ board_reply="$(say_app '{"Act":{"0":{"change":"ws-board","by":"User","command":{
 board_id="$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(d["Did"]["0"]["made"][0]["Board"]["0"])' "$board_reply" 2>/dev/null || true)"
 if [ -n "$board_id" ]; then ok "board created ($board_id)"; else no "could not create board: $board_reply"; fi
 
-# 4. Synthetic fixture repo inside a Clawban-scoped worktree root ($TMP/worlds/demo), copied from fixtures/workshop-demo/.
+# 4. Synthetic fixture repo inside a Clawban-scoped worktree root ($TMP/worlds/demo), copied from scripts/workshop/fixtures/workshop-demo/.
 WORK_ROOT="$TMP/worlds"
 WORK_DIR="$WORK_ROOT/demo"
 mkdir -p "$WORK_DIR"
-cp fixtures/workshop-demo/server.py "$WORK_DIR/server.py"
+cp scripts/workshop/fixtures/workshop-demo/server.py "$WORK_DIR/server.py"
 
 # 4a. Unapproved repo MUST refuse to boot and present pending_approval.
 boot_unapproved="$(python3 -c 'import json,sys; w,r=sys.argv[1],sys.argv[2]; print(json.dumps({"Workshop":{"0":{"BootWorld":{"id":{"id":"w-check-1"},"repo":w,"worktree":w,"worktree_root":r,"steps":[{"name":"serve","command":"/usr/bin/python3","args":["server.py"],"cwd":"","ready_path":"/","depends_on":[],"env":[]}],"approved":False}}}}))' "$WORK_DIR" "$WORK_ROOT")"
@@ -453,7 +453,7 @@ fi
 
 # 8. AC-7: Isolated Pin Mode Capsule Freeze + Clawban 3x Base Red -> 3x Head Green + Unapproved/Tamper/Crash/Flaky gates.
 CAP_REPO="$TMP/cap-repo"
-python3 fixtures/workshop-demo/init_two_commits.py "$CAP_REPO" || no "failed to init two-commit S7 fixture"
+python3 scripts/workshop/fixtures/workshop-demo/init_two_commits.py "$CAP_REPO" || no "failed to init two-commit S7 fixture"
 say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"FreezeCapsule":{"id":"cap-s7-live","repo":sys.argv[1],"commit":"base","persona":"alice","start_route":"/","anchor":"testId=rendered-note","schedule_json":"{\"rules\":[{\"action\":\"holdUntil\",\"matchOp\":{\"method\":\"POST\",\"pathContains\":\"/api/save\"},\"releaseAfter\":{\"method\":\"GET\",\"pathContains\":\"/api/list\"}}]}","assertion_name":"stale_refetch_synced","expected":"synced"}}}}))' "$CAP_REPO")" >/dev/null
 cap_frozen() {
     say_app '{"Read":{"0":"Workshop"}}' | python3 -c 'import json,sys; c=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["capsule"]; sys.exit(0 if c.get("id")=="cap-s7-live" and len(c.get("check_digest",""))==64 else 1)'
@@ -522,7 +522,7 @@ fi
 # 9. AC-8: Authenticated Local OTLP/HTTP Receiver (401/403), SQL Literal Scrubbing (0 PII on disk/.bdb), Exact traceparent Join, and Clean Non-OTel Fallback.
 OTEL_DIR="$WORK_ROOT/otel-demo"
 mkdir -p "$OTEL_DIR"
-cp fixtures/workshop-demo/server.py "$OTEL_DIR/server.py"
+cp scripts/workshop/fixtures/workshop-demo/server.py "$OTEL_DIR/server.py"
 otel_steps='[{"name":"serve","command":"/usr/bin/python3","args":["server.py"],"cwd":"","ready_path":"/api/health","depends_on":[],"env":[]}]'
 say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"ApproveRepo":{"repo":sys.argv[1],"commands":json.loads(sys.argv[2])}}}}))' "$OTEL_DIR" "$otel_steps")" >/dev/null
 say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"BootWorld":{"id":{"id":"w-otel-1"},"repo":sys.argv[1],"worktree":sys.argv[1],"worktree_root":sys.argv[2],"steps":json.loads(sys.argv[3]),"approved":True,"branch":"feat/s8-otel"}}}}))' "$OTEL_DIR" "$WORK_ROOT" "$otel_steps")" >/dev/null
@@ -566,7 +566,7 @@ tid=sys.argv[1]
 ws=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["worlds"]
 w=[x for x in ws if x["id"]["id"]=="w-otel-1"][0]
 sp=w.get("otel_spans",[])
-has_req=any(s["trace_id"]==tid and s["name"]=="POST /api/order" and "fixtures/workshop-demo/server.py:" in s.get("file_line","") for s in sp)
+has_req=any(s["trace_id"]==tid and s["name"]=="POST /api/order" and "scripts/workshop/fixtures/workshop-demo/server.py:" in s.get("file_line","") for s in sp)
 has_sql=any(s["trace_id"]==tid and s.get("table")=="orders" and "VALUES (?, ?, ?, ?)" in s.get("normalized_sql","") for s in sp)
 sys.exit(0 if has_req and has_sql and w.get("otel_rejected",0)>=3 else 1)' "$o_tid"
     }
@@ -624,12 +624,12 @@ mkdir -p "$S9_HOME/.codex"
 S9_SPAWN_LOG="$TMP/s9-spawns.log"
 S9_DRIFT_FLAG="$TMP/s9-drift.flag"
 S9_HTTP_LOG="$TMP/s9-http.url"
-python3 fixtures/workshop-demo/mcp/fake_http_mcp.py --drift-flag "$S9_DRIFT_FLAG" >"$S9_HTTP_LOG" 2>/dev/null &
+python3 scripts/workshop/fixtures/workshop-demo/mcp/fake_http_mcp.py --drift-flag "$S9_DRIFT_FLAG" >"$S9_HTTP_LOG" 2>/dev/null &
 S9_HTTP_PID=$!
 until_so test -s "$S9_HTTP_LOG" || no "AC-9 fake_http_mcp.py did not start"
 S9_HTTP_URL="$(head -1 "$S9_HTTP_LOG")"
 S9_HTTP_BASE="${S9_HTTP_URL%/mcp}"
-S9_STDIO_SCRIPT="$(pwd -P)/fixtures/workshop-demo/mcp/fake_stdio_mcp.py"
+S9_STDIO_SCRIPT="$(pwd -P)/scripts/workshop/fixtures/workshop-demo/mcp/fake_stdio_mcp.py"
 
 python3 -c '
 import json, pathlib, sys
@@ -771,7 +771,7 @@ wait "$S9_HTTP_PID" 2>/dev/null || true
 S10_ROOT="$TMP/worlds/s10"
 mkdir -p "$S10_ROOT"
 S10_GIT="$TMP/s10-repo"
-python3 fixtures/workshop-demo/init_two_commits.py "$S10_GIT" || no "AC-10 failed to init multi-branch fixture"
+python3 scripts/workshop/fixtures/workshop-demo/init_two_commits.py "$S10_GIT" || no "AC-10 failed to init multi-branch fixture"
 for br in base fix missing-btn; do
     git -C "$S10_GIT" worktree add -q --detach "$S10_ROOT/$br" "$br" || no "AC-10 failed git worktree add $br"
 done
@@ -941,7 +941,7 @@ fi
 m_prop="$(say_app "$(python3 -c 'import json,sys; b=sys.argv[1]; print(json.dumps({"Act":{"0":{"change":"s11-m-prop","by":"User","command":{"Mission":{"0":{"Propose":{"board":b,"goal":"Prove S11 Capsule AC lifecycle","title":"S11 Capsule Proof","autonomy":"pause_each_stage","milestone":None}}}}}}}))' "$board_id")")"
 s11_mid="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["Did"]["0"]["made"][0]["Mission"]["0"])' "$m_prop" 2>/dev/null || true)"
 say_app "$(python3 -c 'import json,sys; m=sys.argv[1]; print(json.dumps({"Act":{"0":{"change":"s11-m-plan","by":"User","command":{"Mission":{"0":{"Plan":{"mission":m,"autonomy":"pause_each_stage"}}}}}}}))' "$s11_mid")" >/dev/null
-s11_brief=$'**Goal** Fix the stale refetch race on POST /api/save so rendered note always reflects the server committed value.\n**Context** Mission S11 live Capsule proof verification with frozen SHA-256 check_digest and Clawban 3x red->green gate.\n**Steps** 1. Serialize GET /api/list refetch after POST /api/save completes in fixtures/workshop-demo/server.py.\n2. Attach frozen Capsule cap-s7-live to Stage 1 AC-1.\n**Done when**\n- [ ] AC-1 passes Clawban 3x base red -> 3x head green Capsule.\n**Verify** Run clawban_workshop_run for cap-s7-live.\n**Out of scope** Auto-merging PRs.\n**Proof** Run Capsule cap-s7-live in Clawban Workshop across base and fix commits and verify 3x base red -> 3x head green.'
+s11_brief=$'**Goal** Fix the stale refetch race on POST /api/save so rendered note always reflects the server committed value.\n**Context** Mission S11 live Capsule proof verification with frozen SHA-256 check_digest and Clawban 3x red->green gate.\n**Steps** 1. Serialize GET /api/list refetch after POST /api/save completes in scripts/workshop/fixtures/workshop-demo/server.py.\n2. Attach frozen Capsule cap-s7-live to Stage 1 AC-1.\n**Done when**\n- [ ] AC-1 passes Clawban 3x base red -> 3x head green Capsule.\n**Verify** Run clawban_workshop_run for cap-s7-live.\n**Out of scope** Auto-merging PRs.\n**Proof** Run Capsule cap-s7-live in Clawban Workshop across base and fix commits and verify 3x base red -> 3x head green.'
 s11_sub_out="$(say_app "$(python3 -c 'import json,sys; m,b,d=sys.argv[1],sys.argv[2],sys.argv[3]; print(json.dumps({"Act":{"0":{"change":"s11-m-sub","by":"User","command":{"Mission":{"0":{"Submit":{"mission":m,"plan":"Stage 1 fixes stale refetch race verified by Capsule.","stages":[{"id":"00000000-0000-4000-8000-0000000000e1","title":"Fix stale refetch race","brief":b,"deps":None,"size":"S","write_scopes":None,"capsule_id":"cap-s7-live","capsule_check_digest":d}],"edits":[{"Acceptance":{"0":[{"id":"AC-1","text":"Stale refetch race fixed","stage_tag":"S1","proof_signal":"3x red -> 3x green Capsule","capsule_id":"cap-s7-live","capsule_check_digest":d}]}}]}}}}}}}))' "$s11_mid" "$s11_brief" "$s11_digest")")"
 s11_app_out="$(say_app "$(python3 -c 'import json,sys; m=sys.argv[1]; print(json.dumps({"Act":{"0":{"change":"s11-m-app","by":"User","command":{"Mission":{"0":{"Approve":{"mission":m,"plan_revision":1,"skip_review":True}}}}}}}))' "$s11_mid")")"
 if echo "$s11_sub_out" | grep -q '"Did"' && echo "$s11_app_out" | grep -q '"Did"'; then
@@ -1022,7 +1022,7 @@ is "AC-11 zero auto-merge paths in Mission Capsule & Workshop handlers" "${#s11_
 #     and 4-Archetype Synthetic Gauntlet (`spa-demo`, `ssr-demo`, `api-demo`, `worker-demo`) with explicit Capability Gap reporting.
 S12_ROOT="$WORK_ROOT/s12"
 mkdir -p "$S12_ROOT"
-cp -R fixtures/workshop-gauntlet/* "$S12_ROOT/"
+cp -R scripts/workshop/fixtures/workshop-gauntlet/* "$S12_ROOT/"
 
 # 13a. Run 4-archetype Pass-1 Repo Learn & capability gauntlet in clawban-workshop (0 Pass-1 spawns, explicit worker gap).
 say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"Http":{"0":{"RunGauntlet":{"root":sys.argv[1]}}}}}}))' "$S12_ROOT")" >/dev/null
@@ -1150,7 +1150,7 @@ if echo "$wrk_out" | grep -q '"http_routes": 0'; then ok "AC-12 worker-demo ran 
 
 # 13e. HTTP Duplicate-Webhook Capsule (0 WebViews) on api-demo via detached worktree + approved clawban-workshop.json!
 S12_API_REPO="$TMP/s12-api-repo"
-python3 fixtures/workshop-gauntlet/api-demo/init_api_commits.py "$S12_API_REPO" || no "AC-12 failed to init 2-commit api-demo repo"
+python3 scripts/workshop/fixtures/workshop-gauntlet/api-demo/init_api_commits.py "$S12_API_REPO" || no "AC-12 failed to init 2-commit api-demo repo"
 say_app "$(python3 -c 'import json,pathlib,sys; rec=json.loads(pathlib.Path(sys.argv[1],"clawban-workshop.json").read_text()); print(json.dumps({"Workshop":{"0":{"ApproveRepo":{"repo":sys.argv[1],"commands":rec["steps"]}}}}))' "$S12_API_REPO")" >/dev/null
 say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"FreezeCapsule":{"id":"cap-s12-http-wh","repo":sys.argv[1],"commit":"base","persona":"http","start_route":"/webhooks/invoice","anchor":"json:$.orders_count","schedule_json":"","assertion_name":"webhook_idempotent_single_insert","expected":"1"}}}}))' "$S12_API_REPO")" >/dev/null
 s12_cap_frozen() { say_app '{"Read":{"0":"Workshop"}}' | python3 -c 'import json,sys; c=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["capsule"]; sys.exit(0 if c.get("id")=="cap-s12-http-wh" and len(c.get("check_digest",""))==64 else 1)'; }
@@ -1177,7 +1177,7 @@ fi
 
 # 13f. O4 Universal Multi-File Repo Capsule (clawban-workshop.json 2-step prepare->serve + S4 front door + S2 duplicate schedule + JsonFieldEquals + 0 leaked worktrees/PIDs).
 O4_MF_REPO="$TMP/o4-multifile-repo"
-python3 fixtures/workshop-gauntlet/multifile-demo/init_multifile_commits.py "$O4_MF_REPO" || no "O4 failed to init multifile-demo repo"
+python3 scripts/workshop/fixtures/workshop-gauntlet/multifile-demo/init_multifile_commits.py "$O4_MF_REPO" || no "O4 failed to init multifile-demo repo"
 say_app "$(python3 -c 'import json,pathlib,sys; rec=json.loads(pathlib.Path(sys.argv[1],"clawban-workshop.json").read_text()); print(json.dumps({"Workshop":{"0":{"ApproveRepo":{"repo":sys.argv[1],"commands":rec["steps"]}}}}))' "$O4_MF_REPO")" >/dev/null
 o4_sched='{"tier":"Owned","caps":{"maxBytes":4194304,"maxMessages":128,"maxDurationMs":15000},"rules":[{"id":1,"matchOp":{"transport":"http","method":"POST","pathContains":"/api/checkout","occurrence":1},"action":"duplicate","delayMs":0,"duplicateCount":1,"enabled":true}]}'
 say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"FreezeCapsule":{"id":"cap-o4-multifile","repo":sys.argv[1],"commit":"base","persona":"alice","start_route":"POST /api/checkout -> GET /api/orders","anchor":"json:$.orders_count","schedule_json":sys.argv[2],"assertion_name":"checkout_idempotent_single_order","expected":"1"}}}}))' "$O4_MF_REPO" "$o4_sched")" >/dev/null

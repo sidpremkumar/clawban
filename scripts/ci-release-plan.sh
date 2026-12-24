@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # scripts/ci-release-plan.sh — should the push-to-main release (.github/workflows/rune-release.yml)
 # publish a new beta build for HEAD? Prints one word:
 #
@@ -23,11 +23,18 @@ REPO=${CLAWBAN_RELEASES_REPO:-sidpremkumar/clawban}
 # What Clawban.app is built from: rust/, without its docs, tests, dev app and iPhone app, and the scripts that only check or
 # release it. Sample data under tests/ or fixtures/ doesn't count, though --demo has some. Extended regexes, matched per file.
 APP='^rust/'
-NOT_APP='^rust/(docs|goldens|apps/ios|apps/workbench)/|/(tests|fixtures|examples)/|(/|_)tests\.rs$|/(testing|goldens)\.rs$|^rust/clippy\.toml$'
+NOT_APP='^rust/(docs|goldens|apps/ios|apps/workbench|xtask)/|/(tests|fixtures|examples)/|(/|_)tests\.rs$|/(testing|goldens)\.rs$|^rust/clippy\.toml$'
 # Not every .md: what the captain and the minion are told is compiled in.
 NOT_APP+='|/(README|AGENTS)\.md$'
 NOT_APP+='|^rust/scripts/(check|check-layout|gen-test-map|update-lab|lab-signing|lab-data|render-tour-video|sparkle|build-ios-xcframework)\.sh$'
-NOT_APP+='|^rust/scripts/(ed25519\.swift$|signing-identity\.py$|sparkle-host/)'
+NOT_APP+='|^rust/scripts/(ed25519\.(swift|sh)$|signing-identity\.sh$|xtask\.sh$|sparkle-host/)'
+# With the word "on" in blood/pack/switch it is about the app in blood/ instead, and what that one is built from. A change of the
+# switch itself counts, and so does another Blood (blood/pack/toolchain.sh).
+if [ "$(cat blood/pack/switch 2>/dev/null || true)" = on ]; then
+  APP='^blood/'
+  NOT_APP='^blood/(docs|proofs|spikes|scripts|ios)/|/samples/|_tests\.blood$'
+  NOT_APP+='|^blood/(.*/)?(README|AGENTS|PLAN)\.md$|^blood/(.*/)?\.gitignore$|^blood/pack/(check\.(py|sh)|(publish|promote|feed)\.sh)$'
+fi
 
 say() { if [ "$VERBOSE" = "-v" ]; then printf '%s\n' "$@" >&2; fi; }
 
@@ -48,10 +55,10 @@ say "Newest build was built from ${base:0:7}; HEAD is $(git rev-parse --short HE
 for c in $(git rev-list --no-merges "$base..HEAD"); do
   # Capture first: `… | grep -q` exits early, and SIGPIPE + pipefail reads as "no match".
   files=$(git diff-tree --no-commit-id --name-only -r "$c")
-  app_files=$(grep -E "$APP" <<< "$files" | grep -Ev "$NOT_APP" || true)
+  app_files=$(printf '%s\n' "$files" | /usr/bin/grep -E "$APP" | /usr/bin/grep -Ev "$NOT_APP" || true)
   [ -n "$app_files" ] || continue
   msg=$(git log -1 --format=%B "$c")
-  if grep -qiF '[skip release]' <<< "$msg" || grep -qiE '^[[:space:]]*release:[[:space:]]*none' <<< "$msg"; then
+  if printf '%s\n' "$msg" | /usr/bin/grep -iF '[skip release]' >/dev/null || printf '%s\n' "$msg" | /usr/bin/grep -iE '^[[:space:]]*release:[[:space:]]*none' >/dev/null; then
     say "  ${c:0:7} changes the app but opts out: $(git log -1 --format=%s "$c")"
     continue
   fi

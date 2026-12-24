@@ -1,8 +1,8 @@
 //! Settings. One variant per group of [`Settings`](clawban_store::settings::Settings), which holds what they mean.
 
 use clawban_store::settings::{
-    AppSettings, Appearance, CaptainSettings, DueToday, GrafanaSettings, LinearSettings, Links,
-    MissionSettings, Reminders, ReviewSettings, RexSettings, T3Settings,
+    AppSettings, Appearance, CaptainSettings, DueToday, GrafanaSettings, HexSettings,
+    LinearSettings, Links, MissionSettings, Reminders, ReviewSettings, RexSettings, T3Settings,
 };
 
 use super::{CommandError, Made};
@@ -41,4 +41,5 @@ settings! {
     Review(ReviewSettings) => review,
     Linear(LinearSettings) => linear,
     Grafana(GrafanaSettings) => grafana,
+    Hex(HexSettings) => hex,
 }

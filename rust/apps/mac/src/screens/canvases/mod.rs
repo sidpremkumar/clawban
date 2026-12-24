@@ -34,6 +34,11 @@ use crate::shell::state::AppState;
 pub const SCREEN: Screen = Screen {
     init: |states| states.insert(Canvases::default()),
     on_change: AppState::canvases_changed,
+    has_modal: |app| {
+        // The Shipping Yard shows the canvas without the captain's panel around it.
+        let is_tab = app.main_route() != Some(Route::Yard);
+        sheet::is_open(app) || (is_tab && captain::has_picker(app))
+    },
     draws_own_bar: true,
     scenes: scenes::ALL,
     ..Screen::new(Route::Canvases, ("canvases", "Canvases"), view)

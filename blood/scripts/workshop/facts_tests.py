@@ -18,8 +18,8 @@ class Lines(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root, said = pathlib.Path(folder), io.StringIO()
             (root / "scripts").mkdir()
-            (root / "scripts/budget.txt").write_text("4 20 5\n  a\nW 15 10\n  fixtures\n  third_party\n  workshop\n")
-            files = ["a/b.blood", "workshop/c.blood", "fixtures/demo/server.py", "third_party/v/lib.c"]
+            (root / "scripts/budget.txt").write_text("4 20 5\n  a\nW 15 10\n  scripts/workshop\n  third_party\n  workshop\n")
+            files = ["a/b.blood", "workshop/c.blood", "scripts/workshop/fixtures/server.py", "third_party/v/lib.c"]
             for name, count in zip(files, (10, 12, 8, 500)):
                 p = root / name
                 p.parent.mkdir(parents=True, exist_ok=True)

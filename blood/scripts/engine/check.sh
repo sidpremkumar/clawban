@@ -19,6 +19,7 @@ failed=0
 check() { local what="$1"; shift; if "$@" >"$TMP/last" 2>"$TMP/err"; then echo "ok    $what: $(tail -1 "$TMP/last")"; else echo "FAIL  $what: $(grep -v "waiting for Linear" "$TMP/err" | tail -1)"; failed=1; fi; }
 # A program and an engine beside it, as in the app's bundle, signed as told.
 bundle() { mkdir "$TMP/$1" && cp "$BUILT/engine-rounds" "$TMP/$1/clawban" && cp "$BUILT/engine-trial" "$TMP/$1/clawban-engine" && codesign --force "${@:2}" --sign - "$TMP/$1/"* 2>/dev/null || exit 1; }
+says_no() { ! SIGNED_IN="$1" scripts/pack/signed.sh --built >"$TMP/why" && grep -q "$WHY" "$TMP/why"; }
 no() { ! "$@" 2>"$TMP/why" && grep -q "$WHY" "$TMP/why"; }
 bundle app --options runtime
 bundle open
@@ -42,7 +43,11 @@ ENGINE="$TMP/link/clawban-engine" CLAWBAN_HOME="$TMP/linked" check "started by a
 ENGINE="$TMP/link/clawban-engine" WHY="take that from this program" check "and not the one beside the link" no "$TMP/link/clawban" kill 1
 check "what a program was started with is closed" "$APP" begins 99</dev/null
 # How it begins, refuses and ends, and that it quits at once while somebody outside doesn't answer. And whom it listens to, by who signed them.
-for one in scripts/engine/trial/check.py scripts/pack/signed.sh; do "$one" --built || failed=1; done
+scripts/engine/trial/check.py --built || failed=1
+# In the longest folder that the workflow gives it, 75 letters, its sockets have the 103 that macOS takes. With one letter more it doesn't begin.
+long="$TMP/$(printf '%080d' 0)" && long="${long:0:75}" && mkdir "$long" "${long}0" || exit 1
+SIGNED_IN="$long" scripts/pack/signed.sh --built || failed=1
+WHY="too long for a socket" check "one letter more is too long for it" says_no "${long}0"
 # The way back to the older Clawban. Last, so that check.sh shows it when it couldn't run.
 scripts/engine/trial/back.py --built || failed=1
 exit $failed

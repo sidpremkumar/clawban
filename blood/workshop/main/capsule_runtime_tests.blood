@@ -5,11 +5,11 @@ namespace workshop.main
 
 priv fn fixture_script(rel: str) -> str needs { std.sys.Env, std.sys.Fs } {
     let cwd = std.sys.Env.var("PWD") ?? "."
-    for prefix in ["fixtures", "blood/fixtures", "../fixtures", "../../fixtures"] {
+    for prefix in ["scripts/workshop/fixtures", "blood/scripts/workshop/fixtures", "../scripts/workshop/fixtures", "../../scripts/workshop/fixtures"] {
         let p = std.path.join(std.path.join(cwd, prefix), rel)
         if (try std.sys.Fs.exists(p)) == .Ok(true) { return p }
     }
-    std.path.join(std.path.join(cwd, "fixtures"), rel)
+    std.path.join(std.path.join(cwd, "scripts/workshop/fixtures"), rel)
 }
 
 priv fn worktree_count(repo: str) -> u64 needs { std.sys.Process } {

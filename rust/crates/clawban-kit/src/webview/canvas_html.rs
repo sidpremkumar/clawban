@@ -5,6 +5,7 @@
 use crate::theme::Palette;
 
 /// Nothing may load from the network. Scripts and styles must be in the page itself; pictures may be `data:` URLs.
+/// What a page can do without a request is turned off where its web view is made, in `page`.
 pub const CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; \
     img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'";
 

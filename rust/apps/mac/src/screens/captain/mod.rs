@@ -64,6 +64,7 @@ pub const SCREEN: Screen = Screen {
         let Some(view) = app.view() else { return false };
         app.chats().is_some_and(|chats| chats.has_draft(&view))
     },
+    has_modal,
     scenes: scenes::ALL,
     ..Screen::new(Route::Captain, ("captain", "The captain's chat"), view)
 };
@@ -73,6 +74,27 @@ const PANEL: &str = "captain-panel";
 
 /// What the tabs and the mission over it leave to the chat.
 const UNDER: &str = "captain-chat";
+
+/// Whether the board on show is having its captain picked, over whichever tab is open.
+pub fn has_picker(app: &AppState) -> bool {
+    let picker = app.chats().and_then(|chats| chats.picker.as_ref());
+    picker.is_some_and(|picker| Some(picker.board) == app.selected)
+}
+
+/// Whether something modal lies over the chat: the picker, or what a mission asks first.
+pub fn has_modal(app: &AppState) -> bool {
+    has_picker(app) || (missions::asks::is_open(app) && shows_missions(app))
+}
+
+/// Whether the missions have their say over the chat, or their workbench around it.
+fn shows_missions(app: &AppState) -> bool {
+    subject::on_show(app)
+        .is_some_and(|chat| has_missions(&chat.who) && !subject::panel(app, chat.board).crew_open)
+}
+
+const fn has_missions(who: &Who) -> bool {
+    matches!(who, Who::Captain | Who::MissionMate(_))
+}
 
 /// How wide the panel is inside its edge.
 pub fn panel_width(app: &AppState) -> f32 {
@@ -165,7 +187,7 @@ pub fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
         let Some(chat) = Subject::of(view, board, who.clone()) else {
             return empty::view(app, board, &theme);
         };
-        let has_missions = matches!(who, Who::Captain | Who::MissionMate(_));
+        let has_missions = has_missions(&who);
         if panel.crew_open && has_missions {
             return missions::message_board(app, &theme, (view, board), room.width, layer);
         }
