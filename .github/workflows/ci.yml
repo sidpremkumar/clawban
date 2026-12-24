@@ -30,6 +30,16 @@ jobs:
           # Keep rust/target between runs (incremental builds).
           clean: false
 
+      # What an earlier run built of Blood goes, and nothing else.
+      - name: Clear Blood's build folder
+        timeout-minutes: 5
+        run: blood/scripts/pack/clear.sh blood/build || true
+
+      # For now, and out again with the PR that lets CI check blood/: what was built for a branch that is merged.
+      - name: Clear the Rust build of a merged branch, once
+        timeout-minutes: 5
+        run: blood/scripts/pack/clear.sh rust/target/ci-feat-blood-port || true
+
       # The runner is a LaunchAgent, so it doesn't read the shell profile that puts Cargo on PATH.
       - name: Find rustup
         run: |
