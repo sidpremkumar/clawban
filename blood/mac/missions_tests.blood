@@ -112,6 +112,23 @@ test "the Bridge leads to a mission, its name goes into the message, and only a 
     assert left_of(r, 2).filter_mission == .Some(id)
 }
 
+test "a folded mission stays folded on its board alone, also the next time" {
+    let r = at_missions()
+    r.hear(.Missions { what: .Tab { mission: .Some(screens.missions.made_up_missions().missions[1].mission.id) } })
+    r.hear(.Missions { what: .Fold })
+    assert left_of(r, 1).mission_collapsed
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    r.board(2)
+    r.missions(2, data.MissionsPage {})
+    assert !r.a.window.missions.screen.folded && !left_of(r, 2).mission_collapsed
+    let next = rig()
+    next.a.restore_left(r.a.window.left)
+    next.page(boards(2))
+    next.board(1)
+    next.missions(1, screens.missions.made_up_missions())
+    assert next.a.window.missions.screen.folded && left_of(next, 1).mission_collapsed
+}
+
 test "a mission the user was on the way to doesn't open once they went elsewhere" {
     let id = screens.missions.made_up_missions().missions[0].mission.id
     let gone = "clawban://board/${number<base.of.Board>(9).text()}"

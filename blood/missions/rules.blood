@@ -81,18 +81,6 @@ priv fn may_do(boards: data.Workspace, found: Found, id: base.Id<base.of.Mission
     by == .Agent || may_speak(boards, found, id, by)
 }
 
-priv fn mission_of(what: data.MissionCommand) -> Option<base.Id<base.of.Mission>> {
-    match what {
-        .Propose { .. } | .ShowLive { .. } | .Together(_) => .None
-        .Plan { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Answer { mission, .. } => .Some(mission)
-        .Continue { mission, .. } | .ResolveAmendment { mission, .. } | .Rerun { mission } | .FinishAnyway { mission } => .Some(mission)
-        .Cancel { mission, .. } | .SyncToLinear { mission, .. } | .Edit { mission, .. } | .Ask { mission, .. } => .Some(mission)
-        .Submit { mission, .. } | .RequestReview { mission } | .Review { mission, .. } | .Prove { mission, .. } => .Some(mission)
-        .Amend { mission, .. } | .Escaped { mission, .. } | .RequestChecks { mission, .. } | .Check { mission, .. } => .Some(mission)
-        .Cards { mission, .. } => .Some(mission)
-    }
-}
-
 /// A mission's board, by its place in `boards.boards`, the board's place in `boards.missions`, and its own place there.
 @derive(Copy) priv struct Found { board: u64, list: u64, at: u64 }
 
@@ -244,7 +232,7 @@ priv fn act(mut boards: data.Workspace, settings: data.Settings, what: data.Miss
     }
     if what is .Together(all) { return together(mut boards, settings, all, by, now)? }
     if what is .ShowLive { board, mission } { return show_live(mut boards, settings, board, mission, now)? }
-    let .Some(id) = mission_of(what) else { fail no("That command names no mission.", "") }
+    let .Some(id) = what.mission() else { fail no("That command names no mission.", "") }
     let found: Found = find(boards, id)?
     if !may_do(boards, found, id, what, by) { fail no("Only the mission's own coordinator does that, or the board's minion when it reviews or checks.", "") }
     if speaks_for_user(what) && !may_speak(boards, found, id, by) { fail no("Only the user, or the coordinator they said it to, can record that.", "") }
