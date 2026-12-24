@@ -132,7 +132,7 @@ priv fn board_page(boards: data.Workspace, board: data.Board, seen: data.Seen) -
     bare.inbox = []
     bare.crew_messages = []
     bare.canvases = in_order(board.canvases)
-    let (family, known): (Family, Map<str, data.Pull>) = (family_of(boards, board), known_pulls(seen))
+    let (family, known): (Family, Map<str, data.Pull>) = (family_of(boards, board, data.cards_on(boards, board.id)), known_pulls(seen))
     let cards: Vec<data.CardRow> = []
     for column in board.columns { for i in in_column(boards, column.value.id) { cards.push(card_row(boards, board, i, family, known)) } }
     let starting: Vec<base.Id<base.of.Card>> = []
@@ -177,7 +177,7 @@ priv fn card_page(boards: data.Workspace, id: base.Id<base.of.Card>, seen: data.
     let .Ok(i) = try card_at(boards, id) else { return .None }
     let .Ok(b) = try board_at(boards, boards.cards[i].value.board_id) else { return .None }
     let board: view data.Board = boards.boards[b].value
-    let (family, known): (Family, Map<str, data.Pull>) = (family_of(boards, board), known_pulls(seen))
+    let (family, known): (Family, Map<str, data.Pull>) = (family_of(boards, board, data.cards_on(boards, board.id)), known_pulls(seen))
     let children: Vec<data.CardRow> = []
     for column in board.columns {
         for at in in_column(boards, column.value.id) { if family.parents.lookup(at) == .Some(i) { children.push(card_row(boards, board, at, family, known)) } }
@@ -190,12 +190,13 @@ struct Family { parents: Map<u64, u64>, done: Map<u64, u32>, all: Map<u64, u32>,
 
 priv fn nobody() -> Family { Family { parents: Map.new(), done: Map.new(), all: Map.new(), canceled: Map.new() } }
 
-priv fn family_of(boards: data.Workspace, board: data.Board) -> Family {
+/// `cards` are the places of all on the board, as [[data.cards_on]] gives them.
+priv fn family_of(boards: data.Workspace, board: data.Board, cards: Vec<u64>) -> Family {
     let family: Family = nobody()
-    for i in 0..boards.cards.len() {
+    let tree: data.Tree = data.tree_of(boards, cards)
+    for i in cards {
         let card: view data.Card = boards.cards[i].value
-        if card.board_id != board.id || card.pending_archive { continue }
-        let Some(parent) = data.parent_of(boards, card) else { continue }
+        let Some(parent) = tree.parent_of(card) else { continue }
         family.parents.insert(i, parent)
         let role: Option<data.ColumnRole> = if column_at(board, card.column_id) is .Some(c) { .Some(board.columns[c].value.role) } else { .None }
         // What was given up is no part any more.
@@ -337,7 +338,7 @@ priv fn settled_ms(row: data.InboxRow) -> i64 { if row.item.resolved_at is .Some
 /// clock says when it is the user's. What a mission waits for Continue with is `missions`' to say, and the engine puts it in.
 priv fn bridge_rows(boards: data.Workspace, seen: data.Seen) -> Vec<data.BridgeRow> {
     let ranked: Vec<(u32, data.BridgeRow)> = []
-    let known: Map<str, data.Pull> = known_pulls(seen)
+    let (cards, known): (Map<str, Vec<u64>>, Map<str, data.Pull>) = (cards_by_board(boards), known_pulls(seen))
     for kept in boards.boards {
         let board: view data.Board = kept.value
         if board.completed_at.is_some() { continue }
@@ -350,7 +351,7 @@ priv fn bridge_rows(boards: data.Workspace, seen: data.Seen) -> Vec<data.BridgeR
         for item in board.inbox {
             if asks_user(board, item.value) { ranked.push((2, waits(board, true, .Some(item.value.created_at), .Inbox(item.value.clone())))) }
         }
-        let family: Family = family_of(boards, board)
+        let family: Family = family_of(boards, board, cards.lookup(board.id.text()) ?? [])
         for column in board.columns {
             for i in in_column(boards, column.value.id) {
                 let row: data.CardRow = card_row(boards, board, i, family, known)

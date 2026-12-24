@@ -61,6 +61,9 @@ static NSString *const PRESS = @"(() => {"
     "addEventListener('keyup', e => { if (e.isTrusted) setTimeout(() => { held = false; }); }, true);"
     "addEventListener('click', e => { if (e.isTrusted && e.button === 0 && (e.detail || !held)) tell(); }, true);"
     "})()";
+// Without a window there are no frames, so a script that draws in them would draw nothing.
+static NSString *const FRAMES = @"window.requestAnimationFrame = f => setTimeout(() => f(performance.now()), 16);"
+    "window.cancelAnimationFrame = clearTimeout;";
 static NSString *const HEIGHT = @"() => Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0)";
 
 static WKContentWorld *ours(void) { return [WKContentWorld worldWithName:@"clawban"]; }
@@ -287,13 +290,18 @@ uint64_t shell_page_show(uint64_t host, uint32_t slot, const uint8_t *html, size
         [config.userContentController addUserScript:[[WKUserScript alloc] initWithSource:ROOM
             injectionTime:WKUserScriptInjectionTimeAtDocumentEnd forMainFrameOnly:YES inContentWorld:ours()]];
         g_pages[key(host, slot)] = page;
-        shell_slot_put(host, slot, page);
+        // One to be drawn as a picture is in no window.
+        if (host != SHELL_APART) shell_slot_put(host, slot, page);
+        else [config.userContentController addUserScript:[[WKUserScript alloc] initWithSource:FRAMES
+            injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES inContentWorld:WKContentWorld.pageWorld]];
     }
     // Without it a page flashes white while it loads.
     set_unpublished(page, @"drawsBackground", !clear);
     [page show:text(html, len)];
     return (uint64_t)(__bridge void *)page;
 }
+
+NSView *shell_page_view(uint64_t host, uint32_t slot) { return g_pages[key(host, slot)]; }
 
 void shell_page_zoom(uint64_t host, uint32_t slot, float zoom) { g_pages[key(host, slot)].pageZoom = zoom; }
 

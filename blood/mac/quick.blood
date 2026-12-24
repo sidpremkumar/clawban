@@ -124,7 +124,11 @@ fn Mac.on_quick(mut a: Mac, it: QuickIn, mut cmds: ui.Cmds<Msg>) {
         .Boards => {
             let menu = shell.Menu.new<Msg>()
             let on = a.window.quick.target(a.window.boards.boards)
-            for b in a.window.boards.boards { menu.choice(b.name, .Quick { it: .Pick { board: b.id } }, on == .Some(b.id)) }
+            for b in a.window.boards.boards {
+                // The system's menu draws no picture of the user's, so such a board has its symbol there.
+                let (name, symbol): (str, str) = match a.window.side.icon_of(b) { .Emoji { text } => ("$text ${b.name}", ""), .Symbol { name } => (b.name.clone(), name.clone()), .Picture { .. } => (b.name.clone(), b.symbol.clone()) }
+                menu.choice(name, .Quick { it: .Pick { board: b.id } }, on == .Some(b.id), symbol)
+            }
             a.asks.push(.Menu { win: .Quick, x: a.window.quick.at_x, y: a.window.quick.at_y, menu })
         }
         .Pick { board } => {

@@ -273,8 +273,24 @@ pub fn Named.column_role(state: Named) -> ColumnRole {
     }
 }
 
+/// The state for an issue whose card on a board of the user's own went to a column: the one with the column's name, else the
+/// first for its role. `.None` leaves the issue where it is.
+pub fn state_for(states: Vec<Named>, role: ColumnRole, column: str) -> Option<Named> {
+    let name: str = std.text.lower(column)
+    for state in states { if std.text.lower(state.name) == name { return .Some(state.clone()) } }
+    for state in states { if state.column_role() == role { return .Some(state.clone()) } }
+    // A team without a review state has its reviews in progress, and the other way round.
+    if role != .InProgress && role != .Review { return .None }
+    for state in states { if state.more == "started" { return .Some(state.clone()) } }
+    .None
+}
+
 /// How it is said that no query can be asked. Who tries several stops there, and knows it by this.
 pub const GRAFANA_UNSET: str = "Grafana isn't set up."
+
+/// How it is said that the GitHub CLI has no account, and that a program isn't there. The settings of a board know it by these.
+pub const GH_SIGNED_OUT: str = "The GitHub CLI (gh) isn't signed in."
+pub fn not_installed(tool: str) -> str { "$tool isn't installed where Clawban looks for it." }
 
 /// Whether a canvas may read this source of Grafana's: logs and SQL databases can hold what isn't for one.
 pub fn Named.canvas_may_read(source: Named) -> bool {

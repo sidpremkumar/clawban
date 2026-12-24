@@ -255,6 +255,25 @@ test "a caller hears of its own step in the answer, and another by a message" {
     assert w.does(.User, .SendBack { mission: mission_id(), plan_revision: .None, note: .None }).contains("in the Plan phase")
 }
 
+test "the user's yes or no to the same plan or amendment counts once" {
+    let id: base.Id<base.of.Mission> = mission_id()
+    let plan: data.MissionCommand = .Approve { mission: id, plan_revision: .Some(1), skip_review: true }
+    let back: data.MissionCommand = .SendBack { mission: id, plan_revision: .Some(1), note: .None }
+    let amends: data.MissionCommand = .Amend { mission: id, amendment: data.AmendmentDraft { affected_stages: ["S1"], reason: "The build showed it", summary: "Names too" } }
+    let yes: data.MissionCommand = .ResolveAmendment { mission: id, seq: 1, approved: true }
+    let no: data.MissionCommand = .ResolveAmendment { mission: id, seq: 1, approved: false }
+    for (first, then) in [(plan.clone(), plan.clone()), (plan.clone(), back.clone()), (back.clone(), back), (yes.clone(), yes.clone()), (yes.clone(), no.clone()), (no.clone(), no.clone()), (no, yes)] {
+        let w: World = World.new()?
+        if first is .ResolveAmendment { .. } { w = World.building([staged(0, [], ["a/*"])], .RunToEnd, [criterion("AC-1", "S1")])?; assert w.does(mate(), amends) == "" }
+        else { assert w.does(mate(), submitting(numbered(2), [])) == "" }
+        assert w.does(.User, first) == ""
+        // `does` says so where a refusal changed anything, and nobody is told again.
+        let (was, told): (data.Mission, data.Outcome) = (w.m(), w.last.clone())
+        let why: str = w.does(.User, then)
+        assert why != "" && why != "A refusal changed the boards." && w.m() == was && w.last == told
+    }
+}
+
 test "a mission's own words change, or none of them" {
     let w: World = World.new()?
     assert w.does(mate(), editing([.Notes(" TRL-12 first "), .AgentDefaults(["50 trails", "Wi-Fi only"]), .Title(" "), .Goal("Trails open offline"), .BaseBranch(" feat/offline-trails ")])) == ""

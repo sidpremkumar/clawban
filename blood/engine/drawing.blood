@@ -11,8 +11,8 @@ bundle Draws = { Keeper, Passes, outside.Desktop, outside.Others, outside.GitHub
 
 /// Carries out a `Draw` that the rules let through. `home` is the data folder. Without a `path` the picture stays among ours; one
 /// that isn't `by_user` goes only where the rules say.
-pub fn draw(home: str, user_home: str, canvas: data.Canvas, html: str, what: data.CanvasCommand, by_user: bool) -> data.Drawn needs { Draws } fails { outside.Failed } {
-    let .Draw { path, width, scale, pull, part, theme, caption, alt, in_text, into, .. } = what else { fail undrawn("That draws nothing.") }
+pub fn draw(home: str, user_home: str, canvas: data.Canvas, what: data.CanvasCommand, by_user: bool) -> data.Drawn needs { Draws } fails { outside.Failed } {
+    let .Draw { board, path, width, scale, pull, part, theme, caption, alt, in_text, into, .. } = what else { fail undrawn("That draws nothing.") }
     // Drawing takes a while, so a path that won't do is refused first.
     if path is .Some(to) {
         may_go(home, to, into, user_home, by_user)?
@@ -25,7 +25,7 @@ pub fn draw(home: str, user_home: str, canvas: data.Canvas, html: str, what: dat
         (folder.clone(), folder.path_of(name)?)
     } catch { data.Refused { why, .. } => fail undrawn(why), files.Failed { .. } => fail undrawn("Clawban's folder for pictures can't be used.") }
     let drawn: Result<(data.Drawn, Vec<u8>), outside.Failed> = try {
-        if !outside.Desktop.grant(.Draw { html: html.clone(), path: file.clone(), width, scale, theme, part: part.clone() })? { fail undrawn("The canvas couldn't be drawn.") }
+        if !outside.Desktop.grant(.Draw { board, canvas: canvas.id.clone(), path: file.clone(), width, scale, theme, part: part.clone() })? { fail undrawn("The canvas couldn't be drawn.") }
         let png: Vec<u8> = folder.load(name, MOST_PNG) catch { files.Failed { .. } => fail undrawn("The picture can't be read.") } ?? fail undrawn("The canvas couldn't be drawn.")
         if !is_png(png) || png.len() < 24 { fail undrawn("What was drawn is no picture.") }
         // What was there before may be something else by now.

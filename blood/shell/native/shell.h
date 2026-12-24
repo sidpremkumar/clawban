@@ -37,6 +37,10 @@ static inline NSData *shell_paths(NSArray<NSURL *> *files) {
 // Leaves the events that come next in the queue until the loop has answered what it was told so far (app.m).
 void shell_hold(void);
 
+// The host of pages that are in no window (shot.m), and the page in a slot, nil for none (page.m).
+enum { SHELL_APART = 0 };
+NSView *shell_page_view(uint64_t host, uint32_t slot);
+
 // Puts `view` in the slot that the app draws with `v.surface(key, slot, w, h)`. From then on the loop moves and clips it in
 // the same frame as everything around it, and hides it while no frame has the slot. nil empties the slot (slots.m).
 void shell_slot_put(uint64_t host, uint32_t slot, NSView *view);

@@ -26,6 +26,10 @@ pub enum ListOut {
     Settle { card: str, is: bool }
     /// Ask GitHub again.
     Refresh
+    /// What labels its repository has: `List.labels_came`.
+    Labels { url: str }
+    /// Puts one on, or takes it off.
+    Label { url: str, name: str, on: bool }
     /// `List.menu` of this row, at a point of the window.
     Menu { row: u64, x: f32, y: f32 }
 }
@@ -42,11 +46,14 @@ priv struct Line { key: str, what: What }
 pub struct List {
     /// The id of its view, which `draw_list` gets the last part of as its key.
     pub at: ui.Id
-    pub bars: kit.Bars = .WhenScrolling
     /// Why GitHub can't be read, and whether it is any use to ask again.
     pub trouble: str = ""
     pub can_ask: bool = true
     pub outs: Vec<ListOut> = []
+    /// The pull requests whose labels are being changed.
+    pub labelling: Vec<str> = []
+    /// The labels each repository has, or why nobody knows.
+    labels: Map<str, Result<Vec<str>, str>> = Map.new()
     under: Option<kit.Layer> = .None
     pulls: bool = false
     mission: Option<MissionShown> = .None
@@ -125,6 +132,8 @@ pub fn List.on(mut l: List, move what: ListIn, mut cmds: ui.Cmds<ListIn>) {
         }
         .Do { out } => {
             if out is .Card { .. } | .Agent { .. } { l.close() }
+            // The menu says what is known by now, and the next one what came of this.
+            if out is .Menu { row, .. } && row < l.lines.len() && l.lines[row].what is .Pull { at, nth } && l.card(at).pulls[nth].repo != "" { l.outs.push(.Labels { url: l.card(at).pulls[nth].url.clone() }) }
             l.outs.push(move out)
         }
         .Rows { what: how } => l.rows.on(how, mut cmds, { what => .Rows { what } })
@@ -253,6 +262,23 @@ priv fn shown_pulls(card: Card) -> Vec<Pull> {
     out
 }
 
+pub fn List.labels_came(mut l: List, repo: str, all: Result<Vec<str>, str>) { let _ = l.labels.insert(repo.clone(), all.clone()) }
+
+/// The labels of its repository, with a check at those it has.
+priv fn List.add_labels<Msg>(l: List, p: Pull, mut m: shell.Menu<Msg>, send: |ListIn| -> Msg) {
+    if p.repo == "" { return }
+    m.begin("Labels")
+    let known: Option<Result<Vec<str>, str>> = l.labels.get_cloned(p.repo)
+    let why: str = match known { .None => "Reading the labels…", .Some(.Err(why)) => "Couldn't read the labels: $why", .Some(.Ok(all)) => if all.is_empty() { "No labels in this repository" } else if l.labelling.contains(p.url) { "GitHub hasn't answered yet" } else { "" } }
+    if why != "" { m.item_if(false, why, send(.Do { out: .Labels { url: p.url.clone() } })) } else if known is .Some(.Ok(all)) {
+        for name in all {
+            let has = p.labels.any({ one => std.text.lower(one) == std.text.lower(name) })
+            m.choice(name, send(.Do { out: .Label { url: p.url.clone(), name: name.clone(), on: !has } }), has)
+        }
+    }
+    m.end()
+}
+
 /// What a right click on a row offers.
 pub fn List.menu<Msg>(l: List, row: u64, send: |ListIn| -> Msg) -> shell.Menu<Msg> {
     let m = shell.Menu.new<Msg>()
@@ -265,6 +291,7 @@ pub fn List.menu<Msg>(l: List, row: u64, send: |ListIn| -> Msg) -> shell.Menu<Ms
             m.line()
             m.item("Copy Link", send(.Do { out: .Copy { text: p.url.clone() } }))
             m.item("Copy #${p.number}", send(.Do { out: .Copy { text: "#${p.number}" } }))
+            l.add_labels(p, mut m, send)
         }
         .Card { at } | .PullsOf { at } => {
             let card = l.card(at)
@@ -336,7 +363,7 @@ pub fn draw_list(mut v: ui.View<ListIn>, key: str, l: List, t: kit.Theme) {
             v.row("nothing", ui.Box { h: kit.pt(t.scaled(90.0)), align: .Center, justify: .Center }) { mut v => v.text("words", l.nothing(), t.words(mut v, .Body, .TextFaint)) }
         } else {
             v.col("room", ui.Box { h: kit.pt(std.num.min(l.rows.total(), t.scaled(420.0)) + 12.0), pad: ui.Insets { top: 6.0, bottom: 6.0 } }) { mut v =>
-                kit.scroll(mut v, "rows", if l.pulls { "Pull requests" } else { "Cards" }, l.rows, kit.ScrollLook { bars: l.bars }, t, { what => ListIn.Rows { what } }) { mut v, i => draw_line(mut v, l, i, t) }
+                kit.scroll(mut v, "rows", if l.pulls { "Pull requests" } else { "Cards" }, l.rows, kit.ScrollLook {}, t, { what => ListIn.Rows { what } }) { mut v, i => draw_line(mut v, l, i, t) }
             }
         }
         kit.rule(mut v, "under", t)

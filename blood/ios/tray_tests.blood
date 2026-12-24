@@ -1,20 +1,22 @@
 namespace ios
 
-/// The button that is named so in the tray.
-priv fn Rig.button_there(r: Rig, name: str) -> Option<ui.Rect> {
-    for id in r.w.slab.v.decl.id { if is_in(r.w, id, tray_id(r.p.at)) && r.w.a11y.speak(id).contains(name) && r.w.a11y.node(id) is .Some(sem) && sem.role is .Button { return r.w.rect_of(id) } }
+/// The button that is named so in that part of the screen.
+fn Rig.button_in(r: Rig, part: ui.Id, name: str) -> Option<ui.Rect> {
+    for id in r.w.slab.v.decl.id { if is_in(r.w, id, part) && r.w.a11y.speak(id).contains(name) && r.w.a11y.node(id) is .Some(sem) && sem.role is .Button { return r.w.rect_of(id) } }
     .None
 }
+priv fn Rig.button_there(r: Rig, name: str) -> Option<ui.Rect> { r.button_in(tray_id(r.p.at), name) }
 
 /// A tap in one go: the engine has its turn only after it, or after the second.
-priv fn Rig.press_there(mut r: Rig, name: str, times: u64 = 1) -> bool {
-    let .Some(at) = r.button_there(name) else { return false }
+fn Rig.press_in(mut r: Rig, part: ui.Id, name: str, times: u64 = 1) -> bool {
+    let .Some(at) = r.button_in(part, name) else { return false }
     let (x, y) = (at.x + at.w / 2.0, at.y + at.h / 2.0)
     for _ in 0..times { for ev in [ui.Input.Down { x, y }, .Up { x, y }] { r.w.input_with(mut r.p, ev, draw, hear) } }
     assert r.p.todo.len() <= 1
     r.settle()
     true
 }
+priv fn Rig.press_there(mut r: Rig, name: str, times: u64 = 1) -> bool { r.press_in(tray_id(r.p.at), name, times) }
 
 /// Goes into the tray's first field.
 priv fn Rig.goes_in(mut r: Rig) -> ui.Id {

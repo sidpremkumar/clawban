@@ -21,8 +21,10 @@ pub enum Msg {
     PictureFile { path: str }
     /// A board's icon was read, or can't be shown.
     Icon { of: screens.board_settings.Picture, is: Option<kit.BoardIcon> }
-    /// What a web page in the window says.
+    /// What a web page says, in the window or drawn as a picture.
     Page { slot: u32, it: kit.WebEvent }
+    /// A picture is in its file, or `why` it isn't.
+    Shot { slot: u32, why: str }
     Missions { what: screens.missions.In }
     Inbox { what: screens.inbox.In }
     Prefs { what: screens.settings.In }
@@ -79,8 +81,7 @@ pub enum Msg {
     PageIn { url: str, is: bool }
     /// "Try Again", when the engine stopped too often.
     Again
-    /// `is_dark`: the display is off.
-    Now { at: base.Moment, zone: base.Span = base.Span { ms: 0 }, is_dark: bool = false }
+    Now { at: base.Moment, zone: base.Span = base.Span { ms: 0 } }
     Front { is: bool }
     Minute
     /// The last look at T3 Code's theme is a while ago.
@@ -147,8 +148,13 @@ priv fn Mac.tell(mut a: Mac, move title: str, mut cmds: ui.Cmds<Msg>) {
     let _ = a.toasts.show(kit.Toast { mood: .Warning, title, key: "recover", stays: true }, mut cmds, { what => .Toasts { what } })
 }
 
+/// The colours for the pages that agents write. T3 Code's, too, if they are picked.
+priv fn Mac.palette(a: Mac) -> kit.Palette { screens.theme.palette(a.window.cards.look.theme, a.window.cards.look.mode, a.window.prefs.known, a.system.dark) }
+
 fn Mac.set_theme(mut a: Mac) {
     a.theme = screens.theme.chosen(a.window.cards.look, a.window.prefs.known, a.system.dark, .Mac, a.menu.zoom, a.system.contrast)
+    a.theme.bars = a.system.bars
+    a.window.drawings.look = a.palette()
     a.window.cards.set_theme(a.theme)
     if a.open {
         a.window.inbox.screen.dress(a.theme)
@@ -180,10 +186,8 @@ fn Mac.not_yet(mut a: Mac, what: str, mut cmds: ui.Cmds<Msg>) {
 }
 
 fn Mac.on_side(mut a: Mac, move what: sidebar.In, mut cmds: ui.Cmds<Msg>) {
-    let asked = ui.Cmds.new<sidebar.In>()
     if what is .Services { open: true } { a.window.asking.wants = true }
-    a.window.side.on(move what, mut asked)
-    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Side { what: move what } })) })
+    kit.give(move what, mut cmds, { move what => Msg.Side { what: move what } }) { move what, mut asked => a.window.side.on(move what, mut asked) }
     let makes: Option<str> = .None
     for out in a.window.side.outs {
         if out is .NewBoard { makes = .Some("") }
@@ -197,9 +201,7 @@ fn Mac.on_side(mut a: Mac, move what: sidebar.In, mut cmds: ui.Cmds<Msg>) {
 fn Mac.on_panel(mut a: Mac, what: screens.captain.In, mut cmds: ui.Cmds<Msg>) {
     // A press may come after the board it was meant for.
     if a.window.page is .None { return }
-    let asked = ui.Cmds.new<screens.captain.In>()
-    a.window.panel.on(what, mut asked)
-    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Panel { what } })) })
+    kit.hand_on(mut cmds, { move what => Msg.Panel { what } }) { mut asked => a.window.panel.on(what, mut asked) }
 }
 
 /// Does what the screens of settings gave out, and names what can't be done yet.
@@ -214,6 +216,8 @@ fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
         // What is opened now would be under a sheet with changes in it.
         if !(it is .BoardSettings) && a.window.board_prefs.keeps_changes() { return a.show(kit.Toast { mood: .Info, title: "Save or cancel the board's settings first.", key: "later" }, mut cmds) }
     }
+    // Nor do these open over a screen's own sheet. What such a sheet leads to as it closes doesn't come this way.
+    if it is .BoardSettings | .NewTask | .NewBoard | .GettingStarted && a.window.is_asked() { return }
     match it {
         .TextBigger => a.menu.zoom = a.menu.zoom.larger()
         .TextSmaller => a.menu.zoom = a.menu.zoom.smaller()
@@ -242,7 +246,7 @@ fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
             a.window.tour.to = true
             return
         }
-        .Diagnostics => return a.window.open_diagnostics(a.system.bars)
+        .Diagnostics => return a.window.open_diagnostics()
         .ToggleBridge => {
             if a.window.side.on is .Bridge { a.on_side(.Back, mut cmds) } else {
                 a.window.heads(.None)
@@ -298,20 +302,14 @@ impl shell.App<Win, Msg> for Mac {
         a.window.bridge.width = a.window.panel.room
         a.window.show_bench()
         // Also T3 Code's, for the pages in a chat and for the canvases.
-        let look: kit.Palette = screens.theme.palette(a.window.cards.look.theme, a.window.cards.look.mode, a.window.prefs.known, a.system.dark)
+        let look = a.palette()
         a.window.bridge.pages.dress(look, a.theme.scaled(1.0))
         a.window.inbox.screen.pages.dress(look, a.theme.scaled(1.0))
         a.window.missions.screen.room = size.h - kit.TOP_BAR
         a.window.lay_drawn(a.theme)
         if a.window.chats.thread is .Some(_) { a.window.chats.screen.prepare(a.window.chat_width(), a.theme, measure, stops) }
         a.window.lay_inbox(a.theme, measure, stops)
-        a.window.canvases.dress(a.system.bars, look, a.theme)
-        a.window.making.set_bars(a.system.bars)
-        a.window.finds.set_bars(a.system.bars)
-        a.window.card.sheets.bars = a.system.bars
-        a.window.panel.set_bars(a.system.bars)
-        a.window.pulls.set_bars(a.system.bars)
-        a.window.queue.screen.set_bars(a.system.bars)
+        a.window.canvases.dress(look, a.theme)
         a.window.lay_pulls(a.theme, measure)
     }
 
@@ -341,32 +339,22 @@ impl shell.App<Win, Msg> for Mac {
             .Do { it } => a.run(it, mut cmds)
             .System { is } => {
                 a.system = is
-                a.window.side.bars = is.bars
-                a.window.bridge.bars = is.bars
-                a.window.missions.screen.bars = is.bars
-                a.window.yard.bars = is.bars
                 a.window.cards.follow(is)
                 a.window.crane.is_still = is.less_motion
-                a.window.card.screen.bars = is.bars
-                a.window.inbox.screen.bars = is.bars
-                for s in mut a.window.board_prefs.open { s.bars = is.bars }
-                for s in mut a.window.board_prefs.sweep { s.set_bars(is.bars) }
-                a.window.chats.screen.set_bars(is.bars)
                 a.set_theme()
                 a.tell(std.mem.replace(mut a.notice, ""), mut cmds)
             }
             .Toasts { what } => a.on_toast(what, mut cmds)
-            // Under Settings no chat is in sight, so files that are picked or dropped then go nowhere.
-            .Files { .. } | .Chat { it: .Typed { heard: .Files { .. } | .Promised { .. }, .. } } if a.window.has_setup() || a.window.board_prefs.is_open() => ()
+            // What is dropped goes only into a box that is in sight. What the user picked is for the box they picked it for, wherever they went.
+            .Chat { it: .Typed { slot, heard: .Files { .. } | .Promised { .. } } } if slot.to_u64() != a.window.chats.screen.now + 1 || !a.window.sees_box(a.window.chats.screen.talks[a.window.chats.screen.now].key) => ()
+            .Making { what: .Session { what: .Typed { heard: .Files { .. } | .Promised { .. } } } } if !a.window.sees_box(NEW_SESSION) => ()
             .Chat { it } => {
                 if it is .Seen { seen } {
                     a.window.is_seen = seen
                     if seen { cmds.after(LAID, .Led) }
                 }
                 if a.window.chats.is_left_by(it) { if a.window.pull_talk().is_some() || a.window.side.on is .Pulls { a.leaves_beside(mut cmds) } else { a.on_panel(.Close, mut cmds) } }
-                let asked = ui.Cmds.new<chat.In>()
-                a.window.chats.screen.update(it.clone(), mut asked)
-                asked.drain({ move effect => cmds.push((move effect).map({ move it => Msg.Chat { it: move it } })) })
+                kit.hand_on(mut cmds, { move it => Msg.Chat { it: move it } }) { mut asked => a.window.chats.screen.update(it.clone(), mut asked) }
                 a.window.heed_chat(a.window.chats.screen.take())
             }
             .Model { it } => a.window.choose(it)
@@ -386,6 +374,7 @@ impl shell.App<Win, Msg> for Mac {
             .Icon { of, is } => a.window.took_icon(of, is.clone())
             .Cards { what } => a.on_cards(what.clone(), mut cmds)
             .Page { slot, it } => a.window.page_heard(slot, it)
+            .Shot { slot, why } => a.window.shot(slot, why)
             .Missions { what } => a.on_missions(what.clone(), mut cmds)
             .Inbox { what } => a.on_inbox(what.clone(), mut cmds)
             .Prefs { what } => a.ask_prefs(mut cmds) { mut s, mut asked => s.on(what.clone(), mut asked) }
@@ -436,9 +425,8 @@ impl shell.App<Win, Msg> for Mac {
                 if !is { a.window.missions.screen.left_front() }
                 a.window.cards.front(is)
             }
-            .Now { at, zone, is_dark } => {
+            .Now { at, zone } => {
                 a.window.side.now = at
-                a.window.asking.is_dark = is_dark
                 a.window.cards.zone = zone
                 a.window.missions.screen.zone_minutes = zone.ms / 60_000
                 a.window.count_waiting()
@@ -446,6 +434,7 @@ impl shell.App<Win, Msg> for Mac {
                 a.window.inbox.screen.look(at)
                 a.window.bridge.look(at)
                 a.window.canvases.look(at, zone)
+                a.window.drawings.look(at, zone)
                 a.window.pulls.look(at, zone)
                 a.window.queue.screen.now = at
                 a.window.queue.screen.zone_minutes = zone.ms / 60_000
@@ -548,7 +537,8 @@ impl shell.App<Win, Msg> for Mac {
             .Stepped { back } => .Some(.Do { it: if back { .Back } else { .Forward } })
             .Front { is } => .Some(.Front { is })
             .System { is } => .Some(.System { is })
-            .Page { slot, it, .. } => .Some(.Page { slot, it: it.clone() })
+            .Page { slot, it, .. } | .PageApart { slot, it } => .Some(.Page { slot, it: it.clone() })
+            .Shot { slot, why } => .Some(.Shot { slot, why: why.clone() })
             // A key that is let go counts wherever it went down.
             .Key { win: .Main, key: .Char { ch }, mods, down: true } if mods.cmd && !mods.shift && !mods.opt && !mods.ctrl && ch == 'v' => .Some(.Paste)
             .Pasted { text, .. } => .Some(.Pasted { text: text.clone() })
@@ -575,7 +565,10 @@ impl shell.App<Win, Msg> for Mac {
     }
 
     fn shown(mut a: Self, win: Win, now_ns: u64) {
-        if win is .Main { a.window.timings.shown(a.window.on_show(), if a.window.page is .Some(it) { it.0.cards.len() } else { 0 }, now_ns) }
+        if win is .Main {
+            a.window.was_shown = true
+            a.window.timings.shown(a.window.on_show(), if a.window.page is .Some(it) { it.0.cards.len() } else { 0 }, now_ns)
+        }
     }
 
     fn laid_out(mut a: Self, win: Win, scene: ui.Scene<Msg>, now_ns: u64) -> bool {
@@ -686,10 +679,13 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
     let minute: i64 = 0
     let (alerts, told): (screens.settings.Alerts, Vec<Msg>) = (.Unknown, [])
     let says = trouble.clone()
+    let (posted, first) = (Posted {}, FirstAsk.of(shell.bundle_id(), is_played()))
+    let is_up = false
     let stand: Stand = .Starting
     while turn(mut l, mut s, { mut a, mut saving =>
         stand = a.window.stand.clone()
         for one in a.passes_on(mut saving, link, times) { told.push(one.clone()) }
+        is_up = a.open && a.window.is_seen && a.window.was_shown
         a.window.making.mint()
         a.window.pulls.mint()
         a.window.timings.hand_on(a.window.on_show(), ui.WindowHost.now_ns(), times)
@@ -703,25 +699,35 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
             alerts = is
             told.push(.Alerts { is })
         }
+        // So that the first notification isn't lost to the question.
+        if first.next(is, is_up) is .Some(what) { let _ = do_alerts(what, is_played()) }
         if says != "" { told.push(.NotLeft { why: std.mem.replace(mut says, "") }) }
         for it in link.take() {
             match it {
                 // A script of ours that runs the app opens no other.
                 .Wished { number, wish: .Show { .. } } => if is_played() { link.answer(number, false, "A script runs this Clawban, so it opens nothing.") } else { told.push(.Came { it: it.clone() }) }
                 .Wished { wish: .ComeForward(at), .. } => told.push(.Leads { at: at.clone() })
-                .Wished { wish, .. } => if gets_out(wish, is_played()) { carry_out(wish) }
+                .Wished { wish: .Draw { .. }, .. } => told.push(.Came { it: it.clone() })
+                .Wished { wish, .. } => if gets_out(wish, is_played() || !first.lets_out(is)) {
+                    posted.hears(wish)
+                    carry_out(wish)
+                }
                 .Hangs { text, why } => told.push(.Hangs { text: text.clone(), why: why.clone() })
                 _ => told.push(.Came { it: it.clone() })
             }
         }
-        if shell.next_click() is .Some(text) { told.push(.Clicked { at: opened_by(text) }) }
+        if shell.next_click() is .Some(text) {
+            let to = opened_by(text)
+            shell.take_back(posted.seen(to.at))
+            told.push(.Clicked { at: move to })
+        }
         if shell.next_link() is .Some(url) { told.push(.Link { url }) }
         let now = base.Moment.at(std.sys.Clock.wall())
         if now.ms / 60_000 != minute {
             // Before the first turn there is no window to hear anything.
             if minute == 0 { told.push(.Minute) }
             minute = now.ms / 60_000
-            told.push(.Now { at: now, zone: base.Span.minutes((std.sys.Clock.zone_offset(std.sys.Clock.wall()) ?? 0) / 60), is_dark: shell.Watch.dark() == 1 })
+            told.push(.Now { at: now, zone: base.Span.minutes((std.sys.Clock.zone_offset(std.sys.Clock.wall()) ?? 0) / 60) })
         }
         // What the window asks for while it hears these goes out at once, and it hears the answers: no event may come for long, and one that isn't
         // seen gets no frame. Answers beget no wishes. Should some do so without end, the rest waits for the next turn.

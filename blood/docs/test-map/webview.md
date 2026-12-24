@@ -53,12 +53,12 @@
 | `clawban-kit/src/webview/tests.rs` `white_text_on_the_light_theme_becomes_readable` | `shell/page_tests.blood` "text for the other look becomes readable, also when it comes later, and what can be read stays" |
 | `clawban-kit/src/webview/tests.rs` `readable_colors_are_left_alone` | `shell/page_tests.blood` "text for the other look becomes readable, also when it comes later, and what can be read stays" |
 | `clawban-kit/src/webview/tests.rs` `text_added_later_is_fixed_too` | `shell/page_tests.blood` "text for the other look becomes readable, also when it comes later, and what can be read stays" |
-| `clawban-kit/src/webview/snapshot/step.rs` `draws_the_whole_page_once_it_stops_changing` | later: step 8: pictures of a canvas come with the canvases screen, for its tools and its export |
-| `clawban-kit/src/webview/snapshot/step.rs` `cuts_a_page_at_the_cap` | later: step 8: pictures of a canvas come with the canvases screen, for its tools and its export |
-| `clawban-kit/src/webview/snapshot/step.rs` `a_fixed_height_wins_over_the_pages_own` | later: step 8: pictures of a canvas come with the canvases screen, for its tools and its export |
-| `clawban-kit/src/webview/snapshot/step.rs` `a_selector_draws_its_part_where_it_ends_up` | later: step 8: pictures of a canvas come with the canvases screen, for its tools and its export |
-| `clawban-kit/src/webview/snapshot/step.rs` `waits_for_queries_but_not_forever` | later: step 8: pictures of a canvas come with the canvases screen, for its tools and its export |
-| `clawban-kit/src/webview/snapshot/step.rs` `a_page_that_hangs_ends_the_job_once` | later: step 8: pictures of a canvas come with the canvases screen, for its tools and its export |
+| `clawban-kit/src/webview/snapshot/step.rs` `draws_the_whole_page_once_it_stops_changing` | `shell/shots_tests.blood` "a page is drawn once it has been as high as before three times in a row, at that height" |
+| `clawban-kit/src/webview/snapshot/step.rs` `cuts_a_page_at_the_cap` | `shell/shots_tests.blood` "a long page is cut off, and a part is drawn where it ends up"; that the answer says so in `engine/drawing_tests.blood` "a picture goes to its file and onto the pull request, and nothing stays among ours" |
+| `clawban-kit/src/webview/snapshot/step.rs` `a_fixed_height_wins_over_the_pages_own` | not covered: no caller in Rust asks for a fixed height, so Blood has none |
+| `clawban-kit/src/webview/snapshot/step.rs` `a_selector_draws_its_part_where_it_ends_up` | `shell/shots_tests.blood` "a long page is cut off, and a part is drawn where it ends up" |
+| `clawban-kit/src/webview/snapshot/step.rs` `waits_for_queries_but_not_forever` | `shell/shots_tests.blood` "a page that waits for an answer isn't drawn before it has it, but none is waited for without end" |
+| `clawban-kit/src/webview/snapshot/step.rs` `a_page_that_hangs_ends_the_job_once` | `shell/shots_tests.blood` "what fails or hangs ends with a reason", and once in `mac/drawings_tests.blood` "a canvas is drawn as it is now, and the engine hears of it once the file is there" |
 
 `shell/page_tests.blood` loads real pages in WebKit without a window, so `check.sh` runs it, also with the sanitizers. A page that
 never scrolls needs no setting: drawn as tall as `Loaded` says, it has no room, and so passes the wheel on.

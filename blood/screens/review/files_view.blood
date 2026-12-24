@@ -26,7 +26,7 @@ priv fn draw_both(mut v: ui.View<PageIn>, s: PullScreen, page: data.PullPage, t:
     }
     v.rect("between", ui.Box { w: if s.is_stacked() { .Fill } else { kit.pt(1.0) }, h: if s.is_stacked() { kit.pt(1.0) } else { .Fill }, style: v.style(ui.Style { bg: .Some(t.color(.Hairline)) }) })
     v.col("diffs", ui.Box.fill()) { mut v =>
-        kit.scroll(mut v, "list", "Changes", s.files.list, kit.ScrollLook { bars: s.bars, takes_keys: true, presses_rows: true }, t, { what => PageIn.Diffs { what } }) { mut v, i =>
+        kit.scroll(mut v, "list", "Changes", s.files.list, kit.ScrollLook { takes_keys: true, presses_rows: true }, t, { what => PageIn.Diffs { what } }) { mut v, i =>
             match s.files.spots[i] {
                 .Head { file } => draw_file(mut v, s, file, page, t)
                 .Nothing { file } => draw_nothing(mut v, s, file, page.files[file], t)

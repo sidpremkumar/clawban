@@ -248,6 +248,7 @@ def page(read, more=()):
     if read == "Connections": return of("Connections", {"rows": SERVICES if MISSIONS else []})
     if read == "Settings": return of("Settings", {"settings": settings, "services": SERVICES if MISSIONS else []})
     if read == "Before": return of("Own", of("Before", {}))
+    if read == "Health": return of("Health", [])
     return of("Bridge", []) if read == "Bridge" else None
 
 

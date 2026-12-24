@@ -365,6 +365,14 @@ class Sheets(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(facts.unseen_sheet(text), found)
 
+    def test_a_script_in_a_page_that_counts_as_a_press_is_found(self):
+        ours = (facts.ROOT / "shell/native/page.m").read_text()
+        after = "    [page callAsyncJavaScript:MEASURE arguments:@{} inFrame:nil];"
+        for text, found in ((ours, False), ("shell_page_run(page, world, MEASURE, @[], nil);", False), (after, True), (ours + after, True),
+                            (after + ours, True), ("[page evaluateJavaScript:js completionHandler:nil];", True), ("[page _evaluateJavaScript:js];", True)):
+            with self.subTest(text=text[-60:]):
+                self.assertEqual(facts.runs_as_press(text), found)
+
 
 class Lint(unittest.TestCase):
     def found(self, *names, severity="advice"):

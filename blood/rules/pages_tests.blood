@@ -253,6 +253,9 @@ test "a card is part of the one it names, by id or by its issue, and never of it
         let .Some(.Board(page)) = page_for(w, .Board(n<base.of.Board>(GARDEN)), now().seen) else { assert false; return }
         assert page.cards[0].id == c(1) && page.cards[1].parent == wanted && page.cards[0].parent.is_none()
         assert page.cards[0].subtasks == (if wanted.is_some() { [0, 1] } else { [] }) && page.cards[1].subtasks.is_empty()
+        let trees: data.Trees = data.Trees.new()
+        for card in w.cards { assert trees.parent_of(w, card.value) == data.parent_of(w, card.value) }
+        for card in w.cards { assert data.tree_of(w, data.cards_on(w, card.value.board_id)).parent_of(card.value) == data.parent_of(w, card.value) }
     }
 }
 

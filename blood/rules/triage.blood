@@ -137,7 +137,7 @@ priv fn heard_items(mut board: data.Board, items: Vec<base.TextId<base.of.InboxI
 priv fn item_lines(boards: data.Workspace, items: Vec<data.InboxItem>, fence: base.Fence) -> Vec<str> {
     let out: Vec<str> = []
     for item in items {
-        let line: str = "- ${item.id.text} [${kind_name(item.kind)}] ${fence.inline(base.noted(data.without_tag(item.summary), SUMMARY_LIMIT))}"
+        let line: str = "- ${item.id.text} [${item.kind.name()}] ${fence.inline(base.noted(data.without_tag(item.summary), SUMMARY_LIMIT))}"
         if card_of(item) is .Some(id) && (try card_at(boards, id)) is .Ok(c) { line.push(" (${label(boards.cards[c].value)} clawban://card/${id.text()})") }
         out.push(line)
     }

@@ -26,12 +26,6 @@ fn stage_tag(given: str, stages: Option<u64>) -> str fails { data.Refused } {
     name
 }
 
-/// The place of a stage by its tag.
-fn stage_at(given: str, count: u64) -> u64 fails { data.Refused } {
-    let name: str = stage_tag(given, .Some(count))?
-    (std.num.parse_u64(name[1..name.len()]) ?? 1) - 1
-}
-
 /// The criteria to keep, all failing.
 fn checked_criteria(given: Vec<data.AcceptanceDraft>, stages: Option<u64>) -> Vec<json.Kept<data.Acceptance>> fails { data.Refused } {
     if given.len() > CRITERIA_MOST { fail no("At most $CRITERIA_MOST acceptance criteria per mission (got ${given.len()}).", "") }

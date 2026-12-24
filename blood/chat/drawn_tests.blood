@@ -107,3 +107,25 @@ test "a page above the view that turns out higher moves nothing of what the user
     a.frame(mut w)
     assert a.room("a") == 900.0
 }
+
+priv fn Stage.highs(a: Stage) -> Vec<f32> { [n.h for n in a.s.talks[0].near] }
+
+test "a chat that nobody hangs anything in has no more under a message that links to a card than under any other" {
+    let link = "clawban://card/6A1C0E52-0D7F-4B57-9D2E-5A4F3C2B1A12"
+    let long = std.text.join(["Paragraph $i goes on for a while, and then for a while more, so that this message is cut into several rows." for i in 0..12], "\n\n")
+    let (a, w) = staged([talk([words("a", .Agent, "See $link"), words("b", .Agent, "$long\n\n$link"), words("c", .You, "And $link")])])
+    let was = a.highs()
+    assert a.drew() == "" && a.room("a") == 0.0 && [one.0.clone() for one in a.s.talks[0].linking()] == ["a", "b"]
+    a.s.talks[0].hang(["a", "b"])
+    a.frame(mut w)
+    assert a.room("a") == LIVE && a.drew().contains("b") && a.highs() != was
+    // Under a message in parts it stands once, after the last of them.
+    let c = a.s.talks[0]
+    assert [c.room_under(row).is_some() for row in c.rows if c.item(row.seq).id == "b"].count({ on => on }) == 1
+    a.s.talks[0].size_drawn("a", 90.0)
+    a.frame(mut w)
+    assert a.room("a") == 90.0 && a.s.room_of("a") is .Some(_) && a.s.room_of("c") is .None
+    a.s.talks[0].hang([])
+    a.frame(mut w)
+    assert a.highs() == was && a.room("a") == 0.0
+}

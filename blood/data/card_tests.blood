@@ -90,3 +90,13 @@ test "a card's labels are its own, or the board's and its own together" {
     card.pr_label_override = .Some(["only"])
     assert labels_for(card, board) == ["only"]
 }
+
+test "an agent's pull requests say how it is, and while one isn't known the others don't count as merged" {
+    let cases: [(AgentStatus, Vec<Option<PrState>>, str); 9] = [
+        (.Running, [.Some(.Merged)], "Running"), (.Completed, [.Some(.Merged), .Some(.Merged)], "PR merged"), (.Completed, [.Some(.Merged), .Some(.Closed)], "PR merged")
+        (.Completed, [.Some(.Merged), .Some(.Open)], "PR open"), (.Completed, [.Some(.Open), .None, .Some(.Open)], "2 PRs open"), (.Completed, [.Some(.Merged), .None], "Finished")
+        (.Cancelled, [.Some(.Closed)], "Stopped"), (.Missing, [], "Thread missing"), (.Failed, [.None], "Failed")
+    ]
+    for (status, pulls, says) in cases { std.test.assert_eq(says, status.words(pulls, false), says) }
+    assert AgentStatus.Missing.words([], true) == "Pane missing"
+}

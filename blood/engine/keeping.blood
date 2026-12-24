@@ -27,7 +27,7 @@ pub enum Wish {
     Card { card: base.Id<base.of.Card>, how: data.Start, by_user: bool, ticket: Option<data.Issue> }
     CardEnded(base.Id<base.of.Card>)
     Acted(data.Topic)
-    SendEnded(u64)
+    SendEnded(u64), Noted(str)
     /// For `InPosts`: something couldn't be done outside.
     Failed(str), HeldBack
     /// For `InPosts`: the older app can't come back by itself any more, so its messages are taken now.
@@ -149,7 +149,7 @@ fn found_of(all: Vec<crew.Found>, thread: base.TextId<base.of.Thread>) -> crew.F
     crew.Found { thread: thread.clone() }
 }
 
-fn Owner.grant(mut o: Owner, wish: Wish, at: base.Moment) -> Granted needs { Rules, Saves } {
+fn Owner.grant(mut o: Owner, wish: Wish, at: base.Moment) -> Granted needs { Rules, Saves, files.Notes } {
     if o.hushed() is .Some(why) { return .Not(failed(.Refused, why.why)) }
     match wish {
         .Prompt(who) => {
@@ -166,6 +166,12 @@ fn Owner.grant(mut o: Owner, wish: Wish, at: base.Moment) -> Granted needs { Rul
         .Acted(on) => { o.tell(o.answered(on)); o.tell([on.clone()]); .Done }
         .SendEnded(turn) => { o.send_ended(turn); .Done }
         .Failed(why) => { o.failed(why, at); .Done }
+        .Noted(line) => {
+            let m: Moves = Moves.new(o.boards.value, o.on_way, o.redactor)
+            m.log(at, line)
+            let _ = m.write(o.home)
+            .Done
+        }
         .HeldBack => { o.held_back(at); .Done }
         .Settled => { o.take_rusts(at); .Done }
         .Canvas { board, canvas } => o.canvas(board, canvas)

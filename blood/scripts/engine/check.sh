@@ -14,6 +14,8 @@ BUILT="$PWD/build"
 export TMP; TMP="$(mktemp -d /tmp/clawban-engine.XXXXXX)" && [ -n "$TMP" ] || exit 1
 trap 'rm -rf "$TMP"' EXIT
 # A development build starts with no HOME but one made for it.
+# cargo is found by the real one.
+export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
 mkdir "$TMP/home" && export HOME="$TMP/home" || exit 1
 failed=0
 check() { local what="$1"; shift; if "$@" >"$TMP/last" 2>"$TMP/err"; then echo "ok    $what: $(tail -1 "$TMP/last")"; else echo "FAIL  $what: $(grep -v "waiting for Linear" "$TMP/err" | tail -1)"; failed=1; fi; }
@@ -43,4 +45,6 @@ ENGINE="$TMP/link/clawban-engine" WHY="take that from this program" check "and n
 check "what a program was started with is closed" "$APP" begins 99</dev/null
 # How it begins, refuses and ends, and that it quits at once while somebody outside doesn't answer.
 scripts/engine/trial/check.py --built || failed=1
+# The way back to the older Clawban. Last, so that check.sh shows it when it couldn't run.
+scripts/engine/trial/back.py --built || failed=1
 exit $failed

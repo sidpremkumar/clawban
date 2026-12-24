@@ -83,7 +83,6 @@ pub struct Scenes {
     /// The chat's pictures the shell was asked for, each with its number.
     pictures: Vec<(u64, str)> = []
     asked: u64 = 0
-    bars: kit.Bars = .WhenScrolling
     asks: Vec<shell.Ask<Win, Msg>> = []
     sidebar: SidebarScene
     both: Both
@@ -113,14 +112,12 @@ priv fn Scenes.show(mut s: Scenes, scene: Option<Scene>) {
     }
     if scene is .Some(.Missions) { s.missions = MissionsScene.new() }
     s.settings = if scene is .Some(.Settings) { [made_up_settings(s.theme)] } else { [] }
-    if s.settings.len() > 0 { s.settings[0].bars = s.bars }
     if s.sheet.len() > 0 {
         s.sheet[0].close()
         sheet_outs(mut s.sheet[0], mut s.asks)
     }
     s.sheet = if scene is .Some(.BoardSettings) { [made_up_sheet(s.theme)] } else if scene is .Some(.NewBoard) { [made_up_form(s.theme)] } else { [] }
-    if s.sheet.len() > 0 { s.sheet[0].bars = s.bars }
-    s.sweep = if scene is .Some(.Worktrees) { [made_up_sweep(s.bars)] } else { [] }
+    s.sweep = if scene is .Some(.Worktrees) { [made_up_sweep()] } else { [] }
     if s.chat.len() > 0 { for out in s.chat[0].close() { if move out is .Box { slot, order } { s.asks.push(.Box { win: .Main, slot, order: move order }) } } }
     for (id, _) in std.mem.replace(mut s.pictures, []) { s.asks.push(.DropPicture { win: .Main, id }) }
     s.chat = []
@@ -132,6 +129,15 @@ priv fn Scenes.show(mut s: Scenes, scene: Option<Scene>) {
     if s.picks && scene is .Some(.Chat | .Spinner) { s.put_chat(made_up_chat(scene is .Some(.Spinner))) }
 }
 
+priv fn Scenes.dress(mut s: Scenes, look: kit.Look, zoom: kit.Zoom) {
+    let bars = s.theme.bars
+    s.theme = kit.Theme.new(look, .Mac, zoom)
+    s.theme.bars = bars
+    if s.settings.len() > 0 { dress_settings(mut s.settings[0], s.theme) }
+    if s.sheet.len() > 0 { s.sheet[0].dress(s.theme) }
+    s.canvases.s.page.dress(kit.Palette.plain(look), s.theme.scaled(1.0))
+}
+
 priv fn Scenes.board_hears(mut s: Scenes, mut cmds: ui.Cmds<Msg>) {
     let (asked, lists) = (ui.Cmds.new<board.In>(), ui.Cmds.new<board.ListIn>())
     s.bar_outs(mut asked, mut lists)
@@ -141,7 +147,6 @@ priv fn Scenes.board_hears(mut s: Scenes, mut cmds: ui.Cmds<Msg>) {
 }
 
 fn Scenes.put_chat(mut s: Scenes, move c: chat.Screen) {
-    c.set_bars(s.bars)
     s.chat.push(move c)
 }
 
@@ -212,16 +217,12 @@ impl shell.App<Win, Msg> for Scenes {
         match msg {
             .Show { scene } => s.show(scene)
             .Look { is } => {
-                s.theme = kit.Theme.new(is, .Mac, s.theme.zoom)
-                if s.settings.len() > 0 { dress_settings(mut s.settings[0], s.theme) }
-                if s.sheet.len() > 0 { s.sheet[0].dress(s.theme) }
-                s.canvases.s.page.dress(kit.Palette.plain(s.theme.look), s.theme.scaled(1.0))
+                let zoom = s.theme.zoom
+                s.dress(is, zoom)
             }
             .Zoom { to } => {
-                s.theme = kit.Theme.new(s.theme.look, .Mac, to)
-                if s.settings.len() > 0 { dress_settings(mut s.settings[0], s.theme) }
-                if s.sheet.len() > 0 { s.sheet[0].dress(s.theme) }
-                s.canvases.s.page.dress(kit.Palette.plain(s.theme.look), s.theme.scaled(1.0))
+                let look = s.theme.look
+                s.dress(look, to)
             }
             .Board { what } => {
                 let asked = ui.Cmds.new<board.In>()
@@ -267,17 +268,7 @@ impl shell.App<Win, Msg> for Scenes {
             }
             .System { bars, less_motion } => {
                 s.board.less_motion = less_motion
-                s.board.bars = bars
-                s.sidebar.s.bars = bars
-                s.bridge.s.bars = bars
-                s.both.list.bars = bars
-                s.bars = bars
-                s.missions.s.bars = bars
-                s.canvases.s.bars = bars
-                if s.chat.len() > 0 { s.chat[0].set_bars(bars) }
-                if s.settings.len() > 0 { s.settings[0].bars = bars }
-                if s.sheet.len() > 0 { s.sheet[0].bars = bars }
-                if s.sweep.len() > 0 { s.sweep[0].set_bars(bars) }
+                s.theme.bars = bars
             }
             .Sidebar { what } => {
                 s.sidebar.on(what.clone(), mut cmds)
@@ -326,7 +317,7 @@ impl shell.App<Win, Msg> for Scenes {
             .System { is } => .Some(.System { bars: is.bars, less_motion: is.less_motion })
             .Picture { id, image, w, h, ms, .. } => s.pictured(id, .Some(image), w.to_f32(), h.to_f32(), ms)
             .NoPicture { id, .. } => s.pictured(id, .None, 0.0, 0.0, 0)
-            .Files { .. } | .Pasted { .. } | .Folder { .. } | .PictureFile { .. } | .Front { .. } | .Key { .. } | .Reopened | .Stepped { .. } => .None
+            .Files { .. } | .Pasted { .. } | .Folder { .. } | .PictureFile { .. } | .Front { .. } | .Key { .. } | .Reopened | .Stepped { .. } | .PageApart { .. } | .Shot { .. } => .None
             .Page { slot, it, .. } => .Some(.Page { slot, it: it.clone() })
         }
     }
