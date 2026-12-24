@@ -15,13 +15,13 @@ priv fn Rig.card(mut r: Rig, move page: data.CardPage) { r.gives(.Card(page.card
 /// The harbour's board with "Paint the pier" open.
 priv fn with_card(requests: Vec<data.Request> = []) -> Rig {
     let r = on_board()
-    r.opens(21)
+    r.opens_card(21)
     r.card(page_of(21, "Paint the pier", requests))
     let _ = r.commands()
     r
 }
 /// As by a click on it.
-priv fn Rig.opens(mut r: Rig, n: u64) {
+priv fn Rig.opens_card(mut r: Rig, n: u64) {
     r.a.window.cards.screen.outs.push(.Go(.Card(number(n))))
     r.hear(.Minute)
 }
@@ -72,13 +72,13 @@ test "what is typed for a card is saved when another one opens, before a command
     let sent = r.commands()
     assert sent.len() == 2 && sent[0].1 is .Card(.Edit { edits, .. }) && edits == [data.CardEdit.Notes("Two coats")] && sent[1].1 is .Card(.Move { .. })
     r.boxes(CARD_SLOT, "Three coats")
-    r.opens(9)
+    r.opens_card(9)
     assert r.commands().any({ one => one.1 is .Card(.Edit { edits, .. }) && edits == [data.CardEdit.Notes("Three coats")] })
     // In the next window it stands in its box, and the page says that it isn't saved.
     next.page(boards(2))
     next.shows(harbour())
     assert next.commands().is_empty()
-    next.opens(21)
+    next.opens_card(21)
     next.card(page_of(21, "Paint the pier"))
     assert next.says("Not saved") && next.a.work().card.contains("Two coats")
     next.does_page(.Again)
@@ -95,14 +95,14 @@ test "a secret half typed on a card's page is gone with the page, the window and
         r.answers_page("made-up-key")
         assert r.says("The key?") && !r.leaks("made-up-key")
         match way {
-            0 => { r.does_page(.Close); r.opens(21); r.card(page_of(21, "Paint the pier", asked(.Secret))) }
+            0 => { r.does_page(.Close); r.opens_card(21); r.card(page_of(21, "Paint the pier", asked(.Secret))) }
             1 => {
-                r.opens(9)
+                r.opens_card(9)
                 r.card(page_of(9, "Rotate the lamps"))
-                r.opens(21)
+                r.opens_card(21)
                 r.card(page_of(21, "Paint the pier", asked(.Secret)))
             }
-            2 => { r.hear(.Captain); r.opens(21); r.card(page_of(21, "Paint the pier", asked(.Secret))) }
+            2 => { r.hear(.Captain); r.opens_card(21); r.card(page_of(21, "Paint the pier", asked(.Secret))) }
             3 => r.loses(.Closed)
             _ => r.loses(.NoEngine)
         }
@@ -135,13 +135,13 @@ test "a link opens its card, also one that is open, and a card that is gone or o
     away.card.board_id = number(2)
     r.card(away)
     assert !r.says("Card panel")
-    r.opens(9)
+    r.opens_card(9)
     r.card(page_of(9, "Rotate the lamps"))
     r.boxes(CARD_SLOT, "Oil them")
     r.came(.Unread { it: data.Unread { read: .Card(number(9)), why: data.Refused { why: data.CARD_GONE } } })
     assert !r.says("Card panel") && r.says(data.CARD_GONE) && r.commands().is_empty() && r.a.work().card == ""
     // With another board the page goes.
-    r.opens(21)
+    r.opens_card(21)
     r.hear(.Side { what: .Go(.Board(number(2))) })
     r.board(2)
     assert !r.says("Card panel") && r.reads_card().is_empty()
@@ -178,7 +178,7 @@ test "a sheet opens for the card on show, gets the list it asked for once, and s
     assert r.says("Card: Paint the pier")
     r.presses_key(.Escape)
     assert !r.says("Card panel")
-    r.opens(21)
+    r.opens_card(21)
     r.card(page_of(21, "Paint the pier"))
     let with_place = page_of(21, "Paint the pier")
     with_place.card.t3 = .Some(json.keep(data.T3Workspace { project_id: base.TextId { text: "p" }, project_title: "Boats", workspace_root: "/made-up/boats" }))
