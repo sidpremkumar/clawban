@@ -425,3 +425,45 @@ test "an agent is stopped once, the button says that it is under way, and it may
         assert !r.is_stopping() && r.says(says[i])
     }
 }
+
+test "a drop goes only into a box that is in sight, and picked files into the chat they were picked for" {
+    for way in ["", "Bridge", "Diagnostics", "search", "New Session", "another board", "another tab"] {
+        let r = rig()
+        r.page(boards(2))
+        r.board(1)
+        r.chat(1, [entry("a", .Agent, "The pier is ready.")])
+        let slot = r.a.window.chats.screen.now.to_u32() + 1
+        r.hear(.Chat { it: .Attach })
+        match way {
+            "Bridge" => r.hear(.Side { what: .Go(.Bridge) })
+            "Diagnostics" => r.hear(.Do { it: .Diagnostics })
+            "search" => r.hear(.Do { it: .FindAgent })
+            "New Session" => {
+                r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+                r.a.window.making.card = .Some(number(77))
+                r.hear(.Do { it: .NewTask })
+                assert r.a.window.making.is_open()
+            }
+            "another board" => {
+                r.hear(.Side { what: .Go(.Board(number(2))) })
+                r.board(2)
+            }
+            "another tab" => r.hear(.Panel { what: .Tab { tab: .Inbox, focus: .None } })
+            _ => ()
+        }
+        r.hear(.Files { paths: ["/home/plan.pdf"] })
+        r.hear(.Chat { it: .Typed { slot, heard: .Files { paths: ["/home/tide.csv"] } } })
+        // What the user picked doesn't vanish, whatever is on show by then, and is in no other chat.
+        std.test.assert_eq("copied with $way", r.files().len(), if way == "" { 2u64 } else { 1 })
+        let its = r.a.window.chats.screen.talk_of("captain-1") ?? 99
+        assert r.a.window.chats.screen.waits_for(1) == .Some(its)
+        // New Session's own box takes them while it is in sight, and not under the search.
+        if way == "New Session" {
+            for is_seen in [true, false] {
+                if !is_seen { r.a.window.finds.search.push(screens.search.Search.new(ui.key("made-up"), "", r.a.window.side.now)) }
+                r.hear(.Making { what: .Session { what: .Typed { heard: .Files { paths: ["/home/map.pdf"] } } } })
+                assert r.files().len() == (if is_seen { 1u64 } else { 0 })
+            }
+        }
+    }
+}

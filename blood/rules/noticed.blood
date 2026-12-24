@@ -391,8 +391,8 @@ priv fn go_ways(mut boards: data.Workspace, i: u64, steps: Vec<Way>, at: base.Mo
     }
 }
 
-/// The line for `moves.log` about something that a hands-off card was spared.
+/// The line for `moves.log` about something that a hands-off card was spared. Its names are as they are: the log cleans the whole line.
 priv fn left_out(card: data.Card, board: data.Board, what: str, why: str) -> str {
     let issue: str = if card.linear is .Some(link) { "${link.value.identifier} " } else { "" }
-    "${base.noted(board.name, base.LOGGED)}: $issue“${base.noted(card.title, base.LOGGED)}” suppressed $what${if why.is_empty() { "" } else { " ($why)" }} — hands-off"
+    "${board.name}: $issue“${card.title}” suppressed $what${if why.is_empty() { "" } else { " ($why)" }} — hands-off"
 }
