@@ -107,13 +107,13 @@ test "only problems offer their error to copy, and say for a moment that they di
     for one in cases { assert (Toast { mood: one.0, title: "a", detail: one.1.clone(), raw: one.2.clone() }).to_copy() == one.3 }
     let c = Center.new()
     let id = c.show(Toast { mood: .Error, title: "a", detail: "why", stays: true })
-    assert c.on(.Copy { id }) == .Some(.Copy { text: "why" }) && c.ts.shown[0].copied
+    assert c.on(.Copy { id }) == .Some(.Copy { text: "why" }) && c.ts.copied.is_on(c.ts.shown[0].id)
     let first = c.due[0]
     let _ = c.on(.Copy { id })
     let _ = c.on(first)
-    assert c.ts.shown[0].copied
+    assert c.ts.copied.is_on(c.ts.shown[0].id)
     c.wait()
-    assert !c.ts.shown[0].copied
+    assert !c.ts.copied.is_on(c.ts.shown[0].id)
 }
 
 test "a dry run says what would have happened, once" {
@@ -145,7 +145,7 @@ test "a new message under the same key starts afresh, and the old one's action c
     let _ = c.on(.Copy { id })
     assert c.on(.Act { id, ix: 0 }) == .Some(.Act { id, run: 1, name: "retry" })
     assert c.show(Toast { key: "merge", stays: true, ..retry("second") }) == id
-    assert !c.ts.shown[0].copied && c.ts.shown[0].running is .None
+    assert !c.ts.copied.is_on(c.ts.shown[0].id) && c.ts.shown[0].running is .None
     for dismiss in [true, false] { c.finish(id, 1, dismiss) }
     assert c.titles() == "second "
     let .Some(.Act { run, .. }) = c.on(.Act { id, ix: 0 }) else { assert false; return }

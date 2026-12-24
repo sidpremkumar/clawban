@@ -338,3 +338,17 @@ test "the wheel over a row or a repository moves the queue, and a press with Com
     std.test.assert_eq("named", p.edits(), (Vec<data.ReviewEdit>.new(), "mention ${of_pull(p.a.s.rows()[1].pull)}"))
     assert p.a.s.on == "acme/garden#37"
 }
+
+test "a repository that is spelled with other capitals is the same one, folded and pinned" {
+    let shouted = data.ReviewPr { repo: "ACME/Garden", ..pr(38) }
+    let p = pier(data.ReviewConfig { selected: .Some(json.keep(pr(90))), seen: seen_all([37, 38, 90]), collapsed_repos: ["Acme/GARDEN"], pinned: [json.keep(shouted.clone())] })
+    let page = queued([37, 38, 90])
+    page.rest[1].group = "Acme/garden"
+    p.takes(page)
+    std.test.assert_eq("folded", p.lines(), "[acme/garden] acme/harbour 90")
+    let _ = p.edits()
+    p.press("acme/garden")
+    std.test.assert_eq("open", (p.lines(), p.edits().0), ("acme/garden 37 38 acme/harbour 90", [data.ReviewEdit.CollapsedRepos([])]))
+    p.a.s.pins([pr(38)])
+    assert p.edits().0.contains(data.ReviewEdit.Pinned([shouted]))
+}

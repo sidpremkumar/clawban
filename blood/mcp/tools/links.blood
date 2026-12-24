@@ -53,7 +53,7 @@ fn OnGitHub.is_of(it: OnGitHub, agent: data.Agent) -> bool {
     match it {
         .Branch { name, .. } => agent.branch == .Some(name.clone())
         .Pull { repo, number } => agent.pull_requests.any { pull =>
-            let have: str = std.text.lower(pull.value.repository ?? (if data.pull_parts(pull.value.url) is .Some(known) { known.0 } else { "" }))
+            let have: str = std.text.lower(pull.value.repository ?? data.pull_repo(pull.value.url))
             let want: str = std.text.lower(repo)
             pull.value.number == number && (have == want || !want.contains("/") && have.ends_with("/$want"))
         }
