@@ -163,17 +163,18 @@ fn Pulls.misses(mut p: Pulls, it: data.Unread) -> bool {
 
 /// After the engine heard what is on screen.
 fn Window.ask_pulls(mut w: Window) {
-    for read in std.mem.replace(mut w.pulls.fresh, []) {
-        w.count += 1
-        w.pulls.freshly.push((w.count, read.clone()))
-        w.orders.push(.Fresh { n: w.count, read: read.clone() })
-    }
+    for read in std.mem.replace(mut w.pulls.fresh, []) { w.pulls.freshly.push((w.asks_anew(read), read.clone())) }
+}
+/// Has the engine read that once more. The answer has this number.
+fn Window.asks_anew(mut w: Window, read: data.Read) -> u64 {
+    w.count += 1
+    w.orders.push(.Fresh { n: w.count, read: read.clone() })
+    w.count
 }
 
 /// What came of that, also when it says the same as before.
 fn Pulls.is_fresh(mut p: Pulls, n: u64, it: Result<data.Held, data.Refused>) {
-    let .Some(i) = p.freshly.view_of().find_index({ one => one.0 == n }) else { return }
-    let .Some((_, read)) = p.freshly.try_remove(i) else { return }
+    let .Some(read) = take_own(mut p.freshly, n) else { return }
     match it {
         .Ok(held) => p.takes(held)
         .Err(why) => { let _ = p.misses(data.Unread { read, why: why.clone() }) }
@@ -182,7 +183,7 @@ fn Pulls.is_fresh(mut p: Pulls, n: u64, it: Result<data.Held, data.Refused>) {
 
 /// How a command ended. True when it was the page's, and the page says it.
 fn Window.pulls_went(mut w: Window, n: u64, how: Ended) -> bool {
-    if w.pulls.anew.view_of().find_index({ one => one.0 == n }) is .Some(i) && w.pulls.anew.try_remove(i) is .Some((_, read)) {
+    if take_own(mut w.pulls.anew, n) is .Some(read) {
         // Whoever can't let go of it can't be asked either: the read says why.
         w.pulls.fresh.push(read)
         return true

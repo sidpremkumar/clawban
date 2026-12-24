@@ -122,11 +122,7 @@ fn Window.canvas_reads(w: Window) -> Vec<data.Read> {
 
 /// After the engine heard what is on screen. An answer comes in any case, also when it is the one from before.
 fn Window.ask_canvases(mut w: Window) {
-    for read in std.mem.replace(mut w.canvases.fresh, []) {
-        w.count += 1
-        w.canvases.asked.push((w.count, read.clone()))
-        w.orders.push(.Fresh { n: w.count, read: read.clone() })
-    }
+    for read in std.mem.replace(mut w.canvases.fresh, []) { w.canvases.asked.push((w.asks_anew(read), read.clone())) }
 }
 
 /// Takes what the engine read. True for one that it refused and that is said in a page here. Somebody else may have asked for it, too.
@@ -143,8 +139,7 @@ fn Window.canvases_take(mut w: Window, what: Came) -> bool {
             return w.canvases.spots.view_of().any({ s => s.reads.contains(it.read) })
         }
         .Fresh { n, it } => {
-            let .Some(i) = w.canvases.asked.view_of().find_index({ one => one.0 == n }) else { return false }
-            let .Some((_, read)) = w.canvases.asked.try_remove(i) else { return false }
+            let .Some(read) = take_own(mut w.canvases.asked, n) else { return false }
             w.canvases.take(read, match it { .Ok(held) => .Ok(held.page.clone()), .Err(why) => .Err(why.clone()) })
             // It is read only when a page asks.
             if read is .Query { .. } { for s in mut w.canvases.spots { s.forget(read) } }

@@ -75,9 +75,7 @@ fn Mac.on_missions(mut a: Mac, move what: screens.missions.In, mut cmds: ui.Cmds
 
 /// How a command ended. True when the missions say why themselves.
 fn Window.mission_went(mut w: Window, n: u64, how: Ended) -> bool {
-    let at = w.missions.asked.view_of().find_index({ one => one.0 == n })
-    let .Some(i) = at else { return false }
-    let .Some((_, mission)) = w.missions.asked.try_remove(i) else { return false }
+    let .Some(mission) = take_own(mut w.missions.asked, n) else { return false }
     w.missions.screen.answered(mission, how.why())
     !(how is .Did(_))
 }
