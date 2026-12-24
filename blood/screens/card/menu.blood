@@ -6,7 +6,11 @@ priv const PRIORITIES: [str; 5] = ["No Priority", "Urgent", "High", "Medium", "L
 fn priority_word(n: u8) -> str { if n < 5 { PRIORITIES[n.to_u64()].clone() } else { PRIORITIES[0].clone() } }
 
 /// What an entry or a button does.
-@derive(Eq) pub enum Act { Nothing, Do(data.Command), Wish(Wish), Reveal { path: str }, Chat, App, Page { url: str } }
+@derive(Eq) pub enum Act {
+    Nothing, Do(data.Command), Wish(Wish), Reveal { path: str }, Chat, App, Page { url: str }
+    /// For an agent that is to start: where it works, in a folder the user has yet to pick, and with which model.
+    Into(screens.pick.Place), Folder, Model { id: str }, Think { id: str }
+}
 
 /// Something of this sort is under way for the card.
 fn Screen.is_at(s: Screen, k: Known, what: About) -> bool { s.asked.any({ one => one.card == k.card.id && one.about == what }) }
@@ -24,6 +28,10 @@ fn Screen.does(mut s: Screen, k: Known, act: Act) {
         .Reveal { path } => s.outs.push(.Reveal { path: path.clone() })
         .Chat => s.outs.push(.Chat(k.card.id))
         .App => s.outs.push(.App { card: k.card.id, is_rex: k.card.agent is .Some(agent) && agent.value.runs_in() is .Rex })
+        .Into(place) => s.goes_to(k, place)
+        .Folder => s.wants_folder(k)
+        .Model { id } => s.picks_model(k, id)
+        .Think { id } => s.picks_thinking(k, id)
         .Page { url } => if base.is_web(url) { s.outs.push(.Page { url: url.clone() }) }
     }
 }
@@ -38,7 +46,8 @@ fn Screen.opens(mut s: Screen, k: Known, which: Under, mut cmds: ui.Cmds<In>) {
         s.calendar = kit.Calendar { at: day, chosen: .Some(day), today }
         return cmds.focus(kit.day_button(s.calendar_id(), day))
     }
-    s.menu = match which { .Column => k.columns_menu(), .Priority => k.priorities_menu(), _ => s.more_menu(k) }
+    if which is .Place { return s.opens_places(k) }
+    s.menu = match which { .Model => s.models_menu(k), .Thinking => s.thinking_menu(k), .Column => k.columns_menu(), .Priority => k.priorities_menu(), _ => s.more_menu(k) }
 }
 
 priv fn Known.columns_menu(k: Known) -> Vec<(kit.MenuItem, Act)> {
@@ -100,7 +109,7 @@ pub fn draw_over(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
             kit.popover(mut v, key, "Due date", layer, t.calendar_wide(), t, In.Under { which: .Due, what: .Close }) { mut v => kit.calendar(mut v, "calendar", "Due date", s.calendar, t, { what => In.Day { what } }) }
         } else {
             let items: Vec<kit.MenuItem> = [one.clone() for (one, _) in s.menu]
-            let (label, wide): (str, f32) = match s.under { .Column => ("Card column", 200.0), .Priority => ("Card priority", 160.0), _ => ("Card actions", 330.0) }
+            let (label, wide): (str, f32) = match s.under { .Column => ("Card column", 200.0), .Priority => ("Card priority", 160.0), .Place => ("Where the agent works", 330.0), .Model => ("T3 model", 260.0), .Thinking => ("How hard it thinks", 200.0), _ => ("Card actions", 330.0) }
             kit.menu(mut v, key, label, layer, items, t.scaled(wide), t, { what => In.Pick { what } })
         }
     }

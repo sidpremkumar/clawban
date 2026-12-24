@@ -95,12 +95,17 @@ test "an engine whose app is gone ends half a minute later by itself, with its b
         provide { Naps(night, nobody), Told(home, "/made/up"), Skips(night), engine.OnThisMac, engine.NoBearers, Nothing, Nobody } {
             std.sys.Fs.make_dir_all("$home/renders")?
             std.sys.write_text("$home/renders/canvas-old.png", "x")?
+            // By this clock it is long ago. Clearing it is left to `run`, so that the start waits for nothing.
+            let copy = "$home/attachments/0123456789abcdef0123456789abcdef"
+            std.sys.Fs.make_dir_all(copy)?
+            for name in ["unsent", "image.png"] { std.sys.write_text("$copy/$name", "x")? }
             let b: Begun = begun("7") catch { why => { std.test.fail_msg(why.why); return } }
+            let is_kept: bool = std.sys.Fs.exists("$copy/image.png") ?? false
             let begins: u64 = Shared.with_mutex(night) { mut n => n.now }
             let is_good: bool = provide { engine.InStore(b.place, b.held) } { (try b.server.serve(mut b.hub, b.listener, b.desk)).is_ok() }
             let took: u64 = (Shared.with_mutex(night) { mut n => n.now } - begins) / MS
             b.release()
-            assert is_good && took == data.ALONE_MS.to_u64() && std.sys.Fs.exists("$home/workspace.json")? && !std.sys.Fs.exists("$home/renders/canvas-old.png")?
+            assert is_good && is_kept && took == data.ALONE_MS.to_u64() && std.sys.Fs.exists("$home/workspace.json")? && !std.sys.Fs.exists("$home/renders/canvas-old.png")?
         }
     }
 }
