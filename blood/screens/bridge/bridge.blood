@@ -99,6 +99,11 @@ pub struct Bridge {
 pub fn Bridge.new(at: ui.Id, slot: u32) -> Bridge { Bridge { at, list: kit.Scroll.new([]), pane: kit.Scroll.new([GUESS]), pages: screens.page.Cards.new(slot) } }
 
 fn Bridge.is_wide(s: Bridge) -> bool { s.width >= TWO_PANES }
+/// How wide the list is that stands beside an item.
+fn Bridge.side(s: Bridge) -> f32 { std.num.clamp(s.width * 0.3, 280.0, 310.0) }
+/// The room of an item, and of the form in it.
+fn Bridge.whole(s: Bridge) -> f32 { if s.is_wide() { std.num.min(WHOLE, s.width - s.side() - 1.0 - 2.0 * AROUND) } else { std.num.max(s.width - 40.0, 1.0) } }
+fn Bridge.inside(s: Bridge) -> f32 { std.num.max(s.whole() - (if s.is_wide() { 28.0 } else { 30.0 }), 1.0) }
 
 /// Tells an item from all others, as long as it waits.
 fn key_of(row: data.BridgeRow) -> str {
