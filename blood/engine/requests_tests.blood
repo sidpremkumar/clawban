@@ -51,7 +51,7 @@ test "what an agent asks is on the Bridge and its card for as long as it waits, 
 }
 
 test "what an agent asked is let go of once it goes on, has another thread, or its card is gone" {
-    provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, OnThisMac } {
+    provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac } {
         for how in ["goes on", "another thread", "no agent", "no card", "answered"] {
             let o: Owner = opened("one")?
             o.boards.value.cards[0].value.agent = .Some(pausing("t", 1))
@@ -109,7 +109,7 @@ test "an agent that begins to wait and what it asks may come together" {
 }
 
 test "over the socket only the app gets what agents ask, and the MCP server doesn't" {
-    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, Plain, OnThisMac, Ahead, Stranger, Quiet, NoBearers } {
+    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac, Ahead, Stranger, Quiet, NoBearers } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?

@@ -222,6 +222,7 @@ pub fn Agent.own_worktree(agent: Agent) -> Option<str> {
 }
 
 /// Its run goes on, or is about to.
+pub fn AgentStatus.ended_badly(status: AgentStatus) -> bool { status is .Failed | .Interrupted | .Cancelled | .RolledBack | .Missing }
 pub fn AgentStatus.is_active(status: AgentStatus) -> bool { status is .Preparing | .Queued | .Starting | .Running }
 
 /// Why a worktree wasn't removed, by which a screen knows that the user may take it away all the same, with `keep_forks`.
@@ -501,6 +502,49 @@ pub fn parent_of(boards: Workspace, card: Card) -> Option<u64> {
     }
     if named is .Some(i) { if boards.cards[i].value.id == card.id { return .None } }
     named
+}
+
+/// The places of the board's cards that aren't on their way out.
+pub fn cards_on(boards: Workspace, board: base.Id<base.of.Board>) -> Vec<u64> {
+    [i for i in 0..boards.cards.len() if boards.cards[i].value.board_id == board && !boards.cards[i].value.pending_archive]
+}
+
+/// The cards of one board, to look up [[parent_of]] for each of them: that one walks over all cards every time.
+pub struct Tree { priv by_id: Map<base.Id<base.of.Card>, u64> = Map.new(), priv by_issue: Map<str, u64> = Map.new() }
+
+/// `cards` are all of [[cards_on]].
+pub fn tree_of(boards: Workspace, cards: Vec<u64>) -> Tree {
+    let tree: Tree = Tree {}
+    let by_issue: bool = false
+    for i in cards {
+        let card: view Card = boards.cards[i].value
+        by_issue = by_issue || card.parent_identifier.is_some()
+        if tree.by_id.lookup(card.id).is_none() { tree.by_id.insert(card.id, i) }
+    }
+    if !by_issue { return tree }
+    for i in cards {
+        let .Some(link) = issue_of(boards.cards[i].value) else { continue }
+        let name: str = std.text.upper(link.value.identifier)
+        if tree.by_issue.lookup(name).is_none() { tree.by_issue.insert(name, i) }
+    }
+    tree
+}
+
+pub fn Tree.parent_of(t: Tree, card: Card) -> Option<u64> {
+    let at: Option<u64> = if card.parent_card_id is .Some(id) { t.by_id.lookup(id) } else { .None }
+    if at.is_none() && card.parent_identifier is .Some(name) { at = t.by_issue.lookup(std.text.upper(name)) }
+    // None is a part of itself.
+    if at is .Some(i) && t.by_id.lookup(card.id) == .Some(i) { .None } else { at }
+}
+
+/// [[parent_of]] for many cards of the same boards: a board is walked over once, when the first of its parts is asked for.
+pub struct Trees { priv by_board: Map<base.Id<base.of.Board>, Tree> = Map.new() }
+
+pub fn Trees.new() -> Trees { Trees {} }
+pub fn Trees.parent_of(mut t: Trees, boards: Workspace, card: Card) -> Option<u64> {
+    if card.parent_card_id.is_none() && card.parent_identifier.is_none() { return .None }
+    if t.by_board.get_view(card.board_id) is .None { t.by_board.insert(card.board_id, tree_of(boards, cards_on(boards, card.board_id))) }
+    if t.by_board.get_view(card.board_id) is .Some(tree) { tree.parent_of(card) } else { .None }
 }
 
 /// As agents and the pages they make read it.

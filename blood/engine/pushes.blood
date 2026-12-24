@@ -85,6 +85,8 @@ fn board_start(project: data.Named, boards: data.Workspace, is_rex_on: bool) -> 
 
 /// What the sidebar shows now, and whether it showed something else before.
 fn Owner.sidebar_changed(mut o: Owner) -> bool needs { data.BoardRules } {
+    if o.sidebar_at == o.revision { return false }
+    o.sidebar_at = o.revision
     let now: Option<data.Page> = .None
     if data.BoardRules.page(o.boards.value, o.settings.value, .Boards, o.seen) is .Some(page) { now = .Some(with_suggested(page, o.boards.value, o.projects, o.settings.value.rex.value.enabled)) }
     let is_new: bool = now != o.sidebar
@@ -98,7 +100,10 @@ fn Owner.see(mut o: Owner, asks: Vec<data.Ask>) -> Vec<data.Topic> {
     let (news, listed): (Set<str>, Vec<data.Topic>) = (Set.new(), [])
     for ask in asks {
         if ask.by != .Clawban { continue }
-        if ask.command is .Noticed(.Fleeting(.Suggested { projects })) { o.projects = projects.clone() }
+        if ask.command is .Noticed(.Fleeting(.Suggested { projects })) {
+            if o.projects != projects { o.revision += 1 }
+            o.projects = projects.clone()
+        }
         let .Noticed(.Pulls { pulls, .. }) = ask.command else { continue }
         for pull in pulls {
             for topic in o.relist(pull) { if !listed.contains(topic) { listed.push(topic.clone()) } }
@@ -112,6 +117,7 @@ fn Owner.see(mut o: Owner, asks: Vec<data.Ask>) -> Vec<data.Topic> {
         }
     }
     if news.is_empty() { return listed }
+    o.revision += 1
     let (topics, keys): (Vec<data.Topic>, Set<str>) = shown_with(o.boards.value, news)
     // What nobody has any more was only in the way.
     o.seen.pulls = o.seen.pulls.filter({ p => keys.contains_str(data.pull_key(p.url)) || news.contains_str(data.pull_key(p.url)) })

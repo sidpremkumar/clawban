@@ -5,6 +5,7 @@ namespace ios
 pub fn Phone.screen_name(p: Phone) -> str {
     if p.sheet is .Some(which) { return "$which" }
     if p.is_over { return "canvas" }
+    if p.wall.is_some() { return "message board" }
     if p.card is .Some(id) { return id.text() }
     "${p.place} ${if p.on is .Some(id) { id.text() } else { "" }}"
 }
@@ -39,10 +40,11 @@ pub fn Phone.move_to(mut p: Phone, w: ui.Scene<In>, node: ui.Id, name: str) {
     }
 }
 
-/// One step back: out of a sheet, the canvas or a card.
+/// One step back: out of a sheet, the canvas, the message board or a card.
 pub fn Phone.back(mut p: Phone, w: ui.Scene<In>, mut cmds: ui.Cmds<In>) {
     if p.sheet.is_some() { p.on(.Sheet { which: .None }, mut cmds) }
     else if p.is_covered(w) { p.on(.Missions { what: .Layer { what: .Close } }, mut cmds) }
     else if p.is_over { p.on(.Over { on: false }, mut cmds) }
+    else if p.wall.is_some() { p.on(.Wall { on: false }, mut cmds) }
     else if p.card.is_some() { p.on(.Back, mut cmds) }
 }

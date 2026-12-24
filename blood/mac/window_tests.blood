@@ -117,6 +117,31 @@ test "a window without any board offers what helps: a new one, Getting Started, 
     assert r.a.window.making.is_open()
 }
 
+/// The app's window for a user without any board.
+priv fn bare() -> Rig {
+    let r = rig()
+    r.came(.Joined)
+    r.page(.Boards(data.BoardsPage {}))
+    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+    r
+}
+
+test "what a window without any board offers opens by a press: Getting Started, the settings of Rex, and an import from Rex where that is in use" {
+    let r = bare()
+    assert !r.a.window.tour.is_open()
+    r.press("Getting Started")
+    assert r.a.window.tour.is_open()
+    let r = bare()
+    r.came(.Page { it: data.Held { read: .Connections, revision: 1, page: .Connections(data.Connections { offers_rex: true }) } })
+    r.press("Use Rex Runtime…")
+    // Only the settings open: Rex is turned on by a press there.
+    assert r.a.window.prefs.is_open() && r.commands().is_empty()
+    let r = bare()
+    r.uses_rex()
+    r.press("Import Rex Sessions…")
+    assert r.a.window.finds.is_open() && r.commands().is_empty()
+}
+
 test "a time on screen goes on with each minute, and in a hidden window once it shows again" {
     let r = rig()
     r.page(boards(1))

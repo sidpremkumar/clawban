@@ -46,7 +46,6 @@ priv struct Line { key: str, what: What }
 pub struct List {
     /// The id of its view, which `draw_list` gets the last part of as its key.
     pub at: ui.Id
-    pub bars: kit.Bars = .WhenScrolling
     /// Why GitHub can't be read, and whether it is any use to ask again.
     pub trouble: str = ""
     pub can_ask: bool = true
@@ -364,7 +363,7 @@ pub fn draw_list(mut v: ui.View<ListIn>, key: str, l: List, t: kit.Theme) {
             v.row("nothing", ui.Box { h: kit.pt(t.scaled(90.0)), align: .Center, justify: .Center }) { mut v => v.text("words", l.nothing(), t.words(mut v, .Body, .TextFaint)) }
         } else {
             v.col("room", ui.Box { h: kit.pt(std.num.min(l.rows.total(), t.scaled(420.0)) + 12.0), pad: ui.Insets { top: 6.0, bottom: 6.0 } }) { mut v =>
-                kit.scroll(mut v, "rows", if l.pulls { "Pull requests" } else { "Cards" }, l.rows, kit.ScrollLook { bars: l.bars }, t, { what => ListIn.Rows { what } }) { mut v, i => draw_line(mut v, l, i, t) }
+                kit.scroll(mut v, "rows", if l.pulls { "Pull requests" } else { "Cards" }, l.rows, kit.ScrollLook {}, t, { what => ListIn.Rows { what } }) { mut v, i => draw_line(mut v, l, i, t) }
             }
         }
         kit.rule(mut v, "under", t)

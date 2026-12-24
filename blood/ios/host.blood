@@ -7,6 +7,8 @@ pub struct Host { phone: ios.Phone, made: ios.made_up.MadeUp, surface: ui.ios.Su
     due: Option<base.Moment> = .None
     /// What had the focus as the finger came down.
     was_in: Option<ui.Id> = .None
+    /// How far a finger that began on a sheet's title has pulled it down.
+    pull: Option<f32> = .None
     /// The screen that VoiceOver knows.
     screen: str = ""
 }
@@ -115,9 +117,20 @@ pub fn Host.keyed(mut h: Host, handle: u64, step: u32, text: str, t_ns: u64) -> 
     h.turn(handle, t_ns)
 }
 
+/// So far a sheet is pulled down before it goes.
+priv const PULLED: f32 = 80.0
+
 /// One event of UIKit's. A resize to the size it has already is asked for after a frame that Metal dropped: it draws again, and a
 /// finger that is down keeps what it pressed.
 pub fn Host.event(mut h: Host, handle: u64, ev: ui.engine.HostEvent, reduced: bool) -> u32 needs { ui.WindowHost, std.sys.Clock } {
+    if ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_DOWN { h.pull = if ios.is_on_title(h.surface.window, ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0) { .Some(0.0) } else { .None } }
+    if ev.kind == ui.engine.EV_SCROLL && h.pull is .Some(was) {
+        let far = std.num.max(was + ev.b.to_f32() / 16.0, 0.0)
+        // Once, and what else that finger does scrolls nothing under the sheet.
+        if was < PULLED && far >= PULLED { h.surface.window.input_with(mut h.phone, .Key { key: .Escape }, ios.draw, hear) }
+        h.pull = .Some(if was >= PULLED { was } else { far })
+        return h.turn(handle, ev.t_ns)
+    }
     h.surface.window.prefer(if reduced { .Reduced } else { .Full })
     let size = h.surface.window.vp()
     if ev.kind == ui.engine.EV_DOWN { h.was_in = .Some(h.surface.window.focused()) }
@@ -230,8 +243,11 @@ priv const UNREADABLE: str = "Some text you hadn't sent is damaged and can't be 
 /// What is typed and not sent goes to the file, if it is another than there. First come the words that couldn't be read until now.
 pub fn Host.save(mut h: Host) -> bool needs { std.sys.Fs, std.sys.Random } {
     for (n, text) in h.keep.look() {
-        // What the phone can't make sense of keeps its file.
-        if text is .Some(it) && h.phone.bring_back(it) { h.keep.taken.push(n) } else { h.phone.trouble = UNREADABLE }
+        if text is .Some(it) && h.phone.bring_back(it) { h.keep.taken.push(n) } else {
+            // The phone can't make sense of it, and says so once.
+            h.phone.trouble = UNREADABLE
+            h.keep.puts_aside(n)
+        }
         h.surface.window.invalidate()
     }
     h.keep.save(h.phone.unsent())

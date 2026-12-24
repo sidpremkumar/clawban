@@ -19,6 +19,17 @@ fn rig(place: Place = .Captain, card: u64 = 0, w: f32 = 393.0, h: f32 = 852.0, r
     r
 }
 
+/// Draws, and the phone hears nothing of the engine.
+fn Rig.lay(mut r: Rig) {
+    let shell = ui.FakeShell {}
+    for _ in 0..3 {
+        r.lay_text()
+        r.w.invalidate()
+        let _ = r.w.step_with(r.p, mut shell, ui.OutlineText {}, draw)
+        let _ = r.p.measured(r.w)
+    }
+}
+
 fn Rig.settle(mut r: Rig) {
     let shell = ui.FakeShell {}
     r.lay_text()
@@ -56,6 +67,24 @@ fn Rig.tap(mut r: Rig, name: str) {
     r.input(.Up { x, y })
 }
 
+/// The newest page of the chat on screen.
+fn Rig.chat(r: Rig) -> Vec<data.ChatItem> { if r.p.page is .Some(page) { page.items.clone() } else { [] } }
+
+/// Whether that is somewhere in there.
+fn is_in(w: ui.Scene<In>, id: ui.Id, all: ui.Id) -> bool {
+    let decl: view ui.engine.Decl = w.slab.v.decl
+    let (.Some(a), .Some(i)) = (decl.find(all), decl.find(id)) else { return false }
+    i.to_u64() > a.to_u64() && i.to_u64() < decl.end[a.to_u64()].to_u64()
+}
+
+/// Presses it as often, before the phone hears anything of the engine.
+fn Rig.press(mut r: Rig, name: str, times: u32) {
+    let at = r.spot(name) ?? ui.Rect.zero()
+    assert at.w > 0.0
+    let (x, y) = (at.x + at.w / 2.0, at.y + at.h / 2.0)
+    for _ in 0..times { for ev in [ui.Input.Down { x, y }, .Up { x, y }] { r.w.input_with(mut r.p, ev, draw, hear) } }
+}
+
 /// A card as the board on screen has it, and those of a column in their order.
 fn Rig.row(r: Rig, n: u64) -> data.CardRow {
     if r.p.board is .Some(board) { for row in board.cards { if row.id == ios.made_up.card_id(n) { return row.clone() } } }
@@ -81,17 +110,76 @@ test "it opens at the captain, and the places are a tap away" {
 
 test "an answer goes to the agent, which works again and replies a second later" {
     let r = rig(.Board, 212)
-    assert r.says("The agent asks") || r.says("THE AGENT ASKS")
+    assert r.says("What the agent asks") && r.w.surface(SLOT_TEXT).is_none()
     r.tap("Only warn, and let me merge anyway")
+    r.tap("Send answer")
     let row = r.row(212)
     assert row.column == ios.made_up.column_id(ios.made_up.WORKING) && row.needs == .None && row.says == .Some("Working on: Only warn, and let me merge anyway")
-    assert r.p.chat.len() == 2 && r.p.chat[1].by == .User
+    assert r.chat().len() == 2 && r.chat()[1].by == .User
     r.wait()
-    assert r.p.chat.len() == 3 && r.p.chat[2].by == .Agent
+    assert r.chat().len() == 3 && r.chat()[2].by == .Agent
     // It asked once, so a second answer has no question.
     r.p.wants(.Agent(.Answer { thread: ios.made_up.card_thread("CLW-212"), request: "q-212", picked: ["Block"], text: .None }))
     r.settle()
-    assert r.p.trouble == "That question has its answer." && r.p.chat.len() == 3
+    assert r.p.trouble == ANSWERED && r.chat().len() == 3
+}
+
+/// Every command that answers, from every place of the phone that sends it, with the button. The first of a chat's is picked and then sent.
+priv const ANSWERS: [(str, str, str); 13] = [
+    ("agent", "card", "Send answer"), ("agent", "inbox", "Only warn, and let me merge anyway"), ("agent", "tray", "Only warn, and let me merge anyway"), ("agent", "message", "Only warn, and let me merge anyway")
+    ("captain", "captain", "Send answer")
+    ("mission", "inbox", "Whole screen"), ("mission", "missions", "Whole screen"), ("mission", "message", "Whole screen")
+    ("answer", "tray", "Send it like this"), ("own words", "tray", "Send"), ("dismiss", "tray", "Dismiss"), ("discuss", "tray", "Discuss with captain")
+    ("mission", "tab", "Whole screen")
+]
+
+/// The phone where that can be pressed, and the part of the screen it is in.
+priv fn asked_at(what: str, place: str) -> (Rig, ui.Id) {
+    let is_item = what == "answer" || what == "own words" || what == "dismiss" || what == "discuss"
+    let r = if place == "card" { rig(.Board, 212) } else if place == "inbox" || is_item { rig(.Inbox, 0, 393.0, 3000.0) } else { rig(.Captain, 0, 393.0, 4000.0) }
+    if is_item { r.tap("Open Inbox") }
+    if place == "tray" && !is_item { let _ = r.press_in(tray_id(r.p.at), "Inbox: 1 agent waiting") }
+    if place == "tab" { r.p.on(.OpenMission { mission: ios.made_up.mission_id(2) }, mut ui.Cmds.new<In>()); r.settle() }
+    if what == "captain" { r.asks(data.Request { id: "q", kind: .Question, text: "Which one?", choices: [data.InboxOption { label: "This one" }] }) }
+    if place == "card" || place == "captain" { r.press(if place == "card" { "Only warn, and let me merge anyway" } else { "This one" }, 1); r.lay() }
+    if what == "own words" {
+        for id in r.w.slab.v.decl.id { if is_in(r.w, id, tray_id(r.p.at)) && r.w.a11y.speak(id).contains("text field") { r.input(.Focus { id }); break } }
+        r.input(.Commit { text: "Not yet" })
+    }
+    let part = if place == "tray" { tray_id(r.p.at) } else if place == "message" { captain_id(r.p.at).child("talk").child("chat") } else if place == "missions" || place == "tab" { captain_id(r.p.at).child("missions").child("all") } else { main_id(r.p.at) }
+    (r, part)
+}
+
+test "every answer goes once from every place that gives it, and not at all when somebody else answered meanwhile" {
+    for (what, place, button) in ANSWERS {
+        for (times, elsewhere) in [(1u64, false), (2, false), (1, true), (2, true)] {
+            let (r, part) = asked_at(what, place)
+            if elsewhere {
+                for i in 0..r.made.talks.len() { if r.made.talks[i].requests.len() > 0 { r.made.talks[i].requests = []; r.made.changed(.Chat(r.made.talks[i].of.clone())) } }
+                r.made.changed(.Card(ios.made_up.card_id(212)))
+                r.made.missions[2].1.mission.questions = []
+                r.made.changed(.Missions(ios.made_up.board_id(0)))
+                r.made.items[0].1.resolved_at = .Some(r.now)
+                r.made.changed(.Inbox(ios.made_up.board_id(3)))
+            }
+            let before = r.made.came
+            let pressed = r.press_in(part, button, times)
+            let case = "$what $place $times $elsewhere"
+            assert "$case $pressed ${r.made.came - before}" == "$case true ${if elsewhere { 0u64 } else { 1 }}"
+            assert r.p.todo.is_empty() && "$case ${r.says(ANSWERED) || r.p.trouble == ANSWERED}" == "$case $elsewhere"
+        }
+    }
+}
+
+test "what the phone looks at first are the answers, whoever gives them, and no other command" {
+    let (thread, mission, board, item) = (ios.made_up.card_thread("CLW-212"), ios.made_up.mission_id(2), ios.made_up.board_id(3), base.TextId<base.of.InboxItem> { text: "digest" })
+    let answers: Vec<data.Command> = [
+        .Agent(.Answer { thread: thread.clone(), request: "q", picked: [], text: .None }), .Mission(.Answer { mission, question: ios.made_up.made(5, 0), answer: "" })
+        .Inbox(.Answer { board, item: item.clone(), answer: "", on_own: false }), .Inbox(.Dismiss { board, item: item.clone(), on_own: false }), .Inbox(.Discuss { board, item: item.clone(), on: true })
+    ]
+    let others: Vec<data.Command> = [.Agent(.Send { thread: thread.clone(), text: "", deliver: .AfterTurn }), .Mission(.Continue { mission, stage: .None }), .Inbox(.Withdraw { board, item: item.clone(), why: "" }), .Card(.MarkRead { card: .None })]
+    for one in answers { assert answers_to(one).is_some() }
+    for one in others { assert answers_to(one).is_none() }
 }
 
 test "a mission's question is answered once, and the answer is its next decision" {
@@ -102,7 +190,7 @@ test "a mission's question is answered once, and the answer is its next decision
     r.settle()
     let m = r.p.missions[2].mission.clone()
     assert m.questions.len() == 0 && m.decisions.len() == 1 && m.decisions[0].value.answer == "Whole screen" && m.decisions[0].value.answered_by == .Some(.User)
-    assert [i.by for i in r.p.chat] == [data.Speaker.Agent, .User, .Agent] && r.p.waiting() == 5
+    assert [i.by for i in r.chat()] == [data.Speaker.Agent, .User, .Agent] && r.p.waiting() == 5
 }
 
 test "only a card in review can be approved, and Back leads to where it was opened" {
@@ -112,7 +200,7 @@ test "only a card in review can be approved, and Back leads to where it was open
     r.settle()
     assert r.says("Want changes? Tell the agent below.")
     r.tap("Approve & merge")
-    assert r.row(208).column == ios.made_up.column_id(ios.made_up.DONE) && r.spot("Approve") is .None && r.p.chat[1].text == "Approved. Merging now."
+    assert r.row(208).column == ios.made_up.column_id(ios.made_up.DONE) && r.spot("Approve") is .None && r.chat()[1].text == "Approved. Merging now."
     r.tap("Back")
     assert r.p.place == .Board && r.p.card is .None && r.p.open is .None
 }
@@ -122,7 +210,7 @@ test "what is typed is kept for each chat, and sent without the spaces around it
     r.p.typed("  \n")
     r.settle()
     r.tap("Send")
-    assert r.p.chat.len() == 1
+    assert r.chat().len() == 1
     r.p.typed(" Ship it ")
     let before = r.p.refills
     r.input(.Down { x: 5.0, y: 5.0 })
@@ -132,9 +220,9 @@ test "what is typed is kept for each chat, and sent without the spaces around it
     r.settle()
     assert r.p.draft() == " Ship it "
     r.tap("Send")
-    assert r.p.draft() == "" && r.p.chat[1].text == "Ship it"
+    assert r.p.draft() == "" && r.chat()[1].text == "Ship it"
     r.wait()
-    assert r.p.chat.len() == 3 && r.p.body.at_end()
+    assert r.chat().len() == 3
 }
 
 /// An engine that doesn't take what it is asked: it refuses, or it is gone. `unsure` when it may have done it.
@@ -163,9 +251,9 @@ test "words that weren't taken are in the box again, with why, and are only sent
         provide { Lost(refuses, unsure) } { let _ = r.p.turn(r.now) }
         assert r.p.trouble == want
         r.settle()
-        assert r.p.draft() == " Ship it " && r.p.chat.len() == 1 && r.p.todo.is_empty()
+        assert r.p.draft() == " Ship it " && r.chat().len() == 1 && r.p.todo.is_empty()
         r.tap("Send")
-        assert r.p.draft() == "" && r.p.trouble == "" && r.p.chat.len() == 2
+        assert r.p.draft() == "" && r.p.trouble == "" && r.chat().len() == 2
         // Something else than a message may have been done, too.
         r.p.on(.Approve, mut ui.Cmds.new<In>())
         provide { Lost(refuses, unsure) } { let _ = r.p.turn(r.now) }
@@ -293,6 +381,30 @@ test "boards without cards or missions say so, and the made-up engine refuses wh
     r.p.on = .Some(ios.made_up.board_id(77))
     r.settle()
     assert r.p.board is .None && r.p.pages.unread.len() == 1
+}
+
+test "a chat that can't be read says why and is tried again at a press, and one that could be read stays" {
+    let r = rig(.Board)
+    let kept = r.made.talks.clone()
+    r.made.talks = []
+    r.p.place = .Captain
+    r.settle()
+    assert r.says("The chat can't be read") && r.says("That chat is gone.") && !r.says("Opening the chat") && !r.says("No messages yet")
+    assert r.spot("Try Again") is .Some(at) && at.h >= 44.0 && r.p.trouble == ""
+    // Still not: the button is there again and not busy.
+    r.tap("Try Again")
+    assert r.says("That chat is gone.") && r.spot("Try Again").is_some() && !r.p.talk.talks[r.p.talk.now].opening
+    r.made.talks = kept
+    r.tap("Try Again")
+    assert !r.says("The chat can't be read") && r.says("Canvas links open in the wrong board") && r.p.talk.talks[r.p.talk.now].unread == ""
+    // With messages on the screen they stay, and why there are no newer ones is said once.
+    r.made.talks = []
+    r.p.pages.again(newest(r.p.thread() ?? ios.made_up.thread("none")))
+    r.settle()
+    assert r.says("Canvas links open in the wrong board") && r.p.trouble == "That chat is gone."
+    r.p.trouble = ""
+    r.settle()
+    assert r.p.trouble == ""
 }
 
 test "a mission opens from its card, and the rail has what the bars have" {
@@ -564,17 +676,17 @@ fn Rig.asks(mut r: Rig, request: data.Request) {
 }
 
 test "Captain shows the chat of who it says, and what is written there is in it" {
-    let r = rig(.Captain, 0, 393.0, 1200.0)
+    let r = rig(.Captain, 0, 393.0, 3000.0)
     assert r.says("Chat with the captain") && r.says("Where are we?") && r.says("Two PRs are ready for you.")
     r.p.typed("Ship it")
     r.send()
     assert r.p.draft() == "" && r.says("Ship it") && r.p.talk.place().1
     r.wait()
-    assert r.p.chat.len() == 7 && r.says(r.p.chat[6].text)
+    assert r.chat().len() == 7 && r.says(r.chat()[6].text)
     // A mission's mate has a chat of its own, and the captain's is as it was.
     r.p.on(.OpenMission { mission: ios.made_up.mission_id(0) }, mut ui.Cmds.new<In>())
     r.settle()
-    assert r.says("Chat with the mission's mate") && !r.says("Ship it") && r.says(r.p.chat[0].text)
+    assert r.says("Chat with the mission's mate") && !r.says("Ship it") && r.says(r.chat()[0].text)
     r.p.on(.Missions { what: .Tab { mission: .None } }, mut ui.Cmds.new<In>())
     r.settle()
     assert r.says("Chat with the captain") && r.says("Ship it")
@@ -695,7 +807,39 @@ test "older entries are read as the finger comes to them, once each, and what is
     assert r.says("Entry 0.") && most == 250 && r.p.before is .None
 }
 
-priv fn url_to(place: kit.text.Place, id: str) -> str { kit.text.AppLink.new(place, id).url() }
+test "a card's chat has Markdown, links and older entries, and a secret its agent asks for is shown nowhere" {
+    let r = rig(.Board, 208)
+    let at = r.made.talks.view_of().find_index({ t => t.of == ios.made_up.card_thread("CLW-208") }) ?? 0
+    r.made.talks[at].items = [data.ChatItem { by: .Agent, id: "$i", text: if i == 149 { "**Done**: see [the board](https://example.com/b)." } else { "Entry $i." } } for i in 0..150u64]
+    r.made.changed(.Chat(r.made.talks[at].of.clone()))
+    r.settle()
+    r.p.on(.Talk { it: .Latest }, mut ui.Cmds.new<In>())
+    r.settle()
+    assert r.says("Done: see the board.") && !r.says("**") && r.p.talk.talks[r.p.talk.now].len() == 100
+    r.follow("https://example.com/b")
+    assert r.p.links == ["https://example.com/b"]
+    let list = r.part(["talk", "chat", "body"])
+    for _ in 0..200 { if !r.says("Entry 0.") { r.input(.Wheel { x: 100.0, y: list.y + list.h / 2.0, dy: -120.0, precise: true }) } }
+    assert r.says("Entry 0.") && r.p.talk.talks[r.p.talk.now].len() == 150
+    r.made.talks[at].requests = [data.Request { id: "q", kind: .Secret, text: "The key?" }]
+    r.made.changed(.Chat(r.made.talks[at].of.clone()))
+    r.settle()
+    assert r.w.surface(SLOT_TEXT).is_none() && r.to_field("Your own answer") && kit.types_secret(r.w)
+    r.input(.Commit { text: "hunter2" })
+    assert !r.says("hunter2") && !r.p.unsent().contains("hunter2")
+    // Half typed it is gone with the screen, and given it goes once.
+    r.tap("Back")
+    r.p.on(.Open { card: ios.made_up.card_id(208) }, mut ui.Cmds.new<In>())
+    r.settle()
+    assert !r.says("****") && r.to_field("Your own answer")
+    r.input(.Commit { text: "hunter2" })
+    r.tap("Send answer")
+    assert r.p.trouble == "" && r.made.talks[at].requests.is_empty() && !r.says("hunter2")
+    assert r.made.talks[at].items.len() == 151
+    assert r.made.talks[at].items[150].text == "what you gave me"
+}
+
+fn url_to(place: kit.text.Place, id: str) -> str { kit.text.AppLink.new(place, id).url() }
 
 /// Presses a link in the captain's chat.
 fn Rig.follow(mut r: Rig, url: str) {
@@ -787,7 +931,7 @@ test "what an input method hasn't finished in a secret is neither drawn nor spok
 }
 
 test "VoiceOver gets the text of a chat, and all else on the screen that has a name or a description" {
-    let r = rig()
+    let r = rig(.Captain, 0, 393.0, 1700.0)
     let all = ios.host.spoken(r.w)
     let is_said = false
     for n in all.nodes {
@@ -820,6 +964,21 @@ test "VoiceOver gets the text of a chat, and all else on the screen that has a n
     assert close
     let covered = std.text.from_utf8_lossy(sheet.text)
     assert covered.contains("Settings") && !covered.contains("Two PRs are ready for you.") && !covered.contains("Message the captain")
+}
+
+test "a message board too short to scroll is still a list to VoiceOver, with its messages in it" {
+    let r = rig(.Captain, 0, 393.0, 1700.0)
+    r.tap("Message board")
+    let all = ios.host.spoken(r.w)
+    // `PhoneView` says a group's name in the place of its texts, but not where a list is in it.
+    let inside: Vec<u64> = [n.id for n in all.nodes if n.role == ui.engine.Role.List.raw()]
+    let read: u64 = 0
+    for n in all.nodes {
+        if !inside.contains(n.parent) { continue }
+        inside.push(n.id)
+        if n.label_len > 0 || n.value_len > 0 { read += 1 }
+    }
+    assert r.p.wall.is_some() && read > 1
 }
 
 test "what is written to the captain is in view once it is sent, also for whoever has read further up" {

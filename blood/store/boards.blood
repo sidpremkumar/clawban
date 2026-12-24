@@ -115,9 +115,9 @@ pub fn Held.save(mut h: Held, boards: json.Kept<data.Workspace>) needs { std.sys
     let _ = h.has_sign()
 }
 
-/// Whether anything has the boards' name now, a link too. When macOS doesn't say, yes.
-priv fn Held.has_boards_now(h: Held) -> bool needs { std.sys.Fs } {
-    try { let _ = std.sys.Fs.lstat("${h.place.path()}/$BOARDS")?; true } catch { e => !(e.kind is .NotFound) }
+/// Whether anything has the boards' name now, a link too, or iCloud has some that this Mac hasn't got. When macOS doesn't say, yes.
+priv fn Held.has_boards_now(h: Held) -> bool needs { std.sys.Fs, files.Notes } {
+    try { let _ = std.sys.Fs.lstat("${h.place.path()}/$BOARDS")?; true } catch { e => !(e.kind is .NotFound) || (h.folder.is_away(BOARDS) ?? true) }
 }
 
 /// Indented, as the Rust app does. Gives what it wrote.
@@ -149,6 +149,8 @@ priv fn Held.has_backup(h: Held) -> bool needs { std.sys.Fs, std.sys.Random, fil
         boards - copy < DAY_NS
     } catch { std.sys.IoError { .. } => false }
     if is_fresh { return true }
+    // Another one would take its place in iCloud, unseen.
+    if h.folder.is_away(BACKUP) ?? true { return false }
     try {
         if h.folder.load(BOARDS, MOST)? is .Some(was) {
             // Boards of an older Clawban stay somebody else's in the backup, so a start with that put in their place is a first one again.

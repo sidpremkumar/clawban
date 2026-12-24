@@ -22,7 +22,7 @@ priv fn search_page(boards: data.Workspace, text: str, seen: data.Seen) -> data.
         let on_it: Vec<u64> = cards.lookup(board.id.text()) ?? []
         let named_so: Option<i64> = if by_words { score(wanted, base.bare(board.name)) } else { .None }
         if named_so is .Some(points) { names.push((points, board_row(boards, board, turns_on(boards, board, on_it)))) }
-        let family: Family = family_of(boards, board)
+        let family: Family = family_of(boards, board, on_it)
         let bare: Vec<(i64, data.CardRow)> = []
         for i in on_it {
             let card: view data.Card = boards.cards[i].value
@@ -43,8 +43,8 @@ priv fn search_page(boards: data.Workspace, text: str, seen: data.Seen) -> data.
                 bare.push((best, row))
                 continue
             }
-            let place: u8 = match row.needs { .Some(.Failed) => 0, .Some(.Answer) => 1, .Some(_) => 2, .None => if agent.value.is_working() { 3 } else { 4 } }
-            found.push((best, place, (agent.value.updated_at ?? agent.value.started_at).ms, row))
+            let (place, latest): (u8, i64) = standing(row.needs, agent.value)
+            found.push((best, place, latest, row))
         }
         bare.sort_by { a, b => b.0.cmp(a.0) }
         for n in 0..std.num.min(bare.len(), PLAIN) { plain.push(bare[n].clone()) }
@@ -53,6 +53,11 @@ priv fn search_page(boards: data.Workspace, text: str, seen: data.Seen) -> data.
     plain.sort_by { a, b => b.0.cmp(a.0) }
     found.sort_by { a, b => if a.0 != b.0 { b.0.cmp(a.0) } else if a.1 != b.1 { a.1.cmp(b.1) } else { b.2.cmp(a.2) } }
     data.SearchPage { boards: [one.1.clone() for one in names], cards: [one.3.clone() for one in found], plain: [one.1.clone() for one in plain] }
+}
+
+/// Where an agent stands among all of them, and when it changed last.
+priv fn standing(needs: Option<data.Needs>, agent: data.Agent) -> (u8, i64) {
+    (match needs { .Some(.Failed) => 0, .Some(.Answer) => 1, .Some(_) => 2, .None => if agent.is_working() { 3 } else { 4 } }, (agent.updated_at ?? agent.started_at).ms)
 }
 
 /// A search gives no more threads than these.

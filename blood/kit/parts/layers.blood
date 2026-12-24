@@ -272,8 +272,8 @@ pub fn sheet<Msg: std.Clone>(
 /// The body of a `sheet` that scrolls where it is higher than its room, also with Page Up and Down and as Tab goes through it. The
 /// screen has `list`, a `Scroll` of one row, and calls its `measured` with `sheet_list`.
 @inline
-pub fn sheet_body<Msg: std.Clone>(mut v: ui.View<Msg>, title: str, list: Scroll, bars: Bars, t: Theme, send: |ScrollIn| -> Msg, body: |mut ui.View<Msg>| -> ()) {
-    scroll(mut v, "list", title, list, ScrollLook { bars, takes_keys: true }, t, { what => send(what) }) { mut v, _ => body(mut v) }
+pub fn sheet_body<Msg: std.Clone>(mut v: ui.View<Msg>, title: str, list: Scroll, t: Theme, send: |ScrollIn| -> Msg, body: |mut ui.View<Msg>| -> ()) {
+    scroll(mut v, "list", title, list, ScrollLook { takes_keys: true }, t, { what => send(what) }) { mut v, _ => body(mut v) }
 }
 
 /// Where the list of a `sheet_body` is, by the sheet's own id.

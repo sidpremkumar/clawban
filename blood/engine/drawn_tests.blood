@@ -143,7 +143,7 @@ test "whoever asked for a picture hears what came of the errand" {
 test "a canvas is read with its page, or it says why there is none" {
     let state: Shared<std.sync.Mutex<Vec<Errand>>> = Shared.new_mutex<Vec<Errand>>([])
     defer Shared.release_mutex<Vec<Errand>>(move state)
-    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, Plain, OnThisMac, Ahead, From(.Some(.App)), Collects(state), NoBearers } {
+    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac, Ahead, From(.Some(.App)), Collects(state), NoBearers } {
         let at: Place = place()?
         defer Place.close(move at)
         let b: Bench = bench(at.dir.path(), at.listener)?

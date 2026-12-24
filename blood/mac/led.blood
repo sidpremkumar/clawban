@@ -52,7 +52,14 @@ priv fn Window.went_on(w: Window) -> bool {
     w.led.went || !(was.on is .Nothing) && now != was
 }
 
-priv fn Window.is_at(w: Window, at: data.Place) -> bool { match at { .Board(id) => w.side.on == .Board(id), .Card(id) => w.card.on == .Some(id), _ => false } }
+/// A card is also where the chat of its agent is, which is what `Window.go` opens while the agent waits, and the way there until its page is read.
+priv fn Window.is_at(w: Window, at: data.Place) -> bool {
+    match at {
+        .Board(id) => w.side.on == .Board(id)
+        .Card(id) => w.card.on == .Some(id) || w.goal == .Some(.Card(id)) || w.panel.is_on() && w.panel.left.agent_card == .Some(id)
+        _ => false
+    }
+}
 
 /// Goes there if nothing is in the way and the user didn't go elsewhere meanwhile. A window that is closed, minimised or behind another isn't laid out, so the place waits until somebody
 /// sees it.

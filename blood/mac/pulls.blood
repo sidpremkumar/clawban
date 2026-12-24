@@ -97,10 +97,6 @@ fn Pulls.bring_back(mut p: Pulls, unsent: str) -> str {
 fn Pulls.dress(mut p: Pulls, t: kit.Theme) { for page in mut p.page { page.dress(t) } }
 /// The window closes. What is written is there when it opens again.
 fn Pulls.leave(mut p: Pulls) { for page in mut p.page { page.close() } }
-fn Pulls.set_bars(mut p: Pulls, bars: kit.Bars) {
-    p.list.bars = bars
-    for page in mut p.page { page.bars = bars }
-}
 fn Pulls.look(mut p: Pulls, at: base.Moment, zone: base.Span) {
     p.list.now = at
     p.list.zone_minutes = zone.ms / 60_000
@@ -181,17 +177,18 @@ fn Pulls.misses(mut p: Pulls, it: data.Unread) -> bool {
 
 /// After the engine heard what is on screen.
 fn Window.ask_pulls(mut w: Window) {
-    for read in std.mem.replace(mut w.pulls.fresh, []) {
-        w.count += 1
-        w.pulls.freshly.push((w.count, read.clone()))
-        w.orders.push(.Fresh { n: w.count, read: read.clone() })
-    }
+    for read in std.mem.replace(mut w.pulls.fresh, []) { w.pulls.freshly.push((w.asks_anew(read), read.clone())) }
+}
+/// Has the engine read that once more. The answer has this number.
+fn Window.asks_anew(mut w: Window, read: data.Read) -> u64 {
+    w.count += 1
+    w.orders.push(.Fresh { n: w.count, read: read.clone() })
+    w.count
 }
 
 /// What came of that, also when it says the same as before. It gives what couldn't be read and isn't for one of these.
 fn Pulls.is_fresh(mut p: Pulls, n: u64, it: Result<data.Held, data.Refused>) -> Option<data.Read> {
-    let .Some(i) = p.freshly.view_of().find_index({ one => one.0 == n }) else { return .None }
-    let .Some((_, read)) = p.freshly.try_remove(i) else { return .None }
+    let .Some(read) = take_own(mut p.freshly, n) else { return .None }
     match it {
         .Ok(held) => p.takes(held)
         .Err(why) => if !p.misses(data.Unread { read: read.clone(), why: why.clone() }) { return .Some(read) }
@@ -201,7 +198,7 @@ fn Pulls.is_fresh(mut p: Pulls, n: u64, it: Result<data.Held, data.Refused>) -> 
 
 /// How a command ended. True when it was the page's, and the page says it.
 fn Window.pulls_went(mut w: Window, n: u64, how: Ended) -> bool {
-    if w.pulls.anew.view_of().find_index({ one => one.0 == n }) is .Some(i) && w.pulls.anew.try_remove(i) is .Some((_, read)) {
+    if take_own(mut w.pulls.anew, n) is .Some(read) {
         // Whoever can't let go of it can't be asked either: the read says why.
         w.pulls.fresh.push(read)
         return true
@@ -245,29 +242,21 @@ fn Mac.show_pulls(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
 
 priv fn Mac.to_list(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     if a.window.on_queue() { return a.ask_queue(mut cmds) { mut s, mut asked => s.to_rows(mut asked) } }
-    let asked = ui.Cmds.new<screens.review.ListIn>()
-    a.window.pulls.list.to_rows(mut asked)
-    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Pulls { what: .List { what: move what } } })) })
+    kit.hand_on(mut cmds, { move what => Msg.Pulls { what: .List { what: move what } } }) { mut asked => a.window.pulls.list.to_rows(mut asked) }
 }
 
 fn Mac.on_pulls(mut a: Mac, move it: PullsIn, mut cmds: ui.Cmds<Msg>) {
     match move it {
         .List { what } => {
-            let asked = ui.Cmds.new<screens.review.ListIn>()
-            a.window.pulls.list.on(move what, mut asked)
-            asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Pulls { what: .List { what: move what } } })) })
+            kit.give(move what, mut cmds, { move what => Msg.Pulls { what: .List { what: move what } } }) { move what, mut asked => a.window.pulls.list.on(move what, mut asked) }
         }
         .Page { what } => {
-            let asked = ui.Cmds.new<screens.review.PageIn>()
-            for page in mut a.window.pulls.page { page.on(what.clone(), mut asked) }
-            asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Pulls { what: .Page { what: move what } } })) })
+            kit.hand_on(mut cmds, { move what => Msg.Pulls { what: .Page { what: move what } } }) { mut asked => for page in mut a.window.pulls.page { page.on(what.clone(), mut asked) } }
         }
         .Beside { what } => {
             // What is in the box couldn't be sent, so the next thread hears it first.
             if what is .Do(.Again) { a.window.pulls.beside.starts_again(a.window.chats.words()) }
-            let asked = ui.Cmds.new<screens.review.BesideIn>()
-            a.window.pulls.beside.on(move what, mut asked)
-            asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Pulls { what: .Beside { what: move what } } })) })
+            kit.give(move what, mut cmds, { move what => Msg.Pulls { what: .Beside { what: move what } } }) { move what, mut asked => a.window.pulls.beside.on(move what, mut asked) }
         }
         .Chat => a.window.folds_chat(!a.window.pulls.may_talk())
         .Close => if a.window.pulls.has_draft() { a.asks_leave(.Close, mut cmds) } else {
@@ -328,7 +317,6 @@ fn Mac.begin_pull(mut a: Mac, url: str) {
     a.window.end_pull()
     let page = screens.review.PullScreen.new(pull_id(), PULL_SLOT, url)
     page.now = a.window.side.now
-    page.bars = a.system.bars
     if a.window.pulls.settings is .Some(all) { page.settle(all) }
     page.dress(a.theme)
     a.window.pulls.page = [move page]
@@ -349,9 +337,7 @@ fn Mac.turn_to(mut a: Mac, url: str, mut cmds: ui.Cmds<Msg>) {
 /// Puts words into the chat beside the page.
 fn Mac.names_beside(mut a: Mac, words: str, mut cmds: ui.Cmds<Msg>) {
     a.window.folds_chat(true)
-    let asked = ui.Cmds.new<screens.review.BesideIn>()
-    a.window.pulls.beside.mentions(words, mut asked)
-    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Pulls { what: .Beside { what: move what } } })) })
+    kit.hand_on(mut cmds, { move what => Msg.Pulls { what: .Beside { what: move what } } }) { mut asked => a.window.pulls.beside.mentions(words, mut asked) }
 }
 
 /// Has the engine let go of a list first, and reads it only then.

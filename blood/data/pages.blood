@@ -637,10 +637,34 @@ pub fn ServiceRow.is_connected(row: ServiceRow) -> bool { !(row.state is .Off | 
 /// It is used, and the user has to do something about it.
 pub fn ServiceRow.is_failing(row: ServiceRow) -> bool { row.state is .NeedsSetup | .Refused | .Unreadable }
 
-/// `offers_rex`: Rex is on this Mac and isn't used, and there is no T3 Code to run agents in.
-@derive(std.Json, Eq) pub struct Connections { pub rows: Vec<ServiceRow> = [], pub offers_rex: bool = false }
+/// `offers_rex`: Rex is on this Mac and isn't used, and there is no T3 Code to run agents in. `only_rex`: Rex is used, and there is no T3 Code.
+/// `needs_linear`: a board syncs with it, and `sync_failed` is why the last sync of one failed.
+@derive(std.Json, Eq) pub struct Connections {
+    pub rows: Vec<ServiceRow> = [], pub offers_rex: bool = false, pub only_rex: bool = false
+    pub needs_linear: bool = false, pub sync_failed: Option<str> = .None
+}
 
 pub fn Connections.row_of(all: Connections, service: Service) -> Option<ServiceRow> { all.rows.find({ r => r.service == service }) }
+/// Those for the user's list: without T3 Code where only Rex is used, without Rex where it is off, and Linear's with how its boards sync.
+/// Whether Linear can be asked for something is for `rows` to say: one board that doesn't sync stops no other.
+pub fn Connections.listed(all: Connections) -> Vec<ServiceRow> {
+    let out: Vec<ServiceRow> = []
+    for r in all.rows {
+        if r.service == .T3 && all.only_rex || r.service == .Rex && r.state == .Off { continue }
+        let row: ServiceRow = r.clone()
+        if r.service == .Linear && r.state == .Off && all.needs_linear {
+            row.state = .NeedsSetup
+            row.says = "Sign in to sync your Linear boards."
+        } else if r.service == .Linear && (r.state == .Works || r.state == .Unchecked) && all.sync_failed is .Some(why) {
+            row.state = .Refused
+            row.says = why.clone()
+        }
+        // When it last synced stands in place of `says`, which has to be read when something is wrong.
+        if !(row.state is .Works | .Unchecked) { row.synced_at = .None }
+        out.push(row)
+    }
+    out
+}
 
 @derive(std.Json, Eq) pub struct Trouble {
     /// Which setting mends it, by its key.
