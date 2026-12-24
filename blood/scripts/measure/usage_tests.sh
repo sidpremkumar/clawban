@@ -2,22 +2,30 @@
 # Plays usage.swift's refusals and its stop at the first touch with made-up facts. No window, and nobody at the Mac is needed.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
-usage="$PWD/build/usage" slowest=0 may=0 moments=0
+usage="$PWD/build/usage" patience=400 slowest=0 may=0 moments=0
 place="$(mktemp -d)" && [ -n "$place" ] || exit 1
 trap 'rm -rf "$place"' EXIT
 fail() { echo "FAIL  $*"; exit 1; }
 if [ ! -e "$usage" ] || [ scripts/measure/usage.swift -nt "$usage" ]; then mkdir -p build && swiftc -O scripts/measure/usage.swift -o "$usage" || exit 1; fi
 now() { perl -MTime::HiRes=time -e 'printf "%.3f", time'; }
-# start FACTS ARGS..: starts it as $run with a file of facts, which the test can change. What it says goes to $place/said.
-start() { : >"$place/said"; echo "$1" >"$place/facts"; MEASURE_FAKE="$place/facts" MEASURE_PROBE="" "$usage" "${@:2}" >>"$place/said" 2>&1 & run=$!; }
-runs() { kill -0 "$run" 2>/dev/null; }
-# ended CODE WORDS: it ends by itself within 20 seconds with that code and these words, on one line.
+# start FACTS ARGS..: starts it as $run with a file of facts, which the test can change. What it says goes to $place/said, by
+# way of $hears, which ends once nobody holds the way open any more.
+start() {
+    : >"$place/said"; rm -f "$place/way"; mkfifo "$place/way" || exit 1
+    echo "$1" >"$place/facts"; cat <"$place/way" >"$place/said" & hears=$!
+    MEASURE_FAKE="$place/facts" MEASURE_PROBE="" "$usage" "${@:2}" >"$place/way" 2>&1 & run=$!
+}
+runs() { kill -0 "${1:-$run}" 2>/dev/null; }
+# ended CODE WORDS [BEFORE]: it ends by itself within 20 seconds with that code and these words, on one line, after the line BEFORE. By then
+# nothing it left behind can say more either.
 ended() {
     local code=0 said
-    for _ in {1..400}; do runs || break; sleep 0.05; done
+    for ((i = 0; i < patience; i++)); do runs || runs $hears || break; sleep 0.05; done
     ! runs || fail "it still runs, and should say: $2"
+    ! runs $hears || fail "something it left behind could still speak"
     wait "$run" || code=$?
     said="$(cat "$place/said")"
+    [ -z "${3:-}" ] || { [[ "$said" == "$3"$'\n'* ]] || fail "it didn't begin with $3: $said"; said="${said#*$'\n'}"; }
     [ $code = "$1" ] && [[ "$said" == *"$2"* && "$said" != *$'\n'* ]] || fail "$code instead of $1 and \"$2\": $said"
 }
 # How many of the app and what it started are there, by the end of their names.
@@ -61,12 +69,47 @@ while events are sent|window 1|roll:400,400
 END
 [ $moments = 3 ] || fail "a touch at only $moments moments"
 start "idle 400 window 1" try - - - 1 1 none - -- /usr/bin/true; ended 2 "not for an app"
-/bin/bash -c "/bin/sleep 62.$$ & wait" & app=$!
-start "idle 400" end $app
-for _ in {1..100}; do [ ! -s "$place/said" ] || break; sleep 0.05; done
-[ "$(cat "$place/said")" = watching ] || fail "usage end doesn't say that it runs"
-sleep 0.3; kill -0 $app 2>/dev/null && runs || fail "it didn't wait for a reason"
-: >"$place/said"; echo "idle 400 locked 1" >"$place/facts"; ended 0 "the screen is locked" 2>/dev/null
-code=0; wait $app 2>/dev/null || code=$?
-[ $code = 137 ] && [ "$(alive "62.$$")" = 0 ] || fail "usage end left something"
-echo "OK: $may answers to may, 4 to touched, 1 to end, no real app on made-up facts, and a touch at $moments moments of a run, all gone after $slowest s at most"
+# ends N: usage end waits for its reason, says that and nothing else, and has ended the app and what that started 5 seconds later at the latest.
+ends() {
+    local code=0 long="62.$$$1"
+    /bin/bash -c "/bin/sleep $long & wait" & app=$!
+    start "idle 400" end $app
+    for _ in {1..100}; do [ ! -s "$place/said" ] || break; sleep 0.05; done
+    [ "$(cat "$place/said")" = watching ] || fail "usage end doesn't say that it runs"
+    sleep 0.3; runs $app && runs || fail "it didn't wait for a reason"
+    echo "idle 400 locked 1" >"$place/facts"; ended 0 "the screen is locked" watching 2>/dev/null
+    for _ in {1..100}; do runs $app || break; sleep 0.05; done
+    ! runs $app || fail "usage end left the app for 5 s"
+    wait $app 2>/dev/null || code=$?
+    [ $code = 137 ] && [ "$(alive "$long")" = 0 ] || fail "usage end left something"
+}
+ends 0
+# The same with a usage that does one thing wrong. Each has to be seen.
+cat >"$place/wrong" <<'END'
+#!/bin/bash
+kills() { kill -9 $(ps -axo pid=,ppid= | awk -v of="$1" '$2 == of { print $1 }') "$1"; }
+echo watching
+[ "$WRONG" != talks ] || { sleep 0.1; echo "one more word"; }
+until grep -q locked "$MEASURE_FAKE"; do sleep 0.02; done
+case "$WRONG" in late) (sleep 7; kills "$2") >/dev/null 2>&1 & ;; stays) sleep 4 & kills "$2" ;; *) kills "$2" ;; esac
+echo "the screen is locked"
+END
+chmod +x "$place/wrong"
+wrong=0
+while IFS='|' read -r kind words; do
+    wrong=$((wrong + 1))
+    (export WRONG=$kind; usage="$place/wrong" place="$place/$kind" patience=40; mkdir "$place" && ends $wrong) >"$place/$kind.told" 2>&1 &
+    seen[wrong]=$! names[wrong]="$kind|$words"
+done <<'END'
+none|
+talks|the screen is locked": one more word
+late|usage end left the app for 5 s
+stays|something it left behind could still speak
+END
+for i in 1 2 3 4; do
+    code=0; wait "${seen[i]}" || code=$?
+    kind="${names[i]%%|*}" words="${names[i]#*|}" told="$(cat "$place/${names[i]%%|*}.told")"
+    if [ "$kind" = none ]; then [ $code = 0 ] || fail "a usage that does nothing wrong was refused: $told"
+    elif [ $code = 0 ] || [[ "$told" != *"$words"* ]]; then fail "nobody saw that usage end $kind: $told"; fi
+done
+echo "OK: $may answers to may, 4 to touched, 1 to end and $((wrong - 1)) wrong ends seen, no real app on made-up facts, and a touch at $moments moments of a run, all gone after $slowest s at most"
