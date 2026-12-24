@@ -1,5 +1,6 @@
 #!/bin/bash -p
-# check.sh APP --id ID --team TEAM|none [--version V] [--build B]: whether a finished Clawban.app is what it has to be. It only reads the app.
+# check.sh APP --id ID --team TEAM|none [--version V] [--build B] [--release]: whether a finished Clawban.app is what it has to be. It only reads
+# the app. --release: it has a release's name and links, a certificate, and where its updates come from.
 # What can't be read counts as wrong. Each program has the hardened runtime, no entitlement that lets somebody else in (but see LOADS_ANY), and a
 # signature like the others'. TEAM is whose certificate it has. With -p, no function of the caller's stands in for a program, and PATH is macOS's own.
 set -uo pipefail
@@ -10,17 +11,21 @@ SPARKLE=Contents/Frameworks/Sparkle.framework/Versions/B
 THEIRS="$SPARKLE/Autoupdate $SPARKLE/Sparkle $SPARKLE/Updater.app/Contents/MacOS/Updater"
 LOADS_ANY=com.apple.security.cs.disable-library-validation
 LOWEST=15.0
-usage() { echo "usage: check.sh APP --id ID --team TEAM|none [--version V] [--build B]" >&2; exit 2; }
-app="" id="" version="" build="" team=""
+usage() { echo "usage: check.sh APP --id ID --team TEAM|none [--version V] [--build B] [--release]" >&2; exit 2; }
+app="" id="" version="" build="" team="" release=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --id | --version | --build | --team) [ -n "${2:-}" ] || usage; printf -v "${1#--}" %s "$2"; shift ;;
+        --release) release=1 ;;
         -*) usage ;;
         *) [ -z "$app" ] || usage; app="$1" ;;
     esac
     shift
 done
 [ -n "$app" ] && [ -n "$id" ] && [ -n "$team" ] || usage
+[ -z "$release" ] || [ "$team" != none ] || usage
+name="Clawban Blood" links="clawban-${id##*.}"
+[ -z "$release" ] || name=Clawban links=clawban
 app="$(cd -- "$app" && pwd -P)" && [ -n "$app" ] || exit 1
 home="${HOME%/}/"
 T="$(mktemp -d "${TMPDIR:-/tmp}/clawban-check.XXXXXX")" && [ -n "$T" ] || exit 1
@@ -47,6 +52,9 @@ look_at_info() {
     [[ "$raw" == *"$key"* && "$after" != *"$key"* && "$after" == "<string>$id</string>"* ]] || wrong "Info.plist doesn't say $id once in the way its own programs read it"
     plutil -lint -s "$info" >/dev/null 2>&1 || { wrong "Info.plist can't be read"; return; }
     same "the program that starts" "$(value CFBundleExecutable string)" clawban
+    same "its name" "$(value CFBundleDisplayName string)" "$name"
+    same "how many kinds of links it takes" "$(value CFBundleURLTypes array) $(value CFBundleURLTypes.0.CFBundleURLSchemes array)" "1 1"
+    same "the links it takes" "$(value CFBundleURLTypes.0.CFBundleURLSchemes.0 string)" "$links"
     same "the lowest macOS" "$(value LSMinimumSystemVersion string)" $LOWEST
     [ -z "$version" ] || same CFBundleShortVersionString "$(value CFBundleShortVersionString string)" "$version"
     [ -z "$build" ] || same CFBundleVersion "$(value CFBundleVersion string)" "$build"
@@ -57,6 +65,7 @@ look_at_info() {
     for one in SUFeedURL ClawbanBetaFeedURL SUPublicEDKey ClawbanUpdateRequirement; do
         if plutil -type $one "$info" >/dev/null 2>&1; then [ -n "$(value $one string)" ] && has=$((has + 1)) || wrong "$one has no text"; fi
     done
+    [ -z "$release" ] || [ $has = 4 ] || wrong "a release has to say where its updates come from"
     [ $has = 0 ] || [ $has = 4 ] || wrong "it has only some of SUFeedURL, ClawbanBetaFeedURL, SUPublicEDKey, ClawbanUpdateRequirement"
     # Without this, a release would turn away every update that is signed as it is.
     one="$(value ClawbanUpdateRequirement string)"

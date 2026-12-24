@@ -99,6 +99,29 @@ A bad build is fixed by a newer one:
 If stable copies can't wait for a fix, a release can be withdrawn in favour of an earlier one of this app:
 ["Withdrawing a release"](../rust/docs/releasing-rune.md#withdrawing-a-release).
 
+## The app in blood/, and its switch
+
+`blood/pack/switch` is a file with one word. With `on` in the pushed commit, all of the above is about the app in `blood/`; with anything else it
+is about the one in `rust/`, as described. A PR to `main` turns it on, and merging that one
+publishes a beta at once; another turns it off. The tracks, the label, the two plans, the version and
+`[skip release]` stay as they are. What differs with it on:
+
+- **Check**: `blood/scripts/check.sh --all`, with a Blood that the run fetches into a folder of its own and removes again.
+- **What counts as a change of the app**: what is built from in `blood/`, the switch itself, and another version of Blood (`blood/pack/toolchain.sh`).
+- **Publish beta**: `blood/pack/publish.sh` packs and signs the app from the commit, zips it, unpacks that and checks it again, and uploads last of all.
+  The body of its prerelease says `App: blood`. `appcast.xml` is the feed it reads itself, on both tracks; `beta.json` and `stable.json`
+  offer the same build to copies of the app in `rust/`.
+- **Release to everyone**: `blood/pack/promote.sh`. Nothing is built again, but `appcast.xml` is signed as a whole, so with its new notes it is
+  signed once more. **Releasing therefore needs the update key on the build Mac too.** It releases only a build that says `App: blood`.
+- **Run workflow** uploads nothing and makes an app for development: with an id of its own, the certificate, and an update key made for that run. It
+  doesn't open the real update key or make an app with the installed one's id, so a real beta is the first that has both. `promote.sh` has no dry run.
+
+**Turning it off** publishes nothing by itself: the next change in `rust/` does. As long as the newest build is one from `blood/`, the job refuses to release it
+with the switch off, and says so. Copies of the app in `blood/` stay on what they have: they take only newer builds that their own feed offers.
+
+**A bad build** of this app is mended by publishing a newer one ([as above](#a-bad-release)). It never goes to an older build, neither by itself nor because a
+feed offers one, so don't withdraw a release of it in favour of an earlier one.
+
 ## The runner on the build Mac
 
 - `~/actions-runner-clawban`, name and label `clawban-build-mac`, a LaunchAgent (`./svc.sh status|stop|start` there).

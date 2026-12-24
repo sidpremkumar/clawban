@@ -51,6 +51,8 @@ step map scripts/facts.py map
 step guard scripts/facts_tests.py
 hands() { scripts/measure/usage_tests.py && scripts/drive/play_tests.sh; }
 some hands hands
+publishing() { scripts/pack/workflow_tests.rb && scripts/pack/plan_tests.sh && scripts/pack/publish_tests.sh; }
+! runs pack || step publishing publishing
 some bar scripts/bar_test.sh
 some drain scripts/drain_test.sh
 some frame scripts/frame_test.sh

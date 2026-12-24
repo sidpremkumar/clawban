@@ -13,6 +13,8 @@ to `main` is enough. `gh workflow disable rune-release.yml` stops it.
 - Only push to `main` what you're happy to have on every beta install within the hour.
 - `[skip release]` in a commit message (or a `Release: none` line) keeps that commit from triggering a release, but `scripts/ci-release-plan.sh` sweeps earlier commits since the last tag — for multi-PR epics (such as `feat/rex-runtime`), land staged PRs onto the integration branch first and open **one** consolidated PR to `main` once closing sweeps pass.
 - Don't also run `scripts/rune/publish-update.sh` by hand after pushing; check `gh run list --workflow rune-release.yml -L 3`.
+- `blood/pack/switch` with the word `on` makes all of this about the app in `blood/` instead of `rust/`. Only change it when Sid asks for it. Never run
+  `blood/pack/publish.sh` or `promote.sh` by hand (`docs/releasing.md`, "The app in blood/, and its switch").
 - Never touch `project.yml`'s Apple Development certificate lines or `Sources/Clawban/Services/Clove.swift` (T3-only).
 
 Details (the two tracks, promoting), the runner setup and the keys: `docs/releasing.md` and `rust/docs/releasing-rune.md`. For Rex Runtime architecture and setup, see `docs/rex-runtime.md`.
