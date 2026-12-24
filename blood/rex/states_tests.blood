@@ -74,7 +74,7 @@ test "a link in place of the folder is neither read nor cleared" {
         let linked = files.Folder.open("$home/linked")?
         assert said(linked, w.secrets, AGENT, BLOCK) == .None
         let later = base.Moment.at(std.sys.Clock.wall()).plus(base.Span.days(30))
-        assert if (try clear_old(Places { states: linked.clone(), prompts: w.places.prompts.clone(), logs: w.places.logs.clone(), home: "/" }, later, .None)) is .Err(e) { e.why == .NotAFile } else { false }
+        assert if (try clear_old(Places { states: linked.clone(), prompts: w.places.prompts.clone(), logs: w.places.logs.clone(), home: "/" }, later, .None, [])) is .Err(e) { e.why == .NotAFile } else { false }
         assert if (try forget(w.known, linked, pane())) is .Err(e) { e.why == .NotAFile } else { false }
         assert said(w.states, w.secrets, AGENT, BLOCK).is_some()
         // One that was put there after it was opened. Without asking for it a folder may be a link.
@@ -107,13 +107,16 @@ test "a state file goes with its agent, or after a week, and so does a prompt" {
         assert w.states.load(base.state_file(AGENT, BLOCK), 9)?.is_none() && w.states.load(base.state_file(other, BLOCK), 9)?.is_some()
         for name in ["$other.md", "notes.txt"] { w.places.prompts.save(name, "x")? }
         let now = base.Moment.at(std.sys.Clock.wall())
-        clear_old(w.places, now.plus(base.Span.days(6)), .None)?
+        clear_old(w.places, now.plus(base.Span.days(6)), .None, [])?
         assert w.places.prompts.load("$other.md", 9)?.is_some()
         assert w.states.load(base.state_file(other, BLOCK), 9)?.is_some()
         // From up to the first start here, so it is an older Clawban's.
-        clear_old(w.places, now.plus(base.Span.days(8)), .Some(now.plus(base.Span.days(1))))?
+        clear_old(w.places, now.plus(base.Span.days(8)), .Some(now.plus(base.Span.days(1))), [])?
         assert w.places.prompts.load("$other.md", 9)?.is_some() && w.states.load(base.state_file(other, BLOCK), 9)?.is_some()
-        clear_old(w.places, now.plus(base.Span.days(8)), .Some(now.minus(base.Span.days(1))))?
+        // The boards still name its pane.
+        clear_old(w.places, now.plus(base.Span.days(8)), .None, [data.RexPane { agent_id: base.TextId { text: other.clone() }, ..pane() }])?
+        assert w.places.prompts.load("$other.md", 9)?.is_some() && w.states.load(base.state_file(other, BLOCK), 9)?.is_some()
+        clear_old(w.places, now.plus(base.Span.days(8)), .Some(now.minus(base.Span.days(1))), [pane()])?
         assert w.places.prompts.load("$other.md", 9)?.is_none() && w.places.prompts.load("notes.txt", 9)?.is_some()
         assert w.states.load(base.state_file(other, BLOCK), 9)?.is_none()
     }

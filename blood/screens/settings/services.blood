@@ -103,7 +103,7 @@ fn Screen.press(mut s: Screen, what: Press) {
         }
         .RemoveKey => s.start(.SetSecret { name: data.LINEAR_KEY.clone(), value: .None })
         .KeepGrafana => s.keep_grafana()
-        .ConfirmToken => if s.services.confirms && !s.grafana_busy() {
+        .ConfirmToken => if s.asks_for_token() && !s.grafana_busy() {
             s.services.grafana = .None
             s.start(.ConfirmGrafana { address: s.text(ADDRESS) })
         }
@@ -121,6 +121,9 @@ priv fn Screen.grafana_busy(s: Screen) -> bool { s.services.tries.is_some() || s
 priv fn Screen.can_keep_grafana(s: Screen) -> bool {
     !s.grafana_busy() && base.web_address(s.services.address.value) is .Some(_) && (s.is_token_for(s.services.address.value) || s.services.token.value.trim() != "")
 }
+
+/// Whether the page asks if the kept token belongs to the saved address: not while the field holds another one.
+priv fn Screen.asks_for_token(s: Screen) -> bool { s.services.confirms && s.services.address.value.trim() == s.text(ADDRESS).trim() }
 
 /// Whether the token that is kept may go to this address: only to the one it was entered for, by scheme, host and port. The engine
 /// holds to the same, and says that there is none when the saved address is another one by now.
@@ -279,7 +282,7 @@ fn draw_grafana(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     if s.is_unreadable(.Grafana) { return }
     let kept = s.has_secret(data.GRAFANA_TOKEN)
     let busy = s.grafana_busy()
-    if s.services.confirms {
+    if s.asks_for_token() {
         v.text("confirm", "There is a saved token. It is used only once you confirm that it belongs to ${s.text(ADDRESS)}.", t.words(mut v, .Body, .Text))
         buttons(mut v, "confirms") { mut v => kit.button(mut v, "yes", "Yes, Use It There", kit.ButtonLook { kind: .Primary, busy, disabled: busy }, t, .Press(.ConfirmToken)) }
     }
