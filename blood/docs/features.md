@@ -77,7 +77,7 @@ line here is open**, that is until every line says "merged".
 | Pull requests: the list of all, and the page of one to read | 8 | 6d | merged | 790 / 390 |
 | Pull requests: the files as a tree, their diffs, and the threads on their lines, to read | 8 | 6d | merged | 400 / 140 |
 | Pull requests: text of a diff can be selected and copied | 8 | 6d | not begun | 40 / 15 |
-| Pull requests: the user comments, replies to a thread, and resolves or reopens it | 8 | 6d | being built | LINES |
+| Pull requests: the user comments, replies to a thread, and resolves or reopens it | 8 | 6d | being built | 200 / 140 |
 | Pull requests: the rest of what the user does, a review board's queue with what was viewed, and the chat beside it | 8 | 6d | not begun | 2,600 / 1,730 |
 | In a list, the keys of a picked row that is scrolled out of sight: they don't arrive in the Bridge and the pull requests | 8 | 6f, in the shared `Rows` | being built | – |
 | Refresh in the board's list of pull requests asks GitHub again. Until then it does nothing | 8 | 6a | not begun | 15 / 5 |
