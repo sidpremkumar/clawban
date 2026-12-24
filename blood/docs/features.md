@@ -66,7 +66,7 @@ line here is open**, that is until every line says "merged".
 | The card's page: starting an agent | 8 | 3c | in PR #654 | |
 | The card's page: its sheets for labels, ticket and thread | 8 | 3c | not begun | |
 | The rows to pick a model from, for every screen that asks for one | 8 | 3c | merged | – |
-| The rows to pick a project, a repository, a folder or labels from | 8 | 6g | being built | 59 / 32 for places, 45 / 20 for labels |
+| The rows to pick a project, a repository, a folder or labels from | 8 | 6g, 3c for labels | places merged, labels being built | 45 / 20 for labels |
 | Board settings | 8 | 6g | being built | 1,900 / 600 |
 | The board in the app's window: its cards as the engine has them, and what the user does with them goes to the engine | 8 | 6a | being built | – |
 | The other screens in the app's window: the Bridge, Missions, Settings and a card's page | 8 | 3b | being built: the Bridge and Missions are merged | – |
