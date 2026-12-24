@@ -1,9 +1,13 @@
-/// Real programs, all of them small scripts in a home folder of the test's own. What a script leaves running sleeps for a
-/// day, so it is gone only when it was ended. No test needs a program to be fast: those with a limit wait until it is ready.
+/// Real programs, all of them small scripts in a home folder of the test's own. What a script leaves running ends by itself
+/// after ten minutes, so a run that is cut off leaves nothing for long. A test that waits half
+/// of that says that nobody ended it. No test needs a program to be fast: those with a limit wait until it is ready.
 namespace work
 
 /// More than any Mac takes, since how fast it goes isn't what is tested.
 const PATIENT_MS: u64 = 3_600_000
+/// How long a script's loops and sleeps go on when nobody ends them.
+priv const LIVES_S: u64 = 600
+priv fn is_in_time(began: u64) -> bool needs { std.sys.Clock } { std.sys.Clock.now() - began < LIVES_S / 2 * 1_000 * MS }
 
 priv bundle Tests = { std.sys.Host, std.os.Libc, Sys, Walk }
 
@@ -25,9 +29,9 @@ fn Home.close(move h: Home) needs { std.sys.Fs } {
     std.r#test.TempDir.close_quiet(move dir)
 }
 
-/// A Mac with that home, where `rex` is a script with this body that starts in the home folder.
-priv fn mac(home: str, body: str) -> Mac needs { std.sys.Fs, std.os.Libc, Sys } fails { std.sys.IoError, std.os.Errno } {
-    script("$home/.local/bin", "rex", 493, "cd \"$home\"\n$body")?
+/// A Mac with that home, where `rex` is a script with this body that starts in the home folder. Its loops go on while they are `alive`.
+priv fn mac(home: str, body: str, lives_s: u64 = LIVES_S) -> Mac needs { std.sys.Fs, std.os.Libc, Sys } fails { std.sys.IoError, std.os.Errno } {
+    script("$home/.local/bin", "rex", 493, "cd \"$home\"\nalive() { [ $$SECONDS -lt $lives_s ]; }\n$body")?
     let env: Map<str, str> = Map.new()
     env.insert("HOME", home.clone())
     env.insert("PATH", "/bin:/usr/bin")
@@ -53,7 +57,11 @@ priv fn failure<T>(got: Result<T, outside.Failed>) -> outside.Failed { if got is
 /// Waits until the process whose id is in the file is gone. One that isn't our child is reaped by launchd soon after.
 priv fn wait_until_gone(file: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, std.Overflow } {
     let pid = std.num.parse_u64(std.sys.Fs.read_text(file)?.trim())?
-    while (try std.sys.Process.kill(pid, 0)).is_ok() { std.sys.Clock.sleep(std.time.millis(10)) }
+    let began = std.sys.Clock.now()
+    while (try std.sys.Process.kill(pid, 0)).is_ok() {
+        assert is_in_time(began)
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
 }
 
 priv fn is_written(file: str) -> bool needs { std.sys.Fs } { (std.sys.Fs.read(file) ?? []).len() > 0 }
@@ -81,11 +89,12 @@ priv fn timed_out(ready: str, reads: bool = true, what: outside.Run = rex([])) -
 }
 
 /// All lines a program says, and how it ended. It is stopped after the line `last`.
-priv fn followed() -> (Vec<str>, str) needs { outside.Programs } fails { outside.Failed } {
+priv fn followed() -> (Vec<str>, str) needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
     let id = outside.Programs.follow(rex([]))?
     let lines: Vec<str> = []
+    let began = std.sys.Clock.now()
     loop {
-        let line = outside.Programs.next_line(id, PATIENT_MS) catch { e => return (lines, e.why.clone()) }
+        let line = outside.Programs.next_line(id, PATIENT_MS) catch { e => return (lines, if is_in_time(began) { e.why.clone() } else { "Nobody ended it." }) }
         let .Some(text) = line else { continue }
         lines.push(text.clone())
         if text == "last" { outside.Programs.stop(id) }
@@ -94,7 +103,9 @@ priv fn followed() -> (Vec<str>, str) needs { outside.Programs } fails { outside
 
 const STOPPED: str = "That program was stopped."
 /// Starts a process that ignores being asked to end, then writes its id and the shell's own.
-const WITH_A_STUBBORN_CHILD: str = r#"(trap '' TERM; while :; do sleep 0.05; done) & echo $! > child; echo $$ > parent"#
+const WITH_A_STUBBORN_CHILD: str = r#"(trap '' TERM; while alive; do sleep 0.05; done) & echo $! > child; echo $$ > parent"#
+/// One that also ignores that nobody listens any more, and says `last` every GAP seconds.
+const WITH_A_TALKING_CHILD: str = r#"(trap '' TERM PIPE; while alive && [ ! -s parent ]; do sleep 0.01; done; while alive; do echo last; sleep GAP; done) & echo $! > child; echo $$ > parent"#
 
 test "a program is trusted only where nobody else could have put or changed it" {
     provide { Tests } {
@@ -273,7 +284,7 @@ test "at its limit a program ends with all it started, and its last line is in t
         let h = Home.new()?
         defer Home.close(move h)
         let home = h.path.clone()
-        provide { ThisMac(mac(home, "echo first; echo 'the last'; $WITH_A_STUBBORN_CHILD; exec sleep 86400")?, h.state) } {
+        provide { ThisMac(mac(home, "echo first; echo 'the last'; $WITH_A_STUBBORN_CHILD; exec sleep 600")?, h.state) } {
             let why = timed_out("$home/parent")
             assert why.fault is .TimedOut
             std.test.assert_eq("said", why.why, "rex took too long and was ended.")
@@ -285,7 +296,7 @@ test "at its limit a program ends with all it started, and its last line is in t
             let unsure = timed_out("$home/parent", false)
             assert unsure.why == "rex took too long and was ended. Clawban doesn't know whether it did what it was asked to."
             // A command of the user's own shows more of what it said.
-            let theirs = timed_out("$home/late", true, outside.Run { tool: "zsh", args: ["-lc", "echo one; echo; echo two; echo three >&2; echo > ~/late; exec sleep 86400"] })
+            let theirs = timed_out("$home/late", true, outside.Run { tool: "zsh", args: ["-lc", "echo one; echo; echo two; echo three >&2; echo > ~/late; exec sleep 600"] })
             assert theirs.fault is .TimedOut && theirs.quoted == "one\ntwo\nthree"
         }
     }
@@ -297,7 +308,7 @@ test "the last words of a program that was ended are read from both streams, how
         for (body, output) in [("echo out; echo why >&2", "out\n"), ("echo why >&2; set -m; yes >&1 2>/dev/null & echo $! > child", "")] {
             let h = Home.new()?
             defer Home.close(move h)
-            let id = start(mac(h.path, "$body; echo > ready; exec sleep 86400")?, rex([]), false)?
+            let id = start(mac(h.path, "$body; echo > ready; exec sleep 600")?, rex([]), false)?
             while !is_written("${h.path}/ready") { std.sys.Clock.sleep(std.time.millis(5)) }
             Sys.end(id, 0)
             let (said, errors) = (std.bytes.Bytes.new(), std.bytes.Bytes.new())
@@ -316,7 +327,7 @@ test "the two streams are read in turn, an exit is told of at once, and the one 
     provide { Tests } {
         let h = Home.new()?
         defer Home.close(move h)
-        let id = start(mac(h.path, "echo 0123456789; echo why >&2; echo > ready; exec sleep 86400")?, rex([]), false)?
+        let id = start(mac(h.path, "echo 0123456789; echo why >&2; echo > ready; exec sleep 600")?, rex([]), false)?
         defer Sys.forget(id)
         while !is_written("${h.path}/ready") { std.sys.Clock.sleep(std.time.millis(5)) }
         // Two bytes at a time, so each has more to say at the next look.
@@ -366,11 +377,11 @@ test "a program that ignores being asked is ended, and one that has closed its s
     provide { Tests } {
         let h = Home.new()?
         defer Home.close(move h)
-        provide { ThisMac(mac(h.path, r#"trap '' TERM; echo $$ > pid; while :; do :; done"#)?, h.state) } {
+        provide { ThisMac(mac(h.path, r#"trap '' TERM; echo $$ > pid; while alive; do :; done"#)?, h.state) } {
             assert timed_out("${h.path}/pid").fault is .TimedOut
             wait_until_gone("${h.path}/pid")?
         }
-        provide { ThisMac(mac(h.path, r#"echo $$ > pid; exec >&- 2>&-; sleep 0.5; echo > late; exec sleep 86400"#)?, h.state) } {
+        provide { ThisMac(mac(h.path, r#"echo $$ > pid; exec >&- 2>&-; sleep 0.5; echo > late; exec sleep 600"#)?, h.state) } {
             assert timed_out("${h.path}/late").fault is .TimedOut
             wait_until_gone("${h.path}/pid")?
         }
@@ -381,7 +392,7 @@ test "what a program started gets time to tidy up too" {
     provide { Tests } {
         let h = Home.new()?
         defer Home.close(move h)
-        let mac = mac(h.path, "(trap 'sleep 0.3; echo > tidied; exit' TERM; echo up > ready; while :; do sleep 0.05; done) &\nexec sleep 86400")?
+        let mac = mac(h.path, "(trap 'sleep 0.3; echo > tidied; exit' TERM; echo up > ready; while alive; do sleep 0.05; done) &\nexec sleep 600")?
         // It is over as soon as the child is.
         mac.grace_ms = PATIENT_MS
         provide { ThisMac(mac, h.state) } {
@@ -394,7 +405,7 @@ test "a child that is left behind doesn't hold up the result, and goes on" {
     provide { Tests } {
         let h = Home.new()?
         defer Home.close(move h)
-        provide { ThisMac(mac(h.path, r#"sleep 86400 & echo $! > child; echo done"#)?, h.state) } {
+        provide { ThisMac(mac(h.path, r#"sleep 600 & echo $! > child; echo done"#)?, h.state) } {
             assert outside.Programs.run(rex([]))?.output == "done\n"
             let child = std.num.parse_u64(std.sys.Fs.read_text("${h.path}/child")?.trim())?
             // It is ours to end: this fails when it is gone already.
@@ -448,10 +459,10 @@ test "lines come whole and in turn, those that are too long are dropped, and the
             (r#"printf 'on'; printf 'e\n\ntwo\n12345678901\n1234567890\nunfinished'; exit 3"#, "one two 1234567890 unfinished", "rex ended with status 3.")
             (r#"printf 'one\nend'"#, "one end", "rex ended with status 0.")
             // A child still holds the stream.
-            (r#"sleep 86400 & echo $! > child; printf 'one\nend'"#, "one end", "rex ended with status 0.")
+            (r#"sleep 600 & echo $! > child; printf 'one\nend'"#, "one end", "rex ended with status 0.")
             (r#"printf 'one\n12345678901'"#, "one", "rex ended with status 0.")
             // Closed before it exits: it gets the time to.
-            (r#"sleep 86400 >/dev/null & echo $! > child; echo one; exec >&-; sleep 0.1; exit 3"#, "one", "rex ended with status 3.")
+            (r#"sleep 600 >/dev/null & echo $! > child; echo one; exec >&-; sleep 0.1; exit 3"#, "one", "rex ended with status 3.")
         ] {
             let mac = mac(h.path, body)?
             mac.longest_line = long.len() - 1
@@ -465,14 +476,26 @@ test "lines come whole and in turn, those that are too long are dropped, and the
     }
 }
 
+test "what a run that is cut off leaves behind ends by itself" {
+    provide { Tests } {
+        for body in [WITH_A_STUBBORN_CHILD, WITH_A_TALKING_CHILD.replace("GAP", "0.05")] {
+            let h = Home.new()?
+            defer Home.close(move h)
+            // The program is over, and nobody ends its child.
+            provide { ThisMac(mac(h.path, body, 1)?, h.state) } { let _ = outside.Programs.run(rex([]))? }
+            wait_until_gone("${h.path}/child")?
+        }
+    }
+}
+
 test "stopping a program that is followed ends all it started, also when it has exited or ignores it" {
     provide { Tests } {
-        let stubborn = r#"trap '' TERM; echo $$ > parent; echo $$ > child; echo last; while :; do sleep 0.05; done"#
-        let bodies: Vec<str> = ["$WITH_A_STUBBORN_CHILD; echo last; exec sleep 86400", move stubborn]
+        let stubborn = r#"trap '' TERM; echo $$ > parent; echo $$ > child; echo last; while alive; do sleep 0.05; done"#
+        // The third ends by itself, and its child never says a word: nobody stops it, and the child goes all the same.
+        let bodies: Vec<str> = ["$WITH_A_STUBBORN_CHILD; echo last; exec sleep 600", move stubborn, WITH_A_STUBBORN_CHILD.clone()]
         // It exits at once and leaves a child that goes on talking, so the stop comes before and after the exit was seen.
         for gap in ["0.01", "0.04", "0.06"] {
-            let child = r#"(trap '' TERM PIPE; while [ ! -s parent ]; do sleep 0.01; done; while :; do echo last; sleep GAP; done) & echo $! > child; echo $$ > parent"#
-            bodies.push(child.replace("GAP", gap))
+            bodies.push(WITH_A_TALKING_CHILD.replace("GAP", gap))
         }
         for body in bodies {
             let h = Home.new()?
@@ -481,7 +504,7 @@ test "stopping a program that is followed ends all it started, also when it has 
             provide { ThisMac(mac(home, body)?, h.state) } {
                 let (said, why) = followed()?
                 // On a busy Mac such a child can be so late that the program has ended before its first word.
-                if body.contains("PIPE") && said.is_empty() { assert why == "rex ended with status 0." } else { assert said == ["last"] && why == STOPPED }
+                if body == WITH_A_STUBBORN_CHILD || body.contains("PIPE") && said.is_empty() { assert said.is_empty() && why == "rex ended with status 0." } else { assert said == ["last"] && why == STOPPED }
                 wait_until_gone("$home/parent")?
                 wait_until_gone("$home/child")?
             }
@@ -493,7 +516,7 @@ test "waiting for a line ends in time, and at once when the program is stopped o
     provide { Tests } {
         let h = Home.new()?
         defer Home.close(move h)
-        provide { ThisMac(mac(h.path, r#"echo $$ > pid; echo up; exec sleep 86400"#)?, h.state), std.tasks.PoolTasks } {
+        provide { ThisMac(mac(h.path, r#"echo $$ > pid; echo up; exec sleep 600"#)?, h.state), std.tasks.PoolTasks } {
             let id = outside.Programs.follow(rex([]))?
             assert outside.Programs.next_line(id, PATIENT_MS)? == .Some("up")
             assert outside.Programs.next_line(id, 0)?.is_none() && outside.Programs.next_line(id, 20)?.is_none()

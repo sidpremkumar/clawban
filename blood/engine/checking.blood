@@ -10,7 +10,7 @@ namespace engine
 /// `grafana_for` is the address that Grafana's token was entered for.
 pub struct SetUp {
     pub answer: data.Answer, pub services: Vec<data.ServiceRow> = [], pub ready: Option<Map<str, bool>> = .None, pub grafana_for: Option<str> = .None, pub only_rex: Option<bool> = .None
-    pub hooks: Vec<data.HookRow> = [], pub tools: Vec<data.ToolsRow> = [], pub repo: Option<data.LocalRepo> = .None
+    pub hooks: Vec<data.HookRow> = [], pub tools: Vec<data.ToolsRow> = [], pub repo: Option<data.LocalRepo> = .None, pub needs: Vec<data.NeedRow> = []
     /// By the path of a repository in the settings, whether it is set up for Clove. One that can't be read now isn't here.
     pub clove: Map<str, bool> = Map.new()
 }
@@ -56,10 +56,15 @@ fn set_up(what: data.AppCommand, grafana: str, repos: Vec<str>, signing_in: Shar
             outside.Accounts.connect_t3()?
             SetUp { answer: told_of(["Connected to T3 Code."]), services: [outside.Accounts.stands(.T3)], ready: ready(), grafana_for: grafana_for() }
         }
-        .Recheck => SetUp {
-            answer: told_of([]), services: [outside.Accounts.stands(one) for one in [data.Service.T3, .Rex, .Linear, .Grafana]], ready: ready(), grafana_for: grafana_for(), only_rex: .Some(outside.Accounts.is_here(.Rex) && !outside.Accounts.is_here(.T3))
-            hooks: [hook_row(cli) for cli in CLIS], tools: [tools_row(cli) for cli in CLIS]
-            clove: in_clove(repos)
+        .Recheck => {
+            let needs: outside.Needs = outside.Accounts.needs()
+            let services: Vec<data.ServiceRow> = [outside.Accounts.stands(one) for one in [data.Service.T3, .Linear, .Grafana]]
+            services.push(needs.rex.clone())
+            SetUp {
+                answer: told_of([]), services, needs: needs.rows.clone(), ready: ready(), grafana_for: grafana_for(), only_rex: .Some(outside.Accounts.is_here(.Rex) && !outside.Accounts.is_here(.T3))
+                hooks: [hook_row(cli) for cli in data.CLIS], tools: [tools_row(cli) for cli in data.CLIS]
+                clove: in_clove(repos)
+            }
         }
         .Tools { cli, on } => {
             outside.AgentTools.set_tools(cli, on)?
@@ -74,8 +79,6 @@ fn set_up(what: data.AppCommand, grafana: str, repos: Vec<str>, signing_in: Shar
         _ => fail outside.Failed { fault: .NotReady, why: NOT_YET }
     }
 }
-
-const CLIS: [data.RexCli; 3] = [.Claude, .Codex, .Agy]
 
 priv fn in_clove(repos: Vec<str>) -> Map<str, bool> needs { outside.Repos } {
     let out: Map<str, bool> = Map.new()
@@ -93,9 +96,10 @@ priv fn hook_row(cli: data.RexCli) -> data.HookRow needs { outside.RexHooks } {
 priv fn not_that(why: str) -> outside.Failed { outside.Failed { fault: .Refused, why: why.clone() } }
 priv fn told_of(notes: Vec<str>) -> data.Answer { data.Answer { made: [], notes: notes.clone() } }
 
-/// Which secrets there are. `.None` while the file can't be read: then the services say so.
-priv fn ready() -> Option<Map<str, bool>> needs { outside.Secrets } {
+/// Which secrets there are, and whether T3 Code is. `.None` while the file can't be read: then the services say so.
+priv fn ready() -> Option<Map<str, bool>> needs { outside.Secrets, outside.Accounts } {
     let out: Map<str, bool> = Map.new()
+    out.insert(data.T3_APP.clone(), outside.Accounts.is_here(.T3))
     for name in SECRETS { out.insert(name.clone(), ((try outside.Secrets.get(name)).ok()?).is_some()) }
     .Some(out)
 }

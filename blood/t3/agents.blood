@@ -46,6 +46,7 @@ pub layer T3(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mute
     fn threads(project: Option<base.TextId<base.of.Project>>, runtime: Option<data.Runtime>) -> Vec<data.Thread> fails { outside.Failed } {
         with_db(state, folder) { mut db => try db.threads(project) } catch { why => fail quietly(secrets, why) }
     }
+    fn at_work() -> Vec<outside.AtWork> fails { outside.Failed } { with_db(state, folder) { mut db => try db.at_work() } catch { why => fail quietly(secrets, why) } }
     fn said(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Typed>> fails { outside.Failed } {
         with_db(state, folder) { mut db => try db.said(threads) { text => masked(secrets, text) } } catch { why => fail quietly(secrets, why) }
     }

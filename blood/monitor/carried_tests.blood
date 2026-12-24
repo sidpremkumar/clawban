@@ -139,6 +139,32 @@ test "a pull request that appears on a thread is labelled once, and one that cam
     }
 }
 
+/// Its board labels with "agent", and `u/6` has labels already.
+priv fn wants(agent: data.Agent, own: Option<Vec<str>>) -> data.Workspace {
+    let w: data.Workspace = in_done([agent.clone()])
+    w.cards[0].value.labelled_prs = ["U/6"]
+    w.cards[0].value.pr_label_override = own.clone()
+    w
+}
+
+test "a card's own labels, once they change, go to its open pull requests that never got any" {
+    let agent: data.Agent = with_pull(with_pull(with_pull(an_agent("t-1", .Running), 6, .Open), 7, .Open), 8, .Merged)
+    let known: outside.Known = outside.Known { agents: [agent.clone()], pulls: [a_pull(6, .Open, .Passing), a_pull(7, .Open, .Passing), a_pull(8, .Merged, .Passing)] }
+    // What the card has at first and after ten seconds, how the first tries end, and when 7 gets which labels.
+    let cases: Vec<(Option<Vec<str>>, Option<Vec<str>>, Vec<Option<outside.Failed>>, Vec<(i64, str)>)> = [
+        (.None, .Some(["mine"]), [], [(10, "mine")]), (.Some(["mine"]), .None, [], [(10, "agent")]), (.Some(["mine"]), .Some(["mine"]), [], [])
+        (.None, .Some([]), [], []), (.None, .Some(["mine"]), [failed(.Unreachable, "")], [(10, "mine"), (30, "other")])
+    ]
+    for (first, then, ends, gets) in cases {
+        let night: Night = Night { boards: wants(agent, first), ends_s: 900, ends: ends.clone(), later: [(10, wants(agent, then), changed()), (20, wants(agent, then), changed())] }
+        // Changed again while the next try waits: it goes at once, with those of now, and not a second time.
+        if !ends.is_empty() { night.later.push((30, wants(agent, .Some(["other"])), changed())) }
+        let m: Morning = provide { std.sys.Clock.Test } { sleep_through(night, known.clone(), true) }
+        let wanted: Vec<(i64, data.Command)> = [(when, data.Command.Pull(.Act { pull: "u/7", act: .Labels { add: [name.clone()], remove: [] } })) for (when, name) in gets]
+        assert m.carried == wanted
+    }
+}
+
 test "the user has a board's open pull requests labelled again, whether they had their labels or not" {
     let agent: data.Agent = with_pull(with_pull(an_agent("t-1", .Completed), 6, .Merged), 7, .Open)
     // Not in Done, or it would be settled first.
@@ -169,16 +195,6 @@ test "a pull request is labelled once GitHub was read, and never when it is over
         let night: Night = Night { boards: in_done([before.clone()]), ends_s: 60, later: [(10, in_done([after.clone()]), changed())] }
         provide { std.sys.Clock.Test } { assert sleep_through(night, outside.Known { agents: [after.clone()], pulls: pulls.clone() }, true).carried.len() == times }
     }
-}
-
-test "a card's labels are its own, or the board's and its own together" {
-    let w: data.Workspace = in_done([an_agent("t-1", .Running)])
-    let (card, board): (data.Card, data.Board) = (w.cards[0].value.clone(), w.boards[0].value.clone())
-    board.pr_labels = ["bug, Agent", "agent"]
-    card.pr_labels = ["BUG", " mine "]
-    assert labels_for(card, board) == ["bug", "Agent", "mine"]
-    card.pr_label_override = .Some(["only"])
-    assert labels_for(card, board) == ["only"]
 }
 
 test "what is known of a card outlives its deletion for a while, as that may be undone, and then goes" {

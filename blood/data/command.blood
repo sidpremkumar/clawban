@@ -39,7 +39,7 @@ pub fn Command.takes_long(command: Command) -> bool {
     match command {
         .Agent(what) => match what {
             .Start { .. } | .QuickTask { .. } | .Send { .. } => true
-            .ResetLoop { .. } | .Unsend { .. } | .Push { .. } | .Answer { .. } | .Stop { .. } | .SetModel { .. } | .Rename { .. } | .Settle { .. } | .Detach { .. } | .Import { .. } => false
+            .ResetLoop { .. } | .Unsend { .. } | .Push { .. } | .Answer { .. } | .Stop { .. } | .Show { .. } | .SetModel { .. } | .Rename { .. } | .Settle { .. } | .Detach { .. } | .Import { .. } => false
         }
         .Crew(what) => match what {
             .Start { .. } | .Replace { .. } => true
@@ -54,8 +54,8 @@ pub fn Command.takes_long(command: Command) -> bool {
             .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck | .ConnectT3 | .AddRepo { .. } | .FindSetting { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } => true
             .Set { .. } | .Look { .. } | .Open { .. } => false
         }
-        // A project in Linear, or an icon from the web.
-        .Board(what) => what.asks_first()
+        // A project in Linear, an icon from the web, or worktrees.
+        .Board(what) => what is .Sweep { .. } || what.asks_first()
         // The sync makes a ticket later, and the card shows it.
         .Card(_) | .Mission(_) | .Inbox(_) | .Pull(_) | .Noticed(_) => false
     }
@@ -84,9 +84,15 @@ pub fn Command.takes_long(command: Command) -> bool {
     Review { board: base.Id<base.of.Board>, edit: ReviewEdit }
     /// Reads Linear now instead of at the next turn, or puts the board's labels on all its open pull requests, also on those that had them.
     Sync { board: base.Id<base.of.Board> }, LabelPulls { board: base.Id<base.of.Board> }
+    /// Takes these worktrees of the board's repository away, one after the other, each only when nothing would be lost. The user's alone,
+    /// who ticked each. The answer has `swept`.
+    Sweep { board: base.Id<base.of.Board>, picks: Vec<SweepPick> }
     AddSection { name: str }, RenameSection { section: base.Id<base.of.Section>, name: str }
     MoveSection { section: base.Id<base.of.Section>, before: Option<base.Id<base.of.Section>> }, DeleteSection { section: base.Id<base.of.Section> }
 }
+
+/// `ignored` and the paths of `made_again` are what the row had there when the user said yes to it. With any other in the worktree it stays.
+@derive(std.Json, Eq) pub struct SweepPick { pub path: str, pub ignored: Vec<str> = [], pub made_again: Vec<str> = [] }
 
 @derive(std.Json, Eq) pub struct NewProject { pub name: str, pub text: Option<str> = .None }
 
@@ -198,10 +204,11 @@ pub struct CardDraft {
 
 @derive(std.Json, Eq) pub enum AgentCommand {
     Start { card: base.Id<base.of.Card>, how: Start }
-    /// A card with an agent at once.
-    QuickTask { board: base.Id<base.of.Board>, column: Option<base.Id<base.of.Column>>, ticket: Option<bool>, hands_off: bool, how: Start }
+    /// A card with an agent at once. `edits` are set on it before that: a `T3` or a `Rex` as its place, else it is its board's, and its
+    /// `PrLabels`. The rules take no others. `card` is a new id for it, so that asking twice makes one card; only the app may give it.
+    QuickTask { board: base.Id<base.of.Board>, column: Option<base.Id<base.of.Column>>, ticket: Option<bool>, hands_off: bool, how: Start, @std.Json(omit_empty: true) edits: Vec<CardEdit> = [], @std.Json(omit_empty: true) card: Option<base.Id<base.of.Card>> = .None }
     /// With `reset_loop` it also goes to the agent of a card whose loop is paused, and lets it go on. The engine reports
-    /// that once the message got through. `pictures` are paths of files that the user pasted; only the app may send any.
+    /// that once the message got through. `pictures` are names of what the user pasted; only the app may send any.
     Send { thread: base.TextId<base.of.Thread>, text: str, deliver: Deliver, reset_loop: bool = false, pictures: Vec<str> = [] }
     /// The user's button on the card: what failed counts no more. Nothing is sent.
     ResetLoop { card: base.Id<base.of.Card> }
@@ -211,6 +218,8 @@ pub struct CardDraft {
     Push { thread: base.TextId<base.of.Thread>, message: str, deliver: Deliver }
     Answer { thread: base.TextId<base.of.Thread>, request: str, picked: Vec<str>, text: Option<str> }
     Stop { thread: base.TextId<base.of.Thread> }
+    /// Brings the agent up in its own app. Only the user may.
+    Show { thread: base.TextId<base.of.Thread> }
     SetModel { thread: base.TextId<base.of.Thread>, model: T3Model, options: Vec<ModelOption> = [] }
     /// The title of a thread in T3 Code. With `.None` T3 makes one up.
     Rename { thread: base.TextId<base.of.Thread>, title: Option<str> }
@@ -371,6 +380,19 @@ pub const INSTRUCTIONS: u32 = 28
     Cards { mission: base.Id<base.of.Mission>, add: Vec<base.Id<base.of.Card>>, remove: Vec<base.Id<base.of.Card>> }
     /// One tool call that does several things: all of them, in this order, or none. None of them is a `Together`.
     Together(Vec<MissionCommand>)
+}
+
+/// The mission it is about. One that isn't there yet has no id, and `Together` may be about several.
+pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mission>> {
+    match what {
+        .Propose { .. } | .ShowLive { .. } | .Together(_) => .None
+        .Plan { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Answer { mission, .. } => .Some(mission)
+        .Continue { mission, .. } | .ResolveAmendment { mission, .. } | .Rerun { mission } | .FinishAnyway { mission } => .Some(mission)
+        .Cancel { mission, .. } | .SyncToLinear { mission, .. } | .Edit { mission, .. } | .Ask { mission, .. } => .Some(mission)
+        .Submit { mission, .. } | .RequestReview { mission } | .Review { mission, .. } | .Prove { mission, .. } => .Some(mission)
+        .Amend { mission, .. } | .Escaped { mission, .. } | .RequestChecks { mission, .. } | .Check { mission, .. } => .Some(mission)
+        .Cards { mission, .. } => .Some(mission)
+    }
 }
 
 /// A stage as a plan may bring it. Its card, proof, times and Continue are the rules' to set, so there is no room for them.

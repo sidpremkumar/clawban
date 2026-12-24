@@ -16,8 +16,19 @@ fn read_link(url: str) -> Option<kit.text.AppLink> {
     kit.text.AppLink.parse(if std.text.eq_ignore_ascii_case(text[..start], DEV) { "clawban://${text[start..]}" } else { text })
 }
 
-/// A link that the user pressed. The one place from which a web address leaves for the browser: never for a link that macOS hands over.
-fn Window.press_link(mut w: Window, url: str) { if base.is_web(url) { w.chats.asks.push(.OpenWeb { url: url.clone() }) } else { let _ = w.follow(url) } }
+/// A link that the user pressed. Never for a link that macOS hands over.
+fn Window.press_link(mut w: Window, url: str) { if base.is_web(url) { w.open_web(url) } else { let _ = w.follow(url) } }
+
+/// An address that the data has. Nothing but a web address opens.
+fn Window.open_web(mut w: Window, url: str) { if base.is_web(url) { w.chats.asks.push(.OpenWeb { url: url.clone() }) } }
+
+/// Where the user goes from here on, or `.None` for somewhere by hand. Whatever they were on their way to before is over.
+fn Window.heads(mut w: Window, to: Option<Goal>, part: Option<Part> = .None, mission: Option<(base.Id<base.of.Board>, base.Id<base.of.Mission>)> = .None) {
+    w.goal = to
+    w.part = part
+    w.missions.goal = mission
+    w.cards.find = .None
+}
 
 /// False for what is no link to a place in Clawban.
 fn Window.follow(mut w: Window, url: str) -> bool {
@@ -27,15 +38,14 @@ fn Window.follow(mut w: Window, url: str) -> bool {
         .Card | .AgentChat => base.Id.parse<base.of.Card>(link.id).map({ move id => Goal.Card(id) })
         .Mission => .Some(.Mission)
     }
-    w.goal = goal
-    w.part = match link.place { .Captain => .Some(.Tab(.Chat)), .Inbox => .Some(.Tab(.Inbox)), .AgentChat => if goal is .Some(.Card(id)) { .Some(.Agent(id)) } else { .None }, _ => .None }
+    w.heads(goal, match link.place { .Captain => .Some(.Tab(.Chat)), .Inbox => .Some(.Tab(.Inbox)), .AgentChat => if goal is .Some(.Card(id)) { .Some(.Agent(id)) } else { .None }, _ => .None })
     goal is .Some(_)
 }
 
 /// The same for a place that a notification has. One about a coordinator's chat or the inbox opens the panel there.
 fn Window.go(mut w: Window, to: Opens) {
-    w.goal = match to { Opens { at: .Some(.Board(id) | .Inbox(id)), .. } | Opens { board: .Some(id), .. } => .Some(.Board(id)), Opens { at: .Some(.Card(id)), .. } => .Some(.Card(id)), _ => .None }
-    w.part = match to.at { .Some(.Inbox(_)) => .Some(.Tab(.Inbox)), .Some(.Thread(_)) => .Some(.Tab(.Chat)), _ => .None }
+    let goal: Option<Goal> = match to { Opens { at: .Some(.Board(id) | .Inbox(id)), .. } | Opens { board: .Some(id), .. } => .Some(.Board(id)), Opens { at: .Some(.Card(id)), .. } => .Some(.Card(id)), _ => .None }
+    w.heads(goal, match to.at { .Some(.Inbox(_)) => .Some(.Tab(.Inbox)), .Some(.Thread(_)) => .Some(.Tab(.Chat)), _ => .None })
 }
 
 /// After each message. Goes where a link leads once that is known, and stays where it is when that is gone, with a word about it. Then the
@@ -53,7 +63,10 @@ fn Window.arrive(mut w: Window) -> Option<kit.Toast> {
             w.side.on = .Board(id)
             w.panel_comes(.Some(id))
             match std.mem.replace(mut w.part, .None) { .Some(.Tab(tab)) => w.panel.open(tab), .Some(.Agent(card)) => w.panel.open_agent(card), .None => {} }
-        } else { says = .Some(kit.Toast { mood: .Info, title: "That is gone.", key: "link" }) }
+        } else {
+            w.heads(.None)
+            says = .Some(kit.Toast { mood: .Info, title: "That is gone.", key: "link" })
+        }
     }
     if !(w.side.on is .Nothing) { w.been.visit(w.side.on) }
     w.side.can_back = w.been.can_back()
@@ -61,11 +74,11 @@ fn Window.arrive(mut w: Window) -> Option<kit.Toast> {
     says
 }
 
-priv fn Window.has(w: Window, id: base.Id<base.of.Board>) -> bool { w.boards.boards.view_of().any({ b => b.id == id }) }
+fn Window.has(w: Window, id: base.Id<base.of.Board>) -> bool { w.boards.boards.view_of().any({ b => b.id == id }) }
 
 /// Back or Forward, past boards that are gone.
 fn Window.step(mut w: Window, back: bool) {
-    w.goal = .None
+    w.heads(.None)
     let boards = w.boards.boards.clone()
     let to = w.been.step(back, { on => if on is .Board(id) && !boards.view_of().any({ b => b.id == id }) { .None } else { .Some(on) } })
     if to is .Some(on) { w.side.on = on }

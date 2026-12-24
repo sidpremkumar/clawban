@@ -1,0 +1,79 @@
+namespace t3
+
+/// A database with only what `sql` writes.
+priv fn holding(folder: str, sql: str) -> Db needs { std.sys.Fs, Writer, std.test.Asserts } fails { std.sys.IoError, std.Malformed } {
+    Db.at(made(folder, "${sample(false)?}INSERT INTO projection_projects (project_id, title, workspace_root, updated_at) VALUES ('p', 'Garden', '/work/garden', ''); $sql")?)
+}
+
+/// Who is at work once `sql` was written into an empty database, by title and folder.
+priv fn busy(sql: str) -> Vec<(str, str)> needs { std.sys.Fs, std.sys.Env, Sqlite, Writer, std.test.Asserts } fails { outside.Failed, std.sys.IoError, std.Malformed } {
+    let home = std.r#test.TempDir.with_prefix("t3-")?
+    defer std.r#test.TempDir.close(move home)?
+    let db = holding(home.path(), sql)?
+    defer db.close()
+    [(one.title.clone(), one.folder.clone()) for one in db.at_work()?]
+}
+
+/// A thread of the project, named after its id, with `more` in its record.
+priv fn row(id: str, more: str = "", archived: bool = false, deleted: bool = false) -> str {
+    let day = "'2026-12-07T17:00:00.000Z'"
+    "INSERT INTO orchestration_v2_projection_threads (thread_id, project_id, archived_at, deleted_at, payload_json) VALUES ('$id', 'p', ${if archived { day } else { "NULL" }}, ${if deleted { day } else { "NULL" }}, '{\"title\":\"$id\"$more}');"
+}
+priv fn run(thread: str, status: str = "running") -> str { "INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, ordinal, status, payload_json) VALUES ('r-$thread', '$thread', 1, '$status', '{}');" }
+priv fn in_tree(path: str) -> str { ",\"worktreePath\":\"$path\"" }
+priv fn under(parent: str) -> str { ",\"lineage\":{\"relationshipToParent\":\"subagent\",\"parentThreadId\":\"$parent\"}" }
+
+test "a subagent is at work in its own worktree, and without one where the thread that started it is" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        assert busy("${row("a", in_tree("/work/a"))}${row("b", "${in_tree("/work/b")}${under("a")}")}${run("b")}")? == [("b", "/work/b")]
+        assert busy("${row("a", in_tree("/work/a"))}${row("b", under("a"))}${row("c", under("b"))}${run("c")}")? == [("c", "/work/a")]
+        // The one above it is deleted, isn't there, or is the thread itself.
+        assert busy("${row("a", in_tree("/work/a"), false, true)}${row("b", under("a"))}${run("b")}")? == [("b", "/work/a")]
+        assert busy("${row("b", under("a"))}${run("b")}")? == [("b", "")] && busy("${row("b", under("b"))}${run("b")}")? == [("b", "")]
+        // What a thread says of its subagents counts for the thread.
+        let says = "INSERT INTO orchestration_v2_projection_subagents VALUES ('1', 'a', 'running', '2026-12-07T04:00:00.000Z', '2026-12-07T04:05:00.000Z', '{}');"
+        assert busy("${row("a", in_tree("/work/a"))}$says")? == [("a", "/work/a")] && busy("${row("a")}${says.replace("running", "completed")}")?.is_empty()
+    }
+}
+
+test "an archived thread is at work as any other, and a deleted one isn't" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        assert busy("${row("a", in_tree("/work/a"), true)}${run("a")}")? == [("a", "/work/a")] && busy("${row("a", in_tree("/work/a"), false, true)}${run("a")}")?.is_empty()
+        // Without a worktree it is in its project's folder. A word for a run that nobody knows is no end.
+        for status in ["running", "queued", "waiting", "starting", "resting"] { assert busy("${row("a")}${run("a", status)}")? == [("a", "/work/garden")] }
+        for status in ["completed", "failed", "interrupted", "cancelled", "rolled_back"] { assert busy("${row("a")}${run("a", status)}")?.is_empty() }
+    }
+}
+
+test "an open request keeps a thread at work though its run is over, and so does a task behind it" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let done = "${row("a")}${run("a", "completed")}"
+        let request = "INSERT INTO orchestration_v2_projection_runtime_requests (request_id, thread_id, status) VALUES ('q', 'a', 'pending');"
+        assert busy("$done$request")?.len() == 1 && busy("$done${request.replace("pending", "resolved")}")?.is_empty()
+        for (kind, more) in [("approval_request", ""), ("user_input_request", ""), ("secret_request", "\"secretStatus\":\"pending\""), ("link_request", "\"linkStatus\":\"pending\"")] {
+            let item = "INSERT INTO orchestration_v2_projection_turn_items VALUES ('q', 'a', 'r-a', 9, '$kind', 'waiting', '', '{$more}');"
+            assert busy("$done$item")?.len() == 1 && busy("$done${item.replace("'waiting'", "'completed'")}")?.is_empty()
+            assert more == "" || busy("$done${item.replace("\"pending\"", "\"provided\"")}")?.is_empty()
+        }
+        let task = "INSERT INTO orchestration_v2_projection_provider_threads (provider_thread_id, thread_id, payload_json) VALUES ('v', 'a', '{\"pendingBackgroundTasks\":[{\"taskId\":\"1\"}]}');"
+        assert busy("$done$task")?.len() == 1 && busy("$done${task.replace("{\"taskId\":\"1\"}", "")}")?.is_empty()
+    }
+}
+
+test "who is at work in T3 is all of it or a failure" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let home = std.r#test.TempDir.with_prefix("t3-")?
+        defer std.r#test.TempDir.close(move home)?
+        let none = Db.at("${home.path()}/none.db")
+        assert failure(try none.at_work()).fault == .NotReady
+        none.close()
+        // One record that isn't one, beside a good one. Then a table is missing.
+        let db = holding(home.path(), "${row("a")}${run("a")}${row("b").replace("{\"title\":\"b\"}", "7")}${run("b")}")?
+        assert failure(try db.at_work()).fault == .Unreadable
+        write_once(db.path, "DELETE FROM orchestration_v2_projection_threads WHERE thread_id = 'b'")?
+        assert db.at_work()?.len() == 1
+        write_once(db.path, "DROP TABLE orchestration_v2_projection_subagents")?
+        assert failure(try db.at_work()).fault == .Unreadable
+        db.close()
+    }
+}

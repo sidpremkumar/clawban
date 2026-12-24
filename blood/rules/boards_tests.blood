@@ -30,7 +30,7 @@ test "a refused board command says why and changes nothing" {
         (.Create { name: "A", columns: [new_column(" ", .Todo)], edits: [] }, "Give it a name.")
         (.Edit { board: b(99), edits: [] }, "That board no longer exists.")
         (.Edit { board: b(GARDEN), edits: [.Symbol("bolt"), .Name(" ")] }, "Give it a name.")
-        (.Delete { board: b(99) }, "That board no longer exists."), (.LabelPulls { board: b(99) }, "That board no longer exists."), (.Sync { board: b(GARDEN) }, "That board isn't linked to Linear.")
+        (.Delete { board: b(99) }, "That board no longer exists."), (.LabelPulls { board: b(99) }, "That board no longer exists."), (.Sweep { board: b(99), picks: [] }, "That board no longer exists."), (.Sweep { board: b(GARDEN), picks: [] }, "No worktree was chosen."), (.Sync { board: b(GARDEN) }, "That board isn't linked to Linear.")
         (.EditColumn { board: b(GARDEN), column: col(HOUSE, 0), edit: .Hidden(true) }, "That column no longer exists.")
         (.EditColumn { board: b(GARDEN), column: col(GARDEN, 0), edit: .Name(" ") }, "Give it a name.")
         (.EditColumn { board: b(ENG), column: col(ENG, 0), edit: .Name("Mine") }, linear.clone())
@@ -143,6 +143,16 @@ test "every setting of a board can be edited" {
     }
     assert board_does(mut w, .Edit { board: b(GARDEN), edits: [.CaptainInstructions(.Some(" \n")), .NotifyCaptain(true), .Icon(.None)] }) == ""
     assert w.boards[0].value.captain_instructions.is_none() && w.boards[0].value.notify_captain.is_none() && w.boards[0].value.icon.is_none()
+}
+
+test "the yes to a repository's own commands doesn't go along to another repository" {
+    let w: data.Workspace = world()
+    let garden: data.RexWorkspace = data.RexWorkspace { repo_path: "/work/garden", repo_title: "Garden", approve_clove_steps: .Some(true) }
+    for (place, wanted) in [(garden, Option<bool>.Some(true)), (data.RexWorkspace { repo_path: "/work/pond", repo_title: "Pond" }, .None)] {
+        assert board_does(mut w, .Edit { board: b(GARDEN), edits: [.Rex(.Some(place.clone()))] }) == ""
+        let .Some(now) = w.boards[0].value.rex.clone() else { assert false; return }
+        assert now.value.repo_path == place.repo_path && now.value.approve_clove_steps == wanted
+    }
 }
 
 test "completing counts the first time, and reopening forgets it" {

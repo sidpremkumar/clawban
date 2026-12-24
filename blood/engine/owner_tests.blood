@@ -91,7 +91,7 @@ layer NoMissions: data.MissionRules {
 /// follow from a review that is asked for. `OneStart` lets nobody start while another one is starting, as for stages that share a folder.
 /// With `Pauses` a mission waits for the user's Continue. `Approves` puts the board, which stands for its mission, into Build, and the
 /// cards of the plan's stages follow; with `skip_review` the second one is refused. With `SeatsAMate` opening the mission's tab, or
-/// planning it, starts its mate when it has none.
+/// planning it, starts its mate when it has none, and the board's name says how often one failed.
 enum MissionsDo { Hears, Follows(data.MissionCommand), OneStart, Pauses, Approves, SeatsAMate }
 layer Missions(does: MissionsDo): data.MissionRules {
     fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
@@ -113,6 +113,7 @@ layer Missions(does: MissionsDo): data.MissionRules {
             .SeatsAMate => {
                 next.push(seating(.MissionMate(MISSION)))
                 if command is .Mission(.Cancel { .. }) { boards.boards[0].value.name = "spoilt" }
+                if command is .Noticed(.MateFailed { .. }) { boards.boards[0].value.name = "${boards.boards[0].value.name}, failed" }
             }
         }
         data.Outcome { answer: data.Answer { made: [], notes }, next }
@@ -183,7 +184,7 @@ layer Plain: Keeper needs { std.sys.Fs, std.sys.Random } {
         try { files.Folder.open(home)?.save("settings.json", std.bytes.of_str(std.json.encode<json.Kept<data.Settings>>(settings)))? } catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
     }
     fn folder(home: str, which: Which) -> files.Folder fails { data.Refused } {
-        files.Folder.open(match which { .Data => home.clone(), .Canvases => std.path.join(home, "canvases"), .Icons => std.path.join(home, "icons"), .Logs => std.path.join(home, "logs"), .Digests => std.path.join(home, "digests"), .Renders => std.path.join(home, "renders"), .Asks => std.path.join(home, "asks") }) catch { e => fail data.Refused { why: e.text() } }
+        files.Folder.open(match which { .Data => home.clone(), .Canvases => std.path.join(home, "canvases"), .Icons => std.path.join(home, "icons"), .Logs => std.path.join(home, "logs"), .Digests => std.path.join(home, "digests"), .Renders => std.path.join(home, "renders"), .Asks => std.path.join(home, "asks"), .Attachments => std.path.join(home, "attachments") }) catch { e => fail data.Refused { why: e.text() } }
     }
 }
 
@@ -453,9 +454,6 @@ test "the engine knows which coordinator asked something of an agent, and which 
             let name: str = "agent$i"
             let send: data.Command = .Agent(.Send { thread: text_id(name), text: "Go.", deliver: .Steer })
             let sent: Vec<Errand> = o.act_all([data.Ask { change: "send $name", by, command: send }], AT).after
-            // Never the words without the pictures.
-            let shown: data.Command = .Agent(.Send { thread: text_id(name), text: "Look.", deliver: .Steer, pictures: ["/p.png"] })
-            assert why(try o.act(data.Ask { change: "show $name", by, command: shown }, AT)).contains("can't send pictures yet")
             assert sent.len() == 1 && sent[0].asked_by == seat && sent[0].by_user == (by == .User)
             o.boards.value.outbox = []
             let _ = o.act(data.Ask { change: "tell $name", by, command: titled(FIRST, "tell $name") }, AT)?

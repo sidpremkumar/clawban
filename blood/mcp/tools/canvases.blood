@@ -70,7 +70,7 @@ fn Call.publish(call: Call, html: str, title: Option<str>) -> Said needs { data.
     let answer: data.Answer = call.act("publish", .Canvas(.Publish { board: board.id, canvas: draft, html: html.clone() }))?
     let .Some(.Canvas(id)) = answer.made.get_cloned(0) else { fail unexpected() }
     let canvas: data.Canvas = canvas_on(board_page(board.id)?.board, .Some(id.text.clone()))?
-    let words: str = "Published canvas \"${canvas.title}\" (id ${id.text}, version ${canvas.version}) on \"${board.name}\". The user sees it in the captain panel's Canvas tab and inline in this chat. Canvas id: ${id.text}"
+    let words: str = "${data.CANVAS_DRAWN}${canvas.title}\" (id ${id.text}, version ${canvas.version}) on \"${board.name}\". ${data.CANVAS_ID}${id.text}"
     let warnings: Vec<str> = call.try_queries(queries)
     if mission is .Some(m) {
         let _ = call.act("plan", .Canvas(.ForMission { mission: m.id, canvas: .Some(id) }))?

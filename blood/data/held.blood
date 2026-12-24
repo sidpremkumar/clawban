@@ -43,6 +43,9 @@ pub fn Pages.heard(mut pages: Pages, news: News) {
     }
 }
 
+/// Has a page read again though nothing was heard of it.
+pub fn Pages.again(mut pages: Pages, what: Read) { if !pages.stale.contains(what) { pages.stale.push(what.clone()) } }
+
 /// Before a frame: reads what is `shown` and new or old, and lets go of the rest. With no news it asks for nothing. A page that is
 /// refused goes to `unread` and holds up no other; it is asked for again at news of it, or once it was off screen.
 pub fn Pages.refresh(mut pages: Pages, shown: Vec<Read>) needs { Engine } fails { Gone } {

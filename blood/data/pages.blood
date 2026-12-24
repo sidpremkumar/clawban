@@ -28,6 +28,8 @@ namespace data
     Search(str)
     SearchThreads(str)
     SearchIssues(str)
+    /// One of Linear's issues, by its name such as `ENG-7` or its address there.
+    IssueAt(str)
     /// What is there already for a new session with this prompt. The user's alone, for it goes through all boards.
     Sessions(str)
     /// What can be put on a board: T3's threads, Rex's panes, Linear's issues.
@@ -38,6 +40,8 @@ namespace data
     Settings
     /// One of Grafana's sources, asked once.
     Query { query: CanvasQuery, minutes: u32 }
+    /// The page an agent drew in its chat, by the `path` of its [[ChatDrawn]].
+    Drawn { path: str }
     Health
     /// How each service does, in the order of [[Service]], also one that is `Off` or missing, and whether to offer Rex.
     Connections
@@ -71,6 +75,8 @@ namespace data
     LinearTeams, LinearProjects { team: Option<str> }, LinearStates { team: str }, LinearMilestones { project: str }, GrafanaSources
     /// These three have pages of their own kind.
     Threads { project: Option<base.TextId<base.of.Project>> }, Panes, DueIssues { overdue: bool }
+    /// Those of the board's repository, as `Own.Worktrees`.
+    Worktrees { board: base.Id<base.of.Board> }
 }
 
 @derive(std.Json, Eq) pub enum Page {
@@ -80,12 +86,43 @@ namespace data
     Pushes(Pushing), Cards(Vec<Card>), Connections(Connections), Who(Known)
     /// `board` is the one `at` is on, and `since` is when this `chat` came into view.
     Looking { at: Option<Place>, board: Option<base.Id<base.of.Board>>, chat: Option<base.TextId<base.of.Thread>>, since: Option<base.Moment> }
-    /// 26 of these carry something, and Blood 0.0.19 refuses the tests with one more. So what comes next goes into one that is there.
+    /// A page of one screen alone. `Page` itself has room for no more kinds.
     Own(Own)
 }
 
-/// What goes through all boards, for the user's own windows.
-@derive(std.Json, Eq) pub enum Own { Importable(Vec<Importable>), Sessions(SessionsPage) }
+@derive(std.Json, Eq) pub enum Own {
+    Worktrees(Vec<WorktreeRow>)
+    /// The HTML of a page that an agent drew.
+    Drawn(str)
+    IssueAt(IssueAt)
+    Sessions(SessionsPage)
+    Importable(Vec<Importable>)
+}
+
+@derive(std.Json, Eq) pub struct IssueAt {
+    pub issue: Issue
+    /// The board that takes it: one for its project, else one for its team. Not one that is completed.
+    pub board: Option<base.Id<base.of.Board>> = .None, pub board_name: str = ""
+    /// The card that syncs with it, on any board, and that board's name. One that only refers to it doesn't count.
+    pub card: Option<base.Id<base.of.Card>> = .None, pub card_title: str = "", pub card_board: str = ""
+    /// The name of its state, or nothing when Linear didn't say.
+    pub state: str = ""
+}
+
+/// A worktree of a board's repository. It may go when `why_not` is empty, and only by a `Sweep` that names its `ignored`.
+@derive(std.Json, Eq) pub struct WorktreeRow {
+    /// `pull` is the address of its branch's one pull request, and `head` the commit it is at.
+    pub path: str, pub branch: Option<str> = .None, pub head: Option<str> = .None, pub pull: Option<str> = .None, pub kind: WorktreeKind = .Git, pub bytes: Option<u64> = .None
+    /// The card of this board whose agent has it or had it.
+    pub card: Option<base.Id<base.of.Card>> = .None, pub title: str = ""
+    /// Why it has to stay, a few words each.
+    pub why_not: Vec<str> = []
+    /// Every file that git ignores and that would be lost with it.
+    pub ignored: Vec<str> = []
+    /// The folders that a tool or a build fills again, and that go with it.
+    pub made_again: Vec<MadeAgain> = []
+}
+@derive(std.Json, Eq) pub struct MadeAgain { pub path: str, pub bytes: Option<u64> = .None }
 
 /// The sessions that a prompt seems to be about, and the first issue of Linear's it names that no card has.
 @derive(std.Json, Eq) pub struct SessionsPage { pub like: Vec<Like> = [], pub ticket: Option<str> = .None }
@@ -157,6 +194,8 @@ namespace data
     pub says: Option<str> = .None
     /// Its agent's thread is filed away.
     pub settled: bool = false
+    /// While its agent is at work: why the card stays in its column, and where it goes when the agent is done.
+    pub stays: Option<str> = .None
     /// The loop its agent is stuck in: one that is paused, or that trying again can't end. Without the attempts that were counted.
     pub stuck: Option<LoopGuard> = .None
     /// How many of its subtasks are done, and how many there are.
@@ -185,6 +224,13 @@ pub fn CardRow.has_news(row: CardRow, at: base.Moment) -> bool {
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase")
 pub enum AgentGroup { Failed, NeedsInput, YourTurn, ToReview, WithCaptain, Running, Background, RecentlyFinished }
 pub const AGENT_GROUPS: [AgentGroup; 8] = [.Failed, .NeedsInput, .YourTurn, .ToReview, .WithCaptain, .Running, .Background, .RecentlyFinished]
+
+pub fn AgentGroup.label(group: AgentGroup) -> str {
+    match group {
+        .Failed => "Failed", .NeedsInput => "Needs Input", .YourTurn => "Your Turn", .ToReview => "To Review", .WithCaptain => "With the Captain"
+        .Running => "Running", .Background => "Waiting in Background", .RecentlyFinished => "Recently Finished"
+    }
+}
 
 /// The first group that fits at that moment; `.None` for a card without an agent, or one that is filed away. Lists show this
 /// one, and "Clear All" reads the cards of `.RecentlyFinished`.
@@ -274,7 +320,10 @@ pub fn Stuck.shows(stuck: Stuck, at: base.Moment) -> bool { if stuck is .Item { 
     pub requests: Vec<Request> = [], pub row: CardRow
 }
 
-@derive(std.Json, Eq) pub struct InboxRow { pub board: base.Id<base.of.Board>, pub item: InboxItem, pub needs_user: bool }
+/// `card` is the one the item names, also when only a link in its text does. With `in_review` the captain has yet to see it.
+@derive(std.Json, Eq) pub struct InboxRow {
+    pub board: base.Id<base.of.Board>, pub card: Option<base.Id<base.of.Card>> = .None, pub in_review: bool = false, pub item: InboxItem, pub needs_user: bool
+}
 
 /// One thing that waits on the user. They come in the order to take them: what holds up an agent or a mission, then finished
 /// and failed work, each with the longest wait first. FYIs and boards that are completed have none.
@@ -435,12 +484,22 @@ pub const T3_TOKEN: str = "t3-token"
 /// No secret: the address that Grafana's token was entered for, beside it in the file. The token goes to no other server.
 pub const GRAFANA_ADDRESS: str = "grafana-address"
 
+/// No secret either, and not in the file: whether T3 Code is on this Mac.
+pub const T3_APP: str = "t3"
+
 /// `NoProgram`: this Mac doesn't have the command line. `Elsewhere`: what it has for Clawban isn't this app's.
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum ToolsState { NoProgram, Missing, Elsewhere, Installed }
 /// Clawban's tools in the settings of one command line. Without a `state` they can't be read, and `trouble` says why.
 @derive(std.Json, Eq) pub struct ToolsRow { pub cli: RexCli, pub state: Option<ToolsState> = .None, pub trouble: Option<str> = .None }
 
+/// `Optional`: it isn't there, and doesn't have to be.
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum NeedState { Works, Warning, Missing, Optional }
+/// One of the things agents in Rex need on this Mac: how it is, and what mends it.
+@derive(std.Json, Eq) pub struct NeedRow { pub name: str, pub state: NeedState, pub says: str }
+
 @derive(std.Json, Eq) pub struct SettingsPage {
+    /// What Rex needs. Empty until somebody looked.
+    pub needs: Vec<NeedRow> = []
     pub hooks: Vec<HookRow> = [], pub services: Vec<ServiceRow> = [], pub tools: Vec<ToolsRow> = []
     /// The whole path of the bridge that agents' command lines start, for one that Clawban can't tell itself.
     pub bridge: str = ""
@@ -464,9 +523,13 @@ pub const GRAFANA_ADDRESS: str = "grafana-address"
 
 /// One that nobody asked yet counts as connected.
 pub fn ServiceRow.is_connected(row: ServiceRow) -> bool { !(row.state is .Off | .NeedsSetup) }
+/// It is used, and the user has to do something about it.
+pub fn ServiceRow.is_failing(row: ServiceRow) -> bool { row.state is .NeedsSetup | .Refused | .Unreadable }
 
 /// `offers_rex`: Rex is on this Mac and isn't used, and there is no T3 Code to run agents in.
 @derive(std.Json, Eq) pub struct Connections { pub rows: Vec<ServiceRow> = [], pub offers_rex: bool = false }
+
+pub fn Connections.row_of(all: Connections, service: Service) -> Option<ServiceRow> { all.rows.find({ r => r.service == service }) }
 
 @derive(std.Json, Eq) pub struct Trouble {
     /// Which setting mends it, by its key.

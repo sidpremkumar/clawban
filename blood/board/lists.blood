@@ -380,12 +380,8 @@ fn hidden<Msg>(mut v: ui.View<Msg>, label: str, picked: bool, t: kit.Theme, move
 }
 
 priv fn row_heard(row: u64, e: ui.InputEvent) -> ui.Reply<ListIn> {
-    match e.kind {
-        .Down { button, .. } => if button is .Right || button is .Left && e.mods.ctrl { .Send(.Do { out: .Menu { row, x: e.rect.x + e.x, y: e.rect.y + e.y } }) } else { .Pass }
-        .Key { key: .F { n: 10 }, .. } => if e.mods.shift { .Send(.Do { out: .Menu { row, x: e.rect.x, y: e.rect.y + e.rect.h } }) } else { .Pass }
-        .Wheel { dx, dy, precise } => .Send(.Rows { what: .Past { dx, dy, t_ns: e.time_ns, precise } })
-        _ => .Pass
-    }
+    if kit.menu_press(e) is .Some(at) { return .Send(.Do { out: .Menu { row, x: at.x, y: at.y } }) }
+    if e.kind is .Wheel { dx, dy, precise } { .Send(.Rows { what: .Past { dx, dy, t_ns: e.time_ns, precise } }) } else { .Pass }
 }
 
 priv fn draw_line(mut v: ui.View<ListIn>, l: List, i: u64, t: kit.Theme) {
@@ -416,7 +412,7 @@ priv fn state_of(a: Agent) -> (str, kit.Tone) {
     match a {
         .None { .. } => ("", .TextFaint), .Starting => ("Starting…", .Purple), .Working { .. } => ("Running", .Purple)
         .Waiting { asks, .. } => (asks.clone(), .AmberText), .Failed { why, .. } => (why.clone(), .RedText)
-        .Holding { says } => (says.clone(), .TextFaint), .Quiet { says } => (says.clone(), .TextFaint)
+        .Holding { says, .. } => (says.clone(), .TextFaint), .Quiet { says } => (says.clone(), .TextFaint)
     }
 }
 

@@ -166,11 +166,17 @@ priv fn draw_stages(mut v: ui.View<In>, s: Screen, row: tables.Setting, t: kit.T
     }
 }
 
+const LOCAL: str = "This is a local build, so it doesn't update itself. Releases published from GitHub do."
+
 /// How something went.
-fn draw_said(mut v: ui.View<In>, key: str, words: str, bad: bool, t: kit.Theme) {
+fn draw_said(mut v: ui.View<In>, key: str, words: str, bad: bool, t: kit.Theme) { draw_mark(mut v, key, if bad { "xmark.octagon.fill" } else { "" }, words, if bad { .RedText } else { .TextDim }, t) }
+fn draw_warning(mut v: ui.View<In>, key: str, words: str, t: kit.Theme) { draw_mark(mut v, key, "exclamationmark.triangle", words, .AmberText, t) }
+
+/// A small icon, or none, and words in its colour.
+fn draw_mark(mut v: ui.View<In>, key: str, icon: str, words: str, tone: kit.Tone, t: kit.Theme) {
     v.row(key, ui.Box { align: .Center, gap: 5.0 }) { mut v =>
-        if bad { kit.symbol(mut v, "icon", "xmark.octagon.fill", t.icon(.Meta), t.color(.RedText)) }
-        v.text("words", words, t.words(mut v, .Meta, if bad { .RedText } else { .TextDim }))
+        if icon != "" { kit.symbol(mut v, "icon", icon, t.icon(.Meta), t.color(tone)) }
+        v.text("words", words, t.words(mut v, .Meta, tone))
     }
 }
 
@@ -179,7 +185,7 @@ priv fn draw_before(mut v: ui.View<In>, s: Screen, section: str, t: kit.Theme) {
     if section == "updates" {
         kit.labelled(mut v, "version", "Version", t) { mut v => kit.badge(mut v, "is", if s.around.version == "" { "Unknown" } else { s.around.version }, kit.BadgeLook { as_: .Mono }, t) }
         let .Some(u) = s.around.updates else {
-            v.text("local", "This is a local build, so it doesn't update itself. Releases published from GitHub do.", t.words(mut v, .Meta, .TextDim))
+            v.text("local", LOCAL, t.words(mut v, .Meta, .TextDim))
             return
         }
         kit.rule(mut v, "line", t)

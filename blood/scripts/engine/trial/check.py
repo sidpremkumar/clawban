@@ -141,14 +141,15 @@ def led_to_another_engine(t):
 
 
 def quits_at_once(t):
-    """While somebody outside doesn't answer, and with all that was confirmed."""
+    """While somebody outside doesn't answer, with all that was confirmed, and without leaving the program behind that listens to Rex."""
     p = t.start()
     t.hello(p)
     t.heard(p, "waiting for Linear")
     board = {"Create": {"name": "Last", "columns": [{"id": None, "name": "To Do", "role": "todo"}], "edits": []}}
     assert "Did" in t.act("last", {"Board": {"0": board}})
     assert "Did" in t.app("say", json.dumps("Quit"))
-    p.communicate(timeout=30)
+    _, said = p.communicate(timeout=30)
+    assert said.decode().count("nobody listens to Rex") == 1, said
     assert '"Last"' in (t.home / "workspace.json").read_text() and not (t.home / "engine.sock").exists()
 
 

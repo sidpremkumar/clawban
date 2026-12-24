@@ -25,6 +25,15 @@ fn Rig.hear(mut r: Rig, move msg: Msg) {
         if !shell.App.laid_out(mut r.a, Win.Main, r.w, 0) { return }
     }
 }
+priv fn heard(mut a: Mac, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    shell.App.update(mut a, msg, mut cmds)
+    cmds
+}
+/// A click on what a screen reader calls `name`.
+fn Rig.press(mut r: Rig, name: str) needs { std.test.Asserts } {
+    for ev in hands.press(r.w, name) { r.w.input_with(mut r.a, ev, shown, heard) }
+    r.hear(.Front { is: true })
+}
 fn Rig.came(mut r: Rig, move it: Came) { r.hear(.Came { it: move it }) }
 fn Rig.page(mut r: Rig, move page: data.Page) {
     r.revision += 1
@@ -57,7 +66,7 @@ test "a command goes to the engine once, and nothing sends it again when the ans
 test "without an engine the boards stay, a line says why, and only the user starts one that was given up" {
     let r = rig()
     r.hear(.Now { at: base.Moment { ms: 0 } })
-    assert r.says("Starting Clawban's engine") && r.a.window.orders == [ToLink.Show([.Boards, .Bridge, .Connections])]
+    assert r.says("Starting Clawban's engine") && r.a.window.orders == [ToLink.Show([.Boards, .Bridge, .Connections, .Settings])]
     // An older engine still has them: that isn't the same as having none.
     r.came(.Apart { why: data.Refused { why: HELD }, gave_up: false })
     assert r.says(HELD) && r.says("Your boards aren't open yet") && !r.says("No board") && !r.says("Try Again")

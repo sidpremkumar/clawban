@@ -22,9 +22,10 @@ pub struct Chats {
     asks: Vec<shell.Ask<Win, Msg>> = []
 }
 
-/// `id` is the scope it is drawn in. Until a chat is opened the screen has one that nobody sees.
-fn Chats.new(id: ui.Id) -> Chats {
-    let screen = chat.Screen.new([chat.Talk.new("", "", "", [])], id)
+/// `room` is what it is drawn in, as "talk" and "foot". Until a chat is opened the screen has one that nobody sees.
+fn Chats.new(room: ui.Id) -> Chats {
+    let screen = chat.Screen.new([chat.Talk.new("", "", "", [])], room.child("talk"))
+    screen.foot = .Some(room.child("foot"))
     // The window's own bar has the board's name.
     screen.has_bar = false
     Chats { screen }
@@ -125,7 +126,8 @@ priv fn asked_in(page: data.ChatPage, id: str) -> Option<data.Request> {
 
 /// A page to sign in on is only named, with its link: what is done there answers it.
 priv fn asking(r: data.Request) -> chat.Item {
-    let page = r.url.clone() ?? ""
+    // An agent named it, so nothing but a web address gets a button.
+    let page = r.url.clone().filter({ url => base.is_web(url) }) ?? ""
     if r.kind == .Link && r.choices.is_empty() { return question(r.id, r.kind, if page.is_empty() { r.text.clone() } else { "${r.text}\n$page" }, [], "", .Waiting) }
     let item = question(r.id, r.kind, r.text, r.choices, "", .Waiting)
     if move std.mem.replace(mut item.body, .Thought { text: "" }) is .Question { text, choices, answer, secret, .. } { item.body = .Question { text, choices, many: r.many, url: page, answer, secret } }
@@ -176,6 +178,8 @@ fn Window.shows_chat(mut w: Window, is_open: bool) {
 fn Window.heed_chat(mut w: Window, move outs: Vec<chat.Out>) {
     for out in move outs {
         match move out {
+            // `item_of` leaves out what a call drew until this window has cards for it.
+            .Drew { .. } | .Pressed { .. } => ()
             .Send { chat: key, id, text, pictures, steer } => {
                 // `with_copies` puts names in the place of these paths.
                 w.act(.Agent(.Send { thread: thread_of(key), text, deliver: if steer { .Steer } else { .AfterTurn }, pictures: pictures.clone() }))

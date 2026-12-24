@@ -7,7 +7,6 @@ const OPENINGS: [(str, data.Speaker); 7] = [
 ]
 const STARTS: [str; 4] = [data.YOU_CAPTAIN, data.YOU_MATE, data.YOU_MINION, data.YOU_MISSION_MATE]
 const HINTS: [str; 4] = [data.HINT_FROM_MINION, data.HINT_REPORT, data.HINT_INBOX, data.HINT_TO_MATE]
-const NOTES: [str; 5] = [data.NOTE_NEW, data.NOTE_OPEN, data.NOTE_QUESTIONS, data.NOTE_DECISIONS, data.NOTE_CONTINUE]
 
 /// Who `text` is from, and it without its opening and the hint. The opening of an agent that no board knows stays. What didn't come
 /// through Clawban or an agent is the user's, however it begins, and so is what the user typed in Clawban.
@@ -28,8 +27,6 @@ fn spoken(text: str, by_agent: bool) -> (data.Speaker, str) {
 }
 
 const ATTACHMENTS: str = "userdata/attachments"
-/// The line that sends an image to an agent as a path.
-const IMAGE_PATH: str = "[Attached image, sent as a file path. Open it to view it: "
 /// T3 names an image in the text as `![name](t3-context://v1/image/<id>)`.
 const IMAGE_LINK: str = "](t3-context://v1/image/"
 
@@ -44,7 +41,7 @@ struct Shelf {
 /// The user's own words, and the pictures of the message: attached ones, those T3 names in the text, then those sent as paths. The
 /// text is somebody else's and can be long and full of links, so each part of it is looked at once.
 fn pictures_of(mut shelf: Shelf, text: str, payload: std.json.Value) -> (str, Vec<data.ChatPicture>) needs { outside.Others } {
-    let (words, sent) = without_paths(without_notes(text))
+    let (words, sent) = data.own_words(text)
     let attached: std.Set<str> = std.Set.new()
     let out: Vec<data.ChatPicture> = []
     for record in json.objects_in(payload, "attachments") ?? [] {
@@ -79,30 +76,6 @@ fn pictures_of(mut shelf: Shelf, text: str, payload: std.json.Value) -> (str, Ve
     kept.push(words[done..])
     for picture in sent { out.push(picture.clone()) }
     (if named { tidied(kept) } else { kept }, out)
-}
-
-/// Without the notes Clawban added. The images named after them stay.
-priv fn without_notes(text: str) -> str {
-    let start = text.len()
-    for note in NOTES { start = std.num.min(start, text.find("\n\n$note") ?? start) }
-    let lines: Vec<str> = [text[..start].clone()]
-    let after = text[start..].clone()
-    for line in after.split("\n") { if line.starts_with(IMAGE_PATH) { lines.push(line.clone()) } }
-    std.text.join(lines, "\n")
-}
-
-/// Takes the lines out that name an image's path.
-priv fn without_paths(text: str) -> (str, Vec<data.ChatPicture>) {
-    let out: Vec<data.ChatPicture> = []
-    let kept: Vec<str> = []
-    for line in text.split("\n") {
-        let path = after(line.trim(), IMAGE_PATH) ?? ""
-        if path.ends_with("]") {
-            path = path[..path.len() - 1].clone()
-            out.push(data.ChatPicture { name: last_part(path) ?? path.clone(), path })
-        } else { kept.push(line.clone()) }
-    }
-    if out.is_empty() { (text.clone(), out) } else { (std.text.join(kept, "\n").trim().clone(), out) }
 }
 
 /// The next image T3 names from `begin` on: where it starts, its id, and where it ends. Neither its name nor its id has a `]`, and

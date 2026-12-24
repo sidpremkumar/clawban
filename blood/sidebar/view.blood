@@ -47,28 +47,29 @@ pub fn draw_beside(mut v: ui.View<In>, key: str, s: Sidebar, t: kit.Theme) {
     v.row(key, ui.Box { w: kit.pt(s.beside_wide(t)), h: kit.pt(kit.TOP_BAR), align: .Center, justify: .End, gap: 4.0, style: look }) { mut v => draw_nav(mut v, s, t) }
 }
 
+priv fn menu_of(of: Of, press: kit.MenuPress) -> ui.Reply<In> { .Send(.Menu { of: of.clone(), at: if press.by_key { .None } else { .Some(Pt { x: press.x, y: press.y }) } }) }
+
 /// What a row that can be dragged hears besides its press.
 priv fn heard(s: Sidebar, what: Moving, e: ui.InputEvent) -> ui.Reply<In> {
     let (x, y) = (e.rect.x + e.x, e.rect.y + e.y)
     let of: Of = match what { .Board(id) => .Board(id), .Section(id) => .Section(id) }
     let free = s.hold is .Free
+    if kit.menu_press(e) is .Some(press) { return menu_of(of, press) }
     match e.kind {
-        .Down { button, .. } => if button is .Right || button is .Left && e.mods.ctrl { .Send(.Menu { of, at: .Some(Pt { x, y }) }) } else if button is .Left { .Send(.Down { what, x, y }) } else { .Pass }
+        .Down { button, .. } => if button is .Left { .Send(.Down { what, x, y }) } else { .Pass }
         .Move => if free { .Pass } else { .Send(.Move { x, y }) }
         .Up { button } => if button is .Left { .Send(.Up) } else { .Take }
         .Cancel => if free { .Pass } else { .Send(.Lost) }
         .Wheel { dx, dy, precise } => .Send(.Wheel { dx, dy, t_ns: e.time_ns, precise })
         .Key { key: .Escape, .. } => if free { .Pass } else { .Send(.Lost) }
-        .Key { key: .F { n: 10 }, .. } => if e.mods.shift { .Send(.Menu { of, at: .None }) } else { .Pass }
         _ => .Pass
     }
 }
 
 /// What a row that isn't dragged hears besides its press: its menu, and the wheel of the list it is in.
 priv fn row_heard(of: Of, below: bool, e: ui.InputEvent) -> ui.Reply<In> {
+    if kit.menu_press(e) is .Some(press) { return menu_of(of, press) }
     match e.kind {
-        .Down { button, .. } => if button is .Right || button is .Left && e.mods.ctrl { .Send(.Menu { of: of.clone(), at: .Some(Pt { x: e.rect.x + e.x, y: e.rect.y + e.y }) }) } else { .Pass }
-        .Key { key: .F { n: 10 }, .. } => if e.mods.shift { .Send(.Menu { of: of.clone(), at: .None }) } else { .Pass }
         .Wheel { dx, dy, precise } => {
             let what: kit.ScrollIn = .Past { dx, dy, t_ns: e.time_ns, precise }
             .Send(if below { .Lower { what } } else { .Upper { what } })
@@ -267,12 +268,13 @@ priv fn draw_chip(mut v: ui.View<In>, s: Sidebar, what: Moving, t: kit.Theme) {
 priv fn draw_question(mut v: ui.View<In>, s: Sidebar, q: Question, words: Words, t: kit.Theme) {
     let named = q is .Section(_)
     let look = kit.SheetLook { title: words.title.clone(), w: t.scaled(380.0), h: t.scaled(if named { 210.0 } else { 170.0 }) }
+    let wide = look.wide(v.vp())
     kit.sheet(mut v, "question", look, t, .Cancel, { mut _v => }, { mut v =>
         v.col("words", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(kit.SPACE_XL) }) { mut v =>
             v.text("text", words.body, t.words(mut v, .Body, .TextDim))
             if named { kit.field(mut v, "name", "Name", s.typed, kit.FieldLook { hint: "Name" }, t, { move what => In.Name { what: move what } }) }
         }
     }, { mut v =>
-        kit.foot(mut v, kit.Foot { go: words.yes.clone(), danger: words.danger, can_go: !named || s.typed.value.trim() != "" }, t, .Cancel, .Confirm)
+        kit.foot(mut v, kit.Foot { wide, go: words.yes.clone(), danger: words.danger, can_go: !named || s.typed.value.trim() != "" }, t, .Cancel, .Confirm)
     })
 }

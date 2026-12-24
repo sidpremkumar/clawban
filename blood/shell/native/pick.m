@@ -9,8 +9,10 @@ NSString *const SHELL_PICK = @"(() => {"
     "const huge = el => { const r = el.getBoundingClientRect(); return r.width * r.height > innerWidth * innerHeight * 0.7; };"
     "let box, tag, last;"
     // The part of the page that `t` is in. A link stays a link.
+    // A page whose own words can't be quoted anywhere has none (kit/webview/themed.blood).
+    "const none = () => getComputedStyle(document.documentElement).getPropertyValue('--asks').trim() === 'none';"
     "const part = t => {"
-    "  if (!(t instanceof Element) || t.closest('a[href]')) return null;"
+    "  if (!(t instanceof Element) || t.closest('a[href]') || none()) return null;"
     "  const marked = t.closest('[data-ask],[data-node],[data-id]');"
     "  if (marked && !huge(marked)) return marked;"
     "  let el = t;"

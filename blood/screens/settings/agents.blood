@@ -5,18 +5,9 @@ const REX: str = "rex.enabled"
 const REPOS: str = "rex.localRepos"
 /// The menu of the command line whose arguments show, and their fold.
 const ARGS: str = "arguments"
-priv const CLIS: [(data.RexCli, str, str); 3] = [(.Claude, "claude", "Claude Code"), (.Codex, "codex", "Codex"), (.Agy, "agy", "Antigravity")]
-
-fn cli_name(cli: data.RexCli) -> str {
-    for (one, _, name) in CLIS { if one == cli { return name.clone() } }
-    ""
-}
-fn cli_id(cli: data.RexCli) -> str {
-    for (one, id, _) in CLIS { if one == cli { return id.clone() } }
-    ""
-}
 
 struct Agents {
+    needs: Vec<data.NeedRow> = []
     hooks: Vec<data.HookRow> = [], tools: Vec<data.ToolsRow> = [], bridge: str = ""
     t3: Option<Said> = .None, tool: Option<Said> = .None, hook: Option<Said> = .None, repo: Option<Said> = .None
     /// Whose arguments show, the one that is typed, and why the last one wasn't taken.
@@ -26,6 +17,7 @@ struct Agents {
 }
 
 fn Screen.show_agents(mut s: Screen, page: data.SettingsPage) {
+    s.agents.needs = page.needs.clone()
     s.agents.hooks = page.hooks.clone()
     s.agents.tools = page.tools.clone()
     s.agents.bridge = page.bridge.clone()
@@ -81,7 +73,7 @@ priv fn Screen.remove_repo(mut s: Screen, at: u64) {
     if all.try_remove(at) is .Some(_) { s.set(REPOS, std.json.encode(all)) }
 }
 
-priv fn Screen.args_key(s: Screen) -> str { "rex.arguments.${cli_id(s.agents.cli)}" }
+priv fn Screen.args_key(s: Screen) -> str { "rex.arguments.${s.agents.cli.word()}" }
 priv fn Screen.args(s: Screen) -> Vec<str> { std.json.decode<Vec<str>>(s.value(s.args_key())) ?? [] }
 
 /// One argument as a program gets it. No shell ever reads it, so spaces would become part of it.
@@ -103,11 +95,11 @@ priv fn Screen.remove_arg(mut s: Screen, at: u64) {
 }
 
 fn Screen.pick_args(mut s: Screen, id: str) {
-    for (cli, one, _) in CLIS { if one == id { s.agents.cli = cli } }
+    for cli in data.CLIS { if cli.word() == id { s.agents.cli = cli } }
     s.agents.arg = ui.TextField {}
     s.agents.not_taken = ""
 }
-fn arg_choices() -> Vec<(str, str)> { [(id.clone(), name.clone()) for (_, id, name) in CLIS] }
+fn arg_choices() -> Vec<(str, str)> { [(cli.word(), cli.title()) for cli in data.CLIS] }
 
 fn draw_t3(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     draw_stands(mut v, s, .T3, t)
@@ -145,12 +137,12 @@ fn draw_mcp(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
             .Some(.Installed) => ("checkmark.circle.fill", .Green, "Added", "Remove from"), .Some(.Elsewhere) => ("exclamationmark.triangle", .AmberText, "Points at another copy of Clawban", "Repair in")
             .Some(.Missing) => ("circle", .TextFaint, "Not added", "Add to"), .Some(.NoProgram) => ("circle", .TextFaint, "Not installed", ""), .None => ("exclamationmark.triangle", .AmberText, "Can't be read", "")
         }
-        let name = cli_name(row.cli)
+        let name = row.cli.title()
         let (cli, on) = (row.cli, !(row.state is .Some(.Installed)))
-        draw_line(mut v, cli_id(cli), name, icon, tone, says, t) { mut v =>
+        draw_line(mut v, cli.word(), name, icon, tone, says, t) { mut v =>
             if label != "" { kit.button(mut v, "set", "$label $name", kit.ButtonLook { busy: s.is_busy(.Tools(cli)), disabled: busy }, t, .Press(.Tools { cli, on })) }
         }
-        if row.trouble is .Some(why) { draw_said(mut v, "${cli_id(cli)}-why", why, true, t) }
+        if row.trouble is .Some(why) { draw_said(mut v, "${cli.word()}-why", why, true, t) }
     }
     if s.agents.tool is .Some(said) { draw_said(mut v, "said", said.words, said.bad, t) }
     if s.agents.bridge == "" { return }
@@ -181,12 +173,25 @@ fn draw_rex(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
         v.space()
         kit.button(mut v, "refresh", "Refresh", kit.ButtonLook { busy: s.is_busy(.Look) }, t, .Press(.Look))
     }
-    draw_stands(mut v, s, .Rex, t)
+    if s.agents.needs.is_empty() { draw_stands(mut v, s, .Rex, t) } else { draw_needs(mut v, s, t) }
     draw_hooks(mut v, s, t)
     kit.rule(mut v, "above-repos", t)
     draw_repos(mut v, s, t)
     kit.rule(mut v, "above-args", t)
     draw_args(mut v, s, t)
+}
+
+priv fn draw_needs(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    for i in 0..s.agents.needs.len() {
+        let row = s.agents.needs[i].clone()
+        let (icon, tone): (str, kit.Tone) = match row.state {
+            .Works => ("checkmark.circle.fill", .Green), .Warning => ("exclamationmark.triangle", .AmberText), .Missing => ("xmark.octagon.fill", .RedText), .Optional => ("info.circle", .TextDim)
+        }
+        // What is to be done takes a line of its own.
+        let is_short = row.state is .Works | .Optional
+        draw_line(mut v, "need-$i", row.name, icon, tone, if is_short { row.says.clone() } else { "" }, t) { _ => () }
+        if !is_short { v.text("need-$i-why", row.says, t.words(mut v, .Meta, tone)) }
+    }
 }
 
 priv fn draw_hooks(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
@@ -197,12 +202,12 @@ priv fn draw_hooks(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
             .Some(.Outdated) => ("exclamationmark.triangle", .AmberText, "Outdated", "Repair", true), .Some(.Untrusted) => ("exclamationmark.triangle", .AmberText, "Not trusted yet: start Codex once and allow it", "", true)
             .None => ("exclamationmark.triangle", .AmberText, "Can't be read", "", false)
         }
-        let (cli, name) = (row.cli, cli_name(row.cli))
-        draw_line(mut v, "hook-${cli_id(cli)}", name, icon, tone, says, t) { mut v =>
+        let (cli, name) = (row.cli, row.cli.title())
+        draw_line(mut v, "hook-${cli.word()}", name, icon, tone, says, t) { mut v =>
             if puts != "" { kit.button(mut v, "put", "$puts $name Hook", kit.ButtonLook { busy: s.is_busy(.Hook(cli)), disabled: busy }, t, .Press(.Hook { cli, on: true })) }
             if takes { kit.button(mut v, "take", "Uninstall $name Hook", kit.ButtonLook { busy: puts == "" && s.is_busy(.Hook(cli)), disabled: busy }, t, .Press(.Hook { cli, on: false })) }
         }
-        if row.trouble is .Some(why) { draw_said(mut v, "hook-${cli_id(cli)}-why", why, true, t) }
+        if row.trouble is .Some(why) { draw_said(mut v, "hook-${cli.word()}-why", why, true, t) }
     }
     if s.agents.hook is .Some(said) { draw_said(mut v, "hook-said", said.words, said.bad, t) }
     v.text("hook-note", "Through the hooks Clawban hears when an agent in Rex waits or is done. Your own hooks stay as they are.", t.words(mut v, .Meta, .TextFaint))
@@ -239,10 +244,10 @@ priv fn draw_args(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     kit.fold(mut v, "args", "Custom CLI Arguments (Advanced)", open, t, .Fold { key: ARGS.clone() }) { _ => () }
     if !open { return }
     kit.labelled(mut v, "args-cli", "CLI", t) { mut v =>
-        kit.menu_button(mut v, "control", "CLI for custom arguments", cli_name(s.agents.cli), kit.pt(t.scaled(180.0)), s.layers, t, { what => In.Menu { key: ARGS.clone(), what } })
+        kit.menu_button(mut v, "control", "CLI for custom arguments", s.agents.cli.title(), kit.pt(t.scaled(180.0)), s.layers, t, { what => In.Menu { key: ARGS.clone(), what } })
     }
     let all = s.args()
-    if all.len() == 0 { v.text("no-args", "No custom arguments for ${cli_name(s.agents.cli)}.", t.words(mut v, .Meta, .TextFaint)) }
+    if all.len() == 0 { v.text("no-args", "No custom arguments for ${s.agents.cli.title()}.", t.words(mut v, .Meta, .TextFaint)) }
     for i in 0..all.len() {
         v.row("arg-$i", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
             kit.badge(mut v, "is", all[i], kit.BadgeLook { as_: .Mono }, t)

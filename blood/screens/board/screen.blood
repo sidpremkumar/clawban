@@ -47,6 +47,8 @@ pub struct Screen {
     /// How many of the inbox's items wait for the user.
     pub inbox: u64 = 0
     pub captain_open: bool = false
+    /// Linear is connected.
+    pub can_sync: bool = false
     /// Where agents start on a board that says nothing of it.
     pub runtime: data.Runtime = .T3
     pub board: board.Board, pub next: board.NextBar, pub list: board.List
@@ -65,10 +67,14 @@ pub struct Screen {
     awaits: Option<u64> = .None
     /// Those that are being synced, one command each.
     syncing: Vec<(u64, base.Id<base.of.Board>)> = []
+    /// Cards whose agent is being started. Each stays until its command failed, or a page came after it was done: that one says how it is.
+    starts: Vec<Starting> = []
     adds: Vec<Adding> = []
     /// Titles of cards that weren't made. Each waits until its field is free.
     drafts: Vec<NewCard> = []
 }
+
+struct Starting { n: u64, card: base.Id<base.of.Card>, is_over: bool = false }
 
 /// A card that the engine makes just now.
 struct Adding { n: u64, new: NewCard }
@@ -91,14 +97,19 @@ pub fn Screen.show(mut s: Screen, page: data.BoardPage, revision: u64, mut cmds:
     if !same { s.leave() }
     s.seen = revision
     s.page = .Some(page.clone())
-    if s.ahead.is_empty() && s.awaits.is_none() { s.again(mut cmds) }
+    s.starts.retain({ one => !one.is_over })
+    if !s.is_ahead() { s.again(mut cmds) }
 }
+
+/// Whether the board is ahead of its page. `again` would show what was before the user did something.
+pub fn Screen.is_ahead(s: Screen) -> bool { !s.ahead.is_empty() || s.awaits.is_some() }
 
 /// The page that `Out.Fresh` asked for.
 pub fn Screen.fresh(mut s: Screen, n: u64, page: data.BoardPage, revision: u64, mut cmds: ui.Cmds<In>) {
     if s.on_show() != .Some(page.board.id) { return }
     s.seen = revision
     s.page = .Some(page.clone())
+    s.starts.retain({ one => !one.is_over })
     // Else the user did something since, and another one is asked for after that.
     if s.awaits != .Some(n) { return }
     s.awaits = .None
@@ -224,6 +235,8 @@ pub fn Screen.went(mut s: Screen, n: u64, how: data.How, mut cmds: ui.Cmds<In>) 
     } else if s.syncing.view_of().find_index({ one => one.0 == n }) is .Some(i) {
         let _ = s.syncing.try_remove(i)
         shows = true
+    } else if s.starts.view_of().find_index({ one => one.n == n }) is .Some(i) {
+        if failed { let _ = s.starts.try_remove(i) } else { s.starts[i].is_over = true }
     } else if s.adds.view_of().find_index({ one => one.n == n }) is .Some(i) {
         if s.adds.try_remove(i) is .Some(one) && failed { s.drafts.push(one.new.clone()) }
     } else if s.ahead.contains(n) {
@@ -234,7 +247,7 @@ pub fn Screen.went(mut s: Screen, n: u64, how: data.How, mut cmds: ui.Cmds<In>) 
             s.outs.push(.Fresh { n: s.count })
         }
     }
-    if shows && s.ahead.is_empty() && s.awaits.is_none() { s.again(mut cmds) }
+    if shows && !s.is_ahead() { s.again(mut cmds) }
 }
 
 priv fn Screen.asks(mut s: Screen, command: data.Command) -> u64 {
@@ -337,7 +350,7 @@ priv fn Screen.opens(mut s: Screen, pull: str, on: board.Site) { if is_web(pull)
 priv fn Screen.pressed(mut s: Screen, card: str, what: board.Press) {
     let .Some(id) = base.Id.parse<base.of.Card>(card) else { return }
     match what {
-        .Start => { let _ = s.asks(.Agent(.Start { card: id, how: FREELY })) }
+        .Start => if !s.starts.view_of().any({ one => one.card == id }) { s.starts.push(Starting { n: s.asks(.Agent(.Start { card: id, how: FREELY })), card: id }) }
         .Answer | .Chat => s.outs.push(.Go(.Chat(id)))
         .OpenApp => s.outs.push(.Go(.App(id)))
         .Pulls => if s.row(card) is .Some(row) {
@@ -453,7 +466,7 @@ priv fn Screen.option(mut s: Screen, pick: board.OptionPick, mut cmds: ui.Cmds<I
 }
 
 /// Its entries say what they do, so `send` is all the window adds.
-pub fn Screen.menu<Msg>(s: Screen, of: Of, send: |In| -> Msg) -> shell.Menu<Msg> {
+pub fn Screen.menu<Msg>(s: Screen, of: Of, send: |move In| -> Msg) -> shell.Menu<Msg> {
     match of {
         .Card(at) => s.board.card_menu(at, { what => send(.Board(what.clone())) })
         .Column(col) => s.board.column_menu(col, { what => send(.Board(what.clone())) })
@@ -473,7 +486,7 @@ fn Screen.apps(s: Screen) -> Vec<str> {
 priv fn Screen.options(s: Screen) -> board.Options {
     let .Some(page) = s.page else { return board.Options {} }
     board.Options {
-        shows_done: s.site.shows_done, review: page.board.review.is_some(), linear: page.board.linear.is_some(), syncing: s.is_syncing(), can_sync: true
+        shows_done: s.site.shows_done, review: page.board.review.is_some(), linear: page.board.linear.is_some(), syncing: s.is_syncing(), can_sync: s.can_sync
         opens_linear: s.team_page().is_some(), due_today: page.board.due_today.is_some(), captains_canvas: page.main_canvas.is_some()
         canvases: [board.LinkedCanvas { id: c.value.id.text.clone(), title: c.value.title.clone() } for c in page.board.linked_canvases]
     }

@@ -27,6 +27,15 @@ pub struct CardMove { pub at: base.Moment, pub by: str, pub from: str, pub to: s
 
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum Runtime { T3, Rex }
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum RexCli { Claude, Codex, Agy }
+
+/// Every command line that runs in Rex, in the order the user sees them.
+pub const CLIS: [RexCli; 3] = [.Claude, .Codex, .Agy]
+
+/// What the user reads.
+pub fn RexCli.title(cli: RexCli) -> str { match cli { .Claude => "Claude Code", .Codex => "Codex", .Agy => "Antigravity" } }
+/// Its program, and what it is in settings and tools.
+pub fn RexCli.word(cli: RexCli) -> str { match cli { .Claude => "claude", .Codex => "codex", .Agy => "agy" } }
+
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum WorktreeKind { Clove, Git, None }
 
 /// The pane an agent runs in.
@@ -284,6 +293,13 @@ pub fn tidy_labels(labels: Vec<str>) -> Vec<str> {
     out
 }
 
+/// The card's own labels in place of the board's, or those of both. Each once whatever its case, as it was first spelled.
+pub fn labels_for(card: Card, board: Board) -> Vec<str> {
+    let asked: Vec<str> = card.pr_label_override ?? board.pr_labels
+    if card.pr_label_override.is_none() { for name in card.pr_labels { asked.push(name.clone()) } }
+    tidy_labels(asked)
+}
+
 /// What it is at, in a word or two. What it asks, and whose turn it is, is for whoever shows it to say.
 pub fn Agent.state(agent: Agent) -> str {
     if agent.status.is_active() { return "Running" }
@@ -441,3 +457,6 @@ pub fn parent_of(boards: Workspace, card: Card) -> Option<u64> {
     if named is .Some(i) { if boards.cards[i].value.id == card.id { return .None } }
     named
 }
+
+/// As agents and the pages they make read it.
+pub fn priority_name(priority: u8) -> str { match priority { 1 => "urgent", 2 => "high", 3 => "medium", 4 => "low", _ => "none" } }

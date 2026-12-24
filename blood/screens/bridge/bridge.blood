@@ -54,6 +54,7 @@ pub enum In {
     Go { key: str }
     List { what: kit.ScrollIn }
     Pane { what: kit.ScrollIn }
+    Drawn(screens.page.CardIn)
 }
 
 /// A line of the list. `at` is the item's place in `rows`.
@@ -70,7 +71,8 @@ pub struct Bridge {
     /// The boards' icons, as the sidebar has them.
     pub icons: Vec<(base.Id<base.of.Board>, kit.BoardIcon)> = []
     pub outs: Vec<Out> = []
-    rows: Vec<data.BridgeRow> = []
+    /// What waits, also what a coordinator still has. The window counts these for the sidebar, so that it has no copy of its own.
+    pub rows: Vec<data.BridgeRow> = []
     lines: Vec<Line> = []
     /// The items in the order of `lines`, by their keys.
     keys: Vec<str> = []
@@ -86,11 +88,20 @@ pub struct Bridge {
     sent: screens.sent.Sent = screens.sent.Sent.new()
     /// The keyboard is on this screen.
     has_keys: bool = false
+    /// The pages that were drawn for the items, by the items' keys. The window lists them while it shows the Bridge, and follows
+    /// the links in `pages.outs`.
+    pub pages: screens.page.Cards
 }
 
-pub fn Bridge.new(at: ui.Id) -> Bridge { Bridge { at, list: kit.Scroll.new([]), pane: kit.Scroll.new([GUESS]) } }
+/// `slot` is the first of the slots its web pages get.
+pub fn Bridge.new(at: ui.Id, slot: u32) -> Bridge { Bridge { at, list: kit.Scroll.new([]), pane: kit.Scroll.new([GUESS]), pages: screens.page.Cards.new(slot) } }
 
 fn Bridge.is_wide(s: Bridge) -> bool { s.width >= TWO_PANES }
+/// How wide the list is that stands beside an item.
+fn Bridge.side(s: Bridge) -> f32 { std.num.clamp(s.width * 0.3, 280.0, 310.0) }
+/// The room of an item, and of the form in it.
+fn Bridge.whole(s: Bridge) -> f32 { if s.is_wide() { std.num.min(WHOLE, s.width - s.side() - 1.0 - 2.0 * AROUND) } else { std.num.max(s.width - 40.0, 1.0) } }
+fn Bridge.inside(s: Bridge) -> f32 { std.num.max(s.whole() - (if s.is_wide() { 28.0 } else { 30.0 }), 1.0) }
 
 /// Tells an item from all others, as long as it waits.
 fn key_of(row: data.BridgeRow) -> str {
@@ -107,17 +118,40 @@ fn Bridge.item(s: Bridge, key: str) -> Option<data.BridgeRow> { s.rows.find { ro
 fn Bridge.mission_of(s: Bridge, id: base.Id<base.of.Mission>) -> Option<data.MissionRow> { s.missions.find { one => one.mission.id == id } }
 fn Bridge.page_of(s: Bridge, card: base.Id<base.of.Card>) -> Option<data.CardPage> { s.cards.find { page => page.card.id == card } }
 
+/// A wide window shows one item, a narrow one all that are in sight.
+priv fn Bridge.is_open(s: Bridge, line: u64, key: str) -> bool {
+    let shown = s.list.shown()
+    if s.is_wide() { key == s.picked } else { line >= shown.first && line < shown.end }
+}
+
+/// What a mate drew for the item `key`.
+priv fn drawn_for(rows: [data.BridgeRow], key: str) -> Option<str> {
+    for row in rows { if is_drawn(row) && row.what is .Inbox(item) && key_of(row) == key { return item.html.clone() } }
+    .None
+}
+priv fn is_drawn(row: data.BridgeRow) -> bool { row.what is .Inbox(item) && item.html is .Some(html) && !html.trim_view().is_empty() }
+
+/// Puts the pages of the items in the window that are open.
+priv fn Bridge.show_pages(mut s: Bridge) {
+    let wanted: Vec<screens.page.Wanted> = []
+    for i in 0..s.lines.len() {
+        let .Item { at } = s.lines[i] else { continue }
+        if !is_drawn(s.rows[at]) { continue }
+        let key = key_of(s.rows[at])
+        if s.is_open(i, key) { wanted.push(screens.page.Wanted { key, kind: .Item, title: title_of(s.rows[at]) }) }
+    }
+    s.pages.shows(wanted)
+    for key in s.pages.missing() { if drawn_for(s.rows, key) is .Some(html) { s.pages.came(key, .Page(screens.page.Source.of_item(html))) } }
+}
+
 /// The pages it needs now. The window reads them, and gives it each new one with `take`.
 pub fn Bridge.reads(s: Bridge) -> Vec<data.Read> {
     let out: Vec<data.Read> = [.Bridge]
-    let shown = s.list.shown()
     for i in 0..s.lines.len() {
         let .Item { at } = s.lines[i] else { continue }
         let row = s.rows[at].clone()
         if row.what is .Question { .. } | .Continue { .. } && !out.contains(.Missions(row.board)) { out.push(.Missions(row.board)) }
-        // A wide window shows one item, a narrow one all that are in sight.
-        let is_open = if s.is_wide() { key_of(row) == s.picked } else { i >= shown.first && i < shown.end }
-        if is_open && row.what is .Card { row: card, .. } { out.push(.Card(card.id)) }
+        if s.is_open(i, key_of(row)) && row.what is .Card { row: card, .. } { out.push(.Card(card.id)) }
     }
     out
 }
@@ -126,7 +160,9 @@ pub fn Bridge.reads(s: Bridge) -> Vec<data.Read> {
 pub fn Bridge.take(mut s: Bridge, page: data.Page, mut cmds: ui.Cmds<In>) {
     match page {
         .Bridge(rows) => {
-            s.rows = rows.clone()
+            // One that was drawn anew is another page.
+            let old = std.mem.replace(mut s.rows, rows.clone())
+            s.pages.keep { key => drawn_for(old, key) == drawn_for(rows, key) }
             s.sent.news()
             let was = s.picked.clone()
             s.relist()
@@ -288,10 +324,14 @@ pub fn Bridge.on(mut s: Bridge, move what: In, mut cmds: ui.Cmds<In>) {
             s.sent.typed[i].more = !s.sent.typed[i].more
         }
         .Go { key } => s.go_on(key)
-        .Show(place) => if !(place is .Page { url }) || base.is_web(url) { s.outs.push(.Show(place.clone())) }
+        .Show(place) => {
+            let opens = match place { .Page { url } | .Pull { url } => base.is_web(url), _ => true }
+            if opens { s.outs.push(.Show(place.clone())) }
+        }
         .Dismiss { key, card } => s.asks(key, .Card(.DismissTurn { card, dismissed: true }))
         .List { what } => s.list.on(what, mut cmds, { what => In.List { what } })
         .Pane { what } => s.pane.on(what, mut cmds, { what => In.Pane { what } })
+        .Drawn(what) => s.pages.on(what)
     }
 }
 
@@ -301,5 +341,6 @@ pub fn Bridge.measured<Msg>(mut s: Bridge, w: ui.Scene<Msg>) -> bool {
     s.has_keys = if decl.find(s.at) is .Some(all) && decl.find(w.focused()) is .Some(at) { at.to_u64() > all.to_u64() && at.to_u64() < decl.end[all.to_u64()].to_u64() } else { false }
     let again = s.list.measured(w, s.list_id())
     if s.is_wide() && s.pane.measured(w, s.pane_id()) { again = true }
+    s.show_pages()
     again
 }
