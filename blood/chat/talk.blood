@@ -36,6 +36,8 @@ pub struct Talk {
     sel: Selection = Selection {}
     /// How large the pictures seen so far are, so that they keep their room while they are away.
     pictures: Map<str, (f32, f32)> = Map.new()
+    /// How high what an entry drew is, by its id, as `size_drawn` said.
+    drawn: Map<str, f32> = Map.new()
     /// The message being written, with the pictures that were pasted. The box stays with its conversation, also while another shows.
     draft: kit.composer.Draft
     dressed: Option<u64> = .None
@@ -119,7 +121,7 @@ fn Talk.guess(c: Talk, r: Row) -> f32 {
         .Question { text, .. } | .Notice { text, .. } => text.len()
         _ => 0
     }
-    (bytes.to_f32() * 6.8 / w).ceil() * 20.0 + BETWEEN + (if c.item(r.seq).body is .Words { who: .You, .. } | .Question { .. } { 18.0 } else { 0.0 })
+    (bytes.to_f32() * 6.8 / w).ceil() * 20.0 + BETWEEN + (if c.item(r.seq).body is .Words { who: .You, .. } | .Question { .. } { 18.0 } else { 0.0 }) + (c.room_for(r.seq) ?? 0.0)
 }
 
 /// Whether an item goes into the run of work the last row is.
@@ -167,6 +169,9 @@ priv fn Talk.push_row(mut c: Talk, r: Row) {
 /// Adds an item at the end, or takes it in place of the one with its id. The view stays at the end if it was there.
 pub fn Talk.put(mut c: Talk, move item: Item) {
     let asks = item.body is .Question { .. }
+    // The call that drew the same canvas before shows it no more.
+    let drew = item.drew()
+    if drew is .Some(.Canvas { .. }) { for i in 0..c.items.len() { if c.items[i].drew() == drew { c.touch(i) } } }
     if c.find(item.id) is .Some(at) {
         if c.items[at] == item { return }
         let old = std.mem.replace(mut c.items[at], move item)
@@ -213,7 +218,7 @@ priv fn Talk.changed(mut c: Talk, at: u64, old: Item) {
 priv fn Item.kind(i: Item) -> u8 { if i.is_work() { 1 } else if i.body is .Words { who: .Agent, .. } { 2 } else { 0 } }
 
 /// Something about an item changed that its first or its last row shows.
-priv fn Talk.touch(mut c: Talk, at: u64) {
+fn Talk.touch(mut c: Talk, at: u64) {
     let (first, last) = (c.row_of(c.first + at), c.last_row(at))
     c.rows[first].rev += 1
     if last != first { c.rows[last].rev += 1 }
