@@ -20,7 +20,7 @@ priv fn review(verdict: data.PullVerdict, text: str, comments: Vec<data.PullComm
 priv fn press(mut d: Desk, file: u64, line: u64, more: bool = false) {
     let q = hands.rect(d.w, d.a.s.diffs_id().child("rows").child("strip").child(d.a.s.line_key(file, line)))
     let (x, y) = (q.x + q.w / 2.0, q.y + q.h / 2.0)
-    if more { return tell(mut d, .Diffs { what: .Press { y: y - hands.rect(d.w, d.a.s.diffs_id()).y, more } }) }
+    if more { return tell(mut d, .Diffs { what: .PressRow { y: y - hands.rect(d.w, d.a.s.diffs_id()).y, more } }) }
     for ev in [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] { d.input(ev) }
 }
 

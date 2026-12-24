@@ -2,7 +2,7 @@
 namespace mac
 
 priv fn lane(n: u64, name: str, role: data.ColumnRole) -> json.Kept<data.Column> { json.keep(data.Column { id: number(n), name: name.clone(), role }) }
-priv fn plain_row(n: u64, title: str, column: u64 = 70) -> data.CardRow { data.CardRow { board: number(1), column: number(column), id: number(n), order: json.Order {}, title: title.clone() } }
+fn plain_row(n: u64, title: str, column: u64 = 70) -> data.CardRow { data.CardRow { board: number(1), column: number(column), id: number(n), order: json.Order {}, title: title.clone() } }
 /// Two cards in To Do of board 1, and an empty Doing.
 fn harbour() -> data.BoardPage {
     let p = board_page(1, true)
@@ -125,7 +125,7 @@ test "only a mission's cards show with its filter, also while the panel is close
     r.hear(.Bridge { what: .Show(.Card(number(9))) })
     let card = data.Card { board_id: number(1), column_id: number(70), created_at: base.Moment { ms: 0 }, id: number(9), sort_order: json.Order {}, title: "Rotate the lamps", updated_at: base.Moment { ms: 0 } }
     r.came(.Page { it: data.Held { read: .Card(number(9)), revision: 91, page: .Card(data.CardPage { card, row: plain_row(9, "Rotate the lamps") }) } })
-    assert r.lane_of(9) == "To Do" && left_of(r, 1).filter_mission is .None
+    assert r.lane_of(9) == "To Do" && left_of(r, 1).filter_mission is .None && r.says("Card: Rotate the lamps")
 }
 priv fn at_missions_of(p: data.BoardPage) -> Rig {
     let r = rig()

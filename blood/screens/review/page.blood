@@ -184,7 +184,7 @@ pub fn PullScreen.on(mut s: PullScreen, move input: PageIn, mut cmds: ui.Cmds<Pa
             if focus is .Some(id) { cmds.focus(id) }
         }
         .Tree { what } => match s.files.tree.on(what, mut cmds, { move what => PageIn.Tree { what } }) { .Typed => s.releaf(), .Take => s.take_leaf(), _ => {} }
-        .Diffs { what: .Press { y, more } } => if s.files.list.row_at(y) is .Some(row) && s.files.spots[row] is .Line { file, line } { s.picks(file, line, more, mut cmds) }
+        .Diffs { what: .PressRow { y, more } } => if s.files.list.row_at(y) is .Some(row) && s.files.spots[row] is .Line { file, line } { s.picks(file, line, more, mut cmds) }
         .Diffs { what } => s.files.list.on(what, mut cmds, { what => PageIn.Diffs { what } })
         .File { file } => if s.known is .Some(page) && file < page.files.len() {
             let path = page.files[file].path.clone()
