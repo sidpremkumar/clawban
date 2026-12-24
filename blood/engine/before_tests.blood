@@ -109,7 +109,7 @@ priv fn older() -> (data.Workspace, outside.Known) fails { std.json.Bad } {
         known.agents.push(now)
     }
     // Whoever sits somewhere is there, under a name that Clawban would change.
-    for thread in ["captain", "minion", "mate", "over"] { known.agents.push(data.Agent { thread_title: .Some("Somebody"), ..ended(agent(thread, .Running)) }) }
+    for thread in ["captain", "minion", "mate", "over", "plans"] { known.agents.push(data.Agent { thread_title: .Some("Somebody"), ..ended(agent(thread, .Running)) }) }
     // Where nobody sits, the user themselves is reminded.
     let shed: data.Board = data.Board { columns: board.columns.clone(), created_at: before(50), id: nth<base.of.Board>(2, 2), name: "Shed", sort_order: json.Order {} }
     w.boards.push(json.keep(shed.clone()))
@@ -126,6 +126,10 @@ priv fn older() -> (data.Workspace, outside.Known) fails { std.json.Bad } {
     let next: data.Stage = data.Stage { brief: "Sow.", card_id: .Some(nth<base.of.Card>(1, 8)), deps: .Some([nth<base.of.Stage>(6, 1)]), id: nth<base.of.Stage>(6, 2), title: "Sow" }
     w.missions.insert(HOME.text(), [
         json.keep(data.Mission { autonomy: .RunToEnd, goal: "Grow", id: YARD_MISSION, mate: seat("mate"), phase: .Build, stages: [json.keep(data.Stage { brief: "Dig.", card_id: .Some(nth<base.of.Card>(1, 7)), deps: .Some([]), id: nth<base.of.Stage>(6, 1), title: "Dig" }), json.keep(next)], title: "Beds", sync_to_linear: true })
+        // These wait for the user anyway: nothing looks after a mission that isn't approved or up for that.
+        json.keep(data.Mission { goal: "Water", id: nth<base.of.Mission>(5, 3), phase: .Proposed, stages: [json.keep(data.Stage { brief: "Dig.", deps: .Some([]), id: nth<base.of.Stage>(6, 3), title: "Pipes" })], sync_to_linear: true, title: "Pond" })
+        json.keep(data.Mission { autonomy: .RunToEnd, goal: "Light", id: nth<base.of.Mission>(5, 4), mate: seat("plans"), phase: .Planning, plan: .Some("Lamps."), questions: [json.keep(data.Question { id: nth<base.of.Question>(7, 1), question: "How bright?" })], stages: [json.keep(data.Stage { brief: "Hang.", card_id: .Some(nth<base.of.Card>(1, 6)), deps: .Some([]), id: nth<base.of.Stage>(6, 4), title: "Hang" })], sync_to_linear: true, title: "Lamps" })
+        json.keep(data.Mission { goal: "Shade", id: nth<base.of.Mission>(5, 5), phase: .Planning, sync_to_linear: true, title: "Trees" })
         json.keep(data.Mission { goal: "Rest", id: nth<base.of.Mission>(5, 2), mate: seat("over"), phase: .Done, title: "Fence" })
     ])
     w.outbox = [json.keep(data.Letter { at: before(1), board: HOME, id: "l-1", lines: [json.keep(data.LetterLine { text: "Old words." })], seat: .Captain, since: before(1) })]
@@ -176,7 +180,7 @@ const KINDS: [str; 18] = [
     "\"Settle\"", "\"archive\":true", "\"archive\":false", "save_milestone", "moved Card ends", "moved Card merges"
 ]
 
-test "nothing from before goes out by itself, neither at the first start nor after a quit at the second, and it would have without the hold" {
+test "nothing from before goes out by itself, neither at the first start nor after a quit at the second nor with the backup put back, and it would have without the hold" {
     let (boards, there) = older()?
     for is_held in [true, false] {
         let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(there.clone())
@@ -191,12 +195,16 @@ test "nothing from before goes out by itself, neither at the first start nor aft
             std.sys.write_text("${place.path()}/workspace.json", std.json.encode<json.Kept<data.Workspace>>(json.keep(boards.clone())))?
             provide { std.sys.Clock.Test, NoHashes, InMind(marks), rules.Rules, linear.Sync, OnThisMac, outside.FakeAgents(known), outside.FakeGitHub(known), outside.FakeLinear(known) } { provide { missions.Rules } {
                 std.sys.Clock.sleep(std.time.Duration { ns: AT.ms * 1_000_000 })
-                for start in 0..2u64 {
+                for start in 0..3u64 {
+                    // Then the user puts the backup in place, which is the older Clawban's boards.
+                    let folder: str = place.path()
+                    if start == 2 { std.sys.Fs.rename("$folder/workspace.backup.json", "$folder/workspace.json")? }
+                    let begun: base.Moment = base.Moment.at(std.sys.Clock.wall())
                     let held: Shared<std.sync.Mutex<store.Held>> = hold(place)?
                     defer let_go(move held)
                     provide { InStore(place, held) } {
                         let o: Owner = Owner.start("e$start", place, held, data.Seen { at: base.Moment.at(std.sys.Clock.wall()), zone_minutes: 0 })?
-                        assert o.boards.value.before.is_some() && o.since() == .Some(AT)
+                        assert o.boards.value.before.is_some() && o.since() == .Some(if start == 2 { begun } else { AT })
                         if !is_held { o.boards = json.keep(boards.clone()) }
                         // As if a sync or a rule had changed every card since: that is no word of the user's.
                         if start == 1 { for card in mut o.boards.value.cards { card.value.updated_at = base.Moment.at(std.sys.Clock.wall()) } }
@@ -238,8 +246,8 @@ test "what waits from before goes out at the user's own word, one by one, and cl
             let o: Owner = Owner.start("e", place, held, data.Seen { at: AT, zone_minutes: 0 })?
             let at: base.Moment = AT.plus(base.Span.minutes(5))
             let page: data.BeforePage = o.before_page()
-            let kinds: Vec<str> = page.rows.map({ row => match row { .Letter { id, to, text, .. } => "$id to $to: $text", .Mission { title, board, .. } => "$title on $board", .Linear { cards } => "$cards for Linear" } })
-            assert kinds == ["l-1 to captain of Garden: Old words.", "Beds on Garden", "2 for Linear"] && page.copy is .Some(copy) && copy.bytes > 1_000 && !page.is_closed
+            let kinds: Vec<str> = page.rows.map({ row => match row { .Letter { id, to, text, .. } => "$id to $to: $text", .Mission { title, board, .. } => "$title on $board", .Linear { cards, missions } => "$cards cards, $missions missions for Linear" } })
+            assert kinds == ["l-1 to captain of Garden: Old words.", "Beds on Garden", "2 cards, 1 missions for Linear"] && page.copy is .Some(copy) && copy.bytes > 1_000 && !page.is_closed
             let all: Vec<data.BeforeAct> = [.Close, .Send("l-1"), .Go(YARD_MISSION), .ToLinear]
             // Whoever else asks is told no.
             for by in [data.Caller.Agent, .Clawban] { for act in all { assert !is_done(mut o, by, .Crew(.FromBefore(act.clone())), at) } }
@@ -256,8 +264,10 @@ test "what waits from before goes out at the user's own word, one by one, and cl
             let words: data.Command = .Card(.Edit { card: nth<base.of.Card>(1, 8), edits: [.Title("New words")] })
             assert is_done(mut o, .Agent, words, at) && o.boards.value.keeps_unsent(nth<base.of.Card>(1, 8))
             assert is_done(mut o, .User, .Card(.Edit { card: nth<base.of.Card>(1, 8), edits: [.Title("Own words")] }), at.plus(base.Span.minutes(1))) && !o.boards.value.keeps_unsent(nth<base.of.Card>(1, 8))
-            assert o.before_page().rows == [.Linear { cards: 1 }]
+            assert o.before_page().rows == [.Linear { cards: 1, missions: 1 }]
             assert is_done(mut o, .User, .Crew(.FromBefore(all[3].clone())), at) && o.before_page().rows.is_empty() && !o.boards.value.keeps_unsent(nth<base.of.Card>(1, 8))
+            // On this made-up disk no file has a note, and the user reads that.
+            assert o.read(.Health)? is .Health(troubles) && troubles.any({ one => one.text.contains("can't mark what this Clawban wrote") })
             let hello: data.Command = .Agent(.Send { thread: text_id("captain"), text: "Hello", deliver: .Steer })
             let _ = is_done(mut o, .Agent, hello, at)
             assert o.boards.value.holds_seat(text_id("captain"))
@@ -267,3 +277,22 @@ test "what waits from before goes out at the user's own word, one by one, and cl
     } }
 }
 layer NoHashes: outside.Hashes { fn sha256(bytes: Vec<u8>) -> Vec<u8> { bytes.clone() } }
+
+test "a milestone that Linear hasn't waits in the list without any card, and goes at the user's word" {
+    let (older, there) = older()?
+    older.cards = []
+    older.outbox = []
+    let boards: json.Kept<data.Workspace> = json.keep(older)
+    hold_back(mut boards, AT)
+    let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(there)
+    defer Shared.release_mutex<outside.Known>(move known)
+    provide { outside.FakeLinear(known) } {
+        for is_sent in [false, true] {
+            if is_sent { do_with_before(mut boards.value, .ToLinear, AT)? }
+            assert waiting(boards.value).contains(.Linear { cards: 0, missions: 1 }) == !is_sent
+            let _ = monitor.sync_missions(boards.value, HOME)
+            let asked: Vec<str> = Shared.with_mutex(known) { mut k => std.mem.replace(mut k.asked, []) }
+            assert asked.any({ line => line.contains("save_milestone") }) == is_sent
+        }
+    }
+}

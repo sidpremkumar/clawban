@@ -80,7 +80,7 @@ pub fn Held.save_prefs<T: std.Json + std.Clone>(h: Held, prefs: Prefs<T>) needs 
     file.extras.retain { e => e.key != "schema" }
     file.extras.push(json.Extra { key: "schema", raw: "$PREFS_SCHEMA" })
     if !has_minor { file.extras.push(json.Extra { key: "minor", raw: "0" }) }
-    h.write(prefs.name, std.json.encode<json.Kept<T>>(file))?
+    let _ = h.write(prefs.name, std.json.encode<json.Kept<T>>(file))?
 }
 
 /// Copies `bytes` to `<stem><time>.json`, once however often the app is opened on the same broken file.

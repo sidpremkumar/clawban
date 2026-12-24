@@ -80,7 +80,7 @@ fn draw_banners(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
 /// Over every board and the Bridge: how much waits from an older Clawban, and where.
 fn older_line(page: data.BeforePage) -> Option<Banner> {
     let (letters, missions, cards): (u32, u32, u32) = (0, 0, 0)
-    for row in page.rows { match row { .Letter { .. } => letters += 1, .Mission { .. } => missions += 1, .Linear { cards: n } => cards += n } }
+    for row in page.rows { match row { .Letter { .. } => letters += 1, .Mission { .. } => missions += 1, .Linear { cards: n, missions: m } => cards += n + m } }
     let parts: Vec<str> = []
     for (n, one, many) in [(letters, "message", "messages"), (missions, "mission", "missions"), (cards, "change for Linear", "changes for Linear")] { if n > 0 { parts.push("$n ${if n == 1 { one } else { many }}") } }
     if page.is_closed || parts.len() == 0 { return .None }

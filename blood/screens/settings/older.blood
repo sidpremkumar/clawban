@@ -34,7 +34,7 @@ priv fn size_words(bytes: u64) -> str {
 }
 
 const HELD: str = "Clawban sent and started none of this by itself. It waits until you say so."
-const COPIED: str = "Keys and sign-ins are not in the copy. Clawban never deletes or replaces it; you can."
+const COPIED: str = "The keys and sign-ins that Clawban keeps are not in the copy. What you wrote yourself is, as you wrote it. Clawban never deletes or replaces the copy; you can."
 
 fn draw_older(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     if s.before.rows.len() > 0 { v.text("held", HELD, t.words(mut v, .Meta, .TextDim)) }
@@ -53,8 +53,9 @@ fn draw_older(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
                     v.text("title", "Mission \"$title\" on $board", t.strong(mut v, .Body, .Text))
                     v.row("buttons", ui.Box {}) { mut v => kit.button(mut v, "go", "Continue", kit.ButtonLook {}, t, .Before { act: .Go(mission) }) }
                 }
-                .Linear { cards } => {
-                    v.text("title", if cards == 1 { "1 card has changes that Linear doesn't have" } else { "$cards cards have changes that Linear doesn't have" }, t.strong(mut v, .Body, .Text))
+                .Linear { cards, missions } => {
+                    let parts: Vec<str> = ["$n $one${if n == 1 { "" } else { "s" }}" for (n, one) in [(cards, "card"), (missions, "mission")] if n > 0]
+                    v.text("title", "${std.text.join(parts, " and ")} ${if cards + missions == 1 { "has" } else { "have" }} changes that Linear doesn't have", t.strong(mut v, .Body, .Text))
                     v.row("buttons", ui.Box {}) { mut v => kit.button(mut v, "linear", "Send to Linear", kit.ButtonLook {}, t, .Before { act: .ToLinear }) }
                 }
             }

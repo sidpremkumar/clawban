@@ -14,6 +14,8 @@ const COPIES: str = "older-clawban-"
 /// Until it is whole. Its name is never one of a copy.
 const HALF: str = ".older-clawban.clawban-tmp"
 const LIST: str = "copy.json"
+/// Only on a disk that takes no notes: the hash of the boards as this Clawban saved them last.
+const SAVED: str = "workspace.saved"
 
 @derive(std.Json) struct Listed { name: str, bytes: u64, hash: str }
 @derive(std.Json) struct List { at: base.Moment, files: Vec<Listed> }
@@ -96,10 +98,14 @@ fn Held.is_kept(h: Held, name: str) -> bool needs { std.sys.Fs, files.Notes } {
 ///
 /// Somebody else wrote when a file hasn't the note of its content, when one of the last copy's is gone, and when there is a new one without
 /// a note. What the last copy has just like that isn't copied again: that start was cut off, or nobody has changed that file since.
-pub fn Held.keep_older(h: Held, now: base.Moment, is_unneeded: |str| -> bool) -> Older needs { std.sys.Fs, files.Notes } fails { NoCopy } {
+pub fn Held.keep_older(mut h: Held, now: base.Moment, is_unneeded: |str| -> bool) -> Older needs { std.sys.Fs, files.Notes } fails { NoCopy } {
     let all: u64 = 0
     try {
         let last = h.newest()
+        if h.is_as_saved()? {
+            h.has_notes = .Some(false)
+            return Older { is_first: false, copy: last.map({ move one => copy_of(one.0, one.1) }) }
+        }
         let had: Map<str, str> = Map.new()
         if last is .Some((_, list)) { for one in list.files { had.insert(one.name.clone(), one.hash.clone()) } }
         let (is_first, differs, names): (bool, bool, Vec<str>) = (false, false, [])
@@ -112,13 +118,33 @@ pub fn Held.keep_older(h: Held, now: base.Moment, is_unneeded: |str| -> bool) ->
             let is_ours: bool = if h.where_is(name)? is .Some((folder, file)) { folder.has_note(file, hash) } else { false }
             if is_ours { continue }
             if name == BOARDS { is_first = true }
-            if had.lookup(name) != .Some(std.text.to_hex(hash)) { differs = true }
+            // The backup is what the boards were at the first start, and those are in the copy.
+            let is_had: bool = had.lookup(name) == .Some(std.text.to_hex(hash)) || (name == BACKUP && had.lookup(BOARDS) == .Some(std.text.to_hex(hash)))
+            if !is_had { differs = true }
         }
         for name in had.keys_view() { if !names.contains(name) && tells_of(name) && !is_unneeded(name) { differs = true } }
         if !differs { return Older { is_first, copy: if last is .Some((path, list)) { .Some(copy_of(path, list)) } else { .None } } }
         Older { is_first, copy: .Some(h.copied(names, now)?) }
     } catch { why => fail NoCopy { why, bytes: all } }
 }
+
+/// Whether the boards, without a note, are what this Clawban saved last. Then nothing else there counts as somebody else's either.
+priv fn Held.is_as_saved(h: Held) -> bool needs { std.sys.Fs, files.Notes } fails { files.Failed } {
+    let .Some(saved) = h.folder.load(SAVED, MOST)? else { return false }
+    let hash = files.Notes.hash(h.folder.load(BOARDS, MOST)? ?? return false)
+    !h.folder.has_note(BOARDS, hash) && std.bytes.of_str(std.text.to_hex(hash)) == saved
+}
+
+/// After a save of the boards. Whether the disk takes notes is found out once. Cut off before this, the next start is a first one again.
+fn Held.remember(mut h: Held, written: str) needs { std.sys.Fs, std.sys.Random, files.Notes } {
+    if h.has_notes == .Some(true) { return }
+    let hash = files.Notes.hash(written)
+    h.has_notes = .Some(h.folder.has_note(BOARDS, hash))
+    if h.has_notes == .Some(false) { let _ = (try h.folder.save(SAVED, std.bytes.of_str(std.text.to_hex(hash)))).is_ok() }
+}
+
+/// Whether the disk is known to take no notes.
+pub fn Held.is_without_notes(h: Held) -> bool { h.has_notes == .Some(false) }
 
 priv fn tells_of(name: str) -> bool { !OLDER_IN.any({ one => !one.1 && name.starts_with("${one.0}/") }) }
 

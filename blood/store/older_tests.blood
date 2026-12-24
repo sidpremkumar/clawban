@@ -122,6 +122,66 @@ test "a further copy is made when somebody else wrote there since, and only then
     } } }
 }
 
+/// Puts the backup in the boards' place as `cp` does, which keeps the note.
+fn put_back(place: Place) -> bool needs { std.sys.Fs, files.Notes } fails { std.sys.IoError, std.Malformed } {
+    let backup = std.sys.Fs.open("${place.path()}/workspace.backup.json", .Read)?
+    defer std.sys.Fs.close_quiet(move backup)
+    let note = files.Notes.read(backup)
+    let boards = "${place.path()}/workspace.json"
+    std.sys.Fs.remove(boards)?
+    std.sys.write_text(boards, std.sys.Fs.read_text("${place.path()}/workspace.backup.json")?)?
+    let fd = std.sys.Fs.open(boards, .ReadWrite)?
+    defer std.sys.Fs.close_quiet(move fd)
+    !note.is_empty() && files.Notes.put(fd, note)
+}
+
+test "an older Clawban's boards stay that in the backup, so a start with the backup in their place is a first one again" {
+    provide { std.sys.Host, Attributes, outside.CommonCrypto } { provide { outside.AppleHashes } { provide { FileNotes } {
+        let dir = std.r#test.TempDir.with_prefix("older")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = Place.new(dir.join("data")?)?
+        older_folder(place.path())?
+        let backup = "${place.path()}/workspace.backup.json"
+        let long_ago = std.time.Timestamp { ns: 1_000_000_000 }
+        std.sys.Fs.set_times(backup, .Omit, .At(long_ago))?
+        assert begins(place, now())?.0
+        edit(place) { mut w => w.boards[0].value.name = "Ours" }?
+        assert std.sys.Fs.read_text(backup)? == FILE
+        // It has no note, and still there is no further copy for it.
+        for _ in 0..2u64 { let (is_first, _, count) = begins(place, LATER)?; assert !is_first && count == 1 }
+        assert !put_back(place)? && std.sys.Fs.read_text("${place.path()}/workspace.json")? == FILE
+        for _ in 0..2u64 { let (is_first, _, count) = begins(place, LATER)?; assert is_first && count == 1 }
+        // One of this Clawban's own boards is its own when it is put back.
+        edit(place) { mut w => w.boards[0].value.name = "Ours" }?
+        std.sys.Fs.set_times(backup, .Omit, .At(long_ago))?
+        edit(place) { mut w => w.boards[0].value.name = "Ours again" }?
+        assert std.sys.Fs.read_text(backup)?.contains("Ours") && put_back(place)?
+        let (is_first, _, count) = begins(place, LATER)?
+        assert !is_first && count == 1
+    } } }
+}
+
+test "on a disk that takes no notes, what this Clawban saved last is its own all the same" {
+    provide { std.sys.Host, files.NoNotes } {
+        let dir = std.r#test.TempDir.with_prefix("older")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = Place.new(dir.join("data")?)?
+        older_folder(place.path())?
+        assert begins(place, now())?.0
+        for name in ["Ours", "Ours again"] {
+            edit(place) { mut w => w.boards[0].value.name = name.clone() }?
+            let held = Held.take(place, .Engine)?
+            defer held.release()
+            assert held.open() is .Boards(_) && !held.is_without_notes()
+            assert !held.keep_older(LATER) { _ => false }?.is_first && held.is_without_notes() && copies(place).len() == 1
+        }
+        // The older Clawban saved there since.
+        std.sys.write_text("${place.path()}/workspace.json", FILE.replace("Todo", "Later"))?
+        let (is_first, _, count) = begins(place, LATER)?
+        assert is_first && count == 2
+    }
+}
+
 /// A disk that is full after `left` writes, or a process that ends there when it `dies`: then nothing it does later comes to pass either.
 layer Runs(left: Shared<std.sync.Mutex<(u64, Vec<str>)>>, dies: bool): std.sys.Fs needs { std.sys.Fs } {
     fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } { may(left, "write", "")?; std.sys.Fs.write_all(fd, bytes)? }

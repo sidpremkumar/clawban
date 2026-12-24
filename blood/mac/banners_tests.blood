@@ -55,7 +55,7 @@ fn older_page(n: u64, page: data.BeforePage) -> Came { .Page { it: data.Held { r
 test "one line says what waits from the older Clawban, wherever the window is, and closing it only closes it" {
     let r = rig()
     let mission: base.Id<base.of.Mission> = base.Id.parse<base.of.Mission>("00000000-0000-4000-8000-000000000007") ?? return
-    let rows: Vec<data.BeforeRow> = [.Letter { id: "l1", to: "the captain", text: "Paint it", since: base.Moment { ms: 0 } }, .Mission { mission, title: "Dredge", board: "Pier" }, .Linear { cards: 2 }]
+    let rows: Vec<data.BeforeRow> = [.Letter { id: "l1", to: "the captain", text: "Paint it", since: base.Moment { ms: 0 } }, .Mission { mission, title: "Dredge", board: "Pier" }, .Linear { cards: 1, missions: 1 }]
     r.came(older_page(1, data.BeforePage { rows: rows.clone() }))
     let words = "From the older Clawban 1 message, 1 mission, 2 changes for Linear wait for you in Settings"
     assert r.a.window.reads.contains(.Before) && r.says(words)

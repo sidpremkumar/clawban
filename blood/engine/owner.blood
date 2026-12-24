@@ -22,6 +22,8 @@ pub struct Owner {
     pub trouble: Option<data.Trouble> = .None
     /// The same of the settings.
     settings_trouble: Option<data.Trouble> = .None
+    /// Since when it is known that the data folder's disk takes no notes, see [[store.Held.keep_older]].
+    without_notes: Option<base.Moment> = .None
     /// The data folder, by its path.
     home: str
     /// The same as it is held: everything with it fails once it was moved or replaced.
@@ -543,6 +545,7 @@ pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails 
             let troubles: Vec<data.Trouble> = []
             for trouble in [o.trouble.clone(), o.settings_trouble.clone()] { if trouble is .Some(one) { troubles.push(one.clone()) } }
             if o.left_behind is .Some(trouble) { troubles.push(trouble.clone()) }
+            if o.without_notes is .Some(since) { troubles.push(data.Trouble { since, text: "The disk with your boards can't mark what this Clawban wrote. If another Clawban saves there, or a save is cut off, the next start holds back what is under way and makes a further copy." }) }
             if o.dry_run is .Some(since) { troubles.push(data.Trouble { since, text: "Nothing is done outside, this is a dry run: messages to captains, minions and mission mates aren't sent either." }) }
             for trouble in undelivered(o.boards.value) { troubles.push(trouble.clone()) }
             // In a dry run nobody can start, and one line says so.

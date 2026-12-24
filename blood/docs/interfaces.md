@@ -415,6 +415,7 @@ folder puts it there and saves it with `Folder.save_noted`, or `scripts/engine/t
 - **Who wrote last?** Each file on the list has a note of its content's hash as an extended attribute, put on the temporary file before
   the rename. A file whose note is missing or doesn't fit was written by somebody else. Then there is a further copy beside the first, and
   the start counts as a first one again if it was `workspace.json`. No copy is ever replaced, and only the user deletes one.
+  `workspace.backup.json` made from an older Clawban's boards has no note either, so with it in their place everything is held again.
 - Not in the copy, as Clawban leaves what is there alone: logs, which only grow, `renders`, `attachments`, `digests`, locks, and what
   nobody knows. Nor keys and sign-ins (`secrets.json`, `tokens`, `mcp.json`): Settings says so beside the copy's place.
 

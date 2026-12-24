@@ -109,8 +109,9 @@ pub fn Held.save(mut h: Held, boards: json.Kept<data.Workspace>) needs { std.sys
     if h.boards is .New && h.has_boards_now() { fail .TurnedUp }
     if h.boards is .Open && !h.is_backed_up { let _ = h.has_backup() }
     h.is_backed_up = true
-    h.write(BOARDS, std.json.encode<json.Kept<data.Workspace>>(boards))?
+    let written: str = h.write(BOARDS, std.json.encode<json.Kept<data.Workspace>>(boards))?
     h.boards = .Open
+    h.remember(written)
     let _ = h.has_sign()
 }
 
@@ -119,10 +120,11 @@ priv fn Held.has_boards_now(h: Held) -> bool needs { std.sys.Fs } {
     try { let _ = std.sys.Fs.lstat("${h.place.path()}/$BOARDS")?; true } catch { e => !(e.kind is .NotFound) }
 }
 
-/// Indented, as the Rust app does.
-fn Held.write(h: Held, name: str, text: str) needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NotSaved } {
+/// Indented, as the Rust app does. Gives what it wrote.
+fn Held.write(h: Held, name: str, text: str) -> str needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NotSaved } {
     let bytes = std.json.format_pretty_with(text, std.json.PrettyOptions { max_output: MOST }) catch { _ => fail .NoJson }
     h.folder.save_noted(name, bytes) catch { e => fail if e.why is .Gone { NotSaved.Moved } else { NotSaved.Disk(e) } }
+    bytes
 }
 
 priv fn Held.look_now(h: Held) -> Option<std.sys.Stat> needs { std.sys.Fs } {
@@ -148,7 +150,10 @@ priv fn Held.has_backup(h: Held) -> bool needs { std.sys.Fs, std.sys.Random, fil
     } catch { std.sys.IoError { .. } => false }
     if is_fresh { return true }
     try {
-        if h.folder.load(BOARDS, MOST)? is .Some(was) { h.folder.save_noted(BACKUP, was)? }
+        if h.folder.load(BOARDS, MOST)? is .Some(was) {
+            // Boards of an older Clawban stay somebody else's in the backup, so a start with that put in their place is a first one again.
+            if h.folder.has_note(BOARDS, files.Notes.hash(was)) { h.folder.save_noted(BACKUP, was)? } else { h.folder.save(BACKUP, was)? }
+        }
         true
     } catch { files.Failed { .. } => false }
 }

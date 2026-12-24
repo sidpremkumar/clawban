@@ -51,7 +51,14 @@ priv fn waiting(boards: data.Workspace) -> Vec<data.BeforeRow> {
         for m in boards.missions.lookup(board.value.id.text()) ?? [] { if old.value.missions.contains(m.value.id) { rows.push(.Mission { mission: m.value.id, title: m.value.title.clone(), board: board.value.name.clone() }) } }
     }
     let cards: u64 = [card.value.id for card in boards.cards if card.value.is_unsent() && old.value.unsent.contains(card.value.id) && boards.boards.any({ b => b.value.id == card.value.board_id && b.value.linear.is_some() })].len()
-    if cards > 0 { rows.push(.Linear { cards: cards.to_u32() }) }
+    let missions: u32 = 0
+    for board in boards.boards {
+        let .Some(link) = board.value.linear else { continue }
+        if board.value.completed_at.is_some() { continue }
+        let .Some(project) = link.value.project_id else { continue }
+        for m in boards.missions.lookup(board.value.id.text()) ?? [] { if m.value.is_unsent(project) && boards.keeps_milestone(m.value.updated_at) { missions += 1 } }
+    }
+    if cards > 0 || missions > 0 { rows.push(.Linear { cards: cards.to_u32(), missions }) }
     rows
 }
 
