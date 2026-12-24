@@ -466,7 +466,7 @@ fn live_frame(host: u64, ev: ui.engine.HostEvent, place: u64) -> u64 needs { ui.
 /// How the saving goes: what was saved last, whether that went well, and whether the user knows.
 priv struct Saving { kept: recover.Keep, seen: u64 = 0, saved: bool = true, told: bool = true }
 
-bundle Screen = { ui.WindowHost, shell.Native, shell.Composers, std.sys.Fs, std.sys.Random }
+bundle Screen = { ui.WindowHost, shell.Native, shell.Composers, std.sys.Fs, std.sys.Random, files.Notes }
 
 /// A turn, with `hand` for what else is taken out of the app.
 priv fn turn(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, hand: |mut Mac|) -> bool needs { Screen } {
@@ -593,7 +593,7 @@ priv fn began(word: str) -> (Mac, Saving) needs { recover.Native, std.sys.Host }
 
 /// "guard" and "stopped" are for the app itself, see `recover/guard.blood`.
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, shell.Native, shell.Links, shell.Notices, shell.Room, shell.Waker, shell.Watch, shell.Composers, recover.Native, engine.Codes, std.tasks.PoolTasks, Live } {
+    provide { std.sys.Host, ui.WindowHost, shell.Native, shell.Links, shell.Notices, shell.Room, shell.Waker, shell.Watch, shell.Composers, recover.Native, engine.Codes, std.tasks.PoolTasks, Live, outside.CommonCrypto, store.Attributes } { provide { outside.AppleHashes } { provide { store.FileNotes } {
         // Before anything is opened. Else somebody could speak to the engine in our name.
         if !engine.begins_clean() { return 1 }
         let word = std.sys.Env.arg(0) ?? ""
@@ -607,5 +607,5 @@ pub fn main() -> u8 {
         }
         open_app(word)
         0
-    }
+    } } }
 }

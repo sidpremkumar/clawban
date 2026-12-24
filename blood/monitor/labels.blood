@@ -4,8 +4,9 @@ namespace monitor
 
 const LABEL_AGAIN: base.Span = base.Span { ms: 600_000 }
 
-/// A pull request to label. The user `asked` for it, so it doesn't matter that it was labelled before.
-struct Label { card: base.Id<base.of.Card>, url: str, again: Option<base.Moment> = .None, asked: bool = false }
+/// A pull request to label. The user `asked` for it, so it doesn't matter that it was labelled before. `is_chosen`: the card
+/// just got labels of its own.
+struct Label { card: base.Id<base.of.Card>, url: str, again: Option<base.Moment> = .None, asked: bool = false, is_chosen: bool = false }
 
 /// The pull requests of a card's agent, its thread, and the labels that the card has of its own.
 struct Had { thread: str, urls: Vec<str>, own: Option<Vec<str>> }
@@ -23,7 +24,7 @@ fn Watcher.find_new(mut w: Watcher, boards: data.Workspace) {
                 if before.own == own && !(is_same && !before.urls.any({ old => data.pull_key(old) == data.pull_key(url) })) { continue }
                 // One that waits for another try with the old labels goes now, once.
                 w.labels.retain({ job => job.asked || job.card != on.card || data.pull_key(job.url) != data.pull_key(url) })
-                w.labels.push(Label { card: on.card, url: url.clone() })
+                w.labels.push(Label { card: on.card, url: url.clone(), is_chosen: before.own != own })
             }
         }
         let _ = now_has.put(on.card.text(), Had { thread: data.thread_key(on.agent.thread_id), urls, own })
@@ -63,6 +64,8 @@ fn Watcher.label(mut w: Watcher, boards: data.Workspace, now: base.Moment) -> Op
             continue
         }
         if known is .Some(pull) && pull.state != .Open { continue }
+        // It was there before this Clawban had the folder, so it is the user's to label.
+        if !job.asked && !job.is_chosen && known is .Some(pull) && agents_on(boards).any({ on => on.card == job.card && on.had_before(pull) }) { continue }
         match carry(.Pull(.Act { pull: job.url.clone(), act: .Labels { add: names, remove: [] } })) {
             .Done => {
                 let _ = w.say(.Labelled { card: job.card, pull: job.url.clone(), missing: [] })?
