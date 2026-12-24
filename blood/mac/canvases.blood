@@ -8,6 +8,8 @@ const CANVAS_SLOT: u32 = 1_100_000
 /// The places of `Canvases.spots`.
 const IN_PANEL: u64 = 0
 const BESIDE: u64 = 1
+/// Has no canvas and no page, only the sheet that the board's toolbar opens. So it needs no panel, which a board without a captain hasn't.
+const SHEET: u64 = 2
 
 struct CanvasSpot {
     screen: screens.canvases.Screen
@@ -35,7 +37,8 @@ fn Canvases.new(room: ui.Id) -> Canvases {
     let panel = screens.canvases.Screen.new(room.child("canvases").child("all"), over("canvas-asks"), CANVAS_SLOT)
     let beside = screens.canvases.Screen.new(ui.key("mac").child("canvas-beside").child("all"), over("beside-asks"), CANVAS_SLOT + 1)
     beside.place = .Yard
-    Canvases { spots: [CanvasSpot { screen: move panel }, CanvasSpot { screen: move beside }] }
+    let sheet = screens.canvases.Screen.new(ui.key("mac").child("canvas-sheet").child("all"), over("link-asks"), CANVAS_SLOT + 2)
+    Canvases { spots: [CanvasSpot { screen: move panel }, CanvasSpot { screen: move beside }, CanvasSpot { screen: move sheet }] }
 }
 
 /// For a screen that shows a canvas beside itself: which, and the id of the box that it calls `draw_canvases` in, with `BESIDE`. `.None` once
@@ -63,6 +66,7 @@ fn Canvases.dress(mut c: Canvases, bars: kit.Bars, t: kit.Theme) {
 }
 
 priv fn Window.shows_canvas(w: Window, at: u64) -> bool {
+    if at == SHEET { return w.is_open && w.page.is_some() && w.canvases.spots[at].news.is_some() && w.canvases.spots[at].screen.asks() }
     if !w.is_open || !(w.canvases.page is .Some((board, _)) && w.on == .Some(board)) || w.page.is_none() { return false }
     if at == BESIDE { w.canvases.is_beside } else { w.has_canvas_tab() }
 }
@@ -76,9 +80,10 @@ fn Window.show_canvases(mut w: Window) {
             continue
         }
         let news = w.canvases.news
-        if w.canvases.spots[at].news != .Some(news) && w.page is .Some((board, _)) && w.canvases.page is .Some((_, all)) {
+        if w.canvases.spots[at].news != .Some(news) && w.page is .Some((board, _)) {
             w.canvases.spots[at].news = .Some(news)
-            w.canvases.spots[at].screen.show(board.clone(), all.clone(), w.panel.left.canvas)
+            let all = if at != SHEET && w.canvases.page is .Some((_, page)) { page.clone() } else { data.CanvasesPage {} }
+            w.canvases.spots[at].screen.show(board.clone(), all, w.panel.left.canvas)
         }
         if w.canvases.spots[at].turn() is .Some(read) { w.canvases.fresh.push(read) }
     }
@@ -193,6 +198,24 @@ fn Mac.on_canvases(mut a: Mac, at: u64, move what: screens.canvases.In, mut cmds
     asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Canvases { at, what: move what } })) })
 }
 
+/// From the board's toolbar. The sheet has the board, so that it can unlink what is linked.
+fn Mac.link_canvas(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
+    let .Some((board, _)) = a.window.page else { return }
+    a.window.canvases.spots[SHEET].news = .Some(a.window.canvases.news)
+    a.window.canvases.spots[SHEET].screen.show(board.clone(), data.CanvasesPage {}, .None)
+    a.on_canvases(SHEET, .Link { address: "", title: "" }, mut cmds)
+}
+
+/// From the board's toolbar: the captain's canvas in the panel, whichever was picked there before.
+fn Window.show_captains_canvas(mut w: Window) {
+    w.panel.open(.Canvas)
+    let .Some((board, _)) = w.page else { return }
+    let .Some(canvas) = board.main_canvas.clone() else { return }
+    // The panel may show the canvases for the first time, or know them already.
+    w.panel.left.canvas = .Some(canvas.clone())
+    w.canvases.spots[IN_PANEL].screen.on(.Go(canvas), mut ui.Cmds.new<screens.canvases.In>())
+}
+
 /// Does what they gave out, but for a menu, which waits for its place. A link counts only before `Window.arrive`.
 fn Window.heed_canvases(mut w: Window) {
     for at in 0..w.canvases.spots.len() {
@@ -267,6 +290,6 @@ fn draw_canvases(w: Window, at: u64, t: kit.Theme, mut v: ui.View<Msg>) {
 fn draw_canvases_over(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     for at in 0..w.canvases.spots.len() {
         if w.canvases.spots[at].news.is_none() { continue }
-        v.scope(if at == BESIDE { "beside-asks" } else { "canvas-asks" }, { move what: screens.canvases.In => Msg.Canvases { at, what: move what } }) { mut v => screens.canvases.draw_over(mut v, "over", w.canvases.spots[at].screen, t) }
+        v.scope(if at == BESIDE { "beside-asks" } else if at == SHEET { "link-asks" } else { "canvas-asks" }, { move what: screens.canvases.In => Msg.Canvases { at, what: move what } }) { mut v => screens.canvases.draw_over(mut v, "over", w.canvases.spots[at].screen, t) }
     }
 }
