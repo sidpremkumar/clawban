@@ -133,10 +133,29 @@ test "all threads are both apps', an app that isn't set up is left out, and any 
             let b = Both.new(outside.Known { threads: [one.clone()], fails: if t3 is .Some(fault) { [("agents.threads", down(fault))] } else { [] } }, outside.System { ran: ran.clone() })?
             defer Both.close(move b)
             provide { data.FakeEngine(b.boards), outside.FakeAgents(b.t3), outside.FakeSystem(b.system) } { provide { WithRex(b.panes, b.secrets, b.places) } {
-                let come: Option<u64> = if (try outside.Agents.threads(.None)) is .Ok(all) { .Some(all.len()) } else { .None }
+                let come: Option<u64> = if (try outside.Agents.threads(.None, .None)) is .Ok(all) { .Some(all.len()) } else { .None }
                 assert come == count
                 let before = outside.asked(b.system).len()
-                assert (try outside.Agents.threads(one.project)).is_ok() == t3.is_none() && outside.asked(b.system).len() == before
+                assert (try outside.Agents.threads(one.project, .None)).is_ok() == t3.is_none() && outside.asked(b.system).len() == before
+            } }
+        }
+    }
+}
+
+test "one app's threads come from it alone, and what is wrong with it is the answer" {
+    let one = data.Thread { id: id("t-1"), runtime: .T3, status: .Running, title: "One" }
+    let empty = outside.Ran { status: 0, output: "{\"sessions\":[]}", errors: "" }
+    provide { files.Fake, std.sys.Clock.Test } {
+        // Whether T3 is down, what Rex says, and how many come from T3 and from Rex.
+        let cases: Vec<(bool, Vec<outside.Ran>, Option<u64>, Option<u64>)> = [(false, [empty.clone()], .Some(1), .Some(0)), (true, [empty], .None, .Some(0)), (false, [], .Some(1), .None)]
+        for (is_down, ran, of_t3, of_rex) in cases {
+            let b = Both.new(outside.Known { threads: [one.clone()], fails: if is_down { [("agents.threads \"t3\"", down(.TimedOut))] } else { [] } }, outside.System { ran: ran.clone() })?
+            defer Both.close(move b)
+            provide { data.FakeEngine(b.boards), outside.FakeAgents(b.t3), outside.FakeSystem(b.system) } { provide { WithRex(b.panes, b.secrets, b.places) } {
+                let come: Option<u64> = if (try outside.Agents.threads(.None, .Some(.T3))) is .Ok(all) { .Some(all.len()) } else { .None }
+                assert come == of_t3 && outside.asked(b.system).is_empty() && asked_t3(b).len() == 1
+                let come: Option<u64> = if (try outside.Agents.threads(.None, .Some(.Rex))) is .Ok(all) { .Some(all.len()) } else { .None }
+                assert come == of_rex && !outside.asked(b.system).is_empty() && asked_t3(b).is_empty()
             } }
         }
     }

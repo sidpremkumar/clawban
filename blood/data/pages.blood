@@ -89,8 +89,13 @@ namespace data
     Worktrees(Vec<WorktreeRow>)
     /// The HTML of a page that an agent drew.
     Drawn(str)
+    /// What a search in the threads found.
+    FoundThreads(FoundThreads)
     IssueAt(IssueAt)
 }
+
+/// `trouble` names the apps that couldn't be read, so that nobody takes `threads` for all there are.
+@derive(std.Json, Eq) pub struct FoundThreads { pub threads: Vec<Thread> = [], pub trouble: Option<str> = .None }
 
 @derive(std.Json, Eq) pub struct IssueAt {
     pub issue: Issue

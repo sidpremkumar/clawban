@@ -216,20 +216,46 @@ test "the open pull requests are read by repository, then those of cards, and no
     assert came is .Ok(.AllPulls(page)) && page.rest == [pull_row(pull_at(7))] && page.repos.is_empty() && asked == ["github.search is:open x", "github.search y"]
 }
 
-test "the threads to search in are read once in half a minute, whatever the words are" {
+test "each app is searched by itself, one that isn't here is no failure, and one that can't be read is named" {
     let known: Vec<data.Thread> = [data.Thread { id: text_id("$n"), runtime: if n == 0 { .T3 } else { .Rex }, status: .Idle, title: "Pond $n" } for n in 0..2]
-    let (came, asked) = far(.SearchThreads("pond"), Needed {}, outside.Known { threads: known.clone() })
-    assert came is .Ok(.Threads(all)) && all == known && asked.len() == 1 && is_far(.SearchThreads("pond"))
-    // What can't be read is no empty list.
-    assert far(.SearchThreads("pond"), Needed {}, outside.Known { fails: [("agents.threads", outside.Failed { fault: .TimedOut, why: "Slow." })] }).0 is .Err(_)
+    let (t3, rex): (str, str) = ("agents.threads \"t3\"", "agents.threads \"rex\"")
+    // What T3 and Rex fail with, how many threads come, whose trouble is said, and whether it is refused.
+    let cases: Vec<(Option<outside.Fault>, Option<outside.Fault>, u64, str, bool)> = [
+        (.None, .None, 2, "", false), (.Some(.NotReady), .None, 1, "", false), (.None, .Some(.NotReady), 1, "", false), (.Some(.NotReady), .Some(.NotReady), 0, "", false)
+        (.Some(.TimedOut), .None, 1, "T3 Code's", false), (.None, .Some(.TimedOut), 1, "Rex's", false)
+        (.Some(.TimedOut), .Some(.TimedOut), 0, "", true), (.Some(.NotReady), .Some(.TimedOut), 0, "", true)
+    ]
+    for (in_t3, in_rex, count, names, is_refused) in cases {
+        let fails: Vec<(str, outside.Failed)> = []
+        if in_t3 is .Some(fault) { fails.push((t3.clone(), failed(fault, "Slow, xoxb-1."))) }
+        if in_rex is .Some(fault) { fails.push((rex.clone(), failed(fault, "Slow, xoxb-1."))) }
+        let (came, asked) = far(.SearchThreads("pond"), Needed { apps: [.T3, .Rex] }, outside.Known { threads: known.clone(), fails })
+        assert asked == [t3.clone(), rex.clone()] && came.is_err() == is_refused
+        let .Ok(.Own(.FoundThreads(found))) = came else { continue }
+        assert found.threads.len() == count && found.trouble.is_some() == !names.is_empty()
+        if found.trouble is .Some(why) { assert why.starts_with("$names threads couldn't be read: Slow") && !why.contains("xoxb") }
+    }
+    // One that is switched off isn't asked.
+    let (came, asked) = far(.SearchThreads("pond"), Needed { apps: [.T3] }, outside.Known { threads: known.clone(), fails: [(rex, failed(.TimedOut, "Slow."))] })
+    assert came == .Ok(.Own(.FoundThreads(data.FoundThreads { threads: [known[0].clone()] }))) && asked == [t3]
+}
+
+test "the threads to search in are read once in half a minute, whatever the words are, and Rex only when it is on" {
+    let known: Vec<data.Thread> = [data.Thread { id: text_id("$n"), runtime: if n == 0 { .T3 } else { .Rex }, status: .Idle, title: "Pond $n" } for n in 0..2]
+    assert is_far(.SearchThreads("pond"))
     provide { Lists } {
         let o: Owner = opened("one")?
-        for none in ["", "  "] { assert o.wants(.SearchThreads(none.clone()), AT).is_none() && o.read(.SearchThreads(none.clone()))? == .Threads([]) }
-        assert o.wants(.SearchThreads("p"), AT) == .Some(Needed {})
-        o.searched = .Some((AT, known.clone()))
-        // A clock that was set back makes them old.
-        for (ms, is_old) in [(0i64, false), (29_999, false), (30_000, true), (-1, true)] { for words in ["p", "pond 1"] { assert o.wants(.SearchThreads(words.clone()), after_ms(ms)).is_some() == is_old } }
-        assert o.read(.SearchThreads("pond 1"))? is .Threads(all) && all.len() == 1 && all[0].runtime == .Rex
+        for is_on in [false, true] {
+            let apps: Vec<data.Runtime> = if is_on { [.T3, .Rex] } else { [.T3] }
+            o.settings.value.rex.value.enabled = is_on
+            // When Rex was switched on or off since, what was read before is no good.
+            assert o.wants(.SearchThreads("p"), AT) == .Some(Needed { apps: apps.clone() })
+            o.searched = .Some(Searched { apps, at: AT, found: data.FoundThreads { threads: known.clone(), trouble: .Some("Slow.") } })
+            // A clock that was set back makes them old.
+            for (ms, is_old) in [(0i64, false), (29_999, false), (30_000, true), (-1, true)] { for words in ["p", "pond 1"] { assert o.wants(.SearchThreads(words.clone()), after_ms(ms)).is_some() == is_old } }
+        }
+        for none in ["", "  "] { assert o.wants(.SearchThreads(none.clone()), AT).is_none() && o.read(.SearchThreads(none.clone()))? == .Own(.FoundThreads(data.FoundThreads {})) }
+        assert o.read(.SearchThreads("pond 1"))? == .Own(.FoundThreads(data.FoundThreads { threads: [known[1].clone()], trouble: .Some("Slow.") }))
     }
 }
 
