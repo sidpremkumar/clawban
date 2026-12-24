@@ -121,7 +121,7 @@ pub fn run(
     denials: std.sync.Channel<data.Denial>, panes: Shared<std.sync.Mutex<rex.Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, places: rex.Places
 ) needs { Runs, std.tasks.Tasks, std.os.Libc } {
     let (place, is_dry_run, is_quiet, at, kept): (store.Place, bool, bool, Option<base.Moment>, Since) = (b.place.clone(), b.server.owner.is_dry_run, b.server.owner.is_quiet, b.server.owner.since(), since(b.server.owner))
-    let named: Vec<data.RexPane> = [pane for (pane, _) in panes_on(b.server.owner.boards.value)]
+    let named: Vec<data.RexPane> = [pane.clone() for (pane, _) in panes_on(b.server.owner.boards.value)]
     scope {
         let server = fork { if with_server { engine.keep_server(place, homes.home) } }
         let watchers = fork { if !is_quiet { monitor.watch() } }

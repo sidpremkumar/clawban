@@ -114,7 +114,7 @@ test "a state file goes with its agent, or after a week, and so does a prompt" {
         clear_old(w.places, now.plus(base.Span.days(8)), .Some(now.plus(base.Span.days(1))), [])?
         assert w.places.prompts.load("$other.md", 9)?.is_some() && w.states.load(base.state_file(other, BLOCK), 9)?.is_some()
         // The boards still name its pane.
-        clear_old(w.places, now.plus(base.Span.days(8)), .None, [data.RexPane { agent_id: base.TextId { text: other }, ..pane() }])?
+        clear_old(w.places, now.plus(base.Span.days(8)), .None, [data.RexPane { agent_id: base.TextId { text: other.clone() }, ..pane() }])?
         assert w.places.prompts.load("$other.md", 9)?.is_some() && w.states.load(base.state_file(other, BLOCK), 9)?.is_some()
         clear_old(w.places, now.plus(base.Span.days(8)), .Some(now.minus(base.Span.days(1))), [pane()])?
         assert w.places.prompts.load("$other.md", 9)?.is_none() && w.places.prompts.load("notes.txt", 9)?.is_some()

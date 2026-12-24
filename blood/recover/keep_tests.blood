@@ -85,7 +85,7 @@ test "broken files, many reports, too long a text and no folder don't stop it" {
         for (bad, at) in [("{", "work-broken.json"), ("[1]", "work-broken-${later(1).ms}.json"), ("{\"draft\": 1}", "work-broken-${later(2).ms}.json")] {
             assert k.put("work.json", bad) && k.put("running", "not a number") && k.put("faults.json", bad)
             let back = k.begin(if bad == "[1]" { later(1) } else { later(2) }, false)
-            assert back.work == Work {} && back.notice.contains("kept beside") && k.get(at) == bad && k.save(Work { draft: bad })
+            assert back.work == Work {} && back.notice.contains("kept beside") && k.get(at) == bad && k.save(Work { draft: bad.clone() })
         }
         // Each one stays, whatever comes after it.
         assert k.get("work-broken.json") == "{" && k.get("work-broken-${later(1).ms}.json") == "[1]"
@@ -108,7 +108,7 @@ test "text that can't be read is put aside whole, and where it can't be nothing 
         let path = dir.join("keep")?
         let k: Keep = Keep.at(path)
         // More than is read, and with bytes that are no text.
-        let bytes = std.bytes.of_str(std.text.repeat("0123456789", 400_001)).to_vec()
+        let bytes: Vec<u8> = [48u8 for _ in 0u64..4_000_001]
         bytes.push(255u8)
         files.Folder.open(path)?.save("work.json", bytes)?
         assert k.begin(AT, false).notice.contains("kept beside") && std.sys.Fs.read("$path/work-broken.json")? == bytes && k.save(Work { draft: "new" })
