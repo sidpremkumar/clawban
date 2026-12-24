@@ -1,6 +1,7 @@
 #!/bin/bash
 # What a change under blood/ has to pass: always the facts, `blood check`, lint and all tests, and the slow steps that the change
-# against the base needs. It names what it left out, and what it can't tell, it runs. Usage: check.sh [--all | --base REF]
+# against the base needs. It names what it left out, and what it can't tell, it runs. Usage: check.sh [--all | --release | --base REF]
+# --release is what the release job runs: all but the steps that say nothing about that build (NOT_FOR_A_RELEASE in facts.py).
 # The slow steps run side by side, each with a database of its own, which stays for the next time.
 # It opens no window and takes no focus; scripts/drive/play.sh is for that.
 set -uo pipefail
@@ -13,7 +14,7 @@ have="$(blood --version 2>/dev/null)"
 case "$have" in "$WANTED"*) ;; *) echo "FAIL  version: wanted ${WANTED% }, found ${have:-no blood}"; exit 1 ;; esac
 # One Blood check at a time on this Mac, and under `nice`, so that a Rust check beside it keeps most of the machine.
 if [ "${1:-}" != --alone ]; then
-    case "$#${1:-}" in 0|1--all|2--base) ;; *) echo "usage: check.sh [--all | --base REF]"; exit 2 ;; esac
+    case "$#${1:-}" in 0|1--all|1--release|2--base) ;; *) echo "usage: check.sh [--all | --release | --base REF]"; exit 2 ;; esac
     exec scripts/facts.py alone "$PWD/scripts/check.sh" --alone "$@"
 fi
 shift

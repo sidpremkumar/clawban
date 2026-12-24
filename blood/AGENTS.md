@@ -8,6 +8,7 @@ line by line. The trials under `spikes/` answer "can Blood do X"; read their REA
 ```sh
 blood/scripts/check.sh                                       # what every change has to pass; names the slow steps that it left out
 blood/scripts/check.sh --all                                 # with all of them
+blood/scripts/check.sh --release                             # what the release job runs: all but the sanitizers and the tests of the measuring scripts
 blood/scripts/store/check.sh                                 # after a change to store, files, json or data's records: the Rust store beside it, and 40 kills
 blood/scripts/engine/check.sh                                # check.sh runs it after a change to what the engine is built from: kills the engine 100 times while it saves, and all of the next line, a minute
 blood/scripts/engine/trial/check.py                          # after a change to how the engine's program begins or ends: the same order with nothing outside, 10 seconds
@@ -259,7 +260,7 @@ answer is exit 0, or exit 1 with the reason:
 | `blood/scripts/facts.py busy timed` | the second run of a `(timed)` test (`check.sh` asks it itself) | a measurement, the Rust check |
 | `blood/scripts/facts.py busy measurement` | a measurement | another one, the Rust check, a Blood check, a run with `--asan` or `--ubsan` |
 
-- **`check.sh` may run beside a Rust check, one Blood check at a time.** The next one waits up to 30 minutes and says for
+- **`check.sh` may run beside a Rust check, one Blood check at a time.** The next one waits up to 50 minutes and says for
   whom. The lock is outside the worktrees and ends with the process that has it, also after a crash. It runs under `nice`.
 - **Nothing is skipped or shortened for that, and no test gets a looser time limit.** Put `(timed)` in the name of a test that
   depends on speed: if only such tests fail beside a Rust check, `check.sh` runs them again alone and shows both results. The

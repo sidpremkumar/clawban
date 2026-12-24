@@ -106,7 +106,8 @@ is about the one in `rust/`, as described. A PR to `main` turns it on, and mergi
 publishes a beta at once; another turns it off. The tracks, the label, the two plans, the version and
 `[skip release]` stay as they are. What differs with it on:
 
-- **Check**: `blood/scripts/check.sh --all`, with a Blood that the run fetches into a folder of its own and removes again.
+- **Check**: `blood/scripts/check.sh --release`, with a Blood that the run fetches into a folder of its own and removes again. It is all of `--all` but the two
+  sanitizers and the tests of the scripts that measure, which say nothing about the build. Those are run by hand before a release is merged.
 - **What counts as a change of the app**: what is built from in `blood/`, the switch itself, and another version of Blood (`blood/pack/toolchain.sh`).
 - **Room**: before the check, and again before the beta, `blood/scripts/pack/space.sh` looks at how much of the disk is free. With less than a release
   needs, the run ends there and says so. It clears nothing away.

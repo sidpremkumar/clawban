@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """What check.sh can tell without Blood: whether the Mac is needed for something else, who depends on whom, how many lines
 each step has, and which Rust tests are covered. facts.py busy [check | timed | play | measurement] | deps | lines | map [STEP] | lint
-facts.py alone COMMAND.. runs COMMAND when no other Blood check runs. facts.py chosen [--all | --base REF] is what check.sh runs.
+facts.py alone COMMAND.. runs COMMAND when no other Blood check runs. facts.py chosen [--all | --release | --base REF] is what check.sh runs.
 facts.py build [--built] PACKAGE:PROGRAM.. builds programs into build/, or with --built says which of those there are of other code."""
 import fcntl
 import hashlib
@@ -37,6 +37,8 @@ ABOUT = {
     "pack": ("pack", "scripts/pack"),
     "takeover": ("pack", "scripts/takeover", "takeover"),
 }
+# What `check.sh --release` leaves out: the two builds with other code than the app's, and the tests of the scripts that measure.
+NOT_FOR_A_RELEASE = ("asan", "ubsan", "hands")
 # The steps that run scripts/STEP/check.sh as `pack` does, and the programs that each of them starts.
 PROGRAMS = {"build": ("mac",), "engine": ("engine.rounds", "engine.trial"), "mcp": ("engine.rounds", "engine.trial", "mcp.server", "mcp.bridge"), "takeover": ("takeover.trial",)}
 # The most lines of product in all, without the proofs, whatever the steps may take (PLAN.md).
@@ -88,9 +90,10 @@ def busy(work="window"):
     return [f"{job} is running on this Mac; try again when it is done" for job in KEEPS_OUT[work] if job in found]
 
 
-def alone(*command, lock=LOCK, minutes=30):
+def alone(*command, lock=LOCK, minutes=50):
     """Becomes COMMAND, under `nice`, once this process has the lock. The system frees it when the process ends in any way.
 
+    The wait is long enough for a whole check on the build Mac, which took 42 minutes. rune-release.yml's limit counts on it.
     It is a lock of `lockf`'s kind because that stays with this one process: children it leaves behind don't keep it.
     COMMAND has it open as file 9, whatever else was open, and can close that for what it starts."""
     lock.parent.mkdir(parents=True, exist_ok=True)
@@ -331,7 +334,7 @@ def chosen(*args):
     """For check.sh: "run STEP PACKAGES.." and "left STEP: WHY", a line each."""
     base = args[args.index("--base") + 1] if "--base" in args else "origin/feat/blood-port"
     have, files = packages(), None
-    if "--all" not in args:
+    if "--all" not in args and "--release" not in args:
         files = changed(base)
         if files is None:
             print(f"note everything runs: what changed against {base} can't be told")
@@ -339,6 +342,8 @@ def chosen(*args):
             print(f"note everything runs: no package has {', '.join(new)}")
             files = None
     run, left = choose(files, have)
+    if "--release" in args:
+        left |= {step: "it says nothing about the build that is released" for step in NOT_FOR_A_RELEASE if run.pop(step, None) is not None}
     for step, names in run.items():
         print("run", step, *names)
     for step, why in left.items():

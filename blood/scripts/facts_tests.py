@@ -195,6 +195,16 @@ class Chosen(unittest.TestCase):
                 self.assertEqual("left " in said.getvalue(), args == () and files == ["a/x.blood"])
                 self.assertEqual("note " in said.getvalue(), bool(says))
 
+    def test_a_release_leaves_out_three_steps_and_no_other(self):
+        said = {}
+        for how in ("--all", "--release"):
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(facts.chosen(how), [])
+            said[how] = out.getvalue().splitlines()
+        self.assertEqual({line.split()[1] for line in said["--all"]}, set(facts.ABOUT) | set(facts.PROGRAMS) | {"asan", "ubsan"})
+        self.assertEqual([line for line in said["--all"] if line.split()[1] not in ("asan", "ubsan", "hands")], [line for line in said["--release"] if line.startswith("run ")])
+        self.assertEqual(sorted(line.split(":")[0] for line in said["--release"] if not line.startswith("run ")), ["left asan", "left hands", "left ubsan"])
+
     def test_what_changed_is_all_since_the_branch_began(self):
         with tempfile.TemporaryDirectory() as folder:
             root = pathlib.Path(folder) / "blood"

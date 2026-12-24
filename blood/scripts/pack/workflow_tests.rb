@@ -9,7 +9,8 @@ FLOW = YAML.load(TEXT)
 SHA1 = "0123456789ABCDEF0123456789ABCDEF01234567"
 NAME = "Apple Development: Mara Muster (ABCDE12345)"
 TEAM = "ZZZZZ99999"
-NEEDS = File.read("#{ROOT}/blood/scripts/pack/space.sh")[/^NEEDS_GB=(\d+)$/, 1].to_i * 1_048_576
+# What the look before the check wants to be free, and the one before the release.
+NEEDS, AFTER = TEXT.scan(/pack\/space\.sh (\d+)/).map { |one| one[0].to_i * 1_048_576 }
 $failed = 0
 # What `at_once` is given runs four at a time, and says in this order what came of it.
 $all = []
@@ -179,6 +180,7 @@ case_of("on: a change in blood/ gives Blood's", BLOOD, switch: "on\n", files: ["
   one = w.envs.find { |one| one[0] == "signed" }
   ok("  before the upload the engine's rule is looked at with the certificate and team of project.yml, in the folder of the run",
      w.calls[-2] == "signed #{SHA1} #{TEAM}" && w.notes.include?("certificate find #{NAME} #{TEAM}") && w.signs.start_with?("BLOOD=#{w.temp}/blood."), w.calls, w.signs)
+  ok("  the check is the one for a release", w.calls[1] == "blood-check --release", w.calls)
   ok("  it sees no token, and its log says neither the certificate nor the team", one && one[7] == "" && one[8] == "0" && w.log.include?("signed for team (the team), by (the certificate)") && !w.log.include?(TEAM), one, w.log)
   ok("  what an earlier run packed is gone before, and nothing else", w.builds == ["sparkle"] && !w.log.include?("old build"), w.builds, w.log)
 end
@@ -193,7 +195,7 @@ case_of("  words that only look like it don't stop it", %w[rust-check rust-promo
 end
 
 # The room on the disk. What is needed is enough.
-case_of("on, and room enough: it is looked at before the check and before the beta", BLOOD, switch: "on\n", files: ["blood/mac/main.blood"], room: [NEEDS]) do |w|
+case_of("on, and room enough: it is looked at before the check and before the beta", BLOOD, switch: "on\n", files: ["blood/mac/main.blood"], room: [NEEDS, AFTER]) do |w|
   seen = w.notes.map { |one| one.split.first } & %w[df toolchain]
   ok("  and before anything else is made", seen == %w[df toolchain] && w.notes.grep(/^df /).size == 2, w.notes)
 end
@@ -204,7 +206,8 @@ end
   end
 end
 case_of("on, df fails: the same", [], jobs: ["check"], switch: "on\n", files: ["blood/mac/main.blood"], fails: "df", good: false)
-case_of("on, too little only after the check: no build and no upload", BLOOD[0, 2], switch: "on\n", files: ["blood/mac/main.blood"], labelled: true, room: [NEEDS, NEEDS - 1], good: false)
+case_of("on, too little only after the check: no build and no upload", BLOOD[0, 2], switch: "on\n", files: ["blood/mac/main.blood"], labelled: true, room: [NEEDS, AFTER - 1], good: false)
+at_once { ok("the release alone needs less than the check and the release", NEEDS > AFTER && AFTER > 0, NEEDS, AFTER) }
 case_of("on, nothing to release: too little stops nothing", BLOOD[0, 2], switch: "on\n", files: ["README.md"], newest: "Built from `HEAD`", room: [0])
 case_of("off: too little stops nothing, and nobody looks", RUST + %w[rust-promote], switch: "off\n", labelled: true, room: [0]) { |w| ok("  nobody", w.notes.grep(/^df /).empty?, w.notes) }
 

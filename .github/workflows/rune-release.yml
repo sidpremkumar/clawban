@@ -35,7 +35,7 @@ jobs:
       && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: [self-hosted, clawban-build-mac]
     # More than Blood's steps may take together, so that the last one still removes their folder.
-    timeout-minutes: 95
+    timeout-minutes: 155
     permissions:
       contents: read
       # ci-promote-plan.sh looks for merged PRs labelled "release".
@@ -60,6 +60,7 @@ jobs:
           echo "app=$app" >> "$GITHUB_OUTPUT"
 
       # Before the long check, and only when Blood is to be released. Nothing is cleared away for it.
+      # It has to be enough for what this run still writes. If another job fills the disk meanwhile, a later step fails, and nothing is uploaded.
       - name: Room for Blood's release
         if: steps.app.outputs.app == 'blood'
         timeout-minutes: 5
@@ -68,7 +69,7 @@ jobs:
           TMPDIR: ${{ runner.temp }}
         run: |
           plan=$(scripts/ci-release-plan.sh)
-          if [ "$plan" = release ]; then blood/scripts/pack/space.sh; fi
+          if [ "$plan" = release ]; then blood/scripts/pack/space.sh 20; fi
 
       # The runner is a LaunchAgent, so it doesn't read the shell profile that puts Cargo on PATH.
       - name: Find rustup
@@ -101,8 +102,9 @@ jobs:
 
       - name: Check Blood
         if: steps.app.outputs.app == 'blood'
-        timeout-minutes: 60
-        run: blood/scripts/check.sh --all
+        # Up to 50 minutes of waiting for another checkout's check, and then its own time.
+        timeout-minutes: 120
+        run: blood/scripts/check.sh --release
 
       - name: Plan
         id: plan
@@ -151,11 +153,11 @@ jobs:
           fetch-depth: 0
           clean: false
 
-      # Once more, for the check and whatever else ran since have taken some.
+      # Once more, for whatever ran since has taken some. Now only the release has to fit, in a checkout that may be another than the check's.
       - name: Room for Blood's release
         if: needs.check.outputs.plan == 'release' && needs.check.outputs.app == 'blood'
         timeout-minutes: 5
-        run: blood/scripts/pack/space.sh
+        run: blood/scripts/pack/space.sh 6
 
       - name: Find rustup
         run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
