@@ -128,6 +128,37 @@ priv layer Cleared(own: str, is_gone: bool): std.sys.Fs needs { std.sys.Fs } {
     ..
 }
 
+/// Clearing has the mark when the engine would remove it, and gives it back before the engine looks for that.
+priv layer GivenBack(own: str): std.sys.Fs needs { std.sys.Fs } {
+    fn remove(path: str) fails { std.sys.IoError } {
+        if path == "$own/unsent" && std.sys.Fs.exists(path)? && !std.sys.Fs.exists("$own/given")? { std.sys.Fs.rename(path, "$own/$CLEARING")? }
+        std.sys.Fs.remove(path)?
+    }
+    fn exists(path: str) -> bool fails { std.sys.IoError } {
+        if path == "$own/$CLEARING" {
+            std.sys.Fs.rename(path, "$own/unsent")?
+            std.sys.write_text("$own/given", "")?
+        }
+        std.sys.Fs.exists(path)?
+    }
+    ..
+}
+
+test "a file goes out without its mark, also when clearing gives that back in between" {
+    provide { std.sys.Host, Titles } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home: str = dir.join("home")?
+        let own = "$home/attachments/$PASTED"
+        attach(home, PASTED, "plan.pdf")?
+        provide { GivenBack(own) } { provide { Titles } {
+            let o: Owner = Owner.new("one", home, std.json.decode<json.Kept<data.Workspace>>(START)?, data.Settings {}, data.Seen { at: AT, zone_minutes: 0 })?
+            assert o.act_all([pasting("a", .User, ["$PASTED/plan.pdf"])], AT).after.len() == 1
+        } }
+        assert std.sys.Fs.exists("$own/given")? && !std.sys.Fs.exists("$own/unsent")? && std.sys.Fs.read_text("$own/plan.pdf")? == "x"
+    }
+}
+
 test "a file that clearing got to first goes with no message" {
     provide { std.sys.Host, Titles } {
         for is_gone in [false, true] {

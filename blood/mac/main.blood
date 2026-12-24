@@ -488,11 +488,11 @@ fn end_all(link: Link, times: std.sync.Channel<(Timing, u64)>) needs { data.Engi
 /// The window, and the engine's threads beside it. Quitting ends the engine, and then the program.
 fn run_beside(
     build: str, mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held: store.Held, prefs: Option<store.Prefs<Left>>, trouble: str
-    wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, said: std.sync.Channel<Order>, quick: std.sync.Channel<Order>, keys: std.sync.Channel<Order>, pulls: std.sync.Channel<Order>, long: std.sync.Channel<Order>, copies: std.sync.Channel<FileNeed>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>
+    wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, said: std.sync.Channel<Order>, quick: std.sync.Channel<Order>, keys: std.sync.Channel<Order>, pulls: std.sync.Channel<Order>, long: std.sync.Channel<Order>, copies: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>
     logs: Option<files.Folder>, times: std.sync.Channel<(Timing, u64)>
 ) needs { Screen, shell.Links, shell.Notices, shell.Watch, Watched, std.sys.Clock, std.sys.Env, std.sys.Process, Threads, std.tasks.Tasks } {
     scope {
-        let threads = fork { run_link(build, wants, orders, said, quick, keys, pulls, long, copies, came, tries) }
+        let threads = fork { run_link(build, wants, orders, said, quick, keys, pulls, long, copies, going, came, tries) }
         shell.Watch.begin()
         let watching = fork { keep_logs(logs, build, times) }
         run_window(mut l, mut s, link, held, prefs, times, trouble)
@@ -533,7 +533,7 @@ priv fn open_app(word: str) needs { Screen, Live, recover.Native, std.sys.Host, 
     shell.Notices.start()
     let l = shell.Loop.open<Mac, Win, Msg>(move a, Live.frame())
     provide { engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "$folder/$PROGRAM", env_for(place.path()), own, starts, Waits {}), InFolder(try held.inner(.Attachments)), OnMain } {
-        run_beside(data.BUILD, mut l, mut s, link, held, prefs, trouble, link.wants, link.orders, link.said, link.quick, link.keys, link.pulls, link.long, link.copies, link.came, link.tries, logs, times)
+        run_beside(data.BUILD, mut l, mut s, link, held, prefs, trouble, link.wants, link.orders, link.said, link.quick, link.keys, link.pulls, link.long, link.copies, link.going, link.came, link.tries, logs, times)
     }
 }
 

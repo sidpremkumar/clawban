@@ -46,6 +46,7 @@ pub linear struct Link {
     priv long: std.sync.Channel<Order>
     /// Files that the user attaches.
     priv copies: std.sync.Channel<FileNeed>
+    priv going: Shared<std.sync.Mutex<UnderWay>>
     priv came: std.sync.Channel<Came>
     /// One for each "Try Again".
     priv tries: std.sync.Channel<bool>
@@ -53,6 +54,8 @@ pub linear struct Link {
 
 /// How many long commands go on at once, and beside them how many of the quick ones.
 priv const LONG: u64 = 4
+/// How many attached files are copied at once.
+const COPYING: u64 = 2
 /// How long the engine may hold a question for news back.
 priv const NEWS_MS: u64 = 60_000
 
@@ -74,7 +77,7 @@ pub bundle Threads = { Copies, data.Engine, data.EngineHost, ForApp, shell.Waker
 pub fn Link.new() -> Link {
     Link {
         wants: std.sync.Channel.unbounded<Need>(), orders: std.sync.Channel.unbounded<Order>(), said: std.sync.Channel.unbounded<Order>(), quick: std.sync.Channel.unbounded<Order>(), keys: std.sync.Channel.unbounded<Order>(), pulls: std.sync.Channel.unbounded<Order>(), long: std.sync.Channel.unbounded<Order>()
-        copies: std.sync.Channel.unbounded<FileNeed>(), came: std.sync.Channel.unbounded<Came>(), tries: std.sync.Channel.unbounded<bool>()
+        copies: std.sync.Channel.unbounded<FileNeed>(), going: Shared.new_mutex<UnderWay>(UnderWay {}), came: std.sync.Channel.unbounded<Came>(), tries: std.sync.Channel.unbounded<bool>()
     }
 }
 
@@ -99,7 +102,10 @@ pub fn Link.act(l: Link, n: u64, command: data.Command, hides: bool = false) nee
         else if command is .Agent(.Stop { .. } | .Answer { .. } | .Show { .. }) { l.quick.send(move order) } else if command is .App(.SetSecret { .. } | .ConnectT3) { l.keys.send(move order) } else if command is .Pull(.Act { .. }) { l.pulls.send(move order) } else if command.takes_long() { l.long.send(move order) } else { l.orders.send(move order) }
 }
 
-fn Link.file(l: Link, move need: FileNeed) { let _ = l.copies.send(move need) }
+fn Link.file(l: Link, move need: FileNeed) {
+    // Nothing waits for it, so it is heard even while each thread stands at a file.
+    if need is .Stop { id } { Shared.with_mutex(l.going) { mut g => g.stopped.push(id) } } else { let _ = l.copies.send(move need) }
+}
 
 pub fn Link.again(l: Link) { let _ = l.tries.send(true) }
 
@@ -124,7 +130,7 @@ pub fn Link.close(l: Link) {
 
 /// Once the threads are over.
 pub fn Link.release(move l: Link) {
-    let Link { wants, orders, said, quick, keys, pulls, long, copies, came, tries } = move l
+    let Link { wants, orders, said, quick, keys, pulls, long, copies, going, came, tries } = move l
     wants.release()
     orders.release()
     said.release()
@@ -133,6 +139,7 @@ pub fn Link.release(move l: Link) {
     pulls.release()
     long.release()
     copies.release()
+    Shared.release_mutex<UnderWay>(move going)
     came.release()
     tries.release()
 }
@@ -156,7 +163,7 @@ priv fn pass_on_both(one: std.sync.Channel<Order>, other: std.sync.Channel<Order
 /// All of them, each with the channels of a `Link` that it needs, until `Link.close`. Blood lets a thread borrow a channel, but nothing
 /// that has one in it. The window forks this and goes on beside it.
 fn run_link(
-    build: str, wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, said: std.sync.Channel<Order>, quick: std.sync.Channel<Order>, keys: std.sync.Channel<Order>, pulls: std.sync.Channel<Order>, long: std.sync.Channel<Order>, copies: std.sync.Channel<FileNeed>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>
+    build: str, wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, said: std.sync.Channel<Order>, quick: std.sync.Channel<Order>, keys: std.sync.Channel<Order>, pulls: std.sync.Channel<Order>, long: std.sync.Channel<Order>, copies: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>
 ) needs { Threads, std.tasks.Tasks } {
     scope {
         let all: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
@@ -166,7 +173,7 @@ fn run_link(
         all.push(fork { pass_on(said, came) })
         all.push(fork { pass_on(keys, came) })
         all.push(fork { pass_on(pulls, came) })
-        all.push(fork { copy_files(copies, came) })
+        for _ in 0..COPYING { all.push(fork { copy_files(copies, going, came) }) }
         for _ in 0..LONG { all.push(fork { pass_on_both(quick, long, came) }) }
         for one in move all { std.tasks.Task.join_ok(move one) }
     }

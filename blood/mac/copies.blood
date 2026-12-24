@@ -9,10 +9,10 @@ pub shareable service Copies {
     fn keep(paths: Vec<str>) -> Vec<str> fails { data.Refused };
     /// For a message that surely wasn't sent. Attached files stay: they are in the box again.
     fn drop(names: Vec<str>);
-    /// Copies attached file `id` and does meanwhile what comes in `asks`: see [[copy_file]].
-    fn take(id: u64, path: str, asks: std.sync.Channel<FileNeed>, mut waits: Vec<(u64, str)>) -> Copied fails { data.Refused };
-    /// Does one of them while nothing is being copied.
-    fn heed(need: FileNeed, mut waits: Vec<(u64, str)>);
+    /// Copies attached file `id`, until `going` says that it was taken out or `asks` is closed: see [[copy_file]].
+    fn take(id: u64, path: str, asks: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>) -> Copied fails { data.Refused };
+    /// See [[drop_copy]].
+    fn let_go(path: str);
 }
 
 /// `all`: the folder of all copies, or none when it can't be used.
@@ -33,10 +33,10 @@ layer InFolder(all: Option<files.Folder>): Copies needs { shell.Room, std.sys.Fs
         names
     }
     fn drop(names: Vec<str>) { remove(all, names) }
-    fn take(id: u64, path: str, asks: std.sync.Channel<FileNeed>, mut waits: Vec<(u64, str)>) -> Copied fails { data.Refused } {
-        copy_file(all, id, path, { place => shell.Room.free(std.bytes.of_str(place)) }, asks, mut waits)?
+    fn take(id: u64, path: str, asks: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>) -> Copied fails { data.Refused } {
+        copy_file(all, id, path, { place => shell.Room.free(std.bytes.of_str(place)) }, asks, going)?
     }
-    fn heed(need: FileNeed, mut waits: Vec<(u64, str)>) { heed_file(all, need, mut waits) }
+    fn let_go(path: str) { drop_copy(all, path) }
 }
 
 /// A draft may wait for longer than the week after which the engine takes a marked copy for none any more. Where the mark is gone, a message

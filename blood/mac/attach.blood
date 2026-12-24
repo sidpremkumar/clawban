@@ -10,7 +10,7 @@ priv const ONLY_USER: u32 = 384 // 0600
 /// A copy, and how large it is.
 @derive(Eq, Show) pub struct Copied { pub path: str, pub size: u64 }
 
-/// For the thread that copies them, one after another.
+/// For the threads that copy them.
 @derive(Eq) enum FileNeed {
     Copy { id: u64, path: str }
     /// The user took it out of the box, wherever it is on its way.
@@ -19,11 +19,15 @@ priv const ONLY_USER: u32 = 384 // 0600
     Drop { path: str }
 }
 
+/// What the threads that copy know of each other. `stopped`: the files that were taken out of the box before their copy was there; whichever
+/// thread has one looks here, between its parts too. `coming`: how large the files are together that are being copied now.
+struct UnderWay { stopped: Vec<u64> = [], coming: u64 = 0 }
+
 /// Copies the file at `path`, which the user picked, dropped or pasted. A link is followed here, once, and the copy has the name of the file
-/// that was read. It may take long, for a file that iCloud has to bring first, so no window waits for it. When `asks` says that the user took
-/// file `id` out, the app quits or anything goes wrong, nothing stays. No refusal says the path. `room` is how much the disk with a folder has
-/// left. What else is to be copied goes into `waits`.
-fn copy_file(all: Option<files.Folder>, id: u64, path: str, room: |str| -> u64, asks: std.sync.Channel<FileNeed>, mut waits: Vec<(u64, str)>) -> Copied needs { std.sys.Fs, std.sys.Random } fails { data.Refused } {
+/// that was read. It may take long, for a file that iCloud has to bring first, so no window waits for it. When `going` says that the user
+/// took file `id` out, the app quits or anything goes wrong, nothing stays. No refusal says the path. `room` is how much the disk with a
+/// folder has left.
+fn copy_file(all: Option<files.Folder>, id: u64, path: str, room: |str| -> u64, asks: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>) -> Copied needs { std.sys.Fs, std.sys.Random } fails { data.Refused } {
     let .Some(folder) = all else { fail data.Refused { why: "Clawban can't use its folder for files." } }
     let unread = data.Refused { why: "The file can't be read." }
     if !path.starts_with("/") || path.contains("\0") { fail unread }
@@ -39,8 +43,11 @@ fn copy_file(all: Option<files.Folder>, id: u64, path: str, room: |str| -> u64, 
     let file: str = engine.file_name(std.path.file_name(real) ?? "")
     try {
         let place: str = folder.path_of(own) catch { files.Failed { .. } => fail data.Refused { why: "Clawban can't use its folder for files." } }
-        if room(std.path.parent(place) ?? "") < LEAST_FREE + was.len { fail data.Refused { why: "The disk has less than 2 GB left with this file." } }
-        fill(all, id, place, file, from, was, asks, mut waits)?
+        // First it is counted, then the disk is asked. So of two that are copied at once, the later one sees the other, whole.
+        let coming: u64 = Shared.with_mutex(going) { mut g => g.coming += was.len; g.coming }
+        defer Shared.with_mutex(going) { mut g => g.coming -= was.len }
+        if room(std.path.parent(place) ?? "") < LEAST_FREE + coming { fail data.Refused { why: "The disk has less than 2 GB left with this file." } }
+        fill(id, place, file, from, was, asks, going)?
         Copied { path: std.path.join(place, file), size: was.len }
     } catch { data.Refused { why, .. } => {
         drop_file(folder, own, file)
@@ -48,7 +55,7 @@ fn copy_file(all: Option<files.Folder>, id: u64, path: str, room: |str| -> u64, 
     } }
 }
 
-priv fn fill(all: Option<files.Folder>, id: u64, place: str, file: str, from: std.os.Fd, was: std.sys.Stat, asks: std.sync.Channel<FileNeed>, mut waits: Vec<(u64, str)>) needs { std.sys.Fs, std.sys.Random } fails { data.Refused } {
+priv fn fill(id: u64, place: str, file: str, from: std.os.Fd, was: std.sys.Stat, asks: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>) needs { std.sys.Fs, std.sys.Random } fails { data.Refused } {
     let changed = data.Refused { why: "The file changed while it was copied." }
     try {
         // The mark comes first, so that whatever a crash leaves is cleared a week later.
@@ -57,7 +64,7 @@ priv fn fill(all: Option<files.Folder>, id: u64, place: str, file: str, from: st
         defer std.sys.Fs.close_quiet(move to)
         let at: u64 = 0
         loop {
-            if !goes_on(all, id, asks, mut waits) { fail data.Refused { why: "It was taken out." } }
+            if !goes_on(id, asks, going) { fail data.Refused { why: "It was taken out." } }
             let part = std.bytes.Bytes.new()
             let n: u64 = std.sys.Fs.read_at(from, at, PART, mut part)?
             if n == 0 { break }
@@ -76,35 +83,24 @@ priv fn fill(all: Option<files.Folder>, id: u64, place: str, file: str, from: st
     }
 }
 
-/// Does what came meanwhile, and says whether file `id` is still wanted.
-priv fn goes_on(all: Option<files.Folder>, id: u64, asks: std.sync.Channel<FileNeed>, mut waits: Vec<(u64, str)>) -> bool needs { std.sys.Fs } {
-    let is_wanted = !asks.is_closed()
-    while asks.try_recv().ok() is .Some(need) {
-        if need is .Stop { id: one } && one == id { is_wanted = false }
-        heed_file(all, need, mut waits)
-    }
-    is_wanted
-}
+/// Whether file `id` is still wanted.
+priv fn goes_on(id: u64, asks: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>) -> bool { !asks.is_closed() && !(Shared.with_mutex(going) { mut g => g.stopped.contains(id) }) }
 
-fn heed_file(all: Option<files.Folder>, need: FileNeed, mut waits: Vec<(u64, str)>) needs { std.sys.Fs } {
-    match need {
-        .Copy { id, path } => waits.push((id, path.clone()))
-        .Stop { id } => waits.retain { one => one.0 != id }
-        .Drop { path } => drop_copy(all, path)
-    }
-}
-
-/// The thread for them, until `Link.close`.
-fn copy_files(asks: std.sync.Channel<FileNeed>, came: std.sync.Channel<Came>) needs { Copies, shell.Waker } {
-    let waits: Vec<(u64, str)> = []
+/// A thread for them, until `Link.close`. There are [[COPYING]], so one file that stands, because iCloud doesn't bring it, holds up no other.
+fn copy_files(asks: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>, came: std.sync.Channel<Came>) needs { Copies, shell.Waker } {
     loop {
-        let .Some((id, path)) = waits.try_remove(0) else {
-            let need: FileNeed = asks.recv() catch { std.sync.ChannelClosed { .. } => return }
-            Copies.heed(need, mut waits)
-            continue
+        let need: FileNeed = asks.recv() catch { std.sync.ChannelClosed { .. } => return }
+        match need {
+            .Copy { id, path } => {
+                if goes_on(id, asks, going) {
+                    let how: Result<Copied, str> = try { .Ok(Copies.take(id, path, asks, going)?) } catch { data.Refused { why, .. } => .Err(why) }
+                    tell(came, .Copied { id, how })
+                }
+                Shared.with_mutex(going) { mut g => g.stopped.retain { one => one != id } }
+            }
+            .Drop { path } => Copies.let_go(path)
+            .Stop { .. } => {}
         }
-        let how: Result<Copied, str> = try { .Ok(Copies.take(id, path, asks, mut waits)?) } catch { data.Refused { why, .. } => .Err(why) }
-        tell(came, .Copied { id, how })
     }
 }
 
