@@ -42,7 +42,10 @@ line here is open**, that is until every line says "merged".
 | The captain's chat: messages that wait, and links that open | 8 | 3b | merged | 400 / 150, with the next one |
 | The captain's chat: sending pasted pictures | 8 | 3b; the engine's part 6c | merged | |
 | The captain's chat: its model | 8 | 3c | not begun | with the line above |
-| Skills after a slash, attached files, and notes that go with a message | 8 | 3c | not begun | 400 / – |
+| Skills after a slash in a chat | 8 | 6e | in PR #680 | – |
+| What an "@" lists in a chat, and links to pull requests and issues in messages | 8 | 6e | not begun | 200 / 150 |
+| Attached files in a chat | 8 | 6e | not begun | 300 / 150 |
+| Notes for a coordinator that go with a message | 8 | 6e | not begun | 100 / 60 |
 | Settings: Integrations, Reviews and Appearance | 8 | 6e | merged | – |
 | Settings: the models | 8 | 6e | merged | – |
 | Settings: where agents run | 8 | 6e | merged | – |
@@ -51,7 +54,7 @@ line here is open**, that is until every line says "merged".
 | Missions, with their questions | 8 | 6b | in PR #612 | 1,609 / 644 |
 | A mission's workbench: its blueprint, and the rail with what it asks | 8 | 6b | not begun | 750 / 220 |
 | The claw that carries an answer to a mission's mate | 8 | 6b | not begun | 250 / 60 |
-| The Shipping Yard | 8 | 6e | its list in PR #674; in the window not begun | 620 / 200 |
+| The Shipping Yard | 8 | 6e | its list merged; in the window not begun | 620 / 200 |
 | The Bridge | 8 | 6f | merged | – |
 | The Inbox: what waits, and the tray over the captain's chat | 8 | 6a | merged | – |
 | The Inbox: the message board | 8 | 6a | merged | – |
@@ -71,15 +74,15 @@ line here is open**, that is until every line says "merged".
 | The card's page: its title, facts, due date with a calendar, notes and menu | 8 | 3c | merged | 1,965 / 550 for this and the next two, and 170 / 40 in step 2 |
 | The card's page: its agent with the main button, and its pull requests | 8 | 3c | merged | |
 | The card's page: starting an agent | 8 | 3c | merged | |
-| The card's sheets for labels and for its thread | 8 | 3c | in PR #672 | |
-| The card's sheet for a ticket in Linear | 8 | 3c, on 6g's `Read.IssueAt` | not begun | |
+| The card's sheets for labels and for its thread | 8 | 3c | merged | |
+| The card's sheet for a ticket in Linear | 8 | 3c | in PR #686 | 230 / 165 |
 | The rows to pick a model from, for every screen that asks for one | 8 | 3c | merged | – |
 | The rows to pick a project, a repository or a folder from | 8 | 6g | merged | 59 / 32 |
 | The rows to pick labels from | 8 | 3c | in PR #672 | 45 / 20 |
 | Board settings | 8 | 6g | being built | 1,900 / 600 |
 | The board in the app's window: its cards as the engine has them, and what the user does with them goes to the engine | 8 | 3b | merged | – |
 | The other screens in the app's window: the Bridge, Missions, Settings and a card's page | 8 | 3b | being built: the Bridge and Missions are merged | – |
-| Why a card stays in its column, and where it goes next | 8 | 3c | in PR #682 | 90 / – |
+| Why a card stays in its column, and where it goes next | 8 | 3c | merged | 90 / – |
 | Days in words, such as "Tomorrow" and "5m ago" | 8 | 3c | merged | 50 / – |
 | On a card's face: filed away, only on this Mac, and subtasks that were cancelled | 8 | 6a | being built | 15 / – |
 | What is wrong with the board's services, over the board: Linear, or an app for agents that doesn't answer, with Start Rex | 8 | 6c | merged | 110 / 60 |
