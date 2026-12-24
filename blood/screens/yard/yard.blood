@@ -118,7 +118,8 @@ priv fn Yard.relist(mut s: Yard) {
     }
     if lines == s.lines { return }
     s.lines = lines
-    s.list.refill([GUESS for _ in s.lines], top)
+    let sizes: Vec<f32> = [GUESS for _ in s.lines]
+    s.list.refill(sizes, top)
 }
 
 /// The cards of missions first, in the order of these, then the longest wait.
@@ -130,7 +131,7 @@ priv fn Yard.turn_of(s: Yard, card: data.CardRow) -> i64 {
 
 /// The stage of its mission that a card is, such as `S1`.
 fn Yard.stage_of(s: Yard, card: data.CardRow) -> str {
-    for row in s.missions { for stage in row.stages { if stage.card is .Some(its) && its.id == card.id { return stage.tag.clone() } } }
+    for row in s.missions { for stage in row.stages { if stage.stage.card_id == .Some(card.id) { return stage.tag.clone() } } }
     ""
 }
 

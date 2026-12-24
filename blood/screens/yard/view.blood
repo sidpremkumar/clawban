@@ -8,7 +8,7 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Yard, t: kit.Theme) {
     v.col(key, ui.Box { w: kit.pt(WIDTH), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
         v.describe(0, "Shipping Yard")
         let .Some(page) = s.board else { return }
-        kit.head(mut v, "bar", kit.HeadLook { icon: "shippingbox", title: "Shipping Yard", says: page.board.name }, t) { _ => () }
+        kit.head(mut v, "bar", kit.HeadLook { icon: "shippingbox", title: "Shipping Yard", says: page.board.name.clone() }, t) { _ => () }
         v.col("next", ui.Box { pad: ui.Insets { left: 10.0, right: 10.0, top: 10.0, bottom: 8.0 } }) { mut v => draw_next(mut v, s, t) }
         kit.scroll(mut v, "list", "Missions and agents", s.list, kit.ScrollLook { bars: s.bars, takes_keys: true }, t, { what => In.List { what } }) { mut v, i =>
             v.row(key_of(s, page, s.lines[i]), ui.Box { pad: ui.Insets { left: SIDE, right: SIDE, bottom: 2.0 } }) { mut v => draw_line(mut v, s, page, s.lines[i], t) }
@@ -41,7 +41,7 @@ priv fn draw_next(mut v: ui.View<In>, s: Yard, t: kit.Theme) {
         }
         let step = s.steps[0].clone()
         let (action, subject) = (step.action(), step.subject())
-        v.stack("row", ui.Box { h: .Fill }) { mut v => kit.pressable(mut v, "Up next: $action, $subject", kit.RowLook { help: "Open it" }, t, .Take { step }) }
+        v.stack("row", ui.Box { h: .Fill }) { mut v => kit.pressable(mut v, "Up next: $action, $subject", kit.RowLook { help: "Open it" }, t, .Take { step: step.clone() }) }
         v.col("face", ui.Box { }) { mut v =>
             v.decorative()
             v.row("top", ui.Box { pad: ui.Insets { left: 10.0, right: 10.0, top: 8.0 } }) { mut v =>
@@ -107,7 +107,8 @@ priv struct Face { title: str, under: str = "", dot: kit.Tone, badge: str = "", 
 priv fn draw_chat(mut v: ui.View<In>, s: Yard, chat: Chat, f: Face, t: kit.Theme) {
     let chosen = s.chat == chat
     let can_name = chat is .Mission(_) | .Agent(_)
-    let said = std.text.join([one.clone() for one in [f.title, f.under, f.badge] if one != ""], ", ")
+    let said = f.title.clone()
+    for one in [f.under.clone(), f.badge.clone()] { if one != "" { said.push(", $one") } }
     v.stack("line", ui.Box { h: kit.pt(std.num.max(t.scaled(if f.under == "" { 28.0 } else { 40.0 }), t.touch())) }) { mut v =>
         kit.pressable(mut v, said, kit.RowLook { chosen, help: if can_name { "${f.title}\n⌘-click to mention it in the chat" } else { "" } }, t, .Show { chat, mention: false })
         if can_name { v.on_input { move e => heard(chat, e) } }
