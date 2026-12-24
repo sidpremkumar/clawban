@@ -69,14 +69,19 @@ pub fn Pages.again(mut pages: Pages, what: Read) {
     if !pages.stale.contains(what) { pages.stale.push(what.clone()) }
 }
 
-/// Before a frame: reads what is `shown` and new or old, and lets go of the rest. With no news it asks for nothing. A page that is
-/// refused goes to `unread` and holds up no other; it is asked for again at news of it, or once it was off screen.
-/// With the time in `now`, on the clock of `std.sys.Clock.now`, a search is read again only every `REST`, and `due` says when.
-pub fn Pages.refresh(mut pages: Pages, shown: Vec<Read>, now: Option<u64> = .None) needs { Engine } fails { Gone } {
+/// Lets go of every page but those that are `shown`. One that comes back later is read anew.
+pub fn Pages.keep(mut pages: Pages, shown: Vec<Read>) {
     pages.held.retain { h => shown.contains(h.read) }
     pages.unread.retain { u => shown.contains(u.read) }
     pages.stale.retain { r => shown.contains(r) }
     pages.rested.retain { r => shown.contains(r.0) }
+}
+
+/// Before a frame: reads what is `shown` and new or old, and lets go of the rest. With no news it asks for nothing. A page that is
+/// refused goes to `unread` and holds up no other; it is asked for again at news of it, or once it was off screen.
+/// With the time in `now`, on the clock of `std.sys.Clock.now`, a search is read again only every `REST`, and `due` says when.
+pub fn Pages.refresh(mut pages: Pages, shown: Vec<Read>, now: Option<u64> = .None) needs { Engine } fails { Gone } {
+    pages.keep(shown)
     for what in shown {
         let at: Option<u64> = pages.find(what)
         let is_known: bool = at.is_some() || pages.unread.any({ u => u.read == what })

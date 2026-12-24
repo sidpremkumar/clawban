@@ -15,6 +15,8 @@ priv const FOLDER: str = "folder"
     /// One folder on this Mac, for `picked`.
     ChooseFolder
     Box { slot: u32, order: kit.composer.Order }
+    /// The user goes on with a session there is: to its card, or to its agent's chat.
+    Go { card: base.Id<base.of.Card>, chat: bool }
     /// Something the user should still hear while the sheet goes.
     Say { text: str }
     /// The user would rather have a new board. The sheet stays as it is.
@@ -28,6 +30,11 @@ pub enum In {
     /// What was done in the native box of the prompt, and that Tab came to it.
     Typed { heard: kit.composer.Heard }
     Focus
+    /// Typing rested since key `n`.
+    Rested { n: u64 }
+    Offer { what: kit.composer.OfferIn }
+    Go { card: base.Id<base.of.Card>, chat: bool }
+    HideAlike
     Runtime { pick: kit.Pick }
     Menu { menu: Menu, what: kit.LayerIn }
     Choose { what: kit.MenuIn }
@@ -63,9 +70,14 @@ pub struct Session {
     column: Option<base.Id<base.of.Column>>
     board: data.BoardPage
     page: data.SettingsPage
-    /// The issues that cards of other boards have.
-    taken: Vec<str> = []
     draft: kit.composer.Draft = kit.composer.Draft.new("")
+    /// The skills after a "/".
+    offers: kit.composer.Offers = kit.composer.Offers.new()
+    /// The prompt that the engine looks for sessions with, how often it changed, what was found last, and the cards hidden there.
+    about: str = ""
+    keys: u64 = 0
+    found: Option<Found> = .None
+    hidden: Vec<base.Id<base.of.Card>> = []
     choices: screens.pick.Choices = screens.pick.Choices {}
     /// What was asked of the engine. Each is asked once.
     asked: Vec<data.Source> = []
@@ -140,6 +152,7 @@ pub fn Session.unsent(s: Session) -> Option<Unsent> {
 /// The prompt again after a fault.
 pub fn Session.bring_back(mut s: Session, prompt: str) {
     s.draft.set(prompt)
+    s.rested(s.keys)
     s.goes_on()
 }
 
@@ -153,6 +166,8 @@ priv fn Session.order(mut s: Session) { for order in s.draft.take_orders() { s.o
 
 /// What follows from whatever came or was done.
 priv fn Session.goes_on(mut s: Session) {
+    // The next "/" has them read again: a skill may be new.
+    if s.skills_from().is_none() { s.asked.retain({ one => !(one is .Skills { .. }) }) }
     for what in s.wants() {
         if s.asked.contains(what) { continue }
         s.asked.push(what.clone())
@@ -179,12 +194,6 @@ pub fn Session.knows(mut s: Session, page: data.SettingsPage) {
     s.goes_on()
 }
 
-/// The issue that the card would get, for the app to look whether another board has a card for it.
-pub fn Session.looks_for(s: Session) -> Option<str> { if s.is_over { .None } else { s.issue() } }
-
-/// Cards of other boards. The issues they have aren't linked a second time.
-pub fn Session.others(mut s: Session, cards: Vec<data.CardRow>) { for card in cards { if card.issue is .Some(id) && !s.taken.contains(id) { s.taken.push(id.clone()) } } }
-
 /// What came of an `Out.Ask`, or why nothing did, in words for the user.
 pub fn Session.heard(mut s: Session, what: data.Source, came: Result<Vec<data.Named>, str>) {
     let all: Vec<data.Named> = if came is .Ok(found) { found.clone() } else { [] }
@@ -195,6 +204,8 @@ pub fn Session.heard(mut s: Session, what: data.Source, came: Result<Vec<data.Na
         .StartsWith { project } => if all.len() > 0 { s.first.insert(project.clone(), all[0].clone()) }
         // The first one is what new work starts from, if the repository says so.
         .Branches { folder } => s.branches.insert(folder.clone(), if all.len() > 0 && all[0].more.contains("default") { all[0].name.clone() } else { "main" })
+        // Without them a "/" is sent as it was typed.
+        .Skills { .. } => if came is .Ok(_) && s.skills_from() == .Some(what.clone()) { s.offers.take_skills(screens.pick.skill_offers(all), mut s.draft) }
         _ => return
     }
     s.goes_on()
@@ -362,13 +373,23 @@ fn Session.offer(s: Session) -> screens.pick.Offer {
 
 /// What has to be asked for the sheet as it is.
 priv fn Session.wants(s: Session) -> Vec<data.Source> {
-    if s.is_over || s.in_rex() || !s.has_t3() { return [] }
-    let all: Vec<data.Source> = [.Projects, .Models(.T3)]
+    if s.is_over { return [] }
+    let all: Vec<data.Source> = if s.skills_from() is .Some(skills) { [skills.clone()] } else { [] }
+    if s.in_rex() || !s.has_t3() { return all }
+    all.push(.Projects)
+    all.push(.Models(.T3))
     if s.place() is .Some(.Project { id, folder, .. }) {
         all.push(.StartsWith { project: id.text.clone() })
         if s.t3_place().is_none() { all.push(.Branches { folder: folder.clone() }) }
     }
     all
+}
+
+/// While a "/" is typed: where its skills are read, those of the place among them.
+priv fn Session.skills_from(s: Session) -> Option<data.Source> {
+    if s.is_over || !kit.composer.wants_skills(s.draft) { return .None }
+    let place = s.place()
+    .Some(.Skills { folder: if place is .Some(at) { .Some(at.folder()) } else { .None }, runtime: s.runtime().0 })
 }
 
 // Tickets and labels.
@@ -380,7 +401,9 @@ fn Session.makes_ticket(s: Session) -> bool { s.ticket ?? s.usual_ticket() }
 /// The first issue that the prompt names and no card has. Only with Linear connected, as it is read there.
 fn Session.issue(s: Session) -> Option<str> {
     if ![data.LINEAR_KEY, data.LINEAR_SIGN_IN][..].any({ key => s.page.ready.get_cloned_str(key) == .Some(true) }) { return .None }
-    let taken = s.taken.clone()
+    // The engine knows every board's cards. Until it has answered, this board's have to do.
+    if s.answer() is .Some(page) { return page.ticket.clone() }
+    let taken: Vec<str> = []
     for card in s.board.cards { if card.issue is .Some(id) { taken.push(id.clone()) } }
     data.issues_in(s.draft.markdown()).find({ id => !taken.contains(id) })
 }
@@ -411,10 +434,14 @@ fn Session.lacks(s: Session) -> str {
     if s.in_rex() { if s.rex_place().is_none() { "Choose a repo first." } else if !s.has_good_slug() { BAD_SLUG.clone() } else { "" } }
     else if s.t3_place().is_none() { "Choose a project first." } else { "" }
 }
-fn Session.can_start(s: Session) -> bool { !s.is_over && !s.is_starting() && s.lacks() == "" }
+fn Session.can_start(s: Session) -> bool {
+    let (there, looks) = s.pasted()
+    !s.is_over && !s.is_starting() && !looks && (there.is_some() || s.lacks() == "")
+}
 
 priv fn Session.start(mut s: Session) {
     if !s.can_start() { return }
+    if s.pasted().0 is .Some(card) { return s.goes(card, true) }
     let runtime = s.runtime().0
     let how = s.choices.start(runtime, false, s.draft.markdown())
     how.runtime = .Some(runtime)
@@ -462,7 +489,8 @@ priv fn Session.shut(mut s: Session, mut cmds: ui.Cmds<In>) {
 /// Takes from a layout what it goes by. The main loop calls it after each, and for true lays out again.
 pub fn Session.measured<Msg>(mut s: Session, w: ui.Scene<Msg>, now_ns: u64) -> bool {
     let again = s.list.measured(w, kit.panel_id(s.at).child("body").child("page"))
-    s.layers.measured(w, now_ns) || again
+    let offers = s.offers.measured(w, kit.panel_id(s.at).child("body").child("page").child("rows").child("strip").index(if s.runtime().1 { 1 } else { 0 }).child("offers"))
+    s.layers.measured(w, now_ns) || again || offers
 }
 
 /// When the main loop has to call `measured` again for a tooltip, if nothing else happens.
@@ -477,10 +505,11 @@ pub fn Session.on(mut s: Session, move input: In, mut cmds: ui.Cmds<In>) {
                 s.outs.push(.Say { text: NO_FILES.clone() })
                 return
             }
-            let can = s.can_start()
+            let (can, before) = (s.can_start(), s.prompt())
             match s.draft.hear(move heard, can) {
                 .Some(.Send | .Steer) => s.start()
-                .Some(.List { key: .Escape }) => return s.close()
+                .Some(.List { key }) => if !s.offers.key(key, mut s.draft) && key == .Escape { return s.close() }
+                .Some(.Look) => s.offers.look(mut s.draft)
                 // Nothing here says yet how a picture goes to an agent that hasn't started.
                 .Some(.Picture | .NoPicture) => {
                     while s.draft.pictures.len() > 0 { s.draft.drop_picture(0) }
@@ -488,7 +517,15 @@ pub fn Session.on(mut s: Session, move input: In, mut cmds: ui.Cmds<In>) {
                 }
                 _ => {}
             }
+            if s.prompt() != before { s.typed(mut cmds) }
         }
+        .Rested { n } => s.rested(n)
+        .Offer { what } => {
+            s.offers.on(move what, mut s.draft, mut cmds, { move what => In.Offer { what: move what } })
+            s.typed(mut cmds)
+        }
+        .Go { card, chat } => return s.goes(card, chat)
+        .HideAlike => for one in s.alike() { s.hidden.push(one.card.id) }
         .Focus => s.draft.focus()
         .Runtime { pick } => {
             s.choices.runtime = .Some(if pick.ix == 0 { .T3 } else { .Rex })
