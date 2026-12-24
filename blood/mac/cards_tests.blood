@@ -250,7 +250,7 @@ priv fn Rig.chooses_last(mut r: Rig, at: board.Slot) -> str needs { std.test.Ass
             let lines = menu.lines().trim().split("\n")
             if shell.sent_by(menu, lines.len().to_i64() - 1) is .Some(msg) {
                 // As the window does it, so that the keyboard goes where it is sent.
-                r.w.dispatch_with(mut r.a, msg.clone(), shown, heard)
+                ui.dispatch_with(mut r.w, mut r.a, msg.clone(), shown, heard)
                 r.hear(.Front { is: true })
             } else { return "nothing is sent" }
             return lines[lines.len() - 1].split("\t")[3].clone()

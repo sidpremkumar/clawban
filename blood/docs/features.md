@@ -200,7 +200,7 @@ line here is open**, that is until every line says "merged".
 | A: after a click on a notification, a bar over the board says what it was and who asked, until it is dismissed or the board is left, and the board scrolls to the card it is about and points at it | 8 | 6f | being built | 50 / 50 |
 | B: opening what a notification is about takes the others that lead to the same place out of Notification Center | 8 | 6f | not begun | 20 / 25 |
 | B: macOS is asked to allow notifications at the first start, so that the first one isn't lost to the question; now it is asked when the first one comes, or at a press | 8 | 6f | not begun | 5 / 10 |
-| B: with no board at all, the window offers New Board and Getting Started, and Rex on a Mac that has Rex and no T3 Code | 8 | 6a | not begun | – |
+| B: with no board at all, the window offers New Board and Getting Started, and Rex on a Mac that has Rex and no T3 Code | 8 | 6a | being built: B | – |
 | B: Choose Image… in a board's settings opens the dialog for its icon; until then a word says that it can't yet | 8 | 6g | not begun | – |
 | B: Check Again in the settings has Clawban look at its own files once more; until then a word says that it can't yet | 8 | 6g | not begun | – |
 | B: where there are no boards yet, a copy of the boards of a Clawban from before can be chosen and imported, and the reason is said when it can't | 8 | Open | not begun | – |
