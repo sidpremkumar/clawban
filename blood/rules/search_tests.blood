@@ -87,8 +87,8 @@ priv fn found_pull(repo: str, number: u64, review: data.PrReview) -> data.Pull {
 priv fn pulls_of(w: data.Workspace, board: u64, pulls: Vec<data.Pull>) -> str {
     let seen: data.Seen = now().seen
     seen.pulls = pulls.clone()
-    let .Some(.Pulls(rows)) = page_for(w, .Pulls(n<base.of.Board>(board)), seen) else { return "NO PAGE" }
-    let names: Vec<str> = ["${row.group}#${row.pull.number}${row.pull.title}" for row in rows]
+    let .Some(.Pulls(page)) = page_for(w, .Pulls(n<base.of.Board>(board)), seen) else { return "NO PAGE" }
+    let names: Vec<str> = ["${row.group}#${row.pull.number}${row.pull.title}" for row in page.rest]
     std.text.join(names, ",")
 }
 
@@ -110,6 +110,10 @@ test "a board lists its cards' pull requests once, and a review board what was f
         found_pull("acme/gone", 6, .None), found_pull("Acme/Aaa", 7, .None), found_pull("zeta/first", 8, .None)
     ]
     assert pulls_of(w, HOUSE, found) == "zeta/first#8P8,Acme/Aaa#7P7,acme/api#4P4,acme/api#3P3,acme/api#2P2,acme/api#1P1"
+    // What changed last is first, and what the user reviewed is last.
+    let dated: Vec<data.Pull> = [data.Pull { reviewed: number == 2, updated_at: .Some(NOW.plus(base.Span.minutes(number.to_i64()))), ..found_pull("acme/api", number, .None) } for number in [1u64, 2, 3]]
+    dated.push(data.Pull { draft: true, ..found_pull("acme/api", 4, .None) })
+    assert pulls_of(w, HOUSE, dated) == "acme/api#3P3,acme/api#1P1,acme/api#4P4,acme/api#2P2"
     // The user's own only if they want them, and always one they pinned.
     let own: Vec<data.Pull> = [data.Pull { mine: true, ..found_pull("acme/api", number, .None) } for number in [1u64, 2]]
     config.pinned = [json.keep(data.ReviewPr { number: 2, repo: "acme/api" })]

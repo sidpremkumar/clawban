@@ -1,6 +1,11 @@
 /// Draws one pull request: what it is, its checks and reviewers when asked for, and what was said about it.
 namespace screens.review
 
+fn tabs_of(page: data.PullPage) -> [str; 2] { ["Conversation", "Files ${page.files.len()}"] }
+
+/// Puts the keyboard on the page, once it is there.
+pub fn PullScreen.to_page<Msg>(s: PullScreen, mut cmds: ui.Cmds<Msg>) { if s.known is .Some(page) { cmds.focus(s.at.child("head").child("tabs").child(tabs_of(page)[if s.tab is .Talk { 0 } else { 1 }])) } }
+
 /// `key` is the last part of `s.at`.
 pub fn draw_pull(mut v: ui.View<PageIn>, key: str, s: PullScreen, t: kit.Theme) {
     v.col(key, ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
@@ -66,7 +71,7 @@ priv fn draw_head(mut v: ui.View<PageIn>, s: PullScreen, page: data.PullPage, t:
         }
         // What came of a form that isn't on show any more.
         for (key, is_shown) in [(REVIEW, s.acts.is_open), (LINE, s.acts.lines.is_some())] { if !is_shown && s.acts.note(key).0 != "" { v.row("came-$key", ui.Box {}) { mut v => draw_came(mut v, s.acts.note(key), t) } } }
-        let tabs = ["Conversation", "Files ${page.files.len()}"]
+        let tabs = tabs_of(page)
         kit.segmented(mut v, "tabs", "What to show", tabs, if s.tab is .Talk { 0 } else { 1 }, t, { pick => PageIn.Tab { ix: pick.ix, focus: pick.focus } }, std.num.max(s.width - 2.0 * AROUND, 200.0))
         if s.why != "" { v.text_box("why", s.why, .Fill, .Hug, t.words(mut v, .Meta, .AmberText)) }
     }

@@ -18,7 +18,7 @@ priv fn page_of(boards: data.Workspace, what: data.Read, seen: data.Seen) -> Opt
         .Bridge => .Some(.Bridge(bridge_rows(boards, seen)))
         .Pulls(id) => {
             let .Ok(b) = try board_at(boards, id) else { return .None }
-            .Some(.Pulls(pull_rows(boards, boards.boards[b].value, seen)))
+            .Some(.Pulls(data.PullsPage { rest: pull_rows(boards, boards.boards[b].value, seen) }))
         }
         .Canvas { canvas, .. } => {
             for board in boards.boards {

@@ -300,7 +300,7 @@ test "there is one review board of each kind, and its settings can be edited" {
     let edits: Vec<data.ReviewEdit> = [
         .Queries(["is:pr"]), .Pinned([pull.clone()]), .Hidden([pull.clone()]), .HiddenRepos(["a"]), .CollapsedRepos(["b"]), .RepoOrder(["c"])
         .Selected(.Some(pull.clone())), .ShowsOwn(false), .ShowsKanban(true), .ChatHidden(true), .Actions(.Some([data.ReviewAction { command: "make", id: "1", title: "Make" }]))
-        .ActiveBuddy(.Some(n<base.of.Buddy>(1))), .Viewed { pull: name.clone(), files: ["README.md"] }, .Seen { pull: name.clone() }
+        .ActiveBuddy(.Some(n<base.of.Buddy>(1))), .Viewed { pull: name.clone(), files: ["README.md"] }, .Seen { pulls: [name.clone()] }
     ]
     for edit in edits { assert board_does(mut w, .Review { board: b(9), edit: edit.clone() }) == "" }
     let .Some(review) = w.boards[5].value.review.clone() else { assert false; return }
