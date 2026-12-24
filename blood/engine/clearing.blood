@@ -81,7 +81,7 @@ priv fn naming(home: str) -> Option<Vec<str>> needs { Keeper, std.sys.Fs, files.
         out.push(read_whole(plain, "work.json")?)
         // What couldn't be read when the app opened was put aside under such a name, or only iCloud has it: nobody knows what it names.
         let all: Vec<std.sys.DirEntry> = std.sys.Fs.list(path) catch { std.sys.IoError { .. } => return .None }
-        if all.any { e => e.name.contains("work-broken") } { return .None }
+        if all.any({ e => e.name.contains("work-broken") }) { return .None }
     }
     .Some(out)
 }
