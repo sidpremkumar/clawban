@@ -34,25 +34,48 @@ pub fn file_name(given: str) -> str {
 fn attached(home: str, command: data.Command, at: base.Moment) -> data.Command needs { Keeper, std.sys.Fs } fails { data.Refused } {
     let .Agent(.Send { thread, text, deliver, reset_loop, pictures }) = command else { return command.clone() }
     if pictures.is_empty() { return command.clone() }
-    if pictures.len() > MOST_ATTACHED { fail data.Refused { why: "A message can have $MOST_ATTACHED pictures and files. Nothing was sent." } }
+    .Agent(.Send { thread: thread.clone(), text: text.clone(), deliver, reset_loop, pictures: taken(home, pictures, "Nothing was sent.", at)? })
+}
+
+/// What only the user may attach.
+fn attached_to(command: data.Command) -> Vec<str> {
+    match command { .Agent(.Send { pictures, .. }) => pictures.clone(), .Agent(.QuickTask { pictures, .. }) => pictures.clone(), _ => [] }
+}
+
+/// The start of a quick task's agent, whose first words end with the paths of its files. They aren't on its card, which Linear may get.
+fn starting_with(home: str, command: data.Command, asked: data.Command, at: base.Moment) -> data.Command needs { Keeper, std.sys.Fs } fails { data.Refused } {
+    let names: Vec<str> = attached_to(asked)
+    let .Agent(.Start { card, how }) = command else { return command.clone() }
+    if names.is_empty() { return command.clone() }
+    let own: data.Start = how.clone()
+    own.prompt = .Some(lines_of(taken(home, names, "Nothing was started.", at)?))
+    .Agent(.Start { card, how: own })
+}
+
+/// Whether such a start has files, which nobody has any more once it failed.
+fn has_files(how: data.Start) -> bool { let words: str = how.prompt ?? ""; words.contains(data.IMAGE_PATH) || words.contains(data.FILE_PATH) }
+
+/// Where the files called so are. From here on they are the message's. `none` ends each refusal.
+priv fn taken(home: str, pictures: Vec<str>, none: str, at: base.Moment) -> Vec<str> needs { Keeper, std.sys.Fs } fails { data.Refused } {
+    if pictures.len() > MOST_ATTACHED { fail data.Refused { why: "A message can have $MOST_ATTACHED pictures and files. $none" } }
     let folder: files.Folder = Keeper.folder(home, .Attachments)?
     let paths: Vec<str> = []
     let size: u64 = 0
     for name in pictures {
         if is_file(name) {
             // Its name is the user's, so no refusal says it.
-            let (path, bytes) = file_in(folder, name) catch { data.Refused { why, .. } => fail data.Refused { why: "$why Nothing was sent." } }
+            let (path, bytes) = file_in(folder, name) catch { data.Refused { why, .. } => fail data.Refused { why: "$why $none" } }
             paths.push(path)
             size += bytes
-        } else { paths.push(path_in(folder, name) catch { data.Refused { why, .. } => fail data.Refused { why: "$why Nothing was sent.", quoted: name.clone() } }) }
+        } else { paths.push(path_in(folder, name) catch { data.Refused { why, .. } => fail data.Refused { why: "$why $none", quoted: name.clone() } }) }
     }
-    if size > MOST_FILES { fail data.Refused { why: "The files are over 1 GB together. Nothing was sent." } }
+    if size > MOST_FILES { fail data.Refused { why: "The files are over 1 GB together. $none" } }
     for i in 0..pictures.len() {
         let name: str = pictures[i].clone()
         let (own, what) = if is_file(name) { (name[..OWN].clone(), "file") } else { (name.clone(), "picture") }
-        take(folder, own, paths[i], at) catch { files.Failed { .. } => fail data.Refused { why: "The $what can't be kept. Nothing was sent." } }
+        take(folder, own, paths[i], at) catch { files.Failed { .. } => fail data.Refused { why: "The $what can't be kept. $none" } }
     }
-    .Agent(.Send { thread: thread.clone(), text: text.clone(), deliver, reset_loop, pictures: paths })
+    paths
 }
 
 /// How long the name of a copy's folder is.
@@ -126,8 +149,10 @@ fn with_lines(text: str, paths: Vec<str>) -> str {
     let pictures: u64 = paths.count { path => is_picture(path) }
     let what: str = if pictures == paths.len() { "image" } else { "file" }
     let words: str = if !text.trim().is_empty() { text.clone() } else { "Please look at the attached $what${if paths.len() == 1 { "" } else { "s" }}." }
-    "$words\n\n${std.text.join(paths.map({ path => "${if is_picture(path) { data.IMAGE_PATH } else { data.FILE_PATH }}$path]" }), "\n")}"
+    "$words\n\n${lines_of(paths)}"
 }
+
+priv fn lines_of(paths: Vec<str>) -> str { std.text.join(paths.map({ path => "${if is_picture(path) { data.IMAGE_PATH } else { data.FILE_PATH }}$path]" }), "\n") }
 
 /// Only a pasted picture's copy is called so: see [[file_name]].
 priv fn is_picture(path: str) -> bool { path.ends_with("/${data.PICTURE_FILE}") }

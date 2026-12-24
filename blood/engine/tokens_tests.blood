@@ -67,7 +67,9 @@ test "tokens of panes that never started, are gone or were on a board that ends,
         let next: Tokens = Tokens.open(folder, mut redactor)
         assert works(next, tokens) == [true, true, false]
         assert next.blocks() == [block("1"), block("2")]
-        next.end_gone([block("1"), block("9")], mut redactor)
+        next.end_gone([block("1"), block("9")], .Some(AT), mut redactor)
+        assert works(next, tokens) == [true, true, false]
+        next.end_gone([block("1"), block("9")], .None, mut redactor)
         assert works(next, tokens) == [false, true, false]
         next.end_on(base.Id<base.of.Board> { uuid: std.Uuid { hi: 9, lo: 9 } }, mut redactor)
         assert works(next, tokens) == [false, true, false]

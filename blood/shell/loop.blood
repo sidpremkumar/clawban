@@ -316,6 +316,9 @@ priv fn Loop.win_of<A, Win: std.Copy, Msg>(l: Loop<A, Win, Msg>, host: u64) -> O
     .Some(l.panes[i].win)
 }
 
+/// Whether that is all that this app may be given.
+fn is_for(app: AgentApp, page: str) -> bool { if page == "" { true } else if app == .Rex { false } else if base.thread_in(page) is .Some((_, thread)) { base.thread_page(page, thread) == .Some(page.clone()) } else { false } }
+
 /// Runs before `close_gone`, so that what the last window asked for as it closed is still done.
 fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native, Composers, std.sys.Fs } {
     let asks = App.asks(mut l.seat.app)
@@ -339,6 +342,7 @@ fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.S
             .ToFront => Native.to_front()
             .OpenMedia { path } => Native.open_media(std.bytes.of_str(path))
             .OpenWeb { url } => Native.open_web(std.bytes.of_str(url))
+            .OpenIn { app, page, opened, missing } => l.send(if is_for(app, page) && Native.open_in(if app == .T3 { 1 } else { 2 }, std.bytes.of_str(page)) == 1 { opened } else { missing })
             .PickFolder { win } => { if l.host_of(win) is .Some(host) { Native.pick(host, 0) } }
             .PickFiles { win } => { if l.host_of(win) is .Some(host) { Native.pick(host, 1) } }
             // Any window will do for these.

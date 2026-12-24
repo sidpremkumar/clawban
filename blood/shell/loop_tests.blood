@@ -117,6 +117,22 @@ test "a window that ends inside AppKit's own loop keeps its place, and the menu 
 
 priv extern service Picking { fn keep(host: u64, files: u64, paths: [u8]) = "shell_picked_keep"; }
 
+test "T3 Code gets no page or a thread's as it was put together, and Rex gets none" {
+    let page = "https://app.t3.codes/threads/11111111-2222-4333-8444-555555555555/mcp%3At"
+    assert is_for(.T3, page) && is_for(.Rex, "") && is_for(.T3, "") && !is_for(.Rex, page)
+    for odd in ["https://example.com", "https://app.t3.codes/threads", "$page?a=b", "$page#a", "$page/", page.replace("%3A", ":"), page.replace("https", "http"), "file:///usr/bin/true"] { assert !is_for(.T3, odd) }
+}
+
+test "a page that an agent's app can't show goes to the browser, and only when that can't either there is a beep" {
+    provide { Native } {
+        let page = std.bytes.of_str("https://app.t3.codes/threads/11111111-2222-4333-8444-555555555555/mcp%3At")
+        // Nothing is opened here: 1 stands for the browser, 2 for the beep.
+        assert Native.open_went(page, 1, 1) == 0 && Native.open_went(page, 0, 1) == 1 && Native.open_went(page, 0, 0) == 3
+        // An app without a page has none for the browser.
+        assert Native.open_went(std.bytes.of_str(""), 0, 1) == 2 && Native.open_went(std.bytes.of_str(""), 1, 1) == 0
+    }
+}
+
 test "a folder or files the user picked are told once, to the window that is still there" {
     provide { ui.WindowHost, Native, Picking } {
         for (files, paths) in [(0u64, "/work/Gärten"), (1, "/work/a b.pdf\0/work/Gärten.txt\0")] {

@@ -141,11 +141,10 @@ struct Pixels { path: str, image: Option<ui.ImageId> = .None, w: f32 = 0.0, h: f
 
 const EDGE: f32 = 16.0
 /// Said and shown when a pasted picture couldn't be kept.
-const UNREAD: str = "The picture couldn't be read, so it doesn't go with the message."
+const UNREAD: str = kit.composer.UNREAD
 /// As many pictures and files as the engine takes with one message.
-const MOST_FILES: u64 = 10
-const TOO_MANY: str = "A message can have $MOST_FILES pictures and files, so not all of them are attached."
-const PROMISED: str = "The app this comes from hasn't saved it as a file yet. Save it first, then attach the file."
+const TOO_MANY: str = kit.composer.TOO_MANY
+const PROMISED: str = kit.composer.PROMISED
 
 /// `id` is where `draw` is called: the scope around it.
 pub fn Screen.new(move talks: Vec<Talk>, id: ui.Id) -> Screen { Screen { talks: move talks, id } }
@@ -509,18 +508,14 @@ priv fn Screen.troubles(mut s: Screen, ix: u64, why: str) {
 pub fn Screen.attach(mut s: Screen, key: str, paths: [str]) {
     let .Some(ix) = s.talk_of(key) else { return }
     s.talks[ix].trouble = ""
-    for path in paths {
-        let d = s.talks[ix].draft
-        if d.pictures.len() + d.coming + d.copying.len() >= MOST_FILES { return s.troubles(ix, TOO_MANY) }
-        s.files += 1
-        s.talks[ix].draft.copying.push(kit.composer.Copying { id: s.files, name: base.one_line(base.printable(kit.text.file_name(path).to_owned())) })
-        s.outs.push(.CopyFile { id: s.files, path: path.clone() })
-    }
+    let taken = s.talks[ix].draft.attach(paths, mut s.files)
+    for (id, path) in taken { s.outs.push(.CopyFile { id, path: path.clone() }) }
+    if taken.len() < paths.len() { s.troubles(ix, TOO_MANY) }
 }
 
 /// The conversation whose message file `id` is copied for.
 pub fn Screen.waits_for(s: Screen, id: u64) -> Option<u64> {
-    for ix in 0..s.talks.len() { for one in s.talks[ix].draft.copying { if one.id == id { return .Some(ix) } } }
+    for ix in 0..s.talks.len() { if s.talks[ix].draft.copying_name(id).is_some() { return .Some(ix) } }
     .None
 }
 
@@ -530,7 +525,7 @@ pub fn Screen.copied(mut s: Screen, id: u64, how: Result<str, str>) -> bool {
     match how {
         .Ok(path) => if s.talks[ix].draft.copied(id, .Some(path.clone())) is .Some(want) { s.send(ix, want is .Steer) }
         .Err(why) => {
-            for one in s.talks[ix].draft.copying.clone() { if one.id == id { s.troubles(ix, "${one.name} isn't attached. $why") } }
+            if s.talks[ix].draft.copying_name(id) is .Some(name) { s.troubles(ix, "$name isn't attached. $why") }
             let _ = s.talks[ix].draft.copied(id, .None)
         }
     }

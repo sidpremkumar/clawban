@@ -1,0 +1,59 @@
+namespace engine.main
+
+/// The first of these panes is gone, the second is there and the third can't be read.
+layer Three: outside.Agents needs { outside.Agents } {
+    fn look(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<outside.Sight> fails { outside.Failed } {
+        let all: Vec<outside.Sight> = [.Gone, .Seen(agent("rex:block:2")), .Unread(down(.TimedOut)), .Gone]
+        [all[i].clone() for i in 0..threads.len()]
+    }
+    ..
+}
+
+test "the token of a pane that is gone ends, and one that can't be read, or is from before, keeps its own" {
+    provide { std.sys.MemFs, std.sys.Random.Live, outside.CommonCrypto, outside.AppleHashes } {
+        for (since, left) in [(Option<base.Moment>.None, 2u64), (.Some(base.Moment { ms: 1_000 }), 3)] {
+            let folder: files.Folder = files.Folder.open("/boards/tokens-$left")?
+            let redactor: keys.Redactor = keys.Redactor.new()
+            let all: engine.Tokens = engine.Tokens.open(folder, mut redactor)
+            // The first was made at that very moment, the others after it.
+            for n in 1..4u64 {
+                let (agent, _) = all.issue(base.Id<base.of.Board> { uuid: std.Uuid { hi: 1, lo: 1 } }, .Seat(.Minion), base.Moment { ms: n.to_i64() * 1_000 }, mut redactor)?
+                all.activate(agent, base.TextId<base.of.RexBlock> { text: "block:$n" })?
+            }
+            let (tokens, secrets) = (Shared.new_mutex<engine.Tokens>(all), Shared.new_mutex<keys.Redactor>(redactor))
+            defer Shared.release_mutex<engine.Tokens>(move tokens)
+            defer Shared.release_mutex<keys.Redactor>(move secrets)
+            let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known {})
+            defer Shared.release_mutex<outside.Known>(move known)
+            provide { outside.FakeAgents(known) } { provide { Three } { provide { EndsTokens(tokens, secrets, since) } {
+                assert outside.Agents.look([id("rex:block:1"), id("rex:block:2"), id("rex:block:3"), id("t-1")])?.len() == 4
+            } } }
+            assert Shared.with_mutex(tokens) { mut t => t.blocks().len() } == left && std.sys.Fs.list("/boards/tokens-$left")?.len() == left + 1
+        }
+    }
+}
+
+test "who was refused a tool is written down, and what was said in Rex goes after a week, but not in a dry run" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("tidy")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let folder: files.Folder = files.Folder.open(dir.join("data")?)?
+        let (state, secrets) = (Shared.new_mutex<rex.Known>(rex.Known.new()), Shared.new_mutex<keys.Redactor>(keys.Redactor.new()))
+        defer Shared.release_mutex<rex.Known>(move state)
+        defer Shared.release_mutex<keys.Redactor>(move secrets)
+        let denials: std.sync.Channel<data.Denial> = std.sync.Channel.unbounded<data.Denial>()
+        defer std.sync.Channel.release(move denials)
+        for tool in ["delete_board", "answer_agent"] { let _ = denials.send(data.Denial { by: .Agent, reason: "interactive_only", tool: tool.clone() }) }
+        denials.close()
+        write_denials(denials, state, secrets, folder)
+        let log: str = std.sys.Fs.read_text(dir.join("data/rex-audit.log")?)?
+        assert log.contains("delete_board") && log.contains("answer_agent") && log.contains("auth_deny")
+        folder.save("cb_1.block_1.json", "{}")?
+        let places: rex.Places = rex.Places { states: folder.clone(), prompts: folder.clone(), logs: folder.clone(), home: "/" }
+        let later: base.Moment = base.Moment.at(std.sys.Clock.wall()).plus(base.Span.days(8))
+        for is_dry_run in [true, false] {
+            clear_rex(places, later, is_dry_run)
+            assert folder.load("cb_1.block_1.json", 9)?.is_some() == is_dry_run
+        }
+    }
+}

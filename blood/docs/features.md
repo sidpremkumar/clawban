@@ -35,7 +35,7 @@ line here is open**, that is until every line says "merged".
 | The engine as a program of its own, which the app starts beside it | 6 | 6a | merged | 400 / 780 |
 | The program keeps the MCP server running | 6 | 6a, right after the program | merged | 10 / – |
 | An engine says which starts of agents the one before it left unfinished | 6 | 6a | merged | 74 / 44 |
-| The small jobs around Rex, and ending the tokens of panes that are gone | 6 | 6a | not begun | – |
+| The small jobs around Rex, and ending the tokens of panes that are gone | 6 | 6a | in PR #NNN | – |
 | Each pane in Rex has a token of its own for the MCP server | 7 | 6h | being built | – |
 | A tool that takes long tells the agent so before the agent's own program gives up waiting | 7 | Open | not begun | – |
 | The chat | 8 | 3b | merged | – |
@@ -65,7 +65,7 @@ line here is open**, that is until every line says "merged".
 | The Inbox: the message board | 8 | 6a | merged | – |
 | The Inbox: an item's full message as Markdown, with its links and code | 8 | 6a | merged | – |
 | The Inbox in the app's window, the tab and the tray | 8 | 6a | merged | – |
-| The Inbox: a message's words selected with the mouse, on the message board and in an item | 8 | 6a | not begun | 60 / 30 |
+| The Inbox: a message's words selected with the mouse, on the message board and in an item | 8 | 6a | in PR #NNN | 60 / 30 |
 | Canvases: their tabs, menus and sheets, also to link one to a board | 8 | 6h | merged | – |
 | Canvases: what a page can use, which is the app's colours, styles, charts and diagrams | 8 | 6h | merged | – |
 | Canvases: the page on show, with its board, its links, and a part of it quoted in the chat | 8 | 6h | merged | 330 / 200, with the next one |
@@ -73,7 +73,7 @@ line here is open**, that is until every line says "merged".
 | Canvases: in the window, in the captain's panel, and beside a screen that asks for one | 8 | 6h | merged | 260 / 170 |
 | Canvases: "Show the Captain's Canvas" and "Link Canvas…" in the board's toolbar | 8 | 6h | merged | 25 / 40 |
 | Canvases: the page of an inbox item, in the Bridge | 8 | 6h | merged | 260 / 150 with the next one |
-| Canvases: the page of an inbox item, in the Inbox, in the same frame | 8 | 6a | not begun | – |
+| Canvases: the page of an inbox item, in the Inbox, in the same frame | 8 | 6a | in PR #NNN | – |
 | Canvases: a page and a canvas in a chat; `mac` gives them their pages with a board's chat | 8 | 6h, 3b | merged | |
 | Canvases: a canvas drawn by a Codex agent shows in the chat | 12 | 6h | not begun: open until there is a recording of such a call | – |
 | Canvases: pictures of a page, for the tools of agents and to save | 8 | 6h | not begun | – |
@@ -115,7 +115,8 @@ line here is open**, that is until every line says "merged".
 | A pull request's link that is pasted names its card, also from the menu bar | 8 | 6f, with search | being built | 40 / – |
 | Times on screen are renewed every minute, but not in a hidden window | 8 | 3b | not begun | 15 / – |
 | The captain's panel comes back as it was left, and what closes or covers it | 8 | 3b | being built | 150 / – |
-| `--demo`: made-up boards in a folder of their own, never in the folder of the installed app | 8 | 6a, with the program | not begun | 136 / – |
+| `--demo`: made-up boards in a folder of their own, never in the folder of the installed app | 8 | 6a, with the program | in PR #NNN | 136 / – |
+| The first board of a new user, with its two hints | 6 | 6a | in PR #NNN | – |
 | The sheet for a new card, the board's counts with their popovers, and the filter by mission, also when the Missions screen asks for one mission's cards | 8 | 6a | merged | 265 / 85 |
 | The question before a board is completed, with what will be settled and what is skipped | 8 | 6g | in PR #719 | 75 / 30 |
 | Where a link opens, as the settings `links` say: Linear's tickets, pull requests and agents, in the browser or in an app | 8 | 6g | not begun | – |
@@ -132,9 +133,12 @@ line here is open**, that is until every line says "merged".
 | New Session: its sheet, from the prompt to the start | 8 | 6a | merged | – |
 | New Session: in the window, with the form for a board beside it | 8 | 6a | merged | – |
 | New Session and the form for a board: what is typed is there again after a fault, and the same card never starts twice | 8 | 6a | merged | 80 / 50 |
-| Quick add and the missions: what is typed is there again after a fault, as in the chats | 8 | 6a | not begun | – |
+| Quick add: what is typed is there again after a fault, as in the chats | 8 | 6a | in PR #NNN | – |
+| The missions: what is typed is there again after a fault, as in the chats | 8 | 3c | not begun | – |
 | New Session: skills after a slash, similar sessions and a pasted pull request, and its form for a board opened for a suggested project | 8 | 6a, with 6e's lists | in PR #720 | 350 / 150 for this and the next line |
-| New Session: files and pictures that go with the prompt | 8 | 6a | not begun | – |
+| An agent opens in its own app: T3 Code, or the browser without it, and Rex | 8 | 6a | in PR #NNN | – |
+| A trial by hand: a press opens the thread in T3 Code, in the browser on a Mac without T3 Code, and the pane in Rex; without Rex.app the window says so | 12 | Open | not begun | – |
+| New Session: files and pictures that go with the prompt | 8 | 6a | in PR #NNN | – |
 | New Session: the form for a board filled in for a suggested project, and a picture as its icon | 8 | 6g | being built | – |
 | New Session: the form for a board | 8 | 6g | merged | |
 | Worktrees, with Sweep | 8 | 6g | merged | 170 / 70 for the screen |

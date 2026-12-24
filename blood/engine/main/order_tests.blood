@@ -80,7 +80,7 @@ layer Nothing: engine.Outside, engine.Zone {
     fn minutes() -> i64 { 0 }
 }
 
-test "an engine whose app is gone ends half a minute later by itself, with its boards on the disk" {
+test "an engine whose app is gone ends half a minute later by itself, with a new user's first board on the disk" {
     provide { std.sys.Host, engine.Limits, engine.Codes, rules.Rules, missions.Rules, linear.Sync, outside.CommonCrypto, outside.AppleHashes } {
         let dir = std.r#test.TempDir.new_in("/tmp", "order")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -105,6 +105,8 @@ test "an engine whose app is gone ends half a minute later by itself, with its b
             let is_good: bool = provide { engine.InStore(b.place, b.held) } { (try b.server.serve(mut b.hub, b.listener, b.desk)).is_ok() }
             let took: u64 = (Shared.with_mutex(night) { mut n => n.now } - begins) / MS
             b.release()
+            let boards = std.json.decode<json.Kept<data.Workspace>>(std.sys.Fs.read_text("$home/workspace.json")?)?.value
+            assert boards.boards.len() == 1 && boards.boards[0].value.name == data.FIRST_BOARD && boards.boards[0].value.columns.len() == data.FIRST_COLUMNS.len() && boards.cards.len() == 2
             assert is_good && is_kept && took == data.ALONE_MS.to_u64() && std.sys.Fs.exists("$home/workspace.json")? && !std.sys.Fs.exists("$home/renders/canvas-old.png")?
         }
     }

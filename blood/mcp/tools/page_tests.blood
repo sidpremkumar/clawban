@@ -119,6 +119,8 @@ test "opening nothing in particular opens what is the caller's own" {
         assert opened(did) == .Some(place) && did.asks[0].by == by
     }
     w.open = .Some(GARDEN)
+    // It brings up Clawban alone, never the app that an agent runs in: only the user's press does that.
+    for by in roles(GARDEN) { for given in ["{}", "{\"card\":\"${card_id(11)}\"}"] { for ask in held(w, "open", given, by).asks { assert ask.command is .App(.Open { .. }) } } }
     let shown: Did = does(w, "open", "{}")
     assert opened(shown) == garden && shown.words() == "Opened Clawban. [Open in Clawban](clawban://board/${board_id(GARDEN)})"
     assert opened(does(w, "open", "{\"board\":\"House\"}")) == .Some(.Board(n<base.of.Board>(HOUSE)))

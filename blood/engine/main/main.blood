@@ -125,9 +125,24 @@ priv fn serve_over(mut b: Begun, o: Own) needs { Mac, System, engine.Rules, engi
     Shared.with_mutex(o.grafana) { mut address => address = grafana.clone() }
     provide { engine.Inside(b.desk.door, b.desk.bell), engine.InPosts(b.desk.door, b.desk.bell), KeptRestarts(o.folder, o.restarts), engine.InTokens(o.tokens, o.redactor), engine.InChairs(b.desk.door, b.desk.bell), engine.InLates(b.desk.door, b.desk.bell), engine.InPocket(b.pocket), rex.Hooks(o.hook), rex.Stirring(o.panes, o.ear) } {
     provide { github.Gh(o.github), github.OwnGrafana(o.grafana), work.Checkouts(o.home), t3.T3(o.threads, o.redactor, "${o.home}/.t3"), linear.Live, mcp.Registered(mcp.Registration { bridge: o.bridge.clone(), home: o.home.clone() }) } {
-    provide { engine.Downloaded, WithRex(o.panes, o.redactor, o.places), OwnAccounts(o.home, o.redactor, o.signing_in), engine.InStore(b.place, b.held), engine.InKeeps(b.desk.door, b.desk.bell) } {
+    provide { engine.Downloaded, WithRex(o.panes, o.redactor, o.places), OwnAccounts(o.home, o.redactor, o.signing_in), engine.InStore(b.place, b.held) } {
+    provide { EndsTokens(o.tokens, o.redactor, .None) } { provide { engine.InKeeps(b.desk.door, b.desk.bell) } {
     provide { Follows(o.grafana), engine.InDrawer(b.desk.door, b.desk.bell, engine.user_home() ?? ""), engine.InSettingUp(b.desk.door, b.desk.bell, b.place.path(), o.signing_in) } {
     provide { InCarries, engine.Callers(engine.Own.read()), engine.KnownBearers(o.tokens, o.redactor, o.denied), engine.InWorks(b.works.todo, b.works.bell), engine.InJobs(b.works.todo, b.works.rings, b.works.bell) } {
-        run(mut b, first, engine.Homes { home: o.home.clone(), claude: o.claude.clone() }, true)
-    } } } } }
+        run_with(mut b, first, engine.Homes { home: o.home.clone(), claude: o.claude.clone() }, o.places, !o.is_real, o.denials, o.panes, o.redactor)
+    } } } } } } }
+}
+
+/// `run`, with the small jobs around Rex beside it.
+priv fn run_with(
+    mut b: Begun, first: Opened, homes: engine.Homes, places: rex.Places, is_dry_run: bool, denials: std.sync.Channel<data.Denial>, panes: Shared<std.sync.Mutex<rex.Known>>, redactor: Shared<std.sync.Mutex<keys.Redactor>>
+) needs { Runs, std.tasks.Tasks, std.os.Libc } {
+    scope {
+        let log = fork { write_denials(denials, panes, redactor, places.logs) }
+        let clearing = fork { clear_rex(places, today(), is_dry_run) }
+        run(mut b, first, homes, true)
+        denials.close()
+        std.tasks.Task.join_ok(move log)
+        std.tasks.Task.join_ok(move clearing)
+    }
 }
