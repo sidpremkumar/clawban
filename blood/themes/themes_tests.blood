@@ -55,7 +55,7 @@ priv fn disk(files: Vec<(str, Vec<u8>)>, at: i64 = 0) -> outside.System {
 priv fn read(files: Vec<(str, Vec<u8>)>) -> (Option<data.T3Theme>, Map<str, str>) {
     let system = Shared.new_mutex<outside.System>(disk(files))
     defer Shared.release_mutex<outside.System>(move system)
-    provide { outside.FakeSystem(system) } { (read_theme(theme_places("/h")).theme, stored(DB, ORIGIN, THEME) ?? Map.new()) }
+    provide { outside.FakeSystem(system) } { (read_theme(theme_places("/h"), mut Map.new()).theme, stored(DB, ORIGIN, THEME, mut Map.new()) ?? Map.new()) }
 }
 
 test "Snappy's literals and back references are unpacked, and a broken one isn't" {
@@ -82,10 +82,10 @@ test "keys and values are read in each way a Chromium app writes them" {
 test "the newest write wins, deletions count, and a long write is put together" {
     let long = "x".repeat(100_000)
     for packed in [false, true] {
-        let old = ("$DB/000001.ldb", table([("halves", 11, "ocean"), (THEME, 10, "grove")], packed))
+        let old = ("$DB/000001.ldb", table([("t3code:theme-halves:v1", 11, "ocean"), (THEME, 10, "grove")], packed))
         assert read([old.clone()]).1.lookup(THEME) == .Some("grove")
-        let now = read([old.clone(), ("$DB/000002.log", log(20, [(THEME, .Some("iris")), ("halves", .None), ("long", .Some(long.clone()))]))]).1
-        assert now.len() == 2 && now.lookup(THEME) == .Some("iris") && now.lookup("long") == .Some(long.clone())
+        let now = read([old.clone(), ("$DB/000002.log", log(20, [(THEME, .Some("iris")), ("t3code:theme-halves:v1", .None), ("t3code:themes:v1", .Some(long.clone()))]))]).1
+        assert now.len() == 2 && now.lookup(THEME) == .Some("iris") && now.lookup("t3code:themes:v1") == .Some(long.clone())
     }
 }
 
@@ -211,7 +211,7 @@ test "a database that moves is read again, and only its data files are ever read
     for (moves, found) in [(0u64, true), (2, true), (3, false)] {
         let seen = Shared.new_mutex<u64>(0)
         defer Shared.release_mutex<u64>(move seen)
-        assert provide { Moving(moves, seen) } { stored(DB, ORIGIN, THEME) }.is_some() == found
+        assert provide { Moving(moves, seen) } { stored(DB, ORIGIN, THEME, mut Map.new()) }.is_some() == found
     }
 }
 
@@ -225,7 +225,66 @@ test "a file larger than one part is read to its end, and one that is too large 
     let system = Shared.new_mutex<outside.System>(disk([(path.clone(), large.clone())]))
     defer Shared.release_mutex<outside.System>(move system)
     provide { outside.FakeSystem(system) } {
-        assert (stored(DB, ORIGIN, THEME) ?? Map.new()).lookup(THEME) == .Some("iris")
+        assert (stored(DB, ORIGIN, THEME, mut Map.new()) ?? Map.new()).lookup(THEME) == .Some("iris")
         assert whole(path, DB, large.len()) == .Some(large.clone()) && whole(path, DB, large.len() - 1).is_none() && whole("$DB/gone", DB, 9).is_none()
+    }
+}
+
+test "a table is read once, and what went with a table that is gone isn't shown any more" {
+    let (old, more): ((str, Vec<u8>), (str, Vec<u8>)) = (("$DB/000001.ldb", table([(THEME, 10, "grove"), ("else", 11, "x")], false)), ("$DB/000005.ldb", table([("else", 60, "yy")], false)))
+    let tables: Map<str, Records> = Map.new()
+    // What the app has, the theme it gives, and how many tables are remembered afterwards.
+    let steps: Vec<(Vec<(str, Vec<u8>)>, Option<str>, u64)> = [
+        ([old.clone()], .Some("grove"), 1), ([old.clone(), ("$DB/000002.log", log(20, [(THEME, .Some("iris"))]))], .Some("iris"), 1), ([old.clone(), ("$DB/000002.log", log(20, [(THEME, .Some("ember"))]))], .Some("ember"), 1)
+        // Merged into one, then deleted, and at last merged without a trace of it.
+        ([("$DB/000003.ldb", table([(THEME, 30, "dawn")], true))], .Some("dawn"), 1), ([("$DB/000003.ldb", table([(THEME, 30, "dawn")], true)), ("$DB/000004.log", log(40, [(THEME, .None)]))], .None, 1), ([more.clone()], .None, 1)
+        ([more.clone(), old.clone()], .Some("grove"), 2), ([], .None, 0),
+    ]
+    for (files, theme, count) in steps {
+        let system = Shared.new_mutex<outside.System>(disk(files))
+        defer Shared.release_mutex<outside.System>(move system)
+        for _ in 0..2 {
+            assert (provide { outside.FakeSystem(system) } { stored(DB, ORIGIN, THEME, mut tables) } ?? Map.new()).lookup(THEME) == theme && tables.len() == count
+            assert (provide { outside.FakeSystem(system) } { stored(DB, ORIGIN, THEME, mut Map.new()) } ?? Map.new()).lookup(THEME) == theme
+        }
+    }
+    // It stands for the file: another one in its place, as after the app was installed again, is read.
+    let other = Shared.new_mutex<outside.System>(disk([(old.0.clone(), table([(THEME, 1, "midnight")], false))]))
+    defer Shared.release_mutex<outside.System>(move other)
+    let _ = provide { outside.FakeSystem(other) } { stored(DB, ORIGIN, THEME, mut tables) }
+    assert (provide { outside.FakeSystem(other) } { stored(DB, ORIGIN, THEME, mut tables) } ?? Map.new()).lookup(THEME) == .Some("midnight") && tables.len() == 1
+}
+
+/// The app takes its first table away for another while it is read, `times` times, and then nothing changes any more.
+priv layer Leaving(times: u64, asked: Shared<std.sync.Mutex<u64>>): outside.Others {
+    fn load(path: str) -> Option<Vec<u8>> fails { outside.Failed } { fail outside.Failed { fault: .Refused, why: path.clone() } }
+    fn part(path: str, under: str, from: u64, most: u64) -> Option<outside.Part> fails { outside.Failed } {
+        if under != DB { return .None }
+        let is_gone = path.ends_with("1.ldb") && Shared.with_mutex(asked) { mut n => n += 1; n } <= times
+        if is_gone { return .None }
+        let all = if path.ends_with("1.ldb") { table([(THEME, 10, "dawn")], false) } else { table([("else", 5, "x")], false) }
+        .Some(outside.Part { bytes: all[from..from + std.num.min(most, all.len() - from)].to_vec(), file: path.clone(), size: all.len(), modified_ns: 1 })
+    }
+    fn list(folder: str, under: str, most: u32, links: bool) -> Option<Vec<outside.Found>> fails { outside.Failed } {
+        if folder != DB { return .None }
+        .Some([outside.Found { name: each.clone(), is_folder: false, bytes: 1, changed_at: base.Moment { ms: 0 } } for each in ["2.ldb", "1.ldb"]])
+    }
+    fn save(path: str, was: Option<Vec<u8>>, now: Option<Vec<u8>>) fails { outside.Failed } { fail outside.Failed { fault: .Refused, why: path.clone() } }
+    fn save_unlinked(_path: str, _was: Option<Vec<u8>>, _now: Vec<u8>) fails { outside.Failed } { fail outside.Failed { fault: .Refused, why: "Not here." } }
+    fn make_folder(folder: str, under: str) fails { outside.Failed } { fail outside.Failed { fault: .Refused, why: folder.clone() } }
+}
+
+test "a table that goes away in the middle of a reading is asked for at the next look, also when nothing else changes" {
+    for (times, looks) in [(0u64, 1u64), (2, 1), (3, 2), (6, 3)] {
+        let asked = Shared.new_mutex<u64>(0)
+        defer Shared.release_mutex<u64>(move asked)
+        let follower = Follower.new(theme_places("/h"))
+        provide { Leaving(times, asked) } {
+            for n in 1..looks + 2 {
+                let _ = follower.look(FOLLOWS_T3)
+                let now: Option<str> = if follower.page().t3 is .Some(theme) { theme.id.clone() } else { .None }
+                assert now == (if n < looks { .None } else { .Some("dawn") })
+            }
+        }
     }
 }

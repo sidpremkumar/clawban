@@ -11,7 +11,7 @@ fn pull_url(i: u64) -> str { "https://github.com/demo/trailhead/pull/$i" }
 struct Day { o: Owner, fired: Vec<str> = [] }
 
 /// What the engine's own thread does, without threads.
-layer Straight(day: Shared<std.sync.Mutex<Day>>): data.Engine needs { Rules, Saves, std.sys.Clock } {
+layer Straight(day: Shared<std.sync.Mutex<Day>>): data.Engine, data.Boards needs { Rules, Saves, std.sys.Clock } {
     fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
         let now: base.Moment = base.Moment.at(std.sys.Clock.wall())
         let done: Done = Shared.with_mutex(day) { mut d =>
@@ -23,6 +23,7 @@ layer Straight(day: Shared<std.sync.Mutex<Day>>): data.Engine needs { Rules, Sav
         fail data.Gone { may_have_acted: false }
     }
     fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } { Shared.with_mutex(day) { mut d => d.o.read(what)? } }
+    fn now() -> Option<Shared<data.Workspace>> fails { data.Gone } { .Some(Shared.new(all_of(day))) }
     fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } { fail data.Gone { may_have_acted: false } }
 }
 layer Fires(day: Shared<std.sync.Mutex<Day>>): monitor.Carries, outside.Restarts {

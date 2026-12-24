@@ -4,7 +4,7 @@ namespace monitor
 struct Ruled { boards: data.Workspace, told: Vec<str> = [], owed: Vec<(data.MissionNote, str)> = [] }
 
 /// An engine that puts what was noticed through the rules, and keeps what somebody is told of it.
-priv layer Rules(there: Shared<std.sync.Mutex<Ruled>>): data.Engine needs { data.BoardRules, data.MissionRules, std.sys.Clock } {
+priv layer Rules(there: Shared<std.sync.Mutex<Ruled>>): data.Engine, data.Boards needs { data.BoardRules, data.MissionRules, std.sys.Clock } {
     fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
         let boards: data.Workspace = Shared.with_mutex(there) { mut r => r.boards.clone() }
         let now: data.Now = data.Now { seen: data.Seen { at: moment(), zone_minutes: 0 }, ids: [std.Uuid { hi: 1, lo: i } for i in 0..64] }
@@ -17,6 +17,10 @@ priv layer Rules(there: Shared<std.sync.Mutex<Ruled>>): data.Engine needs { data
         came.answer
     }
     fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } { data.Page.Everything(Shared.with_mutex(there) { mut r => r.boards.clone() }) }
+    fn now() -> Option<Shared<data.Workspace>> fails { data.Gone } {
+        let all: data.Workspace = Shared.with_mutex(there) { mut r => r.boards.clone() }
+        .Some(Shared.new(all))
+    }
     fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } { fail data.Gone { may_have_acted: false } }
 }
 

@@ -73,11 +73,9 @@ priv fn judge(boards: data.Workspace, coordinators: Vec<base.TextId<base.of.Thre
 }
 
 /// Settles what is due among the threads of one app, and says when the next try is.
-fn Watcher.settle_done(mut w: Watcher, agents: Vec<OnCard>, boards: data.Workspace, rex: bool, now: base.Moment) -> Option<base.Moment> needs { data.Engine, Carries } fails { data.Gone } {
+fn Watcher.settle_done(mut w: Watcher, agents: Vec<OnCard>, boards: data.Workspace, rex: bool, now: base.Moment) -> Option<base.Moment> needs { data.Engine, data.Boards, Carries } fails { data.Gone } {
     let next: Option<base.Moment> = .None
     let coordinators: Vec<base.TextId<base.of.Thread>> = boards.live_coordinators()
-    // Looking took a while, and so does settling. The user may have done something since, so it is read again before each.
-    let fresh: Option<data.Workspace> = .None
     for on in agents {
         if is_rex(on.agent) != rex { continue }
         let key: str = on.card.text()
@@ -92,11 +90,12 @@ fn Watcher.settle_done(mut w: Watcher, agents: Vec<OnCard>, boards: data.Workspa
                 next = sooner(next, .Some(at))
                 continue
             }
-            if fresh.is_none() { fresh = .Some(everything()? ?? { return next }) }
-            if fresh is .Some(there) {
-                what = judge(there, there.live_coordinators(), placed(there, on.card))
-                loses = loses_worktree(there, on.card)
-            }
+            // Looking took a while, and so does settling. The user may have done something since, so it is read again before each.
+            let .Some(all) = move data.Boards.now()? else { return next }
+            defer Shared.release(move all)
+            let (now_is, now_loses): (Verdict, bool) = Shared.with(all) { there => (judge(there, there.live_coordinators(), placed(there, on.card)), loses_worktree(there, on.card)) }
+            what = now_is
+            loses = now_loses
         }
         match what {
             .Leave => {}
@@ -134,7 +133,6 @@ fn Watcher.settle_done(mut w: Watcher, agents: Vec<OnCard>, boards: data.Workspa
                 }
                 if tries.count > 0 || tries.last.is_some() { next = sooner(next, tries.next()) }
                 let _ = w.settling.put(key, tries)
-                fresh = .None
             }
         }
     }
