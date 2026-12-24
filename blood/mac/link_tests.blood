@@ -31,7 +31,7 @@ layer FarEngine(state: Shared<std.sync.Mutex<Far>>): data.Engine, data.EngineHos
             Shared.with_mutex(state) { mut f => f.far += 1 }
             while !(Shared.with_mutex(state) { mut f => f.may_go_on }) { moment() }
             if words == "no" { fail data.Refused { why: "T3 Code didn't answer." } }
-            return .Own(.SearchThreads(data.FoundThreads {}))
+            return .Own(.FoundThreads(data.FoundThreads {}))
         }
         if !(what is .Boards | .Search(_)) { fail data.Refused { why: "That board is gone." } }
         Shared.with_mutex(state) { mut f =>
