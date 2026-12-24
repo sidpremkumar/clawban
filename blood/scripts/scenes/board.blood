@@ -6,7 +6,7 @@ priv const LIGHTS: f32 = 16.0
 
 pub fn read_board(folder: str) -> Vec<board.Column> needs { std.sys.Fs } fails { NoData } {
     let text = read(folder, "board.json")?
-    try { board.parse(text)? } catch { _ => fail NoData { why: "board.json isn't as data.py writes it" } }
+    try { parse(text)? } catch { _ => fail NoData { why: "board.json isn't as data.py writes it" } }
 }
 
 pub fn board_of(move cols: Vec<board.Column>) -> board.Board { board.Board.new(ui.key("window").child("place").child("scene").child("board"), move cols) }
@@ -23,6 +23,7 @@ pub fn board_asks(mut b: board.Board) -> Vec<shell.Ask<Win, Msg>> {
     for ask in std.mem.replace(mut b.asks, []) {
         out.push(match ask {
             .CardMenu { at, x, y } => .Menu { win: .Main, x, y, menu: b.card_menu(at, { what => Msg.Board { what: what.clone() } }) }
+            .MoveMenu { at, x, y } => .Menu { win: .Main, x, y, menu: b.move_menu(at, { what => Msg.Board { what: what.clone() } }) }
             .ColumnMenu { col, x, y } => .Menu { win: .Main, x, y, menu: b.column_menu(col, { what => Msg.Board { what: what.clone() } }) }
             .Say { text } => .Say { text: text.clone() }
         })

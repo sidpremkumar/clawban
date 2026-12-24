@@ -32,7 +32,7 @@ pub enum Under { Stuck, Full }
 
 /// A menu for the window to open, from `Panel.menu`.
 @derive(Copy, Eq)
-pub enum Listed { Options, Chats }
+pub enum Listed { Options, Chats, Pulls }
 
 @derive(Copy, Eq)
 priv enum Level { Fine, Filling, Full }
@@ -84,6 +84,12 @@ fn Panel.on_seat(s: Panel) -> Option<(data.Seat, Sitter)> {
     if k.captain is .Some(who) { .Some((.Captain, who.clone())) } else { .None }
 }
 
+/// The card whose agent's chat is on show.
+fn Panel.row_on_show(s: Panel, k: Known) -> Option<data.CardRow> { if k.agent.is_some() { k.agents.find({ row => s.left.agent_card == .Some(row.id) }) } else { .None } }
+
+/// An agent is started for the card, or something the user asked for its agent is on the way.
+fn Panel.is_busy_with(s: Panel, k: Known, card: base.Id<base.of.Card>) -> bool { k.starting.contains(card) || s.doing is .Some((_, on)) && on == card }
+
 /// The app that the board's sessions run in.
 fn Known.app(k: Known) -> data.Runtime { if k.works is .Rex { .. } { .Rex } else { .T3 } }
 
@@ -104,7 +110,7 @@ fn Panel.run(mut s: Panel, k: Known, wish: Wish, seat: data.Seat, turn: u64) {
         .Leave => s.asks(k, wish, seat, .Seat { board, seat, thread: .None })
         .Replace => s.asks(k, wish, seat, .Replace { board, seat })
         // It may have come back since, and then it has notes to give.
-        .ReplaceLost => if standing_in(k.seats, seat) is .Gone { s.asks(k, wish, seat, .Replace { board, seat, without_handoff: true }) }
+        .ReplaceLost => if standing_in(k.seats, seat) is .Gone || k.holder(seat) is .Some(them) && s.lost.contains(them) { s.asks(k, wish, seat, .Replace { board, seat, without_handoff: true }) }
     }
 }
 
@@ -145,6 +151,16 @@ fn Panel.warned(s: Panel) -> Option<data.Filled> {
     let .Some((_, who)) = s.on_seat() else { return .None }
     for (thread, f) in s.filled { if thread == who.thread && !(level(f) is .Fine) { return .Some(f) } }
     .None
+}
+
+/// Which notes Clawban knows of for whoever takes the seat next. A file that nobody told it of counts too, but only once it is replaced.
+fn Panel.notes_words(s: Panel, k: Known, seat: data.Seat, who: Sitter) -> str {
+    for (of, left) in (if seat is .MissionMate(_) { s.mate_notes.view_of() } else { k.notes.view_of() }) {
+        if of != seat { continue }
+        let ago = s.now.since(left.written_at).ago()
+        return if left.session_id == who.thread { "It left notes $ago." } else { "The last notes are from another session, $ago." }
+    }
+    "Clawban knows of no notes from it yet."
 }
 
 fn is_nearly_full(f: data.Filled) -> bool { level(f) is .Full }
@@ -192,9 +208,19 @@ pub fn Panel.menu<Msg>(s: Panel, which: Listed, send: |move In| -> Msg) -> shell
     let m = shell.Menu.new<Msg>()
     let .Some(k) = s.known else { return m }
     let (chats, turn) = (s.chats(), s.turn)
+    if which is .Pulls {
+        if s.row_on_show(k) is .Some(row) { for pull in row.pulls { m.item("#${pull.number} ${base.first_chars(pull.title, TITLE)}", send(.Pull { url: pull.url.clone() })) } }
+        return m
+    }
     if which is .Chats {
         if k.captain.is_some() { m.choice("Captain", send(.Switch { card: .None }), k.agent.is_none()) }
         for c in chats { m.choice(chat_words(k, c), send(.Switch { card: .Some(c.id) }), s.left.agent_card == .Some(c.id)) }
+        return m
+    }
+    // Over an agent's chat and in the yard the menu is about the board: what is done with whoever has the chat has buttons there.
+    if k.agent.is_some() || s.in_yard() {
+        m.item("Copy Board Link", send(.CopyLink))
+        m.item("Copy Debug Info", send(.CopyDebug))
         return m
     }
     let .Some(captain) = k.captain else { return m }

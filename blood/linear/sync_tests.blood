@@ -664,3 +664,18 @@ test "only Clawban itself runs a sync, and only what is a sync's" {
     }
     assert s.w == before
 }
+
+test "Create Linear Ticket pressed twice makes one issue, whether the second press comes before the sync or after it" {
+    for early in [true, false] {
+        let s: Side = synced([])
+        let _ = s.adds("Mine")
+        s.user(0, { mut c => c.local_only = .Some(true) })
+        let _ = s.pass()
+        assert s.made == 0 && s.asks(.CreateTicket { card: s.card(0).id }) == ""
+        if early { assert s.asks(.CreateTicket { card: s.card(0).id }) != "" }
+        let _ = s.pass()
+        if !early { assert s.asks(.CreateTicket { card: s.card(0).id }) != "" }
+        let _ = s.pass()
+        assert s.made == 1 && s.issues.len() == 1 && s.w.cards.len() == 1 && s.card(0).linear.is_some()
+    }
+}

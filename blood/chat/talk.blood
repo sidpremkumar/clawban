@@ -8,9 +8,16 @@ pub struct Talk {
     pub who: str
     /// The board it is on, for links that lead back here.
     pub board: str = ""
+    /// Which seat or card it is the chat of, for what is half written there when somebody else has that.
+    pub place: str = ""
+    /// Why it can't be read, until a page of it comes.
+    pub unread: str = ""
     /// Something else for the line over the box, such as "Interrupted".
     pub note: str = ""
+    pub note_tone: kit.Tone = .TextFaint
     pub running: bool = false
+    /// A message can go into the turn that runs.
+    pub steers: bool = false
     /// The user stops it, and nobody said yet how that went.
     stopping: bool = false
     pub settings: Vec<Setting> = []
@@ -41,7 +48,7 @@ pub struct Talk {
     drawn: Map<str, f32> = Map.new()
     /// The message being written, with the pictures that were pasted. The box stays with its conversation, also while another shows.
     draft: kit.composer.Draft
-    dressed: Option<u64> = .None
+    dressed: Option<(u64, str)> = .None
     /// Why the picture or file that came last doesn't go with the message.
     trouble: str = ""
     /// The question that waits, by its number and what it asks, and what is typed or picked for it.
@@ -52,11 +59,11 @@ pub struct Talk {
     aside: bool = false
 }
 
-const GROUP: u64 = 0
-const STEP: u64 = 1
+pub const GROUP: u64 = 0
+pub const STEP: u64 = 1
 const ALL: u64 = 2
 
-fn fold_id(key: u64, kind: u64) -> u64 { key * 4 + kind }
+pub fn fold_id(key: u64, kind: u64) -> u64 { key * 4 + kind }
 
 priv const BETWEEN: f32 = 12.0
 /// How wide text is taken to be until the first layout.
@@ -64,6 +71,22 @@ priv const GUESS: f32 = 800.0
 
 /// Its name within a sentence: "Message the captain".
 fn Talk.called(c: Talk) -> str { if c.who.starts_with("The ") { "the ${c.who[4..]}" } else { c.who.clone() } }
+
+/// What the empty box says.
+fn Talk.hint(c: Talk) -> str {
+    let who = c.called()
+    if c.draft.pictures.len() + c.draft.copying.len() > 0 { "Add a message, or just send the files" }
+    else if c.aside && c.waiting() is .Some(_) { "Message $who (waits until you've answered)…" }
+    else if c.running { "Message $who (⏎ waits for the end of the turn${if c.steers { ", ⌘⇧⏎ steers" } else { "" }})…" }
+    else { "Message $who, @ for a card, / for a skill…" }
+}
+
+/// The line over the box.
+fn Talk.line(c: Talk) -> str {
+    if !c.running { return c.note.clone() }
+    let waiting = c.items.filter({ i => i.waits }).len()
+    "${c.who} is working…${if waiting > 0 { " · ${kit.counted(waiting, "message")} waiting" } else { "" }}"
+}
 
 /// Whether the box to write in shows. A question that waits takes its place.
 fn Talk.has_box(c: Talk) -> bool { c.waiting() is .None || c.aside }
@@ -369,6 +392,8 @@ pub fn Talk.is_stopping(c: Talk) -> bool { c.stopping }
 pub fn Talk.is_sending(c: Talk) -> bool { c.sent.any({ one => !one.is_unsure }) }
 pub fn Talk.is_written(c: Talk) -> bool { !c.draft.is_empty() }
 pub fn Talk.waits_for_user(c: Talk) -> bool { c.waiting().is_some() }
+/// Whether what it waits for is, or was just now, answered here. Before its first page nobody knows better.
+pub fn Talk.is_answered_here(c: Talk) -> bool { c.opening || c.waiting().is_some() || !c.answers.is_empty() }
 /// The start of the newest message, in one line without its marks.
 pub fn Talk.latest(c: Talk) -> str {
     for i in 0..c.items.len() { if c.items[c.items.len() - 1 - i].body is .Words { text, .. } {
@@ -408,6 +433,6 @@ fn Talk.seek_question(mut c: Talk) {
 /// The paths of the pictures in the rows near the view, of those that may be read.
 fn Talk.wanted(c: Talk) -> Vec<str> {
     let out: Vec<str> = []
-    for n in c.near { for s in n.shots { if !s.video && !out.contains(s.path) && readable(s.path) { out.push(s.path.clone()) } } }
+    for n in c.near { for s in n.shots { if !out.contains(s.path) && (s.video || readable(s.path)) { out.push(s.path.clone()) } } }
     out
 }

@@ -1,7 +1,9 @@
 #!/bin/bash
 # Packs Clawban.app: the five programs, its icon and its Info.plist, signed from the inside out with the hardened runtime, then looked over by
 # check.py. It opens nothing. Usage: pack.sh APP [--built FOLDER]      pack.sh build/pack/Clawban.app
-# What it packs is the last commit, from a clean copy of it, so what isn't committed isn't in the app. --built takes the programs of a folder instead.
+# What it packs is the last commit, from a clean copy of it, so what isn't committed isn't in the app. --built takes the programs of a folder
+# instead, for tests: such an app says that its build is "dev", so it gets neither a certificate nor feeds.
+# The app is made beside its place and gets there only once check.py found nothing wrong. Until then, what was there stays.
 #
 # Environment, all optional:
 #   BLOOD         the compiler, ~/.blood/bin/blood without it. Only the version that scripts/check.sh names is taken, so the build Mac needs that one.
@@ -10,6 +12,9 @@
 #   PACK_VERSION  0.1.<commit count> without it
 #   PACK_BUILD    the UTC time without it, as 202612212130
 #   PACK_SIGN     the identity to sign with, `-` without it: no certificate
+#   PACK_TEAM     with a certificate: the team that it has to be of
+#   PACK_FEED, PACK_BETA_FEED, PACK_KEY, PACK_REQUIREMENT   the two feeds of updates, the public key they are signed with, and what macOS has to find
+#                 in an update's signature. All four or none.
 set -euo pipefail
 die() { echo "pack: $*" >&2; exit 1; }
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -26,9 +31,18 @@ id="${PACK_ID:-dev.clawban.blood.pack}" sign="${PACK_SIGN:--}"
 [[ "$id" =~ ^dev\.clawban\.blood\.[a-z0-9.]+$ ]] || die "the id $id isn't one for development"
 version="${PACK_VERSION:-0.1.$(git -C "$root" rev-list --count HEAD)}" build="${PACK_BUILD:-$(date -u +%Y%m%d%H%M)}"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$build" =~ ^[0-9]{12}$ ]] || die "$version ($build) is no version"
+# Where updates come from, and what one has to be signed like. Without all four, the app never looks for one.
+feeds=()
+if [ -n "${PACK_FEED:-}${PACK_BETA_FEED:-}${PACK_KEY:-}${PACK_REQUIREMENT:-}" ]; then
+    feeds=("SUFeedURL=${PACK_FEED:?}" "ClawbanBetaFeedURL=${PACK_BETA_FEED:?}" "SUPublicEDKey=${PACK_KEY:?}" "ClawbanUpdateRequirement=${PACK_REQUIREMENT:?}")
+fi
+team=none
+[ "$sign" = - ] || team="${PACK_TEAM:?which team is the certificate of?}"
+[[ "$team" =~ ^(none|[A-Z0-9]{10})$ && ( "$sign" = - || "$team" != none ) ]] || die "$team is no team"
+[ -z "$built" ] || [ "$sign" = - -a ${#feeds[@]} = 0 ] || die "--built is for tests, so not with a certificate or feeds"
 # <name in the bundle>:<program>. The Rust app looks for its update's program under this first name in small letters, agents' settings name
 # clawban-mcp and clawban-rex-hook, and the engine finds the other two beside itself.
-programs=(Clawban:mac clawban-engine:engine.main clawban-mcp-server:mcp.server clawban-mcp:mcp.bridge clawban-rex-hook:rex.hook)
+programs=(clawban:mac clawban-engine:engine.main clawban-mcp-server:mcp.server clawban-mcp:mcp.bridge clawban-rex-hook:rex.hook)
 
 if [ -z "$built" ]; then
     blood="${BLOOD:-$HOME/.blood/bin/blood}" wanted="$(sed -n 's/^WANTED="\(.*\)"$/\1/p' "$root/scripts/check.sh")"
@@ -50,19 +64,45 @@ if [ -z "$built" ]; then
     done
 fi
 
-rm -rf "$app"
+sparkle="$("$root/pack/sparkle.sh")/Sparkle.framework"
+mkdir -p "$(dirname "$app")"
+beside="$(mktemp -d "$(dirname "$app")/.pack.XXXXXX")"
+trap 'rm -rf "$beside"' EXIT
+place="$app" app="$beside/$(basename "$app")"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 plist="$app/Contents/Info.plist"
 cp "$root/pack/AppIcon.icns" "$app/Contents/Resources/"
 "$root/pack/info.sh" "$plist" "$id" "$version" "$build"
+for pair in ${feeds[@]+"${feeds[@]}"}; do plutil -insert "${pair%%=*}" -string "${pair#*=}" "$plist"; done
+# Always there, so that Sparkle never installs in silence, past our own look at the update.
+plutil -insert SUAllowsAutomaticUpdates -bool false "$plist"
+plutil -insert SUEnableAutomaticChecks -bool false "$plist"
+for key in SURequireSignedFeed SUVerifyUpdateBeforeExtraction; do plutil -insert $key -bool true "$plist"; done
 
 seal() { local said; said="$(codesign --force --timestamp=none --options runtime --sign "$sign" "$@" 2>&1)" || die "codesign refused ${*: -1}: $said"; }
+# Sparkle without what only sandboxed apps need, for arm64 only, and signed by us from the inside out.
+framework="$app/Contents/Frameworks/Sparkle.framework"
+mkdir "$app/Contents/Frameworks"
+ditto "$sparkle" "$framework"
+(cd "$framework" && rm -rf XPCServices Headers PrivateHeaders Modules Versions/B/{XPCServices,Headers,PrivateHeaders,Modules})
+for one in Autoupdate Updater.app/Contents/MacOS/Updater Sparkle; do lipo -thin arm64 "$framework/Versions/B/$one" -output "$framework/Versions/B/$one"; done
+seal --identifier org.sparkle-project.Sparkle.Autoupdate "$framework/Versions/B/Autoupdate"
+seal "$framework/Versions/B/Updater.app"
+seal "$framework"
 # The app itself is last, for its signature holds those of all the others.
 for one in "${programs[@]:1}"; do
     cp "$built/${one%%:*}" "$app/Contents/MacOS/"
     seal --identifier "$id.${one%%:*}" "$app/Contents/MacOS/${one%%:*}"
 done
-cp "$built/Clawban" "$app/Contents/MacOS/"
-seal --identifier "$id" "$app"
-/usr/bin/python3 -I "$root/pack/check.py" "$app" --id "$id" --version "$version" --build "$build" || die "the app isn't right, so it is no build"
-echo "$app $version ($build)"
+cp "$built/clawban" "$app/Contents/MacOS/"
+# Without a certificate macOS takes Sparkle for a stranger's, and wouldn't load it. With one, the app never gets this.
+rights=()
+if [ "$sign" = - ]; then
+    printf '<plist version="1.0"><dict><key>com.apple.security.cs.disable-library-validation</key><true/></dict></plist>' >"$beside/rights.plist"
+    rights=(--entitlements "$beside/rights.plist")
+fi
+seal --identifier "$id" ${rights[@]+"${rights[@]}"} "$app"
+/usr/bin/python3 -I "$root/pack/check.py" "$app" --id "$id" --version "$version" --build "$build" --team "$team" || die "the app isn't right, so it is no build"
+rm -rf "$place"
+mv "$app" "$place"
+echo "$place $version ($build)"

@@ -100,9 +100,9 @@ test "what the measuring script points at is where the Rust app has it" {
     scene.input(mut a, .Up { x: 640.0, y: 300.0 })
     assert a.s.board.cols[2].cards.len() == 7 && a.s.board.cols[1].cards.len() == 1967
 
-    let words: Vec<chat.Line> = [chat.Line { id: "m$i", who: "captain", text: "Nothing else is waiting on you.", output: .None } for i in 0..2000]
+    let words: Vec<Line> = [Line { id: "m$i", who: "captain", text: "Nothing else is waiting on you.", output: .None } for i in 0..2000]
     a = Seat { s: Scenes.new(.Some(.Spinner), [], false) }
-    a.s.put_chat(measured_chat(chat.Lines { messages: move words }, true))
+    a.s.put_chat(measured_chat(Lines { messages: move words }, true))
     scene = ui.Scene.open<Msg>(256, WIDTH, HEIGHT)
     assert settle(mut a, mut scene, mut sh)
     let spinner = place(scene, chat_id().child("chat").child("line").child("works"))
@@ -196,14 +196,14 @@ test "the scene of the missions takes what is pressed, and a plan that goes back
     let scene = ui.Scene.open<Msg>(8192, WIDTH, HEIGHT)
     let cmds = ui.Cmds.new<Msg>()
     assert settle(mut a, mut scene, mut sh)
-    let id = screens.missions.made_up_id<base.of.Mission>(1)
+    let id = samples.id<base.of.Mission>(1)
     shell.App.update(mut a.s, Msg.Missions { what: .Act { mission: id, act: .SendBack } }, mut cmds)
     assert a.s.missions.page.missions[0].mission.plan_revision == .Some(3) && a.s.missions.page.missions[0].next[0] is .Approve
     shell.App.update(mut a.s, Msg.Missions { what: .Newest }, mut cmds)
     assert settle(mut a, mut scene, mut sh)
     shell.App.update(mut a.s, Msg.Missions { what: .Act { mission: id, act: .Approve } }, mut cmds)
     assert a.s.missions.page.missions[0].mission.phase == .Done && a.s.missions.s.on is .None
-    shell.App.update(mut a.s, Msg.Missions { what: .Act { mission: screens.missions.made_up_id(2), act: .Amend { seq: 2, approved: true } } }, mut cmds)
+    shell.App.update(mut a.s, Msg.Missions { what: .Act { mission: samples.id(2), act: .Amend { seq: 2, approved: true } } }, mut cmds)
     assert a.s.missions.page.missions[1].mission.phase == .Checks
 }
 
@@ -218,7 +218,7 @@ test "a picture of the chat's is asked of the shell, drawn once it is there, and
     for ask in shell.App.asks(mut a.s) { if ask is .Picture { id: is, path, .. } { assert path == "/tmp/pier.png"; id = is } }
     assert id != 0 && shell.App.hear(a.s, .NoPicture { win: Win.Main, id: id + 1 }) is .None
     assert shell.App.hear(a.s, .NoPicture { win: Win.Main, id }) is .Some(.Chat { it: .Picture { image: .None, .. } })
-    assert shell.App.hear(a.s, .Picture { win: Win.Main, id, image: ui.ImageId { raw: 7 }, w: 300, h: 200 }) is .Some(.Chat { it: .Picture { path, image: .Some(_), w, .. } }) && path == "/tmp/pier.png" && w == 300.0
+    assert shell.App.hear(a.s, .Picture { win: Win.Main, id, image: ui.ImageId { raw: 7 }, w: 300, h: 200, ms: 0 }) is .Some(.Chat { it: .Picture { path, image: .Some(_), w, .. } }) && path == "/tmp/pier.png" && w == 300.0
     ui.dispatch(mut scene, mut a, .Show { scene: .None })
     assert shell.App.asks(mut a.s).any({ ask => ask is .DropPicture { id: gone, .. } && gone == id })
     // What comes too late is for nobody.
@@ -256,4 +256,35 @@ test "the scene of the Bridge has each kind of item, and one that is dismissed g
     let done = a.s.bridge.rows.len()
     shell.App.update(mut a.s, Msg.Bridge { what: .Dismiss { key: "", card: id(34) } }, mut ui.Cmds.new<Msg>())
     assert settle(mut a, mut scene, mut sh) && a.s.bridge.rows.len() == done - 1
+}
+
+test "each scene is drawn, and says what it shows" {
+    // In the order of `SCENES`.
+    let words: [str; 12] = ["Write the harbour guide", "Is the harbour board ready?", "The pier is ready", "Lighthouse", "Lighthouse", "Harbour lights", "Appearance", "Save", "Kind of board", "Light the lamps", "Light the pier", "Tide"]
+    let missing: Vec<str> = []
+    for i in 0..12 {
+        let sh = ui.Window.headless(.Dark)
+        let a = Seat { s: Scenes.new(.Some(SCENES[i].0), few_columns(), true) }
+        let scene = ui.Scene.open<Msg>(8192, WIDTH, HEIGHT)
+        let settled = { let _ = shell.App.asks(mut a.s); settle(mut a, mut scene, mut sh) } // The worktrees ask for what they show.
+        let says = std.text.join([scene.a11y.speak(n.id) for n in scene.a11y.curr.nodes], "\n")
+        if !settled || !says.contains(words[i]) { missing.push(SCENES[i].1.clone()) }
+    }
+    std.test.assert_eq("missing", std.text.join(missing, " "), "")
+}
+
+test "a board as data.py writes it, and text that isn't one" {
+    let cols = parse("{\"columns\": [{\"id\": \"A\", \"title\": \"Done\", \"role\": \"done\", \"color\": \"#4DCC85\", \"cards\": [{\"id\": \"B\", \"title\": \"Rename a berth 港\", \"issue\": \"HRB-1\", \"priority\": 1, \"label\": null}, {\"id\": \"C\", \"title\": \"Light the lamps\", \"issue\": \"HRB-2\", \"priority\": 0, \"label\": \"pier\"}]}]}")?
+    let c = cols[0]
+    assert cols.len() == 1 && c.done && c.color.hex() == "#4DCC85" && c.cards[0].title == "Rename a berth 港" && c.cards[0].priority is .Urgent
+    assert c.cards[0].labels.len() == 0 && c.cards[1].labels[0] == "pier" && c.cards[1].priority is .None
+    let refused = try { let _ = parse("{\"columns\": [{}]}")?; false } catch { NotABoard {} => true }
+    assert refused
+}
+
+test "the measured messages are read as they are written" {
+    let lines = std.json.decode<Lines>("{\"messages\": [{\"id\": \"m1\", \"who\": \"tool\", \"text\": \"ls pier\", \"output\": \"ladder\"}, {\"id\": \"m2\", \"who\": \"captain\", \"text\": \"All green 🎉\", \"output\": null}, {\"id\": \"m3\", \"who\": \"you\", \"text\": \"Good\", \"output\": null}]}")?
+    let items = lines.items()
+    assert items[0].body is .Call { summary, output, .. } && summary == "Ran `ls pier`" && output == "ladder"
+    assert items[1].body is .Words { who: .Agent, text, .. } && text == "All green 🎉" && items[2].body is .Words { who: .You, .. }
 }

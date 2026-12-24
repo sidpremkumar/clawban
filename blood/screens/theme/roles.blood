@@ -25,3 +25,20 @@ pub fn own_role_colour(role: data.ColumnRole, own: Map<str, str>) -> Option<kit.
 
 /// The one that counts.
 pub fn role_colour(role: data.ColumnRole, set: data.SettingsAppearance, t: kit.Theme) -> kit.Srgb { own_role_colour(role, set.role_colors) ?? role_shade(role, t) }
+
+/// The colour Linear gave the column, while the user wants those. Old boards of the user's own have one that nothing used.
+pub fn synced_colour(c: data.Column, look: data.SettingsAppearance) -> Option<str> {
+    if look.sync_linear_status_colors && (c.linear_state_id is .Some(_) || c.color_from_linear == .Some(true)) { base.hex_color(c.color_hex?) } else { .None }
+}
+
+/// For a column's picker: the user's own colour, and the one it has without that. Linear's comes before the settings' for its role, and
+/// those before the theme's.
+pub fn colour_choice(title: str, role: data.ColumnRole, custom: Option<str>, was: Option<data.Column>, look: data.SettingsAppearance, t: kit.Theme) -> kit.ColourChoice {
+    let linear: Option<str> = if was is .Some(c) { synced_colour(c, look) } else { .None }
+    let own = role_colour(role, look, t)
+    if linear is .Some(hex) { own = kit.parse_hex(hex) ?? own }
+    let mine: Option<kit.Srgb> = if custom is .Some(hex) { kit.parse_hex(hex) } else { .None }
+    let subtitle = if linear is .Some(hex) { if mine is .Some(_) { "Custom (Linear: $hex)" } else { "Synced from Linear ($hex)" } }
+        else if mine is .Some(_) { "Custom color" } else { "Default ${role_name(role)} color" }
+    kit.ColourChoice { title: title.clone(), subtitle, custom: mine, own, reset: if linear is .Some(_) { "Reset to Linear color" } else { "Reset to default" } }
+}

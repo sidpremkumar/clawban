@@ -13,6 +13,8 @@ namespace screens.missions
     pub is_written: bool = false
     /// The start of the newest message, in one line.
     pub latest: str = ""
+    /// What just goes to it, or arrived there.
+    pub gets: str = ""
 }
 
 struct Bench {
@@ -45,6 +47,7 @@ fn chat_height(whole: f32, focus: bool) -> f32 { if focus { std.num.max(whole * 
 
 /// "Mate · D5": what it does goes before what it waits for.
 fn mate_words(m: data.Mission, mate: Mate) -> (str, kit.Tone) {
+    if mate.gets != "" { return (mate.gets.clone(), .Green) }
     if mate.sends { return ("Mate · sending", .Accent) }
     if mate.works { return ("Mate · updating", .Accent) }
     if m.questions.len() > 0 { return ("Mate · D${m.next_decision_number()}", .Amber) }
@@ -74,6 +77,19 @@ pub fn Screen.hides_chat(s: Screen) -> bool {
     !(s.bench.talks ?? (!has_focus(s.rows[r].mission) || s.bench.mate.is_written || s.bench.mate.waits))
 }
 pub fn Screen.shows_chat(mut s: Screen) { if s.is_at_bench { s.bench.talks = .Some(true) } }
+
+/// Where in the window the user answers or approves, and where the mate stands, which gets it. `.None` for what isn't on show.
+pub fn Screen.ends<Msg>(s: Screen, w: ui.Scene<Msg>) -> (Option<ui.Rect>, Option<ui.Rect>) {
+    let (.Some(id), .Some(view)) = (s.on, w.rect_of(s.list_id())) else { return (.None, .None) }
+    if !s.is_at_bench { return (.None, .None) }
+    let rows = s.list_id().child("rows").child("strip")
+    let card = w.rect_of(rows.child("asks-${id.text()}")) ?? w.rect_of(s.plan_id()) ?? return (.None, .None)
+    // As much of it as the list shows.
+    let (top, end) = (std.num.max(card.y, view.y), std.num.min(card.y + card.h, view.y + view.h))
+    let header = s.at.child("header")
+    let mate: Option<ui.Rect> = if w.rect_of(header.child("parts").child("mate")) is .Some(badge) { .Some(badge) } else { w.rect_of(header) }
+    (if end > top { .Some(ui.Rect { x: card.x, y: top, w: card.w, h: end - top }) } else { .None }, mate)
+}
 
 /// Which of its questions goes first: the one the user took, while it is asked.
 fn Screen.first_of(s: Screen, m: data.Mission) -> u64 {

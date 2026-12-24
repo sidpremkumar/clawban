@@ -62,6 +62,34 @@ test "a full chat warns in the line, and its captain is replaced once, by whoeve
     assert r.outs() == "do 3 captain is nobody"
 }
 
+priv fn notes_by(name: str, at: i64) -> data.HandoffDigest { data.HandoffDigest { path_or_canvas: "canvas:notes", session_id: thread(name), written_at: base.Moment { ms: at } } }
+
+test "over a full chat it says who left notes, and how long ago" {
+    let r = rig(two())
+    r.a.s.now = base.Moment { ms: 10_000_000 }
+    r.a.s.filled = [(thread("captain"), filled(170_000, true)), (thread("minion"), filled(170_000, true)), (thread("mate"), filled(170_000, true))]
+    r.settle()
+    r.click(r.own(["crew", "full", "press"]))
+    assert r.says().contains("Clawban knows of no notes from it yet.")
+    r.p.board.handoff_digest = .Some(json.keep(notes_by("captain", 9_280_000)))
+    r.p.board.minion_handoff_digest = .Some(json.keep(notes_by("minion", 1_000_000)))
+    r.news()
+    assert r.says().contains("It left notes 12m ago.")
+    // Those of the one before don't count for a new one, which the engine asks for its own.
+    r.p.board.handoff_digest = .Some(json.keep(notes_by("captain 0", 2_800_000)))
+    r.news()
+    assert r.says().contains("The last notes are from another session, 2h ago.")
+    // Each seat has its own.
+    let mission = id(5)
+    let .Some(k) = r.a.s.known.clone() else { assert false; return }
+    let .Some(minion) = k.minion.clone() else { assert false; return }
+    let mate = Sitter { thread: thread("mate"), is: .Ready }
+    assert r.a.s.notes_words(k, .Minion, minion) == "It left notes 2h ago."
+    assert r.a.s.notes_words(k, .MissionMate(mission), mate) == "Clawban knows of no notes from it yet."
+    r.a.s.mate_notes = [(data.Seat.MissionMate(mission), notes_by("mate", 9_990_000))]
+    assert r.a.s.notes_words(k, .MissionMate(mission), mate) == "It left notes 10s ago."
+}
+
 test "a new session is started in the place of the captain whom the user sees" {
     let r = rig(crewed())
     r.a.s.on(.Run { wish: .Start, seat: .Captain, turn: r.a.s.turn }, mut ui.Cmds.new<In>())
@@ -145,7 +173,7 @@ test "the captain's menu, the chats to switch to, and the app they are in" {
     r.a.s.on(.Switch { card: .Some(id(9)) }, mut ui.Cmds.new<In>())
     r.settle()
     r.click(r.own(["bar", "app", "press"]))
-    assert r.outs() == "open minion; link; debug; keep; open agent" && r.a.s.talk() == .Some(thread("agent"))
+    assert r.outs() == "open minion; link; debug; keep; opened; open agent" && r.a.s.talk() == .Some(thread("agent"))
     r.a.s.on(.Switch { card: .None }, mut ui.Cmds.new<In>())
     // A minion starts by itself, too, and says so if it can't. In Rex no thread can be picked.
     r.p.board.minion = .None
@@ -232,4 +260,53 @@ test "with both warnings nothing in the line leaves the panel or meets, also at 
             }
         }
     }
+}
+
+test "in the yard the bar says how the chat on show stands, what never arrived and how full it is, and opens it in its app" {
+    let r = rig(two())
+    r.a.s.left.shipping_yard = true
+    r.settle()
+    assert r.says().contains("Captain: ready") && !r.says().contains("Minion: ready")
+    for key in ["stuck", "full"] { assert r.rect(r.own(["bar"]).child(key)).w == 0.0 }
+    r.p.stuck = [.Letter { id: "l", seat: .Minion, parts: 2, tries: 5, why: "No answer.", since: base.Moment { ms: 0 } }]
+    r.p.seats[0].status = .Some(.Running)
+    r.a.s.filled = [(thread("captain"), filled(170_000, true))]
+    r.news()
+    assert r.says().contains("Captain: working")
+    // Each opens under its own button, and is left with the keys on that button.
+    r.click(r.own(["bar", "stuck", "press"]))
+    assert r.says().contains("2 messages never reached the minion")
+    r.key(.Escape)
+    assert r.w.focused() == r.own(["bar", "stuck", "press"]) && r.a.s.in_yard()
+    r.click(r.own(["bar", "full", "press"]))
+    assert r.says().contains("The captain's chat is 85% full") && r.w.focused() == r.under("replace")
+    r.key(.Escape)
+    r.click(r.own(["bar", "app", "press"]))
+    assert r.outs() == "open captain"
+    // A mission's chat has its mate's.
+    r.a.s.mates = [(id(5), thread("mate"))]
+    r.p.seats.push(data.SeatRow { needs_user: true, ..seat(.MissionMate(id(5)), .Waiting) })
+    r.a.s.pick(.Some(id(5)))
+    r.news()
+    assert r.says().contains("Mission mate: needs you") && !r.says().contains("Captain:") && r.rect(r.own(["bar", "full"])).w == 0.0
+    let _ = r.outs()
+    r.click(r.own(["bar", "app", "press"]))
+    assert r.outs() == "open mate"
+    // Its menu has the board's debug text, as that over the board's own chat.
+    r.click(r.own(["bar", "options", "press"]))
+    let more = r.a.s.menu(.Options, { move what => what }).lines()
+    assert r.outs() == "menu" && more.contains("Copy Debug Info") && !more.contains("Remove Captain")
+    // Nor has the captain's menu anything else there, or an agent's.
+    r.a.s.left.shipping_yard = false
+    r.a.s.open_agent(id(9))
+    r.settle()
+    let _ = r.outs()
+    r.click(r.own(["bar", "options", "press"]))
+    assert r.outs() == "menu" && r.a.s.menu(.Options, { move what => what }).lines() == more
+    r.a.s.left.shipping_yard = true
+    r.a.s.left.agent_card = .None
+    // The message board is nobody's chat.
+    r.a.s.left.crew_open = true
+    r.settle()
+    assert r.rect(r.own(["bar", "app"])).w == 0.0 && r.rect(r.own(["bar", "options"])).w == 0.0 && !r.says().contains("Mission mate:")
 }

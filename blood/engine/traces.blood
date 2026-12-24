@@ -73,11 +73,14 @@ fn Moves.look(mut m: Moves, mut boards: data.Workspace, at: base.Moment) {
 
 priv fn Moves.label(m: Moves, card: data.Card) -> str {
     // Before it is cut: nobody knows half a secret for one.
-    if card.linear is .Some(issue) { issue.value.identifier.clone() } else { "“${base.first_chars(m.redactor.clean(card.title), 60)}”" }
+    if card.linear is .Some(issue) { issue.value.identifier.clone() } else { "“${base.first_chars(m.one_line(card.title), 60)}”" }
 }
 
+/// On one line, without hidden characters and without secrets: neither one that has a line break, nor one that was hidden by such a character.
+priv fn Moves.one_line(m: Moves, text: str) -> str { m.redactor.clean(base.in_a_line(m.redactor.clean(text))) }
+
 /// A line of the log; also what a rule left out, in its own words. Secrets go first, for some are longer than a line.
-fn Moves.log(mut m: Moves, at: base.Moment, line: str) { m.lines.push("${at.text()} ${m.redactor.clean(line).replace("\n", " ").replace("\r", " ")}\n") }
+fn Moves.log(mut m: Moves, at: base.Moment, line: str) { m.lines.push("${at.text()} ${m.one_line(line)}\n") }
 
 /// Adds the lines to `logs/moves.log`. A log that can't be written never stops the work it is about. `append` takes one caller at
 /// a time for a file: this one's is the engine's own thread, which has the `Owner`.
@@ -106,14 +109,14 @@ fn needed(boards: data.Workspace) -> Map<str, str> {
 priv fn note(mut files: Map<str, str>, name: str) { files.insert(name.lower(), name.clone()) }
 
 /// `None` for a list that can't be read. Then it stays as it is and no file goes, which is no reason to refuse a change.
-fn noted(boards: json.Kept<data.Workspace>) -> Option<Vec<str>> {
-    for extra in boards.extras { if extra.key == REMOVALS { return .Some(std.json.decode<Vec<str>>(extra.raw) catch { std.json.Bad { .. } => return .None }) } }
+fn noted(boards: json.Kept<data.Workspace>, key: str = REMOVALS) -> Option<Vec<str>> {
+    for extra in boards.extras { if extra.key == key { return .Some(std.json.decode<Vec<str>>(extra.raw) catch { std.json.Bad { .. } => return .None }) } }
     .Some([])
 }
 
-fn set_noted(mut boards: json.Kept<data.Workspace>, list: Vec<str>) {
-    boards.extras = boards.extras.filter({ e => e.key != REMOVALS })
-    if !list.is_empty() { boards.extras.push(json.Extra { key: REMOVALS, raw: std.json.encode<Vec<str>>(list) }) }
+fn set_noted(mut boards: json.Kept<data.Workspace>, list: Vec<str>, key: str = REMOVALS) {
+    boards.extras = boards.extras.filter({ e => e.key != key })
+    if !list.is_empty() { boards.extras.push(json.Extra { key: key.clone(), raw: std.json.encode<Vec<str>>(list) }) }
 }
 
 /// Notes in `new` which files nobody needs any more, before it is saved.

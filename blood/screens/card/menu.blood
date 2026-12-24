@@ -95,7 +95,7 @@ priv fn Screen.more_menu(s: Screen, k: Known) -> Vec<(kit.MenuItem, Act)> {
     if card.agent.is_some() || k.has_place { out.push(item("PR labels…", .Wish(.Labels))) }
     if issue.is_none() && !card.pending_archive { out.push(item("Link Linear ticket…", .Wish(.LinkIssue))) }
     if k.in_linear && issue.is_none() && (card.local_only ?? false) { out.push(item("Create Linear ticket", .Do(.Card(.CreateTicket { card: id })))) }
-    let (last, act) = item(if card.linear.is_some() { "Delete card (archives the Linear issue)" } else { "Delete card" }, .Do(.Card(.Delete { card: id })), true)
+    let (last, act) = item(if card.linear.is_some() { "Delete card (archives the Linear issue)" } else { "Delete card" }, .Wish(.Delete), true)
     out.push((kit.MenuItem { kind: .Danger, ..last }, act))
     out
 }

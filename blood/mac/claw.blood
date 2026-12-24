@@ -1,0 +1,110 @@
+/// The claw that carries an answer, or an approved plan, from the workbench's card to the mission's mate. Only a show, and only of what the
+/// engine took: the mission has the answer by then.
+namespace mac
+
+/// The most a crate says of an answer.
+priv const SUMMARY: u64 = 34
+/// How long the badge says what arrived.
+priv const SAYS_NS: u64 = 4_000_000_000
+/// How often it moves on.
+priv const STEP_NS: u64 = 8_000_000
+priv const CRATE: ui.Size = ui.Size { w: 210.0, h: 42.0 }
+
+@derive(Eq) struct Load {
+    /// "D5", or "Approve".
+    tag: str
+    summary: str
+    approves: bool = false
+}
+
+struct Crane {
+    of: Option<base.Id<base.of.Mission>> = .None
+    /// The user asked for less motion.
+    is_still: bool = false
+    /// Where the card and the mate stood at the last layout.
+    card: Option<ui.Rect> = .None
+    mate: Option<ui.Rect> = .None
+    /// What the command of that number sends, and where its card was then.
+    waits: Option<(u64, Load, Option<ui.Rect>)> = .None
+    /// What sets off with the next layout, and what is under way.
+    next: Option<(Load, Option<ui.Rect>)> = .None
+    trip: Option<(Load, board.Trip)> = .None
+    clock: u64 = 0
+    /// What the mate's badge says, and until when, once it arrived.
+    says: str = ""
+    until: Option<u64> = .None
+}
+
+/// An answer in one short line, without its details.
+fn load_of(number: u32, answer: str) -> Load { Load { tag: "D$number", summary: cut(kit.choice_of(answer).title) } }
+fn cut(title: str) -> str { if title.char_count() > SUMMARY { "${base.first_chars(title, SUMMARY - 1)}…" } else { title.clone() } }
+fn Load.arrived(l: Load) -> str { if l.approves { "Plan approved · sent to mate" } else { "Sent ${l.tag} to mate" } }
+
+/// After the workbench gave out a command, whose number is the last.
+fn Window.load_crane(mut w: Window, command: data.Command) {
+    if !w.missions.screen.is_at_bench { return }
+    let load = match command {
+        .Mission(.Answer { mission, question, answer }) => {
+            let .Some(them) = w.missions.page else { return }
+            let .Some(row) = them.missions.find({ row => row.mission.id == mission }) else { return }
+            let .Some(i) = row.mission.questions.view_of().find_index({ q => q.value.id == question }) else { return }
+            load_of(row.mission.next_decision_number() + i.to_u32(), answer)
+        }
+        .Mission(.Approve { .. }) => Load { tag: "Approve", summary: "The plan", approves: true }
+        _ => return
+    }
+    w.crane.waits = .Some((w.count, load, w.crane.card))
+}
+
+/// Command `n` ended. One that was refused has nothing to carry.
+fn Crane.sets_off(mut c: Crane, n: u64, did: bool) {
+    let .Some((of, load, from)) = c.waits.clone() else { return }
+    if of != n { return }
+    c.waits = .None
+    if did { c.next = .Some((load, from)) }
+}
+
+/// After a layout. True when what is drawn is older than this. It is there at once with less motion, or when an end isn't on show.
+fn Crane.measured(mut c: Crane, ends: (Option<ui.Rect>, Option<ui.Rect>), now_ns: u64) -> bool {
+    c.card = ends.0
+    c.mate = ends.1
+    let was = c.says.clone()
+    if std.mem.replace(mut c.next, .None) is .Some((load, from)) {
+        c.trip = .None
+        c.until = .None
+        if from is .Some(card) && c.mate is .Some(to) && !c.is_still {
+            let start = ui.Rect { x: card.x + (card.w - CRATE.w) / 2.0, y: card.y + (card.h - CRATE.h) / 2.0, w: CRATE.w, h: CRATE.h }
+            c.says = "Catching ${load.tag}…"
+            c.trip = .Some((load.clone(), board.Trip { from: start, to_x: to.x + to.w / 2.0, to_y: to.y + to.h / 2.0 + 18.0, since: now_ns }))
+        } else { c.arrives(load, now_ns) }
+    }
+    let moved = false
+    if c.trip.clone() is .Some((load, trip)) {
+        moved = c.clock != now_ns
+        if c.until.is_none() && trip.landed(now_ns) { c.arrives(load, now_ns) }
+        if trip.done(now_ns) { c.trip = .None }
+    }
+    c.clock = now_ns
+    if c.until is .Some(until) && now_ns >= until {
+        c.until = .None
+        c.says = ""
+    }
+    moved || c.says != was
+}
+
+priv fn Crane.arrives(mut c: Crane, load: Load, now_ns: u64) {
+    c.says = load.arrived()
+    c.until = .Some(now_ns + SAYS_NS)
+}
+
+fn Crane.next_due(c: Crane) -> Option<u64> { if c.trip.is_some() { .Some(c.clock + STEP_NS) } else { c.until } }
+
+/// Over the whole window.
+fn draw_crane(c: Crane, t: kit.Theme, mut v: ui.View<Msg>) {
+    let .Some((load, trip)) = c.trip else { return }
+    let tone: kit.Tone = if load.approves { .Green } else { .Amber }
+    board.draw_trip(mut v, "crane", trip, c.clock, t.color(tone), t) { mut v =>
+        kit.badge(mut v, "tag", load.tag, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(tone)) }, t)
+        kit.row_name(mut v, load.summary, 1.0, t.strong(mut v, .Meta, .Text))
+    }
+}

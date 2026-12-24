@@ -33,16 +33,19 @@ Everything that waits for the end is listed here and nowhere else. What isn't me
 - **5b, opening the boards:** loading a file of 5,000 cards took 112 ms on a quiet Mac, Rust 33 ms; saving 37 and 33. `store` parses it twice, once
   strictly and once into the records, so look there first. `scripts/store/check.sh` ends with both times, no window, about 3 minutes.
 - **6c, the engine with 5,000 cards:** its memory, and the time and CPU of reads and changes, beside the same with 200 cards. No window, about half a minute.
-  The script is `scripts/engine/measure.py` on the branch of 6c. Every save copies, compares and writes all boards: see what that takes.
+  The script is `scripts/engine/measure.py` on the branch of 6c. First numbers, on a busy Mac with 50 boards of 100 cards (8.6 MB), the least of
+  five or seven times: one command 188 ms, of which the save is 104, a copy of all boards 1.8, comparing them 5.1, `Owner.refuses` 6.5,
+  `is_heard` for a thread nobody has 2.3, the list of boards 57. With 10 boards of 30 cards: one command 20, the save 17, all others under 1.5.
+  The copies are left as they are: beside the save they don't show.
 - **6c, the list of secrets:** `Server.now` copies the whole redactor for every turn of the engine. See what that takes with many keys and tokens,
   and under many small changes; 6c's script can take it.
-- **6c, the number on the Dock:** `Server.tell_app` reads the whole Bridge after each change and once a minute. See what that takes with 5,000
-  cards. 6c's script can take it.
+- **6c, the number on the Dock:** `Server.tell_app` reads the whole Bridge after each change and once a minute. That is 29 ms with 50 boards
+  of 100 cards and 0.8 with 10 of 30, on a busy Mac. Left as it is; 6c's script can take its CPU over an hour.
 - **6h, waiting for a program** (`work`): each wait opens a poller and copies a descriptor. One poller kept for all programs would save
   both. Whether it is worth it shows with the event streams of a dozen agents at once.
 - **6a, the pages with 5,000 cards:** `Read.Boards` and `Read.Board` with 5,000 cards on 50 boards, and a search at each key press.
-  Suspects in `rules`: `is_heard` copies the board's missions for each card, and `family_of` goes through all cards for each board that
-  search and the Bridge read. `BoardsPage.agents` grows with every finish nobody looked at, however long ago: see how many there are.
+  A suspect in `rules`: `is_heard` copies the board's missions for each card. The list of boards takes 1 ms for each board.
+  `BoardsPage.agents` grows with every finish nobody looked at, however long ago: see how many there are.
   6c's script can take it; no script of its own.
 
 **CPU only on a calm Mac:** the rest of the Mac under 150% of a core on average, and never over 200%. This comes on top of the limits

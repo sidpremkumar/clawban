@@ -107,6 +107,24 @@ test "a file folds, and the tree and the arrows of its header go to another one"
     assert d.a.s.files.tree.rows.on == "src/ui/"
     d.input(.Key { key: .Enter, mods: ui.Mods {} })
     std.test.assert_eq("a folder", tree(d), "src >ui >new.rs README.md")
+    // Left folds it and Right unfolds it, each only once, as long as nothing is typed.
+    for (key, says) in [(ui.KeyIn.Left, "src >ui >new.rs README.md"), (.Right, "src >ui >>tap.png >>water.rs >new.rs README.md"), (.Right, "src >ui >>tap.png >>water.rs >new.rs README.md"), (.Left, "src >ui >new.rs README.md")] {
+        d.input(.Key { key, mods: ui.Mods {} })
+        std.test.assert_eq("with an arrow", tree(d), says)
+    }
+    d.a.s.files.tree.field.set("new")
+    d.a.s.releaf()
+    d.settle()
+    let found = tree(d)
+    d.input(.Key { key: .Left, mods: ui.Mods {} })
+    std.test.assert_eq("typed", tree(d), found)
+}
+
+test "a file's header names it in the chat beside the page" {
+    let d = on_files(with_files())
+    let _ = wished(mut d.a.s.outs)
+    d.press("Mention README.md in the chat")
+    std.test.assert_eq("wish", wished(mut d.a.s.outs), "mention `README.md`")
 }
 
 test "of a very long diff only what is near the view is drawn, and what is read again keeps the place" {
@@ -143,4 +161,24 @@ test "without room beside it the tree goes above the diffs, and a page without f
     assert none.says("No changed files")
     let cut = on_files(data.PullPage { is_cut: true, ..with_files() })
     assert cut.says("Showing the first 4 files only.")
+}
+
+test "on a review board a file is marked viewed, which folds it, and a folder counts and marks all in it" {
+    let d = on_files(with_files())
+    assert !hands.says(d.w).contains("viewed")
+    d.a.s.on_board(.Some(["README.md"]))
+    d.settle()
+    std.test.assert_eq("viewed before", spots(d), "H0 t1 0 1 2 3 4 t0 5 6 H1 H2 - H3 -")
+    assert d.says("4 files") && d.says("1 viewed") && d.says("README.md, changed, viewed") && d.says("src/, folder, 0 of 3 viewed")
+    for (press, files) in [("Mark src/ui/water.rs viewed", "README.md src/ui/water.rs"), ("Mark every file in src/ui/ viewed", "README.md src/ui/tap.png src/ui/water.rs"), ("Mark every file in src/ui/ viewed", "README.md"), ("Mark README.md viewed", "")] {
+        d.press(press)
+        let outs = std.mem.replace(mut d.a.s.outs, [])
+        assert outs.len() == 1 && outs[0] is .Viewed { url, files: now } && url == address(37)
+        for one in outs { if one is .Viewed { files: now, .. } {
+            std.test.assert_eq(press, std.text.join(now, " "), files)
+            d.a.s.on_board(.Some(now.clone()))
+        } }
+        d.settle()
+    }
+    std.test.assert_eq("all open again", spots(d), "H0 t1 0 1 2 3 4 t0 5 6 H1 0 1 2 t2 H2 - H3 -")
 }

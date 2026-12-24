@@ -27,6 +27,8 @@ priv struct Pane<Win, Msg> {
     seen: bool = false
     /// Whether its keyboard is in a field for a secret, as `Native` was told.
     secret: bool = false
+    /// How macOS was told to draw what it draws itself.
+    look: Option<kit.Look> = .None
     /// The app no longer lists it. It isn't drawn any more, and `close_gone` closes it.
     gone: bool = false
     /// The size the app last got `prepare` for, while nothing in it changed since.
@@ -127,6 +129,13 @@ pub fn Loop.send<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>
     l.seat.win = .Some(l.panes[0].win)
     ui.dispatch(mut l.panes[0].scene, mut l.seat, msg)
     if l.panes[0].scene.quit { l.quit = true }
+}
+
+/// Hands the app what came from outside its windows, and shows it to `keep` right after, whether a window is seen or not.
+pub fn Loop.tell<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, move all: Vec<Msg>, keep: |mut A|) {
+    if all.is_empty() { return }
+    for msg in move all { l.send(move msg) }
+    keep(mut l.seat.app)
 }
 
 priv fn Loop.hear<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, event: Event<Win>) {
@@ -408,7 +417,7 @@ fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.S
 
 /// Tells the app of the pictures that are ready, which Blood has by then.
 priv fn Loop.hear_pictures<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
-    let is: [u64; 5] = [0; 5]
+    let is: [u64; 6] = [0; 6]
     while Native.picture_next(mut is) == 1 {
         if l.win_of(is[0]) is .Some(win) { l.hear(picture_of(win, is)) }
     }
@@ -427,7 +436,7 @@ fn Loop.hear_picked<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storab
 /// Reads what `shell_picture_next` in `native/picture.m` says.
 priv fn picture_of<Win: std.Copy>(win: Win, is: [u64]) -> Event<Win> {
     if is[2] == 0 { return .NoPicture { win, id: is[1] } }
-    .Picture { win, id: is[1], image: ui.ImageId { raw: is[2].to_u32() }, w: is[3].to_u32(), h: is[4].to_u32() }
+    .Picture { win, id: is[1], image: ui.ImageId { raw: is[2].to_u32() }, w: is[3].to_u32(), h: is[4].to_u32(), ms: is[5] }
 }
 
 /// How long to wait for the next event, in milliseconds. `misses` is for a frame that is drawn but not on screen: no
@@ -496,6 +505,11 @@ fn Pane.frame<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, mut s
         if p.misses == 0 && !(kind is .Idle) { App.shown(mut seat.app, p.win, ui.WindowHost.now_ns()) }
     }
     p.keep_keys(kit.types_secret(p.scene))
+    let look: kit.Look = App.theme(seat.app).look
+    if p.look != .Some(look) {
+        p.look = .Some(look)
+        Native.dress(p.shell.host_handle(), if look is .Dark { 1 } else { 0 })
+    }
     if p.wanted && !p.shown {
         if p.under_tray { Native.under_tray(p.shell.host_handle()) }
         p.shell.set_visible(true)
@@ -604,6 +618,11 @@ pub fn Loop.turn_keeping<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq
         let line = Native.bar_picked()
         if line < 0 { break }
         if sent_by(l.bar, line) is .Some(msg) { l.send(msg) }
+    }
+    loop {
+        let side = Native.side_next()
+        if side == 0 { break }
+        l.hear(.Stepped { back: side == 1 })
     }
     loop {
         let line = Native.tray_picked()

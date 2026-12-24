@@ -189,22 +189,22 @@ test "a setting goes to the engine once, and why it wasn't taken is said there, 
     assert again.len() == 1 && !r.a.toasts.is_empty()
 }
 
-test "Settings show which of Clawban's files need the user, and have them saved once more at a press" {
+test "Settings show all that is wrong, and what is with Clawban's files is saved once more at a press" {
     let r = at_settings()
-    assert !r.a.window.reads.contains(.Health)
     r.sets(.Page { id: "system" })
     assert r.a.window.reads.contains(.Health) && !r.says("Check Again")
     let of_files = data.Trouble { since: base.Moment { ms: 1 }, text: "The boards can't be saved. The disk is full.", in_files: true }
     let other = data.Trouble { since: base.Moment { ms: 1 }, text: "A message didn't reach the captain of Garden." }
     r.brings(.Health, .Health([other.clone(), of_files]))
-    assert r.says("The boards can't be saved. The disk is full.") && !r.says("A message didn't reach")
+    assert r.says("The boards can't be saved. The disk is full.") && r.says("A message didn't reach the captain of Garden.")
     r.press("Check Again")
     let sent = r.commands()
     assert sent.len() == 1 && sent[0].1 == .App(.SaveAgain)
     r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "Still full." }) })
     assert r.says("Still full.") && r.says("The boards can't be saved. The disk is full.")
+    // No save mends a message that didn't arrive: it stands there without the button.
     r.brings(.Health, .Health([other]))
-    assert !r.says("Check Again") && !r.says("The boards can't be saved.")
+    assert r.says("A message didn't reach the captain of Garden.") && !r.says("Check Again") && !r.says("The boards can't be saved.")
 }
 
 test "a setting or a key whose saving took too long may have been saved all the same, and Settings say so" {

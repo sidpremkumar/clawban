@@ -46,10 +46,13 @@ fn Chats.names_came(mut c: Chats, read: data.Read, page: Option<data.NamesPage>)
     if page is .Some(all) && c.names_of is .Some(home) { c.screen.take_names(screens.pick.name_offers(all.rows, home), all.left_out) }
 }
 
-/// The issues and pull requests of the board's cards. A message that has one of them by name then has a link.
-fn Chats.link_to(mut c: Chats, cards: [data.CardRow]) {
+/// The issues and pull requests of the board's cards. A message that has one of them by name then has a link, and a link to such a pull
+/// request tells how it stands.
+fn Chats.link_to(mut c: Chats, cards: [data.CardRow], now: base.Moment) {
     let linked: Vec<kit.text.LinkedCard> = []
+    c.screen.about = Map.new()
     for card in cards {
+        for pull in card.pulls { let _ = c.screen.about.insert(chat.pull_key(pull.url), screens.pulls.about(pull, now)) }
         let pulls = [kit.text.CardPull { number: pull.number, url: pull.url.clone() } for pull in card.pulls]
         if card.issue.is_none() && pulls.is_empty() { continue }
         linked.push(kit.text.LinkedCard { link: "clawban://card/${card.id.text()}", issue: card.issue.clone() ?? "", issue_url: card.issue_url.clone() ?? "", pulls })

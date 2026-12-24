@@ -74,6 +74,36 @@ test "a file that iCloud hasn't brought has the start refused by its name, befor
     }
 }
 
+test "settings that iCloud takes away while Clawban runs can't be read, nothing waits for them, and no first values go in their place" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("away")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = Place.new(dir.join("data")?)?
+        let gone: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+        defer Shared.release_mutex<Vec<str>>(move gone)
+        let waited: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+        defer Shared.release_mutex<Vec<str>>(move waited)
+        provide { Elsewhere(gone), Waits(gone, waited) } {
+            let held = Held.take(place, .Engine)?
+            defer held.release()
+            let _ = held.open()
+            held.save(json.keep(data.Workspace {}))?
+            let (path, placeholder) = ("${place.path()}/settings.json", "${place.path()}/.settings.json.icloud")
+            std.sys.write_text(path, r#"{"schema":1,"app":{"betaUpdates":true}}"#)?
+            for is_renamed in [false, true] {
+                if is_renamed { std.sys.Fs.rename(path, placeholder)? } else { Shared.with_mutex(gone) { mut g => g.push(path.clone()) } }
+                let was = all_of(dir.path())?
+                let is_read = try { let _ = held.prefs<data.Settings>("settings", now())?; true } catch { e => { assert e is .Disk(_); false } }
+                assert !is_read && all_of(dir.path())? == was
+                Shared.with_mutex(gone) { mut g => g.clear() }
+            }
+            std.sys.Fs.rename(placeholder, path)?
+            assert held.prefs<data.Settings>("settings", now())?.file.value.app.value.beta_updates
+            assert Shared.with_mutex(waited, { mut w => w.is_empty() })
+        }
+    }
+}
+
 test "what the copy doesn't hold may stay in iCloud, an old message's picture above all, and the start neither fails nor waits" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.with_prefix("away")?

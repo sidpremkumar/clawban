@@ -119,3 +119,39 @@ test "the line's button leads to what waits in Settings, and the user's word the
     r.came(older_page(3, data.BeforePage {}))
     assert !r.says(title) && r.says("Close Settings")
 }
+
+priv fn trouble(at: i64, text: str) -> data.Trouble { data.Trouble { since: base.Moment { ms: at }, text: text.clone() } }
+priv fn health(revision: u64, all: Vec<data.Trouble>) -> Came { .Page { it: data.Held { read: .Health, revision, page: .Health(all.clone()) } } }
+
+test "what is wrong with the engine is said over every board, the latest first, until the user puts it away or it is over" {
+    let r = rig()
+    let (full, mail) = ("Your last change isn't saved. The disk is full.", "A message didn't reach the captain of Pier: no answer.")
+    r.page(boards(2))
+    r.came(.Page { it: data.Held { read: .Settings, revision: 1, page: .Settings(data.SettingsPage { settings: data.Settings {} }) } })
+    r.came(health(1, []))
+    assert r.a.window.reads.contains(.Health) && r.a.window.trouble_line() is .None
+    r.came(health(2, [trouble(5, full)]))
+    for place in [sidebar.On.Board(number(2)), .Bridge] {
+        r.hear(.Side { what: .Go(place) })
+        assert r.says(full) && !r.says("Show All")
+    }
+    r.came(health(3, [trouble(5, full), trouble(9, mail), trouble(7, "The disk is slow.")]))
+    assert r.says(mail) && !r.says(full)
+    r.press("Show All 3…")
+    for one in ["Close Settings", full.clone(), mail.clone(), "The disk is slow."] { assert r.says(one) }
+    // What comes while Settings is open is there, too, and what is over isn't.
+    r.came(health(4, [trouble(9, mail)]))
+    assert !r.says(full) && r.says(mail)
+    r.press("Close Settings")
+    r.hear(.Banner { does: .CloseTroubles })
+    assert !r.says(mail)
+    // Settings still has it, and the same at another time is new.
+    r.hear(.Banner { does: .OpenTroubles })
+    assert r.says(mail)
+    r.press("Close Settings")
+    r.came(health(5, [trouble(9, mail), trouble(11, mail)]))
+    assert r.says(mail) && !r.says("Show All")
+    // A quiet engine has one line.
+    r.came(.Quiet { why: "So it is quiet now." })
+    assert r.says("So it is quiet now.") && !r.says(mail)
+}

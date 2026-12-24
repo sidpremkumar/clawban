@@ -186,7 +186,7 @@ fn Canvases.web_html(c: Canvases, slot: u32) -> str { std.text.join([s.screen.pa
 fn Window.page_heard(mut w: Window, slot: u32, it: kit.WebEvent) {
     if w.drawing_heard(slot, it) { return }
     if !w.is_open || !w.is_seen && it is .Link { .. } | .Picked(_) { return }
-    if w.side.on is .Bridge { let _ = w.bridge.pages.heard(slot, it) } else if slot < CANVAS_SLOT { if w.has_inbox_tab() || w.is_with_captain() { let _ = w.inbox.screen.pages.heard(slot, it) } } else { w.canvases.heard(slot, it) }
+    if slot >= DRAWN_SLOT { let _ = w.chats.pages.cards.heard(slot, it) } else if w.side.on is .Bridge { let _ = w.bridge.pages.heard(slot, it) } else if slot < CANVAS_SLOT { if w.has_inbox_tab() || w.is_with_captain() { let _ = w.inbox.screen.pages.heard(slot, it) } } else { w.canvases.heard(slot, it) }
 }
 
 fn Canvases.heard(mut c: Canvases, slot: u32, it: kit.WebEvent) {
@@ -211,9 +211,12 @@ fn Mac.link_canvas(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
 
 /// From the board's toolbar: the captain's canvas in the panel, whichever was picked there before.
 fn Window.show_captains_canvas(mut w: Window) {
+    if w.page is .Some((board, _)) && board.main_canvas is .Some(canvas) { w.show_canvas(canvas) } else { w.panel.open(.Canvas) }
+}
+
+/// That canvas in the panel.
+fn Window.show_canvas(mut w: Window, canvas: base.TextId<base.of.Canvas>) {
     w.panel.open(.Canvas)
-    let .Some((board, _)) = w.page else { return }
-    let .Some(canvas) = board.main_canvas.clone() else { return }
     // The one for the panel's first look at this board, the other for every later one.
     w.panel.left.canvas = .Some(canvas.clone())
     w.canvases.spots[IN_PANEL].screen.pick(canvas)
@@ -268,8 +271,7 @@ fn Canvases.sends(mut c: Canvases, n: Option<u64>) {
 
 /// Puts words into the box of the chat that the panel has, which is the captain's when it shows none. Nothing is sent.
 priv fn Window.quote(mut w: Window, text: str) {
-    if w.panel.talk().is_none() { w.panel.open(.Chat) }
-    w.show_panel()
+    w.needs_chat()
     if w.chats.thread.is_none() { return }
     w.missions.screen.shows_chat()
     w.chats.quote(text)

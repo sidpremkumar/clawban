@@ -30,6 +30,8 @@ pub enum Wish {
     SendEnded(u64)
     /// For `InPosts`: something couldn't be done outside.
     Failed(str), HeldBack
+    /// For `InPosts`: the older app can't come back by itself any more, so its messages are taken now.
+    Settled
     /// For `InDrawer`.
     Canvas { board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas> }
 }
@@ -165,6 +167,7 @@ fn Owner.grant(mut o: Owner, wish: Wish, at: base.Moment) -> Granted needs { Rul
         .SendEnded(turn) => { o.send_ended(turn); .Done }
         .Failed(why) => { o.failed(why, at); .Done }
         .HeldBack => { o.held_back(at); .Done }
+        .Settled => { o.take_rusts(at); .Done }
         .Canvas { board, canvas } => o.canvas(board, canvas)
         .ChatEnded { board, chat } => { o.chat_ended(board, chat, at); .Done }
         .Seated { board, seat, trouble } => { o.start_ended(board, seat, trouble, at); .Done }

@@ -117,6 +117,7 @@ priv fn move_to_board(mut boards: data.Workspace, id: base.Id<base.of.Card>, tar
     let from: u64 = board_at(boards, boards.cards[i].value.board_id)?
     let to: u64 = board_at(boards, target)?
     if from == to { return }
+    if boards.boards[to].value.due_today.is_some() { fail no("The board of a day gets its cards from that day, so none is moved there.") }
     let card: data.Card = boards.cards[i].value.clone()
     if card.pending_archive { fail no("That card is being deleted.") }
     let issue: Option<json.Kept<data.IssueLink>> = data.issue_of(card)

@@ -39,17 +39,21 @@ pub enum Out {
     Drew { chat: str, all: Vec<Drawing> }
     /// Something was pressed on the frame of one.
     Pressed { chat: str, item: str, what: kit.WebPress }
+    /// The chat couldn't be read, and the user wants it read once more.
+    Again { chat: str }
 }
 
 /// Places are points in the window.
-@derive(Copy)
 pub enum Hand {
     Down { x: f32, y: f32, clicks: u32, extend: bool, seq: u64, part: u32, bit: u32 }
     Right { x: f32, y: f32 }
     Move { x: f32, y: f32 }
-    Up
+    /// With `names` a link isn't followed but goes into the box.
+    Up { names: bool }
     /// The window lost the pointer, so it isn't a click.
     Lost
+    /// The pointer came to a link, whose place in the window this is, or for "" left it.
+    Rest { url: str, at: ui.Rect }
     Copy
     All { seq: u64 }
     /// The keyboard came to a text, or left it.
@@ -66,6 +70,8 @@ pub enum In {
     Did { seq: u64, part: u32, bit: u32, act: kit.text.Act }
     /// The word "Copied" goes again, unless something else was copied since.
     CopiedOver { count: u64 }
+    /// The pointer has rested on a link for a moment, unless it went on since.
+    Rested { count: u64 }
     /// The pointer drags past an edge of the view.
     Creep
     Latest
@@ -92,8 +98,10 @@ pub enum In {
     TakeBack
     Queue { item: str, what: Queue }
     Set { key: str }
-    Picture { path: str, image: Option<ui.ImageId>, w: f32, h: f32 }
+    /// Of a video it is a still, and `ms` is how long it is, if that is known.
+    Picture { path: str, image: Option<ui.ImageId>, w: f32, h: f32, ms: u64 = 0 }
     Seen { seen: bool }
+    ReadAgain
     Drawn { item: str, what: kit.WebPress }
 }
 
@@ -121,6 +129,11 @@ pub struct Screen {
     /// The code copied last: its row and text, its pane, and how many there were before.
     copied: Copied = Copied {}
     copies: u64 = 0
+    /// What is told of a pull request while the pointer rests on a link to it, by [[pull_key]].
+    pub about: Map<str, str> = Map.new()
+    /// The link under the pointer, and how many there were.
+    resting: Option<Resting> = .None
+    rests: u64 = 0
     creeping: bool = false
     hidden: bool = false
     /// The text the keyboard is on: its row and which of the row's texts.
@@ -132,12 +145,18 @@ pub struct Screen {
     drawn: Vec<Drawing> = []
 }
 
+/// `over` is the control the pointer is on, by the first layout after it came to the link.
+struct Resting { url: str, at: ui.Rect, over: Option<ui.Id> = .None, shows: bool = false }
+
+/// "acme/web#12" for any address that leads to that pull request, and "" for others.
+pub fn pull_key(url: str) -> str { if kit.text.pull_request(url) is .Some(at) { std.text.lower("${at.repository}#${at.number}") } else { "" } }
+
 /// The code that was copied last.
 @derive(Copy)
 struct Copied { row: u64 = 0, bit: u32 = 0, pane: u32 = 0 }
 
 /// A picture near the view, and its pixels and size once the app has them.
-struct Pixels { path: str, image: Option<ui.ImageId> = .None, w: f32 = 0.0, h: f32 = 0.0 }
+struct Pixels { path: str, image: Option<ui.ImageId> = .None, w: f32 = 0.0, h: f32 = 0.0, ms: u64 = 0 }
 
 const EDGE: f32 = 16.0
 /// Said and shown when a pasted picture couldn't be kept.
@@ -230,10 +249,10 @@ fn Screen.column(s: Screen, w: f32) -> f32 {
 /// Before a frame: lays out what is near the view, and finds what was pointed at.
 pub fn Screen.prepare(mut s: Screen, w: f32, t: kit.Theme, measure: |str, ui.Font| -> f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {
     let now = s.now
-    if s.talks[now].dressed != .Some(t.mark) {
+    let hint = s.talks[now].hint()
+    if s.talks[now].dressed != .Some((t.mark, hint.clone())) {
         let new_box = s.talks[now].dressed is .None
-        s.talks[now].dressed = .Some(t.mark)
-        let hint = "Message ${s.talks[now].called()}, @ for a card, / for a skill…"
+        s.talks[now].dressed = .Some((t.mark, hint.clone()))
         s.talks[now].draft.dress(hint, t)
         // After `leave` the words are only here.
         if new_box && !s.talks[now].draft.text.is_empty() {
@@ -252,6 +271,8 @@ pub fn Screen.prepare(mut s: Screen, w: f32, t: kit.Theme, measure: |str, ui.Fon
 /// Asks for the pixels of pictures that came near the view, and lets go of the others'.
 priv fn Screen.want_pictures(mut s: Screen) {
     let wanted = if s.hidden { [] } else { s.talks[s.now].wanted() }
+    // And those that go with the message.
+    if !s.hidden { for path in s.talks[s.now].draft.pictures { if readable(path) && !wanted.contains(path) { wanted.push(path.clone()) } } }
     let had = std.mem.replace(mut s.pixels, [])
     for p in move had { if wanted.contains(p.path) { s.pixels.push(move p) } else { s.outs.push(.DropPicture { path: p.path.clone() }) } }
     for path in move wanted {
@@ -271,6 +292,7 @@ pub fn Screen.laid_out<Msg>(mut s: Screen, scene: ui.Scene<Msg>) -> bool {
     for i in 0..s.talks.len() { if i != s.now || !seen { s.talks[i].drop_secret() } }
     let id = s.list_id()
     let listed = s.offers.measured(scene, s.writing().child("offers"))
+    if s.has_left(scene.hovered()) { listed = true }
     let .Some(node) = scene.slab.v.decl.find(id) else { return listed }
     s.view = scene.slab.laid.target[node.to_u64()]
     let changed = s.talks[s.now].scroll.measured(scene, id)
@@ -282,6 +304,24 @@ pub fn Screen.laid_out<Msg>(mut s: Screen, scene: ui.Scene<Msg>) -> bool {
         s.talks[s.now].asked_older = true
     }
     changed || listed
+}
+
+/// The pointer went off a link without coming to another place in the text. True when what was told of it goes with that.
+priv fn Screen.has_left(mut s: Screen, over: ui.Id) -> bool {
+    let .Some(rest) = s.resting.clone() else { return false }
+    if rest.over is .None { s.resting = .Some(Resting { over: .Some(over), ..rest.clone() }) } else if rest.over != .Some(over) {
+        s.resting = .None
+        return rest.shows
+    }
+    false
+}
+
+/// What is told of the link that the pointer rests on. The window draws it over all else.
+pub fn Screen.draw_tip<Msg>(s: Screen, t: kit.Theme, mut v: ui.View<Msg>) {
+    let .Some(rest) = s.resting else { return }
+    if !rest.shows { return }
+    let words = try { s.about.get(pull_key(rest.url))? } catch { NotFound { .. } => return }
+    kit.tooltip_at(mut v, words, rest.at, t)
 }
 
 /// How far the conversation is scrolled, and whether that is its end.
@@ -315,6 +355,7 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
     let now = s.now
     match move msg {
         .Scroll { what } => {
+            s.resting = .None
             s.talks[now].scroll.on(what, mut cmds, { what => .Scroll { what } })
             if s.talks[now].sel.dragging { s.drag() }
         }
@@ -330,6 +371,7 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
             s.creep(mut cmds)
         }
         .Fold { id } => s.talks[now].toggle(id)
+        .Rested { count } => if count == s.rests && s.resting is .Some(rest) { s.resting = .Some(Resting { shows: true, ..rest.clone() }) }
         .Did { seq, part, bit, act } => {
             let ix = s.talks[now].row_of(seq, part)
             let .Some(at) = s.talks[now].near_of(s.talks[now].rows[ix]) else { return }
@@ -414,15 +456,19 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
         .Aside { on } => s.talks[now].aside = on
         .TakeBack => if s.talks[now].doubted() is .Some(id) { s.talks[now].take_back(id) }
         .Queue { item, what } => s.queue(item, what)
-        .Picture { path, image, w, h } => {
+        .Picture { path, image, w, h, ms } => {
             let known = s.talks[now].size_of(path)
-            if s.pixels.view_of().find_index({ p => p.path == path }) is .Some(at) { s.pixels[at].image = image; s.pixels[at].w = w; s.pixels[at].h = h }
+            if s.pixels.view_of().find_index({ p => p.path == path }) is .Some(at) { s.pixels[at].image = image; s.pixels[at].w = w; s.pixels[at].h = h; s.pixels[at].ms = ms }
             if w > 0.0 && known != .Some((w, h)) {
                 let _ = s.talks[now].pictures.insert(path.clone(), (w, h))
                 for n in move std.mem.replace(mut s.talks[now].near, []) { if !n.shots.view_of().any({ shot => shot.path == path }) { s.talks[now].near.push(move n) } }
             }
         }
         .Drawn { item, what } => s.outs.push(.Pressed { chat: s.talks[now].key.clone(), item, what })
+        .ReadAgain => {
+            s.talks[now].opening = true
+            s.outs.push(.Again { chat: s.talks[now].key.clone() })
+        }
         .Seen { seen } => {
             s.hidden = !seen
             // Nobody sees it: only the words themselves stay in memory.
@@ -446,6 +492,7 @@ priv fn Screen.hand(mut s: Screen, hand: Hand, mut cmds: ui.Cmds<In>) {
     let now = s.now
     match hand {
         .Down { x, y, clicks, extend, seq, part, bit } => {
+            s.resting = .None
             let .Some(at) = s.spot(x, y) else { return }
             let grain: kit.text.Grain = if clicks <= 1 { .Letter } else if clicks == 2 { .Word } else { .Paragraph }
             s.talks[now].sel.dos.push(.Press { at, grain, extend })
@@ -465,13 +512,18 @@ priv fn Screen.hand(mut s: Screen, hand: Hand, mut cmds: ui.Cmds<In>) {
             s.drag()
             s.creep(mut cmds)
         }
-        .Up => {
+        .Rest { url, at } => {
+            s.rests += 1
+            s.resting = if url == "" { .None } else { .Some(Resting { url: url.clone(), at }) }
+            if s.about.contains(pull_key(url)) { cmds.after(std.time.millis(500), .Rested { count: s.rests }) }
+        }
+        .Up { names } => {
             if !s.talks[now].sel.dragging { return }
             s.talks[now].sel.dragging = false
             s.talks[now].sel.grip = .None
             let (x, y) = (s.talks[now].sel.x, s.talks[now].sel.y)
             let .Some(at) = s.spot(x, y) else { return }
-            s.talks[now].sel.dos.push(.Release { at })
+            s.talks[now].sel.dos.push(.Release { at, names })
         }
         .Lost => {
             s.talks[now].sel.dragging = false
@@ -496,6 +548,7 @@ priv fn Screen.hand(mut s: Screen, hand: Hand, mut cmds: ui.Cmds<In>) {
 /// Shows another conversation.
 fn Screen.show(mut s: Screen, ix: u64) {
     if ix == s.now || ix >= s.talks.len() { return }
+    s.resting = .None
     s.say_drawn([])
     s.talks[s.now].near = []
     s.talks[s.now].sel = Selection {}
