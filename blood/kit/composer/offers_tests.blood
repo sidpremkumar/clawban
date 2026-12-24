@@ -83,18 +83,20 @@ test "Escape closes the list until something else is typed" {
     assert o.is_open()
 }
 
+fn draw_offers(o: Offers, mut v: ui.View<OfferIn>) { v.col("all", ui.Box.fill()) { mut v => o.draw("offers", 200.0, kit.Theme.new(.Dark), mut v, { move what => what }) } }
+
 test "a long list is as high as it may be, and scrolls to the light" {
-    let (o, d, w, t) = (Offers.new(), Draft {}, ui.Scene.open<OfferIn>(8192, 400.0, 600.0), kit.Theme.new(.Dark))
+    let (o, d, w, shell) = (Offers.new(), Draft {}, ui.Scene.open<OfferIn>(8192, 400.0, 600.0), ui.FakeShell {})
     o.take_skills([skill("s$i") for i in 0..40], mut d)
     put(mut o, mut d, "/|")
     let _ = o.key(.Up, mut d)
     for _ in 0..4 {
         w.invalidate()
-        let _ = w.step_with(o, mut ui.FakeShell {}, ui.OutlineText {}, { o, mut v => v.col("all", ui.Box.fill()) { mut v => o.draw("offers", 200.0, t, mut v, { move what => what }) } })
+        let _ = w.step_with(o, mut shell, ui.OutlineText {}, draw_offers)
         if !o.measured(w, ui.key("all").child("offers")) { break }
     }
     let at = w.rect_of(ui.key("all").child("offers")) ?? ui.Rect.zero()
     assert at.h == 200.0
-    let said = std.text.join([w.a11y.speak(n.id) for n in w.a11y.curr.nodes], "\n")
-    assert said.contains("/s39") && !said.contains("/s0,") && said.contains("Skills")
+    let said = [w.a11y.speak(n.id).trim() for n in w.a11y.curr.nodes]
+    assert said.any({ line => line.ends_with("/s39") }) && !said.any({ line => line.ends_with("/s0") }) && said.any({ line => line.contains("Skills") })
 }
