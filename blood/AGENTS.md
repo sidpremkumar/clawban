@@ -183,6 +183,7 @@ of the app's own process should.
 `scripts/budget.txt` has the most lines for each step of the plan, native code included; `check.sh` fails over it. Its
 comment says what counts as a test. Generated code goes in a folder named `generated` and isn't counted. Stay inside by design,
 not by dense code or less error handling. If you will go over, say why before you write it.
+Nobody joins lines to fit a row: `facts.py lines` counts both the lines and the characters of product code.
 **Only the captain lets a step go over.** After their yes, and not before, it gets an `accepted` line in `budget.txt`, and the
 PR text says that they agreed. `check.sh` prints it every time. It is no room for more code: the plan's total stays.
 
