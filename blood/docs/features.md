@@ -46,10 +46,10 @@ line here is open**, that is until every line says "merged".
 | Skills after a slash in a chat | 8 | 6e | merged | – |
 | What an "@" lists in a chat, and links to pull requests and issues in messages | 8 | 6e | merged | – |
 | Attached files in a chat: picked, dropped or pasted, copied, and sent as paths | 8 | 6e | merged | 300 / 150 |
-| Files that another app only promises when they are dropped, such as a mail or a photo. Now the chat says to save them first | 8 | 6e | not begun | – |
+| Files that another app only promises when they are dropped, such as a mail or a photo | 8 | 6e | in review | – |
 | Notes for a coordinator that go with a message | 8 | 6e | in review | 100 / 60 |
 | Settings: Integrations, Reviews and Appearance | 8 | 6e | merged | – |
-| The look of T3 Code's theme, in the window and to pick under Appearance | 8 | 6e | not begun | the reader is there: `themes` |
+| The look of T3 Code's theme, in the window and to pick under Appearance | 8 | 6e | in review | – |
 | Settings: the models | 8 | 6e | merged | – |
 | Settings: where agents run | 8 | 6e | merged | – |
 | Settings: what Rex still needs, line by line | 8 | 6e | merged | 112 / 94 |

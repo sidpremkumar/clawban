@@ -2,7 +2,7 @@
 namespace mac
 
 /// How long T3 Code's theme is good. Each look lists four folders, and only after a change there all of T3's storage is read again.
-priv const LOOKS_MS: i64 = 5_000
+priv const THEME_MS: i64 = 5_000
 
 struct Looks {
     known: screens.theme.Known = screens.theme.Known {}
@@ -14,17 +14,16 @@ struct Looks {
 }
 
 /// Whether T3's files can say anything about what is on screen now.
-fn Window.follows_t3(w: Window) -> bool { w.is_open && w.is_seen && w.stand is .There && (w.looks.picks || screens.theme.is_t3s(w.cards.look.theme)) }
+fn Window.follows_t3(w: Window) -> bool { w.is_open && w.is_seen && w.stand is .There && (w.themes.picks || screens.theme.is_t3s(w.cards.look.theme)) }
 
 /// After each message. While nobody sees a theme of T3's it asks nothing, and no time runs.
-fn Mac.follow_theme(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
-    let w = mut a.window
-    if w.looks.rests || !w.follows_t3() { return }
-    w.looks.rests = true
+fn Window.follow_theme(mut w: Window, mut cmds: ui.Cmds<Msg>) {
+    if w.themes.rests || !w.follows_t3() { return }
+    w.themes.rests = true
     w.count += 1
-    w.looks.asked = .Some(w.count)
-    w.orders.push(.Fresh { n: w.count, read: .Theme { picks: w.looks.picks } })
-    cmds.after(std.time.millis(LOOKS_MS), .Theme)
+    w.themes.asked = .Some(w.count)
+    w.orders.push(.Fresh { n: w.count, read: .Theme { picks: w.themes.picks } })
+    cmds.after(std.time.millis(THEME_MS), .Theme)
 }
 
 /// What the engine read. When it can't say, everything stays as it looks.
@@ -32,13 +31,13 @@ fn Mac.theme_came(mut a: Mac, what: Came) {
     match what {
         .Page { it } => if !(it.page is .Settings(_)) { return }
         .Fresh { n, it } => {
-            if a.window.looks.asked != .Some(n) { return }
-            a.window.looks.asked = .None
+            if a.window.themes.asked != .Some(n) { return }
+            a.window.themes.asked = .None
             let .Ok(held) = it else { return }
             let .Own(.Theme(page)) = held.page else { return }
-            let known = a.window.looks.known
+            let known = a.window.themes.known
             if known.t3 == page.t3 && known.is_missing == page.is_missing { return }
-            a.window.looks.known = screens.theme.Known { t3: page.t3.clone(), is_missing: page.is_missing }
+            a.window.themes.known = screens.theme.Known { t3: page.t3.clone(), is_missing: page.is_missing }
         }
         _ => return
     }
@@ -51,7 +50,8 @@ priv fn menu_themes(set: data.SettingsAppearance, known: screens.theme.Known) ->
 }
 
 fn Mac.menu_state(a: Mac) -> MenuState {
-    let (set, known) = (a.window.cards.look, a.window.looks.known)
+    let set = a.window.cards.look
+    let known = a.window.themes.known
     let all = menu_themes(set, known)
     let linked: bool = a.window.board() is .Some(row) && row.linear
     MenuState {
@@ -64,6 +64,6 @@ fn Mac.menu_state(a: Mac) -> MenuState {
 
 /// From the menu bar. The setting is what counts, so it shows once the engine has saved it.
 fn Mac.pick_theme(mut a: Mac, at: Option<u64>) {
-    let id = if at is .Some(i) { (menu_themes(a.window.cards.look, a.window.looks.known).get_cloned(i) ?? return).id } else { screens.theme.SYNC.clone() }
+    let id = if at is .Some(i) { (menu_themes(a.window.cards.look, a.window.themes.known).get_cloned(i) ?? return).id } else { screens.theme.SYNC.clone() }
     a.window.act(.App(.Set { key: "appearance.theme", value: std.json.encode<str>(id) }))
 }

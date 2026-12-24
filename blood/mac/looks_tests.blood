@@ -8,46 +8,46 @@ priv fn set_to(mut r: Rig, theme: str, mode: base.LookMode = .System) {
 }
 
 /// The looks that were asked for since the last time.
-priv fn asked(mut r: Rig) -> Vec<(u64, data.Read)> {
+priv fn looks_asked(mut r: Rig) -> Vec<(u64, data.Read)> {
     let out: Vec<(u64, data.Read)> = []
     for one in std.mem.replace(mut r.a.window.orders, []) { if one is .Fresh { n, read } && read is .Theme { .. } { out.push((n, read.clone())) } }
     out
 }
 
-priv fn says(mut r: Rig, n: u64, page: data.ThemePage) { r.came(.Fresh { n, it: .Ok(data.Held { read: .Theme { picks: false }, revision: 9, page: .Own(.Theme(page)) }) }) }
+priv fn theme_says(mut r: Rig, n: u64, page: data.ThemePage) { r.came(.Fresh { n, it: .Ok(data.Held { read: .Theme { picks: false }, revision: 9, page: .Own(.Theme(page)) }) }) }
 priv fn at_t3(id: str, mode: base.LookMode) -> data.ThemePage { data.ThemePage { t3: .Some(data.T3Theme { id: .Some(id.clone()), mode }) } }
 
 test "the window follows T3 Code's theme, and asks for it only while somebody can see it" {
     let r = rig()
     r.came(.Joined)
-    let _ = asked(mut r)
+    let _ = looks_asked(mut r)
     set_to(mut r, "sync")
     r.hear(.Theme)
-    let first = asked(mut r)
+    let first = looks_asked(mut r)
     assert first.len() == 1 && first[0].1 == .Theme { picks: false }
     // One at a time, however much happens meanwhile.
     r.hear(.Minute)
-    assert asked(mut r).is_empty()
-    says(mut r, first[0].0, at_t3("iris", .Light))
+    assert looks_asked(mut r).is_empty()
+    theme_says(mut r, first[0].0, at_t3("iris", .Light))
     let light = r.a.theme.shade(.Canvas)
     assert r.a.theme.look == .Light && light == screens.theme.palette("iris", .Light, screens.theme.Known {}, false).shade(.Canvas)
     r.hear(.Theme)
-    let second = asked(mut r)
+    let second = looks_asked(mut r)
     // An answer to nobody's question, and one that says why not, change nothing.
-    says(mut r, second[0].0 + 100, at_t3("iris", .Dark))
+    theme_says(mut r, second[0].0 + 100, at_t3("iris", .Dark))
     r.came(.Fresh { n: second[0].0, it: .Err(data.Refused { why: "Not now." }) })
     assert r.a.theme.shade(.Canvas) == light
     r.hear(.Theme)
-    says(mut r, asked(mut r)[0].0, data.ThemePage { is_missing: true })
+    theme_says(mut r, looks_asked(mut r)[0].0, data.ThemePage { is_missing: true })
     assert r.a.theme.look == .Dark && r.a.theme.shade(.Canvas) == kit.Palette.plain(.Dark).shade(.Canvas)
     for (theme, seen, picks, asks) in [("sync", true, false, true), ("sync", false, false, false), ("clawban-classic", true, false, false), ("iris", true, false, false), ("one-of-mine", true, false, true), ("clawban-classic", true, true, true), ("sync", false, true, false)] {
         set_to(mut r, theme)
         r.hear(.Chat { it: .Seen { seen } })
-        r.a.window.looks.picks = picks
-        let _ = asked(mut r)
+        r.a.window.themes.picks = picks
+        let _ = looks_asked(mut r)
         r.hear(.Theme)
-        std.test.assert_eq("$theme $seen $picks", asked(mut r).len(), if asks { 1u64 } else { 0 })
-        r.a.window.looks.rests = false
+        std.test.assert_eq("$theme $seen $picks", looks_asked(mut r).len(), if asks { 1u64 } else { 0 })
+        r.a.window.themes.rests = false
     }
 }
 

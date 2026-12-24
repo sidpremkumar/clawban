@@ -360,7 +360,7 @@ test "Escape closes the menu before the sheet, and closing takes the box with it
     r.hears(.PastePicture { path: "/tmp/made-up.png" })
     assert r.a.s.draft.pictures.is_empty() && r.outs() == [.Say { text: NO_PICTURES.clone() }]
     // The same for files that are pasted or dropped, and for one that is only promised.
-    for heard in [kit.composer.Heard.Files { paths: ["/home/plan.pdf"] }, .Promised] {
+    for heard in [kit.composer.Heard.Files { paths: ["/home/plan.pdf"] }, .Promised { drop: 1 }] {
         r.hears(heard.clone())
         assert r.outs() == [.Say { text: NO_FILES.clone() }]
     }
