@@ -112,7 +112,7 @@ pub struct PullScreen {
     ran: Vec<Ran> = []
     /// The user wants it read again, and it isn't yet.
     is_reading: bool = false
-    copied: Copied = Copied {}
+    copied: kit.Copied<str> = kit.Copied.new<str>()
     sizes: kit.text.Sizes = kit.text.Sizes {}
     list: kit.Scroll
 }
@@ -294,8 +294,7 @@ pub fn PullScreen.on(mut s: PullScreen, move input: PageIn, mut cmds: ui.Cmds<Pa
         .Again => if !s.is_reading { s.is_reading = true; s.outs.push(.Again(.Pull(s.url.clone()))) }
         .CopyLink => if s.known is .Some(page) {
             s.outs.push(.Copy(page.pull.url.clone()))
-            let turn = s.copied.shows(page.pull.url)
-            cmds.after(std.time.millis(kit.COPIED_MS), .Copied { turn })
+            s.copied.shows(page.pull.url.clone(), mut cmds, { turn => PageIn.Copied { turn } })
         }
         .Copied { turn } => s.copied.ends(turn)
         .CopyLines => if s.files.cursor is .Some(c) {

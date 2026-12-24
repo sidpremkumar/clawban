@@ -119,9 +119,8 @@ pub struct Screen {
     outs: Vec<Out> = []
     /// Where the list is in the window.
     view: ui.Rect = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
-    /// The code copied last: its row and text, its pane, and how many there were before.
-    copied: Copied = Copied {}
-    copies: u64 = 0
+    /// The code copied last: its row, text and pane.
+    copied: kit.Copied<Code> = kit.Copied.new<Code>()
     creeping: bool = false
     hidden: bool = false
     /// The text the keyboard is on: its row and which of the row's texts.
@@ -133,9 +132,9 @@ pub struct Screen {
     drawn: Vec<Drawing> = []
 }
 
-/// The code that was copied last.
-@derive(Copy)
-struct Copied { row: u64 = 0, bit: u32 = 0, pane: u32 = 0 }
+/// Code in a message.
+@derive(Copy, Eq)
+struct Code { row: u64, bit: u32, pane: u32 }
 
 /// A picture near the view, and its pixels and size once the app has them.
 struct Pixels { path: str, image: Option<ui.ImageId> = .None, w: f32 = 0.0, h: f32 = 0.0, ms: u64 = 0 }
@@ -342,13 +341,11 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
                 .CopyCode { pane } => {
                     let .Some(r) = l.panes[pane.to_u64() - 1].code else { return }
                     s.outs.push(.Copy { text: l.text[r.from..r.to].clone() })
-                    s.copied = Copied { row: s.talks[now].rows[ix].key(), bit, pane }
-                    s.copies += 1
-                    cmds.after(std.time.millis(1500), .CopiedOver { count: s.copies })
+                    s.copied.shows(Code { row: s.talks[now].rows[ix].key(), bit, pane }, mut cmds, { count => In.CopiedOver { count } })
                 }
             }
         }
-        .CopiedOver { count } => if count == s.copies { s.copied = Copied {} }
+        .CopiedOver { count } => s.copied.ends(count)
         .Latest => s.talks[now].scroll.to_end()
         .Show { pick } => {
             s.show(pick.ix)

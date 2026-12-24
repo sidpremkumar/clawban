@@ -37,11 +37,6 @@ pub fn draw_pull(mut v: ui.View<PageIn>, key: str, s: PullScreen, t: kit.Theme) 
     }
 }
 
-/// Copies a link, and shows for a moment that it did.
-fn draw_copy<Msg: std.Clone>(mut v: ui.View<Msg>, name: str, is_done: bool, t: kit.Theme, does: Msg) {
-    kit.icon_button(mut v, "copy", name, if is_done { "checkmark" } else { "link" }, kit.ButtonLook { tint: if is_done { .Some(t.shade(.Green)) } else { .None }, tip: if is_done { "Copied the link" } else { "" } }, t, does.clone())
-}
-
 priv fn draw_github(mut v: ui.View<PageIn>, s: PullScreen, t: kit.Theme) {
     if on_github(s.url) is .Some(wish) { kit.button(mut v, "github", "Open on GitHub", kit.ButtonLook { icon: "arrow.up.right.square" }, t, .Do(wish)) }
 }
@@ -55,7 +50,7 @@ priv fn draw_head(mut v: ui.View<PageIn>, s: PullScreen, page: data.PullPage, t:
             v.text_box("words", screens.pulls.title_of(p), .Fill, .Hug, t.words(mut v, .Title, .Text))
             v.text("number", "#${p.number}", t.words(mut v, .Mono, .TextFaint))
             kit.icon_button(mut v, "again", "Read it again", "arrow.clockwise", kit.ButtonLook { busy: s.is_reading }, t, .Again)
-            draw_copy(mut v, "Copy the link", s.copied.is_on(p.url), t, PageIn.CopyLink)
+            kit.copy_button(mut v, "Copy the link", s.copied.is_on(p.url), t, PageIn.CopyLink)
             draw_github(mut v, s, t)
         }
         v.row("about", ui.Box { align: .Center, gap: 8.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>

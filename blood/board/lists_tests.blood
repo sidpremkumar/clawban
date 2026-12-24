@@ -127,6 +127,10 @@ test "the keys go through the rows, copy and open one, and Escape gives the keyb
     assert r.a.l.outs == [ListOut.CopyCard { card: "b" }, .Card { card: "b" }] && !r.a.l.is_open()
     r.opens(.None, .None)
     r.input(.Key { key: .Char { ch: 'c' }, mods: ui.Mods { cmd: true } })
+    // Its button says so for a moment, for this one alone.
+    assert r.a.l.copied.is_on("u/32") && !r.a.l.copied.is_on("u/31")
+    r.a.l.on(.Copied { turn: 1 }, mut ui.Cmds.new<ListIn>())
+    assert r.a.l.copied.now().is_none()
     r.input(.Key { key: .Enter })
     assert r.a.l.outs[2] == .Copy { text: "u/32" } && r.a.l.outs[3] == .Pull { url: "u/32", on: .Chosen } && r.a.l.is_open()
     r.input(.Key { key: .Escape })

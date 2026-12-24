@@ -31,7 +31,7 @@ pub enum ListOut {
 }
 
 @derive(Eq)
-pub enum ListIn { Close, Keep { which: Kept }, Go { key: ui.KeyIn }, Copy, Do { out: ListOut }, Rows { what: kit.ScrollIn } }
+pub enum ListIn { Close, Keep { which: Kept }, Go { key: ui.KeyIn }, Copy, Copied { turn: u64 }, Do { out: ListOut }, Rows { what: kit.ScrollIn } }
 
 @derive(Copy)
 priv enum What { Column { col: u64 }, Card { at: Slot }, PullsOf { at: Slot }, Pull { at: Slot, nth: u64 } }
@@ -49,6 +49,7 @@ pub struct List {
     pub outs: Vec<ListOut> = []
     under: Option<kit.Layer> = .None
     pulls: bool = false
+    copied: kit.Copied<str> = kit.Copied.new<str>()
     mission: Option<MissionShown> = .None
     kept: Kept = .Open
     /// The board's columns, while the list is open, and how much each tab keeps.
@@ -118,12 +119,18 @@ pub fn List.on(mut l: List, move what: ListIn, mut cmds: ui.Cmds<ListIn>) {
         }
         .Copy => if l.picked < l.stops.len() {
             l.outs.push(match l.lines[l.stops[l.picked]].what {
-                .Pull { at, nth } => .Copy { text: l.card(at).pulls[nth].url.clone() }
+                .Pull { at, nth } => {
+                    let url: str = l.card(at).pulls[nth].url.clone()
+                    l.copied.shows(url.clone(), mut cmds, { turn => ListIn.Copied { turn } })
+                    .Copy { text: url }
+                }
                 .Column { .. } => return
                 .Card { at } | .PullsOf { at } => .CopyCard { card: l.card(at).id.clone() }
             })
         }
+        .Copied { turn } => l.copied.ends(turn)
         .Do { out } => {
+            if out is .Copy { text } { l.copied.shows(text.clone(), mut cmds, { turn => ListIn.Copied { turn } }) }
             if out is .Card { .. } | .Agent { .. } { l.close() }
             l.outs.push(move out)
         }
@@ -508,7 +515,7 @@ priv fn draw_pull(mut v: ui.View<ListIn>, l: List, p: Pull, i: u64, t: kit.Theme
                     v.text("removed", "−${p.removed}", t.words(mut v, .Mono, .RedText))
                 }
             }
-            kit.icon_button(mut v, "link", "Copy link", "link", kit.ButtonLook {}, t, .Do { out: .Copy { text: p.url.clone() } })
+            kit.copy_button(mut v, "Copy link", l.copied.is_on(p.url), t, .Do { out: .Copy { text: p.url.clone() } })
             kit.button(mut v, "open", "Open", kit.ButtonLook {}, t, .Do { out: .Pull { url: p.url.clone(), on: .Chosen } })
         }
     }

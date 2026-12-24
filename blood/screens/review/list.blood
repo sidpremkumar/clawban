@@ -68,7 +68,7 @@ pub struct List {
     /// The addresses in the order of `lines`.
     urls: Vec<str> = []
     picked: str = ""
-    copied: Copied = Copied {}
+    copied: kit.Copied<str> = kit.Copied.new<str>()
     list: kit.Scroll
     layers: kit.Layers = kit.Layers.new()
     over: Over = .Nothing
@@ -197,6 +197,11 @@ fn choices(p: data.Pull) -> Vec<(str, Wish)> {
     out
 }
 
+priv fn List.copies(mut s: List, url: str, mut cmds: ui.Cmds<ListIn>) {
+    s.outs.push(.Copy(url.clone()))
+    s.copied.shows(url.clone(), mut cmds, { turn => ListIn.Copied { turn } })
+}
+
 priv fn List.leave(mut s: List, mut cmds: ui.Cmds<ListIn>) {
     s.layers.on(.Close, mut cmds)
     s.over = .Nothing
@@ -246,11 +251,7 @@ pub fn List.on(mut s: List, move input: ListIn, mut cmds: ui.Cmds<ListIn>) {
             s.outs.push(.Pull(url))
         }
         .Do(wish) => s.outs.push(move wish)
-        .Copy { url } => {
-            let turn = s.copied.shows(url)
-            s.outs.push(.Copy(url))
-            cmds.after(std.time.millis(kit.COPIED_MS), .Copied { turn })
-        }
+        .Copy { url } => s.copies(url, mut cmds)
         .Copied { turn } => s.copied.ends(turn)
         .Refresh => if !s.is_reading {
             s.is_reading = true
@@ -267,8 +268,7 @@ pub fn List.on(mut s: List, move input: ListIn, mut cmds: ui.Cmds<ListIn>) {
         .Chosen { what: .Pick { ix } } => {
             if s.over.clone() is .Menu(url) && s.row(url) is .Some(row) {
                 let all = choices(row.pull)
-                if ix < all.len() { s.outs.push(all[ix].1.clone()) }
-                else {
+                if ix < all.len() { if all[ix].1 == .Copy(url.clone()) { s.copies(url, mut cmds) } else { s.outs.push(all[ix].1.clone()) } } else {
                     s.leave(mut cmds)
                     return s.opens_labels(url, mut cmds)
                 }
