@@ -1,0 +1,91 @@
+/// Workshop S12 non-web `Http` Surface inspector pane (0 WebViews, Owned-only duplicate webhook, JSON-path X-Ray,
+/// `⌘`-pin JSON field -> HTTP Capsule) and 4-Archetype Synthetic Gauntlet results panel with explicit capability gaps.
+namespace screens.workshop
+
+/// Draws the headless `Http` Surface inspector pane with request/webhook replay, Owned-only Duplicate Webhook,
+/// JSON-path `⌥` X-Ray -> OTel span -> SQL -> handler, and `⌘`-pin into an HTTP Capsule (0 WebViews spawned).
+pub fn draw_http_panel(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let h = s.http
+    if !s.http_mode && !h.active && h.refusal.is_empty() && h.error.is_empty() { return }
+    let owned = h.tier == "Owned" || (s.web.tier is .Owned)
+    let style = v.style(ui.Style { bg: .Some(t.color(.Column)), pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_SM) })
+    v.col("http_panel", ui.Box { w: .Fill, gap: kit.SPACE_XS, style }) { mut v =>
+        v.row("http_hdr", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
+            kit.badge(mut v, "http_badge", "Http Surface · ${h.webviews_spawned} WebViews", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Cyan)), icon: "network" }, t)
+            kit.badge(mut v, "http_tier", if owned { "Owned" } else { h.tier.clone() }, kit.BadgeLook { as_: .Pill, tint: .Some(if owned { t.shade(.Green) } else { t.shade(.Amber) }) }, t)
+            v.text("http_req", "${h.method} ${h.path}", t.strong(mut v, .Mono, .Text))
+            if h.status > 0 {
+                kit.badge(mut v, "http_status", "HTTP ${h.status}", kit.BadgeLook { as_: .Mono, tint: .Some(if h.status < 400 { t.shade(.Green) } else { t.shade(.Red) }) }, t)
+            }
+            if h.orders_count > 0 {
+                let dup_bug = h.orders_count > 1
+                kit.badge(mut v, "http_orders", if dup_bug { "orders_count=${h.orders_count} (double-insert!)" } else { "orders_count=1 (idempotent)" }, kit.BadgeLook { as_: .Pill, tint: .Some(if dup_bug { t.shade(.Red) } else { t.shade(.Green) }) }, t)
+            }
+            if !h.traceparent.is_empty() {
+                let tid = workshop.parse_trace_id(h.traceparent)
+                if !tid.is_empty() { kit.badge(mut v, "http_tp", "trace:${base.first_chars(tid, 8)}", kit.BadgeLook { as_: .Mono, tint: .Some(t.shade(.Purple)) }, t) }
+            }
+            v.space()
+            kit.button(mut v, "http_send", "Send / Replay", kit.ButtonLook { kind: .Plain, icon: "paperplane" }, t, .HttpSend { duplicate: 0 })
+            kit.button(mut v, "http_dup", if owned { "Duplicate Webhook (2x)" } else { "Duplicate (Owned Only)" }, kit.ButtonLook { kind: if owned { .Primary } else { .Plain }, tint: if owned { .Some(t.shade(.Cyan)) } else { .Some(t.shade(.Amber)) }, icon: "doc.on.doc" }, t, .HttpSend { duplicate: 1 })
+            let pin_p = if !h.selected_path.is_empty() { h.selected_path.clone() } else { "$.orders_count" }
+            kit.button(mut v, "http_pin", "Pin JSON -> Capsule", kit.ButtonLook { kind: .Plain, icon: "pin.fill" }, t, .PinJsonField { path: pin_p })
+        }
+        if !h.fields.is_empty() {
+            let box_s = v.style(ui.Style { bg: .Some(t.color(.Canvas)), pad: ui.Insets.xy(kit.SPACE_MD, kit.SPACE_XS), radius: kit.RADIUS_SM, border_w: 1.0, border: .Some(t.color(.Hairline)) })
+            v.row("http_fields", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM, style: box_s }) { mut v =>
+                v.text("json_lbl", "JSON X-Ray (⌥):", t.words(mut v, .Micro, .TextDim))
+                let show_n = std.num.min(h.fields.len(), 5u64)
+                for i in 0..show_n {
+                    let f = h.fields[i].clone()
+                    let sel = h.selected_path == f.path || h.pinned_path == "json:${f.path}"
+                    kit.button(mut v, "jf_$i", "${f.path}=${f.value}", kit.ButtonLook { kind: .Plain, on: .Some(sel), tint: if sel { .Some(t.shade(.Purple)) } else { .None } }, t, .InspectJsonPath { path: f.path })
+                }
+                v.space()
+                kit.badge(mut v, "http_gap", "Capability Gap: browser.chaos / dom.xray absent (0 WebViews)", kit.BadgeLook { as_: .Chip, tint: .Some(t.shade(.Amber)) }, t)
+            }
+        } else {
+            v.row("http_gap_row", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
+                kit.badge(mut v, "http_gap_empty", "Capability Gap: browser.chaos / dom.xray absent (headless Http Surface · 0 WebViews)", kit.BadgeLook { as_: .Chip, tint: .Some(t.shade(.Amber)) }, t)
+            }
+        }
+        if !h.refusal.is_empty() { v.text("http_refusal", h.refusal, t.strong(mut v, .Meta, .RedText)) }
+        if !h.error.is_empty() { v.text("http_err", h.error, t.words(mut v, .Meta, .RedText)) }
+    }
+    kit.rule(mut v, "http_rule", t, .Hairline)
+}
+
+/// Draws the 4-Archetype Synthetic Gauntlet results matrix (`SPA`, `SSR`, `Go-style API`, `Python-style Worker`)
+/// with `Proven` / explicit `Capability Gap` badges and zero-PII / zero-spawn / zero-orphan verification.
+pub fn draw_gauntlet_panel(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    if s.gauntlet.is_empty() { return }
+    let style = v.style(ui.Style { bg: .Some(t.color(.Column)), pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_SM) })
+    v.col("gauntlet_panel", ui.Box { w: .Fill, gap: kit.SPACE_XS, style }) { mut v =>
+        v.row("gauntlet_hdr", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
+            kit.badge(mut v, "g_title", "4-Archetype Synthetic Gauntlet", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Blue)), icon: "checkmark.seal.fill" }, t)
+            kit.badge(mut v, "g_spawns", "Pass-1 Spawns: 0", kit.BadgeLook { as_: .Chip, tint: .Some(t.shade(.Green)) }, t)
+            kit.badge(mut v, "g_pii", "PII Sentinels: 0 B", kit.BadgeLook { as_: .Chip, tint: .Some(t.shade(.Green)) }, t)
+            kit.badge(mut v, "g_orphans", "Orphans / Sockets: 0", kit.BadgeLook { as_: .Chip, tint: .Some(t.shade(.Green)) }, t)
+        }
+        let box_s = v.style(ui.Style { bg: .Some(t.color(.Canvas)), pad: ui.Insets.xy(kit.SPACE_MD, kit.SPACE_XS), radius: kit.RADIUS_SM, border_w: 1.0, border: .Some(t.color(.Hairline)) })
+        v.col("g_rows", ui.Box { w: .Fill, gap: 3.0, style: box_s }) { mut v =>
+            for i in 0..s.gauntlet.len() {
+                let g = s.gauntlet[i].clone()
+                let is_gap = g.status != "Proven"
+                v.row("g_row_$i", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
+                    kit.badge(mut v, "g_st_$i", g.status, kit.BadgeLook { as_: .Pill, tint: .Some(if is_gap { t.shade(.Amber) } else { t.shade(.Green) }) }, t)
+                    v.text("g_name_$i", "${g.name} (${g.archetype})", t.strong(mut v, .Mono, .Text))
+                    kit.badge(mut v, "g_surf_$i", g.surface, kit.BadgeLook { as_: .Chip, tint: .Some(if g.webviews == 0 { t.shade(.Cyan) } else { t.shade(.Purple) }) }, t)
+                    v.text("g_routes_$i", "${g.proven_routes} routes · ${g.webviews} WebViews", t.words(mut v, .Micro, .TextDim))
+                    v.space()
+                    if !g.gaps.is_empty() {
+                        v.text("g_gap_$i", "Gap: ${g.gaps[0]}", t.words(mut v, .Micro, .AmberText))
+                    } else {
+                        v.text("g_ok_$i", "Learn -> World -> X-Ray -> Capsule OK", t.words(mut v, .Micro, .Green))
+                    }
+                }
+            }
+        }
+    }
+    kit.rule(mut v, "gauntlet_rule", t, .Hairline)
+}

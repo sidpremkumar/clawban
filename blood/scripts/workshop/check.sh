@@ -972,6 +972,147 @@ is "AC-11 human Amendment updated frozen Capsule check_digest, reset AC-1b to Fa
 s11_merges="$(grep -rn '\.Merge\b' missions/capsule.blood engine/workshop_auth.blood mcp/tools/workshop.blood 2>/dev/null | grep -v '///' || true)"
 is "AC-11 zero auto-merge paths in Mission Capsule & Workshop handlers" "${#s11_merges}" "0"
 
+# 13. AC-12: Non-Web Http Surface (0 WebViews, Owned-only duplicate webhook, OTel SQL 0-PII, 3x red -> 3x green Capsule)
+#     and 4-Archetype Synthetic Gauntlet (`spa-demo`, `ssr-demo`, `api-demo`, `worker-demo`) with explicit Capability Gap reporting.
+S12_ROOT="$WORK_ROOT/s12"
+mkdir -p "$S12_ROOT"
+cp -R fixtures/workshop-gauntlet/* "$S12_ROOT/"
+
+# 13a. Run 4-archetype Pass-1 Repo Learn & capability gauntlet in clawban-workshop (0 Pass-1 spawns, explicit worker gap).
+say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"Http":{"0":{"RunGauntlet":{"root":sys.argv[1]}}}}}}))' "$S12_ROOT")" >/dev/null
+s12_gauntlet_ok() {
+    say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
+import json,sys
+gs={g["name"]:g for g in json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"].get("http",{}).get("gauntlet",[])}
+if set(gs.keys()) != {"spa-demo","ssr-demo","api-demo","worker-demo"}: sys.exit(1)
+ok_spawns = all(g["pass1_spawns"] == 0 and g["pii_bytes"] == 0 and g["orphans"] == 0 for g in gs.values())
+ok_api = gs["api-demo"]["status"] == "Proven" and gs["api-demo"]["webviews"] == 0 and any("browser.chaos" in x for x in gs["api-demo"].get("gaps",[]))
+ok_wrk = gs["worker-demo"]["status"] == "Capability Gap" and gs["worker-demo"]["proven_routes"] == 0 and any("surface.http" in x for x in gs["worker-demo"].get("gaps",[]))
+ok_web = gs["spa-demo"]["status"] == "Proven" and gs["ssr-demo"]["status"] == "Proven"
+sys.exit(0 if ok_spawns and ok_api and ok_wrk and ok_web else 1)'
+}
+if until_so s12_gauntlet_ok; then
+    ok "AC-12 4-archetype synthetic gauntlet passed (spa/ssr/api Proven, worker Capability Gap, 0 Pass-1 spawns, 0 PII)"
+else
+    no "AC-12 4-archetype gauntlet failed: $(say_app '{"Read":{"0":"Workshop"}}')"
+fi
+
+# 13b. Non-Owned duplicate webhook MUST be refused by D5 before booting Owned API world.
+say_app '{"Workshop":{"0":{"Http":{"0":{"Send":{"world_id":{"id":"w-nonowned"},"method":"POST","path":"/webhooks/invoice","body":"{\"event_id\":\"evt_x\"}","duplicate":1}}}}}}' >/dev/null
+s12_refused() {
+    say_app '{"Read":{"0":"Workshop"}}' | python3 -c 'import json,sys; h=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"].get("http",{}); sys.exit(0 if "Blocked on Foreign tier" in h.get("refusal","") and h.get("webviews_spawned",1)==0 else 1)'
+}
+if until_so s12_refused; then ok "AC-12 non-Owned duplicate webhook refused by D5 (0 WebViews)"; else no "AC-12 non-Owned duplicate webhook was not refused"; fi
+
+# 13c. Boot headless api-demo as Owned World behind S4 front door + S8 OTel, duplicate webhook -> orders_count=2, 0 WebViews, 0 PII!
+s12_steps='[{"name":"serve","command":"/usr/bin/python3","args":["server.py"],"cwd":"","ready_path":"/api/health","depends_on":[],"env":[]}]'
+for nm in spa-demo ssr-demo api-demo; do
+    say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"ApproveRepo":{"repo":sys.argv[1],"commands":json.loads(sys.argv[2])}}}}))' "$S12_ROOT/$nm" "$s12_steps")" >/dev/null
+    say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"BootWorld":{"id":{"id":"w-s12-"+sys.argv[1]},"repo":sys.argv[2],"worktree":sys.argv[2],"worktree_root":sys.argv[3],"steps":json.loads(sys.argv[4]),"approved":True,"branch":"main"}}}}))' "$nm" "$S12_ROOT/$nm" "$S12_ROOT" "$s12_steps")" >/dev/null
+done
+s12_worlds_live() {
+    say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
+import json,sys
+ws={w["id"]["id"]:w for w in json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["worlds"]}
+need=("w-s12-spa-demo","w-s12-ssr-demo","w-s12-api-demo")
+sys.exit(0 if all(k in ws and ws[k]["state"]=="Live" and ws[k].get("front_door_port",0)>0 for k in need) else 1)'
+}
+if until_so s12_worlds_live; then
+    s12_winfo="$(say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
+import json,sys
+ws={w["id"]["id"]:w for w in json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["worlds"]}
+for k in ("w-s12-spa-demo","w-s12-ssr-demo","w-s12-api-demo"):
+    w=ws[k]; print(w["url"], w["auth_token"], w["pid"], w["front_door_port"], w["otel_port"])')"
+    read -r u_spa t_spa p_spa f_spa o_spa < <(sed -n '1p' <<<"$s12_winfo")
+    read -r u_ssr t_ssr p_ssr f_ssr o_ssr < <(sed -n '2p' <<<"$s12_winfo")
+    read -r u_api t_api p_api f_api o_api < <(sed -n '3p' <<<"$s12_winfo")
+
+    # Verify SPA & SSR live routes + HttpOnly cookie sessions through S4 front door.
+    spa_c="$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 -H "X-Clawban-World-Token: $t_spa" "$u_spa/")"
+    ssr_jar="$TMP/s12-ssr.cookies"
+    ssr_c1="$(curl -s -c "$ssr_jar" -o /dev/null -w '%{http_code}' --max-time 3 -H "X-Clawban-World-Token: $t_ssr" "$u_ssr/login?user=alice")"
+    ssr_c2="$(curl -s -b "$ssr_jar" --max-time 3 -H "X-Clawban-World-Token: $t_ssr" "$u_ssr/me" | grep -c '"alice"' || true)"
+    is "AC-12 SPA + SSR gauntlet worlds live behind S4 front door (HTML + cookie session)" "$spa_c/$ssr_c1/$ssr_c2" "200/200/1"
+
+    # Send duplicate webhook via clawban-workshop Http Surface against Owned api-demo (0 WebViews!).
+    say_app '{"Workshop":{"0":{"Http":{"0":{"Send":{"world_id":{"id":"w-s12-api-demo"},"method":"POST","path":"/webhooks/invoice","body":"{\"event_id\":\"evt_s12_live\",\"amount_cents\":4900}","duplicate":1}}}}}}' >/dev/null
+    s12_http_dup() {
+        say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
+import json,sys
+d=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]
+h=d.get("http",{})
+ws=[w for w in d["worlds"] if w["id"]["id"]=="w-s12-api-demo"][0]
+sp=ws.get("otel_spans",[])
+has_sql=any("VALUES (?, ?, ?)" in s.get("normalized_sql","") and s.get("table")=="invoices" for s in sp)
+has_file=any("api-demo/server.py:56" in s.get("file_line","") for s in sp)
+sys.exit(0 if h.get("status")==200 and h.get("orders_count")==2 and h.get("webviews_spawned")==0 and len(h.get("traceparent",""))==55 and has_sql and has_file else 1)'
+    }
+    if until_so s12_http_dup; then
+        ok "AC-12 Http Surface duplicated webhook on Owned api-demo (0 WebViews, orders_count=2, OTel SQL -> api-demo/server.py:56)"
+    else
+        no "AC-12 Http Surface duplicate webhook check failed: $(say_app '{"Read":{"0":"Workshop"}}')"
+    fi
+
+    # 0 raw SQL PII sentinel bytes from api-demo in .bdb and world-graph.jsonl!
+    s12_pii="$(python3 -c '
+import pathlib, sys
+found = [p for p in sys.argv[1:] if b"Synthetic PII Sentinel 5510" in pathlib.Path(p).read_bytes()]
+print(",".join(found))' "$TMP/app.home/workshop-graph/world-graph.bdb" "$TMP/app.home/workshop-graph/world-graph.jsonl")"
+    is "AC-12 0 planted api-demo SQL PII sentinel bytes in .bdb and world-graph.jsonl" "$s12_pii" ""
+
+    # Stop all 3 gauntlet HTTP worlds and verify 0 orphan PIDs & 0 leaked sockets!
+    for nm in spa-demo ssr-demo api-demo; do
+        say_app "{\"Workshop\":{\"0\":{\"StopWorld\":{\"id\":{\"id\":\"w-s12-$nm\"}}}}}" >/dev/null
+    done
+    s12_all_stopped() {
+        say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
+import json,sys
+ws={w["id"]["id"]:w for w in json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["worlds"]}
+sys.exit(0 if all(ws[k]["state"]=="Suspended" for k in ("w-s12-spa-demo","w-s12-ssr-demo","w-s12-api-demo")) else 1)'
+    }
+    if until_so s12_all_stopped; then
+        s12_orph=0
+        for p in "$p_spa" "$p_ssr" "$p_api"; do
+            if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then s12_orph=$((s12_orph + 1)); fi
+        done
+        s12_socks="$(lsof -nP -iTCP:"$f_spa,$f_ssr,$f_api,$o_spa,$o_ssr,$o_api" -sTCP:LISTEN 2>/dev/null || true)"
+        is "AC-12 gauntlet teardown left 0 orphan PIDs and 0 leaked listening sockets" "$s12_orph:${#s12_socks}" "0:0"
+    else
+        no "AC-12 gauntlet worlds did not stop cleanly"
+    fi
+else
+    no "AC-12 gauntlet worlds did not reach Live"
+fi
+
+# 13d. Worker-demo runs cleanly as a non-HTTP worker with 0 HTTP routes.
+wrk_out="$(python3 "$S12_ROOT/worker-demo/worker.py" --once 2>/dev/null || true)"
+if echo "$wrk_out" | grep -q '"http_routes": 0'; then ok "AC-12 worker-demo ran cleanly with 0 HTTP routes (Capability Gap confirmed)"; else no "AC-12 worker-demo failed: $wrk_out"; fi
+
+# 13e. HTTP Duplicate-Webhook Capsule (0 WebViews): 3/3 base red (double insert) -> 3/3 fix green (idempotent)!
+S12_API_REPO="$TMP/s12-api-repo"
+python3 fixtures/workshop-gauntlet/api-demo/init_api_commits.py "$S12_API_REPO" || no "AC-12 failed to init 2-commit api-demo repo"
+say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"FreezeCapsule":{"id":"cap-s12-http-wh","repo":sys.argv[1],"commit":"base","persona":"http","start_route":"/webhooks/invoice","anchor":"json:$.orders_count","schedule_json":"","assertion_name":"webhook_idempotent_single_insert","expected":"1"}}}}))' "$S12_API_REPO")" >/dev/null
+s12_cap_frozen() { say_app '{"Read":{"0":"Workshop"}}' | python3 -c 'import json,sys; c=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["capsule"]; sys.exit(0 if c.get("id")=="cap-s12-http-wh" and len(c.get("check_digest",""))==64 else 1)'; }
+if until_so s12_cap_frozen; then
+    say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"RunCapsule":{"repo":sys.argv[1],"base_ref":"base","head_ref":"fix","tamper_check":""}}}}))' "$S12_API_REPO")" >/dev/null
+    s12_cap_passed() {
+        say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
+import json,sys
+c=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["capsule"]
+runs=c.get("runs",[])
+b_fail=sum(1 for r in runs if r["phase"]=="base" and r["status"]=="FAIL")
+h_pass=sum(1 for r in runs if r["phase"]=="head" and r["status"]=="PASS")
+sys.exit(0 if c.get("verdict")=="Passed" and not c.get("flaky") and b_fail==3 and h_pass==3 and c.get("failing_assertion")=="webhook_idempotent_single_insert" else 1)'
+    }
+    if until_so s12_cap_passed; then
+        ok "AC-12 HTTP duplicate-webhook Capsule passed (0 WebViews): 3/3 base red (double-insert) -> 3/3 fix green"
+    else
+        no "AC-12 HTTP duplicate-webhook Capsule did not pass: $(say_app '{"Read":{"0":"Workshop"}}')"
+    fi
+else
+    no "AC-12 HTTP Capsule did not freeze"
+fi
+
 # Clean shutdown of engine tears down clawban-workshop and workshop.json.
 exec 7>&-
 if until_so none_left; then ok "no clawban-workshop worker left when engine exits"; else no "clawban-workshop worker still running"; fi

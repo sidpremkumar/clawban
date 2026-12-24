@@ -17,6 +17,7 @@ pub enum SurfaceInput {
     SemanticClick { action_id: u64, test_id: str = "", aria_role: str = "", aria_name: str = "", app_key: str = "", selector: str = "" }
     SemanticType { action_id: u64, test_id: str = "", aria_role: str = "", aria_name: str = "", app_key: str = "", selector: str = "", text: str = "" }
     SnapshotDom
+    HttpSend { method: str, path: str, body: str = "", duplicate: u32 = 0, idempotency_key: str = "" }
 }
 
 @derive(std.Json) @std.Json(rename_all: "camelCase")
@@ -33,6 +34,9 @@ priv struct WireInput {
     @std.Json(omit_empty: true) aria_role: Option<str> = .None
     @std.Json(omit_empty: true) aria_name: Option<str> = .None
     @std.Json(omit_empty: true) app_key: Option<str> = .None
+    @std.Json(omit_empty: true) method: Option<str> = .None
+    @std.Json(omit_empty: true) path: Option<str> = .None
+    @std.Json(omit_empty: true) duplicate: Option<u32> = .None
 }
 
 priv fn opt_str(s: str) -> Option<str> { if s.is_empty() { .None } else { .Some(s.clone()) } }
@@ -54,6 +58,7 @@ pub fn SurfaceInput.to_json(input: SurfaceInput) -> str {
         .SemanticClick { action_id, test_id, aria_role, aria_name, app_key, selector } => WireInput { kind: "semanticClick", action_id: .Some(action_id), test_id: opt_str(test_id), aria_role: opt_str(aria_role), aria_name: opt_str(aria_name), app_key: opt_str(app_key), selector: opt_str(selector) }
         .SemanticType { action_id, test_id, aria_role, aria_name, app_key, selector, text } => WireInput { kind: "semanticType", action_id: .Some(action_id), test_id: opt_str(test_id), aria_role: opt_str(aria_role), aria_name: opt_str(aria_name), app_key: opt_str(app_key), selector: opt_str(selector), text: .Some(text.clone()) }
         .SnapshotDom => WireInput { kind: "domSnapshot" }
+        .HttpSend { method, path, body, duplicate, .. } => WireInput { kind: "httpSend", method: opt_str(method), path: opt_str(path), text: opt_str(body), duplicate: if duplicate > 0 { .Some(duplicate) } else { .None } }
     }
     std.json.encode(w)
 }

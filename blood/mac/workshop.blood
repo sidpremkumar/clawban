@@ -356,6 +356,8 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
                 .RecordMultiverseObs { run_id, world, route, method, status, order_count, timing_ms, missing_anchor } => { a.window.orders.push(.Workshop(.RecordMultiverseObs { run_id: run_id.clone(), world: world.clone(), route: route.clone(), method: method.clone(), status, order_count, timing_ms, missing_anchor: missing_anchor.clone() })); changed = true }
                 .StopMultiverse { run_id, world_ids } => { a.window.orders.push(.Workshop(.StopMultiverse { run_id: run_id.clone(), world_ids: world_ids.clone() })); changed = true }
                 .SetAgentRead { repo, enabled } => { a.window.orders.push(.Workshop(.Auth(.SetAgentRead { repo: repo.clone(), enabled }))); changed = true }
+                .SendHttpSurface { world_id, method, path, body, duplicate } => { a.window.orders.push(.Workshop(.Http(.Send { world_id: world_id.clone(), method: method.clone(), path: path.clone(), body: body.clone(), duplicate }))); changed = true }
+                .RunGauntlet { root } => { a.window.orders.push(.Workshop(.Http(.RunGauntlet { root: root.clone() }))); changed = true }
             }
         }
         if drain_both_stages(h, mut a.window.workshop) { changed = true }
