@@ -341,6 +341,8 @@ static BOOL called(void (^call)(void)) {
         _speed = 0;
         return;
     }
+    // What an input method has marked belongs to the field it was typed in, not to the one under the finger.
+    if (_marked) [self unmark];
     _finger = touches.anyObject;
     [self send:Down at:_from];
     if (asked(@"-sleeps")) {
@@ -455,6 +457,11 @@ static BOOL called(void (^call)(void)) {
 /// The keyboard comes and goes with the focus of a field that Blood draws. The one for a secret learns, suggests and keeps nothing.
 - (void)type:(BOOL)on secret:(BOOL)secret {
     if (!on && !_keys.isFirstResponder) return;
+#if DEBUG
+    // For the UI tests: any field stands for one with a secret. And what was typed is with Blood, and no longer here.
+    secret |= asked(@"-secret");
+    NSAssert(_keys.markedTextRange || !_keys.hasText, @"typed words stayed in the hidden field");
+#endif
     _changesKeys = YES;
     if (on && secret != _keys.secureTextEntry) {
         // What another field left mustn't go into this one.
@@ -491,9 +498,12 @@ static BOOL called(void (^call)(void)) {
 }
 - (BOOL)textFieldShouldReturn:(UITextField *)field {
     // Return first takes what an input method has marked, as on the Mac.
-    if (!field.markedTextRange) [self key:Return text:@""];
-    else { [field unmarkText]; [self keysChanged]; }
+    if (field.markedTextRange) [self unmark]; else [self key:Return text:@""];
     return NO;
+}
+- (void)unmark {
+    [_keys unmarkText];
+    if (_marked) [self keysChanged];
 }
 /// The keyboard was put away by a finger or by iOS: the field in Blood loses the focus, or the keyboard would come again.
 - (void)textFieldDidEndEditing:(UITextField *)field {

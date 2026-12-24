@@ -32,8 +32,8 @@ priv fn Host.turn(mut h: Host, handle: u64, t_ns: u64) -> u32 needs { ui.WindowH
 pub fn Host.keyed(mut h: Host, handle: u64, step: u32, text: str, t_ns: u64) -> u32 needs { ui.WindowHost, std.sys.Clock } {
     let end = text.len().to_u32()
     let what: ui.Input = match step {
-        0 => .Preedit { text, cursor_start: end, cursor_end: end }
-        1 | 2 => .Commit { text, composed: step == 2 }
+        0 => .Preedit { text: text.clone(), cursor_start: end, cursor_end: end }
+        1 | 2 => .Commit { text: text.clone(), composed: step == 2 }
         3 => .Key { key: .Enter }
         4 => .Key { key: .Backspace }
         _ => .Focus { id: ui.Id.none() }

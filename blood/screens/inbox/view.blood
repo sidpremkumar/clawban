@@ -114,7 +114,7 @@ priv fn draw_well(mut v: ui.View<In>, quiet: bool, t: kit.Theme, body: |mut ui.V
     v.col("well", ui.Box { gap: GAP, pad: ui.Insets.all(10.0), style: v.style(look) }) { mut v => body(mut v) }
 }
 
-fn Inbox.inside(s: Inbox, in_tray: bool) -> f32 { if in_tray { s.room.1 } else { s.room.0 } }
+fn Inbox.inside(s: Inbox, in_tray: bool) -> f32 { if in_tray { s.in_tray } else { s.in_tab } }
 
 priv fn draw_form(mut v: ui.View<In>, s: Inbox, key: str, it: screens.sent.Ask, label: str, in_tray: bool, t: kit.Theme) {
     let look = s.sent.look(key, it)
@@ -142,8 +142,8 @@ priv fn draw_agent(mut v: ui.View<In>, s: Inbox, card: data.CardRow, in_tray: bo
             draw_trouble(mut v, s, key, t)
         }
         let (room, page, app): (f32, str, str) = (s.inside(in_tray), if ask is .Some(it) { it.url ?? "" } else { "" }, if is_rex { "Open in Rex" } else { "Open in T3 Code" })
-        let widths = [kit.button_width(mut v, app, t), kit.button_width(mut v, "Open Card", t)]
-        if page != "" { widths.insert(0, kit.button_width(mut v, "Open Page", t)) }
+        let widths: Vec<f32> = if page == "" { [] } else { [kit.button_width(mut v, "Open Page", t)] }
+        for name in [app.clone(), "Open Card"] { widths.push(kit.button_width(mut v, name, t)) }
         let first: u64 = if page == "" { 1 } else { 0 }
         // `.Whole`, so that the focus finds the button again.
         kit.flow(mut v, "buttons", room, 6.0, widths, { mut v, i => match i + first {
@@ -183,7 +183,7 @@ priv fn draw_item(mut v: ui.View<In>, s: Inbox, row: data.InboxRow, in_tray: boo
         }
         if is_open { draw_told(mut v, s, key, in_tray, t) }
         draw_form(mut v, s, key, ask, "Reply to the minion", in_tray, t)
-        let widths = [kit.button_width(mut v, "Dismiss", t), kit.button_width(mut v, "Discuss with captain", t)]
+        let widths: Vec<f32> = [kit.button_width(mut v, "Dismiss", t), kit.button_width(mut v, "Discuss with captain", t)]
         if card is .Some(it) && it.can_chat { widths.push(kit.button_width(mut v, "Open agent chat", t, true)) }
         kit.flow(mut v, "buttons", room, 6.0, widths, { mut v, i => match i {
             0 => kit.button(mut v, "dismiss", "Dismiss", look, t, .Dismiss { key: key.clone() })

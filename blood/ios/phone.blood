@@ -344,7 +344,7 @@ priv fn Phone.heed(mut p: Phone) {
     for out in wished {
         match out {
             .Do(command) => {
-                let of = screens.missions.mission_of(command, p.crew.on)
+                let of = if command is .Mission(what) { what.mission() } else { p.crew.on }
                 p.todo.push((command.clone(), .Mission { of }))
             }
             .Wish(.Filter(to)) => { p.filter = to; p.sort_cards() }

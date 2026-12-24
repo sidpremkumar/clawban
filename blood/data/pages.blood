@@ -28,6 +28,8 @@ namespace data
     Search(str)
     SearchThreads(str)
     SearchIssues(str)
+    /// One of Linear's issues, by its name such as `ENG-7` or its address there.
+    IssueAt(str)
     /// What can be put on a board: T3's threads, Rex's panes, Linear's issues.
     Sources(Source)
     Settings
@@ -81,7 +83,20 @@ namespace data
     Own(Own)
 }
 
-@derive(std.Json, Eq) pub enum Own { Worktrees(Vec<WorktreeRow>) }
+@derive(std.Json, Eq) pub enum Own {
+    Worktrees(Vec<WorktreeRow>)
+    IssueAt(IssueAt)
+}
+
+@derive(std.Json, Eq) pub struct IssueAt {
+    pub issue: Issue
+    /// The board that takes it: one for its project, else one for its team. Not one that is completed.
+    pub board: Option<base.Id<base.of.Board>> = .None, pub board_name: str = ""
+    /// The card that syncs with it, on any board, and that board's name. One that only refers to it doesn't count.
+    pub card: Option<base.Id<base.of.Card>> = .None, pub card_title: str = "", pub card_board: str = ""
+    /// The name of its state, or nothing when Linear didn't say.
+    pub state: str = ""
+}
 
 /// A worktree of a board's repository. It may go when `why_not` is empty, and only by a `Sweep` that names its `ignored`.
 @derive(std.Json, Eq) pub struct WorktreeRow {

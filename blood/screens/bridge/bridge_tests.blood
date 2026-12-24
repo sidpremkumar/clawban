@@ -274,8 +274,8 @@ test "how much waits and the order share the bar at the usual size, and in large
     }
 }
 
-test "all of an item stays in a narrow window at the largest text, and Return still finds its main button" {
-    for (width, device, text) in [(1000.0f32, kit.Device.Mac, 1.0f32), (375.0f32, .IPhone, 1.0f32), (375.0f32, .IPhone, 3.1f32)] {
+test "all of an item stays in its window, just wide enough for two panes or narrow with the largest text, and Return still finds its main button" {
+    for (width, device, text) in [(1000.0f32, kit.Device.Mac, 1.0f32), (1000.0, .Mac, 1.8), (720.0, .Mac, 1.0), (720.0, .Mac, 1.8), (375.0, .IPhone, 1.0), (375.0, .IPhone, 3.1)] {
         for n in 0..6u64 {
             let rows: Vec<data.BridgeRow> = [one_of_each()[n].clone()]
             let pulls: Vec<data.Pull> = [data.Pull { checks: .None, number: 1041 + i, review: .None, state: .Open, title: "", url: "https://github.com/acme/garden/pull/${1041 + i}" } for i in 0..8u64]
@@ -289,7 +289,7 @@ test "all of an item stays in a narrow window at the largest text, and Return st
             let (main, wide) = (r.w.rect_of(r.button("main")) ?? ui.Rect.zero(), text == 1.0)
             assert main.h > 0.0 && r.w.rect_of(r.a.s.main_id(r.a.s.picked)) == .Some(main)
             // Beside each other at the usual size, each under the last at the largest.
-            if r.w.rect_of(r.button("card")) is .Some(at) { assert if wide { at.y == main.y } else { at.y >= main.y + main.h && at.x == main.x } }
+            if text != 1.8 && r.w.rect_of(r.button("card")) is .Some(at) { assert if wide { at.y == main.y } else { at.y >= main.y + main.h && at.x == main.x } }
         }
     }
 }

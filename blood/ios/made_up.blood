@@ -235,7 +235,9 @@ fn MadeUp.touched(mut m: MadeUp, b: u64, card: base.Id<base.of.Card>) {
 /// The user's answer to what an agent asked: it goes back to work.
 priv fn MadeUp.answer(mut m: MadeUp, to: base.TextId<base.of.Thread>, request: str, words: str) fails { data.Refused } {
     let .Some(at) = m.talk(to) else { fail data.Refused { why: "That chat is gone." } }
-    if !m.talks[at].requests.any({ r => r.id == request }) { fail data.Refused { why: "That question has its answer." } }
+    let .Some(asked) = m.talks[at].requests.find({ r => r.id == request }) else { fail data.Refused { why: "That question has its answer." } }
+    // A secret goes to the agent and stands nowhere.
+    let words: str = if asked.kind is .Secret { "what you gave me" } else { words.clone() }
     m.send(to, words)?
     m.talks[at].requests = []
     for b in 0..m.boards.len() {

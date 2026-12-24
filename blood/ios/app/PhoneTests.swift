@@ -114,6 +114,34 @@ final class PhoneTests: XCTestCase {
         XCTAssertEqual(box.value as? String, "")
     }
 
+    /// The keyboard comes with the focus of a field that Blood draws, each key counts once, and Return sends the answer and puts it away.
+    func testAnAnswerIsTypedInTheInbox() { answers("-plain") }
+    /// UIKit's field for a secret keeps nothing either, which the app itself checks after each key.
+    func testAnAnswerIsTypedAsASecret() { answers("-secret") }
+    func answers(_ option: String) {
+        open(option)
+        let place = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Inbox'")).firstMatch
+        place.tap()
+        let waiting = place.label
+        let field = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Your answer'")).firstMatch
+        for _ in 0..<5 where !field.isHittable { app.swipeUp(velocity: .slow) }
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        for key in ["o", "k", "k", "delete"] {
+            let one = app.keys.matching(NSPredicate(format: "label ==[c] %@", key)).firstMatch
+            XCTAssertTrue(one.waitForExistence(timeout: 5), key)
+            one.tap()
+        }
+        let typed = NSPredicate(format: "value ==[c] 'ok'")
+        XCTAssertTrue(app.descendants(matching: .any).matching(typed).firstMatch.waitForExistence(timeout: 5))
+        keep("answer \(option)")
+        XCTAssertEqual(place.label, waiting)
+        app.keyboards.buttons.matching(NSPredicate(format: "label ==[c] 'return' OR label ==[c] 'done'")).firstMatch.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertNotEqual(place.label, waiting, "one less waits")
+        keep("answered \(option)")
+    }
+
     /// Every return to the app fails in Blood: one new screen each time, and none after the third.
     func testAfterAFaultTheAppGoesOnWithOneFreshScreen() {
         open("-fault")

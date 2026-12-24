@@ -60,12 +60,13 @@ pub fn field<Msg: std.Clone>(
             send(.Change { change: ui.FieldChange { selection: places, ..change } })
         })
         v.describe(if look.disabled { ui.DISABLED } else { 0u8 }, "")
-        if look.secret { v.rect(SECRET, ui.Box { w: pt(0.0), h: pt(0.0) }) }
         v.on_key(.Enter, ui.Mods {}, send(.Submit))
         if look.all_keys {
             v.on_key(.Escape, ui.Mods {}, send(.Escape))
             v.on_input { move e => if e.kind is .Blur { .Send(send(.Leave)) } else { .Pass } }
         }
+        // After the keys, which belong to what stands before them.
+        if look.secret { v.rect(SECRET, ui.Box { w: pt(0.0), h: pt(0.0) }) }
         if empty && look.hint != "" {
             v.row("over", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.xy(SPACE_MD, 0.0) }) { mut v =>
                 v.decorative()
