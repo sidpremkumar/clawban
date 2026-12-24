@@ -71,3 +71,15 @@ test "a recommended option and Send have their place beside the words, and in a 
         assert if under { send.y >= words.y + words.h } else { send.x >= words.x + words.w }
     }
 }
+
+test "an option of one line stands in the middle of its row, also where a finger needs it higher" {
+    for device in [Device.Mac, .IPhone] {
+        let a = Asked { look: FormLook { choices: [choice_of("Hemp")] } }
+        let w = ui.Scene.open<FormIn>(1024, 390.0, 500.0)
+        w.invalidate()
+        let _ = w.step_with(a, mut ui.FakeShell {}, ui.OutlineText {}, { a, mut v => form(mut v, "form", "Your answer", a.words, a.look, Theme.new(.Dark, device), { move what => what }) })
+        let row = ui.key("form").child("option-0")
+        let (all, title) = (w.rect_of(row) ?? ui.Rect.zero(), w.rect_of(row.child("face").child("words").child("title")) ?? ui.Rect.zero())
+        assert title.h > 0.0 && all.h >= Theme.new(.Dark, device).touch() && ((title.y + title.h / 2.0) - (all.y + all.h / 2.0)).abs() <= 1.5
+    }
+}

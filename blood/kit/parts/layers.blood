@@ -173,6 +173,9 @@ fn cover<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, dim: Option<ui.Color>, o
     }
 }
 
+/// Where a `popover`, a `menu` or a `sheet` with that id draws what is in it. A `sheet` has its body under `body` there.
+pub fn panel_id(at: ui.Id) -> ui.Id { at.child("place").child("raised").child("panel") }
+
 /// A panel under the control that opened it.
 @inline
 pub fn popover<Msg: std.Clone>(
@@ -250,7 +253,7 @@ pub fn sheet_body<Msg: std.Clone>(mut v: ui.View<Msg>, title: str, list: Scroll,
 }
 
 /// Where the list of a `sheet_body` is, by the sheet's own id.
-pub fn sheet_list(id: ui.Id) -> ui.Id { id.child("place").child("raised").child("panel").child("body").child("list") }
+pub fn sheet_list(id: ui.Id) -> ui.Id { panel_id(id).child("body").child("list") }
 
 pub struct Foot {
     /// What will happen, or which keys there are.

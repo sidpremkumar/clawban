@@ -33,13 +33,14 @@ pub enum Place { Board(base.Id<base.of.Board>), Card(base.Id<base.of.Card>), Inb
     /// Only from the engine's own watchers.
     Noticed(Noticed)
 }
-/// Whether it is answered only once something outside is done, or surely isn't, which can take minutes. The engine keeps no word of how that
-/// went, so one that ended meanwhile can't say, and nobody asks a second time. By name, so that a new one is decided on.
+/// Whether it is answered only once something outside is done, or surely isn't, which can take minutes: so whoever asked hears why it failed. The
+/// engine keeps no word of how that went, so one that ended meanwhile can't say, and nobody asks a second time. By name, so that a new one is
+/// decided on. `heard_in` in `engine/late_tests.blood` says of each of the others where its failing is told.
 pub fn Command.takes_long(command: Command) -> bool {
     match command {
         .Agent(what) => match what {
-            .Start { .. } | .QuickTask { .. } | .Send { .. } => true
-            .ResetLoop { .. } | .Unsend { .. } | .Push { .. } | .Answer { .. } | .Stop { .. } | .Show { .. } | .SetModel { .. } | .Rename { .. } | .Settle { .. } | .Detach { .. } | .Import { .. } => false
+            .Start { .. } | .QuickTask { .. } | .Send { .. } | .Unsend { .. } | .Push { .. } | .Answer { .. } | .Stop { .. } | .Show { .. } | .SetModel { .. } | .Rename { .. } | .Settle { .. } | .Detach { .. } => true
+            .ResetLoop { .. } | .Import { .. } => false
         }
         .Crew(what) => match what {
             .Start { .. } | .Replace { .. } => true

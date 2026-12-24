@@ -163,7 +163,7 @@ pub fn List.measured<Msg>(mut l: List, w: ui.Scene<Msg>) -> bool {
     again
 }
 
-fn List.rows_id(l: List) -> ui.Id { l.at.child("place").child("raised").child("panel").child("room").child("rows") }
+fn List.rows_id(l: List) -> ui.Id { kit.panel_id(l.at).child("room").child("rows") }
 fn List.press_id(l: List, row: u64) -> ui.Id { l.rows_id().child("rows").child("strip").child(l.lines[row].key).child("row").child("press") }
 
 priv fn List.card(l: List, at: Slot) -> Card { l.cols[at.col].cards[at.ix].clone() }
@@ -472,7 +472,7 @@ priv fn draw_pulls_of(mut v: ui.View<ListIn>, card: Card, t: kit.Theme) {
         }
         if card.settled is .Some(is) {
             let tip = if is { "Bring the T3 thread back into the active list" } else { "Mark the T3 thread done (settle it)" }
-            kit.button(mut v, "settle", if is { "Unsettle" } else { "Settle" }, kit.ButtonLook { tip, disabled: !is && card.agent.works() }, t, .Do { out: .Settle { card: card.id.clone(), is: !is } })
+            kit.button(mut v, "settle", if is { "Unsettle" } else { "Settle" }, kit.ButtonLook { tip, busy: card.settling, disabled: !is && card.agent.works() }, t, .Do { out: .Settle { card: card.id.clone(), is: !is } })
         }
     }
 }
