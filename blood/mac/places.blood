@@ -179,7 +179,8 @@ fn Window.arrive(mut w: Window) -> Option<kit.Toast> {
         }
     }
     if w.stands() is .Some(place) { w.been.visit(place) }
-    w.side.can_back = w.been.can_back()
+    // From Diagnostics it goes to where the user was.
+    w.side.can_back = w.been.can_back() || w.diagnosing.is_open()
     w.side.can_forward = w.been.can_forward()
     says
 }
@@ -190,6 +191,7 @@ fn Window.has(w: Window, id: base.Id<base.of.Board>) -> bool { w.boards.boards.v
 fn Window.step(mut w: Window, back: bool) {
     w.heads(.None)
     let boards = w.boards.boards.clone()
+    if back && w.diagnosing.is_open() && w.been.here() is .Some(place) { return w.returns(place) }
     let to = w.been.step(back, { place => if place.on is .Board(id) && !boards.view_of().any({ b => b.id == id }) { .None } else { .Some(place) } })
     if to is .Some(place) { w.returns(place) }
 }

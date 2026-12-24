@@ -187,7 +187,7 @@ test "an issue goes into the column it was asked for, and without Linear the way
     assert r.says("Close Settings") && r.says("Sign in") && !r.says("Import from Linear")
     r.brings(.Connections, .Connections(data.Connections { rows: [data.ServiceRow { service: .Linear, state: .Works }] }))
     r.leads(.Prefs { what: .Close })
-    assert r.says("Import from Linear") && !r.says("Open Settings…")
+    assert r.says("Import from Linear") && !r.says("Open Settings")
     // The keyboard is in the field again.
     r.keys_in("HRB-7")
     r.presses_key(.Enter)
@@ -248,4 +248,167 @@ test "an import over New Session leaves it every word, and New Session takes the
     r.commands_it(.ImportSession)
     r.commands_it(.NewTask)
     assert !r.a.window.finds.is_open() && r.says("New T3 Session")
+}
+
+test "a link that is pasted outside a field goes to the one agent that has it, and else into the search" {
+    let link = "https://github.com/acme/harbour/pull/12"
+    let has = agent_on(9, "Rotate the lamps", 1)
+    has.pulls = [data.Pull { checks: .None, number: 12, review: .None, state: .Open, title: "", url: link.clone() }]
+    let mine = agent_on(21, "Paint the pier", 1)
+    mine.issue = .Some("HRB-4")
+    for (text, cards, goes) in [("$link/files\n", [has.clone(), mine.clone()].to_vec(), Option<u64>.Some(9)), ("hrb-4", [mine.clone()].to_vec(), .Some(21)), (link.clone(), [mine.clone()].to_vec(), .None), (link.clone(), [has.clone(), agent_on(31, "Light the lamps", 2)].to_vec(), .Some(9))] {
+        let r = on_board()
+        let words: str = text.trim().clone()
+        let pressed = shell.App.hear(r.a, shell.Event.Key { win: Win.Main, key: .Char { ch: 'v' }, mods: ui.Mods { cmd: true }, down: true })
+        if pressed is .Some(msg) { r.hear(msg.clone()) }
+        assert shell.App.asks(mut r.a).any({ ask => ask is .Paste { win: .Main } })
+        if shell.App.hear(r.a, shell.Event.Pasted { win: Win.Main, text: text.clone() }) is .Some(msg) { r.hear(msg.clone()) }
+        assert r.asks_for(.Search(words.clone())) && !r.a.window.finds.is_open()
+        r.brings(.Search(words.clone()), .Search(data.SearchPage { cards: cards.clone() }))
+        if goes is .Some(n) { assert !r.a.window.finds.is_open() && r.a.window.goal == .Some(.Card(number(n))) && !r.asks_for(.Search(words.clone())) } else {
+            assert r.a.window.finds.is_open() && r.a.window.finds.search[0].reads()[0] == .Search(words.clone())
+        }
+    }
+    let r = on_board()
+    for text in ["1745", "Paint the pier", "https://harbour.example/pull/12", ""] {
+        r.hear(.Pasted { text: text.clone() })
+        assert r.a.window.finds.pasted is .None
+    }
+    // Something lies over the board.
+    r.commands_it(.ImportSession)
+    r.hear(.Pasted { text: link.clone() })
+    assert r.a.window.finds.pasted is .None
+    // Or did by the time the engine answers, whether it found the one card or none.
+    for it in [Command.Settings, .BoardSettings] {
+        for cards in [[has.clone()].to_vec(), []] {
+            let r = on_board()
+            r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+            r.hear(.Pasted { text: link.clone() })
+            assert r.a.window.finds.pasted.is_some()
+            r.commands_it(it)
+            r.brings(.Search(link.clone()), .Search(data.SearchPage { cards: cards.clone() }))
+            assert r.a.window.finds.pasted is .None && !r.a.window.finds.is_open() && r.a.window.goal is .None && r.a.window.sheets == 1
+        }
+    }
+}
+
+test "only the board that a command made leads there: an import's own doesn't, open or closed" {
+    for closes in [false, true] {
+        let r = on_board()
+        r.a.window.cards.screen.outs.push(.Go(.Import(.Rex)))
+        r.hear(.Minute)
+        r.press("Enable Rex Runtime")
+        let on = r.commands()
+        r.uses_rex()
+        r.ends(on[0].0)
+        r.brings(PANES.clone(), lists([session("rex:a", "Mend the net")]))
+        r.press("Import Pane")
+        let makes = r.commands()
+        assert makes.len() == 1 && makes[0].1 is .Board(.Create { .. })
+        if closes { r.leads(.Finds { what: .Import { what: .Close } }) }
+        assert r.a.window.finds.is_open() == !closes
+        // One that was made elsewhere meanwhile.
+        r.a.window.act(.Board(.Create { name: "Regatta", columns: [], edits: [] }))
+        let other = r.commands()
+        if !closes {
+            r.ends(other[0].0, [.Board(number(3))])
+            r.page(boards(3))
+            assert r.a.window.side.on == .Board(number(3))
+        }
+        r.ends(makes[0].0, [.Board(number(4))])
+        r.page(boards(4))
+        assert r.a.window.made is .None && r.a.window.side.on == .Board(number(if closes { 1 } else { 3 }))
+    }
+}
+
+test "the search and the import don't open over another sheet, and a pasted link does nothing there" {
+    for which in ["none", "card", "canvas", "sidebar", "captain", "mission"] {
+        let r = on_board()
+        match which {
+            "card" => {
+                r.opens_card(21)
+                r.card(page_of(21, "Paint the pier"))
+                r.a.window.card.screen.outs.push(.Wish { card: number(21), wish: .LinkIssue })
+                r.hear(.Minute)
+                assert r.a.window.card.sheets.shown().is_some()
+            }
+            "canvas" => {
+                r = crewed()
+                r.presses(.Tab { tab: .Canvas, focus: .None })
+                r.lists(1, ["reef"])
+                r.has_page("reef")
+                r.hear(.Canvases { at: IN_PANEL, what: .Delete(cv("reef")) })
+            }
+            "sidebar" => r.hear(.Side { what: .Ask(.Delete(number(1))) })
+            "captain" => {
+                r = crewed()
+                r.shows(board_page(1, false))
+                r.presses(.PickThread)
+            }
+            "mission" => {
+                r = crewed()
+                let page = screens.missions.made_up_missions()
+                let id = page.missions[1].mission.id
+                r.missions(1, page)
+                r.hear(.Missions { what: .Ask { mission: id, act: .Cancel, from: ui.key("mac") } })
+            }
+            _ => ()
+        }
+        let has = which != "none"
+        if r.a.window.is_asked() != has { std.test.fail_msg("no sheet for $which") }
+        for it in [Command.FindAgent, .ImportLinearIssue] {
+            r.commands_it(it)
+            if r.a.window.finds.is_open() == has { std.test.fail_msg("over $which") }
+            r.a.window.finds.close()
+        }
+        r.hear(.Pasted { text: "https://github.com/acme/harbour/pull/12" })
+        assert r.a.window.finds.pasted.is_none() == has
+    }
+}
+
+test "Settings, a board's settings and Getting Started make way for the search, also after the window was closed with one of them open" {
+    for it in [Command.Settings, .BoardSettings, .GettingStarted] {
+        for closes in [false, true] {
+            let r = on_board()
+            r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+            r.commands_it(it)
+            assert (r.a.window.has_setup() || r.a.window.board_prefs.is_open()) && r.a.window.sheets == 1 && !r.a.window.is_asked()
+            // What is pasted there isn't looked for.
+            r.hear(.Pasted { text: "https://github.com/acme/harbour/pull/12" })
+            assert r.a.window.finds.pasted.is_none()
+            // Nothing is laid out between the two: a closed window has no layout, so the last one still has the sheet.
+            let _ = if closes { r.at_once([.Closed, .Do { it: .FindAgent }]) } else { r.at_once([.Do { it: .FindAgent }]) }
+            r.hear(.Minute)
+            assert !r.a.window.has_setup() && !r.a.window.board_prefs.is_open() && r.a.window.finds.is_open() && r.a.window.sheets == 1
+        }
+    }
+    // The board's worktrees lie over its settings, and both make way.
+    let r = on_board()
+    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+    r.commands_it(.BoardSettings)
+    r.a.window.board_prefs.open[0].outs.push(.Worktrees { board: number(1), from: ui.key("mac") })
+    r.hear(.Minute)
+    assert r.a.window.sheets == 2 && !r.a.window.is_asked()
+    r.commands_it(.ImportSession)
+    assert r.a.window.finds.is_open() && !r.a.window.board_prefs.is_open() && r.a.window.sheets == 1
+}
+
+test "the lists of the sheets have the system's scroll bars, from the start and when they change" {
+    let r = on_board()
+    r.hear(.System { is: shell.System { bars: .Always } })
+    r.commands_it(.FindAgent)
+    assert r.a.window.finds.search[0].find.rows.bars is .Always
+    r.hear(.System { is: shell.System {} })
+    assert r.a.window.finds.search[0].find.rows.bars is .WhenScrolling
+    r.commands_it(.FindAgent)
+    r.commands_it(.ImportSession)
+    assert r.a.window.finds.import[0].find.rows.bars is .WhenScrolling
+    r.hear(.System { is: shell.System { bars: .Always } })
+    assert r.a.window.finds.import[0].find.rows.bars is .Always
+    r.a.window.finds.close()
+    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+    r.commands_it(.NewBoard)
+    assert r.a.window.making.form[0].bars is .Always && r.a.window.card.sheets.bars is .Always
+    r.hear(.System { is: shell.System {} })
+    assert r.a.window.making.form[0].bars is .WhenScrolling && r.a.window.card.sheets.bars is .WhenScrolling
 }

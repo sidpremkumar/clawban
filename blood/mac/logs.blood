@@ -50,20 +50,27 @@ fn Watching.look(mut w: Watching, silent: u64, is_late: bool) -> Option<Finding>
     .Some(.Stuck { ms: silent })
 }
 
+/// For the thread that keeps them: how long something took and how long ago that was, or that the log of hangs is to be read.
+@derive(Copy) enum ForLogs { Timed(Timing, u64), Hangs }
+
 priv fn seconds(ms: u64) -> str { "${ms / 1_000}.${ms / 100 % 10} s" }
 
 /// Writes both until `times` closes, and nothing after that: while the app quits its thread waits for the engine. Without a folder it
 /// closes `times` itself, so that nothing piles up in there.
-fn keep_logs(logs: Option<files.Folder>, build: str, times: std.sync.Channel<(Timing, u64)>) needs { Watched, std.sys.Clock, std.sys.Fs } {
+fn keep_logs(logs: Option<files.Folder>, build: str, times: std.sync.Channel<ForLogs>, came: std.sync.Channel<Came>) needs { Watched, shell.Waker, std.sys.Clock, std.sys.Fs } {
     let .Some(folder) = logs else { times.close(); return }
     let (secrets, w) = (keys.Redactor.new(), Watching {})
     loop {
         let is_seen = Watched.seen()
         let wait = if is_seen { LOOKS_MS } else { LOOKS_RARELY_MS }
         let before = std.sys.Clock.now()
-        if times.recv_timeout(wait * 1_000_000) is .Ok((one, ago)) {
-            let at = base.Moment.at(std.sys.Clock.wall()).minus(base.Span { ms: (ago / 1_000_000).to_i64() })
-            add(folder, TIMINGS, secrets, one.text(at))
+        match times.recv_timeout(wait * 1_000_000) {
+            .Ok(.Timed(one, ago)) => {
+                let at = base.Moment.at(std.sys.Clock.wall()).minus(base.Span { ms: (ago / 1_000_000).to_i64() })
+                add(folder, TIMINGS, secrets, one.text(at))
+            }
+            .Ok(.Hangs) => tell(came, read_hangs(folder))
+            .Err(_) => ()
         }
         if times.is_closed() { return }
         if !is_seen && w.reports == 0 { continue }
@@ -75,6 +82,11 @@ fn keep_logs(logs: Option<files.Folder>, build: str, times: std.sync.Channel<(Ti
         }
         add(folder, HANGS, secrets, screens.tour.Hang { at: base.Moment.at(std.sys.Clock.wall()), build: build.clone(), says, stack }.text())
     }
+}
+
+/// One that isn't there yet is empty.
+priv fn read_hangs(folder: files.Folder) -> Came needs { std.sys.Fs } {
+    try { .Hangs { text: std.text.from_utf8_lossy(folder.load(HANGS, 2 * MOST_IN_A_LOG)? ?? []), why: "" } } catch { why => .Hangs { text: "", why: why.text() } }
 }
 
 /// A log that can't be written is no reason to disturb anybody.
