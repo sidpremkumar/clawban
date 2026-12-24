@@ -100,7 +100,7 @@ test "a hook that isn't as it should be is outdated until it is put in again" {
             write(system, path, swift)
             assert status(system, updated, cli)? == .Outdated
             set(system, updated, cli, true)?
-            assert read(system, path) == swift.replace(std.json.encode<str>("'$OTHERS' --provider ${tool_of(cli)}"), std.json.encode<str>(updated.command(cli)))
+            assert read(system, path) == swift.replace(std.json.encode<str>("'$OTHERS' --provider ${cli.word()}"), std.json.encode<str>(updated.command(cli)))
             assert read(system, path) != swift && status(system, updated, cli)? != .Outdated
         }
     }
@@ -239,7 +239,7 @@ test "on a real disk, off gives the settings back byte for byte, and what can't 
                     outside.RexHooks.set_hook(cli, true)?
                     assert std.sys.Fs.read_text(path)?.contains(HOOK) && outside.RexHooks.hook(cli)? != .Missing
                     outside.RexHooks.set_hook(cli, false)?
-                    std.test.assert_eq("${tool_of(cli)}: $before", std.sys.Fs.read(path)?, std.bytes.of_str(before))
+                    std.test.assert_eq("${cli.word()}: $before", std.sys.Fs.read(path)?, std.bytes.of_str(before))
                 }
                 // Not JSON, not an object, a key twice on the way to our hooks, and not UTF-8.
                 for bad in [std.bytes.of_str("{\"hooks\": {\"Stop\": ["), std.bytes.of_str("[1]"), std.bytes.of_str("// mine\n{}"), std.bytes.of_str(twice), [123, 255, 125]] {
@@ -256,7 +256,7 @@ test "on a real disk, off gives the settings back byte for byte, and what can't 
                     assert (std.sys.Fs.read_text("$home/good.json")? == text) != on && std.sys.Fs.lstat(path)?.kind is .Symlink
                 }
                 // The same with the whole settings folder.
-                let (folder, moved) = (std.path.parent(path)?, "$home/dotfiles-${tool_of(cli)}")
+                let (folder, moved) = (std.path.parent(path)?, "$home/dotfiles-${cli.word()}")
                 std.sys.Fs.remove(path)?
                 std.sys.Fs.rename(folder, moved)?
                 std.sys.Fs.symlink(moved, folder)?

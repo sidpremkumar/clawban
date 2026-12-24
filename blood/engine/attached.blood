@@ -7,9 +7,6 @@ namespace engine
 pub const UNSENT: str = "unsent"
 
 const MOST_ATTACHED: u64 = 10
-const IMAGE_FILE: str = "image.png"
-/// As the Rust app writes it. `t3` takes the line out of the chat again.
-const IMAGE_LINE: str = "[Attached image, sent as a file path. Open it to view it: "
 
 /// The user's message with the files' paths in the place of their names. One that isn't ours, or is no PNG up to 5 MB, refuses it whole.
 fn attached(home: str, command: data.Command, at: base.Moment) -> data.Command needs { Keeper, std.sys.Fs } fails { data.Refused } {
@@ -29,12 +26,12 @@ priv fn path_in(all: files.Folder, name: str) -> str needs { std.sys.Fs } fails 
     // `Folder.open` would make one that is missing.
     let is_there: bool = try { std.sys.Fs.lstat(own)?.kind is .Dir } catch { std.sys.IoError { .. } => false }
     let picture: Option<Vec<u8>> = if !is_there { .None } else {
-        try { files.Folder.open(own)?.unlinked()?.load(IMAGE_FILE, MOST_PICTURE)? } catch {
+        try { files.Folder.open(own)?.unlinked()?.load(data.PICTURE_FILE, data.MOST_PICTURE)? } catch {
             files.Failed { why, .. } => fail data.Refused { why: if why is .TooBig { "The picture is over 5 MB." } else { "The picture can't be read." } }
         }
     }
     if kind_of(picture ?? fail data.Refused { why: "The picture isn't there any more." })? != "png" { fail data.Refused { why: "The picture is no PNG." } }
-    std.path.join(own, IMAGE_FILE)
+    std.path.join(own, data.PICTURE_FILE)
 }
 
 /// From here on it is the message's, and stays. One that [[clear_unsent]] may be taking away just now is none any more.
@@ -60,5 +57,5 @@ fn is_name(name: str) -> bool {
 fn with_lines(text: str, pictures: Vec<str>) -> str {
     if pictures.is_empty() { return text.clone() }
     let words: str = if !text.trim().is_empty() { text.clone() } else if pictures.len() == 1 { "Please look at the attached image." } else { "Please look at the attached images." }
-    "$words\n\n${std.text.join(pictures.map({ path => "$IMAGE_LINE$path]" }), "\n")}"
+    "$words\n\n${std.text.join(pictures.map({ path => "${data.IMAGE_PATH}$path]" }), "\n")}"
 }

@@ -92,7 +92,7 @@ fn Row.key(r: Row, page: data.BoardsPage) -> str {
         .Create { what } => if what is .Mine { "create-mine" } else { "create-review" }
         .Fold { part } => match part { .Completed => "fold-completed", .Suggested => "fold-suggested", .Agents => "fold-agents" }
         .Offer { at } => "offer-${page.suggested[at].id}"
-        .Group { group, .. } => "group-${group_words(group)}"
+        .Group { group, .. } => "group-${group.label()}"
         .Agent { at, .. } => agent_key(page.agents[at].id)
     }
 }

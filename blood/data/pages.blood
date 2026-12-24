@@ -28,6 +28,8 @@ namespace data
     Search(str)
     SearchThreads(str)
     SearchIssues(str)
+    /// One of Linear's issues, by its name such as `ENG-7` or its address there.
+    IssueAt(str)
     /// What can be put on a board: T3's threads, Rex's panes, Linear's issues.
     Sources(Source)
     Settings
@@ -81,7 +83,20 @@ namespace data
     Own(Own)
 }
 
-@derive(std.Json, Eq) pub enum Own { Worktrees(Vec<WorktreeRow>) }
+@derive(std.Json, Eq) pub enum Own {
+    Worktrees(Vec<WorktreeRow>)
+    IssueAt(IssueAt)
+}
+
+@derive(std.Json, Eq) pub struct IssueAt {
+    pub issue: Issue
+    /// The board that takes it: one for its project, else one for its team. Not one that is completed.
+    pub board: Option<base.Id<base.of.Board>> = .None, pub board_name: str = ""
+    /// The card that syncs with it, on any board, and that board's name. One that only refers to it doesn't count.
+    pub card: Option<base.Id<base.of.Card>> = .None, pub card_title: str = "", pub card_board: str = ""
+    /// The name of its state, or nothing when Linear didn't say.
+    pub state: str = ""
+}
 
 /// A worktree of a board's repository. It may go when `why_not` is empty, and only by a `Sweep` that names its `ignored`.
 @derive(std.Json, Eq) pub struct WorktreeRow {
@@ -179,6 +194,13 @@ pub fn CardRow.has_news(row: CardRow, at: base.Moment) -> bool {
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase")
 pub enum AgentGroup { Failed, NeedsInput, YourTurn, ToReview, WithCaptain, Running, Background, RecentlyFinished }
 pub const AGENT_GROUPS: [AgentGroup; 8] = [.Failed, .NeedsInput, .YourTurn, .ToReview, .WithCaptain, .Running, .Background, .RecentlyFinished]
+
+pub fn AgentGroup.label(group: AgentGroup) -> str {
+    match group {
+        .Failed => "Failed", .NeedsInput => "Needs Input", .YourTurn => "Your Turn", .ToReview => "To Review", .WithCaptain => "With the Captain"
+        .Running => "Running", .Background => "Waiting in Background", .RecentlyFinished => "Recently Finished"
+    }
+}
 
 /// The first group that fits at that moment; `.None` for a card without an agent, or one that is filed away. Lists show this
 /// one, and "Clear All" reads the cards of `.RecentlyFinished`.
@@ -467,9 +489,13 @@ pub const T3_APP: str = "t3"
 
 /// One that nobody asked yet counts as connected.
 pub fn ServiceRow.is_connected(row: ServiceRow) -> bool { !(row.state is .Off | .NeedsSetup) }
+/// It is used, and the user has to do something about it.
+pub fn ServiceRow.is_failing(row: ServiceRow) -> bool { row.state is .NeedsSetup | .Refused | .Unreadable }
 
 /// `offers_rex`: Rex is on this Mac and isn't used, and there is no T3 Code to run agents in.
 @derive(std.Json, Eq) pub struct Connections { pub rows: Vec<ServiceRow> = [], pub offers_rex: bool = false }
+
+pub fn Connections.row_of(all: Connections, service: Service) -> Option<ServiceRow> { all.rows.find({ r => r.service == service }) }
 
 @derive(std.Json, Eq) pub struct Trouble {
     /// Which setting mends it, by its key.

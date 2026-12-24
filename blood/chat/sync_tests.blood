@@ -119,7 +119,7 @@ test "a secret is gone once its form is out of sight, whichever way that comes, 
             if way == "another chat" { a.s.open("other", "Other", "The agent") }
             if way == "the box" { heard(mut a, mut w, .Aside { on: true }) }
             if way == "the window" { let _ = a.s.leave() }
-            same(a.s.talks[0].own.value, if secret { "" } else { "made-up-key" })
+            assert a.s.talks[0].own.value == if secret { "" } else { "made-up-key" }
         }
     }
 }
