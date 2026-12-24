@@ -121,13 +121,16 @@ priv fn search(held: Shared<std.sync.Mutex<Held>>, query: str, pages: u64) -> Fo
         // An issue comes back empty.
         for node in nodes(answer.data, "search") { if pull_of(node, .None, answer.hides_checks) is .Some(pull) { found.pulls.push(pull) } }
         if answer.refused is .Some(why) { found.why = .Some(why) }
-        let .Some(all) = answer.data.get_view("search") else { break }
-        let .Some(page) = all.get_view("pageInfo") else { break }
-        let .Some(cursor) = json.text_in(page, "endCursor") else { break }
-        if !is_true(page, "hasNextPage") { break }
-        after = quoted(cursor)
+        let next = next_in(answer.data, "search") ?? break
+        after = next
     }
     found
+}
+
+/// Where the list `key` goes on, ready for the next question.
+fn next_in(from: std.json.Value, key: str) -> Option<str> {
+    let page = json.object_in(from.get_view(key)?, "pageInfo")?
+    if is_true(page, "hasNextPage") { .Some(quoted(json.text_in(page, "endCursor")?)) } else { .None }
 }
 
 /// The title in a review link of Linear's, `linear.app/<workspace>/review/<title>-<12 hex digits>`: small letters and digits, with

@@ -352,7 +352,10 @@ priv fn all_pulls(of_repos: bool, wants: Needed, homes: Homes) -> data.PullsPage
         match (try outside.GitHub.search(if of_repos { "repo:$repo is:pr is:open sort:created-desc" } else { one.clone() })) {
             .Ok(found) => {
                 let rows: Vec<data.PullRow> = [data.PullRow { pull: pull.clone() } for pull in found if pull.state == .Open && known.insert(data.pull_key(pull.url))]
-                if of_repos { out.repos.push(data.RepoPulls { repo, is_cut: found.len() >= MOST_FOUND, pulls: rows }) } else { for row in rows { out.rest.push(row.clone()) } }
+                if of_repos { out.repos.push(data.RepoPulls { repo, is_cut: found.len() >= MOST_FOUND, pulls: rows }) } else {
+                    for row in rows { out.rest.push(row.clone()) }
+                    if found.len() >= MOST_FOUND { out.trouble = .Some(out.trouble.clone() ?? "Only the first $MOST_FOUND that GitHub found are here.") }
+                }
             }
             .Err(why) => if is_no_use(mut out, why) { return out }
         }

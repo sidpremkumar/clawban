@@ -336,7 +336,9 @@ test "the open pull requests are read by repository, then those of cards, and no
     }
     // So many that there may be more.
     let many: Vec<data.PullPage> = [data.PullPage { pull: pull_at(n) } for n in 0..MOST_FOUND]
-    assert far(.AllPulls, Needed { from: ["/garden"] }, outside.Known { pulls: many }).0 is .Ok(.AllPulls(page)) && page.repos[0].is_cut
+    assert far(.AllPulls, Needed { from: ["/garden"] }, outside.Known { pulls: many.clone() }).0 is .Ok(.AllPulls(page)) && page.repos[0].is_cut
+    // The user's own searches say so too.
+    assert far(.Pulls(HOME), Needed { from: ["author:@me"] }, outside.Known { pulls: many }).0 is .Ok(.AllPulls(cut)) && cut.trouble == .Some("Only the first 500 that GitHub found are here.")
     // A review board's searches go as they are, and each pull request counts once.
     let (came, asked) = far(.Pulls(HOME), Needed { from: ["is:open x", "y"], named: [SEVEN.clone()] }, outside.Known { pulls: pages })
     assert came is .Ok(.AllPulls(page)) && page.rest == [pull_row(pull_at(7))] && page.repos.is_empty() && asked == ["github.search is:open x", "github.search y"]

@@ -6,6 +6,8 @@ const FILE_PAGES: u64 = 5
 const LABELS_MS: u64 = 20_000
 /// Most characters of what GitHub says that it keeps back.
 const MOST_LACKS: u64 = 200
+/// Most pages of 100 people to choose a reviewer from.
+const PEOPLE_PAGES: u64 = 10
 
 fn read_page(held: Shared<std.sync.Mutex<Held>>, url: str) -> data.PullPage needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
     let id = PullId.parse(url) ?? fail refused("That isn't the address of a pull request.")
@@ -14,7 +16,8 @@ fn read_page(held: Shared<std.sync.Mutex<Held>>, url: str) -> data.PullPage need
     let node = pull_in(answer.data, "repository") ?? fail answer.missing()
     let pull = pull_of(node, .Some(url.clone()), answer.hides_checks) ?? fail unreadable()
     let (files, is_cut) = files_of(held, id)?
-    let lacks: Vec<str> = [line for (key, name, which) in [("comments", "comments", "newest"), ("reviews", "reviews", "newest"), ("reviewThreads", "review threads", "newest")] if cut_line(node, key, name, which) is .Some(line)]
+    let lacks: Vec<str> = [line for (key, name, which) in [("comments", "comments", "newest"), ("reviews", "reviews", "newest"), ("reviewThreads", "review threads", "newest"), ("reviewRequests", "asked reviewers", "first"), ("latestReviews", "reviewers", "first")] if cut_line(node, key, name, which) is .Some(line)]
+    for thread in nodes(node, "reviewThreads") { if cut_line(thread, "comments", "comments", "first") is .Some(line) { lacks.push("${json.text_in(thread, "path") ?? "A thread"}: $line") } }
     let more_checks: Option<str> = if rollup(node) is .Some(all) { cut_line(all, "contexts", "checks", "first") } else { .None }
     if more_checks is .Some(line) { lacks.push(line.clone()) }
     // A name that isn't there, such as a team's, is no loss.
@@ -157,10 +160,14 @@ fn read_names(held: Shared<std.sync.Mutex<Held>>, what: data.Source) -> Vec<data
         }
         .Reviewers { pull } => {
             let id = named_pull(pull)?
-            let answer = ask(held, REVIEWERS, [("owner", quoted(id.repo.owner)), ("name", quoted(id.repo.name))], true, REVIEWING_MS)?
-            let .Some(repo) = answer.data.get_view("repository") else { fail answer.missing() }
-            if repo.is_null() { fail answer.missing() }
-            for user in nodes(repo, "assignableUsers") { if json.text_in(user, "login") is .Some(name) { out.push(data.Named { id: name.clone(), name }) } }
+            let after = "null"
+            for _ in 0..PEOPLE_PAGES {
+                let answer = ask(held, REVIEWERS, [("owner", quoted(id.repo.owner)), ("name", quoted(id.repo.name)), ("after", after.clone())], true, REVIEWING_MS)?
+                let repo = json.object_in(answer.data, "repository") ?? fail answer.missing()
+                for user in nodes(repo, "assignableUsers") { if json.text_in(user, "login") is .Some(name) { out.push(data.Named { id: name.clone(), name }) } }
+                let next = next_in(repo, "assignableUsers") ?? break
+                after = next
+            }
         }
         _ => fail refused("GitHub has no such list.")
     }
