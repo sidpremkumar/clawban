@@ -229,7 +229,7 @@ test "each board is as far to the side as it was left, also after a restart, and
     r.hear(.Front { is: true })
     assert r.a.window.rests == rests
     let left = std.json.encode(r.a.window.left)
-    r.a.window.side.on = .Board(number(2))
+    r.hear(.Side { what: .Go(.Board(number(2))) })
     r.shows(long_board(2))
     assert r.across() == 0.0
     // The next start of the app.
@@ -248,7 +248,11 @@ priv fn Rig.chooses_last(mut r: Rig, at: board.Slot) -> str needs { std.test.Ass
     for ask in shell.App.asks(mut r.a) {
         if ask is .Menu { menu, .. } {
             let lines = menu.lines().trim().split("\n")
-            if shell.sent_by(menu, lines.len().to_i64() - 1) is .Some(msg) { r.hear(msg.clone()) } else { return "nothing is sent" }
+            if shell.sent_by(menu, lines.len().to_i64() - 1) is .Some(msg) {
+                // As the window does it, so that the keyboard goes where it is sent.
+                r.w.dispatch_with(mut r.a, msg.clone(), shown, heard)
+                r.hear(.Front { is: true })
+            } else { return "nothing is sent" }
             return lines[lines.len() - 1].split("\t")[3].clone()
         }
     }

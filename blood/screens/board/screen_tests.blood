@@ -178,12 +178,12 @@ test "names, priorities, colours and places are commands" {
     let todo = id<base.of.Column>(11).text()
     assert r.picks(21, .Rank { to: .High }) == [Out.Do { n: 1, command: .Card(.Edit { card: id(21), edits: [.Priority(2)] }) }]
     assert r.picks(21, .Delete) == [Out.Go(.Delete(id(21)))]
-    assert r.picks(21, .Press { what: .Start }) == [Out.Do { n: 3, command: .Agent(.Start { card: id(21), how: FREELY }) }]
+    assert r.picks(21, .Press { what: .Start }) == [Out.Do { n: 2, command: .Agent(.Start { card: id(21), how: FREELY }) }]
     assert r.picks(21, .Press { what: .Answer }) == [Out.Go(.Chat(id(21)))] && r.picks(21, .Press { what: .OpenApp }) == [Out.Go(.App(id(21)))]
-    assert r.does(.Board(.Picked { id: todo.clone(), what: .Collapse { is: true } })) == [Out.Do { n: 4, command: .Board(.EditColumn { board: id(1), column: id(11), edit: .Collapsed(true) }) }]
-    assert r.does(.Board(.Picked { id: todo.clone(), what: .Paint { to: kit.parse_hex("#FF0000") ?? kit.white(0.0) } })) == [Out.Do { n: 5, command: .Board(.EditColumn { board: id(1), column: id(11), edit: .Color(.Some("#FF0000")) }) }]
+    assert r.does(.Board(.Picked { id: todo.clone(), what: .Collapse { is: true } })) == [Out.Do { n: 3, command: .Board(.EditColumn { board: id(1), column: id(11), edit: .Collapsed(true) }) }]
+    assert r.does(.Board(.Picked { id: todo.clone(), what: .Paint { to: kit.parse_hex("#FF0000") ?? kit.white(0.0) } })) == [Out.Do { n: 4, command: .Board(.EditColumn { board: id(1), column: id(11), edit: .Color(.Some("#FF0000")) }) }]
     let moved = r.does(.Board(.Picked { id: todo, what: .Right }))
-    assert moved[0] == Out.Do { n: 6, command: .Board(.MoveColumn { board: id(1), column: id(11), before: .Some(id(13)) }) }
+    assert moved[0] == Out.Do { n: 5, command: .Board(.MoveColumn { board: id(1), column: id(11), before: .Some(id(13)) }) }
 }
 
 test "a card out of sight is shown: the filter ends, the mission's too, and Done opens" {

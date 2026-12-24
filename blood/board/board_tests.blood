@@ -1517,3 +1517,19 @@ test "a board goes as far to the side as it was, once it is laid out and as far 
     assert new.show_card("a0", mut ui.Cmds.new<In>()) && new.goes is .None
     for bad in [0.0f32, -3.0] { new.go_across(bad); assert new.goes is .None }
 }
+
+test "the two buttons in a card's corner are no wider than they look, and beside them the card is taken as before" {
+    let r = rig(cols([3]))
+    let c = r.a.b.card_id(Slot { col: 0, ix: 1 })
+    let (at, both) = (r.card(0, 1), r.rect(c.child("tools").child("both")))
+    std.test.assert_eq("${both.w} of ${at.w}, meant to be about $TOOLS", both.w > 40.0 && both.w <= TOOLS + 8.0 && both.x + both.w <= at.x + at.w, true)
+    for x in [at.x + 5.0, at.x + at.w / 2.0, both.x - 3.0] {
+        let r = rig(cols([3]))
+        r.down(x, both.y + both.h / 2.0)
+        assert r.a.b.drag is .Pressed { .. }
+        r.input(.Up { x, y: both.y + both.h / 2.0 })
+        assert r.outs() == [Out.Opened { card: "a1" }]
+    }
+    // The dot in a column's header takes no more room than it did.
+    assert r.rect(r.a.b.header_id(0).child("colour")).w < 16.0
+}
