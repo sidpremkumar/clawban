@@ -53,13 +53,20 @@ pub fn carry_out(errands: Vec<Errand>) -> Vec<(u64, outside.Failed)> needs { Rea
         if is_apart && settles { errand.by_user = false }
         let more: data.Answer = data.Answer { made: [], notes: [] }
         let came: Result<(), outside.Failed> = done(errand, mut more)?
+        // What was typed can be a secret, and whoever failed may have quoted it.
+        if errand.command is .Agent(.Answer { text: .Some(_), .. }) && came is .Err(why) { came = .Err(outside.Failed { fault: why.fault, why: why.why.clone(), quoted: "" }) }
         let no_t3: bool = if came is .Err(why) { settles && why.fault == .NotReady } else { false }
         is_apart = is_apart || no_t3
         if looked_at(errands[i].command) is .Some(topic) && (came.is_ok() || (came is .Err(why) && may_have_happened(why))) { Chairs.acted(topic) }
         if !errands[i].change.is_empty() {
-            // That it is a dry run is in the answer already. What would be on GitHub is all there is to an act there, so that one hears no.
+            // That it is a dry run is in the answer already. Some do nothing but what is outside, so to the user those are refused.
+            let dry: str = match errands[i].command {
+                .Pull(_) => "This is a dry run, so nothing was sent to GitHub."
+                .Agent(.Unsend { .. } | .Push { .. } | .Answer { .. } | .Stop { .. } | .Show { .. } | .SetModel { .. } | .Rename { .. }) if errands[i].by_user => "This is a dry run, so nothing was sent to the agent."
+                _ => ""
+            }
             let reply: data.Reply = match came {
-                .Err(why) if why.fault == .DryRun && errands[i].command is .Pull(_) => .Refused(data.Refused { why: "This is a dry run, so nothing was sent to GitHub." })
+                .Err(why) if why.fault == .DryRun && dry != "" => .Refused(data.Refused { why: dry })
                 .Err(why) if why.fault != .DryRun => .Refused(refusal(why))
                 _ => .Did(more)
             }

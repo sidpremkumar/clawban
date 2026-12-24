@@ -166,6 +166,44 @@ priv fn asks_and_goes(path: str, ask: data.Ask) needs { std.sys.Unix, std.sys.Ne
     }
 }
 
+/// Asks a whole engine for these, one after the other, after `cut` was asked by a caller whose connection broke. It gives what each heard, what was
+/// asked outside, the boards at its end, and all that it wrote down
+/// or says in Health.
+priv fn goes_through(move known: outside.Known, cut: data.Ask, asks: Vec<data.Ask>, sets: |mut Owner|) -> (Vec<str>, Vec<str>, json.Kept<data.Workspace>, str) needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.tasks.Tasks } fails { std.sys.IoError, std.json.Bad, data.Refused } {
+    let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(move known)
+    defer Shared.release_mutex<outside.Known>(move state)
+    let works: Works = Works.open()
+    defer works.release()
+    provide { rules.Rules, NoMissions, Syncs, Plain, OnThisMac, Ahead, From(.Some(.App)), InWorks(works.todo, works.bell), NoBearers, outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), outside.FakeGrafana(state), Passed(state), Shows(state), Offline, NoFiles, NoPocket } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+        defer std.sys.Net.close_quiet(move listener)
+        let b: Bench = bench(dir.path(), listener)?
+        sets(mut b.server.owner)
+        let desk: Desk = Desk.open(mut b.hub)?
+        defer desk.release()
+        let replies: Vec<data.Reply> = provide { Inside(desk.door, desk.bell), InChairs(desk.door, desk.bell), InPosts(desk.door, desk.bell), InLates(desk.door, desk.bell), InJobs(works.todo, works.rings, works.bell), SetsNothing, Notes(state) } {
+            scope {
+                let path: str = b.path.clone()
+                let workers = fork { work_off(Homes { home: "/h" }) }
+                let app = fork {
+                    let _ = try asks_and_goes(path, cut)
+                    (try waits_for(path, asks)).ok() ?? []
+                }
+                let _ = (try b.server.serve(mut b.hub, listener, desk)).is_ok()
+                desk.close()
+                works.close()
+                std.tasks.Task.join_ok(move workers)
+                std.tasks.Task.join_ok(move app)
+            }
+        }
+        let said: Vec<str> = [match r { .Refused(why) => "${if why.may_have_happened { "may be" } else { "no" }}: ${why.why}${why.quoted}", .Did(_) => "done", _ => "?" } for r in replies]
+        let kept: str = std.sys.Fs.read_text(dir.join(FILE)?)?
+        (said, Shared.with_mutex(state) { mut k => k.asked.clone() }, b.server.owner.boards.clone(), "${std.text.join(b.server.owner.undone.map({ t => t.text.clone() }), "\n")}\n$kept")
+    }
+}
+
 test "what the user does on GitHub is answered only when GitHub has it, and is asked of GitHub once whatever becomes of it" {
     let known: outside.Known = outside.Known {}
     let acts: Vec<data.PullAct> = [
@@ -180,40 +218,60 @@ test "what the user does on GitHub is answered only when GitHub has it, and is a
         known.fails.push(("github.act $PULL/lost$i ", outside.Failed { fault: .TimedOut, why: "It didn't work." }))
         for name in ["lost$i", "did$i", "did$i"] { asks.push(data.Ask { change: name.clone(), by: .User, command: .Pull(.Act { pull: "$PULL/$name", act: acts[i].clone() }) }) }
     }
-    let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(move known)
-    defer Shared.release_mutex<outside.Known>(move state)
-    let works: Works = Works.open()
-    defer works.release()
-    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, Plain, OnThisMac, Ahead, From(.Some(.App)), InWorks(works.todo, works.bell), NoBearers, std.tasks.PoolTasks, outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), outside.FakeGrafana(state), Passed(state), Shows(state), Offline, NoFiles, NoPocket } {
-        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
-        defer std.sys.Net.close_quiet(move listener)
-        let b: Bench = bench(dir.path(), listener)?
-        let desk: Desk = Desk.open(mut b.hub)?
-        defer desk.release()
-        let replies: Vec<data.Reply> = provide { Inside(desk.door, desk.bell), InChairs(desk.door, desk.bell), InPosts(desk.door, desk.bell), InLates(desk.door, desk.bell), InJobs(works.todo, works.rings, works.bell), SetsNothing, Notes(state) } {
-            scope {
-                let path: str = b.path.clone()
-                let workers = fork { work_off(Homes { home: "/h" }) }
-                let app = fork {
-                    let _ = try asks_and_goes(path, asks[5])
-                    (try waits_for(path, asks)).ok() ?? []
-                }
-                let _ = (try b.server.serve(mut b.hub, listener, desk)).is_ok()
-                desk.close()
-                works.close()
-                std.tasks.Task.join_ok(move workers)
-                std.tasks.Task.join_ok(move app)
+    let (said, asked, _, _) = provide { std.sys.Host, std.tasks.PoolTasks } { goes_through(known, asks[5], asks, { mut _ => })? }
+    let want: Vec<str> = ["no: It didn't work.", "may be: It didn't work.", "no: This is a dry run, so nothing was sent to GitHub.", "done", "done", "done"]
+    for _ in acts { for one in ["may be: It didn't work.", "done", "done"] { want.push(one.clone()) } }
+    assert said == want
+    for ask in asks { assert asked.filter({ a => a.starts_with("github.act $PULL/${ask.change} ") }).len() == 1 }
+}
+
+test "whoever stops, answers or changes an agent hears what its app made of it, and its app is asked once" {
+    let known: outside.Known = outside.Known {}
+    let asks: Vec<data.Ask> = []
+    for i in 0..7u64 {
+        for (name, fault) in [("no", outside.Fault.Refused), ("late", .TimedOut), ("dry", .DryRun)] { known.fails.push(("agents.act $name$i ", outside.Failed { fault, why: "It didn't work." })) }
+        for name in ["no$i", "late$i", "dry$i", "did$i", "did$i"] {
+            let thread: base.TextId<base.of.Thread> = thread_id(name)
+            let what: data.AgentCommand = match i {
+                0 => .Unsend { thread, message: "m" }
+                1 => .Push { thread, message: "m", deliver: .Steer }
+                2 => .Answer { thread, request: "r", picked: ["Yes"], text: .None }
+                3 => .Stop { thread }
+                4 => .Show { thread }
+                5 => .SetModel { thread, model: data.T3Model { model: "m", provider: "p" } }
+                _ => .Rename { thread, title: .Some("Water") }
             }
+            asks.push(data.Ask { change: name.clone(), by: .User, command: .Agent(move what) })
         }
-        let said: Vec<str> = [match r { .Refused(why) => "${if why.may_have_happened { "may be" } else { "no" }}: ${why.why}", .Did(_) => "done", _ => "?" } for r in replies]
-        let want: Vec<str> = ["no: It didn't work.", "may be: It didn't work.", "no: This is a dry run, so nothing was sent to GitHub.", "done", "done", "done"]
-        for _ in acts { for one in ["may be: It didn't work.", "done", "done"] { want.push(one.clone()) } }
-        assert said == want
-        let sent: Vec<str> = Shared.with_mutex(state) { mut k => k.asked.filter({ a => a.starts_with("github.act ") }) }
-        for ask in asks { assert sent.filter({ a => a.starts_with("github.act $PULL/${ask.change} ") }).len() == 1 }
     }
+    // The agent of a card: its app doesn't settle it, so the card doesn't say so either. T3 Code has nothing to do with it that it leaves its card.
+    known.fails.push(("agents.act t ", outside.Failed { fault: .Refused, why: "It didn't work." }))
+    for (name, what) in [("settle", data.AgentCommand.Settle { card: FIRST, settled: true, remove_worktree: false }), ("detach", .Detach { card: FIRST })] { asks.push(data.Ask { change: name.clone(), by: .User, command: .Agent(what.clone()) }) }
+    let agent: Option<json.Kept<data.Agent>> = if with_agent(false)? is .Everything(boards) { boards.cards[0].value.agent.clone() } else { .None }
+    let (said, asked, boards, _) = provide { std.sys.Host, std.tasks.PoolTasks } { goes_through(known, asks[3], asks, { mut o => o.boards.value.cards[0].value.agent = agent.clone() })? }
+    let want: Vec<str> = []
+    for _ in 0..7u64 { for one in ["no: It didn't work.", "may be: It didn't work.", "no: This is a dry run, so nothing was sent to the agent.", "done", "done"] { want.push(one.clone()) } }
+    want.push("no: It didn't work.")
+    want.push("done")
+    assert said == want
+    for ask in asks[..35] { assert asked.filter({ a => a.starts_with("agents.act ${ask.change} ") }).len() == 1 }
+    assert asked.filter({ a => a.starts_with("agents.act t ") }).len() == 1 && boards.value.cards[0].value.agent.is_none()
+}
+
+test "a secret answer whose end nobody knows goes out once, and nothing that is kept or said about it holds what was typed" {
+    let secret: str = "made-up-secret"
+    let known: outside.Known = outside.Known {}
+    let asks: Vec<data.Ask> = []
+    // The agent's app quotes what it was given. The one that nobody knows of is asked for once more by the same name.
+    for (name, fault) in [("no", outside.Fault.Refused), ("late", .TimedOut), ("late", .TimedOut), ("cut", .TimedOut)] {
+        let thread: base.TextId<base.of.Thread> = thread_id(name)
+        known.fails.push(("agents.act $name ", outside.Failed { fault, why: "It didn't work.", quoted: "bad answer: $secret" }))
+        asks.push(data.Ask { change: name.clone(), by: .User, command: .Agent(.Answer { thread, request: "r", picked: [], text: .Some(secret.clone()) }) })
+    }
+    let (said, asked, boards, kept) = provide { std.sys.Host, std.tasks.PoolTasks } { goes_through(known, asks[3], asks, { mut _ => })? }
+    assert said == ["no: It didn't work.", "may be: It didn't work.", "may be: It didn't work.", "may be: It didn't work."]
+    for name in ["no", "late", "cut"] { assert asked.filter({ a => a.starts_with("agents.act $name ") }).len() == 1 }
+    assert kept.contains("It didn't work.") && kept.contains("\"late\"") && !kept.contains(secret) && !std.json.encode(boards).contains(secret)
 }
 
 test "when the time for it runs out, whoever waits hears so, and nothing else is held up by it" {

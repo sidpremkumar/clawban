@@ -76,7 +76,7 @@ fn Window.mission_went(mut w: Window, n: u64, how: Ended) -> bool {
     let .Some((_, mission)) = w.missions.asked.try_remove(i) else { return false }
     let why = match how {
         .Did(_) => ""
-        .Refused(why) => if why.quoted == "" { why.why.clone() } else { "${why.why} ${why.quoted}" }
+        .Refused(why) => if why.quoted == "" { why.words() } else { "${why.words()} ${why.quoted}" }
         .Gone(gone) => { let said = no_answer(gone); "${said.title} ${said.detail}" }
     }
     w.missions.screen.answered(mission, why)

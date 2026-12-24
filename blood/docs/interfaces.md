@@ -415,8 +415,9 @@ A `workspace.json` of an older schema than 3 is refused in the same way.
 
 What a command starts outside, such as an agent or an issue in Linear, comes after the save. How that ended is a command of
 its own, `by: .Clawban`. So nothing outside is started twice, and a crash between the two is seen by the watchers.
-What has to tell the caller how it went answers only when it is done or surely isn't: `Command.takes_long` names those commands, such as a
-start, a message and a board that needs something from outside. A message says in `notes` what became of the turn that ran, and isn't taken
+What has to tell the caller how it went answers only when it is done or surely isn't: `Command.takes_long` names those commands:
+what T3 Code, Rex or GitHub is asked to do for the user or an agent, such as a start, a message, an answer or a stop, and a board that needs
+something from outside. Whatever fails after its answer is told in Health. A message says in `notes` what became of the turn that ran, and isn't taken
 from a tool while the agent asks the user something. `CreateTicket` is done with its save: the sync with Linear makes the ticket, and the
 card shows it.
 

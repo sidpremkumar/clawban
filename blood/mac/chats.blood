@@ -7,7 +7,7 @@ priv const MOST: u32 = 100
 
 /// What waits for the engine's answer: what was done with `id` of the chat `key`.
 priv struct Asked { n: u64, key: str, id: str, what: Did, pictures: Vec<str> = [] }
-@derive(Copy, Eq) priv enum Did { Sent, Answered, Queued }
+@derive(Copy, Eq) priv enum Did { Sent, Answered, Queued, Stopped }
 
 pub struct Chats {
     screen: chat.Screen
@@ -155,6 +155,7 @@ fn Chats.ended(mut c: Chats, n: u64, how: Ended) -> bool {
     match what {
         .Answered => c.screen.answer_went(key, id, went is .Did)
         .Queued => c.screen.queue_went(key, id, went)
+        .Stopped => c.screen.stop_went(key)
         .Sent => match went { .Did => { c.screen.taken(key, id); c.screen.received(pictures) }, .Unsure => c.screen.unsure(key, id), .Not => c.screen.not_sent(key, id) }
     }
     true
@@ -193,7 +194,10 @@ fn Window.heed_chat(mut w: Window, move outs: Vec<chat.Out>) {
                 w.act(.Agent(match what { .TakeBack => .Unsend { thread, message }, .Steer => .Push { thread, message, deliver: .Steer }, .Now => .Push { thread, message, deliver: .Interrupt } }))
                 w.chats.asked.push(Asked { n: w.count, key, id: item, what: .Queued })
             }
-            .Stop { chat: key } => w.act(.Agent(.Stop { thread: thread_of(key) }))
+            .Stop { chat: key } => {
+                w.act(.Agent(.Stop { thread: thread_of(key) }))
+                w.chats.asked.push(Asked { n: w.count, key, id: "", what: .Stopped })
+            }
             .Older { chat: key } => {
                 let .Some(at) = w.chats.screen.talk_of(key) else { continue }
                 if w.chats.thread == .Some(thread_of(key)) { w.chats.before = w.chats.screen.talks[at].oldest() }

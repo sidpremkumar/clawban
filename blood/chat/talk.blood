@@ -11,6 +11,8 @@ pub struct Talk {
     /// Something else for the line over the box, such as "Interrupted".
     pub note: str = ""
     pub running: bool = false
+    /// The user stops it, and nobody said yet how that went.
+    stopping: bool = false
     /// Its first page is still to come, so nobody knows yet whether there is anything in it.
     pub opening: bool = false
     /// There is more above that isn't loaded; `Out.Older` asks for it.
@@ -352,6 +354,9 @@ fn Talk.lay_near(mut c: Talk, room: Room, t: kit.Theme, index: kit.text.LinkInde
 fn Talk.near_of(c: Talk, r: Row) -> Option<u64> { c.near.view_of().find_index({ n => n.row.seq == r.seq && n.row.part == r.part }) }
 
 fn Talk.sendable(c: Talk) -> bool { !c.draft.is_empty() }
+
+/// Whether Stop was pressed and nobody said yet how that went.
+pub fn Talk.is_stopping(c: Talk) -> bool { c.stopping }
 
 /// The question that waits for the user: the newest, whatever came after it.
 fn Talk.waiting(c: Talk) -> Option<u64> { if c.asked is .Some(seq) { .Some(seq - c.first) } else { .None } }
