@@ -55,6 +55,23 @@ test "each no of Hex's is said, and one cancel goes out when nobody can tell whe
     }
 }
 
+test "a stop that Hex refuses ends in one cancel if the recording is ours, and else Hex is left alone" {
+    let cases: Vec<(outside.Ran, bool)> = [
+        (no("busy"), true), (no("not-ready"), true), (no("a-new-word", 9), true), (ran("what?"), true)
+        // Nothing records any more.
+        (no("not-running", 3), false), (no("no-speech", 4), false), (no("discarded", 4), false)
+    ]
+    for (answer, cancels) in cases {
+        // The engine ends afterwards, and has nothing left to give up.
+        let (came, asked) = hears([.Start, .Stop], [ran(DONE), answer.clone(), ran(DONE)], true)
+        std.test.assert_eq(answer.output, asked.len(), if cancels { 3 } else { 2 })
+        assert came[1] != "" && asked[..2] == [START, STOP] && (!cancels || asked[2] == CANCEL)
+    }
+    // The user dictates somewhere else: nothing here began it, or Hex said no when it was to begin.
+    assert hears([.Stop], [no("busy")], true).1 == [STOP]
+    assert hears([.Start, .Stop], [no("busy"), no("busy")], true).1 == [START, STOP]
+}
+
 layer NeverAnswers(asked: Shared<std.sync.Mutex<Vec<str>>>): outside.Programs {
     fn find(tool: str) -> Option<str> { .None }
     fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } {
