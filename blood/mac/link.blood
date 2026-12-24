@@ -9,6 +9,8 @@ pub enum Came {
     /// None is, and why. With `gave_up` only `Link.again` starts one.
     Apart { why: data.Refused, gave_up: bool }
     Page { it: data.Held }
+    /// The page that `Link.fresh` asked for by this number, or `.None` when it can't be read.
+    Fresh { n: u64, it: Option<data.Held> }
     /// The engine refused it. What was there of it before stays right until something else comes.
     Unread { it: data.Unread }
     /// How the command `n` ended. Nothing asks for it a second time after this.
@@ -19,7 +21,7 @@ pub enum Came {
 
 pub enum Ended { Did(data.Answer), Refused(data.Refused), Gone(data.Gone) }
 
-priv enum Need { News(data.News), Shown(Vec<data.Read>) }
+priv enum Need { News(data.News), Shown(Vec<data.Read>), Fresh(u64, data.Read) }
 
 /// `hides`: the command has a secret in it, so nothing from outside about it is shown.
 priv struct Order { n: u64, ask: data.Ask, hides: bool }
@@ -73,6 +75,9 @@ pub fn Link.new() -> Link {
 
 /// The pages on screen from now on.
 pub fn Link.show(l: Link, reads: Vec<data.Read>) { let _ = l.wants.send(.Shown(reads.clone())) }
+
+/// Has a page on screen read once more from now on. It comes back in `Came.Fresh`, also when it says the same.
+pub fn Link.fresh(l: Link, n: u64, what: data.Read) { let _ = l.wants.send(.Fresh(n, what.clone())) }
 
 /// Passes on what the user did. `n`, which the window counts, comes back in `Came.Ended`. `hides` is for a secret that the command
 /// itself doesn't show, such as an answer to somebody who asked for one. A key is hidden whatever it says.
@@ -188,14 +193,22 @@ fn read_pages(wants: std.sync.Channel<Need>, came: std.sync.Channel<Came>) needs
     let refused: Vec<data.Unread> = []
     loop {
         let need: Need = wants.recv() catch { std.sync.ChannelClosed { .. } => return }
+        let fresh: Vec<(u64, data.Read)> = []
         // All that waits, so that ten events read a page once.
         loop {
-            match need { .News(news) => pages.heard(news), .Shown(reads) => shown = reads.clone() }
+            match need {
+                .News(news) => pages.heard(news)
+                .Shown(reads) => shown = reads.clone()
+                .Fresh(n, what) => {
+                    pages.again(what)
+                    fresh.push((n, what.clone()))
+                }
+            }
             let .Ok(next) = wants.try_recv() else { break }
             need = move next
         }
         // Without an engine it stays old, and the next one's first news has all of it read again.
-        let _ = (try pages.refresh(shown)).is_ok()
+        let is_read = (try pages.refresh(shown)).is_ok()
         let last = told
         for h in pages.held {
             if h.revision <= told { continue }
@@ -205,6 +218,10 @@ fn read_pages(wants: std.sync.Channel<Need>, came: std.sync.Channel<Came>) needs
         told = last
         for u in pages.unread { if !refused.contains(u) { tell(came, .Unread { it: u.clone() }) } }
         refused = pages.unread.clone()
+        for (n, what) in fresh {
+            let at: Option<u64> = if is_read && !refused.any({ u => u.read == what }) { pages.find(what) } else { .None }
+            tell(came, .Fresh { n, it: if at is .Some(i) { .Some(pages.held[i].clone()) } else { .None } })
+        }
     }
 }
 

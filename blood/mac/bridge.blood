@@ -50,7 +50,7 @@ fn Window.heed_bridge(mut w: Window) -> str {
                     .Mission { board, mission } => w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, mission)))
                     .App { .. } => later = "Opening the agent's app"
                     // An agent named the page, so nothing but a web address counts, not even a place in Clawban.
-                    .Page { url } | .Pull { url } => if base.is_web(url) { w.press_link(url) }
+                    .Page { url } | .Pull { url } => w.open_web(url)
                 }
             }
             .Keep => {

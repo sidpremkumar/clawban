@@ -133,6 +133,26 @@ test "an engine that dies is started again, and what is on screen is read anew" 
     }
 }
 
+test "a page asked for once more comes back though it says the same, and it is said when there is none" {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
+        let held = with_link(Far {}) { l, _ =>
+            let ok: Vec<bool> = []
+            l.show([.Boards])
+            // The engine may be there before the page or after it.
+            let (one, two) = (next(l), next(l))
+            ok.push(boards_of(one) == "Garden" || boards_of(two) == "Garden")
+            l.fresh(3, .Boards)
+            ok.push(next(l) is .Some(.Fresh { n: 3, it: .Some(held) }) && held.page is .Boards(_))
+            l.show([.Boards, .Bridge])
+            ok.push(next(l) is .Some(.Unread { .. }))
+            l.fresh(4, .Bridge)
+            ok.push(next(l) is .Some(.Fresh { n: 4, it: .None }))
+            ok
+        }
+        assert !held.contains(false)
+    }
+}
+
 test "without an engine nothing is tried until the user asks" {
     provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
         let held = with_link(Far { is_up: false, can_start: false }) { l, state =>
