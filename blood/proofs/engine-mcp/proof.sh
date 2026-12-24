@@ -3,7 +3,7 @@
 # Usage: ./proof.sh [--built]
 set -euo pipefail
 cd "$(dirname "$0")"
-export PATH="$HOME/.blood/bin:$PATH" BLOOD_TOOLCHAIN=0.0.20
+export PATH="$HOME/.blood/bin:$PATH"
 [[ "$(blood --version)" == "blood 0.0.20 "* ]] || { echo "proof: this needs blood 0.0.20" >&2; exit 1; }
 why="$(../../scripts/facts.py busy measurement)" || { echo "proof: $why" >&2; exit 1; }
 out="$(mktemp -d)" && [ -n "$out" ]
@@ -13,7 +13,7 @@ if [ "${1:-}" != --built ]; then
     blood build proof.server.main --release -o clawban-mcp-server
     # The MCP trial's bridge as it is, built from a copy so that its folder stays untouched.
     cp -R ../../spikes/mcp/{package.blood,package.lock,src} "$out"
-    echo 'Workspace { members: ["."] }' >"$out/workspace.blood"
+    echo 'Workspace { members: ["."], toolchain: "0.0.20" }' >"$out/workspace.blood"
     (cd "$out" && blood build --release -o bridge) && mv "$out/bridge" .
 fi
 failed=0

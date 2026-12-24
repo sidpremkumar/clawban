@@ -3,7 +3,7 @@
 # Blood's Metal renderer comes from the released `ui` package in Blood's cache. Nothing of it is copied.
 set -euo pipefail
 cd "$(dirname "$0")"
-export PATH="$HOME/.blood/bin:$PATH" BLOOD_TOOLCHAIN=0.0.20
+export PATH="$HOME/.blood/bin:$PATH"
 # A release build or a simulator would spoil a measurement on this Mac, or the Rust check.
 ../../scripts/facts.py busy >&2
 
