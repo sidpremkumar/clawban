@@ -41,9 +41,11 @@ fn Window.update_heard(mut w: Window, it: UpdateIn) {
 fn updates_begin(is_played: bool) -> UpdateIn needs { update.Sparkle } { .Began(if is_played { update.Updates {} } else { update.started() }) }
 
 /// From the menu bar. Settings open for it: they say how far it is.
-fn Window.update_from_menu(mut w: Window, is_restart: bool) {
-    w.prefs.to = .Some("updates")
-    w.look_for_update(is_restart)
+fn Mac.update_from_menu(mut a: Mac, it: Command) {
+    // Getting Started has the track's switch in it, and stays.
+    if it is .SwitchUpdateTrack && a.window.tour.is_open() { return a.window.switch_track() }
+    a.window.prefs.to = .Some("updates")
+    if it is .SwitchUpdateTrack { a.window.switch_track() } else { a.window.look_for_update(it is .InstallUpdate) }
 }
 
 /// The user's wish. Only `is_restart` gets one in.

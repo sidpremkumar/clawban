@@ -4,11 +4,9 @@
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
 export PATH="$PATH:$HOME/.blood/bin"
-if [ "${1:-}" = --built ]; then shift; else
-    if ! why="$(scripts/facts.py busy)"; then echo "FAIL  busy: $why"; exit 1; fi
-    mkdir -p build/db
-    for what in rounds trial; do nice blood --db build/db/build build "engine.$what.main" -o "build/engine-$what" || exit 1; done
-fi
+built=""
+if [ "${1:-}" = --built ]; then built=--built; shift; elif ! why="$(scripts/facts.py busy)"; then echo "FAIL  busy: $why"; exit 1; fi
+scripts/facts.py build $built engine.rounds:engine-rounds engine.trial:engine-trial || exit 1
 BUILT="$PWD/build"
 # Not in TMPDIR: macOS takes no path to a socket longer than 103 letters.
 export TMP; TMP="$(mktemp -d /tmp/clawban-engine.XXXXXX)" && [ -n "$TMP" ] || exit 1
@@ -43,8 +41,8 @@ done
 ENGINE="$TMP/link/clawban-engine" CLAWBAN_HOME="$TMP/linked" check "started by a link, the engine still knows its own app" "$APP" kill 1
 ENGINE="$TMP/link/clawban-engine" WHY="take that from this program" check "and not the one beside the link" no "$TMP/link/clawban" kill 1
 check "what a program was started with is closed" "$APP" begins 99</dev/null
-# How it begins, refuses and ends, and that it quits at once while somebody outside doesn't answer.
-scripts/engine/trial/check.py --built || failed=1
+# How it begins, refuses and ends, and that it quits at once while somebody outside doesn't answer. And whom it listens to, by who signed them.
+for one in scripts/engine/trial/check.py scripts/pack/signed.sh; do "$one" --built || failed=1; done
 # The way back to the older Clawban. Last, so that check.sh shows it when it couldn't run.
 scripts/engine/trial/back.py --built || failed=1
 exit $failed

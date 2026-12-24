@@ -32,6 +32,8 @@ silent() { plutil -replace SUAllowsAutomaticUpdates -bool true Info.plist && sea
 finds "SUAllowsAutomaticUpdates is True" silent
 unsigned_feed() { plutil -remove SURequireSignedFeed Info.plist && seal; }
 finds "SURequireSignedFeed is None" unsigned_feed
+some_day() { plutil -remove SUSignedFeedFailureExpirationInterval Info.plist && seal; }
+finds "SUSignedFeedFailureExpirationInterval is None" some_day
 half() { plutil -insert SUFeedURL -string https://example.com/feed Info.plist && seal; }
 finds "it has only some of SUFeedURL" half
 fed() { for pair in SUFeedURL=https://example.com/a ClawbanBetaFeedURL=https://example.com/b SUPublicEDKey=made-up "ClawbanUpdateRequirement=$1"; do plutil -insert "${pair%%=*}" -string "${pair#*=}" Info.plist || return 1; done; seal; }

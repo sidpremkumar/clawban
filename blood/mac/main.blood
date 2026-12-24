@@ -206,6 +206,8 @@ fn Mac.on_panel(mut a: Mac, what: screens.captain.In, mut cmds: ui.Cmds<Msg>) {
 }
 
 fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
+    // The menu bar is there without the window too, and what it does shows only there.
+    if !a.open || !a.window.is_seen { a.come() }
     if !it.keeps_prefs() {
         a.leave_prefs(mut cmds)
         // What is opened now would be under a sheet with changes in it.
@@ -234,8 +236,7 @@ fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
         .PullRequests => return a.show_pulls(mut cmds)
         .ToggleShippingYard => return a.window.turn_yard()
         .SyncLinear => return a.sync(mut cmds)
-        .CheckForUpdates | .InstallUpdate => return a.window.update_from_menu(it is .InstallUpdate)
-        .SwitchUpdateTrack => return a.window.switch_track()
+        .CheckForUpdates | .InstallUpdate | .SwitchUpdateTrack => return a.update_from_menu(it)
         .NewTask => return a.make(false, "", mut cmds)
         .NewBoard => return a.make(true, "", mut cmds)
         .FindAgent => return a.find_agent(mut cmds)
