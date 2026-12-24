@@ -23,6 +23,8 @@ pub enum In {
     Across { what: kit.ScrollIn }, Lane { col: u64, what: kit.ScrollIn }, Body { what: kit.ScrollIn }
     /// Time for replies to come in. The host asks the engine for news at every event.
     Look
+    /// The message board over Captain or not, and whom to write to there.
+    Wall { on: bool }, Reader { key: str }
     /// The canvas over everything or not, what is pressed in its place, and a copy of it for another app.
     Over { on: bool }, Canvas { what: screens.page.In }, Share
     Sheet { which: Option<Sheet> }, Found { what: kit.ScrollIn }, Search { what: kit.FieldIn }, Pick { board: base.Id<base.of.Board> }
@@ -72,6 +74,8 @@ pub struct Phone {
     has_canvas: Option<(data.Read, u64)> = .None
     /// The canvas lies over everything.
     pub is_over: bool = false
+    /// The message board is open, and that is the key of whom its box is for.
+    pub wall: Option<str> = .None
     pub sheet: Option<Sheet> = .None
     /// What is searched for in the sheet with the boards, and how far a sheet is scrolled.
     search: ui.TextField = ui.TextField {}
@@ -132,9 +136,10 @@ pub fn Phone.new(at: ui.Id) -> Phone {
     let main = main_id(at)
     let (bridge, crew) = (screens.bridge.Bridge.new(main.child("inbox").child("all"), PAGE_SLOT), screens.missions.Screen.new(captain_id(at).child("missions").child("all"), at.child("asks").child("over")))
     bridge.pages.dress(palette(), 1.0)
-    let p = Phone { at, t: theme(1.0), low: theme(1.0), small: theme(1.0), tray: screens.inbox.Inbox.new(captain_id(at).child("no tab"), tray_id(at), SLOT_BOARD, TRAY_SLOT), bridge, crew, talk: talk_of(at), asks: kit.Scroll.new([GUESS]), drawn: screens.page.Holder.new(SLOT_CANVAS), found: kit.Scroll.new([GUESS]), pages: data.Pages.new(), across: kit.Scroll.new([], .Across), body: kit.Scroll.new([]) }
+    let p = Phone { at, t: theme(1.0), low: theme(1.0), small: theme(1.0), tray: screens.inbox.Inbox.new(main_id(at).child("wall").child("list").child("all"), tray_id(at), SLOT_BOARD, TRAY_SLOT), bridge, crew, talk: talk_of(at), asks: kit.Scroll.new([GUESS]), drawn: screens.page.Holder.new(SLOT_CANVAS), found: kit.Scroll.new([GUESS]), pages: data.Pages.new(), across: kit.Scroll.new([], .Across), body: kit.Scroll.new([]) }
     p.drawn.dress(palette(), 1.0)
     p.tray.pages.dress(palette(), 1.0)
+    p.tray.is_crew_alone = true
     p
 }
 
@@ -220,11 +225,17 @@ priv fn Phone.is_answered(p: Phone, command: data.Command) -> bool {
                 if held.page is .Card(page) && page.row.thread == .Some(thread.clone()) { return !page.requests.any({ r => r.id == request }) }
                 if held.page is .Chat(page) && page.thread.id == thread { return !page.requests.any({ r => r.id == request }) }
             }
+            .Mission(.Answer { mission, question, .. }) => if held.page is .Missions(page) {
+                for row in page.missions { if row.mission.id == mission { return !row.mission.questions.any({ q => q.value.id == question }) } }
+            }
             _ => return false
         }
     }
     false
 }
+
+/// Whether it answers something that is asked once, on whichever screen that was pressed.
+priv fn is_answer(command: data.Command) -> bool { command is .Agent(.Answer { .. }) | .Mission(.Answer { .. }) | .Inbox(.Answer { .. }) | .Inbox(.Dismiss { .. }) | .Inbox(.Discuss { .. }) }
 
 /// Why something wasn't done, and whether it may have been all the same: then the user looks before they do it again.
 priv fn failed(why: str, unsure: bool, was_message: bool) -> str {
@@ -258,13 +269,13 @@ pub fn Phone.turn(mut p: Phone, now: base.Moment) -> bool needs { data.Engine } 
     p.show_tray()
     let asked = std.mem.take(mut p.todo)
     // What waits may have been answered elsewhere. Then nothing is sent, and the user hears so also once it is off the screen.
-    let answers: Vec<data.Command> = [one.0.clone() for one in asked if one.1 is .Tray { .. } | .Bridge { .. } | .Talk { .. }]
+    let answers: Vec<data.Command> = [one.0.clone() for one in asked if is_answer(one.0)]
     if answers.len() > 0 { let _ = p.hear() }
     let refused = false
     for one in asked {
         p.asked += 1
         p.trouble = ""
-        let how: data.How = if (one.1 is .Tray { .. } | .Bridge { .. } | .Talk { .. }) && p.is_answered(one.0) { .Refused(data.Refused { why: ANSWERED }) } else { try {
+        let how: data.How = if is_answer(one.0) && p.is_answered(one.0) { .Refused(data.Refused { why: ANSWERED }) } else { try {
             let _ = data.Engine.act(data.Ask { change: "phone-${p.asked}", by: .User, command: one.0.clone() })?
             .Done
         } catch {
@@ -322,7 +333,10 @@ priv fn Phone.feed(mut p: Phone) -> bool {
     for held in p.pages.held.clone() {
         if !needs.contains(held.read) { continue }
         let one = (held.read.clone(), held.revision)
-        if !had.contains(one) { is_new = true; p.tray.take(held.page) }
+        if !had.contains(one) {
+            is_new = true
+            if held.read is .Missions(board) && held.page is .Missions(page) { p.tray.take_missions(board, page) } else { p.tray.take(held.page) }
+        }
         p.trayed.push(one)
     }
     is_new
@@ -402,6 +416,7 @@ fn Phone.sort_cards(mut p: Phone) {
 
 /// Whose words are in the box on screen: those for a chat, or for the canvas that lies over it.
 fn Phone.box(p: Phone) -> Option<base.TextId<base.of.Thread>> {
+    if p.wall.is_some() { return p.wall_draft() }
     let to = p.thread()?
     .Some(if p.is_over && p.canvas_of() is .Some(id) { canvas_box(id) } else { to })
 }
@@ -415,6 +430,8 @@ pub fn Phone.draft(p: Phone) -> str {
 
 /// Notes what is in the box now. Each chat keeps its own.
 pub fn Phone.typed(mut p: Phone, text: str) {
+    // The first letter is already for whoever the empty box names.
+    if p.reader() is .Some(one) { p.wall = .Some(one.key()) }
     let .Some(of) = p.box() else { return }
     p.drafts.retain({ d => d.of != of })
     if text != "" { p.drafts.push(Draft { of, text: text.clone() }) }
@@ -428,7 +445,7 @@ priv fn Phone.arrived(mut p: Phone, d: Draft) {
 }
 
 /// Another place, card or chat: its own words are in the box, and it begins at its top or, for a chat, at its end.
-priv fn Phone.moved(mut p: Phone) {
+fn Phone.moved(mut p: Phone) {
     p.refills += 1
     p.draft_h = 0.0
     p.held = .None
@@ -444,6 +461,7 @@ fn Phone.go(mut p: Phone, place: Place, board: Option<base.Id<base.of.Board>>, c
     p.goal = .None
     p.wants_tray = false
     p.is_over = false
+    p.wall = .None
     p.sheet = .None
     if card is .Some(_) { p.wants(.Card(.MarkRead { card })) }
     if board is .Some(id) && p.on != board {
@@ -546,7 +564,8 @@ priv fn Phone.hears(mut p: Phone, move input: In, mut cmds: ui.Cmds<In>) {
             p.go(place, .None, .None)
         }
         .OpenMission { mission } => p.go(.Captain, .None, .None, .Some(mission))
-        .Answer { request, choice } => if p.thread() is .Some(thread) {
+        // A double tap is one answer.
+        .Answer { request, choice } => if p.thread() is .Some(thread) && !p.todo.any({ one => one.0 is .Agent(.Answer { .. }) }) {
             p.wants(.Agent(.Answer { thread, request, picked: [choice], text: .None }))
             p.wait(mut cmds)
         }
@@ -555,7 +574,10 @@ priv fn Phone.hears(mut p: Phone, move input: In, mut cmds: ui.Cmds<In>) {
             p.wants(.Card(.Move { card, column: column.value.id, before: .None }))
             p.wait(mut cmds)
         }
+        .Wall { on } => p.open_wall(on)
+        .Reader { key } => p.pick_reader(key)
         .Send => {
+            if p.wall.is_some() { return p.posts(mut cmds) }
             let (.Some(thread), .Some(board)) = (p.thread(), p.on) else { p.trouble = p.hint(); return }
             let written = p.draft()
             let text = written.trim().clone()
@@ -606,18 +628,14 @@ pub fn Phone.next_look(p: Phone) -> Option<base.Moment> {
     if p.tray_open && p.is_with_captain() { return .Some(next) }
     // Only the Inbox and its tray say how long. Elsewhere it is about how many wait.
     if p.card.is_none() && p.place is .Inbox { return .Some(next) }
-    let held: Option<i64> = .None
-    for row in p.bridge.rows {
-        if row.what is .Card { row: card, .. } && card.held_until is .Some(until) && card.is_held(p.now) { held = .Some(std.num.min(held ?? until.ms + 1, until.ms + 1)) }
-    }
-    if held is .Some(ms) { .Some(base.Moment { ms }) } else { .None }
+    p.bridge.next_unheld(p.now)
 }
 
 /// When to look for a reply.
 priv const LOOK_AFTER_MS: i64 = 1050
 
 /// The answer comes a little later, and something has to look for it.
-priv fn Phone.wait(p: Phone, mut cmds: ui.Cmds<In>) {
+fn Phone.wait(p: Phone, mut cmds: ui.Cmds<In>) {
     let _ = p.asked
     cmds.after(std.time.millis(LOOK_AFTER_MS), .Look)
 }
@@ -644,7 +662,7 @@ pub fn Phone.types(mut p: Phone, w: ui.Scene<In>) -> Typing {
     let field: ui.Id = if on { w.focused() } else { ui.Id.none() }
     let other = field != p.field
     p.field = field
-    p.types_there = on && is_in(w, field, tray_id(p.at))
+    p.types_there = on && kit.has_focus_in(w, tray_id(p.at))
     Typing { on, secret: on && kit.types_secret(w), other }
 }
 
@@ -663,6 +681,7 @@ pub fn Phone.measured(mut p: Phone, w: ui.Scene<In>) -> bool {
     // Older entries are to be read.
     if p.before.is_some() { talked = true }
     if p.is_over { return widened || sheet }
+    if p.wall.is_some() { return p.tray.measured(w, w.now_ns) || widened || sheet }
     if p.card.is_some() { return p.body.measured(w, body_id(p.at)) || sheet }
     match p.place {
         .Captain => {

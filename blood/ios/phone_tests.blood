@@ -56,6 +56,21 @@ fn Rig.tap(mut r: Rig, name: str) {
     r.input(.Up { x, y })
 }
 
+/// Whether that is somewhere in there.
+fn is_in(w: ui.Scene<In>, id: ui.Id, all: ui.Id) -> bool {
+    let decl: view ui.engine.Decl = w.slab.v.decl
+    let (.Some(a), .Some(i)) = (decl.find(all), decl.find(id)) else { return false }
+    i.to_u64() > a.to_u64() && i.to_u64() < decl.end[a.to_u64()].to_u64()
+}
+
+/// Presses it as often, before the phone hears anything of the engine.
+fn Rig.press(mut r: Rig, name: str, times: u32) {
+    let at = r.spot(name) ?? ui.Rect.zero()
+    assert at.w > 0.0
+    let (x, y) = (at.x + at.w / 2.0, at.y + at.h / 2.0)
+    for _ in 0..times { for ev in [ui.Input.Down { x, y }, .Up { x, y }] { r.w.input_with(mut r.p, ev, draw, hear) } }
+}
+
 /// A card as the board on screen has it, and those of a column in their order.
 fn Rig.row(r: Rig, n: u64) -> data.CardRow {
     if r.p.board is .Some(board) { for row in board.cards { if row.id == ios.made_up.card_id(n) { return row.clone() } } }
@@ -91,7 +106,33 @@ test "an answer goes to the agent, which works again and replies a second later"
     // It asked once, so a second answer has no question.
     r.p.wants(.Agent(.Answer { thread: ios.made_up.card_thread("CLW-212"), request: "q-212", picked: ["Block"], text: .None }))
     r.settle()
-    assert r.p.trouble == "That question has its answer." && r.p.chat.len() == 3
+    assert r.p.trouble == ANSWERED && r.p.chat.len() == 3
+}
+
+test "an answer goes once from each place that takes one, and not at all when somebody else gave it meanwhile" {
+    let (thread, mission) = (ios.made_up.card_thread("CLW-212"), ios.made_up.mission_id(2))
+    // On the card, in the Inbox, and in the plan of a mission. The tray and the chat have tests of their own.
+    for way in ["card", "inbox", "mission"] {
+        for (times, elsewhere) in [(1u32, false), (2, false), (1, true)] {
+            let r = if way == "card" { rig(.Board, 212) } else if way == "inbox" { rig(.Inbox, 0, 393.0, 3000.0) } else { rig(.Captain, 0, 393.0, 1600.0) }
+            if way == "mission" { r.p.on(.OpenMission { mission }, mut ui.Cmds.new<In>()); r.settle() }
+            let talk = r.made.talks.view_of().find_index({ t => t.of == thread }) ?? 0
+            let (said, decided) = (r.made.talks[talk].items.len(), r.made.missions[2].1.mission.decisions.len())
+            if elsewhere {
+                r.made.talks[talk].requests = []
+                r.made.changed(.Chat(thread.clone()))
+                r.made.changed(.Card(ios.made_up.card_id(212)))
+                r.made.missions[2].1.mission.questions = []
+                r.made.changed(.Missions(ios.made_up.board_id(0)))
+            }
+            r.press(if way == "mission" { "Whole screen" } else { "Only warn, and let me merge anyway" }, times)
+            assert r.p.todo.len() == 1
+            r.settle()
+            let went = (r.made.talks[talk].items.len() - said) + (r.made.missions[2].1.mission.decisions.len() - decided)
+            assert went == (if elsewhere { 0 } else { 1 }) && r.p.todo.is_empty()
+            assert elsewhere == (r.says(ANSWERED) || r.p.trouble == ANSWERED)
+        }
+    }
 }
 
 test "a mission's question is answered once, and the answer is its next decision" {

@@ -1,10 +1,10 @@
 /// The sheets: the boards to switch to, and Settings.
 namespace ios
 
-@derive(Copy, Eq, Show) pub enum Sheet { Boards, Settings }
+@derive(Copy, Eq, Show) pub enum Sheet { Boards, Settings, Readers }
 
 pub fn sheet_id(at: ui.Id) -> ui.Id { at.child("sheet") }
-priv fn Sheet.title(s: Sheet) -> str { match s { .Boards => "Switch board", .Settings => "Settings" } }
+priv fn Sheet.title(s: Sheet) -> str { match s { .Boards => "Switch board", .Settings => "Settings", .Readers => "Write to" } }
 
 /// Something lies over the screen, so that nothing of UIKit's may stand there.
 fn Phone.is_covered(p: Phone, w: ui.Scene<In>) -> bool { p.sheet.is_some() || kit.is_there(w, p.at.child("asks").child("over")) }
@@ -21,12 +21,13 @@ fn Phone.measured_sheet(mut p: Phone, w: ui.Scene<In>) -> bool { p.sheet.is_some
 fn draw_sheet(mut v: ui.View<In>, p: Phone, which: Sheet) {
     let t = p.t
     let r = p.room
-    let look = kit.SheetLook { title: which.title(), w: t.scaled(440.0), h: t.scaled(if which is .Boards { 620.0 } else { 300.0 }), taken: ui.Insets { left: r.left, top: r.top, right: r.right, bottom: r.bottom } }
+    let look = kit.SheetLook { title: which.title(), w: t.scaled(440.0), h: t.scaled(if which is .Settings { 300.0 } else { 620.0 }), taken: ui.Insets { left: r.left, top: r.top, right: r.right, bottom: r.bottom } }
     kit.sheet(mut v, "sheet", look, t, .Sheet { which: .None }, { mut _v => }, { mut v =>
         kit.sheet_body(mut v, which.title(), p.found, .WhenScrolling, t, { what => In.Found { what } }) { mut v =>
             match which {
                 .Settings => v.col("none", ui.Box { w: .Fill, h: kit.pt(t.scaled(200.0)) }) { mut v => kit.empty_state(mut v, "settings", .Empty, "gearshape", "Settings", "Sync, notifications and the Mac connection will live here.", t) { mut _ => {} } }
                 .Boards => draw_boards(mut v, p)
+                .Readers => draw_readers(mut v, p)
             }
         }
     }, { mut v =>

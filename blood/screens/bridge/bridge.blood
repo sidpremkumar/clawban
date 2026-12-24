@@ -204,9 +204,17 @@ pub fn Bridge.look(mut s: Bridge, now: base.Moment) {
 
 /// When the window has to call `look` and draw again although nothing happened: the waits are said in minutes.
 pub fn Bridge.next_look(s: Bridge) -> Option<base.Moment> {
-    let next: Option<i64> = if s.keys.is_empty() { .None } else { .Some(s.now.ms + 60_000) }
+    let next = s.next_unheld(s.now)
+    if s.keys.is_empty() { return next }
+    let minute = base.Moment { ms: s.now.ms + 60_000 }
+    .Some(if next is .Some(at) && at.ms < minute.ms { at } else { minute })
+}
+
+/// When the next card that a coordinator has is the user's: then another number waits.
+pub fn Bridge.next_unheld(s: Bridge, now: base.Moment) -> Option<base.Moment> {
+    let next: Option<i64> = .None
     for row in s.rows {
-        if row.what is .Card { row: card, .. } && card.held_until is .Some(until) && card.is_held(s.now) { next = .Some(std.num.min(next ?? until.ms + 1, until.ms + 1)) }
+        if row.what is .Card { row: card, .. } && card.held_until is .Some(until) && card.is_held(now) { next = .Some(std.num.min(next ?? until.ms + 1, until.ms + 1)) }
     }
     if next is .Some(ms) { .Some(base.Moment { ms }) } else { .None }
 }

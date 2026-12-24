@@ -221,10 +221,12 @@ line here is open**, that is until every line says "merged".
 | What memory each restart after a fault leaves behind on the iPhone is measured | 9 | 6b | being built | – |
 | What wasn't sent on the iPhone is there again after a fault, in a file that is private from the start; a damaged one is said once and kept | 9 | 6b | being built | – |
 | On the iPhone what a board's Inbox and its agents ask is answered in the tray over the captain's chat | 9 | 6b | being built | – |
-| The iPhone has the message board of a board's Inbox, with a text box of UIKit's (B) | 9 | 6b | not begun | – |
+| The iPhone has the message board of a board's Inbox, with a text box of UIKit's (B) | 9 | 6b | being built | – |
 | The iPhone's boards are found by name and switched in a sheet, and Settings has one | 9 | 6b | being built | – |
 | VoiceOver reads the iPhone app and works its controls | 9 | 6b | being built | – |
 | What a captain's message is about stands under it on the iPhone as it is now, a mission, a question or a review, and is answered there (B) | 9 | 6b | not begun | – |
+| Each answer given on the iPhone looks first whether it is still asked, says so if not, and goes once: in the tray, the Inbox, a card and a mission (A) | 9 | 6b | being built | – |
+| A card's chat on the iPhone has Markdown, links and older entries as the captain's has (A) | 9 | 6b | being built | – |
 | A sheet on the iPhone goes away when it is pulled down (B) | 9 | 6b | being built | – |
 | The iPhone's connection to a Mac: the app shows made-up data, and Settings only says that the connection will be there | 9 | Open | not begun | – |
 | The iPhone app runs on a real phone and goes through TestFlight, which the user does | 9 | Open | not begun | – |

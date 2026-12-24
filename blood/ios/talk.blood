@@ -80,6 +80,7 @@ pub fn Phone.prepare(mut p: Phone, window: ui.Size, measure: |str, ui.Font| -> f
     if p.card.is_some() || p.place != .Captain { return }
     let all = window.w - p.room.left - p.room.right
     let room = if p.is_split() { chat_width(all) } else { all }
+    if p.wall.is_some() { return p.tray.prepare(all, 0.0, p.t, measure, stops) }
     p.tray.prepare(0.0, if p.is_with_captain() { room } else { 0.0 }, p.bars(window.h), measure, stops)
     if p.talk.talks[p.talk.now].key == "" { return }
     p.talk.prepare(room, p.t, measure, stops)

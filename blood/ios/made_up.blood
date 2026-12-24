@@ -50,6 +50,8 @@ pub struct MadeUp {
     /// The canvases with their pages, and what a mate asks the user in the Inbox of a board.
     pub canvases: Vec<data.CanvasPage> = []
     pub items: Vec<(base.Id<base.of.Board>, data.InboxItem)> = []
+    /// What stands on the message boards.
+    pub posts: Vec<(base.Id<base.of.Board>, data.CrewMessage)> = []
 }
 
 /// One card of the fixture: its number, title and column, what it says, where it runs, and what its agent said last.
@@ -149,6 +151,8 @@ pub fn MadeUp.new() -> MadeUp {
     ]
     let options: Vec<json.Kept<data.InboxOption>> = [json.keep(data.InboxOption { label: "Send it like this" }), json.keep(data.InboxOption { label: "Leave out the quiet ones" })]
     m.items = [(board_id(3), data.InboxItem { created_at: NOON, detail: "The first one would go out tomorrow at nine.", html: .Some(DRAWN), id: base.TextId<base.of.InboxItem> { text: "digest" }, kind: .Decision, options, summary: "Is the digest right like this?" })]
+    m.post(board_id(0), "mission mate: Canvases on the phone", "board captain", .Some(mission_id(2)), "The plan is drafted. One question is with the user.")
+    m.post(board_id(0), "board captain", "mission mate: Canvases on the phone", .Some(mission_id(2)), "Good. Hold the stages until it is answered.")
     let plans = plans()
     for i in 0..plans.len() {
         let p = plans[i].clone()
@@ -207,6 +211,10 @@ priv fn MadeUp.send(mut m: MadeUp, to: base.TextId<base.of.Thread>, text: str) f
     let reply = if m.talks[at].by == .Agent { CARD_REPLIES[m.replied % CARD_REPLIES.len()] } else { REPLIES[m.replied % REPLIES.len()] }
     m.replies.push(Reply { at: m.now.plus(REPLY_AFTER), to: at, text: reply.clone() })
     m.replied += 1
+}
+
+priv fn MadeUp.post(mut m: MadeUp, board: base.Id<base.of.Board>, from: str, to: str, mission_id: Option<base.Id<base.of.Mission>>, text: str) {
+    m.posts.push((board, data.CrewMessage { created_at: m.now, from: from.clone(), id: made(9, m.posts.len()), mission_id, text: text.clone(), to: .Some(to.clone()) }))
 }
 
 /// The app shows it as if the day began now.
@@ -316,7 +324,13 @@ fn MadeUp.act(mut m: MadeUp, command: data.Command) fails { data.Refused } {
         }
         .Agent(.Send { thread, text, .. }) => m.send(thread, text)?
         .Agent(.Answer { thread, request, picked, text }) => m.answer(thread, request, if text is .Some(words) { words.clone() } else { std.text.join(picked, ", ") })?
-        .Crew(.Tell { board, seat, text, .. }) => m.send(m.seat_thread(board, seat), text)?
+        .Crew(.Tell { board, seat, text, .. }) => {
+            m.send(m.seat_thread(board, seat), text)?
+            let (to, about): (str, Option<base.Id<base.of.Mission>>) = ("board captain", .None)
+            if seat is .MissionMate(id) { for row in m.missions { if row.1.mission.id == id { to = "mission mate: ${row.1.mission.title}"; about = .Some(id) } } }
+            m.post(board, "user", to, about, text)
+            m.changed(.Missions(board))
+        }
         .Inbox(.Answer { item, answer, .. }) => m.resolve(item, answer)?
         .Inbox(.Dismiss { item, .. }) => m.resolve(item, "")?
         .Mission(.Answer { mission, question, answer }) => m.decide(mission, question, answer)?
@@ -383,7 +397,7 @@ fn MadeUp.read(m: MadeUp, what: data.Read) -> data.Page fails { data.Refused } {
             let card = data.Card { board_id: row.board, column_id: row.column, created_at: NOON, id, priority: row.priority, sort_order: row.order, title: row.title.clone(), updated_at: NOON }
             .Card(data.CardPage { card, requests, row })
         }
-        .Missions(board) => .Missions(data.MissionsPage { missions: [m.missions[i].1.clone() for i in 0..m.missions.len() if m.missions[i].0 == board] })
+        .Missions(board) => .Missions(data.MissionsPage { missions: [m.missions[i].1.clone() for i in 0..m.missions.len() if m.missions[i].0 == board], crew: [one.1.clone() for one in m.posts if one.0 == board] })
         .Inbox(of) => .Inbox([data.InboxRow { board: one.0, item: one.1.clone(), needs_user: one.1.resolved_at.is_none() } for one in m.items if of is .None || of == .Some(one.0)])
         .Bridge => .Bridge(m.waits())
         .Chat { thread: of, most, before } => {

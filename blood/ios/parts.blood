@@ -15,7 +15,7 @@ pub const SLOT_TEXT: u32 = 1
 const PAGE_SLOT: u32 = 100
 /// The first of those in the tray.
 const TRAY_SLOT: u32 = 1_000_000
-/// That of the message board, which the phone doesn't draw.
+/// That of the Mac's box on the message board, which the phone doesn't draw.
 const SLOT_BOARD: u32 = 3
 
 /// "Needs you", "Working" and Rex in small text: the tones themselves are too dark for that.
@@ -112,7 +112,7 @@ fn composer(mut v: ui.View<In>, p: Phone, hint: str) {
                     v.text("words", hint, t.words(mut v, .Body, .TextFaint))
                 }
             }
-            if p.thread().is_some() { v.surface("text", SLOT_TEXT, .Fill, .Fill) }
+            if p.is_heard() || p.draft() != "" { v.surface("text", SLOT_TEXT, .Fill, .Fill) }
         }
         kit.icon_button(mut v, "send", "Send", "arrow.up", kit.ButtonLook { kind: .Plain, tint: .Some(t.shade(.Accent)), on: .Some(true), disabled: empty }, t, .Send)
     }
@@ -120,6 +120,7 @@ fn composer(mut v: ui.View<In>, p: Phone, hint: str) {
 
 /// What the box is for, or why nobody would read it, which UIKit's text view says to VoiceOver.
 pub fn Phone.hint(p: Phone) -> str {
+    if p.wall.is_some() { return p.wall_hint() }
     if p.is_over && p.thread().is_some() { return "Ask for a change to this canvas" }
     if p.card is .Some(_) {
         let on = if p.open is .Some(page) { " on ${page.row.issue ?? page.row.title}" } else { "" }
@@ -148,6 +149,7 @@ pub fn draw(p: Phone, mut v: ui.View<In>) {
                 // A phone on its side leaves next to nothing over the keyboard.
                 let cramped = r.typing && window.h - r.top - r.bottom < t.scaled(CRAMPED)
                 if p.is_over { draw_over(mut v, p, cramped) }
+                else if p.wall.is_some() { draw_wall(mut v, p, cramped) }
                 else if p.card is .Some(_) && p.open is .Some(page) { draw_card(mut v, p, page, wide, rail || cramped) }
                 else if p.board is .Some(board) {
                     if !cramped { header(mut v, p, board, wide, rail) }
@@ -166,7 +168,7 @@ pub fn draw(p: Phone, mut v: ui.View<In>) {
                     }
                 }
             }
-            if rail && !p.is_over { draw_rail(mut v, p, r.right) }
+            if rail && !p.is_over && p.wall.is_none() { draw_rail(mut v, p, r.right) }
         }
         if p.held is .Some(held) && p.board is .Some(board) { draw_held(mut v, p, board, held) }
         if p.place is .Captain && p.card is .None { v.scope("asks", { move what: screens.missions.In => In.Missions { what: move what } }) { mut v => screens.missions.draw_over(mut v, "over", p.crew, t) } }
@@ -191,6 +193,7 @@ priv fn header(mut v: ui.View<In>, p: Phone, board: data.BoardPage, wide: f32, r
                 kit.symbol(mut v, "more", "chevron.down", t.icon(.Meta), t.color(.TextDim))
             }
             if rail { return }
+            if p.place is .Captain { kit.icon_button(mut v, "wall", "Message board", "text.bubble", kit.ButtonLook {}, t, .Wall { on: true }) }
             if p.place is .Captain && p.canvas_of().is_some() && !p.is_split() { kit.icon_button(mut v, "canvas", "Canvas", "doc.text", kit.ButtonLook {}, t, .Over { on: true }) }
             kit.icon_button(mut v, "settings", "Settings", "gearshape", kit.ButtonLook {}, t, .Sheet { which: .Some(.Settings) })
         }
@@ -239,6 +242,7 @@ priv fn draw_rail(mut v: ui.View<In>, p: Phone, wide: f32) {
                             let on = place == p.place
                             rail_button(mut v, icon, name, t.color(if on { .Text } else { .TextDim }), on, if place is .Inbox { p.waiting() } else { 0 }, t, .Go { place })
                         }
+                        if p.place is .Captain { rail_button(mut v, "text.bubble", "Messages", dim, false, 0, t, .Wall { on: true }) }
                         if p.place is .Captain && p.canvas_of().is_some() { rail_button(mut v, "doc.text", "Canvas", dim, false, 0, t, .Over { on: true }) }
                         rail_button(mut v, "square.stack", "Boards", dim, false, 0, t, .Sheet { which: .Some(.Boards) })
                         rail_button(mut v, "gearshape", "Settings", dim, false, 0, t, .Sheet { which: .Some(.Settings) })
