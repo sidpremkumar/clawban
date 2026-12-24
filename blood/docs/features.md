@@ -114,6 +114,8 @@ line here is open**, that is until every line says "merged".
 | "Cards at work stand out" in Settings changes how a card with a working agent looks | 8 | 6g | in PR #NEXT | 20 / 15 |
 | Settings show which of Clawban's files need the user, and "Check Again" tries to save them once more | 8 | 6g | in PR #NEXT | 45 / 40 |
 | An address for a board's icon shows its picture before Save | 8 | 6g | in PR #NEXT | 90 / 60 |
+| A board's settings don't open over New Session or the form for a new board | 8 | 6g | in PR #NEXT | 1 / 7 |
+| One list says which addresses are Linear's, for the window and the engine | 8 | 6g | in PR #NEXT | – |
 | Settings: whether macOS lets Clawban notify, asking for it, and a test notification | 8 | 6f | not begun: B | – |
 | The board in the app's window: its cards as the engine has them, and what the user does with them goes to the engine | 8 | 3b | merged | – |
 | The other screens in the app's window: the Bridge, Missions and Settings | 8 | 3b | being built: the Bridge and Missions are merged, Settings is in PR #700 | – |
