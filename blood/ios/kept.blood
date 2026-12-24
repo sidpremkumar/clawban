@@ -26,8 +26,9 @@ pub fn Phone.bring_back(mut p: Phone, unsent: str) -> bool {
     true
 }
 
+/// Twice the same only if one is the other's first lines, as when the app failed between writing them together and removing the older file.
 priv fn both(older: str, newer: str, gap: str) -> str {
-    if newer.trim_view() == "" || older.contains(newer) { older.clone() } else if newer.contains(older) { newer.clone() } else { "$older$gap$newer" }
+    if newer.trim_view() == "" || "$older\n".starts_with("$newer\n") { older.clone() } else if newer.starts_with("$older\n") { newer.clone() } else { "$older$gap$newer" }
 }
 
 /// The half typed answers of an Inbox, as it writes them down.

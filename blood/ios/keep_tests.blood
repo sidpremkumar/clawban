@@ -78,6 +78,17 @@ test "an answer that comes back goes before what is typed there now, and one to 
     }
 }
 
+test "words are left out only when they are the same or whole first lines of the others" {
+    for (older, newer, want) in [
+        ("not know", "no", "not know\n\nno"), ("no", "not know", "no\n\nnot know"), ("I do not", "not", "I do not\n\nnot"), ("one", "one", "one")
+        ("one\n\ntwo", "one", "one\n\ntwo"), ("one", "one\n\ntwo", "one\n\ntwo"), ("one", " ", "one")
+    ] {
+        let h = Host.new()
+        h.phone.drafts = [drafted("a", newer)]
+        assert h.phone.bring_back("{\"drafts\":[{\"to\":\"a\",\"text\":${std.json.encode(older.clone())}}]}") && words_of(h, "a") == want
+    }
+}
+
 test "a file that says nothing, a folder that can't be made and one that is gone cost no more than the words" {
     provide { files.Fake } {
         std.sys.Fs.create_dir_mode("/phone", 448)?
