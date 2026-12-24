@@ -78,6 +78,8 @@ pub struct Session {
     folder: Option<str> = .None
     had: Vec<str> = []
     is_kept: bool = false
+    /// The folder chosen last, and the repository taken for it, while the user keeps that: the settings may yet have one that is closer.
+    around: Option<(str, str)> = .None
     cli: Option<data.RexCli> = .None
     slug: ui.TextField = ui.TextField {}
     hands_off: bool = true
@@ -151,6 +153,7 @@ pub fn Session.show(mut s: Session, page: data.BoardPage) {
 pub fn Session.knows(mut s: Session, page: data.SettingsPage) {
     s.page = page.clone()
     s.finds_repo()
+    s.comes_closer()
     s.goes_on()
 }
 
@@ -203,8 +206,22 @@ priv fn Session.finds_repo(mut s: Session) {
     if !s.is_kept { return }
     let .Some(repo) = screens.pick.repo_of(s.repos(), folder, s.had) else { return }
     s.folder = .None
-    s.repo = .Some(.Repo { path: repo.path.clone() })
+    s.takes_repo(folder, repo.path)
+}
+
+priv fn Session.takes_repo(mut s: Session, folder: str, path: str) {
+    s.around = .Some((folder.clone(), path.clone()))
+    s.repo = .Some(.Repo { path: path.clone() })
     s.choices.worktree = .None
+}
+
+/// The settings may come after the answer, when the folder is in a new repository inside one that they had already.
+priv fn Session.comes_closer(mut s: Session) {
+    let .Some((folder, was)) = s.around.clone() else { return }
+    if s.is_starting() { return }
+    let all = s.repos()
+    // Only one that has the folder in it.
+    if screens.pick.repo_of(all, folder, [repo.path.clone() for repo in all]) is .Some(repo) && repo.path.len() > was.len() { s.takes_repo(folder, repo.path) }
 }
 
 /// The board has the card. Its issue comes after it, as it is fetched first, and what the user changed about tickets is for next time.
@@ -407,7 +424,7 @@ fn Session.entries(s: Session) -> Vec<(kit.MenuItem, Option<str>)> {
     }
 }
 
-priv fn Session.choose(mut s: Session, id: str) {
+fn Session.choose(mut s: Session, id: str) {
     let o = s.offer()
     match s.menu {
         .None => {}
@@ -415,6 +432,7 @@ priv fn Session.choose(mut s: Session, id: str) {
         .Some(.Thinking) => s.choices.think(o, id)
         .Some(.Place) => if screens.pick.spot_of(s.places(), s.place(), id) is .Some(.At(place)) {
             if place is .Project { .. } { s.project = .Some(place.clone()) } else { s.repo = .Some(place.clone()) }
+            s.around = .None
             // How it works there is up to that place again.
             s.choices.worktree = .None
         }
