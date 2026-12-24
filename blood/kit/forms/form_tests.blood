@@ -57,3 +57,17 @@ test "an approval goes out by the user's own press or number, and by nothing els
     }
     assert a.sent == ["Allow once"] && a.look.answer(.Pick { ix: digit(.Char { ch: '2' }, ui.Mods {}) ?? 9 }, "") == .Some("Deny") && a.look.answer(.Send, "Allow once").is_none()
 }
+
+test "a recommended option and Send have their place beside the words, and in a narrow form under them" {
+    for (room, under) in [(0.0f32, false), (390.0, false), (200.0, true)] {
+        let a = Asked { look: FormLook { choices: [choice_of("Hemp (Recommended)")], room } }
+        let w = ui.Scene.open<FormIn>(1024, if room > 0.0 { room } else { 400.0 }, 500.0)
+        w.invalidate()
+        let _ = w.step_with(a, mut ui.FakeShell {}, ui.OutlineText {}, draw_asked)
+        let (form, face) = (ui.key("form"), ui.key("form").child("option-0").child("face"))
+        let (beside, below) = (w.rect_of(face.child("recommended")), w.rect_of(face.child("words").child("recommended")))
+        let (words, send) = (w.rect_of(form_field(form)) ?? ui.Rect.zero(), w.rect_of(form.child("own").child("send")) ?? ui.Rect.zero())
+        assert beside.is_some() != under && below.is_some() == under && words.w > 0.0
+        assert if under { send.y >= words.y + words.h } else { send.x >= words.x + words.w }
+    }
+}

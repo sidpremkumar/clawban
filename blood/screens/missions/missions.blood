@@ -112,11 +112,14 @@ pub struct Screen {
     /// How far the user's clock is ahead of UTC.
     pub zone_minutes: i64 = 0
     pub bars: kit.Bars = .WhenScrolling
+    /// What of the window a phone's clock and keyboard take: what is asked stays between.
+    pub taken: ui.Insets = ui.Insets.zero()
     pub outs: Vec<Out> = []
     /// The mission whose tab is open, and the one whose cards alone the board shows.
     pub on: Option<base.Id<base.of.Mission>> = .None
     pub filter: Option<base.Id<base.of.Mission>> = .None
-    folded: bool = false
+    /// Whether the open mission shows only its header.
+    pub folded: bool = false
     /// How wide it was at its last layout, 0 before the first.
     wide: f32 = 0.0
     revision: Option<u64> = .None
@@ -130,7 +133,7 @@ pub struct Screen {
     parts: Vec<Part> = []
     list: kit.Scroll
     tabs: kit.Scroll
-    /// The text of a `Peek`.
+    /// The text of a `Peek`, or what is asked.
     found: kit.Scroll
     layers: kit.Layers = kit.Layers.new()
     over: Option<Over> = .None
@@ -367,7 +370,7 @@ pub fn Screen.answered(mut s: Screen, mission: base.Id<base.of.Mission>, why: st
 
 /// How a question's form stands.
 fn Screen.form(s: Screen, m: data.Mission, q: data.Question) -> kit.FormLook {
-    let look = kit.FormLook { choices: q.options.map({ raw => kit.choice_of(raw) }), disabled: true, lit: s.lit == .Some((m.id, q.id)) }
+    let look = kit.FormLook { choices: q.options.map({ raw => kit.choice_of(raw) }), disabled: true, lit: s.lit == .Some((m.id, q.id)), room: std.num.max(s.inside() - 18.0, 0.0) }
     if s.own_at(m.id) is .Some(o) && s.asked_at(o, q.id) is .Some(a) {
         look.busy = s.own[o].waits == .Some(.Answer { question: q.id })
         look.disabled = !look.busy && !s.may(m.id, .Answer { question: q.id })
@@ -427,6 +430,13 @@ priv fn Screen.turn(mut s: Screen, to: Option<base.Id<base.of.Mission>>) {
     s.parts = []
 }
 
+pub fn Screen.fold(mut s: Screen, is: bool) {
+    if s.folded == is { return }
+    s.folded = is
+    s.reading = .None
+    s.arrange()
+}
+
 /// Opens a tab, which makes its mission the live one. The filter goes with the mission it was for.
 pub fn Screen.open(mut s: Screen, mission: Option<base.Id<base.of.Mission>>) {
     let .Some(page) = s.board else { return }
@@ -443,6 +453,7 @@ priv fn Screen.ask(mut s: Screen, mission: base.Id<base.of.Mission>, act: Act, f
     s.close()
     s.over = .Some(.Ask { mission, act })
     s.deletes = true
+    s.found = kit.Scroll.new([GUESS])
     s.layers.on(.Open { from }, mut cmds)
     cmds.focus(s.sheet_id().child("foot").child("cancel").child("press"))
 }
@@ -460,6 +471,7 @@ pub fn Screen.measured<Msg>(mut s: Screen, w: ui.Scene<Msg>, now_ns: u64) -> boo
     if w.rect_of(s.at) is .Some(all) && all.w != s.wide { s.wide = all.w; again = true }
     if s.tabs.measured(w, s.tabs_id()) { again = true }
     if s.over is .Some(.Peek { .. }) && s.found.measured(w, s.sheet_id().child("found").child("text")) { again = true }
+    if s.over is .Some(.Ask { .. }) && s.found.measured(w, kit.sheet_list(s.above)) { again = true }
     if s.layers.measured(w, now_ns) { again = true }
     // The plan stands before the user now. A newer one only does once they asked for it.
     if s.reading is .None && s.shows_plan() && s.on is .Some(id) && s.row(id) is .Some(r) && w.rect_of(s.plan_id()) is .Some(_) {
@@ -531,9 +543,8 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
             if s.parts.len() > 1 { s.list.to(s.list.top(1)) }
         }
         .Fold => {
-            s.folded = !s.folded
-            s.reading = .None
-            s.arrange()
+            let is = !s.folded
+            s.fold(is)
         }
         .Wish(.Filter(to)) => s.set_filter(to)
         .Wish(wish) => if !(wish is .Web(url)) || base.is_web(url) { s.outs.push(.Wish(wish.clone())) }

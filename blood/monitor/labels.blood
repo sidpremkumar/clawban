@@ -10,13 +10,6 @@ struct Label { card: base.Id<base.of.Card>, url: str, again: Option<base.Moment>
 /// The pull requests of a card's agent, its thread, and the labels that the card has of its own.
 struct Had { thread: str, urls: Vec<str>, own: Option<Vec<str>> }
 
-/// The card's own labels in place of the board's, or those of both. Each once whatever its case, as it was first spelled.
-fn labels_for(card: data.Card, board: data.Board) -> Vec<str> {
-    let asked: Vec<str> = card.pr_label_override ?? board.pr_labels
-    if card.pr_label_override.is_none() { for name in card.pr_labels { asked.push(name.clone()) } }
-    data.tidy_labels(asked)
-}
-
 /// Notes which pull requests there are, and keeps those that appeared on a thread since the last time. What a thread had when it came
 /// onto its card isn't new. When the card's own labels changed, it keeps all of the card's: `label` leaves those out that got labels before.
 fn Watcher.find_new(mut w: Watcher, boards: data.Workspace) {
@@ -61,7 +54,7 @@ fn Watcher.label(mut w: Watcher, boards: data.Workspace, now: base.Moment) -> Op
             if is_early { left.push(job.clone()) }
             continue
         }
-        let names: Vec<str> = labels_for(boards.cards[card].value, boards.boards[board].value)
+        let names: Vec<str> = data.labels_for(boards.cards[card].value, boards.boards[board].value)
         if names.is_empty() || !job.asked && boards.cards[card].value.labelled_prs.any({ old => data.pull_key(old) == data.pull_key(job.url) }) { continue }
         let known: Option<data.Pull> = w.pull_at(job.url)
         if (known.is_none() && !job.asked) || is_early {

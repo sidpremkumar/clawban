@@ -49,7 +49,7 @@ test "a picture that can't be used refuses the whole command, and nothing is wri
         let _ = o.act(asking("x", "Mow"), AT)?
         let (saved, boards): (str, json.Kept<data.Workspace>) = (std.sys.Fs.read_text("$home/$FILE")?, o.boards.clone())
         let big: Vec<u8> = PNG[..].to_vec()
-        while big.len() <= MOST_PICTURE { big.push(0) }
+        while big.len() <= data.MOST_PICTURE { big.push(0) }
         // Nobody may read this one.
         std.sys.Fs.close_quiet(std.sys.Fs.open_mode_os(std.path.OsPath.from_str(dir.join("locked")?), .CreateNew, 0)?)
         for (name, bytes) in [("text", std.bytes.of_str("<svg/>")), ("empty", []), ("sound", std.bytes.of_str("RIFF0000WAVE")), ("big", big)] {
