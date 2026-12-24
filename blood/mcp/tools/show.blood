@@ -152,14 +152,8 @@ pub fn iso(at: base.Moment) -> str { at.minus(base.Span { ms: ((at.ms % 1000) + 
 /// The day it is on the user's clock, such as `2026-03-14`.
 pub fn Call.day(call: Call, at: base.Moment) -> str { at.plus(base.Span.minutes(call.zone_minutes)).day() }
 
-/// The issue a card syncs with, or the one it was made from.
-pub fn issue_of(card: data.Card) -> Option<data.IssueLink> {
-    if card.linear is .Some(link) { return .Some(link.value.clone()) }
-    if card.imported_from is .Some(link) { .Some(link.value.clone()) } else { .None }
-}
-
 /// "ENG-12 Title", or only the title.
-pub fn label(card: data.Card) -> str { if issue_of(card) is .Some(link) { "${link.identifier} ${card.title}" } else { card.title.clone() } }
+pub fn label(card: data.Card) -> str { if data.issue_of(card) is .Some(link) { "${link.value.identifier} ${card.title}" } else { card.title.clone() } }
 
 pub fn column_name(board: data.Board, id: base.Id<base.of.Column>) -> str { if column_at(board, id) is .Some(column) { column.name } else { "?" } }
 
@@ -322,16 +316,16 @@ fn pull_info(pull: data.PullRequest) -> PullInfo {
 pub fn parent_of(card: data.Card, among: Vec<data.Card>) -> Option<data.Card> {
     if card.parent_card_id is .Some(id) && id != card.id { if among.find({ one => one.id == id }) is .Some(found) { return .Some(found) } }
     let named: str = card.parent_identifier.clone()?
-    among.find({ one => one.id != card.id && (if issue_of(one) is .Some(link) { is_same(link.identifier, named) } else { false }) })
+    among.find({ one => one.id != card.id && (if data.issue_of(one) is .Some(link) { is_same(link.value.identifier, named) } else { false }) })
 }
 
 priv fn parent_info(card: data.Card, board: data.Board, among: Vec<data.Card>) -> Option<ParentInfo> {
     if parent_of(card, among) is .Some(parent) {
-        let identifier: Option<str> = if issue_of(parent) is .Some(link) { .Some(link.identifier) } else { .None }
+        let identifier: Option<str> = if data.issue_of(parent) is .Some(link) { .Some(link.value.identifier) } else { .None }
         return .Some(ParentInfo { on_board: true, identifier, title: .Some(parent.title.clone()), id: .Some(parent.id.text()), column: .Some(column_name(board, parent.column_id)) })
     }
     let named: str = card.parent_identifier.clone()?
-    if issue_of(card) is .Some(own) && is_same(own.identifier, named) { return .None }
+    if data.issue_of(card) is .Some(own) && is_same(own.value.identifier, named) { return .None }
     .Some(ParentInfo { on_board: false, identifier: .Some(named) })
 }
 
@@ -347,7 +341,7 @@ fn subtasks_info(card: data.Card, board: data.Board, among: Vec<data.Card>) -> O
         if role is .Some(.InProgress | .Review) { info.in_progress += 1 }
         info.children.push(ChildInfo {
             id: one.id.text(), title: one.title.clone(), column: column_name(board, one.column_id), hands_off: yes(one.hands_off ?? false)
-            identifier: if issue_of(one) is .Some(link) { .Some(link.identifier) } else { .None }
+            identifier: if data.issue_of(one) is .Some(link) { .Some(link.value.identifier) } else { .None }
             agent_status: if one.agent is .Some(agent) && !(one.hands_off ?? false) { .Some(agent.value.status) } else { .None }
         })
     }

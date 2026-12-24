@@ -19,7 +19,7 @@ priv fn sessions_page(boards: data.Workspace, prompt: str, seen: data.Seen) -> d
         return out
     }
     let known: Map<str, data.Pull> = known_pulls(seen)
-    out.like = [data.Like { card: card_row(boards, boards.boards[one.board].value, one.card, family_of(boards, boards.boards[one.board].value), known), why: one.why } for one in alike(boards, text, names)]
+    out.like = [data.Like { card: card_row(boards, boards.boards[one.board].value, one.card, family_of(boards, boards.boards[one.board].value, data.cards_on(boards, boards.boards[one.board].value.id)), known), why: one.why } for one in alike(boards, text, names)]
     out
 }
 

@@ -1,0 +1,88 @@
+/// `update` in an app that has only that in it: takes each step as the user would, and prints what Sparkle told and what the app then says.
+/// `look` ends once it is known whether there is a new build, `fetch` once that is ready or refused, and `install` puts it in: the app ends by that.
+/// `wait` asks for nothing: it is what comes of Sparkle's own look, and it ends when that found a new build and nothing more came for a while.
+/// `press` is the user's press while Sparkle looks by itself, and `early` one as soon as the app is there.
+/// `back` is `install` by a user who stays when the app is to quit, and then changes the track: it ends by itself a while after.
+/// `hold` is `fetch`, but stays, for whoever kills it. Without any of these, as macOS opens the new build, it says who it is and ends.
+/// Each line goes to the file `log` beside the bundle, too: nobody sees what an app prints that macOS opened.
+namespace update.trial
+
+shareable extern service Turns {
+    fn begin() = "trial_begin";
+    fn turn(ms: u64) = "trial_turn";
+    fn stay() = "trial_stay";
+    fn asked() -> u64 = "trial_asked";
+}
+bundle Needs = { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, update.Sparkle, Turns }
+
+/// The longest that a trial takes, in turns of a tenth of a second.
+const MOST: u64 = 600
+/// How long nothing may come before `wait` is over: longer than Sparkle takes to go on with what it found.
+const QUIET: u64 = 50
+
+pub fn main() -> u8 { provide { std.sys.Host, update.Sparkle, Turns } { run() } }
+
+/// The folder that the bundle lies in.
+priv fn beside(program: str) -> str {
+    let parts = program.split("/")
+    std.text.join([p.clone() for p in parts[..parts.len() - std.num.min(parts.len(), 4)]], "/")
+}
+
+priv fn say(line: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } {
+    // The script compares what came: a line that couldn't be told is missing there.
+    let _ = (try std.sys.Stdio.write_out("$line\n")).is_ok()
+    let at = "${beside(std.sys.Process.self_path() ?? "")}/log"
+    let all = (try std.sys.Fs.read_text(at)).ok() ?? ""
+    let _ = (try std.sys.Fs.write(at, std.bytes.of_str("$all$line\n"))).is_ok()
+}
+
+priv fn run() -> u8 needs { Needs } {
+    let args = std.os.args()
+    let what = if args.is_empty() { "" } else { args[0].clone() }
+    if !["look", "wait", "press", "early", "fetch", "hold", "install", "back"].any({ one => one == what }) {
+        say("opened")
+        return 0
+    }
+    Turns.begin()
+    let u = update.started()
+    say(if u.is_on { "started" } else { "can't update itself" })
+    if !u.is_on {
+        while update.next_line() is .Some(line) { say(line) }
+        return 1
+    }
+    let next: Option<update.Do> = if what == "install" || what == "back" { u.ask() } else if what == "wait" { .None } else { u.look() }
+    let quiet: u64 = 0
+    if what == "back" { Turns.stay() }
+    if what == "press" || what == "early" {
+        Turns.turn(if what == "press" { 300 } else { 1 })
+        next = u.ask()
+    }
+    for _ in 0..MOST {
+        if next is .Some(it) { update.act(it) }
+        next = .None
+        Turns.turn(100)
+        quiet += 1
+        while update.next_line() is .Some(line) {
+            quiet = 0
+            say(line)
+            if u.hear(line) is .Some(it) { next = .Some(it) }
+            say("  ${u.says()}")
+        }
+        if what == "back" && !u.beta && u.state is .Installing { .. } && Turns.asked() > 0 {
+            say("asked to quit")
+            next = u.follow(true)
+            quiet = 0
+        }
+        if u.beta && next is .None && quiet > QUIET {
+            say("quits")
+            return 0
+        }
+        match u.state {
+            .Found { .. } => if what == "look" || (what == "wait" && quiet > QUIET) { return 0 } else if what != "wait" && what != "press" && what != "early" && what != "install" && what != "back" && next is .None { next = .Some(.Fetch) }
+            .UpToDate | .Refused { .. } => return 2
+            _ => ()
+        }
+    }
+    say("nothing more came")
+    3
+}

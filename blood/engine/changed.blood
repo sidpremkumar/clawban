@@ -21,11 +21,12 @@ priv fn Topics.add(mut t: Topics, topic: data.Topic) { if t.seen.insert(topic.cl
 /// The pages that show one of the pull requests `news`, and the keys of all that a card or a board has.
 fn shown_with(boards: data.Workspace, news: Set<str>) -> (Vec<data.Topic>, Set<str>) {
     let (topics, keys): (Topics, Set<str>) = (Topics { found: [], seen: Set.new() }, Set.new())
+    let trees: data.Trees = data.Trees.new()
     for c in boards.cards {
         for pull in pulls(c.value) {
             let key: str = data.pull_key(pull.value.url)
             // The page of the card above it shows it, too.
-            if news.contains_str(key) && data.parent_of(boards, c.value) is .Some(at) { topics.add(.Card(boards.cards[at].value.id)) }
+            if news.contains_str(key) && trees.parent_of(boards, c.value) is .Some(at) { topics.add(.Card(boards.cards[at].value.id)) }
             if news.contains_str(key) { for topic in [data.Topic.Card(c.value.id), .Board(c.value.board_id), .Missions(c.value.board_id), .Pulls(c.value.board_id), .Pull(pull.value.url.clone())] { topics.add(topic) } }
             let _ = keys.insert(key)
         }
@@ -59,28 +60,29 @@ priv fn Topics.cards(mut t: Topics, old: data.Workspace, new: data.Workspace) {
     let is_moved: bool = old.cards.len() != new.cards.len()
     for i in 0..std.num.min<u64>(old.cards.len(), new.cards.len()) { is_moved = is_moved || old.cards[i].value.id != new.cards[i].value.id }
     if is_moved { for i in 0..old.cards.len() { places.insert(old.cards[i].value.id, i) } }
+    let (before, after): (data.Trees, data.Trees) = (data.Trees.new(), data.Trees.new())
     for i in 0..new.cards.len() {
         let at: Option<u64> = if is_moved { places.remove(new.cards[i].value.id) } else { .Some(i) }
         if at is .Some(was) {
             if old.cards[was].value == new.cards[i].value { continue }
-            t.card(old, old.cards[was].value)
+            t.card(mut before, old, old.cards[was].value)
             t.pulls(old.cards[was].value.board_id, pulls(old.cards[was].value), new.cards[i].value.board_id, pulls(new.cards[i].value))
             // One that is put away isn't in the list of all pull requests.
             if old.cards[was].value.pending_archive != new.cards[i].value.pending_archive && !pulls(new.cards[i].value).is_empty() { t.add(.AllPulls) }
         } else { t.pulls(new.cards[i].value.board_id, pulls(new.cards[i].value), new.cards[i].value.board_id, []) }
-        t.card(new, new.cards[i].value)
+        t.card(mut after, new, new.cards[i].value)
     }
     for i in places.values_view() {
-        t.card(old, old.cards[i].value)
+        t.card(mut before, old, old.cards[i].value)
         t.pulls(old.cards[i].value.board_id, pulls(old.cards[i].value), old.cards[i].value.board_id, [])
     }
 }
 
 /// Everybody who shows this card.
-priv fn Topics.card(mut t: Topics, boards: data.Workspace, card: data.Card) {
+priv fn Topics.card(mut t: Topics, mut trees: data.Trees, boards: data.Workspace, card: data.Card) {
     t.add(.Card(card.id))
     t.add(.Board(card.board_id))
-    if data.parent_of(boards, card) is .Some(at) { t.add(.Card(boards.cards[at].value.id)) }
+    if trees.parent_of(boards, card) is .Some(at) { t.add(.Card(boards.cards[at].value.id)) }
     if card.mission_id.is_some() { t.add(.Missions(card.board_id)) }
     if card.agent is .Some(agent) { t.add(.Chat(agent.value.thread_id.clone())) }
 }

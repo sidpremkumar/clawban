@@ -1,0 +1,150 @@
+namespace engine
+
+const ISSUE: base.TextId<base.of.LinearIssue> = base.TextId<base.of.LinearIssue> { text: "i-5" }
+const ASKS_ONE: str = "linear.issues {\"One\":{\"0\":\"i-5\"}}"
+
+/// The cards refer to the issue, and were moved last to these columns, one each.
+fn moved_to(columns: Vec<str>) -> data.Workspace fails { std.json.Bad } {
+    let .Everything(boards) = with_agent(false)? else { return data.Workspace {} }
+    for i in 0..columns.len() {
+        boards.cards[i].value.imported_from = .Some(json.keep(data.IssueLink { identifier: "ENG-5", issue_id: ISSUE, url: "https://example.com/ENG-5" }))
+        boards.cards[i].value.last_move = .Some(json.keep(data.CardMove { at: AT, by: "you", from: "Next", to: columns[i].clone() }))
+    }
+    boards.clone()
+}
+
+fn column_id(at: u64) -> base.Id<base.of.Column> { base.Id<base.of.Column> { uuid: std.Uuid { hi: 3, lo: at } } }
+fn follows(role: data.ColumnRole, column: str) -> Errand { Errand { command: .Card(.MoveIssue { issue: ISSUE, role, column: column.clone() }), by_user: false } }
+
+/// Linear has the issue in that state.
+fn at_state(state: str) -> outside.Known {
+    let team: base.TextId<base.of.LinearTeam> = base.TextId<base.of.LinearTeam> { text: "t" }
+    let link: data.IssueLink = data.IssueLink { identifier: "ENG-5", issue_id: ISSUE, url: "https://example.com/ENG-5" }
+    let states: Vec<data.Named> = [data.Named { id: id.clone(), name: name.clone(), more: kind.clone() } for (id, name, kind) in [("todo", "Todo", "unstarted"), ("prog", "Doing", "started"), ("done", "Done", "completed")]]
+    outside.Known {
+        issues: [data.Issue { link: link.clone(), state: base.TextId<base.of.LinearState> { text: state.clone() }, team, title: "Water" }]
+        names: [(.LinearStates { team: "t" }, states)], saved: Vec.filled(3, data.SavedIssue { link })
+    }
+}
+
+/// All that a move sends: the state, and nothing else of the issue.
+fn saves(state: str) -> str { "linear.save i-5 ${std.json.encode<data.IssueChange>(data.IssueChange { state: .Some(base.TextId<base.of.LinearState> { text: state.clone() }) })}" }
+fn sent(came: Seen) -> Vec<str> { came.asked.filter({ line => line.starts_with("linear.save") }) }
+
+test "an issue goes to the state for the column its card went to, and nothing else of it changes" {
+    // Its column, that column's role, where the issue is, and where it goes.
+    let cases: Vec<(str, data.ColumnRole, str, Option<str>)> = [
+        ("Done", .Done, "todo", .Some("done")), ("doing", .Todo, "todo", .Some("prog")), ("In QA", .Review, "todo", .Some("prog")), ("Next", .Todo, "done", .Some("todo"))
+        ("Done", .Done, "done", .None), ("Next", .Todo, "todo", .None)
+    ]
+    for (column, role, state, to) in cases {
+        let came: Seen = does_on(.Everything(moved_to([column.clone()])?), [follows(role, column)], at_state(state))?
+        assert came.failed.is_empty() && came.told.is_empty()
+        assert came.asked.slice(0, 2) == [ASKS_ONE, "linear.names {\"LinearStates\":{\"team\":\"t\"}}"]
+        assert came.asked.slice(2, came.asked.len()) == (if to is .Some(id) { [saves(id), "chairs.noted ENG-5 went to ${if id == "prog" { "Doing" } else if id == "done" { "Done" } else { "Todo" }} in Linear, after its card."] } else { [] })
+    }
+    // Whoever moves a card to Done and then deletes it still said that the issue is done.
+    assert sent(does_on(.Everything(moved_to([])?), [follows(.Done, "Done")], at_state("todo"))?) == [saves("done")]
+}
+
+test "of two moves only the last goes to Linear, and none once a sync has the issue" {
+    let page: data.Workspace = moved_to(["Done"])?
+    assert sent(does_on(.Everything(page.clone()), [follows(.InProgress, "Doing"), follows(.Done, "Done")], at_state("todo"))?) == [saves("done")]
+    let (linked, synced): (data.Workspace, data.Workspace) = (page.clone(), page)
+    linked.cards[0].value.linear = linked.cards[0].value.imported_from.clone()
+    synced.boards[0].value.linear = .Some(json.keep(data.LinearLink { team_id: base.TextId<base.of.LinearTeam> { text: "t" }, team_key: "ENG", team_name: "Garden" }))
+    for boards in [linked, synced] {
+        let came: Seen = does_on(.Everything(boards.clone()), [follows(.Done, "Done")], at_state("todo"))?
+        assert came.asked.is_empty() && came.failed.is_empty()
+    }
+}
+
+test "a card that goes on to a board that syncs, before its move is sent, leaves its issue to the sync" {
+    let boards: data.Workspace = moved_to(["Next"])?
+    let columns: Vec<json.Kept<data.Column>> = [json.keep(data.Column { id: column_id(at), name: name.clone(), role }) for (at, name, role) in [(1u64, "Next", data.ColumnRole.Todo), (2, "Done", .Done)]]
+    boards.boards[0].value.columns = columns.clone()
+    boards.cards[0].value.column_id = column_id(1)
+    let synced: data.Board = boards.boards[0].value.clone()
+    synced.id = base.Id<base.of.Board> { uuid: std.Uuid { hi: 2, lo: 9 } }
+    synced.linear = .Some(json.keep(data.LinearLink { team_id: base.TextId<base.of.LinearTeam> { text: "t" }, team_key: "ENG", team_name: "Garden" }))
+    boards.boards.push(json.keep(synced.clone()))
+    let now: data.Now = data.Now { seen: data.Seen { at: AT, zone_minutes: 0 }, ids: [] }
+    provide { rules.Rules } {
+        let next: Vec<data.Command> = data.BoardRules.apply(mut boards, data.Settings {}, .Card(.Move { card: FIRST, column: column_id(2), before: .None }), .User, now)?.next
+        assert next == [follows(.Done, "Done").command]
+        let errand: Errand = Errand { command: next[0].clone(), by_user: false }
+        assert sent(does_on(.Everything(boards.clone()), [errand.clone()], at_state("todo"))?) == [saves("done")]
+        let _ = data.BoardRules.apply(mut boards, data.Settings {}, .Card(.MoveToBoard { card: FIRST, board: synced.id }), .User, now)?
+        assert boards.cards[0].value.imported_from.is_none() && boards.cards[0].value.linear.is_some()
+        let came: Seen = does_on(.Everything(boards), [errand], at_state("todo"))?
+        assert came.asked.is_empty() && came.failed.is_empty()
+    }
+}
+
+test "of two cards of one issue, the one that syncs keeps the other's move from Linear" {
+    // Either may come first.
+    for synced in 0u64..2 {
+        let boards: data.Workspace = moved_to(["Done", "Done"])?
+        assert sent(does_on(.Everything(boards.clone()), [follows(.Done, "Done")], at_state("todo"))?) == [saves("done")]
+        boards.cards[synced].value.linear = boards.cards[synced].value.imported_from.clone()
+        boards.cards[synced].value.imported_from = .None
+        let came: Seen = does_on(.Everything(boards), [follows(.Done, "Done")], at_state("todo"))?
+        assert came.asked.is_empty() && came.failed.is_empty()
+    }
+}
+
+test "when an issue can't follow, the card stays, the log alone says why, and it isn't sent again" {
+    let limit: str = "It didn't work."
+    let not: str = "ENG-5 didn't move with its card. "
+    let perhaps: str = "Nobody knows whether ENG-5 moved with its card in Linear. It may have happened all the same, so look before you try again."
+    // What fails and how, how many it asked, and what the log says.
+    let cases: Vec<(str, outside.Fault, u64, str)> = [
+        ("linear.issues", .NotReady, 1, "$not$limit"), ("linear.issues", .TimedOut, 1, "$not$limit"), ("linear.names", .Unreadable, 2, "$not$limit"), ("linear.names", .Refused, 2, "$not$limit")
+        ("linear.save", .Refused, 3, "$not$limit"), ("linear.save", .NotReady, 3, "$not$limit"), ("linear.save", .Unreachable, 3, "$not$limit"), ("linear.save", .Busy { until: .None }, 3, "$not$limit")
+        ("linear.save", .TimedOut, 3, perhaps.clone()), ("linear.save", .Unreadable, 3, perhaps.clone())
+    ]
+    for (line, fault, asked, words) in cases {
+        let known: outside.Known = at_state("todo")
+        known.fails = failing(line, fault).fails
+        let came: Seen = does_on(.Everything(moved_to(["Done"])?), [follows(.Done, "Done")], known)?
+        assert came.asked.len() == asked + 1 && came.asked[asked] == "chairs.noted $words" && came.failed.len() == 1 && in_words(came.failed[0].1) == words
+        // No command to the boards, so nothing moves the card back.
+        assert came.told.is_empty() && may_have_happened(came.failed[0].1) == (words == perhaps)
+    }
+    assert !is_for_health(follows(.Done, "Done").command) && is_for_health(.Card(.Delete { card: FIRST }))
+    // Gone from Linear, and a team without a state for it.
+    let gone: outside.Known = at_state("todo")
+    gone.issues = []
+    let lost: Seen = does_on(.Everything(moved_to(["Done"])?), [follows(.Done, "Done")], gone)?
+    assert sent(lost).is_empty() && in_words(lost.failed[0].1) == "${not}Linear doesn't have it any more."
+    let none: Seen = does_on(.Everything(moved_to(["Dropped"])?), [follows(.Canceled, "Dropped")], at_state("todo"))?
+    assert sent(none).is_empty() && in_words(none.failed[0].1) == "${not}Its team in Linear has no state for the column \"Dropped\"."
+    // Held back in a dry run, which has its own line.
+    let dry: outside.Known = at_state("todo")
+    dry.fails = failing("linear.save", .DryRun).fails
+    let held: Seen = does_on(.Everything(moved_to(["Done"])?), [follows(.Done, "Done")], dry)?
+    assert held.failed[0].1.fault == .DryRun && held.asked.len() == 3
+}
+
+test "a line for the log is in moves.log at once, on one line and without a secret" {
+    provide { std.sys.MemFs, std.sys.Random.Live, Owing } {
+        let o: Owner = opened("one")?
+        o.redactor.register("made-up-secret")
+        assert o.grant(.Noted("ENG-5 made-up-secret\nagain"), AT) is .Done
+        let log: str = std.sys.Fs.read_text("/boards/logs/moves.log")?
+        assert log.ends_with(" again\n") && log.contains("ENG-5") && !log.contains("made-up-secret") && log.split("\n").len() == 2
+    }
+}
+
+test "after a move of which nobody knows, the next one is sent also when the issue seems to be there" {
+    // Two cards of one issue, so that both moves count.
+    let boards: data.Workspace = moved_to(["Doing", "Next"])?
+    let two: Vec<Errand> = [follows(.InProgress, "Doing"), follows(.Todo, "Next"), follows(.Todo, "Next")]
+    let cases: Vec<(outside.Fault, Vec<str>)> = [(.TimedOut, [saves("prog"), saves("todo")]), (.Refused, [saves("prog")])]
+    for (fault, sends) in cases {
+        let known: outside.Known = at_state("todo")
+        known.fails = failing(saves("prog"), fault).fails
+        let came: Seen = does_on(.Everything(boards.clone()), two, known)?
+        assert sent(came) == sends && came.failed.len() == 1 && came.failed[0].0 == 0
+    }
+}

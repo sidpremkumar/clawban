@@ -13,16 +13,14 @@ priv const TITLE: u64 = 60
 
 /// What the agent is at, in a word or two.
 priv fn state_of(c: data.CardRow, group: data.AgentGroup) -> str {
-    let (open, is_merged) = (c.pulls.count { p => p.state is .Open }, c.pulls.any({ p => p.state is .Merged }))
     match group {
         .NeedsInput => "Needs input", .YourTurn => "Your turn", .Running => "Running"
         .Failed if c.agent is .Some(.Missing) => if c.runtime is .Some(.Rex) { "Pane missing" } else { "Thread missing" }
         .Failed => "Failed"
         .Background => base.cut_after(c.says ?? "Waiting", 30)
-        _ if c.agent is .Some(is) && is.is_active() => "Running"
-        _ if open > 0 => if open == 1 { "PR open" } else { "$open PRs open" }
-        _ if is_merged => "PR merged"
-        _ => match c.agent { .Some(.Interrupted | .Cancelled | .RolledBack) => "Stopped", .Some(.Waiting) => "Needs input", _ => "Finished" }
+        _ if c.agent is .Some(.Waiting) => "Needs input"
+        // As under the card's title.
+        _ => base.cut_after(c.says ?? "Finished", 30)
     }
 }
 

@@ -38,6 +38,8 @@ pub struct Making {
     adds: Option<u64> = .None
     /// The pictures from the web that the form waits for. They stay here when it closes, since nobody else says how they went.
     fetches: Vec<(u64, str)> = []
+    /// The attached pictures whose pixels the session has or waits for, by the number that the chats would give them.
+    pictures: Vec<(u64, str)> = []
     /// The lists that one of them waits for.
     lists: Vec<data.Source> = []
     settings: Option<data.SettingsPage> = .None
@@ -182,7 +184,7 @@ fn Window.making_went(mut w: Window, n: u64, how: Ended) -> bool {
         for s in mut w.making.session { return s.went(own, how.plain()) && is_bad }
         return false
     }
-    if w.making.fetches.view_of().find_index({ one => one.0 == n }) is .Some(i) && w.making.fetches.try_remove(i) is .Some((_, url)) {
+    if take_own(mut w.making.fetches, n) is .Some(url) {
         for f in mut w.making.form { f.fetched(url, picture_in(how)) }
         return true
     }
@@ -226,14 +228,10 @@ fn Making.leave(mut m: Making) {
 fn Mac.on_making(mut a: Mac, move it: MakingIn, mut cmds: ui.Cmds<Msg>) {
     match move it {
         .Session { what } => {
-            let asked = ui.Cmds.new<screens.session.In>()
-            for s in mut a.window.making.session { s.on(what.clone(), mut asked) }
-            asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Making { what: .Session { what: move what } } })) })
+            kit.hand_on(mut cmds, { move what => Msg.Making { what: .Session { what: move what } } }) { mut asked => for s in mut a.window.making.session { s.on(what.clone(), mut asked) } }
         }
         .Board { what } => {
-            let asked = ui.Cmds.new<screens.board_settings.In>()
-            for f in mut a.window.making.form { f.on(what.clone(), a.theme, mut asked) }
-            asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Making { what: .Board { what: move what } } })) })
+            kit.hand_on(mut cmds, { move what => Msg.Making { what: .Board { what: move what } } }) { mut asked => for f in mut a.window.making.form { f.on(what.clone(), a.theme, mut asked) } }
         }
         .Turn => a.make(false, "", mut cmds)
     }
@@ -264,6 +262,13 @@ fn Mac.heed_making(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
                 a.window.orders.push(.File(.Copy { id, path: path.clone() }))
             }
             .LeaveFile { id } => a.window.orders.push(.File(.Stop { id }))
+            .Picture { path } => {
+                a.window.chats.last_picture += 1
+                a.window.making.pictures.push((a.window.chats.last_picture, path.clone()))
+                a.window.chats.asks.push(.Picture { win: .Main, id: a.window.chats.last_picture, path: path.clone(), most_w: chat.MOST_W, most_h: chat.MOST_H })
+            }
+            .DropPicture { path } => a.window.drops_picture(path)
+            .Open { path } => a.window.chats.asks.push(.OpenMedia { path: path.clone() })
             .Box { slot, order } => a.window.orders_box(slot, order)
             .Say { text } => a.show(kit.Toast { mood: .Info, title: text.clone(), key: "session" }, mut cmds)
             .Board => turns = true
@@ -308,6 +313,17 @@ fn Mac.heed_making(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     if ends { a.end_making() }
 }
 
+priv fn Window.drops_picture(mut w: Window, path: str) {
+    for one in w.making.pictures { if one.1 == path { w.chats.asks.push(.DropPicture { win: .Main, id: one.0 }) } }
+    w.making.pictures.retain({ one => one.1 != path })
+}
+
+/// What the session hears of picture `id`, as `Chats.pictured` has it for a chat.
+fn Making.pictured(m: Making, id: u64, image: Option<ui.ImageId>, w: u32, h: u32) -> Option<Msg> {
+    let one = m.pictures.find({ one => one.0 == id })?
+    .Some(.Making { what: .Session { what: .Picture { path: one.1.clone(), image, w: w.to_f32(), h: h.to_f32() } } })
+}
+
 /// The one that isn't on show goes too, with its box. What is still on its way is told like anything else then, and never to the next sheet.
 priv fn Mac.end_making(mut a: Mac) {
     a.window.making.leave()
@@ -319,6 +335,7 @@ priv fn Mac.end_making(mut a: Mac) {
     for out in outs {
         if out is .Box { slot, order } { a.window.orders_box(slot, order) }
         if out is .LeaveFile { id } { a.window.orders.push(.File(.Stop { id })) }
+        if out is .DropPicture { path } { a.window.drops_picture(path) }
     }
     for f in a.window.making.form { for out in f.outs { if out is .Box { slot, order } { a.asks.push(.Box { win: .Main, slot, order: order.clone() }) } } }
     a.window.making.session = []

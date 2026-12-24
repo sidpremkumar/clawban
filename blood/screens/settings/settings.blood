@@ -16,7 +16,7 @@ const COLOUR_OF: str = "color of "
 /// What only the app can do.
 @derive(Copy, Eq, Show) pub enum Wish {
     AskAlerts, OpenAlerts, TestAlert
-    CheckUpdates, Restart, LookByItself(bool), InstallByItself(bool)
+    CheckUpdates, Restart, LookByItself(bool)
     Tour, CheckFiles
     /// The page where Linear makes keys.
     LinearKeys
@@ -37,8 +37,8 @@ const COLOUR_OF: str = "color of "
 /// Whether macOS lets Clawban notify. `Quiet` goes to the Notification Centre only.
 @derive(Copy, Eq) pub enum Alerts { Unknown, Allowed, Quiet, Off, NotAsked }
 
-/// `ready` is the version that waits for a restart.
-@derive(Eq) pub struct Updates { pub by_itself: bool = true, pub installs: bool = false, pub ready: Option<str> = .None, pub says: str = "" }
+/// `waits` is a new version that the user may have now. None goes in without them, so there is no switch for that.
+@derive(Eq) pub struct Updates { pub by_itself: bool = true, pub waits: Option<str> = .None, pub says: str = "" }
 
 /// What the app knows and the engine doesn't.
 @derive(Eq) pub struct Around {
@@ -126,7 +126,7 @@ pub struct Screen {
     services: Services = Services {}
     agents: Agents = Agents {}
     models: Models = Models {}
-    known: screens.theme.Known = screens.theme.Known {}
+    known: data.ThemePage = data.ThemePage {}
     system_dark: bool = false
     tiles: Vec<Tile> = []
     /// The theme's colours for the kinds of columns.

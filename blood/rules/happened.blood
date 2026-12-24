@@ -8,7 +8,7 @@ priv fn still_new(old: data.Agent, new: data.Agent, happened: Vec<data.Happening
         .Asks => !old.needs_input() && new.needs_input()
         .Answered { .. } => old.was_answered(new)
         .Finished => is_on(old.status) && new.status is .Completed | .Idle && !new.needs_input()
-        .Stopped => !ended_badly(old.status) && ended_badly(new.status)
+        .Stopped => !old.status.ended_badly() && new.status.ended_badly()
         .Failed => old.failed_anew(new)
         .PullMerged { pull } => state_on(old, pull) != .Some(.Merged) && state_on(new, pull) == .Some(.Merged)
         .PullWasThere { .. } => false
@@ -39,7 +39,6 @@ priv fn new_of_pulls(boards: data.Workspace, happened: Vec<data.Happened>) -> Ve
 /// Working, or waiting for something.
 priv fn is_on(status: data.AgentStatus) -> bool { status.is_active() || status == .Waiting }
 
-priv fn ended_badly(status: data.AgentStatus) -> bool { status is .Failed | .Interrupted | .Cancelled | .RolledBack | .Missing }
 
 priv fn state_on(agent: data.Agent, url: str) -> Option<data.PrState> {
     for pull in agent.pull_requests { if data.pull_key(pull.value.url) == data.pull_key(url) { return pull.value.state } }

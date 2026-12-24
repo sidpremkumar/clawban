@@ -250,6 +250,7 @@ priv fn Owner.put(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.M
     let (before, now): (Vec<data.Trouble>, Vec<data.Trouble>) = (undelivered(o.boards.value), undelivered(next.value))
     for id in done_with(o.boards.value, next.value) { o.settled.push(id.clone()) }
     let is_shown: bool = waiting(o.boards.value) != waiting(next.value) || o.boards.value.before.is_some() && o.boards.value.before != next.value.before
+        || last_sync(o.boards.value) != last_sync(next.value)
     if !is_same_to_see(mut o.boards.value, mut next.value) { o.revision += 1 }
     o.boards = next
     let is_forgotten: bool = o.forget_gone()

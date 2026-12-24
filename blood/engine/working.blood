@@ -170,8 +170,8 @@ priv fn do_job(work: Work, homes: Homes) needs { Reach, outside.Grafana, outside
         .Errands(errands) => {
             let failed: Vec<(u64, outside.Failed)> = carry_out(errands) catch { data.Gone { .. } => [] }
             for (i, why) in failed {
-                // A start says itself why it failed and what is left of it, and of a picture only whoever asked hears. Of a dry run one line says it all.
-                if why.fault == .DryRun { Posts.held_back() } else if !(errands[i].command is .Crew(.Start { .. } | .Replace { .. }) || errands[i].command is .Agent(.Start { .. }) || errands[i].command is .Canvas(.Draw { .. })) { Posts.failed(safely(why)) }
+                // Of a dry run one line says it all.
+                if why.fault == .DryRun { Posts.held_back() } else if is_for_health(errands[i].command) { Posts.failed(safely(why)) }
             }
         }
         .Letter(m) => Posts.went(m.id, sent_to(m))
@@ -180,6 +180,10 @@ priv fn do_job(work: Work, homes: Homes) needs { Reach, outside.Grafana, outside
         .Read { what, wants } => Lates.read(what, wants, match (try read_far(what, wants, homes)) { .Ok(page) => .Ok(page), .Err(why) => .Err(refusal(why)) })
     }
 }
+
+/// A start says itself why it failed and what is left of it, of a picture only whoever asked hears, and of an issue that didn't follow its card
+/// the log has a line.
+fn is_for_health(command: data.Command) -> bool { !(command is .Crew(.Start { .. } | .Replace { .. }) || command is .Agent(.Start { .. }) || command is .Canvas(.Draw { .. }) || command is .Card(.MoveIssue { .. })) }
 
 /// Neither app can say whether it has a message already, so the agent is told that it may.
 fn sent_to(m: Message) -> Sent needs { outside.Agents, Passes } {

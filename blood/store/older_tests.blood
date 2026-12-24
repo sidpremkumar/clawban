@@ -260,3 +260,31 @@ test "the app saves over an older Clawban's file only once the engine has its co
         app.save_prefs<Windows>(state)?
     } } }
 }
+
+test "what the window keeps isn't saved over a file that only iCloud has, and is once it is there" {
+    let is_away: Shared<std.sync.Mutex<bool>> = Shared.new_mutex<bool>(false)
+    defer Shared.release_mutex<bool>(move is_away)
+    provide { std.sys.Host, files.InCloud("/ui-state.json", is_away) } {
+        // Its name is there and nothing in it, or another name is there in its place.
+        for is_renamed in [false, true] {
+            let dir = std.r#test.TempDir.with_prefix("older")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let place = Place.new(dir.join("data")?)?
+            older_folder(place.path())?
+            let app = Held.take(place, .App)?
+            defer app.release()
+            let state = app.prefs<Windows>("ui-state", now())?
+            let _ = begins(place, now())?
+            app.save_prefs<Windows>(state)?
+            let (path, placeholder) = ("${place.path()}/ui-state.json", "${place.path()}/.ui-state.json.icloud")
+            std.sys.write_text(path, "{\"older\":1}")?
+            if is_renamed { std.sys.Fs.rename(path, placeholder)? } else { Shared.with_mutex(is_away) { mut a => a = true } }
+            assert why(try app.save_prefs<Windows>(state)).starts_with("Nothing is saved until")
+            assert std.sys.Fs.read_text(if is_renamed { placeholder } else { path })? == "{\"older\":1}" && (std.sys.Fs.exists(path) ?? false) != is_renamed
+            if is_renamed { std.sys.Fs.rename(placeholder, path)? } else { Shared.with_mutex(is_away) { mut a => a = false } }
+            // Somebody else wrote it, so it needs a copy first.
+            assert begins(place, LATER)?.1.is_some()
+            app.save_prefs<Windows>(state)?
+        }
+    }
+}

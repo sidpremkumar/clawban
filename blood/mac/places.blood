@@ -48,9 +48,7 @@ priv fn has_choice(url: str) -> bool { data.pull_parts(url).is_some() || data.li
 fn Window.leads_take(mut w: Window, what: Came) -> bool {
     if what is .Apart { .. } { w.leads_end() }
     let .Fresh { n, it } = what else { return false }
-    let i = w.leads.find_index({ one => one.0 == n }) ?? return false
-    let url = w.leads[i].1.clone()
-    w.leads.retain { one => one.0 != n }
+    let url = take_own(mut w.leads, n) ?? return false
     let apps: Vec<str> = if it is .Ok(held) && held.page is .Own(.Opens(all)) { all.checked(url) } else { [] }
     w.chats.asks.push(if apps.is_empty() { .OpenWeb { url } } else { .OpenFirst { apps, url } })
     true
@@ -68,17 +66,21 @@ fn Window.time_leads(mut w: Window, mut cmds: ui.Cmds<Msg>) {
 }
 /// The time is over: what is still on its way opens in the browser, and an answer that comes later opens nothing.
 fn Window.lead_late(mut w: Window, n: u64) {
-    let i = w.leads.find_index({ one => one.0 == n }) ?? return
-    w.chats.asks.push(.OpenWeb { url: w.leads[i].1.clone() })
-    w.leads.retain { one => one.0 != n }
+    w.chats.asks.push(.OpenWeb { url: take_own(mut w.leads, n) ?? return })
+}
+
+/// The card's rows, on the board on show and among the agents of every board.
+fn Window.rows_of(w: Window, card: base.Id<base.of.Card>) -> Vec<data.CardRow> {
+    let all: Vec<data.CardRow> = if w.page is .Some((page, _)) { page.cards.clone() } else { [] }
+    all.append_move(w.boards.agents.clone())
+    all.retain({ one => one.id == card })
+    all
 }
 
 /// The thread of a card's agent whose app can be opened, and whether its finished run is news to the user.
 fn Window.app_of(w: Window, card: base.Id<base.of.Card>) -> Option<(base.TextId<base.of.Thread>, bool)> {
-    let all: Vec<data.CardRow> = if w.page is .Some((page, _)) { page.cards.clone() } else { [] }
-    all.append_move(w.boards.agents.clone())
     // On the card's own page a press asks also for one that is missing: there is no other page to show, and the engine says what it lacks.
-    let row = all.find({ one => one.id == card && (sidebar.has_app(one) || w.card.on == .Some(card)) })?
+    let row = w.rows_of(card).find({ one => sidebar.has_app(one) || w.card.on == .Some(card) })?
     .Some((row.thread.clone()?, row.finished_at.is_some()))
 }
 

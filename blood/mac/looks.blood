@@ -30,8 +30,7 @@ fn Mac.theme_came(mut a: Mac, what: Came) {
     a.window.themes.asked = .None
     let .Ok(held) = it else { return }
     let .Own(.Theme(page)) = held.page else { return }
-    let known = screens.theme.Known { t3: page.t3.clone(), is_missing: page.is_missing }
-    if a.window.prefs.known == known { return }
-    a.window.prefs.known = move known
+    if a.window.prefs.known == page { return }
+    a.window.prefs.known = page.clone()
     a.set_theme()
 }
