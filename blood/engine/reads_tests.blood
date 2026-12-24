@@ -216,6 +216,23 @@ test "the open pull requests are read by repository, then those of cards, and no
     assert came is .Ok(.AllPulls(page)) && page.rest == [pull_row(pull_at(7))] && page.repos.is_empty() && asked == ["github.search is:open x", "github.search y"]
 }
 
+test "the threads to search in are read once in half a minute, whatever the words are" {
+    let known: Vec<data.Thread> = [data.Thread { id: text_id("$n"), runtime: if n == 0 { .T3 } else { .Rex }, status: .Idle, title: "Pond $n" } for n in 0..2]
+    let (came, asked) = far(.SearchThreads("pond"), Needed {}, outside.Known { threads: known.clone() })
+    assert came is .Ok(.Threads(all)) && all == known && asked.len() == 1 && is_far(.SearchThreads("pond"))
+    // What can't be read is no empty list.
+    assert far(.SearchThreads("pond"), Needed {}, outside.Known { fails: [("agents.threads", outside.Failed { fault: .TimedOut, why: "Slow." })] }).0 is .Err(_)
+    provide { Lists } {
+        let o: Owner = opened("one")?
+        for none in ["", "  "] { assert o.wants(.SearchThreads(none.clone()), AT).is_none() && o.read(.SearchThreads(none.clone()))? == .Threads([]) }
+        assert o.wants(.SearchThreads("p"), AT) == .Some(Needed {})
+        o.searched = .Some((AT, known.clone()))
+        // A clock that was set back makes them old.
+        for (ms, is_old) in [(0i64, false), (29_999, false), (30_000, true), (-1, true)] { for words in ["p", "pond 1"] { assert o.wants(.SearchThreads(words.clone()), after_ms(ms)).is_some() == is_old } }
+        assert o.read(.SearchThreads("pond 1"))? is .Threads(all) && all.len() == 1 && all[0].runtime == .Rex
+    }
+}
+
 test "the list of all pull requests is good for two minutes, keeps what can't be read again, and says when one changed" {
     provide { Lists } {
         let o: Owner = opened("one")?

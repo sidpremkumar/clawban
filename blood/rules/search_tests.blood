@@ -103,3 +103,19 @@ test "a board lists its cards' pull requests once, and a review board what was f
         assert pulls_of(w, HOUSE, own) == rows
     }
 }
+
+test "a thread that no card has is found by its title, the best first, then the latest, and never more than fifty" {
+    let w: data.Workspace = searched([("One", 0, 7, "acme/web")])
+    let on_card: str = if w.cards[0].value.agent is .Some(agent) { agent.value.thread_id.text.clone() } else { "" }
+    let at: fn(str, str, i64) -> data.Thread = { id, title, minutes => data.Thread { id: base.TextId<base.of.Thread> { text: id.clone() }, runtime: .T3, status: .Idle, title: title.clone(), updated_at: .Some(NOW.plus(base.Span.minutes(minutes))) } }
+    let threads: Vec<data.Thread> = [at("old", "Dig the pond", 1), at("new", "Dig the pond", 2), at("same", "Pónd", 0), at("other", "Mend a net", 9), at(on_card, "Pond", 9)]
+    let found: fn(data.Workspace, Vec<data.Thread>, str) -> str = { w, threads, words =>
+        let page: Option<data.Page> = page_of(w, .SearchThreads(words.clone()), data.Seen { at: NOW, zone_minutes: 0, threads: threads.clone() })
+        if page is .Some(.Threads(all)) { std.text.join([t.id.text.clone() for t in all], ",") } else { "NO PAGE" }
+    }
+    for (words, want) in [("pond", "same,new,old"), (" DIG  ", "new,old"), ("pond dig", "new,old"), ("", ""), ("ferry", "")] { std.test.assert_eq(words, found(w, threads, words), want.clone()) }
+    let many: Vec<data.Thread> = [at("$n", "Pond and more words", n) for n in 0i64..60]
+    many.insert(0, at("best", "Pond", -9))
+    let all: str = found(w, many, "pond")
+    assert all.starts_with("best,59,58,") && all.ends_with(",11")
+}

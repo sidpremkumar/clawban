@@ -1,5 +1,5 @@
 /// Pages that are asked outside: a pull request, lists of them, and what there is to choose from. A worker reads them, whoever asked waits, and
-/// the engine goes on meanwhile. Only the lists of pull requests are kept, for a short time and in memory.
+/// the engine goes on meanwhile. Only the lists of pull requests and the threads to search in are kept, for a short time and in memory.
 namespace engine
 
 /// So many are read at once, so that workers are left for what the user does.
@@ -9,6 +9,8 @@ const READS: str = "read "
 /// How long a list is good: of all pull requests, and of a review board, whose screen asks again and again.
 const ALL_FOR: base.Span = base.Span { ms: 120_000 }
 const REVIEWS_FOR: base.Span = base.Span { ms: 45_000 }
+/// The threads to search in: the words change with every key.
+const THREADS_FOR: base.Span = base.Span { ms: 30_000 }
 /// A search gives no more.
 const MOST_FOUND: u64 = 500
 
@@ -29,13 +31,19 @@ struct Reading { what: data.Read, guests: Vec<u64>, later: Vec<u64> = [] }
 struct Listed { what: data.Read, wants: Needed, at: base.Moment, page: data.PullsPage }
 
 /// Whether it may be read outside, which takes long.
-fn is_far(what: data.Read) -> bool { what is .Pull(_) || what is .SearchIssues(_) || what is .IssueAt(_) || what is .Sources(_) || what is .AllPulls || what is .Pulls(_) || what is .Query { .. } || what is .Drawn { .. } }
+fn is_far(what: data.Read) -> bool { what is .Pull(_) || what is .SearchIssues(_) || what is .SearchThreads(_) || what is .IssueAt(_) || what is .Sources(_) || what is .AllPulls || what is .Pulls(_) || what is .Query { .. } || what is .Drawn { .. } }
 
 /// What is to be read outside for it. `.None` when the engine has it: a list that was read lately, or a page of the boards.
 fn Owner.wants(o: Owner, what: data.Read, at: base.Moment) -> Option<Needed> {
     let out: Needed = Needed {}
     match what {
         .Pull(_) | .SearchIssues(_) | .IssueAt(_) | .Query { .. } | .Drawn { .. } => return .Some(out)
+        .SearchThreads(words) => {
+            if words.trim().is_empty() { return .None }
+            let .Some((read_at, _)) = o.searched else { return .Some(out) }
+            let age: i64 = at.since(read_at).ms
+            return if age >= 0 && age < THREADS_FOR.ms { .None } else { .Some(out) }
+        }
         .Sources(source) => {
             if source is .Worktrees { board } {
                 for b in o.boards.value.boards { if b.value.id == board { out.from = places(b.value) } }
@@ -102,6 +110,12 @@ fn Owner.listed(o: Owner, what: data.Read) -> Option<data.Page> needs { Rules } 
     .Some(.AllPulls(page))
 }
 
+/// What a search finds in the threads that were read last.
+fn Owner.found_threads(o: Owner, what: data.Read) -> data.Page needs { Rules } fails { data.Refused } {
+    let threads: Vec<data.Thread> = if o.searched is .Some((_, all)) { all.clone() } else { [] }
+    data.BoardRules.page(o.boards.value, o.settings.value, what, data.Seen { at: o.seen.at, zone_minutes: o.seen.zone_minutes, threads }) ?? fail data.Refused { why: NOT_YET }
+}
+
 /// Keeps a list, with what couldn't be read again as it was before.
 fn Owner.list(mut o: Owner, what: data.Read, wants: Needed, move page: data.PullsPage, at: base.Moment) {
     if o.lists.find_index({ l => l.what == what }) is .Some(i) {
@@ -163,6 +177,10 @@ fn Server.has_read(mut s: Server, mut hub: Hub, what: data.Read, wants: Needed, 
 /// Keeps it if it is a list, and gives the page for whoever asked.
 priv fn Server.keeps_far(mut s: Server, what: data.Read, wants: Needed, came: Result<data.Page, data.Refused>) -> data.Page needs { Serves } fails { data.Refused } {
     let page: data.Page = came.clone()?
+    if what is .SearchThreads(_) && page is .Threads(all) {
+        s.owner.searched = .Some((today(), all.clone()))
+        return s.owner.read(what)?
+    }
     if page is .Own(.Worktrees(rows)) && what is .Sources(.Worktrees { board }) { return .Own(.Worktrees(with_cards(s.owner.boards.value, board, rows))) }
     if page is .Own(.IssueAt(found)) { return .Own(.IssueAt(on_boards(s.owner.boards.value, found))) }
     let .AllPulls(list) = page.clone() else { return page }
@@ -179,6 +197,7 @@ fn read_far(what: data.Read, wants: Needed, homes: Homes) -> data.Page needs { o
     match what {
         .Pull(url) => .Pull(outside.GitHub.open(url)?)
         .SearchIssues(words) => .Issues(outside.Linear.issues(.Words(words.clone()))?)
+        .SearchThreads(_) => .Threads(outside.Agents.threads(.None)?)
         .IssueAt(text) => .Own(.IssueAt(issue_at(text)?))
         .Query { query, minutes } => .Query(outside.Grafana.query(query, minutes)?)
         .Drawn { path } => .Own(.Drawn(drawn_page(path, "${homes.home}/$DRAWN_IN")?))
