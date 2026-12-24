@@ -115,16 +115,16 @@
 | `clawban-domain/src/pr/tests/ids.rs` `key_from_link_and_shorthand` | `github/reading_tests.blood` "links and remotes are read, and none that could break a question" |
 | `clawban-domain/src/pr/tests/ids.rs` `a_pull_request_link_names_its_repo` | `github/reading_tests.blood` "links and remotes are read, and none that could break a question" |
 | `clawban-domain/src/pr/tests/ids.rs` `remote_parsing_rejects_crafted_urls` | `github/reading_tests.blood` "links and remotes are read, and none that could break a question" |
-| `clawban-domain/src/pr/tests/labels.rs` `card_repos_are_one_per_folder_most_recent_first` | later: step 8: the pickers of labels |
-| `clawban-domain/src/pr/tests/labels.rs` `a_rex_card_uses_its_rex_repo` | later: step 8: the pickers of labels |
-| `clawban-domain/src/pr/tests/labels.rs` `card_repos_put_the_boards_last_task_project_first` | later: step 8: the pickers of labels |
-| `clawban-domain/src/pr/tests/labels.rs` `other_repos_and_text_color` | later: step 8: the pickers of labels |
-| `clawban-domain/src/pr/tests/labels.rs` `parse_trims_dedupes_and_drops_empty` | later: step 8: the pickers of labels, where nothing but commas is typed. The rest is in `rules/cards_tests.blood` "a card's own pull request labels replace the board's, and an edit keeps keys it doesn't know" |
-| `clawban-domain/src/pr/tests/labels.rs` `labels_section_shows_when_agents_can_open_prs` | later: step 8: the pickers of labels |
+| `clawban-domain/src/pr/tests/labels.rs` `card_repos_are_one_per_folder_most_recent_first` | `rules/pages_tests.blood` "a board's page has the repositories its cards work in, once each: that of the last thread first, then the latest" |
+| `clawban-domain/src/pr/tests/labels.rs` `a_rex_card_uses_its_rex_repo` | `rules/pages_tests.blood` "a board's page has the repositories its cards work in, once each: that of the last thread first, then the latest" |
+| `clawban-domain/src/pr/tests/labels.rs` `card_repos_put_the_boards_last_task_project_first` | `rules/pages_tests.blood` "a board's page has the repositories its cards work in, once each: that of the last thread first, then the latest" |
+| `clawban-domain/src/pr/tests/labels.rs` `other_repos_and_text_color` | `screens/board_settings/labels_tests.blood` "labels are picked from the repository of the latest card when the board has none, and from another one of its cards". A label's color is a dot beside its name, so no text stands on it |
+| `clawban-domain/src/pr/tests/labels.rs` `parse_trims_dedupes_and_drops_empty` | `screens/pick/labels_tests.blood` "names are typed where there is no list, and it is asked for again", `rules/cards_tests.blood` "a card's own pull request labels replace the board's, and an edit keeps keys it doesn't know" |
+| `clawban-domain/src/pr/tests/labels.rs` `labels_section_shows_when_agents_can_open_prs` | `screens/board_settings/labels_tests.blood` "labels are there to pick when agents can open pull requests, or when the board has some" |
 | `clawban-domain/src/pr/tests/labels.rs` `only_new_open_unlabelled_prs_when_the_board_has_labels` | `monitor/carried_tests.blood` "a pull request that appears on a thread is labelled once, and one that came with its thread isn't", `monitor/carried_tests.blood` "a pull request is labelled once GitHub was read, and never when it is over", `monitor/carried_tests.blood` "a card's own labels, once they change, go to its open pull requests that never got any" |
 | `clawban-domain/src/pr/tests/labels.rs` `github_state_wins_and_drafts_count` | `monitor/carried_tests.blood` "a pull request is labelled once GitHub was read, and never when it is over" with drafts |
-| `clawban-domain/src/pr/tests/labels.rs` `applying_ignores_case` | later: step 8: the pickers of labels |
-| `clawban-domain/src/pr/tests/labels.rs` `filter_missing_and_toggle` | later: step 8: the pickers of labels |
+| `clawban-domain/src/pr/tests/labels.rs` `applying_ignores_case` | `screens/pick/labels_tests.blood` "labels are ticked and found from the keyboard, and one that isn't in the repository can only be let go of" |
+| `clawban-domain/src/pr/tests/labels.rs` `filter_missing_and_toggle` | `screens/pick/labels_tests.blood` "labels are ticked and found from the keyboard, and one that isn't in the repository can only be let go of" |
 | `clawban-domain/src/pr/tests/labels.rs` `a_missing_label_is_named_with_its_repo` | `rules/noticed_tests.blood` "a labelled pull request is noted once, and the board says which labels GitHub doesn't have" |
 | `clawban-domain/src/pr/tests/watches.rs` `changes` | `rules/watched_tests.blood` "what a watcher hears is what changed since it was last told, and at first what needs somebody" |
 | `clawban-domain/src/pr/tests/watches.rs` `message` | `rules/watched_tests.blood` "a watcher's message says what is new, how it stands, what it promised and what to do" |

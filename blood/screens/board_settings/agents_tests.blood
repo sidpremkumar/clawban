@@ -45,7 +45,7 @@ test "a board hands its cards to a project of T3's, on the branch that new work 
     r.settle()
     r.press("Project")
     r.press("Lighthouse")
-    assert r.outs() == asks(.Branches { folder: "/made-up/lighthouse" }) && r.a.s.wrong() == ""
+    assert r.outs() == "${asks(.Branches { folder: "/made-up/lighthouse" })}${asks(.Labels { folder: "/made-up/lighthouse" })}" && r.a.s.wrong() == ""
     // An answer about another folder comes too late.
     r.a.s.heard(.Branches { folder: "/made-up/harbour" }, .Ok([data.Named { id: "elsewhere", name: "elsewhere" }]))
     r.a.s.heard(.Branches { folder: "/made-up/lighthouse" }, .Ok(branches()))
