@@ -3,8 +3,8 @@
 # Usage: ./proof.sh [--built]
 set -euo pipefail
 cd "$(dirname "$0")"
-export PATH="$HOME/.blood/bin:$PATH"
-[[ "$(blood --version)" == "blood 0.0.19 "* ]] || { echo "proof: this needs blood 0.0.19" >&2; exit 1; }
+export PATH="$HOME/.blood/bin:$PATH" BLOOD_TOOLCHAIN=0.0.20
+[[ "$(blood --version)" == "blood 0.0.20 "* ]] || { echo "proof: this needs blood 0.0.20" >&2; exit 1; }
 why="$(../../scripts/facts.py busy measurement)" || { echo "proof: $why" >&2; exit 1; }
 out="$(mktemp -d)" && [ -n "$out" ]
 trap 'rm -rf "$out"' EXIT
