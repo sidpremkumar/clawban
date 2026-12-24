@@ -36,4 +36,6 @@ mod outside_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod update_menu_tests;
+#[cfg(test)]
 mod visible_tests;

@@ -46,7 +46,7 @@ use rune::{Cx, El, ScrollSpec, Tx, col, el, icon, row};
 use self::catalog::{Category, Section, section_of};
 use super::Screen;
 use crate::shell::after_panic::AfterPanic;
-use crate::shell::route::{About, Route};
+use crate::shell::route::{About, Route, Sheet};
 use crate::shell::state::AppState;
 use crate::shell::views;
 
@@ -139,6 +139,7 @@ fn fresh(app: &AppState, about: About, asked: u64) -> Window {
     let settings = app.settings();
     let category = match about {
         About::Service(service) => Category::of(section_of(service)),
+        About::Section(section) => Category::of(section),
         _ => Category::default(),
     };
     Window {
@@ -247,8 +248,10 @@ fn open(app: &mut AppState, about: &About, tx: &mut Tx) {
     let asked = app.screens.get::<Window>().map_or(0, |w| w.asked);
     let made = fresh(app, about.clone(), asked);
     app.screens.insert(made);
-    if let About::Service(service) = about {
-        light(app, section_of(*service), tx);
+    match about {
+        About::Service(service) => light(app, section_of(*service), tx),
+        About::Section(section) => light(app, *section, tx),
+        _ => {}
     }
     let category = state(app).category;
     load(app, category, tx);
@@ -301,6 +304,26 @@ fn jump(app: &mut AppState, section: Section, tx: &mut Tx) {
         // The page scrolls to it once it is there.
         show(app, Category::of(section), tx);
     }
+}
+
+/// Opens Settings on `section`, or jumps to it if Settings is already open on another category.
+pub fn show_section(app: &mut AppState, section: Section, tx: &mut Tx) {
+    let is_open = app
+        .sheet
+        .as_ref()
+        .is_some_and(|sheet| sheet.route == Route::Settings);
+    if is_open && app.screens.get::<Window>().is_some_and(|w| w.of.is_some()) {
+        if state(app).category == Category::of(section) {
+            tx.scroll_key_to(card_key(section), UNDER_TOP);
+        } else {
+            jump(app, section, tx);
+        }
+        return;
+    }
+    app.sheet = Some(Sheet {
+        route: Route::Settings,
+        about: About::Section(section),
+    });
 }
 
 fn poll(app: &mut AppState, now: f64, tx: &mut Tx) -> bool {

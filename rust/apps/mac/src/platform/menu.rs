@@ -76,6 +76,11 @@ impl Entry {
             Does::Run(command) => {
                 let command = command.clone();
                 MenuItem::with_action(&self.title, move |app: &mut AppState, tx: &mut Tx| {
+                    if !app.is_visible
+                        && let Some(handle) = &app.handle
+                    {
+                        handle.open();
+                    }
                     app.run(command.clone(), tx);
                 })
             }
