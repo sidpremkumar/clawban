@@ -15,6 +15,10 @@ pub enum Came {
     Unread { it: data.Unread }
     /// How the command `n` ended. Nothing asks for it a second time after this.
     Ended { n: u64, how: Ended }
+    /// `Event.PullsLabelled`.
+    Labelled { board: base.Id<base.of.Board>, went: data.LabelsWent }
+    /// News got lost, or another engine is there: what was still to come from it doesn't come any more.
+    Missed
     /// For `carry_out`.
     Wished { wish: data.Wish }
 }
@@ -177,10 +181,12 @@ fn keep_engine(build: str, wants: std.sync.Channel<Need>, came: std.sync.Channel
             engine = news.engine.clone()
             last = news.last
             for event in news.events {
+                if event is .PullsLabelled { board, went } { tell(came, .Labelled { board, went: went.clone() }) }
                 let .Wished { number, wish } = event else { continue }
                 // Yes means that the window has it: whether macOS shows it nobody can tell.
                 if is_ours(wish) { tell(came, .Wished { wish: wish.clone() }); ForApp.answer(number, true, "") } else { ForApp.answer(number, false, "This Clawban can't do that yet.") }
             }
+            if news.missed { tell(came, .Missed) }
             if news.missed || !news.events.is_empty() { let _ = wants.send(.News(news)) }
         }
         if !tries.is_closed() { tell(came, .Apart { why: data.Refused { why: "Clawban's engine stopped. It starts again by itself." }, gave_up: false }) }

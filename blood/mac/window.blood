@@ -38,6 +38,7 @@ pub struct Window {
     inbox: InboxHere
     yard: screens.yard.Yard
     making: Making = Making {}
+    board_prefs: BoardPrefs = BoardPrefs {}
     /// The threads that the panel wants to pick a captain from. They are read once.
     picking: Option<data.Read> = .None
     /// How the services stand.
@@ -93,7 +94,7 @@ fn Window.act(mut w: Window, move command: data.Command, hides: bool = false) {
 
 /// After each message: the engine hears what the user looks at once that is another place, so that nobody is told of what they see.
 fn Window.look(mut w: Window, is_open: bool) {
-    let at: Option<data.Place> = if !w.is_front || !is_open { .None } else if w.side.on is .Board(id) { .Some(if w.panel.left.open && w.panel.inside() is .Inbox { .Inbox(id) } else { .Board(id) }) } else { .None }
+    let at: Option<data.Place> = if !w.is_front || !is_open || w.board_prefs.is_open() { .None } else if w.side.on is .Board(id) { .Some(if w.panel.left.open && w.panel.inside() is .Inbox { .Inbox(id) } else { .Board(id) }) } else { .None }
     let look = data.AppCommand.Look { chat: if at is .Some(_) { w.chats.thread.clone() } else { .None }, at }
     if !(w.stand is .There) || w.looked == .Some(look.clone()) { return }
     w.looked = .Some(look.clone())
@@ -118,22 +119,26 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         let _ = w.chats.ended(n, how)
         w.chats.model_ended(n, how is .Did(_))
         // The screen says it where the user pressed.
-        if w.panel_went(n, how) || w.bridge_went(n, how) || w.mission_went(n, how) || w.inbox_went(n, how) || w.making_went(n, how) { return .None }
+        if w.panel_went(n, how) || w.bridge_went(n, how) || w.mission_went(n, how) || w.inbox_went(n, how) || w.making_went(n, how) || w.board_prefs_went(n, how) { return .None }
     }
     if w.quick.came(what) { return .None }
     if what is .Page { it } {
         w.inbox_takes(it)
         w.making.takes(it)
+        w.board_prefs.takes(it)
     }
+    if what is .Labelled { board, went } { w.labelled(.Some((board, went.clone()))) }
+    if what is .Missed | .Apart { .. } { w.labelled(.None) }
     if what is .Unread { it } {
-        if w.making.misses(it) {
+        let is_mine = w.board_prefs.misses(it)
+        if w.making.misses(it) || is_mine {
             // A chat may wait for the same list.
             if it.read == MODELS { w.chats.lists(.Err(it.why.why.clone())) }
             return .None
         }
     }
     match what {
-        .Wished { .. } | .Fresh { .. } => ()
+        .Wished { .. } | .Fresh { .. } | .Labelled { .. } | .Missed => ()
         .Joined => {
             w.stand = .There
             w.looked = .None
@@ -240,6 +245,7 @@ fn Window.read(mut w: Window) {
     if w.goal is .Some(.Card(id)) && !reads.contains(.Card(id)) { reads.push(.Card(id)) }
     reads.append_move(w.chats.reads())
     for one in w.inbox_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
+    for one in w.board_prefs.reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     for one in w.making.reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     for one in w.quick.reads(w.boards.boards) { if !reads.contains(one) { reads.push(one.clone()) } }
     if reads == w.reads { return }
@@ -349,7 +355,7 @@ fn Window.heed(mut w: Window) -> str {
             .Back => w.step(true)
             .Forward => w.step(false)
             .AppSettings | .Fix(_) | .OfferRex => later = "Clawban's settings"
-            .Settings(_) => later = "Board settings"
+            .Settings(id) => w.board_prefs.to = .Some(id)
             // The app opens its form.
             .NewBoard => ()
             .NewBoardFor { .. } => later = "Making a board for a project"
@@ -392,6 +398,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     draw_inbox_over(w, t, mut v)
     v.scope("over", { move what: sidebar.In => Msg.Side { what: move what } }) { mut v => sidebar.draw_over(mut v, "above", w.side, t) }
     draw_making(w, t, mut v)
+    draw_board_prefs(w, t, mut v)
 }
 
 priv fn draw_bar(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {

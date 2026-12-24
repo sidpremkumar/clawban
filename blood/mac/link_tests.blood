@@ -71,7 +71,16 @@ layer FarEngine(state: Shared<std.sync.Mutex<Far>>): data.Engine, data.EngineHos
 }
 
 /// The next that comes, within ten seconds.
-priv fn next(l: Link) -> Option<Came> { l.came.recv_timeout(10_000_000_000).ok() }
+priv fn hears(l: Link) -> Option<Came> { l.came.recv_timeout(10_000_000_000).ok() }
+
+/// The next but for `.Missed`.
+priv fn next(l: Link) -> Option<Came> {
+    loop {
+        let came: Option<Came> = hears(l)
+        // Each engine says it once at its start, before or after a page.
+        if !(came is .Some(.Missed)) { return move came }
+    }
+}
 
 priv fn boards_of(what: Option<Came>) -> str { if what is .Some(.Page { it }) && it.page is .Boards(page) { page.suggested[0].name.clone() } else { "" } }
 
@@ -131,6 +140,21 @@ test "an engine that dies is started again, and what is on screen is read anew" 
                 moment()
             }
             set(state) { mut f => ok.push(f.starts == 1 && f.answered == [(4, true), (5, false)]) }
+            ok
+        }
+        assert !held.contains(false)
+    }
+}
+
+test "how labelling pull requests went comes to the window, and that nobody will hear it from another engine" {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
+        let held = with_link(Far {}) { l, state =>
+            let (ok, garden): (Vec<bool>, base.Id<base.of.Board>) = ([], base.Id { uuid: std.Uuid { hi: 1, lo: 1 } })
+            ok.push(hears(l) is .Some(.Joined) && hears(l) is .Some(.Missed))
+            set(state) { mut f => f.events.push(.PullsLabelled { board: garden, went: data.LabelsWent { labelled: 2 } }) }
+            ok.push(hears(l) is .Some(.Labelled { board, went }) && board == garden && went.labelled == 2)
+            set(state) { mut f => f.is_up = false }
+            ok.push(hears(l) is .Some(.Apart { .. }) && hears(l) is .Some(.Joined) && hears(l) is .Some(.Missed))
             ok
         }
         assert !held.contains(false)

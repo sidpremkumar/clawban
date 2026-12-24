@@ -178,7 +178,7 @@ priv fn Window.goes(mut w: Window, to: screens.board.Goes) -> str {
         .FindAgent => return "Finding an agent"
         .MissingTickets => return "The list of missing tickets"
         .LinkCanvas => return "Linking a canvas"
-        .Settings => return "Board settings"
+        .Settings => w.board_prefs.to = w.on
         // The app does these itself.
         .Sidebar | .NewSession => ()
     }
@@ -187,6 +187,8 @@ priv fn Window.goes(mut w: Window, to: screens.board.Goes) -> str {
 
 /// When a screen has something to show by itself.
 fn Window.next_due(w: Window) -> Option<u64> {
+    // They lie over all others.
+    for s in w.board_prefs.open { return s.next_due() }
     sooner(sooner(w.making.next_due(), w.inbox.screen.next_due()), sooner(if w.has_missions() { w.missions.screen.next_due() } else { .None }, if w.page is .Some(_) && !w.has_yard() { w.cards.screen.board.next_due() } else { .None }))
 }
 

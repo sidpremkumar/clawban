@@ -107,6 +107,11 @@ pub fn Sweep.answered(mut s: Sweep, came: Result<data.Answer, data.Refused>) {
     s.look()
 }
 
+/// What the last sweep came to, for a window without its sheet.
+pub fn Sweep.said(s: Sweep) -> str { std.text.join([line.clone() for line in [s.failed.clone(), s.went.clone(), std.text.join(s.kept, " ")] if line != ""], " ") }
+/// Nothing failed, and all that was ticked went.
+pub fn Sweep.is_clean(s: Sweep) -> bool { s.failed == "" && s.kept.is_empty() }
+
 priv fn Sweep.called(s: Sweep, path: str) -> str {
     for row in s.rows ?? [] { if row.path == path { return name_of(row) } }
     folder_name(path)

@@ -96,7 +96,10 @@ priv fn draw_part(mut v: ui.View<In>, s: Screen, part: Part, t: kit.Theme) {
             v.row("buttons", ui.Box {}) { mut v => kit.button(mut v, "open", "Open Settings…", kit.ButtonLook {}, t, .Settings) }
         }
         .Worktrees => kit.group(mut v, "worktrees", kit.GroupLook { title: "Worktrees", icon: "arrow.triangle.branch", note: "What agents left in this board's repository. Nothing goes that you didn't tick." }, t) { mut v =>
-            v.row("buttons", ui.Box {}) { mut v => kit.button(mut v, "open", "Clean Up Worktrees…", kit.ButtonLook {}, t, .Worktrees) }
+            v.row("buttons", ui.Box {}) { mut v =>
+                let from = v.scope_id().child("open").child("press")
+                kit.button(mut v, "open", "Clean Up Worktrees…", kit.ButtonLook {}, t, .Worktrees { from })
+            }
         }
         .Delete => v.row("buttons", ui.Box {}) { mut v => kit.button(mut v, "delete", "Delete Board…", kit.ButtonLook { kind: .Danger, icon: "trash" }, t, .Delete) }
     }
