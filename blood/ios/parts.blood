@@ -5,8 +5,9 @@ namespace ios
 const SIDE: f32 = 16.0
 /// An inset at least this wide on the right is a column for the clock and not a landscape phone's notch: the rail goes there.
 const RAIL: f32 = 64.0
-/// How far down the clock and the battery go in it.
-priv const STATUS: f32 = 170.0
+/// So far down the clock and the battery go in it at least, and at most, with something running in the Dynamic Island.
+priv const CLOCK: f32 = 170.0
+priv const ISLAND: f32 = 220.0
 /// With less than this over the keyboard, as in landscape, what is typed has the screen to itself.
 priv const CRAMPED: f32 = 300.0
 /// The place of UIKit's text view, which the phone lays over the box.
@@ -245,11 +246,14 @@ priv fn rail_button(mut v: ui.View<In>, icon: str, name: str, ink: ui.Color, on:
 /// Getting around from the right edge, on phones that keep a column there for the clock and the battery: the places, or Back and what
 /// the open card has.
 priv fn draw_rail(mut v: ui.View<In>, p: Phone, wide: f32) {
-    let t = p.t
+    // Larger names would be cut off in it.
+    let t = p.low
     let dim = t.color(.TextDim)
+    let top = if p.room.clock > 0.0 { std.num.max(p.room.clock, CLOCK) } else { std.num.max(p.room.top, ISLAND) }
+    let bottom = std.num.max(p.room.foot - p.room.bottom, 0.0)
     v.row("rail", ui.Box { w: kit.pt(wide), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)) }) }) { mut v =>
         v.rect("line", ui.Box { w: kit.pt(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Hairline)) }) })
-        v.col("under", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { top: STATUS } }) { mut v =>
+        v.col("under", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { top, bottom } }) { mut v =>
             v.scroll("rows", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.col("all", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.xy(8.0, 6.0) }) { mut v =>
                     if p.open is .Some(page) && p.card is .Some(_) {

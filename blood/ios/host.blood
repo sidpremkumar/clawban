@@ -349,24 +349,24 @@ pub fn moves(handle: u64, a: i32, b: i32, mut out: [u8]) -> u64 {
     hand_out(std.text.join([c.name.clone() for c in h.phone.moves(h.surface.window, node_id(a, b))], "\n"), mut out)
 }
 
-/// Moves that card to the column of that name, as its last.
+/// Moves that card to the column of that name, the one at `at` in that list, as its last.
 @export("phone_move")
-pub fn move_to(handle: u64, a: i32, b: i32, name: [u8], t_ns: u64) -> u32 {
+pub fn move_to(handle: u64, a: i32, b: i32, at: u32, name: [u8], t_ns: u64) -> u32 {
     let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
     defer { std.hot.box_put<Host>(handle, move h) }
-    h.phone.move_to(h.surface.window, node_id(a, b), std.text.from_utf8_lossy(name))
+    h.phone.move_to(h.surface.window, node_id(a, b), std.text.from_utf8_lossy(name), at.to_u64())
     provide { ui.WindowHost, std.sys.Clock.Live } { h.turn(handle, t_ns) }
 }
 
 @export("phone_close")
 pub fn close(handle: u64) -> bool { std.hot.try_box_drop<Host>(handle) }
 
-/// What the phone says of itself: the size of its text, and what it takes of each side. It draws nothing itself.
+/// What the phone says of itself, as `ios.Room` has it. It draws nothing itself.
 @export("phone_room")
-pub fn room(handle: u64, text: f32, left: f32, top: f32, right: f32, bottom: f32, typing: bool, zone_s: i32) {
+pub fn room(handle: u64, text: f32, left: f32, top: f32, right: f32, bottom: f32, typing: bool, zone_s: i32, clock: f32, foot: f32) {
     let .Some(h) = std.hot.try_box_take<Host>(handle) else { return }
     defer { std.hot.box_put<Host>(handle, move h) }
-    if h.phone.set_room(ios.Room { text, left, top, right, bottom, typing, zone_s }) { h.surface.window.invalidate() }
+    if h.phone.set_room(ios.Room { text, left, top, right, bottom, typing, zone_s, clock, foot }) { h.surface.window.invalidate() }
 }
 
 @export("phone_event")

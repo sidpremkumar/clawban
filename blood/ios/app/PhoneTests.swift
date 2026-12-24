@@ -390,6 +390,32 @@ final class PhoneTests: XCTestCase {
         XCTAssertTrue(wide.wait(for: \.label, toEqual: began, timeout: 10), wide.label)
     }
 
+    /// The buttons at the right, on a phone that keeps a column there for the clock: under it, also when something runs in the island.
+    func testTheButtonsStandUnderTheClockAtTheRight() {
+        open("-beside")
+        for (from, name) in [(174.0, "clock"), (215.0, "island")] {
+            for side in [UIDeviceOrientation.portrait, .landscapeLeft] {
+                XCUIDevice.shared.orientation = side
+                still(place("Captain"))
+                XCTAssertGreaterThanOrEqual(place("Captain").frame.minY, from)
+                XCTAssertGreaterThanOrEqual(place("Captain").frame.minX, app.frame.maxX - 84)
+                keep("\(name), \(side == .portrait ? "tall" : "short")")
+            }
+            // The last one is reached by a finger, in the short column too.
+            let foot = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.maxX - 42, dy: app.frame.maxY - 60))
+            foot.press(forDuration: 0.05, thenDragTo: foot.withOffset(CGVector(dx: 0, dy: -300)))
+            still(place("Settings"))
+            keep("\(name), short, scrolled")
+            place("Settings").tap()
+            XCTAssertTrue(app.staticTexts["Settings"].waitForExistence(timeout: 5))
+            app.buttons["Close"].firstMatch.tap()
+            XCUIDevice.shared.orientation = .portrait
+            XCUIDevice.shared.press(.home)
+            app.activate()
+            still(place("Captain"))
+        }
+    }
+
     /// On its side the phone shows it beside the chat.
     func testOnItsSideTheCanvasIsBesideTheChat() {
         open()

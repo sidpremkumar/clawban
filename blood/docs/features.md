@@ -328,9 +328,12 @@ line here is open**, that is until every line says "merged" or "not built".
 | Without an answer from Clawban the iPhone says so, keeps what it had read, and asks again by itself; a board that is gone makes way for the first there is | 9 | 6b | merged | 70 / 75 |
 | In the largest text, and with long words, the iPhone's screens keep their bars, badges and text box whole | 9 | 6b | merged | 60 / 50 |
 | On the iPhone a page may copy only after the user's own press in it, and an open page follows the text size (A) | 9 | 6b | merged | 45 / 35 |
+| On the iPhone a card in hand stays that card when the board changes, and is let go when somebody else moved it; what is half written goes along to whoever has the card or the seat next, and to nobody else (A) | 9 | 3c | merged | 55 / 120 |
+| The iPhone's buttons beside the clock begin where iOS says that a bar may, under the clock and the Dynamic Island (A) | 9 | 3c | merged | 55 / 35 |
 | The iPhone's Settings have what can be set from the phone, in the place of the page that only says that the connection will be there | 9 | Open | not begun: A | – |
 | An item of the iPhone's Inbox says its question once | 9 | Open | not begun: B | – |
 | The iPhone's connection to a Mac: the app shows made-up data, and Settings only says that the connection will be there | 9 | Open | not begun: A | – |
+| The iPhone app is built with Xcode 27.1 or later, so that it reaches under the clock at the right, and is looked at there with a live activity running | 9 | Open | not begun: A | – |
 | The iPhone app runs on a real phone and goes through TestFlight, which the user does | 9 | Open | not begun: A | – |
 | New Session shows small pictures of the images that go with it, and opens images and videos on a press, as a chat does | 8 | 3b | merged | – |
 | Updates, signing, and the switch to the new app | 10 | 3b | being built | 1,513 / 1,316 |

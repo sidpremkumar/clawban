@@ -213,6 +213,21 @@ test "how long something waits goes on by itself in the Inbox, and elsewhere onl
     assert r.p.waiting() == waited + 1 && r.p.next_look() is .None
 }
 
+test "of two columns with one name a card goes to the one that was picked" {
+    for to in [ios.made_up.WORKING, ios.made_up.BACKLOG] {
+        let r = rig(.Board, 0, 900.0)
+        for i in [ios.made_up.WORKING, ios.made_up.BACKLOG] { r.made.boards[0].board.columns[i].value.name = "Later" }
+        r.made.changed(.Board(ios.made_up.board_id(0)))
+        r.settle()
+        let node = ui.Id.none()
+        for id in r.w.slab.v.decl.id { if r.w.a11y.speak(id).contains("Add review step") && r.w.a11y.node(id) is .Some(sem) && sem.role is .Button { node = id } }
+        let .Some(i) = r.p.moves(r.w, node).view_of().find_index({ c => c.id == ios.made_up.column_id(to) }) else { assert false; return }
+        r.p.move_to(r.w, node, "Later", i)
+        r.settle()
+        assert r.in_column(to).contains(ios.made_up.card_id(212))
+    }
+}
+
 test "a card goes to another column without a finger, and one step back leads out of whatever is open" {
     let r = rig(.Board, 0, 900.0)
     let press = ui.Id.none()
