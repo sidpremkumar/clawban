@@ -1,0 +1,60 @@
+/// What lies over the window while T3 Code is closed: agents run in it, so the user is asked to open it before they go on.
+namespace mac
+
+/// How often it looks for T3 Code while it asks for it, so that it goes soon after T3 Code is there. At all other times the look every few
+/// minutes is enough, and no clock runs.
+const T3_LOOK_MS: i64 = 3_000
+
+@derive(Copy) struct Gate {
+    /// The user went on without it. It is asked for again only after it has run.
+    passed: bool = false
+    /// The look and the press that have no answer yet.
+    look: Option<u64> = .None
+    press: Option<u64> = .None
+    is_timed: bool = false
+}
+
+@derive(Copy) enum GateIn { Look, Open, Pass }
+
+fn Window.wants_t3(w: Window) -> bool { w.services.t3 is .Closed && !w.gate.passed && w.stand is .There && w.quiet == "" }
+
+/// Whether to look again soon: the user is asked to open it, or one look missed it.
+priv fn Window.looks_for_t3(w: Window, is_open: bool) -> bool { is_open && w.is_seen && w.stand is .There && w.gate.look is .None && (w.wants_t3() || w.services.t3 is .Missed) }
+
+/// After each message.
+fn Window.time_t3(mut w: Window, is_open: bool, mut cmds: ui.Cmds<Msg>) {
+    if w.services.t3 is .Fine { w.gate.passed = false }
+    if w.gate.is_timed || !w.looks_for_t3(is_open) { return }
+    w.gate.is_timed = true
+    cmds.after(std.time.millis(T3_LOOK_MS), .T3 { what: .Look })
+}
+
+fn Window.heed_gate(mut w: Window, what: GateIn, is_open: bool) {
+    match what {
+        .Look => {
+            w.gate.is_timed = false
+            if !w.looks_for_t3(is_open) { return }
+            w.act(.App(.T3 { opens: false }))
+            w.gate.look = .Some(w.count)
+        }
+        .Open => if w.wants_t3() { w.brings_t3() }
+        .Pass => w.gate.passed = true
+    }
+}
+
+/// Has the engine open T3 Code, for a press of the user's alone. Only while that press waits the window does it, see `opens`.
+fn Window.brings_t3(mut w: Window) {
+    if w.gate.press is .Some(_) { return }
+    w.act(.App(.T3 { opens: true }))
+    w.gate.press = .Some(w.count)
+}
+
+fn draw_gate(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    if !w.wants_t3() { return }
+    kit.plain_sheet(mut v, "t3-closed", kit.SheetLook { title: "Open T3 Code first", w: t.scaled(480.0), h: t.scaled(300.0) }, t, Msg.T3 { what: .Pass }) { mut v =>
+        kit.empty_state(mut v, "words", .Empty, "terminal", "Open T3 Code first", "Your agents run in T3 Code, and it isn't running. Clawban can't start or follow them until it is. This goes away by itself once T3 Code is open.", t) { mut v =>
+            kit.button(mut v, "open", "Open T3 Code", kit.ButtonLook { kind: .Primary, busy: w.gate.press.is_some() }, t, Msg.T3 { what: .Open })
+            kit.button(mut v, "pass", "Continue Anyway", kit.ButtonLook {}, t, Msg.T3 { what: .Pass })
+        }
+    }
+}

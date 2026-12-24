@@ -44,6 +44,10 @@ fn Asking.sees(mut a: Asking, was: data.Connections, now: data.Connections) {
 /// Whether that was the answer. The user asked for nothing, so nobody is told how it went: each service's row says it.
 fn Window.has_asked(mut w: Window, what: Came) -> bool {
     let .Ended { n, .. } = what else { return false }
+    if w.gate.look == .Some(n) {
+        w.gate.look = .None
+        return true
+    }
     if w.asking.n != .Some(n) { return false }
     w.asking.n = .None
     true

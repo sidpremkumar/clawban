@@ -47,7 +47,7 @@ test "in a dry run the Mac is asked for nothing" {
     let state: Shared<std.sync.Mutex<System>> = fake()
     defer Shared.release_mutex<System>(move state)
     provide { FakeSystem(state) } { provide { DryRun(.Dry) } {
-        for wish in [data.Wish.Badge(1), data.Wish.Show { what: "https://example.com", app: .None }] { assert is_held(try Desktop.grant(wish)) }
+        for wish in [data.Wish.Badge(1), data.Wish.Show { what: "https://example.com", app: .None }, .Show { what: "", app: .Some(data.T3_BUNDLE) }] { assert is_held(try Desktop.grant(wish)) }
     } }
     assert asked(state).is_empty()
 }
