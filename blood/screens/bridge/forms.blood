@@ -79,6 +79,7 @@ fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme) 
     let (key, place, ask) = (key_of(row), place_of(row), s.asked(row))
     let (open, app) = match place { .Mission { .. } => ("Open Mission", ""), .Inbox { .. } => ("Open Inbox", ""), .App { is_rex, .. } => if is_rex { ("Open in Rex", "Rex") } else { ("Open in T3 Code", "T3 Code") }, _ => ("Open Card", "") }
     let look = if ask is .Some(it) { s.sent.look(key, it) } else { kit.FormLook { trouble: if s.sent.trouble_of(key) is .Some(it) { it.why.clone() } else { "" } } }
+    look.room = s.inside()
     draw_form(mut v, t) { mut v =>
         v.text("title", title_of(row), t.words(mut v, .Title, .Text))
         v.text("sort", s.sort_of(row), t.words(mut v, .Meta, if row.blocking { .AmberText } else { .TextDim }))
@@ -97,10 +98,14 @@ fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme) 
         }
         if app != "" && (ask.is_none() || (ask is .Some(it) && it.kind == .Link)) { v.text("where", "Answer it in $app", t.words(mut v, .Body, .Text)) }
         if ask.is_none() && look.trouble != "" { v.text("trouble", look.trouble, t.words(mut v, .Meta, .RedText)) }
-        v.row("buttons", ui.Box { gap: SIDE }) { mut v =>
-            if row.what is .Continue { wave, stages, .. } { kit.button(mut v, "go", "Continue to ${wave_name(wave, stages)}", kit.ButtonLook { kind: .Primary, busy: s.sent.is_busy(key) }, t, .Go { key: key.clone() }) }
-            if ask is .Some(it) && it.url is .Some(url) { kit.button(mut v, "page", "Open Page", kit.ButtonLook { tip: url.clone() }, t, .Show(.Page { url: url.clone() })) }
-            kit.button(mut v, "main", open, kit.ButtonLook { kind: if ask.is_none() && !(row.what is .Continue { .. }) { .Primary } else { .Plain } }, t, .Show(place))
-        }
+        let (room, go): (f32, str) = (s.inside(), if row.what is .Continue { wave, stages, .. } { "Continue to ${wave_name(wave, stages)}" } else { "" })
+        let page: str = if ask is .Some(it) { it.url ?? "" } else { "" }
+        let names: Vec<str> = [name.clone() for name in [go.clone(), if page == "" { "" } else { "Open Page" }, open.clone()] if name != ""]
+        let widths: Vec<f32> = [kit.button_width(mut v, name, t) for name in names]
+        kit.flow(mut v, "buttons", room, SIDE, widths, { mut v, i =>
+            if i + 1 == names.len() { kit.button(mut v, "main", open, kit.ButtonLook { kind: if ask.is_none() && go == "" { .Primary } else { .Plain }, room }, t, .Show(place.clone())) }
+            else if i == 0 && go != "" { kit.button(mut v, "go", go, kit.ButtonLook { kind: .Primary, busy: s.sent.is_busy(key), room }, t, .Go { key: key.clone() }) }
+            else { kit.button(mut v, "page", "Open Page", kit.ButtonLook { tip: page.clone(), room }, t, .Show(.Page { url: page.clone() })) }
+        }, .Whole)
     }
 }

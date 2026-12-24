@@ -3,7 +3,9 @@ namespace screens.bridge
 
 const SIDE: f32 = 8.0
 /// The most room an item takes beside the list.
-priv const WHOLE: f32 = 672.0
+const WHOLE: f32 = 672.0
+/// Beside an item that stands next to the list.
+const AROUND: f32 = 24.0
 
 fn finds(move what: screens.pick.FindIn) -> In { .Find { what: move what } }
 
@@ -18,13 +20,13 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Bridge, t: kit.Theme) {
             if s.keys.is_empty() { return kit.empty_state(mut v, "empty", .Empty, "checkmark.circle", "Nothing needs you", "Decisions, questions and finished work from every board show up here.", t) { _ => } }
             let look = kit.ScrollLook { bars: s.bars }
             if !s.is_wide() { return kit.scroll(mut v, "list", "Waiting on you", s.list.list, look, t, { what => finds(.List { what }) }) { mut v, i => draw_line(mut v, s, i, t) } }
-            v.col("side", ui.Box { w: kit.pt(std.num.clamp(s.width * 0.3, 280.0, 310.0)), h: .Fill }) { mut v =>
+            v.col("side", ui.Box { w: kit.pt(s.side()), h: .Fill }) { mut v =>
                 draw_side(mut v, s, look, t)
             }
             v.rect("line", ui.Box { w: kit.pt(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.HairlineStrong)) }) })
             v.col("pane", ui.Box { style: v.style(ui.Style { bg: .Some(t.color(.Column)) }), ..ui.Box.fill() }) { mut v =>
                 kit.scroll(mut v, "item", "What waits on you", s.pane, look, t, { what => In.Pane { what } }) { mut v, _ =>
-                    v.row(s.picked, ui.Box { justify: .Center, pad: ui.Insets.xy(24.0, 18.0) }) { mut v => if s.item(s.picked) is .Some(row) { draw_whole(mut v, s, row, true, t) } }
+                    v.row(s.picked, ui.Box { justify: .Center, pad: ui.Insets.xy(AROUND, 18.0) }) { mut v => if s.item(s.picked) is .Some(row) { draw_whole(mut v, s, row, true, t) } }
                 }
             }
         }
@@ -156,9 +158,8 @@ priv fn draw_whole(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, names_boa
     v.col("whole", ui.Box { max_w: WHOLE, gap: 12.0, pad: if s.is_wide() { ui.Insets.zero() } else { ui.Insets.xy(10.0, 8.0) } }) { mut v =>
         let (tier, wait) = (if row.blocking { "Blocking" } else { "Review" }, s.waited(row))
         let board = if names_board { kit.button_width(mut v, row.board_name, t) + t.scaled(14.0) + SIDE } else { 0.0 }
-        // Beside the list there is room for all of it.
         let widths = [board, if s.is_wide() { kit.badge_width(mut v, tier, t) } else { 0.0 }, v.measure_text("waiting $wait", t.font(.Mono))]
-        kit.flow(mut v, "origin", if s.is_wide() { 0.0 } else { s.width - 40.0 }, SIDE, widths) { mut v, i => match i {
+        kit.flow(mut v, "origin", s.whole(), SIDE, widths) { mut v, i => match i {
             0 => if names_board {
                 if s.icons.view_of().find_index({ one => one.0 == row.board }) is .Some(i) { kit.board_icon(mut v, "icon", s.icons[i].1, t.scaled(14.0), t.color(.TextDim)) }
                 kit.button(mut v, "board", row.board_name, kit.ButtonLook { kind: .Bare, tip: "Show the board" }, t, .Show(.Board(row.board)))
@@ -200,15 +201,21 @@ priv fn draw_card(mut v: ui.View<In>, s: Bridge, key: str, card: data.CardRow, t
         }
         if !card.pulls.is_empty() {
             v.text("pulls", "PULL REQUESTS", t.words(mut v, .Micro, .TextFaint))
+            // Six a line, or as many as there is room for.
             for line in 0..(card.pulls.len() + 5) / 6 {
-                v.row_at("line", line, ui.Box { gap: 6.0 }) { mut v => for i in line * 6..std.num.min(line * 6 + 6, card.pulls.len()) { draw_pull(mut v, card.pulls[i], t) } }
+                let widths: Vec<f32> = [kit.button_width(mut v, "#${card.pulls[i].number}", t, true) for i in line * 6..std.num.min(line * 6 + 6, card.pulls.len())]
+                kit.flow(mut v, "line-$line", s.inside(), 6.0, widths) { mut v, i => draw_pull(mut v, card.pulls[line * 6 + i], t) }
             }
         }
-        v.row("buttons", ui.Box { gap: SIDE }) { mut v =>
-            kit.button(mut v, "main", if card.can_chat { "Open Chat" } else { "Open Card" }, kit.ButtonLook { kind: .Primary }, t, .Show(if card.can_chat { .Chat(card.id) } else { .Card(card.id) }))
-            if card.can_chat { kit.button(mut v, "card", "Open Card", kit.ButtonLook {}, t, .Show(.Card(card.id))) }
-            if !failed { kit.button(mut v, "dismiss", "Dismiss", kit.ButtonLook { busy: s.sent.is_busy(key), tip: "Hide “Your Turn” for this card until its agent runs again or needs input" }, t, .Dismiss { key: key.clone(), card: card.id }) }
-        }
+        let names: Vec<str> = if card.can_chat { ["Open Chat", "Open Card"] } else { ["Open Card"] }
+        if !failed { names.push("Dismiss") }
+        let widths: Vec<f32> = [kit.button_width(mut v, name, t) for name in names]
+        let room = s.inside()
+        kit.flow(mut v, "buttons", room, SIDE, widths, { mut v, i =>
+            if i == 0 { kit.button(mut v, "main", names[0], kit.ButtonLook { kind: .Primary, room }, t, .Show(if card.can_chat { .Chat(card.id) } else { .Card(card.id) })) }
+            else if names[i] != "Dismiss" { kit.button(mut v, "card", names[i], kit.ButtonLook { room }, t, .Show(.Card(card.id))) }
+            else { kit.button(mut v, "dismiss", names[i], kit.ButtonLook { busy: s.sent.is_busy(key), room, tip: "Hide “Your Turn” for this card until its agent runs again or needs input" }, t, .Dismiss { key: key.clone(), card: card.id }) }
+        }, .Whole)
         if s.sent.trouble_of(key) is .Some(it) {
             v.text("trouble", it.why, t.words(mut v, .Meta, .RedText))
             if it.quoted != "" { v.text("quoted", it.quoted, t.words(mut v, .Meta, .TextDim)) }
