@@ -43,12 +43,12 @@ line here is open**, that is until every line says "merged".
 | Settings: Integrations, Reviews and Appearance | 8 | 6e | merged | – |
 | Settings: the models | 8 | 6e | merged | – |
 | Settings: where agents run | 8 | 6e | merged | – |
-| Settings: what Rex still needs, line by line | 8 | 6e | in PR #653 | 112 / 94 |
+| Settings: what Rex still needs, line by line | 8 | 6e | merged | 112 / 94 |
 | Settings: asking Claude, the last part | 8 | 6e | merged | – |
 | Missions, with their questions | 8 | 6b | in PR #612 | 1,609 / 644 |
 | A mission's workbench: its blueprint, and the rail with what it asks | 8 | 6b | not begun | 750 / 220 |
 | The claw that carries an answer to a mission's mate | 8 | 6b | not begun | 250 / 60 |
-| The Shipping Yard | 8 | 6d, after the pull requests | not begun | 700 / 200 |
+| The Shipping Yard | 8 | 6e | being built | 700 / 200 |
 | The Bridge | 8 | 6f | merged | – |
 | The Inbox: what waits, and the tray over the captain's chat | 8 | 6a | merged | – |
 | The Inbox: the message board | 8 | 6a | merged | – |
@@ -100,7 +100,7 @@ line here is open**, that is until every line says "merged".
 | The texts for a bug report and for a chat's debug text | 8 | 6c | not begun | 100 / 30 |
 | The log of pull request events for each coordinator, which a chat's debug text shows | 8 | 6c | not begun | 60 / 20 |
 | The Getting Started tour, and Diagnostics | 8 | 6e | merged | 748 / 165 |
-| Hangs of the window and slow frames are written to `logs/hangs.log` and `logs/perf.log` | 8 | 6e | in PR #649 | 277 / 162 |
+| Hangs of the window and slow frames are written to `logs/hangs.log` and `logs/perf.log` | 8 | 6e | merged | 277 / 162 |
 | A list scrolls also while the pointer is over a text field in it | 2 | Open | not begun | – |
 | The iPhone app | 9 | 6b | being built | 3,000 / 1,000 |
 | Rows of the missions, the Bridge and the chat go under each other where there is little room or large text | 9 | 6b | in PR #665 | 190 / 113 |
