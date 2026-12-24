@@ -39,6 +39,9 @@ uint64_t shell_watch_silent_ms(void) {
 // 1 while someone could see a window when the loop last waited.
 uint64_t shell_watch_seen(void) { return atomic_load_explicit(&g_seen, memory_order_relaxed); }
 
+// 1 while the display is off. A Mac that sleeps wakes for a moment now and then with it off, and the window in front counts as seen then.
+uint64_t shell_watch_dark(void) { return CGDisplayIsAsleep(CGMainDisplayID()) != 0; }
+
 // Where the watched thread is, innermost first, as addresses in the code. Between suspend and resume nothing may allocate, take a lock
 // or write a log: the thread may hold the very lock. So this only reads registers and the thread's own stack, within its bounds.
 uint64_t shell_watch_stack(uint64_t *out, size_t most) {

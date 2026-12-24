@@ -52,7 +52,7 @@ pub fn Command.takes_long(command: Command) -> bool {
         }
         // The user signs in, in the browser, or gives it up. A key is tried first, and put away outside the boards.
         .App(what) => match what {
-            .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck | .ConnectT3 | .AddRepo { .. } | .FindSetting { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } => true
+            .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .AddRepo { .. } | .FindSetting { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } => true
             .Set { .. } | .Look { .. } | .Open { .. } | .Reread { .. } => false
         }
         // A project in Linear, an icon from the web, or worktrees.
@@ -508,10 +508,14 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
     /// Gives up the sign-in that waits for the browser: an answer that still comes keeps no key. Without one it does nothing. Like
     /// `SignIn`, only for the app.
     EndSignIn
-    /// Looks again how every service stands, which theme T3 Code has and what is in Clawban's file of keys.
-    Recheck
+    /// Looks again how every service stands, which theme T3 Code has and what is in Clawban's file of keys. `by_itself`: the app does it every
+    /// few minutes, so it starts nothing that only Settings shows, and a dry run does none of it.
+    Recheck { @std.Json(omit_empty: true) by_itself: Option<bool> = .None }
     /// Gets a token from the T3 Code on this Mac, and keeps it.
     ConnectT3
+    /// The user says that Grafana's saved token belongs to `address`, the one they were shown. Refused when another one is saved by now, or
+    /// the token was entered for another. Only the app sends it.
+    ConfirmGrafana { address: str }
     /// What the user looks at, so that nobody is told of what they see already: `chat` is the coordinator's chat in view beside `at`.
     /// `.None` when the app isn't in front. It is saved and logged nowhere.
     Look { at: Option<Place>, chat: Option<base.TextId<base.of.Thread>> = .None }

@@ -75,7 +75,8 @@ pub enum Msg {
     PageIn { url: str, is: bool }
     /// "Try Again", when the engine stopped too often.
     Again
-    Now { at: base.Moment, zone: base.Span = base.Span { ms: 0 } }
+    /// `is_dark`: the display is off.
+    Now { at: base.Moment, zone: base.Span = base.Span { ms: 0 }, is_dark: bool = false }
     Front { is: bool }
     Minute
     /// The last look at T3 Code's theme is a while ago.
@@ -176,6 +177,7 @@ fn Mac.not_yet(mut a: Mac, what: str, mut cmds: ui.Cmds<Msg>) {
 
 fn Mac.on_side(mut a: Mac, move what: sidebar.In, mut cmds: ui.Cmds<Msg>) {
     let asked = ui.Cmds.new<sidebar.In>()
+    if what is .Services { open: true } { a.window.asking.wants = true }
     a.window.side.on(move what, mut asked)
     asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Side { what: move what } })) })
     let makes: Option<str> = .None
@@ -424,8 +426,9 @@ impl shell.App<Win, Msg> for Mac {
                 if !is { a.window.missions.screen.left_front() }
                 a.window.cards.front(is)
             }
-            .Now { at, zone } => {
+            .Now { at, zone, is_dark } => {
                 a.window.side.now = at
+                a.window.asking.is_dark = is_dark
                 a.window.cards.zone = zone
                 a.window.missions.screen.zone_minutes = zone.ms / 60_000
                 a.window.count_waiting()
@@ -511,6 +514,7 @@ impl shell.App<Win, Msg> for Mac {
         a.window.read()
         a.window.show_diagnostics()
         a.window.look(a.open)
+        a.window.ask_services(a.open)
         a.window.time_leads(mut cmds)
         a.window.follow_theme(mut cmds)
         if a.window.rests != rests { cmds.after(std.time.millis(RESTS_MS), .Rested { n: a.window.rests }) }
@@ -623,7 +627,7 @@ priv fn turn(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, hand: |mut Mac|) -
 }
 
 /// The window in front of an engine, until the app quits.
-fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held: store.Held, prefs: Option<store.Prefs<Left>>, times: std.sync.Channel<ForLogs>, trouble: str) needs { Screen, shell.Links, shell.Notices, std.sys.Clock, std.sys.Env } {
+fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held: store.Held, prefs: Option<store.Prefs<Left>>, times: std.sync.Channel<ForLogs>, trouble: str) needs { Screen, shell.Links, shell.Notices, shell.Watch, std.sys.Clock, std.sys.Env } {
     let minute: i64 = 0
     let (alerts, done, no_log): (screens.settings.Alerts, Vec<(bool, str)>, bool) = (.Unknown, [], false)
     let says = trouble.clone()
@@ -661,7 +665,7 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
         // Before the first turn there is no window to hear anything.
         if minute == 0 { l.send(.Minute) }
         minute = now.ms / 60_000
-        l.send(.Now { at: now, zone: base.Span.minutes((std.sys.Clock.zone_offset(std.sys.Clock.wall()) ?? 0) / 60) })
+        l.send(.Now { at: now, zone: base.Span.minutes((std.sys.Clock.zone_offset(std.sys.Clock.wall()) ?? 0) / 60), is_dark: shell.Watch.dark() == 1 })
     }
 }
 

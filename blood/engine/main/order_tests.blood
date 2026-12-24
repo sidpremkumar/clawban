@@ -75,7 +75,7 @@ layer Nothing: engine.Outside, engine.Zone {
     fn after(errands: Vec<engine.Errand>) {}
     fn send(messages: Vec<engine.Message>) {}
     fn show(wish: data.Wish) {}
-    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>) {}
+    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses_rex: bool) {}
     fn read(what: data.Read, wants: engine.Needed) {}
     fn minutes() -> i64 { 0 }
 }
@@ -184,14 +184,12 @@ test "the first board is made once, only in a folder that was read to its end an
     }
 }
 
-test "Grafana's address is noted before anybody is served, and without room for it the engine serves all the same" {
-    for is_dry_run in [false, true] {
-        let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System {})
-        defer Shared.release_mutex<outside.System>(move system)
-        // Without what this gives, `run` serves nobody.
-        let first: Opened = provide { outside.FakeSystem(system) } { if is_dry_run { provide { outside.DryRun(.Dry) } { open_up("https://grafana.example") } } else { open_up("https://grafana.example") } }
-        assert first.is_done && outside.asked(system) == (if is_dry_run { [] } else { ["keep ${data.GRAFANA_ADDRESS}"] })
-    }
+test "the first steps read the keys and keep nothing" {
+    let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System {})
+    defer Shared.release_mutex<outside.System>(move system)
+    // Without what this gives, `run` serves nobody.
+    let first: Opened = provide { outside.FakeSystem(system) } { open_up() }
+    assert first.is_done && outside.asked(system).is_empty()
 }
 
 test "each refused tool is written into the log, also those that wait when the engine ends" {
