@@ -114,4 +114,12 @@ test "a switch is timed from the end of the wait to its frame, a drag as one, an
     r.a.window.panel.left.open = !r.a.window.panel.left.open
     shell.App.shown(mut r.a, Win.Main, 620 * ms)
     assert lines(mut r.a).starts_with("panel.")
+    // Whose chat the panel shows, and the crew's page in its place.
+    r.a.window.timings.look(r.a.window.on_show(), 700 * ms)
+    r.a.window.panel.left.agent_card = .Some(number(3))
+    shell.App.shown(mut r.a, Win.Main, 710 * ms)
+    r.a.window.timings.look(r.a.window.on_show(), 800 * ms)
+    r.a.window.panel.left.shipping_yard = true
+    shell.App.shown(mut r.a, Win.Main, 815 * ms)
+    assert lines(mut r.a) == "panel.pick shown_ms=10.0 cards=0, panel.pick shown_ms=15.0 cards=0"
 }
