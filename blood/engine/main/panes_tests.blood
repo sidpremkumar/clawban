@@ -71,7 +71,7 @@ test "a list of all panes that comes first takes no pane from its card, and one 
         let b = Both.new(outside.Known {}, outside.System { ran: listing() }, [(.Everything, .Everything(a_house()))])?
         defer Both.close(move b)
         provide { data.FakeEngine(b.boards), outside.FakeAgents(b.t3), outside.FakeSystem(b.system) } { provide { WithRex(b.panes, b.secrets, b.places) } {
-            let all = outside.Agents.threads(.None)?
+            let all = outside.Agents.threads(.None, .None)?
             assert all.len() == 6 && all[0].pane.clone().map({ move pane => pane.agent_id }) == .Some(a_pane(1).agent_id)
             // The sixth is on no board, so its agent's id is made up and it has no folder yet.
             let .Some(listed) = all[5].pane.clone() else { std.test.fail_msg("no pane"); return }
