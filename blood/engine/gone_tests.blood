@@ -8,7 +8,7 @@ test "whichever way a card is deleted, who shows it hears of it, and reading it 
         ("in a window", false, data.Ask { change: "a", by: .User, command: .Card(.Delete { card: FIRST }) })
         ("in a window, with its issue still to be put away", true, data.Ask { change: "a", by: .User, command: .Card(.Delete { card: FIRST }) })
         ("by an agent over the MCP", false, data.Ask { change: "a", by: .Agent, command: .Card(.Delete { card: FIRST }) })
-        ("in Linear", true, noticing(.Issues { board: HOME, team, project: .None, issues: [], states: [], milestones: .None, read_at: after_ms(3_600_000) }))
+        ("in Linear", true, noticing(.Issues { board: HOME, team: team.clone(), project: .None, issues: [], states: [], milestones: .None, read_at: after_ms(3_600_000) }))
     ]
     for (way, syncs, ask) in ways {
         provide { files.Fake, files.NoNotes, rules.Rules, NoMissions, linear.Sync, Plain, OnThisMac, outside.CommonCrypto, outside.AppleHashes } {
