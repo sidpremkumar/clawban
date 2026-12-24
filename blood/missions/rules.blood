@@ -383,7 +383,7 @@ fn Step.tell(mut step: Step, m: data.Mission, text: str) {
 
 /// Shows the user a notification that opens the mission.
 priv fn Step.notify(mut step: Step, m: data.Mission, title: str, text: str) {
-    step.next.push(.Crew(.NotifyUser { board: .Some(step.board.id), card: .None, mission: .Some(m.id), title: title.clone(), text: one_line(text, 200), action: .None }))
+    step.next.push(.Crew(.NotifyUser { board: .Some(step.board.id), card: .None, mission: .Some(m.id), title: title.clone(), text: base.cut(base.in_a_line(text), 201, true), action: .None }))
 }
 
 priv fn need(m: data.Mission, phase: data.Phase) fails { data.Refused } {
