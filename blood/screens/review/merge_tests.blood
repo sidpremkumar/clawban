@@ -174,19 +174,20 @@ test "one button stands out: a review that was begun, or else merging once nothi
     assert !is_led(d)
 }
 
+priv fn runs(ends: Vec<data.CheckEnd>) -> Vec<data.PullCheck> { [data.PullCheck { end: ends[i], name: "check $i" } for i in 0..ends.len()] }
+
 test "the box before the second press says which checks failed or still run, follows them, and stays open" {
-    let ended = { ends: Vec<data.CheckEnd> => [data.PullCheck { end: ends[i], name: "check $i" } for i in 0..ends.len()] }
     for (ends, words) in [
-        ([data.CheckEnd.Failed, .Pending, .Passed, .Pending].to_vec(), "1 check failed, 2 are still running."), ([.Failed, .Failed, .Pending].to_vec(), "2 checks failed, 1 is still running."), ([.Failed, .Skipped].to_vec(), "1 check failed.")
-        ([.Pending].to_vec(), "1 check is still running."), ([.Pending, .Pending].to_vec(), "2 checks are still running."), ([.Passed, .Skipped].to_vec(), ""), ([].to_vec(), "")
-    ] { std.test.assert_eq("words", unfinished(data.PullPage { checks: ended(ends), ..ready() }), words) }
-    let d = on_page(data.PullPage { checks: ended([.Pending, .Pending]), ..held_back(.Unstable, false) })
+        ([data.CheckEnd.Failed, .Pending, .Passed, .Pending].to_vec(), "1 check failed, 2 are still running."), ([data.CheckEnd.Failed, .Failed, .Pending].to_vec(), "2 checks failed, 1 is still running."), ([data.CheckEnd.Failed, .Skipped].to_vec(), "1 check failed.")
+        ([data.CheckEnd.Pending].to_vec(), "1 check is still running."), ([data.CheckEnd.Pending, .Pending].to_vec(), "2 checks are still running."), ([data.CheckEnd.Passed, .Skipped].to_vec(), ""), (Vec.new<data.CheckEnd>(), "")
+    ] { std.test.assert_eq("words", unfinished(data.PullPage { checks: runs(ends), ..ready() }), words) }
+    let d = on_page(data.PullPage { checks: runs([data.CheckEnd.Pending, .Pending]), ..held_back(.Unstable, false) })
     d.press("Merge")
     assert d.says("2 checks are still running.")
-    d.a.s.take(.Pull(data.PullPage { checks: ended([.Failed, .Pending]), ..held_back(.Unstable, false) }))
+    d.a.s.take(.Pull(data.PullPage { checks: runs([data.CheckEnd.Failed, .Pending]), ..held_back(.Unstable, false) }))
     d.settle()
     assert d.says("1 check failed, 1 is still running.") && !d.says("2 checks are still running.") && d.a.s.acts.merging.is_some()
-    d.a.s.take(.Pull(data.PullPage { checks: ended([.Passed, .Passed]), ..held_back(.Unstable, false) }))
+    d.a.s.take(.Pull(data.PullPage { checks: runs([data.CheckEnd.Passed, .Passed]), ..held_back(.Unstable, false) }))
     d.settle()
     assert !d.says("still running") && !d.says("1 check failed")
     d.press("Confirm: squash and merge")

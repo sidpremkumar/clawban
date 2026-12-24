@@ -115,7 +115,7 @@ test "only the user starts a chat, and only the engine says that one is there" {
     let came: data.Command = .Crew(.Reviewing { board, with: OF_SEVEN, was: .None, now: talker("t") })
     for by in [data.Caller.User, .Agent, .Captain { board }, .MissionMate { board, mission }, .Minion { board }, .CardAgent { board, card: FIRST }, .Clawban] {
         provide { Real } {
-            for command in [starts, came] {
+            for command in [starts.clone(), came.clone()] {
                 let o: Owner = reviews("one")?
                 let before: json.Kept<data.Workspace> = o.boards.clone()
                 let Done { answers, after } = o.act_all([data.Ask { change: "a", by, command: command.clone() }], AT)
@@ -147,8 +147,8 @@ test "a chat is only about the board's repositories, and has a captain's model, 
         o.settings.value.t3.value.models.value.captain = .Some(json.keep(data.T3Model { provider: "p", model: "deep" }))
         for (with, title) in [(OF_SEVEN, "[🔍 review] Mend the gate (garden#7)"), (MOSS, "[🌱 Moss] review buddy")] {
             let .Free { launch, was, handoff, .. } = o.chair(chat_command(with), AT)? else { assert false; return }
-            let place: outside.Works = .T3 { project: base.TextId<base.of.Project> { text: "p" }, provider: .Some("p") }
-            assert launch == outside.Launch { title: title.clone(), prompt: "Look at it.", works_in: place, model: .Some("deep"), base_branch: "", branch: .None, worktree: .None } && was.is_none() && handoff.is_none()
+            assert launch.title == title && launch.prompt == "Look at it." && launch.works_in is .T3 { project, provider } && project.text == "p" && provider == .Some("p") && launch.model == .Some("deep") && launch.options.is_empty()
+            assert launch.base_branch == "" && launch.branch.is_none() && launch.worktree is .None && was.is_none() && handoff.is_none()
         }
         // Number 8 is of the same repository, and isn't in the list any more.
         assert (try o.chair(chat_command(.Pull { pull: EIGHT.clone(), title: "Old" }), AT)).is_ok()

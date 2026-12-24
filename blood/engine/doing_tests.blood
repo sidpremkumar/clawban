@@ -93,7 +93,7 @@ fn does_on(page: data.Page, errands: Vec<Errand>, move known: outside.Known, off
     for path in places { if !known.links.any({ link => link.0 == path }) { known.links.push((path.clone(), path.clone(), "/work/garden")) } }
     let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(move known)
     defer Shared.release_mutex<outside.Known>(move state)
-    let engine: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { pages: if settings is .Some(all) { [(.Everything, page.clone()), (.Settings, all)] } else { [(.Everything, page.clone())] }, lasts })
+    let engine: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { pages: if settings is .Some(all) { [(.Everything, page.clone()), (.Settings, all.clone())] } else { [(.Everything, page.clone())] }, lasts })
     defer Shared.release_mutex<data.Pretend>(move engine)
     provide { data.FakeEngine(engine), outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), Passed(state), Offers(state, offer), Shows(state), Offline, NoPocket, Ends(state), Notes(state) } {
         let gone: bool = false
@@ -529,20 +529,20 @@ test "a board waits for its project in Linear or its icon from the web, and whoe
 
 test "the user's own button runs the command that the settings have now, once, and whoever pressed hears what it printed" {
     let pull: str = "https://github.com/acme/garden/pull/7"
-    let press: Errand = Errand { command: .Pull(.Act { pull, act: .Run { action: "deploy" } }), by_user: true, change: "a" }
+    let press: Errand = Errand { command: .Pull(.Act { pull: pull.clone(), act: .Run { action: "deploy" } }), by_user: true, change: "a" }
     let button = json.keep(data.ReviewAction { command: "ship xoxb-1", id: "deploy", title: "Deploy" })
     let all: data.SettingsPage = data.SettingsPage { settings: data.Settings {}, board_actions: [button.clone()] }
     // A board's own button counts for as long as the settings have none.
     let own: data.SettingsPage = data.SettingsPage { settings: data.Settings {} }
     own.settings.review.value.actions = .Some([])
     let boards: data.Page = with_agent(false)?
-    let came: Seen = does_on(boards, [press], outside.Known {}, .NotNeeded, .None, .Some(.Settings(all.clone())))?
+    let came: Seen = does_on(boards, [press.clone()], outside.Known {}, .NotNeeded, .None, .Some(.Settings(all.clone())))?
     assert came.asked.len() == 2 && came.asked[0] == "github.run $pull ship xoxb-1" && came.asked[1].contains("1 asked") && came.failed.is_empty()
-    let gone: Seen = does_on(boards, [press], outside.Known {}, .NotNeeded, .None, .Some(.Settings(own)))?
+    let gone: Seen = does_on(boards, [press.clone()], outside.Known {}, .NotNeeded, .None, .Some(.Settings(own)))?
     assert gone.asked.len() == 1 && gone.asked[0].contains("isn't in the settings any more") && gone.failed.len() == 1
-    let dry: Seen = does_on(boards, [press], failing("github.run", .DryRun), .NotNeeded, .None, .Some(.Settings(all)))?
+    let dry: Seen = does_on(boards, [press.clone()], failing("github.run", .DryRun), .NotNeeded, .None, .Some(.Settings(all)))?
     assert dry.asked.len() == 2 && dry.asked[1].contains("nothing was sent to GitHub")
     // Nothing else on that pull request waits for it, and the same button isn't run twice at once.
-    let like: Errand = Errand { command: .Pull(.Act { pull, act: .Comment { text: "Nice" } }), by_user: true, change: "b" }
-    assert lanes([press, like, press]).len() == 2
+    let like: Errand = Errand { command: .Pull(.Act { pull: pull.clone(), act: .Comment { text: "Nice" } }), by_user: true, change: "b" }
+    assert lanes([press.clone(), like, press]).len() == 2
 }

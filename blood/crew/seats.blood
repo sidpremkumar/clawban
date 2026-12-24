@@ -76,7 +76,8 @@ pub fn chat_launch(boards: data.Workspace, settings: data.Settings, id: base.Id<
         }
         .NewBuddy { emoji, name } => buddy_title(emoji, name)
         .Buddy(buddy) => {
-            let .Some(one) = (if board.review is .Some(review) { review.value.buddies.find({ b => b.value.id == buddy }) } else { .None }) else { fail no("This buddy isn't on the board any more.") }
+            let .Some(review) = board.review else { fail no("This board isn't a review board.") }
+            let .Some(one) = review.value.buddies.find({ b => b.value.id == buddy }) else { fail no("This buddy isn't on the board any more.") }
             buddy_title(one.value.emoji, one.value.name)
         }
     }

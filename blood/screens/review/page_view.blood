@@ -138,6 +138,8 @@ priv fn draw_check(mut v: ui.View<PageIn>, s: PullScreen, i: u64, c: data.PullCh
         let label = "${c.name}, $says${if c.required { ", required" } else { "" }}${if c.took_ms is .Some(ms) { ", ${took(ms)}" } else { "" }}${if note == "" { "" } else { ", $note" }}"
         // Whoever set the check up chose where its details are.
         if c.url is .Some(url) && web(url) is .Some(wish) { kit.pressable(mut v, label, kit.RowLook { help: "Open its page" }, t, .Do(wish)) } else { v.text_box("press", "", .Fill, .Fill, v.style(ui.Style {})); v.describe(ui.READ_ONLY, label) }
+        let named = of_check(c)
+        v.on_input { move e => mentions(e, named) }
         v.row("over", ui.Box { h: .Fill, align: .Center, gap: 6.0, pad: ui.Insets { right: 8.0 } }) { mut v =>
             kit.row_face(mut v, 8.0, 7.0) { mut v =>
                 kit.symbol(mut v, "icon", icon, t.icon(.Meta), t.color(tone))
@@ -175,6 +177,8 @@ fn draw_card(mut v: ui.View<PageIn>, key: str, s: PullScreen, at: u64, top: f32,
             v.space()
             if web(one.url) is .Some(wish) { kit.icon_button(mut v, "open", "Open this comment on GitHub", "arrow.up.right.square", kit.ButtonLook {}, t, .Do(wish)) }
         }
+        let named = s.said_named(at)
+        v.on_input { move e => mentions(e, named) }
         if one.text == "" { if at == 0 { v.text("none", "No description provided.", t.words(mut v, .Body, .TextFaint)) }; return }
         one.laid.draw(kit.text.Paint { bands: [], top, bottom }, t, if at < s.talked { talk } else { beside }, mut v, { act => match act { .Open { link } => PageIn.Link { at, link }, .CopyCode { pane } => .Code { at, pane } } }, { move e => hears(one.laid, at, s.tab is .Files, e) })
     }

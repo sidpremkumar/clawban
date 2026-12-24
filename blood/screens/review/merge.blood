@@ -28,10 +28,9 @@ fn merges(page: data.PullPage) -> Result<bool, str> {
 /// What speaks against it though GitHub would take it: "1 check failed, 2 are still running.", or "".
 fn unfinished(page: data.PullPage) -> str {
     let (failed, running) = (page.checks.count { one => one.end is .Failed }, page.checks.count { one => one.end is .Pending })
-    let checks = { n: u64 => if n == 1 { "1 check" } else { "$n checks" } }
     let still = if running == 1 { "is still running." } else { "are still running." }
-    if failed == 0 { return if running == 0 { "" } else { "${checks(running)} $still" } }
-    if running == 0 { "${checks(failed)} failed." } else { "${checks(failed)} failed, $running $still" }
+    if failed == 0 { return if running == 0 { "" } else { "${kit.counted(running, "check")} $still" } }
+    if running == 0 { "${kit.counted(failed, "check")} failed." } else { "${kit.counted(failed, "check")} failed, $running $still" }
 }
 
 /// Merge is the button that stands out once nothing is left to do, and nothing was begun to be said.

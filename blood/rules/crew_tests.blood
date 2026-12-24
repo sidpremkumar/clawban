@@ -262,14 +262,14 @@ priv fn reviewed() -> data.Workspace {
 }
 priv fn threaded(text: str) -> base.TextId<base.of.Thread> { base.TextId<base.of.Thread> { text: text.clone() } }
 priv fn talks_as(thread: str) -> data.Coordinator { data.Coordinator { started_at: NOW, thread_id: threaded(thread) } }
-priv fn reviewing(mut w: data.Workspace, edit: data.ReviewEdit) { std.test.assert_eq("refused", board_does(mut w, .Review { board: n<base.of.Board>(GARDEN), edit: edit.clone() }), "") }
+priv fn reviewing(mut w: data.Workspace, edit: data.ReviewEdit) needs { std.test.Asserts } { std.test.assert_eq("refused", board_does(mut w, .Review { board: n<base.of.Board>(GARDEN), edit: edit.clone() }), "") }
 priv fn config(w: data.Workspace) -> data.ReviewConfig { if w.boards[0].value.review is .Some(one) { one.value.clone() } else { data.ReviewConfig {} } }
 
 test "a review chat needs a review board with a project, a pull request or a buddy, and a question" {
     let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
     let seven: data.ReviewChat = .Pull { pull: PEAR.clone(), title: "Mend" }
     let cases: Vec<(data.ReviewChat, str, str)> = [
-        (seven, "Go.", ""), (.Buddy(n<base.of.Buddy>(5)), "Go.", ""), (.NewBuddy { emoji: "🌱", name: "Moss" }, "Go.", ""), (seven, "  ", "Write a question first.")
+        (seven.clone(), "Go.", ""), (.Buddy(n<base.of.Buddy>(5)), "Go.", ""), (.NewBuddy { emoji: "🌱", name: "Moss" }, "Go.", ""), (seven.clone(), "  ", "Write a question first.")
         (.Pull { pull: "https://example.com/acme/garden/pull/7", title: "" }, "Go.", "That isn't a pull request on GitHub."), (.Buddy(n<base.of.Buddy>(6)), "Go.", "This buddy isn't on the board any more.")
         (.NewBuddy { emoji: " ", name: "Moss" }, "Go.", "A buddy needs an emoji and a short name."), (.NewBuddy { emoji: "🌱", name: "" }, "Go.", "A buddy needs an emoji and a short name.")
     ]
@@ -281,9 +281,9 @@ test "a review chat needs a review board with a project, a pull request or a bud
     }
     let bare: data.Workspace = reviewed()
     bare.boards[0].value.t3 = .None
-    assert crew_does(mut bare, .Review { board, with: seven, text: "Go." }, .User).0 == "Link a T3 Code project in Board Settings first."
+    assert crew_does(mut bare, .Review { board, with: seven.clone(), text: "Go." }, .User).0 == "Link a T3 Code project in Board Settings first."
     bare.boards[0].value.review = .None
-    assert crew_does(mut bare, .Review { board, with: seven, text: "Go." }, .User).0 == NO_REVIEW
+    assert crew_does(mut bare, .Review { board, with: seven.clone(), text: "Go." }, .User).0 == NO_REVIEW
 }
 
 test "a chat that came is refused when another took its place, and forgetting one deletes nothing else" {

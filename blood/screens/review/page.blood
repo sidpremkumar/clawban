@@ -115,6 +115,9 @@ pub fn PullScreen.new(at: ui.Id, slot: u32, url: str) -> PullScreen { PullScreen
 
 pub fn PullScreen.reads(s: PullScreen) -> Vec<data.Read> { if s.people.is_open { [.Pull(s.url.clone()), s.people_read()] } else { [.Pull(s.url.clone())] } }
 
+/// As far as it was read.
+pub fn PullScreen.read_page(s: PullScreen) -> Option<data.PullPage> { s.known.clone() }
+
 pub fn PullScreen.take(mut s: PullScreen, page: data.Page) {
     let .Pull(all) = page else { return }
     if data.pull_key(all.pull.url) != data.pull_key(s.url) { return }
@@ -185,9 +188,10 @@ pub fn PullScreen.prepare(mut s: PullScreen, width: f32, t: kit.Theme, measure: 
     let (wide, beside) = (room_in(width, t), room_in(if s.is_stacked() { width } else { width - TREE_WIDE }, t))
     if s.laid_for == .Some((wide, beside, zoom)) || s.said.is_empty() { return }
     s.laid_for = .Some((wide, beside, zoom))
+    let index = kit.text.LinkIndex { places: true }
     for i in 0..s.said.len() {
         let blocks = kit.text.parse_blocks(s.said[i].text)
-        s.said[i].laid = kit.text.lay_message(blocks, if i < s.talked { wide } else { beside }, zoom, kit.text.LinkIndex {}, { text, font => s.sizes.of(text, font, measure) })
+        s.said[i].laid = kit.text.lay_message(blocks, if i < s.talked { wide } else { beside }, zoom, index, { text, font => s.sizes.of(text, font, measure) })
     }
 }
 
@@ -206,7 +210,8 @@ pub fn PullScreen.on(mut s: PullScreen, move input: PageIn, mut cmds: ui.Cmds<Pa
         }
         .Do(wish) => s.outs.push(move wish)
         .Link { at, link } => if at < s.said.len() && link > 0 && link.to_u64() <= s.said[at].laid.links.len() {
-            if web(s.said[at].laid.links[link.to_u64() - 1]) is .Some(wish) { s.outs.push(wish) }
+            let to = s.said[at].laid.links[link.to_u64() - 1].clone()
+            if to.starts_with(kit.text.PLACE) { let _ = s.shows(to.replace(kit.text.PLACE, ""), mut cmds) } else if web(to) is .Some(wish) { s.outs.push(wish) }
         }
         .Code { at, pane } => if at < s.said.len() && pane > 0 && pane.to_u64() <= s.said[at].laid.panes.len() {
             if s.said[at].laid.panes[pane.to_u64() - 1].code is .Some(r) { s.outs.push(.Copy(s.said[at].laid.text[r.from..r.to].clone())) }

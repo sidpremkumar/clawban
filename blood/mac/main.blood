@@ -213,7 +213,7 @@ impl shell.App<Win, Msg> for Mac {
         a.window.show_bench()
         a.window.bridge.pages.dress(kit.Palette.plain(a.theme.look), a.theme.scaled(1.0))
         a.window.missions.screen.room = size.h - kit.TOP_BAR
-        if a.window.chats.thread is .Some(_) { a.window.chats.screen.prepare(a.window.panel.room_width(), a.theme, measure, stops) }
+        if a.window.chats.thread is .Some(_) { a.window.chats.screen.prepare(a.window.chat_width(), a.theme, measure, stops) }
         a.window.lay_inbox(a.theme, measure)
         a.window.canvases.dress(a.system.bars, a.theme)
         a.window.lay_pulls(a.theme, measure)
@@ -257,7 +257,7 @@ impl shell.App<Win, Msg> for Mac {
             .Toasts { what } => { let _ = a.toasts.on(what, mut cmds, { what => .Toasts { what } }) }
             .Chat { it } => {
                 if it is .Seen { seen } { a.window.is_seen = seen }
-                if a.window.chats.is_left_by(it) { a.on_panel(.Close, mut cmds) }
+                if a.window.chats.is_left_by(it) { if a.window.side.on is .Pulls { a.leaves_beside(mut cmds) } else { a.on_panel(.Close, mut cmds) } }
                 let asked = ui.Cmds.new<chat.In>()
                 a.window.chats.screen.update(it.clone(), mut asked)
                 asked.drain({ move effect => cmds.push((move effect).map({ move it => Msg.Chat { it: move it } })) })
@@ -415,7 +415,7 @@ impl shell.App<Win, Msg> for Mac {
         if a.window.card.sheets.measured(scene) { moved = true }
         if a.window.has_missions() && a.window.missions.screen.measured(scene, now_ns) { moved = true }
         if a.window.chats.screen.laid_out(scene) { moved = true }
-        a.window.chats.models.measured(scene, a.window.panel.room_id().child("foot"))
+        a.window.chats.models.measured(scene, a.window.chat_room().child("foot"))
         if a.window.inbox.screen.measured(scene, now_ns) { moved = true }
         if a.window.canvases.measured(scene, now_ns) { moved = true }
         if a.window.making.measured(scene, now_ns) { moved = true }

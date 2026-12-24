@@ -195,9 +195,13 @@ test "in a narrow window the page has all of it, and the list is there again onc
     assert r.a.window.pulls.has_list()
 }
 
+priv fn leads(mut r: Rig, n: u64) -> bool {
+    let cmds = ui.Cmds.new<Msg>()
+    r.a.open_pull(url(n), mut cmds, true)
+}
+
 test "an agent that leads the window to a pull request never takes the page with unsent words, and asks nothing" {
     let r = on_seven()
-    let leads = { mut r: Rig, n: u64 => { let cmds = ui.Cmds.new<Msg>(); r.a.open_pull(url(n), mut cmds, true) } }
     assert leads(mut r, 8) && r.shows_page(8) && leads(mut r, 7)
     r.comments("Half a thought")
     r.hear(.Side { what: .Go(.Board(number(1))) })
@@ -222,4 +226,116 @@ test "Refresh has the engine let go of the list first, and reads it only then" {
         r.came(.Fresh { n: reads[0], it: .Ok(data.Held { read: .AllPulls, revision: 91, page: .AllPulls(data.PullsPage {}) }) })
         assert r.says("Refresh from GitHub")
     }
+}
+
+priv const REVIEWS: u64 = 5
+priv const GARDEN: str = "acme/garden#7"
+/// Board 5 is one for reviews, in a project.
+priv fn review_page(threads: Vec<(str, str)>) -> data.BoardPage {
+    let page = board_page(REVIEWS, false)
+    page.cards = []
+    let config = data.ReviewConfig {}
+    for (name, thread) in threads { config.threads.insert(name.clone(), json.keep(data.Coordinator { started_at: base.Moment { ms: 0 }, thread_id: chat_of(thread) })) }
+    page.board.review = .Some(json.keep(config))
+    page
+}
+/// Pull request 7 with the chat beside it.
+priv fn talking(threads: Vec<(str, str)>) -> Rig needs { std.test.Asserts } {
+    let r = on_seven()
+    r.page(.Boards(data.BoardsPage { boards: [data.BoardRow { id: number(1), name: "Board 1", symbol: "tray" }, data.BoardRow { id: number(REVIEWS), name: "My PRs", symbol: "tray", review: .Some(.Mine) }] }))
+    r.press("Chat about this pull request")
+    r.shows(review_page(threads))
+    r
+}
+priv fn review_chat(thread: str) -> data.Read { .Chat { thread: chat_of(thread), most: 100, before: .None } }
+priv fn Rig.thread_page(mut r: Rig, thread: str, status: data.AgentStatus, text: str) {
+    r.reads_as(review_chat(thread), .Chat(data.ChatPage { items: [entry("a1", .Agent, text)], thread: data.Thread { id: chat_of(thread), runtime: .T3, status, title: "Review" } }))
+}
+priv fn started_in(r: Rig) -> Vec<(u64, data.ReviewChat)> {
+    let out: Vec<(u64, data.ReviewChat)> = []
+    for one in r.a.window.orders { if one is .Act { n, command: .Crew(.Review { with, .. }), .. } { out.push((n, with.clone())) } }
+    out
+}
+
+test "the chat stands beside the page once the user wants it, and starts with one press" {
+    let r = on_seven()
+    assert !r.says("Who do you want to talk to?") && !r.a.window.reads.contains(.Board(number(REVIEWS)))
+    r = talking([])
+    assert r.says("Who do you want to talk to?") && r.a.window.reads.contains(.Board(number(REVIEWS))) && r.a.window.reads.contains(.Pulls(number(REVIEWS))) && started_in(r).is_empty()
+    // There is too little room for all three, so the list goes, and comes back with the chat's end.
+    assert !r.a.window.pulls.has_list() && !r.says("Mend gate 8")
+    for _ in 0..2 { r.press("What should I look at first?") }
+    let all = started_in(r)
+    assert all.len() == 1 && all[0].1 == .Pull { pull: url(7), title: "Mend gate 7" }
+    r.came(.Ended { n: all[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+    r.shows(review_page([(GARDEN, "review-7")]))
+    assert r.a.window.chats.thread == .Some(chat_of("review-7")) && r.a.window.reads.contains(review_chat("review-7")) && !r.a.window.reads.contains(.Pulls(number(REVIEWS)))
+    r.thread_page("review-7", .Running, "The hinge comes first.")
+    assert r.says("The hinge comes first.") && r.says("Gate 7 squeaks.")
+    r.press("Hide the chat")
+    assert r.a.window.chats.thread is .None && r.says("Mend gate 8") && !r.a.window.reads.contains(review_chat("review-7"))
+}
+
+test "a message goes to the chat on show, and the page's own words are another matter" {
+    let r = talking([(GARDEN, "review-7")])
+    r.thread_page("review-7", .Idle, "Ask me.")
+    r.comments("On GitHub")
+    r.writes("And the hinge?")
+    let sent = r.sends()
+    assert sent.len() == 1 && sent[0].1 is .Agent(.Send { thread, text, .. }) && thread == chat_of("review-7") && text == "And the hinge?"
+    assert r.a.window.pulls.has_draft() && r.a.work().pulls.contains("On GitHub")
+    // On a board the captain's chat has its place again.
+    r.hear(.Side { what: .Go(.Board(number(1))) })
+    r.board(1)
+    assert r.a.window.chats.thread == .Some(chat_of("captain-1")) && r.a.window.chat_room() == r.a.window.panel.room_id()
+}
+
+test "Escape in the chat's box goes back to the page, and leaves the chat" {
+    let r = talking([(GARDEN, "review-7")])
+    r.thread_page("review-7", .Idle, "Ask me.")
+    r.box(.Escape)
+    assert r.w.focused() == pulls_id().child("page").child("bar").child("chat").child("press") && r.a.window.pulls.talks && r.a.window.chats.thread == .Some(chat_of("review-7"))
+}
+
+test "a place named in the chat leads to its line, and what is named with Command goes into its box" {
+    let r = talking([(GARDEN, "review-7")])
+    r.thread_page("review-7", .Idle, "See `gate.txt:1` first.")
+    assert r.a.window.chats.places
+    r.hear(.Chat { it: .Open { url: "${kit.text.PLACE}gate.txt:1" } })
+    assert r.a.window.pulls.page[0].shows_files() && r.a.toasts.is_empty()
+    r.hear(.Chat { it: .Open { url: "${kit.text.PLACE}else/where.txt:1" } })
+    assert !r.a.toasts.is_empty() && !shell.App.asks(mut r.a).any({ one => one is .OpenWeb { .. } })
+    r.on_page(.Do(.Mention("`gate.txt`")))
+    assert r.draft() == "`gate.txt` " && r.commands().find({ one => one.1 is .Agent(_) }) is .None
+    // Without a thread it goes into the question, also from a page whose chat is folded away.
+    r = on_seven()
+    r.page(.Boards(data.BoardsPage { boards: [data.BoardRow { id: number(REVIEWS), name: "My PRs", symbol: "tray", review: .Some(.Mine) }] }))
+    r.on_page(.Do(.Mention("`gate.txt`")))
+    assert r.a.window.pulls.talks
+    r.shows(review_page([]))
+    r.on_page(.Do(.Mention("`gate.txt`")))
+    assert r.a.window.pulls.beside.unsent().len() == 1 && r.a.work().pulls.contains("`gate.txt`") && started_in(r).is_empty()
+    // It is there again at the next start, and nothing was asked.
+    let next = rig()
+    next.a.restore(recover.Start { work: r.a.work() })
+    assert next.a.window.pulls.beside.unsent() == r.a.window.pulls.beside.unsent() && next.a.notice == ""
+}
+
+test "a chat whose thread is gone starts again with what is in its box, and the rest goes along" {
+    let r = talking([(GARDEN, "old")])
+    r.thread_page("old", .Missing, "Ask me.")
+    r.writes("Is it safe?")
+    r.press("Start It Again")
+    let all = started_in(r)
+    assert all.len() == 1
+    r.came(.Ended { n: all[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+    r.shows(review_page([(GARDEN, "new")]))
+    assert r.a.window.chats.thread == .Some(chat_of("new")) && r.draft() == "" && r.a.window.chats.unsent() == ""
+    r = talking([(GARDEN, "old")])
+    r.thread_page("old", .Missing, "Ask me.")
+    r.press("Start It Again")
+    r.writes("One more thing")
+    r.came(.Ended { n: started_in(r)[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+    r.shows(review_page([(GARDEN, "new")]))
+    assert r.a.window.chats.thread == .Some(chat_of("new")) && r.draft() == "One more thing"
 }
