@@ -28,7 +28,7 @@ fn Scenes.join(mut s: Scenes) {
     s.both = Both { shown: .Some(id(1)), ..Both.new() }
     s.put_board(s.board.cols.clone())
     s.both.places.visit(s.sidebar.s.on)
-    if s.picks { s.put_captain([chat.harbour(), chat.asking()]) }
+    if s.picks { s.put_captain([samples.harbour(), samples.asking()]) }
 }
 
 /// After it, each is a scene of its own again, and the board that of `home`.
@@ -49,13 +49,13 @@ priv fn as_set(move b: board.Board, was: board.Board) -> board.Board {
 
 fn Scenes.put_captain(mut s: Scenes, move talks: Vec<chat.Talk>) {
     let c = chat.Screen.new(move talks, s.both.panel.room_id().child("talk"))
-    c.take_names(chat.harbour_names(), 0)
+    c.take_names(samples.harbour_names(), 0)
     c.has_bar = false
     s.put_chat(move c)
 }
 
 /// The 2,000 cards beside the 2,000 messages, and in the sidebar only their board: what data.py has the whole Rust app show.
-fn measured_both(move cols: Vec<board.Column>, move lines: chat.Lines) -> Scenes {
+fn measured_both(move cols: Vec<board.Column>, move lines: Lines) -> Scenes {
     let open: u64 = 0
     for c in cols { if !c.done { open += c.cards.len() } }
     let s = Scenes.new(.Some(.Both), move cols, false)
