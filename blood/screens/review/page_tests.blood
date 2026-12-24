@@ -7,7 +7,7 @@ struct Desk { a: Paper, w: ui.Scene<PageIn> }
 fn draw_paper(a: Paper, mut v: ui.View<PageIn>) { v.row("window", ui.Box.fill()) { mut v => draw_pull(mut v, "pull", a.s, a.t) } }
 
 fn desk() -> Desk {
-    let d = Desk { a: Paper { s: PullScreen { now: base.Moment { ms: NOW }, ..PullScreen.new(ui.key("window").child("pull"), address(37)) }, t: kit.Theme.new(.Dark) }, w: ui.Scene.open<PageIn>(16384, 900.0, 900.0) }
+    let d = Desk { a: Paper { s: PullScreen { now: base.Moment { ms: NOW }, ..PullScreen.new(ui.key("window").child("pull"), 7, address(37)) }, t: kit.Theme.new(.Dark) }, w: ui.Scene.open<PageIn>(16384, 900.0, 900.0) }
     d.w.prefer(.Instant)
     d.settle()
     d
@@ -90,7 +90,8 @@ test "the checks fold out with those that failed first, and open their page if i
     assert hands.find(d.w, "docs, running").is_none()
     std.test.assert_eq("wishes", wished(mut d.a.s.outs), "web https://ci.example.com/1")
     d.press("Checks: ")
-    assert d.a.s.rows.len() == 3
+    // The description, two comments and the box for another.
+    assert d.a.s.rows.len() == 4
 }
 
 test "it says why it can't be read, and keeps what it knew" {
