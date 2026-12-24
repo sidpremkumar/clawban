@@ -20,12 +20,14 @@ line here is open**, that is until every line says "merged".
 | Missions move on after a merge, and what only the user sees is looked at only while the app is in front | 6 | 6d | merged | 60 / 45 |
 | A notification is taken back once it no longer holds | 6 | 6c | merged | – |
 | A message that is there while the agent's old turn couldn't be stopped counts as sent, and Send now on it only stops the turn | 6 | 6c | merged | – |
-| Pasted pictures in the chat of an agent in Rex, and not the lines with their paths or Clawban's notes | 6 | 6c | in review | – |
+| Pasted pictures in the chat of an agent in Rex, and not the lines with their paths or Clawban's notes | 6 | 6c | merged | – |
 | Who wrote a message in the chat of an agent in Rex, when it wasn't the user | 6 | 6c | not begun | – |
-| The first board's name, the line, name and size of a pasted picture, and whether a service needs the user: written down once, in `data` | 6 | 6c | in review | – |
+| The first board's name, the line, name and size of a pasted picture, and whether a service needs the user: written down once, in `data` | 6 | 6c | merged | – |
 | A fresh look at a card's agent when the user asks for one | 6 | 6c | not begun | – |
 | Copies of pasted pictures that no message needs are cleared when the engine starts. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | merged | – |
 | Filing an agent's thread away while its forks stay | 6 | 6c, 6d | not begun | – |
+| The first start in the folder of an older Clawban: a copy first, nothing old goes out by itself, and the way back. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | in review | – |
+| An engine that keeps dying: when it isn't started again, a quiet start, and why one didn't start. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | not begun | – |
 | Which board syncs an issue, and whether an issue that was found fits the board | 6 | 6g | not begun | 20 / – |
 | What an agent waits with reaches the Bridge and its card | 6 | 6f | merged | – |
 | The card's page says which card its own is part of | 6 | 3c | merged | – |
@@ -90,7 +92,7 @@ line here is open**, that is until every line says "merged".
 | Board settings | 8 | 6g | being built | 1,900 / 600 |
 | The board in the app's window: its cards as the engine has them, and what the user does with them goes to the engine | 8 | 3b | merged | – |
 | The other screens in the app's window: the Bridge, Missions and Settings | 8 | 3b | being built: the Bridge and Missions are merged, Settings is in PR #700 | – |
-| A card's page in the app's window, in the panel's place, with its sheets | 8 | 3c | in PR #701 | 510 / 510 |
+| A card's page in the app's window, in the panel's place, with its sheets | 8 | 3c | merged | 510 / 510 |
 | Why a card stays in its column, and where it goes next | 8 | 3c | merged | 90 / – |
 | Days in words, such as "Tomorrow" and "5m ago" | 8 | 3c | merged | 50 / – |
 | On a card's face: filed away, only on this Mac, and subtasks that were cancelled | 8 | 6a | being built | 15 / – |
@@ -113,7 +115,7 @@ line here is open**, that is until every line says "merged".
 | The same in the lists of pull requests, and on a line of a diff, where the keyboard also stays while the page is read again | 8 | 6d | merged | 25 / 45 |
 | Refresh in the board's list of pull requests asks GitHub again | 8 | 6d | in the PR for all pull requests | 15 / 5 |
 | Why GitHub is silent, in the list of pull requests | 8 | 6d | merged | 20 / – |
-| A pull request's link that is pasted names its card, also from the menu bar | 8 | 6f, with search | being built | 40 / – |
+| A pull request's link that is pasted names its card, also from the menu bar | 8 | 6f, with search | in PR #727 | 85 / 170 |
 | Times on screen are renewed every minute, but not in a hidden window | 8 | 3b | not begun | 15 / – |
 | The captain's panel comes back as it was left, and what closes or covers it | 8 | 3b | being built | 150 / – |
 | `--demo`: made-up boards in a folder of their own, never in the folder of the installed app | 8 | 6a, with the program | not begun | 136 / – |
@@ -126,8 +128,8 @@ line here is open**, that is until every line says "merged".
 | Search, and what a new session's words are about already | 8 | 6f | merged | 966 / 191, with the next line |
 | Import: Linear's issues, T3's sessions and Rex's panes: what the engine gives for it | 8 | 6f | merged | |
 | Import: its window | 8 | 6f | merged | 532 / 282 |
-| The search's section "Threads": T3's threads and Rex's panes that no card has, and which app couldn't be read | 8 | 6f | in PR #718 | – |
-| The search and the import window in the app's window | 8 | 6f, after #700 and #701 | not begun | – |
+| The search's section "Threads": T3's threads and Rex's panes that no card has, and which app couldn't be read | 8 | 6f | merged | – |
+| The search and the import window in the app's window | 8 | 6f | in PR #727 | 260 / 235 |
 | Pull requests: the list and the page of one in the app's window | 8 | 6d | in the PR for all pull requests | – |
 | Getting Started and Diagnostics in the app's window | 8 | 6f, after the search | not begun | – |
 | New Session: its sheet, from the prompt to the start | 8 | 6a | merged | – |

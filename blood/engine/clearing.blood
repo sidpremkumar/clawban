@@ -10,24 +10,25 @@ const MOST_NAMING: u64 = 1_073_741_824
 
 fn a_week_before(at: base.Moment) -> std.time.Timestamp { std.time.Timestamp { ns: at.minus(base.Span.days(7)).ms * 1_000_000 } }
 
-/// Takes away each copy that has been marked [[UNSENT]] for a week and that nothing names. It runs beside the engine, which never waits for
-/// it: [[attached]] takes none that is as old. One that can't be removed stays, and nobody is told.
-pub fn clear_unsent(home: str, at: base.Moment, is_dry_run: bool) needs { Keeper, std.sys.Fs } {
+/// Takes away each copy that has been marked [[UNSENT]] for a week, that nothing names and that is from after `since`. It runs beside the
+/// engine, which never waits for it: [[attached]] takes none that is as old. One that can't be removed stays, and nobody is told.
+pub fn clear_unsent(home: str, at: base.Moment, is_dry_run: bool, since: Option<base.Moment> = .None) needs { Keeper, std.sys.Fs } {
     if is_dry_run { return }
     let .Ok(kept) = (try Keeper.folder(home, .Attachments)) else { return }
     let .Ok(all) = (try kept.unlinked()) else { return }
     let old: Vec<(str, str)> = []
     for entry in std.sys.Fs.list(std.path.join(home, "attachments")) ?? [] {
-        if is_name(entry.name) && unsent_in(all, entry.name, a_week_before(at)) is .Some(file) { old.push((entry.name.clone(), file)) }
+        if is_name(entry.name) && unsent_in(all, entry.name, a_week_before(at), if since is .Some(t) { t.ms * 1_000_000 } else { std.i64.MIN }) is .Some(file) { old.push((entry.name.clone(), file)) }
     }
     if old.is_empty() { return }
     let .Some(texts) = naming(home) else { return }
     for (name, file) in old { if !texts.any({ text => text.contains(name) }) { let _ = (try clear(all, name, file, a_week_before(at))).is_ok() } }
 }
 
-/// What the copy in it is called, if all that lies in it is what the app puts there, the mark too, and all of it from before `before`. That is
+/// What the copy in it is called, if all that lies in it is what the app puts there, the mark too, and all of it from after `since` and
+/// before `before`. That is
 /// one plain file: a pasted picture, or under a name that [[file_name]] gives. Empty when no copy is there any more.
-priv fn unsent_in(all: files.Folder, name: str, before: std.time.Timestamp) -> Option<str> needs { std.sys.Fs } {
+priv fn unsent_in(all: files.Folder, name: str, before: std.time.Timestamp, since: i64) -> Option<str> needs { std.sys.Fs } {
     let path: str = all.path_of(name) catch { files.Failed { .. } => return .None }
     if !((std.sys.Fs.lstat(path) ?? return .None).kind is .Dir) { return .None }
     // An engine that ended in the midst of `clear` left the mark under that name. With its own again, what is left goes as it would have, and
@@ -37,7 +38,7 @@ priv fn unsent_in(all: files.Folder, name: str, before: std.time.Timestamp) -> O
     let all_in: Vec<std.sys.DirEntry> = std.sys.Fs.list(path) ?? return .None
     for entry in all_in {
         let stat: std.sys.Stat = std.sys.Fs.lstat(std.path.join(path, entry.name)) ?? return .None
-        if !(stat.kind is .File) || stat.modified.ns >= before.ns { return .None }
+        if !(stat.kind is .File) || stat.modified.ns >= before.ns || stat.modified.ns <= since { return .None }
         if entry.name == UNSENT { is_marked = true } else if !(entry.name.starts_with(".") && entry.name.ends_with(LEFTOVER)) {
             if !file.is_empty() || entry.name != data.PICTURE_FILE && file_name(entry.name) != entry.name { return .None }
             file = entry.name.clone()

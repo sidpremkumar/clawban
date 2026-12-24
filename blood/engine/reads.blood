@@ -36,7 +36,7 @@ struct Listed { what: data.Read, wants: Needed, at: base.Moment, page: data.Pull
 struct Searched { apps: Vec<data.Runtime>, at: base.Moment, found: data.FoundThreads }
 
 /// Whether it may be read outside, which takes long.
-fn is_far(what: data.Read) -> bool { what is .Pull(_) || what is .SearchIssues(_) || what is .SearchThreads(_) || what is .IssueAt(_) || what is .Sources(_) || what is .AllPulls || what is .Pulls(_) || what is .Query { .. } || what is .Drawn { .. } || what is .Importable { .. } }
+pub fn is_far(what: data.Read) -> bool { what is .Pull(_) || what is .SearchIssues(_) || what is .SearchThreads(_) || what is .IssueAt(_) || what is .Sources(_) || what is .AllPulls || what is .Pulls(_) || what is .Query { .. } || what is .Drawn { .. } || what is .Importable { .. } }
 
 /// What is to be read outside for it. `.None` when the engine has it: a list that was read lately, or a page of the boards.
 fn Owner.wants(o: Owner, what: data.Read, at: base.Moment) -> Option<Needed> {

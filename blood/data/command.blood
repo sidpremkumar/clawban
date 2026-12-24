@@ -44,7 +44,7 @@ pub fn Command.takes_long(command: Command) -> bool {
         }
         .Crew(what) => match what {
             .Start { .. } | .Replace { .. } | .Review { .. } => true
-            .Reviewing { .. } | .Seat { .. } | .Tell { .. } | .Settle { .. } | .SendAgain { .. } | .SendInbox { .. } | .Post { .. } | .NotifyUser { .. } => false
+            .Reviewing { .. } | .Seat { .. } | .Tell { .. } | .Settle { .. } | .SendAgain { .. } | .FromBefore(_) | .SendInbox { .. } | .Post { .. } | .NotifyUser { .. } => false
         }
         .Canvas(what) => match what {
             .Draw { .. } => true
@@ -295,6 +295,8 @@ pub const INSTRUCTIONS: u32 = 28
     Settle { board: base.Id<base.of.Board>, seat: Seat, settled: bool }
     /// Sends the messages of this board again that were given up. The engine does it itself, without the rules.
     SendAgain { board: base.Id<base.of.Board> }
+    /// What the user says of something from before the first start. The engine does it itself, too.
+    FromBefore(BeforeAct)
     /// Sends the captain what it hasn't finished reviewing in the Inbox, now, though its chat may be busy.
     SendInbox { board: base.Id<base.of.Board> }
     /// Leaves a line on the board where the crew writes to each other.
@@ -534,6 +536,8 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
     Finished, Stopped, Failed
     /// Said once its agent no longer waits for that pull request's checks.
     PullOpened { pull: str }
+    /// A pull request of an agent in Rex, found only now though it was there before the first start in this folder. It is no news.
+    PullWasThere { pull: str }
     /// Said by one side only: T3 for its agents' pull requests, and GitHub for those of Rex.
     PullMerged { pull: str }
     /// It stayed ready for a review for two minutes, and its agent stopped working.

@@ -1,0 +1,19 @@
+/// `files.Notes` for real: the hash is kept as an extended attribute of the file.
+namespace store
+
+const NOTE: str = "clawban.written\0"
+
+/// Only an entry provides it, beside [[FileNotes]].
+pub shareable extern service Attributes {
+    fn set(fd: i32, @ptr name: [u8], @ptr value: [u8], size: u64, position: u32, options: i32) -> i32 = "fsetxattr";
+    fn get(fd: i32, @ptr name: [u8], @ptr mut value: [u8], size: u64, position: u32, options: i32) -> i64 = "fgetxattr";
+}
+
+pub layer FileNotes: files.Notes needs { Attributes, outside.Hashes } {
+    fn hash(bytes: [u8]) -> Vec<u8> { outside.Hashes.sha256(bytes.to_vec()) }
+    fn put(fd: std.os.Fd, hash: [u8]) -> bool { Attributes.set(fd.borrow().raw_fd(), NOTE, hash, hash.len(), 0, 0) == 0 }
+    fn read(fd: std.os.Fd) -> Vec<u8> {
+        let out: Vec<u8> = Vec.from_fn(32, { _ => 0 })
+        if Attributes.get(fd.borrow().raw_fd(), NOTE, mut out[..], 32, 0, 0) == 32 { out } else { [] }
+    }
+}

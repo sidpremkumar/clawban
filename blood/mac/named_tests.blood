@@ -1,0 +1,88 @@
+/// Cards named after a pasted pull request, on answers that the test brings.
+namespace mac
+
+const LINK: str = "https://github.com/acme/harbour/pull/12"
+
+/// Where the link is pasted.
+@derive(Copy) priv enum From { Board, QuickAdd }
+
+/// The link was sent, and the engine made card 40 of it.
+priv fn pasted(from: From) -> Rig {
+    let r = rig()
+    r.page(boards(2))
+    let page = board_page(1, true)
+    page.board.columns = [json.keep(data.Column { id: number(70), name: "To Do", role: .Todo })]
+    r.shows(page)
+    match from {
+        .Board => {
+            r.hear(.Do { it: .NewCard })
+            r.hear(.Cards { what: .Board(.Field { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: LINK } } }) })
+            r.hear(.Cards { what: .Board(.Field { what: .Submit }) })
+        }
+        .QuickAdd => {
+            r.hear(.Tray { what: .QuickAdd })
+            r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+            r.a.window.quick.title.set(LINK)
+            r.hear(.Quick { it: .Field { it: .Submit } })
+        }
+    }
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 is .Card(.Add { cards, .. }) && cards[0].title == "#12 acme/harbour"
+    // Nothing is asked of GitHub before there is a card.
+    assert !r.reads_names()
+    r.came(.Ended { n: sent[0].0, how: .Did(data.Answer { made: [.Card(number(40))], notes: [] }) })
+    assert r.reads_names()
+    r
+}
+priv fn Rig.reads_names(r: Rig) -> bool { r.a.window.reads.contains(.Pull(LINK)) && r.a.window.reads.contains(.Card(number(40))) }
+priv fn Rig.is_called(mut r: Rig, title: str) {
+    let row = data.CardRow { board: number(1), column: number(70), id: number(40), order: json.Order {}, title: title.clone() }
+    let card = data.Card { board_id: number(1), column_id: number(70), created_at: base.Moment { ms: 0 }, id: number(40), sort_order: json.Order {}, title: title.clone(), updated_at: base.Moment { ms: 0 } }
+    r.brings(.Card(number(40)), .Card(data.CardPage { card, row }))
+}
+priv fn Rig.github_says(mut r: Rig, title: str) {
+    r.brings(.Pull(LINK), .Pull(data.PullPage { pull: data.Pull { checks: .None, number: 12, review: .None, state: .Open, title: title.clone(), url: LINK } }))
+}
+
+test "a card made of a pasted pull request gets its title once, from the board and from the menu bar" {
+    for from in [From.Board, .QuickAdd] {
+        for card_first in [true, false] {
+            let r = pasted(from)
+            if card_first { r.is_called("#12 acme/harbour") } else { r.github_says("Offline maps") }
+            assert r.commands().is_empty()
+            if card_first { r.github_says("Offline maps") } else { r.is_called("#12 acme/harbour") }
+            let sent = r.commands()
+            assert sent.len() == 1 && sent[0].1 == .Card(.Edit { card: number(40), edits: [.Title("#12 acme/harbour Offline maps")] })
+            assert !r.reads_names()
+            r.github_says("Offline maps")
+            assert r.commands().is_empty()
+        }
+    }
+}
+
+test "a pasted pull request's card stays as it is when the user named it since, or GitHub doesn't answer" {
+    let named = pasted(.Board)
+    named.is_called("#12 acme/harbour")
+    named.is_called("Maps")
+    named.github_says("Offline maps")
+    assert named.commands().is_empty() && !named.reads_names()
+    // The user asked for a card and has it, so nothing is said.
+    let silent = pasted(.QuickAdd)
+    silent.came(.Unread { it: data.Unread { read: .Pull(LINK), why: data.Refused { why: "GitHub didn't answer." } } })
+    assert silent.commands().is_empty() && !silent.reads_names() && !silent.says("GitHub didn't answer.")
+    // A card that wasn't made has no name to get.
+    let r = rig()
+    r.page(boards(1))
+    r.a.window.act(card_of("#12 acme/harbour", LINK))
+    let n = r.commands()[0].0
+    assert r.a.window.namings.len() == 1
+    r.came(.Ended { n, how: .Gone(data.Gone { may_have_acted: true }) })
+    assert r.a.window.namings.is_empty()
+}
+
+priv fn card_of(title: str, notes: str) -> data.Command { .Card(.Add { board: number(1), cards: [data.CardDraft { title: title.clone(), column: .None, local_only: false, edits: [.Notes(notes.clone())] }] }) }
+
+test "only a card of a link alone is named after it" {
+    assert naming(1, card_of("#12 acme/harbour", LINK)).is_some()
+    assert naming(1, card_of("Maps", LINK)).is_none() && naming(1, card_of("#12 acme/harbour", "See $LINK")).is_none()
+}

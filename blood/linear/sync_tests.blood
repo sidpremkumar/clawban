@@ -598,6 +598,25 @@ test "a card and its issue go into a mission's milestone together, from either s
     assert s.pass() == [] && s.card(1).mission_id == mission
 }
 
+test "a milestone that a card's issue lacked before the first start waits, and goes at the user's word" {
+    let s: Side = mission_side()
+    s.w.cards[0].value.mission_id = .Some(uid<base.of.Mission>(5))
+    assert !s.w.cards[0].value.is_unsent() && s.w.is_owed_to_linear(s.w.cards[0].value)
+    s.w.before = .Some(json.keep(data.Before { since: s.at, unsent: [s.w.cards[0].value.id] }))
+    assert s.plan() == "" && s.pass() == [] && s.plan() == "" && milestone_text(s, 0) == ""
+    // What Linear says still comes in.
+    s.edit(0, { mut i => i.title = "B" })
+    assert s.pass() == [] && s.card(0).title == "B" && s.plan() == ""
+    // The user takes it out of the mission: nothing is owed any more. Or they send all of it.
+    let out: Side = s.clone()
+    let was: Vec<json.Kept<data.Card>> = out.w.cards.clone()
+    out.w.cards[0].value.mission_id = .None
+    out.w.let_go(was)
+    assert !out.w.keeps_unsent(out.w.cards[0].value.id) && !out.w.is_owed_to_linear(out.w.cards[0].value) && out.plan() == ""
+    s.w.before = .Some(json.keep(data.Before { since: s.at, is_sent_to_linear: true }))
+    assert s.plan() == "milestone" && s.pass() == [] && milestone_text(s, 0) == "ms-1"
+}
+
 test "a refused milestone is told without undoing the card, and a cancelled mission takes no card back" {
     let s: Side = mission_side()
     s.w.cards[0].value.mission_id = .Some(uid<base.of.Mission>(5))

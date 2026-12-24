@@ -9,7 +9,9 @@ fn hold(place: store.Place) -> Shared<std.sync.Mutex<store.Held>> needs { std.sy
 fn let_go(move held: Shared<std.sync.Mutex<store.Held>>) needs { std.sys.Fs } { Shared.release_mutex_with<store.Held>(move held) { move h => h.release() } }
 
 test "a new user's boards are saved at once, so settings alone never look like lost boards" {
-    provide { std.sys.Host, TitleRules, NoMissions, Syncs, OnThisMac } {
+    let marks: Shared<std.sync.Mutex<Map<str, Vec<u8>>>> = Shared.new_mutex<Map<str, Vec<u8>>>(Map.new())
+    defer Shared.release_mutex<Map<str, Vec<u8>>>(move marks)
+    provide { std.sys.Host, TitleRules, NoMissions, Syncs, OnThisMac, InMind(marks) } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let place: store.Place = store.Place.new(dir.join("data")?)?
@@ -28,7 +30,7 @@ test "a new user's boards are saved at once, so settings alone never look like l
 }
 
 test "a save by the engine keeps yesterday's boards, and stops when the folder isn't ours any more" {
-    provide { std.sys.Host, TitleRules, NoMissions, Syncs, OnThisMac } {
+    provide { std.sys.Host, TitleRules, NoMissions, Syncs, OnThisMac, files.NoNotes } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let place: store.Place = store.Place.new(dir.join("data")?)?
@@ -57,7 +59,7 @@ test "a save by the engine keeps yesterday's boards, and stops when the folder i
 
 test "a folder that was moved away, and one put in its place, get no log, lose no file and give no messages" {
     for is_replaced in [false, true] {
-        provide { std.sys.Host, TitleRules, NoMissions, Syncs, OnThisMac } {
+        provide { std.sys.Host, TitleRules, NoMissions, Syncs, OnThisMac, files.NoNotes } {
             let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
             defer std.r#test.TempDir.close_quiet(move dir)
             let place: store.Place = store.Place.new(dir.join("data")?)?
@@ -90,7 +92,7 @@ test "a folder that was moved away, and one put in its place, get no log, lose n
 }
 
 test "boards that turn up, can't be read or are missing are never written over" {
-    provide { std.sys.Host, TitleRules, NoMissions, Syncs, OnThisMac } {
+    provide { std.sys.Host, TitleRules, NoMissions, Syncs, OnThisMac, files.NoNotes } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         // There was nothing when the folder was opened, and there is a file by the time of the save.
@@ -122,7 +124,7 @@ test "boards that turn up, can't be read or are missing are never written over" 
 }
 
 test "the settings are read with the boards, changed on the disk with all a newer build wrote, and left alone when they are newer" {
-    provide { std.sys.Host, TitleRules, NoMissions, Syncs, OnThisMac } {
+    provide { std.sys.Host, TitleRules, NoMissions, Syncs, OnThisMac, files.NoNotes } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let place: store.Place = store.Place.new(dir.join("data")?)?
@@ -151,7 +153,7 @@ test "the settings are read with the boards, changed on the disk with all a newe
 }
 
 test "a link in the place of the logs gets no line, nothing is written where it leads, and the work goes on" {
-    provide { std.sys.Host, TitleRules, NoMissions, Syncs, OnThisMac } {
+    provide { std.sys.Host, TitleRules, NoMissions, Syncs, OnThisMac, files.NoNotes } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let place: store.Place = store.Place.new(dir.join("data")?)?

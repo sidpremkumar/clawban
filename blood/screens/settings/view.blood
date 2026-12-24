@@ -46,7 +46,7 @@ priv fn press_row(mut v: ui.View<In>, key: str, label: str, icon: str, chosen: b
 }
 
 priv fn draw_rail(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
-    let found = found(s.query.value)
+    let found = found(s.sections(), s.query.value)
     v.col("rail", ui.Box { w: kit.pt(t.scaled(RAIL)), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Sidebar)) }) }) { mut v =>
         v.col("find", ui.Box { gap: 8.0, pad: ui.Insets { left: 10.0, right: 10.0, top: 12.0, bottom: 10.0 } }) { mut v =>
             v.row("line", ui.Box { align: .Center, gap: 2.0 }) { mut v =>
@@ -65,7 +65,7 @@ priv fn draw_rail(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
         v.col("pages", ui.Box { gap: 2.0, pad: ui.Insets { left: 8.0, right: 8.0, top: 8.0, bottom: 12.0 } }) { mut v =>
             v.row("heading", ui.Box { pad: ui.Insets { left: 8.0, bottom: 4.0 } }) { mut v => v.text("words", "SETTINGS", t.strong(mut v, .Micro, .SidebarMuted)) }
             for one in pages() {
-                let lit = if s.lit is .Some(section) { one.id == s.page && sections_of(one.id).any({ x => x.id == section }) } else { false }
+                let lit = if s.lit is .Some(section) { one.id == s.page && s.sections_of(one.id).any({ x => x.id == section }) } else { false }
                 press_row(mut v, one.id, one.title, one.icon, one.id == s.page, lit, "", t, .Page { id: one.id.clone() })
             }
         }
@@ -83,7 +83,7 @@ priv fn draw_page(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
         }
     }
     kit.rule(mut v, "under", t)
-    let sections = sections_of(s.page)
+    let sections = s.sections_of(s.page)
     kit.scroll(mut v, "page", "Page", s.list, kit.ScrollLook { bars: s.bars, takes_keys: true }, t, { what => In.Scroll { what } }) { mut v, i =>
         let one = sections[i]
         let pad = ui.Insets { left: SIDE, right: SIDE, top: if i == 0 { 14.0 } else { 8.0 }, bottom: 8.0 }
@@ -227,6 +227,7 @@ priv fn draw_before(mut v: ui.View<In>, s: Screen, section: str, t: kit.Theme) {
 /// And below them.
 priv fn draw_after(mut v: ui.View<In>, s: Screen, section: str, t: kit.Theme) {
     match section {
+        "older" => draw_older(mut v, s, t)
         "linear" => draw_linear(mut v, s, t)
         "grafana" => draw_grafana(mut v, s, t)
         "t3" => draw_t3(mut v, s, t)
