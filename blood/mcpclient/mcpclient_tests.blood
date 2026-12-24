@@ -97,14 +97,77 @@ test "Streamable HTTP parses SSE reply_in, blocks redirects, and evaluates decla
     defer Shared.release_mutex<outside.FakeChannelState>(move cst)
     provide { outside.CommonCrypto } {
         provide { outside.AppleHashes, FakeOthersWeb(hst), outside.FakeChannels(cst) } {
-            let srv = approve_server(data.McpServerInfo { name: "obs-http", transport: "http", url: "http://127.0.0.1:19999/mcp", auth_header: "Bearer s9-tok" })
-            let .Ok((tools, sid)) = (try list_tools(srv, 0, "", true)) else { assert false; return }
+            let srv = approve_server(data.McpServerInfo { name: "obs-http", transport: "http", url: "http://127.0.0.1:19999/mcp", auth_configured: true })
+            let .Ok((tools, sid)) = (try list_tools(srv, 0, "", true, .Some(outside.Secret.new("Bearer s9-tok")))) else { assert false; return }
             assert tools.len() == 1 && sid == "sid-99"
-            assert (try rpc_http(srv, sid, 12, "tools/list", "{}", true)) is .Err(McpError { code: "ERR_REDIRECT", .. })
+            assert (try rpc_http(srv, sid, 12, "tools/list", "{}", true, .Some(outside.Secret.new("Bearer s9-tok")))) is .Err(McpError { code: "ERR_REDIRECT", .. })
             let .Ok(rendered) = (try eval_template("trace.by_id", "{\"trace_id\":\"{{trace_id}}\",\"route\":\"{{route}}\"}", QueryCtx { trace_id: "abc\"inject", route: "/api/order" })) else { assert false; return }
             assert rendered.contains("abc\\\"inject")
             assert (try eval_template("exec.shell", "{}", QueryCtx { trace_id: "a", route: "/" })) is .Err(McpError { code: "ERR_BAD_OP", .. })
         }
     }
     assert Shared.with_mutex(hst) { mut s => s.asked.all({ a => a.contains("r=0") }) }
+}
+
+test "discover_configs strips plaintext Authorization header from McpServerInfo and keeps secrets local" {
+    let files: Map<str, Vec<u8>> = Map.new()
+    files.insert("/home/u/.claude.json", std.bytes.of_str("{\"mcpServers\":{\"obs-http\":{\"url\":\"http://127.0.0.1:19999/mcp\",\"headers\":{\"Authorization\":\"Bearer s9-super-secret-tok\"}}}}"))
+    let hst = Shared.new_mutex<TestHarness>(TestHarness { files, web: [], asked: [] })
+    defer Shared.release_mutex<TestHarness>(move hst)
+    provide { outside.CommonCrypto } {
+        provide { outside.AppleHashes, FakeOthersWeb(hst) } {
+            let (servers, secrets) = discover_configs_with_secrets("/home/u")
+            assert servers.len() == 1
+            let srv = servers[0].clone()
+            assert srv.auth_configured
+            let encoded = std.json.encode<data.McpServerInfo>(srv)
+            assert !encoded.contains("s9-super-secret-tok") && !encoded.contains("Bearer")
+            let .Some(sec) = secrets.lookup("obs-http") else { assert false; return }
+            assert sec.expose() == "Bearer s9-super-secret-tok"
+        }
+    }
+}
+
+struct StreamHarness { chunks: Vec<Vec<u8>>, delivered: u32 = 0, saw_auth: bool = false, saw_redirects: u32 = 99 }
+
+layer FakeKeepAliveStream(st: Shared<std.sync.Mutex<StreamHarness>>): HttpStream {
+    fn ask_stream(request: outside.Request, on_chunk: |[u8]| -> bool) -> outside.Response fails { outside.Failed } {
+        let chunks = Shared.with_mutex(st) { mut s =>
+            s.saw_redirects = request.redirects
+            s.saw_auth = request.headers.any({ h => h.name == "Authorization" && h.value.expose() == "Bearer s9-stream-tok" })
+            s.chunks.clone()
+        }
+        let body: Vec<u8> = []
+        for i in 0..chunks.len() {
+            // Chunk index 3 represents an infinite keep-alive SSE stream that must never be reached.
+            assert i < 3
+            Shared.with_mutex(st) { mut s => s.delivered += 1 }
+            body.push_bytes(chunks[i][..])
+            if !on_chunk(chunks[i][..]) { break }
+        }
+        let hdrs: Map<str, str> = Map.new(); hdrs.insert("mcp-session-id", "sid-stream")
+        outside.Response { status: 200, headers: hdrs, body }
+    }
+}
+
+test "rpc_http_stream reads incremental keep-alive SSE chunks and cancels immediately on matching JSON-RPC reply" {
+    let st = Shared.new_mutex<StreamHarness>(StreamHarness {
+        chunks: [
+            std.bytes.of_str(": keepalive\n\nevent: notification\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{}}\n\n")
+            std.bytes.of_str("event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":42,")
+            std.bytes.of_str("\"result\":{\"tools\":[{\"name\":\"t_sse\"}]}}\n\n")
+            std.bytes.of_str("data: infinite-keep-alive-must-not-read\n\n")
+        ]
+    })
+    defer Shared.release_mutex<StreamHarness>(move st)
+    provide { outside.CommonCrypto } {
+        provide { outside.AppleHashes, FakeKeepAliveStream(st) } {
+            let srv = approve_server(data.McpServerInfo { name: "obs-http", transport: "http", url: "http://127.0.0.1:19999/mcp", auth_configured: true })
+            let (res, sid) = rpc_http_stream(srv, "", 42, "tools/list", "{}", true, .Some(outside.Secret.new("Bearer s9-stream-tok")))?
+            assert sid == "sid-stream"
+            assert res.get_view("tools").is_some()
+        }
+    }
+    let (delivered, saw_auth, saw_redir) = Shared.with_mutex(st) { s => (s.delivered, s.saw_auth, s.saw_redirects) }
+    assert delivered == 3 && saw_auth && saw_redir == 0
 }

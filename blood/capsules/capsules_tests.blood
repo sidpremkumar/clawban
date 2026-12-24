@@ -75,12 +75,19 @@ test "Capsule check_digest verification refuses tampered assertions, steps, or s
         tampered.assertion.expected = "anything"
         assert tampered.verify_digest() is .Err(_)
 
+        // Mutating world_recipe MUST also invalidate the frozen check_digest!
+        let tampered_recipe = cap.clone()
+        tampered_recipe.world_recipe = "http-webhook"
+        assert tampered_recipe.verify_digest() is .Err(_)
+
         let st = Shared.new_mutex<FakeRuns>(FakeRuns { base: [], head: [] })
         defer Shared.release_mutex<FakeRuns>(move st)
         let res = provide { FakeExec(st) } { run_red_to_green(tampered, "base", "fix") }
         assert res.verdict == .Blocked
         assert res.reason.contains("ERR_CHECK_TAMPERED")
         assert res.base_runs.is_empty() && res.head_runs.is_empty()
+        let res_recipe = provide { FakeExec(st) } { run_red_to_green(tampered_recipe, "base", "fix") }
+        assert res_recipe.verdict == .Blocked && res_recipe.reason.contains("ERR_CHECK_TAMPERED")
     }
 }
 
@@ -219,6 +226,33 @@ test "HTTP duplicate-webhook Capsule catches double-insert 3x on base (red) and 
 
             let flaky_res = run_red_to_green(cap, "base", "flaky")
             assert flaky_res.verdict == .Inconclusive && flaky_res.flaky
+        }
+    }
+}
+
+test "LiveFixtureExecutor times out hung server and drains heavy stderr without deadlocking" {
+    provide { std.sys.Host, outside.CommonCrypto, outside.AppleHashes } {
+        let dir = "/tmp/clawban-cap-safe-${std.sys.Process.pid()}"
+        let setup = "import os,subprocess,sys\nd=sys.argv[1]\nos.makedirs(d,exist_ok=True)\nfor c in (['git','init','-q'], ['git','config','user.email','t@example.com'], ['git','config','user.name','T']): subprocess.run(c,cwd=d,check=True)\nopen(os.path.join(d,'server.py'),'w').write('import time; time.sleep(60)\\n')\nsubprocess.run(['git','add','server.py'],cwd=d,check=True); subprocess.run(['git','commit','-q','-m','hang'],cwd=d,check=True); subprocess.run(['git','branch','-f','hang'],cwd=d,check=True)\nnoisy='import http.server,json,sys\\nsys.stderr.write(\"E\"*262144); sys.stderr.flush()\\nclass H(http.server.BaseHTTPRequestHandler):\\n def log_message(self,*a): pass\\n def do_POST(self):\\n  n=int(self.headers.get(\"Content-Length\",\"0\") or \"0\"); self.rfile.read(n)\\n  sys.stderr.write(\"F\"*262144); sys.stderr.flush()\\n  b=json.dumps({\"ok\":True,\"synced\":True,\"rendered\":\"v2\",\"committed\":\"v2\",\"assertion\":\"stale_refetch_synced\"}).encode()\\n  self.send_response(200); self.send_header(\"Content-Length\",str(len(b))); self.end_headers(); self.wfile.write(b)\\ns=http.server.HTTPServer((\"127.0.0.1\",0),H); print(f\"http://127.0.0.1:{s.server_address[1]}\",flush=True); s.serve_forever()\\n'\nopen(os.path.join(d,'server.py'),'w').write(noisy)\nsubprocess.run(['git','add','server.py'],cwd=d,check=True); subprocess.run(['git','commit','-q','-m','noisy'],cwd=d,check=True); subprocess.run(['git','branch','-f','noisy'],cwd=d,check=True)"
+        let cmd = std.sys.command("/usr/bin/python3")
+        cmd.args = ["-c", setup, dir.clone()]
+        assert (std.sys.Process.run_status(cmd) catch { _ => { assert false; return } }).status == .Code { code: 0 }
+        defer {
+            let rm = std.sys.command("/bin/rm"); rm.args = ["-rf", dir.clone()]
+            let _ = (try std.sys.Process.run_status(rm)).is_ok()
+        }
+
+        let cap = sample_capsule()
+        provide { LiveFixtureExecutor(dir) } {
+            let t0 = std.sys.Clock.now()
+            let hung = CapsuleExecutor.run_once(cap, "hang", "base", 1)
+            let dt_ms = (std.sys.Clock.now() - t0).to_f64() / 1_000_000.0
+            assert hung.outcome is .Crashed { .. }
+            if hung.outcome is .Crashed { why } { assert why.contains("timed out") }
+            assert dt_ms < 10_000.0
+
+            let noisy = CapsuleExecutor.run_once(cap, "noisy", "head", 1)
+            assert noisy.outcome is .Passed
         }
     }
 }

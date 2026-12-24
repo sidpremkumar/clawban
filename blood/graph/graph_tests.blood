@@ -322,3 +322,126 @@ test "deterministic FakeGraph matches Graph trait semantics for facts, rev:* 3-h
         assert Graph.get_fact_at_snapshot(f0.id(), snap)?.is_some()
     }
 }
+
+test "BloodDbStore.health uses cached counts (0 extra B-tree scans) and CachedGraph reuses open handle" {
+    provide { std.sys.Host, outside.CommonCrypto, outside.AppleHashes } {
+        let dir = std.r#test.TempDir.with_prefix("graph-health-cache")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let folder = files.Folder.open(dir.path())?
+        let scrambler = redact.Scrambler.from_secret(outside.Secret.new("cache-salt"))
+        let redactor = keys.Redactor.new()
+        let main = redact.clean_name(MAIN_BRANCH) ?? fail err("ERR_TEST", "main")
+
+        {
+            let store = BloodDbStore.open(folder, true)?
+            defer BloodDbStore.close(move store)
+            assert store.health_scan_count() == 1
+            let ids: Vec<redact.CleanId> = []
+            for i in 0..8u64 {
+                let f = redact.clean(redact.RawEvent { kind: "symbol", event_name: "fn", raw_id: "sym:$i", id_prefix: "s", action_order: i }, scrambler, redactor)
+                ids.push(f.id())
+                let _ = store.put_fact(f, main)?
+            }
+            // Overwriting an existing key on main must NOT double-count cached_facts.
+            let dup = redact.clean(redact.RawEvent { kind: "symbol", event_name: "fn.v2", raw_id: "sym:0", id_prefix: "s", action_order: 99 }, scrambler, redactor)
+            let _ = store.put_fact(dup, main)?
+            for i in 0..4u64 {
+                let e = redact.clean_edge(ids[i + 1], "calls", ids[i], 1, i, 1.0) ?? fail err("ERR_TEST", "edge")
+                let _ = store.put_edge(e, main)?
+            }
+            let prov = redact.clean_vector_prov(scrambler, "v0", "src/v0.blood", "nomic", 8, 1, 10, "abcd1234") ?? fail err("ERR_TEST", "prov")
+            let _ = store.put_vector(prov, make_unit_vec(7, 8), main)?
+
+            // 50 repeated health() calls execute 0 additional B-tree/CRC scans.
+            for _ in 0..50u64 {
+                let h = store.health()?
+                assert h.facts == 8 && h.edges == 4 && h.rev_edges == 4 && h.vectors == 1
+            }
+            assert store.health_scan_count() == 1
+        }
+
+        // CachedGraph reuses the already-open handle without reopening or re-scanning.
+        let slot = Shared.new_mutex<Option<BloodDbStore>>(.Some(BloodDbStore.open(folder, true)?))
+        defer Shared.release_mutex_with(move slot) { move o => if move o is .Some(s) { BloodDbStore.close(move s) } }
+        provide { CachedGraph(slot) } {
+            let f9 = redact.clean(redact.RawEvent { kind: "symbol", event_name: "fn", raw_id: "sym:99", id_prefix: "s", action_order: 100 }, scrambler, redactor)
+            let _ = Graph.put_fact(f9, main)?
+            let h2 = Graph.health()?
+            assert h2.facts == 9 && h2.edges == 4 && h2.vectors == 1
+        }
+        let scans = Shared.with_mutex(slot) { o => if o is .Some(st) { st.health_scan_count() } else { 999 } }
+        assert scans == 1
+    }
+}
+
+test "atomic .bdb rebuild leaves existing .bdb untouched on failure and leaves 0 .tmp files" {
+    provide { std.sys.Host, outside.CommonCrypto, outside.AppleHashes } {
+        let dir = std.r#test.TempDir.with_prefix("graph-atomic-rebuild")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let folder = files.Folder.open(dir.path())?
+        let scrambler = redact.Scrambler.from_secret(outside.Secret.new("atomic-salt"))
+        let redactor = keys.Redactor.new()
+        let main = redact.clean_name(MAIN_BRANCH) ?? fail err("ERR_TEST", "main")
+
+        let bdb_path = ""
+        {
+            let store = BloodDbStore.open(folder, true)?
+            defer BloodDbStore.close(move store)
+            bdb_path = store.bdb_path()
+            let f = redact.clean(redact.RawEvent { kind: "http", event_name: "ok", raw_id: "keep:1", id_prefix: "f" }, scrambler, redactor)
+            let _ = store.put_fact(f, main)?
+        }
+        let before = std.sys.Fs.read(bdb_path)?
+        let bad_entries: Vec<OriginalEntry> = [
+            .Fact { branch: MAIN_BRANCH, id: "f:0000000000000001", json: "{\"ok\":true}" }
+            .Vector { branch: MAIN_BRANCH, id: "badvec", prov_key: "prov/badvec", prov_json: "{}", f32le_b64: "!!!NOT-VALID-BASE64!!!" }
+        ]
+        assert (try rebuild_bdb_from_entries(bdb_path, bad_entries, true)) is .Err(GraphError { code: "ERR_ORIGINALS_CORRUPT", .. })
+        assert std.sys.Fs.read(bdb_path)? == before
+        for ent in std.sys.Fs.list(dir.path())? { assert !ent.name.ends_with(".tmp") }
+    }
+}
+
+test "post-commit JSONL omits failed writes and multi-segment JSONL rotation rebuilds 100% of originals" {
+    provide { std.sys.Host, outside.CommonCrypto, outside.AppleHashes } {
+        let dir = std.r#test.TempDir.with_prefix("graph-jsonl-rot")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let folder = files.Folder.open(dir.path())?
+        let scrambler = redact.Scrambler.from_secret(outside.Secret.new("rot-salt"))
+        let redactor = keys.Redactor.new()
+        let main = redact.clean_name(MAIN_BRANCH) ?? fail err("ERR_TEST", "main")
+        let missing = redact.clean_name("does-not-exist") ?? fail err("ERR_TEST", "missing")
+
+        // 1. Failed commits to nonexistent branch must NEVER append to world-graph.jsonl.
+        {
+            let store = BloodDbStore.open(folder, true)?
+            defer BloodDbStore.close(move store)
+            let f = redact.clean(redact.RawEvent { kind: "http", event_name: "bad", raw_id: "abort:1", id_prefix: "f" }, scrambler, redactor)
+            assert (try store.put_fact(f, missing)).is_err()
+            let (origs, _) = load_originals(folder)?
+            assert origs.is_empty()
+        }
+
+        // 2. Force multiple JSONL rotations with a small max_bytes limit and verify delete+.bdb rebuild recovers ALL entries.
+        let expected_ids: Vec<redact.CleanId> = []
+        for i in 0..8u64 {
+            let f = redact.clean(redact.RawEvent { kind: "symbol", event_name: "rot.fact", raw_id: "rot:$i", id_prefix: "s", route: "/api/rot/$i", action_order: i }, scrambler, redactor)
+            expected_ids.push(f.id())
+            append_original_bounded(folder, .Fact { branch: MAIN_BRANCH, id: f.id().as_str(), json: f.json_str() }, 220)?
+        }
+        let rotated_files: u64 = 0
+        for ent in std.sys.Fs.list(dir.path())? {
+            if ent.name.starts_with("world-graph.0") && ent.name.ends_with(".jsonl") { rotated_files += 1 }
+        }
+        assert rotated_files >= 2
+
+        let bdb_path = folder.path_of(BDB_FILE)?
+        let _ = (try std.sys.Fs.remove(bdb_path)).is_ok()
+        let rebuilt = BloodDbStore.open(folder, true)?
+        defer BloodDbStore.close(move rebuilt)
+        assert rebuilt.recovery_mode() is .RebuiltFromOriginals
+        let h = rebuilt.health()?
+        assert h.facts == 8
+        for i in 0..8u64 { assert rebuilt.get_fact(expected_ids[i], main)?.is_some() }
+    }
+}

@@ -70,10 +70,10 @@ pub struct Capsule {
 }
 
 @derive(std.Json)
-priv struct DigestInput { persona: str, start_route: str, seed: u64, steps: Vec<CapsuleStep>, schedule_json: str, clock_offset_ms: i64, assertion: CapsuleAssertion }
+priv struct DigestInput { world_recipe: str, persona: str, start_route: str, seed: u64, steps: Vec<CapsuleStep>, schedule_json: str, clock_offset_ms: i64, assertion: CapsuleAssertion }
 
 pub fn compute_check_digest(c: Capsule) -> str needs { outside.Hashes } {
-    let payload = std.json.encode<DigestInput>(DigestInput { persona: c.persona.clone(), start_route: c.start_route.clone(), seed: c.seed, steps: c.steps.clone(), schedule_json: c.schedule_json.clone(), clock_offset_ms: c.clock_offset_ms, assertion: c.assertion.clone() })
+    let payload = std.json.encode<DigestInput>(DigestInput { world_recipe: c.world_recipe.clone(), persona: c.persona.clone(), start_route: c.start_route.clone(), seed: c.seed, steps: c.steps.clone(), schedule_json: c.schedule_json.clone(), clock_offset_ms: c.clock_offset_ms, assertion: c.assertion.clone() })
     std.text.to_hex(outside.Hashes.sha256(std.bytes.of_str(payload)))
 }
 

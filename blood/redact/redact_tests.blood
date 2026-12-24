@@ -68,6 +68,18 @@ test "SQL literal normalizer handles hex, negative numbers, escaped quotes, comm
     assert !q2.contains("drop me")
 }
 
+test "SQL literal normalizer preserves ANSI single-quote parity on trailing backslash literals without leaking subsequent literals" {
+    let redactor = keys.Redactor.new()
+    let q = normalize_sql("SELECT * FROM files WHERE dir = 'C:\\temp\\' AND owner = 'Elena Vance-Kowalski' AND note = 'O''Brien' AND ssn = '123-45-6789'", redactor)
+    assert q == "SELECT * FROM files WHERE dir = ? AND owner = ? AND note = ? AND ssn = ?"
+    for sentinel in ["C:", "temp", "Elena", "Vance", "Kowalski", "Brien", "123-45-6789"] {
+        assert !q.contains(sentinel)
+    }
+    let qe = normalize_sql("SELECT * FROM files WHERE path = E'C:\\\\temp\\\\' AND secret = 'should-not-leak'", redactor)
+    assert qe == "SELECT * FROM files WHERE path = ? AND secret = ?"
+    assert !qe.contains("should-not-leak")
+}
+
 test "per-Mac keyed-hash ID scrambler persists salt via keys.Stored and differs across Macs" {
     let u1 = std.Uuid.parse("11111111-2222-4333-8444-555555555555")?
     let u2 = std.Uuid.parse("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")?

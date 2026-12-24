@@ -177,9 +177,11 @@ pub fn check_staleness(repo: str, facts: Vec<data.LearnFact>, scrambler: redact.
     for i in 0..out.len() {
         if !(out[i].status is .Proven { .. }) || out[i].source_file.is_empty() || out[i].file_hash.is_empty() { continue }
         let full = std.path.join(repo, out[i].source_file)
-        let drifted = match (try outside.Others.load(full)) {
-            .Ok(.Some(bytes)) => hash_bytes(bytes) != out[i].file_hash
-            _ => true
+        let drifted = if !outside.is_below(full, repo) { true } else {
+            match (try outside.Others.part(full, repo, 0, MAX_SCAN_FILE)) {
+                .Ok(.Some(p)) => hash_bytes(p.bytes) != out[i].file_hash
+                _ => true
+            }
         }
         if drifted {
             out[i].status = .Stale { why: "source hash drifted (${out[i].source_file})" }
@@ -210,9 +212,11 @@ pub fn export_recipe(repo: str, commit_sha: str, facts: Vec<data.LearnFact>, red
     }
     let json = std.json.encode<PortableRecipe>(PortableRecipe { commit_sha: redact.strip_secrets_and_pii(commit_sha, redactor), personas, routes })
     let dir = std.path.join(repo, ".clawban")
-    outside.Others.make_folder(dir, repo) catch { e => fail err("ERR_EXPORT", e.why) }
     let target = std.path.join(dir, "workshop.json")
-    let prev: Option<Vec<u8>> = match (try outside.Others.load(target)) { .Ok(.Some(b)) => .Some(b), _ => .None }
-    outside.Others.save(target, prev, .Some(std.bytes.of_str(json))) catch { e => fail err("ERR_EXPORT", e.why) }
+    if !outside.is_below(dir, repo) || !outside.is_below(target, dir) { fail err("ERR_EXPORT", "export path escapes repository root") }
+    outside.Others.make_folder(dir, repo) catch { e => fail err("ERR_EXPORT", e.why) }
+    let prev_part = outside.Others.part(target, repo, 0, 1_048_576) catch { e => fail err("ERR_EXPORT", e.why) }
+    let prev: Option<Vec<u8>> = prev_part.map({ move p => p.bytes })
+    outside.Others.save_unlinked(target, prev, std.bytes.of_str(json)) catch { e => fail err("ERR_EXPORT", e.why) }
     target
 }

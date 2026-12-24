@@ -47,16 +47,17 @@ pub fn normalize_sql(raw: str, redactor: keys.Redactor) -> str {
             out.push_byte(' ')
             continue
         }
-        // Prefixed string literals: E'...', X'...', B'...', N'...' (case-insensitive)
+        // Prefixed string literals: E'...' (C-style backslash escapes) and X'...', B'...', N'...' (standard SQL)
         if !prev_is_ident(b, i) && i + 1 < b.len() && b[i + 1] == '\'' &&
             (b[i] == 'e' || b[i] == 'E' || b[i] == 'x' || b[i] == 'X' || b[i] == 'b' || b[i] == 'B' || b[i] == 'n' || b[i] == 'N') {
-            i = skip_single_quoted(b, i + 1)
+            let esc = b[i] == 'e' || b[i] == 'E'
+            i = skip_single_quoted(b, i + 1, esc)
             out.push_byte('?')
             continue
         }
-        // Single-quoted SQL string literal `'...'` (with `''` and `\'` escapes)
+        // Standard ANSI SQL single-quoted string literal `'...'` (`''` escapes only; lone `\` does not escape `'`)
         if b[i] == '\'' {
-            i = skip_single_quoted(b, i)
+            i = skip_single_quoted(b, i, false)
             out.push_byte('?')
             continue
         }
@@ -107,10 +108,10 @@ pub fn normalize_sql(raw: str, redactor: keys.Redactor) -> str {
     base.first_chars(scrubbed, 512)
 }
 
-priv fn skip_single_quoted(b: [u8], open: u64) -> u64 {
+priv fn skip_single_quoted(b: [u8], open: u64, backslash_escapes: bool) -> u64 {
     let i = open + 1
     while i < b.len() {
-        if b[i] == '\\' && i + 1 < b.len() {
+        if backslash_escapes && b[i] == '\\' && i + 1 < b.len() {
             i += 2
             continue
         }
