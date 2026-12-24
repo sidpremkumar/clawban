@@ -5,6 +5,7 @@
 #include <sys/stat.h>
 
 void shell_open_media(const uint8_t *, size_t), shell_open_web(const uint8_t *, size_t);
+uint64_t shell_open_app(const uint8_t *, size_t);
 
 static NSString *g_did;
 static int g_failed;
@@ -43,10 +44,27 @@ int main(void) { @autoreleasepool {
         return [NSURL fileURLWithPath:[type conformsToType:UTTypeMovie] ? @"/Player.app" : [type conformsToType:UTTypeImage] ? @"/Viewer.app" : @"/Wrong.app"];
     });
     play(@selector(openURL:), ^BOOL(id space, NSURL *url) { (void)space, (void)url; g_did = @"opened as it is"; return YES; });
+    __block bool has_t3 = true;
+    play(@selector(URLForApplicationWithBundleIdentifier:), ^NSURL *(id space, NSString *app) { (void)space; return has_t3 && [app isEqual:@"com.t3tools.t3code"] ? [NSURL fileURLWithPath:@"/T3.app"] : nil; });
+    play(@selector(URLForApplicationToOpenURL:), ^NSURL *(id space, NSURL *url) { (void)space; return [@[@"linear", @"https", @"file"] containsObject:url.scheme] ? [NSURL fileURLWithPath:@"/Taker.app"] : nil; });
     for (NSString *url in @[@"https://example.com/a", @"HTTP://example.com", @"clawban://board/x", @"file:///usr/bin/true", @"javascript:1", @"https:a", @"x-man-page://ls", @""]) {
         g_did = nil, shell_open_web((const uint8_t *)url.UTF8String, strlen(url.UTF8String));
         bool ok = [g_did isEqual:[url.lowercaseString hasPrefix:@"http"] && [url containsString:@"//"] ? @"opened as it is" : @"a beep"];
         g_failed += !ok, printf("%s the address %s\n", ok ? "ok  " : "FAIL", url.UTF8String);
+    }
+
+    // A page of T3 Code's goes to its app while that is there, and no other host passes for it.
+    for (int there = 1; there >= 0; there--) for (NSString *url in @[@"https://app.t3.codes/a/b", @"https://T3.codes/a", @"https://t3.codes.example.com/a", @"https://not-t3.codes/a"]) {
+        has_t3 = there, g_did = nil, shell_open_web((const uint8_t *)url.UTF8String, strlen(url.UTF8String));
+        bool ours = there && ([url containsString:@"app.t3.codes/"] || [url containsString:@"/T3.codes/"]), ok = ours ? [g_did hasSuffix:@" in T3.app"] : [g_did isEqual:@"opened as it is"];
+        g_failed += !ok, printf("%s %s %s T3 Code\n", ok ? "ok  " : "FAIL", url.UTF8String, there ? "with" : "without");
+    }
+    // An address in an app: opened only if one takes it, and never a file. It makes no sound, as the next one is tried then.
+    for (NSString *url in @[@"linear://linear.app/a", @"https://example.com/a", @"donzo://task/a", @"file:///usr/bin/true", @"FILE:///usr/bin/true", @"no address", @"/usr/bin/true", @""]) {
+        g_did = nil;
+        bool opened = shell_open_app((const uint8_t *)url.UTF8String, strlen(url.UTF8String)), wanted = [url hasPrefix:@"linear:"] || [url hasPrefix:@"https:"];
+        bool ok = opened == wanted && (wanted ? [g_did isEqual:@"opened as it is"] : !g_did);
+        g_failed += !ok, printf("%s in an app: %s\n", ok ? "ok  " : "FAIL", url.UTF8String);
     }
 
     NSFileManager *files = NSFileManager.defaultManager;

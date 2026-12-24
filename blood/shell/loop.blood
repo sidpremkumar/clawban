@@ -336,6 +336,7 @@ fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.S
             .ToFront => Native.to_front()
             .OpenMedia { path } => Native.open_media(std.bytes.of_str(path))
             .OpenWeb { url } => Native.open_web(std.bytes.of_str(url))
+            .OpenFirst { apps, url } => if !apps.any({ app => Native.open_app(std.bytes.of_str(app)) == 1 }) { Native.open_web(std.bytes.of_str(url)) }
             .PickFolder { win } => { if l.host_of(win) is .Some(host) { Native.folder_ask(host) } }
             // Any window will do for these.
             .Copy { text } => if l.panes.len() > 0 { let _ = l.panes[0].shell.clipboard_write(text) }

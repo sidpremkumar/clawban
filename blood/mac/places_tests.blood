@@ -89,3 +89,53 @@ test "a web address that is pressed leaves for the browser, and one that macOS h
     for msg in [Msg.Chat { it: .Open { url: "https://example.com/a" } }, .Side { what: .Browse { url: "http://example.com/b" } }, .Link { url: "https://example.com/c" }, .Side { what: .Browse { url: "file:///usr/bin/true" } }] { r.hear(msg.clone()) }
     assert [url.clone() for ask in shell.App.asks(mut r.a) if ask is .OpenWeb { url }] == ["https://example.com/a", "http://example.com/b"]
 }
+
+/// Where a web address is to open, as the window tells the shell: the apps to try, and the address.
+priv fn Rig.leaves(mut r: Rig) -> Vec<str> {
+    let out: Vec<str> = []
+    for ask in shell.App.asks(mut r.a) {
+        if ask is .OpenFirst { apps, url } { out.push("${std.text.join(apps, " ")} $url") }
+        if ask is .OpenWeb { url } { out.push(url.clone()) }
+    }
+    out
+}
+
+test "a page of Linear and a pull request open where the engine says, wherever they are pressed, and once for two presses" {
+    let r = rig()
+    r.page(boards(1))
+    let _ = r.questions()
+    let (ticket, pull) = ("https://linear.app/v/issue/PLA-1", "https://github.com/acme/pond/pull/7")
+    for (msg, url, apps, left) in [
+        (Msg.Chat { it: .Open { url: ticket.clone() } }, ticket, ["donzo://task/t", "linear://linear.app/v/issue/PLA-1"], "donzo://task/t linear://linear.app/v/issue/PLA-1 $ticket")
+        (.Side { what: .Browse { url: ticket.clone() } }, ticket, [], ticket), (.Chat { it: .Open { url: pull.clone() } }, pull, ["donzo-code://pr/acme/pond/7"], "donzo-code://pr/acme/pond/7 $pull")
+        (.Chat { it: .Open { url: "https://linear.review/acme/pond/pull/7" } }, "https://linear.review/acme/pond/pull/7", [], "https://linear.review/acme/pond/pull/7")
+    ] {
+        r.hear(msg.clone())
+        r.hear(msg.clone())
+        let asked = r.questions()
+        assert asked.len() == 1 && asked[0].1 == .Sources(.Opens { url: url.clone() }) && r.leaves().is_empty()
+        r.came(.Fresh { n: asked[0].0, it: .Ok(data.Held { read: asked[0].1.clone(), revision: 1, page: .Own(.Opens(apps.clone())) }) })
+        assert r.leaves() == [left.clone()]
+        // An answer counts once.
+        r.came(.Fresh { n: asked[0].0, it: .Ok(data.Held { read: asked[0].1.clone(), revision: 1, page: .Own(.Opens(apps.clone())) }) })
+        assert r.leaves().is_empty()
+    }
+}
+
+test "a link that the engine says nothing about opens in the browser, and one that nobody pressed asks nothing" {
+    let r = rig()
+    r.page(boards(1))
+    let _ = r.questions()
+    let ticket = "https://linear.app/v/issue/PLA-1"
+    for gone in [false, true] {
+        r.hear(.Chat { it: .Open { url: ticket.clone() } })
+        let n = r.questions()[0].0
+        r.came(if gone { .Apart { why: data.Refused { why: "Gone." }, gave_up: false } } else { .Fresh { n, it: .Err(data.Refused { why: "No." }) } })
+        assert r.leaves() == [ticket.clone()]
+        r.came(.Fresh { n, it: .Err(data.Refused { why: "No." }) })
+        assert r.leaves().is_empty()
+    }
+    // One that macOS hands over, and addresses in apps.
+    for msg in [Msg.Link { url: ticket.clone() }, .Chat { it: .Open { url: "linear://linear.app/v/issue/PLA-1" } }, .Side { what: .Browse { url: "donzo://task/t" } }, .Side { what: .Browse { url: "file:///linear.app/v" } }] { r.hear(msg.clone()) }
+    assert r.questions().is_empty() && r.leaves().is_empty()
+}

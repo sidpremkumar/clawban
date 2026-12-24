@@ -13,15 +13,38 @@ test "an issue is known by its address, and Linear's app opens what it can show"
     assert app_url("linear://linear.app/v/issue/PLA-1").is_none()
 }
 
-test "a link opens where the user wants it, or in the next place that can" {
-    let (web, app): (str, str) = ("https://linear.app/v/issue/PLA-1", "linear://linear.app/v/issue/PLA-1")
-    for (target, task, apps, wanted) in [
-        (data.LinearTarget.Donzo, "tsk:abc 1/é", "donzo linear", "donzo://task/tsk:abc%201%2F%C3%A9"), (.Donzo, "", "donzo linear", "app"), (.Donzo, "t", "linear", "app"), (.Donzo, "", "donzo", "web"), (.Donzo, "t", "", "web")
-        (.LinearApp, "t", "donzo linear", "app"), (.LinearApp, "", "", "web"), (.Browser, "t", "donzo linear", "web")
+test "a link opens in the apps that the settings name, the best one first" {
+    let ticket: str = "https://linear.app/v/issue/PLA-1"
+    let app: str = "linear://linear.app/v/issue/PLA-1"
+    for (target, task, wanted) in [
+        (Option<data.LinearTarget>.None, "tsk:abc 1/é", "donzo://task/tsk:abc%201%2F%C3%A9 $app"), (.None, "", app), (.Some(.Donzo), "t", "donzo://task/t $app"), (.Some(.Donzo), "", app)
+        (.Some(.LinearApp), "t", app), (.Some(.Browser), "t", "")
     ] {
-        assert destination(web, target, if task.is_empty() { .None } else { .Some(task.clone()) }, { to => apps.contains(to.split(":")[0]) }) == (match wanted { "app" => app, "web" => web, _ => wanted })
+        let asked: Vec<str> = []
+        let found: Vec<str> = opens_at(ticket, data.SettingsLinks { linear: target }, { name => asked.push(name.clone()); if task.is_empty() { .None } else { .Some(task.clone()) } })
+        assert std.text.join(found, " ") == wanted
+        // Donzo's file is looked at only where it matters.
+        assert asked == (if target is .None | .Some(.Donzo) { ["PLA-1"] } else { [] })
     }
-    for (apps, wanted) in [("donzo linear", data.LinearTarget.Donzo), ("donzo", .Donzo), ("linear", .LinearApp), ("", .Browser)] { assert first_target({ to => apps.contains(to.split(":")[0]) }) == wanted }
+    let none: data.SettingsLinks = data.SettingsLinks {}
+    for (url, wanted) in [
+        ("https://linear.app/v/project/pond-1", "linear://linear.app/v/project/pond-1"), ("https://linear.app/oauth/authorize?client_id=1", ""), ("https://linear.review/acme/pond/pull/7", "linear://linear.app/review/acme/pond/pull/7")
+        ("https://example.com/v/issue/PLA-1", ""), ("https://linear.app.evil.example/v/issue/PLA-1", ""), (app, ""), ("donzo://task/t", ""), ("file:///usr/bin/true", ""), ("clawban://board/x", ""), ("javascript:1", ""), ("", "")
+    ] { assert std.text.join(opens_at(url, none, { _ => .Some("t") }), " ") == wanted }
+}
+
+test "a pull request opens in the app the user picked, or at the address they wrote" {
+    let pull: str = "https://github.com/acme/pond/pull/7"
+    let custom: fn(str) -> data.SettingsLinks = { text => data.SettingsLinks { pull_requests: .Some(.Custom), pull_request_template: text.clone() } }
+    for (links, url, wanted) in [
+        (data.SettingsLinks {}, pull, "linear://linear.app/review/acme/pond/pull/7"), (data.SettingsLinks { pull_requests: .Some(.LinearApp) }, "$pull/files#c1", "linear://linear.app/review/acme/pond/pull/7")
+        (data.SettingsLinks { pull_requests: .Some(.Browser) }, pull, ""), (data.SettingsLinks { pull_requests: .Some(.DonzoCode) }, pull, "donzo-code://pr/acme/pond/7")
+        (custom(" review://{owner}/{repo}?n={number}&u={url} "), "$pull?{owner}", "review://acme/pond?n=7&u=https%3A%2F%2Fgithub%2Ecom%2Facme%2Fpond%2Fpull%2F7%3F%7Bowner%7D")
+        (custom("https://example.com/{owner}/{repo}/{number}"), pull, "https://example.com/acme/pond/7"), (custom("  "), pull, ""), (custom("no address"), pull, "")
+        (custom("file:///{owner}"), pull, ""), (custom("FILE:///{owner}"), pull, ""), (custom("review://{owner}"), "https://github.com/acme/pond/issues/7", ""), (custom("review://{owner}"), "https://example.com/acme/pond/pull/7", "")
+        // Linear has a setting of its own.
+        (data.SettingsLinks { linear: .Some(.Browser) }, pull, "linear://linear.app/review/acme/pond/pull/7")
+    ] { assert std.text.join(opens_at(url, links, { _ => .None }), " ") == wanted }
 }
 
 test "Donzo's task is looked up without changing anything, and no answer is none" {
