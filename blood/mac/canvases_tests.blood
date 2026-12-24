@@ -97,6 +97,10 @@ test "a window that is only covered keeps its page, which sends no query and tak
     r.asks_grafana(1)
     let first = r.questions()
     r.came(.Fresh { n: first[first.len() - 1].0, it: .Err(data.Refused { why: "Nobody answered." }) })
+    // The button beside a chart that Grafana isn't set up for.
+    r.a.window.canvases.spots[IN_PANEL].screen.page.outs.push(.Settings)
+    r.a.window.heed_canvases()
+    assert std.mem.replace(mut r.a.window.prefs.to, .None) == .Some("grafana")
     assert !r.a.window.reads.contains(asks_tide())
     let version = shell.App.pages(r.a, Win.Main)[0].version
     r.hear(.Chat { it: .Seen { seen: false } })

@@ -140,6 +140,29 @@ test "a kept token goes only to the address it was entered for, and one that oth
     }
 }
 
+test "a saved token is used at the saved address with one press, which sends the address on show" {
+    let r = rig(1200.0)
+    let page = kept([], "https://grafana.example.com")
+    r.page(page.clone())
+    r.go("integrations")
+    assert !r.says().contains("Yes, Use It There")
+    page.confirms_grafana = true
+    r.page(page.clone())
+    assert r.says().contains("It is used only once you confirm that it belongs to https://grafana.example.com.") && r.outs() == ""
+    r.press("Yes, Use It There")
+    assert r.outs() == "{\"ConfirmGrafana\":{\"address\":\"https://grafana.example.com\"}} "
+    // Once is enough.
+    r.a.s.press(.ConfirmToken)
+    assert r.outs() == ""
+    r.told(.Key(data.GRAFANA_TOKEN.clone()), "Another address is saved for Grafana by now. Look at it again.", true)
+    assert r.says().contains("Another address is saved") && r.says().contains("Yes, Use It There")
+    r.press("Remove Token")
+    assert r.outs() == "{\"SetSecret\":{\"name\":\"grafana-api-key\",\"value\":null}} "
+    page.confirms_grafana = false
+    r.page(page)
+    assert !r.says().contains("Yes, Use It There")
+}
+
 test "how a service stands is said, and a file of keys that can't be read can only be tried again" {
     let r = rig(1200.0)
     r.go("integrations")

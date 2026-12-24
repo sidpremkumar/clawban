@@ -542,7 +542,8 @@ pub const LINEAR_KEY: str = "linear-api-key"
 pub const LINEAR_SIGN_IN: str = "linear-oauth"
 pub const GRAFANA_TOKEN: str = "grafana-api-key"
 pub const T3_TOKEN: str = "t3-token"
-/// No secret: the address that Grafana's token was entered for, beside it in the file. The token goes to no other server.
+/// No secret: the address that Grafana's token was entered for, beside it in the file. The token goes to no other server, and nowhere
+/// without one.
 pub const GRAFANA_ADDRESS: str = "grafana-address"
 
 /// No secret either, and not in the file: whether T3 Code is on this Mac.
@@ -569,6 +570,8 @@ pub const T3_APP: str = "t3"
     pub board_actions: Vec<json.Kept<ReviewAction>> = []
     /// By service, tool or secret: whether it is there. Never a secret's value.
     pub ready: Map<str, bool> = Map.new(), pub settings: Settings
+    /// There is a token for Grafana that goes nowhere until the user says that it belongs to the saved address.
+    pub confirms_grafana: bool = false
     /// The theme in use, hex colours by the name of the kit's tone.
     pub theme: Map<str, str> = Map.new()
 }
