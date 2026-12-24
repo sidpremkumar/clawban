@@ -334,14 +334,16 @@ where its packages' rows add up to more.
 - `std.json` turns half a surrogate pair into U+FFFD unless told otherwise. `store` parses with
   `std.json.ParseOptions { surrogates: .Reject }`, so it refuses such a file, and has no scanner of its own.
 - Keys are written in the order of their names, indented by two, as the Rust app does, so either app can read the other's
-  file. The Rust app keeps `asked`, `changes` and `outbox` as unknown keys of the file.
+  file. The Rust app keeps `asked`, `changes`, `outbox` and `taken` as unknown keys of the file.
 - **Messages to captains, minions and mission mates** are `outbox` in `workspace.json`, saved with the change they come from.
   After a spell with the Rust app they are old: one that waited for more than a day, or whose board, mission or thread is gone,
   is given up and shown, and only the user sends it again (`CrewCommand.SendAgain`). A message's age
   is its own `since`, never the file's.
-- **The Rust app's unsent messages**, in its `outbox.json`, are taken over once, at the engine's start: for each captain, minion and
-  mission mate they are shown as from before the change, and go out only if the user sends them again. Then the file goes. Left
-  there, the Rust app would send them by itself after a change back, a second time if they went out here. So the Rust app
+- **The Rust app's unsent messages**, in its `outbox.json`, are taken over once, when it can't come back by itself any more: for each captain, minion and
+  mission mate they are shown as from before the change, and go out only if the user sends them again. Until this app has shown that it works
+  (`takeover.may_go_back`) the file stays as it is. Our copy is saved first, and then the file goes. Until it is gone,
+  `taken` in `workspace.json` has the ids, so that none is shown again that the user sent or dropped meanwhile. Left there, the Rust app would
+  send them by itself after a change back, a second time if they went out here. So the Rust app
   doesn't know of them any more, and they wait in `workspace.json`. A file that can't be read stays, and Clawban says so.
   All of them go out as ones that may be there already: the Rust app saves only after a send.
   One for a thread that no board has any more is left out, with a line in `moves.log`; the file goes only once that line is there.
@@ -451,7 +453,7 @@ cut off before that save is a first start again. Nothing from up to then goes ou
 - `Read.Before` has the rows for Settings, and the window says in one line how many there are. Closing that line starts nothing.
 
 **Going back.** An older Clawban opens the folder as it is, without the copy: `scripts/store/check.sh` has the Rust app's own code read and
-write what Blood left. It keeps `before`, `asked`, `changes` and `outbox` as keys it doesn't know. What is lost on the way back:
+write what Blood left. It keeps `before`, `asked`, `changes`, `outbox` and `taken` as keys it doesn't know. What is lost on the way back:
 
 - Messages that wait to go out stay in `workspace.json`, and the older app doesn't send them.
 - Whatever only this Clawban has a place for, such as why a message was given up, isn't shown there.
@@ -678,12 +680,15 @@ shows both keeps them apart, and `mcp` marks the second as data.
 - **Keys and sign-ins take minutes, and go past the owner.** `Server.came` gives what `engine.is_set_up` names straight to the workers,
   through `Outside.set_up`, and only from the user. So neither such a command nor its answer is in a file, and `Bearers.hide` has the key out of every log
   before anything is tried. `engine.InSettingUp` does it, `Owner.has_set_up` takes what came of it, and only then the caller hears: a refusal
-  when that fails. `Recheck` also marks anew which of the saved repositories are set up for Clove. All of one call has to end within the five and a half minutes. All share one `SignIns`:
+  when that fails. `Recheck` also marks anew which of the saved repositories are set up for Clove.
+  The window sends one with `by_itself` at the start and every five minutes while it can be seen: that one starts nothing that only
+  Settings shows, and none of it happens in a dry run. All of one call has to end within the five and a half minutes. All share one `SignIns`:
   the live `Accounts.sign_in` goes on only while its number is the last, so a new sign-in and `EndSignIn` wait for none. A key goes nowhere before `may_set` passed, and is
   taken out of every failure.
 - **Grafana's token belongs to a server.** `grafana-address` beside it says which: `?`, which is none, while a new token is written and
-  after one is taken away. `base.is_same_server` alone compares, and whoever sends the token asks it first. At the start the engine
-  calls `engine.note_grafana` once, which gives a token from before its address the first time and does nothing ever after.
+  after one is taken away. `base.is_same_server` alone compares, and whoever sends the token asks it first. Without
+  one the token goes nowhere: `SettingsPage.confirms_grafana` has Settings ask, and the user's press sends `AppCommand.ConfirmGrafana` with
+  the address they saw. No start of the engine writes into the file of keys.
 
 ## What the screens read
 

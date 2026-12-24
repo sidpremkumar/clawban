@@ -1,0 +1,37 @@
+/// What the user does about notifications in Settings and in Getting Started. macOS is asked at their press here, or else when the first
+/// notification comes ([[carry_out]]), and never by a script of ours that runs the app: the question would be from an app that they don't know.
+namespace mac
+
+@derive(Copy, Eq) enum AlertDo {
+    /// How it stands now.
+    Look
+    /// Has macOS ask the user. It does so once, and after that only its own settings change it.
+    Ask
+    Open, Test
+}
+
+/// macOS's answer, as `shell.Notices.permission` has it.
+fn alerts_of(is: u64) -> screens.settings.Alerts { match is { 1 => .Allowed, 2 => .Quiet, 3 => .Off, 4 => .NotAsked, _ => .Unknown } }
+
+/// Only on the main thread. Gives why it wasn't done, or "".
+fn do_alerts(what: AlertDo, is_played: bool) -> str needs { shell.Notices } {
+    if what is .Look {
+        shell.Notices.look()
+        return ""
+    }
+    if is_played || shell.Notices.can_post() == 0 { return "macOS takes no notifications from this build of Clawban." }
+    match what {
+        .Look => ()
+        .Ask => shell.Notices.ask()
+        .Open => shell.Notices.open_settings()
+        .Test => shell.post_notice(["clawban-test", "Clawban test notification", "Agent notifications will look like this.", "", std.json.encode<Opens>(Opens {})], true)
+    }
+    ""
+}
+
+/// How macOS has it now, also after the user changed it in its settings.
+fn Window.takes_alerts(mut w: Window, is: screens.settings.Alerts) {
+    w.prefs.alerts = is
+    w.each_setup({ mut s => s.around.alerts = is })
+}
+fn Window.sent_test(mut w: Window) { w.each_setup({ mut s => s.around.sent = true }) }

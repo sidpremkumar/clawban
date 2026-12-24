@@ -35,7 +35,7 @@ fn Own.release(move own: Own) needs { std.sys.Process } {
 /// `died`: nobody asked it to end, and it didn't say why it can't begin.
 priv enum Doing { Runs, Ended { said: str, died: bool } }
 
-bundle Hosts = { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, std.sys.Fs, std.sys.Random, engine.Codes }
+bundle Hosts = { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, std.sys.Fs, std.sys.Random, files.Notes, engine.Codes }
 
 /// What the engine's program gets of this one's environment: all of it, and always which data folder is meant. Whether it is
 /// quiet each start says anew.
@@ -158,7 +158,7 @@ priv fn takes_quit(socket: str, build: str) -> bool needs { Hosts } {
     taken.is_some()
 }
 
-priv fn note_death(starts: Shared<std.sync.Mutex<Starts>>, folder: files.Folder) needs { std.sys.Clock, std.sys.Fs, std.sys.Random } {
+priv fn note_death(starts: Shared<std.sync.Mutex<Starts>>, folder: files.Folder) needs { std.sys.Clock, std.sys.Fs, std.sys.Random, files.Notes } {
     let now = now_ms()
     Shared.with_mutex(starts) { mut s =>
         s.died(now)

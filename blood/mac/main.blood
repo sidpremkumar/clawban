@@ -40,6 +40,16 @@ pub enum Msg {
     Late { n: u64 }
     /// The search, or what can be brought in.
     Finds { what: FindsIn }
+    /// ⌘V where nothing takes what is typed, and then what the clipboard has.
+    Paste
+    Pasted { text: str }
+    Tour { what: screens.tour.In }
+    Diagnostics { what: screens.tour.LookIn }
+    /// The log of hangs, or why it can't be read.
+    Hangs { text: str, why: str }
+    /// How macOS has notifications, and what came of what the user wanted of it.
+    Alerts { is: screens.settings.Alerts }
+    Alerted { is_test: bool, why: str }
     /// The user picked these for the chat that asked.
     Files { paths: Vec<str> }
     /// A number key, which answers the question on show.
@@ -65,7 +75,8 @@ pub enum Msg {
     PageIn { url: str, is: bool }
     /// "Try Again", when the engine stopped too often.
     Again
-    Now { at: base.Moment, zone: base.Span = base.Span { ms: 0 } }
+    /// `is_dark`: the display is off.
+    Now { at: base.Moment, zone: base.Span = base.Span { ms: 0 }, is_dark: bool = false }
     Front { is: bool }
     Minute
     /// The last look at T3 Code's theme is a while ago.
@@ -166,6 +177,7 @@ fn Mac.not_yet(mut a: Mac, what: str, mut cmds: ui.Cmds<Msg>) {
 
 fn Mac.on_side(mut a: Mac, move what: sidebar.In, mut cmds: ui.Cmds<Msg>) {
     let asked = ui.Cmds.new<sidebar.In>()
+    if what is .Services { open: true } { a.window.asking.wants = true }
     a.window.side.on(move what, mut asked)
     asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Side { what: move what } })) })
     let makes: Option<str> = .None
@@ -184,6 +196,12 @@ fn Mac.on_panel(mut a: Mac, what: screens.captain.In, mut cmds: ui.Cmds<Msg>) {
     let asked = ui.Cmds.new<screens.captain.In>()
     a.window.panel.on(what, mut asked)
     asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Panel { what } })) })
+}
+
+/// Does what the screens of settings gave out, and names what can't be done yet.
+priv fn Mac.heed_setups(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
+    let undone = a.window.heed_prefs()
+    if undone != "" { a.not_yet(undone, mut cmds) }
 }
 
 fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
@@ -216,6 +234,18 @@ fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
         .NewTask => return a.make(false, "", mut cmds)
         .NewBoard => return a.make(true, "", mut cmds)
         .FindAgent => return a.find_agent(mut cmds)
+        .GettingStarted => {
+            a.window.tour.to = true
+            return
+        }
+        .Diagnostics => return a.window.open_diagnostics(a.system.bars)
+        .ToggleBridge => {
+            if a.window.side.on is .Bridge { a.on_side(.Back, mut cmds) } else {
+                a.window.heads(.None)
+                a.window.side.on = .Bridge
+            }
+            return
+        }
         .ImportSession => return a.import_from(a.window.imports_from(), .None, mut cmds)
         .ImportLinearIssue => return a.import_from(.Linear, .None, mut cmds)
         // The cards that make the screens answer the others.
@@ -271,6 +301,11 @@ impl shell.App<Win, Msg> for Mac {
         if a.window.chats.thread is .Some(_) { a.window.chats.screen.prepare(a.window.chat_width(), a.theme, measure, stops) }
         a.window.lay_inbox(a.theme, measure, stops)
         a.window.canvases.dress(a.system.bars, look, a.theme)
+        a.window.making.set_bars(a.system.bars)
+        a.window.finds.set_bars(a.system.bars)
+        a.window.card.sheets.bars = a.system.bars
+        a.window.panel.set_bars(a.system.bars)
+        a.window.pulls.set_bars(a.system.bars)
         a.window.lay_pulls(a.theme, measure)
     }
 
@@ -303,17 +338,15 @@ impl shell.App<Win, Msg> for Mac {
                 a.window.cards.follow(is)
                 a.window.card.screen.bars = is.bars
                 a.window.inbox.screen.bars = is.bars
-                a.window.making.set_bars(is.bars)
                 for s in mut a.window.board_prefs.open { s.bars = is.bars }
                 for s in mut a.window.board_prefs.sweep { s.set_bars(is.bars) }
-                a.window.pulls.set_bars(is.bars)
                 a.window.chats.screen.set_bars(is.bars)
                 a.set_theme()
                 a.tell(std.mem.replace(mut a.notice, ""), mut cmds)
             }
             .Toasts { what } => a.on_toast(what, mut cmds)
             // Under Settings no chat is in sight, so files that are picked or dropped then go nowhere.
-            .Files { .. } | .Chat { it: .Typed { heard: .Files { .. } | .Promised { .. }, .. } } if a.window.prefs.is_open() || a.window.board_prefs.is_open() => ()
+            .Files { .. } | .Chat { it: .Typed { heard: .Files { .. } | .Promised { .. }, .. } } if a.window.has_setup() || a.window.board_prefs.is_open() => ()
             .Chat { it } => {
                 if it is .Seen { seen } {
                     a.window.is_seen = seen
@@ -353,6 +386,13 @@ impl shell.App<Win, Msg> for Mac {
             .BoardPrefs { what } => a.on_board_prefs(what.clone(), mut cmds)
             .Sweep { what } => a.on_sweep(what.clone(), mut cmds)
             .Finds { what } => a.on_finds(what, mut cmds)
+            .Paste => a.asks.push(.Paste { win: .Main })
+            .Pasted { text } => a.window.pastes(text)
+            .Tour { what } => a.ask_tour(mut cmds) { mut one, mut asked => one.on(what.clone(), mut asked) }
+            .Diagnostics { what } => a.on_diagnostics(what.clone(), mut cmds)
+            .Hangs { text, why } => a.window.diagnosing.show(text, why)
+            .Alerts { is } => a.window.takes_alerts(is)
+            .Alerted { is_test, why } => if why != "" { a.show(kit.Toast { mood: .Info, title: why.clone(), key: "alerts" }, mut cmds) } else if is_test { a.window.sent_test() }
             .MissionKey { key, mods, down } => a.window.missions.screen.key(key, mods, down)
             .Tray { what } => a.on_tray(what, mut cmds)
             .Quick { it } => a.on_quick(it, mut cmds)
@@ -381,11 +421,14 @@ impl shell.App<Win, Msg> for Mac {
             }
             .Front { is } => {
                 a.window.is_front = is
+                // The user may come from macOS's own settings.
+                if is && a.window.has_setup() { a.window.prefs.does.push(.Look) }
                 if !is { a.window.missions.screen.left_front() }
                 a.window.cards.front(is)
             }
-            .Now { at, zone } => {
+            .Now { at, zone, is_dark } => {
                 a.window.side.now = at
+                a.window.asking.is_dark = is_dark
                 a.window.cards.zone = zone
                 a.window.missions.screen.zone_minutes = zone.ms / 60_000
                 a.window.count_waiting()
@@ -448,13 +491,16 @@ impl shell.App<Win, Msg> for Mac {
         a.open_board_prefs(mut cmds)
         a.heed_board_prefs(mut cmds)
         a.heed_finds(mut cmds)
+        a.heed_setups(mut cmds)
+        a.heed_tour(mut cmds)
         a.open_prefs(mut cmds)
-        let undone = a.window.heed_prefs()
-        if undone != "" { a.not_yet(undone, mut cmds) }
+        a.heed_setups(mut cmds)
+        a.window.greet()
+        a.open_tour(mut cmds)
         // New Session, which may have the keyboard again.
         a.heed_making(mut cmds)
         a.heed_pulls(mut cmds)
-        if had_prefs && !a.window.prefs.is_open() { a.to_finds(mut cmds) }
+        if had_prefs && !a.window.has_setup() { a.to_finds(mut cmds) }
         if a.window.arrive() is .Some(toast) { a.show(toast, mut cmds) }
         if a.window.side.on is .Bridge && !(on is .Bridge) { a.show_bridge(mut cmds) }
         let later = a.window.heed_panel()
@@ -466,7 +512,9 @@ impl shell.App<Win, Msg> for Mac {
         a.show_page(mut cmds)
         // What the page closed or opened.
         a.window.read()
+        a.window.show_diagnostics()
         a.window.look(a.open)
+        a.window.ask_services(a.open)
         a.window.time_leads(mut cmds)
         a.window.follow_theme(mut cmds)
         if a.window.rests != rests { cmds.after(std.time.millis(RESTS_MS), .Rested { n: a.window.rests }) }
@@ -481,6 +529,8 @@ impl shell.App<Win, Msg> for Mac {
             .System { is } => .Some(.System { is })
             .Page { slot, it, .. } => .Some(.Page { slot, it: it.clone() })
             // A key that is let go counts wherever it went down.
+            .Key { win: .Main, key: .Char { ch }, mods, down: true } if mods.cmd && !mods.shift && !mods.opt && !mods.ctrl && ch == 'v' => .Some(.Paste)
+            .Pasted { text, .. } => .Some(.Pasted { text: text.clone() })
             .Key { win: .Main, key, mods, down } => if kit.digit(key, ui.Mods {}).is_some() && (!down || (a.window.is_open && a.window.has_missions())) { .Some(.MissionKey { key, mods, down }) } else { .None }
             .Key { .. } => .None
             .Files { paths, .. } => .Some(.Files { paths: paths.clone() })
@@ -514,6 +564,7 @@ impl shell.App<Win, Msg> for Mac {
         }
         if kit.types_secret(scene) { a.window.led.has_secret = true }
         a.window.sheets = kit.sheets(scene)
+        a.window.own = a.window.own_sheets()
         a.window.is_laid = true
         let moved = a.window.side.measured(scene)
         if a.window.panel.measured(scene) { moved = true }
@@ -528,8 +579,10 @@ impl shell.App<Win, Msg> for Mac {
         a.window.chats.models.measured(scene, a.window.chat_room().child("foot"))
         if a.window.inbox.screen.measured(scene, now_ns) { moved = true }
         if a.window.canvases.measured(scene, now_ns) { moved = true }
+        for one in mut a.window.tour.open { if !a.window.prefs.is_open() && one.measured(scene, now_ns) { moved = true } }
+        for one in mut a.window.diagnosing.open { if one.measured(scene) { moved = true } }
         if !a.window.prefs.is_open() && a.window.board_prefs.measured(scene, now_ns) { moved = true }
-        if !a.window.prefs.is_open() && (if a.window.finds.is_open() { a.window.finds.measured(scene) } else { a.window.making.measured(scene, now_ns) }) { moved = true }
+        if !a.window.has_setup() && (if a.window.finds.is_open() { a.window.finds.measured(scene) } else { a.window.making.measured(scene, now_ns) }) { moved = true }
         if a.window.side.on is .Pulls && a.window.pulls.measured(scene, now_ns) { moved = true }
         for s in mut a.window.prefs.open { if s.measured(scene, now_ns) { moved = true } }
         // The view came to where older entries are to be read.
@@ -555,9 +608,27 @@ fn live_frame(host: u64, ev: ui.engine.HostEvent, place: u64) -> u64 needs { ui.
 }
 
 /// How the saving goes: what was saved last, whether that went well, and whether the user knows.
-priv struct Saving { kept: recover.Keep, seen: u64 = 0, saved: bool = true, told: bool = true }
+priv struct Saving { kept: recover.Keep, seen: u64 = 0, saved: bool = true, told: bool = true, trial: Trial = Trial {} }
 
 bundle Screen = { ui.WindowHost, shell.Native, shell.Composers, std.sys.Fs, std.sys.Random, files.Notes }
+bundle Started = { takeover.Native, recover.Native, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random }
+
+/// How far a start got. `takeover` wants to know, as this app may stand in an older one's place for the first time.
+@derive(Copy) struct Trial { is_on: bool = false, is_up: bool = false, there_since: Option<u64> = .None, was_well: bool = false }
+
+/// After a turn, so the window is laid out. It is up once the engine has answered or said why it can't, whether or not the display is awake.
+fn Trial.look(mut t: Trial, stand: Stand, now_ns: u64) needs { Started } {
+    if !t.is_up && !(stand is .Starting) {
+        t.is_up = true
+        takeover.came_up(t.is_on)
+        if t.is_on { recover.guarded() }
+    }
+    if !(stand is .There) { t.there_since = .None } else if t.there_since is .None { t.there_since = .Some(now_ns) }
+    if !t.was_well && t.there_since is .Some(at) && now_ns - at >= WELL_MS.to_u64() * 1_000_000 {
+        t.was_well = true
+        takeover.is_well()
+    }
+}
 
 /// A turn, with `hand` for what else is taken out of the app.
 priv fn turn(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, hand: |mut Mac|) -> bool needs { Screen } {
@@ -574,16 +645,29 @@ priv fn turn(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, hand: |mut Mac|) -
 }
 
 /// The window in front of an engine, until the app quits.
-fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held: store.Held, prefs: Option<store.Prefs<Left>>, times: std.sync.Channel<(Timing, u64)>, trouble: str) needs { Screen, shell.Links, shell.Notices, std.sys.Clock, std.sys.Env } {
+fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held: store.Held, prefs: Option<store.Prefs<Left>>, times: std.sync.Channel<ForLogs>, trouble: str) needs { Screen, Started, shell.Links, shell.Notices, shell.Watch, std.sys.Clock, std.sys.Env } {
     let minute: i64 = 0
+    let (alerts, done, no_log): (screens.settings.Alerts, Vec<(bool, str)>, bool) = (.Unknown, [], false)
     let says = trouble.clone()
+    let stand: Stand = .Starting
     while turn(mut l, mut s, { mut a =>
+        stand = a.window.stand.clone()
         a.window.hand_over(link)
         a.window.making.mint()
         a.window.timings.hand_on(a.window.on_show(), ui.WindowHost.now_ns(), times)
         // A file that wasn't read is never written.
         if prefs is .Some(from) { says = a.window.save(held, from) }
+        for one in std.mem.replace(mut a.window.prefs.does, []) { if one is .Look { let _ = do_alerts(one, false) } else { done.push((one is .Test, do_alerts(one, is_played()))) } }
+        if std.mem.replace(mut a.window.diagnosing.reads, false) { no_log = times.send(.Hangs).is_err() }
     }) {
+        s.trial.look(stand, ui.WindowHost.now_ns())
+        for (is_test, why) in std.mem.replace(mut done, []) { l.send(.Alerted { is_test, why: why.clone() }) }
+        if std.mem.replace(mut no_log, false) { l.send(.Hangs { text: "", why: "Clawban has no folder for its logs." }) }
+        let is = alerts_of(shell.Notices.permission())
+        if is != alerts {
+            alerts = is
+            l.send(.Alerts { is })
+        }
         if says != "" { l.send(.NotLeft { why: std.mem.replace(mut says, "") }) }
         for it in link.take() {
             match it {
@@ -591,6 +675,7 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
                 .Wished { number, wish: .Show { .. } } => if is_played() { link.answer(number, false, "A script runs this Clawban, so it opens nothing.") } else { l.send(.Came { it: it.clone() }) }
                 .Wished { wish: .ComeForward(at), .. } => l.send(.Leads { at: at.clone() })
                 .Wished { wish, .. } => if gets_out(wish, is_played()) { carry_out(wish) }
+                .Hangs { text, why } => l.send(.Hangs { text: text.clone(), why: why.clone() })
                 _ => l.send(.Came { it: it.clone() })
             }
         }
@@ -601,13 +686,13 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
         // Before the first turn there is no window to hear anything.
         if minute == 0 { l.send(.Minute) }
         minute = now.ms / 60_000
-        l.send(.Now { at: now, zone: base.Span.minutes((std.sys.Clock.zone_offset(std.sys.Clock.wall()) ?? 0) / 60) })
+        l.send(.Now { at: now, zone: base.Span.minutes((std.sys.Clock.zone_offset(std.sys.Clock.wall()) ?? 0) / 60), is_dark: shell.Watch.dark() == 1 })
     }
 }
 
 /// Once all is saved: ends the engine and then the program, and waits for no thread. One could still ask for an engine, or stand at a file that
 /// iCloud or a slow drive doesn't bring. What it copied so far keeps its mark then, as after a crash.
-fn end_all(link: Link, times: std.sync.Channel<(Timing, u64)>) needs { data.EngineHost, ForApp, std.sys.Process } {
+fn end_all(link: Link, times: std.sync.Channel<ForLogs>) needs { data.EngineHost, ForApp, std.sys.Process } {
     link.close()
     times.close()
     ForApp.quit()
@@ -620,15 +705,16 @@ fn end_all(link: Link, times: std.sync.Channel<(Timing, u64)>) needs { data.Engi
 fn run_beside(
     build: str, mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held: store.Held, prefs: Option<store.Prefs<Left>>, trouble: str
     wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, said: std.sync.Channel<Order>, quick: std.sync.Channel<Order>, keys: std.sync.Channel<Order>, pulls: std.sync.Channel<Order>, long: std.sync.Channel<Order>, copies: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>
-    logs: Option<files.Folder>, times: std.sync.Channel<(Timing, u64)>
-) needs { Screen, shell.Links, shell.Notices, shell.Watch, Watched, std.sys.Clock, std.sys.Env, std.sys.Process, Threads, std.tasks.Tasks } {
+    logs: Option<files.Folder>, times: std.sync.Channel<ForLogs>
+) needs { Screen, Started, shell.Links, shell.Notices, shell.Watch, Watched, std.sys.Clock, std.sys.Env, std.sys.Process, Threads, std.tasks.Tasks } {
     scope {
         let threads = fork { run_link(build, wants, orders, said, quick, keys, pulls, long, copies, going, came, tries) }
         shell.Watch.begin()
-        let watching = fork { keep_logs(logs, build, times) }
+        let watching = fork { keep_logs(logs, build, times, came) }
         run_window(mut l, mut s, link, held, prefs, times, trouble)
         // From here on nobody opens the app again.
         s.kept.end()
+        if !s.trial.is_up { takeover.quit_early() }
         end_all(link, times)
         std.tasks.Task.join_ok(move threads)
         std.tasks.Task.join_ok(move watching)
@@ -637,12 +723,15 @@ fn run_beside(
 
 /// The app: takes the data folder and opens the window with the engine beside it. Without the folder the window says why, and nothing is
 /// started. A second copy shows the first and is over, before it writes anything down about how it ran.
-priv fn open_app(word: str) needs { Screen, Live, recover.Native, std.sys.Host, std.tasks.Tasks, engine.Codes, shell.Links, shell.Notices, shell.Room, shell.Waker, shell.Watch } {
+priv fn open_app(word: str) needs { Screen, Live, Started, std.sys.Host, std.tasks.Tasks, engine.Codes, shell.Links, shell.Notices, shell.Room, shell.Waker, shell.Watch } {
     let place = store.Place.for_program(std.sys.Process.self_path() ?? "", std.sys.Env.var("CLAWBAN_HOME"), std.sys.Env.var("HOME") ?? "") catch {
         e => return say_why(word, data.Refused { why: "Clawban can't use its data folder.", quoted: e.text() })
     }
     let held = store.Held.take(place, .App) catch { e => {
-        if e is .Busy { pid: .Some(pid) } { return shell.Native.show_other(pid) }
+        if e is .Busy { pid: .Some(pid) } {
+            takeover.quit_early()
+            return shell.Native.show_other(pid)
+        }
         return say_why(word, e.refusal(place))
     } }
     defer held.release()
@@ -654,11 +743,13 @@ priv fn open_app(word: str) needs { Screen, Live, recover.Native, std.sys.Host, 
     let (socket, folder) = ("${place.path()}/${engine.SOCKET}", std.path.parent(std.sys.Process.self_path() ?? "") ?? "")
     let link = Link.new()
     defer link.release()
-    let times = std.sync.Channel.unbounded<(Timing, u64)>()
+    let times = std.sync.Channel.unbounded<ForLogs>()
     defer times.release()
     let logs: Option<files.Folder> = (try held.inner(.Logs)).ok()
-    let (a, s) = began(word)
+    let (a, s) = began(word, recover.watched(word == takeover.ON_TRIAL))
     a.has_tray = !is_played()
+    a.window.tour.greets = !is_played()
+    a.window.diagnosing.bundle = shell.bundle_id()
     if prefs is .Some(p) { a.restore_left(p.file) }
     if (try held.inner(.Icons)) is .Ok(_) { a.window.icons.folder = "${place.path()}/icons" }
     shell.Links.start()
@@ -672,31 +763,46 @@ priv fn open_app(word: str) needs { Screen, Live, recover.Native, std.sys.Host, 
 /// Only `scripts/drive/play.sh` and `scripts/measure/measure.sh` set it.
 priv fn is_played() -> bool needs { std.sys.Env } { std.sys.Env.var("CLAWBAN_REOPEN") is .Some(_) }
 
-/// Only the window, with a line in it.
-priv fn say_why(word: str, why: data.Refused) needs { Screen, Live, recover.Native, std.sys.Host } {
-    let (a, s) = began(word)
+/// Only the window, with a line in it. Nothing is kept: with `is_apart` this isn't the app at its place, and nobody opens it again.
+priv fn say_why(word: str, why: data.Refused, is_apart: bool = false) needs { Screen, Live, Started, std.sys.Host } {
+    let (a, s) = began(word, if is_apart { recover.Keep.nowhere() } else { recover.watched(word == takeover.ON_TRIAL) })
     a.window.stand = .Apart { why: why.clone(), gave_up: false }
     let l = shell.Loop.open<Mac, Win, Msg>(move a, Live.frame())
-    while turn(mut l, mut s, { mut _a => }) {}
+    // A reason in words is an answer: no other version of the app would mend that.
+    while turn(mut l, mut s, { mut _a => }) { if !is_apart { s.trial.look(.Apart { why: why.clone(), gave_up: false }, ui.WindowHost.now_ns()) } }
     s.kept.end()
+    if !is_apart && !s.trial.is_up { takeover.quit_early() }
 }
 
 /// With what was typed when it ended the last time.
-priv fn began(word: str) -> (Mac, Saving) needs { recover.Native, std.sys.Host, files.Notes } {
-    let kept = recover.watched()
+priv fn began(word: str, move kept: recover.Keep) -> (Mac, Saving) needs { recover.Native, std.sys.Host, files.Notes } {
     let a = Mac { theme: kit.Theme.new(.Dark) }
     let back = kept.begin(base.Moment.at(std.sys.Clock.wall()), word == "stopped")
     a.restore(without_gone(move back))
     a.set_theme()
-    (a, Saving { kept })
+    (a, Saving { kept, trial: Trial { is_on: word == takeover.ON_TRIAL } })
+}
+
+priv fn heeds(answer: takeover.Answer) -> u8 needs { Screen, Live, Started, std.sys.Host } {
+    match answer {
+        .Ends(code) => code
+        .Says(why) => {
+            say_why("", data.Refused { why: why.clone() }, true)
+            1
+        }
+    }
 }
 
 /// "guard" and "stopped" are for the app itself, see `recover/guard.blood`.
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, shell.Native, shell.Links, shell.Notices, shell.Room, shell.Waker, shell.Watch, shell.Composers, recover.Native, engine.Codes, std.tasks.PoolTasks, Live, outside.CommonCrypto, store.Attributes } { provide { outside.AppleHashes } { provide { store.FileNotes } {
+    provide { std.sys.Host, ui.WindowHost, takeover.Native, shell.Native, shell.Links, shell.Notices, shell.Room, shell.Waker, shell.Watch, shell.Composers, recover.Native, engine.Codes, std.tasks.PoolTasks, Live, outside.CommonCrypto, store.Attributes } { provide { outside.AppleHashes } { provide { store.FileNotes } {
         // Before anything is opened. Else somebody could speak to the engine in our name.
         if !engine.begins_clean() { return 1 }
-        let word = std.sys.Env.arg(0) ?? ""
+        let args: Vec<str> = []
+        while std.sys.Env.arg(args.len()) is .Some(arg) { args.push(arg.clone()) }
+        let word = args.get(0) ?? ""
+        // The older app's updater, which leaves putting this one in its place to this one.
+        if takeover.asked(args) is .Some(answer) { return heeds(answer) }
         if word == "guard" {
             recover.guard(std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) ?? "")
             return 0
@@ -706,6 +812,7 @@ pub fn main() -> u8 {
             if recover.Native.ask() == 0 { return 0 }
         }
         if word == "--demo" { return show_demo(std.sys.Process.self_path() ?? "", std.sys.temp_dir()) }
+        if takeover.began(word == takeover.ON_TRIAL) is .Some(answer) { return heeds(answer) }
         open_app(word)
         0
     } } }

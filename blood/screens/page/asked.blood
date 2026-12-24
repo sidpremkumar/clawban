@@ -61,6 +61,7 @@ pub fn Holder.answered(mut h: Holder, query: data.CanvasQuery, minutes: u32, cam
     let of = Query { query: query.clone(), minutes }
     let now = h.now
     h.answers.retain { a => a.of != of && a.is_good(now) }
+    h.is_unset = came is .Err(why) && why.why.starts_with(data.GRAFANA_UNSET)
     let waiting = std.mem.replace(mut h.waiting, [])
     for w in waiting {
         if w.of != of { h.waiting.push(w.clone()); continue }

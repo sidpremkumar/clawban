@@ -1,0 +1,234 @@
+/// The way from the older app to this one, and back when this one doesn't come up.
+///
+/// The older app's updater fetches a new app, runs its program once with `--stage-warm`, starts it with `--apply-update` and quits. The rest
+/// is up to the new app, which is this one: it copies itself beside the older one, has macOS check that copy, changes the two in one step and
+/// opens itself in the older one's place. The older one stays whole beside it, in `trial.blood`, until the new one has been well for a while.
+///
+/// Whoever starts us with such words chooses the paths in them. So nothing is touched or opened that isn't ours by its signature.
+namespace takeover
+
+pub shareable extern service Native {
+    fn program(pid: u64, mut out: [u8]) -> u64 = "takeover_program";
+    fn born(pid: u64) -> u64 = "takeover_born";
+    fn waited(pid: u64, born: u64, limit_ms: u64) -> u64 = "takeover_waited";
+    fn session() -> u64 = "takeover_session";
+    fn is_ours(app: [u8], id: [u8]) -> u64 = "takeover_is_ours";
+    fn copy(from: [u8], to: [u8]) -> i32 = "takeover_copy";
+    fn trade(a: [u8], b: [u8]) -> i32 = "takeover_trade";
+    fn alone(app: [u8], limit_ms: u64) -> u64 = "takeover_alone";
+    fn start(program: [u8], app: [u8], word: [u8], limit_ms: u64) -> u64 = "takeover_start";
+    fn say_up() = "takeover_say_up";
+}
+
+/// The word that this app is started with in the older one's place.
+pub const ON_TRIAL: str = "on-trial"
+
+/// What `Native.start` found.
+priv const UP: u64 = 1
+priv const QUIT: u64 = 2
+priv const STAYS: u64 = 3
+
+/// How long the older app has for quitting, the new one for coming up, and an engine for ending after its app.
+@derive(Copy) struct Limits { quit_ms: u64 = 30_000, up_ms: u64 = 120_000, alone_ms: u64 = 40_000 }
+
+/// What `--apply-update` was given.
+@derive(Eq) struct Job {
+    /// The older app's process, or 0.
+    wait: u64 = 0
+    /// The older app, and the new one in the folder it was unpacked in.
+    dest: str = "", staged: str = "", ready_dir: str = ""
+    /// The older app's program within its bundle.
+    exe_rel: str = ""
+    relaunch: bool = false
+    note: Note = Note {}
+}
+
+/// Where the older app reads how it went, and which update it is to be about.
+@derive(Eq, std.Json) struct Note { updates: str = "", version: str = "", sha256: str = "" }
+
+/// What comes after `--` were the older app's own arguments, which mean nothing here. Flags nobody knows are left out, with their value.
+fn job_in(args: Vec<str>) -> Option<Job> {
+    let job = Job {}
+    let i: u64 = 1
+    while i < args.len() && args[i] != "--" {
+        let flag = args[i].clone()
+        if !flag.starts_with("--") { return .None }
+        i += 1
+        if flag == "--relaunch" { job.relaunch = true }
+        if flag == "--relaunch" || i >= args.len() || args[i].starts_with("--") { continue }
+        let value = args[i].clone()
+        i += 1
+        match flag {
+            "--wait" => job.wait = std.num.parse_u64(value) ?? return .None
+            "--dest" => job.dest = value
+            "--staged" => job.staged = value
+            "--ready-dir" => job.ready_dir = value
+            "--exe-rel" => job.exe_rel = value
+            "--version" => job.note.version = value
+            "--sha256" => job.note.sha256 = value
+            "--updates" => job.note.updates = value
+            _ => ()
+        }
+    }
+    let has_all = !job.dest.is_empty() && !job.staged.is_empty() && !job.ready_dir.is_empty() && !job.exe_rel.is_empty() && !job.note.updates.is_empty()
+    if has_all { .Some(job) } else { .None }
+}
+
+/// Why nothing was changed, or not for good, in words for the user.
+@derive(Eq, Show) struct Refused {
+    why: str
+    /// The older app was opened again meanwhile, so there is nothing to open.
+    is_open: bool = false
+}
+
+/// An app on the disk: its bundle, its id and its build, which is the time it was made.
+@derive(Eq, Show) struct Found { path: str, id: str, build: u64 }
+
+/// The app that a program lies in. `.None` also when its path leads over a link, or its `Info.plist` can't be read.
+fn app_at(program: str) -> Option<Found> needs { std.sys.Fs } {
+    let (real, info) = (store.bundle_of(program) ?? return .None) ?? return .None
+    if real != program { return .None }
+    .Some(Found { path: real.split("/Contents/MacOS/")[0].clone(), id: store.value_in(info, "CFBundleIdentifier") ?? return .None, build: build_in(info) ?? return .None })
+}
+
+fn build_in(info: str) -> Option<u64> { (try std.num.parse_u64(store.value_in(info, "CFBundleVersion") ?? return .None)).ok() }
+
+/// The build of a bundle that lies somewhere else than an app does.
+fn build_of(bundle: str) -> Option<u64> needs { std.sys.Fs } {
+    let info: Option<str> = try { std.sys.Fs.read_text("$bundle/Contents/Info.plist")? }
+    build_in(info ?? return .None)
+}
+
+fn program_of(pid: u64) -> str needs { Native } {
+    let path = Vec.zeroed_u8(4096)
+    let n = Native.program(pid, mut path)
+    std.text.from_utf8(path[..n].to_vec()) ?? ""
+}
+
+fn is_ours(bundle: str, id: str) -> bool needs { Native } { Native.is_ours(std.bytes.of_str(bundle), std.bytes.of_str(id)) == 1 }
+
+/// Whether the folder for updates is one, with no link on the way, and this program lies in what was fetched for it.
+fn Job.can_tell(job: Job, own: Found) -> bool needs { std.sys.Fs } {
+    own.path.starts_with("${job.ready_dir}/unpacked/") && (std.sys.Fs.resolve(job.note.updates) ?? "") == job.note.updates && (try std.sys.Fs.list(job.note.updates)).is_ok()
+}
+
+/// The app to replace and this one, if all that is asked of them holds. A build for development has another id than the installed app, so it can
+/// never take that one's place.
+fn Job.sides(job: Job, own: Found) -> Found needs { Native, std.sys.Fs } fails { Refused } {
+    if !job.exe_rel.starts_with("Contents/MacOS/") { fail Refused { why: "There is no app to replace." } }
+    let old = app_at("${job.dest}/${job.exe_rel}") ?? fail Refused { why: "The app to replace can't be read." }
+    if old.path != job.dest || own.path != job.staged || old.path == own.path { fail Refused { why: "The update isn't where it should be." } }
+    let unpacked = std.path.parent(own.path) ?? ""
+    let ready = std.path.parent(unpacked) ?? ""
+    if ready != job.ready_dir || !unpacked.ends_with("/unpacked") || !ready["${std.path.parent(ready) ?? ""}/".len()..].starts_with("ready-") { fail Refused { why: "The update isn't in a folder for updates." } }
+    if !job.can_tell(own) { fail Refused { why: "The folder for updates can't be used." } }
+    if old.id != own.id { fail Refused { why: "The app to replace is another one." } }
+    if !is_ours(old.path, own.id) { fail Refused { why: "The app to replace isn't signed as this one is." } }
+    if old.build > own.build { fail Refused { why: "The app to replace is newer than the update." } }
+    old
+}
+
+@derive(Eq, Show) enum Went {
+    /// The new app is in its place.
+    Done
+    /// The older one is.
+    Kept
+    /// Nobody can open an app by itself now, and the user has to know why.
+    Stuck { why: str }
+}
+
+/// First thing in the app: what is to become of this start.
+@derive(Eq, Show) pub enum Answer { Ends(u8), Says(str) }
+
+/// Everything up to the change. After it, the older app lies in `Trial.kept`.
+priv fn Job.put(job: Job, own: Found, old: Found, limits: Limits) -> Trial needs { Native, std.sys.Fs, std.sys.Random } fails { Refused } {
+    if Native.alone(std.bytes.of_str(old.path), limits.alone_ms) != 1 { fail Refused { why: "A part of the app that was open is still running." } }
+    let trial = Trial.make(old.path)?
+    let error = Native.copy(std.bytes.of_str(own.path), std.bytes.of_str(trial.kept()))
+    if error != 0 {
+        trial.clear()
+        fail Refused { why: "The update couldn't be copied to where the app is (macOS error $error)." }
+    }
+    // From here on only this copy counts, and nothing of the folder it came from.
+    if !is_ours(trial.kept(), own.id) || build_of(trial.kept()) != .Some(own.build) {
+        trial.clear()
+        fail Refused { why: "The update isn't what was signed." }
+    }
+    trial.state = State { new: own.build, old: old.build, exe_rel: job.exe_rel.clone(), note: job.note.clone() }
+    let is_noted = trial.save()
+    // The copy and the look at it take seconds, in which the user may have opened the older app: it would go on from where it is kept.
+    if Native.alone(std.bytes.of_str(old.path), 0) != 1 {
+        trial.clear()
+        fail Refused { why: "The app was opened again before the update could take its place.", is_open: true }
+    }
+    let error = if is_noted { Native.trade(std.bytes.of_str(trial.kept()), std.bytes.of_str(old.path)) } else { 0 }
+    if !is_noted || error != 0 {
+        trial.clear()
+        fail Refused { why: "The update couldn't take the app's place (macOS error $error)." }
+    }
+    trial
+}
+
+/// `--apply-update`, to its end.
+fn Job.run(job: Job, limits: Limits) -> Went needs { Native, std.sys.Fs, std.sys.Random } {
+    let own = app_at(program_of(0)) ?? return .Stuck { why: "This program is in no app." }
+    let old = job.sides(own) catch { r => {
+        // Else the older app would know nothing of it, and might put the same update in at each start.
+        if job.can_tell(own) { job.note.tell(r.why, BLOCKED) }
+        return .Stuck { why: r.why.clone() }
+    } }
+    let born = Native.born(job.wait)
+    if job.wait != 0 && born != 0 {
+        // Its number may be another program's by now, and then it has quit.
+        if !program_of(job.wait).starts_with("${old.path}/Contents/MacOS/") && Native.born(job.wait) == born { born = 0 }
+        if born != 0 && Native.waited(job.wait, born, limits.quit_ms) != 1 {
+            // It is still open, so there is nothing to open.
+            job.note.tell("The app that was open didn't quit.", BLOCKED)
+            return .Kept
+        }
+    }
+    let trial = job.put(own, old, limits) catch { r => {
+        job.note.tell(r.why, BLOCKED)
+        return if job.relaunch && !r.is_open { opened(old, job.exe_rel) } else { .Kept }
+    } }
+    let _ = (try std.sys.Fs.remove("${job.note.updates}/staged-bundle.json")).is_ok()
+    let went = if job.relaunch { trial.runs(own.id, limits) } else { .Done }
+    if went is .Done { let _ = (try std.sys.Fs.remove_tree(job.ready_dir)).is_ok() }
+    trial.release()
+    went
+}
+
+/// The older app again, which was looked at when we began, and is once more: it may have been changed since.
+fn opened(old: Found, exe_rel: str) -> Went needs { Native } {
+    if !is_ours(old.path, old.id) { return .Stuck { why: "The app that was open isn't signed as this one is, so it isn't opened." } }
+    let _ = Native.start(std.bytes.of_str("${old.path}/$exe_rel"), std.bytes.of_str(old.path), [], 0)
+    .Kept
+}
+
+/// The older app's own words for what went wrong. After the second one it doesn't put the same update in by itself.
+const BLOCKED: str = "mechanism_blocked"
+const CRASHED: str = "replacement_crashed"
+
+@derive(std.Json) struct Failure { version: str, digest: Option<str>, kind: str, message: str }
+
+/// The older app reads this when it opens the next time.
+fn Note.tell(n: Note, why: str, kind: str) -> bool needs { std.sys.Fs, std.sys.Random } {
+    let text = std.json.encode(Failure { version: n.version.clone(), digest: if n.sha256.is_empty() { .None } else { .Some(n.sha256.clone()) }, kind: kind.clone(), message: why.clone() })
+    try { files.Folder.open(n.updates)?.save("apply-error.json", std.bytes.of_str(text))?; true } catch { files.Failed { .. } => false }
+}
+
+/// The older app isn't back after all, so it has nothing to read.
+fn Note.take_back(n: Note) needs { std.sys.Fs } { if n.updates != "" { let _ = (try std.sys.Fs.remove("${n.updates}/apply-error.json")).is_ok() } }
+
+/// What the older app's updater wants of this start. `.None` for any other start: see [[began]].
+pub fn asked(args: Vec<str>, limits: Limits = Limits {}) -> Option<Answer> needs { Native, std.sys.Fs, std.sys.Random } {
+    match args.get(0) ?? "" {
+        // Having been started is all it is for: macOS has looked the program over then.
+        "--stage-warm" => .Some(.Ends(0))
+        "--apply-update" => {
+            let job = job_in(args) ?? return .Some(.Ends(2))
+            .Some(match job.run(limits) { .Done => .Ends(0), .Kept => .Ends(1), .Stuck { why } => if job.relaunch { .Says(why) } else { .Ends(1) } })
+        }
+        _ => .None
+    }
+}

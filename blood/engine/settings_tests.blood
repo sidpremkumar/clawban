@@ -156,13 +156,24 @@ test "with another address a Grafana token has to be entered again, and the page
         let o: Owner = opened("one")?
         let ready: Map<str, bool> = Map.new()
         ready.insert(data.GRAFANA_TOKEN.clone(), true)
-        o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, ready: .Some(ready), grafana_for: .Some("https://grafana.example") }, AT)?
+        o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, ready: .Some(ready.clone()), grafana_for: .Some("https://grafana.example") }, AT)?
         for (address, stands) in [("https://grafana.example/team", true), ("https://grafana.example:8443", false), ("http://grafana.example", false), ("grafana.example", true)] {
             let _ = o.act(data.Ask { change: address.clone(), by: .User, command: .App(.Set { key: "grafana.url", value: std.json.encode<str>(address) }) }, AT)?
             let page: data.SettingsPage = o.settings_page()
             std.test.assert_eq(address, page.ready.lookup(data.GRAFANA_TOKEN) == .Some(true), stands)
-            assert page.services[3].says.contains("Enter it again") == !stands && (page.services[3].state == .NeedsSetup) == !stands
+            assert page.services[3].says.contains("Enter it again") == !stands && (page.services[3].state == .NeedsSetup) == !stands && !page.confirms_grafana
         }
+        // Nobody said yet which server it is for. It isn't used, and once the user said so it is.
+        o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, ready: .Some(ready.clone()), grafana_for: .Some("") }, AT)?
+        let page: data.SettingsPage = o.settings_page()
+        assert page.confirms_grafana && page.ready.lookup(data.GRAFANA_TOKEN) == .Some(false)
+        assert page.services[3].state == .NeedsSetup && page.services[3].says == "The saved token is used once you confirm its address."
+        o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, grafana_for: .Some("grafana.example") }, AT)?
+        assert !o.settings_page().confirms_grafana && o.settings_page().ready.lookup(data.GRAFANA_TOKEN) == .Some(true)
+        // Without an address there is nothing to confirm.
+        o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, grafana_for: .Some("") }, AT)?
+        let _ = o.act(data.Ask { change: "none", by: .User, command: .App(.Set { key: "grafana.url", value: "\"\"" }) }, AT)?
+        assert !o.settings_page().confirms_grafana
     }
 }
 
