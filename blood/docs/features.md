@@ -264,6 +264,11 @@ line here is open**, that is until every line says "merged".
 | No other program on the Mac can read a secret while it is typed into a field of the app | 2 | 3b | merged | 55 / 100 |
 | macOS and VoiceOver know a field for a secret as one (`AXSecureTextField`), which Blood can't say yet | 2 | Open | not begun: waits for Blood | – |
 | A list scrolls also while the pointer is over a text field in it | 2 | 3c | merged | 50 / 30 |
+| A: when a board's agents run in T3 Code and it is installed but doesn't run, the window says so before anything else, with a button that opens T3 Code and one to go on without it. It goes by itself once T3 Code answers, and one missed answer, as at a restart, doesn't bring it up | 8 | Open | not begun | 70 / 80 |
+| A: Hex can be turned on in Settings: off until then, and nothing is asked of it. Its page says whether it is installed, runs and is ready to listen, and what to do if not; the list of services has it only while it is on | 8 | Open | not begun | 220 / 160 |
+| A: with Hex on, a microphone in the box of a chat and of New Session: a press begins, the next one puts the words into that box, and a cross drops them. Nothing is sent by itself, and the words never go into another box | 8 | Open | not begun | 190 / 170 |
+| B: Settings add Hex's MCP server to Claude Code, Codex and Antigravity, mend or remove it, and offer the lines to copy; nothing else in those files changes, and a copy of each is kept | 8 | Open | not begun | 150 / 140 |
+| B: "Back to the captain" over an agent's chat leads to the captain's chat also when the Inbox or a canvas was open before | 8 | Open | not begun | 2 / 8 |
 | The iPhone app | 9 | 6b | being built | 3,990 / 1,830 |
 | Rows of the missions, the Bridge and the chat go under each other where there is little room or large text | 9 | 6b | merged | 190 / 113 |
 | The iPhone app's UIKit view, its build and the tests that touch the screen | 9 | 6b | merged | 660 / 180 |
