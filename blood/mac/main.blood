@@ -254,6 +254,8 @@ impl shell.App<Win, Msg> for Mac {
             }
             // None of them has a button of its own.
             .Toasts { what } => { let _ = a.toasts.on(what, mut cmds, { what => .Toasts { what } }) }
+            // Under Settings no chat is in sight, so files that are picked or dropped then go nowhere.
+            .Files { .. } | .Chat { it: .Typed { heard: .Files { .. }, .. } } if a.window.prefs.is_open() => ()
             .Chat { it } => {
                 if it is .Seen { seen } { a.window.is_seen = seen }
                 if a.window.chats.is_left_by(it) { a.on_panel(.Close, mut cmds) }

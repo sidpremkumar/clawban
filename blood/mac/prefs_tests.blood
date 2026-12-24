@@ -121,6 +121,33 @@ test "a secret half typed on a card's page stays there untouched under Settings,
     assert !r.a.window.card.screen.has_answer("made-up-key") && !r.leaks("made-up-key")
 }
 
+test "files that are picked or dropped while Settings are open go nowhere, and one still being copied when they open is there afterwards" {
+    let r = at_settings()
+    r.sets(.Close)
+    r.board(1)
+    r.chat(1, [entry("a", .Agent, "The pier is ready.")])
+    let slot = r.a.window.chats.screen.now.to_u32() + 1
+    r.hear(.Chat { it: .Attach })
+    r.hear(.Files { paths: ["/home/plan.pdf"] })
+    assert r.files() == [.Copy { id: 1, path: "/home/plan.pdf" }]
+    // The user picks files, and opens Settings before the panel is answered.
+    r.hear(.Chat { it: .Attach })
+    r.hear(.Do { it: .Settings })
+    assert r.says("Close Settings")
+    r.hear(.Files { paths: ["/home/tide.csv"] })
+    r.hear(.Chat { it: .Typed { slot, heard: .Files { paths: ["/home/big.mov"] } } })
+    assert r.files().is_empty()
+    r.came(.Copied { id: 1, how: .Ok(Copied { path: lies(1, "plan.pdf"), size: 5 }) })
+    assert r.files().is_empty() && !r.says("plan.pdf")
+    r.sets(.Close)
+    assert r.says("plan.pdf") && !r.says("tide.csv") && !r.says("big.mov")
+    let _ = r.commands()
+    r.hear(.Chat { it: .Typed { slot, heard: .Return } })
+    let sent = r.commands()
+    let one: Vec<str> = [lies(1, "plan.pdf")]
+    assert sent.len() == 1 && sent[0].1 is .Agent(.Send { pictures, .. }) && pictures == one
+}
+
 test "what is copied goes to the clipboard alone" {
     let r = at_settings()
     let was = (r.a.work().chats, r.a.work().cards)
