@@ -5,3 +5,10 @@ test "a text that is too long ends in …, by characters and not by bytes" {
         assert cut(text, 5) == cuts && cut(text, 5, true) == trimmed && cut_after(text, 4) == after
     }
 }
+
+test "a link in a message stays whole whatever its title says" {
+    let url = "clawban://card/1"
+    for (title, label) in [("Plant [red] roses", "Plant (red) roses"), ("Two\nlines\r\n", "Two lines"), ("The `new` rope", "The 'new' rope"), ("C:\\", "C:"), ("A\\ \\\\", "A"), ("a\\b", "a\\b"), ("x](https://example.com)", "x)(https://example.com)")] {
+        std.test.assert_eq(title, link_to(title, url), "[$label]($url)")
+    }
+}

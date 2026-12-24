@@ -12,6 +12,8 @@ namespace screens.canvases
     /// A page to open in the browser.
     Browse { url: str }
     Copy { text: str }
+    /// The captain draws the board's canvas, or brings it up to date.
+    Ask
     /// Open the menu `Screen.menu` makes, at a point of the window.
     Menu { of: Of, x: f32, y: f32 }
 }
@@ -52,6 +54,7 @@ pub enum In {
     Title { what: kit.FieldIn }
     Confirm
     Cancel
+    Ask
     Page(screens.page.In)
     Tabs { what: kit.ScrollIn }
     Tip { what: kit.LayerIn }
@@ -78,6 +81,8 @@ pub struct Screen {
     goal: Option<base.TextId<base.of.Canvas>> = .None
     tips: kit.Layers = kit.Layers.new()
     asking: Option<Question> = .None
+    /// While the engine passes the user's `Ask` on.
+    pub is_sending: bool = false
     address: ui.TextField = ui.TextField {}
     title: ui.TextField = ui.TextField {}
 }
@@ -136,6 +141,9 @@ pub fn Screen.on_show(s: Screen) -> Option<base.TextId<base.of.Canvas>> {
     let main = s.first()?
     if s.yard is .Some((id, over)) && over == main && s.canvas(id) is .Some(_) { .Some(id.clone()) } else { .Some(main) }
 }
+
+/// The canvas that the captain keeps for the whole board, which `Out.Ask` is about.
+fn Screen.boards_own(s: Screen) -> Option<data.Canvas> { if s.board is .Some(b) && b.main_canvas is .Some(id) { s.canvas(id) } else { .None } }
 
 fn Screen.has_tabs(s: Screen) -> bool {
     match s.place {
@@ -293,6 +301,7 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
         .Address { what: .Submit } | .Title { what: .Submit } | .Confirm => s.answer(board, true, mut cmds)
         .Address { .. } | .Title { .. } => ()
         .Cancel => s.answer(board, false, mut cmds)
+        .Ask => if !s.is_sending { s.outs.push(.Ask) }
         .Page(what) => {
             let again = what is .Retry
             s.page.on(what)

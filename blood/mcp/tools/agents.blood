@@ -40,6 +40,9 @@ priv fn Call.card_now(call: Call, words: str, answer: data.Answer, card: data.Ca
 
 fn with_notes(words: str, answer: data.Answer) -> str { if answer.notes.is_empty() { words.clone() } else { "$words ${std.text.join(answer.notes, " ")}" } }
 
+fn is_dry(answer: data.Answer) -> bool { answer.dry_run == .Some(true) }
+fn dry(would: str) -> str { "This is a dry run: $would, and nothing was." }
+
 /// A card whose parts have cards of their own has its work done there.
 priv fn Call.check_parent(call: Call, card: data.Card, board: data.Board) needs { data.Engine } fails { data.Refused, data.Gone } {
     if call.flag("parent_ok")? ?? false { return }
@@ -90,13 +93,15 @@ priv fn start_agent(call: Call) -> Said needs { data.Engine } fails { data.Refus
     let answer: data.Answer = call.act("start", .Agent(.Start { card: card.id, how }))?
     let new: str = if card_by_id(card.id)? is .Some(now) && now.agent is .Some(agent) { agent.value.thread_id.text.clone() } else { "" }
     let words: str = if new.is_empty() || new == before { "An agent is starting on \"${card.title}\"$model." } else { "Started an agent on \"${card.title}\" (thread $new$model)." }
-    call.card_now(words, answer, card)?
+    call.card_now(if is_dry(answer) { dry("an agent would have been started on \"${card.title}\"") } else { words }, answer, card)?
 }
 
 priv fn detach_agent(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
     let (card, agent) = call.card_agent()?
     let answer: data.Answer = call.act("detach", .Agent(.Detach { card: card.id }))?
     let words: str = "Detached the agent (thread ${agent.thread_id.text}) from \"${card.title}\". The session stays in ${if agent.runs_in() == .Rex { "Rex" } else { "T3 Code" }}; Clawban no longer tracks it."
+    // Nothing has to be let go of in T3 Code.
+    if is_dry(answer) && agent.runs_in() == .Rex { words.push(" This is a dry run, so its pane wasn't let go of.") }
     said("${with_notes(words, answer)} ${open_in_clawban(card_link(card.id))}", DetachedInfo { card: card.id.text(), detached_thread_id: agent.thread_id.text.clone() })?
 }
 
@@ -108,8 +113,9 @@ priv fn settle_thread(call: Call) -> Said needs { data.Engine } fails { data.Ref
     if in_rex && !settled { fail refused("Rex panes cannot be unsettled; start or re-attach a pane instead.") }
     if settled && agent.status.is_active() { fail refused("The agent on \"${card.title}\" is still running; settle it once it has finished. ${open_in_clawban(card_link(card.id))}") }
     let answer: data.Answer = call.act("settle", .Agent(.Settle { card: card.id, settled, remove_worktree: false }))?
-    let words: str = "${if settled { "Settled" } else { "Unsettled" }} the ${if in_rex { "Rex pane" } else { "T3 thread" }} for \"${card.title}\"."
-    said("${with_notes(words, answer)} ${open_in_clawban(card_link(card.id))}", SettledInfo { card: card.id.text(), thread_id: agent.thread_id.text.clone(), settled })?
+    let whose: str = "the ${if in_rex { "Rex pane" } else { "T3 thread" }} for \"${card.title}\""
+    let words: str = if is_dry(answer) { dry("$whose would have been ${if settled { "settled" } else { "unsettled" }}") } else { "${if settled { "Settled" } else { "Unsettled" }} $whose." }
+    said("${with_notes(words, answer)} ${open_in_clawban(card_link(card.id))}", SettledInfo { card: card.id.text(), thread_id: agent.thread_id.text.clone(), settled: if is_dry(answer) { agent.settled ?? false } else { settled } })?
 }
 
 fn chat(thread: base.TextId<base.of.Thread>, most: u32) -> data.ChatPage needs { data.Engine } fails { data.Refused, data.Gone } {
@@ -139,7 +145,8 @@ priv fn send_to_agent(call: Call) -> Said needs { data.Engine } fails { data.Ref
         fail refused("The agent on \"${card.title}\" is waiting for the user's answer to its question, so it can't take messages now. Read the question with clawban_read_agent, ask the user it with your question tool (same questions and options), then pass on exactly what they answer with clawban_answer_agent. Never answer it yourself. $link")
     }
     let answer: data.Answer = call.act("send", .Agent(.Send { thread: agent.thread_id.clone(), text, deliver, reset_loop: call.flag("reset_loop")? ?? false }))?
-    call.card_now("Sent to the agent on \"${card.title}\" (thread ${agent.thread_id.text}).$how", answer, card)?
+    let words: str = if is_dry(answer) { dry("the message would have been sent to the agent on \"${card.title}\"") } else { "Sent to the agent on \"${card.title}\" (thread ${agent.thread_id.text}).$how" }
+    call.card_now(words, answer, card)?
 }
 
 priv fn read_agent(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
@@ -193,6 +200,7 @@ priv fn answer_agent(call: Call) -> Said needs { data.Engine } fails { data.Refu
     for one in answers { if asked.choices.find({ c => is_same(c.label, one) }) is .Some(choice) { picked.push(choice.label) } else { typed.push(one.clone()) } }
     let text: Option<str> = if typed.is_empty() { .None } else { .Some(listed(typed)) }
     let answer: data.Answer = call.act("answer", .Agent(.Answer { thread: agent.thread_id.clone(), request: asked.id.clone(), picked, text }))?
-    let words: str = "Sent the user's answer to the agent on \"${card.title}\": ${call.fence.inline("${asked.text} → ${listed(answers)}")}. It carries on from here."
+    let summary: str = call.fence.inline("${asked.text} → ${listed(answers)}")
+    let words: str = if is_dry(answer) { dry("the user's answer would have been sent to the agent on \"${card.title}\" ($summary)") } else { "Sent the user's answer to the agent on \"${card.title}\": $summary. It carries on from here." }
     said("${with_notes(words, answer)} $link", AnsweredInfo { card: card.id.text(), request_id: asked.id, answers })?
 }

@@ -343,3 +343,8 @@ test "the lists open under their buttons, also with what the board leaves out, a
     r.s.on(.List(.Do { out: .Card { card: id<base.of.Card>(21).text() } }), mut ui.Cmds.new<In>())
     assert !r.s.list.is_open() && r.s.board.selected == id<base.of.Card>(21).text() && shown(r)[0].contains("Paint the pier")
 }
+
+test "Refresh in the board's list of pull requests has those of this board looked at" {
+    let r = rig(few())
+    assert r.does(.List(.Do { out: .Refresh })) == [Out.Do { n: 1, command: .App(.Reread { board: .Some(id(1)) }) }]
+}

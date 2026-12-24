@@ -883,8 +883,6 @@ test "a file that is taken out isn't sent, one that can't be copied is said, and
     assert a.sent() == 0 && read_out(w).contains(why) && a.outs.any({ o => o is .Say { text, urgent } && text == why && urgent }) && a.s.talks[0].draft.pictures == [copy_of("three.pdf")]
     heard(mut a, mut w, .Detach { ix: 0 })
     assert a.forgot(copy_of("three.pdf")) && a.s.talks[0].draft.pictures.is_empty() && a.s.unsent()[0].pictures.is_empty()
-    heard(mut a, mut w, .Typed { slot: 1, heard: .Promised })
-    assert read_out(w).contains("Save it first")
     // Those of another chat are its own.
     a.outs.clear()
     let many: Vec<str> = ["/home/$n.pdf" for n in 0..12u64]
@@ -893,6 +891,32 @@ test "a file that is taken out isn't sent, one that can't be copied is said, and
     assert a.copies().len() == 10 && a.s.talks[1].trouble == TOO_MANY && a.s.talks[0].draft.copying.is_empty()
     a.outs = a.s.close()
     assert [1u64 for o in a.outs if o is .LeaveFile { .. }].len() == 10
+}
+
+test "what another app still writes holds Return up, and is attached in its own chat once it is there" {
+    let (a, w) = staged([harbour(), talk([words("z", .Agent, "Hello")])])
+    typed(mut a, mut w, "Look")
+    heard(mut a, mut w, .Typed { slot: 1, heard: .Promised { drop: 7 } })
+    assert read_out(w).contains("File from another app") && a.copies().is_empty()
+    heard(mut a, mut w, .Typed { slot: 1, heard: .Return })
+    // The drop's own box may have another number by the time the files are there.
+    heard(mut a, mut w, .Typed { slot: 2, heard: .Written { drop: 7, paths: ["/drop/one.eml", "/drop/two.eml"] } })
+    let asked = a.copies()
+    assert a.sent() == 0 && asked.len() == 2 && a.s.talks[0].draft.copying.len() == 2 && a.s.talks[1].draft.copying.is_empty()
+    for i in 0..2 { assert a.s.copied(asked[i].0, .Ok(copy_of("$i.eml"))) }
+    a.frame(mut w)
+    assert a.sent() == 1 && a.s.talks[0].draft.pictures.is_empty()
+    // An app that writes nothing, and one whose files the user took out before they were there.
+    typed(mut a, mut w, "And this")
+    heard(mut a, mut w, .Typed { slot: 1, heard: .Promised { drop: 8 } })
+    heard(mut a, mut w, .Typed { slot: 1, heard: .Return })
+    heard(mut a, mut w, .Typed { slot: 1, heard: .Written { drop: 8, paths: [] } })
+    assert read_out(w).contains("Save it first") && a.sent() == 1 && a.s.talks[0].draft.is_ready() && a.s.talks[0].draft.waiting.is_none()
+    heard(mut a, mut w, .Typed { slot: 1, heard: .Promised { drop: 9 } })
+    heard(mut a, mut w, .Uncopy { id: a.s.files })
+    heard(mut a, mut w, .Typed { slot: 1, heard: .Written { drop: 9, paths: ["/drop/late.eml"] } })
+    a.frame(mut w)
+    assert a.forgot("/drop/late.eml") && a.copies().len() == 2 && a.s.talks[0].draft.is_ready()
 }
 
 test "Return waits for its picture, and both go to their own chat wherever the user is by then" {

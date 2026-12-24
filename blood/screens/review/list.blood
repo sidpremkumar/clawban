@@ -18,6 +18,10 @@ pub enum ListIn {
     Choose { url: str }
     OpenAll
     Close
+    Refresh
+    /// Puts a label on the pull request whose labels are open, or takes it off.
+    Label { name: str }
+    LabelScroll { what: kit.ScrollIn }
     Found { what: kit.ScrollIn }
     Scroll { what: kit.ScrollIn }
 }
@@ -28,7 +32,7 @@ pub enum ListIn {
 enum Line { Heading { repo: str, count: u64 }, Row { at: u64 }, Nothing { repo: str }, Cut { repo: str } }
 
 /// What lies over the list.
-@derive(Eq) enum Over { Nothing, Menu(str), Review }
+@derive(Eq) enum Over { Nothing, Menu(str), Labels(str), Review }
 
 const ROW: f32 = 32.0
 /// With more to choose from there is a search.
@@ -51,6 +55,8 @@ pub struct List {
     query: ui.TextField = ui.TextField {}
     page: Option<data.PullsPage> = .None
     why: str = ""
+    /// Refresh was pressed, and the answer isn't there yet.
+    is_reading: bool = false
     all: Vec<data.PullRow> = []
     counts: Vec<u64> = [0, 0, 0, 0, 0, 0]
     /// "12 open · 2 failing"
@@ -66,17 +72,19 @@ pub struct List {
     /// Those to choose from, by their places in `all`.
     found: Vec<u64> = []
     offered: kit.Scroll
+    labels: Labels
 }
 
-pub fn List.new(at: ui.Id, above: ui.Id) -> List { List { at, above, list: kit.Scroll.new([]), offered: kit.Scroll.new([]) } }
+pub fn List.new(at: ui.Id, above: ui.Id) -> List { List { at, above, list: kit.Scroll.new([]), offered: kit.Scroll.new([]), labels: Labels.new() } }
 
 /// The page it needs. The window reads it, and gives it each new one with `take`.
-pub fn List.reads(_: List) -> Vec<data.Read> { [.AllPulls] }
+pub fn List.reads(s: List) -> Vec<data.Read> { if s.over is .Labels(pull) { [.AllPulls, .Sources(.PullLabels { pull: pull.clone() })] } else { [.AllPulls] } }
 
 /// Takes the page that a read gave.
 pub fn List.take(mut s: List, what: data.Read, page: data.Page) {
     if what is .AllPulls && page is .AllPulls(all) {
         s.why = ""
+        s.is_reading = false
         if s.page == .Some(all.clone()) { return }
         s.page = .Some(all.clone())
         s.gather()
@@ -84,7 +92,10 @@ pub fn List.take(mut s: List, what: data.Read, page: data.Page) {
 }
 
 /// Why a page couldn't be read. What is known stays.
-pub fn List.refused(mut s: List, why: str) { s.why = why.clone() }
+pub fn List.refused(mut s: List, why: str) {
+    s.why = why.clone()
+    s.is_reading = false
+}
 
 /// What is wrong, or "".
 fn List.trouble(s: List) -> str {
@@ -103,7 +114,7 @@ fn clock(at: base.Moment, zone_minutes: i64) -> str {
     "$hour:${if minute < 10 { "0" } else { "" }}$minute ${if minutes < 720 { "AM" } else { "PM" }}"
 }
 
-priv fn List.gather(mut s: List) {
+fn List.gather(mut s: List) {
     s.all = []
     if s.page is .Some(page) {
         for repo in page.repos { for row in repo.pulls { s.all.push(row.clone()) } }
@@ -172,7 +183,7 @@ pub fn List.to_rows(mut s: List, mut cmds: ui.Cmds<ListIn>) {
     }
 }
 
-/// What a right click offers. The words, and what each does.
+/// What a right click offers, before its labels. The words, and what each does.
 fn choices(p: data.Pull) -> Vec<(str, Wish)> {
     let out: Vec<(str, Wish)> = [("Open", .Pull(p.url.clone()))]
     if on_github(p.url) is .Some(page) { out.push(("Open on GitHub", page)) }
@@ -231,6 +242,10 @@ pub fn List.on(mut s: List, move input: ListIn, mut cmds: ui.Cmds<ListIn>) {
             s.outs.push(.Pull(url))
         }
         .Do(wish) => s.outs.push(move wish)
+        .Refresh => if !s.is_reading {
+            s.is_reading = true
+            s.outs.push(.Anew(.AllPulls))
+        }
         .Menu { url } => {
             s.layers.on(.Open { from: s.row_id(url) }, mut cmds)
             s.picked = url.clone()
@@ -240,12 +255,18 @@ pub fn List.on(mut s: List, move input: ListIn, mut cmds: ui.Cmds<ListIn>) {
         .Chosen { what: .Layer { what: .Close } } => s.leave(mut cmds)
         .Chosen { what: .Layer { what } } => s.layers.on(what, mut cmds)
         .Chosen { what: .Pick { ix } } => {
-            if s.over is .Menu(url) && s.row(url) is .Some(row) {
+            if s.over.clone() is .Menu(url) && s.row(url) is .Some(row) {
                 let all = choices(row.pull)
                 if ix < all.len() { s.outs.push(all[ix].1.clone()) }
+                else {
+                    s.leave(mut cmds)
+                    return s.opens_labels(url, mut cmds)
+                }
             }
             s.leave(mut cmds)
         }
+        .Label { name } => s.labels_with(name)
+        .LabelScroll { what } => s.labels.list.on(what, mut cmds, { what => ListIn.LabelScroll { what } })
         .Review => if s.found.len() == 1 { s.outs.push(.Pull(s.all[s.found[0]].pull.url.clone())) } else {
             s.layers.on(.Open { from: s.review_id() }, mut cmds)
             s.over = .Review
@@ -261,7 +282,8 @@ pub fn List.on(mut s: List, move input: ListIn, mut cmds: ui.Cmds<ListIn>) {
             s.leave(mut cmds)
         }
         .OpenAll => {
-            for at in s.found.clone() { s.outs.push(.Pull(s.all[at].pull.url.clone())) }
+            // The window has room for one page, so all of them go to the browser.
+            for at in s.found.clone() { if on_github(s.all[at].pull.url) is .Some(wish) { s.outs.push(wish) } }
             s.leave(mut cmds)
         }
         .Close => s.leave(mut cmds)
@@ -274,6 +296,7 @@ pub fn List.on(mut s: List, move input: ListIn, mut cmds: ui.Cmds<ListIn>) {
 pub fn List.measured<Msg>(mut s: List, w: ui.Scene<Msg>, now_ns: u64) -> bool {
     let again = s.list.measured(w, s.list_id())
     if s.over is .Review && s.offered.measured(w, s.panel_id().child("rows").child("found")) { again = true }
+    if s.over is .Labels(_) && s.labels.list.measured(w, s.panel_id().child("rows").child("found")) { again = true }
     s.layers.measured(w, now_ns) || again
 }
 

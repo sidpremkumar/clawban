@@ -4,12 +4,13 @@
 # window is ever put on the screen, and Blood isn't in it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-# Once a turn, after it has drawn and before it waits. The rest can't be told without a window.
-awk '/^pub fn Loop.turn</ { on = 1 } on && /\.frame\(/ { drew = 1 } on && /Native.drain\(\)/ { n++; between = drew && !waits } on && /l.poll\(/ { waits = 1 } on && /^}/ { on = 0 }
+# Once a turn, after it has drawn, which `Loop.beat` does, and before it waits. The rest can't be told without a window.
+awk '/^pub fn Loop.beat</ { draws = 1 } draws && /\.frame\(/ { frames = 1 } /^}/ { draws = 0 }
+    /^pub fn Loop.turn</ { on = 1 } on && /l.beat\(/ { drew = frames } on && /Native.drain\(\)/ { n++; between = drew && !waits } on && /l.poll\(/ { waits = 1 } on && /^}/ { on = 0 }
     END { exit !(n == 1 && between) }' shell/loop.blood || { echo "Loop.turn doesn't call Native.drain once, between drawing and its wait"; exit 1; }
 mkdir -p build
 clang -std=c23 -fobjc-arc -Wall -Wextra -Werror -Ishell/native -framework AppKit -framework Carbon -framework QuartzCore -x objective-c - \
-    shell/native/{app,composer,menu,moving,slots}.m -o build/drain_test <<'END'
+    shell/native/{app,composer,menu,moving,slots,tray}.m -o build/drain_test <<'END'
 #import "shell.h"
 #import <objc/runtime.h>
 #include <pthread.h>

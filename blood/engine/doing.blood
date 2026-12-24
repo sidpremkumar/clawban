@@ -135,12 +135,14 @@ priv fn done(errand: Errand, mut more: data.Answer) -> Result<(), outside.Failed
             .Ok(())
         }
         .Crew(.Start { board, seat, .. } | .Replace { board, seat, .. }) => seat_one(errand.command, board, seat)?
+        .Crew(.Review { board, with, .. }) => chat_one(errand.command, board, with)?
         .Crew(.NotifyUser { .. }) => if errand.command is .Crew(what) { notify(what)? } else { .Ok(()) }
         .Crew(.Seat { .. }) => if errand.leaver is .Some(who) { leave(who.thread_id, who.rex) } else { .Ok(()) }
         .Canvas(.Draw { .. }) => match (try Drawer.draw(errand)) {
             .Ok(drawn) => { more.drawn = .Some(drawn.clone()); .Ok(()) }
             .Err(why) => .Err(why.clone())
         }
+        .Pull(.Act { pull, act: .Run { action } }) => own_command(pull, action, mut more)?
         .Card(.Delete { .. }) => { if errand.ends is .Some(agent) { Passes.revoke(agent) }; .Ok(()) }
         .Board(.Delete { board }) => { Passes.end_on(board); .Ok(()) }
         .Board(.Sweep { board, picks }) => match sweep(board, picks, errand.by_user)? {
@@ -152,6 +154,21 @@ priv fn done(errand: Errand, mut more: data.Answer) -> Result<(), outside.Failed
             .Err(why) => .Err(why.clone())
         }
         _ => try simply(errand)
+    }
+}
+
+/// A button of the user's, by its id as the settings have it now. What it printed goes to whoever pressed it, and into no log.
+priv fn own_command(pull: str, action: str, mut more: data.Answer) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
+    let page: Option<data.Page> = try { .Some(data.Engine.read(.Settings)?) } catch { data.Refused { .. } => .None, data.Gone { may_have_acted } => fail data.Gone { may_have_acted } }
+    let .Some(.Settings(all)) = page else { return .Err(failed(.NotReady, "The settings can't be read, so nothing was run.")) }
+    let buttons: Vec<json.Kept<data.ReviewAction>> = all.settings.review.value.actions ?? all.board_actions
+    let .Some(one) = buttons.find({ one => one.value.id == action }) else { return .Err(failed(.NotFound, "This button isn't in the settings any more, so nothing was run.")) }
+    match (try outside.GitHub.run(pull, one.value.command)) {
+        .Ok(said) => {
+            if !said.is_empty() { more.notes.push(Passes.clean(said)) }
+            .Ok(())
+        }
+        .Err(why) => .Err(why.clone())
     }
 }
 

@@ -175,6 +175,10 @@ layer Syncs: data.SyncRules {
     }
 }
 
+priv fn folder_at(home: str, which: Which) -> files.Folder needs { std.sys.Fs } fails { files.Failed } {
+    files.Folder.open(match which { .Data => home.clone(), .Canvases => std.path.join(home, "canvases"), .Icons => std.path.join(home, "icons"), .Logs => std.path.join(home, "logs"), .Digests => std.path.join(home, "digests"), .Renders => std.path.join(home, "renders"), .Asks => std.path.join(home, "asks"), .Attachments => std.path.join(home, "attachments") })?
+}
+
 /// Saves without what `store` does besides: that needs a real folder, one for each engine. See `keep_tests`.
 layer Plain: Keeper needs { std.sys.Fs, std.sys.Random } {
     fn save(home: str, boards: json.Kept<data.Workspace>) fails { data.Refused } {
@@ -186,10 +190,11 @@ layer Plain: Keeper needs { std.sys.Fs, std.sys.Random } {
         try { files.Folder.open(home)?.save("settings.json", std.bytes.of_str(std.json.encode<json.Kept<data.Settings>>(settings)))? } catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
     }
     fn folder(home: str, which: Which) -> files.Folder fails { data.Refused } {
-        files.Folder.open(match which { .Data => home.clone(), .Canvases => std.path.join(home, "canvases"), .Icons => std.path.join(home, "icons"), .Logs => std.path.join(home, "logs"), .Digests => std.path.join(home, "digests"), .Renders => std.path.join(home, "renders"), .Asks => std.path.join(home, "asks"), .Attachments => std.path.join(home, "attachments") }) catch { e => fail data.Refused { why: e.text() } }
+        folder_at(home, which) catch { e => fail data.Refused { why: e.text() } }
     }
-    fn put(home: str, which: Which, name: str, bytes: [u8]) fails { data.Refused } {
-        try { files.Folder.open(std.path.join(home, "icons"))?.save(name, bytes)? } catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
+    fn put(home: str, which: Which, name: str, bytes: [u8]) -> bool fails { data.Refused } {
+        try { folder_at(home, which)?.save(name, bytes)? } catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
+        false
     }
 }
 

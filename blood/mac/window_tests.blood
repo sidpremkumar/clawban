@@ -205,6 +205,11 @@ test "an app that a script of ours plays shows no notification, as macOS would a
     assert gets_out(note, false) && !gets_out(note, true) && gets_out(.Badge(1), true)
 }
 
+test "the app takes the wishes that it can carry out, and says no to the others" {
+    for wish in [data.Wish.ComeForward(.Board(number(2))), .Badge(1), .Clear { ids: [] }, .Play(.Finished)] { assert is_ours(wish) }
+    for wish in [data.Wish.HasApp("made.up"), .Show { what: "https://example.com", app: .None }] { assert !is_ours(wish) }
+}
+
 test "a click on a notification opens the window at its board, also before the first page, and says so when that is gone" {
     let r = rig()
     r.hear(.Closed)

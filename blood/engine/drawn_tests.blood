@@ -20,12 +20,13 @@ fn a_picture() -> data.Drawn { data.Drawn { across: 1600, bytes: 26, down: 900, 
 priv fn has_plan(mut o: Owner) { o.boards.value.boards[0].value.canvases = [json.keep(data.Canvas { id: PLAN, title: "Plan", updated_at: AT })] }
 
 /// Sends a call, and what came back at once, if anything.
-priv fn Bench.at_once(mut b: Bench, listener: std.os.Fd, fd: std.os.Fd, call: data.Call) -> str needs { Serves } fails { std.sys.IoError } {
+fn Bench.at_once(mut b: Bench, listener: std.os.Fd, fd: std.os.Fd, call: data.Call) -> str needs { Serves } fails { std.sys.IoError } {
     send(fd, "${std.json.encode<Asks>(Asks { v: data.WIRE, call: call.clone() })}\n")?
     b.server.turn(mut b.hub, listener)?
     heard_now(fd)
 }
-priv fn heard_now(fd: std.os.Fd) -> str needs { std.sys.Net } {
+fn Bench.has_chat(mut b: Bench, what: data.Read, page: data.ChatPage) needs { Serves } { b.server.has_read(mut b.hub, what, Needed {}, .Ok(.Chat(page.clone()))) }
+fn heard_now(fd: std.os.Fd) -> str needs { std.sys.Net } {
     let input: std.bytes.Bytes = std.bytes.Bytes.new()
     let _ = (try std.sys.Net.recv_upto(fd, mut input, 65_536)).is_ok()
     std.text.from_utf8_lossy(input)

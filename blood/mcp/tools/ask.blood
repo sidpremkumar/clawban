@@ -68,6 +68,7 @@ priv fn ask_board_mate(call: Call) -> Said needs { data.Engine, std.sys.Clock } 
     let answer: data.Answer = call.act("ask", .Crew(.Tell { board: board.id, seat: expert.seat, card: .None, text: question, notes: [] }))?
     let at: str = expert.mission_link.clone() ?? captain_link(board.id)
     let heard: HeardInfo = HeardInfo { board: board.name.clone(), board_link: board_link(board.id), thread_id: thread.text.clone(), asked: if expert.mission_link.is_some() { "mate" } else { "captain" }, mission_link: expert.mission_link.clone() }
+    if is_dry(answer) { return said(with_notes(dry("$name would have been asked"), answer), heard)? }
     if is_in_rex { return said(with_notes("Asked $name. It runs on Rex, whose replies can't be read from here, so the answer will be in its chat ($at); tell the user.", answer), heard)? }
     let (words, is_done) = reply_in(thread, before)
     if words.is_empty() {

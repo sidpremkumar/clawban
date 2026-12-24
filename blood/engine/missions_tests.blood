@@ -207,7 +207,7 @@ layer Remembers(states: Shared<std.sync.Mutex<Vec<data.Workspace>>>, is_over: bo
     }
     fn save_settings(home: str, settings: json.Kept<data.Settings>, at: base.Moment) fails { data.Refused } {}
     fn folder(home: str, which: Which) -> files.Folder fails { data.Refused } { files.Folder.open(std.path.join(home, "logs")) catch { e => fail data.Refused { why: e.text() } } }
-    fn put(home: str, which: Which, name: str, bytes: [u8]) fails { data.Refused } { fail data.Refused { why: "Gone." } }
+    fn put(home: str, which: Which, name: str, bytes: [u8]) -> bool fails { data.Refused } { fail data.Refused { why: "Gone." } }
 }
 
 test "a mission goes into Build together with its cards: neither an end in between nor a refused card leaves it without them" {

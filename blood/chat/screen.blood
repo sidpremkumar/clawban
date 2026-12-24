@@ -141,11 +141,10 @@ struct Pixels { path: str, image: Option<ui.ImageId> = .None, w: f32 = 0.0, h: f
 
 const EDGE: f32 = 16.0
 /// Said and shown when a pasted picture couldn't be kept.
-const UNREAD: str = "The picture couldn't be read, so it doesn't go with the message."
+const UNREAD: str = kit.composer.UNREAD
 /// As many pictures and files as the engine takes with one message.
-const MOST_FILES: u64 = 10
-const TOO_MANY: str = "A message can have $MOST_FILES pictures and files, so not all of them are attached."
-const PROMISED: str = "The app this comes from hasn't saved it as a file yet. Save it first, then attach the file."
+const TOO_MANY: str = kit.composer.TOO_MANY
+const PROMISED: str = kit.composer.PROMISED
 
 /// `id` is where `draw` is called: the scope around it.
 pub fn Screen.new(move talks: Vec<Talk>, id: ui.Id) -> Screen { Screen { talks: move talks, id } }
@@ -197,6 +196,13 @@ pub fn Screen.set_bars(mut s: Screen, bars: kit.Bars) {
 
 /// The skills and commands where the agent of the open chat works.
 pub fn Screen.take_skills(mut s: Screen, move skills: Vec<kit.composer.Offer>) { s.offers.take_skills(move skills, mut s.talks[s.now].draft) }
+
+/// Another place in the window for it: what holds its messages, and what its box.
+pub fn Screen.move_to(mut s: Screen, id: ui.Id, foot: ui.Id) {
+    if s.id == id { return }
+    s.id = id
+    s.foot = .Some(foot)
+}
 
 /// What an "@" lists, and how many more there are.
 pub fn Screen.take_names(mut s: Screen, move names: Vec<kit.composer.Offer>, left_out: u32) { s.offers.take_names(move names, left_out, mut s.talks[s.now].draft) }
@@ -368,6 +374,8 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
             if heard is .Focus && ix == now { cmds.focus(kit.composer.stop_id(s.writing(), "box")) }
             if heard is .PictureComing { s.talks[ix].trouble = "" }
             if heard is .Files { paths } && !s.talks[ix].draft.plain { return s.attach(s.talks[ix].key.clone(), paths) }
+            if heard is .Promised { drop } && !s.talks[ix].draft.plain { return s.promised(ix, drop) }
+            if heard is .Written { drop, paths } && s.written(drop, paths) { return }
             let sendable = s.talks[ix].sendable()
             match s.talks[ix].draft.hear(move heard, sendable) {
                 .Some(.Send) => s.send(ix, false)
@@ -375,7 +383,6 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
                 .Some(.List { key }) => if ix == now { let _ = s.offers.key(key, mut s.talks[now].draft) }
                 .Some(.Look) => if ix == now { s.offers.look(mut s.talks[s.now].draft) }
                 .Some(.NoPicture) => s.troubles(ix, UNREAD)
-                .Some(.NoFile) => s.troubles(ix, PROMISED)
                 .Some(.Picture) | .None => {}
             }
         }
@@ -509,18 +516,37 @@ priv fn Screen.troubles(mut s: Screen, ix: u64, why: str) {
 pub fn Screen.attach(mut s: Screen, key: str, paths: [str]) {
     let .Some(ix) = s.talk_of(key) else { return }
     s.talks[ix].trouble = ""
-    for path in paths {
-        let d = s.talks[ix].draft
-        if d.pictures.len() + d.coming + d.copying.len() >= MOST_FILES { return s.troubles(ix, TOO_MANY) }
-        s.files += 1
-        s.talks[ix].draft.copying.push(kit.composer.Copying { id: s.files, name: base.one_line(base.printable(kit.text.file_name(path).to_owned())) })
-        s.outs.push(.CopyFile { id: s.files, path: path.clone() })
+    let taken = s.talks[ix].draft.attach(paths, mut s.files)
+    s.takes(ix, taken, paths.len())
+}
+
+/// Has the files that were taken copied, and says when there were more.
+priv fn Screen.takes(mut s: Screen, ix: u64, taken: Vec<(u64, str)>, all: u64) {
+    for (id, path) in taken { s.outs.push(.CopyFile { id, path: path.clone() }) }
+    if taken.len() < all { s.troubles(ix, TOO_MANY) }
+}
+
+/// Another app writes what was dropped on conversation `ix` now.
+priv fn Screen.promised(mut s: Screen, ix: u64, drop: u64) {
+    s.talks[ix].trouble = ""
+    if !s.talks[ix].draft.promised(drop, mut s.files) { s.troubles(ix, TOO_MANY) }
+}
+
+/// The files of a drop are there. False when nobody waits for them any more.
+priv fn Screen.written(mut s: Screen, drop: u64, paths: [str]) -> bool {
+    for ix in 0..s.talks.len() {
+        let .Some(taken) = s.talks[ix].draft.written(drop, paths, mut s.files) else { continue }
+        s.talks[ix].trouble = ""
+        s.takes(ix, taken, paths.len())
+        if paths.is_empty() { s.troubles(ix, PROMISED) }
+        return true
     }
+    false
 }
 
 /// The conversation whose message file `id` is copied for.
 pub fn Screen.waits_for(s: Screen, id: u64) -> Option<u64> {
-    for ix in 0..s.talks.len() { for one in s.talks[ix].draft.copying { if one.id == id { return .Some(ix) } } }
+    for ix in 0..s.talks.len() { if s.talks[ix].draft.copying_name(id).is_some() { return .Some(ix) } }
     .None
 }
 
@@ -530,7 +556,7 @@ pub fn Screen.copied(mut s: Screen, id: u64, how: Result<str, str>) -> bool {
     match how {
         .Ok(path) => if s.talks[ix].draft.copied(id, .Some(path.clone())) is .Some(want) { s.send(ix, want is .Steer) }
         .Err(why) => {
-            for one in s.talks[ix].draft.copying.clone() { if one.id == id { s.troubles(ix, "${one.name} isn't attached. $why") } }
+            if s.talks[ix].draft.copying_name(id) is .Some(name) { s.troubles(ix, "$name isn't attached. $why") }
             let _ = s.talks[ix].draft.copied(id, .None)
         }
     }

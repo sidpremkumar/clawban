@@ -6,7 +6,7 @@ fn Rig.missions(mut r: Rig, n: u64, page: data.MissionsPage) {
     r.came(.Page { it: data.Held { read: .Missions(number(n)), revision: r.revision, page: .Missions(page.clone()) } })
 }
 /// Board 1 with a mission whose plan waits, one that is being built and asks, and a proposal.
-priv fn at_missions() -> Rig {
+fn at_missions() -> Rig {
     let r = rig()
     r.page(boards(2))
     r.board(1)
@@ -14,7 +14,7 @@ priv fn at_missions() -> Rig {
     r
 }
 /// The mission that is being built asks something, and its tab is open.
-priv fn Rig.asked(mut r: Rig) -> data.Mission {
+fn Rig.asked(mut r: Rig) -> data.Mission {
     let page = screens.missions.made_up_missions()
     page.missions[1].mission.questions = [json.keep(data.Question { id: number(70), question: "Hemp or steel?", options: ["Hemp", "Steel"] })]
     let asks = page.missions[1].mission.clone()

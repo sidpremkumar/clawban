@@ -33,6 +33,8 @@ struct Acts {
     verdict: data.PullVerdict = .Comment
     /// The commit that the user looks at while they finish the review.
     seen: str = ""
+    /// What the second press merges.
+    merging: Option<Merging> = .None
     /// The form of the review is on show.
     is_open: bool = false
 }
@@ -74,7 +76,7 @@ fn PullScreen.sends(mut s: PullScreen, field: Field) {
 fn PullScreen.ends(mut s: PullScreen, thread: str, resolved: bool) { s.asks(end_key(thread), .Resolve { thread: thread.clone(), resolved }, if resolved { "Thread resolved." } else { "Thread reopened." }) }
 
 /// How a command ended. False when it isn't one of these.
-pub fn PullScreen.went(mut s: PullScreen, n: u64, how: data.How) -> bool {
+pub fn PullScreen.went(mut s: PullScreen, n: u64, how: data.How, notes: Vec<str> = []) -> bool {
     let .Some(i) = s.acts.away.view_of().find_index({ one => one.0 == n }) else { return false }
     let (_, key, says) = s.acts.away[i].clone()
     let _ = s.acts.away.try_remove(i)
@@ -86,7 +88,10 @@ pub fn PullScreen.went(mut s: PullScreen, n: u64, how: data.How) -> bool {
         if key == LINE && s.acts.words(key) == "" { s.acts.lines = .None; s.respot() }
         if key == REVIEW { s.reviewed() }
         s.write()
+        // Not each of these makes GitHub's page another one, and the buttons wait for the next.
+        s.outs.push(.Again(.Pull(s.url.clone())))
     }
+    s.has_run(key, notes)
     true
 }
 

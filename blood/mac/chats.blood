@@ -26,6 +26,7 @@ pub struct Chats {
     names_of: Option<base.Id<base.of.Board>> = .None
     /// What the names in messages link to: the issues and pull requests of the board's cards.
     linked: Vec<kit.text.LinkedCard> = []
+    places: bool = false
     priv asked: Vec<Asked> = []
     /// The pictures that the shell reads or has read for the chat, each under a number of its own, and the last such number.
     priv pictures: Vec<(u64, str)> = []
@@ -75,6 +76,7 @@ priv fn read_unsent(text: str) -> Vec<chat.Unsent> { std.json.decode<Vec<chat.Un
 /// macOS clears pasted pictures away after some days, and the engine an attached file that nothing names. What is gone is said, and isn't sent.
 fn without_gone(move back: recover.Start) -> recover.Start needs { std.sys.Fs } {
     let (all, gone) = (read_unsent(back.work.chats), 0u64)
+    back.work.making = without_lost(back.work.making, mut gone)
     for one in mut all {
         gone += drop_gone(mut one.pictures) + one.copying.len()
         one.copying = []
@@ -86,11 +88,35 @@ fn without_gone(move back: recover.Start) -> recover.Start needs { std.sys.Fs } 
     back
 }
 
-priv fn drop_gone(mut pictures: Vec<str>) -> u64 needs { std.sys.Fs } {
+fn drop_gone(mut pictures: Vec<str>) -> u64 needs { std.sys.Fs } {
     let before = pictures.len()
     pictures = [p.clone() for p in pictures if (try std.sys.Fs.exists(p)) == .Ok(true)]
     before - pictures.len()
 }
+
+/// What is in the box of the chat on show.
+fn Chats.words(c: Chats) -> str { if c.thread.is_some() { c.screen.talks[c.screen.now].draft.markdown() } else { "" } }
+
+/// The chat `from` goes on in the chat `to`: what its box has goes along, but for the words that `to` had as its first message.
+fn Chats.moves(mut c: Chats, from: str, to: str, sent: str) {
+    let (.Some(a), .Some(b)) = (c.screen.talk_of(from), c.screen.talk_of(to)) else { return }
+    let words: str = c.screen.talks[a].draft.markdown()
+    let pictures = c.screen.talks[a].draft.pictures.clone()
+    c.screen.talks[a].draft.set("")
+    c.screen.talks[a].draft.pictures = []
+    let _ = c.screen.talks[a].draft.take_orders()
+    if words.trim() != sent.trim() { c.screen.talks[b].draft.insert(words) }
+    c.screen.talks[b].draft.pictures.append_move(move pictures)
+    c.screen.talks[b].draft.focus()
+}
+
+/// Whether code such as `app/gate.txt:7` is a link in the chat on show: only where its files are beside it.
+fn Chats.link_places(mut c: Chats, on: bool) {
+    if c.places == on { return }
+    c.places = on
+    c.set_links()
+}
+fn Chats.set_links(mut c: Chats) { c.screen.set_index(kit.text.LinkIndex { places: c.places, ..kit.text.LinkIndex.new(c.linked, Map.new()) }) }
 
 /// Puts a line about something into the box, with room for the question under it.
 fn Chats.quote(mut c: Chats, line: str) {
@@ -209,18 +235,31 @@ fn Chats.pictured(c: Chats, id: u64, image: Option<ui.ImageId>, w: u32, h: u32) 
 
 /// File `id` is copied, or why it isn't. What is too large with the others goes again.
 fn Window.copied(mut w: Window, id: u64, how: Result<Copied, str>) {
-    let is: Result<str, str> = match how { .Ok(it) => if w.chats.weight(id) + it.size > engine.MOST_FILES { .Err("The files are over 1 GB together.") } else { .Ok(it.path.clone()) }, .Err(why) => .Err(why.clone()) }
-    let is_kept = w.chats.screen.copied(id, is) && is.is_ok()
+    let is: Result<str, str> = match how { .Ok(it) => if w.weight(id) + it.size > engine.MOST_FILES { .Err("The files are over 1 GB together.") } else { .Ok(it.path.clone()) }, .Err(why) => .Err(why.clone()) }
+    let is_kept = is.is_ok()
+    if w.making.session.any({ s => s.waits_for(id) }) { for s in mut w.making.session { s.copied(id, is) } } else { is_kept = w.chats.screen.copied(id, is) && is_kept }
     if how is .Ok(it) { if is_kept { let _ = w.chats.sizes.insert(it.path.clone(), it.size) } else { w.orders.push(.File(.Drop { path: it.path.clone() })) } }
     w.heed_chat(w.chats.screen.take())
 }
 
-/// How large the files are together that go with the message that file `id` is for.
-priv fn Chats.weight(c: Chats, id: u64) -> u64 {
-    let .Some(ix) = c.screen.waits_for(id) else { return 0 }
+/// How large the files are together that go with the message that file `id` is for, or with the new session.
+priv fn Window.weight(w: Window, id: u64) -> u64 {
+    let paths: Vec<str> = if w.chats.screen.waits_for(id) is .Some(ix) { w.chats.screen.talks[ix].draft.pictures.clone() } else { [] }
+    for s in w.making.session { if s.waits_for(id) { paths = s.pictures() } }
     let all: u64 = 0
-    for path in c.screen.talks[ix].draft.pictures { all += c.sizes.get_cloned(path) ?? 0 }
+    for path in paths { all += w.chats.sizes.get_cloned(path) ?? 0 }
     all
+}
+
+/// The user picked files for the box that asked last. One that is gone gets none.
+fn Window.took_files(mut w: Window, paths: Vec<str>) {
+    if w.chats.picks_for == NEW_SESSION { for s in mut w.making.session { s.attach(paths) } } else { w.chats.screen.attach(w.chats.picks_for, paths) }
+}
+
+/// The shell removes what was pasted, and this an attached file's copy. One that a message has stays.
+fn Window.orders_box(mut w: Window, slot: u32, order: kit.composer.Order) {
+    if order is .Forget { path } && kit.composer.attached_name(path).is_some() { w.orders.push(.File(.Drop { path: path.clone() })) }
+    w.chats.asks.push(.Box { win: .Main, slot, order: order.clone() })
 }
 
 /// The window closes, or is there again. Its box and its pictures go with it; what is written stays, and the next window has all of it.
@@ -263,7 +302,7 @@ fn Window.heed_chat(mut w: Window, move outs: Vec<chat.Out>) {
                 let .Some(at) = w.chats.screen.talk_of(key) else { continue }
                 if w.chats.thread == .Some(thread_of(key)) { w.chats.before = w.chats.screen.talks[at].oldest() }
             }
-            .Open { url } => w.press_link(url)
+            .Open { url } => if url.starts_with(kit.text.PLACE) { w.pulls.place = url.replace(kit.text.PLACE, "") } else { w.press_link(url) }
             .File { path } => w.chats.asks.push(.OpenMedia { path })
             .PickFiles { chat: key } => {
                 w.chats.picks_for = key
@@ -274,9 +313,7 @@ fn Window.heed_chat(mut w: Window, move outs: Vec<chat.Out>) {
             .Copy { text } => w.chats.asks.push(.Copy { text })
             .Say { text, urgent } => w.chats.asks.push(.Say { text, urgent })
             .Box { slot, order } => {
-                // The shell removes what was pasted, and this an attached file's copy. One that a message has stays.
-                if order is .Forget { path } && chat.is_attached(path) { w.orders.push(.File(.Drop { path: path.clone() })) }
-                w.chats.asks.push(.Box { win: .Main, slot, order: move order })
+                w.orders_box(slot, order)
             }
             .Menu { x, y, selected, link, seq } => {
                 let (open, copy): (Option<Msg>, Option<Msg>) = if link is .Some(url) { (.Some(.Chat { it: .Open { url: url.clone() } }), .Some(.Chat { it: .CopyLink { url } })) } else { (.None, .None) }

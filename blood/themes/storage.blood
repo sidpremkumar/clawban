@@ -7,10 +7,10 @@ const MOST_BYTES: u64 = 67_108_864
 /// How often to begin again when the app rearranges its files meanwhile.
 const TRIES: u32 = 3
 
-/// The values of `origin` by their names, or when it has none, of another origin that has `telltale`. Empty when it can't be read.
-fn stored(folder: str, origin: str, telltale: str) -> Map<str, str> needs { outside.Others } {
+/// The values of `origin` by their names, or when it has none, of another origin that has `telltale`. `.None` when it can't be read.
+fn stored(folder: str, origin: str, telltale: str) -> Option<Map<str, str>> needs { outside.Others } {
     let records = Records { newest: Map.new() }
-    for file in files_of(folder) ?? [] { if file.0 { records.add_log(file.1) } else { records.add_table(file.1) } }
+    for file in files_of(folder)? { if file.0 { records.add_log(file.1) } else { records.add_table(file.1) } }
     let from = origin.clone()
     let all: Vec<(str, str, str)> = []
     for key in records.newest.keys_view() {
@@ -21,7 +21,7 @@ fn stored(folder: str, origin: str, telltale: str) -> Map<str, str> needs { outs
     if !all.any({ one => one.0 == origin }) { for one in all { if one.1 == telltale { from = one.0.clone() } } }
     let out: Map<str, str> = Map.new()
     for one in all { if one.0 == from { out.insert(one.1.clone(), one.2.clone()) } }
-    out
+    .Some(out)
 }
 
 /// The bytes of each file with data, and whether it is a log. The app may merge some into a new one meanwhile, so they count only

@@ -54,6 +54,7 @@ some hands hands
 some bar scripts/bar_test.sh
 some drain scripts/drain_test.sh
 some frame scripts/frame_test.sh
+some drop scripts/drop_test.sh
 step check blood --db build/db/check check
 step lint lint
 # shellcheck disable=SC2086 # the packages are a list
@@ -91,7 +92,7 @@ for name in ${again[@]+"${again[@]}"}; do
 done
 
 # These start real programs and have the same database as the build, so they come last, one after the other.
-for name in engine mcp; do
+for name in engine mcp pack; do
     runs $name || continue
     if own "scripts/$name/check.sh" >"$logs/$name.log" 2>&1; then echo "ok    $name: $(tail -1 "$logs/$name.log")"; else
         failed=1; echo "FAIL  $name"; tail -40 "$logs/$name.log" | sed 's/^/        /'

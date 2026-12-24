@@ -10,8 +10,9 @@ layer Far(asked: Shared<std.sync.Mutex<Vec<str>>>): Outside {
     fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>) {}
     fn read(what: data.Read, wants: Needed) { Shared.with_mutex(asked) { mut all => all.push("${std.json.encode<data.Read>(what)} ${std.text.join(wants.from, ",")} ${std.text.join(wants.named, ",")}") } }
 }
-/// For who starts the workers, which look for skills in files.
-layer NoFiles: outside.Others {
+/// For who starts the workers, which look for skills and T3's theme in files.
+layer NoFiles: outside.Others, Looks {
+    fn look(picked: str, picks: bool) -> data.ThemePage { data.ThemePage {} }
     fn load(path: str) -> Option<Vec<u8>> fails { outside.Failed } { .None }
     fn part(path: str, under: str, from: u64, most: u64) -> Option<outside.Part> fails { outside.Failed } { .None }
     fn list(folder: str, under: str, most: u32, links: bool) -> Option<Vec<outside.Found>> fails { outside.Failed } { .None }
@@ -89,6 +90,47 @@ fn Bench.searches(mut b: Bench, listener: std.os.Fd, from: std.os.Fd, words: str
     b.server.turn(mut b.hub, listener)?
 }
 
+fn rereads(by: data.Caller) -> data.Call { .Act(data.Ask { change: "", by, command: .App(.Reread { board: .None }) }) }
+
+test "Refresh has the lists read anew at the next look, asks nothing more while one is being read, and is the app's alone" {
+    let asked: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+    defer Shared.release_mutex<Vec<str>>(move asked)
+    let list: data.PullsPage = data.PullsPage { rest: [pull_row(pull_at(7))] }
+    for program in [data.Program.App, .Server] {
+        provide { std.sys.Host, Titles, From(.Some(program)), Far(asked), NoBearers } {
+            let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+            defer std.sys.Net.close_quiet(move listener)
+            let b: Bench = bench(dir.path(), listener)?
+            b.server.owner.list(.AllPulls, b.server.owner.wants(.AllPulls, today()) ?? Needed {}, list.clone(), today())
+            assert b.server.owner.wants(.AllPulls, today()).is_none()
+            for by in [data.Caller.User, .Agent, .Captain { board: HOME }] {
+                if program == .App && by == .User { continue }
+                // Each on a connection of its own, for the engine may hang up on one it refuses.
+                let other: std.os.Fd = b.joined(listener, .Some(program))?
+                defer std.sys.Net.close_quiet(move other)
+                let _ = b.ask(listener, other, .Hello { build: "7" })?
+                assert b.ask(listener, other, rereads(by))? is .Refused(_) && b.server.owner.wants(.AllPulls, today()).is_none()
+            }
+            if program == .Server { continue }
+            let fd: std.os.Fd = b.joined(listener, .Some(program))?
+            defer std.sys.Net.close_quiet(move fd)
+            let _ = b.ask(listener, fd, .Hello { build: "7" })?
+            assert b.ask(listener, fd, rereads(.User))? is .Did(_)
+            // What it said last is still there to be shown.
+            assert b.server.owner.wants(.AllPulls, today()).is_some() && b.server.owner.lists.len() == 1
+            send(fd, "${std.json.encode<Asks>(Asks { v: data.WIRE, call: .Read(.AllPulls) })}\n")?
+            b.server.turn(mut b.hub, listener)?
+            b.server.reread()
+            b.server.reread()
+            assert Shared.with_mutex(asked) { mut all => all.len() } == 1
+            b.server.has_read(mut b.hub, .AllPulls, b.server.owner.wants(.AllPulls, today()) ?? Needed {}, .Ok(.AllPulls(list.clone())))
+            assert b.line(listener, fd)?.contains("P7") && b.server.owner.wants(.AllPulls, today()).is_none() && Shared.with_mutex(asked) { mut all => all.len() } == 1
+        }
+    }
+}
+
 test "who searches in the threads while they are read waits for that one reading, and each gets what fits their own words" {
     let asked: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
     defer Shared.release_mutex<Vec<str>>(move asked)
@@ -133,6 +175,9 @@ test "four pages are read at once, and what the user does never waits for them" 
     assert begun.len() == 5 && begun[4] == "a" && t.jobs.len() == 2
     t.busy.retain({ lane => lane != "${READS}0" })
     assert t.begin() is .Some(job) && job.lanes == ["${READS}4"] && t.begin().is_none()
+    // Nor does a chat, which goes on beside another one.
+    for n in 0..2 { t.jobs.push(Job { lanes: ["$CHATS$n"], work: .Read { what: .Pull("$n"), wants: Needed {} } }) }
+    assert t.begin() is .Some(job) && job.lanes == ["${CHATS}0"] && t.begin().is_some() && t.begin().is_none()
 }
 
 /// What came of it, and what was asked for it.
@@ -146,9 +191,27 @@ fn far(what: data.Read, wants: Needed, move known: outside.Known, pages: Vec<(st
     for (folder, name) in [("/me/.other", "tidy"), ("/w/.claude", "mend"), ("/me/w/.claude", "mend")] { folders.insert("$folder/commands", [outside.Found { name: "$name.md", is_folder: false, bytes: 9, changed_at: AT }]) }
     let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System { files, folders, links: links.clone() })
     defer Shared.release_mutex<outside.System>(move system)
-    provide { outside.FakeSystem(system), outside.FakeAgents(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), outside.FakeGrafana(state), Passed(state) } {
+    let follower: Shared<std.sync.Mutex<themes.Follower>> = Shared.new_mutex<themes.Follower>(themes.Follower.new(themes.theme_places("/me")))
+    defer Shared.release_mutex<themes.Follower>(move follower)
+    provide { outside.FakeSystem(system) } { provide { InT3(follower), outside.FakeAgents(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), outside.FakeGrafana(state), Passed(state) } {
         let came: Result<data.Page, outside.Failed> = try read_far(what, wants, Homes { home: "/me", claude: .Some("~/.other") })
         (came, Shared.with_mutex(state) { mut k => k.asked.clone() })
+    } }
+}
+
+test "T3 Code's theme is read only while it can be on show" {
+    provide { Lists } {
+        let o: Owner = opened("one")?
+        let there: Vec<(str, Vec<u8>)> = [("/me/.t3/userdata/settings.json", std.bytes.of_str("{\"defaultTheme\":\"iris\",\"key\":\"made-up-secret\"}"))]
+        for (theme, picks, is_read) in [("sync", false, true), ("sync", true, true), ("clawban-classic", false, false), ("clawban-classic", true, true)] {
+            o.settings.value.appearance.value.theme = theme.clone()
+            let what: data.Read = .Theme { picks }
+            let wants: Needed = o.wants(what, AT) ?? Needed {}
+            assert wants == Needed { from: [theme.clone()] } && is_far(what)
+            let page: data.Page = far(what, wants, outside.Known {}, there).0?
+            let want: Option<data.T3Theme> = if is_read { .Some(data.T3Theme { id: .Some("iris"), mode: .System }) } else { .None }
+            assert page == .Own(.Theme(data.ThemePage { t3: want })) && !std.json.encode<data.Page>(page).contains("made-up")
+        }
     }
 }
 
@@ -180,6 +243,11 @@ test "each list to choose from comes from the service that has it" {
     let (series, asked) = far(query, Needed {}, outside.Known { series: [data.Series { columns: ["n"] }] })
     assert series is .Ok(.Query(found)) && found.columns == ["n"] && asked == ["grafana.query prom 90"]
     assert far(query, Needed {}, outside.Known { fails: [("grafana.query", failed(.TimedOut, "Late."))] }).0 is .Err(why) && why.fault == .TimedOut && is_far(query)
+    // An agent's chat comes from the app that has the agent.
+    let chat: data.ChatPage = data.ChatPage { more: true, thread: data.Thread { id: text_id("t"), runtime: .T3, status: .Running, title: "Beds" } }
+    let what: data.Read = .Chat { thread: text_id("t"), most: 9, before: .Some("m") }
+    let (page, asked) = far(what, Needed {}, outside.Known { chats: [chat.clone()] })
+    assert page == .Ok(.Chat(chat)) && asked.len() == 1 && asked[0].starts_with("agents.chat t") && is_far(what)
     // What has no way yet asks nobody.
     let (came, asked) = far(.Settings, Needed {}, outside.Known {})
     assert came is .Err(why) && why.fault == .NotReady && asked.is_empty()
@@ -371,4 +439,65 @@ test "a page that was drawn in a chat is read from its folder and nowhere else, 
     assert drawn_at("$all/a.html", Vec.filled(MOST_DRAWN, 'a'), []) is .Ok(.Own(.Drawn(html))) && html.len() == MOST_DRAWN
     assert drawn_at("$all/a.html", Vec.filled(MOST_DRAWN + 1, 'a'), []) is .Err(why) && why.fault == .Refused && why.why.contains("2 MB")
     assert drawn_at("$all/a.html", [0xff, 0xfe], []) is .Err(why) && why.fault == .Unreadable
+}
+
+test "Refresh on a board has its open pull requests looked at, and not again right after" {
+    provide { Real } {
+        let o: Owner = opened("one")?
+        with_pull(mut o.boards.value)
+        let merged = data.PullRequest { number: 8, state: .Some(.Merged), url: SEVEN.replace("/7", "/8") }
+        if o.boards.value.cards[0].value.agent is .Some(agent) {
+            let own: data.Agent = agent.value.clone()
+            own.pull_requests.push(json.keep(merged))
+            o.boards.value.cards[0].value.agent = .Some(json.keep(own))
+        }
+        for (at, board, looks) in [(0i64, HOME, 1u64), (9_999, HOME, 0), (10_000, HOME, 1), (10_001, base.Id<base.of.Board> { uuid: std.Uuid { hi: 2, lo: 9 } }, 0)] {
+            let last: u64 = o.last()
+            o.looks_anew(board, after_ms(at))
+            assert o.news(o.name, last, true).events == Vec.filled(looks, data.Event.Changed(.LookAtPull(SEVEN.clone())))
+        }
+    }
+}
+
+test "an agent has only the chats of coordinators and of agents on cards that are theirs, and nothing is read for any other" {
+    let asked: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+    defer Shared.release_mutex<Vec<str>>(move asked)
+    provide { std.sys.Host, Titles, From(.Some(.Server)), Far(asked), NoBearers } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+        defer std.sys.Net.close_quiet(move listener)
+        let b: Bench = bench(dir.path(), listener)?
+        seat_somebody(mut b.server.owner)
+        let minion: data.Coordinator = data.Coordinator { started_at: AT, thread_id: text_id("minion") }
+        b.server.owner.boards.value.boards[0].value.minion = .Some(json.keep(minion))
+        let mate: data.Coordinator = data.Coordinator { started_at: AT, thread_id: text_id("mate") }
+        b.server.owner.boards.value.missions.insert(HOME.text(), [json.keep(data.Mission { goal: "Dig", id: MISSION, mate: .Some(json.keep(mate)), title: "Dig" })])
+        let agent: fn(str) -> Option<json.Kept<data.Agent>> = { thread => .Some(json.keep(data.Agent { started_at: AT, status: .Running, thread_id: text_id(thread) })) }
+        b.server.owner.found = [crew.Found { thread: text_id("captain"), filled: .Some(data.Filled { tokens: 90, limit: 100, exact: true }) }]
+        b.server.owner.boards.value.cards[0].value.agent = agent("on-a-card")
+        b.server.owner.boards.value.cards[1].value.agent = agent("the-users")
+        b.server.owner.boards.value.cards[1].value.hands_off = .Some(true)
+        for (thread, by_agent) in [("captain", true), ("minion", true), ("mate", true), ("on-a-card", true), ("the-users", false), ("nobody", false), ("", false)] {
+            for program in [data.Program.Server, .App] {
+                let guest: std.os.Fd = b.joined(listener, .Some(program))?
+                defer std.sys.Net.close_quiet(move guest)
+                let _ = b.ask(listener, guest, .Hello { build: "7" })?
+                let before: u64 = Shared.with_mutex(asked) { mut all => all.len() }
+                // One for each, so that no reading of another counts.
+                let what: data.Call = .Read(.Chat { thread: text_id(thread), most: if program == .App { 8 } else { 9 }, before: .None })
+                let said: str = b.at_once(listener, guest, what)?
+                let is_read: bool = Shared.with_mutex(asked) { mut all => all.len() } == before + 1
+                std.test.assert_eq("$thread ${program == .App}", is_read, by_agent || program == .App)
+                std.test.assert_eq("$thread is told", said.contains(NO_CHAT), !is_read)
+                if !is_read || thread == "" { continue }
+                // What was read reaches whoever asked, and nobody waits any more.
+                let page: data.ChatPage = data.ChatPage { items: [data.ChatItem { body: .Words, by: .Agent, id: "m", text: "Dug" }], thread: data.Thread { id: text_id(thread), runtime: .T3, status: .Idle, title: "Beds" } }
+                let .Read(read) = what else { assert false; return }
+                b.has_chat(read, page)
+                let filled: Option<data.Filled> = if thread == "captain" { .Some(data.Filled { tokens: 90, limit: 100, exact: true }) } else { .None }
+                assert std.json.decode<Says>(heard_now(guest))?.reply == .Page(.Chat(data.ChatPage { filled, ..page })) && b.server.reading.is_empty()
+            }
+        }
+    }
 }

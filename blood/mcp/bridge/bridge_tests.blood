@@ -136,7 +136,9 @@ test "the agent gets its answer whatever becomes of the server, and nothing is d
         ("asks again", ["list", "list"], [.Says(200, FINE), .Says(200, TOOLS), .Halves, .Says(200, FINE), .Says(200, TOOLS)], "a", .None, false, LIST, "/health a, /tools a, /tools a, /health a, /tools a", 0)
         ("doesn't do it again", ["t"], [.Says(200, FINE), .Dies], "a", .None, false, "may have been done", "/health a, /call a", 0)
         ("half an answer", ["t"], [.Says(200, FINE), .Halves], "a", .None, false, "may have been done", "/health a, /call a", 0)
-        ("no answer", ["t"], [.Says(200, FINE), .Silent], "a", .None, false, "may have been done", "/health a, /call a", 0)
+        ("no answer", ["t"], [.Says(200, FINE), .Silent], "a", .None, false, "$TAKES_LONG\"}],\"isError\":false", "/health a, /call a", 0)
+        ("no answer to a question", ["clawban_ask_board_mate"], [.Says(200, FINE), .Silent], "a", .None, false, "$TAKES_LONG_TO_SAY\"}],\"isError\":false", "/health a, /call a", 0)
+        ("a question that broke off", ["clawban_ask_board_mate"], [.Says(200, FINE), .Dies], "a", .None, false, "may have been done", "/health a, /call a", 0)
         ("refused", ["t"], [.Says(200, FINE), .Says(400, "{\"error\":\"Bad body\"}")], "a", .None, false, "HTTP 400: Bad body", "/health a, /call a", 0)
         ("nobody", ["t"], [], "", .None, false, "Clawban isn't running", "", 0)
         ("opens the app", ["t"], [.Says(200, FINE), .Says(200, SAID)], "", .None, true, HI, "/health new, /call new", 1)
@@ -164,9 +166,15 @@ test "the agent gets its answer whatever becomes of the server, and nothing is d
     } }
 }
 
-test "the bridge waits longer than the server waits for the engine" {
-    // The engine is given 330 seconds for the longest there is, and T3 Code 75 for one act.
-    assert Patience {}.call == 350_000
+test "a call is answered before the agent's program gives up, and one that waits hears what came of it" {
+    // Many give up after 60 seconds. The engine is given 330 for the longest there is, and T3 Code 75 for one act.
+    assert Patience {}.call == 50_000 && LONG == 350_000
+    provide { std.sys.Host, Closed, outside.CommonCrypto } { provide { outside.AppleHashes } {
+        for (who, ms) in [("claude-code", 350_000u64), ("codex-mcp-client", 50_000), ("", 50_000)] {
+            let b: Bridge = Bridge { app: App { finder: Finder { folder: "/tmp/clawban-no-such", name: "mcp.json", token_file: .None }, patience: Patience {} }, context: context(env_in("")) }
+            assert b.answers("{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"$who\",\"version\":\"1\"}}}").len() == 1 && b.app.patience.call == ms
+        }
+    } }
 }
 
 test "a server that isn't there got nothing" {
@@ -201,7 +209,7 @@ test "the protocol: what it is, what it doesn't know, and nothing for a notifica
 }
 
 priv fn place_of(env: Env) -> str needs { std.sys.Fs } {
-    let f: Finder = Finder.new(env, "/usr/bin/true") catch { Trouble { why } => return why }
+    let f: Finder = Finder.new(env, "/usr/bin/true") catch { Trouble { why, .. } => return why }
     assert f.opens.is_none()
     "${f.folder}/${f.name}"
 }
@@ -280,14 +288,14 @@ test "a pane's token file is an ordinary one, and nothing else is read in its pl
         let heard: Vec<str> = []
         for name in ["pane", "long", "link", "no/such", ""] {
             let f: Finder = Finder { folder: dir.path().clone(), name: "mcp.json", token_file: .Some(if name.is_empty() { "" } else { "${dir.path()}/$name" }) }
-            heard.push(try { if f.find()? is .Some(address) { address.shown.clone() } else { "none" } } catch { Trouble { why } => why[..std.num.min<u64>(why.len(), 24)].clone() })
+            heard.push(try { if f.find()? is .Some(address) { address.shown.clone() } else { "none" } } catch { Trouble { why, .. } => why[..std.num.min<u64>(why.len(), 24)].clone() })
         }
         std.test.assert_eq("$heard", heard, ["own", "Scoped token file missin", "Scoped token file missin", "Scoped token file missin", "CLAWBAN_TOKEN_FILE is se"])
         // What would begin another line in a request, or is no text at all, is refused without a word of it.
         for (text, is_good) in [("s3cret\r\nX: y", false), ("s3cret\ny", false), ("s3cret\ry", false), ("s3cret\ty", false), ("s3cret\0y", false), ("s3cret\u{7f}y", false), ("s3cret\u{85}y", false), (" s3cret\r\n", true)] {
             folder.save("pane", std.bytes.of_str(text))?
             let f: Finder = Finder { folder: dir.path().clone(), name: "mcp.json", token_file: .Some("${dir.path()}/pane") }
-            let got: str = try { if f.find()? is .Some(address) { address.shown.clone() } else { "none" } } catch { Trouble { why } => why.clone() }
+            let got: str = try { if f.find()? is .Some(address) { address.shown.clone() } else { "none" } } catch { Trouble { why, .. } => why.clone() }
             if is_good { assert got == "s3cret" } else { assert got.starts_with("Scoped token file holds more than a token") && !got.contains("s3cret") }
         }
         assert !std.sys.Fs.exists("${dir.path()}/no")?

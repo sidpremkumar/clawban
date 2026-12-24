@@ -51,11 +51,13 @@ priv fn cleaned(secrets: Shared<std.sync.Mutex<keys.Redactor>>, said: Option<str
     .Some(Shared.with_mutex(secrets) { mut redactor => redactor.clean(text) })
 }
 
-/// Deletes the state files and prompts of a week ago and longer. A closed pane's own go with it.
-pub fn clear_old(places: Places, now: base.Moment) needs { std.sys.Fs } fails { files.Failed } {
+/// Deletes the state files and prompts of a week ago and longer. A closed pane's own go with it. Whatever is from up to `since` stays, however
+/// old it gets: an older Clawban left it, and only the user takes that away.
+pub fn clear_old(places: Places, now: base.Moment, since: Option<base.Moment>) needs { std.sys.Fs } fails { files.Failed } {
     let before = std.time.Timestamp { ns: now.minus(KEEP).ms * 1_000_000 }
-    let _ = places.states.unlinked()?.remove_older(".json", before)?
-    let _ = places.prompts.unlinked()?.remove_older(PROMPT, before)?
+    let after: Option<std.time.Timestamp> = since.map({ move at => std.time.Timestamp { ns: (at.ms + 1) * 1_000_000 } })
+    let _ = places.states.unlinked()?.remove_older(".json", before, "", after)?
+    let _ = places.prompts.unlinked()?.remove_older(PROMPT, before, "", after)?
 }
 
 /// How a pane's program ended.

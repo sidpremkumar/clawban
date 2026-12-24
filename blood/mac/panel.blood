@@ -51,11 +51,22 @@ fn Window.show_panel(mut w: Window) {
             at = .Some((folder_of(page.board, runs_in, is_card), runs_in))
         }
     }
+    let room = w.chat_room()
+    w.chats.screen.move_to(room.child("talk"), room.child("foot"))
+    if w.pull_talk() is .Some(them) {
+        who = (.Some(them.0.clone()), them.1.clone(), them.2.clone())
+        at = .Some((w.pulls.beside.folder(), .T3))
+    }
+    w.chats.link_places(w.pull_talk().is_some())
     w.chats.go(who.0, who.1, who.2)
     w.chats.works(at)
     w.chats.slash_on()
-    w.chats.names_on(w.on)
+    w.chats.names_on(if w.pull_talk().is_some() { w.pulls.beside.board_id() } else { w.on })
 }
+
+/// What the chat is drawn in: the captain's panel, or beside a pull request.
+fn Window.chat_room(w: Window) -> ui.Id { if w.pull_talk().is_some() { w.pulls.beside.room_id() } else { w.panel.room_id() } }
+fn Window.chat_width(w: Window) -> f32 { if w.pull_talk().is_some() { w.pulls.beside.wide() - kit.EDGE_WIDE } else { w.panel.room_width() } }
 
 /// How a command ended. True when it was the panel's and the panel says why.
 fn Window.panel_went(mut w: Window, n: u64, how: Ended) -> bool {
@@ -98,7 +109,11 @@ fn Window.heed_panel(mut w: Window) -> str {
                 w.open_card(card)
                 w.cards.find = .Some(card)
             }
-            .OpenChat(_) | .OpenApp(_) => later = "Opening the agent's app"
+            .OpenChat(thread) => w.show_thread(thread)
+            .OpenApp(runtime) => {
+                let app: shell.AgentApp = if runtime is .Rex { .Rex } else { .T3 }
+                w.chats.asks.push(.OpenIn { app, page: "", opened: .AppCame { app, is: true }, missing: .AppCame { app, is: false } })
+            }
         }
     }
     later

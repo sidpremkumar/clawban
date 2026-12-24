@@ -2,7 +2,7 @@
 /// a click and a popover, is played in scripts/drive/cases/windows/canvas.txt.
 namespace shell
 
-priv extern service RunLoop {
+extern service RunLoop {
     fn text(none: u64, name: std.ffi.CStr, encoding: u32) -> u64 = "CFStringCreateWithCString";
     fn run(mode: u64, seconds: f64, once: u8) -> i32 = "CFRunLoopRunInMode";
 }
@@ -333,7 +333,7 @@ test "a link opens only just after a press, and only on the web or in Clawban" {
 }
 
 /// Objects by their address, 0 for none.
-priv extern service Objects {
+extern service Objects {
     fn class(name: std.ffi.CStr) -> u64 = "objc_getClass";
     fn selector(name: std.ffi.CStr) -> u64 = "sel_registerName";
     fn ask(object: u64, selector: u64) -> u64 = "objc_msgSend";
@@ -439,7 +439,7 @@ test "a real click opens one link, whatever the page does with the event, and no
 }
 
 /// NSEventModifierFlagCommand.
-priv const COMMAND: u64 = 1 << 20
+const COMMAND: u64 = 1 << 20
 
 test "a real click with ⌘ held picks the part it is on, and a script's never does" {
     provide { Native, RunLoop, Objects } {

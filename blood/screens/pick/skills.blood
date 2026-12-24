@@ -30,7 +30,7 @@ pub fn name_offers(rows: [data.NameRow], home: base.Id<base.of.Board>) -> Vec<ki
             .Canvas => ("canvas", "Canvas: ", "canvas/${row.board.text()}/${row.id}")
         }
         let is_away = row.board != home
-        let link = kit.text.link_to("$named${base.cut(row.title, LONGEST)}", "clawban://$path")
+        let link = base.link_to("$named${base.cut(row.title, LONGEST)}", "clawban://$path")
         let chip = if row.sort is .Board | .Captain { "" } else if is_away { row.board_name.clone() } else { row.column.clone() }
         out.push(kit.composer.Offer { kind, title: row.title.clone(), link, chip, also: row.also.clone(), is_away })
     }

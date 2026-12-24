@@ -55,8 +55,8 @@ fn Chats.link_to(mut c: Chats, cards: [data.CardRow]) {
         linked.push(kit.text.LinkedCard { link: "clawban://card/${card.id.text()}", issue: card.issue.clone() ?? "", issue_url: card.issue_url.clone() ?? "", pulls })
     }
     if c.linked == linked { return }
-    c.screen.set_index(kit.text.LinkIndex.new(linked, Map.new()))
     c.linked = move linked
+    c.set_links()
 }
 
 fn runtime_of(who: Option<json.Kept<data.Coordinator>>) -> data.Runtime { if who is .Some(them) { them.value.runs_in() } else { .T3 } }

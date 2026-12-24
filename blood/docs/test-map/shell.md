@@ -54,9 +54,9 @@
 | `mac/src/shell/tests.rs` `the_first_launch_imports_a_copy_and_remembers_where_it_came_from` | later: step 8: the first launch and the import are screens of that step |
 | `mac/src/shell/tests.rs` `an_import_that_fails_leaves_the_first_launch_with_the_reason` | later: step 8: the first launch and the import are screens of that step |
 | `mac/src/shell/tests.rs` `new_board_goes_on_without_an_import` | later: step 8: the first launch and the import are screens of that step |
-| `mac/src/shell/tests.rs` `a_whole_run_writes_nothing_in_the_shipped_apps_folder` | later: step 6: who owns the boards folder is the engine's |
-| `mac/src/shell/tests.rs` `a_second_copy_finds_the_first_one` | later: step 6: who owns the boards folder is the engine's |
-| `mac/src/shell/tests.rs` `boards_from_a_newer_clawban_are_left_alone_until_they_can_be_read` | later: step 6: who owns the boards folder is the engine's |
+| `mac/src/shell/tests.rs` `a_whole_run_writes_nothing_in_the_shipped_apps_folder` | `store/place_tests.blood` "the installed app's folder is refused however it is written", `store/place_tests.blood` "a development build has its own folder unless told otherwise, and only the installed app gets the installed one" |
+| `mac/src/shell/tests.rs` `a_second_copy_finds_the_first_one` | `store/store_tests.blood` "one engine and one app at a time, and the refused one learns who it is" |
+| `mac/src/shell/tests.rs` `boards_from_a_newer_clawban_are_left_alone_until_they_can_be_read` | `store/store_tests.blood` "what can't be read is refused, never quoted and never written over" |
 | `mac/src/shell/tests.rs` `imported_boards_are_never_live_beside_the_installed_app` | `engine/main/main_tests.blood` "only a program of the installed app acts for real, and one that can't tell doesn't begin", `engine/main/main_tests.blood` "a dry run holds back a message, a start, a push and a key, and a GET passes" |
 | `mac/src/shell/tests.rs` `a_live_copy_stops_acting_once_the_installed_app_opens` | `engine/main/main_tests.blood` "only a program of the installed app acts for real, and one that can't tell doesn't begin", `engine/main/main_tests.blood` "a dry run holds back a message, a start, a push and a key, and a GET passes" |
 | `mac/src/shell/tests.rs` `a_broken_secrets_file_is_said_and_left_as_it_is` | later: step 5: secrets are one of its shared layers |
@@ -84,5 +84,7 @@ New here, without a Rust test because Rune does it:
   the screen; the loop's own call is only looked for in its source.
 - `scripts/frame_test.sh`: a frame shown at once with the native views isn't covered by the one right before it, also when the GPU
   takes too long. Core Animation draws into a picture, without a window; the loop's own call is only looked for in its source.
+- `scripts/drop_test.sh`: what another app only promises lands in a private folder and is told as files; a link, a hidden file, a drag
+  from this app and a box that is gone leave nothing. It stands in for macOS's side of the drag, without a window.
 - `scripts/drive/cases/windows/canvas-scroll.txt`, filmed with `scripts/drive/film.swift`: native views move with what is drawn.
 - `shell/slots_tests.blood`: a view gets into its slot before the slot was ever drawn, and stays there.

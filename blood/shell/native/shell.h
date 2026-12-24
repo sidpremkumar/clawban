@@ -19,6 +19,9 @@ bool shell_any_seen(void);
 
 // Ends the loop's wait, so that it looks around again. Works from any thread (app.m).
 void shell_wake(void);
+// Brings the app before all others (tray.m).
+void shell_to_front(void);
+
 // The paths of files, with a NUL behind each.
 static inline NSData *shell_paths(NSArray<NSURL *> *files) {
     NSMutableData *all = [NSMutableData new];

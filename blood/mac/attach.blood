@@ -105,6 +105,7 @@ fn copy_files(asks: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<Und
                     let how: Result<Copied, str> = try { .Ok(Copies.take(id, path, asks, going)?) } catch { data.Refused { why, .. } => .Err(why) }
                     tell(came, .Copied { id, how })
                 }
+                Copies.done(path)
                 Shared.with_mutex(going) { mut g => g.stopped.retain { one => one != id } }
             }
             .Drop { path } => Copies.let_go(path)

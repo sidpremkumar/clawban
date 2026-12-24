@@ -55,6 +55,13 @@ fn known(boards: data.Workspace, token: Option<str>, block: Option<base.TextId<b
     .Is { agent: .None, block: block.clone(), by: .Agent, is_confined: false }
 }
 
+const NO_CHAT: str = "Agents read only the chat of a coordinator, or of an agent on a card that the user didn't take from them."
+/// Whether an agent may read the chat, as far as the boards tell. Whose board that is, the tools ask.
+fn is_heard(boards: data.Workspace, thread: base.TextId<base.of.Thread>) -> bool {
+    if seat_by(boards, { who => data.same_thread(who.thread_id, thread) }).is_some() { return true }
+    boards.cards.any({ c => c.value.hands_off != .Some(true) && !c.value.pending_archive && c.value.agent is .Some(agent) && data.same_thread(agent.value.thread_id, thread) })
+}
+
 /// One that is being deleted counts as gone, though it stays until its issue is in Linear's archive.
 fn has_card(boards: data.Workspace, card: base.Id<base.of.Card>) -> bool { boards.cards.any({ c => c.value.id == card && !c.value.pending_archive }) }
 

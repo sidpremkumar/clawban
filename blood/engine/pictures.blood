@@ -1,5 +1,6 @@
-/// A board's icon from a file on this Mac. The rules say who may ask and give `IconFrom` back in `Outcome.next`. The engine then reads
-/// the file and has them set `Icon` instead, in the same save; when that can't be, the whole command is refused.
+/// The files that belong to a change: a canvas's page, and a board's icon from a file on this Mac. For an icon the rules say who may ask
+/// and give `IconFrom` back in `Outcome.next`. The engine then reads the file and has them set `Icon` instead, in the same save; when that
+/// can't be, the whole command is refused.
 namespace engine
 
 pub shareable service Pictures {
@@ -57,8 +58,58 @@ fn Moves.save_pictures(m: Moves, home: str, next: data.Workspace) needs { Keeper
     let now: Map<str, str> = needed(next)
     for (name, bytes) in m.pictures {
         if !now.contains_str("icons/${name.lower()}") { continue }
-        Keeper.put(home, .Icons, name, bytes)?
+        let _ = Keeper.put(home, .Icons, name, bytes)?
     }
+}
+
+/// An id that is no plain name could lead out of the folder.
+const OLD_ID: str = "This canvas is an old one whose id can't be the name of a file, so its page can't be saved and nothing was changed. Publish it without an id to make a new canvas."
+
+/// A page as it was: the file's name, what was in it, and whether this Clawban had written that.
+struct OldPage { name: str, page: Option<Vec<u8>>, was_noted: bool }
+
+/// The pages, also before the save. It gives those files as they were, for [[put_back]]. A canvas that something later in the batch took
+/// away gets none, and of two pages for one canvas the last counts.
+fn Moves.save_pages(m: Moves, home: str, next: data.Workspace) -> Vec<OldPage> needs { Keeper, std.sys.Fs, std.sys.Random } fails { data.Refused } {
+    let was: Vec<OldPage> = []
+    if m.pages.is_empty() { return was }
+    let now: Map<str, str> = needed(next)
+    let folder: files.Folder = Keeper.folder(home, .Canvases)?
+    for (id, html) in m.pages {
+        let name: str = "$id.html"
+        if !next.boards.any({ b => b.value.canvases.any({ c => c.value.id.text == id }) }) { continue }
+        if !now.contains_str("canvases/${name.lower()}") {
+            let _ = put_back(home, was)
+            fail data.Refused { why: OLD_ID }
+        }
+        try {
+            let page: Option<Vec<u8>> = folder.load(name, MOST_BYTES)?
+            let was_noted: bool = Keeper.put(home, .Canvases, name, std.bytes.of_str(html))?
+            was.push(OldPage { name, page, was_noted })
+        } catch { files.Failed { .. } | data.Refused { .. } => {
+            let _ = put_back(home, was)
+            fail data.Refused { why: "The canvas's page couldn't be saved, so nothing was changed." }
+        } }
+    }
+    was
+}
+
+/// The boards weren't saved, so each canvas has the page it had before. The first in the list is the oldest.
+/// A page of an older Clawban stays somebody else's, or the next start would take it for one of ours.
+fn put_back(home: str, was: Vec<OldPage>) -> bool needs { Keeper, std.sys.Fs, std.sys.Random } {
+    if was.is_empty() { return true }
+    try {
+        let folder: files.Folder = Keeper.folder(home, .Canvases)?
+        for i in 0..was.len() {
+            let old: OldPage = was[was.len() - 1 - i].clone()
+            let .Some(page) = old.page else {
+                folder.remove(old.name)?
+                continue
+            }
+            if old.was_noted { let _ = Keeper.put(home, .Canvases, old.name, page)? } else { folder.save(old.name, page)? }
+        }
+        true
+    } catch { files.Failed { .. } | data.Refused { .. } => false }
 }
 
 /// The boards weren't saved, so nobody needs them. One that can't be removed only takes room.

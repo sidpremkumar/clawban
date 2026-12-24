@@ -55,7 +55,7 @@ priv fn disk(files: Vec<(str, Vec<u8>)>, at: i64 = 0) -> outside.System {
 priv fn read(files: Vec<(str, Vec<u8>)>) -> (Option<data.T3Theme>, Map<str, str>) {
     let system = Shared.new_mutex<outside.System>(disk(files))
     defer Shared.release_mutex<outside.System>(move system)
-    provide { outside.FakeSystem(system) } { (read_theme(theme_places("/h")), stored(DB, ORIGIN, THEME)) }
+    provide { outside.FakeSystem(system) } { (read_theme(theme_places("/h")).theme, stored(DB, ORIGIN, THEME) ?? Map.new()) }
 }
 
 test "Snappy's literals and back references are unpacked, and a broken one isn't" {
@@ -145,29 +145,49 @@ test "broken files give what can be read and never stop the program" {
 priv fn settings(id: str) -> (str, Vec<u8>) { ("$DATA/settings.json", text("{\"defaultTheme\":\"$id\"}")) }
 priv fn made(name: str) -> (str, Vec<u8>) { ("$DATA/themes/dusk.json", text("{\"name\":\"$name\",\"colors\":{\"canvas\":\"#140d24\"}}")) }
 
-/// The follower's looks at a disk that changes: each is what Clawban's settings say, whether it was news, and the id or the names.
+/// What a look gave: whether it was news, then the id and the names, "none" without a sign of T3 Code, or "-" before anything was read.
+priv fn looked(mut f: Follower, system: Shared<std.sync.Mutex<outside.System>>, move files: outside.System, picked: str) -> str {
+    Shared.with_mutex(system) { mut s => s = files }
+    let told = provide { outside.FakeSystem(system) } { f.look(picked) }
+    let page = f.page()
+    let now = if page.t3 is .Some(theme) { "${theme.id ?? ""}${std.text.join([" ${m.name}" for m in theme.made], "")}" } else if page.is_missing { "none" } else { "-" }
+    "$told $now"
+}
+
 test "a change is told once, while T3's theme or one made there is shown" {
     let system = Shared.new_mutex<outside.System>(outside.System {})
     defer Shared.release_mutex<outside.System>(move system)
     let follower = Follower.new(theme_places("/h"))
-    assert !follower.is_missing()
-    let steps: Vec<(str, Vec<(str, Vec<u8>)>, bool, str)> = [
-        (FOLLOWS_T3, [], true, "none"), (FOLLOWS_T3, [], false, "none"), (FOLLOWS_T3, [settings("iris")], true, "iris"), (FOLLOWS_T3, [settings("iris")], false, "iris"),
-        ("classic", [settings("midnight")], false, "iris"), (FOLLOWS_T3, [settings("midnight")], true, "midnight"),
-        // One the user made, which an editor may take away before it writes the new one.
-        (FOLLOWS_T3, [settings("grove"), made("Dusk")], true, "grove Dusk"), ("dusk", [settings("grove"), made("Late dusk")], true, "grove Late dusk"), ("dusk", [settings("grove")], true, "grove"),
-        ("dusk", [settings("grove"), made("Dusk again")], true, "grove Dusk again"),
+    let steps: Vec<(str, Vec<(str, Vec<u8>)>, str)> = [
+        // With Clawban's own look nothing of T3's is read.
+        (CLAWBANS, [settings("iris")], "false -"), (FOLLOWS_T3, [], "true none"), (FOLLOWS_T3, [], "false none"), (FOLLOWS_T3, [settings("iris")], "true iris"), (FOLLOWS_T3, [settings("iris")], "false iris"),
+        ("grove", [settings("midnight")], "false iris"), (CLAWBANS, [settings("midnight")], "false iris"), (FOLLOWS_T3, [settings("midnight")], "true midnight"),
+        // One the user made is drawn on when its file is gone, and only then.
+        (FOLLOWS_T3, [settings("grove"), made("Dusk")], "true grove Dusk"), ("dusk", [settings("grove"), made("Late dusk")], "true grove Late dusk"), ("dusk", [settings("ember")], "true ember Late dusk"),
+        ("dusk", [settings("ember"), made("Dusk again")], "true ember Dusk again"), (FOLLOWS_T3, [settings("dusk")], "true dusk Dusk again"), (FOLLOWS_T3, [settings("midnight")], "true midnight"),
     ]
-    for (picked, files, is_news, want) in steps {
-        Shared.with_mutex(system) { mut s => s = disk(files) }
-        let told = provide { outside.FakeSystem(system) } { follower.look(picked) }
-        let now = if follower.theme() is .Some(theme) { "${theme.id ?? ""}${std.text.join([" ${m.name}" for m in theme.made], "")}" } else { "none" }
-        std.test.assert_eq("$picked $want", "$told $now", "$is_news $want")
-        assert follower.is_missing() == (want == "none")
-    }
-    // Asked to, it reads whatever is shown.
+    for (picked, files, want) in steps { std.test.assert_eq("$picked $want", looked(mut follower, system, disk(files), picked), want) }
+    // With all themes on show it looks whatever is picked.
     Shared.with_mutex(system) { mut s => s = disk([settings("ember")], 1) }
-    assert provide { outside.FakeSystem(system) } { !follower.look("classic") && follower.refresh() && !follower.refresh() }
+    assert provide { outside.FakeSystem(system) } { !follower.look("grove") && follower.refresh("grove") && !follower.refresh("grove") }
+}
+
+test "the last theme stays while a file is gone, half written or can't be read" {
+    let base: Vec<(str, Vec<u8>)> = [("$DATA/environment-id", text("env-123")), ("$DB/000001.log", log(1, [(THEME, .Some("grove"))])), ("$DATA/settings.json", text("{}")), made("Dusk")]
+    let too_large = Vec.filled(MOST_TEXT + 1, 32u8)
+    for (what, bytes) in [("$DATA/environment-id", Option<Vec<u8>>.None), ("$DB/000001.log", .None), ("$DATA/settings.json", .None), ("$DATA/settings.json", .Some([])), ("$DATA/settings.json", .Some(text("{\"defaultTheme\":\"ir"))), ("$DATA/settings.json", .Some(too_large)), ("$DATA/themes/dusk.json", .Some([])), ("$DATA/themes/dusk.json", .Some(text("{\"name\":\"D")))] {
+        let system = Shared.new_mutex<outside.System>(outside.System {})
+        defer Shared.release_mutex<outside.System>(move system)
+        let follower = Follower.new(theme_places("/h"))
+        std.test.assert_eq("$what first", looked(mut follower, system, disk(base), FOLLOWS_T3), "true grove Dusk")
+        let odd: Vec<(str, Vec<u8>)> = [(path.clone(), all.clone()) for (path, all) in base if path != what]
+        if bytes is .Some(all) { odd.push((what.clone(), all.clone())) }
+        std.test.assert_eq("$what odd", looked(mut follower, system, disk(odd, 1), FOLLOWS_T3), "false grove Dusk")
+        // All of it gone, as while T3 Code is replaced by a newer one.
+        std.test.assert_eq("$what none", looked(mut follower, system, disk([]), FOLLOWS_T3), "false grove Dusk")
+        let new: Vec<(str, Vec<u8>)> = [(path.clone(), if path == "$DB/000001.log" { log(1, [(THEME, .Some("ember"))]) } else { all.clone() }) for (path, all) in base]
+        std.test.assert_eq("$what back", looked(mut follower, system, disk(new, 2), FOLLOWS_T3), "true ember Dusk")
+    }
 }
 
 /// A database whose files are merged during the first `moves` readings, and which has files that nobody may read.
@@ -191,7 +211,7 @@ test "a database that moves is read again, and only its data files are ever read
     for (moves, found) in [(0u64, true), (2, true), (3, false)] {
         let seen = Shared.new_mutex<u64>(0)
         defer Shared.release_mutex<u64>(move seen)
-        assert provide { Moving(moves, seen) } { stored(DB, ORIGIN, THEME) }.contains(THEME) == found
+        assert provide { Moving(moves, seen) } { stored(DB, ORIGIN, THEME) }.is_some() == found
     }
 }
 
@@ -205,7 +225,7 @@ test "a file larger than one part is read to its end, and one that is too large 
     let system = Shared.new_mutex<outside.System>(disk([(path.clone(), large.clone())]))
     defer Shared.release_mutex<outside.System>(move system)
     provide { outside.FakeSystem(system) } {
-        assert stored(DB, ORIGIN, THEME).lookup(THEME) == .Some("iris")
+        assert (stored(DB, ORIGIN, THEME) ?? Map.new()).lookup(THEME) == .Some("iris")
         assert whole(path, DB, large.len()) == .Some(large.clone()) && whole(path, DB, large.len() - 1).is_none() && whole("$DB/gone", DB, 9).is_none()
     }
 }

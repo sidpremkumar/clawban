@@ -1,13 +1,13 @@
 namespace shell
 
 @derive(Copy, Eq)
-priv enum Side { Left, Right }
+enum Side { Left, Right }
 
 @derive(Copy)
-priv enum Wrote { In { win: Side, ends: bool }, Key { key: ui.KeyIn, down: bool }, Send, To { at: ui.Id } }
+enum Wrote { In { win: Side, ends: bool }, Key { key: ui.KeyIn, down: bool }, Send, To { at: ui.Id } }
 
 /// Two windows with a box each. Writing moves the keyboard to the box's window, and Escape ends that window.
-priv struct Desk { theme: kit.Theme, open: Vec<Side> = [.Left, .Right], heard: Vec<Side> = [], keys: Vec<(ui.KeyIn, bool)> = [], has_field: bool = false, has_secret: bool = false, sent_after: Vec<u64> = [], prepared: u64 = 0 }
+struct Desk { theme: kit.Theme, open: Vec<Side> = [.Left, .Right], heard: Vec<Side> = [], keys: Vec<(ui.KeyIn, bool)> = [], has_field: bool = false, has_secret: bool = false, sent_after: Vec<u64> = [], prepared: u64 = 0 }
 
 impl App<Side, Wrote> for Desk {
     fn theme(a: Self) -> view kit.Theme { a.theme }
@@ -36,7 +36,7 @@ impl App<Side, Wrote> for Desk {
     fn typed(_a: Self, win: Side, _slot: u32, move heard: kit.composer.Heard) -> Option<Wrote> { .Some(.In { win, ends: heard is .Escape }) }
 }
 
-priv fn Loop.outline(mut l: Loop<Desk, Side, Wrote>, i: u64) {
+fn Loop.outline(mut l: Loop<Desk, Side, Wrote>, i: u64) {
     l.seat.win = .Some(l.panes[i].win)
     let _ = l.panes[i].scene.step_outline(l.seat, mut l.panes[i].shell, ui.OutlineText {})
 }
@@ -44,7 +44,7 @@ priv fn Loop.outline(mut l: Loop<Desk, Side, Wrote>, i: u64) {
 priv fn write_id() -> ui.Id { ui.key("page").child("write") }
 priv fn next_id() -> ui.Id { ui.key("page").child("next") }
 
-priv fn desk() -> Loop<Desk, Side, Wrote> {
+fn desk() -> Loop<Desk, Side, Wrote> {
     let l = Loop<Desk, Side, Wrote> { live: std.ffi.CFn.null<ui.LiveEventCAbi>(), bar: Menu.new<Wrote>(), seat: Seat { app: Desk { theme: kit.Theme.new(.Dark) }, win: .None } }
     for win in [Side.Left, Side.Right] {
         l.panes.push(Pane { win, title: "", shell: ui.Window.headless(.Dark), scene: ui.Scene.open<Wrote>(32, 300.0, 200.0) })
@@ -62,10 +62,14 @@ test "what is done in a box goes to the window it is in, and to none once that h
         l.hear_box(.Right, 1, .Escape)
         // The window is only marked at the next `refresh`, but the app doesn't list it any more. A picture for it is no use.
         l.hear_box(.Right, 1, .Return)
-        let pasted = keep_picture(read_text({ mut b => Composers.folder(mut b) }), "png") ?? ""
+        let pasted = keep_picture(pasted_folder(), "png") ?? ""
         assert std.sys.Fs.exists(pasted)?
         l.hear_box(.Right, 1, .PastePicture { path: pasted.clone() })
         assert !std.sys.Fs.exists(pasted)?
+        let dropped = std.path.join(pasted_folder(), "drop")
+        files.Folder.open(dropped)?.save("mail.eml", "x")?
+        l.hear_box(.Right, 1, .Written { drop: 1, paths: ["$dropped/mail.eml"] })
+        assert !std.sys.Fs.exists(dropped)?
         l.hear_box(.Left, 1, .Return)
         assert l.seat.app.heard == [.Right, .Right, .Left]
     }
@@ -123,7 +127,7 @@ test "Tab in the same turn as Focus goes on from the box" {
 }
 
 /// One key's event.
-priv fn one_key(kind: u32, mods: u32, a: i32) -> Vec<ui.engine.HostEvent> { [ui.engine.HostEvent { kind, mods, a, b: 0, t_ns: 0 }] }
+fn one_key(kind: u32, mods: u32, a: i32) -> Vec<ui.engine.HostEvent> { [ui.engine.HostEvent { kind, mods, a, b: 0, t_ns: 0 }] }
 
 test "Return and Space that are held down press a button once, and a field gets its spaces" {
     provide { ui.WindowHost, Native, Composers, files.Fake } {

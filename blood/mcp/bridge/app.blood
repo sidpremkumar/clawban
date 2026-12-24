@@ -4,9 +4,10 @@ namespace mcp.bridge
 /// Runs `/usr/bin/open` with what [[opening]] gave.
 shareable service Opens { fn open(args: [str]) -> bool; }
 
-/// How long it waits, in milliseconds. The server gives up on the engine sooner than the bridge gives up on the server.
+/// How long it waits, in milliseconds. Many an agent's program gives up on a tool after a minute and tells the agent only that it failed,
+/// so a call is answered before that, with looking for the server included. One that waits as long as it takes has [[LONG]].
 @derive(Copy) struct Patience {
-    health: u64 = 2_000, list: u64 = 15_000, call: u64 = 350_000
+    health: u64 = 2_000, list: u64 = 15_000, call: u64 = 50_000
     /// Between two looks for a server that is starting, and how often it looks. After `alone` of them the app is opened, if there was
     /// a server until now: then the engine is most likely starting anew.
     look: u64 = 400, looks: u64 = 30, alone: u64 = 10
@@ -14,15 +15,23 @@ shareable service Opens { fn open(args: [str]) -> bool; }
     token: u64 = 300, tokens: u64 = 6
 }
 
+/// The server gives up on the engine sooner than that.
+const LONG: u64 = 350_000
+
 bundle World = { Net, Opens, std.sys.Fs, std.sys.Random, outside.Hashes }
 
 struct App { finder: Finder, patience: Patience, known: Option<Server> = .None }
 
 const REJECTED: str = "Clawban returned HTTP 401: Scoped Clawban token was rejected; refusing fallback to mcp.json."
 
+/// The server does what it was asked also when nobody waits for its answer any more.
+const TAKES_LONG: str = "Clawban hasn't finished this yet, and goes on with it. This isn't its result, which won't be sent. Don't ask for the same again: it could be done twice. Do something else, then look whether it is done: clawban_board_status, clawban_get_board and clawban_read_agent show it. If it still isn't after a few minutes, tell the user."
+/// A question to a captain or a mission's mate waits for what they say, and no board shows that.
+const TAKES_LONG_TO_SAY: str = "No answer yet. The question is delivered or on its way, and won't be taken back. Don't ask it again. The answer won't be sent to you: it will be in the chat of the captain or mate you asked, in Clawban. Tell the user that, and carry on without it."
+
 /// The body of the server's answer. With `body` it does something, so it is sent anew only when the server surely didn't get it.
 fn App.ask(mut a: App, path: str, body: Option<str>, ms: u64) -> str needs { World } fails { Trouble } {
-    let before: Option<Server> = a.known.clone()
+    let (before, end): (Option<Server>, u64) = (a.known.clone(), std.sys.Clock.now() + ms * MS)
     a.known = .None
     if before is .Some(address) {
         let reply: Reply = a.tried(address, path, body, ms)
@@ -34,7 +43,8 @@ fn App.ask(mut a: App, path: str, body: Option<str>, ms: u64) -> str needs { Wor
     }
     let address: Server = a.connect(before.is_some())?
     a.known = .Some(address.clone())
-    said(a.tried(address, path, body, ms), body.is_some())?
+    // Looking for it took some of the time.
+    said(a.tried(address, path, body, std.num.max<u64>(end.saturating_sub(std.sys.Clock.now()) / MS, a.patience.health)), body.is_some())?
 }
 
 priv fn said(reply: Reply, acts: bool) -> str fails { Trouble } {
@@ -45,6 +55,7 @@ priv fn said(reply: Reply, acts: bool) -> str fails { Trouble } {
             fail no("Clawban returned HTTP $status: $why")
         }
         .Unheard => fail no("Clawban's server can't be reached. Nothing was done. Open Clawban, then try again.")
+        .Late if acts => fail Trouble { why: TAKES_LONG, goes_on: true }
         .Cut | .Late => fail no(if acts { "Lost Clawban before it answered. What was asked may have been done, so check before trying again." } else { "Clawban didn't answer. Try again." })
     }
 }

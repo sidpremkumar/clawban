@@ -46,11 +46,11 @@ fn start_card(card: base.Id<base.of.Card>, how: data.Start, by_user: bool) -> Re
     let came: Result<Ready, outside.Failed> = begin_with(card, how, by_user)?
     let ready: Ready = match came {
         .Ok(ready) => ready
-        .Err(why) => return not_started(card, why)?
+        .Err(why) => return not_started(card, how, why)?
     }
     let agent: data.Agent = match (try start(ready.launch, ready.allowed)) {
         .Ok(agent) => agent
-        .Err(why) => return not_started(card, why)?
+        .Err(why) => return not_started(card, how, why)?
     }
     let was: Option<base.TextId<base.of.Thread>> = if ready.was is .Some(old) { .Some(old.thread_id.clone()) } else { .None }
     let what: data.Noticed = .Started { card, was, agent: agent.clone(), waits_for_title: ready.launch.title.is_empty(), by_user, worktree: ready.launch.worktree != .None }
@@ -71,7 +71,8 @@ fn start_card(card: base.Id<base.of.Card>, how: data.Start, by_user: bool) -> Re
     if ready.was is .Some(old) && old.rex.is_some() { leave_after(old.thread_id, old.rex) } else { .Ok(()) }
 }
 
-priv fn not_started(card: base.Id<base.of.Card>, why: outside.Failed) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
+priv fn not_started(card: base.Id<base.of.Card>, how: data.Start, came: outside.Failed) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
+    let why: outside.Failed = if has_files(how) { outside.Failed { why: "${came.why} The card doesn't have what you attached, so send that again in the agent's chat.", ..came.clone() } } else { came.clone() }
     tell(.StartFailed { card, why: safely(why) })?
     Chairs.card_ended(card)
     .Err(why.clone())

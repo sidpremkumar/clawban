@@ -66,6 +66,18 @@ test "a chat says that it opens until its first page came, and shows no other ch
     }
 }
 
+test "the window asks the engine for the chat on show, and has what the agent wrote" {
+    let r = rig()
+    r.page(boards(2))
+    r.board(1)
+    assert r.a.window.reads.contains(.Chat { thread: chat_of("captain-1"), most: 100, before: .None }) && !r.says("The beds are dug.")
+    r.chat(1, [data.ChatItem { body: .Words, by: .Agent, id: "m1", text: "The beds are dug." }])
+    assert r.says("The beds are dug.")
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    r.board(2)
+    assert r.a.window.reads.contains(.Chat { thread: chat_of("captain-2"), most: 100, before: .None }) && !r.says("The beds are dug.")
+}
+
 test "a message whose answer was lost is sent by nobody again, and one that surely wasn't sent is in the box" {
     // The engine is gone, or it waited too long for the agent's app.
     for (may_have_acted, gone) in [(true, true), (false, true), (true, false), (false, false)] {

@@ -74,7 +74,7 @@ priv fn Rig.tab(mut r: Rig, filter: screens.pick.Filter) {
 priv fn Rig.says(r: Rig, words: str) -> bool { hands.says(r.w).contains(hands.spoken(words)) }
 priv fn Rig.numbers(r: Rig) -> str { std.text.join(["${(data.pull_parts(url) ?? ("", 0)).1}" for url in r.a.s.urls], " ") }
 fn wished(mut outs: Vec<Wish>) -> str {
-    std.text.join([match one { .Pull(url) => "pull $url", .Web(url) => "web $url", .Linear(url) => "linear $url", .Copy(text) => "copy $text", .Card(card) => if card == id(4) { "card 4" } else { "card" }, .Do { n, .. } => "do $n", .Box { slot, .. } => "box $slot" } for one in std.mem.replace(mut outs, [])], "; ")
+    std.text.join([match one { .Pull(url) => "pull $url", .Web(url) => "web $url", .Linear(url) => "linear $url", .Copy(text) => "copy $text", .Mention(words) => "mention $words", .Again(_) => "again", .Anew(_) => "anew", .Card(card) => if card == id(4) { "card 4" } else { "card" }, .Do { n, .. } => "do $n", .Box { slot, .. } => "box $slot" } for one in std.mem.replace(mut outs, [])], "; ")
 }
 priv fn Rig.outs(mut r: Rig) -> str { wished(mut r.a.s.outs) }
 
@@ -180,7 +180,7 @@ test "review opens the only one, or lets the user choose among those that are op
     r.type_in("trip")
     assert r.a.s.found.len() == 2
     r.press("Open all 2")
-    std.test.assert_eq("wishes", r.outs(), "pull ${address(37)}; pull ${address(38)}")
+    std.test.assert_eq("wishes", r.outs(), "web ${address(37)}; web ${address(38)}")
     assert !r.says("Review which PR?")
     r.press("Review")
     assert r.a.s.found.len() == 7
@@ -249,4 +249,90 @@ test "it says that it reads, why it can't, and that there are none, and keeps wh
 test "a time is written as a clock has it" {
     let at = base.Moment.parse("2026-03-01T00:05:00Z") ?? base.Moment { ms: 0 }
     for (hours, says) in [(0i64, "12:05 AM"), (-8, "4:05 PM"), (12, "12:05 PM"), (9, "9:05 AM")] { std.test.assert_eq("clock", clock(at, hours * 60), says) }
+}
+
+test "Refresh asks GitHub once until it answered, also where the list couldn't be read" {
+    let r = open()
+    r.press("Refresh from GitHub")
+    assert r.outs() == "anew" && r.says("Reading pull requests") && r.a.s.lines.len() == 9
+    tell_list(mut r, .Refresh)
+    assert r.outs() == ""
+    r.take(page([garden()], harbour()))
+    r.press("Refresh from GitHub")
+    assert r.outs() == "anew"
+    let silent = bare()
+    for _ in 0..2u64 {
+        silent.a.s.refused("GitHub can't be reached.")
+        silent.settle()
+        silent.press("Try Again")
+        assert silent.outs() == "anew"
+        tell_list(mut silent, .Refresh)
+        assert silent.outs() == "" && silent.says("GitHub can't be reached.")
+    }
+    silent.take(page([garden()], []))
+    assert !silent.says("GitHub can't be reached.") && !silent.a.s.lines.is_empty()
+}
+priv fn tell_list(mut r: Rig, move what: ListIn) {
+    let cmds = ui.Cmds.new<ListIn>()
+    r.a.s.on(move what, mut cmds)
+    r.settle()
+}
+
+/// A right click on 42, and then its labels.
+priv fn Rig.to_labels(mut r: Rig) {
+    r.input(.Focus { id: r.a.s.row_id(address(42)) })
+    r.input(.Key { key: .F { n: 10 }, mods: ui.Mods { shift: true } })
+    r.key(.Up)
+    r.key(.Enter)
+}
+priv fn Rig.changes(mut r: Rig) -> Vec<(u64, Vec<str>, Vec<str>)> {
+    let out: Vec<(u64, Vec<str>, Vec<str>)> = []
+    for one in std.mem.replace(mut r.a.s.outs, []) { if one is .Do { n, command: .Pull(.Act { pull, act: .Labels { add, remove } }) } && pull == address(42) { out.push((n, add.clone(), remove.clone())) } }
+    out
+}
+priv fn known_labels() -> Vec<data.Named> { [data.Named { id: "bug", name: "bug" }, data.Named { id: "Docs", name: "Docs" }] }
+
+test "a pull request's labels go on and off with one press each, and only once GitHub answered the last one" {
+    let r = open()
+    assert !r.a.s.reads().contains(.Sources(.PullLabels { pull: address(42) }))
+    r.to_labels()
+    assert r.says("Reading the labels…") && r.a.s.reads().contains(.Sources(.PullLabels { pull: address(42) }))
+    // What comes late for another one isn't its.
+    r.a.s.labels_came(address(37), .Ok([data.Named { id: "x", name: "elsewhere" }]))
+    r.settle()
+    assert r.says("Reading the labels…")
+    r.a.s.labels_came(address(42), .Ok(known_labels()))
+    r.settle()
+    assert !r.a.s.has_label(address(42), "docs") && r.changes().is_empty()
+    r.press("Docs")
+    r.press("bug")
+    let first = r.changes()
+    assert first.len() == 1 && first[0].1 == ["Docs"] && first[0].2.is_empty() && !r.a.s.has_label(address(42), "docs")
+    assert r.a.s.went(first[0].0, .Done) && r.a.s.has_label(address(42), "docs") && r.outs() == "anew"
+    r.settle()
+    r.press("Docs")
+    let second = r.changes()
+    assert second.len() == 1 && second[0].1.is_empty() && second[0].2 == ["Docs"]
+    // In a dry run nothing changes, and the list says why.
+    assert r.a.s.went(second[0].0, .Refused(data.Refused { why: "This is a dry run." })) && r.a.s.has_label(address(42), "docs") && r.outs() == ""
+    r.settle()
+    assert r.says("This is a dry run.")
+    // Once they are closed somebody else has to say it.
+    r.press("bug")
+    r.key(.Escape)
+    assert !r.a.s.went(r.changes()[0].0, .Gone(data.Gone { may_have_acted: true })) && !r.a.s.has_label(address(42), "bug")
+}
+
+test "why the labels can't be read stands where they would be" {
+    let r = open()
+    r.to_labels()
+    r.a.s.labels_came(address(42), .Err("GitHub can't be reached."))
+    r.settle()
+    assert r.says("GitHub can't be reached.")
+    r.key(.Escape)
+    assert r.a.s.over is .Nothing && r.w.focused() == r.a.s.row_id(address(42))
+    r.to_labels()
+    r.a.s.labels_came(address(42), .Ok([]))
+    r.settle()
+    assert r.says("No labels in this repository")
 }

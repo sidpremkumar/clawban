@@ -43,8 +43,8 @@ pub fn Command.takes_long(command: Command) -> bool {
             .ResetLoop { .. } | .Import { .. } => false
         }
         .Crew(what) => match what {
-            .Start { .. } | .Replace { .. } => true
-            .Seat { .. } | .Tell { .. } | .Settle { .. } | .SendAgain { .. } | .FromBefore(_) | .SendInbox { .. } | .Post { .. } | .NotifyUser { .. } => false
+            .Start { .. } | .Replace { .. } | .Review { .. } => true
+            .Reviewing { .. } | .Seat { .. } | .Tell { .. } | .Settle { .. } | .SendAgain { .. } | .FromBefore(_) | .SendInbox { .. } | .AskForCanvas { .. } | .Post { .. } | .NotifyUser { .. } => false
         }
         .Canvas(what) => match what {
             .Draw { .. } => true
@@ -53,7 +53,7 @@ pub fn Command.takes_long(command: Command) -> bool {
         // The user signs in, in the browser, or gives it up. A key is tried first, and put away outside the boards.
         .App(what) => match what {
             .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck | .ConnectT3 | .AddRepo { .. } | .FindSetting { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } => true
-            .Set { .. } | .Look { .. } | .Open { .. } => false
+            .Set { .. } | .Look { .. } | .Open { .. } | .Reread { .. } => false
         }
         // A project in Linear, an icon from the web, or worktrees.
         .Board(what) => what is .Sweep { .. } || what.asks_first()
@@ -141,7 +141,13 @@ pub fn is_web(path: str) -> bool { path.starts_with("https://") }
 @derive(std.Json, Eq) pub enum ReviewEdit {
     Queries(Vec<str>), Pinned(Vec<ReviewPr>), Hidden(Vec<ReviewPr>), HiddenRepos(Vec<str>), CollapsedRepos(Vec<str>)
     RepoOrder(Vec<str>), Selected(Option<ReviewPr>), ShowsOwn(bool), ShowsKanban(bool), ChatHidden(bool)
-    Actions(Option<Vec<ReviewAction>>), ActiveBuddy(Option<base.Id<base.of.Buddy>>), Viewed { pull: str, files: Vec<str> }, Seen { pull: str }
+    Actions(Option<Vec<ReviewAction>>)
+    /// Whose chat is on show, `.None` for the pull request's own. It also unfolds the chat.
+    ActiveBuddy(Option<base.Id<base.of.Buddy>>)
+    /// These two only forget it here: the thread stays in T3 Code. A retired buddy is only out of the lists.
+    DropChat { pull: str }, RemoveBuddy(base.Id<base.of.Buddy>)
+    Retire { buddy: base.Id<base.of.Buddy>, on: bool }, BroughtIn { buddy: base.Id<base.of.Buddy>, pull: str }
+    Viewed { pull: str, files: Vec<str> }, Seen { pull: str }
 }
 
 @derive(std.Json, Eq) pub enum CardCommand {
@@ -209,7 +215,8 @@ pub struct CardDraft {
     Start { card: base.Id<base.of.Card>, how: Start }
     /// A card with an agent at once. `edits` are set on it before that: a `T3` or a `Rex` as its place, else it is its board's, and its
     /// `PrLabels`. The rules take no others. `card` is a new id for it, so that asking twice makes one card; only the app may give it.
-    QuickTask { board: base.Id<base.of.Board>, column: Option<base.Id<base.of.Column>>, ticket: Option<bool>, hands_off: bool, how: Start, @std.Json(omit_empty: true) edits: Vec<CardEdit> = [], @std.Json(omit_empty: true) card: Option<base.Id<base.of.Card>> = .None }
+    /// `pictures` as in `Send`: the agent's first words end with their paths.
+    QuickTask { board: base.Id<base.of.Board>, column: Option<base.Id<base.of.Column>>, ticket: Option<bool>, hands_off: bool, how: Start, @std.Json(omit_empty: true) edits: Vec<CardEdit> = [], @std.Json(omit_empty: true) card: Option<base.Id<base.of.Card>> = .None, @std.Json(omit_empty: true) pictures: Vec<str> = [] }
     /// With `reset_loop` it also goes to the agent of a card whose loop is paused, and lets it go on. The engine reports
     /// that once the message got through. `pictures` are names of the copies of what the user pasted or attached; only the app may send any.
     Send { thread: base.TextId<base.of.Thread>, text: str, deliver: Deliver, reset_loop: bool = false, pictures: Vec<str> = [] }
@@ -281,6 +288,10 @@ pub const INSTRUCTIONS: u32 = 28
     /// With `notes` the engine reports once the message got through, and only then: `Noticed.NoteTold` for each of a mission, and one
     /// `Noticed.Heard` for the others.
     Tell { board: base.Id<base.of.Board>, seat: Seat, card: Option<base.Id<base.of.Card>>, text: str, notes: Vec<Owed> }
+    /// Starts a chat about the pull requests of a review board in T3 Code, or a lost one again. The user's alone. `text` is all it is told.
+    Review { board: base.Id<base.of.Board>, with: ReviewChat, text: str }
+    /// That chat is there. Only the engine says it. `was` is the thread it had when that began: when it has another by now, it is refused.
+    Reviewing { board: base.Id<base.of.Board>, with: ReviewChat, was: Option<base.TextId<base.of.Thread>>, now: Coordinator }
     /// Settles the thread of whoever sits there, or takes it back out. Only `Outcome.next` has it, when a board is completed or reopened.
     Settle { board: base.Id<base.of.Board>, seat: Seat, settled: bool }
     /// Sends the messages of this board again that were given up. The engine does it itself, without the rules.
@@ -289,6 +300,8 @@ pub const INSTRUCTIONS: u32 = 28
     FromBefore(BeforeAct)
     /// Sends the captain what it hasn't finished reviewing in the Inbox, now, though its chat may be busy.
     SendInbox { board: base.Id<base.of.Board> }
+    /// Asks the captain to draw the board's canvas, or to bring the one that is there up to date. The words are the rules' own.
+    AskForCanvas { board: base.Id<base.of.Board> }
     /// Leaves a line on the board where the crew writes to each other.
     Post { board: base.Id<base.of.Board>, mission: Option<base.Id<base.of.Mission>>, to: Option<str>, text: str }
     /// Without a board, a card or a mission a click on it opens nothing. The rules make the title when it is blank.
@@ -297,6 +310,23 @@ pub const INSTRUCTIONS: u32 = 28
         kind: Telling = .Notice
         /// The Inbox item it is about, whose notification goes once somebody settled it. The rules say it.
         item: Option<base.TextId<base.of.InboxItem>> = .None
+    }
+}
+
+/// Whose chat beside a pull request: its own, or a buddy's that goes along from one to the next. `title` is the pull request's.
+@derive(std.Json, Eq) pub enum ReviewChat { Pull { pull: str, title: str }, NewBuddy { emoji: str, name: str }, Buddy(base.Id<base.of.Buddy>) }
+
+/// What names it on its board, also in the maps of `ReviewConfig`. `.None` for the address of anything but a pull request.
+pub fn ReviewChat.key(c: ReviewChat) -> Option<str> {
+    match c { .Pull { pull, .. } => pull_name(pull), .NewBuddy { name, .. } => .Some("new $name"), .Buddy(id) => .Some(id.text()) }
+}
+
+/// Who has that chat now.
+pub fn ReviewConfig.chat(config: ReviewConfig, with: ReviewChat) -> Option<Coordinator> {
+    match with {
+        .Pull { .. } => { let one = config.threads.lookup(with.key()?)?; .Some(one.value) }
+        .NewBuddy { .. } => .None
+        .Buddy(id) => { let one = config.buddies.find({ b => b.value.id == id })?; .Some(one.value.thread.value) }
     }
 }
 
@@ -480,6 +510,10 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
     Look { at: Option<Place>, chat: Option<base.TextId<base.of.Thread>> = .None }
     /// Brings the app to the front there.
     Open { at: Place }
+    /// Refresh. What the engine keeps of lists of pull requests is old from here on, so that the next read asks GitHub; it is still shown until
+    /// then. With a `board` its cards' pull requests are looked at now instead, unless that was just done. While one is being read, or GitHub
+    /// said to wait, nothing more is asked. Only the app sends it.
+    Reread { board: Option<base.Id<base.of.Board>> = .None }
     /// Registers Clawban's tools with an agent's command line, or takes them out.
     Tools { cli: RexCli, on: bool }
     /// Puts Clawban's hook into the settings of a command line, so that its agents in Rex say how they are doing, or takes it out.

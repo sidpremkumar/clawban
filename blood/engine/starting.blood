@@ -100,8 +100,12 @@ fn still_there(link: Option<str>) -> str { "The one that was just started couldn
 /// started, so that one is stopped and its token ends. `why` is what the engine said.
 pub fn sit_down(board: base.Id<base.of.Board>, seat: data.Seat, was: Option<base.TextId<base.of.Thread>>, now: data.Coordinator, handoff: Option<data.HandoffDigest>) -> Result<(), outside.Failed>
     needs { data.Engine, outside.Agents, Passes } fails { data.Gone } {
-    let what: data.Noticed = .Crew { board, seat, was: was.clone(), now: now.clone(), handoff: handoff.clone() }
-    let _ = data.Engine.act(data.Ask { change: "", by: .Clawban, command: .Noticed(what) }) catch {
+    took(.Noticed(.Crew { board, seat, was: was.clone(), now: now.clone(), handoff: handoff.clone() }), now)?
+}
+
+/// The same for whatever says to the engine who is there now.
+fn took(what: data.Command, now: data.Coordinator) -> Result<(), outside.Failed> needs { data.Engine, outside.Agents, Passes } fails { data.Gone } {
+    let _ = data.Engine.act(data.Ask { change: "", by: .Clawban, command: what.clone() }) catch {
         data.Refused { why, .. } => {
             let is_stopped: bool = (try outside.Agents.act(now.thread_id, .Settle(true), false)).is_ok()
             if now.rex is .Some(pane) { Passes.revoke(pane.value.agent_id) }

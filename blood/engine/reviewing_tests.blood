@@ -1,0 +1,178 @@
+/// A chat beside a pull request, with the engine itself and the real rules, and nothing real outside.
+namespace engine
+
+const EIGHT: str = "https://github.com/acme/garden/pull/8"
+const BUDDY: base.Id<base.of.Buddy> = base.Id<base.of.Buddy> { uuid: std.Uuid { hi: 7, lo: 1 } }
+const OF_SEVEN: data.ReviewChat = data.ReviewChat.Pull { pull: "https://github.com/acme/garden/pull/7", title: "Mend the gate" }
+const MOSS: data.ReviewChat = data.ReviewChat.NewBuddy { emoji: "🌱", name: "Moss" }
+
+/// A review board with a project in T3 Code, whose list has number 7.
+fn reviews(name: str) -> Owner needs { Rules, Saves } fails { files.Failed, std.json.Bad, data.Refused } {
+    let o: Owner = opened(name)?
+    in_t3(mut o)
+    if o.boards.value.boards[0].value.review.is_none() { o.boards.value.boards[0].value.review = .Some(json.keep(data.ReviewConfig {})) }
+    o.lists.push(Listed { what: .Pulls(HOME), wants: Needed {}, at: AT, page: data.PullsPage { rest: [pull_row(pull_at(7))] } })
+    o
+}
+fn review(o: Owner) -> data.ReviewConfig { o.review_of(HOME) ?? data.ReviewConfig {} }
+fn wants_chat(change: str, with: data.ReviewChat, by: data.Caller = .User) -> data.Ask { data.Ask { change: change.clone(), by, command: .Crew(.Review { board: HOME, with: with.clone(), text: "Look at it." }) } }
+fn chat_command(with: data.ReviewChat) -> data.Command { wants_chat("a", with).command }
+fn talker(thread: str) -> data.Coordinator { data.Coordinator { started_at: AT, thread_id: text_id(thread) } }
+/// Number 7 has the chat `old`, and so has a buddy.
+fn has_old(mut o: Owner) {
+    let config: data.ReviewConfig = review(o)
+    config.threads.insert("acme/garden#7", json.keep(talker("old")))
+    config.buddies = [json.keep(data.ReviewBuddy { created_at: AT, emoji: "🦉", id: BUDDY, name: "Owl", thread: json.keep(talker("old")) })]
+    o.boards.value.boards[0].value.review = .Some(json.keep(config))
+}
+
+/// What was asked outside, what failed, and what the engine has after it.
+struct Talked { asked: Vec<str>, failed: Vec<outside.Failed>, review: data.ReviewConfig, chats: u64, underway: u64 }
+
+/// Does it with a T3 that starts the thread `new`.
+fn talks(move o: Owner, after: Vec<Errand>, move known: outside.Known, meanwhile: Meanwhile = .Nothing) -> Talked needs { Rules, Saves } fails { data.Gone } {
+    known.started = [data.Agent { runtime: .Some(.T3), started_at: AT, status: .Running, thread_id: text_id("new") }]
+    let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(move known)
+    defer Shared.release_mutex<outside.Known>(move state)
+    let owner: Shared<std.sync.Mutex<Owner>> = Shared.new_mutex<Owner>(move o)
+    defer Shared.release_mutex<Owner>(move owner)
+    provide { Its(owner), ItsChairs(owner, meanwhile), outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), Passed(state), Shows(state), Offline, NoPocket, Ends(state), Notes(state) } {
+        let went: Vec<(u64, outside.Failed)> = carry_out(after)?
+        Shared.with_mutex(owner) { mut now => Talked { asked: Shared.with_mutex(state) { mut k => k.asked.clone() }, failed: went.map({ f => f.1.clone() }), review: review(now), chats: now.chats.len(), underway: underway(now.boards).len() } }
+    }
+}
+priv fn starts_in(asked: Vec<str>) -> u64 { asked.count { line => line.starts_with("agents.start") } }
+
+test "one press starts one chat, however often it comes, and the chat has its thread once it is there" {
+    for with in [OF_SEVEN, MOSS] {
+        provide { Real } {
+            let o: Owner = reviews("one")?
+            // Another press while it starts, in the same batch or later, is told so and starts nothing.
+            let Done { answers, after } = o.act_all([wants_chat("a", with), wants_chat("b", with)], AT)
+            assert after.len() == 1 && after[0].by_user && after[0].change == "a" && answers[0].is_ok()
+            assert answers[1] is .Ok(said) && said.notes == ["That chat is being started already."]
+            assert o.act_all([wants_chat("c", with)], AT).after.is_empty() && o.act_all([wants_chat("a", with)], AT).after.is_empty()
+            // It is in the file before anything is done outside.
+            assert underway(opened("two")?.boards).len() == 1
+            let came: Talked = talks(move o, after, outside.Known {})?
+            assert came.failed.is_empty() && starts_in(came.asked) == 1 && came.chats == 0 && came.underway == 0
+            if with is .Pull { .. } { assert came.review.threads.lookup("acme/garden#7") is .Some(one) && one.value.thread_id == text_id("new") && came.review.buddies.is_empty() } else {
+                assert came.review.threads.is_empty() && came.review.buddies.len() == 1 && came.review.buddies[0].value.name == "Moss" && came.review.active_buddy == .Some(came.review.buddies[0].value.id)
+            }
+            // The next engine knows the press, and that it was done.
+            let next: Owner = reviews("three")?
+            assert next.act_all([wants_chat("a", with)], AT).after.is_empty() && underway(next.boards).is_empty()
+        }
+    }
+}
+
+test "after an engine that ended while a chat was starting nothing starts by itself, and the user is told once to look" {
+    for is_there in [false, true] {
+        provide { Real } {
+            let o: Owner = reviews("one")?
+            assert o.act_all([wants_chat("a", OF_SEVEN)], AT).after.len() == 1
+            let next: Owner = reviews("two")?
+            if is_there { has_old(mut next) }
+            assert next.say_left(AT).is_empty() && underway(next.boards).is_empty() && next.chats.is_empty()
+            assert next.undone.map({ t => t.text.clone() }) == (if is_there { [] } else { [CHAT_LEFT.clone()] })
+            assert next.act_all([wants_chat("a", OF_SEVEN)], AT).after.is_empty()
+            let last: Owner = reviews("three")?
+            assert last.say_left(AT).is_empty() && last.undone.is_empty()
+            // Whoever has looked may press again.
+            assert last.act_all([wants_chat("b", OF_SEVEN)], AT).after.len() == 1
+        }
+    }
+}
+
+test "a lost chat starts again only when T3 itself says that its thread is gone" {
+    let lives: data.Agent = data.Agent { started_at: AT, status: .Idle, thread_id: text_id("old") }
+    let dark: outside.Failed = outside.Failed { fault: .TimedOut, why: "T3 said nothing." }
+    let cases: Vec<(str, outside.Known, bool)> = [
+        ("still there", outside.Known { agents: [lives] }, false), ("can't say", outside.Known { fails: [("agents.sees old", dark.clone())] }, false)
+        ("can't say", outside.Known { fails: [("agents.look", dark)] }, false), ("", outside.Known {}, true)
+    ]
+    for (says, known, is_new) in cases {
+        for with in [OF_SEVEN, data.ReviewChat.Buddy(BUDDY)] {
+            provide { Real } {
+                let o: Owner = reviews("one")?
+                has_old(mut o)
+                let after: Vec<Errand> = o.act_all([wants_chat("a", with)], AT).after
+                let came: Talked = talks(move o, after, known.clone())?
+                assert starts_in(came.asked) == (if is_new { 1 } else { 0 }) && came.chats == 0 && came.underway == 0
+                assert if is_new { came.failed.is_empty() } else { came.failed.len() == 1 && came.failed[0].why.contains(says) && came.failed[0].fault != .TimedOut }
+                let thread: str = if with is .Pull { .. } { if came.review.threads.lookup("acme/garden#7") is .Some(one) { one.value.thread_id.text } else { "" } } else { came.review.buddies[0].value.thread.value.thread_id.text.clone() }
+                std.test.assert_eq("thread", thread, if is_new { "new" } else { "old" })
+                assert came.review.buddies.len() == 1
+            }
+        }
+    }
+}
+
+test "only the user starts a chat, and only the engine says that one is there" {
+    let board = HOME
+    let mission = MISSION
+    let starts: data.Command = wants_chat("", OF_SEVEN).command
+    let came: data.Command = .Crew(.Reviewing { board, with: OF_SEVEN, was: .None, now: talker("t") })
+    for by in [data.Caller.User, .Agent, .Captain { board }, .MissionMate { board, mission }, .Minion { board }, .CardAgent { board, card: FIRST }, .Clawban] {
+        for command in [starts.clone(), came.clone()] {
+            provide { Real } {
+                let o: Owner = reviews("one")?
+                let before: json.Kept<data.Workspace> = o.boards.clone()
+                let Done { answers, after } = o.act_all([data.Ask { change: "a", by, command: command.clone() }], AT)
+                let may: bool = by == (if command == starts { data.Caller.User } else { data.Caller.Clawban })
+                assert answers[0].is_ok() == may
+                if !may { assert after.is_empty() && o.boards == before && o.chats.is_empty() && !std.sys.Fs.exists("$FOLDER/$FILE")? }
+            }
+        }
+        assert !starts.has_tool() && !came.has_tool()
+    }
+    assert !data.Call.Act(data.Ask { change: "a", by: .User, command: came }).may_come_from(.Some(.App)) && data.Call.Act(data.Ask { change: "a", by: .User, command: starts }).may_come_from(.Some(.App))
+}
+
+test "a dry run starts no chat, keeps none, and says so to whoever pressed" {
+    for with in [OF_SEVEN, MOSS] {
+        provide { Real } {
+            let o: Owner = reviews("one")?
+            let after: Vec<Errand> = o.act_all([wants_chat("a", with)], AT).after
+            let came: Talked = talks(move o, after, failing("agents.start", .DryRun))?
+            assert came.review == data.ReviewConfig {} && came.chats == 0 && came.underway == 0 && came.failed.len() == 1 && came.failed[0].fault == .DryRun
+            assert came.asked.any({ line => line.starts_with("lates.over a ") && line.contains("so nobody was started.") }) && !came.asked.any({ line => line.starts_with("agents.act") })
+        }
+    }
+}
+
+test "a chat is only about the board's repositories, and has a captain's model, a title and nothing but the user's words" {
+    provide { Real } {
+        let o: Owner = reviews("one")?
+        o.settings.value.t3.value.models.value.captain = .Some(json.keep(data.T3Model { provider: "p", model: "deep" }))
+        for (with, title) in [(OF_SEVEN, "[🔍 review] Mend the gate (garden#7)"), (MOSS, "[🌱 Moss] review buddy")] {
+            let .Free { launch, was, handoff, .. } = o.chair(chat_command(with), AT)? else { assert false; return }
+            assert launch.title == title && launch.prompt == "Look at it." && launch.works_in is .T3 { project, provider } && project.text == "p" && provider == .Some("p") && launch.model == .Some("deep") && launch.options.is_empty()
+            assert launch.base_branch == "" && launch.branch.is_none() && launch.worktree is .None && was.is_none() && handoff.is_none()
+        }
+        // Number 8 is of the same repository, and isn't in the list any more.
+        assert (try o.chair(chat_command(.Pull { pull: EIGHT.clone(), title: "Old" }), AT)).is_ok()
+        let other: data.ReviewChat = .Pull { pull: "https://github.com/acme/fence/pull/1", title: "Other" }
+        assert (try o.chair(chat_command(other), AT)) is .Err(why) && why.why.starts_with("No pull request of that repository")
+        let config: data.ReviewConfig = review(o)
+        config.pinned = [json.keep(data.ReviewPr { number: 9, repo: "Acme/Fence" })]
+        o.boards.value.boards[0].value.review = .Some(json.keep(config))
+        assert (try o.chair(chat_command(other), AT)).is_ok()
+    }
+}
+
+test "a chat that nobody takes any more is stopped, and a failed start may be pressed again" {
+    provide { Real } {
+        let o: Owner = reviews("one")?
+        let after: Vec<Errand> = o.act_all([wants_chat("a", MOSS)], AT).after
+        // The board stopped being a review board while the thread started.
+        let came: Talked = talks(move o, after, outside.Known {}, .Unreviewed)?
+        assert starts_in(came.asked) == 1 && came.asked.any({ line => line.starts_with("agents.act new {\"Settle\"") }) && came.failed.len() == 1 && came.chats == 0
+        let again: Owner = reviews("two")?
+        let next: Vec<Errand> = again.act_all([wants_chat("b", MOSS)], AT).after
+        let failed: Talked = talks(move again, next, failing("agents.start", .Unreachable))?
+        assert failed.failed.len() == 1 && failed.underway == 0 && failed.chats == 0
+        let last: Owner = reviews("three")?
+        assert last.act_all([wants_chat("c", MOSS)], AT).after.len() == 1
+    }
+}

@@ -1,0 +1,37 @@
+/// The theme everything is drawn in: the one in the settings, or T3 Code's, which the engine reads from its files.
+namespace mac
+
+/// How long T3 Code's theme is good. Each look lists four folders, and only after a change there all of T3's storage is read again.
+priv const THEME_MS: i64 = 5_000
+
+@derive(Copy) struct Looks {
+    /// A look was asked for, and the time until the next one runs.
+    rests: bool = false
+    asked: Option<u64> = .None
+}
+
+/// Whether T3's files can say anything about what is on screen now.
+fn Window.follows_t3(w: Window) -> bool { w.is_open && w.is_seen && w.stand is .There && (w.prefs.is_open() || screens.theme.is_t3s(w.cards.look.theme)) }
+
+/// After each message. While nobody sees a theme of T3's it asks nothing, and no time runs.
+fn Window.follow_theme(mut w: Window, mut cmds: ui.Cmds<Msg>) {
+    if w.themes.rests || !w.follows_t3() { return }
+    w.themes.rests = true
+    w.count += 1
+    w.themes.asked = .Some(w.count)
+    w.orders.push(.Fresh { n: w.count, read: .Theme { picks: w.prefs.is_open() } })
+    cmds.after(std.time.millis(THEME_MS), .Theme)
+}
+
+/// What the engine read. When it can't say, everything stays as it looks.
+fn Mac.theme_came(mut a: Mac, what: Came) {
+    let .Fresh { n, it } = what else { return }
+    if a.window.themes.asked != .Some(n) { return }
+    a.window.themes.asked = .None
+    let .Ok(held) = it else { return }
+    let .Own(.Theme(page)) = held.page else { return }
+    let known = screens.theme.Known { t3: page.t3.clone(), is_missing: page.is_missing }
+    if a.window.prefs.known == known { return }
+    a.window.prefs.known = move known
+    a.set_theme()
+}

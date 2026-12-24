@@ -7,8 +7,6 @@ priv const NAMES: f32 = 52.0
 priv const MENU: f32 = 340.0
 priv const OFFERS: f32 = 200.0
 const BAD_SLUG: str = "Invalid model slug. Allowed: letters, digits, ., _, :, /, - (max 80 chars)."
-const NO_PICTURES: str = "A picture can't go with a new session yet. Send it once the agent has started."
-const NO_FILES: str = "Files can't go with a new session yet. Attach them once the agent has started."
 priv const NO_T3: str = "T3 Code's CLI isn't installed (~/.t3/bin/t3). Open T3 Code once to install it."
 priv const NO_PROJECTS: str = "No T3 Code projects found. Add the repo in T3 Code first."
 
@@ -52,6 +50,11 @@ priv fn draw_part(mut v: ui.View<In>, s: Session, part: Part, t: kit.Theme) {
         .Prompt => {
             s.draft.draw_plain("prompt", s.slot, 4, t, mut v, In.Focus)
             s.offers.draw("offers", t.scaled(OFFERS), t, mut v) { move what => In.Offer { what: move what } }
+            s.draft.draw_attached("attached", std.num.min(t.scaled(WIDE), v.vp().w) - 32.0, t, mut v, { what => In.TakeOut { what } })
+            v.row("with", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                kit.icon_button(mut v, "attach", "Attach files", "paperclip", kit.ButtonLook { tip: "Attach files. They can be dropped or pasted here too." }, t, .Attach)
+                if !s.draft.is_ready() { v.text("coming", s.draft.coming_line("Starts"), t.words(mut v, .Meta, .TextDim)) }
+            }
             draw_alike(mut v, s, t)
         }
         .Place => draw_place(mut v, s, t)

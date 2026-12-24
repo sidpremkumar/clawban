@@ -85,3 +85,36 @@ test "only the app says what the user looks at, only the MCP server reads it ove
         assert b.server.owner.read(.Looking)? == .Looking { at: .None, board: .None, chat: .None, since: .None }
     }
 }
+
+test "an agent has the app show a place, and hears it when Clawban isn't open or nothing really happens" {
+    provide { std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
+        let agent: std.os.Fd = b.joined(at.listener, .Some(.Server))?
+        defer std.sys.Net.close_quiet(move agent)
+        let _ = b.ask(at.listener, agent, .Hello { build: "7" })?
+        let what: data.Call = .Act(data.Ask { change: "a", by: .Captain { board: HOME }, command: .App(.Open { at: .Card(FIRST) }) })
+        assert is_refused(b.ask(at.listener, agent, what.clone())?, "Clawban isn't open on this Mac, so it showed nothing.")
+        let app: std.os.Fd = b.joined(at.listener, .Some(.App))?
+        defer std.sys.Net.close_quiet(move app)
+        let _ = b.ask(at.listener, app, .Hello { build: "7" })?
+        let before: u64 = b.server.owner.last()
+        b.server.owner.is_dry_run = true
+        assert b.ask(at.listener, agent, what.clone())? is .Did(answer) && answer.dry_run == .Some(true) && b.server.owner.last() == before
+        b.server.owner.is_dry_run = false
+        assert b.ask(at.listener, agent, what.clone())? is .Did(answer) && answer.dry_run.is_none()
+        assert b.ask(at.listener, app, .News { engine: "one", after: before, wait_ms: 0 })? is .News(news) && news.events == [data.Event.Wished { number: 1, wish: .ComeForward(.Card(FIRST)) }]
+        // Whoever asks next, within half a minute it comes no second time.
+        let last: u64 = b.server.owner.last()
+        for by in [data.Caller.Captain { board: HOME }, .Agent] {
+            let again: data.Call = .Act(data.Ask { change: "b", by, command: .App(.Open { at: .Board(HOME) }) })
+            assert is_refused(b.ask(at.listener, agent, again)?, "Clawban was just opened for the user, so it wasn't again. Give the user the link instead.") && b.server.owner.last() == last
+        }
+        b.server.led = .Some(std.sys.Clock.now().saturating_sub(LED_NS))
+        assert b.ask(at.listener, agent, what.clone())? is .Did(_) && b.server.owner.last() == last + 1
+        // No other program hears of it, and it is in no file.
+        assert b.ask(at.listener, agent, .News { engine: "one", after: before, wait_ms: 0 })? is .News(others) && others.events.is_empty()
+        assert !std.sys.Fs.exists(at.dir.join(FILE)?)?
+    }
+}

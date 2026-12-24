@@ -14,7 +14,7 @@ priv fn sessions_page(boards: data.Workspace, prompt: str, seen: data.Seen) -> d
     if text.is_empty() { return data.SessionsPage {} }
     let names: Vec<str> = data.issues_in(text)
     let out: data.SessionsPage = data.SessionsPage { ticket: free_issue(boards, names) }
-    if data.pull_parts(text).is_some() && !text.contains(" ") && !text.contains("\n") {
+    if data.is_pull(text) {
         out.like = [data.Like { card: row.clone(), why: .PullRequest } for row in search_page(boards, text, seen).cards]
         return out
     }

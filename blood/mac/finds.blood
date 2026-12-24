@@ -36,18 +36,25 @@ fn Finds.set_bars(mut f: Finds, bars: kit.Bars) {
 
 priv fn finds_at() -> ui.Id { ui.key("mac").child("finds") }
 
-/// Opens the search, or closes the one that is open. Under another sheet it does nothing.
+/// Opens the search, or closes the one that is open. Under another sheet it does nothing. Settings and Getting Started were told to close by
+/// now, and are gone at the end of this message.
 fn Mac.find_agent(mut a: Mac, mut cmds: ui.Cmds<Msg>, words: str = "") {
     if !a.window.finds.search.is_empty() { return a.window.ends_finds() }
-    if a.window.has_sheet() { return }
+    if a.window.making.is_open() || a.window.finds.is_open() || a.window.is_asked() { return }
     a.window.finds.search.push(screens.search.Search.new(finds_at().child("search").child("sheet"), words, a.window.side.now))
     a.to_finds(mut cmds)
 }
 
+/// Whether a sheet of the window's own is open. They make way for each other.
+fn Window.is_own(w: Window) -> bool { w.has_setup() || w.making.is_open() || w.finds.is_open() }
+/// Whether a screen's own sheet lay over the window, whichever that is: it stands alone. Settings close before a command from the menu bar, so
+/// they are left out as they were in that layout.
+fn Window.is_asked(w: Window) -> bool { w.sheets > (if w.has_own { 1 } else { 0 }) }
+
 /// What was pasted where nothing takes it. Only the whole of a pull request's link, or an issue's link or name, is looked for.
 fn Window.pastes(mut w: Window, text: str) {
     let words: str = text.trim().clone()
-    if w.has_sheet() || words.len() > 300 || words.contains(" ") || words.contains("\n") { return }
+    if w.is_own() || w.is_asked() || words.len() > 300 || words.contains(" ") || words.contains("\n") { return }
     if data.pull_parts(words) is .Some(_) || data.issue_named(words) is .Some(_) { w.finds.pasted = .Some(words) }
 }
 

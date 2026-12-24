@@ -55,18 +55,25 @@ test "without a board it is the caller's own, as long as it is there" {
     for by in roles(9) { assert held(w, "get_board", "{}", by).why == "Caller's board no longer exists." }
 }
 
+/// Whether nothing was asked but what is on Garden: no card, chat or page of another board, and no list of the boards.
+fn Did.only_garden(did: Did) -> bool {
+    let garden: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    did.reads.all({ what => what is .Board(id) && id == garden || what is .Missions(at) && at == garden || what is .Cards { board } && board == garden })
+}
+
 test "who is held to a board gets no other one, and doesn't hear what others are called" {
     let w: World = world()
     w.missions = [(HOUSE, a_mission(2, "Roof"))]
     for by in roles(GARDEN) {
         for text in ["Garden", "gard", board_id(GARDEN), "clawban://card/${card_id(12)}"] { assert held(w, "get_board", args("board", text), by).at("name") == "Garden" }
-        for text in [board_id(HOUSE), "clawban://board/${board_id(HOUSE)}", "clawban://card/${card_id(21)}", board_id(9)] {
-            assert held(w, "get_board", args("board", text), by).why == "Access denied: this ${role(by)} caller is scoped to its own board."
+        for text in [board_id(HOUSE), "clawban://board/${board_id(HOUSE)}", "clawban://card/${card_id(21)}", "clawban://card/${card_id(99)}", board_id(9)] {
+            let did: Did = held(w, "get_board", args("board", text), by)
+            assert did.why == "Access denied: this ${role(by)} caller is scoped to its own board." && did.only_garden()
         }
         for text in ["House", "ous", "nope", "clawban://mission/${n<base.of.Mission>(2).text()}"] {
             let did: Did = held(w, "get_board", args("board", text), by)
             assert did.why == "Access denied or board \"$text\" not found in caller's scope."
-            assert did.reads.all({ what => what is .Board(id) && id == n<base.of.Board>(GARDEN) || what is .Missions(id) && id == n<base.of.Board>(GARDEN) })
+            assert did.only_garden()
         }
         // One that isn't held may look at the others.
         assert does(w, "get_board", args("board", "House"), by).at("name") == "House"
@@ -163,4 +170,25 @@ test "a mission is found by id, link or name, and a mate has only its own" {
     assert mission_named(w, on, "", mate) == "Spring" && mission_named(w, on, "spring", mate) == "Spring"
     assert mission_named(w, on, "beds", mate).starts_with("You are the mate for \"Spring\" only; \"Summer beds\" has its own mate")
     assert mission_named(w, on, "", .MissionMate { board: on.id, mission: n<base.of.Mission>(8) }) == "Your mission no longer exists on \"Garden\"."
+}
+
+test "whoever asks for what isn't theirs is refused with a word for the log, and nothing else that is refused has one" {
+    let w: World = world()
+    for by in roles(GARDEN) {
+        assert reason_of(refused(held(w, "get_board", args("board", board_id(HOUSE)), by).why)) == "cross_board"
+        for text in ["House", "nope"] { assert reason_of(refused(held(w, "get_board", args("board", text), by).why)) == "" }
+    }
+    let own: data.Caller = roles(GARDEN)[3]
+    assert reason_of(refused(held(w, "update_card", args("card", card_id(12)), own).why)) == "cross_card"
+    for flag in ["true", "false"] {
+        let did: Did = held(w, "update_card", args("card", card_id(11), ",\"auto_move\":$flag,\"title\":\"x\""), own)
+        assert did.why == AUTO_MOVE && did.asks.is_empty() && reason_of(refused(did.why)) == "card_cannot_toggle_auto_move"
+    }
+    // The captain may, and so may the agent of a thread that the user started.
+    for (by, is_held) in [(roles(GARDEN)[0], true), (own, false)] {
+        assert with_engine(w, a_call("update_card", args("card", card_id(11), ",\"auto_move\":false"), by, is_held)).asks.len() == 1
+    }
+    assert reason_of(refused(MINION_DECIDES)) == "minion_cannot_approve_or_hold"
+    // Such a sentence inside of another one is somebody's text.
+    assert reason_of(refused("$OTHER_CARD and more")) == "" && reason_of(refused("No card \"$OTHER_CARD\" on board \"Garden\".")) == ""
 }

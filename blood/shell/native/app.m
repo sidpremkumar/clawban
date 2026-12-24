@@ -69,6 +69,73 @@ static bool needs_answer(NSEvent *e) {
     return e.type == NSEventTypeKeyDown && ((e.modifierFlags & NSEventModifierFlagCommand) || ![e.window.firstResponder isKindOfClass:NSTextView.class]);
 }
 
+// MARK: Coming forward by itself
+
+// The user may be typing or clicking in another app when an agent has the window come forward, and none of that is meant for it. So from
+// the moment it really has the keyboard no key counts for a while, whatever it would do, and no press for a shorter one. Whoever types on
+// has the keys rest longer, until there was a pause: a held key that repeats is none. macOS may take its time to bring it, or not do so at all. `live` are the keys that went down where they count: a key that was held before stays dead
+// until it is let go. What counts is when a key was pressed, not when it is read.
+enum { KEY_CODES = 128, BUTTONS = 32 };
+static const double KEYS_REST = 1.5, PAUSE = 0.5, PRESSES_REST = 0.5, GIVES_UP = 5;
+static struct { bool on, waits, live[KEY_CODES]; double since, front, typed; uint32_t dead; } g_led;
+
+static double up_for(void) { return NSProcessInfo.processInfo.systemUptime; }
+
+void shell_led(void) {
+    memset(&g_led, 0, sizeof g_led);
+    g_led.on = g_led.waits = true, g_led.since = up_for();
+}
+
+void shell_led_front(void) { g_led.waits = false, g_led.front = up_for(); }
+
+static void look_whether_led(void) {
+    if (!g_led.waits) return;
+    // Then it is the user who brings it.
+    if (up_for() - g_led.since > GIVES_UP) g_led.on = g_led.waits = false;
+    else if (NSApp.isActive && shell_host(NSApp.keyWindow)) shell_led_front();
+}
+
+void shell_lead(void) {
+    shell_led();
+    shell_to_front();
+    look_whether_led();
+}
+
+static bool is_not_meant(NSEvent *e) {
+    look_whether_led();
+    if (!g_led.on) return false;
+    double at = e.timestamp > 0 ? e.timestamp : up_for(), after = at - g_led.front;
+    switch (e.type) {
+        case NSEventTypeKeyDown: {
+            bool *live = &g_led.live[e.keyCode % KEY_CODES];
+            bool rests = g_led.waits || after < KEYS_REST || at - g_led.typed < PAUSE;
+            if (rests) *live = false;
+            else if (!e.isARepeat) *live = true;
+            if (rests && !e.isARepeat) g_led.typed = at;
+            return !*live;
+        }
+        case NSEventTypeKeyUp: {
+            bool was = g_led.live[e.keyCode % KEY_CODES];
+            g_led.live[e.keyCode % KEY_CODES] = false;
+            return !was;
+        }
+        case NSEventTypeLeftMouseDown: case NSEventTypeRightMouseDown: case NSEventTypeOtherMouseDown: {
+            uint32_t button = 1u << (e.buttonNumber % BUTTONS);
+            bool dead = g_led.waits || after < PRESSES_REST;
+            g_led.dead = dead ? g_led.dead | button : g_led.dead & ~button;
+            return dead;
+        }
+        case NSEventTypeLeftMouseDragged: case NSEventTypeRightMouseDragged: case NSEventTypeOtherMouseDragged:
+            return g_led.dead & 1u << (e.buttonNumber % BUTTONS);
+        case NSEventTypeLeftMouseUp: case NSEventTypeRightMouseUp: case NSEventTypeOtherMouseUp: {
+            uint32_t button = 1u << (e.buttonNumber % BUTTONS), was = g_led.dead;
+            g_led.dead &= ~button;
+            return was & button;
+        }
+        default: return false;
+    }
+}
+
 // Every event leaves the queue here. A monitor would be too late: Blood drops a right click over a popover before that.
 @interface ShellApplication : NSApplication
 @end
@@ -76,7 +143,9 @@ static bool needs_answer(NSEvent *e) {
 - (NSEvent *)nextEventMatchingMask:(NSEventMask)mask untilDate:(NSDate *)until inMode:(NSRunLoopMode)mode dequeue:(BOOL)dequeue {
     bool ours = dequeue && [mode isEqual:NSDefaultRunLoopMode];
     if (ours && g_held) return nil;
-    NSEvent *e = [super nextEventMatchingMask:mask untilDate:until inMode:mode dequeue:dequeue];
+    NSEvent *e;
+    // Before menus, sheets, native views and input methods: none of them ever sees it.
+    do e = [super nextEventMatchingMask:mask untilDate:until inMode:mode dequeue:dequeue]; while (dequeue && e && is_not_meant(e));
     // A key that waited while its window closed was for no other window.
     if (ours && (e.type == NSEventTypeKeyDown || e.type == NSEventTypeKeyUp) && e.windowNumber > 0 && !e.window) return nothing();
     if (ours && shell_host(e.window) && needs_answer(e)) shell_hold();
@@ -153,10 +222,10 @@ void shell_start(void) {
     [NSNotificationCenter.defaultCenter addObserverForName:NSPreferredScrollerStyleDidChangeNotification
         object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; read_system(); }];
     for (NSNotificationName name in @[NSApplicationDidBecomeActiveNotification, NSApplicationDidResignActiveNotification]) {
-        [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; keep_keys(), shell_wake(); }];
+        [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; keep_keys(), look_whether_led(), shell_wake(); }];
     }
     for (NSNotificationName name in @[NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification]) {
-        [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; keep_keys(); }];
+        [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; keep_keys(), look_whether_led(); }];
     }
     read_system();
     shell_drain();

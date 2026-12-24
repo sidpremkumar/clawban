@@ -262,7 +262,10 @@ test "files over the box light it up, and a plain box gets their paths as text" 
         assert d.hear(.Over { is }, true) is .None && plain.hear(.Over { is }, true) is .None
         assert d.dropping == is && !plain.dropping
     }
-    assert d.hear(.Promised, true) is .Some(.NoFile) && plain.hear(.Promised, true) is .None
+    // Nobody else may have what another app wrote for a box that takes no files.
+    let _ = plain.take_orders()
+    assert plain.hear(.Promised { drop: 1 }, true) is .None && plain.hear(.Written { drop: 1, paths: ["/a/mail.eml"] }, true) is .None && plain.text == ""
+    assert plain.take_orders() == [.Forget { path: "/a/mail.eml" }]
     assert plain.hear(.Files { paths: ["/a/1.pdf", "/a/2.pdf"] }, true) is .Some(.Look) && plain.text == "/a/1.pdf\n/a/2.pdf"
 }
 

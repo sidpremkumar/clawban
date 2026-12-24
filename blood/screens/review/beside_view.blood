@@ -1,0 +1,97 @@
+/// Draws the chat beside a pull request: whose it is, and while it has no thread yet, whom to talk to and what about.
+namespace screens.review
+
+/// `key` is the last part of `s.at`. `talk` draws the thread's messages and its box, in a view of its own.
+pub fn draw_beside<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, s: Beside, t: kit.Theme, send: |move BesideIn| -> Msg from {}, talk: |mut ui.View<Msg>| -> ()) {
+    v.row(key, ui.Box { w: kit.pt(s.wide()), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
+        kit.edge(mut v, "edge", "Chat", s.edge, s.wide(), t.color(.Hairline)) { what => send(.Edge { what }) }
+        v.col("pane", ui.Box.fill()) { mut v =>
+            v.describe(0, "Chat")
+            let has_talk = s.talk().is_some()
+            let on = s.buddy()
+            let (title, says): (str, str) = if on is .Some(b) { (title_of(b), "buddy") } else if has_talk { ("Chat About This PR", "") } else { ("Chat", "") }
+            kit.head(mut v, "head", kit.HeadLook { icon: if on.is_some() { "" } else { "text.bubble" }, title, says }, t) { mut v =>
+                if !s.menu().is_empty() { kit.icon_button(mut v, "options", "Chat options", "ellipsis", kit.ButtonLook {}, t, send(.Options)) }
+                kit.icon_button(mut v, "hide", "Hide the chat", "xmark", kit.ButtonLook {}, t, send(.Do(.Hide)))
+            }
+            if on is .Some(b) && s.page is .Some(page) && has_talk { draw_bring(mut v, b, page.pull, t, send) }
+            if s.is_lost() { draw_lost(mut v, s, t, send) }
+            if has_talk { v.col("room", ui.Box.fill()) { mut v => talk(mut v) } } else { draw_choose(mut v, s, t, send) }
+        }
+    }
+}
+
+/// With a buddy's chat open, the pull request on show can go into the box. The user sends it.
+priv fn draw_bring<Msg: std.Clone>(mut v: ui.View<Msg>, b: data.ReviewBuddy, p: data.Pull, t: kit.Theme, send: |move BesideIn| -> Msg from {}) {
+    let name: str = data.pull_name(p.url) ?? ""
+    v.row("bring", ui.Box { align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 6.0), style: v.style(ui.Style { bg: .Some(t.color(.Column)) }) }) { mut v =>
+        kit.one_line(mut v, "open", "Open: ${name.split("/")[name.split("/").len() - 1]}", t.words(mut v, .Mono, .TextDim))
+        let look = kit.ButtonLook { tip: "Puts a link to this PR in the message box. Nothing is sent until you press send." }
+        kit.button(mut v, "in", if b.prs.contains(name) { "Mention It Again" } else { "Bring It into This Chat" }, look, t, send(.Do(.BringIn)))
+    }
+    kit.rule(mut v, "under-bring", t)
+}
+
+priv fn draw_lost<Msg: std.Clone>(mut v: ui.View<Msg>, s: Beside, t: kit.Theme, send: |move BesideIn| -> Msg from {}) {
+    let row = s.again_row()
+    let is_busy = s.sent.is_busy(row)
+    v.col("lost", ui.Box { gap: 6.0, pad: ui.Insets.xy(12.0, 8.0), style: v.style(ui.Style { bg: .Some(t.color(.Column)) }) }) { mut v =>
+        v.text_box("why", "T3 Code doesn't have this chat's thread any more. A new one begins without what was said.", .Fill, .Hug, t.words(mut v, .Meta, .AmberText))
+        if s.trouble() != "" { v.text_box("trouble", s.trouble(), .Fill, .Hug, t.words(mut v, .Meta, .TextDim)) }
+        else if s.sent.trouble_of(row) is .Some(it) { v.text_box("trouble", it.line(), .Fill, .Hug, t.words(mut v, .Meta, .RedText)) }
+        v.row("foot", ui.Box {}) { mut v => kit.button(mut v, "again", "Start It Again", kit.ButtonLook { busy: is_busy, disabled: s.trouble() != "" || (s.buddy().is_none() && s.page.is_none()) }, t, send(.Do(.Again))) }
+    }
+    kit.rule(mut v, "under-lost", t)
+}
+
+priv fn draw_choose<Msg: std.Clone>(mut v: ui.View<Msg>, s: Beside, t: kit.Theme, send: |move BesideIn| -> Msg from {}) {
+    v.col("choose", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets.all(16.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        if s.trouble() != "" {
+            v.text("name", "No chat here yet", t.strong(mut v, .Title, .Text))
+            return v.text_box("why", s.trouble(), .Fill, .Hug, t.words(mut v, .Body, .TextDim))
+        }
+        v.text("name", "Who do you want to talk to?", t.strong(mut v, .Title, .Text))
+        let all = s.buddies()
+        if !all.is_empty() { v.text("keep", "Keep going with a review buddy", t.words(mut v, .Meta, .TextFaint)) }
+        for i in 0..all.len() { v.row_at("buddy", i, ui.Box {}) { mut v => kit.button(mut v, "talk", title_of(all[i]), kit.ButtonLook { tip: "Go on with ${all[i].name}" }, t, send(.Talk { buddy: .Some(all[i].id) })) } }
+        v.row("new", ui.Box {}) { mut v => kit.button(mut v, "buddy", "New Review Buddy…", kit.ButtonLook { icon: "person", tip: "A chat that is kept from one pull request to the next" }, t, send(.Buddy { on: true })) }
+        kit.rule(mut v, "between", t)
+        let row = s.pull_row()
+        let is_busy = s.sent.is_busy(row)
+        let name: str = data.pull_name(s.url) ?? "this pull request"
+        v.text_box("about", "A chat just for ${name.split("/")[name.split("/").len() - 1]}. Starting one sends the pull request to T3 Code with your question.", .Fill, .Hug, t.words(mut v, .Meta, .TextFaint))
+        let asks: Vec<str> = if s.page is .Some(page) { prompts(page) } else { [] }
+        for i in 0..asks.len() { let words = asks[i].clone(); v.row_at("prompt", i, ui.Box {}) { mut v => kit.button(mut v, "ask", words, kit.ButtonLook { disabled: is_busy }, t, send(.Ask { words: words.clone() })) } }
+        v.row("own", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            let typed = if s.sent.draft(row, OWN) is .Some(it) { it.words.clone() } else { ui.TextField {} }
+            kit.field(mut v, "field", "Ask your own question", typed, kit.FieldLook { hint: "Or ask your own question…" }, t, { move what => send(.Typed { what: move what }) })
+            kit.button(mut v, "start", "Start", kit.ButtonLook { busy: is_busy, disabled: !s.can_ask() || s.words(row) == "" }, t, send(.Start))
+        }
+        if is_busy { v.text("starting", "Starting the thread…", t.words(mut v, .Meta, .TextDim)) }
+        if s.sent.trouble_of(row) is .Some(it) { v.text_box("trouble", it.line(), .Fill, .Hug, t.words(mut v, .Meta, .RedText)) }
+    }
+}
+
+/// The sheet for a new buddy, over the window. `key` is the last part of `s.over`.
+pub fn draw_new_buddy(mut v: ui.View<BesideIn>, key: str, s: Beside, t: kit.Theme) {
+    let .Some(new) = s.new else { return }
+    let row = buddy_row(new.board)
+    let look = kit.SheetLook { title: "New Review Buddy", icon: "person", subtitle: "A T3 Code thread you keep and name. It goes with you from one PR to the next. Creating it reviews nothing.", w: t.scaled(460.0), h: t.scaled(260.0) }
+    let wide = look.wide(v.vp())
+    kit.sheet(mut v, key, look, t, .Buddy { on: false }, { mut _v => }, { mut v =>
+        v.col("both", ui.Box { h: .Fill, gap: 12.0, pad: ui.Insets.all(kit.SPACE_XL) }) { mut v =>
+            v.row("named", ui.Box { gap: 8.0 }) { mut v =>
+                v.col("face", ui.Box { w: kit.pt(t.scaled(56.0)) }) { mut v => kit.field(mut v, "emoji", "Emoji", new.emoji, kit.FieldLook {}, t, { move what => BesideIn.Emoji { what: move what } }) }
+                let repo: str = s.repo()
+                kit.field(mut v, "name", "Name", new.name, kit.FieldLook { hint: "Name, e.g. ${if repo == "" { "project" } else { repo.split("/")[1] }} reviewer" }, t, { move what => BesideIn.Name { what: move what } })
+            }
+            v.row("faces", ui.Box { gap: 4.0 }) { mut v =>
+                v.describe(0, "Emoji")
+                for i in 0..FACES.len() { v.row_ix(i, ui.Box {}) { mut v => kit.button(mut v, "face", FACES[i], kit.ButtonLook { kind: .Bare, on: .Some(new.emoji.value == FACES[i]) }, t, .Face { ix: i }) } }
+            }
+        }
+    }, { mut v =>
+        let words: str = if s.trouble() != "" { s.trouble() } else if s.sent.trouble_of(row) is .Some(it) { it.line() } else { "" }
+        kit.foot(mut v, kit.Foot { words, wrong: true, go: "Start", can_go: s.trouble() == "" && s.named().is_some(), busy: s.sent.is_busy(row), wide }, t, .Buddy { on: false }, .StartBuddy)
+    })
+}

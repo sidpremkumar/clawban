@@ -1,6 +1,52 @@
 /// The made-up engine of the cases in `scripts/drive/cases/mac`.
 namespace mac
 
+test "the made-up pull requests of the window cases are ones that the app reads" {
+    provide { std.sys.Host, engine.Codes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let socket = dir.join(engine.SOCKET)?
+        // As in a case with the line "engine pulls", but for the time that the first list takes.
+        std.sys.write_text(dir.join("pulls.json")?, std.sys.Fs.read_text("scripts/drive/cases/mac/pulls.json")?.replace("\"wait\": 2", "\"wait\": 0"))?
+        let own = Shared.new_mutex<Own>(Own {})
+        defer Shared.release_mutex_with<Own>(move own) { move o => o.release() }
+        let starts = Shared.new_mutex<Starts>(Starts {})
+        defer Shared.release_mutex<Starts>(move starts)
+        provide { engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "scripts/drive/engine.py", env_for(dir.path()), own, starts, Waits {}) } {
+            data.EngineHost.start()?
+            let .Boards(page) = data.Engine.read(.Boards)? else { assert false; return }
+            let mine = page.boards[2].id
+            assert page.boards.len() == 3 && page.boards[2].review == .Some(.Mine)
+            let .Board(board) = data.Engine.read(.Board(mine))? else { assert false; return }
+            let has_project = board.board.t3.is_some()
+            let .Some(review) = board.board.review.clone() else { assert false; return }
+            let config = review.value.clone()
+            assert config.buddies.len() == 1 && config.threads.lookup("acme/garden#37") is .Some(_) && has_project
+            let .Chat(talk) = data.Engine.read(.Chat { thread: chat_of("review-37"), most: 10, before: .None })? else { assert false; return }
+            assert talk.items.len() == 2
+            let .AllPulls(all) = data.Engine.read(.AllPulls)? else { assert false; return }
+            assert all.trouble.is_none() && [one.pulls.len() for one in all.repos] == [7, 1, 0] && all.repos[0].pulls[0].pull.updated_at.is_some()
+            let first: data.Pull = all.repos[0].pulls[0].pull.clone()
+            let (url, ready_one, late_one): (str, str, str) = (first.url.clone(), all.repos[0].pulls[1].pull.url.clone(), all.repos[1].pulls[0].pull.url.clone())
+            let .Pull(one) = data.Engine.read(.Pull(url.clone()))? else { assert false; return }
+            assert one.pull == first && one.files.len() == 4 && one.files[3].patch.is_none() && one.comments[0].verdict == .Some(.Approved)
+            // One that can't be read, and one that GitHub would merge.
+            let late: Option<data.Page> = try data.Engine.read(.Pull(late_one.clone()))
+            assert late.is_none()
+            assert data.Engine.read(.Pull(ready_one.clone()))? is .Pull(ready) && ready.merge == .Clean
+            assert data.Engine.read(.Sources(.Reviewers { pull: url.clone() }))? is .Named(people) && people.len() == 4 && data.Engine.read(.Sources(.PullLabels { pull: url.clone() }))? is .Named(_)
+            assert data.Engine.read(.Settings)? is .Settings(settings) && (settings.settings.review.value.actions ?? []).len() == 2
+            // It takes nothing for GitHub, a button of the user's answers, and Refresh finds that GitHub is away.
+            let posted: Option<data.Answer> = try data.Engine.act(data.Ask { change: "a", by: .User, command: .Pull(.Act { pull: url.clone(), act: .Comment { text: "Fine" } }) })
+            assert posted.is_none()
+            assert data.Engine.act(data.Ask { change: "b", by: .User, command: .Pull(.Act { pull: url.clone(), act: .Run { action: "stage" } }) })?.notes.len() == 1
+            let _ = data.Engine.act(data.Ask { change: "c", by: .User, command: .App(.Reread {}) })?
+            assert data.Engine.read(.AllPulls)? is .AllPulls(later) && later.trouble.is_some() && later.repos.len() == 3
+            data.EngineHost.end()?
+        }
+    }
+}
+
 test "the engine that the window cases play with speaks the app's words" {
     provide { std.sys.Host, engine.Codes } {
         let dir = std.r#test.TempDir.new_in("/tmp", "mac")?

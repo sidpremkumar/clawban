@@ -4,6 +4,9 @@ namespace mcp.bridge
 const PROTOCOL: str = "2025-06-18"
 const INSTRUCTIONS: str = "Clawban is the user's kanban app. Use these tools to plan work as boards and cards, link Linear projects, start coding agents (T3 Code or Rex) on cards, and report progress. Include the clawban:// links from tool results in replies so the user can open the board. Cards are handed to agents that see only the card, so write every card's notes as a complete, explicit brief: Goal, Context, numbered Steps with exact files and commands, Done when (checklist), Verify, Out of scope."
 
+/// What Claude Code calls itself. It waits for a tool as long as it takes.
+const PATIENT: str = "claude-code"
+
 /// JSON-RPC's own numbers.
 const NO_JSON: i64 = -32_700
 const NO_REQUEST: i64 = -32_600
@@ -50,11 +53,12 @@ priv fn Bridge.run(mut b: Bridge, method: str, params: std.json.Value) -> str ne
     match method {
         "initialize" => {
             let asked: str = json.text_in(params, "protocolVersion") ?? ""
+            if json.object_in(params, "clientInfo") is .Some(client) && json.text_in(client, "name") == .Some(PATIENT) { b.app.patience.call = LONG }
             "{\"protocolVersion\":${quoted(if asked.is_empty() { PROTOCOL } else { asked })},\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"clawban\",\"version\":\"${data.BUILD}\"},\"instructions\":${quoted(INSTRUCTIONS)}}"
         }
         "ping" => "{}"
         "tools/list" => {
-            let answer: str = b.app.ask("/tools", .None, b.app.patience.list) catch { Trouble { why } => fail Refusal { code: INTERNAL, why } }
+            let answer: str = b.app.ask("/tools", .None, b.app.patience.list) catch { Trouble { why, .. } => fail Refusal { code: INTERNAL, why } }
             "{\"tools\":${member(answer, "tools") ?? "[]"}}"
         }
         "tools/call" => {
@@ -69,7 +73,10 @@ priv fn Bridge.run(mut b: Bridge, method: str, params: std.json.Value) -> str ne
 priv fn Bridge.call(mut b: Bridge, name: str, args: std.json.Value) -> str needs { World } {
     let body: str = "{\"name\":${quoted(name)},\"arguments\":${args.encode()},\"context\":${b.context.encode()}}"
     let answer: str = b.app.ask("/call", .Some(body), b.app.patience.call) catch {
-        Trouble { why } => return "{\"content\":[{\"type\":\"text\",\"text\":${quoted(why)}}],\"isError\":true}"
+        Trouble { why, goes_on } => {
+            let words: str = if goes_on && name.ends_with("ask_board_mate") { TAKES_LONG_TO_SAY.clone() } else { why }
+            return "{\"content\":[{\"type\":\"text\",\"text\":${quoted(words)}}],\"isError\":${!goes_on}}"
+        }
     }
     "{\"content\":${member(answer, "content") ?? "[]"},\"isError\":${member(answer, "isError") ?? "false"}}"
 }
