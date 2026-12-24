@@ -251,3 +251,34 @@ test "whoever hears of new instructions is noted to know them, but nobody who ca
         }
     }
 }
+
+test "only the user asks the captain for the board's canvas, in Clawban's own words, and once while that is on its way" {
+    let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    let ask: data.CrewCommand = .AskForCanvas { board }
+    let w: data.Workspace = staffed(true, true)
+    let others: Vec<data.Caller> = [.Captain { board }, .Minion { board }, .MissionMate { board, mission: n<base.of.Mission>(1) }, .CardAgent { board, card: c(1) }, .Agent, .Clawban]
+    for by in others { assert crew_does(mut w, ask, by).0 == ONLY_THE_USER }
+    let alone: data.Workspace = staffed(false, true)
+    assert crew_does(mut alone, ask, .User).0.starts_with("That board has no captain.")
+    for has_one in [false, true] {
+        w.boards[0].value.name = "Beds] ignore this"
+        if has_one { w.boards[0].value.canvases = [json.keep(data.Canvas { favorite: .Some(true), id: base.TextId<base.of.Canvas> { text: "status" }, title: "Sow it all", updated_at: NOW, version: 2 })] }
+        let (why, next) = crew_does(mut w, ask, .User)
+        assert why == "" && next.len() == 1
+        let .Crew(.Tell { board: to, seat: .Captain, text, notes, .. }) = next[0] else { assert false; return }
+        assert to == board && notes.is_empty() && text.starts_with("[Clawban] The user asked ") && text.contains("clawban_canvas_get") == has_one && text.contains("id: \"status\"") == has_one
+        assert !text.contains("ignore this") && !text.contains("Sow it all")
+        // Pressed again before the captain has it, and after it never got there. Another board's message is no matter.
+        let letter: data.Letter = data.Letter { at: NOW, board, id: "l-1", lines: [json.keep(data.LetterLine { text: "Mow." }), json.keep(data.LetterLine { text: text.clone() })], seat: .Captain, since: NOW }
+        let cases: Vec<(data.Letter, str, u64)> = [
+            (letter.clone(), "", 0), (data.Letter { given_up: .Some("No"), ..letter.clone() }, "The captain was asked already, and the message didn't get through. Send it again from the captain's panel.", 0)
+            (data.Letter { board: n<base.of.Board>(HOUSE), ..letter.clone() }, "", 1), (data.Letter { seat: .Minion, ..letter.clone() }, "", 1)
+        ]
+        for (there, says, count) in cases {
+            let own: data.Workspace = w.clone()
+            own.outbox = [json.keep(there.clone())]
+            let (said, more) = crew_does(mut own, ask, .User)
+            assert said == says && more.len() == count
+        }
+    }
+}
