@@ -21,6 +21,8 @@ pub enum Msg {
     /// `at` is which of the two places.
     Canvases { at: u64, what: screens.canvases.In }
     Yard { what: screens.yard.In }
+    /// The line between a mission's canvas and its column.
+    Bench { what: kit.EdgeIn }
     /// New Session, or the form for a new board.
     Making { what: MakingIn }
     /// A number key, which answers the question on show.
@@ -73,13 +75,14 @@ pub struct Mac {
     notice: str = ""
 }
 
-fn Mac.work(a: Mac) -> recover.Work { recover.Work { chats: a.window.chats.unsent(), cards: a.window.unsent_cards(), inbox: a.window.inbox.screen.unsent(), bridge: a.window.bridge.unsent() } }
+fn Mac.work(a: Mac) -> recover.Work { recover.Work { chats: a.window.chats.unsent(), cards: a.window.unsent_cards(), inbox: a.window.inbox.screen.unsent(), bridge: a.window.bridge.unsent(), making: a.window.unsent_making() } }
 
 fn Mac.restore(mut a: Mac, move back: recover.Start) {
     a.window.chats.bring_back(back.work.chats)
     a.window.cards.bring_back(back.work.cards)
     a.window.inbox.screen.bring_back(back.work.inbox)
     a.window.bridge.bring_back(back.work.bridge)
+    a.window.making.bring_back(back.work.making)
     a.notice = back.notice.clone()
 }
 
@@ -192,6 +195,7 @@ impl shell.App<Win, Msg> for Mac {
         if win is .Quick { return }
         a.window.panel.room = size.w - a.window.side.wide()
         a.window.bridge.width = a.window.panel.room
+        a.window.show_bench()
         a.window.bridge.pages.dress(kit.Palette.plain(a.theme.look), a.theme.scaled(1.0))
         a.window.missions.screen.room = size.h - kit.TOP_BAR
         if a.window.chats.thread is .Some(_) { a.window.chats.screen.prepare(a.window.panel.room_width(), a.theme, measure, stops) }
@@ -252,6 +256,7 @@ impl shell.App<Win, Msg> for Mac {
             .Inbox { what } => a.on_inbox(what.clone(), mut cmds)
             .Canvases { at, what } => a.on_canvases(at, what.clone(), mut cmds)
             .Yard { what } => a.on_yard(what.clone(), mut cmds)
+            .Bench { what } => a.window.drag_bench(what)
             .Making { what } => a.on_making(what.clone(), mut cmds)
             .MissionKey { key, mods, down } => a.window.missions.screen.key(key, mods, down)
             .Tray { what } => a.on_tray(what, mut cmds)
@@ -315,8 +320,7 @@ impl shell.App<Win, Msg> for Mac {
         if unmade != "" { a.not_yet(unmade, mut cmds) }
         // Before the missions, which it may tell to open another.
         a.window.heed_yard()
-        let unready = a.window.heed_missions()
-        if unready != "" { a.not_yet(unready, mut cmds) }
+        a.window.heed_missions()
         a.heed_cards(mut cmds)
         a.window.heed_canvases()
         let unopened = a.window.heed_inbox()

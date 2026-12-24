@@ -44,9 +44,8 @@ fn Window.returns(mut w: Window, to: Stood) {
     if to.on == (if w.on is .Some(id) { sidebar.On.Board(id) } else { .Nothing }) { if w.panel.in_yard() != to.yard { w.panel.toggle_yard() } } else { w.to_yard = .Some(to.yard) }
 }
 
-/// After each message, once the pages of the board are there.
+/// After each message, once the pages of the board are there. `show_bench` comes after it.
 fn Window.show_yard(mut w: Window) {
-    w.panel.yard = screens.yard.WIDTH
     // Without a captain there is none, also not when one comes later.
     if w.page is .Some((page, _)) && page.board.captain.is_none() && w.panel.left.shipping_yard {
         w.panel.left.shipping_yard = false
@@ -92,7 +91,7 @@ fn Window.heed_yard(mut w: Window) {
 }
 
 /// The missions say which of them is open, and the panel goes by that.
-priv fn Window.shows_mission(mut w: Window, id: Option<base.Id<base.of.Mission>>) {
+fn Window.shows_mission(mut w: Window, id: Option<base.Id<base.of.Mission>>) {
     w.missions.screen.open(id)
     // One that is only proposed has no chat: it is above the board's.
     if w.missions.screen.on != id { w.missions.screen.open(.None) }
@@ -105,8 +104,4 @@ priv fn Window.mention_card(mut w: Window, id: base.Id<base.of.Card>) {
     let .Some(card) = page.cards.find({ card => card.id == id }) else { return }
     let title = "${if card.issue is .Some(issue) { "$issue " } else { "" }}${base.one_line(card.title)}".replace("[", "(").replace("]", ")")
     w.puts("[$title](${kit.text.AppLink.new(.Card, id.text()).url()}) ")
-}
-
-fn draw_yard(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
-    v.scope("list", { move what: screens.yard.In => Msg.Yard { what: move what } }) { mut v => screens.yard.draw(mut v, "all", w.yard, t) }
 }
