@@ -149,7 +149,7 @@ priv fn draw_thread(mut v: ui.View<In>, s: Import, one: data.Importable, thread:
         let folder: str = thread.folder.clone() ?? ""
         screens.pick.Line {
             key: key.clone(), title: title.clone(), under: joined([pane.session_id.text.clone(), folder]), help: ""
-            spoken: "$title, ${cli_name(pane.cli)}, session ${pane.session_id.text}, ${if on == "" { "Available to import" } else { on }}"
+            spoken: "$title, ${pane.cli.title()}, session ${pane.session_id.text}, ${if on == "" { "Available to import" } else { on }}"
         }
     } else {
         let under = joined([one.project.clone(), ago])
@@ -163,7 +163,7 @@ priv fn draw_thread(mut v: ui.View<In>, s: Import, one: data.Importable, thread:
         if thread.pane.is_some() { kit.symbol(mut v, "icon", "terminal", t.icon(.Body), t.color(.TextDim)) }
     }, { mut v =>
         if on != "" { kit.badge(mut v, "on", on, kit.BadgeLook { tint: .Some(t.shade(.Green)) }, t) }
-        if thread.pane is .Some(pane) { return kit.badge(mut v, "cli", cli_name(pane.cli), kit.BadgeLook { as_: .Mono }, t) }
+        if thread.pane is .Some(pane) { return kit.badge(mut v, "cli", pane.cli.title(), kit.BadgeLook { as_: .Mono }, t) }
         if thread.settled { kit.badge(mut v, "settled", "Settled", kit.BadgeLook {}, t) }
         let tint: Option<kit.Srgb> = if thread.status is .Waiting { .Some(t.shade(.Amber)) } else if thread.status.is_active() { .Some(t.shade(.Blue)) } else { .None }
         kit.badge(mut v, "status", status, kit.BadgeLook { tint }, t)

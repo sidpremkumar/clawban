@@ -49,29 +49,6 @@ priv fn regroups(c: data.CardRow, now: base.Moment, next: Option<i64>) -> Option
     if c.finished_at is .Some(at) { sooner(held, at.ms + data.UNREAD_FINISH_MS, now) } else { held }
 }
 
-/// When what a card says changes by the time alone: its group, or how many minutes its agent has been running.
-pub fn next_change(c: data.CardRow, now: base.Moment) -> Option<base.Moment> {
-    let next = regroups(c, now, .None)
-    if c.group(now) is .Some(.Running) && c.agent_since is .Some(since) { next = sooner(next, since.ms + (std.num.max(now.ms - since.ms, 0) / 60_000 + 1) * 60_000, now) }
-    if next is .Some(ms) { .Some(base.Moment { ms }) } else { .None }
-}
-
-/// When the window has to set `now` and draw again although nothing happened. It also sets it whenever something did, which costs
-/// nothing: rows are made again only when an agent changes its group. Hidden, the sidebar asks for nothing.
-pub fn Sidebar.next_look(s: Sidebar) -> Option<base.Moment> {
-    if s.hidden { return .None }
-    let next: Option<i64> = .None
-    for b in s.page.boards { for until in b.held { next = sooner(next, until.ms + 1, s.now) } }
-    for c in s.page.agents {
-        if s.folded.agents {
-            next = regroups(c, s.now, next)
-        } else if next_change(c, s.now) is .Some(at) {
-            next = sooner(next, at.ms, s.now)
-        }
-    }
-    if next is .Some(ms) { .Some(base.Moment { ms }) } else { .None }
-}
-
 /// "web-app #42", from the address of a pull request.
 fn pull_name(p: data.Pull) -> str {
     let .Some((repo, number)) = data.pull_parts(p.url) else { return "#${p.number}" }
@@ -192,6 +169,11 @@ fn services_words(rows: [data.ServiceRow]) -> str {
     if bad > 1 { "$bad integrations need attention" } else if bad == 1 { worst } else if on == 0 { if rows.any({ r => r.state is .Unchecked }) { "Integrations not checked yet" } else { "Set up integrations" } } else { "${kit.counted(on, "integration")} connected" }
 }
 
+fn synced(now: base.Moment, at: base.Moment) -> str {
+    let since = now.since(at)
+    if since.ms < 60_000 { "Synced just now" } else { "Synced ${since.ago()}" }
+}
+
 priv fn draw_foot(mut v: ui.View<In>, s: Sidebar, t: kit.Theme) {
     kit.rule(mut v, "foot-line", t, .SidebarBorder)
     if s.offers_rex {
@@ -235,7 +217,7 @@ priv fn draw_services(mut v: ui.View<In>, s: Sidebar, layer: kit.Layer, t: kit.T
                 kit.dot(mut v, "dot", 7.0, t.color(service_tone(r.state)))
                 v.col("says", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
                     v.text("name", name, t.strong(mut v, .Body, .Text))
-                    let says = if r.says != "" { r.says.clone() } else if r.state is .Off { "Not set up" } else if r.state is .Unchecked { "Not checked yet" } else { "" }
+                    let says = if r.synced_at is .Some(at) { synced(s.now, at) } else if r.says != "" { r.says.clone() } else if r.state is .Off { "Not set up" } else if r.state is .Unchecked { "Not checked yet" } else { "" }
                     if says != "" { v.text("words", says, t.words(mut v, .Meta, .TextDim)) }
                 }
                 if r.state is .Off | .NeedsSetup {

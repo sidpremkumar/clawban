@@ -97,8 +97,8 @@ fn Window.panel_went(mut w: Window, n: u64, how: Ended) -> bool {
     w.panel.went(own, how.plain())
 }
 
-/// A screen's own number for the command `n`, which has ended.
-fn take_own(mut asked: Vec<(u64, u64)>, n: u64) -> Option<u64> {
+/// What waited for the end of command `n`: a screen's own number for it, or what was read.
+fn take_own<T>(mut asked: Vec<(u64, T)>, n: u64) -> Option<T> {
     let at = asked.view_of().find_index({ one => one.0 == n })?
     .Some(asked.try_remove(at)?.1)
 }

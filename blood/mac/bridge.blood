@@ -12,9 +12,7 @@ fn Mac.show_bridge(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
 
 /// Lets the Bridge do something, and passes on what it wants of the keyboard and the clock.
 fn Mac.ask_bridge(mut a: Mac, mut cmds: ui.Cmds<Msg>, act: |mut screens.bridge.Bridge, mut ui.Cmds<screens.bridge.In>|) {
-    let asked = ui.Cmds.new<screens.bridge.In>()
-    act(mut a.window.bridge, mut asked)
-    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Bridge { what: move what } })) })
+    kit.hand_on(mut cmds, { move what => Msg.Bridge { what: move what } }) { mut asked => act(mut a.window.bridge, mut asked) }
 }
 
 /// What the engine's threads brought, of which the Bridge takes its pages. While it is hidden that is only what waits, and it doesn't get

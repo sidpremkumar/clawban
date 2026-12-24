@@ -3,7 +3,7 @@
 Every feature the app still lacks, with who builds it and how far it is. **Step 12 of [the plan](../PLAN.md#12-qa) doesn't close while a
 line here is open**, that is until every line says "merged" or "not built".
 
-- **State** is one of: not begun, being built, in PR #n, merged, or not built, with the reason. The PR that brings a feature changes its line; a line is never taken out.
+- **State** is one of: not begun, being built, in PR #n, merged, or not built with the reason, once that is decided. The PR that brings a feature changes its line; a line is never taken out.
 - **Owner** is the card that builds it. "Open" means that nobody has it yet.
 - **(A)** at the end of a feature, **A:** in front of it, or **A** beside "not begun", means that somebody who uses the app daily would miss it or lose work, and **(B)** or **B:** is the rest. A is built first.
 - **Lines** are estimates, product / tests, made before the work. A dash means that nobody has counted. The plan's budget is what counts.
@@ -61,7 +61,8 @@ line here is open**, that is until every line says "merged" or "not built".
 | A: a board's name that is half typed in the sidebar is saved before the app quits | 8 | 6h | in PR #756 | 2 / 4 |
 | A: whoever leaves the Shipping Yard or a pull request while an agent's place waits isn't taken away from there: it is seen in where the window stands, not said at each way there | 8 | 6h | in PR #756 | 15 / 12 |
 | While the display is off nobody sees the window, so it asks for nothing: one place says so for the whole app | 2 | 6h | in PR #756 | 10 / 5 |
-| B: the sidebar's list of services leaves out T3 Code where only Rex is used and Rex where it is off, and says how long ago Linear synced, or why it didn't | 8 | Open | not begun | 25 / 20 |
+| A: a card that was made from an issue, on a board that doesn't sync with Linear, takes its issue along when it moves to another column: to the state with the column's name, else to the one for its role | 6 | 6g | in PR #763 | 75 / 125 |
+| B: the sidebar's list of services leaves out T3 Code where only Rex is used and Rex where it is off, and says how long ago Linear synced, or why it didn't | 8 | 6g | in PR #763 | 45 / 55 |
 | B: the board list of Quick add shows each board's icon | 8 | 6h | in PR #756 | 10 / 5 |
 | B: the agents in the menu of the menu bar item have their state beside their name; now they are grouped by it | 8 | 6h | in PR #756 | 10 / 5 |
 | B: a right click on a pull request in the board's list offers its labels, as in the list of all pull requests | 8 | 6h | in PR #756 | 40 / 25 |
@@ -230,9 +231,9 @@ line here is open**, that is until every line says "merged" or "not built".
 | B: macOS is asked to allow notifications by itself at the first start of the installed app, once its window is up and never after a no, so that the first one isn't lost to the question; a development build asks only at a press | 8 | 6f | in PR #757 | 5 / 10 |
 | B: whoever opens another agent's chat by hand in the panel while an agent's place waits for the window counts as gone elsewhere, so they aren't taken away from it | 8 | Open | not begun | 5 / 10 |
 | B: with no board at all, the window offers New Board and Getting Started, and Rex on a Mac that has Rex and no T3 Code | 8 | 6a | merged | – |
-| B: Choose Image… in a board's settings opens the dialog for its icon; until then a word says that it can't yet | 8 | 6g | not begun | – |
-| B: Check Again in the settings has Clawban look at its own files once more; until then a word says that it can't yet | 8 | 6g | not begun | – |
-| B: where there are no boards yet, a copy of the boards of a Clawban from before can be chosen and imported, and the reason is said when it can't | 8 | Open | not begun | – |
+| B: Choose Image… in a board's settings opens the dialog for its icon | 8 | 6g | merged | – |
+| B: Check Again in the settings has Clawban look at its own files once more | 8 | 6g | merged | – |
+| B: where there are no boards yet, a copy of the boards of a Clawban from before can be chosen and imported, and the reason is said when it can't | 8 | 6g | not built: it would take only the very first app's `store.json`, and that import was decided against. Clawban changes nothing in such a folder and says which version to open once first | – |
 | New Session: its sheet, from the prompt to the start | 8 | 6a | merged | – |
 | New Session: in the window, with the form for a board beside it | 8 | 6a | merged | – |
 | New Session and the form for a board: what is typed is there again after a fault, and the same card never starts twice | 8 | 6a | merged | 80 / 50 |
@@ -311,3 +312,7 @@ line here is open**, that is until every line says "merged" or "not built".
 | Taking the older app's place when its updater starts this one, and going back when this one doesn't come up | 10 | 6d | being built | in the row above |
 | How long the app takes until it is up after a takeover, measured in its real window on a busy Mac, and its limit of two minutes set well above that. **Has to be measured before the first start on real data** | 10 | 6d, in a lab round with a window | not begun | – |
 | Clawban stays in the background after an update that went in by itself, instead of coming to the front | 10 | 6d | not begun | – |
+
+## Known limits
+
+- A move of an issue that Linear didn't answer in time, and carries out later, can land after a newer one of the same issue.

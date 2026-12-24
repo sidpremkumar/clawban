@@ -53,15 +53,3 @@ test "a new state goes after the one before it in Linear, and cards of a removed
     assert column_names(s) == "Todo,Done,In Progress,Canceled" && s.state_of(0) == "s-todo"
     assert s.card(0).last_move is .Some(moved) && moved.value.by == GONE_STATE && moved.value.to == "Todo"
 }
-
-test "a move on a board of the user's own finds the issue's state by the column's name, else by its role" {
-    let states: Vec<data.Named> = the_states()
-    let _ = states.try_remove(4)
-    states.insert(0, a_state("s-back", "Backlog", "backlog"))?
-    let cases: Vec<(str, data.ColumnRole, str)> = [
-        ("", .Backlog, "s-back"), ("", .Todo, "s-todo"), ("Doing", .InProgress, "s-prog"), ("", .Review, "s-rev"), ("", .Done, "s-done"), ("", .Canceled, "")
-        ("in review", .InProgress, "s-rev")
-    ]
-    for (column, role, want) in cases { assert (if state_for(states, role, column) is .Some(found) { found.id } else { "" }) == want }
-    assert state_for(states[0..3].to_vec(), .Review, "") is .Some(found) && found.id == "s-prog"
-}

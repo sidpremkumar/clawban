@@ -182,7 +182,7 @@ fn Window.making_went(mut w: Window, n: u64, how: Ended) -> bool {
         for s in mut w.making.session { return s.went(own, how.plain()) && is_bad }
         return false
     }
-    if w.making.fetches.view_of().find_index({ one => one.0 == n }) is .Some(i) && w.making.fetches.try_remove(i) is .Some((_, url)) {
+    if take_own(mut w.making.fetches, n) is .Some(url) {
         for f in mut w.making.form { f.fetched(url, picture_in(how)) }
         return true
     }
@@ -226,14 +226,10 @@ fn Making.leave(mut m: Making) {
 fn Mac.on_making(mut a: Mac, move it: MakingIn, mut cmds: ui.Cmds<Msg>) {
     match move it {
         .Session { what } => {
-            let asked = ui.Cmds.new<screens.session.In>()
-            for s in mut a.window.making.session { s.on(what.clone(), mut asked) }
-            asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Making { what: .Session { what: move what } } })) })
+            kit.hand_on(mut cmds, { move what => Msg.Making { what: .Session { what: move what } } }) { mut asked => for s in mut a.window.making.session { s.on(what.clone(), mut asked) } }
         }
         .Board { what } => {
-            let asked = ui.Cmds.new<screens.board_settings.In>()
-            for f in mut a.window.making.form { f.on(what.clone(), a.theme, mut asked) }
-            asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Making { what: .Board { what: move what } } })) })
+            kit.hand_on(mut cmds, { move what => Msg.Making { what: .Board { what: move what } } }) { mut asked => for f in mut a.window.making.form { f.on(what.clone(), a.theme, mut asked) } }
         }
         .Turn => a.make(false, "", mut cmds)
     }

@@ -107,14 +107,10 @@ fn Mac.to_finds(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
 }
 
 priv fn Mac.ask_search(mut a: Mac, mut cmds: ui.Cmds<Msg>, act: |mut screens.search.Search, mut ui.Cmds<screens.search.In>|) {
-    let asked = ui.Cmds.new<screens.search.In>()
-    for s in mut a.window.finds.search { act(mut s, mut asked) }
-    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Finds { what: .Search { what: move what } } })) })
+    kit.hand_on(mut cmds, { move what => Msg.Finds { what: .Search { what: move what } } }) { mut asked => for s in mut a.window.finds.search { act(mut s, mut asked) } }
 }
 priv fn Mac.ask_import(mut a: Mac, mut cmds: ui.Cmds<Msg>, act: |mut screens.imports.Import, mut ui.Cmds<screens.imports.In>|) {
-    let asked = ui.Cmds.new<screens.imports.In>()
-    for s in mut a.window.finds.import { act(mut s, mut asked) }
-    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Finds { what: .Import { what: move what } } })) })
+    kit.hand_on(mut cmds, { move what => Msg.Finds { what: .Import { what: move what } } }) { mut asked => for s in mut a.window.finds.import { act(mut s, mut asked) } }
 }
 
 fn Mac.on_finds(mut a: Mac, it: FindsIn, mut cmds: ui.Cmds<Msg>) {

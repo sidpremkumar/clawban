@@ -55,6 +55,7 @@ layer Offers(state: Shared<std.sync.Mutex<outside.Known>>, offer: Chair): Chairs
     fn acted(on: data.Topic) { let _ = (try outside.told(state, "chairs.acted ${std.json.encode<data.Topic>(on)}")).is_ok() }
     fn sent(turn: u64) { let _ = (try outside.told(state, "chairs.sent $turn")).is_ok() }
     fn left(why: str) { let _ = (try outside.told(state, "chairs.left $why")).is_ok() }
+    fn noted(line: str) { let _ = (try outside.told(state, "chairs.noted $line")).is_ok() }
 }
 
 /// Notes what whoever waits is told.
@@ -69,6 +70,7 @@ layer NoPocket: Pocket {
     fn put(picture: Vec<u8>) -> str { "" }
     fn look(name: str) -> Option<Vec<u8>> { .None }
     fn empty(name: str) {}
+    fn unsure(issue: str, now: bool) -> bool { false }
 }
 
 /// Notes what is to be drawn.
@@ -95,7 +97,9 @@ fn does_on(page: data.Page, errands: Vec<Errand>, move known: outside.Known, off
     defer Shared.release_mutex<outside.Known>(move state)
     let engine: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { pages: if settings is .Some(all) { [(.Everything, page.clone()), (.Settings, all.clone())] } else { [(.Everything, page.clone())] }, lasts })
     defer Shared.release_mutex<data.Pretend>(move engine)
-    provide { data.FakeEngine(engine), outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), Passed(state), Offers(state, offer), Shows(state), Offline, NoPocket, Ends(state), Notes(state) } {
+    let pocket: Shared<std.sync.Mutex<Kept>> = Shared.new_mutex<Kept>(Kept.new())
+    defer Shared.release_mutex<Kept>(move pocket)
+    provide { data.FakeEngine(engine), outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), Passed(state), Offers(state, offer), Shows(state), Offline, InPocket(pocket), Ends(state), Notes(state) } {
         let gone: bool = false
         let failed: Vec<(u64, outside.Failed)> = carry_out(errands) catch { data.Gone { may_have_acted } => if lasts.is_none() { fail data.Gone { may_have_acted } } else { gone = true; [] } }
         let told: Vec<data.Noticed> = []

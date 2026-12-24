@@ -53,9 +53,7 @@ fn Mac.fill_queue(mut a: Mac) -> bool {
 fn Mac.on_queue(mut a: Mac, move what: screens.review.QueueIn, mut cmds: ui.Cmds<Msg>) { a.ask_queue(mut cmds) { mut s, mut asked => s.on(what.clone(), mut asked) } }
 
 fn Mac.ask_queue(mut a: Mac, mut cmds: ui.Cmds<Msg>, act: |mut screens.review.Queue, mut ui.Cmds<screens.review.QueueIn>|) {
-    let asked = ui.Cmds.new<screens.review.QueueIn>()
-    act(mut a.window.queue.screen, mut asked)
-    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Queue { what: move what } })) })
+    kit.hand_on(mut cmds, { move what => Msg.Queue { what: move what } }) { mut asked => act(mut a.window.queue.screen, mut asked) }
 }
 
 /// The board shows its cards, or its queue.
@@ -70,9 +68,7 @@ fn Mac.heed_queue(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
             .ToPage => {
                 let url = a.window.queue.screen.on_show()
                 if !a.window.pulls.is_on(url) { a.turn_to(url, mut cmds) } else {
-                    let asked = ui.Cmds.new<screens.review.PageIn>()
-                    for page in a.window.pulls.page { page.to_page(mut asked) }
-                    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Pulls { what: .Page { what: move what } } })) })
+                    for page in a.window.pulls.page { kit.hand_on(mut cmds, { move what => Msg.Pulls { what: .Page { what: move what } } }) { mut asked => page.to_page(mut asked) } }
                 }
             }
             .Web(url) => a.window.open_web(url)

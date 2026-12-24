@@ -180,10 +180,8 @@ fn Mac.not_yet(mut a: Mac, what: str, mut cmds: ui.Cmds<Msg>) {
 }
 
 fn Mac.on_side(mut a: Mac, move what: sidebar.In, mut cmds: ui.Cmds<Msg>) {
-    let asked = ui.Cmds.new<sidebar.In>()
     if what is .Services { open: true } { a.window.asking.wants = true }
-    a.window.side.on(move what, mut asked)
-    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Side { what: move what } })) })
+    kit.give(move what, mut cmds, { move what => Msg.Side { what: move what } }) { move what, mut asked => a.window.side.on(move what, mut asked) }
     let makes: Option<str> = .None
     for out in a.window.side.outs {
         if out is .NewBoard { makes = .Some("") }
@@ -197,9 +195,7 @@ fn Mac.on_side(mut a: Mac, move what: sidebar.In, mut cmds: ui.Cmds<Msg>) {
 fn Mac.on_panel(mut a: Mac, what: screens.captain.In, mut cmds: ui.Cmds<Msg>) {
     // A press may come after the board it was meant for.
     if a.window.page is .None { return }
-    let asked = ui.Cmds.new<screens.captain.In>()
-    a.window.panel.on(what, mut asked)
-    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Panel { what } })) })
+    kit.hand_on(mut cmds, { move what => Msg.Panel { what } }) { mut asked => a.window.panel.on(what, mut asked) }
 }
 
 /// Does what the screens of settings gave out, and names what can't be done yet.
@@ -352,9 +348,7 @@ impl shell.App<Win, Msg> for Mac {
                     if seen { cmds.after(LAID, .Led) }
                 }
                 if a.window.chats.is_left_by(it) { if a.window.pull_talk().is_some() || a.window.side.on is .Pulls { a.leaves_beside(mut cmds) } else { a.on_panel(.Close, mut cmds) } }
-                let asked = ui.Cmds.new<chat.In>()
-                a.window.chats.screen.update(it.clone(), mut asked)
-                asked.drain({ move effect => cmds.push((move effect).map({ move it => Msg.Chat { it: move it } })) })
+                kit.hand_on(mut cmds, { move it => Msg.Chat { it: move it } }) { mut asked => a.window.chats.screen.update(it.clone(), mut asked) }
                 a.window.heed_chat(a.window.chats.screen.take())
             }
             .Model { it } => a.window.choose(it)

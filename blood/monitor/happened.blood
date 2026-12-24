@@ -43,8 +43,8 @@ pub fn Told.compare(mut told: Told, old: data.Agent, now: data.Agent) -> Vec<dat
     let was_live: bool = old.status.is_active() || old.status == .Waiting
     if now.status == .Failed {
         if old.failed_anew(now) { found.push(("", .Failed)) }
-    } else if ended_badly(now.status) {
-        if !ended_badly(old.status) { found.push(("stopped $words", .Stopped)) }
+    } else if now.status.ended_badly() {
+        if !old.status.ended_badly() { found.push(("stopped $words", .Stopped)) }
     } else if was_live && now.status is .Completed | .Idle && !now.needs_input() { found.push(("finished $when $words", .Finished)) }
     let out: Vec<data.Happening> = []
     for (key, what) in found {
@@ -55,7 +55,6 @@ pub fn Told.compare(mut told: Told, old: data.Agent, now: data.Agent) -> Vec<dat
     out
 }
 
-priv fn ended_badly(status: data.AgentStatus) -> bool { status is .Failed | .Interrupted | .Cancelled | .RolledBack | .Missing }
 
 /// The agent as it is after a look, as far as that can be news. `.None` when nothing is: a thread that is gone leaves its card, and
 /// a settled pane is done with. A pane that is gone was stopped, unless its agent had ended.

@@ -61,9 +61,7 @@ fn Cards.bring_back(mut c: Cards, unsent: str) { c.screen.bring_back(std.json.de
 
 /// Lets the board do something, and passes on what it wants of the keyboard and the clock.
 fn Mac.ask_cards(mut a: Mac, mut cmds: ui.Cmds<Msg>, act: |mut Window, mut ui.Cmds<screens.board.In>|) {
-    let asked = ui.Cmds.new<screens.board.In>()
-    act(mut a.window, mut asked)
-    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Cards { what: move what } })) })
+    kit.hand_on(mut cmds, { move what => Msg.Cards { what: move what } }) { mut asked => act(mut a.window, mut asked) }
 }
 
 /// A press may come after the board it was meant for.

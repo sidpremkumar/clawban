@@ -402,6 +402,9 @@ test "a card that refers to an issue moves, and its issue follows outside" {
         // The rules here refuse the command, so it never came to them.
         assert done.answers[0].is_ok() && titles(opened("two")?)[0] == "refers"
         assert done.after.len() == 1 && done.after[0].command is .Card(.MoveIssue { column, .. }) && column == "Done"
+        // It isn't in the file that it was to go out, so the next engine sends it no second time, also when the same change comes again.
+        let next: Owner = opened("three")?
+        assert next.act_all([asking("a", "refers")], AT).after.is_empty()
         assert !is_outside(.Card(.CreateTicket { card: FIRST }))
     }
 }
