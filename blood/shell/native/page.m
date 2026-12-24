@@ -81,11 +81,14 @@ static bool set_unpublished(id object, NSString *key, bool value) {
     withUserGesture:(BOOL)gesture completionHandler:(void (^)(id, NSError *))then;
 @end
 
-// No connection to where a link leads ahead of a click on it, and no question for its address.
+// No connection to where a link leads ahead of a click on it, and no question for its address. A macOS that names its features in another
+// way keeps the page as it is, and doesn't end the app.
 static void no_connection_ahead(WKPreferences *preferences) {
     if (![WKPreferences respondsToSelector:@selector(_features)] || ![preferences respondsToSelector:@selector(_setEnabled:forFeature:)]) return;
-    for (id feature in [WKPreferences _features])
-        if ([@[@"LinkPreconnect", @"LinkDNSPrefetchEnabled"] containsObject:[feature valueForKey:@"key"]]) [preferences _setEnabled:NO forFeature:feature];
+    @try {
+        for (id feature in [WKPreferences _features])
+            if ([@[@"LinkPreconnect", @"LinkDNSPrefetchEnabled"] containsObject:[feature valueForKey:@"key"]]) [preferences _setEnabled:NO forFeature:feature];
+    } @catch (NSException *e) { (void)e; }
 }
 
 void shell_page_run(WKWebView *page, WKContentWorld *world, NSString *function, NSArray *values, void (^then)(id)) {
