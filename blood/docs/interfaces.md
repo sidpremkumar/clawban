@@ -104,18 +104,19 @@ where its packages' rows add up to more.
 | `mcp.bridge` | The stdio server that agents' command lines start, and registering it | `json`, `outside`, `files` | 7 | 700 | 400 |
 | `rex.hook` | The program Rex's agents call | `json`, `files`, `store` | 7 | 500 | 300 |
 | `screens.board` | The board's page as columns, counts and tools of `board`, and what is done there as commands; the new card that the menu bar shares | `data`, `kit`, `shell`, `board` | 8 | 1,200 | 700 |
-| `screens.captain` | The captain's panel, chat, composer; the yard. Its missions are `screens.missions` | `data`, `kit`, `screens.pick`, `shell`, `tables` | 8 | 4,500 | 1,330 |
+| `screens.captain` | The captain's panel, chat, composer. Its missions are `screens.missions` | `data`, `kit`, `screens.pick`, `shell`, `tables` | 8 | 4,500 | 1,330 |
 | `screens.card` | The card's panel | the same | 8 | 1,500 | 424 |
 | `screens.board_settings` | A board's settings | `data`, `kit` | 8 | 1,000 | 300 |
 | `screens.review` | Pull requests and review boards | the same | 8 | 3,000 | 889 |
 | `screens.settings` | Settings, from `tables` | the same | 8 | 1,800 | 525 |
 | `screens.canvases` | Canvases, and drawing one as a picture | the same | 8 | 900 | 281 |
-| `screens.page` | One web page an agent made, wherever one is shown | `data`, `kit` | 8 | in `screens.canvases` | |
+| `screens.page` | One web page an agent made, wherever one is shown, also cut to a height inside something longer | `data`, `kit` | 8 | in `screens.canvases` | |
 | `screens.bridge` | The Bridge | the same | 8 | 900 | 281 |
 | `screens.inbox` | The inbox and its tray | the same | 8 | 700 | 202 |
 | `screens.pick` | The menu of models, and a field with a list under it, for the other screens | `base`, `data`, `kit`, `ui` | 8 | with those | – |
 | `screens.search` | Search, quick task, import | the same | 8 | 1,200 | 343 |
 | `screens.tour` | Getting Started, Diagnostics | `data`, `kit`, `board`, `screens.settings` | 8 | 500 | 167 |
+| `screens.yard` | The Shipping Yard's list | `data`, `kit` | 8 | 620 | 200 |
 | `ios` | The iPhone app, with a UIKit view of its own | `data`, `kit` | 9 | 3,000 | 1,000 |
 | `update` | Beta and release updates, in the app's process | `outside` | 10 | 2,000 | 1,000 |
 

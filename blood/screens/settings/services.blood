@@ -189,10 +189,7 @@ fn draw_stands(mut v: ui.View<In>, s: Screen, service: data.Service, t: kit.Them
             .NeedsSetup => ("exclamationmark.triangle", .AmberText, "Needs to be set up"), .Refused => ("xmark.octagon.fill", .RedText, "Doesn't answer")
             .Unreadable => ("xmark.octagon.fill", .RedText, "Clawban's file of keys can't be read")
         }
-        v.row("stands", ui.Box { align: .Center, gap: 5.0 }) { mut v =>
-            kit.symbol(mut v, "icon", icon, t.icon(.Meta), t.color(tone))
-            v.text("words", if row.says == "" { words } else { row.says }, t.words(mut v, .Meta, tone))
-        }
+        draw_mark(mut v, "stands", icon, if row.says == "" { words } else { row.says }, tone, t)
         if row.state is .Unreadable { buttons(mut v, "again") { mut v => kit.button(mut v, "look", "Try Again", kit.ButtonLook { busy: s.is_busy(.Look) }, t, .Press(.Look)) } }
     }
 }
@@ -244,13 +241,6 @@ fn draw_address(mut v: ui.View<In>, s: Screen, title: str, t: kit.Theme) {
     let look = kit.FieldLook { hint: "https://grafana.example.com", role: .Mono, invalid: typed.trim() != "" && base.web_address(typed) is .None, disabled: s.grafana_busy() }
     kit.field(mut v, "control", title, s.services.address, look, t, { move what => In.Entry { which: .Address, what: move what } })
     if is_open(typed) { draw_warning(mut v, "open", "This address isn't encrypted, so anyone on the way there can read the token. Use https:// if your Grafana has it.", t) }
-}
-
-fn draw_warning(mut v: ui.View<In>, key: str, words: str, t: kit.Theme) {
-    v.row(key, ui.Box { align: .Center, gap: 5.0 }) { mut v =>
-        kit.symbol(mut v, "icon", "exclamationmark.triangle", t.icon(.Meta), t.color(.AmberText))
-        v.text("words", words, t.words(mut v, .Meta, .AmberText))
-    }
 }
 
 fn draw_grafana(mut v: ui.View<In>, s: Screen, t: kit.Theme) {

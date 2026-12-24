@@ -1,6 +1,9 @@
 /// The Bridge in the window: it gets its pages while it shows, and what the user does there goes to the engine once.
 namespace mac
 
+/// The first slot of its web pages. A chat's boxes have the low ones.
+const BRIDGE_SLOT: u32 = 1_000_000
+
 /// The user comes to the Bridge: the time is right and the keyboard is on the list.
 fn Mac.show_bridge(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     a.window.bridge.look(a.window.side.now)
@@ -47,7 +50,7 @@ fn Window.heed_bridge(mut w: Window) -> str {
                     .Mission { board, mission } => w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, mission)))
                     .App { .. } => later = "Opening the agent's app"
                     // An agent named the page, so nothing but a web address counts, not even a place in Clawban.
-                    .Page { url } | .Pull { url } => if base.is_web(url) { w.press_link(url) }
+                    .Page { url } | .Pull { url } => w.open_web(url)
                 }
             }
             .Keep => {
@@ -57,5 +60,7 @@ fn Window.heed_bridge(mut w: Window) -> str {
             .Say { text } => w.chats.asks.push(.Say { text: text.clone() })
         }
     }
+    // Only the user's click in a page gives one out, and it is read like every other link.
+    for out in std.mem.replace(mut w.bridge.pages.outs, []) { if out is .Follow { url } { w.press_link(url) } }
     later
 }

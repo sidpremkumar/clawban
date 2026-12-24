@@ -110,8 +110,18 @@ fn Inbox.crew_takes(mut s: Inbox, page: data.MissionsPage) {
 
 /// The box in the theme's colours and size: when the tab is first shown, and again with another theme or zoom.
 pub fn Inbox.dress(mut s: Inbox, t: kit.Theme) {
+    // After `leave` the box is a new one.
+    if s.crew.theme.is_none() && !s.crew.draft.is_empty() { s.crew.draft.set(s.crew.draft.markdown()) }
     s.crew.theme = .Some(t.clone())
     s.crew.hint = ""
+    s.crew_orders()
+}
+
+/// The window closes, and its box with it. What is written stays, and `dress` brings it back. No secret does.
+pub fn Inbox.leave(mut s: Inbox) {
+    s.show(.None)
+    s.crew.theme = .None
+    s.crew.draft.leave()
     s.crew_orders()
 }
 

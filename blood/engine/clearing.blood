@@ -30,7 +30,7 @@ priv fn is_unsent(all: files.Folder, name: str, before: std.time.Timestamp) -> b
     let is_marked: bool = false
     for entry in std.sys.Fs.list(path) ?? return false {
         let stat: std.sys.Stat = std.sys.Fs.lstat(std.path.join(path, entry.name)) ?? return false
-        let is_ours: bool = entry.name == IMAGE_FILE || entry.name == UNSENT || entry.name.starts_with(".") && entry.name.ends_with(LEFTOVER)
+        let is_ours: bool = entry.name == data.PICTURE_FILE || entry.name == UNSENT || entry.name.starts_with(".") && entry.name.ends_with(LEFTOVER)
         if !is_ours || !(stat.kind is .File) || stat.modified.ns >= before.ns { return false }
         if entry.name == UNSENT { is_marked = true }
     }
@@ -40,7 +40,7 @@ priv fn is_unsent(all: files.Folder, name: str, before: std.time.Timestamp) -> b
 priv fn clear(all: files.Folder, name: str) needs { std.sys.Fs } fails { files.Failed } {
     let own: files.Folder = files.Folder.open(all.path_of(name)?)?.unlinked()?
     own.clear_leftovers()?
-    own.remove(IMAGE_FILE)?
+    own.remove(data.PICTURE_FILE)?
     // The mark goes last, so that the next start goes on with what this one couldn't finish.
     own.remove(UNSENT)?
     all.remove(name)?

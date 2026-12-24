@@ -20,6 +20,7 @@ struct Draft {
     tells_captain: bool
     columns: Vec<ColumnEdit> = []
     next_key: u64 = 0
+    agents: Agents
 }
 
 priv fn field_of(text: str) -> ui.TextField {
@@ -34,7 +35,7 @@ fn Draft.of(board: data.Board) -> Draft {
     } else { (.Symbol, "") }
     let d = Draft {
         was: board.clone(), name: field_of(board.name), icon, symbol: board.symbol.clone(), emoji: field_of(emoji)
-        is_review: board.review is .Some(_), tells_captain: board.notify_captain ?? true
+        is_review: board.review is .Some(_), tells_captain: board.notify_captain ?? true, agents: Agents.of(board)
     }
     for column in board.columns { d.add(.Some(column.value.clone())) }
     d
@@ -131,7 +132,7 @@ fn Draft.wrong(d: Draft, given: bool) -> str {
     if d.icon is .Emoji && d.emoji.value.trim() != "" && last_emoji(d.emoji.value) is .None { return "The icon isn't an emoji." }
     if d.icon is .Image && address != "" && !data.is_web(address) { return "The image's address has to start with https://." }
     if !given && d.columns.view_of().any({ c => c.name.value.trim() == "" }) { return "Each column needs a name." }
-    ""
+    d.agents.wrong()
 }
 
 fn Draft.icon_edit(d: Draft) -> Option<data.BoardEdit> {
@@ -146,7 +147,7 @@ fn Draft.icon_edit(d: Draft) -> Option<data.BoardEdit> {
 }
 
 /// What makes the board as the sheet says, for one `Together`. Empty when nothing changed.
-fn Draft.changes(d: Draft, instructions: str) -> Vec<data.BoardCommand> {
+fn Draft.changes(d: Draft, instructions: str, settings: data.Settings) -> Vec<data.BoardCommand> {
     let board = d.was.id
     let (was, edits): (data.Board, Vec<data.BoardEdit>) = (d.was.clone(), [])
     let name = d.name.value.trim().clone()
@@ -155,6 +156,7 @@ fn Draft.changes(d: Draft, instructions: str) -> Vec<data.BoardCommand> {
     if d.icon_edit() is .Some(edit) { edits.push(edit) }
     if d.tells_captain != (was.notify_captain ?? true) { edits.push(.NotifyCaptain(d.tells_captain)) }
     if instructions.trim() != (was.captain_instructions.clone() ?? "").trim() { edits.push(.CaptainInstructions(.Some(instructions.clone()))) }
+    for edit in d.agents.edits(was, settings) { edits.push(edit.clone()) }
     if d.is_review != (was.review is .Some(_)) { edits.push(.Review(d.is_review)) }
     let out: Vec<data.BoardCommand> = []
     if edits.len() > 0 { out.push(.Edit { board, edits }) }
