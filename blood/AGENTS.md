@@ -14,6 +14,7 @@ blood/scripts/engine/trial/check.py                          # after a change to
 blood/scripts/mcp/check.sh                                   # check.sh runs it after a change to that or to mcp: engine, server and bridge as programs, 10 seconds
 blood/scripts/pack/check.sh                                  # after a change to pack: apps that are wrong in one way each, 20 seconds
 blood/scripts/takeover/check.sh                              # after a change to takeover: every way that a change of apps ends, and 60 kills in the middle of one, a minute
+blood/scripts/takeover/window.sh --hands-off                # only with the user's yes, as it opens real windows: how long the app takes until it is up after a takeover
 blood/pack/pack.sh build/pack/Clawban.app                    # packs the last commit as an app of its own id, without a certificate, and looks it over
 blood/scripts/drive/play.sh PACKAGE CASE OUT                 # plays scripts/drive/cases/PACKAGE/CASE.txt into the app
 blood/scripts/drive/play.sh mac window /tmp/blood-window     # the app's window without an engine
