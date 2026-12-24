@@ -77,8 +77,30 @@ test "a link that somebody wrote opens only in the browser, and one that leads e
     d.press("Open on GitHub")
     d.press("Copy the link")
     std.test.assert_eq("wishes", wished(mut d.a.s.outs), "web ${address(37)}; copy ${address(37)}")
+    // Its button says so until its time is over, and an older time ends nothing.
+    assert d.a.s.copied.is_on(address(37))
+    d.press("Copy the link")
+    tell(mut d, .Copied { turn: 1 })
+    assert d.a.s.copied.is_on(address(37))
+    tell(mut d, .Copied { turn: 2 })
+    assert !d.a.s.copied.is_on(address(37))
     // Whatever stands before the repository in the address, GitHub's own page is opened.
     assert on_github("http://www.github.com/acme/garden/pull/3/files?x=1") == .Some(.Web("https://github.com/acme/garden/pull/3")) && on_github("file:///a") is .None
+}
+
+test "the header says that it was approved or that changes are asked for, and a check's row why it waits" {
+    for (review, word, says) in [(data.PrReview.Approved, "Approved", true), (.ChangesRequested, "Changes", true), (.ReviewRequired, "Review", false), (.None, "Approved", false)] {
+        let page = a_page()
+        page.pull.review = review
+        page.checks[2].note = .Some("Expected, waiting for a runner")
+        let d = desk()
+        d.a.s.take(.Pull(page))
+        d.settle()
+        let badge = d.w.rect_of(d.a.s.at.child("head").child("about").child("verdict"))
+        std.test.assert_eq(word, badge.is_some(), says)
+        tell(mut d, .Fold)
+        assert d.w.rect_of(d.row("check-2").child("over").child("face").child("note")).is_some() && d.w.rect_of(d.row("check-1").child("over").child("face").child("note")).is_none()
+    }
 }
 
 test "the checks fold out with those that failed first, and open their page if it is one of the web" {

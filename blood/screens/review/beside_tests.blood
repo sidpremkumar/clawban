@@ -191,9 +191,11 @@ test "a question stays while its board is there and for reviews, and goes with i
 
 test "without a review board or its project no chat can begin, and it says what to do" {
     let k = seated(.None)
-    assert k.says("Create a PR review board") && !k.says("Who do you want to talk to?")
+    assert !k.says("Board Settings…") && k.says("Create a PR review board") && !k.says("Who do you want to talk to?")
     k.takes(review_board(data.ReviewConfig {}, 1, false))
     assert k.says("Link a T3 Code project to “My PRs” in its board settings first")
+    k.press("Board Settings…")
+    assert std.mem.replace(mut k.a.s.outs, []).any { one => if one is .Settings(board) { k.a.s.board_id() == .Some(board) } else { false } }
     for what in [BesideIn.Ask { words: "Why?" }, .Start, .Buddy { on: true }, .StartBuddy] { k.a.s.on(what.clone(), mut ui.Cmds.new<BesideIn>()) }
     assert k.starts().is_empty()
     // Nor before the pull request was read: the agent would hear nothing of it.

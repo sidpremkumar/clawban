@@ -119,22 +119,24 @@ line here is open**, that is until every line says "merged".
 | What is wrong with the board's services, over the board: Linear, or an app for agents that doesn't answer, with Start Rex | 8 | 6c | merged | 110 / 60 |
 | Pull requests: the list of all, and the page of one to read | 8 | 6d | merged | 790 / 390 |
 | Pull requests: the files as a tree, their diffs, and the threads on their lines, to read | 8 | 6d | merged | 400 / 140 |
-| Pull requests: text of a diff can be selected and copied | 8 | 6d | in the PR for all pull requests | 40 / 15 |
+| Pull requests: text of a diff can be selected and copied | 8 | 6d | merged | 40 / 15 |
 | Pull requests: the user comments, replies to a thread, and resolves or reopens it | 8 | 6d | merged | 200 / 140 |
 | Pull requests: the user comments on lines, and sends a review of the commit that was on show | 8 | 6d | merged | 280 / 240 |
-| Pull requests: the user merges the commit that was on show, also as an admin with a press of its own | 8 | 6d | in the PR for all pull requests | 830 / 380, with the next one |
-| Pull requests: the user asks for reviewers, runs failed checks again, and has the buttons they made themselves | 8 | 6d | in the PR for all pull requests |  |
+| Pull requests: the user merges the commit that was on show, also as an admin with a press of its own | 8 | 6d | merged | 830 / 380, with the next one |
+| Pull requests: the user asks for reviewers, runs failed checks again, and has the buttons they made themselves | 8 | 6d | merged |  |
 | Pull requests: a review board's queue with its settings, and what was viewed | 8 | 3c | not begun | 540 / 450 |
-| Pull requests: the chat beside the page | 8 | 6d | in the PR for all pull requests | 365 / 480 |
+| Pull requests: the chat beside the page | 8 | 6d | merged | 365 / 480 |
 | The chat beside a pull request runs in T3 Code only, by design | 8 | 6a | merged | – |
-| Pull requests: the rest of the page of one | 8 | 6d | in the PR for all pull requests | 200 / – |
-| Pull requests: Try Again where a page or a list couldn't be read | 8 | 6d | in the PR for all pull requests | 40 / 30 |
-| Pull requests: pictures of the pages for the tests | 8 | 6d | in the PR for all pull requests | – / 100 |
+| Pull requests: the rest of the page of one | 8 | 6d | merged | 200 / – |
+| Pull requests: Try Again where a page or a list couldn't be read | 8 | 6d | merged | 40 / 30 |
+| Pull requests: pictures of the pages for the tests | 8 | 6d | merged | – / 100 |
 | Pull requests: once the page is in the window, unsent words (`PullScreen.has_draft`) are asked about before the page closes, before the app quits and before another pull request takes its place, with a test for each; and they are in the unsent work that is kept after a fault, as the inbox's are | 8 | 6d, with the page in the window | in the PR for all pull requests | 30 / 30 |
 | In a list, the keys of a picked row that is scrolled out of sight: the shared part, and in the Bridge | 8 | 6f | merged | – |
 | The same in the sheet for a captain's thread and in the board's lists of cards and pull requests; and the Bridge's picked row keeps the keyboard when the window gets narrow or wide | 8 | 6f | merged | – |
 | The same in the lists of pull requests, and on a line of a diff, where the keyboard also stays while the page is read again | 8 | 6d | merged | 25 / 45 |
-| Refresh in the board's list of pull requests asks GitHub again | 8 | 6d | in the PR for all pull requests | 15 / 5 |
+| Refresh in the board's list of pull requests asks GitHub again | 8 | 6d | merged | 15 / 5 |
+| Pull requests: what a read of the pages found: titles in the notes to an agent are one line and cut, the line about threads opens the files, a check says why it waits, the header says what the reviews came to, a file's header names it in the chat, the arrows fold a folder, a copied link shows it, sizes and all labels in the lists, and a way to the board's settings | 8 | 6d | in the next PR of 6d | 60 / 60 |
+| B: a pull request in the list of all says which card it is of, and one can be right clicked where the user chooses which to review | 8 | 6d | not begun | 30 / 20 |
 | What the window asks for while it hears an answer goes out at once. Now it waits for the next event, so after Refresh the list of all pull requests stays on "Reading the pull requests" until then | 8 | 3b, in the next PR | being built | – |
 | Why GitHub is silent, in the list of pull requests | 8 | 6d | merged | 20 / – |
 | A pull request's link that is pasted names its card, also from the menu bar | 8 | 6f, with search | in PR #727 | 85 / 170 |
@@ -153,7 +155,7 @@ line here is open**, that is until every line says "merged".
 | Import: its window | 8 | 6f | merged | 532 / 282 |
 | The search's section "Threads": T3's threads and Rex's panes that no card has, and which app couldn't be read | 8 | 6f | merged | – |
 | The search and the import window in the app's window | 8 | 6f | in PR #727 | 260 / 235 |
-| Pull requests: the list and the page of one in the app's window | 8 | 6d | in the PR for all pull requests | – |
+| Pull requests: the list and the page of one in the app's window | 8 | 6d | merged | – |
 | Getting Started and Diagnostics in the app's window | 8 | 6f, after the search | not begun | – |
 | New Session: its sheet, from the prompt to the start | 8 | 6a | merged | – |
 | New Session: in the window, with the form for a board beside it | 8 | 6a | merged | – |

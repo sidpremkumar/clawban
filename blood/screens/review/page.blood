@@ -13,6 +13,8 @@ pub enum PageIn {
     Tab { ix: u64, focus: Option<ui.Id> }
     /// The tree of files, with its field.
     Tree { what: screens.pick.FindIn }
+    /// Folds the folder that is picked in the tree, or unfolds it.
+    Shut { on: bool }
     /// The diffs.
     Diffs { what: kit.ScrollIn }
     /// Folds a file's diff, or unfolds it.
@@ -56,6 +58,9 @@ pub enum PageIn {
     Rerun { check: u64 }
     /// Reads the pull request on GitHub again.
     Again
+    /// Copies its link. A moment later the button is as before.
+    CopyLink
+    Copied { turn: u64 }
     /// Copies the lines that are picked.
     CopyLines
 }
@@ -107,6 +112,7 @@ pub struct PullScreen {
     ran: Vec<Ran> = []
     /// The user wants it read again, and it isn't yet.
     is_reading: bool = false
+    copied: Copied = Copied {}
     sizes: kit.text.Sizes = kit.text.Sizes {}
     list: kit.Scroll
 }
@@ -223,6 +229,7 @@ pub fn PullScreen.on(mut s: PullScreen, move input: PageIn, mut cmds: ui.Cmds<Pa
             if focus is .Some(id) { cmds.focus(id) }
         }
         .Tree { what } => match s.files.tree.on(what, mut cmds, { move what => PageIn.Tree { what } }) { .Typed => s.releaf(), .Take => s.take_leaf(), _ => {} }
+        .Shut { on } => if s.files.folded.contains(s.files.tree.rows.on) != on && s.files.leaves.any({ one => one.path == s.files.tree.rows.on && one.file.is_none() }) { s.take_leaf() }
         .Diffs { what: .PressRow { y, more, names } } => if s.files.list.row_at(y) is .Some(row) && s.files.spots[row] is .Line { file, line } {
             if names { s.outs.push(.Mention(s.lines_named(file, line))) } else { s.picks(file, line, more, mut cmds) }
         }
@@ -285,6 +292,12 @@ pub fn PullScreen.on(mut s: PullScreen, move input: PageIn, mut cmds: ui.Cmds<Pa
         .Dismiss { id } => s.ran.retain({ one => one.id != id })
         .Rerun { check } => s.reruns(check)
         .Again => if !s.is_reading { s.is_reading = true; s.outs.push(.Again(.Pull(s.url.clone()))) }
+        .CopyLink => if s.known is .Some(page) {
+            s.outs.push(.Copy(page.pull.url.clone()))
+            let turn = s.copied.shows(page.pull.url)
+            cmds.after(std.time.millis(kit.COPIED_MS), .Copied { turn })
+        }
+        .Copied { turn } => s.copied.ends(turn)
         .CopyLines => if s.files.cursor is .Some(c) {
             let all: Vec<str> = [s.files.lines[c.file][i].text.clone() for i in std.num.min(c.from, c.at)..std.num.max(c.from, c.at) + 1]
             s.outs.push(.Copy(std.text.join(all, "\n")))
