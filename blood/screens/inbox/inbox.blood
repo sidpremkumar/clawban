@@ -93,6 +93,8 @@ pub struct Inbox {
     sent: screens.sent.Sent = screens.sent.Sent.new()
     /// The tab shows the message board.
     has_crew: bool = false
+    /// The tab is the message board and nothing else, as in the Shipping Yard.
+    pub is_crew_alone: bool = false
     told: Vec<Told> = []
     sizes: kit.text.Sizes = kit.text.Sizes {}
     crew: Crew
@@ -335,9 +337,11 @@ priv fn Inbox.heard(mut s: Inbox, key: str, ask: str, move what: kit.FormIn) {
     s.outs.push(.Say { text: screens.sent.GONE })
 }
 
+fn Inbox.shows_crew(s: Inbox) -> bool { s.has_crew || s.is_crew_alone }
+
 /// After a layout. True when it has to be laid out again; `next_due` is for a tooltip.
 pub fn Inbox.measured<Msg>(mut s: Inbox, w: ui.Scene<Msg>, now_ns: u64) -> bool {
-    let tab = if s.has_crew { s.crew.scroll.measured(w, s.at.child("messages")) } else { s.tab.scroll.measured(w, s.at.child("list")) }
+    let tab = if s.shows_crew() { s.crew.scroll.measured(w, s.at.child("messages")) } else { s.tab.scroll.measured(w, s.at.child("list")) }
     if s.layers.measured(w, now_ns) { tab = true }
     s.tray.scroll.measured(w, s.tray_at.child("room").child("list")) || tab
 }

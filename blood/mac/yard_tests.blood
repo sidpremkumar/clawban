@@ -1,0 +1,118 @@
+/// The Shipping Yard in the app's window, on pages and answers that the test brings.
+namespace mac
+
+/// Board 1 with a captain, a minion, an agent and missions, in its yard.
+priv fn in_yard() -> Rig {
+    let r = rig()
+    r.page(boards(3))
+    r.shows(board_page(1, true))
+    r.turns()
+    r
+}
+priv fn Rig.turns(mut r: Rig) { r.hear(.Do { it: .ToggleShippingYard }) }
+priv fn Rig.is_yard(r: Rig, n: u64) -> bool { r.a.window.side.on == .Board(number(n)) && r.a.window.has_yard() && r.says("Show board") }
+/// Whether the board's cards are drawn.
+priv fn Rig.has_board(r: Rig) -> bool { r.w.rect_of(ui.key("mac").child("screens").child("rest").child("middle").child("board")).is_some() }
+priv fn Rig.yards(mut r: Rig, chat: screens.yard.Chat, mention: bool = false) { r.hear(.Yard { what: .Show { chat, mention } }) }
+priv fn Rig.chat_is(r: Rig, name: str) -> bool { r.a.window.chats.thread == .Some(chat_of(name)) }
+
+test "the yard has the window with a chat in the middle, and Escape goes back to the board" {
+    let r = in_yard()
+    let panel = r.a.window.panel
+    assert r.is_yard(1) && panel.wide() == panel.room && !r.has_board() && r.chat_is("captain-1") && !panel.left.open
+    assert r.w.rect_of(panel.room_id().child("talk").child("chat")) is .Some(at) && at.w == panel.room_width() && at.w <= 860.0 && at.x > 1280.0 - panel.room + screens.yard.WIDTH
+    r.press("Board chat")
+    r.w.input_with(mut r.a, ui.Input.Key { key: .Escape }, shown, heard)
+    r.hear(.Minute)
+    assert !r.a.window.has_yard() && !r.says("Show board") && r.has_board()
+    // The box has Escape first, and says so to the panel.
+    r.turns()
+    r.box(.Escape)
+    assert !r.a.window.has_yard() && r.has_board()
+}
+
+test "the list switches the chat: a mission's, an agent's, the message board's, and the board's own again" {
+    let r = in_yard()
+    // The panel beside the board was left on the minion: the yard has no tabs.
+    r.a.window.panel.left.tab = .Minion
+    r.missions(1, screens.missions.made_up_missions())
+    let id = screens.missions.made_up_missions().missions[0].mission.id
+    let _ = r.commands()
+    r.yards(.Mission(id))
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .Mission(.ShowLive { board: number(1), mission: .Some(id) })
+    assert left_of(r, 1).mission == .Some(id) && r.says("Mission chat")
+    r.yards(.Agent(number(9)))
+    assert r.chat_is("agent") && r.a.window.has_yard() && !left_of(r, 1).open
+    r.yards(.Crew)
+    assert r.a.window.chats.thread is .None && r.says("the message board") && !r.says("Needs you")
+    r.yards(.Board)
+    assert r.chat_is("captain-1") && left_of(r, 1).mission is .None && !left_of(r, 1).crew_open && r.a.window.has_yard()
+}
+
+test "a mission that is over leaves the board's chat" {
+    let r = in_yard()
+    let page = screens.missions.made_up_missions()
+    let id = page.missions[0].mission.id
+    r.missions(1, page)
+    r.yards(.Mission(id))
+    assert r.says("Mission chat")
+    page.missions[0].mission.phase = .Cancelled
+    r.missions(1, page)
+    assert r.a.window.has_yard() && !r.says("Mission chat") && left_of(r, 1).mission is .None
+}
+
+test "with the command key a row is named in the message, and nothing is where no chat shows" {
+    let r = in_yard()
+    r.yards(.Agent(number(9)), true)
+    assert r.chat_is("captain-1") && r.draft().contains("[Rotate the lamps](clawban://card/")
+    r.yards(.Crew)
+    r.yards(.Agent(number(9)), true)
+    r.yards(.Board)
+    assert r.draft().find("Rotate")? == r.draft().rfind("Rotate")?
+}
+
+test "another board is in the yard too, one at a time, and one without a captain ends it" {
+    let r = in_yard()
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    r.shows(board_page(2, true))
+    assert r.is_yard(2) && r.chat_is("captain-2") && !left_of(r, 1).shipping_yard
+    r.hear(.Side { what: .Go(.Board(number(3))) })
+    r.shows(board_page(3, false))
+    r.turns()
+    assert !r.a.window.has_yard() && !left_of(r, 2).shipping_yard && !left_of(r, 3).shipping_yard
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    r.shows(board_page(2, true))
+    assert !r.a.window.has_yard()
+}
+
+test "Back leaves the yard and Forward opens it again" {
+    let r = in_yard()
+    r.hear(.Side { what: .Back })
+    assert r.a.window.side.on == .Board(number(1)) && !r.a.window.has_yard()
+    r.hear(.Side { what: .Forward })
+    assert r.is_yard(1)
+    r.hear(.Side { what: .Go(.Bridge) })
+    assert !r.a.window.has_yard() && r.says("The Bridge")
+    r.hear(.Side { what: .Back })
+    r.shows(board_page(1, true))
+    assert r.is_yard(1)
+}
+
+test "a card that a link leads to is on its board, not behind the yard" {
+    let r = in_yard()
+    r.a.window.cards.find = .Some(number(9))
+    r.hear(.Minute)
+    assert !r.a.window.has_yard() && r.has_board()
+}
+
+test "the menu offers the yard only on a board with a captain" {
+    let r = in_yard()
+    for (n, has) in [(1u64, true), (3, false)] {
+        r.hear(.Side { what: .Go(.Board(number(n))) })
+        r.shows(board_page(n, has))
+        assert r.a.window.may_have_yard() == has
+    }
+    r.hear(.Side { what: .Go(.Bridge) })
+    assert !r.a.window.may_have_yard()
+}

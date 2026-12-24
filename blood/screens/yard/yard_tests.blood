@@ -81,10 +81,10 @@ test "questions come first, then plans, what is paused, the cards, and the Inbox
     let all: Vec<data.MissionRow> = [mission(20, "Search"), mission(21, "Sharing", .Approve), mission(22, "Offline", .Planning, 2), mission(23, "Shipped", .Done)]
     let done = card(4, "Fix the ferry", .Completed, .Some(.Look))
     let rows: Vec<data.BridgeRow> = [
-        inbox(1), waits(.Card { row: done, requests: [] }), waits(.Continue { mission: id(20), title: "Search", wave: 2, stages: ["S2"] }), asked(all[2]), inbox(2)
+        inbox(1), waits(.Card { row: done, requests: [] }), waits(.Continue { mission: id(20), title: "Search", wave: 2, stages: ["S2"] }), waits(.Continue { mission: id(21), title: "Places", wave: 3, stages: ["S3", "S4"] }), asked(all[2]), inbox(2)
         waits(.Inbox(data.InboxItem { created_at: ago(1), detail: "", id: base.TextId { text: "ib-9" }, kind: .Decision, summary: "Another board's" }), 2)
     ]
-    same(told(steps(id(1), all, rows, base.Moment { ms: NOW })), "Answer 2 questions: Offline / Approve the plan: Sharing / Continue Wave 2: Search / Agent finished, your turn: Fix the ferry / Decide 2 inbox items: Open the Inbox")
+    same(told(steps(id(1), all, rows, base.Moment { ms: NOW })), "Answer 2 questions: Offline / Approve the plan: Sharing / Continue S2: Search / Continue Wave 3: Places / Agent finished, your turn: Fix the ferry / Decide 2 inbox items: Open the Inbox")
     assert steps(id(1), [all[0].clone(), all[3].clone()], [], base.Moment { ms: NOW }).is_empty()
     same(told(steps(id(1), [], [asked(mission(5, "Pond", .Build, 1)), inbox(1)], base.Moment { ms: NOW })), "Answer 1 question: Pond / Decide 1 inbox item: Open the Inbox")
 }
