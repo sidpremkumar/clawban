@@ -98,7 +98,7 @@ pub struct FormDraft { pub words: ui.TextField = ui.TextField {}, pub marks: Vec
 /// Something was typed for question `of`. Where one answer is asked for, it takes the place of what was picked.
 pub fn FormDraft.types(mut d: FormDraft, f: FormLook, of: u64, change: ui.FieldChange) {
     if of == 0 { let _ = d.words.apply_change(change) } else if of < f.parts.len() {
-        while d.rest.len() < of { d.rest.push(ui.TextField {}) }
+        for _ in d.rest.len()..of { d.rest.push(ui.TextField {}) }
         let _ = d.rest[of - 1].apply_change(change)
     }
     if of < f.parts.len() && !f.parts[of].many && typed_for(d.words, d.rest, of) != "" { d.marks = f.others(d.marks, of) }
