@@ -46,6 +46,23 @@ priv fn ago(now: base.Moment, then: Option<base.Moment>) -> str { if then is .So
 
 priv fn Owner.short(o: Owner, text: str, most: u64) -> str { base.first_chars(base.one_line(o.redactor.clean(text)), most) }
 
+/// How a chat's run stands, by the boards or as its app showed it last, and how full the chat is, when that is known.
+priv fn Owner.run_of(o: Owner, thread: base.TextId<base.of.Thread>, kept: Option<data.AgentStatus>) -> str {
+    let seen: Option<crew.Found> = o.found.find({ one => data.same_thread(one.thread, thread) })
+    let status: Option<data.AgentStatus> = if kept.is_some() { kept } else if seen is .Some(one) { one.status } else { .None }
+    let full: str = if seen is .Some(one) && one.filled is .Some(f) { " · ${f.tokens} of ${f.limit} tokens${if f.exact { "" } else { ", about" }}" } else { "" }
+    " · ${if status is .Some(is) { word(is) } else { "not seen yet" }}$full"
+}
+
+priv fn rex_of(rex: Option<json.Kept<data.RexPane>>) -> str {
+    let .Some(kept) = rex else { return "" }
+    let pane: view data.RexPane = kept.value
+    " · ${word(pane.cli)} in pane ${pane.block_id.text}, window ${pane.window_id.text}, session ${pane.session_id.text}"
+}
+
+/// One of our own words, as it stands in the files.
+priv fn word<T: std.Json>(one: T) -> str { std.json.encode<T>(one).replace("\"", "") }
+
 /// The text for one board.
 fn Owner.debug(o: Owner, id: base.Id<base.of.Board>) -> str fails { data.Refused } {
     let kept: json.Kept<data.Board> = o.boards.value.boards.find({ b => b.value.id == id }) ?? fail data.Refused { why: "That isn't there any more." }
@@ -54,13 +71,27 @@ fn Owner.debug(o: Owner, id: base.Id<base.of.Board>) -> str fails { data.Refused
     for (seat, who) in o.boards.value.seats_on(id) {
         let version: str = if who.instructions_version is .Some(v) { "v$v" } else { "none" }
         let app: str = if who.runs_in() == .Rex { "Rex" } else { "T3 Code" }
-        out.push("${seat.name()}: ${who.thread_id.text} · $app · instructions $version · since ${ago(now, .Some(who.started_at))}")
+        let name: str = if seat is .MissionMate(its) && (o.boards.value.missions.lookup(id.text()) ?? []).find({ m => m.value.id == its }) is .Some(m) { "mission mate of \"${o.short(m.value.title, 60)}\"" } else { seat.name() }
+        out.push("$name: ${who.thread_id.text} · $app · instructions $version · since ${ago(now, .Some(who.started_at))}${o.run_of(who.thread_id, .None)}${rex_of(who.rex)}")
     }
     if board.captain.is_none() { out.push("captain: none") }
     if board.minion.is_none() { out.push("minion: none") }
     out.push(if board.handoff_digest is .Some(left) { "handoff: from ${left.value.session_id.text}, written ${ago(now, .Some(left.value.written_at))}" } else { "handoff: none" })
+    if o.settings.value.rex.value.enabled {
+        let hooks: Vec<str> = ["${word(row.cli)} ${if row.state is .Some(state) { word(state) } else { "can't be read: ${o.short(row.trouble ?? "", 140)}" }}" for row in o.hooks]
+        out.push("Rex's hooks: ${if hooks.is_empty() { "nobody looked yet" } else { std.text.join(hooks, ", ") }}")
+    }
     for row in o.services() { out.push("${std.json.encode(row.service).replace("\"", "")}: ${std.json.encode(row.state).replace("\"", "")}${if row.says.is_empty() { "" } else { " · ${o.short(row.says, 140)}" }}") }
     for trouble in o.troubles(.Some(id)) { out.push("trouble since ${ago(now, .Some(trouble.since))}: ${o.short(trouble.text, 220)}") }
+
+    let working: Vec<(data.Agent, str)> = [(agent.value.clone(), if c.value.linear is .Some(link) { link.value.identifier.clone() } else { o.short(c.value.title, 60) }) for c in o.boards.value.cards if c.value.board_id == id && c.value.agent is .Some(agent)]
+    working.sort_by_key({ one => one.0.started_at.ms })
+    out.push("\nagents on cards (the last ${std.num.min(working.len(), MOST_SHOWN)} of ${working.len()}):")
+    for (agent, card) in working.slice(working.len().saturating_sub(MOST_SHOWN), working.len()) {
+        let app: str = if agent.runs_in() == .Rex { "Rex" } else { "T3 Code" }
+        let why: str = if agent.failure is .Some(why) { " · ${o.short(why, 140)}" } else { "" }
+        out.push("- $card: ${agent.thread_id.text} · $app · since ${ago(now, .Some(agent.started_at))}${o.run_of(agent.thread_id, .Some(agent.status))}${rex_of(agent.rex)}$why")
+    }
 
     let open: u64 = board.inbox.filter({ item => item.value.resolved_at.is_none() }).len()
     out.push("\ninbox ($open open, ${board.inbox.len() - open} settled):")
