@@ -56,12 +56,3 @@ test "a move within a column and into an empty one, a column's move, and stale o
     }
     assert move_to(mut cols, true, Slot { col: 0, ix: 0 }, Slot { col: 1, ix: 0 }) && cols[0].id == "b" && cols[1].id == "a"
 }
-
-test "a board as data.py writes it, and text that isn't one" {
-    let cols = parse("{\"columns\": [{\"id\": \"A\", \"title\": \"Done\", \"role\": \"done\", \"color\": \"#4DCC85\", \"cards\": [{\"id\": \"B\", \"title\": \"Rename a berth 港\", \"issue\": \"HRB-1\", \"priority\": 1, \"label\": null}, {\"id\": \"C\", \"title\": \"Light the lamps\", \"issue\": \"HRB-2\", \"priority\": 0, \"label\": \"pier\"}]}]}")?
-    let c = cols[0]
-    assert cols.len() == 1 && c.done && c.color.hex() == "#4DCC85" && c.cards[0].title == "Rename a berth 港" && c.cards[0].priority is .Urgent
-    assert c.cards[0].labels.len() == 0 && c.cards[1].labels[0] == "pier" && c.cards[1].priority is .None
-    let refused = try { let _ = parse("{\"columns\": [{}]}")?; false } catch { NotABoard {} => true }
-    assert refused
-}

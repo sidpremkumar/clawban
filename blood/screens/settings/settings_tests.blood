@@ -303,7 +303,7 @@ test "what the pointer rests on says what it does" {
 
 test "every control has a name and is reached with Tab" {
     let r = rig()
-    r.a.s.around = Around { updates: .Some(Updates { waits: .Some("1.3") }), alerts: .NotAsked, troubles: ["A file"] }
+    r.a.s.around = Around { updates: .Some(Updates { waits: .Some("1.3") }), alerts: .NotAsked, troubles: [data.Trouble { since: base.Moment { ms: 1 }, text: "A file" }] }
     for (page, names) in [("links", ["Open agents in", "Open pull requests in", "Open Linear issues in"]), ("system", ["Beta updates", "Check for Updates", "Restart to Update"])] {
         r.go(page)
         r.input(.Focus { id: r.a.s.search_id() })
@@ -380,6 +380,17 @@ test "Claude is asked at the button alone, and what it names can be pressed" {
     r.tell(.ClearSearch)
     r.a.s.told(.Find, "links", false)
     assert r.a.s.asked == Asked {} && !r.a.s.is_busy(.Find)
+}
+
+test "the wheel over a field of the settings moves them" {
+    let r = rig(240.0)
+    r.go("links")
+    r.press("Open pull requests in")
+    r.press("Custom")
+    let was = r.a.s.list.offset()
+    let by: f32 = if was > 10.0 { -10.0 } else { 10.0 }
+    r.input(hands.wheel(r.w, hands.find(r.w, "Address for pull requests"), by))
+    std.test.assert_eq("moved", r.a.s.list.offset() - was, by)
 }
 
 test "what waits from the older Clawban is in Settings with its buttons, and gone when nothing does" {

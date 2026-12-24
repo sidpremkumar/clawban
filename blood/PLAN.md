@@ -60,17 +60,17 @@ The last two columns are filled in as each step closes.
 | Step | Product code | Tests | Product code, counted | Tests, counted |
 | --- | ---: | ---: | --- | --- |
 | [1 Measuring](#1-measuring) | 0 | 1,280 | | |
-| [2 Window](#2-window) | 14,925 | 11,552 | | |
-| [3 Board and chat](#3-board-and-chat) | 8,857 | 4,755 | | |
+| [2 Window](#2-window) | 14,743 | 12,279 | | |
+| [3 Board and chat](#3-board-and-chat) | 7,705 | 6,212 | | |
 | [4 Early proofs](#4-early-proofs) | 0 | 0 | 2,361 | 1,093 |
-| [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 7,479 | 4,587 | | |
-| [6 Data, rules and engine](#6-data-rules-and-engine) | 28,225 | 30,394 | | |
-| [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,080 | 4,920 | | |
-| [8 Other Mac screens](#8-other-mac-screens) | 29,038 | 21,998 | | |
-| [9 iPhone](#9-iphone) | 4,009 | 1,830 | | |
+| [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 7,529 | 4,797 | | |
+| [6 Data, rules and engine](#6-data-rules-and-engine) | 28,420 | 31,323 | | |
+| [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,062 | 4,920 | | |
+| [8 Other Mac screens](#8-other-mac-screens) | 30,677 | 24,406 | | |
+| [9 iPhone](#9-iphone) | 4,423 | 2,291 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 1,489 | 1,128 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 660 | 0 | | |
-| **Total** | **100,762** | **82,444** | | |
+| **Total** | **101,708** | **88,636** | | |
 
 Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
 and 40,000 stands. Another 250 came from step 8's tests: 125 for measuring only when nobody is at the Mac, and 125 for memory
@@ -82,12 +82,25 @@ too low, and no feature was added for it. **Product code, counted without the pr
 the working limit, which the captain allowed, until one clean-up round over all the code, after the features are in and before step 11.** It is
 a loan until the clean-up round, after which it is below 101,000 again. Then
 the saving is measured, and the final number is settled with it, below 101,000. That round takes out what is written twice, and no feature,
-test or check is cut for it. The rows add up to 100,240. Below that, lines may move between steps when the pull request names it.
+test or check is cut for it. The rows add up to 101,708. Below that, lines may move between steps when the pull request names it.
 Step 4 is three proofs, and step 12 removes them, so its row is 0. Until then
 `blood/scripts/budget.txt` allows them the lines they have.
 
 950 lines of product went to tests: 800 to steps 6 and 7, of which steps 2 and 3 gave 300 each and steps 11 and 12 gave 200, and 150 to
 step 2's own, with the made-up pages that moved out of the app into a test program. No feature is cut for it.
+
+**Moved, not saved:** 2,228 lines of product left the app for `scripts/`, where they count as tests. They are the scene viewer with what it reads,
+the page of the kit's parts, the made-up conversations and missions, and what writes the generated tables. The programs that use them do what
+they did, and no test went. With them the product was 101,164 lines and is 98,936; the tests were 82,964 and are 85,242, 50 more than moved,
+for the manifests of three packages and a test that draws every scene. Anyone who compares with an earlier count adds the 2,228 back.
+
+| Step | Product code, moved out | Tests, moved in | What |
+| --- | ---: | ---: | --- |
+| 2 | 380 | 396 | The page of the kit's parts, `scripts/parts` |
+| 3 | 1,310 | 1,326 | The scene viewer, `scripts/scenes`, with the files of a measurement it reads, and the conversations in `scripts/samples` |
+| 5 | 67 | 73 | What writes the generated tables, `scripts/tables` |
+| 8 | 471 | 483 | The viewer's scenes of step 8, and the missions in `scripts/samples` |
+| **Total** | **101,708** | **88,636** | |
 
 What a package of step 6 needs more comes from another of its rows. Lines of product it doesn't use are saved, unless a pull request moves them.
 Whoever sees that step 7's packages don't fit says so before the lines are written. The
@@ -99,7 +112,8 @@ engine's side of the settings, `engine/settings.blood` and `engine/checking.bloo
 - Tests are `*_tests.blood`, `*Tests.swift` and `blood/scripts/`. In `blood/proofs/`, a script that only starts, checks or pictures a proof
   counts as a test too: `scripts/`, `tests/`, `proof.*`, `drive.*` and `check-*`. Code that is part of a proof's app, or that the real app will
   take over, is product.
-- `blood/scripts/store/check.sh` and its Rust program use the crates in `rust/`, so step 12 removes that part with `rust/`.
+- `blood/scripts/store/check.sh` and its Rust program use the crates in `rust/`, so step 12 removes that part with `rust/`. The same goes for
+  `blood/scripts/engine/trial/back.py`, which reads made-up boards with the older store.
 - Step 12 removes `blood/proofs/`, so `blood/scripts/facts.py lines` also prints the total without it. Beside the lines of product it prints
   their characters. Those have no limit: they show whether code got shorter or only denser.
 - A step that goes over its share goes to the captain with the reason before it continues. If they accept it, its budget and the total stay as
@@ -153,7 +167,7 @@ This file, the [trial report](docs/go-no-go.md), the measuring script, the Rust 
 
 ### 2 Window
 
-*Budget: 14,925 lines, 11,552 of tests.*
+*Budget: 14,743 lines, 12,279 of tests.*
 
 Only the foundations it needs (ids, time, theme, checks and test harness), our own loop, menus and right click, the native composer, the
 web view, scroll bars and bounce, focus and VoiceOver, and displays that aren't 2x. One card owns start time, start and drag peaks, and
@@ -166,7 +180,7 @@ memory when hidden.
 
 ### 3 Board and chat
 
-*Budget: 8,857 lines, 4,755 of tests.*
+*Budget: 7,705 lines, 6,212 of tests.*
 
 The board and one chat screen on made-up data. Text in past messages can be selected across paragraphs, as in the Rust app.
 
@@ -200,7 +214,7 @@ the user's.
 
 ### 5 Interfaces and shared layers
 
-*Budget: 7,479 lines, 4,587 of tests.*
+*Budget: 7,529 lines, 4,797 of tests.*
 
 The interfaces between steps 6 to 10, fixed first by PR, and the shared layers: storage, HTTP, JSON, secrets.
 
@@ -210,7 +224,7 @@ The interfaces between steps 6 to 10, fixed first by PR, and the shared layers: 
 
 ### 6 Data, rules and engine
 
-*Budget: 28,225 lines, 30,394 of tests.*
+*Budget: 28,420 lines, 31,323 of tests.*
 
 Records, the domain with its missions, monitor, notify, sync, T3, Rex, Linear, GitHub, Grafana, worktrees. When it joins, the app is
 measured again, against the whole Rust app.
@@ -221,7 +235,7 @@ measured again, against the whole Rust app.
 
 ### 7 MCP, bridge and hook
 
-*Budget: 6,080 lines, 4,920 of tests.*
+*Budget: 6,062 lines, 4,920 of tests.*
 
 The MCP server, its 55 tools, the bridge and the Rex hook, compared with Rust call by call.
 
@@ -231,7 +245,7 @@ The MCP server, its 55 tools, the bridge and the Rex hook, compared with Rust ca
 
 ### 8 Other Mac screens
 
-*Budget: 29,038 lines, 21,998 of tests.*
+*Budget: 30,677 lines, 24,406 of tests.*
 
 Captain, missions, card, PR review, settings, canvases, bridge, inbox, search, import, tour.
 
@@ -240,7 +254,7 @@ Captain, missions, card, PR review, settings, canvases, bridge, inbox, search, i
 
 ### 9 iPhone
 
-*Budget: 4,009 lines, 1,830 of tests.*
+*Budget: 4,423 lines, 2,291 of tests.*
 
 The iPhone app, compared with the Rust one; on a real iPhone if the user can lend one.
 

@@ -62,3 +62,17 @@ test "titles are close only with all their words, the three closest are said, an
     let copies: data.Workspace = working([("Update onboarding copy $i", 0, 0, Option<data.AgentStatus>.Some(.Running)) for i in 1u64..6u64])
     assert page_for(copies, .Sessions("update onboarding copy"), now().seen) is .Some(.Own(.Sessions(page))) && page.like.len() == 3
 }
+
+test "however many agents there are, only the cards that are said get a row, and of those that fit as well the first are as in a search" {
+    let how: Vec<data.AgentStatus> = [.Completed, .Running, .Failed, .Waiting]
+    let w: data.Workspace = working([("Update onboarding copy ${i % 7}", 0, 0, .Some(how[i % 4])) for i in 1u64..300u64])
+    for i in 0..w.cards.len() {
+        let .Some(agent) = w.cards[i].value.agent.clone() else { continue }
+        agent.value.updated_at = .Some(now().seen.at.plus(base.Span.minutes((i * 37 % 101).to_i64())))
+        w.cards[i].value.agent = .Some(agent)
+    }
+    let prompt: str = "update onboarding copy"
+    let .Some(.Own(.Sessions(page))) = page_for(w, .Sessions(prompt.clone()), now().seen) else { assert false; return }
+    let .Some(.Search(all)) = page_for(w, .Search(""), now().seen) else { assert false; return }
+    assert alike(w, prompt, []).len() == 3 && [one.card.clone() for one in page.like] == all.cards.filter({ row => row.title.starts_with("Update") }).slice(0, 3)
+}

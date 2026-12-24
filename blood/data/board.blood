@@ -103,6 +103,7 @@ pub struct RexChoice { pub cli: RexCli, @std.Json(omit_empty: true) pub model: O
 
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct T3Model { pub model: str, pub provider: str }
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum InboxKind { Decision, Action, Fyi }
+pub fn InboxKind.name(kind: InboxKind) -> str { match kind { .Decision => "Decision", .Action => "Action", .Fyi => "FYI" } }
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum InboxVoice { User, Captain }
 
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
@@ -202,6 +203,30 @@ pub const LINKED_CANVAS_USE: str = "A linked canvas is the board's living tracki
 
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
 pub struct ReviewAction { pub command: str, pub id: str, @std.Json(omit_empty: true) pub symbol: Option<str> = .None, pub title: str }
+/// The setting that has the logins of the review bots whose open threads count.
+pub const BOTS_ON: str = "review.bots"
+/// The bots there is a button for, by login.
+pub const REVIEW_BOTS: [(str, str); 9] = [
+    ("cursor", "Bugbot"), ("coderabbitai", "CodeRabbit"), ("copilot-pull-request-reviewer", "Copilot"), ("chatgpt-codex-connector", "Codex"), ("claude", "Claude")
+    ("greptile-apps", "Greptile"), ("gemini-code-assist", "Gemini"), ("sourcery-ai", "Sourcery"), ("graphite-app", "Graphite")
+]
+
+/// Those and the others that are on: one that was written into the file by hand can be taken out, too.
+pub fn bots_and(on: [str]) -> Vec<(str, str)> {
+    let all: Vec<(str, str)> = [(login.clone(), name.clone()) for (login, name) in REVIEW_BOTS]
+    for login in on { if !REVIEW_BOTS[..].any({ b => b.0 == login }) { all.push((login.clone(), login.clone())) } }
+    all
+}
+
+pub fn flip_bot(on: [str], login: str) -> Vec<str> {
+    let all = [one.clone() for one in on if one != login]
+    if all.len() == on.len() {
+        all.push(login.clone())
+        all.sort()
+    }
+    all
+}
+
 /// What its command can mention of the pull request: `{url}`, or `$PR_URL`, and so on.
 pub const COMMAND_PLACES: [(str, str); 8] = [("url", "PR_URL"), ("number", "PR_NUMBER"), ("repo", "REPO"), ("owner", "OWNER"), ("name", "REPO_NAME"), ("head", "HEAD_BRANCH"), ("base", "BASE_BRANCH"), ("title", "PR_TITLE")]
 

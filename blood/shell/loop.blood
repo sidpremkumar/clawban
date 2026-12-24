@@ -27,6 +27,8 @@ priv struct Pane<Win, Msg> {
     seen: bool = false
     /// Whether its keyboard is in a field for a secret, as `Native` was told.
     secret: bool = false
+    /// How macOS was told to draw what it draws itself.
+    look: Option<kit.Look> = .None
     /// The app no longer lists it. It isn't drawn any more, and `close_gone` closes it.
     gone: bool = false
     /// The size the app last got `prepare` for, while nothing in it changed since.
@@ -58,6 +60,7 @@ pub struct Loop<A, Win, Msg> {
     priv bar_old: bool = false
     /// The same for web pages.
     priv pages_old: bool = false
+    priv shots: Shots = Shots {}
     priv opened: u64 = 0
     /// The last of the app's own times that was answered.
     priv looked: Option<u64> = .None
@@ -264,9 +267,24 @@ fn Loop.sync_pages<A: App<Win, Msg>, Win: std.Copy, Msg>(mut l: Loop<A, Win, Msg
 /// Hands the app what its pages said.
 priv fn Loop.hear_pages<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
     while next_page_event() is .Some(said) {
+        if said.host == APART {
+            if said.it is .Loaded { .. } | .Said(_) { l.hear(.PageApart { slot: said.slot, it: said.it.clone() }) }
+            if said.it is .Loaded { .. } { l.goes_on(said.slot, .Loaded) }
+            if said.it is .Failed { .. } { l.goes_on(said.slot, .Failed) }
+            continue
+        }
         let .Some(win) = l.win_of(said.host) else { continue }
         l.hear(.Page { win, slot: said.slot, it: said.it.clone() })
     }
+}
+
+/// Takes the pictures on, and hands the app each that is done.
+priv fn Loop.hear_shots<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
+    while next_shot_news() is .Some((slot, news)) { l.goes_on(slot, news) }
+}
+
+priv fn Loop.goes_on<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, slot: u32, news: ShotNews) needs { ui.WindowHost, Native } {
+    if l.shots.goes_on(slot, news) is .Some(why) { l.hear(.Shot { slot, why }) }
 }
 
 priv fn motion_of(is: System) -> ui.MotionPref { if is.less_motion { .Reduced } else { .Full } }
@@ -388,6 +406,8 @@ fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.S
             .Lacks { url, missing } => if Native.takes(std.bytes.of_str(url)) == 0 { l.send(missing) }
             .PickFolder { win } => { if l.host_of(win) is .Some(host) { Native.pick(host, 0) } }
             .PickFiles { win } => { if l.host_of(win) is .Some(host) { Native.pick(host, 1) } }
+            .Shoot(shot) => l.shots.begin(move shot)
+            .TellApart { slot, name, json } => Native.page_tell(APART, slot, std.bytes.of_str(name), std.bytes.of_str(json))
             .PickPicture { win } => { if l.host_of(win) is .Some(host) { Native.pick(host, 2) } }
             // Any window will do for these.
             .Paste { win } => if l.host_of(win) is .Some(host) && ui.engine.host_clipboard_read(host) is .Some(text) { l.hear(.Pasted { win, text }) }
@@ -490,6 +510,11 @@ fn Pane.frame<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, mut s
         if p.misses == 0 && !(kind is .Idle) { App.shown(mut seat.app, p.win, ui.WindowHost.now_ns()) }
     }
     p.keep_keys(kit.types_secret(p.scene))
+    let look: kit.Look = App.theme(seat.app).look
+    if p.look != .Some(look) {
+        p.look = .Some(look)
+        Native.dress(p.shell.host_handle(), if look is .Dark { 1 } else { 0 })
+    }
     if p.wanted && !p.shown {
         if p.under_tray { Native.under_tray(p.shell.host_handle()) }
         if p.behind { Native.stay_back(1) }
@@ -614,6 +639,7 @@ pub fn Loop.turn_keeping<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq
         if sent is .Some(msg) { l.send(msg) }
     }
     l.hear_pages()
+    l.hear_shots()
     keep(mut l.seat.app)
     !l.ends()
 }

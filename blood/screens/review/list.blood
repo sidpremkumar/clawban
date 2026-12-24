@@ -49,7 +49,6 @@ pub struct List {
     /// And that of what lies over the window.
     pub above: ui.Id
     pub now: base.Moment = base.Moment { ms: 0 }
-    pub bars: kit.Bars = .WhenScrolling
     pub width: f32 = 1000.0
     /// How far the user's clock is from UTC.
     pub zone_minutes: i64 = 0
@@ -102,13 +101,13 @@ pub fn List.refused(mut s: List, why: str) {
 }
 
 /// What is wrong, or "".
-fn List.trouble(s: List) -> str {
-    if s.why != "" { return s.why.clone() }
-    if s.page is .Some(page) {
-        if page.paused_until is .Some(at) { return "GitHub rate limit low · PR updates paused until ${clock(at, s.zone_minutes)}" }
-        return page.trouble.clone() ?? ""
-    }
-    ""
+fn List.trouble(s: List) -> str { trouble_of(s.why, s.page, s.zone_minutes) }
+
+fn trouble_of(why: str, page: Option<data.PullsPage>, zone_minutes: i64) -> str {
+    if why != "" { return why.clone() }
+    let .Some(page) = page else { return "" }
+    if page.paused_until is .Some(at) { return "GitHub rate limit low · PR updates paused until ${clock(at, zone_minutes)}" }
+    page.trouble.clone() ?? ""
 }
 
 /// "3:04 PM"

@@ -10,7 +10,7 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Yard, t: kit.Theme) {
         let .Some(page) = s.board else { return }
         kit.head(mut v, "bar", kit.HeadLook { icon: "shippingbox", title: "Shipping Yard", says: page.board.name.clone() }, t) { _ => () }
         v.col("next", ui.Box { pad: ui.Insets { left: 10.0, right: 10.0, top: 10.0, bottom: 8.0 } }) { mut v => draw_next(mut v, s, t) }
-        kit.scroll(mut v, "list", "Missions and agents", s.list, kit.ScrollLook { bars: s.bars, takes_keys: true }, t, { what => In.List { what } }) { mut v, i =>
+        kit.scroll(mut v, "list", "Missions and agents", s.list, kit.ScrollLook { takes_keys: true }, t, { what => In.List { what } }) { mut v, i =>
             v.row(key_of(s, page, s.lines[i]), ui.Box { pad: ui.Insets { left: SIDE, right: SIDE, bottom: 2.0 } }) { mut v => draw_line(mut v, s, page, s.lines[i], t) }
         }
         kit.rule(mut v, "line", t)
@@ -91,9 +91,18 @@ priv fn draw_line(mut v: ui.View<In>, s: Yard, page: data.BoardPage, line: Line,
             let (badge, broken): (str, bool) = if card.stuck is .Some(loop_) { (loop_.badge(), loop_.paused_at.is_some()) } else { ("", false) }
             draw_chat(mut v, s, .Agent(card.id), Face { title: card.title.clone(), under, dot: tone_of(group), badge, broken }, t)
         }
-        .Done { at } => v.row("line", ui.Box { align: .Center, gap: 7.0, pad: ui.Insets.xy(10.0, 4.0) }) { mut v =>
-            kit.symbol(mut v, "icon", "checkmark.circle", t.icon(.Micro), t.color(.TextFaint))
-            kit.one_line(mut v, "title", s.missions[at].mission.title, t.words(mut v, .Meta, .TextFaint))
+        .Done { at } => v.stack("line", ui.Box { h: kit.pt(t.scaled(24.0)) }) { mut v =>
+            let (mission, clear) = (s.missions[at].mission.clone(), ui.Color.clear())
+            v.row("face", ui.Box { h: .Fill, align: .Center, gap: 7.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                if mission.goal != "" { v.decorative() }
+                kit.symbol(mut v, "icon", "checkmark.circle", t.icon(.Micro), t.color(.TextFaint))
+                kit.one_line(mut v, "title", mission.title, t.words(mut v, .Meta, .TextFaint))
+            }
+            if mission.goal == "" { return }
+            // Its chat is gone, so a press does nothing. Only on what can be pressed the pointer rests, and the keyboard.
+            v.button_box("press", mission.title, .Fill, .Fill, v.style(ui.Style { font: ui.Font.sized(0.0, 0), color: .Some(clear), bg: .Some(clear), hover_bg: .Some(clear), pressed_bg: .Some(clear), radius: kit.RADIUS_MD }), .Read)
+            v.describe(0, mission.goal)
+            kit.tip(mut v, mission.goal)
         }
     }
 }

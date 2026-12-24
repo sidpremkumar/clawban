@@ -16,7 +16,7 @@ struct Report { page: data.BoardPage, cards: Vec<data.Card> }
 
 fn Report.named(r: Report, card: data.Card) -> str {
     let Some(parent) = parent_of(card, r.cards) else { return label(card) }
-    "${label(card)} (subtask of ${if issue_of(parent) is .Some(link) { link.identifier } else { "\"${parent.title}\"" }})"
+    "${label(card)} (subtask of ${if data.issue_of(parent) is .Some(link) { link.value.identifier } else { "\"${parent.title}\"" }})"
 }
 fn Report.placed(r: Report, card: data.Card) -> str { "${r.named(card)} [${column_name(r.page.board, card.column_id)}]" }
 
@@ -95,7 +95,7 @@ fn Call.crew(call: Call, r: Report, inbox: Vec<data.InboxItem>, mut lines: Vec<s
     let items: Vec<str> = []
     for item in inbox {
         let about: str = if r.cards.find({ card => item.card_id == .Some(card.id) }) is .Some(card) { " (${r.named(card)})" } else { "" }
-        items.push("${item.id.text} [${std.text.lower(kind_name(item.kind))}] ${call.fence.inline(item.summary)}$about — ${call.now.since(item.created_at).compact()} old")
+        items.push("${item.id.text} [${std.text.lower(item.kind.name())}] ${call.fence.inline(item.summary)}$about — ${call.now.since(item.created_at).compact()} old")
     }
     section(mut lines, "Inbox (waiting on the user)", items)
     let .Missions(page) = data.Engine.read(.Missions(r.page.board.id))? else { fail unexpected() }

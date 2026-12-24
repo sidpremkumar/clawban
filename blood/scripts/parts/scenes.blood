@@ -1,0 +1,396 @@
+/// The scene viewer: every part of the kit, to look at in light and dark and to work by keyboard. `windows parts` opens it,
+/// and the tests walk through it. Nothing in the app itself uses this file.
+namespace parts
+
+@derive(Copy, Eq, Show, std.Enum)
+pub enum Scene { Parts, Long, Board }
+
+pub enum SceneIn {
+    Show { pick: kit.Pick }
+    Look
+    Zoom { larger: bool }
+    Contrast { on: bool }
+    /// What macOS is set to.
+    System { contrast: bool, bars: kit.Bars }
+    Quit
+    Press { what: str }
+    Flip { ix: u64 }
+    View { pick: kit.Pick }
+    Note { what: kit.FieldIn }
+    Secret { what: kit.FieldIn }
+    Rename
+    Name { what: kit.FieldIn }
+    Layer { what: kit.LayerIn }
+    Chosen { ix: u64 }
+    Colour { what: kit.ColourIn }
+    Toast { mood: kit.Mood }
+    Toasts { what: kit.ToastIn }
+    PartsAt { what: kit.ScrollIn }
+    LongAt { what: kit.ScrollIn }
+    AcrossAt { what: kit.ScrollIn }
+    MoveTo { column: u64 }
+}
+
+pub const LONG: u64 = 2000
+priv const REPOS: [str; 3] = ["acme/shop", "acme/site", "acme/tools"]
+priv const COLUMNS: [str; 3] = ["To do", "Doing", "Done"]
+
+/// What the viewer keeps.
+pub struct Scenes {
+    pub t: kit.Theme
+    pub scene: Scene = .Parts
+    /// What the last press did, in words.
+    pub said: str = ""
+    pub on: [bool; 2] = [true, false]
+    pub view: u64 = 0
+    pub note: ui.TextField = ui.TextField {}
+    pub secret: ui.TextField = ui.TextField {}
+    pub name: str = "Checkout"
+    pub edit: kit.NameEdit = kit.NameEdit.new()
+    pub layers: kit.Layers = kit.Layers.new()
+    pub repo: u64 = 0
+    pub custom: Option<kit.Srgb> = .None
+    pub colour: kit.ColourPicker
+    pub toasts: kit.Toasts = kit.Toasts.new()
+    pub parts: kit.Scroll
+    pub long: kit.Scroll
+    pub across: kit.Scroll
+    /// Which column each card of the board is in.
+    pub cards: [u64; 4] = [0, 0, 1, 2]
+}
+
+priv fn own_colour() -> kit.Srgb { kit.parse_hex("#3B82F6") ?? kit.white(1.0) }
+
+/// Rows of the list of parts.
+priv const PARTS: [str; 14] = [
+    "Button", "Icon button", "Field", "Toggle", "Menu button", "Segmented choice", "Badge", "Sheet", "Popover", "Toast"
+    "Tooltip", "Empty state", "Board icon", "Colour picker"
+]
+
+pub fn Scenes.new(t: kit.Theme) -> Scenes {
+    let wide: f32 = 180.0
+    Scenes {
+        t: kit.Theme.new(t.look, t.device, t.zoom, t.contrast), colour: kit.ColourPicker.new(own_colour())
+        parts: kit.Scroll.new(Vec.filled(14, 60.0f32)), long: kit.Scroll.new(Vec.filled(LONG, 28.0f32)), across: kit.Scroll.new(Vec.filled(40, wide), .Across)
+    }
+}
+
+pub fn scene_id(name: str) -> ui.Id { ui.key("scenes").child("window").child(name) }
+pub fn press_id(part: u64, key: str) -> ui.Id { scene_id("parts").child("rows").child("strip").index(part).child("demo").child(key).child("press") }
+
+priv fn name_id() -> ui.Id { scene_id("parts").child("rows").child("strip").index(2).child("demo").child("name").child("text") }
+
+/// After a layout: for true the main loop lays out again.
+pub fn Scenes.measured<Msg>(mut s: Scenes, w: ui.Scene<Msg>, now_ns: u64) -> bool {
+    let a = s.parts.measured(w, scene_id("parts"))
+    let b = s.long.measured(w, scene_id("bottom").child("long"))
+    let c = s.across.measured(w, scene_id("top").child("across"))
+    let d = s.layers.measured(w, now_ns)
+    a || b || c || d
+}
+
+pub fn Scenes.restyle(mut s: Scenes, look: kit.Look, zoom: kit.Zoom) {
+    let (contrast, bars) = (s.t.contrast, s.t.bars)
+    s.dress(look, zoom, contrast, bars)
+}
+priv fn Scenes.dress(mut s: Scenes, look: kit.Look, zoom: kit.Zoom, contrast: bool, bars: kit.Bars) {
+    s.t = kit.Theme.new(look, s.t.device, zoom, contrast)
+    s.t.bars = bars
+}
+
+pub fn Scenes.on(mut s: Scenes, move it: SceneIn, mut cmds: ui.Cmds<SceneIn>) {
+    match move it {
+        .Show { pick } => {
+            s.scene = std.Variants.values<Scene>()[pick.ix]
+            if pick.focus is .Some(id) { cmds.focus(id) }
+        }
+        .Look => {
+            let (look, zoom) = (if s.t.look is .Dark { kit.Look.Light } else { kit.Look.Dark }, s.t.zoom)
+            s.restyle(look, zoom)
+        }
+        .Zoom { larger } => {
+            let (look, zoom) = (s.t.look, if larger { s.t.zoom.larger() } else { s.t.zoom.smaller() })
+            s.restyle(look, zoom)
+        }
+        .Quit => cmds.quit()
+        .Contrast { on } => {
+            let (look, zoom, bars) = (s.t.look, s.t.zoom, s.t.bars)
+            s.dress(look, zoom, on, bars)
+        }
+        .System { contrast, bars } => {
+            let (look, zoom) = (s.t.look, s.t.zoom)
+            s.dress(look, zoom, contrast, bars)
+        }
+        .Press { what } => s.said = move what
+        .Flip { ix } => s.on[ix] = !s.on[ix]
+        .View { pick } => {
+            s.view = pick.ix
+            if pick.focus is .Some(id) { cmds.focus(id) }
+        }
+        .Note { what } => match move what {
+            .Change { change } => { let _ = s.note.apply_change(change) }
+            .Submit => s.said = "Sent: ${s.note.value}"
+            .Escape | .Leave => ()
+        }
+        .Secret { what } => if move what is .Change { change } { let _ = s.secret.apply_change(change) }
+        .Rename => {
+            s.edit.begin(s.name)
+            cmds.focus(name_id())
+        }
+        .Name { what } => match move what {
+            .Change { change } => { let _ = s.edit.text.apply_change(change) }
+            .Submit | .Leave => if s.edit.end(true) is .Some(name) { s.name = name }
+            .Escape => { let _ = s.edit.end(false) }
+        }
+        .Layer { what } => s.layers.on(what, mut cmds)
+        .Chosen { ix } => {
+            s.repo = ix
+            s.layers.on(.Close, mut cmds)
+        }
+        .Colour { what } => {
+            let choice = s.choice()
+            match s.colour.on(move what, choice) {
+                .Some(.Pick { colour }) => s.custom = .Some(colour)
+                .Some(.Reset) => s.custom = .None
+                .None => ()
+            }
+        }
+        .Toast { mood } => { let _ = s.toasts.show(sample(mood), mut cmds, { what => .Toasts { what } }) }
+        .Toasts { what } => match s.toasts.on(what, mut cmds, { what => .Toasts { what } }) {
+            .Some(.Act { name, .. }) => s.said = "Running: $name"
+            .Some(.Copy { text }) => s.said = "Copied: $text"
+            .None => ()
+        }
+        .PartsAt { what } => s.parts.on(what, mut cmds, { what => .PartsAt { what } })
+        .LongAt { what } => s.long.on(what, mut cmds, { what => .LongAt { what } })
+        .AcrossAt { what } => s.across.on(what, mut cmds, { what => .AcrossAt { what } })
+        .MoveTo { column } => {
+            let .Some(i) = s.open_card() else { return }
+            s.cards[i] = column
+            s.said = "Card ${i + 1} is in ${COLUMNS[column]}"
+            s.layers.on(.Close, mut cmds)
+            cmds.focus(card_id(column, i))
+        }
+    }
+}
+
+priv fn sample(mood: kit.Mood) -> kit.Toast {
+    match mood {
+        .Info => kit.Toast { mood, title: "Copied the link" }
+        .Success => kit.dry_run("Merge pull request #12.")
+        .Warning => kit.Toast { mood, title: "3 cards were left out", detail: "They have no repository.", actions: [kit.ToastAction { name: "show", label: "Show" }], stays: true }
+        .Error => kit.Toast { mood, title: "Couldn't merge", detail: "Checks failed.", raw: "Checks failed.\n2 of 14 checks didn't pass.", key: "merge", actions: [kit.ToastAction { name: "retry", label: "Try again" }], stays: true }
+    }
+}
+
+priv fn Scenes.choice(s: Scenes) -> kit.ColourChoice {
+    kit.ColourChoice { title: "Doing", subtitle: "Synced from Linear (#3B82F6)", custom: s.custom, own: own_colour(), reset: "Reset to Linear" }
+}
+
+pub fn card_id(column: u64, i: u64) -> ui.Id { scene_id("board").index(column).child("card").index(i).child("press") }
+
+/// The card whose menu is open.
+priv fn Scenes.open_card(s: Scenes) -> Option<u64> {
+    for i in 0..4 { if s.layers.find(card_id(s.cards[i], i)) is .Some(_) { return .Some(i) } }
+    .None
+}
+
+pub fn scenes(mut v: ui.View<SceneIn>, s: Scenes) {
+    let t = s.t
+    v.stack("scenes", ui.Box.fill()) { mut v =>
+        v.col("window", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
+            header(mut v, s)
+            kit.rule(mut v, "line", t)
+            match s.scene {
+                .Parts => parts(mut v, s)
+                .Long => long(mut v, s)
+                .Board => board(mut v, s)
+            }
+        }
+        over(mut v, s)
+    }
+}
+
+priv fn header(mut v: ui.View<SceneIn>, s: Scenes) {
+    let t = s.t
+    let bar = v.style(ui.Style { bg: .Some(t.color(.Toolbar)) })
+    // Room at the left for the window's own three buttons.
+    v.row("header", ui.Box { min_h: t.scaled(kit.TOP_BAR), align: .Center, gap: kit.SPACE_MD, style: bar, pad: ui.Insets { left: kit.LIGHTS_ROOM, right: kit.SPACE_LG } }) { mut v =>
+        kit.segmented(mut v, "scene", "Scene", ["Parts", "Long lists", "Board"], std.arena.Ordinal.index(s.scene), t, { pick => .Show { pick } })
+        v.text_box("said", s.said, .Fill, .Hug, t.words(mut v, .Meta, .TextDim))
+        kit.icon_button(mut v, "smaller", "Smaller text", "textformat.size.smaller", kit.ButtonLook {}, t, .Zoom { larger: false })
+        kit.icon_button(mut v, "larger", "Larger text", "textformat.size.larger", kit.ButtonLook {}, t, .Zoom { larger: true })
+        kit.icon_button(mut v, "contrast", "Increase contrast", "circle.lefthalf.filled", kit.ButtonLook { on: .Some(t.contrast) }, t, .Contrast { on: !t.contrast })
+        kit.button(mut v, "look", if t.look is .Dark { "Light" } else { "Dark" }, kit.ButtonLook {}, t, .Look)
+    }
+}
+
+priv fn parts(mut v: ui.View<SceneIn>, s: Scenes) {
+    let t = s.t
+    kit.scroll(mut v, "parts", "Parts", s.parts, kit.ScrollLook { takes_keys: s.layers.open.len() == 0 }, t, { what => .PartsAt { what } }) { mut v, i =>
+        v.row_ix(i, ui.Box { gap: kit.SPACE_LG, align: .Center, pad: ui.Insets { left: kit.SPACE_XL, right: kit.SPACE_XL, top: 14.0, bottom: 14.0 } }) { mut v =>
+            v.text_box("name", PARTS[i], kit.pt(t.scaled(120.0)), .Hug, t.words(mut v, .Meta, .TextDim))
+            v.row("demo", ui.Box { gap: kit.SPACE_MD, align: .Center }) { mut v => demo(mut v, s, i) }
+        }
+    }
+}
+
+priv fn demo(mut v: ui.View<SceneIn>, s: Scenes, part: u64) {
+    let t = s.t
+    let red = t.shade(.RedText)
+    if part == 0 {
+        kit.button(mut v, "plain", "Rename", kit.ButtonLook { tip: "Rename the board\nEveryone who opens it sees the new name." }, t, .Press { what: "Rename" })
+        kit.button(mut v, "primary", "Merge", kit.ButtonLook { kind: .Primary, icon: "arrow.triangle.merge", shortcut: "⌘⏎" }, t, .Press { what: "Merge" })
+        kit.button(mut v, "danger", "Delete", kit.ButtonLook { kind: .Danger, icon: "trash" }, t, .Press { what: "Delete" })
+        kit.button(mut v, "sure", "Delete board", kit.ButtonLook { kind: .PrimaryDanger }, t, .Press { what: "Delete board" })
+        kit.button(mut v, "on", "Watching", kit.ButtonLook { on: .Some(s.on[0]) }, t, .Flip { ix: 0 })
+        kit.button(mut v, "busy", "Merging", kit.ButtonLook { busy: true }, t, .Press { what: "never" })
+        kit.button(mut v, "off", "Blocked", kit.ButtonLook { disabled: true }, t, .Press { what: "never" })
+    } else if part == 1 {
+        kit.icon_button(mut v, "share", "Share", "square.and.arrow.up", kit.ButtonLook {}, t, .Press { what: "Share" })
+        kit.icon_button(mut v, "delete", "Delete the card", "trash", kit.ButtonLook { tint: .Some(red) }, t, .Press { what: "Delete the card" })
+        kit.icon_button(mut v, "pin", "Pin", "pin", kit.ButtonLook { on: .Some(s.on[1]) }, t, .Flip { ix: 1 })
+        kit.icon_button(mut v, "busy", "Refreshing", "arrow.clockwise", kit.ButtonLook { busy: true }, t, .Press { what: "never" })
+        kit.icon_button(mut v, "off", "Archive", "archivebox", kit.ButtonLook { disabled: true }, t, .Press { what: "never" })
+    } else if part == 2 {
+        kit.field(mut v, "note", "Note", s.note, kit.FieldLook { hint: "Say something" }, t, { move what => .Note { what: move what } })
+        kit.field(mut v, "secret", "API key", s.secret, kit.FieldLook { hint: "API key", secret: true, invalid: s.secret.value != "" && s.secret.value.len() < 8 }, t, { move what => .Secret { what: move what } })
+        if s.edit.editing() { kit.field(mut v, "name", "Board name", s.edit.text, kit.FieldLook { all_keys: true }, t, { move what => .Name { what: move what } }) }
+        else { kit.button(mut v, "name", s.name, kit.ButtonLook { icon: "pencil" }, t, .Rename) }
+    } else if part == 3 {
+        kit.toggle(mut v, "sound", "Play a sound", kit.ToggleLook { on: s.on[0] }, t, .Flip { ix: 0 })
+        kit.toggle(mut v, "beta", "Get beta updates", kit.ToggleLook { on: s.on[1] }, t, .Flip { ix: 1 })
+        kit.toggle(mut v, "off", "Needs a newer Mac", kit.ToggleLook { disabled: true }, t, .Press { what: "never" })
+    } else if part == 4 {
+        kit.menu_button(mut v, "repo", "Repository", REPOS[s.repo], kit.pt(t.scaled(160.0)), s.layers, t, { what => .Layer { what } })
+    } else if part == 5 {
+        kit.segmented(mut v, "view", "View", ["Board", "List", "Yard"], s.view, t, { pick => .View { pick } })
+    } else if part == 6 {
+        kit.badge(mut v, "id", "ABC-123", kit.BadgeLook { as_: .Mono }, t)
+        kit.badge(mut v, "chip", "Design", kit.BadgeLook { icon: "tag" }, t)
+        kit.badge(mut v, "bug", "Bug", kit.BadgeLook { tint: .Some(red) }, t)
+        kit.badge(mut v, "ready", "Ready", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Green)), icon: "checkmark" }, t)
+        kit.badge(mut v, "working", "Working", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Blue)), busy: .Some(.Blue), tip: "The agent has worked for 4 minutes" }, t)
+        kit.dot(mut v, "dot", 7.0, t.color(.Purple))
+        v.text("count", kit.counted(3, "PR"), t.words(mut v, .Meta, .TextDim))
+    } else if part == 7 {
+        kit.button(mut v, "sheet", "New card", kit.ButtonLook {}, t, .Layer { what: .Open { from: press_id(7, "sheet") } })
+    } else if part == 8 {
+        kit.button(mut v, "popover", "About this board", kit.ButtonLook {}, t, .Layer { what: .Open { from: press_id(8, "popover") } })
+    } else if part == 9 {
+        kit.button(mut v, "info", "Info", kit.ButtonLook {}, t, .Toast { mood: .Info })
+        kit.button(mut v, "dry", "Dry run", kit.ButtonLook {}, t, .Toast { mood: .Success })
+        kit.button(mut v, "warning", "Warning", kit.ButtonLook {}, t, .Toast { mood: .Warning })
+        kit.button(mut v, "error", "Error", kit.ButtonLook {}, t, .Toast { mood: .Error })
+    } else if part == 10 {
+        kit.icon_button(mut v, "tip", "Rest the pointer here", "questionmark.circle", kit.ButtonLook { tip: "Why is this blocked?\nTwo checks failed on the last commit." }, t, .Press { what: "Tooltip" })
+    } else if part == 11 {
+        v.row("empty", ui.Box { h: kit.pt(t.scaled(190.0)), gap: kit.SPACE_MD }) { mut v =>
+            kit.empty_state(mut v, "none", .Empty, "tray", "No cards yet", "Cards you add to this board show up here.", t) { mut v => kit.button(mut v, "add", "New card", kit.ButtonLook { kind: .Primary }, t, .Press { what: "New card" }) }
+            kit.empty_state(mut v, "failed", .Failed, "", "Couldn't load pull requests", "GitHub didn't answer.", t) { mut v => kit.button(mut v, "retry", "Try again", kit.ButtonLook {}, t, .Press { what: "Try again" }) }
+            kit.empty_state(mut v, "loading", .Loading, "", "Loading pull requests", "", t) { _ => }
+            kit.skeleton(mut v, "skeleton", "Loading pull requests", 3, 52.0, 220.0, t)
+        }
+    } else if part == 12 {
+        kit.board_icon(mut v, "emoji", .Emoji { text: "🎨" }, 20.0, t.color(.Text))
+        kit.board_icon(mut v, "symbol", .Symbol { name: "hammer.fill" }, 20.0, t.color(.Blue))
+        kit.board_icon(mut v, "small", .Symbol { name: "leaf" }, 14.0, t.color(.Green))
+    } else {
+        let now = s.custom ?? own_colour()
+        kit.dot(mut v, "dot", 12.0, now.color())
+        kit.button(mut v, "colour", "Color of Doing", kit.ButtonLook {}, t, .Layer { what: .Open { from: press_id(13, "colour") } })
+    }
+}
+
+/// 40 columns across, and 2,000 rows down of three heights.
+priv fn long(mut v: ui.View<SceneIn>, s: Scenes) {
+    let t = s.t
+    let words = t.words(mut v, .Body, .Text)
+    let faint = t.words(mut v, .Mono, .TextFaint)
+    v.col("top", ui.Box { h: kit.pt(72.0) }) { mut v =>
+        kit.scroll(mut v, "across", "Columns", s.across, kit.ScrollLook {}, t, { what => .AcrossAt { what } }) { mut v, i =>
+            v.col_ix(i, ui.Box { w: kit.pt(180.0), h: .Fill, justify: .Center, pad: ui.Insets.xy(kit.SPACE_XL, 0.0) }) { mut v => v.text("name", "Column ${i + 1}", words) }
+        }
+    }
+    kit.rule(mut v, "between", t)
+    let lines = [t.scaled(28.0), t.scaled(28.0), t.scaled(44.0)]
+    let card = v.style(ui.Style { bg: .Some(t.color(.Card)), radius: kit.RADIUS_SM, border_w: 1.0, border: .Some(t.color(.CardBorder)), pad: ui.Insets.xy(kit.SPACE_MD, 0.0) })
+    v.col("bottom", ui.Box.fill()) { mut v =>
+        kit.scroll(mut v, "long", "Rows", s.long, kit.ScrollLook { takes_keys: true }, t, { what => .LongAt { what } }) { mut v, i =>
+            v.col_ix(i, ui.Box { pad: ui.Insets { left: kit.SPACE_XL, right: kit.SPACE_XL, bottom: 4.0 } }) { mut v =>
+                v.row("row", ui.Box { h: kit.pt(lines[i % 3]), align: .Center, gap: kit.SPACE_LG, style: card }) { mut v =>
+                    v.text_box("number", "${i + 1}", kit.pt(t.scaled(36.0)), .Hug, faint)
+                    v.text_box("name", "A made-up card about the checkout", .Fill, .Hug, words)
+                    if i % 4 == 0 { kit.badge(mut v, "id", "ABC-${i + 1}", kit.BadgeLook { as_: .Mono }, t) }
+                }
+            }
+        }
+    }
+}
+
+/// A card is moved without a mouse from its own menu.
+priv fn board(mut v: ui.View<SceneIn>, s: Scenes) {
+    let t = s.t
+    let column = v.style(ui.Style { bg: .Some(t.color(.Column)), radius: kit.RADIUS_LG, pad: ui.Insets.all(kit.SPACE_MD) })
+    v.row("board", ui.Box { w: .Fill, h: .Fill, gap: kit.SPACE_LG, pad: ui.Insets.all(kit.SPACE_XL) }) { mut v =>
+        for c in 0..3 {
+            v.col_ix(c, ui.Box { w: .Fill, h: .Fill, gap: kit.SPACE_MD, style: column }) { mut v =>
+                v.text("name", COLUMNS[c], t.strong(mut v, .Meta, .Text))
+                v.col("card", ui.Box { gap: kit.SPACE_MD }) { mut v =>
+                    for i in 0..4 {
+                        if s.cards[i] == c {
+                            v.stack_ix(i, ui.Box { h: kit.pt(t.scaled(44.0)) }) { mut v =>
+                                let p = t.paint(.Plain, .None, false)
+                                v.button_box("press", "Card ${i + 1}", .Fill, .Fill, v.style(p.style(t.font(.Body), ui.Insets.zero()).with_focus_for(card_id(c, i))), .Layer { what: .Open { from: card_id(c, i) } })
+                                v.describe(0, COLUMNS[c])
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// What lies over the window: the open layers, bottom first, the toasts and the tooltip.
+priv fn over(mut v: ui.View<SceneIn>, s: Scenes) {
+    let t = s.t
+    for layer in s.layers.open {
+        if layer.from == press_id(4, "repo") {
+            let items = [kit.MenuItem { label: REPOS[i], on: .Some(i == s.repo) } for i in 0..3]
+            kit.menu(mut v, "repos", "Repository", layer, items, 200.0, t, { what => match what { .Layer { what } => .Layer { what }, .Pick { ix } => .Chosen { ix } } })
+        } else if layer.from == press_id(7, "sheet") {
+            kit.sheet(mut v, "sheet", kit.SheetLook { title: "New card", icon: "plus.square", subtitle: "It goes into To do.", h: 300.0 }, t, .Layer { what: .Close },
+                { mut v => kit.badge(mut v, "id", "ABC-124", kit.BadgeLook { as_: .Mono }, t) },
+                { mut v => v.col("form", ui.Box { gap: kit.SPACE_LG, pad: ui.Insets.all(kit.SPACE_XL) }) { mut v =>
+                    kit.field(mut v, "title", "Title", s.note, kit.FieldLook { hint: "Title" }, t, { move what => .Note { what: move what } })
+                    kit.button(mut v, "more", "More", kit.ButtonLook {}, t, .Layer { what: .Open { from: more_id() } })
+                } },
+                { mut v =>
+                    v.space()
+                    kit.button(mut v, "cancel", "Cancel", kit.ButtonLook {}, t, .Layer { what: .Close })
+                    kit.button(mut v, "add", "Add", kit.ButtonLook { kind: .Primary, shortcut: "⌘⏎" }, t, .Layer { what: .Close })
+                })
+        } else if layer.from == press_id(13, "colour") {
+            let choice = s.choice()
+            kit.popover(mut v, "colours", "Status color", layer, kit.colour_wide(t), t, .Layer { what: .Close }) { mut v =>
+                kit.colour_picker(mut v, s.colour, choice, t, { move what => .Colour { what: move what } })
+            }
+        } else if layer.from == press_id(8, "popover") || layer.from == more_id() {
+            kit.popover(mut v, if layer.from == more_id() { "more" } else { "about" }, "About this board", layer, 260.0, t, .Layer { what: .Close }) { mut v =>
+                v.col("words", ui.Box { gap: kit.SPACE_MD, pad: ui.Insets.all(kit.SPACE_LG) }) { mut v =>
+                    v.text("title", "Checkout", t.strong(mut v, .Body, .Text))
+                    v.text("text", "4 cards, synced from Linear a minute ago.", t.words(mut v, .Meta, .TextDim))
+                    kit.button(mut v, "sync", "Sync now", kit.ButtonLook {}, t, .Press { what: "Sync now" })
+                }
+            }
+        } else if s.open_card() is .Some(card) {
+            let items = [kit.MenuItem { label: "Move to ${COLUMNS[i]}", icon: "arrow.right", disabled: s.cards[card] == i } for i in 0..3]
+            kit.menu(mut v, "card", "Card ${card + 1}", layer, items, 200.0, t, { what => match what { .Layer { what } => .Layer { what }, .Pick { ix } => .MoveTo { column: ix } } })
+        }
+    }
+    kit.toasts(mut v, s.toasts, t, { what => .Toasts { what } })
+    kit.tooltip(mut v, s.layers, t)
+}
+
+pub fn more_id() -> ui.Id { kit.panel_id(ui.key("scenes").child("sheet")).child("body").child("form").child("more").child("press") }

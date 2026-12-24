@@ -86,7 +86,7 @@ fn draw_label_choice(mut v: ui.View<ListIn>, key: str, s: List, p: data.Pull, t:
                 .Some(.Ok(all)) => {
                     if all.is_empty() { v.text("says", "No labels in this repository", t.words(mut v, .Meta, .TextDim)); return }
                     v.col("rows", ui.Box { h: kit.pt(std.num.min(all.len(), 10).to_f32() * t.scaled(ROW)) }) { mut v =>
-                        kit.scroll(mut v, "found", "Labels", s.labels.list, kit.ScrollLook { bars: s.bars }, t, { what => ListIn.LabelScroll { what } }) { mut v, i =>
+                        kit.scroll(mut v, "found", "Labels", s.labels.list, kit.ScrollLook {}, t, { what => ListIn.LabelScroll { what } }) { mut v, i =>
                             let name: str = all[i].name.clone()
                             let is_on = s.has_label(p.url, name)
                             v.stack(name, ui.Box { h: kit.pt(t.scaled(ROW)) }) { mut v =>

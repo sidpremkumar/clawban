@@ -68,7 +68,6 @@ fn Window.leave_yard(mut w: Window) { if w.has_yard() { w.panel.toggle_yard() } 
 /// The button for it. From under a card's page the yard comes out as it was.
 fn Window.turn_yard(mut w: Window) {
     if !w.panel.has_captain() { return }
-    w.led.went = true
     if std.mem.replace(mut w.panel.covered, false) && w.panel.in_yard() { return }
     w.panel.toggle_yard()
 }
@@ -76,9 +75,7 @@ fn Window.turn_yard(mut w: Window) {
 fn Mac.on_yard(mut a: Mac, move what: screens.yard.In, mut cmds: ui.Cmds<Msg>) {
     // A press may come after the board it was meant for.
     if !a.window.has_yard() { return }
-    let asked = ui.Cmds.new<screens.yard.In>()
-    a.window.yard.on(move what, mut asked)
-    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Yard { what: move what } })) })
+    kit.give(move what, mut cmds, { move what => Msg.Yard { what: move what } }) { move what, mut asked => a.window.yard.on(move what, mut asked) }
 }
 
 /// Does what the yard gave out.

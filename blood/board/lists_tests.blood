@@ -172,3 +172,29 @@ test "a picked row that was scrolled out of sight still hears the keys and is st
         std.test.assert_eq("$case: in sight", row.h > 10.0 && row.y >= list.y - 1.0 && row.y < list.y + list.h, true)
     } }
 }
+
+priv fn labels_menu(l: List) -> str { l.menu(1, { what => what.clone() }).lines().replace("\t", "|") }
+
+test "a right click on a pull request offers its repository's labels, once they are known, and one change at a time" {
+    let r = lister()
+    let url = "https://github.com/acme/harbor/pull/40"
+    let cols = listed_columns()
+    cols[1].cards[0].pulls = [Pull { number: 40, title: "Winch", url: url.clone(), repo: "acme/harbor", labels: ["Bug"] }]
+    cols[1].cards[1].pulls = []
+    r.opens(.None, .None)
+    r.shows(cols)
+    assert labels_menu(r.a.l).contains("0|e||Labels\n1|||Reading the labels…\n")
+    r.hears(.Do { out: .Menu { row: 1, x: 0.0, y: 0.0 } })
+    assert r.a.l.outs == [ListOut.Labels { url: url.clone() }, .Menu { row: 1, x: 0.0, y: 0.0 }]
+    // Another pull request of the repository has the same.
+    for (came, says) in [(Result<Vec<str>, str>.Err("GitHub is away."), "1|||Couldn't read the labels: GitHub is away.\n"), (.Ok([]), "1|||No labels in this repository\n"), (.Ok(["bug", "docs"]), "1|ec||bug\n1|e||docs\n")] {
+        r.a.l.labels_came("acme/harbor", came)
+        assert labels_menu(r.a.l).contains(says)
+    }
+    let all = r.a.l.menu(1, { what => what.clone() })
+    let sent: Vec<ListOut> = []
+    for line in 0i64..12 { if shell.sent_by(all, line) is .Some(.Do { out }) && out is .Label { .. } { sent.push(out.clone()) } }
+    assert sent == [ListOut.Label { url: url.clone(), name: "bug", on: false }, .Label { url: url.clone(), name: "docs", on: true }]
+    r.a.l.labelling = [url.clone()]
+    assert labels_menu(r.a.l).contains("1|||GitHub hasn't answered yet\n")
+}

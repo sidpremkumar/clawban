@@ -12,7 +12,10 @@ pub fn draw_sweep(mut v: ui.View<SweepIn>, key: str, s: Sweep, t: kit.Theme) {
         title: "Worktrees", icon: "arrow.triangle.branch", w: t.scaled(SWEEP_WIDE), h: t.scaled(SWEEP_HIGH)
         subtitle: if s.rows is .None { "What agents left in this board's repository." } else { "${kit.counted(rows.len(), "worktree")}, $can can go. The branches stay." }
     }
-    kit.sheet(mut v, key, look, t, .Close, { mut v => kit.button(mut v, "look", "Look Again", kit.ButtonLook { busy: s.is_looking, disabled: s.is_sweeping }, t, .Look) }, { mut v => draw_trees(mut v, s, rows, t) }, { mut v =>
+    kit.sheet(mut v, key, look, t, .Close, { mut v =>
+        kit.button(mut v, "all", "Tick All", kit.ButtonLook { disabled: !s.can_tick(), tip: "Tick every worktree that can go. Nothing is removed yet." }, t, .TickAll)
+        kit.button(mut v, "look", "Look Again", kit.ButtonLook { busy: s.is_looking, disabled: s.is_sweeping }, t, .Look)
+    }, { mut v => draw_trees(mut v, s, rows, t) }, { mut v =>
         let (picks, bytes) = (s.picks(), s.bytes())
         let waits = rows.filter({ row => may_go(row) && s.finder.ticked.contains(row.path) && !s.goes(row) }).len()
         let words = if s.failed != "" { s.failed.clone() } else if waits > 0 { "${kit.counted(waits, "worktree")} more only with a yes to the files in it." } else if !picks.is_empty() && bytes > 0 { "Frees ${size(bytes)}." } else { "" }
@@ -53,6 +56,8 @@ priv fn draw_tree(mut v: ui.View<SweepIn>, i: u64, s: Sweep, row: data.WorktreeR
         }
         v.col("more", ui.Box { gap: 2.0, pad: ui.Insets { left: 30.0 } }) { mut v =>
             draw_words(mut v, t, "path", if row.title == "" { row.path } else { "${row.title} · ${row.path}" }, .TextFaint)
+            let from = came_from(row)
+            if from != "" { draw_words(mut v, t, "from", from, .TextFaint) }
             if !may_go(row) { draw_words(mut v, t, "stays", "Stays: ${std.text.join(row.why_not, "; ")}.", .AmberText) }
             if !row.made_again.is_empty() {
                 let folders: Vec<str> = [if one.bytes is .Some(bytes) { "${one.path} (${size(bytes)})" } else { "${one.path} (size not known)" } for one in row.made_again]

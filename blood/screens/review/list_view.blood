@@ -26,7 +26,7 @@ pub fn draw_list(mut v: ui.View<ListIn>, key: str, s: List, t: kit.Theme) {
             v.text_box("words", s.trouble(), .Fill, .Hug, t.words(mut v, .Meta, .AmberText))
         } }
         v.row("body", ui.Box.fill()) { mut v =>
-            if !s.lines.is_empty() { return kit.scroll(mut v, "list", "Pull requests", s.list, kit.ScrollLook { bars: s.bars }, t, { what => ListIn.Scroll { what } }) { mut v, i => draw_line(mut v, s, i, t) } }
+            if !s.lines.is_empty() { return kit.scroll(mut v, "list", "Pull requests", s.list, kit.ScrollLook {}, t, { what => ListIn.Scroll { what } }) { mut v, i => draw_line(mut v, s, i, t) } }
             if s.all.is_empty() && s.trouble() != "" { kit.empty_state(mut v, "empty", .Failed, "", "The pull requests can't be read", s.trouble(), t) { mut v => kit.button(mut v, "again", if s.is_reading { "Trying…" } else { "Try Again" }, kit.ButtonLook { busy: s.is_reading }, t, .Refresh) } }
             else if s.page.is_none() { kit.empty_state(mut v, "empty", .Loading, "", "Reading the pull requests…", "", t) { _ => } }
             else if s.all.is_empty() { kit.empty_state(mut v, "empty", .Empty, "arrow.triangle.pull", "No pull requests", "The open ones of your boards' repositories show up here, and those of your cards.", t) { _ => } }
@@ -62,7 +62,7 @@ priv fn draw_row(mut v: ui.View<ListIn>, s: List, row: data.PullRow, t: kit.Them
         for (key, by) in [(ui.KeyIn.Up, Step.Up), (.Down, .Down), (.Home, .First), (.End, .Last)] { v.on_key(key, ui.Mods {}, .Move { by }) }
         v.on_key(.Char { ch: 'c' }, ui.Mods { cmd: true }, .Copy { url: url.clone() })
         // A wheel over it reaches nobody else.
-        v.on_input { move e => if kit.menu_press(e).is_some() { .Send(.Menu { url: url.clone() }) } else if e.kind is .Wheel { dx, dy, precise } { .Send(.Scroll { what: .Past { dx, dy, t_ns: e.time_ns, precise } }) } else { .Pass } }
+        v.on_input { move e => if kit.menu_press(e).is_some() { .Send(.Menu { url: url.clone() }) } else { .Pass } }
         v.row("over", ui.Box { h: .Fill, align: .Center, gap: 4.0, pad: ui.Insets { right: 4.0 } }) { mut v =>
             kit.row_face(mut v, 9.0, 7.0) { mut v =>
                 let (icon, tone, _) = screens.pulls.state_of(p)
@@ -111,7 +111,7 @@ priv fn draw_review(mut v: ui.View<ListIn>, s: List, t: kit.Theme) {
             if s.offers() > FEW { kit.field(mut v, "find", "Search the open ones", s.find, kit.FieldLook { hint: "Search the open ones" }, t, { move what => ListIn.Find { what: move what } }) }
             if s.found.is_empty() { v.text("none", "No matching pull requests", t.words(mut v, .Meta, .TextDim)) }
             v.col("rows", ui.Box { h: kit.pt(std.num.min(s.found.len(), 8).to_f32() * t.scaled(ROW)) }) { mut v =>
-                kit.scroll(mut v, "found", "Open pull requests", s.offered, kit.ScrollLook { bars: s.bars }, t, { what => ListIn.Found { what } }) { mut v, i =>
+                kit.scroll(mut v, "found", "Open pull requests", s.offered, kit.ScrollLook {}, t, { what => ListIn.Found { what } }) { mut v, i =>
                     let p: view data.Pull = s.all[s.found[i]].pull
                     v.stack(p.url, ui.Box { h: kit.pt(t.scaled(ROW)) }) { mut v =>
                         let review = screens.pulls.review_of(p)

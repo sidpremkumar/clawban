@@ -80,7 +80,7 @@ fn refused(why: str) -> outside.Failed { outside.Failed { fault: .Refused, why: 
 fn start(mac: Mac, what: outside.Run, is_followed: bool) -> u64 needs { Sys } fails { outside.Failed } {
     let among = folders(what.tool) ?? fail refused("Clawban doesn't start ${what.tool}.")
     let path = mac.find(what.tool, among) ?? fail outside.Failed {
-        fault: .NotReady, why: "${what.tool} isn't installed where Clawban looks for it."
+        fault: .NotReady, why: data.not_installed(what.tool)
     }
     let words: Vec<str> = [path]
     for arg in what.args { words.push(arg.clone()) }

@@ -349,6 +349,25 @@ test "Refresh in the board's list of pull requests has those of this board looke
     assert r.does(.List(.Do { out: .Refresh })) == [Out.Do { n: 1, command: .App(.Reread { board: .Some(id(1)) }) }]
 }
 
+test "a label goes to GitHub once for a press, and the board looks at GitHub again when it is there" {
+    let url = "https://github.com/acme/harbour/pull/12"
+    for how in [data.How.Done, no()] {
+        let r = rig(few())
+        assert r.does(.List(.Do { out: .Labels { url: url.clone() } })) == [Out.Labels { pull: url.clone() }]
+        assert r.does(.List(.Do { out: .Label { url: url.clone(), name: "docs", on: true } })) == [Out.Do { n: 1, command: .Pull(.Act { pull: url.clone(), act: .Labels { add: ["docs"], remove: [] } }) }]
+        assert r.does(.List(.Do { out: .Label { url: url.clone(), name: "docs", on: true } })).is_empty()
+        r.ends(1, how.clone())
+        let after = std.mem.replace(mut r.s.outs, [])
+        if how is .Done { assert after == [Out.Do { n: 2, command: .App(.Reread { board: .Some(id(1)) }) }] } else { assert after.is_empty() }
+        assert r.does(.List(.Do { out: .Label { url: url.clone(), name: "docs", on: false } })).len() == 1
+    }
+    let r = rig(few())
+    for url in ["file:///pull/1", "https://example.com/acme/harbour/pull/1", "https://github.com/acme/harbour/issues/1"] {
+        for out in [board.ListOut.Labels { url: url.clone() }, .Label { url: url.clone(), name: "docs", on: true }] { assert r.does(.List(.Do { out: out.clone() })).is_empty() }
+    }
+    assert repo_of("https://github.com/Acme/Harbour/pull/12/files") == "acme/harbour"
+}
+
 test "what a card's menu asks for goes to the engine once, and what needs a sheet or another place to the window" {
     let p = few()
     p.cards[1] = data.CardRow { runtime: .Some(.Rex), agent: .Some(.Waiting), hands_off: true, moves: .Along, turn_dismissed: true, ..row(22, 11, "Rope for the pier") }

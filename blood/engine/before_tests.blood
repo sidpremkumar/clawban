@@ -32,7 +32,7 @@ layer Fires(day: Shared<std.sync.Mutex<Day>>): monitor.Carries, outside.Restarts
     fn note(thread: base.TextId<base.of.Thread>, now: data.Restarted) fails { outside.Failed } {}
 }
 /// Asks for the thread as `InKeeps` does.
-layer Lends(day: Shared<std.sync.Mutex<Day>>): crew.Keeps needs { Rules, Saves } {
+layer Lends(day: Shared<std.sync.Mutex<Day>>): crew.Keeps needs { Rules, Saves, files.Notes } {
     fn shown() -> Option<base.Id<base.of.Board>> { .Some(HOME) }
     fn prompt(who: crew.Sitter) -> str { "Look after the board." }
     fn rename(who: crew.Sitter, title: str) fails { outside.Failed } { lent(day, who, "renamed")? }
@@ -41,7 +41,7 @@ layer Lends(day: Shared<std.sync.Mutex<Day>>): crew.Keeps needs { Rules, Saves }
     fn let_go(who: crew.Sitter) fails { outside.Failed } { lent(day, who, "let go")? }
     fn saw(all: Vec<crew.Found>) {}
 }
-priv fn lent(day: Shared<std.sync.Mutex<Day>>, who: crew.Sitter, what: str) needs { Rules, Saves } fails { outside.Failed } {
+priv fn lent(day: Shared<std.sync.Mutex<Day>>, who: crew.Sitter, what: str) needs { Rules, Saves, files.Notes } fails { outside.Failed } {
     Shared.with_mutex(day) { mut d =>
         let at: base.Moment = d.o.seen.at
         if d.o.grant(.Hold { who: who.clone(), leaves: false }, at) is .Not(why) { fail why }
@@ -145,7 +145,7 @@ priv fn older() -> (data.Workspace, outside.Known) fails { std.json.Bad } {
 bundle AllOutside = { outside.Agents, outside.GitHub, outside.Linear }
 
 /// What a program of Clawban's does in that many minutes. Each time it is a new one, which remembers nothing.
-fn Day.lives(day: Shared<std.sync.Mutex<Day>>, minutes: u64) needs { Rules, Saves, AllOutside, std.sys.Clock } fails { data.Refused, data.Gone, outside.Failed } {
+fn Day.lives(day: Shared<std.sync.Mutex<Day>>, minutes: u64) needs { Rules, Saves, files.Notes, AllOutside, std.sys.Clock } fails { data.Refused, data.Gone, outside.Failed } {
     provide { Straight(day), Fires(day), Lends(day) } {
         let (watcher, upkeep): (monitor.Watcher, crew.Upkeep) = (monitor.Watcher.new(true, [.T3, .GitHub]), crew.Upkeep.new("7"))
         for minute in 0..minutes {

@@ -1,6 +1,11 @@
 /// Draws one pull request: what it is, its checks and reviewers when asked for, and what was said about it.
 namespace screens.review
 
+fn tabs_of(page: data.PullPage) -> [str; 2] { ["Conversation", "Files ${page.files.len()}"] }
+
+/// Puts the keyboard on the page, once it is there.
+pub fn PullScreen.to_page<Msg>(s: PullScreen, mut cmds: ui.Cmds<Msg>) { if s.known is .Some(page) { cmds.focus(s.at.child("head").child("tabs").child(tabs_of(page)[if s.tab is .Talk { 0u64 } else { 1 }])) } }
+
 /// `key` is the last part of `s.at`.
 pub fn draw_pull(mut v: ui.View<PageIn>, key: str, s: PullScreen, t: kit.Theme) {
     v.col(key, ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
@@ -25,7 +30,7 @@ pub fn draw_pull(mut v: ui.View<PageIn>, key: str, s: PullScreen, t: kit.Theme) 
         }
         if s.tab is .Files { return draw_files(mut v, s, page, t) }
         v.col("body", ui.Box.fill()) { mut v =>
-            kit.scroll(mut v, "list", "The pull request", s.list, kit.ScrollLook { bars: s.bars, takes_keys: true }, t, { what => PageIn.Scroll { what } }) { mut v, i =>
+            kit.scroll(mut v, "list", "The pull request", s.list, kit.ScrollLook { takes_keys: true }, t, { what => PageIn.Scroll { what } }) { mut v, i =>
                 match s.rows[i] {
                     .Reviewers => draw_reviewers(mut v, s, page, t)
                     .Check(at) => draw_check(mut v, s, at, page.checks[at], t)
@@ -77,7 +82,7 @@ priv fn draw_head(mut v: ui.View<PageIn>, s: PullScreen, page: data.PullPage, t:
         draw_own(mut v, s, t)
         // What came of a form that isn't on show any more.
         for (key, is_shown) in [(REVIEW, s.acts.is_open), (LINE, s.acts.lines.is_some()), (MERGE, s.acts.merging.is_some())] { if !is_shown && s.acts.note(key).0 != "" { v.row("came-$key", ui.Box {}) { mut v => draw_came(mut v, s.acts.note(key), t) } } }
-        let tabs = ["Conversation", "Files ${page.files.len()}"]
+        let tabs = tabs_of(page)
         kit.segmented(mut v, "tabs", "What to show", tabs, if s.tab is .Talk { 0 } else { 1 }, t, { pick => PageIn.Tab { ix: pick.ix, focus: pick.focus } }, std.num.max(s.width - 2.0 * AROUND, 200.0))
         if s.why != "" { v.text_box("why", s.why, .Fill, .Hug, t.words(mut v, .Meta, .AmberText)) }
     }
@@ -140,7 +145,7 @@ priv fn draw_check(mut v: ui.View<PageIn>, s: PullScreen, i: u64, c: data.PullCh
         // Whoever set the check up chose where its details are.
         if c.url is .Some(url) && web(url) is .Some(wish) { kit.pressable(mut v, label, kit.RowLook { help: "Open its page" }, t, .Do(wish)) } else { v.text_box("press", "", .Fill, .Fill, v.style(ui.Style {})); v.describe(ui.READ_ONLY, label) }
         let named = of_check(c)
-        v.on_input { move e => mentions(e, named, false) }
+        v.on_input { move e => mentions(e, named) }
         v.row("over", ui.Box { h: .Fill, align: .Center, gap: 6.0, pad: ui.Insets { right: 8.0 } }) { mut v =>
             kit.row_face(mut v, 8.0, 7.0) { mut v =>
                 kit.symbol(mut v, "icon", icon, t.icon(.Meta), t.color(tone))
@@ -180,7 +185,7 @@ fn draw_card(mut v: ui.View<PageIn>, key: str, s: PullScreen, at: u64, top: f32,
             if web(one.url) is .Some(wish) { kit.icon_button(mut v, "open", "Open this comment on GitHub", "arrow.up.right.square", kit.ButtonLook {}, t, .Do(wish)) }
         }
         let named = s.said_named(at)
-        v.on_input { move e => mentions(e, named, s.tab is .Files) }
+        v.on_input { move e => mentions(e, named) }
         if one.text == "" { if at == 0 { v.text("none", "No description provided.", t.words(mut v, .Body, .TextFaint)) }; return }
         one.laid.draw(kit.text.Paint { bands: [], top, bottom }, t, if at < s.talked { talk } else { beside }, mut v, { act => match act { .Open { link } => PageIn.Link { at, link }, .CopyCode { pane } => .Code { at, pane } } }, { move e => hears(one.laid, at, s.tab is .Files, named, e) })
     }
@@ -188,7 +193,7 @@ fn draw_card(mut v: ui.View<PageIn>, key: str, s: PullScreen, at: u64, top: f32,
 
 /// A press on a link opens it. A wheel that moves code sideways moves it, and else the page.
 fn hears(l: kit.text.Laid, at: u64, in_files: bool, named: str, e: ui.InputEvent) -> ui.Reply<PageIn> {
-    if e.mods.cmd && e.kind is .Down { .. } { return mentions(e, named, in_files) }
+    if e.mods.cmd && e.kind is .Down { .. } { return mentions(e, named) }
     match e.kind {
         .Down { button: .Left, .. } => { let link = l.link_under(e.x, e.y); if link > 0 { .Send(.Link { at, link }) } else { .Pass } }
         .Wheel { dx, dy, precise } => if dx.abs() > dy.abs() { .Send(.Slide { at, x: e.x, y: e.y, by: dx }) } else {

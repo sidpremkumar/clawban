@@ -7,14 +7,11 @@ const COLOURS: str = "appearance.roleColors"
 priv const ACROSS: u64 = 4
 priv const TILE: f32 = 40.0
 
-/// The kinds of columns in the order of a board.
-priv const KINDS: [data.ColumnRole; 7] = [.Triage, .Backlog, .Todo, .InProgress, .Review, .Done, .Canceled]
-
 /// A theme on offer and the colours of its tile.
 struct Tile { offer: screens.theme.Offer, look: kit.Palette }
 
 /// The themes there are, from what T3 Code's files say and whether macOS is dark. The app says so when one of them changes.
-pub fn Screen.themes(mut s: Screen, move known: screens.theme.Known, system_dark: bool) {
+pub fn Screen.themes(mut s: Screen, move known: data.ThemePage, system_dark: bool) {
     s.known = move known
     s.system_dark = system_dark
     s.fill_tiles()
@@ -28,20 +25,20 @@ fn Screen.fill_tiles(mut s: Screen) {
 }
 
 /// The kinds' colours in the theme that is drawn.
-fn Screen.fill_kinds(mut s: Screen, t: kit.Theme) { s.kinds = [screens.theme.role_shade(role, t) for role in KINDS] }
+fn Screen.fill_kinds(mut s: Screen, t: kit.Theme) { s.kinds = [screens.theme.role_shade(role, t) for role in screens.theme.ROLES] }
 
 priv fn Screen.own_colours(s: Screen) -> Map<str, str> { std.json.decode<Map<str, str>>(s.value(COLOURS)) ?? Map.new() }
-priv fn Screen.own_colour(s: Screen, i: u64) -> Option<kit.Srgb> { screens.theme.own_role_colour(KINDS[i], s.own_colours()) }
+priv fn Screen.own_colour(s: Screen, i: u64) -> Option<kit.Srgb> { screens.theme.own_role_colour(screens.theme.ROLES[i], s.own_colours()) }
 
 /// Which kind a menu's name stands for.
 fn kind_of(menu: str) -> Option<u64> {
-    for i in 0..KINDS.len() { if menu == "$COLOUR_OF${screens.theme.role_id(KINDS[i])}" { return .Some(i) } }
+    for i in 0..screens.theme.ROLES.len() { if menu == "$COLOUR_OF${screens.theme.role_id(screens.theme.ROLES[i])}" { return .Some(i) } }
     .None
 }
 
 priv fn Screen.choice(s: Screen, i: u64) -> kit.ColourChoice {
     let own = s.own_colour(i)
-    kit.ColourChoice { title: screens.theme.role_name(KINDS[i]), subtitle: if own is .Some(_) { "Custom default" } else { "Theme default" }, custom: own, own: s.kinds[i], reset: "Reset to theme default" }
+    kit.ColourChoice { title: screens.theme.role_name(screens.theme.ROLES[i]), subtitle: if own is .Some(_) { "Custom default" } else { "Theme default" }, custom: own, own: s.kinds[i], reset: "Reset to theme default" }
 }
 
 /// The picker opens on the colour the kind has now.
@@ -53,14 +50,14 @@ fn Screen.colour(mut s: Screen, move what: kit.ColourIn) {
     let .Some(does) = s.picker.on(move what, choice) else { return }
     let all = s.own_colours()
     match does {
-        .Pick { colour } => { let _ = all.insert(screens.theme.role_id(KINDS[i]), colour.hex()) }
-        .Reset => { let _ = all.remove(screens.theme.role_id(KINDS[i])) }
+        .Pick { colour } => { let _ = all.insert(screens.theme.role_id(screens.theme.ROLES[i]), colour.hex()) }
+        .Reset => { let _ = all.remove(screens.theme.role_id(screens.theme.ROLES[i])) }
     }
     s.set(COLOURS, std.json.encode(all))
 }
 
 fn draw_colour(mut v: ui.View<In>, key: str, s: Screen, i: u64, t: kit.Theme) {
-    let name = "Color of ${screens.theme.role_name(KINDS[i])}"
+    let name = "Color of ${screens.theme.role_name(screens.theme.ROLES[i])}"
     kit.popover(mut v, key, name, s.layers.open[0], kit.colour_wide(t), t, In.Menu { key: s.menu.clone(), what: .Close }) { mut v =>
         kit.colour_picker(mut v, s.picker, s.choice(i), t, { move what => In.Colour { what: move what } })
     }
@@ -136,13 +133,13 @@ fn draw_mode(mut v: ui.View<In>, s: Screen, row: tables.Setting, t: kit.Theme) {
 /// Which colour each kind of column starts with.
 fn draw_colours(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     let open = s.is_open(COLOURS)
-    let shades: Vec<kit.Srgb> = [s.own_colour(i) ?? s.kinds[i] for i in 0..KINDS.len()]
+    let shades: Vec<kit.Srgb> = [s.own_colour(i) ?? s.kinds[i] for i in 0..screens.theme.ROLES.len()]
     kit.fold(mut v, "fold", "Default status colors", open, t, .Fold { key: COLOURS.clone() }) { mut v =>
-        for i in 0..KINDS.len() { kit.dot(mut v, screens.theme.role_id(KINDS[i]), 8.0, shades[i].color()) }
+        for i in 0..screens.theme.ROLES.len() { kit.dot(mut v, screens.theme.role_id(screens.theme.ROLES[i]), 8.0, shades[i].color()) }
     }
     if !open { return }
-    for i in 0..KINDS.len() {
-        let (id, name): (str, str) = (screens.theme.role_id(KINDS[i]), screens.theme.role_name(KINDS[i]))
+    for i in 0..screens.theme.ROLES.len() {
+        let (id, name): (str, str) = (screens.theme.role_id(screens.theme.ROLES[i]), screens.theme.role_name(screens.theme.ROLES[i]))
         v.row(id, ui.Box { align: .Center, gap: 8.0 }) { mut v =>
             v.row("name", ui.Box { w: .Fill }) { mut v => v.text("words", name, t.words(mut v, .Body, .Text)) }
             let own = s.own_colour(i)

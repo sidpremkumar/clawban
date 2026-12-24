@@ -174,6 +174,8 @@ pub shareable service Chairs {
     fn sent(turn: u64);
     /// What the user has to know of a start and neither the seat, the mission nor the card says. It goes to Health.
     fn left(why: str);
+    /// A line for the log.
+    fn noted(line: str);
 }
 
 pub layer InChairs(desk: std.sync.Sink<Question>, bell: std.sys.Waker): Chairs {
@@ -189,6 +191,7 @@ pub layer InChairs(desk: std.sync.Sink<Question>, bell: std.sys.Waker): Chairs {
     fn acted(on: data.Topic) { let _ = (try wished(desk, bell, .Acted(on.clone()))).is_ok() }
     fn sent(turn: u64) { let _ = (try wished(desk, bell, .SendEnded(turn))).is_ok() }
     fn left(why: str) { let _ = (try wished(desk, bell, .Failed(why.clone()))).is_ok() }
+    fn noted(line: str) { let _ = (try wished(desk, bell, .Noted(line.clone()))).is_ok() }
 }
 
 fn Owner.chair(mut o: Owner, command: data.Command, at: base.Moment) -> Chair needs { Rules, Saves } fails { data.Refused } {

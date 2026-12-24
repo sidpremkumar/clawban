@@ -23,12 +23,11 @@ priv fn middle_id() -> ui.Id { under_id().child("middle") }
 /// Before the scene: the sidebar, the board and the chat go to their places in it. The board that shows is `home`'s.
 fn Scenes.join(mut s: Scenes) {
     s.sidebar = SidebarScene.new(screens_id().child("left").child("sidebar"), all_id().child("over").child("above"))
-    s.sidebar.s.bars = s.bars
     s.sidebar.s.beside = screens_id().child("rest").child("top").child("nav").child("beside")
     s.both = Both { shown: .Some(id(1)), ..Both.new() }
     s.put_board(s.board.cols.clone())
     s.both.places.visit(s.sidebar.s.on)
-    if s.picks { s.put_captain([chat.harbour(), chat.asking()]) }
+    if s.picks { s.put_captain([samples.harbour(), samples.asking()]) }
 }
 
 /// After it, each is a scene of its own again, and the board that of `home`.
@@ -37,25 +36,23 @@ fn Scenes.part(mut s: Scenes) {
     s.both = Both.new()
     s.board = as_set(board_of(s.board.cols.clone()), s.board)
     s.sidebar = SidebarScene.alone()
-    s.sidebar.s.bars = s.bars
 }
 
 /// A board with what the Mac is set to, as another one had it.
 priv fn as_set(move b: board.Board, was: board.Board) -> board.Board {
     b.less_motion = was.less_motion
-    b.bars = was.bars
     b
 }
 
 fn Scenes.put_captain(mut s: Scenes, move talks: Vec<chat.Talk>) {
     let c = chat.Screen.new(move talks, s.both.panel.room_id().child("talk"))
-    c.take_names(chat.harbour_names(), 0)
+    c.take_names(samples.harbour_names(), 0)
     c.has_bar = false
     s.put_chat(move c)
 }
 
 /// The 2,000 cards beside the 2,000 messages, and in the sidebar only their board: what data.py has the whole Rust app show.
-fn measured_both(move cols: Vec<board.Column>, move lines: chat.Lines) -> Scenes {
+fn measured_both(move cols: Vec<board.Column>, move lines: Lines) -> Scenes {
     let open: u64 = 0
     for c in cols { if !c.done { open += c.cards.len() } }
     let s = Scenes.new(.Some(.Both), move cols, false)

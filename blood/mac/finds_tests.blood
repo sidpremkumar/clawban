@@ -23,7 +23,7 @@ priv fn Rig.leads(mut r: Rig, move msg: Msg) {
     for id in to { r.w.input_with(mut r.a, .Focus { id }, shown, heard) }
 }
 priv fn Rig.commands_it(mut r: Rig, move it: Command) { r.leads(.Do { it }) }
-priv fn Rig.uses_rex(mut r: Rig) { r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings { rex: json.keep(data.SettingsRex { enabled: true }) } })) }
+fn Rig.uses_rex(mut r: Rig) { r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings { rex: json.keep(data.SettingsRex { enabled: true }) } })) }
 priv fn Rig.keys_in(mut r: Rig, words: str) {
     r.w.input_with(mut r.a, .Commit { text: words.clone() }, shown, heard)
     r.hear(.Minute)
@@ -97,9 +97,31 @@ test "a thread and an agent open in their own app by a press, through the engine
     r.brings(.Search("buoy"), .Search(data.SearchPage { cards: [agent_on(9, "Rotate the lamps", 1)] }))
     r.hear(.Finds { what: .Search { what: .Find { what: .Step { by: .First } } } })
     r.press("Open the agent in the app it runs in")
-    // Its thread isn't known here, so its card is shown.
+    // Its thread isn't known, so its card is shown.
     assert !r.a.window.finds.is_open() && r.commands().is_empty() && r.a.window.goal is .Some(_)
+    r.commands_it(.FindAgent)
+    r.keys_in("buoy")
+    r.a.window.boards.agents = [in_app(9, "mcp:t-9")]
+    r.brings(.Search("buoy"), .Search(data.SearchPage { cards: [agent_on(9, "Rotate the lamps", 1)] }))
+    r.hear(.Finds { what: .Search { what: .Find { what: .Step { by: .First } } } })
+    r.press("Open the agent in the app it runs in")
+    assert !r.a.window.finds.is_open() && [one.1.clone() for one in r.commands()] == [data.Command.Agent(.Show { thread: thread("mcp:t-9") })]
     for ask in shell.App.asks(mut r.a) { assert !(ask is .OpenWeb { .. }) }
+}
+
+test "an agent on another board that is at rest opens in its app from the search, and its finished run is seen" {
+    for (finished, count) in [(Option<base.Moment>.None, 1u64), (.Some(base.Moment { ms: 5 }), 2)] {
+        let r = on_board()
+        r.commands_it(.FindAgent)
+        r.keys_in("buoy")
+        let far = data.CardRow { agent: .Some(.Completed), thread: .Some(base.TextId { text: "far" }), finished_at: finished, ..agent_on(9, "Rotate the lamps", 2) }
+        r.brings(.Search("buoy"), .Search(data.SearchPage { cards: [far] }))
+        r.hear(.Finds { what: .Search { what: .Find { what: .Step { by: .First } } } })
+        r.press("Open the agent in the app it runs in")
+        let sent = r.commands()
+        assert sent.len() == count && sent[count - 1].1 == .Agent(.Show { thread: base.TextId { text: "far" } }) && r.a.window.goal is .None
+        assert count == 1 || sent[0].1 == .Card(.MarkRead { card: .Some(number(9)) })
+    }
 }
 
 test "a thread is imported once onto the board the import was opened for, and what went wrong is said there" {
@@ -297,6 +319,31 @@ test "a link that is pasted outside a field goes to the one agent that has it, a
     }
 }
 
+/// An agent whose app can show it.
+priv fn in_app(n: u64, at: str) -> data.CardRow { data.CardRow { thread: .Some(thread(at)), ..agent_on(n, "Rotate the lamps", 1) } }
+
+test "what is pasted opens the one agent in its own app when Settings say so, and one with none shows its card" {
+    let link = "https://github.com/acme/harbour/pull/12"
+    let set = data.Settings {}
+    set.links.value.sessions = .AgentApp
+    let news = in_app(9, "mcp:t-9")
+    news.finished_at = .Some(base.Moment { ms: 5 })
+    let gone = in_app(9, "mcp:t-9")
+    gone.agent = .Some(.Missing)
+    let show: data.Command = .Agent(.Show { thread: thread("mcp:t-9") })
+    for (row, sent) in [(in_app(9, "mcp:t-9"), [show.clone()].to_vec()), (news, [data.Command.Card(.MarkRead { card: .Some(number(9)) }), show.clone()].to_vec()), (gone, []), (agent_on(9, "Rotate the lamps", 1), [])] {
+        let r = on_board()
+        r.brings(.Settings, .Settings(data.SettingsPage { settings: set.clone() }))
+        let _ = r.commands()
+        let has = row.clone()
+        has.pulls = [data.Pull { checks: .None, number: 12, review: .None, state: .Open, title: "", url: link.clone() }]
+        r.hear(.Pasted { text: link.clone() })
+        r.brings(.Search(link.clone()), .Search(data.SearchPage { cards: [has] }))
+        assert [one.1.clone() for one in r.commands()] == sent && !r.a.window.finds.is_open()
+        assert r.a.window.goal == (if sent.is_empty() { Option<Goal>.Some(.Card(number(9))) } else { .None }) && r.a.window.part is .None
+    }
+}
+
 test "only the board that a command made leads there: an import's own doesn't, open or closed" {
     for closes in [false, true] {
         let r = on_board()
@@ -352,7 +399,7 @@ test "the search and the import don't open over another sheet, and a pasted link
             }
             "mission" => {
                 r = crewed()
-                let page = screens.missions.made_up_missions()
+                let page = samples.missions()
                 let id = page.missions[1].mission.id
                 r.missions(1, page)
                 r.hear(.Missions { what: .Ask { mission: id, act: .Cancel, from: ui.key("mac") } })
@@ -368,6 +415,21 @@ test "the search and the import don't open over another sheet, and a pasted link
         }
         r.hear(.Pasted { text: "https://github.com/acme/harbour/pull/12" })
         assert r.a.window.finds.pasted.is_none() == has
+        r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+        for (it, called) in [(Command.NewTask, "New Session"), (.NewBoard, "a new board"), (.BoardSettings, "a board's settings"), (.GettingStarted, "Getting Started")] {
+            r.a.window.making.card = .Some(number(77))
+            r.commands_it(it)
+            if r.a.window.is_own() == has || r.a.window.is_asked() != has { std.test.fail_msg("$called over $which") }
+            r.a.window.board_prefs.open = []
+            r.a.window.making.session = []
+            r.a.window.making.form = []
+            r.a.window.tour.open = []
+            r.hear(.Minute)
+        }
+        if !has { continue }
+        r.a.window.tour.greets = true
+        r.hear(.Minute)
+        if r.a.window.tour.is_open() { std.test.fail_msg("the first greeting over $which") }
     }
 }
 
@@ -398,22 +460,29 @@ test "Settings, a board's settings and Getting Started make way for the search, 
     assert r.a.window.finds.is_open() && !r.a.window.board_prefs.is_open() && r.a.window.sheets == 1
 }
 
-test "the lists of the sheets have the system's scroll bars, from the start and when they change" {
-    let r = on_board()
-    r.hear(.System { is: shell.System { bars: .Always } })
-    r.commands_it(.FindAgent)
-    assert r.a.window.finds.search[0].find.rows.bars is .Always
-    r.hear(.System { is: shell.System {} })
-    assert r.a.window.finds.search[0].find.rows.bars is .WhenScrolling
-    r.commands_it(.FindAgent)
-    r.commands_it(.ImportSession)
-    assert r.a.window.finds.import[0].find.rows.bars is .WhenScrolling
-    r.hear(.System { is: shell.System { bars: .Always } })
-    assert r.a.window.finds.import[0].find.rows.bars is .Always
-    r.a.window.finds.close()
-    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
-    r.commands_it(.NewBoard)
-    assert r.a.window.making.form[0].bars is .Always && r.a.window.card.sheets.bars is .Always
-    r.hear(.System { is: shell.System {} })
-    assert r.a.window.making.form[0].bars is .WhenScrolling && r.a.window.card.sheets.bars is .WhenScrolling
+/// How many lists show their bar.
+priv fn Rig.drawn_bars(r: Rig) -> u64 {
+    let decl: view ui.engine.Decl = r.w.slab.v.decl
+    let n: u64 = 0
+    for i in 0..decl.len() { if decl.find(decl.id[i].child("bar").child("track")).is_some() { n += 1 } }
+    n
+}
+
+test "the lists of the window and of its sheets have the system's scroll bars, from the start and when they change" {
+    // The sidebar and the board show one each, and a sheet its own. Diagnostics, the pull requests and the Bridge take the board's place, and
+    // the last two are empty here.
+    for (what, bars) in [(Command.Settings, 3u64), (.BoardSettings, 3), (.NewBoard, 3), (.GettingStarted, 3), (.Diagnostics, 2), (.PullRequests, 1), (.ToggleBridge, 1)] {
+        let r = on_board()
+        // So low that they have more than they show.
+        r.w = ui.Scene.open<Msg>(4096, 1280.0, 260.0)
+        r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+        r.hear(.System { is: shell.System { bars: .Always } })
+        assert r.drawn_bars() == 2
+        r.commands_it(what)
+        assert r.drawn_bars() == bars
+        r.hear(.System { is: shell.System {} })
+        assert r.drawn_bars() == 0
+        r.hear(.System { is: shell.System { bars: .Always } })
+        assert r.drawn_bars() == bars
+    }
 }
