@@ -241,6 +241,7 @@ impl shell.App<Win, Msg> for Mac {
                 a.window.missions.screen.bars = is.bars
                 a.window.yard.bars = is.bars
                 a.window.cards.follow(is)
+                a.window.crane.is_still = is.less_motion
                 a.window.card.screen.bars = is.bars
                 a.window.inbox.screen.bars = is.bars
                 a.window.making.set_bars(is.bars)
@@ -411,6 +412,7 @@ impl shell.App<Win, Msg> for Mac {
         if a.window.card.screen.measured(scene, now_ns) { moved = true }
         if a.window.card.sheets.measured(scene) { moved = true }
         if a.window.has_missions() && a.window.missions.screen.measured(scene, now_ns) { moved = true }
+        if a.window.crane.measured(a.window.missions.screen.ends(scene), now_ns) { moved = true }
         if a.window.chats.screen.laid_out(scene) { moved = true }
         a.window.chats.models.measured(scene, a.window.panel.room_id().child("foot"))
         if a.window.inbox.screen.measured(scene, now_ns) { moved = true }

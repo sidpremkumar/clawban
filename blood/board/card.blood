@@ -48,7 +48,7 @@ fn draw_face(mut v: ui.View<In>, card: Card, at: Slot, id: ui.Id, column: Column
         v.col("body", ui.Box { gap: 5.0, pad: ui.Insets { left: 11.0, right: 11.0, top: 9.0, bottom: if banded { 8.0 } else { 9.0 } } }) { mut v =>
             draw_meta(mut v, card, column.done, t)
             if name is .Some(f) {
-                kit.field(mut v, "name", "Card title", f, kit.FieldLook { all_keys: true }, t, { move what => In.Field { what: move what } })
+                kit.field(mut v, "name", "Card title", f, kit.FieldLook { all_keys: true, in_list: true }, t, { move what => if what is .Past { what: list } { In.Cards { column: column.id.clone(), what: list } } else { In.Field { what: move what } } })
             } else {
                 // Blood can't end a text after so many lines, so what is over three is cut off.
                 v.col("title", ui.Box { max_h: t.scaled(LINE) * 3.0 + 1.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>

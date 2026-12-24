@@ -104,7 +104,7 @@ fn draw_pulls(mut v: ui.View<In>, p: Pulls, now: base.Moment, t: kit.Theme) {
     }
     if many {
         v.row("search", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
-            kit.field(mut v, "field", "Filter pull requests", p.query, kit.FieldLook { hint: "Filter #number, title, repo…", role: .Meta, all_keys: true }, t, { move what => In.Pulls { what: .Query { what: move what } } })
+            kit.field(mut v, "field", "Filter pull requests", p.query, kit.FieldLook { hint: "Filter #number, title, repo…", role: .Meta, all_keys: true, in_list: true }, t, { move what => if what is .Past { what: list } { In.Scroll { what: list } } else { In.Pulls { what: .Query { what: move what } } } })
             if p.query.value != "" { kit.icon_button(mut v, "clear", "Clear the search", "xmark.circle.fill", kit.ButtonLook {}, t, .Pulls { what: .Reset }) }
         }
         let filters = screens.pick.filters(p.all)

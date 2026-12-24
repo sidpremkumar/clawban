@@ -99,7 +99,7 @@ fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme) 
             if row.what is .Card { .. } { v.text("asks", it.text, t.words(mut v, .Body, .Text)) }
             if it.kind != .Link {
                 let words: ui.TextField = if s.sent.draft(key, it.id) is .Some(typed) { typed.words } else { ui.TextField {} }
-                kit.form(mut v, "ask-${it.id}", if it.kind == .Secret { "The secret" } else { "Your answer" }, words, look, t, { move what => In.Form { key: key.clone(), ask: it.id.clone(), what: move what } })
+                kit.form(mut v, "ask-${it.id}", if it.kind == .Secret { "The secret" } else { "Your answer" }, words, look, t, { move what => if what is .Words { what: .Past { what: list } } { In.Pane { what: list } } else { In.Form { key: key.clone(), ask: it.id.clone(), what: move what } } })
             }
         }
         if app != "" && (ask.is_none() || (ask is .Some(it) && it.kind == .Link)) { v.text("where", if on_phone { "Answer it in $app on your Mac" } else { "Answer it in $app" }, t.words(mut v, .Body, .Text)) }

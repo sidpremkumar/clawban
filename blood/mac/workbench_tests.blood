@@ -227,3 +227,23 @@ test "whatever is put into the box of a chat that the user hid shows it, and sen
         std.test.assert_eq("what is seen, by $way", (r.says("plan.pdf"), r.says("Which rope?"), sent.len()), (way == "file", way == "answer", if way == "message" || way == "answer" { 1u64 } else { 0 }))
     }
 }
+
+test "the claw takes an answer and an approved plan to the mate, once the engine has them, and another mission ends that" {
+    for (approves, says) in [(false, "Catching D"), (true, "Catching Approve")] {
+        let r = at_ropes()
+        let page = screens.missions.made_up_missions()
+        let i: u64 = if approves { 0 } else { 1 }
+        if !approves { page.missions[1].mission.questions = [json.keep(data.Question { id: number(70), question: "Hemp or steel?", options: ["Hemp", "Steel"] })] }
+        r.missions(1, page)
+        r.hear(.Missions { what: .Wish(.Workbench(page.missions[i].mission.id)) })
+        let _ = r.commands()
+        r.press(if approves { "Approve anyway" } else { "1. Hemp" })
+        if approves { r.press("Approve anyway") }
+        let sent = r.commands()
+        assert sent.len() == 1 && !r.says("Catching") && r.a.window.crane.waits is .Some(_)
+        r.came(.Ended { n: sent[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+        assert r.says(says) && r.a.window.crane.trip is .Some(_) && r.a.window.next_due() is .Some(_) && r.commands().is_empty()
+        r.hear(.Missions { what: .Wish(.Workbench(page.missions[1 - i].mission.id)) })
+        assert !r.says("Catching") && r.a.window.crane.trip.is_none()
+    }
+}

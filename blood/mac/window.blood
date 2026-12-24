@@ -42,6 +42,7 @@ pub struct Window {
     canvases: Canvases
     yard: screens.yard.Yard
     bench: Bench = Bench {}
+    crane: Crane = Crane {}
     making: Making = Making {}
     /// The threads that the panel wants to pick a captain from. They are read once.
     picking: Option<data.Read> = .None
@@ -415,6 +416,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     }
     if w.page is .Some(_) { v.scope("beside", { move what: screens.captain.In => Msg.Panel { what } }) { mut v => screens.captain.draw_over(mut v, w.panel, t) } }
     draw_missions(w, t, mut v, true)
+    draw_crane(w.crane, t, mut v)
     if w.page is .Some(_) { v.scope("lists", { move what: screens.board.In => Msg.Cards { what: move what } }) { mut v => screens.board.draw_over(mut v, "all", w.cards.screen, t) } }
     draw_inbox_over(w, t, mut v)
     draw_page_over(w, t, mut v)
