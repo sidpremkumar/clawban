@@ -57,14 +57,14 @@ line here is open**, that is until every line says "merged" or "not built".
 | A name of a card or a column that is half typed is saved before the app quits. **Has to be in before anyone uses this on real data** | 8 | 6h | merged | 1 / 10 |
 | The saved Grafana token is used once you confirm its address. **Has to be in before anyone uses this on real data** | 8 | 6h | merged | 40 / 110 |
 | A: how T3 Code, Rex, Linear and Grafana are doing is asked by itself: at the start, every five minutes while the app is seen, and when the list in the sidebar opens. Now only a button in Settings asks, so the sidebar, the lines over a board and the offer of Rex know nothing until then | 8 | 6h | merged | 75 / 270 |
-| A: a board's name that is half typed in the sidebar is saved before the app quits | 8 | 6h | in PR #NEXT | 2 / 4 |
-| A: whoever leaves the Shipping Yard or a pull request while an agent's place waits isn't taken away from there: it is seen in where the window stands, not said at each way there | 8 | 6h | in PR #NEXT | 15 / 12 |
-| While the display is off nobody sees the window, so it asks for nothing: one place says so for the whole app | 2 | 6h | in PR #NEXT | 10 / 5 |
+| A: a board's name that is half typed in the sidebar is saved before the app quits | 8 | 6h | in PR #756 | 2 / 4 |
+| A: whoever leaves the Shipping Yard or a pull request while an agent's place waits isn't taken away from there: it is seen in where the window stands, not said at each way there | 8 | 6h | in PR #756 | 15 / 12 |
+| While the display is off nobody sees the window, so it asks for nothing: one place says so for the whole app | 2 | 6h | in PR #756 | 10 / 5 |
 | B: the sidebar's list of services leaves out T3 Code where only Rex is used and Rex where it is off, and says how long ago Linear synced, or why it didn't | 8 | Open | not begun | 25 / 20 |
-| B: the board list of Quick add shows each board's icon | 8 | 6h | in PR #NEXT | 10 / 5 |
-| B: the agents in the menu of the menu bar item have their state beside their name; now they are grouped by it | 8 | 6h | in PR #NEXT | 10 / 5 |
-| B: a right click on a pull request in the board's list offers its labels, as in the list of all pull requests | 8 | 6h | in PR #NEXT | 40 / 25 |
-| B: the settings of a board say whether the GitHub CLI is there and signed in, and that pull requests aren't labelled until it is | 8 | 6h | in PR #NEXT | 25 / 15 |
+| B: the board list of Quick add shows each board's icon | 8 | 6h | in PR #756 | 10 / 5 |
+| B: the agents in the menu of the menu bar item have their state beside their name; now they are grouped by it | 8 | 6h | in PR #756 | 10 / 5 |
+| B: a right click on a pull request in the board's list offers its labels, as in the list of all pull requests | 8 | 6h | in PR #756 | 40 / 25 |
+| B: the settings of a board say whether the GitHub CLI is there and signed in, and that pull requests aren't labelled until it is | 8 | 6h | in PR #756 | 25 / 15 |
 | The chat | 8 | 3b | merged | – |
 | The captain's panel: starting, replacing and picking a captain, and how full its chat is | 8 | 3c | merged | – |
 | The captain's chat: messages that wait, and links that open | 8 | 3b | merged | 400 / 150, with the next one |
@@ -147,7 +147,7 @@ line here is open**, that is until every line says "merged" or "not built".
 | An address for a board's icon shows its picture before Save | 8 | 6g | merged | 90 / 60 |
 | A board's settings don't open over New Session or the form for a new board | 8 | 6g | merged | 1 / 7 |
 | One list says which addresses are Linear's, for the window and the engine | 8 | 6g | merged | – |
-| A board's settings, New Session, the form for a new board and Getting Started don't open from the menu bar over a question such as Delete Board or Cancel Mission | 8 | 6f | being built | 5 / 15 |
+| A board's settings, New Session, the form for a new board and Getting Started don't open from the menu bar over a question such as Delete Board or Cancel Mission | 8 | 6f | in PR #757 | 5 / 15 |
 | Settings: whether macOS lets Clawban notify, asking for it, and a test notification | 8 | 6f | merged | – |
 | The board in the app's window: its cards as the engine has them, and what the user does with them goes to the engine | 8 | 3b | merged | – |
 | The other screens in the app's window: the Bridge, Missions and Settings | 8 | 3b | merged | – |
@@ -218,15 +218,16 @@ line here is open**, that is until every line says "merged" or "not built".
 | Mended from the review of #727: only the board its own command made leads there, the search and the import open over no other sheet, and the lists of all sheets have the system's scroll bars | 8 | 6f | merged | 50 / 110 |
 | Find Agent's keys open nothing over a sheet; only Settings, a board's settings and Getting Started make way for it. **Has to be in before anyone uses this on real data** | 8 | 6f | merged | 10 / 20 |
 | ⌘V outside a field: a pull request's or issue's link goes to the one agent that has it, or into the search | 8 | 6f | merged | 45 / 35 |
-| From the review of #743: what is pasted, and a thread or an agent that the search found, open in the app the agent runs in; what is pasted only when Settings say so | 8 | 6f | being built | 25 / 40 |
-| From the review of #743: every list follows the system's scroll bars, also Diagnostics, the board's lists and a card's pull requests | 8 | 6f | being built | 5 / 15 |
+| From the review of #743: what is pasted, and a thread or an agent that the search found, open in the app the agent runs in; what is pasted only when Settings say so | 8 | 6f | in PR #757 | 25 / 40 |
+| From the review of #743: every list follows the system's scroll bars, also Diagnostics, the board's lists and a card's pull requests | 8 | 6f | in PR #757 | 5 / 15 |
 | A: the mouse's own Back and Forward buttons go back and forward, as the tips of the two buttons say already | 8 | 3b | being built | – |
-| A: a click on a notification about a card whose agent waits for the user, or is done and waits, opens the agent's chat; about any other card, its page | 8 | 6f | being built | 15 / 30 |
+| A: a click on a notification about a card whose agent waits for the user, or is done and waits, opens the agent's chat; about any other card, its page | 8 | 6f | in PR #757 | 15 / 30 |
 | A: a link to a mission opens the mission on its board | 8 | 6g | being built | – |
-| A: a click on a notification about a mission opens the mission's chat, or its plan before it has started | 8 | 6f | being built | 5 / 15 |
-| A: after a click on a notification, a bar over the board says what it was and who asked, until it is dismissed or the board is left, and the board scrolls to the card it is about and points at it | 8 | 6f | being built | 50 / 50 |
-| B: opening what a notification is about takes the others that lead to the same place out of Notification Center | 8 | 6f | being built | 20 / 25 |
-| B: macOS is asked to allow notifications by itself at the first start of the installed app, once its window is up and never after a no, so that the first one isn't lost to the question; a development build asks only at a press | 8 | 6f | being built | 5 / 10 |
+| A: a click on a notification about a mission opens the mission's chat, or its plan before it has started | 8 | 6f | in PR #757 | 5 / 15 |
+| A: after a click on a notification, a bar over the board says what it was and who asked, until it is dismissed or the board is left, and the board scrolls to the card it is about and points at it | 8 | 6f | in PR #757 | 50 / 50 |
+| B: opening what a notification is about takes the others that lead to the same place out of Notification Center | 8 | 6f | in PR #757 | 20 / 25 |
+| B: macOS is asked to allow notifications by itself at the first start of the installed app, once its window is up and never after a no, so that the first one isn't lost to the question; a development build asks only at a press | 8 | 6f | in PR #757 | 5 / 10 |
+| B: whoever opens another agent's chat by hand in the panel while an agent's place waits for the window counts as gone elsewhere, so they aren't taken away from it | 8 | Open | not begun | 5 / 10 |
 | B: with no board at all, the window offers New Board and Getting Started, and Rex on a Mac that has Rex and no T3 Code | 8 | 6a | merged | – |
 | B: Choose Image… in a board's settings opens the dialog for its icon; until then a word says that it can't yet | 8 | 6g | not begun | – |
 | B: Check Again in the settings has Clawban look at its own files once more; until then a word says that it can't yet | 8 | 6g | not begun | – |
