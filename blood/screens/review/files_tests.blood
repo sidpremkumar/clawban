@@ -3,10 +3,12 @@ namespace screens.review
 
 priv const PATCH: str = "@@ -1,3 +1,4 @@ fn water\n let a = 1\n-let b = 2\n+let b = 3\n+let c = 4\n let d = 5\n\\ No newline at end of file"
 
-priv fn a_file(path: str, patch: Option<str> = .None) -> data.PullFile { data.PullFile { path: path.clone(), added: 2, removed: 1, patch: patch.clone() } }
+fn a_file(path: str, patch: Option<str> = .None) -> data.PullFile { data.PullFile { path: path.clone(), added: 2, removed: 1, patch: patch.clone() } }
 priv fn on_line(id: str, path: str, line: Option<u32>, text: str, resolved: bool = false) -> data.PullComment {
     data.PullComment { path: .Some(path.clone()), line, outdated: line.is_none(), ..comment("linus", text, .None, id, resolved) }
 }
+/// The head of the made-up pull request.
+const HEAD: str = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
 /// Four files, with a thread on a line, one on a line that is gone, and a resolved one.
 fn with_files() -> data.PullPage {
     data.PullPage {
@@ -31,7 +33,7 @@ fn on_files(page: data.PullPage) -> Desk needs { std.test.Asserts } {
 /// The tree's rows, as deep as they are.
 priv fn tree(d: Desk) -> str { std.text.join(["${">".repeat(one.depth)}${one.name}" for one in d.a.s.files.leaves], " ") }
 /// The rows of the diffs, a letter for each.
-priv fn spots(d: Desk) -> str { std.text.join([match one { .Head { file } => "H$file", .Nothing { .. } => "-", .Line { line, .. } => "$line", .Talk { talk } => "t$talk" } for one in d.a.s.files.spots], " ") }
+fn spots(d: Desk) -> str { std.text.join([match one { .Head { file } => "H$file", .Nothing { .. } => "-", .Line { line, .. } => "$line", .Talk { talk } => "t$talk", .Pending { at } => "p$at", .Write => "W" } for one in d.a.s.files.spots], " ") }
 
 test "each line of a diff has its numbers before and after, and says where a word about it goes" {
     let all = lines_of(PATCH)
@@ -70,7 +72,7 @@ test "files stand in their folders, folders first, and a folder with nothing but
 test "a diff has its threads under their lines, those whose line is gone first, and a resolved one folded" {
     let d = on_files(with_files())
     std.test.assert_eq("rows", spots(d), "H0 t1 0 1 2 3 4 t0 5 6 H1 0 1 2 t2 H2 - H3 -")
-    for words in ["added line 3: let c = 4", "Why four?", "Because.", "Lost words", "Outdated", "Review thread on src/ui/water.rs:3", "Resolved thread · linus · 1 comment", "GitHub shows no lines for this file", "Renamed, without changes to its content.", "Diff of src/new.rs, renamed, before old.rs"] {
+    for words in ["added line 3: let c = 4", "Why four?", "Because.", "Lost words", "Outdated", "Review thread on src/ui/water.rs:3", "Resolved thread · linus · 1 comment", "GitHub shows no lines for this file", "Renamed. GitHub shows no changed lines.", "Diff of src/new.rs, renamed, before old.rs"] {
         std.test.assert_eq(words, d.says(words), true)
     }
     // For a picture GitHub counts no lines, whether it was added or changed.
