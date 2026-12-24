@@ -11,19 +11,21 @@
 #include <stdatomic.h>
 #include <zlib.h>
 
-void shell_picture_ask(uint64_t, uint64_t, const uint8_t *, size_t, uint64_t, uint64_t), shell_picture_drop(uint64_t, uint64_t), shell_pictures_drop(uint64_t);
-uint64_t shell_picture_next(uint64_t *, size_t);
+void shell_picture_ask(uint64_t, uint64_t, const uint8_t *, size_t, uint64_t, uint64_t, uint64_t), shell_picture_drop(uint64_t, uint64_t), shell_pictures_drop(uint64_t);
+uint64_t shell_picture_next(uint64_t *, size_t), shell_pictures_step(uint64_t, uint64_t, uint64_t *, size_t);
 
 // Blood's pictures: which are held, and the first pixel and a sum of all of the newest.
 static NSMutableIndexSet *g_held;
 static uint8_t g_pixel[4];
 static uint64_t g_sum;
 static bool g_full;
+static uint64_t g_moves;
 static int g_failed;
 uint64_t blood_ui_image(uint64_t host, uint64_t image, const uint8_t *rgba, size_t len, uint64_t w, uint64_t h) {
-    (void)host, (void)image;
-    if (g_full || len != w * h * 4) return 0;
+    (void)host;
+    if (g_full || len != w * h * 4 || (image && ![g_held containsIndex:image])) return 0;
     memcpy(g_pixel, rgba, 4), g_sum = crc32(0, rgba, (uInt)len);
+    if (image) return image;
     static uint64_t last;
     [g_held addIndex:++last];
     return last;
@@ -41,7 +43,38 @@ static NSString *g_dir;
 static NSString *at(NSString *name) { return [g_dir stringByAppendingPathComponent:name]; }
 static void ask(uint64_t number, NSString *path, uint64_t w, uint64_t h) {
     NSData *d = [path dataUsingEncoding:NSUTF8StringEncoding];
-    shell_picture_ask(1, number, d.bytes, d.length, w, h);
+    shell_picture_ask(1, number, d.bytes, d.length, w, h, g_moves);
+}
+// `n` pictures after each other, red, green and blue by turns, each for `seconds`.
+static NSData *moving(size_t n, size_t side, double seconds) {
+    CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    NSMutableData *out = [NSMutableData new];
+    CGImageDestinationRef to = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)out, CFSTR("com.compuserve.gif"), n, NULL);
+    for (size_t i = 0; i < n; i++) {
+        CGContextRef c = CGBitmapContextCreate(NULL, side, side, 8, 0, srgb, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+        CGContextSetRGBFillColor(c, i % 3 == 0, i % 3 == 1, i % 3 == 2, 1), CGContextFillRect(c, CGRectMake(0, 0, side, side));
+        CGImageRef image = CGBitmapContextCreateImage(c);
+        CGImageDestinationAddImage(to, image, (__bridge CFDictionaryRef)@{ (id)kCGImagePropertyGIFDictionary: @{ (id)kCGImagePropertyGIFUnclampedDelayTime: @(seconds) } });
+        CGImageRelease(image), CGContextRelease(c);
+    }
+    CGImageDestinationFinalize(to), CFRelease(to), CGColorSpaceRelease(srgb);
+    return out;
+}
+static const char *colour(void) { return g_pixel[0] > 200 ? "red" : g_pixel[1] > 200 ? "green" : g_pixel[2] > 200 ? "blue" : "none"; }
+// What shows at these moments, in milliseconds, with a `+` where it changed, and when the last says it is due next.
+static NSString *steps(NSArray<NSNumber *> *at) {
+    NSMutableString *out = [NSMutableString new];
+    uint64_t next = 0;
+    for (NSNumber *ms in at) { uint64_t is = shell_pictures_step(1, ms.unsignedLongLongValue * 1000000, &next, 1); [out appendFormat:@"%s%s ", is ? "+" : "", colour()]; }
+    return [out stringByAppendingFormat:@"%llu", next / 1000000];
+}
+// Lets what is decoded beside the main thread come in.
+static void settle(double most) {
+    uint64_t next = 0;
+    for (double end = CACurrentMediaTime() + most; CACurrentMediaTime() < end && !next;) {
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
+        shell_pictures_step(1, 0, &next, 1);
+    }
 }
 // The real disks and one more: `server`, which is somebody else's.
 #undef getmntinfo_r_np
@@ -127,6 +160,29 @@ int main(void) {
         g_full = true, ask(1, at(@"good"), 50, 50);
         check("Blood has no room for another", answer(5), @"1 -");
         g_full = false;
+
+        // Animated ones. Those that aren't to move, are too long or too much, or are gone, never change.
+        [moving(3, 200, 0.05) writeToFile:at(@"moving") atomically:NO], [moving(2, 40, 0.001) writeToFile:at(@"quick") atomically:NO], [moving(301, 8, 0.05) writeToFile:at(@"long") atomically:NO];
+        g_moves = 1, ask(6, at(@"moving"), 192, 192);
+        check("an animated picture shows its first one, small", answer(5), @"6 96x96");
+        settle(5);
+        // Moment 0 was the first it was shown at, in `settle`.
+        check("and then each for its time, round and round", steps(@[@40, @50, @99, @100, @149, @150]), @"red +green green +blue blue +red 200");
+        check("after a while out of sight it goes on where it was", steps(@[@9000, @9010]), @"+green green 9050");
+        g_full = true;
+        check("without room for the next one it stands still", steps(@[@9050, @9999]), @"green green 0");
+        g_full = false, shell_picture_drop(1, 6);
+        ask(6, at(@"quick"), 192, 192), answer(5), settle(5);
+        check("one with no time to speak of stays a tenth of a second", steps(@[@99, @100]), @"red +green 200");
+        shell_picture_drop(1, 6);
+        check("a dropped one moves no more", steps(@[@300]), @"green 0");
+        ask(6, at(@"long"), 192, 192), answer(5), settle(0.3);
+        check("one of 301 pictures stands still", steps(@[@1000, @2000]), @"red red 0");
+        g_moves = 0, ask(6, at(@"moving"), 192, 192);
+        check("one that isn't to move is as large as asked", answer(5), @"6 192x192");
+        settle(0.3), check("and stands still", steps(@[@1000, @2000]), @"red red 0");
+        shell_picture_drop(1, 6);
+        [NSFileManager.defaultManager removeItemAtPath:at(@"long") error:NULL];
 
         // SVG. Where a picture can't be loaded AppKit draws a mark, the same as for one without an address. One within the file is drawn.
         NSData *red = picture(9, 9, false);

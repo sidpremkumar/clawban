@@ -36,6 +36,8 @@ priv struct Pane<Win, Msg> {
     ticking: bool = false
     /// How many times in a row its newest frame didn't get on screen.
     misses: u64 = 0
+    /// A picture in it moved on, so the frame that is there is to be shown again.
+    stale: bool = false
     /// The web pages as `native/page.m` has them.
     pages: Vec<kit.WebPage> = []
 }
@@ -323,6 +325,15 @@ priv fn opens_first(apps: Vec<str>, open: |str| -> u64) -> bool {
     false
 }
 
+/// Moves on the animated pictures of a window that can be seen, unless they are to stand still, and says when the next one is due. `step`
+/// answers whether one changed, and that moment or 0.
+fn Pane.move_pictures<Win, Msg>(mut p: Pane<Win, Msg>, still: bool, step: |u64| -> (bool, u64)) -> Option<u64> needs { ui.WindowHost } {
+    if !p.seen || still { return .None }
+    let (moved, next) = step(p.shell.host_handle())
+    if moved { p.stale = true }
+    if next == 0 { .None } else { .Some(next) }
+}
+
 /// Runs before `close_gone`, so that what the last window asked for as it closed is still done.
 fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native, Composers, std.sys.Fs } {
     let asks = App.asks(mut l.seat.app)
@@ -339,8 +350,8 @@ fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.S
             .Box { win, slot, order } => {
                 if l.host_of(win) is .Some(host) { compose(host, slot, order) }
             }
-            .Picture { win, id, path, most_w, most_h } => {
-                if l.host_of(win) is .Some(host) { Native.picture_ask(host, id, std.bytes.of_str(path), most_w.to_u64(), most_h.to_u64()) }
+            .Picture { win, id, path, most_w, most_h, moves } => {
+                if l.host_of(win) is .Some(host) { Native.picture_ask(host, id, std.bytes.of_str(path), most_w.to_u64(), most_h.to_u64(), if moves { 1 } else { 0 }) }
             }
             .DropPicture { win, id } => { if l.host_of(win) is .Some(host) { Native.picture_drop(host, id) } }
             .ToFront => Native.to_front()
@@ -440,7 +451,8 @@ fn Pane.frame<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, mut s
     // A layout may bring a page into view, or take one out, and the app hears nothing else for it.
     if App.pages(seat.app, p.win) != p.pages { seat.changed = true }
     let moving = p.scene.wants_frame_now()
-    if !(kind is .Idle) || p.misses > 0 || p.ticking != moving {
+    if !(kind is .Idle) || p.misses > 0 || p.stale || p.ticking != moving {
+        p.stale = false
         let slots: Vec<SlotAt> = [slot_at(p.scene, i) for i in 0..p.scene.surfaces().len]
         let out = Native.frame_out(p.shell.host_handle()) == 1
         Native.slots_place(p.shell.host_handle(), slots)
@@ -510,8 +522,15 @@ pub fn Loop.turn_keeping<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq
     let misses: u64 = 0
     let moving = false
     let due: Option<u64> = .None
+    let still = if l.system is .Some(is) { is.less_motion } else { false }
     for p in mut l.panes {
         if p.gone { continue }
+        let next = p.move_pictures(still, { host =>
+            let next: [u64; 1] = [0]
+            let moved = Native.pictures_step(host, now, mut next) == 1
+            (moved, next[0])
+        })
+        if next is .Some(at) && at < (due ?? std.u64.MAX) { due = .Some(at) }
         if p.seen || p.wanted && !p.shown { p.frame(mut l.seat) }
         // The window that missed least decides how soon to try again.
         if p.seen && p.misses > 0 && (misses == 0 || p.misses < misses) { misses = p.misses }

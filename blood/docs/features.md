@@ -136,7 +136,7 @@ line here is open**, that is until every line says "merged".
 | New Session: skills after a slash, similar sessions and a pasted pull request, and its form for a board opened for a suggested project | 8 | 6a, with 6e's lists | in PR #720 | 350 / 150 for this and the next line |
 | New Session: files and pictures that go with the prompt | 8 | 6a | not begun | – |
 | A picture as a board's icon: choosing one, its preview, and showing it wherever the icon is | 8 | 6g | in PR #NUM | – |
-| A board's icon that is an animated GIF moves | 8 | 6g | not begun | – |
+| A board's icon that is an animated GIF moves | 8 | 6g | in PR #NUM | – |
 | New Session: the form for a board filled in for a suggested project | 8 | 6g | merged | – |
 | New Session: the form for a board | 8 | 6g | merged | |
 | Worktrees, with Sweep | 8 | 6g | merged | 170 / 70 for the screen |
