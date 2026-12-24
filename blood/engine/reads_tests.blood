@@ -286,6 +286,13 @@ test "one issue comes with the name of its state, the card that syncs with it an
         let at: data.IssueAt = on_boards(data.Workspace { boards: boards.clone() }, found)
         assert at.board_name == (if wanted is .Some(n) { "B$n" } else { "" }) && at.board == (if wanted is .Some(n) { .Some(base.Id<base.of.Board> { uuid: std.Uuid { hi: 1, lo: n } }) } else { .None })
     }
+    // One without a project, or of one that no board is for, goes to the team's board, and one of another team to none.
+    for (team, project, wanted) in [("t", "", "B1"), ("t", "mole", "B1"), ("sea", "pond", "")] {
+        let one: data.IssueAt = found.clone()
+        one.issue.team = base.TextId<base.of.LinearTeam> { text: team.clone() }
+        one.issue.project = if project == "" { .None } else { .Some(base.TextId<base.of.LinearProject> { text: project.clone() }) }
+        assert on_boards(data.Workspace { boards: [of_team(2, .Some("hill")), of_team(3, .Some("pond")), of_team(1, .None)] }, one).board_name == wanted
+    }
     // A card that was only copied from it doesn't count.
     let boards: data.Workspace = if with_agent(true)? is .Everything(all) { all.clone() } else { data.Workspace {} }
     boards.cards[0].value.linear = .None
@@ -365,6 +372,19 @@ test "the threads to search in are read once in half a minute, whatever the word
         }
         for none in ["", "  "] { assert o.wants(.SearchThreads(none.clone()), AT).is_none() && o.read(.SearchThreads(none.clone()))? == .Own(.FoundThreads(data.FoundThreads {})) }
         assert o.read(.SearchThreads("pond 1"))? == .Own(.FoundThreads(data.FoundThreads { threads: [known[1].clone()], trouble: .Some("Slow.") }))
+    }
+}
+
+test "where a link opens goes by the settings of this moment, and nothing outside is asked for it" {
+    provide { Lists } {
+        let o: Owner = opened("one")?
+        let what: data.Read = .Sources(.Opens { url: SEVEN.clone() })
+        assert is_far(what) && o.wants(what, AT) == .Some(Needed {})
+        o.settings.value.links.value.pull_requests = .Some(.Browser)
+        let .Some(wants) = o.wants(what, AT) else { assert false; return }
+        assert wants.links == data.SettingsLinks { pull_requests: .Some(.Browser) }
+        let (came, asked) = far(what, wants, outside.Known {})
+        assert came is .Ok(.Own(.Opens(it))) && it.apps == ["app:/me:${std.json.encode<data.SettingsLinks>(wants.links)}:$SEVEN"] && asked.is_empty()
     }
 }
 

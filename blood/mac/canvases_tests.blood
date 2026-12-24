@@ -32,7 +32,7 @@ priv fn Rig.asks_grafana(mut r: Rig, id: u64) { r.hear(.Page { slot: CANVAS_SLOT
 /// The pages in the window, by what they say.
 fn Rig.web(r: Rig) -> str { std.text.join([if shell.App.page_html(r.a, Win.Main, p.slot).contains("page quay") { "quay ${p.slot}" } else { "reef ${p.slot}" } for p in shell.App.pages(r.a, Win.Main)], ", ") }
 /// The questions that wait for the engine, which gets them now.
-priv fn Rig.questions(mut r: Rig) -> Vec<(u64, data.Read)> {
+fn Rig.questions(mut r: Rig) -> Vec<(u64, data.Read)> {
     let out: Vec<(u64, data.Read)> = []
     for one in std.mem.replace(mut r.a.window.orders, []) { if one is .Fresh { n, read } && !(read is .Theme { .. }) { out.push((n, read.clone())) } }
     out

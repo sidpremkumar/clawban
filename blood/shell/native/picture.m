@@ -20,6 +20,10 @@ static double const MOST_PIXELS = 50e6;
 static uint64_t const MOST_SIDE = 4096;
 // How many may lie decoded until the loop takes them.
 enum { WAITING = 2 };
+// An animated picture with more than this stands still: so many pixels a side, pictures, bytes of them for all that move, and pixels to
+// decode for one.
+enum { MOVING_SIDE = 96, MOST_FRAMES = 300, MOST_MOVING = 64 << 20 };
+static double const MOST_WORK = 600e6;
 
 @interface ShellPicture : NSObject
 @property uint64_t host, number;
@@ -28,6 +32,14 @@ enum { WAITING = 2 };
 // Blood's number, once it is shown.
 @property uint64_t image;
 @property (atomic) bool dropped;
+// Whether an animated one moves. Then its file, until `frames` has all of its pictures, and `ends` the seconds that each stays.
+@property bool moves;
+@property NSData *file;
+@property NSArray<NSData *> *frames;
+@property NSArray<NSNumber *> *ends;
+// Which one shows, and until when. 0 before the first turn.
+@property NSUInteger at;
+@property uint64_t until;
 @end
 @implementation ShellPicture
 @end
@@ -111,6 +123,11 @@ static bool is_shown(CGImageSourceRef source) {
     return kind && [@[@"public.png", @"public.jpeg", @"com.compuserve.gif", @"org.webmproject.webp", @"com.microsoft.bmp", @"com.microsoft.ico", @"com.apple.icns"] containsObject:kind];
 }
 
+// Whether the pictures in it follow each other in time. In an ICO or an ICNS they are one icon in several sizes.
+static bool may_move(CGImageSourceRef source) {
+    return [@[@"com.compuserve.gif", @"org.webmproject.webp", @"public.png"] containsObject:(__bridge NSString *)CGImageSourceGetType(source)];
+}
+
 // What a picture's sides are multiplied with, so that it fits.
 static double fit(double w, double h, double most_w, double most_h) { return fmin(1, fmin(most_w / w, most_h / h)); }
 
@@ -121,6 +138,67 @@ static NSImage *drawing(NSData *file) {
     return is.size.width >= 1 && is.size.height >= 1 && is.size.width * is.size.height <= MOST_PIXELS ? is : nil;
 }
 
+// The pixels of `image`, or of `drawn`, as Blood wants them.
+static NSData *pixels_of(CGImageRef image, NSImage *drawn, size_t w, size_t h) {
+    size_t size = w * h * 4;
+    // Straight from the system: malloc keeps 16 blocks of this size after they are freed, about 90 MB, and never gives them back.
+    void *at = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+    if (at == MAP_FAILED) return nil;
+    NSData *pixels = [[NSData alloc] initWithBytesNoCopy:at length:size deallocator:^(void *all, NSUInteger n) { munmap(all, n); }];
+    CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef to = CGBitmapContextCreate(at, w, h, 8, w * 4, srgb, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    if (to && drawn) {
+        NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:to flipped:NO];
+        [drawn drawInRect:NSMakeRect(0, 0, w, h)];
+        NSGraphicsContext.currentContext = nil;
+    } else if (to) CGContextDrawImage(to, CGRectMake(0, 0, w, h), image);
+    // Blood wants the colours as they are without their alpha.
+    vImage_Buffer all = { at, h, w, w * 4 };
+    if (to) vImageUnpremultiplyData_RGBA8888(&all, &all, kvImageNoFlags);
+    CGContextRelease(to), CGColorSpaceRelease(srgb);
+    return to ? pixels : nil;
+}
+
+// One of the pictures in a file, at most `side` pixels wide and high.
+static CGImageRef small(CGImageSourceRef source, size_t i, double side) {
+    return CGImageSourceCreateThumbnailAtIndex(source, i, (__bridge CFDictionaryRef)@{ (id)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
+        (id)kCGImageSourceCreateThumbnailWithTransform: @YES, (id)kCGImageSourceThumbnailMaxPixelSize: @(side), (id)kCGImageSourceShouldCache: @NO });
+}
+
+static double pixels(NSDictionary *is) { return [is[(id)kCGImagePropertyPixelWidth] doubleValue] * [is[(id)kCGImagePropertyPixelHeight] doubleValue]; }
+
+// How long a picture of an animated one stays, in seconds. Next to no time means a tenth, as in browsers.
+static double stays(NSDictionary *is) {
+    NSDictionary *gif = is[(id)kCGImagePropertyGIFDictionary], *webp = is[(id)kCGImagePropertyWebPDictionary], *png = is[(id)kCGImagePropertyPNGDictionary];
+    NSNumber *time = gif[(id)kCGImagePropertyGIFUnclampedDelayTime] ?: webp[(id)kCGImagePropertyWebPUnclampedDelayTime] ?: png[(id)kCGImagePropertyAPNGUnclampedDelayTime];
+    double s = time.doubleValue;
+    return s >= 0.02 && s <= 3600 ? s : 0.1;
+}
+
+// Decodes all pictures of an animated one. It has none after this if one is larger than the first, or `of` was dropped meanwhile.
+static void decode_frames(ShellPicture *p, ShellPicture *of) {
+    CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)p.file, NULL);
+    p.file = nil;
+    if (!source) return;
+    NSMutableArray<NSData *> *frames = [NSMutableArray new];
+    NSMutableArray<NSNumber *> *ends = [NSMutableArray new];
+    size_t n = CGImageSourceGetCount(source);
+    double first = 0;
+    for (size_t i = 0; i < n && !of.dropped; i++) @autoreleasepool {
+        NSDictionary *is = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, i, NULL));
+        // `decode` counted with the first one's size.
+        if (!i) first = pixels(is);
+        if (pixels(is) > first) break;
+        CGImageRef image = small(source, i, fmax(p.w, p.h));
+        NSData *one = image ? pixels_of(image, nil, p.w, p.h) : nil;
+        CGImageRelease(image);
+        if (!one) break;
+        [frames addObject:one], [ends addObject:@(stays(is))];
+    }
+    CFRelease(source);
+    if (frames.count == n) p.frames = frames, p.ends = ends;
+}
+
 // Leaves `p` without pixels when there is nothing to show.
 static void decode(ShellPicture *p, NSData *file, bool svg, double most_w, double most_h) {
     CGImageSourceRef source = file.length ? CGImageSourceCreateWithData((__bridge CFDataRef)file, NULL) : NULL;
@@ -128,12 +206,13 @@ static void decode(ShellPicture *p, NSData *file, bool svg, double most_w, doubl
     NSDictionary *is = is_shown(source) ? CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL)) : nil;
     double w = [is[(id)kCGImagePropertyPixelWidth] doubleValue], h = [is[(id)kCGImagePropertyPixelHeight] doubleValue];
     CGImageRef image = NULL;
+    size_t count = p.moves && is && may_move(source) ? CGImageSourceGetCount(source) : 1;
+    if (count > 1 && count <= MOST_FRAMES && w * h * count <= MOST_WORK) p.file = file, most_w = fmin(most_w, MOVING_SIDE), most_h = fmin(most_h, MOVING_SIDE);
     if (w >= 1 && h >= 1 && w * h <= MOST_PIXELS) {
         // From 5 on, the camera lay on its side.
         if ([is[(id)kCGImagePropertyOrientation] intValue] >= 5) { double was = w; w = h, h = was; }
         double side = fmax(1, floor(fmax(w, h) * fit(w, h, most_w, most_h)));
-        image = CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)@{ (id)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
-            (id)kCGImageSourceCreateThumbnailWithTransform: @YES, (id)kCGImageSourceThumbnailMaxPixelSize: @(side), (id)kCGImageSourceShouldCache: @NO });
+        image = small(source, 0, side);
     }
     CFRelease(source);
     NSImage *drawn = !image && svg ? drawing(file) : nil;
@@ -141,27 +220,8 @@ static void decode(ShellPicture *p, NSData *file, bool svg, double most_w, doubl
     double by = drawn ? fit(drawn.size.width, drawn.size.height, most_w, most_h) : 0;
     p.w = drawn ? (size_t)fmax(1, floor(drawn.size.width * by)) : CGImageGetWidth(image);
     p.h = drawn ? (size_t)fmax(1, floor(drawn.size.height * by)) : CGImageGetHeight(image);
-    size_t size = p.w * p.h * 4;
-    // Straight from the system: malloc keeps 16 blocks of this size after they are freed, about 90 MB, and never gives them back.
-    void *at = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
-    if (at == MAP_FAILED) { CGImageRelease(image); return; }
-    NSData *pixels = [[NSData alloc] initWithBytesNoCopy:at length:size deallocator:^(void *all, NSUInteger n) { munmap(all, n); }];
-    CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGContextRef to = CGBitmapContextCreate(at, p.w, p.h, 8, p.w * 4, srgb, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
-    if (to) {
-        if (drawn) {
-            NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:to flipped:NO];
-            [drawn drawInRect:NSMakeRect(0, 0, p.w, p.h)];
-            NSGraphicsContext.currentContext = nil;
-        } else {
-            CGContextDrawImage(to, CGRectMake(0, 0, p.w, p.h), image);
-        }
-        // Blood wants the colours as they are without their alpha.
-        vImage_Buffer all = { at, p.h, p.w, p.w * 4 };
-        vImageUnpremultiplyData_RGBA8888(&all, &all, kvImageNoFlags);
-        p.pixels = pixels;
-    }
-    CGContextRelease(to), CGColorSpaceRelease(srgb), CGImageRelease(image);
+    p.pixels = pixels_of(image, drawn, p.w, p.h);
+    CGImageRelease(image);
 }
 
 // Every picture that was asked for and not dropped, for the main thread; and those the other thread is done with.
@@ -183,7 +243,7 @@ void shell_pictures_drop(uint64_t host) {
 
 // A message may name any path: `contents` and `is_shown` say what is read and shown of it.
 // Asked again under the same number, the new one takes the place of the old, which stays until then.
-void shell_picture_ask(uint64_t host, uint64_t number, const uint8_t *path, size_t n, uint64_t most_w, uint64_t most_h) {
+void shell_picture_ask(uint64_t host, uint64_t number, const uint8_t *path, size_t n, uint64_t most_w, uint64_t most_h, uint64_t moves) {
     static dispatch_queue_t queue;
     if (!queue) {
         queue = dispatch_queue_create("pictures", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_DEFAULT, 0));
@@ -191,7 +251,7 @@ void shell_picture_ask(uint64_t host, uint64_t number, const uint8_t *path, size
     }
     for (ShellPicture *old in g_all.copy) if (old.host == host && old.number == number && !old.image) drop(old);
     ShellPicture *p = [ShellPicture new];
-    p.host = host, p.number = number;
+    p.host = host, p.number = number, p.moves = moves == 1;
     [g_all addObject:p];
     NSString *at = [[NSString alloc] initWithBytes:path length:n encoding:NSUTF8StringEncoding] ?: @"";
     if ([at hasPrefix:@"~/"]) at = [NSHomeDirectory() stringByAppendingString:[at substringFromIndex:1]];
@@ -202,6 +262,49 @@ void shell_picture_ask(uint64_t host, uint64_t number, const uint8_t *path, size
         @synchronized(g_room) { [g_done addObject:p]; }
         shell_wake();
     });
+}
+
+// What the pictures of all animated ones take, for the main thread.
+static size_t moving_bytes(void) {
+    size_t all = 0;
+    for (ShellPicture *p in g_all) all += p.frames.count * p.w * p.h * 4;
+    return all;
+}
+
+// The first picture of `p` shows already. The others follow when they are decoded, which holds up no other picture.
+static void move_later(ShellPicture *p) {
+    static dispatch_queue_t queue;
+    if (!queue) queue = dispatch_queue_create("moving pictures", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
+    dispatch_async(queue, ^{
+        ShellPicture *all = [ShellPicture new];
+        all.w = p.w, all.h = p.h, all.file = p.file;
+        @autoreleasepool { if (!p.dropped) decode_frames(all, p); }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            p.file = nil;
+            if (p.dropped || moving_bytes() + all.frames.count * p.w * p.h * 4 > MOST_MOVING) return;
+            p.ends = all.ends, p.frames = all.frames;
+            shell_wake();
+        });
+    });
+}
+
+// Moves on the pictures in that window whose time is over. 1 when one of them changed; `next` is when the next one is due, 0 for never. After
+// a while out of sight each goes on where it was.
+uint64_t shell_pictures_step(uint64_t host, uint64_t now, uint64_t *next, size_t cap) {
+    uint64_t changed = 0, soon = 0;
+    for (ShellPicture *p in g_all) {
+        if (p.host != host || !p.image || p.frames.count < 2) continue;
+        if (p.until && p.until <= now) {
+            NSUInteger at = (p.at + 1) % p.frames.count;
+            // Under its own number it takes the place of the last one. Without room for it, it stands still.
+            if (blood_ui_image(host, p.image, p.frames[at].bytes, p.frames[at].length, p.w, p.h) != p.image) { p.frames = nil; continue; }
+            p.at = at, p.until = 0, changed = 1;
+        }
+        if (!p.until) p.until = now + (uint64_t)(p.ends[p.at].doubleValue * 1e9);
+        if (!soon || p.until < soon) soon = p.until;
+    }
+    if (cap) next[0] = soon;
+    return changed;
 }
 
 // Gives Blood the next decoded picture and says which it is: host, number, Blood's number (0: it can't be shown), width and
@@ -221,6 +324,7 @@ uint64_t shell_picture_next(uint64_t *out, size_t cap) {
         // The one it replaces goes only now; a failure takes this one out too.
         for (ShellPicture *old in g_all.copy) if (old.host == p.host && old.number == p.number && (old != p || !image)) drop(old);
         p.image = image;
+        if (image && p.file) move_later(p);
         out[0] = p.host, out[1] = p.number, out[2] = image, out[3] = p.w, out[4] = p.h;
         return 1;
     }

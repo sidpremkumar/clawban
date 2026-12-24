@@ -360,7 +360,7 @@ def a_full_disk(t):
     older = left_by_an_older_one(t)
     image, disk = t.top / "disk.dmg", t.top / "disk"
     run = lambda *args: subprocess.run(["hdiutil", *args], check=True, capture_output=True, timeout=60)
-    run("create", "-size", "20m", "-fs", "APFS", "-volname", "made-up", image)
+    run("create", "-size", "8m", "-fs", "HFS+", "-volname", "made-up", image)
     run("attach", image, "-nobrowse", "-mountpoint", disk)
     try:
         t.home = disk / "data"
