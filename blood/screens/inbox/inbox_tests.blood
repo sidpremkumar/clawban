@@ -310,3 +310,23 @@ test "all of an item and of an agent stays in the tab and in the tray, however n
         for name in ["Discuss with captain", "Open agent chat", "Open Card"] { assert r.says().contains(name) }
     }
 }
+
+test "a message without a card has nothing before its Full message, in one row and in lines" {
+    let ends: Vec<f32> = []
+    for wide in [760.0f32, 200.0] {
+        let r = rig([item(1, 2, "Which colour?", .Decision, [], "All that was tried so far. ".repeat(20))])
+        r.a.tab = wide
+        r.a.tray = wide
+        r.w.input_with(mut r.a, .Resize { width: 2.0 * wide, height: 3000.0 }, draw_shown, hear)
+        r.settle()
+        let decl: view ui.engine.Decl = r.w.slab.v.decl
+        for i in 0..decl.id.len() {
+            if r.w.a11y.speak(decl.id[i]) != "Full message, button" { continue }
+            // The button's own box stands in the row of the links.
+            let links = decl.parent[decl.parent[i].to_u64()].to_u64()
+            let (at, row) = (r.w.rect_of(decl.id[i]) ?? ui.Rect.zero(), r.w.rect_of(decl.id[links]) ?? ui.Rect.zero())
+            for gap in [at.x - row.x, at.y - row.y] { ends.push(gap) }
+        }
+    }
+    assert ends.len() >= 4 && ends.all({ gap => gap.abs() < 1.0 })
+}

@@ -175,10 +175,12 @@ priv fn draw_item(mut v: ui.View<In>, s: Inbox, row: data.InboxRow, in_tray: boo
         let room = s.inside(in_tray)
         if card.is_some() || has_more {
             let (about, more): (str, str) = (if card is .Some(it) { if it.issue is .Some(issue) { "$issue ${it.title}" } else { it.title.clone() } } else { "" }, if is_open { "Hide message" } else { "Full message" })
-            let widths = [if card.is_some() { kit.button_width(mut v, about, t, true) } else { 0.0 }, if has_more { kit.button_width(mut v, more, t) } else { 0.0 }]
-            kit.flow(mut v, "links", room, GAP, widths, { mut v, i => match i {
+            let widths: Vec<f32> = if card.is_some() { [kit.button_width(mut v, about, t, true)] } else { [] }
+            if has_more { widths.push(kit.button_width(mut v, more, t)) }
+            let first: u64 = if card.is_some() { 0 } else { 1 }
+            kit.flow(mut v, "links", room, GAP, widths, { mut v, i => match i + first {
                 0 => if card is .Some(it) { kit.button(mut v, "card", about, kit.ButtonLook { kind: .Bare, icon: "square.stack", tip: "Open the card", room }, t, .Show(.Card(it.id))) }
-                _ => if has_more { kit.button(mut v, "more", more, kit.ButtonLook { kind: .Bare, room }, t, .More { key: key.clone() }) }
+                _ => kit.button(mut v, "more", more, kit.ButtonLook { kind: .Bare, room }, t, .More { key: key.clone() })
             } }, .Whole)
         }
         if is_open { draw_told(mut v, s, key, in_tray, t) }

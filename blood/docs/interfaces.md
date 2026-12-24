@@ -689,7 +689,10 @@ they show in a web page of the Mac's window (`Bridge.pages`) isn't shown on the 
 
 A field of Blood's has no UIKit field behind it, so `ios/app` keeps one that nobody sees and passes on what is typed there: marked
 words, words, an input method's words, Return and Backspace. It is emptied when the focus goes, a form closes or the app goes to the
-background. `kit.types_secret(w)` says that the focused field takes a secret; UIKit's is then a secure one without suggestions.
+background. Marked words are finished where they were typed before a finger, VoiceOver or the background takes the focus away; when Blood
+itself moves it, they are dropped. `kit.types_secret(w)` says that the focused field takes a secret; UIKit's is then a secure one that
+learns nothing. Its type is that of a one-time code, which keeps iOS from offering saved passwords or to save this one; a code that has just
+come in Messages is all it may offer.
 
 Nothing in `ios` may make a `Shared` with a mutex: its lock brings Blood's threads along, and those look up `__ulock_wait`, which
 Apple doesn't publish, by name. What has to outlive a call stands in a box of `std.hot` instead, as `Host` does.

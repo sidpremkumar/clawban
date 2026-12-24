@@ -120,6 +120,25 @@ final class PhoneTests: XCTestCase {
     func testAnAnswerIsTypedInTheInbox() { answers("-plain") }
     /// UIKit's field for a secret keeps nothing either, which the app itself checks after each key.
     func testAnAnswerIsTypedAsASecret() { answers("-secret") }
+    /// Marked in UIKit's own field, as an input method does it. They are finished once, where they were typed, when the app goes to the
+    /// background and when a finger comes down.
+    func testMarkedWordsAreFinishedOnceWhereTheyWereTyped() {
+        for leaves in [true, false] {
+            open("-marks")
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Inbox'")).firstMatch.tap()
+            let fields = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Your answer'"))
+            let finished = app.descendants(matching: .any).matching(NSPredicate(format: "value BEGINSWITH 'ni'"))
+            fields.firstMatch.tap()
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+            XCTAssertFalse(finished.firstMatch.waitForExistence(timeout: 2), "not yet")
+            keep("marked")
+            if leaves { XCUIDevice.shared.press(.home); app.activate() } else { place("Board").tap(); app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Inbox'")).firstMatch.tap() }
+            XCTAssertTrue(finished.firstMatch.waitForExistence(timeout: 5))
+            keep("finished")
+            XCTAssertEqual(finished.count, 1)
+            XCTAssertEqual(finished.firstMatch.value as? String, "ni")
+        }
+    }
     func answers(_ option: String) {
         open(option)
         let inbox = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Inbox'")).firstMatch

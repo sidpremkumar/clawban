@@ -427,3 +427,46 @@ test "a mission is cancelled in a sheet between the clock and the home indicator
         }
     }
 }
+
+test "marked words don't follow the focus into another field, and the phone hears that it is another one" {
+    // High enough for both fields.
+    let r = rig(.Inbox, 0, 393.0, 1600.0)
+    let all = [id for id in r.w.slab.v.decl.id if r.w.a11y.speak(id).contains("Your answer, text field")]
+    assert all.len() >= 2 && r.to_field("Your answer") && r.w.focused() == all[0]
+    assert r.p.types(r.w) == Typing { on: true, secret: false, other: true }
+    r.input(.Preedit { text: "ni", cursor_start: 2, cursor_end: 2 })
+    assert r.p.types(r.w) == Typing { on: true, secret: false, other: false }
+    // Blood moves it, without a finger.
+    r.input(.Focus { id: all[1] })
+    assert r.w.focused() == all[1] && r.p.types(r.w) == Typing { on: true, secret: false, other: true }
+    r.input(.Commit { text: "x" })
+    assert r.w.a11y.speak(all[0]) == "Your answer, text field" && r.w.a11y.speak(all[1]) == "Your answer, text field, x"
+    // As the phone does it before a finger comes down: they are finished in the first one, once.
+    r.input(.Focus { id: all[0] })
+    r.input(.Preedit { text: "ni", cursor_start: 2, cursor_end: 2 })
+    r.input(.Commit { text: "ni", composed: true })
+    r.input(.Focus { id: all[1] })
+    assert r.w.a11y.speak(all[0]) == "Your answer, text field, ni" && r.w.a11y.speak(all[1]) == "Your answer, text field, x"
+    r.input(.Focus { id: ui.Id.none() })
+    assert r.p.types(r.w) == Typing { on: false, secret: false, other: true } && r.p.types(r.w) == Typing { on: false, secret: false, other: false }
+}
+
+test "a mission that comes late is opened, but not once the user went somewhere else" {
+    for own in [Option<In>.None, .Some(.Go { place: .Board }), .Some(.Go { place: .Captain }), .Some(.Open { card: ios.made_up.card_id(208) }), .Some(.Back), .Some(.Missions { what: .Tab { mission: .Some(ios.made_up.mission_id(1)) } })] {
+        let r = rig()
+        let late = r.made.missions.remove(0)?
+        r.made.changed(.Missions(ios.made_up.board_id(0)))
+        r.settle()
+        r.p.on(.OpenMission { mission: late.1.mission.id }, mut ui.Cmds.new<In>())
+        r.settle()
+        assert r.p.crew.on != .Some(late.1.mission.id)
+        let moved = own is .Some(_)
+        if own is .Some(what) { r.p.on(what.clone(), mut ui.Cmds.new<In>()) }
+        r.settle()
+        let id = late.1.mission.id
+        r.made.missions.push(late.clone())
+        r.made.changed(.Missions(ios.made_up.board_id(0)))
+        r.settle()
+        assert (r.p.crew.on == .Some(id)) == !moved
+    }
+}

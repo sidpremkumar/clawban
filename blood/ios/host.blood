@@ -4,12 +4,13 @@ namespace ios.host
 pub struct Host { phone: ios.Phone, made: ios.made_up.MadeUp, surface: ui.ios.Surface<ios.In>, last_ns: u64 = 0 }
 
 /// What `phone_event`, `phone_hold` and `phone_keyed` answer: the next frame is wanted, a card is in hand, one of Blood's own fields has
-/// the focus, that one is for a secret, and a web page is to be opened.
+/// the focus, that one is for a secret, a web page is to be opened, and the focus went to another field than the last time or to none.
 pub const WANTS_FRAME: u32 = 1
 pub const HOLDS: u32 = 2
 pub const TYPES: u32 = 4
 pub const SECRET: u32 = 8
 pub const LINK: u32 = 16
+pub const OTHER: u32 = 32
 
 pub fn Host.new() -> Host { Host { phone: ios.Phone.new(ui.key(ios.ROOT)), made: ios.made_up.MadeUp.new(), surface: ui.ios.Surface.new<ios.In>(4096, .Dark) } }
 
@@ -22,9 +23,9 @@ priv fn Host.turn(mut h: Host, handle: u64, t_ns: u64) -> u32 needs { ui.WindowH
     // The next frame has the sizes this one found.
     if h.phone.measured(h.surface.window) { h.surface.window.invalidate() }
     for text in std.mem.take(mut h.phone.says) { let _ = ui.WindowHost.a11y_announce(handle, std.bytes.of_str(text), 1) }
-    let types = h.surface.window.field_route(h.surface.window.focused()).is_some()
+    let types = h.phone.types(h.surface.window)
     h.surface.requests(0, false) & WANTS_FRAME | (if h.phone.held.is_some() { HOLDS } else { 0 }) | (if h.phone.links.len() > 0 { LINK } else { 0 })
-        | (if types { if kit.types_secret(h.surface.window) { TYPES | SECRET } else { TYPES } } else { 0 })
+        | (if types.on { TYPES } else { 0 }) | (if types.secret { SECRET } else { 0 }) | (if types.other { OTHER } else { 0 })
 }
 
 /// What the phone's keyboard does to the field that has the focus: 0 `text` isn't finished and stands there marked, 1 it is, 2 it was

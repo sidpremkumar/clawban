@@ -8,7 +8,7 @@
 // Events as Blood's `ui` package numbers them; places are in sixteenths of a point.
 enum { Tick = 1, Resize = 2, Move = 3, Down = 4, Up = 5, Scroll = 6 };
 // ios/host.blood: what an event answers, the steps of a card in hand, and what phone_field writes.
-enum { WantsFrame = 1, Holds = 2, Types = 4, Secret = 8, Link = 16 };
+enum { WantsFrame = 1, Holds = 2, Types = 4, Secret = 8, Link = 16, Other = 32 };
 enum { Marked = 0, Words = 1, WordsThatWereMarked = 2, Return = 3, Delete = 4, Closed = 5 };
 enum { Began = 0, There = 1, LetGo = 2, TakenAway = 3 };
 typedef struct { float x, y, w, h, shown, size, high; } Field;
@@ -56,6 +56,9 @@ BOOL asked(NSString *option) {
 - (void)deleteBackward {
     if (self.hasText) [super deleteBackward]; else self.onDelete();
 }
+// What was emptied here doesn't come back with a shake or three fingers, a secret above all.
+- (NSUndoManager *)undoManager { return nil; }
+- (UIEditingInteractionConfiguration)editingInteractionConfiguration { return UIEditingInteractionConfigurationNone; }
 // Blood has the caret and what is marked, so there is nothing to copy or to look up here.
 - (BOOL)canPerformAction:(SEL)action withSender:(id)sender { return action == @selector(paste:) && [super canPerformAction:action withSender:sender]; }
 @end
@@ -248,7 +251,7 @@ static BOOL called(void (^call)(void)) {
     if (![self ran:^(uint64_t h) { refills = phone_field(h, (float *)&field, sizeof field / sizeof(float)); }]) return;
     _holds = (wants & Holds) != 0;
     [UIView performWithoutAnimation:^{ [self place:field refills:refills]; }];
-    [self type:(wants & Types) != 0 secret:(wants & Secret) != 0];
+    [self type:(wants & Types) != 0 secret:(wants & Secret) != 0 other:(wants & Other) != 0];
     if (wants & Link) [self openLinks];
     _link.paused = _failed || !(_again || _holds || _speed || moves || (wants & WantsFrame) || (_finger && asked(@"-layouts")));
 }
@@ -297,6 +300,8 @@ static BOOL called(void (^call)(void)) {
     if (_holds) [self hold:TakenAway];
     // And a press is none. Blood hears nothing any more once it sleeps.
     if (_finger) [self letGo];
+    // Marked words are finished now: iOS wouldn't have them any more when the app returns.
+    [self unmark];
     [self forget];
     _speed = 0;
     _asleep = YES;
@@ -455,7 +460,7 @@ static BOOL called(void (^call)(void)) {
 // MARK: Blood's own fields
 
 /// The keyboard comes and goes with the focus of a field that Blood draws. The one for a secret learns, suggests and keeps nothing.
-- (void)type:(BOOL)on secret:(BOOL)secret {
+- (void)type:(BOOL)on secret:(BOOL)secret other:(BOOL)other {
     if (!on && !_keys.isFirstResponder) return;
 #if DEBUG
     // For the UI tests: any field stands for one with a secret. And what was typed is with Blood, and no longer here.
@@ -463,16 +468,30 @@ static BOOL called(void (^call)(void)) {
     NSAssert(_keys.markedTextRange || !_keys.hasText, @"typed words stayed in the hidden field");
 #endif
     _changesKeys = YES;
+    // What was marked in another field mustn't go into this one. Blood dropped it there as the focus went.
+    if (other) [self forget];
     if (on && secret != _keys.secureTextEntry) {
-        // What another field left mustn't go into this one.
         [self forget];
         _keys.secureTextEntry = secret;
+        // Without a type of its own, iOS offers saved passwords for a secure field and to save this one. A code from Messages is all that
+        // this type may offer, and only a tap on it types it.
         _keys.textContentType = secret ? UITextContentTypeOneTimeCode : nil;
         _keys.autocapitalizationType = secret ? UITextAutocapitalizationTypeNone : UITextAutocapitalizationTypeSentences;
         if (_keys.isFirstResponder) [_keys reloadInputViews];
     }
     if (on && !_keys.isFirstResponder) [_keys becomeFirstResponder];
     if (!on) { [self forget]; [_keys resignFirstResponder]; }
+#if DEBUG
+    // For the UI tests: words as an input method marks them, once.
+    static BOOL marks;
+    if (on && !marks && asked(@"-marks")) {
+        marks = YES;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self->_keys setMarkedText:@"ni" selectedRange:NSMakeRange(2, 0)];
+            if (!self->_marked) [self keysChanged];
+        });
+    }
+#endif
     _changesKeys = NO;
 }
 /// Nothing that was typed stays in UIKit's field.
@@ -565,6 +584,7 @@ static BOOL called(void (^call)(void)) {
 }
 
 - (BOOL)press:(uint64_t)node {
+    [self unmark]; // As a finger does.
     [self send:UI_EV_A11Y_ACTION mods:UI_A11Y_ACT_PRESS a:(int32_t)node b:(int32_t)(node >> 32)];
     return !_failed;
 }

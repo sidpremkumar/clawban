@@ -66,6 +66,8 @@ pub struct Phone {
     /// How high the text in the box is, which only UIKit can tell.
     pub draft_h: f32 = 0.0
     pub held: Option<Held> = .None
+    /// The field of Blood's that had the focus at the last `types`.
+    priv field: ui.Id = ui.Id.none()
 
     pub pages: data.Pages
     priv heard: u64 = 0
@@ -308,6 +310,8 @@ priv fn Phone.moved(mut p: Phone) {
 priv fn Phone.go(mut p: Phone, place: Place, board: Option<base.Id<base.of.Board>>, card: Option<base.Id<base.of.Card>>, mission: Option<base.Id<base.of.Mission>> = .None) {
     p.place = place
     p.card = card
+    // A mission that never came isn't opened once the user has gone somewhere else.
+    p.goal = .None
     if card is .Some(_) { p.wants(.Card(.MarkRead { card })) }
     if board is .Some(id) && p.on != board {
         p.on = .Some(id)
@@ -366,7 +370,7 @@ priv fn Phone.in_missions(mut p: Phone, move what: screens.missions.In, mut cmds
     let (asked, was) = (ui.Cmds.new<screens.missions.In>(), p.crew.on)
     p.crew.on(move what, mut asked)
     asked.drain({ move effect => cmds.push((move effect).map({ move what => In.Missions { what: move what } })) })
-    if p.crew.on != was { p.moved() }
+    if p.crew.on != was { p.goal = .None; p.moved() }
 }
 
 pub fn Phone.on(mut p: Phone, move input: In, mut cmds: ui.Cmds<In>) {
@@ -382,18 +386,14 @@ priv fn Phone.hears(mut p: Phone, move input: In, mut cmds: ui.Cmds<In>) {
             asked.drain({ move effect => cmds.push((move effect).map({ move what => In.Bridge { what: move what } })) })
         }
         .Missions { what } => p.in_missions(move what, mut cmds)
-        .Go { place } => {
-            p.place = place
-            p.card = .None
-            p.moved()
-        }
+        .Go { place } => p.go(place, .None, .None)
         .Open { card } => {
             let place = p.place
             p.go(place, .None, .Some(card))
         }
         .Back => {
-            p.card = .None
-            p.moved()
+            let place = p.place
+            p.go(place, .None, .None)
         }
         .OpenMission { mission } => p.go(.Captain, .None, .None, .Some(mission))
         .Answer { request, choice } => if p.thread() is .Some(thread) {
@@ -446,6 +446,19 @@ fn Phone.column_of(p: Phone, row: data.CardRow) -> Option<data.Column> {
 fn color_of(c: data.Column, t: kit.Theme) -> kit.Srgb {
     for one in [c.custom_color_hex.clone(), c.color_hex.clone()] { if one is .Some(text) && kit.parse_hex(text) is .Some(color) { return color } }
     t.shade(.TextFaint)
+}
+
+/// What the keyboard is for: whether a field of Blood's has the focus, whether it is for a secret, and whether it is another one than the
+/// last time this was asked.
+@derive(Copy, Eq, Show)
+pub struct Typing { pub on: bool, pub secret: bool, pub other: bool }
+
+pub fn Phone.types(mut p: Phone, w: ui.Scene<In>) -> Typing {
+    let on = w.field_route(w.focused()).is_some()
+    let field: ui.Id = if on { w.focused() } else { ui.Id.none() }
+    let other = field != p.field
+    p.field = field
+    Typing { on, secret: on && kit.types_secret(w), other }
 }
 
 /// Takes the sizes the layout found. The host calls it after each, and for true lays out again.
