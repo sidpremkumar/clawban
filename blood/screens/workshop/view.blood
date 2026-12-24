@@ -25,7 +25,12 @@ priv fn world_target_label(s: Screen) -> str {
     } else if !s.selected_repo.is_empty() {
         short_repo_name(s.selected_repo)
     } else { "Live" }
-    let persona = if s.surface is .Http { "HTTP" } else if s.layout is .SplitSessions { "Alice + Bob" } else { "Alice" }
+    let personas = s.learned_personas()
+    let persona = if s.surface is .Http { "HTTP" }
+        else if !s.web.chaos.role.is_empty() { s.web.chaos.role.clone() }
+        else if s.layout is .SplitSessions { if personas.len() >= 2 { "${personas[0]} + ${personas[1]}" } else { "Alice + Bob" } }
+        else if !personas.is_empty() { personas[0].clone() }
+        else { s.web.persona.clone() }
     "$world_part · $persona"
 }
 
@@ -308,6 +313,7 @@ pub fn draw_over(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
         .Switcher => draw_switcher_menu(mut v, key, s, t)
         .Overflow => draw_overflow_menu(mut v, key, s, t)
         .Permissions => draw_permissions_menu(mut v, key, s, t)
+        .Environment => draw_environment_menu(mut v, key, s, t)
         .None => ()
     }
 }
@@ -357,8 +363,8 @@ priv fn draw_switcher_menu(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme
         v.text("sw_lay", "Layout", t.words(mut v, .Micro, .TextFaint))
         v.row("sw_lay_row", ui.Box { w: .Fill, gap: kit.SPACE_XS }) { mut v =>
             kit.button(mut v, "sw_single", "Single", kit.ButtonLook { kind: .Plain, on: .Some(s.layout is .Single) }, t, .SetLayout { layout: .Single })
-            kit.button(mut v, "sw_split", "Split", kit.ButtonLook { kind: .Plain, on: .Some(s.layout is .SplitSessions) }, t, .SetLayout { layout: .SplitSessions })
-            kit.button(mut v, "sw_compare", "Compare", kit.ButtonLook { kind: .Plain, on: .Some(s.layout is .CompareWorlds) }, t, .SetLayout { layout: .CompareWorlds })
+            kit.button(mut v, "sw_split", "Split", kit.ButtonLook { kind: .Plain, on: .Some(s.layout is .SplitSessions), tip: "Two people, one app" }, t, .SetLayout { layout: .SplitSessions })
+            kit.button(mut v, "sw_compare", "Compare", kit.ButtonLook { kind: .Plain, on: .Some(s.layout is .CompareWorlds), tip: "Compare 2–3 distinct branch worlds" }, t, .SetLayout { layout: .CompareWorlds })
         }
         kit.rule(mut v, "sw_rule", t, .Hairline)
         if !s.worlds.is_empty() {
@@ -412,6 +418,32 @@ priv fn draw_permissions_menu(mut v: ui.View<In>, key: str, s: Screen, t: kit.Th
             let read_on = s.agent_read_repos.contains(repo)
             kit.toggle(mut v, "perm_agent_read", "Allow agents to read scrubbed Workshop evidence", kit.ToggleLook { on: read_on }, t, .ToggleAgentRead { repo })
             v.text("perm_agent_note", if read_on { "Opt-in enabled for this repository (board-scoped)." } else { "Off by default (user-only, board-scoped)." }, t.words(mut v, .Micro, .TextDim))
+        }
+    }
+}
+
+priv fn draw_environment_menu(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
+    if !s.supports_chaos() { return }
+    let c = s.web.chaos
+    v.stack(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Escape)
+        v.button_box("env_outside", "Close Environment menu", .Fill, .Fill, v.style(ui.Style { color: .Some(ui.Color.clear()), bg: .Some(ui.Color.clear()) }), .CloseBarMenu)
+        v.col("env_place", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets { right: 20.0, bottom: 214.0 } }) { mut v =>
+            let card = v.style(ui.Style { bg: .Some(t.color(.Card)), radius: kit.RADIUS_LG, pad: ui.Insets.all(kit.SPACE_MD), border_w: 1.0, border: .Some(t.color(.HairlineStrong)) })
+            v.col("env_card", ui.Box { w: kit.pt(280.0), gap: kit.SPACE_XS, style: card }) { mut v =>
+                v.describe(0, "Browser Environment")
+                v.text("env_title", "Browser Environment", t.strong(mut v, .Meta, .Text))
+                v.row("env_r1", ui.Box { w: .Fill, gap: kit.SPACE_XS }) { mut v =>
+                    kit.button(mut v, "env_clk", clock_label(c.clock_offset_ms), kit.ButtonLook { kind: .Plain, on: .Some(c.clock_offset_ms != 0), tint: if c.clock_offset_ms != 0 { .Some(t.shade(.Cyan)) } else { .None } }, t, .CycleClock)
+                    kit.button(mut v, "env_tz", tz_label(c.timezone), kit.ButtonLook { kind: .Plain, on: .Some(!c.timezone.is_empty()), tint: if !c.timezone.is_empty() { .Some(t.shade(.Cyan)) } else { .None } }, t, .CycleTimezone)
+                }
+                v.row("env_r2", ui.Box { w: .Fill, gap: kit.SPACE_XS }) { mut v =>
+                    let net_on = !(c.network is .Normal)
+                    kit.button(mut v, "env_net", "Net: ${c.network.label()}", kit.ButtonLook { kind: .Plain, on: .Some(net_on), tint: if c.network is .Offline { .Some(t.shade(.Red)) } else if net_on { .Some(t.shade(.Amber)) } else { .None } }, t, .CycleNetwork)
+                    let role_on = !c.role.is_empty()
+                    kit.button(mut v, "env_role", if role_on { "Role: ${c.role}" } else { "Role: Auto" }, kit.ButtonLook { kind: .Plain, on: .Some(role_on) }, t, .CycleRole)
+                }
+            }
         }
     }
 }

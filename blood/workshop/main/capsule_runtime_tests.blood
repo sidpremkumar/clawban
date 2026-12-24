@@ -146,3 +146,29 @@ test "WorldCapsuleExecutor live api-demo (2nd unlike repo) and workshop-demo + h
         }
     }
 }
+
+test "O3 GraphOwner RunCapsuleOp fails closed with ERR_UNKNOWN_CAPSULE for unfrozen IDs and remembers frozen capsules" {
+    provide { std.sys.Host, std.os.Libc, engine.Codes, outside.CommonCrypto, worlds.Native, worlds.ProxyNative, worlds.OtelNative, work.ChanSys, web.Sys } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "ws-o3-capmap")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let secrets_path = dir.join("secrets")?
+        std.sys.Fs.make_dir_all(secrets_path)?
+        let secrets = files.Folder.open(secrets_path) catch { _ => { assert false; return } }
+        provide { worlds.LiveWorlds(dir.path()), worlds.LiveProxy, worlds.LiveOtel, outside.AppleHashes, work.LiveChannels(dir.path()), web.Native.Live } {
+            provide { outside.DryRunWorlds } {
+                let owner = GraphOwner.open(dir.path(), secrets, true) catch { _ => { assert false; return } }
+                defer owner.close()
+                let mgr = worlds.Manager.new(dir.path())
+                let bid = base.Id<base.of.Board> { uuid: std.Uuid { hi: 99, lo: 1 } }
+                // Unfrozen capsule_id MUST fail closed with Blocked + ERR_UNKNOWN_CAPSULE (zero workshop-demo/alice fallback!).
+                let _ = owner.apply_order(.RunCapsuleOp {
+                    op_id: "op-unknown-1", board_id: bid, repo: dir.path(), capsule_id: "cap-never-frozen"
+                    base_ref: "base", head_ref: "fix"
+                }, mut mgr)
+                let ops = owner.ops_status()
+                assert ops.len() == 1 && ops[0].op_id == "op-unknown-1"
+                assert ops[0].verdict is .Some(v) && v.verdict == .Blocked && v.detail.contains("ERR_UNKNOWN_CAPSULE: capsule 'cap-never-frozen' is not frozen")
+            }
+        }
+    }
+}

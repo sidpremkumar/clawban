@@ -228,7 +228,7 @@ pub fn MultiverseWorld.effective_orders(w: MultiverseWorld) -> u64 {
 pub struct Multiverse {
     pub run_id: str = "r1"
     pub active: bool = false
-    pub synced_hands: bool = true
+    pub synced_hands: bool = false
     pub master_index: u64 = 0
     pub logical_width: f64 = DEFAULT_LOGICAL_WIDTH
     pub shared_schedule: Schedule = Schedule {}
@@ -278,14 +278,15 @@ pub fn Multiverse.set_master(mut m: Multiverse, idx: u64) -> bool {
     true
 }
 
-/// Computes and stores desktop-preserving `pageZoom` across all 2–3 panes for `total_width` pt.
-pub fn Multiverse.configure_viewports(mut m: Multiverse, total_width: f64, logical_width: f64 = 0.0) -> Vec<(u32, f64)> {
+/// Computes and stores desktop-preserving `pageZoom` across `visible_count` panes (defaults to all worlds) for `total_width` pt.
+pub fn Multiverse.configure_viewports(mut m: Multiverse, total_width: f64, logical_width: f64 = 0.0, visible_count: u64 = 0) -> Vec<(u32, f64)> {
     if logical_width > 0.0 {
         m.logical_width = std.num.max(MIN_LOGICAL_WIDTH, std.num.min(logical_width, MAX_LOGICAL_WIDTH))
     }
     let count = m.worlds.len()
     if count == 0 { return [] }
-    let pane_w = std.num.max(240.0, (total_width - (count - 1).to_f64() * 2.0) / count.to_f64())
+    let panes = if visible_count > 0 && visible_count < count { visible_count } else { count }
+    let pane_w = std.num.max(240.0, (total_width - (panes - 1).to_f64() * 8.0) / panes.to_f64())
     let zoom = compute_page_zoom(pane_w, m.logical_width)
     let out: Vec<(u32, f64)> = []
     for i in 0..count {
@@ -295,6 +296,21 @@ pub fn Multiverse.configure_viewports(mut m: Multiverse, total_width: f64, logic
         out.push((m.worlds[i].slot, zoom))
     }
     out
+}
+
+/// Removes one branch pane from Compare, returning its closed native slot ID and keeping master/diffs consistent.
+pub fn Multiverse.remove_world(mut m: Multiverse, idx: u64) -> Option<u32> {
+    if idx >= m.worlds.len() { return .None }
+    let .Some(removed) = m.worlds.try_remove(idx) else { return .None }
+    if m.worlds.is_empty() { m.master_index = 0 }
+    else if m.master_index >= m.worlds.len() { m.master_index = m.worlds.len() - 1 }
+    else if idx < m.master_index { m.master_index -= 1 }
+    if m.barrier is .PausedMissingTarget { world_id, .. } && world_id == removed.id {
+        m.paused_reason = ""
+        m.barrier = .Idle
+    }
+    m.recompute_diffs()
+    .Some(removed.slot)
 }
 
 /// Applies one shared D4 event-order schedule identically across all participating Worlds.
@@ -568,6 +584,38 @@ pub fn Multiverse.recompute_diffs(mut m: Multiverse) {
             dom_diffs, timing_diff_ms: timing_delta, layout_shift: shift, diverged, headline
         })
     }
+}
+
+/// Plain-English single-sentence summary of the most notable branch divergence (or alignment).
+pub fn Multiverse.plain_english_summary(m: Multiverse) -> str {
+    if m.barrier is .PausedMissingTarget { branch, anchor, .. } {
+        return "Paused — '$branch' is missing $anchor."
+    }
+    if m.worlds.len() < 2 || m.master_index >= m.worlds.len() { return "" }
+    let master = m.worlds[m.master_index]
+    let m_orders = master.effective_orders()
+    for i in 0..m.worlds.len() {
+        if i == m.master_index { continue }
+        let cand = m.worlds[i]
+        if !cand.missing_anchor.is_empty() { return "Paused — '${cand.branch}' is missing ${cand.missing_anchor}." }
+        let c_orders = cand.effective_orders()
+        if m_orders != c_orders {
+            let subject = if cand.branch == "fix" { "The fix" } else { "Branch '${cand.branch}'" }
+            if c_orders + 1 == m_orders { return "$subject created one fewer order" }
+            if c_orders < m_orders { return "$subject created ${m_orders - c_orders} fewer orders" }
+            if m_orders + 1 == c_orders { return "$subject created one extra order" }
+            return "$subject created ${c_orders - m_orders} more orders"
+        }
+    }
+    for d in m.diffs {
+        if !d.diverged { continue }
+        if !d.request_diffs.is_empty() {
+            let r = d.request_diffs[0]
+            return "${d.branch} sent ${r.candidate_count} vs ${r.master_count} ${r.method} ${r.path} requests"
+        }
+        if !d.dom_diffs.is_empty() { return "${d.branch} rendered differently from ${master.branch}" }
+    }
+    if m.diffs.is_empty() { "Comparing ${m.worlds.len()} branches" } else { "All ${m.worlds.len()} branches match" }
 }
 
 /// Closes Multiverse cleanly, returning every mounted slot ID so callers immediately terminate all `WebContent` processes.

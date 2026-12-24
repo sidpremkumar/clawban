@@ -181,8 +181,8 @@ pub struct PinnedPinInfo {
 /// Live Capsule & 3x Red-to-Green verdict state reported by `clawban-workshop` (memory-only; never `workspace.json`).
 @derive(std.Json, Eq)
 pub struct CapsuleState {
-    pub id: str = "", pub repo: str = "", pub commit: str = "", pub head_ref: str = "", pub persona: str = "alice"
-    pub start_route: str = "/", pub anchor: str = "", pub schedule_json: str = "", pub assertion_name: str = "stale_refetch_synced"
+    pub id: str = "", pub repo: str = "", pub commit: str = "", pub head_ref: str = "", pub persona: str = ""
+    pub start_route: str = "/", pub anchor: str = "", pub schedule_json: str = "", pub assertion_name: str = ""
     pub check_digest: str = "", pub verdict: str = "", pub flaky: bool = false, pub failing_assertion: str = ""
     pub reason: str = "", pub runs: Vec<CapsuleRunInfo> = [], pub gates: Vec<str> = [], pub error: str = ""
 }
@@ -325,7 +325,7 @@ pub enum WorkshopOrder {
     QuerySnapshot { snapshot: str }
     CheckLearnStaleness
     ExportLearnRecipe
-    FreezeCapsule { id: str, repo: str, commit: str, persona: str = "alice", start_route: str = "/", anchor: str, schedule_json: str = "", assertion_name: str = "stale_refetch_synced", expected: str = "synced" }
+    FreezeCapsule { id: str, repo: str, commit: str, persona: str = "", start_route: str = "/", anchor: str, schedule_json: str = "", assertion_name: str = "", expected: str = "" }
     RunCapsule { repo: str, base_ref: str, head_ref: str, tamper_check: str = "" }
     DiscoverMcp { home: str }
     ApproveMcpServer { name: str }
@@ -373,7 +373,7 @@ pub enum WorkshopCall {
     CheckLearnStaleness
     ExportLearnRecipe
     /// Sent ONLY by `Program.App` for S7 Capsule freezing & Clawban 3x base-red -> 3x head-green execution.
-    FreezeCapsule { id: str, repo: str, commit: str, persona: str = "alice", start_route: str = "/", anchor: str, schedule_json: str = "", assertion_name: str = "stale_refetch_synced", expected: str = "synced" }
+    FreezeCapsule { id: str, repo: str, commit: str, persona: str = "", start_route: str = "/", anchor: str, schedule_json: str = "", assertion_name: str = "", expected: str = "" }
     RunCapsule { repo: str, base_ref: str, head_ref: str, tamper_check: str = "" }
     DiscoverMcp { home: str }
     ApproveMcpServer { name: str }

@@ -213,6 +213,23 @@ pub fn Rule.summary(r: Rule) -> str {
     }
 }
 
+pub fn Rule.plain_english(r: Rule) -> str {
+    let m = if r.match_op.method.is_empty() { "requests" } else { r.match_op.method }
+    let p = if r.match_op.path_contains.is_empty() { "any route" } else { r.match_op.path_contains }
+    match r.action {
+        .HoldUntil => {
+            if r.release_after is .Some(rel) {
+                let rm = if rel.method.is_empty() { "request" } else { rel.method }
+                let rp = if rel.path_contains.is_empty() { "the next request" } else { rel.path_contains }
+                "Hold $m $p until $rm $rp returns"
+            } else { "Hold $m $p" }
+        }
+        .Delay { ms } => "Delay $m $p by ${ms} ms"
+        .Drop => "Drop $m $p"
+        .Duplicate { count } => "Duplicate $m $p (${count}x)"
+    }
+}
+
 @derive(Eq, Show)
 pub struct Schedule {
     pub rules: Vec<Rule> = []

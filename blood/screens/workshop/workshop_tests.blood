@@ -228,13 +228,17 @@ test "collapsed 28pt activity strip shows active rule pill + Reset, expands on �
     r.on(.HoldPast { match_id: 1, release_id: 2 })
     assert r.says("1 active rule") && r.says("Reset")
 
-    // Expand via ToggleTimeStrip (⇧⌘E): shows flow lane, drag-to-reorder, chaos handles, and D5 refusal.
+    // Expand via ToggleTimeStrip (⇧⌘E): shows multi-track Time Machine, proportional bars, plain-English drag preview, Environment popover, and D5 refusal.
     r.on(.ToggleTimeStrip)
-    assert r.a.s.strip_expanded && r.says("Time Strip") && r.says("Clock: Live") && r.says("img /api/pixel.gif Uncovered")
+    assert r.a.s.strip_expanded && r.says("Time Machine") && r.says("Environment") && r.says("img /api/pixel.gif Uncovered")
+    assert proportional_flow_width(2.0, 2000.0) < proportional_flow_width(2000.0, 2000.0)
+    r.on(.ToggleBarMenu { menu: .Environment })
+    assert r.says("Clock: Live") && r.says("TZ: System") && r.says("Net: Normal")
+    r.on(.CloseBarMenu)
     r.a.s.outs.clear()
     r.on(.FlowDragStart { id: 1, x: 100.0 })
     r.on(.FlowDragMove { x: 260.0 })
-    assert r.says("Drop to hold past GET /api/list")
+    assert r.says("Hold POST /api/save until GET /api/list returns")
     r.on(.FlowDragEnd)
     assert r.a.s.outs == [.SyncSchedule]
 
@@ -373,4 +377,143 @@ test "Workshop keyboard map focuses panes (⌘1/2/3), toggles Split/Compare/Time
     assert items.len() == 5
     assert items[0].title == "Delay this response" && items[1].title == "Compare with base" && items[2].title == "View previous proof"
     assert items[3].title == "Find Agent" && items[4].title == "Open repository…"
+}
+
+test "O3 Connected Look waterfall auto-opens on Option hover, pins with Keep Open, enforces strict trace_id matching for L2 MCP, and lists recent requests when unlinked" {
+    let r = rig(1280.0, 900.0)
+    let tp = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+    r.a.s.web.url = "http://127.0.0.1:42100"; r.a.s.web.tier = .Owned; r.a.s.web.status = .Ready
+    r.a.s.web.apply(.Request(workshop.RequestRecord { id: 1, method: "POST", url: "/api/order", status: 200, duration_ms: 14.2, traceparent: tp }))
+    r.a.s.web.apply(.Mutated { id: 1, selectors: ["span#order-count"] })
+    r.a.s.web.set_spans([
+        workshop.XraySpan { trace_id: "4bf92f3577b34da6a3ce929d0e0e4736", span_id: "sp-root", name: "POST /api/order", duration_ms: 12.0, file_line: "orders.py:88", symbol: "create_order" }
+        workshop.XraySpan { trace_id: "4bf92f3577b34da6a3ce929d0e0e4736", span_id: "sp-sql", parent_span_id: "sp-root", name: "SQL orders", duration_ms: 4.5, normalized_sql: "INSERT INTO orders VALUES (?)", table: "orders", file_line: "orders.py:92" }
+    ])
+    // Add an UNRELATED L2 MCP trace (different trace_id) -> MUST NEVER appear!
+    r.a.s.mcp.l2_traces = [data.L2TraceInfo { trace_id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", op: "trace.by_id", server: "jaeger-mcp", route: "/api/other", summary: "UNRELATED_TRACE_SHOULD_NOT_SHOW", duration_ms: 9.0 }]
+
+    // 1. Holding Option reveals docked Inspector.Trace automatically with proportional bars, SQL, file:line, and ZERO unrelated L2 trace!
+    r.a.s.apply_web_event(.Hovered(workshop.XrayHit { selector: "span#order-count", chain: ["span#order-count"], tag: "span" }))
+    r.step()
+    assert r.a.s.inspector == .Trace && r.a.s.trace_auto_opened
+    assert r.says("Handler") && r.says("POST /api/order")
+    assert r.says("SQL") && r.says("orders")
+    assert r.says("INSERT INTO orders VALUES (?)")
+    assert r.says("orders.py:88")
+    assert r.says("Pin -> Capsule") && !r.says("UNRELATED_TRACE_SHOULD_NOT_SHOW")
+
+    // 2. Releasing Option without Keep Open dismisses Inspector.Trace back to full canvas!
+    r.a.s.apply_web_event(.XrayCleared { suppressed: false })
+    r.step()
+    assert r.a.s.inspector == .None
+
+    // 3. Add a MATCHING trace_id L2 trace + click Keep Open -> matching L2 renders and stays open after Option release!
+    r.a.s.mcp.l2_traces.push(data.L2TraceInfo { trace_id: "4bf92f3577b34da6a3ce929d0e0e4736", op: "trace.by_id", server: "jaeger-mcp", route: "/api/order", summary: "MATCHED_L2_SPAN", duration_ms: 6.1 })
+    r.a.s.apply_web_event(.Hovered(workshop.XrayHit { selector: "span#order-count", chain: ["span#order-count"], tag: "span" }))
+    r.on(.ToggleTracePin)
+    r.a.s.apply_web_event(.XrayCleared { suppressed: false })
+    r.step()
+    assert r.a.s.inspector == .Trace && r.says("MATCHED_L2_SPAN") && !r.says("UNRELATED_TRACE_SHOULD_NOT_SHOW")
+
+    // 4. Hovering an unlinked element shows plain-English message + clickable recent requests list.
+    r.on(.ToggleTracePin)
+    r.a.s.apply_web_event(.Hovered(workshop.XrayHit { selector: "footer#static", chain: ["footer#static"], tag: "footer" }))
+    r.step()
+    assert r.says("No request linked to this element yet.") && r.says("Recent requests")
+    r.on(.InspectRequest { id: 1 })
+    assert r.says("SQL") && r.says("INSERT INTO orders VALUES (?)")
+}
+
+test "O3 single-use Pin Mode and real Pin -> Capsule composer use active World branch, learned persona, and selected assertion with zero hardcoded defaults" {
+    let r = rig(1280.0, 900.0)
+    r.a.s.apply_page(data.WorkshopPage {
+        health: .Running { pid: 3100, restarts: 0 }
+        worlds: [data.WorldSummary {
+            id: data.WorldId.new("w-real-1"), repo: "/work/billing", worktree: "/work/billing", branch: "feat/invoice-guard"
+            state: .Live, url: "http://127.0.0.1:45500/invoices", front_door_port: 45500, auth_token: "tok"
+        }]
+        learn: data.LearnState {
+            repo: "/work/billing"
+            discovered: [
+                data.LearnFact { key: "persona:reviewer", kind: "persona", route: "/login?user=reviewer" }
+                data.LearnFact { key: "persona:auditor", kind: "persona", route: "/login?user=auditor" }
+            ]
+        }
+    })
+    r.a.s.web.url = "http://127.0.0.1:45500/invoices"; r.a.s.web.tier = .Owned; r.a.s.web.status = .Ready
+    r.a.s.outs.clear()
+
+    // 1. CycleRole uses learned personas (reviewer -> auditor), never hardcoded alice/bob!
+    r.on(.CycleRole)
+    assert r.a.s.web.chaos.role == "reviewer"
+    r.on(.CycleRole)
+    assert r.a.s.web.chaos.role == "auditor"
+    r.on(.CycleRole)
+    assert r.a.s.web.chaos.role == ""
+
+    // 2. Single-use Pin Mode: captures 1 element then exits Pin Mode automatically!
+    r.a.s.outs.clear()
+    r.on(.TogglePinMode)
+    assert r.a.s.pin_mode && r.a.s.outs == [.SetPinMode { on: true }]
+    r.a.s.outs.clear()
+    r.a.s.record_pin(data.PinnedPinInfo { id: "p-1", tag: "button", primary_anchor: "testId=pay-invoice-btn", tier: "Owned", pin_mode: true })
+    assert !r.a.s.pin_mode && r.a.s.outs == [.SetPinMode { on: false }]
+
+    // 3. Create check… composer populates real branch, learned persona, route, and user-chosen assertion (zero alice / stale_refetch_synced!).
+    r.on(.OpenCapsuleComposer)
+    assert r.says("billing") && r.says("feat/invoice-guard") && r.says("reviewer")
+    r.on(.SelectAssertion { kind: .JsonFieldEquals })
+    r.a.s.cap_expected.set("paid")
+    r.a.s.outs.clear()
+    r.on(.FreezeCapsule)
+    assert r.a.s.outs.len() == 1
+    assert r.a.s.outs[0] is .FreezeCapsule { repo: "/work/billing", commit: "feat/invoice-guard", persona: "reviewer", start_route: "/invoices", anchor: "json:testId=pay-invoice-btn", assertion_name: "json_field_check", expected: "paid", .. }
+}
+
+test "O3 Compare refuses 1-World cloning, adds 0 automatic delays, defaults Sync input Off, uses real canvas width, and hides demo/jargon controls" {
+    let r = rig(1280.0, 900.0)
+    r.a.s.web.url = "http://127.0.0.1:46001"; r.a.s.web.status = .Ready
+    r.a.s.worlds = [data.WorldSummary { id: data.WorldId.new("w-1"), repo: "/work/app", worktree: "/work/app", branch: "main", state: .Live, url: "http://127.0.0.1:46001" }]
+
+    // 1. ToggleMultiverse with only 1 live World MUST refuse fake base/fix cloning!
+    r.on(.ToggleMultiverse)
+    assert !r.a.s.multiverse.active && r.says("Compare needs at least 2 distinct live branch worlds")
+    // OpenMultiverse with duplicate URLs MUST also refuse!
+    r.on(.OpenMultiverse { worlds: [("w-a", "base", "http://127.0.0.1:46001", ""), ("w-b", "fix", "http://127.0.0.1:46001", "")] })
+    assert !r.a.s.multiverse.active
+
+    // 2. Real 3-branch Compare opens with 0 automatic traffic delays, Sync input Off, real canvas width zoom, and zero demo/jargon UI!
+    r.a.s.outs.clear()
+    let _ = r.a.s.set_canvas_width(1360.0)
+    r.on(.OpenMultiverse { worlds: [
+        ("w-base", "base", "http://127.0.0.1:46001", "t1")
+        ("w-fix", "fix", "http://127.0.0.1:46002", "t2")
+        ("w-miss", "missing-btn", "http://127.0.0.1:46003", "t3")
+    ] })
+    assert r.a.s.multiverse.active && !r.a.s.multiverse.synced_hands && r.a.s.multiverse.shared_schedule.is_empty()
+    assert !r.a.s.outs.any({ o => o is .SendStageInput { .. } })
+    assert r.says("Sync input: Off") && !r.says("Click Place Order") && !r.says("pageZoom") && !r.says("MASTER DRIVER")
+
+    // Actual measured canvas width drives pageZoom (shrinking to 820pt focuses 2 panes and rescales zoom!).
+    let wide_zoom = r.a.s.multiverse.worlds[0].page_zoom
+    r.a.s.outs.clear()
+    assert r.a.s.set_canvas_width(820.0)
+    r.step()
+    assert r.a.s.narrow_compare() && r.w.surfaces().len == 2
+    assert r.a.s.outs.any({ o => o is .SetStageZoom { .. } })
+    assert r.a.s.multiverse.worlds[0].page_zoom != wide_zoom
+
+    // Plain-English diff headline & missing-target recovery actions (Inspect difference / Remove branch / Resume).
+    let _ = r.a.s.set_canvas_width(1360.0)
+    r.a.s.multiverse.synced_hands = true
+    let _ = r.a.s.on_multiverse_event(r.a.s.slot, .DomSnapshot(workshop.DomSummary { order_count: 2 }), 100)
+    let _ = r.a.s.on_multiverse_event(r.a.s.slot_b, .DomSnapshot(workshop.DomSummary { order_count: 1 }), 110)
+    r.step()
+    assert r.says("The fix created one fewer order") && r.says("2 orders") && r.says("1 order")
+
+    let _ = r.a.s.on_multiverse_event(r.a.s.slot_c, .SemanticReplay(workshop.SemanticReplayResult { action_id: 1, found: false, anchor: "testId=place-order-btn" }), 120)
+    r.step()
+    assert r.says("Paused") && r.says("Inspect difference") && r.says("Remove branch") && r.says("Resume")
+    r.on(.RemoveCompareBranch { index: 2 })
+    assert r.a.s.multiverse.worlds.len() == 2 && !r.a.s.multiverse.is_paused()
 }

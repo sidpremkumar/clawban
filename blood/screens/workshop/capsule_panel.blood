@@ -1,5 +1,5 @@
-/// Spatial Pinning (`Inspector.Pin`) and Proof Verdict Card (`Inspector.Proof`).
-/// Clean single-verdict summary with expandable run details; crop IDs, `base.Fence`, and `<untrusted-data-...>` hidden behind `Evidence Details`.
+/// Spatial Pinning (`Inspector.Pin`), real World-backed Pin -> Capsule composer, and Proof Verdict Card (`Inspector.Proof`).
+/// Single-use Pin Mode (`⇧⌘P`), zero hardcoded demo defaults, and Evidence/Run details folded cleanly behind toggles.
 namespace screens.workshop
 
 priv fn verdict_tone(verdict: str) -> kit.Tone {
@@ -18,7 +18,7 @@ priv fn verdict_sentence(c: data.CapsuleState) -> str {
         else { head_total += 1; if r.status == "PASS" { head_pass += 1 } }
     }
     let base_ref = if c.commit.is_empty() { "base" } else { c.commit.clone() }
-    let head_ref = if c.head_ref.is_empty() { "fix" } else { c.head_ref.clone() }
+    let head_ref = if c.head_ref.is_empty() { "head" } else { c.head_ref.clone() }
     if c.verdict == "Passed" && base_total > 0 && head_total > 0 {
         return "Passed on the current commit — reproduced ${base_fail}/${base_total} on $base_ref and passed ${head_pass}/${head_total} on $head_ref"
     }
@@ -27,15 +27,64 @@ priv fn verdict_sentence(c: data.CapsuleState) -> str {
     "Frozen proof ready to run."
 }
 
-/// Renders Spatial Pin controls and pinned elements inside `Inspector.Pin`.
+priv fn draw_capsule_composer(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let cur = s.current_world()
+    let repo = if cur is .Some(w) && !w.repo.is_empty() { short_repo_name(w.repo) } else if !s.selected_repo.is_empty() { short_repo_name(s.selected_repo) } else { "Current app" }
+    let branch = if cur is .Some(w) && !w.branch.is_empty() { w.branch.clone() } else if !s.selected_branch.is_empty() { s.selected_branch.clone() } else { "Unattached" }
+    let route = if !s.cap_route.is_empty() { s.cap_route.clone() } else if !s.web.url.is_empty() { workshop.flow_short_path(s.web.url) } else { "/" }
+    let anchor = if !s.cap_anchor.is_empty() { s.cap_anchor.clone() } else if !s.pins.is_empty() { s.pins[s.pins.len() - 1].primary_anchor.clone() } else { route.clone() }
+    let persona_lbl = if !s.cap_persona.is_empty() { s.cap_persona.clone() } else { "None" }
+    let card = v.style(ui.Style { bg: .Some(t.color(.Canvas)), pad: ui.Insets.all(kit.SPACE_MD), radius: kit.RADIUS_MD, border_w: 1.0, border: .Some(t.color(.HairlineStrong)) })
+    v.col("cap_composer", ui.Box { w: .Fill, gap: kit.SPACE_XS, style: card }) { mut v =>
+        v.describe(0, "Create Check")
+        v.row("cc_hdr", ui.Box { w: .Fill, align: .Center }) { mut v =>
+            v.text("cc_title", "Create check", t.strong(mut v, .Meta, .Text))
+            v.space()
+            kit.icon_button(mut v, "cc_close", "Close composer", "xmark", kit.ButtonLook {}, t, .CloseCapsuleComposer)
+        }
+        v.text("cc_world", "World: $repo · $branch", t.words(mut v, .Mono, .TextDim))
+        v.text("cc_route", "Route: $route · Target: $anchor", t.words(mut v, .Mono, .Cyan))
+        if !s.web.schedule.is_empty() {
+            v.text("cc_sched", "Rule: ${s.web.schedule.summary()}", t.words(mut v, .Micro, .Purple))
+        }
+        v.row("cc_pers_row", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_XS }) { mut v =>
+            v.text("cc_pers_lbl", "Persona:", t.words(mut v, .Micro, .TextDim))
+            kit.button(mut v, "cc_pers_btn", persona_lbl, kit.ButtonLook { kind: .Plain }, t, .CycleCapsulePersona)
+        }
+        v.text("cc_kind_lbl", "Check type", t.words(mut v, .Micro, .TextDim))
+        let row1: [AssertionOption; 3] = [.HttpStatus, .JsonFieldEquals, .BodyContains]
+        let row2: [AssertionOption; 3] = [.HeaderEquals, .TextEquals, .ElementVisible]
+        v.row("cc_k1", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+            for opt in row1 {
+                let on = s.cap_assertion == opt
+                kit.button(mut v, "cc_opt_${opt.default_name()}", opt.label(), kit.ButtonLook { kind: if on { .Plain } else { .Bare }, on: .Some(on), tint: if on { .Some(t.shade(.Cyan)) } else { .None } }, t, .SelectAssertion { kind: opt })
+            }
+        }
+        v.row("cc_k2", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+            for opt in row2 {
+                let on = s.cap_assertion == opt
+                kit.button(mut v, "cc_opt_${opt.default_name()}", opt.label(), kit.ButtonLook { kind: if on { .Plain } else { .Bare }, on: .Some(on), tint: if on { .Some(t.shade(.Cyan)) } else { .None } }, t, .SelectAssertion { kind: opt })
+            }
+        }
+        kit.field(mut v, "cc_expected", "Expected value", s.cap_expected, kit.FieldLook { hint: "Expected value (e.g. 200, 1, or text)", role: .Mono }, t, { move what => In.CapsuleExpectedField { what: move what } })
+        v.row("cc_acts", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
+            v.space()
+            kit.button(mut v, "cc_cancel", "Cancel", kit.ButtonLook { kind: .Bare }, t, .CloseCapsuleComposer)
+            kit.button(mut v, "cc_freeze", "Freeze Check", kit.ButtonLook { kind: .Primary, tint: .Some(t.shade(.Purple)), icon: "lock.doc" }, t, .FreezeCapsule)
+        }
+    }
+}
+
+/// Renders Spatial Pin controls, real Pin -> Capsule composer, and pinned elements inside `Inspector.Pin`.
 pub fn draw_pin_inspector(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     v.col("pin_inspector", ui.Box { w: .Fill, gap: kit.SPACE_SM }) { mut v =>
         v.row("pin_hdr", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
-            kit.button(mut v, "pin_toggle", if s.pin_mode { "Pin Mode: On" } else { "Start Pin Mode" }, kit.ButtonLook { kind: if s.pin_mode { .Primary } else { .Plain }, tint: .Some(t.shade(.Purple)), shortcut: "⇧⌘P", icon: "pin.fill" }, t, .TogglePinMode)
+            kit.button(mut v, "pin_toggle", if s.pin_mode { "Pin Mode: On (1 click)" } else { "Pin Element" }, kit.ButtonLook { kind: if s.pin_mode { .Primary } else { .Plain }, tint: .Some(t.shade(.Purple)), shortcut: "⇧⌘P", icon: "pin.fill" }, t, .TogglePinMode)
             v.space()
-            kit.button(mut v, "pin_to_cap", "Freeze Proof", kit.ButtonLook { kind: .Plain, icon: "lock.doc" }, t, .FreezeCapsule)
+            kit.button(mut v, "pin_to_cap", "Create check…", kit.ButtonLook { kind: .Plain, icon: "lock.doc" }, t, .OpenCapsuleComposer)
         }
-        v.text_box("pin_hint", if s.pin_mode { "Click any button or link in the app to pin it without navigating." } else { "Turn on Pin Mode to select elements and freeze a proof." }, .Fill, .Hug, t.words(mut v, .Micro, .TextDim))
+        v.text_box("pin_hint", if s.pin_mode { "Click one element to pin it — Pin Mode automatically exits after capture." } else { "Pin an element to build a reproducible check from this live World." }, .Fill, .Hug, t.words(mut v, .Micro, .TextDim))
+        if s.capsule_composer_open { draw_capsule_composer(mut v, s, t) }
         if s.pins.is_empty() {
             v.text("pin_empty", "No elements pinned yet.", t.words(mut v, .Meta, .TextFaint))
         } else {
@@ -68,7 +117,7 @@ pub fn draw_pin_inspector(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     }
 }
 
-/// Renders the clean single-verdict Proof Card inside `Inspector.Proof`.
+/// Renders the clean single-verdict Proof Card and optional check composer inside `Inspector.Proof`.
 pub fn draw_proof_inspector(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     let c = s.capsule
     v.col("proof_inspector", ui.Box { w: .Fill, gap: kit.SPACE_SM }) { mut v =>
@@ -77,10 +126,11 @@ pub fn draw_proof_inspector(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
         }
         v.row("proof_actions", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
             kit.button(mut v, "run_r2g", "Run Proof (3x)", kit.ButtonLook { kind: .Primary, tint: .Some(t.shade(.Purple)), icon: "play.fill" }, t, .RunCapsule {})
-            kit.button(mut v, "freeze_cap", "Freeze", kit.ButtonLook { kind: .Plain, icon: "lock.doc" }, t, .FreezeCapsule)
+            kit.button(mut v, "freeze_cap", "Create check…", kit.ButtonLook { kind: .Plain, icon: "lock.doc" }, t, .OpenCapsuleComposer)
         }
+        if s.capsule_composer_open { draw_capsule_composer(mut v, s, t) }
         if c.id.is_empty() && c.verdict.is_empty() && c.error.is_empty() {
-            v.text("proof_empty", "Freeze a pinned element or HTTP field, then run a 3x proof across base and fix.", t.words(mut v, .Meta, .TextDim))
+            v.text("proof_empty", "Create a check from this World, then run a 3x proof across base and head commits.", t.words(mut v, .Meta, .TextDim))
             return
         }
         let vtone = verdict_tone(c.verdict)
@@ -101,7 +151,7 @@ pub fn draw_proof_inspector(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
             }
             if s.show_verdict_details {
                 if !c.commit.is_empty() {
-                    v.text("refs_lbl", "Commits: ${c.commit} -> ${if c.head_ref.is_empty() { "fix" } else { c.head_ref }}", t.words(mut v, .Mono, .TextDim))
+                    v.text("refs_lbl", "Commits: ${c.commit} -> ${if c.head_ref.is_empty() { "head" } else { c.head_ref }}", t.words(mut v, .Mono, .TextDim))
                 }
                 if !c.check_digest.is_empty() {
                     v.text("digest_lbl", "Digest: sha256:${base.first_chars(c.check_digest, 16)}", t.words(mut v, .Mono, .TextDim))

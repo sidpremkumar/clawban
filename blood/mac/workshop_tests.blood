@@ -572,3 +572,28 @@ test "Universal ⌘K Jump searches Find Agent, PR numbers, Worlds/branches, pers
     r.hear(.Workshop { what: .JumpPick { index: b2_idx ?? 0 } })
     assert r.a.window.side.on == .Board(b2)
 }
+
+test "O3 Mac sync_workshop feeds real panel.room canvas width (minus docked Inspector) to Compare pageZoom and adds zero auto-delays" {
+    let host: u64 = 109
+    provide { shell.Stages, ui.WindowHost, std.sys.Host, outside.CommonCrypto, outside.AppleHashes } {
+        let r = rig()
+        r.hear(.Side { what: .Go(.Workshop) })
+        // Retract sidebar so canvas uses full 1280pt window width.
+        r.hear(.Side { what: .Toggle })
+        r.hear(.Workshop { what: .OpenMultiverse { worlds: [
+            ("w-a", "base", "http://127.0.0.1:47001", "t1")
+            ("w-b", "fix", "http://127.0.0.1:47002", "t2")
+        ] } })
+        assert r.a.sync_workshop(.Some(host))
+        assert r.a.window.workshop.screen.canvas_w == 1280.0
+        let zoom_full = r.a.window.workshop.screen.multiverse.worlds[0].page_zoom
+        assert !r.a.window.orders.any({ o => o is .Workshop(.SetSchedule { .. }) })
+
+        // Open docked 384pt Inspector -> canvas width shrinks to 895pt and pageZoom rescales immediately!
+        r.hear(.Workshop { what: .SetInspector { tab: .Trace } })
+        assert r.a.sync_workshop(.Some(host))
+        assert r.a.window.workshop.screen.canvas_w < 900.0
+        assert r.a.window.workshop.screen.multiverse.worlds[0].page_zoom < zoom_full
+        shell.Stages.close_all()
+    }
+}
