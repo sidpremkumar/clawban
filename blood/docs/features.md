@@ -230,10 +230,10 @@ line here is open**, that is until every line says "merged" or "not built".
 | A: after a click on a notification, a bar over the board says what it was and who asked, until it is dismissed or the board is left, and the board scrolls to the card it is about and points at it | 8 | 6f | in PR #757 | 50 / 50 |
 | B: opening what a notification is about takes the others that lead to the same place out of Notification Center | 8 | 6f | in PR #757 | 20 / 25 |
 | B: macOS is asked to allow notifications by itself at the first start of the installed app, once its window is up and never after a no, so that the first one isn't lost to the question; a development build asks only at a press | 8 | 6f | in PR #757 | 5 / 10 |
-| B: a canvas in a chat has the colours of the app's theme, T3 Code's among them, as it has in its tab | 8 | 6h | in PR #NEXT | 5 / 15 |
-| B: the sidebar and the search show an agent as merged only once all its pull requests are known to be merged, as its card does | 8 | 6h | in PR #NEXT | 5 / 15 |
-| B: a repository that is spelled in two ways is one group in the list of pull requests | 8 | 6h | in PR #NEXT | 5 / 10 |
-| B: whoever opens another agent's chat by hand in the panel while an agent's place waits for the window counts as gone elsewhere, so they aren't taken away from it | 8 | 6h | in PR #NEXT | 5 / 10 |
+| B: a canvas in a chat has the colours of the app's theme, T3 Code's among them, as it has in its tab | 8 | 6h | in PR #770 | 5 / 15 |
+| B: the sidebar and the search show an agent as merged only once all its pull requests are known to be merged, as its card does | 8 | 6h | in PR #770 | 5 / 15 |
+| B: a repository that is spelled in two ways is one group in the list of pull requests | 8 | 6h | in PR #770 | 5 / 10 |
+| B: whoever opens another agent's chat by hand in the panel while an agent's place waits for the window counts as gone elsewhere, so they aren't taken away from it | 8 | 6h | in PR #770 | 5 / 10 |
 | B: with no board at all, the window offers New Board and Getting Started, and Rex on a Mac that has Rex and no T3 Code | 8 | 6a | merged | – |
 | B: Choose Image… in a board's settings opens the dialog for its icon | 8 | 6g | merged | – |
 | B: Check Again in the settings has Clawban look at its own files once more | 8 | 6g | merged | – |
