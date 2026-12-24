@@ -114,6 +114,14 @@ test "a canvas's page is marked as ours, and one that is put back counts as whos
             // So the next start sees nobody else's work, and makes no further copy.
             let _ = Owner.start("two", place, held, seen())?
             assert std.sys.Fs.list(place.path())?.filter({ entry => entry.name.starts_with("older-clawban-") }).len() == 1
+            // iCloud left other names in the place of the page and of a log.
+            for (at, name) in [(folder, "plan.html"), (Keeper.folder(place.path(), .Logs)?, "moves.log")] {
+                let path: str = at.path_of(name)?
+                std.sys.write_text(path, "older")?
+                std.sys.Fs.rename(path, path.replace(name, ".$name.icloud"))?
+                assert (try Keeper.read(at, name, 100)) is .Err(e) && e.why is .Away && (try Keeper.append(at, name, "a line", 100)) is .Err(e) && e.why is .Away
+                assert !std.sys.Fs.exists(path)?
+            }
         }
     }
 }
