@@ -210,8 +210,9 @@ pub fn sheet<Msg: std.Clone>(
 ) {
     let window = v.vp()
     let (w, h) = (std.num.min(s.w, window.w - s.taken.left - s.taken.right - EDGE * 2.0), std.num.min(s.h, window.h - s.taken.top - s.taken.bottom - EDGE * 2.0))
-    // Where the window is too low for the sheet, a title in very large text would leave its body no room.
-    let title = if h < s.h { std.num.min(t.font(.Title).size_pt, h / 12.0) } else { t.font(.Title).size_pt }
+    // Where the window is too low for the sheet, its bars and a title in very large text would leave its body no room.
+    let (title, tall) = (t.font(.Title).size_pt, t.bar(.Sheet))
+    if h < s.h { title = std.num.min(title, h / 12.0); tall = std.num.min(tall, h / 6.0) }
     cover(mut v, key, .Some(t.laid(black(if t.look is .Dark { 0.5 } else { 0.25 }))), false, move close) { mut v =>
         v.row("place", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: s.taken }) { mut v =>
             raised(mut v, pt(w), RADIUS_LG, t) { mut v =>
@@ -220,7 +221,6 @@ pub fn sheet<Msg: std.Clone>(
                     v.describe(0, s.title)
                     let bar = v.style(ui.Style { bg: .Some(t.color(.Toolbar)) })
                     let pad = ui.Insets.xy(SPACE_XL, 6.0)
-                    let tall = t.bar(.Sheet)
                     v.row("head", ui.Box { min_h: tall, gap: 10.0, align: .Center, style: bar, pad }) { mut v =>
                         if s.icon != "" { symbol(mut v, "icon", s.icon, t.icon(.Title), t.color(.Text)) }
                         v.col("words", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
