@@ -31,8 +31,9 @@ the class `UiMetalView` (`composer.m`, for a box to write in that gives up the k
 (`app.m`, for right clicks). These cases fail when that changes; `check.sh` can't tell. `kit/scroll/view.blood` knows a fourth: what a row
 answered to the wheel stands in the `ui.View` after it is drawn, so the list can take what its rows let by. The tests of `kit` tell.
 
-**GitHub's CI doesn't test Blood, so you do.** Before you hand a PR over, merge the current `feat/blood-port` into your
-branch, run `blood/scripts/check.sh` on the result, and say in the PR text that you did.
+**GitHub's CI runs this check on every pull request too, but don't leave it to CI: one Mac takes all of them, one after the other.**
+Before you hand a PR over, merge the current `feat/blood-port` into your branch, run `blood/scripts/check.sh` on the result, and say in
+the PR text that you did.
 
 **A PR that changes product code builds the programs that use it, once on its head**, and names them in its text. A build refuses some
 things that `blood check` and the tests let through, such as two forks in one loop. In `blood/`:

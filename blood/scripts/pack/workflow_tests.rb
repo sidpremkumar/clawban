@@ -1,11 +1,12 @@
 #!/usr/bin/ruby
-# Does what .github/workflows/rune-release.yml says, here, in a made-up repo: which jobs and steps run, in which order, and what is left when one
-# fails. The texts of the workflow and of the plan scripts are the real ones. All that they call is a stand-in that only notes that it was called,
+# Does what .github/workflows/rune-release.yml and ci.yml say, here, in a made-up repo: which jobs and steps run, in which order, and what is left
+# when one fails. At the end, what holds for every workflow there is. The texts of the workflows and of the plan scripts are the real ones. All that they call is a stand-in that only notes that it was called,
 # gh among them, so nothing is built, signed or uploaded. Usage: workflow_tests.rb
 require "yaml"; require "json"; require "tmpdir"; require "fileutils"; require "open3"
 ROOT = File.expand_path("../../..", __dir__)
 TEXT = File.read("#{ROOT}/.github/workflows/rune-release.yml")
 FLOW = YAML.load(TEXT)
+CI = YAML.load_file("#{ROOT}/.github/workflows/ci.yml")
 SHA1 = "0123456789ABCDEF0123456789ABCDEF01234567"
 NAME = "Apple Development: Mara Muster (ABCDE12345)"
 TEAM = "ZZZZZ99999"
@@ -37,11 +38,20 @@ def stand_in(path, name, more = "")
   File.chmod(0o755, path)
 end
 
+# An `if` of a workflow, or a text with ${{ }}. What it doesn't know stops the test.
+def value(text, known)
+  code = text[/\A\s*\$\{\{(.*)\}\}\s*\z/m, 1] || text
+  code = code.gsub(/'[^']*'|\b(?:github|needs|steps|runner)(?:\.[\w-]+)+/) { |one| (one.start_with?("'") ? one[1..-2] : known.fetch(one) { one.start_with?("steps.", "needs.", "github.event.") ? "" : raise(one) }).dump }
+  code = code.gsub("always()", "true").gsub("cancelled()", "false")
+  raise "what is #{code}" unless code.gsub(/"(?:[^"\\]|\\.)*"/, "").match?(/\A(?:[\s()!=&|]|true|false)*\z/)
+  eval(code) # rubocop:disable Security/Eval
+end
+
 class World
   attr_reader :calls, :envs, :log, :jobs, :left, :notes, :signs, :temp
-  def initialize(switch: nil, files: ["rust/crates/a.rs"], message: "Change", newest: "Built from `BASE`", labelled: false, event: "push", ref: "refs/heads/main", fails: "", letters: nil)
+  def initialize(switch: nil, files: ["rust/crates/a.rs"], message: "Change", newest: "Built from `BASE`", labelled: false, event: "push", ref: "refs/heads/main", fails: "", letters: nil, flow: FLOW, from: "")
     # In /tmp, for the workflow takes no long path. The folder of a dry run has 13 letters more than this one of all runs.
-    Dir.mktmpdir("flow", "/private/tmp") { |at| @temp = letters ? "#{at}/#{"x" * (letters - 14 - at.size)}" : "#{at}/temp"; run(File.realpath(at), switch, files, message, newest, labelled, event, ref, fails) }
+    Dir.mktmpdir("flow", "/private/tmp") { |at| @temp = letters ? "#{at}/#{"x" * (letters - 14 - at.size)}" : "#{at}/temp"; run(File.realpath(at), switch, files, message, newest, labelled, event, ref, fails, flow, from) }
   end
 
   def git(*args)
@@ -49,7 +59,7 @@ class World
   end
 
 
-  def run(at, switch, files, message, newest, labelled, event, ref, fails)
+  def run(at, switch, files, message, newest, labelled, event, ref, fails, flow, from)
     @at, @repo = at, "#{at}/repo"
     FileUtils.mkdir_p(%W[#{@repo}/scripts #{@repo}/blood/pack #{at}/bin #{at}/home/.cargo/bin #{@temp}])
     %w[ci-release-plan.sh ci-promote-plan.sh].each { |one| FileUtils.cp("#{ROOT}/scripts/#{one}", "#{@repo}/scripts/") }
@@ -87,26 +97,18 @@ class World
     File.write("#{calls}.releases", JSON.dump([release[newest]]))
     File.write("#{calls}.view", JSON.dump(tagName: "v0.1.2", url: "u"))
     File.write("#{calls}.pulls", JSON.dump(labelled ? [{ number: 5, title: "It", mergeCommit: { oid: @head } }] : []))
-    @github = { "github.event_name" => event, "github.ref" => ref, "github.token" => "a-token", "github.repository" => "o/r", "github.workspace" => @repo, "runner.temp" => @temp }
+    @github = { "github.event_name" => event, "github.ref" => ref, "github.token" => "a-token", "github.repository" => "o/r", "github.workspace" => @repo, "runner.temp" => @temp,
+                "github.base_ref" => "some/base", "github.ref_name" => "main", "github.event.pull_request.head.repo.full_name" => from }
     @outer = { "PATH" => "#{at}/bin:/usr/bin:/bin:/usr/sbin:/sbin:#{File.dirname(`which jq`.strip)}", "HOME" => "#{at}/home", "CALLS" => calls, "FAIL" => fails, "RUNNER_TEMP" => @temp,
-               "GITHUB_WORKSPACE" => @repo, "GITHUB_REPOSITORY" => "o/r", "GITHUB_SHA" => @head, "GITHUB_STEP_SUMMARY" => "#{at}/summary" }
+               "GITHUB_WORKSPACE" => @repo, "GITHUB_REPOSITORY" => "o/r", "GITHUB_SHA" => @head, "GITHUB_EVENT_NAME" => event, "GITHUB_STEP_SUMMARY" => "#{at}/summary" }
     @log, @jobs, @ended = +"", [], {}
-    FLOW["jobs"].each { |name, job| run_job(name, job) }
+    flow["jobs"].each { |name, job| run_job(name, job) }
     @calls = File.readlines(calls, chomp: true).reject { |one| one.start_with?("gh ", "rustup ") }.map(&:strip)
     @notes = File.readlines(calls, chomp: true)
     @envs = File.readlines("#{calls}.env", chomp: true).map { |one| one.split("|", -1) }
     @signs = File.read("#{calls}.sign").strip
     @left = Dir.children(@temp)
   end
-  # An `if` of the workflow, or a text with ${{ }}. What it doesn't know stops the test.
-  def value(text, known)
-    code = text[/\A\s*\$\{\{(.*)\}\}\s*\z/m, 1] || text
-    code = code.gsub(/'[^']*'|\b(?:github|needs|steps|runner)(?:\.[\w-]+)+/) { |one| (one.start_with?("'") ? one[1..-2] : known.fetch(one) { one.start_with?("steps.", "needs.", "github.event.") ? "" : raise(one) }).dump }
-    code = code.gsub("always()", "true").gsub("cancelled()", "false")
-    raise "what is #{code}" unless code.gsub(/"(?:[^"\\]|\\.)*"/, "").match?(/\A(?:[\s()!=&|]|true|false)*\z/)
-    eval(code) # rubocop:disable Security/Eval
-  end
-
   def fill(hash, known)
     (hash || {}).to_h { |key, text| [key, text.to_s.gsub(/\$\{\{(.*?)\}\}/) { value($1, known) }] }
   end
@@ -123,9 +125,9 @@ class World
       known["steps.#{step["id"]}.outcome"] = "skipped"
       next unless (good || wants.match?(/always\(\)|cancelled\(\)/)) && (wants.empty? || value(wants, known))
       next unless step["run"]
-      out, add = "#{@at}/out#{i}", "#{@at}/path#{i}"
-      File.write(out, ""); File.write(add, "")
-      env = @outer.merge(fill(job["env"], known), fill(step["env"], known), "GITHUB_OUTPUT" => out, "GITHUB_PATH" => add)
+      out, add, set = "#{@at}/out#{i}", "#{@at}/path#{i}", "#{@at}/env"
+      File.write(out, ""); File.write(add, ""); FileUtils.touch(set)
+      env = @outer.merge(File.readlines(set, chomp: true).to_h { |one| one.split("=", 2) }, fill(job["env"], known), fill(step["env"], known), "GITHUB_OUTPUT" => out, "GITHUB_ENV" => set, "GITHUB_PATH" => add)
       env["PATH"] = (path.reverse + [env["PATH"]]).join(":")
       File.write("#{@at}/step.sh", step["run"])
       said, done = Open3.capture2e(env, "/bin/bash", "-e", "#{@at}/step.sh", chdir: File.join(@repo, step["working-directory"].to_s), unsetenv_others: true)
@@ -205,6 +207,70 @@ case_of("the pinned Rust isn't there: nothing is installed", [], switch: "on\n",
 
 case_of("the folder's path has 75 letters: all of it runs", DRY, jobs: ["dry-run"], switch: "on\n", event: "workflow_dispatch", letters: 75)
 case_of("it has 76, too many for a socket: nothing runs", [], jobs: ["dry-run"], switch: "on\n", event: "workflow_dispatch", letters: 76, good: false)
+
+# A pull request, and ci.yml by hand.
+CHECKS = %w[rust-check toolchain blood-check]
+def pull(what, wants, **how, &more)
+  case_of("pull request: #{what}", wants, flow: CI, event: "pull_request", ref: "refs/pull/5/merge", from: "o/r", **how, &more)
+end
+pull("both checks, and Blood's looks at what the PR changes", CHECKS, jobs: ["build-and-test"]) do |w|
+  ok("  it gets the base", w.calls.last == "blood-check --base HEAD^1", w.calls)
+  ok("  no step sees a token, and none calls gh", w.envs.all? { |one| one[7] == "" && one[8] == "0" } && w.notes.none? { |one| one.start_with?("gh ") }, w.envs)
+end
+pull("the same when only a text changes", CHECKS, files: ["README.md"])
+pull("the Rust check fails: Blood's runs all the same, and the job fails", CHECKS, fails: "rust-check", good: false)
+pull("Blood can't be fetched: its check doesn't run, and the job fails", CHECKS[0, 2], fails: "toolchain", good: false)
+pull("Blood's check fails: the job does, and nothing is left", CHECKS, fails: "blood-check", good: false)
+pull("one from a fork runs nothing", [], jobs: [], from: "somebody/r")
+case_of("ci.yml by hand: both, and all of Blood's steps", CHECKS, flow: CI, event: "workflow_dispatch", jobs: ["build-and-test"]) { |w| ok("  it gets --all", w.calls.last == "blood-check --all", w.calls) }
+at_once do
+  job = CI["jobs"]["build-and-test"]
+  ok("ci.yml has one job, with the name that main requires", CI["jobs"].keys == ["build-and-test"] && !job.key?("name"), CI["jobs"].keys)
+  sum = job["steps"].sum { |one| one["timeout-minutes"].to_i }
+  ok("  its limit is at least 10 minutes more than its steps' together", job["timeout-minutes"] >= sum + 10, "sum #{sum}, job #{job["timeout-minutes"]}")
+  ok("  it has the base of the PR in its checkout", job["steps"][0]["with"]["fetch-depth"] == 2, job["steps"][0])
+end
+
+# What holds for every workflow. The repo is public, and what a fork sends would run on somebody's own Mac.
+OWN = { "github.repository" => "o/r", "github.event_name" => "pull_request", "github.ref" => "refs/pull/5/merge" }
+def faults(name, text)
+  flow, out = YAML.load(text), []
+  on, code = flow[true] || flow["on"], text.lines.reject { |one| one.strip.start_with?("#") }.join
+  on = Array(on).to_h { |one| [one, nil] } unless on.is_a?(Hash)
+  out << "starts by something else" unless (on.keys - %w[push pull_request workflow_dispatch]).empty?
+  out << "a push elsewhere than to main starts it" if on.key?("push") && on["push"] != { "branches" => ["main"] }
+  runs = ->(job, from) { on.key?("pull_request") && (job["if"].nil? || value(job["if"].to_s, OWN.merge("github.event.pull_request.head.repo.full_name" => from))) }
+  flow["jobs"].each do |key, job|
+    out << "#{key} runs for a fork" if runs[job, "somebody/r"]
+    out << "#{key} runs elsewhere" unless job["runs-on"] == %w[self-hosted clawban-build-mac]
+    may = job["permissions"] || flow["permissions"]
+    # Without a word about it, the repo's settings decide.
+    out << "#{key} doesn't say what its token may do" unless may
+    out << "#{key} may write for a pull request" if runs[job, "o/r"] && may && (!may.is_a?(Hash) || may.value?("write"))
+  end
+  out << "publishes the Mac app" if name != "rune-release.yml" && code.match?(/(?:publish|promote)[\w-]*\.sh/)
+  out << "uploads the iPhone app" if name != "ios.yml" && code.include?("testflight.sh")
+  out << "has a switch outside the repo" if code.match?(/\bvars\b/)
+  out
+end
+at_once do
+  all = Dir["#{ROOT}/.github/workflows/*"].to_h { |one| [File.basename(one), File.read(one)] }
+  ok("there are three workflows", all.keys.sort == %w[ci.yml ios.yml rune-release.yml], all.keys)
+  # ios.yml is changed together with the iPhone app.
+  known = { "ios.yml" => ["build doesn't say what its token may do"] }
+  all.each { |name, text| ok("#{name} keeps to what holds for all", faults(name, text) == known.fetch(name, []), faults(name, text)) }
+  ci = all["ci.yml"]
+  guard = ci[/^    if: github.*\n/]
+  [["without the look at forks", guard, "", "build-and-test runs for a fork"], ["with another one", "== github.repository", "!= ''", "build-and-test runs for a fork"],
+   ["for a fork's PR with the repo's own rights", "  pull_request:\n", "  pull_request_target:\n", "starts by something else"], ["on GitHub's own Macs", "[self-hosted, clawban-build-mac]", "macos-15", "build-and-test runs elsewhere"],
+   ["with a token that writes", "contents: read", "contents: write", "build-and-test may write for a pull request"], ["with one for everything", "permissions:\n  contents: read\n", "permissions: write-all\n", "build-and-test may write for a pull request"],
+   ["with a push anywhere", "on:\n", "on:\n  push:\n", "a push elsewhere than to main starts it"], ["that publishes", "rust/scripts/check.sh\n\n", "blood/pack/publish.sh\n\n", "publishes the Mac app"],
+   ["that uploads", "rust/scripts/check.sh\n\n", "scripts/testflight.sh\n\n", "uploads the iPhone app"], ["with a switch elsewhere", "rust/scripts/check.sh\n\n", "rust/scripts/check.sh ${{ vars.HOW }}\n\n", "has a switch outside the repo"]].each do |what, from, to, says|
+    other = ci.sub(from) { to }
+    found = faults("ci.yml", other)
+    ok("  a ci.yml #{what} is told", other != ci && found.include?(says), found)
+  end
+end
 
 # What GitHub reads and no step does.
 at_once do

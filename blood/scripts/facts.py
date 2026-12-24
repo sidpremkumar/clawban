@@ -35,6 +35,7 @@ ABOUT = {
     "drop": ("scripts/drop_test.sh", "shell"),
     "box": ("scripts/drive", "shell"),
     "pack": ("pack", "scripts/pack"),
+    "publishing": ("pack", "scripts/pack", "../.github/workflows", "../scripts"),
     "takeover": ("pack", "scripts/takeover", "takeover"),
 }
 # The steps that run scripts/STEP/check.sh as `pack` does, and the programs that each of them starts.
@@ -289,7 +290,9 @@ def changed(base):
         start = git("merge-base", "HEAD", base).strip()
         if toolchain(git("show", f"{start}:./workspace.blood")) != toolchain((ROOT / "workspace.blood").read_text()):
             return None
-        return sorted({*git("diff", "--name-only", "--no-renames", "--relative", start).splitlines(), *git("ls-files", "-o", "--exclude-standard").splitlines()})
+        # Of what is beside blood/ only what the tests in scripts/pack read.
+        beside = [f"../{f}" for f in git("diff", "--name-only", "--no-renames", start, "--", ":/.github/workflows", ":/scripts").splitlines()]
+        return sorted({*beside, *git("diff", "--name-only", "--no-renames", "--relative", start).splitlines(), *git("ls-files", "-o", "--exclude-standard").splitlines()})
     except (subprocess.CalledProcessError, OSError, TypeError):
         return None
 
@@ -301,7 +304,7 @@ def owner(file, have):
 
 def strangers(files, have):
     """Code that no package and no script has, so nobody knows what it changes. The trials and proofs have checks of their own."""
-    known = ("scripts", "spikes", "proofs", "workspace.blood", "pack")
+    known = ("scripts", "spikes", "proofs", "workspace.blood", "pack", "..")
     return [f for f in files if pathlib.PurePath(f).suffix in CODE and not owner(f, have) and not any(lies_in(f, k) for k in known)]
 
 

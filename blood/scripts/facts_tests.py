@@ -172,7 +172,9 @@ class Chosen(unittest.TestCase):
             (["scripts/bar_test.sh"], {"bar"}, []),
             (["scripts/engine/check.sh"], native | {"engine", "mcp"}, ["engine.rounds"]),
             (["scripts/mcp/check.sh"], {"mcp"}, []),
-            (["pack/check.sh"], {"pack"}, []),
+            (["pack/check.sh"], {"pack", "publishing"}, []),
+            (["../.github/workflows/ci.yml"], {"publishing"}, []),
+            (["../scripts/ci-release-plan.sh"], {"publishing"}, []),
             (None, self.ALL, []),
         ):
             with self.subTest(files=files):
@@ -183,7 +185,7 @@ class Chosen(unittest.TestCase):
                 self.assertEqual((run.get("asan", []), run.get("ubsan", [])), (names, names))
 
     def test_code_that_nobody_has_is_named(self):
-        files = ["a/x.blood", "gone/x.blood", "c.m", "README.md", "scripts/new.sh", "pack/pack.sh", "proofs/x/x.m", "workspace.blood"]
+        files = ["a/x.blood", "gone/x.blood", "c.m", "README.md", "scripts/new.sh", "pack/pack.sh", "proofs/x/x.m", "workspace.blood", "../scripts/x.sh"]
         self.assertEqual(facts.strangers(files, self.HAVE), ["gone/x.blood", "c.m"])
 
     def test_everything_runs_when_it_cant_tell(self):
@@ -205,8 +207,11 @@ class Chosen(unittest.TestCase):
             version("1")
             for name in ("moved", "gone", "same", "edited"):
                 put(name, f"{name} has some words of its own\n")
-            git("init", "-q", "-b", "main")
-            git("add", ".")
+            for name in (".github/workflows", "scripts", "rust"):
+                (root.parent / name).mkdir(parents=True)
+                put(f"../{name}/it", "a")
+            git("init", "-q", "-b", "main", "..")
+            git("add", "..")
             git("commit", "-qm", "a")
             git("checkout", "-qb", "ours")
             git("mv", "moved", "here")
@@ -220,8 +225,10 @@ class Chosen(unittest.TestCase):
             git("checkout", "-q", "ours")
             put("edited", "x")
             put("new", "x")
+            for name in (".github/workflows", "scripts", "rust"):
+                put(f"../{name}/it", "b")
             with mock.patch.object(facts, "ROOT", root):
-                self.assertEqual(facts.changed("main"), ["edited", "gone", "here", "moved", "new"])
+                self.assertEqual(facts.changed("main"), ["../.github/workflows/it", "../scripts/it", "edited", "gone", "here", "moved", "new"])
                 self.assertIsNone(facts.changed("nowhere"))
                 version("2")
                 self.assertIsNone(facts.changed("main"))

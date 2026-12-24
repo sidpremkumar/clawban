@@ -1,10 +1,12 @@
-# The check every PR has to pass: rust/scripts/check.sh (formatting, lints, tests, layout, the release scripts).
-# It publishes nothing and has a token that can only read. A push to main is rune-release.yml's: it runs the same check,
+# The checks every PR has to pass: rust/scripts/check.sh (formatting, lints, tests, layout, the release scripts) and
+# blood/scripts/check.sh, one after the other in one job, because main requires the job by its name.
+# It publishes nothing and has a token that can only read. A push to main is rune-release.yml's: it runs one of them,
 # then publishes the Mac app. The iPhone app is ios.yml's.
 #
 # Everything runs on Sid's Mac (self-hosted runner clawban-build-mac), never on GitHub-hosted runners.
 # PRs from forks get no CI: this repo is public, and their code would run on Sid's Mac.
-# The Mac needs rustup installed once (https://rustup.rs); rust/rust-toolchain.toml picks the toolchain.
+# The Mac needs rustup installed once (https://rustup.rs); rust/rust-toolchain.toml picks the toolchain. Blood isn't installed: each
+# run fetches its own (blood/pack/toolchain.sh) and removes it.
 name: CI
 
 on:
@@ -23,11 +25,14 @@ jobs:
   build-and-test:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, clawban-build-mac]
-    timeout-minutes: 60
+    # More than its steps may take together, so that the last one still removes Blood's folder.
+    timeout-minutes: 110
     steps:
       - uses: actions/checkout@v4
         with:
-          # Keep rust/target between runs (incremental builds).
+          # The PR merged into its base, and the base: blood/scripts/check.sh looks at what differs.
+          fetch-depth: 2
+          # Keep rust/target and blood/build between runs (incremental builds).
           clean: false
 
       # The runner is a LaunchAgent, so it doesn't read the shell profile that puts Cargo on PATH.
@@ -52,3 +57,32 @@ jobs:
       - name: Check
         timeout-minutes: 25
         run: rust/scripts/check.sh
+
+      # From here on also when the Rust check failed: a PR hears of both at once, and the job fails all the same.
+      # Blood itself, in a folder that is gone at the end. Nothing is installed.
+      - name: Blood
+        id: blood
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: |
+          folder=$(mktemp -d "$RUNNER_TEMP/blood.XXXXXX")
+          echo "folder=$folder" >> "$GITHUB_OUTPUT"
+          blood/pack/toolchain.sh "$folder/blood"
+          echo "$folder/blood/bin" >> "$GITHUB_PATH"
+
+      # Always the facts, lint and all tests, and of the slow steps those that the PR needs. By hand: all of them.
+      - name: Check Blood
+        if: ${{ !cancelled() && steps.blood.outcome == 'success' }}
+        timeout-minutes: 60
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then blood/scripts/check.sh --base HEAD^1; else blood/scripts/check.sh --all; fi
+
+      - name: Clean up
+        if: always() && steps.blood.outputs.folder != ''
+        timeout-minutes: 5
+        env:
+          FOLDER: ${{ steps.blood.outputs.folder }}
+        run: |
+          case "$FOLDER" in "$RUNNER_TEMP"/blood.??????) ;; *) echo "::error::That isn't the folder of this run"; exit 1 ;; esac
+          chmod -R u+w "$FOLDER" || true
+          rm -rf "$FOLDER"

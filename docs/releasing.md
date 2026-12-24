@@ -42,7 +42,8 @@ So a docs-only PR labelled `release` is the way to just bump stable to the newes
 
 Everything runs on the self-hosted runner `clawban-build-mac` on Sid's Mac. Nothing uses GitHub-hosted runners.
 
-Before the merge, `.github/workflows/ci.yml` runs `rust/scripts/check.sh` on the PR. It has a token that can only read.
+Before the merge, `.github/workflows/ci.yml` runs `rust/scripts/check.sh` and `blood/scripts/check.sh` on the PR, both whatever it
+changes. It has a token that can only read. Blood comes from `blood/pack/toolchain.sh`, into a folder that the run removes at its end.
 PRs from forks get no CI: the repo is public, and their code would run on Sid's Mac.
 
 On the push, `.github/workflows/rune-release.yml`:
