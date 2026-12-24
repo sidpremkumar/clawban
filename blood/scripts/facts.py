@@ -427,8 +427,11 @@ def rust_tests(text):
 
 
 def test_map(closing=None):
-    """Reads the tables of docs/test-map/*.md, whose README has their form. With a step, also lists what still waits for it."""
+    """Reads the tables of docs/test-map/*.md, whose README has their form. With a step, also lists what still waits for it.
+    With --notes, as in CI, a change in rust/ that the tables don't know yet is only named."""
     rust, bad, rows, waived, later = ROOT.parent / "rust", [], 0, 0, 0
+    notes = closing == "--notes"
+    closing, behind = None if notes else closing, [] if notes else bad
     # A line for two steps has both, as in 11+12.
     steps = set(re.findall(r"\d+", " ".join(re.findall(r"(?m)^[\d+]+", (ROOT / "scripts/budget.txt").read_text()))))
     if closing and closing not in steps:
@@ -465,8 +468,10 @@ def test_map(closing=None):
         for file, have in listed.items():
             found = [f for f in (rust / part / file for part in ("crates", "apps", "bins")) if f.is_file()]
             tests = rust_tests(found[0].read_text()) if found else set()
-            bad += [f"{page.name}: {file} has no test {t}" for t in sorted(have - tests)]
-            bad += [f"{page.name}: {file} {t} has no row" for t in sorted(tests - have)]
+            behind += [f"{page.name}: {file} has no test {t}" for t in sorted(have - tests)]
+            behind += [f"{page.name}: {file} {t} has no row" for t in sorted(tests - have)]
+    for one in behind if notes else []:
+        print(f"note {one}")
     print(f"{rows} Rust tests mapped, {later} of them for a later step, {waived} never covered")
     return bad
 

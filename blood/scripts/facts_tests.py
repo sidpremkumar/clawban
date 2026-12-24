@@ -254,18 +254,21 @@ class Colours(unittest.TestCase):
 
 
 class Map(unittest.TestCase):
-    def problems(self, says, *closing):
+    def problems(self, says, *closing, rust="it_works", more=()):
         with tempfile.TemporaryDirectory() as folder:
             root = pathlib.Path(folder) / "blood"
             for name, text in (
                 ("scripts/budget.txt", "# STEP PRODUCT TESTS\n6      10 10\n11+12  10 10\n"),
                 ("docs/test-map/made-up.md", f"| `a/src/a.rs` `it_works` | {says} |\n"),
-                ("../rust/crates/a/src/a.rs", "#[test]\nfn it_works() {}\n"),
+                ("../rust/crates/a/src/a.rs", "".join(f"#[test]\nfn {name}() {{}}\n" for name in rust.split())),
+                *more,
             ):
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 (root / name).write_text(text)
-            with mock.patch.object(facts, "ROOT", root), contextlib.redirect_stdout(io.StringIO()):
-                return facts.test_map(*closing)
+            with mock.patch.object(facts, "ROOT", root), contextlib.redirect_stdout(io.StringIO()) as said:
+                found = facts.test_map(*closing)
+            self.said = said.getvalue()
+            return found
 
     def test_no_test_says_that_words_are_absent_that_it_could_never_hear(self):
         # Blood's `speak` has a `?` for each byte of "…" and the like, so such words are looked for with `hands.spoken`.
@@ -311,6 +314,23 @@ class Map(unittest.TestCase):
                 found = self.problems(says, *closing)
                 self.assertEqual(len(found), 1 if wants else 0, found)
                 self.assertIn(wants or "", "".join(found))
+
+    def test_in_ci_a_change_in_rust_is_a_note_and_a_blood_test_that_is_gone_still_fails(self):
+        row, there = '`a/a_tests.blood` "it works"', ("a/a_tests.blood", 'test "it works" {}\n')
+        new, gone, lost = "made-up.md: a/src/a.rs newer has no row", "made-up.md: a/src/a.rs has no test it_works", 'made-up.md: no test "it works" in a/a_tests.blood'
+        for rust, more, behind, fails in (
+            ("it_works", [there], [], []),
+            ("it_works newer", [there], [new], []),
+            ("newer", [there], [gone, new], []),
+            ("it_works", [], [], [lost]),
+            ("it_works newer", [], [new], [lost]),
+        ):
+            with self.subTest(rust=rust, more=more):
+                self.assertEqual(self.problems(row, "--notes", rust=rust, more=more), fails)
+                self.assertEqual([one for one in self.said.splitlines() if one.startswith("note ")], [f"note {one}" for one in behind])
+                for by_hand in ((), ("6",)):
+                    self.assertEqual(sorted(self.problems(row, *by_hand, rust=rust, more=more)), sorted(behind + fails))
+                    self.assertNotIn("note ", self.said)
 
 
 class Alone(unittest.TestCase):
