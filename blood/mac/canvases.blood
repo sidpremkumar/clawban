@@ -68,11 +68,9 @@ fn Canvases.dress(mut c: Canvases, bars: kit.Bars, t: kit.Theme) {
 priv fn Window.shows_canvas(w: Window, at: u64) -> bool {
     if at == SHEET { return w.is_open && w.page.is_some() && w.canvases.spots[at].news.is_some() && w.canvases.spots[at].screen.asks() }
     if !w.is_open || !(w.canvases.page is .Some((board, _)) && w.on == .Some(board)) || w.page.is_none() { return false }
-    if at == BESIDE { w.has_canvas_beside() } else { w.has_canvas_tab() }
+    if at == BESIDE { w.canvases.is_beside } else { w.has_canvas_tab() }
 }
 priv fn Window.has_canvas_tab(w: Window) -> bool { w.page.is_some() && w.panel.is_on() && w.panel.inside() is .Canvas(_) }
-/// A card's page stands where the screen with it would be.
-priv fn Window.has_canvas_beside(w: Window) -> bool { w.canvases.is_beside && !w.panel.covered }
 
 /// After each message: whatever is on show has the board's pages, and what isn't any more lets go of its own.
 fn Window.show_canvases(mut w: Window) {
@@ -114,7 +112,7 @@ priv fn CanvasSpot.turn(mut s: CanvasSpot) -> Option<data.Read> {
 /// The pages they need beside that of the board.
 fn Window.canvas_reads(w: Window) -> Vec<data.Read> {
     let .Some(board) = w.on else { return [] }
-    if w.page.is_none() || !w.is_open || !(w.has_canvas_beside() || w.has_canvas_tab()) { return [] }
+    if w.page.is_none() || !w.is_open || !(w.canvases.is_beside || w.has_canvas_tab()) { return [] }
     let out = [data.Read.Canvases { board }]
     for s in w.canvases.spots { for r in s.reads { out.push(r.clone()) } }
     out
