@@ -213,3 +213,21 @@ test "tab reaches every row, and Return presses it" {
     let all = std.text.join(met, "\n")
     for name in ["Board chat", "Crew", "Harbour wall", "Failed", "Broke", "Show board"] { std.test.assert_eq("$name in $all", all.contains(name), true) }
 }
+
+test "a finished mission's row says its goal while the pointer rests on it, and to a screen reader" {
+    let done = mission(21, "Old", .Done)
+    done.mission.goal = "Boats find the pier at night"
+    let r = rig([done])
+    r.press("Recently done")
+    let at = hands.rect(r.w, hands.find(r.w, "Old"))
+    r.input(.Move { x: at.x + 40.0, y: at.y + at.h / 2.0 })
+    let layers = kit.Layers.new()
+    let _ = layers.measured(r.w, 1)
+    assert layers.tip is .None
+    let _ = layers.measured(r.w, 600_000_001)
+    assert layers.tip is .Some(tip) && tip.text == "Boats find the pier at night"
+    assert hands.says(r.w).contains("Boats find the pier at night")
+    // Its chat is gone, so a press asks for nothing.
+    r.press("Old")
+    assert r.asked() == ""
+}

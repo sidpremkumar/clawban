@@ -9,7 +9,8 @@ priv const LINES: u64 = 6
 fn Panel.has_line(s: Panel, k: Known) -> bool { k.agent.is_none() && k.captain.is_some() && (k.minion.is_some() || s.stuck_lines().len() > 0 || s.warned().is_some()) }
 
 fn Panel.line_id(s: Panel) -> ui.Id { s.own_id().child("crew") }
-fn Panel.under_id(s: Panel, what: Under) -> ui.Id { s.line_id().child(match what { .Stuck => "stuck", .Full => "full" }) }
+/// In the yard the two warnings are in the bar itself.
+fn Panel.under_id(s: Panel, what: Under) -> ui.Id { (if s.in_yard() { s.own_id().child("bar") } else { s.line_id() }).child(match what { .Stuck => "stuck", .Full => "full" }) }
 fn Panel.options_id(s: Panel) -> ui.Id { s.own_id().child("bar").child("options") }
 fn Panel.switch_id(s: Panel) -> ui.Id { if s.known is .Some(k) && k.agent.is_some() { s.own_id().child("bar").child("switch") } else { s.line_id().child("switch") } }
 
@@ -17,7 +18,6 @@ fn draw_line(mut v: ui.View<In>, s: Panel, k: Known, t: kit.Theme) {
     let .Some(captain) = k.captain else { return }
     let (stuck, full, chats) = (s.stuck_lines(), s.warned(), s.chats().len() > 0)
     let warns = stuck.len() > 0 || full.is_some()
-    let letters = stuck.view_of().any({ one => one.is_letter })
     let count = "${stuck.len()}"
     // The names go where there is no room for them: the dots say them too.
     let font = t.font(.Meta)
@@ -31,16 +31,25 @@ fn draw_line(mut v: ui.View<In>, s: Panel, k: Known, t: kit.Theme) {
         if chats { kit.icon_button(mut v, "switch", "Switch to the captain or an agent's chat", "chevron.down", kit.ButtonLook {}, t, .Menu { which: .Chats }) }
         if k.minion is .Some(minion) { draw_state(mut v, "minion", "Minion", minion.is, named, t) }
         v.space()
-        if stuck.len() > 0 {
-            let tip = "What this board's captain, minion and mates still have to get"
-            kit.button(mut v, "stuck", count, kit.ButtonLook { icon: "exclamationmark.triangle.fill", tint: .Some(t.shade(if letters { .Red } else { .Amber })), tip }, t, .Open { what: .Stuck })
-        }
-        if full is .Some(f) {
-            let who = if s.on_seat() is .Some((seat, _)) { seat.name() } else { "" }
-            kit.button(mut v, "full", percent(f), kit.ButtonLook { icon: "gauge.with.dots.needle.67percent", tint: .Some(t.shade(if is_nearly_full(f) { .Red } else { .Amber })), tip: "How full the $who's chat is" }, t, .Open { what: .Full })
-        }
+        draw_stuck_button(mut v, stuck, t)
+        draw_full_button(mut v, s, t)
     }
     kit.rule(mut v, "below", t)
+}
+
+/// How much got stuck, which opens the list of it.
+fn draw_stuck_button(mut v: ui.View<In>, stuck: [StuckLine], t: kit.Theme) {
+    if stuck.len() == 0 { return }
+    let letters = stuck.any({ one => one.is_letter })
+    let tip = "What this board's captain, minion and mates still have to get"
+    kit.button(mut v, "stuck", "${stuck.len()}", kit.ButtonLook { icon: "exclamationmark.triangle.fill", tint: .Some(t.shade(if letters { .Red } else { .Amber })), tip }, t, .Open { what: .Stuck })
+}
+
+/// How full the chat on show is, once that is worth a warning.
+fn draw_full_button(mut v: ui.View<In>, s: Panel, t: kit.Theme) {
+    let .Some(f) = s.warned() else { return }
+    let who = if s.on_seat() is .Some((seat, _)) { seat.name() } else { "" }
+    kit.button(mut v, "full", percent(f), kit.ButtonLook { icon: "gauge.with.dots.needle.67percent", tint: .Some(t.shade(if is_nearly_full(f) { .Red } else { .Amber })), tip: "How full the $who's chat is" }, t, .Open { what: .Full })
 }
 
 /// Under the bar: nobody answers in this chat any more, and what didn't work.

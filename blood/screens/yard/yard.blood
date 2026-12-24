@@ -26,6 +26,8 @@ pub enum In {
     Take { step: Step }
     Show { chat: Chat, mention: bool }
     Fold { group: Option<data.AgentGroup> }
+    /// The row of a finished mission, which only says something.
+    Read
     Close
     List { what: kit.ScrollIn }
 }
@@ -147,6 +149,7 @@ pub fn Yard.on(mut s: Yard, move what: In, mut cmds: ui.Cmds<In>) {
             if s.turned.contains(part) { s.turned.retain { one => one != part } } else { s.turned.push(part) }
             s.relist()
         }
+        .Read => ()
         .Close => s.outs.push(.Close)
         .List { what } => s.list.on(what, mut cmds, { what => In.List { what } })
     }
