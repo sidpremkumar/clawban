@@ -13,6 +13,7 @@ pub enum Msg {
     Toasts { what: kit.ToastIn }
     Side { what: sidebar.In }
     Bridge { what: screens.bridge.In }
+    Cards { what: screens.board.In }
     /// What a web page in the window says.
     Page { slot: u32, it: kit.WebEvent }
     Missions { what: screens.missions.In }
@@ -34,7 +35,7 @@ pub enum Msg {
     Came { it: Came }
     /// "Try Again", when the engine stopped too often.
     Again
-    Now { at: base.Moment }
+    Now { at: base.Moment, zone: base.Span = base.Span { ms: 0 } }
     Front { is: bool }
     Minute
     /// What was changed as change number `n` has rested a moment.
@@ -67,10 +68,11 @@ pub struct Mac {
     notice: str = ""
 }
 
-fn Mac.work(a: Mac) -> recover.Work { recover.Work { chats: a.window.chats.unsent(), inbox: a.window.inbox.screen.unsent() } }
+fn Mac.work(a: Mac) -> recover.Work { recover.Work { chats: a.window.chats.unsent(), cards: a.window.unsent_cards(), inbox: a.window.inbox.screen.unsent() } }
 
 fn Mac.restore(mut a: Mac, move back: recover.Start) {
     a.window.chats.bring_back(back.work.chats)
+    a.window.cards.bring_back(back.work.cards)
     a.window.inbox.screen.bring_back(back.work.inbox)
     a.notice = back.notice.clone()
 }
@@ -89,13 +91,14 @@ priv fn Mac.tell(mut a: Mac, move title: str, mut cmds: ui.Cmds<Msg>) {
 
 priv fn Mac.set_theme(mut a: Mac) {
     a.theme = kit.Theme.new(kit.Look.of(a.menu.mode, a.system.dark), .Mac, a.menu.zoom, a.system.contrast)
+    a.window.cards.set_theme(a.theme)
     if a.open {
         a.window.inbox.screen.dress(a.theme)
         a.window.making.dress(a.theme)
     }
 }
 
-priv fn Mac.show(mut a: Mac, move toast: kit.Toast, mut cmds: ui.Cmds<Msg>) { let _ = a.toasts.show(move toast, mut cmds, { what => .Toasts { what } }) }
+fn Mac.show(mut a: Mac, move toast: kit.Toast, mut cmds: ui.Cmds<Msg>) { let _ = a.toasts.show(move toast, mut cmds, { what => .Toasts { what } }) }
 
 /// The window is there again, with what the chat had in it.
 fn Mac.reopen(mut a: Mac) {
@@ -108,7 +111,7 @@ fn Mac.reopen(mut a: Mac) {
 }
 
 /// Until the screens are there that take it.
-priv fn Mac.not_yet(mut a: Mac, what: str, mut cmds: ui.Cmds<Msg>) {
+fn Mac.not_yet(mut a: Mac, what: str, mut cmds: ui.Cmds<Msg>) {
     a.show(kit.Toast { mood: .Info, title: "$what isn't in this version yet.", key: "later" }, mut cmds)
 }
 
@@ -119,10 +122,7 @@ fn Mac.on_side(mut a: Mac, move what: sidebar.In, mut cmds: ui.Cmds<Msg>) {
     let makes = a.window.side.outs.view_of().any({ out => out is .NewBoard })
     let later = a.window.heed()
     if later != "" { a.not_yet(later, mut cmds) }
-    if makes {
-        let why = a.window.new_board(a.theme)
-        a.says_why(why, mut cmds)
-    }
+    if makes { a.make(true, mut cmds) }
 }
 
 fn Mac.on_panel(mut a: Mac, what: screens.captain.In, mut cmds: ui.Cmds<Msg>) {
@@ -143,14 +143,10 @@ fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
         .ToggleSidebar => return a.on_side(.Toggle, mut cmds)
         .Back => return a.on_side(.Back, mut cmds)
         .Forward => return a.on_side(.Forward, mut cmds)
-        .SyncLinear => {
-            if a.window.board() is .Some(row) { a.window.act(.Board(.Sync { board: row.id })) }
-            return
-        }
-        .NewTask | .NewBoard => {
-            let why = if it is .NewTask { a.window.new_session(.None, a.theme) } else { a.window.new_board(a.theme) }
-            return a.says_why(why, mut cmds)
-        }
+        .NewCard => return a.new_card(mut cmds)
+        .SyncLinear => return a.sync(mut cmds)
+        .NewTask => return a.make(false, mut cmds)
+        .NewBoard => return a.make(true, mut cmds)
         // The cards that make the screens answer the others.
         _ => {
             a.not_yet("That", mut cmds)
@@ -219,6 +215,7 @@ impl shell.App<Win, Msg> for Mac {
                 a.window.side.bars = is.bars
                 a.window.bridge.bars = is.bars
                 a.window.missions.screen.bars = is.bars
+                a.window.cards.follow(is)
                 a.window.inbox.screen.bars = is.bars
                 a.window.making.set_bars(is.bars)
                 a.window.chats.screen.set_bars(is.bars)
@@ -238,6 +235,7 @@ impl shell.App<Win, Msg> for Mac {
             .Panel { what } => a.on_panel(what, mut cmds)
             .Captain => a.window.panel.toggle()
             .Bridge { what } => a.ask_bridge(mut cmds) { mut s, mut asked => s.on(what.clone(), mut asked) }
+            .Cards { what } => a.on_cards(what.clone(), mut cmds)
             .Page { slot, it } => { let _ = a.window.bridge.pages.heard(slot, it) }
             .Missions { what } => a.on_missions(what.clone(), mut cmds)
             .Inbox { what } => a.on_inbox(what.clone(), mut cmds)
@@ -252,6 +250,7 @@ impl shell.App<Win, Msg> for Mac {
             .Came { it } => {
                 if a.window.came(it) is .Some(toast) { a.show(toast, mut cmds) }
                 a.bridge_reads(it, mut cmds)
+                a.cards_came(it, mut cmds)
             }
             .Again => {
                 a.window.stand = .Starting
@@ -260,9 +259,12 @@ impl shell.App<Win, Msg> for Mac {
             .Front { is } => {
                 a.window.is_front = is
                 if !is { a.window.missions.screen.left_front() }
+                a.window.cards.front(is)
             }
-            .Now { at } => {
+            .Now { at, zone } => {
                 a.window.side.now = at
+                a.window.cards.zone = zone
+                a.window.missions.screen.zone_minutes = zone.ms / 60_000
                 a.window.count_waiting()
                 a.window.panel.now = at
                 a.window.inbox.screen.look(at)
@@ -298,6 +300,7 @@ impl shell.App<Win, Msg> for Mac {
         if unmade != "" { a.not_yet(unmade, mut cmds) }
         let unready = a.window.heed_missions()
         if unready != "" { a.not_yet(unready, mut cmds) }
+        a.heed_cards(mut cmds)
         let unopened = a.window.heed_inbox()
         if unopened != "" { a.not_yet(unopened, mut cmds) }
         a.heed_making(mut cmds)
@@ -306,6 +309,9 @@ impl shell.App<Win, Msg> for Mac {
         let later = a.window.heed_panel()
         if later != "" { a.not_yet(later, mut cmds) }
         a.window.read()
+        a.ask_cards(mut cmds) { mut w, mut asked => w.show_cards(mut asked) }
+        // A card that was out of sight ends the filter by a mission.
+        a.heed_cards(mut cmds)
         a.window.look(a.open)
         if a.window.rests != rests { cmds.after(std.time.millis(RESTS_MS), .Rested { n: a.window.rests }) }
     }
@@ -349,6 +355,7 @@ impl shell.App<Win, Msg> for Mac {
         let moved = a.window.side.measured(scene)
         if a.window.panel.measured(scene) { moved = true }
         if a.window.side.on is .Bridge && a.window.bridge.measured(scene) { moved = true }
+        if a.window.page is .Some(_) && a.window.cards.screen.measured(scene, now_ns) { moved = true }
         if a.window.has_missions() && a.window.missions.screen.measured(scene, now_ns) { moved = true }
         if a.window.chats.screen.laid_out(scene) { moved = true }
         if a.window.inbox.screen.measured(scene, now_ns) { moved = true }
@@ -362,7 +369,7 @@ impl shell.App<Win, Msg> for Mac {
     }
 
     /// The engine gets what a frame asked for only after the loop's wait, so there is none then. The loop takes each moment only once.
-    fn due(a: Self) -> Option<u64> { if !a.window.orders.is_empty() { .Some(a.window.asked) } else if a.window.has_missions() && a.window.missions.screen.next_due() is .Some(at) { .Some(at) } else if a.window.making.is_open() { a.window.making.next_due() } else { a.window.inbox.screen.next_due() } }
+    fn due(a: Self) -> Option<u64> { if a.window.orders.is_empty() { a.window.next_due() } else { .Some(a.window.asked) } }
 }
 
 extern service Live {
@@ -414,7 +421,7 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
         // Before the first turn there is no window to hear anything.
         if minute == 0 { l.send(.Minute) }
         minute = now.ms / 60_000
-        l.send(.Now { at: now })
+        l.send(.Now { at: now, zone: base.Span.minutes((std.sys.Clock.zone_offset(std.sys.Clock.wall()) ?? 0) / 60) })
     }
 }
 

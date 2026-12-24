@@ -74,7 +74,7 @@ fn Window.new_board(mut w: Window, t: kit.Theme) -> str {
     w.making.form.push(form)
     ""
 }
-priv fn Window.today(w: Window) -> str { w.side.now.day() }
+priv fn Window.today(w: Window) -> str { w.side.now.plus(w.cards.zone).day() }
 
 /// What the engine read.
 fn Making.takes(mut m: Making, it: data.Held) {
@@ -230,10 +230,7 @@ fn Mac.heed_making(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
         }
     }
     if later != "" { a.not_yet(later, mut cmds) }
-    if turns {
-        let why = a.window.new_board(a.theme)
-        a.says_why(why, mut cmds)
-    }
+    if turns { a.make(true, mut cmds) }
     if ends { a.end_making() }
 }
 
@@ -248,8 +245,11 @@ priv fn Mac.end_making(mut a: Mac) {
     a.window.making.on_board = false
 }
 
-/// Why a sheet didn't open, if it didn't.
-fn Mac.says_why(mut a: Mac, why: str, mut cmds: ui.Cmds<Msg>) { if why != "" { a.show(kit.Toast { mood: .Info, title: why.clone(), key: "later" }, mut cmds) } }
+/// Opens the sheet at the session or at the board, or says why it can't.
+fn Mac.make(mut a: Mac, on_board: bool, mut cmds: ui.Cmds<Msg>) {
+    let why = if on_board { a.window.new_board(a.theme) } else { a.window.new_session(.None, a.theme) }
+    if why != "" { a.show(kit.Toast { mood: .Info, title: why.clone(), key: "later" }, mut cmds) }
+}
 
 fn Making.measured(mut m: Making, scene: ui.Scene<Msg>, now_ns: u64) -> bool {
     if m.shows_form() { for f in mut m.form { return f.measured(scene, now_ns) } } else { for s in mut m.session { return s.measured(scene, now_ns) } }

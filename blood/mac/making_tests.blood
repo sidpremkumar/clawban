@@ -24,7 +24,10 @@ priv fn Rig.reads(r: Rig, what: data.Source) -> bool { r.a.window.reads.contains
 
 test "a session starts once with what the user chose, says why when it is refused, and goes once the board has its card" {
     let r = at_work()
-    r.opens(.NewTask)
+    // The board has a button for it, which does the same as the menu bar.
+    r.a.window.cards.screen.outs.push(.Go(.NewSession))
+    r.hear(.Minute)
+    r.named(.Projects, [data.Named { id: "harbour", name: "harbour", more: "/src/harbour" }])
     assert r.says("New T3 Session") && r.reads(.Models(.T3)) && !r.reads(.Projects)
     r.prompts("Paint the mole")
     r.press("Work in a new worktree")

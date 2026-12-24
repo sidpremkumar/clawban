@@ -11,9 +11,9 @@
 | `clawban-domain/src/bridge/tests.rs` `stepping_through_the_list_stops_at_the_ends` | `screens/bridge/bridge_tests.blood` "the arrows stop at the ends, Return goes to what answers, and Escape back to the list" |
 | `clawban-domain/src/bridge/tests.rs` `selection_initializes_to_first_and_auto_advances_on_resolution` | `screens/bridge/bridge_tests.blood` "when the picked item is gone the next is picked, or the one before the last" |
 | `clawban-domain/src/bridge/tests.rs` `a_paused_mission_offers_its_continue` | `missions/page_tests.blood` "no Continue is offered while a decision waits" |
-| `clawban-domain/src/bridge/tests.rs` `order_puts_mission_cards_first_then_longest_wait` | later: step 8: the list in the yard |
-| `clawban-domain/src/bridge/tests.rs` `detail_shows_stage_the_mates_ask_and_the_wait` | later: step 8: the list in the yard |
-| `clawban-domain/src/bridge/tests.rs` `waiting_count_for_mission` | later: step 8: the list in the yard |
+| `clawban-domain/src/bridge/tests.rs` `order_puts_mission_cards_first_then_longest_wait` | `screens/yard/yard_tests.blood` "on the user's turn, the cards of missions come first, then the longest wait" |
+| `clawban-domain/src/bridge/tests.rs` `detail_shows_stage_the_mates_ask_and_the_wait` | `screens/yard/yard_tests.blood` "on the user's turn, the cards of missions come first, then the longest wait" |
+| `clawban-domain/src/bridge/tests.rs` `waiting_count_for_mission` | `screens/yard/yard_tests.blood` "missions that wait on the user come first, in the board's order" |
 | `clawban-domain/src/bridge/tests.rs` `reminder_waits_then_repeats_daily_three_times` | `rules/nudge_tests.blood` "the user is reminded once a day, three times, of a card that is theirs", `rules/noticed_tests.blood` "what the user was told of is noted once, and a reminder is counted from when the wait began" |
 | `clawban-domain/src/bridge/tests.rs` `reminder_stops_when_the_person_has_it_or_it_is_not_theirs` | `rules/nudge_tests.blood` "the user is reminded once a day, three times, of a card that is theirs" for one being talked through and an old one, `rules/nudge_tests.blood` "a reminder is for work that waits and that nobody brought to the user" for a running and a hands-off one |
 | `clawban-domain/src/bridge/tests.rs` `reminder_text_names_the_ask` | `rules/nudge_tests.blood` "the user is reminded once a day, three times, of a card that is theirs" |
@@ -44,13 +44,13 @@
 | `clawban-domain/src/search/tests.rs` `a_search_wants_every_word_and_puts_titles_first` | `screens/settings/settings_tests.blood` "a search wants every word and puts titles first" |
 | `clawban-domain/src/search/tests.rs` `claudes_answer_is_read_even_wrapped_in_prose` | later: step 8: `screens.settings`: finding a setting |
 | `clawban-domain/src/search/tests.rs` `claude_is_told_every_section_and_the_question` | later: step 8: `screens.settings`: finding a setting |
-| `clawban-domain/src/yard/tests.rs` `questions_then_approvals_then_cards` | later: step 8: `screens.captain`: the next steps over the chat |
-| `clawban-domain/src/yard/tests.rs` `nothing_waiting_is_empty` | later: step 8: `screens.captain`: the next steps over the chat |
-| `clawban-domain/src/yard/tests.rs` `inbox_decisions_wait_on_you_but_fyis_do_not` | later: step 8: `screens.captain`: the next steps over the chat |
-| `clawban-domain/src/yard/tests.rs` `missions_waiting_on_you_come_first_in_board_order` | later: step 8: `screens.captain`: the next steps over the chat |
-| `clawban-domain/src/yard/tests.rs` `one_question_reads_singular` | later: step 8: `screens.captain`: the next steps over the chat |
-| `clawban-domain/src/yard/tests.rs` `only_in_motion_and_finished_sections_start_folded` | later: step 8: `screens.captain`: which groups start folded |
-| `clawban-domain/src/yard/tests.rs` `section_openness` | later: step 8: `screens.captain`: which groups start folded |
+| `clawban-domain/src/yard/tests.rs` `questions_then_approvals_then_cards` | `screens/yard/yard_tests.blood` "questions come first, then plans, what is paused, the cards, and the Inbox" |
+| `clawban-domain/src/yard/tests.rs` `nothing_waiting_is_empty` | `screens/yard/yard_tests.blood` "questions come first, then plans, what is paused, the cards, and the Inbox" |
+| `clawban-domain/src/yard/tests.rs` `inbox_decisions_wait_on_you_but_fyis_do_not` | `screens/yard/yard_tests.blood` "questions come first, then plans, what is paused, the cards, and the Inbox" |
+| `clawban-domain/src/yard/tests.rs` `missions_waiting_on_you_come_first_in_board_order` | `screens/yard/yard_tests.blood` "missions that wait on the user come first, in the board's order" |
+| `clawban-domain/src/yard/tests.rs` `one_question_reads_singular` | `screens/yard/yard_tests.blood` "questions come first, then plans, what is paused, the cards, and the Inbox" |
+| `clawban-domain/src/yard/tests.rs` `only_in_motion_and_finished_sections_start_folded` | `screens/yard/yard_tests.blood` "what waits is open, what is in motion or finished is folded, and a press turns it" |
+| `clawban-domain/src/yard/tests.rs` `section_openness` | `screens/yard/yard_tests.blood` "what waits is open, what is in motion or finished is folded, and a press turns it" |
 | `clawban-domain/src/yard/tests.rs` `unread_finished_card_is_grouped_until_read` | `rules/pages_tests.blood` "Clear All reads what Recently Finished shows, and no other finish" |
 | `clawban-domain/src/yard/tests.rs` `a_visit_in_the_runtime_clears_it` | `rules/pages_tests.blood` "Clear All reads what Recently Finished shows, and no other finish" |
 | `clawban-domain/src/yard/tests.rs` `other_groups_win` | `rules/pages_tests.blood` "a card is in the first group that fits, and in one that asks only while it asks", `rules/pages_tests.blood` "Clear All reads what Recently Finished shows, and no other finish" |

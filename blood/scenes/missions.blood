@@ -36,10 +36,8 @@ fn MissionsScene.on(mut on: MissionsScene, move what: screens.missions.In, mut c
     // Every command is taken. A plan that goes back comes again with its next revision, reviewed.
     for one in std.mem.replace(mut on.s.outs, []) {
         let .Do(.Mission(command)) = one else { continue }
-        let (id, over) = match command {
-            .Approve { mission, .. } | .Cancel { mission, .. } | .FinishAnyway { mission } => (mission, true), .SendBack { mission, .. } | .Plan { mission, .. } | .Continue { mission, .. } | .SyncToLinear { mission, .. } | .ResolveAmendment { mission, .. } | .Rerun { mission } => (mission, false)
-            _ => continue
-        }
+        let .Some(id) = command.mission() else { continue }
+        let over = command is .Approve { .. } | .Cancel { .. } | .FinishAnyway { .. }
         for i in 0..on.page.missions.len() { if on.page.missions[i].mission.id == id {
             if over { on.page.missions[i].mission.phase = .Done }
             if command is .SyncToLinear { on: syncs, .. } { on.page.missions[i].mission.sync_to_linear = syncs }

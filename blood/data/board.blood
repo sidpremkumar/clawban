@@ -7,6 +7,9 @@ namespace data
 /// The columns of a board that has none of its own to start with.
 pub const FIRST_COLUMNS: [(str, ColumnRole); 3] = [("To Do", .Todo), ("Doing", .InProgress), ("Done", .Done)]
 
+/// The board that a first launch makes.
+pub const FIRST_BOARD: str = "Chores"
+
 /// What a day's board is called and shows, until the user says otherwise.
 pub fn day_name(day: base.Moment) -> str { "Due ${day.short_day()}" }
 pub const DAY_SYMBOL: str = "calendar.badge.clock"
@@ -273,6 +276,12 @@ pub const COMMAND_PLACES: [(str, str); 8] = [("url", "PR_URL"), ("number", "PR_N
 /// Whether it is linked to that very team and project. What was read or sent for another link says nothing about this one.
 pub fn Board.syncs_with(on: Board, team: base.TextId<base.of.LinearTeam>, project: Option<base.TextId<base.of.LinearProject>>) -> bool {
     if on.linear is .Some(link) { link.value.team_id == team && link.value.project_id == project } else { false }
+}
+
+/// Whether an issue may be on it. The next sync would drop one of another team or project from a Linear board; any other board takes all.
+pub fn Board.takes(on: Board, issue: Issue) -> bool {
+    let .Some(link) = on.linear else { return true }
+    link.value.team_id == issue.team && (link.value.project_id.is_none() || link.value.project_id == issue.project)
 }
 
 /// What `old` watched is watched by the one that takes over from it, each pull request once, also when that one watches it already.

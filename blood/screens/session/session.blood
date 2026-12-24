@@ -4,7 +4,6 @@
 /// the sheet closes once the board has the card, as the agent may take minutes to start.
 namespace screens.session
 
-const CLIS: [data.RexCli; 3] = [.Claude, .Codex, .Agy]
 priv const START: str = "start"
 priv const FOLDER: str = "folder"
 
@@ -500,7 +499,7 @@ pub fn Session.on(mut s: Session, move input: In, mut cmds: ui.Cmds<In>) {
         .Shut => s.shut(mut cmds)
         .Folder => if !s.adds_folder() { s.outs.push(.ChooseFolder) }
         .Cli { pick } => {
-            s.cli = .Some(CLIS[pick.ix])
+            s.cli = .Some(data.CLIS[pick.ix])
             if pick.focus is .Some(id) { cmds.focus(id) }
         }
         .Slug { what: .Change { change } } => { let _ = s.slug.apply_change(change) }

@@ -39,3 +39,25 @@ pub const NOTE_OPEN: str = "[Clawban] Still open in the Inbox"
 pub const NOTE_QUESTIONS: str = "[Clawban] Question cards still waiting"
 pub const NOTE_DECISIONS: str = "[Clawban] Mission decisions waiting"
 pub const NOTE_CONTINUE: str = "[Clawban] Missions waiting on Continue"
+
+/// The line that sends a picture to an agent as a path, with a `]` behind it.
+pub const IMAGE_PATH: str = "[Attached image, sent as a file path. Open it to view it: "
+
+/// The user's own words in a message to an agent, and the pictures that went along as paths: without the lines that name those, and
+/// without the notes, which end it. Words that stood apart can be a secret now, so whoever shows them cleans them after this.
+pub fn own_words(text: str) -> (str, Vec<ChatPicture>) {
+    let end = text.len()
+    for note in [NOTE_NEW, NOTE_OPEN, NOTE_QUESTIONS, NOTE_DECISIONS, NOTE_CONTINUE] { end = std.num.min(end, text.find("\n\n$note") ?? end) }
+    let out: Vec<ChatPicture> = []
+    let kept: Vec<str> = []
+    let at: u64 = 0
+    for line in text.split("\n") {
+        let said = line.trim()
+        if said.starts_with(IMAGE_PATH) && said.ends_with("]") {
+            let path = said[IMAGE_PATH.len()..said.len() - 1].clone()
+            out.push(ChatPicture { name: std.path.file_name(path) ?? path.clone(), path })
+        } else if at <= end { kept.push(line.clone()) }
+        at += line.len() + 1
+    }
+    if out.is_empty() { (text[..end].clone(), out) } else { (std.text.join(kept, "\n").trim().clone(), out) }
+}
