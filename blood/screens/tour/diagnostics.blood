@@ -49,7 +49,6 @@ pub enum LookIn { Read, Copy, Fold { ix: u64 }, Scroll { what: kit.ScrollIn } }
 pub struct Diagnostics {
     pub at: ui.Id
     pub outs: Vec<Asked> = [.Read]
-    pub bars: kit.Bars = .WhenScrolling
     pub facts: Vec<(str, str)> = []
     /// None until the log was read, or why it can't be. No log is an empty one.
     found: Option<Vec<Hang>> = .None
@@ -92,7 +91,7 @@ pub fn Diagnostics.measured<Msg>(mut d: Diagnostics, w: ui.Scene<Msg>) -> bool {
 
 pub fn draw_diagnostics(mut v: ui.View<LookIn>, key: str, d: Diagnostics, now: base.Moment, t: kit.Theme) {
     v.col(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
-        kit.scroll(mut v, "page", "Diagnostics", d.list, kit.ScrollLook { bars: d.bars, takes_keys: true }, t, { what => LookIn.Scroll { what } }) { mut v, i =>
+        kit.scroll(mut v, "page", "Diagnostics", d.list, kit.ScrollLook { takes_keys: true }, t, { what => LookIn.Scroll { what } }) { mut v, i =>
             v.col_ix(i, ui.Box { w: .Fill, pad: ui.Insets { left: 32.0, right: 32.0, top: if i == 0 { 32.0 } else { 6.0 }, bottom: 6.0 } }) { mut v =>
                 if i == 0 { draw_top_of(mut v, d, t) } else if d.found is .Some(all) { draw_hang(mut v, i - 1, all[i - 1], d.open == .Some(i - 1), now, t) }
             }

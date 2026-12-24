@@ -37,8 +37,6 @@ pub struct Sheets {
     pub at: ui.Id
     /// The window sets it before each message and each layout.
     pub now: base.Moment = base.Moment { ms: 0 }
-    /// The system's setting for scroll bars.
-    pub bars: kit.Bars = .WhenScrolling
     pub outs: Vec<SheetOut> = []
     open: Option<Opened> = .None
     count: u64 = 0
@@ -276,20 +274,17 @@ pub fn Sheets.measured<Msg>(mut s: Sheets, w: ui.Scene<Msg>) -> bool {
     match o.kind {
         .Labels(l) => {
             let l = l.clone()
-            again = l.labels.measured(w) || l.labels.finder.rows.bars != s.bars
-            l.labels.finder.rows.bars = s.bars
+            again = l.labels.measured(w)
             o.kind = .Labels(l)
         }
         .Thread(one) => {
             let one = one.clone()
-            again = one.finder.measured(w) || one.finder.rows.bars != s.bars
-            one.finder.rows.bars = s.bars
+            again = one.finder.measured(w)
             o.kind = .Thread(one)
         }
         .Ticket(l) => {
             let l = l.clone()
-            again = l.finder.measured(w) || l.finder.rows.bars != s.bars
-            l.finder.rows.bars = s.bars
+            again = l.finder.measured(w)
             o.kind = .Ticket(l)
         }
     }

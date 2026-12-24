@@ -38,7 +38,7 @@ priv fn Screen.fill_talk(s: Screen, t: kit.Theme, mut v: ui.View<In>, card: |mut
         if c.is_empty() && c.unread != "" {
             kit.empty_state(mut v, "unread", .Failed, "", "The chat can't be read", c.unread, t) { mut v => kit.button(mut v, "again", "Try Again", kit.ButtonLook { busy: c.opening }, t, .ReadAgain) }
         } else if c.is_empty() { kit.empty_state(mut v, "nothing", if c.opening { .Loading } else { .Empty }, "bubble.left", if c.opening { "Opening the chat" } else { "No messages yet" }, "", t) { _ => } } else {
-            kit.scroll(mut v, "messages", "Chat with ${c.called()}", c.scroll, kit.ScrollLook { bars: s.bars, takes_keys: true }, t, { what => .Scroll { what } }, { mut v, i => s.draw_row(i, t, mut v, { mut v, item => card(mut v, item) }) })
+            kit.scroll(mut v, "messages", "Chat with ${c.called()}", c.scroll, kit.ScrollLook { takes_keys: true }, t, { what => .Scroll { what } }, { mut v, i => s.draw_row(i, t, mut v, { mut v, item => card(mut v, item) }) })
         }
         if !c.scroll.at_end() {
             v.row("jump", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets { right: 14.0, bottom: 10.0 } }) { mut v =>
@@ -330,7 +330,7 @@ priv fn Screen.draw_form(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
                 let on = c.picked.contains(i)
                 v.stack_at("choice", i, ui.Box { w: .Fill }) { mut v =>
                     let look = ui.Style { bg: .Some(t.color(.Card)), hover_bg: .Some(t.color(.CardHover)), border: .Some(t.color(if on { .Amber } else { .HairlineStrong })), border_w: 1.0, radius: kit.RADIUS_MD, pad: ui.Insets.xy(10.0, 7.0) }
-                    v.col("press", ui.Box { w: .Fill, gap: 2.0, style: v.style(look) }) { mut v =>
+                    v.col("press", ui.Box { w: .Fill, min_h: t.touch(), gap: 2.0, justify: .Center, style: v.style(look) }) { mut v =>
                         v.on_click(.Pick { ix: i })
                         v.describe(if on { ui.CHECKED } else { 0u8 }, "${choices[i].label}. ${choices[i].says}")
                         v.row("label", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>

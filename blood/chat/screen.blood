@@ -103,7 +103,12 @@ pub enum In {
     Seen { seen: bool }
     ReadAgain
     Drawn { item: str, what: kit.WebPress }
+    /// Something was done in what stands live under a message: to which item, and what that asked. Whoever draws it takes it before the
+    /// chat does.
+    Live { key: str, ask: str, what: LiveIn }
 }
+
+pub enum LiveIn { Form { what: kit.FormIn }, More, Go, Dismiss }
 
 pub struct Screen {
     pub talks: Vec<Talk>
@@ -121,7 +126,6 @@ pub struct Screen {
     id: ui.Id
     /// The scope around `draw_foot`, when the app has something of its own between the two.
     pub foot: Option<ui.Id> = .None
-    bars: kit.Bars = .WhenScrolling
     sizes: kit.text.Sizes = kit.text.Sizes {}
     outs: Vec<Out> = []
     /// Where the list is in the window.
@@ -208,11 +212,6 @@ pub fn Screen.take(mut s: Screen) -> Vec<Out> {
     std.mem.replace(mut s.outs, [])
 }
 
-pub fn Screen.set_bars(mut s: Screen, bars: kit.Bars) {
-    s.bars = bars
-    s.offers.bars = bars
-}
-
 /// The skills and commands where the agent of the open chat works.
 pub fn Screen.take_skills(mut s: Screen, move skills: Vec<kit.composer.Offer>) { s.offers.take_skills(move skills, mut s.talks[s.now].draft) }
 
@@ -237,6 +236,13 @@ pub fn Screen.set_index(mut s: Screen, move index: kit.text.LinkIndex) {
     s.index = move index
     s.talks[s.now].near = []
     s.talks[s.now].sel = Selection {}
+}
+
+/// Where what `card` draws for that entry stands, while its row is near the view.
+pub fn Screen.room_of(s: Screen, item: str) -> Option<ui.Id> {
+    let c = s.talks[s.now]
+    for n in c.near { if n.drawn is .Some(_) && c.item(n.row.seq).id == item { return .Some(s.list_id().child("rows").child("strip").index(n.row.key()).child("drawn").child("room")) } }
+    .None
 }
 
 pub fn Screen.list_id(s: Screen) -> ui.Id { s.id.child("chat").child("body").child("messages") }
@@ -465,6 +471,7 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
             }
         }
         .Drawn { item, what } => s.outs.push(.Pressed { chat: s.talks[now].key.clone(), item, what })
+        .Live { .. } => {}
         .ReadAgain => {
             s.talks[now].opening = true
             s.outs.push(.Again { chat: s.talks[now].key.clone() })

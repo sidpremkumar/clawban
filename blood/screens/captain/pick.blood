@@ -86,13 +86,6 @@ fn Panel.pick_on(mut s: Panel, k: Known, what: PickIn, mut cmds: ui.Cmds<In>) {
 
 priv fn row_id(list: ui.Id, one: data.Thread) -> ui.Id { list.child("rows").child("strip").child(one.id.text).child("row").child("press") }
 
-/// The system's setting for scroll bars, for the list of threads.
-pub fn Panel.set_bars(mut s: Panel, bars: kit.Bars) {
-    let .Some(p) = std.mem.replace(mut s.picker, .None) else { return }
-    p.rows.bars = bars
-    s.picker = .Some(move p)
-}
-
 fn Panel.sheet_id(s: Panel) -> ui.Id { kit.panel_id(s.over.child("pick")) }
 
 fn draw_picker(mut v: ui.View<In>, p: Picker, now: base.Moment, t: kit.Theme) {

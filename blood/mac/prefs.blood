@@ -59,7 +59,6 @@ fn Mac.open_prefs(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
 /// One as things stand, for Settings or for the steps of Getting Started.
 fn Mac.new_setup(mut a: Mac, at: ui.Id) -> screens.settings.Screen {
     let s = screens.settings.Screen.new(at, PREFS_SLOT, a.theme)
-    s.bars = a.system.bars
     s.around.version = data.BUILD.clone()
     s.around.alerts = a.window.prefs.alerts
     if a.window.prefs.page is .Some((page, revision)) { s.show(page, revision) }
@@ -98,14 +97,12 @@ fn Command.keeps_prefs(it: Command) -> bool {
 
 /// The theme that is picked, also in an open screen.
 fn Mac.dress_prefs(mut a: Mac) {
-    let (theme, bars, still) = (a.theme.clone(), a.system.bars, a.system.less_motion)
+    let (theme, still) = (a.theme.clone(), a.system.less_motion)
     for one in mut a.window.tour.open {
         one.setup.dress(theme)
-        one.bars = bars
         one.still = still
     }
     for s in mut a.window.prefs.open {
-        s.bars = bars
         s.dress(theme)
         s.themes(a.window.prefs.known.clone(), a.system.dark)
     }

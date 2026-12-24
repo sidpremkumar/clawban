@@ -23,7 +23,6 @@ priv fn middle_id() -> ui.Id { under_id().child("middle") }
 /// Before the scene: the sidebar, the board and the chat go to their places in it. The board that shows is `home`'s.
 fn Scenes.join(mut s: Scenes) {
     s.sidebar = SidebarScene.new(screens_id().child("left").child("sidebar"), all_id().child("over").child("above"))
-    s.sidebar.s.bars = s.bars
     s.sidebar.s.beside = screens_id().child("rest").child("top").child("nav").child("beside")
     s.both = Both { shown: .Some(id(1)), ..Both.new() }
     s.put_board(s.board.cols.clone())
@@ -37,13 +36,11 @@ fn Scenes.part(mut s: Scenes) {
     s.both = Both.new()
     s.board = as_set(board_of(s.board.cols.clone()), s.board)
     s.sidebar = SidebarScene.alone()
-    s.sidebar.s.bars = s.bars
 }
 
 /// A board with what the Mac is set to, as another one had it.
 priv fn as_set(move b: board.Board, was: board.Board) -> board.Board {
     b.less_motion = was.less_motion
-    b.bars = was.bars
     b
 }
 

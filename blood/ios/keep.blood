@@ -20,9 +20,25 @@ pub struct Keep {
 }
 
 priv fn name_of(n: u64) -> str { "unsent-$n.json" }
-priv fn number_of(name: str) -> u64 {
-    if !name.starts_with("unsent-") || !name.ends_with(".json") { return 0 }
-    try { std.num.parse_u64(name[7..name.len() - 5])? } catch { std.Malformed { .. } | std.Overflow { .. } => 0 }
+priv fn number_of(name: str, kind: str) -> u64 {
+    if !name.starts_with("$kind-") || !name.ends_with(".json") { return 0 }
+    try { std.num.parse_u64(name[kind.len() + 1..name.len() - 5])? } catch { std.Malformed { .. } | std.Overflow { .. } => 0 }
+}
+
+/// The numbers of the files of that kind, the highest first. None when the folder can't be looked at.
+priv fn numbers(path: str, kind: str) -> Option<Vec<u64>> needs { std.sys.Fs } {
+    let all: Vec<u64> = try { [number_of(e.name, kind) for e in std.sys.Fs.list(path)?] } catch { std.sys.IoError { .. } => return .None }
+    all.retain({ n => n > 0 })
+    all.sort_by({ a, b => b.cmp(a) })
+    .Some(move all)
+}
+
+/// Gives a damaged file a name of its own after those of all others, so it stays and nobody reads it again. If that fails it keeps its
+/// name, and the next start tries again.
+fn Keep.puts_aside(k: Keep, n: u64) needs { std.sys.Fs } {
+    let .Some(all) = numbers(k.path, "damaged") else { return }
+    let next = 1 + (if all.len() > 0 { all[0] } else { 0 })
+    let _ = (try std.sys.Fs.rename("${k.path}/${name_of(n)}", "${k.path}/damaged-$next.json")).is_ok()
 }
 
 /// The words of earlier runs that can be read by now, the newest first, each with its file; none for one that is no text. After one fault in a row those of the last run.
@@ -31,11 +47,8 @@ fn Keep.look(mut k: Keep) -> Vec<(u64, Option<str>)> needs { std.sys.Fs } {
     if k.folder.is_none() { k.folder = try { .Some(files.Folder.open(k.path)?) } catch { files.Failed { .. } => .None } }
     let .Some(f) = k.folder.clone() else { return [] }
     if k.own == 0 {
-        let there: Option<Vec<u64>> = try { .Some([number_of(e.name) for e in std.sys.Fs.list(k.path)?]) } catch { std.sys.IoError { .. } => .None }
-        let .Some(all) = there else { return [] }
+        let .Some(all) = numbers(k.path, "unsent") else { return [] }
         if k.faults == 0 { let _ = (try f.clear_leftovers()).is_ok() }
-        all.retain({ n => n > 0 })
-        all.sort_by({ a, b => b.cmp(a) })
         k.own = 1 + (if all.len() > 0 { all[0] } else { 0 })
         k.left = [all[i] for i in 0..all.len() if i < match k.faults { 0 => all.len(), 1 => 1, _ => 0 }]
     }
@@ -43,7 +56,7 @@ fn Keep.look(mut k: Keep) -> Vec<(u64, Option<str>)> needs { std.sys.Fs } {
     for n in std.mem.take(mut k.left) {
         let read: Option<Option<Vec<u8>>> = try { .Some(f.load(name_of(n), MOST)?) } catch { files.Failed { .. } => .None }
         match read {
-            // What is no text is no words of ours either, and stays where it is.
+            // What is no text is no words of ours either.
             .Some(.Some(bytes)) => found.push((n, try { .Some(std.text.from_utf8_slice(bytes.view_of())?.clone()) } catch { std.Malformed { .. } => .None }))
             .Some(.None) => ()
             .None => later.push(n)

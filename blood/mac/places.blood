@@ -3,8 +3,8 @@ namespace mac
 
 /// Where a link leads. The engine says which board a card or a mission is on.
 @derive(Copy, Eq) enum Goal { Board(base.Id<base.of.Board>), Card(base.Id<base.of.Card>), Mission(base.Id<base.of.Mission>) }
-/// What of the panel it opens there.
-@derive(Copy, Eq) enum Part { Tab(screens.captain.Tab), Agent(base.Id<base.of.Card>) }
+/// What of the panel it opens there. `Turn` is the agent's chat while the agent waits for the user, and else the card's page.
+@derive(Copy, Eq) enum Part { Tab(screens.captain.Tab), Agent(base.Id<base.of.Card>), Turn }
 
 /// The scheme of a build that isn't made to ship, so that it doesn't take the installed app's links.
 priv const DEV: str = "clawban-runelab://"
@@ -85,6 +85,9 @@ fn Window.app_of(w: Window, card: base.Id<base.of.Card>) -> Option<(base.TextId<
 /// Brings an agent up in the app it runs in, and then its finished run is seen. One with nowhere to open shows its card.
 fn Window.show_app(mut w: Window, card: base.Id<base.of.Card>) {
     let .Some((thread, is_news)) = w.app_of(card) else { return w.heads(.Some(.Card(card))) }
+    w.brings_app(card, thread, is_news)
+}
+fn Window.brings_app(mut w: Window, card: base.Id<base.of.Card>, thread: base.TextId<base.of.Thread>, is_news: bool) {
     if is_news { w.act(.Card(.MarkRead { card: .Some(card) })) }
     w.show_thread(thread)
 }
@@ -120,6 +123,7 @@ fn Window.heads(mut w: Window, to: Option<Goal>, part: Option<Part> = .None, mis
     w.led.went = true
     w.missions.goal = mission
     w.cards.find = .None
+    w.cards.only_points = false
     w.card.next = .None
 }
 
@@ -141,6 +145,12 @@ fn Window.leads_to(mut w: Window, page: data.CardPage) {
     w.goal = .Some(.Board(page.card.board_id))
     // One to an agent's chat ends there, and any other opens the card.
     if w.part is .Some(.Agent(_)) && page.row.can_chat { return }
+    if w.part is .Some(.Turn) && wants_words(page.row) {
+        w.part = .Some(.Agent(page.card.id))
+        w.cards.find = .Some(page.card.id)
+        w.cards.only_points = true
+        return
+    }
     w.part = .None
     w.cards.find = .Some(page.card.id)
     w.card.next = .Some(page.card.id)
@@ -152,12 +162,6 @@ fn Window.leads_on(mut w: Window, read: data.Read, board: base.Id<base.of.Board>
 }
 /// The word about a link to what isn't there.
 fn gone_place() -> kit.Toast { kit.Toast { mood: .Info, title: "That is gone.", key: "link" } }
-
-/// The same for a place that a notification has. One about a coordinator's chat or the inbox opens the panel there.
-fn Window.go(mut w: Window, to: Opens) {
-    let goal: Option<Goal> = match to { Opens { at: .Some(.Board(id) | .Inbox(id)), .. } | Opens { board: .Some(id), .. } => .Some(.Board(id)), Opens { at: .Some(.Card(id)), .. } => .Some(.Card(id)), _ => .None }
-    w.heads(goal, match to.at { .Some(.Inbox(_)) => .Some(.Tab(.Inbox)), .Some(.Thread(_)) => .Some(.Tab(.Chat)), _ => .None })
-}
 
 /// After each message. Goes where a link leads once that is known, and stays where it is when that is gone, with a word about it. Then the
 /// place on show is the one that Back comes back to.
@@ -171,13 +175,14 @@ fn Window.arrive(mut w: Window) -> Option<kit.Toast> {
         if w.has(id) {
             w.side.on = .Board(id)
             w.panel_comes(.Some(id))
-            match std.mem.replace(mut w.part, .None) { .Some(.Tab(tab)) => w.panel.open(tab), .Some(.Agent(card)) => w.panel.open_agent(card), .None => {} }
+            match std.mem.replace(mut w.part, .None) { .Some(.Tab(tab)) => w.panel.open(tab), .Some(.Agent(card)) => w.panel.open_agent(card), .Some(.Turn) | .None => {} }
             if std.mem.replace(mut w.card.next, .None) is .Some(card) { w.open_card(card) }
         } else {
             w.heads(.None)
             says = .Some(gone_place())
         }
     }
+    w.leaves_landing()
     if w.stands() is .Some(place) { w.been.visit(place) }
     // From Diagnostics it goes to where the user was.
     w.side.can_back = w.been.can_back() || w.diagnosing.is_open()
