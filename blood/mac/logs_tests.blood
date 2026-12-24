@@ -18,7 +18,7 @@ priv fn written(folder: files.Folder, silences: Vec<u64>, closes_first: bool, is
     if closes_first { times.close() }
     provide { Silences(left, is_seen) } {
         scope {
-            let one = fork { keep_logs(folder, "lab 0.1 (7)", times) }
+            let one = fork { keep_logs(.Some(folder.clone()), "lab 0.1 (7)", times) }
             for n in 0..silences.len() {
                 let _ = times.send((Timing { what: .Switch, ns: 34_120_000, cards: n }, 0))
                 // Closed only once the last was looked at.
@@ -31,6 +31,19 @@ priv fn written(folder: files.Folder, silences: Vec<u64>, closes_first: bool, is
             times.close()
             std.tasks.Task.join_ok(move one)
         }
+    }
+}
+
+test "without a folder for the logs nothing is kept, and nothing piles up" {
+    provide { std.sys.Host } {
+        let left: Shared<std.sync.Mutex<Vec<u64>>> = Shared.new_mutex<Vec<u64>>([])
+        defer Shared.release_mutex<Vec<u64>>(move left)
+        let times = std.sync.Channel.unbounded<(Timing, u64)>()
+        defer times.release()
+        provide { Silences(left, true) } { keep_logs(.None, "lab 0.1 (7)", times) }
+        assert times.is_closed()
+        // The app closes it once more when it quits.
+        times.close()
     }
 }
 
@@ -114,7 +127,7 @@ test "a switch is timed from the end of the wait to its frame, a drag as one, an
     r.a.window.panel.left.open = !r.a.window.panel.left.open
     shell.App.shown(mut r.a, Win.Main, 620 * ms)
     assert lines(mut r.a).starts_with("panel.")
-    // Whose chat the panel shows, and the crew's page in its place.
+    // Whose chat the panel shows, and the Shipping Yard.
     r.a.window.timings.look(r.a.window.on_show(), 700 * ms)
     r.a.window.panel.left.agent_card = .Some(number(3))
     shell.App.shown(mut r.a, Win.Main, 710 * ms)
