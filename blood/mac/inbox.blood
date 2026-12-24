@@ -67,7 +67,7 @@ fn Window.heed_inbox(mut w: Window) -> str {
             .Show(.Chat(id)) => w.heads(.Some(.Card(id)), .Some(.Agent(id)))
             .Show(.App { .. }) => later = "Opening the agent's app"
             // An agent named the page, so nothing but a web address counts, not even a place in Clawban.
-            .Show(.Page { url }) => if base.is_web(url) { w.press_link(url) }
+            .Show(.Page { url }) => w.open_web(url)
             .Show(.Link { url }) => { let _ = w.follow(url) }
             .Say { text } => w.chats.asks.push(.Say { text: text.clone() })
             .Copy { text } => w.chats.asks.push(.Copy { text: text.clone() })

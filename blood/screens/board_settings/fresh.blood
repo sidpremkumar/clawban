@@ -111,13 +111,14 @@ fn Fresh.wrong(f: Fresh, d: Draft) -> str {
 }
 
 /// The one command that makes it. `instructions` are its captain's. For a day without any, those of the settings hold.
-fn Fresh.command(f: Fresh, d: Draft, instructions: str) -> data.Command {
+fn Fresh.command(f: Fresh, d: Draft, instructions: str, settings: data.Settings) -> data.Command {
     let name = d.name.value.trim().clone()
     let edits: Vec<data.BoardEdit> = []
     // A day's board has a symbol and an icon by itself, so only what the user has otherwise is said.
     if !(f.kind is .Day) || d.symbol != d.was.symbol { edits.push(.Symbol(d.symbol.clone())) }
     if d.icon_edit() is .Some(edit) { edits.push(edit) } else if f.kind is .Day { edits.push(.Icon(.None)) }
     if d.is_review { edits.push(.Review(true)) }
+    for edit in d.agents.edits(d.was, settings) { edits.push(edit.clone()) }
     if instructions.trim() != "" { edits.push(.CaptainInstructions(.Some(instructions.clone()))) }
     match f.kind {
         .Chores => {

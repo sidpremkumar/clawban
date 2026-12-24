@@ -381,6 +381,19 @@ pub const INSTRUCTIONS: u32 = 28
     Together(Vec<MissionCommand>)
 }
 
+/// The mission it is about. One that isn't there yet has no id, and `Together` may be about several.
+pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mission>> {
+    match what {
+        .Propose { .. } | .ShowLive { .. } | .Together(_) => .None
+        .Plan { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Answer { mission, .. } => .Some(mission)
+        .Continue { mission, .. } | .ResolveAmendment { mission, .. } | .Rerun { mission } | .FinishAnyway { mission } => .Some(mission)
+        .Cancel { mission, .. } | .SyncToLinear { mission, .. } | .Edit { mission, .. } | .Ask { mission, .. } => .Some(mission)
+        .Submit { mission, .. } | .RequestReview { mission } | .Review { mission, .. } | .Prove { mission, .. } => .Some(mission)
+        .Amend { mission, .. } | .Escaped { mission, .. } | .RequestChecks { mission, .. } | .Check { mission, .. } => .Some(mission)
+        .Cards { mission, .. } => .Some(mission)
+    }
+}
+
 /// A stage as a plan may bring it. Its card, proof, times and Continue are the rules' to set, so there is no room for them.
 @derive(std.Json, Eq) pub struct StageDraft {
     pub id: base.Id<base.of.Stage>, pub title: str, pub brief: str, pub deps: Option<Vec<base.Id<base.of.Stage>>> = .None
