@@ -1,0 +1,166 @@
+/// Settings in a sheet over the window. What the user does there goes to the engine, and its answer goes back to the screen that asked. The
+/// theme that is picked there is the window's, and the menu bar offers the same ones.
+namespace mac
+
+/// The slots of its boxes, and how many it may have. The chats' begin at 1, and there are never that many.
+const PREFS_SLOT: u32 = 1_000
+const PREFS_SLOTS: u32 = 100
+
+/// Which of its boxes that slot is, if it is one of them.
+fn prefs_box(slot: u32) -> Option<u64> { if slot >= PREFS_SLOT && slot < PREFS_SLOT + PREFS_SLOTS { .Some((slot - PREFS_SLOT).to_u64()) } else { .None } }
+priv const LINEAR_KEYS: str = "https://linear.app/settings/account/security"
+priv const PREFS_WIDE: f32 = 760.0
+priv const PREFS_HIGH: f32 = 620.0
+
+/// What a command from there is for.
+@derive(Eq) enum PrefFor { Setting(str), Job(screens.settings.Job), Today }
+
+struct Prefs {
+    /// The screen while it is open: one, or none.
+    open: Vec<screens.settings.Screen> = []
+    /// How often it was opened. An answer for an earlier time is said over the window.
+    turn: u64 = 0
+    asked: Vec<(u64, u64, PrefFor)> = []
+    /// As the engine has them. Before that there is nothing to open.
+    page: Option<(data.SettingsPage, u64)> = .None
+    known: screens.theme.Known = screens.theme.Known {}
+    /// It is to open, at this section or with "" where it opens by itself.
+    to: Option<str> = .None
+}
+
+fn Prefs.is_open(p: Prefs) -> bool { !p.open.is_empty() }
+
+fn section_for(service: data.Service) -> str { match service { .T3 => "t3", .Rex => "rex", .Linear => "linear", .Grafana => "grafana" } }
+
+/// Where its view is, for what goes by ids.
+priv fn prefs_at() -> ui.Id { ui.key("mac").child("settings").child("sheet").child("place").child("raised").child("panel").child("all") }
+
+fn Mac.open_prefs(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
+    let .Some(section) = std.mem.replace(mut a.window.prefs.to, .None) else { return }
+    let .Some((page, revision)) = a.window.prefs.page else { return a.show(kit.Toast { mood: .Info, title: "Your settings aren't read yet.", key: "later" }, mut cmds) }
+    if !a.window.prefs.is_open() {
+        let s = screens.settings.Screen.new(prefs_at(), PREFS_SLOT, a.theme)
+        s.bars = a.system.bars
+        s.around.version = data.BUILD.clone()
+        s.show(page, revision)
+        s.themes(a.window.prefs.known.clone(), a.system.dark)
+        a.window.chats.models.tell(mut s)
+        s.show_before(a.window.before)
+        cmds.focus(s.search_id())
+        a.window.prefs.open.push(move s)
+        a.window.prefs.turn += 1
+    }
+    if section != "" { a.ask_prefs(mut cmds) { mut s, mut asked => s.on(.Jump { section: section.clone() }, mut asked) } }
+}
+
+/// Lets the screen do something, if it is open, and passes on what it wants of the keyboard and the clock.
+fn Mac.ask_prefs(mut a: Mac, mut cmds: ui.Cmds<Msg>, act: |mut screens.settings.Screen, mut ui.Cmds<screens.settings.In>|) {
+    let asked = ui.Cmds.new<screens.settings.In>()
+    for s in mut a.window.prefs.open { act(mut s, mut asked) }
+    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Prefs { what: move what } })) })
+}
+
+/// Settings make way for whatever comes instead of them. What is typed there is saved, and a key in its field is gone.
+fn Mac.leave_prefs(mut a: Mac, mut cmds: ui.Cmds<Msg>) { a.ask_prefs(mut cmds) { mut s, mut _asked => s.close() } }
+
+/// Whether Settings stay when that is picked in the menu bar: it can be seen beside them, or they are what it opens.
+fn Command.keeps_prefs(it: Command) -> bool {
+    match it {
+        .Settings | .TextBigger | .TextSmaller | .TextActual | .Theme { .. } | .Look { .. } | .ToggleSidebar | .SyncLinear | .CheckForUpdates | .InstallUpdate | .SwitchUpdateTrack => true
+        .NewBoard | .NewTask | .ImportSession | .NewCard | .ImportLinearIssue | .Back | .Forward | .ToggleBridge | .ToggleShippingYard | .FindAgent | .BoardSettings | .GettingStarted | .Diagnostics => false
+    }
+}
+
+/// The theme that is picked, also in an open screen.
+fn Mac.dress_prefs(mut a: Mac) {
+    for s in mut a.window.prefs.open {
+        s.bars = a.system.bars
+        s.dress(a.theme)
+        s.themes(a.window.prefs.known.clone(), a.system.dark)
+    }
+}
+
+fn Window.takes_settings(mut w: Window, page: data.SettingsPage, revision: u64) {
+    w.prefs.page = .Some((page.clone(), revision))
+    for s in mut w.prefs.open { s.show(page, revision) }
+}
+
+/// How a command ended. True when nobody else says anything about it.
+fn Window.prefs_went(mut w: Window, n: u64, how: Ended) -> bool {
+    let at = w.prefs.asked.view_of().find_index({ one => one.0 == n })
+    let .Some(i) = at else { return false }
+    let .Some((_, turn, what)) = w.prefs.asked.try_remove(i) else { return false }
+    let is_done = how is .Did(_)
+    // What Claude found is no sentence.
+    if turn != w.prefs.turn || !w.prefs.is_open() { return what is .Job(.Find) && is_done }
+    for s in mut w.prefs.open {
+        match what {
+            .Setting(key) => s.answered(key, how.why())
+            .Job(job) => s.told(job, if how is .Did(answer) { std.text.join(answer.notes, " ") } else { how.why() }, !is_done)
+            .Today => {
+                s.around.building = false
+                s.around.built = how.why()
+            }
+        }
+    }
+    // The window goes to the new board and says what there is to say of it.
+    !(what is .Today && is_done)
+}
+
+/// Does what the screen gave out. Whatever the app can't do yet is named.
+fn Window.heed_prefs(mut w: Window) -> str {
+    let (later, outs): (str, Vec<screens.settings.Out>) = ("", [])
+    for s in mut w.prefs.open { outs.append_move(std.mem.replace(mut s.outs, [])) }
+    for out in outs {
+        match out {
+            .Do(command) => {
+                w.act(command.clone())
+                let what: Option<PrefFor> = if command is .App(.Set { key, .. }) { .Some(.Setting(key.clone())) } else if command is .Board(.DueToday { .. }) { .Some(.Today) } else if screens.settings.Job.of(command) is .Some(job) { .Some(.Job(job.clone())) } else { .None }
+                if what is .Some(.Today) { for s in mut w.prefs.open { s.around.building = true } }
+                if move what is .Some(one) { w.prefs.asked.push((w.count, w.prefs.turn, move one)) }
+            }
+            .Box { slot, order } => w.chats.asks.push(.Box { win: .Main, slot, order: order.clone() })
+            .Copy { text } => w.chats.asks.push(.Copy { text: text.clone() })
+            .Close => {
+                w.prefs.open.clear()
+                // New Session is there again, with the keyboard where it was opened.
+                if !w.making.shows_form() { for s in mut w.making.session { s.on(.Focus, mut ui.Cmds.new<screens.session.In>()) } }
+            }
+            .Wish(.PickRepo) => w.ask_folder(.Settings)
+            .Wish(.LinearKeys) => w.open_web(LINEAR_KEYS)
+            .Wish(.AskAlerts | .OpenAlerts | .TestAlert) => later = "Setting up notifications"
+            .Wish(.CheckUpdates | .Restart | .LookByItself(_) | .InstallByItself(_)) => later = "Updating"
+            .Wish(.Tour) => later = "Getting Started"
+            .Wish(.CheckFiles) => later = "Checking Clawban's files"
+        }
+    }
+    later
+}
+
+fn draw_prefs(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    for s in w.prefs.open {
+        v.scope("settings", { move what: screens.settings.In => Msg.Prefs { what: move what } }) { mut v =>
+            kit.plain_sheet(mut v, "sheet", kit.SheetLook { title: "Settings", w: t.scaled(PREFS_WIDE), h: t.scaled(PREFS_HIGH) }, t, .Close) { mut v => screens.settings.draw(mut v, "all", s, t) }
+            screens.settings.draw_over(mut v, "above", s, t)
+        }
+    }
+}
+
+/// The themes in the menu bar, which has no room for those that the user made.
+priv fn offered(w: Window) -> Vec<screens.theme.Offer> { [one.clone() for one in screens.theme.offers(w.cards.look.theme, w.prefs.known) if one.group is .Clawban | .T3] }
+
+fn Window.set_themes(w: Window, mut m: MenuState) {
+    let (all, picked) = (offered(w), w.cards.look.theme.clone())
+    m.themes = [one.name.clone() for one in all]
+    // One that isn't in the menu has no tick there.
+    m.theme = if picked == screens.theme.SYNC { .None } else { .Some(all.view_of().find_index({ one => one.is_on }) ?? all.len()) }
+    m.mode = w.cards.look.mode
+    m.has_both_looks = screens.theme.has_looks(picked, w.prefs.known)
+}
+
+/// From the menu bar; `.None` follows T3 Code.
+fn Window.pick_theme(mut w: Window, at: Option<u64>) {
+    let all = offered(w)
+    let id = if at is .Some(i) { if i >= all.len() { return }; all[i].id.clone() } else { screens.theme.SYNC.clone() }
+    w.act(.App(.Set { key: "appearance.theme", value: std.json.encode<str>(id) }))
+}

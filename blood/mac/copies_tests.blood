@@ -79,11 +79,13 @@ priv fn copied_by(all: files.Folder, needs_all: Vec<FileNeed>, count: u64) -> Ve
     let (asks, came) = (std.sync.Channel.unbounded<FileNeed>(), std.sync.Channel.unbounded<Came>())
     defer asks.release()
     defer came.release()
+    let going = Shared.new_mutex<UnderWay>(UnderWay {})
+    defer Shared.release_mutex<UnderWay>(move going)
     for one in needs_all { let _ = asks.send(one.clone()) }
     let out: Vec<str> = []
     provide { InFolder(.Some(all.clone())) } {
         scope {
-            let thread = fork { copy_files(asks, came) }
+            let thread = fork { copy_files(asks, going, came) }
             for _ in 0..count { if came.recv_timeout(10_000_000_000).ok() is .Some(.Copied { how, .. }) { out.push(match how { .Ok(it) => it.path.clone(), .Err(why) => why.clone() }) } }
             asks.close()
             std.tasks.Task.join_ok(move thread)
@@ -144,7 +146,7 @@ priv layer Lasting(dir: str): std.sys.Process needs { std.sys.Process, std.sys.F
 }
 
 /// Quits while the thread stands at the file: whether the program ended before the disk answered, and what lies beside the copy then.
-priv fn quits_at(l: Link, dir: str, what: str, asks: std.sync.Channel<FileNeed>, came: std.sync.Channel<Came>) -> (bool, Vec<str>) needs { std.sys.Host, std.tasks.Tasks, shell.Room, shell.Waker } fails { files.Failed } {
+priv fn quits_at(l: Link, dir: str, what: str, asks: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>, came: std.sync.Channel<Came>) -> (bool, Vec<str>) needs { std.sys.Host, std.tasks.Tasks, shell.Room, shell.Waker } fails { files.Failed } {
     let all = files.Folder.open("$dir/attachments")?
     let state = Shared.new_mutex<Far>(Far { held: 1 })
     defer Shared.release_mutex<Far>(move state)
@@ -152,7 +154,7 @@ priv fn quits_at(l: Link, dir: str, what: str, asks: std.sync.Channel<FileNeed>,
     defer times.release()
     let (is_over, left): (bool, Vec<str>) = (false, [])
     scope {
-        let copying = fork { provide { Still(dir, what) } { provide { InFolder(.Some(all.clone())) } { copy_files(asks, came) } } }
+        let copying = fork { provide { Still(dir, what) } { provide { InFolder(.Some(all.clone())) } { copy_files(asks, going, came) } } }
         l.file(.Copy { id: 1, path: "$dir/plan.mov" })
         for _ in 0..10_000 { if is_there("$dir/stands") { break }; moment() }
         provide { FarEngine(state), Lasting(dir) } { end_all(l, times) }
@@ -173,8 +175,59 @@ test "the app quits though the disk doesn't answer for a file that is copied, an
             std.sys.write_text(dir.join("plan.mov")?, "0123456789".repeat(150_000))?
             let l = Link.new()
             defer l.release()
-            std.test.assert_eq(what, quits_at(l, std.sys.Fs.resolve(dir.path())?, what, l.copies, l.came)?, (true, left.clone()))
+            std.test.assert_eq(what, quits_at(l, std.sys.Fs.resolve(dir.path())?, what, l.copies, l.going, l.came)?, (true, left.clone()))
         }
+    }
+}
+
+/// A disk with this much left, however much is written.
+priv layer HasFree(all: files.Folder, free: u64): Copies needs { Copies, std.sys.Fs, std.sys.Random } {
+    fn take(id: u64, path: str, asks: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>) -> Copied fails { data.Refused } { copy_file(.Some(all.clone()), id, path, { _ => free }, asks, going)? }
+    ..
+}
+
+priv fn hear_copied(l: Link, count: u64, mut out: Vec<(u64, str)>) {
+    for _ in 0..count { if next(l) is .Some(.Copied { id, how }) { out.push((id, match how { .Ok(_) => "copied", .Err(why) => why.clone() })) } }
+}
+
+/// Copies beside one that stands: how each went, in the order in which they ended. The disk has room for it and four bytes more.
+priv fn beside_one(l: Link, dir: str, asks: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>, came: std.sync.Channel<Came>) -> Vec<(u64, str)> needs { std.sys.Host, std.tasks.Tasks, shell.Room, shell.Waker } fails { files.Failed } {
+    let all = files.Folder.open("$dir/attachments")?
+    let out: Vec<(u64, str)> = []
+    provide { Still(dir, "read") } { provide { InFolder(.Some(all.clone())) } { provide { HasFree(all.clone(), LEAST_FREE + 1_500_004) } {
+        scope {
+            let copying = fork { copy_two(asks, going, came) }
+            l.file(.Copy { id: 1, path: "$dir/plan.mov" })
+            for _ in 0..10_000 { if is_there("$dir/stands") { break }; moment() }
+            l.file(.Stop { id: 2 })
+            for (id, name) in [(2u64, "four"), (3, "four"), (4, "five")] { l.file(.Copy { id, path: "$dir/$name" }) }
+            hear_copied(l, 2, mut out)
+            // The user takes the first one out too, and then the disk answers.
+            l.file(.Stop { id: 1 })
+            put("$dir/go")
+            hear_copied(l, 1, mut out)
+            l.file(.Copy { id: 5, path: "$dir/five" })
+            hear_copied(l, 1, mut out)
+            l.close()
+            std.tasks.Task.join_ok(move copying)
+        }
+    } } }
+    out
+}
+
+test "a file that the disk doesn't bring holds up no other, counts for the room that is left, and can be taken out" {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        std.sys.write_text(dir.join("plan.mov")?, "0123456789".repeat(150_000))?
+        std.sys.write_text(dir.join("four")?, "1234")?
+        std.sys.write_text(dir.join("five")?, "12345")?
+        let l = Link.new()
+        defer l.release()
+        let went = beside_one(l, std.sys.Fs.resolve(dir.path())?, l.copies, l.going, l.came)?
+        assert went == [(3, "copied"), (4, "The disk has less than 2 GB left with this file."), (1, "It was taken out."), (5, "copied")]
+        assert std.sys.Fs.list(dir.join("attachments")?)?.len() == 2
+        assert Shared.with_mutex(l.going) { mut g => g.stopped.is_empty() && g.coming == 0 }
     }
 }
 
