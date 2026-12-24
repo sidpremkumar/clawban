@@ -164,30 +164,53 @@ priv fn draw_split_stages(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
 priv fn draw_xray_bar(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     kit.rule(mut v, "xray_rule", t, .ToolbarBorder)
     let style = v.style(ui.Style { bg: .Some(t.color(.Toolbar)), pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_SM) })
-    v.row("xray", ui.Box { w: .Fill, min_h: t.scaled(32.0), align: .Center, gap: kit.SPACE_MD, style }) { mut v =>
-        if s.web.xray is .Some(m) {
-            kit.badge(mut v, "mode", "Option X-Ray", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Blue)) }, t)
-            kit.badge(mut v, "sel", m.hit.selector, kit.BadgeLook { as_: .Mono }, t)
-            v.text("arrow", "->", t.words(mut v, .Mono, .TextDim))
-            if m.request is .Some(req) {
-                let status_tint = if req.status >= 200 && req.status < 300 { t.shade(.Green) } else if req.status >= 400 || !req.error.is_empty() { t.shade(.Red) } else { t.shade(.Amber) }
-                v.text("req", req.summary(), t.strong(mut v, .Mono, .Text))
-                kit.badge(mut v, "transport", req.transport, kit.BadgeLook { as_: .Pill, tint: .Some(status_tint) }, t)
+    v.col("xray_wrap", ui.Box { w: .Fill, gap: kit.SPACE_XS, style }) { mut v =>
+        v.row("xray", ui.Box { w: .Fill, min_h: t.scaled(32.0), align: .Center, gap: kit.SPACE_MD }) { mut v =>
+            if s.web.xray is .Some(m) {
+                kit.badge(mut v, "mode", "Option X-Ray", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Blue)) }, t)
+                kit.badge(mut v, "sel", m.hit.selector, kit.BadgeLook { as_: .Mono }, t)
+                v.text("arrow", "->", t.words(mut v, .Mono, .TextDim))
+                if m.request is .Some(req) {
+                    let status_tint = if req.status >= 200 && req.status < 300 { t.shade(.Green) } else if req.status >= 400 || !req.error.is_empty() { t.shade(.Red) } else { t.shade(.Amber) }
+                    v.text("req", req.summary(), t.strong(mut v, .Mono, .Text))
+                    kit.badge(mut v, "transport", req.transport, kit.BadgeLook { as_: .Pill, tint: .Some(status_tint) }, t)
+                    if !m.spans.is_empty() {
+                        let tid = workshop.parse_trace_id(req.traceparent)
+                        if !tid.is_empty() { kit.badge(mut v, "trace_id", "trace:${base.first_chars(tid, 8)}", kit.BadgeLook { as_: .Mono, tint: .Some(t.shade(.Purple)) }, t) }
+                    }
+                } else {
+                    v.text("unlinked", "No HTTP request linked yet", t.words(mut v, .Meta, .TextDim))
+                }
+            } else if s.web.xray_suppressed {
+                kit.badge(mut v, "paused", "Option Paused", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Amber)) }, t)
+                v.text("suppressed", "Option X-Ray paused while typing in an editable input", t.words(mut v, .Meta, .TextDim))
             } else {
-                v.text("unlinked", "No HTTP request linked yet", t.words(mut v, .Meta, .TextDim))
+                kit.badge(mut v, "idle", "Option X-Ray", kit.BadgeLook { as_: .Pill }, t)
+                v.text("hint", "Hold Option over any element to inspect its HTTP request", t.words(mut v, .Meta, .TextDim))
             }
-        } else if s.web.xray_suppressed {
-            kit.badge(mut v, "paused", "Option Paused", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Amber)) }, t)
-            v.text("suppressed", "Option X-Ray paused while typing in an editable input", t.words(mut v, .Meta, .TextDim))
-        } else {
-            kit.badge(mut v, "idle", "Option X-Ray", kit.BadgeLook { as_: .Pill }, t)
-            v.text("hint", "Hold Option over any element to inspect its HTTP request", t.words(mut v, .Meta, .TextDim))
+            v.space()
+            let n = std.num.max(s.web.ring.len(), s.web.flows.len())
+            kit.badge(mut v, "count", if n == 1 { "1 request" } else { "$n requests" }, kit.BadgeLook { as_: .Mono }, t)
+            if s.web.xray is .None && s.web.ring.latest() is .Some(last) {
+                v.text("latest", last.summary(), t.words(mut v, .Mono, .TextFaint))
+            }
         }
-        v.space()
-        let n = std.num.max(s.web.ring.len(), s.web.flows.len())
-        kit.badge(mut v, "count", if n == 1 { "1 request" } else { "$n requests" }, kit.BadgeLook { as_: .Mono }, t)
-        if s.web.xray is .None && s.web.ring.latest() is .Some(last) {
-            v.text("latest", last.summary(), t.words(mut v, .Mono, .TextFaint))
+        // Progressive OTel span waterfall -> normalized SQL -> file:line (omitted on non-OTel Worlds: zero dead UI).
+        if s.web.xray is .Some(m) && !m.spans.is_empty() {
+            let (sql_text, file_text): (str, str) = ("", "")
+            for sp in m.spans {
+                if sql_text.is_empty() && !sp.normalized_sql.is_empty() { sql_text = sp.normalized_sql.clone() }
+                if file_text.is_empty() && !sp.file_line.is_empty() { file_text = sp.file_line.clone() }
+            }
+            v.row("xray_otel", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
+                kit.badge(mut v, "otel_tag", "Local OTel", kit.BadgeLook { as_: .Chip, tint: .Some(t.shade(.Purple)), icon: "waveform.path.ecg" }, t)
+                for i in 0..std.num.min(m.spans.len(), 3u64) {
+                    if i > 0 { v.text("sp_arr_$i", "->", t.words(mut v, .Mono, .TextDim)) }
+                    kit.badge(mut v, "sp_$i", m.spans[i].short_label(), kit.BadgeLook { as_: .Mono, tint: .Some(t.shade(.Cyan)) }, t)
+                }
+                if !sql_text.is_empty() { v.text("sql_arr", "->", t.words(mut v, .Mono, .TextDim)); v.text("xray_sql", sql_text, t.strong(mut v, .Mono, .Green)) }
+                if !file_text.is_empty() { v.text("file_arr", "->", t.words(mut v, .Mono, .TextDim)); kit.badge(mut v, "xray_file", file_text, kit.BadgeLook { as_: .Mono, tint: .Some(t.shade(.Blue)) }, t) }
+            }
         }
     }
 }

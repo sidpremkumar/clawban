@@ -107,6 +107,7 @@ priv struct WireNet {
     duration_ms: f64 = 0.0
     click_selector: str = ""
     error: str = ""
+    traceparent: str = ""
     selectors: Vec<str> = []
     start_ms: f64 = 0.0
     coverage: str = "covered"
@@ -138,7 +139,7 @@ pub fn parse_net_payload(raw: str) -> Option<SurfaceEvent> {
         let status = std.num.min(msg.status, 9999).to_u32()
         return .Some(.Request(RequestRecord {
             id: msg.id, transport: msg.transport, method: msg.method, url: msg.url
-            status, duration_ms: msg.duration_ms, click_selector: msg.click_selector, error: msg.error
+            status, duration_ms: msg.duration_ms, click_selector: msg.click_selector, error: msg.error, traceparent: msg.traceparent
         }))
     }
     if msg.kind == "attr" && msg.id > 0 && !msg.selectors.is_empty() {

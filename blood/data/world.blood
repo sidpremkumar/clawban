@@ -70,6 +70,16 @@ pub struct ProxyFlow {
     pub duration_ms: f64 = 0.0
     pub state: str = "done"
     pub detail: str = ""
+    pub traceparent: str = ""
+}
+
+/// Compact, pre-redacted local OTel span summary (D2/D8/D9: 0 raw span payloads, 0 raw SQL literals).
+@derive(std.Json, Eq)
+pub struct TraceSpan {
+    pub trace_id: str, pub span_id: str, pub parent_span_id: str = ""
+    pub name: str, pub method: str = "", pub route: str = "", pub status: u16 = 0
+    pub duration_ms: f64 = 0.0, pub normalized_sql: str = "", pub table: str = ""
+    pub file_line: str = "", pub symbol: str = ""
 }
 
 /// Snapshot of a single world reported by `clawban-workshop` to `clawban-engine` and read by the Mac UI.
@@ -93,9 +103,8 @@ pub struct WorldSummary {
     pub error: str = ""
     pub logs: Vec<WorldLogLine> = []
     pub pending_approval: Option<WorldApproval> = .None
-    pub proxy_requests: u64 = 0
-    pub proxy_rejected: u64 = 0
-    pub proxy_flows: Vec<ProxyFlow> = []
+    pub proxy_requests: u64 = 0, pub proxy_rejected: u64 = 0, pub proxy_flows: Vec<ProxyFlow> = []
+    pub otel_port: u16 = 0, pub otel_rejected: u64 = 0, pub otel_spans: Vec<TraceSpan> = []
 }
 
 /// Supervision health of the 4th program `clawban-workshop`.

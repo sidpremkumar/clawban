@@ -22,9 +22,12 @@ import http.cookies
 import http.server
 import json
 import os
+import secrets
 import signal
 import struct
+import time
 import urllib.parse
+import urllib.request
 
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 SEQUENCE_TOKEN_GUARD = False
@@ -315,6 +318,79 @@ class DemoHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _parse_traceparent(self):
+        tp = (self.headers.get("traceparent") or "").strip()
+        parts = tp.split("-")
+        if len(parts) == 4 and parts[0] == "00" and len(parts[1]) == 32 and len(parts[2]) == 16:
+            return parts[1].lower(), parts[2].lower()
+        return "", ""
+
+    def _emit_otel(self, method, route, status, func_name, lineno, sql_stmt, table, t0_ns):
+        if os.environ.get("OTEL_TRACES_EXPORTER", "").strip().lower() != "otlp":
+            return
+        endpoint = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip().rstrip("/")
+        if not endpoint:
+            return
+        trace_id, parent_id = self._parse_traceparent()
+        if not trace_id:
+            return
+        req_span = secrets.token_hex(8)
+        sql_span = secrets.token_hex(8)
+        t1_ns = max(time.time_ns(), t0_ns + 1_200_000)
+        sql_t0 = t0_ns + 300_000
+        sql_t1 = max(t1_ns - 200_000, sql_t0 + 400_000)
+        spans = [
+            {
+                "traceId": trace_id,
+                "spanId": req_span,
+                "parentSpanId": parent_id,
+                "name": f"{method} {route}",
+                "startTimeUnixNano": str(t0_ns),
+                "endTimeUnixNano": str(t1_ns),
+                "attributes": [
+                    {"key": "http.method", "value": {"stringValue": method}},
+                    {"key": "http.route", "value": {"stringValue": route}},
+                    {"key": "http.status_code", "value": {"intValue": str(status)}},
+                    {"key": "code.filepath", "value": {"stringValue": "fixtures/workshop-demo/server.py"}},
+                    {"key": "code.lineno", "value": {"intValue": str(lineno)}},
+                    {"key": "code.function", "value": {"stringValue": func_name}},
+                ],
+            }
+        ]
+        if sql_stmt:
+            spans.append(
+                {
+                    "traceId": trace_id,
+                    "spanId": sql_span,
+                    "parentSpanId": req_span,
+                    "name": f"SQL {table}",
+                    "startTimeUnixNano": str(sql_t0),
+                    "endTimeUnixNano": str(sql_t1),
+                    "attributes": [
+                        {"key": "db.system", "value": {"stringValue": "sqlite"}},
+                        {"key": "db.sql.table", "value": {"stringValue": table}},
+                        {"key": "db.statement", "value": {"stringValue": sql_stmt}},
+                        {"key": "code.filepath", "value": {"stringValue": "fixtures/workshop-demo/server.py"}},
+                        {"key": "code.lineno", "value": {"intValue": str(lineno)}},
+                        {"key": "code.function", "value": {"stringValue": func_name}},
+                    ],
+                }
+            )
+        headers = {"Content-Type": "application/json"}
+        raw_hdrs = os.environ.get("OTEL_EXPORTER_OTLP_HEADERS", "")
+        for part in raw_hdrs.split(","):
+            if "=" in part:
+                k, v = part.split("=", 1)
+                if k.strip():
+                    headers[k.strip()] = v.strip()
+        payload = json.dumps({"resourceSpans": [{"scopeSpans": [{"spans": spans}]}]}).encode("utf-8")
+        req = urllib.request.Request(f"{endpoint}/v1/traces", data=payload, headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=1.5):
+                pass
+        except Exception:
+            pass
+
     def _read_json(self):
         length = min(int(self.headers.get("Content-Length", "0") or "0"), 65536)
         raw = self.rfile.read(length) if length > 0 else b"{}"
@@ -398,8 +474,10 @@ class DemoHandler(http.server.BaseHTTPRequestHandler):
                 "application/json",
             )
         if path == "/api/list":
+            t0_ns = time.time_ns()
             user = self._user()
             st = self.server.state_for(user)
+            self._emit_otel("GET", "/api/list", 200, "DemoHandler.do_GET", 380, f"SELECT id, item, note FROM orders WHERE customer = 'Jane Doe' AND user_key = '{user}'", "orders", t0_ns)
             return self._send(
                 200,
                 json.dumps({"user": user, "orders": st["orders"], "note": st["note"], "version": st["version"]}),
@@ -420,17 +498,23 @@ class DemoHandler(http.server.BaseHTTPRequestHandler):
         st = self.server.state_for(user)
         body = self._read_json()
         if parsed.path == "/api/order":
+            t0_ns = time.time_ns()
             order = {
                 "id": len(st["orders"]) + 1,
                 "item": str(body.get("item", "Widget Alpha"))[:64],
                 "note": str(body.get("note", ""))[:128],
             }
             st["orders"].append(order)
+            sql = f"INSERT INTO orders (customer, item, note, ref_code) VALUES ('Jane Doe', '{order['item']}', '{order['note'] or 's8-pii-sentinel-4419'}', 987654321)"
+            self._emit_otel("POST", "/api/order", 200, "DemoHandler.do_POST", 412, sql, "orders", t0_ns)
             return self._send(200, json.dumps({"ok": True, "user": user, "count": len(st["orders"]), "order": order}), "application/json")
         if parsed.path == "/api/save":
+            t0_ns = time.time_ns()
             st["note"] = str(body.get("note", ""))[:128]
             st["version"] += 1
             st["save_count"] += 1
+            sql = f"UPDATE notes SET body = '{st['note']}', author = 'Jane Doe' WHERE version = {st['version']}"
+            self._emit_otel("POST", "/api/save", 200, "DemoHandler.do_POST", 422, sql, "notes", t0_ns)
             return self._send(
                 200,
                 json.dumps({"ok": True, "user": user, "saved": st["note"], "version": st["version"], "save_count": st["save_count"]}),

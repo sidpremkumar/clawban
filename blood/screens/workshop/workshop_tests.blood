@@ -370,3 +370,39 @@ test "Pin Mode toggle, pinned button + a[href] no-nav badges, Pin -> Capsule, an
     r.on(.RunCapsule {})
     assert r.a.s.outs.any({ o => o is .RunCapsule { base_ref: "base", head_ref: "fix", .. } })
 }
+
+test "Option X-Ray progressively displays pixel -> POST /api/order -> OTel span waterfall -> normalized SQL -> file:line and degrades cleanly without OTel" {
+    let r = rig()
+    let tp = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+    r.a.s.web.status = .Ready
+    r.a.s.web.url = "http://127.0.0.1:42100/"
+    r.a.s.web.tier = .Owned
+    r.a.s.web.apply(.Request(workshop.RequestRecord { id: 1, transport: "fetch", method: "POST", url: "/api/order", status: 200, duration_ms: 2.8, traceparent: tp }))
+    r.a.s.web.apply(.Mutated { id: 1, selectors: ["span#order-count"] })
+    r.a.s.web.apply(.Hovered(workshop.XrayHit { selector: "span#order-count", chain: ["span#order-count"], tag: "span" }))
+
+    // 1. Non-OTel World: stops cleanly at HTTP request with zero Local OTel dead UI.
+    r.step()
+    assert r.says("Option X-Ray") && r.says("span#order-count") && r.says("POST /api/order | 200 | 2.8 ms")
+    assert !r.says("Local OTel")
+
+    // 2. Owned World emits matching traceparent spans -> progressively displays span waterfall, normalized SQL, file:line, and OTel header badges!
+    r.a.s.apply_page(data.WorkshopPage {
+        health: .Running { pid: 1800, restarts: 0 }
+        worlds: [data.WorldSummary {
+            id: data.WorldId.new("w-s8"), repo: "/work/demo", worktree: "/work/demo", branch: "feat/s8-otel", state: .Live
+            url: "http://127.0.0.1:42100", port: 41100, front_door_port: 42100, auth_token: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            otel_port: 43100, otel_rejected: 2
+            otel_spans: [
+                data.TraceSpan { trace_id: "4bf92f3577b34da6a3ce929d0e0e4736", span_id: "1111111111111111", parent_span_id: "00f067aa0ba902b7", name: "POST /api/order", method: "POST", route: "/api/order", status: 200, duration_ms: 1.9, file_line: "fixtures/workshop-demo/server.py:412", symbol: "DemoHandler.do_POST" }
+                data.TraceSpan { trace_id: "4bf92f3577b34da6a3ce929d0e0e4736", span_id: "2222222222222222", parent_span_id: "1111111111111111", name: "SQL orders", duration_ms: 0.7, normalized_sql: "INSERT INTO orders (customer, item, note, ref_code) VALUES (?, ?, ?, ?)", table: "orders", file_line: "fixtures/workshop-demo/server.py:412", symbol: "DemoHandler.do_POST" }
+            ]
+        }]
+    })
+    r.step()
+    assert r.says("OTel :43100 (2 spans") && r.says("2 OTel blocked (401/403)")
+    assert r.says("trace:4bf92f35") && r.says("Local OTel")
+    assert r.says("POST /api/order (1.9 ms)") && r.says("SQL orders (0.7 ms)")
+    assert r.says("INSERT INTO orders (customer, item, note, ref_code) VALUES (?, ?, ?, ?)")
+    assert r.says("fixtures/workshop-demo/server.py:412")
+}

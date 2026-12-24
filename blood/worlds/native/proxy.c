@@ -69,6 +69,7 @@ struct proxy_flow {
     uint64_t duration_us;
     char state[16];
     char detail[96];
+    char traceparent[64];
 };
 
 struct proxy_server;
@@ -118,6 +119,7 @@ struct proxy_server {
     uint64_t next_seq;
     uint64_t total_requests;
     uint64_t total_rejected;
+    int is_otel; char *otel_q[64]; size_t otel_qh, otel_qc; uint64_t otel_rx;
 };
 
 static pthread_mutex_t g_proxy_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -213,9 +215,32 @@ static int op_matches(const char *r_t, const char *r_m, const char *r_p,
     return 1;
 }
 
+static int is_hex_span(const char *s, size_t n, int *all_zero) {
+    int zero = 1;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) return 0;
+        if (c != '0') zero = 0;
+    }
+    if (all_zero) *all_zero = zero;
+    return 1;
+}
+static int is_valid_traceparent(const char *s) {
+    int tz = 1, sz = 1;
+    return strlen(s) == 55 && s[0] == '0' && s[1] == '0' && s[2] == '-' && s[35] == '-' && s[52] == '-'
+        && is_hex_span(s + 3, 32, &tz) && !tz && is_hex_span(s + 36, 16, &sz) && !sz && is_hex_span(s + 53, 2, NULL);
+}
+static void mint_traceparent(char out[64]) {
+    static const char hex[] = "0123456789abcdef";
+    uint8_t r[24]; arc4random_buf(r, sizeof(r)); r[0] |= 1; r[16] |= 1;
+    out[0] = '0'; out[1] = '0'; out[2] = '-'; out[35] = '-'; out[52] = '-'; out[53] = '0'; out[54] = '1'; out[55] = 0;
+    for (int i = 0; i < 16; i++) { out[3 + i * 2] = hex[r[i] >> 4]; out[4 + i * 2] = hex[r[i] & 15]; }
+    for (int i = 0; i < 8; i++) { out[36 + i * 2] = hex[r[16 + i] >> 4]; out[37 + i * 2] = hex[r[16 + i] & 15]; }
+}
+
 static void record_flow(struct proxy_server *srv, const char *transport, const char *method,
                         const char *path, uint16_t status, uint64_t duration_us,
-                        const char *state, const char *detail) {
+                        const char *state, const char *detail, const char *traceparent) {
     pthread_mutex_lock(&srv->lock);
     srv->total_requests++;
     size_t idx = (srv->flow_head + srv->flow_count) % P_MAX_FLOWS;
@@ -233,6 +258,7 @@ static void record_flow(struct proxy_server *srv, const char *transport, const c
     f->duration_us = duration_us;
     sanitize_field(state, f->state, sizeof(f->state));
     sanitize_field(detail, f->detail, sizeof(f->detail));
+    sanitize_field(traceparent ? traceparent : "", f->traceparent, sizeof(f->traceparent));
     pthread_mutex_unlock(&srv->lock);
 }
 
@@ -557,7 +583,7 @@ static void relay_websocket(struct proxy_server *srv, int cfd, int ufd, const ch
             }
             struct eval_result ev = eval_rule(srv, "ws", "WS", path);
             if (ev.action == P_ACT_DROP) {
-                record_flow(srv, "ws", "WS", path, 101, (now_ns() - t0) / 1000, "dropped", "Dropped WS frame");
+                record_flow(srv, "ws", "WS", path, 101, (now_ns() - t0) / 1000, "dropped", "Dropped WS frame", "");
                 continue;
             }
             const char *det = "ws send";
@@ -577,7 +603,7 @@ static void relay_websocket(struct proxy_server *srv, int cfd, int ufd, const ch
                 for (uint32_t c = 0; c < copies; c++) (void)write_all(ufd, frame_buf, flen);
                 det = "Duplicated WS frame";
             }
-            record_flow(srv, "ws", "WS", path, 101, (now_ns() - t0) / 1000, st, det);
+            record_flow(srv, "ws", "WS", path, 101, (now_ns() - t0) / 1000, st, det, "");
             signal_complete(srv, "ws", "WS", path);
         }
     }
@@ -632,7 +658,7 @@ static void *conn_worker(void *arg) {
 
     char host_val[256] = {0}, origin_val[256] = {0}, cookie_val[4096] = {0};
     char token_hdr[256] = {0}, auth_hdr[256] = {0}, upgrade_val[64] = {0};
-    char sec_fetch_site[64] = {0}, sec_fetch_dest[64] = {0}, accept_val[256] = {0};
+    char sec_fetch_site[64] = {0}, sec_fetch_dest[64] = {0}, accept_val[256] = {0}, traceparent_val[64] = {0};
     int host_count = 0, is_chunked = 0;
     size_t content_len = 0;
 
@@ -671,6 +697,8 @@ static void *conn_worker(void *arg) {
                 strlcpy(token_hdr, hval, sizeof(token_hdr));
             } else if (ci_eq(hname, "Authorization")) {
                 strlcpy(auth_hdr, hval, sizeof(auth_hdr));
+            } else if (ci_eq(hname, "traceparent")) {
+                strlcpy(traceparent_val, hval, sizeof(traceparent_val));
             } else if (ci_eq(hname, "Upgrade")) {
                 strlcpy(upgrade_val, hval, sizeof(upgrade_val));
                 if (out_len + llen + 4 < P_MAX_HDR_BYTES) {
@@ -711,17 +739,40 @@ static void *conn_worker(void *arg) {
         while (*bt == ' ' || *bt == '\t') bt++;
         authed_bearer = ct_eq(bt, strlen(bt), srv->token, srv->token_len);
     }
-    int authed = authed_cookie || authed_header || authed_bearer;
+    int authed = srv->is_otel ? (authed_header || authed_bearer) : (authed_cookie || authed_header || authed_bearer);
 
     if (!host_ok || !origin_ok || !fetch_site_ok || !authed) {
         pthread_mutex_lock(&srv->lock);
         srv->total_rejected++;
         pthread_mutex_unlock(&srv->lock);
+        int code = (srv->is_otel && host_ok && origin_ok && fetch_site_ok && !authed) ? 401 : 403;
+        const char *reason = code == 401 ? "Unauthorized" : "Forbidden";
+        const char *extra = code == 401 ? "WWW-Authenticate: Bearer\r\n" : NULL;
         const char *why = !host_ok ? "Forbidden: invalid Host header\n"
                         : !origin_ok ? "Forbidden: cross-origin request rejected\n"
                         : !fetch_site_ok ? "Forbidden: cross-site request rejected\n"
-                        : "Forbidden: missing or invalid Clawban Workshop token\n";
-        send_simple_response(cfd, 403, "Forbidden", NULL, why);
+                        : (code == 401 ? "Unauthorized: missing or invalid OTLP bearer token\n"
+                                       : "Forbidden: missing or invalid Clawban Workshop token\n");
+        send_simple_response(cfd, code, reason, extra, why);
+        goto cleanup;
+    }
+
+    if (srv->is_otel) {
+        if (!ci_eq(method, "POST")) { send_simple_response(cfd, 405, "Method Not Allowed", NULL, "POST required\n"); goto cleanup; }
+        if (strcmp(target, "/v1/traces") != 0 && strncmp(target, "/v1/traces?", 11) != 0) { send_simple_response(cfd, 404, "Not Found", NULL, "Use /v1/traces\n"); goto cleanup; }
+        hdr_buf[hdr_end] = saved_first_body;
+        size_t already = (size_t)total > hdr_end ? ((size_t)total - hdr_end) : 0;
+        if (content_len > P_MAX_BODY_BYTES) { send_simple_response(cfd, 413, "Payload Too Large", NULL, "OTLP payload too large\n"); goto cleanup; }
+        size_t take = content_len > 0 ? content_len : already, pre = already < take ? already : take;
+        char *copy = calloc(take + 1, 1);
+        if (!copy) goto cleanup;
+        if (pre > 0) memcpy(copy, hdr_buf + hdr_end, pre);
+        if (pre < take && read_exact(srv, cfd, (uint8_t *)copy + pre, take - pre) != 0) { memset(copy, 0, take); free(copy); goto cleanup; }
+        pthread_mutex_lock(&srv->lock);
+        if (srv->otel_qc == 64) { char *old = srv->otel_q[srv->otel_qh]; if (old) { memset(old, 0, strlen(old)); free(old); } srv->otel_qh = (srv->otel_qh + 1) % 64; srv->otel_qc--; }
+        srv->otel_q[(srv->otel_qh + srv->otel_qc++) % 64] = copy; srv->otel_rx++;
+        pthread_mutex_unlock(&srv->lock);
+        send_simple_response(cfd, 200, "OK", NULL, "{\"partialSuccess\":{}}\n");
         goto cleanup;
     }
 
@@ -750,6 +801,13 @@ static void *conn_worker(void *arg) {
     }
 
     int is_ws = ci_eq(upgrade_val, "websocket");
+    if (!is_ws) {
+        if (!is_valid_traceparent(traceparent_val)) mint_traceparent(traceparent_val);
+        if (out_len + 80 < P_MAX_HDR_BYTES) {
+            out_len += (size_t)snprintf((char *)out_hdr + out_len, P_MAX_HDR_BYTES - out_len,
+                                        "traceparent: %s\r\n", traceparent_val);
+        }
+    }
     if (is_ws) {
         out_len += (size_t)snprintf((char *)out_hdr + out_len, P_MAX_HDR_BYTES - out_len,
                                     "Connection: Upgrade\r\n\r\n");
@@ -792,7 +850,7 @@ static void *conn_worker(void *arg) {
     if (!is_ws) {
         ev = eval_rule(srv, transport, sched_method, target);
         if (ev.action == P_ACT_DROP) {
-            record_flow(srv, transport, method, target, 0, (now_ns() - t0) / 1000, "dropped", "Dropped by schedule");
+            record_flow(srv, transport, method, target, 0, (now_ns() - t0) / 1000, "dropped", "Dropped by schedule", traceparent_val);
             send_simple_response(cfd, 503, "Service Unavailable", NULL, "Dropped by Workshop schedule\n");
             goto cleanup;
         } else if (ev.action == P_ACT_HOLD) {
@@ -809,7 +867,7 @@ static void *conn_worker(void *arg) {
     // Connect to upstream child app on 127.0.0.1:<upstream_port>.
     int ufd = connect_upstream(srv->upstream_port);
     if (ufd < 0) {
-        record_flow(srv, transport, method, target, 502, (now_ns() - t0) / 1000, "done", "Upstream unavailable");
+        record_flow(srv, transport, method, target, 502, (now_ns() - t0) / 1000, "done", "Upstream unavailable", traceparent_val);
         send_simple_response(cfd, 502, "Bad Gateway", NULL, "Child world app is not accepting connections\n");
         goto cleanup;
     }
@@ -818,14 +876,14 @@ static void *conn_worker(void *arg) {
     pthread_mutex_unlock(&srv->lock);
 
     if (write_all(ufd, out_hdr, out_len) != 0 || (body_len > 0 && write_all(ufd, body_buf, body_len) != 0)) {
-        record_flow(srv, transport, method, target, 502, (now_ns() - t0) / 1000, "done", "Upstream write failed");
+        record_flow(srv, transport, method, target, 502, (now_ns() - t0) / 1000, "done", "Upstream write failed", traceparent_val);
         goto cleanup;
     }
 
     size_t resp_hdr_end = 0;
     ssize_t resp_total = read_until_hdr_end(srv, ufd, resp_buf, P_MAX_HDR_BYTES, &resp_hdr_end);
     if (resp_total <= 0 || resp_hdr_end == 0) {
-        record_flow(srv, transport, method, target, 502, (now_ns() - t0) / 1000, "done", "Empty upstream response");
+        record_flow(srv, transport, method, target, 502, (now_ns() - t0) / 1000, "done", "Empty upstream response", traceparent_val);
         send_simple_response(cfd, 502, "Bad Gateway", NULL, "Empty response from child app\n");
         goto cleanup;
     }
@@ -843,23 +901,17 @@ static void *conn_worker(void *arg) {
     }
     if (resp_is_sse) transport = "sse";
 
-    // Forward response headers, injecting HttpOnly; SameSite=Strict front-door cookie when bootstrapped via token header.
-    if (!authed_cookie && (authed_header || authed_bearer)) {
-        char set_cookie[256];
-        int scl = snprintf(set_cookie, sizeof(set_cookie),
-                           "Set-Cookie: %s=%s; Path=/; HttpOnly; SameSite=Strict\r\n",
-                           srv->cookie_name, srv->token);
-        if (write_all(cfd, resp_buf, resp_hdr_end - 2) != 0) goto cleanup;
-        if (scl > 0 && write_all(cfd, set_cookie, (size_t)scl) != 0) goto cleanup;
-        if (write_all(cfd, "\r\n", 2) != 0) goto cleanup;
-    } else {
-        if (write_all(cfd, resp_buf, resp_hdr_end) != 0) goto cleanup;
-    }
+    // Forward response headers, injecting W3C traceparent (Owned Worlds only) and HttpOnly cookie on token bootstrap.
+    char extra_hdrs[384] = {0}; size_t eh = 0;
+    if (!is_ws && traceparent_val[0]) eh += (size_t)snprintf(extra_hdrs + eh, sizeof(extra_hdrs) - eh, "traceparent: %s\r\n", traceparent_val);
+    if (!authed_cookie && (authed_header || authed_bearer)) eh += (size_t)snprintf(extra_hdrs + eh, sizeof(extra_hdrs) - eh, "Set-Cookie: %s=%s; Path=/; HttpOnly; SameSite=Strict\r\n", srv->cookie_name, srv->token);
+    if (eh > 0) { if (write_all(cfd, resp_buf, resp_hdr_end - 2) != 0 || write_all(cfd, extra_hdrs, eh) != 0 || write_all(cfd, "\r\n", 2) != 0) goto cleanup; }
+    else if (write_all(cfd, resp_buf, resp_hdr_end) != 0) goto cleanup;
 
     size_t resp_extra = (size_t)resp_total > resp_hdr_end ? ((size_t)resp_total - resp_hdr_end) : 0;
 
     if (is_ws && status_code == 101) {
-        record_flow(srv, "ws", "WS", target, 101, (now_ns() - t0) / 1000, "done", "WebSocket upgraded");
+        record_flow(srv, "ws", "WS", target, 101, (now_ns() - t0) / 1000, "done", "WebSocket upgraded", "");
         signal_complete(srv, "ws", "WS", target);
         relay_websocket(srv, cfd, ufd, target, resp_buf + resp_hdr_end, resp_extra);
         goto cleanup;
@@ -891,7 +943,7 @@ static void *conn_worker(void *arg) {
     }
 
     record_flow(srv, transport, method, target, (uint16_t)(status_code <= 999 ? status_code : 0),
-                (now_ns() - t0) / 1000, flow_state, flow_detail);
+                (now_ns() - t0) / 1000, flow_state, flow_detail, traceparent_val);
     signal_complete(srv, transport, resp_is_sse ? "SSE" : method, target);
 
 cleanup:
@@ -990,11 +1042,10 @@ static struct proxy_server *find_proxy(uint64_t handle) {
     return p;
 }
 
-// Starts a loopback-only reverse-proxy front door targeting 127.0.0.1:<upstream_port> with `token`.
-// Writes the bound front-door port to `front_port_out` and returns a non-zero handle on success.
-uint64_t worlds_proxy_start(uint16_t upstream_port, const uint8_t *token, size_t token_len, uint16_t *front_port_out) {
+static uint64_t start_loopback_server(uint16_t upstream_port, int is_otel, const uint8_t *token,
+                                      size_t token_len, uint16_t *front_port_out) {
     *front_port_out = 0;
-    if (upstream_port < 1024 || upstream_port == P_RESERVED_MCP_PORT || token_len < 32 || token_len > 128) return 0;
+    if ((!is_otel && (upstream_port < 1024 || upstream_port == P_RESERVED_MCP_PORT)) || token_len < 32 || token_len > 128) return 0;
 
     int lfd = -1;
     uint16_t front_port = 0;
@@ -1039,6 +1090,7 @@ uint64_t worlds_proxy_start(uint16_t upstream_port, const uint8_t *token, size_t
     }
     srv->front_port = front_port;
     srv->upstream_port = upstream_port;
+    srv->is_otel = is_otel;
     memcpy(srv->token, token, token_len);
     srv->token[token_len] = 0;
     srv->token_len = token_len;
@@ -1077,6 +1129,24 @@ uint64_t worlds_proxy_start(uint16_t upstream_port, const uint8_t *token, size_t
 
     *front_port_out = front_port;
     return handle;
+}
+
+uint64_t worlds_proxy_start(uint16_t upstream_port, const uint8_t *token, size_t token_len, uint16_t *front_port_out) { return start_loopback_server(upstream_port, 0, token, token_len, front_port_out); }
+uint64_t worlds_otel_start(const uint8_t *token, size_t token_len, uint16_t *otel_port_out) { return start_loopback_server(0, 1, token, token_len, otel_port_out); }
+
+void worlds_otel_poll(uint64_t handle, uint8_t *buf, size_t cap, uint64_t *len_out, uint64_t *rx_out, uint64_t *rej_out) {
+    *len_out = 0; *rx_out = 0; *rej_out = 0;
+    pthread_mutex_lock(&g_proxy_lock);
+    struct proxy_server *srv = find_proxy(handle);
+    if (!srv) { pthread_mutex_unlock(&g_proxy_lock); return; }
+    pthread_mutex_lock(&srv->lock); pthread_mutex_unlock(&g_proxy_lock);
+    *rx_out = srv->otel_rx; *rej_out = srv->total_rejected;
+    if (srv->otel_qc > 0) {
+        char *p = srv->otel_q[srv->otel_qh]; srv->otel_q[srv->otel_qh] = NULL;
+        srv->otel_qh = (srv->otel_qh + 1) % 64; srv->otel_qc--;
+        if (p) { size_t n = strlen(p); if (n <= cap) { memcpy(buf, p, n); *len_out = (uint64_t)n; } memset(p, 0, n); free(p); }
+    }
+    pthread_mutex_unlock(&srv->lock);
 }
 
 static const char *next_nul(const uint8_t *buf, size_t len, size_t *pos) {
@@ -1160,10 +1230,10 @@ void worlds_proxy_poll(uint64_t handle, uint8_t *buf, size_t cap, uint64_t *len_
     for (size_t i = start; i < srv->flow_count; i++) {
         size_t idx = (srv->flow_head + i) % P_MAX_FLOWS;
         const struct proxy_flow *f = &srv->flows[idx];
-        char line[512];
-        int n = snprintf(line, sizeof(line), "%llu\t%s\t%s\t%s\t%u\t%llu\t%s\t%s\n",
+        char line[600];
+        int n = snprintf(line, sizeof(line), "%llu\t%s\t%s\t%s\t%u\t%llu\t%s\t%s\t%s\n",
                          (unsigned long long)f->seq, f->transport, f->method, f->path,
-                         (unsigned)f->status, (unsigned long long)f->duration_us, f->state, f->detail);
+                         (unsigned)f->status, (unsigned long long)f->duration_us, f->state, f->detail, f->traceparent);
         if (n <= 0 || (size_t)n >= sizeof(line) || used + (size_t)n > cap) break;
         memcpy(buf + used, line, (size_t)n);
         used += (size_t)n;
@@ -1213,6 +1283,7 @@ void worlds_proxy_stop(uint64_t handle) {
         if (join_it) (void)pthread_join(tid, NULL);
     }
 
+    for (size_t i = 0; i < 64; i++) if (srv->otel_q[i]) { memset(srv->otel_q[i], 0, strlen(srv->otel_q[i])); free(srv->otel_q[i]); }
     close_fd(&srv->listen_fd);
     close_fd(&srv->wake_pipe[0]);
     close_fd(&srv->wake_pipe[1]);
