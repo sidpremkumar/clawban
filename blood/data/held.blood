@@ -87,7 +87,7 @@ pub fn Pages.refresh(mut pages: Pages, shown: Vec<Read>, now: Option<u64> = .Non
         let is_known: bool = at.is_some() || pages.unread.any({ u => u.read == what })
         if is_known && (!pages.stale.contains(what) || now is .Some(time) && pages.rest_of(what, time).is_some()) { continue }
         let came: Result<Page, Refused> = try { .Ok(Engine.read(what)?) } catch {
-            Refused { why, quoted } => .Err(Refused { why, quoted })
+            Refused { why, quoted, kind } => .Err(Refused { why, quoted, kind })
             Gone { may_have_acted } => fail Gone { may_have_acted }
         }
         pages.stale.retain { r => r != what }

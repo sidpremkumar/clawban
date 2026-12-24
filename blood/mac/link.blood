@@ -365,7 +365,7 @@ priv fn read_links(links: std.sync.Channel<(u64, data.Read)>, came: std.sync.Cha
     loop {
         let (n, what) = links.recv() catch { std.sync.ChannelClosed { .. } => return }
         let it: Result<data.Held, data.Refused> = try { .Ok(data.Held { read: what.clone(), revision: 0, page: data.Engine.read(what)? }) } catch {
-            data.Refused { why, quoted } => .Err(data.Refused { why, quoted })
+            data.Refused { why, quoted, kind } => .Err(data.Refused { why, quoted, kind })
             data.Gone { .. } => .Err(data.Refused { why: NO_ANSWER })
         }
         tell(came, .Fresh { n, it })
@@ -408,7 +408,7 @@ fn pass_on(from: std.sync.Channel<Order>, came: std.sync.Channel<Came>) needs { 
             copies = names
             .Did(data.Engine.act(sent)?)
         } catch {
-            data.Refused { why, quoted, may_have_happened } => .Refused(data.Refused { why, quoted: if hides { "" } else { quoted }, may_have_happened })
+            data.Refused { why, quoted, may_have_happened, kind } => .Refused(data.Refused { why, quoted: if hides { "" } else { quoted }, may_have_happened, kind })
             data.Gone { may_have_acted } => .Gone(data.Gone { may_have_acted })
         }
         if how is .Refused(data.Refused { may_have_happened: false, .. }) | .Gone(data.Gone { may_have_acted: false }) { Copies.drop(copies) }

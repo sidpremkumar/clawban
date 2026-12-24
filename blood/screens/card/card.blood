@@ -319,10 +319,10 @@ pub fn Screen.went(mut s: Screen, n: u64, how: data.How) -> bool {
     }
     let .Some(one) = s.asked.try_remove(i) else { return false }
     if one.about == .Folder { s.took_folder(how is .Done) }
+    // The card is gone, and its words with it.
+    if how is .Refused(data.Refused { kind: .Gone, .. }) { return false }
     // What is quoted may be the secret itself.
     let (why, quoted, unsure) = match how { .Refused(it) => (it.why.clone(), if one.secret { "" } else { it.quoted.clone() }, it.may_have_happened), .Gone(it) => ("Clawban's engine didn't answer.", "", it.may_have_acted), .Done => return false }
-    // The card is gone, and its words with it.
-    if why == data.CARD_GONE { return false }
     let trouble = Trouble { about: one.about, why, quoted, unsure, removes: one.removes }
     if s.card() != .Some(one.card) {
         if one.about == .Words { s.lost.push(Lost { one, trouble }) }
