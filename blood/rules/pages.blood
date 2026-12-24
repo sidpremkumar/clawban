@@ -31,7 +31,12 @@ priv fn page_of(boards: data.Workspace, what: data.Read, seen: data.Seen) -> Opt
             let .Ok(b) = try board_at(boards, board) else { return .None }
             .Some(.Canvases(canvases_page(boards, boards.boards[b].value)))
         }
+        .Names { board } => {
+            let .Ok(b) = try board_at(boards, board) else { return .None }
+            .Some(.Own(.Names(names_page(boards, boards.boards[b].value))))
+        }
         .Search(text) => .Some(.Search(search_page(boards, text, seen)))
+        .Sessions(prompt) => .Some(.Own(.Sessions(sessions_page(boards, prompt, seen))))
         _ => .None
     }
 }
