@@ -85,7 +85,7 @@ test "broken files, many reports, too long a text and no folder don't stop it" {
         for (bad, at) in [("{", "work-broken.json"), ("[1]", "work-broken-${later(1).ms}.json"), ("{\"draft\": 1}", "work-broken-${later(2).ms}.json")] {
             assert k.put("work.json", bad) && k.put("running", "not a number") && k.put("faults.json", bad)
             let back = k.begin(if bad == "[1]" { later(1) } else { later(2) }, false)
-            assert back.work == Work {} && back.notice.contains("kept beside") && k.get(at) == bad && k.save(Work { draft: bad.clone() })
+            assert back.work == Work {} && back.notice.contains("as work-broken") && k.get(at) == bad && k.save(Work { draft: bad.clone() })
         }
         // Each one stays, whatever comes after it.
         assert k.get("work-broken.json") == "{" && k.get("work-broken-${later(1).ms}.json") == "[1]"
@@ -111,7 +111,7 @@ test "text that can't be read is put aside whole, and where it can't be nothing 
         let bytes: Vec<u8> = [48u8 for _ in 0u64..4_000_001]
         bytes.push(255u8)
         files.Folder.open(path)?.save("work.json", bytes)?
-        assert k.begin(AT, false).notice.contains("kept beside") && std.sys.Fs.read("$path/work-broken.json")? == bytes && k.save(Work { draft: "new" })
+        assert k.begin(AT, false).notice.contains("as work-broken") && std.sys.Fs.read("$path/work-broken.json")? == bytes && k.save(Work { draft: "new" })
         let again: Keep = Keep.at(path)
         assert again.begin(later(1), false).work.draft == "new"
         // Both names are taken.
@@ -120,7 +120,26 @@ test "text that can't be read is put aside whole, and where it can't be nothing 
         assert again.begin(later(2), false).notice.contains("stays as it is") && !again.save(Work { draft: "lost" })
         assert std.sys.Fs.read_text("$path/work.json")? == "{" && std.sys.Fs.read_text("$path/work-broken-${later(2).ms}.json")? == "older"
         // The next start can.
-        assert again.begin(later(3), false).notice.contains("kept beside") && again.save(Work { draft: "kept" })
+        assert again.begin(later(3), false).notice.contains("as work-broken") && again.save(Work { draft: "kept" })
+    }
+}
+
+test "a draft with a byte that is no text is put aside whole, and the words that can be read come back and are saved" {
+    provide { files.Fake, files.NoNotes } {
+        let folder = files.Folder.open("/keep")?
+        let bytes: Vec<u8> = []
+        for part in ["{\"screen\":\"text\",\"draft\":\"Half a ", " message\"}"] {
+            if !bytes.is_empty() { bytes.push(255u8) }
+            for b in std.bytes.of_str(part) { bytes.push(b) }
+        }
+        folder.save("work.json", bytes)?
+        let k: Keep = Keep.at("/keep")
+        let back = k.begin(AT, false)
+        assert back.work == Work { draft: "Half a \u{FFFD} message" } && back.notice.contains("The rest is back.") && back.notice.contains("as work-broken")
+        assert folder.load("work-broken.json", MOST_BYTES)? == .Some(bytes)
+        // Nothing more has to be typed for that.
+        let next: Keep = Keep.at("/keep")
+        assert next.begin(later(1), false).work == back.work && folder.load("work-broken.json", MOST_BYTES)? == .Some(bytes)
     }
 }
 

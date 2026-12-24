@@ -59,17 +59,17 @@ The last two columns are filled in as each step closes.
 | Step | Product code | Tests | Product code, counted | Tests, counted |
 | --- | ---: | ---: | --- | --- |
 | [1 Measuring](#1-measuring) | 0 | 1,280 | | |
-| [2 Window](#2-window) | 14,180 | 10,440 | | |
+| [2 Window](#2-window) | 14,190 | 10,460 | | |
 | [3 Board and chat](#3-board-and-chat) | 8,550 | 4,580 | | |
 | [4 Early proofs](#4-early-proofs) | 0 | 0 | 2,361 | 1,093 |
 | [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 7,350 | 4,500 | | |
 | [6 Data, rules and engine](#6-data-rules-and-engine) | 28,110 | 29,690 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,080 | 4,920 | | |
 | [8 Other Mac screens](#8-other-mac-screens) | 27,460 | 19,890 | | |
-| [9 iPhone](#9-iphone) | 2,710 | 1,000 | | |
+| [9 iPhone](#9-iphone) | 2,730 | 1,000 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 1,900 | 440 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 660 | 0 | | |
-| **Total** | **97,000** | **76,740** | | |
+| **Total** | **97,030** | **76,760** | | |
 
 Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
 and 40,000 stands. Another 250 came from step 8's tests: 125 for measuring only when nobody is at the Mac, and 125 for memory
@@ -150,7 +150,7 @@ This file, the [trial report](docs/go-no-go.md), the measuring script, the Rust 
 
 ### 2 Window
 
-*Budget: 14,180 lines, 10,440 of tests.*
+*Budget: 14,190 lines, 10,460 of tests.*
 
 Only the foundations it needs (ids, time, theme, checks and test harness), our own loop, menus and right click, the native composer, the
 web view, scroll bars and bounce, focus and VoiceOver, and displays that aren't 2x. One card owns start time, start and drag peaks, and
@@ -237,7 +237,7 @@ Captain, missions, card, PR review, settings, canvases, bridge, inbox, search, i
 
 ### 9 iPhone
 
-*Budget: 2,710 lines, 1,000 of tests.*
+*Budget: 2,730 lines, 1,000 of tests.*
 
 The iPhone app, compared with the Rust one; on a real iPhone if the user can lend one.
 
