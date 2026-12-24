@@ -87,3 +87,17 @@ test "a canvas in the chat leads to the settings of Grafana while that isn't set
     r.press("Grafana Settings…")
     assert r.says("Close Settings") && r.a.window.prefs.open[0].page == "integrations" && r.says("Grafana address")
 }
+
+test "a canvas in the chat has the colours of the app's theme" {
+    let r = drew_one([call("a", .Canvas { canvas: cv("reef") })])
+    r.has_page("reef")
+    let seen: Vec<str> = []
+    for theme in ["clawban-classic", "iris"] {
+        let settings = data.Settings {}
+        settings.appearance.value.theme = theme.clone()
+        settings.appearance.value.mode = .Dark
+        r.came(.Page { it: data.Held { read: .Settings, revision: 9, page: .Settings(data.SettingsPage { settings }) } })
+        seen.push(shell.App.page_html(r.a, Win.Main, r.slots()[0]))
+    }
+    assert seen[0].contains("page reef") && seen[1].contains("page reef") && seen[0] != seen[1]
+}
