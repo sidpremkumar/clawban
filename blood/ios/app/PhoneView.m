@@ -1,6 +1,7 @@
 // Between UIKit and Blood. Blood ends a call that hits a bug early, answers nothing and says so afterwards, so every call goes through
 // `ran`. No tap may be lost: the view answers whenever it can be touched, and neither a layout nor a dropped frame lets go of a finger.
 #import "PhoneView.h"
+#import "PageView.h"
 #import "BloodApp.h"
 #import "mac/ui_abi.h"
 #import <QuartzCore/QuartzCore.h>
@@ -8,11 +9,15 @@
 // Events as Blood's `ui` package numbers them; places are in sixteenths of a point.
 enum { Tick = 1, Resize = 2, Move = 3, Down = 4, Up = 5, Scroll = 6 };
 // ios/host.blood: what an event answers, the steps of a card in hand, and what phone_field writes.
-enum { WantsFrame = 1, Holds = 2, Types = 4, Secret = 8, Link = 16, Other = 32 };
+enum { WantsFrame = 1, Holds = 2, Types = 4, Secret = 8, Link = 16, Other = 32, Tells = 64, Shares = 128, NewScreen = 256 };
 enum { Marked = 0, Words = 1, WordsThatWereMarked = 2, Return = 3, Delete = 4, Closed = 5 };
 enum { Began = 0, There = 1, LetGo = 2, TakenAway = 3 };
 typedef struct { float x, y, w, h, shown, size, high; } Field;
 _Static_assert(sizeof(Field) == 7 * sizeof(float), "FIELD_FLOATS in ios/host.blood");
+typedef struct { float slot, version, zoom, clear, scrolls, shows, x, y, w, h, clipX, clipY, clipW, clipH; } Page;
+_Static_assert(sizeof(Page) == 14 * sizeof(float), "PAGE_FLOATS in ios/host.blood");
+// The Inbox has six at most, and the canvas is one more.
+enum { MostPages = 8, CanvasSlot = 2 };
 
 static const UIEdgeInsets inBox = { 11, 14, 11, 14 };
 
@@ -33,17 +38,29 @@ BOOL asked(NSString *option) {
 - (BOOL)ran:(void (^)(uint64_t handle))call;
 - (void)describe:(const UiA11yNode *)nodes count:(uint64_t)count text:(const uint8_t *)text length:(uint64_t)length;
 - (uint64_t)painted:(uint64_t (^)(UiMetal *metal))paint;
-- (BOOL)press:(uint64_t)node;
+- (BOOL)act:(uint32_t)what on:(uint64_t)node;
+- (NSArray<NSString *> *)movesOf:(uint64_t)node;
+- (NSString *)wordsFor:(BOOL)hint;
+- (BOOL)move:(uint64_t)node to:(NSString *)column;
 @end
 
 /// Something Blood drew, as VoiceOver sees it.
 @interface Drawn : UIAccessibilityElement
 @property(nonatomic) uint64_t node;
+/// What a double tap does, as Blood numbers it, or 0.
+@property(nonatomic) uint32_t does;
 @end
 @implementation Drawn
-- (BOOL)accessibilityActivate {
-    BOOL can = (self.accessibilityTraits & UIAccessibilityTraitButton) && !(self.accessibilityTraits & UIAccessibilityTraitNotEnabled);
-    return can && [(PhoneView *)self.accessibilityContainer press:self.node];
+- (PhoneView *)view { return (PhoneView *)self.accessibilityContainer; }
+- (BOOL)accessibilityActivate { return self.does && [self.view act:self.does on:self.node]; }
+/// A card goes to another column without a finger that drags it.
+- (NSArray<UIAccessibilityCustomAction *> *)accessibilityCustomActions {
+    if (self.does != UI_A11Y_ACT_PRESS) return nil;
+    NSMutableArray *all = [NSMutableArray array];
+    for (NSString *column in [self.view movesOf:self.node])
+        [all addObject:[[UIAccessibilityCustomAction alloc] initWithName:[@"Move to " stringByAppendingString:column]
+                                                           actionHandler:^BOOL(UIAccessibilityCustomAction *action) { (void)action; return [self.view move:self.node to:column]; }]];
+    return all;
 }
 @end
 
@@ -61,6 +78,13 @@ BOOL asked(NSString *option) {
 - (UIEditingInteractionConfiguration)editingInteractionConfiguration { return UIEditingInteractionConfigurationNone; }
 // Blood has the caret and what is marked, so there is nothing to copy or to look up here.
 - (BOOL)canPerformAction:(SEL)action withSender:(id)sender { return action == @selector(paste:) && [super canPerformAction:action withSender:sender]; }
+@end
+
+/// The text box. What it is for can change under what is typed in it, so it is asked for when it is read.
+@interface Box : UITextView
+@end
+@implementation Box
+- (NSString *)accessibilityLabel { return [(PhoneView *)self.superview wordsFor:YES]; }
 @end
 
 // MARK: What Blood calls while it draws. Only the view whose call is running answers.
@@ -84,6 +108,18 @@ uint64_t blood_ui_font_metrics(uint64_t host, float size, uint64_t face, float *
     return view && out && room >= 4 && face <= UINT32_MAX && ui_metal_font_metrics(view.metal, size, (uint32_t)face, out) ? 4 : 0;
 }
 
+/// Where in a text each of `bytes` stands, so that a finger finds the link under it.
+uint64_t blood_ui_field_offsets(uint64_t host, const uint8_t *text, uint64_t length, float size, uint64_t face, const uint64_t *bytes, uint64_t count, float *out, uint64_t room) {
+    PhoneView *view = viewOf(host);
+    return view ? ui_metal_field_offsets(view.metal, text, length, size, face, bytes, count, out, room) : 0;
+}
+
+uint64_t blood_ui_clipboard_write(uint64_t host, const uint8_t *text, uint64_t length) {
+    NSString *copied = viewOf(host) ? words(text, length, 0, length) : nil;
+    if (copied) UIPasteboard.generalPasteboard.string = copied;
+    return copied != nil;
+}
+
 uint64_t blood_ui_toggle_fullscreen(uint64_t host) { (void)host; return 0; }
 
 uint64_t blood_ui_present_frame(uint64_t host, const QuadInst *quads, uint64_t quadCount, const TriInst *tris, uint64_t triCount,
@@ -99,8 +135,9 @@ uint64_t blood_ui_present_frame(uint64_t host, const QuadInst *quads, uint64_t q
 
 uint64_t blood_ui_a11y_update(uint64_t host, const UiA11yNode *nodes, uint64_t count, const uint64_t *removed, uint64_t removedCount,
                               const uint8_t *text, uint64_t length, uint64_t focus, uint64_t focusChanged) {
-    (void)removed, (void)removedCount, (void)focus, (void)focusChanged;
+    (void)removed, (void)removedCount, (void)focus;
     PhoneView *view = viewOf(host);
+    if (focusChanged != 2) return view != nil; // Blood's own list. That of `spoken` in host.blood comes right after it and has more.
     [view describe:nodes count:count text:text length:length];
     return view != nil;
 }
@@ -146,6 +183,12 @@ static BOOL called(void (^call)(void)) {
     UIView *_dock;
     CFTimeInterval _dockMoves;
 
+    /// The web pages by their slots, and what they did while the app slept.
+    NSMutableDictionary<NSNumber *, PageView *> *_pages;
+    NSMutableArray<NSArray *> *_missed;
+    /// Runs while nothing is drawn, for the times on screen.
+    NSTimer *_clock;
+
     NSData *_nodes, *_nodeText;
     NSArray *_elements;
     NSDictionary<NSNumber *, Drawn *> *_byNode;
@@ -166,8 +209,10 @@ static BOOL called(void (^call)(void)) {
         one.delaysTouchesEnded = NO;
         [self addGestureRecognizer:one];
     }
+    _pages = [NSMutableDictionary dictionary];
+    _missed = [NSMutableArray array];
 
-    _text = [UITextView new];
+    _text = [Box new];
     _text.delegate = self;
     _text.hidden = YES;
     _text.backgroundColor = UIColor.clearColor;
@@ -212,6 +257,8 @@ static BOOL called(void (^call)(void)) {
 - (void)dealloc {
     uint64_t handle = _handle;
     // It may fail too, but nothing comes after it.
+    for (PageView *page in _pages.allValues) [page close];
+    [_clock invalidate];
     if (handle) called(^{ phone_close(handle); });
     if (_metal) ui_metal_destroy(_metal);
 }
@@ -244,16 +291,37 @@ static BOOL called(void (^call)(void)) {
     CALayer *dock = moves ? _dock.layer.presentationLayer ?: _dock.layer : _dock.layer;
     float bottom = (float)MAX(safe.bottom, self.bounds.size.height - dock.frame.origin.y);
     BOOL typing = bottom > safe.bottom + 1;
-    if (![self ran:^(uint64_t h) { phone_room(h, text, (float)safe.left, (float)safe.top, (float)safe.right, bottom, typing); }]) return;
+    int32_t zone = (int32_t)NSTimeZone.localTimeZone.secondsFromGMT;
+    if (![self ran:^(uint64_t h) { phone_room(h, text, (float)safe.left, (float)safe.top, (float)safe.right, bottom, typing, zone); }]) return;
     __block uint32_t wants = 0, refills = 0;
     __block Field field = { 0 };
     if (![self ran:^(uint64_t h) { wants = turn(h); }]) return;
     if (![self ran:^(uint64_t h) { refills = phone_field(h, (float *)&field, sizeof field / sizeof(float)); }]) return;
     _holds = (wants & Holds) != 0;
     [UIView performWithoutAnimation:^{ [self place:field refills:refills]; }];
-    [self type:(wants & Types) != 0 secret:(wants & Secret) != 0 other:(wants & Other) != 0];
+    // The keyboard waits for the finger: it may only scroll.
+    if (!_finger || _keys.isFirstResponder) [self type:(wants & Types) != 0 secret:(wants & Secret) != 0 other:(wants & Other) != 0];
+    if (![self placePages]) return;
     if (wants & Link) [self openLinks];
+    if (wants & Tells) [self tellPages];
+    if (wants & Shares) [self share];
+    if (wants & NewScreen && UIAccessibilityIsVoiceOverRunning()) UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, nil);
     _link.paused = _failed || !(_again || _holds || _speed || moves || (wants & WantsFrame) || (_finger && asked(@"-layouts")));
+    [self wind];
+}
+
+/// With nothing to draw, the times on screen still go on.
+- (void)wind {
+    [_clock invalidate];
+    _clock = nil;
+    __block int64_t due = -1;
+    if (!_link.paused || ![self ran:^(uint64_t h) { due = phone_due(h); }] || due < 0) return;
+    __weak PhoneView *view = self;
+    _clock = [NSTimer scheduledTimerWithTimeInterval:(double)due / 1000 + 0.02 repeats:NO block:^(NSTimer *timer) {
+        (void)timer;
+        PhoneView *now = view;
+        if (now) [now send:Tick at:CGPointMake(now->_size.width, now->_size.height)];
+    }];
 }
 
 - (void)send:(uint32_t)kind mods:(uint32_t)mods a:(int32_t)a b:(int32_t)b {
@@ -284,13 +352,28 @@ static BOOL called(void (^call)(void)) {
     if (_failed || !self.window || size.width < 1 || size.height < 1 || scale <= 0) return;
     if (!_metal) {
         _metal = ui_metal_create((__bridge void *)self.layer, (uint32_t)size.width, (uint32_t)size.height, scale, false);
-        if (![self ran:^(uint64_t h) { (void)h; self->_handle = phone_open(); }]) return;
+        NSData *folder = [[PhoneView folder] dataUsingEncoding:NSUTF8StringEncoding];
+        if (![self ran:^(uint64_t h) { (void)h; self->_handle = phone_open(folder.bytes, folder.length, phoneFaults()); }]) return;
     } else if (!CGSizeEqualToSize(_size, size)) {
         ui_metal_resize(_metal, (uint32_t)size.width, (uint32_t)size.height, scale);
     }
     _size = size;
     // Of the size it has already, Blood only draws again.
     [self send:Resize at:CGPointMake(size.width, size.height)];
+}
+
+/// Where Blood keeps the words that weren't sent: readable only while the phone is unlocked, and in no backup.
++ (NSString *)folder {
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSURL *folder = [[files URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject URLByAppendingPathComponent:@"Unsent"];
+    // A UI test begins without what the one before it left.
+    static BOOL emptied;
+    if (!emptied && asked(@"-fresh")) [files removeItemAtURL:folder error:nil];
+    emptied = YES;
+    [files createDirectoryAtURL:folder withIntermediateDirectories:YES
+                     attributes:@{ NSFilePosixPermissions: @0700, NSFileProtectionKey: NSFileProtectionComplete } error:nil];
+    [folder setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
+    return folder.path;
 }
 
 - (void)safeAreaInsetsDidChange { [super safeAreaInsetsDidChange]; [self setNeedsLayout]; }
@@ -306,12 +389,16 @@ static BOOL called(void (^call)(void)) {
     _speed = 0;
     _asleep = YES;
     _link.paused = YES;
+    [_clock invalidate];
 }
 - (void)wake {
     // Also said at the start.
     if (!_asleep) return;
     _asleep = NO;
     [self setNeedsLayout];
+    NSArray *missed = _missed;
+    _missed = [NSMutableArray array];
+    for (NSArray *one in missed) [self page:[one[0] unsignedIntValue] did:[one[1] intValue] text:one[2]];
 #if DEBUG
     if (asked(@"-fault")) [self ran:^(uint64_t h) { phone_typed(h, NULL, 1, 0); }];
 #endif
@@ -376,7 +463,17 @@ static BOOL called(void (^call)(void)) {
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)one shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
     return (one == _pan && other == _rest) || (one == _rest && other == _pan);
 }
-- (BOOL)gestureRecognizer:(UIGestureRecognizer *)one shouldReceiveTouch:(UITouch *)touch { (void)one; return ![touch.view isDescendantOfView:_text]; }
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)one shouldReceiveTouch:(UITouch *)touch {
+    if ([touch.view isDescendantOfView:_text]) return NO;
+    for (PageView *page in _pages.allValues) {
+        if (![touch.view isDescendantOfView:page]) continue;
+        // One that doesn't scroll itself moves with the list it stands in, wherever the finger is. The view hears of no touch in it.
+        if (page.scrolls || one != _pan) return NO;
+        _speed = 0;
+        _from = [touch locationInView:self];
+    }
+    return YES;
+}
 
 - (void)rested {
     switch (_rest.state) {
@@ -437,18 +534,13 @@ static BOOL called(void (^call)(void)) {
     _text.scrollEnabled = field.h >= field.high;
     if (refills == _refills) return;
     _text.text = [self wordsFor:NO];
-    _text.accessibilityLabel = [self wordsFor:YES];
     _refills = refills;
     if (_text.text.length) [self textViewDidChange:_text];
 }
 
 /// What is in the box, or what it is for.
 - (NSString *)wordsFor:(BOOL)hint {
-    __block uint64_t length = 0;
-    if (![self ran:^(uint64_t h) { length = phone_words(h, hint, NULL, 0); }] || !length) return @"";
-    NSMutableData *all = [NSMutableData dataWithLength:length];
-    if (![self ran:^(uint64_t h) { phone_words(h, hint, all.mutableBytes, all.length); }]) return @"";
-    return [[NSString alloc] initWithData:all encoding:NSUTF8StringEncoding] ?: @"";
+    return [self text:^(uint64_t h, uint8_t *out, uint64_t room) { return phone_words(h, hint, out, room); }] ?: @"";
 }
 
 - (void)textViewDidChange:(UITextView *)view {
@@ -531,13 +623,91 @@ static BOOL called(void (^call)(void)) {
     if (!_changesKeys && !_asleep) [self key:Closed text:@""];
 }
 
-- (void)openLinks {
+/// What Blood hands out as text: first how long it is, then the text itself.
+- (NSString *)text:(uint64_t (^)(uint64_t handle, uint8_t *out, uint64_t room))from {
     __block uint64_t length = 0;
-    if (![self ran:^(uint64_t h) { length = phone_link(h, NULL, 0); }] || !length) return;
+    if (![self ran:^(uint64_t h) { length = from(h, NULL, 0); }] || !length) return nil;
     NSMutableData *all = [NSMutableData dataWithLength:length];
-    if (![self ran:^(uint64_t h) { phone_link(h, all.mutableBytes, all.length); }]) return;
-    NSURL *url = [NSURL URLWithString:[[NSString alloc] initWithData:all encoding:NSUTF8StringEncoding] ?: @""];
+    if (![self ran:^(uint64_t h) { from(h, all.mutableBytes, all.length); }]) return nil;
+    return [[NSString alloc] initWithData:all encoding:NSUTF8StringEncoding];
+}
+
+- (void)openLinks {
+    NSURL *url = [NSURL URLWithString:[self text:^(uint64_t h, uint8_t *out, uint64_t room) { return phone_link(h, out, room); }] ?: @""];
+    if (asked(@"-links")) { self.window.accessibilityLabel = url.absoluteString; return; }
     if (url) [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
+}
+
+// MARK: Web pages
+
+/// Opens, loads, moves and closes them as Blood has them now, over what Blood draws and under the text box. False once Blood failed.
+- (BOOL)placePages {
+    Page all[MostPages];
+    Page *into = all;
+    __block uint32_t count = 0;
+    if (![self ran:^(uint64_t h) { count = phone_pages(h, (float *)into, sizeof all / (sizeof(float))); }]) return NO;
+    NSMutableSet *gone = [NSMutableSet setWithArray:_pages.allKeys];
+    for (uint32_t i = 0; i < count; i++) {
+        Page at = all[i];
+        uint32_t slot = (uint32_t)at.slot;
+        [gone removeObject:@(slot)];
+        PageView *page = _pages[@(slot)];
+        if (!page) {
+            __weak PhoneView *view = self;
+            page = [[PageView alloc] initWithScrolls:at.scrolls != 0 did:^(PageDid what, NSString *text) { [view page:slot did:what text:text]; }];
+            page.hidden = YES;
+            [self insertSubview:page belowSubview:_text];
+            _pages[@(slot)] = page;
+        }
+        BOOL hides = at.shows == 0;
+        if (page.hidden != hides) { page.hidden = hides; _elements = nil; }
+        // Until it has its place nobody knows how wide it is, and so how high.
+        if (at.w < 1) continue;
+        [page place:CGRectMake(at.x, at.y, at.w, at.h) clip:CGRectMake(at.clipX, at.clipY, at.clipW, at.clipH) zoom:at.zoom];
+        if (page.version == (uint64_t)at.version) continue;
+        NSString *html = [self text:^(uint64_t h, uint8_t *out, uint64_t room) { return phone_page_html(h, slot, out, room); }];
+        if (_failed) return NO;
+        [page show:html ?: @"" version:(uint64_t)at.version clear:at.clear != 0];
+    }
+    for (NSNumber *slot in gone) { [_pages[slot] close]; [_pages removeObjectForKey:slot]; _elements = nil; }
+    return YES;
+}
+
+- (void)page:(uint32_t)slot did:(PageDid)what text:(NSString *)text {
+    if (_asleep) { [_missed addObject:@[@(slot), @(what), text]]; return; }
+    NSData *all = [text dataUsingEncoding:NSUTF8StringEncoding];
+    [self turn:^uint32_t(uint64_t h) { return phone_page_did(h, slot, what, all.bytes, all.length, now()); }];
+}
+
+- (void)tellPages {
+    for (;;) {
+        NSString *all = [self text:^(uint64_t h, uint8_t *out, uint64_t room) { return phone_tell(h, out, room); }];
+        // The JSON is the rest, whatever is in it.
+        NSArray<NSString *> *parts = [all componentsSeparatedByString:@"\n"];
+        if (parts.count < 3) return;
+        NSString *json = [[parts subarrayWithRange:NSMakeRange(2, parts.count - 2)] componentsJoinedByString:@"\n"];
+        [_pages[@(parts[0].intValue)] tell:parts[1] json:json];
+    }
+}
+
+/// Hands the canvas to another app as a PDF, from a file that is gone afterwards.
+- (void)share {
+    __weak PhoneView *view = self;
+    [_pages[@(CanvasSlot)] asPDF:^(NSData *pdf) {
+        UIViewController *from = view.window.rootViewController;
+        NSURL *folder = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString] isDirectory:YES];
+        NSURL *file = [folder URLByAppendingPathComponent:@"Canvas.pdf"];
+        if (!pdf || !from || from.presentedViewController) return;
+        [NSFileManager.defaultManager createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:nil];
+        if (![pdf writeToURL:file options:NSDataWritingAtomic | NSDataWritingFileProtectionComplete error:nil]) return;
+        UIActivityViewController *sheet = [[UIActivityViewController alloc] initWithActivityItems:@[file] applicationActivities:nil];
+        sheet.completionWithItemsHandler = ^(UIActivityType type, BOOL done, NSArray *items, NSError *error) {
+            (void)done, (void)items, (void)error;
+            // With a type but not done, the sheet is still open.
+            if (!type || done) [NSFileManager.defaultManager removeItemAtURL:folder error:nil];
+        };
+        [from presentViewController:sheet animated:YES completion:nil];
+    }];
 }
 
 // MARK: Accessibility
@@ -551,41 +721,96 @@ static BOOL called(void (^call)(void)) {
     if (other && UIAccessibilityIsVoiceOverRunning()) UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, nil);
 }
 
+static BOOL holds(uint8_t role) { return role <= UI_A11Y_ROLE_LIST_ITEM || role == UI_A11Y_ROLE_DIALOG; }
+
 - (NSArray *)accessibilityElements {
     if (_elements) return _elements;
+    const UiA11yNode *nodes = _nodes.bytes;
+    NSUInteger count = _nodes.length / sizeof *nodes;
+    // Parents stand before what is in them. Which have something in them, and something to press or to type in; and the sheet, if there is
+    // one: then nothing under it is for the user.
+    NSMutableDictionary<NSNumber *, NSNumber *> *places = [NSMutableDictionary dictionary];
+    NSMutableIndexSet *full = [NSMutableIndexSet indexSet], *active = [NSMutableIndexSet indexSet], *inside = [NSMutableIndexSet indexSet], *said = [NSMutableIndexSet indexSet];
+    NSUInteger sheet = NSNotFound;
+    for (NSUInteger i = 0; i < count; i++) {
+        places[@(nodes[i].id)] = @(i);
+        NSNumber *in = places[@(nodes[i].parent)];
+        if (in) [full addIndex:in.unsignedIntegerValue];
+        if (nodes[i].role == UI_A11Y_ROLE_DIALOG) sheet = i;
+        if (!holds(nodes[i].role) && nodes[i].role != UI_A11Y_ROLE_LABEL && nodes[i].role != UI_A11Y_ROLE_HEADING)
+            for (; in && ![active containsIndex:in.unsignedIntegerValue]; in = places[@(nodes[in.unsignedIntegerValue].parent)]) [active addIndex:in.unsignedIntegerValue];
+    }
     NSMutableArray *all = [NSMutableArray array];
     NSMutableDictionary *kept = [NSMutableDictionary dictionary];
-    const UiA11yNode *nodes = _nodes.bytes;
-    for (NSUInteger i = 0; i < _nodes.length / sizeof *nodes; i++) {
+    NSMutableArray<UIView *> *views = [NSMutableArray array];
+    for (PageView *page in _pages.allValues) if (!page.hidden) [views addObject:page];
+    if (!_text.hidden) [views addObject:_text];
+    for (NSUInteger i = 0; i < count; i++) {
         const UiA11yNode *node = nodes + i;
+        NSNumber *in = places[@(node->parent)];
+        if (i == sheet || (in && [inside containsIndex:in.unsignedIntegerValue])) [inside addIndex:i];
+        if (in && [said containsIndex:in.unsignedIntegerValue]) { [said addIndex:i]; continue; }
+        if (sheet != NSNotFound && ![inside containsIndex:i]) continue;
+        NSString *label = words(_nodeText.bytes, _nodeText.length, node->label_at, node->label_len);
+        NSString *value = words(_nodeText.bytes, _nodeText.length, node->value_at, node->value_len);
+        CGRect at = CGRectMake(node->x, node->y, node->w, node->h);
+        if (node->role == UI_A11Y_ROLE_EMBED) {
+            // UIKit's own views stand where Blood left room for them.
+            for (UIView *one in views) if (![all containsObject:one] && CGRectIntersectsRect(CGRectInset(one.frame, 1, 1), at)) { [all addObject:one]; break; }
+            continue;
+        }
+        if (holds(node->role) && [full containsIndex:i]) {
+            // What a group says of itself is said in place of the texts in it. With something to press in it, that has to be found.
+            if (node->role == UI_A11Y_ROLE_DIALOG || node->role == UI_A11Y_ROLE_SCROLL_VIEW || !value.length || [value isEqual:@"busy"] || [active containsIndex:i]) continue;
+            [said addIndex:i];
+        }
+        if (!label.length && !value.length) continue;
         Drawn *one = _byNode[@(node->id)] ?: [[Drawn alloc] initWithAccessibilityContainer:self];
-        BOOL button = node->role == UI_A11Y_ROLE_BUTTON || node->role == UI_A11Y_ROLE_SWITCH;
-        UIAccessibilityTraits traits = button ? UIAccessibilityTraitButton : UIAccessibilityTraitStaticText;
-        if (node->flags & UI_A11Y_FLAG_DISABLED) traits |= UIAccessibilityTraitNotEnabled;
-        if (node->flags & (UI_A11Y_FLAG_SELECTED | UI_A11Y_FLAG_CHECKED)) traits |= UIAccessibilityTraitSelected;
+        UIAccessibilityTraits traits = UIAccessibilityTraitStaticText;
+        BOOL on = node->flags & (UI_A11Y_FLAG_SELECTED | UI_A11Y_FLAG_CHECKED);
+        one.does = 0;
+        switch (node->role) {
+            case UI_A11Y_ROLE_BUTTON: traits = UIAccessibilityTraitButton; one.does = UI_A11Y_ACT_PRESS; break;
+            case UI_A11Y_ROLE_SWITCH: traits = UIAccessibilityTraitToggleButton | UIAccessibilityTraitButton; one.does = UI_A11Y_ACT_PRESS; value = on ? @"1" : @"0"; on = NO; break;
+            case UI_A11Y_ROLE_TEXT_FIELD: traits = UIAccessibilityTraitNone; one.does = UI_A11Y_ACT_FOCUS; break;
+            case UI_A11Y_ROLE_HEADING: traits = UIAccessibilityTraitHeader; break;
+        }
+        if (node->flags & UI_A11Y_FLAG_DISABLED) { traits |= UIAccessibilityTraitNotEnabled; one.does = 0; }
+        if (on) traits |= UIAccessibilityTraitSelected;
         one.node = node->id;
         one.accessibilityTraits = traits;
-        one.accessibilityLabel = words(_nodeText.bytes, _nodeText.length, node->label_at, node->label_len);
-        one.accessibilityValue = words(_nodeText.bytes, _nodeText.length, node->value_at, node->value_len);
-        one.accessibilityFrameInContainerSpace = CGRectMake(node->x, node->y, node->w, node->h);
+        one.accessibilityLabel = label.length ? label : value;
+        one.accessibilityValue = label.length ? value : nil;
+        one.accessibilityHint = one.does == UI_A11Y_ACT_FOCUS ? @"Double-tap to edit" : nil;
+        one.accessibilityFrameInContainerSpace = at;
         kept[@(node->id)] = one;
         [all addObject:one];
     }
     _byNode = kept;
-    // The box is at the foot of the screen, before the button that sends.
-    if (!_text.hidden) {
-        NSUInteger spot = [all indexOfObjectPassingTest:^BOOL(Drawn *one, NSUInteger i, BOOL *stop) {
-            (void)i, (void)stop;
-            return [one.accessibilityLabel isEqual:@"Send"];
-        }];
-        [all insertObject:_text atIndex:spot == NSNotFound ? all.count : spot];
-    }
+    if (sheet == NSNotFound) for (UIView *one in views) if (![all containsObject:one]) [all addObject:one];
     return _elements = all;
 }
 
-- (BOOL)press:(uint64_t)node {
+/// VoiceOver's double tap: presses a control, or goes into a field.
+- (BOOL)act:(uint32_t)what on:(uint64_t)node {
     [self unmark]; // As a finger does.
-    [self send:UI_EV_A11Y_ACTION mods:UI_A11Y_ACT_PRESS a:(int32_t)node b:(int32_t)(node >> 32)];
+    [self send:UI_EV_A11Y_ACTION mods:what a:(int32_t)node b:(int32_t)(node >> 32)];
+    return !_failed;
+}
+
+- (NSArray<NSString *> *)movesOf:(uint64_t)node {
+    NSString *all = [self text:^(uint64_t h, uint8_t *out, uint64_t room) { return phone_moves(h, (int32_t)node, (int32_t)(node >> 32), out, room); }];
+    return all.length ? [all componentsSeparatedByString:@"\n"] : @[];
+}
+- (BOOL)move:(uint64_t)node to:(NSString *)column {
+    NSData *name = [column dataUsingEncoding:NSUTF8StringEncoding];
+    [self turn:^uint32_t(uint64_t h) { return phone_move(h, (int32_t)node, (int32_t)(node >> 32), name.bytes, name.length, now()); }];
+    return !_failed;
+}
+
+/// Two fingers that draw a Z go back, as in every app.
+- (BOOL)accessibilityPerformEscape {
+    [self turn:^uint32_t(uint64_t h) { return phone_back(h, now()); }];
     return !_failed;
 }
 

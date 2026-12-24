@@ -115,9 +115,10 @@ where its packages' rows add up to more.
 | `screens.inbox` | The inbox and its tray | the same | 8 | 700 | 202 |
 | `screens.pick` | The menu of models, and a field with a list under it, for the other screens | `base`, `data`, `kit`, `ui` | 8 | with those | – |
 | `screens.search` | Search, quick task, import | the same | 8 | 1,200 | 343 |
+| `screens.talk` | A thread's page as the chat's entries, for the Mac and the phone | `chat`, `data` | 8 | in `screens.captain` | |
 | `screens.tour` | Getting Started, Diagnostics | `data`, `kit`, `board`, `screens.settings` | 8 | 500 | 167 |
 | `screens.yard` | The Shipping Yard's list | `data`, `kit` | 8 | 620 | 200 |
-| `ios` | The iPhone app, with a UIKit view of its own | `data`, `kit`, `screens.bridge`, `screens.missions` | 9 | 3,000 | 1,000 |
+| `ios` | The iPhone app, with a UIKit view of its own | `chat`, `data`, `files`, `kit`, `screens.bridge`, `screens.inbox`, `screens.missions`, `screens.page`, `screens.talk` | 9 | 3,000 | 1,000 |
 | `update` | Beta and release updates, in the app's process | `outside` | 10 | 2,000 | 1,000 |
 
 - `rules` and `missions` do no I/O and don't know each other. They fill in `data.BoardRules` and `data.MissionRules`, and the
@@ -776,8 +777,28 @@ leaves the Mac. A chat entry's `by` tells a captain from a mission mate, since t
 package, so that the Mac app never has it. Only `ios/host.blood` and the tests name it, which `scripts/facts.py deps`
 checks, so the real connection takes its place there. Until then no build of the phone app goes to users.
 
-Its Inbox is the Bridge and its Captain the Missions screen, each drawn by its own package; `ios` carries out what they ask for. What
-they show in a web page of the Mac's window (`Bridge.pages`) isn't shown on the phone yet.
+Its Inbox is the Bridge and its Captain the Missions screen over the chat, each drawn by its own package; `ios` carries out what they
+ask for. `screens.talk` turns a `ChatPage` into the chat's entries, for the Mac and for the phone. The phone draws the chat without its
+box, whose place UIKit's text view has, and with `draw_foot` what the agent asks. A picture in it has only its name there: its file is on
+the Mac.
+
+An item of the Inbox and what an agent asks are answered in the tray over the captain's chat, which is that of `screens.inbox`, and
+"Open Inbox" leads there. The message board isn't on the phone: its box is a text view of the Mac's.
+
+The canvas of the captain, or of the mission's mate, lies over the whole screen, and beside the chat where there are 600 points. It is a
+`screens.page.Holder`, as on the Mac, and an item's page in the Inbox is `Bridge.pages`. `phone_pages` says after each event where every
+page stands, how much of it shows and which version it has; `ios/app/PageView.m` holds a web view for each, locked down as in
+`shell/native/page.m`, and tells what the page did with `phone_page_did`. A page that iOS ended for its memory loads once more by itself.
+Its queries to Grafana are answered with a refusal until the phone has a connection.
+
+What is typed and not sent is saved after each key in `Application Support/Unsent`, a folder that is private from the moment it is made,
+can be read only while the phone is unlocked and is in no backup. `files` writes it, no secret is in it, and words leave it once they are
+sent. After one fault they are back. After a second one in a row they may be what the app fails over, so they wait under another name
+until the app is started anew.
+
+`phone_due` says when a time on screen reads differently, and the view asks Blood for a frame then. While nothing changes nothing else
+runs. In a window lower than 500 points the bars, the missions, the tray and the text box stop growing at text size 1.3, and lower than
+720 points at 1.8, or the chat between them would have no room. The chat itself goes on.
 
 A field of Blood's has no UIKit field behind it, so `ios/app` keeps one that nobody sees and passes on what is typed there: marked
 words, words, an input method's words, Return and Backspace. It is emptied when the focus goes, a form closes or the app goes to the
@@ -785,6 +806,9 @@ background. Marked words are finished where they were typed before a finger, Voi
 itself moves it, they are dropped. `kit.types_secret(w)` says that the focused field takes a secret; UIKit's is then a secure one that
 learns nothing. Its type is that of a one-time code, which keeps iOS from offering saved passwords or to save this one; a code that has just
 come in Messages is all it may offer.
+
+Blood's own list for UIKit has only what has a name. The text of a chat is a description, so `spoken` in `ios/host.blood` makes the whole
+list after each frame, and `PhoneView` takes only that one. Of a secret it says "Filled in", never the words or how many.
 
 Nothing in `ios` may make a `Shared` with a mutex: its lock brings Blood's threads along, and those look up `__ulock_wait`, which
 Apple doesn't publish, by name. What has to outlive a call stands in a box of `std.hot` instead, as `Host` does.
