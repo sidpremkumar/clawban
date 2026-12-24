@@ -200,7 +200,7 @@ layer Plain: Keeper needs { std.sys.Fs, std.sys.Random } {
 
 /// The Mac is two hours and five minutes ahead of UTC.
 layer Ahead: Zone { fn minutes() -> i64 { 125 } }
-bundle Titles = { TitleRules, NoMissions, Syncs, Plain, OnThisMac, Ahead }
+bundle Titles = { files.NoNotes, TitleRules, NoMissions, Syncs, Plain, OnThisMac, Ahead }
 
 fn titled(card: base.Id<base.of.Card>, title: str) -> data.Command { .Card(.Edit { card, edits: [.Title(title.clone())] }) }
 fn asking(change: str, title: str) -> data.Ask { data.Ask { change: change.clone(), by: .User, command: titled(FIRST, title) } }
@@ -402,6 +402,9 @@ test "a card that refers to an issue moves, and its issue follows outside" {
         // The rules here refuse the command, so it never came to them.
         assert done.answers[0].is_ok() && titles(opened("two")?)[0] == "refers"
         assert done.after.len() == 1 && done.after[0].command is .Card(.MoveIssue { column, .. }) && column == "Done"
+        // It isn't in the file that it was to go out, so the next engine sends it no second time, also when the same change comes again.
+        let next: Owner = opened("three")?
+        assert next.act_all([asking("a", "refers")], AT).after.is_empty()
         assert !is_outside(.Card(.CreateTicket { card: FIRST }))
     }
 }

@@ -35,7 +35,7 @@ pub enum ListOut {
 }
 
 @derive(Eq)
-pub enum ListIn { Close, Keep { which: Kept }, Go { key: ui.KeyIn }, Copy, Do { out: ListOut }, Rows { what: kit.ScrollIn } }
+pub enum ListIn { Close, Keep { which: Kept }, Go { key: ui.KeyIn }, Copy, Copied { turn: u64 }, Do { out: ListOut }, Rows { what: kit.ScrollIn } }
 
 @derive(Copy)
 priv enum What { Column { col: u64 }, Card { at: Slot }, PullsOf { at: Slot }, Pull { at: Slot, nth: u64 } }
@@ -56,6 +56,7 @@ pub struct List {
     labels: Map<str, Result<Vec<str>, str>> = Map.new()
     under: Option<kit.Layer> = .None
     pulls: bool = false
+    copied: kit.Copied<str> = kit.Copied.new<str>()
     mission: Option<MissionShown> = .None
     kept: Kept = .Open
     /// The board's columns, while the list is open, and how much each tab keeps.
@@ -125,15 +126,21 @@ pub fn List.on(mut l: List, move what: ListIn, mut cmds: ui.Cmds<ListIn>) {
         }
         .Copy => if l.picked < l.stops.len() {
             l.outs.push(match l.lines[l.stops[l.picked]].what {
-                .Pull { at, nth } => .Copy { text: l.card(at).pulls[nth].url.clone() }
+                .Pull { at, nth } => {
+                    let url: str = l.card(at).pulls[nth].url.clone()
+                    l.copied.shows(url.clone(), mut cmds, { turn => ListIn.Copied { turn } })
+                    .Copy { text: url }
+                }
                 .Column { .. } => return
                 .Card { at } | .PullsOf { at } => .CopyCard { card: l.card(at).id.clone() }
             })
         }
+        .Copied { turn } => l.copied.ends(turn)
         .Do { out } => {
+            if out is .Copy { text } { l.copied.shows(text.clone(), mut cmds, { turn => ListIn.Copied { turn } }) }
             if out is .Card { .. } | .Agent { .. } { l.close() }
             // The menu says what is known by now, and the next one what came of this.
-            if out is .Menu { row, .. } && row < l.lines.len() && l.lines[row].what is .Pull { at, nth } { l.outs.push(.Labels { url: l.card(at).pulls[nth].url.clone() }) }
+            if out is .Menu { row, .. } && row < l.lines.len() && l.lines[row].what is .Pull { at, nth } && l.card(at).pulls[nth].repo != "" { l.outs.push(.Labels { url: l.card(at).pulls[nth].url.clone() }) }
             l.outs.push(move out)
         }
         .Rows { what: how } => l.rows.on(how, mut cmds, { what => .Rows { what } })
@@ -262,16 +269,13 @@ priv fn shown_pulls(card: Card) -> Vec<Pull> {
     out
 }
 
-/// "https://github.com/acme/harbor", of one of its pull requests.
-priv fn repo_of(url: str) -> str { url.split("/pull/")[0].clone() }
-
-pub fn List.labels_came(mut l: List, url: str, all: Result<Vec<str>, str>) { let _ = l.labels.insert(repo_of(url), all.clone()) }
+pub fn List.labels_came(mut l: List, repo: str, all: Result<Vec<str>, str>) { let _ = l.labels.insert(repo.clone(), all.clone()) }
 
 /// The labels of its repository, with a check at those it has.
 priv fn List.add_labels<Msg>(l: List, p: Pull, mut m: shell.Menu<Msg>, send: |ListIn| -> Msg) {
-    if !p.url.contains("/pull/") { return }
+    if p.repo == "" { return }
     m.begin("Labels")
-    let known: Option<Result<Vec<str>, str>> = l.labels.get_cloned(repo_of(p.url))
+    let known: Option<Result<Vec<str>, str>> = l.labels.get_cloned(p.repo)
     let why: str = match known { .None => "Reading the labels…", .Some(.Err(why)) => "Couldn't read the labels: $why", .Some(.Ok(all)) => if all.is_empty() { "No labels in this repository" } else if l.labelling.contains(p.url) { "GitHub hasn't answered yet" } else { "" } }
     if why != "" { m.item_if(false, why, send(.Do { out: .Labels { url: p.url.clone() } })) } else if known is .Some(.Ok(all)) {
         for name in all {
@@ -416,8 +420,7 @@ fn hidden<Msg>(mut v: ui.View<Msg>, label: str, picked: bool, t: kit.Theme, move
 }
 
 priv fn row_heard(row: u64, e: ui.InputEvent) -> ui.Reply<ListIn> {
-    if kit.menu_press(e) is .Some(at) { return .Send(.Do { out: .Menu { row, x: at.x, y: at.y } }) }
-    if e.kind is .Wheel { dx, dy, precise } { .Send(.Rows { what: .Past { dx, dy, t_ns: e.time_ns, precise } }) } else { .Pass }
+    if kit.menu_press(e) is .Some(at) { .Send(.Do { out: .Menu { row, x: at.x, y: at.y } }) } else { .Pass }
 }
 
 priv fn draw_line(mut v: ui.View<ListIn>, l: List, i: u64, t: kit.Theme) {
@@ -538,7 +541,7 @@ priv fn draw_pull(mut v: ui.View<ListIn>, l: List, p: Pull, i: u64, t: kit.Theme
                     v.text("removed", "−${p.removed}", t.words(mut v, .Mono, .RedText))
                 }
             }
-            kit.icon_button(mut v, "link", "Copy link", "link", kit.ButtonLook {}, t, .Do { out: .Copy { text: p.url.clone() } })
+            kit.copy_button(mut v, "Copy link", l.copied.is_on(p.url), t, .Do { out: .Copy { text: p.url.clone() } })
             kit.button(mut v, "open", "Open", kit.ButtonLook {}, t, .Do { out: .Pull { url: p.url.clone(), on: .Chosen } })
         }
     }

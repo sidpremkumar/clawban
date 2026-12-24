@@ -163,6 +163,34 @@ test "what a service said stands until another setting of it, and is told once" 
     }
 }
 
+test "the list of services says how the boards sync with Linear, and leaves out what isn't used" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        assert !o.connections().needs_linear && o.connections().rows.all({ row => row.synced_at.is_none() })
+        let link: data.LinearLink = data.LinearLink { project_id: .None, team_id: base.TextId<base.of.LinearTeam> { text: "t" }, team_key: "GAR", team_name: "Garden" }
+        let next: json.Kept<data.Workspace> = o.boards.clone()
+        next.value.boards[0].value.linear = .Some(json.keep(link.clone()))
+        assert o.commit(next.clone(), AT).is_none() && o.connections().needs_linear
+        // One that ends is told to those who show the list.
+        next.value.boards[0].value.linear = .Some(json.keep(data.LinearLink { last_synced_at: .Some(AT), ..link.clone() }))
+        let before: u64 = o.last()
+        assert o.commit(next.clone(), AT).is_none() && o.news("one", before).events.contains(.Changed(.Health))
+        assert o.connections().listed().any({ row => row.service == .Linear && row.synced_at == .Some(AT) })
+        next.value.boards[0].value.linear = .Some(json.keep(data.LinearLink { last_synced_at: .Some(AT), last_sync_error: .Some("HTTP 500"), ..link.clone() }))
+        assert o.commit(next.clone(), AT).is_none()
+        assert o.connections().sync_failed == .Some("HTTP 500")
+        // A completed board syncs no more, so what it had says nothing.
+        next.value.boards[0].value.completed_at = .Some(AT)
+        assert o.commit(next.clone(), AT).is_none() && !o.connections().needs_linear && o.connections().sync_failed.is_none()
+        let ready: Map<str, bool> = Map.new()
+        ready.insert(data.T3_APP.clone(), false)
+        o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, ready: .Some(ready) }, AT)?
+        assert !o.connections().only_rex
+        let _ = o.act(setting("rex.enabled", "true"), AT)?
+        assert o.connections().only_rex && o.connections().listed().map({ row => row.service }) == [.Rex, .Linear, .Grafana]
+    }
+}
+
 test "the services are told from the settings alone until somebody asks them" {
     provide { files.Fake, Titles } {
         let o: Owner = opened("one")?

@@ -25,7 +25,7 @@ struct BoardPrefs {
     page: Option<(data.BoardPage, u64)> = .None
     /// How often they were opened. An answer for an earlier time is said over the window.
     turn: u64 = 0
-    asked: Vec<(u64, u64, OfBoard)> = []
+    asked: Vec<(u64, (u64, OfBoard))> = []
     /// Boards whose open pull requests are getting labels, each with its turn.
     labels: Vec<(base.Id<base.of.Board>, u64)> = []
     /// The lists that the sheets wait for.
@@ -110,9 +110,7 @@ fn Window.board_prefs_went(mut w: Window, n: u64, how: Ended) -> bool {
         w.board_prefs.swept(how)
         return true
     }
-    let at = w.board_prefs.asked.view_of().find_index({ one => one.0 == n })
-    let .Some(i) = at else { return false }
-    let .Some((_, turn, what)) = w.board_prefs.asked.try_remove(i) else { return false }
+    let .Some((turn, what)) = take_own(mut w.board_prefs.asked, n) else { return false }
     let (why, is_now) = (how.why(), w.board_prefs.is_now(turn))
     // Closed in between, the settings can't ask for the second half of what the user pressed.
     if what is .Labels { then: true } && !is_now && why == "" && w.board_prefs.page is .Some((page, _)) { w.label_pulls(page.board.id, turn) }
@@ -148,7 +146,7 @@ priv fn BoardPrefs.end_sweep(mut p: BoardPrefs) {
 
 priv fn Window.label_pulls(mut w: Window, board: base.Id<base.of.Board>, turn: u64) {
     w.act(.Board(.LabelPulls { board }))
-    w.board_prefs.asked.push((w.count, turn, .Labels { then: false }))
+    w.board_prefs.asked.push((w.count, (turn, .Labels { then: false })))
     w.board_prefs.labels.push((board, turn))
 }
 
@@ -192,14 +190,10 @@ priv fn Mac.open_sweep(mut a: Mac, board: base.Id<base.of.Board>, mut cmds: ui.C
 }
 
 fn Mac.on_board_prefs(mut a: Mac, what: screens.board_settings.In, mut cmds: ui.Cmds<Msg>) {
-    let asked = ui.Cmds.new<screens.board_settings.In>()
-    for s in mut a.window.board_prefs.open { s.on(what.clone(), a.theme, mut asked) }
-    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.BoardPrefs { what: move what } })) })
+    kit.hand_on(mut cmds, { move what => Msg.BoardPrefs { what: move what } }) { mut asked => for s in mut a.window.board_prefs.open { s.on(what.clone(), a.theme, mut asked) } }
 }
 fn Mac.on_sweep(mut a: Mac, what: screens.board_settings.SweepIn, mut cmds: ui.Cmds<Msg>) {
-    let asked = ui.Cmds.new<screens.board_settings.SweepIn>()
-    for s in mut a.window.board_prefs.sweep { s.on(what.clone(), mut asked) }
-    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Sweep { what: move what } })) })
+    kit.hand_on(mut cmds, { move what => Msg.Sweep { what: move what } }) { mut asked => for s in mut a.window.board_prefs.sweep { s.on(what.clone(), mut asked) } }
 }
 
 /// Does what the two sheets gave out.
@@ -211,16 +205,16 @@ fn Mac.heed_board_prefs(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
         match out {
             .Do(command) => {
                 a.window.act(command.clone())
-                a.window.board_prefs.asked.push((a.window.count, turn, .Save))
+                a.window.board_prefs.asked.push((a.window.count, (turn, .Save)))
             }
             .Label(.Board(.LabelPulls { board })) => a.window.label_pulls(board, turn)
             .Label(command) => {
                 a.window.act(command.clone())
-                a.window.board_prefs.asked.push((a.window.count, turn, .Labels { then: true }))
+                a.window.board_prefs.asked.push((a.window.count, (turn, .Labels { then: true })))
             }
             .AddRepo { folder } => {
                 a.window.act(.App(.AddRepo { folder: folder.clone() }))
-                a.window.board_prefs.asked.push((a.window.count, turn, .Repo))
+                a.window.board_prefs.asked.push((a.window.count, (turn, .Repo)))
             }
             .Ask(what) => {
                 a.window.board_prefs.lists.push(what.clone())
@@ -232,7 +226,7 @@ fn Mac.heed_board_prefs(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
             .ChooseImage => a.window.ask_folder(.BoardIcon)
             .FetchImage { url } => {
                 a.window.act(.App(.FetchIcon { url: url.clone() }))
-                a.window.board_prefs.asked.push((a.window.count, turn, .Image { url: url.clone() }))
+                a.window.board_prefs.asked.push((a.window.count, (turn, .Image { url: url.clone() })))
             }
             .Settings => a.window.prefs.to = .Some("")
             .Web { url } => a.window.open_web(url)

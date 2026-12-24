@@ -191,3 +191,114 @@ test "new checks renew the sidebar and whatever shows the pull request once, and
         assert o.seen.pulls.map({ p => p.url.clone() }) == ["u/8"]
     }
 }
+
+/// Counts the pages that the boards' rules make.
+layer CountsPages(made: Shared<std.sync.Mutex<Vec<data.Read>>>): data.BoardRules needs { data.BoardRules } {
+    fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } { data.BoardRules.apply(mut boards, settings, command, by, now)? }
+    fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, fence: base.Fence) -> data.Aside { data.BoardRules.reminders(boards, board, seat, fence) }
+    fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { data.BoardRules.prompt(boards, settings, seen, board, seat) }
+    fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> {
+        Shared.with_mutex(made) { mut all => all.push(what.clone()) }
+        data.BoardRules.page(boards, settings, what, seen)
+    }
+}
+
+/// A mission waits for a Continue while nobody is starting, and another one while more than one stage may be at work.
+layer Stages: data.MissionRules {
+    fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } { fail data.Refused { why: "No missions here." } }
+    fn allows(boards: data.Workspace, settings: data.Settings, seen: data.Seen, command: data.Command, by: data.Caller) fails { data.Refused } {}
+    fn reminders(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
+    fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, mission: base.Id<base.of.Mission>) -> str { "" }
+    fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> {
+        if what is .Bridge { .Some(.Bridge([paused() for waits in [seen.starting.is_empty(), settings.missions.value.max_parallel_stages != 1] if waits])) } else { .None }
+    }
+}
+
+/// What can happen to the boards, the settings or what was seen, each in its own way, and whether the sidebar shows something else then
+/// and how many more wait on the Bridge.
+priv const TURNS: [(str, bool, i64); 20] = [
+    ("nothing", false, 0), ("an answer", false, 0), ("a letter", false, 0), ("a look", false, 0), ("a chat", false, 0), ("notes", false, 0), ("a name", true, 0), ("a section", true, 0)
+    ("a failed agent", true, 1), ("a title", true, 0), ("checks", true, 0), ("an item", true, 1), ("a question", true, 1), ("a project", true, 0), ("the same project", false, 0), ("the most stages", false, -1)
+    ("a start", false, -1), ("its end", false, 1), ("no badge", false, -4), ("a completed board", true, 0)
+]
+
+priv fn happens(mut o: Owner, what: str) needs { Rules, Saves } fails { data.Refused } {
+    let next: json.Kept<data.Workspace> = o.boards.clone()
+    let (card, url): (data.Card, str) = (next.value.cards[0].value.clone(), "https://github.com/acme/garden/pull/7")
+    match what {
+        "a look" => { o.look(.Some(.Board(HOME)), .None, AT); return }
+        "a chat" => { o.tell([.Chat(text_id("t")), .LookAtThread(text_id("t"))]); return }
+        "a project" | "the same project" => { let _ = o.act_all([noticing(.Fleeting(.Suggested { projects: [data.Named { id: "p", name: "Pond", teams: ["t"] }] }))], AT); return }
+        "checks" => { let _ = o.act_all([noticing(.Pulls { pulls: [data.Pull { checks: .Passing, number: 7, review: .None, state: .Open, title: "Tap", url }], happened: [] })], AT); return }
+        "the most stages" => { let _ = o.act(data.Ask { change: what.clone(), by: .User, command: .App(.Set { key: "missions.maxParallelStages", value: "1" }) }, AT)?; return }
+        "no badge" => { let _ = o.act(data.Ask { change: what.clone(), by: .User, command: .App(.Set { key: "app.dockBadge", value: "false" }) }, AT)?; return }
+        "a start" => { let _ = o.begin_card(FIRST); return }
+        "its end" => { o.end_card(FIRST); return }
+        "an answer" => next.value.changes.push(json.keep(data.Done { answer: "{}", hash: 1, id: "x" }))
+        "a letter" => next.value.outbox.push(json.keep(data.Letter { at: AT, board: HOME, given_up: .Some("It is down."), id: "l", lines: [], seat: .Captain, since: AT }))
+        "notes" => card.notes = "Deep"
+        "a title" => card.title = "Dig"
+        "a name" => next.value.boards[0].value.name = "Orchard"
+        "a section" => next.value.sections.push(json.keep(data.Section { id: base.Id<base.of.Section> { uuid: std.Uuid { hi: 8, lo: 1 } }, name: "Outside", sort_order: json.Order { value: 1.0 } }))
+        "a failed agent" => card.agent = .Some(json.keep(data.Agent { pull_requests: [json.keep(data.PullRequest { number: 7, url })], started_at: AT, status: .Failed, thread_id: text_id("t") }))
+        "an item" => next.value.boards[0].value.inbox.push(json.keep(data.InboxItem { created_at: AT, detail: "", id: base.TextId<base.of.InboxItem> { text: "i" }, kind: .Decision, summary: "Which way?" }))
+        "a question" => next.value.missions.insert(HOME.text(), [json.keep(data.Mission { goal: "Grow", id: MISSION, phase: .Planning, questions: [json.keep(data.Question { id: base.Id<base.of.Question> { uuid: std.Uuid { hi: 4, lo: 2 } }, question: "How deep?" })], title: "Grow" })])
+        "a completed board" => next.value.boards[0].value.completed_at = .Some(AT)
+        _ => {}
+    }
+    next.value.cards[0].value = card
+    if next != o.boards { assert o.commit(next, AT).is_none() } else { let _ = o.act_all([], AT) }
+}
+
+/// Both pages as they are when they are made anew.
+priv fn afresh(o: Owner, what: data.Read) -> data.Page needs { Rules } fails { data.Refused } {
+    let page: data.Page = data.BoardRules.page(o.boards.value, o.settings.value, what, o.seen) ?? fail data.Refused { why: "No page." }
+    with_suggested(page, o.boards.value, o.projects, o.settings.value.rex.value.enabled)
+}
+
+test "whatever makes another sidebar or Dock number is told, whichever way it came, and nothing else has a page made" {
+    let made: Shared<std.sync.Mutex<Vec<data.Read>>> = Shared.new_mutex<Vec<data.Read>>([])
+    defer Shared.release_mutex<Vec<data.Read>>(move made)
+    let shown: Shared<std.sync.Mutex<Vec<data.Wish>>> = Shared.new_mutex<Vec<data.Wish>>([])
+    defer Shared.release_mutex<Vec<data.Wish>>(move shown)
+    provide { std.sys.Host, rules.Rules, Stages, Syncs, Plain, files.NoNotes, OnThisMac, Ahead, Stranger, Shown(shown), NoBearers } { provide { CountsPages(made), std.sys.Clock.Test } {
+        let at: Place = place()?
+        defer Place.close(move at)
+        let s: Server = bench(at.dir.path(), at.listener)?.server
+        s.owner.boards.value.boards[0].value.columns = [json.keep(data.Column { id: s.owner.boards.value.cards[0].value.column_id, name: "Doing", role: .InProgress })]
+        s.owner.revision += 1
+        let _ = s.owner.sidebar_changed()
+        s.guests.insert(1, Guest { peer: Peer { program: .Some(.App), token: Token {} }, waits_after: .Some(0) })
+        s.tell_app()
+        let number: i64 = 2
+        assert to_show(shown) == [.Badge(2)]
+        for (what, is_other, more) in TURNS {
+            let (before, was): (u64, data.Page) = (s.owner.last(), afresh(s.owner, .Boards)?)
+            Shared.with_mutex(made) { mut all => all.clear() }
+            Shared.with_mutex(shown) { mut all => all.clear() }
+            happens(mut s.owner, what)?
+            s.tell_app()
+            let sidebar: data.Page = s.owner.read(.Boards)?
+            let pages: Vec<data.Read> = Shared.with_mutex(made) { mut all => all.clone() }
+            // As if it had been made anew each time, and told just when it is another one.
+            std.test.assert_eq("$what: sidebar", sidebar == afresh(s.owner, .Boards)?, true)
+            std.test.assert_eq("$what: another", sidebar != was, is_other)
+            std.test.assert_eq("$what: told", s.owner.news("one", before, true).events.filter({ e => e == .Changed(.Boards) }).len(), if is_other { 1 } else { 0 })
+            let .Bridge(rows) = s.owner.read(.Bridge)? else { assert false; return }
+            let now: i64 = dock_number(s.owner.settings.value, rows, today()).to_i64()
+            std.test.assert_eq("$what: number", now - number, more)
+            number = now
+            std.test.assert_eq("$what: badge", Shared.with_mutex(shown) { mut all => all.clone() }, if more == 0 { [] } else { [data.Wish.Badge(now.to_u32())] })
+            // One of each at most, also for the read, and none when there is nothing to see.
+            for page in [data.Read.Boards, .Bridge] { std.test.assert_eq("$what: at most one", pages.filter({ p => p == page }).len() <= 1, true) }
+            if ["nothing", "an answer", "a letter", "a look", "a chat", "the same project"].any({ one => one == what }) { std.test.assert_eq("$what: none", pages.len(), 0) }
+        }
+        // Time alone may change the number, so it is counted again each minute.
+        Shared.with_mutex(made) { mut all => all.clear() }
+        s.tell_app()
+        assert Shared.with_mutex(made) { mut all => all.is_empty() }
+        std.sys.Clock.TestControl.advance(std.time.Duration { ns: 60 * SECOND_NS.to_i64() })
+        s.tell_app()
+        assert Shared.with_mutex(made) { mut all => all.clone() } == [.Bridge]
+    } }
+}

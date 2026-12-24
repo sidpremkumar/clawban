@@ -1,0 +1,68 @@
+namespace ios
+
+test "the message board shows who told whom what, and what is written there goes once to whom it names" {
+    let r = rig()
+    r.tap("Message board")
+    assert r.p.wall == .Some("captain") && r.says("The plan is drafted. One question is with the user.") && r.says("Good. Hold the stages until it is answered.")
+    // The captain's chat and the tray lie under it, and the box is the board's own.
+    assert !r.says("Where are we?") && !r.p.is_with_captain() && r.w.surface(SLOT_TEXT).is_some() && r.p.hint() == "Write to the board's captain"
+    let said = r.made.talks[0].items.len()
+    r.p.typed("  ")
+    on(mut r, .Send)
+    assert r.made.posts.len() == 2
+    r.p.typed(" Ship it ")
+    r.settle()
+    r.p.on(.Send, mut ui.Cmds.new<In>())
+    r.p.on(.Send, mut ui.Cmds.new<In>())
+    assert r.p.todo.len() == 1
+    r.settle()
+    assert r.made.posts.len() == 3 && r.made.posts[2].1.text == "Ship it" && r.made.posts[2].1.to == .Some("board captain")
+    assert r.made.talks[0].items.len() == said + 1 && r.p.draft() == "" && r.says("Ship it")
+    // The captain's own box is another one.
+    on(mut r, .Wall { on: false })
+    assert r.p.wall is .None && r.p.draft() == "" && r.spot("Message board").is_some() && r.p.hint() == "Message the captain"
+}
+
+test "words on the message board go along to whoever is picked, wait there after a restart, and go to nobody who left" {
+    let r = rig()
+    on(mut r, .Wall { on: true })
+    r.p.typed("Hold on")
+    r.settle()
+    r.tap("To Board captain, pick someone else")
+    assert r.p.sheet == .Some(.Readers) && r.p.is_covered(r.w)
+    r.tap("Mission: Canvases on the phone")
+    assert r.p.sheet is .None && r.p.draft() == "Hold on" && r.p.hint() == "Write to the mate of \"Canvases on the phone\"" && r.p.drafts.len() == 1
+    let mate = r.p.wall.clone()
+    // The app opens again: the words are for the same one.
+    let again = rig()
+    assert again.p.bring_back(r.p.unsent())
+    on(mut again, .Wall { on: true })
+    assert again.p.wall == mate && again.p.draft() == "Hold on"
+    // The mate leaves. The words stay, and go to nobody else by themselves.
+    again.made.missions[2].1.mission.mate = .None
+    again.made.changed(.Missions(ios.made_up.board_id(0)))
+    again.settle()
+    assert again.p.hint() == "Pick who it is for" && again.p.draft() == "Hold on" && again.w.surface(SLOT_TEXT).is_some()
+    on(mut again, .Send)
+    assert again.made.posts.len() == 2 && again.p.draft() == "Hold on" && again.p.trouble == "Pick who it is for"
+    on(mut again, .Reader { key: "captain" })
+    on(mut again, .Send)
+    assert again.made.posts.len() == 3 && again.made.posts[2].1.to == .Some("board captain") && again.p.draft() == ""
+}
+
+test "the message board opens over Captain alone, one step back closes it, and going elsewhere does too" {
+    for way in [In.Go { place: .Board }, .Open { card: ios.made_up.card_id(208) }, .Pick { board: ios.made_up.board_id(1) }] {
+        let r = rig()
+        on(mut r, .Wall { on: true })
+        assert r.p.screen_name() == "message board"
+        on(mut r, way.clone())
+        assert r.p.wall is .None
+    }
+    let r = rig(.Board)
+    on(mut r, .Wall { on: true })
+    assert r.p.wall is .None && r.spot("Message board") is .None
+    let q = rig()
+    on(mut q, .Wall { on: true })
+    q.p.back(q.w, mut ui.Cmds.new<In>())
+    assert q.p.wall is .None && q.p.place == .Captain
+}

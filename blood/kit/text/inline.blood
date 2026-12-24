@@ -143,7 +143,7 @@ priv fn Reader.special(mut r: Reader, mut scan: Scan, text: view str, i: u64, be
         // One space each side is for code that itself starts or ends with a backtick.
         if code.starts_with(" ") && code.ends_with(" ") && !code.trim_view().is_empty() { code = code[1..code.len() - 1] }
         let to = link
-        if link == 0 && index.places && is_place(code) {
+        if link == 0 && index.places && place_in(code.to_owned()).is_some() {
             r.links.push("$PLACE$code")
             to = r.links.len().to_u32()
         }

@@ -8,9 +8,11 @@ pub shareable service Pocket {
     fn put(picture: Vec<u8>) -> str;
     fn look(name: str) -> Option<Vec<u8>>;
     fn empty(name: str);
+    /// Whether nobody knew if the last move of this issue in Linear got there. From here on it is as `now` says.
+    fn unsure(issue: str, now: bool) -> bool;
 }
 
-pub struct Kept { priv pictures: Map<str, Vec<u8>> = Map.new(), priv count: u64 = 0 }
+pub struct Kept { priv pictures: Map<str, Vec<u8>> = Map.new(), priv count: u64 = 0, priv unsure: Vec<str> = [] }
 /// For whoever starts the engine.
 pub fn Kept.new() -> Kept { Kept {} }
 
@@ -25,6 +27,14 @@ pub layer InPocket(state: Shared<std.sync.Mutex<Kept>>): Pocket {
     }
     fn look(name: str) -> Option<Vec<u8>> { Shared.with_mutex(state) { mut k => k.pictures.lookup(name) } }
     fn empty(name: str) { Shared.with_mutex(state) { mut k => { let _ = k.pictures.remove(name) } } }
+    fn unsure(issue: str, now: bool) -> bool {
+        Shared.with_mutex(state) { mut k =>
+            let was: bool = k.unsure.contains(issue)
+            k.unsure.retain({ one => one != issue })
+            if now { k.unsure.push(issue.clone()) }
+            was
+        }
+    }
 }
 
 /// For the engine's own thread, which never waits for the web.

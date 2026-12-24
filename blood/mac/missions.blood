@@ -69,16 +69,13 @@ fn Window.show_missions(mut w: Window) {
 
 /// Lets the missions do something, and passes on what they want of the keyboard and the clock.
 fn Mac.on_missions(mut a: Mac, move what: screens.missions.In, mut cmds: ui.Cmds<Msg>) {
-    let asked = ui.Cmds.new<screens.missions.In>()
-    a.window.missions.screen.on(move what, mut asked)
-    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Missions { what: move what } })) })
+    if what is .Tab { .. } { a.window.led.went = true }
+    kit.give(move what, mut cmds, { move what => Msg.Missions { what: move what } }) { move what, mut asked => a.window.missions.screen.on(move what, mut asked) }
 }
 
 /// How a command ended. True when the missions say why themselves.
 fn Window.mission_went(mut w: Window, n: u64, how: Ended) -> bool {
-    let at = w.missions.asked.view_of().find_index({ one => one.0 == n })
-    let .Some(i) = at else { return false }
-    let .Some((_, mission)) = w.missions.asked.try_remove(i) else { return false }
+    let .Some(mission) = take_own(mut w.missions.asked, n) else { return false }
     w.missions.screen.answered(mission, how.why())
     w.crane.sets_off(n, how is .Did(_))
     !(how is .Did(_))

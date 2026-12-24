@@ -17,9 +17,7 @@ fn Window.follows_t3(w: Window) -> bool { w.is_open && w.is_seen && w.stand is .
 fn Window.follow_theme(mut w: Window, mut cmds: ui.Cmds<Msg>) {
     if w.themes.rests || !w.follows_t3() { return }
     w.themes.rests = true
-    w.count += 1
-    w.themes.asked = .Some(w.count)
-    w.orders.push(.Fresh { n: w.count, read: .Theme { picks: w.prefs.is_open() } })
+    w.themes.asked = .Some(w.asks_anew(.Theme { picks: w.prefs.is_open() }))
     cmds.after(std.time.millis(THEME_MS), .Theme)
 }
 
@@ -30,8 +28,7 @@ fn Mac.theme_came(mut a: Mac, what: Came) {
     a.window.themes.asked = .None
     let .Ok(held) = it else { return }
     let .Own(.Theme(page)) = held.page else { return }
-    let known = screens.theme.Known { t3: page.t3.clone(), is_missing: page.is_missing }
-    if a.window.prefs.known == known { return }
-    a.window.prefs.known = move known
+    if a.window.prefs.known == page { return }
+    a.window.prefs.known = page.clone()
     a.set_theme()
 }

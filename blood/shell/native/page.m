@@ -19,7 +19,7 @@ static NSString *const BLANK = @"about:blank";
 @property int loads;
 @property bool loaded;
 // What the app said before the page could hear it.
-@property NSMutableArray<NSDictionary *> *told;
+@property NSMutableArray<NSArray<NSString *> *> *told;
 @property bool up, down;
 // When PRESS last told of one, as systemUptime; 0 once that has opened something.
 @property NSTimeInterval pressed;
@@ -61,7 +61,10 @@ static NSString *const PRESS = @"(() => {"
     "addEventListener('keyup', e => { if (e.isTrusted) setTimeout(() => { held = false; }); }, true);"
     "addEventListener('click', e => { if (e.isTrusted && e.button === 0 && (e.detail || !held)) tell(); }, true);"
     "})()";
-static NSString *const HEIGHT = @"Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0)";
+// Without a window there are no frames, so a script that draws in them would draw nothing.
+static NSString *const FRAMES = @"window.requestAnimationFrame = f => setTimeout(() => f(performance.now()), 16);"
+    "window.cancelAnimationFrame = clearTimeout;";
+static NSString *const HEIGHT = @"() => Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0)";
 
 static WKContentWorld *ours(void) { return [WKContentWorld worldWithName:@"clawban"]; }
 
@@ -69,6 +72,37 @@ static WKContentWorld *ours(void) { return [WKContentWorld worldWithName:@"clawb
 static bool set_unpublished(id object, NSString *key, bool value) {
     @try { [object setValue:@(value) forKey:key]; } @catch (NSException *e) { return false; }
     return true;
+}
+
+// What WebKit has for it but doesn't publish.
+@interface WKPreferences (Clawban)
++ (NSArray *)_features;
+- (void)_setEnabled:(BOOL)on forFeature:(id)feature;
+@end
+@interface WKWebView (Clawban)
+- (void)_evaluateJavaScript:(NSString *)js withSourceURL:(NSURL *)url inFrame:(WKFrameInfo *)frame inContentWorld:(WKContentWorld *)world
+    withUserGesture:(BOOL)gesture completionHandler:(void (^)(id, NSError *))then;
+@end
+
+// No connection to where a link leads ahead of a click on it, and no question for its address. A macOS that names its features in another
+// way keeps the page as it is, and doesn't end the app.
+static void no_connection_ahead(WKPreferences *preferences) {
+    if (![WKPreferences respondsToSelector:@selector(_features)] || ![preferences respondsToSelector:@selector(_setEnabled:forFeature:)]) return;
+    @try {
+        for (id feature in [WKPreferences _features])
+            if ([@[@"LinkPreconnect", @"LinkDNSPrefetchEnabled"] containsObject:[feature valueForKey:@"key"]]) [preferences _setEnabled:NO forFeature:feature];
+    } @catch (NSException *e) { (void)e; }
+}
+
+void shell_page_run(WKWebView *page, WKContentWorld *world, NSString *function, NSArray *values, void (^then)(id)) {
+    // As JSON they are values of the script, and no text in them can end it. Without the list's own brackets.
+    NSData *json = [NSJSONSerialization dataWithJSONObject:values options:0 error:nil];
+    NSString *list = [[NSString alloc] initWithData:[json subdataWithRange:NSMakeRange(1, json.length - 2)] encoding:NSUTF8StringEncoding];
+    NSString *js = [NSString stringWithFormat:@"(%@)(%@)", function, list];
+    void (^done)(id, NSError *) = ^(id found, NSError *error) { (void)error; if (then) then(found); };
+    if ([page respondsToSelector:@selector(_evaluateJavaScript:withSourceURL:inFrame:inContentWorld:withUserGesture:completionHandler:)])
+        [page _evaluateJavaScript:js withSourceURL:nil inFrame:nil inContentWorld:world withUserGesture:NO completionHandler:done];
+    else [page evaluateJavaScript:js inFrame:nil inContentWorld:world completionHandler:done];
 }
 
 // Nothing kept, and no way out. The page's policy (kit/webview) says the same in the page.
@@ -82,6 +116,7 @@ static WKWebViewConfiguration *locked_down(void) {
     config.websiteDataStore = store;
     // No WebRTC. Lockdown mode has none either, but slower scripts.
     if (!set_unpublished(config.preferences, @"peerConnectionEnabled", false)) config.defaultWebpagePreferences.lockdownModeEnabled = YES;
+    no_connection_ahead(config.preferences);
     return config;
 }
 
@@ -124,10 +159,9 @@ uint64_t shell_page_opens(const uint8_t *url, size_t len, double since) {
     self.load = [self loadHTMLString:html baseURL:nil];
 }
 
-// `json` goes in as a value, never as a part of the script.
-- (void)tell:(NSDictionary *)words {
-    [self callAsyncJavaScript:@"if (typeof window[name] === 'function') window[name](JSON.parse(json))" arguments:words
-        inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:nil];
+// A name, and JSON for the function of that name.
+- (void)tell:(NSArray<NSString *> *)words {
+    shell_page_run(self, WKContentWorld.pageWorld, @"(name, json) => { if (typeof window[name] === 'function') window[name](JSON.parse(json)); }", words, nil);
 }
 
 - (void)close {
@@ -200,13 +234,12 @@ uint64_t shell_page_opens(const uint8_t *url, size_t len, double since) {
     if (n != self.load) return;
     self.loads = 0;
     self.loaded = true;
-    for (NSDictionary *words in self.told) [self tell:words];
+    for (NSArray<NSString *> *words in self.told) [self tell:words];
     self.told = nil;
     __weak ShellPage *page = self;
-    [self evaluateJavaScript:HEIGHT inFrame:nil inContentWorld:ours() completionHandler:^(id height, NSError *error) {
-        (void)error;
+    shell_page_run(self, ours(), HEIGHT, @[], ^(id height) {
         if (page.load == n) [page add:LOADED text:[height description] ?: @"0"];
-    }];
+    });
 }
 
 - (void)webView:(WKWebView *)w didFailNavigation:(WKNavigation *)n withError:(NSError *)error {
@@ -227,8 +260,7 @@ static NSString *key(uint64_t host, uint32_t slot) { return [NSString stringWith
 
 // ⌘ went down or up.
 void shell_pages_command(uint64_t down) {
-    NSString *js = down ? @"command(true)" : @"command(false)";
-    for (ShellPage *page in g_pages.allValues) [page evaluateJavaScript:js inFrame:nil inContentWorld:ours() completionHandler:nil];
+    for (ShellPage *page in g_pages.allValues) shell_page_run(page, ours(), @"down => { command(down); }", @[@(down != 0)], nil);
 }
 
 // Shows `html` in a slot, in the page that is there or a new one. `clear` lets the window show where the page paints nothing.
@@ -258,7 +290,10 @@ uint64_t shell_page_show(uint64_t host, uint32_t slot, const uint8_t *html, size
         [config.userContentController addUserScript:[[WKUserScript alloc] initWithSource:ROOM
             injectionTime:WKUserScriptInjectionTimeAtDocumentEnd forMainFrameOnly:YES inContentWorld:ours()]];
         g_pages[key(host, slot)] = page;
-        shell_slot_put(host, slot, page);
+        // One to be drawn as a picture is in no window.
+        if (host != SHELL_APART) shell_slot_put(host, slot, page);
+        else [config.userContentController addUserScript:[[WKUserScript alloc] initWithSource:FRAMES
+            injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES inContentWorld:WKContentWorld.pageWorld]];
     }
     // Without it a page flashes white while it loads.
     set_unpublished(page, @"drawsBackground", !clear);
@@ -266,12 +301,14 @@ uint64_t shell_page_show(uint64_t host, uint32_t slot, const uint8_t *html, size
     return (uint64_t)(__bridge void *)page;
 }
 
+NSView *shell_page_view(uint64_t host, uint32_t slot) { return g_pages[key(host, slot)]; }
+
 void shell_page_zoom(uint64_t host, uint32_t slot, float zoom) { g_pages[key(host, slot)].pageZoom = zoom; }
 
 // Calls the function `name` of the page, if it has one, now or as soon as it is loaded.
 void shell_page_tell(uint64_t host, uint32_t slot, const uint8_t *name, size_t name_len, const uint8_t *json, size_t json_len) {
     ShellPage *page = g_pages[key(host, slot)];
-    NSDictionary *words = @{ @"name": text(name, name_len), @"json": text(json, json_len) };
+    NSArray<NSString *> *words = @[text(name, name_len), text(json, json_len)];
     if (page.loaded) [page tell:words]; else [page.told addObject:words];
 }
 

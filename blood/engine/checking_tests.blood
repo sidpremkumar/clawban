@@ -330,7 +330,7 @@ test "only the user gets as far as the workers, a sign-in is given up while it w
     defer std.sync.Channel.release(move denials)
     let log: std.sync.Sink<data.Denial> = denials.sink()
     defer log.release()
-    provide { std.sys.Host, files.NoNotes, Titles, From(.Some(.App)), outside.CommonCrypto, outside.AppleHashes, std.tasks.PoolTasks, InWorks(works.todo, works.bell), outside.FakeAgents(state), outside.FakeLinear(state), outside.FakeGitHub(state), outside.FakeGrafana(state), Shows(state), Offline, NoFiles, NoPocket, Notes(state), Claude(runs, outside.Ran { status: 0, output: "links", errors: "" }) } {
+    provide { std.sys.Host, Titles, From(.Some(.App)), outside.CommonCrypto, outside.AppleHashes, std.tasks.PoolTasks, InWorks(works.todo, works.bell), outside.FakeAgents(state), outside.FakeLinear(state), outside.FakeGitHub(state), outside.FakeGrafana(state), Shows(state), Offline, NoFiles, NoPocket, Notes(state), Claude(runs, outside.Ran { status: 0, output: "links", errors: "" }) } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let redactor: keys.Redactor = keys.Redactor.new()

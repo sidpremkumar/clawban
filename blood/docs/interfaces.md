@@ -563,6 +563,8 @@ ones without a certificate our own builds have. A path or a pid could be another
 - `rex.know(state, pane, folder)` gets the folder from the engine: the card's worktree, or else the board's repository, from its own
   boards and never from the pane or the hook, also after a restart. Only transcripts of that folder are read.
 - `Wish.Show` with an empty `what` and an `app` brings only that app to the front; with neither it is refused.
+- `Wish.Draw` names a board and a canvas and holds no page. The engine has looked whether whoever asked may have that canvas, the app reads it as
+  it is by then, and refuses when it is gone: it never draws another in its place.
 - Only the app gets the `Wished` events. The build in `Hello` is for telling versions apart, and proves nothing.
 - macOS names whoever used the connection last, so a program could speak and then become the app's. That is why the engine
   speaks first, and why the token has to be the same after every line. The app and the MCP server do their part: they never

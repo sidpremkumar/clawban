@@ -153,8 +153,70 @@ priv fn done(errand: Errand, mut more: data.Answer) -> Result<(), outside.Failed
             .Ok(answer) => { more = answer.clone(); .Ok(()) }
             .Err(why) => .Err(why.clone())
         }
-        _ => try simply(errand)
+        .Agent(what) => try agent_does(what, errand.by_user)
+        .Pull(.Act { pull, act }) => try outside.GitHub.act(pull, act)
+        .App(what) => try app_done(what)
+        .Card(.MoveIssue { issue, role, column }) => follow(issue, role, column)?
+        // By name, so that a new one doesn't end here unseen. These are the boards' alone, or done before anything comes here.
+        .Card(.PushIssue(_) | .Add { .. } | .Edit { .. } | .Move { .. } | .MoveToBoard { .. } | .CreateTicket { .. } | .LinkIssue { .. } | .ImportIssue { .. } | .SetParent { .. } | .SetAutoMove { .. } | .SetHandsOff { .. } | .DismissTurn { .. } | .MarkRead { .. } | .Together(_)) => nothing_for()
+        .Crew(.Tell { .. } | .Reviewing { .. } | .SendAgain { .. } | .FromBefore(_) | .SendInbox { .. } | .AskForCanvas { .. } | .Post { .. }) => nothing_for()
+        .Canvas(.Publish { .. } | .Favorite { .. } | .Delete { .. } | .ForMission { .. } | .Link { .. } | .Unlink { .. }) => nothing_for()
+        .Pull(.Watch { .. } | .Unwatch { .. }) | .Mission(_) | .Inbox(_) | .Noticed(_) => nothing_for()
     }
+}
+
+priv fn nothing_for() -> Result<(), outside.Failed> { .Err(failed(.NotReady, NOT_YET)) }
+
+/// The issue a card refers to goes to the state for the column the card went to, on a board that isn't Linear's. Nothing else of the issue
+/// changes, and the card stays where it is, whatever comes of this. The log says how it went.
+///
+/// All that goes to Linear shares one lane, as `lane_of` says, so two moves never overlap: the look before the save, and that the last one wins, rest on that.
+/// It is sent once. When nobody knows whether it got there, the next move of that issue is sent also when Linear seems to have it there
+/// already: the older one may still come in.
+priv fn follow(issue: base.TextId<base.of.LinearIssue>, role: data.ColumnRole, column: str) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
+    match followed(issue, role, column)? {
+        .Ok(said) => { if !said.is_empty() { Chairs.noted(said) }; .Ok(()) }
+        .Err(why) => { if why.fault != .DryRun { Chairs.noted(in_words(why)) }; .Err(why.clone()) }
+    }
+}
+
+/// What the log says of it, "" when nothing was sent.
+priv fn followed(issue: base.TextId<base.of.LinearIssue>, role: data.ColumnRole, column: str) -> Result<str, outside.Failed> needs { Reach } fails { data.Gone } {
+    let (name, is_there, is_last): (str, bool, bool) = ("An issue", false, false)
+    if boards_now()? is .Some(boards) {
+        for c in boards.cards {
+            let .Some(from) = data.issue_of(c.value) else { continue }
+            if from.value.issue_id != issue { continue }
+            name = from.value.identifier.clone()
+            is_there = true
+            // The sync has it, whatever other cards refer to it.
+            if c.value.linear.is_some() { return .Ok("") }
+            if boards.boards.any({ b => b.value.id == c.value.board_id && b.value.linear.is_some() }) { continue }
+            if c.value.last_move is .Some(last) && last.value.to == column { is_last = true }
+        }
+    }
+    // The card went on meanwhile, and the move after this one says where to. One that was deleted since was moved all the same.
+    if is_there && !is_last { return .Ok("") }
+    let (now, to): (base.TextId<base.of.LinearState>, data.Named) = match (try states_of(issue, role, column)) {
+        .Ok(both) => both.clone()
+        // Nothing was sent yet, so nothing can have happened.
+        .Err(why) => return .Err(outside.Failed { fault: if may_have_happened(why) { .Unreachable } else { why.fault }, why: "$name didn't move with its card. ${why.why}", quoted: why.quoted.clone() })
+    }
+    let was_unsure: bool = Pocket.unsure(issue.text, false)
+    if now.text == to.id && !was_unsure { return .Ok("") }
+    let came: Result<data.SavedIssue, outside.Failed> = try outside.Linear.save(.Some(issue.clone()), data.IssueChange { state: .Some(base.TextId<base.of.LinearState> { text: to.id.clone() }) })
+    let .Err(why) = came else { return .Ok("$name went to ${to.name} in Linear, after its card.") }
+    let is_unsure: bool = may_have_happened(why)
+    if is_unsure || was_unsure { let _ = Pocket.unsure(issue.text, true) }
+    .Err(if is_unsure { failed(.TimedOut, "Nobody knows whether $name moved with its card in Linear.") } else { outside.Failed { fault: why.fault, why: "$name didn't move with its card. ${why.why}", quoted: why.quoted.clone() } })
+}
+
+/// The state the issue has in Linear now, and the one of its team's that it should have.
+priv fn states_of(issue: base.TextId<base.of.LinearIssue>, role: data.ColumnRole, column: str) -> (base.TextId<base.of.LinearState>, data.Named) needs { outside.Linear } fails { outside.Failed } {
+    let found: Vec<data.Issue> = outside.Linear.issues(.One(issue.text.clone()))?
+    if found.is_empty() { fail failed(.NotFound, "Linear doesn't have it any more.") }
+    let to: data.Named = data.state_for(outside.Linear.names(.LinearStates { team: found[0].team.text.clone() })?, role, column) ?? fail failed(.Refused, "Its team in Linear has no state for the column \"$column\".")
+    (found[0].state.clone(), to)
 }
 
 /// A button of the user's, by its id as the settings have it now. What it printed goes to whoever pressed it, and into no log.
@@ -217,7 +279,8 @@ priv fn delivered(errand: Errand, thread: base.TextId<base.of.Thread>, deliver: 
 
 /// Whether all went as asked. A message that is there while the old turn goes on, or that hasn't started yet, counts as sent, and whoever asked hears how it stands.
 priv fn got_in(errand: Errand, mut more: data.Answer) -> bool needs { Reach } fails { outside.Failed } {
-    let came: Result<(), outside.Failed> = try simply(errand)
+    let .Agent(what) = errand.command else { return true }
+    let came: Result<(), outside.Failed> = try agent_does(what, errand.by_user)
     let .Err(why) = came else { return true }
     if why.fault != .TurnGoesOn { fail why.clone() }
     more.notes.push(Passes.clean(if errand.by_user { "${why.why} It counts as sent. To try again, press Send now on it." } else { "${why.why} It counts as sent, so don't send it again." }))
@@ -233,23 +296,20 @@ priv fn agent_now(thread: base.TextId<base.of.Thread>) -> Option<data.Agent> nee
     if !sights.is_empty() && sights[0] is .Seen(agent) { .Some(agent.clone()) } else { .None }
 }
 
-/// What needs nothing but the command.
-priv fn simply(errand: Errand) needs { Reach } fails { outside.Failed } {
-    let by: bool = errand.by_user
-    match errand.command {
-        .Agent(.Send { thread, text, deliver, pictures, .. }) => outside.Agents.act(thread, .Send { text: with_lines(text, pictures), deliver }, by)?
-        .Agent(.Unsend { thread, message }) => outside.Agents.act(thread, .Unsend { message: message.clone() }, by)?
-        .Agent(.Push { thread, message, deliver }) => outside.Agents.act(thread, .Push { message: message.clone(), deliver }, by)?
-        .Agent(.Answer { thread, request, picked, text }) => outside.Agents.act(thread, .Answer { request: request.clone(), picked: picked.clone(), text: text.clone() }, by)?
-        .Agent(.Stop { thread }) => outside.Agents.act(thread, .Stop, by)?
-        .Agent(.Show { thread }) => outside.Agents.act(thread, .Show, by)?
+/// What needs nothing but the command, or fails, as the rules and [[done]] make something else of it.
+priv fn agent_does(command: data.AgentCommand, by: bool) needs { outside.Agents } fails { outside.Failed } {
+    match command {
+        .Send { thread, text, deliver, pictures, .. } => outside.Agents.act(thread, .Send { text: with_lines(text, pictures), deliver }, by)?
+        .Unsend { thread, message } => outside.Agents.act(thread, .Unsend { message: message.clone() }, by)?
+        .Push { thread, message, deliver } => outside.Agents.act(thread, .Push { message: message.clone(), deliver }, by)?
+        .Answer { thread, request, picked, text } => outside.Agents.act(thread, .Answer { request: request.clone(), picked: picked.clone(), text: text.clone() }, by)?
+        .Stop { thread } => outside.Agents.act(thread, .Stop, by)?
+        .Show { thread } => outside.Agents.act(thread, .Show, by)?
         // The look follows, as after an act.
-        .Agent(.LookAgain { .. }) => ()
-        .Agent(.SetModel { thread, model, options }) => outside.Agents.act(thread, .SetModel { model: model.clone(), options: options.clone() }, by)?
-        .Agent(.Rename { thread, title }) => outside.Agents.act(thread, .Rename(title.clone()), by)?
-        .Pull(.Act { pull, act }) => outside.GitHub.act(pull, act)?
-        .App(what) => app_done(what)?
-        _ => fail outside.Failed { fault: .NotReady, why: NOT_YET }
+        .LookAgain { .. } => ()
+        .SetModel { thread, model, options } => outside.Agents.act(thread, .SetModel { model: model.clone(), options: options.clone() }, by)?
+        .Rename { thread, title } => outside.Agents.act(thread, .Rename(title.clone()), by)?
+        .Start { .. } | .QuickTask { .. } | .Settle { .. } | .Detach { .. } | .Import { .. } | .ResetLoop { .. } => fail failed(.NotReady, NOT_YET)
     }
 }
 

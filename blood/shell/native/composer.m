@@ -254,20 +254,22 @@ static NSURL *drop_folder(void) {
 // A drag that began in this app has a source. A page in it, which an agent wrote, may give one the address of any file, so none of its files
 // is taken, nor its address as text.
 static bool is_ours(id<NSDraggingInfo> drag) { return drag.draggingSource && (has_files(drag.draggingPasteboard) || has_promised(drag.draggingPasteboard)); }
+// Nor is anything taken behind a dialog.
+- (bool)refuses:(id<NSDraggingInfo>)drag { return is_ours(drag) || shell_slot_covered(self); }
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)drag {
-    if (is_ours(drag)) return NSDragOperationNone;
+    if ([self refuses:drag]) return NSDragOperationNone;
     if (!has_files(drag.draggingPasteboard) && !has_promised(drag.draggingPasteboard)) return [super draggingEntered:drag];
     [self over:true];
     return NSDragOperationCopy;
 }
 - (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)drag {
-    if (is_ours(drag)) return NSDragOperationNone;
+    if ([self refuses:drag]) return NSDragOperationNone;
     return self.over ? NSDragOperationCopy : [super draggingUpdated:drag];
 }
 - (void)draggingExited:(id<NSDraggingInfo>)drag { self.over ? [self over:false] : [super draggingExited:drag]; }
-- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)drag { return !is_ours(drag) && (self.over || [super prepareForDragOperation:drag]); }
+- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)drag { return ![self refuses:drag] && (self.over || [super prepareForDragOperation:drag]); }
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)drag {
-    if (is_ours(drag)) return NO;
+    if ([self refuses:drag]) return NO;
     if (!self.over) return [super performDragOperation:drag];
     [self over:false];
     if (![self takeFiles:drag.draggingPasteboard]) [self takePromised:drag.draggingPasteboard];
@@ -370,7 +372,7 @@ static bool is_ours(id<NSDraggingInfo> drag) { return drag.draggingSource && (ha
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)drag {
     // Other things, such as text, only go to the box itself.
     bool files = has_files(drag.draggingPasteboard) || has_promised(drag.draggingPasteboard);
-    return files && self.box && !shell_slot_covered(self) ? [self.box draggingEntered:drag] : NSDragOperationNone;
+    return files && self.box ? [self.box draggingEntered:drag] : NSDragOperationNone;
 }
 - (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)drag { return self.box.over ? [self.box draggingUpdated:drag] : NSDragOperationNone; }
 - (void)draggingExited:(id<NSDraggingInfo>)drag { if (self.box.over) [self.box draggingExited:drag]; }

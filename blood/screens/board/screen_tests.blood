@@ -362,7 +362,10 @@ test "a label goes to GitHub once for a press, and the board looks at GitHub aga
         assert r.does(.List(.Do { out: .Label { url: url.clone(), name: "docs", on: false } })).len() == 1
     }
     let r = rig(few())
-    for out in [board.ListOut.Labels { url: "file:///pull/1" }, .Label { url: "file:///pull/1", name: "docs", on: true }] { assert r.does(.List(.Do { out: out.clone() })).is_empty() }
+    for url in ["file:///pull/1", "https://example.com/acme/harbour/pull/1", "https://github.com/acme/harbour/issues/1"] {
+        for out in [board.ListOut.Labels { url: url.clone() }, .Label { url: url.clone(), name: "docs", on: true }] { assert r.does(.List(.Do { out: out.clone() })).is_empty() }
+    }
+    assert data.pull_repo("https://github.com/Acme/Harbour/pull/12/files") == "acme/harbour"
 }
 
 test "what a card's menu asks for goes to the engine once, and what needs a sheet or another place to the window" {

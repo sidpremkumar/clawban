@@ -21,10 +21,10 @@ struct Prefs {
     open: Vec<screens.settings.Screen> = []
     /// How often it was opened. An answer for an earlier time is said over the window.
     turn: u64 = 0
-    asked: Vec<(u64, u64, PrefFor)> = []
+    asked: Vec<(u64, (u64, PrefFor))> = []
     /// As the engine has them. Before that there is nothing to open.
     page: Option<(data.SettingsPage, u64)> = .None
-    known: screens.theme.Known = screens.theme.Known {}
+    known: data.ThemePage = data.ThemePage {}
     /// It is to open, at this section or with "" where it opens by itself.
     to: Option<str> = .None
     /// Whether macOS lets Clawban notify, and what the user wants done about it.
@@ -62,6 +62,7 @@ fn Mac.new_setup(mut a: Mac, at: ui.Id) -> screens.settings.Screen {
     let s = screens.settings.Screen.new(at, PREFS_SLOT, a.theme)
     s.around.version = data.BUILD.clone()
     s.around.alerts = a.window.prefs.alerts
+    s.around.updates = a.window.updating.on_show()
     if a.window.prefs.page is .Some((page, revision)) { s.show(page, revision) }
     a.window.prefs.turn += 1
     a.window.prefs.does.push(.Look)
@@ -77,9 +78,7 @@ fn Window.has_setup(w: Window) -> bool { w.prefs.is_open() || w.tour.is_open() }
 
 /// Lets the screen do something, if it is open, and passes on what it wants of the keyboard and the clock.
 fn Mac.ask_prefs(mut a: Mac, mut cmds: ui.Cmds<Msg>, act: |mut screens.settings.Screen, mut ui.Cmds<screens.settings.In>|) {
-    let asked = ui.Cmds.new<screens.settings.In>()
-    for s in mut a.window.prefs.open { act(mut s, mut asked) }
-    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Prefs { what: move what } })) })
+    kit.hand_on(mut cmds, { move what => Msg.Prefs { what: move what } }) { mut asked => for s in mut a.window.prefs.open { act(mut s, mut asked) } }
 }
 
 /// Settings and Getting Started make way for whatever comes instead of them. What is typed there is saved, and a key in its field is gone.
@@ -112,13 +111,12 @@ fn Mac.dress_prefs(mut a: Mac) {
 fn Window.takes_settings(mut w: Window, page: data.SettingsPage, revision: u64) {
     w.prefs.page = .Some((page.clone(), revision))
     w.each_setup({ mut s => s.show(page, revision) })
+    w.show_updates()
 }
 
 /// How a command ended. True when nobody else says anything about it.
 fn Window.prefs_went(mut w: Window, n: u64, how: Ended) -> bool {
-    let at = w.prefs.asked.view_of().find_index({ one => one.0 == n })
-    let .Some(i) = at else { return false }
-    let .Some((_, turn, what)) = w.prefs.asked.try_remove(i) else { return false }
+    let .Some((turn, what)) = take_own(mut w.prefs.asked, n) else { return false }
     let is_done = how is .Did(_)
     // What Claude found is no sentence.
     if turn != w.prefs.turn || !w.has_setup() { return what is .Job(.Find) && is_done }
@@ -136,9 +134,9 @@ fn Window.prefs_went(mut w: Window, n: u64, how: Ended) -> bool {
     !(what is .Today && is_done)
 }
 
-/// Does what the screen gave out. Whatever the app can't do yet is named.
-fn Window.heed_prefs(mut w: Window) -> str {
-    let (later, outs): (str, Vec<screens.settings.Out>) = ("", [])
+/// Does what the screen gave out.
+fn Window.heed_prefs(mut w: Window) {
+    let outs: Vec<screens.settings.Out> = []
     w.each_setup({ mut s => outs.append_move(std.mem.replace(mut s.outs, [])) })
     for out in outs {
         match out {
@@ -146,7 +144,7 @@ fn Window.heed_prefs(mut w: Window) -> str {
                 w.act(command.clone())
                 let what: Option<PrefFor> = if command is .App(.Set { key, .. }) { .Some(.Setting(key.clone())) } else if command is .Board(.DueToday { .. }) { .Some(.Today) } else if screens.settings.Job.of(command) is .Some(job) { .Some(.Job(job.clone())) } else { .None }
                 if what is .Some(.Today) { for s in mut w.prefs.open { s.around.building = true } }
-                if move what is .Some(one) { w.prefs.asked.push((w.count, w.prefs.turn, move one)) }
+                if move what is .Some(one) { w.prefs.asked.push((w.count, (w.prefs.turn, move one))) }
             }
             .Box { slot, order } => w.chats.asks.push(.Box { win: .Main, slot, order: order.clone() })
             .Copy { text } => w.chats.asks.push(.Copy { text: text.clone() })
@@ -161,7 +159,8 @@ fn Window.heed_prefs(mut w: Window) -> str {
             .Wish(.AskAlerts) => w.prefs.does.push(.Ask)
             .Wish(.OpenAlerts) => w.prefs.does.push(.Open)
             .Wish(.TestAlert) => w.prefs.does.push(.Test)
-            .Wish(.CheckUpdates | .Restart | .LookByItself(_) | .InstallByItself(_)) => later = "Updating"
+            .Wish(.CheckUpdates | .Restart) => w.look_for_update(out == .Wish(.Restart))
+            .Wish(.LookByItself(on)) => w.update_looks(on)
             .Wish(.Tour) => {
                 w.tour.to = true
                 w.each_setup({ mut s => s.close() })
@@ -171,7 +170,6 @@ fn Window.heed_prefs(mut w: Window) -> str {
             .Wish(.CheckFiles) => w.act(.App(.SaveAgain))
         }
     }
-    later
 }
 
 fn draw_prefs(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {

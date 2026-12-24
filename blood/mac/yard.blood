@@ -75,9 +75,7 @@ fn Window.turn_yard(mut w: Window) {
 fn Mac.on_yard(mut a: Mac, move what: screens.yard.In, mut cmds: ui.Cmds<Msg>) {
     // A press may come after the board it was meant for.
     if !a.window.has_yard() { return }
-    let asked = ui.Cmds.new<screens.yard.In>()
-    a.window.yard.on(move what, mut asked)
-    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Yard { what: move what } })) })
+    kit.give(move what, mut cmds, { move what => Msg.Yard { what: move what } }) { move what, mut asked => a.window.yard.on(move what, mut asked) }
 }
 
 /// Does what the yard gave out.
@@ -99,6 +97,7 @@ fn Window.heed_yard(mut w: Window) {
 
 /// The missions say which of them is open, and the panel goes by that.
 fn Window.shows_mission(mut w: Window, id: Option<base.Id<base.of.Mission>>) {
+    w.led.went = true
     w.missions.screen.open(id)
     // One that is only proposed has no chat: it is above the board's.
     if w.missions.screen.on != id { w.missions.screen.open(.None) }

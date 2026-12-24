@@ -136,7 +136,7 @@ fn has_failed(row: data.BridgeRow) -> bool { row.what is .Card { row: card, .. }
 fn Bridge.sort_of(s: Bridge, row: data.BridgeRow) -> str {
     match row.what {
         .Card { row: card, .. } => card.waits_for()
-        .Inbox(item) => match item.kind { .Decision => "Decision", .Action => "Action", .Fyi => "FYI" }
+        .Inbox(item) => item.kind.name()
         .Question { mission, title, .. } => if s.mission_of(mission) is .Some(one) { "D${one.mission.next_decision_number()} · $title" } else { "Decision · $title" }
         .Continue { wave, stages, .. } => data.continues(wave, stages)
     }
@@ -165,6 +165,10 @@ priv fn draw_whole(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, names_boa
         if row.what is .Card { row: card, .. } && card.needs != .Some(.Answer) { draw_card(mut v, s, key_of(row), card, t) } else { draw_other(mut v, s, row, t) }
     }
 }
+
+/// The same item where something else than the list shows it, narrow and never picked, such as a chat that names it. `Bridge.live` has the
+/// place of its view, "whole".
+pub fn draw_live(mut v: ui.View<In>, s: Bridge, key: str, names_board: bool, t: kit.Theme) { if s.item(key) is .Some(row) { draw_whole(mut v, s, row, names_board, t) } }
 
 /// The well every form stands in.
 @inline

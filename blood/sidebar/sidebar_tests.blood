@@ -641,11 +641,11 @@ test "agents of all boards are listed by what they are up to, and move as the ti
     let says = r.says()
     assert says.contains("Active Agents, 4") && says.contains("Runs, Running, button") && says.contains("The build broke")
     // A second later is no reason for new rows. The end of what the captain holds is, and then each whole minute is drawn again.
-    for (ms, made, next) in [(1000i64, 1u64, 5001i64), (5000, 1, 5001), (5001, 2, 60_000), (60_000, 2, 120_000), (725_000, 2, 780_000)] {
+    for (ms, made) in [(1000i64, 1u64), (5000, 1), (5001, 2), (60_000, 2), (725_000, 2)] {
         r.a.s.now = base.Moment { ms }
         r.a.s.show(r.p, r.revision)
         r.settle()
-        assert r.a.s.made == made && r.a.s.next_look() == .Some(base.Moment { ms: next })
+        assert r.a.s.made == made
     }
     assert r.names().contains("[group-Needs Input] [${agent_key(id(33))}]") && r.has(r.a.s.row_id(agent_key(id(31))).child("face").child("time")) && !r.has(r.a.s.row_id(agent_key(id(32))).child("face").child("time"))
     assert [ran(ms) for ms in [0i64, 59_000, 60_000, 725_000, 7_500_000]] == ["<1m", "<1m", "1m", "12m", "2h 5m"]
@@ -655,11 +655,10 @@ test "agents of all boards are listed by what they are up to, and move as the ti
     r.click(r.a.s.press_id("fold-agents"))
     assert !r.names().contains("group-") && r.outs() == [Out.Keep]
     // Folded, only the count changes, once the finished one is no news.
-    assert r.a.s.next_look() == .Some(base.Moment { ms: data.UNREAD_FINISH_MS })
     let made = r.a.s.made
     r.a.s.now = base.Moment { ms: data.UNREAD_FINISH_MS }
     r.a.s.show(r.p, r.revision)
-    assert r.a.s.made == made + 1 && r.a.s.next_look() is .None
+    assert r.a.s.made == made + 1
 }
 
 test "an agent with work to review opens its pull request, and of several the user picks one" {
@@ -692,6 +691,12 @@ test "the foot says how the services stand, lists them, and offers Rex when told
     r.click(r.a.s.services_id().child("press"))
     let list = r.a.s.over.child("services")
     assert r.has(list)
+    let at = base.Moment { ms: 1_000_000 }
+    for (ms, says) in [(0i64, "Synced just now"), (59_999, "Synced just now"), (300_000, "Synced 5m ago"), (7_200_000, "Synced 2h ago"), (-5_000, "Synced just now")] { assert synced(base.Moment { ms: at.ms + ms }, at) == says }
+    r.a.s.now = base.Moment { ms: at.ms + 300_000 }
+    r.a.s.services = [data.ServiceRow { service: .Linear, state: .Works, says: "Connected as Ada.", synced_at: .Some(at) }]
+    r.settle()
+    assert r.says().contains("Synced 5m ago") && !r.says().contains("Connected as Ada.")
     r.key(.Escape)
     assert !r.has(list)
     r.a.s.offers_rex = true
@@ -731,4 +736,17 @@ test "the wheel over a board's name that is being changed moves the boards" {
     let q = r.rect(r.a.s.name_id(id(2)))
     r.input(.Wheel { x: q.x + q.w / 2.0, y: q.y + q.h / 2.0, dy: 30.0 })
     assert r.a.s.upper.offset() == 30.0 && r.a.s.renaming is .Some(_)
+}
+
+test "the wheel over a completed board moves the list it is in, and leaves the one above" {
+    let p = page()
+    for n in 0..60 { p.boards.push(data.BoardRow { completed: n >= 30, ..board(100 + n, "Extra $n") }) }
+    let r = rig(move p)
+    r.click(r.a.s.press_id("fold-completed"))
+    let at = r.middle(r.board(5))
+    r.input(.Wheel { x: at.x, y: at.y, dy: 30.0 })
+    assert r.a.s.lower.offset() == 30.0 && r.a.s.upper.offset() == 0.0
+    let over = r.middle(r.board(1))
+    r.input(.Wheel { x: over.x, y: over.y, dy: 20.0 })
+    assert r.a.s.lower.offset() == 30.0 && r.a.s.upper.offset() == 20.0
 }

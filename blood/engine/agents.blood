@@ -8,6 +8,7 @@ pub struct Ready { launch: outside.Launch, was: Option<data.Agent>, allowed: Opt
 fn Owner.begin_card(mut o: Owner, card: base.Id<base.of.Card>) -> bool {
     if o.seen.starting.contains(card) { return false }
     o.seen.starting.push(card)
+    o.revision += 1
     o.tell_card(card)
     true
 }
@@ -15,6 +16,7 @@ fn Owner.begin_card(mut o: Owner, card: base.Id<base.of.Card>) -> bool {
 fn Owner.end_card(mut o: Owner, card: base.Id<base.of.Card>) needs { Rules, Saves } {
     o.start_over(.Card(card), o.seen.at)
     o.seen.starting.retain({ one => one != card })
+    o.revision += 1
     o.tell_card(card)
 }
 
@@ -29,7 +31,7 @@ fn Owner.ready(o: Owner, card: base.Id<base.of.Card>, how: data.Start, by_user: 
     let .Some(at) = o.boards.value.cards.find_index({ c => c.value.id == card }) else { fail data.Refused { why: data.CARD_GONE } }
     let there: data.Card = o.boards.value.cards[at].value.clone()
     if how.from_ticket && ticket is .Some(read) {
-        if !(crew.issue_of(there) is .Some(issue) && issue.issue_id == read.link.issue_id) { fail data.Refused { why: "The card isn't about ${read.link.identifier} any more. Nothing was started." } }
+        if !(data.issue_of(there) is .Some(issue) && issue.value.issue_id == read.link.issue_id) { fail data.Refused { why: "The card isn't about ${read.link.identifier} any more. Nothing was started." } }
     }
     let seen: data.Seen = o.seen.clone()
     seen.starting.retain({ one => one != card })
@@ -85,8 +87,8 @@ priv fn begin_with(card: base.Id<base.of.Card>, how: data.Start, by_user: bool) 
         for c in boards.cards {
             if c.value.id != card { continue }
             // Without an issue `card_launch` says so.
-            if how.from_ticket && crew.issue_of(c.value) is .Some(issue) {
-                match (try read_issue(issue)) { .Ok(read) => { ticket = .Some(read) }, .Err(why) => return .Err(why) }
+            if how.from_ticket && data.issue_of(c.value) is .Some(issue) {
+                match (try read_issue(issue.value)) { .Ok(read) => { ticket = .Some(read) }, .Err(why) => return .Err(why) }
             }
             for b in boards.boards {
                 if b.value.id == c.value.board_id && crew.repo_folder(c.value, b.value, how) is .Some(folder) && (try outside.Repos.repo(folder)) is .Err(why) && why.fault == .NotFound { there.worktree = .Some(false) }

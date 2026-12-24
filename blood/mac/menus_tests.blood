@@ -93,3 +93,34 @@ test "items are off when they can't do anything, and some come and go" {
     ]
     for (state, title, want) in cases { assert flags(menu_bar(state), title) == want }
 }
+
+test "every command of the menu bar brings the window when it is closed or can't be seen, and leaves it alone otherwise" {
+    let all: Vec<Command> = [
+        .CheckForUpdates, .InstallUpdate, .SwitchUpdateTrack, .Settings, .NewBoard, .NewTask, .ImportSession, .NewCard, .ImportLinearIssue,
+        .TextBigger, .TextSmaller, .TextActual, .Theme { at: .None }, .Theme { at: .Some(0) }, .Look { mode: .System }, .Look { mode: .Dark }, .Look { mode: .Light },
+        .ToggleSidebar, .Back, .Forward, .ToggleBridge, .PullRequests, .ToggleShippingYard, .FindAgent, .SyncLinear, .BoardSettings, .GettingStarted, .Diagnostics,
+    ]
+    // One that is new in the menus has to be here too.
+    let rows: Vec<Vec<str>> = [row.split("\t") for row in menu_bar(MenuState {}).lines().split("\n")]
+    let items: u64 = 0
+    for i in 0..rows.len() {
+        if rows[i].len() != 4 || rows[i][3] == "-" { continue }
+        let is_menu: bool = i + 1 < rows.len() && rows[i + 1].len() == 4 && rows[i + 1][0] > rows[i][0]
+        if !is_menu { items += 1 }
+    }
+    std.test.assert_eq("items", items, all.len())
+    for it in all {
+        for how in ["closed", "hidden", "seen"] {
+            let r = on_board()
+            match how {
+                "closed" => r.hear(.Closed)
+                "hidden" => r.hear(.Chat { it: .Seen { seen: false } })
+                _ => {}
+            }
+            let _ = shell.App.asks(mut r.a)
+            r.hear(.Do { it })
+            assert r.a.open
+            std.test.assert_eq("$how, $it", shell.App.asks(mut r.a).any({ ask => ask is .ToFront }), how != "seen")
+        }
+    }
+}
