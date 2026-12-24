@@ -22,7 +22,8 @@ fn Bridge.forget(mut s: Bridge) {
 fn Bridge.heard(mut s: Bridge, key: str, ask: str, move what: kit.FormIn, mut cmds: ui.Cmds<In>) {
     let .Some(row) = s.item(key) else { return }
     if s.asked(row) is .Some(it) && it.id == ask {
-        if key != s.picked { s.pick(key) }
+        let _ = s.list.pick(key)
+        s.follow()
         if what is .Words { what: .Escape } { return s.to_list(mut cmds) }
         if s.sent.hears(key, it, move what) is .Some(said) { s.answers(row, it, said) }
         return
