@@ -11,6 +11,8 @@ pub enum QueueIn {
     Hide { repo: str }
     ShowRepos
     Menu { of: Asked }
+    /// Names it in the chat beside the page.
+    Name { pull: str }
     Chosen { what: kit.MenuIn }
     /// A repository's heading under the pointer: a press folds it, and a drag moves it above another one.
     Haul { repo: str, what: Hauled }
@@ -407,6 +409,7 @@ pub fn Queue.on(mut s: Queue, move input: QueueIn, mut cmds: ui.Cmds<QueueIn>) {
             if s.asked is .Some(of) && ix < all.len() { s.does(of.clone(), all[ix].0) }
             s.leave(mut cmds)
         }
+        .Name { pull } => for row in s.rows() { if named_pull(row.pull) == pull { s.outs.push(.Mention(of_pull(row.pull))) } }
         .Haul { repo, what } => s.hauls(repo, what)
         .Add => s.begins(.Add(Adding {}), mut cmds)
         .Settings => s.begins(s.form_now(), mut cmds)

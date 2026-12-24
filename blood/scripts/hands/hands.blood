@@ -46,6 +46,13 @@ pub fn click<Msg>(w: ui.Scene<Msg>, at: ui.Id) -> [ui.Input; 3] {
     [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }]
 }
 
+/// The wheel over the middle of it. Down is more than 0.
+pub fn wheel<Msg>(w: ui.Scene<Msg>, at: ui.Id, dy: f32) -> ui.Input {
+    let q = rect(w, at)
+    assert q.w > 0.0 && q.y >= 0.0
+    ui.Input.Wheel { x: q.x + q.w / 2.0, y: q.y + q.h / 2.0, dy }
+}
+
 /// A click on what `find` finds. When there is none, the test ends with all that is on screen.
 pub fn press<Msg>(w: ui.Scene<Msg>, name: str) -> [ui.Input; 3] needs { std.test.Asserts } {
     let at = find(w, name)

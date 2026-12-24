@@ -124,7 +124,7 @@ priv fn Flight.way(f: Flight, to: Option<Landing>, now_ns: u64) -> Pose {
 /// Something that is no card, which the claw carries over the window: from its place there to another one of its middle.
 @derive(Copy) pub struct Trip { pub from: ui.Rect, pub to_x: f32, pub to_y: f32, pub since: u64 }
 
-priv fn Trip.pose(p: Trip, now_ns: u64) -> Pose {
+fn Trip.pose(p: Trip, now_ns: u64) -> Pose {
     let size = ui.Size { w: p.from.w, h: p.from.h }
     let f = Flight { card: "", from: .Some(Pt { x: p.from.x, y: p.from.y }), size, left: "", below: "", since: .Some(p.since) }
     f.pose(.Some(Landing { at: Pt { x: p.to_x - size.w / 2.0, y: p.to_y - size.h / 2.0 }, seen: true }), now_ns)

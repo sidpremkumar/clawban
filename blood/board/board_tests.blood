@@ -1398,3 +1398,13 @@ test "a card that a strip names is opened, shown and focused, also from a column
     let (q, all) = (r.card(1, 30), r.rect(r.a.b.at))
     assert r.a.b.selected == "b30" && !r.a.b.cols[1].collapsed && q.w > 0.0 && q.y >= all.y && q.y + q.h <= all.y + all.h
 }
+
+test "the wheel over a field for a title moves the cards of its column" {
+    for on in [Part.Header { col: 0 }, .Card { at: Slot { col: 0, ix: 1 } }] {
+        let r = rig(cols([40, 2]))
+        r.rename(on)
+        let .Some(q) = r.w.rect_of(r.a.b.field_id(.Name { of: on })) else { assert false; return }
+        r.input(.Wheel { x: q.x + q.w / 2.0, y: q.y + q.h / 2.0, dy: 30.0 })
+        std.test.assert_eq("both columns", (r.a.b.lanes[0].list.offset(), r.a.b.lanes[1].list.offset()), (30.0, 0.0))
+    }
+}

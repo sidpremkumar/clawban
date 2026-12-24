@@ -432,3 +432,11 @@ test "words for a card that is gone hold up nothing" {
         let _ = r.outs()
     }
 }
+
+test "the wheel over the title's field moves the card's page" {
+    let r = rig({ mut all => all.page.card.notes = "A line of the notes. ".repeat(200) })
+    r.press("Share a trip")
+    assert r.w.focused() == hands.find(r.w, "Card title")
+    r.input(hands.wheel(r.w, hands.find(r.w, "Card title"), 5.0))
+    std.test.assert_eq("moved", r.a.s.list.offset(), 5.0)
+}

@@ -57,6 +57,7 @@ priv fn draw_repo(mut v: ui.View<QueueIn>, s: Queue, repo: str, count: u64, fres
                         .Move => if held { .Move { y } } else { return .Pass }
                         .Up { button: .Left } => .Up
                         .Cancel | .Key { key: .Escape, .. } => if held { .Lost } else { return .Pass }
+                        .Wheel { dx, dy, precise } => return .Send(.Find { what: .List { what: .Past { dx, dy, t_ns: e.time_ns, precise } } })
                         _ => return .Pass
                     }
                     .Send(.Haul { repo: repo.clone(), what })
@@ -125,6 +126,16 @@ priv fn draw_queued(mut v: ui.View<QueueIn>, s: Queue, i: u64, p: data.Pull, t: 
     kit.held(mut v, named_pull(p), s.find.rows.list, i, ui.Insets { bottom: 2.0 }) { mut v => draw_queue_row(mut v, s, p, t) }
 }
 
+fn queued_heard(name: str, e: ui.InputEvent) -> ui.Reply<QueueIn> {
+    if kit.menu_press(e).is_some() { return .Send(.Menu { of: .Pull(name.clone()) }) }
+    match e.kind {
+        // With Command it is named in the chat, and the page stays.
+        .Down { button: .Left, .. } if e.mods.cmd => .Send(.Name { pull: name.clone() })
+        .Wheel { dx, dy, precise } => .Send(.Find { what: .List { what: .Past { dx, dy, t_ns: e.time_ns, precise } } })
+        _ => .Pass
+    }
+}
+
 priv fn draw_queue_row(mut v: ui.View<QueueIn>, s: Queue, p: data.Pull, t: kit.Theme) {
     let name = named_pull(p)
     let chosen = name == s.on
@@ -132,7 +143,7 @@ priv fn draw_queue_row(mut v: ui.View<QueueIn>, s: Queue, p: data.Pull, t: kit.T
     v.stack("row", ui.Box { h: kit.pt(t.scaled(if has_chips(p) { 62.0 } else { 40.0 }) + 8.0) }) { mut v =>
         kit.pressable(mut v, s.spoken(p), kit.RowLook { chosen, help: "${screens.pulls.about(p, s.now)}$updated" }, t, .Find { what: .Line { key: name.clone(), takes: true } })
         for (key, by) in [(ui.KeyIn.Up, screens.pick.Step.Up), (.Down, .Down), (.Home, .First), (.End, .Last)] { v.on_key(key, ui.Mods {}, .Find { what: .Step { by } }) }
-        v.on_input { move e => if kit.menu_press(e).is_some() { .Send(.Menu { of: .Pull(name.clone()) }) } else { .Pass } }
+        v.on_input { move e => queued_heard(name, e) }
         v.col("over", ui.Box { h: .Fill, gap: 4.0, justify: .Center, pad: ui.Insets.xy(9.0, 0.0), style: v.style(ui.Style { opacity: if p.reviewed && !chosen { 0.62 } else { 1.0 }, clip_children: true }) }) { mut v =>
             v.decorative()
             draw_facts(mut v, s, p, chosen, t)

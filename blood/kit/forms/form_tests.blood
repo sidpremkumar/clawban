@@ -83,3 +83,22 @@ test "an option of one line stands in the middle of its row, also where a finger
         assert title.h > 0.0 && all.h >= Theme.new(.Dark, device).touch() && ((title.y + title.h / 2.0) - (all.y + all.h / 2.0)).abs() <= 1.5
     }
 }
+
+/// `in_list` draws two fields of their own.
+priv struct Turned { in_list: Option<bool>, sent: Vec<str> = [] }
+priv fn draw_turned(a: Turned, mut v: ui.View<FormIn>) {
+    if a.in_list is .Some(is) { return field(mut v, "form", "Name", ui.TextField {}, FieldLook { all_keys: true, in_list: is }, Theme.new(.Dark), { move what => FormIn.Words { what: move what } }) }
+    form(mut v, "form", "Your answer", ui.TextField {}, FormLook {}, Theme.new(.Dark), { move what => move what })
+}
+
+test "the wheel over a form's field is for the list around it, and over another field only where that says it is in one" {
+    for (in_list, want) in [(Option<bool>.None, "past 30"), (.Some(true), "past 30"), (.Some(false), "")] {
+        let a = Turned { in_list }
+        let (w, shell) = (ui.Scene.open<FormIn>(1024, 400.0, 500.0), ui.FakeShell {})
+        let _ = w.step_with(a, mut shell, ui.OutlineText {}, draw_turned)
+        let q = w.rect_of(if in_list.is_some() { ui.key("form").child("text") } else { form_field(ui.key("form")) }) ?? ui.Rect.zero()
+        assert q.h > 0.0
+        w.input_with(mut a, .Wheel { x: q.x + 20.0, y: q.y + q.h / 2.0, dy: 30.0 }, draw_turned, { mut a, move m, move cmds => { if m is .Words { what: .Past { what: .Past { dy, .. } } } { a.sent.push("past $dy") }; cmds } })
+        std.test.assert_eq("a field in a list: $in_list", std.text.join(a.sent, "|"), want)
+    }
+}

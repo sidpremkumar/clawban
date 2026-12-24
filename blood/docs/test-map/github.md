@@ -93,7 +93,7 @@ request's own repository, since whatever service is behind a check wrote that ad
 | `clawban-integrations/src/github/tests/review.rs` `detail_parsing` | `github/reading_tests.blood` "a page has all a reviewer reads" |
 | `clawban-integrations/src/github/tests/review.rs` `a_pr_that_is_gone_is_not_found` | `github/reading_tests.blood` "a page has all a reviewer reads" |
 | `clawban-integrations/src/github/tests/review.rs` `search_parsing` | `github/reading_tests.blood` "a search goes on to the last page, and finds only pull requests", `github/reading_tests.blood` "every word GitHub has for a pull request is read, and one it adds later loses nothing" |
-| `clawban-integrations/src/github/tests/review.rs` `queue_sections` | later: step 8: the review page puts what a search found into its sections |
+| `clawban-integrations/src/github/tests/review.rs` `queue_sections` | `rules/search_tests.blood` "a board lists its cards' pull requests once, and a review board what was found, by repo": the order within a repository, which is what the sections are for |
 | `clawban-integrations/src/github/tests/review.rs` `files_parsing` | `github/reading_tests.blood` "a page has all a reviewer reads" |
 | `clawban-integrations/src/github/tests/review.rs` `many_files_are_read_a_page_at_a_time_up_to_five` | `github/reading_tests.blood` "a page has all a reviewer reads" |
 | `clawban-integrations/src/github/tests/review.rs` `submit_review_sends_one_review_with_its_comments` | `github/acts_tests.blood` "each act is sent once with its words as input, and in a dry run not at all" |

@@ -22,8 +22,8 @@ fn Window.shows_pulls(w: Window) -> bool { w.side.on is .Pulls || w.on_queue() }
 
 /// Before the pages are asked for: what the place on show makes of the page and its chat.
 fn Window.set_queue(mut w: Window) {
-    let board = if w.on_queue() { w.queue_board() } else { .None }
-    let on = if board is .Some(b) { .Some(b.id) } else { .None }
+    let board: Option<data.Board> = if w.on_queue() { w.queue_board() } else { .None }
+    let on: Option<base.Id<base.of.Board>> = if board is .Some(b) { .Some(b.id) } else { .None }
     // There is one chat: while the captain's panel is open, it has it.
     w.pulls.captain = on.is_some() && w.panel.is_on()
     w.pulls.in_queue = on.is_some()
@@ -78,6 +78,7 @@ fn Mac.heed_queue(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
             .Web(url) => a.window.open_web(url)
             .Copy(text) => a.window.chats.asks.push(.Copy { text: text.clone() })
             .Do { command, .. } => a.window.act(command.clone())
+            .Mention(words) => a.names_beside(words, mut cmds)
             .Anew(read) => a.window.reads_anew(read)
             .Reviews => a.window.prefs.to = .Some("reviews")
             _ => ()

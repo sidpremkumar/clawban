@@ -213,3 +213,9 @@ test "tab reaches every row, and Return presses it" {
     let all = std.text.join(met, "\n")
     for name in ["Board chat", "Crew", "Harbour wall", "Failed", "Broke", "Show board"] { std.test.assert_eq("$name in $all", all.contains(name), true) }
 }
+
+test "the wheel over a chat that can be named moves the list" {
+    let r = rig([mission(n, "Mend pier $n") for n in 1..60u64])
+    r.input(hands.wheel(r.w, hands.find(r.w, "Mend pier 1"), 30.0))
+    std.test.assert_eq("moved", r.a.s.list.offset(), 30.0)
+}

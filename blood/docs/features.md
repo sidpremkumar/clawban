@@ -56,7 +56,7 @@ line here is open**, that is until every line says "merged".
 | Settings: asking Claude, the last part | 8 | 6e | merged | – |
 | Missions, with their questions | 8 | 6b | merged | 1,609 / 644 |
 | A mission's workbench: its blueprint, and the rail with what it asks | 8 | 3c | in PR #724 | 452 / 313 |
-| The claw that carries an answer to a mission's mate | 8 | 3c | not begun | 250 / 60 |
+| The claw that carries an answer to a mission's mate | 8 | 3c | merged | 250 / 60 |
 | The Shipping Yard: its list | 8 | 6e | merged | – |
 | The Shipping Yard in the window, with its chats and the message board | 8 | 6e | merged | – |
 | The Shipping Yard: the board's canvas beside the chats, and asking the captain for one | 8 | 6e | not begun | after the canvases in the window |
@@ -102,7 +102,7 @@ line here is open**, that is until every line says "merged".
 | Pull requests: the user comments on lines, and sends a review of the commit that was on show | 8 | 6d | merged | 280 / 240 |
 | Pull requests: the user merges the commit that was on show, also as an admin with a press of its own | 8 | 6d | in the PR for all pull requests | 830 / 380, with the next one |
 | Pull requests: the user asks for reviewers, runs failed checks again, and has the buttons they made themselves | 8 | 6d | in the PR for all pull requests |  |
-| Pull requests: a review board's queue with its settings, and what was viewed | 8 | 3c | not begun | 540 / 450 |
+| Pull requests: a review board's queue with its settings, and what was viewed | 8 | 3c | merged | 540 / 450 |
 | Pull requests: the chat beside the page | 8 | 6d | in the PR for all pull requests | 365 / 480 |
 | Pull requests: the rest of the page of one | 8 | 6d | in the PR for all pull requests | 200 / – |
 | Pull requests: Try Again where a page or a list couldn't be read | 8 | 6d | in the PR for all pull requests | 40 / 30 |
@@ -150,7 +150,7 @@ line here is open**, that is until every line says "merged".
 | Hangs of the window and slow frames are written to `logs/hangs.log` and `logs/perf.log` | 8 | 6e | merged | 277 / 162 |
 | No other program on the Mac can read a secret while it is typed into a field of the app | 2 | 3b | merged | 55 / 100 |
 | macOS and VoiceOver know a field for a secret as one (`AXSecureTextField`), which Blood can't say yet | 2 | Open | not begun: waits for Blood | – |
-| A list scrolls also while the pointer is over a text field in it | 2 | 3c | not begun: after the claw | 50 / 30 |
+| A list scrolls also while the pointer is over a text field in it | 2 | 3c | merged | 50 / 30 |
 | The iPhone app | 9 | 6b | being built | 3,000 / 1,000 |
 | Rows of the missions, the Bridge and the chat go under each other where there is little room or large text | 9 | 6b | merged | 190 / 113 |
 | The iPhone app's UIKit view, its build and the tests that touch the screen | 9 | 6b | merged | 660 / 180 |

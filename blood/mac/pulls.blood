@@ -338,6 +338,14 @@ fn Mac.turn_to(mut a: Mac, url: str, mut cmds: ui.Cmds<Msg>) {
     if a.window.pulls.has_draft() { a.asks_leave(.To(url.clone()), mut cmds) } else { a.begin_pull(url) }
 }
 
+/// Puts words into the chat beside the page.
+fn Mac.names_beside(mut a: Mac, words: str, mut cmds: ui.Cmds<Msg>) {
+    a.window.folds_chat(true)
+    let asked = ui.Cmds.new<screens.review.BesideIn>()
+    a.window.pulls.beside.mentions(words, mut asked)
+    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Pulls { what: .Beside { what: move what } } })) })
+}
+
 /// Has the engine let go of a list first, and reads it only then.
 fn Window.reads_anew(mut w: Window, read: data.Read) {
     w.act(.App(.Reread { board: if read is .Pulls(board) { .Some(board) } else { .None } }))
@@ -365,12 +373,7 @@ fn Mac.heed_pulls(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
             .Anew(read) => a.window.reads_anew(read)
             .Viewed { url, files } => a.window.queue.screen.marks(url, files)
             .ToPage | .Reviews => ()
-            .Mention(words) => {
-                a.window.folds_chat(true)
-                let asked = ui.Cmds.new<screens.review.BesideIn>()
-                a.window.pulls.beside.mentions(words, mut asked)
-                asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Pulls { what: .Beside { what: move what } } })) })
-            }
+            .Mention(words) => a.names_beside(words, mut cmds)
             .Box { slot, order } => a.window.chats.asks.push(.Box { win: .Main, slot, order: order.clone() })
         }
     }

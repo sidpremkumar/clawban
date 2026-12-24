@@ -132,6 +132,7 @@ pub fn Scenes.on(mut s: Scenes, move it: SceneIn, mut cmds: ui.Cmds<SceneIn>) {
             .Change { change } => { let _ = s.edit.text.apply_change(change) }
             .Submit | .Leave => if s.edit.end(true) is .Some(name) { s.name = name }
             .Escape => { let _ = s.edit.end(false) }
+            .Past { .. } => ()
         }
         .Layer { what } => s.layers.on(what, mut cmds)
         .Chosen { ix } => {

@@ -263,3 +263,23 @@ test "rows from before review boards, sync troubles and addresses still read" {
     assert row.name == "Garden" && row.review is .None && row.trouble is .None
     assert std.json.decode<Named>("{\"id\":\"p\",\"name\":\"Rain\"}")?.url is .None
 }
+
+test "a boards file from before reviews reads, and what a review board keeps comes back as it was" {
+    let plain = std.json.decode<ReviewConfig>("{\"queries\":[],\"pinned\":[]}")?
+    assert plain == ReviewConfig {} && plain.buddies.is_empty() && plain.active_buddy is .None
+    let at = base.Moment { ms: 1_775_131_200_000 }
+    let bee = base.Id<base.of.Buddy> { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0005 } }
+    let talk: Coordinator = Coordinator { started_at: at, thread_id: base.TextId<base.of.Thread> { text: "t1" } }
+    let config = ReviewConfig {
+        active_buddy: .Some(bee), buddies: [json.keep(ReviewBuddy { created_at: at, emoji: "🦉", id: bee, name: "Owl", prs: ["o/r#1", "o/r#2"], thread: json.keep(talk.clone()) })]
+        collapsed_repos: ["o/r"], repo_order: ["z/last", "o/r"], selected: .Some(json.keep(ReviewPr { number: 1, repo: "a/b" }))
+    }
+    let _ = config.viewed.insert("a/b#1", ["README.md"])
+    let _ = config.seen.insert("a/b#1", at)
+    let _ = config.threads.insert("a/b#1", json.keep(talk))
+    assert std.json.decode<ReviewConfig>(std.json.encode(config))? == config
+    let board = Board { created_at: at, id: base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x4000, lo: 1 } }, name: "Reviews", sort_order: json.Order {} }
+    assert !std.json.encode(board).contains("\"review\"") && std.json.decode<Board>(std.json.encode(board))?.review is .None
+    board.review = .Some(json.keep(config.clone()))
+    assert std.json.decode<Board>(std.json.encode(board))?.review == .Some(json.keep(config))
+}
