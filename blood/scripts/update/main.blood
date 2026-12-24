@@ -8,7 +8,7 @@ shareable extern service Turns {
     fn begin() = "trial_begin";
     fn turn(ms: u64) = "trial_turn";
 }
-bundle Needs = { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, update.Sparkle, Turns }
+bundle Needs = { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, update.Sparkle, Turns }
 
 /// The longest that a trial takes, in turns of a tenth of a second.
 const MOST: u64 = 600
@@ -25,7 +25,7 @@ priv fn say(line: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } {
     std.sys.Stdio.write_out("$line\n") catch { _ => () }
     let at = "${beside(std.sys.Process.self_path() ?? "")}/log"
     let all = std.sys.Fs.read_text(at) catch { _ => "" }
-    std.sys.Fs.write_text(at, "$all$line\n") catch { _ => () }
+    std.sys.Fs.write(at, std.bytes.of_str("$all$line\n")) catch { _ => () }
 }
 
 priv fn run() -> u8 needs { Needs } {

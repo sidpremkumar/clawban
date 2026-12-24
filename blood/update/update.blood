@@ -77,7 +77,7 @@ pub fn Updates.hear(mut u: Updates, line: str) -> Option<Do> {
             u.is_asked = false
         }
         "found" => {
-            u.state = .Found { version: more.to_owned() }
+            u.state = .Found { version: more }
             if u.installs || u.is_asked { return .Some(.Fetch) }
         }
         "downloading" => u.state = .Fetching { version, percent: std.num.parse_u64(more) ?? 0 }
@@ -87,7 +87,7 @@ pub fn Updates.hear(mut u: Updates, line: str) -> Option<Do> {
             if u.is_asked { return u.go() }
         }
         "refused" => {
-            u.state = .Refused { why: more.to_owned() }
+            u.state = .Refused { why: more }
             u.is_asked = false
         }
         _ => ()
