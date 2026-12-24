@@ -78,7 +78,7 @@ fn Window.rows_of(w: Window, card: base.Id<base.of.Card>) -> Vec<data.CardRow> {
 /// The thread of a card's agent whose app can be opened, and whether its finished run is news to the user.
 fn Window.app_of(w: Window, card: base.Id<base.of.Card>) -> Option<(base.TextId<base.of.Thread>, bool)> {
     // On the card's own page a press asks also for one that is missing: there is no other page to show, and the engine says what it lacks.
-    let row = w.rows_of(card).find({ one => sidebar.has_app(one) || w.card.on == .Some(card) })?
+    let row = w.rows_of(card).find({ one => one.has_app() || w.card.on == .Some(card) })?
     .Some((row.thread.clone()?, row.finished_at.is_some()))
 }
 

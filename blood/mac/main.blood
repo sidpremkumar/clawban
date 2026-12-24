@@ -214,7 +214,7 @@ fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
         if !(it is .BoardSettings) && a.window.board_prefs.keeps_changes() { return a.show(kit.Toast { mood: .Info, title: "Save or cancel the board's settings first.", key: "later" }, mut cmds) }
     }
     // Nor do these open over a screen's own sheet. What such a sheet leads to as it closes doesn't come this way.
-    if it is .BoardSettings | .NewTask | .NewBoard | .GettingStarted && a.window.is_asked() { return }
+    if it is .Settings | .BoardSettings | .NewTask | .NewBoard | .GettingStarted && a.window.is_asked() { return }
     match it {
         .TextBigger => a.menu.zoom = a.menu.zoom.larger()
         .TextSmaller => a.menu.zoom = a.menu.zoom.smaller()
@@ -516,6 +516,7 @@ impl shell.App<Win, Msg> for Mac {
         // What the page closed or opened.
         a.window.read()
         a.window.show_diagnostics()
+        a.window.heed_voice()
         a.window.look(a.open)
         a.window.ask_services(a.open)
         a.window.time_leads(mut cmds)

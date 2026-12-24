@@ -52,7 +52,7 @@ pub fn Command.takes_long(command: Command) -> bool {
         }
         // The user signs in, in the browser, or gives it up. A key is tried first, and put away outside the boards.
         .App(what) => match what {
-            .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .AddRepo { .. } | .FindSetting { .. } | .FetchIcon { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } => true
+            .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .AddRepo { .. } | .FindSetting { .. } | .FetchIcon { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } | .Dictate { .. } => true
             .Set { .. } | .SaveAgain | .Look { .. } | .Open { .. } | .Reread { .. } => false
         }
         // A project in Linear, an icon from the web, or worktrees.
@@ -500,6 +500,8 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
     Run { action: str }
 }
 
+@derive(std.Json, std.Show, Copy, Eq) pub enum Dictate { Start, Stop, Cancel }
+
 @derive(std.Json, Eq) pub enum AppCommand {
     /// A setting by its key in `tables`, with its value as JSON.
     Set { key: str, value: str }
@@ -527,11 +529,15 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
     /// then. With a `board` its cards' pull requests are looked at now instead, unless that was just done. While one is being read, or GitHub
     /// said to wait, nothing more is asked. Only the app sends it.
     Reread { board: Option<base.Id<base.of.Board>> = .None }
-    /// Registers Clawban's tools with an agent's command line, or takes them out.
-    Tools { cli: RexCli, on: bool }
+    /// Registers Clawban's tools, or Hex's, with an agent's command line, or takes them out. Only the app sends it, when the user presses the
+    /// button.
+    Tools { cli: RexCli, on: bool, of: McpServer = .Clawban }
     /// Puts Clawban's hook into the settings of a command line, so that its agents in Rex say how they are doing, or takes it out.
     RexHook { cli: RexCli, on: bool }
     Clove { folder: str, on: bool }
+    /// Has Hex listen, or stop. With `Stop` `notes` has what was said, which is in no log and no file. Only the app sends it, when the user presses
+    /// the microphone.
+    Dictate { what: Dictate }
     /// Saves the boards and the settings once more, those of them that couldn't be saved last time. Only the app sends it, when the user
     /// presses the button.
     SaveAgain

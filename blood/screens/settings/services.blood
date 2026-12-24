@@ -1,15 +1,15 @@
-/// Linear and Grafana: signing in, their keys, and how each stands. A key that is typed stays here until its button is pressed, and is
+/// Linear, Grafana and Hex: signing in, their keys, and how each stands. A key that is typed stays here until its button is pressed, and is
 /// forgotten once it is kept. The page only ever says whether there is one.
 namespace screens.settings
 
 /// What takes a while. Its answer goes to `told`.
-@derive(Eq) pub enum Job { Key(str), SignIn, Look, T3, Tools(data.RexCli), Hook(data.RexCli), Repo, Find }
+@derive(Eq) pub enum Job { Key(str), SignIn, Look, T3, Tools(data.RexCli, data.McpServer), Hook(data.RexCli), Repo, Find }
 
 /// What a command makes the window wait for, if anything.
 pub fn Job.of(command: data.Command) -> Option<Job> {
     match command {
         .App(.SetSecret { name, .. }) => .Some(.Key(name.clone())), .App(.SignIn) => .Some(.SignIn), .App(.Recheck { .. }) => .Some(.Look), .App(.ConnectT3) => .Some(.T3), .App(.ConfirmGrafana { .. }) => .Some(.Key(data.GRAFANA_TOKEN.clone()))
-        .App(.Tools { cli, .. }) => .Some(.Tools(cli)), .App(.RexHook { cli, .. }) => .Some(.Hook(cli)), .App(.AddRepo { .. }) => .Some(.Repo), .App(.FindSetting { .. }) => .Some(.Find)
+        .App(.Tools { cli, of, .. }) => .Some(.Tools(cli, of)), .App(.RexHook { cli, .. }) => .Some(.Hook(cli)), .App(.AddRepo { .. }) => .Some(.Repo), .App(.FindSetting { .. }) => .Some(.Find)
         _ => .None
     }
 }
@@ -19,7 +19,7 @@ pub fn Job.of(command: data.Command) -> Option<Job> {
 
 @derive(Copy, Eq) pub enum Press {
     SignIn, SignOut, GiveUp, KeepKey, RemoveKey, KeepGrafana, ConfirmToken, RemoveToken, Look
-    ConnectT3, LeaveT3, Tools { cli: data.RexCli, on: bool }, Hook { cli: data.RexCli, on: bool }, AddRepo, RemoveRepo(u64), AddArg, RemoveArg(u64)
+    ConnectT3, LeaveT3, Tools { cli: data.RexCli, on: bool, of: data.McpServer = .Clawban }, Hook { cli: data.RexCli, on: bool }, AddRepo, RemoveRepo(u64), AddArg, RemoveArg(u64)
 }
 
 @derive(Eq) struct Said { words: str, bad: bool }
@@ -293,4 +293,18 @@ fn draw_grafana(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
         if kept || s.services.confirms { kit.button(mut v, "remove", "Remove Token", kit.ButtonLook { tint: .Some(t.shade(.RedText)), disabled: busy }, t, .Press(.RemoveToken)) }
     }
     if s.services.grafana is .Some(said) { draw_said(mut v, "said", said.words, said.bad, t) }
+}
+
+const HEX: str = "hex.enabled"
+
+fn draw_hex(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    if s.is_on(HEX) {
+        draw_stands(mut v, s, .Hex, t)
+        kit.rule(mut v, "line", t)
+        draw_tools(mut v, s, .Hex, t)
+    }
+    buttons(mut v, "buttons") { mut v =>
+        kit.button(mut v, "site", "Get Hex", kit.ButtonLook {}, t, .Wish(.HexSite))
+        if s.is_on(HEX) { kit.button(mut v, "look", "Check Again", kit.ButtonLook { busy: s.is_busy(.Look) }, t, .Press(.Look)) }
+    }
 }

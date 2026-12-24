@@ -13,7 +13,7 @@ layer Quiet: Outside {
     fn after(errands: Vec<Errand>) {}
     fn send(messages: Vec<Message>) {}
     fn show(wish: data.Wish) {}
-    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses_rex: bool) {}
+    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses: Uses) {}
     fn read(what: data.Read, wants: Needed) {}
 }
 
@@ -259,7 +259,7 @@ layer Keeps(state: Shared<std.sync.Mutex<Vec<str>>>): Outside {
     fn after(errands: Vec<Errand>) {}
     fn send(messages: Vec<Message>) { Shared.with_mutex(state) { mut all => for m in messages { all.push(m.text.clone()) } } }
     fn show(wish: data.Wish) {}
-    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses_rex: bool) {}
+    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses: Uses) {}
     fn read(what: data.Read, wants: Needed) {}
 }
 
@@ -289,7 +289,7 @@ layer SetsUpHeard(state: Shared<std.sync.Mutex<Vec<str>>>): Outside {
     fn after(errands: Vec<Errand>) {}
     fn send(messages: Vec<Message>) {}
     fn show(wish: data.Wish) {}
-    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses_rex: bool) { Shared.with_mutex(state) { mut all => all.push("$change $uses_rex") } }
+    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses: Uses) { Shared.with_mutex(state) { mut all => all.push("$change ${uses.rex}") } }
     fn read(what: data.Read, wants: Needed) {}
 }
 
@@ -308,6 +308,76 @@ test "in a dry run the app's own look asks no service, and the button in Setting
         }
         assert Shared.with_mutex(state) { mut all => all.clone() } == ["false true false", "true false false"]
     } }
+}
+
+layer HearsVoice(state: Shared<std.sync.Mutex<Vec<str>>>): Outside {
+    fn after(errands: Vec<Errand>) {}
+    fn send(messages: Vec<Message>) {}
+    fn show(wish: data.Wish) {}
+    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses: Uses) { if what is .Dictate { what: step } { Shared.with_mutex(state) { mut all => all.push("$change ${match step { .Start => "Start", .Stop => "Stop", .Cancel => "Cancel" }}") } } }
+    fn read(what: data.Read, wants: Needed) {}
+}
+
+/// `1` and `2` are two runs of the app, and `3` is the MCP server, which speaks for agents. "in 1" and "out 1" are its connection, "start a 1" its press, "yes a" and "no a" what came of it, and a
+/// number lets that many seconds go by. Gives what was asked of Hex, and
+/// whether the engine woke by itself whenever it had something to give up.
+priv fn asked_of_hex(steps: str) -> (Vec<str>, bool) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Random } fails { std.sys.IoError, std.json.Bad, data.Refused } {
+    let state: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+    defer Shared.release_mutex<Vec<str>>(move state)
+    provide { Titles, Stranger, HearsVoice(state), NoBearers } { provide { std.sys.Clock.Test } {
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
+        let wakes = true
+        for step in steps.split(", ") {
+            let words: Vec<str> = step.split(" ")
+            let id: u64 = match words[words.len() - 1] { "2" => 2, "3" => 3, _ => 1 }
+            match words[0] {
+                "in" => { b.server.guests.insert(id, Guest { peer: Peer { program: .Some(if id == 3 { .Server } else { .App }), token: Token { a: id } } }) }
+                "out" => { let _ = b.server.guests.remove(id) }
+                "yes" | "no" => b.server.began_voice(words[1], words[0] == "yes")
+                "start" | "stop" | "cancel" => {
+                    let what: data.AppCommand = .Dictate { what: if words[0] == "start" { .Start } else if words[0] == "stop" { .Stop } else { .Cancel } }
+                    b.server.sets_up(mut b.hub, id, data.Ask { change: words[1].clone(), by: .User, command: .App(what.clone()) }, what)
+                }
+                seconds => std.sys.Clock.TestControl.advance(std.time.Duration { ns: (if seconds == "4" { 4 } else { 6 }) * SECOND_NS.to_i64() })
+            }
+            let is_due: bool = b.server.wake() <= std.sys.Clock.now()
+            let before: u64 = Shared.with_mutex(state) { mut all => all.len() }
+            b.server.turn(mut b.hub, at.listener, std.sys.Clock.now())?
+            wakes = wakes && is_due == (Shared.with_mutex(state) { mut all => all.len() } > before)
+        }
+        (Shared.with_mutex(state) { mut all => all.clone() }, wakes)
+    } }
+}
+
+test "a recording whose app is gone is given up once, and nobody else's is" {
+    provide { std.sys.Host } {
+        for (steps, all) in [
+            ("in 1, start a 1, yes a, out 1, 4, 6, 6", "a Start,  Cancel")
+            // It crashed before Hex had answered.
+            ("in 1, start a 1, out 1, 6, yes a, 6", "a Start,  Cancel")
+            // Between two calls it has no connection for a moment.
+            ("in 1, start a 1, yes a, out 1, 4, in 1, 6, out 1, 4, in 1, 6", "a Start")
+            // The user dictates somewhere else, so Hex said no.
+            ("in 1, start a 1, no a, out 1, 6", "a Start"), ("in 1, start a 1, out 1, 6, no a, 6", "a Start")
+            // It was over before the app went.
+            ("in 1, start a 1, yes a, stop b 1, out 1, 6", "a Start, b Stop"), ("in 1, start a 1, yes a, cancel b 1, out 1, 6", "a Start, b Cancel")
+            ("in 1, start a 1, stop b 1, yes a, out 1, 6", "a Start, b Stop")
+            // The next app is there, and doesn't record.
+            ("in 1, start a 1, yes a, out 1, in 2, 6, 6", "a Start,  Cancel")
+            // It begins one of its own at once, which goes on.
+            ("in 1, start a 1, yes a, out 1, in 2, start b 2, yes b, 6, 6", "a Start,  Cancel, b Start")
+            // A second start that Hex refuses leaves the first one ours.
+            ("in 1, start a 1, yes a, start b 1, no b, out 1, 6", "a Start, b Start,  Cancel")
+            // An agent's server that ends, and an app that began nothing, have no part in it.
+            ("in 1, in 3, start a 1, yes a, out 3, 6, 6", "a Start"), ("in 1, in 2, start a 1, yes a, out 2, 6, 6", "a Start"), ("in 1, in 3, out 1, 6, out 3, 6", "")
+        ] {
+            let (asked, wakes) = asked_of_hex(steps)?
+            std.test.assert_eq(steps, std.text.join(asked, ", "), all)
+            assert wakes
+        }
+    }
 }
 
 /// macOS has no descriptor left.

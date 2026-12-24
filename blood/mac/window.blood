@@ -26,6 +26,8 @@ enum ToLink {
 }
 
 pub struct Window {
+    /// The dictation there is.
+    speaking: Option<Speaking> = .None
     side: sidebar.Sidebar
     chats: Chats
     /// The board on show, and its page once it came. Until then the panel isn't there: it would still have the last board's captain.
@@ -170,6 +172,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         w.looks.retain { one => one != n }
         return .None
     }
+    if what is .Ended { n, how } && w.spoke(n, how) is .Some(says) { return says }
     if w.has_asked(what) || w.names(what) { return .None }
     // An import makes a board for Rex's panes on its way, and leaves the user where they are.
     let leads = if what is .Ended { n, .. } { !w.finds.asked.any({ one => one.0 == n }) } else { true }

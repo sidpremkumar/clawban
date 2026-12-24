@@ -8,6 +8,11 @@ pub const MOST_BYTES: u64 = 33_554_432
 /// Calls take a descriptor each, and macOS gives a program 256.
 const MOST_CONNECTIONS: u64 = 200
 const MS: u64 = 1_000_000
+/// The app has a connection for each call, so for a moment it may have none.
+const VOICE_LEFT_MS: i64 = 5_000
+
+/// A recording that the app `who` began, and since when that one has no connection.
+struct Dictating { change: str, who: Token, records: bool = false, left_ms: Option<i64> = .None }
 
 @derive(std.Json) pub struct Asks { pub v: u32, pub call: data.Call }
 @derive(std.Json) pub struct Says { pub v: u32, pub reply: data.Reply }
@@ -40,7 +45,7 @@ pub shareable service Outside {
     /// Something the app shows of the boards. Nobody hears how it went.
     fn show(wish: data.Wish);
     /// What `is_set_up` names. `Within.SetUp` says what came of it.
-    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses_rex: bool);
+    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses: Uses);
     /// `Lates.read` says what came of it.
     fn read(what: data.Read, wants: Needed);
 }
@@ -52,6 +57,7 @@ pub struct Server {
     /// The commands that are answered later, the oldest first.
     late: Vec<Late> = []
     dock: Dock = Dock {}
+    dictates: Option<Dictating> = .None
     /// What is being read outside.
     reading: Vec<Reading> = []
     /// Since when no connection of the app's is open.
@@ -116,7 +122,22 @@ fn Server.turn(mut s: Server, mut hub: Hub, listener: std.os.Fd, end: u64 = FORE
     let messages: Vec<Message> = s.owner.due(today())
     if !messages.is_empty() { Outside.send(messages) }
     s.tell_all(mut hub)
+    s.minds_voice()
 }
+
+/// An app that crashed stops nothing any more, so what it had Hex record is given up here, once.
+priv fn Server.minds_voice(mut s: Server) needs { Serves } {
+    let .Some(d) = s.dictates.clone() else { return }
+    let is_here: bool = s.guests.values_view().any({ g => g.peer.token == d.who })
+    d.left_ms = if is_here { .None } else { .Some(d.left_ms ?? uptime_ms()) }
+    let is_left: bool = d.records && d.left_ms is .Some(ms) && uptime_ms() - ms >= VOICE_LEFT_MS
+    s.dictates = if is_left { .None } else { .Some(d) }
+    if is_left { gives_up_voice() }
+}
+priv fn gives_up_voice() needs { Outside } { Outside.set_up("", .Dictate { what: .Cancel }, "", [], Uses { rex: false, hex: false }) }
+
+/// What came of the start, if `change` was one.
+fn Server.began_voice(mut s: Server, change: str, records: bool) { if s.dictates is .Some(d) && d.change == change { s.dictates = if records { .Some(Dictating { records, ..d.clone() }) } else { .None } } }
 
 fn Server.send_waiting(mut s: Server) needs { Serves } {
     let next: Vec<Errand> = s.owner.next_sends(today())
@@ -132,8 +153,9 @@ fn Server.is_over(s: Server) -> bool needs { std.sys.Clock } {
     s.has_quit || (!s.has_app() && data.is_left_behind(false, s.alone_ms, uptime_ms()))
 }
 
-priv fn Server.wake(s: Server) -> u64 needs { std.sys.Clock } {
+fn Server.wake(s: Server) -> u64 needs { std.sys.Clock } {
     let alone: u64 = if s.has_app() { FOREVER } else { (s.alone_ms + data.ALONE_MS).to_u64() * MS }
+    if s.dictates is .Some(d) && d.records && d.left_ms is .Some(ms) { alone = std.num.min<u64>(alone, (ms + VOICE_LEFT_MS).to_u64() * MS) }
     let first: Option<base.Moment> = s.owner.next_due()
     if s.owner.next_free(today()) is .Some(free) && !(first is .Some(due) && due.ms <= free.ms) { first = .Some(free) }
     let .Some(at) = first else { return alone }
@@ -245,7 +267,15 @@ fn Server.sets_up(mut s: Server, mut hub: Hub, id: u64, ask: data.Ask, what: dat
     if what is .Recheck { by_itself: .Some(true) } && s.owner.is_dry_run { return say(mut hub, id, .Did(data.Answer { made: [], notes: [], dry_run: .Some(true) }), false) }
     // Before anything can fail over it, so that no log ever has it.
     if what is .SetSecret { value: .Some(key), .. } { Bearers.hide(key.trim()) }
-    if s.waits(mut hub, id, ask) { Outside.set_up(ask.change, what, s.owner.settings.value.grafana.value.url, s.owner.settings.value.rex.value.local_repos.map({ r => r.value.path.clone() }), s.owner.settings.value.rex.value.enabled) }
+    if !s.waits(mut hub, id, ask) { return }
+    if what is .Dictate { what: step } && s.guests.lookup(id) is .Some(guest) {
+        let old: Option<Dictating> = if s.dictates is .Some(d) && d.records { .Some(d.clone()) } else { .None }
+        let is_same: bool = old is .Some(d) && d.who == guest.peer.token
+        // The next app is there before the last one's recording was given up.
+        if step == .Start && old.is_some() && !is_same { gives_up_voice() }
+        s.dictates = if step != .Start { .None } else if is_same { old } else { .Some(Dictating { change: ask.change.clone(), who: guest.peer.token }) }
+    }
+    Outside.set_up(ask.change, what, s.owner.settings.value.grafana.value.url, s.owner.settings.value.rex.value.local_repos.map({ r => r.value.path.clone() }), Uses { rex: s.owner.settings.value.rex.value.enabled, hex: s.owner.settings.value.hex.value.enabled })
 }
 
 fn version(line: str) -> u64 fails { std.json.Bad } { std.json.Cursor.new(line).field("v")?.as_u64()? }
