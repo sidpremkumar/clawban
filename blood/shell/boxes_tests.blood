@@ -62,10 +62,14 @@ test "what is done in a box goes to the window it is in, and to none once that h
         l.hear_box(.Right, 1, .Escape)
         // The window is only marked at the next `refresh`, but the app doesn't list it any more. A picture for it is no use.
         l.hear_box(.Right, 1, .Return)
-        let pasted = keep_picture(read_text({ mut b => Composers.folder(mut b) }), "png") ?? ""
+        let pasted = keep_picture(pasted_folder(), "png") ?? ""
         assert std.sys.Fs.exists(pasted)?
         l.hear_box(.Right, 1, .PastePicture { path: pasted.clone() })
         assert !std.sys.Fs.exists(pasted)?
+        let dropped = std.path.join(pasted_folder(), "drop")
+        files.Folder.open(dropped)?.save("mail.eml", "x")?
+        l.hear_box(.Right, 1, .Written { drop: 1, paths: ["$dropped/mail.eml"] })
+        assert !std.sys.Fs.exists(dropped)?
         l.hear_box(.Left, 1, .Return)
         assert l.seat.app.heard == [.Right, .Right, .Left]
     }

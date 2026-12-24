@@ -384,6 +384,12 @@ pub fn pull_parts(url: str) -> Option<(str, u64)> {
     .Some(("${parts[2]}/${parts[3]}", known))
 }
 
+/// Whether a text is the address of a pull request and nothing else.
+pub fn is_pull(text: str) -> bool { pull_parts(text).is_some() && !text.contains(" ") && !text.contains("\n") }
+
+/// A pull request as a review board names it: `acme/garden#7`.
+pub fn pull_name(url: str) -> Option<str> { if pull_parts(url) is .Some((repo, number)) { .Some("$repo#$number") } else { .None } }
+
 /// Whether a text is the name of a Linear issue, such as `ENG-123`. An underscore may be in it, as in Linear's own search.
 /// Never loosen it: `linear.donzo_task` puts such a name into the text of an SQL question, and nothing else keeps a quote out of that.
 pub fn is_issue_name(text: str) -> bool {

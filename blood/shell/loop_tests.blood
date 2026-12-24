@@ -83,7 +83,7 @@ test "a window that ends inside AppKit's own loop keeps its place, and the menu 
         for left in cases {
             let app = Pair { theme: kit.Theme.new(.Dark), open: [.First, .Second], left: left.clone(), draft: kit.composer.Draft.new("") }
             // One picture is still in the draft, the other was sent.
-            let dir = read_text({ mut b => Composers.folder(mut b) })
+            let dir = pasted_folder()
             let (pasted, sent) = (keep_picture(dir, "png") ?? "", keep_picture(dir, "png") ?? "")
             assert std.sys.Fs.exists(pasted)? && std.sys.Fs.exists(sent)?
             for heard in [kit.composer.Heard.PictureComing, .PastePicture { path: pasted.clone() }] { let _ = app.draft.hear(heard.clone(), true) }
@@ -116,6 +116,22 @@ test "a window that ends inside AppKit's own loop keeps its place, and the menu 
 }
 
 priv extern service Picking { fn keep(host: u64, files: u64, paths: [u8]) = "shell_picked_keep"; }
+
+test "T3 Code gets no page or a thread's as it was put together, and Rex gets none" {
+    let page = "https://app.t3.codes/threads/11111111-2222-4333-8444-555555555555/mcp%3At"
+    assert is_for(.T3, page) && is_for(.Rex, "") && is_for(.T3, "") && !is_for(.Rex, page)
+    for odd in ["https://example.com", "https://app.t3.codes/threads", "$page?a=b", "$page#a", "$page/", page.replace("%3A", ":"), page.replace("https", "http"), "file:///usr/bin/true"] { assert !is_for(.T3, odd) }
+}
+
+test "a page that an agent's app can't show goes to the browser, and only when that can't either there is a beep" {
+    provide { Native } {
+        let page = std.bytes.of_str("https://app.t3.codes/threads/11111111-2222-4333-8444-555555555555/mcp%3At")
+        // Nothing is opened here: 1 stands for the browser, 2 for the beep.
+        assert Native.open_went(page, 1, 1) == 0 && Native.open_went(page, 0, 1) == 1 && Native.open_went(page, 0, 0) == 3
+        // An app without a page has none for the browser.
+        assert Native.open_went(std.bytes.of_str(""), 0, 1) == 2 && Native.open_went(std.bytes.of_str(""), 1, 1) == 0
+    }
+}
 
 test "a folder or files the user picked are told once, to the window that is still there" {
     provide { ui.WindowHost, Native, Picking } {
@@ -177,9 +193,16 @@ test "a pasted picture is a file of its own until it is forgotten, and nothing e
         let path = keep_picture("/tmp/pasted", "png") ?? ""
         assert path.starts_with("/tmp/pasted/") && path.ends_with(".png") && std.sys.Fs.read_text(path)? == "png"
         std.sys.write_text("/tmp/mine.png", "x")?
-        for other in ["/tmp/mine.png", "/tmp/pasted/../mine.png", "/tmp/pasted/", ""] { assert !forget_picture("/tmp/pasted", other) }
+        for other in ["/tmp/mine.png", "/tmp/pasted/../mine.png", "/tmp/pasted/", ""] { assert !forget_in("/tmp/pasted", other) }
         assert std.sys.Fs.exists("/tmp/mine.png")? && std.sys.Fs.exists(path)?
-        assert forget_picture("/tmp/pasted", path) && !std.sys.Fs.exists(path)?
+        assert forget_in("/tmp/pasted", path) && !std.sys.Fs.exists(path)?
+        // What another app wrote for one drop: its folder goes with the last file.
+        for name in ["one.eml", "two.eml"] { files.Folder.open("/tmp/pasted/drop")?.save(name, "x")? }
+        for (name, left) in [("drop/../../mine.png", true), ("drop/one.eml/x", true), ("drop/one.eml", true), ("drop/two.eml", false)] {
+            std.test.assert_eq(name, forget_in("/tmp/pasted", "/tmp/pasted/$name"), name.ends_with(".eml"))
+            assert std.sys.Fs.exists("/tmp/pasted/drop")? == left
+        }
+        assert std.sys.Fs.exists("/tmp/mine.png")?
         assert keep_picture("/tmp/pasted", "").is_none() && keep_picture("no full path", "png").is_none()
     }
 }

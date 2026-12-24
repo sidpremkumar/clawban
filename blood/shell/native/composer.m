@@ -2,9 +2,10 @@
 // in. macOS does the caret, undo, spelling, dead keys and input methods; kit/composer says what a new line does, what gets a
 // look of its own and which links are pills. Places are bytes of UTF-8, as everywhere in Blood.
 #import "shell.h"
+#include <sys/stat.h>
 
 // What happened in a box, numbered as composer.blood reads it, and the looks of kit/composer.
-enum { TEXT = 1, RETURN, STEER, LINE, PASTE, UP, DOWN, TAB, ESCAPE, FOCUS, BLUR, COMING, PICTURE, SUBMIT, FILES, PROMISED, OVER, AWAY };
+enum { TEXT = 1, RETURN, STEER, LINE, PASTE, UP, DOWN, TAB, ESCAPE, FOCUS, BLUR, COMING, PICTURE, SUBMIT, FILES, PROMISED, OVER, AWAY, WRITTEN };
 enum { MARKER, CODE, BLOCK, FENCE, BOX };
 // Room round a code block's own box, which the view has more than the text on both sides: `BLOCK_ROOM` in kit/composer.
 static CGFloat const ROOM = 6;
@@ -69,8 +70,10 @@ bool shell_keys_to_blood(NSWindow *window) {
 // Pasted ones that Blood doesn't have yet, and the last that it was told is there.
 @property NSMutableArray<Pasted *> *pictures;
 @property NSData *picture;
-// The paths of files that were pasted or dropped, with a NUL behind each, and whether some are over it.
-@property NSMutableData *files;
+// The paths of files that were pasted, dropped or written, with a NUL behind each: those of each FILES and WRITTEN in `events`, and the last
+// that Blood was told of. And whether some are over it.
+@property NSMutableArray<NSData *> *drops;
+@property NSData *files;
 @property bool over;
 @property bool listOpen;
 // The last edit it was given.
@@ -82,8 +85,21 @@ bool shell_keys_to_blood(NSWindow *window) {
 
 static NSDictionary *files_only(void) { return @{ NSPasteboardURLReadingFileURLsOnlyKey: @YES }; }
 static bool has_files(NSPasteboard *board) { return [board canReadObjectForClasses:@[NSURL.class] options:files_only()]; }
-// Another app will only write them once somebody says where. Nothing here does.
+// Another app will only write them once somebody says where: `takePromised`.
 static bool has_promised(NSPasteboard *board) { return [board canReadObjectForClasses:@[NSFilePromiseReceiver.class] options:nil]; }
+
+// What is pasted or promised, this app's alone, and in it a new folder for one drop. Only the user can read either.
+static NSString *pasted_folder(void) {
+    NSString *name = [NSBundle.mainBundle.bundleIdentifier ?: @"clawban" stringByAppendingString:@".pasted"];
+    return [NSTemporaryDirectory() stringByAppendingPathComponent:name];
+}
+static NSURL *drop_folder(void) {
+    NSDictionary *only_user = @{ NSFilePosixPermissions: @0700 };
+    NSString *all = pasted_folder(), *own = [all stringByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByReplacingOccurrencesOfString:@"-" withString:@""]];
+    NSFileManager *files = NSFileManager.defaultManager;
+    bool made = [files createDirectoryAtPath:all withIntermediateDirectories:YES attributes:only_user error:NULL] && [files createDirectoryAtPath:own withIntermediateDirectories:NO attributes:only_user error:NULL];
+    return made ? [NSURL fileURLWithPath:own isDirectory:YES] : nil;
+}
 
 @implementation Composer
 // Its own, not the window's, which a box beside it would share.
@@ -98,7 +114,7 @@ static bool has_promised(NSPasteboard *board) { return [board canReadObjectForCl
     return [super validateUserInterfaceItem:item];
 }
 // Blood answers a key that isn't text with an edit, or sends what is there. What was typed behind it has to come after that.
-- (void)tell:(int)what {
+- (void)tell:(uint64_t)what {
     [self.events addObject:@(what)];
     if (what != TEXT && what != FOCUS && what != BLUR) shell_hold();
     shell_wake();
@@ -172,9 +188,58 @@ static bool has_promised(NSPasteboard *board) { return [board canReadObjectForCl
 }
 - (bool)takeFiles:(NSPasteboard *)board {
     if (!has_files(board)) return false;
-    [self.files appendData:shell_paths([board readObjectsForClasses:@[NSURL.class] options:files_only()])];
+    [self.drops addObject:shell_paths([board readObjectsForClasses:@[NSURL.class] options:files_only()])];
     [self tell:FILES];
     return true;
+}
+// Has another app write what it promised into a folder of this drop's own. PROMISED says so at once and WRITTEN gives the files, each with the
+// drop's number above its lowest byte. An app that takes too long gets no more time, and what it still brings goes.
+- (void)takePromised:(NSPasteboard *)board {
+    static uint64_t const PATIENCE = 120 * NSEC_PER_SEC;
+    static uint64_t drops;
+    uint64_t number = ++drops << 8;
+    NSArray<NSFilePromiseReceiver *> *all = [board readObjectsForClasses:@[NSFilePromiseReceiver.class] options:nil];
+    NSURL *folder = all.count ? drop_folder() : nil;
+    NSMutableArray<NSURL *> *written = [NSMutableArray new];
+    __block NSUInteger answers = 0;
+    __block bool over = false;
+    __weak Composer *box = self;
+    [self tell:PROMISED | number];
+    void (^end)(void) = ^{
+        if (over) return;
+        over = true;
+        Composer *c = box;
+        // Blood removes what it is told of. Without a file there, or a box, nobody would.
+        if (folder && (!c.window || !written.count)) [NSFileManager.defaultManager removeItemAtURL:folder error:NULL];
+        if (!c.window) return;
+        [c.drops addObject:shell_paths(written)];
+        [c tell:WRITTEN | number];
+    };
+    if (!folder) {
+        end();
+        return;
+    }
+    NSOperationQueue *queue = [NSOperationQueue new];
+    for (NSFilePromiseReceiver *one in all) [one receivePromisedFilesAtDestination:folder options:@{} operationQueue:queue reader:^(NSURL *file, NSError *error) {
+        // Only what lies in the folder counts, whatever the app says, and no link or folder.
+        NSString *name = file.lastPathComponent;
+        NSURL *at = error || !name.length || [name hasPrefix:@"."] || [name containsString:@"/"] ? nil : [folder URLByAppendingPathComponent:name isDirectory:NO];
+        struct stat is;
+        bool there = at && !lstat(at.fileSystemRepresentation, &is) && S_ISREG(is.st_mode);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (over) {
+                if (there) [NSFileManager.defaultManager removeItemAtURL:at error:NULL];
+                // Only an empty one goes.
+                rmdir(folder.fileSystemRepresentation);
+                return;
+            }
+            if (there) [written addObject:at];
+            NSUInteger wanted = 0;
+            for (NSFilePromiseReceiver *r in all) wanted += MAX(r.fileNames.count, 1u);
+            if (++answers >= wanted) end();
+        });
+    }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)PATIENCE), dispatch_get_main_queue(), end);
 }
 
 // Files that are dropped on it go to Blood, and never as text into the message.
@@ -205,12 +270,11 @@ static bool is_ours(id<NSDraggingInfo> drag) { return drag.draggingSource && (ha
     if (is_ours(drag)) return NO;
     if (!self.over) return [super performDragOperation:drag];
     [self over:false];
-    if ([self takeFiles:drag.draggingPasteboard]) return YES;
-    [self tell:PROMISED];
-    return NO;
+    if (![self takeFiles:drag.draggingPasteboard]) [self takePromised:drag.draggingPasteboard];
+    return YES;
 }
 - (void)concludeDragOperation:(id<NSDraggingInfo>)drag {
-    if (!has_files(drag.draggingPasteboard)) [super concludeDragOperation:drag];
+    if (!has_files(drag.draggingPasteboard) && !has_promised(drag.draggingPasteboard)) [super concludeDragOperation:drag];
 }
 
 // What is dropped, dictated or typed. Signs that mean something to Blood (`cleaned` in kit/composer) aren't for a message.
@@ -346,7 +410,7 @@ void shell_composer_open(uint64_t host, uint32_t slot) {
     c.frame = scroll.bounds;
     c.events = [NSMutableArray new];
     c.pictures = [NSMutableArray new];
-    c.files = [NSMutableData new];
+    c.drops = [NSMutableArray new];
     c.undoes = [NSUndoManager new];
     c.verticallyResizable = YES;
     c.autoresizingMask = NSViewWidthSizable;
@@ -478,21 +542,18 @@ uint64_t shell_composer_pasted(uint64_t host, uint32_t slot, uint8_t *out, size_
 uint64_t shell_composer_files(uint64_t host, uint32_t slot, uint8_t *out, size_t cap) {
     Composer *c = box(host, slot);
     uint64_t n = copy_data(c.files, out, cap);
-    if (n <= cap) c.files.length = 0;
+    if (n <= cap) c.files = nil;
     return n;
 }
 
-// The PNG that was pasted last, let go of once it is copied; and the folder for such files, which is this app's alone.
+// The PNG that was pasted last, let go of once it is copied.
 uint64_t shell_composer_picture(uint64_t host, uint32_t slot, uint8_t *out, size_t cap) {
     Composer *c = box(host, slot);
     uint64_t n = copy_data(c.picture, out, cap);
     if (n <= cap) c.picture = nil;
     return n;
 }
-uint64_t shell_composer_folder(uint8_t *out, size_t cap) {
-    NSString *name = [NSBundle.mainBundle.bundleIdentifier ?: @"clawban" stringByAppendingString:@".pasted"];
-    return copy_out([NSTemporaryDirectory() stringByAppendingPathComponent:name], out, cap);
-}
+uint64_t shell_composer_folder(uint8_t *out, size_t cap) { return copy_out(pasted_folder(), out, cap); }
 
 // The pills' links in their order, each with U+001E behind it.
 uint64_t shell_composer_links(uint64_t host, uint32_t slot, uint8_t *out, size_t cap) {
@@ -546,6 +607,10 @@ uint64_t shell_composer_heard(uint64_t host, uint32_t slot) {
     uint64_t what = c.events.firstObject.unsignedLongLongValue;
     if (what == COMING) for (Pasted *one in c.pictures) if (!one.told) { one.told = true; break; }
     [c.events removeObjectAtIndex:0];
+    if ((what & 0xff) == FILES || (what & 0xff) == WRITTEN) {
+        c.files = c.drops.firstObject;
+        [c.drops removeObjectAtIndex:0];
+    }
     // Many changes in a row are one: the text is read as it is now.
     if (what == TEXT && c.events.firstObject.intValue == TEXT) return shell_composer_heard(host, slot);
     return what;

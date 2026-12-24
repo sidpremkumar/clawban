@@ -51,16 +51,49 @@ priv fn crew_command(mut boards: data.Workspace, command: data.CrewCommand, by: 
             if sits(boards, board, seat).is_none() { fail no("There is no ${seat.name()} whose work a new one could take over.") }
             next.push(.Crew(command.clone()))
         }
+        .Review { board, with, text } => {
+            may_review(boards, board, with, text, by)?
+            next.push(.Crew(command.clone()))
+        }
+        .Reviewing { board, with, was, now: who } => {
+            if by != .Clawban { fail no("Only Clawban itself says that a chat was started.") }
+            chat_came(mut boards, board, with, was, who, now)?
+        }
         .Settle { .. } => fail no("Only Clawban itself settles a board's coordinators, when the user completes the board.")
         .Post { board, mission, to, text } => { next = post(mut boards, board, mission, to, text, by, now)? }
         // What Clawban tells goes as it is, with its notes.
         .Tell { board, seat, card, text, .. } => { next = if by == .Clawban { [.Crew(command.clone())] } else { tell(mut boards, board, seat, card, text, by, now)? } }
         .NotifyUser { .. } => { next = notify_user(boards, command, by)? }
         .SendInbox { board } => { next = send_inbox(boards, board, by, now)? }
+        .AskForCanvas { board } => { next = ask_for_canvas(boards, board, by)? }
         // The messages that wait are the engine's own, and it never asks the rules about them.
         .SendAgain { .. } | .FromBefore(_) => fail no("Only the engine sends messages again.")
     }
     data.Outcome { answer: data.Answer { made: [], notes: [] }, next }
+}
+
+/// At the user's word. While the captain hasn't got the last such message, there is no second one.
+priv fn ask_for_canvas(boards: data.Workspace, id: base.Id<base.of.Board>, by: data.Caller) -> Vec<data.Command> fails { data.Refused } {
+    let board: view data.Board = boards.boards[board_at(boards, id)?].value
+    if by != .User { fail no(ONLY_THE_USER) }
+    if board.captain.is_none() { fail no_for("That board has no captain.", board.name) }
+    let text: str = canvas_request(main_canvas(boards, board))
+    for kept in boards.outbox {
+        let l: view data.Letter = kept.value
+        if l.board != id || l.seat != .Captain || !l.lines.any({ line => line.value.text == text }) { continue }
+        if l.given_up.is_some() { fail no("The captain was asked already, and the message didn't get through. Send it again from the captain's panel.") }
+        return []
+    }
+    [.Crew(.Tell { board: id, seat: .Captain, card: .None, text, notes: [] })]
+}
+
+/// Nothing in it is from a board's words, a canvas's or whoever asks. An id that can't be a canvas's, as somebody could write one into the
+/// boards' file, isn't named.
+priv fn canvas_request(main: Option<base.TextId<base.of.Canvas>>) -> str {
+    if main is .Some(id) && base.names_a_canvas(id.text) {
+        return "[Clawban] The user asked you to bring the board's canvas up to date. Read it with `clawban_canvas_get` {id: \"${id.text}\"}, check `clawban_board_status`, and publish it again with `clawban_canvas_publish` {id: \"${id.text}\", title, description, favorite: true, html}: what's running, what waits on the user, what's blocked, where each mission stands. Reply in one line."
+    }
+    "[Clawban] The user asked for a canvas for the board: the page shown beside the board chat. Publish it with `clawban_canvas_publish` {title, description, favorite: true, html}: the board's goal in one line, what's running, what waits on the user, what's blocked and by what, where each mission stands, with a diagram of the plan. Keep it current after every `[Clawban]` event from now on, and reply in one line."
 }
 
 /// An agent whose place on a board is known. The user's others are `.Agent`.
