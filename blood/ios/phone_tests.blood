@@ -407,6 +407,18 @@ test "a chat that can't be read says why and is tried again at a press, and one 
     assert r.p.trouble == ""
 }
 
+test "the line over the box says how the captain's run ended, in red when it failed, or how many messages wait" {
+    let r = rig()
+    let page = r.p.page.clone() ?? data.ChatPage { items: [], more: false, requests: [], thread: data.Thread { id: ios.made_up.thread("none"), runtime: .T3, status: .Idle, title: "" } }
+    let later = data.ChatItem { id: "later-1", ..page.items[0].clone() }
+    for (status, says, tone) in [(data.AgentStatus.Failed, "The run failed", kit.Tone.RedText), (.Interrupted, "Interrupted", .TextFaint), (.Running, "The captain is working… · 2 messages waiting", .TextFaint)] {
+        let waiting: Vec<data.ChatItem> = if status is .Running { [later.clone(), data.ChatItem { id: "later-2", ..later.clone() }] } else { [] }
+        assert r.p.take_talk(data.ChatPage { waiting, thread: data.Thread { status, ..page.thread.clone() }, ..page.clone() }, .None)
+        r.lay()
+        assert r.says(says) && r.p.talk.talks[r.p.talk.now].note_tone == tone
+    }
+}
+
 test "a mission opens from its card, and the rail has what the bars have" {
     let r = rig(.Board, 212)
     r.tap("Mission Review before merge")

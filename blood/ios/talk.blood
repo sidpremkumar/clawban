@@ -175,8 +175,7 @@ fn draw_foot(mut v: ui.View<In>, p: Phone) {
         let c = p.talk.talks[p.talk.now]
         if c.running || c.note != "" {
             v.row("line", ui.Box { w: .Fill, gap: kit.SPACE_SM, align: .Center, pad: ui.Insets { left: SIDE, right: SIDE, top: 6.0 } }) { mut v =>
-                if c.running { kit.spinner(mut v, "works", .Blue, t.scaled(10.5)) }
-                v.text("note", if c.running { "${c.who} is working…" } else { c.note }, t.words(mut v, .Meta, if c.running { .Blue } else { .TextFaint }))
+                v.scope("says", { move it: chat.In => In.Talk { it: move it } }) { mut v => p.talk.draw_line(t, t.scaled(10.5), mut v) }
             }
         }
         if p.talk.is_aside() { v.row("back", ui.Box { w: .Fill, pad: ui.Insets { left: 12.0, right: 12.0, top: 8.0 } }) { mut v => kit.button(mut v, "press", "Answer the question", kit.ButtonLook { icon: "questionmark.bubble.fill" }, t, .Talk { it: .Aside { on: false } }) } }

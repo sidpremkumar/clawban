@@ -279,7 +279,7 @@ line here is open**, that is until every line says "merged" or "not built".
 | What macOS draws in the window, such as menus and dialogs, is light or dark as the theme is | 8 | 6c | in PR #NEXT | 20 / 10 |
 | **Needed before real data:** of the agents' files in `rex-state` and `rex-prompts` only our own are ever cleared, and a file with a byte that is no text counts as unread, both where it names pictures and in the list of the agents' tokens | 6 | 6c | in PR #NEXT | 15 / 40 |
 | Boards of the earlier Clawban (`store.json`) are not taken over, neither from the folder nor from a copy that the user picks at the first start: this app imports nothing from there. Such a folder never counts as a new user's; the window says which version to open first | 10 | – | not built, for that reason | – |
-| The iPhone app | 9 | 6b | in PR #759 | 4,413 / 2,291 |
+| The iPhone app | 9 | 6b | merged | 4,413 / 2,291 |
 | Rows of the missions, the Bridge and the chat go under each other where there is little room or large text | 9 | 6b | merged | 190 / 113 |
 | The iPhone app's UIKit view, its build and the tests that touch the screen | 9 | 6b | merged | 660 / 180 |
 | The iPhone app's build keeps what it needs of the TestFlight trial in `ios/app`, before step 12 removes the proofs | 9 | 6b | merged | – |
@@ -293,17 +293,17 @@ line here is open**, that is until every line says "merged" or "not built".
 | The times on the iPhone go on while nothing else changes | 9 | 6b | merged | – |
 | The body of a sheet scrolls where it is higher than its room, such as at the largest text or over a phone's keyboard; first those of the missions | 9 | 6b | merged | 40 / 50 |
 | What memory each restart after a fault leaves behind on the iPhone is measured | 9 | 6b | merged | – |
-| What wasn't sent on the iPhone is there again after a fault, in a file that is private from the start; a damaged one is said once and kept | 9 | 6b | in PR #759 | – |
+| What wasn't sent on the iPhone is there again after a fault, in a file that is private from the start; a damaged one is said once and kept | 9 | 6b | merged | – |
 | On the iPhone what a board's Inbox and its agents ask is answered in the tray over the captain's chat | 9 | 6b | merged | – |
-| The iPhone has the message board of a board's Inbox, with a text box of UIKit's (B) | 9 | 6b | in PR #759 | – |
+| The iPhone has the message board of a board's Inbox, with a text box of UIKit's (B) | 9 | 6b | merged | – |
 | The iPhone's boards are found by name and switched in a sheet, and Settings has one | 9 | 6b | merged | – |
-| VoiceOver reads the iPhone app and works its controls | 9 | 6b | in PR #759 | – |
-| What a captain's message is about stands under it on the iPhone as it is now, a mission, a question or a review, and is answered there (B) | 9 | 6b | in PR #759 | – |
-| Each answer given on the iPhone looks first whether it is still asked, says so if not, and goes once: in the tray, the Inbox, a card and a mission (A) | 9 | 6b | in PR #759 | – |
-| A card's chat on the iPhone has Markdown, links and older entries as the captain's has (A) | 9 | 6b | in PR #759 | – |
-| A sheet on the iPhone goes away when it is pulled down (B) | 9 | 6b | in PR #759 | – |
-| A chat that can't be read on the iPhone says why and has Try Again (A) | 9 | 6b | in PR #759 | 15 / 25 |
-| The line over the iPhone's text box says what the Mac's does: how a run ended, in red when it failed, and how many messages wait (B) | 9 | 6b | not begun | – |
+| VoiceOver reads the iPhone app and works its controls | 9 | 6b | merged | – |
+| What a captain's message is about stands under it on the iPhone as it is now, a mission, a question or a review, and is answered there (B) | 9 | 6b | merged | – |
+| Each answer given on the iPhone looks first whether it is still asked, says so if not, and goes once: in the tray, the Inbox, a card and a mission (A) | 9 | 6b | merged | – |
+| A card's chat on the iPhone has Markdown, links and older entries as the captain's has (A) | 9 | 6b | merged | – |
+| A sheet on the iPhone goes away when it is pulled down (B) | 9 | 6b | merged | – |
+| A chat that can't be read on the iPhone says why and has Try Again (A) | 9 | 6b | merged | 15 / 25 |
+| The line over the iPhone's text box says what the Mac's does: how a run ended, in red when it failed, and how many messages wait (B) | 9 | 6b | being built | – |
 | The iPhone's connection to a Mac: the app shows made-up data, and Settings only says that the connection will be there | 9 | Open | not begun | – |
 | The iPhone app runs on a real phone and goes through TestFlight, which the user does | 9 | Open | not begun | – |
 | Updates, signing, and the switch to the new app | 10 | 3b | being built | 1,900 / 440 |
