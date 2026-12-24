@@ -51,16 +51,6 @@ fn Window.show_panel(mut w: Window) {
     w.chats.works(at)
 }
 
-priv fn runtime_of(who: Option<json.Kept<data.Coordinator>>) -> data.Runtime { if who is .Some(them) { them.value.runs_in() } else { .T3 } }
-
-/// The folder of the board's project, for skills that only this project has.
-priv fn folder_of(board: data.Board, runs_in: data.Runtime, is_card: bool) -> Option<str> {
-    let t3: Option<str> = if board.t3 is .Some(it) { .Some(it.value.workspace_root.clone()) } else { .None }
-    let rex: Option<str> = if board.rex is .Some(it) { .Some(it.value.repo_path.clone()) } else { .None }
-    // A card's agent works in the repository, also one in T3 Code.
-    if is_card || runs_in == .Rex { if rex.is_some() { rex } else { t3 } } else if t3.is_some() { t3 } else { rex }
-}
-
 /// How a command ended. True when it was the panel's and the panel says why.
 fn Window.panel_went(mut w: Window, n: u64, how: Ended) -> bool {
     let .Some(own) = take_own(mut w.panel_asked, n) else { return false }

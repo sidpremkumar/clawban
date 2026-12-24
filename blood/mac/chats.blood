@@ -16,8 +16,8 @@ pub struct Chats {
     /// The entry above which older ones are being read.
     before: Option<str> = .None
     /// The read of what can follow a "/" where the open chat's agent works, and whether it came.
-    priv skills: Option<data.Read> = .None
-    priv has_skills: bool = false
+    skills: Option<data.Read> = .None
+    has_skills: bool = false
     priv asked: Vec<Asked> = []
     /// The pictures that the shell reads or has read for the chat, each under a number of its own, and the last such number.
     priv pictures: Vec<(u64, str)> = []
@@ -43,22 +43,6 @@ fn Chats.go(mut c: Chats, thread: Option<base.TextId<base.of.Thread>>, name: str
     let is_new = c.screen.talk_of(key) is .None
     c.screen.open(key, name, who)
     if is_new { c.screen.talks[c.screen.now].opening = true }
-}
-
-/// Where the open chat's agent works. What it can be told with a "/" is read once for each place.
-fn Chats.works(mut c: Chats, at: Option<(Option<str>, data.Runtime)>) {
-    let read: Option<data.Read> = if at is .Some((folder, runtime)) { .Some(.Sources(.Skills { folder: folder.clone(), runtime })) } else { .None }
-    if c.skills == read { return }
-    c.skills = move read
-    c.has_skills = false
-    c.screen.take_skills([])
-}
-
-/// Without an answer there is nothing to pick from, and a "/" is still sent as it was typed.
-fn Chats.skills_came(mut c: Chats, read: data.Read, rows: [data.Named]) {
-    if c.skills != .Some(read.clone()) { return }
-    c.has_skills = true
-    c.screen.take_skills(screens.pick.skill_offers(rows))
 }
 
 /// Whether this is Escape in the box, which closes the panel. With a list open, the list closes.
