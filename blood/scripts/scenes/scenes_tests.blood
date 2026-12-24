@@ -258,6 +258,21 @@ test "the scene of the Bridge has each kind of item, and one that is dismissed g
     assert settle(mut a, mut scene, mut sh) && a.s.bridge.rows.len() == done - 1
 }
 
+test "each scene is drawn, and says what it shows" {
+    // In the order of `SCENES`.
+    let words: [str; 12] = ["Write the harbour guide", "Is the harbour board ready?", "The pier is ready", "Lighthouse", "Lighthouse", "Harbour lights", "Appearance", "Save", "Create", "Light the lamps", "Light the pier", "Tide"]
+    let missing: Vec<str> = []
+    for i in 0..12 {
+        let sh = ui.Window.headless(.Dark)
+        let a = Seat { s: Scenes.new(.Some(SCENES[i].0), few_columns(), true) }
+        let scene = ui.Scene.open<Msg>(8192, WIDTH, HEIGHT)
+        let settled = settle(mut a, mut scene, mut sh)
+        let says = std.text.join([scene.a11y.speak(n.id) for n in scene.a11y.curr.nodes], "\n")
+        if !settled || !says.contains(words[i]) { missing.push(SCENES[i].1.clone()) }
+    }
+    std.test.assert_eq("missing", std.text.join(missing, " "), "")
+}
+
 test "a board as data.py writes it, and text that isn't one" {
     let cols = parse("{\"columns\": [{\"id\": \"A\", \"title\": \"Done\", \"role\": \"done\", \"color\": \"#4DCC85\", \"cards\": [{\"id\": \"B\", \"title\": \"Rename a berth 港\", \"issue\": \"HRB-1\", \"priority\": 1, \"label\": null}, {\"id\": \"C\", \"title\": \"Light the lamps\", \"issue\": \"HRB-2\", \"priority\": 0, \"label\": \"pier\"}]}]}")?
     let c = cols[0]
