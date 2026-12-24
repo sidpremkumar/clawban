@@ -141,7 +141,8 @@ pub fn MadeUp.new() -> MadeUp {
         let stages = [data.StageRow { tag: "S${s + 1}", unblocked: true, wave: s.to_u32() + 1, stage: data.Stage { id: made(7, p.cards[s]), title: "", brief: "", card_id: .Some(card_id(p.cards[s])) } } for s in 0..p.cards.len()]
         let questions: Vec<json.Kept<data.Question>> = if p.asks is .Some(q) { [json.keep(q.clone())] } else { [] }
         let mission = data.Mission { id: mission_id(i), title: p.title.clone(), goal: p.goal.clone(), phase: p.phase, autonomy: if p.to_end { .RunToEnd } else { .PauseEachStage }, decisions, questions, mate: .Some(json.keep(mate)) }
-        m.missions.push((board_id(p.board), data.MissionRow { done: 0, cards: p.cards.len().to_u32(), mission, stages }))
+        let unstarted = [card_id(n) for n in p.cards if m.find(card_id(n)) is .Some((b, at)) && m.boards[b].cards[at].column == column_id(BACKLOG)]
+        m.missions.push((board_id(p.board), data.MissionRow { next: [.Cancel(data.CancelPreview { unstarted })], done: 0, cards: p.cards.len().to_u32(), mission, stages }))
         for c in p.cards { if m.find(card_id(c)) is .Some((b, at)) { m.boards[b].cards[at].mission = .Some(mission_id(i)) } }
     }
     m
@@ -234,8 +235,10 @@ fn MadeUp.touched(mut m: MadeUp, b: u64, card: base.Id<base.of.Card>) {
 /// The user's answer to what an agent asked: it goes back to work.
 priv fn MadeUp.answer(mut m: MadeUp, to: base.TextId<base.of.Thread>, request: str, words: str) fails { data.Refused } {
     let .Some(at) = m.talk(to) else { fail data.Refused { why: "That chat is gone." } }
-    if !m.talks[at].requests.any({ r => r.id == request }) { fail data.Refused { why: "That question has its answer." } }
-    m.send(to, words)?
+    let .Some(asked) = m.talks[at].requests.find({ r => r.id == request }) else { fail data.Refused { why: "That question has its answer." } }
+    // A secret goes to the agent and stands nowhere.
+    let said: str = if asked.kind is .Secret { "what you gave me" } else { words.clone() }
+    m.send(to, said)?
     m.talks[at].requests = []
     for b in 0..m.boards.len() {
         for i in 0..m.boards[b].cards.len() {
@@ -243,7 +246,7 @@ priv fn MadeUp.answer(mut m: MadeUp, to: base.TextId<base.of.Thread>, request: s
             m.boards[b].cards[i].column = column_id(WORKING)
             m.boards[b].cards[i].needs = .None
             m.boards[b].cards[i].agent = .Some(.Running)
-            m.boards[b].cards[i].says = .Some("Working on: $words")
+            m.boards[b].cards[i].says = .Some("Working on: $said")
             m.touched(b, m.boards[b].cards[i].id)
         }
     }
@@ -281,6 +284,12 @@ fn MadeUp.act(mut m: MadeUp, command: data.Command) fails { data.Refused } {
         .Agent(.Answer { thread, request, picked, text }) => m.answer(thread, request, if text is .Some(words) { words.clone() } else { std.text.join(picked, ", ") })?
         .Crew(.Tell { board, seat, text, .. }) => m.send(m.seat_thread(board, seat), text)?
         .Mission(.Answer { mission, question, answer }) => m.decide(mission, question, answer)?
+        .Mission(.ShowLive { board, mission }) => for b in 0..m.boards.len() {
+            if m.boards[b].board.id == board { m.boards[b].board.live_mission_id = mission; m.changed(.Board(board)) }
+        }
+        .Mission(.Cancel { mission, .. }) => for i in 0..m.missions.len() {
+            if m.missions[i].1.mission.id == mission { m.missions[i].1.mission.phase = .Cancelled; m.changed(.Missions(m.missions[i].0)) }
+        }
         _ => fail data.Refused { why: "These boards are made up, so that can't be done here." }
     }
 }
@@ -291,6 +300,30 @@ priv fn MadeUp.seat_thread(m: MadeUp, board: base.Id<base.of.Board>, seat: data.
         _ => for b in 0..m.boards.len() { if m.boards[b].board.id == board { return thread("captain-$b") } }
     }
     thread("")
+}
+
+/// What waits for the user: first what holds up a mission or an agent, then finished work.
+priv fn MadeUp.waits(m: MadeUp) -> Vec<data.BridgeRow> {
+    let out: Vec<data.BridgeRow> = []
+    for (board, row) in m.missions {
+        let open = row.mission.questions
+        if open.len() > 0 && row.mission.phase.is_open() { out.push(data.BridgeRow { blocking: true, board, board_name: m.name_of(board), what: .Question { mission: row.mission.id, title: row.mission.title.clone(), question: open[0].value.clone(), waiting: open.len().to_u32() } }) }
+    }
+    for want in [data.Needs.Answer, .Review] {
+        for p in m.boards {
+            for row in p.cards {
+                if row.needs != .Some(want) { continue }
+                let requests: Vec<data.Request> = if want is .Answer && m.talk(row.thread ?? thread("")) is .Some(at) { m.talks[at].requests.clone() } else { [] }
+                out.push(data.BridgeRow { blocking: want is .Answer, board: p.board.id, board_name: p.board.name.clone(), what: .Card { row: row.clone(), requests } })
+            }
+        }
+    }
+    out
+}
+
+priv fn MadeUp.name_of(m: MadeUp, board: base.Id<base.of.Board>) -> str {
+    for p in m.boards { if p.board.id == board { return p.board.name.clone() } }
+    ""
 }
 
 fn MadeUp.read(m: MadeUp, what: data.Read) -> data.Page fails { data.Refused } {
@@ -315,6 +348,7 @@ fn MadeUp.read(m: MadeUp, what: data.Read) -> data.Page fails { data.Refused } {
         }
         .Missions(board) => .Missions(data.MissionsPage { missions: [m.missions[i].1.clone() for i in 0..m.missions.len() if m.missions[i].0 == board] })
         .Inbox(_) => .Inbox([])
+        .Bridge => .Bridge(m.waits())
         .Chat { thread: of, .. } => {
             let .Some(at) = m.talk(of) else { fail data.Refused { why: "That chat is gone." } }
             let t = m.talks[at].clone()
