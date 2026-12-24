@@ -152,7 +152,7 @@ test "why a queue can't be read stands in it, and the user's press asks GitHub a
     let _ = r.commands()
     r.press("Read the queue again")
     let sent = r.commands()
-    assert sent.len() == 1 && sent[0].1 == .App(.Reread { board: .Some(number(GATES)) })
+    assert sent.len() == 1 && sent[0].1 == .App(.Reread {})
     r.came(.Ended { n: sent[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
     let reads = [n for one in r.a.window.orders if one is .Fresh { n, read } && read == .Pulls(number(GATES))]
     assert reads.len() == 1
