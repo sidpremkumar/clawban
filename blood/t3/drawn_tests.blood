@@ -29,6 +29,8 @@ test "a canvas is shown under a call of our own server's two tools alone, and on
         // The title of a call is no name.
         assert canvas_of("completed", "\"title\":\"mcp__clawban__clawban_sketch\",$words")? == ""
         for status in ["failed", "running", "cancelled"] { std.test.assert_eq(status, canvas_of(status, "$ours,$words")?, "") }
+        // A dash like this one doesn't belong to the id.
+        assert canvas_of("completed", "$ours,${words.replace("Canvas id: plan-1", "Canvas id: plan-1—")}")? == "plan-1"
         // Anything but the words and the id that our server gives.
         for (was, now) in [("Published", "I published"), ("Canvas id: plan-1", "Canvas id: other"), ("Canvas id: plan-1", "Canvas id: "), ("plan-1", "../plan"), ("plan-1", "a b"), ("(id plan-1, version 2) ", ""), ("Canvas id: plan-1", "It is plan-1")] {
             std.test.assert_eq(now, canvas_of("completed", "$ours,${words.replace(was, now)}")?, "")

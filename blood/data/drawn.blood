@@ -19,14 +19,11 @@ pub const CANVAS_ID: str = "The user sees it in the captain panel's Canvas tab a
 pub fn canvas_drawn(tool: str, answer: str) -> Option<base.TextId<base.of.Canvas>> {
     if tool != "mcp__clawban__clawban_canvas_publish" && tool != "mcp__clawban__clawban_sketch" || !answer.starts_with(CANVAS_DRAWN) { return .None }
     let from: u64 = (answer.find(CANVAS_ID) ?? return .None) + CANVAS_ID.len()
-    let bytes: [u8] = answer
-    let end: u64 = from
-    while end < bytes.len() {
-        let c = bytes[end]
-        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c >= 0x80) { break }
-        end += 1
+    let id: str = ""
+    for c in answer[from..].chars() {
+        if c != '-' && !std.text.is_alphanumeric(c) { break }
+        id.push_char(c)
     }
-    let id: str = answer[from..end].clone()
     // It stands there twice.
-    if id.is_empty() || !answer[..from].contains(" (id $id, version ") { .None } else { .Some(base.TextId { text: id }) }
+    if !base.names_a_canvas(id) || !answer[..from].contains(" (id $id, version ") { .None } else { .Some(base.TextId { text: id }) }
 }
