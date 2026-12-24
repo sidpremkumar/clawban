@@ -18,6 +18,8 @@ pub enum Msg {
     Page { slot: u32, it: kit.WebEvent }
     Missions { what: screens.missions.In }
     Inbox { what: screens.inbox.In }
+    /// `at` is which of the two places.
+    Canvases { at: u64, what: screens.canvases.In }
     Yard { what: screens.yard.In }
     /// New Session, or the form for a new board.
     Making { what: MakingIn }
@@ -194,6 +196,7 @@ impl shell.App<Win, Msg> for Mac {
         a.window.missions.screen.room = size.h - kit.TOP_BAR
         if a.window.chats.thread is .Some(_) { a.window.chats.screen.prepare(a.window.panel.room_width(), a.theme, measure, stops) }
         a.window.lay_inbox(a.theme, measure)
+        a.window.canvases.dress(a.system.bars, a.theme)
     }
 
     fn draw(a: Self, win: Win, mut v: ui.View<Msg>) {
@@ -204,9 +207,9 @@ impl shell.App<Win, Msg> for Mac {
         }
     }
 
-    fn pages(a: Self, win: Win) -> Vec<kit.WebPage> { if win is .Main && a.window.side.on is .Bridge { a.window.bridge.pages.web() } else { [] } }
+    fn pages(a: Self, win: Win) -> Vec<kit.WebPage> { if !(win is .Main) || !a.window.is_open { [] } else if a.window.side.on is .Bridge { a.window.bridge.pages.web() } else { a.window.canvases.web() } }
 
-    fn page_html(a: Self, _win: Win, slot: u32) -> str { a.window.bridge.pages.web_html(slot) }
+    fn page_html(a: Self, _win: Win, slot: u32) -> str { if slot < CANVAS_SLOT { a.window.bridge.pages.web_html(slot) } else { a.window.canvases.web_html(slot) } }
 
     fn typed(_a: Self, _win: Win, slot: u32, move heard: kit.composer.Heard) -> Option<Msg> { .Some(if slot == SLOT { .Inbox { what: .Crew { what: .Typed { heard: move heard } } } } else if slot == SESSION_SLOT { .Making { what: .Session { what: .Typed { heard: move heard } } } } else if slot == BOARD_SLOT { .Making { what: .Board { what: .Typed { heard: move heard } } } } else { .Chat { it: .Typed { slot, heard: move heard } } }) }
 
@@ -231,6 +234,7 @@ impl shell.App<Win, Msg> for Mac {
             // None of them has a button of its own.
             .Toasts { what } => { let _ = a.toasts.on(what, mut cmds, { what => .Toasts { what } }) }
             .Chat { it } => {
+                if it is .Seen { seen } { a.window.is_seen = seen }
                 if a.window.chats.is_left_by(it) { a.on_panel(.Close, mut cmds) }
                 let asked = ui.Cmds.new<chat.In>()
                 a.window.chats.screen.update(it.clone(), mut asked)
@@ -243,9 +247,10 @@ impl shell.App<Win, Msg> for Mac {
             .Captain => a.window.panel.toggle()
             .Bridge { what } => a.ask_bridge(mut cmds) { mut s, mut asked => s.on(what.clone(), mut asked) }
             .Cards { what } => a.on_cards(what.clone(), mut cmds)
-            .Page { slot, it } => { let _ = a.window.bridge.pages.heard(slot, it) }
+            .Page { slot, it } => a.window.page_heard(slot, it)
             .Missions { what } => a.on_missions(what.clone(), mut cmds)
             .Inbox { what } => a.on_inbox(what.clone(), mut cmds)
+            .Canvases { at, what } => a.on_canvases(at, what.clone(), mut cmds)
             .Yard { what } => a.on_yard(what.clone(), mut cmds)
             .Making { what } => a.on_making(what.clone(), mut cmds)
             .MissionKey { key, mods, down } => a.window.missions.screen.key(key, mods, down)
@@ -277,6 +282,7 @@ impl shell.App<Win, Msg> for Mac {
                 a.window.panel.now = at
                 a.window.inbox.screen.look(at)
                 a.window.bridge.look(at)
+                a.window.canvases.look(at, zone)
             }
             // It only wakes the loop: `main` reads the clock.
             .Minute => cmds.after(std.time.millis(60_000), .Minute)
@@ -312,6 +318,7 @@ impl shell.App<Win, Msg> for Mac {
         let unready = a.window.heed_missions()
         if unready != "" { a.not_yet(unready, mut cmds) }
         a.heed_cards(mut cmds)
+        a.window.heed_canvases()
         let unopened = a.window.heed_inbox()
         if unopened != "" { a.not_yet(unopened, mut cmds) }
         a.heed_making(mut cmds)
@@ -373,6 +380,7 @@ impl shell.App<Win, Msg> for Mac {
         if a.window.chats.screen.laid_out(scene) { moved = true }
         a.window.chats.models.measured(scene, a.window.panel.room_id().child("foot"))
         if a.window.inbox.screen.measured(scene, now_ns) { moved = true }
+        if a.window.canvases.measured(scene, now_ns) { moved = true }
         if a.window.making.measured(scene, now_ns) { moved = true }
         // The view came to where older entries are to be read.
         let had = a.window.orders.len()
@@ -442,11 +450,11 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
 /// The window, and the engine's threads beside it. Quitting ends the engine, and then the program.
 fn run_beside(
     build: str, mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held: store.Held, prefs: Option<store.Prefs<Left>>, trouble: str
-    wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, said: std.sync.Channel<Order>, keys: std.sync.Channel<Order>, pulls: std.sync.Channel<Order>, long: std.sync.Channel<Order>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>
+    wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, said: std.sync.Channel<Order>, quick: std.sync.Channel<Order>, keys: std.sync.Channel<Order>, pulls: std.sync.Channel<Order>, long: std.sync.Channel<Order>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>
     logs: Option<files.Folder>, times: std.sync.Channel<(Timing, u64)>
 ) needs { Screen, shell.Links, shell.Notices, shell.Watch, Watched, std.sys.Clock, std.sys.Env, std.sys.Process, Threads, std.tasks.Tasks } {
     scope {
-        let threads = fork { run_link(build, wants, orders, said, keys, pulls, long, came, tries) }
+        let threads = fork { run_link(build, wants, orders, said, quick, keys, pulls, long, came, tries) }
         shell.Watch.begin()
         let watching = fork { keep_logs(logs, build, times) }
         run_window(mut l, mut s, link, held, prefs, times, trouble)
@@ -493,7 +501,7 @@ priv fn open_app(word: str) needs { Screen, Live, recover.Native, std.sys.Host, 
     shell.Notices.start()
     let l = shell.Loop.open<Mac, Win, Msg>(move a, Live.frame())
     provide { engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "$folder/$PROGRAM", env_for(place.path()), own, starts, Waits {}), InFolder(try held.inner(.Attachments)), OnMain } {
-        run_beside(data.BUILD, mut l, mut s, link, held, prefs, trouble, link.wants, link.orders, link.said, link.keys, link.pulls, link.long, link.came, link.tries, logs, times)
+        run_beside(data.BUILD, mut l, mut s, link, held, prefs, trouble, link.wants, link.orders, link.said, link.quick, link.keys, link.pulls, link.long, link.came, link.tries, logs, times)
     }
 }
 

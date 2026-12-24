@@ -193,6 +193,26 @@ test "a captain is picked from the project's threads, unless the board got anoth
     assert r.outs() == ""
 }
 
+test "among many threads the picked one still hears the keys and is still said when it was scrolled out of sight" {
+    for (key, on) in [(ui.KeyIn.Down, 6u64), (.Up, 4), (.Home, 0), (.End, 39)] {
+        let r = rig(two())
+        r.a.s.on(.PickThread, mut ui.Cmds.new<In>())
+        // Newest first, so these stay in their order.
+        r.a.s.found(id(1), .Ok([row("lamp-$n.", 100 - n.to_i64()) for n in 0u64..40]))
+        r.settle()
+        let list = r.a.s.sheet_id().child("body").child("found").child("list")
+        r.input(.Focus { id: row_id(list, row("lamp-0.", 1)) })
+        for _ in 0..5 { r.key(.Down) }
+        let view = r.rect(list)
+        for _ in 0..10 { r.input(.Wheel { x: view.x + 50.0, y: view.y + 100.0, dy: 100.0 }) }
+        assert r.a.s.picker is .Some(p) && p.rows.on == "lamp-5." && p.rows.list.shown().first > 5
+        assert r.w.focused() == row_id(list, row("lamp-5.", 1)) && r.w.a11y.speak(r.w.focused()) != ""
+        r.key(key)
+        let line = r.rect(r.w.focused())
+        std.test.assert_eq("to $on", r.w.focused() == row_id(list, row("lamp-$on.", 1)) && line.h > 10.0 && line.y >= view.y - 1.0 && line.y < view.y + view.h, true)
+    }
+}
+
 test "with both warnings nothing in the line leaves the panel or meets, also at its narrowest and with larger text" {
     for size in [1.0f64, 1.4, 1.8] {
         let p = two()
