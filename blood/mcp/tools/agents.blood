@@ -180,19 +180,6 @@ priv fn numbered(text: str) -> (Option<u64>, str) {
     (number, if number.is_some() { parts.after.trim().clone() } else { text.clone() })
 }
 
-/// The questions of a request that asks several, each with its number, as T3 Code's are put into one text.
-priv fn questions_in(asked: data.Request) -> Vec<str> {
-    let all: Vec<str> = []
-    if !asked.many { return all }
-    for part in asked.text.split("\n\n") {
-        if numbered(part).0 == .Some(all.len() + 1) { all.push(part.clone()) } else if all.is_empty() { return all } else {
-            let last: u64 = all.len() - 1
-            all[last] = "${all[last]}\n\n$part"
-        }
-    }
-    all
-}
-
 priv fn answer_agent(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
     let (card, agent) = call.card_agent()?
     if agent.runs_in() == .Rex { fail refused("Rex agents are answered directly in Rex, not through clawban_answer_agent.") }
@@ -218,28 +205,31 @@ priv fn answer_agent(call: Call) -> Said needs { data.Engine } fails { data.Refu
     if answers.is_empty() { fail refused("No answer for ${ids[0]} (\"${call.fence.inline(asked.text)}\"). Ask the user, then send what they picked or typed.") }
     let (picked, typed): (Vec<str>, Vec<str>) = ([], [])
     // T3 Code gives a request with several questions as one, each choice with its question's number before it.
-    let parts: Vec<str> = questions_in(asked)
-    let several: bool = parts.len() > 1
-    let done: Vec<u64> = []
+    let several: bool = !asked.asks.is_empty()
+    let (done, each): (Vec<u64>, Vec<str>) = ([], ["" for _ in asked.asks])
     for one in answers {
         let fits: Vec<str> = [c.label.clone() for c in asked.choices if is_same(c.label, one) || several && is_same(numbered(c.label).1, one)]
         let is_pick: bool = fits.len() == 1 || !several && !fits.is_empty()
         let number: u64 = numbered(if is_pick { fits[0] } else { one }).0 ?? 0
         done.push(number)
-        if is_pick { picked.push(fits[0].clone()) } else if several && (number == 0 || number > parts.len()) {
+        if is_pick { picked.push(fits[0].clone()) } else if several && (number == 0 || number > asked.asks.len()) {
             fail refused("${ids[0]} asks several things at once: ${call.fence.inline(asked.text)}. \"${call.fence.inline(one)}\" doesn't say which of them it answers. Begin each answer with its question's number, such as \"2. …\". Nothing was sent.")
-        } else { typed.push(one.clone()) }
+        } else if !several { typed.push(one.clone()) } else {
+            let (at, own): (u64, str) = (number - 1, numbered(one).1)
+            if each[at] != "" && !asked.asks[at].many { fail refused("Question $number of ${ids[0]} takes one answer, and here are two. Nothing was sent.") }
+            each[at] = if each[at] == "" { own } else { "${each[at]}, $own" }
+        }
     }
     // T3 Code takes all of them at once, and none can be answered afterwards.
-    let left: Vec<str> = if several { [parts[i].clone() for i in 0..parts.len() if !done.contains(i + 1)] } else { [] }
+    let left: Vec<str> = ["${i + 1}. ${asked.asks[i].text}" for i in 0..asked.asks.len() if !done.contains(i + 1)]
     if !left.is_empty() { fail refused("${ids[0]} takes the answers to all its questions at once. Still without an answer: ${call.fence.inline(std.text.join(left, "\n\n"))}. Ask the user, then send all of them in one call. Nothing was sent.") }
     // Where only one can be picked, a pick with more words is an answer in the user's own words, or T3 Code would leave them out.
     if !asked.many && answers.len() > 1 {
         picked = []
         typed = answers.clone()
     }
-    let text: Option<str> = if typed.is_empty() { .None } else { .Some(if several { std.text.join(typed, "\n\n") } else { listed(typed) }) }
-    let answer: data.Answer = call.act("answer", .Agent(.Answer { thread: agent.thread_id.clone(), request: asked.id.clone(), picked, text }))?
+    let text: Option<str> = if typed.is_empty() { .None } else { .Some(listed(typed)) }
+    let answer: data.Answer = call.act("answer", .Agent(.Answer { thread: agent.thread_id.clone(), request: asked.id.clone(), picked, text, each }))?
     let summary: str = call.fence.inline("${asked.text} → ${listed(answers)}")
     let words: str = if is_dry(answer) { dry("the user's answer would have been sent to the agent on \"${card.title}\" ($summary)") } else { "Sent the user's answer to the agent on \"${card.title}\": $summary. It carries on from here." }
     said("${with_notes(words, answer)} $link", AnsweredInfo { card: card.id.text(), request_id: asked.id, answers })?

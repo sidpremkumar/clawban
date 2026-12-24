@@ -100,7 +100,7 @@ fn about(command: data.Command) -> About {
 
 /// A command that no page shows the end of yet, with the words it saves. `removes`: the user asked for the worktree to go. An answer has the request it is for, and one
 /// to a plain question what was in the field.
-struct Asked { n: u64, board: base.Id<base.of.Board>, card: base.Id<base.of.Card>, revision: u64, about: About, title: Option<str>, notes: Option<str>, secret: bool, removes: bool, is_over: bool = false, ask: str = "", words: str = "" }
+struct Asked { n: u64, board: base.Id<base.of.Board>, card: base.Id<base.of.Card>, revision: u64, about: About, title: Option<str>, notes: Option<str>, secret: bool, removes: bool, is_over: bool = false, ask: str = "", words: Vec<str> = [] }
 
 /// What it did stands on the page. Nothing else than words is looked for there: any page since will do.
 priv fn Asked.shows(one: Asked, k: Known, revision: u64) -> bool {
@@ -313,7 +313,7 @@ fn Screen.run(mut s: Screen, k: Known, command: data.Command, title: Option<str>
     s.count += 1
     let what = if title.is_some() || notes.is_some() { About.Words } else { about(command) }
     let secret = command is .Agent(.Answer { request, .. }) && k.requests.any({ one => one.id == request && one.kind == .Secret })
-    let (ask, words): (str, str) = if command is .Agent(.Answer { request, .. }) { (request.clone(), if s.kind == .Question { s.draft.words.value.clone() } else { "" }) } else { ("", "") }
+    let (ask, words): (str, Vec<str>) = if command is .Agent(.Answer { request, .. }) { (request.clone(), if s.kind == .Question { fields_of(s.draft) } else { [] }) } else { ("", []) }
     s.asked.push(Asked { n: s.count, ask, words, board: k.card.board_id, card: k.card.id, revision: s.revision, about: what, title: title.clone(), notes: notes.clone(), secret, removes: command is .Agent(.Settle { remove_worktree: true, .. }) })
     s.outs.push(.Do { n: s.count, command: command.clone(), secret })
 }

@@ -31,7 +31,7 @@ fn Bridge.heard(mut s: Bridge, key: str, ask: str, move what: kit.FormIn, mut cm
     if s.asked(row) is .Some(it) && it.id == ask {
         let _ = s.list.pick(key)
         s.follow()
-        if what is .Words { what: .Escape } { return s.to_list(mut cmds) }
+        if what is .Words { what: .Escape, .. } { return s.to_list(mut cmds) }
         if s.sent.hears(key, it, move what) is .Some(said) { s.answers(row, it, said) }
         return
     }
@@ -44,7 +44,7 @@ priv fn Bridge.answers(mut s: Bridge, row: data.BridgeRow, ask: screens.sent.Ask
     let key = key_of(row)
     match row.what {
         .Question { mission, question, .. } => s.asks(key, .Mission(.Answer { mission, question: question.id, answer: if said.picked.is_empty() { said.text.clone() ?? "" } else { said.picked[0].clone() } }), ask.id)
-        .Card { row: card, .. } => if card.thread is .Some(thread) { s.asks(key, .Agent(.Answer { thread: thread.clone(), request: ask.id.clone(), picked: said.picked.clone(), text: said.text.clone() }), ask.id, ask.kind == .Secret) }
+        .Card { row: card, .. } => if card.thread is .Some(thread) { s.asks(key, .Agent(.Answer { thread: thread.clone(), request: ask.id.clone(), picked: said.picked.clone(), text: said.text.clone(), each: said.each.clone() }), ask.id, ask.kind == .Secret) }
         _ => {}
     }
 }

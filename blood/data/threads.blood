@@ -80,14 +80,26 @@ pub fn Run.is_quiet(run: Run, now: base.Moment) -> bool {
 /// otherwise they are guessed from the text.
 @derive(std.Json, Copy, Eq) pub struct Filled { pub tokens: u64, pub limit: u64, pub exact: bool }
 
+/// One of the questions of a request that asks several.
+@derive(std.Json, Eq) pub struct Asks { pub text: str, pub many: bool = false }
+
 /// A question an agent waits with.
 @derive(std.Json, Eq) pub struct Request {
     /// What may be picked. With none, only words will do.
     pub choices: Vec<InboxOption> = [], pub id: str, pub kind: RequestKind
     /// Whether more than one choice may be picked.
     pub many: bool = false, pub text: str
+    /// Each question, where it asks several: `text` has all of them, and each choice its question's number before it, "2. Yes".
+    @std.Json(omit_empty: true) pub asks: Vec<Asks> = []
     /// Of a secret or a sign-in: the page to open.
     pub url: Option<str> = .None
+}
+
+/// What stands over a form that shows each of the questions itself.
+pub fn Request.over(r: Request) -> str {
+    if r.asks.is_empty() { return r.text.clone() }
+    let all = std.text.join(["${i + 1}. ${r.asks[i].text}" for i in 0..r.asks.len()], "\n\n")
+    "The agent asks ${r.asks.len()} questions.${if r.text.starts_with(all) { r.text[all.len()..] } else { "" }}"
 }
 
 /// `color` as `#rrggbb`.

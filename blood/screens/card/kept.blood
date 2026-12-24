@@ -6,7 +6,12 @@ namespace screens.card
 @derive(std.Json, Eq) pub struct Kept {
     pub board: base.Id<base.of.Board>, pub card: base.Id<base.of.Card>, pub title: Option<str> = .None, pub notes: Option<str> = .None
     pub extra: str = "", pub ask: str = "", pub answer: str = "", @std.Json(omit_empty: true) pub who: str = "", pub unsure: bool = false
+    /// And for the questions after the first, where it asks several.
+    @std.Json(omit_empty: true) pub rest: Vec<str> = []
 }
+
+/// What stands in each field of the form.
+fn fields_of(d: kit.FormDraft) -> Vec<str> { [d.words.value.clone(), ..d.fields()] }
 
 /// The instructions for an agent that hasn't started, and an answer to a plain question that isn't sent, of a card that isn't on show. `why` is there when nobody
 /// knows whether it arrived.
@@ -34,7 +39,7 @@ priv fn Screen.beside(s: Screen) -> Option<Aside> {
     let k = s.known?
     let extra = if s.has_extra() { s.extra.text.clone() } else { "" }
     let answer = if s.kind != .Question || s.ask == "" { kit.FormDraft {} } else { s.draft.clone() }
-    if extra == "" && answer.words.value.trim() == "" && answer.marks.is_empty() { return .None }
+    if extra == "" && answer.is_blank() && answer.marks.is_empty() { return .None }
     .Some(Aside { board: k.card.board_id, card: k.card.id, extra, ask: s.ask.clone(), who: k.thread(), answer, why: if s.trouble is .Some(it) && it.about == .Answers && it.unsure { it.why.clone() } else { "" } })
 }
 
@@ -58,9 +63,9 @@ fn Screen.takes_up(mut s: Screen, k: Known) {
 
 /// The engine has this answer, so its words go. What was typed since stays.
 fn Screen.arrived(mut s: Screen, one: Asked) {
-    if s.card() == .Some(one.card) && s.ask == one.ask && s.draft.words.value == one.words { s.draft = kit.FormDraft {} }
-    for it in mut s.aside { if it.card == one.card && it.ask == one.ask && it.answer.words.value == one.words { it.answer = kit.FormDraft {} } }
-    s.aside.retain({ it => it.extra != "" || it.answer.words.value.trim() != "" || !it.answer.marks.is_empty() })
+    if s.card() == .Some(one.card) && s.ask == one.ask && fields_of(s.draft) == one.words { s.draft = kit.FormDraft {} }
+    for it in mut s.aside { if it.card == one.card && it.ask == one.ask && fields_of(it.answer) == one.words { it.answer = kit.FormDraft {} } }
+    s.aside.retain({ it => it.extra != "" || !it.answer.is_blank() || !it.answer.marks.is_empty() })
 }
 
 /// All of it, for the next time the app opens.
@@ -82,13 +87,14 @@ pub fn Screen.unsent(s: Screen) -> Vec<Kept> {
     for it in aside {
         let at = place_in(mut out, it.board, it.card)
         out[at].extra = it.extra.clone()
-        if it.answer.words.value.trim() == "" { continue }
+        if it.answer.is_blank() { continue }
         out[at].ask = it.ask.clone()
         out[at].answer = it.answer.words.value.clone()
+        out[at].rest = it.answer.fields()
         out[at].who = it.who.clone()
         out[at].unsure = it.why != "" || s.asked.any({ one => one.card == it.card && one.ask == it.ask && !one.is_over })
     }
-    out.retain({ one => one.title.is_some() || one.notes.is_some() || one.extra != "" || one.answer != "" })
+    out.retain({ one => one.title.is_some() || one.notes.is_some() || one.extra != "" || one.answer != "" || !one.rest.is_empty() })
     out
 }
 
@@ -105,9 +111,9 @@ pub fn Screen.bring_back(mut s: Screen, all: Vec<Kept>) {
             let asked = Asked { n: 0, board: one.board, card: one.card, revision: 0, about: .Words, title: one.title.clone(), notes: one.notes.clone(), secret: false, removes: false }
             s.lost.push(Lost { one: asked, trouble: Trouble { about: .Words, why: CLOSED, quoted: "", unsure: false, removes: false } })
         }
-        if one.extra == "" && one.answer == "" { continue }
+        if one.extra == "" && one.answer == "" && one.rest.is_empty() { continue }
         let answer = kit.FormDraft {}
-        answer.words.set(one.answer)
+        answer.takes(one.answer, one.rest)
         s.aside.push(Aside { board: one.board, card: one.card, extra: one.extra.clone(), ask: one.ask.clone(), who: one.who.clone(), answer, why: if one.unsure { CLOSED } else { "" } })
     }
 }

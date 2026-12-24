@@ -3,7 +3,22 @@
 namespace kit
 
 /// An option. `text` goes out as it is; the rest is what is shown of it.
-@derive(Eq) pub struct Choice { pub text: str, pub title: str, pub detail: str = "", pub recommended: bool = false }
+@derive(Eq) pub struct Choice { pub text: str, pub title: str, pub detail: str = "", pub recommended: bool = false
+    /// Which of several questions it is for, from 0.
+    pub of: u64 = 0
+}
+
+/// One of several questions that are answered together.
+@derive(Eq) pub struct Part { pub text: str, pub many: bool = false }
+
+/// A choice of one of several questions, whose number stands before it: "2. Yes".
+pub fn choice_in(label: str, detail: str) -> Choice {
+    let out = Choice { text: label.clone(), title: label.clone(), detail: detail.clone() }
+    let .Ok(cut) = (try label.split_once(". ")) else { return out }
+    let number: Option<u64> = try std.text.parse_u64(cut.before)
+    if number is .Some(n) && n > 0 { out.of = n - 1; out.title = cut.after.clone() }
+    out
+}
 
 /// A longer option is split into what it says first and the rest.
 priv const WHOLE: u64 = 56
@@ -36,6 +51,9 @@ pub struct FormLook {
     pub own: bool = true
     /// Several options may be `picked`, and only Send sends. The screen marks one at each `Pick`, and puts them and the words together.
     pub many: bool = false, pub picked: Vec<u64> = []
+    /// Several questions, each with its choices and a field, and `rest` is what is typed for those after the first. Only Send sends, once each has
+    /// an answer.
+    pub parts: Vec<Part> = [], pub rest: Vec<ui.TextField> = []
     /// What is typed shows as stars, and goes out with its spaces.
     pub secret: bool = false
     /// The room there is. Where it is little, "Recommended" goes under the option's words and Send under the field.
@@ -48,7 +66,8 @@ priv const WORDS: f32 = 150.0
 priv const LINE: f32 = 1.19
 
 /// Return in the field comes as `Send`, so `Words` never has a `Submit`. Escape and leaving the field come as `Words`.
-pub enum FormIn { Pick { ix: u64 }, Words { what: FieldIn }, Send }
+/// `of` is the question whose field it is.
+pub enum FormIn { Pick { ix: u64 }, Words { what: FieldIn, of: u64 = 0 }, Send }
 
 /// The field of the form with that id, to give it the focus.
 pub fn form_field(form: ui.Id) -> ui.Id { form.child("own").child("words").child("field").child("text") }
@@ -74,21 +93,66 @@ pub fn FormLook.answer(f: FormLook, what: FormIn, words: str) -> Option<str> {
 }
 
 /// What the user has put into a form and not sent: words, and the options marked where there may be several.
-pub struct FormDraft { pub words: ui.TextField = ui.TextField {}, pub marks: Vec<u64> = [] }
+pub struct FormDraft { pub words: ui.TextField = ui.TextField {}, pub marks: Vec<u64> = [], pub rest: Vec<ui.TextField> = [] }
 
-/// A press on an option, or Send: the options that go out as they were written, and own words. None when it only marked one, or nothing
-/// can be sent.
+/// Something was typed for question `of`. Where one answer is asked for, it takes the place of what was picked.
+pub fn FormDraft.types(mut d: FormDraft, f: FormLook, of: u64, change: ui.TextChange) {
+    if of == 0 { let _ = d.words.apply_change(change) } else if of < f.parts.len() {
+        while d.rest.len() < of { d.rest.push(ui.TextField {}) }
+        let _ = d.rest[of - 1].apply_change(change)
+    }
+    if of < f.parts.len() && !f.parts[of].many && typed_for(d.words, d.rest, of) != "" { d.marks = f.others(d.marks, of) }
+}
+
+/// The user's own words for each question, "" where there are none.
+pub fn FormDraft.each(d: FormDraft, f: FormLook) -> Vec<str> { [typed_for(d.words, d.rest, i) for i in 0..f.parts.len()] }
+
+/// What is typed in each field, as it is, for whoever keeps it. `takes` has it again.
+pub fn FormDraft.fields(d: FormDraft) -> Vec<str> { [one.value.clone() for one in d.rest] }
+pub fn FormDraft.takes(mut d: FormDraft, words: str, rest: Vec<str>) {
+    d.words.set(words)
+    d.rest = [ui.TextField {} for _ in rest]
+    for i in 0..rest.len() { d.rest[i].set(rest[i]) }
+}
+pub fn FormDraft.is_blank(d: FormDraft) -> bool { d.words.value.trim() == "" && !d.rest.any({ one => one.value.trim() != "" }) }
+
+priv fn typed_for(words: ui.TextField, rest: Vec<ui.TextField>, of: u64) -> str {
+    if of == 0 { words.value.trim().clone() } else if of <= rest.len() { rest[of - 1].value.trim().clone() } else { "" }
+}
+
+/// Those of `marks` that are for another question.
+priv fn FormLook.others(f: FormLook, marks: Vec<u64>, of: u64) -> Vec<u64> { [m for m in marks if m < f.choices.len() && f.choices[m].of != of] }
+
+/// Whether each question has an answer.
+priv fn FormLook.is_full(f: FormLook, marks: Vec<u64>, words: ui.TextField, rest: Vec<ui.TextField>) -> bool {
+    for of in 0..f.parts.len() { if typed_for(words, rest, of) == "" && !marks.any({ m => m < f.choices.len() && f.choices[m].of == of }) { return false } }
+    true
+}
+
+/// A press on a choice of one of several questions: where one answer is asked for, it takes the place of the others and of what was typed.
+priv fn FormDraft.picks(mut d: FormDraft, f: FormLook, ix: u64) {
+    let of = f.choices[ix].of
+    if of < f.parts.len() && !f.parts[of].many {
+        d.marks = f.others(d.marks, of)
+        if of == 0 { d.words = ui.TextField {} } else if of <= d.rest.len() { d.rest[of - 1] = ui.TextField {} }
+    }
+    if d.marks.contains(ix) { d.marks.retain({ m => m != ix }) } else { d.marks.push(ix) }
+}
+
+/// A press on an option, or Send: the options that go out as they were written, and own words, which are in `each` where there are several
+/// questions. None when it only marked one, or nothing can be sent.
 pub fn FormDraft.sends(mut d: FormDraft, f: FormLook, what: FormIn) -> Option<(Vec<str>, Option<str>)> {
-    if !f.many {
+    if !f.many && f.parts.is_empty() {
         let said: str = f.answer(what, d.words.value) ?? { return .None }
         return .Some(if what is .Pick { .. } { ([said], .None) } else { ([], .Some(said)) })
     }
     if f.disabled || f.busy || what is .Words { .. } { return .None }
     if what is .Pick { ix } {
-        if d.marks.contains(ix) { d.marks.retain({ m => m != ix }) } else { d.marks.push(ix) }
+        if ix < f.choices.len() { d.picks(f, ix) }
         return .None
     }
     let picked: Vec<str> = [f.choices[ix].text.clone() for ix in 0..f.choices.len() if d.marks.contains(ix)]
+    if !f.parts.is_empty() { return if f.is_full(d.marks, d.words, d.rest) { .Some((picked, .None)) } else { .None } }
     let words: str = d.words.value.trim().clone()
     if picked.is_empty() && words == "" { .None } else { .Some((picked, if words == "" { .None } else { .Some(words) })) }
 }
@@ -97,8 +161,14 @@ pub fn FormDraft.sends(mut d: FormDraft, f: FormLook, what: FormIn) -> Option<(V
 pub fn form<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, label: str, words: ui.TextField, f: FormLook, t: Theme, send: |move FormIn| -> Msg from {}) {
     let off = f.disabled || f.busy
     v.col(key, ui.Box { gap: 6.0 }) { mut v =>
-        for i in 0..f.choices.len() { option(mut v, i, f.choices[i], f.lit && !off && i < 4, off, if f.many { .Some(f.picked.contains(i)) } else { .None }, f.room, t, send(.Pick { ix: i })) }
-        if f.own {
+        for of in 0..std.num.max(f.parts.len(), 1) {
+            if of < f.parts.len() { v.text_box("part-$of", "${of + 1}. ${f.parts[of].text}${if f.parts[of].many { " Pick one or more." } else { "" }}", .Fill, .Hug, t.strong(mut v, .Body, .Text)) }
+            for i in 0..f.choices.len() { if f.parts.is_empty() || f.choices[i].of == of { option(mut v, i, f.choices[i], f.lit && !off && i < 4, off, if f.many || !f.parts.is_empty() { .Some(f.picked.contains(i)) } else { .None }, f.room, t, send(.Pick { ix: i })) } }
+            if of < f.parts.len() {
+                v.col(if of == 0 { "own" } else { "own-$of" }, ui.Box {}) { mut v => v.col("words", ui.Box {}) { mut v => field(mut v, "field", "$label to question ${of + 1}", if of == 0 { words } else if of <= f.rest.len() { f.rest[of - 1] } else { ui.TextField {} }, FieldLook { hint: if f.choices.any({ c => c.of == of }) { f.hint.clone() } else { "Your answer…" }, disabled: f.disabled, all_keys: true }, t, { move what => send(if what is .Submit { .Send } else { .Words { what: move what, of } }) }) } }
+            }
+        }
+        if !f.parts.is_empty() { button(mut v, "send", "Send", ButtonLook { kind: .Primary, busy: f.busy, disabled: f.disabled || !f.is_full(f.picked, words, f.rest), tip: "Answer every question first" }, t, send(.Send)) } else if f.own {
             let under = f.room > 0.0 && f.room - button_width(mut v, "Send", t) - 6.0 < t.scaled(WORDS)
             let own = if under { v.open_col("own", ui.Box { gap: 6.0 }) } else { v.open_row("own", ui.Box { align: .Center, gap: 6.0 }) }
             v.col("words", ui.Box {}) { mut v => field(mut v, "field", label, words, FieldLook { hint: f.hint.clone(), disabled: f.disabled, secret: f.secret, all_keys: true }, t, { move what => send(if what is .Submit { .Send } else { .Words { what: move what } }) }) }

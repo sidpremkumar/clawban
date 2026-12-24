@@ -344,12 +344,12 @@ pub fn Inbox.on(mut s: Inbox, move what: In, mut cmds: ui.Cmds<In>) {
 /// Something happened in the form that asked `ask`.
 priv fn Inbox.heard(mut s: Inbox, key: str, ask: str, move what: kit.FormIn) {
     // It comes when the user goes on to another form, or to this one's Send.
-    if what is .Words { what: .Leave } { return }
+    if what is .Words { what: .Leave, .. } { return }
     if s.ask(key) is .Some(it) && it.id == ask {
         s.use_form(key)
         let .Some(said) = s.sent.hears(key, it, move what) else { return }
         if s.agent(key) is .Some(card) && card.thread is .Some(thread) {
-            s.asks_for(key, .Agent(.Answer { thread: thread.clone(), request: ask.clone(), picked: said.picked, text: said.text }), ask, it.kind == .Secret)
+            s.asks_for(key, .Agent(.Answer { thread: thread.clone(), request: ask.clone(), picked: said.picked, text: said.text, each: said.each }), ask, it.kind == .Secret)
         } else if s.item(key) is .Some(row) {
             let answer = if said.picked.is_empty() { said.text ?? "" } else { said.picked[0].clone() }
             s.asks_for(key, .Inbox(.Answer { board: row.board, item: row.item.id.clone(), answer, on_own: false }), ask)

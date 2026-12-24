@@ -62,6 +62,9 @@ pub struct Talk {
     asks: u64 = 0
     own: ui.TextField = ui.TextField {}
     picked: Vec<u64> = []
+    /// The same where it asks several questions, and how far its form is scrolled.
+    form: kit.FormDraft = kit.FormDraft {}
+    roll: kit.Scroll = kit.Scroll.new([0.0])
     aside: bool = false
 }
 
@@ -412,6 +415,13 @@ pub fn Talk.latest(c: Talk) -> str {
 /// The question that waits for the user: the newest, whatever came after it.
 fn Talk.waiting(c: Talk) -> Option<u64> { if c.asked is .Some(seq) { .Some(seq - c.first) } else { .None } }
 
+/// The form for what waits, where it asks several questions.
+fn Talk.look(c: Talk) -> Option<kit.FormLook> {
+    let .Question { choices, parts, .. } = c.items[c.waiting()?].body else { return .None }
+    if parts.is_empty() { return .None }
+    .Some(kit.FormLook { choices: [kit.choice_in(one.label, one.says) for one in choices], parts: parts.clone(), picked: c.form.marks.clone(), rest: c.form.rest.clone() })
+}
+
 /// What is typed for a question that isn't about a secret stays.
 fn Talk.drop_secret(mut c: Talk) { if c.waiting() is .Some(at) && c.items[at].body is .Question { secret: true, .. } { c.own = ui.TextField {} } }
 
@@ -434,6 +444,8 @@ fn Talk.seek_question(mut c: Talk) {
     c.asks += 1
     c.picked = []
     c.own = ui.TextField {}
+    c.form = kit.FormDraft {}
+    c.roll = kit.Scroll.new([0.0])
     c.aside = false
 }
 
