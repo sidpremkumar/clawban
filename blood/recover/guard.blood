@@ -5,6 +5,8 @@ namespace recover
 pub extern service Native {
     fn guard_start(folder: [u8]) = "recover_guard_start";
     fn guard_next(pid: u64, mut printed: [u8]) -> i64 = "recover_guard_next";
+    /// Whether somebody ended the app, as the user can by force. Asked once `guard_next` said that it is gone.
+    fn was_ended() -> u64 = "recover_was_ended";
     fn ask() -> u64 = "recover_ask";
 }
 
@@ -19,16 +21,17 @@ fn bundle_of(program: str) -> Option<(str, bool)> needs { std.sys.Fs } {
     if parts.len() == 2 && parts[0].ends_with(".app") && !parts[1].contains("/") { .Some((parts[0].clone(), false)) } else { .None }
 }
 
-/// Starts the guard, first thing in the app, and gives the folder it shares with it. Outside a bundle nothing is kept, as there
+/// Starts the guard, first thing in the app, and gives the folder it shares with it: `folder`, which only whoever holds the data folder has.
+/// Without one nothing is kept, and there is no guard. Nor is there outside a bundle, as there
 /// is nothing to open again, nor with `CLAWBAN_REOPEN=off`, which is for measuring and for tests of something else. Only the installed
 /// app keeps it in its own folder: [[store.Place.for_program]].
 ///
 /// One `on_trial` in an older app's place is watched only once it is up, by [[guarded]]. Until then the older one goes back if it fails, and
 /// nobody may open it again.
-pub fn watched(on_trial: bool = false) -> Keep needs { Native, std.sys.Env, std.sys.Fs, std.sys.Process } {
-    let path = own_folder() ?? return Keep.nowhere()
+pub fn watched(move folder: Option<files.Folder>, on_trial: bool = false) -> Keep needs { Native, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let (.Some(own), .Some(path)) = (folder, own_folder()) else { return Keep.nowhere() }
     if !on_trial { Native.guard_start(std.bytes.of_str(path)) }
-    Keep.at(path)
+    Keep.on(own)
 }
 
 pub fn guarded() needs { Native, std.sys.Env, std.sys.Fs, std.sys.Process } { if own_folder() is .Some(path) { Native.guard_start(std.bytes.of_str(path)) } }
@@ -57,6 +60,8 @@ pub fn guard(folder: str, pid: str) needs { Native, std.sys.Clock, std.sys.Env, 
             printed.push_bytes(end)
         }
     }
+    // What was printed may be about a fault of the engine's, which prints to the same place and was started again since.
+    if Native.was_ended() == 1 || !(std.sys.Fs.exists(folder) ?? false) { return }
     let next = Keep.at(folder).stopped(std.text.from_utf8_lossy(printed), base.Moment.at(std.sys.Clock.wall()))
     if next is .Nothing { return }
     let (bundle, is_installed) = bundle_of(std.sys.Process.self_path() ?? "") ?? return
