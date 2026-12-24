@@ -61,7 +61,7 @@ test "a token works only in its own pane" {
 
 test "a stranger gets nothing, and a tool must have a name we know" {
     std.test.assert_eq("nobody", no(.Nobody, true, wants("clawban_get_board", "")), "401 : Missing or wrong bearer token.")
-    std.test.assert_eq("not yet", no(.NotYet, true, wants("clawban_get_board", "")), "503 : Agent token activation pending; retry shortly.")
+    std.test.assert_eq("not yet", no(.NotYet, true, wants("clawban_get_board", "")), "503 : $NOT_YET")
     for name in ["get_board", "clawban_", "clawban_nothing", "", "xlawban_get_board"] {
         std.test.assert_eq(name, no(is_by(.Agent, false), false, wants(name, "")), "200 : Unknown tool \"$name\". Call tools/list to see the clawban_* tools.")
         assert no(is_by(.Minion { board: id_of() }, true), false, wants(name, "")).starts_with("200 role_allowlist: ")

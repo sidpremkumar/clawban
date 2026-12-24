@@ -205,7 +205,7 @@ layer Fine: outside.Accounts {
 }
 
 test "agents' tokens that can't be read now are said under Rex, and nothing more once they are there" {
-    provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes, Fine } {
+    provide { std.sys.MemFs, files.NoNotes, Fine } {
         let (redactor, folder): (keys.Redactor, files.Folder) = (keys.Redactor.new(), files.Folder.open("/tokens")?)
         std.sys.write_text("/tokens/.registry.json.icloud", "[]")?
         let tokens: Shared<std.sync.Mutex<engine.Tokens>> = Shared.new_mutex<engine.Tokens>(engine.Tokens.open(folder, mut redactor))

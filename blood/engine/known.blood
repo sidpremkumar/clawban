@@ -20,7 +20,7 @@ pub layer NoBearers: Bearers {
     fn hide(secret: str) {}
 }
 /// `log` is where another thread takes them and writes them down.
-pub layer KnownBearers(tokens: Shared<std.sync.Mutex<Tokens>>, redactor: Shared<std.sync.Mutex<keys.Redactor>>, log: std.sync.Sink<data.Denial>): Bearers needs { std.sys.Fs, std.sys.Random, files.Notes } {
+pub layer KnownBearers(tokens: Shared<std.sync.Mutex<Tokens>>, redactor: Shared<std.sync.Mutex<keys.Redactor>>, log: std.sync.Sink<data.Denial>): Bearers needs { std.sys.Fs, files.Notes } {
     fn whose(hash: str, boards: data.Workspace) -> Bearer { Shared.with_mutex(tokens) { mut t => { Shared.with_mutex(redactor) { mut r => t.look_again(mut r) }; t.whose(hash, boards) } } }
     fn denied(what: data.Denial) { let _ = log.try_send(what.clone()).is_ok() }
     fn secrets() -> keys.Redactor { Shared.with_mutex(redactor) { mut r => r.clone() } }
@@ -84,6 +84,18 @@ fn seat_by(boards: data.Workspace, is_it: |data.Coordinator| -> bool) -> Option<
 }
 
 priv fn is_pane(pane: Option<json.Kept<data.RexPane>>, block: base.TextId<base.of.RexBlock>) -> bool { if pane is .Some(rex) { rex.value.block_id == block } else { false } }
+
+/// Who the agent of a token is, by its own id, and whether it is settled. A card's token has its card, which is looked at first.
+fn named(boards: data.Workspace, agent: base.TextId<base.of.Agent>, on: Option<base.Id<base.of.Card>>) -> Option<(data.Caller, bool)> {
+    if on is .Some(id) && boards.cards.find_index({ c => c.value.id == id }) is .Some(i) && on_card(boards.cards[i].value, agent) is .Some(found) { return .Some(found) }
+    if seat_by(boards, { who => is_agent(who.rex, agent) }) is .Some((board, seat, who)) { return .Some((caller_in(board, seat), seat is .MissionMate(_) && (who.settled ?? false))) }
+    for card in boards.cards { if on_card(card.value, agent) is .Some(found) { return .Some(found) } }
+    .None
+}
+priv fn on_card(card: data.Card, id: base.TextId<base.of.Agent>) -> Option<(data.Caller, bool)> {
+    if card.agent is .Some(agent) && is_agent(agent.value.rex, id) { .Some((.CardAgent { board: card.board_id, card: card.id }, agent.value.settled ?? false)) } else { .None }
+}
+priv fn is_agent(pane: Option<json.Kept<data.RexPane>>, id: base.TextId<base.of.Agent>) -> bool { if pane is .Some(rex) { rex.value.agent_id == id } else { false } }
 
 /// Who works in a pane, by what the boards say of it.
 fn in_pane_of(boards: data.Workspace, block: base.TextId<base.of.RexBlock>) -> Option<(data.Caller, base.TextId<base.of.Agent>)> {
