@@ -52,7 +52,7 @@ test "in a quiet engine no command of anybody changes a file, sends a message or
                         next.value.outbox.push(json.keep(data.Letter { at: AT, board: HOME, id: "due", lines: [json.keep(data.LetterLine { text: "Paint it" })], seat: .Captain, since: AT }))
                         set_underway(mut next, [Underway { what: .Card(FIRST), since: AT }])
                         set_noted(mut next, ["icons/old.png"])
-                        Keeper.put(place.path(), .Icons, "old.png", b"old")?
+                        let _ = Keeper.put(place.path(), .Icons, "old.png", b"old")?
                         Keeper.save(place.path(), next)?
                         std.sys.write_text(dir.join("data/outbox.json")?, r#"{"messages":[]}"#)?
                         was = std.json.encode<data.Workspace>(o.boards.value)
@@ -117,4 +117,45 @@ test "a quiet engine tells everybody that it is, takes nothing for later, and st
         assert b.ask(at.listener, app, .Read(.Boards))? is .Page(_) && titles(b.server.owner) == ["Water", "Weed"] && b.server.late.is_empty()
         assert Shared.with_mutex(count) { mut n => n } == 0 && !std.sys.Fs.exists(at.dir.join(FILE)?)?
     }
+}
+
+test "a quiet engine writes no page of a canvas and no picture, neither for a command nor on the way to the boards" {
+    let marks: Shared<std.sync.Mutex<Map<str, Vec<u8>>>> = Shared.new_mutex<Map<str, Vec<u8>>>(Map.new())
+    defer Shared.release_mutex<Map<str, Vec<u8>>>(move marks)
+    provide { std.sys.Host, NoHashes, InMind(marks), rules.Rules, linear.Sync, OnThisMac } { provide { missions.Rules } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place: store.Place = store.Place.new(dir.join("data")?)?
+        std.sys.Fs.make_dir_all(place.path())?
+        std.sys.write_text(dir.join("data/workspace.json")?, START)?
+        for is_quiet in [false, true, false] {
+            let held: Shared<std.sync.Mutex<store.Held>> = hold(place)?
+            defer let_go(move held)
+            provide { InStore(place, held) } {
+                let o: Owner = Owner.start("one", place, held, seen(), is_quiet)?
+                if !is_quiet {
+                    // An ordinary one before it and after it takes the same commands.
+                    for id in ["plan", "beds"] { let _ = o.act(drawn_on("${o.boards.value.changes.len()} $id", id, "<p>One</p>"), AT)? }
+                    continue
+                }
+                let before: Vec<(str, str, i64)> = all_in(place.path())?
+                assert before.any({ one => one.0.ends_with("canvases/plan.html") }) && before.any({ one => one.0.ends_with("canvases/beds.html") })
+                for by in [data.Caller.User, .Captain { board: HOME }] {
+                    for id in ["plan", "new"] { assert (try o.act(data.Ask { by, ..drawn_on("b $id", id, "<p>Two</p>") }, AT)) is .Err(why) && why.why == IS_QUIET }
+                }
+                // Past the commands: a page that is there, a new one and an icon, with boards that need all three.
+                let next: json.Kept<data.Workspace> = o.boards.clone()
+                let new: json.Kept<data.Canvas> = next.value.boards[0].value.canvases[0].clone()
+                new.value.id = base.TextId<base.of.Canvas> { text: "new" }
+                next.value.boards[0].value.canvases.push(new)
+                next.value.boards[0].value.icon = .Some(json.keep(data.BoardIcon { image: .Some(json.keep(data.IconImage { file_name: "new.png" })) }))
+                let moves: Moves = Moves.new(next.value, o.on_way, o.redactor)
+                for id in ["plan", "new"] { moves.pages.push((id.clone(), "<p>Two</p>")) }
+                moves.pictures.push(("new.png", PNG[..].to_vec()))
+                assert o.saves(moves, next.clone(), AT) is .Some(why) && why.why == IS_QUIET
+                assert o.commit(next, AT) is .Some(why) && why.why == IS_QUIET
+                assert all_in(place.path())? == before
+            }
+        }
+    } }
 }

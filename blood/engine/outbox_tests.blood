@@ -288,6 +288,16 @@ test "nothing goes out that couldn't be noted" {
     }
 }
 
+test "the captain is asked for a canvas once however often the user presses" {
+    provide { Real } {
+        let o: Owner = opened("one")?
+        seat_somebody(mut o)
+        for change in ["a", "b", "a"] { let _ = o.act(data.Ask { change: change.clone(), by: .User, command: .Crew(.AskForCanvas { board: HOME }) }, AT)? }
+        // As any message it goes out through `outside.Agents`, which sends nothing in a dry run.
+        assert texts(o).len() == 1 && o.due(later(60)).len() == 1 && o.due(later(60)).is_empty()
+    }
+}
+
 test "in a dry run a message isn't tried again, and the user is told once" {
     provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
         let o: Owner = opened("one")?
