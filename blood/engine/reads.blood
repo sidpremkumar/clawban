@@ -12,6 +12,10 @@ const REVIEWS_FOR: base.Span = base.Span { ms: 45_000 }
 /// A search gives no more.
 const MOST_FOUND: u64 = 500
 
+/// Below the user's own folder.
+const DRAWN_IN: str = ".t3/userdata/attachments"
+const MOST_DRAWN: u64 = 2_000_000
+
 /// What a list is made of: folders or searches, and the addresses of pull requests that it has in any case. For issues `from` is today. `cards` is only for worktrees: whose
 /// agents work, and where.
 @derive(Eq) pub struct Needed { pub from: Vec<str> = [], pub named: Vec<str> = [], pub cards: Vec<outside.AtWork> = [] }
@@ -25,13 +29,13 @@ struct Reading { what: data.Read, guests: Vec<u64>, later: Vec<u64> = [] }
 struct Listed { what: data.Read, wants: Needed, at: base.Moment, page: data.PullsPage }
 
 /// Whether it may be read outside, which takes long.
-fn is_far(what: data.Read) -> bool { what is .Pull(_) || what is .SearchIssues(_) || what is .IssueAt(_) || what is .Sources(_) || what is .AllPulls || what is .Pulls(_) || what is .Query { .. } }
+fn is_far(what: data.Read) -> bool { what is .Pull(_) || what is .SearchIssues(_) || what is .IssueAt(_) || what is .Sources(_) || what is .AllPulls || what is .Pulls(_) || what is .Query { .. } || what is .Drawn { .. } }
 
 /// What is to be read outside for it. `.None` when the engine has it: a list that was read lately, or a page of the boards.
 fn Owner.wants(o: Owner, what: data.Read, at: base.Moment) -> Option<Needed> {
     let out: Needed = Needed {}
     match what {
-        .Pull(_) | .SearchIssues(_) | .IssueAt(_) | .Query { .. } => return .Some(out)
+        .Pull(_) | .SearchIssues(_) | .IssueAt(_) | .Query { .. } | .Drawn { .. } => return .Some(out)
         .Sources(source) => {
             if source is .Worktrees { board } {
                 for b in o.boards.value.boards { if b.value.id == board { out.from = places(b.value) } }
@@ -177,6 +181,7 @@ fn read_far(what: data.Read, wants: Needed, homes: Homes) -> data.Page needs { o
         .SearchIssues(words) => .Issues(outside.Linear.issues(.Words(words.clone()))?)
         .IssueAt(text) => .Own(.IssueAt(issue_at(text)?))
         .Query { query, minutes } => .Query(outside.Grafana.query(query, minutes)?)
+        .Drawn { path } => .Own(.Drawn(drawn_page(path, "${homes.home}/$DRAWN_IN")?))
         .AllPulls | .Pulls(_) => .AllPulls(all_pulls(what is .AllPulls, wants, homes))
         .Sources(source) => match source {
             .Threads { project } => .Threads(outside.Agents.threads(project)?.filter({ t => t.runtime == .T3 }))
@@ -196,6 +201,16 @@ fn read_far(what: data.Read, wants: Needed, homes: Homes) -> data.Page needs { o
         }
         _ => fail failed(.NotReady, NOT_YET)
     }
+}
+
+/// A page that an agent drew, which T3 Code keeps as `<id>.html` right in its folder of attachments. Nothing else is read.
+priv fn drawn_page(path: str, folder: str) -> str needs { outside.Others } fails { outside.Failed } {
+    let from: u64 = folder.len() + 1
+    let id: str = if path.starts_with("$folder/") && path.ends_with(".html") && path.len() > from + 5 { path[from..path.len() - 5].clone() } else { "" }
+    if !is_plain(id) || id.contains(".") { fail failed(.Refused, "That isn't a page that T3 Code keeps.") }
+    let page: outside.Part = outside.Others.part(path, folder, 0, MOST_DRAWN)? ?? fail failed(.NotFound, "T3 Code no longer has this page.")
+    if page.size > MOST_DRAWN { fail failed(.Refused, "This page is larger than 2 MB, so it isn't shown.") }
+    std.text.from_utf8(page.bytes) ?? fail failed(.Unreadable, "This page isn't text, so it isn't shown.")
 }
 
 /// What Linear knows of it. That its state has no name is no reason to show nothing.
