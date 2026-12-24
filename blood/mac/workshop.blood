@@ -401,24 +401,31 @@ priv fn read_worktree_head_ref(worktree: str) -> str needs { std.sys.Fs } {
     ""
 }
 
-/// Why booting `at` as `branch` would run other code: its checkout is on something else. `at` may be a folder inside the checkout.
-priv fn wrong_checkout(at: str, branch: str) -> Option<str> needs { std.sys.Fs } {
-    if branch.is_empty() { return .None }
+/// The branch, or the short commit, that is checked out at `at`, which may be a folder inside the checkout. "" when it can't be read.
+priv fn checked_out(at: str) -> str needs { std.sys.Fs } {
     let actual = read_worktree_head_ref(at)
     let dir = (try std.path.parent(at)).ok()
     while actual.is_empty() && dir is .Some(up) && !up.is_empty() && up != "/" {
         actual = read_worktree_head_ref(up)
         dir = (try std.path.parent(up)).ok()
     }
+    actual
+}
+
+/// Why booting `at` as `branch` would run other code: its checkout is on something else.
+priv fn wrong_checkout(at: str, branch: str) -> Option<str> needs { std.sys.Fs } {
+    if branch.is_empty() { return .None }
+    let actual = checked_out(at)
     if actual == branch { return .None }
     let found = if actual.is_empty() { "the branch checked out at $at can't be read" } else { "checkout at $at is on '$actual'" }
     .Some("Cannot boot '$branch': $found. Start the card's worktree first.")
 }
 
+/// The live World of a card's branch. A card with a worktree of its own only has the one in it.
 priv fn WorkshopHere.find_live_world(ws: WorkshopHere, repo: str, worktree: str, branch: str) -> Option<data.WorldSummary> {
     for w in ws.screen.worlds {
         if !(w.state is .Live) { continue }
-        let same_place = (!worktree.is_empty() && w.worktree == worktree) || (!repo.is_empty() && w.repo == repo)
+        let same_place = if !worktree.is_empty() && worktree != repo { w.worktree == worktree } else { !repo.is_empty() && w.repo == repo }
         let same_branch = !branch.is_empty() && w.branch == branch
         if same_place && same_branch { return .Some(w.clone()) }
     }
@@ -875,15 +882,16 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
                     match load_repo_steps(repo) {
                         .Ok(.Some(steps)) => {
                             let root = std.path.parent(repo) ?? repo.clone()
-                            let (id, branch) = a.window.workshop.screen.boot_target(repo)
-                            a.window.workshop.screen.ask_for(id, repo, branch)
+                            let id = a.window.workshop.screen.boot_target(repo, repo)
+                            let branch = checked_out(repo)
+                            a.window.workshop.screen.ask_for(id, repo, repo, branch)
                             a.window.workshop.screen.missing_recipe_repo = ""
                             if a.window.workshop.screen.approved_repos.contains(repo) {
                                 a.window.workshop.screen.pending_worktree_root = root.clone()
                                 a.window.workshop.screen.last_boot_steps = steps.clone()
                                 a.window.orders.push(.Workshop(.BootWorld { id, repo: repo.clone(), worktree: repo.clone(), worktree_root: root, steps, approved: true, branch }))
                             } else {
-                                a.window.workshop.screen.prompt_approval(id, repo, repo, root, steps)
+                                a.window.workshop.screen.prompt_approval(id, repo, repo, root, steps, branch)
                             }
                         }
                         .Ok(.None) => {
@@ -913,7 +921,7 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
                             if a.window.workshop.screen.approved_repos.contains(repo) {
                                 a.window.orders.push(.Workshop(.BootWorld { id: id.clone(), repo: repo.clone(), worktree: worktree.clone(), worktree_root: root, steps, approved: true, branch: branch.clone() }))
                             } else {
-                                a.window.workshop.screen.prompt_approval(id, repo, worktree, root, steps)
+                                a.window.workshop.screen.prompt_approval(id, repo, worktree, root, steps, branch)
                             }
                         }
                         .Ok(.None) => {

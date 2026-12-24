@@ -591,7 +591,7 @@ test "pages that arrive while a Take Over waits for approval never swap in anoth
     // Before and after the approval sheet opens.
     r.a.s.apply_page(page_of([stale.clone(), other.clone()]))
     assert r.a.s.active_world == .Some(asked.clone()) && r.a.s.selected_branch == "feat/asked" && r.a.s.outs.is_empty()
-    r.a.s.prompt_approval(asked, "/work/asked", "/work/asked", "/work", boot_steps())
+    r.a.s.prompt_approval(asked, "/work/asked", "/work/asked", "/work", boot_steps(), "feat/asked")
     r.a.s.apply_page(page_of([stale, other.clone()]))
     assert r.a.s.active_world == .Some(asked.clone()) && r.a.s.selected_branch == "feat/asked" && r.a.s.outs.is_empty()
     assert r.a.s.pending_approval is .Some(a) && a.repo == "/work/asked"
@@ -612,7 +612,7 @@ test "every way of turning an approval down goes back to the World that was open
         let r = rig()
         let (first, last) = (live("w-first", "/work/first", "main", 42100), live("w-last", "/work/last", "dev", 42200))
         r.a.s.apply_page(page_of([last.clone(), first.clone()]))
-        r.a.s.prompt_approval(data.WorldId.new("w-card-1"), "/work/asked", "/work/asked", "/work", boot_steps())
+        r.a.s.prompt_approval(data.WorldId.new("w-card-1"), "/work/asked", "/work/asked", "/work", boot_steps(), "feat/asked")
         r.a.s.outs.clear()
         r.on(way.clone())
         assert r.a.s.pending_approval.is_none()
@@ -622,15 +622,37 @@ test "every way of turning an approval down goes back to the World that was open
     }
 }
 
-test "booting a picked repository never takes over another repository's World" {
+test "a boot takes the id of the World in the same worktree, or one that nobody holds" {
     let r = rig()
-    r.a.s.apply_page(page_of([live("w-local-1", "/work/other", "main", 42100)]))
+    let card = live("w-card-1", "/work/a", "feat/fix", 42100)
+    card.worktree = "/work/trees/fix"
+    r.a.s.apply_page(page_of([live("w-local-1", "/work/other", "main", 42200), card]))
+    // (repository, worktree, id), in this order: an id that was given out stays with its worktree, before any page lists it.
+    let cases: Vec<(str, str, str)> = [
+        ("/work/a", "/work/a", "w-local-2"), ("/work/a", "/work/trees/fix", "w-card-1"), ("/work/a", "/work/trees/new", "w-local-3")
+        ("/work/other", "/work/other", "w-local-1"), ("/work/b", "/work/b", "w-local-4"), ("/work/a", "/work/a", "w-local-2")
+    ]
+    for (repo, worktree, id) in cases { let got = r.a.s.boot_target(repo, worktree); std.test.assert_eq("$repo at $worktree: ${got.text()}", got.text(), id) }
+
+    // Approving boots what was asked for, in its own worktree.
     r.a.s.outs.clear()
-    r.a.s.selected_repo = "/work/asked"
-    r.a.s.last_boot_steps = boot_steps()
-    r.on(.RequestBoot)
+    r.a.s.prompt_approval(r.a.s.boot_target("/work/a", "/work/a"), "/work/a", "/work/a", "/work", boot_steps(), "main")
     r.on(.ApproveBoot)
-    assert r.a.s.outs.len() == 1 && r.a.s.outs[0] is .ApproveAndBoot { id, repo: "/work/asked", .. } && id == data.WorldId.new("w-local-2")
+    assert r.a.s.outs.len() == 1 && r.a.s.outs[0] is .ApproveAndBoot { id, repo: "/work/a", worktree: "/work/a", branch: "main", .. } && id.text() == "w-local-2"
+}
+
+test "Start on a picked repository reads its own recipe and branch, never those of the World that is open" {
+    let r = rig()
+    let card = live("w-card-1", "/work/a", "feat/fix", 42100)
+    card.worktree = "/work/trees/fix"
+    r.a.s.apply_page(page_of([card]))
+    r.a.s.outs.clear()
+    r.a.s.last_boot_steps = boot_steps()
+    r.a.s.approved_repos = ["/work/a"]
+    r.a.s.selected_repo = "/work/a"
+    r.on(.RequestBoot)
+    assert r.a.s.outs == [.LoadRepoRecipe { repo: "/work/a" }]
+    assert r.a.s.active_world == .Some(data.WorldId.new("w-card-1"))
 }
 
 test "a focused proof keeps its own Capsule while newer ones arrive, and never invents refs" {

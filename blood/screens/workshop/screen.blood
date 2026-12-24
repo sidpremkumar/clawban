@@ -76,7 +76,7 @@ pub enum Out {
 }
 
 /// A World someone asked for that no page lists yet, and what to go back to when it's turned down.
-priv struct Asked { id: data.WorldId, repo: str, branch: str, before: Option<data.WorldId>, before_url: str }
+priv struct Asked { id: data.WorldId, repo: str, worktree: str, branch: str, before: Option<data.WorldId>, before_url: str }
 
 pub struct Screen {
     pub at: ui.Id, pub slot: u32, pub slot_b: u32, pub slot_c: u32
@@ -105,6 +105,8 @@ pub struct Screen {
     pub last_captain_dispatch: str = "", pub active_world: Option<data.WorldId> = .None, pub pending_approval: Option<data.WorldApproval> = .None
     pub pending_worktree_root: str = "", pub last_boot_steps: Vec<data.BootStep> = [], pub dismissed_restart: u32 = 0
     pub auto_opened_url: str = "", pub now_ms: u64 = 0, priv next_multiverse_run: u64 = 0, priv asked: Option<Asked> = .None
+    /// The (repository, worktree) that each `w-local-N` was given to, N from 1. An id is never given to another place.
+    priv local_ids: Vec<(str, str)> = []
     /// The Capsule the runtime holds. `capsule` is the one on the card, which a focused proof keeps to itself.
     priv held_capsule: data.CapsuleState = data.CapsuleState {}, priv capsule_seq: u64 = 0, pub outs: Vec<Out> = []
 }
@@ -198,9 +200,9 @@ pub fn Screen.current_world(s: Screen) -> Option<data.WorldSummary> {
 }
 
 /// Points the screen at a World that may not exist yet. No page swaps in another one until it shows up or is turned down.
-pub fn Screen.ask_for(mut s: Screen, id: data.WorldId, repo: str, branch: str) {
+pub fn Screen.ask_for(mut s: Screen, id: data.WorldId, repo: str, worktree: str, branch: str) {
     let (before, before_url) = if s.asked is .Some(a) { (a.before.clone(), a.before_url.clone()) } else { (s.active_world.clone(), s.auto_opened_url.clone()) }
-    s.asked = .Some(Asked { id: id.clone(), repo: repo.clone(), branch: branch.clone(), before, before_url })
+    s.asked = .Some(Asked { id: id.clone(), repo: repo.clone(), worktree: worktree.clone(), branch: branch.clone(), before, before_url })
     s.active_world = .Some(id.clone()); s.selected_repo = repo.clone(); s.selected_branch = branch.clone()
 }
 
@@ -212,14 +214,20 @@ pub fn Screen.give_up_asked(mut s: Screen) {
     if s.active_world.is_some() && s.current_world() is .Some(w) { s.selected_repo = w.repo.clone(); s.selected_branch = w.branch.clone() }
 }
 
-/// The id and branch to boot `repo` as. Never the id of another repository's World, because booting it would stop that World.
-pub fn Screen.boot_target(s: Screen, repo: str) -> (data.WorldId, str) {
-    if s.asked is .Some(a) && a.repo == repo { return (a.id.clone(), a.branch.clone()) }
-    let cur = s.current_world()
-    if cur is .Some(w) && w.repo == repo { return (w.id.clone(), s.selected_branch.clone()) }
-    let n: u64 = 1
-    while s.worlds.any({ w => w.id.text() == "w-local-$n" && w.repo != repo }) { n += 1 }
-    (data.WorldId.new("w-local-$n"), if cur.is_some() { "" } else { s.selected_branch.clone() })
+/// The id to boot `worktree` of `repo` as: that of its own World, or a new one. Never that of another worktree's World, also of
+/// the same repository, because booting it would stop that World.
+pub fn Screen.boot_target(mut s: Screen, repo: str, worktree: str) -> data.WorldId {
+    if s.asked is .Some(a) && a.repo == repo && a.worktree == worktree { return a.id.clone() }
+    if s.current_world() is .Some(w) && w.repo == repo && w.worktree == worktree { return w.id }
+    let own: Vec<data.WorldSummary> = [w.clone() for w in s.worlds if w.repo == repo && w.worktree == worktree]
+    if own.find({ w => w.state is .Live }) is .Some(w) { return w.id }
+    if !own.is_empty() { return own[own.len() - 1].id.clone() }
+    let place = (repo.clone(), worktree.clone())
+    if s.local_ids.find_index({ p => p == place }) is .Some(i) { return data.WorldId.new("w-local-${i + 1}") }
+    // A World from before this window opened may hold the next number.
+    while s.worlds.any({ w => w.id.text() == "w-local-${s.local_ids.len() + 1}" }) { s.local_ids.push(("", "")) }
+    s.local_ids.push(place)
+    data.WorldId.new("w-local-${s.local_ids.len()}")
 }
 
 /// The front-door token of the live World at exactly this loopback port (`127.0.0.1:<port>`), or "" when no World owns `url`.
@@ -274,7 +282,7 @@ pub fn Screen.apply_page(mut s: Screen, page: data.WorkshopPage) {
         if (w.state is .Live) && !w.url.is_empty() { s.remember_target(w.url) } else if !w.repo.is_empty() { s.remember_target(w.repo) }
     }
     if found_approval is .Some(a) && found_world is .Some((id, branch)) {
-        if s.asked.is_none() { s.ask_for(id, a.repo, branch) }
+        if s.asked.is_none() { s.ask_for(id, a.repo, a.cwd, branch) }
         s.pending_approval = found_approval; s.transient = .Approval
     }
     else if s.pending_approval is .Some(a) && s.approved_repos.contains(a.repo) {
@@ -289,9 +297,9 @@ pub fn Screen.apply_page(mut s: Screen, page: data.WorkshopPage) {
         }
     }
     s.web.policy.owned_hosts = live_owned.clone(); s.web_b.policy.owned_hosts = live_owned
-    // A live World of the same repository and branch is the one asked for, whatever its id.
+    // A live World of the same worktree and branch is the one asked for, whatever its id.
     if s.asked is .Some(q) && s.pending_approval.is_none() && !q.branch.is_empty() && !s.worlds.any({ w => w.id == q.id }) {
-        if s.worlds.find({ w => (w.state is .Live) && w.repo == q.repo && w.branch == q.branch }) is .Some(same) { s.active_world = .Some(same.id) }
+        if s.worlds.find({ w => (w.state is .Live) && w.repo == q.repo && w.worktree == q.worktree && w.branch == q.branch }) is .Some(same) { s.active_world = .Some(same.id) }
     }
     if s.current_world() is .Some(w) {
         // The World asked for showed up. One left over from an older run of the same card has another branch.
@@ -338,7 +346,7 @@ pub fn Screen.apply_page(mut s: Screen, page: data.WorkshopPage) {
 }
 
 pub fn Screen.take_over(mut s: Screen, id: data.WorldId, repo: str, worktree: str, branch: str, title: str = "") {
-    s.url_error = ""; s.missing_recipe_repo = ""; s.ask_for(id, repo, branch); s.auto_opened_url = ""
+    s.url_error = ""; s.missing_recipe_repo = ""; s.ask_for(id, repo, worktree, branch); s.auto_opened_url = ""
     if !title.is_empty() { s.card_title = title.clone() }
     s.outs.push(.TakeOverWorld { id: id.clone(), repo: repo.clone(), worktree: worktree.clone(), branch: branch.clone() })
 }
@@ -413,9 +421,8 @@ priv fn Screen.note_capsule_id(mut s: Screen, id: str) {
 }
 priv fn Screen.new_capsule_id(mut s: Screen, prefix: str) -> str { s.capsule_seq += 1; "$prefix-${s.capsule_seq}" }
 
-pub fn Screen.prompt_approval(mut s: Screen, id: data.WorldId, repo: str, cwd: str, worktree_root: str, steps: Vec<data.BootStep>) {
-    let branch = if s.asked is .Some(a) && a.id == id { a.branch.clone() } else { s.boot_target(repo).1 }
-    s.missing_recipe_repo = ""; s.ask_for(id, repo, branch); s.pending_worktree_root = worktree_root.clone(); s.last_boot_steps = steps.clone()
+pub fn Screen.prompt_approval(mut s: Screen, id: data.WorldId, repo: str, cwd: str, worktree_root: str, steps: Vec<data.BootStep>, branch: str) {
+    s.missing_recipe_repo = ""; s.ask_for(id, repo, cwd, branch); s.pending_worktree_root = worktree_root.clone(); s.last_boot_steps = steps.clone()
     s.pending_approval = .Some(data.WorldApproval { repo: repo.clone(), cwd: cwd.clone(), commands: steps.clone(), approved: false, reason: "Review and approve these exact boot commands before Workshop runs them." })
     s.transient = .Approval
 }
@@ -619,18 +626,14 @@ pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
         }
         .RequestBoot => {
             if s.selected_repo.is_empty() { s.outs.push(.PickRepo); return }
-            let repo = s.selected_repo.clone()
-            if s.last_boot_steps.is_empty() { s.outs.push(.LoadRepoRecipe { repo }); return }
-            let (id, branch) = s.boot_target(repo)
-            let steps = s.last_boot_steps.clone()
-            let root = if s.pending_worktree_root.is_empty() { repo.clone() } else { s.pending_worktree_root.clone() }
-            if !s.approved_repos.contains(repo) { s.prompt_approval(id, repo.clone(), repo, root, steps) }
-            else { s.ask_for(id, repo, branch); s.outs.push(.BootWorld { id, repo: repo.clone(), worktree: repo, worktree_root: root, steps, approved: true, branch }) }
+            // What booted last may be another worktree's: its steps, folder and branch say nothing about this one.
+            s.outs.push(.LoadRepoRecipe { repo: s.selected_repo.clone() })
         }
         .ApproveBoot => {
             let .Some(approval) = s.pending_approval.take() else { return }
             if s.transient is .Approval { s.transient = .None }
-            let (id, branch) = s.boot_target(approval.repo)
+            // Whoever set the approval also asked for its World.
+            let (id, branch) = if s.asked is .Some(a) && a.repo == approval.repo && a.worktree == approval.cwd { (a.id.clone(), a.branch.clone()) } else { (s.boot_target(approval.repo, approval.cwd), "") }
             let root = if s.pending_worktree_root.is_empty() { approval.cwd.clone() } else { s.pending_worktree_root.clone() }
             if !s.approved_repos.contains(approval.repo) { s.approved_repos.push(approval.repo.clone()) }
             s.last_boot_steps = approval.commands.clone()
