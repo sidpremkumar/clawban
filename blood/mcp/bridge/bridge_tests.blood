@@ -168,7 +168,7 @@ test "a call is answered before the agent's program gives up, and one that waits
     // Many give up after 60 seconds. The engine is given 330 for the longest there is, and T3 Code 75 for one act.
     assert Patience {}.call == 50_000 && Patience {}.long == 350_000
     provide { std.sys.Host, Closed, outside.CommonCrypto } { provide { outside.AppleHashes } {
-        for (who, ms) in [("claude-code", 350_000), ("codex-mcp-client", 50_000), ("", 50_000)] {
+        for (who, ms) in [("claude-code", 350_000u64), ("codex-mcp-client", 50_000), ("", 50_000)] {
             let b: Bridge = Bridge { app: App { finder: Finder { folder: "/tmp/clawban-no-such", name: "mcp.json", token_file: .None }, patience: Patience {} }, context: context(env_in("")) }
             assert b.answers("{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"$who\",\"version\":\"1\"}}}").len() == 1 && b.app.patience.call == ms
         }
