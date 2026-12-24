@@ -51,7 +51,7 @@ test "labels are picked from the repository of the latest card when the board ha
     r.a.s.heard(.Labels { folder: "/made-up/kettle" }, .Err("gh isn't signed in."))
     r.a.s.heard(.Labels { folder: "/made-up/harbour" }, .Ok(all_there()))
     r.settle()
-    assert !r.says().contains("signed in")
+    assert !r.says().contains("gh isn't signed in")
     // With agents of its own the board's repository counts.
     r.press("Hand cards")
     let _ = r.outs()
@@ -175,4 +175,15 @@ test "a new board starts with its labels when it has agents" {
     r.press("Hand cards")
     r.a.s.save()
     assert !r.outs().contains("PrLabels")
+}
+
+test "whether the GitHub CLI can be used is said, and that nothing is labelled until it can" {
+    let until = "PRs aren't labelled until gh is installed and signed in."
+    for (why, says) in [("The GitHub CLI (gh) isn't signed in.", "Not signed in: run gh auth login"), ("gh isn't installed where Clawban looks for it.", "gh isn't installed")] {
+        let r = rig_labels([], .Err(why.clone()))
+        assert r.says().contains("GitHub CLI") && r.says().contains(says) && r.says().contains(until)
+    }
+    let r = rig_labels([], .Ok(all_there()))
+    assert r.says().contains("Installed and signed in") && !r.says().contains(until)
+    assert !rig_labels([], .Err("GitHub can't be reached.")).says().contains("GitHub CLI")
 }

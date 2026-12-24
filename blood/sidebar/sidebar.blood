@@ -375,6 +375,9 @@ priv fn Sidebar.stop_renaming(mut s: Sidebar, save: bool) {
     if save && name != "" && name != was { s.tell(.Edit { board, edits: [.Name(name)] }) }
 }
 
+/// Saves a name that is half typed, as the app quits.
+pub fn Sidebar.put_down(mut s: Sidebar) { s.stop_renaming(true) }
+
 priv fn Sidebar.ask(mut s: Sidebar, q: Question, mut cmds: ui.Cmds<In>) {
     if !s.has_question(q) { return }
     s.stop_renaming(true)

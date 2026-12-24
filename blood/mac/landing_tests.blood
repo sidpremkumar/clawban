@@ -105,3 +105,27 @@ test "a click takes the others that lead to the same place out of Notification C
     assert p.seen(.Some(two.clone())) == ["c"] && p.seen(.Some(two)).is_empty()
     assert p.seen(.Some(card)) == ["b", "a"]
 }
+
+test "whoever clicks on a notification while an agent leads to the same card is there, on the way or in the chat, and hears no more of it" {
+    // What the click finds: its card's agent waits, or doesn't. The page of the card comes before the window is looked at, or after.
+    for (needs, is_late) in [(Option<data.Needs>.Some(.Answer), false), (.Some(.Answer), true), (.None, false), (.None, true)] {
+        for led_to in [31, 32] {
+            let r = on_board_two()
+            r.hear(.Chat { it: .Seen { seen: false } })
+            r.hear(.Front { is: false })
+            r.hear(.Leads { at: .Card(number(led_to)) })
+            r.clicks(Opens { at: .Some(.Card(number(31))), board: .Some(number(2)), title: "Agent has a question" })
+            if is_late {
+                r.hear(.Chat { it: .Seen { seen: true } })
+                r.hear(.Led)
+                r.is_asked(needs, true)
+            } else {
+                r.is_asked(needs, true)
+                r.hear(.Chat { it: .Seen { seen: true } })
+                r.hear(.Led)
+            }
+            assert (r.a.window.panel.left.agent_card == .Some(number(31))) == needs.is_some() && r.a.window.card.on.is_none() == needs.is_some()
+            assert r.a.window.led.next.is_none() && r.a.toasts.is_empty() == (led_to == 31) && r.a.window.landing().is_some()
+        }
+    }
+}

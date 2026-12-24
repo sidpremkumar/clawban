@@ -103,7 +103,7 @@ pub struct Window {
     is_open: bool = true
     /// A frame of it was on the screen.
     was_shown: bool = false
-    /// Whether anybody can see the window. One that is only covered keeps its pages, so that the user finds their place again.
+    /// Whether anybody can see the window, which nobody can while the display is off. One that is only covered keeps its pages, so that the user finds their place again.
     is_seen: bool = true
     /// What this engine was last told that the user looks at, and which orders told it so.
     looked: Option<data.AppCommand> = .None
@@ -220,7 +220,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         .Joined => {
             w.stand = .There
             w.looked = .None
-            w.asking = Asking { is_dark: w.asking.is_dark }
+            w.asking = Asking {}
         }
         .Apart { why, gave_up } => {
             w.stand = .Apart { why: why.clone(), gave_up }
