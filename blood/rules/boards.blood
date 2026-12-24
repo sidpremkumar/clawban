@@ -104,6 +104,12 @@ priv fn board_command(mut boards: data.Workspace, settings: data.Settings, comma
             let _ = board_at(boards, board)?
             next.push(.Board(command.clone()))
         }
+        .Sweep { board, picks } => {
+            if by != .User { fail no("Only the user takes worktrees away.") }
+            let _ = board_at(boards, board)?
+            if picks.is_empty() { fail no("No worktree was chosen.") }
+            next.push(.Board(command.clone()))
+        }
     }
     data.Outcome { answer: data.Answer { made, notes: [] }, next }
 }

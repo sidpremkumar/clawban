@@ -63,9 +63,9 @@ The last two columns are filled in as each step closes.
 | [3 Board and chat](#3-board-and-chat) | 8,390 | 4,330 | | |
 | [4 Early proofs](#4-early-proofs) | 0 | 0 | 2,361 | 1,093 |
 | [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 6,530 | 4,160 | | |
-| [6 Data, rules and engine](#6-data-rules-and-engine) | 27,100 | 28,000 | | |
+| [6 Data, rules and engine](#6-data-rules-and-engine) | 27,200 | 28,300 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,150 | 4,500 | | |
-| [8 Other Mac screens](#8-other-mac-screens) | 22,700 | 12,600 | | |
+| [8 Other Mac screens](#8-other-mac-screens) | 22,600 | 12,300 | | |
 | [9 iPhone](#9-iphone) | 3,000 | 1,000 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 2,000 | 440 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 660 | 0 | | |
@@ -87,7 +87,8 @@ step 2's own, with the made-up pages that moved out of the app into a test progr
 
 What a package of step 6 needs more comes from another of its rows. Lines of product it doesn't use are saved, unless a pull request moves them.
 Whoever sees that step 7's packages don't fit says so before the lines are written. The
-engine's side of the settings, `engine/settings.blood` and `engine/checking.blood` with their tests, counts in step 8, whose screen it is for.
+engine's side of the settings, `engine/settings.blood` and `engine/checking.blood` with their tests, counts in step 8, whose screen it is for. So does
+`engine/sweeping.blood`, for the worktrees of a board.
 
 - Each step reports its count when it closes, with native code in it. Generated files are counted apart, and so is `blood/spikes/`,
   which step 12 removes.
@@ -203,7 +204,7 @@ The interfaces between steps 6 to 10, fixed first by PR, and the shared layers: 
 
 ### 6 Data, rules and engine
 
-*Budget: 27,100 lines, 28,000 of tests.*
+*Budget: 27,200 lines, 28,300 of tests.*
 
 Records, the domain with its missions, monitor, notify, sync, T3, Rex, Linear, GitHub, Grafana, worktrees. When it joins, the app is
 measured again, against the whole Rust app.
@@ -224,7 +225,7 @@ The MCP server, its 55 tools, the bridge and the Rex hook, compared with Rust ca
 
 ### 8 Other Mac screens
 
-*Budget: 22,700 lines, 12,600 of tests.*
+*Budget: 22,600 lines, 12,300 of tests.*
 
 Captain, missions, card, PR review, settings, canvases, bridge, inbox, search, import, tour.
 
