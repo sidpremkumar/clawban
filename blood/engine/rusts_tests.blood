@@ -122,6 +122,33 @@ test "while the file can't go, what was taken over isn't shown again, also once 
     }
 }
 
+test "a list that only iCloud has isn't gone: what was taken over from it stays known, and none of it comes twice" {
+    let is_away: Shared<std.sync.Mutex<bool>> = Shared.new_mutex<bool>(false)
+    defer Shared.release_mutex<bool>(move is_away)
+    // Its name is there and nothing in it, or another name is there in its place.
+    for is_renamed in [false, true] {
+        provide { std.sys.MemFs, std.sys.Random.Live, Titles } { provide { files.InCloud("/$RUSTS", is_away) } {
+            put(RUSTS, THEIRS)?
+            let o: Owner = seated_owner("one")?
+            provide { Clings("/boards/outbox.json") } { o.take_rusts(AT) }
+            for l in letters(o) { let _ = o.act(data.Ask { change: l.id.clone(), by: .User, command: .Crew(.FromBefore(.Drop(l.id.clone()))) }, AT)? }
+            let known: Option<Vec<str>> = noted(o.boards, TAKEN)
+            assert letters(o).is_empty() && known.any({ k => k.len() == 2 })
+
+            if is_renamed { std.sys.Fs.rename("/boards/outbox.json", "/boards/.outbox.json.icloud")? } else { Shared.with_mutex(is_away) { mut a => a = true } }
+            let next: Owner = seated_owner("two")?
+            next.take_rusts(AT)
+            assert noted(next.boards, TAKEN) == known && noted(opened("three")?.boards, TAKEN) == known
+            assert troubles(next)?.any({ t => t.contains(files.AWAY) }) && letters(next).is_empty()
+
+            if is_renamed { std.sys.Fs.rename("/boards/.outbox.json.icloud", "/boards/outbox.json")? } else { Shared.with_mutex(is_away) { mut a => a = false } }
+            let last: Owner = seated_owner("four")?
+            last.take_rusts(AT)
+            assert letters(last).is_empty() && !there("/boards/outbox.json")
+        } }
+    }
+}
+
 test "a list that can't be read stays, and the user hears of it" {
     for text in ["", "{}", THEIRS.replace("\"version\":2", "\"version\":3")] {
         provide { std.sys.MemFs, std.sys.Random.Live, Titles } {

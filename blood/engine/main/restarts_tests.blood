@@ -58,3 +58,31 @@ test "from a file that can't be read nothing is known, and it stays as it is unt
         }
     }
 }
+
+test "while only iCloud has the file nothing is known from it and nothing is written over it, and once it is there the next save has both" {
+    let is_away: Shared<std.sync.Mutex<bool>> = Shared.new_mutex<bool>(false)
+    defer Shared.release_mutex<bool>(move is_away)
+    // Its name is there and nothing in it, or another name is there in its place.
+    for is_renamed in [false, true] {
+        provide { files.Fake, files.InCloud("/$FILE", is_away) } {
+            let folder = files.Folder.open("/data")?
+            let old = r#"{"version":1,"threads":{"captain-1":{"build":"0.1.0"}}}"#
+            let (path, placeholder) = ("/data/$FILE", "/data/.$FILE.icloud")
+            folder.save(FILE, old)?
+            if is_renamed { std.sys.Fs.rename(path, placeholder)? } else { Shared.with_mutex(is_away) { mut a => a = true } }
+            let noted = nothing_noted()
+            defer Shared.release_mutex<Map<str, data.Restarted>>(move noted)
+            provide { KeptRestarts(folder, noted) } {
+                assert (try outside.Restarts.of(session("captain-1"))) is .Err(e) && e.why.contains(files.AWAY)
+                assert (try outside.Restarts.note(session("mate-1"), restarted("0.2.0"))).is_err()
+                assert std.sys.Fs.read_text(if is_renamed { placeholder } else { path })? == old && (std.sys.Fs.exists(path) ?? false) != is_renamed
+                assert outside.Restarts.of(session("mate-1"))? == restarted("0.2.0")
+
+                if is_renamed { std.sys.Fs.rename(placeholder, path)? } else { Shared.with_mutex(is_away) { mut a => a = false } }
+                outside.Restarts.note(session("t-2"), restarted("0.3.0"))?
+            }
+            let file = read(folder)?.value.threads
+            assert file.len() == 3 && file.lookup("captain-1").any({ one => one.value.build == .Some("0.1.0") }) && file.lookup("mate-1").map({ move one => one.value }) == .Some(restarted("0.2.0"))
+        }
+    }
+}

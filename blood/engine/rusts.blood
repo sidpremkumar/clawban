@@ -54,7 +54,8 @@ pub fn Owner.take_rusts(mut o: Owner, at: base.Moment) needs { Rules, Saves } {
 
 priv fn Owner.take(mut o: Owner, at: base.Moment) needs { Rules, Saves } fails { data.Refused } {
     let folder: files.Folder = o.folder.clone()
-    let bytes: Option<Vec<u8>> = folder.load(RUSTS, MOST_BYTES) catch { e => fail data.Refused { why: e.text() } }
+    // One that only iCloud has isn't gone, so what was taken over from it stays known.
+    let bytes: Option<Vec<u8>> = folder.load_here(RUSTS, MOST_BYTES) catch { e => fail data.Refused { why: e.text() } }
     let batches: Vec<RustBatch> = if bytes is .Some(there) { read(there)? } else { [] }
     if batches.is_empty() { o.forget_taken(at); return }
     let next: json.Kept<data.Workspace> = o.boards.clone()
