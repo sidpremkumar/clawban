@@ -49,8 +49,8 @@ test "no key counts for a moment after the window came by itself, in no place an
         let front = came()
         for flags in [0u64, 1 << 17, 1 << 18, 1 << 19, COMMAND, COMMAND | 1 << 17] {
             for code in [RETURN, SPACE, V] {
-                for after in [-0.2, 0.0, 1.4] { assert passed(key(DOWN, code, front + after, 0, flags)) == 0 && passed(key(UP, code, front + after, 0, flags)) == 0 }
-                for (kind, after) in [(DOWN, 1.6), (UP, 1.7)] { assert passed(key(kind, code, front + after, 0, flags)) != 0 }
+                for after in [-0.2f64, 0.0, 1.4] { assert passed(key(DOWN, code, front + after, 0, flags)) == 0 && passed(key(UP, code, front + after, 0, flags)) == 0 }
+                for (kind, after) in [(DOWN, 1.6f64), (UP, 1.7)] { assert passed(key(kind, code, front + after, 0, flags)) != 0 }
             }
         }
     }
@@ -60,7 +60,7 @@ test "a key held from before stays dead until it is let go" {
     provide { Native, Objects, RunLoop, Leads } {
         let front = came()
         assert passed(key(DOWN, RETURN, front + 0.1)) == 0
-        for after in [1.0, 1.6, 9.0] { assert passed(key(DOWN, RETURN, front + after, 1)) == 0 }
+        for after in [1.0f64, 1.6, 9.0] { assert passed(key(DOWN, RETURN, front + after, 1)) == 0 }
         // One that went down before the window came is only heard of as it repeats.
         assert passed(key(DOWN, SPACE, front + 2.0, 1)) == 0 && passed(key(UP, SPACE, front + 2.1)) == 0
         assert passed(key(UP, RETURN, front + 9.1)) == 0
@@ -94,7 +94,7 @@ test "text and Return leave the chat box as it is, and Return and Space answer n
         // The button has the keyboard.
         l.hear_box(.Left, 1, .Focus)
         l.outline(0)
-        for (after, counts) in [(0.2, false), (1.4, false), (1.6, true)] {
+        for (after, counts) in [(0.2f64, false), (1.4, false), (1.6, true)] {
             for code in [V, RETURN, SPACE] {
                 let event = passed(key(DOWN, code, front + after))
                 assert (event != 0) == counts
