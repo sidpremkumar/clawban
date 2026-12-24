@@ -156,8 +156,11 @@ test "nobody reaches the agent of a card the user handles, or of another board" 
     let tools: Vec<(str, str)> = [("start_agent", ""), ("send_to_agent", r#","message":"x""#), ("read_agent", ""), ("answer_agent", r#","answers":{"q-1":"Oak"}"#), ("detach_agent", ""), ("settle_thread", "")]
     for by in roles(GARDEN) {
         for (tool, args) in tools {
-            let away: Did = held(w, tool, "{\"card\":\"${card_id(21)}\"$args}", by)
-            assert away.said.is_none() && away.asks.is_empty() && !away.why.contains("Paint the door") && !away.reads.any({ r => r is .Chat { .. } })
+            // Its id, a link to it or its title: the engine is asked for the caller's own board, and for nothing about that card.
+            for other in [card_id(21), "clawban://card/${card_id(21)}", "Paint the door"] {
+                let away: Did = held(w, tool, "{\"card\":\"$other\"$args}", by)
+                assert away.said.is_none() && away.asks.is_empty() && away.why.starts_with("No card \"$other\" on board \"Garden\".") && away.only_garden()
+            }
             let theirs: World = w.clone()
             theirs.cards[0].hands_off = .Some(true)
             let no: Did = held(theirs, tool, "{\"card\":\"${card_id(11)}\"$args}", by)

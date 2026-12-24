@@ -55,18 +55,25 @@ test "without a board it is the caller's own, as long as it is there" {
     for by in roles(9) { assert held(w, "get_board", "{}", by).why == "Caller's board no longer exists." }
 }
 
+/// Whether nothing was asked but what is on Garden: no card, chat or page of another board, and no list of the boards.
+fn Did.only_garden(did: Did) -> bool {
+    let garden: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    did.reads.all({ what => what is .Board(id) && id == garden || what is .Missions(at) && at == garden || what is .Cards { board } && board == garden })
+}
+
 test "who is held to a board gets no other one, and doesn't hear what others are called" {
     let w: World = world()
     w.missions = [(HOUSE, a_mission(2, "Roof"))]
     for by in roles(GARDEN) {
         for text in ["Garden", "gard", board_id(GARDEN), "clawban://card/${card_id(12)}"] { assert held(w, "get_board", args("board", text), by).at("name") == "Garden" }
-        for text in [board_id(HOUSE), "clawban://board/${board_id(HOUSE)}", "clawban://card/${card_id(21)}", board_id(9)] {
-            assert held(w, "get_board", args("board", text), by).why == "Access denied: this ${role(by)} caller is scoped to its own board."
+        for text in [board_id(HOUSE), "clawban://board/${board_id(HOUSE)}", "clawban://card/${card_id(21)}", "clawban://card/${card_id(99)}", board_id(9)] {
+            let did: Did = held(w, "get_board", args("board", text), by)
+            assert did.why == "Access denied: this ${role(by)} caller is scoped to its own board." && did.only_garden()
         }
         for text in ["House", "ous", "nope", "clawban://mission/${n<base.of.Mission>(2).text()}"] {
             let did: Did = held(w, "get_board", args("board", text), by)
             assert did.why == "Access denied or board \"$text\" not found in caller's scope."
-            assert did.reads.all({ what => what is .Board(id) && id == n<base.of.Board>(GARDEN) || what is .Missions(id) && id == n<base.of.Board>(GARDEN) })
+            assert did.only_garden()
         }
         // One that isn't held may look at the others.
         assert does(w, "get_board", args("board", "House"), by).at("name") == "House"
