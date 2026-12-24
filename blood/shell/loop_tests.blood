@@ -83,7 +83,7 @@ test "a window that ends inside AppKit's own loop keeps its place, and the menu 
         for left in cases {
             let app = Pair { theme: kit.Theme.new(.Dark), open: [.First, .Second], left: left.clone(), draft: kit.composer.Draft.new("") }
             // One picture is still in the draft, the other was sent.
-            let dir = read_text({ mut b => Composers.folder(mut b) })
+            let dir = pasted_folder()
             let (pasted, sent) = (keep_picture(dir, "png") ?? "", keep_picture(dir, "png") ?? "")
             assert std.sys.Fs.exists(pasted)? && std.sys.Fs.exists(sent)?
             for heard in [kit.composer.Heard.PictureComing, .PastePicture { path: pasted.clone() }] { let _ = app.draft.hear(heard.clone(), true) }
@@ -193,9 +193,16 @@ test "a pasted picture is a file of its own until it is forgotten, and nothing e
         let path = keep_picture("/tmp/pasted", "png") ?? ""
         assert path.starts_with("/tmp/pasted/") && path.ends_with(".png") && std.sys.Fs.read_text(path)? == "png"
         std.sys.write_text("/tmp/mine.png", "x")?
-        for other in ["/tmp/mine.png", "/tmp/pasted/../mine.png", "/tmp/pasted/", ""] { assert !forget_picture("/tmp/pasted", other) }
+        for other in ["/tmp/mine.png", "/tmp/pasted/../mine.png", "/tmp/pasted/", ""] { assert !forget_in("/tmp/pasted", other) }
         assert std.sys.Fs.exists("/tmp/mine.png")? && std.sys.Fs.exists(path)?
-        assert forget_picture("/tmp/pasted", path) && !std.sys.Fs.exists(path)?
+        assert forget_in("/tmp/pasted", path) && !std.sys.Fs.exists(path)?
+        // What another app wrote for one drop: its folder goes with the last file.
+        for name in ["one.eml", "two.eml"] { files.Folder.open("/tmp/pasted/drop")?.save(name, "x")? }
+        for (name, left) in [("drop/../../mine.png", true), ("drop/one.eml/x", true), ("drop/one.eml", true), ("drop/two.eml", false)] {
+            std.test.assert_eq(name, forget_in("/tmp/pasted", "/tmp/pasted/$name"), name.ends_with(".eml"))
+            assert std.sys.Fs.exists("/tmp/pasted/drop")? == left
+        }
+        assert std.sys.Fs.exists("/tmp/mine.png")?
         assert keep_picture("/tmp/pasted", "").is_none() && keep_picture("no full path", "png").is_none()
     }
 }

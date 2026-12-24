@@ -67,11 +67,14 @@ pub fn compose(host: u64, slot: u32, order: kit.composer.Order) needs { Composer
     }
 }
 
-/// Removes a draft's pasted picture. It needs no box, nor a window.
+/// Removes a draft's pasted picture, or a file that another app wrote for it. No other file goes. It needs no box, nor a window.
 fn forget(path: str) needs { Composers, std.sys.Fs } {
     // One that can't be removed stays private, and macOS clears its temporary folder by itself.
-    let _ = forget_picture(read_text({ mut b => Composers.folder(mut b) }), path)
+    let _ = forget_in(pasted_folder(), path)
 }
+
+/// Where pasted pictures lie, and what other apps wrote for a drop.
+pub fn pasted_folder() -> str needs { Composers } { read_text({ mut b => Composers.folder(mut b) }) }
 
 /// What someone did in the window's boxes since the last time this was asked, each with its slot.
 pub fn composed(host: u64) -> Vec<(u32, kit.composer.Heard)> needs { Composers, std.sys.Fs, std.sys.Random } {
@@ -81,7 +84,9 @@ pub fn composed(host: u64) -> Vec<(u32, kit.composer.Heard)> needs { Composers, 
         if name.is_empty() { continue }
         let slot = try { std.num.parse_u64(name.to_owned())?.to_u32() } catch { std.Malformed { .. } | std.Overflow { .. } => continue }
         loop {
-            let heard: kit.composer.Heard = match Composers.heard(host, slot) {
+            let said = Composers.heard(host, slot)
+            // Above the lowest byte is a drop's number.
+            let heard: kit.composer.Heard = match said & 0xff {
                 0 => break
                 // Read now, so it is as new as can be, and says up to which edit.
                 1 => text_of(host, slot)
@@ -98,11 +103,12 @@ pub fn composed(host: u64) -> Vec<(u32, kit.composer.Heard)> needs { Composers, 
                 12 => .PictureComing
                 14 => .Submit
                 15 => .Files { paths: paths_in(read_text({ mut b => Composers.files(host, slot, mut b) })) }
-                16 => .Promised
+                16 => .Promised { drop: said >> 8 }
                 17 => .Over { is: true }
                 18 => .Over { is: false }
+                19 => .Written { drop: said >> 8, paths: paths_in(read_text({ mut b => Composers.files(host, slot, mut b) })) }
                 _ => .PastePicture {
-                    path: keep_picture(read_text({ mut b => Composers.folder(mut b) }), read_bytes({ mut b => Composers.picture(host, slot, mut b) })) ?? ""
+                    path: keep_picture(pasted_folder(), read_bytes({ mut b => Composers.picture(host, slot, mut b) })) ?? ""
                 }
             }
             out.push((slot, move heard))
@@ -124,10 +130,18 @@ fn keep_picture(dir: str, png: [u8]) -> Option<str> needs { std.sys.Fs, std.sys.
     } catch { files.Failed { .. } | std.os.Errno { .. } => .None }
 }
 
-/// Removes a pasted picture. A path that leads out of `dir` is no name for `files`, so any other file stays.
-fn forget_picture(dir: str, path: str) -> bool needs { std.sys.Fs } {
+/// Removes a pasted picture, or a file that another app wrote into a folder in `dir`, and that folder with its last one. A path that leads
+/// out of `dir` is no name for `files`, so any other file stays.
+pub fn forget_in(dir: str, path: str) -> bool needs { std.sys.Fs } {
     let name = path.strip_prefix("$dir/") catch { std.NotFound { .. } => return false }
-    try { files.Folder.open(dir)?.remove(name)?; true } catch { files.Failed { .. } => false }
+    try {
+        let all = files.Folder.open(dir)?
+        let parts = name.split("/")
+        if parts.len() != 2 { all.remove(name)?; return true }
+        files.Folder.open(all.path_of(parts[0])?)?.unlinked()?.remove(parts[1])?
+        let _ = (try all.remove(parts[0])).is_ok()
+        true
+    } catch { files.Failed { .. } => false }
 }
 
 priv fn text_of(host: u64, slot: u32) -> kit.composer.Heard needs { Composers } {

@@ -163,7 +163,7 @@ The rows of `clawban-kit/src/chat/tests.rs` are in `text.md`, where card 2c bega
 | `mac/src/screens/captain/tests/drafts.rs` `a_message_holds_an_update_back_all_the_while_its_captain_is_replaced` | later: step 8: a draft that holds the captain's updates back |
 | `mac/src/screens/captain/tests/drafts.rs` `a_message_in_a_review_goes_with_its_thread_or_the_review_mode` | later: step 8: a draft that holds the captain's updates back |
 | `mac/src/screens/captain/tests/drafts.rs` `a_message_to_an_agent_lives_as_long_as_its_card_has_it` | later: step 8: a draft that holds the captain's updates back |
-| `mac/src/screens/captain/tests/note.rs` `the_captain_hears_the_missions_open_decisions_with_or_without_a_minion` | later: step 8: the notes that go with a message |
+| `mac/src/screens/captain/tests/note.rs` `the_captain_hears_the_missions_open_decisions_with_or_without_a_minion` | `engine/real_missions_tests.blood` "what goes along with the user's words is told apart from them, holds no secret, and settles nothing by itself" |
 | `mac/src/screens/captain/tests/pressure.rs` `the_gauge_shows_only_when_a_conversation_is_nearly_full` | `screens/captain/seat_tests.blood` "how full a chat is, in words" |
 | `mac/src/screens/captain/tests/pressure.rs` `the_panel_is_used_from_the_keyboard_and_a_dry_run_says_what_it_would_do` | later: step 8: how full a conversation is |
 | `mac/src/screens/captain/tests/pressure.rs` `a_session_that_was_asked_is_waited_for_until_its_digest_is_there` | `screens/captain/seat_tests.blood` "a full chat warns in the line, and its captain is replaced once, by whoever is there then". The engine says that it asked, and the user tries again |

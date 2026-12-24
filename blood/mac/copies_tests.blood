@@ -27,7 +27,7 @@ priv fn sent(dir: std.r#test.TempDir, pictures: Vec<str>, ends: data.How, is_new
     }
     let _ = orders.send(.Ask { n: 1, ask: data.Ask { change: "one", by: .User, command }, hides: false })
     orders.close()
-    provide { Ends(ends, asks), InFolder(.Some(all)) } { pass_on(orders, came) }
+    provide { Ends(ends, asks), InFolder(.Some(all), "") } { pass_on(orders, came) }
     let names: Vec<str> = Shared.with_mutex(asks) { mut got =>
         if got.len() != 1 { return [] }
         match got[0] {
@@ -90,7 +90,7 @@ test "a picture that is gone, too big or a link keeps the whole message back, an
 }
 
 /// What the window asks of the thread that copies, and what came of each: the copy's path, or why there is none.
-priv fn copied_by(all: files.Folder, needs_all: Vec<FileNeed>, count: u64) -> Vec<str> needs { std.sys.Host, std.tasks.Tasks, shell.Room, shell.Waker } {
+priv fn copied_by(all: files.Folder, needs_all: Vec<FileNeed>, count: u64, pasted: str = "") -> Vec<str> needs { std.sys.Host, std.tasks.Tasks, shell.Room, shell.Waker } {
     let (asks, came) = (std.sync.Channel.unbounded<FileNeed>(), std.sync.Channel.unbounded<Came>())
     defer asks.release()
     defer came.release()
@@ -98,7 +98,7 @@ priv fn copied_by(all: files.Folder, needs_all: Vec<FileNeed>, count: u64) -> Ve
     defer Shared.release_mutex<UnderWay>(move going)
     for one in needs_all { let _ = asks.send(one.clone()) }
     let out: Vec<str> = []
-    provide { InFolder(.Some(all.clone())) } {
+    provide { InFolder(.Some(all.clone()), pasted) } {
         scope {
             let thread = fork { copy_files(asks, going, came) }
             for _ in 0..count { if came.recv_timeout(10_000_000_000).ok() is .Some(.Copied { how, .. }) { out.push(match how { .Ok(it) => it.path.clone(), .Err(why) => why.clone() }) } }
@@ -107,6 +107,22 @@ priv fn copied_by(all: files.Folder, needs_all: Vec<FileNeed>, count: u64) -> Ve
         }
     }
     out
+}
+
+test "what another app wrote for a message goes once it is copied or can't be, and the user's own files stay" {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (all, pasted) = (files.Folder.open(dir.join("attachments")?)?, dir.join("pasted")?)
+        files.Folder.open("$pasted/drop")?.save("mail.eml", std.bytes.of_str("mail"))?
+        std.sys.Fs.create_dir_mode("$pasted/other", 448)?
+        std.sys.Fs.symlink(dir.join("mine.pdf")?, "$pasted/other/link.pdf")?
+        std.sys.write_text(dir.join("mine.pdf")?, "mine")?
+        let needs_all: Vec<FileNeed> = [FileNeed.Copy { id: id + 1, path: path.clone() } for (id, path) in [(0u64, "$pasted/drop/mail.eml"), (1, dir.join("mine.pdf")?), (2, "$pasted/other/gone.pdf")]]
+        let went = copied_by(all, needs_all, 3, pasted)
+        assert went.len() == 3 && std.sys.Fs.read_text(went[0])? == "mail" && std.sys.Fs.read_text(went[1])? == "mine" && went[2] == "The file isn't there any more."
+        assert !std.sys.Fs.exists("$pasted/drop")? && std.sys.Fs.read_text(dir.join("mine.pdf")?)? == "mine" && std.sys.Fs.list("$pasted/other")?.len() == 1
+    }
 }
 
 test "a file that was attached eight days ago goes with its message, and a mark that is gone stays gone" {
@@ -169,7 +185,7 @@ priv fn quits_at(l: Link, dir: str, what: str, asks: std.sync.Channel<FileNeed>,
     defer times.release()
     let (is_over, left): (bool, Vec<str>) = (false, [])
     scope {
-        let copying = fork { provide { Still(dir, what) } { provide { InFolder(.Some(all.clone())) } { copy_files(asks, going, came) } } }
+        let copying = fork { provide { Still(dir, what) } { provide { InFolder(.Some(all.clone()), "") } { copy_files(asks, going, came) } } }
         l.file(.Copy { id: 1, path: "$dir/plan.mov" })
         for _ in 0..10_000 { if is_there("$dir/stands") { break }; moment() }
         provide { FarEngine(state), Lasting(dir) } { end_all(l, times) }
@@ -209,7 +225,7 @@ priv fn hear_copied(l: Link, count: u64, mut out: Vec<(u64, str)>) {
 priv fn beside_one(l: Link, dir: str, asks: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>, came: std.sync.Channel<Came>) -> Vec<(u64, str)> needs { std.sys.Host, std.tasks.Tasks, shell.Room, shell.Waker } fails { files.Failed } {
     let all = files.Folder.open("$dir/attachments")?
     let out: Vec<(u64, str)> = []
-    provide { Still(dir, "read") } { provide { InFolder(.Some(all.clone())) } { provide { HasFree(all.clone(), LEAST_FREE + 1_500_004) } {
+    provide { Still(dir, "read") } { provide { InFolder(.Some(all.clone()), "") } { provide { HasFree(all.clone(), LEAST_FREE + 1_500_004) } {
         scope {
             let copying = fork { copy_two(asks, going, came) }
             l.file(.Copy { id: 1, path: "$dir/plan.mov" })

@@ -446,8 +446,13 @@ priv fn Session.sets_labels(mut s: Session, all: Vec<str>) {
 pub fn Session.attach(mut s: Session, paths: [str]) {
     if s.is_over { return }
     let taken = s.draft.attach(paths, mut s.files)
+    s.takes(taken, paths.len())
+}
+
+/// Has the files that were taken copied, and says when there were more.
+priv fn Session.takes(mut s: Session, taken: Vec<(u64, str)>, all: u64) {
     for (id, path) in taken { s.outs.push(.CopyFile { id, path: path.clone() }) }
-    if taken.len() < paths.len() { s.outs.push(.Say { text: kit.composer.TOO_MANY.clone() }) }
+    if taken.len() < all { s.outs.push(.Say { text: kit.composer.TOO_MANY.clone() }) }
 }
 
 /// Whether file `id` is being copied for this sheet.
@@ -543,13 +548,18 @@ pub fn Session.on(mut s: Session, move input: In, mut cmds: ui.Cmds<In>) {
     match move input {
         .Typed { heard } => {
             if heard is .Files { paths } { return s.attach(paths) }
+            if heard is .Promised { drop } { return if !s.draft.promised(drop, mut s.files) { s.outs.push(.Say { text: kit.composer.TOO_MANY.clone() }) } }
+            // Those that nobody waits for any more go with `hear`.
+            if heard is .Written { drop, paths } && s.draft.written(drop, paths, mut s.files) is .Some(taken) {
+                if paths.is_empty() { s.outs.push(.Say { text: kit.composer.PROMISED.clone() }) }
+                return s.takes(taken, paths.len())
+            }
             let (can, before) = (s.can_start(), s.prompt())
             match s.draft.hear(move heard, can) {
                 .Some(.Send | .Steer) => s.start()
                 .Some(.List { key }) => if !s.offers.key(key, mut s.draft) && key == .Escape { return s.close() }
                 .Some(.Look) => s.offers.look(mut s.draft)
                 .Some(.NoPicture) => s.outs.push(.Say { text: kit.composer.UNREAD.clone() })
-                .Some(.NoFile) => s.outs.push(.Say { text: kit.composer.PROMISED.clone() })
                 _ => {}
             }
             if s.prompt() != before { s.typed(mut cmds) }

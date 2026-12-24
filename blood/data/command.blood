@@ -44,7 +44,7 @@ pub fn Command.takes_long(command: Command) -> bool {
         }
         .Crew(what) => match what {
             .Start { .. } | .Replace { .. } => true
-            .Seat { .. } | .Tell { .. } | .Settle { .. } | .SendAgain { .. } | .FromBefore(_) | .SendInbox { .. } | .Post { .. } | .NotifyUser { .. } => false
+            .Seat { .. } | .Tell { .. } | .Settle { .. } | .SendAgain { .. } | .FromBefore(_) | .SendInbox { .. } | .AskForCanvas { .. } | .Post { .. } | .NotifyUser { .. } => false
         }
         .Canvas(what) => match what {
             .Draw { .. } => true
@@ -290,6 +290,8 @@ pub const INSTRUCTIONS: u32 = 28
     FromBefore(BeforeAct)
     /// Sends the captain what it hasn't finished reviewing in the Inbox, now, though its chat may be busy.
     SendInbox { board: base.Id<base.of.Board> }
+    /// Asks the captain to draw the board's canvas, or to bring the one that is there up to date. The words are the rules' own.
+    AskForCanvas { board: base.Id<base.of.Board> }
     /// Leaves a line on the board where the crew writes to each other.
     Post { board: base.Id<base.of.Board>, mission: Option<base.Id<base.of.Mission>>, to: Option<str>, text: str }
     /// Without a board, a card or a mission a click on it opens nothing. The rules make the title when it is blank.

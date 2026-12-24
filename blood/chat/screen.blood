@@ -367,6 +367,8 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
             if heard is .Focus && ix == now { cmds.focus(kit.composer.stop_id(s.writing(), "box")) }
             if heard is .PictureComing { s.talks[ix].trouble = "" }
             if heard is .Files { paths } && !s.talks[ix].draft.plain { return s.attach(s.talks[ix].key.clone(), paths) }
+            if heard is .Promised { drop } && !s.talks[ix].draft.plain { return s.promised(ix, drop) }
+            if heard is .Written { drop, paths } && s.written(drop, paths) { return }
             let sendable = s.talks[ix].sendable()
             match s.talks[ix].draft.hear(move heard, sendable) {
                 .Some(.Send) => s.send(ix, false)
@@ -374,7 +376,6 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
                 .Some(.List { key }) => if ix == now { let _ = s.offers.key(key, mut s.talks[now].draft) }
                 .Some(.Look) => if ix == now { s.offers.look(mut s.talks[s.now].draft) }
                 .Some(.NoPicture) => s.troubles(ix, UNREAD)
-                .Some(.NoFile) => s.troubles(ix, PROMISED)
                 .Some(.Picture) | .None => {}
             }
         }
@@ -509,8 +510,31 @@ pub fn Screen.attach(mut s: Screen, key: str, paths: [str]) {
     let .Some(ix) = s.talk_of(key) else { return }
     s.talks[ix].trouble = ""
     let taken = s.talks[ix].draft.attach(paths, mut s.files)
+    s.takes(ix, taken, paths.len())
+}
+
+/// Has the files that were taken copied, and says when there were more.
+priv fn Screen.takes(mut s: Screen, ix: u64, taken: Vec<(u64, str)>, all: u64) {
     for (id, path) in taken { s.outs.push(.CopyFile { id, path: path.clone() }) }
-    if taken.len() < paths.len() { s.troubles(ix, TOO_MANY) }
+    if taken.len() < all { s.troubles(ix, TOO_MANY) }
+}
+
+/// Another app writes what was dropped on conversation `ix` now.
+priv fn Screen.promised(mut s: Screen, ix: u64, drop: u64) {
+    s.talks[ix].trouble = ""
+    if !s.talks[ix].draft.promised(drop, mut s.files) { s.troubles(ix, TOO_MANY) }
+}
+
+/// The files of a drop are there. False when nobody waits for them any more.
+priv fn Screen.written(mut s: Screen, drop: u64, paths: [str]) -> bool {
+    for ix in 0..s.talks.len() {
+        let .Some(taken) = s.talks[ix].draft.written(drop, paths, mut s.files) else { continue }
+        s.talks[ix].trouble = ""
+        s.takes(ix, taken, paths.len())
+        if paths.is_empty() { s.troubles(ix, PROMISED) }
+        return true
+    }
+    false
 }
 
 /// The conversation whose message file `id` is copied for.

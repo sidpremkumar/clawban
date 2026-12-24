@@ -13,10 +13,12 @@ pub shareable service Copies {
     fn take(id: u64, path: str, asks: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>) -> Copied fails { data.Refused };
     /// See [[drop_copy]].
     fn let_go(path: str);
+    /// The file at `path` was copied, or isn't wanted any more. It goes if another app wrote it for this.
+    fn done(path: str);
 }
 
-/// `all`: the folder of all copies, or none when it can't be used.
-layer InFolder(all: Option<files.Folder>): Copies needs { shell.Room, std.sys.Fs, std.sys.Random } {
+/// `all`: the folder of all copies, or none when it can't be used. `pasted`: where other apps write what they promised, if they may.
+layer InFolder(all: Option<files.Folder>, pasted: str): Copies needs { shell.Room, std.sys.Fs, std.sys.Random } {
     fn keep(paths: Vec<str>) -> Vec<str> fails { data.Refused } {
         let names: Vec<str> = []
         for path in paths {
@@ -37,6 +39,7 @@ layer InFolder(all: Option<files.Folder>): Copies needs { shell.Room, std.sys.Fs
         copy_file(all, id, path, { place => shell.Room.free(std.bytes.of_str(place)) }, asks, going)?
     }
     fn let_go(path: str) { drop_copy(all, path) }
+    fn done(path: str) { let _ = pasted != "" && shell.forget_in(pasted, path) }
 }
 
 /// A draft may wait for longer than the week after which the engine takes a marked copy for none any more. Where the mark is gone, a message

@@ -3,7 +3,7 @@ namespace kit.composer
 
 pub const MOST_FILES: u64 = 10
 pub const TOO_MANY: str = "A message can have $MOST_FILES pictures and files, so not all of them are attached."
-pub const PROMISED: str = "The app this comes from hasn't saved it as a file yet. Save it first, then attach the file."
+pub const PROMISED: str = "The app this comes from didn't hand it over as a file. Save it first, then attach the file."
 pub const UNREAD: str = "The picture couldn't be read, so it doesn't go with the message."
 /// The most room for a file's name.
 priv const NAME: f32 = 220.0
@@ -31,12 +31,39 @@ pub fn attached_name(path: str) -> Option<str> {
 pub fn Draft.attach(mut d: Draft, paths: [str], mut last: u64) -> Vec<(u64, str)> {
     let out: Vec<(u64, str)> = []
     for path in paths {
-        if d.pictures.len() + d.coming + d.copying.len() >= MOST_FILES { break }
-        last += 1
-        d.copying.push(Copying { id: last, name: base.one_line(base.printable(kit.text.file_name(path).to_owned())) })
+        if !d.expect(base.one_line(base.printable(kit.text.file_name(path).to_owned())), mut last) { break }
         out.push((last, path.clone()))
     }
     out
+}
+
+/// One more file is on its way, with the next number after `last`, unless the message is full.
+priv fn Draft.expect(mut d: Draft, name: str, mut last: u64) -> bool {
+    if d.pictures.len() + d.coming + d.copying.len() >= MOST_FILES { return false }
+    last += 1
+    d.copying.push(Copying { id: last, name: name.clone() })
+    true
+}
+
+/// Another app writes now what was dropped. Until that is there, it stands as one file that is copied, so Return waits for it and the user can
+/// take it out. False when the message is full.
+pub fn Draft.promised(mut d: Draft, drop: u64, mut last: u64) -> bool {
+    if !d.expect("File from another app", mut last) { return false }
+    d.drops.push((drop, last))
+    true
+}
+
+/// The files of a drop are there, to be copied like those of `attach`. `.None` when this draft doesn't wait for them, or not any more.
+pub fn Draft.written(mut d: Draft, drop: u64, paths: [str], mut last: u64) -> Option<Vec<(u64, str)>> {
+    let id = d.drops.find({ one => one.0 == drop })?.1
+    d.drops.retain { one => one.0 != drop }
+    d.copying_name(id)?
+    d.copying.retain { one => one.id != id }
+    let taken = d.attach(paths, mut last)
+    // What Return asked for was with all of them. This app has to remove those that there is no room for.
+    if paths.is_empty() || taken.len() < paths.len() { d.waiting = .None }
+    for path in paths[taken.len()..] { d.forget(path) }
+    .Some(taken)
 }
 
 /// What the file is called that is being copied under that number. `.None` when nobody waits for it any more.

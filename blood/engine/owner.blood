@@ -329,7 +329,7 @@ priv fn make(home: str, mut kept: json.Kept<data.Workspace>, settings: data.Sett
         let is_theirs: bool = is_the_ask(ask.command, answer, command)
         let asked_by: Option<(base.Id<base.of.Board>, data.Seat)> = if is_theirs { seat_as(ask.by) } else { .None }
         let change: str = if is_kept && ask.command.takes_long() && (is_theirs || is_their_message(ask.command, command)) { ask.change.clone() } else { "" }
-        let errand: Errand = if ask.by == .User { reminding(kept.value, settings, seen, command)? } else { Errand { command: move command, by_user: false } }
+        let errand: Errand = if ask.by == .User { reminding(kept.value, settings, seen, command, moves.redactor)? } else { Errand { command: move command, by_user: false } }
         errand.command = attached(home, without_secrets(errand.command, moves.redactor), at)?
         if is_theirs { errand.command = starting_with(home, errand.command, ask.command, at)? }
         after.push(Errand { by_user: ask.by == .User && is_theirs, asked_by, change, ..errand })
@@ -345,22 +345,22 @@ priv fn make(home: str, mut kept: json.Kept<data.Workspace>, settings: data.Sett
     answer
 }
 
-/// A notification stays on the screen and in macOS's list, so no secret is in it. Every one comes by here, whatever made it. A rule
-/// may have cut a secret short, which nobody knows for one any more: so a long word that is cut goes too.
+/// A notification stays on the screen and in macOS's list, so no secret is in it. Every one comes by here, whatever made it.
 priv fn without_secrets(command: data.Command, redactor: keys.Redactor) -> data.Command {
     let .Crew(.NotifyUser { board, card, mission, title, text, action, kind, item }) = command else { return command.clone() }
-    let safe: Vec<str> = []
-    for words in [title.clone(), text.clone()] {
-        let parts: Vec<str> = redactor.clean(words).split("…")
-        for i in 1..parts.len() {
-            let b: [u8] = parts[i - 1]
-            let from: u64 = b.len()
-            while from > 0 && b[from - 1] > 32 && b[from - 1] < 127 { from -= 1 }
-            if b.len() - from >= 12 { parts[i - 1] = parts[i - 1][..from].clone() }
-        }
-        safe.push(std.text.join(parts, "…"))
+    .Crew(.NotifyUser { board, card, mission, title: hidden_in(title, redactor), text: hidden_in(text, redactor), action: action.clone(), kind, item: item.clone() })
+}
+
+/// A rule may have cut a secret short, which nobody knows for one any more: so a long word that is cut goes too.
+priv fn hidden_in(words: str, redactor: keys.Redactor) -> str {
+    let parts: Vec<str> = redactor.clean(words).split("…")
+    for i in 1..parts.len() {
+        let b: [u8] = parts[i - 1]
+        let from: u64 = b.len()
+        while from > 0 && b[from - 1] > 32 && b[from - 1] < 127 { from -= 1 }
+        if b.len() - from >= 12 { parts[i - 1] = parts[i - 1][..from].clone() }
     }
-    .Crew(.NotifyUser { board, card, mission, title: safe[0].clone(), text: safe[1].clone(), action: action.clone(), kind, item: item.clone() })
+    std.text.join(parts, "…")
 }
 
 /// Whether what follows is the very thing that was asked for. The rules put a start in another form, of the card they made for it or
@@ -425,11 +425,12 @@ priv fn is_their_message(asked: data.Command, command: data.Command) -> bool {
 }
 
 /// The user's words to a coordinator, with what is new and what waits for the user, so that an answer in the chat settles that too.
-/// A mate that is settled, or whose mission is over, has nothing to settle there any more.
-priv fn reminding(boards: data.Workspace, settings: data.Settings, seen: data.Seen, command: data.Command) -> Errand needs { Rules, std.sys.Random } fails { data.Refused } {
+/// A mate that is settled, or whose mission is over, has nothing to settle there any more. The notes stand behind the user's own words,
+/// which stay as they are, and settle nothing by themselves. Others wrote what is in them, so no secret of the user's goes along.
+priv fn reminding(boards: data.Workspace, settings: data.Settings, seen: data.Seen, command: data.Command, redactor: keys.Redactor) -> Errand needs { Rules, std.sys.Random } fails { data.Refused } {
     if command is .Agent(.Send { thread, text, deliver, reset_loop, pictures }) && seat_of(boards, thread) is .Some((board, seat)) && boards.seats_on(board).any({ one => one.0 == seat }) {
         let aside: data.Aside = data.BoardRules.reminders(boards, board, seat, base.Fence.new(new_ids(1)?[0]))
-        let words: str = "$text${aside.text}${data.MissionRules.reminders(boards, settings, seen, board, seat)}"
+        let words: str = "$text${hidden_in("${aside.text}${data.MissionRules.reminders(boards, settings, seen, board, seat)}", redactor)}"
         let heard: Option<data.Noticed> = if aside.notes.is_empty() { .None } else { .Some(.Heard { board, seat, thread: thread.clone(), notes: aside.notes }) }
         return Errand { command: .Agent(.Send { thread: thread.clone(), text: words, deliver, reset_loop, pictures: pictures.clone() }), by_user: false, heard }
     }

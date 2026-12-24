@@ -439,6 +439,9 @@ test "a slash lists the skills of the place, a key puts one into the prompt, and
     assert r.a.s.is_over
 }
 
+/// Whether the app was told to remove the file at `at`.
+fn Rig.forgot(r: Rig, at: str) -> bool { r.a.s.outs.any({ one => one is .Box { order: .Forget { path }, .. } && path == at }) }
+
 /// Where a copy of an attached file lies.
 priv fn copy_of(name: str) -> str { "/lab/attachments/0123456789abcdef0123456789abcdef/$name" }
 
@@ -471,8 +474,9 @@ test "a file that can't be copied is said and starts nothing, there are ten at m
     r.does(.Start)
     r.a.s.copied(1, .Err("The file is over 200 MB."))
     assert r.outs() == [.Say { text: "one.pdf isn't attached. The file is over 200 MB." }] && r.a.s.has_draft()
-    r.hears(.Promised)
-    assert r.outs() == [.Say { text: kit.composer.PROMISED.clone() }]
+    r.hears(.Promised { drop: 1 })
+    r.hears(.Written { drop: 1, paths: [] })
+    assert r.outs() == [.Say { text: kit.composer.PROMISED.clone() }] && r.a.s.draft.is_ready()
     let many: Vec<str> = ["/home/$n.pdf" for n in 0..12u64]
     r.a.s.attach(many)
     let outs = r.outs()
@@ -494,4 +498,33 @@ test "a pull request's address with a picture is for a new session" {
     r.hears(.PictureComing)
     r.hears(.PastePicture { path: "/tmp/made-up.png" })
     assert r.a.s.pasted() == (.None, false) && r.a.s.can_start()
+}
+
+test "what another app still writes goes with the prompt once it is there, and whatever nobody waits for is removed" {
+    let r = in_t3(harbour(.Some(t3("pier"))))
+    r.writes("Paint")
+    r.hears(.Promised { drop: 7 })
+    r.does(.Start)
+    assert r.has("File from another app") && r.started().is_none()
+    r.hears(.Written { drop: 7, paths: ["/drop/one.eml"] })
+    let id = r.a.s.files
+    assert r.outs() == [.CopyFile { id, path: "/drop/one.eml" }]
+    r.a.s.copied(id, .Ok(copy_of("one.eml")))
+    assert r.outs().any({ one => one is .Do { command: .Agent(.QuickTask { pictures, .. }), .. } && pictures == [copy_of("one.eml")] })
+    // Taken out before it was there, more than there is room for, and still being written when the window closes.
+    let next = in_t3(harbour(.Some(t3("pier"))))
+    next.hears(.Promised { drop: 8 })
+    next.does(.TakeOut { what: .File { id: next.a.s.files } })
+    next.hears(.Written { drop: 8, paths: ["/drop/late.eml"] })
+    assert next.forgot("/drop/late.eml") && next.a.s.draft.is_ready()
+    let nine: Vec<str> = ["/home/$n.pdf" for n in 0..9u64]
+    next.a.s.attach(nine)
+    next.hears(.Promised { drop: 9 })
+    let _ = next.outs()
+    next.hears(.Written { drop: 9, paths: ["/drop/a.eml", "/drop/b.eml"] })
+    assert next.forgot("/drop/b.eml") && !next.forgot("/drop/a.eml") && next.outs().any({ one => one == .Say { text: kit.composer.TOO_MANY.clone() } })
+    let last = in_t3(harbour(.Some(t3("pier"))))
+    last.hears(.Promised { drop: 10 })
+    last.a.s.leave()
+    assert last.a.s.draft.is_ready() && !last.a.s.waits_for(last.a.s.files)
 }
