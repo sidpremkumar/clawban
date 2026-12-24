@@ -37,7 +37,7 @@ priv struct FakeWorldState {
 }
 
 priv layer FakeWorldRuntime(state: Shared<std.sync.Mutex<FakeWorldState>>): CapsuleWorldRuntime {
-    fn boot(_repo: str, _worktree: str, _root: str, _steps: Vec<data.BootStep>, schedule_json: str, _timeout_ms: u64) -> Result<BootedWorld, str> {
+    fn boot(_repo: str, _worktree: str, _root: str, _steps: Vec<data.BootStep>, schedule_json: str, _limits: Limits) -> Result<BootedWorld, str> {
         Shared.with_mutex(state) { mut s =>
             s.boots += 1; s.last_schedule = schedule_json.clone()
             if !s.boot_err.is_empty() { return .Err(s.boot_err.clone()) }
@@ -177,7 +177,7 @@ priv fn count_worktrees(repo: str) -> u64 needs { std.sys.Process } {
 }
 
 test "WorldCapsuleExecutor fails closed on unapproved/missing/mismatched boot recipe with 0 boots and 0 leaked worktrees" {
-    provide { std.sys.Host, outside.CommonCrypto, outside.AppleHashes } {
+    provide { std.sys.Host, NeverHalt, outside.CommonCrypto, outside.AppleHashes } {
         let dir = "/tmp/clawban-cap-failclosed-${std.sys.Process.pid()}"
         let init_cmd = std.sys.command("/usr/bin/python3")
         init_cmd.args = [fixture_path("workshop-gauntlet/multifile-demo/init_multifile_commits.py"), dir.clone()]
@@ -194,7 +194,7 @@ test "WorldCapsuleExecutor fails closed on unapproved/missing/mismatched boot re
         defer Shared.release_mutex<FakeWorldState>(move st)
 
         // 1. Unapproved / missing boot recipe -> Blocked (0 boots, 0 leaked worktrees).
-        let unapp = provide { FakeWorldRuntime(st) } { provide { WorldCapsuleExecutor(dir, []) } { run_red_to_green(cap, "base", "fix") } }
+        let unapp = provide { FakeWorldRuntime(st) } { provide { WorldCapsuleExecutor(dir, [], Limits {}) } { run_red_to_green(cap, "base", "fix") } }
         assert unapp.verdict == .Blocked && unapp.reason.contains("unapproved or missing boot recipe")
         assert Shared.with_mutex(st) { s => s.boots == 0 && s.stops == 0 }
         assert count_worktrees(dir) == 1
@@ -202,7 +202,7 @@ test "WorldCapsuleExecutor fails closed on unapproved/missing/mismatched boot re
         // 2. Approved recipe from clawban-workshop.json -> tampered-recipe branch MUST fail closed!
         let .Ok(.Some(approved)) = load_repo_boot_recipe(dir) else { assert false; return }
         assert approved.len() == 2 && approved[0].name == "prepare" && approved[1].name == "serve"
-        let tampered_run = provide { FakeWorldRuntime(st) } { provide { WorldCapsuleExecutor(dir, approved) } { CapsuleExecutor.run_once(cap, "tampered-recipe", "head", 1) } }
+        let tampered_run = provide { FakeWorldRuntime(st) } { provide { WorldCapsuleExecutor(dir, approved, Limits {}) } { CapsuleExecutor.run_once(cap, "tampered-recipe", "head", 1) } }
         assert tampered_run.outcome is .Crashed { .. }
         if tampered_run.outcome is .Crashed { why } { assert why.contains("unapproved or missing boot recipe") }
         assert Shared.with_mutex(st) { s => s.boots == 0 }
@@ -216,7 +216,7 @@ test "WorldCapsuleExecutor fails closed on unapproved/missing/mismatched boot re
                 HttpExchangeRes { status: 200, headers: [("X-Inventory-Guard", "strict")], body: "{\"ok\":true,\"orders_count\":1}" }
             ]
         }
-        let ok_run = provide { FakeWorldRuntime(st) } { provide { WorldCapsuleExecutor(dir, approved) } { CapsuleExecutor.run_once(cap, "fix", "head", 1) } }
+        let ok_run = provide { FakeWorldRuntime(st) } { provide { WorldCapsuleExecutor(dir, approved, Limits {}) } { CapsuleExecutor.run_once(cap, "fix", "head", 1) } }
         assert ok_run.outcome == .Passed
         assert Shared.with_mutex(st) { s => s.boots == 1 && s.stops == 1 && s.last_cookie == "gw_user=alice" && s.seen_reqs.len() == 3 }
         assert count_worktrees(dir) == 1
@@ -237,4 +237,78 @@ test "validate_boot_steps orders dependencies topologically and rejects cycles o
         data.BootStep { name: "b", command: "/bin/echo", depends_on: ["a"] }
     ]
     assert validate_boot_steps(cyc, "/tmp/clawban-workshop/wt") is .Err(_)
+}
+
+/// A repo with one commit, whose own `post-checkout` hook writes `<dir>-hook-ran`. With `is_slow` a checkout never ends, as its filter sleeps.
+priv fn hooked_repo(dir: str, is_slow: bool) -> bool needs { std.sys.Process } {
+    let script = r#"
+set -e
+mkdir -p "$1"; cd "$1"
+git init -q; git config user.email t@example.com; git config user.name T
+printf '{"steps":[{"name":"serve","command":"/bin/echo","ready_path":"/"}]}' > clawban-workshop.json
+echo hello > a.txt
+if [ "$2" = slow ]; then echo 'a.txt filter=slow' > .gitattributes; fi
+git add -A; git commit -q -m one; git branch -f base
+if [ "$2" = slow ]; then git config filter.slow.smudge 'sleep 60; cat'; fi
+mkdir -p .git/hooks
+printf '#!/bin/sh\ntouch "%s-hook-ran"\n' "$1" > .git/hooks/post-checkout
+chmod +x .git/hooks/post-checkout
+"#
+    let cmd = std.sys.command("/bin/bash"); cmd.args = ["-c", script, "init", dir.clone(), if is_slow { "slow" } else { "quick" }]
+    (try std.sys.Process.run_status(cmd)) is .Ok(ran) && ran.status is .Code { code: 0 }
+}
+
+priv layer AlwaysHalt: Halt { fn is_asked() -> bool { true } }
+
+test "git worktree add never runs the repo's post-checkout hook, ends a hung checkout at its time limit, and leaves no worktree" {
+    provide { std.sys.Host, NeverHalt, outside.CommonCrypto, outside.AppleHashes } {
+        let st = Shared.new_mutex<FakeWorldState>(FakeWorldState {})
+        defer Shared.release_mutex<FakeWorldState>(move st)
+        let steps: Vec<data.BootStep> = [data.BootStep { name: "serve", command: "/bin/echo", ready_path: "/" }]
+        let cap = Capsule { id: "cap-hook", commit: "base", world_recipe: "x", persona: "none", start_route: "/", assertion: CapsuleAssertion { name: "up", kind: .HttpStatus, anchor: "status:", expected: "200" } }.freeze()
+
+        let quick = "/tmp/clawban-cap-hook-${std.sys.Process.pid()}"
+        defer remove_tree(quick)
+        defer remove_tree("$quick-hook-ran")
+        assert hooked_repo(quick, false)
+        let ran = provide { FakeWorldRuntime(st) } { provide { WorldCapsuleExecutor(quick, steps, Limits {}) } { CapsuleExecutor.run_once(cap, "base", "base", 1) } }
+        assert ran.outcome == .Passed
+        assert (try std.sys.Fs.exists("$quick-hook-ran")) == .Ok(false)
+        assert count_worktrees(quick) == 1
+
+        let slow = "/tmp/clawban-cap-slow-${std.sys.Process.pid()}"
+        defer remove_tree(slow)
+        assert hooked_repo(slow, true)
+        let t0 = std.sys.Clock.now()
+        let hung = provide { FakeWorldRuntime(st) } { provide { WorldCapsuleExecutor(slow, steps, Limits { git_ms: 700 }) } { CapsuleExecutor.run_once(cap, "base", "base", 1) } }
+        assert hung.outcome is .Crashed { why } && why.contains("git worktree add failed: timed out (700ms)")
+        assert elapsed_ms(t0) < 15_000.0
+        assert count_worktrees(slow) == 1
+
+        // Once the program is ending, not even a git command is started.
+        let boots = Shared.with_mutex(st) { s => s.boots }
+        let halted = provide { AlwaysHalt } { provide { FakeWorldRuntime(st) } { provide { WorldCapsuleExecutor(quick, steps, Limits {}) } { run_red_to_green(cap, "base", "base") } } }
+        assert halted.verdict == .Blocked && halted.reason.contains("ERR_CANCELLED")
+        assert Shared.with_mutex(st) { s => s.boots } == boots
+    }
+}
+
+test "reap_stale_worktrees removes only the cap-<pid>-* folders of dead processes" {
+    provide { std.sys.Host } {
+        assert worktree_owner("cap-4242-00ff") == .Some(4242)
+        for name in ["cap-0-a", "cap-1-a", "cap--a", "cap-x-a", "cap-4242", "other-4242-a", "cap-99999999999999999999-a"] { assert worktree_owner(name).is_none() }
+
+        let root = "/tmp/clawban-cap-reap-${std.sys.Process.pid()}"
+        defer remove_tree(root)
+        // A process that has ended and was waited for: its pid is free.
+        let gone = std.sys.command("/bin/sh"); gone.args = ["-c", r#"echo $$"#]
+        let dead = (std.sys.Process.run_status(gone) catch { _ => { assert false; return } }).stdout.trim().clone()
+        let (stale, own, link, other) = ("$root/cap-$dead-aa", "$root/cap-${std.sys.Process.pid()}-bb", "$root/cap-$dead-cc", "$root/notes")
+        for d in [stale.clone(), own.clone(), other.clone()] { std.sys.Fs.make_dir_all("$d/sub")? }
+        std.sys.Fs.symlink(other, link)?
+        assert reap_stale_worktrees(root) == 1
+        assert std.sys.Fs.exists(stale)? == false
+        assert std.sys.Fs.exists("$own/sub")? && std.sys.Fs.exists("$other/sub")? && std.sys.Fs.lstat(link)?.kind is .Symlink
+        assert reap_stale_worktrees("$root/not-there") == 0
+    }
 }
