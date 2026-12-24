@@ -174,7 +174,7 @@ test "nothing typed for a secret, an approval or a link is kept, neither once it
         let sent = asks(kind)
         sent.answers("made-up-key")
         sent.tell(.Form { ask: "q1", what: .Send })
-        assert !sent.a.s.asked.any({ one => one.words != "" })
+        assert !sent.a.s.asked.any({ one => !one.words.is_empty() })
     }
 }
 
@@ -212,4 +212,24 @@ test "an answer that may have arrived comes back with that said, and one that di
             std.test.assert_eq("$since, $goes", r.a.s.draft.words.value.clone(), left)
         }
     }
+}
+
+priv fn two(mut m: data.CardPage) { m.requests[0] = data.Request { id: "q1", kind: .Question, many: true, text: "1. Which map?\n\n2. Which scale?", choices: [data.InboxOption { label: "1. The coast" }], asks: [data.Asks { text: "Which map?" }, data.Asks { text: "Which scale?" }] } }
+
+test "the answers to several questions stay each with its own, on the card and when the app opens again" {
+    let r = asks(.Question)
+    two(mut r.page)
+    r.news()
+    r.tell(.Form { ask: "q1", what: .Words { of: 1, what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "1. 1:50" } } } })
+    r.tell(.Form { ask: "q1", what: .Send })
+    assert r.outs() == ""
+    r.leaves()
+    let next = asks(.Question)
+    next.a.s.close(true)
+    next.a.s.bring_back(r.a.s.unsent())
+    two(mut next.page)
+    next.news()
+    next.tell(.Form { ask: "q1", what: .Pick { ix: 0 } })
+    next.tell(.Form { ask: "q1", what: .Send })
+    assert next.outs() == std.json.encode(data.Command.Agent(.Answer { thread: base.TextId { text: "t1" }, request: "q1", picked: ["1. The coast"], text: .None, each: ["", "1. 1:50"] }))
 }

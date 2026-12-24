@@ -274,3 +274,52 @@ test "a question that was answered elsewhere meanwhile isn't asked again when th
     b.frame(mut x)
     assert b.s.talks[0].waiting() is .None && b.s.talks[0].len() == 10
 }
+
+priv fn both(form: str = "k") -> Item {
+    let parts: Vec<kit.Part> = [kit.Part { text: "Which wood?" }, kit.Part { text: "Which days?", many: true }]
+    Item { id: form.clone(), state: .Waiting, body: .Question { text: "1. Which wood?\n\n2. Which days?", answer: "", many: true, parts, choices: [Choice { label: c.clone() } for c in ["1. Oak", "1. Elm", "2. Monday", "2. Friday"]] } }
+}
+priv fn fills(mut a: Stage, mut w: ui.Scene<In>, of: u64, text: str) { heard(mut a, mut w, .Form { of: a.s.own_key(), what: .Words { of, what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: text.clone() } } } }) }
+priv fn sends(mut a: Stage, mut w: ui.Scene<In>) { heard(mut a, mut w, .Form { of: a.s.own_key(), what: .Send }) }
+priv fn picks(mut a: Stage, mut w: ui.Scene<In>, ix: u64) { heard(mut a, mut w, .Form { of: a.s.own_key(), what: .Pick { ix } }) }
+
+test "each of several questions has its own answer, and nothing goes until all of them have one" {
+    let (a, w) = staged([talk([both()])])
+    assert read_out(w).contains("Which wood?") && read_out(w).contains("Which days?") && a.s.own_fields().count({ at => kit.is_there(w, at) }) == 2
+    picks(mut a, mut w, 0)
+    sends(mut a, mut w)
+    heard(mut a, mut w, .Reply)
+    assert !a.outs.any({ o => o is .Answer { .. } }) && a.s.talks[0].waiting() is .Some(_)
+    // What is typed for one leaves the pick for the other, and may look like the other's number.
+    fills(mut a, mut w, 1, "2. Sunday")
+    picks(mut a, mut w, 3)
+    // What was on its way from another question's form is dropped.
+    heard(mut a, mut w, .Form { of: "own 0 other", what: .Send })
+    assert !a.outs.any({ o => o is .Answer { .. } })
+    sends(mut a, mut w)
+    assert a.outs.any({ o => o is .Answer { item, text, picked, each, .. } && item == "k" && picked == ["1. Oak", "2. Friday"] && each == ["", "2. Sunday"] && text == "1. Oak\n2. Friday, 2. Sunday" })
+    // It didn't get through, so all of it is there again.
+    a.outs.clear()
+    a.s.answer_went(TALK, "k", false)
+    a.frame(mut w)
+    assert a.s.talks[0].form.marks == [0, 3] && a.s.talks[0].form.rest[0].value == "2. Sunday"
+    // Where one answer is asked for, words and picks take each other's place.
+    fills(mut a, mut w, 0, "1. Ash")
+    assert a.s.talks[0].form.marks == [3]
+    picks(mut a, mut w, 1)
+    picks(mut a, mut w, 0)
+    assert a.s.talks[0].form.marks == [3, 0] && a.s.talks[0].form.words.value == ""
+    a.show(mut w, [both("next")])
+    assert a.s.talks[0].form.marks.is_empty() && a.s.talks[0].form.rest.is_empty()
+}
+
+test "a form with many questions scrolls, and leaves room for the chat" {
+    let parts = [kit.Part { text: "Number $n?" } for n in 0..4]
+    let choices = [Choice { label: "${n / 4 + 1}. Choice $n", says: "What it means" } for n in 0..16u64]
+    let (a, w) = staged([talk([Item { id: "k", state: .Waiting, body: .Question { text: "Many", answer: "", many: true, parts, choices } }])])
+    let at = w.rect_of(a.s.roll_id()) ?? ui.Rect.zero()
+    assert at.h > 200.0 && at.h <= 421.0 && a.s.talks[0].roll.can_move()
+    let before = a.s.talks[0].roll.offset()
+    play(mut a, mut w, [.Move { x: at.x + 20.0, y: at.y + 60.0 }, .Wheel { dy: 90.0, x: at.x + 20.0, y: at.y + 60.0 }])
+    assert a.s.talks[0].roll.offset() != before
+}

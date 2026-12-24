@@ -313,15 +313,39 @@ priv fn Screen.draw_box(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
 }
 
 /// Where `draw_form` puts the field for the user's own answer.
-pub fn Screen.own_field(s: Screen) -> ui.Id { (s.foot ?? s.id).child("chat").child("form").child("middle").child(s.own_key()).child("text") }
+pub fn Screen.own_field(s: Screen) -> ui.Id { s.form_id().child(s.own_key()).child("text") }
+/// And where there are several questions: on the Mac they are in a list, on a phone not.
+pub fn Screen.own_fields(s: Screen) -> Vec<ui.Id> {
+    let all: Vec<ui.Id> = [s.own_field()]
+    let .Some(look) = s.talks[s.now].look() else { return all }
+    for form in [s.roll_id().child("rows").child("strip"), s.form_id()] { for of in 0..look.parts.len() { all.push(kit.form_field(form.child("asks"), of)) } }
+    all
+}
+priv fn Screen.form_id(s: Screen) -> ui.Id { (s.foot ?? s.id).child("chat").child("form").child("middle") }
+fn Screen.roll_id(s: Screen) -> ui.Id { s.form_id().child("several").child("roll") }
 /// Each question has a field of its own. In one for all, whoever types on when the next question comes would answer that, and the rest of a
 /// secret could stand there to read.
 fn Screen.own_key(s: Screen) -> str { "own ${s.talks[s.now].asks} ${s.talks[s.now].key}" }
+
+/// Several questions at once, which scroll where they are higher than that. A phone scrolls all of this itself.
+priv const MOST: f32 = 420.0
+
+priv fn Screen.draw_several(s: Screen, look: kit.FormLook, t: kit.Theme, mut v: ui.View<In>) {
+    let c = s.talks[s.now]
+    let of = s.own_key()
+    if t.device is .IPhone { kit.form(mut v, "asks", "Your answer", c.form.words, look, t, { move what => .Form { what: move what, of: of.clone() } }) } else {
+        v.col("several", ui.Box { w: .Fill, h: kit.pt(std.num.min(c.roll.total(), t.scaled(MOST))) }) { mut v =>
+            kit.scroll(mut v, "roll", "Questions", c.roll, kit.ScrollLook {}, t, { what => .Roll { what } }) { mut v, _ => kit.form(mut v, "asks", "Your answer", c.form.words, look, t, { move what => .Form { what: move what, of: of.clone() } }) }
+        }
+    }
+    kit.button(mut v, "aside", "Write a message instead", kit.ButtonLook { kind: .Bare }, t, .Aside { on: true })
+}
 
 /// The question that waits, in the place of the box.
 priv fn Screen.draw_form(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
     let c = s.talks[s.now]
     let .Some(ix) = c.waiting() else { return }
+    let several = c.look()
     let .Question { text, choices, many, url, secret, .. } = c.items[ix].body else { return }
     let fill = v.style(ui.Style { bg: .Some(t.laid(t.shade(.Amber), 0.06)) })
     let room = c.laid_for.w
@@ -330,6 +354,7 @@ priv fn Screen.draw_form(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
     v.row("form", ui.Box { w: .Fill, justify: .Center, style: fill, pad: ui.Insets.xy(EDGE, 12.0) }) { mut v =>
         v.col("middle", ui.Box { w: .Fill, max_w: if s.readable > 0.0 { s.readable - EDGE * 2.0 } else { 0.0 }, gap: 8.0 }) { mut v =>
             v.text("needs", "The agent needs your answer to continue", t.strong(mut v, .Meta, .AmberText))
+            if several is .Some(look) { return s.draw_several(look, t, mut v) }
             v.text_box("question", text, .Fill, .Hug, t.strong(mut v, .Body, .Text))
             if !url.is_empty() { kit.button(mut v, "page", "Open the page", kit.ButtonLook { icon: "arrow.up.right.square", tip: url.clone() }, t, .Open { url: url.clone() }) }
             if many { v.text("many", "Pick one or more.", t.words(mut v, .Meta, .TextDim)) }
