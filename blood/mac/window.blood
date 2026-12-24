@@ -18,6 +18,8 @@ enum ToLink {
     Act { n: u64, command: data.Command, hides: bool = false }
     /// The board's page once more, for its screen's own question `n`.
     Fresh { n: u64, read: data.Read }
+    /// How a wish of the engine's went.
+    Answer { number: u64, granted: bool, why: str = "" }
     Again
     File(FileNeed)
 }
@@ -40,6 +42,7 @@ pub struct Window {
     missions: Missions
     inbox: InboxHere
     canvases: Canvases
+    drawings: Drawings = Drawings {}
     yard: screens.yard.Yard
     bench: Bench = Bench {}
     making: Making = Making {}
@@ -147,7 +150,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         // The screen says it where the user pressed.
         if w.panel_went(n, how) || w.bridge_went(n, how) || w.mission_went(n, how) || w.inbox_went(n, how) || w.making_went(n, how) || w.finds_went(n, how) || w.card_went(n, how) || w.prefs_went(n, how) { return .None }
     }
-    if w.quick.came(what) { return .None }
+    if w.quick.came(what) || w.drawings_take(what) { return .None }
     if what is .Page { it } {
         w.inbox_takes(it)
         w.making.takes(it, w.boards.boards.clone())
@@ -289,6 +292,7 @@ fn Window.read(mut w: Window) {
     for one in w.card_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     for one in w.inbox_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     for one in w.canvas_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
+    for one in w.drawings.reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     w.tell_finds()
     for one in w.finds.reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     for one in w.making.reads() { if !reads.contains(one) { reads.push(one.clone()) } }
@@ -301,6 +305,7 @@ fn Window.read(mut w: Window) {
         w.orders.push(.Show(move reads))
     }
     w.ask_canvases()
+    w.ask_drawings()
 }
 
 /// The boards, without the suggestions that the user waved away.
@@ -381,6 +386,7 @@ fn Window.hand_over(mut w: Window, link: Link) needs { std.sys.Random } {
             .Show(reads) => link.show(reads)
             .Act { n, command, hides } => link.act(n, command, hides)
             .Fresh { n, read } => link.fresh(n, read)
+            .Answer { number, granted, why } => link.answer(number, granted, why)
             .Again => link.again()
             .File(need) => link.file(need.clone())
         }

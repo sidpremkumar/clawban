@@ -58,10 +58,10 @@ fn Canvases.look(mut c: Canvases, now: base.Moment, zone: base.Span) {
         s.screen.page.zone = zone
     }
 }
-fn Canvases.dress(mut c: Canvases, bars: kit.Bars, t: kit.Theme) {
+fn Canvases.dress(mut c: Canvases, bars: kit.Bars, look: kit.Palette, t: kit.Theme) {
     for s in mut c.spots {
         s.screen.bars = bars
-        s.screen.page.dress(kit.Palette.plain(t.look), t.scaled(1.0))
+        s.screen.page.dress(look, t.scaled(1.0))
     }
 }
 
@@ -182,6 +182,7 @@ fn Canvases.web_html(c: Canvases, slot: u32) -> str { std.text.join([s.screen.pa
 
 /// What a page in the window does. One that went out of sight has nothing more to say, and in a window that nobody sees nobody clicks.
 fn Window.page_heard(mut w: Window, slot: u32, it: kit.WebEvent) {
+    if w.drawing_heard(slot, it) { return }
     if !w.is_open || !w.is_seen && it is .Link { .. } | .Picked(_) { return }
     if w.side.on is .Bridge { let _ = w.bridge.pages.heard(slot, it) } else { w.canvases.heard(slot, it) }
 }

@@ -17,8 +17,10 @@ pub enum Msg {
     Card { what: CardIn }
     /// The folder that the user picked in macOS's dialog.
     Folder { path: str }
-    /// What a web page in the window says.
+    /// What a web page says, in the window or drawn as a picture.
     Page { slot: u32, it: kit.WebEvent }
+    /// A picture is in its file, or `why` it isn't.
+    Shot { slot: u32, why: str }
     Missions { what: screens.missions.In }
     Inbox { what: screens.inbox.In }
     Prefs { what: screens.settings.In }
@@ -114,6 +116,7 @@ priv fn Mac.tell(mut a: Mac, move title: str, mut cmds: ui.Cmds<Msg>) {
 
 priv fn Mac.set_theme(mut a: Mac) {
     a.theme = screens.theme.chosen(a.window.cards.look, a.window.prefs.known, a.system.dark, .Mac, a.menu.zoom, a.system.contrast)
+    a.window.drawings.look = screens.theme.palette(a.window.cards.look.theme, a.window.cards.look.mode, a.window.prefs.known, a.system.dark)
     a.window.cards.set_theme(a.theme)
     if a.open {
         a.window.inbox.screen.dress(a.theme)
@@ -226,11 +229,11 @@ impl shell.App<Win, Msg> for Mac {
         a.window.panel.room = size.w - a.window.side.wide()
         a.window.bridge.width = a.window.panel.room
         a.window.show_bench()
-        a.window.bridge.pages.dress(screens.theme.palette(a.window.cards.look.theme, a.window.cards.look.mode, a.window.prefs.known, a.system.dark), a.theme.scaled(1.0))
+        a.window.bridge.pages.dress(a.window.drawings.look, a.theme.scaled(1.0))
         a.window.missions.screen.room = size.h - kit.TOP_BAR
         if a.window.chats.thread is .Some(_) { a.window.chats.screen.prepare(a.window.panel.room_width(), a.theme, measure, stops) }
         a.window.lay_inbox(a.theme, measure)
-        a.window.canvases.dress(a.system.bars, a.theme)
+        a.window.canvases.dress(a.system.bars, a.window.drawings.look, a.theme)
     }
 
     fn draw(a: Self, win: Win, mut v: ui.View<Msg>) {
@@ -296,6 +299,7 @@ impl shell.App<Win, Msg> for Mac {
             .Folder { path } => a.window.took_folder(path)
             .Cards { what } => a.on_cards(what.clone(), mut cmds)
             .Page { slot, it } => a.window.page_heard(slot, it)
+            .Shot { slot, why } => a.window.shot(slot, why)
             .Missions { what } => a.on_missions(what.clone(), mut cmds)
             .Inbox { what } => a.on_inbox(what.clone(), mut cmds)
             .Prefs { what } => a.ask_prefs(mut cmds) { mut s, mut asked => s.on(what.clone(), mut asked) }
@@ -337,6 +341,7 @@ impl shell.App<Win, Msg> for Mac {
                 a.window.inbox.screen.look(at)
                 a.window.bridge.look(at)
                 a.window.canvases.look(at, zone)
+                a.window.drawings.look(at, zone)
             }
             // It only wakes the loop: `main` reads the clock.
             .Minute => cmds.after(std.time.millis(60_000), .Minute)
@@ -413,7 +418,8 @@ impl shell.App<Win, Msg> for Mac {
             .Reopened => .Some(.Reopened)
             .Front { is } => .Some(.Front { is })
             .System { is } => .Some(.System { is })
-            .Page { slot, it, .. } => .Some(.Page { slot, it: it.clone() })
+            .Page { slot, it, .. } | .PageApart { slot, it } => .Some(.Page { slot, it: it.clone() })
+            .Shot { slot, why } => .Some(.Shot { slot, why: why.clone() })
             // A key that is let go counts wherever it went down.
             .Key { win: .Main, key, mods, down } => if kit.digit(key, ui.Mods {}).is_some() && (!down || (a.window.is_open && a.window.has_missions())) { .Some(.MissionKey { key, mods, down }) } else { .None }
             .Key { .. } => .None
@@ -516,8 +522,9 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
         if says != "" { l.send(.NotLeft { why: std.mem.replace(mut says, "") }) }
         for it in link.take() {
             match it {
-                .Wished { wish: .ComeForward(at) } => l.send(.Leads { at: at.clone() })
-                .Wished { wish } => if gets_out(wish, is_played()) { carry_out(wish) }
+                .Wished { wish: .ComeForward(at), .. } => l.send(.Leads { at: at.clone() })
+                .Wished { wish: .Draw { .. }, .. } => l.send(.Came { it: it.clone() })
+                .Wished { wish, .. } => if gets_out(wish, is_played()) { carry_out(wish) }
                 _ => l.send(.Came { it: it.clone() })
             }
         }

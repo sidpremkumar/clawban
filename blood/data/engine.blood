@@ -94,10 +94,10 @@ pub fn Event.is_inside(event: Event) -> bool { event is .SyncNow { .. } | .Label
     /// An address, or a file or folder by its path. `app` is a bundle id. An empty `what` brings only that app to the front, and is
     /// refused without one.
     Show { what: str, app: Option<str> }
-    /// A canvas as a PNG in the file `path`, among Clawban's own, which `engine.draw` names and empties. `part` is a CSS
-    /// selector, and the first thing it fits is drawn instead of the page. It is an agent's text, so it goes to the page as a value
+    /// That board's canvas as a PNG in the new file `path`, among Clawban's own, which `engine.draw` names and empties. The app reads
+    /// the canvas as it is by then, and refuses when it is gone. `part` is a CSS selector, and the first thing it fits is drawn instead of the page. It is an agent's text, so it goes to the page as a value
     /// and never into a script.
-    Draw { html: str, path: str, width: u32, scale: u32, theme: DrawTheme, part: Option<str> }
+    Draw { board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas>, path: str, width: u32, scale: u32, theme: DrawTheme, part: Option<str> }
 }
 
 @derive(std.Json, Copy, Eq) pub enum Sound { Finished, NeedsYou, Refused }
