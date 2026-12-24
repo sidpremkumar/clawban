@@ -71,6 +71,25 @@ test "one line says what waits from the older Clawban, wherever the window is, a
     assert older_line(data.BeforePage { rows: [rows[0].clone()] }) is .Some(b) && b.says.contains("1 message waits for you")
 }
 
+test "a quiet engine is said over every board until the user starts it normally, and what they send meanwhile comes back" {
+    let r = rig()
+    let why = "It ended three times in a row, so it is quiet now."
+    r.came(.Quiet { why: why.clone() })
+    r.came(.Joined)
+    r.page(boards(2))
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    assert r.says(why)
+    r.hear(.Side { what: .Go(.Bridge) })
+    assert r.says(why) && !r.a.window.orders.contains(.StartNormally)
+    r.press("Start Normally")
+    assert r.a.window.orders.contains(.StartNormally) && !r.says(why)
+    // It couldn't be ended, so the line is there again.
+    r.came(.Quiet { why: why.clone() })
+    assert r.says(why)
+    r.came(.Quiet { why: "" })
+    assert !r.says("Start Normally")
+}
+
 test "the line's button leads to what waits in Settings, and the user's word there goes to the engine" {
     let r = rig()
     r.page(boards(1))

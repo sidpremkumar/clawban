@@ -137,7 +137,7 @@ priv fn heard_items(mut board: data.Board, items: Vec<base.TextId<base.of.InboxI
 priv fn item_lines(boards: data.Workspace, items: Vec<data.InboxItem>, fence: base.Fence) -> Vec<str> {
     let out: Vec<str> = []
     for item in items {
-        let line: str = "- ${item.id.text} [${kind_name(item.kind)}] ${fence.inline(one_line(data.without_tag(item.summary)))}"
+        let line: str = "- ${item.id.text} [${kind_name(item.kind)}] ${fence.inline(base.noted(data.without_tag(item.summary), SUMMARY_LIMIT))}"
         if card_of(item) is .Some(id) && (try card_at(boards, id)) is .Ok(c) { line.push(" (${label(boards.cards[c].value)} clawban://card/${id.text()})") }
         out.push(line)
     }
@@ -152,7 +152,7 @@ priv fn new_items(boards: data.Workspace, board: base.Id<base.of.Board>, items: 
 
 priv fn taken_back(boards: data.Workspace, items: Vec<data.InboxItem>, fence: base.Fence) -> str {
     let lines: Vec<str> = item_lines(boards, items, fence)
-    for i in 0..lines.len() { lines[i] = "${lines[i]} — ${fence.inline(one_line(items[i].resolution ?? "Withdrawn by the minion"))}" }
+    for i in 0..lines.len() { lines[i] = "${lines[i]} — ${fence.inline(base.noted(items[i].resolution ?? "Withdrawn by the minion", WORDS))}" }
     "[Clawban] Inbox update: the minion withdrew ${if lines.len() == 1 { "an item" } else { "${lines.len()} items" }} you had heard about; it's resolved, nothing is waiting on the user for it.\n${std.text.join(lines, "\n")}\n\nNo action needed. If you told the user it was still waiting, say it's settled next time you talk; don't message them just for this."
 }
 

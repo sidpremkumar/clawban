@@ -239,7 +239,7 @@ test "a new issue whose id is taken was made by an earlier try, and isn't made a
 test "a dry run reads Linear and changes nothing there" {
     let state: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System {})
     defer Shared.release_mutex<outside.System>(move state)
-    provide { outside.FakeSystem(state), std.sys.Clock.Test } { provide { outside.DryRun } { provide { Live } {
+    provide { outside.FakeSystem(state), std.sys.Clock.Test } { provide { outside.DryRun(.Dry) } { provide { Live } {
         Shared.with_mutex(state) { mut s => s.secrets.insert("linear-api-key", "k") }
         let change: data.IssueChange = data.IssueChange { title: .Some("x") }
         let whys: Vec<outside.Failed> = [

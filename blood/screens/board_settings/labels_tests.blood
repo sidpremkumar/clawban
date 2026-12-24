@@ -124,7 +124,7 @@ test "what is open gets the labels once the board has them, and how it went is s
     r.press("Label Existing PRs")
     assert r.outs() == asks
     r.a.s.labelling("")
-    r.a.s.labelled(data.LabelsWent { labelled: 2, failed: 1 })
+    r.a.s.labelled(.Some(data.LabelsWent { labelled: 2, failed: 1 }))
     r.settle()
     assert r.says().contains("Labelled 2 PRs, 1 failed.") && r.outs() == ""
     r.press("Choose Labels")
@@ -141,13 +141,13 @@ test "what is open gets the labels once the board has them, and how it went is s
     r.a.s.labelling("")
     assert r.outs() == asks
     r.a.s.labelling("")
-    r.a.s.labelled(data.LabelsWent {})
+    r.a.s.labelled(.Some(data.LabelsWent {}))
     r.settle()
     assert r.says().contains("No open PRs.") && !r.says().contains("The disk is full.")
     // What it would do, and one that was asked for elsewhere.
     r.press("Label Existing PRs")
-    r.a.s.labelled(data.LabelsWent { why: .Some("Nothing was labelled: this is a dry run.") })
-    r.a.s.labelled(data.LabelsWent { labelled: 9 })
+    r.a.s.labelled(.Some(data.LabelsWent { why: .Some("Nothing was labelled: this is a dry run.") }))
+    r.a.s.labelled(.Some(data.LabelsWent { labelled: 9 }))
     r.settle()
     assert r.says().contains("this is a dry run") && r.a.s.draft.changes("", data.Settings {}).is_empty()
 }

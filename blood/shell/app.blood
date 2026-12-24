@@ -47,6 +47,8 @@ pub enum Event<Win> {
     Files { win: Win, paths: Vec<str> }
     /// What `Paste` found. Of a clipboard without text nothing is said.
     Pasted { win: Win, text: str }
+    /// The same after `PickPicture`: one file that is a picture by its name, not surely by what is in it.
+    PictureFile { win: Win, path: str }
 }
 
 /// What the user set for the whole Mac.
@@ -84,13 +86,19 @@ pub enum Ask<Win, Msg> {
     /// `path` is a plain one, or starts with `~/`, and may come from a message. Shown is only a regular file on a disk of this Mac, of at
     /// most 20 MB: PNG, JPEG, GIF, WebP, BMP, ICO or ICNS by its first bytes, or an SVG, which loads nothing. Nothing connects to a
     /// server because of a path, and a file that is only in the cloud isn't fetched.
-    Picture { win: Win, id: u64, path: str, most_w: u32, most_h: u32 }
+    /// With `moves` an animated one goes through its pictures under the same `image` while its window can be seen, if it isn't too long, and
+    /// at most 96 pixels a side. When macOS is to show less motion it stands still.
+    Picture { win: Win, id: u64, path: str, most_w: u32, most_h: u32, moves: bool = false }
     /// Opens a picture or a video from a chat in the user's app for that kind of file. `path` is a whole one, or starts with `~/`. Links are
     /// followed, and the file has to be one by its name and by what is in it. Anything else is only shown in the Finder: an SVG too, as a
     /// browser would run a script in it. Nothing else may open what a message names.
     OpenMedia { path: str }
     /// Opens an `http` or `https` address in the user's browser. For any other there is only a beep.
     OpenWeb { url: str }
+    /// Opens the first of these addresses that an app on this Mac takes, and `url` as `OpenWeb` when none does, or when that app doesn't
+    /// open it. Only for something the user pressed, and only with addresses that `data.Opening.checked` let through: a file is refused
+    /// here too, but any other may start an app.
+    OpenFirst { apps: Vec<str>, url: str }
     /// Opens an agent's own app, T3 Code also with the `page` of a thread by `base.thread_page`. For anything else, and
     /// when that app isn't on this Mac, nothing happens and `missing` comes back, else `opened`.
     OpenIn { app: AgentApp, page: str, opened: Msg, missing: Msg }
@@ -98,6 +106,8 @@ pub enum Ask<Win, Msg> {
     PickFolder { win: Win }
     /// The same for one or more files.
     PickFiles { win: Win }
+    /// The same for one PNG, JPEG, GIF or WebP.
+    PickPicture { win: Win }
     /// Gives a picture's memory back. A window that closes drops its own.
     DropPicture { win: Win, id: u64 }
 }

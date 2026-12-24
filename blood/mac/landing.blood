@@ -15,6 +15,8 @@ fn Window.go(mut w: Window, to: Opens) {
     let goal: Option<Goal> = match to {
         Opens { at: .Some(.Board(id) | .Inbox(id)), .. } | Opens { board: .Some(id), at: .Some(.Mission(_) | .Thread(_) | .Canvas(_)) | .None, .. } => .Some(.Board(id))
         Opens { at: .Some(.Card(id)), .. } => .Some(.Card(id))
+        // One from an older app has no board with it: the engine says which it is.
+        Opens { at: .Some(.Mission(id)), .. } => .Some(.Mission(id))
         _ => .None
     }
     let part: Option<Part> = match to.at { .Some(.Inbox(_)) => .Some(.Tab(.Inbox)), .Some(.Thread(_) | .Mission(_)) => .Some(.Tab(.Chat)), .Some(.Card(_)) => .Some(.Turn), _ => .None }

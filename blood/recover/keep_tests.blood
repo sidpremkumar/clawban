@@ -17,7 +17,7 @@ test "the report has nothing private in it, wherever Blood or a library prints i
     let printed = "draft: Dear diary, my password is hunter2\n*** Terminating app due to uncaught exception, reason: 'Dear diary'\n"
     printed.push("blood trap: hunter2 in ghp_MadeUpToken123-x at /Users/someone/plans/src/app.blood:3: Dear diary\nhint: hunter2\n")
     printed.push("backtrace:\n  #0 Dear diary\n  #1 /Users/someone/plans (0x1)\n  #2 main (0x2)\n  #3 hunter2! (0x3)\nDear diary\n")
-    provide { files.Fake } {
+    provide { files.Fake, files.NoNotes } {
         let k: Keep = Keep.at("/keep")
         assert k.save(Work { screen: "text", draft: "Dear diary, hunter2" })
         let _ = k.begin(AT, false)
@@ -29,7 +29,7 @@ test "the report has nothing private in it, wherever Blood or a library prints i
 }
 
 test "text and screen come back with a sentence after a fault, without one after a normal end" {
-    provide { files.Fake } {
+    provide { files.Fake, files.NoNotes } {
         let k: Keep = Keep.at("/keep")
         assert k.begin(AT, false) == Start {}
         let work = Work { screen: "text", draft: "Half a \"message\" 🎉\nand a line" }
@@ -47,7 +47,7 @@ test "text and screen come back with a sentence after a fault, without one after
 }
 
 test "the third fault within a minute or the fifth within ten asks, and the board opens however late the answer is" {
-    provide { files.Fake } {
+    provide { files.Fake, files.NoNotes } {
         for (gap, most) in [(5i64, 3i64), (31, 5), (140, 5)] {
             let k: Keep = Keep.at("/keep-$gap")
             assert k.save(Work { screen: "text", draft: "words" })
@@ -70,7 +70,7 @@ test "the third fault within a minute or the fifth within ten asks, and the boar
 }
 
 test "a file from before the inbox's words were in it comes back whole, and nothing of it is put aside" {
-    provide { files.Fake } {
+    provide { files.Fake, files.NoNotes } {
         let k: Keep = Keep.at("/keep")
         assert k.put("work.json", "{\"screen\":\"text\",\"draft\":\"Half a message\",\"chats\":\"[1]\"}")
         assert k.begin(AT, false).work == Work { screen: "text", draft: "Half a message", chats: "[1]" } && k.get("work-broken.json").is_empty()
@@ -80,13 +80,15 @@ test "a file from before the inbox's words were in it comes back whole, and noth
 }
 
 test "broken files, many reports, too long a text and no folder don't stop it" {
-    provide { files.Fake } {
+    provide { files.Fake, files.NoNotes } {
         let k: Keep = Keep.at("/keep")
-        for bad in ["{", "[1]", "{\"draft\": 1}"] {
+        for (bad, at) in [("{", "work-broken.json"), ("[1]", "work-broken-${later(1).ms}.json"), ("{\"draft\": 1}", "work-broken-${later(2).ms}.json")] {
             assert k.put("work.json", bad) && k.put("running", "not a number") && k.put("faults.json", bad)
-            assert k.begin(AT, false).work == Work {}
-            assert k.get("work-broken.json") == bad
+            let back = k.begin(if bad == "[1]" { later(1) } else { later(2) }, false)
+            assert back.work == Work {} && back.notice.contains("as work-broken") && k.get(at) == bad && k.save(Work { draft: bad.clone() })
         }
+        // Each one stays, whatever comes after it.
+        assert k.get("work-broken.json") == "{" && k.get("work-broken-${later(1).ms}.json") == "[1]"
         for s in 0i64..15 { let _ = k.stopped(TRAP, later(s)) }
         assert k.get("crash-${later(4).ms}.txt").is_empty() && !k.get("crash-${later(5).ms}.txt").is_empty()
         assert k.save(Work { draft: "short" }) && !k.save(Work { draft: std.text.repeat("0123456789", 400_001) })
@@ -99,8 +101,50 @@ test "broken files, many reports, too long a text and no folder don't stop it" {
     }
 }
 
+test "text that can't be read is put aside whole, and where it can't be nothing is saved over it" {
+    provide { std.sys.Host, std.os.Libc, files.NoNotes } {
+        let dir = std.r#test.TempDir.with_prefix("recover")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("keep")?
+        let k: Keep = Keep.at(path)
+        // More than is read, and with bytes that are no text.
+        let bytes: Vec<u8> = [48u8 for _ in 0u64..4_000_001]
+        bytes.push(255u8)
+        files.Folder.open(path)?.save("work.json", bytes)?
+        assert k.begin(AT, false).notice.contains("as work-broken") && std.sys.Fs.read("$path/work-broken.json")? == bytes && k.save(Work { draft: "new" })
+        let again: Keep = Keep.at(path)
+        assert again.begin(later(1), false).work.draft == "new"
+        // Both names are taken.
+        std.sys.write_text("$path/work.json", "{")?
+        std.sys.write_text("$path/work-broken-${later(2).ms}.json", "older")?
+        assert again.begin(later(2), false).notice.contains("stays as it is") && !again.save(Work { draft: "lost" })
+        assert std.sys.Fs.read_text("$path/work.json")? == "{" && std.sys.Fs.read_text("$path/work-broken-${later(2).ms}.json")? == "older"
+        // The next start can.
+        assert again.begin(later(3), false).notice.contains("as work-broken") && again.save(Work { draft: "kept" })
+    }
+}
+
+test "a draft with a byte that is no text is put aside whole, and the words that can be read come back and are saved" {
+    provide { files.Fake, files.NoNotes } {
+        let folder = files.Folder.open("/keep")?
+        let bytes: Vec<u8> = []
+        for part in ["{\"screen\":\"text\",\"draft\":\"Half a ", " message\"}"] {
+            if !bytes.is_empty() { bytes.push(255u8) }
+            for b in std.bytes.of_str(part) { bytes.push(b) }
+        }
+        folder.save("work.json", bytes)?
+        let k: Keep = Keep.at("/keep")
+        let back = k.begin(AT, false)
+        assert back.work == Work { draft: "Half a \u{FFFD} message" } && back.notice.contains("The rest is back.") && back.notice.contains("as work-broken")
+        assert folder.load("work-broken.json", MOST_BYTES)? == .Some(bytes.clone())
+        // Nothing more has to be typed for that.
+        let next: Keep = Keep.at("/keep")
+        assert next.begin(later(1), false).work == back.work && folder.load("work-broken.json", MOST_BYTES)? == .Some(bytes)
+    }
+}
+
 test "on a real disk everything is private, a save that was cut off is cleared" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, files.NoNotes } {
         let dir = std.r#test.TempDir.with_prefix("recover")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let path = dir.join("keep")?
@@ -121,7 +165,7 @@ test "what is opened again is the bundle, with its folder, and `stopped` only fo
 }
 
 test "it keeps to the data folder, and only the installed app to that app's" {
-    provide { files.Fake } {
+    provide { files.Fake, files.NoNotes } {
         let own = "/me/Library/Application Support/Clawban"
         for (id, is_installed) in [("com.example.made-up", false), ("${store.INSTALLED}.dev", false), (store.INSTALLED, true)] {
             std.sys.Fs.make_dir_all("/A.app/Contents/MacOS")?
@@ -142,7 +186,7 @@ test "it keeps to the data folder, and only the installed app to that app's" {
 }
 
 test "what is opened again is where the program really lies, and the installed app is no other bundle" {
-    provide { files.Fake } {
+    provide { files.Fake, files.NoNotes } {
         let info = "<key>CFBundleIdentifier</key><string>${store.INSTALLED}</string>"
         for (app, id) in [("/A.app", store.INSTALLED), ("/B.app", "com.example.made-up"), ("/A.app/Contents/MacOS/In.app", "com.example.made-up"), ("/B.app/Contents/MacOS/In.app", store.INSTALLED)] {
             std.sys.Fs.make_dir_all("$app/Contents/MacOS")?
@@ -176,7 +220,7 @@ test "the installed app gets nothing of the environment but its folder, and no o
 }
 
 test "in a folder that was moved nothing is written, taken away or opened again" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, files.NoNotes } {
         let dir = std.r#test.TempDir.with_prefix("recover")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let path = dir.join("data")?
@@ -191,5 +235,35 @@ test "in a folder that was moved nothing is written, taken away or opened again"
         k.end()
         assert [e.name.clone() for e in std.sys.Fs.list("$path/recovery")?] == ["running", "work.json"]
         assert std.sys.Fs.read_text("$path/recovery/work.json")? == "theirs"
+    }
+}
+
+test "a draft that iCloud hasn't brought is waited for by nobody and written over by nobody, and the next start has it" {
+    let is_away: Shared<std.sync.Mutex<bool>> = Shared.new_mutex<bool>(true)
+    defer Shared.release_mutex<bool>(move is_away)
+    let mine = Work { screen: "text", draft: "Half a message" }
+    provide { files.Fake } {
+        for name in ["work.json", ".work.json.icloud"] {
+            std.sys.Fs.make_dir_all("/keep")?
+            std.sys.write_text("/keep/$name", std.json.encode(mine))?
+            Shared.with_mutex(is_away) { mut a => a = !name.starts_with(".") }
+            provide { files.InCloud("/work.json", is_away) } {
+                let k: Keep = Keep.at("/keep")
+                let back = k.begin(AT, false)
+                assert back.work == Work {} && back.notice.contains("still in iCloud") && !back.notice.contains("/")
+                assert !k.save(Work { draft: "more" }) && std.sys.Fs.read_text("/keep/$name")? == std.json.encode(mine)
+                // It comes while the app is open: what is in it is still not on the screen.
+                if name.starts_with(".") { std.sys.Fs.rename("/keep/$name", "/keep/work.json")? }
+                Shared.with_mutex(is_away) { mut a => a = false }
+                assert !k.save(Work { draft: "more" }) && std.sys.Fs.read_text("/keep/work.json")? == std.json.encode(mine)
+                k.end()
+                let next: Keep = Keep.at("/keep")
+                assert next.begin(AT, false) == Start { work: mine.clone() } && next.save(Work { draft: "more" })
+                // Nor is any other file written over that is away.
+                Shared.with_mutex(is_away) { mut a => a = true }
+                assert !next.save(Work { draft: "yet more" })
+            }
+            std.sys.Fs.remove_tree("/keep")?
+        }
     }
 }

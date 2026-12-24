@@ -9,7 +9,7 @@ const WORKERS: u64 = 12
 /// The lane of all that the app shows of the boards, so that nothing is taken back before it was shown.
 const NOTICES: str = "notifications"
 
-pub enum Work { Errands(Vec<Errand>), Letter(Message), Show(data.Wish), SetUp { change: str, what: data.AppCommand, grafana: str, repos: Vec<str> }, Read { what: data.Read, wants: Needed } }
+pub enum Work { Errands(Vec<Errand>), Letter(Message), Show(data.Wish), SetUp { change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses_rex: bool }, Read { what: data.Read, wants: Needed } }
 /// Of one lane there is never more than one job at work. Only the threads that are settled together have more than one.
 pub struct Job { lanes: Vec<str>, work: Work }
 pub struct Todo { jobs: Vec<Job> = [], busy: Vec<str> = [] }
@@ -37,10 +37,10 @@ pub layer InWorks(todo: Shared<std.sync.Mutex<Todo>>, bell: std.sync.Sink<bool>)
     fn after(errands: Vec<Errand>) { hand_out(todo, bell, lanes(errands)) }
     fn send(messages: Vec<Message>) { hand_out(todo, bell, [Job { lanes: [data.thread_key(messages[i].to.thread_id)], work: .Letter(messages[i].clone()) } for i in 0..messages.len()]) }
     fn show(wish: data.Wish) { hand_out(todo, bell, [Job { lanes: [NOTICES], work: .Show(wish.clone()) }]) }
-    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>) {
+    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses_rex: bool) {
         // A new sign-in doesn't wait for the one before: it ends that.
         let lane: str = if what is .SignIn { "sign-in $change" } else { lane_of(.App(what.clone())) }
-        hand_out(todo, bell, [Job { lanes: [lane], work: .SetUp { change: change.clone(), what: what.clone(), grafana: grafana.clone(), repos: repos.clone() } }])
+        hand_out(todo, bell, [Job { lanes: [lane], work: .SetUp { change: change.clone(), what: what.clone(), grafana: grafana.clone(), repos: repos.clone(), uses_rex } }])
     }
     fn read(what: data.Read, wants: Needed) { hand_out(todo, bell, [Job { lanes: ["${if what is .Chat { .. } { CHATS } else { READS }}${std.json.encode<data.Read>(what)}"], work: .Read { what: what.clone(), wants: wants.clone() } }]) }
 }
@@ -71,7 +71,7 @@ fn lanes(errands: Vec<Errand>) -> Vec<Job> {
 priv fn lane_of(command: data.Command) -> str {
     match command {
         .Agent(what) => match what {
-            .Send { thread, .. } | .Unsend { thread, .. } | .Push { thread, .. } | .Answer { thread, .. } | .Stop { thread } | .Show { thread } | .SetModel { thread, .. } | .Rename { thread, .. } | .Import { thread, .. } => data.thread_key(thread)
+            .Send { thread, .. } | .Unsend { thread, .. } | .Push { thread, .. } | .Answer { thread, .. } | .Stop { thread } | .Show { thread } | .LookAgain { thread } | .SetModel { thread, .. } | .Rename { thread, .. } | .Import { thread, .. } => data.thread_key(thread)
             .Start { card, .. } | .Settle { card, .. } | .Detach { card } | .ResetLoop { card } => card.text()
             .QuickTask { board, .. } => board.text()
         }
@@ -92,10 +92,11 @@ priv fn lane_of(command: data.Command) -> str {
             .SignIn => "sign-in"
             // They wait for no sign-in: the one ends it.
             .EndSignIn => "end sign-in"
-            .Recheck => "recheck"
+            .Recheck { .. } => "recheck"
             .FindSetting { .. } => "find"
             .SetSecret { name, .. } => "secret $name"
             .ConnectT3 => "secret ${data.T3_TOKEN}"
+            .ConfirmGrafana { .. } => "secret ${data.GRAFANA_TOKEN}"
             .Set { .. } | .AddRepo { .. } => "settings"
             .RexHook { cli, .. } => "hook ${std.json.encode<data.RexCli>(cli)}"
             .Tools { cli, .. } => "tools ${std.json.encode<data.RexCli>(cli)}"
@@ -174,7 +175,7 @@ priv fn do_job(work: Work, homes: Homes) needs { Reach, outside.Grafana, outside
         }
         .Letter(m) => Posts.went(m.id, sent_to(m))
         .Show(wish) => show(wish)
-        .SetUp { change, what, grafana, repos } => SettingUp.set_up(change, what, grafana, repos)
+        .SetUp { change, what, grafana, repos, uses_rex } => SettingUp.set_up(change, what, grafana, repos, uses_rex)
         .Read { what, wants } => Lates.read(what, wants, match (try read_far(what, wants, homes)) { .Ok(page) => .Ok(page), .Err(why) => .Err(refusal(why)) })
     }
 }

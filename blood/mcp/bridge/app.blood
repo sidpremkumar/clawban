@@ -24,6 +24,9 @@ struct App { finder: Finder, patience: Patience, known: Option<Server> = .None }
 
 const REJECTED: str = "Clawban returned HTTP 401: Scoped Clawban token was rejected; refusing fallback to mcp.json."
 
+/// Asked for as often as `Patience.tokens` says, and then no more.
+const PENDING: str = "Clawban has no card or seat with this agent on it. Nothing was done. If you just started, try again in a minute. If it says so again, stop: you were taken off."
+
 /// The server does what it was asked also when nobody waits for its answer any more.
 const TAKES_LONG: str = "Clawban hasn't finished this yet, and goes on with it. This isn't its result, which won't be sent. Don't ask for the same again: it could be done twice. Do something else, then look whether it is done: clawban_board_status, clawban_get_board and clawban_read_agent show it. If it still isn't after a few minutes, tell the user."
 /// A question to a captain or a mission's mate waits for what they say, and no board shows that.
@@ -94,7 +97,7 @@ priv fn App.look(a: App) -> Option<Server> needs { World } fails { Trouble } {
     match a.tried(address, "/health", .None, a.patience.health) {
         .Said { status: 200, .. } => .Some(address)
         .Said { status: 401, .. } if a.finder.is_scoped() => fail no(REJECTED)
-        .Said { status: 503, .. } if a.finder.is_scoped() => fail no("Clawban returned HTTP 503: Scoped agent token stayed pending after bounded retry.")
+        .Said { status: 503, .. } if a.finder.is_scoped() => fail no(PENDING)
         _ => .None
     }
 }

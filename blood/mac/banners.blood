@@ -10,7 +10,7 @@ fn uses_of(board: data.Board) -> Uses {
     Uses { t3, rex, is_first: !t3 && !rex && board.linear is .None && board.name == data.FIRST_BOARD }
 }
 
-@derive(Copy, Eq) enum BannerDo { OpenRex, EnableRex, Dismiss, OpenOlder, CloseOlder, CloseLanding }
+@derive(Copy, Eq) enum BannerDo { OpenRex, EnableRex, Dismiss, OpenOlder, CloseOlder, StartNormally, CloseLanding }
 
 @derive(Eq) struct Banner {
     id: str, says: str, icon: str, tone: kit.Tone = .Amber
@@ -76,6 +76,12 @@ fn Window.heed_banner(mut w: Window, does: BannerDo) -> str {
             w.landed = .None
             ""
         }
+        // Until the next engine says how it was started.
+        .StartNormally => {
+            w.quiet = ""
+            w.orders.push(.StartNormally)
+            ""
+        }
         .Dismiss => {
             w.left.value.dismissed.value.rex_banner = true
             w.rests += 1
@@ -101,6 +107,12 @@ fn older_line(page: data.BeforePage) -> Option<Banner> {
         id: "older", says: "From the older Clawban ${std.text.join(parts, ", ")} $verb for you in Settings (⌘,). Nothing of it goes out by itself.", icon: "clock.arrow.circlepath", tone: .Accent
         button: "Look…", does: .OpenOlder, closes: .Some(.CloseOlder)
     })
+}
+
+/// Over every board and the Bridge while the engine is quiet. Nothing but its button ends that.
+fn quiet_line(why: str) -> Option<Banner> {
+    if why.is_empty() { return .None }
+    .Some(Banner { id: "quiet", says: why.clone(), icon: "moon.zzz.fill", button: "Start Normally", does: .StartNormally })
 }
 
 fn draw_banner(b: Banner, t: kit.Theme, mut v: ui.View<Msg>) {

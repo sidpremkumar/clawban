@@ -20,13 +20,14 @@ priv fn tour_at() -> ui.Id { ui.key("mac").child("touring") }
 /// After each message: opens it the first time, once nothing else is open.
 fn Window.greet(mut w: Window) {
     let .Some((page, _)) = w.prefs.page else { return }
-    if !w.tour.greets || !w.is_open || w.prefs.is_open() || w.finds.is_open() || w.making.is_open() { return }
+    if !w.tour.greets || !w.is_open || w.is_own() || w.is_asked() { return }
     w.tour.greets = false
     if screens.tour.greets(page.settings.app.value.tour_seen, false) { w.tour.to = true }
 }
 
+/// Under a screen's own sheet it doesn't open.
 fn Mac.open_tour(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
-    if !std.mem.replace(mut a.window.tour.to, false) || a.window.tour.is_open() { return }
+    if !std.mem.replace(mut a.window.tour.to, false) || a.window.tour.is_open() || a.window.is_asked() { return }
     a.window.tour.greets = false
     let one = screens.tour.Tour.new(tour_at().child("tour").child("sheet"), a.new_setup(tour_at().child("setup")))
     one.bars = a.system.bars

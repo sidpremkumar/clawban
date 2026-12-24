@@ -36,8 +36,8 @@ fn Finds.set_bars(mut f: Finds, bars: kit.Bars) {
 
 priv fn finds_at() -> ui.Id { ui.key("mac").child("finds") }
 
-/// Opens the search, or closes the one that is open. Under another sheet it does nothing. Settings and Getting Started were told to close by
-/// now, and are gone at the end of this message.
+/// Opens the search, or closes the one that is open. Under another sheet it does nothing. Settings, a board's settings
+/// and Getting Started were told to close by now, and are gone at the end of this message.
 fn Mac.find_agent(mut a: Mac, mut cmds: ui.Cmds<Msg>, words: str = "") {
     if !a.window.finds.search.is_empty() { return a.window.ends_finds() }
     if a.window.making.is_open() || a.window.finds.is_open() || a.window.is_asked() { return }
@@ -46,10 +46,17 @@ fn Mac.find_agent(mut a: Mac, mut cmds: ui.Cmds<Msg>, words: str = "") {
 }
 
 /// Whether a sheet of the window's own is open. They make way for each other.
-fn Window.is_own(w: Window) -> bool { w.has_setup() || w.making.is_open() || w.finds.is_open() }
+fn Window.is_own(w: Window) -> bool { w.has_setup() || w.board_prefs.is_open() || w.making.is_open() || w.finds.is_open() }
+/// How many of them are drawn. Settings show alone, and a board's settings lie under the others, with its worktrees over them.
+fn Window.own_sheets(w: Window) -> u64 {
+    if w.prefs.is_open() { return 1 }
+    let above: u64 = if w.tour.is_open() || w.finds.is_open() || w.making.is_open() { 1 } else { 0 }
+    if !w.board_prefs.is_open() { return above }
+    above + (if w.board_prefs.shows_sweep() { 2 } else { 1 })
+}
 /// Whether a screen's own sheet lay over the window, whichever that is: it stands alone. Settings close before a command from the menu bar, so
 /// they are left out as they were in that layout.
-fn Window.is_asked(w: Window) -> bool { w.sheets > (if w.has_own { 1 } else { 0 }) }
+fn Window.is_asked(w: Window) -> bool { w.sheets > w.own }
 
 /// What was pasted where nothing takes it. Only the whole of a pull request's link, or an issue's link or name, is looked for.
 fn Window.pastes(mut w: Window, text: str) {
@@ -64,12 +71,19 @@ priv fn has_link(card: data.CardRow, link: str) -> bool {
     card.issue.is_some() && card.issue == data.issue_named(link)
 }
 
-/// Goes to the one card with an agent that has what was pasted.
+/// Goes to the one agent that has what was pasted, in its own app when Settings say so, or opens the search with it. Not under or over a sheet that opened meanwhile.
 priv fn Window.found_pasted(mut w: Window, words: str, cards: [data.CardRow]) {
     if w.finds.pasted != .Some(words.clone()) { return }
     w.finds.pasted = .None
+    if w.is_own() || w.is_asked() { return }
     let has: Vec<data.CardRow> = [card.clone() for card in cards if has_link(card, words)]
-    if has.len() == 1 { w.goes_to(if has[0].can_chat { .Chat(has[0].id) } else { .Card(has[0].id) }) } else { w.finds.opens = .Some(words.clone()) }
+    if has.len() != 1 {
+        w.finds.opens = .Some(words.clone())
+        return
+    }
+    let one = has[0]
+    let in_app = w.prefs.page is .Some((page, _)) && page.settings.links.value.sessions is .AgentApp
+    if in_app && sidebar.has_app(one) && one.thread is .Some(thread) { w.brings_up(one.id, thread, one.finished_at.is_some()) } else { w.goes_to(if one.can_chat && !in_app { .Chat(one.id) } else { .Card(one.id) }) }
 }
 
 /// Opens the import for the board on show, in place of the search, or says why it can't. New Session waits under it with every word,
@@ -114,17 +128,23 @@ fn Mac.on_finds(mut a: Mac, it: FindsIn, mut cmds: ui.Cmds<Msg>) {
     }
 }
 
-/// Does what the two gave out. Whatever the app can't do yet is named, and the search stays open for it.
+/// Does what the two gave out.
 fn Mac.heed_finds(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
-    let (later, ends) = ("", false)
+    let ends = false
     let (found, brought): (Vec<screens.search.Out>, Vec<screens.imports.Out>) = ([], [])
     for s in mut a.window.finds.search { found = std.mem.replace(mut s.outs, []) }
     for s in mut a.window.finds.import { brought = std.mem.replace(mut s.outs, []) }
     for out in found {
         match out {
-            .Show(.App { .. }) => later = "Opening the agent's app"
-            // Its link comes from outside, so it isn't opened as it is.
-            .Show(.Thread { .. }) => later = "Opening a thread in its app"
+            .Show(.App { card, .. }) => {
+                a.window.show_app(card)
+                ends = true
+            }
+            // Its link comes from outside, so it isn't opened as it is: the engine says where the thread is.
+            .Show(.Thread { thread, .. }) => {
+                a.window.show_thread(thread)
+                ends = true
+            }
             .Show(place) => {
                 a.window.goes_to(place)
                 ends = true
@@ -144,9 +164,8 @@ fn Mac.heed_finds(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
             .Close => ends = true
         }
     }
-    if later != "" { a.not_yet(later, mut cmds) }
     if ends { a.window.ends_finds() }
-    if std.mem.replace(mut a.window.finds.opens, .None) is .Some(words) && !a.window.has_setup() { a.find_agent(mut cmds, words) }
+    if std.mem.replace(mut a.window.finds.opens, .None) is .Some(words) { a.find_agent(mut cmds, words) }
 }
 
 priv fn Window.goes_to(mut w: Window, place: screens.search.Place) {

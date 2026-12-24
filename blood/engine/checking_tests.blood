@@ -21,7 +21,7 @@ layer KeyRings(ring: Shared<std.sync.Mutex<KeyRing>>, signing_in: Shared<std.syn
     }
     fn sign_in() -> outside.SignedIn fails { outside.Failed } {
         let commands: Vec<data.AppCommand> = Shared.with_mutex(ring) { mut d => std.mem.replace(mut d.meanwhile, []) }
-        for what in commands { let _ = provide { KeyRings(ring, signing_in) } { set_up(what, GRAFANA, [], signing_in)? } }
+        for what in commands { let _ = provide { KeyRings(ring, signing_in) } { set_up(what, GRAFANA, [], true, signing_in)? } }
         told_ring(ring, "sign in")?
         outside.SignedIn { keep: outside.Secret.new(KEY), name: "Ada" }
     }
@@ -77,13 +77,13 @@ priv fn holding(name: str, key: str) -> Map<str, str> {
 }
 
 /// Does them one after the other with a ring, and gives what each came to and the ring after them.
-priv fn at_ring(whats: Vec<data.AppCommand>, move ring: KeyRing, grafana: str = GRAFANA) -> (Vec<Result<SetUp, outside.Failed>>, KeyRing) {
+priv fn at_ring(whats: Vec<data.AppCommand>, move ring: KeyRing, grafana: str = GRAFANA, uses_rex: bool = true) -> (Vec<Result<SetUp, outside.Failed>>, KeyRing) {
     let state: Shared<std.sync.Mutex<KeyRing>> = Shared.new_mutex<KeyRing>(move ring)
     defer Shared.release_mutex<KeyRing>(move state)
     let signing_in: Shared<std.sync.Mutex<SignIns>> = Shared.new_mutex<SignIns>(SignIns {})
     defer Shared.release_mutex<SignIns>(move signing_in)
     let came: Vec<Result<SetUp, outside.Failed>> = []
-    provide { KeyRings(state, signing_in) } { for what in whats { came.push(try set_up(what, grafana, ["/w/atlas"], signing_in)) } }
+    provide { KeyRings(state, signing_in) } { for what in whats { came.push(try set_up(what, grafana, ["/w/atlas"], uses_rex, signing_in)) } }
     (came, Shared.with_mutex(state) { mut d => std.mem.replace(mut d, KeyRing {}) })
 }
 
@@ -169,20 +169,30 @@ test "with two sign-ins only the later one is kept, and giving up without one do
 }
 
 test "looking again asks every service, and T3 Code is asked once it is connected" {
-    let (came, ring) = at_ring([.Recheck, .ConnectT3], KeyRing {})
+    let (came, ring) = at_ring([.Recheck {}, .ConnectT3], KeyRing {})
     assert ring.asked == ["look at what Rex needs", "look \"t3\"", "look \"linear\"", "look \"grafana\"", "repo /w/atlas", "connect", "look \"t3\""]
     assert if came[0] is .Ok(done) { done.services.len() == 4 && done.services.any({ row => row.service == .Rex && row.state is .Works }) && done.needs.len() == 1 && done.clove.lookup("/w/atlas") == .Some(true) && done.ready.clone().map({ move all => all.len() }) == .Some(SECRETS.len() + 1) } else { false }
     let cases: Vec<(Vec<data.Runtime>, bool)> = [([data.Runtime.T3, .Rex], false), ([.Rex], true), ([.T3], false), ([], false)]
     for (here, only) in cases {
-        let (came, _) = at_ring([.Recheck], KeyRing { here: here.clone() })
+        let (came, _) = at_ring([.Recheck {}], KeyRing { here: here.clone() })
         assert if came[0] is .Ok(done) { done.only_rex == .Some(only) && done.ready.clone().and_then({ move all => all.lookup(data.T3_APP) }) == .Some(here.contains(.T3)) } else { false }
     }
     let (refused, ring) = at_ring([.ConnectT3], KeyRing { fails: unwell(.NotReady) })
     assert fault_of(refused[0]) == .Some(.NotReady) && ring.asked == ["connect"]
 }
 
+test "the look that the app makes by itself starts nothing that only Settings shows, and no Rex that is off" {
+    for (uses_rex, those) in [(true, "t3 rex linear grafana"), (false, "t3 linear grafana")] {
+        let asked: Vec<str> = ["look \"$one\"" for one in those.split(" ")]
+        let (came, ring) = at_ring([.Recheck { by_itself: .Some(true) }], KeyRing { here: [.Rex] }, GRAFANA, uses_rex)
+        let .Ok(done) = came[0] else { assert false; return }
+        assert ring.asked == asked && done.services.len() == asked.len() && done.only_rex == .Some(true) && done.ready.is_some()
+        assert done.needs.is_empty() && done.hooks.is_empty() && done.tools.is_empty() && done.clove.len() == 0
+    }
+}
+
 test "how the command lines stand is looked at again, and after a change that one alone" {
-    let (came, ring) = at_ring([.Recheck, .Tools { cli: .Codex, on: true }], KeyRing {})
+    let (came, ring) = at_ring([.Recheck {}, .Tools { cli: .Codex, on: true }], KeyRing {})
     let .Ok(all) = came[0] else { assert false; return }
     let .Ok(one) = came[1] else { assert false; return }
     assert all.hooks.map({ row => row.state }) == [.Some(.Missing), .Some(.Missing), .None] && all.hooks[2].trouble == .Some("Not JSON.")
@@ -204,17 +214,34 @@ test "a Grafana token is only ever beside the address it was entered for, wherev
     assert ring.secrets.lookup(data.GRAFANA_TOKEN).is_none() && ring.secrets.lookup(data.GRAFANA_ADDRESS) == .Some(NOWHERE)
 }
 
-test "a token from before belongs to the address that is saved at the first start, and later starts note nothing" {
-    let cases: Vec<(Map<str, str>, str, str)> = [(holding(data.GRAFANA_TOKEN, KEY), GRAFANA, GRAFANA), (holding(data.GRAFANA_TOKEN, KEY), "", NOWHERE), (Map.new(), GRAFANA, NOWHERE)]
-    for (secrets, saved, noted) in cases {
-        let state: Shared<std.sync.Mutex<KeyRing>> = Shared.new_mutex<KeyRing>(KeyRing { secrets: secrets.clone() })
-        defer Shared.release_mutex<KeyRing>(move state)
-        let signing_in: Shared<std.sync.Mutex<SignIns>> = Shared.new_mutex<SignIns>(SignIns {})
-        defer Shared.release_mutex<SignIns>(move signing_in)
-        provide { KeyRings(state, signing_in) } { for address in [saved.clone(), "https://other.example"] { note_grafana(address)? } }
-        let ring: KeyRing = Shared.with_mutex(state) { mut d => std.mem.replace(mut d, KeyRing {}) }
-        assert ring.secrets.lookup(data.GRAFANA_ADDRESS) == .Some(noted.clone()) && ring.asked == ["keep grafana-address"]
+test "the user's press gives a saved token the address they were shown, and only while that is the saved one" {
+    let other: Map<str, str> = holding(data.GRAFANA_TOKEN, KEY)
+    other.insert(data.GRAFANA_ADDRESS.clone(), "https://old.example")
+    let taken: Map<str, str> = holding(data.GRAFANA_TOKEN, KEY)
+    taken.insert(data.GRAFANA_ADDRESS.clone(), NOWHERE.clone())
+    let same: Map<str, str> = holding(data.GRAFANA_TOKEN, KEY)
+    same.insert(data.GRAFANA_ADDRESS.clone(), "$GRAFANA/")
+    for (secrets, saved, shown, noted, is_kept) in [
+        (holding(data.GRAFANA_TOKEN, KEY), GRAFANA, GRAFANA, GRAFANA, true), (same, GRAFANA, GRAFANA, "$GRAFANA/", false)
+        // Another one is saved by now, none is, or it is no address.
+        (holding(data.GRAFANA_TOKEN, KEY), "https://new.example", GRAFANA, "", false), (holding(data.GRAFANA_TOKEN, KEY), "", GRAFANA, "", false), (holding(data.GRAFANA_TOKEN, KEY), "", "", "", false)
+        (holding(data.GRAFANA_TOKEN, KEY), "ftp://x", "ftp://x", "", false)
+        // It was entered for another one, or there is none.
+        (other, GRAFANA, GRAFANA, "https://old.example", false), (taken, GRAFANA, GRAFANA, NOWHERE, false), (Map.new(), GRAFANA, GRAFANA, "", false)
+    ] {
+        let (came, ring) = at_ring([.ConfirmGrafana { address: shown.clone() }], KeyRing { secrets: secrets.clone() }, saved)
+        assert (ring.secrets.lookup(data.GRAFANA_ADDRESS) ?? "") == noted && ring.asked.contains("keep grafana-address") == is_kept
+        // Only then it goes out, to be tried.
+        assert ring.asked.contains("look \"grafana\"") == came[0].is_ok() && came[0].is_ok() == noted.starts_with(GRAFANA)
+        if came[0] is .Ok(done) { assert done.grafana_for == .Some(noted.clone()) }
     }
+    // A look says that nobody confirmed it, and changes nothing.
+    for by_itself in [Option<bool>.None, .Some(true)] {
+        let (came, ring) = at_ring([.Recheck { by_itself }], KeyRing { secrets: holding(data.GRAFANA_TOKEN, KEY) })
+        assert came[0] is .Ok(done) && done.grafana_for == .Some("") && ring.secrets.lookup(data.GRAFANA_ADDRESS).is_none()
+    }
+    let (full, ring) = at_ring([.ConfirmGrafana { address: GRAFANA }], KeyRing { secrets: holding(data.GRAFANA_TOKEN, KEY), keeps: 0 })
+    assert full[0].is_err() && ring.secrets.lookup(data.GRAFANA_ADDRESS).is_none() && ring.asked.is_empty()
 }
 
 test "a folder stands for the repository it is in" {
@@ -277,7 +304,7 @@ test "only the user gets as far as the workers, a sign-in is given up while it w
     defer std.sync.Channel.release(move denials)
     let log: std.sync.Sink<data.Denial> = denials.sink()
     defer log.release()
-    provide { std.sys.Host, Titles, From(.Some(.App)), outside.CommonCrypto, outside.AppleHashes, std.tasks.PoolTasks, InWorks(works.todo, works.bell), outside.FakeAgents(state), outside.FakeLinear(state), outside.FakeGitHub(state), outside.FakeGrafana(state), Shows(state), Offline, NoFiles, NoPocket, Notes(state), Claude(runs, outside.Ran { status: 0, output: "links", errors: "" }) } {
+    provide { std.sys.Host, files.NoNotes, Titles, From(.Some(.App)), outside.CommonCrypto, outside.AppleHashes, std.tasks.PoolTasks, InWorks(works.todo, works.bell), outside.FakeAgents(state), outside.FakeLinear(state), outside.FakeGitHub(state), outside.FakeGrafana(state), Shows(state), Offline, NoFiles, NoPocket, Notes(state), Claude(runs, outside.Ran { status: 0, output: "links", errors: "" }) } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let redactor: keys.Redactor = keys.Redactor.new()
@@ -298,7 +325,7 @@ test "only the user gets as far as the workers, a sign-in is given up while it w
             let _ = b.ask(listener, app, .Hello { build: "7" })?
             let _ = b.ask(listener, other, .Hello { build: "7" })?
             for by in agents() {
-                for what in [key(data.LINEAR_KEY), .SignIn, .EndSignIn, .Recheck, .ConnectT3, .Tools { cli: .Claude, on: true }, .AddRepo { folder: "/w/atlas" }, .FindSetting { words: "dark" }] {
+                for what in [key(data.LINEAR_KEY), .SignIn, .EndSignIn, .Recheck {}, .Recheck { by_itself: .Some(true) }, .ConnectT3, .ConfirmGrafana { address: GRAFANA }, .Tools { cli: .Claude, on: true }, .AddRepo { folder: "/w/atlas" }, .FindSetting { words: "dark" }] {
                     b.server.sets_up(mut b.hub, 1, data.Ask { change: "a", by, command: .App(what.clone()) }, what)
                     assert said_by(b.told(listener, desk, app)?) == ONLY_THE_USER
                 }

@@ -1,8 +1,8 @@
 /// Where the user goes by a `clawban://` link, and back and forward through where they were.
 namespace mac
 
-/// Where a link leads. A card's page names the board it is on.
-@derive(Copy, Eq) enum Goal { Board(base.Id<base.of.Board>), Card(base.Id<base.of.Card>), Mission }
+/// Where a link leads. The engine says which board a card or a mission is on.
+@derive(Copy, Eq) enum Goal { Board(base.Id<base.of.Board>), Card(base.Id<base.of.Card>), Mission(base.Id<base.of.Mission>) }
 /// What of the panel it opens there. `Turn` is the agent's chat while the agent waits for the user, and else the card's page.
 @derive(Copy, Eq) enum Part { Tab(screens.captain.Tab), Agent(base.Id<base.of.Card>), Turn }
 
@@ -19,6 +19,63 @@ fn read_link(url: str) -> Option<kit.text.AppLink> {
 /// A link that the user pressed. Never for a link that macOS hands over.
 fn Window.press_link(mut w: Window, url: str) { if base.is_web(url) { w.open_web(url) } else { let _ = w.follow(url) } }
 
+/// What says that it opens in the browser or on GitHub does so, whatever the settings say.
+fn Window.in_browser(mut w: Window, url: str) { if base.is_web(url) { w.chats.asks.push(.OpenWeb { url: url.clone() }) } }
+/// A pull request in Linear: in its app if the settings and this Mac have it so.
+fn Window.in_linear(mut w: Window, url: str) { if data.pull_parts(url) is .Some((repo, number)) { w.open_web(data.in_linear(repo, number)) } }
+
+/// An address that the data has, and that the user pressed. Nothing but a web address opens. All of them go through here: where a page
+/// of Linear and a pull request open, the engine says by the settings, a thread's page goes
+/// to T3 Code, and anything else to the browser at once.
+fn Window.open_web(mut w: Window, url: str) {
+    if !base.is_web(url) { return }
+    if base.thread_in(url) is .Some((_, thread)) && base.thread_page(url, thread) == .Some(url.clone()) {
+        w.chats.asks.push(.OpenIn { app: .T3, page: url.clone(), opened: .PageIn { url: url.clone(), is: true }, missing: .PageIn { url: url.clone(), is: false } })
+        return
+    }
+    if !has_choice(url) { w.chats.asks.push(.OpenWeb { url: url.clone() }); return }
+    // A second press while the first one is on its way.
+    if w.leads.any({ one => one.1 == url }) { return }
+    w.count += 1
+    w.leads.push((w.count, url.clone()))
+    w.orders.push(.Fresh { n: w.count, read: .Sources(.Opens { url: url.clone() }) })
+}
+
+/// Whether the settings have a say in it.
+priv fn has_choice(url: str) -> bool {
+    let at = std.url.parse(url) ?? return false
+    data.pull_parts(url).is_some() || at.host is "linear.app" | "www.linear.app" | "linear.review" | "www.linear.review"
+}
+
+/// Takes the engine's word on where a link opens. Without one it opens in the browser, so that a press is never lost.
+fn Window.leads_take(mut w: Window, what: Came) -> bool {
+    if what is .Apart { .. } { w.leads_end() }
+    let .Fresh { n, it } = what else { return false }
+    let i = w.leads.find_index({ one => one.0 == n }) ?? return false
+    let url = w.leads[i].1.clone()
+    w.leads.retain { one => one.0 != n }
+    let apps: Vec<str> = if it is .Ok(held) && held.page is .Own(.Opens(all)) { all.checked(url) } else { [] }
+    w.chats.asks.push(if apps.is_empty() { .OpenWeb { url } } else { .OpenFirst { apps, url } })
+    true
+}
+
+/// Nobody waits for the engine's word any more.
+fn Window.leads_end(mut w: Window) { for (_, url) in std.mem.replace(mut w.leads, []) { w.chats.asks.push(.OpenWeb { url: url.clone() }) } }
+
+/// How long the engine has. It may be reading something slow, and the user waits for a page.
+priv const LEAD_MS: i64 = 1_500
+/// After each message: gives each new link its time.
+fn Window.time_leads(mut w: Window, mut cmds: ui.Cmds<Msg>) {
+    for (n, _) in w.leads { if n > w.leads_timed { cmds.after(std.time.millis(LEAD_MS), .Late { n }) } }
+    w.leads_timed = w.count
+}
+/// The time is over: what is still on its way opens in the browser, and an answer that comes later opens nothing.
+fn Window.lead_late(mut w: Window, n: u64) {
+    let i = w.leads.find_index({ one => one.0 == n }) ?? return
+    w.chats.asks.push(.OpenWeb { url: w.leads[i].1.clone() })
+    w.leads.retain { one => one.0 != n }
+}
+
 /// The thread of a card's agent whose app can be opened, and whether its finished run is news to the user.
 fn Window.app_of(w: Window, card: base.Id<base.of.Card>) -> Option<(base.TextId<base.of.Thread>, bool)> {
     let all: Vec<data.CardRow> = if w.page is .Some((page, _)) { page.cards.clone() } else { [] }
@@ -31,6 +88,9 @@ fn Window.app_of(w: Window, card: base.Id<base.of.Card>) -> Option<(base.TextId<
 /// Brings an agent up in the app it runs in, and then its finished run is seen. One with nowhere to open shows its card.
 fn Window.show_app(mut w: Window, card: base.Id<base.of.Card>) {
     let .Some((thread, is_news)) = w.app_of(card) else { return w.heads(.Some(.Card(card))) }
+    w.brings_up(card, thread, is_news)
+}
+fn Window.brings_up(mut w: Window, card: base.Id<base.of.Card>, thread: base.TextId<base.of.Thread>, is_news: bool) {
     if is_news { w.act(.Card(.MarkRead { card: .Some(card) })) }
     w.show_thread(thread)
 }
@@ -50,15 +110,13 @@ fn Window.opens(mut w: Window, number: u64, what: str, app: Option<str>) {
         return
     }
     if app is .None {
-        w.open_web(what)
+        // Not `open_web`, which would ask for T3 Code again.
+        w.chats.asks.push(.OpenWeb { url: what.clone() })
         w.orders.push(.Answer { number, granted: true })
         return
     }
     w.chats.asks.push(.OpenIn { app: if what == "" { .Rex } else { .T3 }, page: what.clone(), opened: .Opened { number, is: true }, missing: .Opened { number, is: false } })
 }
-
-/// An address that the data has. Nothing but a web address opens.
-fn Window.open_web(mut w: Window, url: str) { if base.is_web(url) { w.chats.asks.push(.OpenWeb { url: url.clone() }) } }
 
 /// Where the user goes from here on, or `.None` for somewhere by hand. Whatever they were on their way to before is over.
 fn Window.heads(mut w: Window, to: Option<Goal>, part: Option<Part> = .None, mission: Option<(base.Id<base.of.Board>, base.Id<base.of.Mission>)> = .None) {
@@ -78,7 +136,7 @@ fn Window.follow(mut w: Window, url: str) -> bool {
     let goal: Option<Goal> = match link.place {
         .Board | .Captain | .Inbox => base.Id.parse<base.of.Board>(link.id).map({ move id => Goal.Board(id) })
         .Card | .AgentChat => base.Id.parse<base.of.Card>(link.id).map({ move id => Goal.Card(id) })
-        .Mission => .Some(.Mission)
+        .Mission => base.Id.parse<base.of.Mission>(link.id).map({ move id => Goal.Mission(id) })
     }
     w.heads(goal, match link.place { .Captain => .Some(.Tab(.Chat)), .Inbox => .Some(.Tab(.Inbox)), .AgentChat => if goal is .Some(.Card(id)) { .Some(.Agent(id)) } else { .None }, _ => .None })
     goal is .Some(_)
@@ -101,14 +159,17 @@ fn Window.leads_to(mut w: Window, page: data.CardPage) {
     w.card.next = .Some(page.card.id)
 }
 
+/// The board of a mission that a link leads to. Its panel opens there, and the mission in it once the board's missions are here.
+fn Window.leads_on(mut w: Window, read: data.Read, board: base.Id<base.of.Board>) {
+    if read is .Mission(id) && w.goal == .Some(.Mission(id)) { w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, id))) }
+}
+/// The word about a link to what isn't there.
+fn gone_place() -> kit.Toast { kit.Toast { mood: .Info, title: "That is gone.", key: "link" } }
+
 /// After each message. Goes where a link leads once that is known, and stays where it is when that is gone, with a word about it. Then the
 /// place on show is the one that Back comes back to.
 fn Window.arrive(mut w: Window) -> Option<kit.Toast> {
     let says: Option<kit.Toast> = .None
-    if w.goal is .Some(.Mission) {
-        w.goal = .None
-        says = .Some(kit.Toast { mood: .Info, title: "Opening a mission isn't in this version yet.", key: "later" })
-    }
     // One that is here isn't read again for it.
     if w.goal is .Some(.Card(id)) && w.card.known.find({ it => it.0.card.id == id }) is .Some((page, _)) { w.leads_to(page) }
     // Before the first page nobody knows which boards there are.
@@ -121,7 +182,7 @@ fn Window.arrive(mut w: Window) -> Option<kit.Toast> {
             if std.mem.replace(mut w.card.next, .None) is .Some(card) { w.open_card(card) }
         } else {
             w.heads(.None)
-            says = .Some(kit.Toast { mood: .Info, title: "That is gone.", key: "link" })
+            says = .Some(gone_place())
         }
     }
     w.leaves_landing()

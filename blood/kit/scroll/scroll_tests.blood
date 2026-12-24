@@ -4,7 +4,7 @@ namespace kit
 priv enum M { S { what: ScrollIn }, Pressed { row: u64 }, Aside { what: ScrollIn } }
 
 /// A list of buttons, some taller than guessed, inside one that goes across.
-priv struct Lists { down: Scroll, aside: Scroll, tall: f32, pressed: u64, timers: Vec<M>, look: ScrollLook = ScrollLook {}, clicks: Vec<str> = [] }
+priv struct Lists { down: Scroll, aside: Scroll, tall: f32, pressed: u64, timers: Vec<M>, look: ScrollLook = ScrollLook {}, clicks: Vec<str> = [], bars: Bars = .WhenScrolling }
 
 priv const HIGH: f32 = 400.0
 
@@ -14,6 +14,7 @@ priv fn lists(rows: u64) -> Lists {
 
 priv fn view(a: Lists, mut v: ui.View<M>) {
     let t = Theme.new(.Dark)
+    t.bars = a.bars
     scroll(mut v, "aside", "Columns", a.aside, a.look, t, { what => .Aside { what } }) { mut v, i =>
         v.col_ix(i, ui.Box { w: pt(300.0), h: .Fill }) { mut v =>
             if i == 0 {
@@ -181,6 +182,15 @@ test "a bar shows as the Mac's setting says" {
     assert !s.bar_shows(.WhenScrolling)
     let short = Scroll.new([10.0, 10.0])
     assert !short.bar_shows(.Always) && !short.can_move()
+}
+
+test "every list follows the theme's bars, also one whose look says nothing of them" {
+    let (a, w) = opened(100)
+    for (bars, shows) in [(Bars.WhenScrolling, false), (.Always, true), (.WhenScrolling, false)] {
+        a.bars = bars
+        settle(mut a, mut w)
+        for list in [across_id(), down_id()] { assert w.rect_of(list.child("bar").child("track")).is_some() == shows }
+    }
 }
 
 test "one timer of each kind waits, however many events there are" {

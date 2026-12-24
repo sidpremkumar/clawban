@@ -87,6 +87,7 @@ pub fn Owner.send_ended(mut o: Owner, turn: u64) { o.holds.retain({ h => h.turn 
 
 /// The messages that waited for a thread which is free now, one for each.
 pub fn Owner.next_sends(mut o: Owner, at: base.Moment) -> Vec<Errand> {
+    if o.is_quiet { return [] }
     o.holds.retain({ h => h.until.ms > at.ms })
     let waiting: Vec<Errand> = []
     std.mem.swap(mut waiting, mut o.waiting)
@@ -147,6 +148,7 @@ fn found_of(all: Vec<crew.Found>, thread: base.TextId<base.of.Thread>) -> crew.F
 }
 
 fn Owner.grant(mut o: Owner, wish: Wish, at: base.Moment) -> Granted needs { Rules, Saves } {
+    if o.hushed() is .Some(why) { return .Not(failed(.Refused, why.why)) }
     match wish {
         .Prompt(who) => {
             o.seen.at = at

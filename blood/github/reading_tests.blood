@@ -355,7 +355,7 @@ test "labels and reviewers to choose from, also in a dry run" {
     defer Desk.close(move d)
     let mac = Shared.new_mutex<outside.System>(outside.System {})
     defer Shared.release_mutex<outside.System>(move mac)
-    provide { Desks, outside.FakeSystem(mac) } { provide { Hub(d.wire) } { provide { outside.DryRun } { provide { Gh(d.held) } {
+    provide { Desks, outside.FakeSystem(mac) } { provide { Hub(d.wire) } { provide { outside.DryRun(.Dry) } { provide { Gh(d.held) } {
         let found = outside.GitHub.names(labels)?
         assert [n.name.clone() for n in found] == ["ai", "Bug", "enhancement"] && found[1] == data.Named { id: "Bug", name: "Bug", color: .Some("#d73a4a"), more: "Broken" }
         assert d.runs()[0].args == ["label", "list", "--json", "name,color,description", "--limit", "500"] && d.runs()[0].folder == .Some("/app") && d.runs()[0].timeout_ms == 20_000

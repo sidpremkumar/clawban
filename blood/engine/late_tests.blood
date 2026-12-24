@@ -102,7 +102,7 @@ priv const BOARDS: str = "nothing outside"
 priv fn heard_in(command: data.Command) -> str {
     match command {
         .Agent(what) => match what {
-            .Start { .. } | .QuickTask { .. } | .Send { .. } | .Unsend { .. } | .Push { .. } | .Answer { .. } | .Stop { .. } | .Show { .. } | .SetModel { .. } | .Rename { .. } | .Settle { .. } | .Detach { .. } => ""
+            .Start { .. } | .QuickTask { .. } | .Send { .. } | .Unsend { .. } | .Push { .. } | .Answer { .. } | .Stop { .. } | .Show { .. } | .SetModel { .. } | .Rename { .. } | .Settle { .. } | .Detach { .. } | .LookAgain { .. } => ""
             .Import { .. } => "the answer, as it is only read, before anything is saved"
             .ResetLoop { .. } => BOARDS
         }
@@ -115,7 +115,7 @@ priv fn heard_in(command: data.Command) -> str {
         }
         .Canvas(what) => match what { .Draw { .. } => "", .Publish { .. } | .Favorite { .. } | .Delete { .. } | .ForMission { .. } | .Link { .. } | .Unlink { .. } => BOARDS }
         .App(what) => match what {
-            .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck | .ConnectT3 | .AddRepo { .. } | .FindSetting { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } => ""
+            .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .AddRepo { .. } | .FindSetting { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } => ""
             .Set { .. } => "the answer, which comes after the save"
             .Look { .. } | .Open { .. } | .Reread { .. } => "the window itself"
         }
@@ -143,13 +143,13 @@ fn one_of_each() -> Vec<data.Command> {
     let (thread, how): (base.TextId<base.of.Thread>, data.Start) = (thread_id("t"), data.Start {})
     [
         .Agent(.Start { card: FIRST, how: how.clone() }), .Agent(.QuickTask { board: HOME, column: .None, ticket: .None, hands_off: false, how: how.clone() }), .Agent(.Send { thread: thread.clone(), text: "t", deliver: .Steer })
-        .Agent(.Unsend { thread: thread.clone(), message: "m" }), .Agent(.Push { thread: thread.clone(), message: "m", deliver: .Steer }), .Agent(.Answer { thread: thread.clone(), request: "r", picked: [], text: .None }), .Agent(.Stop { thread: thread.clone() }), .Agent(.Show { thread: thread.clone() })
+        .Agent(.LookAgain { thread: thread.clone() }), .Agent(.Unsend { thread: thread.clone(), message: "m" }), .Agent(.Push { thread: thread.clone(), message: "m", deliver: .Steer }), .Agent(.Answer { thread: thread.clone(), request: "r", picked: [], text: .None }), .Agent(.Stop { thread: thread.clone() }), .Agent(.Show { thread: thread.clone() })
         .Agent(.SetModel { thread: thread.clone(), model: data.T3Model { model: "m", provider: "p" } }), .Agent(.Rename { thread: thread.clone(), title: .None }), .Agent(.Settle { card: FIRST, settled: true, remove_worktree: true }), .Agent(.Detach { card: FIRST })
         .Agent(.Import { board: HOME, thread: thread.clone(), card: .None, column: .None, ticket: .None, hands_off: true }), .Agent(.ResetLoop { card: FIRST })
         .Crew(.Start { board: HOME, seat: .Captain, how: how.clone() }), .Crew(.Replace { board: HOME, seat: .Captain }), .Crew(.Tell { board: HOME, seat: .Captain, card: .None, text: "t", notes: [] }), .Crew(.Settle { board: HOME, seat: .Captain, settled: true })
         .Crew(.NotifyUser { board: .None, card: .None, mission: .None, title: "", text: "t", action: .None }), .Crew(.Seat { board: HOME, seat: .Captain, thread: .None }), .Crew(.SendAgain { board: HOME }), .Crew(.SendInbox { board: HOME }), .Crew(.AskForCanvas { board: HOME }), wants_chat("", OF_SEVEN).command
         .Canvas(.Draw { board: HOME, canvas: base.TextId<base.of.Canvas> { text: "c" }, path: .None, width: 1, scale: 1, pull: .None }), .Pull(.Act { pull: PULL, act: .Comment { text: "t" } }), .Pull(.Unwatch { board: HOME, pull: PULL, thread: .None })
-        .App(.SignIn), .App(.EndSignIn), .App(.Recheck), .App(.ConnectT3), .App(.SetSecret { name: "n", value: .None }), .App(.AddRepo { folder: "/w" }), .App(.FindSetting { words: "dark" }), .App(.Tools { cli: .Claude, on: true }), .App(.RexHook { cli: .Claude, on: true })
+        .App(.SignIn), .App(.EndSignIn), .App(.Recheck {}), .App(.ConnectT3), .App(.ConfirmGrafana { address: "a" }), .App(.SetSecret { name: "n", value: .None }), .App(.AddRepo { folder: "/w" }), .App(.FindSetting { words: "dark" }), .App(.Tools { cli: .Claude, on: true }), .App(.RexHook { cli: .Claude, on: true })
         .App(.Clove { folder: "/w", on: true }), .App(.Set { key: "k", value: "1" }), .App(.Look { at: .None }), .App(.Open { at: .Board(HOME) }), .Card(.MoveIssue { issue: base.TextId<base.of.LinearIssue> { text: "i" }, role: .Done, column: "Done" })
         .Card(.Delete { card: FIRST }), .Card(.CreateTicket { card: FIRST }), .Board(.Sweep { board: HOME, picks: [] }), .Board(.Sync { board: HOME }), .Board(.LabelPulls { board: HOME }), .Board(.Complete { board: HOME, done: true })
         .Board(.Edit { board: HOME, edits: [.IconFrom { path: "https://example.com/a.png" }] }), .Board(.Edit { board: HOME, edits: [.Name("n")] })

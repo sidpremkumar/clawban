@@ -12,7 +12,7 @@ fn a_week_before(at: base.Moment) -> std.time.Timestamp { std.time.Timestamp { n
 
 /// Takes away each copy that has been marked [[UNSENT]] for a week, that nothing names and that is from after `since`. It runs beside the
 /// engine, which never waits for it: [[attached]] takes none that is as old. One that can't be removed stays, and nobody is told.
-pub fn clear_unsent(home: str, at: base.Moment, is_dry_run: bool, since: Option<base.Moment> = .None) needs { Keeper, std.sys.Fs } {
+pub fn clear_unsent(home: str, at: base.Moment, is_dry_run: bool, since: Option<base.Moment> = .None) needs { Keeper, std.sys.Fs, files.Notes } {
     if is_dry_run { return }
     let .Ok(kept) = (try Keeper.folder(home, .Attachments)) else { return }
     let .Ok(all) = (try kept.unlinked()) else { return }
@@ -67,7 +67,7 @@ priv fn clear(all: files.Folder, name: str, file: str, before: std.time.Timestam
 
 /// All that could name a copy: the boards with the messages that wait to go out, and what the user wrote in the chats and didn't send.
 /// None when one of them can't be read whole.
-priv fn naming(home: str) -> Option<Vec<str>> needs { Keeper, std.sys.Fs } {
+priv fn naming(home: str) -> Option<Vec<str>> needs { Keeper, std.sys.Fs, files.Notes } {
     let .Ok(top) = (try Keeper.folder(home, .Data)) else { return .None }
     let boards: str = read_whole(top, "workspace.json")?
     if boards.is_empty() { return .None }
@@ -78,16 +78,21 @@ priv fn naming(home: str) -> Option<Vec<str>> needs { Keeper, std.sys.Fs } {
     if is_there {
         let work: files.Folder = files.Folder.open(path) catch { files.Failed { .. } => return .None }
         let plain: files.Folder = work.unlinked() catch { files.Failed { .. } => return .None }
-        // What couldn't be read when the app opened was put aside under the second name.
-        if read_whole(plain, "work-broken.json")? != "" { return .None }
         out.push(read_whole(plain, "work.json")?)
+        // What couldn't be read when the app opened was put aside under such a name, or only iCloud has it: nobody knows what it names.
+        let all: Vec<std.sys.DirEntry> = std.sys.Fs.list(path) catch { std.sys.IoError { .. } => return .None }
+        if all.any({ e => e.name.contains("work-broken") }) { return .None }
     }
     .Some(out)
 }
 
-/// Empty when there is no such file, and none when it isn't whole.
-priv fn read_whole(folder: files.Folder, name: str) -> Option<str> needs { std.sys.Fs } {
-    let found: Option<Vec<u8>> = folder.load(name, MOST_NAMING) catch { files.Failed { .. } => return .None }
+/// Whether iCloud has the file at `path` and left another one for it here, so that it only looks as if there were none. For whoever would put
+/// a new one in its place.
+fn has_stand_in(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.lstat("${std.path.parent(path) ?? ""}/.${std.path.file_name(path) ?? ""}.icloud")).is_ok() }
+
+/// Empty when there is no such file, and none when it isn't whole or only iCloud has it.
+priv fn read_whole(folder: files.Folder, name: str) -> Option<str> needs { std.sys.Fs, files.Notes } {
+    let found: Option<Vec<u8>> = folder.load_here(name, MOST_NAMING) catch { files.Failed { .. } => return .None }
     let .Some(bytes) = found else { return .Some("") }
     let text: str = std.text.from_utf8_lossy(bytes)
     if (try std.json.Value.parse(text)) is .Ok(_) { .Some(text) } else { .None }

@@ -32,7 +32,7 @@ priv fn Rig.asks_grafana(mut r: Rig, id: u64) { r.hear(.Page { slot: CANVAS_SLOT
 /// The pages in the window, by what they say.
 fn Rig.web(r: Rig) -> str { std.text.join([if shell.App.page_html(r.a, Win.Main, p.slot).contains("page quay") { "quay ${p.slot}" } else { "reef ${p.slot}" } for p in shell.App.pages(r.a, Win.Main)], ", ") }
 /// The questions that wait for the engine, which gets them now.
-priv fn Rig.questions(mut r: Rig) -> Vec<(u64, data.Read)> {
+fn Rig.questions(mut r: Rig) -> Vec<(u64, data.Read)> {
     let out: Vec<(u64, data.Read)> = []
     for one in std.mem.replace(mut r.a.window.orders, []) { if one is .Fresh { n, read } && !(read is .Theme { .. }) { out.push((n, read.clone())) } }
     out
@@ -97,6 +97,10 @@ test "a window that is only covered keeps its page, which sends no query and tak
     r.asks_grafana(1)
     let first = r.questions()
     r.came(.Fresh { n: first[first.len() - 1].0, it: .Err(data.Refused { why: "Nobody answered." }) })
+    // The button beside a chart that Grafana isn't set up for.
+    r.a.window.canvases.spots[IN_PANEL].screen.page.outs.push(.Settings)
+    r.a.window.heed_canvases()
+    assert std.mem.replace(mut r.a.window.prefs.to, .None) == .Some("grafana")
     assert !r.a.window.reads.contains(asks_tide())
     let version = shell.App.pages(r.a, Win.Main)[0].version
     r.hear(.Chat { it: .Seen { seen: false } })
@@ -274,4 +278,13 @@ test "a card's page takes the place of the canvas in the panel, which comes back
     r.hear(.Cards { what: .Option(.CaptainsCanvas) })
     r.has_page("reef")
     assert r.web() == "reef $CANVAS_SLOT" && r.a.window.card.on.is_none() && !r.says("Card panel")
+}
+
+test "a canvas has the colours of T3 Code's theme, as the window around it" {
+    let r = at_canvas()
+    set_to(mut r, "clawban-classic", .Dark)
+    let plain = shell.App.page_html(r.a, Win.Main, CANVAS_SLOT)
+    set_to(mut r, "iris", .Dark)
+    let iris = shell.App.page_html(r.a, Win.Main, CANVAS_SLOT)
+    assert iris != plain && iris.ends_with("<p>page reef</p>") && plain.ends_with("<p>page reef</p>")
 }
