@@ -73,12 +73,18 @@ test "why an update was refused stays until somebody looks again" {
 
 const KINDS: str = "x86_64 arm64"
 /// Two small apps without a certificate, which can be told only by their code, for each of the kinds of processor in `$2`. `broken` is the first one, changed after it was signed.
-const MAKE: str = r#"cd "$1" && echo 'int main(void) { return 0; }' > x.c && clang $(printf -- '-arch %s ' $2) x.c -o x && for app in good other; do
+const MAKE: str = r#"cd "$1" && echo 'int main(void) { return 0; }' > x.c && clang $(printf -- '-arch %s ' $2) x.c -o x || exit 1; for app in good other; do
     mkdir -p $app.app/Contents/MacOS && cp x $app.app/Contents/MacOS/x && plutil -create xml1 $app.app/Contents/Info.plist &&
     for pair in CFBundleExecutable=x CFBundleIdentifier=dev.clawban.blood.$app CFBundleVersion=7; do plutil -insert ${pair%=*} -string ${pair#*=} $app.app/Contents/Info.plist || exit 1; done
     codesign --force --sign - $app.app || exit 1
     for arch in $(lipo -archs $app.app/Contents/MacOS/x); do codesign -dvvv --arch $arch $app.app 2>&1 | sed -n 's/^CDHash=//p'; done > $app.code
 done; cp -R good.app broken.app && echo x >> broken.app/Contents/Info.plist"#
+
+/// Runs one of the scripts here. What this Mac's Xcode can't make fails the test, with its own words.
+fn makes(how: str, at: str, kinds: str) needs { std.sys.Host, std.test.Asserts } fails { std.sys.IoError } {
+    let out = std.sys.Process.run_status(std.sys.Command { args: ["-c", how.clone(), "make", at.clone(), kinds.clone()], ..std.sys.command("/bin/sh") })?
+    std.test.assert_eq("an app for $kinds can't be made here: ${out.stderr}", out.status == .Code { code: 0 }, true)
+}
 
 fn why_not(parts: Vec<str>) -> str needs { Sparkle } {
     let why = Vec.zeroed_u8(300)
@@ -93,9 +99,9 @@ test "only an app with the right signature, id and build is taken" {
             let dir = std.r#test.TempDir.new_in("/tmp", "update")?
             defer std.r#test.TempDir.close_quiet(move dir)
             let at = dir.path()
-            assert std.sys.Process.run(std.sys.Command { args: ["-c", MAKE.clone(), "make", at.clone(), kinds.clone()], ..std.sys.command("/bin/sh") })?.status == .Code { code: 0 }
+            makes(MAKE, at, kinds)?
             let codes = ["cdhash H\"$code\"" for code in std.sys.Fs.read_text("$at/good.code")?.trim().split("\n")]
-            assert codes.len() == kinds.split(" ").len()
+            std.test.assert_eq("codes of an app for $kinds", codes.len(), kinds.split(" ").len())
             let wants = std.text.join(codes, " or ")
             let (good, id) = ("$at/good.app", "dev.clawban.blood.good")
             assert why_not([good.clone(), wants.clone(), id.clone(), "7"]) == ""
@@ -138,7 +144,7 @@ test "an update is looked at before it is unpacked" {
         let dir = std.r#test.TempDir.new_in("/tmp", "update")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let at = dir.path()
-        for how in [MAKE, PACK] { assert std.sys.Process.run(std.sys.Command { args: ["-c", how.clone(), "make", at.clone(), KINDS.clone()], ..std.sys.command("/bin/sh") })?.status == .Code { code: 0 } }
+        for how in [MAKE, PACK] { makes(how, at, KINDS)? }
         let wants = std.text.join(["cdhash H\"$code\"" for code in std.sys.Fs.read_text("$at/good.code")?.trim().split("\n")], " or ")
         let (id, look) = ("dev.clawban.blood.good", "$at/look/here")
         for (says, all) in [
