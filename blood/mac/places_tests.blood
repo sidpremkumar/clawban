@@ -45,15 +45,20 @@ test "a link to a card asks the engine for its board, and the user's own step co
     r.page(boards(3))
     let zero = base.Moment { ms: 0 }
     let card = data.Card { id: number(31), board_id: number(3), column_id: number(50), title: "Light the lamp", created_at: zero, updated_at: zero, sort_order: json.Order {} }
-    let row = data.CardRow { id: number(31), title: "Light the lamp", board: number(3), column: number(50), order: json.Order {} }
-    let page: Came = .Page { it: data.Held { read: .Card(number(31)), revision: 9, page: .Card(data.CardPage { card, row }) } }
+    let row = data.CardRow { id: number(31), title: "Light the lamp", board: number(3), column: number(50), order: json.Order {}, can_chat: true }
+    let page: Came = .Page { it: data.Held { read: .Card(number(31)), revision: 9, page: .Card(data.CardPage { card: card.clone(), row: row.clone() }) } }
     r.hear(.Link { url: at("card", 31) })
     assert r.is_on(1) && r.asks()
     r.came(page.clone())
-    assert r.is_on(3) && !r.asks() && !r.a.window.panel.left.open
+    assert r.is_on(3) && r.a.window.goal is .None && r.a.window.card.on == .Some(number(31)) && !r.a.window.panel.left.open
     r.hear(.Link { url: "${at("card", 31)}/chat" })
     r.came(page.clone())
-    assert r.is_on(3) && r.a.window.panel.left.open && r.a.window.panel.left.agent_card == .Some(number(31))
+    assert r.is_on(3) && r.a.window.panel.left.open && r.a.window.panel.left.agent_card == .Some(number(31)) && r.a.window.card.on.is_none()
+    // One to the chat of a card without a chat opens the card.
+    let without = data.CardPage { card: data.Card { id: number(33), ..card.clone() }, row: data.CardRow { id: number(33), can_chat: false, ..row.clone() } }
+    r.hear(.Link { url: "${at("card", 33)}/chat" })
+    r.came(.Page { it: data.Held { read: .Card(number(33)), revision: 10, page: .Card(without) } })
+    assert r.is_on(3) && r.a.window.card.on == .Some(number(33))
     // The user goes to another board before the page comes.
     r.hear(.Link { url: "${at("card", 31)}/chat" })
     r.hear(.Side { what: .Go(.Board(number(2))) })

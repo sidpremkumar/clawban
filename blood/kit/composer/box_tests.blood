@@ -239,6 +239,33 @@ test "return waits for pictures that are coming, and nothing else does" {
     assert b.did.len() == 1 && b.d.markdown() == "three"
 }
 
+test "return waits for files that are being copied, and one that can't be leaves the message" {
+    let b = Box {}
+    for id in 1..4u64 { b.d.copying.push(Copying { id, name: "$id.pdf" }) }
+    assert !b.d.is_empty()
+    b.press(.PictureComing)
+    b.write("look")
+    b.press(.Return)
+    assert b.d.copied(1, .Some("/a/1.pdf")) is .None && b.d.copied(3, .Some("/a/3.pdf")) is .None && b.d.copied(2, .Some("/a/2.pdf")) is .None
+    b.press(.PastePicture { path: "/p/1.png" })
+    assert b.did == ["send look"] && b.d.take_pictures() == ["/a/1.pdf", "/a/3.pdf", "/a/2.pdf", "/p/1.png"]
+    b.d.copying = [Copying { id: 4, name: "4.pdf" }, Copying { id: 5, name: "5.pdf" }]
+    b.write("again")
+    b.press(.Steer)
+    assert b.d.copied(4, .None) is .None && b.d.copied(5, .Some("/a/5.pdf")) is .None
+    assert b.did.len() == 1 && b.d.markdown() == "again" && b.d.pictures == ["/a/5.pdf"]
+}
+
+test "files over the box light it up, and a plain box gets their paths as text" {
+    let (d, plain) = (Draft.new(""), Draft.plain("Notes", ""))
+    for is in [true, false] {
+        assert d.hear(.Over { is }, true) is .None && plain.hear(.Over { is }, true) is .None
+        assert d.dropping == is && !plain.dropping
+    }
+    assert d.hear(.Promised, true) is .Some(.NoFile) && plain.hear(.Promised, true) is .None
+    assert plain.hear(.Files { paths: ["/a/1.pdf", "/a/2.pdf"] }, true) is .Some(.Look) && plain.text == "/a/1.pdf\n/a/2.pdf"
+}
+
 test "a message that waits for its picture never goes to another chat" {
     // Two chats with a slot each: the picture comes to the box it was pasted into, wherever the user is by then.
     let (one, two) = (Box {}, Box {})

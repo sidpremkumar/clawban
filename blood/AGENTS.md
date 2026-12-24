@@ -28,6 +28,16 @@ the class `UiMetalView` (`composer.m`, for a box to write in that gives up the k
 **GitHub's CI doesn't test Blood, so you do.** Before you hand a PR over, merge the current `feat/blood-port` into your
 branch, run `blood/scripts/check.sh` on the result, and say in the PR text that you did.
 
+**A PR that changes product code builds the programs that use it, once on its head**, and names them in its text. A build refuses some
+things that `blood check` and the tests let through, such as two forks in one loop. In `blood/`:
+
+```sh
+blood build mac.main -o build/app                 # the app
+blood build engine.main.main -o build/engine      # the engine
+blood build mcp.server.main -o build/server       # also mcp.bridge.main and rex.hook.main, each when what it uses changed
+blood build ios.host --emit staticlib --target ios-sim-arm64 -o build/libphone.a    # the iPhone app, after a change to ios, kit or its screens
+```
+
 ## Packages
 
 `scripts/check.sh` reads this table. A package that isn't in it, or a dependency that isn't, fails.
@@ -38,7 +48,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `files` | nothing | no | Small private files, each replaced whole or not at all: `files.Folder` |
 | `kit` | `base`, `hands`, `ui`, `ui.tokens` | no | The parts screens are made of, and `kit/theme`. `hands` only for its tests |
 | `shell` | `base`, `files`, `kit`, `ui`, `ui.app`, `ui.authority`, `ui.doc`, `ui.tokens` | yes | The main loop and all Objective-C (card 2b makes it) |
-| `mac` | `base`, `chat`, `data`, `engine`, `files`, `hands`, `json`, `keys`, `kit`, `recover`, `screens.board`, `screens.board_settings`, `screens.bridge`, `screens.canvases`, `screens.captain`, `screens.inbox`, `screens.missions`, `screens.page`, `screens.pick`, `screens.session`, `screens.tour`, `screens.yard`, `shell`, `sidebar`, `store`, `ui`, `ui.app`, `ui.tokens` | no | The Mac app's entry. `hands` only for its tests |
+| `mac` | `base`, `chat`, `data`, `engine`, `files`, `hands`, `json`, `keys`, `kit`, `recover`, `screens.board`, `screens.board_settings`, `screens.bridge`, `screens.canvases`, `screens.captain`, `screens.card`, `screens.inbox`, `screens.missions`, `screens.page`, `screens.pick`, `screens.session`, `screens.tour`, `screens.yard`, `shell`, `sidebar`, `store`, `ui`, `ui.app`, `ui.tokens` | no | The Mac app's entry. `hands` only for its tests |
 | `recover` | `base`, `files`, `store` | yes | The Mac app after a fault: the guard, the report, what was typed |
 | `board` | `hands`, `kit`, `shell`, `ui` | no | The board screen: plain values in, plain messages out. `hands` only for its tests |
 | `chat` | `base`, `kit`, `ui` | no | The chat screen: a conversation as plain values, its rows, selecting over messages, and the box. `take_skills` gives the open one what a `/` lists |
@@ -48,7 +58,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `screens.inbox` | `base`, `data`, `hands`, `json`, `kit`, `screens.sent`, `ui` | no | A board's inbox from the pages `Inbox`, `Board`, `Card` and `Missions`: the tab with the agents that wait, the minion's items and the settled ones, or with the message board to read and write to, and the tray over the captain's chat. `Inbox.show`, `reads`, `take`, `take_missions`, `went`, `draw`, `draw_tray`, `draw_over`, `leave`, `unsent`, `bring_back`. `hands` only for its tests |
 | `screens.session` | `base`, `data`, `hands`, `json`, `kit`, `screens.pick`, `screens.sent`, `ui` | no | New Session, in `screens/session`: what an agent is to do, where and with what, and one `QuickTask` that makes its card and starts it. `Session.new` with a new card's id, `show`, `knows`, `looks_for`, `others`, `heard`, `picked`, `went`, `in_rex`, `leave`, `unsent`, `bring_back`, `draw`, `draw_over`; it only asks, in `outs`. `hands` only for its tests |
 | `screens.missions` | `base`, `data`, `hands`, `json`, `kit`, `ui` | no | The missions over a board's chat, in `screens/missions`: tabs, proposal, the plan to approve, the build with its Continue and amendments, the closing checks. What can be pressed is `MissionRow.next`. `Screen.show`, `answered`, `draw`, `draw_over`; what only the window can do is a `Wish`. `hands` only for its tests |
-| `screens.search` | `base`, `data`, `hands`, `json`, `kit`, `screens.pick`, `ui` | no | Find an agent, a card or a board by its words, in `screens/search`, from the page `Search`. `Search.reads` says which page it needs, `take`, `draw`, `on`, `measured`; where the user goes waits in `outs`. `hands` only for its tests |
+| `screens.search` | `base`, `data`, `hands`, `json`, `kit`, `screens.pick`, `ui` | no | Find an agent, a card, a board or a thread by its words, in `screens/search`, from the pages `Search` and `SearchThreads`. `Search.reads` says which pages it needs, `take`, `take_threads`, `draw`, `on`, `measured`; where the user goes waits in `outs`. `hands` only for its tests |
 | `screens.settings` | `base`, `data`, `hands`, `json`, `kit`, `screens.pick`, `screens.theme`, `tables`, `ui` | no | Settings, in `screens/settings`: its rows come from `tables`. `Screen.show`, `answered`, `told`, `themes`, `reads`, `show_models`, `draw`, `draw_over`; what only the app can do is a `Wish`. `hands` only for its tests |
 | `screens.board_settings` | `base`, `data`, `hands`, `json`, `kit`, `screens.pick`, `ui` | no | A board's settings, from the page `Board`, in `screens/board_settings`: one `Together` at Save, with only what the user changed. `Screen.show`, `answered`, `chose`, `heard`, `know`, `chose_folder`, `added`, `crew`, `leave`, `unsent`, `bring_back`, `draw`, `draw_over`, `foot`, and `colour_choice` for a column's color. Labels for agents' pull requests: `Out.Label` answers to `labelling`, and `Event.PullsLabelled` to `labelled`. Its worktrees are a sheet of their own, from `Source.Worktrees`: `Sweep.new`, `heard`, `answered`, `on`, `measured`, `set_bars` and `draw_sweep`; only what the user ticked goes into `BoardCommand.Sweep`. `hands` only for its tests |
 | `sidebar` | `base`, `data`, `hands`, `json`, `kit`, `shell`, `ui` | no | The sidebar, from the page `Boards`: messages in, commands and wishes out. `Sidebar.show`, `draw`, `draw_over`, `menu`. `hands` only for its tests |

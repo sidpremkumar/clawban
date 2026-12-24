@@ -25,6 +25,8 @@ priv struct Pane<Win, Msg> {
     wanted: bool = false
     shown: bool = false
     seen: bool = false
+    /// Whether its keyboard is in a field for a secret, as `Native` was told.
+    secret: bool = false
     /// The app no longer lists it. It isn't drawn any more, and `close_gone` closes it.
     gone: bool = false
     /// The size the app last got `prepare` for, while nothing in it changed since.
@@ -169,6 +171,7 @@ fn Loop.close_gone<A, Win, Msg>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost,
             Native.page_keep(old.shell.host_handle(), [])
             Native.pictures_drop(old.shell.host_handle())
             Native.left_tray(old.shell.host_handle())
+            old.keep_keys(false)
             old.scene.close()
             old.shell.close()
         }
@@ -344,7 +347,8 @@ fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.S
             .OpenMedia { path } => Native.open_media(std.bytes.of_str(path))
             .OpenWeb { url } => Native.open_web(std.bytes.of_str(url))
             .OpenFirst { apps, url } => if !opens_first(apps, { app => Native.open_app(std.bytes.of_str(app)) }) { Native.open_web(std.bytes.of_str(url)) }
-            .PickFolder { win } => { if l.host_of(win) is .Some(host) { Native.folder_ask(host) } }
+            .PickFolder { win } => { if l.host_of(win) is .Some(host) { Native.pick(host, 0) } }
+            .PickFiles { win } => { if l.host_of(win) is .Some(host) { Native.pick(host, 1) } }
             // Any window will do for these.
             .Copy { text } => if l.panes.len() > 0 { let _ = l.panes[0].shell.clipboard_write(text) }
             .Say { text, urgent } => if l.panes.len() > 0 { let _ = l.panes[0].shell.a11y_announce(text, !urgent) }
@@ -363,13 +367,14 @@ priv fn Loop.hear_pictures<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std
     }
 }
 
-/// Tells the app of the folder that was picked. The window may be gone since.
-fn Loop.hear_folder<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
-    let is: [u64; 2] = [0; 2]
-    if Native.folder_next(mut is) == 0 { return }
-    let text = Vec.zeroed_u8(is[1])
-    Native.folder_take(mut text)
-    if l.win_of(is[0]) is .Some(win) { l.hear(.Folder { win, path: std.text.from_utf8_lossy(text) }) }
+/// Tells the app of the folder or the files that were picked. The window may be gone since.
+fn Loop.hear_picked<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
+    let is: [u64; 3] = [0; 3]
+    if Native.picked_next(mut is) == 0 { return }
+    let bytes = Vec.zeroed_u8(is[1])
+    Native.picked_take(mut bytes)
+    let paths = paths_in(std.text.from_utf8_lossy(bytes))
+    if l.win_of(is[0]) is .Some(win) && !paths.is_empty() { l.hear(if is[2] == 1 { .Files { win, paths } } else { .Folder { win, path: paths[0].clone() } }) }
 }
 
 /// Reads what `shell_picture_next` in `native/picture.m` says.
@@ -405,6 +410,18 @@ fn Pane.lay_text<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, mu
     })
 }
 
+/// Said again with every frame while it is so, as a native view may have taken the keyboard since.
+priv fn Pane.keep_keys<Win, Msg>(mut p: Pane<Win, Msg>, secret: bool) needs { Native } {
+    if secret || p.secret { Native.secret(p.shell.host_handle(), if secret { 1 } else { 0 }) }
+    p.secret = secret
+}
+
+/// Whether the app is to end. What it still does then, such as stopping its engine, may take a while, and no key is kept for that.
+fn Loop.ends<A, Win, Msg>(mut l: Loop<A, Win, Msg>) -> bool needs { Native } {
+    if l.quit { for p in mut l.panes { p.keep_keys(false) } }
+    l.quit || l.panes.len() == 0
+}
+
 /// Lays out what changed, puts the native views where the new frame has their slots, and then shows both at once.
 fn Pane.frame<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, mut seat: Seat<A, Win>) needs { ui.WindowHost, Native } {
     let kind: ui.engine.FrameKind = .Idle
@@ -430,6 +447,7 @@ fn Pane.frame<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, mut s
         p.ticking = moving
         if p.misses == 0 && !(kind is .Idle) { App.shown(mut seat.app, p.win, ui.WindowHost.now_ns()) }
     }
+    p.keep_keys(kit.types_secret(p.scene))
     if p.wanted && !p.shown {
         if p.under_tray { Native.under_tray(p.shell.host_handle()) }
         p.shell.set_visible(true)
@@ -481,7 +499,7 @@ pub fn Loop.turn<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.S
 /// before any press is answered, and again when all is. What `keep` takes out of the app then draws nothing anew.
 pub fn Loop.turn_keeping<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.Storable, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, keep: |mut A|) -> bool needs { ui.WindowHost, Native, Composers, std.sys.Fs, std.sys.Random } {
     l.refresh()
-    if l.quit || l.panes.len() == 0 { return false }
+    if l.ends() { return false }
     l.look_around()
     let now = ui.WindowHost.now_ns()
     l.run_timers(now)
@@ -520,7 +538,7 @@ pub fn Loop.turn_keeping<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq
         l.answer(i, [], events[0..n])
     }
     l.hear_pictures()
-    l.hear_folder()
+    l.hear_picked()
     loop {
         let line = Native.bar_picked()
         if line < 0 { break }
@@ -534,7 +552,7 @@ pub fn Loop.turn_keeping<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq
     }
     l.hear_pages()
     keep(mut l.seat.app)
-    !l.quit
+    !l.ends()
 }
 
 /// Waits for a window's events. While someone drags the window's edge or has a menu open, AppKit doesn't come back from
@@ -583,7 +601,7 @@ priv fn Loop.route<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + st
 }
 
 /// Whether a key goes to no text field, and to nothing that lies over the whole window.
-priv fn is_free<Msg>(w: ui.Scene<Msg>) -> bool {
+pub fn is_free<Msg>(w: ui.Scene<Msg>) -> bool {
     let all = w.vp()
     w.field_route(w.focused()).is_none() && !w.slab.out.hits.view_of().any({ h => h.blocks && h.at.w >= all.w && h.at.h >= all.h })
 }

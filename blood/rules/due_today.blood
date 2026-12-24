@@ -92,7 +92,10 @@ priv fn day_board(
     if from.is_none() { from = boards.boards.find_index({ old => (old.value.t3.is_some() || old.value.rex.is_some()) && std.text.lower(old.value.name) == "misc" }) }
     if from is .Some(b) {
         board.t3 = boards.boards[b].value.t3.clone()
-        board.rex = boards.boards[b].value.rex.clone()
+        if boards.boards[b].value.rex.clone() is .Some(rex) {
+            rex.value = rex.value.for_another_board()
+            board.rex = .Some(rex)
+        }
         board.models = boards.boards[b].value.models.clone()
     }
 

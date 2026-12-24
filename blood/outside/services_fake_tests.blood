@@ -176,11 +176,20 @@ pub layer FakeRepos(state: Shared<std.sync.Mutex<Known>>): Repos {
     }
     fn worktrees(folder: str, merged: Vec<data.Pull>) -> Vec<Worktree> fails { Failed } { told(state, "repos.worktrees $folder")?.worktrees }
     fn can_remove(worktree: str, why: Going) fails { Failed } { let _ = told(state, "repos.can_remove $worktree ${going(why)}")? }
-    fn make(folder: str, branch: str, base_branch: str, kind: data.WorktreeKind, steps: bool) -> Made fails { Failed } {
-        let _ = told(state, "repos.make $folder $branch $base_branch${if steps { " with steps" } else { "" }}")?
+    fn make(folder: str, branch: str, base_branch: str, kind: data.WorktreeKind, allowed: Option<str>) -> Made fails { Failed } {
+        let _ = told(state, "repos.make $folder $branch $base_branch${if allowed == .Some(folder.clone()) { " with steps" } else { "" }}")?
         Shared.with_mutex(state) { mut k => first(mut k.made, "a worktree")? }
     }
-    fn remove(worktree: str, why: Going, steps: bool) fails { Failed } { let _ = told(state, "repos.remove $worktree ${going(why)}${if steps { " with steps" } else { "" }}")? }
+    /// The repository's commands run where `links` or `repos` has it as the worktree's own. One that has none can't be told.
+    fn remove(worktree: str, why: Going, allowed: Option<str>) fails { Failed } {
+        let of: Option<str> = Shared.with_mutex(state) { mut k =>
+            let own: Option<str> = .None
+            for one in k.repos { if one.path == worktree { own = .Some(one.project.clone()) } }
+            for (from, _, project) in k.links { if from == worktree { own = .Some(project.clone()) } }
+            own
+        }
+        let _ = told(state, "repos.remove $worktree ${going(why)}${if allowed.is_some() && allowed == of { " with steps" } else { "" }}")?
+    }
     fn set_clove(folder: str, on: bool) fails { Failed } { let _ = told(state, "repos.clove $folder $on")? }
 }
 
@@ -194,8 +203,8 @@ test "the fake says what it was asked, finds what it was given and fails where i
         assert GitHub.look(["u/7", "u/8"])?.len() == 1 && GitHub.open("u/7")?.pull.title == "Sow"
         GitHub.act("u/7", .RerunFailed { check: "c" })?
         assert (try GitHub.open("u/8")).is_err() && (try Linear.archive(base.TextId<base.of.LinearIssue> { text: "i" })).is_err()
-        assert Repos.make("/r", "b", "main", .Git, false)? == made && (try Repos.make("/r", "c", "main", .Git, false)).is_err()
-        assert (try Repos.can_remove("/w/2", .GivenUp)).is_ok() && (try Repos.remove("/w/2", .GivenUp, false)).is_err()
+        assert Repos.make("/r", "b", "main", .Git, .None)? == made && (try Repos.make("/r", "c", "main", .Git, .None)).is_err()
+        assert (try Repos.can_remove("/w/2", .GivenUp)).is_ok() && (try Repos.remove("/w/2", .GivenUp, .None)).is_err()
     }
     let asked: Vec<str> = Shared.with_mutex(state) { mut k => k.asked.clone() }
     assert asked.len() == 9 && asked[2] == "github.act u/7 {\"RerunFailed\":{\"check\":\"c\"}}" && asked[4] == "linear.archive i"

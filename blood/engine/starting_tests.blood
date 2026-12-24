@@ -10,8 +10,8 @@ fn launch(kind: data.WorktreeKind) -> outside.Launch {
 }
 
 /// What was asked outside, and what came of the start. The pane it gives says nothing of a worktree.
-fn starts(what: outside.Launch, steps: bool, fails: Vec<(str, outside.Fault)>) -> (Vec<str>, Result<data.Agent, outside.Failed>) fails { std.json.Bad } {
-    let known: outside.Known = outside.Known { made: [outside.Made { path: MADE, branch: "pond-2", kind: .Git }] }
+fn starts(what: outside.Launch, steps: bool, fails: Vec<(str, outside.Fault)>, project: str = "/work/garden") -> (Vec<str>, Result<data.Agent, outside.Failed>) fails { std.json.Bad } {
+    let known: outside.Known = outside.Known { made: [outside.Made { path: MADE, branch: "pond-2", kind: .Git }], links: [(MADE.clone(), MADE.clone(), project.clone())] }
     if with_agent(true, .None)? is .Everything(boards) && boards.cards[0].value.agent is .Some(agent) {
         let bare: data.Agent = agent.value.clone()
         bare.worktree_path = .None
@@ -22,7 +22,7 @@ fn starts(what: outside.Launch, steps: bool, fails: Vec<(str, outside.Fault)>) -
     let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(move known)
     defer Shared.release_mutex<outside.Known>(move state)
     provide { outside.FakeAgents(state), outside.FakeRepos(state), Passed(state) } {
-        let came: Result<data.Agent, outside.Failed> = try start(what, steps)
+        let came: Result<data.Agent, outside.Failed> = try start(what, if steps { .Some("/work/garden") } else { .None })
         (Shared.with_mutex(state) { mut k => k.asked.clone() }, came)
     }
 }
@@ -66,6 +66,11 @@ test "a pane whose token can't be made to work is closed before its worktree goe
     let close: str = "agents.act t {\"Settle\":{\"0\":true}}"
     let (asked, _) = starts(launch(.Git), true, [("passes.activate", .Refused)])?
     assert asked.slice(3, asked.len()) == ["passes.activate cb_new b", "$close", "passes.revoke cb_new", "repos.remove $MADE given up with steps"]
+    // It isn't a worktree of the repository whose commands the user allows, or git doesn't say.
+    for project in ["/work/patch", ""] {
+        let (elsewhere, _) = starts(launch(.Git), true, [("passes.activate", .Refused)], project)?
+        assert elsewhere[elsewhere.len() - 1] == "repos.remove $MADE given up"
+    }
     for fault in [outside.Fault.TimedOut, .Unreachable] {
         let (open, came) = starts(launch(.Git), true, [("passes.activate", .Refused), ("agents.act", fault)])?
         assert open.slice(3, open.len()) == ["passes.activate cb_new b", "$close", "passes.revoke cb_new"] && came is .Err(why) && why.why.contains("couldn't be closed")

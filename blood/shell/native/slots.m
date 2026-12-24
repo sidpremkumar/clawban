@@ -118,6 +118,11 @@ static bool has_keys(ShellSlot *box) {
     return [who isKindOfClass:NSView.class] && [(NSView *)who isDescendantOf:box];
 }
 
+bool shell_slot_typed(NSWindow *window) {
+    for (ShellSlot *box in boxes(window.contentView)) if (has_keys(box)) return true;
+    return false;
+}
+
 // Before a box is hidden, as AppKit would then give the keyboard to whichever view comes next.
 static void give_up_keys(ShellSlot *box) {
     if (!has_keys(box)) return;

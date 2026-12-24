@@ -35,6 +35,49 @@ for name, n in BOARDS:
     talk.append(entry("agent", LAST))
 
 
+# A case with the line "engine full" has a board with cards and missions, any other an empty one.
+FULL = os.path.join(HOME, "missions.json")
+MISSIONS = json.load(open(FULL)) if os.path.exists(FULL) else {}
+def column_id(n): return f"00000000-0000-4000-8000-0000000000C{n}"
+def card_id(n): return f"00000000-0000-4000-8000-0000000000{n:02X}"
+def ago(minutes): return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - minutes * 60))
+
+
+COLUMNS = [("To Do", "todo", {}), ("Doing", "inProgress", {}), ("Review", "review", {}), ("Done", "done", {})]
+ROPES = "00000000-0000-4000-8000-000000000002"
+PULL = {"checks": "passing", "number": 12, "state": "open", "review": "none", "title": "Count the ropes", "url": "https://example.com/harbour/pull/12"}
+CARDS = [
+    (0, "Splice the long ones", {"mission": ROPES, "priority": 2, "labels": ["ropes"]}), (0, "Label the hooks", {"mission": ROPES, "priority": 3}),
+    (0, "Order white paint for the crane and for both of the small sheds behind it", {"due": ago(60 * 30), "labels": ["paint", "harbour"], "priority": 1}),
+    (0, "Oil the gate", {"due": ago(-60 * 24)}), (0, "Grease the winch", {}), (0, "Read the tide tables", {}), (0, "Fix the third ladder", {}), (0, "Hang a new bell", {}),
+    (0, "Paint the bench", {}), (0, "Mend the net", {}), (0, "Rake the slip", {}),
+    (1, "Rotate the lamps", {"agent": "running", "agent_since": ago(12), "thread": "agent-1", "can_chat": True, "runtime": "t3", "says": "Turning the lamp at berth 4", "branch": "lamps"}),
+    (1, "Moor the ferry", {"agent": "waiting", "agent_since": ago(50), "thread": "agent-2", "can_chat": True, "runtime": "t3", "needs": "answer", "waiting_since": ago(8), "says": "Which of the two bollards?"}),
+    (2, "Count the ropes", {"mission": ROPES, "agent": "completed", "agent_since": ago(300), "thread": "agent-3", "can_chat": True, "runtime": "t3", "needs": "review", "pulls": [PULL], "to_review": True}),
+    (3, "Sweep the pier", {}), (3, "Weed the path", {"mission": ROPES}),
+]
+# The cards of the stages in missions.json. drive_tests.blood compares them.
+STAGES = {"Count the ropes": 30, "Splice the long ones": 31, "Label the hooks": 32}
+cards = [{"board": board_id(1), "column": column_id(c), "id": card_id(STAGES.get(title, 40 + i)), "order": i + 1, "title": title, **more} for i, (c, title, more) in enumerate(CARDS if MISSIONS else [])]
+
+
+def moved(what):
+    """Whether a command did something to the cards."""
+    if "Together" in what: return any([moved(one) for one in what["Together"]])
+    if "Move" in what:
+        go = what["Move"]
+        one = next(c for c in cards if c["id"] == go["card"])
+        cards.remove(one)
+        one["column"] = go["column"]
+        cards.insert(next((i for i, c in enumerate(cards) if c["id"] == go.get("before")), len(cards)), one)
+        for i, c in enumerate(cards): c["order"] = i + 1
+        return True
+    if "Add" in what:
+        for one in what["Add"]["cards"]: cards.append({"board": board_id(1), "column": one.get("column") or column_id(0), "id": card_id(60 + len(cards)), "order": len(cards) + 1, "title": one["title"]})
+        return True
+    return False
+
+
 def page(read):
     if read == "Boards":
         return of("Boards", {"boards": [{"id": board_id(n), "name": name, "symbol": "tray", "open": n} for name, n in BOARDS]})
@@ -42,7 +85,7 @@ def page(read):
         for name, n in BOARDS:
             if read["Board"] == board_id(n):
                 captain = {"startedAt": "2026-03-01T09:00:00Z", "threadID": f"captain-{n}"}
-                return of("Board", {"board": {"id": board_id(n), "name": name, "createdAt": "2026-03-01T09:00:00Z", "sortOrder": n, "columns": [], "captain": captain}})
+                return of("Board", {"board": {"id": board_id(n), "name": name, "createdAt": "2026-03-01T09:00:00Z", "sortOrder": n, "columns": [{"id": column_id(i), "name": c, "role": role, **more} for i, (c, role, more) in enumerate(COLUMNS)] if MISSIONS and n == 1 else [], "captain": captain}, "cards": cards if n == 1 else []})
     if "Chat" in read and read["Chat"]["thread"] in talks:
         what = read["Chat"]
         items = talks[what["thread"]]
@@ -51,7 +94,7 @@ def page(read):
         thread = {"id": what["thread"], "runtime": "t3", "status": "idle", "title": "Captain"}
         return of("Chat", {"items": items[-what["most"]:], "more": len(items) > what["most"], "thread": thread})
     if "Inbox" in read: return of("Inbox", [])
-    if "Missions" in read: return of("Missions", {})
+    if "Missions" in read: return of("Missions", MISSIONS if read["Missions"] == board_id(1) else {})
     if read == "Connections": return of("Connections", {"rows": []})
     if read == "Settings": return of("Settings", {"settings": {}})
     return of("Bridge", []) if read == "Bridge" else None
@@ -77,10 +120,16 @@ def answer(call, gone):
                 news.wait(0.5)
             return of("News", {"engine": NAME, "last": len(events), "missed": missed, "events": [] if missed else events[what["after"]:]})
     if "Act" in call:
-        sent = call["Act"]["command"].get("Agent", {})
+        command, change = call["Act"]["command"], call["Act"]["change"]
+        sent = command.get("Agent", {})
         # The same change once more gets its answer, and does nothing.
-        if "Send" in sent and call["Act"]["change"] not in seen:
-            seen.add(call["Act"]["change"])
+        if change in seen: return DID
+        seen.add(change)
+        with news:
+            if "Card" in command and moved(command["Card"]):
+                events.append(of("Changed", of("Board", board_id(1))))
+                news.notify_all()
+        if "Send" in sent:
             thread, text = sent["Send"]["thread"], sent["Send"]["text"]
             says(thread, "user", text)
             threading.Timer(1, says, (thread, "agent", f"I read {len(text.split())} words.")).start()

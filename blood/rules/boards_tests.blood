@@ -163,6 +163,12 @@ test "completing counts the first time, and reopening forgets it" {
     assert board_does(mut w, .Complete { board: b(GARDEN), done: false }) == "" && w.boards[0].value.completed_at.is_none()
 }
 
+priv fn closing_on(w: data.Workspace, board: u64) -> Option<data.Closing> {
+    let .Some(.Boards(page)) = page_for(w, .Boards, now().seen) else { return .None }
+    for row in page.boards { if row.id == b(board) { return .Some(row.closing) } }
+    .None
+}
+
 test "completing a board settles the agents that are done, and leaves the others alone" {
     let w: data.Workspace = world()
     w.boards[0].value.captain = a_seat("captain")
@@ -198,8 +204,18 @@ test "completing a board settles the agents that are done, and leaves the others
     let _ = with_card(mut w, 90, GARDEN, 0, "No agent")
     let away: u64 = with_card(mut w, 91, HOUSE, 0, "Another board's")
     w.cards[away].value.agent = .Some(json.keep(an_agent("away", .Completed)))
+    // The question before it says the same. The settled, the gone, the captain's own card and the one on its way out aren't skipped: there is nothing to do.
+    let told: data.Closing = data.Closing { agents: 2, captain: true, mates: 1, skipped: 7 }
+    provide { Rules } { assert closing_on(w, GARDEN) == .Some(told) && closing_on(w, HOUSE) == .Some(data.Closing { agents: 1 }) }
+    let idle: data.Agent = an_agent("idle", .Idle)
+    idle.runtime = .Some(.Rex)
+    let in_rex: data.Workspace = w.clone()
+    for card in 0..in_rex.cards.len() { if in_rex.cards[card].value.id == c(2) { in_rex.cards[card].value.agent = .Some(json.keep(idle.clone())) } }
+    provide { Rules } { assert closing_on(in_rex, GARDEN) == .Some(data.Closing { panes: 1, ..told }) }
     provide { Rules } {
         assert data.BoardRules.apply(mut w, data.Settings {}, .Board(.Complete { board: b(GARDEN), done: true }), .User, now())?.next == both
+        // A completed board has nothing to say.
+        assert closing_on(w, GARDEN) == .Some(data.Closing {})
         for back in [true, false] {
             let came: data.Outcome = data.BoardRules.apply(mut w, data.Settings {}, .Board(.Complete { board: b(GARDEN), done: false }), .User, now())?
             assert came.next == (if back { [data.Command.Crew(.Settle { board: b(GARDEN), seat, settled: false }) for seat in seats] } else { [] })
