@@ -78,6 +78,17 @@ pub fn field<Msg: std.Clone>(
     }
 }
 
+/// Before each frame, by whoever shows one: words an input method hasn't finished in a field for a secret, such as the accent of a dead
+/// key, become a star for each letter too. Blood draws them by itself, and no view knows of them.
+pub fn hide_marked<Msg>(mut w: ui.Scene<Msg>) {
+    let .Some(mark) = w.eph.preedit else { return }
+    if !types_secret(w) { return }
+    let text = std.text.from_utf8_lossy(w.eph.preedit_text())
+    let stars = "*".repeat(star_at(text, text.len()))
+    let (from, to) = (star_at(text, mark.cursor_start.to_u64()).to_u32(), star_at(text, mark.cursor_end.to_u64()).to_u32())
+    if text != stars { let _ = w.eph.set_preedit(mark.field, std.bytes.of_str(stars), from, to) }
+}
+
 /// The name a screen reader says for the field declared last, in place of its label.
 priv fn name_field<Msg>(mut v: ui.View<Msg>, name: str) {
     let at = v.decl.marks.len()
