@@ -13,12 +13,8 @@ struct Aside { board: base.Id<base.of.Board>, card: base.Id<base.of.Card>, extra
 
 fn Screen.asks_secret(s: Screen) -> bool { s.known is .Some(k) && k.requests.len() > 0 && k.requests[0].kind == .Secret }
 
-/// A form that is out of sight keeps no secret. One that was folded away is asked for again, and typed again.
-fn Screen.forgets_hidden(mut s: Screen) {
-    if !s.asks_secret() { return }
-    let is_shown = s.known is .Some(k) && k.card.agent is .Some(agent) && (s.ask_open || main_of(agent.value, k.has_rex) == .Answer)
-    if !is_shown { s.draft = kit.FormDraft {} }
-}
+/// After each layout: a secret whose field isn't in the window any more is gone, whatever took it away. It is asked for again, and typed again.
+fn Screen.drop_unseen<Msg>(mut s: Screen, w: ui.Scene<Msg>) { if s.asks_secret() && !kit.is_there(w, s.answer_field()) { s.draft = kit.FormDraft {} } }
 
 /// The window closed, or there is no engine that could take one.
 pub fn Screen.drop_secrets(mut s: Screen) { if s.asks_secret() { s.draft = kit.FormDraft {} } }

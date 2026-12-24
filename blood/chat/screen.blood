@@ -216,6 +216,9 @@ priv fn Screen.want_pictures(mut s: Screen) {
 
 /// After a layout; for true the loop lays out again.
 pub fn Screen.laid_out<Msg>(mut s: Screen, scene: ui.Scene<Msg>) -> bool {
+    // A secret whose field isn't in the window any more is gone, whatever took it away.
+    let seen = kit.is_there(scene, (s.foot ?? s.id).child("chat").child("form").child("middle").child("own").child("text"))
+    for i in 0..s.talks.len() { if i != s.now || !seen { s.talks[i].drop_secret() } }
     let id = s.list_id()
     let .Some(node) = scene.slab.v.decl.find(id) else { return false }
     s.view = scene.slab.laid.target[node.to_u64()]
@@ -348,10 +351,7 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
             .Escape | .Leave => {}
         }
         .Reply => s.reply()
-        .Aside { on } => {
-            s.talks[now].aside = on
-            s.talks[now].drop_secret()
-        }
+        .Aside { on } => s.talks[now].aside = on
         .TakeBack => if s.talks[now].doubted() is .Some(id) { s.talks[now].take_back(id) }
         .Queue { item, what } => s.queue(item, what)
         .Picture { path, image, w, h } => {
@@ -436,7 +436,6 @@ fn Screen.show(mut s: Screen, ix: u64) {
     if ix == s.now || ix >= s.talks.len() { return }
     s.talks[s.now].near = []
     s.talks[s.now].sel = Selection {}
-    s.talks[s.now].drop_secret()
     s.focused = .None
     s.now = ix
     // A picture that both show isn't asked for again, so its size goes along.

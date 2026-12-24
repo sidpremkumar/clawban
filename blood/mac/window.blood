@@ -184,8 +184,9 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
     .None
 }
 
-/// Without an engine nobody can take a secret, and it may be long until one is there. So one that is half typed doesn't wait for it.
-priv fn Window.drop_secrets(mut w: Window) {
+/// Without an engine nobody can take a secret, and it may be long until one is there. So one that is half typed doesn't wait for it. Nor
+/// does it wait for the next window. What else takes its field away, each screen sees after the next layout.
+fn Window.drop_secrets(mut w: Window) {
     w.chats.screen.drop_secrets()
     w.inbox.screen.drop_secrets()
     w.card.screen.drop_secrets()

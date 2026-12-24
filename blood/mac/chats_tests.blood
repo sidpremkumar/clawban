@@ -112,8 +112,8 @@ test "a message with a picture comes back whole when it can't go, and an answer 
     assert r.a.window.orders == [ToLink.Act { n: r.a.window.count, command: .Agent(.Answer { thread: chat_of("captain-1"), request: "q", picked: ["Red", "Blue"], text: .None }) }]
 }
 
-test "a secret typed in a chat is gone with another board, another tab, a closed panel, a closed window and no engine" {
-    for way in 0..5u64 {
+test "a secret typed in a chat is gone with another board, the Bridge, another tab, the box in its place, a closed panel, a closed window and no engine" {
+    for way in 0..7u64 {
         let r = rig()
         r.page(boards(2))
         r.board(1)
@@ -124,7 +124,9 @@ test "a secret typed in a chat is gone with another board, another tab, a closed
             0 => { r.hear(.Side { what: .Go(.Board(number(2))) }); r.hear(.Side { what: .Go(.Board(number(1))) }); r.board(1) }
             1 => { r.hear(.Panel { what: .Tab { tab: .Inbox, focus: .None } }); r.hear(.Panel { what: .Tab { tab: .Chat, focus: .None } }) }
             2 => { r.hear(.Captain); assert !r.says("Captain panel"); r.hear(.Captain) }
-            3 => r.loses(.Closed)
+            3 => { r.hear(.Side { what: .Go(.Bridge) }); r.hear(.Side { what: .Go(.Board(number(1))) }); r.board(1) }
+            4 => { r.hear(.Chat { it: .Aside { on: true } }); r.hear(.Chat { it: .Aside { on: false } }) }
+            5 => r.loses(.Closed)
             _ => r.loses(.NoEngine)
         }
         assert r.says("The key?") && !r.leaks("made-up-key")
