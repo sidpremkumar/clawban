@@ -89,6 +89,43 @@ fn Bench.searches(mut b: Bench, listener: std.os.Fd, from: std.os.Fd, words: str
     b.server.turn(mut b.hub, listener)?
 }
 
+fn rereads(by: data.Caller) -> data.Call { .Act(data.Ask { change: "", by, command: .App(.Reread { board: .None }) }) }
+
+test "Refresh has the lists read anew at the next look, asks nothing more while one is being read, and is the app's alone" {
+    let asked: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+    defer Shared.release_mutex<Vec<str>>(move asked)
+    let list: data.PullsPage = data.PullsPage { rest: [pull_row(pull_at(7))] }
+    for program in [data.Program.App, .Server] {
+        provide { std.sys.Host, Titles, From(.Some(program)), Far(asked), NoBearers } {
+            let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+            defer std.sys.Net.close_quiet(move listener)
+            let b: Bench = bench(dir.path(), listener)?
+            let fd: std.os.Fd = b.joined(listener, .Some(program))?
+            defer std.sys.Net.close_quiet(move fd)
+            let _ = b.ask(listener, fd, .Hello { build: "7" })?
+            b.server.owner.list(.AllPulls, b.server.owner.wants(.AllPulls, today()) ?? Needed {}, list.clone(), today())
+            assert b.server.owner.wants(.AllPulls, today()).is_none()
+            if program == .Server {
+                for by in [data.Caller.User, .Agent, .Captain { board: HOME }] { assert b.ask(listener, fd, rereads(by))? is .Refused(_) && b.server.owner.wants(.AllPulls, today()).is_none() }
+                continue
+            }
+            assert b.ask(listener, fd, rereads(.Agent))? is .Refused(_) && b.server.owner.wants(.AllPulls, today()).is_none()
+            assert b.ask(listener, fd, rereads(.User))? is .Did(_)
+            // What it said last is still there to be shown.
+            assert b.server.owner.wants(.AllPulls, today()).is_some() && b.server.owner.lists.len() == 1
+            send(fd, "${std.json.encode<Asks>(Asks { v: data.WIRE, call: .Read(.AllPulls) })}\n")?
+            b.server.turn(mut b.hub, listener)?
+            b.server.reread()
+            b.server.reread()
+            assert Shared.with_mutex(asked) { mut all => all.len() } == 1
+            b.server.has_read(mut b.hub, .AllPulls, b.server.owner.wants(.AllPulls, today()) ?? Needed {}, .Ok(.AllPulls(list.clone())))
+            assert b.line(listener, fd)?.contains("P7") && b.server.owner.wants(.AllPulls, today()).is_none() && Shared.with_mutex(asked) { mut all => all.len() } == 1
+        }
+    }
+}
+
 test "who searches in the threads while they are read waits for that one reading, and each gets what fits their own words" {
     let asked: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
     defer Shared.release_mutex<Vec<str>>(move asked)
@@ -371,4 +408,22 @@ test "a page that was drawn in a chat is read from its folder and nowhere else, 
     assert drawn_at("$all/a.html", Vec.filled(MOST_DRAWN, 'a'), []) is .Ok(.Own(.Drawn(html))) && html.len() == MOST_DRAWN
     assert drawn_at("$all/a.html", Vec.filled(MOST_DRAWN + 1, 'a'), []) is .Err(why) && why.fault == .Refused && why.why.contains("2 MB")
     assert drawn_at("$all/a.html", [0xff, 0xfe], []) is .Err(why) && why.fault == .Unreadable
+}
+
+test "Refresh on a board has its open pull requests looked at, and not again right after" {
+    provide { Real } {
+        let o: Owner = opened("one")?
+        with_pull(mut o.boards.value)
+        let merged = data.PullRequest { number: 8, state: .Some(.Merged), url: SEVEN.replace("/7", "/8") }
+        if o.boards.value.cards[0].value.agent is .Some(agent) {
+            let own: data.Agent = agent.value.clone()
+            own.pull_requests.push(json.keep(merged))
+            o.boards.value.cards[0].value.agent = .Some(json.keep(own))
+        }
+        for (at, board, looks) in [(0i64, HOME, 1u64), (9_999, HOME, 0), (10_000, HOME, 1), (10_001, base.Id<base.of.Board> { uuid: std.Uuid { hi: 2, lo: 9 } }, 0)] {
+            let last: u64 = o.last()
+            o.looks_anew(board, after_ms(at))
+            assert o.news(o.name, last, true).events == Vec.filled(looks, data.Event.Changed(.LookAtPull(SEVEN.clone())))
+        }
+    }
 }

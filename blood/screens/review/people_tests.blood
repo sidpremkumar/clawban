@@ -76,7 +76,7 @@ test "a failed check of GitHub Actions runs again once, and no other check has t
     let run = "https://github.com/acme/trailhead/actions/runs/77/job"
     page.checks = [data.PullCheck { name: "tests", end: .Failed, url: .Some("$run/1") }, data.PullCheck { name: "docs", end: .Failed, url: .Some("$run/2") }, data.PullCheck { name: "lint", end: .Passed, url: .Some("$run/3") }, data.PullCheck { name: "other", end: .Failed, url: .Some("https://ci.example.com/actions/runs/7") }]
     std.test.assert_eq("runs", std.text.join([run_of(one) ?? "-" for one in page.checks], " "), "77 77 - -")
-    for url in ["https://github.com/a/b/actions/runs/", "https://github.com/a/b/actions/runs/x7", "https://github.com/a/b/runs/7", ""] { assert run_of(data.PullCheck { name: "t", end: .Failed, url: .Some(url) }).is_none() }
+    for url in ["https://github.com/a/b/actions/runs/", "https://github.com/a/b/actions/runs/x7", "https://github.com/a/b/runs/7", ""] { assert run_of(data.PullCheck { name: "t", end: .Failed, url: .Some(url.clone()) }).is_none() }
     let d = unfolded()
     d.a.s.take(.Pull(page.clone()))
     d.settle()

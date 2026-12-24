@@ -194,3 +194,32 @@ test "in a narrow window the page has all of it, and the list is there again onc
     r.a.window.pulls.page = []
     assert r.a.window.pulls.has_list()
 }
+
+test "an agent that leads the window to a pull request never takes the page with unsent words, and asks nothing" {
+    let r = on_seven()
+    let leads = { mut r: Rig, n: u64 => { let cmds = ui.Cmds.new<Msg>(); r.a.open_pull(url(n), mut cmds, true) } }
+    assert leads(mut r, 8) && r.shows_page(8) && leads(mut r, 7)
+    r.comments("Half a thought")
+    r.hear(.Side { what: .Go(.Board(number(1))) })
+    let at = r.a.window.side.on
+    assert !leads(mut r, 8) && r.shows_page(7) && r.asks_about() is .None && r.a.window.side.on == at && r.a.window.pulls.has_draft()
+    // The page itself, with the words on it, is no other place.
+    assert leads(mut r, 7) && r.a.window.side.on is .Pulls && r.a.window.pulls.has_draft()
+}
+
+test "Refresh has the engine let go of the list first, and reads it only then" {
+    for is_refused in [false, true] {
+        let r = on_list()
+        let _ = r.commands()
+        r.a.window.orders.clear()
+        r.press("Refresh from GitHub")
+        assert !r.a.window.orders.any({ one => one is .Fresh { .. } })
+        let sent = r.commands()
+        assert sent.len() == 1 && sent[0].1 == .App(.Reread {})
+        r.came(.Ended { n: sent[0].0, how: if is_refused { .Refused(data.Refused { why: "Nobody answered." }) } else { .Did(data.Answer { made: [], notes: [] }) } })
+        let reads = [n for one in r.a.window.orders if one is .Fresh { n, read } && read == .AllPulls]
+        assert reads.len() == 1 && r.a.window.pulls.anew.is_empty()
+        r.came(.Fresh { n: reads[0], it: .Ok(data.Held { read: .AllPulls, revision: 91, page: .AllPulls(data.PullsPage {}) }) })
+        assert r.says("Refresh from GitHub")
+    }
+}

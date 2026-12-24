@@ -25,6 +25,15 @@ fn merges(page: data.PullPage) -> Result<bool, str> {
     }
 }
 
+/// What speaks against it though GitHub would take it: "1 check failed, 2 are still running.", or "".
+fn unfinished(page: data.PullPage) -> str {
+    let (failed, running) = (page.checks.count { one => one.end is .Failed }, page.checks.count { one => one.end is .Pending })
+    let checks = { n: u64 => if n == 1 { "1 check" } else { "$n checks" } }
+    let still = if running == 1 { "is still running." } else { "are still running." }
+    if failed == 0 { return if running == 0 { "" } else { "${checks(running)} $still" } }
+    if running == 0 { "${checks(failed)} failed." } else { "${checks(failed)} failed, $running $still" }
+}
+
 /// Merge is the button that stands out once nothing is left to do, and nothing was begun to be said.
 fn PullScreen.merge_leads(s: PullScreen, page: data.PullPage) -> bool {
     page.pull.review is .Approved && merges(page) is .Ok(false) && !page.checks.any({ one => one.end is .Failed }) && !s.acts.is_open && s.acts.pending.is_empty()
@@ -95,6 +104,11 @@ fn draw_merging(mut v: ui.View<PageIn>, s: PullScreen, on: Merging, t: kit.Theme
         v.describe(0, "Merge this pull request")
         v.text_box("what", "Commit ${on.head[..std.num.min(on.head.len(), 7)]} goes into ${if on.base == "" { "its base" } else { on.base }}.", .Fill, .Hug, t.strong(mut v, .Meta, .Text))
         if on.way.as_admin { v.text_box("admin", "Its rules aren't met, such as a review or a check. As an admin you merge past them.", .Fill, .Hug, t.words(mut v, .Meta, .RedText)) }
+        // Of the page as it is now, so it goes along while the box is open.
+        if s.known is .Some(page) && unfinished(page) != "" { v.row("checks", ui.Box { gap: 6.0 }) { mut v =>
+            kit.symbol(mut v, "icon", "exclamationmark.triangle.fill", t.icon(.Meta), t.color(.AmberText))
+            v.text_box("words", unfinished(page), .Fill, .Hug, t.words(mut v, .Meta, .AmberText))
+        } }
         let names: Vec<str> = [one.1.clone() for one in METHODS]
         let at = method_at(on.way.method)
         kit.segmented(mut v, "method", "How to merge", names[..], at, t, { pick => PageIn.MergeBy { ix: pick.ix, focus: pick.focus } }, std.num.max(std.num.min(s.width, t.scaled(WIDEST)) - 2.0 * AROUND, 200.0))

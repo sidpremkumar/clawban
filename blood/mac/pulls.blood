@@ -29,6 +29,8 @@ pub struct Pulls {
     /// What is to be read again, and by its number what is being read.
     fresh: Vec<data.Read> = []
     freshly: Vec<(u64, data.Read)> = []
+    /// What is to be read once the engine has let go of what it keeps, by that command's number.
+    anew: Vec<(u64, data.Read)> = []
     /// What a page takes from them: how the user merges, and their own buttons.
     settings: Option<data.SettingsPage> = .None
     /// What the window leaves for both.
@@ -124,6 +126,11 @@ fn Pulls.is_fresh(mut p: Pulls, n: u64, it: Result<data.Held, data.Refused>) {
 
 /// How a command ended. True when it was the page's, and the page says it.
 fn Window.pulls_went(mut w: Window, n: u64, how: Ended) -> bool {
+    if w.pulls.anew.view_of().find_index({ one => one.0 == n }) is .Some(i) && w.pulls.anew.try_remove(i) is .Some((_, read)) {
+        // Whoever can't let go of it can't be asked either: the read says why.
+        w.pulls.fresh.push(read)
+        return true
+    }
     let .Some(own) = take_own(mut w.pulls.asked, n) else { return false }
     let is_told = false
     for page in mut w.pulls.page { is_told = page.went(own, how.plain(), if how is .Did(answer) { answer.notes.clone() } else { [] }) }
@@ -227,10 +234,14 @@ priv fn Mac.begin_pull(mut a: Mac, url: str) {
 }
 
 /// Shows the page of that pull request, unless another one there has unsent words: then the user is asked first.
-fn Mac.open_pull(mut a: Mac, url: str, mut cmds: ui.Cmds<Msg>) {
+/// Somebody else than the user, as an agent that leads them there, never gets that far: what they write stays before them. False when it was left.
+fn Mac.open_pull(mut a: Mac, url: str, mut cmds: ui.Cmds<Msg>, by_agent: bool = false) -> bool {
+    let is_there = a.window.pulls.page.any({ page => data.pull_key(page.url) == data.pull_key(url) })
+    if by_agent && a.window.pulls.has_draft() && !is_there { return false }
     a.window.side.on = .Pulls
-    if a.window.pulls.page.any({ page => data.pull_key(page.url) == data.pull_key(url) }) { return }
+    if is_there { return true }
     if a.window.pulls.has_draft() { a.asks_leave(.To(url.clone()), mut cmds) } else { a.begin_pull(url) }
+    true
 }
 
 /// Does what the two gave out.
@@ -239,7 +250,7 @@ fn Mac.heed_pulls(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     for page in mut a.window.pulls.page { outs.append_move(std.mem.replace(mut page.outs, [])) }
     for out in outs {
         match out {
-            .Pull(url) => a.open_pull(url, mut cmds)
+            .Pull(url) => { let _ = a.open_pull(url, mut cmds) }
             .Web(url) => a.window.open_web(url)
             .Linear(url) => if data.pull_parts(url) is .Some(parts) { a.window.open_web("https://linear.review/${parts.0}/pull/${parts.1}") }
             .Copy(text) => a.window.chats.asks.push(.Copy { text: text.clone() })
@@ -250,6 +261,10 @@ fn Mac.heed_pulls(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
                 if n != 0 { a.window.pulls.asked.push((a.window.count, n)) }
             }
             .Again(read) => a.window.pulls.fresh.push(read.clone())
+            .Anew(read) => {
+                a.window.act(.App(.Reread {}))
+                a.window.pulls.anew.push((a.window.count, read.clone()))
+            }
             .Box { slot, order } => a.window.chats.asks.push(.Box { win: .Main, slot, order: order.clone() })
         }
     }

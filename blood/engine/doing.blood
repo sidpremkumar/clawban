@@ -135,6 +135,7 @@ priv fn done(errand: Errand, mut more: data.Answer) -> Result<(), outside.Failed
             .Ok(())
         }
         .Crew(.Start { board, seat, .. } | .Replace { board, seat, .. }) => seat_one(errand.command, board, seat)?
+        .Crew(.Review { board, with, .. }) => chat_one(errand.command, board, with)?
         .Crew(.NotifyUser { .. }) => if errand.command is .Crew(what) { notify(what)? } else { .Ok(()) }
         .Crew(.Seat { .. }) => if errand.leaver is .Some(who) { leave(who.thread_id, who.rex) } else { .Ok(()) }
         .Canvas(.Draw { .. }) => match (try Drawer.draw(errand)) {

@@ -13,6 +13,7 @@ pub fn draw_list(mut v: ui.View<ListIn>, key: str, s: List, t: kit.Theme) {
             let open = s.offers()
             let tip = if open == 1 { "Review the open pull request" } else { "Choose which of $open open pull requests to review" }
             if open > 0 { kit.button(mut v, "review", if open == 1 { "Review" } else { "Review $open" }, kit.ButtonLook { icon: "eye", tip }, t, .Review) }
+            kit.icon_button(mut v, "refresh", if s.is_reading { "Reading pull requests" } else { "Refresh from GitHub" }, "arrow.clockwise", kit.ButtonLook { busy: s.is_reading }, t, .Refresh)
         }
         kit.rule(mut v, "under", t, .ToolbarBorder)
         v.col("filters", ui.Box { gap: SIDE, pad: ui.Insets.xy(12.0, 10.0) }) { mut v =>
@@ -27,7 +28,7 @@ pub fn draw_list(mut v: ui.View<ListIn>, key: str, s: List, t: kit.Theme) {
         } }
         v.row("body", ui.Box.fill()) { mut v =>
             if !s.lines.is_empty() { return kit.scroll(mut v, "list", "Pull requests", s.list, kit.ScrollLook { bars: s.bars }, t, { what => ListIn.Scroll { what } }) { mut v, i => draw_line(mut v, s, i, t) } }
-            if s.all.is_empty() && s.trouble() != "" { kit.empty_state(mut v, "empty", .Failed, "", "The pull requests can't be read", s.trouble(), t) { _ => } }
+            if s.all.is_empty() && s.trouble() != "" { kit.empty_state(mut v, "empty", .Failed, "", "The pull requests can't be read", s.trouble(), t) { mut v => kit.button(mut v, "again", if s.is_reading { "Trying…" } else { "Try Again" }, kit.ButtonLook { busy: s.is_reading }, t, .Refresh) } }
             else if s.page.is_none() { kit.empty_state(mut v, "empty", .Loading, "", "Reading the pull requests…", "", t) { _ => } }
             else if s.all.is_empty() { kit.empty_state(mut v, "empty", .Empty, "arrow.triangle.pull", "No pull requests", "The open ones of your boards' repositories show up here, and those of your cards.", t) { _ => } }
             else { kit.empty_state(mut v, "empty", .Empty, "line.3.horizontal.decrease", "No matching pull requests", "None of the ${s.all.len()} fit the tab and the search.", t) { mut v => kit.button(mut v, "clear", "Show all", kit.ButtonLook {}, t, .ClearSearch) } }

@@ -18,6 +18,7 @@ pub enum ListIn {
     Choose { url: str }
     OpenAll
     Close
+    Refresh
     Found { what: kit.ScrollIn }
     Scroll { what: kit.ScrollIn }
 }
@@ -51,6 +52,8 @@ pub struct List {
     query: ui.TextField = ui.TextField {}
     page: Option<data.PullsPage> = .None
     why: str = ""
+    /// Refresh was pressed, and the answer isn't there yet.
+    is_reading: bool = false
     all: Vec<data.PullRow> = []
     counts: Vec<u64> = [0, 0, 0, 0, 0, 0]
     /// "12 open · 2 failing"
@@ -77,6 +80,7 @@ pub fn List.reads(_: List) -> Vec<data.Read> { [.AllPulls] }
 pub fn List.take(mut s: List, what: data.Read, page: data.Page) {
     if what is .AllPulls && page is .AllPulls(all) {
         s.why = ""
+        s.is_reading = false
         if s.page == .Some(all.clone()) { return }
         s.page = .Some(all.clone())
         s.gather()
@@ -84,7 +88,10 @@ pub fn List.take(mut s: List, what: data.Read, page: data.Page) {
 }
 
 /// Why a page couldn't be read. What is known stays.
-pub fn List.refused(mut s: List, why: str) { s.why = why.clone() }
+pub fn List.refused(mut s: List, why: str) {
+    s.why = why.clone()
+    s.is_reading = false
+}
 
 /// What is wrong, or "".
 fn List.trouble(s: List) -> str {
@@ -231,6 +238,10 @@ pub fn List.on(mut s: List, move input: ListIn, mut cmds: ui.Cmds<ListIn>) {
             s.outs.push(.Pull(url))
         }
         .Do(wish) => s.outs.push(move wish)
+        .Refresh => if !s.is_reading {
+            s.is_reading = true
+            s.outs.push(.Anew(.AllPulls))
+        }
         .Menu { url } => {
             s.layers.on(.Open { from: s.row_id(url) }, mut cmds)
             s.picked = url.clone()
