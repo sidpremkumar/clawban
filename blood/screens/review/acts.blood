@@ -1,37 +1,55 @@
-/// What the user says on GitHub from a pull request's page: a comment, a reply, and that a thread is resolved or open again. Each goes
-/// out once, at the user's own press or ⌘Return. The words stay until GitHub has them.
+/// What the user says on GitHub from a pull request's page: a comment, on lines too, a reply, a review, and that a thread is resolved or
+/// open again. Each goes out once, at the user's own press or ⌘Return. The words stay until GitHub has them.
 namespace screens.review
 
-/// The two boxes to write in.
-@derive(Copy, Eq) pub enum Field { Comment, Reply }
+/// The boxes to write in, in the order of their slots. The third is for what is said of lines, and the last for what a review says of it all.
+@derive(Copy, Eq) pub enum Field { Comment, Reply, Line, Summary }
 
-/// The row of the comment in `sent`. A reply's is its thread's id, which GitHub makes.
+const FIELDS: [Field; 4] = [.Comment, .Reply, .Line, .Summary]
+fn Field.ix(f: Field) -> u64 { match f { .Comment => 0, .Reply => 1, .Line => 2, .Summary => 3 } }
+
+/// The rows in `sent`. A reply's is its thread's id, which GitHub makes.
 const COMMENT: str = "comment"
+const LINE: str = "line"
+const REVIEW: str = "review"
 
 struct Acts {
-    /// The words of the comment and of every reply that was begun, and what is on its way.
+    /// The words of all that was begun, and what is on its way.
     sent: screens.sent.Sent = screens.sent.Sent.new()
-    comment: kit.composer.Draft
-    reply: kit.composer.Draft
+    /// One for each field.
+    boxes: Vec<kit.composer.Draft>
     /// The thread that the box for a reply stands under.
     to: str = ""
     /// Of each act that is on its way: its number, its row and what to say once it is done.
     away: Vec<(u64, str, str)> = []
     done: Option<(str, str)> = .None
-    /// The keyboard is on one of the form's own buttons.
-    has_keys: bool = false
+    /// The form with the keyboard on one of its own buttons.
+    has_keys: Option<Field> = .None
+    /// The lines that the box for them stands under.
+    lines: Option<Lines> = .None
+    pending: Vec<Pending> = []
+    /// Those of them that are on their way.
+    going: Vec<Pending> = []
+    verdict: data.PullVerdict = .Comment
+    /// The commit that the user looks at while they finish the review.
+    seen: str = ""
+    /// The form of the review is on show.
+    is_open: bool = false
 }
 
-fn Acts.new() -> Acts { Acts { comment: kit.composer.Draft.plain("Leave a comment", ""), reply: kit.composer.Draft.plain("Reply", "") } }
+/// What the boxes are called, and say while they are empty.
+fn Field.name(f: Field) -> str { match f { .Comment => "Leave a comment", .Reply => "Reply", .Line => "Comment on these lines", .Summary => "Review summary" } }
+
+fn Acts.new() -> Acts { Acts { boxes: [kit.composer.Draft.plain(field.name(), "") for field in FIELDS] } }
 
 /// The row for resolving a thread, which leaves a reply to it alone.
 fn end_key(thread: str) -> str { "end $thread" }
 
-fn Acts.key(a: Acts, field: Field) -> str { match field { .Comment => COMMENT, .Reply => a.to.clone() } }
+fn Acts.key(a: Acts, field: Field) -> str { match field { .Comment => COMMENT, .Reply => a.to.clone(), .Line => LINE, .Summary => REVIEW } }
 fn Acts.words(a: Acts, key: str) -> str { if a.sent.draft(key, "") is .Some(it) { it.words.value.clone() } else { "" } }
 
 /// Asks the window for it, unless one like it is on its way.
-priv fn PullScreen.asks(mut s: PullScreen, key: str, act: data.PullAct, says: str) {
+fn PullScreen.asks(mut s: PullScreen, key: str, act: data.PullAct, says: str) {
     if s.known.is_none() { return }
     let .Some(n) = s.acts.sent.asks(key) else { return }
     s.acts.done = .None
@@ -42,8 +60,15 @@ priv fn PullScreen.asks(mut s: PullScreen, key: str, act: data.PullAct, says: st
 fn PullScreen.sends(mut s: PullScreen, field: Field) {
     let key = s.acts.key(field)
     let text: str = s.acts.words(key).trim().clone()
-    if key == "" || text == "" { return }
-    match field { .Comment => s.asks(key, .Comment { text }, "Comment posted."), .Reply => s.asks(key, .Reply { thread: key.clone(), text }, "Reply posted.") }
+    match field {
+        .Comment | .Reply if key == "" || text == "" => {}
+        .Comment => s.asks(key, .Comment { text }, "Comment posted.")
+        .Reply => s.asks(key, .Reply { thread: key.clone(), text }, "Reply posted.")
+        .Line => if s.line_comment() is .Some(one) && s.known is .Some(page) {
+            s.asks(key, .Review { head: page.pull.head.clone() ?? "", verdict: .Comment, text: "", comments: [one.comment()] }, "Comment posted.")
+        }
+        .Summary => s.reviews()
+    }
 }
 
 fn PullScreen.ends(mut s: PullScreen, thread: str, resolved: bool) { s.asks(end_key(thread), .Resolve { thread: thread.clone(), resolved }, if resolved { "Thread resolved." } else { "Thread reopened." }) }
@@ -58,6 +83,8 @@ pub fn PullScreen.went(mut s: PullScreen, n: u64, how: data.How) -> bool {
     if how is .Done {
         s.acts.done = .Some((key.clone(), says))
         if key == s.acts.to && s.acts.words(key) == "" { s.acts.to = "" }
+        if key == LINE && s.acts.words(key) == "" { s.acts.lines = .None; s.respot() }
+        if key == REVIEW { s.reviewed() }
         s.write()
     }
     true
@@ -70,45 +97,44 @@ fn Acts.note(a: Acts, key: str) -> (str, bool) {
 }
 
 /// The boxes have the words that are kept.
-priv fn PullScreen.write(mut s: PullScreen) {
-    let (comment, reply) = (s.acts.words(COMMENT), s.acts.words(s.acts.to))
-    if s.acts.comment.text != comment { s.acts.comment.set(comment) }
-    if s.acts.reply.text != reply { s.acts.reply.set(reply) }
+fn PullScreen.write(mut s: PullScreen) {
+    for field in FIELDS {
+        let words = s.acts.words(s.acts.key(field))
+        if s.acts.boxes[field.ix()].text != words { s.acts.boxes[field.ix()].set(words) }
+    }
     s.order()
 }
 
 fn PullScreen.order(mut s: PullScreen) {
-    for order in s.acts.comment.take_orders() { s.outs.push(.Box { slot: s.slot, order: order.clone() }) }
-    for order in s.acts.reply.take_orders() { s.outs.push(.Box { slot: s.slot + 1, order: order.clone() }) }
+    for i in 0..s.acts.boxes.len() { for order in s.acts.boxes[i].take_orders() { s.outs.push(.Box { slot: s.slot + i.to_u32(), order: order.clone() }) } }
 }
 
 /// The boxes in the theme's colours and size: at first, and when those change.
 pub fn PullScreen.dress(mut s: PullScreen, t: kit.Theme) {
-    s.acts.comment.dress("Leave a comment", t)
-    s.acts.reply.dress("Reply", t)
+    for field in FIELDS { s.acts.boxes[field.ix()].dress(field.name(), t) }
     s.order()
 }
 
 /// The page goes, and its boxes with it. The words stay.
 pub fn PullScreen.close(mut s: PullScreen) {
-    s.acts.comment.close()
-    s.acts.reply.close()
+    for i in 0..s.acts.boxes.len() { s.acts.boxes[i].close() }
     s.order()
 }
 
 /// Something was written here that GitHub doesn't have.
-pub fn PullScreen.has_draft(s: PullScreen) -> bool { !s.acts.sent.unsent().is_empty() }
+pub fn PullScreen.has_draft(s: PullScreen) -> bool { !s.acts.pending.is_empty() || !s.acts.sent.unsent().is_empty() }
 
 /// The reply's box goes under a thread, with what was begun there, or away.
 fn PullScreen.replies(mut s: PullScreen, thread: str) {
     s.acts.to = thread.clone()
-    if thread != "" { s.acts.reply.focus() }
+    if thread != "" { s.acts.boxes[Field.Reply.ix()].focus() }
     s.write()
 }
 
 /// After a layout. True when that made a difference to the form on show.
 fn PullScreen.finds_keys<Msg>(mut s: PullScreen, w: ui.Scene<Msg>) -> bool {
-    let has = kit.has_focus_in(w, s.box_id(if s.tab is .Files { .Reply } else { .Comment }))
+    let has: Option<Field> = .None
+    for field in FIELDS { if kit.has_focus_in(w, s.box_id(field)) { has = .Some(field) } }
     std.mem.replace(mut s.acts.has_keys, has) != has
 }
 
@@ -116,6 +142,8 @@ fn PullScreen.box_id(s: PullScreen, field: Field) -> ui.Id {
     match field {
         .Comment => s.at.child("body").child("list").child("rows").child("strip").child("write")
         .Reply => s.talk_id(s.acts.to).child("write")
+        .Line => s.diffs_id().child("rows").child("strip").child("write")
+        .Summary => s.at.child("review").child("write")
     }
 }
 fn PullScreen.talk_id(s: PullScreen, thread: str) -> ui.Id { s.diffs_id().child("rows").child("strip").child("talk-${s.files.talks.view_of().find_index({ one => one.id == thread }) ?? 0}") }
@@ -126,8 +154,8 @@ fn PullScreen.hears(mut s: PullScreen, field: Field, move heard: kit.composer.He
     // Tab goes on from there when it leaves the box.
     if heard is .Focus { cmds.focus(kit.composer.stop_id(s.box_id(field), "box")) }
     if heard is .Escape { cmds.focus(s.box_id(field).child("foot").child(if field == .Comment { "send" } else { "cancel" }).child("press")) }
-    let want = match field { .Comment => s.acts.comment.hear(move heard, true), .Reply => s.acts.reply.hear(move heard, true) }
-    let text = match field { .Comment => s.acts.comment.text.clone(), .Reply => s.acts.reply.text.clone() }
+    let want = s.acts.boxes[field.ix()].hear(move heard, true)
+    let text = s.acts.boxes[field.ix()].text.clone()
     if text != s.acts.words(key) { s.acts.sent.write(key, "", text) }
     if want is .Some(.Send | .Steer) { s.sends(field) }
     s.order()

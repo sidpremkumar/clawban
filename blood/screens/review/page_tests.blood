@@ -19,7 +19,9 @@ fn Desk.settle(mut d: Desk) {
 priv fn lay(mut a: Paper) { a.s.prepare(900.0, a.t, { text, font => text.len().to_f32() * font.effective_pt() * 0.5 }) }
 priv fn hear_page(mut a: Paper, move m: PageIn, move cmds: ui.Cmds<PageIn>) -> ui.Cmds<PageIn> {
     a.s.on(move m, mut cmds)
-    ui.Cmds.new<PageIn>()
+    let out = ui.Cmds.new<PageIn>()
+    for id in hands.focuses(mut cmds) { out.focus(id) }
+    out
 }
 fn Desk.input(mut d: Desk, ev: ui.Input) { d.w.input_with(mut d.a, ev, draw_paper, hear_page); d.settle() }
 fn Desk.press(mut d: Desk, name: str) needs { std.test.Asserts } { for ev in hands.press(d.w, name) { d.input(ev) } }
