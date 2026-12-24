@@ -4,6 +4,8 @@ namespace mcp
 
 /// Beside `mcp.json`.
 const PAGES: str = "pages"
+/// Every page of ours begins so, and nothing else goes.
+const OURS: str = "board-"
 const ENDING: str = ".html"
 const A_DAY_NS: i64 = 86_400_000_000_000
 
@@ -13,10 +15,10 @@ pub fn write_page(home: str, html: str) -> str needs { std.sys.Fs, std.sys.Rando
     try {
         let path: str = std.path.join(home, PAGES)
         let folder: files.Folder = files.Folder.open(path)?.unlinked()?
-        folder.save("${name.text()}$ENDING", std.bytes.of_str(html), .Ordered)?
+        folder.save("$OURS${name.text()}$ENDING", std.bytes.of_str(html), .Ordered)?
         let before: std.time.Timestamp = std.time.Timestamp { ns: std.sys.Clock.wall().ns - A_DAY_NS }
         // An old one that stays does no harm to the new one.
-        let _ = (try folder.remove_older(ENDING, before)).is_ok()
-        std.path.join(path, "${name.text()}$ENDING")
+        let _ = (try folder.remove_older(ENDING, before, OURS)).is_ok()
+        std.path.join(path, "$OURS${name.text()}$ENDING")
     } catch { e => fail data.Refused { why: "The page can't be saved. ${e.text()}" } }
 }

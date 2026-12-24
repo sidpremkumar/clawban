@@ -43,7 +43,8 @@ pub struct Keep {
     priv folder: Option<files.Folder>
     /// What is in `work.json`.
     priv saved: Work = Work {}
-    /// iCloud hadn't brought `work.json` when the app opened. What is in it is for the next start, so nothing is saved until then.
+    /// `work.json` couldn't be read when the app opened, and still lies there: iCloud hadn't brought it, or it couldn't be put aside. What is in it is
+    /// for the next start, so nothing is saved until then.
     priv is_late: bool = false
 }
 
@@ -79,6 +80,17 @@ fn Keep.drop(k: Keep, name: str) -> bool needs { std.sys.Fs } {
     try { f.remove(name)?; true } catch { files.Failed { .. } => false }
 }
 
+/// `work.json` gets another name, as it is, so that no save writes over what can still be read in it. Never the name of one that was put aside before.
+/// False when it couldn't. [[engine.clear_unsent]] knows these names.
+fn Keep.put_aside(k: Keep, now: base.Moment) -> bool needs { std.sys.Fs, files.Notes } {
+    let .Some(f) = k.folder else { return false }
+    for name in ["work-broken.json", "work-broken-${now.ms}.json"] {
+        let (from, to) = try { if f.is_away(name)? { continue }; (f.path_of("work.json")?, f.path_of(name)?) } catch { files.Failed { .. } => return false }
+        if (try std.sys.Fs.lstat(to)) is .Err(why) && why.kind is .NotFound { return (try std.sys.Fs.rename(from, to)).is_ok() }
+    }
+    false
+}
+
 /// Saves the work if it changed. False when it couldn't.
 pub fn Keep.save(mut k: Keep, move work: Work) -> bool needs { std.sys.Fs, std.sys.Random, files.Notes } {
     if k.folder is .None || work == k.saved { return true }
@@ -98,17 +110,23 @@ priv fn too_many(faults: Vec<base.Moment>, now: base.Moment) -> bool {
 /// The app opens. `board` is after `ask`, when the user wants the board and not the screen it stopped on.
 pub fn Keep.begin(mut k: Keep, now: base.Moment, board: bool) -> Start needs { std.sys.Fs, std.sys.Random, files.Notes } {
     if k.folder is .Some(f) { let _ = (try f.clear_leftovers()).is_ok() }
-    k.is_late = if k.folder is .Some(f) { (try f.is_away("work.json")) == .Ok(true) } else { false }
-    let raw = k.get("work.json")
-    if (try std.json.decode<Work>(raw)) is .Ok(w) { k.saved = w.clone() } else {
-        k.saved = Work {}
-        // Put aside if there is one: the next save would write over whatever can still be read in it.
-        if !raw.is_empty() { let _ = k.put("work-broken.json", raw) }
+    let found: Result<Option<Vec<u8>>, files.Failed> = if k.folder is .Some(f) { try f.load_here("work.json", MOST_BYTES) } else { .Ok(.None) }
+    let is_away = found is .Err(why) && why.why is .Away
+    let read: Option<Work> = match found {
+        .Ok(.Some(bytes)) => if bytes.is_empty() { .Some(Work {}) } else { std.json.decode<Work>(std.text.from_utf8_lossy(bytes)) },
+        .Ok(.None) => .Some(Work {}),
+        .Err(_) => .None,
     }
+    k.is_late = is_away || (read is .None && !k.put_aside(now))
+    let is_lost = read is .None
+    k.saved = read ?? Work {}
     let work = k.saved.clone()
     let before = k.get("running")
     let _ = k.put("running", now.text())
-    if k.is_late {
+    if is_lost && !is_away {
+        return Start { notice: if k.is_late { "The text you hadn't sent can't be read. It stays as it is, and until it can be read what you type is lost when Clawban closes." } else { "The text you hadn't sent can't be read. It is kept beside the new one, in Clawban's folder under recovery, as work-broken." } }
+    }
+    if is_away {
         return Start { notice: "The text you hadn't sent is still in iCloud. Open Clawban again once it has come. Until then what you type is lost when Clawban closes." }
     }
     let faults = k.faults()
