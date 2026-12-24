@@ -52,7 +52,7 @@ pub fn Command.takes_long(command: Command) -> bool {
         }
         // The user signs in, in the browser, or gives it up. A key is tried first, and put away outside the boards.
         .App(what) => match what {
-            .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .AddRepo { .. } | .FindSetting { .. } | .FetchIcon { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } => true
+            .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck { .. } | .T3 { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .AddRepo { .. } | .FindSetting { .. } | .FetchIcon { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } => true
             .Set { .. } | .SaveAgain | .Look { .. } | .Open { .. } | .Reread { .. } => false
         }
         // A project in Linear, an icon from the web, or worktrees.
@@ -511,6 +511,9 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
     /// Looks again how every service stands, which theme T3 Code has and what is in Clawban's file of keys. `by_itself`: the app does it every
     /// few minutes, so it starts nothing that only Settings shows, and a dry run does none of it.
     Recheck { @std.Json(omit_empty: true) by_itself: Option<bool> = .None }
+    /// Looks whether T3 Code runs, and nothing else: the app does it by itself while it asks the user to open it. `opens`: that app comes
+    /// up first, which only a press of the user's asks for. A dry run does neither. Only the app sends it.
+    T3 { opens: bool }
     /// Gets a token from the T3 Code on this Mac, and keeps it.
     ConnectT3
     /// The user says that Grafana's saved token belongs to `address`, the one they were shown. Refused when another one is saved by now, or

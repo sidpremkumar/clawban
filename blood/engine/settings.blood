@@ -161,7 +161,7 @@ fn Owner.connections(o: Owner) -> data.Connections {
     let (uses_rex, has_t3): (bool, bool) = (o.settings.value.rex.value.enabled, o.ready.get_cloned_str(data.T3_APP) ?? true)
     let (needs_linear, sync_failed, synced_at): (bool, Option<str>, Option<base.Moment>) = last_sync(o.boards.value)
     let rows: Vec<data.ServiceRow> = [if row.service == .Linear { data.ServiceRow { synced_at, ..row.clone() } } else { row.clone() } for row in o.services()]
-    data.Connections { rows, offers_rex: o.only_rex && !uses_rex, only_rex: uses_rex && !has_t3, needs_linear, sync_failed }
+    data.Connections { rows, offers_rex: o.only_rex && !uses_rex, only_rex: uses_rex && !has_t3, needs_linear, sync_failed, t3: o.t3 }
 }
 
 /// Whether a board syncs with Linear, why the last sync of one failed, and when the newest that didn't ended. A completed board syncs no more.
@@ -177,12 +177,17 @@ fn last_sync(boards: data.Workspace) -> (bool, Option<str>, Option<base.Moment>)
     (needs, failed, newest)
 }
 
+/// Whether agents run in T3 Code: those of a board do, or there is no Rex for them. In a dry run none does.
+priv fn Owner.needs_t3(o: Owner) -> bool { !o.is_dry_run && (!o.settings.value.rex.value.enabled || o.boards.value.boards.any({ b => b.value.completed_at.is_none() && (b.value.rex.is_none() || b.value.t3.is_some()) })) }
+
 /// Takes what `set_up` found out, before the answer goes out. It fails when a new repository can't be saved.
 fn Owner.has_set_up(mut o: Owner, came: SetUp, at: base.Moment) needs { data.BoardRules, Keeper } fails { data.Refused } {
     let (rows, ready, hooks, tools): (data.Connections, Map<str, bool>, Vec<data.HookRow>, Vec<data.ToolsRow>) = (o.connections(), o.ready_now(), o.hooks.clone(), o.tools.clone())
     for row in came.services {
         o.stood.retain({ old => old.service != row.service })
         o.stood.push(row.clone())
+        // The first look that finds it closed is enough at a start. Later it may only be starting again, so the next look decides.
+        if row.service == .T3 { o.t3 = if !row.is_closed || !o.needs_t3() { .Fine } else if o.t3 is .Fine { .Missed } else { .Closed } }
     }
     if came.ready is .Some(now) { o.ready = now.clone() }
     if came.grafana_for is .Some(address) { o.grafana_for = address.clone() }
@@ -218,6 +223,6 @@ fn app_done(what: data.AppCommand) needs { outside.RexHooks, outside.Repos } fai
     match what {
         .RexHook { cli, on } => outside.RexHooks.set_hook(cli, on)?
         .Clove { folder, on } => outside.Repos.set_clove(folder, on)?
-        .Set { .. } | .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .Look { .. } | .Open { .. } | .Reread { .. } | .Tools { .. } | .SaveAgain | .AddRepo { .. } | .FindSetting { .. } | .FetchIcon { .. } => fail outside.Failed { fault: .NotReady, why: NOT_YET }
+        .Set { .. } | .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck { .. } | .T3 { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .Look { .. } | .Open { .. } | .Reread { .. } | .Tools { .. } | .SaveAgain | .AddRepo { .. } | .FindSetting { .. } | .FetchIcon { .. } => fail outside.Failed { fault: .NotReady, why: NOT_YET }
     }
 }

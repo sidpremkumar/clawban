@@ -72,6 +72,7 @@ pub struct Window {
     /// How the services stand.
     services: data.Connections = data.Connections {}
     asking: Asking = Asking {}
+    gate: Gate = Gate {}
     /// What waits from an older Clawban.
     before: data.BeforePage = data.BeforePage {}
     /// What is wrong with the engine, and what of it the user has read. The same again is something new.
@@ -185,6 +186,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         if w.panel_went(n, how) || w.bridge_went(n, how) || w.mission_went(n, how) || w.inbox_went(n, how) || w.making_went(n, how) || w.finds_went(n, how) || w.card_went(n, how) || w.prefs_went(n, how) || w.pulls_went(n, how) || w.board_prefs_went(n, how) { return .None }
     }
     if what is .Ended { n, how } {
+        if w.gate.press == .Some(n) { w.gate.press = .None }
         let had = w.shows.len()
         w.shows.retain({ one => one.0 != n })
         if w.shows.len() < had && !(how is .Did(_)) { w.comes = true }
@@ -221,6 +223,8 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
             w.stand = .There
             w.looked = .None
             w.asking = Asking {}
+            // The next engine never answers what the last one was asked.
+            w.gate = Gate { passed: w.gate.passed, is_timed: w.gate.is_timed }
         }
         .Apart { why, gave_up } => {
             w.stand = .Apart { why: why.clone(), gave_up }
@@ -574,6 +578,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     draw_pulls_over(w, t, mut v)
     draw_queue_over(w, mut v, t)
     v.scope("over", { move what: sidebar.In => Msg.Side { what: move what } }) { mut v => sidebar.draw_over(mut v, "above", w.side, t) }
+    draw_gate(w, t, mut v)
     draw_making(w, t, mut v)
     draw_board_prefs(w, t, mut v)
     draw_finds(w, t, mut v)

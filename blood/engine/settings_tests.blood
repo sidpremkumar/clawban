@@ -131,6 +131,25 @@ test "only the user has Clawban set up outside, no rule is asked, and what nobod
     }
 }
 
+test "T3 Code counts as closed at the first look or after two in a row, and only where agents run in it" {
+    provide { files.Fake, Titles } {
+        // `r` it runs, `c` it is closed.
+        for (looks, wants) in [("c", data.T3Stand.Closed), ("r", .Fine), ("rc", .Missed), ("rcr", .Fine), ("rcc", .Closed), ("rcrc", .Missed), ("ccr", .Fine)] {
+            for (rex, linked, is_dry, counts) in [(false, false, false, true), (true, false, false, true), (true, true, false, false), (false, false, true, false)] {
+                let o: Owner = opened("one")?
+                o.is_dry_run = is_dry
+                let _ = o.act_all([setting("rex.enabled", "$rex")], AT)
+                for b in mut o.boards.value.boards { if linked { b.value.rex = .Some(json.keep(data.RexWorkspace { repo_path: "/w/a", repo_title: "a" })) } }
+                for i in 0..looks.len() {
+                    let row: data.ServiceRow = data.ServiceRow { service: .T3, state: .Refused, is_closed: looks[i..i + 1] == "c" }
+                    o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, services: [row] }, AT)?
+                }
+                assert o.connections().t3 == if counts { wants } else { .Fine }
+            }
+        }
+    }
+}
+
 test "what a service said stands until another setting of it, and is told once" {
     provide { files.Fake, Titles } {
         let o: Owner = opened("one")?
