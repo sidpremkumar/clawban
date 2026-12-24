@@ -1,22 +1,22 @@
 /// The board's canvases in the app's window, on pages and answers that the test brings.
 namespace mac
 
-priv fn cv(id: str) -> base.TextId<base.of.Canvas> { base.TextId<base.of.Canvas> { text: id.clone() } }
+fn cv(id: str) -> base.TextId<base.of.Canvas> { base.TextId<base.of.Canvas> { text: id.clone() } }
 priv fn tide() -> data.CanvasQuery { data.CanvasQuery { datasource: "tides", expr: .Some("tide_height") } }
 priv fn asks_tide() -> data.Read { .Query { query: tide(), minutes: 60 } }
-priv fn canvas(id: str, title: str) -> data.Canvas {
+fn canvas(id: str, title: str) -> data.Canvas {
     let queries: Map<str, json.Kept<data.CanvasQuery>> = Map.new()
     let _ = queries.insert("tide", json.keep(tide()))
     data.Canvas { id: cv(id), title: title.clone(), updated_at: base.Moment { ms: 0 }, queries }
 }
-priv fn canvas_read(id: str) -> data.Read { .Canvas { canvas: cv(id), minutes: 0 } }
+fn canvas_read(id: str) -> data.Read { .Canvas { canvas: cv(id), minutes: 0 } }
 
 priv fn Rig.gets_page(mut r: Rig, move read: data.Read, move page: data.Page) {
     r.revision += 1
     r.came(.Page { it: data.Held { read: move read, revision: r.revision, page: move page } })
 }
-priv fn Rig.lists(mut r: Rig, n: u64, ids: [str]) { r.gets_page(.Canvases { board: number(n) }, .Canvases(data.CanvasesPage { canvases: [data.CanvasRow { canvas: canvas(id, "Map $id") } for id in ids] })) }
-priv fn Rig.has_page(mut r: Rig, id: str) { r.gets_page(canvas_read(id), .Canvas(data.CanvasPage { canvas: canvas(id, "Map $id"), html: "<p>page $id</p>" })) }
+fn Rig.lists(mut r: Rig, n: u64, ids: [str]) { r.gets_page(.Canvases { board: number(n) }, .Canvases(data.CanvasesPage { canvases: [data.CanvasRow { canvas: canvas(id, "Map $id") } for id in ids] })) }
+fn Rig.has_page(mut r: Rig, id: str) { r.gets_page(canvas_read(id), .Canvas(data.CanvasPage { canvas: canvas(id, "Map $id"), html: "<p>page $id</p>" })) }
 /// Board 1 with two canvases, and the page of the first in the panel, loaded.
 priv fn at_canvas() -> Rig {
     let r = crewed()
@@ -30,7 +30,7 @@ priv fn at_canvas() -> Rig {
 priv fn Rig.does_there(mut r: Rig, move what: screens.canvases.In) { r.hear(.Canvases { at: IN_PANEL, what: move what }) }
 priv fn Rig.asks_grafana(mut r: Rig, id: u64) { r.hear(.Page { slot: CANVAS_SLOT, it: .Said { text: "{\"type\":\"query\",\"id\":$id,\"name\":\"tide\",\"range\":\"1h\"}" } }) }
 /// The pages in the window, by what they say.
-priv fn Rig.web(r: Rig) -> str { std.text.join([if shell.App.page_html(r.a, Win.Main, p.slot).contains("page quay") { "quay ${p.slot}" } else { "reef ${p.slot}" } for p in shell.App.pages(r.a, Win.Main)], ", ") }
+fn Rig.web(r: Rig) -> str { std.text.join([if shell.App.page_html(r.a, Win.Main, p.slot).contains("page quay") { "quay ${p.slot}" } else { "reef ${p.slot}" } for p in shell.App.pages(r.a, Win.Main)], ", ") }
 /// The questions that wait for the engine, which gets them now.
 priv fn Rig.questions(mut r: Rig) -> Vec<(u64, data.Read)> {
     let out: Vec<(u64, data.Read)> = []
@@ -207,36 +207,6 @@ test "a quote goes into the captain's box and sends nothing, and a page's link o
     }
     r.hear(.Page { slot: CANVAS_SLOT, it: .Link { url: "clawban://board/${number<base.of.Board>(2).text()}" } })
     assert r.a.window.side.on == .Board(number(2)) && r.web() == ""
-}
-
-priv fn draw_aside(a: Mac, mut v: ui.View<Msg>) { v.col("yard", ui.Box.fill()) { mut v => draw_canvases(a.window, BESIDE, a.theme, mut v) } }
-
-test "a screen has a canvas beside it, with a page and a pick of its own, until it or the board goes" {
-    let r = at_canvas()
-    let room = ui.key("yard")
-    r.a.window.canvas_beside(.Some((.Yard, room)))
-    r.hear(.Front { is: true })
-    // The panel has the same canvas, and both get it.
-    r.has_page("reef")
-    assert r.web() == "reef $CANVAS_SLOT, reef ${CANVAS_SLOT + 1}"
-    let (w, host) = (ui.Scene.open<Msg>(4096, 700.0, 600.0), ui.FakeShell {})
-    let _ = w.step_with(r.a, mut host, ui.OutlineText {}, draw_aside)
-    assert w.rect_of(r.a.window.canvases.spots[BESIDE].screen.at) is .Some(at) && at.w == 700.0 && at.h == 600.0 && hands.says(w).contains("Map quay")
-    r.hear(.Canvases { at: BESIDE, what: .Go(cv("quay")) })
-    r.has_page("quay")
-    assert r.web() == "reef $CANVAS_SLOT, quay ${CANVAS_SLOT + 1}" && left_of(r, 1).canvas.is_none()
-    r.a.window.canvas_beside(.Some((.Mission(cv("reef")), room)))
-    r.hear(.Front { is: true })
-    r.has_page("reef")
-    assert r.web() == "reef $CANVAS_SLOT, reef ${CANVAS_SLOT + 1}"
-    r.a.window.canvas_beside(.None)
-    r.hear(.Front { is: true })
-    assert r.web() == "reef $CANVAS_SLOT"
-    r.a.window.canvas_beside(.Some((.Yard, room)))
-    r.hear(.Side { what: .Go(.Board(number(2))) })
-    r.shows(board_page(2, true))
-    r.lists(2, ["reef"])
-    assert !r.a.window.canvases.is_beside && r.web() == "" && !r.a.window.reads.contains(canvas_read("reef"))
 }
 
 test "the toolbar shows the captain's canvas in the panel, whichever was picked there before" {
