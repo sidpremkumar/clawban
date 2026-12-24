@@ -4,7 +4,7 @@ namespace kit
 priv enum M { S { what: ScrollIn }, Pressed { row: u64 }, Aside { what: ScrollIn } }
 
 /// A list of buttons, some taller than guessed, inside one that goes across.
-priv struct Lists { down: Scroll, aside: Scroll, tall: f32, pressed: u64, timers: Vec<M> }
+priv struct Lists { down: Scroll, aside: Scroll, tall: f32, pressed: u64, timers: Vec<M>, look: ScrollLook = ScrollLook {}, clicks: Vec<str> = [] }
 
 priv const HIGH: f32 = 400.0
 
@@ -14,7 +14,7 @@ priv fn lists(rows: u64) -> Lists {
 
 priv fn view(a: Lists, mut v: ui.View<M>) {
     let t = Theme.new(.Dark)
-    scroll(mut v, "aside", "Columns", a.aside, ScrollLook {}, t, { what => .Aside { what } }) { mut v, i =>
+    scroll(mut v, "aside", "Columns", a.aside, a.look, t, { what => .Aside { what } }) { mut v, i =>
         v.col_ix(i, ui.Box { w: pt(300.0), h: .Fill }) { mut v =>
             if i == 0 {
                 scroll(mut v, "down", "Rows", a.down, ScrollLook { takes_keys: true, inside: true }, t, { what => .S { what } }) { mut v, row =>
@@ -28,6 +28,8 @@ priv fn view(a: Lists, mut v: ui.View<M>) {
 priv fn update(mut a: Lists, move m: M, mut cmds: ui.Cmds<M>) {
     match m {
         .S { what } => if what is .Past { .. } { a.aside.on(what, mut cmds, { what => .Aside { what } }) } else { a.down.on(what, mut cmds, { what => .S { what } }) }
+        .Aside { what: .Press { up, .. } } => a.clicks.push(if up { "up" } else { "down" })
+        .Aside { what: .PressRow { .. } } => a.clicks.push("row")
         .Aside { what } => a.aside.on(what, mut cmds, { what => .Aside { what } })
         .Pressed { row } => a.pressed = row
     }
@@ -353,5 +355,16 @@ test "what has the focus keeps it when its list begins to scroll and when it no 
         a.aside.refill(Vec.filled(sizes, 300.0f32), 0)
         settle(mut a, mut w)
         assert "$sizes ${a.aside.can_move()} ${w.focused() == row}" == "$sizes $moves true"
+    }
+}
+
+test "a list that listens for presses on its rows hears nothing of a click beside them, and the other way round" {
+    for (look, want) in [(ScrollLook {}, ""), (ScrollLook { presses_rows: true }, "row"), (ScrollLook { presses: true }, "down up")] {
+        let (a, w) = opened(5)
+        a.look = look
+        settle(mut a, mut w)
+        // The second column has nothing in it that takes a press.
+        for ev in [ui.Input.Move { x: 450.0, y: 50.0 }, .Down { x: 450.0, y: 50.0 }, .Up { x: 450.0, y: 50.0 }] { input(mut a, mut w, ev) }
+        std.test.assert_eq("clicks", std.text.join(a.clicks, " "), want)
     }
 }
