@@ -41,7 +41,7 @@ line here is open**, that is until every line says "merged".
 | The captain's panel: starting, replacing and picking a captain, and how full its chat is | 8 | 3c | merged | – |
 | The captain's chat: messages that wait, and links that open | 8 | 3b | merged | 400 / 150, with the next one |
 | The captain's chat: sending pasted pictures | 8 | 3b; the engine's part 6c | merged | |
-| The captain's chat: its model | 8 | 3c | not begun | with the line above |
+| The captain's chat: its model | 8 | 3c | merged | – |
 | Skills after a slash in a chat | 8 | 6e | merged | – |
 | What an "@" lists in a chat, and links to pull requests and issues in messages | 8 | 6e | in PR #689 | – |
 | Attached files in a chat | 8 | 6e | not begun | 300 / 150 |
@@ -74,22 +74,24 @@ line here is open**, that is until every line says "merged".
 | The card's page: its title, facts, due date with a calendar, notes and menu | 8 | 3c | merged | 1,965 / 550 for this and the next two, and 170 / 40 in step 2 |
 | The card's page: its agent with the main button, and its pull requests | 8 | 3c | merged | |
 | The card's page: starting an agent | 8 | 3c | merged | |
-| The card's sheets for labels and for its thread | 8 | 3c | in PR #672 | |
-| The card's sheet for a ticket in Linear | 8 | 3c, on 6g's `Read.IssueAt` | not begun | |
+| The card's sheets for labels and for its thread | 8 | 3c | merged | |
+| The card's sheet for a ticket in Linear | 8 | 3c | merged | 230 / 165 |
 | The rows to pick a model from, for every screen that asks for one | 8 | 3c | merged | – |
 | The rows to pick a project, a repository or a folder from | 8 | 6g | merged | 59 / 32 |
 | The rows to pick labels from | 8 | 3c | in PR #672 | 45 / 20 |
 | Board settings | 8 | 6g | being built | 1,900 / 600 |
 | The board in the app's window: its cards as the engine has them, and what the user does with them goes to the engine | 8 | 3b | merged | – |
 | The other screens in the app's window: the Bridge, Missions, Settings and a card's page | 8 | 3b | being built: the Bridge and Missions are merged | – |
-| Why a card stays in its column, and where it goes next | 8 | 3c | in PR #682 | 90 / – |
+| Why a card stays in its column, and where it goes next | 8 | 3c | merged | 90 / – |
 | Days in words, such as "Tomorrow" and "5m ago" | 8 | 3c | merged | 50 / – |
 | On a card's face: filed away, only on this Mac, and subtasks that were cancelled | 8 | 6a | being built | 15 / – |
 | What is wrong with the board's services, over the board: Linear, or an app for agents that doesn't answer, with Start Rex | 8 | 6c | merged | 110 / 60 |
 | Pull requests: the list of all, and the page of one to read | 8 | 6d | merged | 790 / 390 |
 | Pull requests: the files as a tree, their diffs, and the threads on their lines, to read | 8 | 6d | merged | 400 / 140 |
 | Pull requests: text of a diff can be selected and copied | 8 | 6d | not begun | 40 / 15 |
-| Pull requests: what the user does, a review board's queue with what was viewed, and the chat beside it | 8 | 6d | not begun | 2,780 / 1,900 |
+| Pull requests: the user comments, replies to a thread, and resolves or reopens it | 8 | 6d | being built | 200 / 140 |
+| Pull requests: the rest of what the user does, a review board's queue with what was viewed, and the chat beside it | 8 | 6d | not begun | 2,600 / 1,730 |
+| Pull requests: once the page is in the window, unsent words are asked about before the page or the app goes, and they are in the unsent work that is kept after a fault, as the inbox's are | 8 | 6d, with the page in the window | not begun | 30 / 30 |
 | In a list, the keys of a picked row that is scrolled out of sight: the shared part, and in the Bridge | 8 | 6f | in PR #661 | – |
 | The same in the captain's panel and in the board's lists of cards and pull requests | 8 | 6f | not begun | – |
 | The same in the pull requests, which 6d puts on the shared `Rows` | 8 | 6d | not begun | – |
@@ -103,11 +105,12 @@ line here is open**, that is until every line says "merged".
 | The question before a board is completed, with what will be settled and what is skipped | 8 | 6g | not begun | 75 / 30 |
 | Pull requests: their pages and lists | 8 | 6d | being built | 3,000 / 889 |
 | Quick add from the menu bar, with the board picked in it | 8 | 6e | merged | 234 / 152 |
-| Search and import | 8 | 6f | being built | 966 / 191 |
+| Search, and what a new session's words are about already | 8 | 6f | in PR #687 | 966 / 191, with the next line |
+| Import: Linear's issues, T3's sessions and Rex's panes | 8 | 6f | being built | |
 | New Session: its sheet, from the prompt to the start | 8 | 6a | merged | – |
 | New Session: in the window, with the form for a board, skills after a slash, files and similar sessions | 8 | 6a | not begun | 350 / 150 |
 | New Session: the form for a board | 8 | 6g | merged | |
-| Worktrees, with Sweep | 8 | 6g | being built: all but the screen is there | 170 / 70 for the screen |
+| Worktrees, with Sweep | 8 | 6g | being built: the screen | 170 / 70 for the screen |
 | Mac notifications, what a click on one opens, the number in the Dock, and sounds | 8 | 6c | merged | 250 / 80 |
 | The menu bar item with its popover | 8 | 6e | merged | 180 / 50 |
 | Where a `clawban://` link and Back and Forward lead | 8 | 6c | merged | 120 / 40 |
