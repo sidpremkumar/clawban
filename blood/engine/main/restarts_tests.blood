@@ -5,7 +5,7 @@ priv fn restarted(build: str) -> data.Restarted { data.Restarted { build: .Some(
 priv fn nothing_noted() -> Shared<std.sync.Mutex<Map<str, data.Restarted>>> { Shared.new_mutex<Map<str, data.Restarted>>(Map.new()) }
 
 test "a restart is known after the engine began again, and no other key in the file is lost" {
-    provide { files.Fake } {
+    provide { files.Fake, files.NoNotes } {
         let folder = files.Folder.open("/data")?
         for text in ["", r#"{"version":1,"later":7,"threads":{"mate-1":{"build":"0.1.0","why":"tools"},"t-2":{"build":"0.1.0","last":"2026-12-15T12:00:00Z","recovered":["2026-12-15T12:00:00Z"]}}}"#] {
             if !text.is_empty() { folder.save(FILE, text)? }
@@ -31,7 +31,7 @@ test "a restart is known after the engine began again, and no other key in the f
 }
 
 test "from a file that can't be read nothing is known, and it stays as it is until somebody mends it" {
-    provide { files.Fake } {
+    provide { files.Fake, files.NoNotes } {
         let folder = files.Folder.open("/data")?
         for (text, why) in [
             (r#"{"threads":{}}"#, "isn't valid"), (r#"{"version":1,"threads":{"mate-1":7}}"#, "isn't valid"), (r#"{"version":1,"threads":[]}"#, "isn't valid")

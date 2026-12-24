@@ -53,12 +53,11 @@ fn Moves.picture(mut m: Moves, board: base.Id<base.of.Board>, path: str) -> data
 }
 
 /// Before the save, so that no saved icon is without its file. Not one that something later in the batch replaced.
-fn Moves.save_pictures(m: Moves, home: str, next: data.Workspace) needs { Keeper, std.sys.Fs, std.sys.Random } fails { data.Refused } {
+fn Moves.save_pictures(m: Moves, home: str, next: data.Workspace) needs { Keeper } fails { data.Refused } {
     let now: Map<str, str> = needed(next)
     for (name, bytes) in m.pictures {
         if !now.contains_str("icons/${name.lower()}") { continue }
-        let folder: files.Folder = Keeper.folder(home, .Icons)?
-        folder.save(name, bytes) catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
+        Keeper.put(home, .Icons, name, bytes)?
     }
 }
 

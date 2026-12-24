@@ -223,6 +223,18 @@ pub fn Mission.is_being_read(m: Mission) -> bool { m.phase == .Approve || m.amen
 /// A cancelled mission keeps its switch and its milestone, but nothing goes between them any more.
 pub fn Mission.is_synced(m: Mission) -> bool { m.sync_to_linear && m.phase != .Cancelled }
 
+/// Without what Linear changes by itself: spaces and the ends of lines.
+pub fn even_words(text: str) -> str { std.text.join([word.clone() for word in std.text.split_whitespace(text)], " ") }
+
+/// Whether Linear may have its milestone from here. Not before the plan is approved, nor while the user reads one.
+pub fn Mission.may_write_milestone(m: Mission) -> bool { m.phase is .Build | .Checks | .Done && !m.is_being_read() }
+
+/// Whether its milestone in that project hasn't its words yet, or isn't there.
+pub fn Mission.is_unsent(m: Mission, project: base.TextId<base.of.LinearProject>) -> bool {
+    if !m.is_synced() || !m.may_write_milestone() { return false }
+    if m.linear is .Some(to) && to.value.project_id == project { m.title != to.value.pushed_name || even_words(m.goal) != even_words(to.value.pushed_goal) } else { true }
+}
+
 /// Whether a mate of its own has it. One that was settled has left it, and then the captain does.
 pub fn Mission.has_mate(m: Mission) -> bool { m.mate is .Some(mate) && !(mate.value.settled ?? false) }
 

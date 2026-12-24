@@ -4,7 +4,7 @@ namespace monitor
 priv fn name(what: data.Happening) -> str {
     match what {
         .Asks => "asks", .Answered { text } => "answered ${text ?? "?"}", .Finished => "finished", .Stopped => "stopped", .Failed => "failed"
-        .PullOpened { pull } => "opened $pull", .PullMerged { pull } => "merged $pull", .PullReady { pull, .. } => "ready $pull", .ChecksFail { pull, .. } => "red $pull"
+        .PullWasThere { pull } => "found $pull", .PullOpened { pull } => "opened $pull", .PullMerged { pull } => "merged $pull", .PullReady { pull, .. } => "ready $pull", .ChecksFail { pull, .. } => "red $pull"
         .PullChanged { change, .. } => match change {
             .Approved => "approved", .ChangesRequested => "sent back", .Queued => "queued", .Closed => "closed", .ReadyToMerge => "can go in"
         }

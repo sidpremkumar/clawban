@@ -80,6 +80,7 @@ pub enum In {
     Act(ActionIn)
     Colour { what: kit.ColourIn }
     Wish(Wish)
+    Before { act: data.BeforeAct }
     Copy { text: str }
     Scroll { what: kit.ScrollIn }
     Close
@@ -135,6 +136,7 @@ pub struct Screen {
     actions_from: str = ""
     actions_changed: bool = false
     board_actions: Vec<json.Kept<data.ReviewAction>> = []
+    before: data.BeforePage = data.BeforePage {}
 }
 
 pub fn Screen.new(at: ui.Id, slot: u32, t: kit.Theme) -> Screen {
@@ -158,9 +160,9 @@ fn setting(key: str) -> tables.Setting {
     tables.Setting { key: key.clone(), kind: "", start: "", section: "", title: "", about: "", choices: [] }
 }
 
-fn sections_of(page: str) -> Vec<tables.Section> {
+fn Screen.sections_of(s: Screen, page: str) -> Vec<tables.Section> {
     let out: Vec<tables.Section> = []
-    for one in tables.sections() { if one.page == page { out.push(one.clone()) } }
+    for one in s.sections() { if one.page == page { out.push(one.clone()) } }
     out
 }
 
@@ -284,10 +286,10 @@ priv fn Screen.order(mut s: Screen) {
 priv const GUESS: f32 = 60.0
 
 /// Shows a page, with `section` at its top.
-priv fn Screen.open(mut s: Screen, page: str, section: str) {
+fn Screen.open(mut s: Screen, page: str, section: str) {
     let kept: Option<u64> = if page == s.page { s.list.kept } else { .None }
     s.page = page.clone()
-    let sections = sections_of(page)
+    let sections = s.sections_of(page)
     let sizes: Vec<f32> = [GUESS for _ in sections]
     s.list = kit.Scroll.new(sizes)
     s.list.kept = kept
@@ -304,7 +306,7 @@ pub fn Screen.close(mut s: Screen) {
 }
 
 priv fn Screen.jump(mut s: Screen, section: str, mut cmds: ui.Cmds<In>) {
-    for one in tables.sections() {
+    for one in s.sections() {
         if one.id == section {
             s.save()
             s.open(one.page, section)
@@ -331,7 +333,7 @@ pub fn Screen.measured<Msg>(mut s: Screen, w: ui.Scene<Msg>, now_ns: u64) -> boo
 pub fn Screen.next_due(s: Screen) -> Option<u64> { s.layers.next_due() }
 
 /// The section with a key that is being typed is drawn also out of sight, so that the field has the keyboard until the key is sent.
-fn Screen.keep_row(mut s: Screen, section: str) { s.list.kept = sections_of(s.page).view_of().find_index({ x => x.id == section }) }
+fn Screen.keep_row(mut s: Screen, section: str) { s.list.kept = s.sections_of(s.page).view_of().find_index({ x => x.id == section }) }
 
 fn Screen.list_id(s: Screen) -> ui.Id { s.at.child("pane").child("page") }
 fn Screen.section_id(s: Screen, section: str) -> ui.Id { s.list_id().child("rows").child("strip").child(section).child("section").child("well") }
@@ -368,7 +370,7 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
         }
         .Ask => s.ask_claude()
         .Search { what: .Submit } => {
-            let best = found(s.query.value)
+            let best = found(s.sections(), s.query.value)
             if best.len() > 0 { s.jump(best[0].id, mut cmds) }
         }
         .Search { .. } => ()
@@ -414,6 +416,7 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
         .Act(what) => s.act(move what, mut cmds)
         .Colour { what } => s.colour(move what)
         .Wish(wish) => s.outs.push(.Wish(wish))
+        .Before { act } => s.outs.push(.Do(.Crew(.FromBefore(act))))
         .Copy { text } => s.outs.push(.Copy { text })
         .Scroll { what } => s.list.on(what, mut cmds, { what => .Scroll { what } })
         .Close => s.close()
