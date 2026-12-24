@@ -65,7 +65,7 @@ test "what is done outside is answered once it is over, asked twice it is done o
         let _ = b.ask(at.listener, again, .Hello { build: "7" })?
         let icon: data.Command = .Board(.Edit { board: HOME, edits: [.IconFrom { path: SITE }] })
         // The second message to the thread waits for the first, and its answer with it.
-        let asks: Vec<data.Ask> = [wrote("t", "one"), wrote("t", "two"), data.Ask { change: "icon", by: .User, command: icon }]
+        let asks: Vec<data.Ask> = [wrote("t", "one"), wrote("t", "two"), data.Ask { change: "icon", by: .User, command: icon }, data.Ask { change: "merge", by: .User, command: .Pull(.Act { pull: PULL, act: .Merge { head: "abc", method: .Squash, as_admin: false } }) }]
         for ask in asks {
             let line: str = "${std.json.encode<Asks>(Asks { v: data.WIRE, call: .Act(ask.clone()) })}\n"
             send(first, line)?
@@ -80,8 +80,9 @@ test "what is done outside is answered once it is over, asked twice it is done o
         }
         // An engine that began since doesn't know what came of it, and does it no second time.
         assert b.ask(at.listener, first, .Act(asks[2].clone()))? == not_known(asks[2].command) && b.server.late.is_empty()
+        assert b.ask(at.listener, first, .Act(asks[3].clone()))? is .Refused(why) && why.may_have_happened && why.why.contains("Look on GitHub") && b.server.late.is_empty()
         let given: u64 = Shared.with_mutex(works.todo) { mut t => t.jobs.len() }
-        assert given == 2 && b.server.owner.waiting.len() == 1
+        assert given == 3 && b.server.owner.waiting.len() == 1
         // Refused by the rules, and one that is done with its save.
         assert is_refused(b.ask(at.listener, first, .Act(asking("none", "")))?, "A card needs") && b.ask(at.listener, first, .Act(asking("a", "Prune")))? is .Did(_) && b.server.late.is_empty()
     }

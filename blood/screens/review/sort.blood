@@ -9,7 +9,7 @@ fn tab_of(filter: screens.pick.Filter) -> u64 {
     0
 }
 
-/// For the window. Nothing here changes anything on GitHub.
+/// For the window. Only `Do` changes anything, and it comes from the user's own press alone.
 @derive(Eq) pub enum Wish {
     /// Opens a pull request where the user's settings say. Its address is as GitHub or an agent gave it, so the window opens it in a browser or
     /// another app only when `base.is_web` says that it is one of the web.
@@ -21,6 +21,10 @@ fn tab_of(filter: screens.pick.Filter) -> u64 {
     Copy(str)
     /// Shows the card on its board.
     Card(base.Id<base.of.Card>)
+    /// `went` hears how it ended, by its number.
+    Do { n: u64, command: data.Command }
+    /// Something to do to the native box of a slot.
+    Box { slot: u32, order: kit.composer.Order }
 }
 
 /// Whoever writes on GitHub picks the address, so nothing but a page of the web is opened: no file, and no other app.
