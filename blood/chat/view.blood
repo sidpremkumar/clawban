@@ -38,7 +38,7 @@ priv fn Screen.draw_header(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
     kit.head(mut v, "header", kit.HeadLook { left: if s.leftmost { kit.LIGHTS_ROOM } else { kit.SPACE_LG } }, t) { mut v =>
         if s.talks.len() > 1 {
             let names: Vec<str> = [talk.name.clone() for talk in s.talks]
-            kit.segmented(mut v, "which", "Conversation", names, s.now, t, { pick => .Show { pick } })
+            kit.segmented(mut v, "which", "Conversation", names, s.now, t, { pick => .Show { pick } }, std.num.max(s.view.w - (if s.leftmost { kit.LIGHTS_ROOM } else { kit.SPACE_LG }) - kit.SPACE_LG, 0.0))
         } else { v.text("name", s.talks[s.now].name, t.strong(mut v, .Body, .Text)) }
     }
 }
@@ -207,7 +207,8 @@ priv fn Screen.draw_shot(s: Screen, p: Shot, i: u64, left: f32, t: kit.Theme, mu
             }
             v.col("over", ui.Box { w: .Fill, h: .Fill, gap: 4.0, align: .Center, justify: .Center, pad: ui.Insets.xy(6.0, 4.0) }) { mut v =>
                 v.decorative()
-                kit.symbol(mut v, "icon", if p.video { "play.rectangle" } else { "photo" }, t.icon(.Title), t.color(.TextFaint))
+                // A name in large text needs the whole frame.
+                if t.icon(.Title) * 1.2 + t.font(.Micro).effective_pt() * 2.6 + 12.0 < p.at.h { kit.symbol(mut v, "icon", if p.video { "play.rectangle" } else { "photo" }, t.icon(.Title), t.color(.TextFaint)) }
                 v.text("name", p.title, t.words(mut v, .Micro, .TextFaint))
             }
         }

@@ -104,7 +104,7 @@ priv fn done(errand: Errand, mut more: data.Answer) -> Result<(), outside.Failed
         .Agent(.Start { card, how }) => start_card(card, how, errand.by_user)?
         .Agent(.Detach { card }) => detach(card, errand.by_user)?
         .Agent(.Send { thread, text, deliver, reset_loop, .. }) => send_on(errand, thread, text, deliver, reset_loop, mut more)?
-        .Agent(.Push { thread, .. }) => if !errand.by_user && asks_user(agent_now(thread)) { .Err(failed(.Refused, ASKS)) } else { try simply(errand) }
+        .Agent(.Push { thread, .. }) => if !errand.by_user && asks_user(agent_now(thread)) { .Err(failed(.Refused, ASKS)) } else { match (try got_in(errand, mut more)) { .Ok(_) => .Ok(()), .Err(why) => .Err(why.clone()) } }
         .Crew(.Settle { board, seat, settled }) => {
             // With nobody there by now there is nothing to do. The board shows nothing of it.
             let .Some(boards) = boards_now()? else { return .Ok(()) }
@@ -158,20 +158,30 @@ priv fn send_on(errand: Errand, thread: base.TextId<base.of.Thread>, text: str, 
 /// something. When nobody can say how the agent is, T3 decides, as it does for what a rule sends: that has no `change`. Rex says less,
 /// and refuses by itself.
 priv fn delivered(errand: Errand, thread: base.TextId<base.of.Thread>, deliver: data.Deliver, mut more: data.Answer) needs { Reach } fails { outside.Failed } {
-    if errand.change.is_empty() || thread.text.starts_with("rex:") { return simply(errand)? }
+    if errand.change.is_empty() || thread.text.starts_with("rex:") { let _ = got_in(errand, mut more)?; return }
     let now: Option<data.Agent> = agent_now(thread)
     if !errand.by_user && asks_user(now) { fail failed(.Refused, ASKS) }
     let runs: bool = if now is .Some(agent) { agent.status.is_active() } else { false }
-    if (try simply(errand)) is .Err(why) {
+    let came: Result<bool, outside.Failed> = try got_in(errand, mut more)
+    if came is .Err(why) {
         // Only when it surely isn't there: nobody is told the same twice.
         if deliver != .Steer || may_have_happened(why) || why.fault == .DryRun { fail why.clone() }
-        let .Agent(.Send { text, .. }) = errand.command else { return }
-        outside.Agents.act(thread, .Send { text: text.clone(), deliver: .AfterTurn }, errand.by_user)?
+        let .Agent(.Send { text, pictures, .. }) = errand.command else { return }
+        outside.Agents.act(thread, .Send { text: with_lines(text, pictures), deliver: .AfterTurn }, errand.by_user)?
         more.notes.push("Couldn't send it right away, so it is queued behind the agent's current turn.")
         return
     }
     if runs && deliver == .Steer { more.notes.push("It steers the agent's current turn right away.") }
-    if runs && deliver == .Interrupt { more.notes.push("It stopped the agent's current turn and runs as its next one.") }
+    if runs && deliver == .Interrupt && came == .Ok(true) { more.notes.push("It stopped the agent's current turn and runs as its next one.") }
+}
+
+/// Whether all went as asked. A message that is there while the old turn goes on, or that hasn't started yet, counts as sent, and whoever asked hears how it stands.
+priv fn got_in(errand: Errand, mut more: data.Answer) -> bool needs { Reach } fails { outside.Failed } {
+    let came: Result<(), outside.Failed> = try simply(errand)
+    let .Err(why) = came else { return true }
+    if why.fault != .TurnGoesOn { fail why.clone() }
+    more.notes.push(Passes.clean(if errand.by_user { "${why.why} It counts as sent. To try again, press Send now on it." } else { "${why.why} It counts as sent, so don't send it again." }))
+    false
 }
 
 const ASKS: str = "The agent is waiting for the user's answer to its question, so it can't take messages now."
@@ -187,7 +197,7 @@ priv fn agent_now(thread: base.TextId<base.of.Thread>) -> Option<data.Agent> nee
 priv fn simply(errand: Errand) needs { Reach } fails { outside.Failed } {
     let by: bool = errand.by_user
     match errand.command {
-        .Agent(.Send { thread, text, deliver, .. }) => outside.Agents.act(thread, .Send { text: text.clone(), deliver }, by)?
+        .Agent(.Send { thread, text, deliver, pictures, .. }) => outside.Agents.act(thread, .Send { text: with_lines(text, pictures), deliver }, by)?
         .Agent(.Unsend { thread, message }) => outside.Agents.act(thread, .Unsend { message: message.clone() }, by)?
         .Agent(.Push { thread, message, deliver }) => outside.Agents.act(thread, .Push { message: message.clone(), deliver }, by)?
         .Agent(.Answer { thread, request, picked, text }) => outside.Agents.act(thread, .Answer { request: request.clone(), picked: picked.clone(), text: text.clone() }, by)?
@@ -274,7 +284,7 @@ priv fn pushed(push: data.IssuePush) -> data.Went needs { outside.Linear } {
         outside.Failed { fault, why, quoted } => match fault {
             .Refused | .NotFound => .Refused(if quoted.is_empty() { why.clone() } else { quoted.clone() })
             // It answered, or may have done it before the answer was lost.
-            .TimedOut | .Unreadable => .Unknown
+            .TimedOut | .Unreadable | .TurnGoesOn => .Unknown
             .NotReady | .DryRun | .Busy { .. } | .Unreachable => .NotSent
         }
     }

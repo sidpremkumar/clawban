@@ -181,7 +181,7 @@ test "a pasted picture is a file of its own until it is forgotten, and nothing e
     }
 }
 
-test "a page that only a layout brings into view is loaded in the next turn, which comes at once" {
+test "a page that only a layout brings into view is loaded in the next turn, which comes at once, and then the loop sleeps" {
     provide { ui.WindowHost, Native } {
         let l = Loop<Pair, Two, Told> { live: std.ffi.CFn.null<ui.LiveEventCAbi>(), bar: Menu.new<Told>(), seat: Seat { app: Pair { theme: kit.Theme.new(.Dark), open: [.First], left: [], draft: kit.composer.Draft.new("") }, win: .None, changed: false } }
         l.panes.push(Pane { win: Two.First, title: "", shell: ui.Window.headless(.Dark), scene: ui.Scene.open<Told>(32, 100.0, 100.0) })
@@ -189,13 +189,16 @@ test "a page that only a layout brings into view is loaded in the next turn, whi
         assert !l.seat.changed
         l.seat.app.comes = true
         l.panes[0].scene.invalidate()
-        Pane.frame<Pair, Two, Told>(mut l.panes[0], mut l.seat)
-        assert l.seat.changed
-        l.seat.changed = false
-        // The shell has it now.
-        l.panes[0].pages = l.seat.app.pages.clone()
-        l.panes[0].scene.invalidate()
-        Pane.frame<Pair, Two, Told>(mut l.panes[0], mut l.seat)
-        assert !l.seat.changed
+        // What a turn does before it waits. Two lay something out, and the third has nothing to do.
+        for (loaded, more) in [(0u64, true), (1, false), (1, false)] {
+            l.refresh()
+            l.sync_pages()
+            assert l.panes[0].pages.len() == loaded
+            Pane.frame<Pair, Two, Told>(mut l.panes[0], mut l.seat)
+            assert l.seat.changed == more
+        }
+        // Frames that miss the display aside, which a window without a host always does, nothing ends the wait early.
+        assert !l.panes[0].scene.wants_frame_now() && l.panes[0].scene.next_deadline_ns().is_none() && wait_ms(0, false, .None, 0) == LONG_MS
+        Native.page_keep(0, [])
     }
 }

@@ -67,7 +67,7 @@ pub fn repo_folder(card: data.Card, board: data.Board, how: data.Start) -> Optio
 
 /// Where its agents work in each of the two apps: as the card itself says, else as its board.
 pub fn rex_of(card: data.Card, board: data.Board) -> Option<json.Kept<data.RexWorkspace>> { if card.rex.is_some() { card.rex.clone() } else { board.rex.clone() } }
-priv fn t3_of(card: data.Card, board: data.Board) -> Option<json.Kept<data.T3Workspace>> { if card.t3.is_some() { card.t3.clone() } else { board.t3.clone() } }
+pub fn t3_of(card: data.Card, board: data.Board) -> Option<json.Kept<data.T3Workspace>> { if card.t3.is_some() { card.t3.clone() } else { board.t3.clone() } }
 
 priv fn filled(text: Option<str>) -> Option<str> {
     let .Some(some) = text else { return .None }
@@ -106,7 +106,7 @@ priv fn place_of(card: data.Card, board: data.Board, settings: data.Settings, ho
     let .Some(at) = t3 else {
         fail no(if rex.is_some() { "Neither this card nor its board has a T3 Code project. Link one in Board Settings first. Nothing was started." } else { "Link the board to a project or repo in Board Settings first." })
     }
-    let model: Option<data.T3Model> = if how.model.is_some() { how.model.clone() } else { card_model(board, settings) }
+    let model: Option<data.T3Model> = if how.model.is_some() { how.model.clone() } else { settings.card_model(board) }
     let (provider, name): (Option<str>, Option<str>) = match model { .Some(m) => (.Some(m.provider.clone()), .Some(m.model.clone())), .None => (.None, .None) }
     Place {
         of_card: card.t3.is_some(), works_in: .T3 { project: at.value.project_id.clone(), provider }, model: name
@@ -117,20 +117,6 @@ priv fn place_of(card: data.Card, board: data.Board, settings: data.Settings, ho
 priv fn rex_args(settings: data.Settings, cli: data.RexCli) -> Vec<str> {
     let all: view data.SettingsRexArguments = settings.rex.value.arguments.value
     match cli { .Claude => all.claude.clone(), .Codex => all.codex.clone(), .Agy => all.agy.clone() }
-}
-
-/// The board's model for agents, else the settings', else the settings' for all. `.None` leaves it to the project.
-priv fn card_model(board: data.Board, settings: data.Settings) -> Option<data.T3Model> {
-    if board.models is .Some(by) { if by.value.agent is .Some(own) { return .Some(own.value.clone()) } }
-    if settings.t3.value.models.value.agent is .Some(own) { return .Some(own.value.clone()) }
-    any_model(settings)
-}
-
-/// The one the settings have for everybody.
-priv fn any_model(settings: data.Settings) -> Option<data.T3Model> {
-    let t3: view data.SettingsT3 = settings.t3.value
-    let (.Some(provider), .Some(model)) = (t3.provider.clone(), t3.model.clone()) else { return .None }
-    .Some(data.T3Model { model, provider })
 }
 
 priv fn title_of(card: data.Card, board: data.Board, in_t3: bool, can_ask: bool) -> str {
