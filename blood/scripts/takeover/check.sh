@@ -28,7 +28,9 @@ made() { PACK_ID="${4:-$id}" PACK_VERSION="0.1.$2" PACK_BUILD="20261224000$2" pa
 made old 1; made new 2; made newer 3; made other 1 "" dev.clawban.blood.other
 
 build() { local n; n="$(plutil -extract CFBundleVersion raw "$1/Contents/Info.plist" 2>/dev/null)" && codesign --verify --deep --strict "$1" 2>/dev/null && echo "${n#20261224000}" || echo broken; }
-lays() { rm -rf "$T/lab" "$HOME/log" "$HOME/does1"; mkdir -p "$T/lab/apps" "$ready/unpacked" && cp -Rc "$T/$1.app" "$place" && cp -Rc "$T/$2.app" "$staged" && touch "$HOME/log" "$T/lab/updates/staged-bundle.json"; }
+lays() { rm -rf "$T/lab" "$HOME/log" "$HOME/does1"; mkdir -p "$T/lab/apps" "$ready/unpacked" && cp -Rc "$T/$1.app" "$place" && cp -Rc "$T/$2.app" "$staged" && touch "$HOME/log" "$T/lab/updates/staged-bundle.json"; rm -f "$HOME/took"; echo '{"version":2}' >"$HOME/outbox.json"; }
+# has WHO WHAT: which build has the older app's messages now, "" for none, and then they are as they were.
+has() { [ "$(sed 's/^20261224000//' "$HOME/took" 2>/dev/null)" = "${1:+$1 {\"version\":2\}}" ] && { [ -n "$1" ] || [ "$(cat "$HOME/outbox.json")" = '{"version":2}' ]; } && ok "$2: messages ${1:-stay}" || no "$2: messages $(cat "$HOME/took" "$HOME/outbox.json" 2>&1)"; }
 begins() { ${run:-} "$staged/$bin/clawban" --apply-update --wait "${wait:-0}" --dest "${dest:-$place}" --staged "$staged" --ready-dir "$ready" --exe-rel $bin/clawban --version 0.1.2 --sha256 ab --updates "$T/lab/updates" "$@" -- --old-word; }
 knows() { grep -q '"kind":"mechanism_blocked"' "$T/lab/updates/apply-error.json" && ok "$1: and the older one knows" || no "$1: the older one doesn't know"; }
 log() { sed 's/^20261224000//' "$HOME/log" | tr '\n' ';'; }
@@ -41,7 +43,7 @@ ends() {
 settles() { for _ in $(seq 100); do [[ "$(log)" == *"$1"* ]] && return; sleep 0.05; done; }
 plays() { echo "$1" >"$HOME/does2"; shift; begins "$@"; code=$?; }
 
-lays old new; plays up --relaunch; ends "it takes the older app's place, and keeps that" 0 2 1 "2 opens;2 is up;"
+lays old new; plays up --relaunch; ends "it takes the older app's place, and keeps that" 0 2 1 "2 opens;2 is up;"; has 2 "taken"
 [ ! -e "$ready" ] && [ ! -e "$T/lab/updates/staged-bundle.json" ] && [ ! -e "$T/lab/updates/apply-error.json" ] && ok "the updater's folder is cleared" || no "the updater's folder isn't cleared"
 echo well >"$HOME/does2"; "$place/$bin/clawban"; code=$?; ends "ten good minutes later the older one goes" 0 2 - "2 opens;2 is up;2 opens;2 is up;"
 [ ! -e "$T/lab/apps/.clawban-update" ] && ok "and nothing is left beside the app" || no "something is left beside the app"
@@ -49,10 +51,12 @@ lays old new; plays up; ends "with the older app only quitting, it isn't opened"
 for way in dies hangs "engine dies" "engine hangs"; do
     lays old new; plays "$way" --relaunch; settles "1 is up"; ends "$way: the older one is back and open" 1 1 2 "2 opens;1 opens;*"
     grep -q '"kind":"replacement_crashed"' "$T/lab/updates/apply-error.json" && ok "$way: and the older one knows" || no "$way: the older one doesn't know"
+    has 1 "$way"
     pgrep -f "^$T/lab" >/dev/null && no "$way: something still runs: $(pgrep -fl "^$T/lab")" || ok "$way: nothing of it runs any more"
 done
-lays old new; plays quits --relaunch; ends "quit before it was up: it stays" 0 2 1 "2 opens;"
-"$place/$bin/clawban"; code=$?; ends "and opens the next time" 0 2 1 "2 opens;2 opens;"
+lays old new; plays quits --relaunch; ends "quit before it was up: it stays" 0 2 1 "2 opens;"; has "" "quit"
+"$place/$bin/clawban"; code=$?; ends "and opens the next time" 0 2 1 "2 opens;2 opens;"; has "" "quit again"
+for way in "late dies" "late hangs"; do lays old new; plays "$way" --relaunch; ends "$way: it was up, so nothing goes back" 1 2 1 "2 opens;2 says: *;"; done
 lays old new; plays up; echo dies >"$HOME/does2"; "$place/$bin/clawban"; echo up >"$HOME/does2"; "$place/$bin/clawban"; code=$?; settles "1 is up"
 ends "put in while quitting and then dead at its first start: the older one is back" 0 1 2 "2 opens;1 opens;1 is up;"
 
@@ -86,7 +90,7 @@ plays up --relaunch; ends "the older app is opened during the copy: nothing chan
 # It is opened just when another one is about to put the older one back.
 lays old new; plays up; echo dies >"$HOME/does2"; "$place/$bin/clawban"; echo up >"$HOME/does2"
 /usr/bin/python3 -I -c 'import fcntl, sys, time; f = open(sys.argv[1]); fcntl.flock(f, fcntl.LOCK_EX); print("has it", flush=True); time.sleep(30)' "$T/lab/apps/.clawban-update/lock" >"$T/holds" & sleepers+=($!)
-until [ -s "$T/holds" ]; do sleep 0.02; done
+for _ in $(seq 200); do [ -s "$T/holds" ] && break; sleep 0.02; done
 "$place/$bin/clawban"; code=$?; ends "opened while the older one is about to go back: it ends quietly" 0 2 1 "2 opens;"; kill $!; wait $! 2>/dev/null
 chmod 400 "$T/lab/apps/.clawban-update/lock"; "$place/$bin/clawban"; code=$?; ends "but it opens where the lock can't be had at all" 0 2 1 "2 opens;2 opens;2 is up;"
 

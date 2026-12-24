@@ -1,5 +1,5 @@
 /// Starts as the app does and writes down what becomes of it, in `$HOME/log`. `$HOME/does` and the last number of its build has what it does then, a word each:
-/// `engine` has its engine started, `dies`, `hangs`, `quits` and `up` say how the start ends, `traps` that a bug ends it with
+/// `engine` has its engine started, `dies`, `hangs`, `quits` and `up` say how the start ends, `late` that its word for being up doesn't come, `traps` that a bug ends it with
 /// `recover`'s guard beside it, as beside the real app, and `well` that ten minutes went by.
 namespace takeover.trial
 
@@ -11,7 +11,17 @@ fn note(build: str, what: str) needs { std.sys.Fs, std.sys.Env } {
     }
 }
 
-fn run(args: Vec<str>) -> u8 needs { takeover.Native, recover.Native, std.sys.Fs, std.sys.Random, std.sys.Env, std.sys.Clock, std.sys.Process } {
+/// As an engine does it: the older app's messages are taken once it can't come back by itself. `$HOME/took` says which build did.
+fn takes(own: str, build: str) needs { std.sys.Fs, std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    let _: Option<()> = try {
+        if takeover.may_go_back(own) || !std.sys.Fs.exists("$home/outbox.json")? { return }
+        std.sys.write_text("$home/took", "$build ${std.sys.Fs.read_text("$home/outbox.json")?}")?
+        std.sys.Fs.remove("$home/outbox.json")?
+    }
+}
+
+fn run(args: Vec<str>) -> u8 needs { takeover.Native, recover.Native, std.sys.Fs, std.sys.Random, std.sys.Env, std.sys.Clock, std.sys.Process, files.Notes } {
     let own = std.sys.Process.self_path() ?? ""
     let build = if (store.bundle_of(own) ?? .None) is .Some((_, info)) { store.value_in(info, "CFBundleVersion") ?? "" } else { "" }
     let is_on_trial = (args.get(0) ?? "") == takeover.ON_TRIAL
@@ -28,6 +38,7 @@ fn run(args: Vec<str>) -> u8 needs { takeover.Native, recover.Native, std.sys.Fs
         .None => ()
     }
     note(build, "opens")
+    takes(own, build)
     let does = (std.sys.Fs.read_text("${std.sys.Env.var("HOME") ?? ""}/does${build[std.num.max(build.len(), 1) - 1..]}") ?? "").trim().split(" ")
     if does.contains("engine") {
         let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true }
@@ -45,17 +56,20 @@ fn run(args: Vec<str>) -> u8 needs { takeover.Native, recover.Native, std.sys.Fs
         let nothing: Vec<u8> = []
         return nothing[0]
     }
+    // It notes that it is up, and the word for whoever waits comes too late or never.
+    if does.contains("late") { takeover.came_up(false) }
     if does.contains("dies") { return 3 }
     if does.contains("hangs") { std.sys.Clock.sleep(std.time.millis(60_000)) }
     if does.contains("quits") { takeover.quit_early(); return 0 }
     takeover.came_up(is_on_trial)
     note(build, "is up")
+    takes(own, build)
     if does.contains("well") { takeover.is_well() }
     0
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, takeover.Native, recover.Native } {
+    provide { std.sys.Host, takeover.Native, recover.Native, files.NoNotes } {
         let args: Vec<str> = []
         let i: u64 = 0
         while std.sys.Env.arg(i) is .Some(arg) { args.push(arg); i += 1 }

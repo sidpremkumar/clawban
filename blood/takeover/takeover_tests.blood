@@ -31,3 +31,34 @@ test "only two words are the older app's updater's" {
         assert began(true).is_none() && asked(args()) is .Some(.Says(_))
     }
 }
+
+test "the older app may come back until the new one was up, and for its engine too where nobody can tell" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new_in("/private/tmp", "takeover")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let app = dir.join("A.app")?
+        std.sys.Fs.make_dir_all("$app/Contents/MacOS")?
+        let program = "$app/Contents/MacOS/clawban-engine"
+        std.sys.write_text(program, "")?
+        // An app that can't be read.
+        assert may_go_back(program)
+        std.sys.write_text("$app/Contents/Info.plist", "<plist><dict><key>CFBundleIdentifier</key><string>dev.clawban.blood.lab</string><key>CFBundleVersion</key><string>2</string></dict></plist>")?
+        assert !may_go_back(program)
+        std.sys.Fs.make_dir_all(folder_for(app))?
+        for (state, may) in [(State { new: 2, old: 1 }, true), (State { new: 2, old: 1, is_up: true }, false), (State { new: 3, old: 2 }, false), (State { new: 2, old: 1, begun: .Some(Begun { pid: 1, born: 1, session: 1 }) }, true)] {
+            assert save_state(app, state) && may_go_back(program) == may
+        }
+        std.sys.write_text("${folder_for(app)}/state.json", "{")?
+        assert may_go_back(program)
+    }
+}
+
+fn info(build: str) -> str { "<plist><dict><key>CFBundleVersion</key><string>$build</string></dict></plist>" }
+
+test "a build is the minute it was made in, for the older app as for this one" {
+    // Two that the older app's lists of updates have, and one that pack.sh gave.
+    let (stable, beta, ours) = (build_in(info("202612230343")), build_in(info("202612240545")), build_in(info("202612240850")))
+    assert stable == .Some(202_612_230_343) && beta is .Some(b) && stable is .Some(s) && ours is .Some(o) && s < b && b < o
+    // What is no such number can't be compared, so nothing is put in its place.
+    for bad in ["", "0.1.509", "2026-12-24", "202612240850b"] { assert build_in(info(bad)).is_none() }
+}

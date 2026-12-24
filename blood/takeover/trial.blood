@@ -90,8 +90,14 @@ fn Trial.runs(t: Trial, id: str, limits: Limits) -> Went needs { Native, std.sys
     }
 }
 
+priv const WAS_UP: str = "The new version opened, but ended again at once. Open Clawban again."
+
+/// It noted that it was up, and only its word for it came too late. By then it may have what was the older app's.
+priv fn Trial.was_up(t: Trial) -> bool needs { std.sys.Fs } { read_state(t.app) is .Some(now) && now.is_up }
+
 /// The older app into its place again, once nothing of the new one runs any more. Its boards are as the new one left them.
 priv fn Trial.back(t: Trial, id: str, limits: Limits) -> Went needs { Native, std.sys.Fs, std.sys.Random } {
+    if t.was_up() { return .Stuck { why: WAS_UP } }
     if !is_ours(t.kept(), id) || build_of(t.kept()) != .Some(t.state.old) { return .Stuck { why: "The new app didn't open, and the older one beside it isn't whole. Install Clawban again." } }
     // First, or the older one would put the same update in again.
     if !t.state.note.tell("The new version didn't open, so the older one is back. Your boards are as the new version left them.", CRASHED) {
@@ -99,6 +105,7 @@ priv fn Trial.back(t: Trial, id: str, limits: Limits) -> Went needs { Native, st
     }
     // Directly before it, as the user may have opened the new one again. Such a start ends by itself, see [[began]].
     if Native.alone(std.bytes.of_str(t.app), limits.alone_ms) != 1 { return .Stuck { why: "The new app didn't open the last time, and a part of it is still running. Open Clawban again in a minute." } }
+    if t.was_up() { return .Stuck { why: WAS_UP } }
     let error = Native.trade(std.bytes.of_str(t.kept()), std.bytes.of_str(t.app))
     if error != 0 { return .Stuck { why: "The new app didn't open, and the older one can't go back (macOS error $error)." } }
     opened(Found { path: t.app.clone(), id: id.clone(), build: t.state.old }, t.state.exe_rel)
@@ -134,6 +141,14 @@ pub fn began(is_on_trial: bool, limits: Limits = Limits {}) -> Option<Answer> ne
 pub fn came_up(is_on_trial: bool) needs { Native, std.sys.Fs, std.sys.Random } {
     if app_at(program_of(0)) is .Some(own) && read_state(own.path) is .Some(state) && state.new == own.build && !state.is_up { let _ = save_state(own.path, State { begun: .None, is_up: true, ..state.clone() }) }
     if is_on_trial { Native.say_up() }
+}
+
+/// Whether the older app may still come back by itself into the place of the app that `program` lies in. That ends with [[came_up]].
+pub fn may_go_back(program: str) -> bool needs { std.sys.Fs } {
+    let own = app_at(program) ?? return true
+    if !(std.sys.Fs.exists("${folder_for(own.path)}/state.json") ?? true) { return false }
+    let state = read_state(own.path) ?? return true
+    state.new == own.build && !state.is_up
 }
 
 /// The user quit it before it was up, or the Mac is being switched off. That is no failed start.
