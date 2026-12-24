@@ -107,6 +107,24 @@ test "a file folds, and the tree and the arrows of its header go to another one"
     assert d.a.s.files.tree.rows.on == "src/ui/"
     d.input(.Key { key: .Enter, mods: ui.Mods {} })
     std.test.assert_eq("a folder", tree(d), "src >ui >new.rs README.md")
+    // Left folds it and Right unfolds it, each only once, as long as nothing is typed.
+    for (key, says) in [(ui.KeyIn.Left, "src >ui >new.rs README.md"), (.Right, "src >ui >>tap.png >>water.rs >new.rs README.md"), (.Right, "src >ui >>tap.png >>water.rs >new.rs README.md"), (.Left, "src >ui >new.rs README.md")] {
+        d.input(.Key { key, mods: ui.Mods {} })
+        std.test.assert_eq("with an arrow", tree(d), says)
+    }
+    d.a.s.files.tree.field.set("new")
+    d.a.s.releaf()
+    d.settle()
+    let found = tree(d)
+    d.input(.Key { key: .Left, mods: ui.Mods {} })
+    std.test.assert_eq("typed", tree(d), found)
+}
+
+test "a file's header names it in the chat beside the page" {
+    let d = on_files(with_files())
+    let _ = wished(mut d.a.s.outs)
+    d.press("Mention README.md in the chat")
+    std.test.assert_eq("wish", wished(mut d.a.s.outs), "mention `README.md`")
 }
 
 test "of a very long diff only what is near the view is drawn, and what is read again keeps the place" {

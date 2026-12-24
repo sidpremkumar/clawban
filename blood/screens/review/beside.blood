@@ -33,7 +33,7 @@ pub enum BesideIn {
 }
 
 /// What the menu of the chat has, and its bars.
-@derive(Copy, Eq) pub enum BesideDo { BringIn, Again, OpenApp, Retire, Remove, Forget, Hide }
+@derive(Copy, Eq) pub enum BesideDo { BringIn, Again, OpenApp, Retire, Remove, Forget, Hide, Settings }
 
 /// What only the window can do.
 pub enum BesideOut {
@@ -47,6 +47,8 @@ pub enum BesideOut {
     Menu { x: f32, y: f32 }
     OpenApp { thread: base.TextId<base.of.Thread> }
     Hidden
+    /// The settings of that board.
+    Settings(base.Id<base.of.Board>)
     Keep
 }
 
@@ -325,6 +327,7 @@ pub fn Beside.on(mut s: Beside, move input: BesideIn, mut cmds: ui.Cmds<BesideIn
 priv fn Beside.does(mut s: Beside, what: BesideDo) {
     match what {
         .Hide => s.outs.push(.Hidden)
+        .Settings => if s.board_id() is .Some(board) { s.outs.push(.Settings(board)) }
         .OpenApp => if s.talk() is .Some(it) { s.outs.push(.OpenApp { thread: it.0.clone() }) }
         // The window has what is in the box.
         .Again => {}

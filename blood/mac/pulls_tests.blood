@@ -341,6 +341,13 @@ test "a place named in the chat leads to its line, and what is named with Comman
     assert next.a.window.pulls.beside.unsent() == r.a.window.pulls.beside.unsent() && next.a.notice == ""
 }
 
+test "from a chat that has no project yet the user gets to the settings of its board" {
+    let r = talking([])
+    assert r.a.window.board_prefs.to is .None && !r.a.window.board_prefs.is_open()
+    r.hear(.Pulls { what: .Beside { what: .Do(.Settings) } })
+    assert r.a.window.board_prefs.to == .Some(number(REVIEWS)) && r.a.window.reads.contains(.Board(number(REVIEWS)))
+}
+
 test "a question that was brought back waits for its board, and goes only once the engine says that this board is gone" {
     let r = talking([])
     r.on_page(.Do(.Mention("`gate.txt`")))

@@ -45,7 +45,7 @@ pub fn about(p: data.Pull, now: base.Moment) -> str {
     let end: Vec<str> = []
     if size_of(p) != "" { end.push(size_of(p)) }
     if p.state is .Merged && p.merged_at is .Some(at) { end.push("merged ${now.since(at).compact()} ago") }
-    let lines: Vec<str> = ["${repo_of(p)} #${p.number}", title_of(p).clone(), std.text.join(facts, " · "), p.branch.clone() ?? "", std.text.join(end, " · ")]
+    let lines: Vec<str> = ["${repo_of(p)} #${p.number}", title_of(p).clone(), std.text.join(facts, " · "), p.branch.clone() ?? "", if p.labels.is_empty() { "" } else { "Labels: ${std.text.join([one.name.clone() for one in p.labels], ", ")}" }, std.text.join(end, " · ")]
     std.text.join([line.clone() for line in lines if !line.is_empty()], "\n")
 }
 

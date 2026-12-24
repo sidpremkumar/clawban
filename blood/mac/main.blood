@@ -633,9 +633,27 @@ fn live_frame(host: u64, ev: ui.engine.HostEvent, place: u64) -> u64 needs { ui.
 }
 
 /// How the saving goes: what was saved last, whether that went well, and whether the user knows.
-priv struct Saving { kept: recover.Keep, seen: u64 = 0, saved: bool = true, told: bool = true }
+priv struct Saving { kept: recover.Keep, seen: u64 = 0, saved: bool = true, told: bool = true, trial: Trial = Trial {} }
 
 bundle Screen = { ui.WindowHost, shell.Native, shell.Composers, std.sys.Fs, std.sys.Random, files.Notes }
+bundle Started = { takeover.Native, recover.Native, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random }
+
+/// How far a start got. `takeover` wants to know, as this app may stand in an older one's place for the first time.
+@derive(Copy) struct Trial { is_on: bool = false, is_up: bool = false, there_since: Option<u64> = .None, was_well: bool = false }
+
+/// After a turn, so the window is laid out. It is up once the engine has answered or said why it can't, whether or not the display is awake.
+fn Trial.look(mut t: Trial, stand: Stand, now_ns: u64) needs { Started } {
+    if !t.is_up && !(stand is .Starting) {
+        t.is_up = true
+        takeover.came_up(t.is_on)
+        if t.is_on { recover.guarded() }
+    }
+    if !(stand is .There) { t.there_since = .None } else if t.there_since is .None { t.there_since = .Some(now_ns) }
+    if !t.was_well && t.there_since is .Some(at) && now_ns - at >= WELL_MS.to_u64() * 1_000_000 {
+        t.was_well = true
+        takeover.is_well()
+    }
+}
 
 /// What the user would miss after a fault is saved, before anything goes out.
 priv fn Saving.keeps(mut s: Saving, a: Mac) needs { std.sys.Fs, std.sys.Random, files.Notes } {
@@ -664,17 +682,21 @@ priv fn turn(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, hand: |mut Mac, mu
 }
 
 /// The window in front of an engine, until the app quits.
-fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held: store.Held, prefs: Option<store.Prefs<Left>>, times: std.sync.Channel<ForLogs>, trouble: str) needs { Screen, shell.Links, shell.Notices, shell.Watch, std.sys.Clock, std.sys.Env } {
+fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held: store.Held, prefs: Option<store.Prefs<Left>>, times: std.sync.Channel<ForLogs>, trouble: str) needs { Screen, Started, shell.Links, shell.Notices, shell.Waker, shell.Watch, std.sys.Clock, std.sys.Env } {
     let minute: i64 = 0
     let (alerts, told): (screens.settings.Alerts, Vec<Msg>) = (.Unknown, [])
     let says = trouble.clone()
+    let stand: Stand = .Starting
     while turn(mut l, mut s, { mut a, mut saving =>
+        stand = a.window.stand.clone()
         for one in a.passes_on(mut saving, link, times) { told.push(one.clone()) }
         a.window.making.mint()
         a.window.timings.hand_on(a.window.on_show(), ui.WindowHost.now_ns(), times)
         // A file that wasn't read is never written.
         if prefs is .Some(from) { says = a.window.save(held, from) }
     }) {
+        // Here, so once in each turn, whether the window is told anything or not.
+        s.trial.look(stand, ui.WindowHost.now_ns())
         let is = alerts_of(shell.Notices.permission())
         if is != alerts {
             alerts = is
@@ -705,8 +727,13 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
         for _ in 0..4 {
             let now_told = std.mem.replace(mut told, [])
             if now_told.is_empty() { break }
-            l.tell(move now_told) { mut a => told = a.passes_on(mut s, link, times) }
+            l.tell(move now_told) { mut a =>
+                told = a.passes_on(mut s, link, times)
+                stand = a.window.stand.clone()
+            }
         }
+        // The engine has just answered, and whoever waits for this start is to know now and not after the next event.
+        if !s.trial.is_up && !(stand is .Starting) { shell.Waker.wake() }
     }
 }
 
@@ -726,7 +753,7 @@ fn run_beside(
     build: str, mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held: store.Held, prefs: Option<store.Prefs<Left>>, trouble: str
     wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, said: std.sync.Channel<Order>, quick: std.sync.Channel<Order>, keys: std.sync.Channel<Order>, pulls: std.sync.Channel<Order>, long: std.sync.Channel<Order>, copies: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>
     logs: Option<files.Folder>, times: std.sync.Channel<ForLogs>
-) needs { Screen, shell.Links, shell.Notices, shell.Watch, Watched, std.sys.Clock, std.sys.Env, std.sys.Process, Threads, std.tasks.Tasks } {
+) needs { Screen, Started, shell.Links, shell.Notices, shell.Watch, Watched, std.sys.Clock, std.sys.Env, std.sys.Process, Threads, std.tasks.Tasks } {
     scope {
         let threads = fork { run_link(build, wants, orders, said, quick, keys, pulls, long, copies, going, came, tries) }
         shell.Watch.begin()
@@ -734,6 +761,7 @@ fn run_beside(
         run_window(mut l, mut s, link, held, prefs, times, trouble)
         // From here on nobody opens the app again.
         s.kept.end()
+        if !s.trial.is_up { takeover.quit_early() }
         end_all(link, times)
         std.tasks.Task.join_ok(move threads)
         std.tasks.Task.join_ok(move watching)
@@ -742,12 +770,15 @@ fn run_beside(
 
 /// The app: takes the data folder and opens the window with the engine beside it. Without the folder the window says why, and nothing is
 /// started. A second copy shows the first and is over, before it writes anything down about how it ran.
-priv fn open_app(word: str) needs { Screen, Live, recover.Native, std.sys.Host, std.tasks.Tasks, engine.Codes, shell.Links, shell.Notices, shell.Room, shell.Waker, shell.Watch } {
+priv fn open_app(word: str) needs { Screen, Live, Started, std.sys.Host, std.tasks.Tasks, engine.Codes, shell.Links, shell.Notices, shell.Room, shell.Waker, shell.Watch } {
     let place = store.Place.for_program(std.sys.Process.self_path() ?? "", std.sys.Env.var("CLAWBAN_HOME"), std.sys.Env.var("HOME") ?? "") catch {
         e => return say_why(word, data.Refused { why: "Clawban can't use its data folder.", quoted: e.text() })
     }
     let held = store.Held.take(place, .App) catch { e => {
-        if e is .Busy { pid: .Some(pid) } { return shell.Native.show_other(pid) }
+        if e is .Busy { pid: .Some(pid) } {
+            takeover.quit_early()
+            return shell.Native.show_other(pid)
+        }
         return say_why(word, e.refusal(place))
     } }
     defer held.release()
@@ -762,7 +793,7 @@ priv fn open_app(word: str) needs { Screen, Live, recover.Native, std.sys.Host, 
     let times = std.sync.Channel.unbounded<ForLogs>()
     defer times.release()
     let logs: Option<files.Folder> = (try held.inner(.Logs)).ok()
-    let (a, s) = began(word)
+    let (a, s) = began(word, recover.watched(word == takeover.ON_TRIAL))
     a.has_tray = !is_played()
     a.window.tour.greets = !is_played()
     a.window.diagnosing.bundle = shell.bundle_id()
@@ -779,31 +810,46 @@ priv fn open_app(word: str) needs { Screen, Live, recover.Native, std.sys.Host, 
 /// Only `scripts/drive/play.sh` and `scripts/measure/measure.sh` set it.
 priv fn is_played() -> bool needs { std.sys.Env } { std.sys.Env.var("CLAWBAN_REOPEN") is .Some(_) }
 
-/// Only the window, with a line in it.
-priv fn say_why(word: str, why: data.Refused) needs { Screen, Live, recover.Native, std.sys.Host } {
-    let (a, s) = began(word)
+/// Only the window, with a line in it. Nothing is kept: with `is_apart` this isn't the app at its place, and nobody opens it again.
+priv fn say_why(word: str, why: data.Refused, is_apart: bool = false) needs { Screen, Live, Started, std.sys.Host } {
+    let (a, s) = began(word, if is_apart { recover.Keep.nowhere() } else { recover.watched(word == takeover.ON_TRIAL) })
     a.window.stand = .Apart { why: why.clone(), gave_up: false }
     let l = shell.Loop.open<Mac, Win, Msg>(move a, Live.frame())
-    while turn(mut l, mut s, { mut a, mut saving => saving.keeps(a) }) {}
+    // A reason in words is an answer: no other version of the app would mend that.
+    while turn(mut l, mut s, { mut a, mut saving => saving.keeps(a) }) { if !is_apart { s.trial.look(.Apart { why: why.clone(), gave_up: false }, ui.WindowHost.now_ns()) } }
     s.kept.end()
+    if !is_apart && !s.trial.is_up { takeover.quit_early() }
 }
 
 /// With what was typed when it ended the last time.
-priv fn began(word: str) -> (Mac, Saving) needs { recover.Native, std.sys.Host, files.Notes } {
-    let kept = recover.watched()
+priv fn began(word: str, move kept: recover.Keep) -> (Mac, Saving) needs { recover.Native, std.sys.Host, files.Notes } {
     let a = Mac { theme: kit.Theme.new(.Dark) }
     let back = kept.begin(base.Moment.at(std.sys.Clock.wall()), word == "stopped")
     a.restore(without_gone(move back))
     a.set_theme()
-    (a, Saving { kept })
+    (a, Saving { kept, trial: Trial { is_on: word == takeover.ON_TRIAL } })
+}
+
+priv fn heeds(answer: takeover.Answer) -> u8 needs { Screen, Live, Started, std.sys.Host } {
+    match answer {
+        .Ends(code) => code
+        .Says(why) => {
+            say_why("", data.Refused { why: why.clone() }, true)
+            1
+        }
+    }
 }
 
 /// "guard" and "stopped" are for the app itself, see `recover/guard.blood`.
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, shell.Native, shell.Links, shell.Notices, shell.Room, shell.Waker, shell.Watch, shell.Composers, recover.Native, engine.Codes, std.tasks.PoolTasks, Live, outside.CommonCrypto, store.Attributes } { provide { outside.AppleHashes } { provide { store.FileNotes } {
+    provide { std.sys.Host, ui.WindowHost, takeover.Native, shell.Native, shell.Links, shell.Notices, shell.Room, shell.Waker, shell.Watch, shell.Composers, recover.Native, engine.Codes, std.tasks.PoolTasks, Live, outside.CommonCrypto, store.Attributes } { provide { outside.AppleHashes } { provide { store.FileNotes } {
         // Before anything is opened. Else somebody could speak to the engine in our name.
         if !engine.begins_clean() { return 1 }
-        let word = std.sys.Env.arg(0) ?? ""
+        let args: Vec<str> = []
+        while std.sys.Env.arg(args.len()) is .Some(arg) { args.push(arg.clone()) }
+        let word = args.get(0) ?? ""
+        // The older app's updater, which leaves putting this one in its place to this one.
+        if takeover.asked(args) is .Some(answer) { return heeds(answer) }
         if word == "guard" {
             recover.guard(std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) ?? "")
             return 0
@@ -813,6 +859,7 @@ pub fn main() -> u8 {
             if recover.Native.ask() == 0 { return 0 }
         }
         if word == "--demo" { return show_demo(std.sys.Process.self_path() ?? "", std.sys.temp_dir()) }
+        if takeover.began(word == takeover.ON_TRIAL) is .Some(answer) { return heeds(answer) }
         open_app(word)
         0
     } } }

@@ -127,6 +127,11 @@ priv fn cards_pulls(boards: data.Workspace) -> Vec<(str, base.Id<base.of.Card>)>
     out
 }
 
+priv fn names_card(mut row: data.PullRow, cards: Map<str, base.Id<base.of.Card>>, titles: Map<base.Id<base.of.Card>, str>) {
+    row.card = cards.lookup(data.pull_key(row.pull.url))
+    row.card_title = if row.card is .Some(card) { titles.lookup(card) ?? "" } else { "" }
+}
+
 /// The page as it was read last. `.None` for one that never was, and for a board that is no review board.
 fn Owner.listed(o: Owner, what: data.Read) -> Option<data.Page> needs { Rules } {
     let i: u64 = o.lists.find_index({ l => l.what == what })?
@@ -135,10 +140,11 @@ fn Owner.listed(o: Owner, what: data.Read) -> Option<data.Page> needs { Rules } 
         let .Pulls(rows) = data.BoardRules.page(o.boards.value, o.settings.value, what, data.Seen { pulls: [row.pull.clone() for row in page.rest], ..o.seen.clone() })? else { return .None }
         return .Some(.Pulls(data.PullsPage { trouble: page.trouble.clone(), paused_until: page.paused_until, ..rows }))
     }
-    let cards: Map<str, base.Id<base.of.Card>> = Map.new()
+    let (cards, titles): (Map<str, base.Id<base.of.Card>>, Map<base.Id<base.of.Card>, str>) = (Map.new(), Map.new())
     for (url, card) in cards_pulls(o.boards.value) { cards.insert(data.pull_key(url), card) }
-    for repo in mut page.repos { for row in mut repo.pulls { row.card = cards.lookup(data.pull_key(row.pull.url)) } }
-    for row in mut page.rest { row.card = cards.lookup(data.pull_key(row.pull.url)) }
+    for card in o.boards.value.cards { titles.insert(card.value.id, card.value.title.clone()) }
+    for repo in mut page.repos { for row in mut repo.pulls { names_card(mut row, cards, titles) } }
+    for row in mut page.rest { names_card(mut row, cards, titles) }
     .Some(.AllPulls(page))
 }
 
