@@ -89,7 +89,7 @@ Which Blood test covers them; [README](README.md) says how to read this. The rul
 | `mac/src/screens/pr_review/tests.rs` `approving_shows_the_dry_run_notice` | `screens/review/lines_tests.blood` "an approval in a dry run says so and keeps its words, and its choices fit a narrow page" |
 | `mac/src/screens/pr_review/tests.rs` `the_choices_of_a_review_fit_a_narrow_pane` | `screens/review/lines_tests.blood` "an approval in a dry run says so and keeps its words, and its choices fit a narrow page" |
 | `mac/src/screens/pr_review/tests.rs` `a_button_of_the_users_shows_the_dry_run_notice` | later: step 8: what the user does with a pull request |
-| `mac/src/screens/pr_review/tests.rs` `merging_takes_two_presses` | later: step 8: what the user does with a pull request |
+| `mac/src/screens/pr_review/tests.rs` `merging_takes_two_presses` | `screens/review/merge_tests.blood` "merging takes a press on Merge and one on what it then says, and goes out once at the commit that was on show", "a merge that GitHub refused, or of which nobody knows, says so and isn't sent again by itself" |
 | `mac/src/screens/pr_review/tests.rs` `every_act_is_sent_once_with_leave` | `rules/guard_tests.blood` "whatever is done to a pull request is the user's alone, but for the labels that Clawban adds", `github/acts_tests.blood` "each act is sent once with its words as input, and in a dry run not at all" |
 | `mac/src/screens/pr_review/tests.rs` `every_act_goes_through_the_gate` | `github/acts_tests.blood` "each act is sent once with its words as input, and in a dry run not at all" |
 | `mac/src/screens/pr_review/tests.rs` `without_the_services_nothing_is_sent` | later: step 8: what the user does with a pull request |
@@ -168,7 +168,7 @@ Which Blood test covers them; [README](README.md) says how to read this. The rul
 | `mac/src/screens/pr_review/tests/rules.rs` `folds_and_order_read_back` | later: step 8: the queue of a review board |
 | `mac/src/screens/pr_review/tests/rules.rs` `the_shared_buttons_win_over_the_boards` | later: step 8: what the user does with a pull request |
 | `mac/src/screens/pr_review/tests/rules.rs` `how_long_ago` | `screens/review/page_tests.blood` "branches, times and sums are said short" |
-| `mac/src/screens/pr_review/tests/rules.rs` `one_button_leads` | later: step 8: what the user does with a pull request |
+| `mac/src/screens/pr_review/tests/rules.rs` `one_button_leads` | `screens/review/merge_tests.blood` "one button stands out: a review that was begun, or else merging once nothing is missing" |
 | `mac/src/screens/pr_review/tests/rules.rs` `reviewers_are_counted_and_states_are_named` | `screens/review/page_tests.blood` "branches, times and sums are said short", `screens/review/list_tests.blood` "the most urgent of a repository comes first, those of the boards before the others, and one with nothing to show says so" |
 | `mac/src/screens/pr_review/tests/rules.rs` `a_labels_colour_can_be_read_on_every_theme` | `screens/pulls/pulls_tests.blood` "a label's colour can be read on every theme" |
 | `mac/src/screens/pr_review/tests/rules.rs` `the_bar_shows_as_many_own_buttons_as_fit` | later: step 8: what the user does with a pull request |

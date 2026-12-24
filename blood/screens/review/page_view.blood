@@ -16,6 +16,10 @@ pub fn draw_pull(mut v: ui.View<PageIn>, key: str, s: PullScreen, t: kit.Theme) 
             v.col("review", ui.Box { pad: ui.Insets { top: 10.0 }, style: v.style(ui.Style { bg: .Some(t.color(.Column)) }) }) { mut v => draw_write(mut v, s, .Summary, t) }
             kit.rule(mut v, "after", t)
         }
+        if s.acts.merging is .Some(on) {
+            draw_merging(mut v, s, on, t)
+            kit.rule(mut v, "after-merging", t)
+        }
         if s.tab is .Files { return draw_files(mut v, s, page, t) }
         v.col("body", ui.Box.fill()) { mut v =>
             kit.scroll(mut v, "list", "The pull request", s.list, kit.ScrollLook { bars: s.bars, takes_keys: true }, t, { what => PageIn.Scroll { what } }) { mut v, i =>
@@ -62,10 +66,11 @@ priv fn draw_head(mut v: ui.View<PageIn>, s: PullScreen, page: data.PullPage, t:
             if screens.pulls.is_live(p) {
                 let n = s.acts.pending.len()
                 kit.button(mut v, "review", if s.acts.is_open { "Hide Review" } else if n > 0 { "Submit Review ($n)" } else { "Review" }, kit.ButtonLook { kind: if n > 0 && !s.acts.is_open { .Primary } else { .Plain }, icon: "text.bubble" }, t, .Review { on: !s.acts.is_open })
+                draw_merge_button(mut v, s, page, t)
             }
         }
         // What came of a form that isn't on show any more.
-        for (key, is_shown) in [(REVIEW, s.acts.is_open), (LINE, s.acts.lines.is_some())] { if !is_shown && s.acts.note(key).0 != "" { v.row("came-$key", ui.Box {}) { mut v => draw_came(mut v, s.acts.note(key), t) } } }
+        for (key, is_shown) in [(REVIEW, s.acts.is_open), (LINE, s.acts.lines.is_some()), (MERGE, s.acts.merging.is_some())] { if !is_shown && s.acts.note(key).0 != "" { v.row("came-$key", ui.Box {}) { mut v => draw_came(mut v, s.acts.note(key), t) } } }
         let tabs = ["Conversation", "Files ${page.files.len()}"]
         kit.segmented(mut v, "tabs", "What to show", tabs, if s.tab is .Talk { 0 } else { 1 }, t, { pick => PageIn.Tab { ix: pick.ix, focus: pick.focus } }, std.num.max(s.width - 2.0 * AROUND, 200.0))
         if s.why != "" { v.text_box("why", s.why, .Fill, .Hug, t.words(mut v, .Meta, .AmberText)) }

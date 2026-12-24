@@ -38,6 +38,11 @@ pub enum PageIn {
     /// The form of the review.
     Review { on: bool }
     Verdict { ix: u64, focus: Option<ui.Id> }
+    /// Merging it: what is to be merged is shown, another way of it, none of it, and it goes.
+    Merge { as_admin: bool }
+    MergeBy { ix: u64, focus: Option<ui.Id> }
+    MergeOff
+    MergeNow { way: Way }
     /// As the thread was on show: what it was then, it isn't after this.
     End { thread: str, resolved: bool }
 }
@@ -65,6 +70,8 @@ pub struct PullScreen {
     pub url: str
     pub now: base.Moment = base.Moment { ms: 0 }
     pub bars: kit.Bars = .WhenScrolling
+    /// How the user merges, as the settings have it.
+    pub method: data.MergeMethod = .Squash
     pub outs: Vec<Wish> = []
     known: Option<data.PullPage> = .None
     why: str = ""
@@ -95,6 +102,7 @@ pub fn PullScreen.take(mut s: PullScreen, page: data.Page) {
     s.why = ""
     s.acts.sent.news()
     if s.known == .Some(all.clone()) { return }
+    s.checks_merge(all)
     s.known = .Some(all.clone())
     s.checks = []
     for end in [data.CheckEnd.Failed, .Pending, .Passed, .Skipped] {
@@ -227,6 +235,13 @@ pub fn PullScreen.on(mut s: PullScreen, move input: PageIn, mut cmds: ui.Cmds<Pa
             if ix < s.verdicts().len() { s.acts.verdict = s.verdicts()[ix].0 }
             if focus is .Some(id) { cmds.focus(id) }
         }
+        .Merge { as_admin } => s.asks_merge(as_admin, mut cmds)
+        .MergeBy { ix, focus } => {
+            s.merges_by(ix)
+            if focus is .Some(id) { cmds.focus(id) }
+        }
+        .MergeOff => s.leaves_merge(mut cmds)
+        .MergeNow { way } => s.merges_now(way)
         .End { thread, resolved } => s.ends(thread, resolved)
     }
 }
