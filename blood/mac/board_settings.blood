@@ -20,6 +20,8 @@ struct BoardPrefs {
     sweeps: Option<u64> = .None
     /// The board whose settings are to open, once its page is read.
     to: Option<base.Id<base.of.Board>> = .None
+    /// They waited for it with nothing over the window. A screen's own sheet that is there by then keeps them away.
+    late: bool = false
     page: Option<(data.BoardPage, u64)> = .None
     /// How often they were opened. An answer for an earlier time is said over the window.
     turn: u64 = 0
@@ -50,13 +52,13 @@ fn BoardPrefs.reads(p: BoardPrefs) -> Vec<data.Read> {
 fn Mac.open_board_prefs(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     let .Some(id) = a.window.board_prefs.to else { return }
     // Under another sheet they don't open.
-    if a.window.board_prefs.is_open() || a.window.finds.is_open() || a.window.making.is_open() { a.window.board_prefs.to = .None; return }
+    let (late, asked) = (std.mem.replace(mut a.window.board_prefs.late, false), a.window.is_asked())
+    if a.window.board_prefs.is_open() || a.window.finds.is_open() || a.window.making.is_open() || (late && asked) { a.window.board_prefs.to = .None; return }
     let page: Option<(data.BoardPage, u64)> = if a.window.board_prefs.page is .Some(it) && it.0.board.id == id { .Some(it.clone()) } else if a.window.page is .Some(it) && it.0.board.id == id { .Some(it.clone()) } else { .None }
-    let .Some((page, revision)) = page else { return }
+    let .Some((page, revision)) = page else { a.window.board_prefs.late = late || !asked; return }
     a.window.board_prefs.to = .None
     let .Some(known) = a.window.making.settings.clone() else { return a.show(kit.Toast { mood: .Info, title: "Your settings are still opening.", key: "later" }, mut cmds) }
     let s = screens.board_settings.Screen.new(board_prefs_id().child("own").child("sheet"), OWN_SLOT, page, revision, known.settings, a.theme)
-    s.bars = a.system.bars
     a.window.board_prefs.page = .Some((page, revision))
     a.window.board_prefs.turn += 1
     a.window.board_prefs.open.push(s)
@@ -185,7 +187,6 @@ priv fn Mac.open_sweep(mut a: Mac, board: base.Id<base.of.Board>, mut cmds: ui.C
         return a.show(kit.Toast { mood: .Info, title: "Worktrees of another board are still being removed.", key: "later" }, mut cmds)
     }
     let s = screens.board_settings.Sweep.new(board_prefs_id().child("trees").child("sheet"), board)
-    s.set_bars(a.system.bars)
     a.window.board_prefs.end_sweep()
     a.window.board_prefs.sweep.push(s)
 }

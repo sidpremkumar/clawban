@@ -15,6 +15,8 @@ struct Cards {
     given: Option<Given> = .None
     /// The card to show once its board is there.
     find: Option<base.Id<base.of.Card>> = .None
+    /// It is only pointed at, as its agent's chat is what the user came for.
+    only_points: bool = false
     look: data.SettingsAppearance = data.SettingsAppearance {}
     runtime: data.Runtime = .T3
     /// Counts the themes: one can't be compared with another.
@@ -40,7 +42,6 @@ fn Cards.settle(mut c: Cards, settings: data.Settings) {
 }
 
 fn Cards.follow(mut c: Cards, system: shell.System) {
-    c.screen.board.bars = system.bars
     c.screen.board.less_motion = system.less_motion
 }
 
@@ -131,7 +132,10 @@ fn Window.show_cards(mut w: Window, mut asked: ui.Cmds<screens.board.In>) {
         w.cards.given = .Some(given)
         w.cards.screen.again(mut asked)
     }
-    if std.mem.replace(mut w.cards.find, .None) is .Some(id) { w.cards.screen.show_card(id, mut asked) }
+    if std.mem.replace(mut w.cards.find, .None) is .Some(id) {
+        w.cards.screen.show_card(id, mut asked)
+        if std.mem.replace(mut w.cards.only_points, false) { w.cards.screen.outs.retain { out => out != .Go(.Card(id)) } }
+    }
     let was = std.mem.replace(mut w.cards.screen.bar.is_away, w.has_yard())
     if w.has_yard() && !was { w.cards.screen.put_down(mut asked) }
     if w.cards.screen.bar.tools is .Some(tools) && tools.queue != w.on_queue() { w.cards.screen.bar.tools = .Some(board.Tools { queue: w.on_queue(), ..tools }) }

@@ -22,7 +22,7 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Session, t: kit.Theme) {
     v.key(.Enter, ui.Mods { cmd: true }, .Start)
     kit.sheet(mut v, key, look, t, .Close, { mut v => kit.segmented(mut v, "new", "New", [if rex { "Rex Session" } else { "T3 Session" }, "Board"], 0, t, { pick => if pick.ix == 1 { In.Board } else { In.Focus } }) }, { mut v =>
         let parts = s.parts()
-        kit.scroll(mut v, "page", "New session", s.list, kit.ScrollLook { bars: s.bars }, t, { what => In.Scroll { what } }) { mut v, i =>
+        kit.scroll(mut v, "page", "New session", s.list, kit.ScrollLook {}, t, { what => In.Scroll { what } }) { mut v, i =>
             v.col_ix(i, ui.Box { gap: 6.0, pad: ui.Insets { left: 16.0, right: 16.0, top: if i == 0 { 16.0 } else { 6.0 }, bottom: 6.0 } }) { mut v => draw_part(mut v, s, parts[i], t) }
         }
     }, { mut v =>

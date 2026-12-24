@@ -121,7 +121,6 @@ pub struct Screen {
     id: ui.Id
     /// The scope around `draw_foot`, when the app has something of its own between the two.
     pub foot: Option<ui.Id> = .None
-    bars: kit.Bars = .WhenScrolling
     sizes: kit.text.Sizes = kit.text.Sizes {}
     outs: Vec<Out> = []
     /// Where the list is in the window.
@@ -206,11 +205,6 @@ pub fn Screen.take(mut s: Screen) -> Vec<Out> {
         for order in move s.talks[ix].draft.take_orders() { s.outs.push(.Box { slot: slot_of(ix), order: move order }) }
     }
     std.mem.replace(mut s.outs, [])
-}
-
-pub fn Screen.set_bars(mut s: Screen, bars: kit.Bars) {
-    s.bars = bars
-    s.offers.bars = bars
 }
 
 /// The skills and commands where the agent of the open chat works.

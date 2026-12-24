@@ -10,7 +10,7 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Yard, t: kit.Theme) {
         let .Some(page) = s.board else { return }
         kit.head(mut v, "bar", kit.HeadLook { icon: "shippingbox", title: "Shipping Yard", says: page.board.name.clone() }, t) { _ => () }
         v.col("next", ui.Box { pad: ui.Insets { left: 10.0, right: 10.0, top: 10.0, bottom: 8.0 } }) { mut v => draw_next(mut v, s, t) }
-        kit.scroll(mut v, "list", "Missions and agents", s.list, kit.ScrollLook { bars: s.bars, takes_keys: true }, t, { what => In.List { what } }) { mut v, i =>
+        kit.scroll(mut v, "list", "Missions and agents", s.list, kit.ScrollLook { takes_keys: true }, t, { what => In.List { what } }) { mut v, i =>
             v.row(key_of(s, page, s.lines[i]), ui.Box { pad: ui.Insets { left: SIDE, right: SIDE, bottom: 2.0 } }) { mut v => draw_line(mut v, s, page, s.lines[i], t) }
         }
         kit.rule(mut v, "line", t)
