@@ -175,13 +175,13 @@ test "a folder goes once, only to the one that asked last, and a page opens only
     for whom in [FolderFor.Session, .NewBoard, .Settings] {
         for name in asks { r.press(name) }
         assert shell.App.asks(mut r.a).any({ ask => ask is .PickFolder { .. } })
-        r.a.window.asks_folder(whom)
+        r.a.window.ask_folder(whom.clone())
         assert shell.App.asks(mut r.a).any({ ask => ask is .PickFolder { .. } })
         for _ in 0..2 { r.hear(.Folder { path: "/made-up/boats" }) }
         assert r.commands().is_empty() && r.a.window.folder_for.is_none()
     }
     // Nor does one that somebody else asked for before keep it from the card.
-    r.a.window.asks_folder(.Session)
+    r.a.window.ask_folder(.Session)
     for name in asks { r.press(name) }
     for _ in 0..2 { r.hear(.Folder { path: "/made-up/boats" }) }
     assert [one.1.clone() for one in r.commands()] == [data.Command.App(.AddRepo { folder: "/made-up/boats" })]
