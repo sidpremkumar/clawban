@@ -119,3 +119,33 @@ test "a board lists its cards' pull requests once, and a review board what was f
         assert pulls_of(w, HOUSE, own) == rows
     }
 }
+
+priv fn titled(id: str, title: str, minutes: i64) -> data.Thread {
+    data.Thread { id: base.TextId<base.of.Thread> { text: id.clone() }, runtime: .T3, status: .Idle, title: title.clone(), updated_at: .Some(NOW.plus(base.Span.minutes(minutes))) }
+}
+
+test "a thread that no card has is found by its title, the best first, then the latest, and never more than fifty" {
+    let w: data.Workspace = searched([("One", 0, 7, "acme/web")])
+    let on_card: str = if w.cards[0].value.agent is .Some(agent) { agent.value.thread_id.text.clone() } else { "" }
+    let threads: Vec<data.Thread> = [titled("old", "Dig the pond", 1), titled("new", "Dig the pond", 2), titled("same", "Pónd", 0), titled("other", "Mend a net", 9), titled(on_card, "Pond", 9)]
+    let found: fn(data.Workspace, Vec<data.Thread>, str) -> str = { w, threads, words =>
+        let page: Option<data.Page> = page_of(w, .SearchThreads(words.clone()), data.Seen { at: NOW, zone_minutes: 0, threads: threads.clone() })
+        if page is .Some(.Threads(all)) { std.text.join([t.id.text.clone() for t in all], ",") } else { "NO PAGE" }
+    }
+    for (words, want) in [("pond", "same,new,old"), (" DIG  ", "new,old"), ("pond dig", "new,old"), ("", ""), ("ferry", "")] { std.test.assert_eq(words, found(w, threads, words), want.clone()) }
+    let many: Vec<data.Thread> = [titled("$n", "Pond and more words", n) for n in 0i64..60]
+    many.push(titled("best", "Pond", -9))
+    let all: str = found(w, many, "pond")
+    assert all.starts_with("best,59,58,") && all.ends_with(",11")
+}
+
+test "a thread that no card may take isn't found, by any of its names, and one that `check_free` lets go is" {
+    let w: data.Workspace = searched([("One", 0, 0, ""), ("Two", 0, 0, "")])
+    w.cards[1].value.pending_archive = true
+    w.boards[0].value.captain = .Some(json.keep(data.Coordinator { started_at: NOW, thread_id: base.TextId<base.of.Thread> { text: "cap-1" } }))
+    for i in 0..2 { if w.cards[i].value.agent is .Some(agent) { w.cards[i].value.agent = .Some(json.keep(data.Agent { thread_id: base.TextId<base.of.Thread> { text: "Old:ABC-$i" }, ..agent.value.clone() })) } }
+    for (id, is_free) in [("abc-0", false), ("mcp:ABC-0", false), ("abc-1", true), ("CAP-1", false), ("abc-2", true)] {
+        assert found_threads(w, [titled(id, "Pond", 1)], "pond").is_empty() != is_free
+        assert (try check_free(w, base.TextId<base.of.Thread> { text: id.clone() }, .None, .None)).is_ok() == is_free
+    }
+}

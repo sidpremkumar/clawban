@@ -117,7 +117,7 @@ where its packages' rows add up to more.
 | `screens.search` | Search, quick task, import | the same | 8 | 1,200 | 343 |
 | `screens.tour` | Getting Started, Diagnostics | `data`, `kit`, `board`, `screens.settings` | 8 | 500 | 167 |
 | `screens.yard` | The Shipping Yard's list | `data`, `kit` | 8 | 620 | 200 |
-| `ios` | The iPhone app, with a UIKit view of its own | `data`, `kit` | 9 | 3,000 | 1,000 |
+| `ios` | The iPhone app, with a UIKit view of its own | `data`, `kit`, `screens.bridge`, `screens.missions` | 9 | 3,000 | 1,000 |
 | `update` | Beta and release updates, in the app's process | `outside` | 10 | 2,000 | 1,000 |
 
 - `rules` and `missions` do no I/O and don't know each other. They fill in `data.BoardRules` and `data.MissionRules`, and the
@@ -576,6 +576,9 @@ shows both keeps them apart, and `mcp` marks the second as data.
 - `PullAct.Run` names one of the user's own commands. Only the engine knows their settings, so it looks the text up and calls
   `GitHub.run`; `GitHub.act` refuses it. No text of a program ever comes in over the socket. What `run` gives may hold a secret:
   it is shown, never logged.
+- `SearchThreads` finds threads that no card has, by their titles: at most 50, the best first. It asks T3 Code and Rex each by itself, once in
+  half a minute whatever the words are. An app that isn't on this Mac has none, and Rex isn't asked while it is off in the settings.
+  `FoundThreads.trouble` names an app that couldn't be read: show it with what the other one gave.
 - `GitHub.look` and `find` leave out what changes with every word somebody writes, such as `Pull.updated_at`; `search` and `open`
   have it. `PullPage.text` holds addresses that open its pictures without a sign-in, so it is neither saved nor logged. Nor are
   people's names.
@@ -633,6 +636,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | Pull requests, review board | `AllPulls`, `Pulls(board)`, `Pull(url)` | `AllPulls`, `Pulls(board)`, `Pull(url)` |
 | Canvases | `Board(id)`, `Canvas` | `Board(id)`, `Canvas(id)` |
 | Search, a new session | `Search`, `Sessions` | `Boards`, any `Board` or `Card`, once a second at most |
+| The threads in the search | `SearchThreads` | when the words change |
 | Quick task | `Sources` | each time it opens |
 | Import | `Importable`, `SearchIssues` | asked for with `Fresh`: when it opens, for another app or other words, and at its button to read again. No news does it: the window closes once something was imported, and what a list no longer has right the engine refuses |
 | Settings, tour, themes | `Settings` | `Settings` |
@@ -691,6 +695,16 @@ leaves the Mac. A chat entry's `by` tells a captain from a mission mate, since t
 `ios` leaves out `shell` and `board`, which are for a Mac's window. The made-up engine is `ios/made_up.blood` and stays in that
 package, so that the Mac app never has it. Only `ios/host.blood` and the tests name it, which `scripts/facts.py deps`
 checks, so the real connection takes its place there. Until then no build of the phone app goes to users.
+
+Its Inbox is the Bridge and its Captain the Missions screen, each drawn by its own package; `ios` carries out what they ask for. What
+they show in a web page of the Mac's window (`Bridge.pages`) isn't shown on the phone yet.
+
+A field of Blood's has no UIKit field behind it, so `ios/app` keeps one that nobody sees and passes on what is typed there: marked
+words, words, an input method's words, Return and Backspace. It is emptied when the focus goes, a form closes or the app goes to the
+background. Marked words are finished where they were typed before a finger, VoiceOver or the background takes the focus away; when Blood
+itself moves it, they are dropped. `kit.types_secret(w)` says that the focused field takes a secret; UIKit's is then a secure one that
+learns nothing. Its type is that of a one-time code, which keeps iOS from offering saved passwords or to save this one; a code that has just
+come in Messages is all it may offer.
 
 Nothing in `ios` may make a `Shared` with a mutex: its lock brings Blood's threads along, and those look up `__ulock_wait`, which
 Apple doesn't publish, by name. What has to outlive a call stands in a box of `std.hot` instead, as `Host` does.

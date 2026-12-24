@@ -23,6 +23,16 @@ pub enum FieldIn {
     Leave
 }
 
+/// Stands beside the text of a field for a secret.
+priv const SECRET: str = "secret"
+
+/// Whether what is typed now is a secret, so that a phone's own keyboard learns, suggests and keeps nothing of it.
+pub fn types_secret<Msg>(w: ui.Scene<Msg>) -> bool {
+    let decl: view ui.engine.Decl = w.slab.v.decl
+    let .Some(at) = decl.find(w.focused()) else { return false }
+    decl.find(decl.id[decl.parent[at.to_u64()].to_u64()].child(SECRET)).is_some()
+}
+
 /// A field of one line. The screen keeps the `ui.TextField`.
 pub fn field<Msg: std.Clone>(
     mut v: ui.View<Msg>, key: str, label: str, f: ui.TextField, look: FieldLook, t: Theme, send: |move FieldIn| -> Msg from {},
@@ -57,6 +67,8 @@ pub fn field<Msg: std.Clone>(
             v.on_key(.Escape, ui.Mods {}, send(.Escape))
             v.on_input { move e => if e.kind is .Blur { .Send(send(.Leave)) } else { .Pass } }
         }
+        // After the keys, which belong to what stands before them.
+        if look.secret { v.rect(SECRET, ui.Box { w: pt(0.0), h: pt(0.0) }) }
         if empty && look.secret && look.hint != "" {
             v.row("over", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.xy(SPACE_MD, 0.0) }) { mut v =>
                 v.decorative()

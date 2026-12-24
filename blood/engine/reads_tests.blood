@@ -84,6 +84,47 @@ test "whoever wants a page from outside waits for it, nobody else does, and who 
     }
 }
 
+fn Bench.searches(mut b: Bench, listener: std.os.Fd, from: std.os.Fd, words: str) needs { Serves } fails { std.sys.IoError } {
+    send(from, "${std.json.encode<Asks>(Asks { v: data.WIRE, call: .Read(.SearchThreads(words.clone())) })}\n")?
+    b.server.turn(mut b.hub, listener)?
+}
+
+test "who searches in the threads while they are read waits for that one reading, and each gets what fits their own words" {
+    let asked: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+    defer Shared.release_mutex<Vec<str>>(move asked)
+    provide { std.sys.Host, Titles, From(.Some(.App)), Far(asked), NoBearers } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+        defer std.sys.Net.close_quiet(move listener)
+        let b: Bench = bench(dir.path(), listener)?
+        let first: std.os.Fd = b.joined(listener, .Some(.App))?
+        defer std.sys.Net.close_quiet(move first)
+        let again: std.os.Fd = b.joined(listener, .Some(.App))?
+        defer std.sys.Net.close_quiet(move again)
+        let third: std.os.Fd = b.joined(listener, .Some(.App))?
+        defer std.sys.Net.close_quiet(move third)
+        let hello: data.Call = .Hello { build: "7" }
+        let _ = b.ask(listener, first, hello.clone())?
+        let _ = b.ask(listener, again, hello.clone())?
+        let _ = b.ask(listener, third, hello)?
+        let all: data.Page = .Own(.FoundThreads(data.FoundThreads { threads: [data.Thread { id: text_id("far-$title"), runtime: .T3, status: .Idle, title: title.clone(), updated_at: .Some(after_ms(if title == "Mole" { 1 } else { 0 })) } for title in ["Mole", "Moor"]] }))
+        for is_read in [false, true] {
+            b.searches(listener, first, "mo")?
+            b.searches(listener, again, "moo")?
+            b.searches(listener, third, "mole")?
+            assert Shared.with_mutex(asked) { mut all => all.len() } == (if is_read { 2 } else { 1u64 }) && b.server.reading.len() == 1
+            b.server.has_read(mut b.hub, ALL_THREADS, Needed { apps: [.T3] }, if is_read { .Ok(all.clone()) } else { .Err(data.Refused { why: "Gone." }) })
+            let said: Vec<str> = [b.line(listener, first)?, b.line(listener, again)?, b.line(listener, third)?]
+            for (i, titles) in [(0u64, "Mole,Moor"), (1, "Moor"), (2, "Mole")] {
+                let reply: data.Reply = std.json.decode<Says>(said[i])?.reply
+                if is_read { assert reply is .Page(.Own(.FoundThreads(found))) && std.text.join([one.title.clone() for one in found.threads], ",") == titles } else { assert is_refused(reply, "Gone.") }
+            }
+            assert b.server.reading.is_empty()
+        }
+    }
+}
+
 test "four pages are read at once, and what the user does never waits for them" {
     let t: Todo = Todo { jobs: [Job { lanes: ["$READS$n"], work: .Read { what: .Pull("$n"), wants: Needed {} } } for n in 0..6] }
     for job in lanes([to_thread("a")]) { t.jobs.push(job.clone()) }
@@ -214,6 +255,49 @@ test "the open pull requests are read by repository, then those of cards, and no
     // A review board's searches go as they are, and each pull request counts once.
     let (came, asked) = far(.Pulls(HOME), Needed { from: ["is:open x", "y"], named: [SEVEN.clone()] }, outside.Known { pulls: pages })
     assert came is .Ok(.AllPulls(page)) && page.rest == [pull_row(pull_at(7))] && page.repos.is_empty() && asked == ["github.search is:open x", "github.search y"]
+}
+
+test "each app is searched by itself, one that isn't here is no failure, and one that can't be read is named" {
+    let known: Vec<data.Thread> = [data.Thread { id: text_id("$n"), runtime: if n == 0 { .T3 } else { .Rex }, status: .Idle, title: "Pond $n" } for n in 0..2]
+    let (t3, rex): (str, str) = ("agents.threads \"t3\"", "agents.threads \"rex\"")
+    // What T3 and Rex fail with, how many threads come, whose trouble is said, and whether it is refused.
+    let cases: Vec<(Option<outside.Fault>, Option<outside.Fault>, u64, str, bool)> = [
+        (.None, .None, 2, "", false), (.Some(.NotReady), .None, 1, "", false), (.None, .Some(.NotReady), 1, "", false), (.Some(.NotReady), .Some(.NotReady), 0, "", false)
+        (.Some(.TimedOut), .None, 1, "T3 Code's", false), (.None, .Some(.TimedOut), 1, "Rex's", false)
+        (.Some(.TimedOut), .Some(.TimedOut), 0, "", true), (.Some(.NotReady), .Some(.TimedOut), 0, "", true)
+    ]
+    for (in_t3, in_rex, count, names, is_refused) in cases {
+        let fails: Vec<(str, outside.Failed)> = []
+        if in_t3 is .Some(fault) { fails.push((t3.clone(), failed(fault, "Slow, xoxb-1."))) }
+        if in_rex is .Some(fault) { fails.push((rex.clone(), failed(fault, "Slow, xoxb-1."))) }
+        let (came, asked) = far(.SearchThreads("pond"), Needed { apps: [.T3, .Rex] }, outside.Known { threads: known.clone(), fails })
+        assert asked == [t3.clone(), rex.clone()] && came.is_err() == is_refused
+        let .Ok(.Own(.FoundThreads(found))) = came else { continue }
+        assert found.threads.len() == count && found.trouble.is_some() == !names.is_empty()
+        if found.trouble is .Some(why) { assert why.starts_with("$names threads couldn't be read: Slow") && !why.contains("xoxb") }
+    }
+    // One that is switched off isn't asked.
+    let (came, asked) = far(.SearchThreads("pond"), Needed { apps: [.T3] }, outside.Known { threads: known.clone(), fails: [(rex, failed(.TimedOut, "Slow."))] })
+    assert came == .Ok(.Own(.FoundThreads(data.FoundThreads { threads: [known[0].clone()] }))) && asked == [t3]
+}
+
+test "the threads to search in are read once in half a minute, whatever the words are, and Rex only when it is on" {
+    let known: Vec<data.Thread> = [data.Thread { id: text_id("$n"), runtime: if n == 0 { .T3 } else { .Rex }, status: .Idle, title: "Pond $n" } for n in 0..2]
+    assert is_far(.SearchThreads("pond"))
+    provide { Lists } {
+        let o: Owner = opened("one")?
+        for is_on in [false, true] {
+            let apps: Vec<data.Runtime> = if is_on { [.T3, .Rex] } else { [.T3] }
+            o.settings.value.rex.value.enabled = is_on
+            // When Rex was switched on or off since, what was read before is no good.
+            assert o.wants(.SearchThreads("p"), AT) == .Some(Needed { apps: apps.clone() })
+            o.searched = .Some(Searched { apps, at: AT, found: data.FoundThreads { threads: known.clone(), trouble: .Some("Slow.") } })
+            // A clock that was set back makes them old.
+            for (ms, is_old) in [(0i64, false), (29_999, false), (30_000, true), (-1, true)] { for words in ["p", "pond 1"] { assert o.wants(.SearchThreads(words.clone()), after_ms(ms)).is_some() == is_old } }
+        }
+        for none in ["", "  "] { assert o.wants(.SearchThreads(none.clone()), AT).is_none() && o.read(.SearchThreads(none.clone()))? == .Own(.FoundThreads(data.FoundThreads {})) }
+        assert o.read(.SearchThreads("pond 1"))? == .Own(.FoundThreads(data.FoundThreads { threads: [known[1].clone()], trouble: .Some("Slow.") }))
+    }
 }
 
 test "the list of all pull requests is good for two minutes, keeps what can't be read again, and says when one changed" {
