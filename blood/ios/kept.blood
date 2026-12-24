@@ -10,14 +10,30 @@ pub fn Phone.unsent(p: Phone) -> str {
     if it.drafts.is_empty() && it.inbox == "" && it.tray == "" { "" } else { std.json.encode(it) }
 }
 
-/// The same, before the first page. Of two for one box the first stays.
-pub fn Phone.bring_back(mut p: Phone, unsent: str) {
-    let it = std.json.decode<Unsent>(unsent) ?? Unsent {}
+/// The same from an earlier run, the newest first. Where something is typed there already, the older words go before it: none are lost.
+/// False when it is something else, and then nothing of it is taken.
+pub fn Phone.bring_back(mut p: Phone, unsent: str) -> bool {
+    let read: Option<Unsent> = try { .Some(std.json.decode<Unsent>(unsent)?) } catch { std.json.Bad { .. } => .None }
+    let .Some(it) = read else { return false }
+    let (.Some(inbox), .Some(tray)) = (answers_of(it.inbox), answers_of(it.tray)) else { return false }
     for one in it.drafts {
         let of = base.TextId<base.of.Thread> { text: one.to.clone() }
-        if !p.drafts.any({ d => d.of == of }) { p.drafts.push(Draft { of, text: one.text.clone() }) }
+        if p.drafts.view_of().find_index({ d => d.of == of }) is .Some(i) { p.drafts[i].text = both(one.text, p.drafts[i].text, "\n\n") } else { p.drafts.push(Draft { of, text: one.text.clone() }) }
     }
-    if it.inbox != "" { p.bridge.bring_back(it.inbox) }
-    if it.tray != "" { p.tray.bring_back(it.tray) }
+    p.bridge.bring_back(joined(inbox, answers_of(p.bridge.unsent()) ?? []))
+    p.tray.bring_back(joined(tray, answers_of(p.tray.unsent()) ?? []))
     p.refills += 1
+    true
+}
+
+priv fn both(older: str, newer: str, gap: str) -> str {
+    if newer.trim_view() == "" || older.contains(newer) { older.clone() } else if newer.contains(older) { newer.clone() } else { "$older$gap$newer" }
+}
+
+/// The half typed answers of an Inbox, as it writes them down.
+priv fn answers_of(text: str) -> Option<Vec<screens.sent.Kept>> { if text == "" { .Some([]) } else { try { .Some(std.json.decode<Vec<screens.sent.Kept>>(text)?) } catch { std.json.Bad { .. } => .None } } }
+
+/// Each answer is one line. A row asks one thing at a time, so words for what it asked before the newer ones were typed have no place.
+priv fn joined(older: Vec<screens.sent.Kept>, newer: Vec<screens.sent.Kept>) -> str {
+    std.json.encode([screens.sent.Kept { words: if newer.find({ n => n.key == one.key && n.ask == one.ask }) is .Some(now) { both(one.words, now.words, " ") } else { one.words.clone() }, ..one.clone() } for one in older if !newer.view_of().any({ n => n.key == one.key && n.ask != one.ask })])
 }

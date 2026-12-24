@@ -55,6 +55,7 @@ fn Phone.take_canvas(mut p: Phone) -> bool {
 fn Phone.heed_pages(mut p: Phone) {
     let all = std.mem.take(mut p.drawn.outs)
     all.append_move(std.mem.take(mut p.bridge.pages.outs))
+    all.append_move(std.mem.take(mut p.tray.pages.outs))
     for out in all {
         match out {
             .Follow { url } => p.follow(url)
@@ -75,14 +76,19 @@ fn Phone.heed_pages(mut p: Phone) {
 pub fn Phone.web(p: Phone) -> Vec<kit.WebPage> {
     let all = p.drawn.web()
     if p.card.is_none() && p.place is .Inbox { all.append_move(p.bridge.pages.web()) }
+    if p.is_with_captain() { all.append_move(p.tray.pages.web()) }
     all
 }
-pub fn Phone.web_html(p: Phone, slot: u32) -> str { if slot == SLOT_CANVAS { p.drawn.web_html(slot) } else { p.bridge.pages.web_html(slot) } }
+pub fn Phone.web_html(p: Phone, slot: u32) -> str { if slot == SLOT_CANVAS { p.drawn.web_html(slot) } else if slot >= TRAY_SLOT { p.tray.pages.web_html(slot) } else { p.bridge.pages.web_html(slot) } }
+
+priv fn Phone.is_on_show(p: Phone, slot: u32) -> bool {
+    if slot == SLOT_CANVAS { p.shows_canvas() } else if slot >= TRAY_SLOT { p.is_with_captain() && p.tray_open } else { p.place is .Inbox && p.card.is_none() }
+}
 
 /// Something a page did. One that is out of sight opens nothing.
 pub fn Phone.page_heard(mut p: Phone, slot: u32, it: kit.WebEvent) {
-    if it is .Link { .. } && (p.sheet.is_some() || !(if slot == SLOT_CANVAS { p.shows_canvas() } else { p.place is .Inbox && p.card.is_none() })) { return }
-    if !p.drawn.heard(slot, it) { let _ = p.bridge.pages.heard(slot, it) }
+    if it is .Link { .. } && (p.sheet.is_some() || !p.is_on_show(slot)) { return }
+    if !p.drawn.heard(slot, it) && !p.tray.pages.heard(slot, it) { let _ = p.bridge.pages.heard(slot, it) }
     p.heed_pages()
 }
 

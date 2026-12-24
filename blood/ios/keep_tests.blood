@@ -8,7 +8,7 @@ priv fn drafted(thread: str, text: str) -> ios.Draft { ios.Draft { of: base.Text
 test "what wasn't sent is there again when the app opens, and nothing of it stays once it is" {
     provide { files.Fake } {
         let h = Host.open(AT, 0)
-        assert h.save() && !std.sys.Fs.exists("$AT/unsent.json")?
+        assert h.save() && !std.sys.Fs.exists("$AT/unsent-1.json")?
         h.phone.drafts = [drafted("captain-0", " Ship it "), drafted("card-CLW-212", "  "), drafted("canvas shipping", "Bigger letters")]
         assert h.save()
         for faults in [0u32, 1] {
@@ -22,20 +22,58 @@ test "what wasn't sent is there again when the app opens, and nothing of it stay
     }
 }
 
-test "words that the app may fail over are set aside, and are tried again when it starts anew" {
+test "words that the app may fail over are set aside one after the other, and all come back when it starts anew" {
+    provide { files.Fake } {
+        for (faults, text) in [(0u32, "one"), (2, "two"), (3, "three")] {
+            let h = Host.open(AT, faults)
+            assert h.phone.drafts.is_empty()
+            // Another fault, with nothing typed since, loses nothing.
+            assert Host.open(AT, 2).phone.drafts.is_empty()
+            h.phone.drafts = [drafted("a", text), drafted("b $text", text)]
+            assert h.save()
+        }
+        assert std.sys.Fs.list(AT)?.len() == 3
+        // After one fault the last of them comes back, and the others go on waiting.
+        assert words_of(Host.open(AT, 1), "a") == "three" && std.sys.Fs.list(AT)?.len() == 3
+        let anew = Host.open(AT, 0)
+        assert words_of(anew, "a") == "one\n\ntwo\n\nthree" && words_of(anew, "b one") == "one" && words_of(anew, "b two") == "two" && anew.phone.drafts.len() == 4
+        assert std.sys.Fs.list(AT)?.len() == 1 && words_of(Host.open(AT, 0), "a") == "one\n\ntwo\n\nthree"
+    }
+}
+
+test "a file that can't be read yet is neither written over nor removed, and its words come back once it can" {
     provide { files.Fake } {
         let h = Host.open(AT, 0)
-        h.phone.drafts = [drafted("a", "one")]
+        h.phone.drafts = [drafted("a", "older"), drafted("b", "two")]
         assert h.save()
-        let bare = Host.open(AT, 2)
-        assert bare.phone.drafts.is_empty()
-        // Another fault, with nothing typed since, loses nothing.
-        assert Host.open(AT, 3).phone.drafts.is_empty()
-        bare.phone.drafts = [drafted("a", "newer"), drafted("b", "two")]
-        assert bare.save()
-        let anew = Host.open(AT, 0)
-        assert words_of(anew, "a") == "newer" && words_of(anew, "b") == "two"
-        assert [e.name.clone() for e in std.sys.Fs.list(AT)?] == ["unsent.json"]
+        // A folder in its place can't be read either.
+        std.sys.Fs.rename("$AT/unsent-1.json", "/phone/locked")?
+        std.sys.Fs.create_dir_mode("$AT/unsent-1.json", 448)?
+        for faults in [0u32, 1] {
+            let again = Host.open(AT, faults)
+            assert again.phone.drafts.is_empty()
+            again.phone.drafts = [drafted("a", "newer")]
+            assert again.save() && std.sys.Fs.exists("$AT/unsent-1.json")?
+            again.phone.drafts = []
+            assert again.save() && std.sys.Fs.exists("$AT/unsent-1.json")?
+            again.phone.drafts = [drafted("a", "newer")]
+            if faults == 1 {
+                std.sys.Fs.remove_tree("$AT/unsent-1.json")?
+                std.sys.Fs.rename("/phone/locked", "$AT/unsent-1.json")?
+                assert again.save() && words_of(again, "a") == "older\n\nnewer" && words_of(again, "b") == "two"
+                assert [e.name.clone() for e in std.sys.Fs.list(AT)?] == ["unsent-2.json"]
+            }
+        }
+    }
+}
+
+priv fn kept(ask: str, words: str) -> str { { let all: Vec<screens.sent.Kept> = [screens.sent.Kept { key: "row", ask: ask.clone(), words: words.clone() }]; std.json.encode(all) } }
+
+test "an answer that comes back goes before what is typed there now, and one to an older question gives way" {
+    for (older, newer, want) in [(kept("q", "one"), kept("q", "two"), kept("q", "one two")), (kept("q", "one"), kept("r", "two"), kept("r", "two")), (kept("q", "one"), "", kept("q", "one"))] {
+        let p = Host.new().phone
+        p.bridge.bring_back(newer)
+        assert p.bring_back("{\"inbox\":\"${older.replace("\"", "\\\"")}\"}") && p.bridge.unsent() == want
     }
 }
 
@@ -43,9 +81,20 @@ test "a file that says nothing, a folder that can't be made and one that is gone
     provide { files.Fake } {
         std.sys.Fs.create_dir_mode("/phone", 448)?
         std.sys.Fs.create_dir_mode(AT, 448)?
-        for text in ["", "{", "[]", "{\"drafts\":[{\"to\":1}]}"] {
-            files.Folder.open(AT)?.save("unsent.json", std.bytes.of_str(text))?
-            assert Host.open(AT, 0).phone.drafts.is_empty()
+        let bad: Vec<Vec<u8>> = [std.bytes.of_str(text) for text in ["", "{", "[]", "{\"drafts\":[{\"to\":1}]}", "{\"drafts\":[{\"to\":\"a\",\"text\":\"b\"}],\"tray\":\"{\"}"]]
+        bad.push([0xffu8, 0xfe, 0x7b])
+        for bytes in bad {
+            let f = files.Folder.open(AT)?
+            f.save("unsent-1.json", bytes.clone())?
+            let h = Host.open(AT, 0)
+            assert h.phone.drafts.is_empty()
+            // It stays on the disk as it is, whatever is typed, sent or fails.
+            for typed in [true, false] {
+                h.phone.drafts = [drafted("a", "one") for _ in 0..1 if typed]
+                assert h.save() && f.load("unsent-1.json", 1000)? == .Some(bytes.clone())
+            }
+            for faults in [1u32, 2] { assert Host.open(AT, faults).phone.drafts.is_empty() }
+            assert f.load("unsent-1.json", 1000)? == .Some(bytes.clone())
         }
         let nowhere = Host.open("", 0)
         nowhere.phone.drafts = [drafted("a", "one")]
@@ -72,7 +121,7 @@ test "an answer that is typed in the Inbox is kept too, and a secret never" {
             h.surface.window.input_with(mut h.phone, .Focus { id: field }, ios.draw, hear)
             assert h.keyed(0, 1, "hunter2", 20) & TYPES != 0 && h.save()
             let text = h.phone.unsent()
-            assert text.contains("hunter2") == (kind is .Question) && std.sys.Fs.exists("$AT/unsent.json")? == (kind is .Question)
+            assert text.contains("hunter2") == (kind is .Question) && std.sys.Fs.list(AT)?.is_empty() == (kind is .Secret)
             if kind is .Question { assert Host.open(AT, 1).phone.unsent() == text }
         }
     }

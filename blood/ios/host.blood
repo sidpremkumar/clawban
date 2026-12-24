@@ -220,15 +220,20 @@ pub fn Host.page_did(mut h: Host, handle: u64, slot: u32, what: u32, text: str, 
 /// The words that weren't sent are there again before the first page.
 pub fn Host.open(path: str, faults: u32) -> Host needs { std.sys.Fs, std.sys.Random } {
     let h = Host.new()
-    let (keep, found) = Keep.open(path, faults)
-    h.keep = move keep
-    for text in found { h.phone.bring_back(text) }
-    if found.len() > 0 && h.save() && faults == 0 { h.keep.joined() }
+    h.keep = Keep { path: path.clone(), faults }
+    let _ = h.save()
     h
 }
 
-/// What is typed and not sent goes to the file, if it is another than there.
-pub fn Host.save(mut h: Host) -> bool needs { std.sys.Fs, std.sys.Random } { h.keep.save(h.phone.unsent()) }
+/// What is typed and not sent goes to the file, if it is another than there. First come the words that couldn't be read until now.
+pub fn Host.save(mut h: Host) -> bool needs { std.sys.Fs, std.sys.Random } {
+    for (n, text) in h.keep.look() {
+        // What the phone can't make sense of keeps its file.
+        if h.phone.bring_back(text) { h.keep.taken.push(n) }
+        h.surface.window.invalidate()
+    }
+    h.keep.save(h.phone.unsent())
+}
 
 /// Writes `text` where there is room for it, and answers how long it is.
 priv fn hand_out(text: str, mut out: [u8]) -> u64 {
@@ -316,6 +321,8 @@ pub fn room(handle: u64, text: f32, left: f32, top: f32, right: f32, bottom: f32
 pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, t_ns: u64, reduced: bool) -> u32 {
     let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
     defer { std.hot.box_put<Host>(handle, move h) }
+    // The app is on screen again, so the phone is unlocked: what couldn't be read or written goes now.
+    if kind == ui.engine.EV_RESIZE { let _ = provide { std.sys.SystemFs, std.sys.Random.Live } { h.save() } }
     let answer = provide { ui.WindowHost, std.sys.Clock.Live } { h.event(handle, ui.engine.HostEvent { kind, mods, a, b, t_ns }, reduced) }
     // A frame, a finger that goes and a scroll change no words.
     if kind == ui.engine.EV_UP || kind == ui.engine.EV_A11Y_ACTION { let _ = provide { std.sys.SystemFs, std.sys.Random.Live } { h.save() } }

@@ -132,8 +132,9 @@ pub fn Phone.new(at: ui.Id) -> Phone {
     let main = main_id(at)
     let (bridge, crew) = (screens.bridge.Bridge.new(main.child("inbox").child("all"), PAGE_SLOT), screens.missions.Screen.new(captain_id(at).child("missions").child("all"), at.child("asks").child("over")))
     bridge.pages.dress(palette(), 1.0)
-    let p = Phone { at, t: theme(1.0), low: theme(1.0), small: theme(1.0), tray: screens.inbox.Inbox.new(captain_id(at).child("no tab"), tray_id(at), SLOT_BOARD), bridge, crew, talk: talk_of(at), asks: kit.Scroll.new([GUESS]), drawn: screens.page.Holder.new(SLOT_CANVAS), found: kit.Scroll.new([GUESS]), pages: data.Pages.new(), across: kit.Scroll.new([], .Across), body: kit.Scroll.new([]) }
+    let p = Phone { at, t: theme(1.0), low: theme(1.0), small: theme(1.0), tray: screens.inbox.Inbox.new(captain_id(at).child("no tab"), tray_id(at), SLOT_BOARD, TRAY_SLOT), bridge, crew, talk: talk_of(at), asks: kit.Scroll.new([GUESS]), drawn: screens.page.Holder.new(SLOT_CANVAS), found: kit.Scroll.new([GUESS]), pages: data.Pages.new(), across: kit.Scroll.new([], .Across), body: kit.Scroll.new([]) }
     p.drawn.dress(palette(), 1.0)
+    p.tray.pages.dress(palette(), 1.0)
     p
 }
 
@@ -168,6 +169,7 @@ pub fn Phone.set_room(mut p: Phone, room: Room) -> bool {
         p.small = theme(std.num.min(room.text, SMALL_TEXT))
         p.drawn.dress(palette(), room.text)
         p.bridge.pages.dress(palette(), room.text)
+        p.tray.pages.dress(palette(), room.text)
     }
     p.room = room
     p.crew.taken = ui.Insets { left: room.left, top: room.top, right: room.right, bottom: room.bottom }
@@ -214,7 +216,10 @@ priv fn Phone.is_answered(p: Phone, command: data.Command) -> bool {
         match command {
             .Inbox(.Answer { board, item, .. }) | .Inbox(.Dismiss { board, item, .. }) | .Inbox(.Discuss { board, item, .. }) =>
                 if held.read == .Inbox(.Some(board.clone())) && held.page is .Inbox(rows) { return !rows.any({ row => row.item.id == item && row.item.resolved_at.is_none() }) }
-            .Agent(.Answer { thread, request, .. }) => if held.page is .Card(page) && page.row.thread == .Some(thread.clone()) { return !page.requests.any({ r => r.id == request }) }
+            .Agent(.Answer { thread, request, .. }) => {
+                if held.page is .Card(page) && page.row.thread == .Some(thread.clone()) { return !page.requests.any({ r => r.id == request }) }
+                if held.page is .Chat(page) && page.thread.id == thread { return !page.requests.any({ r => r.id == request }) }
+            }
             _ => return false
         }
     }
@@ -253,13 +258,13 @@ pub fn Phone.turn(mut p: Phone, now: base.Moment) -> bool needs { data.Engine } 
     p.show_tray()
     let asked = std.mem.take(mut p.todo)
     // What waits may have been answered elsewhere. Then nothing is sent, and the user hears so also once it is off the screen.
-    let answers: Vec<data.Command> = [one.0.clone() for one in asked if one.1 is .Tray { .. } | .Bridge { .. }]
+    let answers: Vec<data.Command> = [one.0.clone() for one in asked if one.1 is .Tray { .. } | .Bridge { .. } | .Talk { .. }]
     if answers.len() > 0 { let _ = p.hear() }
     let refused = false
     for one in asked {
         p.asked += 1
         p.trouble = ""
-        let how: data.How = if (one.1 is .Tray { .. } | .Bridge { .. }) && p.is_answered(one.0) { .Refused(data.Refused { why: ANSWERED }) } else { try {
+        let how: data.How = if (one.1 is .Tray { .. } | .Bridge { .. } | .Talk { .. }) && p.is_answered(one.0) { .Refused(data.Refused { why: ANSWERED }) } else { try {
             let _ = data.Engine.act(data.Ask { change: "phone-${p.asked}", by: .User, command: one.0.clone() })?
             .Done
         } catch {

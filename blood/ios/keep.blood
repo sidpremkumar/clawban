@@ -1,51 +1,67 @@
-/// The file with what wasn't sent, private from the moment it is made, in the folder that UIKit gives.
+/// The files with what wasn't sent, private from the moment they are made, in the folder that UIKit gives. Each run of the app writes one of
+/// its own and never into another's, so nothing is written over: not what can't be read, not what is damaged, not what was set aside.
 namespace ios.host
 
-priv const WORDS: str = "unsent.json"
-/// The same, once it stood in the way: it may be what the app fails over.
-priv const ASIDE: str = "unsent-aside.json"
 /// More than anybody types. Nothing bigger is written, so nothing bigger is read.
 priv const MOST: u64 = 4_000_000
 
-pub struct Keep { folder: Option<files.Folder> = .None, saved: str = "" }
+pub struct Keep {
+    path: str = ""
+    /// How often in a row the app failed before this run.
+    faults: u32 = 0
+    folder: Option<files.Folder> = .None
+    /// The number of this run's file, after those of all there are. 0 until the folder could be looked at.
+    own: u64 = 0
+    /// Files still to be read, the newest first: iOS gives none of them while the phone is locked.
+    left: Vec<u64> = []
+    /// Files whose words are back. They go once this run's file has them.
+    taken: Vec<u64> = []
+    saved: str = ""
+}
 
-/// What to bring back after so many faults in a row. After the first the words are there again. If it fails once more, it may be over
-/// them, so they are set aside until the app starts anew, and tries both.
-fn Keep.open(path: str, faults: u32) -> (Keep, Vec<str>) needs { std.sys.Fs, std.sys.Random } {
-    let folder: Option<files.Folder> = try { .Some(files.Folder.open(path)?) } catch { files.Failed { .. } => .None }
-    let k = Keep { folder }
-    let .Some(f) = k.folder.clone() else { return (move k, []) }
-    if faults == 0 { let _ = try { f.clear_leftovers()? } }
-    k.saved = k.read(WORDS)
-    if faults > 1 {
-        // Only once the copy is there does the first one go.
-        if k.saved != "" && k.put(ASIDE, k.saved) { let _ = k.save("") }
-        return (move k, [])
+priv fn name_of(n: u64) -> str { "unsent-$n.json" }
+priv fn number_of(name: str) -> u64 {
+    if !name.starts_with("unsent-") || !name.ends_with(".json") { return 0 }
+    try { std.num.parse_u64(name[7..name.len() - 5])? } catch { std.Malformed { .. } | std.Overflow { .. } => 0 }
+}
+
+/// The words of earlier runs that can be read by now, the newest first, each with its file. After one fault in a row those of the last run.
+/// If it fails once more, it may be over them, so every file waits until the app starts anew, and tries them all.
+fn Keep.look(mut k: Keep) -> Vec<(u64, str)> needs { std.sys.Fs } {
+    if k.folder.is_none() { k.folder = try { .Some(files.Folder.open(k.path)?) } catch { files.Failed { .. } => .None } }
+    let .Some(f) = k.folder.clone() else { return [] }
+    if k.own == 0 {
+        let there: Option<Vec<u64>> = try { .Some([number_of(e.name) for e in std.sys.Fs.list(k.path)?]) } catch { _ => .None }
+        let .Some(all) = there else { return [] }
+        if k.faults == 0 { let _ = try { f.clear_leftovers()? } }
+        all.retain({ n => n > 0 })
+        all.sort_by({ a, b => b.cmp(a) })
+        k.own = 1 + (if all.len() > 0 { all[0] } else { 0 })
+        k.left = [all[i] for i in 0..all.len() if i < match k.faults { 0 => all.len(), 1 => 1, _ => 0 }]
     }
-    let found: Vec<str> = if k.saved == "" { [] } else { [k.saved.clone()] }
-    if faults == 0 { let aside = k.read(ASIDE); if aside != "" { found.push(aside) } }
-    (move k, found)
-}
-
-/// Once they are all back and saved as one.
-fn Keep.joined(k: Keep) needs { std.sys.Fs } { if k.folder is .Some(f) { let _ = try { f.remove(ASIDE)? } } }
-
-priv fn Keep.read(k: Keep, name: str) -> str needs { std.sys.Fs } {
-    let .Some(f) = k.folder else { return "" }
-    let bytes = try { f.load(name, MOST)? } catch { files.Failed { .. } => .None }
-    if bytes is .Some(all) { std.text.from_utf8_slice(all.view_of()) ?? "" } else { "" }
-}
-
-priv fn Keep.put(k: Keep, name: str, text: str) -> bool needs { std.sys.Fs, std.sys.Random } {
-    let .Some(f) = k.folder else { return false }
-    if text.len() > MOST { return false }
-    try { f.save(name, std.bytes.of_str(text), .Ordered)?; true } catch { files.Failed { .. } => false }
+    let (found, later): (Vec<(u64, str)>, Vec<u64>) = ([], [])
+    for n in std.mem.take(mut k.left) {
+        let read: Option<Option<Vec<u8>>> = try { .Some(f.load(name_of(n), MOST)?) } catch { files.Failed { .. } => .None }
+        match read {
+            // What is no text stays where it is.
+            .Some(.Some(bytes)) => { let _ = try { found.push((n, std.text.from_utf8_slice(bytes.view_of())?.clone())) } catch { std.Malformed { .. } => () } }
+            .Some(.None) => ()
+            .None => later.push(n)
+        }
+    }
+    k.left = move later
+    found
 }
 
 /// Writes only what is new. False when it couldn't: then the next key tries again.
 fn Keep.save(mut k: Keep, text: str) -> bool needs { std.sys.Fs, std.sys.Random } {
-    if text == k.saved { return true }
-    let went = if text == "" { if k.folder is .Some(f) { try { f.remove(WORDS)?; true } catch { files.Failed { .. } => false } } else { false } } else { k.put(WORDS, text) }
-    if went { k.saved = text.clone() }
-    went
+    if text != k.saved {
+        let .Some(f) = k.folder else { return false }
+        if k.own == 0 || text.len() > MOST { return false }
+        let went = try { if text == "" { f.remove(name_of(k.own))? } else { f.save(name_of(k.own), std.bytes.of_str(text), .Ordered)? }; true } catch { files.Failed { .. } => false }
+        if !went { return false }
+        k.saved = text.clone()
+    }
+    if k.folder is .Some(f) { k.taken.retain({ n => (try { f.remove(name_of(n))?; true } catch { files.Failed { .. } => false }) == false }) }
+    true
 }

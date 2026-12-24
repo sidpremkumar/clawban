@@ -136,3 +136,27 @@ test "the captain's box says whose it is while the tray reads the cards of agent
     r.settle()
     assert r.p.hint() == "Message the agent on CLW-208"
 }
+
+test "the page of an item stands in the tray, and leads to the web only while the tray is open" {
+    let r = rig(.Captain, 0, 393.0, 3000.0)
+    r.p.to_tray(ios.made_up.board_id(3))
+    r.settle()
+    assert r.says("Is the digest right like this?") && r.p.web().is_empty() && r.press_there("Full message")
+    let all = r.p.web().filter({ page => page.slot >= TRAY_SLOT })
+    assert all.len() == 1 && r.p.web_html(all[0].slot).contains("Digest, Thursday edition") && r.w.surface(all[0].slot).is_some()
+    let slot = all[0].slot
+    r.p.page_heard(slot, .Loaded { height: 300.0 })
+    r.settle()
+    assert r.w.surface(slot) is .Some(at) && at.rect.h == 300.0
+    // Closed, under a sheet or elsewhere nobody sees it, so nothing opens.
+    for (way, back, opens) in [(In.Look, In.Look, true), (.Tray { what: .Tray }, .Tray { what: .Tray }, false), (.Sheet { which: .Some(.Boards) }, .Sheet { which: .None }, false), (.Go { place: .Board }, .Go { place: .Captain }, false)] {
+        r.p.on(way.clone(), mut ui.Cmds.new<In>())
+        r.settle()
+        let before = r.p.links.len()
+        r.p.page_heard(slot, .Link { url: "https://example.com/digest" })
+        r.settle()
+        assert (r.p.links.len() > before) == opens
+        r.p.on(back.clone(), mut ui.Cmds.new<In>())
+        r.settle()
+    }
+}

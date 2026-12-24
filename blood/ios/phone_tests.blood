@@ -626,6 +626,37 @@ test "what the captain asks stands in the place of the box, and is answered once
     }
 }
 
+test "an answer in the captain's chat goes out once, and not at all when the question was answered elsewhere meanwhile" {
+    // Who knows of the other answer when this one goes: nobody gave one, the page on the phone, or only the engine, which tells it then or later.
+    let ways = [("twice", ""), ("page", ANSWERED), ("told", ANSWERED), ("engine", "That question has its answer.")]
+    for kind in [data.RequestKind.Question, .Secret] {
+        for (way, why) in ways {
+            let r = rig()
+            r.asks(data.Request { id: "q", kind, text: "Which key?" })
+            let before = r.made.talks[0].items.len()
+            assert r.to_field("Your own answer")
+            r.input(.Commit { text: "hunter2" })
+            r.w.input_with(mut r.p, .Focus { id: answer_id(r.p.at) }, draw, hear)
+            // A second press while the first is on its way sends nothing.
+            for _ in 0..2 { r.w.input_with(mut r.p, .Key { key: .Enter }, draw, hear) }
+            assert r.p.todo.len() == 1
+            if way != "twice" { r.made.talks[0].requests = [] }
+            if way == "page" || way == "told" { r.made.changed(.Chat(r.made.talks[0].of.clone())) }
+            if way == "page" {
+                let held = std.mem.take(mut r.p.todo)
+                r.settle()
+                r.p.todo = move held
+            }
+            r.settle()
+            assert r.p.trouble == why && r.p.todo.is_empty() && r.made.talks[0].items.len() == before + (if way == "twice" { 1 } else { 0 })
+            assert !(kind is .Secret) || (!r.says("hunter2") && !r.p.unsent().contains("hunter2"))
+            // Nor does a press after that.
+            if way != "engine" { r.input(.Key { key: .Enter }) }
+            assert r.made.talks[0].items.len() == before + (if way == "twice" { 1 } else { 0 })
+        }
+    }
+}
+
 test "a secret half typed in the captain's chat is gone wherever the user goes" {
     let ways: [(In, bool); 5] = [(.Go { place: .Board }, true), (.Open { card: ios.made_up.card_id(208) }, true), (.OpenMission { mission: ios.made_up.mission_id(0) }, true), (.Talk { it: .Aside { on: true } }, true), (.Look, false)]
     for (way, gone) in ways {
