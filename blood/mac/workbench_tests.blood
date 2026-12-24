@@ -69,7 +69,8 @@ test "the canvas goes with the chat it stands beside, and is back with it" {
     r.hear(.Side { what: .Go(.Board(number(2))) })
     r.shows(board_page(2, true))
     r.lists(2, ["reef"])
-    assert !r.a.window.canvases.is_beside && r.web() == ""
+    // Nothing of the first board's is there. The second one's own place is empty, as it has no canvas of its own yet.
+    assert r.web() == "" && !r.says("Map reef")
 }
 
 test "a card's page, the yard and the canvas beside it don't lie over each other, and both ways back show the canvas again" {
