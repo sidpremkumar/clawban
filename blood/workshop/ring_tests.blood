@@ -28,4 +28,6 @@ test "recent follows the ring after old records are evicted" {
     for r in ring.recent(5) { got.push(r.id) }
     assert got == [20, 19, 18, 17, 16]
     assert ring.dropped == 14
+    assert ring.find_id(17) is .Some(r) && r.id == 17
+    assert ring.find_id(3).is_none() && ring.find_id(99).is_none()
 }

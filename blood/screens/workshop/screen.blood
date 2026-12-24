@@ -55,7 +55,7 @@ pub enum In {
 @derive(Eq)
 pub enum Out {
     Open { url: str }, OpenOwned { url: str, token: str }, OpenB { url: str }, CloseStage, CloseStageB
-    SyncSchedule, SyncChaos, SetPinMode { on: bool }, PickRepo, LoadRepoRecipe { repo: str }
+    SyncSchedule, SetWorldRules { id: data.WorldId, schedule_json: str }, SyncChaos, SetPinMode { on: bool }, PickRepo, LoadRepoRecipe { repo: str }
     TakeOverWorld { id: data.WorldId, repo: str, worktree: str, branch: str }
     BootWorld { id: data.WorldId, repo: str, worktree: str, worktree_root: str, steps: Vec<data.BootStep>, approved: bool, branch: str = "" }
     ApproveAndBoot { id: data.WorldId, repo: str, worktree: str, worktree_root: str, steps: Vec<data.BootStep>, branch: str = "" }
@@ -222,10 +222,16 @@ pub fn Screen.boot_target(s: Screen, repo: str) -> (data.WorldId, str) {
     (data.WorldId.new("w-local-$n"), if cur.is_some() { "" } else { s.selected_branch.clone() })
 }
 
+/// The front-door token of the live World at exactly this loopback port (`127.0.0.1:<port>`), or "" when no World owns `url`.
+pub fn world_token_for_url(url: str, worlds: Vec<data.WorldSummary>) -> str {
+    let door = worlds.find({ w => (w.state is .Live) && w.front_door_port > 0 && workshop.url_matches_loopback_port(url, w.front_door_port) })
+    match door { .Some(w) => w.auth_token, .None => "" }
+}
+
 /// Opens `url` through its World's front door when a live World owns it, and as a plain page otherwise.
 priv fn Screen.push_open(mut s: Screen, url: str) {
-    let door = s.worlds.find({ w => (w.state is .Live) && w.front_door_port > 0 && !w.auth_token.is_empty() && workshop.url_matches_loopback_port(url, w.front_door_port) })
-    s.outs.push(match door { .Some(w) => .OpenOwned { url: url.clone(), token: w.auth_token }, .None => .Open { url: url.clone() } })
+    let token = world_token_for_url(url, s.worlds)
+    s.outs.push(if token.is_empty() { .Open { url: url.clone() } } else { .OpenOwned { url: url.clone(), token } })
 }
 
 priv fn Screen.set_surface(mut s: Screen, surface: Surface) {
@@ -574,8 +580,7 @@ pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
             } else { s.pinned_xray = .None }
         }
         .InspectRequest { id } => {
-            let found: Option<workshop.RequestRecord> = s.web.ring.recent(s.web.ring.len()).find({ r => r.id == id })
-            if found is .Some(req) {
+            if s.web.ring.find_id(id) is .Some(req) {
                 let path = workshop.flow_short_path(req.url)
                 let hit = workshop.XrayHit { selector: "${req.method} $path", chain: [path], tag: "request", text: req.summary() }
                 let m = workshop.XrayMatch { hit, request: .Some(req.clone()), spans: workshop.correlate_spans(.Some(req), s.web.spans) }
@@ -788,6 +793,7 @@ pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
             let commit = if cur is .Some(w) && !w.branch.is_empty() { w.branch.clone() } else { s.selected_branch.clone() }
             let aname = if s.http.path.starts_with("/webhooks") { "webhook_idempotent_single_insert" } else { "json_field_check" }
             let exp = if s.http.path.starts_with("/webhooks") { "1" } else { s.http.fields.find({ f => f.path == path }).map({ move f => f.value }) ?? "" }
+            s.unfocus_proof()
             s.outs.push(.FreezeCapsule { id: s.new_capsule_id("cap-http"), repo, commit, persona: "http", start_route: s.http.path.clone(), anchor: clean, schedule_json: "", assertion_name: aname, expected: exp })
         }
         .RunGauntlet { root } => s.outs.push(.RunGauntlet { root })

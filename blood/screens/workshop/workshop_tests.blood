@@ -661,6 +661,17 @@ test "a focused proof keeps its own Capsule while newer ones arrive, and never i
     assert r.a.s.outs[0] is .RunCapsule { base_ref: "main", .. }
 }
 
+test "pinning a JSON field shows the new Capsule, not the proof that was focused" {
+    let r = rig()
+    r.a.s.focus_proof("cap-7", "AC-1", "S1", "Checkout", "/work/a")
+    r.on(.PinJsonField { path: "id" })
+    assert r.a.s.focused_capsule_id == ""
+    let page = page_of([])
+    page.capsule = data.CapsuleState { id: "cap-http-8", repo: "/work/a", commit: "main" }
+    r.a.s.apply_page(page)
+    assert r.a.s.capsule.id == "cap-http-8"
+}
+
 test "Compare pairs only Worlds of the current repository" {
     let r = rig()
     let mine = live("w-mine", "/work/a", "fix", 42100)

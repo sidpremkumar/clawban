@@ -82,6 +82,15 @@ pub fn RequestRing.recent(r: RequestRing, limit: u64) -> Vec<RequestRecord> {
     out
 }
 
+/// The newest record with this id. Copies that one only.
+pub fn RequestRing.find_id(r: RequestRing, id: u64) -> Option<RequestRecord> {
+    for step in 0..r.entries.len() {
+        let i = r.entries.len() - 1 - step
+        if r.entries[i].id == id { return .Some(r.entries[i].clone()) }
+    }
+    .None
+}
+
 pub fn RequestRing.latest(r: RequestRing) -> Option<RequestRecord> {
     if r.entries.is_empty() { .None } else { .Some(r.entries[r.entries.len() - 1].clone()) }
 }

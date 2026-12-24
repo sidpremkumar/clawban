@@ -135,18 +135,24 @@ pub fn format_captain_pin_dispatch(pin: data.PinnedPinInfo, fenced: redact.Fence
     "${fenced.instruction}\nPinned Workshop Spatial Evidence (${pin.crop_ref}):\n${fenced.fence.inline("anchor=${pin.primary_anchor}")}\n${fenced.body}"
 }
 
-/// Returns the active World's front-door secret token ONLY when `url` matches its exact loopback port (`127.0.0.1:<port>`).
-pub fn world_token_for_url(url: str, world: Option<data.WorldSummary>) -> str {
-    if world is .Some(w) && (w.state is .Live) && w.front_door_port > 0 && workshop.url_matches_loopback_port(url, w.front_door_port) {
-        w.auth_token.clone()
-    } else { "" }
-}
-
 /// Applies one page event. A page that left its World loses that World's traffic rules, and so does the World's proxy.
 /// A rule the stage itself refused leaves the schedule too, so the screen never shows a rule that isn't running.
 fn WorkshopHere.apply_stage_event(mut ws: WorkshopHere, host: u64, slot: u32, move ev: workshop.SurfaceEvent, now_ms: u64) -> bool needs { shell.Stages } {
-    if ws.screen.on_multiverse_event(slot, ev.clone(), now_ms) { return true }
     let refused = if ev is .TrustRefused(why) && why.method.is_empty() { why.rule_id } else { 0 }
+    let pane: Option<u64> = .None
+    for i in 0..ws.screen.multiverse.worlds.len() { if ws.screen.multiverse.worlds[i].slot == slot { pane = .Some(i); break } }
+    let pane_was_owned = pane is .Some(i) && (ws.screen.multiverse.worlds[i].web.tier is .Owned)
+    if ws.screen.on_multiverse_event(slot, ev.clone(), now_ms) {
+        let .Some(i) = pane else { return true }
+        if refused > 0 { ws.screen.multiverse.worlds[i].web.schedule.rules = [r.clone() for r in ws.screen.multiverse.worlds[i].web.schedule.rules if r.id != refused] }
+        if pane_was_owned && !(ws.screen.multiverse.worlds[i].web.tier is .Owned) {
+            ws.screen.multiverse.worlds[i].web.schedule.clear()
+            provide { WkStage(host, slot, "") } { ws.screen.multiverse.worlds[i].web.sync_schedule_live() }
+            let left = ws.screen.multiverse.worlds[i]
+            ws.screen.outs.push(.SetWorldRules { id: data.WorldId.new(left.id), schedule_json: left.web.schedule.to_json(left.web.tier) })
+        }
+        return true
+    }
     if slot == WORKSHOP_SLOT {
         let was_owned = ws.screen.web.tier is .Owned
         ws.screen.apply_web_event(move ev)
@@ -813,7 +819,7 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
                     changed = true
                 }
                 .OpenB { url } => {
-                    let b_tok = world_token_for_url(url, a.window.workshop.screen.current_world())
+                    let b_tok = screens.workshop.world_token_for_url(url, a.window.workshop.screen.worlds)
                     provide { WkStage(h, WORKSHOP_SLOT_B, b_tok) } {
                         let _ = a.window.workshop.screen.web_b.open_live(url)
                     }
@@ -845,6 +851,7 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
                     }
                     changed = true
                 }
+                .SetWorldRules { id, schedule_json } => { a.window.orders.push(.Workshop(.SetSchedule { id: id.clone(), schedule_json: schedule_json.clone() })); changed = true }
                 .SyncChaos => {
                     provide { WkStage(h, WORKSHOP_SLOT, "") } {
                         a.window.workshop.screen.web.sync_chaos_live()
