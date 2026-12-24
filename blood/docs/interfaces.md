@@ -633,7 +633,8 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | Pull requests, review board | `AllPulls`, `Pulls(board)`, `Pull(url)` | `AllPulls`, `Pulls(board)`, `Pull(url)` |
 | Canvases | `Board(id)`, `Canvas` | `Board(id)`, `Canvas(id)` |
 | Search, a new session | `Search`, `Sessions` | `Boards`, any `Board` or `Card`, once a second at most |
-| Quick task, import | `Sources` | each time it opens |
+| Quick task | `Sources` | each time it opens |
+| Import | `Importable`, `SearchIssues` | asked for with `Fresh`: when it opens, for another app or other words, and at its button to read again. No news does it: the window closes once something was imported, and what a list no longer has right the engine refuses |
 | Settings, tour, themes | `Settings` | `Settings` |
 | Diagnostics, banners | `Health` | `Health` |
 | The sidebar's connections | `Connections` | `Settings`, `Health` |
