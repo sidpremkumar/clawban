@@ -133,7 +133,7 @@ pub fn List.on(mut l: List, move what: ListIn, mut cmds: ui.Cmds<ListIn>) {
         .Do { out } => {
             if out is .Card { .. } | .Agent { .. } { l.close() }
             // The menu says what is known by now, and the next one what came of this.
-            if out is .Menu { row, .. } && row < l.lines.len() && l.lines[row].what is .Pull { at, nth } { l.outs.push(.Labels { url: l.card(at).pulls[nth].url.clone() }) }
+            if out is .Menu { row, .. } && row < l.lines.len() && l.lines[row].what is .Pull { at, nth } && l.card(at).pulls[nth].repo != "" { l.outs.push(.Labels { url: l.card(at).pulls[nth].url.clone() }) }
             l.outs.push(move out)
         }
         .Rows { what: how } => l.rows.on(how, mut cmds, { what => .Rows { what } })
@@ -262,16 +262,13 @@ priv fn shown_pulls(card: Card) -> Vec<Pull> {
     out
 }
 
-/// "https://github.com/acme/harbor", of one of its pull requests.
-priv fn repo_of(url: str) -> str { url.split("/pull/")[0].clone() }
-
-pub fn List.labels_came(mut l: List, url: str, all: Result<Vec<str>, str>) { let _ = l.labels.insert(repo_of(url), all.clone()) }
+pub fn List.labels_came(mut l: List, repo: str, all: Result<Vec<str>, str>) { let _ = l.labels.insert(repo.clone(), all.clone()) }
 
 /// The labels of its repository, with a check at those it has.
 priv fn List.add_labels<Msg>(l: List, p: Pull, mut m: shell.Menu<Msg>, send: |ListIn| -> Msg) {
-    if !p.url.contains("/pull/") { return }
+    if p.repo == "" { return }
     m.begin("Labels")
-    let known: Option<Result<Vec<str>, str>> = l.labels.get_cloned(repo_of(p.url))
+    let known: Option<Result<Vec<str>, str>> = l.labels.get_cloned(p.repo)
     let why: str = match known { .None => "Reading the labels…", .Some(.Err(why)) => "Couldn't read the labels: $why", .Some(.Ok(all)) => if all.is_empty() { "No labels in this repository" } else if l.labelling.contains(p.url) { "GitHub hasn't answered yet" } else { "" } }
     if why != "" { m.item_if(false, why, send(.Do { out: .Labels { url: p.url.clone() } })) } else if known is .Some(.Ok(all)) {
         for name in all {
