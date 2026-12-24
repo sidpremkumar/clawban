@@ -29,7 +29,7 @@ priv fn folder_for(app: str) -> str { "${std.path.parent(app) ?? ""}/$FOLDER" }
 fn Trial.kept(t: Trial) -> str { "${folder_for(t.app)}/kept" }
 
 /// Nobody can be at the trial now: another one is, or its files can't be used.
-priv struct NotFree { is_held: bool }
+@derive(Copy) priv struct NotFree { is_held: bool }
 
 priv fn locked(app: str) -> std.os.Fd needs { std.sys.Fs } fails { NotFree } {
     let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str("${folder_for(app)}/lock"), .ReadWriteCreateNoFollow, 384) catch { _ => fail NotFree { is_held: false } }
@@ -39,7 +39,7 @@ priv fn locked(app: str) -> std.os.Fd needs { std.sys.Fs } fails { NotFree } {
 }
 
 /// For a change that begins. What a cut one left goes: the app at the place is whole and is the one that ran.
-fn Trial.make(app: str) -> Trial needs { std.sys.Fs, std.sys.Random } fails { Refused } {
+fn Trial.make(app: str) -> Trial needs { std.sys.Fs } fails { Refused } {
     let folder = folder_for(app)
     let is_there = std.sys.Fs.exists(folder) ?? false
     if is_there && (std.sys.Fs.resolve(folder) ?? "") != folder { fail Refused { why: "The folder beside the app leads somewhere else." } }
@@ -143,8 +143,10 @@ pub fn came_up(is_on_trial: bool) needs { Native, std.sys.Fs, std.sys.Random } {
     if is_on_trial { Native.say_up() }
 }
 
-/// Whether the older app may still come back by itself into the place of the app that `program` lies in. That ends with [[came_up]].
+/// Whether the older app may still come back by itself into the place of the app that `program` lies in. That ends with [[came_up]]. A program
+/// in no app has none before it.
 pub fn may_go_back(program: str) -> bool needs { std.sys.Fs } {
+    if (try store.bundle_of(program)) is .Ok(.None) { return false }
     let own = app_at(program) ?? return true
     if !(std.sys.Fs.exists("${folder_for(own.path)}/state.json") ?? true) { return false }
     let state = read_state(own.path) ?? return true
@@ -159,7 +161,7 @@ pub fn quit_early() needs { Native, std.sys.Fs, std.sys.Random } {
 /// The app has been well for ten minutes, so the older one goes.
 pub fn is_well() needs { Native, std.sys.Fs } {
     let own = app_at(program_of(0)) ?? return
-    let t = Trial.of(own.path) catch { _ => return }
+    let t = Trial.of(own.path) catch { NotFree { .. } => return }
     // A note about neither of the two is an older trial's: another update came in before that one was up.
     let is_over = t.state.is_up || t.state.new != own.build && t.state.old != own.build
     if is_over { t.clear() } else { t.release() }

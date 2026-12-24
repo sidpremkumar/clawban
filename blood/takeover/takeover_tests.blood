@@ -40,7 +40,10 @@ test "the older app may come back until the new one was up, and for its engine t
         std.sys.Fs.make_dir_all("$app/Contents/MacOS")?
         let program = "$app/Contents/MacOS/clawban-engine"
         std.sys.write_text(program, "")?
-        // An app that can't be read.
+        // One that isn't there, an app that can't be read, and a program in no app.
+        assert may_go_back("$program-gone")
+        std.sys.write_text(dir.join("clawban-engine")?, "")?
+        assert !may_go_back(dir.join("clawban-engine")?)
         assert may_go_back(program)
         std.sys.write_text("$app/Contents/Info.plist", "<plist><dict><key>CFBundleIdentifier</key><string>dev.clawban.blood.lab</string><key>CFBundleVersion</key><string>2</string></dict></plist>")?
         assert !may_go_back(program)

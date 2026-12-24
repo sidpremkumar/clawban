@@ -30,7 +30,10 @@ made old 1; made new 2; made newer 3; made other 1 "" dev.clawban.blood.other
 build() { local n; n="$(plutil -extract CFBundleVersion raw "$1/Contents/Info.plist" 2>/dev/null)" && codesign --verify --deep --strict "$1" 2>/dev/null && echo "${n#20261224000}" || echo broken; }
 lays() { rm -rf "$T/lab" "$HOME/log" "$HOME/does1"; mkdir -p "$T/lab/apps" "$ready/unpacked" && cp -Rc "$T/$1.app" "$place" && cp -Rc "$T/$2.app" "$staged" && touch "$HOME/log" "$T/lab/updates/staged-bundle.json"; rm -f "$HOME/took"; echo '{"version":2}' >"$HOME/outbox.json"; }
 # has WHO WHAT: which build has the older app's messages now, "" for none, and then they are as they were.
-has() { [ "$(sed 's/^20261224000//' "$HOME/took" 2>/dev/null)" = "${1:+$1 {\"version\":2\}}" ] && { [ -n "$1" ] || [ "$(cat "$HOME/outbox.json")" = '{"version":2}' ]; } && ok "$2: messages ${1:-stay}" || no "$2: messages $(cat "$HOME/took" "$HOME/outbox.json" 2>&1)"; }
+has() {
+    local theirs='{"version":2}'
+    [ "$(sed 's/^20261224000//' "$HOME/took" 2>/dev/null)" = "${1:+$1 $theirs}" ] && { [ -n "$1" ] || [ "$(cat "$HOME/outbox.json")" = "$theirs" ]; } && ok "$2: messages ${1:-stay}" || no "$2: messages $(cat "$HOME/took" "$HOME/outbox.json" 2>&1)"
+}
 begins() { ${run:-} "$staged/$bin/clawban" --apply-update --wait "${wait:-0}" --dest "${dest:-$place}" --staged "$staged" --ready-dir "$ready" --exe-rel $bin/clawban --version 0.1.2 --sha256 ab --updates "$T/lab/updates" "$@" -- --old-word; }
 knows() { grep -q '"kind":"mechanism_blocked"' "$T/lab/updates/apply-error.json" && ok "$1: and the older one knows" || no "$1: the older one doesn't know"; }
 log() { sed 's/^20261224000//' "$HOME/log" | tr '\n' ';'; }
@@ -78,7 +81,7 @@ sleep 30 & sleepers+=($!); lays old new; wait=$! plays up --relaunch; ends "its 
 lays old new; plays up; echo dies >"$HOME/does2"; "$place/$bin/clawban"; echo up >"$HOME/does2"
 sed -i '' 's/"session":[0-9]*/"session":1/' "$T/lab/apps/.clawban-update/state.json"
 "$place/$bin/clawban"; code=$?; ends "a start that ended with another login doesn't count" 0 2 1 "2 opens;2 opens;2 is up;"
-lays old new; plays up; echo hangs >"$HOME/does2"; "$place/$bin/clawban" & sleepers+=($!); sleep 0.3; echo up >"$HOME/does2"
+lays old new; plays up; echo hangs >"$HOME/does2"; "$place/$bin/clawban" & sleepers+=($!); settles "2 opens"; sleep 0.3; echo up >"$HOME/does2"
 "$place/$bin/clawban"; code=$?; ends "a second one while the first comes up: nothing goes back" 0 2 1 "2 opens;2 opens;2 is up;"; kill $!; wait $! 2>/dev/null
 
 # The user opens the older app while the copy is looked at, which takes longer with a big file in it.

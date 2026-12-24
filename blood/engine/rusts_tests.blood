@@ -62,7 +62,7 @@ test "an engine that ends while it takes them over loses none and has none twice
                 o.take_rusts(AT)
                 put(RUSTS, THEIRS)?
             }
-            let next: Owner = opened("two")?
+            let next: Owner = seated_owner("two")?
             next.take_rusts(AT)
             assert letters(next).len() == 2 && !there("/boards/outbox.json") && next.due(later(99_999)).is_empty()
         }
@@ -80,6 +80,45 @@ test "an engine that ends while it takes them over loses none and has none twice
         std.sys.Fs.remove_tree(dir.join(FILE)?)?
         o.take_rusts(AT)
         assert letters(o).len() == 2 && !there(dir.join(RUSTS)?)
+    }
+}
+
+/// A disk from which `path` doesn't go.
+priv layer Clings(path: str): std.sys.Fs needs { std.sys.Fs } {
+    fn remove(it: str) fails { std.sys.IoError } { if it == path { fail std.sys.io_of(std.os.EACCES, it) }; std.sys.Fs.remove(it)? }
+    ..
+}
+
+test "while the file can't go, what was taken over isn't shown again, also once it was sent or dropped" {
+    for is_dropped in [false, true] {
+        provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
+            put(RUSTS, THEIRS)?
+            let o: Owner = seated_owner("one")?
+            o.boards.value.before = .Some(json.keep(data.Before { since: AT }))
+            provide { Clings("/boards/outbox.json") } {
+                o.take_rusts(AT)
+                assert letters(o).len() == 2 && there("/boards/outbox.json") && troubles(o)?.any({ t => t.contains("removed") })
+                if is_dropped {
+                    for l in letters(o) { let _ = o.act(data.Ask { change: l.id.clone(), by: .User, command: .Crew(.FromBefore(.Drop(l.id.clone()))) }, AT)? }
+                } else {
+                    let _ = o.act(again(.User, "a"), AT)?
+                    for _ in 0..2 { for m in o.due(AT) { o.sent(m.id, .Arrived, AT) } }
+                }
+                assert letters(o).is_empty()
+                for name in ["two", "three"] {
+                    let next: Owner = seated_owner(name)?
+                    next.take_rusts(AT)
+                    assert letters(next).is_empty() && there("/boards/outbox.json")
+                }
+            }
+            // Now it goes, and one that comes later with the same words is new.
+            let last: Owner = seated_owner("four")?
+            last.take_rusts(AT)
+            assert letters(last).is_empty() && !there("/boards/outbox.json") && noted(last.boards, TAKEN) == .Some([]) && noted(opened("five")?.boards, TAKEN) == .Some([])
+            put(RUSTS, THEIRS)?
+            last.take_rusts(AT)
+            assert letters(last).len() == 2
+        }
     }
 }
 

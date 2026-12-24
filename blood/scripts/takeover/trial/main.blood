@@ -3,23 +3,22 @@
 /// `recover`'s guard beside it, as beside the real app, and `well` that ten minutes went by.
 namespace takeover.trial
 
-fn note(build: str, what: str) needs { std.sys.Fs, std.sys.Env } {
-    let _: Option<()> = try {
-        let fd = std.sys.Fs.open("${std.sys.Env.var("HOME") ?? ""}/log", .Append)?
-        defer std.sys.Fs.close_quiet(move fd)
-        std.sys.Fs.write_all(fd, std.bytes.of_str("$build $what\n"))?
-    }
+priv fn noted(line: str) needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open("${std.sys.Env.var("HOME") ?? ""}/log", .Append)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, std.bytes.of_str("$line\n"))?
 }
+/// One that can't write it down is no good for the lab.
+fn note(build: str, what: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process } { if (try noted("$build $what")).is_err() { std.sys.Process.exit(9) } }
 
 /// As an engine does it: the older app's messages are taken once it can't come back by itself. `$HOME/took` says which build did.
-fn takes(own: str, build: str) needs { std.sys.Fs, std.sys.Env } {
+priv fn taken(own: str, build: str) needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed } {
     let home = std.sys.Env.var("HOME") ?? ""
-    let _: Option<()> = try {
-        if takeover.may_go_back(own) || !std.sys.Fs.exists("$home/outbox.json")? { return }
-        std.sys.write_text("$home/took", "$build ${std.sys.Fs.read_text("$home/outbox.json")?}")?
-        std.sys.Fs.remove("$home/outbox.json")?
-    }
+    if takeover.may_go_back(own) || !std.sys.Fs.exists("$home/outbox.json")? { return }
+    std.sys.write_text("$home/took", "$build ${std.sys.Fs.read_text("$home/outbox.json")?}")?
+    std.sys.Fs.remove("$home/outbox.json")?
 }
+fn takes(own: str, build: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process } { if (try taken(own, build)).is_err() { std.sys.Process.exit(9) } }
 
 fn run(args: Vec<str>) -> u8 needs { takeover.Native, recover.Native, std.sys.Fs, std.sys.Random, std.sys.Env, std.sys.Clock, std.sys.Process, files.Notes } {
     let own = std.sys.Process.self_path() ?? ""
