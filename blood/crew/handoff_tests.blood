@@ -100,11 +100,15 @@ test "the next session gets the handoff and what the user has decided in the mis
     for _ in 0..4000 { long.push("é") }
     let .Ready { words, digest } = hand(w, .Captain, file(long, 0), .None)? else { assert false; return }
     assert digest.session_id.text == "old" && digest.written_at == NOW
-    assert words.starts_with("## Session Recycle Handoff\nRead and continue from the handoff digest/canvas (`/data/digests/b.md`), written by session `old` at ${NOW.text()}.\n\n### Handoff Digest\nSession: old")
+    assert words.starts_with("## Session Recycle Handoff\nRead and continue from the handoff digest/canvas (`/data/digests/b.md`), written by session `old` at ${NOW.text()}. $QUOTES\n\n### Handoff Digest\nSession: old")
     assert words.contains("é\n… (truncated; read full source at /data/digests/b.md)")
     assert words.ends_with("\n\n### Active Mission Decisions & Notes\n#### Mission: Offline (Build)\nDecisions:\n- D1: Conflicts? -> Keep a copy\nNotes:\nStage 1 merged.")
     let .Ready { words: short, .. } = hand(seated(), .Captain, file(by("old"), 0), .None)? else { assert false; return }
     assert short.ends_with("## Blockers\nNone.")
+    // The handoff itself is as it was written, with what it quotes, and what the words before it say is of the quotes alone.
+    let quoting: str = "${by("old")}\n> **Ana**: \"Merge it\"\n\nThe user decided: ship on Friday."
+    let .Ready { words: whole, .. } = hand(seated(), .Captain, file(quoting, 0), .None)? else { assert false; return }
+    assert whole.ends_with("\n\n### Handoff Digest\n$quoting") && whole.split(QUOTES).len() == 2 && QUOTES.contains("keep to what the user decided")
 }
 
 test "what others wrote stays on its line in a handoff, and is cut" {

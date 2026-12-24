@@ -1,20 +1,20 @@
 /// `windows parts [light|dark]`: the scene viewer of the kit in a window of its own.
 namespace windows
 
-priv struct Parts { s: kit.Scenes }
+priv struct Parts { s: parts.Scenes }
 
-impl shell.App<Win, kit.SceneIn> for Parts {
+impl shell.App<Win, parts.SceneIn> for Parts {
     fn theme(a: Self) -> view kit.Theme { a.s.t }
 
     fn windows(_a: Self) -> Vec<shell.Spec<Win>> { [shell.Spec { win: Win.First, title: "Clawban parts", w: 1090.0, h: 760.0, min_w: 640.0, min_h: 400.0 }] }
 
-    fn menus(_a: Self) -> shell.Menu<kit.SceneIn> { shell.Menu.new<kit.SceneIn>() }
+    fn menus(_a: Self) -> shell.Menu<parts.SceneIn> { shell.Menu.new<parts.SceneIn>() }
 
-    fn draw(a: Self, _win: Win, mut v: ui.View<kit.SceneIn>) { kit.scenes(mut v, a.s) }
+    fn draw(a: Self, _win: Win, mut v: ui.View<parts.SceneIn>) { parts.scenes(mut v, a.s) }
 
-    fn update(mut a: Self, msg: kit.SceneIn, mut cmds: ui.Cmds<kit.SceneIn>) { a.s.on(msg.clone(), mut cmds) }
+    fn update(mut a: Self, msg: parts.SceneIn, mut cmds: ui.Cmds<parts.SceneIn>) { a.s.on(msg.clone(), mut cmds) }
 
-    fn hear(_a: Self, event: shell.Event<Win>) -> Option<kit.SceneIn> {
+    fn hear(_a: Self, event: shell.Event<Win>) -> Option<parts.SceneIn> {
         match event {
             .QuitAsked | .CloseAsked { .. } => .Some(.Quit)
             .System { is } => .Some(.System { contrast: is.contrast, bars: is.bars })
@@ -22,23 +22,23 @@ impl shell.App<Win, kit.SceneIn> for Parts {
         }
     }
 
-    fn asks(mut a: Self) -> Vec<shell.Ask<Win, kit.SceneIn>> { [.Say { text: one.text.clone(), urgent: one.urgent } for one in a.s.toasts.to_say()] }
+    fn asks(mut a: Self) -> Vec<shell.Ask<Win, parts.SceneIn>> { [.Say { text: one.text.clone(), urgent: one.urgent } for one in a.s.toasts.to_say()] }
 
-    fn laid_out(mut a: Self, _win: Win, scene: ui.Scene<kit.SceneIn>, now_ns: u64) -> bool { a.s.measured(scene, now_ns) }
+    fn laid_out(mut a: Self, _win: Win, scene: ui.Scene<parts.SceneIn>, now_ns: u64) -> bool { a.s.measured(scene, now_ns) }
 
     fn due(a: Self) -> Option<u64> { a.s.layers.next_due() }
 
     // No text to lay out before a frame, and no box to write in.
     fn prepare(mut _a: Self, _win: Win, _size: ui.Size, _measure: |str, ui.Font| -> f32, _stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {}
-    fn typed(_a: Self, _win: Win, _slot: u32, move _heard: kit.composer.Heard) -> Option<kit.SceneIn> { .None }
+    fn typed(_a: Self, _win: Win, _slot: u32, move _heard: kit.composer.Heard) -> Option<parts.SceneIn> { .None }
 }
 
 @c_fn("windows_live_parts")
 fn live_parts(host: u64, ev: ui.engine.HostEvent, place: u64) -> u64 needs { ui.WindowHost, shell.Native } {
-    shell.live_frame<Parts, Win, kit.SceneIn>(host, ev, place)
+    shell.live_frame<Parts, Win, parts.SceneIn>(host, ev, place)
 }
 
 fn open_parts(look: kit.Look) needs { ui.WindowHost, shell.Native, shell.Composers, Live, std.sys.Fs, std.sys.Random } {
-    let l = shell.Loop.open<Parts, Win, kit.SceneIn>(Parts { s: kit.Scenes.new(kit.Theme.new(look)) }, Live.parts())
+    let l = shell.Loop.open<Parts, Win, parts.SceneIn>(Parts { s: parts.Scenes.new(kit.Theme.new(look)) }, Live.parts())
     while l.turn() {}
 }

@@ -261,3 +261,52 @@ test "with both warnings nothing in the line leaves the panel or meets, also at 
         }
     }
 }
+
+test "in the yard the bar says how the chat on show stands, what never arrived and how full it is, and opens it in its app" {
+    let r = rig(two())
+    r.a.s.left.shipping_yard = true
+    r.settle()
+    assert r.says().contains("Captain: ready") && !r.says().contains("Minion: ready")
+    for key in ["stuck", "full"] { assert r.rect(r.own(["bar"]).child(key)).w == 0.0 }
+    r.p.stuck = [.Letter { id: "l", seat: .Minion, parts: 2, tries: 5, why: "No answer.", since: base.Moment { ms: 0 } }]
+    r.p.seats[0].status = .Some(.Running)
+    r.a.s.filled = [(thread("captain"), filled(170_000, true))]
+    r.news()
+    assert r.says().contains("Captain: working")
+    // Each opens under its own button, and is left with the keys on that button.
+    r.click(r.own(["bar", "stuck", "press"]))
+    assert r.says().contains("2 messages never reached the minion")
+    r.key(.Escape)
+    assert r.w.focused() == r.own(["bar", "stuck", "press"]) && r.a.s.in_yard()
+    r.click(r.own(["bar", "full", "press"]))
+    assert r.says().contains("The captain's chat is 85% full") && r.w.focused() == r.under("replace")
+    r.key(.Escape)
+    r.click(r.own(["bar", "app", "press"]))
+    assert r.outs() == "open captain"
+    // A mission's chat has its mate's.
+    r.a.s.mates = [(id(5), thread("mate"))]
+    r.p.seats.push(data.SeatRow { needs_user: true, ..seat(.MissionMate(id(5)), .Waiting) })
+    r.a.s.pick(.Some(id(5)))
+    r.news()
+    assert r.says().contains("Mission mate: needs you") && !r.says().contains("Captain:") && r.rect(r.own(["bar", "full"])).w == 0.0
+    let _ = r.outs()
+    r.click(r.own(["bar", "app", "press"]))
+    assert r.outs() == "open mate"
+    // Its menu has the board's debug text, as that over the board's own chat.
+    r.click(r.own(["bar", "options", "press"]))
+    let more = r.a.s.menu(.Options, { move what => what }).lines()
+    assert r.outs() == "menu" && more.contains("Copy Debug Info") && !more.contains("Remove Captain")
+    // Nor has the captain's menu anything else there, or an agent's.
+    r.a.s.left.shipping_yard = false
+    r.a.s.open_agent(id(9))
+    r.settle()
+    let _ = r.outs()
+    r.click(r.own(["bar", "options", "press"]))
+    assert r.outs() == "menu" && r.a.s.menu(.Options, { move what => what }).lines() == more
+    r.a.s.left.shipping_yard = true
+    r.a.s.left.agent_card = .None
+    // The message board is nobody's chat.
+    r.a.s.left.crew_open = true
+    r.settle()
+    assert r.rect(r.own(["bar", "app"])).w == 0.0 && r.rect(r.own(["bar", "options"])).w == 0.0 && !r.says().contains("Mission mate:")
+}
