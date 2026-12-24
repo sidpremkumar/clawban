@@ -183,11 +183,12 @@ test "each list to choose from comes from the service that has it" {
     let (series, asked) = far(query, Needed {}, outside.Known { series: [data.Series { columns: ["n"] }] })
     assert series is .Ok(.Query(found)) && found.columns == ["n"] && asked == ["grafana.query prom 90"]
     assert far(query, Needed {}, outside.Known { fails: [("grafana.query", failed(.TimedOut, "Late."))] }).0 is .Err(why) && why.fault == .TimedOut && is_far(query)
-    // What has no way yet asks nobody.
+    // An agent's chat comes from the app that has the agent.
     let chat: data.ChatPage = data.ChatPage { more: true, thread: data.Thread { id: text_id("t"), runtime: .T3, status: .Running, title: "Beds" } }
     let what: data.Read = .Chat { thread: text_id("t"), most: 9, before: .Some("m") }
     let (page, asked) = far(what, Needed {}, outside.Known { chats: [chat.clone()] })
     assert page == .Ok(.Chat(chat)) && asked.len() == 1 && asked[0].starts_with("agents.chat t") && is_far(what)
+    // What has no way yet asks nobody.
     let (came, asked) = far(.Settings, Needed {}, outside.Known {})
     assert came is .Err(why) && why.fault == .NotReady && asked.is_empty()
     // Skills are files on this Mac: the user's own, then those of the project.
@@ -395,6 +396,7 @@ test "an agent has only the chats of coordinators and of agents on cards that ar
         let mate: data.Coordinator = data.Coordinator { started_at: AT, thread_id: text_id("mate") }
         b.server.owner.boards.value.missions.insert(HOME.text(), [json.keep(data.Mission { goal: "Dig", id: MISSION, mate: .Some(json.keep(mate)), title: "Dig" })])
         let agent: fn(str) -> Option<json.Kept<data.Agent>> = { thread => .Some(json.keep(data.Agent { started_at: AT, status: .Running, thread_id: text_id(thread) })) }
+        b.server.owner.found = [crew.Found { thread: text_id("captain"), filled: .Some(data.Filled { tokens: 90, limit: 100, exact: true }) }]
         b.server.owner.boards.value.cards[0].value.agent = agent("on-a-card")
         b.server.owner.boards.value.cards[1].value.agent = agent("the-users")
         b.server.owner.boards.value.cards[1].value.hands_off = .Some(true)
@@ -410,6 +412,13 @@ test "an agent has only the chats of coordinators and of agents on cards that ar
                 let is_read: bool = Shared.with_mutex(asked) { mut all => all.len() } == before + 1
                 std.test.assert_eq("$thread ${program == .App}", is_read, by_agent || program == .App)
                 std.test.assert_eq("$thread is told", said.contains(NO_CHAT), !is_read)
+                if !is_read || thread == "" { continue }
+                // What was read reaches whoever asked, and nobody waits any more.
+                let page: data.ChatPage = data.ChatPage { items: [data.ChatItem { body: .Words, by: .Agent, id: "m", text: "Dug" }], thread: data.Thread { id: text_id(thread), runtime: .T3, status: .Idle, title: "Beds" } }
+                let .Read(read) = what else { assert false; return }
+                b.server.has_read(mut b.hub, read, Needed {}, .Ok(.Chat(page.clone())))
+                let filled: Option<data.Filled> = if thread == "captain" { .Some(data.Filled { tokens: 90, limit: 100, exact: true }) } else { .None }
+                assert std.json.decode<Says>(heard_now(guest))?.reply == .Page(.Chat(data.ChatPage { filled, ..page })) && b.server.reading.is_empty()
             }
         }
     }
