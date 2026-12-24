@@ -75,18 +75,25 @@ priv fn draw_built(mut v: ui.View<In>, s: Screen, row: data.MissionRow, one: dat
         }
         if s.is_tight(t) { v.text_box("title", one.stage.title, .Fill, .Hug, t.words(mut v, .Body, .Text)) }
         let pull = s.pull_of(one)
-        if pull is .Some(_) || has_proof(one.stage) || one.stands is .PrOpen | .Merged { v.row("shown", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
-            if pull is .Some(pull) { kit.button(mut v, "pull", "#${pull.number} ↗", kit.ButtonLook { kind: .Bare, tip: "Open PR #${pull.number}: ${pull.title}" }, t, .Wish(.Web(pull.url.clone()))) }
-            if !has_proof(one.stage) { v.text("none", "no proof", t.words(mut v, .Micro, .RedText)); return }
+        if pull is .Some(_) || has_proof(one.stage) || one.stands is .PrOpen | .Merged {
             let diff = proof_diff(one)
-            let from = v.scope_id().child("proof").child("press")
-            let (icon, says, tone): (str, str, kit.Tone) = if diff == "" { ("checkmark", "proof", .Green) } else { ("exclamationmark.triangle.fill", "Proof stale · $diff", .Amber) }
-            let look = if diff == "" { ui.Style {} } else { ui.Style { bg: .Some(t.laid(t.shade(tone), 0.12)), border_w: 1.0, border: .Some(t.laid(t.shade(tone), 0.42)) } }
-            pressed(mut v, "proof", if diff == "" { "${one.tag} proof" } else { "${one.tag} proof stale, $diff" }, "", 0u8, .Hug, look, t, .Peek { what: .Proof(one.stage.id), from }) { mut v =>
-                kit.symbol(mut v, "icon", icon, t.icon(.Micro), t.written(t.shade(tone)))
-                v.text("words", says, v.style(ui.Style { font: t.font(.Micro), color: .Some(t.written(t.shade(tone))) }))
+            let (icon, says, tone): (str, str, kit.Tone) = if !has_proof(one.stage) { ("", "no proof", .Red) } else if diff == "" { ("checkmark", "proof", .Green) } else { ("exclamationmark.triangle.fill", "Proof stale · $diff", .Amber) }
+            let number = if pull is .Some(pull) { "#${pull.number} ↗" } else { "" }
+            let widths: Vec<f32> = if number == "" { [] } else { [kit.button_width(mut v, number, t)] }
+            widths.push(v.measure_text(says, t.font(.Micro)) + (if icon == "" { 0.0 } else { t.icon(.Micro) * 1.2 + 17.0 }))
+            // What was pushed since may be longer than a line.
+            let long = s.wide > 0.0 && widths[widths.len() - 1] > s.inside()
+            kit.flow(mut v, "shown", s.inside(), 6.0, widths) { mut v, i =>
+                if i == 0 && pull is .Some(pull) { kit.button(mut v, "pull", number, kit.ButtonLook { kind: .Bare, tip: "Open PR #${pull.number}: ${pull.title}" }, t, .Wish(.Web(pull.url.clone()))); return }
+                if icon == "" { v.text("none", says, t.words(mut v, .Micro, .RedText)); return }
+                let from = v.scope_id().child("proof").child("press")
+                let look = if diff == "" { ui.Style {} } else { ui.Style { bg: .Some(t.laid(t.shade(tone), 0.12)), border_w: 1.0, border: .Some(t.laid(t.shade(tone), 0.42)) } }
+                pressed(mut v, "proof", if diff == "" { "${one.tag} proof" } else { "${one.tag} proof stale, $diff" }, "", 0u8, if long { .Fill } else { .Hug }, look, t, .Peek { what: .Proof(one.stage.id), from }) { mut v =>
+                    kit.symbol(mut v, "icon", icon, t.icon(.Micro), t.written(t.shade(tone)))
+                    v.text_box("words", says, if long { .Fill } else { .Hug }, .Hug, v.style(ui.Style { font: t.font(.Micro), color: .Some(t.written(t.shade(tone))) }))
+                }
             }
-        } }
+        }
         draw_needs(mut v, row, one, s.inside(), t)
     }
 }
@@ -148,7 +155,7 @@ priv fn draw_amendment(mut v: ui.View<In>, s: Screen, id: base.Id<base.of.Missio
     boxed(mut v, "amendment-${one.seq}", "Amendment ${one.seq}, $is: ${one.summary}", .Some(tone), t) { mut v =>
         let (name, n) = ("AMENDMENT #${one.seq}", one.affected_stages.len())
         let widths: Vec<f32> = [v.measure_text(name, t.font_in(.Mono, ui.FACE_SEMIBOLD)) + 1.0]
-        for tag in one.affected_stages { widths.push(v.measure_text(tag, t.font(.Mono)) + 13.0) }
+        for tag in one.affected_stages { widths.push(kit.badge_width(mut v, tag, t, .Mono)) }
         widths.push(kit.badge_width(mut v, is, t))
         kit.flow(mut v, "heading", s.inside() - 18.0, 5.0, widths, { mut v, i =>
             if i == 0 { v.text("name", name, t.strong(mut v, .Mono, .Text)) } else if i > n { tag(mut v, "is", is, tone, t) } else { code(mut v, "stage-${i - 1}", one.affected_stages[i - 1], "", t) }
