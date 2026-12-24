@@ -58,11 +58,11 @@ test "of two moves only the last goes to Linear, and none once a sync has the is
     }
 }
 
-test "when an issue can't follow, the card stays, the user reads why, and it isn't sent again" {
+test "when an issue can't follow, the card stays, the log alone says why, and it isn't sent again" {
     let limit: str = "It didn't work."
     let not: str = "ENG-5 didn't move with its card. "
     let perhaps: str = "Nobody knows whether ENG-5 moved with its card in Linear. It may have happened all the same, so look before you try again."
-    // What fails and how, how many it asked, and what the user reads.
+    // What fails and how, how many it asked, and what the log says.
     let cases: Vec<(str, outside.Fault, u64, str)> = [
         ("linear.issues", .NotReady, 1, "$not$limit"), ("linear.issues", .TimedOut, 1, "$not$limit"), ("linear.names", .Unreadable, 2, "$not$limit"), ("linear.names", .Refused, 2, "$not$limit")
         ("linear.save", .Refused, 3, "$not$limit"), ("linear.save", .NotReady, 3, "$not$limit"), ("linear.save", .Unreachable, 3, "$not$limit"), ("linear.save", .Busy { until: .None }, 3, "$not$limit")
@@ -76,6 +76,7 @@ test "when an issue can't follow, the card stays, the user reads why, and it isn
         // No command to the boards, so nothing moves the card back.
         assert came.told.is_empty() && may_have_happened(came.failed[0].1) == (words == perhaps)
     }
+    assert !is_for_health(follows(.Done, "Done").command) && is_for_health(.Card(.Delete { card: FIRST }))
     // Gone from Linear, and a team without a state for it.
     let gone: outside.Known = at_state("todo")
     gone.issues = []
