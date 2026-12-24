@@ -34,7 +34,7 @@ fn Rig.web(r: Rig) -> str { std.text.join([if shell.App.page_html(r.a, Win.Main,
 /// The questions that wait for the engine, which gets them now.
 priv fn Rig.questions(mut r: Rig) -> Vec<(u64, data.Read)> {
     let out: Vec<(u64, data.Read)> = []
-    for one in std.mem.replace(mut r.a.window.orders, []) { if one is .Fresh { n, read } { out.push((n, read.clone())) } }
+    for one in std.mem.replace(mut r.a.window.orders, []) { if one is .Fresh { n, read } && !(read is .Theme { .. }) { out.push((n, read.clone())) } }
     out
 }
 /// What the page is told.

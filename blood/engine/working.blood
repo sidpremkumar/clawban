@@ -141,7 +141,7 @@ pub layer InJobs(todo: Shared<std.sync.Mutex<Todo>>, rings: std.sync.Channel<boo
 }
 
 /// Does all of it until `Works.close`, on threads of its own.
-pub fn work_off(homes: Homes, count: u64 = WORKERS) needs { Reach, outside.Grafana, outside.Others, Posts, SettingUp, Jobs, std.tasks.Tasks } {
+pub fn work_off(homes: Homes, count: u64 = WORKERS) needs { Reach, outside.Grafana, outside.Others, Looks, Posts, SettingUp, Jobs, std.tasks.Tasks } {
     if count == 1 { return work(homes) }
     scope {
         let one = fork { work(homes) }
@@ -150,7 +150,7 @@ pub fn work_off(homes: Homes, count: u64 = WORKERS) needs { Reach, outside.Grafa
     }
 }
 
-priv fn work(homes: Homes) needs { Reach, outside.Grafana, outside.Others, Posts, SettingUp, Jobs } {
+priv fn work(homes: Homes) needs { Reach, outside.Grafana, outside.Others, Looks, Posts, SettingUp, Jobs } {
     loop {
         let .Some(job) = Jobs.next() else { return }
         do_job(job.work, homes)
@@ -158,7 +158,7 @@ priv fn work(homes: Homes) needs { Reach, outside.Grafana, outside.Others, Posts
     }
 }
 
-priv fn do_job(work: Work, homes: Homes) needs { Reach, outside.Grafana, outside.Others, Posts, SettingUp } {
+priv fn do_job(work: Work, homes: Homes) needs { Reach, outside.Grafana, outside.Others, Looks, Posts, SettingUp } {
     match work {
         // An engine that is gone needs no word of it.
         .Errands(errands) => {
