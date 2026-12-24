@@ -518,10 +518,15 @@ pub fn count_waiting(rows: [BridgeRow], at: base.Moment) -> u64 { [true for row 
     pub as_admin: bool = false
     /// The branch it goes into.
     pub base: str = "", pub changed: u32 = 0, pub checks: Vec<PullCheck> = []
+    /// Not all of its checks are among `checks`, so nobody can count them.
+    pub checks_cut: bool = false
     /// The oldest first; those on a line are in the order of their threads.
     pub comments: Vec<PullComment> = [], pub files: Vec<PullFile> = []
     /// There are more files than were read.
-    pub is_cut: bool = false, pub merge: MergeState = .Unknown, pub pull: Pull, pub reviewers: Vec<Reviewer> = []
+    pub is_cut: bool = false
+    /// What isn't here though GitHub has it, a line each.
+    pub lacks: Vec<str> = []
+    pub merge: MergeState = .Unknown, pub pull: Pull, pub reviewers: Vec<Reviewer> = []
     /// The whole description. The addresses of its pictures open them without a sign-in, so nobody saves or logs it.
     pub text: str = ""
 }

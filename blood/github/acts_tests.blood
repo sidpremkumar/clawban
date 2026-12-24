@@ -25,6 +25,8 @@ priv fn every_act() -> Vec<(data.PullAct, str, str)> {
         (.Reviewers { add: ["ann", "bo"], remove: [] }, "${POSTED}pulls/4/requested_reviewers --input -", r#"{"reviewers":["ann","bo"]}"#)
         (.Reviewers { add: [], remove: ["bo"] }, "api -X DELETE repos/acme/trailhead/pulls/4/requested_reviewers --input -", r#"{"reviewers":["bo"]}"#)
         (.Labels { add: ["a b", "c"], remove: ["d"] }, "pr edit $PULL --add-label a b,c --remove-label d", "")
+        // `gh` splits them at commas, and a name can have one, or a quotation mark.
+        (.Labels { add: ["a, b", "c"], remove: ["say \"no\"", "d"] }, "pr edit $PULL --add-label \"a, b\",c --remove-label \"say \"\"no\"\"\",d", "")
         (.RerunFailed { check: "https://github.com/Acme/Trailhead/actions/runs/77/job/456" }, "run rerun 77 --failed --repo Acme/Trailhead", "")
         (.Merge { head: HEAD, method: .Squash, as_admin: false }, "pr merge $PULL --squash --match-head-commit $HEAD", "")
         (.Merge { head: HEAD, method: .Merge, as_admin: false }, "pr merge $PULL --merge --match-head-commit $HEAD", "")

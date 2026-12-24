@@ -73,7 +73,7 @@ priv fn draw_head(mut v: ui.View<PageIn>, s: PullScreen, page: data.PullPage, t:
             if p.updated_at is .Some(at) { v.text("updated", "updated ${long_ago(at, s.now)}", t.words(mut v, .Meta, .TextFaint)) }
         }
         v.row("strip", ui.Box { align: .Center, gap: 8.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-            let words = "${checks_line(page.checks)} · ${reviewers_line(page.reviewers)}"
+            let words = "${checks_line(page)} · ${reviewers_line(page.reviewers)}"
             kit.button(mut v, "fold", words, kit.ButtonLook { kind: .Bare, icon: if s.open { "chevron.down" } else { "chevron.right" }, tip: "The checks, the reviewers and the labels" }, t, .Fold)
             v.describe(if s.open { ui.EXPANDED } else { 0u8 }, "")
             if !s.open { screens.pulls.draw_labels(mut v, p.labels, 3, t) }
@@ -89,6 +89,7 @@ priv fn draw_head(mut v: ui.View<PageIn>, s: PullScreen, page: data.PullPage, t:
         for (key, is_shown) in [(REVIEW, s.acts.is_open), (LINE, s.acts.lines.is_some()), (MERGE, s.acts.merging.is_some())] { if !is_shown && s.acts.note(key).0 != "" { v.row("came-$key", ui.Box {}) { mut v => draw_came(mut v, s.acts.note(key), t) } } }
         let tabs = tabs_of(page)
         kit.segmented(mut v, "tabs", "What to show", tabs, if s.tab is .Talk { 0 } else { 1 }, t, { pick => PageIn.Tab { ix: pick.ix, focus: pick.focus } }, std.num.max(s.width - 2.0 * AROUND, 200.0))
+        for i in 0..page.lacks.len() { v.row_at("lacks", i, ui.Box {}) { mut v => v.text_box("words", page.lacks[i], .Fill, .Hug, t.words(mut v, .Meta, .AmberText)) } }
         if s.why != "" { v.text_box("why", s.why, .Fill, .Hug, t.words(mut v, .Meta, .AmberText)) }
     }
 }
@@ -107,13 +108,13 @@ fn long_ago(at: base.Moment, now: base.Moment) -> str {
 }
 
 /// "2 failed, 1 running, 5 passed"
-fn checks_line(all: Vec<data.PullCheck>) -> str {
+fn checks_line(page: data.PullPage) -> str {
     let some: Vec<str> = []
     for (end, word) in [(data.CheckEnd.Failed, "failed"), (.Pending, "running"), (.Passed, "passed")] {
-        let n = all.count { one => one.end == end }
+        let n = page.checks.count { one => one.end == end }
         if n > 0 { some.push("$n $word") }
     }
-    if all.is_empty() { "No checks" } else if some.is_empty() { "Checks skipped" } else { "Checks: ${std.text.join(some, ", ")}" }
+    if !knows_checks(page) { if some.is_empty() { "Checks not known" } else { "Checks: ${std.text.join(some, ", ")}, and more" } } else if page.checks.is_empty() { "No checks" } else if some.is_empty() { "Checks skipped" } else { "Checks: ${std.text.join(some, ", ")}" }
 }
 
 /// "1 of 3 approved"
@@ -138,7 +139,7 @@ priv fn draw_reviewers(mut v: ui.View<PageIn>, s: PullScreen, page: data.PullPag
             draw_asked(mut v, s, one, t)
         } }
         draw_people(mut v, s, t)
-        if page.checks.is_empty() { v.text("none", "No CI checks reported yet.", t.words(mut v, .Meta, .TextFaint)) }
+        if page.checks.is_empty() { v.text("none", if knows_checks(page) { "No CI checks reported yet." } else { "GitHub didn't say how the checks stand." }, t.words(mut v, .Meta, .TextFaint)) }
     }
 }
 

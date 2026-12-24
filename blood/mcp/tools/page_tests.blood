@@ -48,6 +48,7 @@ test "a pull request says what GitHub said of it last" {
     assert bad.contains(">#31 · checks failing · approved<") && bad.contains("class=\"pr bad\"")
     assert pull_link(pull, .None).contains(">#31<") && pull_link(a_pull(31, .Some(.Merged)).value, .None).contains(">#31 · merged<")
     assert pull_link(pull, .Some(data.Pull { checks: .Pending, draft: true, review: .ChangesRequested, ..known.clone() })).contains(">#31 · draft · checks running · changes requested<")
+    assert pull_link(pull, .Some(data.Pull { checks: .Unknown, ..known.clone() })).contains(">#31 · checks not known · approved<")
     assert pull_link(pull, .Some(data.Pull { state: .Closed, ..known.clone() })).contains("class=\"pr\"")
     let w: World = world()
     w.agent(0, data.Agent { pull_requests: [a_pull(number, .Some(.Open)) for number in 31..37u64], ..an_agent(.Completed) })

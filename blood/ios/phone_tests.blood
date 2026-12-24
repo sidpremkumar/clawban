@@ -195,7 +195,7 @@ test "the chat on screen is the one that gets the words, and without a mate, or 
 }
 
 test "a pull request says only what is known of its checks" {
-    for (checks, want) in [(data.PrChecks.Passing, "checks pass, "), (.Failing, "checks failing, "), (.Pending, "checks running, "), (.None, "")] {
+    for (checks, want) in [(data.PrChecks.Passing, "checks pass, "), (.Failing, "checks failing, "), (.Pending, "checks running, "), (.Unknown, "checks not known, "), (.None, "")] {
         let r = rig(.Board, 208)
         let .Some((b, i)) = r.made.find(ios.made_up.card_id(208)) else { assert false; return }
         r.made.boards[b].cards[i].pulls[0].checks = checks

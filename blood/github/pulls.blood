@@ -36,7 +36,7 @@ fn read_named(held: Shared<std.sync.Mutex<Held>>, urls: Vec<str>, fields: str, p
             .Ok(answer) => {
                 for i in 0..batch.len() {
                     let .Some(node) = pull_in(answer.data, "p$i") else { continue }
-                    if pull_of(node, .Some(batch[i].0.clone())) is .Some(pull) { found.pulls.push(pull) }
+                    if pull_of(node, .Some(batch[i].0.clone()), answer.hides_checks) is .Some(pull) { found.pulls.push(pull) }
                 }
                 if answer.refused is .Some(why) { if why.fault != .NotFound { found.why = .Some(why) } }
             }
@@ -83,7 +83,7 @@ fn read_branches(held: Shared<std.sync.Mutex<Held>>, folder: str, branches: Vec<
                         if main.is_empty() || batch[i] == main { continue }
                         for node in nodes(all, "p$i") {
                             let is_ours: bool = if node.get_view("isCrossRepository") is .Some(word) { word.as_bool() == .Some(false) } else { false }
-                            if is_ours && pull_of(node, .None) is .Some(pull) { found.pulls.push(pull) }
+                            if is_ours && pull_of(node, .None, answer.hides_checks) is .Some(pull) { found.pulls.push(pull) }
                         }
                     }
                 }
@@ -119,7 +119,7 @@ priv fn search(held: Shared<std.sync.Mutex<Held>>, query: str, pages: u64) -> Fo
         }
         let answer = got?
         // An issue comes back empty.
-        for node in nodes(answer.data, "search") { if pull_of(node, .None) is .Some(pull) { found.pulls.push(pull) } }
+        for node in nodes(answer.data, "search") { if pull_of(node, .None, answer.hides_checks) is .Some(pull) { found.pulls.push(pull) } }
         if answer.refused is .Some(why) { found.why = .Some(why) }
         let .Some(all) = answer.data.get_view("search") else { break }
         let .Some(page) = all.get_view("pageInfo") else { break }
@@ -165,8 +165,8 @@ priv fn read_titled(held: Shared<std.sync.Mutex<Held>>, slug: str) -> Vec<data.P
     fail why ?? not_there()
 }
 
-/// `.None` without a number or an address. A word GitHub has added since reads as "none" or "unknown", so that it doesn't lose the rest.
-fn pull_of(node: std.json.Value, asked: Option<str>) -> Option<data.Pull> {
+/// `.None` without a number or an address. A word GitHub has added since reads as none or unknown, so that it doesn't lose the rest.
+fn pull_of(node: std.json.Value, asked: Option<str>, hides_checks: bool = false) -> Option<data.Pull> {
     let threads: Map<str, u32> = Map.new()
     for thread in nodes(node, "reviewThreads") {
         if is_true(thread, "isResolved") { continue }
@@ -180,7 +180,7 @@ fn pull_of(node: std.json.Value, asked: Option<str>) -> Option<data.Pull> {
     let place: Option<u32> = if node.get_view("mergeQueueEntry") is .Some(entry) { small_in(entry, "position") } else { .None }
     let review: Option<str> = if node.get_view("viewerLatestReview") is .Some(last) { json.text_in(last, "state") } else { .None }
     .Some(data.Pull {
-        added: small_in(node, "additions"), auto_merge: has(node, "autoMergeRequest"), branch: json.text_in(node, "headRefName"), checks: checks_of(node)
+        added: small_in(node, "additions"), auto_merge: has(node, "autoMergeRequest"), branch: json.text_in(node, "headRefName"), checks: checks_of(node, hides_checks)
         conflicts: match json.text_in(node, "mergeable") ?? "" { "CONFLICTING" => .Some(true), "MERGEABLE" => .Some(false), _ => .None }
         created_at: time_in(node, "createdAt"), draft: is_true(node, "isDraft"), head: json.filled(node, "headRefOid"), labels: labels_of(nodes(node, "labels"))
         merged_at: time_in(node, "mergedAt"), number: json.number_in(node, "number")?
@@ -196,10 +196,10 @@ fn pull_of(node: std.json.Value, asked: Option<str>) -> Option<data.Pull> {
     })
 }
 
-/// The checks of its last commit, folded into one.
-priv fn checks_of(node: std.json.Value) -> data.PrChecks {
-    let .Some(rollup) = rollup(node) else { return .None }
-    match json.text_in(rollup, "state") ?? "" { "SUCCESS" => .Passing, "FAILURE" | "ERROR" => .Failing, "PENDING" | "EXPECTED" => .Pending, _ => .None }
+/// The checks of its last commit, folded into one by GitHub, however many there are.
+priv fn checks_of(node: std.json.Value, hides_checks: bool) -> data.PrChecks {
+    let .Some(rollup) = rollup(node) else { return if hides_checks { .Unknown } else { .None } }
+    match json.text_in(rollup, "state") ?? "" { "SUCCESS" => .Passing, "FAILURE" | "ERROR" => .Failing, "PENDING" | "EXPECTED" => .Pending, _ => .Unknown }
 }
 
 fn rollup(node: std.json.Value) -> Option<std.json.Value> {

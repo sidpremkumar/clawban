@@ -74,7 +74,7 @@ test "links and remotes are read, and none that could break a question" {
 test "every word GitHub has for a pull request is read, and one it adds later loses nothing" {
     let bare = one("")
     assert bare.title == "T1" && bare.state is .Open && bare.checks is .None && bare.review is .None && bare.conflicts.is_none() && !bare.draft && !bare.queued && !bare.auto_merge && bare.head.is_none() && bare.text.is_none() && bare.labels.is_empty()
-    for (word, checks) in [("SUCCESS", data.PrChecks.Passing), ("FAILURE", .Failing), ("ERROR", .Failing), ("PENDING", .Pending), ("EXPECTED", .Pending), ("SOMETHING_NEW", .None)] {
+    for (word, checks) in [("SUCCESS", data.PrChecks.Passing), ("FAILURE", .Failing), ("ERROR", .Failing), ("PENDING", .Pending), ("EXPECTED", .Pending), ("SOMETHING_NEW", .Unknown)] {
         assert one("\"commits\":{\"nodes\":[{\"commit\":{\"statusCheckRollup\":{\"state\":\"$word\"}}}]}").checks == checks
     }
     assert one(r#""commits":{"nodes":[{"commit":{"statusCheckRollup":null}}]}"#).checks is .None
@@ -320,6 +320,38 @@ const DETAIL: str = r#"{"data":{"repository":{"pullRequest":{"number":9,"title":
 {"name":"build","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://github.com/o/r/actions/runs/1/job/2","startedAt":"2026-12-18T10:00:00Z","completedAt":"2026-12-18T10:01:05Z","isRequired":true},
 {"name":"lint","status":"IN_PROGRESS","conclusion":null},{"name":"docs","status":"COMPLETED","conclusion":"SKIPPED"},{"context":"wip","state":"FAILURE","targetUrl":"https://bk","description":"A status"},{"context":"rounds","state":"SUCCESS"}]}}}}]}}}}}"#
 const FILES_OF_IT: str = r#"[{"filename":"a/b.swift","status":"modified","additions":3,"deletions":1,"patch":"@@ -1 +1 @@\n-a\n+b"},{"filename":"img.png","status":"added"},{"filename":"new/name.txt","previous_filename":"old.txt","status":"renamed"}]"#
+
+test "of a long conversation the newest is read, and a page says what it lacks" {
+    for part in [" comments(last:100){", "\nreviews(last:100){", "\nreviewThreads(last:100){", "contexts(first:100){totalCount "] { std.test.assert_eq(part, PAGE.contains(part), true) }
+    let long = DETAIL.replace("\"comments\":{\"totalCount\":1,", "\"comments\":{\"totalCount\":140,").replace("\"contexts\":{", "\"contexts\":{\"totalCount\":150,")
+    // What GitHub refuses it says in words of others.
+    let no = ",\"errors\":[{\"type\":\"FORBIDDEN\",\"path\":[\"repository\",\"pullRequest\",\"commits\",\"nodes\",0,\"commit\",\"statusCheckRollup\"],\"message\":\"No\\n\\u202e access. ${"x".repeat(400)}\"}]}"
+    let hidden = "${DETAIL[..DETAIL.find("\"statusCheckRollup\"")?].clone()}\"statusCheckRollup\":null}}]}}}}$no"
+    let nobody = ",\"errors\":[{\"type\":\"NOT_FOUND\",\"path\":[\"repository\",\"pullRequest\",\"reviewRequests\"],\"message\":\"No team\"}]}"
+    let d = Desk.new([ok(long), ok(FILES_OF_IT), bad("gh: No access.", hidden), ok(FILES_OF_IT), bad("gh: No team", "${DETAIL[..DETAIL.len() - 1].clone()}$nobody"), ok(FILES_OF_IT)])
+    defer Desk.close(move d)
+    provide { Desks, Hub(d.wire), Gh(d.held) } {
+        let page = outside.GitHub.open("o/r#9")?
+        std.test.assert_eq("long", page.lacks, ["Only the newest 1 of 140 comments are here.", "Only the first 5 of 150 checks are here."])
+        assert page.checks_cut && page.pull.checks is .Failing
+        let kept = outside.GitHub.open("o/r#9")?
+        assert kept.lacks.len() == 1 && kept.lacks[0].starts_with("GitHub kept something back: No access. xxx") && kept.lacks[0].ends_with("x…") && kept.lacks[0].len() < 240
+        assert kept.checks_cut && kept.checks.is_empty() && kept.pull.checks is .Unknown
+        let whole = outside.GitHub.open("o/r#9")?
+        assert whole.lacks.is_empty() && !whole.checks_cut && whole.pull.checks is .Failing
+    }
+}
+
+/// One pull request of which GitHub keeps this part back.
+priv fn keeps_back(place: str) -> str { "{\"data\":{\"p0\":{\"pullRequest\":${node(1)}}},\"errors\":[{\"type\":\"FORBIDDEN\",\"path\":[\"p0\",\"pullRequest\",\"$place\"],\"message\":\"No access.\"}]}" }
+
+test "checks that GitHub keeps back aren't taken for none" {
+    let d = Desk.new([bad("gh: No access.", keeps_back("commits")), bad("gh: No access.", keeps_back("labels"))])
+    defer Desk.close(move d)
+    provide { Desks, Hub(d.wire), Gh(d.held) } {
+        assert outside.GitHub.look([link(1)])?[0].checks is .Unknown && outside.GitHub.look([link(1)])?[0].checks is .None
+    }
+}
 
 test "a page has all a reviewer reads" {
     let d = Desk.new([ok(DETAIL), ok(FILES_OF_IT)])

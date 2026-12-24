@@ -44,7 +44,7 @@ priv fn pull_link(pull: data.PullRequest, known: Option<data.Pull>) -> str {
     let state: Option<data.PrState> = if known is .Some(it) { .Some(it.state) } else { pull.state }
     if state == .Some(.Merged) { parts.push("merged") } else if state == .Some(.Closed) { parts.push("closed") } else if known is .Some(it) {
         if it.draft { parts.push("draft") }
-        match it.checks { .Passing => parts.push("checks passing"), .Failing => parts.push("checks failing"), .Pending => parts.push("checks running"), .None => {} }
+        match it.checks { .Passing => parts.push("checks passing"), .Failing => parts.push("checks failing"), .Pending => parts.push("checks running"), .Unknown => parts.push("checks not known"), .None => {} }
         match it.review { .Approved => parts.push("approved"), .ChangesRequested => parts.push("changes requested"), _ => {} }
         if it.checks == .Failing || it.review == .ChangesRequested { class = "pr bad" }
     }

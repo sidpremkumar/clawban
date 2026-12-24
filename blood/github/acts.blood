@@ -96,13 +96,16 @@ priv fn merge(held: Shared<std.sync.Mutex<Held>>, id: PullId, head: str, method:
     }
 }
 
+/// `gh` reads a list of names as a line of CSV.
+priv fn one_name(name: str) -> str { if name.contains(",") || name.contains("\"") { "\"${name.replace("\"", "\"\"")}\"" } else { name.clone() } }
+
 /// Labels the repository doesn't have fail as `NotFound`, quoted one per line. For a pull request that isn't there nothing is quoted.
 priv fn label(held: Shared<std.sync.Mutex<Held>>, id: PullId, add: Vec<str>, remove: Vec<str>) needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
     let args: Vec<str> = ["pr", "edit", id.url()]
     for (flag, names) in [("--add-label", add.clone()), ("--remove-label", remove.clone())] {
         if !names.is_empty() {
             args.push(flag.clone())
-            args.push(std.text.join(names, ","))
+            args.push(std.text.join([one_name(name) for name in names], ","))
         }
     }
     if args.len() == 3 { return }

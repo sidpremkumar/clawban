@@ -35,7 +35,7 @@ fn Watcher.tell_watched(mut w: Watcher, boards: data.Workspace, now: base.Moment
                 let seen: data.PrSeen = pull.stands()
                 let last: Option<data.PrSeen> = if watch.last_reported is .Some(told) { .Some(told.value) } else { .None }
                 // Nobody hears of it now: its card is the user's own, or a message about it is still on its way.
-                if last == .Some(seen) || boards.is_left_alone(watch) || boards.is_on_its_way(board.id, seat, watch.url) { continue }
+                if last == .Some(seen.noted(last)) || boards.is_left_alone(watch) || boards.is_on_its_way(board.id, seat, watch.url) { continue }
                 if w.offered.get_view(key) is .Some(offer) && offer.seen == seen {
                     let Some(again) = offer.again else { continue }
                     if again.ms > now.ms {
