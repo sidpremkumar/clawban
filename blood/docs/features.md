@@ -107,7 +107,7 @@ line here is open**, that is until every line says "merged".
 | The captain's panel comes back as it was left, and what closes or covers it | 8 | 3b | being built | 150 / – |
 | `--demo`: made-up boards in a folder of their own, never in the folder of the installed app | 8 | 6a, with the program | not begun | 136 / – |
 | The sheet for a new card, the board's counts with their popovers, and the filter by mission, also when the Missions screen asks for one mission's cards | 8 | 6a | merged | 265 / 85 |
-| The question before a board is completed, with what will be settled and what is skipped | 8 | 6g | in PR #718 | 75 / 30 |
+| The question before a board is completed, with what will be settled and what is skipped | 8 | 6g | in PR #719 | 75 / 30 |
 | Where a link opens, as the settings `links` say: Linear's tickets, pull requests and agents, in the browser or in an app | 8 | 6g | not begun | – |
 | Pull requests: their pages and lists | 8 | 6d | being built | 3,000 / 889 |
 | Quick add from the menu bar, with the board picked in it | 8 | 6e | merged | 234 / 152 |
