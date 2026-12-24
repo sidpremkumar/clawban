@@ -135,14 +135,10 @@ fn has_failed(row: data.BridgeRow) -> bool { row.what is .Card { row: card, .. }
 /// What sort of thing waits: "D2 · Offline mode", "Continue Wave 2".
 fn Bridge.sort_of(s: Bridge, row: data.BridgeRow) -> str {
     match row.what {
-        .Card { row: card, .. } => match card.needs {
-            .Some(.Answer) => card.says.clone() ?? "Agent waiting"
-            .Some(.Failed) => card.says.clone() ?? "Agent failed"
-            _ => "Agent finished, your turn"
-        }
+        .Card { row: card, .. } => card.waits_for()
         .Inbox(item) => match item.kind { .Decision => "Decision", .Action => "Action", .Fyi => "FYI" }
         .Question { mission, title, .. } => if s.mission_of(mission) is .Some(one) { "D${one.mission.next_decision_number()} · $title" } else { "Decision · $title" }
-        .Continue { wave, stages, .. } => if stages.len() == 1 { "Continue ${stages[0]}" } else { "Continue Wave $wave" }
+        .Continue { wave, stages, .. } => data.continues(wave, stages)
     }
 }
 

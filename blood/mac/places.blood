@@ -68,7 +68,7 @@ fn Window.arrive(mut w: Window) -> Option<kit.Toast> {
             says = .Some(kit.Toast { mood: .Info, title: "That is gone.", key: "link" })
         }
     }
-    if !(w.side.on is .Nothing) { w.been.visit(w.side.on) }
+    if w.stands() is .Some(place) { w.been.visit(place) }
     w.side.can_back = w.been.can_back()
     w.side.can_forward = w.been.can_forward()
     says
@@ -80,6 +80,6 @@ fn Window.has(w: Window, id: base.Id<base.of.Board>) -> bool { w.boards.boards.v
 fn Window.step(mut w: Window, back: bool) {
     w.heads(.None)
     let boards = w.boards.boards.clone()
-    let to = w.been.step(back, { on => if on is .Board(id) && !boards.view_of().any({ b => b.id == id }) { .None } else { .Some(on) } })
-    if to is .Some(on) { w.side.on = on }
+    let to = w.been.step(back, { place => if place.on is .Board(id) && !boards.view_of().any({ b => b.id == id }) { .None } else { .Some(place) } })
+    if to is .Some(place) { w.returns(place) }
 }
