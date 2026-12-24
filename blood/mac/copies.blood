@@ -71,12 +71,7 @@ priv fn remove(all: Option<files.Folder>, names: [str]) needs { std.sys.Fs } {
     for name in names {
         // An attached file's.
         if name.contains("/") { continue }
-        let _ = (try {
-            let own = files.Folder.open(folder.path_of(name)?)?.unlinked()?
-            own.remove(data.PICTURE_FILE)?
-            own.remove(engine.UNSENT)?
-            folder.remove(name)?
-        }).is_ok()
+        drop_file(folder, name, data.PICTURE_FILE)
     }
 }
 

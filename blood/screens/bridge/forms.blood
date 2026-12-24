@@ -13,10 +13,10 @@ fn Bridge.asked(s: Bridge, row: data.BridgeRow) -> Option<screens.sent.Ask> {
 
 /// Forgets what was typed for a question that doesn't wait any more, and a secret once another item is picked.
 fn Bridge.forget(mut s: Bridge) {
-    if !s.has_rows { return s.sent.keep(s.picked, { _, _ => true }) }
-    let (waits, unread): (Vec<(str, str)>, Vec<str>) = ([], [])
-    for row in s.rows { if s.asked(row) is .Some(ask) { waits.push((key_of(row), ask.id)) } else if s.is_unread(row) { unread.push(key_of(row)) } }
-    s.sent.keep(s.picked, { key, ask => unread.contains(key) || waits.view_of().any({ w => w.0 == key && w.1 == ask }) })
+    if !s.has_rows { return s.sent.keep(s.picked, { _, _, _ => true }) }
+    let (waits, unread): (Vec<(str, str, bool)>, Vec<str>) = ([], [])
+    for row in s.rows { if s.asked(row) is .Some(ask) { waits.push((key_of(row), ask.id, ask.kind == .Secret)) } else if s.is_unread(row) { unread.push(key_of(row)) } }
+    s.sent.keep(s.picked, { key, ask, secret => unread.contains(key) || waits.view_of().any({ w => w.0 == key && w.1 == ask && w.2 == secret }) })
 }
 
 /// Its agent waits, but what it asks isn't here yet.

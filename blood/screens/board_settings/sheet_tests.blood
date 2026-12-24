@@ -521,3 +521,66 @@ test "every control has a name and is reached with Tab" {
     let more = rex.tabs(80)
     for name in ["Hand cards", "Repository", "Give each agent", "Base branch", "Create worktrees with Clove", "Run the repository's Clove", "Remove clean worktrees", "Move cards", "Move to In Review", "Settle Rex", "Captain command line", "Card agents command line", "Review pull requests", "Remove Doing", "Delete Board", "Save"] { assert more.contains(name) }
 }
+
+/// Another form, a day later, with what this one keeps.
+priv fn Rig.falls(r: Rig) -> Rig {
+    let t = kit.Theme.new(.Dark)
+    let s = Screen.new_board(ui.key("window").child("form"), 10, data.Settings {}, "2026-03-15", t)
+    s.linear(true)
+    if r.a.s.unsent() is .Some(kept) { s.bring_back(std.json.decode<Unsent>(std.json.encode(kept)) ?? kept) }
+    rig_of(move s, t, chores())
+}
+
+test "a form that fell with the app is the same again and makes the same board" {
+    let r = rig_new(data.Settings {})
+    assert r.a.s.unsent() is .None
+    r.a.s.linear(true)
+    r.a.s.draft.name.set("Lighthouse")
+    r.a.s.draft.symbol = SYMBOLS[3].clone()
+    r.a.s.draft.is_review = true
+    r.a.s.draft.remove(1)
+    r.a.s.draft.columns[0].name.set("Paint")
+    r.a.s.draft.columns[1].hidden = true
+    r.a.s.draft.columns[1].colour = .Some("#ff0000")
+    r.tell(.Typed { heard: .Text { edit: 100_000, text: "Oldest first.", links: [], from: 13, to: 13, height: 20.0 } })
+    let next = r.falls()
+    r.a.s.save()
+    next.a.s.save()
+    let made = r.outs()
+    assert made.contains("Lighthouse") && made.contains("Oldest first.") && next.outs() == made
+}
+
+test "a team that was picked is asked about again, and a day that wasn't changed is the new one" {
+    let r = rig_new(data.Settings {})
+    r.press("Linear")
+    r.a.s.linear(true)
+    r.a.s.heard(.LinearTeams, .Ok([data.Named { id: "t1", name: "Boats" }]))
+    r.settle()
+    r.press("Team")
+    r.press("Boats")
+    let next = r.falls()
+    assert next.says().contains("Boats") && next.a.s.fresh is .Some(f) && f.wants().is_empty() && f.asked.contains(.LinearStates { team: "t1" })
+    let day = rig_new(data.Settings {})
+    day.a.s.linear(true)
+    day.press("Due day")
+    let later = day.falls()
+    later.a.s.save()
+    let sent = later.outs()
+    assert sent.contains("\"2026-03-15\"") && !sent.contains("2026-03-14") && sent.contains(data.day_name(base.Moment.of_day("2026-03-15") ?? base.Moment { ms: 0 }))
+}
+
+test "a form that was only filled in for a suggested project is kept, and another team and back still brings the project" {
+    let r = rig_new(data.Settings {})
+    r.a.s.linear(true)
+    r.a.s.fill("p7", data.BoardsPage { suggested: [data.Named { id: "p7", name: "Ferries" }], starts: [data.BoardStart { project: "p7", team: "t2" }] })
+    let next = r.falls()
+    let (boats, docks) = (data.Named { id: "t1", name: "Boats" }, data.Named { id: "t2", name: "Docks" })
+    next.a.s.heard(.LinearTeams, .Ok([boats.clone(), docks.clone()]))
+    assert next.a.s.draft.name.value == "Ferries" && next.a.s.fresh is .Some(now) && now.team is .Some(team) && team.id == "t2" && now.project is .Some(first) && first.id == "p7"
+    let last = next.falls()
+    let (.Some(f), d) = (last.a.s.fresh.clone(), last.a.s.draft.clone()) else { assert false; return }
+    f.pick_team(mut d, boats)
+    assert f.project is .None
+    f.pick_team(mut d, docks)
+    assert f.project is .Some(again) && again.id == "p7"
+}

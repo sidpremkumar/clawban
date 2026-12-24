@@ -403,6 +403,7 @@ fn Pane.lay_text<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, mu
 fn Pane.frame<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, mut seat: Seat<A, Win>) needs { ui.WindowHost, Native } {
     let kind: ui.engine.FrameKind = .Idle
     seat.win = .Some(p.win)
+    kit.hide_marked(mut p.scene)
     for _pass in 0..PASSES {
         p.lay_text(mut seat)
         let k = p.scene.step_host(seat, mut p.shell)
