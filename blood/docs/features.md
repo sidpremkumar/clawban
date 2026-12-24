@@ -29,8 +29,8 @@ line here is open**, that is until every line says "merged".
 | Filing an agent's thread away while its forks stay | 6 | 6e | merged | – |
 | Titles in the notes to a captain, a minion or a mission's mate are one line and cut. **Has to be in before anyone uses this on real data** | 6 | 6e | merged | – |
 | A secret with a line break, in a name in a line that a rule writes for the moves log, is taken out too (B) | 6 | 6e | not begun | – |
-| Comments of an issue are marked as such for a card's agent | 6 | 6e | being built | – |
-| A sentence goes before the handoff that a new captain, minion or mission's mate gets | 6 | 6e | being built | – |
+| Comments of an issue are marked as such for a card's agent | 6 | 6e | in review | – |
+| A sentence goes before the handoff that a new captain, minion or mission's mate gets | 6 | 6e | in review | – |
 | The first start in the folder of an older Clawban: a copy first, nothing old goes out by itself, and the way back. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | merged | – |
 | An engine that keeps dying: when it isn't started again, a quiet start, and why one didn't start. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | in review | – |
 | The copy of an older Clawban's files is whole or there is none: one that iCloud hasn't brought to this Mac has the start refused, by its name, before anything is written. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | in review | – |
@@ -100,11 +100,11 @@ line here is open**, that is until every line says "merged".
 | B: How full a chat is: the state of the handoff notes, which is when they were written, and whether by the one who is there | 8 | 3c | merged | – |
 | B: The state of an agent in words over its chat | 8 | 3c | merged | – |
 | B: What says that a new captain started and got the message | 8 | 3c | merged | – |
-| B: What the Yard's bar says of its chat: its state, how full it is, and the button that opens it in its app | 8 | 6e | not begun | – |
+| B: What the Yard's bar says of its chat: its state, how full it is, and the button that opens it in its app | 8 | 6e | in review | – |
 | The Shipping Yard: its list | 8 | 6e | merged | – |
 | The Shipping Yard in the window, with its chats and the message board | 8 | 6e | merged | – |
 | The Shipping Yard: the board's canvas beside the chats, and asking the captain for one | 8 | 6e | merged | – |
-| The Shipping Yard: a finished mission's row says its goal while the pointer rests on it (B) | 8 | 6e | being built | – |
+| The Shipping Yard: a finished mission's row says its goal while the pointer rests on it (B) | 8 | 6e | in review | – |
 | The Bridge | 8 | 6f | merged | – |
 | The Inbox: what waits, and the tray over the captain's chat | 8 | 6a | merged | – |
 | The Inbox: the message board | 8 | 6a | merged | – |
@@ -240,8 +240,8 @@ line here is open**, that is until every line says "merged".
 | New Session: the form for a board filled in for a suggested project | 8 | 6g | merged | – |
 | New Session: the form for a board | 8 | 6g | merged | |
 | Worktrees, with Sweep | 8 | 6g | merged | 170 / 70 for the screen |
-| Worktrees: one press ticks every worktree that may go (B) | 8 | 6e | being built | – |
-| Worktrees: each row says whether Clove or git made it, and which merged pull request lets it go (B) | 8 | 6e | being built | – |
+| Worktrees: one press ticks every worktree that may go (B) | 8 | 6e | in review | – |
+| Worktrees: each row says whether Clove or git made it, and which merged pull request lets it go (B) | 8 | 6e | in review | – |
 | Mac notifications, what a click on one opens, the number in the Dock, and sounds | 8 | 6c | merged | 250 / 80 |
 | The menu bar item with its popover | 8 | 6e | merged | 180 / 50 |
 | Where a `clawban://` link and Back and Forward lead | 8 | 6c | merged | 120 / 40 |
@@ -260,8 +260,8 @@ line here is open**, that is until every line says "merged".
 | B: That a web playlist named `.mov` asks no server is what macOS does by itself, and no doing of the app: look at those cases of `picture_tests.m` again when a new macOS changes it | 12 | 3b | not begun | – |
 | The texts for a bug report and for a chat's debug text | 8 | 6e | merged | 100 / 30 |
 | The log of pull request events for each coordinator, which a chat's debug text shows | 8 | 6e | merged | 60 / 20 |
-| The debug text also has how each chat's run stands and how full it is, Rex's panes and hooks, and the mates of missions (B) | 8 | 6e | being built | – |
-| Copy Debug Info also in the chats of agents and of missions' mates (B) | 8 | 6e | being built | – |
+| The debug text also has how each chat's run stands and how full it is, Rex's panes and hooks, and the mates of missions (B) | 8 | 6e | in review | – |
+| Copy Debug Info also in the chats of agents and of missions' mates (B) | 8 | 6e | in review | – |
 | The Getting Started tour, and Diagnostics | 8 | 6e | merged | 748 / 165 |
 | Hangs of the window and slow frames are written to `logs/hangs.log` and `logs/perf.log` | 8 | 6e | merged | 277 / 162 |
 | No other program on the Mac can read a secret while it is typed into a field of the app | 2 | 3b | merged | 55 / 100 |
