@@ -128,7 +128,7 @@ priv fn draw_agent(mut v: ui.View<In>, s: Sidebar, c: data.CardRow, group: data.
     let end = v.scope_id().child("row").child("tools").child("open").child("press")
     v.stack("row", ui.Box { h: high(t) }) { mut v =>
         kit.pressable(mut v, "${c.title}, ${group.label()}", kit.RowLook { help }, t, if press_of(c) is .Some(what) { .Agent { card: c.id, what: move what } } else { .Menu { of: .Reviews(c.id), at: .None } })
-        v.on_input { move e => row_heard(of, false, e) }
+        v.on_input { move e => row_heard(of, e) }
         kit.row_face(mut v, SIDE, 7.0) { mut v =>
             v.row("mark", ui.Box { w: kit.pt(t.scaled(15.0)), align: .Center, justify: .Center }) { mut v =>
                 if group is .Running { kit.spinner(mut v, "works", .SidebarMuted, t.scaled(10.0)) } else { kit.symbol(mut v, "icon", agent_symbol(group, c), t.icon(.Meta), t.color(tone)) }

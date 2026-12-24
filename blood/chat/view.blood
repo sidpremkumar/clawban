@@ -133,8 +133,8 @@ priv fn hear(n: Near, bit: u64, s: Screen, e: ui.InputEvent) -> ui.Reply<In> {
             else { .Send(.Hand { it: .Right { x, y } }) }
         }
         .Move | .Up { .. } | .Cancel => if s.talks[s.now].sel.dragging { held(e) } else if e.kind is .Move { passes(n, bit, s, e) } else { .Pass }
-        // Blood gives a wheel to one view only, so what isn't for the code under it is handed to the list from here.
-        .Wheel { dx, dy, precise } => if dx.abs() > dy.abs() { .Send(.Hand { it: .Slide { x, y, by: dx } }) } else { .Send(.Scroll { what: .Wheel { by: dy, t_ns: e.time_ns, precise } }) }
+        // What isn't for the code under it is the list's (`kit.scroll`).
+        .Wheel { dx, dy, .. } => if dx.abs() > dy.abs() { .Send(.Hand { it: .Slide { x, y, by: dx } }) } else { .Pass }
         .Focus => .Send(.Hand { it: .Focus { seq: n.row.seq, part: n.row.part, bit: bit.to_u32() } })
         .Blur => .Send(.Hand { it: .Blur { seq: n.row.seq, part: n.row.part, bit: bit.to_u32() } })
         .Key { key, .. } if key == .Char { ch: 'c' } && e.mods.cmd => .Send(.Hand { it: .Copy })

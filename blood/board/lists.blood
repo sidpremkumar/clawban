@@ -416,8 +416,7 @@ fn hidden<Msg>(mut v: ui.View<Msg>, label: str, picked: bool, t: kit.Theme, move
 }
 
 priv fn row_heard(row: u64, e: ui.InputEvent) -> ui.Reply<ListIn> {
-    if kit.menu_press(e) is .Some(at) { return .Send(.Do { out: .Menu { row, x: at.x, y: at.y } }) }
-    if e.kind is .Wheel { dx, dy, precise } { .Send(.Rows { what: .Past { dx, dy, t_ns: e.time_ns, precise } }) } else { .Pass }
+    if kit.menu_press(e) is .Some(at) { .Send(.Do { out: .Menu { row, x: at.x, y: at.y } }) } else { .Pass }
 }
 
 priv fn draw_line(mut v: ui.View<ListIn>, l: List, i: u64, t: kit.Theme) {

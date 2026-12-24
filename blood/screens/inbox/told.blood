@@ -189,7 +189,7 @@ fn draw_told(mut v: ui.View<In>, s: Inbox, key: str, in_tray: bool, t: kit.Theme
     one.laid.draw(paint, t, one.wide, mut v, { act => In.Told { key: key.clone(), in_tray, what: match act { .Open { link } => .Link { link }, .CopyCode { pane } => .Copy { pane } } } }, { move e => hears(dragging, key, in_tray, e) })
 }
 
-/// A wheel that moves code sideways moves it, and else the list.
+/// A wheel that moves code sideways moves it, and else the list takes it.
 priv fn hears(dragging: bool, key: str, in_tray: bool, e: ui.InputEvent) -> ui.Reply<In> {
     let what: ToldIn = match e.kind {
         .Down { button: .Left, clicks } => .Down { x: e.x, y: e.y, clicks, extend: e.mods.shift }
@@ -200,10 +200,7 @@ priv fn hears(dragging: bool, key: str, in_tray: bool, e: ui.InputEvent) -> ui.R
         .Blur => .Blur
         .Key { key: pressed, .. } if pressed == .Char { ch: 'c' } && e.mods.cmd => .CopyChosen
         .Key { key: pressed, .. } if pressed == .Char { ch: 'a' } && e.mods.cmd => .All
-        .Wheel { dx, dy, precise } => {
-            let what = kit.ScrollIn.Wheel { by: dy, t_ns: e.time_ns, precise }
-            if dx.abs() > dy.abs() { .Slide { x: e.x, y: e.y, by: dx } } else { return if in_tray { .Send(.TrayList { what }) } else if key.starts_with("message-") { .Send(.Crew { what: .List { what } }) } else { .Send(.List { what }) } }
-        }
+        .Wheel { dx, dy, .. } => if dx.abs() > dy.abs() { .Slide { x: e.x, y: e.y, by: dx } } else { return .Pass }
         _ => return .Pass
     }
     .Send(.Told { key: key.clone(), in_tray, what })
