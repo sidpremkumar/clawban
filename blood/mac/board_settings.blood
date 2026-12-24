@@ -191,14 +191,10 @@ priv fn Mac.open_sweep(mut a: Mac, board: base.Id<base.of.Board>, mut cmds: ui.C
 }
 
 fn Mac.on_board_prefs(mut a: Mac, what: screens.board_settings.In, mut cmds: ui.Cmds<Msg>) {
-    let asked = ui.Cmds.new<screens.board_settings.In>()
-    for s in mut a.window.board_prefs.open { s.on(what.clone(), a.theme, mut asked) }
-    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.BoardPrefs { what: move what } })) })
+    kit.hand_on(mut cmds, { move what => Msg.BoardPrefs { what: move what } }) { mut asked => for s in mut a.window.board_prefs.open { s.on(what.clone(), a.theme, mut asked) } }
 }
 fn Mac.on_sweep(mut a: Mac, what: screens.board_settings.SweepIn, mut cmds: ui.Cmds<Msg>) {
-    let asked = ui.Cmds.new<screens.board_settings.SweepIn>()
-    for s in mut a.window.board_prefs.sweep { s.on(what.clone(), mut asked) }
-    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Sweep { what: move what } })) })
+    kit.hand_on(mut cmds, { move what => Msg.Sweep { what: move what } }) { mut asked => for s in mut a.window.board_prefs.sweep { s.on(what.clone(), mut asked) } }
 }
 
 /// Does what the two sheets gave out.

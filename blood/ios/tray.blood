@@ -24,9 +24,7 @@ fn Phone.tray_reads(p: Phone) -> Vec<data.Read> { if p.is_with_captain() { [r.cl
 
 fn Phone.in_tray(mut p: Phone, move what: screens.inbox.In, mut cmds: ui.Cmds<In>) {
     if what is .Tray { p.tray_open = !p.tray_open }
-    let asked = ui.Cmds.new<screens.inbox.In>()
-    p.tray.on(move what, mut asked)
-    asked.drain({ move effect => cmds.push((move effect).map({ move what => In.Tray { what: move what } })) })
+    kit.give(move what, mut cmds, { move what => In.Tray { what: move what } }) { move what, mut asked => p.tray.on(move what, mut asked) }
 }
 
 /// Does what the tray gave out.

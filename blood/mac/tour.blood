@@ -37,9 +37,7 @@ fn Mac.open_tour(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
 
 /// Lets it do something, and passes on what it wants of the keyboard and the clock.
 fn Mac.ask_tour(mut a: Mac, mut cmds: ui.Cmds<Msg>, act: |mut screens.tour.Tour, mut ui.Cmds<screens.tour.In>|) {
-    let asked = ui.Cmds.new<screens.tour.In>()
-    for one in mut a.window.tour.open { act(mut one, mut asked) }
-    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Tour { what: move what } })) })
+    kit.hand_on(mut cmds, { move what => Msg.Tour { what: move what } }) { mut asked => for one in mut a.window.tour.open { act(mut one, mut asked) } }
 }
 
 /// Does what it gave out, once `heed_prefs` has what was set up in it.

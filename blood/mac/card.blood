@@ -193,9 +193,7 @@ priv fn Mac.ask_page(mut a: Mac, mut cmds: ui.Cmds<Msg>, act: |mut screens.card.
     asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Card { what: .Page { what: move what } } })) })
 }
 priv fn Mac.ask_sheets(mut a: Mac, mut cmds: ui.Cmds<Msg>, act: |mut screens.card.Sheets, mut ui.Cmds<screens.card.SheetIn>|) {
-    let asked = ui.Cmds.new<screens.card.SheetIn>()
-    act(mut a.window.card.sheets, mut asked)
-    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Card { what: .Sheet { what: move what } } })) })
+    kit.hand_on(mut cmds, { move what => Msg.Card { what: .Sheet { what: move what } } }) { mut asked => act(mut a.window.card.sheets, mut asked) }
 }
 
 fn Mac.on_card(mut a: Mac, what: CardIn, mut cmds: ui.Cmds<Msg>) {

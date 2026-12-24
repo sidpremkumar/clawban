@@ -46,9 +46,7 @@ fn Window.lay_inbox(mut w: Window, t: kit.Theme, measure: |str, ui.Font| -> f32,
 
 /// Lets the inbox do something, and passes on what it wants of the keyboard and the clock.
 fn Mac.on_inbox(mut a: Mac, move what: screens.inbox.In, mut cmds: ui.Cmds<Msg>) {
-    let asked = ui.Cmds.new<screens.inbox.In>()
-    a.window.inbox.screen.on(move what, mut asked)
-    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Inbox { what: move what } })) })
+    kit.give(move what, mut cmds, { move what => Msg.Inbox { what: move what } }) { move what, mut asked => a.window.inbox.screen.on(move what, mut asked) }
 }
 
 /// How a command ended. True when it was the inbox's and the inbox says why.

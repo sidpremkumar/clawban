@@ -230,14 +230,10 @@ fn Making.leave(mut m: Making) {
 fn Mac.on_making(mut a: Mac, move it: MakingIn, mut cmds: ui.Cmds<Msg>) {
     match move it {
         .Session { what } => {
-            let asked = ui.Cmds.new<screens.session.In>()
-            for s in mut a.window.making.session { s.on(what.clone(), mut asked) }
-            asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Making { what: .Session { what: move what } } })) })
+            kit.hand_on(mut cmds, { move what => Msg.Making { what: .Session { what: move what } } }) { mut asked => for s in mut a.window.making.session { s.on(what.clone(), mut asked) } }
         }
         .Board { what } => {
-            let asked = ui.Cmds.new<screens.board_settings.In>()
-            for f in mut a.window.making.form { f.on(what.clone(), a.theme, mut asked) }
-            asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Making { what: .Board { what: move what } } })) })
+            kit.hand_on(mut cmds, { move what => Msg.Making { what: .Board { what: move what } } }) { mut asked => for f in mut a.window.making.form { f.on(what.clone(), a.theme, mut asked) } }
         }
         .Turn => a.make(false, "", mut cmds)
     }

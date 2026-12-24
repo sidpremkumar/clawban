@@ -76,9 +76,7 @@ fn Window.has_setup(w: Window) -> bool { w.prefs.is_open() || w.tour.is_open() }
 
 /// Lets the screen do something, if it is open, and passes on what it wants of the keyboard and the clock.
 fn Mac.ask_prefs(mut a: Mac, mut cmds: ui.Cmds<Msg>, act: |mut screens.settings.Screen, mut ui.Cmds<screens.settings.In>|) {
-    let asked = ui.Cmds.new<screens.settings.In>()
-    for s in mut a.window.prefs.open { act(mut s, mut asked) }
-    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Prefs { what: move what } })) })
+    kit.hand_on(mut cmds, { move what => Msg.Prefs { what: move what } }) { mut asked => for s in mut a.window.prefs.open { act(mut s, mut asked) } }
 }
 
 /// Settings and Getting Started make way for whatever comes instead of them. What is typed there is saved, and a key in its field is gone.

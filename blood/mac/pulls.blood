@@ -224,29 +224,21 @@ fn Mac.show_pulls(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
 }
 
 priv fn Mac.to_list(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
-    let asked = ui.Cmds.new<screens.review.ListIn>()
-    a.window.pulls.list.to_rows(mut asked)
-    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Pulls { what: .List { what: move what } } })) })
+    kit.hand_on(mut cmds, { move what => Msg.Pulls { what: .List { what: move what } } }) { mut asked => a.window.pulls.list.to_rows(mut asked) }
 }
 
 fn Mac.on_pulls(mut a: Mac, move it: PullsIn, mut cmds: ui.Cmds<Msg>) {
     match move it {
         .List { what } => {
-            let asked = ui.Cmds.new<screens.review.ListIn>()
-            a.window.pulls.list.on(move what, mut asked)
-            asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Pulls { what: .List { what: move what } } })) })
+            kit.give(move what, mut cmds, { move what => Msg.Pulls { what: .List { what: move what } } }) { move what, mut asked => a.window.pulls.list.on(move what, mut asked) }
         }
         .Page { what } => {
-            let asked = ui.Cmds.new<screens.review.PageIn>()
-            for page in mut a.window.pulls.page { page.on(what.clone(), mut asked) }
-            asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Pulls { what: .Page { what: move what } } })) })
+            kit.hand_on(mut cmds, { move what => Msg.Pulls { what: .Page { what: move what } } }) { mut asked => for page in mut a.window.pulls.page { page.on(what.clone(), mut asked) } }
         }
         .Beside { what } => {
             // What is in the box couldn't be sent, so the next thread hears it first.
             if what is .Do(.Again) { a.window.pulls.beside.starts_again(a.window.chats.words()) }
-            let asked = ui.Cmds.new<screens.review.BesideIn>()
-            a.window.pulls.beside.on(move what, mut asked)
-            asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Pulls { what: .Beside { what: move what } } })) })
+            kit.give(move what, mut cmds, { move what => Msg.Pulls { what: .Beside { what: move what } } }) { move what, mut asked => a.window.pulls.beside.on(move what, mut asked) }
         }
         .Chat => a.window.folds_chat(!a.window.pulls.talks)
         .Close => if a.window.pulls.has_draft() { a.asks_leave(.Close, mut cmds) } else {
@@ -340,9 +332,7 @@ fn Mac.heed_pulls(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
             }
             .Mention(words) => {
                 a.window.folds_chat(true)
-                let asked = ui.Cmds.new<screens.review.BesideIn>()
-                a.window.pulls.beside.mentions(words, mut asked)
-                asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Pulls { what: .Beside { what: move what } } })) })
+                kit.hand_on(mut cmds, { move what => Msg.Pulls { what: .Beside { what: move what } } }) { mut asked => a.window.pulls.beside.mentions(words, mut asked) }
             }
             .Box { slot, order } => a.window.chats.asks.push(.Box { win: .Main, slot, order: order.clone() })
         }
