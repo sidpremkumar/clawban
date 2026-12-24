@@ -34,6 +34,8 @@ namespace screens.board
     Labels(base.Id<base.of.Card>), LinkIssue(base.Id<base.of.Card>), Thread(base.Id<base.of.Card>)
     /// Into the message that the user writes, or else the card opens.
     Mention(base.Id<base.of.Card>)
+    /// The user wants the card gone. The window asks first, as nothing brings it back here.
+    Delete(base.Id<base.of.Card>)
     /// The board shows all missions again.
     AllMissions
     /// The board is no review board any more. It loses its queries by that, so the window asks the user first.
@@ -79,6 +81,8 @@ pub struct Screen {
     syncing: Vec<(u64, base.Id<base.of.Board>)> = []
     /// Cards whose agent is being settled, or brought back.
     settles: Vec<(u64, base.Id<base.of.Card>)> = []
+    /// Cards that a ticket is being made for in Linear.
+    tickets: Vec<(u64, base.Id<base.of.Card>)> = []
     /// Cards whose agent is being started. Each stays until its command failed, or a page came after it was done: that one says how it is.
     starts: Vec<Starting> = []
     /// The column whose colour is chosen, and what that opened.
@@ -290,6 +294,8 @@ pub fn Screen.went(mut s: Screen, n: u64, how: data.How, mut cmds: ui.Cmds<In>) 
     } else if s.settles.view_of().find_index({ one => one.0 == n }) is .Some(i) {
         let _ = s.settles.try_remove(i)
         shows = true
+    } else if s.tickets.view_of().find_index({ one => one.0 == n }) is .Some(i) {
+        let _ = s.tickets.try_remove(i)
     } else if s.starts.view_of().find_index({ one => one.n == n }) is .Some(i) {
         if failed { let _ = s.starts.try_remove(i) } else { s.starts[i].is_over = true }
     } else if s.adds.view_of().find_index({ one => one.n == n }) is .Some(i) {
@@ -379,7 +385,7 @@ priv fn Screen.hears_board(mut s: Screen, mut cmds: ui.Cmds<In>) {
             .Renamed { card, title } => s.edits(card, .Title(title.clone()))
             .Prioritised { card, to } => s.edits(card, .Priority(match to { .None => 0, .Urgent => 1, .High => 2, .Medium => 3, .Low => 4 }))
             .ToBoard { card, board } => if base.Id.parse<base.of.Card>(card) is .Some(id) && base.Id.parse<base.of.Board>(board) is .Some(to) { let _ = s.asks(.Card(.MoveToBoard { card: id, board: to })) }
-            .Deleted { card } => if base.Id.parse<base.of.Card>(card) is .Some(id) { let _ = s.asks(.Card(.Delete { card: id })) }
+            .Deleted { card } => if base.Id.parse<base.of.Card>(card) is .Some(id) { s.outs.push(.Go(.Delete(id))) }
             .Added { column, title } => {
                 let new = NewCard { board: .Some(on), column: base.Id.parse<base.of.Column>(column), title: title.clone() }
                 if new.command() is .Some(command) { s.adds.push(Adding { n: s.asks(command), new }) }
@@ -464,7 +470,7 @@ priv fn Screen.pressed(mut s: Screen, card: str, what: board.Press, mut cmds: ui
         .Labels => s.outs.push(.Go(.Labels(id)))
         .Thread => s.outs.push(.Go(.Thread(id)))
         .Mention => s.outs.push(.Go(.Mention(id)))
-        .CreateTicket => { let _ = s.asks(.Card(.CreateTicket { card: id })) }
+        .CreateTicket => if !s.tickets.view_of().any({ one => one.1 == id }) { s.tickets.push((s.asks(.Card(.CreateTicket { card: id })), id)) }
         .AutoMove => if s.row(card) is .Some(row) { let _ = s.asks(.Card(.SetAutoMove { card: id, on: !(row.moves is .Along) })) }
         .HandsOff => if s.row(card) is .Some(row) { let _ = s.asks(.Card(.SetHandsOff { card: id, on: !row.hands_off })) }
         .Dismiss => if s.row(card) is .Some(row) { let _ = s.asks(.Card(.DismissTurn { card: id, dismissed: !row.turn_dismissed })) }

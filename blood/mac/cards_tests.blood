@@ -241,3 +241,64 @@ test "each board is as far to the side as it was left, also after a restart, and
         assert (next.across() - want).abs() < 1.0
     }
 }
+
+/// The right click's menu on that card, and what its last line sends when it is chosen.
+priv fn Rig.chooses_last(mut r: Rig, at: board.Slot) -> str needs { std.test.Asserts } {
+    r.hear(.Cards { what: .Board(.Context { on: .Card { at }, at: kit.MenuPress { x: 300.0, y: 200.0, by_key: false } }) })
+    for ask in shell.App.asks(mut r.a) {
+        if ask is .Menu { menu, .. } {
+            let lines = menu.lines().trim().split("\n")
+            assert shell.sent_by(menu, lines.len().to_i64() - 1) is .Some(msg)
+            r.hear(msg.clone())
+            return lines[lines.len() - 1].split("\t")[3].clone()
+        }
+    }
+    "no menu"
+}
+
+test "Delete in a card's menu asks first, says what becomes of its ticket and its agent, and only a press on its own button deletes" {
+    for (agent, issue, line, yes, says) in [
+        (Option<data.AgentStatus>.None, "", "Delete", "Delete Card", ["goes away for good."])
+        (.Some(.Running), "", "Delete", "Delete Card", ["goes away for good.", "Its agent is working now."])
+        (.None, "HRB-1", "Delete (archives in Linear)", "Delete and Archive", ["HRB-1 is archived in Linear"])
+        (.Some(.Running), "HRB-1", "Delete (archives in Linear)", "Delete and Archive", ["HRB-1 is archived in Linear", "Its agent is working now."])
+    ] {
+        let r = rig()
+        r.page(boards(2))
+        let p = harbour()
+        let link = data.LinearLink { team_id: base.TextId { text: "team" }, team_key: "HRB", team_name: "Harbour" }
+        if issue != "" { p.board.linear = .Some(json.keep(link)) }
+        p.cards = [data.CardRow { agent, issue: if issue == "" { .None } else { .Some(issue.clone()) }, ..plain_row(21, "Paint the pier") }]
+        r.shows(p)
+        let _ = r.commands()
+        for words in ["Cancel", yes] {
+            std.test.assert_eq(line, r.chooses_last(board.Slot { col: 0, ix: 0 }), line)
+            // Nothing went yet, the question is a sheet like any other, and Return lies on Cancel.
+            assert r.commands().is_empty() && r.says("Delete this card?") && r.says("Paint the pier") && r.a.window.sheets == 1
+            for one in says { std.test.assert_eq(one, r.says(one), true) }
+            assert r.says("Its agent") == agent.is_some() && r.says("archived") == (issue != "")
+            if words == "Cancel" { r.presses_key(.Enter) } else { r.press(words) }
+            assert !r.says("Delete this card?") && r.a.window.sheets == 0
+            let sent = r.commands()
+            if words == "Cancel" { assert sent.is_empty() } else { assert sent.len() == 1 && sent[0].1 == .Card(.Delete { card: number(21) }) }
+        }
+    }
+}
+
+test "Delete on a card's page asks the same question, and Escape leaves the card there" {
+    let r = on_board()
+    r.opens_card(21)
+    r.card(page_of(21, "Paint the pier"))
+    let _ = r.commands()
+    r.press("Card actions")
+    r.press("Delete card")
+    assert r.says("Delete this card?") && r.commands().is_empty()
+    r.presses_key(.Escape)
+    assert !r.says("Delete this card?") && r.commands().is_empty() && r.says("Card panel")
+    // A second press on the question's button after it is gone does nothing.
+    r.press("Card actions")
+    r.press("Delete card")
+    r.press("Delete Card")
+    r.hear(.Card { what: .Delete { yes: true } })
+    assert r.commands().len() == 1
+}

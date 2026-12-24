@@ -5,7 +5,15 @@ namespace mac
 /// Those of its two boxes, for the notes and for an agent's extra instructions.
 const CARD_SLOT: u32 = 700_000
 
-pub enum CardIn { Page { what: screens.card.In }, Sheet { what: screens.card.SheetIn }, Edge { what: kit.EdgeIn } }
+pub enum CardIn { Page { what: screens.card.In }, Sheet { what: screens.card.SheetIn }, Edge { what: kit.EdgeIn }, Delete { yes: bool } }
+
+/// `issue` is the one that goes into Linear's archive with the card, and `works` says that its agent is at work.
+struct Doomed { card: base.Id<base.of.Card>, title: str, issue: Option<str>, works: bool }
+
+fn Doomed.words(d: Doomed) -> str {
+    let linear = if d.issue is .Some(name) { " $name is archived in Linear, where you can restore it." } else { "" }
+    "“${base.cut(d.title, 80)}” goes away for good.$linear${if d.works { " Its agent is working now. That isn't stopped: it goes on without a card." } else { "" }}"
+}
 
 struct CardHere {
     screen: screens.card.Screen, sheets: screens.card.Sheets
@@ -16,6 +24,8 @@ struct CardHere {
     known: Vec<(data.CardPage, u64)> = []
     /// A sheet that opens once the page of its card is there, as that needn't be on show.
     sheet: Option<(screens.card.SheetFor, base.Id<base.of.Card>)> = .None
+    /// The card that goes once the user said yes.
+    deleting: Option<Doomed> = .None
     /// The card that a link leads to, once its board is on show.
     next: Option<base.Id<base.of.Card>> = .None
     /// Which pages the screen has, and how many there were.
@@ -81,6 +91,7 @@ priv fn Mac.heed_pages(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     let later = ""
     for out in std.mem.replace(mut a.window.card.screen.outs, []) {
         if out is .Wish { card, wish: .Labels } { a.open_sheet(.Labels, card, mut cmds); continue }
+        if out is .Wish { card, wish: .Delete } { a.asks_delete(card, mut cmds); continue }
         if out is .Wish { card, wish: .LinkIssue } { a.open_sheet(.Ticket, card, mut cmds); continue }
         let no = a.window.heed_page(out)
         // The keyboard goes back to the card on the board.
@@ -108,6 +119,21 @@ priv fn Mac.heed_pages(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     if later != "" { a.not_yet(later, mut cmds) }
 }
 
+/// The question before a card is deleted, from its page's menu and from the board's.
+fn Mac.asks_delete(mut a: Mac, card: base.Id<base.of.Card>, mut cmds: ui.Cmds<Msg>) {
+    let .Some((page, _)) = a.window.page else { return }
+    let .Some(row) = page.cards.find({ c => c.id == card }) else { return }
+    let archives = page.board.linear.is_some() && row.linear_sync != .OnlyHere
+    a.window.card.deleting = .Some(Doomed { card, title: row.title.clone(), issue: if archives { row.issue.clone() } else { .None }, works: row.agent is .Some(status) && status.is_active() })
+    cmds.focus(kit.panel_id(ui.key("mac").child("card-gone").child("question")).child("foot").child("cancel").child("press"))
+}
+
+priv fn Mac.deletes(mut a: Mac, yes: bool, mut cmds: ui.Cmds<Msg>) {
+    let .Some(it) = std.mem.replace(mut a.window.card.deleting, .None) else { return }
+    if yes { a.window.act(.Card(.Delete { card: it.card })) }
+    if a.window.card.on.is_some() { a.ask_page(mut cmds) { mut s, mut asked => s.to_menu(mut asked) } } else { a.ask_cards(mut cmds) { mut w, mut asked => w.cards.screen.take_keys(mut asked) } }
+}
+
 /// Once, however often it is asked for before the answer is there.
 priv fn CardHere.wants(mut c: CardHere, read: data.Read) { if !c.asks.contains(read) { c.asks.push(read.clone()) } }
 
@@ -123,7 +149,7 @@ fn Window.heed_page(mut w: Window, out: screens.card.Out) -> str {
                 w.ask_folder(.Card(card))
             }
             .Look => return "Looking at an agent at once"
-            .Labels | .LinkIssue => ()
+            .Labels | .LinkIssue | .Delete => ()
         }
         // A folder is only shown there, never opened.
         .Reveal { path } => w.chats.asks.push(.OpenMedia { path: path.clone() })
@@ -180,6 +206,7 @@ fn Mac.on_card(mut a: Mac, what: CardIn, mut cmds: ui.Cmds<Msg>) {
             a.ask_page(mut cmds) { mut s, mut asked => s.on(it.clone(), mut asked) }
         }
         .Sheet { what: it } => a.ask_sheets(mut cmds) { mut s, mut asked => s.on(it.clone(), mut asked) }
+        .Delete { yes } => a.deletes(yes, mut cmds)
         .Edge { what: it } => {
             // It starts from what shows, which may be less than the user once wanted.
             let room = a.window.panel.room
@@ -288,4 +315,14 @@ fn draw_page(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
 fn draw_page_over(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     if w.card.on.is_some() && w.card.screen.card() == w.card.on { v.scope("card-over", { move what: screens.card.In => Msg.Card { what: .Page { what: move what } } }) { mut v => screens.card.draw_over(mut v, "all", w.card.screen, t) } }
     if w.card.sheets.shown().is_some() { v.scope("card-sheet", { move what: screens.card.SheetIn => Msg.Card { what: .Sheet { what: move what } } }) { mut v => screens.card.draw_sheet(mut v, "all", w.card.sheets, t) } }
+    let .Some(it) = w.card.deleting else { return }
+    let look = kit.SheetLook { title: "Delete this card?", w: t.scaled(440.0), h: t.scaled(if it.works { 220.0 } else { 190.0 }) }
+    let wide = look.wide(v.vp())
+    v.stack("card-gone", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        kit.sheet(mut v, "question", look, t, Msg.Card { what: .Delete { yes: false } }, { mut _v => }, { mut v =>
+            v.col("words", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(kit.SPACE_XL) }) { mut v => v.text_box("text", it.words(), .Fill, .Hug, t.words(mut v, .Body, .TextDim)) }
+        }, { mut v =>
+            kit.foot(mut v, kit.Foot { wide, go: if it.issue.is_some() { "Delete and Archive" } else { "Delete Card" }, danger: true }, t, .Card { what: .Delete { yes: false } }, .Card { what: .Delete { yes: true } })
+        })
+    }
 }

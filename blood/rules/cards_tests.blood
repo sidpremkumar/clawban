@@ -256,3 +256,12 @@ test "the user allows a repository's commands on each board: a card's own place 
     assert at.value == yes.for_another_board() && at.extras.len() == 1
     assert does(mut w, .Edit { card: c(1), edits: [.Rex(.None)] }) == "" && w.cards[i].value.rex.is_none()
 }
+
+test "a card that is made a ticket twice, before anything is known of the first, is one ticket to be" {
+    let w: data.Workspace = world()
+    let i: u64 = with_card(mut w, 1, ENG, 0, "Water")
+    w.cards[i].value.local_only = .Some(true)
+    assert does(mut w, .CreateTicket { card: c(1) }) == "" && w.cards[i].value.local_only.is_none() && w.cards[i].value.dirty
+    let after: data.Workspace = w.clone()
+    assert does(mut w, .CreateTicket { card: c(1) }) == "Only a local card on a Linear board can become a ticket." && w == after
+}

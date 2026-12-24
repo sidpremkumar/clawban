@@ -177,7 +177,7 @@ test "names, priorities, colours and places are commands" {
     let r = rig(few())
     let todo = id<base.of.Column>(11).text()
     assert r.picks(21, .Rank { to: .High }) == [Out.Do { n: 1, command: .Card(.Edit { card: id(21), edits: [.Priority(2)] }) }]
-    assert r.picks(21, .Delete) == [Out.Do { n: 2, command: .Card(.Delete { card: id(21) }) }]
+    assert r.picks(21, .Delete) == [Out.Go(.Delete(id(21)))]
     assert r.picks(21, .Press { what: .Start }) == [Out.Do { n: 3, command: .Agent(.Start { card: id(21), how: FREELY }) }]
     assert r.picks(21, .Press { what: .Answer }) == [Out.Go(.Chat(id(21)))] && r.picks(21, .Press { what: .OpenApp }) == [Out.Go(.App(id(21)))]
     assert r.does(.Board(.Picked { id: todo.clone(), what: .Collapse { is: true } })) == [Out.Do { n: 4, command: .Board(.EditColumn { board: id(1), column: id(11), edit: .Collapsed(true) }) }]
@@ -365,7 +365,9 @@ test "what a card's menu asks for goes to the engine once, and what needs a shee
         assert outs.len() == 1 && outs[0] is .Do { command, .. } && command == wanted
     }
     // A second press while that is under way asks for nothing.
-    assert r.picks(22, .Press { what: .Settle }).is_empty()
+    assert r.picks(22, .Press { what: .Settle }).is_empty() && r.picks(21, .Press { what: .CreateTicket }).is_empty()
+    r.ends(7, no())
+    assert r.picks(21, .Press { what: .CreateTicket }).len() == 1
     assert r.picks(21, .Press { what: .Labels }) == [Out.Go(.Labels(one))] && r.picks(21, .Press { what: .LinkIssue }) == [Out.Go(.LinkIssue(one))] && r.picks(21, .Press { what: .Thread }) == [Out.Go(.Thread(one))]
     assert r.picks(21, .Press { what: .Mention }) == [Out.Go(.Mention(one))] && r.picks(21, .Press { what: .CopyIssue }) == [Out.Copy { text: "HRB-1" }]
     assert r.picks(21, .Press { what: .Issue }) == [Out.Browse { url: "https://linear.app/harbour/issue/HRB-1/x" }] && r.picks(22, .Press { what: .Issue }).is_empty()

@@ -125,6 +125,8 @@ line here is open**, that is until every line says "merged".
 | A column gets a colour of the user's own from its menu, with the picker of the board's settings | 8 | 6a | being built: B | 60 / 30 |
 | A board is as far to the side as it was left, also after a restart | 8 | 6a | being built: B | 25 / 25 |
 | A button on a card's face for its name and its column, without the menu | 8 | 6a | being built: B | 25 / 15 |
+| Before a card is deleted, from the board or from its page, Clawban asks, and says what becomes of its ticket and its agent | 8 | 6a | being built: A | 45 / 60 |
+| Create Linear Ticket pressed twice makes one ticket | 8 | 6a | being built: A | 5 / 30 |
 | What is wrong with the board's services, over the board: Linear, or an app for agents that doesn't answer, with Start Rex | 8 | 6c | merged | 110 / 60 |
 | Pull requests: the list of all, and the page of one to read | 8 | 6d | merged | 790 / 390 |
 | Pull requests: the files as a tree, their diffs, and the threads on their lines, to read | 8 | 6d | merged | 400 / 140 |
