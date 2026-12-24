@@ -40,7 +40,8 @@ theirs() {
     tail -1 "$T/heard"
 }
 # macOS's nc is there for several kinds of processor, and an engine reads a file's code for one: that which macOS prefers. Which of them runs is macOS's to
-# say. Ours have one kind only. `as` is how nc has to be started to run as what is read, and `why` what there is to know when it can't be, or is refused all the same.
+# say, and from macOS 27 on a Mac may read one that its processor never runs. Then nc is refused for that, whoever signed it. Ours have one kind only.
+# `as` is how nc has to be started to run as what is read, and `why` what there is to know when it can't be, or is refused all the same.
 code_of() { codesign -dvvv "$1" 2>&1 | sed -n 's/^CDHash=//p'; }
 is_hardened() { perl -e 'my $s = pack("L", 0); print syscall(169, 0 + $ARGV[0], 0, $s, 4) ? "unknown" : unpack("L", $s) & 0x10000 ? "yes" : "no"' "$1" 2>/dev/null; }
 as=() why=""
@@ -65,7 +66,7 @@ tries() {
     # An engine doesn't begin where boards were taken away, so each gets a folder nobody had.
     rm -rf "$T/app"; mkdir "$T/app"; data="$T/data$((n += 1))"
     cp "$from/engine-trial" "$T/app/clawban-engine"; sign --options runtime --identifier trial.engine --sign "$cert" "$T/app/clawban-engine"
-    if [ "$5" = nc ]; then by=theirs; nc_as_read; ln -s /usr/bin/nc "$T/app/$name"; else cp "$from/engine-rounds" "$T/app/$name"; sign --identifier "trial.$name" "${@:5}" "$T/app/$name"; fi
+    if [ "$5" = nc ]; then by=theirs; nc_as_read; ln -s /usr/bin/nc "$T/app/$name"; [[ "$why" = *": yes" ]] || wants=refused; else cp "$from/engine-rounds" "$T/app/$name"; sign --identifier "trial.$name" "${@:5}" "$T/app/$name"; fi
     env -i HOME="$T" CLAWBAN_HOME="$data" "$T/app/clawban-engine" >/dev/null 2>&1 & engine=$!
     for _ in {1..500}; do [ -S "$data/engine.sock" ] && break; sleep 0.02; done
     [ -S "$data/engine.sock" ] || { echo "STOP  the engine doesn't begin"; exit 1; }
@@ -73,9 +74,8 @@ tries() {
     [ $? != 137 ] || said="killed by macOS"
     stop
     case "$said" in *'"Page"'*) said=taken ;; *"take that from this program"*) said=refused ;; esac
-    if [[ " or $wants or " = *" or $said or "* ]]; then echo "ok    $what: $said"; else echo "FAIL  $what: $(cut -c1-200 <<<"$said") instead of $wants"; failed=1; [ $by = ours ] || echo "note  $why"; fi
-    # Refused for its kind, it says nothing of who signed it.
-    [[ $by = ours || "$said" != refused || "$wants" != refused || "$why" = *": yes" ]] || echo "note  $why"
+    if [[ " or $wants or " = *" or $said or "* ]]; then echo "ok    $what: $said"; else echo "FAIL  $what: $(cut -c1-200 <<<"$said") instead of $wants"; failed=1; [[ $by = ours || "$why" = *": no" ]] || echo "note  $why"; fi
+    [[ $by = ours || "$why" != *": no" ]] || echo "note  $why, so this Mac doesn't show whom that certificate gets in"
     [ $by = ours ] || echo "note  it was heard at: $(paste -sd ',' "$T/waited")"
 }
 hard=(--options runtime)
