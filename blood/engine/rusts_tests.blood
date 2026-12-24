@@ -16,14 +16,14 @@ test "the Rust app's messages are taken over once, shown, and go out only when t
         let o: Owner = seated_owner("one")?
         o.take_rusts(AT)
         assert texts(o) == ["one", "two", "three"] && letters(o)[1].lines[1].value.card == .Some(FIRST)
-        let said: Vec<str> = troubles(o)?
-        assert said.len() == 2 && said[0] == "A message didn't reach the captain of Garden: $FROM_BEFORE"
+        let said: Vec<str> = [one.text.clone() for one in undelivered(o.boards.value)]
+        assert troubles(o)?.is_empty() && said.len() == 2 && said[0] == "A message didn't reach the captain of Garden: $FROM_BEFORE"
         assert o.due(later(99_999)).is_empty() && o.next_due().is_none()
         // What nobody can get any more is gone, but not without a word, and the word doesn't say what it was.
         let log: str = std.sys.Fs.read_text("/boards/logs/moves.log")?
         assert log == "${AT.text()} 1 unsent message(s) of the older Clawban left out: no board has the thread nobody any more\n"
         // After a change back the Rust app finds none of them, and nor does the next start here.
-        assert !there("/boards/outbox.json") && !there("/boards/outbox.json.taken")
+        assert !there("/boards/outbox.json")
         o.take_rusts(AT)
         assert letters(opened("two")?).len() == 2 && letters(o).len() == 2
         let _ = o.act(again(.User, "a"), later(99_999))?
@@ -57,16 +57,17 @@ test "an engine that ends while it takes them over loses none and has none twice
     for is_saved in [false, true] {
         provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
             let o: Owner = seated_owner("one")?
+            put(RUSTS, THEIRS)?
             if is_saved {
-                put(RUSTS, THEIRS)?
                 o.take_rusts(AT)
+                put(RUSTS, THEIRS)?
             }
-            put(TAKEN, THEIRS)?
-            o.take_rusts(AT)
-            assert letters(o).len() == 2 && !there("/boards/outbox.json.taken") && o.due(later(99_999)).is_empty()
+            let next: Owner = seated_owner("two")?
+            next.take_rusts(AT)
+            assert letters(next).len() == 2 && !there("/boards/outbox.json") && next.due(later(99_999)).is_empty()
         }
     }
-    // The boards can't be saved: then the messages wait under the other name.
+    // The boards can't be saved: then the file is as it was.
     provide { std.sys.Host, Titles } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -75,10 +76,49 @@ test "an engine that ends while it takes them over loses none and has none twice
         files.Folder.open(dir.path())?.save(RUSTS, std.bytes.of_str(THEIRS))?
         std.sys.Fs.create_dir_mode(dir.join(FILE)?, 448)?
         o.take_rusts(AT)
-        assert letters(o).is_empty() && there(dir.join(TAKEN)?) && !there(dir.join(RUSTS)?)
+        assert letters(o).is_empty() && std.sys.Fs.read_text(dir.join(RUSTS)?)? == THEIRS
         std.sys.Fs.remove_tree(dir.join(FILE)?)?
         o.take_rusts(AT)
-        assert letters(o).len() == 2 && !there(dir.join(TAKEN)?)
+        assert letters(o).len() == 2 && !there(dir.join(RUSTS)?)
+    }
+}
+
+/// A disk from which `path` doesn't go.
+priv layer Clings(path: str): std.sys.Fs needs { std.sys.Fs } {
+    fn remove(it: str) fails { std.sys.IoError } { if it == path { fail std.sys.io_of(std.os.EACCES, it) }; std.sys.Fs.remove(it)? }
+    ..
+}
+
+test "while the file can't go, what was taken over isn't shown again, also once it was sent or dropped" {
+    for is_dropped in [false, true] {
+        provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
+            put(RUSTS, THEIRS)?
+            let o: Owner = seated_owner("one")?
+            o.boards.value.before = .Some(json.keep(data.Before { since: AT }))
+            provide { Clings("/boards/outbox.json") } {
+                o.take_rusts(AT)
+                assert letters(o).len() == 2 && there("/boards/outbox.json") && troubles(o)?.any({ t => t.contains("removed") })
+                if is_dropped {
+                    for l in letters(o) { let _ = o.act(data.Ask { change: l.id.clone(), by: .User, command: .Crew(.FromBefore(.Drop(l.id.clone()))) }, AT)? }
+                } else {
+                    let _ = o.act(again(.User, "a"), AT)?
+                    for _ in 0..2 { for m in o.due(AT) { o.sent(m.id, .Arrived, AT) } }
+                }
+                assert letters(o).is_empty()
+                for name in ["two", "three"] {
+                    let next: Owner = seated_owner(name)?
+                    next.take_rusts(AT)
+                    assert letters(next).is_empty() && there("/boards/outbox.json")
+                }
+            }
+            // Now it goes, and one that comes later with the same words is new.
+            let last: Owner = seated_owner("four")?
+            last.take_rusts(AT)
+            assert letters(last).is_empty() && !there("/boards/outbox.json") && noted(last.boards, TAKEN) == .Some([]) && noted(opened("five")?.boards, TAKEN) == .Some([])
+            put(RUSTS, THEIRS)?
+            last.take_rusts(AT)
+            assert letters(last).len() == 2
+        }
     }
 }
 
@@ -92,6 +132,17 @@ test "a list that can't be read stays, and the user hears of it" {
             assert std.sys.Fs.read_text("/boards/outbox.json")? == text
         }
     }
+    // One byte of a message is no text.
+    provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
+        let bytes: Vec<u8> = std.bytes.of_str(THEIRS)
+        let at: u64 = THEIRS.find("two")?
+        bytes[at] = 0xff
+        let folder: files.Folder = files.Folder.open(FOLDER)?
+        folder.save(RUSTS, bytes)?
+        let o: Owner = seated_owner("one")?
+        o.take_rusts(AT)
+        assert troubles(o)?.len() == 1 && troubles(o)?[0].starts_with(RUSTS) && letters(o).is_empty() && folder.load(RUSTS, MOST_BYTES)? == .Some(bytes)
+    }
 }
 
 test "a coordinator is found by any of its thread's names, and one in Rex only by its own" {
@@ -99,7 +150,7 @@ test "a coordinator is found by any of its thread's names, and one in Rex only b
         put(RUSTS, THEIRS.replace("\"captain\"", "\"local:CAPTAIN\""))?
         let o: Owner = seated_owner("one")?
         o.take_rusts(AT)
-        assert texts(o) == ["one", "two", "three"] && !there("/boards/outbox.json.taken")
+        assert texts(o) == ["one", "two", "three"] && !there("/boards/outbox.json")
         let other: base.TextId<base.of.Thread> = base.TextId<base.of.Thread> { text: "local:Captain" }
         assert seat_of(o.boards.value, other) == .Some((HOME, .Captain))
         if o.boards.value.boards[0].value.captain.clone() is .Some(who) {
@@ -119,9 +170,36 @@ test "without a line for what isn't taken over the file stays" {
         put("logs", "in the way")?
         let o: Owner = seated_owner("one")?
         o.take_rusts(AT)
-        assert letters(o).len() == 2 && there("/boards/outbox.json.taken") && troubles(o)?.any({ t => t.contains("stays") })
+        assert letters(o).len() == 2 && there("/boards/outbox.json") && troubles(o)?.any({ t => t.contains("stays") })
         std.sys.Fs.remove("/boards/logs")?
         o.take_rusts(AT)
-        assert letters(o).len() == 2 && !there("/boards/outbox.json.taken") && there("/boards/logs/moves.log")
+        assert letters(o).len() == 2 && !there("/boards/outbox.json") && there("/boards/logs/moves.log")
+    }
+}
+
+test "while the older app may come back its messages are its own, and a quiet engine and a dry run never take them" {
+    for (is_quiet, is_dry_run) in [(false, false), (true, false), (false, true)] {
+        provide { std.sys.Host, Titles, From(.Some(.App)), Quiet, NoBearers } {
+            let at: Place = place()?
+            defer Place.close(move at)
+            std.sys.write_text(at.dir.join(RUSTS)?, THEIRS)?
+            let b: Bench = bench(at.dir.path(), at.listener)?
+            seat_somebody(mut b.server.owner)
+            b.server.owner.is_quiet = is_quiet
+            b.server.owner.is_dry_run = is_dry_run
+            let desk: Desk = Desk.open(mut b.hub)?
+            defer desk.release()
+            // An app is there, asks for something and quits: nobody said that it is up for good.
+            let app: std.os.Fd = b.joined(at.listener, .Some(.App))?
+            defer std.sys.Net.close_quiet(move app)
+            let _ = b.ask(at.listener, app, .Hello { build: "7" })?
+            assert b.ask(at.listener, app, .Quit)? is .Did(_)
+            b.server.serve(mut b.hub, at.listener, desk)?
+            assert texts(b.server.owner).is_empty() && std.sys.Fs.read_text(at.dir.join(RUSTS)?)? == THEIRS
+            // Then somebody did.
+            for _ in 0..2 { let _ = b.server.owner.grant(.Settled, AT) }
+            let is_taken: bool = !is_quiet && !is_dry_run
+            assert texts(b.server.owner) == (if is_taken { ["one", "two", "three"] } else { [] }) && there(at.dir.join(RUSTS)?) != is_taken
+        }
     }
 }

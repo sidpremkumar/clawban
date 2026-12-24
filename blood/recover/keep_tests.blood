@@ -169,9 +169,9 @@ test "it keeps to the data folder, and only the installed app to that app's" {
         let own = "/me/Library/Application Support/Clawban"
         for (id, is_installed) in [("com.example.made-up", false), ("${store.INSTALLED}.dev", false), (store.INSTALLED, true)] {
             std.sys.Fs.make_dir_all("/A.app/Contents/MacOS")?
-            std.sys.write_text("/A.app/Contents/MacOS/Clawban", "")?
+            std.sys.write_text("/A.app/Contents/MacOS/clawban", "")?
             std.sys.write_text("/A.app/Contents/Info.plist", "<key>CFBundleIdentifier</key><string>$id</string>")?
-            let program = "/A.app/Contents/MacOS/Clawban"
+            let program = "/A.app/Contents/MacOS/clawban"
             std.test.assert_eq(id, folder_in(program, .None, "/me")?, if is_installed { "$own/recovery" } else { "$own-BloodDev/recovery" })
             std.test.assert_eq(id, folder_in(program, .Some("/mine"), "/me")?, "/mine/recovery")
             std.test.assert_eq(id, (try folder_in(program, .Some(own.clone()), "/me")).is_ok(), is_installed)
@@ -181,7 +181,7 @@ test "it keeps to the data folder, and only the installed app to that app's" {
         assert folder_in("/alone", .None, "/me")? == "$own-BloodDev/recovery" && (try folder_in("", .None, "/me")) is .Err(.NoInfo)
         // An app that can't say which one it is keeps nothing.
         std.sys.Fs.remove("/A.app/Contents/Info.plist")?
-        assert (try folder_in("/A.app/Contents/MacOS/Clawban", .None, "/me")) is .Err(.NoInfo)
+        assert (try folder_in("/A.app/Contents/MacOS/clawban", .None, "/me")) is .Err(.NoInfo)
     }
 }
 
@@ -190,22 +190,22 @@ test "what is opened again is where the program really lies, and the installed a
         let info = "<key>CFBundleIdentifier</key><string>${store.INSTALLED}</string>"
         for (app, id) in [("/A.app", store.INSTALLED), ("/B.app", "com.example.made-up"), ("/A.app/Contents/MacOS/In.app", "com.example.made-up"), ("/B.app/Contents/MacOS/In.app", store.INSTALLED)] {
             std.sys.Fs.make_dir_all("$app/Contents/MacOS")?
-            std.sys.write_text("$app/Contents/MacOS/Clawban", "")?
+            std.sys.write_text("$app/Contents/MacOS/clawban", "")?
             std.sys.write_text("$app/Contents/Info.plist", info.replace(store.INSTALLED, id))?
         }
         std.sys.write_text("/alone", "")?
         // Among another app's programs, each leads to the other one.
-        for (link, to) in [("/link", "/A.app"), ("/B.app/Contents/MacOS/link", "/A.app"), ("/A.app/Contents/MacOS/link", "/B.app")] { std.sys.Fs.symlink("$to/Contents/MacOS/Clawban", link)? }
+        for (link, to) in [("/link", "/A.app"), ("/B.app/Contents/MacOS/link", "/A.app"), ("/A.app/Contents/MacOS/link", "/B.app")] { std.sys.Fs.symlink("$to/Contents/MacOS/clawban", link)? }
         for (program, wanted) in [
-            ("/A.app/Contents/MacOS/Clawban", "/A.app true"), ("/link", "/A.app true"), ("/B.app/Contents/MacOS/link", "/A.app true"), ("/B.app/Contents/MacOS/Clawban", "/B.app false")
-            ("/A.app/Contents/MacOS/link", "/B.app false"), ("/A.app/Contents/MacOS/In.app/Contents/MacOS/Clawban", "-"), ("/B.app/Contents/MacOS/In.app/Contents/MacOS/Clawban", "-"), ("/alone", "-"), ("", "-"), ("/gone", "-")
+            ("/A.app/Contents/MacOS/clawban", "/A.app true"), ("/link", "/A.app true"), ("/B.app/Contents/MacOS/link", "/A.app true"), ("/B.app/Contents/MacOS/clawban", "/B.app false")
+            ("/A.app/Contents/MacOS/link", "/B.app false"), ("/A.app/Contents/MacOS/In.app/Contents/MacOS/clawban", "-"), ("/B.app/Contents/MacOS/In.app/Contents/MacOS/clawban", "-"), ("/alone", "-"), ("", "-"), ("/gone", "-")
         ] {
             std.test.assert_eq(program, if bundle_of(program) is .Some((bundle, is_installed)) { "$bundle $is_installed" } else { "-" }, wanted)
             // Whatever `store` calls the installed app is what is opened.
             if (try store.installed_app(program)) is .Ok(.Some(own)) { assert bundle_of(program) == .Some((own, true)) }
         }
         std.sys.Fs.remove("/A.app/Contents/Info.plist")?
-        assert bundle_of("/A.app/Contents/MacOS/Clawban").is_none()
+        assert bundle_of("/A.app/Contents/MacOS/clawban").is_none()
     }
 }
 

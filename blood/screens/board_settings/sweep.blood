@@ -12,7 +12,14 @@ namespace screens.board_settings
     Close
 }
 
-pub enum SweepIn { Find { what: screens.pick.FindIn }, Look, Sweep, Close }
+pub enum SweepIn {
+    Find { what: screens.pick.FindIn }
+    /// Ticks every worktree that may go. It removes nothing, and says yes to no file: those that hold some still wait for that.
+    TickAll
+    Look
+    Sweep
+    Close
+}
 
 pub struct Sweep {
     /// The id of its view, which `draw_sweep` gets the last part of as its key.
@@ -82,6 +89,16 @@ fn Sweep.goes(s: Sweep, row: data.WorktreeRow) -> bool {
     may_go(row) && s.finder.ticked.contains(row.path) && (row.ignored.is_empty() || s.finder.ticked.contains(files_key(row.path)))
 }
 
+/// Whether one that may go isn't ticked. While it sweeps nobody says yes to something else.
+fn Sweep.can_tick(s: Sweep) -> bool { !s.is_sweeping && (s.rows ?? []).any({ row => may_go(row) && !s.finder.ticked.contains(row.path) }) }
+
+/// Who made a worktree, and the pull request that lets it go: one that may go is at the commit that was merged with it.
+fn came_from(row: data.WorktreeRow) -> str {
+    let made = match row.kind { .Clove => "Made by Clove", .Git => "Made by git", .None => "" }
+    let merged = if may_go(row) && row.pull is .Some(url) { if data.pull_parts(url) is .Some((repo, number)) { "$repo#$number was merged with it" } else { "its pull request was merged with it" } } else { "" }
+    std.text.join([one.clone() for one in [made, merged] if one != ""], " · ")
+}
+
 /// How the engine took it. Whatever went or stayed, it looks again.
 pub fn Sweep.answered(mut s: Sweep, came: Result<data.Answer, data.Refused>) {
     s.is_sweeping = false
@@ -133,6 +150,7 @@ pub fn Sweep.on(mut s: Sweep, move input: SweepIn, mut cmds: ui.Cmds<SweepIn>) {
                 s.look()
             }
         }
+        .TickAll => if s.can_tick() { for row in s.rows ?? [] { if may_go(row) { let _ = s.finder.ticked.insert(row.path.clone()) } } }
         .Look => {
             s.failed = ""
             s.look()

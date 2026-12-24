@@ -8,8 +8,8 @@ pub struct MissionsScene { pub s: screens.missions.Screen, board: data.BoardPage
 
 fn MissionsScene.new() -> MissionsScene {
     let root = ui.key("window").child("scene")
-    let on = MissionsScene { s: screens.missions.Screen.new(root.child("all").child("panel").child("missions"), root.child("all").child("above")), board: screens.missions.made_up_board(), page: screens.missions.made_up_missions() }
-    screens.missions.made_up_change(mut on.page.missions[1])
+    let on = MissionsScene { s: screens.missions.Screen.new(root.child("all").child("panel").child("missions"), root.child("all").child("above")), board: samples.board(), page: samples.missions() }
+    samples.change(mut on.page.missions[1])
     on.board.board.live_mission_id = .Some(on.page.missions[0].mission.id)
     on.show()
     on
@@ -46,7 +46,7 @@ fn MissionsScene.on(mut on: MissionsScene, move what: screens.missions.In, mut c
             if command is .Continue { .. } { let left = on.page.missions[i].next.filter({ press => !(press is .Continue { .. }) }); on.page.missions[i].next = move left }
             if command is .ResolveAmendment { seq, approved, .. } {
                 for one in mut on.page.missions[i].mission.amendments { if one.value.seq == seq { one.value.status = if approved { .Approved } else { .Rejected } } }
-                screens.missions.made_up_closing(mut on.page.missions[i])
+                samples.closing(mut on.page.missions[i])
             }
         } }
         on.s.answered(id, "")
@@ -57,7 +57,7 @@ fn MissionsScene.on(mut on: MissionsScene, move what: screens.missions.In, mut c
 priv fn MissionsScene.reviewed(mut on: MissionsScene, i: u64) {
     let next = (on.page.missions[i].mission.plan_revision ?? 0) + 1
     on.page.missions[i].mission.plan_revision = .Some(next)
-    on.page.missions[i].mission.review = .Some(json.keep(screens.missions.made_up_review(next)))
+    on.page.missions[i].mission.review = .Some(json.keep(samples.review(next)))
     on.page.missions[i].verdict = .Some(.NeedsWork)
     on.page.missions[i].next = [.Approve, .SendBack, .Cancel(data.CancelPreview {})]
 }

@@ -7,6 +7,7 @@ priv fn a_page(n: u64) -> data.PullPage { data.PullPage { base: "main", merge: .
 /// The window on the pull requests, with 7 and 8 in the list.
 priv fn on_list() -> Rig {
     let r = rig()
+    r.a.window.pulls.beside.fence = .Some(base.Fence.new(std.Uuid { hi: 1, lo: 2 }))
     r.page(boards(2))
     r.hear(.Do { it: .PullRequests })
     r.reads_as(.AllPulls, .AllPulls(data.PullsPage { repos: [data.RepoPulls { repo: "acme/garden", pulls: [data.PullRow { pull: a_pull(7) }, data.PullRow { pull: a_pull(8), card: .Some(number(4)) }] }] }))
@@ -339,6 +340,13 @@ test "a place named in the chat leads to its line, and what is named with Comman
     let next = rig()
     next.a.restore(recover.Start { work: r.a.work() })
     assert next.a.window.pulls.beside.unsent() == r.a.window.pulls.beside.unsent() && next.a.notice == ""
+}
+
+test "from a chat that has no project yet the user gets to the settings of its board" {
+    let r = talking([])
+    assert r.a.window.board_prefs.to is .None && !r.a.window.board_prefs.is_open()
+    r.hear(.Pulls { what: .Beside { what: .Do(.Settings) } })
+    assert r.a.window.board_prefs.to == .Some(number(REVIEWS)) && r.a.window.reads.contains(.Board(number(REVIEWS)))
 }
 
 test "a question that was brought back waits for its board, and goes only once the engine says that this board is gone" {

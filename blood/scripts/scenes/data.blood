@@ -1,0 +1,69 @@
+/// What the scenes show. A measurement reads the files scripts/measure/data.py writes; anyone else gets a few made-up ones.
+namespace scenes
+
+/// Why the scenes can't be shown.
+pub struct NoData { why: str }
+
+fn read(folder: str, name: str) -> str needs { std.sys.Fs } fails { NoData } {
+    let path = std.path.join(folder, name)
+    try { std.sys.Fs.read_text(path)? } catch { _ => fail NoData { why: "can't read $path" } }
+}
+
+pub fn read_chat(folder: str) -> Lines needs { std.sys.Fs } fails { NoData } {
+    let text = read(folder, "chat.json")?
+    try { std.json.decode<Lines>(text)? } catch { _ => fail NoData { why: "chat.json isn't as data.py writes it" } }
+}
+
+/// `chat.json` as scripts/measure/data.py writes it.
+@derive(std.Json)
+pub struct Line { pub id: str, pub who: str, pub text: str, pub output: Option<str> }
+
+@derive(std.Json)
+pub struct Lines { pub messages: Vec<Line> = [] }
+
+/// Takes the lines' text over, so that 2,000 messages are in memory once.
+pub fn Lines.items(move l: Lines) -> Vec<chat.Item> {
+    let out: Vec<chat.Item> = []
+    out.reserve(l.messages.len())
+    for line in move l.messages {
+        let Line { id, who, text, output } = move line
+        let body: chat.Body = if who == "tool" { .Call { tool: .Command, summary: "Ran `$text`", input: "", output: output ?? "" } }
+        else { .Words { who: if who == "you" { .You } else { .Agent }, text: move text, pictures: [] } }
+        out.push(chat.Item { id: move id, body: move body })
+    }
+    out
+}
+
+/// A board as `scripts/measure/data.py` writes it: titles, issues, priorities and labels.
+@derive(std.Json)
+priv struct FileCard { id: str, title: str, issue: str, priority: u64, label: Option<str> }
+
+@derive(std.Json)
+priv struct FileColumn { id: str, title: str, role: str = "", color: str, cards: Vec<FileCard> }
+
+@derive(std.Json)
+priv struct File { columns: Vec<FileColumn> }
+
+/// The text isn't such a board.
+@derive(Copy)
+struct NotABoard {}
+
+fn parse(text: str) -> Vec<board.Column> fails { NotABoard } {
+    let file = try { std.json.decode<File>(text)? } catch { _ => fail NotABoard {} }
+    let cols: Vec<board.Column> = []
+    for c in move file.columns {
+        let cards: Vec<board.Card> = []
+        for one in move c.cards {
+            let labels: Vec<str> = []
+            if one.label is .Some(label) { labels.push(label.clone()) }
+            cards.push(board.Card { id: one.id.clone(), title: one.title.clone(), issue: one.issue.clone(), priority: priority_of(one.priority), labels: move labels })
+        }
+        cols.push(board.Column { id: c.id.clone(), title: c.title.clone(), color: kit.parse_hex(c.color) ?? kit.white(0.5), cards: move cards, done: c.role == "done" })
+    }
+    cols
+}
+
+/// Linear's numbers: 0 is none, 1 the most urgent.
+priv fn priority_of(n: u64) -> board.Priority {
+    match n { 1 => .Urgent, 2 => .High, 3 => .Medium, 4 => .Low, _ => .None }
+}

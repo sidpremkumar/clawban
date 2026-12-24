@@ -10,7 +10,7 @@ fn uses_of(board: data.Board) -> Uses {
     Uses { t3, rex, is_first: !t3 && !rex && board.linear is .None && board.name == data.FIRST_BOARD }
 }
 
-@derive(Copy, Eq) enum BannerDo { OpenRex, EnableRex, Dismiss, OpenOlder, CloseOlder, StartNormally, CloseLanding }
+@derive(Copy, Eq) enum BannerDo { OpenRex, EnableRex, Dismiss, OpenOlder, CloseOlder, OpenTroubles, CloseTroubles, StartNormally, CloseLanding }
 
 @derive(Eq) struct Banner {
     id: str, says: str, icon: str, tone: kit.Tone = .Amber
@@ -62,6 +62,8 @@ fn Window.heed_banner(mut w: Window, does: BannerDo) {
         .OpenOlder => w.prefs.to = .Some(screens.settings.OLDER)
         // That starts nothing: what waits goes on waiting, and Settings still has it.
         .CloseOlder => w.act(.Crew(.FromBefore(.Close)))
+        .OpenTroubles => w.prefs.to = .Some("diagnostics")
+        .CloseTroubles => w.read_troubles = w.troubles.clone()
         .CloseLanding => w.landed = .None
         // Until the next engine says how it was started.
         .StartNormally => {
@@ -98,6 +100,24 @@ fn older_line(page: data.BeforePage) -> Option<Banner> {
 fn quiet_line(why: str) -> Option<Banner> {
     if why.is_empty() { return .None }
     .Some(Banner { id: "quiet", says: why.clone(), icon: "moon.zzz.fill", button: "Start Normally", does: .StartNormally })
+}
+
+/// Over every board and the Bridge: what is wrong with the engine and the user hasn't put away, the latest of it in its words. A quiet engine has its
+/// own line, and one is enough.
+fn Window.trouble_line(w: Window) -> Option<Banner> {
+    if !w.quiet.is_empty() { return .None }
+    let latest: Option<data.Trouble> = .None
+    let count: u32 = 0
+    for one in w.troubles {
+        if w.read_troubles.contains(one) { continue }
+        count += 1
+        if latest is .None || latest is .Some(had) && one.since.ms > had.since.ms { latest = .Some(one.clone()) }
+    }
+    let .Some(it) = latest else { return .None }
+    .Some(Banner {
+        id: "trouble", says: it.text.clone(), icon: "exclamationmark.triangle.fill", tone: .Red
+        button: if count > 1 { "Show All $count…" } else { "" }, does: .OpenTroubles, closes: .Some(.CloseTroubles)
+    })
 }
 
 fn draw_banner(b: Banner, t: kit.Theme, mut v: ui.View<Msg>) {

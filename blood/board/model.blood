@@ -150,37 +150,3 @@ pub fn find_card(cols: [Column], id: str) -> Option<Slot> {
     }
     .None
 }
-
-/// A board as `scripts/measure/data.py` writes it: titles, issues, priorities and labels.
-@derive(std.Json)
-priv struct FileCard { id: str, title: str, issue: str, priority: u64, label: Option<str> }
-
-@derive(std.Json)
-priv struct FileColumn { id: str, title: str, role: str = "", color: str, cards: Vec<FileCard> }
-
-@derive(std.Json)
-priv struct File { columns: Vec<FileColumn> }
-
-/// The text isn't such a board.
-@derive(Copy)
-pub struct NotABoard {}
-
-pub fn parse(text: str) -> Vec<Column> fails { NotABoard } {
-    let file = try { std.json.decode<File>(text)? } catch { _ => fail NotABoard {} }
-    let cols: Vec<Column> = []
-    for c in move file.columns {
-        let cards: Vec<Card> = []
-        for one in move c.cards {
-            let labels: Vec<str> = []
-            if one.label is .Some(label) { labels.push(label.clone()) }
-            cards.push(Card { id: one.id.clone(), title: one.title.clone(), issue: one.issue.clone(), priority: priority_of(one.priority), labels: move labels })
-        }
-        cols.push(Column { id: c.id.clone(), title: c.title.clone(), color: kit.parse_hex(c.color) ?? kit.white(0.5), cards: move cards, done: c.role == "done" })
-    }
-    cols
-}
-
-/// Linear's numbers: 0 is none, 1 the most urgent.
-priv fn priority_of(n: u64) -> Priority {
-    match n { 1 => .Urgent, 2 => .High, 3 => .Medium, 4 => .Low, _ => .None }
-}

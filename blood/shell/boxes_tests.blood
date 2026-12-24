@@ -195,6 +195,19 @@ test "text is laid out when the app or the window's size changed, and not for a 
     }
 }
 
+test "macOS hears at the first frame whether the theme is dark, and again when that changes" {
+    provide { ui.WindowHost, Native, Composers, files.Fake } {
+        let l = desk()
+        assert l.panes[0].look is .None
+        for look in [kit.Look.Dark, .Light, .Dark] {
+            l.seat.app.theme = kit.Theme.new(look)
+            l.panes[0].scene.invalidate()
+            Pane.frame<Desk, Side, Wrote>(mut l.panes[0], mut l.seat)
+            assert l.panes[0].look == .Some(look) && l.panes[1].look is .None
+        }
+    }
+}
+
 test "a window keeps its keys from other programs while a field for a secret has them, and until the app ends" {
     provide { ui.WindowHost, Native, Composers, files.Fake } {
         let l = desk()

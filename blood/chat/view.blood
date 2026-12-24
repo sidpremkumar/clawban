@@ -35,7 +35,9 @@ priv fn Screen.fill_talk(s: Screen, t: kit.Theme, mut v: ui.View<In>, card: |mut
             v.surface("drops", slot_of(s.now) + kit.composer.DROPS, .Fill, .Fill)
             v.decorative()
         }
-        if c.is_empty() { kit.empty_state(mut v, "nothing", if c.opening { .Loading } else { .Empty }, "bubble.left", if c.opening { "Opening the chat" } else { "No messages yet" }, "", t) { _ => } } else {
+        if c.is_empty() && c.unread != "" {
+            kit.empty_state(mut v, "unread", .Failed, "", "The chat can't be read", c.unread, t) { mut v => kit.button(mut v, "again", "Try Again", kit.ButtonLook { busy: c.opening }, t, .ReadAgain) }
+        } else if c.is_empty() { kit.empty_state(mut v, "nothing", if c.opening { .Loading } else { .Empty }, "bubble.left", if c.opening { "Opening the chat" } else { "No messages yet" }, "", t) { _ => } } else {
             kit.scroll(mut v, "messages", "Chat with ${c.called()}", c.scroll, kit.ScrollLook { takes_keys: true }, t, { what => .Scroll { what } }, { mut v, i => s.draw_row(i, t, mut v, { mut v, item => card(mut v, item) }) })
         }
         if !c.scroll.at_end() {
@@ -64,7 +66,7 @@ priv fn Screen.fill_foot(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
     if c.running || !c.note.is_empty() {
         v.row("line", ui.Box { w: .Fill, h: kit.pt(LINE), gap: kit.SPACE_SM, align: .Center, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
             if c.running { kit.spinner(mut v, "works", .Blue, 10.5) }
-            v.text("note", if c.running { "${c.who} is working…" } else { c.note }, t.words(mut v, .Meta, if c.running { .Blue } else { .TextFaint }))
+            v.text("note", c.line(), t.words(mut v, .Meta, if c.running { .Blue } else { c.note_tone }))
         }
     }
     if c.has_box() { s.draw_box(t, mut v) } else { s.draw_form(t, mut v) }
@@ -109,20 +111,28 @@ priv fn Screen.draw_grip(_s: Screen, bit: u64, t: kit.Theme, mut v: ui.View<In>)
 priv fn held(e: ui.InputEvent) -> ui.Reply<In> {
     match e.kind {
         .Move => .Send(.Hand { it: .Move { x: e.rect.x + e.x, y: e.rect.y + e.y } })
-        .Up { .. } => .Send(.Hand { it: .Up })
+        .Up { .. } => .Send(.Hand { it: .Up { names: e.mods.cmd } })
         .Cancel => .Send(.Hand { it: .Lost })
         _ => .Pass
     }
 }
 
-priv fn hear(n: Near, bit: u64, dragging: bool, e: ui.InputEvent) -> ui.Reply<In> {
+/// The pointer moves over the text `bit` of `n`. Nothing is sent as long as it is on the same link, or on none.
+priv fn passes(n: Near, bit: u64, s: Screen, e: ui.InputEvent) -> ui.Reply<In> {
+    let l = n.bits[bit].laid
+    let (url, at): (str, ui.Rect) = if l.link_box(e.x, e.y) is .Some((link, box)) { (l.links[link.to_u64() - 1].clone(), ui.Rect.new(e.rect.x + box.x, e.rect.y + box.y, box.w, box.h)) } else { ("", ui.Rect.new(0.0, 0.0, 0.0, 0.0)) }
+    let is_same = if s.resting is .Some(rest) { rest.url == url && rest.at == at } else { url == "" }
+    if is_same { .Pass } else { .Send(.Hand { it: .Rest { url, at } }) }
+}
+
+priv fn hear(n: Near, bit: u64, s: Screen, e: ui.InputEvent) -> ui.Reply<In> {
     let (x, y) = (e.rect.x + e.x, e.rect.y + e.y)
     match e.kind {
         .Down { button, clicks } => {
             if button is .Left { .Send(.Hand { it: .Down { x, y, clicks, extend: e.mods.shift, seq: n.row.seq, part: n.row.part, bit: bit.to_u32() } }) }
             else { .Send(.Hand { it: .Right { x, y } }) }
         }
-        .Move | .Up { .. } | .Cancel => if dragging { held(e) } else { .Pass }
+        .Move | .Up { .. } | .Cancel => if s.talks[s.now].sel.dragging { held(e) } else if e.kind is .Move { passes(n, bit, s, e) } else { .Pass }
         // Blood gives a wheel to one view only, so what isn't for the code under it is handed to the list from here.
         .Wheel { dx, dy, precise } => if dx.abs() > dy.abs() { .Send(.Hand { it: .Slide { x, y, by: dx } }) } else { .Send(.Scroll { what: .Wheel { by: dy, t_ns: e.time_ns, precise } }) }
         .Focus => .Send(.Hand { it: .Focus { seq: n.row.seq, part: n.row.part, bit: bit.to_u32() } })
@@ -161,7 +171,7 @@ priv fn Screen.draw_near(s: Screen, n: Near, left: f32, top: f32, t: kit.Theme, 
             focused: s.focused == .Some((n.row.seq, n.row.part, i.to_u32()))
         }
         v.col_at("bit", i, ui.Box { w: kit.pt(left + b.x + b.w), pad: at(left + b.x, b.y) }) { mut v =>
-            b.laid.draw(paint, t, b.w, mut v, { act => .Did { seq: n.row.seq, part: n.row.part, bit: i.to_u32(), act } }, { move e => hear(n, i, c.sel.dragging, e) })
+            b.laid.draw(paint, t, b.w, mut v, { act => .Did { seq: n.row.seq, part: n.row.part, bit: i.to_u32(), act } }, { move e => hear(n, i, s, e) })
         }
     }
     for i in 0..n.presses.len() {
@@ -292,7 +302,7 @@ priv fn Screen.draw_box(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
             if c.doubted() is .Some(_) { kit.button(mut v, "doubted", "Write It Again", kit.ButtonLook { icon: "arrow.uturn.down", tip: "A message may not have arrived. This puts it back into the box." }, t, .TakeBack) }
             if c.trouble != "" { v.text_box("trouble", c.trouble, .Fill, .Hug, t.words(mut v, .Meta, .AmberText)) }
             let stops = c.running && !c.sendable()
-            let dress = kit.composer.Dress { slot: slot_of(s.now), button: if !stops { .Send } else if c.stopping { .Stopping } else { .Stop }, sendable: c.sendable() }
+            let dress = kit.composer.Dress { slot: slot_of(s.now), button: if !stops { .Send } else if c.stopping { .Stopping } else { .Stop }, sendable: c.sendable(), steers: c.steers }
             c.draft.draw("box", dress, t, mut v, { on => .Press { on } }) { mut v => s.draw_settings(t, mut v); v.space() }
         }
     }

@@ -41,7 +41,7 @@ test "only a program of the installed app's own bundle counts as that app" {
     let info = "<dict>\n<key>CFBundleName</key>\n<string>x</string>\n<key>CFBundleIdentifier</key>\n\t<string>ID</string>\n</dict>"
     let own = info.replace("ID", INSTALLED)
     for (program, info, want) in [
-        ("/Applications/Clawban.app/Contents/MacOS/clawban-mcp", own.clone(), "/Applications/Clawban.app"), ("/a b/Other name.app/Contents/MacOS/Clawban", own.clone(), "/a b/Other name.app")
+        ("/Applications/Clawban.app/Contents/MacOS/clawban-mcp", own.clone(), "/Applications/Clawban.app"), ("/a b/Other name.app/Contents/MacOS/clawban", own.clone(), "/a b/Other name.app")
         ("/Applications/Clawban.app/Contents/MacOS/clawban-mcp", info.replace("ID", "$INSTALLED.dev"), ""), ("/Applications/Clawban.app/Contents/MacOS/clawban-mcp", info.replace("ID", "com.example.other"), ""), ("/A.app/Contents/MacOS/a", "", ""), ("/A.app/Contents/MacOS/a", "$own$own", ""), ("/A.app/Contents/MacOS/a", "<string>$INSTALLED</string>", "")
         // Elsewhere, whatever the file says: beside the programs, deeper, in a bundle within, and in none.
         ("/Applications/Clawban.app/Contents/Resources/clawban-mcp", own.clone(), ""), ("/Applications/Clawban.app/Contents/MacOS/in/clawban-mcp", own.clone(), "")
@@ -90,12 +90,12 @@ test "a program whose app can't say which one it is gets no folder, and nothing 
     for (what, info, want) in [
         ("missing", "", ""), ("binary", "$key<string>com.example.a</string>", ""), ("empty", "", ""), ("without an id", "<dict></dict>", ""), ("cut in the id", "$key<string>com.example", ""), ("another id", "$key\n<string>com.example.a</string>", "$own-BloodDev"), ("the installed app's", "$key\n<string>$INSTALLED</string>", own.clone())
     ] { provide { files.Fake } {
-        files.Folder.open("/A.app/Contents/MacOS")?.save("Clawban", "")?
+        files.Folder.open("/A.app/Contents/MacOS")?.save("clawban", "")?
         let bytes: Vec<u8> = [if what == "binary" && b == '<' { 255 } else { b } for b in std.bytes.of_str(info)]
         if what != "missing" { files.Folder.open("/A.app/Contents")?.save("Info.plist", bytes)? }
-        let folder = try { Place.for_program("/A.app/Contents/MacOS/Clawban", .None, "/me")?.path() } catch { BadPlace.NoInfo => "none", e => e.text() }
+        let folder = try { Place.for_program("/A.app/Contents/MacOS/clawban", .None, "/me")?.path() } catch { BadPlace.NoInfo => "none", e => e.text() }
         std.test.assert_eq(what, folder, if want.is_empty() { "none" } else { want })
-        assert (try Place.for_program("/A.app/Contents/MacOS/Clawban", .Some("/told"), "/me")).is_err() == want.is_empty()
+        assert (try Place.for_program("/A.app/Contents/MacOS/clawban", .Some("/told"), "/me")).is_err() == want.is_empty()
         assert std.sys.Fs.list("/")?.len() == 1 && std.sys.Fs.list("/A.app/Contents")?.len() == (if what == "missing" { 1 } else { 2 })
     } }
 }

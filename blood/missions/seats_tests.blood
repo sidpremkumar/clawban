@@ -107,9 +107,12 @@ test "a change in Linear is taken over, unless the mission changed too" {
     assert w.notices(.MilestoneSaved { mission: mission_id(), linear: as_written() }) == "" && w.m().title == "Offline mode"
     assert w.does(mate(), .Edit { mission: mission_id(), edits: [.Goal("Trails open offline")] }) == ""
     let read: data.MissionLinear = data.MissionLinear { pushed_goal: "Their goal", pushed_name: "Offline trails", ..as_written() }
-    assert w.notices(.MilestoneSaved { mission: mission_id(), linear: read }) == ""
+    assert w.notices(.MilestoneSaved { mission: mission_id(), linear: read.clone() }) == ""
     assert w.m().title == "Offline trails" && w.m().goal == "Trails open offline"
     assert w.last.log == ["Trailhead: Linear's own change to mission \"Offline mode\" gave way to the one made in Clawban. The goal there was: Their goal"]
+    w.boards.boards[0].value.name = "Trail\nhead\u{200E}"
+    assert w.notices(.MilestoneSaved { mission: mission_id(), linear: data.MissionLinear { pushed_goal: "Their other goal", ..read } }) == ""
+    std.test.assert_eq("log", w.last.log, ["Trail head: Linear's own change to mission \"Offline trails\" gave way to the one made in Clawban. The goal there was: Their other goal"])
     // Once the mission's own is written there, nothing is lost.
     assert w.notices(.MilestoneSaved { mission: mission_id(), linear: data.MissionLinear { pushed_goal: "Trails open offline", pushed_name: "Offline trails", ..as_written() } }) == "" && w.last.log == []
     for by in [mate(), data.Caller.Agent] { assert w.does(by, .SyncToLinear { mission: mission_id(), on: true }).starts_with("Only the user") }

@@ -9,6 +9,9 @@ pub enum ListIn {
     Move { by: Step }
     Open { url: str }
     Do(Wish)
+    /// Copies its link. A moment later the button is as before.
+    Copy { url: str }
+    Copied { turn: u64 }
     /// A right click on a pull request: what else can be done with it.
     Menu { url: str }
     Chosen { what: kit.MenuIn }
@@ -64,6 +67,7 @@ pub struct List {
     /// The addresses in the order of `lines`.
     urls: Vec<str> = []
     picked: str = ""
+    copied: Copied = Copied {}
     list: kit.Scroll
     layers: kit.Layers = kit.Layers.new()
     over: Over = .Nothing
@@ -97,13 +101,13 @@ pub fn List.refused(mut s: List, why: str) {
 }
 
 /// What is wrong, or "".
-fn List.trouble(s: List) -> str {
-    if s.why != "" { return s.why.clone() }
-    if s.page is .Some(page) {
-        if page.paused_until is .Some(at) { return "GitHub rate limit low · PR updates paused until ${clock(at, s.zone_minutes)}" }
-        return page.trouble.clone() ?? ""
-    }
-    ""
+fn List.trouble(s: List) -> str { trouble_of(s.why, s.page, s.zone_minutes) }
+
+fn trouble_of(why: str, page: Option<data.PullsPage>, zone_minutes: i64) -> str {
+    if why != "" { return why.clone() }
+    let .Some(page) = page else { return "" }
+    if page.paused_until is .Some(at) { return "GitHub rate limit low · PR updates paused until ${clock(at, zone_minutes)}" }
+    page.trouble.clone() ?? ""
 }
 
 /// "3:04 PM"
@@ -241,6 +245,12 @@ pub fn List.on(mut s: List, move input: ListIn, mut cmds: ui.Cmds<ListIn>) {
             s.outs.push(.Pull(url))
         }
         .Do(wish) => s.outs.push(move wish)
+        .Copy { url } => {
+            let turn = s.copied.shows(url)
+            s.outs.push(.Copy(url))
+            cmds.after(std.time.millis(kit.COPIED_MS), .Copied { turn })
+        }
+        .Copied { turn } => s.copied.ends(turn)
         .Refresh => if !s.is_reading {
             s.is_reading = true
             s.outs.push(.Anew(.AllPulls))

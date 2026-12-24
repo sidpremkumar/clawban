@@ -1,13 +1,12 @@
 # What is still to be built
 
 Every feature the app still lacks, with who builds it and how far it is. **Step 12 of [the plan](../PLAN.md#12-qa) doesn't close while a
-line here is open**, that is until every line says "merged".
+line here is open**, that is until every line says "merged" or "not built".
 
-- **State** is one of: not begun, being built, in PR #n, merged. The PR that brings a feature changes its line; a line is never taken out.
+- **State** is one of: not begun, being built, in PR #n, merged, or not built, with the reason. The PR that brings a feature changes its line; a line is never taken out.
 - **Owner** is the card that builds it. "Open" means that nobody has it yet.
-- **(A)** at the end of a feature means that somebody who uses the app daily would miss it or lose work, **(B)** is the rest. A is built first.
+- **(A)** at the end of a feature, **A:** in front of it, or **A** beside "not begun", means that somebody who uses the app daily would miss it or lose work, and **(B)** or **B:** is the rest. A is built first.
 - **Lines** are estimates, product / tests, made before the work. A dash means that nobody has counted. The plan's budget is what counts.
-- **A** beside "not begun" means that somebody who uses the app daily would miss it or lose work, and it is built first. **B** is the rest.
 - A feature that turns up later gets a line here first. [The test map](test-map/README.md) says for each test what covers it; its rows
   that wait for a step are still being gone through for steps 6 to 8, and what they show to be missing is added.
 
@@ -23,15 +22,18 @@ line here is open**, that is until every line says "merged".
 | A notification is taken back once it no longer holds | 6 | 6c | merged | – |
 | A message that is there while the agent's old turn couldn't be stopped counts as sent, and Send now on it only stops the turn | 6 | 6c | merged | – |
 | Pasted pictures in the chat of an agent in Rex, and not the lines with their paths or Clawban's notes | 6 | 6c | merged | – |
-| Who wrote a message in the chat of an agent in Rex, when it wasn't the user | 6 | 6e | in review | – |
+| Who wrote a message in the chat of an agent in Rex, when it wasn't the user | 6 | 6e | merged | – |
 | The first board's name, the line, name and size of a pasted picture, and whether a service needs the user: written down once, in `data` | 6 | 6c | merged | – |
-| A fresh look at a card's agent when the user asks for one | 6 | 6e | in review | – |
+| A fresh look at a card's agent when the user asks for one | 6 | 6e | merged | – |
 | Copies of pasted pictures that no message needs are cleared when the engine starts. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | merged | – |
-| Filing an agent's thread away while its forks stay | 6 | 6e | in review | – |
-| Titles in the notes to a captain, a minion or a mission's mate are one line and cut. **Has to be in before anyone uses this on real data** | 6 | 6e | in review | – |
+| Filing an agent's thread away while its forks stay | 6 | 6e | merged | – |
+| Titles in the notes to a captain, a minion or a mission's mate are one line and cut. **Has to be in before anyone uses this on real data** | 6 | 6e | merged | – |
+| A secret with a line break, in a name in a line that a rule writes for the moves log, is taken out too (B) | 6 | 6e | not begun | – |
+| Comments of an issue are marked as such for a card's agent | 6 | 6e | in review | – |
+| A sentence goes before the handoff that a new captain, minion or mission's mate gets | 6 | 6e | in review | – |
 | The first start in the folder of an older Clawban: a copy first, nothing old goes out by itself, and the way back. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | merged | – |
-| An engine that keeps dying: when it isn't started again, a quiet start, and why one didn't start. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | in review | – |
-| The copy of an older Clawban's files is whole or there is none: one that iCloud hasn't brought to this Mac has the start refused, by its name, before anything is written. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | in review | – |
+| An engine that keeps dying: when it isn't started again, a quiet start, and why one didn't start. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | merged | – |
+| The copy of an older Clawban's files is whole or there is none: one that iCloud hasn't brought to this Mac has the start refused, by its name, before anything is written. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | merged | – |
 | Which board syncs an issue, and whether an issue that was found fits the board | 6 | 6g | merged | – |
 | What an agent waits with reaches the Bridge and its card | 6 | 6f | merged | – |
 | The card's page says which card its own is part of | 6 | 3c | merged | – |
@@ -69,24 +71,40 @@ line here is open**, that is until every line says "merged".
 | What an "@" lists in a chat, and links to pull requests and issues in messages | 8 | 6e | merged | – |
 | Attached files in a chat: picked, dropped or pasted, copied, and sent as paths | 8 | 6e | merged | 300 / 150 |
 | Files that another app only promises when they are dropped, such as a mail or a photo | 8 | 6e | merged | – |
-| Such a file dropped while Settings are open goes nowhere, as other files do | 8 | 6e | in review | – |
+| Such a file dropped while Settings are open goes nowhere, as other files do | 8 | 6e | merged | – |
 | QA with real windows: a mail and a photo dropped on a chat from their own apps, and one that its app only writes after the two minutes | 12 | Open | not begun | – |
 | QA with a real Clove, on a throwaway repository made for it: "Remove this clone, keep those made from it", and those are still whole afterwards | 12 | Open | not begun | – |
 | Notes for a coordinator that go with a message | 8 | 6e | merged | 100 / 60 |
 | Settings: Integrations, Reviews and Appearance | 8 | 6e | merged | – |
 | The look of T3 Code's theme, in the window and to pick under Appearance | 8 | 6e | merged | – |
-| Canvases in the colours of T3 Code's theme | 8 | 6e | in review | – |
+| Canvases in the colours of T3 Code's theme | 8 | 6e | merged | – |
 | Settings: the models | 8 | 6e | merged | – |
 | Settings: where agents run | 8 | 6e | merged | – |
 | Settings: what Rex still needs, line by line | 8 | 6e | merged | 112 / 94 |
 | Settings: asking Claude, the last part | 8 | 6e | merged | – |
 | Missions, with their questions | 8 | 6b | merged | 1,609 / 644 |
-| A mission's workbench: its blueprint, and the rail with what it asks | 8 | 3c | in PR #724 | 452 / 313 |
-| The claw that carries an answer to a mission's mate | 8 | 3c | not begun | 250 / 60 |
+| A mission's workbench: its blueprint, and the rail with what it asks | 8 | 3c | merged | 452 / 313 |
+| The claw that carries an answer to a mission's mate | 8 | 3c | merged | 250 / 60 |
+| A: What is half written to a captain, a minion or a mission's mate goes along to the new one when the seat changes | 8 | 3c | merged | 40 / 40 |
+| A: The chat of a card's agent whose thread is gone says so over its box: a new agent that gets what was typed, another thread, or Dismiss; and the same for a seat sends what was typed along | 8 | 3c | merged | 90 / 60 |
+| A: A chat that couldn't be read says why, with Try Again, and doesn't stay at "Opening the chat" | 8 | 3c | merged | 30 / 30 |
+| A: What an agent drew in a chat is shown in the window: its page or canvas as a card, taller or smaller, opened in the canvas tab, and what it says once the canvas is deleted | 8 | 3c | merged | 140 / 90 |
+| A: An agent that waits with a question that can't be answered here: its chat says so, with the button that opens its own app | 8 | 3c | merged | 30 / 25 |
+| A: Over the chat of a card's agent whose loop is paused: that it is stuck and why, with the button that lets it go on | 8 | 3c | merged | 35 / 30 |
+| A: The pull requests of a card's agent over its chat, one as a link and more of them as a menu | 8 | 3c | merged | 40 / 25 |
+| B: A run that failed says why in the chat, and not only that it failed | 8 | 3c | merged | – |
+| B: While an agent works, how many messages wait for it, and what a message that waits is: by whom, and when it goes | 8 | 3c | merged | – |
+| B: What the box of a chat hints at: that it waits for an answer, what Return and the other keys do, and that files go without words | 8 | 3c | merged | – |
+| B: The card of a pull request while the pointer rests on its link in a chat | 8 | 3c | merged | – |
+| B: A press with ⌘ on a link in a message names it in the box | 8 | 3c | merged | – |
+| B: How full a chat is: the state of the handoff notes, which is when they were written, and whether by the one who is there | 8 | 3c | merged | – |
+| B: The state of an agent in words over its chat | 8 | 3c | merged | – |
+| B: What says that a new captain started and got the message | 8 | 3c | merged | – |
+| B: What the Yard's bar says of its chat: its state, how full it is, and the button that opens it in its app | 8 | 6e | in review | – |
 | The Shipping Yard: its list | 8 | 6e | merged | – |
 | The Shipping Yard in the window, with its chats and the message board | 8 | 6e | merged | – |
 | The Shipping Yard: the board's canvas beside the chats, and asking the captain for one | 8 | 6e | merged | – |
-| The Shipping Yard: a finished mission's row says its goal while the pointer rests on it (B) | 8 | 6e | not begun | – |
+| The Shipping Yard: a finished mission's row says its goal while the pointer rests on it (B) | 8 | 6e | in review | – |
 | The Bridge | 8 | 6f | merged | – |
 | The Inbox: what waits, and the tray over the captain's chat | 8 | 6a | merged | – |
 | The Inbox: the message board | 8 | 6a | merged | – |
@@ -101,7 +119,7 @@ line here is open**, that is until every line says "merged".
 | Canvases: "Show the Captain's Canvas" and "Link Canvas…" in the board's toolbar | 8 | 6h | merged | 25 / 40 |
 | Canvases: the page of an inbox item, in the Bridge | 8 | 6h | merged | 260 / 150 with the next one |
 | Canvases: the page of an inbox item, in the Inbox, in the same frame | 8 | 6a | merged | – |
-| Canvases: a page and a canvas in a chat; `mac` gives them their pages with a board's chat | 8 | 6h, 3b | merged | |
+| Canvases: a page and a canvas in a chat, as the chat draws them; the window gives it their pages with the line under A above | 8 | 6h, 3b | merged | |
 | Canvases: a canvas drawn by a Codex agent shows in the chat | 12 | 6h | not begun: open until there is a recording of such a call | – |
 | Canvases: pictures of a page, for the tools of agents and to save | 8 | 6h | not begun | – |
 | The canvas beside a mission's decisions | 8 | 6h | merged | 150 / 50 |
@@ -122,7 +140,7 @@ line here is open**, that is until every line says "merged".
 | The settings for links say which of the apps aren't on this Mac | 8 | 6g | merged | 40 / 25 |
 | Return in the search of Settings asks Claude when nothing was found, and Claude's first answer opens by itself | 8 | 6g | merged | 10 / 15 |
 | "Cards at work stand out" in Settings changes how a card with a working agent looks | 8 | 6g | merged | 20 / 15 |
-| Settings show which of Clawban's files need the user, and "Check Again" tries to save them once more | 8 | 6g | merged | 45 / 40 |
+| Settings show all that is wrong with the engine, and "Check Again" tries to save Clawban's own files once more | 8 | 6g | merged | 45 / 40 |
 | An address for a board's icon shows its picture before Save | 8 | 6g | merged | 90 / 60 |
 | A board's settings don't open over New Session or the form for a new board | 8 | 6g | merged | 1 / 7 |
 | One list says which addresses are Linear's, for the window and the engine | 8 | 6g | merged | – |
@@ -154,22 +172,25 @@ line here is open**, that is until every line says "merged".
 | What is wrong with the board's services, over the board: Linear, or an app for agents that doesn't answer, with Start Rex | 8 | 6c | merged | 110 / 60 |
 | Pull requests: the list of all, and the page of one to read | 8 | 6d | merged | 790 / 390 |
 | Pull requests: the files as a tree, their diffs, and the threads on their lines, to read | 8 | 6d | merged | 400 / 140 |
-| Pull requests: text of a diff can be selected and copied | 8 | 6d | in the PR for all pull requests | 40 / 15 |
+| Pull requests: text of a diff can be selected and copied | 8 | 6d | merged | 40 / 15 |
 | Pull requests: the user comments, replies to a thread, and resolves or reopens it | 8 | 6d | merged | 200 / 140 |
 | Pull requests: the user comments on lines, and sends a review of the commit that was on show | 8 | 6d | merged | 280 / 240 |
-| Pull requests: the user merges the commit that was on show, also as an admin with a press of its own | 8 | 6d | in the PR for all pull requests | 830 / 380, with the next one |
-| Pull requests: the user asks for reviewers, runs failed checks again, and has the buttons they made themselves | 8 | 6d | in the PR for all pull requests |  |
-| Pull requests: a review board's queue with its settings, and what was viewed | 8 | 3c | not begun | 540 / 450 |
-| Pull requests: the chat beside the page | 8 | 6d | in the PR for all pull requests | 365 / 480 |
+| Pull requests: the user merges the commit that was on show, also as an admin with a press of its own | 8 | 6d | merged | 830 / 380, with the next one |
+| Pull requests: the user asks for reviewers, runs failed checks again, and has the buttons they made themselves | 8 | 6d | merged |  |
+| Pull requests: a review board's queue with its settings, and what was viewed | 8 | 3c | merged | 540 / 450 |
+| B: The review bots whose open threads the queue counts can also be picked in the review board's own sheet, and the count calls them by their names, such as Bugbot | 8 | 3c | merged | 25 / 15 |
+| Pull requests: the chat beside the page | 8 | 6d | merged | 365 / 480 |
 | The chat beside a pull request runs in T3 Code only, by design | 8 | 6a | merged | – |
-| Pull requests: the rest of the page of one | 8 | 6d | in the PR for all pull requests | 200 / – |
-| Pull requests: Try Again where a page or a list couldn't be read | 8 | 6d | in the PR for all pull requests | 40 / 30 |
-| Pull requests: pictures of the pages for the tests | 8 | 6d | in the PR for all pull requests | – / 100 |
-| Pull requests: once the page is in the window, unsent words (`PullScreen.has_draft`) are asked about before the page closes, before the app quits and before another pull request takes its place, with a test for each; and they are in the unsent work that is kept after a fault, as the inbox's are | 8 | 6d, with the page in the window | in the PR for all pull requests | 30 / 30 |
+| Pull requests: the rest of the page of one | 8 | 6d | merged | 200 / – |
+| Pull requests: Try Again where a page or a list couldn't be read | 8 | 6d | merged | 40 / 30 |
+| Pull requests: pictures of the pages for the tests | 8 | 6d | merged | – / 100 |
+| Pull requests: once the page is in the window, unsent words (`PullScreen.has_draft`) are asked about before the page closes, before the app quits and before another pull request takes its place, with a test for each; and they are in the unsent work that is kept after a fault, as the inbox's are | 8 | 6d, with the page in the window | merged | 30 / 30 |
 | In a list, the keys of a picked row that is scrolled out of sight: the shared part, and in the Bridge | 8 | 6f | merged | – |
 | The same in the sheet for a captain's thread and in the board's lists of cards and pull requests; and the Bridge's picked row keeps the keyboard when the window gets narrow or wide | 8 | 6f | merged | – |
 | The same in the lists of pull requests, and on a line of a diff, where the keyboard also stays while the page is read again | 8 | 6d | merged | 25 / 45 |
-| Refresh in the board's list of pull requests asks GitHub again | 8 | 6d | in the PR for all pull requests | 15 / 5 |
+| Refresh in the board's list of pull requests asks GitHub again | 8 | 6d | merged | 15 / 5 |
+| Pull requests: what a read of the pages found: titles in the notes to an agent are one line and cut, the line about threads opens the files, a check says why it waits, the header says what the reviews came to, a file's header names it in the chat, the arrows fold a folder, a copied link shows it, sizes and all labels in the lists, and a way to the board's settings | 8 | 6d | in the next PR of 6d | 60 / 60 |
+| B: a pull request can be right clicked where the user chooses which to review | 8 | 6d | not begun | 20 / 10 |
 | What the window asks for while it hears an answer goes out at once. Now it waits for the next event, so after Refresh the list of all pull requests stays on "Reading the pull requests" until then | 8 | 3b, in the next PR | being built | – |
 | Why GitHub is silent, in the list of pull requests | 8 | 6d | merged | 20 / – |
 | A pull request's link that is pasted names its card, also from the menu bar | 8 | 6f, with search | merged | 85 / 170 |
@@ -180,7 +201,7 @@ line here is open**, that is until every line says "merged".
 | The sheet for a new card, the board's counts with their popovers, and the filter by mission, also when the Missions screen asks for one mission's cards | 8 | 6a | merged | 265 / 85 |
 | The question before a board is completed, with what will be settled and what is skipped | 8 | 6g | merged | 75 / 30 |
 | Where a link opens, as the settings `links` say: Linear's pages and pull requests, in the browser, in an app or at the user's own address | 8 | 6g | merged | – |
-| Pull requests: their pages and lists | 8 | 6d | being built | 3,000 / 889 |
+| Pull requests: their pages and lists | 8 | 6d | merged | 3,000 / 889 |
 | Quick add from the menu bar, with the board picked in it | 8 | 6e | merged | 234 / 152 |
 | Threads that no card has, found by their titles: the engine's part | 8 | 6h | merged | – |
 | Search, and what a new session's words are about already | 8 | 6f | merged | 966 / 191, with the next line |
@@ -188,7 +209,7 @@ line here is open**, that is until every line says "merged".
 | Import: its window | 8 | 6f | merged | 532 / 282 |
 | The search's section "Threads": T3's threads and Rex's panes that no card has, and which app couldn't be read | 8 | 6f | merged | – |
 | The search and the import window in the app's window | 8 | 6f | merged | 260 / 235 |
-| Pull requests: the list and the page of one in the app's window | 8 | 6d | in the PR for all pull requests | – |
+| Pull requests: the list and the page of one in the app's window | 8 | 6d | merged | – |
 | Getting Started and Diagnostics in the app's window, and the Bridge from the menu bar | 8 | 6f, after the search | merged | 140 / 150 |
 | macOS is asked to allow notifications once by itself when the installed app first has its window up, or at a press in Settings or the tour; its settings are opened and a test is sent at a press | 8 | 6f | merged | 85 / 30 |
 | Mended from the review of #727: only the board its own command made leads there, the search and the import open over no other sheet, and the lists of all sheets have the system's scroll bars | 8 | 6f | merged | 50 / 110 |
@@ -211,7 +232,7 @@ line here is open**, that is until every line says "merged".
 | New Session: in the window, with the form for a board beside it | 8 | 6a | merged | – |
 | New Session and the form for a board: what is typed is there again after a fault, and the same card never starts twice | 8 | 6a | merged | 80 / 50 |
 | Quick add: what is typed is there again after a fault, as in the chats | 8 | 6a | merged | – |
-| The missions: an answer or a note that is half typed is there again after a fault, and after another board | 8 | 3c | in PR #724 | in the workbench's |
+| The missions: an answer or a note that is half typed is there again after a fault, and after another board | 8 | 3c | merged | in the workbench's |
 | New Session: skills after a slash, similar sessions and a pasted pull request, and its form for a board opened for a suggested project | 8 | 6a, with 6e's lists | merged | 350 / 150 for this and the next line |
 | An agent opens in its own app: T3 Code, or the browser without it, and Rex | 8 | 6a | merged | – |
 | A trial by hand: a press opens the thread in T3 Code, in the browser on a Mac without T3 Code, and the pane in Rex; without Rex.app the window says so | 12 | Open | not begun | – |
@@ -222,8 +243,8 @@ line here is open**, that is until every line says "merged".
 | New Session: the form for a board filled in for a suggested project | 8 | 6g | merged | – |
 | New Session: the form for a board | 8 | 6g | merged | |
 | Worktrees, with Sweep | 8 | 6g | merged | 170 / 70 for the screen |
-| Worktrees: one press ticks every worktree that may go (B) | 8 | 6e | not begun | – |
-| Worktrees: each row says whether Clove or git made it, and which merged pull request lets it go (B) | 8 | 6e | not begun | – |
+| Worktrees: one press ticks every worktree that may go (B) | 8 | 6e | in review | – |
+| Worktrees: each row says whether Clove or git made it, and which merged pull request lets it go (B) | 8 | 6e | in review | – |
 | Mac notifications, what a click on one opens, the number in the Dock, and sounds | 8 | 6c | merged | 250 / 80 |
 | The menu bar item with its popover | 8 | 6e | merged | 180 / 50 |
 | Where a `clawban://` link and Back and Forward lead | 8 | 6c | merged | 120 / 40 |
@@ -240,15 +261,19 @@ line here is open**, that is until every line says "merged".
 | B: QA with real windows: into full screen and back, minimized, and closed and opened again, with what was typed still there and the window's own buttons in their place | 12 | 3b | not begun | – |
 | A: QA with a real window: while another window covers it, a board's change and an answer in a chat both arrive without a touch | 12 | 3b | not begun | – |
 | B: That a web playlist named `.mov` asks no server is what macOS does by itself, and no doing of the app: look at those cases of `picture_tests.m` again when a new macOS changes it | 12 | 3b | not begun | – |
-| The texts for a bug report and for a chat's debug text | 8 | 6e | in review | 100 / 30 |
-| The log of pull request events for each coordinator, which a chat's debug text shows | 8 | 6e | in review | 60 / 20 |
-| The debug text also has how each chat's run stands and how full it is, Rex's panes and hooks, and the mates of missions (B) | 8 | 6e | not begun | – |
-| Copy Debug Info also in the chats of agents and of missions' mates (B) | 8 | 6e | not begun | – |
+| The texts for a bug report and for a chat's debug text | 8 | 6e | merged | 100 / 30 |
+| The log of pull request events for each coordinator, which a chat's debug text shows | 8 | 6e | merged | 60 / 20 |
+| The debug text also has how each chat's run stands and how full it is, Rex's panes and hooks, and the mates of missions (B) | 8 | 6e | in review | – |
+| Copy Debug Info also in the chats of agents and of missions' mates (B) | 8 | 6e | in review | – |
 | The Getting Started tour, and Diagnostics | 8 | 6e | merged | 748 / 165 |
 | Hangs of the window and slow frames are written to `logs/hangs.log` and `logs/perf.log` | 8 | 6e | merged | 277 / 162 |
 | No other program on the Mac can read a secret while it is typed into a field of the app | 2 | 3b | merged | 55 / 100 |
 | macOS and VoiceOver know a field for a secret as one (`AXSecureTextField`), which Blood can't say yet | 2 | Open | not begun: waits for Blood | – |
-| A list scrolls also while the pointer is over a text field in it | 2 | 3c | not begun: after the claw | 50 / 30 |
+| A list scrolls also while the pointer is over a text field in it | 2 | 3c | merged | 50 / 30 |
+| The window says what is wrong with the engine itself: boards or settings that can't be saved, messages that were given up, starts that failed, a disk that takes no notes. The engine lists it already | 8 | 6c | in PR #NEXT | 90 / 90 |
+| What macOS draws in the window, such as menus and dialogs, is light or dark as the theme is | 8 | 6c | in PR #NEXT | 20 / 10 |
+| **Needed before real data:** of the agents' files in `rex-state` and `rex-prompts` only our own are ever cleared, and a file with a byte that is no text counts as unread, both where it names pictures and in the list of the agents' tokens | 6 | 6c | in PR #NEXT | 15 / 40 |
+| Boards of the earlier Clawban (`store.json`) are not taken over, neither from the folder nor from a copy that the user picks at the first start: this app imports nothing from there. Such a folder never counts as a new user's; the window says which version to open first | 10 | – | not built, for that reason | – |
 | The iPhone app | 9 | 6b | being built | 3,990 / 1,830 |
 | Rows of the missions, the Bridge and the chat go under each other where there is little room or large text | 9 | 6b | merged | 190 / 113 |
 | The iPhone app's UIKit view, its build and the tests that touch the screen | 9 | 6b | merged | 660 / 180 |
@@ -273,3 +298,6 @@ line here is open**, that is until every line says "merged".
 | The iPhone's connection to a Mac: the app shows made-up data, and Settings only says that the connection will be there | 9 | Open | not begun | – |
 | The iPhone app runs on a real phone and goes through TestFlight, which the user does | 9 | Open | not begun | – |
 | Updates, signing, and the switch to the new app | 10 | 3b | being built | 1,900 / 440 |
+| Taking the older app's place when its updater starts this one, and going back when this one doesn't come up | 10 | 6d | being built | in the row above |
+| How long the app takes until it is up after a takeover, measured in its real window on a busy Mac, and its limit of two minutes set well above that. **Has to be measured before the first start on real data** | 10 | 6d, in a lab round with a window | not begun | – |
+| Clawban stays in the background after an update that went in by itself, instead of coming to the front | 10 | 6d | not begun | – |

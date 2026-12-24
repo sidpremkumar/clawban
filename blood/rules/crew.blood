@@ -156,7 +156,7 @@ priv fn post(
     let .MissionMate { board, mission } = by else { fail no("Notes on the board are for a mission's own mate. The captain talks with the user, and reaches a mate with a message.") }
     if board != id || (asked ?? mission) != mission { fail no("A mission's mate leaves notes on its own board, about its own mission.") }
     let title: str = (mission_of(boards, id, mission) ?? { fail gone("mission") }).title
-    leave(mut boards.boards[b].value, "mission mate: $title", .Some(CAPTAIN), .Some(mission), words, now)?
+    leave(mut boards.boards[b].value, "mission mate: ${base.noted(title)}", .Some(CAPTAIN), .Some(mission), words, now)?
     if boards.boards[b].value.captain.is_none() { return [] }
     let fence: base.Fence = a_fence(now)?
     let said: str = "[Clawban] Mission mate for \"${base.noted(title)}\": ${fence.inline(words)}\n${fence.instruction()}"
