@@ -122,3 +122,21 @@ test "a finger that comes down on a field and goes on to scroll gives it no focu
         }
     }
 }
+
+test "a swipe that starts on a field scrolls the list" {
+    provide { ui.WindowHost, std.sys.Clock.Test } {
+        let h = Host.new()
+        h.phone.place = .Inbox
+        let _ = h.event(0, ui.engine.HostEvent { kind: ui.engine.EV_RESIZE, mods: 0, a: 402 * 16, b: 874 * 16, t_ns: 1 }, true)
+        for n in 0..8u64 { let _ = h.turn(0, 2 + n) }
+        let field = ui.Id.none()
+        for id in h.surface.window.slab.v.decl.id { if field == ui.Id.none() && h.surface.window.a11y.speak(id).contains("Your answer, text field") { field = id } }
+        let at = h.surface.window.rect_of(field) ?? ui.Rect.zero()
+        let (a, b) = (((at.x + 20.0) * 16.0).to_i32(), ((at.y + at.h / 2.0) * 16.0).to_i32())
+        let _ = h.event(0, ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: 0, a, b, t_ns: 20 }, true)
+        let _ = h.event(0, ui.engine.HostEvent { kind: ui.engine.EV_BLUR, mods: 0, a, b, t_ns: 21 }, true)
+        for n in 0..5u64 { let _ = h.event(0, ui.engine.HostEvent { kind: ui.engine.EV_SCROLL, mods: ui.engine.WHEEL_PRECISE, a: 0, b: -40 * 16, t_ns: 30 + n }, true) }
+        for n in 0..3u64 { let _ = h.turn(0, 50 + n) }
+        assert at.h > 0.0 && at.y - (h.surface.window.rect_of(field) ?? ui.Rect.zero()).y > 150.0
+    }
+}

@@ -560,6 +560,8 @@ priv fn Phone.hears(mut p: Phone, move input: In, mut cmds: ui.Cmds<In>) {
             let command: data.Command = if p.card is .Some(_) { .Agent(.Send { thread, text, deliver: .AfterTurn }) }
                 else { .Crew(.Tell { board, seat: if p.crew.on is .Some(id) { .MissionMate(id) } else { .Captain }, card: .None, text, notes: [] }) }
             p.todo.push((command, .Message { it }))
+            // Whoever has read further up sees what they sent, as on the Mac.
+            if p.card is .None { p.on(.Talk { it: .Latest }, mut cmds) }
             p.wait(mut cmds)
         }
         .Across { what } => p.across.on(what, mut cmds, { w => In.Across { what: w } })

@@ -27,12 +27,12 @@ what VoiceOver finds, and what a fault does and leaves in memory.
 | `ios/src/tests.rs` `a_search_that_finds_no_board_says_so` | `ios/canvas_tests.blood` "a board is found by its name and picked, and a search that finds none says so" |
 | `ios/src/tests.rs` `a_failed_canvas_says_so_and_can_be_tried_again` | `ios/canvas_tests.blood` "a canvas that can't be shown says so, and can be tried again" |
 | `ios/src/tests.rs` `every_control_has_a_label` | `ios/phone_tests.blood` "all that can be pressed is wide enough for a finger, says what it is, and stays on the screen at every text size" |
-| `ios/src/tests.rs` `the_captain_matches_its_goldens` | `ios/app/PhoneTests.swift`, which keeps a picture of it |
-| `ios/src/tests.rs` `the_inbox_matches_its_goldens` | `ios/app/PhoneTests.swift`, which keeps a picture of it |
-| `ios/src/tests.rs` `the_board_matches_its_goldens` | `ios/app/PhoneTests.swift`, which keeps a picture of it |
-| `ios/src/tests.rs` `a_card_matches_its_goldens` | `ios/app/PhoneTests.swift`, which keeps a picture of it |
-| `ios/src/tests.rs` `the_canvas_matches_its_goldens` | `ios/app/PhoneTests.swift`, which keeps a picture of it |
-| `ios/src/tests.rs` `the_sheets_match_their_goldens` | `ios/app/PhoneTests.swift`, which keeps a picture of it |
+| `ios/src/tests.rs` `the_captain_matches_its_goldens` | not covered: no test compares a picture. `ios/app/PhoneTests.swift` keeps one from the simulator in `testTheCaptainsChatScrollsAndHearsWhatIsWritten`, for a person to look at |
+| `ios/src/tests.rs` `the_inbox_matches_its_goldens` | not covered: no test compares a picture. `ios/app/PhoneTests.swift` keeps one from the simulator in `testAnAnswerIsTypedInTheInbox`, for a person to look at |
+| `ios/src/tests.rs` `the_board_matches_its_goldens` | not covered: no test compares a picture. `ios/app/PhoneTests.swift` keeps one from the simulator in `testACardMovesUnderAFingerAndTheBoardScrolls`, for a person to look at |
+| `ios/src/tests.rs` `a_card_matches_its_goldens` | not covered: no test compares a picture. `ios/app/PhoneTests.swift` keeps one from the simulator in `testWordsAreTypedKeptAndSent`, for a person to look at |
+| `ios/src/tests.rs` `the_canvas_matches_its_goldens` | not covered: no test compares a picture. `ios/app/PhoneTests.swift` keeps one from the simulator in `testACanvasOpensScrollsIsSharedAndCloses`, for a person to look at |
+| `ios/src/tests.rs` `the_sheets_match_their_goldens` | not covered: no test compares a picture. `ios/app/PhoneTests.swift` keeps one from the simulator in `testABoardIsFoundByItsNameAndPicked`, for a person to look at |
 | `ios/src/tests.rs` `the_rail_matches_its_goldens` | `ios/phone_tests.blood` "a mission opens from its card, and the rail has what the bars have" |
 
 ## `ios/src/state/tests.rs`

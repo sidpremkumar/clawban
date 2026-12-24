@@ -29,6 +29,12 @@ final class PhoneTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
     }
 
+    /// A finger that comes down while the list still glides only stops it.
+    func still(_ one: XCUIElement) {
+        var was = CGRect.null
+        for _ in 0..<20 where was != one.frame { was = one.frame; Thread.sleep(forTimeInterval: 0.3) }
+    }
+
     /// The box is the last on its screen. What a mission or an agent asks has a "Send" of its own.
     func send() {
         let all = app.buttons.matching(identifier: "Send")
@@ -42,8 +48,8 @@ final class PhoneTests: XCTestCase {
     func card(_ words: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch }
 
     /// Right after coming back, iOS hands many taps to no app, and while it still zooms the app open a tap lands beside where the
-    /// button will be. One that does come down on the button has to press it, 20 times over; the window notes where, before the app
-    /// decides anything. A second after coming back iOS has no reason left, so from then on every tap has to.
+    /// button will be. The app moves on under the finger then, and more than ten points of that are a swipe to iOS, for every app. One that
+    /// comes down where it was aimed has to press the button, 20 times over; the window notes where, before the app decides anything. A second after coming back iOS has no reason left, so from then on every tap has to.
     func testTheFirstTapAfterComingBackCounts() {
         open()
         let fingers = app.otherElements.matching(NSPredicate(format: "identifier BEGINSWITH 'Fingers'")).firstMatch
@@ -61,7 +67,7 @@ final class PhoneTests: XCTestCase {
             // "Fingers", how many, and where the last one came down.
             let last = after.split(separator: " ").compactMap { Double($0) }
             if after == before { nowhere += 1 }
-            else if last.count == 3 && place(name).frame.contains(CGPoint(x: last[1], y: last[2])) { came += 1; XCTAssertTrue(pressed, "tap \(came), \(after)") }
+            else if last.count == 3 && hypot(last[1] - place(name).frame.midX, last[2] - place(name).frame.midY) < 8 { came += 1; XCTAssertTrue(pressed, "tap \(came), \(after)") }
             else { beside += 1 }
             if over { late += 1; XCTAssertTrue(pressed, "a second after coming back, \(after) after \(before)") }
             XCTAssertLessThan(beside + nowhere, 40, "too few come down on the button for the test to say anything")
@@ -138,7 +144,8 @@ final class PhoneTests: XCTestCase {
         let last = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Two PRs are ready for you.'")).firstMatch
         XCTAssertTrue(last.waitForExistence(timeout: 5))
         keep("captain")
-        let at = last.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.3))
+        // A place on the screen: the text itself goes out of view.
+        let at = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: last.frame.midX, dy: last.frame.midY))
         for _ in 0..<5 where !first.exists { at.press(forDuration: 0.05, thenDragTo: at.withOffset(CGVector(dx: 0, dy: 160))) }
         XCTAssertTrue(first.waitForExistence(timeout: 5), "the list goes with the finger")
         keep("scrolled")
@@ -308,6 +315,8 @@ final class PhoneTests: XCTestCase {
         let at = page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         at.press(forDuration: 0.05, thenDragTo: at.withOffset(CGVector(dx: 0, dy: 60)))
         XCTAssertGreaterThan(page.frame.minY, was.minY + 20, "a finger on the page moves the list")
+        app.swipeUp(velocity: .slow)
+        still(all)
         all.tap()
         XCTAssertTrue(all.waitForNonExistence(timeout: 5))
         let link = app.webViews.links["The template"]

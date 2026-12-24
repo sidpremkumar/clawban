@@ -135,8 +135,9 @@ uint64_t blood_ui_present_frame(uint64_t host, const QuadInst *quads, uint64_t q
 
 uint64_t blood_ui_a11y_update(uint64_t host, const UiA11yNode *nodes, uint64_t count, const uint64_t *removed, uint64_t removedCount,
                               const uint8_t *text, uint64_t length, uint64_t focus, uint64_t focusChanged) {
-    (void)removed, (void)removedCount, (void)focus, (void)focusChanged;
+    (void)removed, (void)removedCount, (void)focus;
     PhoneView *view = viewOf(host);
+    if (focusChanged != 2) return view != nil; // Blood's own list. That of `spoken` in host.blood comes right after it and has more.
     [view describe:nodes count:count text:text length:length];
     return view != nil;
 }

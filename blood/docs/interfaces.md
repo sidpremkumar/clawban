@@ -782,6 +782,9 @@ itself moves it, they are dropped. `kit.types_secret(w)` says that the focused f
 learns nothing. Its type is that of a one-time code, which keeps iOS from offering saved passwords or to save this one; a code that has just
 come in Messages is all it may offer.
 
+Blood's own list for UIKit has only what has a name. The text of a chat is a description, so `spoken` in `ios/host.blood` makes the whole
+list after each frame, and `PhoneView` takes only that one. Of a secret it says "Filled in", never the words or how many.
+
 Nothing in `ios` may make a `Shared` with a mutex: its lock brings Blood's threads along, and those look up `__ulock_wait`, which
 Apple doesn't publish, by name. What has to outlive a call stands in a box of `std.hot` instead, as `Host` does.
 

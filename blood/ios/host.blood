@@ -39,7 +39,13 @@ fn Host.turn(mut h: Host, handle: u64, t_ns: u64) -> u32 needs { ui.WindowHost, 
     h.lay_text(handle)
     for text in std.mem.take(mut h.phone.copies) { let _ = ui.engine.host_clipboard_write(handle, text) }
     kit.hide_marked(mut h.surface.window)
+    h.surface.shell.a11y_nodes.clear()
     h.surface.frame_with(h.phone, handle, ios.draw)
+    // Blood fills its list again only when it has drawn.
+    if h.surface.shell.a11y_nodes.len() > 0 {
+        let all = spoken(h.surface.window)
+        let _ = ui.WindowHost.a11y_update(handle, all.nodes.view_of(), [], all.text.view_of(), h.surface.window.focused().bits, OURS)
+    }
     // The next frame has the sizes this one found.
     if h.phone.measured(h.surface.window) { h.surface.window.invalidate() }
     for text in std.mem.take(mut h.phone.says) { let _ = ui.WindowHost.a11y_announce(handle, std.bytes.of_str(text), 1) }
@@ -52,6 +58,37 @@ fn Host.turn(mut h: Host, handle: u64, t_ns: u64) -> u32 needs { ui.WindowHost, 
     h.surface.requests(0, false) & WANTS_FRAME | (if h.phone.held.is_some() { HOLDS } else { 0 }) | (if h.phone.links.len() > 0 { LINK } else { 0 })
         | (if types.on { TYPES } else { 0 }) | (if types.secret { SECRET } else { 0 }) | (if types.other { OTHER } else { 0 })
         | (if h.phone.tells.len() > 0 { TELLS } else { 0 }) | (if shares { SHARES } else { 0 }) | (if is_other { SCREEN } else { 0 })
+}
+
+/// Says that a list for VoiceOver is the one of `spoken`. `PhoneView` leaves Blood's own aside.
+priv const OURS: u64 = 2
+
+/// The nodes for VoiceOver, and the text they point into.
+struct Spoken { nodes: Vec<ui.engine.A11yNode> = [], text: Vec<u8> = [] }
+
+/// What VoiceOver says for the words in a field for a secret: nothing of them, nor how many.
+priv const FILLED: str = "Filled in"
+
+/// All that VoiceOver can say of what is on the screen. Blood's own list for UIKit has only what has a name, so it is without the text of a
+/// chat and without what is only described. What says nothing is in it too, for what is in a sheet is found by its parents. What only listens
+/// under the rows of a list isn't: it has the list's name, and would lie before all of them.
+fn spoken(w: ui.Scene<ios.In>) -> Spoken {
+    let all = Spoken {}
+    let from: view Vec<u8> = w.a11y.curr.bytes
+    for i in 0..w.slab.v.decl.len() {
+        let id = w.slab.shown.id[i]
+        let .Some(sem) = w.a11y.node(id) else { continue }
+        if w.slab.shown.alpha[i] <= 0.0 || w.slab.v.decl.kind[i] is ui.engine.Kind.Spacer { continue }
+        let r = ui.engine.clip_to(w.slab.shown.clip[i], w.slab.shown.presented[i])
+        if r.w <= 0.0 || r.h <= 0.0 { continue }
+        let at = all.text.len().to_u32()
+        all.text.push_bytes(from[sem.label_at.to_u64()..(sem.label_at + sem.label_len).to_u64()])
+        let value_at = all.text.len().to_u32()
+        if sem.value_len > 0 && sem.role is .TextField && kit.is_secret(w, id) { all.text.push_bytes(std.bytes.of_str(FILLED)) }
+        else { all.text.push_bytes(from[sem.value_at.to_u64()..(sem.value_at + sem.value_len).to_u64()]) }
+        all.nodes.push(ui.engine.A11yNode { x: r.x, y: r.y, w: r.w, h: r.h, value_len: all.text.len().to_u32() - value_at, ..sem.to_abi(at, value_at) })
+    }
+    all
 }
 
 priv fn Host.lay_text(mut h: Host, handle: u64) needs { ui.WindowHost } {

@@ -739,5 +739,64 @@ test "what an input method hasn't finished in a secret is neither drawn nor spok
         let _ = h.keyed(0, 0, "ni", 21)
         assert std.text.from_utf8_lossy(h.surface.window.slab.shown.field_text.view_of()) == "****"
         assert heard.ends_with(", **") && h.surface.window.a11y.speak(field) == heard && h.phone.says.is_empty()
+        // What VoiceOver gets is the same for a short secret and a longer one, with the focus in the field or elsewhere.
+        for away in [false, true] {
+            let lists: Vec<str> = []
+            for more in ["", "cdefgh"] {
+                h.surface.window.input_with(mut h.phone, .Focus { id: field }, draw, hear)
+                let _ = h.keyed(0, 1, more, 22)
+                if away { h.surface.window.input_with(mut h.phone, .Focus { id: ui.Id.none() }, draw, hear); let _ = h.turn(0, 23) }
+                let all = ios.host.spoken(h.surface.window)
+                lists.push("${std.text.from_utf8_lossy(all.text)} ${std.text.join(["${n.value_len}" for n in all.nodes], " ")}")
+            }
+            assert lists[0] == lists[1] && !lists[0].contains("**") && !lists[0].contains("cd")
+            if !away { assert lists[0].contains("Filled in") }
+        }
     }
+}
+
+test "VoiceOver gets the text of a chat, and all else on the screen that has a name or a description" {
+    let r = rig()
+    let all = ios.host.spoken(r.w)
+    let is_said = false
+    for n in all.nodes {
+        assert n.w > 0.0 && n.h > 0.0 && (n.parent == 0 || all.nodes.any({ m => m.id == n.parent }))
+        let from = n.value_at.to_u64()
+        if std.text.from_utf8_lossy(all.text[from..from + n.value_len.to_u64()]).contains("Two PRs are ready for you.") { is_said = true }
+    }
+    assert is_said
+    // What Blood finds itself is in it too, in the same order.
+    let blood: Vec<ui.engine.A11yNode> = []
+    ui.ios.visible(r.w, mut blood)
+    let at: u64 = 0
+    for n in all.nodes { if at < blood.len() && n.id == blood[at].id { at += 1 } }
+    assert blood.len() > 0 && at == blood.len() && all.nodes.len() > at
+    // Not what has gone off the page, and not what a sheet covers.
+    assert !std.text.from_utf8_lossy(all.text).contains("Where are we?")
+    r.p.on(.Sheet { which: .Some(.Settings) }, mut ui.Cmds.new<In>())
+    r.settle()
+    let sheet = ios.host.spoken(r.w)
+    // The sheet is known as one, and what is in it leads up to it.
+    let dialogs = [n.id for n in sheet.nodes if n.role == ui.engine.Role.Dialog.raw()]
+    assert dialogs.len() == 1
+    let inside: Vec<u64> = dialogs.clone()
+    let close = false
+    for n in sheet.nodes {
+        if !inside.contains(n.parent) { continue }
+        inside.push(n.id)
+        if std.text.from_utf8_lossy(sheet.text[n.label_at.to_u64()..(n.label_at + n.label_len).to_u64()]) == "Close" { close = true }
+    }
+    assert close
+    let covered = std.text.from_utf8_lossy(sheet.text)
+    assert covered.contains("Settings") && !covered.contains("Two PRs are ready for you.") && !covered.contains("Message the captain")
+}
+
+test "what is written to the captain is in view once it is sent, also for whoever has read further up" {
+    let r = rig()
+    r.input(.Wheel { x: 200.0, y: 640.0, dy: -4000.0, precise: true })
+    assert !r.p.talk.place().1 && !r.says("Approve both")
+    r.p.typed("Approve both")
+    r.p.on(.Send, mut ui.Cmds.new<In>())
+    r.settle()
+    assert r.p.talk.place().1 && r.says("Approve both")
 }
