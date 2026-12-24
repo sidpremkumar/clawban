@@ -174,10 +174,8 @@ test "a setting goes to the engine once, and why it wasn't taken is said there, 
 
 test "a setting or a key whose saving took too long may have been saved all the same, and Settings say so" {
     for is_key in [false, true] {
-        let r = at_settings()
+        let r = if is_key { at_key(.LinearKey) } else { at_settings() }
         if is_key {
-            r.sets(.Jump { section: "linear" })
-            r.fills_key(.LinearKey)
             r.sets(.Press(.KeepKey))
         } else {
             r.sets(.Set { key: "appearance.loudWorkingCards", value: "true" })
