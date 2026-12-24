@@ -37,7 +37,7 @@ class Beside(unittest.TestCase):
             ("measure-try ./measure.sh --try", "", set()),
             ("/tmp/bin/usage try /tmp/app", "", set()),
             ("/tmp/bin/usage may", "", set()),
-            ("python3 blood/scripts/measure/usage_tests.py", "", set()),
+            ("/bin/bash blood/scripts/measure/usage_tests.sh", "", set()),
             ("/made/up/bin/blood --db build/db/asan test --asan shell", "", {"a sanitizer run"}),
             ("blood test mac --ubsan", "", {"a sanitizer run"}),
             ("blood --db build/db/test test asan", "", set()),
