@@ -100,7 +100,7 @@ test "the user allows a repository's commands on each board: a sweep over two re
         let known: outside.Known = trees()
         known.worktrees = [tree(), tree(POND, "pond")]
         known.links = [(POND.clone(), POND.clone(), "/work/garden"), (TREE.clone(), TREE.clone(), project.clone())]
-        let (reply, removed) = swept(does_on(boards.clone(), [sweeping(picks)], known)?)?
+        let (reply, removed) = swept(does_on(boards, [sweeping(picks)], known)?)?
         assert reply == did(data.Swept { gone: [POND.clone(), TREE.clone()] }) && removed.len() == 2
         assert removed[0].starts_with("repos.remove $POND ") && removed[0].ends_with(" with steps")
         assert removed[1].starts_with("repos.remove $TREE ") && !removed[1].ends_with(" with steps")

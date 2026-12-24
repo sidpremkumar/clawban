@@ -189,7 +189,7 @@ test "a start that fails leaves whoever sits there, and the mission hears of it 
     // One that still sits there goes on, and only the user hears why there is no new one. A dry run says it in one line of its own.
     let with_mate: data.Workspace = provide { Real } { with_missions()?.boards.value.clone() }
     for (fault, told) in [(outside.Fault.NotReady, true), (.DryRun, false)] {
-        let still: Seen = does_on(with_mate.clone(), [Errand { command: seating(.MissionMate(MISSION)), by_user: true }], failing("agents.start", fault), offer)?
+        let still: Seen = does_on(with_mate, [Errand { command: seating(.MissionMate(MISSION)), by_user: true }], failing("agents.start", fault), offer)?
         assert still.told.is_empty() && still.failed.len() == 1 && still.asked.contains("chairs.left It didn't work.") == told
     }
     assert seats_on(offer, .Captain, [("agents.start", .TimedOut)])?.asked.any({ line => line.contains("may have happened") })

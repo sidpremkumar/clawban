@@ -230,7 +230,7 @@ test "a card that is settled, by hand or by itself, leaves its worktree to anybo
         for (boards, there, why) in cases {
             let known: outside.Known = there.clone()
             known.pulls = [merged.clone()]
-            let came: Seen = does_on(boards.clone(), [settling(by_user)], known)?
+            let came: Seen = does_on(boards, [settling(by_user)], known)?
             // The card is settled all the same, and its pane closed.
             assert came.told.len() == 1 && came.told[0] is .Agent { agent: .Some(agent), .. } && agent.settled == .Some(true)
             assert came.asked.any({ a => a.starts_with("agents.act t ") }) && came.asked.any({ a => a.starts_with("repos.remove") }) == (why == "")
@@ -301,7 +301,7 @@ test "the threads of a completed board's coordinators are filed away and taken b
         // Nobody is the minion.
         let seats: Vec<data.Seat> = [.Captain, .Minion, .MissionMate(MISSION)]
         let errands: Vec<Errand> = [Errand { command: .Crew(.Settle { board: HOME, seat, settled }), by_user: false } for seat in seats]
-        let came: Seen = does_on(boards.clone(), errands, failing("agents.act captain", .Unreachable))?
+        let came: Seen = does_on(boards, errands, failing("agents.act captain", .Unreachable))?
         assert came.asked == ["agents.act captain {\"Settle\":{\"0\":$settled}}", "agents.act mate {\"Settle\":{\"0\":$settled}}"]
         assert came.failed.len() == 1 && came.failed[0].0 == 0 && came.told.is_empty()
     }
@@ -310,7 +310,7 @@ test "the threads of a completed board's coordinators are filed away and taken b
     let .Some(agent) = paned.cards[0].value.agent.clone() else { assert false; return }
     boards.boards[0].value.captain = .Some(json.keep(data.Coordinator { rex: agent.value.rex.clone(), started_at: AT, thread_id: text_id("pane") }))
     for (settled, fault, ends) in [(true, outside.Fault.Unreachable, true), (true, .TimedOut, false), (false, .Unreachable, false)] {
-        let came: Seen = does_on(boards.clone(), [Errand { command: .Crew(.Settle { board: HOME, seat: .Captain, settled }), by_user: false }], failing("agents.act pane", fault))?
+        let came: Seen = does_on(boards, [Errand { command: .Crew(.Settle { board: HOME, seat: .Captain, settled }), by_user: false }], failing("agents.act pane", fault))?
         assert came.failed.is_empty() == ends && came.asked.contains("passes.revoke cb_1") == ends
     }
 }
@@ -348,7 +348,7 @@ test "a paused loop goes on after the user wrote to the agent, and not when the 
             o.boards.value = boards.clone()
             let send: data.Command = .Agent(.Send { thread: base.TextId<base.of.Thread> { text: "t" }, text: "Go on.", deliver: .Steer })
             let done: Done = o.act_all([data.Ask { change: "a", by: .User, command: send }], AT)
-            let came: Seen = does_on(o.boards.value.clone(), done.after, known.clone())?
+            let came: Seen = does_on(o.boards.value, done.after, known.clone())?
             for what in came.told { let _ = o.act(data.Ask { change: "", by: .Clawban, command: .Noticed(what.clone()) }, AT)? }
             assert came.asked.filter({ a => a.starts_with("agents.act") }).len() == 1 && o.boards.value.cards[0].value.agent is .Some(now) && now.value.loop_guard.is_none() == goes_on
         }
@@ -479,7 +479,7 @@ test "a completed board asks for T3 Code once, and says once that it isn't conne
     let all: Vec<Errand> = [Errand { command: .Agent(.Settle { card, settled: true, remove_worktree: false }), by_user: true } for card in [FIRST, SECOND, FIRST]]
     let act: str = "agents.act t {\"Settle\":{\"0\":true}}"
     for (fault, said) in [(outside.Fault.NotReady, 1u64), (.TimedOut, 3)] {
-        let came: Seen = does_on(boards.clone(), all, failing("agents.act", fault))?
+        let came: Seen = does_on(boards, all, failing("agents.act", fault))?
         assert came.failed.len() == said && came.asked == (if said == 1 { ["$act by the user", act.clone(), act.clone()] } else { Vec.filled(3, "$act by the user") })
     }
     // They are one job, and an agent that starts on one of the cards afterwards waits for all of it.
