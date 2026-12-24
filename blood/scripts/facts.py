@@ -23,13 +23,14 @@ KEEPS_OUT = {
     "timed": ("a measurement", "the Rust check"),
     "measurement": ("a measurement", "the Rust check", "a Blood check", "a sanitizer run"),
 }
-# The steps of check.sh that only some changes need: the folders and files each one is about. Bar, drain, frame and box build
+# The steps of check.sh that only some changes need: the folders and files each one is about. Bar, drain, frame, drop and box build
 # parts of `shell`.
 ABOUT = {
     "hands": ("scripts/measure", "scripts/drive", "scripts/facts.py"),
     "bar": ("scripts/bar_test.sh", "shell"),
     "drain": ("scripts/drain_test.sh", "shell"),
     "frame": ("scripts/frame_test.sh", "shell"),
+    "drop": ("scripts/drop_test.sh", "shell"),
     "box": ("scripts/drive", "shell"),
     "pack": ("pack", "scripts/pack"),
 }

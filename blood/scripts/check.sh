@@ -54,6 +54,7 @@ some hands hands
 some bar scripts/bar_test.sh
 some drain scripts/drain_test.sh
 some frame scripts/frame_test.sh
+some drop scripts/drop_test.sh
 step check blood --db build/db/check check
 step lint lint
 # shellcheck disable=SC2086 # the packages are a list

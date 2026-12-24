@@ -12,8 +12,8 @@ pub shareable service Keeper {
     /// The data folder, or the one of the canvases, icons, logs, handoffs or pictures in it, made when it isn't there. Everything with it fails once the data
     /// folder was moved or replaced.
     fn folder(home: str, which: Which) -> files.Folder fails { data.Refused };
-    /// A file in one of them that an older Clawban may have written too, so its content is noted.
-    fn put(home: str, which: Which, name: str, bytes: [u8]) fails { data.Refused };
+    /// A file in one of them that an older Clawban may have written too, so its content is noted. Gives whether what it replaced was noted as well.
+    fn put(home: str, which: Which, name: str, bytes: [u8]) -> bool fails { data.Refused };
 }
 
 @derive(Copy, Eq) pub enum Which { Data, Canvases, Icons, Logs, Digests, Renders, Asks, Attachments }
@@ -35,9 +35,12 @@ pub layer InStore(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>):
         }
     }
     fn folder(home: str, which: Which) -> files.Folder fails { data.Refused } { folder_in(place, held, home, which)? }
-    fn put(home: str, which: Which, name: str, bytes: [u8]) fails { data.Refused } {
+    fn put(home: str, which: Which, name: str, bytes: [u8]) -> bool fails { data.Refused } {
         let folder: files.Folder = folder_in(place, held, home, which)?
+        let old: Option<Vec<u8>> = try { folder.load(name, MOST_BYTES)? } catch { files.Failed { .. } => .None }
+        let was_noted: bool = if old is .Some(there) { folder.has_note(name, files.Notes.hash(there)) } else { false }
         folder.save_noted(name, bytes) catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
+        was_noted
     }
 }
 

@@ -83,6 +83,8 @@ lied_to() {
     if until_so gone; then ok "the server of an engine that is killed ends, and its mcp.json goes"; else no "the server of a killed engine is still there"; for left in $(servers lies); do kill "$left"; done; fi
     exit $failed
 }
+# Every tool for every caller, with boards and an engine of its own.
+if ! python3 -B scripts/mcp/tools.py; then failed=1; fi
 stranger >"$TMP/stranger" & strange=$!
 lied_to >"$TMP/lied" & lied=$!
 

@@ -1,53 +1,78 @@
 /// Follows the theme that is picked in T3 Code.
 namespace themes
 
-/// Reads the theme again when its files have changed, for as long as Clawban shows it or one the user made there.
+/// Reads the theme again when its files have changed, for as long as Clawban shows it or one the user made there. It keeps the last one
+/// while a file is gone, half written or can't be read.
 pub struct Follower {
     priv at: ThemePlaces
     /// Names, sizes and times of the files at the last look.
     priv seen: Option<Vec<str>> = .None
-    priv theme: Option<data.T3Theme> = .None
+    /// Which of the places had something once.
+    priv had: Vec<str> = []
+    priv page: data.ThemePage = data.ThemePage {}
     priv own: Option<str> = .None
 }
 
 pub fn Follower.new(at: ThemePlaces) -> Follower { Follower { at: at.clone() } }
 
-/// As it was read last. `.None` when there is no sign of T3 Code.
-pub fn Follower.theme(f: Follower) -> Option<data.T3Theme> { f.theme.clone() }
+/// As it was read last.
+pub fn Follower.page(f: Follower) -> data.ThemePage { f.page.clone() }
 
-/// It looked, and there is no sign of T3 Code. Not so while it hasn't looked yet.
-pub fn Follower.is_missing(f: Follower) -> bool { f.seen.is_some() && f.theme.is_none() }
-
-/// [[Follower.refresh]], unless `picked` in Clawban's settings is a theme of Clawban's own. The first time it reads either way, to
-/// know which themes the user made. One of those is remembered, as its file may be gone for a moment while it is replaced.
+/// Looks for a change, unless `picked` in Clawban's settings is one of Clawban's own. With another id it reads once, to know whether the
+/// user made that theme; such a one is remembered. True when it is another theme now, and when the first look finds none.
 /// Call it every few seconds at most: T3's storage changes with nearly every click there, and each change reads all of its files again.
 pub fn Follower.look(mut f: Follower, picked: str) -> bool needs { outside.Others } {
-    if f.theme is .Some(theme) {
+    if picked == CLAWBANS { return false }
+    if f.page.t3 is .Some(theme) {
         if theme.made.any({ made => made.id == picked }) { f.own = .Some(picked.clone()) }
         if picked != FOLLOWS_T3 && f.own != .Some(picked.clone()) { return false }
     }
-    f.refresh()
+    f.refresh(picked)
 }
 
-/// Reads the theme if its files have changed. True when it is another one now, and when the first look finds none.
-pub fn Follower.refresh(mut f: Follower) -> bool needs { outside.Others } {
-    let now = marks(f.at)
+/// Looks for a change whatever is `picked`: the user sees all themes just now.
+pub fn Follower.refresh(mut f: Follower, picked: str) -> bool needs { outside.Others } {
+    let (now, there) = marks(f.at)
     if f.seen == .Some(now.clone()) { return false }
     let is_first = f.seen.is_none()
-    let read = read_theme(f.at)
     f.seen = .Some(now)
-    let is_other = f.theme != read
-    f.theme = read
-    is_other || is_first
+    let is_less = f.had.any({ place => !there.contains(place) })
+    for place in there { if !f.had.contains(place) { f.had.push(place.clone()) } }
+    let last = f.page.clone()
+    if is_less && last.t3.is_some() { return false }
+    let found = read_theme(f.at)
+    if last.t3 is .Some(old) {
+        let .Some(theme) = found.theme.clone() else { return false }
+        if !found.is_whole { return false }
+        // One that is drawn, or whose file is just being written, stays as it was.
+        for made in old.made {
+            let id: Option<str> = .Some(made.id.clone())
+            let is_shown = made.id == picked || theme.id == id || theme.light == id || theme.dark == id
+            if (is_shown || found.broken.contains(made.id)) && !theme.made.any({ one => one.id == made.id }) { theme.made.push(made.clone()) }
+        }
+        by_name(mut theme.made)
+        f.page.t3 = .Some(theme)
+    } else { f.page = data.ThemePage { t3: found.theme.clone(), is_missing: found.theme.is_none() && found.is_whole } }
+    f.page != last || is_first
 }
 
-/// How the files look from outside. None is opened.
-priv fn marks(at: ThemePlaces) -> Vec<str> needs { outside.Others } {
-    let out: Vec<str> = []
-    for file in entries_of(at.userdata, at.userdata) { if file.name == "settings.json" || file.name == "environment-id" { out.push(mark(at.userdata, file)) } }
-    for folder in at.databases { for file in entries_of(folder, folder) { out.push(mark(folder, file)) } }
+/// How the files look from outside, and which of the places have any. None is opened.
+priv fn marks(at: ThemePlaces) -> (Vec<str>, Vec<str>) needs { outside.Others } {
+    let (out, there): (Vec<str>, Vec<str>) = ([], [])
+    for file in entries_of(at.userdata, at.userdata) {
+        if file.name != "settings.json" && file.name != "environment-id" { continue }
+        out.push(mark(at.userdata, file))
+        there.push(file.name.clone())
+    }
+    for folder in at.databases {
+        let files = entries_of(folder, folder)
+        for file in files { out.push(mark(folder, file)) }
+        if !files.is_empty() && !there.contains(STORAGE) { there.push(STORAGE.clone()) }
+    }
     for file in entries_of("${at.userdata}/themes", at.userdata) { out.push(mark("${at.userdata}/themes", file)) }
-    out
+    (out, there)
 }
+
+priv const STORAGE: str = "Local Storage"
 
 priv fn mark(folder: str, file: outside.Found) -> str { "$folder/${file.name} ${file.bytes} ${file.changed_at.ms}" }

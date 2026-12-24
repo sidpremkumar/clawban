@@ -109,7 +109,7 @@ fn milestone_gone(mut m: data.Mission, board: data.Board, milestone: base.TextId
 }
 
 // What goes along with the user's words, so that an answer typed in a chat settles what waits elsewhere. The chat hides it
-// by the first line.
+// by the first line. A title can come from Linear, so it stays on its line and can't look like a note of its own.
 
 priv fn questions_of(m: data.Mission, about: str) -> Vec<str> {
     let out: Vec<str> = []
@@ -120,7 +120,7 @@ priv fn questions_of(m: data.Mission, about: str) -> Vec<str> {
 /// The open questions of the mission, for its own mate.
 priv fn own_questions(m: data.Mission) -> str {
     if m.questions.is_empty() { return "" }
-    "\n\n[Clawban] Question cards still waiting on the user (don't re-ask them. If the message above answers one, record it with clawban_update_mission {decided: [{question: \"Q1\", answer: their words}]}: it becomes the next decision and the card goes away):\n${std.text.join(questions_of(m, ""), "\n")}"
+    "\n\n${data.NOTE_QUESTIONS} on the user (don't re-ask them. If the message above answers one, record it with clawban_update_mission {decided: [{question: \"Q1\", answer: their words}]}: it becomes the next decision and the card goes away):\n${std.text.join(questions_of(m, ""), "\n")}"
 }
 
 /// Those of every started mission, for the captain.
@@ -129,10 +129,10 @@ priv fn all_questions(missions: Vec<json.Kept<data.Mission>>) -> str {
     for kept in missions {
         let m: view data.Mission = kept.value
         if m.phase == .Proposed || !m.phase.is_open() { continue }
-        for line in questions_of(m, "mission \"${m.title}\" (id ${m.id.text()}) ") { lines.push(line.clone()) }
+        for line in questions_of(m, "mission \"${one_line(m.title, 120)}\" (id ${m.id.text()}) ") { lines.push(line.clone()) }
     }
     if lines.is_empty() { return "" }
-    "\n\n[Clawban] Mission decisions waiting on the user, shown as cards in this chat (don't re-ask them. If the message above answers one, record it with clawban_update_mission {mission: \"<id>\", decided: [{question: \"Q1\", answer: their words}]}: Clawban passes it to that mission's mate and the card goes away. If they ask about one, help them decide; the mission's mate has the detail, reach it with clawban_tell_mission_mate):\n${std.text.join(lines, "\n")}"
+    "\n\n${data.NOTE_DECISIONS} on the user, shown as cards in this chat (don't re-ask them. If the message above answers one, record it with clawban_update_mission {mission: \"<id>\", decided: [{question: \"Q1\", answer: their words}]}: Clawban passes it to that mission's mate and the card goes away. If they ask about one, help them decide; the mission's mate has the detail, reach it with clawban_tell_mission_mate):\n${std.text.join(lines, "\n")}"
 }
 
 /// The missions that wait for a Continue: the user may say "go on" instead of pressing it.
@@ -143,10 +143,10 @@ priv fn continues(missions: Vec<json.Kept<data.Mission>>, site: Site) -> str {
         let .Some(next) = waiting_wave(m, site.stands(m)) else { continue }
         let most: u64 = if next.stages.len() == 1 { 120 } else { 80 }
         let names: str = std.text.join(next.stages.map { i => "${tag(i)} \"${one_line(m.stages[i].value.title, most)}\"" }, ", ")
-        lines.push("- mission \"${m.title}\" (id ${m.id.text()}): Continue to ${if next.stages.len() == 1 { names } else { "Wave ${next.number} ($names)" }}")
+        lines.push("- mission \"${one_line(m.title, 120)}\" (id ${m.id.text()}): Continue to ${if next.stages.len() == 1 { names } else { "Wave ${next.number} ($names)" }}")
     }
     if lines.is_empty() { return "" }
-    "\n\n[Clawban] Missions waiting on Continue on the user, shown as a \"Continue to …\" card on the Board tab (don't tell them to go press Continue: point them at the card, or ask them. If the message above tells you to go on, press it for them with clawban_update_mission {mission: \"<id>\", continue: \"S…\" or \"W…\"}):\n${std.text.join(lines, "\n")}"
+    "\n\n${data.NOTE_CONTINUE} on the user, shown as a \"Continue to …\" card on the Board tab (don't tell them to go press Continue: point them at the card, or ask them. If the message above tells you to go on, press it for them with clawban_update_mission {mission: \"<id>\", continue: \"S…\" or \"W…\"}):\n${std.text.join(lines, "\n")}"
 }
 
 /// What the coordinator in that seat has to know beside what the user writes to it.

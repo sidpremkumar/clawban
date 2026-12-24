@@ -206,7 +206,7 @@ test "a picture's place is its own, and its Markdown can't be broken" {
             assert path_of(3, name, hash).starts_with(start) && !path_of(3, name, hash).contains("bf529434")
         }
     }
-    for (alt, caption, shown) in [("a [b]", Option<str>.None, "![a (b)](u)"), ("a", .Some(" Before "), "Before\n\n![a](u)"), ("a\nb", .Some(" "), "![a b](u)")] { assert markdown("u", outside.Picture { png: [], name: "", alt: alt.clone(), caption: caption.clone() }) == shown }
+    for (alt, caption, shown) in [("a [b]", Option<str>.None, "![a (b)](u)"), ("a", .Some(" Before "), "Before\n\n![a](u)"), ("a\nb", .Some(" "), "![a b](u)"), ("Beds\\", .None, "![Beds](u)"), ("The\r\n`new` beds \\\r\n", .None, "![The 'new' beds](u)")] { assert markdown("u", outside.Picture { png: [], name: "", alt: alt.clone(), caption: caption.clone() }) == shown }
     let first = with_block("![a](u)", "Fixes it.\n")
     assert first == "Fixes it.\n\n$MARKER\n## Images\n\n![a](u)\n" && with_block("![b](v)", first) == "$first\n![b](v)\n" && with_block("x", "").starts_with(MARKER)
 }
