@@ -112,6 +112,7 @@ priv fn said_of(agent: data.Agent, what: data.Happening, fence: base.Fence) -> s
             let why: str = (agent.failure ?? "The run failed without saying why.").clone()
             "agent failed${quoted(.Some(why), WORDS, fence)}. Suggested fix: ${agent.suggested_fix()}"
         }
+        .PullWasThere { pull } => "PR #${number_of(pull)} was there already"
         .PullOpened { pull } => "agent opened PR #${number_of(pull)} $pull"
         .PullMerged { pull } => "PR #${number_of(pull)} was merged"
         .PullReady { pull, title } => "${pull_words(pull, title, fence)} is green and ready for review: $pull. Clawban has already told the user, so don't notify them about it again. Look it over (`clawban_read_agent`), make sure the board and canvas show it, and carry on with the next ready card"

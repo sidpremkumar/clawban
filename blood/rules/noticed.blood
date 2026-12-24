@@ -6,7 +6,10 @@ priv fn noticed(mut boards: data.Workspace, settings: data.Settings, what: data.
     let out: data.Outcome = data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
     match what {
         .Agent { card, agent, happened } => agent_seen(mut boards, card_at(boards, card)?, agent, happened, now, mut out)?
-        .Pulls { pulls, happened } => {
+        .Pulls { pulls: all, happened } => {
+            // One that was opened or merged since is news all the same.
+            let pulls: Vec<data.Pull> = [pull.clone() for pull in all if !boards.first_read(pull.url) || [pull.created_at, pull.merged_at].any({ since => since is .Some(at) && !boards.is_old(at) })]
+            for pull in all { if !pulls.contains(pull) { taken_in(mut boards, pull) } }
             let news: Vec<(u64, Vec<data.Happening>)> = new_of_pulls(boards, happened)
             pulls_read(mut boards, pulls, now, mut out)?
             for b in 0..boards.boards.len() { end_watches(mut boards, b, now.seen.at) }
@@ -224,8 +227,24 @@ priv fn agent_seen(mut boards: data.Workspace, i: u64, seen: Option<data.Agent>,
     // The card has another agent by now.
     if seen is .Some(there) { if !data.same_thread(there.thread_id, old.thread_id) { return } }
     let b: u64 = board_at(boards, boards.cards[i].value.board_id)?
+    let is_first: bool = boards.first_look(boards.cards[i].value.id)
+    // What it had already isn't new because it is only found now.
+    if seen is .Some(there) {
+        for pull in there.pull_requests {
+            let is_late: bool = is_first || happened.any({ one => one is .PullWasThere { pull: late } && late == pull.value.url })
+            if !is_late || old.pull_requests.any({ had => data.pull_key(had.value.url) == data.pull_key(pull.value.url) }) { continue }
+            boards.hold_pull(pull.value.url)
+            old.pull_requests.push(pull.clone())
+        }
+    }
     let .Some(new) = after_look(old, seen, at) else {
         boards.cards[i].value.agent = .None
+        return
+    }
+    // One that ended since is news all the same.
+    if is_first && ![new.last_finished_at, new.failed_at].any({ end => end is .Some(at) && !boards.is_old(at) }) {
+        kept.value = new
+        boards.cards[i].value.agent = .Some(kept)
         return
     }
     // An agent that began since shows that a later start worked.
@@ -268,6 +287,18 @@ priv fn pulls_read(mut boards: data.Workspace, pulls: [data.Pull], now: data.Now
             boards.cards[i].value.agent = .Some(kept)
             move_after(mut boards, i, old, new, now.seen.at, mut out)?
         }
+    }
+}
+
+/// The first read of a pull request from before: how it stands is noted, and that is all.
+priv fn taken_in(mut boards: data.Workspace, pull: data.Pull) {
+    for card in mut boards.cards {
+        let .Some(agent) = card.value.agent.clone() else { continue }
+        for n in 0..agent.value.pull_requests.len() { if data.pull_key(agent.value.pull_requests[n].value.url) == data.pull_key(pull.url) { agent.value.pull_requests[n].value.state = .Some(pull.state) } }
+        card.value.agent = .Some(agent)
+    }
+    for board in mut boards.boards {
+        for watch in board.value.watched_prs.clone() { heard_pull(mut board.value, watch.value.thread_id, pull.url, pull.stands()) }
     }
 }
 

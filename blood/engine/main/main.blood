@@ -4,18 +4,18 @@
 namespace engine.main
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, outside.CommonCrypto, engine.Codes, engine.Limits, t3.Sqlite, work.Sys, web.Sys, std.tasks.PoolTasks } { begin() }
+    provide { std.sys.Host, std.os.Libc, outside.CommonCrypto, store.Attributes, engine.Codes, engine.Limits, t3.Sqlite, work.Sys, web.Sys, std.tasks.PoolTasks } { begin() }
 }
 
 bundle Mac = {
     std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.tasks.Tasks, std.os.Libc,
-    outside.CommonCrypto, engine.Codes, engine.Limits, t3.Sqlite, work.Sys, web.Sys
+    outside.CommonCrypto, store.Attributes, engine.Codes, engine.Limits, t3.Sqlite, work.Sys, web.Sys
 }
 
 priv fn begin() -> u8 needs { Mac } {
     std.sys.Process.ignore_sigpipe()
     if is_led_astray() { return 1 }
-    provide { outside.AppleHashes, engine.MacZone, engine.OnThisMac } { provide { rules.Rules, missions.Rules, linear.Sync } {
+    provide { outside.AppleHashes, engine.MacZone, engine.OnThisMac } { provide { rules.Rules, missions.Rules, linear.Sync, store.FileNotes } {
         let b: Begun = begun(data.BUILD) catch { why => return refused(why) }
         let own: Own = Own.of(b.place, b.held) catch { why => {
             b.release()
@@ -42,7 +42,7 @@ linear struct Own {
     followed: Shared<std.sync.Mutex<Map<u64, work.Followed>>>, github: Shared<std.sync.Mutex<github.Held>>, signing_in: Shared<std.sync.Mutex<engine.SignIns>>
 }
 
-fn Own.of(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>) -> Own needs { std.sys.Fs, std.sys.Env, std.sys.Random, engine.Codes, work.Sys } fails { data.Refused } {
+fn Own.of(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>) -> Own needs { std.sys.Fs, std.sys.Env, engine.Codes, work.Sys } fails { data.Refused } {
     let (is_real, home): (bool, str) = (is_real(engine.own_program() ?? "")?, std.sys.Env.var("HOME") ?? "")
     let beside: str = engine.own_folder() ?? { fail data.Refused { why: "macOS doesn't say where Clawban's engine lies." } }
     let found: Result<Vec<files.Folder>, files.Failed> = Shared.with_mutex(held) { mut h =>
@@ -107,7 +107,7 @@ layer NotYet: outside.Accounts {
 priv fn not_yet() -> outside.Failed { outside.Failed { fault: .NotReady, why: "Clawban's engine can't do that yet." } }
 
 /// The Mac itself. Each layer sees those around it.
-priv fn serve(mut b: Begun, o: Own) needs { Mac, engine.Rules, engine.Pictures, engine.Zone, outside.Hashes } {
+priv fn serve(mut b: Begun, o: Own) needs { Mac, engine.Rules, engine.Pictures, engine.Zone, outside.Hashes, files.Notes } {
     provide { NotYet, web.Native.Live, work.OtherFiles, engine.InApp(b.desk.door, b.desk.bell), keys.Stored(o.folder, o.redactor) } {
     provide { web.Names.Live, web.AppleSockets, work.ThisMac(o.mac, o.followed) } { provide { web.Apple } {
         b.server.owner.is_dry_run = !o.is_real
@@ -119,7 +119,7 @@ priv fn serve(mut b: Begun, o: Own) needs { Mac, engine.Rules, engine.Pictures, 
 bundle System = { outside.Web, outside.Sockets, outside.Programs, outside.Others, outside.Secrets, outside.Desktop, outside.Accounts }
 
 /// All that reaches anything outside does it through `System`, so nothing gets past a dry run.
-priv fn serve_over(mut b: Begun, o: Own) needs { Mac, System, engine.Rules, engine.Pictures, engine.Zone, outside.Hashes } {
+priv fn serve_over(mut b: Begun, o: Own) needs { Mac, System, engine.Rules, engine.Pictures, engine.Zone, outside.Hashes, files.Notes } {
     let grafana: str = b.server.owner.settings.value.grafana.value.url.clone()
     let first: Opened = open_up(grafana)
     Shared.with_mutex(o.grafana) { mut address => address = grafana.clone() }

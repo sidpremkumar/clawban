@@ -37,6 +37,7 @@ layer Moved: Keeper {
     fn save(_home: str, _boards: json.Kept<data.Workspace>) fails { data.Refused } { fail data.Refused { why: "Gone." } }
     fn save_settings(home: str, settings: json.Kept<data.Settings>, at: base.Moment) fails { data.Refused } { fail data.Refused { why: "Gone." } }
     fn folder(_home: str, _which: Which) -> files.Folder fails { data.Refused } { fail data.Refused { why: "Gone." } }
+    fn put(home: str, which: Which, name: str, bytes: [u8]) -> bool fails { data.Refused } { fail data.Refused { why: "Gone." } }
 }
 
 priv fn drawing(play: Play) -> Came needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError } {
@@ -207,7 +208,7 @@ test "pictures of canvases go after a week, and nothing else in their folder" {
         std.sys.Fs.symlink("$home/own.png", "$home/renders/canvas-link.png")?
         let after: Vec<(i64, u64)> = [(6, 5), (8, 3)]
         for (days, left) in after {
-            clear_renders(home, base.Moment { ms: now.ms + days * 86_400_000 })
+            clear_renders(home, base.Moment { ms: now.ms + days * 86_400_000 }, .None)
             assert std.sys.Fs.list("$home/renders")?.len() == left && std.sys.Fs.read_text("$home/own.png")? == "x"
         }
         assert std.sys.Fs.lstat("$home/renders/canvas-link.png")?.kind is .Symlink && std.sys.Fs.read_text("$home/renders/other.png")? == "x"

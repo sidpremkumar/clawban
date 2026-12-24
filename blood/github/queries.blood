@@ -2,7 +2,7 @@
 namespace github
 
 /// What is read of each pull request, however often. A whole batch costs one point of the hour's 5,000.
-const F: str = "fragment F on PullRequest{number url title body state isDraft reviewDecision additions deletions headRefName headRefOid mergedAt mergeable isInMergeQueue mergeQueueEntry{position} autoMergeRequest{enabledAt} labels(first:6){nodes{name color}} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}"
+const F: str = "fragment F on PullRequest{number url title body state isDraft reviewDecision additions deletions headRefName headRefOid createdAt mergedAt mergeable isInMergeQueue mergeQueueEntry{position} autoMergeRequest{enabledAt} labels(first:6){nodes{name color}} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}"
 
 /// The rest a list shows.
 const S: str = "fragment S on PullRequest{...F viewerDidAuthor updatedAt author{login} comments{totalCount} viewerLatestReview{state} viewerLatestReviewRequest{id} reviewThreads(first:50){nodes{isResolved comments(first:1){nodes{author{login}}}}}}"
@@ -15,7 +15,7 @@ const REVIEWERS: str = "query($$owner:String!,$$name:String!){$LIMIT repository(
 
 /// All that a page of its own shows but the files, whose diffs aren't in GraphQL.
 const PAGE: str = r#"query($owner:String!,$name:String!,$number:Int!){rateLimit{remaining resetAt} repository(owner:$owner,name:$name){pullRequest(number:$number){
-number url title body bodyHTML state isDraft baseRefName headRefName headRefOid mergedAt additions deletions changedFiles reviewDecision mergeable mergeStateStatus
+number url title body bodyHTML state isDraft baseRefName headRefName headRefOid createdAt mergedAt additions deletions changedFiles reviewDecision mergeable mergeStateStatus
 viewerCanMergeAsAdmin viewerDidAuthor updatedAt isInMergeQueue mergeQueueEntry{position} autoMergeRequest{enabledAt} author{login} labels(first:20){nodes{name color}}
 reviewRequests(first:20){nodes{requestedReviewer{__typename ...on User{login} ...on Team{name}}}} viewerLatestReview{state} viewerLatestReviewRequest{id}
 latestReviews(first:30){nodes{state author{login}}} comments(first:100){totalCount nodes{body bodyHTML createdAt url author{login}}}

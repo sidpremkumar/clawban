@@ -20,7 +20,7 @@ priv fn triage(mut boards: data.Workspace, b: u64, look: data.InboxLook, now: da
     for i in 0..boards.boards[b].value.inbox.len() {
         let item: data.InboxItem = boards.boards[b].value.inbox[i].value.clone()
         let is_time: bool = if both { item.reviewed_at.is_some() } else { at.ms >= item.created_at.plus(PATIENCE).ms }
-        if !is_time || item.notified_at.is_some() || !may_raise(item, at) { continue }
+        if !is_time || boards.is_old(item.created_at) || item.notified_at.is_some() || !may_raise(item, at) { continue }
         boards.boards[b].value.inbox[i].value.notified_at = .Some(at)
         let text: str = data.without_tag(item.summary)
         let about: Option<base.Id<base.of.Card>> = card_of(item)
@@ -48,6 +48,8 @@ priv fn digest(mut boards: data.Workspace, b: u64, look: data.InboxLook, now: da
         let item: data.InboxItem = boards.boards[b].value.inbox[i].value.clone()
         // One in the future is from a clock that was set back since.
         for told in [item.digested_at, item.presented_at] { if told is .Some(when) && when.ms <= at.ms { last = std.num.max<i64>(last, when.ms) } }
+        // The user can still send the captain what lay there before.
+        if boards.is_old(item.created_at) { continue }
         if item.resolved_at.is_some() {
             if item.withdrawn_unheard_at.is_some() { taken.push(item) }
             continue
