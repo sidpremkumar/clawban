@@ -152,3 +152,24 @@ test "barrier timeout reports missing Worlds cleanly and parse_semantic_payload 
     let p2 = parse_semantic_payload("{\"kind\":\"masterClick\",\"testId\":\"place-order-btn\",\"ariaRole\":\"button\",\"ariaName\":\"Place Order\"}")
     assert p2 is .Some(.MasterAction(SemanticAction { target: SemanticTarget { test_id: "place-order-btn", .. }, .. }))
 }
+
+test "live Master Driver click marks master_index done at barrier and aligns without deadlock" {
+    let mv = Multiverse.new("r-live", 1200.0)
+    mv.active = true
+    assert mv.add_world("w-base", "base", "base", 400, "http://127.0.0.1:44001")
+    assert mv.add_world("w-fix", "fix", "fix", 401, "http://127.0.0.1:44002")
+
+    // Owned policy is scoped to each World's exact loopback host:port (never bare 127.0.0.1).
+    assert mv.worlds[0].web.policy.owned_hosts == ["127.0.0.1:44001"]
+    assert classify_url("http://127.0.0.1:440010/", mv.worlds[0].web.policy) == .Foreign
+
+    // Live Master Driver click on a non-order button: replays only on follower (slot 401), marks master arrived immediately.
+    let followups = mv.on_world_event(0, .MasterAction(SemanticAction { target: SemanticTarget { test_id: "save-btn", aria_role: "button", aria_name: "Save" } }), 2_000)
+    assert followups.len() == 1 && followups[0].0 == 401
+    assert mv.worlds[0].barrier_arrived
+    assert mv.barrier is .Waiting { name: "semantic-action-observed", arrived: 1, total: 2 }
+
+    // Follower completes SemanticReplay -> barrier aligns cleanly (no Waiting deadlock waiting on master).
+    let _ = mv.on_world_event(1, .SemanticReplay(SemanticReplayResult { action_id: 1, found: true, matched_by: "testId", anchor: "testId=save-btn", viewport_width: 1200 }), 2_050)
+    assert mv.barrier is .Aligned { name: "semantic-action-observed" }
+}

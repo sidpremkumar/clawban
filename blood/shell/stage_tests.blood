@@ -1,10 +1,24 @@
-/// Smoke tests for `shell.Stages` (`native/stage.m`) without a window or network.
+/// Smoke and regression tests for `shell.Stages` (`native/stage.m`) without a window or network.
 namespace shell
 
 priv const STAGE_HOST: u64 = 99
+priv const MOD_SHIFT: u64 = 1 << 17
+priv const MOD_CTRL: u64 = 1 << 18
+priv const MOD_OPTION: u64 = 1 << 19
+priv const MOD_CMD: u64 = 1 << 20
+
+priv extern service StageInspect {
+    fn offscreen_mode() -> u64 = "shell_stage_offscreen_mode";
+    fn flags_changed(flags: u64) -> u64 = "shell_stage_flags_changed";
+    fn has_flags_monitor() -> u64 = "shell_stage_has_flags_monitor";
+    fn store_id(host: u64, slot: u32) -> u64 = "shell_stage_store_id";
+    fn schedule_is_foreign(host: u64, slot: u32) -> u64 = "shell_stage_schedule_is_foreign";
+}
 
 test "a stage rejects non-http URLs and closes cleanly without a window" {
-    provide { Stages } {
+    provide { Stages, StageInspect } {
+        assert StageInspect.offscreen_mode() == 0
+        assert StageInspect.has_flags_monitor() == 0
         assert Stages.open(STAGE_HOST, 1, std.bytes.of_str("file:///etc/hosts")) == 0
         assert Stages.open(STAGE_HOST, 1, std.bytes.of_str("javascript:alert(1)")) == 0
         assert Stages.open(STAGE_HOST, 1, std.bytes.of_str("")) == 0
@@ -28,5 +42,52 @@ test "a stage rejects non-http URLs and closes cleanly without a window" {
         Stages.close(STAGE_HOST, 1)
         Stages.close_all()
         assert next_stage_event() is .None
+    }
+}
+
+test "per-World cookie store isolation, Owned -> Foreign downgrade, and Option-only FlagsChanged filter" {
+    provide { Stages, StageInspect } {
+        let tok_a = std.bytes.of_str("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        let tok_b = std.bytes.of_str("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+
+        // Before mounting any stage, no FlagsChanged monitor is installed and Shift/Cmd/Ctrl/Option are no-ops.
+        Stages.close_all()
+        assert StageInspect.has_flags_monitor() == 0
+        assert StageInspect.flags_changed(MOD_SHIFT) == 0
+        assert StageInspect.flags_changed(MOD_CMD) == 0
+        assert StageInspect.flags_changed(MOD_CTRL) == 0
+
+        // World A (slot 1) and World B (slot 2) get distinct nonPersistentDataStores.
+        assert Stages.open_owned(STAGE_HOST, 1, std.bytes.of_str("http://127.0.0.1:42101/"), tok_a) != 0
+        assert Stages.open_owned(STAGE_HOST, 2, std.bytes.of_str("http://127.0.0.1:42102/"), tok_b) != 0
+        let store_a = StageInspect.store_id(STAGE_HOST, 1)
+        let store_b = StageInspect.store_id(STAGE_HOST, 2)
+        assert store_a != 0 && store_b != 0 && store_a != store_b
+        assert StageInspect.has_flags_monitor() == 1
+
+        // FlagsChanged ignores Shift, Ctrl, and Cmd presses; only Option transitions fire.
+        assert StageInspect.flags_changed(MOD_SHIFT) == 0
+        assert StageInspect.flags_changed(MOD_CTRL) == 0
+        assert StageInspect.flags_changed(MOD_CMD) == 0
+        assert StageInspect.flags_changed(MOD_OPTION) == 1
+        assert StageInspect.flags_changed(MOD_OPTION | MOD_SHIFT) == 0
+        assert StageInspect.flags_changed(0) == 1
+        assert StageInspect.flags_changed(0) == 0
+
+        // Switching slot 1 from World A (42101) to World B (42102) isolates with a fresh nonPersistentDataStore.
+        assert Stages.open_owned(STAGE_HOST, 1, std.bytes.of_str("http://127.0.0.1:42102/"), tok_b) != 0
+        let store_switched = StageInspect.store_id(STAGE_HOST, 1)
+        assert store_switched != 0 && store_switched != store_a
+
+        // Opening Foreign on slot 1 after Owned installs a fresh data store and downgrades schedule tier to Foreign.
+        Stages.set_schedule(STAGE_HOST, 1, std.bytes.of_str("{\"tier\":\"Owned\",\"rules\":[]}"))
+        assert Stages.open(STAGE_HOST, 1, std.bytes.of_str("https://example.com/")) != 0
+        let store_foreign = StageInspect.store_id(STAGE_HOST, 1)
+        assert store_foreign != 0 && store_foreign != store_switched
+        assert StageInspect.schedule_is_foreign(STAGE_HOST, 1) == 1
+
+        // Closing all stages uninstalls the FlagsChanged monitor cleanly.
+        Stages.close_all()
+        assert StageInspect.has_flags_monitor() == 0
     }
 }

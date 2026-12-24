@@ -664,10 +664,11 @@ static NSString *const STAGE_XRAY_JS = @""
 @property uint32_t slot;
 @property uint16_t ownedPort;
 @property NSString *ownedOrigin;
+@property uint64_t loadGen;
 @property WKNavigation *load;
 @property bool closed;
 @property bool pinMode;
-- (void)clearOwnedCookies;
+- (void)clearOwnedCookiesWithCompletion:(void (^)(void))done;
 @end
 
 static NSMutableDictionary<NSString *, ShellStage *> *g_stages;
@@ -676,8 +677,25 @@ static NSMutableDictionary<NSString *, NSString *> *g_stage_chaos;
 static NSMutableDictionary<NSString *, NSString *> *g_stage_owned_origin;
 static NSMutableDictionary<NSString *, NSNumber *> *g_stage_zoom;
 static NSMutableArray<NSArray *> *g_stage_events;
+static id g_flags_monitor;
+static bool g_option_down;
 
 static NSString *stage_key(uint64_t host, uint32_t slot) { return [NSString stringWithFormat:@"%llu/%u", host, slot]; }
+
+static NSString *stage_schedule_with_tier(NSString *schedJson, NSString *tier) {
+    NSData *data = schedJson.length ? [schedJson dataUsingEncoding:NSUTF8StringEncoding] : nil;
+    id obj = data ? [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:nil] : nil;
+    if (![obj isKindOfClass:NSMutableDictionary.class]) return nil;
+    ((NSMutableDictionary *)obj)[@"tier"] = tier;
+    NSData *clean = [NSJSONSerialization dataWithJSONObject:obj options:0 error:nil];
+    return clean ? [[NSString alloc] initWithData:clean encoding:NSUTF8StringEncoding] : nil;
+}
+
+static bool stage_offscreen_proof_mode(void) {
+    const char *env = getenv("CLAWBAN_STAGE_OFFSCREEN"), *drive = getenv("DRIVE_OUT");
+    if ((env && env[0] && strcmp(env, "0") != 0) || (drive && drive[0])) return true;
+    return NSApp && NSApp.activationPolicy == NSApplicationActivationPolicyProhibited;
+}
 
 static void stage_install_scripts(WKUserContentController *ucc, NSString *schedJson, NSString *chaosJson, NSString *ownedOrigin) {
     [ucc removeAllUserScripts];
@@ -695,14 +713,17 @@ static void stage_install_scripts(WKUserContentController *ucc, NSString *schedJ
 }
 
 @implementation ShellStage
-- (void)clearOwnedCookies {
-    self.ownedPort = 0;
-    self.ownedOrigin = nil;
+- (void)clearOwnedCookiesWithCompletion:(void (^)(void))done {
     WKHTTPCookieStore *store = self.configuration.websiteDataStore.httpCookieStore;
     [store getAllCookies:^(NSArray<NSHTTPCookie *> *cookies) {
+        dispatch_group_t grp = dispatch_group_create();
         for (NSHTTPCookie *c in cookies) {
-            if ([c.name hasPrefix:@"__clawban_ws_"]) [store deleteCookie:c completionHandler:nil];
+            if ([c.name hasPrefix:@"__clawban_ws_"]) {
+                dispatch_group_enter(grp);
+                [store deleteCookie:c completionHandler:^{ dispatch_group_leave(grp); }];
+            }
         }
+        dispatch_group_notify(grp, dispatch_get_main_queue(), ^{ if (done) done(); });
     }];
 }
 
@@ -715,26 +736,18 @@ static void stage_install_scripts(WKUserContentController *ucc, NSString *schedJ
     if (self.ownedPort > 0 && action.targetFrame && action.targetFrame.isMainFrame) {
         NSURL *dest = action.request.URL;
         bool sameOwned = [dest.scheme.lowercaseString isEqualToString:@"http"]
-            && [dest.host isEqualToString:@"127.0.0.1"]
-            && dest.port.unsignedIntValue == self.ownedPort;
+            && [dest.host.lowercaseString isEqualToString:@"127.0.0.1"]
+            && dest.port != nil && dest.port.unsignedIntValue == self.ownedPort;
         if (!sameOwned) {
-            // Never leak Owned front-door cookies when navigating away to any other host or port.
+            // Never leak Owned front-door cookies or Owned tier when navigating away to any other host or port.
             NSString *k = stage_key(self.host, self.slot);
             [g_stage_owned_origin removeObjectForKey:k];
+            NSString *downgraded = stage_schedule_with_tier(g_stage_schedules[k], @"Foreign");
+            if (downgraded) g_stage_schedules[k] = downgraded;
             self.ownedPort = 0;
             self.ownedOrigin = nil;
             stage_install_scripts(self.configuration.userContentController, g_stage_schedules[k], g_stage_chaos[k], nil);
-            WKHTTPCookieStore *store = self.configuration.websiteDataStore.httpCookieStore;
-            [store getAllCookies:^(NSArray<NSHTTPCookie *> *cookies) {
-                dispatch_group_t grp = dispatch_group_create();
-                for (NSHTTPCookie *c in cookies) {
-                    if ([c.name hasPrefix:@"__clawban_ws_"]) {
-                        dispatch_group_enter(grp);
-                        [store deleteCookie:c completionHandler:^{ dispatch_group_leave(grp); }];
-                    }
-                }
-                dispatch_group_notify(grp, dispatch_get_main_queue(), ^{ handler(WKNavigationActionPolicyAllow); });
-            }];
+            [self clearOwnedCookiesWithCompletion:^{ handler(WKNavigationActionPolicyAllow); }];
             return;
         }
     }
@@ -817,7 +830,31 @@ static void stage_broadcast_option(bool down) {
     NSString *js = down ? @"window.__workshopSetOption && window.__workshopSetOption(true)"
                         : @"window.__workshopSetOption && window.__workshopSetOption(false)";
     for (ShellStage *stage in g_stages.allValues) {
+        if (stage.closed || stage.window == nil) continue;
         [stage evaluateJavaScript:js inFrame:nil inContentWorld:workshop_world() completionHandler:nil];
+    }
+}
+
+static bool stage_handle_flags_changed(NSEventModifierFlags flags) {
+    bool down = (flags & NSEventModifierFlagOption) != 0;
+    if (down == g_option_down) return false;
+    g_option_down = down;
+    if (!g_stages.count) return false;
+    stage_broadcast_option(down);
+    return true;
+}
+
+static void stage_sync_flags_monitor(void) {
+    if (g_stages.count > 0 && !g_flags_monitor) {
+        g_option_down = (NSEvent.modifierFlags & NSEventModifierFlagOption) != 0;
+        g_flags_monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskFlagsChanged handler:^NSEvent *(NSEvent *e) {
+            stage_handle_flags_changed(e.modifierFlags);
+            return e;
+        }];
+    } else if (g_stages.count == 0 && g_flags_monitor) {
+        [NSEvent removeMonitor:g_flags_monitor];
+        g_flags_monitor = nil;
+        g_option_down = false;
     }
 }
 
@@ -829,10 +866,6 @@ static void stage_init_once(void) {
     g_stage_owned_origin = [NSMutableDictionary new];
     g_stage_zoom = [NSMutableDictionary new];
     g_stage_events = [NSMutableArray new];
-    [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskFlagsChanged handler:^NSEvent *(NSEvent *e) {
-        stage_broadcast_option((e.modifierFlags & NSEventModifierFlagOption) != 0);
-        return e;
-    }];
     [NSNotificationCenter.defaultCenter addObserverForName:NSWindowWillCloseNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
         uint64_t host = shell_host((NSWindow *)n.object);
         if (!host) return;
@@ -846,6 +879,7 @@ static void stage_init_once(void) {
             [g_stage_owned_origin removeObjectForKey:k];
             [g_stage_zoom removeObjectForKey:k];
         }
+        stage_sync_flags_monitor();
     }];
 }
 
@@ -882,13 +916,16 @@ static ShellStage *ensure_stage(uint64_t host, uint32_t slot, NSString *k) {
             if (z) stage.pageZoom = z.doubleValue;
         }
         if (@available(macOS 13.3, *)) stage.inspectable = YES;
-        // Keeps rAF & layout alive when driven behind other windows in headless / drive tests (Spike 2).
-        SEL occSel = NSSelectorFromString(@"_setWindowOcclusionDetectionEnabled:");
-        if ([stage respondsToSelector:occSel]) ((void (*)(id, SEL, BOOL))objc_msgSend)(stage, occSel, NO);
+        // Only disable window occlusion detection in explicit offscreen capture / headless proof mode.
+        if (stage_offscreen_proof_mode()) {
+            SEL occSel = NSSelectorFromString(@"_setWindowOcclusionDetectionEnabled:");
+            if ([stage respondsToSelector:occSel]) ((void (*)(id, SEL, BOOL))objc_msgSend)(stage, occSel, NO);
+        }
 
         [ucc addScriptMessageHandler:stage contentWorld:WKContentWorld.pageWorld name:@"xray"];
         [ucc addScriptMessageHandler:stage contentWorld:workshop_world() name:@"ours"];
         g_stages[k] = stage;
+        stage_sync_flags_monitor();
         shell_slot_put(host, slot, stage);
     }
     return stage;
@@ -902,10 +939,24 @@ uint64_t shell_stage_open(uint64_t host, uint32_t slot, const uint8_t *url_bytes
 
     NSString *k = stage_key(host, slot);
     [g_stage_owned_origin removeObjectForKey:k];
+    NSString *downgraded = stage_schedule_with_tier(g_stage_schedules[k], @"Foreign");
+    if (downgraded) g_stage_schedules[k] = downgraded;
+    ShellStage *prev = g_stages[k];
+    if (prev && prev.ownedPort > 0) {
+        // Isolate Owned -> Foreign with a fresh nonPersistentDataStore so zero Owned cookies/storage survive.
+        [prev closeStage];
+        [g_stages removeObjectForKey:k];
+    }
     ShellStage *stage = ensure_stage(host, slot, k);
-    [stage clearOwnedCookies];
+    stage.ownedPort = 0;
+    stage.ownedOrigin = nil;
     stage_install_scripts(stage.configuration.userContentController, g_stage_schedules[k], g_stage_chaos[k], nil);
-    stage.load = [stage loadRequest:[NSURLRequest requestWithURL:url]];
+    uint64_t gen = ++stage.loadGen;
+    [stage clearOwnedCookiesWithCompletion:^{
+        if (!stage.closed && stage.loadGen == gen) {
+            stage.load = [stage loadRequest:[NSURLRequest requestWithURL:url]];
+        }
+    }];
     return (uint64_t)(__bridge void *)stage;
 }
 
@@ -927,6 +978,12 @@ uint64_t shell_stage_open_owned(uint64_t host, uint32_t slot, const uint8_t *url
     NSString *token = stage_text(token_bytes, token_len);
     g_stage_owned_origin[k] = origin;
 
+    ShellStage *prev = g_stages[k];
+    if (prev && prev.ownedPort != (uint16_t)port) {
+        // Fresh nonPersistentDataStore per World so host-scoped 127.0.0.1 cookies never leak between World A and World B.
+        [prev closeStage];
+        [g_stages removeObjectForKey:k];
+    }
     ShellStage *stage = ensure_stage(host, slot, k);
     stage.ownedPort = (uint16_t)port;
     stage.ownedOrigin = origin;
@@ -937,14 +994,18 @@ uint64_t shell_stage_open_owned(uint64_t host, uint32_t slot, const uint8_t *url
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
     [req setValue:token forHTTPHeaderField:@"X-Clawban-World-Token"];
 
-    WKHTTPCookieStore *store = stage.configuration.websiteDataStore.httpCookieStore;
-    if (cookies.count > 0) {
-        [store setCookie:cookies.firstObject completionHandler:^{
-            if (!stage.closed) stage.load = [stage loadRequest:req];
-        }];
-    } else {
-        stage.load = [stage loadRequest:req];
-    }
+    uint64_t gen = ++stage.loadGen;
+    [stage clearOwnedCookiesWithCompletion:^{
+        if (stage.closed || stage.loadGen != gen) return;
+        WKHTTPCookieStore *store = stage.configuration.websiteDataStore.httpCookieStore;
+        if (cookies.count > 0) {
+            [store setCookie:cookies.firstObject completionHandler:^{
+                if (!stage.closed && stage.loadGen == gen) stage.load = [stage loadRequest:req];
+            }];
+        } else {
+            stage.load = [stage loadRequest:req];
+        }
+    }];
     return (uint64_t)(__bridge void *)stage;
 }
 
@@ -1033,6 +1094,7 @@ void shell_stage_close(uint64_t host, uint32_t slot) {
         if (!stage) return;
         [stage closeStage];
         [g_stages removeObjectForKey:k];
+        stage_sync_flags_monitor();
     }
     shell_wake();
 }
@@ -1047,9 +1109,16 @@ void shell_stage_close_all(void) {
         [g_stage_chaos removeAllObjects];
         [g_stage_owned_origin removeAllObjects];
         [g_stage_zoom removeAllObjects];
+        stage_sync_flags_monitor();
     }
     shell_wake();
 }
+
+uint64_t shell_stage_offscreen_mode(void) { return stage_offscreen_proof_mode() ? 1 : 0; }
+uint64_t shell_stage_flags_changed(uint64_t flags) { stage_init_once(); return stage_handle_flags_changed((NSEventModifierFlags)flags) ? 1 : 0; }
+uint64_t shell_stage_has_flags_monitor(void) { return g_flags_monitor != nil ? 1 : 0; }
+uint64_t shell_stage_store_id(uint64_t host, uint32_t slot) { ShellStage *s = g_stages[stage_key(host, slot)]; return s ? (uint64_t)(__bridge void *)s.configuration.websiteDataStore : 0; }
+uint64_t shell_stage_schedule_is_foreign(uint64_t host, uint32_t slot) { NSString *s = g_stage_schedules[stage_key(host, slot)]; return (s && [s containsString:@"\"tier\":\"Foreign\""]) ? 1 : 0; }
 
 uint64_t shell_stage_web_pid(uint64_t host, uint32_t slot) {
     ShellStage *stage = g_stages[stage_key(host, slot)];

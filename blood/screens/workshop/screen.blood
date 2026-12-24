@@ -157,6 +157,8 @@ pub struct Screen {
     pub last_boot_steps: Vec<data.BootStep> = []
     pub dismissed_restart: u32 = 0
     pub auto_opened_url: str = ""
+    pub now_ms: u64 = 0
+    priv next_multiverse_run: u64 = 0
     pub outs: Vec<Out> = []
 }
 
@@ -217,12 +219,20 @@ pub fn Screen.apply_page(mut s: Screen, page: data.WorkshopPage) {
     } else if s.pending_approval is .Some(a) && s.approved_repos.contains(a.repo) {
         s.pending_approval = .None
     }
+    let live_owned: Vec<str> = []
+    for lw in s.worlds {
+        if lw.state is .Live {
+            let target = if lw.front_door_port > 0 { "127.0.0.1:${lw.front_door_port}" }
+                else { workshop.url_host_port(lw.url) ?? "" }
+            if !target.is_empty() && !live_owned.contains(target) { live_owned.push(target) }
+        }
+    }
+    s.web.policy.owned_hosts = live_owned.clone()
+    s.web_b.policy.owned_hosts = live_owned
     if s.current_world() is .Some(w) {
         s.active_world = .Some(w.id.clone())
         if !w.branch.is_empty() { s.selected_branch = w.branch.clone() }
         if (w.state is .Live) && !w.url.is_empty() {
-            if !s.web.policy.owned_hosts.contains("127.0.0.1") { s.web.policy.owned_hosts.push("127.0.0.1") }
-            if !s.web_b.policy.owned_hosts.contains("127.0.0.1") { s.web_b.policy.owned_hosts.push("127.0.0.1") }
             if s.auto_opened_url != w.url {
                 s.auto_opened_url = w.url.clone()
                 s.url_field.set(w.url)
@@ -289,6 +299,8 @@ pub fn Screen.apply_page(mut s: Screen, page: data.WorkshopPage) {
         } else if w.state is .Suspended | .Invalid {
             s.auto_opened_url = ""
             s.web.set_spans([])
+            if !s.web.url.is_empty() { s.web.tier = workshop.classify_url(s.web.url, s.web.policy) }
+            if !s.web_b.url.is_empty() { s.web_b.tier = workshop.classify_url(s.web_b.url, s.web_b.policy) }
         }
     }
 }
@@ -356,7 +368,12 @@ priv fn Screen.submit_url(mut s: Screen, mut cmds: ui.Cmds<In>) {
     }
     s.url_error = ""
     s.url_field.set(clean)
-    s.outs.push(.Open { url: clean.clone() })
+    s.web.tier = workshop.classify_url(clean, s.web.policy)
+    if s.current_world() is .Some(w) && (w.state is .Live) && w.front_door_port > 0 && !w.auth_token.is_empty() && workshop.url_matches_loopback_port(clean, w.front_door_port) {
+        s.outs.push(.OpenOwned { url: clean.clone(), token: w.auth_token.clone() })
+    } else {
+        s.outs.push(.Open { url: clean.clone() })
+    }
     if s.split && s.url_field_b.value.trim().is_empty() {
         let bob = paired_persona_b_url(clean)
         s.url_field_b.set(bob)
@@ -371,6 +388,7 @@ priv fn Screen.submit_url_b(mut s: Screen) {
     }
     s.url_error = ""
     s.url_field_b.set(clean)
+    s.web_b.tier = workshop.classify_url(clean, s.web_b.policy)
     s.outs.push(.OpenB { url: clean })
 }
 
@@ -488,6 +506,10 @@ pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
             s.split = false
             s.selected_flow = .None
             s.drag_flow = .None
+            s.auto_opened_url = ""
+            s.web.tier = .Foreign
+            s.web_b.tier = .Foreign
+            if s.multiverse.active { s.close_multiverse() }
             s.outs.push(.CloseStage)
         }
         .ToggleSplit => {
@@ -680,7 +702,7 @@ pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
         }
         .MultiverseClickOrder => {
             let target = workshop.SemanticTarget { test_id: "place-order-btn", aria_role: "button", aria_name: "Place Order", app_key: "checkout.placeOrder", selector: "button#order-btn" }
-            for (sl, inp) in s.multiverse.dispatch_semantic(target, workshop.BarrierSpec {}, "click", "", 0, false) {
+            for (sl, inp) in s.multiverse.dispatch_semantic(target, workshop.BarrierSpec {}, "click", "", s.now_ms, false) {
                 s.outs.push(.SendStageInput { slot: sl, input: inp.clone() })
             }
         }
@@ -733,7 +755,9 @@ priv fn Screen.open_multiverse(mut s: Screen, worlds: Vec<(str, str, str, str)>)
     if worlds.len() < 2 { return }
     s.split = false
     let slots: [u32; 3] = [s.slot, s.slot_b, s.slot_c]
-    let mv = workshop.Multiverse.new("r1", s.multiverse.logical_width)
+    s.next_multiverse_run += 1
+    let run_id = if s.now_ms > 0 { "mv-${s.now_ms}-${s.next_multiverse_run}" } else { "mv-${s.next_multiverse_run}" }
+    let mv = workshop.Multiverse.new(run_id, s.multiverse.logical_width)
     mv.active = true
     let count = std.num.min(worlds.len(), workshop.MAX_MULTIVERSE_WORLDS)
     let names: Vec<str> = []
@@ -762,15 +786,26 @@ priv fn Screen.close_multiverse(mut s: Screen) {
     if !wids.is_empty() { s.outs.push(.StopMultiverse { run_id, world_ids: wids }) }
 }
 
+/// Advances the Workshop screen clock and checks active Multiverse barrier timeouts.
+pub fn Screen.tick(mut s: Screen, now_ms: u64) -> bool {
+    s.now_ms = now_ms
+    if !s.multiverse.active { return false }
+    let was_waiting = s.multiverse.barrier is .Waiting { .. }
+    s.multiverse.check_barrier_timeout(now_ms)
+    was_waiting && (s.multiverse.barrier is .TimedOut { .. })
+}
+
 /// Routes a `SurfaceEvent` for `slot` into the active Multiverse coordinator, queueing any follower semantic broadcasts.
-pub fn Screen.on_multiverse_event(mut s: Screen, slot: u32, move ev: workshop.SurfaceEvent) -> bool {
+pub fn Screen.on_multiverse_event(mut s: Screen, slot: u32, move ev: workshop.SurfaceEvent, now_ms: u64 = 0) -> bool {
     if !s.multiverse.active { return false }
     let idx: Option<u64> = .None
     for i in 0..s.multiverse.worlds.len() {
         if s.multiverse.worlds[i].slot == slot { idx = .Some(i); break }
     }
     let .Some(wi) = idx else { return false }
-    let followups = s.multiverse.on_world_event(wi, move ev, 0)
+    let ts = if now_ms > 0 { s.now_ms = now_ms; now_ms } else { s.now_ms }
+    let followups = s.multiverse.on_world_event(wi, move ev, ts)
+    s.multiverse.check_barrier_timeout(ts)
     for (sl, inp) in followups { s.outs.push(.SendStageInput { slot: sl, input: inp.clone() }) }
     true
 }

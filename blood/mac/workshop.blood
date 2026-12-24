@@ -69,9 +69,18 @@ pub fn build_fenced_pin_info(hit: workshop.PinHit, tier: workshop.TrustTier, rin
 }
 
 /// Formats a pinned Spatial Evidence Bundle strictly inside `base.Fence` before any Captain/Minion dispatch.
-pub fn format_captain_pin_dispatch(pin: data.PinnedPinInfo, fenced: redact.FencedDom) -> str { "${fenced.instruction}\nPinned Workshop Spatial Evidence (${pin.primary_anchor}, ${pin.crop_ref}):\n${fenced.body}" }
+pub fn format_captain_pin_dispatch(pin: data.PinnedPinInfo, fenced: redact.FencedDom) -> str {
+    "${fenced.instruction}\nPinned Workshop Spatial Evidence (${pin.crop_ref}):\n${fenced.fence.inline("anchor=${pin.primary_anchor}")}\n${fenced.body}"
+}
 
-priv fn drain_both_stages(host: u64, mut ws: WorkshopHere) -> bool needs { shell.Stages, std.sys.Random, outside.Hashes } {
+/// Returns the active World's front-door secret token ONLY when `url` matches its exact loopback port (`127.0.0.1:<port>`).
+pub fn world_token_for_url(url: str, world: Option<data.WorldSummary>) -> str {
+    if world is .Some(w) && (w.state is .Live) && w.front_door_port > 0 && workshop.url_matches_loopback_port(url, w.front_door_port) {
+        w.auth_token.clone()
+    } else { "" }
+}
+
+priv fn drain_both_stages(host: u64, mut ws: WorkshopHere, now_ms: u64) -> bool needs { shell.Stages, std.sys.Random, outside.Hashes } {
     let any = false
     while shell.next_stage_event() is .Some(ev) {
         if ev.host != host { continue }
@@ -85,9 +94,18 @@ priv fn drain_both_stages(host: u64, mut ws: WorkshopHere) -> bool needs { shell
                 ws.last_fenced = .Some(fenced); ws.screen.record_pin(move info); any = true
             }
             other => {
-                if ws.screen.on_multiverse_event(slot, other.clone()) { any = true }
-                else if slot == WORKSHOP_SLOT { ws.screen.web.apply(move other); any = true }
-                else if slot == WORKSHOP_SLOT_B { ws.screen.web_b.apply(move other); any = true }
+                if ws.screen.on_multiverse_event(slot, other.clone(), now_ms) { any = true }
+                else if slot == WORKSHOP_SLOT {
+                    let prev_tier = ws.screen.web.tier
+                    ws.screen.web.apply(move other)
+                    if (prev_tier is .Owned) && !(ws.screen.web.tier is .Owned) { provide { WkStage(host, WORKSHOP_SLOT, "") } { ws.screen.web.sync_schedule_live() } }
+                    any = true
+                } else if slot == WORKSHOP_SLOT_B {
+                    let prev_tier = ws.screen.web_b.tier
+                    ws.screen.web_b.apply(move other)
+                    if (prev_tier is .Owned) && !(ws.screen.web_b.tier is .Owned) { provide { WkStage(host, WORKSHOP_SLOT_B, "") } { ws.screen.web_b.sync_schedule_live() } }
+                    any = true
+                }
             }
         }
     }
@@ -155,13 +173,31 @@ priv fn load_repo_steps(repo: str) -> Vec<data.BootStep> needs { std.sys.Fs } {
     [data.BootStep { name: "dev-server", command: "/usr/bin/python3", args: ["server.py"], cwd: "", ready_path: "/" }]
 }
 
+/// Tears down any active Multiverse session (emitting `.StopMultiverse`) and closes all 3 `ShellStage` slots (A/B/C).
+priv fn Mac.teardown_workshop_stages(mut a: Mac, host: Option<u64>) needs { shell.Stages } {
+    if a.window.workshop.screen.multiverse.active {
+        let wids: Vec<data.WorldId> = [data.WorldId.new(w.id) for w in a.window.workshop.screen.multiverse.worlds]
+        let run_id = a.window.workshop.screen.multiverse.run_id.clone()
+        let _ = a.window.workshop.screen.multiverse.close()
+        if !wids.is_empty() { a.window.orders.push(.Workshop(.StopMultiverse { run_id, world_ids: wids })) }
+    }
+    if host is .Some(h) {
+        provide { WkStage(h, WORKSHOP_SLOT, "") } { a.window.workshop.screen.web.close_live() }
+        provide { WkStage(h, WORKSHOP_SLOT_B, "") } { a.window.workshop.screen.web_b.close_live() }
+        shell.Stages.close(h, WORKSHOP_SLOT_C)
+    }
+    a.window.workshop.open_host = .None
+}
+
 /// Synchronizes pending Workshop screen commands and live `ShellStage` events with `shell.Stages`.
 /// Returns `true` when stage state changed and the window needs a fresh frame.
-fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages, std.sys.Fs, std.sys.Random, outside.Hashes } {
+fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages, ui.WindowHost, std.sys.Fs, std.sys.Random, outside.Hashes } {
     let changed = false
     let active = a.open && a.window.side.on is .Workshop
+    let now_ms = ui.WindowHost.now_ns() / 1_000_000
     if active {
-        let .Some(h) = host else { return false }
+        if a.window.workshop.screen.tick(now_ms) { changed = true }
+        let .Some(h) = host else { return changed }
         for out in std.mem.replace(mut a.window.workshop.screen.outs, []) {
             match out {
                 .Open { url } => {
@@ -179,7 +215,7 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
                     changed = true
                 }
                 .OpenB { url } => {
-                    let b_tok = if a.window.workshop.screen.current_world() is .Some(w) && w.front_door_port > 0 && url.starts_with("http://127.0.0.1:${w.front_door_port}") { w.auth_token.clone() } else { "" }
+                    let b_tok = world_token_for_url(url, a.window.workshop.screen.current_world())
                     provide { WkStage(h, WORKSHOP_SLOT_B, b_tok) } {
                         let _ = a.window.workshop.screen.web_b.open_live(url)
                     }
@@ -187,13 +223,7 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
                     changed = true
                 }
                 .CloseStage => {
-                    provide { WkStage(h, WORKSHOP_SLOT, "") } {
-                        a.window.workshop.screen.web.close_live()
-                    }
-                    provide { WkStage(h, WORKSHOP_SLOT_B, "") } {
-                        a.window.workshop.screen.web_b.close_live()
-                    }
-                    a.window.workshop.open_host = .None
+                    a.teardown_workshop_stages(.Some(h))
                     changed = true
                 }
                 .CloseStageB => {
@@ -317,7 +347,7 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
                     changed = true
                 }
                 .DispatchFencedPin { pin } => {
-                    let fenced = a.window.workshop.last_fenced.clone() ?? redact.fence_dom(pin.fenced_preview, (try std.Uuid.v4()).ok() ?? fallback_uuid(), keys.Redactor.new(), 2048)
+                    let fenced = a.window.workshop.last_fenced.clone() ?? redact.fence_dom("anchor=${pin.primary_anchor} crop=${pin.crop_ref}\n${pin.fenced_preview}", (try std.Uuid.v4()).ok() ?? fallback_uuid(), keys.Redactor.new(), 2048)
                     let payload = format_captain_pin_dispatch(pin, fenced)
                     if a.window.chats.thread is .Some(thread) {
                         a.window.act(.Agent(.Send { thread: thread.clone(), text: payload, deliver: .AfterTurn, pictures: [] }))
@@ -360,16 +390,10 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
                 .RunGauntlet { root } => { a.window.orders.push(.Workshop(.Http(.RunGauntlet { root: root.clone() }))); changed = true }
             }
         }
-        if drain_both_stages(h, mut a.window.workshop) { changed = true }
-    } else if a.window.workshop.open_host is .Some(prev) {
-        provide { WkStage(prev, WORKSHOP_SLOT, "") } {
-            a.window.workshop.screen.web.close_live()
-        }
-        provide { WkStage(prev, WORKSHOP_SLOT_B, "") } {
-            a.window.workshop.screen.web_b.close_live()
-        }
-        shell.Stages.close(prev, WORKSHOP_SLOT_C)
-        a.window.workshop.open_host = .None
+        if drain_both_stages(h, mut a.window.workshop, now_ms) { changed = true }
+    } else if a.window.workshop.open_host is .Some(_) || a.window.workshop.screen.multiverse.active {
+        let prev = a.window.workshop.open_host
+        a.teardown_workshop_stages(prev)
         a.window.workshop.screen.outs.clear()
         changed = true
     }

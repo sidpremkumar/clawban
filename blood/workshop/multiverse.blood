@@ -212,10 +212,7 @@ pub struct MultiverseWorld {
 }
 
 pub fn MultiverseWorld.order_post_count(w: MultiverseWorld) -> u64 {
-    let n: u64 = 0
-    for r in w.web.ring.all() {
-        if std.text.eq_ignore_ascii_case(r.method, "POST") && flow_short_path(r.url) == "/api/order" { n += 1 }
-    }
+    let n = w.web.ring.count_route("POST", "/api/order")
     if n == 0 {
         for f in w.web.flows {
             if std.text.eq_ignore_ascii_case(f.method, "POST") && flow_short_path(f.url) == "/api/order" { n += 1 }
@@ -256,7 +253,11 @@ pub fn Multiverse.new(run_id: str = "r1", logical_width: f64 = DEFAULT_LOGICAL_W
 /// Adds a participating branch World (up to `MAX_MULTIVERSE_WORLDS = 3`).
 pub fn Multiverse.add_world(mut m: Multiverse, id: str, branch: str, label: str, slot: u32, url: str = "", auth_token: str = "") -> bool {
     if m.worlds.len() >= MAX_MULTIVERSE_WORLDS { return false }
-    let policy = TrustPolicy { owned_hosts: ["127.0.0.1", "localhost"] }
+    let owned: Vec<str> = match url_host(url) {
+        .Some(h) if is_loopback_host(h) => match url_host_port(url) { .Some(hp) => [hp], .None => [] }
+        _ => []
+    }
+    let policy = TrustPolicy { owned_hosts: owned }
     let web = Web.new(policy, RING_CAP_BYTES, label)
     if !url.is_empty() { web.url = url.clone(); web.tier = classify_url(url, policy) }
     web.schedule = m.shared_schedule.clone()
@@ -342,13 +343,15 @@ pub fn Multiverse.dispatch_semantic(
     let input = action.to_surface_input()
     let out: Vec<(u32, SurfaceInput)> = []
     for i in 0..m.worlds.len() {
-        m.worlds[i].barrier_arrived = false
+        // On a live Master Driver click (`followers_only`), Master already executed the click and will never emit `SemanticReplay`.
+        let master_done = followers_only && i == m.master_index && barrier.path.is_empty()
+        m.worlds[i].barrier_arrived = master_done
         m.worlds[i].missing_anchor = ""
         if followers_only && i == m.master_index { continue }
         out.push((m.worlds[i].slot, input.clone()))
     }
     if !barrier.name.is_empty() {
-        m.barrier = .Waiting { name: barrier.name.clone(), arrived: 0, total: m.worlds.len().to_u32() }
+        m.check_barrier_progress()
     }
     out
 }
@@ -375,6 +378,13 @@ pub fn Multiverse.switch_world_branch(mut m: Multiverse, idx: u64, spec: WorldBr
     m.worlds[idx].dom = DomSummary {}
     m.worlds[idx].web.ring.clear()
     m.worlds[idx].web.flows.clear()
+    let owned: Vec<str> = match url_host(spec.url) {
+        .Some(h) if is_loopback_host(h) => match url_host_port(spec.url) { .Some(hp) => [hp], .None => [] }
+        _ => []
+    }
+    m.worlds[idx].web.policy.owned_hosts = owned
+    m.worlds[idx].web.url = spec.url.clone()
+    m.worlds[idx].web.tier = classify_url(spec.url, m.worlds[idx].web.policy)
     m.recompute_diffs()
     true
 }
@@ -474,7 +484,7 @@ priv fn add_req_count(mut out: Vec<(str, str, u64, u32, f64)>, method: str, path
 priv fn count_requests(w: MultiverseWorld) -> Vec<(str, str, u64, u32, f64)> {
     let out: Vec<(str, str, u64, u32, f64)> = []
     if !w.web.ring.is_empty() {
-        for r in w.web.ring.all() { add_req_count(mut out, r.method, flow_short_path(r.url), r.status, r.duration_ms) }
+        w.web.ring.for_each({ r => add_req_count(mut out, r.method, flow_short_path(r.url), r.status, r.duration_ms) })
     } else {
         for f in w.web.flows { if f.coverage is .Covered { add_req_count(mut out, f.method, flow_short_path(f.url), f.status, f.duration_ms) } }
     }
