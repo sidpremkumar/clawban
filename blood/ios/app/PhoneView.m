@@ -401,7 +401,12 @@ static BOOL called(void (^call)(void)) {
     for (NSArray *one in missed) [self page:[one[0] unsignedIntValue] did:[one[1] intValue] text:one[2]];
 #if DEBUG
     if (asked(@"-fault")) [self ran:^(uint64_t h) { phone_typed(h, NULL, 1, 0); }];
-    if (asked(@"-smaller")) self.traitOverrides.preferredContentSizeCategory = UIContentSizeCategoryLarge;
+    if (asked(@"-resizes")) {
+        // Large text, and the normal size the next time.
+        static BOOL large;
+        large = !large;
+        self.traitOverrides.preferredContentSizeCategory = large ? UIContentSizeCategoryAccessibilityLarge : UIContentSizeCategoryLarge;
+    }
 #endif
 }
 

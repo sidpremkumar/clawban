@@ -22,7 +22,7 @@ static NSString *const HEARS = @"(async () => {"
     "} })()";
 static NSString *const FITS = @"(async () => { for (;;) {"
     "let wide; try { wide = await webkit.messageHandlers.fits.postMessage(''); } catch { return; }"
-    "document.querySelector('meta[name=viewport]')?.setAttribute('content', wide);"
+    "if (wide) document.querySelector('meta[name=viewport]')?.setAttribute('content', wide);"
     "webkit.messageHandlers.ours.postMessage(Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0));"
     "} })()";
 
@@ -89,6 +89,8 @@ BOOL pageOpens(NSURL *url, NSTimeInterval since) {
     BOOL _loaded;
     /// How many times its own size the page is.
     CGFloat _zoom;
+    /// The app has set how wide this page is laid out. From then on it says so each time, at the page's own size too.
+    BOOL _fitted;
     /// What the app said before the page could hear it.
     NSMutableArray<NSArray<NSString *> *> *_told;
     /// To the page's own functions, and to our script that fits it.
@@ -162,12 +164,12 @@ static WKWebViewConfiguration *lockedDown(void) {
 
 #if DEBUG
 // For the UI tests: the page says whether the user pressed something and whether it may copy, as it is told of the board, right after
-// that, as it is turned, and at a press. It copies nothing. It also says how wide it is laid out.
+// that, as it is turned, and at a press. It copies nothing. It also says how wide it is laid out, and its scale.
 static NSString *const ASKS = @"<script>{ const say = when => { const p = document.createElement('p'), it = navigator.userActivation;"
     "p.textContent = when + [it.isActive, it.hasBeenActive, document.queryCommandEnabled('copy')].join(); document.body.prepend(p); };"
     "window.__clawbanBoard = () => { say('told '); setTimeout(() => say('after ')); };"
-    "const wide = document.createElement('p'), lays = () => { wide.textContent = 'wide ' + innerWidth; }; document.body.prepend(wide); lays();"
-    "addEventListener('resize', () => { lays(); setTimeout(() => say('turned '), 200); });"
+    "const wide = document.createElement('p'), lays = () => { wide.textContent = 'wide ' + [innerWidth, visualViewport.scale.toFixed(2)]; }; document.body.prepend(wide); lays();"
+    "visualViewport.addEventListener('resize', lays); addEventListener('resize', () => { lays(); setTimeout(() => say('turned '), 200); });"
     "const press = document.createElement('button'); press.textContent = 'Press'; press.onclick = () => say('pressed '); document.body.prepend(press); }</script>";
 #endif
 
@@ -179,7 +181,7 @@ static NSString *const ASKS = @"<script>{ const say = when => { const p = docume
     _html = html;
     _clear = clear;
     _told = [NSMutableArray array];
-    _loaded = NO;
+    _loaded = _fitted = NO;
     [_tells forget];
     [_fits forget];
     _pressed = 0;
@@ -202,10 +204,10 @@ static NSString *const ASKS = @"<script>{ const say = when => { const p = docume
     if (other && _loaded) [self fit];
 }
 
-/// Larger text gets shorter lines, not a page that is cut off at the right, as `pageZoom` would leave it. At its own size again the page is
-/// told so too.
+/// Larger text gets shorter lines, not a page that is cut off at the right, as `pageZoom` would leave it.
 - (void)fit {
-    [_fits say:_zoom == 1 ? @"width=device-width, initial-scale=1" : [NSString stringWithFormat:@"width=%.0f, initial-scale=%.3f", floor(_web.frame.size.width / _zoom), _zoom]];
+    _fitted |= _zoom != 1;
+    [_fits say:!_fitted ? @"" : _zoom == 1 ? @"width=device-width, initial-scale=1" : [NSString stringWithFormat:@"width=%.0f, initial-scale=%.3f", floor(_web.frame.size.width / _zoom), _zoom]];
 }
 
 - (void)tell:(NSString *)name json:(NSString *)json {

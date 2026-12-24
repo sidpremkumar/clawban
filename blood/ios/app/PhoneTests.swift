@@ -373,18 +373,21 @@ final class PhoneTests: XCTestCase {
         XCTAssertEqual(said("pressed "), ["pressed true,true,true"])
     }
 
-    /// The user leaves for a moment and comes back with text of the normal size.
-    func testAnOpenPageFollowsTheTextSizeBackToNormal() {
-        open("-press", "-smaller", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL")
+    /// Twice the user leaves for a moment, and comes back with large text and then with the normal size again.
+    func testAnOpenPageFollowsTheTextSizeAndBack() {
+        open("-press", "-resizes")
         app.buttons["Canvas"].tap()
         let wide = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'wide '")).firstMatch
         XCTAssertTrue(wide.waitForExistence(timeout: 10))
-        let all = "wide \(Int(app.webViews.firstMatch.frame.width))"
-        let narrower = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label != %@", all), object: wide)
-        XCTAssertEqual(XCTWaiter.wait(for: [narrower], timeout: 10), .completed, "in large text it is laid out narrower")
+        let began = wide.label
+        XCTAssertEqual(began, "wide \(Int(app.webViews.firstMatch.frame.width)),1.00")
         XCUIDevice.shared.press(.home)
         app.activate()
-        XCTAssertTrue(wide.wait(for: \.label, toEqual: all, timeout: 10), wide.label)
+        let larger = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label != %@", began), object: wide)
+        XCTAssertEqual(XCTWaiter.wait(for: [larger], timeout: 10), .completed, "in large text it is laid out narrower")
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(wide.wait(for: \.label, toEqual: began, timeout: 10), wide.label)
     }
 
     /// On its side the phone shows it beside the chat.
