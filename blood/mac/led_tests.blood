@@ -25,7 +25,7 @@ test "an agent brings the window to the front at a board, also a closed one" {
 }
 
 test "a sheet stays with what is in it, and so does a secret that is typed: the place waits for the user's press" {
-    for way in 0..3u64 {
+    for way in 0..4u64 {
         let r = rig()
         r.page(boards(2))
         r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
@@ -34,7 +34,7 @@ test "a sheet stays with what is in it, and so does a secret that is typed: the 
         if way == 0 {
             r.press("Your own answer")
             r.hear(.Chat { it: .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up-key" } } } })
-        } else {
+        } else if way == 3 { r.hear(.Do { it: .Settings }) } else {
             if way == 1 { r.a.window.making.card = .Some(number(77)) }
             r.hear(.Do { it: if way == 1 { .NewTask } else { .NewBoard } })
         }
@@ -46,9 +46,9 @@ test "a sheet stays with what is in it, and so does a secret that is typed: the 
             r.hear(.Chat { it: .Reply })
             let sent = r.commands()
             assert sent.len() == 1 && sent[0].1 is .Agent(.Answer { text, .. }) && text == .Some("made-up-key")
-        } else { assert r.a.window.making.session.len() + r.a.window.making.form.len() == 1 }
+        } else if way == 3 { assert r.a.window.prefs.is_open() } else { assert r.a.window.making.session.len() + r.a.window.making.form.len() == 1 }
         r.press("Show")
-        assert r.a.window.side.on == .Board(number(2)) && !r.says("An agent wants to show you something.")
+        assert r.a.window.side.on == .Board(number(2)) && !r.a.window.prefs.is_open() && !r.says("An agent wants to show you something.")
     }
 }
 

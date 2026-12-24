@@ -12,15 +12,15 @@ struct Led {
     has_secret: bool = false
 }
 
-/// The window comes to the front. While the user is in Clawban already, a sheet is open or a secret is typed, it stays where it is and says
-/// that there is something to see.
+/// The window comes to the front. While the user is in Clawban already, a sheet or Settings are open or a secret is typed, it stays where
+/// it is and says that there is something to see.
 fn Mac.leads(mut a: Mac, at: data.Place, mut cmds: ui.Cmds<Msg>) {
     let is_here: bool = a.window.is_front && a.open && a.window.is_seen || a.window.quick.on
     if !is_here {
         a.reopen()
         a.asks.push(.Lead)
     }
-    if is_here || a.window.led.has_secret || !a.window.making.session.is_empty() || !a.window.making.form.is_empty() || a.window.card.sheets.shown().is_some() {
+    if is_here || a.window.led.has_secret || a.window.prefs.is_open() || !a.window.making.session.is_empty() || !a.window.making.form.is_empty() || a.window.card.sheets.shown().is_some() {
         a.window.led.to = .Some(at.clone())
         a.show(kit.Toast { mood: .Info, title: "An agent wants to show you something.", actions: [kit.ToastAction { name: GO, label: "Show" }], key: GO, stays: true }, mut cmds)
         return
@@ -32,6 +32,9 @@ fn Mac.leads(mut a: Mac, at: data.Place, mut cmds: ui.Cmds<Msg>) {
 fn Mac.on_toast(mut a: Mac, what: kit.ToastIn, mut cmds: ui.Cmds<Msg>) {
     if a.toasts.on(what, mut cmds, { what => .Toasts { what } }) is .Some(.Act { id, name, .. }) && name == GO {
         a.toasts.dismiss(id)
-        if std.mem.replace(mut a.window.led.to, .None) is .Some(at) { a.window.go(Opens { at: .Some(at) }) }
+        if std.mem.replace(mut a.window.led.to, .None) is .Some(at) {
+            a.leave_prefs(mut cmds)
+            a.window.go(Opens { at: .Some(at) })
+        }
     }
 }
