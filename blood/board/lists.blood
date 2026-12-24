@@ -382,7 +382,7 @@ priv fn draw_head(mut v: ui.View<ListIn>, l: List, title: str, wide: f32, t: kit
     v.row("head", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets { left: 12.0, right: 12.0, top: 11.0, bottom: 9.0 } }) { mut v =>
         kit.symbol(mut v, "icon", if l.pulls { "arrow.triangle.pull" } else if l.mission is .Some(_) { "flag" } else { "rectangle.split.3x1" }, t.icon(.Body), t.color(.TextDim))
         v.decorative()
-        v.row("title", ui.Box { w: kit.pt(room), style: v.style(ui.Style { clip_children: true }) }) { mut v => v.text("words", title, t.words(mut v, .Title, .Text)) }
+        v.row("title", ui.Box { w: kit.pt(room) }) { mut v => kit.one_line(mut v, "name", title, t.words(mut v, .Title, .Text)) }
         v.text("said", said, t.words(mut v, .Mono, .TextDim))
         v.space()
         if l.pulls { kit.icon_button(mut v, "refresh", "Refresh from GitHub", "arrow.clockwise", kit.ButtonLook { disabled: !l.can_ask }, t, .Do { out: .Refresh }) }

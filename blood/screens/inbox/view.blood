@@ -209,6 +209,9 @@ priv fn draw_settled(mut v: ui.View<In>, item: data.InboxItem, t: kit.Theme) {
     v.row("row", ui.Box { align: .Center, gap: GAP }) { mut v =>
         kit.symbol(mut v, "icon", "checkmark", t.icon(.Micro), t.color(.Green))
         kit.one_line(mut v, "summary", data.without_tag(item.summary), t.words(mut v, .Meta, .TextDim))
-        if item.resolution is .Some(answer) { v.row("answer", ui.Box { w: .Hug, max_w: 180.0, style: v.style(ui.Style { clip_children: true }) }) { mut v => v.text("words", answer, t.words(mut v, .Meta, .TextFaint)) } }
+        if item.resolution is .Some(answer) {
+            let wide = std.num.min(std.f32.ceil(v.measure_text(answer, t.font(.Meta))) + 1.0, 180.0)
+            v.row("answer", ui.Box { w: kit.pt(wide) }) { mut v => kit.one_line(mut v, "words", answer, t.words(mut v, .Meta, .TextFaint)) }
+        }
     }
 }
