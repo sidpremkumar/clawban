@@ -201,6 +201,31 @@ test "a click opens a card and moves nothing, and a pointer that barely moves is
     assert r.outs() == [Out.Opened { card: "a2" }]
 }
 
+test "a click beside the columns says so while something is open that it closes, and one on a column or a card never does" {
+    for closes in [false, true] {
+        let r = rig(cols([2, 1]))
+        r.a.b.closes = closes
+        r.settle()
+        let (first, all) = (r.rect(r.a.b.header_id(0)), r.rect(r.a.b.at))
+        let under = all.y + all.h - 3.0
+        // Under a column, right of the last, over one, and past the cards in one.
+        for (x, y, is_beside) in [(first.x + 40.0, under, true), (all.x + all.w - 20.0, 300.0, true), (first.x + 40.0, all.y + 2.0, true), (first.x + 40.0, under - 60.0, false), (first.x + 40.0, first.y + 8.0, false)] {
+            r.down(x, y)
+            assert r.outs().is_empty()
+            r.input(.Up { x, y })
+            let outs = r.outs()
+            std.test.assert_eq("$closes at $x, $y", outs.len() == 1 && outs[0] is .Beside, closes && is_beside)
+        }
+        // One that is let go of on a card, or a card that is dropped there, is no such click.
+        let at = r.card(0, 0)
+        r.down(first.x + 40.0, under)
+        r.input(.Up { x: at.x + 9.0, y: at.y + 9.0 })
+        r.carry(0, 0, all.x + all.w - 60.0, 400.0)
+        r.drop()
+        assert !r.outs().any({ one => one is .Beside })
+    }
+}
+
 test "a card moves with the keyboard alone, and says where it is" {
     let r = rig(cols([3, 0, 2]))
     r.input(.Focus { id: r.a.b.card_id(Slot { col: 0, ix: 0 }) })

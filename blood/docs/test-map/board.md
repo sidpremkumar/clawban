@@ -117,7 +117,7 @@ user did; what it needs from the engine or from other screens waits for their st
 | `mac/src/screens/board/header_drag.rs` `a_column_lands_past_those_whose_middle_it_passed` | `board/board_tests.blood` "a column is dragged past those whose middle it passed, and the gap is where it lands" |
 | `mac/src/screens/board/header_drag.rs` `a_column_that_ends_where_it_was_moves_nothing` | `board/board_tests.blood` "a column that ends where it was, or hardly moved, moves nothing" |
 | `mac/src/screens/board/header_drag.rs` `a_column_let_go_of_outside_the_board_goes_home` | `board/board_tests.blood` "a column is dragged past those whose middle it passed, and the gap is where it lands" |
-| `mac/src/screens/board/header_drag.rs` `a_click_beside_the_columns_is_a_click_on_the_board` | later: step 8: it closes the card beside the board, which isn't there yet |
+| `mac/src/screens/board/header_drag.rs` `a_click_beside_the_columns_is_a_click_on_the_board` | `board/board_tests.blood` "a click beside the columns says so while something is open that it closes, and one on a column or a card never does" |
 | `mac/src/screens/board/desk_tests.rs` `an_agent_starts_through_the_monitor_which_refuses_a_second_one` | later: step 6: agents, GitHub and triage |
 | `mac/src/screens/board/desk_tests.rs` `a_thread_is_settled_through_the_monitor` | later: step 6: agents, GitHub and triage |
 | `mac/src/screens/board/desk_tests.rs` `pull_requests_have_the_titles_the_monitor_read` | later: step 6: agents, GitHub and triage |
@@ -172,7 +172,7 @@ user did; what it needs from the engine or from other screens waits for their st
 | `mac/src/screens/board/tests.rs` `escape_puts_a_held_card_back` | `board/board_tests.blood` "Escape, a drop outside the board and a lost pointer put the card back"; played in `scripts/drive/cases/board/drag.txt` |
 | `mac/src/screens/board/tests.rs` `a_card_moves_with_the_keyboard_alone` | `board/board_tests.blood` "a card moves with the keyboard alone, and says where it is" |
 | `mac/src/screens/board/tests.rs` `a_header_dragged_past_the_next_column_changes_their_order` | `board/board_tests.blood` "a column is dragged past those whose middle it passed, and the gap is where it lands"; played in `scripts/drive/cases/board/drag.txt` |
-| `mac/src/screens/board/tests.rs` `a_click_opens_a_card_and_a_click_beside_the_columns_closes_it` | later: step 8: the click beside the columns, with the card's screen. The other is in `board/board_tests.blood` "a click opens a card and moves nothing, and a pointer that barely moves is a click" |
+| `mac/src/screens/board/tests.rs` `a_click_opens_a_card_and_a_click_beside_the_columns_closes_it` | `mac/card_tests.blood` "a click opens a card in the panel's place, another takes it over, and a click beside the columns brings the panel back" |
 | `mac/src/screens/board/tests.rs` `a_new_card_is_typed_into_the_to_do_column` | `screens/board/screen_tests.blood` "New Card is typed into To Do, or into the first column on show" |
 | `mac/src/screens/board/tests.rs` `a_pasted_pull_request_names_the_card_after_itself` | `screens/board/page_tests.blood` "a new card takes what was typed, and a pasted pull request names it" |
 | `mac/src/screens/board/tests.rs` `the_search_narrows_the_board_and_showing_a_card_clears_it` | `scenes/both_tests.blood` "the line over the board names the card that failed first, and a press shows it", and `board/bars_tests.blood` "the filter finds cards by title, issue and label, and Escape clears it" |
