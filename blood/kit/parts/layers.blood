@@ -214,7 +214,16 @@ pub fn SheetLook.wide(s: SheetLook, window: ui.Size) -> f32 { std.num.min(s.w, w
 /// How high it is there.
 fn SheetLook.high(s: SheetLook, window: ui.Size) -> f32 { std.num.min(s.h, window.h - s.taken.top - s.taken.bottom - EDGE * 2.0) }
 
-/// A sheet over the window that draws all of its inside itself.
+/// How many sheets lay over the window in its last layout: forms, questions, Settings. It is asked of what is drawn, so a new sheet counts by
+/// itself. A menu, a `popover` and a tooltip are none.
+pub fn sheets<Msg>(w: ui.Scene<Msg>) -> u64 {
+    let decl: view ui.engine.Decl = w.slab.v.decl
+    let count: u64 = 0
+    for m in decl.marks { if m.is_dialog { count += 1 } }
+    count
+}
+
+/// A sheet over the window that draws all of its inside itself. Every sheet is made with this or with `sheet`, or `sheets` misses it.
 @inline
 pub fn plain_sheet<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, s: SheetLook, t: Theme, move close: Msg, body: |mut ui.View<Msg>| -> ()) {
     let (w, h) = (s.wide(v.vp()), s.high(v.vp()))
