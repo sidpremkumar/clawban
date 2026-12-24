@@ -17,3 +17,17 @@ pub const MOST_STAGES: u64 = 12
 
 /// How many of a mission's stages may build side by side: the user's choice, `missions.maxParallelStages`, or two.
 pub fn stages_at_once(chosen: u32) -> u64 { if chosen == 0 { 2 } else { std.num.min(chosen.to_u64(), MOST_STAGES) } }
+
+/// The board's model for a card's agent in T3 Code, else the settings', else the settings' for all. `.None` leaves it to the project.
+pub fn Settings.card_model(settings: Settings, board: Board) -> Option<T3Model> {
+    if board.models is .Some(by) { if by.value.agent is .Some(own) { return .Some(own.value.clone()) } }
+    if settings.t3.value.models.value.agent is .Some(own) { return .Some(own.value.clone()) }
+    settings.any_model()
+}
+
+/// The one the settings have for everybody.
+pub fn Settings.any_model(settings: Settings) -> Option<T3Model> {
+    let t3: view SettingsT3 = settings.t3.value
+    let (.Some(provider), .Some(model)) = (t3.provider.clone(), t3.model.clone()) else { return .None }
+    .Some(T3Model { model, provider })
+}

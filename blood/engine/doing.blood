@@ -175,7 +175,7 @@ priv fn delivered(errand: Errand, thread: base.TextId<base.of.Thread>, deliver: 
     if runs && deliver == .Interrupt && came == .Ok(true) { more.notes.push("It stopped the agent's current turn and runs as its next one.") }
 }
 
-/// Whether all went as asked. A message that is there while the old turn goes on counts as sent, and whoever asked hears how it stands.
+/// Whether all went as asked. A message that is there while the old turn goes on, or that hasn't started yet, counts as sent, and whoever asked hears how it stands.
 priv fn got_in(errand: Errand, mut more: data.Answer) -> bool needs { Reach } fails { outside.Failed } {
     let came: Result<(), outside.Failed> = try simply(errand)
     let .Err(why) = came else { return true }

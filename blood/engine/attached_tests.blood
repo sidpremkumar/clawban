@@ -8,6 +8,7 @@ fn pasting(change: str, by: data.Caller, pictures: Vec<str>, text: str = "Look."
 /// The app's part: a picture in a folder of its own.
 fn paste(home: str, name: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all("$home/attachments/$name")?
+    std.sys.Fs.write("$home/attachments/$name/unsent", [])?
     std.sys.Fs.write("$home/attachments/$name/image.png", bytes)?
 }
 
@@ -23,6 +24,8 @@ test "only the user's message takes pictures along, each by its name, and what w
         let paths: Vec<str> = ["$home/attachments/$PASTED/image.png", "$home/attachments/$other/image.png"]
         assert sent.answers[0].is_ok() && sent.after.len() == 1 && sent.after[0].by_user && sent.after[0].command is .Agent(.Send { text, pictures, .. }) && text == "Look." && pictures == paths
         assert paths.map({ path => (std.sys.Fs.read(path) ?? []).len() }) == [PNG.len(), PNG.len()]
+        // No message is without its pictures later, whatever is cleared.
+        for name in [PASTED, other.clone()] { assert !std.sys.Fs.exists("$home/attachments/$name/unsent")? }
         // The same once more is the same message, also when its picture is gone.
         std.sys.Fs.remove(paths[0])?
         assert o.act_all([ask], AT).after.is_empty()
@@ -63,6 +66,53 @@ test "one picture that isn't a file of ours refuses the whole message" {
         for _ in 0..11 { many.push(PASTED.clone()) }
         assert why(try o.act(pasting("a", .User, many), AT)) == "A message can have 10 pictures. Nothing was sent."
         assert o.act_all([pasting("a", .User, many[..10].to_vec())], AT).after.len() == 1
+    }
+}
+
+/// A drive that takes no folder's change for good, unless it `works`. It says whether the mark was away by then.
+layer Drive(works: bool, seen: Shared<std.sync.Mutex<Vec<bool>>>, mark: str): std.sys.Fs needs { std.sys.Fs } {
+    fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } {
+        if !(std.sys.Fs.stat_fd(fd)?.kind is .Dir) { return std.sys.Fs.sync(fd, how)? }
+        let is_away: bool = how is .Stable && !std.sys.Fs.exists(mark)?
+        Shared.with_mutex(seen) { mut all => all.push(is_away) }
+        if works { std.sys.Fs.sync(fd, how)? } else { fail std.sys.io_of(std.os.ENOSPC, "") }
+    }
+    ..
+}
+
+test "a message with a picture goes out only once the drive has it that the picture was taken" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (home, seen): (str, Shared<std.sync.Mutex<Vec<bool>>>) = (dir.join("home")?, Shared.new_mutex<Vec<bool>>([]))
+        defer Shared.release_mutex<Vec<bool>>(move seen)
+        paste(home, PASTED, PNG[..].to_vec())?
+        // Refused, and nothing goes out. The next try waits for the drive as well, though the mark is away already.
+        for works in [false, false, true] {
+            provide { Drive(works, seen, "$home/attachments/$PASTED/unsent") } { provide { Titles } {
+                let o: Owner = Owner.new("one", home, std.json.decode<json.Kept<data.Workspace>>(START)?, data.Settings {}, data.Seen { at: AT, zone_minutes: 0 })?
+                let came: Done = o.act_all([pasting("a", .User, [PASTED])], AT)
+                assert came.after.len() == (if works { 1 } else { 0 }) && came.answers[0].is_ok() == works
+                if came.answers[0] is .Err(why) { assert why.why == "The picture can't be kept. Nothing was sent." && o.boards.value.changes.is_empty() }
+            } }
+        }
+        assert Shared.with_mutex(seen) { mut all => all.clone() } == [true, true, true]
+    }
+}
+
+test "a picture that may be cleared just now goes with no message" {
+    provide { std.sys.Host, Titles } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home: str = dir.join("home")?
+        let o: Owner = Owner.new("one", home, std.json.decode<json.Kept<data.Workspace>>(START)?, data.Settings {}, data.Seen { at: AT, zone_minutes: 0 })?
+        paste(home, PASTED, PNG[..].to_vec())?
+        for (days, goes) in [(8i64, false), (6, true)] {
+            let old: std.sys.FileTime = .At { value: std.time.Timestamp { ns: AT.minus(base.Span.days(days)).ms * 1_000_000 } }
+            std.sys.Fs.set_times("$home/attachments/$PASTED/unsent", old, old)?
+            let came: Done = o.act_all([pasting("a", .User, [PASTED])], AT)
+            assert came.after.len() == (if goes { 1 } else { 0 }) && std.sys.Fs.exists("$home/attachments/$PASTED/unsent")? == !goes
+        }
     }
 }
 
