@@ -3,6 +3,7 @@
 # Without a certificate all of it is signed ad hoc, and the engine follows its rule for development. With the SHA-1 of one, and its team, the
 # engine is signed as for a release: it takes what that certificate signed, and nobody else's. Neither is ever printed.
 # The engine is that of trial/, with nothing outside, in a folder made for it. No bundle is made and no window opened.
+# The folder is made in SIGNED_IN, /tmp without it, and goes at the end.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
 export PATH="$PATH:$HOME/.blood/bin"
@@ -12,7 +13,8 @@ scripts/facts.py build $built engine.rounds:engine-rounds engine.trial:engine-tr
 cert="${1:--}" team="${2:-ABCDE12345}" failed=0 engine="" n=0
 [ $# = 0 ] || [[ $# = 2 && "$cert" =~ ^[0-9A-F]{40}$ && "$team" =~ ^[A-Z0-9]{10}$ ]] || { echo "FAIL  a certificate's SHA-1 and its team, or neither"; exit 1; }
 # Not in TMPDIR: macOS takes no path to a socket longer than 103 letters.
-T="$(mktemp -d /tmp/clawban-signed.XXXXXX)" && [ -n "$T" ] || exit 1
+T="$(mktemp -d "${SIGNED_IN:-/tmp}/signed.XXXXXX")" && [ -n "$T" ] || exit 1
+[ ${#T} -le 80 ] || { rm -rf "$T"; echo "STOP  the path of the folder is too long for a socket in it"; exit 1; }
 stop() { [ -z "$engine" ] || { kill "$engine"; wait "$engine"; } 2>/dev/null; engine=""; }
 trap 'stop; rm -rf "$T"' EXIT
 # At most half a minute: a codesign that waits for an answer to a question of macOS's is ended, and with it the question.
