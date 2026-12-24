@@ -59,6 +59,7 @@ pub trait Lookups: Send + Sync {
 
     /// Every pane in Rex.
     fn rex_panes(&self) -> Result<Vec<Pane>, RexError>;
+    /// What can be read of a session, without the windows and panes that can't.
     fn rex_session(&self, session: &RexSessionId) -> Result<Inspection, RexError>;
 
     /// Clawban's hook `program` in the CLIs' settings, to look at. Changing them is the gate's:

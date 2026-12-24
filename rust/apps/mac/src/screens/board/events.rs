@@ -83,8 +83,11 @@ pub fn happened(app: &mut AppState, event: &BoardEvent, tx: &mut Tx) {
 fn card_pressed(app: &mut AppState, card: CardId, press: CardPress, tx: &mut Tx) {
     match press {
         CardPress::Open if tx.mods().cmd && app.mention(card, tx) => {}
-        CardPress::Open | CardPress::PullRequests | CardPress::Status => {
+        CardPress::Open | CardPress::PullRequests => {
             app.run(Command::OpenCard(card), tx);
+        }
+        CardPress::Status => {
+            menus::open_card_status(app, card, format!("{card}-status"), tx);
         }
         CardPress::Issue => app.open_issue(card, tx),
         CardPress::Parent => {

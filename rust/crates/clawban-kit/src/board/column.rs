@@ -310,6 +310,7 @@ fn list<S: 'static>(
                         .selected(wires.selected.as_ref() == Some(&each.id))
                         .ringed(ring.as_ref() == Some(&each.id))
                         .lively(wires.lively)
+                        .enlarged(wires.enlarged.as_ref() == Some(&shown.id))
                         .tint(look.tint)
                         .status(shown.color)
                         .editor(editor)

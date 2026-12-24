@@ -48,7 +48,7 @@ pub struct Looked {
     #[cfg(test)]
     pub looks: usize,
     /// The settings that the answers depend on, as they were then.
-    with: Option<(bool, String)>,
+    with: Option<(bool, String, bool)>,
 }
 
 fn rex_offer(theme: &Theme) -> El {
@@ -144,7 +144,13 @@ impl AppState {
         let outside = Outside::of(self);
         let looked = (self.background)(Box::new(move || {
             let care = engine.care();
-            let gather = || Facts::gather(&engine.runtimes(), &*engine.ports().secrets);
+            let hex_enabled = engine.settings().hex.enabled;
+            let gather = || {
+                Facts::gather(&engine.runtimes(), &*engine.ports().secrets).map(|mut facts| {
+                    facts.hex_enabled = hex_enabled;
+                    facts
+                })
+            };
             let found = care.once(LOOK, gather);
             // The disk's part first: what follows waits for the services.
             if let Some(first) = found.clone() {
@@ -210,9 +216,13 @@ impl AppState {
         }
     }
 
-    fn looks_with(&self) -> (bool, String) {
+    fn looks_with(&self) -> (bool, String, bool) {
         let settings = self.settings();
-        (settings.rex.enabled, settings.grafana.url.clone())
+        (
+            settings.rex.enabled,
+            settings.grafana.url.clone(),
+            settings.hex.enabled,
+        )
     }
 
     /// Asks again every few minutes from here on.
@@ -245,6 +255,9 @@ fn ask(mut facts: Facts, engine: &Engine, outside: &Outside) -> Facts {
     if facts.has_grafana {
         let organisation = outside.grafana_organisation(engine, &address);
         facts.grafana = Some(organisation.map_err(|why| why.words().to_owned()));
+    }
+    if facts.hex_enabled {
+        facts.hex = Some(outside.probe_hex());
     }
     facts
 }

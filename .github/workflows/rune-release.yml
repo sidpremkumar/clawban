@@ -59,12 +59,17 @@ jobs:
         run: rustup toolchain install
 
       - name: Check
+        timeout-minutes: 25
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/rust/target/ci-main
         run: rust/scripts/check.sh
 
       - name: Plan
         id: plan
+        timeout-minutes: 5
         env:
           GH_TOKEN: ${{ github.token }}
+          TMPDIR: ${{ runner.temp }}
         run: |
           plan=$(scripts/ci-release-plan.sh -v)
           promote=$(scripts/ci-promote-plan.sh -v)

@@ -77,6 +77,13 @@ pub const ALL: &[Scene] = &[
             w.grafana.has_token = Some(Err(why.to_owned()));
         });
     }),
+    ("settings/hex", |app| {
+        prefer(app, |s| s.hex.enabled = true);
+        fill(app, Category::Integrations, |w| {
+            w.hex.facts = Some(super::hex::demo_facts());
+            w.lit = Some((Section::Hex, f64::MAX));
+        });
+    }),
     ("settings/links", |app| fill(app, Category::Links, |_| {})),
     ("settings/captain", |app| {
         fill(app, Category::Captain, |_| {})
@@ -244,6 +251,7 @@ fn prefer(app: &mut AppState, edit: impl FnOnce(&mut Settings)) {
         SettingsCommand::Appearance(Box::new(settings.appearance)),
         SettingsCommand::Rex(Box::new(settings.rex)),
         SettingsCommand::Review(Box::new(settings.review)),
+        SettingsCommand::Hex(Box::new(settings.hex)),
     ];
     for command in commands {
         // The demo's settings can always be saved.

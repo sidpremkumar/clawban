@@ -27,6 +27,8 @@ struct Rex {
     lingers: bool,
     extra_pane: bool,
     is_down: bool,
+    /// What Rex answers about the session once the pane is closed, instead of what is in it.
+    after_close: Option<Output>,
     exit_code: Option<i32>,
     /// A program in the worktree besides the agent.
     has_visitor: bool,
@@ -261,6 +263,11 @@ impl Rex {
             return Output::ok(created);
         }
         if does(&["session", "inspect"]) {
+            if self.is_closed
+                && let Some(answer) = &self.after_close
+            {
+                return answer.clone();
+            }
             let is_there = !self.is_closed || std::mem::take(&mut self.lingers);
             if self.is_closed {
                 self.log
@@ -465,6 +472,56 @@ fn a_pane_is_closed_and_gone_before_its_worktree_is_removed() {
     assert_eq!(world.take_log(), ["check", "close", "gone", "check"]);
 }
 
+/// Answers that don't say that the pane is gone.
+fn unsure() -> Vec<Output> {
+    let still_there = format!(
+        r#"{{"session_id":"{SESSION}","windows":[{{"window_id":"{WINDOW}","blocks":[{{"block_id":"{BLOCK}"}}]}}]}}"#
+    );
+    vec![
+        Output::ok(still_there),
+        Output::ok(format!(r#"{{"session_id":"{SESSION}"}}"#)),
+        Output::ok("not JSON"),
+        Output::failed(1, "could not connect to the server"),
+    ]
+}
+
+#[test]
+fn a_worktree_stays_until_its_program_has_gone() {
+    let request = SettleRequest {
+        settled: true,
+        remove_worktree: true,
+    };
+    for answer in unsure() {
+        let world = World::new();
+        let agent = world.start();
+        world.rex.lock().unwrap().after_close = Some(answer.clone());
+        let error = world.runtime.settle(&agent, request).unwrap_err();
+        let expected = format!(
+            "Refusing to remove worktree {}: Process check failed: the agent may still be running in Rex",
+            world.worktree.display()
+        );
+        assert_eq!(error.to_string(), expected, "{answer:?}");
+        assert_eq!(world.take_log(), ["check", "close"], "{answer:?}");
+
+        // Asked again once it has gone, it goes.
+        world.rex.lock().unwrap().after_close = Some(Output::failed(1, "Session not found"));
+        world.runtime.settle(&agent, request).unwrap();
+        let expected = ["check", "close", "check", "rm --no-teardown", "revoke 1"];
+        assert_eq!(world.take_log(), expected);
+    }
+}
+
+#[test]
+fn a_failed_start_leaves_the_worktree_of_a_program_that_may_still_run() {
+    for answer in unsure() {
+        let world = World::with(false, true);
+        world.rex.lock().unwrap().after_close = Some(answer.clone());
+        world.runtime.start(&world.request()).unwrap_err();
+        let expected = ["issue card", "new session", "activate", "revoke 1", "close"];
+        assert_eq!(world.take_log(), expected, "{answer:?}");
+    }
+}
+
 #[test]
 fn work_in_the_worktree_keeps_the_pane_and_the_token() {
     let world = World::new();
@@ -476,6 +533,16 @@ fn work_in_the_worktree_keeps_the_pane_and_the_token() {
     };
     let error = world.runtime.settle(&agent, request).unwrap_err();
     assert!(error.to_string().contains("1 unpushed commit"), "{error}");
+    assert_eq!(world.take_log(), ["check"]);
+    let folder = agent.worktree_path.as_deref().unwrap();
+    std::fs::write(Path::new(folder).join(".env"), "KEY=1\n").unwrap();
+    let ignored = "!! .env\n".to_owned();
+    world
+        .machine
+        .say(|says| (says.ahead, says.status) = (Some(0), ignored));
+    let error = world.runtime.settle(&agent, request).unwrap_err();
+    let words = "Ignored file not saved anywhere else: .env";
+    assert!(error.to_string().ends_with(words), "{error}");
     assert_eq!(world.take_log(), ["check"]);
 
     // Without removing the worktree there is nothing to check.

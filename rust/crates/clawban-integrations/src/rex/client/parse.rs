@@ -41,35 +41,62 @@ pub(super) fn sessions(json: &[u8]) -> Result<Vec<Session>, RexError> {
     Ok(sessions.filter_map(session).collect())
 }
 
-pub(super) fn inspection(json: &[u8]) -> Result<Inspection, RexError> {
+/// The windows and panes in a session. Those that can't be read are left out, or with `strict` are an error, for whoever
+/// takes a pane that isn't there for gone.
+pub(super) fn inspection(json: &[u8], strict: bool) -> Result<Inspection, RexError> {
     const MISSING: &str = "missing session_id in session inspect";
+    const UNREADABLE: &str = "unreadable windows in session inspect";
     let answer = object(json, MISSING)?;
-    let windows = objects(&answer, "windows").into_iter().flatten();
+    let windows = read_list(&answer, "windows", strict, |object| window(object, strict));
     Ok(Inspection {
         session: session(&answer).ok_or(RexError::BadAnswer(MISSING))?,
         active_window: valid(&answer, "active_window_id", id::is_window).map(RexWindowId::new),
-        windows: windows.filter_map(window).collect(),
+        windows: windows.ok_or(RexError::BadAnswer(UNREADABLE))?,
     })
 }
 
-fn window(object: &Object) -> Option<Window> {
+/// What could be read. With `strict`, `None` unless that is everything.
+fn kept<T>(items: impl Iterator<Item = Option<T>>, strict: bool) -> Option<Vec<T>> {
+    if strict {
+        items.collect()
+    } else {
+        Some(items.flatten().collect())
+    }
+}
+
+/// The objects in the list under `key`, each as `read` has it. With `strict`, there has to be a list, and `read` has to
+/// know everything in it.
+fn read_list<'a, T>(
+    object: &'a Object,
+    key: &str,
+    strict: bool,
+    read: impl Fn(&'a Object) -> Option<T>,
+) -> Option<Vec<T>> {
+    match object.get(key).and_then(Value::as_array) {
+        Some(list) => kept(list.iter().map(|item| read(item.as_object()?)), strict),
+        None => (!strict).then(Vec::new),
+    }
+}
+
+fn window(object: &Object, strict: bool) -> Option<Window> {
     let id = valid(object, "window_id", id::is_window)?;
     Some(Window {
         label: text(object, "label").unwrap_or_else(|| id.clone()),
         id: RexWindowId::new(id),
         focused: valid(object, "focused_block_id", id::is_block).map(RexBlockId::new),
-        blocks: blocks(object).into_iter().filter_map(block).collect(),
+        blocks: kept(blocks(object, strict)?.into_iter().map(block), strict)?,
     })
 }
 
 /// A window's blocks, which are in layers.
-fn blocks(window: &Object) -> Vec<&Object> {
-    match objects(window, "layers") {
-        Some(layers) => layers
-            .filter_map(|layer| objects(layer, "blocks"))
-            .flatten()
-            .collect(),
-        None => objects(window, "blocks").into_iter().flatten().collect(),
+fn blocks(window: &Object, strict: bool) -> Option<Vec<&Object>> {
+    let in_place = |place| read_list(place, "blocks", strict, Some);
+    let has_layers = |layers: &Value| layers.is_array() || (strict && !layers.is_null());
+    if window.get("layers").is_some_and(has_layers) {
+        let layers = read_list(window, "layers", strict, in_place)?;
+        Some(layers.into_iter().flatten().collect())
+    } else {
+        in_place(window)
     }
 }
 
@@ -110,14 +137,17 @@ pub(super) fn program(json: &[u8]) -> Result<Program, RexError> {
         }
     };
     let of = |who: &str, key: &str| text(answer.get(who)?.as_object()?, key);
+    // What the pane was opened with says nothing once another program is in front of it.
+    let has_foreground = answer.get("foreground").is_some_and(|at| !at.is_null());
+    let child = |key: &str| of("child", key).filter(|_| !has_foreground);
     Ok(Program {
         exit_code,
         name: of("foreground", "name"),
         argv0: of("foreground", "argv0"),
         path: of("foreground", "path"),
         cwd: of("foreground", "cwd"),
-        child_name: of("child", "name"),
-        child_path: of("child", "path"),
+        child_name: child("name"),
+        child_path: child("path"),
     })
 }
 
@@ -168,7 +198,7 @@ fn named_block(object: &Object) -> Option<String> {
 }
 
 fn first_block(window: &Object) -> Option<String> {
-    blocks(window)
+    blocks(window, false)?
         .into_iter()
         .find_map(|block| text(block, "block_id"))
 }

@@ -115,7 +115,9 @@ pub fn board_with<'a>(
 /// Every pane in Rex. Never starts Rex; a session that ends while it's looked at is left out.
 pub fn panes(client: &RexClient) -> Result<Vec<Pane>, RexError> {
     let sessions = client.sessions()?;
-    let inspections = at_once(&sessions, |session| client.inspect(&session.id).ok());
+    let inspections = at_once(&sessions, |session| {
+        client.inspect_readable(&session.id).ok()
+    });
     let blocks: Vec<_> = inspections
         .iter()
         .flatten()

@@ -12,6 +12,7 @@ pub enum SettingsSection {
     Appearance,
     Linear,
     Grafana,
+    Hex,
     Links,
     CaptainInstructions,
     Missions,
@@ -38,10 +39,11 @@ struct About {
 
 impl SettingsSection {
     /// Every section, in order.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::Appearance,
         Self::Linear,
         Self::Grafana,
+        Self::Hex,
         Self::Links,
         Self::CaptainInstructions,
         Self::Missions,
@@ -87,6 +89,24 @@ impl SettingsSection {
                     "token",
                     "metrics",
                     "canvas",
+                ],
+            ),
+            Self::Hex => (
+                "hex",
+                "Hex",
+                "Local voice dictation and hex mcp registration (anoma.ly/hex)",
+                &[
+                    "voice",
+                    "dictation",
+                    "speech",
+                    "microphone",
+                    "mic",
+                    "meetings",
+                    "transcript",
+                    "whisper",
+                    "parakeet",
+                    "anoma.ly",
+                    "mcp",
                 ],
             ),
             Self::Links => (

@@ -20,7 +20,7 @@ build publishes it for them.
 
 - Every build is a GitHub **prerelease** (`v0.1.<commit count>`). GitHub never makes a prerelease "latest", so the
   stable feed doesn't see it. The rolling prerelease `beta-feed` holds a copy of the newest build's feeds; don't delete
-  it. The notes group commits by beta (`scripts/beta-notes.py`).
+  it. The notes group commits by beta (`clawban-xtask beta-notes`).
 - **Promoting** turns the newest beta's prerelease into the latest release. Nothing is rebuilt or signed again: stable
   copies get the same zip beta copies already have, and the notes are rewritten to cover every commit since the previous
   release.
@@ -125,7 +125,7 @@ If stable copies can't wait for a fix, a release can be withdrawn in favour of a
   ```
 
 - Code signing uses `Apple Development: Sidhartha Premkumar (FE376MLGWE)` from the login keychain. The keychain may hold
-  several valid certificates with that name: `rust/scripts/signing-identity.py` takes the one of our team that expires last, and the
+  several valid certificates with that name: `rust/scripts/signing-identity.sh` takes the one of our team that expires last, and the
   run says which. Updates check the name and the team, so which one it is makes no difference to installed copies. Keep that
   identity (same name) so the Keychain keeps trusting the app's saved secrets across updates. If a keychain dialog
   shows up on the build Mac, the run waits until someone clicks **Always Allow**.

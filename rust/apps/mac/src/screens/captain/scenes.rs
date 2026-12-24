@@ -2,7 +2,7 @@
 
 use clawban_domain::board::Board;
 use clawban_domain::card::Card;
-use clawban_domain::card::agent::RequestKind;
+use clawban_domain::card::agent::{CardAgent, RequestKind};
 use clawban_domain::coordinator::HandoffDigest;
 use clawban_domain::ids::{CanvasId, ThreadId};
 use clawban_domain::time::Span;
@@ -118,6 +118,11 @@ pub const ALL: &[Scene] = &[
             let chat = app.chats_mut().chat(&thread);
             chat.aside = chat.form.as_ref().map(|(id, _)| id.clone());
         }
+    }),
+    ("captain/tool-running", |app| {
+        agent_thread(app, |card| {
+            card.agent.as_ref().is_some_and(CardAgent::is_working)
+        });
     }),
     ("captain/agent-failed", |app| {
         let failed = |card: &Card| {
