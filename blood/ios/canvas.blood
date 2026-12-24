@@ -51,6 +51,12 @@ fn Phone.take_canvas(mut p: Phone) -> bool {
     true
 }
 
+/// Whether the engine has said what the canvas on screen is, or why there is none.
+priv fn Phone.is_canvas_read(p: Phone) -> bool {
+    let .Some(it) = p.has_canvas.clone() else { return false }
+    p.canvas_read() == .Some(it.0)
+}
+
 /// What the pages want of the app.
 fn Phone.heed_pages(mut p: Phone) {
     let all = std.mem.take(mut p.drawn.outs)
@@ -106,6 +112,7 @@ fn Phone.about_canvas(p: Phone, text: str) -> str {
 priv fn Phone.canvas_title(p: Phone) -> str { if p.canvas is .Some(c) && c.title != "" { c.title.clone() } else { "Canvas" } }
 
 priv fn draw_page(mut v: ui.View<In>, p: Phone) {
+    if p.is_away && !p.is_canvas_read() { return not_read(mut v, p, "The canvas") }
     v.scope("page", { move what: screens.page.In => In.Canvas { what: move what } }) { mut v => screens.page.draw(mut v, "all", p.drawn, p.canvas_title(), p.t) }
 }
 

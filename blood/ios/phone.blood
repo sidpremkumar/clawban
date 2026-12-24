@@ -35,7 +35,7 @@ pub enum In {
 pub struct Draft { pub of: base.TextId<base.of.Thread>, pub text: str }
 
 /// Who hears how a command ended.
-pub enum Asker { Phone, Message { it: Draft }, Bridge { n: u64, secret: bool }, Tray { n: u64, secret: bool }, Mission { of: Option<base.Id<base.of.Mission>> }, Talk { key: str, item: str, secret: bool } }
+pub enum Asker { Phone, Message { it: Draft }, Bridge { n: u64, secret: bool }, Tray { n: u64, secret: bool }, Mission { of: Option<base.Id<base.of.Mission>> }, Talk { key: str, item: str, secret: bool }, Nobody }
 
 pub struct Phone {
     pub at: ui.Id
@@ -105,6 +105,8 @@ pub struct Phone {
     pub shares: bool = false
     /// Nobody answers. What is on the screen is from before.
     pub is_away: bool = false
+    /// How wide the list of the open sheet is.
+    listed: f32 = 0.0
     /// Why the engine did something not, in its words.
     pub trouble: str = ""
     /// The wall clock at the last turn: whether a coordinator still has a card goes by it.
@@ -289,6 +291,7 @@ priv fn Phone.went(mut p: Phone, by: Asker, how: data.How) {
     }
     match by {
         .Phone => p.trouble = why
+        .Nobody => ()
         .Message { it } => if why == "" { p.arrived(it) } else { p.trouble = why }
         .Bridge { n, .. } => if !p.bridge.went(n, how) { p.trouble = why }
         .Tray { n, .. } => if !p.tray.went(n, how) { p.trouble = why }
@@ -330,12 +333,13 @@ pub fn Phone.turn(mut p: Phone, now: base.Moment) -> bool needs { data.Engine } 
     for _ in 0..3 {
         p.is_away = !p.hear()
         if p.is_away != was_away { changed = true }
-        if p.is_away { return changed }
+        // Without an answer what was read before still goes where it is wanted now.
         let fed = p.feed()
         let (took, drawn) = (p.take(), p.take_canvas())
         p.heed_pages()
         let hung = p.hang()
         if took || fed || drawn || hung { changed = true } else { break }
+        if p.is_away { break }
     }
     if refused && answers.any({ one => p.is_answered(one) }) { p.trouble = ANSWERED }
     changed
@@ -395,7 +399,7 @@ priv fn Phone.take(mut p: Phone) -> bool {
                 p.boards = page.clone()
                 p.bridge.icons = [(b.id, kit.BoardIcon.Symbol { name: b.symbol.clone() }) for b in page.boards]
             }
-            .Board(page) => board = .Some(page.clone())
+            .Board(page) => if p.on == .Some(page.board.id) { board = .Some(page.clone()) }
             // What waits in the Inbox or under a message may be of another board.
             .Missions(page) => if p.on is .Some(on) && held.read == .Missions(on) { missions = page.missions.clone() }
             // The Inbox and its tray read the cards of other agents too.
@@ -512,7 +516,8 @@ fn Phone.go(mut p: Phone, place: Place, board: Option<base.Id<base.of.Board>>, c
     p.is_over = false
     p.wall = .None
     p.sheet = .None
-    if card is .Some(_) { p.wants(.Card(.MarkRead { card })) }
+    // The user asked for the card and not for this, so they aren't told when it fails.
+    if card is .Some(_) { p.todo.push((.Card(.MarkRead { card }), .Nobody)) }
     if board is .Some(id) && p.on != board {
         p.on = .Some(id)
         p.board = .None

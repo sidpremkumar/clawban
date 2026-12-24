@@ -94,23 +94,27 @@ priv fn about(mut v: ui.View<In>, p: Phone, page: data.CardPage) {
             let stage = ""
             for i in 0..m.stages.len() { if m.stages[i].stage.card_id == .Some(row.id) { stage = " · stage ${i + 1} of ${m.stages.len()}" } }
             let ink = soft(.Purple).color()
-            tap(mut v, "mission", "Mission ${m.mission.title}$stage", .Hug, ui.Box { min_h: t.touch(), gap: 5.0, align: .Center }, t, .OpenMission { mission: m.mission.id }) { mut v =>
+            tap(mut v, "mission", "Mission ${m.mission.title}$stage", .Fill, ui.Box { min_h: t.touch(), gap: 5.0, align: .Center }, t, .OpenMission { mission: m.mission.id }) { mut v =>
                 kit.symbol(mut v, "icon", "scope", t.icon(.Micro), ink)
-                small(mut v, "title", m.mission.title, ink, ui.FACE_SEMIBOLD, t)
-                small(mut v, "stage", stage, ink, ui.FACE_MEDIUM, t)
+                v.text_box("title", "${m.mission.title}$stage", .Fill, .Hug, v.style(ui.Style { font: t.font_in(.Meta, ui.FACE_SEMIBOLD), color: .Some(ink) }))
             }
         }
         let board = if p.board is .Some(b) { b.board.name.clone() } else { "" }
         small(mut v, "place", "${row.issue ?? "Card"} · $board", t.color(.TextDim), ui.FACE_SEMIBOLD, t)
         headline(mut v, "title", row.title, .Fill, t)
-        v.row("chips", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-            if p.column_of(row) is .Some(c) { kit.badge(mut v, "column", c.name, kit.BadgeLook { tint: .Some(if c.role is .InProgress { soft(.Purple) } else { color_of(c, t) }) }, t) }
-            if row.priority > 0 {
-                let words: [str; 4] = ["Urgent", "High", "Medium", "Low"]
-                kit.badge(mut v, "priority", words[std.num.min(row.priority.to_u64(), 4) - 1], kit.BadgeLook { icon: "flag.fill", tint: .Some(t.shade(.RedText)) }, t)
-            }
-            kit.badge(mut v, "runtime", runs_in(row), kit.BadgeLook { icon: "terminal", tint: .Some(soft(.Accent)) }, t)
-        }
+        chips(mut v, p, row)
         if row.pulls.len() > 0 { pull_line(mut v, row.pulls[0], t) }
     }
+}
+
+/// Its column, priority and what runs it.
+priv fn chips(mut v: ui.View<In>, p: Phone, row: data.CardRow) {
+    let t = p.t
+    let words: [str; 4] = ["Urgent", "High", "Medium", "Low"]
+    let all: Vec<(str, str, kit.Srgb)> = []
+    if p.column_of(row) is .Some(c) { all.push((c.name.clone(), "", if c.role is .InProgress { soft(.Purple) } else { color_of(c, t) })) }
+    if row.priority > 0 { all.push((words[std.num.min(row.priority.to_u64(), 4) - 1].clone(), "flag.fill", t.shade(.RedText))) }
+    all.push((runs_in(row), "terminal", soft(.Accent)))
+    let widths: Vec<f32> = [kit.badge_width(mut v, one.0, t, .Pill, one.1 != "") for one in all]
+    kit.flow(mut v, "chips", p.wide - 2.0 * AROUND, 8.0, widths) { mut v, i => kit.badge(mut v, "chip-$i", all[i].0, kit.BadgeLook { icon: all[i].1.clone(), tint: .Some(all[i].2) }, t) }
 }

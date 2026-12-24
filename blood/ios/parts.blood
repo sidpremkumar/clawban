@@ -112,6 +112,11 @@ priv fn no_board(mut v: ui.View<In>, p: Phone) {
     kit.empty_state(mut v, "none", why, "rectangle.split.3x1", title, says, t) { mut v => if has_others { kit.button(mut v, "boards", "Switch Board", kit.ButtonLook {}, t, .Sheet { which: .Some(.Boards) }) } }
 }
 
+/// In place of what nobody answered for.
+fn not_read(mut v: ui.View<In>, p: Phone, what: str) {
+    v.col("away", ui.Box { w: .Fill, h: .Fill }) { mut v => kit.empty_state(mut v, "none", .Failed, "", AWAY, "$what shows as soon as it does.", p.bars(v.vp().h)) { mut _v => } }
+}
+
 /// The box a message is typed in, at the foot of a screen. UIKit's text view lies over its slot; Blood draws what it would say when empty.
 fn composer(mut v: ui.View<In>, p: Phone, hint: str) {
     let t = p.bars(v.vp().h)
@@ -165,7 +170,10 @@ pub fn draw(p: Phone, mut v: ui.View<In>) {
                 if p.is_over { draw_over(mut v, p, cramped) }
                 else if p.wall.is_some() { draw_wall(mut v, p, cramped) }
                 else if p.card is .Some(_) && p.open is .Some(page) { draw_card(mut v, p, page, cramped) }
-                else if p.board is .Some(board) {
+                else if p.card is .Some(_) && p.is_away {
+                    page_bar(mut v, "Card", .Back, p.low) { mut _v => }
+                    not_read(mut v, p, "The card")
+                } else if p.board is .Some(board) {
                     if !cramped { header(mut v, p, board, wide, rail) }
                     trouble(mut v, p, 8.0)
                     match p.place {
