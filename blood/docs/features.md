@@ -41,7 +41,7 @@ line here is open**, that is until every line says "merged".
 | The captain's panel: starting, replacing and picking a captain, and how full its chat is | 8 | 3c | merged | – |
 | The captain's chat: messages that wait, and links that open | 8 | 3b | merged | 400 / 150, with the next one |
 | The captain's chat: sending pasted pictures | 8 | 3b; the engine's part 6c | merged | |
-| The captain's chat: its model | 8 | 3c | in PR #683 | 230 / 70 |
+| The captain's chat: its model | 8 | 3c | in PR #684 | 230 / 70 |
 | Skills after a slash, attached files, and notes that go with a message | 8 | 3c | not begun | 400 / – |
 | Settings: Integrations, Reviews and Appearance | 8 | 6e | merged | – |
 | Settings: the models | 8 | 6e | merged | – |
