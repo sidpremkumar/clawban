@@ -33,9 +33,9 @@ priv const MOST_COMMITS: u64 = 1_000
 /// macOS has no path with as many folders.
 priv const DEEPEST: u64 = 1_024
 
-/// How many changes `git status -z` has, and the ignored paths, a folder with a slash at its end.
-priv fn read_status(text: str) -> (u64, Vec<str>) {
-    let (n, ignored): (u64, Vec<str>) = (0, [])
+/// How many changes `git status -z` has, how many of them are files that are gone, and the ignored paths, a folder with a slash at its end.
+priv fn read_status(text: str) -> (u64, u64, Vec<str>) {
+    let (n, missing, ignored): (u64, u64, Vec<str>) = (0, 0, [])
     let is_from = false
     for entry in text.split("\0") {
         // After a new name comes the old one.
@@ -49,9 +49,10 @@ priv fn read_status(text: str) -> (u64, Vec<str>) {
             continue
         }
         n += 1
+        if entry.starts_with(" D ") { missing += 1 }
         is_from = entry[..2].contains("R") || entry[..2].contains("C")
     }
-    (n, ignored)
+    (n, missing, ignored)
 }
 
 priv fn is_precious(name: str) -> bool {
