@@ -399,6 +399,7 @@ fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.S
             .DropPicture { win, id } => { if l.host_of(win) is .Some(host) { Native.picture_drop(host, id) } }
             .ToFront => Native.to_front()
             .Lead => Native.lead()
+            .Stays => Native.stays()
             .OpenMedia { path } => Native.open_media(std.bytes.of_str(path))
             .OpenWeb { url } => Native.open_web(std.bytes.of_str(url))
             .OpenFirst { apps, url } => if !opens_first(apps, { app => Native.open_app(std.bytes.of_str(app)) }) { Native.open_web(std.bytes.of_str(url)) }
@@ -676,11 +677,7 @@ pub fn live_frame<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.
 fn Loop.route<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, i: u64, ev: ui.engine.HostEvent) needs { ui.WindowHost, Native } {
     let win = l.panes[i].win
     let quits = ev.kind == ui.engine.EV_QUIT
-    if quits && (ev.mods & ui.QUIT_APP) != 0 {
-        l.hear(.QuitAsked)
-        if !l.quit { Native.stays() }
-        return
-    }
+    if quits && (ev.mods & ui.QUIT_APP) != 0 { return l.hear(.QuitAsked) }
     if ev.kind == ui.EV_REOPEN { return l.hear(.Reopened) }
     // An event before this one may have ended the window, and the app can't draw it then.
     if l.panes[i].gone || l.seat.changed && !App.windows(l.seat.app).view_of().any({ s => s.win == win }) { return }

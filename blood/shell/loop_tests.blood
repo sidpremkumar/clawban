@@ -291,7 +291,7 @@ priv extern service Quits {
     fn waits(comes: u64) -> u64 = "shell_quit_waits";
 }
 
-test "whoever has the app quit, as macOS does when the Mac restarts, is heard with the window closed too, waits until it ends, and hears at once when it stays" {
+test "whoever has the app quit, as macOS does when the Mac restarts, is heard with the window closed too, and waits until it ends or says that it stays" {
     provide { ui.WindowHost, Native, Composers, files.Fake, Quits } {
         Native.start()
         Quits.hear()
@@ -310,7 +310,13 @@ test "whoever has the app quit, as macOS does when the Mac restarts, is heard wi
             let n = ui.WindowHost.poll(l.panes[0].shell.host_handle(), 0, mut events)
             assert events[0..n].any({ ev => ev.kind == ui.engine.EV_QUIT && (ev.mods & ui.QUIT_APP) != 0 })
             for ev in events[0..n] { l.route(0, ev) }
-            assert l.quit == ends && Quits.waits(0) == (if ends { 1 } else { 0 })
+            // It still asks the user, or is about to end.
+            assert l.quit == ends && Quits.waits(0) == 1
+            if !ends {
+                l.seat.app.asks.push(.Stays)
+                l.do_asks()
+                assert Quits.waits(0) == 0
+            }
         }
         // For the tests after this one.
         Native.stays()

@@ -32,6 +32,8 @@ priv fn Rig.comments(mut r: Rig, text: str) {
 }
 priv fn Rig.shows_page(r: Rig, n: u64) -> bool { r.a.window.pulls.page.any({ page => page.url == url(n) }) }
 priv fn Rig.asks_about(r: Rig) -> Option<Leaving> { r.a.window.pulls.asking.clone() }
+/// Whether the window asks for the Mac's restart to be called off.
+priv fn Rig.stays(mut r: Rig) -> bool { shell.App.asks(mut r.a).any({ ask => ask is .Stays }) }
 priv fn Rig.quits(mut r: Rig) -> bool {
     let cmds = ui.Cmds.new<Msg>()
     shell.App.update(mut r.a, Msg.Quit, mut cmds)
@@ -143,6 +145,23 @@ test "a page with unsent words asks before the app quits, and they are there at 
     next.press("Post Comment")
     let sent = next.commands()
     assert sent.len() == 1 && sent[0].1 == .Pull(.Act { pull: url(7), act: .Comment { text: "Half a thought" } })
+}
+
+test "a restart of the Mac waits for the answer about unsent words: Quit lets it go on, and Keep Writing calls it off" {
+    let r = on_seven()
+    r.comments("Half a thought")
+    for _ in 0..2u64 { assert !r.quits() && r.asks_about() == .Some(.Quit) && !r.stays() }
+    r.press("Keep Writing")
+    assert r.stays() && !r.stays() && !r.a.window.is_due
+    assert !r.quits() && !r.stays()
+    r.press("Quit")
+    assert !r.stays() && r.a.window.is_due
+    // The question before the page closes is about no quit.
+    r = on_seven()
+    r.comments("Half a thought")
+    r.press("Close the pull request")
+    r.press("Keep Writing")
+    assert !r.stays()
 }
 
 test "an act of the page goes to the engine once, its end is told on the page, and the page is read again then" {
