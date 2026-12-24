@@ -26,8 +26,11 @@ pub struct Pulls {
     asking: Option<Leaving> = .None
     /// By the number of a command, the page's own number for it.
     asked: Vec<(u64, u64)> = []
-    /// How the user merges, as the settings have it.
-    method: data.MergeMethod = .Squash
+    /// What is to be read again, and by its number what is being read.
+    fresh: Vec<data.Read> = []
+    freshly: Vec<(u64, data.Read)> = []
+    /// What a page takes from them: how the user merges, and their own buttons.
+    settings: Option<data.SettingsPage> = .None
     /// What the window leaves for both.
     room: f32 = 0.0
 }
@@ -80,9 +83,10 @@ fn Pulls.takes(mut p: Pulls, it: data.Held) {
         .AllPulls(_) => p.list.take(it.read, it.page)
         .Pull(_) => for page in mut p.page { page.take(it.page) }
         .Settings(all) => {
-            p.method = all.settings.review.value.merge_method
-            for page in mut p.page { page.method = p.method }
+            p.settings = .Some(all.clone())
+            for page in mut p.page { page.settle(all) }
         }
+        .Named(all) => if it.read is .Sources(.Reviewers { pull }) { for page in mut p.page { if page.url == pull { page.people_came(.Ok(all.clone())) } } }
         _ => ()
     }
 }
@@ -93,16 +97,36 @@ fn Pulls.misses(mut p: Pulls, it: data.Unread) -> bool {
     match it.read {
         .AllPulls => p.list.refused(why)
         .Pull(url) => for page in mut p.page { if page.url == url { page.refused(why) } }
+        .Sources(.Reviewers { pull }) => for page in mut p.page { if page.url == pull { page.people_came(.Err(why.clone())) } }
         _ => return false
     }
     true
+}
+
+/// After the engine heard what is on screen.
+fn Window.ask_pulls(mut w: Window) {
+    for read in std.mem.replace(mut w.pulls.fresh, []) {
+        w.count += 1
+        w.pulls.freshly.push((w.count, read.clone()))
+        w.orders.push(.Fresh { n: w.count, read })
+    }
+}
+
+/// What came of that, also when it says the same as before.
+fn Pulls.is_fresh(mut p: Pulls, n: u64, it: Result<data.Held, data.Refused>) {
+    let .Some(i) = p.freshly.view_of().find_index({ one => one.0 == n }) else { return }
+    let .Some((_, read)) = p.freshly.try_remove(i) else { return }
+    match it {
+        .Ok(held) => p.takes(held)
+        .Err(why) => { let _ = p.misses(data.Unread { read, why: why.clone() }) }
+    }
 }
 
 /// How a command ended. True when it was the page's, and the page says it.
 fn Window.pulls_went(mut w: Window, n: u64, how: Ended) -> bool {
     let .Some(own) = take_own(mut w.pulls.asked, n) else { return false }
     let is_told = false
-    for page in mut w.pulls.page { is_told = page.went(own, how.plain()) }
+    for page in mut w.pulls.page { is_told = page.went(own, how.plain(), if how is .Did(answer) { answer.notes.clone() } else { [] }) }
     is_told
 }
 
@@ -197,7 +221,7 @@ priv fn Mac.begin_pull(mut a: Mac, url: str) {
     let page = screens.review.PullScreen.new(pull_id(), PULL_SLOT, url)
     page.now = a.window.side.now
     page.bars = a.system.bars
-    page.method = a.window.pulls.method
+    if a.window.pulls.settings is .Some(all) { page.settle(all) }
     page.dress(a.theme)
     a.window.pulls.page = [move page]
 }
@@ -225,6 +249,7 @@ fn Mac.heed_pulls(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
                 // Nobody on the page waits for one without a number.
                 if n != 0 { a.window.pulls.asked.push((a.window.count, n)) }
             }
+            .Again(read) => a.window.pulls.fresh.push(read)
             .Box { slot, order } => a.window.chats.asks.push(.Box { win: .Main, slot, order: order.clone() })
         }
     }

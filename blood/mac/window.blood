@@ -218,6 +218,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
             if it.read is .Canvas { .. } | .Query { .. } { return .None }
             return .Some(refusal(it.why))
         }
+        .Fresh { n, it } => w.pulls.is_fresh(n, it)
         .Ended { how: .Did(answer), .. } => {
             for at in answer.made { if at is .Board(id) { w.made = .Some(id) } }
             w.go_to_made()
@@ -268,6 +269,7 @@ fn Window.read(mut w: Window) {
         w.orders.push(.Show(move reads))
     }
     w.ask_canvases()
+    w.ask_pulls()
 }
 
 /// The boards, without the suggestions that the user waved away.

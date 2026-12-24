@@ -102,9 +102,10 @@ priv fn draw_diff_line(mut v: ui.View<PageIn>, s: PullScreen, file: u64, at: u64
     v.stack("line", ui.Box { style: v.style(ui.Style { bg: fill }) }) { mut v =>
         if is_on {
             kit.pressable(mut v, spoken_line(line), kit.RowLook {}, t, .OnLines)
-            v.describe(0, "Return comments on it")
+            v.describe(0, "Return comments on it, Command-C copies it")
             for (key, by) in [(ui.KeyIn.Up, Step.Up), (.Down, .Down), (.Home, .First), (.End, .Last)] { for more in [false, true] { v.on_key(key, ui.Mods { shift: more }, .Step { by, more }) } }
             v.on_key(.Escape, ui.Mods {}, .LetGo)
+            v.on_key(.Char { ch: 'c' }, ui.Mods { cmd: true }, .CopyLines)
         } else { v.describe(ui.READ_ONLY, spoken_line(line)) }
         v.row("over", ui.Box { pad: ui.Insets { right: 12.0, top: 1.0, bottom: 1.0 } }) { mut v =>
             v.decorative()

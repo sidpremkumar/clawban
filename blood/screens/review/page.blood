@@ -45,6 +45,19 @@ pub enum PageIn {
     MergeNow { way: Way }
     /// As the thread was on show: what it was then, it isn't after this.
     End { thread: str, resolved: bool }
+    /// Who is asked for a review: the search for them, what is done in it, and the one that was picked.
+    Look { on: bool }
+    Seek { what: screens.pick.FindIn }
+    Reviewer { name: str, on: bool }
+    /// One of the user's own buttons, and what it said taken away.
+    Run { id: str }
+    Dismiss { id: str }
+    /// Runs the failed jobs again that this check belongs to.
+    Rerun { check: u64 }
+    /// Reads the pull request on GitHub again.
+    Again
+    /// Copies the lines that are picked.
+    CopyLines
 }
 
 /// The description, which is always the first, or a comment.
@@ -88,18 +101,25 @@ pub struct PullScreen {
     tab: Tab = .Talk
     files: Files
     acts: Acts = Acts.new()
+    people: People
+    /// The user's own buttons, and what each printed.
+    buttons: Vec<data.ReviewAction> = []
+    ran: Vec<Ran> = []
+    /// The user wants it read again, and it isn't yet.
+    is_reading: bool = false
     sizes: kit.text.Sizes = kit.text.Sizes {}
     list: kit.Scroll
 }
 
-pub fn PullScreen.new(at: ui.Id, slot: u32, url: str) -> PullScreen { PullScreen { at, slot, url: url.clone(), list: kit.Scroll.new([]), files: Files.new(at.child("body").child("tree")) } }
+pub fn PullScreen.new(at: ui.Id, slot: u32, url: str) -> PullScreen { PullScreen { at, slot, url: url.clone(), list: kit.Scroll.new([]), files: Files.new(at.child("body").child("tree")), people: People.new(at.child("body").child("list").child("rows").child("strip").child("reviewers").child("people")) } }
 
-pub fn PullScreen.reads(s: PullScreen) -> Vec<data.Read> { [.Pull(s.url.clone())] }
+pub fn PullScreen.reads(s: PullScreen) -> Vec<data.Read> { if s.people.is_open { [.Pull(s.url.clone()), s.people_read()] } else { [.Pull(s.url.clone())] } }
 
 pub fn PullScreen.take(mut s: PullScreen, page: data.Page) {
     let .Pull(all) = page else { return }
     if data.pull_key(all.pull.url) != data.pull_key(s.url) { return }
     s.why = ""
+    s.is_reading = false
     s.acts.sent.news()
     if s.known == .Some(all.clone()) { return }
     s.checks_merge(all)
@@ -124,12 +144,18 @@ pub fn PullScreen.take(mut s: PullScreen, page: data.Page) {
     s.talked = s.said.len()
     s.take_files(all)
     s.goes_back(held)
+    s.sift()
     s.laid_for = .None
     s.relist()
 }
 
 /// Why it couldn't be read. What is known stays.
-pub fn PullScreen.refused(mut s: PullScreen, why: str) { s.why = why.clone() }
+pub fn PullScreen.refused(mut s: PullScreen, why: str) {
+    s.why = why.clone()
+    s.is_reading = false
+    // Whatever is done already waits for no other page.
+    s.acts.sent.news()
+}
 
 priv fn PullScreen.relist(mut s: PullScreen) {
     s.rows = []
@@ -245,13 +271,24 @@ pub fn PullScreen.on(mut s: PullScreen, move input: PageIn, mut cmds: ui.Cmds<Pa
         .MergeOff => s.leaves_merge(mut cmds)
         .MergeNow { way } => s.merges_now(way)
         .End { thread, resolved } => s.ends(thread, resolved)
+        .Look { on } => s.looks_for(on, mut cmds)
+        .Seek { what } => s.seeks(what, mut cmds)
+        .Reviewer { name, on } => s.asks_people(name, on, mut cmds)
+        .Run { id } => s.runs(id)
+        .Dismiss { id } => s.ran.retain({ one => one.id != id })
+        .Rerun { check } => s.reruns(check)
+        .Again => if !s.is_reading { s.is_reading = true; s.outs.push(.Again(.Pull(s.url.clone()))) }
+        .CopyLines => if s.files.cursor is .Some(c) {
+            let all: Vec<str> = [s.files.lines[c.file][i].text.clone() for i in std.num.min(c.from, c.at)..std.num.max(c.from, c.at) + 1]
+            s.outs.push(.Copy(std.text.join(all, "\n")))
+        }
     }
 }
 
 /// After a layout. True when it has to be laid out again.
 pub fn PullScreen.measured<Msg>(mut s: PullScreen, w: ui.Scene<Msg>) -> bool {
     let is_new = s.finds_keys(w)
-    if s.tab is .Talk { return s.list.measured(w, s.at.child("body").child("list")) || is_new }
+    if s.tab is .Talk { let again = s.list.measured(w, s.at.child("body").child("list")) || is_new; return s.people.is_open && s.people.finder.measured(w) || again }
     let again = s.files.list.measured(w, s.diffs_id()) || is_new
     s.files.tree.measured(w) || again
 }
