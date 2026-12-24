@@ -12,22 +12,10 @@ fn Phone.wall_draft(p: Phone) -> Option<base.TextId<base.of.Thread>> {
 }
 
 /// Who gets what is written: whoever was picked, or the first there is, but nobody while words wait for one who isn't there now.
-fn Phone.reader(p: Phone) -> Option<screens.inbox.Reader> {
-    let to = p.wall.clone()?
-    let all = p.tray.readers()
-    if all.find({ one => one.key() == to }) is .Some(one) { return .Some(one) }
-    if p.draft() == "" && !all.is_empty() { .Some(all[0].clone()) } else { .None }
-}
+fn Phone.reader(p: Phone) -> Option<screens.inbox.Reader> { p.tray.reader(p.wall.clone()?, p.draft() == "") }
 
 /// Whether somebody would read what is written into the box.
 fn Phone.is_heard(p: Phone) -> bool { if p.wall.is_some() { p.reader().is_some() } else { p.thread().is_some() } }
-
-fn Phone.wall_hint(p: Phone) -> str {
-    match p.reader() {
-        .Some(one) => if one.mission.is_none() { "Write to the board's captain" } else { "Write to the mate of \"${one.title}\"" }
-        .None => if p.tray.readers().is_empty() { "No one to write to" } else { "Pick who it is for" }
-    }
-}
 
 /// Opens it, with the words that wait there if there are any, or closes it.
 fn Phone.open_wall(mut p: Phone, on: bool) {
@@ -64,8 +52,7 @@ fn Phone.posts(mut p: Phone, mut cmds: ui.Cmds<In>) {
     let text = written.trim().clone()
     if text == "" || p.todo.any({ one => one.1 is .Message { .. } }) { return }
     let (.Some(board), .Some(one), .Some(of)) = (p.on, p.reader(), p.wall_draft()) else { p.trouble = p.hint(); return }
-    let seat: data.Seat = if one.mission is .Some(id) { .MissionMate(id) } else { .Captain }
-    p.todo.push((.Crew(.Tell { board, seat, card: .None, text, notes: [] }), .Message { it: Draft { of, text: written } }))
+    p.todo.push((.Crew(.Tell { board, seat: one.seat(), card: .None, text, notes: [] }), .Message { it: Draft { of, text: written } }))
     p.tray.to_latest()
     p.wait(mut cmds)
 }

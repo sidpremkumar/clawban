@@ -346,3 +346,9 @@ test "why the labels can't be read stands where they would be" {
     r.settle()
     assert r.says("No labels in this repository")
 }
+
+test "a repository that is spelled in two ways is one group" {
+    let r = rig([row(a_pull(31, "Draw the chart")), row(data.Pull { url: "https://github.com/Acme/Garden/pull/32", ..a_pull(32, "Paint the gate") })], [])
+    // Its name and both rows.
+    assert r.a.s.lines.len() == 3
+}

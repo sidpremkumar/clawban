@@ -210,6 +210,7 @@ fn Window.show_captains_canvas(mut w: Window) {
 
 /// That canvas in the panel.
 fn Window.show_canvas(mut w: Window, canvas: base.TextId<base.of.Canvas>) {
+    w.led.went = true
     w.panel.open(.Canvas)
     // The one for the panel's first look at this board, the other for every later one.
     w.panel.left.canvas = .Some(canvas.clone())
@@ -225,6 +226,7 @@ fn Window.heed_canvases(mut w: Window) {
                 // A canvas stays until the engine's next page is without it. When the engine says no, the window says why.
                 .Do(command) => w.act(.Canvas(command.clone()))
                 .Keep(canvas) => {
+                    w.led.went = true
                     w.panel.left.canvas = .Some(canvas.clone())
                     w.keep_panel()
                 }

@@ -8,6 +8,22 @@ pub fn first_chars(text: str, most: u64) -> str {
     text[..at].clone()
 }
 
+/// Without the white space around it, Unicode's too, as in the Rust app. `std.text.trim` only knows ASCII's.
+pub fn trimmed(text: str) -> str {
+    let from: Option<u64> = .None
+    let to: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let next: std.text.Decoded = std.text.decode_char(text, at)
+        if !std.text.is_whitespace(next.c) {
+            if from.is_none() { from = .Some(at) }
+            to = at + next.len
+        }
+        at += next.len
+    }
+    if from is .Some(start) { text[start..to].clone() } else { "" }
+}
+
 /// At most that many characters, the "…" in the place of the rest among them. `trims`: no blank stands before it.
 pub fn cut(text: str, most: u64, trims: bool = false) -> str {
     if first_chars(text, most) == text { return text.clone() }

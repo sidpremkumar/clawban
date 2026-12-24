@@ -233,3 +233,10 @@ test "Return waits for the threads when nothing else was found, and an app that 
     other.types("s")
     assert !other.says().contains("Rex's threads")
 }
+
+test "an agent's mark is a merge only once all its pull requests are known to be merged, and one that is open comes first" {
+    for (says, state, icon) in [("PR merged", data.PrState.Merged, "arrow.triangle.merge"), ("Finished", .Merged, "checkmark.circle"), ("PR open", .Open, "arrow.triangle.pull")] {
+        let card = data.CardRow { says: .Some(says.clone()), pulls: [data.Pull { checks: .None, number: 7, review: .None, state, title: "", url: "https://github.com/acme/harbour/pull/7" }], ..agent(1, "Mend the pier") }
+        std.test.assert_eq(says, mark(card, NOW).0, icon)
+    }
+}
