@@ -97,6 +97,8 @@ priv fn CanvasSpot.leave(mut s: CanvasSpot) {
     s.screen.page.outs.clear()
 }
 
+priv fn CanvasSpot.forget(mut s: CanvasSpot, read: data.Read) { s.reads.retain { r => r != read } }
+
 /// The canvas to read when it is another one.
 priv fn CanvasSpot.turn(mut s: CanvasSpot) -> Option<data.Read> {
     let .Some(canvas) = s.screen.wants() else { s.reads.clear(); return .None }
@@ -148,7 +150,7 @@ fn Window.canvases_take(mut w: Window, what: Came) -> bool {
                 w.canvases.take(read, .Err(why))
             }
             // It is read only when a page asks.
-            if read is .Query { .. } { for s in mut w.canvases.spots { s.reads = [r.clone() for r in s.reads if r != read] } }
+            if read is .Query { .. } { for s in mut w.canvases.spots { s.forget(read) } }
         }
         _ => ()
     }
