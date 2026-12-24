@@ -7,6 +7,7 @@ line here is open**, that is until every line says "merged" or "not built".
 - **Owner** is the card that builds it. "Open" means that nobody has it yet.
 - **(A)** at the end of a feature, **A:** in front of it, or **A** beside "not begun", means that somebody who uses the app daily would miss it or lose work, and **(B)** or **B:** is the rest. A is built first.
 - **Lines** are estimates, product / tests, made before the work. A dash means that nobody has counted. The plan's budget is what counts.
+- Read up to `main` at 4d34c6ede, and once more right before `feat/blood-port` goes into `main`.
 - A feature that turns up later gets a line here first. [The test map](test-map/README.md) says for each test what covers it; its rows
   that wait for a step are still being gone through for steps 6 to 8, and what they show to be missing is added.
 
@@ -280,6 +281,9 @@ line here is open**, that is until every line says "merged" or "not built".
 | No other program on the Mac can read a secret while it is typed into a field of the app | 2 | 3b | merged | 55 / 100 |
 | macOS and VoiceOver know a field for a secret as one (`AXSecureTextField`), which Blood can't say yet | 2 | Open | not begun: B, waits for Blood | – |
 | A list scrolls also while the pointer is over a text field in it | 2 | 3c | merged | 50 / 30 |
+| B: "Back to the captain" over an agent's chat leads to the captain's chat also when the Inbox or a canvas was open before | 8 | 3c | in PR #773 | 5 / 17 |
+| A: a worktree stays when one of its folders is a repository of its own, also when that can't be found out or takes too long. The reason names the folder | 6 | 3c | in PR #773 | 14 / 61 |
+| A: a page may copy only after the user's own press in it, and connects to nothing ahead of a click | 8 | 3c | in PR #773 | 31 / 73 |
 | The window says what is wrong with the engine itself: boards or settings that can't be saved, messages that were given up, starts that failed, a disk that takes no notes. The engine lists it already | 8 | 6c | merged | 90 / 90 |
 | What macOS draws in the window, such as menus and dialogs, is light or dark as the theme is | 8 | 6c | merged | 20 / 10 |
 | **Needed before real data:** of the agents' files in `rex-state` and `rex-prompts` only our own are ever cleared, and a file with a byte that is no text counts as unread, both where it names pictures and in the list of the agents' tokens | 6 | 6c | merged | 15 / 40 |
