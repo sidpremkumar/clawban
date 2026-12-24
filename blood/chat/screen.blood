@@ -198,6 +198,13 @@ pub fn Screen.set_bars(mut s: Screen, bars: kit.Bars) {
 /// The skills and commands where the agent of the open chat works.
 pub fn Screen.take_skills(mut s: Screen, move skills: Vec<kit.composer.Offer>) { s.offers.take_skills(move skills, mut s.talks[s.now].draft) }
 
+/// Another place in the window for it: what holds its messages, and what its box.
+pub fn Screen.move_to(mut s: Screen, id: ui.Id, foot: ui.Id) {
+    if s.id == id { return }
+    s.id = id
+    s.foot = .Some(foot)
+}
+
 /// What an "@" lists, and how many more there are.
 pub fn Screen.take_names(mut s: Screen, move names: Vec<kit.composer.Offer>, left_out: u32) { s.offers.take_names(move names, left_out, mut s.talks[s.now].draft) }
 

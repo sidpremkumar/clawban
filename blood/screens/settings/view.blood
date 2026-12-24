@@ -84,17 +84,26 @@ priv fn draw_page(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     }
     kit.rule(mut v, "under", t)
     let sections = sections_of(s.page)
-    let settings = tables.settings()
     kit.scroll(mut v, "page", "Page", s.list, kit.ScrollLook { bars: s.bars, takes_keys: true }, t, { what => In.Scroll { what } }) { mut v, i =>
         let one = sections[i]
-        v.col(one.id, ui.Box { pad: ui.Insets { left: SIDE, right: SIDE, top: if i == 0 { 14.0 } else { 8.0 }, bottom: 8.0 } }) { mut v =>
-            let title = if one.id == "captainInstructions" { "Captain instructions (all boards)" } else { one.title.clone() }
-            kit.group(mut v, "section", kit.GroupLook { title, icon: one.icon.clone(), note: s.note(one.id), lit: s.lit == .Some(one.id.clone()) }, t) { mut v =>
-                draw_before(mut v, s, one.id, t)
-                for place in 0..PLACED { for row in settings { if row.section == one.id && place_of(row.key) == place && s.has_row(row) { draw_row(mut v, s, row, t) } } }
-                draw_after(mut v, s, one.id, t)
-            }
-        }
+        let pad = ui.Insets { left: SIDE, right: SIDE, top: if i == 0 { 14.0 } else { 8.0 }, bottom: 8.0 }
+        let at = s.list.shown()
+        if i >= at.first && i < at.end { v.col(one.id, ui.Box { pad }) { mut v => draw_section(mut v, s, one, t) } }
+        else { kit.held(mut v, one.id, s.list, i, pad) { mut v => draw_away(mut v, s, one.id, t) } }
+    }
+}
+
+/// A section out of sight, with its key's field under the id it has in `draw_section`, so that the keyboard stays there.
+priv fn draw_away(mut v: ui.View<In>, s: Screen, section: str, t: kit.Theme) {
+    v.col("section", ui.Box {}) { mut v => v.col("well", ui.Box {}) { mut v => if s.shows_key(section) { draw_key(mut v, s, section, t) } } }
+}
+
+priv fn draw_section(mut v: ui.View<In>, s: Screen, one: tables.Section, t: kit.Theme) {
+    let title = if one.id == "captainInstructions" { "Captain instructions (all boards)" } else { one.title.clone() }
+    kit.group(mut v, "section", kit.GroupLook { title, icon: one.icon.clone(), note: s.note(one.id), lit: s.lit == .Some(one.id.clone()) }, t) { mut v =>
+        draw_before(mut v, s, one.id, t)
+        for place in 0..PLACED { for row in tables.settings() { if row.section == one.id && place_of(row.key) == place && s.has_row(row) { draw_row(mut v, s, row, t) } } }
+        draw_after(mut v, s, one.id, t)
     }
 }
 

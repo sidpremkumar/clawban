@@ -1,0 +1,29 @@
+/// What the user wrote about a pull request and GitHub doesn't have, between two runs of the app.
+namespace screens.review
+
+/// `away` has the rows of what was on its way.
+@derive(std.Json, Eq) struct Began { url: str, typed: Vec<screens.sent.Kept> = [], pending: Vec<Pending> = [], lines: Option<Lines> = .None, to: str = "", away: Vec<str> = [] }
+
+/// As a text for `recover.Work`, "" when there is nothing. How a review ends isn't in it: nobody approves by what they picked before a fault.
+pub fn PullScreen.unsent(s: PullScreen) -> str {
+    if !s.has_draft() { return "" }
+    std.json.encode(Began { url: s.url.clone(), typed: s.acts.sent.unsent(), pending: s.acts.pending.clone(), lines: s.acts.lines.clone(), to: s.acts.to.clone(), away: [one.1.clone() for one in s.acts.away] })
+}
+
+/// The page with those words in its boxes again. None for a text that isn't from `unsent`.
+pub fn PullScreen.back(at: ui.Id, slot: u32, unsent: str) -> Option<PullScreen> {
+    let was = std.json.decode<Began>(unsent) ?? return .None
+    let s = PullScreen.new(at, slot, was.url)
+    s.acts.sent.bring_back(was.typed)
+    s.acts.pending = was.pending.clone()
+    s.acts.lines = was.lines.clone()
+    s.acts.to = was.to.clone()
+    // Which commit they read for it nobody knows any more, so the first press on Submit says to look again.
+    s.acts.is_open = !was.pending.is_empty() || !s.acts.words(REVIEW).trim_view().is_empty()
+    for key in was.away { s.acts.sent.fails(key, "Clawban closed before GitHub answered. It may have been done all the same. Look on GitHub before you try again.") }
+    s.write()
+    .Some(move s)
+}
+
+/// What was done in the native box `at` places after the page's first.
+pub fn typed_in(at: u64, move heard: kit.composer.Heard) -> PageIn { .Typed { field: FIELDS[at], heard: move heard } }

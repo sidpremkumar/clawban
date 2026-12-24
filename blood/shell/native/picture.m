@@ -10,7 +10,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-// Exported by Blood 0.0.19: a new picture's number, or 0; and its end, on the GPU too once no frame needs it.
+// Exported by Blood 0.0.20: a new picture's number, or 0; and its end, on the GPU too once no frame needs it.
 uint64_t blood_ui_image(uint64_t host, uint64_t image, const uint8_t *rgba, size_t len, uint64_t w, uint64_t h);
 uint64_t blood_ui_image_release(uint64_t host, uint64_t image);
 
