@@ -7,6 +7,8 @@ const WHOLE: f32 = 672.0
 /// Beside an item that stands next to the list.
 const AROUND: f32 = 24.0
 
+fn finds(move what: screens.pick.FindIn) -> In { .Find { what: move what } }
+
 /// `key` is the last part of `s.at`.
 pub fn draw(mut v: ui.View<In>, key: str, s: Bridge, t: kit.Theme) {
     v.col(key, ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
@@ -17,7 +19,7 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Bridge, t: kit.Theme) {
         v.row("body", ui.Box.fill()) { mut v =>
             if s.keys.is_empty() { return kit.empty_state(mut v, "empty", .Empty, "checkmark.circle", "Nothing needs you", "Decisions, questions and finished work from every board show up here.", t) { _ => } }
             let look = kit.ScrollLook { bars: s.bars }
-            if !s.is_wide() { return kit.scroll(mut v, "list", "Waiting on you", s.list, look, t, { what => In.List { what } }) { mut v, i => draw_line(mut v, s, i, t) } }
+            if !s.is_wide() { return kit.scroll(mut v, "list", "Waiting on you", s.list.list, look, t, { what => finds(.List { what }) }) { mut v, i => draw_line(mut v, s, i, t) } }
             v.col("side", ui.Box { w: kit.pt(s.side()), h: .Fill }) { mut v =>
                 draw_side(mut v, s, look, t)
             }
@@ -59,7 +61,7 @@ priv fn draw_header(mut v: ui.View<In>, s: Bridge, t: kit.Theme) {
 
 /// The list beside the picked item, and the keys that work in it.
 priv fn draw_side(mut v: ui.View<In>, s: Bridge, look: kit.ScrollLook, t: kit.Theme) {
-    kit.scroll(mut v, "list", "Waiting on you", s.list, look, t, { what => In.List { what } }) { mut v, i => draw_line(mut v, s, i, t) }
+    kit.scroll(mut v, "list", "Waiting on you", s.list.list, look, t, { what => finds(.List { what }) }) { mut v, i => draw_line(mut v, s, i, t) }
     kit.rule(mut v, "above", t)
     v.row("keys", ui.Box { pad: ui.Insets.xy(12.0, 6.0), style: v.style(ui.Style { clip_children: true }) }) { mut v => v.text("words", "↑↓ select · ⏎ focus form · ⌘⏎ submit", t.words(mut v, .Micro, .TextFaint)) }
 }
@@ -71,18 +73,17 @@ priv fn draw_line(mut v: ui.View<In>, s: Bridge, i: u64, t: kit.Theme) {
             v.text("count", "$count", t.words(mut v, .Micro, .TextFaint))
         }
         .Item { at } => {
-            let (row, shown) = (s.rows[at].clone(), s.list.shown())
-            // The picked row is drawn out of sight too, for the keyboard, and has no room there.
-            let away = i < shown.first || i >= shown.end
-            let room = ui.Box { h: if away { kit.pt(0.0) } else { .Hug }, style: v.style(ui.Style { clip_children: away }), pad: if away { ui.Insets.zero() } else { ui.Insets { left: SIDE, right: SIDE, bottom: if s.is_wide() { 2.0 } else { 10.0 } } } }
-            v.stack(key_of(row), room) { mut v =>
-                if s.is_wide() { return draw_row(mut v, s, row, t) }
-                // All of it lies over the part that is pressed.
-                v.stack("row", ui.Box { h: .Fill }) { mut v => draw_press(mut v, s, row, t) }
-                draw_whole(mut v, s, row, !s.by_board, t)
-            }
+            let pad = ui.Insets { left: SIDE, right: SIDE, bottom: if s.is_wide() { 2.0 } else { 10.0 } }
+            kit.held(mut v, key_of(s.rows[at]), s.list.list, i, pad) { mut v => draw_item(mut v, s, s.rows[at], t) }
         }
     }
+}
+
+priv fn draw_item(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme) {
+    if s.is_wide() { return draw_row(mut v, s, row, t) }
+    // All of it lies over the part that is pressed.
+    v.stack("row", ui.Box { h: .Fill }) { mut v => draw_press(mut v, s, row, t) }
+    draw_whole(mut v, s, row, !s.by_board, t)
 }
 
 /// The part of an item in the list that is pressed, and that the keyboard is on. What is seen lies over it.
@@ -96,11 +97,10 @@ priv fn draw_press(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Th
     }
     let wait = s.waited(row)
     let words = "${title_of(row)}, ${s.line_under(row)}${if wait == "" { "" } else { ", waiting $wait" }}"
-    v.button_box("press", words, .Fill, .Fill, v.style(style), .Pick { key })
+    v.button_box("press", words, .Fill, .Fill, v.style(style), finds(.Line { key, takes: false }))
     v.describe(ui.SELECTABLE | (if chosen { ui.SELECTED } else { 0u8 }), "")
-    v.on_key(.Down, ui.Mods {}, .Step { down: true })
-    v.on_key(.Up, ui.Mods {}, .Step { down: false })
     v.on_key(.Enter, ui.Mods {}, .ToForm)
+    screens.pick.keys(mut v, finds, true)
 }
 
 priv fn draw_row(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme) {

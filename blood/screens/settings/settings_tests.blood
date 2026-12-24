@@ -262,6 +262,8 @@ test "today's board is built with what was just typed" {
     let r = rig()
     r.go("captain")
     r.tell(.Typed { at: 1, heard: .Text { edit: 99, text: "Triage.", links: [], from: 7, to: 7, height: 20.0 } })
+    r.tell(.Typed { at: 1, heard: .Submit })
+    assert r.outs() == ""
     r.tell(.Build)
     let outs = r.outs()
     assert outs.starts_with("dueToday.instructions=\"Triage.\" ") && outs.contains("DueToday") || outs.contains("due_today")

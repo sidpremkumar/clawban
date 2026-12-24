@@ -169,10 +169,13 @@ test "a secret stays while its form is on show, beside the list or in it, and go
         let r = waiting([asks("a-1", .Secret)])
         r.key(.Enter)
         r.types("hunter2")
-        // In a narrow window the form stands in the list, and with the keyboard in it, it is there also when it is scrolled away.
-        r.a.s.width = 600.0
-        r.settle()
-        r.a.s.list.to_end()
+        // In a narrow window the form stands in the list, and there it also stays when it is scrolled away.
+        for width in [600.0f32, 1000.0, 600.0] {
+            r.a.s.width = width
+            r.settle()
+            assert r.kept() == "hunter2"
+        }
+        r.a.s.list.list.to_end()
         r.settle()
         assert r.kept() == "hunter2"
         match way {
@@ -183,7 +186,7 @@ test "a secret stays while its form is on show, beside the list or in it, and go
             }
             1 => { r.rows[0] = waits(1, true, 3, .Card { row: card(4, "Moor the ferry", .Answer), requests: [asks("a-2", .Secret)] }); r.news() }
             2 => { let _ = r.rows.try_remove(0); r.news() }
-            3 => { let there = r.rows[1].clone(); r.does({ mut s, mut cmds => s.on(.Pick { key: key_of(there) }, mut cmds) }) }
+            3 => { r.key(.Escape); r.key(.Down) }
             // The window shows something else.
             _ => { let empty = ui.Scene.open<In>(64, 600.0, 700.0); let _ = r.a.s.measured(empty) }
         }

@@ -176,7 +176,7 @@ fn Inbox.on_crew(mut s: Inbox, what: CrewIn, mut cmds: ui.Cmds<In>) {
             // Tab goes on from there when it leaves the box.
             if heard is .Focus { cmds.focus(kit.composer.stop_id(foot, "box")) }
             if heard is .Escape { cmds.focus(foot.child("tools").child("to").child("press")) }
-            if heard is .Return { s.crew_sends() } else { let _ = s.crew.draft.hear(heard.clone(), false) }
+            if heard is .Return | .Submit { s.crew_sends() } else { let _ = s.crew.draft.hear(heard.clone(), false) }
             if s.crew.draft.text != was { s.crew_keeps() }
         }
         .Focus => s.crew.draft.focus()

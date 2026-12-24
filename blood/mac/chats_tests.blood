@@ -136,6 +136,23 @@ test "a secret typed in a chat is gone with another board, the Bridge, another t
     }
 }
 
+test "a secret stays in a chat's field while the chat goes on, and goes to the agent whole and once" {
+    let r = rig()
+    r.page(boards(2))
+    r.board(1)
+    let asks: Vec<data.Request> = [data.Request { id: "k", kind: .Secret, text: "The key?" }]
+    r.chat(1, [], asks)
+    r.hear(.Chat { it: .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up-key" } } } })
+    for is in [true, false, true] { r.hear(.Front { is }) }
+    r.chat(1, [entry("a", .Agent, "The pier is ready.")], asks)
+    assert r.says("The pier is ready.") && !r.leaks("made-up-key")
+    let _ = r.commands()
+    for _ in 0..2 { r.hear(.Chat { it: .Reply }) }
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .Agent(.Answer { thread: chat_of("captain-1"), request: "k", picked: [], text: .Some("made-up-key") })
+    assert !r.leaks("made-up-key")
+}
+
 test "a message that waits for the end of the turn shows once and says so, and the same again is another one" {
     let r = rig()
     r.page(boards(1))
