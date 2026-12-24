@@ -68,6 +68,15 @@ pub layer Inside(desk: std.sync.Sink<Question>, bell: std.sys.Waker): data.Engin
     }
 }
 
+/// The app comes to the front with that on show. Whoever asked doesn't wait for it: the boards don't change, and a second time shows the same.
+fn Server.opens(mut s: Server, at: data.Place) -> data.Reply {
+    if !s.has_app() { return .Refused(data.Refused { why: "Clawban isn't open on this Mac, so it showed nothing." }) }
+    if s.owner.is_dry_run { return .Did(data.Answer { made: [], notes: [], dry_run: .Some(true) }) }
+    s.wishes += 1
+    s.owner.say(.Wished { number: s.wishes, wish: .ComeForward(at.clone()) })
+    .Did(data.Answer { made: [], notes: [] })
+}
+
 /// `outside.Desktop` for real: the app that is connected does it, and says how it went. When it quits before that, or takes too long, it may
 /// have happened.
 pub layer InApp(desk: std.sync.Sink<Question>, bell: std.sys.Waker): outside.Desktop {

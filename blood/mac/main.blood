@@ -61,6 +61,9 @@ pub enum Msg {
     Link { url: str }
     /// A click on a notification.
     Clicked { at: Opens }
+    /// An agent opens a place, and after that the number keys count again.
+    Leads { at: data.Place }
+    Hears { n: u64 }
     Quit
 }
 
@@ -243,8 +246,7 @@ impl shell.App<Win, Msg> for Mac {
                 a.set_theme()
                 a.tell(std.mem.replace(mut a.notice, ""), mut cmds)
             }
-            // None of them has a button of its own.
-            .Toasts { what } => { let _ = a.toasts.on(what, mut cmds, { what => .Toasts { what } }) }
+            .Toasts { what } => a.on_toast(what, mut cmds)
             .Chat { it } => {
                 if it is .Seen { seen } { a.window.is_seen = seen }
                 if a.window.chats.is_left_by(it) { a.on_panel(.Close, mut cmds) }
@@ -272,7 +274,7 @@ impl shell.App<Win, Msg> for Mac {
             .Yard { what } => a.on_yard(what.clone(), mut cmds)
             .Bench { what } => a.window.drag_bench(what)
             .Making { what } => a.on_making(what.clone(), mut cmds)
-            .MissionKey { key, mods, down } => a.window.missions.screen.key(key, mods, down)
+            .MissionKey { key, mods, down } => if !down || !a.window.led.is_deaf { a.window.missions.screen.key(key, mods, down) }
             .Tray { what } => a.on_tray(what, mut cmds)
             .Quick { it } => a.on_quick(it, mut cmds)
             .Banner { does } => {
@@ -327,6 +329,8 @@ impl shell.App<Win, Msg> for Mac {
                 a.come()
                 a.window.go(at)
             }
+            .Leads { at } => a.leads(at, mut cmds)
+            .Hears { n } => if n == a.window.led.count { a.window.led.is_deaf = false }
             .Quit => {
                 a.window.is_due = true
                 a.window.card.screen.save()
@@ -395,6 +399,7 @@ impl shell.App<Win, Msg> for Mac {
             a.window.quick.laid_out(scene)
             return false
         }
+        if kit.types_secret(scene) { a.window.led.has_secret = true }
         let moved = a.window.side.measured(scene)
         if a.window.panel.measured(scene) { moved = true }
         // Those that can have a secret in a field hear of a window without them, too.
@@ -462,7 +467,13 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
         if prefs is .Some(from) { says = a.window.save(held, from) }
     }) {
         if says != "" { l.send(.NotLeft { why: std.mem.replace(mut says, "") }) }
-        for it in link.take() { if it is .Wished { wish } { if gets_out(wish, is_played()) { carry_out(wish) } } else { l.send(.Came { it: it.clone() }) } }
+        for it in link.take() {
+            match it {
+                .Wished { wish: .ComeForward(at) } => l.send(.Leads { at: at.clone() })
+                .Wished { wish } => if gets_out(wish, is_played()) { carry_out(wish) }
+                _ => l.send(.Came { it: it.clone() })
+            }
+        }
         if shell.next_click() is .Some(text) { l.send(.Clicked { at: opened_by(text) }) }
         if shell.next_link() is .Some(url) { l.send(.Link { url }) }
         let now = base.Moment.at(std.sys.Clock.wall())
