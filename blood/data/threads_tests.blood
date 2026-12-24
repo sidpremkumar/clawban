@@ -1,0 +1,13 @@
+namespace data
+
+priv const STATES: [(str, str, str); 6] = [("s-back", "Backlog", "backlog"), ("s-todo", "Todo", "unstarted"), ("s-prog", "In Progress", "started"), ("s-rev", "In Review", "started"), ("s-done", "Done", "completed"), ("s-qa", "QA", "started")]
+
+test "a move on a board of the user's own finds the issue's state by the column's name, else by its role" {
+    let states: Vec<Named> = [Named { id: id.clone(), name: name.clone(), more: kind.clone() } for (id, name, kind) in STATES]
+    let cases: Vec<(str, ColumnRole, str)> = [
+        ("", .Backlog, "s-back"), ("", .Todo, "s-todo"), ("Doing", .InProgress, "s-prog"), ("", .Review, "s-rev"), ("", .Done, "s-done"), ("", .Canceled, "")
+        ("in review", .InProgress, "s-rev")
+    ]
+    for (column, role, want) in cases { assert (if state_for(states, role, column) is .Some(found) { found.id } else { "" }) == want }
+    assert state_for(states[0..3].to_vec(), .Review, "") is .Some(found) && found.id == "s-prog"
+}
