@@ -71,6 +71,7 @@ layer TitleRules: data.BoardRules {
     }
     fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
     fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> {
+        if what is .SearchThreads(words) { return .Some(.Threads([t.clone() for t in seen.threads if std.text.lower(t.title).starts_with(words)])) }
         if !(what is .Boards) { return .None }
         let open: u32 = 0
         for c in boards.cards { if c.value.title != "done" { open += 1 } }
