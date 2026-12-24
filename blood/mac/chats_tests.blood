@@ -136,6 +136,29 @@ test "a secret typed in a chat is gone with another board, the Bridge, another t
     }
 }
 
+test "the keyboard is in a field for a secret only until its form goes away: with another board, the Bridge, another tab, an answer or a closed panel" {
+    for way in 0..6u64 {
+        let r = rig()
+        r.page(boards(2))
+        r.board(1)
+        let asks: Vec<data.Request> = [data.Request { id: "k", kind: .Secret, text: "The key?" }]
+        r.chat(1, [], asks)
+        assert !kit.types_secret(r.w)
+        r.press("Your own answer")
+        assert kit.types_secret(r.w)
+        match way {
+            0 => r.hear(.Side { what: .Go(.Board(number(2))) })
+            1 => r.hear(.Side { what: .Go(.Bridge) })
+            2 => r.hear(.Panel { what: .Tab { tab: .Inbox, focus: .None } })
+            3 => r.chat(1, [], [])
+            4 => r.hear(.Captain)
+            // The field stays, without what was typed there.
+            _ => r.came(.Apart { why: data.Refused { why: "The engine stopped." }, gave_up: false })
+        }
+        std.test.assert_eq("way $way", kit.types_secret(r.w), way == 5)
+    }
+}
+
 test "a secret stays in a chat's field while the chat goes on, and goes to the agent whole and once" {
     let r = rig()
     r.page(boards(2))
