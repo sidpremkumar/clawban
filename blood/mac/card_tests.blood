@@ -256,3 +256,24 @@ test "a card's menu has its agent looked at now" {
     r.does_page(.Act { act: .Wish(.Look) })
     assert [command.clone() for (_, command) in r.commands()] == [data.Command.Agent(.LookAgain { thread: chat_of("agent") })]
 }
+
+test "a typed answer is in the file and back in its field after a restart, and nothing typed for a secret, an approval or a link ever is" {
+    for kind in [data.RequestKind.Question, .Secret, .Approval, .Link] {
+        let r = with_card(asked(kind))
+        r.answers_page("made-up words")
+        let is_plain = kind == .Question
+        assert std.json.encode(r.a.work()).contains("made-up words") == is_plain
+        let next = rig()
+        next.a.restore(recover.Start { work: r.a.work() })
+        next.page(boards(2))
+        next.shows(harbour())
+        next.opens_card(21)
+        // At first nobody knows what its agent waits with.
+        let page = page_of(21, "Paint the pier", asked(kind))
+        next.card(data.CardPage { requests: [], ..page.clone() })
+        assert std.json.encode(next.a.work()).contains("made-up words") == is_plain
+        let _ = next.commands()
+        next.card(page)
+        assert next.a.window.card.screen.has_answer("made-up words") == is_plain && next.says("made-up words") == is_plain && next.commands().is_empty()
+    }
+}

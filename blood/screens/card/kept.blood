@@ -2,14 +2,17 @@
 /// never among it.
 namespace screens.card
 
-/// Such words between two runs of the app. `ask` is the request that `answer` is for.
+/// Such words between two runs of the app. `answer` is for the request `ask` of the thread `who`, and with `unsure` it may have arrived.
 @derive(std.Json, Eq) pub struct Kept {
     pub board: base.Id<base.of.Board>, pub card: base.Id<base.of.Card>, pub title: Option<str> = .None, pub notes: Option<str> = .None
-    pub extra: str = "", pub ask: str = "", pub answer: str = ""
+    pub extra: str = "", pub ask: str = "", pub answer: str = "", @std.Json(omit_empty: true) pub who: str = "", pub unsure: bool = false
 }
 
-/// The instructions for an agent that hasn't started, and an answer that isn't sent, of a card that isn't on show.
-struct Aside { board: base.Id<base.of.Board>, card: base.Id<base.of.Card>, extra: str, ask: str, answer: kit.FormDraft }
+/// The instructions for an agent that hasn't started, and an answer to a plain question that isn't sent, of a card that isn't on show. `why` is there when nobody
+/// knows whether it arrived.
+struct Aside { board: base.Id<base.of.Board>, card: base.Id<base.of.Card>, extra: str, ask: str, who: str, answer: kit.FormDraft, why: str }
+
+priv const CLOSED: str = "Clawban closed before that."
 
 fn Screen.asks_secret(s: Screen) -> bool { s.known is .Some(k) && k.requests.len() > 0 && k.requests[0].kind == .Secret }
 
@@ -30,9 +33,9 @@ pub fn Screen.has_answer(s: Screen, words: str) -> bool { s.draft.words.value.co
 priv fn Screen.beside(s: Screen) -> Option<Aside> {
     let k = s.known?
     let extra = if s.has_extra() { s.extra.text.clone() } else { "" }
-    let answer = if s.asks_secret() || s.ask == "" { kit.FormDraft {} } else { s.draft.clone() }
+    let answer = if s.kind != .Question || s.ask == "" { kit.FormDraft {} } else { s.draft.clone() }
     if extra == "" && answer.words.value.trim() == "" && answer.marks.is_empty() { return .None }
-    .Some(Aside { board: k.card.board_id, card: k.card.id, extra, ask: s.ask.clone(), answer })
+    .Some(Aside { board: k.card.board_id, card: k.card.id, extra, ask: s.ask.clone(), who: k.thread(), answer, why: if s.trouble is .Some(it) && it.about == .Answers && it.unsure { it.why.clone() } else { "" } })
 }
 
 /// Before another card is on show, or none.
@@ -44,8 +47,20 @@ fn Screen.takes_up(mut s: Screen, k: Known) {
     s.aside.retain({ it => it.card != k.card.id })
     for it in mine {
         if it.extra != "" && k.card.agent.is_none() { s.extra.set(it.extra) }
-        if it.ask != "" && it.ask == s.ask && !s.asks_secret() { s.draft = it.answer.clone() }
+        if it.ask == "" || it.who != k.thread() { continue }
+        // What its agent asks may not be here yet.
+        if k.requests.is_empty() && k.waits() { s.ask = it.ask.clone() }
+        if it.ask != s.ask || s.kind != .Question { continue }
+        s.draft = it.answer.clone()
+        if it.why != "" { s.trouble = .Some(Trouble { about: .Answers, why: it.why.clone(), quoted: "", unsure: true, removes: false }) }
     }
+}
+
+/// The engine has this answer, so its words go. What was typed since stays.
+fn Screen.arrived(mut s: Screen, one: Asked) {
+    if s.card() == .Some(one.card) && s.ask == one.ask && s.draft.words.value == one.words { s.draft = kit.FormDraft {} }
+    for it in mut s.aside { if it.card == one.card && it.ask == one.ask && it.answer.words.value == one.words { it.answer = kit.FormDraft {} } }
+    s.aside.retain({ it => it.extra != "" || it.answer.words.value.trim() != "" || !it.answer.marks.is_empty() })
 }
 
 /// All of it, for the next time the app opens.
@@ -70,6 +85,8 @@ pub fn Screen.unsent(s: Screen) -> Vec<Kept> {
         if it.answer.words.value.trim() == "" { continue }
         out[at].ask = it.ask.clone()
         out[at].answer = it.answer.words.value.clone()
+        out[at].who = it.who.clone()
+        out[at].unsure = it.why != "" || s.asked.any({ one => one.card == it.card && one.ask == it.ask && !one.is_over })
     }
     out.retain({ one => one.title.is_some() || one.notes.is_some() || one.extra != "" || one.answer != "" })
     out
@@ -86,11 +103,11 @@ pub fn Screen.bring_back(mut s: Screen, all: Vec<Kept>) {
     for one in all {
         if one.title.is_some() || one.notes.is_some() {
             let asked = Asked { n: 0, board: one.board, card: one.card, revision: 0, about: .Words, title: one.title.clone(), notes: one.notes.clone(), secret: false, removes: false }
-            s.lost.push(Lost { one: asked, trouble: Trouble { about: .Words, why: "Clawban closed before that.", quoted: "", unsure: false, removes: false } })
+            s.lost.push(Lost { one: asked, trouble: Trouble { about: .Words, why: CLOSED, quoted: "", unsure: false, removes: false } })
         }
         if one.extra == "" && one.answer == "" { continue }
         let answer = kit.FormDraft {}
         answer.words.set(one.answer)
-        s.aside.push(Aside { board: one.board, card: one.card, extra: one.extra.clone(), ask: one.ask.clone(), answer })
+        s.aside.push(Aside { board: one.board, card: one.card, extra: one.extra.clone(), ask: one.ask.clone(), who: one.who.clone(), answer, why: if one.unsure { CLOSED } else { "" } })
     }
 }
