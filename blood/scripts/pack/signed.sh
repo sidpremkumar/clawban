@@ -28,9 +28,14 @@ right() { echo "<plist version=\"1.0\"><dict><key>com.apple.security.$1</key><tr
 asks='{"Read":{"0":"Boards"}}'
 ours() { env -i HOME="$T" CLAWBAN_HOME="$data" "$1" say "$asks"; }
 # macOS's own nc speaks no such words by itself, so it is told them, each once the engine has answered the one before.
-lines() { for _ in {1..500}; do [ "$(wc -l <"$T/heard")" -ge "$1" ] && return; sleep 0.02; done; }
+# Ten seconds at most for each, and none once it was refused: the engine says no more then, and hangs up.
+lines() {
+    local from=$SECONDS
+    until grep -q '"Refused"' "$T/heard" || [ "$(wc -l <"$T/heard")" -ge "$1" ] || [ $((SECONDS - from)) -ge 10 ]; do sleep 0.02; done
+    echo "line $1 after $((SECONDS - from)) s" >>"$T/waited"
+}
 theirs() {
-    : >"$T/heard"
+    : >"$T/heard"; : >"$T/waited"
     { lines 1; echo '{"v":1,"call":{"Hello":{"build":"dev"}}}'; lines 2; echo "{\"v\":1,\"call\":$asks}"; lines 3; } | "$1" -U "$data/engine.sock" >"$T/heard"
     tail -1 "$T/heard"
 }
@@ -51,6 +56,7 @@ tries() {
     stop
     case "$said" in *'"Page"'*) said=taken ;; *"take that from this program"*) said=refused ;; esac
     if [[ " or $wants or " = *" or $said or "* ]]; then echo "ok    $what: $said"; else echo "FAIL  $what: $(cut -c1-200 <<<"$said") instead of $wants"; failed=1; fi
+    [ $by = ours ] || echo "note  it was heard at: $(paste -sd ',' "$T/waited")"
 }
 hard=(--options runtime)
 if [ "$cert" = - ]; then echo "note  an engine for development, everything signed ad hoc"; else echo "note  an engine signed for team $team"; fi
