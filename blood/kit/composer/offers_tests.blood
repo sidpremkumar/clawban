@@ -97,6 +97,7 @@ test "a long list is as high as it may be, and scrolls to the light" {
     }
     let at = w.rect_of(ui.key("all").child("offers")) ?? ui.Rect.zero()
     assert at.h == 200.0
-    let said = [w.a11y.speak(n.id).trim() for n in w.a11y.curr.nodes]
-    assert said.any({ line => line.ends_with("/s39") }) && !said.any({ line => line.ends_with("/s0") }) && said.any({ line => line.contains("Skills") })
+    let said = [w.a11y.speak(n.id) for n in w.a11y.curr.nodes]
+    // The first ones aren't drawn any more.
+    assert said.any({ line => line.contains("/s39") }) && !said.any({ line => line.contains("/s0") }) && said.any({ line => line.contains("Skills") })
 }
