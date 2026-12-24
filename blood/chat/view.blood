@@ -275,7 +275,7 @@ priv fn Screen.draw_form(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
                 let on = c.picked.contains(i)
                 v.stack_at("choice", i, ui.Box { w: .Fill }) { mut v =>
                     let look = ui.Style { bg: .Some(t.color(.Card)), hover_bg: .Some(t.color(.CardHover)), border: .Some(t.color(if on { .Amber } else { .HairlineStrong })), border_w: 1.0, radius: kit.RADIUS_MD, pad: ui.Insets.xy(10.0, 7.0) }
-                    v.col("press", ui.Box { w: .Fill, gap: 2.0, style: v.style(look) }) { mut v =>
+                    v.col("press", ui.Box { w: .Fill, min_h: t.touch(), gap: 2.0, justify: .Center, style: v.style(look) }) { mut v =>
                         v.on_click(.Pick { ix: i })
                         v.describe(if on { ui.CHECKED } else { 0u8 }, "${choices[i].label}. ${choices[i].says}")
                         v.row("label", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
