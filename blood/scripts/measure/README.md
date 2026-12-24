@@ -59,13 +59,19 @@ The script that says which of the three it is, and judges Blood's memory by the 
 figures are taken. It wants five runs a side, taken in turn; one side may be two runs ahead, because a spoiled run is repeated at the end.
 **It and whatever else serves only this proof go out again once the verdict is written down**, and their lines go back to step 8.
 
+## An app that somebody uses
+`beside.sh /Applications/An.app MINUTES` only looks, once a minute with `ps`: resident memory and CPU time of the app and its helpers, those
+that run at the start. It starts, ends and asks nothing, and reads no arguments and no files, so it may run while the app is used. A fair
+pair is two runs on the same Mac with the same boards, one before a change of the app and one after it. Resident memory isn't the footprint
+of the other tables, so the two are never compared.
+
 ## Nobody at the Mac
 The window lies over the user's, so a run starts only when nobody has touched the Mac for 5 minutes, the screen is neither locked nor
 asleep, no app is in full screen (a window as large as the screen is fine), no microphone is in use, and nothing keeps the display
 awake, as a film does (tools that do only that don't count). The first touch ends the app at once, any other of these reasons
 within a second, and that run is thrown away. It is made again once the Mac has been left alone for another 5 minutes, and the finished
 ones stay. The table says how many were thrown away. `--try` keeps to this too, and nothing turns it off: to try the script while
-someone is at the Mac, there is `usage_tests.py`, which opens no window.
+someone is at the Mac, there is `usage_tests.sh`, which opens no window.
 
 Other scripts can use the same commands. They need nothing else from here: `swiftc -O usage.swift -o usage`. Each prints one line
 with the reason, and nothing when a window may open:
@@ -78,7 +84,7 @@ with the reason, and nothing when a window may open:
 
 `touched` and `end` wait. They look for a touch 50 times a second and for the rest once a second, and say 0 at once if the last touch is
 under 5 minutes ago, so ask `may` first. Give `end` the app, not your script, which has to clean up: start the app, then
-`usage end $app & guard=$!`, which says "watching" once it runs, and after `wait $app` a `wait $guard` of 0 means that the run is worth nothing. `usage_tests.py` plays each of them with made-up facts, as part of `check.sh`.
+`usage end $app & guard=$!`, which says "watching" once it runs, and after `wait $app` a `wait $guard` of 0 means that the run is worth nothing. `usage_tests.sh` plays each of them with made-up facts, as part of `check.sh`.
 
 ## What the figures leave out
 - **Scenes run without the focus**, on both sides: the window never becomes key and knows nothing of the real pointer. An app in use may

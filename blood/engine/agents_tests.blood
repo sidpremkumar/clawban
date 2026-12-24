@@ -2,10 +2,14 @@
 namespace engine
 
 /// What runs beside the engine asks the same `Owner`, as over the desk.
-layer Its(owner: Shared<std.sync.Mutex<Owner>>): data.Engine needs { Rules, Saves } {
+layer Its(owner: Shared<std.sync.Mutex<Owner>>): data.Engine, data.Boards needs { Rules, Saves } {
     fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } { Shared.with_mutex(owner) { mut o => o.act(ask, AT)? } }
     fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } { Shared.with_mutex(owner) { mut o => o.read(what)? } }
     fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } { Shared.with_mutex(owner) { mut o => o.news(engine, after, true) } }
+    fn now() -> Option<Shared<data.Workspace>> fails { data.Gone } {
+        let all: data.Workspace = Shared.with_mutex(owner) { mut o => o.boards.value.clone() }
+        .Some(Shared.new(all))
+    }
 }
 /// What becomes of the card: `Linked` before the start is made ready, and `Deleted` after it.
 /// `RexOff` is so from the beginning.
@@ -55,7 +59,8 @@ fn starts_on(in_rex: bool, wanted: data.Start, fails: Vec<(str, outside.Fault)>,
         in_t3(mut o)
         o.settings.value.rex.value.enabled = true
         let known: outside.Known = outside.Known { issues: issues.clone(), repos: [outside.Repo { path: "/work/garden", project: "/work/garden", default_branch: .None, layout: .Plain, in_clove: false }], made: [outside.Made { path: MADE, branch: "pond", kind: .Git }], links: [(MADE.clone(), MADE.clone(), project.clone())] }
-        if with_agent(in_rex)? is .Everything(boards) && boards.cards[0].value.agent is .Some(agent) {
+        let boards: data.Workspace = with_agent(in_rex)?
+        if boards.cards[0].value.agent is .Some(agent) {
             let new: data.Agent = agent.value.clone()
             new.thread_id = text_id(if in_rex { "rex:block:b" } else { "new" })
             known.started = [new]
@@ -93,7 +98,7 @@ test "an agent that runs is on its card, and the one before is let go of only th
         let in_t3: Ran = starts_on(false, how(), [], .Some(old.clone()))?
         assert in_t3.asked == ["agents.start in T3"] && in_t3.failed.is_empty() && in_t3.starting == 0 && in_t3.inbox.is_empty()
         assert in_t3.agent is .Some(agent) && agent.thread_id.text == "new" && agent.launched_by_clawban == .Some(true)
-        if with_agent(true)? is .Everything(boards) && boards.cards[0].value.agent is .Some(pane) { old.rex = pane.value.rex.clone() }
+        if with_agent(true)?.cards[0].value.agent is .Some(pane) { old.rex = pane.value.rex.clone() }
         let made: Vec<str> = ["repos.make /work/garden clawban/eng-7-water main", "passes.issue", "agents.start $MADE pond $TOKEN", "passes.activate cb_new b"]
         let in_rex: Ran = starts_on(true, how(), [], .Some(old.clone()))?
         assert in_rex.asked.slice(0, 4) == made && in_rex.asked.slice(4, in_rex.asked.len()) == ["agents.act old \"LetGo\"", "passes.revoke cb_1"] && in_rex.agent is .Some(now) && now.rex is .Some(own) && own.value.agent_id.text == "cb_new" && in_rex.left.is_empty()
@@ -163,7 +168,7 @@ test "an agent that can't start leaves the card as it was, and says so in the in
 
 test "while Rex is turned off no agent starts there, and the one that is there stays" {
     provide { files.Fake } {
-        let .Everything(boards) = with_agent(true)? else { assert false; return }
+        let boards: data.Workspace = with_agent(true)?
         let .Some(old) = boards.cards[0].value.agent.clone() else { assert false; return }
         old.value.status = .Completed
         let came: Ran = starts_on(true, how(), [], .Some(old.value.clone()), .RexOff, [])?

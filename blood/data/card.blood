@@ -311,12 +311,15 @@ pub fn Agent.state(agent: Agent) -> str {
     agent.status.words([pull.value.state for pull in agent.pull_requests], agent.runs_in() == .Rex)
 }
 
+/// What an agent is at once its pull requests are merged.
+pub const MERGED: str = "PR merged"
+
 /// The same for an agent whose pull requests are in these states. While one isn't known, it may be open, so the others don't count as merged.
 pub fn AgentStatus.words(status: AgentStatus, pulls: Vec<Option<PrState>>, in_rex: bool) -> str {
     if status.is_active() { return "Running" }
     let open: u64 = [pull for pull in pulls if pull == .Some(.Open)].len()
     if open > 0 { return if open == 1 { "PR open" } else { "$open PRs open" } }
-    if pulls.any({ pull => pull == .Some(.Merged) }) && !pulls.any({ pull => pull.is_none() }) { return "PR merged" }
+    if pulls.any({ pull => pull == .Some(.Merged) }) && !pulls.any({ pull => pull.is_none() }) { return MERGED }
     match status {
         .Completed | .Idle => "Finished"
         .Failed => "Failed"
@@ -394,6 +397,17 @@ pub fn pull_parts(url: str) -> Option<(str, u64)> {
     .Some(("${parts[2]}/${parts[3]}", known))
 }
 
+/// That repository in small letters, as GitHub tells no two apart by them. "" for any other address.
+pub fn pull_repo(url: str) -> str { if pull_parts(url) is .Some((repo, _)) { std.text.lower(repo) } else { "" } }
+
+/// The repository and the run of GitHub Actions that a check's address belongs to: `https://github.com/o/r/actions/runs/123/job/456`.
+pub fn actions_run(check: str) -> Option<(str, u64)> {
+    let at = std.url.parse(check) ?? return .None
+    let parts: Vec<str> = [part.clone() for part in at.path.split("/") if !part.is_empty()]
+    if std.text.ascii_lower_str(at.host) != "github.com" || parts.len() < 5 || parts[2] != "actions" || parts[3] != "runs" || !is_repo_part(parts[0]) || !is_repo_part(parts[1]) { return .None }
+    .Some(("${parts[0]}/${parts[1]}", std.num.parse_u64(parts[4]) ?? return .None))
+}
+
 /// Whether a text is the address of a pull request and nothing else.
 pub fn is_pull(text: str) -> bool { pull_parts(text).is_some() && !text.contains(" ") && !text.contains("\n") }
 
@@ -411,12 +425,28 @@ pub fn is_issue_name(text: str) -> bool {
 /// The name of a Linear issue in capitals, from that name in any case or from the issue's address, whatever follows it there.
 pub fn issue_named(text: str) -> Option<str> {
     let name: str = text.trim().clone()
-    if name.contains("/") {
-        let parts: Vec<str> = [part.clone() for part in with_scheme(name).split("?")[0].split("#")[0].split("/") if !part.is_empty()]
-        if parts.len() < 5 || !(std.text.lower(parts[1]) is "linear.app" | "www.linear.app") || parts[3] != "issue" { return .None }
-        name = parts[4].clone()
-    }
+    if name.contains("/") { name = in_linear_app(name, "issue")? }
     if is_issue_name(name) { .Some(std.text.upper(name)) } else { .None }
+}
+
+/// What stands behind `linear.app/<workspace>/<kind>/` in an address of Linear's, without what follows it there.
+priv fn in_linear_app(link: str, kind: str) -> Option<str> {
+    let parts: Vec<str> = [part.clone() for part in with_scheme(link).split("?")[0].split("#")[0].split("/") if !part.is_empty()]
+    if parts.len() < 5 || !(std.text.lower(parts[1]) is "linear.app" | "www.linear.app") || parts[3] != kind { return .None }
+    .Some(parts[4].clone())
+}
+
+/// The title in a review link of Linear's, `linear.app/<workspace>/review/<title>-<12 hex digits>`: small letters and digits, with
+/// dashes between the words. The link has to be all of the text.
+pub fn title_in_review(text: str) -> Option<str> {
+    let link: str = text.trim().clone()
+    if link.split_whitespace().len() != 1 { return .None }
+    let name: str = in_linear_app(link, "review")?
+    let words: Vec<str> = name.split("-")
+    let last: str = words[words.len() - 1].clone()
+    let is_id = last.len() == 12 && std.bytes.of_str(last).all({ b => std.text.is_ascii_digit(b) || (b >= 'a' && b <= 'f') })
+    let title: str = if is_id && words.len() > 1 { name[..name.len() - 13].clone() } else { name.clone() }
+    if title.is_empty() { .None } else { .Some(title) }
 }
 
 /// The Linear issues that a text names, in capitals, each once and in that order: `PLA-12` anywhere in it, and an issue's address, which

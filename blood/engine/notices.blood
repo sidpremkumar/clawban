@@ -9,26 +9,27 @@ const TEXT: u64 = 400
 
 /// What the app is to show for a `Crew.NotifyUser`. `.None` when the user has that very place before them: whatever else the app shows, they
 /// are told. The words are only ever shown as text, and a click leads to a place in Clawban or nowhere. `looking` is `Read.Looking`, and there nothing is on show while the app isn't in front.
-/// `without_secrets` had the words before this. `id` is for one that is about no Inbox item.
-fn notice(boards: data.Workspace, command: data.CrewCommand, looking: data.Page, id: str) -> Option<data.Wish> {
+/// Agents and services write names and words, so all of it goes through `redactor`, whole, and is cut after it. `id` is for one that is about
+/// no Inbox item.
+fn notice(boards: data.Workspace, command: data.CrewCommand, looking: data.Page, id: str, redactor: keys.Redactor) -> Option<data.Wish> {
     let .NotifyUser { board, card, mission, title, text, kind, item, .. } = command else { return .None }
     let at: Option<data.Place> = if item.is_some() && board is .Some(on) { .Some(.Inbox(on)) } else { leads_to(boards, board, card, mission, kind) }
     if at is .Some(place) && is_before(boards, place, looking) { return .None }
-    let from: Option<str> = if at is .Some(place) { asks_from(boards, place) } else { .None }
-    let words: str = base.cut(text.trim(), TEXT)
+    let from: Option<str> = if at is .Some(place) { asks_from(boards, place, redactor) } else { .None }
+    let words: str = base.cut(base.seen(redactor.clean(text)).trim(), TEXT)
     let on: Option<base.Id<base.of.Board>> = if at is .Some(place) { board_of(boards, place) } else { .None }
     .Some(.Notify {
-        id: if item is .Some(one) { note_id(one) } else { id.clone() }, title: base.cut(base.one_line(title), TITLE)
+        id: if item is .Some(one) { note_id(one) } else { id.clone() }, title: base.cut(redactor.line(title), TITLE)
         text: if from is .Some(line) { "$line\n$words" } else { words }, at, board: on, sound: kind != .Update
     })
 }
 
 /// Has the app show it. Without the app, or without macOS's permission, nobody is told, and what it is about still waits on the Bridge or in its chat.
 /// The same words about the same thing take the place of the ones before.
-fn notify(command: data.CrewCommand) -> Result<(), outside.Failed> needs { data.Engine, outside.Desktop } fails { data.Gone } {
-    let .Some(boards) = boards_now()? else { return .Ok(()) }
+fn notify(command: data.CrewCommand) -> Result<(), outside.Failed> needs { data.Engine, data.Boards, outside.Desktop, Passes } fails { data.Gone } {
     let looking: data.Page = data.Engine.read(.Looking) catch { data.Refused { .. } => .Looking { at: .None, board: .None, chat: .None, since: .None }, data.Gone { may_have_acted } => fail data.Gone { may_have_acted } }
-    let .Some(wish) = notice(boards, command, looking, std.json.encode<data.CrewCommand>(command)) else { return .Ok(()) }
+    let redactor: keys.Redactor = Passes.redactor()
+    let .Some(wish) = data.of_boards({ boards => notice(boards, command, looking, std.json.encode<data.CrewCommand>(command), redactor) })? ?? .None else { return .Ok(()) }
     match (try outside.Desktop.grant(wish)) { .Ok(_) => .Ok(()), .Err(why) => .Err(why.clone()) }
 }
 
@@ -81,31 +82,31 @@ priv fn is_before(boards: data.Workspace, place: data.Place, looking: data.Page)
 
 /// The board, then who on it is asking, such as "Garden › 🎯 Mission: Pond › 🤖 Agent · ABC-7": the user can tell the captain from a mission's
 /// mate or a card's agent before opening anything. `.None` when it is gone.
-priv fn asks_from(boards: data.Workspace, place: data.Place) -> Option<str> {
+priv fn asks_from(boards: data.Workspace, place: data.Place, redactor: keys.Redactor) -> Option<str> {
     let on: base.Id<base.of.Board> = board_of(boards, place)?
     let name: str = ""
-    for b in boards.boards { if b.value.id == on { name = b.value.name.clone() } }
+    for b in boards.boards { if b.value.id == on { name = redactor.line(b.value.name) } }
     let who: str = match place {
         .Board(_) | .Thread(_) => "⛵ Captain"
         .Inbox(_) => "📥 Inbox"
-        .Mission(id) => mission_in_words(boards, on, id)
+        .Mission(id) => mission_in_words(boards, on, id, redactor)
         .Card(id) => {
             let card: data.Card = boards.cards[boards.cards.find_index({ c => c.value.id == id })?].value.clone()
-            let called: str = if data.issue_of(card) is .Some(link) { link.value.identifier.clone() } else { short(card.title) }
+            let called: str = if data.issue_of(card) is .Some(link) { short(link.value.identifier, redactor) } else { short(card.title, redactor) }
             let own: str = if card.agent.is_some() { "🤖 Agent · $called" } else { called }
-            if card.mission_id is .Some(its) { "${mission_in_words(boards, on, its)} › $own" } else { own }
+            if card.mission_id is .Some(its) { "${mission_in_words(boards, on, its, redactor)} › $own" } else { own }
         }
         .Canvas(_) => return .Some(name)
     }
     .Some("$name › $who")
 }
 
-priv fn mission_in_words(boards: data.Workspace, board: base.Id<base.of.Board>, id: base.Id<base.of.Mission>) -> str {
-    for m in boards.missions.lookup(board.text()) ?? [] { if m.value.id == id { return "🎯 Mission: ${short(m.value.title)}" } }
+priv fn mission_in_words(boards: data.Workspace, board: base.Id<base.of.Board>, id: base.Id<base.of.Mission>, redactor: keys.Redactor) -> str {
+    for m in boards.missions.lookup(board.text()) ?? [] { if m.value.id == id { return "🎯 Mission: ${short(m.value.title, redactor)}" } }
     "🎯 Mission"
 }
 
-priv fn short(name: str) -> str { base.cut(base.one_line(name), NAME) }
+priv fn short(name: str, redactor: keys.Redactor) -> str { base.cut(redactor.line(name), NAME) }
 
 priv fn note_id(item: base.TextId<base.of.InboxItem>) -> str { "inbox-${item.text}" }
 

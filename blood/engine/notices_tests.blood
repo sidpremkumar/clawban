@@ -24,13 +24,13 @@ test "a notification names the board and who asks, and a click opens what it is 
         let text: str = if from.is_empty() { "Which way?" } else { "$from\nWhich way?" }
         // Only an update makes no sound.
         let sound: bool = !(command is .NotifyUser { kind: .Update, .. })
-        assert notice(boards, command, seeing(.None), "n") == .Some(.Notify { id: "n", title: "A question", text, at: at.clone(), board: if at.is_some() { .Some(HOME) } else { .None }, sound })
+        assert notice(boards, command, seeing(.None), "n", keys.Redactor.new()) == .Some(.Notify { id: "n", title: "A question", text, at: at.clone(), board: if at.is_some() { .Some(HOME) } else { .None }, sound })
     }
     // A board without a captain, and a card that is gone.
     boards.boards[0].value.captain = .None
-    assert notice(boards, telling(.None, .None, .Question), seeing(.None), "n") is .Some(.Notify { at: .Some(.Board(on)), .. }) && on == HOME
+    assert notice(boards, telling(.None, .None, .Question), seeing(.None), "n", keys.Redactor.new()) is .Some(.Notify { at: .Some(.Board(on)), .. }) && on == HOME
     boards.cards = []
-    assert notice(boards, telling(.None, .Some(FIRST), .Notice), seeing(.None), "n") is .Some(.Notify { text, .. }) && text == "Which way?"
+    assert notice(boards, telling(.None, .Some(FIRST), .Notice), seeing(.None), "n", keys.Redactor.new()) is .Some(.Notify { text, .. }) && text == "Which way?"
 }
 
 test "nobody is notified of what is before them, and of everything else they are" {
@@ -41,11 +41,11 @@ test "nobody is notified of what is before them, and of everything else they are
     let (card, chat, mission): (data.CrewCommand, data.CrewCommand, data.CrewCommand) = (telling(.None, .Some(FIRST), .Notice), telling(.None, .None, .Question), telling(.Some(MISSION), .None, .Question))
     // The place itself, or the chat with whoever it is about, by any name of its thread.
     for (command, seen) in [(card.clone(), seeing(.Some(.Card(FIRST)))), (card.clone(), seeing(.Some(.Board(HOME)), "t-1")), (chat.clone(), seeing(.Some(.Board(HOME)), "t-cap")), (mission.clone(), seeing(.Some(.Mission(MISSION)))), (mission.clone(), seeing(.None, "t-mate"))] {
-        assert notice(boards, command, seen, "n").is_none()
+        assert notice(boards, command, seen, "n", keys.Redactor.new()).is_none()
     }
     // The board alone shows neither a card's agent nor what the captain asks.
     for command in [card, chat, mission] {
-        for seen in [seeing(.None), seeing(.Some(.Board(HOME))), seeing(.Some(.Card(SECOND)), "rex:2")] { assert notice(boards, command, seen, "n").is_some() }
+        for seen in [seeing(.None), seeing(.Some(.Board(HOME))), seeing(.Some(.Card(SECOND)), "rex:2")] { assert notice(boards, command, seen, "n", keys.Redactor.new()).is_some() }
     }
 }
 
@@ -65,10 +65,10 @@ test "an agent's words are cut, and the notification of an Inbox item leads ther
     let boards: data.Workspace = staffed()?
     let long: str = std.text.join(["water" for _ in 0..200u64], " ")
     let what: data.CrewCommand = .NotifyUser { board: .Some(HOME), card: .Some(FIRST), mission: .None, title: "Dig\nhere $long", text: long, action: .None, item: .Some(base.TextId<base.of.InboxItem> { text: "i-1" }) }
-    let .Some(.Notify { id, title, text, at, .. }) = notice(boards, what, seeing(.None), "n") else { assert false; return }
+    let .Some(.Notify { id, title, text, at, .. }) = notice(boards, what, seeing(.None), "n", keys.Redactor.new()) else { assert false; return }
     assert id == "inbox-i-1" && at == .Some(.Inbox(HOME)) && title.starts_with("Dig here water") && title.ends_with("…") && base.first_chars(title, 100) == title
     // Not while the user has that inbox open, as `Look` says it.
-    assert notice(boards, what, seeing(.Some(.Inbox(HOME))), "n").is_none() && notice(boards, what, seeing(.Some(.Board(HOME))), "n").is_some()
+    assert notice(boards, what, seeing(.Some(.Inbox(HOME))), "n", keys.Redactor.new()).is_none() && notice(boards, what, seeing(.Some(.Board(HOME))), "n", keys.Redactor.new()).is_some()
     assert text.starts_with("${boards.boards[0].value.name} › 📥 Inbox\nwater") && text.ends_with("…") && base.first_chars(text, 460) == text
     let item: data.InboxItem = data.InboxItem { created_at: AT, detail: "", id: base.TextId<base.of.InboxItem> { text: "i-1" }, kind: .Decision, notified_at: .Some(AT), summary: "Which way?" }
     boards.boards[0].value.inbox = [json.keep(item.clone())]
@@ -81,6 +81,24 @@ test "an agent's words are cut, and the notification of an Inbox item leads ther
     assert done_with(boards, after) == ["inbox-i-1"]
 }
 
+test "a notification has no secret, whichever name or word it stands in and however it is cut" {
+    let secret: str = "made-up-secret-1234"
+    let redactor: keys.Redactor = keys.Redactor.new()
+    redactor.register(secret)
+    // The first ends in the middle of the secret once it is cut, the others have it whole, also with what nobody sees in it.
+    for name in ["Dig the pond by the old shed $secret", "Pond $secret", "Pond made-up-\u{200b}secret-1234", "Pond\n$secret"] {
+        let boards: data.Workspace = staffed()?
+        boards.boards[0].value.name = name.clone()
+        boards.cards[0].value.title = name.clone()
+        boards.cards[0].value.mission_id = .Some(MISSION)
+        boards.missions.with_value_mut(0) { mut all => all[0].value.title = name.clone() }
+        let what: data.CrewCommand = .NotifyUser { board: .Some(HOME), card: .Some(FIRST), mission: .None, title: name.clone(), text: name.clone(), action: .None, kind: .Update }
+        let .Some(.Notify { title, text, .. }) = notice(boards, what, seeing(.None), "n", redactor) else { assert false; return }
+        for words in [title.clone(), text.clone()] { assert !words.contains("made-up") && !words.contains("secret") }
+        assert text.contains("🎯 Mission: ") && text.contains("🤖 Agent · ")
+    }
+}
+
 test "a notification goes to the app by the way of all that is outside, and one that nobody answered is said" {
     let errand: Errand = Errand { command: .Crew(telling(.None, .Some(FIRST), .Notice)), by_user: false }
     let came: Seen = does([errand.clone()], false, outside.Known {})?
@@ -91,9 +109,11 @@ test "a notification goes to the app by the way of all that is outside, and one 
 test "a dry run shows no notification and sets no Dock number" {
     let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System {})
     defer Shared.release_mutex<outside.System>(move system)
-    let boards: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { pages: [(.Everything, with_agent(false)?)] })
+    let boards: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { boards: .Some(with_agent(false)?) })
     defer Shared.release_mutex<data.Pretend>(move boards)
-    provide { data.FakeEngine(boards), outside.FakeSystem(system) } {
+    let passes: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known {})
+    defer Shared.release_mutex<outside.Known>(move passes)
+    provide { data.FakeEngine(boards), outside.FakeSystem(system), Passed(passes) } {
         provide { outside.DryRun(.Dry) } {
             assert notify(telling(.None, .Some(FIRST), .Notice))? is .Err(why) && why.fault == .DryRun
             show(.Badge(2))

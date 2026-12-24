@@ -8,9 +8,9 @@ test "an entry is one line in the Rust app's words, without secrets, and a full 
         let logs = w.places.logs.clone()
         provide { std.sys.Clock.Test } {
             let entry = Entry.of("send", pane())
-            entry.reason = .Some("a-registered-secret\nleft")
+            entry.reason = .Some("a-registered-\u{1b}[31msecret\nleft")
             entry.note(w.known, w.secrets, logs)
-            let line = "{\"agent_id\":\"$AGENT\",\"block_id\":\"$BLOCK\",\"cli\":\"claude\",\"event\":\"send\",\"reason\":\"[REDACTED]\\nleft\",\"session_id\":\"$SESSION\",\"ts\":\"1970-01-01T00:00:00Z\"}\n"
+            let line = "{\"agent_id\":\"$AGENT\",\"block_id\":\"$BLOCK\",\"cli\":\"claude\",\"event\":\"send\",\"reason\":\"[REDACTED] left\",\"session_id\":\"$SESSION\",\"ts\":\"1970-01-01T00:00:00Z\"}\n"
             std.test.assert_eq("line", w.log(), line)
             logs.save(LOG, "x".repeat(MOST_LOG - 9))?
             Entry.of("detach", pane()).note(w.known, w.secrets, logs)

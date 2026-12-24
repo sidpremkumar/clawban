@@ -129,20 +129,16 @@ test "while Rex is turned off nobody gets a seat there, however it is asked for,
 
 /// What came of a start whose place is `offer`, on a board with a minion.
 fn seats_on(offer: Chair, seat: data.Seat, fails: Vec<(str, outside.Fault)>, refused: str = "") -> Seen fails { std.json.Bad, data.Gone } {
-    let page: data.Page = with_agent(true)?
+    let boards: data.Workspace = with_agent(true)?
     let known: outside.Known = outside.Known {}
-    if page is .Everything(boards) {
-        if boards.cards[0].value.agent is .Some(agent) { known.started = [agent.value.clone()] }
-        let own: data.Workspace = boards.clone()
-        own.boards[0].value.minion = .Some(who("minion"))
-        page = .Everything(own)
-    }
+    if boards.cards[0].value.agent is .Some(agent) { known.started = [agent.value.clone()] }
+    boards.boards[0].value.minion = .Some(who("minion"))
     for (line, fault) in fails { known.fails.push((line.clone(), outside.Failed { fault, why: "It didn't work." })) }
-    does_on(page, [Errand { command: seating(seat), by_user: true }], known, offer)?
+    does_on(boards, [Errand { command: seating(seat), by_user: true }], known, offer)?
 }
 fn sitting_in(in_rex: bool) -> data.Coordinator fails { std.json.Bad } {
     let out: data.Coordinator = who("old").value
-    if in_rex && with_agent(true)? is .Everything(boards) && boards.cards[0].value.agent is .Some(agent) { out.rex = agent.value.rex.clone() }
+    if in_rex && with_agent(true)?.cards[0].value.agent is .Some(agent) { out.rex = agent.value.rex.clone() }
     out
 }
 
@@ -174,10 +170,10 @@ test "the one before goes only once the new one has the seat, and a thread that 
 
 test "a minion that can't start doesn't keep the captain from it" {
     let offer: Chair = .Free { launch: launch(.None), was: .None, handoff: .None, has_minion: false }
-    let page: data.Page = with_agent(true)?
+    let boards: data.Workspace = with_agent(true)?
     let known: outside.Known = failing("agents.start /work/minion", .NotReady)
-    if page is .Everything(boards) && boards.cards[0].value.agent is .Some(agent) { known.started = [agent.value.clone()] }
-    let came: Seen = does_on(page, [Errand { command: seating(.Minion), by_user: false }, Errand { command: seating(.Captain), by_user: false }], known, offer)?
+    if boards.cards[0].value.agent is .Some(agent) { known.started = [agent.value.clone()] }
+    let came: Seen = does_on(boards, [Errand { command: seating(.Minion), by_user: false }, Errand { command: seating(.Captain), by_user: false }], known, offer)?
     assert came.failed.len() == 1 && came.failed[0].0 == 0 && came.told.len() == 1 && came.told[0] is .Crew { seat: .Captain, .. }
     assert came.asked.contains("chairs.ended It didn't work.") && came.asked[came.asked.len() - 1] == "chairs.ended well"
 }
@@ -193,7 +189,7 @@ test "a start that fails leaves whoever sits there, and the mission hears of it 
     // One that still sits there goes on, and only the user hears why there is no new one. A dry run says it in one line of its own.
     let with_mate: data.Workspace = provide { Real } { with_missions()?.boards.value.clone() }
     for (fault, told) in [(outside.Fault.NotReady, true), (.DryRun, false)] {
-        let still: Seen = does_on(.Everything(with_mate.clone()), [Errand { command: seating(.MissionMate(MISSION)), by_user: true }], failing("agents.start", fault), offer)?
+        let still: Seen = does_on(with_mate, [Errand { command: seating(.MissionMate(MISSION)), by_user: true }], failing("agents.start", fault), offer)?
         assert still.told.is_empty() && still.failed.len() == 1 && still.asked.contains("chairs.left It didn't work.") == told
     }
     assert seats_on(offer, .Captain, [("agents.start", .TimedOut)])?.asked.any({ line => line.contains("may have happened") })
@@ -245,7 +241,7 @@ test "an agent in Rex loses its token with its card, however that goes, and nobo
     for (syncs, together) in [(false, false), (false, true), (true, false), (true, true)] {
         provide { Real } {
             let o: Owner = with_missions()?
-            let .Everything(boards) = with_agent(true)? else { assert false; return }
+            let boards: data.Workspace = with_agent(true)?
             o.boards.value.cards = boards.cards.clone()
             if syncs { o.boards.value.cards[0].value.linear = .Some(json.keep(link("5"))) }
             let gone: data.CardCommand = .Delete { card: FIRST }

@@ -4,11 +4,17 @@ namespace data
 pub struct Pretend {
     /// The first that fits a `Read` is shown.
     pub pages: Vec<(Read, Page)> = []
+    /// What can't be read, and why.
+    pub unread: Vec<(Read, Refused)> = []
     /// Taken from the front; with none left the answer is empty.
     pub answers: Vec<Answer> = []
+    /// What `Boards` gives.
+    pub boards: Option<Workspace> = .None
+    /// How often it was asked for them.
+    pub looks: u64 = 0
     pub refuses: Option<Refused> = .None
     pub gone: Option<Gone> = .None
-    /// It is gone after so many reads.
+    /// It is gone after so many reads and looks at the boards.
     pub lasts: Option<u64> = .None
     pub events: Vec<Event> = []
     pub asks: Vec<Ask> = []
@@ -16,7 +22,7 @@ pub struct Pretend {
 }
 
 /// The test keeps `state`, made with `Shared.new_mutex<Pretend>(…)`, and finds in it what was asked.
-pub layer FakeEngine(state: Shared<std.sync.Mutex<Pretend>>): Engine {
+pub layer FakeEngine(state: Shared<std.sync.Mutex<Pretend>>): Engine, Boards {
     fn act(ask: Ask) -> Answer fails { Refused, Gone } {
         Shared.with_mutex(state) { mut s =>
             s.asks.push(ask.clone())
@@ -28,13 +34,25 @@ pub layer FakeEngine(state: Shared<std.sync.Mutex<Pretend>>): Engine {
     fn read(what: Read) -> Page fails { Refused, Gone } {
         Shared.with_mutex(state) { mut s =>
             s.reads.push(what.clone())
-            if s.lasts is .Some(count) && s.reads.len() > count { fail Gone { may_have_acted: false } }
+            if s.lasts is .Some(count) && s.reads.len() + s.looks > count { fail Gone { may_have_acted: false } }
             if s.gone is .Some(gone) { fail gone }
+            for (when, why) in s.unread {
+                if when == what { fail why.clone() }
+            }
             for (when, page) in s.pages {
                 if when == what { return page.clone() }
             }
             fail Refused { why: "The fake has no such page." }
         }
+    }
+    fn now() -> Option<Shared<Workspace>> fails { Gone } {
+        let all: Option<Workspace> = Shared.with_mutex(state) { mut s =>
+            s.looks += 1
+            if s.lasts is .Some(count) && s.reads.len() + s.looks > count { fail Gone { may_have_acted: false } }
+            if s.gone is .Some(gone) { fail gone }
+            s.boards.clone()
+        }
+        if move all is .Some(boards) { .Some(Shared.new(boards)) } else { .None }
     }
     fn news(engine: str, after: u64, wait_ms: u64) -> News fails { Gone } {
         Shared.with_mutex(state) { mut s =>

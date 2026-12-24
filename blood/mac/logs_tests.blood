@@ -6,7 +6,7 @@ layer Silences(left: Shared<std.sync.Mutex<Vec<u64>>>, is_seen: bool): Watched {
     fn silent_ms() -> u64 { Shared.with_mutex(left) { mut l => if l.is_empty() { 60_000 } else { l.try_remove(0) ?? 0 } } }
     fn seen() -> bool { is_seen }
     /// No function has such a name. If one had, it wouldn't get into the log.
-    fn stack() -> Vec<str> { ["clawban +0x10 xoxb-1234567890-abcdefghijkl"] }
+    fn stack() -> Vec<str> { ["clawban +0x10 xoxb-1234567890-abcdefghijkl", "clawban +0x20 xoxb-12345\u{200B}67890-abcdefghijkl"] }
 }
 
 /// Runs the thread with these silences, one for each of the lines that come in, and then closes it as the app does when it quits.
@@ -65,7 +65,7 @@ test "a hang is written down with where it was and when it was over, and nothing
         written(folder, [0, 2_100, 2_600, 30_500, 31_000, 40], false)
         let hangs = screens.tour.hangs(std.text.from_utf8_lossy(folder.load(HANGS, 10_000)? ?? []))
         assert [h.says.clone() for h in hangs] == ["Main thread answered again after a 31.0 s hang", "Main thread blocked for 30.5 s", "Main thread blocked for 2.1 s"]
-        assert hangs[2].build == "lab 0.1 (7)" && hangs[2].stack == ["clawban +0x10 [REDACTED]"] && hangs[0].stack.is_empty()
+        assert hangs[2].build == "lab 0.1 (7)" && hangs[2].stack == ["clawban +0x10 [REDACTED]", "clawban +0x20 [REDACTED]"] && hangs[0].stack.is_empty()
         let lines: Vec<str> = [l.clone() for l in std.text.from_utf8_lossy(folder.load(TIMINGS, 10_000)? ?? []).lines()]
         assert lines.len() == 6 && lines[5].ends_with("Z switch shown_ms=34.1 cards=5")
         // A full one goes, with all that is older.

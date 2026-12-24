@@ -12,7 +12,7 @@ fn launch(kind: data.WorktreeKind) -> outside.Launch {
 /// What was asked outside, and what came of the start. The pane it gives says nothing of a worktree.
 fn starts(what: outside.Launch, steps: bool, fails: Vec<(str, outside.Fault)>, project: str = "/work/garden") -> (Vec<str>, Result<data.Agent, outside.Failed>) fails { std.json.Bad } {
     let known: outside.Known = outside.Known { made: [outside.Made { path: MADE, branch: "pond-2", kind: .Git }], links: [(MADE.clone(), MADE.clone(), project.clone())] }
-    if with_agent(true, .None)? is .Everything(boards) && boards.cards[0].value.agent is .Some(agent) {
+    if with_agent(true, .None)?.cards[0].value.agent is .Some(agent) {
         let bare: data.Agent = agent.value.clone()
         bare.worktree_path = .None
         bare.branch = .None
@@ -80,7 +80,7 @@ test "a pane whose token can't be made to work is closed before its worktree goe
 /// What was asked outside when somebody sits down, and what came of it.
 fn sits_down(seat: data.Seat, in_rex: bool, refused: str, fails: Vec<(str, outside.Fault)>) -> (Vec<str>, Result<(), outside.Failed>) fails { data.Gone, std.json.Bad } {
     let who: data.Coordinator = data.Coordinator { started_at: AT, thread_id: base.TextId<base.of.Thread> { text: "new" } }
-    if with_agent(in_rex)? is .Everything(boards) && boards.cards[0].value.agent is .Some(agent) { who.rex = agent.value.rex.clone() }
+    if with_agent(in_rex)?.cards[0].value.agent is .Some(agent) { who.rex = agent.value.rex.clone() }
     if who.rex is .Some(pane) {
         let own: json.Kept<data.RexPane> = pane.clone()
         own.value.agent_id = base.TextId<base.of.Agent> { text: "cb_new" }

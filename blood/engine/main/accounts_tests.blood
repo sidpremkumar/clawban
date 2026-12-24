@@ -40,7 +40,7 @@ layer Outdoors(town: Shared<std.sync.Mutex<Town>>, signing_in: Shared<std.sync.M
             if t.secrets.lookup(name) is .Some(text) { .Some(outside.Secret.new(text)) } else { .None }
         }
     }
-    fn sha256(bytes: Vec<u8>) -> Vec<u8> { Vec.from_fn(32, { _ => 7 }) }
+    fn sha256(bytes: [u8]) -> Vec<u8> { Vec.from_fn(32, { _ => 7 }) }
     fn may_set() fails { outside.Failed } {}
     fn set(name: str, value: Option<outside.Secret>) fails { outside.Failed } { Shared.with_mutex(town) { mut t => t.wrote.push("$name ${value.is_some()}") } }
     fn find(tool: str) -> Option<str> { Shared.with_mutex(town) { mut t => if if tool == "rex" { t.has_rex } else { t.has_t3 } { .Some("/bin/$tool") } else { .None } } }
@@ -100,7 +100,7 @@ priv fn answers(step: Step, secrets: Shared<std.sync.Mutex<keys.Redactor>>, sign
             .Connect => match (try outside.Accounts.connect_t3()) { .Ok(_) => ["connected"], .Err(why) => [told(.Err(why.clone()))] }
             .Look => {
                 let rows: Vec<data.ServiceRow> = [outside.Accounts.stands(one) for one in [data.Service.T3, .Rex, .Linear, .Grafana]]
-                ["${std.json.encode(row.state)} ${row.says}" for row in rows]
+                ["${std.json.encode(row.state)} ${row.says}${if row.is_closed { " (closed)" } else { "" }}" for row in rows]
             }
             .Needs => {
                 let found: outside.Needs = outside.Accounts.needs()
@@ -144,6 +144,13 @@ test "each service says how it stands, and what is missing" {
         assert one.0[2] == "\"off\" Not set up" && one.0[3] == "\"off\" Not set up" && one.1.sent.is_empty()
         for (name, key) in [(data.LINEAR_KEY, KEY), (data.GRAFANA_TOKEN, KEY), (data.GRAFANA_ADDRESS, "https://g.example.com"), (data.T3_TOKEN, KEY)] { town.secrets.insert(name.clone(), key.clone()) }
         town.has_t3 = true
+        // Whether T3 Code runs is known also before Clawban is connected to it.
+        let unconnected: Town = town.clone()
+        let _ = unconnected.secrets.remove(data.T3_TOKEN)
+        assert !came(unconnected.clone(), .Look).0[0].contains("(closed)")
+        unconnected.says = []
+        let shut: str = came(unconnected, .Look).0[0].clone()
+        assert shut.starts_with("\"needsSetup\" Clawban can see threads") && shut.ends_with("(closed)")
         let two: (Vec<str>, Town) = came(town.clone(), .Look)
         assert two.0[0] == "\"works\" Connected" && two.0[2] == "\"works\" Connected as Ada." && two.0[3] == "\"works\" Connected as Acme."
         for line in two.1.sent { assert line.ends_with(" 0") }
@@ -151,7 +158,7 @@ test "each service says how it stands, and what is missing" {
         town.secrets.insert(data.GRAFANA_ADDRESS.clone(), "?")
         town.says = [("https://api.linear.app/graphql", 500, "")]
         let three: (Vec<str>, Town) = came(town.clone(), .Look)
-        assert three.0[0] == "\"refused\" Not reachable. Is T3 Code running?" && three.0[2].starts_with("\"refused\" ") && three.0[3].starts_with("\"needsSetup\" ")
+        assert three.0[0] == "\"refused\" Not reachable. Is T3 Code running? (closed)" && three.0[2].starts_with("\"refused\" ") && three.0[3].starts_with("\"needsSetup\" ")
         assert !three.1.sent.any({ line => line.contains("g.example.com") })
         // Neither the address nor the token is in what a service says about itself, also when its answer has them.
         town.secrets.insert(data.GRAFANA_ADDRESS.clone(), "https://g.example.com")

@@ -55,10 +55,8 @@ namespace data
     Connections
     /// What T3 Code shows itself in: `Own.Theme`. `picks` is whether the user has the page Appearance open. Only for the app.
     Theme { picks: bool }
-    /// All the boards. Only within the engine's process, for the watchers.
-    Everything
     /// The cards of a board of which something is on its way to Linear and has no answer yet: a pass of the sync is over once there
-    /// is none. Only within the engine's process, too. The next engine begins with none.
+    /// is none. Only within the engine's process. The next engine begins with none.
     Pushes { board: base.Id<base.of.Board> }
     /// A board's whole cards, by column. Only within the engine's process and for the MCP server. A card the user handles comes without
     /// its agent.
@@ -97,7 +95,7 @@ namespace data
     Boards(BoardsPage), Board(BoardPage), Card(CardPage), Inbox(Vec<InboxRow>), Missions(MissionsPage), Bridge(Vec<BridgeRow>)
     /// Of a board only `rest` is filled, and `trouble` when it is a review board.
     Pulls(PullsPage), Pull(PullPage), AllPulls(PullsPage), Canvas(CanvasPage), Canvases(CanvasesPage), Chat(ChatPage), Search(SearchPage), Settings(SettingsPage), Query(Series)
-    Health(Vec<Trouble>), Threads(Vec<Thread>), Issues(Vec<Issue>), Named(Vec<Named>), Everything(Workspace)
+    Health(Vec<Trouble>), Threads(Vec<Thread>), Issues(Vec<Issue>), Named(Vec<Named>)
     Pushes(Pushing), Cards(Vec<Card>), Connections(Connections), Who(Known)
     /// `board` is the one `at` is on, and `since` is when this `chat` came into view.
     Looking { at: Option<Place>, board: Option<base.Id<base.of.Board>>, chat: Option<base.TextId<base.of.Thread>>, since: Option<base.Moment> }
@@ -291,6 +289,9 @@ pub fn CardRow.is_held(row: CardRow, at: base.Moment) -> bool { if row.held_unti
 
 /// What the card asks of the user at that moment. Screens use this and not `needs`.
 pub fn CardRow.asks(row: CardRow, at: base.Moment) -> Option<Needs> { if row.is_held(at) { .None } else { row.needs } }
+
+/// Whether its agent's pull requests are merged. `pulls` alone can't tell: one that nobody could read yet isn't in it.
+pub fn CardRow.is_merged(row: CardRow) -> bool { row.says == .Some(MERGED) }
 
 /// What it waits for in a few words, once it does: what its agent said, or that it is the user's turn.
 pub fn CardRow.waits_for(row: CardRow) -> str {
@@ -629,19 +630,23 @@ pub const T3_APP: str = "t3"
 /// doesn't answer, or says no. `Unreadable`: Clawban's own file of keys can't be read.
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum ServiceState { Off, Unchecked, Works, NeedsSetup, Refused, Unreadable }
 
-/// `says` is one sentence for the user, never with a key or a part of one. `synced_at` is the end of Linear's last sync.
-@derive(std.Json, Eq) pub struct ServiceRow { pub service: Service, pub state: ServiceState, pub says: str = "", pub synced_at: Option<base.Moment> = .None }
+/// `says` is one sentence for the user, never with a key or a part of one. `synced_at` is the end of Linear's last sync. `is_closed`: T3 Code
+/// is on this Mac and doesn't run.
+@derive(std.Json, Eq) pub struct ServiceRow { pub service: Service, pub state: ServiceState, pub says: str = "", pub synced_at: Option<base.Moment> = .None, pub is_closed: bool = false }
 
 /// One that nobody asked yet counts as connected.
 pub fn ServiceRow.is_connected(row: ServiceRow) -> bool { !(row.state is .Off | .NeedsSetup) }
 /// It is used, and the user has to do something about it.
 pub fn ServiceRow.is_failing(row: ServiceRow) -> bool { row.state is .NeedsSetup | .Refused | .Unreadable }
 
+/// Whether T3 Code answers where agents run in it. `Missed`: it did, and one look got no answer, as when it starts again.
+@derive(std.Json, Copy, Eq) pub enum T3Stand { Unknown, Fine, Missed, Closed }
+
 /// `offers_rex`: Rex is on this Mac and isn't used, and there is no T3 Code to run agents in. `only_rex`: Rex is used, and there is no T3 Code.
 /// `needs_linear`: a board syncs with it, and `sync_failed` is why the last sync of one failed.
 @derive(std.Json, Eq) pub struct Connections {
     pub rows: Vec<ServiceRow> = [], pub offers_rex: bool = false, pub only_rex: bool = false
-    pub needs_linear: bool = false, pub sync_failed: Option<str> = .None
+    pub needs_linear: bool = false, pub sync_failed: Option<str> = .None, pub t3: T3Stand = .Unknown
 }
 
 pub fn Connections.row_of(all: Connections, service: Service) -> Option<ServiceRow> { all.rows.find({ r => r.service == service }) }

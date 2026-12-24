@@ -223,6 +223,13 @@ pub fn sheets<Msg>(w: ui.Scene<Msg>) -> u64 {
     count
 }
 
+/// Where the title of the sheet in front is, whichever that is.
+pub fn sheet_head<Msg>(w: ui.Scene<Msg>) -> Option<ui.Rect> {
+    let front = ui.Id.none()
+    for id in w.slab.v.decl.id { if w.a11y.node(id) is .Some(sem) && sem.role is .Dialog { front = id } }
+    w.rect_of(front.child("head"))
+}
+
 /// A sheet over the window that draws all of its inside itself. Every sheet is made with this or with `sheet`, or `sheets` misses it.
 @inline
 pub fn plain_sheet<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, s: SheetLook, t: Theme, move close: Msg, body: |mut ui.View<Msg>| -> ()) {

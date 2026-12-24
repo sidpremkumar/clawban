@@ -304,7 +304,7 @@ test "one issue comes with the name of its state, the card that syncs with it an
         assert on_boards(data.Workspace { boards: [of_team(2, .Some("hill")), of_team(3, .Some("pond")), of_team(1, .None)] }, one).board_name == wanted
     }
     // A card that was only copied from it doesn't count.
-    let boards: data.Workspace = if with_agent(true)? is .Everything(all) { all.clone() } else { data.Workspace {} }
+    let boards: data.Workspace = with_agent(true)?
     boards.cards[0].value.linear = .None
     boards.cards[0].value.imported_from = .Some(json.keep(found.issue.link.clone()))
     assert on_boards(boards, found).card.is_none()
@@ -419,6 +419,8 @@ test "the list of all pull requests is good for two minutes, keeps what can't be
         // Another repository, and the one there was can't be read.
         o.list(.AllPulls, wants, data.PullsPage { repos: [data.RepoPulls { repo: "acme/shed", pulls: [pull_row(pull_at(9))] }], trouble: .Some("Later.") }, after_ms(1))
         assert o.read(.AllPulls)? is .AllPulls(page) && [r.repo.clone() for r in page.repos] == ["acme/shed", "acme/garden"] && page.trouble == .Some("Later.")
+        o.list(.AllPulls, wants, data.PullsPage { repos: [data.RepoPulls { repo: "Acme/Garden" }], trouble: .Some("Later.") }, after_ms(1))
+        assert o.read(.AllPulls)? is .AllPulls(page) && [r.repo.clone() for r in page.repos] == ["Acme/Garden", "acme/shed"]
         o.list(.AllPulls, wants, data.PullsPage {}, after_ms(2))
         assert o.read(.AllPulls)? is .AllPulls(page) && page == data.PullsPage {}
         // A card that is new to one, and a board that is done.

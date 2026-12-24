@@ -2,9 +2,8 @@
 namespace kit
 
 pub const TOASTS_MOST: u64 = 3
-/// How long a toast stays, and how long its copy button says it copied.
+/// How long a toast stays.
 pub const TOAST_MS: i64 = 5000
-pub const COPIED_MS: i64 = 1500
 
 @derive(Copy, Eq, Show)
 pub enum Mood { Info, Success, Warning, Error }
@@ -59,14 +58,13 @@ priv struct Shown {
     running: Option<u64> = .None
     /// Which action this is, over all of the toast's. A new message under the same key counts as one too.
     run: u64 = 0
-    copied: bool = false
-    copies: u64 = 0
 }
 
 /// The toasts on screen, oldest first.
 pub struct Toasts {
     priv shown: Vec<Shown> = []
     priv last: u64 = 0
+    priv copied: Copied<u64> = Copied.new<u64>()
     priv spoken: Vec<Spoken> = []
 }
 
@@ -101,8 +99,7 @@ pub fn Toasts.show<Msg>(mut ts: Toasts, move toast: Toast, mut cmds: ui.Cmds<Msg
         ts.shown[i].toast = move toast
         ts.shown[i].running = .None
         ts.shown[i].run += 1
-        ts.shown[i].copied = false
-        ts.shown[i].copies += 1
+        if ts.copied.is_on(ts.shown[i].id) { ts.copied = Copied.new<u64>() }
         ts.restart(i, mut cmds, wrap)
         return ts.shown[i].id
     }
@@ -154,13 +151,11 @@ pub fn Toasts.on<Msg>(mut ts: Toasts, what: ToastIn, mut cmds: ui.Cmds<Msg>, wra
             return .Some(.Act { id, run: ts.shown[i].run, name: ts.shown[i].toast.actions[ix].name.clone() })
         }
         .Copy { .. } => {
-            ts.shown[i].copied = true
-            ts.shown[i].copies += 1
-            cmds.after(std.time.millis(COPIED_MS), wrap(.Copied { id, turn: ts.shown[i].copies }))
+            ts.copied.shows(id, mut cmds, { turn => wrap(.Copied { id, turn }) })
             return .Some(.Copy { text: ts.shown[i].toast.to_copy() })
         }
         .Due { turn, .. } => if turn == ts.shown[i].turn { ts.dismiss(id) }
-        .Copied { turn, .. } => if turn == ts.shown[i].copies { ts.shown[i].copied = false }
+        .Copied { turn, .. } => ts.copied.ends(turn)
     }
     .None
 }
@@ -177,7 +172,7 @@ pub fn toasts<Msg>(mut v: ui.View<Msg>, ts: Toasts, t: Theme, send: |ToastIn| ->
                 v.stack_ix(s.id, ui.Box { style: own }) { mut v =>
                     // Holding it under the pointer makes a toast a stop for Tab, so there Escape dismisses it.
                     v.on_key(.Escape, ui.Mods {}, send(.Dismiss { id: s.id }))
-                    raised(mut v, .Fill, RADIUS_LG, t) { mut v => card(mut v, s, t, send) }
+                    raised(mut v, .Fill, RADIUS_LG, t) { mut v => card(mut v, s, ts.copied.is_on(s.id), t, send) }
                 }
                 v.on_input { move e => match e.kind {
                     .Move => if s.over { .Pass } else { .Send(send(.Over { id: s.id, on: true })) }
@@ -189,7 +184,7 @@ pub fn toasts<Msg>(mut v: ui.View<Msg>, ts: Toasts, t: Theme, send: |ToastIn| ->
     }
 }
 
-priv fn card<Msg>(mut v: ui.View<Msg>, s: Shown, t: Theme, send: |ToastIn| -> Msg from {}) {
+priv fn card<Msg>(mut v: ui.View<Msg>, s: Shown, is_copied: bool, t: Theme, send: |ToastIn| -> Msg from {}) {
     let toast = s.toast
     let (icon, ink, edge) = match toast.mood {
         .Info => ("info.circle.fill", t.color(.Blue), t.color(.HairlineStrong))
@@ -215,10 +210,7 @@ priv fn card<Msg>(mut v: ui.View<Msg>, s: Shown, t: Theme, send: |ToastIn| -> Ms
                 for i in 0..toast.actions.len() { if !(toast.actions[i].kind is .Bare) { act(mut v, s, i, t, send(.Act { id: s.id, ix: i })) } }
                 v.space()
                 for i in 0..toast.actions.len() { if toast.actions[i].kind is .Bare { act(mut v, s, i, t, send(.Act { id: s.id, ix: i })) } }
-                if copy {
-                    let done = ButtonLook { tint: if s.copied { .Some(t.shade(.Green)) } else { .None }, tip: if s.copied { "Copied error details" } else { "Copy full error" } }
-                    icon_button(mut v, "copy", "Copy full error", if s.copied { "checkmark" } else { "doc.on.doc" }, done, t, send(.Copy { id: s.id }))
-                }
+                if copy { copy_button(mut v, "Copy full error", is_copied, t, send(.Copy { id: s.id }), "doc.on.doc", "Copy full error", "Copied error details") }
             }
         }
     }

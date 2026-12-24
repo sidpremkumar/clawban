@@ -63,8 +63,7 @@ priv fn draw_bar(mut v: ui.View<In>, s: Inbox, t: kit.Theme) {
         if s.tray_open { v.describe(ui.EXPANDED, "") }
         kit.row_face(mut v, 12.0, 6.0) { mut v =>
             if text == "" { kit.symbol(mut v, "arrow", if s.tray_open { "chevron.down" } else { "chevron.right" }, t.icon(.Micro), ink) } else { kit.symbol(mut v, "icon", if s.agents.is_empty() { "tray" } else { "hand.raised" }, t.icon(.Micro), ink) }
-            v.text("words", if text == "" { says } else { text }, if blocks { t.strong(mut v, .Meta, .Text) } else { t.words(mut v, .Meta, .TextDim) })
-            v.space()
+            kit.one_line(mut v, "words", if text == "" { says } else { text }, if blocks { t.strong(mut v, .Meta, .Text) } else { t.words(mut v, .Meta, .TextDim) })
             if text != "" { kit.symbol(mut v, "arrow", if s.tray_open { "chevron.down" } else { "chevron.up" }, t.icon(.Micro), ink) }
         }
     }
@@ -163,7 +162,7 @@ priv fn draw_agent(mut v: ui.View<In>, s: Inbox, card: data.CardRow, in_tray: bo
 priv fn draw_item(mut v: ui.View<In>, s: Inbox, row: data.InboxRow, in_tray: bool, t: kit.Theme) {
     let (key, item) = (item_key(row), row.item.clone())
     let .Some(ask) = s.ask(key) else { return }
-    let (icon, kind) = match item.kind { .Decision => ("arrow.triangle.branch", "Decision"), .Action => ("hand.raised", "Action"), .Fyi => ("info.circle", "FYI") }
+    let (icon, kind) = (match item.kind { .Decision => "arrow.triangle.branch", .Action => "hand.raised", .Fyi => "info.circle" }, item.kind.name())
     let summary: str = data.without_tag(item.summary)
     let (has_more, is_open) = (has_more(row), s.is_open(row))
     let card: Option<data.CardRow> = if row.card is .Some(id) { s.cards.find { one => one.id == id } } else { .None }

@@ -57,6 +57,29 @@ test "an agent answers a plain question, and what is the user's alone it can't, 
     }
 }
 
+test "what an agent passes on in the user's own words goes to the question whose number is before it, and nothing of it is dropped" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let goes: Vec<(Vec<str>, str, str)> = [
+            ([], "1. Half of it\n\n2. At night\n\nor at noon", "{\"limit\":\"Half of it\",\"when\":[\"At night\\n\\nor at noon\"]}"), (["1. 2 GB"], "2. At night", "{\"limit\":\"2 GB\",\"when\":[\"At night\"]}")
+            (["1. 2 GB", "2. On Wi-Fi"], "2. At night", "{\"limit\":\"2 GB\",\"when\":[\"On Wi-Fi\",\"At night\"]}"), (["1. 2 GB"], "At night", "{\"limit\":\"2 GB\",\"when\":[\"At night\"]}")
+        ]
+        for (picked, text, want) in goes {
+            let it = went(World {}, "", "thread-maps", answer("item-maps-8", picked, .Some(text.clone())))?
+            assert it.failed.is_none() && commands(it)[0].contains("\"answers\":$want")
+        }
+        // T3 takes the answers all at once: with a question left, or two answers where one can be picked, nothing goes.
+        let stays: Vec<(Vec<str>, Option<str>, str)> = [
+            (["1. 2 GB"], .None, "Answer every question first."), (["2. On Wi-Fi"], .Some("2. At night"), "Answer every question first.")
+            (["1. 2 GB", "2. On Wi-Fi"], .Some("1. Half of it"), "Pick only one answer to \"How much space may offline maps use?\"."), (["2. On Wi-Fi"], .Some("1. 2 GB\n\n1. Half of it"), "Pick only one answer to \"How much space may offline maps use?\".")
+        ]
+        for (picked, text, why) in stays {
+            let it = went(World {}, "", "thread-maps", answer("item-maps-8", picked, text))?
+            std.test.assert_eq(why, failure_of(it).why, why.clone())
+            assert it.said.is_empty()
+        }
+    }
+}
+
 test "an answer that doesn't fit is refused and not sent" {
     provide { std.sys.Host, Sqlite, Writer } {
         for (id, what, why) in [

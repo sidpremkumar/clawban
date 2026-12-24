@@ -378,11 +378,9 @@ fn Mac.heed_pulls(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     }
     let place = std.mem.replace(mut a.window.pulls.place, "")
     if place != "" && a.window.shows_pulls() {
-        let asked = ui.Cmds.new<screens.review.PageIn>()
         let is_there: bool = true
-        for page in mut a.window.pulls.page { is_there = page.shows(place, mut asked) }
+        kit.hand_on(mut cmds, { move what => Msg.Pulls { what: .Page { what: move what } } }) { mut asked => for page in mut a.window.pulls.page { is_there = page.shows(place, mut asked) } }
         if !is_there { a.show(kit.Toast { mood: .Info, title: "This pull request doesn't change that file.", key: "place" }, mut cmds) }
-        asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Pulls { what: .Page { what: move what } } })) })
     }
     a.window.heed_beside()
 }

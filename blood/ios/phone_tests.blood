@@ -378,9 +378,127 @@ test "boards without cards or missions say so, and the made-up engine refuses wh
     r.p.wants(.Card(.Delete { card: ios.made_up.card_id(212) }))
     r.settle()
     assert r.p.trouble.starts_with("These boards are made up")
+    // A board that is gone gives way to the first one there is, and says so.
     r.p.on = .Some(ios.made_up.board_id(77))
     r.settle()
-    assert r.p.board is .None && r.p.pages.unread.len() == 1
+    assert r.p.on == .Some(ios.made_up.board_id(0)) && r.says("Add review step to the ship flow") && r.says("That board is gone.")
+    r.p.card = .Some(ios.made_up.card_id(212))
+    r.settle()
+    r.made.boards = []
+    r.made.changed(.Boards)
+    r.settle()
+    assert r.p.on is .None && r.p.card is .None && r.says("No boards yet") && !r.says("doesn't answer") && !r.says("Switch Board")
+    // The same from the captain's chat, whose board was on the screen till then.
+    let r = rig()
+    assert r.says("Canvas links open in the wrong board")
+    r.made.boards = []
+    r.made.changed(.Boards)
+    r.settle()
+    assert r.p.board is .None && r.says("No boards yet") && !r.says("Canvas links open in the wrong board")
+}
+
+/// An engine that nobody can reach.
+layer Nobody: data.Engine {
+    fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } { let _ = ask; fail data.Gone { may_have_acted: false } }
+    fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } { let _ = what; fail data.Gone { may_have_acted: false } }
+    fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } { let _ = (after, wait_ms, engine.len()); fail data.Gone { may_have_acted: false } }
+}
+
+test "without a connection every screen says so, keeps what it had, and asks again by itself" {
+    let r = Rig { p: Phone.new(ui.key(ROOT)), w: ui.Scene.open<In>(16_384, 393.0, 852.0), made: ios.made_up.MadeUp.new() }
+    let _ = r.p.set_room(Room { top: 59.0, bottom: 34.0 })
+    assert provide { Nobody } { r.p.turn(r.now) } && !provide { Nobody } { r.p.turn(r.now) }
+    r.lay()
+    assert r.says("Clawban doesn't answer.") && r.says("Your boards show as soon as it does.") && r.p.next_look() == .Some(r.now.plus(AGAIN))
+    r.settle()
+    assert !r.says("doesn't answer") && r.spot("Message board").is_some() && !r.p.is_away
+    // What was read stays. On each screen it is said once.
+    for n in 0..6u64 {
+        let what: In = match n { 0 => .Go { place: .Captain }, 1 => .Go { place: .Inbox }, 2 => .Go { place: .Board }, 3 => .Open { card: ios.made_up.card_id(208) }, 4 => .Wall { on: true }, _ => .Over { on: true } }
+        let r = rig()
+        r.p.on(move what, mut ui.Cmds.new<In>())
+        r.settle()
+        let before = r.words().len()
+        let _ = provide { Nobody } { r.p.turn(r.now) }
+        r.lay()
+        assert r.words().count({ w => w.contains("Clawban doesn't answer. This is how it was.") }) == 1 && before > 5
+    }
+    // What was read before is there on a page that opens now, and the others say that they weren't. That a card was seen isn't the user's question.
+    for n in 0..3u64 {
+        let what: In = match n { 0 => .Open { card: ios.made_up.card_id(219) }, 1 => .Over { on: true }, _ => .Wall { on: true } }
+        let r = rig()
+        r.p.on(move what, mut ui.Cmds.new<In>())
+        let _ = provide { Nobody } { r.p.turn(r.now) }
+        r.lay()
+        assert r.p.trouble == "" && r.says("Clawban doesn't answer.") && !r.says("Loading canvas") && !r.says("Nothing on the message board yet")
+        assert r.says(match n { 0 => "The card shows as soon as it does.", 1 => "The canvas shows as soon as it does.", _ => "This is how it was." })
+        r.settle()
+        assert !r.says("doesn't answer")
+        if n == 0 { assert r.p.open.is_some() } else if n == 1 { assert r.p.web().len() == 1 }
+    }
+    // Words that nobody got stay in the box, and a board that was never read has a way back to the others.
+    r.p.typed("Hold it")
+    r.p.on(.Send, mut ui.Cmds.new<In>())
+    let _ = provide { Nobody } { r.p.turn(r.now) }
+    r.lay()
+    assert r.p.draft() == "Hold it" && r.says("Clawban didn't answer.")
+    r.p.on(.Pick { board: ios.made_up.board_id(1) }, mut ui.Cmds.new<In>())
+    let _ = provide { Nobody } { r.p.turn(r.now) }
+    r.lay()
+    assert r.says("Your boards show as soon as it does.") && r.spot("Switch Board").is_some()
+    r.settle()
+    assert r.says("Rex Runtime") && !r.p.is_away
+}
+
+test "in the largest text the bar keeps the name on one line, and the box to write in stays on the screen" {
+    for name in ["Clawban", "Donaudampfschifffahrtsgesellschaftskapitänsmütze"] {
+        let r = rig(.Captain, 0, 402.0, 874.0, Room { top: 59.0, bottom: 34.0, text: 3.1 })
+        r.made.boards[0].board.name = name.clone()
+        r.made.touched(0, ios.made_up.card_id(212))
+        r.settle()
+        let (bar, box_) = (r.spot(hands.spoken("Switch board, current board $name")) ?? ui.Rect.zero(), r.w.surface(SLOT_TEXT))
+        assert bar.w > 120.0 && bar.h >= 44.0 && bar.h < 60.0
+        assert box_ is .Some(at) && at.visible && at.rect.h > 60.0 && at.rect.y + at.rect.h <= 874.0 - 34.0
+    }
+}
+
+test "in the largest text a card's bar has room for Back and Approve, and a canvas beside the chat for its name" {
+    let r = rig(.Board, 208, 402.0, 874.0, Room { top: 59.0, bottom: 34.0, text: 3.1 })
+    let (back, approve) = (r.spot("Back") ?? ui.Rect.zero(), r.spot("Approve") ?? ui.Rect.zero())
+    assert back.w > 44.0 && back.h < 60.0 && approve.h < 60.0
+    assert back.x + back.w <= approve.x && approve.x + approve.w <= 402.0
+    let wide: Vec<f32> = [(rig(.Captain, 0, 844.0, 390.0, Room { text, top: 20.0, bottom: 20.0 }).spot("Open the canvas") ?? ui.Rect.zero()).w for text in [1.3f32, 3.1]]
+    assert wide[0] >= 44.0 && wide[0] == wide[1]
+}
+
+test "in the largest text no badge breaks its words, and the parts of a card's face go under each other" {
+    for (place, card, sheet, least) in [(Place.Board, 0u64, true, 3u64), (.Board, 212, false, 2)] {
+        let r = rig(place, card, 402.0, 874.0, Room { top: 59.0, bottom: 34.0, text: 3.1 })
+        if sheet { r.p.on(.Sheet { which: .Some(.Boards) }, mut ui.Cmds.new<In>()) }
+        r.settle()
+        let (ids, seen) = (r.w.slab.v.decl.id.clone(), 0u64)
+        for i in 1..ids.len() {
+            if ids[i] != ids[i - 1].child("badge") { continue }
+            let at = r.w.rect_of(ids[i]) ?? ui.Rect.zero()
+            assert at.h < 2.0 * r.p.t.font(.Micro).effective_pt() && at.x + at.w <= 402.0
+            seen += 1
+        }
+        assert seen >= least
+    }
+}
+
+test "in the largest text an empty chat says so between the missions and what waits, and not over them" {
+    let r = rig(.Captain, 0, 402.0, 874.0, Room { top: 59.0, bottom: 34.0, text: 3.1 })
+    for i in 0..r.made.talks.len() { r.made.talks[i].items = [] }
+    r.p.pages.again(newest(r.p.thread() ?? ios.made_up.thread("none")))
+    r.settle()
+    let at = captain_id(r.p.at)
+    let words = r.w.rect_of(at.child("talk").child("chat").child("body").child("nothing").child("words")) ?? ui.Rect.zero()
+    let (over, under) = (r.w.rect_of(at.child("missions").child("all")) ?? ui.Rect.zero(), r.w.rect_of(tray_id(r.p.at)) ?? ui.Rect.zero())
+    assert r.says("No messages yet") && over.h > 0.0 && words.y >= over.y + over.h && under.y > 0.0 && words.y + words.h <= under.y
+    let _ = r.p.set_room(Room { typing: true, ..r.p.room })
+    r.settle()
+    assert !r.says("No messages yet")
 }
 
 test "a chat that can't be read says why and is tried again at a press, and one that could be read stays" {
@@ -405,6 +523,18 @@ test "a chat that can't be read says why and is tried again at a press, and one 
     r.p.trouble = ""
     r.settle()
     assert r.p.trouble == ""
+}
+
+test "the line over the box says how the captain's run ended, in red when it failed, or how many messages wait" {
+    let r = rig()
+    let page = r.p.page.clone() ?? data.ChatPage { items: [], more: false, requests: [], thread: data.Thread { id: ios.made_up.thread("none"), runtime: .T3, status: .Idle, title: "" } }
+    let later = data.ChatItem { id: "later-1", ..page.items[0].clone() }
+    for (status, says, tone) in [(data.AgentStatus.Failed, "The run failed", kit.Tone.RedText), (.Interrupted, "Interrupted", .TextFaint), (.Running, "The captain is working… · 2 messages waiting", .TextFaint)] {
+        let waiting: Vec<data.ChatItem> = if status is .Running { [later.clone(), data.ChatItem { id: "later-2", ..later.clone() }] } else { [] }
+        assert r.p.take_talk(data.ChatPage { waiting, thread: data.Thread { status, ..page.thread.clone() }, ..page.clone() }, .None)
+        r.lay()
+        assert r.says(says) && r.p.talk.talks[r.p.talk.now].note_tone == tone
+    }
 }
 
 test "a mission opens from its card, and the rail has what the bars have" {

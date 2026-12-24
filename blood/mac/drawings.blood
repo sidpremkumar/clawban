@@ -154,8 +154,7 @@ priv fn Window.drawn(mut w: Window, at: u64, why: str) {
 /// After the engine heard what is on screen.
 fn Window.ask_drawings(mut w: Window) {
     for (slot, read) in std.mem.replace(mut w.drawings.fresh, []) {
-        w.count += 1
-        w.drawings.asked.push((w.count, slot, read.clone()))
-        w.orders.push(.Fresh { n: w.count, read: read.clone() })
+        let n = w.asks_anew(read)
+        w.drawings.asked.push((n, slot, read.clone()))
     }
 }

@@ -1,6 +1,7 @@
 // Runs one scene of one app and reads CPU and memory from outside it. measure.sh calls it:
 //   usage check                 what is compiling now, one a line
 //   usage may                   0: nobody is at the Mac and a window may open. 1: not now, and one line says why
+//   usage locked                0: the screen is locked. 1: it isn't, or macOS doesn't say
 //   usage touched PID           waits. 0: someone touched the Mac, or another reason not to run came up. 1: process PID ended before that
 //   usage end PID               the same, and it ends PID and all that PID started, children first. Says "watching" once it runs
 // 2 is a failure, or a call that isn't one of these.
@@ -141,6 +142,7 @@ func waitToStop(_ pid: pid_t = getpid()) -> String? {
     }
     return nil
 }
+if a.count == 2, a[1] == "locked" { exit(isSo("locked", (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool == true) ? 0 : 1) }
 if a.count == 2, a[1] == "may" {
     let why = mayNot()
     if let why { print(why) }

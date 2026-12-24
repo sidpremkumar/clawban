@@ -21,9 +21,19 @@ struct Records { newest: Map<str, Written> }
 
 priv fn Records.add(mut r: Records, key: [u8], at: u64, value: Option<Vec<u8>>) {
     let .Some(name) = key_of(key) else { return }
-    if r.newest.lookup(name) is .Some(before) { if before.at > at { return } }
-    r.newest.insert(name, Written { at, value: value.clone() })
+    r.put(name, Written { at, value: if value.is_some() && !is_of_themes(name) { .Some([]) } else { value.clone() } })
 }
+
+priv fn Records.put(mut r: Records, name: str, one: Written) {
+    if r.newest.get_view(name) is .Some(before) && before.at > one.at { return }
+    r.newest.insert(name.clone(), one.clone())
+}
+
+/// Adds what was read of another file.
+fn Records.join(mut r: Records, other: Records) { for name in other.newest.keys_view() { if other.newest.get_view(name) is .Some(one) { r.put(name, one) } } }
+
+/// Of all else that the app keeps there only the names are remembered. They say which database it uses.
+priv fn is_of_themes(name: str) -> bool { name.contains("\0t3code:theme") || name.contains("\0t3code:default-theme") }
 
 /// The next `count` bytes from `at` on, which moves behind them. `.None` when there are fewer.
 priv fn take(b: [u8], mut at: u64, count: u64) -> Option<Vec<u8>> {

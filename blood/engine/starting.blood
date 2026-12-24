@@ -13,6 +13,8 @@ pub shareable service Passes {
     fn end_on(board: base.Id<base.of.Board>);
     /// `text` without any secret there is now: `keys.Redactor.clean`.
     fn clean(text: str) -> str;
+    /// What knows every secret there is now, for a text of several parts that are cut.
+    fn redactor() -> keys.Redactor;
 }
 
 pub layer InTokens(tokens: Shared<std.sync.Mutex<Tokens>>, redactor: Shared<std.sync.Mutex<keys.Redactor>>): Passes needs { std.sys.Fs, std.sys.Random, std.sys.Clock, outside.Hashes, files.Notes } {
@@ -23,6 +25,7 @@ pub layer InTokens(tokens: Shared<std.sync.Mutex<Tokens>>, redactor: Shared<std.
     fn revoke(agent: base.TextId<base.of.Agent>) { Shared.with_mutex(tokens) { mut t => Shared.with_mutex(redactor) { mut r => t.revoke([agent.clone()], mut r) } } }
     fn end_on(board: base.Id<base.of.Board>) { Shared.with_mutex(tokens) { mut t => Shared.with_mutex(redactor) { mut r => t.end_on(board, mut r) } } }
     fn clean(text: str) -> str { Shared.with_mutex(redactor) { mut r => r.clean(text) } }
+    fn redactor() -> keys.Redactor { Shared.with_mutex(redactor) { mut r => r.clone() } }
 }
 
 bundle Starts = { outside.Agents, outside.Repos, Passes }
@@ -120,9 +123,9 @@ fn took(what: data.Command, now: data.Coordinator) -> Result<(), outside.Failed>
 fn seat_one(command: data.Command, board: base.Id<base.of.Board>, seat: data.Seat) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
     let came: Result<Option<data.Coordinator>, outside.Failed> = fill(command, board, seat)?
     let trouble: Option<str> = if came is .Err(why) { .Some(safely(why)) } else { .None }
-    if came is .Err(fault) && trouble is .Some(why) && seat is .MissionMate(mission) && boards_now()? is .Some(boards) {
+    if came is .Err(fault) && trouble is .Some(why) && seat is .MissionMate(mission) && data.of_boards({ boards => seated(boards, board, seat).0.is_none() })? is .Some(is_empty) {
         // While the one before still sits there, the mission needs nobody.
-        if seated(boards, board, seat).0.is_none() { tell(.MateFailed { mission, why: why.clone() })? } else if fault.fault != .DryRun { Chairs.left(why) }
+        if is_empty { tell(.MateFailed { mission, why: why.clone() })? } else if fault.fault != .DryRun { Chairs.left(why) }
     }
     Chairs.ended(board, seat, trouble)
     match came { .Ok(.Some(old)) => leave_after(old.thread_id, old.rex), .Ok(.None) => .Ok(()), .Err(why) => .Err(why) }
@@ -143,7 +146,7 @@ priv fn fill(command: data.Command, board: base.Id<base.of.Board>, seat: data.Se
     let thread: Option<base.TextId<base.of.Thread>> = if was is .Some(old) { .Some(old.thread_id.clone()) } else { .None }
     if sit_down(board, seat, thread, now, handoff)? is .Err(why) { return .Err(why) }
     // A minion that came or left while the captain started isn't in what the captain was told, so it is told all of it again.
-    if seat == .Captain && boards_now()? is .Some(boards) && seated(boards, board, .Minion).0.is_some() != has_minion { tell(.Instructed { board, seat, thread: now.thread_id, version: 0 })? }
+    if seat == .Captain && data.of_boards({ boards => seated(boards, board, .Minion).0.is_some() })? is .Some(has_now) && has_now != has_minion { tell(.Instructed { board, seat, thread: now.thread_id, version: 0 })? }
     // A thread in T3 Code that broke or was put aside stays for the user to read.
     .Ok(if was is .Some(old) && (handoff.is_some() || old.rex.is_some()) { was } else { .None })
 }

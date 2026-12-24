@@ -48,8 +48,9 @@ pub struct Owner {
     chats: Vec<(base.Id<base.of.Board>, str)> = []
     /// What is on its way to Linear: a board and a card for each push without an answer.
     pushes: Vec<(base.Id<base.of.Board>, base.Id<base.of.Card>)> = []
-    /// How the services stood when somebody asked them last, and which secrets there are. In memory only.
-    stood: Vec<data.ServiceRow> = [], ready: Map<str, bool> = Map.new(), only_rex: bool = false, grafana_for: str = "", hooks: Vec<data.HookRow> = [], tools: Vec<data.ToolsRow> = [], needs: Vec<data.NeedRow> = []
+    /// How the services stood when somebody asked them last, and which secrets there are. In memory only. `t3` is how T3 Code itself stands,
+    /// whoever needs it, and `t3_told` what the last look said of it.
+    stood: Vec<data.ServiceRow> = [], ready: Map<str, bool> = Map.new(), only_rex: bool = false, t3: data.T3Stand = .Unknown, t3_told: data.T3Stand = .Unknown, grafana_for: str = "", hooks: Vec<data.HookRow> = [], tools: Vec<data.ToolsRow> = [], needs: Vec<data.NeedRow> = []
     /// The path of the MCP bridge in this app, from whoever starts the engine.
     pub bridge: str = ""
     /// What came back of it. In memory only.
@@ -395,7 +396,10 @@ priv fn without_secrets(command: data.Command, redactor: keys.Redactor) -> data.
 
 /// A rule may have cut a secret short, which nobody knows for one any more: so a long word that is cut goes too.
 priv fn hidden_in(words: str, redactor: keys.Redactor) -> str {
-    let parts: Vec<str> = redactor.clean(words).split("…")
+    let clean: str = redactor.clean(words)
+    if !clean.contains("…") { return clean }
+    // As it is read, or what nobody sees would end the word too early.
+    let parts: Vec<str> = base.seen(clean).split("…")
     for i in 1..parts.len() {
         let b: [u8] = parts[i - 1]
         let from: u64 = b.len()
@@ -601,7 +605,6 @@ fn Owner.troubles(o: Owner, of: Option<base.Id<base.of.Board>> = .None) -> Vec<d
 /// A page from memory.
 pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails { data.Refused } {
     match what {
-        .Everything => return .Everything(o.boards.value.clone())
         .Boards => if o.sidebar_at == o.revision && o.sidebar is .Some(page) { return page.clone() }
         .Pushes { board } => return .Pushes(o.pushing(board))
         .Looking => return o.looking.clone()

@@ -32,7 +32,8 @@ uint64_t shell_shot_next(double *is, size_t count) {
 // How many answers it waits for, how high it is, and where the part is, if one was asked for. `scrollHeight` is never less than the
 // view's own height, so of a page that is no higher the end of its body counts. What moves is put where it ends, as nothing moves in a
 // page that nobody sees: something that fades in would be missing. What moves for ever stays where it begins.
-static NSString *const MEASURE = @"for (const one of document.getAnimations()) try { one.finish(); } catch (_) {}"
+static NSString *const MEASURE = @"part => {"
+    "for (const one of document.getAnimations()) try { one.finish(); } catch (_) {}"
     "const root = document.documentElement, body = document.body;"
     "const height = root.scrollHeight > innerHeight || !body ? root.scrollHeight : body.getBoundingClientRect().bottom + scrollY;"
     "const all = [window.__clawbanBusy ? window.__clawbanBusy() : 0, Math.ceil(height)];"
@@ -40,7 +41,7 @@ static NSString *const MEASURE = @"for (const one of document.getAnimations()) t
     "  const r = document.querySelector(part).getBoundingClientRect();"
     "  all.push(r.left + scrollX, r.top + scrollY, r.width, r.height);"
     "} catch (_) {}"
-    "return all;";
+    "return all; }";
 
 static WKWebView *view_of(uint32_t slot) { return (WKWebView *)shell_page_view(SHELL_APART, slot); }
 
@@ -62,13 +63,11 @@ void shell_shot_measure(uint32_t slot, const uint8_t *part, size_t len, double s
     __weak WKWebView *page = view_of(slot);
     NSString *of = [[NSString alloc] initWithBytes:part length:len encoding:NSUTF8StringEncoding] ?: @"";
     after(seconds, ^{
-        [page callAsyncJavaScript:MEASURE arguments:@{ @"part": of } inFrame:nil inContentWorld:WKContentWorld.pageWorld
-            completionHandler:^(id all, NSError *error) {
-                (void)error;
-                bool fits = [all isKindOfClass:NSArray.class] && [all count] <= 6;
-                if (fits) for (id one in all) fits &= [one isKindOfClass:NSNumber.class] && isfinite([one doubleValue]);
-                tell(page, slot, MEASURED, fits ? all : @[]);
-            }];
+        shell_page_run(page, WKContentWorld.pageWorld, MEASURE, @[of], ^(id all) {
+            bool fits = [all isKindOfClass:NSArray.class] && [all count] <= 6;
+            if (fits) for (id one in all) fits &= [one isKindOfClass:NSNumber.class] && isfinite([one doubleValue]);
+            tell(page, slot, MEASURED, fits ? all : @[]);
+        });
     });
 }
 

@@ -41,7 +41,7 @@ test "only the app speaks for the user, and only the MCP server for agents" {
     let placed: Command = .Canvas(.Draw { board: board(), canvas: canvas(), path: .Some("/w/a.png"), width: 800, scale: 2, pull: .None, into: ["/w"] })
     let cases: Vec<(Call, bool, bool)> = [
         (asks(.User, draw), true, false), (asks(.Agent, draw), false, true), (asks(.User, placed), false, false), (asks(.Agent, placed), false, false),
-        (.Hello { build: "1" }, true, true), (.Read(.Boards), true, true), (.Read(.Everything), false, false), (.Read(.Pushes { board: board() }), false, false), (.Read(.Looking), false, true), (.Read(.Cards { board: board() }), false, true),
+        (.Hello { build: "1" }, true, true), (.Read(.Boards), true, true), (.Read(.Pushes { board: board() }), false, false), (.Read(.Looking), false, true), (.Read(.Cards { board: board() }), false, true),
         (.Quit, true, false), (.Granted { number: 1, granted: true, why: "" }, true, false),
         (.Read(.Who { token: .Some("a"), block: .None, thread: .None }), false, true), (.Denied(Denial { by: .Agent, reason: "r", tool: "t" }), false, true),
         (asks(.User, approve), true, false), (asks(.Agent, approve), false, false),
@@ -113,7 +113,7 @@ test "the MCP server reads only what is named for it, and the app all of the res
 test "an agent gets only what a tool does" {
     let open: Vec<Command> = [
         new_board(.Rex(.Some(rex(false, false)))), due_today(.Name("Garden")),
-        board_edit(.PrLabels(["a"])), .Board(.Delete { board: board() }),
+        board_edit(.PrLabels(["a"])), board_edit(.Still { t3: .None, models: .None }), .Board(.Delete { board: board() }),
         new_card(.Notes("n")), .Card(.Move { card: card(), column: column(), before: .None }),
         .Card(.Together([.Edit { card: card(), edits: [.Notes("n")] }, .Move { card: card(), column: column(), before: .None }])),
         .Board(.CreateForProject { project: NewProject { name: "Beds" }, name: "Garden", columns: [], edits: [.Name("n")] }),
@@ -162,7 +162,7 @@ test "an agent gets only what a tool does" {
         .Board(.MoveSection { section: section(), before: .None }),
         .Board(.DeleteSection { section: section() }),
         new_board(.Linear(.None)),
-        new_board(.Rex(.None)),
+        new_board(.Rex(.None)), new_board(.Still { t3: .None, models: .None }),
         new_board(.Rex(.Some(rex(true, false)))),
         new_board(.Rex(.Some(rex(false, true)))),
         board_edit(.Symbol("leaf")),
@@ -225,6 +225,7 @@ test "an agent gets only what a tool does" {
         .App(.EndSignIn),
         .App(.Recheck {}),
         .App(.SaveAgain),
+        .App(.T3 { opens: true }),
         .App(.ConnectT3),
         .App(.ConfirmGrafana { address: "https://grafana.example" }),
         .App(.AddRepo { folder: "/w/atlas" }),
@@ -291,7 +292,7 @@ test "what is done outside before the answer takes long, and nothing else" {
         .Agent(.Unsend { thread: thread(), message: "m" }), .Agent(.Push { thread: thread(), message: "m", deliver: .Steer }), .Agent(.Answer { thread: thread(), request: "r", picked: [], text: .None }), .Agent(.Stop { thread: thread() })
         .Agent(.Show { thread: thread() }), .Agent(.LookAgain { thread: thread() }), .Agent(.SetModel { thread: thread(), model: T3Model { model: "m", provider: "p" } }), .Agent(.Rename { thread: thread(), title: .None }), .Agent(.Settle { card: card(), settled: true, remove_worktree: false }), .Agent(.Detach { card: card() })
         .Agent(.Send { thread: thread(), text: "t", deliver: .Steer }), .App(.Tools { cli: .Claude, on: true }), .App(.RexHook { cli: .Claude, on: true }), .App(.Clove { folder: "/w", on: true })
-        .App(.ConnectT3), .App(.ConfirmGrafana { address: "a" }), .App(.AddRepo { folder: "/w" })
+        .App(.T3 { opens: false }), .App(.ConnectT3), .App(.ConfirmGrafana { address: "a" }), .App(.AddRepo { folder: "/w" })
         .Board(.Sweep { board: board(), picks: [] }), new_board(web), board_edit(web), .Board(.CreateForProject { project: NewProject { name: "Garden" }, name: "Garden", columns: [], edits: [] })
         .Board(.Edit { board: board(), edits: [mac.clone(), web.clone()] }), act(.Comment { text: "t" }), act(.Resolve { thread: "t", resolved: true }), act(.Labels { add: ["a"], remove: [] })
         act(.Merge { head: "h", method: .Squash, as_admin: false }), act(.Run { action: "a" })

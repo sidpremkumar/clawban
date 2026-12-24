@@ -24,7 +24,7 @@ fn flags_of(path: str) -> u32 needs { Attributes } {
 }
 
 pub layer FileNotes: files.Notes needs { Attributes, outside.Hashes } {
-    fn hash(bytes: [u8]) -> Vec<u8> { outside.Hashes.sha256(bytes.to_vec()) }
+    fn hash(bytes: [u8]) -> Vec<u8> { outside.Hashes.sha256(bytes) }
     fn put(fd: std.os.Fd, hash: [u8]) -> bool { Attributes.set(fd.borrow().raw_fd(), NOTE, hash, hash.len(), 0, 0) == 0 }
     fn read(fd: std.os.Fd) -> Vec<u8> {
         let out: Vec<u8> = Vec.from_fn(32, { _ => 0 })

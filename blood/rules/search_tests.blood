@@ -110,6 +110,10 @@ test "a board lists its cards' pull requests once, and a review board what was f
         found_pull("acme/gone", 6, .None), found_pull("Acme/Aaa", 7, .None), found_pull("zeta/first", 8, .None)
     ]
     assert pulls_of(w, HOUSE, found) == "zeta/first#8P8,Acme/Aaa#7P7,acme/api#4P4,acme/api#3P3,acme/api#2P2,acme/api#1P1"
+    // Somebody may have typed them with other capitals.
+    w.boards[1].value.review = .Some(json.keep(data.ReviewConfig { repo_order: ["Zeta/First"], hidden_repos: ["ACME/gone"], hidden: [json.keep(data.ReviewPr { number: 5, repo: "Acme/API" })] }))
+    assert pulls_of(w, HOUSE, found) == "zeta/first#8P8,Acme/Aaa#7P7,acme/api#4P4,acme/api#3P3,acme/api#2P2,acme/api#1P1"
+    w.boards[1].value.review = .Some(json.keep(config.clone()))
     // What changed last is first, and what the user reviewed is last.
     let dated: Vec<data.Pull> = [data.Pull { reviewed: number == 2, updated_at: .Some(NOW.plus(base.Span.minutes(number.to_i64()))), ..found_pull("acme/api", number, .None) } for number in [1u64, 2, 3]]
     dated.push(data.Pull { draft: true, ..found_pull("acme/api", 4, .None) })

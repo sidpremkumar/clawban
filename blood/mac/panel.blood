@@ -138,14 +138,14 @@ fn Window.heed_panel(mut w: Window) -> str {
                 w.cards.find = .Some(card)
             }
             .OpenChat(thread) => w.show_thread(thread)
-            .OpenApp(runtime) => w.brings_up(if runtime is .Rex { .Rex } else { .T3 })
+            .OpenApp(runtime) => if runtime is .Rex { w.brings_rex() } else { w.brings_t3() }
         }
     }
     later
 }
 
-/// Brings the app itself to the front, or says that it isn't there. Only for a press of the user's.
-fn Window.brings_up(mut w: Window, app: shell.AgentApp) { w.chats.asks.push(.OpenIn { app, page: "", opened: .AppCame { app, is: true }, missing: .AppCame { app, is: false } }) }
+/// Brings Rex's app to the front, or says that it isn't there. Only for a press of the user's.
+fn Window.brings_rex(mut w: Window) { w.chats.asks.push(.OpenIn { app: .Rex, page: "", opened: .RexCame { is: true }, missing: .RexCame { is: false } }) }
 
 /// What the file has of the board besides, stays there.
 fn Window.keep_panel(mut w: Window) {

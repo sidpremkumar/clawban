@@ -42,11 +42,6 @@ pub fn draw_pull(mut v: ui.View<PageIn>, key: str, s: PullScreen, t: kit.Theme) 
     }
 }
 
-/// Copies a link, and shows for a moment that it did.
-fn draw_copy<Msg: std.Clone>(mut v: ui.View<Msg>, name: str, is_done: bool, t: kit.Theme, does: Msg) {
-    kit.icon_button(mut v, "copy", name, if is_done { "checkmark" } else { "link" }, kit.ButtonLook { tint: if is_done { .Some(t.shade(.Green)) } else { .None }, tip: if is_done { "Copied the link" } else { "" } }, t, does.clone())
-}
-
 priv fn draw_github(mut v: ui.View<PageIn>, s: PullScreen, t: kit.Theme) {
     if on_github(s.url) is .Some(wish) { kit.button(mut v, "github", "Open on GitHub", kit.ButtonLook { icon: "arrow.up.right.square" }, t, .Do(wish)) }
 }
@@ -60,7 +55,7 @@ priv fn draw_head(mut v: ui.View<PageIn>, s: PullScreen, page: data.PullPage, t:
             v.text_box("words", screens.pulls.title_of(p), .Fill, .Hug, t.words(mut v, .Title, .Text))
             v.text("number", "#${p.number}", t.words(mut v, .Mono, .TextFaint))
             kit.icon_button(mut v, "again", "Read it again", "arrow.clockwise", kit.ButtonLook { busy: s.is_reading }, t, .Again)
-            draw_copy(mut v, "Copy the link", s.copied.is_on(p.url), t, PageIn.CopyLink)
+            kit.copy_button(mut v, "Copy the link", s.copied.is_on(p.url), t, PageIn.CopyLink)
             draw_github(mut v, s, t)
         }
         v.row("about", ui.Box { align: .Center, gap: 8.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
@@ -192,19 +187,16 @@ fn draw_card(mut v: ui.View<PageIn>, key: str, s: PullScreen, at: u64, top: f32,
         let named = s.said_named(at)
         v.on_input { move e => mentions(e, named) }
         if one.text == "" { if at == 0 { v.text("none", "No description provided.", t.words(mut v, .Body, .TextFaint)) }; return }
-        one.laid.draw(kit.text.Paint { bands: [], top, bottom }, t, if at < s.talked { talk } else { beside }, mut v, { act => match act { .Open { link } => PageIn.Link { at, link }, .CopyCode { pane } => .Code { at, pane } } }, { move e => hears(one.laid, at, s.tab is .Files, named, e) })
+        one.laid.draw(kit.text.Paint { bands: [], top, bottom }, t, if at < s.talked { talk } else { beside }, mut v, { act => match act { .Open { link } => PageIn.Link { at, link }, .CopyCode { pane } => .Code { at, pane } } }, { move e => hears(one.laid, at, named, e) })
     }
 }
 
-/// A press on a link opens it. A wheel that moves code sideways moves it, and else the page.
-fn hears(l: kit.text.Laid, at: u64, in_files: bool, named: str, e: ui.InputEvent) -> ui.Reply<PageIn> {
+/// A press on a link opens it. A wheel that moves code sideways moves it, and else the list takes it.
+fn hears(l: kit.text.Laid, at: u64, named: str, e: ui.InputEvent) -> ui.Reply<PageIn> {
     if e.mods.cmd && e.kind is .Down { .. } { return mentions(e, named) }
     match e.kind {
         .Down { button: .Left, .. } => { let link = l.link_under(e.x, e.y); if link > 0 { .Send(.Link { at, link }) } else { .Pass } }
-        .Wheel { dx, dy, precise } => if dx.abs() > dy.abs() { .Send(.Slide { at, x: e.x, y: e.y, by: dx }) } else {
-            let what: kit.ScrollIn = .Wheel { by: dy, t_ns: e.time_ns, precise }
-            .Send(if in_files { PageIn.Diffs { what } } else { .Scroll { what } })
-        }
+        .Wheel { dx, dy, .. } => if dx.abs() > dy.abs() { .Send(.Slide { at, x: e.x, y: e.y, by: dx }) } else { .Pass }
         _ => .Pass
     }
 }

@@ -4,7 +4,7 @@ namespace outside
 /// It can't fail, and changes nothing outside, so a dry run needs no gate for it.
 pub shareable service Hashes {
     /// The 32 bytes. Whoever needs text writes them as hex or base64url.
-    fn sha256(bytes: Vec<u8>) -> Vec<u8>;
+    fn sha256(bytes: [u8]) -> Vec<u8>;
 }
 
 /// Apple's own. Only an entry provides it, beside `AppleHashes`.
@@ -21,9 +21,9 @@ pub fn server_proof(token: str, asked: str, port: u16) -> str needs { Hashes } {
 
 /// The real one, for the engine and for tests: it needs no fake.
 pub layer AppleHashes: Hashes needs { CommonCrypto } {
-    fn sha256(bytes: Vec<u8>) -> Vec<u8> {
+    fn sha256(bytes: [u8]) -> Vec<u8> {
         let out: Vec<u8> = Vec.from_fn(32, { _ => 0 })
-        hashed(bytes[..], mut out[..])
+        hashed(bytes, mut out[..])
         out
     }
 }
