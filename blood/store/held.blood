@@ -54,6 +54,11 @@ pub fn NotHeld.refusal(e: NotHeld, place: Place) -> data.Refused {
 /// Says that there were boards. It lies beside the folder, since the folder itself can go.
 priv fn sign(place: Place) -> str { "${place.path()}.had-boards" }
 
+/// The name a file has once it is here. iCloud keeps `.boards.json.icloud` in the place of a `boards.json` that isn't on this Mac.
+pub fn name_here(name: str) -> str {
+    if name.len() > 8 && name.starts_with(".") && name.ends_with(".icloud") { name[1..name.len() - 7].clone() } else { name.clone() }
+}
+
 /// What the names in the folder say, without writing anything. `.None` is a `workspace.json` to read.
 fn look(place: Place) -> Option<data.Opened> needs { std.sys.Fs } {
     try {
@@ -61,17 +66,19 @@ fn look(place: Place) -> Option<data.Opened> needs { std.sys.Fs } {
         let had_boards = std.sys.Fs.exists(sign(place))?
         let is_likely = false
         let is_swift = false
+        let is_away = false
         if std.sys.Fs.exists(place.path())? {
             for entry in std.sys.Fs.list(place.path())? {
-                let name = entry.name
-                if name == BOARDS { return .None }
+                if entry.name == BOARDS { return .None }
+                let name = name_here(entry.name)
+                is_away = is_away || name == BOARDS
                 had_boards = had_boards || name.starts_with("workspace.")
                 is_swift = is_swift || name == "store.json"
                 is_likely = is_likely || name == "settings.json" || name.starts_with("swift-backup-") || name == "canvases" && has_any(place, entry)?
             }
         }
         // The Swift app has canvases too, and its file stays for good beside newer boards.
-        if had_boards { .Some(.Missing) } else if is_swift { .Some(.OldSwift) } else if is_likely { .Some(.Missing) } else { .Some(.New) }
+        if is_away { .Some(.Unreadable { why: "iCloud hasn't brought $BOARDS to this Mac yet" }) } else if had_boards { .Some(.Missing) } else if is_swift { .Some(.OldSwift) } else if is_likely { .Some(.Missing) } else { .Some(.New) }
     } catch { e => .Some(.Unreadable { why: said(e.kind) }) }
 }
 

@@ -77,9 +77,13 @@ priv fn lane_of(command: data.Command) -> str {
         }
         .Crew(what) => match what {
             .NotifyUser { .. } | .FromBefore(_) => NOTICES
-            .Start { board, .. } | .Replace { board, .. } | .Settle { board, .. } | .Seat { board, .. } | .Tell { board, .. } | .SendAgain { board } | .SendInbox { board } | .AskForCanvas { board } | .Post { board, .. } => board.text()
+            .Start { board, .. } | .Replace { board, .. } | .Review { board, .. } | .Reviewing { board, .. } | .Settle { board, .. } | .Seat { board, .. } | .Tell { board, .. } | .SendAgain { board } | .SendInbox { board } | .AskForCanvas { board } | .Post { board, .. } => board.text()
         }
-        .Pull(what) => match what { .Act { pull, .. } | .Watch { pull, .. } | .Unwatch { pull, .. } => data.pull_key(pull) }
+        .Pull(what) => match what {
+            // It can take minutes, and nothing else that the user does there waits for it.
+            .Act { pull, act: .Run { action } } => "own $action ${data.pull_key(pull)}"
+            .Act { pull, .. } | .Watch { pull, .. } | .Unwatch { pull, .. } => data.pull_key(pull)
+        }
         .Card(_) => "linear"
         // One at a time, on whichever board.
         .Board(what) => if what is .Sweep { .. } { "sweep" } else { "projects" }
@@ -96,7 +100,7 @@ priv fn lane_of(command: data.Command) -> str {
             .RexHook { cli, .. } => "hook ${std.json.encode<data.RexCli>(cli)}"
             .Tools { cli, .. } => "tools ${std.json.encode<data.RexCli>(cli)}"
             .Clove { folder, .. } => "clove $folder"
-            .Look { .. } | .Open { .. } => "window"
+            .Look { .. } | .Open { .. } | .Reread { .. } => "window"
         }
         .Mission(_) | .Inbox(_) | .Noticed(_) => "boards"
     }

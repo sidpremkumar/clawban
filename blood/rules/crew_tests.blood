@@ -252,6 +252,66 @@ test "whoever hears of new instructions is noted to know them, but nobody who ca
     }
 }
 
+priv const PEAR: str = "https://github.com/acme/garden/pull/7"
+/// Garden is a review board with a project, and has one buddy.
+priv fn reviewed() -> data.Workspace {
+    let w: data.Workspace = staffed(false, false)
+    let owl: data.ReviewBuddy = data.ReviewBuddy { created_at: NOW, emoji: "🦉", id: n<base.of.Buddy>(5), name: "Owl", thread: json.keep(data.Coordinator { started_at: NOW, thread_id: base.TextId<base.of.Thread> { text: "owl" } }) }
+    w.boards[0].value.review = .Some(json.keep(data.ReviewConfig { buddies: [json.keep(owl)] }))
+    w
+}
+priv fn threaded(text: str) -> base.TextId<base.of.Thread> { base.TextId<base.of.Thread> { text: text.clone() } }
+priv fn talks_as(thread: str) -> data.Coordinator { data.Coordinator { started_at: NOW, thread_id: threaded(thread) } }
+priv fn reviewing(mut w: data.Workspace, edit: data.ReviewEdit) needs { std.test.Asserts } { std.test.assert_eq("refused", board_does(mut w, .Review { board: n<base.of.Board>(GARDEN), edit: edit.clone() }), "") }
+priv fn config(w: data.Workspace) -> data.ReviewConfig { if w.boards[0].value.review is .Some(one) { one.value.clone() } else { data.ReviewConfig {} } }
+
+test "a review chat needs a review board with a project, a pull request or a buddy, and a question" {
+    let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    let seven: data.ReviewChat = .Pull { pull: PEAR.clone(), title: "Mend" }
+    let cases: Vec<(data.ReviewChat, str, str)> = [
+        (seven.clone(), "Go.", ""), (.Buddy(n<base.of.Buddy>(5)), "Go.", ""), (.NewBuddy { emoji: "🌱", name: "Moss" }, "Go.", ""), (seven.clone(), "  ", "Write a question first.")
+        (.Pull { pull: "https://example.com/acme/garden/pull/7", title: "" }, "Go.", "That isn't a pull request on GitHub."), (.Buddy(n<base.of.Buddy>(6)), "Go.", "This buddy isn't on the board any more.")
+        (.NewBuddy { emoji: " ", name: "Moss" }, "Go.", "A buddy needs an emoji and a short name."), (.NewBuddy { emoji: "🌱", name: "" }, "Go.", "A buddy needs an emoji and a short name.")
+    ]
+    for (with, text, why) in cases {
+        let w: data.Workspace = reviewed()
+        let (said, next) = crew_does(mut w, .Review { board, with: with.clone(), text: text.clone() }, .User)
+        std.test.assert_eq("why", said, why)
+        assert next == (if why.is_empty() { [data.Command.Crew(.Review { board, with: with.clone(), text: text.clone() })] } else { [] })
+    }
+    let bare: data.Workspace = reviewed()
+    bare.boards[0].value.t3 = .None
+    assert crew_does(mut bare, .Review { board, with: seven.clone(), text: "Go." }, .User).0 == "Link a T3 Code project in Board Settings first."
+    bare.boards[0].value.review = .None
+    assert crew_does(mut bare, .Review { board, with: seven.clone(), text: "Go." }, .User).0 == NO_REVIEW
+}
+
+test "a chat that came is refused when another took its place, and forgetting one deletes nothing else" {
+    let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    let owl: base.Id<base.of.Buddy> = n<base.of.Buddy>(5)
+    let w: data.Workspace = reviewed()
+    let with: data.ReviewChat = .Pull { pull: PEAR.clone(), title: "Mend" }
+    assert crew_does(mut w, .Reviewing { board, with: with.clone(), was: .None, now: talks_as("one") }, .Clawban).0 == ""
+    assert crew_does(mut w, .Reviewing { board, with: with.clone(), was: .None, now: talks_as("two") }, .Clawban).0 == "That chat has another thread by now."
+    assert config(w).threads.lookup("acme/garden#7") is .Some(kept) && kept.value.thread_id == threaded("one")
+    assert crew_does(mut w, .Reviewing { board, with: with.clone(), was: .Some(threaded("one")), now: talks_as("three") }, .Clawban).0 == "" && config(w).threads.lookup("acme/garden#7") is .Some(kept) && kept.value.thread_id == threaded("three")
+    for _ in 0..2u64 { reviewing(mut w, .BroughtIn { buddy: owl, pull: "$PEAR/files" }) }
+    assert config(w).buddies[0].value.prs == ["acme/garden#7"]
+    reviewing(mut w, .ChatHidden(true))
+    reviewing(mut w, .ActiveBuddy(.Some(owl)))
+    assert config(w).active_buddy == .Some(owl) && config(w).chat_hidden.is_none()
+    // One that is only retired is still there, and comes back.
+    reviewing(mut w, .Retire { buddy: owl, on: true })
+    assert config(w).active_buddy.is_none() && config(w).buddies[0].value.retired_at.is_some()
+    reviewing(mut w, .Retire { buddy: owl, on: false })
+    assert config(w).buddies[0].value.retired_at.is_none()
+    reviewing(mut w, .ActiveBuddy(.Some(owl)))
+    reviewing(mut w, .DropChat { pull: PEAR.clone() })
+    assert config(w).threads.is_empty() && config(w).buddies.len() == 1
+    reviewing(mut w, .RemoveBuddy(owl))
+    assert config(w).buddies.is_empty() && config(w).active_buddy.is_none()
+}
+
 test "only the user asks the captain for the board's canvas, in Clawban's own words, and once while that is on its way" {
     let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
     let ask: data.CrewCommand = .AskForCanvas { board }

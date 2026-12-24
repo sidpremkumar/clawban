@@ -6,12 +6,12 @@ priv const PAD: f32 = 12.0
 priv const NOTHING: str = "Nothing on the message board yet. Each mission's mate posts here when the board's captain should know something, and the board's captain writes back to them here."
 
 /// How wide a line of the page may be, 0 before the first layout.
-priv fn Inbox.crew_room(s: Inbox) -> f32 { std.num.max(std.num.min(s.wide - 2.0 * PAD, WIDE), 0.0) }
+fn Inbox.crew_room(s: Inbox) -> f32 { std.num.max(std.num.min(s.wide - 2.0 * PAD, WIDE), 0.0) }
 
 fn draw_crew(mut v: ui.View<In>, s: Inbox, t: kit.Theme) {
     kit.scroll(mut v, "messages", "Message board", s.crew.scroll, kit.ScrollLook { bars: s.bars }, t, { what => In.Crew { what: .List { what } } }) { mut v, i =>
         let one = s.crew.at_line(i)
-        let key = if one is .Some(it) { "message-${it.id.text()}" } else { "head" }
+        let key = if one is .Some(it) { message_key(it) } else { "head" }
         v.row(key, ui.Box { justify: .Center, pad: ui.Insets { left: 12.0, right: 12.0, top: if i == 0 { 12.0 } else { 0.0 }, bottom: 10.0 } }) { mut v =>
             v.col("line", ui.Box { max_w: WIDE }) { mut v =>
                 if one is .Some(it) { draw_message(mut v, s, it, t) } else if s.crew.messages.is_empty() { v.text_box("nothing", NOTHING, .Fill, .Hug, t.words(mut v, .Body, .TextFaint)) }
@@ -42,7 +42,9 @@ priv fn draw_message(mut v: ui.View<In>, s: Inbox, it: data.CrewMessage, t: kit.
             v.text_box("says", "", .Fill, .Fill, v.style(ui.Style { skip_text_measure: true }))
             v.describe(ui.READ_ONLY, if about is .Some(title) { "$from to $to, about $title, $when" } else { "$from to $to, $when" })
         }
-        v.text_box("words", it.text, .Fill, .Hug, t.words(mut v, .Body, .Text))
+        // One that just came into sight is laid out for the next frame.
+        let key = message_key(it)
+        if s.told_at(key, false).is_some() { draw_told(mut v, s, key, false, t) } else { v.text_box("words", it.text, .Fill, .Hug, t.words(mut v, .Body, .Text)) }
     }
 }
 

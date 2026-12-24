@@ -42,6 +42,8 @@ pub struct Owner {
     not_before: base.Moment = base.Moment { ms: 0 }
     /// Captains, minions and mates that are being started, or couldn't be.
     starts: Vec<Begun> = []
+    /// The review chats that are being started, by their boards and keys.
+    chats: Vec<(base.Id<base.of.Board>, str)> = []
     /// What is on its way to Linear: a board and a card for each push without an answer.
     pushes: Vec<(base.Id<base.of.Board>, base.Id<base.of.Card>)> = []
     /// How the services stood when somebody asked them last, and which secrets there are. In memory only.
@@ -54,6 +56,8 @@ pub struct Owner {
     projects: Vec<data.Named> = []
     /// What coordinators were told of pull requests, for [[Owner.debug]]. In memory only.
     pull_log: PullLog = PullLog {}
+    /// The board whose pull requests the user had looked at last with Refresh. In memory only.
+    looked: Option<(base.Id<base.of.Board>, base.Moment)> = .None
     /// The lists of pull requests that were read last. In memory only.
     lists: Vec<Listed> = []
     /// Everybody's threads as a search read them last. In memory only.
@@ -264,7 +268,7 @@ priv fn make(home: str, mut kept: json.Kept<data.Workspace>, settings: data.Sett
         // The rules allowed it, else it wouldn't follow.
         let command: data.Command = if i > 0 && wanted(todo[i]) is .Some((board, path)) { moves.picture(board, path)? } else { todo[i].clone() }
         // It would be remembered with the change, and nobody but the app knows it anyway.
-        if command is .App(.Look { .. }) { fail data.Refused { why: "Only the app says what the user looks at." } }
+        if command is .App(.Look { .. } | .Reread { .. }) { fail data.Refused { why: "Only the app says what the user looks at." } }
         if i == 0 && command is .App(what) {
             if ask.by != .User { fail data.Refused { why: ONLY_THE_USER } }
             if !is_built(what) { fail data.Refused { why: NOT_YET } }
@@ -277,7 +281,7 @@ priv fn make(home: str, mut kept: json.Kept<data.Workspace>, settings: data.Sett
             if i > 0 { fail data.Refused { why: "What only the user says about a mission can't follow from another change." } }
             if ask.by != .User { fail data.Refused { why: "Only the user says that about a mission." } }
         }
-        if command is .Agent(.Send { pictures, .. }) && !pictures.is_empty() && ask.by != .User { fail data.Refused { why: "Only the user sends pictures. Nothing was sent." } }
+        if ask.by != .User && !attached_to(command).is_empty() { fail data.Refused { why: "Only the user sends pictures. Nothing was ${if command is .Agent(.Send { .. }) { "sent" } else { "started" }}." } }
         // Whatever the rules say to it, and whoever asks, also Clawban itself.
         if i == 0 && (command is .Card(.PushIssue(_)) || command is .Card(.MoveIssue { .. })) { fail data.Refused { why: "Only what a rule planned goes to Linear." } }
         if i == 0 && command is .Crew(.Settle { .. }) { fail data.Refused { why: "Only what a rule planned settles a board's coordinators." } }
@@ -334,6 +338,7 @@ priv fn make(home: str, mut kept: json.Kept<data.Workspace>, settings: data.Sett
         let change: str = if is_kept && ask.command.takes_long() && (is_theirs || is_their_message(ask.command, command)) { ask.change.clone() } else { "" }
         let errand: Errand = if ask.by == .User { reminding(kept.value, settings, seen, command, moves.redactor)? } else { Errand { command: move command, by_user: false } }
         errand.command = attached(home, without_secrets(errand.command, moves.redactor), at)?
+        if is_theirs { errand.command = starting_with(home, errand.command, ask.command, at)? }
         after.push(Errand { by_user: ask.by == .User && is_theirs, asked_by, change, ..errand })
     }
     drop_completed(mut kept.value, at)
@@ -465,7 +470,7 @@ pub fn is_outside(command: data.Command) -> bool {
     match command {
         .Agent(what) => !(what is .ResetLoop { .. })
         .App(_) => true
-        .Crew(what) => what is .Start { .. } || what is .Replace { .. } || what is .Settle { .. } || what is .Tell { .. } || what is .NotifyUser { .. }
+        .Crew(what) => what is .Start { .. } || what is .Replace { .. } || what is .Review { .. } || what is .Settle { .. } || what is .Tell { .. } || what is .NotifyUser { .. }
         .Pull(what) => what is .Act { .. }
         // By name, so that a new one doesn't pass for a change of the boards unseen.
         .Card(what) => match what {

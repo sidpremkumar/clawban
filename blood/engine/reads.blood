@@ -33,7 +33,7 @@ priv fn Homes.whole(h: Homes, folder: str) -> str { if folder == "~" || folder.s
 /// Who searches in the threads waits for one reading, whatever their words are, which `words` has.
 struct Reading { what: data.Read, guests: Vec<u64>, later: Vec<u64> = [], words: Vec<(u64, str)> = [] }
 /// A review board's are all in `rest`.
-struct Listed { what: data.Read, wants: Needed, at: base.Moment, page: data.PullsPage }
+struct Listed { what: data.Read, wants: Needed, at: base.Moment, page: data.PullsPage, is_old: bool = false }
 /// The threads of these `apps`.
 struct Searched { apps: Vec<data.Runtime>, at: base.Moment, found: data.FoundThreads }
 
@@ -94,7 +94,7 @@ fn Owner.wants(o: Owner, what: data.Read, at: base.Moment) -> Option<Needed> {
     }
     let i: u64 = o.lists.find_index({ l => l.what == what }) ?? return .Some(out)
     let age: i64 = at.since(o.lists[i].at).ms
-    if o.lists[i].wants == out && age >= 0 && age < (if what is .AllPulls { ALL_FOR } else { REVIEWS_FOR }).ms { .None } else { .Some(out) }
+    if !o.lists[i].is_old && o.lists[i].wants == out && age >= 0 && age < (if what is .AllPulls { ALL_FOR } else { REVIEWS_FOR }).ms { .None } else { .Some(out) }
 }
 
 /// Where the boards that go on have their repositories, each once. The list of all pull requests is asked for there.
@@ -182,6 +182,24 @@ priv fn renewed(mut rows: Vec<data.PullRow>, key: str, pull: data.Pull) -> bool 
     let now: data.Pull = data.Pull { by: was.by.clone(), comments: was.comments, mine: was.mine, reviewed: was.reviewed, threads: was.threads.clone(), updated_at: was.updated_at, url: was.url.clone(), ..pull.clone() }
     rows[i].pull = now.clone()
     now != was
+}
+
+/// `AppCommand.Reread`. A list that is being read now is as new as can be. How long GitHub said to wait `github` knows, and asks nothing until then.
+fn Server.reread(mut s: Server) { for one in mut s.owner.lists { if !s.reading.any({ r => r.what == one.what }) { one.is_old = true } } }
+
+/// How long ago is "just done".
+const JUST_NOW: base.Span = base.Span { ms: 10_000 }
+/// The same for a board's cards: the watcher looks at them now, and asks nothing while GitHub said to wait. Another board's press is its own.
+fn Owner.looks_anew(mut o: Owner, board: base.Id<base.of.Board>, at: base.Moment) {
+    let is_early: bool = if o.looked is .Some((last, when)) { last == board && at.ms >= when.ms && at.since(when).ms < JUST_NOW.ms } else { false }
+    if is_early { return }
+    o.looked = .Some((board, at))
+    let out: Vec<data.Topic> = []
+    for card in o.boards.value.cards {
+        if card.value.board_id != board || card.value.pending_archive { continue }
+        for pull in pulls(card.value) { if !(pull.value.state is .Some(.Merged | .Closed)) { out.push(.LookAtPull(pull.value.url.clone())) } }
+    }
+    o.tell(out)
 }
 
 /// Lets the connection `id` wait for a page from outside. False when the engine has it.

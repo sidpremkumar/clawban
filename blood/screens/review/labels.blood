@@ -1,0 +1,106 @@
+/// The labels of a pull request in the list. The user puts one on or takes it off, and each press goes to GitHub once.
+namespace screens.review
+
+/// What the repository of a pull request has, while its labels are open.
+struct Labels {
+    /// None while GitHub is asked.
+    all: Option<Result<Vec<data.Named>, str>> = .None
+    list: kit.Scroll
+    /// The change on its way: its number, the pull request, the label, and whether it is put on.
+    going: Option<(u64, str, str, bool)> = .None
+    sent: u64 = 0
+    why: str = ""
+}
+
+fn Labels.new() -> Labels { Labels { list: kit.Scroll.new([]) } }
+
+/// Two names that GitHub takes for the same.
+priv fn is_same(a: str, b: str) -> bool { std.text.lower(a) == std.text.lower(b) }
+
+fn List.has_label(s: List, url: str, name: str) -> bool { if s.row(url) is .Some(row) { row.pull.labels.any({ one => is_same(one.name, name) }) } else { false } }
+
+/// Shows them over the list, in the place of the menu.
+fn List.opens_labels(mut s: List, url: str, mut cmds: ui.Cmds<ListIn>) {
+    s.layers.on(.Open { from: s.row_id(url) }, mut cmds)
+    s.over = .Labels(url.clone())
+    s.labels.all = .None
+    s.labels.why = ""
+    s.labels.list = kit.Scroll.new([])
+}
+
+/// What the labels of that pull request's repository are, or why nobody knows.
+pub fn List.labels_came(mut s: List, pull: str, came: Result<Vec<data.Named>, str>) {
+    if s.over != .Labels(pull.clone()) { return }
+    s.labels.all = .Some(came.clone())
+    let sizes: Vec<f32> = if came is .Ok(all) { [ROW for _ in all] } else { [] }
+    s.labels.list = kit.Scroll.new(sizes)
+}
+
+/// Puts a label on, or takes it off. Nothing else goes out until GitHub has answered.
+fn List.labels_with(mut s: List, name: str) {
+    let .Labels(url) = s.over.clone() else { return }
+    if s.labels.going.is_some() { return }
+    let on = !s.has_label(url, name)
+    s.labels.sent += 1
+    s.labels.why = ""
+    s.labels.going = .Some((s.labels.sent, url.clone(), name.clone(), on))
+    let act: data.PullAct = .Labels { add: if on { [name.clone()] } else { [] }, remove: if on { [] } else { [name.clone()] } }
+    s.outs.push(.Do { n: s.labels.sent, command: .Pull(.Act { pull: url, act }) })
+}
+
+/// How that ended. True when the list says it, which it does while the labels are open.
+pub fn List.went(mut s: List, n: u64, how: data.How) -> bool {
+    let .Some((own, url, name, on)) = s.labels.going.clone() else { return false }
+    if own != n { return false }
+    s.labels.going = .None
+    let why: str = match how { .Done => "", .Refused(it) => it.why.clone(), .Gone(it) => if it.may_have_acted { "Clawban didn't hear whether GitHub has it. Look there before you press again." } else { "Clawban's engine didn't answer, so nothing was sent." } }
+    if how is .Done {
+        // The list shows it at once. GitHub is read again for the rest.
+        if s.page.clone() is .Some(page) {
+            for repo in mut page.repos { for row in mut repo.pulls { relabel(mut row, url, name, on) } }
+            for row in mut page.rest { relabel(mut row, url, name, on) }
+            s.page = .Some(page)
+            s.gather()
+        }
+        s.outs.push(.Anew(.AllPulls))
+        return true
+    }
+    if s.over != .Labels(url) { return false }
+    s.labels.why = why
+    true
+}
+priv fn relabel(mut row: data.PullRow, url: str, name: str, on: bool) {
+    if row.pull.url != url { return }
+    row.pull.labels.retain({ one => !is_same(one.name, name) })
+    if on { row.pull.labels.push(data.Label { name: name.clone(), color: .None }) }
+}
+
+fn draw_label_choice(mut v: ui.View<ListIn>, key: str, s: List, p: data.Pull, t: kit.Theme) {
+    kit.popover(mut v, key, "Labels of #${p.number}", s.layers.open[0], t.scaled(280.0), t, .Close) { mut v =>
+        v.col("body", ui.Box { gap: SIDE, pad: ui.Insets.all(10.0) }) { mut v =>
+            v.text("title", "Labels of #${p.number}", t.words(mut v, .Title, .Text))
+            let known: Option<Result<Vec<data.Named>, str>> = s.labels.all.clone()
+            match known {
+                .None => v.text("says", "Reading the labels…", t.words(mut v, .Meta, .TextDim))
+                .Some(.Err(why)) => v.text_box("says", "Couldn't read the labels: $why", .Fill, .Hug, t.words(mut v, .Meta, .RedText))
+                .Some(.Ok(all)) => {
+                    if all.is_empty() { v.text("says", "No labels in this repository", t.words(mut v, .Meta, .TextDim)); return }
+                    v.col("rows", ui.Box { h: kit.pt(std.num.min(all.len(), 10).to_f32() * t.scaled(ROW)) }) { mut v =>
+                        kit.scroll(mut v, "found", "Labels", s.labels.list, kit.ScrollLook { bars: s.bars }, t, { what => ListIn.LabelScroll { what } }) { mut v, i =>
+                            let name: str = all[i].name.clone()
+                            let is_on = s.has_label(p.url, name)
+                            v.stack(name, ui.Box { h: kit.pt(t.scaled(ROW)) }) { mut v =>
+                                kit.pressable(mut v, name, kit.RowLook { chosen: is_on, help: all[i].more.clone() }, t, .Label { name: name.clone() })
+                                kit.row_face(mut v, 8.0, 7.0) { mut v =>
+                                    kit.symbol(mut v, "on", if is_on { "checkmark" } else { "tag" }, t.icon(.Meta), t.color(if is_on { .Text } else { .TextFaint }))
+                                    kit.row_name(mut v, name, if s.labels.going.is_some() { 0.6 } else { 1.0 }, t.words(mut v, .Body, .Text))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if s.labels.why != "" { v.text_box("why", s.labels.why, .Fill, .Hug, t.words(mut v, .Meta, .RedText)) }
+        }
+    }
+}

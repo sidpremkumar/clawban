@@ -78,10 +78,19 @@ priv fn remove(all: Option<files.Folder>, names: [str]) needs { std.sys.Fs } {
     }
 }
 
-/// The message as the engine gets it, and the names of the copies that were made for it.
+/// The message or the new session's prompt as the engine gets it, and the names of the copies that were made for it.
 fn with_copies(ask: data.Ask) -> (data.Ask, Vec<str>) needs { Copies } fails { data.Refused } {
-    let .Agent(.Send { thread, text, deliver, reset_loop, pictures }) = ask.command else { return (ask.clone(), []) }
-    if pictures.is_empty() { return (ask.clone(), []) }
-    let names: Vec<str> = Copies.keep(pictures)?
-    (data.Ask { command: .Agent(.Send { thread: thread.clone(), text: text.clone(), deliver, reset_loop, pictures: names.clone() }), ..ask.clone() }, names)
+    let given: Vec<str> = match ask.command {
+        .Agent(.Send { pictures, .. }) => pictures.clone()
+        .Agent(.QuickTask { pictures, .. }) => pictures.clone()
+        _ => []
+    }
+    if given.is_empty() { return (ask.clone(), []) }
+    let names: Vec<str> = Copies.keep(given)?
+    let command: data.Command = match ask.command {
+        .Agent(.Send { thread, text, deliver, reset_loop, .. }) => .Agent(.Send { thread: thread.clone(), text: text.clone(), deliver, reset_loop, pictures: names.clone() })
+        .Agent(.QuickTask { board, column, ticket, hands_off, how, edits, card, .. }) => .Agent(.QuickTask { board, column, ticket, hands_off, how: how.clone(), edits: edits.clone(), card, pictures: names.clone() })
+        other => other.clone()
+    }
+    (data.Ask { command, ..ask.clone() }, names)
 }
