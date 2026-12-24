@@ -241,7 +241,7 @@ priv fn draw_card(mut v: ui.View<In>, b: Board, at: Slot, t: kit.Theme) {
         v.describe(if chosen { ui.SELECTED } else { 0u8 }, card_words(b.cols, at))
         draw_face(mut v, card, at, b.card_id(at), c, FaceLook { selected: chosen, tint: b.tint, lit }, if named { .Some(b.name.text.clone()) } else { .None }, t)
         if lit { kit.moving(mut v, "light", .Comet, .Purple, .Fill, .Fill, kit.RADIUS_LG) }
-        if !named && !gone { draw_tools(mut v, at, c, b.focus == b.tool_id(at, "move") || b.focus == b.tool_id(at, "rename"), t) }
+        if !named && !gone { draw_corner(mut v, at, c, b.focus == b.tool_id(at, "move") || b.focus == b.tool_id(at, "rename"), t) }
     }
     v.on_input { move e => heard(.Card { at }, at.col, e) }
 }
