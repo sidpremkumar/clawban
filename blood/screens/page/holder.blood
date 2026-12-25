@@ -50,15 +50,6 @@ pub fn Source.of_drawn(html: str, title: str) -> Source { Source { html: html.cl
     Settings
 }
 
-@derive(Copy) pub enum In {
-    /// Tries the page again that couldn't be shown.
-    Retry
-    /// Has the page ask Grafana again.
-    Refresh
-    /// To the settings of Grafana, where the user sets it up.
-    Settings
-}
-
 @derive(Eq) priv enum Load { Loading, Ready, Failed { why: str } }
 
 /// The page in the window. Anything that makes it another page makes another one of these.
@@ -186,12 +177,14 @@ pub fn Holder.trouble(h: Holder) -> Option<str> {
     if h.page is .Some(p) && p.is is .Failed { why } { .Some(why.clone()) } else { .None }
 }
 
-pub fn Holder.on(mut h: Holder, what: In) {
+/// `Flip` and `Open` are for whoever shows the page.
+pub fn Holder.on(mut h: Holder, what: kit.WebPress) {
     match what {
+        .Flip | .Open => ()
         .Refresh => h.refresh()
         .Settings => h.outs.push(.Settings)
         // Reads the page again, or loads the one that is there.
-        .Retry => {
+        .Again => {
             if h.got is .Some(.Failed { .. }) {
                 h.outs.push(.Again)
                 h.got = .None
@@ -203,10 +196,10 @@ pub fn Holder.on(mut h: Holder, what: In) {
 }
 
 /// The page in all the room there is, or why it isn't there. `name` is for a screen reader.
-pub fn draw(mut v: ui.View<In>, key: str, h: Holder, name: str, t: kit.Theme) {
+pub fn draw(mut v: ui.View<kit.WebPress>, key: str, h: Holder, name: str, t: kit.Theme) {
     v.stack(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Column)) }) }) { mut v =>
         if h.trouble() is .Some(why) {
-            kit.empty_state(mut v, "failed", .Failed, "", "Couldn't load this canvas", why, t) { mut v => kit.button(mut v, "again", "Try Again", kit.ButtonLook {}, t, .Retry) }
+            kit.empty_state(mut v, "failed", .Failed, "", "Couldn't load this canvas", why, t) { mut v => kit.button(mut v, "again", "Try Again", kit.ButtonLook {}, t, .Again) }
         } else if h.page is .None {
             kit.empty_state(mut v, "loading", .Loading, "", "Loading canvas…", "", t, { mut _v => })
         } else {
@@ -218,7 +211,7 @@ pub fn draw(mut v: ui.View<In>, key: str, h: Holder, name: str, t: kit.Theme) {
 }
 
 /// Over the page, in its corner. Solid, as only that is cut out of a page.
-priv fn draw_refresh(mut v: ui.View<In>, h: Holder, t: kit.Theme) {
+priv fn draw_refresh(mut v: ui.View<kit.WebPress>, h: Holder, t: kit.Theme) {
     v.row("over", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets.all(8.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
         let plate = ui.Style { overlay: true, bg: .Some(t.color(.Card)), radius: kit.RADIUS_MD, border_w: 1.0, border: .Some(t.color(.HairlineStrong)) }
         v.row("plate", ui.Box { align: .Center, style: v.style(plate) }) { mut v =>
