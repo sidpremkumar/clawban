@@ -12,11 +12,7 @@ namespace engine
     /// It is of another build, which hangs up or takes what it is told, or speaks another version.
     Other, OtherAnswers, Newer
 }
-/// Short enough to be waited out, so only where the engine keeps silent or isn't there. An answer that does come has more time, also on a busy Mac.
-priv const SOON: Patience = Patience { call_ms: 1_000, long_ms: 1_000, back_ms: 1_000 }
-priv fn patience_for(script: Vec<Plays>) -> Patience {
-    if script.is_empty() || script.any({ how => how == .Silent || how == .Stalls || how == .Deaf }) { SOON } else { Patience { call_ms: 10_000, long_ms: 10_000, back_ms: 10_000 } }
-}
+priv const SOON: Patience = Patience { call_ms: 700, long_ms: 700, back_ms: 400 }
 
 priv fn next_line(fd: std.os.Fd) -> str needs { std.sys.Net } {
     let input: std.bytes.Bytes = std.bytes.Bytes.new()
@@ -143,7 +139,7 @@ test "every call comes back, and what does something outside is done once, whate
             std.sys.Net.set_nonblocking(listener, true)?
             let begun: u64 = std.sys.Clock.now()
             let is_more: bool = false
-            let (heard, done): (str, Result<u64, str>) = provide { Beside(path, "7", patience_for(script)) } {
+            let (heard, done): (str, Result<u64, str>) = provide { Beside(path, "7", SOON) } {
                 scope {
                     let asker = fork { hears(what) }
                     let done: Result<u64, str> = try { .Ok(play_all(dir.path(), listener, script)?) } catch { std.sys.IoError { path, .. } => .Err(path), std.json.Bad { .. } => .Err("json"), data.Refused { why, .. } => .Err(why) }
@@ -168,12 +164,12 @@ test "without an engine a call says so soon, and a line that is too long isn't s
 }
 
 /// The app, which starts the engine itself: each is one try.
-priv fn app_hears(what: str, path: str, ms: u64) -> str needs { data.Engine, std.sys.Net, std.sys.Poll, std.sys.Clock, Codes } {
+priv fn app_hears(what: str, path: str) -> str needs { data.Engine, std.sys.Net, std.sys.Poll, std.sys.Clock, Codes } {
     try {
         match what {
-            "hello" => { return build_there(path, "7", ms) ?? "nobody" }
-            "quit" => tell_engine(path, "7", .Quit, ms)?
-            "granted" => tell_engine(path, "7", .Granted { number: 1, granted: true, why: "" }, ms)?
+            "hello" => { return build_there(path, "7", 700) ?? "nobody" }
+            "quit" => tell_engine(path, "7", .Quit, 700)?
+            "granted" => tell_engine(path, "7", .Granted { number: 1, granted: true, why: "" }, 700)?
             _ => { return hears(what) }
         }
         "done"
@@ -196,16 +192,16 @@ test "the app hears of each try by itself, and may end an engine of another buil
             let path: str = dir.join(SOCKET)?
             // Nobody listens when there is nothing to play.
             if script.is_empty() {
-                let heard: str = provide { Beside(path, "7", Patience { asks_again: false, ..patience_for(script) }) } { app_hears(what, path, patience_for(script).call_ms) }
+                let heard: str = provide { Beside(path, "7", Patience { asks_again: false, ..SOON }) } { app_hears(what, path) }
                 std.test.assert_eq("$what $script", heard, want)
                 continue
             }
             let listener: std.os.Fd = std.sys.Unix.listen(path, 8)?
             defer std.sys.Net.close_quiet(move listener)
             std.sys.Net.set_nonblocking(listener, true)?
-            let (heard, done): (str, Result<u64, str>) = provide { Beside(path, "7", Patience { asks_again: false, ..patience_for(script) }) } {
+            let (heard, done): (str, Result<u64, str>) = provide { Beside(path, "7", Patience { asks_again: false, ..SOON }) } {
                 scope {
-                    let asker = fork { app_hears(what, path, patience_for(script).call_ms) }
+                    let asker = fork { app_hears(what, path) }
                     let done: Result<u64, str> = try { .Ok(play_all(dir.path(), listener, script)?) } catch { std.sys.IoError { path, .. } => .Err(path), std.json.Bad { .. } => .Err("json"), data.Refused { why, .. } => .Err(why) }
                     (std.tasks.Task.join_ok(move asker), done)
                 }

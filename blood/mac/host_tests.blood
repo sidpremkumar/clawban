@@ -218,7 +218,7 @@ priv fn how_it_stays(text: str, is_quiet: bool, calm: Option<Calm>) -> (str, str
     defer Shared.release_mutex_with<Own>(move own) { move o => o.release() }
     let starts = Shared.new_mutex<Starts>(Starts { count: Count { calm } })
     defer Shared.release_mutex<Starts>(move starts)
-    provide { files.NoNotes, Beside(socket, "7", program, env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, Waits { down_ms: 200, again_ms: if text.contains("sleep 60") { 500 } else { ANSWER_MS } }) } {
+    provide { files.NoNotes, Beside(socket, "7", program, env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, Waits { down_ms: 200, again_ms: 500 }) } {
         let without = ForApp.why_quiet()
         let _ = (try data.EngineHost.start()).is_ok()
         let _ = (try data.EngineHost.start()).is_ok()
