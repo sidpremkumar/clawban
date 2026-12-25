@@ -36,7 +36,7 @@ ABOUT = {
     "frame": ("scripts/frame_test.sh", "shell"),
     "drop": ("scripts/drop_test.sh", "shell"),
     "box": ("scripts/drive", "shell", "scripts/not-on-27.txt"),
-    "phone": ("ios/app", "scripts/ios", "../scripts/testflight.sh"),
+    "phone": ("ios/app", "scripts/ios", "../scripts/app-store.sh", "../scripts/testflight.sh"),
     "pack": ("pack", "scripts/pack"),
     "publishing": ("pack", "scripts/pack", "../.github/workflows", "../scripts", "scripts/facts.py", "scripts/kept.py", "scripts/check.sh", "proofs/signtrial"),
     "takeover": ("pack", "scripts/takeover", "takeover"),

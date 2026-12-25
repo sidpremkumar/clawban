@@ -66,10 +66,10 @@ The last two columns are filled in as each step closes.
 | [6 Data, rules and engine](#6-data-rules-and-engine) | 28,735 | 32,779 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,209 | 5,347 | | |
 | [8 Other Mac screens](#8-other-mac-screens) | 30,951 | 25,707 | | |
-| [9 iPhone](#9-iphone) | 4,856 | 2,884 | | |
+| [9 iPhone](#9-iphone) | 4,856 | 3,029 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 2,040 | 2,408 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 0 | 0 | | |
-| **Total** | **104,200** | **97,237** | | |
+| **Total** | **104,200** | **97,382** | | |
 
 Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
 and 40,000 stands. Another 250 came from step 8's tests: 125 for measuring only when nobody is at the Mac, and 125 for memory
@@ -254,7 +254,7 @@ Captain, missions, card, PR review, settings, canvases, bridge, inbox, search, i
 
 ### 9 iPhone
 
-*Budget: 4,856 lines, 2,884 of tests.*
+*Budget: 4,856 lines, 3,029 of tests.*
 
 The iPhone app, compared with the Rust one; on a real iPhone if the user can lend one.
 
