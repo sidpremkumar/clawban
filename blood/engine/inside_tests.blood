@@ -23,6 +23,8 @@ fn served(dir: str, who: Visitor) -> (str, Vec<str>) needs { std.sys.Fs, std.sys
         defer std.sys.Net.close_quiet(move listener)
         let b: Bench = bench(dir, listener)?
         set_underway(mut b.server.owner.boards, [Underway { what: .Card(FIRST), since: AT }])
+        // It has waited for its app for long.
+        b.server.alone_ms -= AWAY_MS
         let desk: Desk = Desk.open(mut b.hub)?
         defer desk.release()
         provide { Inside(desk.door, desk.bell), InApp(desk.door, desk.bell) } {

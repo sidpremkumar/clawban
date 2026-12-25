@@ -62,8 +62,8 @@ pub struct Server {
     reading: Vec<Reading> = []
     /// Since when no connection of the app's is open.
     priv alone_ms: i64
-    /// One was open, and what the app told is still good.
-    priv had_app: bool = false
+    /// One was open, and what the app told is still good. An engine that begins waits as long for its first app.
+    priv had_app: bool = true
     /// It has asked for news, and what is wished of it until then, by number.
     priv listens: bool = false, priv early: Vec<(u64, data.Wish)> = []
     priv has_quit: bool
@@ -153,7 +153,7 @@ fn Server.send_waiting(mut s: Server) needs { Serves } {
 /// so long to say how that went.
 priv const AWAY_MS: i64 = 10_000
 
-/// Also between two of its calls.
+/// Also between two of its calls, and while the first is still to come.
 fn Server.has_app(s: Server) -> bool needs { std.sys.Clock } { s.is_connected() || (s.had_app && uptime_ms() - s.alone_ms < AWAY_MS) }
 
 fn Server.is_connected(s: Server) -> bool {
