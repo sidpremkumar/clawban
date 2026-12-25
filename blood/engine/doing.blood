@@ -123,7 +123,7 @@ priv fn done(errand: Errand, mut more: data.Answer) -> Result<(), outside.Failed
         .Agent(.Start { card, how }) => start_card(card, how, errand.by_user)?
         .Agent(.Detach { card }) => detach(card, errand.by_user)?
         .Agent(.Send { thread, text, deliver, reset_loop, .. }) => send_on(errand, thread, text, deliver, reset_loop, mut more)?
-        .Agent(.Push { thread, .. }) => if !errand.by_user && asks_user(agent_now(thread)) { .Err(outside.failed(.Refused, ASKS)) } else { match (try got_in(errand, mut more)) { .Ok(_) => .Ok(()), .Err(why) => .Err(why.clone()) } }
+        .Agent(.Push { thread, .. }) => if !errand.by_user && asks_user(agent_now(thread)) { .Err(outside.failed(.Refused, ASKS)) } else { (try got_in(errand, mut more)).map({ move _ => () }) }
         .Crew(.Settle { board, seat, settled }) => {
             // With nobody there by now there is nothing to do. The board shows nothing of it.
             let .Some(who) = data.of_boards({ boards => seated(boards, board, seat).0 })? ?? .None else { return .Ok(()) }
@@ -137,21 +137,12 @@ priv fn done(errand: Errand, mut more: data.Answer) -> Result<(), outside.Failed
         .Crew(.Review { board, with, .. }) => chat_one(errand.command, board, with)?
         .Crew(.NotifyUser { .. }) => if errand.command is .Crew(what) { notify(what)? } else { .Ok(()) }
         .Crew(.Seat { .. }) => if errand.leaver is .Some(who) { leave(who.thread_id, who.rex) } else { .Ok(()) }
-        .Canvas(.Draw { .. }) => match (try Drawer.draw(errand)) {
-            .Ok(drawn) => { more.drawn = .Some(drawn.clone()); .Ok(()) }
-            .Err(why) => .Err(why.clone())
-        }
+        .Canvas(.Draw { .. }) => (try Drawer.draw(errand)).map({ move drawn => more.drawn = .Some(drawn) })
         .Pull(.Act { pull, act: .Run { action } }) => own_command(pull, action, mut more)?
         .Card(.Delete { .. }) => { if errand.ends is .Some(agent) { Passes.revoke(agent) }; .Ok(()) }
         .Board(.Delete { board }) => { Passes.end_on(board); .Ok(()) }
-        .Board(.Sweep { board, picks }) => match sweep(board, picks, errand.by_user)? {
-            .Ok(went) => { more.swept = .Some(went.clone()); .Ok(()) }
-            .Err(why) => .Err(why.clone())
-        }
-        .Board(what) => match first(what)? {
-            .Ok(answer) => { more = answer.clone(); .Ok(()) }
-            .Err(why) => .Err(why.clone())
-        }
+        .Board(.Sweep { board, picks }) => sweep(board, picks, errand.by_user)?.map({ move went => more.swept = .Some(went) })
+        .Board(what) => first(what)?.map({ move answer => more = answer })
         .Agent(what) => try agent_does(what, errand.by_user)
         .Pull(.Act { pull, act }) => try outside.GitHub.act(pull, act)
         .App(what) => try app_done(what)
@@ -229,13 +220,7 @@ priv fn own_command(pull: str, action: str, mut more: data.Answer) -> Result<(),
     let .Some(.Settings(all)) = page else { return .Err(outside.failed(.NotReady, "The settings can't be read, so nothing was run.")) }
     let buttons: Vec<json.Kept<data.ReviewAction>> = all.settings.review.value.actions ?? all.board_actions
     let .Some(one) = buttons.find({ one => one.value.id == action }) else { return .Err(outside.failed(.NotFound, "This button isn't in the settings any more, so nothing was run.")) }
-    match (try outside.GitHub.run(pull, one.value.command)) {
-        .Ok(said) => {
-            if !said.is_empty() { more.notes.push(Passes.clean(said)) }
-            .Ok(())
-        }
-        .Err(why) => .Err(why.clone())
-    }
+    (try outside.GitHub.run(pull, one.value.command)).map({ move said => if !said.is_empty() { more.notes.push(Passes.clean(said)) } })
 }
 
 /// A message to the agent of a card. Once it got through, and not when nobody knows whether it did, the engine hears that the user
