@@ -60,11 +60,11 @@ test "the menu bar's item lists the agents, the most urgent first, and counts th
     ] { assert tray_of(data.BoardsPage { agents: [c.clone()] }, base.Moment { ms: 1 }).menu.lines().contains("\tDone · $says\n") }
 }
 
-test "a line of it brings the window, closed or not, and there is an item only in the app that the user opens" {
+test "a line of it brings the window, closed or not, and there is an item, and a window that opens as it was left, only in the app that the user opens" {
     let r = rig()
-    assert shell.App.tray(r.a) is .None
+    assert shell.App.tray(r.a) is .None && !shell.App.windows(r.a)[0].kept
     r.a.has_tray = true
-    assert shell.App.tray(r.a) is .Some(_)
+    assert shell.App.tray(r.a) is .Some(_) && shell.App.windows(r.a)[0].kept
     for (what, says) in [(TrayIn.Open, ""), (.NewCard, "Open a board first."), (.Agent { card: number(32), what: .OpenApp }, "")] {
         r.hear(.Closed)
         assert !r.a.open

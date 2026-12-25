@@ -110,15 +110,16 @@ pub fn Updates.hear(mut u: Updates, line: str) -> Option<Do> {
     .None
 }
 
-/// "Restart to Update". One that isn't there yet is fetched first, and with none in sight it is looked for.
+/// "Restart to Update". It is looked for first, also when one was found: that may be hours ago, and a newer one be out.
+/// When the feed can't be read by then, Sparkle names the one it had found again, and that goes in. One that the feed no longer has doesn't.
 pub fn Updates.ask(mut u: Updates) -> Option<Do> {
     if u.state is .Installing { .. } { return .None }
     u.is_asked = true
-    match u.state { .Found { .. } => .Some(.Fetch), .Idle | .UpToDate | .Refused { .. } => .Some(.Look), _ => .None }
+    u.look()
 }
 
 /// The user looks for one. Nothing goes in by that.
-pub fn Updates.look(u: Updates) -> Option<Do> { match u.state { .Idle | .UpToDate | .Refused { .. } => .Some(.Look), _ => .None } }
+pub fn Updates.look(u: Updates) -> Option<Do> { match u.state { .Idle | .UpToDate | .Refused { .. } | .Found { .. } => .Some(.Look), _ => .None } }
 
 /// Another track. What the last one had to offer is forgotten, also when it only waits for the app to quit. While something is on its way it is
 /// asked again later, as Sparkle can't be told to drop that, and what is on its way doesn't go in.
