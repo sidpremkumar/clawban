@@ -35,7 +35,7 @@ jobs:
       && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: [self-hosted, clawban-build-mac]
     # More than Blood's steps may take together, so that the last one still removes their folder.
-    timeout-minutes: 155
+    timeout-minutes: 165
     permissions:
       contents: read
       # ci-promote-plan.sh looks for merged PRs labelled "release".
@@ -52,6 +52,16 @@ jobs:
           # Keep rust/target between runs (incremental builds).
           clean: false
 
+      # Every run builds Blood from nothing: what is left of an earlier one goes, and nothing else.
+      - name: Clear Blood's build folder
+        timeout-minutes: 5
+        run: blood/scripts/pack/clear.sh blood/build || true
+
+      # For now, and out again with the PR that lets CI check blood/: what was built for a branch that is merged.
+      - name: Clear the Rust build of a merged branch, once
+        timeout-minutes: 5
+        run: blood/scripts/pack/clear.sh rust/target/ci-feat-blood-port || true
+
       - name: Which app
         id: app
         run: |
@@ -59,8 +69,9 @@ jobs:
           if [ "$(cat blood/pack/switch 2>/dev/null)" = on ]; then app=blood; fi
           echo "app=$app" >> "$GITHUB_OUTPUT"
 
-      # Before the long check, and only when Blood is to be released. Nothing is cleared away for it.
-      # It has to be enough for what this run still writes. If another job fills the disk meanwhile, a later step fails, and nothing is uploaded.
+      # Before the long check, and only when Blood is to be released. Nothing else is cleared away for it.
+      # It has to be enough for what this run still writes. From nothing, the check took 2.8 GB at once and the release 3.3, without the zip of
+      # publish.sh and the copy it unpacks. The rest is margin. If another job fills the disk meanwhile, a later step fails, and nothing is uploaded.
       - name: Room for Blood's release
         if: steps.app.outputs.app == 'blood'
         timeout-minutes: 5
@@ -69,7 +80,7 @@ jobs:
           TMPDIR: ${{ runner.temp }}
         run: |
           plan=$(scripts/ci-release-plan.sh)
-          if [ "$plan" = release ]; then blood/scripts/pack/space.sh 20; fi
+          if [ "$plan" = release ]; then blood/scripts/pack/space.sh 8; fi
 
       # The runner is a LaunchAgent, so it doesn't read the shell profile that puts Cargo on PATH.
       - name: Find rustup
@@ -125,9 +136,14 @@ jobs:
         env:
           FOLDER: ${{ steps.blood.outputs.folder }}
         run: |
+          # What the check built. This comes to several GB in each checkout.
+          # Both are tried, whatever becomes of the first.
+          cleared=0
+          blood/scripts/pack/clear.sh blood/build || cleared=1
           case "$FOLDER" in "$RUNNER_TEMP"/blood.??????) ;; *) echo "::error::That isn't the folder of this run"; exit 1 ;; esac
           chmod -R u+w "$FOLDER" || true
           rm -rf "$FOLDER"
+          exit "$cleared"
 
   # The only job that can write to the repo.
   release:
@@ -137,7 +153,7 @@ jobs:
       && (needs.check.outputs.plan == 'release' || needs.check.outputs.promote == 'promote')
     runs-on: [self-hosted, clawban-build-mac]
     # More than Blood's steps may take together, so that the last one still removes their folder.
-    timeout-minutes: 105
+    timeout-minutes: 110
     # One run at a time writes to the releases.
     concurrency:
       group: clawban-release
@@ -153,11 +169,16 @@ jobs:
           fetch-depth: 0
           clean: false
 
+      # Every run builds Blood from nothing: what is left of an earlier one goes, and nothing else.
+      - name: Clear Blood's build folder
+        timeout-minutes: 5
+        run: blood/scripts/pack/clear.sh blood/build || true
+
       # Once more, for whatever ran since has taken some. Now only the release has to fit, in a checkout that may be another than the check's.
       - name: Room for Blood's release
         if: needs.check.outputs.plan == 'release' && needs.check.outputs.app == 'blood'
         timeout-minutes: 5
-        run: blood/scripts/pack/space.sh 6
+        run: blood/scripts/pack/space.sh 8
 
       - name: Find rustup
         run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
@@ -234,9 +255,14 @@ jobs:
         env:
           FOLDER: ${{ steps.blood.outputs.folder }}
         run: |
+          # What this job built. This comes to several GB in each checkout.
+          # Both are tried, whatever becomes of the first.
+          cleared=0
+          blood/scripts/pack/clear.sh blood/build || cleared=1
           case "$FOLDER" in "$RUNNER_TEMP"/blood.??????) ;; *) echo "::error::That isn't the folder of this run"; exit 1 ;; esac
           chmod -R u+w "$FOLDER" || true
           rm -rf "$FOLDER"
+          exit "$cleared"
 
   # By hand, from any branch: has no token to write with, and uploads nothing, not even as a workflow artifact.
   dry-run:

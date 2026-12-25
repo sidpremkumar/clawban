@@ -10,6 +10,7 @@ SHA1 = "0123456789ABCDEF0123456789ABCDEF01234567"
 NAME = "Apple Development: Mara Muster (ABCDE12345)"
 TEAM = "ZZZZZ99999"
 # What the look before the check wants to be free, and the one before the release.
+CI = YAML.load_file("#{ROOT}/.github/workflows/ci.yml")
 NEEDS, AFTER = TEXT.scan(/pack\/space\.sh (\d+)/).map { |one| one[0].to_i * 1_048_576 }
 $failed = 0
 # What `at_once` is given runs four at a time, and says in this order what came of it.
@@ -39,6 +40,12 @@ def stand_in(path, name, more = "")
   File.chmod(0o755, path)
 end
 
+# What the check and the beta build. With "tracked" in FAIL git tracks it, so clear.sh leaves it.
+BUILDS = 'mkdir -p blood/build/db; echo new >blood/build/db/new; case " $FAIL " in *" tracked "*) git add -f blood/build/db/new ;; esac'
+
+# How space.sh asks for what is free. clear.sh asks too, of the checkout.
+LOOKS = %r{^df -Pk blood/}
+
 class World
   attr_reader :calls, :envs, :log, :jobs, :left, :notes, :signs, :temp, :builds
   def initialize(switch: nil, files: ["rust/crates/a.rs"], message: "Change", newest: "Built from `BASE`", labelled: false, event: "push", ref: "refs/heads/main", fails: "", letters: nil, room: [NEEDS])
@@ -61,13 +68,14 @@ class World
     stand_in("#{@repo}/rust/scripts/signing-identity.sh", "certificate", "echo #{SHA1}")
     # Some folders of the real one can't be written, so they don't go by themselves.
     stand_in("#{@repo}/blood/pack/toolchain.sh", "toolchain", 'mkdir -p "$1/bin" "$1/shut" && touch "$1/shut/it" && printf "#!/bin/bash\n" >"$1/bin/blood" && chmod 755 "$1/bin/blood" && chmod 555 "$1/shut"')
-    stand_in("#{@repo}/blood/scripts/check.sh", "blood-check", 'command -v blood >/dev/null || exit 9')
-    stand_in("#{@repo}/blood/pack/publish.sh", "blood-publish", 'echo "BLOOD=$BLOOD PACK_SIGN=${PACK_SIGN:-}" >>"$CALLS.sign"; [ ! -e blood/build/pack ] || echo "blood-publish found an old build"')
+    stand_in("#{@repo}/blood/scripts/check.sh", "blood-check", "command -v blood >/dev/null || exit 9; #{BUILDS}")
+    stand_in("#{@repo}/blood/pack/publish.sh", "blood-publish", 'echo "BLOOD=$BLOOD PACK_SIGN=${PACK_SIGN:-}" >>"$CALLS.sign"; [ ! -e blood/build/pack ] || echo "blood-publish found an old build"; ' + BUILDS)
     stand_in("#{@repo}/blood/pack/promote.sh", "blood-promote")
     stand_in("#{@repo}/blood/proofs/signtrial/trial.sh", "trial", "echo 'Authority=#{NAME}'; case \" $FAIL \" in *' no-answer '*) echo 'NO ANSWER'; exit 10 ;; *' no-words '*) ;; *) echo 'ANSWER: it loads without the entitlement' ;; esac")
     stand_in("#{@repo}/blood/scripts/pack/signed.sh", "signed", 'echo "note  an engine signed for team $2, by $1"')
     stand_in("#{at}/bin/rustup", "rustup", '[ "$1 $2" != "toolchain list" ] || case " $FAIL " in *" no-rust "*) echo stable-aarch64 ;; *) echo 1.99.0-aarch64-apple-darwin ;; esac')
-    FileUtils.mkdir_p("#{@repo}/blood/scripts/pack"); FileUtils.cp("#{ROOT}/blood/scripts/pack/space.sh", "#{@repo}/blood/scripts/pack/")
+    FileUtils.mkdir_p("#{@repo}/blood/scripts/pack"); %w[space.sh clear.sh].each { |one| FileUtils.cp("#{ROOT}/blood/scripts/pack/#{one}", "#{@repo}/blood/scripts/pack/") }
+    { "blood" => "/build/", "rust" => "target/" }.each { |one, what| File.write("#{@repo}/#{one}/.gitignore", "#{what}\n") }
     # What is free, first and once Blood was checked.
     stand_in("#{at}/bin/df", "df", "free='#{room[0]}'; ! grep -q ^blood-check \"$CALLS\" || free='#{room[-1]}'; printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/disk1 9 9 %s 9%% /\\n' \"$free\"")
     stand_in("#{at}/bin/cargo", "cargo")
@@ -85,8 +93,8 @@ class World
     files.each { |one| FileUtils.mkdir_p("#{@repo}/#{File.dirname(one)}"); File.write("#{@repo}/#{one}", "changed\n") }
     git("add", "-A"); git("commit", "-q", "--allow-empty", "-m", message)
     @head = git("rev-parse", "HEAD")
-    # Left there by the run before.
-    %w[pack/programs sparkle].each { |one| FileUtils.mkdir_p("#{@repo}/blood/build/#{one}"); File.write("#{@repo}/blood/build/#{one}/old", "") }
+    # Left there by the run before, and what isn't Blood's.
+    %w[blood/build/pack/programs blood/build/sparkle rust/target/ci-main rust/target/ci-feat-blood-port].each { |one| FileUtils.mkdir_p("#{@repo}/#{one}"); File.write("#{@repo}/#{one}/old", "") }
     calls = "#{at}/calls"
     FileUtils.touch([calls, "#{calls}.env", "#{calls}.sign"])
     release = ->(body) { { tag_name: "v0.1.2", draft: false, html_url: "u", body: body.gsub("BASE", base).gsub("HEAD", @head) } }
@@ -104,7 +112,7 @@ class World
     @envs = File.readlines("#{calls}.env", chomp: true).map { |one| one.split("|", -1) }
     @signs = File.read("#{calls}.sign").strip
     @left = Dir.children(@temp)
-    @builds = Dir.children("#{@repo}/blood/build")
+    @builds = %w[blood/build rust/target/ci-main/old rust/target/ci-feat-blood-port].select { |one| File.exist?("#{@repo}/#{one}") }
   end
   # An `if` of the workflow, or a text with ${{ }}. What it doesn't know stops the test.
   def value(text, known)
@@ -163,13 +171,17 @@ end
 
 RUST = %w[rust-check rust-publish]
 BLOOD = %w[toolchain blood-check toolchain certificate signed blood-publish]
-def case_of(what, wants, jobs: nil, good: true, **how, &more)
-  at_once { look_at(what, wants, jobs, good, World.new(**how), &more) }
+def case_of(what, wants, jobs: nil, good: true, kept: false, **how, &more)
+  at_once { look_at(what, wants, jobs, good, kept, World.new(**how), &more) }
 end
 
-def look_at(what, wants, jobs, good, w)
+def look_at(what, wants, jobs, good, kept, w)
   ok(what, w.names == wants && w.left.empty? && w.good? == good && (jobs.nil? || w.jobs == jobs) && !w.secret?,
      "called: #{w.calls.join("; ")}", "wanted: #{wants.join("; ")}", "jobs: #{w.jobs}, good: #{w.good?}, left: #{w.left}, names the certificate: #{w.secret?}", w.log)
+  # What Blood built goes at both ends of a job, however it ended, and at its start the Rust build of the merged branch. A dry run by hand clears nothing.
+  ran = w.jobs != ["dry-run"] && !w.jobs.empty?
+  stays = (ran && !kept ? [] : ["blood/build"]) + ["rust/target/ci-main/old"] + (ran ? [] : ["rust/target/ci-feat-blood-port"])
+  ok("  of what was built there stays: #{stays.join(", ")}", w.builds == stays, w.builds)
   yield w if block_given?
 end
 
@@ -182,7 +194,7 @@ case_of("on: a change in blood/ gives Blood's", BLOOD, switch: "on\n", files: ["
      w.calls[-2] == "signed #{SHA1} #{TEAM}" && w.notes.include?("certificate find #{NAME} #{TEAM}") && w.signs.start_with?("BLOOD=#{w.temp}/blood."), w.calls, w.signs)
   ok("  the check is the one for a release", w.calls[1] == "blood-check --release", w.calls)
   ok("  it sees no token, and its log says neither the certificate nor the team", one && one[7] == "" && one[8] == "0" && w.log.include?("signed for team (the team), by (the certificate)") && !w.log.include?(TEAM), one, w.log)
-  ok("  what an earlier run packed is gone before, and nothing else", w.builds == ["sparkle"] && !w.log.include?("old build"), w.builds, w.log)
+  ok("  what an earlier run packed is gone before", !w.log.include?("old build"), w.log)
 end
 case_of("the merge that turns it on does, too", BLOOD, switch: "on\n", files: [])
 case_of("off, and a PR with the label: today's beta and release", RUST + %w[rust-promote], switch: "off\n", labelled: true)
@@ -197,7 +209,7 @@ end
 # The room on the disk. What is needed is enough.
 case_of("on, and room enough: it is looked at before the check and before the beta", BLOOD, switch: "on\n", files: ["blood/mac/main.blood"], room: [NEEDS, AFTER]) do |w|
   seen = w.notes.map { |one| one.split.first } & %w[df toolchain]
-  ok("  and before anything else is made", seen == %w[df toolchain] && w.notes.grep(/^df /).size == 2, w.notes)
+  ok("  and before anything else is made", seen == %w[df toolchain] && w.notes.grep(LOOKS).size == 2, w.notes)
 end
 { "too little" => [NEEDS - 1], "none" => [0], "a word" => ["-"], "nothing" => [""] }.each do |what, room|
   case_of("on, df says #{what}: no check, no build, no upload", [], jobs: ["check"], switch: "on\n", files: ["blood/mac/main.blood"], labelled: true, room: room, good: false) do |w|
@@ -205,11 +217,14 @@ end
     ok("  and it says so", w.log.include?(says), w.log)
   end
 end
+case_of("on, what the check built can't be removed: Blood's own folder goes all the same, the job fails, and there is no beta", BLOOD[0, 2], jobs: ["check"], switch: "on\n", files: ["blood/mac/main.blood"], fails: "tracked", good: false, kept: true) do |w|
+  ok("  it says why", w.log.include?("blood/build stays: git tracks something in it"), w.log)
+end
 case_of("on, df fails: the same", [], jobs: ["check"], switch: "on\n", files: ["blood/mac/main.blood"], fails: "df", good: false)
 case_of("on, too little only after the check: no build and no upload", BLOOD[0, 2], switch: "on\n", files: ["blood/mac/main.blood"], labelled: true, room: [NEEDS, AFTER - 1], good: false)
-at_once { ok("the release alone needs less than the check and the release", NEEDS > AFTER && AFTER > 0, NEEDS, AFTER) }
+at_once { ok("each of the two asks for more than a run was seen to take", [NEEDS, AFTER].all? { |one| one > 4 * 1_048_576 }, NEEDS, AFTER) }
 case_of("on, nothing to release: too little stops nothing", BLOOD[0, 2], switch: "on\n", files: ["README.md"], newest: "Built from `HEAD`", room: [0])
-case_of("off: too little stops nothing, and nobody looks", RUST + %w[rust-promote], switch: "off\n", labelled: true, room: [0]) { |w| ok("  nobody", w.notes.grep(/^df /).empty?, w.notes) }
+case_of("off: too little stops nothing, and nobody looks", RUST + %w[rust-promote], switch: "off\n", labelled: true, room: [0]) { |w| ok("  nobody", w.notes.grep(LOOKS).empty?, w.notes) }
 
 # "Run workflow".
 DRY = %w[toolchain cargo certificate trial signed blood-publish]
@@ -237,6 +252,49 @@ case_of("the pinned Rust isn't there: nothing is installed", [], switch: "on\n",
 
 case_of("the folder's path has 75 letters: all of it runs", DRY, jobs: ["dry-run"], switch: "on\n", event: "workflow_dispatch", letters: 75)
 case_of("it has 76, too many for a socket: nothing runs", [], jobs: ["dry-run"], switch: "on\n", event: "workflow_dispatch", letters: 76, good: false)
+
+# The one script that removes a build folder, in a repo of its own for each case and for each of its two folders. Other folders lie beside them.
+def clear(what, says, gone: false, good: gone, env: nil, args: nil)
+  %w[blood/build rust/target/ci-feat-blood-port].each do |path|
+    at_once do
+      Dir.mktmpdir("clear", "/private/tmp") do |at|
+        repo, all = "#{at}/repo", -> { Dir.glob("#{at}/**/*", File::FNM_DOTMATCH).reject { |one| one.include?("/.git/") } }
+        %w[blood/build/db rust/target/ci-main rust/target/debug rust/target/ci-feat-blood-port/debug].each { |one| %w[repo else].each { |to| FileUtils.mkdir_p("#{at}/#{to}/#{one}"); File.write("#{at}/#{to}/#{one}/old", "") } }
+        File.write("#{repo}/blood/.gitignore", "/build/\n"); File.write("#{repo}/rust/.gitignore", "target/\n")
+        git = ->(*more) { system("git", "-C", repo, *more, out: File::NULL) || raise("git #{more}") }
+        git["init", "-q"]
+        # What lies at `one` moves to a place outside, and a link to that takes its place.
+        link = ->(one) { File.rename("#{repo}/#{one}", "#{at}/moved"); File.symlink("#{at}/moved", "#{repo}/#{one}") }
+        yield path, repo, git, link if block_given?
+        before = all[]
+        said, done = Open3.capture2e({ "GITHUB_WORKSPACE" => env || repo }, "#{ROOT}/blood/scripts/pack/clear.sh", *(args || [path]), chdir: repo)
+        lost = before - all[]
+        right = gone ? lost.any? && lost.all? { |one| "#{one}/".start_with?("#{repo}/#{path}/") } && !File.exist?("#{repo}/#{path}") : lost.empty?
+        ok("clear.sh for #{path}, #{what}: #{gone ? "it goes, and nothing else" : "nothing goes"}", done.success? == good && said.match?(says) && right, said, lost)
+      end
+    end
+  end
+end
+clear("an ignored folder", /^\S+ is removed, 0\.0 GB; \d+\.\d GB was free before, \d+\.\d GB after$/, gone: true)
+clear("a link in the folder", / is removed, /, gone: true) { |path, repo| File.symlink("#{repo}/rust/target/ci-main", "#{repo}/#{path}/link") }
+clear("no folder", / isn't there; \d+\.\d GB is free$/, good: true) { |path, repo| FileUtils.rm_r("#{repo}/#{path}") }
+clear("GITHUB_WORKSPACE is empty", / stays: GITHUB_WORKSPACE is empty/, env: "")
+clear("the folder is a link", %r{ stays: (blood/build|rust/target/ci-feat-blood-port) is a link}) { |path, _, _, link| link[path] }
+clear("the one above it is a link", %r{ stays: (blood|rust/target) is a link}) { |path, _, _, link| link[File.dirname(path)] }
+clear("the first on the way is a link", / stays: (blood|rust) is a link/) { |path, _, _, link| link[path[/\A[^\/]+/]] }
+clear("it is a file", / stays: it is no folder/) { |path, repo| FileUtils.rm_r("#{repo}/#{path}"); File.write("#{repo}/#{path}", "") }
+clear("git doesn't ignore it", / stays: git doesn't ignore it/) { |path, repo| File.write("#{repo}/#{path[/\A[^\/]+/]}/.gitignore", "") }
+clear("git tracks a file in it", / stays: git tracks something in it/) { |path, _, git| git["add", "-f", path] }
+[[], [""], ["rust/target"], ["rust/target/ci-main"], ["blood/build/"], ["blood/../rust/target"], %w[blood/build rust/target/ci-main]].each { |args| clear("asked for #{args}", /::error::clear.sh removes blood\/build or rust/, args: args) }
+at_once do
+  [["check", FLOW], ["release", FLOW], ["build-and-test", CI]].each do |name, flow|
+    steps = flow["jobs"][name]["steps"]
+    wants = ["blood/build", *("rust/target/ci-feat-blood-port" unless name == "release")].map { |one| "blood/scripts/pack/clear.sh #{one} || true" }
+    first, rest = steps[1, wants.size], steps[(1 + wants.size)..]
+    ok("#{name}: right after the checkout it clears, before anything else", steps[0]["uses"].to_s.start_with?("actions/checkout") && first.map { |one| one["run"] } == wants && first.none? { |one| one.key?("if") } && rest.none? { |one| one["run"].to_s.include?("ci-feat-blood-port") }, steps[0, 4])
+  end
+  ok("no workflow removes a build folder but with clear.sh, or what was packed in it", Dir["#{ROOT}/.github/workflows/*.yml"].flat_map { |one| File.readlines(one).grep(/rm -[a-z]+ .*build/) }.map(&:strip) == ['rm -rf "${GITHUB_WORKSPACE:?}/blood/build/pack"'])
+end
 
 # What GitHub reads and no step does.
 at_once do
