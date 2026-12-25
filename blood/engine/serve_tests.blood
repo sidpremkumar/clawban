@@ -405,11 +405,13 @@ test "while there is no room for a connection the engine rests, and lets it in a
         let fd: std.os.Fd = std.sys.Unix.connect(b.path)?
         defer std.sys.Net.close_quiet(move fd)
         std.sys.Net.set_nonblocking(fd, true)?
-        // It looks, rests and looks again: three rests in six turns, however busy the Mac is, and not all the time.
-        let begun: u64 = std.sys.Clock.now()
-        for _ in 0..6 { provide { Full } { b.server.turn(mut b.hub, at.listener, begun + HANGS_NS)? } }
-        let took: u64 = std.sys.Clock.now() - begun
-        assert took >= SECOND_NS / 5 && took < HANGS_NS
+        // For a quarter of a second: it looks three or four times, not all the time.
+        let (end, turns): (u64, u64) = (std.sys.Clock.now() + SECOND_NS / 4, 0)
+        while std.sys.Clock.now() < end {
+            provide { Full } { b.server.turn(mut b.hub, at.listener)? }
+            turns += 1
+        }
+        assert turns >= 2 && turns <= 8
         provide { From(.Some(.App)) } {
             is_greeted(b.line(at.listener, fd)?)
             assert b.ask(at.listener, fd, .Hello { build: "7" })? is .Hello { .. }

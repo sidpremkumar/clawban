@@ -59,17 +59,17 @@ The last two columns are filled in as each step closes.
 | Step | Product code | Tests | Product code, counted | Tests, counted |
 | --- | ---: | ---: | --- | --- |
 | [1 Measuring](#1-measuring) | 0 | 1,201 | | |
-| [2 Window](#2-window) | 15,759 | 15,141 | | |
+| [2 Window](#2-window) | 15,759 | 15,176 | | |
 | [3 Board and chat](#3-board-and-chat) | 7,832 | 6,483 | | |
 | [4 Early proofs](#4-early-proofs) | 0 | 0 | 2,447 | 1,093 |
 | [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 7,814 | 5,293 | | |
 | [6 Data, rules and engine](#6-data-rules-and-engine) | 28,768 | 32,870 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,237 | 5,542 | | |
-| [8 Other Mac screens](#8-other-mac-screens) | 30,939 | 25,723 | | |
+| [8 Other Mac screens](#8-other-mac-screens) | 30,939 | 25,726 | | |
 | [9 iPhone](#9-iphone) | 4,856 | 2,884 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 2,037 | 2,418 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 0 | 0 | | |
-| **Total** | **104,242** | **97,555** | | |
+| **Total** | **104,242** | **97,593** | | |
 
 Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
 and 40,000 stands. Another 250 came from step 8's tests: 125 for measuring only when nobody is at the Mac, and 125 for memory
@@ -167,7 +167,7 @@ This file, the [trial report](docs/go-no-go.md), the measuring script, the Rust 
 
 ### 2 Window
 
-*Budget: 15,759 lines, 15,141 of tests.*
+*Budget: 15,759 lines, 15,176 of tests.*
 
 Only the foundations it needs (ids, time, theme, checks and test harness), our own loop, menus and right click, the native composer, the
 web view, scroll bars and bounce, focus and VoiceOver, and displays that aren't 2x. One card owns start time, start and drag peaks, and
@@ -245,7 +245,7 @@ The MCP server, its 55 tools, the bridge and the Rex hook, compared with Rust ca
 
 ### 8 Other Mac screens
 
-*Budget: 30,939 lines, 25,723 of tests.*
+*Budget: 30,939 lines, 25,726 of tests.*
 
 Captain, missions, card, PR review, settings, canvases, bridge, inbox, search, import, tour.
 
