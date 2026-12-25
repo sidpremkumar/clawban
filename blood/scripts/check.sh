@@ -41,7 +41,7 @@ names=() pids=()
 own() { (exec 9>&-; "$@"); }
 step() { local name="$1"; shift; own "$@" >"$logs/$name.log" 2>&1 & names+=("$name") pids+=($!); }
 some() { ! runs "$1" || step "$@"; }
-# Whether only tests with "(timed)" in their name failed, or a time limit of gate_tests.sh, which ends with 75 then, and that beside a Rust check,
+# Whether only tests with "(timed)" in their name failed, or a time limit of a hands' script, which ends with 75 then, and that beside a Rust check,
 # which may be why. LOG NAME CODE
 only_timed() {
     [ -n "$beside" ] || beside="$(scripts/facts.py busy timed)"
@@ -72,8 +72,8 @@ for kind in asan ubsan; do some $kind tests $kind; done
 some box scripts/drive/box_tests.sh
 some build blood --db build/db/build build mac.main -o build/mac
 
-# What gets another run: of the hands' scripts the last one, as the others passed before it.
-alone() { if [ "$1" = hands ]; then own scripts/update/gate_tests.sh; else own tests "$1"; fi; }
+# What gets another run. The hands' scripts all do, as those after the late one didn't run.
+alone() { if [ "$1" = hands ]; then own hands; else own tests "$1"; fi; }
 failed=0 again=()
 for i in "${!names[@]}"; do
     name="${names[$i]}"
