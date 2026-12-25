@@ -53,6 +53,15 @@
 | `clawban-kit/src/webview/tests.rs` `white_text_on_the_light_theme_becomes_readable` | `shell/page_tests.blood` "text for the other look becomes readable, also when it comes later, and what can be read stays" |
 | `clawban-kit/src/webview/tests.rs` `readable_colors_are_left_alone` | `shell/page_tests.blood` "text for the other look becomes readable, also when it comes later, and what can be read stays" |
 | `clawban-kit/src/webview/tests.rs` `text_added_later_is_fixed_too` | `shell/page_tests.blood` "text for the other look becomes readable, also when it comes later, and what can be read stays" |
+| `clawban-kit/src/webview/tests.rs` `a_page_opens_no_connection_ahead_of_a_request` | `shell/page_tests.blood` "a page connects to nothing ahead of a click", "a page's rule alone keeps it from connecting ahead of a click" |
+| `clawban-kit/src/webview/tests.rs` `a_page_sends_no_packets` | `shell/page_tests.blood` "a page can't load anything from the network" |
+| `clawban-kit/src/webview/tests.rs` `a_page_opens_nothing_by_itself` | `shell/page_tests.blood` "a page can't go anywhere, and a script's click on a link opens nothing", "a link opens only just after a press, and only on the web or in Clawban" |
+| `clawban-kit/src/webview/tests.rs` `a_press_opens_one_link` | `shell/page_tests.blood` "a real click opens one link, whatever the page does with the event, and nothing from a frame", "Return in a page opens one link, and holding it opens no more" |
+| `clawban-kit/src/webview/tests.rs` `a_page_cannot_swallow_or_undo_what_tells_of_a_press` | `shell/page_tests.blood` "a real click opens one link, whatever the page does with the event, and nothing from a frame" |
+| `clawban-kit/src/webview/tests.rs` `the_menu_of_a_page_only_copies_and_looks_up` | `shell/page_tests.blood` "a page's right-click menu keeps only what it knows, and nothing that opens or downloads" |
+| `clawban-kit/src/webview/tests.rs` `what_no_policy_covers_is_off` | `shell/page_tests.blood` "a page connects to nothing ahead of a click", "a page can't load anything from the network" |
+| `clawban-kit/src/webview/tests.rs` `a_made_up_command_click_picks_nothing` | `shell/page_tests.blood` "a real click with ⌘ held picks the part it is on, and a script's never does" |
+| `clawban-kit/src/webview/tests.rs` `what_the_app_runs_in_a_page_is_not_the_users_doing` | `shell/page_tests.blood` "what the app calls in a page is no press of the user's, so the page may copy only after a real one" |
 | `clawban-kit/src/webview/snapshot/step.rs` `draws_the_whole_page_once_it_stops_changing` | `shell/shots_tests.blood` "a page is drawn once it has been as high as before three times in a row, at that height" |
 | `clawban-kit/src/webview/snapshot/step.rs` `cuts_a_page_at_the_cap` | `shell/shots_tests.blood` "a long page is cut off, and a part is drawn where it ends up"; that the answer says so in `engine/drawing_tests.blood` "a picture goes to its file and onto the pull request, and nothing stays among ours" |
 | `clawban-kit/src/webview/snapshot/step.rs` `a_fixed_height_wins_over_the_pages_own` | not covered: no caller in Rust asks for a fixed height, so Blood has none |

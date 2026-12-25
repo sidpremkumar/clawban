@@ -95,6 +95,7 @@
 | `clawban-engine/src/command/tests/panels.rs` `only_the_board_on_show_starts_in_its_shipping_yard` | `mac/yard_tests.blood` "another board is in the yard too, one at a time, and one without a captain ends it" |
 | `clawban-engine/src/command/tests/panels.rs` `the_rest_of_the_view_state_is_remembered` | later: step 6: `engine` or the app's own state |
 | `clawban-engine/src/command/tests/panels.rs` `a_mission_that_ends_no_longer_narrows_its_board` | later: step 6: `engine` or the app's own state |
+| `clawban-engine/src/command/tests/panels.rs` `an_agents_chat_switches_out_of_other_tabs_and_stands_over_remembered_tabs` | `mac/panel_tests.blood` "the way back from an agent's chat leads to the captain, whichever tab was open, and the yard leaves the tab as it was"; `screens/captain/panel_tests.blood` "a card's agent takes the captain's place until the user goes back or it is gone, and so does a mission's mate" |
 | `clawban-engine/src/command/tests/settings.rs` `every_group_of_settings_is_replaced_told_and_saved` | later: step 6: `engine` or the app's own state |
 | `clawban-engine/src/command/tests/settings.rs` `a_rig_starts_with_no_settings_from_this_machine` | `data/files_tests.blood` "the settings of an empty file are the first ones, and unknown groups stay" |
 | `clawban-engine/src/command/tests/linear.rs` `a_pass_brings_cards_up_to_date_and_asks_for_no_push` | `linear/sync_tests.blood` "a pull adds, changes and removes cards, and sends nothing back" |

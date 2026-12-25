@@ -1028,6 +1028,7 @@ test "in a dry run no worktree is made or removed, and no t3.json is changed" {
 }
 
 test "what git and lsof list is read" {
+    assert read_status("R  new name\0old name\0 M a\nb\0?? c\0!! .env\0!! data/\0") == (3, 0, [".env", "data/"]) && read_status("").0 == 0
     let list = read_list("worktree /dev/app\nHEAD 1111\nbranch refs/heads/main\n\nworktree /dev/a b\nHEAD 2222\ndetached\nlocked on a disk\n\nworktree /dev/c\nHEAD 3333\nbranch refs/heads/feat/c\nlocked\nprunable gone\n")
     assert [w.path.clone() for w in list] == ["/dev/app", "/dev/a b", "/dev/c"] && [w.locked.clone() for w in list] == [.None, .Some("on a disk"), .Some("")]
     assert list[1].branch.is_none() && list[2].branch == .Some("feat/c") && list[0].head == .Some("1111")

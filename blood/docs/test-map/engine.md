@@ -125,6 +125,7 @@ What the engine's own code did in Rust. A row that names another package is fill
 | `clawban-engine/src/ports/this_mac/tests.rs` `transcripts_are_read_with_the_one_set_of_clients_and_without_the_users_keys` | `t3/agents_tests.blood` "the service reads and lists what T3 has with one database, and no secret is in what it quotes", `rex/chat_tests.blood` "a transcript is read as it grows, without secrets, and afresh when it was written anew", `keys/secrets_tests.blood` "every key that was read or saved is taken out of texts, also the tokens in a sign-in" |
 | `clawban-engine/src/ports/this_mac/tests.rs` `what_a_thread_asks_is_read_without_the_users_keys` | `t3/agents_tests.blood` "the service reads and lists what T3 has with one database, and no secret is in what it quotes", `keys/secrets_tests.blood` "every key that was read or saved is taken out of texts, also the tokens in a sign-in" |
 | `clawban-engine/src/ports/this_mac/tests.rs` `a_grafana_without_an_address_or_a_token_isnt_asked` | `github/grafana_tests.blood` "without an address or a token Grafana isn't asked" |
+| `clawban-engine/src/ports/this_mac/tests.rs` `a_rex_pane_can_be_imported_beside_ones_that_cant_be_read` | `rex/agents_tests.blood` "all panes are listed in order, without starting Rex"; `mcp/tools/imports_tests.blood` "a pane of a session becomes a card when Rex is on" |
 
 ## Starting, and what goes wrong
 
