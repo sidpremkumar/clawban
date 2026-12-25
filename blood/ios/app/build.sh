@@ -38,6 +38,7 @@ if [ "$mode" = archive ]; then
     is "the id" "$(plutil -extract CFBundleIdentifier raw "$plist")" dev.clawban.blood.phone
     is "what it runs on" "$(lipo -archs "$app/ClawbanPhone") $(plutil -extract DTPlatformName raw "$plist") $(plutil -extract MinimumOSVersion raw "$plist")" "arm64 iphoneos 18.0"
     [ -s "$app/PrivacyInfo.xcprivacy" ] || { echo "error: Apple wants the file about privacy in it" >&2; exit 1; }
+    ios/app/public.sh "$app"
     ! codesign --display "$app" 2>/dev/null || { echo "error: it is signed, and nothing here may do that" >&2; exit 1; }
     echo "$app $version ($number): not signed, not sent"
     exit 0
