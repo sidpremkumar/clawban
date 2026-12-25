@@ -86,4 +86,17 @@ label
 is "  with the label: the newest beta is released" "$(promote)" promote
 releases "Promoted"; later "$(printf 'It\n\nRelease: stable')"
 is "a commit that asks for it" "$(promote)" promote
+
+# The iPhone app of rust/: what uploads a build of it. The crates are the ones it is built from, and ios.yml names the same.
+cp "$root/scripts/ci-ios-plan.sh" "$T/repo/scripts/"; git add -A; later "The iPhone's plan"
+iphone() {
+    git tag -f ios-build-1 >/dev/null
+    for one in "$@"; do mkdir -p "$T/repo/$(dirname "$one")"; echo "$RANDOM$RANDOM" >>"$T/repo/$one"; done
+    git add -A; git commit -q -m "${MESSAGE:-Change}"; (cd "$T/repo" && scripts/ci-ios-plan.sh)
+}
+for one in rust/apps/ios/src/lib.rs rust/Cargo.toml rust/Cargo.lock rust/rust-toolchain.toml rust/scripts/build-ios-xcframework.sh Sources/ClawbanIOS/Assets.xcassets/Contents.json project.yml \
+    $(command git -C "$root" ls-files 'rust/crates/*/Cargo.toml'); do is "iPhone: $one" "$(iphone "$one")" testflight; done
+is "iPhone: what it isn't built from" "$(iphone rust/xtask/src/main.rs rust/goldens/ios/home.png Sources/Clawban/a.swift docs/ios.md blood/mac/main.blood)" none
+is "iPhone: a change that opts out" "$(MESSAGE="Change [skip testflight]" iphone rust/Cargo.toml)" none
+is "iPhone: the crates in ios.yml" "$(sed -n "s|^ *- '\(rust/crates/.*\)/\*\*'$|\1|p" "$root/.github/workflows/ios.yml" | sort | paste -sd ' ' -)" "$(cd "$root" && ls -d rust/crates/* | paste -sd ' ' -)"
 exit $failed
