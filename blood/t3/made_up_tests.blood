@@ -57,6 +57,7 @@ priv fn write_quietly(path: str, sql: str) needs { Writer } {
         let db: u64 = 0
         let (.Ok(at), .Ok(what)) = (try std.ffi.CStr.from_str(path), try std.ffi.CStr.from_str(sql)) else { return }
         let _ = Writer.open(at, mut db)
+        let _ = Writer.exec(db, c"PRAGMA synchronous = OFF", 0, 0, 0)
         let _ = Writer.exec(db, what, 0, 0, 0)
         let _ = Writer.close(db)
     }
