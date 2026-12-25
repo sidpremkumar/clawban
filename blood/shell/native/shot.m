@@ -1,8 +1,6 @@
 // Pictures of web pages. A page to be drawn is in no window at all, not even a hidden one: nobody sees it, and it takes no key and no
 // click. It is one of page.m's, under the host SHELL_APART. shots.blood says what is done when, and hears by shell_shot_next what came of it.
 #import "shell.h"
-#import <ImageIO/ImageIO.h>
-#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <WebKit/WebKit.h>
 #import <fcntl.h>
 #import <sys/stat.h>
@@ -84,13 +82,9 @@ static NSData *png_of(CGImageRef image, size_t w, size_t h, const double *back) 
     CGContextDrawImage(into, all, image);
     CGImageRef drawn = CGBitmapContextCreateImage(into);
     CGContextRelease(into);
-    NSMutableData *png = [NSMutableData new];
-    CGImageDestinationRef to = drawn ? CGImageDestinationCreateWithData((__bridge CFMutableDataRef)png, (__bridge CFStringRef)UTTypePNG.identifier, 1, NULL) : NULL;
-    if (to) CGImageDestinationAddImage(to, drawn, NULL);
-    bool done = to && CGImageDestinationFinalize(to);
-    if (to) CFRelease(to);
+    NSData *png = drawn ? [[[NSBitmapImageRep alloc] initWithCGImage:drawn] representationUsingType:NSBitmapImageFileTypePNG properties:@{}] : nil;
     CGImageRelease(drawn);
-    return done ? png : nil;
+    return png;
 }
 
 // Only a new file, for the user alone, and none that is cut off.
