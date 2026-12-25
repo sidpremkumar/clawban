@@ -1,0 +1,157 @@
+/// Tests of boot recipes: a port for every server, commands that pass on exit 0, servers that never answer, and `::1`.
+namespace worlds
+
+/// One small program that is each kind of server and command the recipes below need, by its first argument.
+const PLAY: str = r#"
+import http.server, os, socket, socketserver, sys, time, urllib.request
+what, port = sys.argv[1], int(os.environ["PORT"])
+class V4(socketserver.ThreadingTCPServer): allow_reuse_address = daemon_threads = True
+class V6(V4): address_family = socket.AF_INET6
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        if what == "hang": time.sleep(60)
+        code, body = 200, what
+        if what == "missing": code = 404
+        if what == "web" and self.path == "/orders": body = "web got " + urllib.request.urlopen(os.environ["API_URL"], timeout=5).read().decode()
+        self.send_response(code); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body.encode())
+if what == "idle": time.sleep(60)
+elif what == "build": print("built on", port, sys.argv[2:], flush=True)
+elif what == "broken": sys.exit(3)
+elif what == "v6": V6(("::1", port), H).serve_forever()
+else: V4(("127.0.0.1", port), H).serve_forever()
+"#
+
+priv fn play(name: str, what: str, args: Vec<str> = []) -> data.BootStep {
+    let words: Vec<str> = ["-u", "-c", PLAY.clone(), what.clone()]
+    for a in args { words.push(a.clone()) }
+    data.BootStep { name: name.clone(), command: "/usr/bin/python3", args: words, kind: .Some(.Server) }
+}
+
+/// Boots `steps` for real and looks at them until the boot is over.
+priv fn boot(mut m: Manager, id: data.WorldId, dir: str, steps: Vec<data.BootStep>) -> data.WorldSummary needs { outside.Worlds, ProxyService, OtelService, std.sys.Clock, std.sys.Fs } {
+    m.approve_repo(dir, steps)
+    let _ = m.request_boot(id, dir, dir, dir, steps)
+    let deadline = std.sys.Clock.now() + 30_000_000_000
+    while (m.entries[0].summary.state is .Prepared | .Ready) && std.sys.Clock.now() < deadline { let _ = m.tick(20) }
+    m.entries[0].summary.clone()
+}
+
+/// What `path` of the World says behind its front door.
+priv fn get(w: data.WorldSummary, path: str) -> str needs { std.sys.Process } {
+    let ask = "import sys,urllib.request as u; print(u.urlopen(u.Request(sys.argv[1], headers={'X-Clawban-World-Token': sys.argv[2]}), timeout=10).read().decode())"
+    let (_, out, err) = run_py(ask, ["${w.url}$path", w.auth_token.clone()])
+    "$out$err"
+}
+
+test "a real recipe with an api server and a web server runs both on ports of their own, 2/2 Live, and an ::1-only server answers behind the front door" {
+    let os = Shared.new_mutex<FakeOtelState>(FakeOtelState {})
+    defer Shared.release_mutex<FakeOtelState>(move os)
+    provide { std.sys.Host, Native, ProxyNative, FakeOtel(os) } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "clawban-workshop")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        provide { LiveWorlds(dir.path()), LiveProxy } {
+            let m = Manager.new()
+            let id = data.WorldId.new("w-two")
+            // `web` is written first and names the port of `api-server`, which it depends on.
+            let web = data.BootStep { depends_on: ["api-server"], primary: true, env: [data.EnvVar { key: "API_URL", value: "http://127.0.0.1:$${STEP_API_SERVER_PORT}/" }], ..play("web", "web") }
+            let live = boot(mut m, id, dir.path(), [web, data.BootStep { ready_path: "/health", ..play("api-server", "api") }])
+            assert live.error == "" && live.state == .Live && live.progress == 2 && live.total_steps == 2 && live.step == "web"
+            let (api, page) = (m.entries[0].procs[0].clone(), m.entries[0].procs[1].clone())
+            assert api.name == "api-server" && page.name == "web" && api.port != page.port && live.port == page.port && live.pid == page.pid
+            assert get(live, "/orders") == "web got api"
+            assert m.stop(id, 500) == 0 && m.entries[0].procs.is_empty()
+            let (_, left, _) = run_py("import os,sys\nfor p in sys.argv[1:]:\n  try: os.killpg(int(p), 0); print('alive', p)\n  except ProcessLookupError: pass", ["${api.pid}", "${page.pid}"])
+            assert left == ""
+
+            let six = boot(mut m, id, dir.path(), [play("six", "v6")])
+            assert six.error == "" && six.state == .Live && get(six, "/") == "v6"
+            assert m.stop(id, 500) == 0
+        }
+    }
+}
+
+test "real servers that answer 404, listen nowhere or hang fail at their deadline with the step and what the last probe saw" {
+    let os = Shared.new_mutex<FakeOtelState>(FakeOtelState {})
+    defer Shared.release_mutex<FakeOtelState>(move os)
+    provide { std.sys.Host, Native, ProxyNative, FakeOtel(os) } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "clawban-workshop")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        provide { LiveWorlds(dir.path()), LiveProxy } {
+            let m = Manager.new()
+            let id = data.WorldId.new("w-late")
+            for (what, saw) in [("missing", "HTTP 404 on /). Set its ready_path"), ("idle", "connection refused on 127.0.0.1:PORT and [::1]:PORT). Make it listen on $$PORT (PORT)"), ("hang", "connected on port PORT, but no answer on /)")] {
+                let failed = boot(mut m, id, dir.path(), [play("api", "api"), data.BootStep { ready_timeout_secs: 2, ..play("late", what) }])
+                assert failed.state == .Invalid && failed.pid == 0 && m.entries[0].procs.is_empty()
+                let want = std.text.replace(saw, "PORT", "${failed.port}").replace("$$${failed.port}", "$$PORT")
+                assert failed.error.starts_with("Step 'late' timed out after 2s (last probe: $want")
+            }
+        }
+    }
+}
+
+test "a real command step passes on exit 0 with its port filled in, and one that exits 3 fails" {
+    let os = Shared.new_mutex<FakeOtelState>(FakeOtelState {})
+    defer Shared.release_mutex<FakeOtelState>(move os)
+    provide { std.sys.Host, Native, ProxyNative, FakeOtel(os) } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "clawban-workshop")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        provide { LiveWorlds(dir.path()), LiveProxy } {
+            let m = Manager.new()
+            let id = data.WorldId.new("w-command")
+            let done = boot(mut m, id, dir.path(), [data.BootStep { kind: .Some(.Command), ..play("test", "build", ["--port=$$PORT"]) }])
+            assert done.error == "" && done.state == .Passed && done.pid == 0 && done.port == 0 && done.url == "" && done.status() == "Passed"
+            assert done.logs.any({ l => l.text.starts_with("built on ") && !l.text.contains("$") && l.text.contains("--port=") })
+            assert !m.tick(0) && m.entries[0].procs.is_empty() && m.entries[0].otel_handle.is_none()
+            let broken = boot(mut m, id, dir.path(), [data.BootStep { kind: .Some(.Command), ..play("test", "broken") }])
+            assert broken.state == .Invalid && broken.error == "Step 'test' exited with status 3."
+        }
+    }
+}
+
+test "a server has 60 seconds by default, and any server that ends takes the World down with it" {
+    let ws = Shared.new_mutex<outside.WorldsState>(outside.WorldsState {})
+    defer Shared.release_mutex<outside.WorldsState>(move ws)
+    let ps = Shared.new_mutex<FakeProxyState>(FakeProxyState {})
+    defer Shared.release_mutex<FakeProxyState>(move ps)
+    let os = Shared.new_mutex<FakeOtelState>(FakeOtelState {})
+    defer Shared.release_mutex<FakeOtelState>(move os)
+    provide { std.sys.Host } { provide { std.sys.Clock.Test, Native, outside.FakeWorlds(ws), FakeProxy(ps), FakeOtel(os) } {
+        let m = Manager.new()
+        let id = data.WorldId.new("w-clock")
+        let steps: Vec<data.BootStep> = [data.BootStep { name: "api", command: "api", ready_path: "/" }, data.BootStep { name: "web", command: "web" }]
+        m.approve_repo("/r", steps)
+        let missing = outside.ProbeResult { ready: false, status: 404, pid_alive: true, detail: "HTTP 404 on /" }
+        Shared.with_mutex(ws) { mut s => for _ in 0..3u64 { s.probes.push(missing.clone()) } }
+
+        let _ = m.request_boot(id, "/r", "/w", "/w", steps)
+        assert m.tick(0) && m.summaries()[0].status() == "Waiting for api" && m.summaries()[0].logs.any({ l => l.text == "Waiting for 'api': HTTP 404 on /" })
+        std.sys.Clock.Test.advance(std.time.Duration { ns: 59_000_000_000 })
+        assert !m.tick(0) && m.summaries()[0].state == .Ready
+        std.sys.Clock.Test.advance(std.time.Duration { ns: 1_000_000_000 })
+        assert m.tick(0) && m.summaries()[0].state == .Invalid
+        assert m.summaries()[0].error == "Step 'api' timed out after 60s (last probe: HTTP 404 on /). Set its ready_path to a page that answers 2xx or 3xx."
+        assert Shared.with_mutex(ws) { mut s => s.spawned.len() == 1 && s.stopped == [1] }
+
+        // Now both answer at once. Then `api`, whose page isn't the one that is open, ends.
+        let _ = m.request_boot(id, "/r", "/w", "/w", steps)
+        assert m.tick(0) && m.summaries()[0].status() == "Waiting for web" && m.tick(0) && m.summaries()[0].state == .Live
+        Shared.with_mutex(ws) { mut s =>
+            assert s.spawned[1].port != s.spawned[2].port && s.spawned[2].env.contains(("STEP_API_PORT", "${s.spawned[1].port}"))
+            s.polls.insert(2, [outside.WorldPoll { exited: .Some(1) }])
+        }
+        assert m.tick(0) && m.summaries()[0].state == .Invalid && m.summaries()[0].error == "Step 'api' exited with status 1."
+        assert Shared.with_mutex(ws) { mut s => s.stopped == [1, 3, 2] }
+        assert Shared.with_mutex(ps) { mut s => s.stopped.len() == 1 }
+
+        // The last step of an older recipe ends between the look at its output and the probe: it still passes.
+        let once: Vec<data.BootStep> = [data.BootStep { name: "worker", command: "worker" }]
+        m.approve_repo("/r", once)
+        let _ = m.request_boot(id, "/r", "/w", "/w", once)
+        Shared.with_mutex(ws) { mut s =>
+            s.probes.push(outside.ProbeResult { ready: false, pid_alive: false, detail: "process exited" })
+            s.polls.insert(4, [outside.WorldPoll {}, outside.WorldPoll { exited: .Some(0) }])
+        }
+        assert !m.tick(0) && m.tick(0) && m.summaries()[0].state == .Passed
+    } }
+}

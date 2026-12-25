@@ -6,7 +6,7 @@ pub shareable extern service Native {
     fn alloc_port(mut port: u16) -> i32 = "worlds_alloc_port";
     fn spawn(words: [u8], env: [u8], cwd: [u8], mut pid: u32, mut err: i32) -> u64 = "worlds_spawn";
     fn poll(id: u64, wait_ms: u64, mut buf: [u8], mut len: u64, mut status: i32) -> i32 = "worlds_poll";
-    fn probe(port: u16, path: [u8], expected_pid: u32, timeout_ms: u64, mut status: u16, mut alive: i32) -> i32 = "worlds_probe";
+    fn probe(port: u16, path: [u8], expected_pid: u32, timeout_ms: u64, mut status: u16, mut alive: i32, mut err: i32) -> i32 = "worlds_probe";
     fn stop(id: u64, grace_ms: u64) -> u32 = "worlds_stop";
     fn reap_pgids(dir: [u8], grace_ms: u64) -> u32 = "worlds_reap_pgids";
 }
@@ -17,6 +17,10 @@ const W_ERRORS: i32 = 2
 const W_EXITED: i32 = 3
 const W_CLOSED: i32 = 4
 const W_GONE: i32 = 5
+
+// `errno` values of macOS that a probe reports.
+const E_REFUSED: i32 = 61
+const E_TIMED_OUT: i32 = 60
 
 const SAFE_PATH: str = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
 
@@ -43,6 +47,16 @@ pub fn child_env(spec: outside.WorldSpawn, home: str) -> Vec<str> {
     let out: Vec<str> = []
     env.for_each { k, v => out.push("$k=$v") }
     out
+}
+
+/// What one probe saw, in words.
+priv fn probe_detail(status: u16, alive: bool, err: i32, port: u16, path: str) -> str {
+    if status > 0 { return "HTTP $status on $path" }
+    if !alive { return "process exited" }
+    if err == E_REFUSED { return "connection refused on 127.0.0.1:$port and [::1]:$port" }
+    if err == E_TIMED_OUT { return "connected on port $port, but no answer on $path" }
+    if err == 0 { return "no HTTP answer on port $port" }
+    "${(std.os.Errno { code: err }).message()} on port $port"
 }
 
 /// Real `outside.Worlds` layer for `clawban-workshop`.
@@ -115,13 +129,14 @@ pub layer LiveWorlds(home: str): outside.Worlds needs { Native } {
                     fail outside.Failed { fault: .Refused, why: "Workshop only probes Clawban-allocated loopback ports." }
                 }
                 let status: u16 = 0
-                let alive: i32 = 0
-                let ready = Native.probe(port, std.bytes.of_str(path), pid, timeout_ms, mut status, mut alive) == 1
+                let (alive, err): (i32, i32) = (0, 0)
+                let ready = Native.probe(port, std.bytes.of_str(path), pid, timeout_ms, mut status, mut alive, mut err) == 1
                 .Probed(outside.ProbeResult {
                     ready
                     status
                     pid_alive: alive == 1
-                    detail: if ready { "HTTP $status" } else if alive == 1 { "waiting" } else { "process exited" }
+                    detail: probe_detail(status, alive == 1, err, port, path)
+                    refused: alive == 1 && err == E_REFUSED
                 })
             }
             .Stop { handle, grace_ms } => .Stopped { orphans: Native.stop(handle, grace_ms) }

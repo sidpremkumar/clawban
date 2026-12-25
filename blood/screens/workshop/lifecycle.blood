@@ -66,16 +66,18 @@ pub fn draw_boot_progress(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     if w.state is .Live { return }
     let booting = w.state is .Prepared | .Ready
     let failed = (w.state is .Invalid | .Suspended) && (!w.error.is_empty() || !w.logs.is_empty())
-    if !booting && !failed { return }
+    let passed = w.state is .Passed
+    if !booting && !failed && !passed { return }
     let bg = if failed { t.laid(t.shade(.Red), 0.08) } else { t.color(.Column) }
     let style = v.style(ui.Style { bg: .Some(bg), pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_XS) })
     v.row("boot_panel", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM, style }) { mut v =>
-        let tone: kit.Tone = if failed { .RedText } else { .Cyan }
-        v.text("world_state", w.state.label(), t.strong(mut v, .Meta, tone))
+        let tone: kit.Tone = if failed { .RedText } else if passed { .Green } else { .Cyan }
+        v.text("world_state", w.status(), t.strong(mut v, .Meta, tone))
         v.text("world_repo", short_repo_name(w.repo), t.words(mut v, .Mono, .Text))
         if booting && !w.step.is_empty() {
-            let progress = if w.total_steps > 0 && w.progress > 0 { " (${w.progress}/${w.total_steps})" } else { "" }
-            v.text("world_step", "${w.step}$progress", t.words(mut v, .Meta, .TextDim))
+            let progress = if w.total_steps > 0 && w.progress > 0 { "${w.progress}/${w.total_steps}" } else { "" }
+            // While it waits for a server, the status names the step already.
+            v.text("world_step", if w.state is .Ready { progress } else if progress.is_empty() { w.step.clone() } else { "${w.step} ($progress)" }, t.words(mut v, .Meta, .TextDim))
         }
         if booting && w.port > 0 {
             v.text("world_port", "127.0.0.1:${w.port}", t.words(mut v, .Mono, .TextDim))
@@ -134,7 +136,7 @@ pub fn draw_diagnostics_inspector(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
         }
         v.text("dw_health", h_txt, t.words(mut v, .Mono, .TextDim))
         if s.current_world() is .Some(w) {
-            v.text("dw_state", "${short_repo_name(w.repo)} · ${w.state.label()} · branch ${w.branch}", t.words(mut v, .Mono, .Text))
+            v.text("dw_state", "${short_repo_name(w.repo)} · ${w.status()} · branch ${w.branch}", t.words(mut v, .Mono, .Text))
             if w.front_door_port > 0 {
                 let cov = std.num.max(s.web.covered_count(), w.proxy_requests)
                 let uncov = s.web.uncovered_count()

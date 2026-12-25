@@ -2,8 +2,8 @@
 namespace capsules
 
 pub const CAPSULE_WORKTREE_ROOT: str = "/tmp/clawban-workshop"
-/// How long one git command may take, how long each finite build step may take, and how long the server has to answer once it was
-/// started. A build step's time never comes off the server's.
+/// How long one git command may take, how long each command step may take, and how long each server has to answer once it
+/// was started, unless its step sets `ready_timeout_secs`. A command's time never comes off a server's.
 pub const DEFAULT_GIT_TIMEOUT_MS: u64 = 30_000
 pub const DEFAULT_BUILD_TIMEOUT_MS: u64 = 60_000
 pub const DEFAULT_BOOT_TIMEOUT_MS: u64 = 15_000
@@ -26,7 +26,10 @@ pub shareable service CapsuleExecutor { fn run_once(capsule: Capsule, target_ref
 /// Generic HTTP exchange types and pluggable World runtime (S4 front door + S2 Schedule + PGID isolation).
 @derive(Eq, Show) pub struct HttpExchangeReq { pub method: str = "GET", pub path: str = "/", pub body: str = "", pub headers: Vec<(str, str)> = [] }
 @derive(Eq, Show) pub struct HttpExchangeRes { pub status: u16 = 0, pub headers: Vec<(str, str)> = [], pub body: str = "", pub error: str = "" }
-@derive(Eq, Show) pub struct BootedWorld { pub world_handle: u64 = 0, pub proxy_handle: u64 = 0, pub front_door_port: u16 = 0, pub auth_token: str = "" }
+@derive(Eq, Show) pub struct BootedWorld {
+    /// Every server of the recipe, in the order they started.
+    pub world_handles: Vec<u64> = [], pub proxy_handle: u64 = 0, pub front_door_port: u16 = 0, pub auth_token: str = ""
+}
 @derive(Copy, Eq, Show) pub struct Limits { pub git_ms: u64 = DEFAULT_GIT_TIMEOUT_MS, pub build_ms: u64 = DEFAULT_BUILD_TIMEOUT_MS, pub boot_ms: u64 = DEFAULT_BOOT_TIMEOUT_MS }
 /// Whether the program is ending, so that a run on another thread gives up at its next look instead of at its deadline.
 pub shareable service Halt { fn is_asked() -> bool; }
@@ -141,6 +144,7 @@ pub fn validate_boot_steps(steps: Vec<data.BootStep>, worktree: str) -> Result<V
         for s in steps { if !done.contains(s.name) && s.depends_on.all({ d => done.contains(d) }) { ordered.push(s.clone()); done.push(s.name.clone()); progressed = true } }
         if !progressed { return .Err("cyclic dependency in boot recipe") }
     }
+    if data.recipe_problem(ordered) is .Some(why) { return .Err(why) }
     .Ok(ordered)
 }
 

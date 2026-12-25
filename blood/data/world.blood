@@ -10,16 +10,28 @@ pub fn WorldId.text(w: WorldId) -> str { w.id.text.clone() }
 
 /// Lifecycle state of a Workshop world managed by `clawban-workshop`.
 @derive(std.Json, Copy, Eq, Show)
-pub enum WorldState { Cold, Prepared, Ready, Live, Suspended, Invalid }
+pub enum WorldState {
+    Cold
+    /// A command of the recipe runs.
+    Prepared
+    /// A server of the recipe was started and hasn't answered yet.
+    Ready
+    Live
+    Suspended
+    Invalid
+    /// Every step was a command and exited 0. Nothing runs and there is no page to open.
+    Passed
+}
 
 pub fn WorldState.label(state: WorldState) -> str {
     match state {
         .Cold => "Cold"
         .Prepared => "Prepared"
-        .Ready => "Ready"
+        .Ready => "Waiting"
         .Live => "Live"
         .Suspended => "Suspended"
         .Invalid => "Invalid"
+        .Passed => "Passed"
     }
 }
 
@@ -27,18 +39,111 @@ pub fn WorldState.label(state: WorldState) -> str {
 @derive(std.Json, Eq, Show)
 pub struct EnvVar { pub key: str, pub value: str }
 
+/// What a boot step does: a server stays up and answers HTTP, a command runs to its end and passes on exit 0.
+@derive(std.Json, Copy, Eq, Show) @std.Json(rename_all: "lowercase")
+pub enum StepKind { Server, Command }
+
+/// How long a server may take to answer `ready_path` when its step sets no `ready_timeout_secs`.
+pub const DEFAULT_READY_SECS: u64 = 60
+
 /// One boot or dev-server step in a repository's world recipe.
+///
+/// Every server gets a port of its own, as `PORT` in its environment. `args` and `env` values may name it as `$PORT`, and the
+/// port of any server step as `${STEP_<NAME>_PORT}`: the step `api-server` is `STEP_API_SERVER_PORT`.
 @derive(std.Json, Eq, Show)
 pub struct BootStep {
     pub name: str
     pub command: str
     pub args: Vec<str> = []
     pub cwd: str = ""
-    /// HTTP path probed on `127.0.0.1:<port>` for the server step; empty for finite build steps.
+    /// HTTP path probed on the server's port, on `127.0.0.1` and then `::1`. Empty means `/`.
     pub ready_path: str = ""
-    /// Names of earlier steps that must exit 0 before this step runs.
+    /// Names of steps that must be done before this one starts: a command exited 0, a server answered.
     pub depends_on: Vec<str> = []
     pub env: Vec<EnvVar> = []
+    /// Without a kind, a step is a server when it has a `ready_path` or is the last one.
+    @std.Json(omit_empty: true) pub kind: Option<StepKind> = .None
+    /// The server whose page Workshop opens. Without one, it is the last server.
+    pub primary: bool = false
+    /// Seconds this server has to answer; 0 means `DEFAULT_READY_SECS`.
+    pub ready_timeout_secs: u64 = 0
+}
+
+/// Whether step `at` of `steps`, which are in boot order, is a server.
+pub fn is_server_step(steps: Vec<BootStep>, at: u64) -> bool {
+    if at >= steps.len() { return false }
+    match steps[at].kind {
+        .Some(kind) => kind is .Server
+        .None => !steps[at].ready_path.is_empty() || at + 1 == steps.len()
+    }
+}
+
+/// Which of `steps`, in boot order, serves the page to open. `.None` when all of them are commands.
+pub fn page_step(steps: Vec<BootStep>) -> Option<u64> {
+    let last: Option<u64> = .None
+    for i in 0..steps.len() {
+        if !is_server_step(steps, i) { continue }
+        if steps[i].primary { return .Some(i) }
+        last = .Some(i)
+    }
+    last
+}
+
+/// The variable that holds the port of the server step `name`: `api-server` is `STEP_API_SERVER_PORT`.
+pub fn step_port_var(name: str) -> str {
+    let out: Vec<u8> = [if std.text.is_ascii_alnum(b) { b } else { '_' } for b in std.bytes.of_str(std.text.upper(name))]
+    "STEP_${std.text.from_utf8_lossy(out)}_PORT"
+}
+
+/// `text` with `$NAME` and `${NAME}` replaced for every name in `ports`. Any other variable stays for the step's own shell.
+/// `.Err` holds the `STEP_<NAME>_PORT` that no server step has.
+pub fn fill_ports(text: str, ports: Vec<(str, u16)>) -> Result<str, str> {
+    let (raw, out, at): ([u8], std.bytes.Bytes, u64) = (std.bytes.of_str(text), std.bytes.Bytes.new(), 0)
+    while at < raw.len() {
+        let dollar = std.bytes.find_byte(raw, at, raw.len(), '$')
+        out.push_bytes(raw[at..dollar])
+        at = dollar
+        if at >= raw.len() { break }
+        let braced = at + 1 < raw.len() && raw[at + 1] == '{'
+        let start = if braced { at + 2 } else { at + 1 }
+        let end = start
+        while end < raw.len() && (std.text.is_ascii_alnum(raw[end]) || raw[end] == '_') { end += 1 }
+        // `${NAME:-3000}` is the shell's to read.
+        let whole = !braced || (end < raw.len() && raw[end] == '}')
+        let name = std.text.from_utf8_lossy(raw[start..end])
+        let after = if braced && whole { end + 1 } else { end }
+        if whole && ports.find({ p => p.0 == name }) is .Some(found) { out.push_str("${found.1}") }
+        else if whole && name.starts_with("STEP_") && name.ends_with("_PORT") { return .Err(name) }
+        else { out.push_bytes(raw[at..after]) }
+        at = after
+    }
+    .Ok(std.text.from_utf8_lossy(out))
+}
+
+/// Why `steps`, in boot order, can't boot although each one is whole.
+pub fn recipe_problem(steps: Vec<BootStep>) -> Option<str> {
+    let (primary, ports): (str, Vec<(str, u16)>) = ("", [("PORT", 0)])
+    for i in 0..steps.len() {
+        let name = steps[i].name.clone()
+        let is_server = is_server_step(steps, i)
+        if steps[i].primary {
+            if !is_server { return .Some("Boot step '$name' is marked primary, but it is a command. Only a server has a page to open.") }
+            if !primary.is_empty() { return .Some("Boot steps '$primary' and '$name' are both marked primary. Mark one.") }
+            primary = name.clone()
+        }
+        if !is_server { continue }
+        let key = step_port_var(name)
+        if ports.any({ p => p.0 == key }) { return .Some("Two server steps share the port variable $key. Rename '$name'.") }
+        ports.push((key, 0))
+    }
+    for s in steps {
+        let texts: Vec<str> = s.args.clone()
+        for e in s.env { texts.push(e.value.clone()) }
+        for text in texts {
+            if fill_ports(text, ports) is .Err(unknown) { return .Some("Boot step '${s.name}' uses $unknown, but no server step has that name.") }
+        }
+    }
+    .None
 }
 
 /// Exact boot commands shown in the per-repo approval sheet before Workshop executes anything.
@@ -106,6 +211,11 @@ pub struct WorldSummary {
     pub proxy_requests: u64 = 0, pub proxy_rejected: u64 = 0, pub proxy_flows: Vec<ProxyFlow> = []
     pub otel_port: u16 = 0, pub otel_rejected: u64 = 0, pub otel_received: u64 = 0, pub otel_decoded: u64 = 0, pub otel_dropped: u64 = 0, pub otel_spans: Vec<TraceSpan> = []
     @std.Json(omit_empty: true) pub board_id: Option<base.Id<base.of.Board>> = .None
+}
+
+/// What to tell the user about the World: the state, or the step it waits for.
+pub fn WorldSummary.status(w: WorldSummary) -> str {
+    if (w.state is .Ready) && !w.step.is_empty() { "Waiting for ${w.step}" } else { w.state.label() }
 }
 
 /// Supervision health of the 4th program `clawban-workshop`.

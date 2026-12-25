@@ -405,21 +405,24 @@ static int wait_delay(struct proxy_server *srv, uint64_t delay_ms) {
     return stopping ? -1 : 0;
 }
 
-static int connect_upstream(uint16_t port) {
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
+static int connect_family(int family, uint16_t port) {
+    int fd = socket(family, SOCK_STREAM, 0);
     if (fd < 0) return -1;
     (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
     int yes = 1;
     (void)setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof(yes));
-    struct sockaddr_in addr = {0};
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    addr.sin_port = htons(port);
-    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
-        close(fd);
-        return -1;
-    }
-    return fd;
+    struct sockaddr_in v4 = {.sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    struct sockaddr_in6 v6 = {.sin6_family = AF_INET6, .sin6_port = htons(port), .sin6_addr = in6addr_loopback};
+    int rc = family == AF_INET ? connect(fd, (struct sockaddr *)&v4, sizeof(v4)) : connect(fd, (struct sockaddr *)&v6, sizeof(v6));
+    if (rc == 0) return fd;
+    close(fd);
+    return -1;
+}
+
+// The app's server on 127.0.0.1, or on ::1 when it only listens there. `worlds_probe` picks the address the same way.
+static int connect_upstream(uint16_t port) {
+    int fd = connect_family(AF_INET, port);
+    return fd >= 0 ? fd : connect_family(AF_INET6, port);
 }
 
 static void send_simple_response(int fd, int status, const char *reason, const char *extra_hdr, const char *body) {
@@ -871,7 +874,7 @@ static void *conn_worker(void *arg) {
         if (!ci_eq(method, "POST")) { send_simple_response(cfd, 405, "Method Not Allowed", NULL, "POST required\n"); goto cleanup; }
         target[strcspn(target, "?")] = 0;
         int traces = strcmp(target, "/v1/traces") == 0, is_pb = ci_eq(ctype, "application/x-protobuf"), is_gz = ci_eq(cenc, "gzip"), bad = 0;
-        if (!traces && strcmp(target, "/v1/metrics") != 0 && strcmp(target, "/v1/logs") != 0) { send_simple_response(cfd, 404, "Not Found", NULL, "Use /v1/traces\n"); goto cleanup; }
+        int known = traces || strcmp(target, "/v1/metrics") == 0 || strcmp(target, "/v1/logs") == 0;
         uint8_t *copy = NULL; size_t take = 0;
         if (is_chunked) bad = read_chunked_body(srv, cfd, hdr_buf + hdr_end, already, P_MAX_BODY_BYTES, &copy, &take);
         else if (content_len > P_MAX_BODY_BYTES) bad = -413;
@@ -881,6 +884,7 @@ static void *conn_worker(void *arg) {
             if (pre > 0) memcpy(copy, hdr_buf + hdr_end, pre);
             if (pre < take && read_exact(srv, cfd, copy + pre, take - pre, P_READ_TIMEOUT_MS) != 0) bad = -400;
         }
+        if (!known) bad = -404; // only after the body is read: closing with unread bytes resets the connection and loses the answer
         // Metrics and logs are accepted and discarded. A trace batch is queued only when Workshop can decode it.
         if (traces && !bad && ((!is_pb && ctype[0] && !ci_eq(ctype, "application/json")) || (!is_gz && cenc[0] && !ci_eq(cenc, "identity")))) bad = -415;
         if (traces && !bad) { copy[take++] = (uint8_t)(is_pb | is_gz << 1); if (srv->otel_check(copy, take) != 1) bad = -400; } // both readers leave a spare byte for the format
@@ -893,7 +897,8 @@ static void *conn_worker(void *arg) {
         }
         pthread_mutex_unlock(&srv->lock);
         if (copy) { memset(copy, 0, take); free(copy); }
-        if (bad == -413) send_simple_response(cfd, 413, "Payload Too Large", NULL, "OTLP payload too large\n");
+        if (bad == -404) send_simple_response(cfd, 404, "Not Found", NULL, "Use /v1/traces\n");
+        else if (bad == -413) send_simple_response(cfd, 413, "Payload Too Large", NULL, "OTLP payload too large\n");
         else if (bad == -415) send_simple_response(cfd, 415, "Unsupported Media Type", NULL, "Send application/x-protobuf or application/json, plain or gzip\n");
         else if (bad) send_simple_response(cfd, 400, "Bad Request", NULL, "Could not read the OTLP body\n");
         else {

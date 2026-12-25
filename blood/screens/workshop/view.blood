@@ -371,7 +371,7 @@ priv fn draw_switcher_menu(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme
             v.text("sw_worlds", "Worlds", t.words(mut v, .Micro, .TextFaint))
             for i in 0..std.num.min(s.worlds.len(), 4u64) {
                 let w = s.worlds[i].clone()
-                let lbl = "${if w.branch.is_empty() { short_repo_name(w.repo) } else { w.branch }} · ${w.state.label()}"
+                let lbl = "${if w.branch.is_empty() { short_repo_name(w.repo) } else { w.branch }} · ${w.status()}"
                 kit.button(mut v, "sw_w_$i", lbl, kit.ButtonLook { kind: .Bare, on: .Some(s.active_world == .Some(w.id.clone())) }, t, .SwitchWorld { id: w.id.clone() })
             }
             if s.current_world() is .Some(cw) && (cw.state is .Live) {
