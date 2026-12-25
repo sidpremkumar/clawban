@@ -168,7 +168,7 @@ test "an agent is settled once, and its button is busy until that is over" {
         // A page from before says nothing of it.
         r.news()
         assert settle(mut r) == 0 && r.s.listed()[0].cards[0].settling
-        r.ends(r.s.count, how.clone())
+        r.ends(r.s.count, how)
         assert !r.s.listed()[0].cards[0].settling
     }
 }
@@ -361,7 +361,7 @@ test "a label goes to GitHub once for a press, and the board looks at GitHub aga
         assert r.does(.List(.Do { out: .Labels { url: url.clone() } })) == [Out.Labels { pull: url.clone() }]
         assert r.does(.List(.Do { out: .Label { url: url.clone(), name: "docs", on: true } })) == [Out.Do { n: 1, command: .Pull(.Act { pull: url.clone(), act: .Labels { add: ["docs"], remove: [] } }) }]
         assert r.does(.List(.Do { out: .Label { url: url.clone(), name: "docs", on: true } })).is_empty()
-        r.ends(1, how.clone())
+        r.ends(1, how)
         let after = std.mem.replace(mut r.s.outs, [])
         if how is .Done { assert after == [Out.Do { n: 2, command: .App(.Reread { board: .Some(id(1)) }) }] } else { assert after.is_empty() }
         assert r.does(.List(.Do { out: .Label { url: url.clone(), name: "docs", on: false } })).len() == 1

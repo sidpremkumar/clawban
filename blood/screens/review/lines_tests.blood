@@ -168,7 +168,7 @@ test "comments wait under their lines and go out as one review, which stays unti
     let both: Vec<data.PullComment> = [on(.Right, 1, "One"), on(.Right, 2, "Two")]
     d.press("Submit Review")
     types(mut d, .Summary, .Submit)
-    assert asked(mut d) == [(1, review(.Comment, "Good", both.clone()))]
+    assert asked(mut d) == [(1, review(.Comment, "Good", both))]
     // On its way nothing is taken out of it. Refused, all of it stays.
     tell(mut d, .Unpend { at: 0 })
     assert ends(mut d, 1, no(false)) && d.says("GitHub didn't take it.") && d.a.s.acts.pending.len() == 2 && d.a.s.acts.boxes[3].text == "Good "
