@@ -33,6 +33,7 @@ and its MCP port. `blood/pack/pack.sh build/pack/Clawban.app` makes a developmen
 touch it and, on `main`, uploads a TestFlight build when it changed (`scripts/ci-ios-plan.sh -v`; opt out with
 `[skip testflight]`). iOS-only commits don't build a Mac beta. Don't run `scripts/testflight.sh` by hand after pushing;
 check `gh run list --workflow ios.yml -L 3`. Details: `docs/ios.md`.
+At most one upload a day: a shared change that breaks only the iPhone archive can stay unseen until the next one.
 
 ## Getting Started tour
 

@@ -3,11 +3,14 @@
 # new TestFlight build for HEAD? Prints one word:
 #
 #   testflight   something Clawban for iPhone is built from changed since the last uploaded build
-#   none         nothing iOS changed (or every such commit opted out)
+#   none         nothing iOS changed (or every such commit opted out), or the last uploaded build is less than a day old
 #
 # It compares HEAD with the newest ios-build-<n> tag that is an ancestor of HEAD (scripts/testflight.sh pushes
 # one after each successful upload), so a burst of pushes becomes one build and a failed upload is retried by
 # the next push.
+#
+# At most one build a day: what changes sooner goes along with the first push after that. The day begins at the commit of the
+# ios-build-<n> tag with the highest number. Without a time that can be read, or with one in the future, nothing waits.
 #
 # Opt a commit out with "[skip testflight]" anywhere in its message (or a "TestFlight: none" line).
 #
@@ -43,6 +46,13 @@ for c in $(git rev-list --no-merges "$base..HEAD"); do
     continue
   fi
   say "  ${c:0:7} changes the iOS app: $(git log -1 --format=%s "$c")"
+  newest=$(git tag -l 'ios-build-*' --sort=-v:refname | sed -n 1p)
+  at=$(git log -1 --format=%ct "$newest^{commit}" 2>/dev/null || true)
+  age=$(($(date +%s) - ${at:-0}))
+  if [ "$age" -ge 0 ] && [ "$age" -lt 86400 ]; then
+    say "At most one build a day, and $newest is $((age / 3600)) h old: this waits for the first push after $(date -r $((at + 86400)) '+%F %T %Z')"
+    echo none; exit 0
+  fi
   echo testflight; exit 0
 done
 say "Nothing the iOS app is built from changed (or every such commit opted out)"

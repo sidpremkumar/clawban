@@ -315,7 +315,8 @@ class Phone(unittest.TestCase):
         # GitHub goes by the last one that fits, so this has to come after what it takes from.
         self.assertEqual(paths[-1], "!blood/**/*_tests.blood")
         with tempfile.TemporaryDirectory() as folder:
-            git = lambda *args: subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "commit.gpgsign=false", *args], cwd=folder, check=True, capture_output=True)
+            git = lambda *args: subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "commit.gpgsign=false", *args], cwd=folder, check=True, capture_output=True,
+                                              env={**os.environ, "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z"})  # At most one upload a day.
             git("init", "-q", "-b", "main")
             script = pathlib.Path(folder, "scripts/ci-ios-plan.sh")
             script.parent.mkdir()

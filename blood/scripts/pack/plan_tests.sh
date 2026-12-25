@@ -90,10 +90,15 @@ is "a commit that asks for it" "$(promote)" promote
 # What uploads a build of the iPhone app, beside what builds the Mac app. That the plan and ios.yml name all it is made of is for the tests of the facts.
 cp "$root/scripts/ci-ios-plan.sh" "$T/repo/scripts/"; git add -A; later "The iPhone's plan"
 is "iPhone: no build yet" "$(cd "$T/repo" && scripts/ci-ios-plan.sh)" testflight
+# uploaded NUMBER: a build of what there is now, at noon of the day before. The clock stands at noon and SINCE seconds.
+noon=1767268800 since=0
+uploaded() { GIT_COMMITTER_DATE="$((noon - 86400)) +0000" git commit -q --allow-empty -m Uploaded; git tag -f "ios-build-$1" >/dev/null; }
+printf '#!/bin/bash\n[ "$*" = +%%s ] && cat "%s/clock" || exec /bin/date "$@"\n' "$T" >"$T/bin/date"; chmod +x "$T/bin/date"
+iphone() { echo $((noon + since)) >"$T/clock"; (cd "$T/repo" && PATH="$T/bin:$PATH" TZ=UTC scripts/ci-ios-plan.sh "$@" 2>&1 | tail -2); }
 # both MESSAGE FILE..: what the two plans say to one commit.
 both() {
-    git tag -f ios-build-1 >/dev/null; printf '#!/bin/bash\necho "Built from \\`$(cat "%s/base")\\`"\n' "$T" >"$T/bin/gh"
-    echo "Mac $(plan "$@"), iPhone $(cd "$T/repo" && scripts/ci-ios-plan.sh)"
+    uploaded 1; printf '#!/bin/bash\necho "Built from \\`$(cat "%s/base")\\`"\n' "$T" >"$T/bin/gh"
+    echo "Mac $(plan "$@"), iPhone $(iphone)"
 }
 is "a change of the iPhone's own" "$(both Change blood/ios/main.blood blood/ios/app/PageView.m)" "Mac none, iPhone testflight"
 is "of what both apps are built from" "$(both Change blood/kit/a.blood)" "Mac release, iPhone testflight"
@@ -103,6 +108,22 @@ is "of the iPhone app before this one, and of what uploads" "$(both Change rust/
     Sources/ClawbanIOS/Assets.xcassets/Contents.json project.yml scripts/testflight.sh docs/ios.md)" "Mac none, iPhone none"
 is "of the tests of both" "$(both Change blood/ios/a_tests.blood blood/ios/app/PhoneTests.swift blood/kit/a_tests.blood)" "Mac none, iPhone none"
 is "one that opts out of the upload" "$(both 'Change [skip testflight]' blood/kit/a.blood)" "Mac release, iPhone none"
-git tag -f ios-build-1 >/dev/null; plan Change blood/ios/a.blood >/dev/null; plan Change docs/a.md >/dev/null
-is "an upload that failed is tried again by the next push" "$(cd "$T/repo" && scripts/ci-ios-plan.sh)" testflight
+uploaded 9; plan Change blood/ios/a.blood >/dev/null; plan Change docs/a.md >/dev/null
+is "an upload that failed is tried again by the next push" "$(iphone)" testflight
+since=-1
+is "a second under a day after the last upload" "$(iphone)" none
+is "  it says why, and until when" "$(iphone -v)" "At most one build a day, and ios-build-9 is 23 h old: this waits for the first push after 2026-01-01 12:00:00 UTC
+none"
+plan Change docs/b.md >/dev/null; since=0
+is "  what waited goes along with the first push after it" "$(iphone)" testflight
+since=-86401
+is "an upload in the future holds nothing up" "$(iphone)" testflight
+since=-1; git tag ios-build-10 "$(git hash-object -w "$T/clock")"
+is "nor does one that can't be read, though the one before it is young" "$(iphone)" testflight
+git tag -d ios-build-10 >/dev/null; since=86000; noon=$((noon + 86400)) uploaded 10; plan Change blood/ios/a.blood >/dev/null
+is "the highest number counts, 10 and not 9" "$(iphone)" none
+# The step of the workflow itself, on a push and started by hand with its switch.
+step="$(ruby -ryaml -e 'puts YAML.load_file(ARGV[0])["jobs"]["testflight"]["steps"].find { |one| one["id"] == "plan" }["run"]' "$root/.github/workflows/ios.yml")"
+for force in "" true; do (cd "$T/repo" && PATH="$T/bin:$PATH" FORCE=$force GITHUB_OUTPUT="$T/force$force" GITHUB_STEP_SUMMARY=/dev/null bash -ec "$step" 2>/dev/null); done
+is "started by hand with \`force\` it goes past the day" "$(cat "$T/force" "$T/forcetrue" | paste -sd ' ' -)" "plan=none plan=testflight"
 exit $failed

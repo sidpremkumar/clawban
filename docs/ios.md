@@ -41,6 +41,8 @@ blood/ios/app/build.sh archive 0.0.1 1     # for a real iPhone, looked over; nei
 2. **testflight**, `main` only:
    - **Plan**: `scripts/ci-ios-plan.sh` compares `main` with the newest `ios-build-<n>` tag. If nothing the
      app is built from changed (`blood/ios`, the packages it uses, the version of Blood), it prints `none` and nothing is uploaded.
+   - **At most one upload a day**: what changes within 24 hours of the last one goes along with the first push after that. The price: a shared
+     change that breaks only the iPhone's archive can stay unseen until the next upload.
    - **Upload**: `scripts/testflight.sh` archives Release, signs it with the "Apple Distribution" identity and the
      "Clawban iOS App Store" profile, looks it over, uploads it and tags the commit `ios-build-<n>`.
 
@@ -50,7 +52,7 @@ blood/ios/app/build.sh archive 0.0.1 1     # for a real iPhone, looked over; nei
 - Opt a commit out with `[skip testflight]` in its message (or a `TestFlight: none` line).
 - A commit that only changes `blood/ios` doesn't build a Mac beta (`scripts/ci-release-plan.sh`). One in a package that both apps use
   builds both.
-- Force an upload: `gh workflow run ios.yml -f force=true` (Actions → iOS → Run workflow).
+- Force an upload, also within the day: `gh workflow run ios.yml -f force=true` (Actions → iOS → Run workflow).
 - Check the plan before pushing: `./scripts/ci-ios-plan.sh -v`.
 - Manual upload when the runner is down (on the build Mac): `./scripts/testflight.sh`. `ARCHIVE_ONLY=1` stops
   before uploading. Check `gh run list --workflow ios.yml -L 3` first so you don't race a CI upload.
