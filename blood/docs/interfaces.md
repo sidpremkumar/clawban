@@ -538,7 +538,7 @@ ones without a certificate our own builds have. A path or a pid could be another
   too, and so is the user's word inside a record. What an agent hands in comes as a draft, such as `StageDraft`,
   `AcceptanceDraft`, `ReviewDraft`, `InboxDraft` or `CanvasDraft`, which has no room for it, for who sent it, or for what became
   of it. A tool that takes a `status` for a criterion refuses any but `failing`. On the Bridge, screens show the rows of which
-  `BridgeRow.waits(at)` is true. The groups of agents in the sidebar and the Shipping Yard are `CardRow.group(at)`, and `MarkRead`
+  `BridgeRow.waits(at)` is true. The groups of agents in the menu bar and the Shipping Yard are `CardRow.group(at)`, and `MarkRead`
   without a card reads by the same.
 - **A mission's `Answer` and `Continue` may be passed on** for the user, by the board's captain or that mission's own mate.
   `missions` alone checks that `Ask.by` is one of the two and refuses all other agents; the engine passes `Ask.by` on as it is.

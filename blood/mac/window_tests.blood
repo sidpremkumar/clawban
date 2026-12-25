@@ -258,14 +258,13 @@ test "a card that a coordinator has counts at the Bridge only once its time is o
     assert r.a.window.side.waiting == 1
 }
 
-test "the sidebar's agents stay folded the next time, and one is marked as read by the engine" {
+test "a part of the sidebar stays folded the next time, and what an older app saved about its list of agents is kept" {
     let r = rig()
-    r.hear(.Side { what: .Fold { part: .Agents } })
-    r.hear(.Side { what: .Read { card: .Some(number(31)) } })
-    assert r.commands().map({ c => c.1.clone() }) == [data.Command.Card(.MarkRead { card: .Some(number(31)) })]
+    r.a.window.left.value.collapsed.value.active_agents = true
+    r.hear(.Side { what: .Fold { part: .Suggested } })
     let next = Window.new()
     next.restore(r.a.window.left)
-    assert next.side.folded.agents
+    assert next.side.folded.suggested && next.left.value.collapsed.value.active_agents
 }
 
 test "an app that a script of ours plays shows no notification, as macOS would ask the user for the permission" {

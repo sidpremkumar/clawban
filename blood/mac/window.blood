@@ -447,14 +447,13 @@ fn Window.restore(mut w: Window, left: json.Kept<Left>) {
     w.bridge.by_board = left.value.bridge.value.group_by_board
     w.card.width = (panels.card ?? screens.captain.WIDTH.to_f64()).to_f32()
     w.pulls.beside.width = (panels.review_chat ?? screens.review.CHAT_WIDE.to_f64()).to_f32()
-    w.side.folded = sidebar.Folded { completed: folded.completed_boards, suggested: folded.suggested_captains, agents: folded.active_agents }
+    w.side.folded = sidebar.Folded { completed: folded.completed_boards, suggested: folded.suggested_captains }
 }
 
 /// Takes over what the sidebar keeps.
 priv fn Window.keep(mut w: Window) {
     w.left.value.panels.value.sidebar = .Some(std.f64.round(w.side.width.to_f64()))
     w.left.value.collapsed.value.completed_boards = w.side.folded.completed
-    w.left.value.collapsed.value.active_agents = w.side.folded.agents
     w.left.value.collapsed.value.suggested_captains = w.side.folded.suggested
     w.rests += 1
 }
@@ -533,7 +532,6 @@ fn Window.heed(mut w: Window) -> str {
                 w.rests += 1
                 w.show_boards()
             }
-            .Read { card } => w.act(.Card(.MarkRead { card }))
             .Agent { card, what } => match what {
                 .Chat => w.heads(.Some(.Card(card)), .Some(.Agent(card)))
                 .OpenApp => w.show_app(card)

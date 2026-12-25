@@ -21,8 +21,6 @@ pub const WIDTH: f32 = 230.0
     /// The width, or what is folded, is another: the window keeps it.
     Keep
     Agent { card: base.Id<base.of.Card>, what: AgentDo }
-    /// Its finished run was seen; `.None` for all.
-    Read { card: Option<base.Id<base.of.Card>> }
     Back
     Forward
     AppSettings
@@ -42,9 +40,6 @@ pub const WIDTH: f32 = 230.0
 /// What a menu is about.
 @derive(Eq) pub enum Of {
     New, Board(base.Id<base.of.Board>), Section(base.Id<base.of.Section>), Offer { project: str }
-    Agent(base.Id<base.of.Card>)
-    /// Which of its pull requests to open.
-    Reviews(base.Id<base.of.Card>)
 }
 
 /// What is asked over the window before it is done.
@@ -65,7 +60,6 @@ pub enum In {
     Menu { of: Of, at: Option<Pt> }
     Go(On)
     NameBoard(base.Id<base.of.Board>)
-    Create { what: data.ReviewPreset }
     Fold { part: Part }
     // From menus and buttons.
     NewBoard
@@ -86,7 +80,6 @@ pub enum In {
     Lower { what: kit.ScrollIn }
     Edge { what: kit.EdgeIn }
     Agent { card: base.Id<base.of.Card>, what: AgentDo }
-    Read { card: Option<base.Id<base.of.Card>> }
     Back
     Forward
     /// The list of services.
@@ -132,9 +125,6 @@ pub struct Sidebar {
     pub outs: Vec<Out> = []
     /// The list of services, and the line it is over.
     list_open: Option<kit.Layer> = .None
-    /// The moment the agents were listed for, and when the first of them changes its group.
-    listed: base.Moment = base.Moment { ms: 0 }
-    regroup: Option<i64> = .None
     page: data.BoardsPage
     revision: Option<u64> = .None
     /// How often the rows were made.
@@ -166,14 +156,9 @@ pub fn Sidebar.wide(s: Sidebar) -> f32 { if s.hidden { 0.0 } else { s.width } }
 /// Within the limits. A saved width that is no number is as at first.
 pub fn within(width: f32) -> f32 { if width.is_finite() { std.num.clamp(width, LEAST, MOST) } else { WIDTH } }
 
-/// Takes the page. With the revision it has, that costs nothing, and rows are made again only once an agent changed its group
-/// since. What is in hand stays there unless it is gone.
+/// Takes the page. With the revision it has, that costs nothing. What is in hand stays there unless it is gone.
 pub fn Sidebar.show(mut s: Sidebar, page: data.BoardsPage, revision: u64) {
-    if s.revision == .Some(revision) {
-        // A clock that was set back counts as well.
-        if s.now.ms < s.listed.ms || s.regroup is .Some(ms) && s.now.ms >= ms { s.list(s.tops()) }
-        return
-    }
+    if s.revision == .Some(revision) { return }
     s.revision = .Some(revision)
     let tops = s.tops()
     s.page = page.clone()
@@ -212,10 +197,7 @@ priv const GUESS: f32 = 20.0
 
 priv fn Sidebar.list(mut s: Sidebar, tops: (str, str)) {
     s.made += 1
-    s.listed = s.now
-    s.regroup = .None
-    for c in s.page.agents { s.regroup = regroups(c, s.now, s.regroup) }
-    s.rows = upper(s.page, s.folded, s.now)
+    s.rows = upper(s.page)
     s.pinned = lower(s.page, s.folded)
     refill(mut s.upper, s.rows, s.page, tops.0)
     refill(mut s.lower, s.pinned, s.page, tops.1)
@@ -271,7 +253,7 @@ fn Sidebar.name_id(s: Sidebar, id: base.Id<base.of.Board>) -> ui.Id { s.row_id(b
 fn Sidebar.sheet_id(s: Sidebar) -> ui.Id { kit.panel_id(s.over.child("question")) }
 
 fn Sidebar.of_id(s: Sidebar, of: Of) -> ui.Id {
-    match of { .New => s.new_id(), .Board(id) => s.board_id(id), .Section(id) => s.section_id(id), .Offer { project } => s.press_id("offer-$project"), .Agent(id) | .Reviews(id) => s.press_id(agent_key(id)) }
+    match of { .New => s.new_id(), .Board(id) => s.board_id(id), .Section(id) => s.section_id(id), .Offer { project } => s.press_id("offer-$project") }
 }
 
 /// Takes from a layout what the sidebar goes by. The main loop calls it after each, and for true lays out again.
@@ -416,7 +398,7 @@ priv fn Sidebar.named(mut s: Sidebar, what: kit.FieldIn, mut cmds: ui.Cmds<In>) 
 }
 
 priv fn Sidebar.fold(mut s: Sidebar, part: Part) {
-    match part { .Completed => s.folded.completed = !s.folded.completed, .Suggested => s.folded.suggested = !s.folded.suggested, .Agents => s.folded.agents = !s.folded.agents }
+    match part { .Completed => s.folded.completed = !s.folded.completed, .Suggested => s.folded.suggested = !s.folded.suggested }
     let tops = s.tops()
     s.list(tops)
     s.outs.push(.Keep)
@@ -452,7 +434,6 @@ pub fn Sidebar.on(mut s: Sidebar, move input: In, mut cmds: ui.Cmds<In>) {
         }
         .Go(on) => s.go(on)
         .NameBoard(id) => s.outs.push(.Name(id))
-        .Create { what } => s.tell(.CreateReview(what))
         .Fold { part } => s.fold(part)
         .NewBoard => s.outs.push(.NewBoard)
         .NewBoardFor { project } => s.outs.push(.NewBoardFor { project })
@@ -471,7 +452,6 @@ pub fn Sidebar.on(mut s: Sidebar, move input: In, mut cmds: ui.Cmds<In>) {
         .Lower { what } => s.lower.on(what, mut cmds, { what => .Lower { what } })
         .Edge { what } => s.drag_edge(what)
         .Agent { card, what } => s.outs.push(.Agent { card, what })
-        .Read { card } => s.outs.push(.Read { card })
         .Back => s.outs.push(.Back)
         .Forward => s.outs.push(.Forward)
         .Services { open } => {
