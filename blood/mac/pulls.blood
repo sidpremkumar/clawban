@@ -28,10 +28,6 @@ pub struct Pulls {
     /// None or one.
     page: Vec<screens.review.PullScreen> = []
     asking: Option<Leaving> = .None
-    /// By the number of a command, the page's own number for it.
-    asked: Vec<(u64, u64)> = []
-    /// The same for the list's.
-    listed: Vec<(u64, u64)> = []
     /// What is to be read again, and by its number what is being read.
     fresh: Vec<data.Read> = []
     freshly: Vec<(u64, data.Read)> = []
@@ -44,8 +40,6 @@ pub struct Pulls {
     board: Option<base.Id<base.of.Board>> = .None
     /// The user wants the chat there.
     talks: bool = false
-    /// By the number of a command, the chat's own number for it.
-    talked: Vec<(u64, u64)> = []
     /// A place in the files that the chat's link leads to, until the page goes there.
     place: str = ""
     /// What the window leaves for both.
@@ -196,19 +190,12 @@ fn Pulls.is_fresh(mut p: Pulls, n: u64, it: Result<data.Held, data.Refused>) -> 
     .None
 }
 
-/// How a command ended. True when it was the page's, and the page says it.
-fn Window.pulls_went(mut w: Window, n: u64, how: Ended) -> bool {
-    if take_own(mut w.pulls.anew, n) is .Some(read) {
-        // Whoever can't let go of it can't be asked either: the read says why.
-        w.pulls.fresh.push(read)
-        return true
-    }
-    if take_own(mut w.pulls.talked, n) is .Some(own) { return w.pulls.beside.went(own, how.plain()) }
-    if take_own(mut w.pulls.listed, n) is .Some(own) { return w.pulls.list.went(own, how.plain()) }
-    let .Some(own) = take_own(mut w.pulls.asked, n) else { return false }
-    let is_told = false
-    for page in mut w.pulls.page { is_told = page.went(own, how.plain(), if how is .Did(answer) { answer.notes.clone() } else { [] }) }
-    is_told
+/// True when the engine was to let go of something for a page here, however that ended.
+fn Window.pulls_went(mut w: Window, n: u64) -> bool {
+    let .Some(read) = take_own(mut w.pulls.anew, n) else { return false }
+    // Whoever can't let go of it can't be asked either: the read says why.
+    w.pulls.fresh.push(read)
+    true
 }
 
 /// Before each layout.
@@ -311,7 +298,7 @@ fn Window.end_pull(mut w: Window) {
     w.pulls.leave()
     for page in w.pulls.page { for out in page.outs { if out is .Box { slot, order } { w.chats.asks.push(.Box { win: .Main, slot, order: order.clone() }) } } }
     w.pulls.page = []
-    w.pulls.asked = []
+    w.asked_by.retain { one => one.1.0 != .Pull }
 }
 
 fn Mac.begin_pull(mut a: Mac, url: str) {
@@ -363,7 +350,7 @@ fn Mac.heed_pulls(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
             .Do { n, command } => {
                 a.window.act(command.clone())
                 // Nobody on the page waits for one without a number.
-                if i < of_list { a.window.pulls.listed.push((a.window.count, n)) } else if n != 0 { a.window.pulls.asked.push((a.window.count, n)) }
+                if i < of_list { a.window.owes(.Pulls, n) } else if n != 0 { a.window.owes(.Pull, n) }
             }
             .Again(read) => a.window.pulls.fresh.push(read.clone())
             .Anew(read) => a.window.reads_anew(read)
@@ -410,7 +397,7 @@ fn Window.heed_beside(mut w: Window) {
         match out {
             .Do { n, command } => {
                 w.act(command.clone())
-                if n != 0 { w.pulls.talked.push((w.count, n)) }
+                if n != 0 { w.owes(.Beside, n) }
             }
             .Again(read) => w.pulls.fresh.push(read.clone())
             .Put { thread, words } => {

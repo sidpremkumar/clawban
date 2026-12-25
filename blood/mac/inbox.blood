@@ -11,8 +11,6 @@ priv const CHROME: f32 = 130.0
 
 pub struct InboxHere {
     screen: screens.inbox.Inbox
-    /// By the number of a command, the inbox's own number for it.
-    asked: Vec<(u64, u64)> = []
 }
 
 /// `room` is what the panel has its tab and its chat in.
@@ -49,19 +47,13 @@ fn Mac.on_inbox(mut a: Mac, move what: screens.inbox.In, mut cmds: ui.Cmds<Msg>)
     kit.give(move what, mut cmds, { move what => Msg.Inbox { what: move what } }) { move what, mut asked => a.window.inbox.screen.on(move what, mut asked) }
 }
 
-/// How a command ended. True when it was the inbox's and the inbox says why.
-fn Window.inbox_went(mut w: Window, n: u64, how: Ended) -> bool {
-    let .Some(own) = take_own(mut w.inbox.asked, n) else { return false }
-    w.inbox.screen.went(own, how.plain())
-}
-
 /// Does what the inbox gave out. Whatever the app can't do yet is named.
 fn Window.heed_inbox(mut w: Window) {
     for out in std.mem.replace(mut w.inbox.screen.outs, []) {
         match out {
             .Do { n, command, secret } => {
                 w.act(command.clone(), secret)
-                w.inbox.asked.push((w.count, n))
+                w.owes(.Inbox, n)
             }
             .Show(place) => w.goes_to(place)
             .Say { text } => w.chats.asks.push(.Say { text: text.clone() })

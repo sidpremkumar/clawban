@@ -24,19 +24,13 @@ fn Mac.bridge_reads(mut a: Mac, came: Came, mut cmds: ui.Cmds<Msg>) {
     if waits { a.window.count_waiting() }
 }
 
-/// How a command ended. True when it was the Bridge's and the Bridge says why.
-fn Window.bridge_went(mut w: Window, n: u64, how: Ended) -> bool {
-    let .Some(own) = take_own(mut w.bridge_asked, n) else { return false }
-    w.bridge.went(own, how.plain())
-}
-
 /// Does what the Bridge gave out. Whatever the app can't do yet is named.
 fn Window.heed_bridge(mut w: Window) {
     for out in std.mem.replace(mut w.bridge.outs, []) {
         match out {
             .Do { n, command, secret } => {
                 w.act(command.clone(), secret)
-                w.bridge_asked.push((w.count, n))
+                w.owes(.Bridge, n)
             }
             .Show(place) => w.goes_to(place)
             .Keep => {
