@@ -166,7 +166,13 @@ fn floating(t: Theme, surface: Tone, radius: f32, pad: ui.Insets) -> ui.Style {
 
 /// The style of a box over the whole window that takes the pointer and the keys. It fades in, and out if it `leaves`: then whatever is
 /// taken out of it while it is open fades out in its place too, so only what says the same for as long as it is there does that.
-pub fn over_all(leaves: bool) -> ui.Style { ui.Style { overlay: true, blocks_input: true, fade_enter: true, fade_exit: leaves } }
+///
+/// In light it is there and gone at once: macOS adds the window to what Blood has already lightened, so a panel that fades would be white
+/// from its first frame, before its words can be seen.
+pub fn over_all(leaves: bool, t: Theme) -> ui.Style {
+    let fades = t.look is .Dark
+    ui.Style { overlay: true, blocks_input: true, fade_enter: fades, fade_exit: leaves && fades }
+}
 
 /// A layer over the whole window that takes the pointer and the keys. Escape and, where `outside` says so, a press beside
 /// what it holds close it.
@@ -193,7 +199,7 @@ pub fn popover<Msg: std.Clone>(
     let w = std.num.min(wide, v.vp().w - EDGE * 2.0)
     let p = place(layer.at, w, 280.0, v.vp())
     let outside = v.scope_id().child(key).child("outside")
-    cover(mut v, key, over_all(leaves), true, move close) { mut v =>
+    cover(mut v, key, over_all(leaves, t), true, move close) { mut v =>
         v.col("place", ui.Box { w: .Fill, h: .Fill, justify: if p.under { .Start } else { .End }, pad: ui.Insets { left: p.left, top: p.top, bottom: p.bottom } }) { mut v =>
             raised(mut v, pt(w), RADIUS_LG, t) { mut v =>
                 v.col("panel", ui.Box { w: pt(w), h: .Hug, style: v.style(floating(t, .Column, RADIUS_LG, ui.Insets.zero()).with_focus_for(outside)) }) { mut v => body(mut v) }
@@ -249,7 +255,7 @@ pub fn plain_sheet<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, s: SheetLook, 
     let (w, h) = (s.wide(v.vp()), s.high(v.vp()))
     let panel = ui.Box { w: pt(w), h: pt(h), style: v.style(floating(t, .Canvas, RADIUS_LG, ui.Insets.zero())) }
     if s.h <= 0.0 { panel.h = .Hug; panel.max_h = h }
-    cover(mut v, key, ui.Style { bg: .Some(t.laid(black(if t.look is .Dark { 0.5 } else { 0.25 }))), ..over_all(s.leaves) }, false, move close) { mut v =>
+    cover(mut v, key, ui.Style { bg: .Some(t.laid(black(if t.look is .Dark { 0.5 } else { 0.25 }))), ..over_all(s.leaves, t) }, false, move close) { mut v =>
         v.row("place", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: s.taken }) { mut v =>
             raised(mut v, pt(w), RADIUS_LG, t) { mut v =>
                 v.col("panel", panel) { mut v =>
@@ -369,7 +375,7 @@ pub fn tooltip_at<Msg>(mut v: ui.View<Msg>, text: str, at: ui.Rect, t: Theme) {
     let w = std.num.min(wide + 21.0, TIP_WIDE)
     let p = place(at, w, 40.0, v.vp())
     v.col("tooltip", ui.Box { w: .Fill, h: .Fill, justify: if p.under { .Start } else { .End }, pad: ui.Insets { left: p.left, top: p.top, bottom: p.bottom }
-        style: v.style(ui.Style { blocks_input: false, ..over_all(true) }) }) { mut v =>
+        style: v.style(ui.Style { blocks_input: false, ..over_all(true, t) }) }) { mut v =>
         v.decorative()
         raised(mut v, pt(w), RADIUS_MD, t) { mut v =>
             v.col("card", ui.Box { w: pt(w), gap: SPACE_XS, style: v.style(floating(t, .Card, RADIUS_MD, ui.Insets.xy(10.0, 6.0))) }) { mut v =>

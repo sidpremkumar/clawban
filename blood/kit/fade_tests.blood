@@ -5,14 +5,14 @@ priv const FRAME: u64 = 16_666_667
 priv const SOME_TIME: u64 = 1_000_000_000
 priv const CHOICES: [str; 3] = ["Cards", "Review", "Everything else"]
 
-priv struct Shows { page: str = "one", fade: Fade = Fade {}, words: str = "", menu: bool = false, sheet: bool = false, toasts: Toasts = Toasts.new(), pressed: u64 = 0, choice: u64 = 0, most: f32 = 0.0 }
+priv struct Shows { look: Look = .Dark, page: str = "one", fade: Fade = Fade {}, words: str = "", menu: bool = false, sheet: bool = false, toasts: Toasts = Toasts.new(), pressed: u64 = 0, choice: u64 = 0, most: f32 = 0.0 }
 
 @derive(Copy, Eq) priv enum Did { Open, Close, Item, Under, Pick { it: Pick }, Toast { what: ToastIn } }
 
 priv struct Fading { a: Shows, w: ui.Scene<Did>, shell: ui.Window, now: u64 = SOME_TIME, drawn: u64 = 0 }
 
 priv fn draw_fading(a: Shows, mut v: ui.View<Did>) {
-    let t = Theme.new(.Light)
+    let t = Theme.new(a.look)
     v.stack("window", ui.Box.fill()) { mut v =>
         v.col("page", ui.Box { w: .Fill, h: .Fill, style: v.style(a.fade.style(a.page, v.now_ns)) }) { mut v =>
             v.text("name", a.page, t.words(mut v, .Body, .Text))
@@ -118,10 +118,11 @@ test "the first page, one after none, and any with less motion are there at once
     }
 }
 
-test "menus and sheets fade in, a menu fades out, and with less motion both are there and gone at once" {
-    for (pref, fades) in [(ui.MotionPref.Full, true), (.Instant, false)] {
+test "menus and sheets fade in, a menu fades out, and in light or with less motion both are there and gone at once" {
+    for (pref, look, fades) in [(ui.MotionPref.Full, Look.Dark, true), (.Full, .Light, false), (.Instant, .Dark, false)] {
         for (is_menu, key) in [(true, "menu"), (false, "sheet")] {
             let (r, panel) = (fading(pref), panel_id(ui.key("window").child(key)))
+            r.a.look = look
             if is_menu { r.a.menu = true } else { r.a.sheet = true }
             r.changed()
             assert (r.seen(panel) < 0.1) == fades

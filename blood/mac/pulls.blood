@@ -491,7 +491,7 @@ fn draw_pulls_over(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     }
     let is_quit = why is .Quit
     let words = "What you wrote about ${w.pulls.name()} isn't on GitHub yet. ${if is_quit { "Clawban keeps it for the next time you open it." } else { "It goes away for good." }}"
-    v.stack("pulls-over", ui.Box { w: .Fill, h: .Fill, style: v.style(kit.over_all(true)) }) { mut v =>
+    v.stack("pulls-over", ui.Box { w: .Fill, h: .Fill, style: v.style(kit.over_all(true, t)) }) { mut v =>
         let f = kit.Foot { close: "Keep Writing", go: if is_quit { "Quit" } else { "Discard" }, danger: !is_quit }
         kit.question(mut v, if is_quit { "Quit with unsent words?" } else { "Discard what you wrote?" }, words, f, t, Msg.Pulls { what: .Stay }, .Pulls { what: .Leave })
     }
