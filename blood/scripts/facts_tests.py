@@ -615,26 +615,35 @@ class Built(unittest.TestCase):
 
 
 class Lint(unittest.TestCase):
-    def found(self, *names, severity="advice"):
-        """What it says when lint has a finding in each of these, with one package in the top folder and one under scripts/."""
+    def found(self, *names, severity="advice", accepted=()):
+        """What it says when lint has a finding in each of these, with one package in the top folder, one below it and one under scripts/."""
         findings = [{"def_name": name, "rule": "sleep_in_test", "message": "it sleeps", "severity": severity} for name in names]
         with tempfile.TemporaryDirectory() as folder:
             root = pathlib.Path(folder)
-            (root / "AGENTS.md").write_text("| `web` | none | yes |\n| `webtest` | `web` | yes |\n")
-            for place, name in (("web", "web"), ("scripts/web", "webtest")):
+            (root / "AGENTS.md").write_text("| `web` | none | yes |\n| `sites.web` | none | yes |\n| `webtest` | `web` | yes |\n")
+            for place, name in (("web", "web"), ("sites/web", "sites.web"), ("scripts/web", "webtest")):
                 (root / place).mkdir(parents=True)
                 (root / place / "package.blood").write_text(f'Package {{ name: "{name}" }}')
-            with mock.patch.object(facts, "ROOT", root), mock.patch("sys.stdin", io.StringIO(json.dumps({"findings": findings}))):
+            with mock.patch.object(facts, "ROOT", root), mock.patch.object(facts, "ACCEPTED", dict.fromkeys(accepted, "why")), mock.patch("sys.stdin", io.StringIO(json.dumps({"findings": findings}))):
                 return facts.lint()
 
     def test_our_packages_are_named_wherever_they_lie_and_blood_s_are_not(self):
-        for name in ("web.ask", "webtest.a test: with a. dot"):
+        for name in ("web.ask", "sites.web.ask", "webtest.a test: with a. dot"):
             with self.subTest(name=name):
                 self.assertEqual(self.found("ui.row", name), [f"{name}: sleep_in_test: it sleeps"])
-        self.assertEqual(self.found("ui.row", "website.page"), [])
+        self.assertEqual(self.found("ui.row", "website.page", "sites.other.ask"), [])
 
     def test_a_warning_is_named_even_when_it_is_none_of_ours(self):
         self.assertEqual(self.found("ui.row", severity="warning"), ["ui.row: sleep_in_test: it sleeps"])
+
+    def test_an_accepted_finding_is_left_out_by_its_full_name_and_rule_and_named_once_it_is_gone(self):
+        ask, other = ("web.ask", "sleep_in_test"), ("web.ask", "another_rule")
+        self.assertEqual(self.found("web.ask", accepted=[ask]), [])
+        self.assertEqual(self.found("web.ask", "web.asks", accepted=[ask]), ["web.asks: sleep_in_test: it sleeps"])
+        self.assertEqual(len(self.found("web.ask", accepted=[other])), 2)
+        self.assertIn("web.ask", self.found("ui.row", accepted=[ask])[0])
+        # Lint fails for a warning, and an accepted finding of ours doesn't hide which.
+        self.assertEqual(self.found("web.ask", "ui.row", severity="warning", accepted=[ask]), ["ui.row: sleep_in_test: it sleeps"])
 
     def test_no_findings_at_all_is_not_a_pass(self):
         with mock.patch("sys.stdin", io.StringIO("{}")):
