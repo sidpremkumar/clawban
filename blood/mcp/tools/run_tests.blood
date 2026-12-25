@@ -1,0 +1,196 @@
+/// What a call says when Clawban can't be read any more after its change, or a later change of the same call fails.
+namespace mcp.tools
+
+/// A call, what the engine answers it, and how the words begin once its change is done.
+struct Sample { tool: str, args: str, done: str, w: World, by: data.Caller = CAPTAIN, made: Vec<data.Place> = [], notes: Vec<str> = [] }
+
+/// How many more reads and changes go through. After that it is `no`, or without one the engine is gone.
+struct Lasts { reads: u64 = 1000, acts: u64 = 1000, no: Option<data.Refused> = .None }
+layer Ends(left: Shared<std.sync.Mutex<Lasts>>): data.Engine needs { data.Engine } {
+    fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
+        let l: Lasts = Shared.with_mutex(left) { mut l => let was: Lasts = l.clone(); l.acts = l.acts.saturating_sub(1); was }
+        if l.acts == 0 { if l.no is .Some(no) { fail no }; fail data.Gone { may_have_acted: true } }
+        data.Engine.act(ask)?
+    }
+    fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } {
+        let l: Lasts = Shared.with_mutex(left) { mut l => let was: Lasts = l.clone(); l.reads = l.reads.saturating_sub(1); was }
+        if l.reads == 0 { if l.no is .Some(no) { fail no }; fail data.Gone { may_have_acted: false } }
+        data.Engine.read(what)?
+    }
+    fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } { data.Engine.news(engine, after, wait_ms)? }
+}
+
+fn Sample.runs(it: Sample, lasts: Lasts = Lasts {}, dry_run: Option<bool> = .None) -> Did {
+    let answers: Vec<data.Answer> = Vec.filled(4, data.Answer { made: [], notes: [], dry_run })
+    answers[0] = data.Answer { made: it.made.clone(), notes: it.notes.clone(), dry_run }
+    let state: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { pages: it.w.pages(), answers })
+    defer Shared.release_mutex<data.Pretend>(move state)
+    let left: Shared<std.sync.Mutex<Lasts>> = Shared.new_mutex<Lasts>(lasts.clone())
+    defer Shared.release_mutex<Lasts>(move left)
+    let did: Did = Did {}
+    provide { data.FakeEngine(state), std.sys.Clock.Test } { provide { Ends(left) } {
+        did.said = try { .Some(run(a_call(it.tool, it.args, it.by, false))?) } catch {
+            data.Refused { why, quoted, may_have_happened } => { did.why = why; did.quoted = quoted; did.unsure = may_have_happened; .None }
+            data.Gone { may_have_acted } => { did.gone = .Some(data.Gone { may_have_acted }); .None }
+        }
+    } }
+    Shared.with_mutex(state) { mut s => did.asks = s.asks.clone(); did.reads = s.reads.clone() }
+    did
+}
+
+fn no_answer() -> data.Refused { data.Refused { why: "No answer in time." } }
+
+/// Garden with all that the tools look for: an agent on the first card, a crew, missions, a canvas, an inbox and panes.
+fn full() -> World {
+    let w: World = staffed()
+    w.boards[0].t3 = .Some(json.keep(t3_place("g")))
+    w.boards[0].canvases = [json.keep(a_canvas("plan", "Plan"))]
+    w.boards[0].linked_canvases = [json.keep(data.LinkedCanvas { id: a_page("abc"), title: "Beds", added_at: NOW })]
+    let judged: data.Mission = beds(.Planning).mission
+    judged.mate = a_seat("t-mate")
+    judged.review = .Some(json.keep(a_review(.Pass)))
+    w.missions = [(GARDEN, judged)]
+    w.inbox = [an_inbox_row("ib-1a2b3c", "Which shed?")]
+    w.more = with_panes().more
+    chatting(mut w, .Completed, [], [])
+    w
+}
+
+/// One for each tool that looks at something after its change.
+fn acting() -> Vec<Sample> {
+    let w: World = full()
+    let bare: World = full()
+    bare.boards[0].captain = .None
+    bare.boards[0].minion = .None
+    let link: str = "clawban://card/${card_id(12)}"
+    let board: data.Place = .Board(garden())
+    let card: data.Place = .Card(n<base.of.Card>(12))
+    let own: str = board_link(garden())
+    [
+        Sample { tool: "send_to_agent", args: r#"{"card":"Mend the fence","message":"Use oak."}"#, done: "the message was sent to the agent.", w: w.clone() }
+        Sample { tool: "start_agent", args: r#"{"card":"Plant beans"}"#, done: "an agent is starting on the card.", w: w.clone() }
+        Sample { tool: "add_cards", args: r#"{"cards":[{"title":"Water the roses"}]}"#, done: "1 card(s) were added $link.", w: w.clone(), made: [card.clone()] }
+        Sample { tool: "update_card", args: r#"{"card":"Plant beans","title":"Peas"}"#, done: "the card was changed.", w: w.clone() }
+        Sample { tool: "set_pr_labels", args: r#"{"labels":["bug"]}"#, done: "the board was changed.", w: w.clone() }
+        Sample { tool: "update_board", args: r#"{"name":"Yard"}"#, done: "the board was changed.", w: w.clone() }
+        Sample { tool: "set_board_icon", args: r#"{"emoji":"🚀"}"#, done: "the board was changed.", w: w.clone() }
+        Sample { tool: "create_board", args: r#"{"name":"Yard"}"#, done: "the board \"Yard\" was made $own.", w: w.clone(), by: .Agent, made: [board.clone()] }
+        Sample { tool: "create_board", args: r#"{"name":"Yard","t3_project":"garden","start_mate":true}"#, done: "the board \"Yard\" was made $own.", w: bare.clone(), by: .Agent, made: [board.clone()] }
+        Sample { tool: "create_due_today_board", args: "{}", done: "the board for today was asked for $own.", w: w.clone(), by: .Agent, made: [board.clone()] }
+        Sample { tool: "import_linear_issue", args: r#"{"issue":"GAR-42"}"#, done: "GAR-42 was imported $link.", w: w.clone(), made: [card.clone()] }
+        Sample { tool: "import_t3_thread", args: r#"{"thread":"t-new"}"#, done: "t-new was imported $link.", w: w.clone(), made: [card.clone()] }
+        Sample { tool: "import_rex_session", args: r#"{"session_id":"session:a"}"#, done: "rex:block:1 was imported $link.", w: w.clone(), made: [card.clone()] }
+        Sample { tool: "start_mate", args: r#"{"board":"Garden"}"#, done: "a captain is starting. Also: a minion is starting.", w: bare.clone(), by: .Agent }
+        Sample { tool: "set_mate", args: r#"{"board":"Garden","thread_id":"t-9"}"#, done: "the captain was set.", w: w.clone(), by: .Agent }
+        Sample { tool: "set_mate", args: r#"{"board":"Garden","clear":true}"#, done: "the captain was removed.", w: w.clone(), by: .Agent }
+        Sample { tool: "post_to_board", args: r#"{"text":"Dug."}"#, done: "the message was posted to the board.", w: w.clone(), by: MATE }
+        Sample { tool: "tell_mate", args: r#"{"message":"Which shed?"}"#, done: "ib-", w: w.clone(), by: MINION }
+        Sample { tool: "inbox_resolve", args: r#"{"item":"ib-1a2b3c"}"#, done: "ib-1a2b3c was settled.", w: w.clone(), by: MINION }
+        Sample { tool: "inbox_resolve", args: r#"{"item":"ib-1a2b3c","hold":true}"#, done: "ib-1a2b3c was taken out of the user's inbox count.", w: w.clone() }
+        Sample { tool: "inbox_resolve", args: r#"{"item":"ib-1a2b3c","answer":"The old one"}"#, done: "ib-1a2b3c was settled.", w: w.clone() }
+        Sample { tool: "canvas_publish", args: r#"{"html":"x"}"#, done: "the canvas was published (id plan).", w: w.clone(), made: [.Canvas(PLAN)] }
+        Sample { tool: "sketch", args: r#"{"blocks":[{"type":"note","text":"Hi"}]}"#, done: "the canvas was published (id plan).", w: w.clone(), made: [.Canvas(PLAN)] }
+        Sample { tool: "link_canvas", args: r#"{"canvas":"abcd"}"#, done: "the canvas was linked or unlinked.", w: w.clone() }
+        Sample { tool: "unlink_canvas", args: r#"{"canvas":"abc"}"#, done: "the canvas was linked or unlinked.", w: w.clone() }
+        Sample { tool: "start_mission", args: r#"{"goal":"Beds"}"#, done: "the mission was proposed ${mission_link(BED)}.", w: w.clone(), made: [.Mission(BED)] }
+        Sample { tool: "mission_ask", args: r#"{"question":"Which wood?"}"#, done: "the user was asked. It waits already.", w: w.clone(), notes: ["It waits already."] }
+        Sample { tool: "update_mission", args: r#"{"title":"Beds"}"#, done: "the mission was changed.", w: w.clone() }
+        Sample { tool: "submit_plan", args: r#"{"summary":"Dig"}"#, done: "the mission was changed.", w: w.clone() }
+        Sample { tool: "stage_proof", args: r#"{"stage":"S1","proof":"Dug"}"#, done: "the mission was changed.", w: w.clone() }
+        Sample { tool: "review_plan", args: r#"{"verdict":"pass","summary":"Good"}"#, done: "the mission was changed.", w: w.clone() }
+        Sample { tool: "check_result", args: r#"{"check":"bugs","result":"pass"}"#, done: "the mission was changed.", w: w.clone() }
+    ]
+}
+
+test "what was done is told as done, whichever look after it fails" {
+    let wrong: Vec<str> = []
+    for it in acting() {
+        let whole: Did = it.runs()
+        if whole.said.is_none() { wrong.push("${it.tool} ${it.args}: ${whole.why}") }
+        let after: u64 = 0
+        for reads in 0..whole.reads.len() {
+            for no in [Option<data.Refused>.None, .Some(no_answer())] {
+                let did: Did = it.runs(Lasts { reads, no: no.clone() })
+                // Each change was asked for once, and none that the whole call hasn't.
+                assert did.asks == whole.asks.slice(0, did.asks.len())
+                if did.asks.is_empty() { assert did.said.is_none() && !did.unsure && did.gone != .Some(data.Gone { may_have_acted: true }); continue }
+                after += 1
+                if did.said.is_none() { wrong.push("${it.tool}, $reads reads: ${did.why}"); continue }
+                if did.asks.len() == whole.asks.len() && !did.words().starts_with("Done: ${it.done}") { wrong.push("${it.tool}: ${did.words()}") }
+                assert did.words().starts_with("Done: ") && did.words().contains("The board couldn't be read just now: ${if no is .Some(why) { why.why.clone() } else { "Clawban didn't answer." }}") && did.words().ends_with("don't do this again.")
+            }
+        }
+        if after == 0 { wrong.push("${it.tool} ${it.args} looks at nothing after its change") }
+    }
+    assert wrong == []
+}
+
+test "a dry run says so, also when nothing can be read after it" {
+    let it: Sample = acting()[0]
+    let did: Did = it.runs(Lasts { reads: it.runs().reads.len() - 1 }, .Some(true))
+    assert did.words().starts_with("Done: the message was sent to the agent as far as a dry run goes, so nobody was told and nothing outside Clawban was changed.")
+}
+
+test "a change that fails after another one is refused, with what was done before it" {
+    let w: World = full()
+    let bare: World = full()
+    bare.boards[0].captain = .None
+    bare.boards[0].minion = .None
+    w.boards[0].canvases = [json.keep(a_canvas("plan", "Plan")), json.keep(a_canvas("old", "Old"))]
+    let (board, wrong): (data.Place, Vec<str>) = (.Board(garden()), [])
+    for (it, acts) in [
+        (Sample { tool: "start_agent", args: r#"{"card":"Plant beans","project":"shed"}"#, done: "the card was changed.", w: w.clone() }, 1u64)
+        (Sample { tool: "canvas_publish", args: r#"{"html":"x","mission":"Beds"}"#, done: "the canvas was published (id plan).", w: w.clone(), made: [.Canvas(PLAN)] }, 1)
+        (Sample { tool: "canvas_delete", args: r#"{"ids":["plan","old"]}"#, done: "the canvas plan was deleted.", w: w.clone() }, 1)
+        (Sample { tool: "create_board", args: r#"{"name":"Yard","mate_thread_id":"t-9"}"#, done: "the board \"Yard\" was made", w: w.clone(), by: .Agent, made: [board.clone()] }, 1)
+        (Sample { tool: "create_board", args: r#"{"name":"Yard","t3_project":"garden","start_mate":true}"#, done: "the board \"Yard\" was made ${board_link(garden())}. Also: a captain is starting.", w: bare.clone(), by: .Agent, made: [board.clone()] }, 2)
+        (Sample { tool: "start_mate", args: r#"{"board":"Garden"}"#, done: "a captain is starting.", w: bare.clone(), by: .Agent }, 1)
+    ] {
+        let gone: Did = it.runs(Lasts { acts })
+        assert gone.said.is_none() && gone.unsure && gone.asks.len() == acts
+        if !gone.why.starts_with("Already done, so don't do it again: ${it.done}") || !gone.why.ends_with("After that: Clawban didn't answer.") { wrong.push("${it.tool}: ${gone.why}") }
+        // The other tools go on after a refusal, and say so themselves.
+        if !(it.tool is "start_agent" | "canvas_publish") { continue }
+        for may_have_happened in [false, true] {
+            let no: Did = it.runs(Lasts { acts, no: .Some(data.Refused { may_have_happened, quoted: "from outside", ..no_answer() }) })
+            assert no.why == "Already done, so don't do it again: ${it.done} After that: No answer in time." && no.quoted == "from outside" && no.unsure == may_have_happened
+        }
+    }
+    assert wrong == []
+}
+
+test "a board made only to import to isn't the import" {
+    let w: World = with_panes()
+    w.boards = []
+    w.cards = []
+    let it: Sample = Sample { tool: "import_rex_session", args: r#"{"session_id":"session:a"}"#, done: "", w: w.clone(), by: .Agent, made: [.Board(garden())] }
+    let did: Did = it.runs()
+    assert did.asks.len() == 1 && did.said.is_none() && did.why.starts_with("Already done, so don't do it again: the board \"") && did.why.contains("After that: ")
+}
+
+test "what was refused along the way is told too when nothing can be read after it" {
+    let it: Sample = Sample { tool: "create_board", args: r#"{"name":"Yard","mate_thread_id":"t-9"}"#, done: "", w: full(), by: .Agent, made: [.Board(garden())] }
+    let no: data.Refused = data.Refused { quoted: "from outside", ..no_answer() }
+    let did: Did = it.runs(Lasts { acts: 1, reads: it.runs().reads.len() - 1, no: .Some(no) })
+    let inside: str = a_call("create_board", "{}", .Agent, false).fence.inline("from outside")
+    assert did.words().starts_with("Done: the board \"Yard\" was made ${board_link(garden())}. Not done: No answer in time. $inside The board couldn't be read just now: No answer in time. $inside So how")
+}
+
+test "what a tool refuses by itself after a change is refused, with its own reason and what was done" {
+    let w: World = full()
+    w.missions[0].1.review = .None
+    let odd: str = unexpected().why
+    for (it, why) in [
+        // The engine's answer names nothing that was made, or what it shows then doesn't fit.
+        (Sample { tool: "create_due_today_board", args: "{}", done: "the board for today was asked for.", w: w.clone(), by: .Agent }, odd.clone())
+        (Sample { tool: "canvas_publish", args: r#"{"html":"x"}"#, done: "the canvas was published.", w: w.clone() }, odd.clone())
+        (Sample { tool: "canvas_publish", args: r#"{"html":"x"}"#, done: "the canvas was published (id gone).", w: w.clone(), made: [.Canvas(a_page("gone"))] }, "No canvas \"gone\" on \"Garden\". Use clawban_canvas_list.")
+        (Sample { tool: "canvas_png", args: r#"{"id":"plan"}"#, done: "the canvas was drawn.", w: w.clone() }, odd.clone())
+        (Sample { tool: "start_mission", args: r#"{"goal":"Pond"}"#, done: "the mission was proposed.", w: w.clone() }, odd.clone())
+        (Sample { tool: "start_mission", args: r#"{"goal":"Pond"}"#, done: "the mission was proposed ${mission_link(n<base.of.Mission>(9))}.", w: w.clone(), made: [.Mission(n<base.of.Mission>(9))] }, "That mission no longer exists.")
+        (Sample { tool: "review_plan", args: r#"{"verdict":"pass","summary":"Good"}"#, done: "the mission was changed.", w: w.clone() }, odd.clone())
+    ] {
+        let did: Did = it.runs()
+        assert did.asks.len() == 1 && did.said.is_none() && !did.unsure && did.why == "Already done, so don't do it again: ${it.done} After that: $why"
+    }
+}
