@@ -30,19 +30,17 @@ static NSImage *tray_icon(bool filled) {
     return image;
 }
 
-static NSString *text_of(const uint8_t *text, size_t len) { return [[NSString alloc] initWithBytes:text length:len encoding:NSUTF8StringEncoding] ?: @""; }
-
 static NSStatusItem *g_item;
 
 // The first call puts the item there. It stays until the app ends.
 void shell_tray(const uint8_t *text, size_t len, const uint8_t *count, size_t count_len, const uint8_t *label, size_t label_len) {
     if (!g_item) g_item = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
     g_item.menu = shell_make_menu(text, len, tray());
-    g_item.button.title = text_of(count, count_len);
+    g_item.button.title = shell_text(count, count_len);
     g_item.button.image = tray_icon(count_len > 0);
     g_item.button.imagePosition = count_len ? NSImageLeading : NSImageOnly;
     g_item.button.toolTip = @"Clawban";
-    g_item.button.accessibilityLabel = text_of(label, label_len);
+    g_item.button.accessibilityLabel = shell_text(label, label_len);
 }
 
 void shell_to_front(void) {

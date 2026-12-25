@@ -420,8 +420,6 @@ static Composer *box(uint64_t host, uint32_t slot) {
     return w ? [g_boxes objectForKey:w][@(slot)] : nil;
 }
 
-static NSString *string(const uint8_t *bytes, size_t n) { return [[NSString alloc] initWithBytes:bytes length:n encoding:NSUTF8StringEncoding] ?: @""; }
-
 static uint64_t copy_data(NSData *d, uint8_t *out, size_t cap) {
     if (d.length && d.length <= cap) memcpy(out, d.bytes, d.length);
     return d.length;
@@ -517,8 +515,8 @@ void shell_composer_look(uint64_t host, uint32_t slot, float points, const float
 
 void shell_composer_name(uint64_t host, uint32_t slot, const uint8_t *label, size_t n, const uint8_t *hint, size_t m) {
     Composer *c = box(host, slot);
-    c.accessibilityLabel = string(label, n);
-    c.accessibilityPlaceholderValue = string(hint, m);
+    c.accessibilityLabel = shell_text(label, n);
+    c.accessibilityPlaceholderValue = shell_text(hint, m);
     c.needsDisplay = YES;
 }
 
@@ -543,7 +541,7 @@ void shell_composer_edit(uint64_t host, uint32_t slot, uint64_t edit, uint64_t f
     c.edit = edit;
     if (c.hasMarkedText) [c unmarkText];
     NSMutableAttributedString *in = [NSMutableAttributedString new];
-    for (NSString *part in [string(parts, n) componentsSeparatedByString:@"\x1e"]) {
+    for (NSString *part in [shell_text(parts, n) componentsSeparatedByString:@"\x1e"]) {
         NSArray<NSString *> *is = [part componentsSeparatedByString:@"\x1f"];
         if (is.count != 3) continue;
         if (is[2].length) [in appendAttributedString:pill(c, is[0], (NSUInteger)is[1].integerValue, is[2])];

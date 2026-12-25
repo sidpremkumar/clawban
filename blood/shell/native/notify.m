@@ -7,9 +7,7 @@ static UNUserNotificationCenter *center(void) {
     NSBundle *app = NSBundle.mainBundle;
     return app.bundleIdentifier && [app.bundlePath.pathExtension isEqual:@"app"] ? UNUserNotificationCenter.currentNotificationCenter : nil;
 }
-static NSArray<NSString *> *parts_of(const uint8_t *text, size_t n) {
-    return [[[NSString alloc] initWithBytes:text length:n encoding:NSUTF8StringEncoding] ?: @"" componentsSeparatedByString:@"\0"];
-}
+static NSArray<NSString *> *parts_of(const uint8_t *text, size_t n) { return [shell_text(text, n) componentsSeparatedByString:@"\0"]; }
 
 // What the last click brings back, until the loop takes it. The click that started the app comes before there is a loop.
 static NSData *g_click;

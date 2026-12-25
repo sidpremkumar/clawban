@@ -23,6 +23,9 @@ void shell_wake(void);
 // Brings the app before all others (tray.m).
 void shell_to_front(void);
 
+// Text from the app, empty when it is none.
+static inline NSString *shell_text(const uint8_t *text, size_t n) { return [[NSString alloc] initWithBytes:text length:n encoding:NSUTF8StringEncoding] ?: @""; }
+
 // The paths of files, with a NUL behind each.
 static inline NSData *shell_paths(NSArray<NSURL *> *files) {
     NSMutableData *all = [NSMutableData new];
