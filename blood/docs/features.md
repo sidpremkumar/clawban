@@ -331,8 +331,8 @@ line here is open**, that is until every line says "merged" or "not built".
 | On the iPhone a page may copy only after the user's own press in it, and an open page follows the text size (A) | 9 | 6b | merged | 45 / 35 |
 | On the iPhone a card in hand stays that card when the board changes, and is let go when somebody else moved it; what is half written goes along to whoever has the card or the seat next, and to nobody else (A) | 9 | 3c | merged | 55 / 120 |
 | The iPhone's buttons beside the clock begin where iOS says that a bar may, under the clock and the Dynamic Island (A) | 9 | 3c | merged | 55 / 35 |
-| On the iPhone canvas pages stay offline, and open links only on a click (A) | 9 | 3c | in PR #NEXT | 35 / 10 |
-| The iPhone app uses only functions from Apple's headers, and has its icon and all that Apple asks for in the build | 9 | 3c | in PR #NEXT | 85 / 95 |
+| On the iPhone canvas pages stay offline, and open links only on a click (A) | 9 | 3c | in PR #820 | 35 / 10 |
+| The iPhone app uses only functions from Apple's headers, and has its icon and all that Apple asks for in the build | 9 | 3c | in PR #820 | 85 / 95 |
 | The iPhone's Settings have what can be set from the phone, in the place of the page that only says that the connection will be there | 9 | Open | not begun: A | – |
 | An item of the iPhone's Inbox says its question once | 9 | Open | not begun: B | – |
 | The iPhone's connection to a Mac: the app shows made-up data, and Settings only says that the connection will be there | 9 | Open | not begun: A | – |
