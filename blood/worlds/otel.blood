@@ -60,7 +60,7 @@ pub fn OtelRing.push(mut r: OtelRing, move span: data.TraceSpan) {
 priv fn scalar_text(v: std.json.Value) -> str { match v { .Str(s) => s.clone(), .Number(n) => n.text.clone(), _ => "" } }
 
 /// One protobuf field: `num` for a number on the wire, `data` for bytes, text or a nested message.
-priv struct PbField { id: u64, num: u64, data: [u8] }
+@derive(Copy) priv struct PbField { id: u64, num: u64, data: [u8] }
 priv fn pb_varint(mut r: std.bytes.Reader) -> u64 fails { std.NotFound } {
     let v: u64 = 0
     for i in 0..10u64 { let b = r.u8().get()?; v |= (b & 127).to_u64() << (7 * i); if b < 128 { return v } }
