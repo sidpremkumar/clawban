@@ -20,8 +20,6 @@ pub fn Sidebar.menu<Msg>(s: Sidebar, of: Of, send: |In| -> Msg) -> shell.Menu<Ms
             m.line()
             m.item("Don't Suggest", send(.Unsuggest { project: project.clone() }))
         }
-        .Agent(id) => for c in s.page.agents { if c.id == id { agent_menu(c, s.now, mut m, send) } }
-        .Reviews(id) => for c in s.page.agents { if c.id == id { for p in reviews(c) { m.item(pull_name(p), send(.Agent { card: id, what: .Review { url: p.url.clone(), on_github: false } })) } } }
     }
     m
 }

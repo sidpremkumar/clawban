@@ -193,6 +193,7 @@ priv fn missed(cases: Vec<str>) -> str needs { std.sys.Host, engine.Codes, std.t
             let socket = dir.join(engine.SOCKET)?
             if script.contains("\nengine full\n") { std.sys.write_text(dir.join("missions.json")?, std.sys.Fs.read_text("scripts/drive/cases/mac/missions.json")?)? }
             if script.contains("\nengine pulls\n") { std.sys.write_text(dir.join("pulls.json")?, std.sys.Fs.read_text("scripts/drive/cases/mac/pulls.json")?.replace("\"wait\": 2", "\"wait\": 0"))? }
+            if script.contains("\nengine flow\n") { std.sys.write_text(dir.join("flow.json")?, std.sys.Fs.read_text("scripts/drive/cases/mac/flow.json")?)? }
             let own = Shared.new_mutex<Own>(Own {})
             defer Shared.release_mutex_with<Own>(move own) { move o => o.release() }
             let starts = Shared.new_mutex<Starts>(Starts {})
@@ -200,8 +201,11 @@ priv fn missed(cases: Vec<str>) -> str needs { std.sys.Host, engine.Codes, std.t
             let is_sized = script.contains("\nsize 1280 800\n")
             provide { engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "scripts/drive/engine.py", env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, Waits {}) } {
                 data.EngineHost.start()?
-                let (r, n) = (rig(), 0u64)
+                let (r, n) = (home_rig(), 0u64)
                 r.a.window.restore(std.json.decode<json.Kept<Left>>(std.sys.Fs.read_text("scripts/drive/cases/mac/left.json")?)?)
+                // Home is higher than the window, and macOS presses there what a hand would have to scroll to.
+                if case == "flow-home" { r.sized(1280.0, 2400.0) }
+                r.hear(.Now { at: base.Moment.at(std.sys.Clock.wall()), zone: base.Span.minutes(0) })
                 r.came(.Joined)
                 r.settles(mut n)
                 let played: Vec<str> = []
@@ -219,7 +223,7 @@ priv fn missed(cases: Vec<str>) -> str needs { std.sys.Host, engine.Codes, std.t
                     }
                     if !is_there { missing.push("$case: $line") }
                     if what == "menu" && chosen(words) is .Some(it) { r.hear(.Do { it }) }
-                    if is_there && what == "press" { r.press(words) }
+                    if is_there && what == "press" { r.press("$words, ") }
                     // The test's window has that size, too.
                     if what == "click" {
                         let at: Vec<f32> = [(std.num.parse_u64(one) ?? 0).to_f32() for one in words.split(" ")]
@@ -232,6 +236,11 @@ priv fn missed(cases: Vec<str>) -> str needs { std.sys.Host, engine.Codes, std.t
                         for _ in 0..(if at.len() > 3 { at[3].to_u64() } else { 1 }) { r.w.input_with(mut r.a, .Wheel { x: at[0], y: at[1], dy: 0.0 - at[2] }, shown, heard) }
                         r.hear(.Front { is: true })
                     }
+                    if line.starts_with("say now the boards go") { r.sized(1280.0, 800.0) }
+                    // The time for "Undo" is over, of the last press.
+                    if line == "wait 9000" { r.hear(.Home { what: .Sure { n: played.count({ was => was == "press Caught up" }) } }); r.settles(mut n) }
+                    // Only a real engine that ends is missed.
+                    if line == "expect Add your first project" && case == "flow-home" { break }
                     if line == "key 53" { r.presses_key(.Escape) }
                     if what == "menu" || what == "press" || what == "key" || what == "click" || what == "wheel" { r.settles(mut n) }
                 }
@@ -264,5 +273,13 @@ test "each item, button and word that the window cases of the board, its cards a
 
 test "each item, button and word that the window cases of the menus and the frames ask for is there with the made-up engine" {
     let gone = provide { std.sys.Host, engine.Codes } { missed(["menus", "frames", "press"])? }
+    assert gone == ""
+}
+
+test "the made-up three hours away are what the scenes have, and each word that their window case asks for is there" {
+    let gone = provide { std.sys.Host, engine.Codes } {
+        assert std.json.decode<samples.Flow>(std.sys.Fs.read_text("scripts/drive/cases/mac/flow.json")?)? == samples.flow()
+        missed(["flow-home"])?
+    }
     assert gone == ""
 }

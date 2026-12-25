@@ -17,7 +17,7 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Sidebar, t: kit.Theme) {
                 draw_nav(mut v, s, t)
             }
             let look = kit.ScrollLook {}
-            kit.scroll(mut v, "upper", "Boards", s.upper, look, t, { what => In.Upper { what } }) { mut v, i => draw_row(mut v, s, s.rows[i], i, false, t) }
+            kit.scroll(mut v, "upper", "Projects", s.upper, look, t, { what => In.Upper { what } }) { mut v, i => draw_row(mut v, s, s.rows[i], i, false, t) }
             if s.pinned.len() > 0 {
                 kit.rule(mut v, "line", t, .SidebarBorder)
                 v.col("pinned", ui.Box { h: kit.pt(std.num.min(s.lower.total(), PINNED)) }) { mut v =>
@@ -71,48 +71,25 @@ priv fn row_heard(of: Of, e: ui.InputEvent) -> ui.Reply<In> { if kit.menu_press(
 
 /// A row in its box. The space between two rows belongs to the upper one, so a drag is always over one.
 priv fn draw_row(mut v: ui.View<In>, s: Sidebar, r: Row, i: u64, pinned: bool, t: kit.Theme) {
-    let title = r is .Boards | .Linear | .Reviews | .Section { .. }
-    let over: f32 = if i == 0 { if pinned { 4.0 } else { 6.0 } } else if title { if r is .Boards { 4.0 } else { 8.0 } } else { 0.0 }
+    let title = r is .Boards | .Linear | .Section { .. }
+    let over: f32 = if i == 0 { if pinned { 4.0 } else { 6.0 } } else if title { if r is .Boards { 10.0 } else { 8.0 } } else { 0.0 }
     let aimed = if s.hold is .Dragging { target: .Some(to), .. } { r.target(s.page) == .Some(to) } else { false }
     let last = i + 1 == (if pinned { s.pinned.len() } else { s.rows.len() })
     v.col(r.key(s.page), ui.Box { pad: ui.Insets { left: SIDE, right: SIDE, top: over, bottom: if !last { GAP } else if pinned { 4.0 } else { 12.0 } } }) { mut v =>
         match r {
-            .Bridge => draw_bridge(mut v, s, t)
-            .Workshop => draw_workshop(mut v, s, t)
-            .Boards => draw_title(mut v, s, "Boards", .None, aimed, t)
+            .Home | .Work | .Pulls => draw_top(mut v, s, r, t)
+            .Add => draw_add(mut v, t)
+            .Boards => draw_title(mut v, s, "Projects", .None, aimed, t)
             .Linear => draw_title(mut v, s, "Linear", .None, false, t)
-            .Reviews => draw_title(mut v, s, "PR Review", .None, false, t)
             .Section { at } => draw_title(mut v, s, s.page.sections[at].name, .Some(s.page.sections[at].id), aimed, t)
             .Board { at, .. } => draw_board(mut v, s, s.page.boards[at], aimed, t)
-            .Create { what } => draw_create(mut v, what, t)
             .Fold { part, count } => draw_fold(mut v, s, part, count, t)
             .Offer { at } => draw_offer(mut v, s.page.suggested[at], t)
-            .Group { group, count } => draw_group(mut v, group, count, t)
-            .Agent { at, group } => draw_agent(mut v, s, s.page.agents[at], group, t)
         }
     }
 }
 
 priv fn high(t: kit.Theme) -> ui.Sizing { kit.pt(std.num.max(t.scaled(27.0), t.touch())) }
-
-priv fn draw_bridge(mut v: ui.View<In>, s: Sidebar, t: kit.Theme) {
-    let chosen = s.on is .Bridge
-    let n = s.waiting
-    let help = if n > 0 { "$n waiting for you across every board (⇧⌘B)" } else { "Everything waiting for you, from every board (⇧⌘B)" }
-    v.stack("row", ui.Box { h: high(t) }) { mut v =>
-        kit.pressable(mut v, if n > 0 { "The Bridge, $n waiting" } else { "The Bridge" }, kit.RowLook { chosen, help }, t, .Go(.Bridge))
-        kit.row_face(mut v, SIDE, 7.0) { mut v =>
-            kit.board_icon(mut v, "icon", .Symbol { name: "sailboat" }, t.scaled(16.0), t.color(if chosen { .SidebarText } else { .SidebarMuted }))
-            kit.row_name(mut v, "The Bridge", 1.0, if chosen { t.strong(mut v, .Body, .SidebarText) } else { t.words(mut v, .Body, .SidebarText) })
-            if n > 0 {
-                let amber = t.shade(.Amber)
-                v.row("badge", ui.Box { w: .Hug, pad: ui.Insets.xy(6.0, 1.5), style: v.style(ui.Style { bg: .Some(amber.color()), radius: kit.RADIUS_SM }) }) { mut v =>
-                    v.text("count", "$n", v.style(ui.Style { font: t.font_in(.Micro, ui.FACE_BOLD), color: .Some(amber.foreground().color()) }))
-                }
-            }
-        }
-    }
-}
 
 /// A group's title. One of the user's sections has the pointer, the keyboard and a menu.
 priv fn draw_title(mut v: ui.View<In>, s: Sidebar, words: str, section: Option<base.Id<base.of.Section>>, aimed: bool, t: kit.Theme) {
@@ -181,26 +158,11 @@ pub fn Sidebar.icon_of(s: Sidebar, b: data.BoardRow) -> kit.BoardIcon {
     .Symbol { name: b.symbol.clone() }
 }
 
-priv fn draw_create(mut v: ui.View<In>, what: data.ReviewPreset, t: kit.Theme) {
-    let (label, help) = match what {
-        .NeedsReview => ("Create a PR review board", "A board of the PRs people asked you to review")
-        .Mine => ("Create My PRs board", "A board of your own open PRs: CI, reviewers, comments")
-    }
-    v.stack("row", ui.Box { h: high(t) }) { mut v =>
-        kit.pressable(mut v, label, kit.RowLook { help }, t, .Create { what })
-        kit.row_face(mut v, 10.0, 6.0) { mut v =>
-            kit.symbol(mut v, "plus", "plus", t.icon(.Meta), t.color(.SidebarMuted))
-            kit.row_name(mut v, label, 1.0, t.words(mut v, .Meta, .SidebarMuted))
-        }
-    }
-}
-
 /// The title of a part that folds up.
 priv fn draw_fold(mut v: ui.View<In>, s: Sidebar, part: Part, count: u64, t: kit.Theme) {
     let (label, help, folded) = match part {
         .Completed => ("Completed", "Boards you completed. Right-click one to reopen it.", s.folded.completed)
         .Suggested => ("Suggested Captains", "Linear projects you're on that have no board yet.", s.folded.suggested)
-        .Agents => ("Active Agents", "Active agents across boards.", s.folded.agents)
     }
     v.stack("row", ui.Box { h: high(t) }) { mut v =>
         let help = "$help Click to ${if folded { "show" } else { "hide" }} them."

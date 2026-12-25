@@ -34,6 +34,7 @@ test "the window comes back as the other app left it, and what this one doesn't 
         let changed = after(.Some(RUST)) { mut a =>
             let cmds = ui.Cmds.new<Msg>()
             for page in [boards(1), .Board(board_page(1, true))] { shell.App.update(mut a, Msg.Came { it: .Page { it: data.Held { read: .Boards, revision: 1, page: page.clone() } } }, mut cmds) }
+            shell.App.update(mut a, Msg.Side { what: .Go(.Board(number(1))) }, mut cmds)
             shell.App.update(mut a, Msg.Captain, mut cmds)
             shell.App.update(mut a, Msg.Side { what: .Fold { part: .Completed } }, mut cmds)
             shell.App.update(mut a, Msg.Do { it: .TextBigger }, mut cmds)

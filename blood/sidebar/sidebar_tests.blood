@@ -29,9 +29,9 @@ priv fn page() -> data.BoardsPage {
 
 priv fn offers(names: [str]) -> Vec<data.Named> { [data.Named { id: n.lower(), more: "TRL", name: n.clone() } for n in names] }
 
-priv fn rig(move p: data.BoardsPage) -> Rig {
+priv fn rig(move p: data.BoardsPage, height: f32 = 700.0) -> Rig {
     let at = ui.key("window")
-    let r = Rig { a: Shown { s: Sidebar.new(at.child("screens").child("sidebar"), at.child("over")), t: kit.Theme.new(.Dark) }, w: ui.Scene.open<In>(8192, 1000.0, 700.0), p: move p }
+    let r = Rig { a: Shown { s: Sidebar.new(at.child("screens").child("sidebar"), at.child("over")), t: kit.Theme.new(.Dark) }, w: ui.Scene.open<In>(8192, 1000.0, height), p: move p }
     r.w.prefer(.Instant)
     r.a.s.show(r.p, 1)
     r.settle()
@@ -146,39 +146,44 @@ test "a section goes only before another section" {
 
 test "boards stand in their groups, and one whose section is gone in none" {
     let r = rig(page())
-    assert r.names() == "[bridge] [workshop] [boards] Trips Chores [linear] Trailhead [reviews] [create-review] [create-mine] [Home] Garden [Work] "
+    assert r.names() == "[home] [work] [pulls] [boards] Trips Chores [add] [linear] Trailhead [Home] Garden [Work] "
     let _ = r.p.sections.remove(0)?
     r.news()
-    assert r.names() == "[bridge] [workshop] [boards] Trips Chores Garden [linear] Trailhead [reviews] [create-review] [create-mine] [Work] "
+    assert r.names() == "[home] [work] [pulls] [boards] Trips Chores Garden [add] [linear] Trailhead [Work] "
 }
 
-test "review boards stand under PR Review, which offers the one that isn't there" {
+test "a review board stands among the projects" {
     let r = rig(page())
-    assert r.names().contains("Trailhead [reviews] [create-review] [create-mine] [Home]")
     r.p.boards.push(data.BoardRow { review: .Some(.Mine), ..board(6, "My PRs") })
     r.news()
-    assert r.names().contains("Trailhead [reviews] My PRs [create-review] [Home]")
-    r.click(r.a.s.press_id("create-review"))
-    assert r.outs() == did(.CreateReview(.NeedsReview)) && r.says().contains("Create a PR review board, button")
-    r.p.boards.push(data.BoardRow { review: .Some(.NeedsReview), ..board(7, "Needs My Review") })
-    r.news()
-    assert r.names().contains("Trailhead [reviews] My PRs Needs My Review [Home]")
-    let _ = r.p.boards.remove(6)?
-    // In a section or completed it is no longer under that title.
-    for how in 0..2 {
-        let one = r.p.boards[5].clone()
-        r.p.boards[5] = if how == 0 { data.BoardRow { section: .Some(id(12)), ..one } } else { data.BoardRow { section: .None, completed: true, ..one } }
-        r.news()
-        assert r.names().contains("[reviews] [create-review] [create-mine] [Home]") && r.names().contains("[Work] My PRs") == (how == 0)
-    }
+    assert r.names().contains("[boards] Trips Chores My PRs [add]") && !r.says().contains("PR Review") && !r.says().contains("Active Agents")
 }
 
 test "a click on a board shows it, and it is marked" {
     let r = rig(page())
     r.click(r.board(3))
     assert r.outs() == [Out.Show(.Board(id(3)))] && r.says().contains("Trailhead, button, selected")
-    r.click(r.a.s.press_id("bridge"))
-    assert r.outs() == [Out.Show(.Bridge)] && !r.says().contains("Trailhead, button, selected")
+    r.click(r.a.s.press_id("home"))
+    assert r.outs() == [Out.Show(.Home)] && !r.says().contains("Trailhead, button, selected")
+}
+
+test "the three places are at the top, each with its own count, and a project is added right below the others" {
+    let r = rig(page())
+    for (key, on) in [("work", On.Work), ("pulls", On.Pulls)] {
+        r.click(r.a.s.press_id(key))
+        assert r.outs() == [Out.Show(on)]
+    }
+    r.click(r.a.s.press_id("add"))
+    assert r.outs() == [Out.NewBoard]
+    assert r.says().contains("Work, button") && r.says().contains("Reviews, button")
+    // One of three reviews is in no project, and that one adds up with the projects to Home's number.
+    r.a.s.waiting = 3
+    r.a.s.unlinked = 1
+    r.a.s.reviews = 3
+    r.p.agents = [agent(31, "Runs", .Running), agent(32, "Broke", .Failed)]
+    r.news()
+    assert r.says().contains("Work, 1 agent at work, button") && r.says().contains("Reviews, 3 reviews waiting, 1 in no project, button")
+    assert r.has(r.a.s.row_id("pulls").child("face").child("badge")) && !r.has(r.a.s.row_id("work").child("face").child("badge"))
 }
 
 test "Return and VoiceOver open the board they are on" {
@@ -203,8 +208,8 @@ test "a press counts although new boards come and move the row before it ends" {
     let _ = r.p.boards.remove(2)?
     r.news()
     r.input(.Up { x: was.x, y: was.y })
-    // It was on show, so the first one is now.
-    assert r.outs() == [Out.Show(.Board(id(9)))]
+    // It was on show, so Home is now.
+    assert r.outs() == [Out.Show(.Home)]
 }
 
 test "a row says what waits, or else what is open" {
@@ -212,14 +217,14 @@ test "a row says what waits, or else what is open" {
     r.a.s.waiting = 4
     r.settle()
     let says = r.says()
-    for line in ["Trips, 2 waiting for you, button", "Chores, 3 open, button", "Trailhead, button", "The Bridge, 4 waiting, button", "group, Sidebar"] { assert says.contains(line) }
+    for line in ["Trips, 2 waiting for you, button", "Chores, 3 open, button", "Trailhead, button", "Home, 4 waiting for you, button", "group, Sidebar"] { assert says.contains(line) }
     r.a.s.waiting = 5
     r.p.boards[2].trouble = .Some("no network")
     r.news()
     assert r.says().contains("Trailhead, sync failed: no network, button")
-    assert r.says().contains("The Bridge, 5 waiting, button")
+    assert r.says().contains("Home, 5 waiting for you, button")
     // Every count ends on one line, whatever kind of row it is in.
-    let counts = [("bridge", "face", "badge"), (board_key(id(1)), "count", "waiting"), (board_key(id(2)), "count", "open"), ("fold-completed", "face", "count")]
+    let counts = [("home", "face", "badge"), (board_key(id(1)), "count", "waiting"), (board_key(id(2)), "count", "open"), ("fold-completed", "face", "count")]
     let ends = [if r.w.rect_of(r.a.s.row_id(row).child(part).child(name)) is .Some(q) { q.x + q.w } else { 0.0 } for (row, part, name) in counts]
     assert ends[0] > 100.0
     for x in ends { assert (x - ends[0]).abs() < 0.6 }
@@ -246,7 +251,7 @@ test "a row's tooltip says what its signs mean" {
     let r = rig(page())
     r.p.boards[2].trouble = .Some("no network")
     r.news()
-    for (key, has) in [(board_key(id(1)), true), (board_key(id(2)), false), (board_key(id(3)), true), ("bridge", true), ("create-mine", true)] { assert r.has(r.a.s.row_id(key).child("tip")) == has }
+    for (key, has) in [(board_key(id(1)), true), (board_key(id(2)), false), (board_key(id(3)), true), ("home", true)] { assert r.has(r.a.s.row_id(key).child("tip")) == has }
 }
 
 test "a completed board has a check in its row, under a title that folds" {
@@ -340,11 +345,11 @@ test "a board is deleted, completed and reopened after a question" {
         r.click(yes)
         assert r.outs() == did(command.clone())
     }
-    // The one on show is gone, so the first takes its place. A question about one that goes does too.
+    // The one on show is gone, so Home takes its place. A question about one that goes does too.
     r.pick(.Ask(.Delete(id(2))))
     let _ = r.p.boards.remove(1)?
     r.news()
-    assert r.a.s.asking is .None && r.outs() == [Out.Show(.Board(id(1)))]
+    assert r.a.s.asking is .None && r.outs() == [Out.Show(.Home)]
 }
 
 test "before a board is completed the user reads who is settled and who is skipped" {
@@ -381,7 +386,7 @@ test "a board is dragged before another, to the end of a section, and to none" {
     //                   to, what it does
     let drops: [(ui.Id, Option<data.BoardCommand>)] = [
         (r.board(4), .Some(.Place { board: id(1), before: .Some(id(4)), section: .Some(id(11)) })), (r.section(12), .Some(.Place { board: id(1), before: .None, section: .Some(id(12)) }))
-        (r.a.s.row_id("boards"), .Some(.Place { board: id(1), before: .None, section: .None })), (r.a.s.row_id("linear"), .None), (r.a.s.press_id("bridge"), .None)
+        (r.a.s.row_id("boards"), .Some(.Place { board: id(1), before: .None, section: .None })), (r.a.s.row_id("linear"), .None), (r.a.s.press_id("home"), .None)
     ]
     for (to, wanted) in drops {
         r.carry(r.board(1), to)
@@ -617,65 +622,14 @@ test "everything in the sidebar is reached with Tab, and has a name" {
         count += 1
         assert stops.contains(n.id) && !r.w.a11y.speak(n.id).starts_with("button")
     }
-    // Back, Forward and New, the services and the settings, the Bridge, Workshop, four boards with their pencils, two sections, two offers of a review board, two folds, an offer and its cross.
+    // Back, Forward and New, the services and the settings, Home, Work, Reviews, Add project, four boards with their pencils, two sections, two folds, an offer and its cross.
     assert count == 23 && stops.contains(r.a.s.edge_id())
 }
 
-// Agents, services and history.
-
-priv fn pull(n: u64) -> data.Pull { data.Pull { checks: .None, number: n, review: .None, state: .Open, title: "", url: "https://github.com/acme/widgets/pull/$n/files" } }
+// Services and history.
 
 priv fn agent(n: u64, title: str, status: data.AgentStatus) -> data.CardRow {
     data.CardRow { id: id(n), title: title.clone(), agent: .Some(status), agent_since: .Some(base.Moment { ms: 0 }), thread: .Some(base.TextId { text: "t$n" }), can_chat: true, runtime: .Some(.T3), board: id(1), column: id(50), order: json.Order { value: 1.0 } }
-}
-
-test "agents of all boards are listed by what they are up to, and move as the time passes without another page" {
-    let p = page()
-    p.agents = [
-        agent(31, "Runs", .Running), data.CardRow { needs: .Some(.Failed), says: .Some("The build broke"), ..agent(32, "Broke", .Failed) }
-        data.CardRow { needs: .Some(.Answer), held_until: .Some(base.Moment { ms: 5000 }), ..agent(33, "Asks", .Waiting) }
-        data.CardRow { finished_at: .Some(base.Moment { ms: 0 }), ..agent(34, "Done", .Completed) }
-    ]
-    let r = rig(move p)
-    assert r.names().contains("[fold-agents] [group-Failed] [${agent_key(id(32))}] [group-With the Captain] [${agent_key(id(33))}] [group-Running] [${agent_key(id(31))}] [group-Recently Finished] [${agent_key(id(34))}]")
-    let says = r.says()
-    assert says.contains("Active Agents, 4") && says.contains("Runs, Running, button") && says.contains("The build broke")
-    // A second later is no reason for new rows. The end of what the captain holds is, and then each whole minute is drawn again.
-    for (ms, made) in [(1000i64, 1u64), (5000, 1), (5001, 2), (60_000, 2), (725_000, 2)] {
-        r.a.s.now = base.Moment { ms }
-        r.a.s.show(r.p, r.revision)
-        r.settle()
-        assert r.a.s.made == made
-    }
-    assert r.names().contains("[group-Needs Input] [${agent_key(id(33))}]") && r.has(r.a.s.row_id(agent_key(id(31))).child("face").child("time")) && !r.has(r.a.s.row_id(agent_key(id(32))).child("face").child("time"))
-    assert [ran(ms) for ms in [0i64, 59_000, 60_000, 725_000, 7_500_000]] == ["<1m", "<1m", "1m", "12m", "2h 5m"]
-    r.click(r.a.s.press_id(agent_key(id(31))))
-    r.click(r.a.s.row_id("group-Recently Finished").child("clear").child("press"))
-    assert r.outs() == [Out.Agent { card: id(31), what: .Chat }, .Read { card: .None }]
-    r.click(r.a.s.press_id("fold-agents"))
-    assert !r.names().contains("group-") && r.outs() == [Out.Keep]
-    // Folded, only the count changes, once the finished one is no news.
-    let made = r.a.s.made
-    r.a.s.now = base.Moment { ms: data.UNREAD_FINISH_MS }
-    r.a.s.show(r.p, r.revision)
-    assert r.a.s.made == made + 1
-}
-
-test "an agent with work to review opens its pull request, and of several the user picks one" {
-    let p = page()
-    p.agents = [data.CardRow { to_review: true, pulls: [pull(42)], ..agent(31, "One", .Completed) }, data.CardRow { to_review: true, pulls: [pull(42), pull(43)], ..agent(32, "Two", .Completed) }]
-    let r = rig(move p)
-    r.click(r.a.s.press_id(agent_key(id(31))))
-    assert r.outs() == [Out.Agent { card: id(31), what: .Review { url: pull(42).url, on_github: false } }]
-    r.click(r.a.s.press_id(agent_key(id(32))))
-    assert r.outs()[0] is .Menu { of: .Reviews(card), y, .. } && card == id(32) && y > 0.0
-    let (two, one) = (r.a.s.menu(.Reviews(id(32)), { what => what.clone() }).lines(), r.a.s.menu(.Agent(id(31)), { what => what.clone() }).lines())
-    assert two.contains("widgets #42") && two.contains("widgets #43") && one.contains("Open PR on GitHub") && one.contains("Open Chat") && !one.contains("Mark as Read")
-    // One whose chat can't be shown leads to its card.
-    let gone = data.CardRow { can_chat: false, ..agent(33, "Three", .Missing) }
-    assert press_of(gone) == .Some(.Card)
-    // Also of a repository with the name of a part of the address.
-    assert pull_name(data.Pull { url: "https://github.com/acme/pull/pull/7", ..pull(7) }) == "pull #7" && pull_name(data.Pull { url: "", ..pull(7) }) == "#7"
 }
 
 priv fn of(service: data.Service, state: data.ServiceState) -> data.ServiceRow { data.ServiceRow { service, state } }

@@ -16,6 +16,7 @@
 # "engine full" gives its first board cards, and the missions of cases/PACKAGE/missions.json. "engine pulls" has a review board and the pull
 # requests of cases/PACKAGE/pulls.json, and nothing it is asked to do about one is done. "engine closed" is "engine full" without T3 Code
 # running, until the app asks for it.
+# "engine flow" has what Home shows after three hours away, in cases/PACKAGE/flow.json. It ends when its last board is deleted.
 # DRIVE_BIN plays into another program instead of building PACKAGE.
 set -euo pipefail
 usage() { sed -n '2,3p' "$0" >&2; exit 2; }
@@ -49,13 +50,14 @@ app="$out/Clawban Blood.app"
 rm -rf "$app" "$out/home"
 mkdir -p "$app/Contents/MacOS" "$out/home"
 cp "${DRIVE_BIN:-$root/build/$package}" "$app/Contents/MacOS/app"
-if grep -qE '^engine( full| pulls| closed)?$' "$script"; then
+if grep -qE '^engine( full| pulls| closed| flow)?$' "$script"; then
     cp "$here/engine.py" "$app/Contents/MacOS/clawban-engine"
     # How the window was left: with the chats of its boards open.
     [ ! -f "$here/cases/$package/left.json" ] || cp "$here/cases/$package/left.json" "$out/home/ui-state.json"
     ! grep -qxE "engine (full|closed)" "$script" || cp "$here/cases/$package/missions.json" "$out/home/missions.json"
     ! grep -qx "engine closed" "$script" || touch "$out/home/t3-closed"
     ! grep -qx "engine pulls" "$script" || cp "$here/cases/$package/pulls.json" "$out/home/pulls.json"
+    ! grep -qx "engine flow" "$script" || cp "$here/cases/$package/flow.json" "$out/home/flow.json"
     codesign -s - -f "$app/Contents/MacOS/clawban-engine" 2>/dev/null
 fi
 plutil -create xml1 "$app/Contents/Info.plist"

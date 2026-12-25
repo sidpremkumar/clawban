@@ -2,7 +2,7 @@
 """The engine in a case with a line "engine": play.sh puts it beside the app as its `clawban-engine`. It has two made-up boards with a captain
 each. What the user sends is in the chat at once, and the captain answers. It saves nothing, asks nobody, and ends with its app or ten seconds
 after it. `mac/drive_tests.blood` holds it to the words that the app speaks."""
-import json, os, socket, socketserver, threading, time
+import calendar, json, os, re, socket, socketserver, threading, time
 
 HOME = os.environ["CLAWBAN_HOME"]
 PATH = os.path.join(HOME, "engine.sock")
@@ -108,6 +108,70 @@ CARDS = [
 # The cards of the stages in missions.json. drive_tests.blood compares them.
 STAGES = {"Count the ropes": 30, "Splice the long ones": 31, "Label the hooks": 32}
 cards = [{"board": board_id(1), "column": column_id(c), "id": card_id(STAGES.get(title, 40 + i)), "order": i + 1, "title": title, **more} for i, (c, title, more) in enumerate(CARDS if MISSIONS else [])]
+
+
+# A case with the line "engine flow" has what Home shows after three hours away: `samples.flow()` as JSON, with its times moved to now.
+FLOW = os.path.join(HOME, "flow.json")
+FLOW_NOW, STAMP = 1_800_000_000, re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
+def aged(found): return ago((FLOW_NOW - calendar.timegm(time.strptime(found[0], "%Y-%m-%dT%H:%M:%SZ"))) / 60)
+flow = json.loads(STAMP.sub(aged, open(FLOW).read())) if os.path.exists(FLOW) else {}
+if flow: cards = flow["boards"]["agents"]
+for one in flow and cards: talks[one["thread"]] = [entry("user", "Please begin."), entry("agent", one["says"] or "The first lamp is turned.")]
+# The user deleted the last board of such a case, so it ends, and Home is without an engine.
+OVER = os.path.join(HOME, "flow-over")
+if os.path.exists(OVER): raise SystemExit("the case is over")
+
+
+def settled(name):
+    """An item needs the user no more, and all counts say so."""
+    needs = flow["needs"]
+    needs["items"] = [one for one in needs["items"] if not one["id"]["subject"].startswith(name)]
+    needs["by_board"] = {}
+    for one in needs["items"]: needs["by_board"][one["board_id"]] = needs["by_board"].get(one["board_id"], 0) + 1
+    needs["unlinked_reviews"], needs["total"] = needs["by_board"].pop(None, 0), len(needs["items"])
+    for b in flow["boards"]["boards"]: b["needs_user"] = needs["by_board"].get(b["id"], 0)
+
+
+def flowed(command):
+    """What a command does to Home's pages, and the pages that are new after it. The rules' own work, in small."""
+    (area, act), = command.items()
+    (name, what), = act.items() if isinstance(act, dict) else [(act, {})]
+    mission, items = flow["missions"]["missions"][0]["mission"], {row["item"]["id"]: row["item"] for row in flow["inbox"]}
+    done = {"resolvedAt": ago(0), "resolvedBy": "user", "resolvedOnOwn": False}
+    if (area, name) == ("Journal", "MarkSeen"):
+        flow["journal"]["seen"]["through_seq"] = what["through_seq"]
+        for row in flow["journal"]["rows"]: row["is_seen"] = row["entry"]["seq"] <= what["through_seq"]
+        # Somebody else reviews theirs meanwhile.
+        settled("https:")
+        return ["Journal", "Boards"]
+    if area == "Inbox" and name in ("Answer", "ReviseDecision"):
+        item = what.get("item") or what["item_id"]
+        items[item].update(done, resolution=what.get("answer") or what["replacement"])
+        settled("inbox-" + item)
+        return [of("Inbox", what["board"]), "Boards"]
+    if (area, name) == ("Mission", "ReviseDefault"):
+        for one in mission["defaultRecords"]: one["status"] = "Revised" if one["id"] == what["default_id"] else one["status"]
+        return [of("Missions", board_id(2))]
+    if area == "Mission" and name in ("Approve", "SendBack"):
+        mission["phase"] = "build" if name == "Approve" else "planning"
+        settled("mission-")
+        return [of("Missions", board_id(2)), "Boards"]
+    if (area, name) == ("Agent", "Answer"):
+        settled("card-")
+        cards[0].update(agent="running", needs=None, asks_for=None, waiting_since=None, says="Tying the ropes", agent_since=ago(0))
+        return ["Boards"]
+    if (area, name) == ("Board", "Delete") and len(gone) == len(BOARDS):
+        open(OVER, "w").close()
+        threading.Timer(4, os._exit, (0,)).start()
+    return []
+
+
+def flow_page(read):
+    if read == "Boards": return of("Boards", {**flow["boards"], "boards": [b for b in flow["boards"]["boards"] if b["id"] not in gone], "agents": [c for c in cards if c["board"] not in gone]})
+    if read in ("NeedsYou", "Journal"): return of("Own", of(read, flow["needs" if read == "NeedsYou" else "journal"] if not gone else {}))
+    if "Inbox" in read: return of("Inbox", [row for row in flow["inbox"] if read["Inbox"] in (None, row["board"]) and row["board"] not in gone])
+    if "Missions" in read: return of("Missions", flow["missions"] if read["Missions"] == board_id(2) else {})
+    return page(read)
 
 
 def inbox_item(n, kind, summary, detail, **more): return {"board": board_id(1), "needs_user": True, "item": {"id": f"note-{n}", "kind": kind, "summary": summary, "detail": detail, "createdAt": ago(20 * n), **more}}
@@ -226,7 +290,7 @@ def page(read, more=()):
         for name, n in BOARDS:
             if read["Board"] == board_id(n) and read["Board"] not in gone:
                 captain = {"startedAt": "2026-03-01T09:00:00Z", "threadID": seats[n]}
-                return of("Board", {"board": {"id": board_id(n), "name": name, "createdAt": "2026-03-01T09:00:00Z", "sortOrder": n, "columns": [{"id": column_id(i), "name": c, "role": role, **more} for i, (c, role, more) in enumerate(COLUMNS)] if MISSIONS and n == 1 else [], "captain": captain, "localCanvases": CANVASES[1:] if MISSIONS and n == 2 else [], "crewMessages": CREW if MISSIONS and n == 1 else []}, "cards": cards if n == 1 else []})
+                return of("Board", {"board": {"id": board_id(n), "name": name, "createdAt": "2026-03-01T09:00:00Z", "sortOrder": n, "columns": [{"id": column_id(i), "name": c, "role": role, **more} for i, (c, role, more) in enumerate(COLUMNS)] if (MISSIONS or flow) and n == 1 else [], "captain": captain, "localCanvases": CANVASES[1:] if MISSIONS and n == 2 else [], "crewMessages": CREW if MISSIONS and n == 1 else []}, "cards": cards if n == 1 else []})
     if "Chat" in read and read["Chat"]["thread"] in talks:
         what = read["Chat"]
         items = talks[what["thread"]]
@@ -251,7 +315,7 @@ def page(read, more=()):
     if read == "Connections": return of("Connections", {"rows": SERVICES if MISSIONS else [], "t3": "Closed" if os.path.exists(CLOSED) else "Fine"})
     if read == "Settings": return of("Settings", {"settings": settings, "services": SERVICES if MISSIONS else [], "ready": PACKS})
     if read == "Before": return of("Own", of("Before", {}))
-    if read == "NeedsYou": return of("Own", of("NeedsYou", {}))
+    if read in ("NeedsYou", "Journal"): return of("Own", of(read, {}))
     if read == "Health": return of("Health", [])
     return of("Bridge", []) if read == "Bridge" else None
 
@@ -265,7 +329,7 @@ def says(thread, by, text):
 
 def answer(call, gone):
     if "Read" in call:
-        found = pull_page(call["Read"]) if pulls else page(call["Read"])
+        found = (pull_page if pulls else flow_page if flow else page)(call["Read"])
         if not found and "Card" in call["Read"]: return of("Refused", {"why": "That card no longer exists.", "kind": "Gone"})
         return of("Page", found) if found else of("Refused", {"why": "The made-up engine doesn't have " + json.dumps(call["Read"])[:200], "kind": "Other"})
     if "News" in call:
@@ -304,7 +368,7 @@ def answer(call, gone):
                 events.append(of("Changed", of("Board", board_id(1))))
                 if "Delete" in command["Card"]: events.append(of("Changed", of("Card", command["Card"]["Delete"]["card"])))
                 news.notify_all()
-            for topic in changes(command):
+            for topic in changes(command) + (flowed(command) if flow else []):
                 events.append(of("Changed", topic))
                 news.notify_all()
         if "Send" in sent:

@@ -1,0 +1,11 @@
+/// Reviews in the window: the list of all pull requests, until its own workspace comes. That is wired here, and not in the window.
+namespace mac
+
+/// All reviews that wait, on a board or not, and those that are on none: with the projects' counts these make Home's.
+fn Window.count_reviews(mut w: Window) {
+    let now = w.side.now
+    w.side.reviews = w.needs.items.count({ item => item.waits(now) && item.what is .Review { .. } })
+    w.side.unlinked = w.needs.at(now).unlinked_reviews.to_u64()
+}
+
+fn draw_reviews(w: Window, t: kit.Theme, mut v: ui.View<Msg>) { draw_pulls(w, t, mut v) }

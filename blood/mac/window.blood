@@ -40,6 +40,7 @@ pub struct Window {
     bridge: screens.bridge.Bridge
     /// The same for the Bridge.
     bridge_asked: Vec<(u64, u64)> = []
+    home: AtHome
     cards: Cards
     card: CardHere
     folder_for: Option<FolderFor> = .None
@@ -139,12 +140,16 @@ fn Window.new() -> Window {
     let at = ui.key("mac").child("screens")
     let panel = screens.captain.Panel.new(at.child("rest").child("middle").child("panel"), ui.key("mac").child("beside"))
     let side = sidebar.Sidebar.new(at.child("left").child("sidebar"), ui.key("mac").child("over").child("above"))
+    side.on = .Home
     side.beside = at.child("rest").child("bar").child("nav").child("beside")
-    Window { side, chats: Chats.new(panel.room_id()), cards: Cards.new(at), card: CardHere.new(at.child("rest").child("middle")), missions: Missions.new(panel.room_id()), inbox: InboxHere.new(panel.room_id()), canvases: Canvases.new(panel.room_id()), yard: new_yard(panel.at), workshop: WorkshopHere.new(at), panel, bridge: screens.bridge.Bridge.new(at.child("rest").child("middle").child("bridge").child("all"), BRIDGE_SLOT), orders: [.Show([.Boards, .NeedsYou, .Connections, .Settings, .Before, .Health])] }
+    Window { side, home: AtHome.new(at), chats: Chats.new(panel.room_id()), cards: Cards.new(at), card: CardHere.new(at.child("rest").child("middle")), missions: Missions.new(panel.room_id()), inbox: InboxHere.new(panel.room_id()), canvases: Canvases.new(panel.room_id()), yard: new_yard(panel.at), workshop: WorkshopHere.new(at), panel, bridge: screens.bridge.Bridge.new(at.child("rest").child("middle").child("bridge").child("all"), BRIDGE_SLOT), orders: [.Show([.Boards, .NeedsYou, .Connections, .Settings, .Before, .Health])] }
 }
 
-/// Beside the Bridge in the sidebar stands what waits on the user now, the same number as on the Dock and in the menu bar.
-fn Window.count_waiting(mut w: Window) { w.side.waiting = w.needs.at(w.side.now).total.to_u64() }
+/// Beside Home in the sidebar stands what waits on the user now, the same number as on the Dock and in the menu bar.
+fn Window.count_waiting(mut w: Window) {
+    w.side.waiting = w.needs.at(w.side.now).total.to_u64()
+    w.count_reviews()
+}
 
 fn Window.act(mut w: Window, move command: data.Command, hides: bool = false) {
     w.count += 1
@@ -191,7 +196,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         // How it went is said as for any other command.
         if w.canvases.sending == .Some(n) { w.canvases.sends(.None) }
         // The screen says it where the user pressed.
-        if w.panel_went(n, how) || w.bridge_went(n, how) || w.mission_went(n, how) || w.inbox_went(n, how) || w.making_went(n, how) || w.finds_went(n, how) || w.card_went(n, how) || w.prefs_went(n, how) || w.pulls_went(n, how) || w.board_prefs_went(n, how) { return .None }
+        if w.panel_went(n, how) || w.home_went(n, how) || w.bridge_went(n, how) || w.mission_went(n, how) || w.inbox_went(n, how) || w.making_went(n, how) || w.finds_went(n, how) || w.card_went(n, how) || w.prefs_went(n, how) || w.pulls_went(n, how) || w.board_prefs_went(n, how) { return .None }
     }
     if what is .Ended { n, how } {
         if w.gate.press == .Some(n) { w.gate.press = .None }
@@ -247,7 +252,6 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
                 w.boards = page.clone()
                 w.revision = it.revision
                 w.go_to_made()
-                if w.side.on is .Nothing && !w.diagnosing.is_open() { for b in page.boards { if !b.completed { w.side.on = .Board(b.id); break } } }
                 w.show_boards()
                 w.queue.screen.has_boards(page.boards)
                 w.pulls.beside.has_boards(page.boards)
@@ -372,6 +376,7 @@ fn Window.drop_secrets(mut w: Window) {
     w.each_setup({ mut s => s.drop_secrets() })
     w.inbox.screen.drop_secrets()
     w.card.screen.drop_secrets()
+    w.home.screen.leave()
     w.bridge.leave()
 }
 
@@ -390,6 +395,7 @@ fn Window.read(mut w: Window) {
     w.heed_drawn()
     if on is .Some(board) { reads.append_move([data.Read.Board(board), .Inbox(.Some(board))]) }
     if on is .Some(board) && (w.panel.has_captain() || w.panel.left.open || w.panel.left.filter_mission.is_some()) { reads.push(.Missions(board)) }
+    if w.side.on is .Home { for one in w.home.screen.reads() { if !reads.contains(one) { reads.push(one.clone()) } } }
     // Its rows come with what waits, which is there already.
     if w.side.on is .Bridge { for one in w.bridge.reads() { if one != .Bridge && !reads.contains(one) { reads.push(one.clone()) } } }
     if (w.side.on is .Workshop || w.workshop.jump.open) && !reads.contains(.Workshop) { reads.push(.Workshop) }
@@ -437,17 +443,17 @@ fn Window.restore(mut w: Window, left: json.Kept<Left>) {
     w.left = left.clone()
     let (panels, folded) = (left.value.panels.value, left.value.collapsed.value)
     w.side.width = sidebar.within((panels.sidebar ?? sidebar.WIDTH.to_f64()).to_f32())
+    w.home.screen.caught_at = left.value.home.value.caught_at
     w.bridge.by_board = left.value.bridge.value.group_by_board
     w.card.width = (panels.card ?? screens.captain.WIDTH.to_f64()).to_f32()
     w.pulls.beside.width = (panels.review_chat ?? screens.review.CHAT_WIDE.to_f64()).to_f32()
-    w.side.folded = sidebar.Folded { completed: folded.completed_boards, suggested: folded.suggested_captains, agents: folded.active_agents }
+    w.side.folded = sidebar.Folded { completed: folded.completed_boards, suggested: folded.suggested_captains }
 }
 
 /// Takes over what the sidebar keeps.
 priv fn Window.keep(mut w: Window) {
     w.left.value.panels.value.sidebar = .Some(std.f64.round(w.side.width.to_f64()))
     w.left.value.collapsed.value.completed_boards = w.side.folded.completed
-    w.left.value.collapsed.value.active_agents = w.side.folded.agents
     w.left.value.collapsed.value.suggested_captains = w.side.folded.suggested
     w.rests += 1
 }
@@ -526,7 +532,6 @@ fn Window.heed(mut w: Window) -> str {
                 w.rests += 1
                 w.show_boards()
             }
-            .Read { card } => w.act(.Card(.MarkRead { card }))
             .Agent { card, what } => match what {
                 .Chat => w.heads(.Some(.Card(card)), .Some(.Agent(card)))
                 .OpenApp => w.show_app(card)
@@ -568,9 +573,11 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
             if older_line(w.before) is .Some(b) { draw_banner(b, t, mut v) }
             v.row("middle", ui.Box.fill()) { mut v =>
                 if w.diagnosing.is_open() { return draw_diagnostics(w, t, mut v) }
+                if w.side.on is .Home { return draw_home(w, t, mut v) }
+                if w.side.on is .Work { return draw_work(w, t, mut v) }
                 if w.side.on is .Bridge { return v.scope("bridge", { move what: screens.bridge.In => Msg.Bridge { what: move what } }) { mut v => screens.bridge.draw(mut v, "all", w.bridge, t) } }
                 if w.side.on is .Workshop { return v.scope("workshop", { move what: screens.workshop.In => Msg.Workshop { what: move what } }) { mut v => screens.workshop.draw_body(mut v, "all", w.workshop.screen, t) } }
-                if w.side.on is .Pulls { return draw_pulls(w, t, mut v) }
+                if w.side.on is .Pulls { return draw_reviews(w, t, mut v) }
                 if w.on_queue() { draw_pulls(w, t, mut v) } else if !w.has_yard() {
                     v.col("board", ui.Box.fill()) { mut v =>
                         draw_banners(w, t, mut v)

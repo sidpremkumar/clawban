@@ -529,8 +529,9 @@ test "whatever the window asks for while it hears an answer of the engine goes o
             assert a.passes_on(mut s, l, times).is_empty()
             assert given(l).is_empty()
         }
-        // The board's page has the window ask by itself.
+        // A board on show has the window ask by itself.
         shell.App.update(mut a, Msg.Came { it: .Page { it: data.Held { read: .Boards, revision: 1, page: boards(1) } } }, mut cmds)
+        shell.App.update(mut a, Msg.Side { what: .Go(.Board(number(1))) }, mut cmds)
         assert a.passes_on(mut s, l, times).is_empty()
         assert given(l).contains("shown")
         let _ = given(l)

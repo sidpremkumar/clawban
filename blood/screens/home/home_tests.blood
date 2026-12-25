@@ -1,0 +1,204 @@
+/// Home on `samples.flow()`: what it says, what it sends, and what moves the mark of what the user has seen.
+namespace screens.home
+
+priv const NOW: base.Moment = samples.FLOW_NOW
+priv const SOON: base.Span = base.Span { ms: 60_000 }
+
+struct Seat { s: Home, cmds: ui.Cmds<In> }
+
+/// As a window without an engine's threads has it. `idle`: how long the user was away as they come.
+priv fn after(idle: base.Span, f: samples.Flow) -> Seat {
+    let a = Seat { s: Home.new(ui.key("window").child("home")), cmds: ui.Cmds.new<In>() }
+    a.gets(f)
+    a.s.enter(idle)
+    a
+}
+priv fn away() -> Seat { after(IDLE, samples.flow()) }
+
+priv fn Seat.gets(mut a: Seat, f: samples.Flow) {
+    a.s.look(NOW)
+    for page in [data.Page.Boards(f.boards.clone()), .Own(.NeedsYou(f.needs.clone())), .Inbox(f.inbox.clone()), .Own(.Journal(f.journal.clone()))] { a.s.take(page) }
+    a.s.take_missions(samples.beds_board(), f.missions)
+}
+priv fn Seat.does(mut a: Seat, move what: In) -> Vec<Out> {
+    a.s.on(move what, mut a.cmds)
+    std.mem.replace(mut a.s.outs, [])
+}
+/// What goes to the engine of it.
+priv fn sent(outs: Vec<Out>) -> Vec<data.Command> { [command.clone() for out in outs if out is .Do { command, .. }] }
+
+/// Home's own number of the one command in it.
+priv fn ordered(outs: Vec<Out>) -> Option<u64> { for out in outs { if out is .Do { n, .. } { return .Some(n) } }; .None }
+
+impl ui.App<In> for Seat {
+    fn draw(a: Self, mut v: ui.View<In>) { v.stack("window", ui.Box.fill()) { mut v => draw(mut v, "home", a.s, kit.Theme.new(.Dark)) } }
+    fn on(mut a: Self, msg: In, mut cmds: ui.Cmds<In>) { a.s.on(msg.clone(), mut cmds) }
+}
+
+/// All that a screen reader finds in a window that is high enough for all of it.
+priv fn Seat.says(mut a: Seat) -> str {
+    let (scene, sh) = (ui.Scene.open<In>(8192, 1000.0, 3000.0), ui.Window.headless(.Dark))
+    for _ in 0..4 {
+        scene.invalidate()
+        let _ = scene.step_outline(a, mut sh, ui.OutlineText {})
+        if !a.s.measured(scene) { break }
+    }
+    std.text.join([scene.a11y.speak(n.id) for n in scene.a11y.curr.nodes], "\n")
+}
+
+priv fn titles(s: Home) -> Vec<str> { [title.clone() for line in s.lines if line is .Heading { title, .. }] }
+
+test "after half an hour away it opens with all that happened, and after a short look elsewhere it doesn't" {
+    assert titles(away().s) == ["Needs You", "Clawban Decided For You", "What Happened", "Still Going"]
+    // Pages that come while somebody works in it open nothing, though they bring news.
+    let a = after(SOON, samples.flow())
+    assert titles(a.s) == ["Needs You", "Still Going"]
+    a.gets(samples.flow())
+    a.s.look(base.Moment { ms: NOW.ms + 2 * IDLE.ms })
+    assert !a.s.is_open && a.s.lines.contains(.Folded)
+    let _ = a.does(.CatchUp { open: true })
+    assert titles(a.s).len() == 4
+}
+
+test "the headline counts what happened, and runs of one agent that failed are one line with the rest behind it" {
+    let a = away()
+    assert a.s.says() == "1 merged, 1 proven, 1 agent failed, 2 decided for you" && a.s.since_words() == "Since 3h ago"
+    let words = a.says()
+    assert words.contains("Paint the crane's arm: the agent failed, Harbour, 2 more") && !words.contains("the agent failed, text")
+    let .Some(group) = a.s.groups.find({ one => one.sort == .Failed }) else { assert false; return }
+    assert group.rows.len() == 3
+    let _ = a.does(.Turn { key: "group-${group.key}" })
+    assert a.says().contains("the agent failed, text")
+}
+
+test "only the button marks what happened as seen, and only when the time to take it back is over" {
+    let a = away()
+    // Looking, leaving, turning things open and coming back send nothing.
+    for what in [In.CatchUp { open: false }, .CatchUp { open: true }, .All] { assert a.does(what.clone()).is_empty() }
+    a.s.leave()
+    a.s.enter(SOON)
+    assert a.s.outs.is_empty() && a.s.unseen().len() == 6
+    let pressed = a.does(.CaughtUp)
+    assert pressed.len() == 1 && pressed[0] is .Caught && a.s.unseen().is_empty()
+    // Pressed twice it is one press.
+    assert a.does(.CaughtUp).is_empty()
+    let later = a.does(.Sure { n: 1 })
+    let all = sent(later)
+    assert later[0] is .Sure && all.len() == 1 && all[0] == .Journal(.MarkSeen { through_seq: 47 }) && a.s.caught_at == .Some(NOW) && a.s.since_words() == "Since a moment ago"
+    assert a.does(.Sure { n: 1 }).is_empty()
+    // It is too late for "Undo".
+    a.s.undo()
+    assert a.s.unseen().is_empty()
+}
+
+test "taking it back shows all of it again and tells the engine nothing, also when the time of that press ends later" {
+    let a = away()
+    let _ = a.does(.CaughtUp)
+    a.s.undo()
+    assert a.s.unseen().len() == 6 && titles(a.s).contains("What Happened") && a.s.since_words() == "Since 3h ago"
+    assert a.does(.Sure { n: 1 }).is_empty()
+    let _ = a.does(.CaughtUp)
+    assert a.does(.Sure { n: 1 }).is_empty() && sent(a.does(.Sure { n: 2 })).len() == 1
+}
+
+test "a row that comes after the press is new, and a mark that the engine didn't take leaves all of it unseen" {
+    let (a, f) = (away(), samples.flow())
+    let _ = a.does(.CaughtUp)
+    try f.journal.rows.insert(0, data.JournalRow { entry: data.JournalEntry { seq: 48, at: NOW, board: samples.pier(), kind: .VerifiedRoute, evidence: .Some(.Merge { card: samples.id(0x76), number: 42 }), text: "Oil the gate: merged as #42" }, board_name: "Harbour", title: "Oil the gate", is_seen: false })
+    f.journal.last_seq = 48
+    a.gets(f)
+    assert a.s.unseen().len() == 1
+    let outs = a.does(.Sure { n: 1 })
+    let .Some(n) = ordered(outs) else { assert false; return }
+    assert sent(outs)[0] == .Journal(.MarkSeen { through_seq: 47 })
+    assert !a.s.went(n, .Refused(data.Refused { why: "The disk is full." })) && a.s.unseen().len() == 7
+}
+
+test "a plan without a single card is approved or sent back where it stands, with the revision on screen" {
+    let a = away()
+    let id: base.Id<base.of.Mission> = samples.id(0xE3)
+    assert sent(a.does(.Do { key: "mission-beds@1", act: .Approve })) == [.Mission(.Approve { mission: id, plan_revision: .Some(1), skip_review: false })]
+    // While that is on its way, a second press sends nothing.
+    assert a.does(.Do { key: "mission-beds@1", act: .KeepPlanning }).is_empty()
+    let b = away()
+    assert sent(b.does(.Do { key: "mission-beds@1", act: .KeepPlanning })) == [.Mission(.SendBack { mission: id, plan_revision: .Some(1), note: .None })]
+}
+
+test "a decision and an agent's question are answered in their cards" {
+    let a = away()
+    let picked = sent(a.does(.Form { key: "inbox-paint@1", ask: "paint", what: .Pick { ix: 0 } }))
+    assert picked.len() == 1 && picked[0] is .Inbox(.Answer { answer, on_own, .. }) && answer == "White" && !on_own
+    let told = sent(a.does(.Form { key: "card-ferry@1", ask: "q1", what: .Pick { ix: 1 } }))
+    assert told.len() == 1 && told[0] is .Agent(.Answer { picked, .. }) && picked == ["The right one"]
+    // An answer to a question that isn't on screen any more goes nowhere, and that is said.
+    let late = a.does(.Form { key: "inbox-paint@1", ask: "older", what: .Pick { ix: 1 } })
+    assert late.len() == 1 && late[0] is .Say { .. }
+}
+
+test "a change of what was decided goes to the engine, and says first that merged work stays" {
+    let a = away()
+    let _ = a.does(.Turn { key: "settled-bell" })
+    assert a.says().contains("The work is merged, so it stays. Your change becomes a new card")
+    let outs = a.does(.Form { key: "settled-bell", ask: "change", what: .Pick { ix: 0 } })
+    assert sent(outs) == [.Inbox(.ReviseDecision { board: samples.pier(), item_id: base.TextId { text: "bell" }, replacement: "The large one" })]
+    let .Some(n) = ordered(outs) else { assert false; return }
+    let _ = a.s.went(n, .Done)
+    assert a.s.outs.any({ out => out is .Changed { follows } && follows.contains("becomes a new card") })
+}
+
+test "an assumption is changed in the user's own words, and one of a mission without merged work needs no follow-up" {
+    let a = away()
+    let .Some(it) = a.s.settled.find({ one => one.of is .Default { .. } }) else { assert false; return }
+    assert !it.is_merged && it.why == "The sun is low then, so less water is lost."
+    let _ = a.does(.Turn { key: it.key.clone() })
+    let _ = a.does(.Form { key: it.key.clone(), ask: "change", what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "At eight" } } } })
+    let outs = a.does(.Form { key: it.key.clone(), ask: "change", what: .Send })
+    assert sent(outs) == [.Mission(.ReviseDefault { mission: samples.id(0xE3), default_id: "AD-1", replacement: "At eight" })]
+}
+
+test "what was decided for the user opens it too, though the journal has nothing new" {
+    let f = samples.flow()
+    f.journal = data.JournalPage {}
+    assert titles(after(IDLE, f).s) == ["Needs You", "Clawban Decided For You", "Still Going"] && titles(after(SOON, f).s) == ["Needs You", "Still Going"]
+}
+
+test "what the user decided themselves is no news" {
+    let (a, f) = (away(), samples.flow())
+    f.inbox[1].item.resolved_by = .Some(.User)
+    f.inbox[1].item.resolved_on_own = .Some(false)
+    a.gets(f)
+    assert a.s.says() == "1 merged, 1 proven, 1 agent failed, 1 decided for you"
+}
+
+test "without an engine it keeps what it has and sends nothing" {
+    let a = away()
+    a.s.apart = "The engine stopped."
+    assert a.does(.Do { key: "mission-beds@1", act: .Approve }).is_empty() && a.does(.CaughtUp).is_empty()
+    let words = a.says()
+    assert words.contains("Not connected. This is from the last look") && words.contains("Approve, button, dimmed") && words.contains("Which paint for the crane?")
+    let none = Seat { s: Home.new(ui.key("window").child("home")), cmds: ui.Cmds.new<In>() }
+    none.s.apart = "The engine stopped."
+    assert none.says().contains("Clawban's engine isn't connected")
+}
+
+test "without a project it helps to add one, and with nothing to do it is calm" {
+    let empty = samples.Flow { boards: data.BoardsPage {}, needs: data.NeedsYouPage {}, journal: data.JournalPage {}, inbox: [], missions: data.MissionsPage {} }
+    let a = after(IDLE, empty)
+    let words = a.says()
+    assert words.contains("Add your first project") && words.contains("Getting Started") && a.does(.AddProject)[0] is .AddProject
+    empty.boards = data.BoardsPage { boards: samples.flow().boards.boards }
+    let b = after(IDLE, empty)
+    let calm = b.says()
+    assert calm.contains("You're all caught up") && calm.contains("Nothing needs you") && calm.contains("Every project is quiet.") && !calm.contains("Caught up, button")
+}
+
+test "it leads to what a line is about, and to no address that isn't a web page" {
+    let a = away()
+    let to = a.does(.Show(.Pull { url: "https://github.com/acme/garden/pull/38" }))
+    assert to.len() == 1 && to[0] is .Show(.Pull { .. })
+    assert a.does(.Show(.Page { url: "file:///etc/hosts" })).is_empty()
+}
+
+test "it reads the missions of the boards that have one here, and no others" {
+    assert away().s.reads() == [.NeedsYou, .Journal, .Inbox(.None), .Missions(samples.beds_board())]
+}
