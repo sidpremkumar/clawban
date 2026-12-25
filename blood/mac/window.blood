@@ -570,7 +570,8 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
             // The panel beside a board has its own, as it stays while the board turns.
             let (fade, plain) = (w.fade.style(w.place(), v.now_ns), ui.Style {})
             let is_board = !w.diagnosing.is_open() && !(w.side.on is .Bridge | .Pulls) && !w.on_queue()
-            v.row("middle", ui.Box { w: .Fill, h: .Fill, style: v.style(if is_board { plain } else { fade }) }) { mut v =>
+            // Only a width slides. If the places did too, a drawing meanwhile would have a panel trail behind the board's edge.
+            v.row("middle", ui.Box { w: .Fill, h: .Fill, snap: true, style: v.style(if is_board { plain } else { fade }) }) { mut v =>
                 if w.diagnosing.is_open() { return draw_diagnostics(w, t, mut v) }
                 if w.side.on is .Bridge { return v.scope("bridge", { move what: screens.bridge.In => Msg.Bridge { what: move what } }) { mut v => screens.bridge.draw(mut v, "all", w.bridge, t) } }
                 if w.side.on is .Pulls { return draw_pulls(w, t, mut v) }

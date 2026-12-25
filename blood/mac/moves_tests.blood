@@ -72,6 +72,25 @@ test "the sidebar and the panel slide open and closed, and then nothing asks for
     }
 }
 
+test "the board, a card's page and the panel stay side by side while they slide, also when something is drawn meanwhile" {
+    let m = moves()
+    let middle = ui.key("mac").child("screens").child("rest").child("middle")
+    m.r.opens_card(21)
+    m.r.card(page_of(21, "Paint the pier"))
+    let _ = m.rests()
+    m.r.a.window.close_card()
+    for step in 0..2 {
+        // First the panel comes in the page's place, then it closes.
+        m.does(if step == 0 { .Minute } else { .Captain })
+        for n in 0..12 {
+            if n % 4 == 2 { m.does(.Minute) } else { m.frame() }
+            let at = [m.r.w.slab.shown.presented[m.r.w.slab.shown.find(middle.child(key)) ?? 0] for key in ["board", "card", "panel"]]
+            std.test.assert_eq("side by side", (at[0].x + at[0].w - at[1].x).abs() < 0.5 && (at[1].x + at[1].w - at[2].x).abs() < 0.5, true)
+        }
+        let _ = m.rests()
+    }
+}
+
 test "the line of what needs you has its new width at once while the panel slides, so that no words lie over others" {
     let m = moves()
     let ends = ["lead", "facts"]
@@ -121,5 +140,17 @@ test "a card's page slides open and closed in the panel's place, and then nothin
         let _ = m.rests()
         std.test.assert_eq("there", m.wide(page), if opens { full } else { 0.0 })
         std.test.assert_eq("the panel", m.wide(m.r.a.window.panel.at) > 100.0, !opens)
+    }
+}
+
+test "a window at rest that is told the time draws no frame and lays nothing out" {
+    let m = moves()
+    let host = ui.FakeShell {}
+    for _ in 0..5 {
+        m.now += 60_000_000_000
+        // None of the app's own timers here: what they send is drawn as ever.
+        m.r.w.later.clear()
+        m.r.w.input_with(mut m.r.a, .Tick { now_ns: m.now }, shown, heard)
+        assert !m.r.w.wants_frame_now() && m.r.w.step_with(m.r.a, mut host, ui.OutlineText {}, shown) is .Idle
     }
 }
