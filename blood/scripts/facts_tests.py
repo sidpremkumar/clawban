@@ -507,9 +507,34 @@ class Again(unittest.TestCase):
                      ("hands", 1, ["FAIL  that took longer than 5 s", "FAIL  the box"]), ("box", 1, ["FAIL a picture took longer than 2 s", "FAIL a letter"]), ("lines", 75, [])):
             with self.subTest(step=step):
                 self.assertEqual(self.results(step), (1, []))
+        # What a sanitizer finds says nothing about how busy the Mac is.
+        for found in "AddressSanitizer: heap-buffer-overflow", "UndefinedBehaviorSanitizer: undefined-behavior":
+            self.assertEqual(self.results(("asan", 1, [f"SUMMARY: {found}", self.TIMED, "listed=0 failed=1 skipped=0 refused=0"])), (1, []))
         # Beside one that was only late, too: that one still gets its run.
         code, said = self.results(("lines", 1, []), ("hands", 75, []))
         self.assertEqual((code, len(said)), (1, 1))
+
+    def test_the_check_says_how_busy_the_mac_is_when_it_begins_and_ends(self):
+        script = (facts.ROOT / "scripts/check.sh").read_text().splitlines()
+        self.assertEqual((script.count("load"), script.index("load") < script.index("logs=build/check"), script[-3]), (2, True, "load"))
+        said = subprocess.run(["/bin/bash", "-c", next(line for line in script if line.startswith("load() ")) + "\nload"], capture_output=True, text=True).stdout
+        self.assertRegex(said, r"^      load \d+[.,]\d+ \d+[.,]\d+ \d+[.,]\d+, \d+ cores\n$")
+
+    def test_the_sanitizers_start_when_the_other_tests_are_done_however_those_ended(self):
+        script = (facts.ROOT / "scripts/check.sh").read_text()
+        part = script[script.index("tests() {"):script.index("some box ")]
+        for runs, wants in ("check test asan ubsan", ["test begins", "test ends", "asan", "ubsan"]), ("check asan ubsan", ["asan", "ubsan"]):
+            with self.subTest(runs), tempfile.TemporaryDirectory() as folder:
+                at = pathlib.Path(folder, "scripts")
+                at.mkdir()
+                (at / "grouped.py").write_text("#!/bin/bash\necho test begins >>said; sleep 1; echo test ends >>said; exit 1\n")
+                (at / "kept.py").write_text("#!/bin/bash\necho $2 >>said\n")
+                for one in at.iterdir():
+                    one.chmod(0o755)
+                begins = f"logs=.; echo 0 >check.code; packages() {{ :; }}; runs() {{ [[ ' {runs} ' = *\" $1 \"* ]]; }}; some() {{ ! runs $1 || \"${{@:2}}\" & }}\n"
+                subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + begins + part + "wait"], cwd=folder, timeout=30)
+                said = pathlib.Path(folder, "said").read_text().splitlines()
+                self.assertEqual(said[:-2] + sorted(said[-2:]), wants)
 
     def test_the_box_is_only_late_when_no_program_of_it_failed_in_another_way(self):
         script = (facts.ROOT / "scripts/drive/box_tests.sh").read_text()
