@@ -62,12 +62,8 @@ priv fn last_digits(random: std.Uuid, count: u64) -> str {
 
 /// Whether `text` can name a canvas: letters, digits and dashes, 40 characters at most.
 pub fn names_a_canvas(text: str) -> bool {
-    let n: u64 = 0
-    for c in text.chars() {
-        if c != '-' && !std.text.is_alphanumeric(c) { return false }
-        n += 1
-    }
-    n > 0 && n <= 40
+    for c in text.chars() { if c != '-' && !std.text.is_alphanumeric(c) { return false } }
+    !text.is_empty() && std.text.char_count(text) <= 40
 }
 
 pub const LONGEST_BRANCH: u64 = 120

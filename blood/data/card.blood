@@ -390,12 +390,8 @@ pub fn pull_parts(url: str) -> Option<(str, u64)> {
     let parts: Vec<str> = [part.clone() for part in with_scheme(url.trim()).split("/") if !part.is_empty()]
     if parts.len() < 6 || !(std.text.lower(parts[1]) is "github.com" | "www.github.com") || parts[4] != "pull" { return .None }
     let number: str = parts[5].split("?")[0].split("#")[0].clone()
-    if !is_repo_part(parts[2]) || !is_repo_part(parts[3]) || number.is_empty() { return .None }
-    let digits: [u8] = number[..]
-    for b in digits { if b < 48 || b > 57 { return .None } }
-    let parsed: Option<u64> = try std.text.parse_u64(number)
-    let known: u64 = parsed ?? { return .None }
-    .Some(("${parts[2]}/${parts[3]}", known))
+    if !is_repo_part(parts[2]) || !is_repo_part(parts[3]) || number.is_empty() || !std.bytes.of_str(number).all({ b => std.text.is_ascii_digit(b) }) { return .None }
+    .Some(("${parts[2]}/${parts[3]}", std.text.parse_u64(number) ?? { return .None }))
 }
 
 /// That repository in small letters, as GitHub tells no two apart by them. "" for any other address.
@@ -490,8 +486,7 @@ pub const CARD_MARK: str = "[🦞"
 
 /// The title with the board's name before it, in the place of any such mark it has. The name can't end the mark itself.
 pub fn with_mark(title: str, board: str) -> str {
-    let words: Vec<str> = []
-    for word in board.replace("[", "(").replace("]", ")").replace("\n", " ").replace("\t", " ").split(" ") { if !word.trim().is_empty() { words.push(word.trim().clone()) } }
+    let words: Vec<str> = [word.trim().clone() for word in board.replace("[", "(").replace("]", ")").replace("\n", " ").replace("\t", " ").split(" ") if !word.trim().is_empty()]
     "${CARD_MARK} ${if words.is_empty() { "Clawban" } else { std.text.join(words, " ") }}] ${without_mark(title)}"
 }
 
