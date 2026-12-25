@@ -360,7 +360,7 @@ ALL.each do |file, (text, flow)|
   end
 end
 # Only the first program of a step is told that its job is cancelled, and check.sh ends all of its own then.
-EXEC = { "ci.yml" => 2 }.freeze
+EXEC = { "ci.yml" => 2, "rune-release.yml" => 1 }.freeze
 EXEC.each { |file, many| at_once { ok("#{file}: check.sh is the first program of its step", ALL[file][0].scan(%r{(\S+) blood/scripts/check\.sh --}) == [["exec"]] * many) } }
 at_once { ok("ci.yml can't write", CI["permissions"] == { "contents" => "read" } && CI["jobs"].values.none? { |job| job.key?("permissions") }, CI["permissions"]) }
 
