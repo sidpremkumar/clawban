@@ -102,4 +102,3 @@ uint64_t shell_bundle_id(uint8_t *text, size_t n) {
 }
 
 void shell_badge(uint64_t count) { NSApp.dockTile.badgeLabel = count ? @(count).stringValue : nil; }
-void shell_alert_sound(void) { NSBeep(); }

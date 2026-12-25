@@ -269,12 +269,6 @@ priv fn edit_board(mut board: data.Board, edit: data.BoardEdit) fails { data.Ref
         .T3(place) => put(mut board.t3, place)
         .Rex(place) => put(mut board.rex, place)
         .Models(models) => put(mut board.models, models)
-        .RexModels(models) => {
-            if board.rex.clone() is .Some(rex) {
-                put(mut rex.value.models, models)
-                board.rex = .Some(rex)
-            }
-        }
         .CaptainInstructions(text) => {
             let words: str = if text is .Some(given) { given.trim() } else { "" }
             board.captain_instructions = if words.is_empty() { .None } else { .Some(words) }

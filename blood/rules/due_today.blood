@@ -122,12 +122,6 @@ priv fn day_board(
             .Name(text) => { if typed(text) is .Some(own) { board.name = own } }
             .CaptainInstructions(text) => { if !(text ?? "").trim().is_empty() { edit_board(mut board, edit)? } }
             .Models(models) => { board.models = merged(models, board.models) }
-            .RexModels(models) => {
-                if board.rex.clone() is .Some(rex) {
-                    rex.value.models = merged(models, rex.value.models)
-                    board.rex = .Some(rex)
-                }
-            }
             _ => edit_board(mut board, edit)?
         }
     }
