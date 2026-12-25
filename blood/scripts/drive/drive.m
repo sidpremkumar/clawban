@@ -7,6 +7,8 @@
 // With DRIVE_FOCUS=1 (play.sh --takes-focus) the app comes forward and takes the keyboard. play.sh asks first whether it may,
 // and ends the app when someone touches the Mac; this file knows nothing of that.
 //
+// With DRIVE_INSIDE=1 (play.sh --locked) inside.m answers what eyes.swift answers else.
+//
 // One command a line; points from the content's top left:
 //   win TITLE (waits for it; the rest goes to this window) · size W H · wait MS · say WORDS
 //   move X Y · down X Y · drag X Y MS · up · click X Y [COUNT] · right X Y · wheel X Y DY [TIMES]
@@ -41,10 +43,12 @@
 #include <time.h>
 
 extern char **environ;
+NSString *inside(NSString *what, NSString *name, NSString *path, NSWindow *window);
+void inside_frame(CAMetalLayer *layer, id<CAMetalDrawable> frame);
 static NSWindow *g_win;
 static double g_x, g_y;
 static NSEventModifierFlags g_mods;
-static bool g_focus;
+static bool g_focus, g_inside;
 static NSPasteboard *g_clip;
 static bool g_covered;
 static NSString *g_pick, *g_opened;
@@ -282,9 +286,13 @@ static void answer_menus(void) {
 static void refuse_frames(void) {
     Method next = class_getInstanceMethod(CAMetalLayer.class, @selector(nextDrawable));
     id (*real)(id, SEL) = (void *)method_getImplementation(next);
-    replace(CAMetalLayer.class, @selector(nextDrawable), ^id(id layer) {
+    replace(CAMetalLayer.class, @selector(nextDrawable), ^id(CAMetalLayer *layer) {
         if (atomic_load(&g_drop) > 0) { atomic_fetch_sub(&g_drop, 1); return nil; }
-        return real(layer, @selector(nextDrawable));
+        // Else nothing but the display may read the frame.
+        if (g_inside && layer.framebufferOnly) layer.framebufferOnly = NO;
+        id frame = real(layer, @selector(nextDrawable));
+        if (g_inside) inside_frame(layer, frame);
+        return frame;
     });
 }
 
@@ -370,6 +378,11 @@ static void take_last_frame(void) {
 // Runs eyes.swift beside the app, so its window goes on drawing meanwhile.
 static void eyes(NSString *what, NSString *name) {
     NSString *out = @(getenv("DRIVE_OUT") ?: "."), *pid = @(getpid()).stringValue;
+    if (g_inside) {
+        NSString *why = inside(what, name, [NSString stringWithFormat:@"%@/%@.%@", out, name, [what isEqual:@"ax"] ? @"ax" : @"png"], g_win);
+        if (why) stop(1, "this failed: ", [NSString stringWithFormat:@"%@ %@: %@", what, name, why].UTF8String);
+        return;
+    }
     NSString *program = @(getenv("DRIVE_EYES") ?: "eyes");
     NSArray<NSString *> *args = @[program, what, pid];
     if ([what isEqual:@"shot"]) args = [args arrayByAddingObjectsFromArray:@[g_win.title ?: @"", [NSString stringWithFormat:@"%@/%@.png", out, name]]];
@@ -516,6 +529,7 @@ __attribute__((constructor)) static void start(void) {
     NSString *script = path ? [NSString stringWithContentsOfFile:@(path) encoding:NSUTF8StringEncoding error:NULL] : nil;
     if (!script) stop(1, "can't read the script ", path ?: "(DRIVE_SCRIPT isn't set)");
     g_focus = !strcmp(getenv("DRIVE_FOCUS") ?: "0", "1");
+    g_inside = !strcmp(getenv("DRIVE_INSIDE") ?: "0", "1");
     alarm(g_focus ? FOCUS_SECONDS : LIMIT_SECONDS);
     if (g_focus) take_keyboard();
     else stay_behind(), answer_menus();
