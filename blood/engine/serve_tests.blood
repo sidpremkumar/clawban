@@ -332,6 +332,8 @@ priv fn asked_of_hex(steps: str) -> (Vec<str>, bool) needs { std.sys.Fs, std.sys
         let at: Place = place()?
         defer Place.close(move at)
         let b: Bench = bench(at.dir.path(), at.listener)?
+        // It waits for no first app any more, which would wake it as well.
+        b.server.had_app = false
         let wakes = true
         for step in steps.split(", ") {
             let words: Vec<str> = step.split(" ")

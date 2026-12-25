@@ -33,7 +33,7 @@ NOT_APP+='|^rust/scripts/(ed25519\.(swift|sh)$|signing-identity\.sh$|xtask\.sh$|
 if [ "$(cat blood/pack/switch 2>/dev/null || true)" = on ]; then
   APP='^blood/'
   NOT_APP='^blood/(docs|proofs|spikes|scripts|ios)/|/samples/|_tests\.blood$'
-  NOT_APP+='|^blood/(.*/)?(README|AGENTS|PLAN)\.md$|^blood/(.*/)?\.gitignore$|^blood/pack/(check\.(py|sh)|(publish|promote|feed)\.sh)$'
+  NOT_APP+='|^blood/(.*/)?(README|AGENTS|PLAN)\.md$|^blood/(.*/)?\.gitignore$|^blood/pack/(check\.(py|sh)|(publish|promote|feed)\.sh|first-release\.txt)$'
 fi
 
 say() { if [ "$VERBOSE" = "-v" ]; then printf '%s\n' "$@" >&2; fi; }

@@ -520,8 +520,9 @@ test "an agent has only the chats of coordinators and of agents on cards that ar
         let mate: data.Coordinator = data.Coordinator { started_at: AT, thread_id: text_id("mate") }
         b.server.owner.boards.value.missions.insert(HOME.text(), [json.keep(data.Mission { goal: "Dig", id: MISSION, mate: .Some(json.keep(mate)), title: "Dig" })])
         let agent: fn(str) -> Option<json.Kept<data.Agent>> = { thread => .Some(json.keep(data.Agent { started_at: AT, status: .Running, thread_id: text_id(thread) })) }
-        b.server.owner.found = [crew.Found { thread: text_id("captain"), filled: .Some(data.Filled { tokens: 90, limit: 100, exact: true }) }]
-        b.server.owner.boards.value.cards[0].value.agent = agent("on-a-card")
+        b.server.owner.found = [crew.Found { thread: text_id("captain"), filled: .Some(data.Filled { tokens: 90, limit: 100, exact: true }), status: .Some(.Waiting), needs_user: true }]
+        // Its card says that it waits, and its chat doesn't.
+        b.server.owner.boards.value.cards[0].value.agent = .Some(json.keep(data.Agent { pending_request_count: 1, started_at: AT, status: .Waiting, thread_id: text_id("on-a-card") }))
         b.server.owner.boards.value.cards[1].value.agent = agent("the-users")
         b.server.owner.boards.value.cards[1].value.hands_off = .Some(true)
         for (thread, by_agent) in [("captain", true), ("minion", true), ("mate", true), ("on-a-card", true), ("the-users", false), ("nobody", false), ("", false)] {
@@ -540,7 +541,11 @@ test "an agent has only the chats of coordinators and of agents on cards that ar
                 // What was read reaches whoever asked, and nobody waits any more.
                 let page: data.ChatPage = data.ChatPage { items: [data.ChatItem { body: .Words, by: .Agent, id: "m", text: "Dug" }], thread: data.Thread { id: text_id(thread), runtime: .T3, status: .Idle, title: "Beds" } }
                 let .Read(read) = what else { assert false; return }
+                let last: u64 = b.server.owner.last()
                 b.has_chat(read, page)
+                // The last look saw it ask, and it doesn't any more: it is looked at again, within the engine alone, and not for each reading.
+                let looks: Vec<data.Event> = if (thread == "captain" || thread == "on-a-card") && program == .Server { [.Changed(.LookAtThread(text_id(thread)))] } else { [] }
+                assert b.server.owner.news("one", last, true).events == looks && b.server.owner.news("one", last).events.is_empty()
                 let filled: Option<data.Filled> = if thread == "captain" { .Some(data.Filled { tokens: 90, limit: 100, exact: true }) } else { .None }
                 assert std.json.decode<Says>(heard_now(guest))?.reply == .Page(.Chat(data.ChatPage { filled, ..page })) && b.server.reading.is_empty()
             }

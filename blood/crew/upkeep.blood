@@ -3,12 +3,16 @@
 /// finished missions go. Those in Rex are only looked at, measured and let go.
 ///
 /// One loop with one wait. While T3 has no news of a thread, nobody asks about it, but for whether those of the board that the user
-/// sees are still there. Nobody is started or replaced here.
+/// sees are still there. How those are is looked at as soon as there is news of them, and so is one that Clawban did something with.
+/// Nobody is started or replaced here.
 namespace crew
 
 const EVERY: base.Span = base.Span { ms: 60_000 }
-/// How often the sessions of the board that the user sees are measured, when there is news of them.
+/// How often the coordinators of the board that the user sees are looked at and measured, when there is news of them.
 const MEASURED: base.Span = base.Span { ms: 15_000 }
+/// The same while one of them asks the user something: they may answer it in T3 Code. And while the app isn't in front. As for agents on cards.
+const ASKED: base.Span = base.Span { ms: 5_000 }
+const ASKED_BEHIND: base.Span = base.Span { ms: 20_000 }
 const RETRY: base.Span = base.Span { ms: 300_000 }
 /// T3 or the user may have undone a title, which isn't fought over.
 const TITLE_RETRY: base.Span = base.Span { ms: 600_000 }
@@ -23,9 +27,9 @@ const FOR_EVER_MS: u64 = 9_000_000_000_000
 @derive(Copy, Eq) enum Try { Title, Restart, Tell, Go }
 @derive(Copy, Eq) enum Went { Done, Later, Never, NotNow }
 
-/// What is known of a coordinator's thread. The first three: T3 has news of it that wasn't looked at for that yet.
+/// What is known of a coordinator's thread. The first four: T3 has news of it that wasn't looked at for that yet.
 struct Desk {
-    new_title: bool = true, new_words: bool = true, new_size: bool = true
+    new_title: bool = true, new_words: bool = true, new_size: bool = true, new_state: bool = true
     filled: Option<data.Filled> = .None
     /// How many looks in a row said that it is gone.
     missed: u32 = 0
@@ -33,6 +37,8 @@ struct Desk {
     at_work: Option<bool> = .None
     /// How it was when it was last seen, whenever that was.
     status: Option<data.AgentStatus> = .None, needs_user: bool = false
+    /// Clawban did something with it, or its chat says something else than what is known.
+    is_called: bool = false
     /// Until when something isn't tried again.
     held: Vec<(Try, base.Moment)> = []
 }
@@ -59,6 +65,10 @@ pub struct Upkeep {
     /// The board that the user saw last. Its coordinators hear of new instructions, also once the user looks elsewhere.
     priv shown: Option<base.Id<base.of.Board>> = .None
     priv looked_at: Option<base.Moment> = .None
+    /// They saw it in the last round too.
+    priv in_front: bool = false
+    /// One of them is called, on whichever board.
+    priv is_called: bool = false
     /// When T3 was last asked for news. The engine has many events, and most of them are none of T3's.
     priv heard_at: Option<base.Moment> = .None
     priv found: Vec<Found> = []
@@ -126,7 +136,8 @@ pub fn Upkeep.round(mut u: Upkeep, boards: data.Workspace, now: base.Moment) -> 
     }
     let is_time: bool = is_due(u.looked_at, EVERY, now)
     let seen: Vec<Worker> = [one.clone() for one in all if shown == .Some(one.board)]
-    let asks: bool = is_time || (!seen.is_empty() && is_due(u.heard_at, MEASURED, now))
+    let is_back: bool = !std.mem.replace(mut u.in_front, shown.is_some()) && shown.is_some()
+    let asks: bool = is_time || (if u.pace(all, shown) is .Some(every) { is_back || is_due(u.heard_at, every, now) } else { false })
     if asks { u.hear_news(all, now) }
     if is_time {
         u.looked_at = .Some(now)
@@ -135,12 +146,21 @@ pub fn Upkeep.round(mut u: Upkeep, boards: data.Workspace, now: base.Moment) -> 
         u.recover(all, now)
         for (board, mission, mate) in mates { u.let_go(board, mission, mate, now)? }
     }
+    let is_called: bool = std.mem.replace(mut u.is_called, false)
+    if is_called || (asks && !(is_time && shown.is_some())) { u.look_after_news(all, shown, is_time) }
     if asks { u.measure(seen, is_time) }
     u.report(all)
     if keys.is_empty() { return .None }
     let next: base.Moment = (u.looked_at ?? now).plus(EVERY)
-    let soon: base.Moment = (u.heard_at ?? now).plus(MEASURED)
-    .Some(if seen.is_empty() || next.ms < soon.ms { next } else { soon })
+    let .Some(every) = u.pace(all, shown) else { return .Some(next) }
+    let soon: base.Moment = (u.heard_at ?? now).plus(every)
+    .Some(if next.ms < soon.ms { next } else { soon })
+}
+
+/// How often T3 is asked for news beside the minute, if at all. That somebody asks stays on the board while the user is in another app.
+priv fn Upkeep.pace(u: Upkeep, all: Vec<Worker>, shown: Option<base.Id<base.of.Board>>) -> Option<base.Span> {
+    if all.any({ one => u.shown == .Some(one.board) && one.in_t3() && u.desk(one.key()).needs_user }) { return .Some(if shown.is_some() { ASKED } else { ASKED_BEHIND }) }
+    if all.any({ one => shown == .Some(one.board) }) { .Some(MEASURED) } else { .None }
 }
 
 /// A clock that was set back must not hold it.
@@ -168,7 +188,7 @@ fn Upkeep.hear_news(mut u: Upkeep, all: Vec<Worker>, now: base.Moment) needs { o
     u.stamp = news.stamp.clone()
     for one in all {
         if news.threads is .Some(threads) { if !(threads.any { id => data.same_thread(id, one.who.thread_id) }) { continue } }
-        let _ = u.desks.modify(one.key(), { mut desk => desk.new_title = true; desk.new_words = true; desk.new_size = true })
+        let _ = u.desks.modify(one.key(), { mut desk => desk.new_title = true; desk.new_words = true; desk.new_size = true; desk.new_state = true })
     }
 }
 
@@ -196,11 +216,29 @@ fn Upkeep.look(mut u: Upkeep, all: Vec<Worker>, shown: Option<base.Id<base.of.Bo
     }
 }
 
+/// Looks at those of the board on show that there is news of, or only those that ask while the app isn't in front. One that is called is
+/// looked at once wherever it is, and how often the others of its board are stays as it is. Whether one is gone is left to the minute's
+/// look, and one that can't be read is tried again. With `has_looked` the board on show had that look just now.
+priv fn Upkeep.look_after_news(mut u: Upkeep, all: Vec<Worker>, shown: Option<base.Id<base.of.Board>>, has_looked: bool) needs { outside.Agents } {
+    let new: Vec<Worker> = [one.clone() for one in all if one.in_t3() && !(has_looked && shown == .Some(one.board)) && u.has_news(one, shown)]
+    u.desks.for_each_mut { _, mut desk => desk.is_called = false }
+    if new.is_empty() { return }
+    let sights: Vec<outside.Sight> = outside.Agents.look([one.who.thread_id.clone() for one in new]) ?? []
+    let there: Vec<u64> = [i for i in 0..std.num.min<u64>(new.len(), sights.len()) if sights[i] is .Seen(_)]
+    u.take_in([new[i].clone() for i in there], [sights[i].clone() for i in there])
+}
+
+priv fn Upkeep.has_news(u: Upkeep, one: Worker, shown: Option<base.Id<base.of.Board>>) -> bool {
+    let desk: Desk = u.desk(one.key())
+    desk.new_state && (desk.is_called || (u.shown == .Some(one.board) && (shown.is_some() || desk.needs_user)))
+}
+
 /// Only one in T3 counts as at work or not: nobody in Rex is told anything here.
 fn Upkeep.take_in(mut u: Upkeep, asked: Vec<Worker>, sights: Vec<outside.Sight>) {
     for i in 0..std.num.min<u64>(asked.len(), sights.len()) {
         let in_t3: bool = asked[i].in_t3()
         let _ = u.desks.modify(asked[i].key(), { mut desk =>
+            if !(sights[i] is .Unread(_)) { desk.new_state = false }
             match sights[i] {
                 .Seen(agent) => {
                     desk.missed = 0
@@ -345,7 +383,23 @@ pub fn Upkeep.run(mut u: Upkeep) needs { Tends, std.sys.Clock } fails { data.Gon
             continue
         }
         defer Shared.release(move all)
-        Shared.with(all) { boards => try { while !are_changed(mut start, u.round(boards, moment())?)? {} } }?
+        Shared.with(all) { boards => try {
+            loop {
+                let is_other: bool = are_changed(mut start, u.round(boards, moment())?)?
+                u.hear_calls(start)
+                if is_other { break }
+            }
+        } }?
+    }
+}
+
+priv fn Upkeep.hear_calls(mut u: Upkeep, news: data.News) {
+    for event in news.events {
+        let .Changed(.LookAtThread(thread)) = event else { continue }
+        let key: str = data.thread_key(thread)
+        if !u.desks.contains(key) { continue }
+        let _ = u.desks.modify(key, { mut desk => desk.new_state = true; desk.is_called = true })
+        u.is_called = true
     }
 }
 

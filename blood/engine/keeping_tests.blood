@@ -107,10 +107,10 @@ test "a board shows how its coordinators' threads are, and only what is differen
         let steps: Vec<(Vec<crew.Found>, Vec<data.Topic>, Option<data.AgentStatus>, bool)> = [
             ([crew.Found { thread: text_id("captain"), filled: .Some(full) }], [.Chat(text_id("captain"))], .None, false)
             ([crew.Found { thread: text_id("captain"), filled: .Some(full) }], [], .None, false)
-            ([crew.Found { thread: text_id("captain"), filled: .Some(full), status: .Some(.Waiting) }], [.Board(HOME)], .Some(.Waiting), false)
-            ([crew.Found { thread: text_id("captain"), filled: .Some(full), status: .Some(.Waiting), needs_user: true }], [.Board(HOME)], .Some(.Waiting), true)
-            ([crew.Found { thread: text_id("captain"), filled: .Some(full), status: .Some(.Missing) }, crew.Found { thread: text_id("nobody's"), status: .Some(.Missing) }], [.Board(HOME)], .Some(.Missing), false)
-            ([], [.Chat(text_id("captain")), .Board(HOME)], .None, false)
+            ([crew.Found { thread: text_id("captain"), filled: .Some(full), status: .Some(.Waiting) }], [.Chat(text_id("captain")), .Board(HOME)], .Some(.Waiting), false)
+            ([crew.Found { thread: text_id("captain"), filled: .Some(full), status: .Some(.Waiting), needs_user: true }], [.Chat(text_id("captain")), .Board(HOME)], .Some(.Waiting), true)
+            ([crew.Found { thread: text_id("captain"), filled: .Some(full), status: .Some(.Missing) }, crew.Found { thread: text_id("nobody's"), status: .Some(.Missing) }], [.Chat(text_id("captain")), .Board(HOME), .Chat(text_id("nobody's"))], .Some(.Missing), false)
+            ([], [.Chat(text_id("captain")), .Board(HOME), .Chat(text_id("nobody's"))], .None, false)
         ]
         for (found, told, status, needs_user) in steps {
             let before: u64 = o.last()

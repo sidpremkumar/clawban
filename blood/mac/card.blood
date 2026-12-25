@@ -41,7 +41,10 @@ struct CardHere {
     /// As the user dragged it.
     width: f32 = screens.captain.WIDTH
     edge: kit.Edge = kit.Edge { side: .Left }
+    slide: kit.Fade = kit.Fade.new()
 }
+/// Between a card's page and the open panel nothing slides: one is in the other's place at once.
+fn Window.card_fold(w: Window) -> str { if w.panel.is_open() { "" } else if w.card.on.is_some() { "open" } else { "folded" } }
 
 /// `middle` is what the board and the panel share.
 fn CardHere.new(middle: ui.Id) -> CardHere {
@@ -302,10 +305,13 @@ fn Window.card_reads(w: Window) -> Vec<data.Read> {
 }
 
 fn draw_page(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
-    let wide = w.beside_wide()
-    v.stack("card", ui.Box { w: kit.pt(wide), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Column)), clip_children: true }) }) { mut v =>
+    let wide = if w.card.on.is_some() { w.beside_wide() } else { 0.0 }
+    let look = ui.Style { bg: .Some(t.color(.Column)), clip_children: true, transition: if wide > 0.0 { w.card.slide.slide(w.card_fold(), v.now_ns) } else { .Snap } }
+    v.stack("card", ui.Box { w: kit.pt(wide), h: .Fill, style: v.style(look) }) { mut v =>
+        v.spring_size()
+        if w.card.on.is_none() { return }
         v.describe(0, "Card panel")
-        v.col("inside", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 1.0 } }) { mut v =>
+        v.col("inside", ui.Box { w: kit.pt(wide), h: .Fill, pad: ui.Insets { left: 1.0 }, style: v.style(ui.Style { fade_enter: w.panel.is_open() }) }) { mut v =>
             v.scope("own", { move what: screens.card.In => Msg.Card { what: .Page { what: move what } } }) { mut v =>
                 kit.head(mut v, "bar", kit.HeadLook { title: "Card" }, t) { mut v => kit.icon_button(mut v, "close", "Close panel", "xmark", kit.ButtonLook {}, t, .Close) }
                 if w.card.screen.card() == w.card.on { screens.card.draw(mut v, "page", w.card.screen, t) } else { kit.empty_state(mut v, "opening", .Loading, "", "Opening the card", "", t) { _ => } }
@@ -320,7 +326,7 @@ fn draw_page_over(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     if w.card.on.is_some() && w.card.screen.card() == w.card.on { v.scope("card-over", { move what: screens.card.In => Msg.Card { what: .Page { what: move what } } }) { mut v => screens.card.draw_over(mut v, "all", w.card.screen, t) } }
     if w.card.sheets.shown().is_some() { v.scope("card-sheet", { move what: screens.card.SheetIn => Msg.Card { what: .Sheet { what: move what } } }) { mut v => screens.card.draw_sheet(mut v, "all", w.card.sheets, t) } }
     let .Some(it) = w.card.deleting else { return }
-    v.stack("card-gone", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+    v.stack("card-gone", ui.Box { w: .Fill, h: .Fill, style: v.style(kit.over_all(true, t)) }) { mut v =>
         let f = kit.Foot { go: if it.issue.is_some() { "Delete and Archive" } else { "Delete Card" }, danger: true }
         kit.question(mut v, "Delete this card?", it.words(), f, t, Msg.Card { what: .Delete { yes: false } }, .Card { what: .Delete { yes: true } })
     }

@@ -209,6 +209,31 @@ def runs_as_press(text):
     return bool(re.search(r"(evaluate|callAsync)JavaScript", rest))
 
 
+def slot_ranges(texts):
+    """Blood's and C's reserved slot starts agree and don't overlap (DROP_SLOTS < MOVING_SLOTS)."""
+    if not texts:
+        return []
+    found = {}
+    for file, name, pattern in (
+        ("kit/composer/view.blood", "DROPS", r"\bpub const DROPS:\s*u32\s*=\s*(0x[0-9a-fA-F_]+|\d[\d_]*)"),
+        ("kit/moving.blood", "MOVING_SLOTS", r"\bpub const MOVING_SLOTS:\s*u32\s*=\s*(0x[0-9a-fA-F_]+|\d[\d_]*)"),
+        ("shell/native/shell.h", "C DROP_SLOTS", r"\bDROP_SLOTS\s*=\s*(0x[0-9a-fA-F]+|\d+)"),
+        ("shell/native/shell.h", "C MOVING_SLOTS", r"\bMOVING_SLOTS\s*=\s*(0x[0-9a-fA-F]+|\d+)"),
+    ):
+        match = re.search(pattern, texts.get(file, ""))
+        if not match:
+            return [f"{file}: missing slot constant {name}"]
+        found[name] = int(match[1].replace("_", ""), 0)
+    bad = []
+    if found["DROPS"] != found["C DROP_SLOTS"]:
+        bad.append(f"kit/composer/view.blood DROPS ({found['DROPS']:#x}) != shell/native/shell.h DROP_SLOTS ({found['C DROP_SLOTS']:#x})")
+    if found["MOVING_SLOTS"] != found["C MOVING_SLOTS"]:
+        bad.append(f"kit/moving.blood MOVING_SLOTS ({found['MOVING_SLOTS']:#x}) != shell/native/shell.h MOVING_SLOTS ({found['C MOVING_SLOTS']:#x})")
+    if not (0 < found["DROPS"] < found["MOVING_SLOTS"]) or (found["DROPS"] & found["MOVING_SLOTS"]):
+        bad.append(f"DROPS ({found['DROPS']:#x}) overlaps or is not below MOVING_SLOTS ({found['MOVING_SLOTS']:#x})")
+    return bad
+
+
 def deps():
     table, bad = allowed(), []
     if not table:
@@ -240,6 +265,8 @@ def deps():
             if f.startswith(own) and f.endswith(".blood") and not is_test(f) and cuts_first((ROOT / f).read_text())]
     bad += [f"{f}: run a script in a page with shell_page_run, or the page may copy without a press" for f in files()
             if f.startswith("shell/") and runs_as_press((ROOT / f).read_text(errors="replace"))]
+    slot_files = ("kit/composer/view.blood", "kit/moving.blood", "shell/native/shell.h")
+    bad += slot_ranges({f: (ROOT / f).read_text() for f in slot_files if f in set(files())})
     bad += [f"{f}: only ios/host.blood and tests may name the made-up engine" for f in files()
             if re.fullmatch(r"ios/(?!host|made_up).*(?<!_tests)\.blood", f) and "made_up." in (ROOT / f).read_text()]
     return bad

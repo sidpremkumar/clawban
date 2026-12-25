@@ -86,7 +86,7 @@ priv layer WebOf(system: Shared<std.sync.Mutex<outside.System>>): outside.Web {
     fn ask(request: outside.Request) -> outside.Response fails { outside.Failed } { provide { outside.FakeSystem(system) } { outside.Web.ask(request)? } }
 }
 
-test "settling a card with its worktree keeps the worktree and its agent while anything in it would be lost" {
+test "settling a card with its worktree keeps the worktree and its agent while anything in it would be lost (timed)" {
     provide { std.sys.Host, std.os.Libc, work.Sys, std.tasks.PoolTasks } {
         let dir = std.r#test.TempDir.with_prefix("settling")?
         defer std.r#test.TempDir.close_quiet(move dir)

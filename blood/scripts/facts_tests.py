@@ -486,6 +486,48 @@ class Shows(unittest.TestCase):
                 self.assertEqual(said.splitlines(), ["        " + line for line in [*first, "FAIL  at the end", *end]])
 
 
+class Again(unittest.TestCase):
+    """The part of check.sh that reads the results, with made-up steps and a Rust check that ends after a moment."""
+    TIMED = "  rerun: blood test 'a.b (timed)'"
+    ANOTHER = "  rerun: blood test 'a.c'"
+
+    def results(self, *steps, beside="yes", alone=0, free=3):
+        script = (facts.ROOT / "scripts/check.sh").read_text()
+        part = script[script.index("# Whether only tests with"):script.index("step deps ")] + script[script.index("# What gets another run"):script.index("# These start real programs")]
+        with tempfile.TemporaryDirectory() as folder:
+            at = pathlib.Path(folder)
+            (at / "scripts").mkdir()
+            stub = at / "scripts/facts.py"
+            stub.write_text(f'#!/bin/bash\nn=$(($(cat turns 2>/dev/null || echo 0) + 1)); echo $n >turns; [ $n -ge {free} ] || {{ echo "the Rust check is running"; exit 1; }}\n')
+            stub.chmod(0o755)
+            begins = f"logs=. names=() pids=() beside={beside}\nshows() {{ cat \"$1\"; }}\nsleep() {{ :; }}\nown() {{ (\"$@\"); }}\nhands() {{ echo hands, after $(cat turns) looks; return {alone}; }}\ntests() {{ echo tests $1, after $(cat turns) looks; return {alone}; }}\n"
+            for name, code, lines in steps:
+                (at / f"{name}.log").write_text("\n".join(lines) + "\n")
+                begins += f"(exit {code}) & names+=({name}) pids+=($!)\n"
+            done = subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + begins + part + "exit $failed"], cwd=at, capture_output=True, text=True, timeout=60)
+            self.assertEqual(done.stderr, "")
+            return done.returncode, [line for line in done.stdout.splitlines() if "after 3 looks" in line and "FAIL" not in line or ", alone" in line]
+
+    def test_what_was_only_late_runs_again_once_the_mac_is_free_and_that_counts(self):
+        late = ("test", 1, [self.TIMED, "listed=0 failed=1 skipped=0 refused=0"])
+        for step, says in ((late, "ok    test, alone: tests test, after 3 looks"), (("hands", 75, ["FAIL  that took longer than 5 s"]), "ok    hands, alone: hands, after 3 looks")):
+            with self.subTest(step=step[0]):
+                self.assertEqual(self.results(step), (0, [says]))
+                code, said = self.results(step, alone=1)
+                self.assertEqual((code, said[0]), (1, f"FAIL  {step[0]}, alone"))
+                # No Rust check ran.
+                self.assertEqual(self.results(step, beside="''", free=1), (1, []))
+
+    def test_what_failed_in_another_way_too_is_red_at_once(self):
+        for step in (("test", 1, [self.TIMED, self.ANOTHER, "listed=0 failed=2 skipped=0 refused=0"]), ("test", 1, [self.TIMED, "listed=0 failed=1 skipped=0 refused=1"]),
+                     ("hands", 1, ["FAIL  that took longer than 5 s", "FAIL  the box"]), ("lines", 75, [])):
+            with self.subTest(step=step):
+                self.assertEqual(self.results(step), (1, []))
+        # Beside one that was only late, too: that one still gets its run.
+        code, said = self.results(("lines", 1, []), ("hands", 75, []))
+        self.assertEqual((code, len(said)), (1, 1))
+
+
 class Alone(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -589,6 +631,16 @@ class Sheets(unittest.TestCase):
                             (after + ours, True), ("[page evaluateJavaScript:js completionHandler:nil];", True), ("[page _evaluateJavaScript:js];", True)):
             with self.subTest(text=text[-60:]):
                 self.assertEqual(facts.runs_as_press(text), found)
+
+    def test_reserved_slot_ranges_match_and_stay_disjoint(self):
+        good = {
+            "kit/composer/view.blood": "pub const DROPS: u32 = 0x4000_0000\n",
+            "kit/moving.blood": "pub const MOVING_SLOTS: u32 = 0x8000_0000\n",
+            "shell/native/shell.h": "enum : uint32_t { DROP_SLOTS = 0x40000000, MOVING_SLOTS = 0x80000000 };\n",
+        }
+        self.assertEqual(facts.slot_ranges(good), [])
+        self.assertIn("overlaps", " ".join(facts.slot_ranges({**good, "kit/composer/view.blood": "pub const DROPS: u32 = 0x8000_0000\n", "shell/native/shell.h": "enum : uint32_t { DROP_SLOTS = 0x80000000, MOVING_SLOTS = 0x80000000 };\n"})))
+        self.assertIn("DROP_SLOTS", " ".join(facts.slot_ranges({**good, "kit/composer/view.blood": "pub const DROPS: u32 = 0x2000_0000\n"})))
 
 
 class Built(unittest.TestCase):

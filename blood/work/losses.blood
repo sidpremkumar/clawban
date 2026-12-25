@@ -66,7 +66,7 @@ priv fn is_precious(name: str) -> bool {
 fn Left.new() -> Left needs { std.sys.Clock } { Left { files: MOST_LOOKED_AT, until: std.sys.Clock.now() + LOOK_MS * MS } }
 
 /// Fills in `ignored`, and says in `why_not` what must stay whatever anybody says about the rest. What the project has too, byte for
-/// byte, doesn't count. Git names a folder only when it ignores all of it and tracks nothing in it, and else each file by itself: so
+/// byte, doesn't count, nor does a link to it. Git names a folder only when it ignores all of it and tracks nothing in it, and else each file by itself: so
 /// only a folder it names can be one that is made again.
 priv fn look_at_ignored(mut out: outside.Worktree, repo: str, ignored: Vec<str>, mut left: Left) needs { std.sys.Fs, std.sys.Clock } {
     for path in ignored {
@@ -94,7 +94,7 @@ priv fn look_into(mut out: outside.Worktree, repo: str, path: str, depth: u64, n
     if (try std.sys.Fs.lstat(whole)).is_err() { return note(mut out, "What git ignores can't be read: $path") }
     if !is_folder(whole) {
         // Nobody misses what the Finder makes for itself.
-        if name == ".DS_Store" || !(names || is_precious(name)) || is_same(whole, "$repo/$path") { return }
+        if name == ".DS_Store" || !(names || is_precious(name)) || is_same(whole, "$repo/$path") || is_link_to(whole, "$repo/$path", out.path) { return }
         if is_precious(name) { return note(mut out, "An ignored file is nowhere else: $path") }
         return out.ignored.push(path.clone())
     }
@@ -121,6 +121,14 @@ priv fn is_same(one: str, other: str) -> bool needs { std.sys.Fs } {
         return mine is .Ok(m) && theirs is .Ok(t) && m == t
     }
     false
+}
+
+/// Whether `one` is a link right to `other`, the project's own file or folder at the same place. A removal takes the link and leaves what it
+/// leads to. One that gets there over another link isn't, nor one that leads elsewhere or nowhere.
+priv fn is_link_to(one: str, other: str, worktree: str) -> bool needs { std.sys.Fs } {
+    let to = std.sys.Fs.read_link(one) ?? return false
+    let whole = std.path.normalize(if to.starts_with("/") { to } else { "${std.path.parent(one) ?? ""}/$to" })
+    whole == other && !is_inside(other, worktree) && real(one) == .Some(other.clone())
 }
 
 /// Work that is half done, submodules, and other repositories and worktrees inside this one. Each folder of a tracked file is asked for

@@ -62,6 +62,10 @@ pub struct Server {
     reading: Vec<Reading> = []
     /// Since when no connection of the app's is open.
     priv alone_ms: i64
+    /// One was open, and what the app told is still good. An engine that begins waits as long for its first app.
+    priv had_app: bool = true
+    /// It has asked for news, and what is wished of it until then, by number.
+    priv listens: bool = false, priv early: Vec<(u64, data.Wish)> = []
     priv has_quit: bool
     /// Whether nothing brings the older app back by itself any more, as it was when this engine began. If not, its unsent messages are its
     /// own until `Wish.Settled` comes: see `rusts.blood`.
@@ -117,6 +121,7 @@ fn Server.turn(mut s: Server, mut hub: Hub, listener: std.os.Fd, end: u64 = FORE
             .Due { id } => s.tell_news(mut hub, id)
         }
     }
+    s.minds_app()
     s.act(mut hub, acts)
     s.send_waiting()
     let messages: Vec<Message> = s.owner.due(today())
@@ -144,17 +149,24 @@ fn Server.send_waiting(mut s: Server) needs { Serves } {
     if !next.is_empty() { Outside.after(next) }
 }
 
-fn Server.has_app(s: Server) -> bool {
+/// How long the app may be without a connection and still be there: it has a new one for each call, hangs up when it hears of a wish, and tries for
+/// so long to say how that went.
+priv const AWAY_MS: i64 = 10_000
+
+/// Also between two of its calls, and while the first is still to come.
+fn Server.has_app(s: Server) -> bool needs { std.sys.Clock } { s.is_connected() || (s.had_app && uptime_ms() - s.alone_ms < AWAY_MS) }
+
+fn Server.is_connected(s: Server) -> bool {
     for guest in s.guests.values_view() { if guest.peer.program == .Some(.App) { return true } }
     false
 }
 
 fn Server.is_over(s: Server) -> bool needs { std.sys.Clock } {
-    s.has_quit || (!s.has_app() && data.is_left_behind(false, s.alone_ms, uptime_ms()))
+    s.has_quit || (!s.is_connected() && data.is_left_behind(false, s.alone_ms, uptime_ms()))
 }
 
 fn Server.wake(s: Server) -> u64 needs { std.sys.Clock } {
-    let alone: u64 = if s.has_app() { FOREVER } else { (s.alone_ms + data.ALONE_MS).to_u64() * MS }
+    let alone: u64 = if s.is_connected() { FOREVER } else { (s.alone_ms + if s.had_app { AWAY_MS } else { data.ALONE_MS }).to_u64() * MS }
     if s.dictates is .Some(d) && d.records && d.left_ms is .Some(ms) { alone = std.num.min<u64>(alone, (ms + VOICE_LEFT_MS).to_u64() * MS) }
     let first: Option<base.Moment> = s.owner.next_due()
     if s.owner.next_free(today()) is .Some(free) && !(first is .Some(due) && due.ms <= free.ms) { first = .Some(free) }
@@ -179,13 +191,31 @@ priv fn Server.let_in(mut s: Server, mut hub: Hub, listener: std.os.Fd) needs { 
 }
 
 priv fn Server.gone(mut s: Server, id: u64) needs { std.sys.Clock } {
-    let had_app: bool = s.has_app()
+    let was_connected: bool = s.is_connected()
     let _ = s.guests.remove(id)
-    if had_app && !s.has_app() {
+    if was_connected && !s.is_connected() {
         s.alone_ms = uptime_ms()
-        // An app that is gone looks at nothing.
-        s.owner.look(.None, .None, today())
+        s.had_app = true
     }
+}
+
+/// Says it to the app, or once that listens: one that has just come hears only of what is new after its first question. Gives its number.
+fn Server.wish(mut s: Server, wish: data.Wish) -> u64 {
+    s.wishes += 1
+    if s.listens { s.owner.say(.Wished { number: s.wishes, wish: wish.clone() }) } else { s.early.push((s.wishes, wish.clone())) }
+    s.wishes
+}
+priv fn Server.is_listened_to(mut s: Server) {
+    s.listens = true
+    for (number, wish) in std.mem.replace(mut s.early, []) { s.owner.say(.Wished { number, wish: wish.clone() }) }
+}
+
+/// An app that is gone looks at nothing.
+priv fn Server.minds_app(mut s: Server) needs { std.sys.Clock } {
+    if !s.had_app || s.has_app() { return }
+    s.had_app = false
+    s.listens = false
+    s.owner.look(.None, .None, today())
 }
 
 priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, data.Ask)>) needs { Serves } {
@@ -247,7 +277,11 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
             say(mut hub, id, page, false)
         }
         .News { engine, after, wait_ms } => {
+            let (is_app, is_first): (bool, bool) = (guest.peer.program == .Some(.App), engine != s.owner.name)
+            if is_app && !is_first { s.is_listened_to() }
             let news: data.News = s.news(guest, engine, after)
+            // After what it is told now, so that its next question brings it.
+            if is_app && is_first { s.is_listened_to() }
             if news.missed || !news.events.is_empty() || wait_ms == 0 { return say(mut hub, id, .News(news), false) }
             guest.waits_after = .Some(after)
             s.guests.insert(id, guest)

@@ -237,6 +237,20 @@ test "a page that only a layout brings into view is loaded in the next turn, whi
     }
 }
 
+test "after a rest the time is now, so that what a menu's item sets moving isn't over at once, and the display's time is left alone" {
+    provide { ui.WindowHost } {
+        let l = Loop<Pair, Two, Told> { live: std.ffi.CFn.null<ui.LiveEventCAbi>(), bar: Menu.new<Told>(), seat: Seat { app: Pair { theme: kit.Theme.new(.Dark), open: [.First], left: [], draft: kit.composer.Draft.new("") }, win: .None, changed: false } }
+        l.panes.push(Pane { win: Two.First, title: "", shell: ui.Window.headless(.Dark), scene: ui.Scene.open<Told>(32, 100.0, 100.0) })
+        let seen: Vec<u64> = []
+        for (now, ticking) in [(1_000u64, false), (9_000, false), (9_500, true)] {
+            l.panes[0].ticking = ticking
+            l.run_timers(now)
+            seen.push(l.panes[0].scene.now_ns)
+        }
+        assert seen == [1_000, 9_000, 9_000]
+    }
+}
+
 test "what an app asks for while it is told something is taken out at once, with no frame and no event, also of a window that isn't seen" {
     provide { ui.WindowHost } {
         for seen in [true, false] {
