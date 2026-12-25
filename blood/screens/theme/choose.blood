@@ -15,12 +15,6 @@ pub fn palette(id: str, mode: base.LookMode, known: data.ThemePage, system_dark:
     if shown(id, mode, known, system_dark) is .Some((theme, look)) { theme.palette(look) } else { kit.Palette.plain(.Dark) }
 }
 
-/// Light or dark for what macOS draws: menus, the title bar and dialogs. `.None` when it goes with macOS.
-pub fn frame(set: data.SettingsAppearance, known: data.ThemePage) -> Option<kit.Look> {
-    let by_day = palette(set.theme, set.mode, known, false).look
-    if by_day == palette(set.theme, set.mode, known, true).look { .Some(by_day) } else { .None }
-}
-
 /// Whether what T3 Code's files say counts for the theme `id`: it is followed, or the user may have made that one there.
 pub fn is_t3s(id: str) -> bool { id == SYNC || (id != CLASSIC && kit.built_in_theme(id).is_none()) }
 

@@ -94,13 +94,8 @@ priv fn Screen.finds_repo(mut s: Screen) {
         s.placing = .None
         return
     }
-    s.places(k, rex_at(repo))
+    s.places(k, .Rex(.Some(repo.in_rex())))
     if !is_last { s.placing = .Some(Placing { led: repo.path.clone(), ends: s.now.plus(base.Span.minutes(2)), ..p.clone() }) }
-}
-
-priv fn rex_at(repo: data.LocalRepo) -> data.CardEdit {
-    let at = screens.pick.Place.Repo { path: repo.path.clone() }.in_rex(repo.default_branch, repo.uses_clove)
-    .Rex(at.map({ move it => data.RexWorkspace { repo_title: repo.title.clone(), ..it } }))
 }
 
 priv fn Screen.places(mut s: Screen, k: Known, edit: data.CardEdit) {
@@ -116,7 +111,7 @@ fn Screen.goes_to(mut s: Screen, k: Known, place: screens.pick.Place) {
             s.placing = .Some(Placing { k: k.clone(), project: .Some(place.clone()) })
             s.outs.push(.Ask(.Branches { folder: folder.clone() }))
         }
-        .Repo { path } => if s.around.repos.find({ repo => repo.path == path }) is .Some(repo) { s.places(k, rex_at(repo)) }
+        .Repo { path } => if s.around.repos.find({ repo => repo.path == path }) is .Some(repo) { s.places(k, .Rex(.Some(repo.in_rex()))) }
     }
 }
 

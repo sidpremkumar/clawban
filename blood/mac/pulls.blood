@@ -81,14 +81,14 @@ priv fn Pulls.name(p: Pulls) -> str { if !p.page.is_empty() && data.pull_parts(p
 @derive(std.Json, Eq) struct PullWords { page: str = "", asks: Vec<screens.sent.Kept> = [] }
 
 fn Pulls.unsent(p: Pulls) -> str {
-    let words = PullWords { page: if p.page.is_empty() { "" } else { p.page[0].unsent() }, asks: p.beside.unsent() }
+    let words = PullWords { page: if p.page.is_empty() { "" } else { p.page[0].unsent() }, asks: p.beside.sent.unsent() }
     if words.page == "" && words.asks.is_empty() { "" } else { std.json.encode(words) }
 }
 /// Before the window opens. It gives a line that says where the words are, if there are any. The page itself waits until the user goes there:
 /// it may be what stopped the app.
 fn Pulls.bring_back(mut p: Pulls, unsent: str) -> str {
     let words = std.json.decode<PullWords>(unsent) ?? return ""
-    p.beside.bring_back(words.asks)
+    p.beside.sent.bring_back(words.asks)
     let .Some(page) = screens.review.PullScreen.back(pull_id(), PULL_SLOT, words.page) else { return "" }
     p.page = [move page]
     "What you wrote about ${p.name()} isn't on GitHub yet. It is under Board, Pull Requests."

@@ -91,7 +91,7 @@ priv fn place_of(card: data.Card, board: data.Board, settings: data.Settings, ho
     let rex: Option<json.Kept<data.RexWorkspace>> = rex_of(card, board)
     let t3: Option<json.Kept<data.T3Workspace>> = t3_of(card, board)
     if runtime == .Rex && rex is .Some(at) {
-        let usual: Option<data.RexChoice> = if at.value.models is .Some(by) { if by.value.agent is .Some(own) { .Some(own.value.clone()) } else { .None } } else { .None }
+        let usual: Option<data.RexChoice> = at.value.for_agents()
         let choice: data.RexChoice = how.rex.clone() ?? usual ?? data.RexChoice { cli: settings.rex.value.default_cli.value.card }
         let owner: outside.PaneOwner = outside.PaneOwner {
             agent: base.TextId<base.of.Agent> { text: "" }, token_file: "", board: board.id, board_name: board.name.clone()

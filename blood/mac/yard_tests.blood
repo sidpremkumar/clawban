@@ -88,13 +88,13 @@ test "another board is in the yard too, one at a time, and one without a captain
 
 test "Back leaves the yard and Forward opens it again" {
     let r = in_yard()
-    r.hear(.Side { what: .Back })
+    r.hear(.Side { what: .Give(.Back) })
     assert r.a.window.side.on == .Board(number(1)) && !r.a.window.has_yard()
-    r.hear(.Side { what: .Forward })
+    r.hear(.Side { what: .Give(.Forward) })
     assert r.is_yard(1)
     r.hear(.Side { what: .Go(.Bridge) })
     assert !r.a.window.has_yard() && r.says("The Bridge")
-    r.hear(.Side { what: .Back })
+    r.hear(.Side { what: .Give(.Back) })
     r.shows(board_page(1, true))
     assert r.is_yard(1)
 }
@@ -119,7 +119,7 @@ test "a card's page stands beside the board, and the yard is there again once it
     // Back goes to the board, where the user was before the yard, and the page doesn't stay.
     r.a.window.panel.outs.push(.ShowCard(number(9)))
     r.hear(.Minute)
-    r.hear(.Side { what: .Back })
+    r.hear(.Side { what: .Give(.Back) })
     assert r.has_board() && !r.a.window.panel.in_yard() && r.a.window.card.on.is_none()
 }
 

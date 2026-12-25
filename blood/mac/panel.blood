@@ -113,9 +113,8 @@ fn Window.found(mut w: Window, read: data.Read, came: Result<Vec<data.Thread>, s
     }
 }
 
-/// Does what the panel gave out. Whatever the app can't do yet is named.
-fn Window.heed_panel(mut w: Window) -> str {
-    let later = ""
+/// Does what the panel gave out.
+fn Window.heed_panel(mut w: Window) {
     for out in std.mem.replace(mut w.panel.outs, []) {
         match out {
             .Do { n, command } => {
@@ -141,7 +140,6 @@ fn Window.heed_panel(mut w: Window) -> str {
             .OpenApp(runtime) => if runtime is .Rex { w.brings_rex() } else { w.brings_t3() }
         }
     }
-    later
 }
 
 /// Brings Rex's app to the front, or says that it isn't there. Only for a press of the user's.

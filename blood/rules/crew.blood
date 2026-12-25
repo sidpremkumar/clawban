@@ -146,7 +146,7 @@ priv fn post(
     mut boards: data.Workspace, id: base.Id<base.of.Board>, asked: Option<base.Id<base.of.Mission>>, to: Option<str>, text: str, by: data.Caller, now: data.Now
 ) -> Vec<data.Command> fails { data.Refused } {
     let b: u64 = board_at(boards, id)?
-    let words: str = first_chars(text.trim(), NOTE_LIMIT)
+    let words: str = base.first_chars(text.trim(), NOTE_LIMIT)
     if words.is_empty() { fail no("Write the note first.") }
     if by == .Clawban {
         if asked is .Some(about) { if mission_of(boards, id, about).is_none() { fail gone("mission") } }

@@ -145,10 +145,7 @@ priv fn mcp_teams(session: Shared<std.sync.Mutex<SignedIn>>) -> Vec<data.Named> 
     teams
 }
 
-priv fn place_of(kind: str) -> u64 {
-    for k in 0..KINDS.len() { if KINDS[k] == kind { return k } }
-    KINDS.len()
-}
+priv fn place_of(kind: str) -> u64 { KINDS[..].find_index({ one => one == kind }) ?? KINDS.len() }
 
 priv fn mcp_states(session: Shared<std.sync.Mutex<SignedIn>>, team: str) -> Vec<data.Named> needs { outside.Web, outside.Secrets, std.sys.Clock } fails { outside.Failed } {
     let answer: std.json.Value = call(session, "list_issue_statuses", "{\"team\":${quote(team)}}", true)?

@@ -130,10 +130,7 @@ fn Phone.follow(mut p: Phone, url: str) {
         .Board | .Captain | .Inbox => if base.Id.parse<base.of.Board>(link.id) is .Some(board) {
             p.go(match link.place { .Captain => .Captain, .Inbox => .Inbox, _ => .Board }, .Some(board), .None)
         }
-        .Card | .AgentChat => if base.Id.parse<base.of.Card>(link.id) is .Some(card) {
-            let place = p.place
-            p.go(place, .None, .Some(card))
-        }
+        .Card | .AgentChat => if base.Id.parse<base.of.Card>(link.id) is .Some(card) { p.goes_to(.Some(card)) }
         .Mission => if base.Id.parse<base.of.Mission>(link.id) is .Some(id) {
             if p.missions.any({ m => m.mission.id == id }) { p.go(.Captain, .None, .None, .Some(id)) }
             else if p.bridge.rows.find({ r => mission_in(r) == .Some(id) }) is .Some(row) { p.go(.Captain, .Some(row.board), .None, .Some(id)) } else { p.trouble = "That mission isn't on this board." }

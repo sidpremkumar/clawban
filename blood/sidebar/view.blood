@@ -34,8 +34,8 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Sidebar, t: kit.Theme) {
 
 /// Back, Forward and New.
 priv fn draw_nav(mut v: ui.View<In>, s: Sidebar, t: kit.Theme) {
-    kit.icon_button(mut v, "back", "Back", "chevron.left", kit.ButtonLook { tip: "Back (⌘[ or the mouse's back button)", disabled: !s.can_back }, t, .Back)
-    kit.icon_button(mut v, "forward", "Forward", "chevron.right", kit.ButtonLook { tip: "Forward (⌘] or the mouse's forward button)", disabled: !s.can_forward }, t, .Forward)
+    kit.icon_button(mut v, "back", "Back", "chevron.left", kit.ButtonLook { tip: "Back (⌘[ or the mouse's back button)", disabled: !s.can_back }, t, .Give(.Back))
+    kit.icon_button(mut v, "forward", "Forward", "chevron.right", kit.ButtonLook { tip: "Forward (⌘] or the mouse's forward button)", disabled: !s.can_forward }, t, .Give(.Forward))
     kit.icon_button(mut v, "new", "New", "plus", kit.ButtonLook { tip: "New board (⇧⌘N) or sidebar section" }, t, .Menu { of: .New, at: .None })
 }
 
@@ -57,7 +57,7 @@ priv fn heard(s: Sidebar, what: Moving, e: ui.InputEvent) -> ui.Reply<In> {
     let of: Of = match what { .Board(id) => .Board(id), .Section(id) => .Section(id) }
     let free = s.hold is .Free
     if kit.menu_press(e) is .Some(press) { return menu_of(of, press) }
-    if s.names && e.mods.cmd && e.kind is .Down { button: .Left, .. } && what is .Board(id) { return .Send(.NameBoard(id)) }
+    if s.names && e.mods.cmd && e.kind is .Down { button: .Left, .. } && what is .Board(id) { return .Send(.Give(.Name(id))) }
     match e.kind {
         .Down { button, .. } => if button is .Left { .Send(.Down { what, x, y }) } else { .Pass }
         .Move => if free { .Pass } else { .Send(.Move { x, y }) }
@@ -188,7 +188,7 @@ priv fn draw_create(mut v: ui.View<In>, what: data.ReviewPreset, t: kit.Theme) {
         .Mine => ("Create My PRs board", "A board of your own open PRs: CI, reviewers, comments")
     }
     v.stack("row", ui.Box { h: high(t) }) { mut v =>
-        kit.pressable(mut v, label, kit.RowLook { help }, t, .Create { what })
+        kit.pressable(mut v, label, kit.RowLook { help }, t, .Give(.Do(.CreateReview(what))))
         kit.row_face(mut v, 10.0, 6.0) { mut v =>
             kit.symbol(mut v, "plus", "plus", t.icon(.Meta), t.color(.SidebarMuted))
             kit.row_name(mut v, label, 1.0, t.words(mut v, .Meta, .SidebarMuted))
@@ -218,7 +218,7 @@ priv fn draw_fold(mut v: ui.View<In>, s: Sidebar, part: Part, count: u64, t: kit
 /// A project to make a board for. Grey, so that it reads as an offer and not as one of the user's boards.
 priv fn draw_offer(mut v: ui.View<In>, p: data.Named, t: kit.Theme) {
     v.stack("row", ui.Box { h: high(t), style: v.style(ui.Style { bg: .Some(t.wash(0.04)), radius: kit.RADIUS_MD }) }) { mut v =>
-        kit.pressable(mut v, if p.more == "" { p.name } else { "${p.name}, ${p.more}" }, kit.RowLook { help: "Make a board for ${p.name} and start its captain" }, t, .NewBoardFor { project: p.id.clone() })
+        kit.pressable(mut v, if p.more == "" { p.name } else { "${p.name}, ${p.more}" }, kit.RowLook { help: "Make a board for ${p.name} and start its captain" }, t, .Give(.NewBoardFor { project: p.id.clone() }))
         let of: Of = .Offer { project: p.id.clone() }
         v.on_input { move e => row_heard(of, e) }
         kit.row_face(mut v, SIDE, 7.0) { mut v =>
@@ -228,7 +228,7 @@ priv fn draw_offer(mut v: ui.View<In>, p: data.Named, t: kit.Theme) {
             v.spacer("room", kit.pt(t.icon_button()), .Fill)
         }
         v.row("tools", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets { right: 5.0 } }) { mut v =>
-            kit.icon_button(mut v, "dismiss", "Don't suggest this project", "xmark", kit.ButtonLook {}, t, .Unsuggest { project: p.id.clone() })
+            kit.icon_button(mut v, "dismiss", "Don't suggest this project", "xmark", kit.ButtonLook {}, t, .Give(.Unsuggest { project: p.id.clone() }))
         }
     }
 }
