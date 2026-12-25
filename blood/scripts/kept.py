@@ -183,7 +183,7 @@ def run(step, *command):
             gone(to)
     (code, said), why = told(step, command, LONGEST[step] if has else None), ""
     if has and code is None:
-        why = f"it wasn't done after {LONGEST[step]} s and was ended"
+        why = f"it wasn't done after {LONGEST[step]} s, in which it computed for {sum(os.times()[2:4]):.0f} s, and was ended"
     elif has and code and not re.search(r'"failed":[1-9]|\bfailed=[1-9]', said):
         why = f"it ended with {code}"
     if why:

@@ -6,6 +6,7 @@ import io
 import json
 import os
 import pathlib
+import re
 import signal
 import subprocess
 import sys
@@ -182,7 +183,7 @@ class Kept(unittest.TestCase):
                 self.keep()
                 does = f"if [ -e build/db/check ]; then {with_one}; fi; echo from nothing; exit {code}"
                 done = subprocess.run([sys.executable, "-B", "-c", script, str(pathlib.Path(__file__).parent), does, "1" if "sleep" in with_one else "25"], cwd=self.top, env=env, capture_output=True, text=True, timeout=30)
-                self.assertEqual((done.returncode, done.stdout, "wasn't done after 1 s and was ended, so once more from nothing" in done.stderr), (*wants, "sleep" in with_one), done.stderr)
+                self.assertEqual((done.returncode, done.stdout, bool(re.search(r"wasn't done after 1 s, in which it computed for \d+ s, and was ended, so once more from nothing", done.stderr))), (*wants, "sleep" in with_one), done.stderr)
                 # Only a run from nothing that is good says that what was kept was not.
                 self.assertEqual((self.kept / "check").exists(), wants != (0, "from nothing\n"))
         self.assertEqual(subprocess.run(["pgrep", "-f", "^sleep 987654"], capture_output=True, text=True).stdout, "")
