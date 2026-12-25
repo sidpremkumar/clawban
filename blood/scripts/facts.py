@@ -43,7 +43,7 @@ ABOUT = {
 # What a change can be about beside blood/: what the tests of `publishing` and of t3 read.
 BESIDE = (".github/workflows", "scripts", "rust/scripts/ed25519.sh", "rust/scripts/ed25519.swift", "rust/scripts/xtask.sh", "rust/xtask/src", "fixtures/t3")
 # What tests read outside their own package: a change in there runs that package's tests.
-READS = {"../fixtures/t3": "t3", "scripts/drive": "mac"}
+READS = {"../fixtures/t3": "t3", "scripts/drive": "mac", "pack/info.sh": "store"}
 # No test reads any of these, but for what READS has. A file that belongs to no package and isn't in here runs all tests.
 UNREAD = ("scripts", "spikes", "proofs", "pack", "docs", "..", "AGENTS.md", "PLAN.md")
 # What isn't run on macOS 27 and later: STEP NAME, a line each.

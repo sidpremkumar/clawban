@@ -44,6 +44,8 @@ end
 BUILDS = 'mkdir -p blood/build/db; echo new >blood/build/db/new; case " $FAIL " in *" tracked "*) git add -f blood/build/db/new ;; esac'
 
 # How space.sh asks for what is free. clear.sh asks too, of the checkout.
+# What clear.sh takes away for now, besides blood/build.
+ONCE = %w[rust/target/ci-feat-blood-port rust/target/ci-clawban-blood-ci-checks]
 LOOKS = %r{^df -Pk blood/}
 
 # An `if` of a workflow, or a text with ${{ }}. What it doesn't know stops the test.
@@ -104,7 +106,7 @@ class World
     git("add", "-A"); git("commit", "-q", "--allow-empty", "-m", message)
     @head = git("rev-parse", "HEAD")
     # Left there by the run before, and what isn't Blood's.
-    %w[blood/build/pack/programs blood/build/sparkle rust/target/ci-main rust/target/ci-feat-blood-port].each { |one| FileUtils.mkdir_p("#{@repo}/#{one}"); File.write("#{@repo}/#{one}/old", "") }
+    ["blood/build/pack/programs", "blood/build/sparkle", "rust/target/ci-main", *ONCE].each { |one| FileUtils.mkdir_p("#{@repo}/#{one}"); File.write("#{@repo}/#{one}/old", "") }
     calls = "#{at}/calls"
     FileUtils.touch([calls, "#{calls}.env", "#{calls}.sign"])
     release = ->(body) { { tag_name: "v0.1.2", draft: false, html_url: "u", body: body.gsub("BASE", base).gsub("HEAD", @head) } }
@@ -123,7 +125,7 @@ class World
     @envs = File.readlines("#{calls}.env", chomp: true).map { |one| one.split("|", -1) }
     @signs = File.read("#{calls}.sign").strip
     @left = Dir.children(@temp)
-    @builds = %w[blood/build rust/target/ci-main/old rust/target/ci-feat-blood-port].select { |one| File.exist?("#{@repo}/#{one}") }
+    @builds = ["blood/build", "rust/target/ci-main/old", *ONCE].select { |one| File.exist?("#{@repo}/#{one}") }
   end
   def fill(hash, known)
     (hash || {}).to_h { |key, text| [key, text.to_s.gsub(/\$\{\{(.*?)\}\}/) { value($1, known) }] }
@@ -182,7 +184,7 @@ def look_at(what, wants, jobs, good, kept, w)
      "called: #{w.calls.join("; ")}", "wanted: #{wants.join("; ")}", "jobs: #{w.jobs}, good: #{w.good?}, left: #{w.left}, names the certificate: #{w.secret?}", w.log)
   # What Blood built goes at both ends of a job, however it ended, and at its start the Rust build of the merged branch. A dry run by hand clears nothing.
   ran = w.jobs != ["dry-run"] && !w.jobs.empty?
-  stays = (ran && !kept ? [] : ["blood/build"]) + ["rust/target/ci-main/old"] + (ran ? [] : ["rust/target/ci-feat-blood-port"])
+  stays = (ran && !kept ? [] : ["blood/build"]) + ["rust/target/ci-main/old"] + (ran ? [] : ONCE)
   ok("  of what was built there stays: #{stays.join(", ")}", w.builds == stays, w.builds)
   yield w if block_given?
 end
@@ -282,13 +284,13 @@ at_once do
   ok("  it has the base of the PR in its checkout", job["steps"][0]["with"]["fetch-depth"] == 2, job["steps"][0])
 end
 
-# The one script that removes a build folder, in a repo of its own for each case and for each of its two folders. Other folders lie beside them.
+# The one script that removes a build folder, in a repo of its own for each case and for each of its folders. Other folders lie beside them.
 def clear(what, says, gone: false, good: gone, env: nil, args: nil)
-  %w[blood/build rust/target/ci-feat-blood-port].each do |path|
+  ["blood/build", *ONCE].each do |path|
     at_once do
       Dir.mktmpdir("clear", "/private/tmp") do |at|
         repo, all = "#{at}/repo", -> { Dir.glob("#{at}/**/*", File::FNM_DOTMATCH).reject { |one| one.include?("/.git/") } }
-        %w[blood/build/db rust/target/ci-main rust/target/debug rust/target/ci-feat-blood-port/debug].each { |one| %w[repo else].each { |to| FileUtils.mkdir_p("#{at}/#{to}/#{one}"); File.write("#{at}/#{to}/#{one}/old", "") } }
+        ["blood/build/db", "rust/target/ci-main", "rust/target/debug", *ONCE].each { |one| %w[repo else].each { |to| FileUtils.mkdir_p("#{at}/#{to}/#{one}"); File.write("#{at}/#{to}/#{one}/old", "") } }
         File.write("#{repo}/blood/.gitignore", "/build/\n"); File.write("#{repo}/rust/.gitignore", "target/\n")
         git = ->(*more) { system("git", "-C", repo, *more, out: File::NULL) || raise("git #{more}") }
         git["init", "-q"]
@@ -308,19 +310,19 @@ clear("an ignored folder", /^\S+ is removed, 0\.0 GB; \d+\.\d GB was free before
 clear("a link in the folder", / is removed, /, gone: true) { |path, repo| File.symlink("#{repo}/rust/target/ci-main", "#{repo}/#{path}/link") }
 clear("no folder", / isn't there; \d+\.\d GB is free$/, good: true) { |path, repo| FileUtils.rm_r("#{repo}/#{path}") }
 clear("GITHUB_WORKSPACE is empty", / stays: GITHUB_WORKSPACE is empty/, env: "")
-clear("the folder is a link", %r{ stays: (blood/build|rust/target/ci-feat-blood-port) is a link}) { |path, _, _, link| link[path] }
+clear("the folder is a link", %r{ stays: (blood/build|rust/target/ci-\S+) is a link}) { |path, _, _, link| link[path] }
 clear("the one above it is a link", %r{ stays: (blood|rust/target) is a link}) { |path, _, _, link| link[File.dirname(path)] }
 clear("the first on the way is a link", / stays: (blood|rust) is a link/) { |path, _, _, link| link[path[/\A[^\/]+/]] }
 clear("it is a file", / stays: it is no folder/) { |path, repo| FileUtils.rm_r("#{repo}/#{path}"); File.write("#{repo}/#{path}", "") }
 clear("git doesn't ignore it", / stays: git doesn't ignore it/) { |path, repo| File.write("#{repo}/#{path[/\A[^\/]+/]}/.gitignore", "") }
 clear("git tracks a file in it", / stays: git tracks something in it/) { |path, _, git| git["add", "-f", path] }
-[[], [""], ["rust/target"], ["rust/target/ci-main"], ["blood/build/"], ["blood/../rust/target"], %w[blood/build rust/target/ci-main]].each { |args| clear("asked for #{args}", /::error::clear.sh removes blood\/build or rust/, args: args) }
+[[], [""], ["rust/target"], ["rust/target/ci-main"], ["blood/build/"], ["blood/../rust/target"], %w[blood/build rust/target/ci-main]].each { |args| clear("asked for #{args}", /::error::clear.sh removes blood\/build, rust/, args: args) }
 at_once do
   [["check", FLOW], ["release", FLOW], ["build-and-test", CI]].each do |name, flow|
     steps = flow["jobs"][name]["steps"]
-    wants = ["blood/build", *("rust/target/ci-feat-blood-port" unless name == "release")].map { |one| "blood/scripts/pack/clear.sh #{one} || true" }
+    wants = ["blood/build", *(name == "release" ? [] : ONCE)].map { |one| "blood/scripts/pack/clear.sh #{one} || true" }
     first, rest = steps[1, wants.size], steps[(1 + wants.size)..]
-    ok("#{name}: right after the checkout it clears, before anything else", steps[0]["uses"].to_s.start_with?("actions/checkout") && first.map { |one| one["run"] } == wants && first.none? { |one| one.key?("if") } && rest.none? { |one| one["run"].to_s.include?("ci-feat-blood-port") }, steps[0, 4])
+    ok("#{name}: right after the checkout it clears, before anything else", steps[0]["uses"].to_s.start_with?("actions/checkout") && first.map { |one| one["run"] } == wants && first.none? { |one| one.key?("if") } && rest.none? { |one| ONCE.any? { |once| one["run"].to_s.include?(once) } }, steps[0, 4])
   end
   ok("no workflow removes a build folder but with clear.sh, or what was packed in it", Dir["#{ROOT}/.github/workflows/*.yml"].flat_map { |one| File.readlines(one).grep(/rm -[a-z]+ .*build/) }.map(&:strip) == ['rm -rf "${GITHUB_WORKSPACE:?}/blood/build/pack"'])
 end

@@ -122,7 +122,7 @@ publishes a beta at once; another turns it off. The tracks, the label, the two p
 - **Every run builds from nothing**: right after the checkout, and at its end, also after a failure, each job removes `blood/build` in its own checkout with
   `blood/scripts/pack/clear.sh`, and at its end the folder with Blood itself. The script removes no other path, and nothing that is a link or that git
   tracks or doesn't ignore: then it says so and leaves it. `rust/target` stays, but for
-  `rust/target/ci-feat-blood-port`, which was built for a branch that is merged and goes once. The log says what was free before and after, and how much went.
+  `ci-feat-blood-port` and `ci-clawban-blood-ci-checks` in it, which were built for a branch that is merged and for runs by hand, and go once. The log says what was free before and after, and how much went.
 - **Before the beta** the job starts an engine signed as for a release, with the certificate that the beta gets, and tries it with `blood/scripts/pack/signed.sh`.
   Unless it takes its own app and MCP server and refuses all others, nothing is uploaded.
 - **Publish beta**: the job empties `blood/build/pack`. Then `blood/pack/publish.sh` packs and signs the app from the commit, zips it, unpacks that and checks it again, and uploads last of all.

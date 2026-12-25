@@ -20,6 +20,12 @@ import facts  # noqa: E402
 MENTIONS = "bash -c sleep 2; : rust/scripts/check.sh blood/scripts/measure/measure.sh"
 
 
+def unread_in(text, root):
+    """The files and folders in `text` that lie where facts.UNREAD says no test reads. Of a path that is put together it is the folder, and only what is there counts."""
+    found = {at if "$" not in at else at.split("$")[0].rpartition("/")[0] + "/" for at in re.findall(r'"([^"\n]*)"', text)}
+    return {at for at in found if at.strip("./") and at not in facts.UNREAD[:5] and any(facts.lies_in(at, one) for one in facts.UNREAD) and (root / at).exists()}
+
+
 class Beside(unittest.TestCase):
     def found(self, command, folder="", me=0):
         return facts.running(f"  1     0 /sbin/launchd\n 40     1 {command}\n 41    40 python3 facts.py busy\n", me, lambda _: folder)
@@ -277,10 +283,22 @@ class Chosen(unittest.TestCase):
     def test_what_a_test_reads_outside_its_package_is_known(self):
         have, found = facts.packages(), set()
         for f in facts.files():
-            if f.endswith("_tests.blood") and facts.owner(f, have):
-                found |= {(facts.owner(f, have), at) for at in re.findall(r'(?:read_text|read|list|Beside)\((?:[^()"]*, )?"((?:\.\./|scripts/)[^"$]*)', (facts.ROOT / f).read_text())}
-        self.assertEqual({next((facts.READS[one] for one in facts.READS if facts.lies_in(at, one)), at) == name for name, at in found}, {True}, found)
+            if f.endswith(".blood") and not f.endswith("package.blood") and (name := facts.owner(f, have)):
+                found |= {(name, at) for at in unread_in((facts.ROOT / f).read_text(), facts.ROOT) if facts.owner(at, have) != name}
+        unknown = {(name, at) for name, at in found if next((facts.READS[one] for one in facts.READS if facts.lies_in(at, one)), None) != name}
+        self.assertEqual(unknown, set(), "facts.READS doesn't have them")
         self.assertEqual({name for name, _ in found}, set(facts.READS.values()))
+        self.assertEqual([one for one in facts.READS if not any(facts.lies_in(at, one) for _, at in found)], [])
+
+    def test_a_path_is_seen_wherever_it_stands(self):
+        with tempfile.TemporaryDirectory() as at:
+            root = pathlib.Path(at) / "blood"
+            for one in ("docs/a.md", "pack/info.sh", "scripts/drive/cases/one.txt", "PLAN.md", "base/own.txt", "../fixtures/t3/a.sql"):
+                (root / one).parent.mkdir(parents=True, exist_ok=True); (root / one).write_text("")
+            for text, sees in {'Fs.read_text("docs/a.md")?': {"docs/a.md"}, 'let it = "pack/info.sh"': {"pack/info.sh"}, '["PLAN.md", "../fixtures/t3/a.sql"]': {"PLAN.md", "../fixtures/t3/a.sql"},
+                               'let it = "scripts/drive/cases/$name.txt"': {"scripts/drive/cases/"}, 'let it = "scripts/drive/cases/o${n}e.txt"': {"scripts/drive/cases/"},
+                               '"docs" "../" ".." "../gone.txt" "docs/gone.md" "/docs/a.md" "base/own.txt"': set()}.items():
+                self.assertEqual(unread_in(text, root), sees, text)
 
 
 class NotOn27(unittest.TestCase):

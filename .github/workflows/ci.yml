@@ -26,7 +26,7 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, clawban-build-mac]
     # More than its steps may take together, so that the last one still removes Blood's folder.
-    timeout-minutes: 190
+    timeout-minutes: 195
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,10 +40,15 @@ jobs:
         timeout-minutes: 5
         run: blood/scripts/pack/clear.sh blood/build || true
 
-      # For now, and out again with the PR that lets CI check blood/: what was built for a branch that is merged.
+      # For now: what was built for a branch that is merged, and for runs of this workflow by hand. A later PR takes both steps out, once every
+      # checkout is rid of them.
       - name: Clear the Rust build of a merged branch, once
         timeout-minutes: 5
         run: blood/scripts/pack/clear.sh rust/target/ci-feat-blood-port || true
+
+      - name: Clear the Rust build of runs by hand, once
+        timeout-minutes: 5
+        run: blood/scripts/pack/clear.sh rust/target/ci-clawban-blood-ci-checks || true
 
       # The runner is a LaunchAgent, so it doesn't read the shell profile that puts Cargo on PATH.
       - name: Find rustup
