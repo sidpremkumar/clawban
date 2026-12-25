@@ -176,13 +176,13 @@ fn floating(t: Theme, surface: Tone, radius: f32, pad: ui.Insets) -> ui.Style {
 }
 
 /// A layer over the whole window that takes the pointer and the keys, and comes from `dy` points below its place, or is there `now`:
-/// on an iPhone always, as the time of its scene only goes on with a touch. Escape and, where `outside` says so, a press beside
-/// what it holds close it.
+/// on an iPhone always, as the time of its scene only goes on with a touch. Escape closes it, and so does a press beside what it
+/// holds, unless it dims the window.
 @inline
-fn cover<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, dim: Option<ui.Color>, dy: f32, now: bool, outside: bool, move close: Msg, body: |mut ui.View<Msg>| -> ()) {
+fn cover<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, dim: Option<ui.Color>, dy: f32, now: bool, move close: Msg, body: |mut ui.View<Msg>| -> ()) {
     v.stack(key, ui.Box { w: .Fill, h: .Fill, style: v.style(coming(ui.Style { overlay: true, blocks_input: true, bg: dim }, COMING, dy, now)) }) { mut v =>
         v.key(.Escape, ui.Mods {}, close.clone())
-        if outside {
+        if dim is .None {
             // Whatever takes the pointer is a stop for Tab in Blood, so this one has a name, and its ring is around the panel.
             v.button_box("outside", "Close", .Fill, .Fill, v.style(unseen()), move close)
         }
@@ -201,7 +201,7 @@ pub fn popover<Msg: std.Clone>(
     let w = std.num.min(wide, v.vp().w - EDGE * 2.0)
     let p = place(layer.at, w, 280.0, v.vp())
     let outside = v.scope_id().child(key).child("outside")
-    cover(mut v, key, .None, if p.under { -4.0 } else { 4.0 }, t.device is .IPhone, true, move close) { mut v =>
+    cover(mut v, key, .None, if p.under { -4.0 } else { 4.0 }, t.device is .IPhone, move close) { mut v =>
         v.col("place", ui.Box { w: .Fill, h: .Fill, justify: if p.under { .Start } else { .End }, pad: ui.Insets { left: p.left, top: p.top, bottom: p.bottom } }) { mut v =>
             raised(mut v, pt(w), RADIUS_LG, t) { mut v =>
                 v.col("panel", ui.Box { w: pt(w), h: .Hug, style: v.style(floating(t, .Column, RADIUS_LG, ui.Insets.zero()).with_focus_for(outside)) }) { mut v => body(mut v) }
@@ -257,7 +257,7 @@ pub fn plain_sheet<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, s: SheetLook, 
     let (w, h) = (s.wide(v.vp()), s.high(v.vp()))
     let panel = ui.Box { w: pt(w), h: pt(h), style: v.style(floating(t, .Canvas, RADIUS_LG, ui.Insets.zero())) }
     if s.h <= 0.0 { panel.h = .Hug; panel.max_h = h }
-    cover(mut v, key, .Some(t.laid(black(if t.look is .Dark { 0.5 } else { 0.25 }))), 0.0, s.now || t.device is .IPhone, false, move close) { mut v =>
+    cover(mut v, key, .Some(t.laid(black(if t.look is .Dark { 0.5 } else { 0.25 }))), 0.0, s.now || t.device is .IPhone, move close) { mut v =>
         v.row("place", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: s.taken }) { mut v =>
             raised(mut v, pt(w), RADIUS_LG, t) { mut v =>
                 v.col("panel", panel) { mut v =>

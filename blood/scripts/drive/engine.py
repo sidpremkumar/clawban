@@ -197,7 +197,7 @@ def changes(command):
 
 
 # As the user has them. The menu has Dark and Light only for a theme with both: not while it follows T3 Code's, and not for Clawban Classic.
-settings = {"appearance": {"theme": "t3-default", "mode": "system"}}
+settings = {"appearance": {"theme": "t3-default", "mode": "system"}, "skills": {"trustedRepos": ["/w/garden"]}}
 
 
 def pull_page(read):
