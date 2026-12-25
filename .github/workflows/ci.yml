@@ -1,5 +1,6 @@
-# The checks every PR has to pass: rust/scripts/check.sh (formatting, lints, tests, layout, the release scripts) and, when it
-# changes blood/ or what the tests there read, blood/scripts/check.sh. One after the other in one job, because main requires the job by its name.
+# The checks a PR has to pass: rust/scripts/check.sh (formatting, lints, tests, layout, the release scripts) when it changes rust/ or what is
+# released from there, and blood/scripts/check.sh when it changes blood/ or what the tests there read. One after the other in one job, because
+# main requires the job by its name. The job always runs, and only steps of it are left out. By hand it runs both.
 # It publishes nothing and has a token that can only read. A push to main is rune-release.yml's: it runs one of them,
 # then publishes the Mac app. The iPhone app is ios.yml's.
 #
@@ -69,11 +70,22 @@ jobs:
         working-directory: rust
         run: rustup toolchain install
 
+      # Only when git plainly says that nothing of this differs is the Rust check left out. Of a renamed file both names count. By hand it always runs.
+      # The steps above stay, for the tests of Blood's release scripts build a tool of rust/.
+      - name: What changed for Rust
+        id: rust
+        run: |
+          rust=yes
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git diff --quiet --no-renames HEAD^1 HEAD -- \
+            rust scripts/rune project.yml .github/workflows/rune-release.yml .github/workflows/ios.yml; then rust=no; fi
+          echo "rust=$rust" >> "$GITHUB_OUTPUT"
+
       - name: Check
+        if: steps.rust.outputs.rust != 'no'
         timeout-minutes: 25
         run: rust/scripts/check.sh
 
-      # From here on also when the Rust check failed: a PR hears of both at once, and the job fails all the same.
+      # From here on also when the Rust check failed or was left out: a PR hears of both at once, and the job fails all the same.
       - name: What changed for Blood
         id: change
         if: ${{ !cancelled() }}

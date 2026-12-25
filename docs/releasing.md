@@ -42,7 +42,8 @@ So a docs-only PR labelled `release` is the way to just bump stable to the newes
 
 Everything runs on the self-hosted runner `clawban-build-mac` on Sid's Mac. Nothing uses GitHub-hosted runners.
 
-Before the merge, `.github/workflows/ci.yml` runs `rust/scripts/check.sh` on the PR. When the PR changes `blood/`, or what its tests
+Before the merge, `.github/workflows/ci.yml` runs `rust/scripts/check.sh` when the PR changes `rust/`, `scripts/rune/`, `project.yml`,
+`rune-release.yml` or `ios.yml`. When the PR changes `blood/`, or what its tests
 read beside it, it then runs as much of `blood/scripts/check.sh` as that change needs, in the same job. Blood comes from
 `blood/pack/toolchain.sh`, into a folder that the run removes at its end, with all that was built. Before that it looks whether the disk has room. The job has a token that can only read.
 Tests that aren't run on macOS 27 are in `blood/scripts/not-on-27.txt`, and every run names them.

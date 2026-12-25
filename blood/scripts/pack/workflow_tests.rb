@@ -59,7 +59,8 @@ end
 
 class World
   attr_reader :calls, :envs, :log, :jobs, :left, :notes, :signs, :temp, :builds
-  def initialize(switch: nil, files: ["rust/crates/a.rs"], message: "Change", newest: "Built from `BASE`", labelled: false, event: "push", ref: "refs/heads/main", fails: "", letters: nil, room: [NEEDS], flow: FLOW, from: "")
+  def initialize(switch: nil, files: ["rust/crates/a.rs"], message: "Change", newest: "Built from `BASE`", labelled: false, event: "push", ref: "refs/heads/main", fails: "", letters: nil, room: [NEEDS], flow: FLOW, from: "", moved: {}, shallow: false)
+    @moved, @shallow = moved, shallow
     # In /tmp, for the workflow takes no long path. The folder of a dry run has 13 letters more than this one of all runs.
     Dir.mktmpdir("flow", "/private/tmp") { |at| @temp = letters ? "#{at}/#{"x" * (letters - 14 - at.size)}" : "#{at}/temp"; run(File.realpath(at), switch, files, message, newest, labelled, event, ref, fails, room, flow, from) }
   end
@@ -99,12 +100,16 @@ class World
     SH
     File.write("#{@repo}/rust/rust-toolchain.toml", "[toolchain]\nchannel = \"1.99.0\"\n")
     File.write("#{@repo}/project.yml", "settings:\n  CODE_SIGN_IDENTITY: \"#{NAME}\"\n  DEVELOPMENT_TEAM: #{TEAM}\n")
+    @moved.each_key { |one| FileUtils.mkdir_p("#{@repo}/#{File.dirname(one)}"); File.write("#{@repo}/#{one}", "the same\n" * 9) }
     git("init", "-q", "-b", "main"); git("add", "-A"); git("commit", "-qm", "Base")
     base = git("rev-parse", "HEAD")
     File.write("#{@repo}/blood/pack/switch", switch) if switch
     files.each { |one| FileUtils.mkdir_p("#{@repo}/#{File.dirname(one)}"); File.write("#{@repo}/#{one}", "changed\n") }
+    @moved.each { |one, to| to ? (FileUtils.mkdir_p("#{@repo}/#{File.dirname(to)}"); File.rename("#{@repo}/#{one}", "#{@repo}/#{to}")) : File.delete("#{@repo}/#{one}") }
     git("add", "-A"); git("commit", "-q", "--allow-empty", "-m", message)
     @head = git("rev-parse", "HEAD")
+    # As a checkout without the commit before it.
+    File.write("#{@repo}/.git/shallow", "#{@head}\n") if @shallow
     # Left there by the run before, and what isn't Blood's.
     ["blood/build/pack/programs", "blood/build/sparkle", "rust/target/ci-main", *ONCE].each { |one| FileUtils.mkdir_p("#{@repo}/#{one}"); File.write("#{@repo}/#{one}/old", "") }
     calls = "#{at}/calls"
@@ -259,23 +264,29 @@ case_of("it has 76, too many for a socket: nothing runs", [], jobs: ["dry-run"],
 
 # A pull request, and ci.yml by hand.
 CHECKS = %w[rust-check toolchain blood-check]
+BLOODS = CHECKS.drop(1)
 NEEDS_CI = File.read("#{ROOT}/.github/workflows/ci.yml")[/space\.sh (\d+)/, 1].to_i * 1_048_576
 def pull(what, wants, files: ["blood/mac/main.blood"], room: [NEEDS_CI], **how, &more)
   case_of("pull request: #{what}", wants, flow: CI, event: "pull_request", ref: "refs/pull/5/merge", from: "o/r", files: files, room: room, **how, &more)
 end
-pull("both checks, and Blood's looks at what the PR changes", CHECKS, jobs: ["build-and-test"]) do |w|
+pull("only blood/ changed: no Rust check, and Blood's looks at what the PR changes", BLOODS, jobs: ["build-and-test"]) do |w|
   ok("  it gets the base", w.calls.last == "blood-check --base HEAD^1", w.calls)
   ok("  no step sees a token, and none calls gh", w.envs.all? { |one| one[7] == "" && one[8] == "0" } && w.notes.none? { |one| one.start_with?("gh ") }, w.envs)
 end
+pull("both changed: both checks", CHECKS, files: %w[rust/crates/a.rs blood/mac/main.blood])
 [["rust/crates/a.rs", "README.md"], ["project.yml"]].each { |files| pull("only #{files.join(" and ")} changed: nothing of Blood's", %w[rust-check], files: files) { |w| ok("  and nobody looks at the disk", w.notes.grep(LOOKS).empty?, w.notes) } }
-[".github/workflows/ios.yml", "scripts/ci-ios-plan.sh", "fixtures/t3/a.sql"].each { |one| pull("#{one} changed, which Blood's tests read: both", CHECKS, files: [one]) }
-pull("too little room: nothing is fetched or checked, and the job fails", %w[rust-check], room: [NEEDS_CI - 1], good: false) { |w| ok("  and it says for what", w.log.include?("and this check needs #{NEEDS_CI / 1_048_576} GB"), w.log) }
-pull("the Rust check fails: Blood's runs all the same, and the job fails", CHECKS, fails: "rust-check", good: false)
-pull("Blood can't be fetched: its check doesn't run, and the job fails", CHECKS[0, 2], fails: "toolchain", good: false)
-pull("Blood's check fails: the job does, and nothing is left", CHECKS, fails: "blood-check", good: false)
-pull("what it built can't be removed: Blood's own folder goes all the same, and the job fails", CHECKS, fails: "tracked", good: false, kept: true)
+%w[scripts/rune/a.sh .github/workflows/rune-release.yml .github/workflows/ios.yml].each { |one| pull("#{one} changed, which both are about: both", CHECKS, files: [one]) }
+%w[.github/workflows/ci.yml scripts/ci-ios-plan.sh fixtures/t3/a.sql].each { |one| pull("#{one} changed, which Blood's tests read: no Rust check", BLOODS, files: [one]) }
+pull("only what neither is about, also where it looks like it: neither, and the job is green", [], files: %w[README.md docs/rust/a.md rusty/a.rs docs/project.yml], jobs: ["build-and-test"])
+{ "docs/old.rs" => "moved out of rust/", nil => "deleted in rust/" }.each { |to, what| pull("a file is #{what}: the Rust check", %w[rust-check], files: [], moved: { "rust/crates/old.rs" => to }) }
+pull("what changed can't be told: both", CHECKS, files: ["README.md"], shallow: true)
+pull("too little room: nothing is fetched or checked, and the job fails", [], room: [NEEDS_CI - 1], good: false) { |w| ok("  and it says for what", w.log.include?("and this check needs #{NEEDS_CI / 1_048_576} GB"), w.log) }
+pull("the Rust check fails: Blood's runs all the same, and the job fails", CHECKS, files: %w[rust/crates/a.rs blood/mac/main.blood], fails: "rust-check", good: false)
+pull("Blood can't be fetched: its check doesn't run, and the job fails", BLOODS[0, 1], fails: "toolchain", good: false)
+pull("Blood's check fails: the job does, and nothing is left", BLOODS, fails: "blood-check", good: false)
+pull("what it built can't be removed: Blood's own folder goes all the same, and the job fails", BLOODS, fails: "tracked", good: false, kept: true)
 pull("one from a fork runs nothing", [], jobs: [], from: "somebody/r")
-case_of("ci.yml by hand: both, and all of Blood's steps", CHECKS, flow: CI, event: "workflow_dispatch", room: [NEEDS_CI], jobs: ["build-and-test"]) { |w| ok("  it gets --all", w.calls.last == "blood-check --all", w.calls) }
+case_of("ci.yml by hand: both, and all of Blood's steps", CHECKS, flow: CI, event: "workflow_dispatch", files: ["blood/mac/main.blood"], room: [NEEDS_CI], jobs: ["build-and-test"]) { |w| ok("  it gets --all", w.calls.last == "blood-check --all", w.calls) }
 at_once do
   job = CI["jobs"]["build-and-test"]
   ok("ci.yml has one job, with the name that main requires", CI["jobs"].keys == ["build-and-test"] && !job.key?("name"), CI["jobs"].keys)
