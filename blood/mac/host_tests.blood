@@ -50,21 +50,33 @@ priv fn how_it_goes(text: str, hangs: Option<Waits> = .None) -> Vec<str> needs {
     }
 }
 
-test "the app starts its engine, says why it can't, and has ended it when it quits" {
+test "the app starts its engine, and has ended it when it quits" {
+    provide { std.sys.Host, engine.Codes } { assert how_it_goes(ANSWERS)? == ["up", "7", "over", "nobody", ""] }
+}
+
+test "the app says why its engine can't begin, or that it can't be started" {
     provide { std.sys.Host, engine.Codes } {
-        assert how_it_goes(ANSWERS)? == ["up", "7", "over", "nobody", ""]
         let why = "Your boards are from an older Clawban."
         assert how_it_goes("#!/bin/sh\necho '${std.json.encode<data.Refused>(data.Refused { why: why.clone() })}'\n")? == [why, "nobody", "over", "nobody", ""]
+        assert how_it_goes("")?[0] == "Clawban's engine can't be started. Install Clawban again."
+    }
+}
+
+test "an engine that never ends by itself is ended when its own app quits, and by no other" {
+    provide { std.sys.Host, engine.Codes } {
         let hangs = ANSWERS.replace("/Quit/", "/never/")
         let short = Waits { down_ms: 200, alone_ms: 200 }
         assert how_it_goes(hangs, .Some(short))? == ["up", "7", "over", "nobody", HELD]
-        // What this program has open stays with it.
+    }
+}
+
+test "an engine gets nothing that the app has open" {
+    provide { std.sys.Host, engine.Codes } {
         let mine = std.r#test.TempDir.new_in("/tmp", "open")?
         defer std.r#test.TempDir.close_quiet(move mine)
         let listener = std.sys.Unix.listen(mine.join("socket")?, 1)?
         defer std.sys.Net.close_quiet(move listener)
         assert how_it_goes(LOOKS)?[0] == "/private/"
-        assert how_it_goes("")?[0] == "Clawban's engine can't be started. Install Clawban again."
     }
 }
 
@@ -174,9 +186,15 @@ test "an engine that fails once it is up counts, the third in a row makes the ne
 test "an engine that is killed counts, and the second in a row leaves the next start as usual" { provide { std.sys.Host, engine.Codes } { the_second(KILLED)? } }
 test "an engine that fails counts, and the second in a row leaves the next start as usual" { provide { std.sys.Host, engine.Codes } { the_second("exit 3")? } }
 
-test "an engine that ended as it should, that macOS ended or that said why it can't begin counts for nothing" {
+/// Ends with `end` once it is up, which nobody counts.
+priv fn counts_for_nothing(end: str) needs { std.sys.Host, engine.Codes } fails { std.sys.IoError, std.sys.Nonzero, files.Failed } {
+    provide { files.NoNotes } { assert how_it_counts(end, 2, true)? == ("usual usual usual ", Count { deaths: 2 }) }
+}
+test "an engine that ended as it should counts for nothing" { provide { std.sys.Host, engine.Codes } { counts_for_nothing("exit 0")? } }
+test "an engine that macOS ended counts for nothing" { provide { std.sys.Host, engine.Codes } { counts_for_nothing("kill 15, $$$$; sleep 9")? } }
+
+test "an engine that said why it can't begin counts for nothing" {
     provide { std.sys.Host, engine.Codes, files.NoNotes } {
-        for end in ["exit 0", "kill 15, $$$$; sleep 9"] { assert how_it_counts(end, 2, true)? == ("usual usual usual ", Count { deaths: 2 }) }
         let why = std.json.encode<data.Refused>(data.Refused { why: "The disk is full." })
         assert how_it_counts("print '$why'; exit 1", 2)? == ("usual usual ", Count { deaths: 2 })
     }
