@@ -233,3 +233,24 @@ test "two quick changes end on the last one, which a screen reader has from the 
     assert away(mark, at) < 0.5 && r.seen(ui.key("window").child("page").child("name")) == 1.0
     assert r.reads("three") && !r.reads("two")
 }
+
+test "the focus and a key go to a page that still fades in, and a menu that fades out takes no click" {
+    let (r, under) = (fading(), ui.key("window").child("page").child("under"))
+    r.a.page = "two"
+    r.changed()
+    r.w.input_with(mut r.a, .Focus { id: under }, draw_fading, heard_fading)
+    std.test.assert_eq("has the focus", r.w.focused() == under && r.seen(under) < 0.5, true)
+    r.w.input_with(mut r.a, .Key { key: .Enter }, draw_fading, heard_fading)
+    std.test.assert_eq("Enter", r.a.pressed, 10)
+    r.a.menu = true
+    r.changed()
+    let _ = r.rests()
+    let panel = panel_id(ui.key("window").child("menu"))
+    let at = r.w.rect_of(panel) ?? ui.Rect.zero()
+    r.a.menu = false
+    r.changed()
+    r.frame()
+    std.test.assert_eq("still seen", r.seen(panel) > 0.1, true)
+    r.click(at.x + 20.0, at.y + 14.0)
+    std.test.assert_eq("not the menu's", r.a.pressed % 10, 0)
+}
