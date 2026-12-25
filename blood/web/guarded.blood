@@ -15,11 +15,7 @@ pub layer Names.Live: Names needs { Native, std.sys.Poll, std.sys.Clock } {
         let id = Native.lookup(std.bytes.of_str(host), timeout_ms)
         let got = try heard(id, .None)
         Native.close(id)
-        match got {
-            .Ok(.Some(taken)) => split_nul(taken.bytes),
-            .Ok(.None) => [],
-            .Err(trouble) => fail trouble,
-        }
+        if got? is .Some(taken) { split_nul(taken.bytes) } else { [] }
     }
 }
 
@@ -104,10 +100,7 @@ priv fn read(id: u64, max_bytes: u64) -> outside.Response needs { Native, std.sy
     let watch = Watch.open(id)?
     let got = try parsed(mut watch, max_bytes)
     Watch.close(move watch)
-    match got {
-        .Ok(answer) => answer,
-        .Err(trouble) => fail trouble,
-    }
+    got?
 }
 
 priv fn parsed(mut watch: Watch, max_bytes: u64) -> outside.Response needs { Native, std.sys.Poll, std.sys.Clock } fails { Trouble } {

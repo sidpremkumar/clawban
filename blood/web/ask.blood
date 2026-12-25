@@ -32,10 +32,7 @@ priv fn answer(id: u64) -> outside.Response needs { Native, std.sys.Poll, std.sy
     let watch = Watch.open(id)?
     let got = try gather(mut watch)
     Watch.close(move watch)
-    match got {
-        .Ok(response) => response,
-        .Err(trouble) => fail trouble,
-    }
+    got?
 }
 
 priv fn gather(mut watch: Watch) -> outside.Response needs { Native, std.sys.Poll, std.sys.Clock } fails { Trouble } {
