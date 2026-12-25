@@ -37,6 +37,8 @@ struct Desk {
     at_work: Option<bool> = .None
     /// How it was when it was last seen, whenever that was.
     status: Option<data.AgentStatus> = .None, needs_user: bool = false
+    /// Clawban did something with it, or its chat says something else than what is known.
+    is_called: bool = false
     /// Until when something isn't tried again.
     held: Vec<(Try, base.Moment)> = []
 }
@@ -65,7 +67,7 @@ pub struct Upkeep {
     priv looked_at: Option<base.Moment> = .None
     /// They saw it in the last round too.
     priv in_front: bool = false
-    /// Clawban did something with a coordinator, or its chat says something else than what is known.
+    /// One of them is called, on whichever board.
     priv is_called: bool = false
     /// When T3 was last asked for news. The engine has many events, and most of them are none of T3's.
     priv heard_at: Option<base.Moment> = .None
@@ -145,7 +147,7 @@ pub fn Upkeep.round(mut u: Upkeep, boards: data.Workspace, now: base.Moment) -> 
         for (board, mission, mate) in mates { u.let_go(board, mission, mate, now)? }
     }
     let is_called: bool = std.mem.replace(mut u.is_called, false)
-    if (is_called || asks) && !(is_time && shown.is_some()) { u.look_after_news(all, shown) }
+    if is_called || (asks && !(is_time && shown.is_some())) { u.look_after_news(all, shown, is_time) }
     if asks { u.measure(seen, is_time) }
     u.report(all)
     if keys.is_empty() { return .None }
@@ -214,14 +216,21 @@ fn Upkeep.look(mut u: Upkeep, all: Vec<Worker>, shown: Option<base.Id<base.of.Bo
     }
 }
 
-/// Looks at those of the board on show that there is news of, or only those that ask while the app isn't in front. Whether one is gone
-/// is left to the minute's look, and one that can't be read is tried again.
-priv fn Upkeep.look_after_news(mut u: Upkeep, all: Vec<Worker>, shown: Option<base.Id<base.of.Board>>) needs { outside.Agents } {
-    let new: Vec<Worker> = [one.clone() for one in all if u.shown == .Some(one.board) && one.in_t3() && u.desk(one.key()).new_state && (shown.is_some() || u.desk(one.key()).needs_user)]
+/// Looks at those of the board on show that there is news of, or only those that ask while the app isn't in front. One that is called is
+/// looked at once wherever it is, and how often the others of its board are stays as it is. Whether one is gone is left to the minute's
+/// look, and one that can't be read is tried again. With `has_looked` the board on show had that look just now.
+priv fn Upkeep.look_after_news(mut u: Upkeep, all: Vec<Worker>, shown: Option<base.Id<base.of.Board>>, has_looked: bool) needs { outside.Agents } {
+    let new: Vec<Worker> = [one.clone() for one in all if one.in_t3() && !(has_looked && shown == .Some(one.board)) && u.has_news(one, shown)]
+    u.desks.for_each_mut { _, mut desk => desk.is_called = false }
     if new.is_empty() { return }
     let sights: Vec<outside.Sight> = outside.Agents.look([one.who.thread_id.clone() for one in new]) ?? []
     let there: Vec<u64> = [i for i in 0..std.num.min<u64>(new.len(), sights.len()) if sights[i] is .Seen(_)]
     u.take_in([new[i].clone() for i in there], [sights[i].clone() for i in there])
+}
+
+priv fn Upkeep.has_news(u: Upkeep, one: Worker, shown: Option<base.Id<base.of.Board>>) -> bool {
+    let desk: Desk = u.desk(one.key())
+    desk.new_state && (desk.is_called || (u.shown == .Some(one.board) && (shown.is_some() || desk.needs_user)))
 }
 
 /// Only one in T3 counts as at work or not: nobody in Rex is told anything here.
@@ -389,7 +398,7 @@ priv fn Upkeep.hear_calls(mut u: Upkeep, news: data.News) {
         let .Changed(.LookAtThread(thread)) = event else { continue }
         let key: str = data.thread_key(thread)
         if !u.desks.contains(key) { continue }
-        let _ = u.desks.modify(key, { mut desk => desk.new_state = true })
+        let _ = u.desks.modify(key, { mut desk => desk.new_state = true; desk.is_called = true })
         u.is_called = true
     }
 }
