@@ -326,7 +326,7 @@ fn draw_page_over(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     if w.card.on.is_some() && w.card.screen.card() == w.card.on { v.scope("card-over", { move what: screens.card.In => Msg.Card { what: .Page { what: move what } } }) { mut v => screens.card.draw_over(mut v, "all", w.card.screen, t) } }
     if w.card.sheets.shown().is_some() { v.scope("card-sheet", { move what: screens.card.SheetIn => Msg.Card { what: .Sheet { what: move what } } }) { mut v => screens.card.draw_sheet(mut v, "all", w.card.sheets, t) } }
     let .Some(it) = w.card.deleting else { return }
-    v.stack("card-gone", ui.Box { w: .Fill, h: .Fill, style: v.style(kit.over_all(true)) }) { mut v =>
+    v.stack("card-gone", ui.Box { w: .Fill, h: .Fill, style: v.style(kit.over_all(true, t)) }) { mut v =>
         let f = kit.Foot { go: if it.issue.is_some() { "Delete and Archive" } else { "Delete Card" }, danger: true }
         kit.question(mut v, "Delete this card?", it.words(), f, t, Msg.Card { what: .Delete { yes: false } }, .Card { what: .Delete { yes: true } })
     }
