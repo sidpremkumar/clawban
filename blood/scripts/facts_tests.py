@@ -69,22 +69,25 @@ class Lines(unittest.TestCase):
         for file in "base/ids.blood shell/native/drive.m kit/scripts/a.blood workshop/surface.blood proofs/a/src/app.blood proofs/a/native/mac.m proofs/a/upload.sh".split():
             self.assertFalse(facts.is_test(file), file)
 
-    def counted(self, budget, have, **limits):
-        """What `lines` finds wrong, and what it prints, for a file of product and one of tests with this many lines."""
+    def counted(self, budget, have, files=("a/b.blood", "a/b_tests.blood"), line="x\n", **limits):
+        """What `lines` finds wrong, and what it prints, for files with this many lines: one of product and one of tests, if not said."""
         with tempfile.TemporaryDirectory() as folder:
-            root, said, files = pathlib.Path(folder), io.StringIO(), ["a/b.blood", "a/b_tests.blood"]
+            root, said = pathlib.Path(folder), io.StringIO()
             (root / "scripts").mkdir()
             (root / "scripts/budget.txt").write_text(budget)
-            (root / "a").mkdir()
             for name, lines in zip(files, have):
-                (root / name).write_text("x\n" * lines)
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(line * lines)
             with mock.patch.multiple(facts, ROOT=root, files=lambda: files, **limits), contextlib.redirect_stdout(said):
                 return "".join(facts.lines()), said.getvalue()
 
-    def test_all_steps_together_have_a_limit_of_their_own(self):
-        self.assertEqual(facts.MOST, 102_500)
+    def test_all_steps_together_have_a_limit_of_their_own_and_flow_overhaul_has_only_its_budget(self):
+        self.assertEqual(facts.MOST, 105_500)
         self.assertEqual(self.counted("4 20 5\n  a\n", (10, 5), MOST=10)[0], "")
         self.assertEqual(self.counted("4 20 5\n  a\n", (11, 5), MOST=10)[0], "11 lines of product without proofs/, 1 over the 10 for all steps")
+        self.assertEqual(self.counted("F 20 5\n  a\n", (20, 5), MOST=10)[0], "")
+        self.assertEqual(self.counted("F 20 5\n  a\n", (21, 6), MOST=10)[0], "step F has 21 lines of product, 1 over its budgetstep F has 6 lines of tests, 1 over its budget")
+        self.assertIn("step F: product 0 of 20, 0 characters, tests 0 of 5\n", self.counted("4 20 5\n  a\nF 20 5\n  z\n", (1, 1))[1])
 
     def test_more_than_the_limit_of_all_steps_is_accepted_up_to_a_number(self):
         row = "4 20 5\n  a\naccepted all 12 0 the captain said so\n"
@@ -95,15 +98,12 @@ class Lines(unittest.TestCase):
         self.assertIn("within their limit again", self.counted(row, (10, 5), MOST=10)[0])
 
     def test_the_characters_of_product_are_printed_beside_its_lines_and_have_no_limit(self):
-        def text(path):
-            return "5 9 9\n  a\n6 9 9\n  proofs\n" if path.name == "budget.txt" else "é" * 900 + "\n\n"
-
-        files, said = ["a/b.blood", "a/c.m", "a/b_tests.blood", "proofs/d/e.blood"], io.StringIO()
-        with mock.patch.object(pathlib.Path, "read_text", text), mock.patch.object(facts, "files", lambda: files), contextlib.redirect_stdout(said):
-            self.assertEqual(facts.lines(), [])
-        self.assertIn("step 5: product 4 of 9, 1,804 characters, tests 2 of 9\n", said.getvalue())
-        self.assertIn("step 6: product 2 of 9, 902 characters, tests 0 of 9\n", said.getvalue())
-        self.assertIn("without proofs/, which step 12 removes: product 4, 1,804 characters, tests 2\n", said.getvalue())
+        files = ("a/b.blood", "a/c.m", "a/b_tests.blood", "proofs/d/e.blood")
+        found, said = self.counted("5 9 9\n  a\n6 9 9\n  proofs\n", (2, 2, 2, 2), files, "é" * 900 + "\n")
+        self.assertEqual(found, "")
+        self.assertIn("step 5: product 4 of 9, 3,604 characters, tests 2 of 9\n", said)
+        self.assertIn("step 6: product 2 of 9, 1,802 characters, tests 0 of 9\n", said)
+        self.assertIn("without proofs/, which step 12 removes: product 4, 3,604 characters, tests 2\n", said)
 
     def test_a_step_has_each_path_once_on_a_line_of_its_own_in_order(self):
         for budget, fails in (
