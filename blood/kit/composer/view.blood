@@ -7,8 +7,8 @@ priv const HIGH: f32 = 140.0
 /// Room round a code block's own box. AppKit's view is this much wider than the text on both sides.
 pub const BLOCK_ROOM: f32 = 6.0
 
-/// Added to a box's slot, it is the slot that takes what is dropped beside the box (`ZONE` in shell/native/composer.m). Whoever draws
-/// a chat puts it over the messages. It is under `MOVING_SLOTS`, or it would be filled with a spinner.
+/// Added to a box's slot, it is the slot that takes what is dropped beside the box (`DROP_SLOTS` in shell/native/shell.h). It is under
+/// `MOVING_SLOTS`, or it would be filled with a spinner.
 pub const DROPS: u32 = 0x4000_0000
 
 /// What the button in the corner does.
@@ -75,6 +75,17 @@ pub fn Draft.draw_plain<Msg>(d: Draft, key: str, slot: u32, lines: u32, t: kit.T
         v.surface("text", slot, .Fill, .Fixed { pt: std.num.max(d.text_height(t), least) })
         v.on_input { move e => if e.kind is .Focus { .Send(focus) } else { .Pass } }
         v.decorative()
+    }
+}
+
+/// Over a chat or a sheet while files are held over it.
+pub fn draw_dropping<Msg>(t: kit.Theme, mut v: ui.View<Msg>) {
+    let look = ui.Style { bg: .Some(t.color(.SelectionFill)), border: .Some(t.color(.FocusRing)), border_w: 2.0, radius: kit.RADIUS_MD }
+    v.col("dropping", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(6.0) }) { mut v =>
+        v.row("over", ui.Box { w: .Fill, h: .Fill, gap: kit.SPACE_SM, align: .Center, justify: .Center, style: v.style(look) }) { mut v =>
+            kit.symbol(mut v, "icon", "paperclip", t.icon(.Body), t.color(.Text))
+            v.text("says", "Drop files to attach", t.strong(mut v, .Body, .Text))
+        }
     }
 }
 

@@ -3,6 +3,9 @@
 #import "shell.h"
 
 // Cuts its view off where the slot's surroundings do, such as a scrolling list's edge.
+@interface NSView (ShellDrag)
+- (NSView *)_hitTest:(NSPoint *)point dragTypes:(NSSet *)types;
+@end
 @interface ShellSlot : NSView
 @property uint32_t slot;
 // Where its view goes in it.
@@ -21,6 +24,10 @@
     bool blood = self.under || NSPointInRect([self convertPoint:point fromView:self.superview], self.cut);
     NSView *hit = blood ? nil : [super hitTest:point];
     return hit == self || [hit isKindOfClass:ShellMoving.class] ? nil : hit;
+}
+- (NSView *)_hitTest:(NSPoint *)point dragTypes:(NSSet *)types {
+    if (!point || self.hidden || self.under || NSPointInRect([self convertPoint:*point fromView:self.superview], self.cut)) return nil;
+    return [super _hitTest:point dragTypes:types];
 }
 - (void)setCut:(NSRect)cut {
     _cut = cut;
@@ -52,6 +59,16 @@ bool shell_slot_covered(NSView *view) {
     NSPoint at = [self convertPoint:point fromView:self.superview];
     for (NSView *view in self.subviews.reverseObjectEnumerator) {
         NSView *hit = [view hitTest:at];
+        if (hit) return hit;
+    }
+    return nil;
+}
+- (NSView *)_hitTest:(NSPoint *)point dragTypes:(NSSet *)types {
+    if (!point || self.hidden) return nil;
+    NSPoint at = [self convertPoint:*point fromView:self.superview];
+    for (NSView *view in self.subviews.reverseObjectEnumerator) {
+        NSPoint p = at;
+        NSView *hit = [view _hitTest:&p dragTypes:types];
         if (hit) return hit;
     }
     return nil;

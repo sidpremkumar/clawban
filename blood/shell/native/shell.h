@@ -78,8 +78,8 @@ bool shell_slot_typed(NSWindow *window);
 // Gives the keyboard to Blood's own view (composer.m).
 bool shell_keys_to_blood(NSWindow *window);
 
-// Slots from here on are for what moves (kit/moving.blood), which slots.m fills by itself with one of these (moving.m).
-enum : uint32_t { MOVING_SLOTS = 0x80000000 };
+// Slots from DROP_SLOTS are a composer's drop zone; from MOVING_SLOTS are for what moves (kit/moving.blood), which slots.m fills by itself (moving.m).
+enum : uint32_t { DROP_SLOTS = 0x40000000, MOVING_SLOTS = 0x80000000 };
 @interface ShellMoving : NSView
 - (instancetype)initWithSlot:(uint32_t)slot;
 // How far it draws past its slot's edge.
