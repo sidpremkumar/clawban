@@ -220,7 +220,7 @@ static NSURL *drop_folder(void) {
         return;
     }
     NSOperationQueue *queue = [NSOperationQueue new];
-    for (NSFilePromiseReceiver *one in all) [one receivePromisedFilesAtDestination:folder options:@{} operationQueue:queue reader:^(NSURL *file, NSError *error) {
+    void (^came)(NSURL *, NSError *, NSUInteger) = ^(NSURL *file, NSError *error, NSUInteger count) {
         // Only what lies in the folder counts, whatever the app says, and no link or folder.
         NSString *name = file.lastPathComponent;
         NSURL *at = error || !name.length || [name hasPrefix:@"."] || [name containsString:@"/"] ? nil : [folder URLByAppendingPathComponent:name isDirectory:NO];
@@ -236,9 +236,15 @@ static NSURL *drop_folder(void) {
             if (there) [written addObject:at];
             NSUInteger wanted = 0;
             for (NSFilePromiseReceiver *r in all) wanted += MAX(r.fileNames.count, 1u);
-            if (++answers >= wanted) end();
+            answers += count;
+            if (answers >= wanted) end();
         });
-    }];
+    };
+    for (NSFilePromiseReceiver *one in all) {
+        // macOS raises when it won't ask the other app. Then none of these files come, and the user hears of it as of any that didn't.
+        @try { [one receivePromisedFilesAtDestination:folder options:@{} operationQueue:queue reader:^(NSURL *file, NSError *error) { came(file, error, 1); }]; }
+        @catch (NSException *why) { NSLog(@"macOS refuses a promised file: %@", why.name), came(nil, nil, MAX(one.fileNames.count, 1u)); }
+    }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)PATIENCE), dispatch_get_main_queue(), end);
 }
 

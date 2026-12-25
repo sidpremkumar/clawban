@@ -3,7 +3,9 @@
 // It has the real composer.m and app.m. The loop and Blood's answers are played here, in the order of `Loop.turn`: the orders,
 // then every event that the queue gives, then what the boxes heard. A plain key goes in by insertText:, as in drive.m.
 #import "../../shell/native/shell.h"
+#include <execinfo.h>
 #import <objc/runtime.h>
+#include <signal.h>
 
 enum { TEXT = 1, RETURN, STEER, LINE, PASTE, UP, DOWN, TAB, ESCAPE, FOCUS, BLUR, COMING, PICTURE, SUBMIT, FILES, PROMISED, OVER, AWAY };
 void shell_start(void), shell_watch(uint64_t), shell_lights(uint64_t, float, float), shell_listen(void);
@@ -46,6 +48,40 @@ static void check(const char *name, NSString *have, NSString *want) {
     bool ok = [have isEqual:want];
     g_failed += !ok;
     printf("%s %s%s\n", ok ? "ok  " : "FAIL", name, ok ? "" : [NSString stringWithFormat:@": %@, wanted %@", have.debugDescription, want.debugDescription].UTF8String);
+}
+
+// `text` without the paths of the Mac this runs on.
+static NSString *without_paths(NSString *text) {
+    return [text stringByReplacingOccurrencesOfString:@"(file:)?/[^\\s'\",)]+" withString:@"(a path)" options:NSRegularExpressionSearch range:NSMakeRange(0, text.length)] ?: @"nothing";
+}
+
+// Where the program is, by the names of libraries and functions.
+static void say_where(void) {
+    void *at[40];
+    int count = backtrace(at, 40);
+    char **names = backtrace_symbols(at, count);
+    for (int i = 1; names && i < count; i++) {
+        char library[64], function[160];
+        if (sscanf(names[i], "%*d %63s %*s %159[^\n]", library, function) == 2) printf("       %s: %s\n", library, function);
+    }
+    fflush(stdout);
+}
+static void uncaught(NSException *why) { printf("FAIL nobody caught %s: %s\n", why.name.UTF8String, without_paths(why.reason).UTF8String), say_where(), _exit(1); }
+static void aborted(int signal) { printf("FAIL it ends with signal %d, in\n", signal), say_where(), _exit(1); }
+
+// macOS's own call for a promised file, which may refuse here, where nobody drags. The app catches that, so this says it, and why.
+static void hear_refusals(void) {
+    SEL name = @selector(receivePromisedFilesAtDestination:options:operationQueue:reader:);
+    Method method = class_getInstanceMethod(NSFilePromiseReceiver.class, name);
+    typedef void (*Receive)(id, SEL, NSURL *, NSDictionary *, NSOperationQueue *, id);
+    Receive receive = (Receive)method_getImplementation(method);
+    method_setImplementation(method, imp_implementationWithBlock(^(id it, NSURL *folder, NSDictionary *options, NSOperationQueue *queue, id reader) {
+        @try { receive(it, name, folder, options, queue, reader); }
+        @catch (NSException *why) {
+            printf("SAID macOS refuses a promised file: %s: %s\n", why.name.UTF8String, without_paths(why.reason).UTF8String), say_where();
+            @throw;
+        }
+    }));
 }
 
 // What AppKit says of something that is dragged over the box, from the private pasteboard. The box asks for nothing else.
@@ -156,7 +192,12 @@ static CGFloat ink(void) { return [[g_box.textStorage attribute:NSForegroundColo
 
 int main(void) {
     @autoreleasepool {
+        // Else the lines before an end that nobody expected come in another order than what macOS says of it.
+        setvbuf(stdout, NULL, _IOLBF, 0);
+        signal(SIGABRT, aborted), hear_refusals();
         shell_start();
+        // The app sets its own as it starts.
+        NSSetUncaughtExceptionHandler(uncaught);
         NSApp.activationPolicy = NSApplicationActivationPolicyProhibited;
         g_board = [NSPasteboard pasteboardWithUniqueName];
         method_setImplementation(class_getClassMethod(NSPasteboard.class, @selector(generalPasteboard)), imp_implementationWithBlock(^(id c) { (void)c; return g_board; }));

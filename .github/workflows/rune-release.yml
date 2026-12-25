@@ -35,7 +35,7 @@ jobs:
       && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: [self-hosted, clawban-build-mac]
     # More than Blood's steps may take together, so that the last one still removes their folder.
-    timeout-minutes: 165
+    timeout-minutes: 170
     permissions:
       contents: read
       # ci-promote-plan.sh looks for merged PRs labelled "release".
@@ -57,10 +57,15 @@ jobs:
         timeout-minutes: 5
         run: blood/scripts/pack/clear.sh blood/build || true
 
-      # For now, and out again with the PR that lets CI check blood/: what was built for a branch that is merged.
+      # For now: what was built for a branch that is merged, and for runs of ci.yml by hand. A later PR takes both steps out, once every
+      # checkout is rid of them.
       - name: Clear the Rust build of a merged branch, once
         timeout-minutes: 5
         run: blood/scripts/pack/clear.sh rust/target/ci-feat-blood-port || true
+
+      - name: Clear the Rust build of runs by hand, once
+        timeout-minutes: 5
+        run: blood/scripts/pack/clear.sh rust/target/ci-clawban-blood-ci-checks || true
 
       - name: Which app
         id: app

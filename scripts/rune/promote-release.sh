@@ -45,6 +45,10 @@ if [ "$(gh api "repos/$REPO/releases?per_page=30" --jq "[$BUILDS[0].assets[].nam
   die "$TAG, the newest build, has no stable.json, so it is a Swift build, which is no longer promoted (rust/docs/releasing-rune.md)"
 fi
 BETA_BODY=$(gh release view "$TAG" --repo "$REPO" --json body --jq .body)
+# The feed of a build of the app in blood/ is signed as a whole, notes included, so blood/pack/promote.sh releases those.
+if tr -d '\r' <<<"$BETA_BODY" | grep -x 'App: blood' >/dev/null; then
+  die "$TAG, the newest build, is one of the app in blood/, which this script doesn't release (docs/releasing.md)"
+fi
 BUILT=$(built_from <<<"$BETA_BODY")
 [ -n "$BUILT" ] || die "$TAG's notes don't say which commit it was built from"
 git cat-file -e "$BUILT^{commit}" 2>/dev/null || die "commit $BUILT isn't here (git fetch, or a full clone)"

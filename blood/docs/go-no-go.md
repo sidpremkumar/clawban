@@ -239,7 +239,8 @@ build for Intel was not tried.
 
 ## Proposal: CI for Blood
 
-> **A proposal only. The user and Sid must agree to it first.** Nothing in `.github/` or on the build Mac has been changed.
+> **The user and Sid must agree to it first.** `.github/workflows/ci.yml` has it in a simpler form: a PR that changes `blood/` runs both checks, in the
+> job `build-and-test`, with a Blood that the run fetches for itself and removes. The rest of this section is the proposal as it was.
 
 **Today** every PR runs the whole Rust check on Sid's Mac, also one that touches only `blood/`:
 [#376](https://github.com/sidpremkumar/clawban/pull/376/checks) took 5 min 54 s for it, and nothing in CI checks Blood.
