@@ -65,11 +65,11 @@ The last two columns are filled in as each step closes.
 | [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 7,814 | 5,293 | | |
 | [6 Data, rules and engine](#6-data-rules-and-engine) | 28,768 | 32,870 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,237 | 5,540 | | |
-| [8 Other Mac screens](#8-other-mac-screens) | 30,939 | 25,716 | | |
+| [8 Other Mac screens](#8-other-mac-screens) | 30,939 | 25,723 | | |
 | [9 iPhone](#9-iphone) | 4,716 | 2,706 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 2,037 | 2,391 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 0 | 0 | | |
-| **Total** | **104,092** | **97,131** | | |
+| **Total** | **104,092** | **97,138** | | |
 
 Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
 and 40,000 stands. Another 250 came from step 8's tests: 125 for measuring only when nobody is at the Mac, and 125 for memory
@@ -245,7 +245,7 @@ The MCP server, its 55 tools, the bridge and the Rex hook, compared with Rust ca
 
 ### 8 Other Mac screens
 
-*Budget: 30,939 lines, 25,716 of tests.*
+*Budget: 30,939 lines, 25,723 of tests.*
 
 Captain, missions, card, PR review, settings, canvases, bridge, inbox, search, import, tour.
 
