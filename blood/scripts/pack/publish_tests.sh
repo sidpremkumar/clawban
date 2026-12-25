@@ -29,6 +29,8 @@ new_key "$B/key"; new_key "$B/other"
 public="$(blood/pack/ed25519.sh public "$B/key")" || exit 1
 # The same key in Sparkle's older form: what Ed25519 makes of the 32 bytes, and the public half.
 { base64 -d <"$B/key" | shasum -a 512 | perl -ne '@b = unpack "C*", pack "H128", $_; $b[0] &= 248; $b[31] = $b[31] & 127 | 64; print pack "C*", @b'; base64 -d <<<"$public"; } | base64 >"$B/older-form"
+TEXT="- Cards <move> & stay"$'\n'"- Faster"
+printf 'After v0.1.0\n%s\n' "$TEXT" >"$R/blood/pack/release.txt"
 cat >"$R/project.yml" <<END
     SUFeedURL: https://example.invalid/stable.xml
     ClawbanBetaFeedURL: https://example.invalid/beta.xml
@@ -89,10 +91,12 @@ writes() { grep -E '^release (create|upload|edit) ' "$W/calls" 2>/dev/null | cut
 clean() {
     ! grep -qiE "Muster|ZYXWV98765|$SHA1" "$W/said" && ! grep -qF -e "$(cat "$W/key")" -e "$(cat "$W/other")" "$W/said" "$W/calls" && [ -z "$(find "$W/tmp" -mindepth 1 -maxdepth 1 -not -name 'xcrun*')" ] && [ -z "$(find "$W" -name '*.app' -not -path '*/sparkle/*')" ]
 }
-# fine WHAT COMMAND..: all of it is so. stops WORDS COMMAND..: it ends with them, and nothing was uploaded.
+# state: every release with its files, the branches and tags here and at the origin, and what changed in the repo.
+state() { (cd "$W" && find gh -type f -exec shasum {} + | sort; git -C origin for-each-ref; git -C repo for-each-ref; git -C repo status --porcelain); }
+# fine WHAT COMMAND..: all of it is so. stops WORDS COMMAND..: it ends with them, nothing was uploaded, and all is as before.
 says() { if "${@:2}"; then ok "$1"; else no "$1"; sed 's/^/        /' "$W/said"; writes; fi; }
 fine() { "$@" && clean; }
-stops() { local words="$1"; shift; if in_world "$@"; then return 1; fi; grep -q -- "$words" "$W/said" && [ -z "$(writes)" ] && clean; }
+stops() { local words="$1" was; was="$(state)"; shift; if in_world "$@"; then return 1; fi; grep -q -- "$words" "$W/said" && [ -z "$(writes)" ] && [ "$(state)" = "$was" ] && clean; }
 at() { git -C "$W/repo" "$@" >/dev/null 2>&1; }
 n=0
 # case_of WHAT COMMAND..: in a copy of the world $B, four at a time. What they say comes in this order.
@@ -109,6 +113,8 @@ beta() {
         [ "$(ls "$W/gh/beta-feed" | paste -sd ' ' -)" = "about.json appcast.xml" ] && cmp "$W/gh/v0.1.2/appcast.xml" "$W/gh/beta-feed/appcast.xml" && signed_by_app "$W/gh/beta-feed/appcast.xml" &&
         jq -r .body "$W/gh/v0.1.2/about.json" | grep -qx "App: blood" && jq -r .body "$W/gh/v0.1.2/about.json" | grep -q "Built from \`$(git -C "$W/repo" rev-parse HEAD)\`" && [ "$(jq .prerelease "$W/gh/v0.1.2/about.json")" = true ]
 }
+# text LINES: what the next release says of itself, on main.
+text() { printf '%s\n' "$@" >"$W/repo/blood/pack/release.txt" && at add -A && at commit -qm Text && at push -q origin main; }
 # The same world with a release and a beta in it, made once. The beta before it is of the time when older copies got files of their own, as is what they read on the beta track.
 P="$T/published" && cp -Rc "$B" "$P" && mkdir "$P/tmp" "$P/gh/v0.1.0" "$P/gh/v0.1.1" "$P/gh/beta-feed" &&
     jq -n --arg b "App: blood"$'\r\n'"Built from \`$(git -C "$R" rev-parse HEAD^)\`." '{tag_name: "v0.1.0", body: $b, prerelease: false, draft: false, n: -1}' >"$P/gh/v0.1.0/about.json" && echo '{"tag_name":"v0.1.1","body":"It\r\nApp: blood\r\n","prerelease":true,"draft":false,"n":0}' >"$P/gh/v0.1.1/about.json" &&
@@ -168,28 +174,32 @@ case_of "a dry run for another team: nothing" other_team
 B="$P"
 released() {
     at tag v0.1.2 && at push -q origin v0.1.2 && at commit -q --allow-empty -m Later && at push -q origin main && in_world promote.sh && [ "$(writes | paste -sd ';' -)" = "release upload v0.1.2;release edit v0.1.2" ] && signed_by_app "$W/gh/v0.1.2/appcast.xml" &&
-        grep -qF "<li>Boards &lt;open&gt; &amp; close at once</li>" "$W/gh/v0.1.2/appcast.xml" && [ "$(jq .prerelease "$W/gh/v0.1.2/about.json")" = false ] && jq -r .body "$W/gh/v0.1.2/about.json" | grep -q "Promoted at \`$(git -C "$W/repo" rev-parse HEAD)\`" &&
+        [ "$(jq .prerelease "$W/gh/v0.1.2/about.json")" = false ] && jq -r .body "$W/gh/v0.1.2/about.json" | grep -q "Promoted at \`$(git -C "$W/repo" rev-parse HEAD)\`" &&
         jq -r .body "$W/gh/v0.1.2/about.json" | grep -qx "App: blood" && cmp "$W/older" "$W/gh/v0.1.2/stable.json" && : >"$W/calls" && in_world promote.sh && grep -q "released already" "$W/said" && [ -z "$(writes)" ]
 }
 case_of "a release: the feed first, signed again with the new notes, then the release; a second time does nothing" fine released
 half() { ! FAIL=gh-release-edit in_world promote.sh && [ "$(jq .prerelease "$W/gh/v0.1.2/about.json")" = true ] && in_world promote.sh && signed_by_app "$W/gh/v0.1.2/appcast.xml" && [ "$(jq .prerelease "$W/gh/v0.1.2/about.json")" = false ]; }
 case_of "one that ended between the uploads is done by the next run" fine half
-# The release before it is one of the older app, and after it comes one more. notes_are TAG LINES: the page and the feed have exactly these.
-older() { jq '.body |= sub("App: blood\r\n"; "")' "$W/gh/v0.1.0/about.json" >"$W/about" && mv "$W/about" "$W/gh/v0.1.0/about.json"; }
+# notes_are TAG LINES: the page and the feed have exactly these.
 notes_are() {
     [ "$(jq -r .body "$W/gh/$1/about.json" | sed '/^$/,$d')" = "$2" ] && cmp "$W/older" "$W/gh/$1/stable.json" && signed_by_app "$W/gh/$1/appcast.xml" &&
         [ "$(sed -n 's|^<li>\(.*\)</li>$|- \1|p' "$W/gh/$1/appcast.xml")" = "$(sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' <<<"$2")" ]
 }
-first_release() {
-    older && in_world promote.sh && notes_are v0.1.2 "$(cat "$root/blood/pack/first-release.txt")" && at tag v0.1.2 && at push -q origin v0.1.2 && at commit -q --allow-empty -m "Cards <move> & stay" && at push -q origin main &&
-        in_world publish.sh && in_world promote.sh && notes_are v0.1.3 "- Cards <move> & stay" && [ "$(jq .prerelease "$W/gh/v0.1.3/about.json")" = false ]
-}
-case_of "the first release has its own text in place of its commits, and the next one lists its commits" fine first_release
-no_text() { older && "$@" "$W/repo/blood/pack/first-release.txt" && at commit -qam Text && at push -q origin main && stops "first-release.txt is missing or empty" promote.sh; }
-case_of "the text of the first release is missing: no release" no_text rm
-case_of "  it is empty: no release" no_text cp /dev/null
-blank() { printf ' \n\n' >"$1"; }
-case_of "  it has only blanks: no release" no_text blank
+by_hand() { in_world promote.sh && notes_are v0.1.2 "$TEXT"; }
+case_of "a release has its text by hand as its notes, and none of its commits" fine by_hand
+# After that release comes another beta, and the text is still the one from before.
+used() { by_hand && at tag v0.1.2 && at push -q origin v0.1.2 && at commit -q --allow-empty -m Later && at push -q origin main && in_world publish.sh && : >"$W/calls" && stops 'begins with "After v0.1.0" and not with "After v0.1.2"' promote.sh; }
+case_of "a text left over from the release before: no release" used
+renewed() { used && text "After v0.1.2" "" "- Lists <open> & close" "- Quicker" && in_world promote.sh && notes_are v0.1.3 "- Lists <open> & close"$'\n'"- Quicker" && [ "$(jq .prerelease "$W/gh/v0.1.3/about.json")" = false ]; }
+case_of "  with a new one: a release" fine renewed
+none() { at rm -q blood/pack/release.txt && at commit -qm Text && at push -q origin main && stops 'has no text for this release: write "After v0.1.0"' promote.sh; }
+case_of "no text: no release" none
+# wrong WORDS LINES: with that text it ends with these words.
+wrong() { text "${@:2}" && stops "$1" promote.sh; }
+case_of "  an empty one: no release" wrong "has no text for this release" ""
+case_of "  only blanks below its first line: no release" wrong "has no text for this release" "After v0.1.0" "  " ""
+case_of "  one that doesn't say what it is for: no release" wrong "isn't for this release" "- Cards" "- Lists"
+case_of "  a line that is no point of a list: no release" wrong "has to begin with" "After v0.1.0" "- Cards" "Lists"
 silent() { FAIL="gh-api-repos/sidpremkumar/clawban/releases/latest" stops "what the latest release is" promote.sh; }
 case_of "GitHub doesn't say what the latest release is: no release" silent
 stays() { "${@:2}" && stops "$1" promote.sh; }
@@ -207,7 +217,7 @@ case_of "what older copies read: a build that has one keeps it" fine goes_along 
 several() { cp -R "$W/gh/v0.1.1" "$W/gh/v0.1.0" && echo '{"channel":"stable", "sequence": 0}' >"$W/gh/v0.1.0/stable.json" && jq '.n = -1 | .prerelease = false | .tag_name = "v0.1.0"' "$W/gh/v0.1.1/about.json" >"$W/gh/v0.1.0/about.json"; }
 case_of "  of several the newest goes along" fine goes_along several
 from_release_on() {
-    goes_along true && at commit -q --allow-empty -m Later && at push -q origin main && in_world publish.sh && [ ! -e "$W/gh/v0.1.3/stable.json" ] && rm "$W/gh/v0.1.1/stable.json" && in_world promote.sh && cmp "$W/older" "$W/gh/v0.1.3/stable.json"
+    goes_along true && at commit -q --allow-empty -m Later && at push -q origin main && in_world publish.sh && [ ! -e "$W/gh/v0.1.3/stable.json" ] && rm "$W/gh/v0.1.1/stable.json" && text "After v0.1.2" "- Quicker" && in_world promote.sh && cmp "$W/older" "$W/gh/v0.1.3/stable.json"
 }
 case_of "  the release after it takes it from that one" fine from_release_on
 nowhere() { rm "$W/gh/v0.1.1/stable.json"; }
