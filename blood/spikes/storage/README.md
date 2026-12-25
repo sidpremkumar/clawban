@@ -13,6 +13,8 @@ export PATH="$HOME/.blood/bin:$PATH"   # blood --version: 0.0.19
 ./check.sh
 ```
 
+`rust-check/`, the program with the older app's own store that it compares with, went with `rust/`: it is in git's history, and without it this doesn't run.
+
 This one command builds both programs, then does the round trip and everything in steps 5, 6, 7 and 10 of the brief: 60
 checks. It works in a fresh temporary folder with made-up boards and leaves that folder there to look at. After the builds
 it takes about 15 seconds.

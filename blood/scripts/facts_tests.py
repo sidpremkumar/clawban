@@ -17,7 +17,7 @@ from unittest import mock
 sys.dont_write_bytecode = True
 import facts  # noqa: E402
 
-MENTIONS = "bash -c sleep 2; : rust/scripts/check.sh blood/scripts/measure/measure.sh"
+MENTIONS = "bash -c sleep 2; : blood/scripts/check.sh blood/scripts/measure/measure.sh"
 
 
 def unread_in(text, root):
@@ -32,8 +32,6 @@ class Beside(unittest.TestCase):
 
     def test_who_is_running(self):
         for command, folder, want in (
-            ("/bin/bash scripts/check.sh", "rust", {"the Rust check"}),
-            ("/bin/bash rust/scripts/check.sh", "", {"the Rust check"}),
             ("/bin/bash scripts/check.sh", "blood", {"a Blood check"}),
             ("/bin/bash /made/up/blood/scripts/check.sh --alone", "", {"a Blood check"}),
             ("/bin/bash ./measure.sh --rounds 1", "", {"a measurement"}),
@@ -48,23 +46,21 @@ class Beside(unittest.TestCase):
             ("blood test mac --ubsan", "", {"a sanitizer run"}),
             ("blood --db build/db/test test asan", "", set()),
             ("vim blood test --asan", "", set()),
-            (MENTIONS, "rust", set()),
-            ("vim rust/scripts/check.sh", "rust", set()),
+            (MENTIONS, "blood", set()),
+            ("vim blood/scripts/check.sh", "blood", set()),
             ("/bin/bash scripts/check.sh", "another", set()),
+            ("/bin/bash another/scripts/check.sh", "blood", set()),
         ):
             with self.subTest(command=command, folder=folder):
                 self.assertEqual(self.found(command, folder), want)
 
     def test_the_caller_and_its_parents_do_not_count(self):
-        self.assertEqual(self.found("/bin/bash rust/scripts/check.sh", me=41), set())
+        self.assertEqual(self.found("/bin/bash blood/scripts/check.sh", me=41), set())
 
-    def test_a_check_may_run_beside_the_rust_check_but_nothing_beside_a_measurement(self):
-        self.assertNotIn("the Rust check", facts.KEEPS_OUT["check"])
-        self.assertNotIn("the Rust check", facts.KEEPS_OUT["window"])
-        self.assertIn("the Rust check", facts.KEEPS_OUT["timed"])
+    def test_nothing_runs_beside_a_measurement_and_it_beside_nothing(self):
         self.assertEqual([work for work, jobs in facts.KEEPS_OUT.items() if "a sanitizer run" in jobs], ["play", "measurement"])
         self.assertTrue(all("a measurement" in jobs for jobs in facts.KEEPS_OUT.values()))
-        self.assertLessEqual({"the Rust check", "a Blood check"}, set(facts.KEEPS_OUT["measurement"]))
+        self.assertIn("a Blood check", facts.KEEPS_OUT["measurement"])
 
 
 class Lines(unittest.TestCase):
@@ -184,9 +180,11 @@ class Chosen(unittest.TestCase):
             (["scripts/engine/check.sh"], self.ALWAYS | native | {"engine", "mcp"}, ["engine.rounds"], ["engine.rounds"]),
             (["scripts/mcp/check.sh"], self.ALWAYS | {"mcp"}, [], None),
             (["pack/check.sh"], self.ALWAYS | {"pack", "publishing"}, [], None),
+            (["scripts/facts.py"], self.ALWAYS | {"hands", "publishing"}, [], None),
+            *(([one], self.ALWAYS | {"publishing"}, [], None) for one in ("scripts/check.sh", "proofs/signtrial/trial.sh")),
             (["../.github/workflows/ci.yml"], {"publishing"}, [], None),
             (["../scripts/ci-release-plan.sh"], {"publishing"}, [], None),
-            (["../fixtures/t3/a.sql"], set(), [], ["t3"]),
+            (["b/sample.sql"], self.ALWAYS | {"build", "mcp"}, [], ["b", "mac", "mcp.server"]),
             (["scripts/not-on-27.txt"], self.ALWAYS | {"box"}, [], []),
             (["package.lock"], self.ALWAYS, [], []),
             (["somewhere/new.json", "docs/a.md"], self.ALWAYS, [], []),
@@ -238,7 +236,7 @@ class Chosen(unittest.TestCase):
             version("1")
             for name in ("moved", "gone", "same", "edited"):
                 put(name, f"{name} has some words of its own\n")
-            for name in (".github/workflows", "scripts", "fixtures/t3", "rust"):
+            for name in (".github/workflows", "scripts", "docs/deep", "another"):
                 (root.parent / name).mkdir(parents=True)
                 put(f"../{name}/it", "a")
             git("init", "-q", "-b", "main", "..")
@@ -261,15 +259,15 @@ class Chosen(unittest.TestCase):
                     facts.concerns("--base", base)
                 git("stash", "-qu")
                 facts.concerns("--base", "ours")
-                put("../rust/it", "b")
+                put("../another/it", "b")
                 facts.concerns("--base", "ours")
-                git("checkout", "-q", "../rust/it")
+                git("checkout", "-q", "../another/it")
                 git("stash", "pop", "-q")
             self.assertEqual(said.getvalue().split(), ["yes", "yes", "yes", "no", "no"])
-            for name in (".github/workflows", "scripts", "fixtures/t3", "rust"):
+            for name in (".github/workflows", "scripts", "docs/deep", "another"):
                 put(f"../{name}/it", "b")
             with mock.patch.object(facts, "ROOT", root):
-                self.assertEqual(facts.changed("main"), ["../.github/workflows/it", "../fixtures/t3/it", "../scripts/it", "edited", "gone", "here", "moved", "new"])
+                self.assertEqual(facts.changed("main"), ["../.github/workflows/it", "../scripts/it", "edited", "gone", "here", "moved", "new"])
                 self.assertIsNone(facts.changed("nowhere"))
                 version("2")
                 self.assertIsNone(facts.changed("main"))
@@ -294,9 +292,9 @@ class Chosen(unittest.TestCase):
     def test_a_path_is_seen_wherever_it_stands(self):
         with tempfile.TemporaryDirectory() as at:
             root = pathlib.Path(at) / "blood"
-            for one in ("docs/a.md", "pack/info.sh", "scripts/drive/cases/one.txt", "PLAN.md", "base/own.txt", "../fixtures/t3/a.sql"):
+            for one in ("docs/a.md", "pack/info.sh", "scripts/drive/cases/one.txt", "PLAN.md", "base/own.txt", "../docs/deep/a.sql"):
                 (root / one).parent.mkdir(parents=True, exist_ok=True); (root / one).write_text("")
-            for text, sees in {'Fs.read_text("docs/a.md")?': {"docs/a.md"}, 'let it = "pack/info.sh"': {"pack/info.sh"}, '["PLAN.md", "../fixtures/t3/a.sql"]': {"PLAN.md", "../fixtures/t3/a.sql"},
+            for text, sees in {'Fs.read_text("docs/a.md")?': {"docs/a.md"}, 'let it = "pack/info.sh"': {"pack/info.sh"}, '["PLAN.md", "../docs/deep/a.sql"]': {"PLAN.md", "../docs/deep/a.sql"},
                                'let it = "scripts/drive/cases/$name.txt"': {"scripts/drive/cases/"}, 'let it = "scripts/drive/cases/o${n}e.txt"': {"scripts/drive/cases/"},
                                '"docs" "../" ".." "../gone.txt" "docs/gone.md" "/docs/a.md" "base/own.txt"': set()}.items():
                 self.assertEqual(unread_in(text, root), sees, text)
@@ -391,21 +389,18 @@ class Colours(unittest.TestCase):
 
 
 class Map(unittest.TestCase):
-    def problems(self, says, *closing, rust="it_works", more=()):
+    def problems(self, says, *closing, more=()):
         with tempfile.TemporaryDirectory() as folder:
             root = pathlib.Path(folder) / "blood"
             for name, text in (
                 ("scripts/budget.txt", "# STEP PRODUCT TESTS\n6      10 10\n11+12  10 10\n"),
                 ("docs/test-map/made-up.md", f"| `a/src/a.rs` `it_works` | {says} |\n"),
-                ("../rust/crates/a/src/a.rs", "".join(f"#[test]\nfn {name}() {{}}\n" for name in rust.split())),
                 *more,
             ):
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 (root / name).write_text(text)
-            with mock.patch.object(facts, "ROOT", root), contextlib.redirect_stdout(io.StringIO()) as said:
-                found = facts.test_map(*closing)
-            self.said = said.getvalue()
-            return found
+            with mock.patch.object(facts, "ROOT", root), contextlib.redirect_stdout(io.StringIO()):
+                return facts.test_map(*closing)
 
     def test_no_test_says_that_words_are_absent_that_it_could_never_hear(self):
         # Blood's `speak` has a `?` for each byte of "…" and the like, so such words are looked for with `hands.spoken`.
@@ -416,24 +411,6 @@ class Map(unittest.TestCase):
         self.assertFalse(deaf('    assert !r.says().contains(hands.spoken("Open…")) && said.contains("Open…") && !said.contains("Open")'))
         found = [f"{f}: {line.strip()}" for f in facts.files() if f.endswith("_tests.blood") for line in open(f, encoding="utf-8") if deaf(line)]
         self.assertEqual(found, [])
-
-    def test_the_tests_a_macro_makes_count_too(self):
-        plain = "#[test]\n#[ignore]\n// Why.\nfn plain() {}\nfn helper() {}\n"
-        self.assertEqual(facts.rust_tests(plain), {"plain"})
-        # One of each kind the Rust app has, as it is written there.
-        for macro, made in (
-            ("webkit_tests", "    /// Why.\n    fn made() {\n        fn inner() {}\n    }\n"),
-            ("goldens", '    made => "board/busy",\n'),
-            ("goldens", '    made: "open" => "prs",\n'),
-            ("workbenches", '    made => "workbench", "missions/workbench";\n'),
-            ("reached_with_tab", '    made => "missions/board";\n'),
-        ):
-            for test, want in (("$(#[test]\n        ", {"plain", "made"}), ("", {"plain"})):
-                with self.subTest(macro=macro, made=made, makes_tests=bool(test)):
-                    rules = f"macro_rules! {macro} {{\n    () => {{\n        {test}fn $name() {{}}\n    }};\n}}\n"
-                    self.assertEqual(facts.rust_tests(f"{plain}{rules}{macro}! {{\n{made}}}\n"), want)
-        proptest = "proptest! {\n    #![proptest_config(ProptestConfig::with_cases(9))]\n    #[test]\n    fn made(n in 0..9) {}\n}\n"
-        self.assertEqual(facts.rust_tests(plain + proptest), {"plain", "made"})
 
     def test_a_step_is_not_done_while_a_row_waits_for_it(self):
         for says, closing, wants in (
@@ -452,22 +429,21 @@ class Map(unittest.TestCase):
                 self.assertEqual(len(found), 1 if wants else 0, found)
                 self.assertIn(wants or "", "".join(found))
 
-    def test_in_ci_a_change_in_rust_is_a_note_and_a_blood_test_that_is_gone_still_fails(self):
-        row, there = '`a/a_tests.blood` "it works"', ("a/a_tests.blood", 'test "it works" {}\n')
-        new, gone, lost = "made-up.md: a/src/a.rs newer has no row", "made-up.md: a/src/a.rs has no test it_works", 'made-up.md: no test "it works" in a/a_tests.blood'
-        for rust, more, behind, fails in (
-            ("it_works", [there], [], []),
-            ("it_works newer", [there], [new], []),
-            ("newer", [there], [gone, new], []),
-            ("it_works", [], [], [lost]),
-            ("it_works newer", [], [new], [lost]),
+    def test_what_a_row_names_of_ours_has_to_be_there(self):
+        there = ("a_tests.blood", 'test "it works" {}\n'), ("scripts/drive/cases/a.txt", "")
+        for says, more, wants in (
+            ("not covered: why", (), None),
+            ('`a_tests.blood` "it works"', there, None),
+            ('`a_tests.blood` "it works"', (), 'no test "it works" in a_tests.blood'),
+            ('`a_tests.blood` "it works", "another"', there, 'no test "another" in a_tests.blood'),
+            ("`scripts/drive/cases/a.txt`", there, None),
+            ("`scripts/drive/cases/a.txt`", (), "no case scripts/drive/cases/a.txt"),
+            ("later: why", (), "no reason and no later step"),
         ):
-            with self.subTest(rust=rust, more=more):
-                self.assertEqual(self.problems(row, "--notes", rust=rust, more=more), fails)
-                self.assertEqual([one for one in self.said.splitlines() if one.startswith("note ")], [f"note {one}" for one in behind])
-                for by_hand in ((), ("6",)):
-                    self.assertEqual(sorted(self.problems(row, *by_hand, rust=rust, more=more)), sorted(behind + fails))
-                    self.assertNotIn("note ", self.said)
+            with self.subTest(says=says, there=bool(more)):
+                found = self.problems(says, more=more)
+                self.assertEqual(len(found), 1 if wants else 0, found)
+                self.assertIn(wants or "", "".join(found))
 
 
 class Shows(unittest.TestCase):
@@ -487,20 +463,20 @@ class Shows(unittest.TestCase):
 
 
 class Again(unittest.TestCase):
-    """The part of check.sh that reads the results, with made-up steps and a Rust check that ends after a moment."""
+    """The part of check.sh that reads the results, with made-up steps and a Mac that is free after a moment."""
     TIMED = "  rerun: blood test 'a.b (timed)'"
     ANOTHER = "  rerun: blood test 'a.c'"
 
-    def results(self, *steps, beside="yes", alone=0, free=3):
+    def results(self, *steps, alone=0, free=3):
         script = (facts.ROOT / "scripts/check.sh").read_text()
         part = script[script.index("# Whether only tests with"):script.index("step deps ")] + script[script.index("# What gets another run"):script.index("# These start real programs")]
         with tempfile.TemporaryDirectory() as folder:
             at = pathlib.Path(folder)
             (at / "scripts").mkdir()
             stub = at / "scripts/facts.py"
-            stub.write_text(f'#!/bin/bash\nn=$(($(cat turns 2>/dev/null || echo 0) + 1)); echo $n >turns; [ $n -ge {free} ] || {{ echo "the Rust check is running"; exit 1; }}\n')
+            stub.write_text(f'#!/bin/bash\nn=$(($(cat turns 2>/dev/null || echo 0) + 1)); echo $n >turns; [ $n -ge {free} ] || {{ echo "a measurement is running"; exit 1; }}\n')
             stub.chmod(0o755)
-            begins = f"logs=. names=() pids=() beside={beside}\nshows() {{ cat \"$1\"; }}\nsleep() {{ :; }}\nown() {{ (\"$@\"); }}\nhands() {{ echo hands, after $(cat turns) looks; return {alone}; }}\ntests() {{ echo tests $1, after $(cat turns) looks; return {alone}; }}\n"
+            begins = f"logs=. names=() pids=()\nshows() {{ cat \"$1\"; }}\nsleep() {{ :; }}\nown() {{ (\"$@\"); }}\nhands() {{ echo hands, after $(cat turns) looks; return {alone}; }}\ntests() {{ echo tests $1, after $(cat turns) looks; return {alone}; }}\n"
             for name, code, lines in steps:
                 (at / f"{name}.log").write_text("\n".join(lines) + "\n")
                 begins += f"(exit {code}) & names+=({name}) pids+=($!)\n"
@@ -515,8 +491,6 @@ class Again(unittest.TestCase):
                 self.assertEqual(self.results(step), (0, [says]))
                 code, said = self.results(step, alone=1)
                 self.assertEqual((code, said[0]), (1, f"FAIL  {step[0]}, alone"))
-                # No Rust check ran.
-                self.assertEqual(self.results(step, beside="''", free=1), (1, []))
 
     def test_what_failed_in_another_way_too_is_red_at_once(self):
         for step in (("test", 1, [self.TIMED, self.ANOTHER, "listed=0 failed=2 skipped=0 refused=0"]), ("test", 1, [self.TIMED, "listed=0 failed=1 skipped=0 refused=1"]),

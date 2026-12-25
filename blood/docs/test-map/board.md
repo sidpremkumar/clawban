@@ -163,6 +163,7 @@ user did; what it needs from the engine or from other screens waits for their st
 | `mac/src/screens/board/menu_tests.rs` `a_cards_menu_opens_on_its_row_behind_a_count` | `board/lists_tests.blood` "a row says its card and its agent, its buttons do what they say, and an empty list says why" |
 | `mac/src/screens/board/menu_tests.rs` `a_pull_requests_menu_opens_on_its_row` | later: step 8: the menus of the window, the sidebar and the popovers |
 | `mac/src/screens/board/menu_tests.rs` `every_menu_offers_to_sync_only_where_linear_is_connected` | later: step 8: the menus of the window, the sidebar and the popovers |
+| `mac/src/screens/board/menu_tests.rs` `a_cards_status_button_opens_a_menu_and_moves_the_card` | `board/board_tests.blood` "a card's corner has its column and its name, which open the menu of the columns and the field, and no press there opens the card"; `screens/board/screen_tests.blood` "the button in a card's corner opens the menu of the columns, which moves the card" |
 | `mac/src/screens/board/next.rs` `failed_cards_come_before_questions` | `screens/board/page_tests.blood` "failed cards come before questions, and those before what is the user's turn" |
 | `mac/src/screens/board/next.rs` `a_quiet_board_has_only_its_count` | `screens/board/page_tests.blood` "a quiet board has only its count" |
 | `mac/src/screens/board/next.rs` `an_agent_being_started_counts_as_working_once` | `screens/board/page_tests.blood` "an agent being started counts as working once" |
