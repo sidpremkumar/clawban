@@ -43,7 +43,8 @@ struct CardHere {
     edge: kit.Edge = kit.Edge { side: .Left }
     slide: kit.Fade = kit.Fade.new()
 }
-fn CardHere.fold(c: CardHere) -> str { if c.on.is_some() { "open" } else { "folded" } }
+/// Between a card's page and the open panel nothing slides: one is in the other's place at once.
+fn Window.card_fold(w: Window) -> str { if w.panel.is_open() { "" } else if w.card.on.is_some() { "open" } else { "folded" } }
 
 /// `middle` is what the board and the panel share.
 fn CardHere.new(middle: ui.Id) -> CardHere {
@@ -305,12 +306,12 @@ fn Window.card_reads(w: Window) -> Vec<data.Read> {
 
 fn draw_page(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     let wide = if w.card.on.is_some() { w.beside_wide() } else { 0.0 }
-    let look = ui.Style { bg: .Some(t.color(.Column)), clip_children: true, transition: w.card.slide.slide(w.card.fold(), v.now_ns) }
+    let look = ui.Style { bg: .Some(t.color(.Column)), clip_children: true, transition: if wide > 0.0 { w.card.slide.slide(w.card_fold(), v.now_ns) } else { .Snap } }
     v.stack("card", ui.Box { w: kit.pt(wide), h: .Fill, style: v.style(look) }) { mut v =>
         v.spring_size()
         if w.card.on.is_none() { return }
         v.describe(0, "Card panel")
-        v.col("inside", ui.Box { w: kit.pt(wide), h: .Fill, pad: ui.Insets { left: 1.0 } }) { mut v =>
+        v.col("inside", ui.Box { w: kit.pt(wide), h: .Fill, pad: ui.Insets { left: 1.0 }, style: v.style(ui.Style { fade_enter: w.panel.is_open() }) }) { mut v =>
             v.scope("own", { move what: screens.card.In => Msg.Card { what: .Page { what: move what } } }) { mut v =>
                 kit.head(mut v, "bar", kit.HeadLook { title: "Card" }, t) { mut v => kit.icon_button(mut v, "close", "Close panel", "xmark", kit.ButtonLook {}, t, .Close) }
                 if w.card.screen.card() == w.card.on { screens.card.draw(mut v, "page", w.card.screen, t) } else { kit.empty_state(mut v, "opening", .Loading, "", "Opening the card", "", t) { _ => } }

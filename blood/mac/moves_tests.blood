@@ -24,6 +24,7 @@ priv fn Moves.frame(mut m: Moves) {
     let host = ui.FakeShell {}
     m.r.w.input_with(mut m.r.a, .Tick { now_ns: m.now }, shown, heard)
     for _ in 0..4 {
+        shell.App.prepare(mut m.r.a, Win.Main, m.r.size, { text, _ => text.char_count().to_f32() * 7.0 }, { _, _, at => [b.to_f32() * 7.0 for b in at] })
         if m.r.w.step_with(m.r.a, mut host, ui.OutlineText {}, shown) is .Rebuild { .. } { m.draws += 1 }
         if !shell.App.laid_out(mut m.r.a, Win.Main, m.r.w, m.now) { break }
         m.r.w.invalidate()
@@ -49,18 +50,20 @@ priv fn Moves.does(mut m: Moves, msg: Msg) {
 priv fn Moves.wide(m: Moves, id: ui.Id) -> f32 { if m.r.w.slab.shown.find(id) is .Some(i) { m.r.w.slab.shown.presented[i].w } else { -1.0 } }
 priv fn Moves.light(m: Moves, id: ui.Id) -> f32 { if m.r.w.slab.shown.find(id) is .Some(i) { m.r.w.slab.shown.alpha[i] } else { -1.0 } }
 
-test "the sidebar and the panel slide open and closed, and then nothing asks for a frame" {
+test "the sidebar slides open and closed, the panel slides open and closes at once, and then nothing asks for a frame" {
     let m = moves()
     let (side, panel) = (m.r.a.window.side.at, m.r.a.window.panel.at)
     for (id, msg) in [(side, Msg.Side { what: .Toggle }), (panel, Msg.Captain)] {
         let full = m.wide(id)
         std.test.assert_eq("open", full > 100.0, true)
         for opens in [false, true] {
+            let slides = opens || id == side
             m.does(msg)
+            if !slides { std.test.assert_eq("closed at once, and no blank sheet is left", m.wide(id), 0.0) }
             m.frame()
             m.frame()
             let mid = m.wide(id)
-            std.test.assert_eq("on its way", mid > 1.0 && mid < full - 1.0, true)
+            std.test.assert_eq("on its way", mid > 1.0 && mid < full - 1.0, slides)
             // Closed, what was in it is gone at once, and nothing of it is seen over the board.
             std.test.assert_eq("in it on its way", m.wide(id.child("inside")) > 100.0, opens)
             // It comes to its place without a jump.
@@ -76,13 +79,10 @@ test "the sidebar and the panel slide open and closed, and then nothing asks for
 test "the board, a card's page and the panel stay side by side while they slide, also when something is drawn meanwhile" {
     let m = moves()
     let middle = ui.key("mac").child("screens").child("rest").child("middle")
-    m.r.opens_card(21)
-    m.r.card(page_of(21, "Paint the pier"))
-    let _ = m.rests()
-    m.r.a.window.close_card()
-    for step in 0..2 {
-        // First the panel comes in the page's place, then it closes.
-        m.does(if step == 0 { .Minute } else { .Captain })
+    // The panel closes and opens, then the page comes in its place and goes again.
+    for step in 0..4 {
+        if step == 2 { m.r.a.window.open_card(number(21)) } else if step == 3 { m.r.a.window.close_card() }
+        m.does(if step < 2 { .Captain } else { .Minute })
         for n in 0..12 {
             if n % 4 == 2 { m.does(.Minute) } else { m.frame() }
             let at = [m.r.w.slab.shown.presented[m.r.w.slab.shown.find(middle.child(key)) ?? 0] for key in ["board", "card", "panel"]]
@@ -92,12 +92,12 @@ test "the board, a card's page and the panel stay side by side while they slide,
     }
 }
 
-test "the line of what needs you has its new width at once while the panel slides, so that no words lie over others" {
+test "the line of what needs you has its new width at once while the sidebar slides, so that no words lie over others" {
     let m = moves()
     let ends = ["lead", "facts"]
     let line = m.r.a.window.cards.screen.next.at
     let was = m.wide(line.child("lead"))
-    m.does(.Captain)
+    m.does(.Side { what: .Toggle })
     m.frame()
     let now = [m.wide(line.child(end)) for end in ends]
     std.test.assert_eq("at once", now[0] > was + 100.0 && m.wide(line) < now[0] - 1.0, true)
@@ -123,24 +123,49 @@ test "what comes or goes by itself in the sidebar, the panel or a board moves no
     std.test.assert_eq("boards that come", m.r.w.wants_frame_now(), false)
 }
 
-test "a card's page slides open and closed in the panel's place, and then nothing asks for a frame" {
+test "a card's page and the open panel take each other's place at once and fade in, and then nothing asks for a frame" {
+    let m = moves()
+    let (page, panel) = (ui.key("mac").child("screens").child("rest").child("middle").child("card"), m.r.a.window.panel.at)
+    // Narrower than the panel, and wider.
+    for by in [-60.0f32, 60.0] {
+        let wide = m.wide(panel) + by
+        m.r.a.window.card.width = wide
+        for opens in [true, false] {
+            let full = if opens { wide } else { wide - by }
+            if opens { m.r.a.window.open_card(number(21)) } else { m.r.a.window.close_card() }
+            m.does(.Minute)
+            m.frame()
+            let (new, old) = if opens { (page, panel) } else { (panel, page) }
+            for _ in 0..2 {
+                std.test.assert_eq("as wide as it stays", (m.wide(new), m.wide(new.child("inside")), m.wide(old)), (full, full, 0.0))
+                std.test.assert_eq("fading in", m.light(new.child("inside")) > 0.01 && m.light(new.child("inside")) < 0.95, true)
+                // Also when something is drawn meanwhile.
+                m.does(.Minute)
+            }
+            let _ = m.rests()
+            std.test.assert_eq("there", (m.wide(new), m.light(new.child("inside"))), (full, 1.0))
+        }
+    }
+}
+
+test "without the panel a card's page slides open and closes at once, and then nothing asks for a frame" {
     let m = moves()
     let page = ui.key("mac").child("screens").child("rest").child("middle").child("card")
-    m.r.opens_card(21)
-    m.r.card(page_of(21, "Paint the pier"))
+    m.does(.Captain)
     let _ = m.rests()
-    let full = m.wide(page)
-    std.test.assert_eq("open", full > 100.0, true)
-    for opens in [false, true] {
-        if opens { m.r.a.window.open_card(number(21)) } else { m.r.a.window.close_card() }
+    for _ in 0..2 {
+        m.r.a.window.open_card(number(21))
         m.does(.Minute)
         m.frame()
         m.frame()
         let mid = m.wide(page)
-        std.test.assert_eq("on its way", mid > 1.0 && mid < full - 1.0, true)
         let _ = m.rests()
-        std.test.assert_eq("there", m.wide(page), if opens { full } else { 0.0 })
-        std.test.assert_eq("the panel", m.wide(m.r.a.window.panel.at) > 100.0, !opens)
+        std.test.assert_eq("on its way", mid > 1.0 && mid < m.wide(page) - 1.0, true)
+        m.r.a.window.close_card()
+        m.does(.Minute)
+        std.test.assert_eq("closed at once", m.wide(page), 0.0)
+        let _ = m.rests()
+        std.test.assert_eq("and stays", m.wide(page), 0.0)
     }
 }
 

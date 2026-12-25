@@ -194,13 +194,16 @@ pub fn Panel.in_yard(s: Panel) -> bool { s.left.shipping_yard && s.has_captain()
 pub fn Panel.has_captain(s: Panel) -> bool { s.known is .Some(k) && k.captain.is_some() }
 
 /// Whether it is there, beside the board or in the yard, and nothing covers it.
-pub fn Panel.is_on(s: Panel) -> bool { (s.left.open || s.in_yard()) && !s.covered }
+pub fn Panel.is_on(s: Panel) -> bool { s.is_open() && !s.covered }
+/// The same, also while something covers it.
+pub fn Panel.is_open(s: Panel) -> bool { s.left.open || s.in_yard() }
 
 /// How wide it is now: as the user wants it, as far as there is room.
 pub fn Panel.wide(s: Panel) -> f32 { if !s.is_on() || s.known.is_none() { 0.0 } else if s.in_yard() { s.room } else { within(s.width, s.room) } }
 
-/// The yard takes the window at once, and a board that isn't read yet has nothing to slide from.
-fn Panel.fold(s: Panel) -> str { if s.known.is_none() || s.in_yard() { "" } else if s.is_on() { "open" } else { "folded" } }
+/// The yard takes the window at once, what covered the panel gives its place back at once, and a board that isn't read yet has nothing to
+/// slide from.
+fn Panel.fold(s: Panel) -> str { if s.known.is_none() || s.in_yard() || s.covered { "" } else if s.is_on() { "open" } else { "folded" } }
 
 /// That width in a room so wide. A card's page, which stands in the panel's place, keeps to the same.
 pub fn within(width: f32, room: f32) -> f32 {
