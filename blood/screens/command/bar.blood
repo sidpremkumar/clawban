@@ -197,7 +197,7 @@ priv fn Bar.moves(mut s: Bar, down: bool) {
     s.picked = .Some(match s.picked { .Some(i) => if down { (i + 1) % n } else { (i + n - 1) % n }, .None => if down && s.mode() == .Go && n > 1 { 1 } else if down { 0 } else { n - 1 } })
 }
 /// How many lines the arrows go through.
-priv fn Bar.lines(s: Bar) -> u64 { match s.mode() { .Go => s.found.targets.len(), .Ask => s.answer().facts.len(), .Do => 0 } }
+fn Bar.lines(s: Bar) -> u64 { match s.mode() { .Go => s.found.targets.len(), .Ask => s.answer().facts.len(), .Do => 0 } }
 
 priv fn Bar.enters(mut s: Bar, mut cmds: ui.Cmds<In>) {
     match s.mode() {

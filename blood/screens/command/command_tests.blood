@@ -224,6 +224,8 @@ test "an answer leads to its source, and only one project's memory is asked for"
     assert a.does(.Pick { i: 0 }).places == [.Memory(samples.pier())]
     let _ = a.does(.Open { text: "what about hoses?" })
     assert a.says().contains(UNKNOWN) && a.says().contains("Nothing about it is written down for Harbour.")
+    // Nothing to pick, so the last line speaks of no source.
+    assert !a.says().contains("picks a source") && a.says().contains("Esc closes")
 }
 
 test "a message that wasn't sent is there again, and neither a heard one nor one with a secret is kept" {
