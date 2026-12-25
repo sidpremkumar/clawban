@@ -2,7 +2,7 @@
 """Every tool of `tables.tools()` through the programs as they ship: a call over HTTP to the MCP server, which asks the engine that started
 it. The boards, the panes and their tokens are made up, in a folder in /tmp, and the trial engine has nothing outside. `check.sh` built the
 programs. Only what was started here is ended here."""
-import hashlib, http.client, json, shutil, subprocess, sys, tempfile, time
+import collections, hashlib, http.client, json, shutil, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -360,12 +360,19 @@ def lets_the_crew_talk(c):
 
 
 def logs_each_refusal(c):
-    end = time.monotonic() + 10
-    while len(c.log()) < len(c.noted) and time.monotonic() < end:
+    # A busy Mac takes longer: it goes on as long as new lines come, for a minute at most.
+    end, had, log = time.monotonic() + 60, time.monotonic(), c.log()
+    while len(log) < len(c.noted) and time.monotonic() < min(end, had + 10):
         time.sleep(0.05)
-    log = c.log()
+        more = c.log()
+        had, log = time.monotonic() if len(more) > len(log) else had, more
     # Calls come one after the other here, but each is told to the engine on a connection of its own.
-    assert sorted((e["role"], e["reason"], e["tool"]) for e in log) == sorted(c.noted), (len(log), len(c.noted))
+    left, missing = collections.Counter((e["role"], e["reason"], e["tool"]) for e in log), []
+    for i, refusal in enumerate(c.noted):
+        left[refusal] -= 1
+        if left[refusal] < 0:
+            missing.append((i, *refusal))
+    assert not missing and len(log) == len(c.noted), f"{len(log)} of {len(c.noted)} refusals in the log, missing by place: {missing}, too many: {+left}"
     assert all(e["event"] == "auth_deny" and e["agent_id"].startswith("cb_") and e["board_id"] == GARDEN for e in log)
     assert "made-up-token" not in json.dumps(log) and c.server["token"] not in json.dumps(log)
 
