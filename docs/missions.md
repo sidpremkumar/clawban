@@ -491,11 +491,11 @@ tests against a fake server; the MCP tool names it uses (`list_milestones`,
 MCP server, so an MCP reply it can't read is treated as unknown, never as a
 deleted milestone or a cleared issue.
 
-The captain prompt teaches all of it (since v15, structured 5-lens review in v28; the versions are in
-`rust/crates/clawban-domain/src/coordinator/updates.rs`). Not built yet: starting
+The captain prompt teaches all of it (since v15, structured 5-lens review in v28; `INSTRUCTIONS` in
+`blood/data/command.blood` has the version now). Not built yet: starting
 a mission from an existing Linear project or milestone. Proof capture is built in the form above: from the PR description's
-Proof section only, with no screenshots or app runs of Clawban's own. `cargo run -p clawban-mac -- --demo` opens the demo
-boards: its Screens menu has a mission in every phase.
+Proof section only, with no screenshots or app runs of Clawban's own. `blood/scripts/samples/missions.blood` has
+made-up missions, for the tests of the screens.
 
 ## Suggested first version
 
