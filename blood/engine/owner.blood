@@ -253,10 +253,7 @@ priv fn Owner.put(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.M
         return .Some(why.clone())
     }
     let topics: Vec<data.Topic> = changed(o.boards.value, next.value)
-    if saved is .Ok(.Some(theirs)) && o.replaced.is_none() {
-        o.replaced = .Some(data.Trouble { since: at, text: "Something else, such as another Mac, changed the file with your boards after Clawban had read it. Clawban goes on with the boards it has. What was in the file is kept in the data folder, in $theirs." })
-        topics.push(.Health)
-    }
+    o.names_theirs(saved, at)
     let (before, now): (Vec<data.Trouble>, Vec<data.Trouble>) = (undelivered(o.boards.value), undelivered(next.value))
     for id in done_with(o.boards.value, next.value) { o.settled.push(id.clone()) }
     let is_shown: bool = waiting(o.boards.value) != waiting(next.value) || o.boards.value.before.is_some() && o.boards.value.before != next.value.before
@@ -268,6 +265,13 @@ priv fn Owner.put(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.M
     o.tell(topics)
     remove_noted(mut o.boards, o.home)
     .None
+}
+
+/// Has the user read, once, where [[Keeper.save]] says that boards of somebody else's are kept.
+fn Owner.names_theirs(mut o: Owner, saved: Result<Option<str>, data.Refused>, at: base.Moment) {
+    let (.Ok(.Some(theirs)), true) = (saved.clone(), o.replaced.is_none()) else { return }
+    o.replaced = .Some(data.Trouble { since: at, text: "Something else, such as another Mac, changed the file with your boards after Clawban had read it. Clawban goes on with the boards it has. What was in the file is kept in the data folder, in $theirs." })
+    o.tell([.Health])
 }
 
 /// Whether nothing differs but the messages that wait and the changes that were answered, neither of which the sidebar or the Bridge

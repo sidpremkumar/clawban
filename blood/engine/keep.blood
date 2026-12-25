@@ -74,7 +74,7 @@ pub fn Owner.start(name: str, place: store.Place, held: Shared<std.sync.Mutex<st
         h.keep_older(seen.at, { name => name == RUSTS || (name.contains("/") && !now.contains_str(name.lower())) }) catch { e => fail data.Refused { why: e.text() } }
     } }
     if older.is_first { hold_back(mut boards, seen.at) }
-    if !is_quiet && (found is .New || older.is_first) { let _ = Keeper.save(place.path(), boards)? }
+    let theirs: Option<str> = if !is_quiet && (found is .New || older.is_first) { Keeper.save(place.path(), boards)? } else { .None }
     let since: Option<base.Moment> = boards.value.before.clone().map({ move b => b.value.since })
     if !is_quiet { Shared.with_mutex(held) { mut h => h.clear_leftovers(since) } }
     // Only now: nothing is written beside boards that can't be read, not even a copy of the settings.
@@ -83,6 +83,7 @@ pub fn Owner.start(name: str, place: store.Place, held: Shared<std.sync.Mutex<st
     o.settings = settings.file
     let is_unmarked: bool = Shared.with_mutex(held) { mut h => h.is_without_notes() }
     if is_unmarked { o.without_notes = .Some(o.seen.at) }
+    o.names_theirs(.Ok(theirs), o.seen.at)
     o.older = older.copy.clone()
     o
 }
