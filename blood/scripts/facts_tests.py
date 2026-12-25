@@ -338,7 +338,7 @@ class Phone(unittest.TestCase):
             others = [f"{folders[name]}x.blood" for name in have if name not in ours]
             self.assertGreater(len(others), 10)
             self.assertEqual(plan(*others, "blood/ios/x_tests.blood", "blood/ios/app/PhoneTests.swift", "blood/docs/a.md", "blood/pack/switch", "project.yml", "docs/ios.md",
-                                  "rust/apps/ios/src/lib.rs", "scripts/app-store.sh", "scripts/testflight.sh", ".github/workflows/ios.yml"), "none")
+                                  "scripts/app-store.sh", "scripts/testflight.sh", ".github/workflows/ios.yml"), "none")
             self.assertEqual(plan("blood/ios/x.blood", message="a [skip testflight]"), "none")
 
 

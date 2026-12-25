@@ -135,11 +135,11 @@ team and the identity. Keep all five.
 ## The runner on the build Mac
 
 - `~/actions-runner-clawban`, name and label `clawban-build-mac`, a LaunchAgent (`./svc.sh status|stop|start` there).
-  It checks out into `_work/clawban/clawban`. The iPhone app needs rustup, installed once.
+  It checks out into `_work/clawban/clawban`.
   It is the only runner, and it takes one job at a time: that is what keeps a dry run from running beside a release. Don't register
   a second one.
-  `build/DerivedData*` and `build/ReleaseDD` there are the Swift app's, and can be deleted. So can what the Rust app left in `rust/target`: the iPhone
-  app's next build makes again what it needs of it.
+  `build/DerivedData*` and `build/ReleaseDD` there are the Swift app's, and can be deleted. So can what the Rust app and its iPhone
+  app left in `rust/target`. No script does it.
 - The LaunchAgent plist (`~/Library/LaunchAgents/actions.runner.sidpremkumar-clawban.clawban-build-mac.plist`) must
   **not** have `SessionCreate`. Some `svc.sh install` versions add it, and it cuts the runner off from the login
   keychain, so `codesign` can't find the Apple Development identity. After any reinstall:

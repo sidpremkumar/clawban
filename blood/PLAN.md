@@ -443,7 +443,7 @@ on; the captain checks and merges into `feat/blood-port`.
 - Never port 47821, the real data folder or preferences, or a bundle with the installed app's id.
 - Only made-up data in the repo.
 
-Out of scope: merging into `main`, releasing and uploading. `rust/` was removed in a PR of its own; where this plan speaks of it, it is in git's history.
+Out of scope: merging into `main`, releasing and uploading. `rust/` is gone; where this plan speaks of it, it is in git's history.
 
 ## Done when
 
