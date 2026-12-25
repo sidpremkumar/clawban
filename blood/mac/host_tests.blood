@@ -157,16 +157,22 @@ priv fn how_it_counts(end: str, before: u32, is_up: bool = false, can_note: bool
 }
 priv fn assert_same(one: Count, other: Count) { assert one == other }
 
-test "only an engine that ends by itself counts, the third in a row makes the next start quiet, and the user ends that" {
-    provide { std.sys.Host, engine.Codes, files.NoNotes } {
-        let quiet = Count { deaths: 3, calm: .Some(.Died) }
-        for end in ["kill 9, $$$$; sleep 9", "exit 3"] {
-            assert how_it_counts(end, 2)? == ("usual quiet quiet usual ", quiet)
-            assert how_it_counts(end, 2, true)? == ("usual quiet quiet usual ", quiet)
-            assert how_it_counts(end, 1)? == ("usual usual usual ", Count { deaths: 2 })
-        }
-    }
+/// The third death in a row makes the next start quiet, until the user ends that, and the second doesn't. Each has a test of its own, as each starts
+/// several programs.
+priv fn the_third(end: str, is_up: bool) needs { std.sys.Host, engine.Codes } fails { std.sys.IoError, std.sys.Nonzero, files.Failed } {
+    provide { files.NoNotes } { assert how_it_counts(end, 2, is_up)? == ("usual quiet quiet usual ", Count { deaths: 3, calm: .Some(.Died) }) }
 }
+priv fn the_second(end: str) needs { std.sys.Host, engine.Codes } fails { std.sys.IoError, std.sys.Nonzero, files.Failed } {
+    provide { files.NoNotes } { assert how_it_counts(end, 1)? == ("usual usual usual ", Count { deaths: 2 }) }
+}
+priv const KILLED: str = "kill 9, $$$$; sleep 9"
+
+test "an engine that is killed before it is up counts, the third in a row makes the next start quiet, and the user ends that" { provide { std.sys.Host, engine.Codes } { the_third(KILLED, false)? } }
+test "an engine that is killed once it is up counts, the third in a row makes the next start quiet, and the user ends that" { provide { std.sys.Host, engine.Codes } { the_third(KILLED, true)? } }
+test "an engine that fails before it is up counts, the third in a row makes the next start quiet, and the user ends that" { provide { std.sys.Host, engine.Codes } { the_third("exit 3", false)? } }
+test "an engine that fails once it is up counts, the third in a row makes the next start quiet, and the user ends that" { provide { std.sys.Host, engine.Codes } { the_third("exit 3", true)? } }
+test "an engine that is killed counts, and the second in a row leaves the next start as usual" { provide { std.sys.Host, engine.Codes } { the_second(KILLED)? } }
+test "an engine that fails counts, and the second in a row leaves the next start as usual" { provide { std.sys.Host, engine.Codes } { the_second("exit 3")? } }
 
 test "an engine that ended as it should, that macOS ended or that said why it can't begin counts for nothing" {
     provide { std.sys.Host, engine.Codes, files.NoNotes } {
@@ -242,11 +248,12 @@ priv fn how_it_asks(quits: bool) -> (str, bool, u64, u32) needs { std.sys.Host, 
     (text_in(notes), is_up, Shared.with_mutex(starts) { mut s => s.at_ms.len() }, Shared.with_mutex(starts) { mut s => s.count.deaths })
 }
 
-test "an engine in place of one that hangs has all its time to come up, and none is started nor a death counted once the user quits" {
-    provide { std.sys.Host, engine.Codes, files.NoNotes, std.tasks.PoolTasks } {
-        assert how_it_asks(false)? == ("usual asked usual ", true, 2, 1)
-        assert how_it_asks(true)? == ("usual asked ", false, 1, 0)
-    }
+test "an engine in place of one that hangs has all its time to come up" {
+    provide { std.sys.Host, engine.Codes, files.NoNotes, std.tasks.PoolTasks } { assert how_it_asks(false)? == ("usual asked usual ", true, 2, 1) }
+}
+
+test "in place of one that hangs none is started, nor a death counted, once the user quits" {
+    provide { std.sys.Host, engine.Codes, files.NoNotes, std.tasks.PoolTasks } { assert how_it_asks(true)? == ("usual asked ", false, 1, 0) }
 }
 
 test "whether it is quiet the engine that runs says, not what the app has noted" {
