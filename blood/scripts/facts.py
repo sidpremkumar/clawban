@@ -37,11 +37,11 @@ ABOUT = {
     "drop": ("scripts/drop_test.sh", "shell"),
     "box": ("scripts/drive", "shell", "scripts/not-on-27.txt"),
     "pack": ("pack", "scripts/pack"),
-    "publishing": ("pack", "scripts/pack", "../.github/workflows", "../scripts", "../rust/scripts", "../rust/xtask/src", "scripts/facts.py", "scripts/check.sh", "proofs/signtrial"),
+    "publishing": ("pack", "scripts/pack", "../.github/workflows", "../scripts", "scripts/facts.py", "scripts/check.sh", "proofs/signtrial"),
     "takeover": ("pack", "scripts/takeover", "takeover"),
 }
 # What a change can be about beside blood/: what the tests of `publishing` and of t3 read.
-BESIDE = (".github/workflows", "scripts", "rust/scripts/ed25519.sh", "rust/scripts/ed25519.swift", "rust/scripts/xtask.sh", "rust/xtask/src", "fixtures/t3")
+BESIDE = (".github/workflows", "scripts", "fixtures/t3")
 # What tests read outside their own package: a change in there runs that package's tests.
 READS = {"../fixtures/t3": "t3", "scripts/drive": "mac", "pack/info.sh": "store"}
 # No test reads any of these, but for what READS has. A file that belongs to no package and isn't in here runs all tests.

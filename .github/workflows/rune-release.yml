@@ -87,14 +87,16 @@ jobs:
           plan=$(scripts/ci-release-plan.sh)
           if [ "$plan" = release ]; then blood/scripts/pack/space.sh 8; fi
 
-      # The runner is a LaunchAgent, so it doesn't read the shell profile that puts Cargo on PATH.
+      # The runner is a LaunchAgent, so it doesn't read the shell profile that puts Cargo on PATH. Nothing of Blood's needs it.
       - name: Find rustup
+        if: steps.app.outputs.app == 'rust'
         run: |
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           PATH="$HOME/.cargo/bin:$PATH"
           command -v rustup >/dev/null || { echo "::error::Install rustup on this Mac once: https://rustup.rs"; exit 1; }
 
       - name: Install the pinned toolchain
+        if: steps.app.outputs.app == 'rust'
         working-directory: rust
         run: rustup toolchain install
 
@@ -186,6 +188,7 @@ jobs:
         run: blood/scripts/pack/space.sh 8
 
       - name: Find rustup
+        if: needs.check.outputs.app == 'rust'
         run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       - name: Publish beta
@@ -293,6 +296,7 @@ jobs:
           echo "app=$app" >> "$GITHUB_OUTPUT"
 
       - name: Find rustup
+        if: steps.app.outputs.app == 'rust'
         run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       - name: Install the pinned toolchain
@@ -320,14 +324,13 @@ jobs:
           echo "folder=$folder" >> "$GITHUB_OUTPUT"
           # blood/scripts/pack/signed.sh makes sockets in it, and macOS takes no path to one longer than 103 letters.
           [ ${#folder} -le 75 ] || { echo "::error::The path of this folder has ${#folder} letters, and 75 is the most"; exit 1; }
-          mkdir "$folder/tmp" "$folder/cargo" "$folder/gh"
+          mkdir "$folder/tmp" "$folder/gh"
           git clone -q --shared --no-checkout "$GITHUB_WORKSPACE" "$folder/repo"
           git -C "$folder/repo" checkout -q --detach "$GITHUB_SHA"
           cat > "$folder/env" <<'END'
           set -euo pipefail
-          export TMPDIR="$FOLDER/tmp" CARGO_HOME="$FOLDER/cargo" CARGO_TARGET_DIR="$FOLDER/target" RUSTUP_AUTO_INSTALL=0
-          export GH_CONFIG_DIR="$FOLDER/gh" GIT_TERMINAL_PROMPT=0
-          export CLAWBAN_XTASK="$FOLDER/target/debug/clawban-xtask" BLOOD="$FOLDER/blood/bin/blood" PATH="$FOLDER/blood/bin:$PATH"
+          export TMPDIR="$FOLDER/tmp" GH_CONFIG_DIR="$FOLDER/gh" GIT_TERMINAL_PROMPT=0
+          export BLOOD="$FOLDER/blood/bin/blood" PATH="$FOLDER/blood/bin:$PATH"
           cd "$FOLDER/repo"
           # Runs a command that signs. Neither the certificate's name nor its SHA-1 gets into the log.
           quiet() {
@@ -336,17 +339,14 @@ jobs:
           }
           END
 
-      - name: Blood and the Rust tools
+      - name: Its own Blood
         if: steps.app.outputs.app == 'blood'
-        timeout-minutes: 15
+        timeout-minutes: 10
         env:
           FOLDER: ${{ steps.blood.outputs.folder }}
         run: |
           . "$FOLDER/env"
-          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust/rust-toolchain.toml)
-          rustup toolchain list | grep "^$channel-" >/dev/null || { echo "::error::Rust $channel isn't on this Mac, and a dry run installs nothing"; exit 1; }
           blood/pack/toolchain.sh "$FOLDER/blood"
-          cargo build --locked --quiet --manifest-path rust/Cargo.toml --bin clawban-xtask
 
       # The one that a release takes, by the same tool. The log says its kind and its team.
       - name: Which certificate

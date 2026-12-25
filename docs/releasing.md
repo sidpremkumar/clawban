@@ -126,10 +126,13 @@ publishes a beta at once; another turns it off. The tracks, the label, the two p
 - **Before the beta** the job starts an engine signed as for a release, with the certificate that the beta gets, and tries it with `blood/scripts/pack/signed.sh`.
   Unless it takes its own app and MCP server and refuses all others, nothing is uploaded.
 - **Publish beta**: the job empties `blood/build/pack`. Then `blood/pack/publish.sh` packs and signs the app from the commit, zips it, unpacks that and checks it again, and uploads last of all.
-  The body of its prerelease says `App: blood`. `appcast.xml` is the feed it reads itself, on both tracks; `beta.json` and `stable.json`
-  offer the same build to copies of the app in `rust/`.
+  The body of its prerelease says `App: blood`. `appcast.xml` is the feed it reads itself, on both tracks.
 - **Release to everyone**: `blood/pack/promote.sh`. Nothing is built again, but `appcast.xml` is signed as a whole, so with its new notes it is
   signed once more. **Releasing therefore needs the update key on the build Mac too.** It releases only a build that says `App: blood`.
+- **Copies of the app in `rust/`** read two signed files, `beta.json` on the beta feed and `stable.json` on the latest release. Nobody makes new ones: the
+  `beta.json` that is there stays, and `promote.sh` attaches the newest `stable.json` that any build has to each release, unchanged, and releases nothing
+  when there is none. Such a copy gets the build that its file names, however late it comes, and takes everything after that from `appcast.xml`. So
+  **never delete the releases that these two files name, or their zips**.
 - **Run workflow** uploads nothing and makes an app for development: with an id of its own, the certificate, and an update key made for that run. It
   doesn't open the real update key or make an app with the installed one's id, so a real beta is the first that has both. `promote.sh` has no dry run.
 

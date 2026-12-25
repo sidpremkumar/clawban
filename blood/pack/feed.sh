@@ -13,7 +13,7 @@ project() {
 the_release_key() {
     local public
     [ -f "$key_file" ] || die "the key that signs updates isn't on this Mac"
-    public="$(blood/pack/ed25519.sh manifest-public "$key_file" 2>/dev/null)" || die "the key that signs updates can't be read, or can't sign all the feeds"
+    public="$(blood/pack/ed25519.sh public "$key_file" 2>/dev/null)" || die "the key that signs updates can't be read"
     [ "$public" = "$(project SUPublicEDKey)" ] || die "that isn't the key of project.yml's SUPublicEDKey"
     echo "Updates are signed with the release key"
 }

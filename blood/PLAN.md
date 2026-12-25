@@ -68,9 +68,9 @@ The last two columns are filled in as each step closes.
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,178 | 5,149 | | |
 | [8 Other Mac screens](#8-other-mac-screens) | 30,955 | 25,523 | | |
 | [9 iPhone](#9-iphone) | 4,722 | 2,706 | | |
-| [10 Updates and signing](#10-updates-and-signing) | 2,031 | 2,180 | | |
+| [10 Updates and signing](#10-updates-and-signing) | 2,004 | 2,191 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 0 | 0 | | |
-| **Total** | **103,679** | **95,136** | | |
+| **Total** | **103,652** | **95,147** | | |
 
 Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
 and 40,000 stands. Another 250 came from step 8's tests: 125 for measuring only when nobody is at the Mac, and 125 for memory
@@ -83,7 +83,7 @@ the working limit, which the captain allowed, until one clean-up round over all 
 exceeded now by the mends of the sweeps, which the captain accepted up to the number in `scripts/budget.txt`, never above 103,600. It is
 a loan until the clean-up round, after which it is below 101,000 again. Then
 the saving is measured, and the final number is settled with it, below 101,000. That round takes out what is written twice, and no feature,
-test or check is cut for it. The rows add up to 103,679. Below that, lines may move between steps when the pull request names it.
+test or check is cut for it. The rows add up to 103,652. Below that, lines may move between steps when the pull request names it.
 Step 4 is three proofs, and step 12 removes them, so its row is 0. Until then
 `blood/scripts/budget.txt` allows them the lines they have.
 
@@ -264,7 +264,7 @@ The iPhone app, compared with the Rust one; on a real iPhone if the user can len
 
 ### 10 Updates and signing
 
-*Budget: 2,031 lines, 2,180 of tests.*
+*Budget: 2,004 lines, 2,191 of tests.*
 
 Bundling, signing and Sparkle updates, with the Rust app updating to Blood and back in a lab; the TestFlight build script.
 

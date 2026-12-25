@@ -32,7 +32,7 @@ def stand_in(path, name, more = "")
   File.write(path, <<~SH)
     #!/bin/bash
     echo "#{name} $*" >>"$CALLS"
-    echo "#{name}|$PWD|${TMPDIR:-}|${CARGO_HOME:-}|${CARGO_TARGET_DIR:-}|${GH_CONFIG_DIR:-}|$HOME|${GH_TOKEN:-}|$(env | grep -c "a-token")" >>"$CALLS.env"
+    echo "#{name}|$PWD|${TMPDIR:-}|${GH_CONFIG_DIR:-}|$HOME|${GH_TOKEN:-}|$(env | grep -c "a-token")" >>"$CALLS.env"
     case " $FAIL " in *" #{name} "*) case "#{name}" in certificate|trial|signed) knows=1 ;; *) knows="${PACK_SIGN:-}" ;; esac
       [ -z "$knows" ] || echo "#{NAME}: errSec, #{SHA1.downcase} and #{SHA1}" >&2; exit 3 ;; esac
     #{more}
@@ -84,7 +84,7 @@ class World
     stand_in("#{@repo}/blood/pack/promote.sh", "blood-promote")
     stand_in("#{@repo}/blood/proofs/signtrial/trial.sh", "trial", "echo 'Authority=#{NAME}'; case \" $FAIL \" in *' no-answer '*) echo 'NO ANSWER'; exit 10 ;; *' no-words '*) ;; *) echo 'ANSWER: it loads without the entitlement' ;; esac")
     stand_in("#{@repo}/blood/scripts/pack/signed.sh", "signed", 'echo "note  an engine signed for team $2, by $1"')
-    stand_in("#{at}/bin/rustup", "rustup", '[ "$1 $2" != "toolchain list" ] || case " $FAIL " in *" no-rust "*) echo stable-aarch64 ;; *) echo 1.99.0-aarch64-apple-darwin ;; esac')
+    stand_in("#{at}/bin/rustup", "rustup")
     FileUtils.mkdir_p("#{@repo}/blood/scripts/pack"); %w[space.sh clear.sh].each { |one| FileUtils.cp("#{ROOT}/blood/scripts/pack/#{one}", "#{@repo}/blood/scripts/pack/") }
     { "blood" => "/build/", "rust" => "target/" }.each { |one, what| File.write("#{@repo}/#{one}/.gitignore", "#{what}\n") }
     FileUtils.cp("#{ROOT}/blood/scripts/facts.py", "#{@repo}/blood/scripts/"); File.write("#{@repo}/blood/workspace.blood", "Workspace { toolchain: \"1\" }\n")
@@ -97,7 +97,6 @@ class World
       case "$*" in *releases/latest*) from=latest ;; "pr list"*) from=pulls ;; "release view"*) from=view ;; *releases*) from=releases ;; *) exit 8 ;; esac
       jq -r "$jq" "$CALLS.$from"
     SH
-    File.write("#{@repo}/rust/rust-toolchain.toml", "[toolchain]\nchannel = \"1.99.0\"\n")
     File.write("#{@repo}/project.yml", "settings:\n  CODE_SIGN_IDENTITY: \"#{NAME}\"\n  DEVELOPMENT_TEAM: #{TEAM}\n")
     git("init", "-q", "-b", "main"); git("add", "-A"); git("commit", "-qm", "Base")
     base = git("rev-parse", "HEAD")
@@ -176,16 +175,17 @@ end
 RUST = %w[rust-check rust-publish]
 BLOOD = %w[toolchain blood-check toolchain certificate signed blood-publish]
 def case_of(what, wants, jobs: nil, good: true, kept: false, **how, &more)
-  at_once { look_at(what, wants, jobs, good, kept, World.new(**how), &more) }
+  at_once { look_at(what, wants, jobs, good, kept, how[:switch] == "on\n", World.new(**how), &more) }
 end
 
-def look_at(what, wants, jobs, good, kept, w)
+def look_at(what, wants, jobs, good, kept, blood, w)
   ok(what, w.names == wants && w.left.empty? && w.good? == good && (jobs.nil? || w.jobs == jobs) && !w.secret?,
      "called: #{w.calls.join("; ")}", "wanted: #{wants.join("; ")}", "jobs: #{w.jobs}, good: #{w.good?}, left: #{w.left}, names the certificate: #{w.secret?}", w.log)
   # What Blood built goes at both ends of a job, however it ended, and at its start the Rust build of the merged branch. A dry run by hand clears nothing.
   ran = w.jobs != ["dry-run"] && !w.jobs.empty?
   stays = (ran && !kept ? [] : ["blood/build"]) + ["rust/target/ci-main/old"] + (ran ? [] : ONCE)
   ok("  of what was built there stays: #{stays.join(", ")}", w.builds == stays, w.builds)
+  ok("  nothing of Blood's asks for Rust", w.notes.grep(/^(rustup|cargo) /).empty?, w.notes) if blood && !w.jobs.empty?
   yield w if block_given?
 end
 
@@ -197,7 +197,7 @@ case_of("on: a change in blood/ gives Blood's", BLOOD, switch: "on\n", files: ["
   ok("  before the upload the engine's rule is looked at with the certificate and team of project.yml, in the folder of the run",
      w.calls[-2] == "signed #{SHA1} #{TEAM}" && w.notes.include?("certificate find #{NAME} #{TEAM}") && w.signs.start_with?("BLOOD=#{w.temp}/blood."), w.calls, w.signs)
   ok("  the check is the one for a release", w.calls[1] == "blood-check --release", w.calls)
-  ok("  it sees no token, and its log says neither the certificate nor the team", one && one[7] == "" && one[8] == "0" && w.log.include?("signed for team (the team), by (the certificate)") && !w.log.include?(TEAM), one, w.log)
+  ok("  it sees no token, and its log says neither the certificate nor the team", one && one[5] == "" && one[6] == "0" && w.log.include?("signed for team (the team), by (the certificate)") && !w.log.include?(TEAM), one, w.log)
   ok("  what an earlier run packed is gone before", !w.log.include?("old build"), w.log)
 end
 case_of("the merge that turns it on does, too", BLOOD, switch: "on\n", files: [])
@@ -231,29 +231,26 @@ case_of("on, nothing to release: too little stops nothing", BLOOD[0, 2], switch:
 case_of("off: too little stops nothing, and nobody looks", RUST + %w[rust-promote], switch: "off\n", labelled: true, room: [0]) { |w| ok("  nobody", w.notes.grep(LOOKS).empty?, w.notes) }
 
 # "Run workflow".
-DRY = %w[toolchain cargo certificate trial signed blood-publish]
+DRY = %w[toolchain certificate trial signed blood-publish]
 case_of("Run workflow, off: today's dry run alone", %w[rust-publish], jobs: ["dry-run"], switch: "off\n", event: "workflow_dispatch")
 ["refs/heads/main", "refs/heads/some/branch"].each do |ref|
   case_of("Run workflow, on, #{ref}: Blood's dry run alone", DRY, jobs: ["dry-run"], switch: "on\n", event: "workflow_dispatch", ref: ref) do |w|
-    ok("  it calls no gh, and no step sees a token", w.notes.none? { |one| one.start_with?("gh ") } && w.envs.all? { |one| one[7] == "" && one[8] == "0" }, w.notes, w.envs)
+    ok("  it calls no gh, and no step sees a token", w.notes.none? { |one| one.start_with?("gh ") } && w.envs.all? { |one| one[5] == "" && one[6] == "0" }, w.notes, w.envs)
     ok("  it uploads nothing and says so to the script", w.calls.last.start_with?("blood-publish --dry-run --out #{w.temp}/blood.") && w.calls.last.end_with?("--team #{TEAM}"), w.calls.last)
-    inside = w.envs.reject { |one| one[0] == "rustup" }.all? { |one| one[1..5].all? { |at| at.start_with?("#{w.temp}/blood.") } && one[6].end_with?("/home") }
+    inside = w.envs.all? { |one| one[1..3].all? { |at| at.start_with?("#{w.temp}/blood.") } && one[4].end_with?("/home") }
     ok("  all of it works in the folder of the run, with the user's own HOME", inside, w.envs)
-    ok("  it asks rustup for a list and installs nothing", w.notes.grep(/^rustup/) == ["rustup toolchain list"], w.notes)
     ok("  the trial, the engine's rule and the dry run get the certificate, and Blood is the run's own",
-       w.calls[3, 2] == ["trial #{SHA1}", "signed #{SHA1} #{TEAM}"] && w.signs.match?(%r{\ABLOOD=#{w.temp}/blood\.\w+/blood/bin/blood PACK_SIGN=#{SHA1}\z}), w.calls, w.signs)
+       w.calls[2, 2] == ["trial #{SHA1}", "signed #{SHA1} #{TEAM}"] && w.signs.match?(%r{\ABLOOD=#{w.temp}/blood\.\w+/blood/bin/blood PACK_SIGN=#{SHA1}\z}), w.calls, w.signs)
     ok("  the log says kind and team", w.log.include?("Apple Development, team #{TEAM}") && w.log.include?("Authority=(the certificate)"), w.log)
   end
 end
-DRY[0..2].each_with_index { |one, i| case_of("#{one} fails: nothing after it, and nothing is left", DRY[0..i], jobs: ["dry-run"], switch: "on\n", event: "workflow_dispatch", fails: one, good: false) }
+DRY[0..1].each_with_index { |one, i| case_of("#{one} fails: nothing after it, and nothing is left", DRY[0..i], jobs: ["dry-run"], switch: "on\n", event: "workflow_dispatch", fails: one, good: false) }
 # With the certificate found, each of the three that need it runs. The job fails all the same, and what runs last is still a dry run.
 ["trial", "no-answer", "no-words", "signed", "trial signed", "no-answer signed blood-publish", "blood-publish"].each do |fails|
   case_of("#{fails}, of the last three: all of them run, the job fails and nothing is left", DRY, jobs: ["dry-run"], switch: "on\n", event: "workflow_dispatch", fails: fails, good: false) do |w|
     ok("  and it uploads nothing", w.calls.last.start_with?("blood-publish --dry-run --out #{w.temp}/blood.") && w.notes.none? { |one| one.start_with?("gh ") }, w.notes)
   end
 end
-case_of("the pinned Rust isn't there: nothing is installed", [], switch: "on\n", event: "workflow_dispatch", fails: "no-rust", good: false)
-
 case_of("the folder's path has 75 letters: all of it runs", DRY, jobs: ["dry-run"], switch: "on\n", event: "workflow_dispatch", letters: 75)
 case_of("it has 76, too many for a socket: nothing runs", [], jobs: ["dry-run"], switch: "on\n", event: "workflow_dispatch", letters: 76, good: false)
 
@@ -265,7 +262,7 @@ def pull(what, wants, files: ["blood/mac/main.blood"], room: [NEEDS_CI], **how, 
 end
 pull("both checks, and Blood's looks at what the PR changes", CHECKS, jobs: ["build-and-test"]) do |w|
   ok("  it gets the base", w.calls.last == "blood-check --base HEAD^1", w.calls)
-  ok("  no step sees a token, and none calls gh", w.envs.all? { |one| one[7] == "" && one[8] == "0" } && w.notes.none? { |one| one.start_with?("gh ") }, w.envs)
+  ok("  no step sees a token, and none calls gh", w.envs.all? { |one| one[5] == "" && one[6] == "0" } && w.notes.none? { |one| one.start_with?("gh ") }, w.envs)
 end
 [["rust/crates/a.rs", "README.md"], ["project.yml"]].each { |files| pull("only #{files.join(" and ")} changed: nothing of Blood's", %w[rust-check], files: files) { |w| ok("  and nobody looks at the disk", w.notes.grep(LOOKS).empty?, w.notes) } }
 [".github/workflows/ios.yml", "scripts/ci-ios-plan.sh", "fixtures/t3/a.sql"].each { |one| pull("#{one} changed, which Blood's tests read: both", CHECKS, files: [one]) }
