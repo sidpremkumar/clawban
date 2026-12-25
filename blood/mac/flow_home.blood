@@ -1,0 +1,108 @@
+/// Home in the window, where the app opens: it gets its pages while it shows, what the user does there goes to the engine once, and
+/// "Caught up" can be taken back in its toast.
+namespace mac
+
+/// The toast after "Caught up", and its button.
+const CAUGHT_UP: str = "caught-up"
+const UNDO: str = "undo-caught-up"
+
+/// What Home needs of the window besides its own state.
+struct AtHome {
+    screen: screens.home.Home
+    /// By the number of a command here, Home's own number for it.
+    asked: Vec<(u64, u64)> = []
+    /// When the user last did something in the window, so that Home knows how long they were away.
+    touched: base.Moment = base.Moment { ms: 0 }
+    toast: Option<u64> = .None
+}
+
+fn AtHome.new(at: ui.Id) -> AtHome { AtHome { screen: screens.home.Home.new(at.child("rest").child("middle").child("home").child("all")) } }
+
+/// The user looks again at a window that may have waited long.
+priv fn is_back(msg: Msg) -> bool { msg is .Front { is: true } | .Reopened | .Chat { it: .Seen { seen: true } } }
+
+/// Somebody's hands. What the engine, the clock or a layout brings is none, or nobody would ever be away.
+priv fn is_by_hand(msg: Msg) -> bool {
+    match msg {
+        .Home { what } => !(what is .Sure { .. })
+        .Do { .. } | .Side { .. } | .Bridge { .. } | .Cards { .. } | .Card { .. } | .Panel { .. } | .Missions { .. } | .Inbox { .. } | .Pulls { .. } | .Queue { .. } | .Prefs { .. } | .Workshop { .. } | .Chat { it: .Typed { .. } } | .Front { .. } | .Closed => true
+        _ => false
+    }
+}
+
+/// After each message, with where the window was before it. Home opens what happened only as the user comes to it, and never closes it
+/// because the window came to the front.
+fn Mac.heed_home(mut a: Mac, msg: Msg, was: sidebar.On, mut cmds: ui.Cmds<Msg>) {
+    let now = a.window.side.now
+    let idle = now.since(a.window.home.touched)
+    let comes = !(was is .Home)
+    if a.window.side.on is .Home && (comes || is_back(msg) && idle.ms >= screens.home.IDLE.ms) {
+        a.window.home.screen.look(now)
+        a.window.home.screen.enter(idle)
+    }
+    if is_by_hand(msg) { a.window.home.touched = now }
+    a.window.home.screen.apart = if a.window.stand is .Apart { why, .. } { why.why.clone() } else { "" }
+    for out in std.mem.replace(mut a.window.home.screen.outs, []) {
+        match out {
+            .Do { n, command, secret } => {
+                a.window.act(command.clone(), secret)
+                a.window.home.asked.push((a.window.count, n))
+            }
+            .Show(place) => a.window.leaves_home(place)
+            .Caught => {
+                let toast = kit.Toast { mood: .Success, title: "You're caught up", detail: "What comes next shows here as new.", actions: [kit.ToastAction { name: UNDO, label: "Undo" }], key: CAUGHT_UP, stays: true }
+                a.window.home.toast = .Some(a.toasts.show(move toast, mut cmds, { what => .Toasts { what } }))
+            }
+            .Sure => {
+                if std.mem.replace(mut a.window.home.toast, .None) is .Some(id) { a.toasts.dismiss(id) }
+                a.window.left.value.home.value.caught_at = .Some(now)
+                a.window.rests += 1
+            }
+            .Changed { follows } => a.show(kit.Toast { mood: .Success, title: if follows == "" { "Changed" } else { "Changed, as follow-up work" }, detail: if follows == "" { "The agents have your words." } else { follows.clone() }, key: "changed" }, mut cmds)
+            .AddProject => a.make(true, "", mut cmds)
+            .Tour => a.window.tour.to = true
+            .Say { text } => a.window.chats.asks.push(.Say { text: text.clone() })
+        }
+    }
+}
+
+priv fn Window.leaves_home(mut w: Window, place: screens.home.Place) {
+    match place {
+        .Board(id) => w.heads(.Some(.Board(id)))
+        .Card(id) => w.heads(.Some(.Card(id)))
+        .Chat(id) => w.heads(.Some(.Card(id)), .Some(.Agent(id)))
+        .Inbox { board, .. } => w.heads(.Some(.Board(board)), .Some(.Tab(.Inbox)))
+        .Mission { board, mission } => w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, mission)))
+        .App { card } => w.show_app(card)
+        .Page { url } | .Pull { url } => w.open_web(url)
+    }
+}
+
+/// "Undo" in the toast. After its time Home does nothing.
+fn Mac.undo_caught_up(mut a: Mac) {
+    a.window.home.toast = .None
+    a.window.home.screen.undo()
+}
+
+fn Mac.on_home(mut a: Mac, what: screens.home.In, mut cmds: ui.Cmds<Msg>) {
+    kit.hand_on(mut cmds, { move what => Msg.Home { what: move what } }) { mut asked => a.window.home.screen.on(what.clone(), mut asked) }
+}
+
+/// What the engine's threads brought, of which Home takes its pages, also while it is hidden: then it is there at once.
+fn Window.home_takes(mut w: Window, came: Came) {
+    let .Page { it } = came else { return }
+    if it.page is .Missions(page) { if it.read is .Missions(board) { w.home.screen.take_missions(board, page) }; return }
+    // An inbox of one board isn't all of them.
+    if it.page is .Inbox(_) && it.read != .Inbox(.None) { return }
+    w.home.screen.take(it.page)
+}
+
+/// How a command ended. True when it was Home's and Home says why.
+fn Window.home_went(mut w: Window, n: u64, how: Ended) -> bool {
+    let .Some(own) = take_own(mut w.home.asked, n) else { return false }
+    w.home.screen.went(own, how.plain())
+}
+
+fn draw_home(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    v.scope("home", { move what: screens.home.In => Msg.Home { what: move what } }) { mut v => screens.home.draw(mut v, "all", w.home.screen, t) }
+}

@@ -123,6 +123,15 @@ priv fn change_agent(mut w: data.Workspace, by: fn(mut data.Agent)) {
     w.cards[0].value.agent = .Some(agent)
 }
 
+test "two boards of one repo stay two projects, each with what is its own" {
+    let w: data.Workspace = world()
+    for b in [0u64, 1] { w.boards[b].value.t3 = .Some(json.keep(data.T3Workspace { project_id: base.TextId { text: "pond" }, project_title: "Pond", workspace_root: "/pond" })) }
+    w.boards[0].value.inbox = [json.keep(an_item("ib-1", .Decision))]
+    w.boards[1].value.inbox = [json.keep(an_item("ib-2", .Decision)), json.keep(an_item("ib-3", .Decision))]
+    let page: data.NeedsYouPage = waiting_now(w, [], [])
+    assert page.is_sound() && page.total == 3 && page.on(w.boards[0].value.id) == 1 && page.on(w.boards[1].value.id) == 2
+}
+
 test "with all of it at once the boards and the unlinked reviews add up, now and later" {
     let w: data.Workspace = world()
     for_review(mut w, 1)

@@ -37,7 +37,7 @@ pub const WIDTH: f32 = 230.0
 }
 
 /// What the window shows beside the sidebar, as far as its rows can say it.
-@derive(Copy, Eq) pub enum On { Nothing, Bridge, Pulls, Workshop, Board(base.Id<base.of.Board>) }
+@derive(Copy, Eq) pub enum On { Nothing, Home, Work, Bridge, Pulls, Workshop, Board(base.Id<base.of.Board>) }
 
 /// What a menu is about.
 @derive(Eq) pub enum Of {
@@ -105,8 +105,11 @@ pub struct Sidebar {
     /// The id of the view `draw_beside` makes, if the window has one.
     pub beside: ui.Id = ui.Id.none()
     pub on: On = .Nothing
-    /// How much waits on the user, over all boards.
+    /// How much waits on the user: over all boards, and the reviews that are on none.
     pub waiting: u64 = 0
+    pub unlinked: u64 = 0
+    /// All reviews that wait, on a board or not.
+    pub reviews: u64 = 0
     /// What counts as waiting now: a card that a coordinator has doesn't until its time is over. Whoever owns the window sets it
     /// each minute and when something happened; the sidebar reads no clock.
     pub now: base.Moment = base.Moment { ms: 0 }
@@ -183,12 +186,7 @@ pub fn Sidebar.show(mut s: Sidebar, page: data.BoardsPage, revision: u64) {
     }
     if s.renaming is .Some((id, _)) && !s.has(.Board(id)) { s.renaming = .None }
     if s.asking is .Some(q) && !s.has_question(q) { s.asking = .None }
-    if s.on is .Board(id) && !s.has(.Board(id)) { s.go(if s.first_board() is .Some(b) { .Board(b) } else { .Nothing }) }
-}
-
-priv fn Sidebar.first_board(s: Sidebar) -> Option<base.Id<base.of.Board>> {
-    for r in s.rows { if r is .Board { at, .. } { return .Some(s.page.boards[at].id) } }
-    .None
+    if s.on is .Board(id) && !s.has(.Board(id)) { s.go(.Home) }
 }
 
 /// The rows at the top of each list, which stay there.
@@ -435,7 +433,7 @@ priv fn Sidebar.toggle(mut s: Sidebar, mut cmds: ui.Cmds<In>) {
     if s.hidden { cmds.focus(ui.Id.none()) }
 }
 
-/// `show` goes to the first board when the page hasn't the one in `on`. So after New Board the window sets `on` only once it has a
+/// `show` goes Home when the page hasn't the one in `on`. So after New Board the window sets `on` only once it has a
 /// page with that board: one read just before would jump away from it.
 pub fn Sidebar.on(mut s: Sidebar, move input: In, mut cmds: ui.Cmds<In>) {
     match move input {

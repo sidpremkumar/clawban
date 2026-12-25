@@ -6,7 +6,14 @@ fn boards(count: u64) -> data.Page { .Boards(data.BoardsPage { boards: [data.Boa
 
 struct Rig { a: Mac, w: ui.Scene<Msg>, revision: u64 = 0, looks: Vec<data.Command> = [], size: ui.Size = ui.Size { w: 1280.0, h: 800.0 } }
 
+/// Most tests are about a board, so this one stands on the first as its page comes. `home_rig` is where the app opens.
 fn rig() -> Rig {
+    let r = home_rig()
+    r.a.window.side.on = .Nothing
+    r
+}
+
+fn home_rig() -> Rig {
     let r = Rig { a: Mac { theme: kit.Theme.new(.Dark) }, w: ui.Scene.open<Msg>(4096, 1280.0, 800.0) }
     r.w.prefer(.Instant)
     r
@@ -17,6 +24,9 @@ fn shown(a: Mac, mut v: ui.View<Msg>) { shell.App.draw(a, Win.Main, mut v) }
 /// The window hears it, and lays out until nothing changes, as the main loop does.
 fn Rig.hear(mut r: Rig, move msg: Msg) {
     let (cmds, host) = (ui.Cmds.new<Msg>(), ui.FakeShell {})
+    if r.a.window.side.on is .Nothing && !r.a.window.diagnosing.is_open() && msg is .Came { it: .Page { it } } && it.page is .Boards(page) {
+        if page.boards.find({ b => !b.completed }) is .Some(first) { r.a.window.side.on = .Board(first.id) }
+    }
     shell.App.update(mut r.a, msg, mut cmds)
     for _ in 0..4 {
         shell.App.prepare(mut r.a, Win.Main, r.size, { text, _ => text.char_count().to_f32() * 7.0 }, { _, _, at => [b.to_f32() * 7.0 for b in at] })

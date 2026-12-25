@@ -1,0 +1,40 @@
+/// The three places at the top of the sidebar, and the row that adds a project.
+namespace sidebar
+
+/// The agents that work now, on every board.
+pub fn Sidebar.running(s: Sidebar) -> u64 { s.page.agents.count({ card => card.group(s.now) is .Some(group) && group == .Running }) }
+
+fn draw_top(mut v: ui.View<In>, s: Sidebar, r: Row, t: kit.Theme) {
+    let (name, icon, on): (str, str, On) = match r { .Work => ("Work", "hammer", .Work), .Pulls => ("Reviews", "arrow.triangle.pull", .Pulls), _ => ("Home", "house", .Home) }
+    // What waits on the user is amber, as beside each project, and those add up to Home's. What goes on without them is grey.
+    let (waits, quiet, help): (u64, u64, str) = match r {
+        .Work => { let n = s.running(); (0, n, if n > 0 { "${kit.counted(n, "agent")} at work" } else { "Your projects and what their agents do" }) }
+        .Pulls => (s.unlinked, if s.reviews > s.unlinked { s.reviews } else { 0 }, if s.reviews > 0 { "${kit.counted(s.reviews, "review")} waiting, ${s.unlinked} in no project" } else { "Pull requests to review" })
+        _ => (s.waiting, 0, if s.waiting > 0 { "${s.waiting} waiting for you" } else { "What needs you, and what happened" })
+    }
+    let chosen = s.on == on
+    v.stack("row", ui.Box { h: high(t) }) { mut v =>
+        kit.pressable(mut v, if waits > 0 || quiet > 0 { "$name, $help" } else { name }, kit.RowLook { chosen, help }, t, .Go(on))
+        kit.row_face(mut v, SIDE, 7.0) { mut v =>
+            kit.board_icon(mut v, "icon", .Symbol { name: icon }, t.scaled(16.0), t.color(if chosen { .SidebarText } else { .SidebarMuted }))
+            kit.row_name(mut v, name, 1.0, if chosen { t.strong(mut v, .Body, .SidebarText) } else { t.words(mut v, .Body, .SidebarText) })
+            if quiet > 0 { v.text("quiet", "$quiet", t.words(mut v, .Mono, .SidebarMuted)) }
+            if waits > 0 {
+                let amber = t.shade(.Amber)
+                v.row("badge", ui.Box { w: .Hug, pad: ui.Insets.xy(6.0, 1.5), style: v.style(ui.Style { bg: .Some(amber.color()), radius: kit.RADIUS_SM }) }) { mut v =>
+                    v.text("count", "$waits", v.style(ui.Style { font: t.font_in(.Micro, ui.FACE_BOLD), color: .Some(amber.foreground().color()) }))
+                }
+            }
+        }
+    }
+}
+
+fn draw_add(mut v: ui.View<In>, t: kit.Theme) {
+    v.stack("row", ui.Box { h: high(t) }) { mut v =>
+        kit.pressable(mut v, "Add project", kit.RowLook { help: "A board for a repo you pick (⇧⌘N)" }, t, .NewBoard)
+        kit.row_face(mut v, 10.0, 6.0) { mut v =>
+            kit.symbol(mut v, "plus", "plus", t.icon(.Meta), t.color(.SidebarMuted))
+            kit.row_name(mut v, "Add project", 1.0, t.words(mut v, .Meta, .SidebarMuted))
+        }
+    }
+}

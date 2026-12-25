@@ -179,7 +179,7 @@ test "a board that is deleted takes its queue and its sheet with it, and a queue
     r.hear(.Queue { what: .Form { what: .Link { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "acme/garden#41" } } } } })
     assert r.a.window.queue.screen.has_draft()
     r.lists_boards([1])
-    assert r.has_no_queue() && r.a.window.side.on == .Board(number(1))
+    assert r.has_no_queue() && r.a.window.side.on is .Home
     r.queues()
     assert r.has_no_queue()
     // Brought back, it reads its queue anew.
@@ -236,7 +236,7 @@ test "a review board turns to its cards and back, and asks before the reviews en
     assert r.says("Review Board Settings") && r.board_hears().is_empty()
     r.presses_key(.Escape)
     assert r.board_hears().is_empty()
-    r.press("Review")
+    r.press("Review, ")
     assert r.board_hears() == [data.ReviewEdit.ShowsKanban(false)]
     r.shows(gates(known()))
     assert r.says("Oil gate 8")

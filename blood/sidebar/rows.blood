@@ -8,10 +8,13 @@ namespace sidebar
 
 /// A row. Numbers are places in the page it was made from, which `Sidebar` keeps beside it.
 @derive(Copy, Eq) pub enum Row {
-    Bridge
-    Workshop
-    /// The boards in no section.
+    Home
+    Work
+    /// Every pull request to review.
+    Pulls
+    /// The boards in no section. The user knows a board as a project, also two of one repo.
     Boards
+    Add
     Linear
     Reviews
     Section { at: u64 }
@@ -38,10 +41,11 @@ fn section_of(page: data.BoardsPage, b: data.BoardRow) -> Option<base.Id<base.of
 /// Open, and in no section: a review board or not.
 priv fn is_loose(page: data.BoardsPage, b: data.BoardRow, review: bool) -> bool { !b.completed && (b.review is .Some(_)) == review && section_of(page, b) is .None }
 
-/// The rows that scroll: the Bridge, the open boards in their groups, and the agents as they are at that moment.
+/// The rows that scroll: the three places, the open boards in their groups, and the agents as they are at that moment.
 fn upper(page: data.BoardsPage, folded: Folded, now: base.Moment) -> Vec<Row> {
-    let out: Vec<Row> = [.Bridge, .Workshop, .Boards]
+    let out: Vec<Row> = [.Home, .Work, .Pulls, .Boards]
     boards(page, .None, mut out, { b => is_loose(page, b, false) && !b.linear })
+    out.push(.Add)
     let before = out.len()
     out.push(.Linear)
     boards(page, .None, mut out, { b => is_loose(page, b, false) && b.linear })
@@ -84,8 +88,10 @@ fn section_key(id: base.Id<base.of.Section>) -> str { "section-${id.text()}" }
 /// A row's name among the others. It stays when the row goes elsewhere, and with it the pointer and the keyboard.
 fn Row.key(r: Row, page: data.BoardsPage) -> str {
     match r {
-        .Bridge => "bridge"
-        .Workshop => "workshop"
+        .Home => "home"
+        .Work => "work"
+        .Pulls => "pulls"
+        .Add => "add"
         .Boards => "boards"
         .Linear => "linear"
         .Reviews => "reviews"
