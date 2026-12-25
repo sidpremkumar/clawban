@@ -75,7 +75,7 @@ priv struct WorldEntry {
     active_pid: u32 = 0
     proxy_handle: Option<u64> = .None
     otel_handle: Option<u64> = .None
-    otel_token: str = ""
+    otel_token: str = "", otel_unread: u64 = 0
     otel_ring: OtelRing = OtelRing {}
     schedule_json: str = ""
     boot_started_ns: u64 = 0
@@ -342,22 +342,23 @@ pub fn Manager.tick(mut m: Manager, wait_ms: u64 = 20) -> bool needs { outside.W
         if (m.entries[idx].summary.state is .Live) && m.entries[idx].proxy_handle is .Some(ph) {
             let snap = ProxyService.poll_flows(ph)
             if snap.requests != m.entries[idx].summary.proxy_requests || snap.rejected != m.entries[idx].summary.proxy_rejected || snap.flows != m.entries[idx].summary.proxy_flows {
-                m.entries[idx].summary.proxy_requests = snap.requests
-                m.entries[idx].summary.proxy_rejected = snap.rejected
-                m.entries[idx].summary.proxy_flows = snap.flows
+                m.entries[idx].summary.proxy_requests = snap.requests; m.entries[idx].summary.proxy_rejected = snap.rejected; m.entries[idx].summary.proxy_flows = snap.flows
                 changed = true
             }
         }
         if m.entries[idx].otel_handle is .Some(oh) {
             let polled = OtelService.poll(oh)
-            if polled.rejected != m.entries[idx].summary.otel_rejected {
-                m.entries[idx].summary.otel_rejected = polled.rejected
-                changed = true
-            }
+            if polled.rejected != m.entries[idx].summary.otel_rejected { m.entries[idx].summary.otel_rejected = polled.rejected; changed = true }
             if !polled.payloads.is_empty() {
-                for raw in polled.payloads { let _ = ingest_otlp_json(raw, m.redactor, mut m.entries[idx].otel_ring) }
+                for batch in polled.payloads { if ingest_otlp(batch, m.redactor, mut m.entries[idx].otel_ring).is_some() { m.entries[idx].summary.otel_decoded += 1 } else { m.entries[idx].otel_unread += 1 } }
                 m.entries[idx].summary.otel_spans = m.entries[idx].otel_ring.recent(32)
                 changed = true
+            }
+            let dropped = polled.dropped + m.entries[idx].otel_unread
+            if polled.received > m.entries[idx].summary.otel_received { m.entries[idx].summary.otel_received = polled.received; changed = true }
+            if dropped > m.entries[idx].summary.otel_dropped {
+                if m.entries[idx].summary.otel_dropped == 0 { push_world_log(mut m.log_seq, mut m.entries[idx].summary, "stderr", "OTel: the app sent trace batches Workshop could not keep (unknown format, unreadable or too many); otel_dropped counts them") }
+                m.entries[idx].summary.otel_dropped = dropped; changed = true
             }
         }
         if pgids_dirty { m.sync_pgids() }

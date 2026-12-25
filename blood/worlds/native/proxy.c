@@ -88,6 +88,7 @@ struct proxy_conn {
     struct proxy_server *srv;
 };
 
+typedef int64_t (*otel_check_fn)(const uint8_t *batch, size_t len); // 1 = the batch decodes; runs on the connection thread
 struct proxy_server {
     uint64_t handle;
     struct proxy_server *next;
@@ -124,7 +125,7 @@ struct proxy_server {
     uint64_t next_seq;
     uint64_t total_requests;
     uint64_t total_rejected;
-    int is_otel; char *otel_q[64]; size_t otel_ql[64]; size_t otel_qh, otel_qc, otel_qbytes; uint64_t otel_rx;
+    int is_otel; uint8_t *otel_q[64]; size_t otel_ql[64]; size_t otel_qh, otel_qc, otel_qbytes; uint64_t otel_rx, otel_drop; otel_check_fn otel_check;
 };
 
 static pthread_mutex_t g_proxy_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -436,6 +437,14 @@ static void send_simple_response(int fd, int status, const char *reason, const c
         (void)write_all(fd, resp, (size_t)n);
         if (blen > 0) (void)write_all(fd, body, blen);
     }
+}
+
+// Takes the oldest queued batch out; the caller holds `lock`, has checked `otel_qc > 0` and frees the result.
+static uint8_t *otel_pop(struct proxy_server *srv, size_t *n) {
+    uint8_t *p = srv->otel_q[srv->otel_qh]; *n = srv->otel_ql[srv->otel_qh];
+    srv->otel_q[srv->otel_qh] = NULL; srv->otel_ql[srv->otel_qh] = 0;
+    srv->otel_qh = (srv->otel_qh + 1) % 64; srv->otel_qc--; srv->otel_qbytes -= *n;
+    return p;
 }
 
 static int cookie_has_token(const char *cookie_hdr, const char *cookie_name, const char *token, size_t token_len) {
@@ -781,7 +790,7 @@ static void *conn_worker(void *arg) {
 
     char host_val[256] = {0}, origin_val[256] = {0}, cookie_val[4096] = {0};
     char token_hdr[256] = {0}, upgrade_val[64] = {0};
-    char sec_fetch_site[64] = {0}, sec_fetch_dest[64] = {0}, accept_val[256] = {0}, traceparent_val[64] = {0};
+    char sec_fetch_site[64] = {0}, sec_fetch_dest[64] = {0}, accept_val[256] = {0}, traceparent_val[64] = {0}, ctype[128] = {0}, cenc[64] = {0};
     int host_count = 0, has_cl = 0, has_te = 0, is_chunked = 0, authed_bearer = 0;
     size_t content_len = 0, out_len = 0;
 
@@ -818,6 +827,8 @@ static void *conn_worker(void *arg) {
                 else if (ci_eq(hname, "Sec-Fetch-Site")) strlcpy(sec_fetch_site, hval, sizeof(sec_fetch_site));
                 else if (ci_eq(hname, "Sec-Fetch-Dest")) strlcpy(sec_fetch_dest, hval, sizeof(sec_fetch_dest));
                 else if (ci_eq(hname, "Accept")) strlcpy(accept_val, hval, sizeof(accept_val));
+                else if (ci_eq(hname, "Content-Type")) { strlcpy(ctype, hval, sizeof(ctype)); ctype[strcspn(ctype, "; \t")] = 0; }
+                else if (ci_eq(hname, "Content-Encoding")) strlcpy(cenc, hval, sizeof(cenc));
                 if (out_len + llen + 3 >= P_MAX_HDR_BYTES) goto hdr_too_large;
                 memcpy(out_hdr + out_len, p, llen); out_len += llen; out_hdr[out_len++] = '\r'; out_hdr[out_len++] = '\n';
             }
@@ -858,37 +869,38 @@ static void *conn_worker(void *arg) {
 
     if (srv->is_otel) {
         if (!ci_eq(method, "POST")) { send_simple_response(cfd, 405, "Method Not Allowed", NULL, "POST required\n"); goto cleanup; }
-        if (strcmp(target, "/v1/traces") != 0 && strncmp(target, "/v1/traces?", 11) != 0) { send_simple_response(cfd, 404, "Not Found", NULL, "Use /v1/traces\n"); goto cleanup; }
-        char *copy = NULL;
-        size_t take = 0;
-        if (is_chunked) {
-            uint8_t *cbuf = NULL;
-            int crc = read_chunked_body(srv, cfd, hdr_buf + hdr_end, already, P_MAX_BODY_BYTES, &cbuf, &take);
-            if (crc == -413) { send_simple_response(cfd, 413, "Payload Too Large", NULL, "OTLP payload too large\n"); goto cleanup; }
-            if (crc == -400) { send_simple_response(cfd, 400, "Bad Request", NULL, "Malformed chunked OTLP body\n"); goto cleanup; }
-            if (crc != 0) goto cleanup;
-            copy = (char *)cbuf;
-        } else {
-            if (content_len > P_MAX_BODY_BYTES) { send_simple_response(cfd, 413, "Payload Too Large", NULL, "OTLP payload too large\n"); goto cleanup; }
-            take = has_cl ? content_len : already;
-            size_t pre = already < take ? already : take;
-            copy = calloc(take + 1, 1);
-            if (!copy) goto cleanup;
+        target[strcspn(target, "?")] = 0;
+        int traces = strcmp(target, "/v1/traces") == 0, is_pb = ci_eq(ctype, "application/x-protobuf"), is_gz = ci_eq(cenc, "gzip"), bad = 0;
+        if (!traces && strcmp(target, "/v1/metrics") != 0 && strcmp(target, "/v1/logs") != 0) { send_simple_response(cfd, 404, "Not Found", NULL, "Use /v1/traces\n"); goto cleanup; }
+        uint8_t *copy = NULL; size_t take = 0;
+        if (is_chunked) bad = read_chunked_body(srv, cfd, hdr_buf + hdr_end, already, P_MAX_BODY_BYTES, &copy, &take);
+        else if (content_len > P_MAX_BODY_BYTES) bad = -413;
+        else {
+            take = has_cl ? content_len : already; size_t pre = already < take ? already : take;
+            if (!(copy = calloc(take + 1, 1))) goto cleanup;
             if (pre > 0) memcpy(copy, hdr_buf + hdr_end, pre);
-            if (pre < take && read_exact(srv, cfd, (uint8_t *)copy + pre, take - pre, P_READ_TIMEOUT_MS) != 0) { memset(copy, 0, take); free(copy); goto cleanup; }
+            if (pre < take && read_exact(srv, cfd, copy + pre, take - pre, P_READ_TIMEOUT_MS) != 0) bad = -400;
         }
+        // Metrics and logs are accepted and discarded. A trace batch is queued only when Workshop can decode it.
+        if (traces && !bad && ((!is_pb && ctype[0] && !ci_eq(ctype, "application/json")) || (!is_gz && cenc[0] && !ci_eq(cenc, "identity")))) bad = -415;
+        if (traces && !bad) { copy[take++] = (uint8_t)(is_pb | is_gz << 1); if (srv->otel_check(copy, take) != 1) bad = -400; } // both readers leave a spare byte for the format
         pthread_mutex_lock(&srv->lock);
-        while (srv->otel_qc > 0 && (srv->otel_qc == 64 || srv->otel_qbytes + take > P_MAX_OTEL_QUEUE_BYTES)) {
-            char *old = srv->otel_q[srv->otel_qh]; size_t olen = srv->otel_ql[srv->otel_qh];
-            srv->otel_q[srv->otel_qh] = NULL; srv->otel_ql[srv->otel_qh] = 0;
-            srv->otel_qh = (srv->otel_qh + 1) % 64; srv->otel_qc--;
-            srv->otel_qbytes = srv->otel_qbytes >= olen ? (srv->otel_qbytes - olen) : 0;
-            if (old) { memset(old, 0, olen); free(old); }
+        srv->otel_rx += (uint64_t)traces; srv->otel_drop += (uint64_t)(traces && bad);
+        if (traces && !bad) {
+            while (srv->otel_qc > 0 && (srv->otel_qc == 64 || srv->otel_qbytes + take > P_MAX_OTEL_QUEUE_BYTES)) { size_t n; uint8_t *old = otel_pop(srv, &n); memset(old, 0, n); free(old); srv->otel_drop++; }
+            size_t qslot = (srv->otel_qh + srv->otel_qc++) % 64;
+            srv->otel_q[qslot] = copy; srv->otel_ql[qslot] = take; srv->otel_qbytes += take; copy = NULL;
         }
-        size_t qslot = (srv->otel_qh + srv->otel_qc++) % 64;
-        srv->otel_q[qslot] = copy; srv->otel_ql[qslot] = take; srv->otel_qbytes += take; srv->otel_rx++;
         pthread_mutex_unlock(&srv->lock);
-        send_simple_response(cfd, 200, "OK", NULL, "{\"partialSuccess\":{}}\n");
+        if (copy) { memset(copy, 0, take); free(copy); }
+        if (bad == -413) send_simple_response(cfd, 413, "Payload Too Large", NULL, "OTLP payload too large\n");
+        else if (bad == -415) send_simple_response(cfd, 415, "Unsupported Media Type", NULL, "Send application/x-protobuf or application/json, plain or gzip\n");
+        else if (bad) send_simple_response(cfd, 400, "Bad Request", NULL, "Could not read the OTLP body\n");
+        else {
+            const char *okay = is_pb ? "HTTP/1.1 200 OK\r\nContent-Type: application/x-protobuf\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                                     : "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 21\r\nConnection: close\r\n\r\n{\"partialSuccess\":{}}";
+            (void)write_all(cfd, okay, strlen(okay));
+        }
         goto cleanup;
     }
 
@@ -1144,9 +1156,10 @@ static struct proxy_server *find_proxy(uint64_t handle) {
     return p;
 }
 
-static uint64_t start_loopback_server(uint16_t upstream_port, int is_otel, const uint8_t *token,
+static uint64_t start_loopback_server(uint16_t upstream_port, otel_check_fn otel_check, const uint8_t *token,
                                       size_t token_len, uint16_t *front_port_out) {
     *front_port_out = 0;
+    int is_otel = otel_check != NULL;
     if ((!is_otel && (upstream_port < 1024 || upstream_port == P_RESERVED_MCP_PORT)) || token_len < 32 || token_len > 128) return 0;
 
     int lfd = -1;
@@ -1192,7 +1205,7 @@ static uint64_t start_loopback_server(uint16_t upstream_port, int is_otel, const
     }
     srv->front_port = front_port;
     srv->upstream_port = upstream_port;
-    srv->is_otel = is_otel;
+    srv->is_otel = is_otel; srv->otel_check = otel_check;
     memcpy(srv->token, token, token_len);
     srv->token[token_len] = 0;
     srv->token_len = token_len;
@@ -1233,24 +1246,19 @@ static uint64_t start_loopback_server(uint16_t upstream_port, int is_otel, const
     return handle;
 }
 
-uint64_t worlds_proxy_start(uint16_t upstream_port, const uint8_t *token, size_t token_len, uint16_t *front_port_out) { return start_loopback_server(upstream_port, 0, token, token_len, front_port_out); }
-uint64_t worlds_otel_start(const uint8_t *token, size_t token_len, uint16_t *otel_port_out) { return start_loopback_server(0, 1, token, token_len, otel_port_out); }
+uint64_t worlds_proxy_start(uint16_t upstream_port, const uint8_t *token, size_t token_len, uint16_t *front_port_out) { return start_loopback_server(upstream_port, NULL, token, token_len, front_port_out); }
+uint64_t worlds_otel_start(const uint8_t *token, size_t token_len, otel_check_fn check, uint16_t *otel_port_out) { return start_loopback_server(0, check, token, token_len, otel_port_out); }
 
-void worlds_otel_poll(uint64_t handle, uint8_t *buf, size_t cap, uint64_t *len_out, uint64_t *rx_out, uint64_t *rej_out) {
-    *len_out = 0; *rx_out = 0; *rej_out = 0;
+void worlds_otel_poll(uint64_t handle, uint8_t *buf, size_t cap, uint64_t *len_out, uint64_t *rx_out, uint64_t *drop_out, uint64_t *rej_out) {
+    *len_out = 0; *rx_out = 0; *drop_out = 0; *rej_out = 0;
     pthread_mutex_lock(&g_proxy_lock);
     struct proxy_server *srv = find_proxy(handle);
     if (!srv) { pthread_mutex_unlock(&g_proxy_lock); return; }
     pthread_mutex_lock(&srv->lock); pthread_mutex_unlock(&g_proxy_lock);
-    *rx_out = srv->otel_rx; *rej_out = srv->total_rejected;
-    while (srv->otel_qc > 0) {
-        char *p = srv->otel_q[srv->otel_qh]; size_t n = srv->otel_ql[srv->otel_qh];
-        if (p && n > cap) { *len_out = (uint64_t)n; break; }
-        srv->otel_q[srv->otel_qh] = NULL; srv->otel_ql[srv->otel_qh] = 0;
-        srv->otel_qh = (srv->otel_qh + 1) % 64; srv->otel_qc--;
-        srv->otel_qbytes = srv->otel_qbytes >= n ? (srv->otel_qbytes - n) : 0;
-        if (p) { if (n > 0) { memcpy(buf, p, n); *len_out = (uint64_t)n; } memset(p, 0, n); free(p); }
-        if (*len_out > 0) break;
+    *rx_out = srv->otel_rx; *drop_out = srv->otel_drop; *rej_out = srv->total_rejected;
+    if (srv->otel_qc > 0) {
+        *len_out = srv->otel_ql[srv->otel_qh]; // longer than `cap`: it stays queued for a call with a buffer that fits
+        if (*len_out <= cap) { size_t n; uint8_t *p = otel_pop(srv, &n); memcpy(buf, p, n); memset(p, 0, n); free(p); }
     }
     pthread_mutex_unlock(&srv->lock);
 }
