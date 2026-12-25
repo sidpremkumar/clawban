@@ -107,7 +107,8 @@ want(post("/v1/traces", nj, JS), okj); want(post("/v1/traces?x=1", njz, JS + "; 
 want(post("/v1/traces", ej, JS, "identity"), okj); want(post("/v1/traces", ep, PB, None, True), okp)
 for path in ("/v1/metrics", "/v1/logs"):
     want(post(path, b"\x00garbage", PB), okp); want(post(path, b"{}", JS), okj); assert post(path, b"x", "text/csv")[0] == 200
-assert post("/v1/other", b"{}", JS)[0] == 404
+# An unknown path reads the body before it answers: closing on unread bytes would reset some of these.
+for _ in range(400): assert post("/v1/other", b"{}", JS)[0] == 404
 bad = [post("/v1/traces", np, "text/plain")[0], post("/v1/traces", np, PB, "deflate")[0], post("/v1/traces", b"\xff\x00garbage\x01", PB)[0],
        post("/v1/traces", b"not json", JS)[0], post("/v1/traces", nj, PB)[0], post("/v1/traces", np, PB, "gzip")[0], post("/v1/traces", npz[:-20], PB, "gzip")[0],
        post("/v1/traces", gzip.compress(b" " * 200_000_000, 9), JS, "gzip")[0], post("/v1/traces", b"[" * 2_000_000, JS)[0], post("/v1/traces", b'{"a":' * 500_000, JS)[0]]
