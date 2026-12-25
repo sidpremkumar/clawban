@@ -181,7 +181,11 @@ priv fn has_left_note(fd: std.os.Fd) -> bool needs { std.sys.Fs } {
 }
 
 /// Takes away what saves of this engine's left that were cut off. What was there `before` stays. For the start, and saves work beside it too.
-pub fn Held.clear_leftovers(h: Held, before: Option<base.Moment>) needs { std.sys.Fs } { let _ = (try h.folder.clear_leftovers(before.map({ move at => std.time.Timestamp { ns: at.ms * 1_000_000 } }))).is_ok() }
+/// So does the journal's folder: a cut-off save there may have words that were forgotten since.
+pub fn Held.clear_leftovers(h: Held, before: Option<base.Moment>) needs { std.sys.Fs } {
+    let _ = (try h.folder.clear_leftovers(before.map({ move at => std.time.Timestamp { ns: at.ms * 1_000_000 } }))).is_ok()
+    if (try h.inner(.Journal)) is .Ok(journal) { let _ = (try journal.clear_leftovers()).is_ok() }
+}
 
 /// Without the sign the boards are as safe, and the next save tries again.
 fn Held.has_sign(h: Held) -> bool needs { std.sys.Fs } {

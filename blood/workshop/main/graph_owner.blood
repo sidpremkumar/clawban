@@ -58,6 +58,7 @@ pub linear struct GraphOwner {
 pub fn GraphOwner.open(place_path: str, secrets_folder: files.Folder, is_dry_run: bool = true) -> GraphOwner
     needs { std.sys.Fs, std.sys.Random, files.Notes, std.sys.Clock, outside.Hashes } fails { Stop } {
     let graph_folder = files.Folder.open(std.path.join(place_path, GRAPH_SUBDIR)) catch { e => fail Stop { why: e.text() } }
+    graph.sweep(graph_folder)
     let state = Shared.new_mutex<keys.Redactor>(keys.Redactor.new())
     defer Shared.release_mutex<keys.Redactor>(move state)
     let fresh = std.Uuid.v4() catch { std.os.Errno { .. } => fail Stop { why: "Could not draw random bytes for graph salt." } }
@@ -206,6 +207,13 @@ priv fn GraphOwner.write_l2_clean(g: GraphOwner, l2: data.L2TraceInfo, raw_body:
             let _ = graph.Graph.put_edge(edge, g.main_branch) catch { e => fail mcpclient.err(e.code, e.detail) }
         }
     }
+}
+
+/// Does the orders about the boards' memories, and tells the engine what each has then. Of a failure its page shows the code.
+pub fn GraphOwner.remembers(mut g: GraphOwner, orders: Vec<data.WorkshopOrder>, socket: str) needs { std.sys.Fs, std.sys.Random, files.Notes, engine.Wire } {
+    let done: graph.Done = graph.remembers(g.folder.path, orders, g.redactor)
+    for code in done.failed { g.last_error = "$code: a board's memory"; g.cached_status.error = g.last_error.clone() }
+    for told in done.answers { let _ = engine.tell_memory(socket, data.BUILD, told, CALL_MS) }
 }
 
 /// Applies a World Graph, Repo Learn, Capsule, MCP, or Multiverse order. Returns `true` when state changed.

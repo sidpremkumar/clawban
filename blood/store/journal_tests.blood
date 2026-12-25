@@ -124,3 +124,17 @@ test "no field of a row takes a secret, whatever it was made from" {
     let j = Journal {}
     assert j.add(now(), POND, .Decision, .Some(ITEM), .None, redact.clean_text("Dig", redactor), redactor).evidence == .Some(ITEM)
 }
+
+test "what a save of a journal left that was cut off goes at the start, as it may have words that were forgotten since" {
+    provide { std.sys.Host, files.NoNotes } {
+        let dir = std.r#test.TempDir.with_prefix("journal-left")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let held = Held.take(Place.new(dir.join("data")?)?, .Engine)?
+        defer held.release()
+        let folder = held.inner(.Journal)?
+        write(folder, told_before("Rake")[0])?
+        std.sys.write_text("${folder.path}/.a.0a1b.clawban-tmp", "Rake")?
+        held.clear_leftovers(.None)
+        assert [one.name.clone() for one in std.sys.Fs.list(folder.path)?] == [journal_file(POND)]
+    }
+}

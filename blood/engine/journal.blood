@@ -358,3 +358,9 @@ fn Server.remembers(mut s: Server, mut hub: Hub, id: u64, what: data.MemoryCall)
     let came: Result<(), data.Refused> = try s.owner.changes_memory(what, s.now())
     say(mut hub, id, if came is .Err(why) { .Refused(why.clone()) } else { .Workshop(.Ok) }, false)
 }
+
+/// For `Program.Workshop`: tells the engine what a board has. Whether the engine heard it.
+pub fn tell_memory(path: str, build: str, told: data.MemoryCall, ms: u64) -> bool needs { Wire } {
+    let heard: Option<(str, data.WorkshopReply)> = try hello_and_call(path, build, .Memory(told.clone()), ms)
+    heard.is_some()
+}

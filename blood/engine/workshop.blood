@@ -390,7 +390,8 @@ priv fn run_workshop_once(command: std.sys.Command) -> (str, str) needs { std.sy
 }
 
 /// Wire client for `Program.Workshop` and `Program.App`: authenticates over `engine.sock` and returns `(engine_name, WorkshopReply)`.
-pub fn workshop_hello_and_call(path: str, build: str, call: data.WorkshopCall, ms: u64) -> (str, data.WorkshopReply) needs { Wire } fails { data.Refused, data.Gone } {
+pub fn workshop_hello_and_call(path: str, build: str, call: data.WorkshopCall, ms: u64) -> (str, data.WorkshopReply) needs { Wire } fails { data.Refused, data.Gone } { hello_and_call(path, build, .Workshop(call.clone()), ms)? }
+priv fn hello_and_call(path: str, build: str, move call: data.Call, ms: u64) -> (str, data.WorkshopReply) needs { Wire } fails { data.Refused, data.Gone } {
     let end: u64 = std.sys.Clock.now() + ms * MS
     let raw: i32 = Codes.connect(std.bytes.of_str(path))
     if raw < 0 { fail data.Gone { may_have_acted: false } }
@@ -413,7 +414,7 @@ pub fn workshop_hello_and_call(path: str, build: str, call: data.WorkshopCall, m
     if theirs != build { fail updated() }
     said(fd, mut poll, line_of(.Hello { build: build.clone() }), end) catch { _ => fail data.Gone { may_have_acted: false } }
     let _ = heard_back(fd, mut poll, end) catch { _ => fail data.Gone { may_have_acted: false } }
-    said(fd, mut poll, line_of(.Workshop(call.clone())), end) catch { _ => fail data.Gone { may_have_acted: false } }
+    said(fd, mut poll, line_of(call), end) catch { _ => fail data.Gone { may_have_acted: false } }
     let reply = heard_back(fd, mut poll, end) catch { _ => fail data.Gone { may_have_acted: true } }
     match reply {
         .Workshop(r) => (eng, r)
