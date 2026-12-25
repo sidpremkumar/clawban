@@ -117,7 +117,7 @@ test "what was done is told as done, whichever look after it fails" {
                 after += 1
                 if did.said.is_none() { wrong.push("${it.tool}, $reads reads: ${did.why}"); continue }
                 if did.asks.len() == whole.asks.len() && !did.words().starts_with("Done: ${it.done}") { wrong.push("${it.tool}: ${did.words()}") }
-                assert did.words().starts_with("Done: ") && did.words().contains("The board couldn't be read just now") && did.words().ends_with("don't do this again.")
+                assert did.words().starts_with("Done: ") && did.words().contains("The board couldn't be read just now: ${if no is .Some(why) { why.why.clone() } else { "Clawban didn't answer." }}") && did.words().ends_with("don't do this again.")
             }
         }
         if after == 0 { wrong.push("${it.tool} ${it.args} looks at nothing after its change") }
@@ -173,5 +173,24 @@ test "what was refused along the way is told too when nothing can be read after 
     let no: data.Refused = data.Refused { quoted: "from outside", ..no_answer() }
     let did: Did = it.runs(Lasts { acts: 1, reads: it.runs().reads.len() - 1, no: .Some(no) })
     let inside: str = a_call("create_board", "{}", .Agent, false).fence.inline("from outside")
-    assert did.words().starts_with("Done: the board \"Yard\" was made ${board_link(garden())}. Not done: No answer in time. $inside The board couldn't be read just now")
+    assert did.words().starts_with("Done: the board \"Yard\" was made ${board_link(garden())}. Not done: No answer in time. $inside The board couldn't be read just now: No answer in time. $inside So how")
+}
+
+test "what a tool refuses by itself after a change is refused, with its own reason and what was done" {
+    let w: World = full()
+    w.missions[0].1.review = .None
+    let odd: str = unexpected().why
+    for (it, why) in [
+        // The engine's answer names nothing that was made, or what it shows then doesn't fit.
+        (Sample { tool: "create_due_today_board", args: "{}", done: "the board for today was asked for.", w: w.clone(), by: .Agent }, odd.clone())
+        (Sample { tool: "canvas_publish", args: r#"{"html":"x"}"#, done: "the canvas was published.", w: w.clone() }, odd.clone())
+        (Sample { tool: "canvas_publish", args: r#"{"html":"x"}"#, done: "the canvas was published (id gone).", w: w.clone(), made: [.Canvas(a_page("gone"))] }, "No canvas \"gone\" on \"Garden\". Use clawban_canvas_list.")
+        (Sample { tool: "canvas_png", args: r#"{"id":"plan"}"#, done: "the canvas was drawn.", w: w.clone() }, odd.clone())
+        (Sample { tool: "start_mission", args: r#"{"goal":"Pond"}"#, done: "the mission was proposed.", w: w.clone() }, odd.clone())
+        (Sample { tool: "start_mission", args: r#"{"goal":"Pond"}"#, done: "the mission was proposed ${mission_link(n<base.of.Mission>(9))}.", w: w.clone(), made: [.Mission(n<base.of.Mission>(9))] }, "That mission no longer exists.")
+        (Sample { tool: "review_plan", args: r#"{"verdict":"pass","summary":"Good"}"#, done: "the mission was changed.", w: w.clone() }, odd.clone())
+    ] {
+        let did: Did = it.runs()
+        assert did.asks.len() == 1 && did.said.is_none() && !did.unsure && did.why == "Already done, so don't do it again: ${it.done} After that: $why"
+    }
 }
