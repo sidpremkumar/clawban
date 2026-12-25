@@ -90,7 +90,7 @@ priv fn program_in(answer: str) -> Program fails { outside.Failed } {
 /// Whether it is the command line, so that a message can't end up in a shell.
 fn Program.is(p: Program, cli: data.RexCli) -> bool {
     if p.exit.is_some() { return false }
-    for said in [p.name.clone(), base.last_part(p.argv0) ?? "", base.last_part(p.path) ?? ""] {
+    for said in [p.name.clone(), std.path.file_name(p.argv0) ?? "", std.path.file_name(p.path) ?? ""] {
         let lower = std.text.lower(said)
         for name in [cli.word(), if cli == .Agy { "antigravity" } else { cli.word() }] { if lower == name || lower.starts_with("$name-") { return true } }
     }

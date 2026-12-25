@@ -87,7 +87,7 @@ priv fn entries(folder: str) -> Option<Vec<(str, str)>> needs { outside.Others }
 /// The skills in `folder`, one in each folder there. A plugin's are called `plugin:folder`, and `folder` may be one itself.
 priv fn skills_in(folder: str, plugin: str, from: data.SkillFrom) -> Vec<data.Named> needs { outside.Others } {
     let out: Vec<data.Named> = []
-    if plugin != "" { if skill_at(folder, "SKILL.md", "$plugin:${last_part(folder)}", true, data.SkillOf { from, is_command: false }) is .Some(itself) { out.push(itself) } }
+    if plugin != "" { if skill_at(folder, "SKILL.md", "$plugin:${std.path.file_name(folder) ?? folder}", true, data.SkillOf { from, is_command: false }) is .Some(itself) { out.push(itself) } }
     for (name, at) in entries(folder) ?? [] {
         if skill_at(at, "SKILL.md", if plugin == "" { name.clone() } else { "$plugin:$name" }, plugin != "", data.SkillOf { from, is_command: false }) is .Some(skill) { out.push(skill) }
     }
@@ -99,7 +99,7 @@ priv fn commands_in(folder: str, from: data.SkillFrom) -> Vec<data.Named> needs 
     let out: Vec<data.Named> = []
     for (name, at) in entries(folder) ?? [] {
         if !name.ends_with(".md") || !at.ends_with(".md") { continue }
-        if skill_at(std.path.parent(at) ?? "/", last_part(at), name[..name.len() - 3].clone(), true, data.SkillOf { from, is_command: true }) is .Some(command) { out.push(command) }
+        if skill_at(std.path.parent(at) ?? "/", std.path.file_name(at) ?? at, name[..name.len() - 3].clone(), true, data.SkillOf { from, is_command: true }) is .Some(command) { out.push(command) }
     }
     out
 }
@@ -223,8 +223,6 @@ fn plain_path(path: str) -> str {
     }
     "/${std.text.join(parts, "/")}"
 }
-
-priv fn last_part(path: str) -> str { path[(path.rfind("/") catch { std.NotFound { .. } => return path.clone() }) + 1..].clone() }
 
 priv fn items_in(from: std.json.Value, key: str) -> Vec<std.json.Value> {
     let .Some(list) = from.get_view(key) else { return [] }

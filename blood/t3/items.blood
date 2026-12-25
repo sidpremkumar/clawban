@@ -78,7 +78,7 @@ priv fn call_of(folder: str, kind: str, payload: std.json.Value, title: Option<s
             let file = mask(json.text_in(payload, "fileName") ?? "")
             let diff = mask(json.text_in(payload, "diffStr") ?? "")
             let verb = if diff.starts_with("--- /dev/null") { "Created" } else { "Edited" }
-            Call { tool: .Edit, line: "$verb ${code(base.last_part(file) ?? "file", 200)}", input: file, output: diff }
+            Call { tool: .Edit, line: "$verb ${code(std.path.file_name(file) ?? "file", 200)}", input: file, output: diff }
         }
         "file_search" => {
             let pattern = mask(either(json.text_in(payload, "pattern"), title) ?? "")

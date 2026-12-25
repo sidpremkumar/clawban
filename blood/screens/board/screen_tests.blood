@@ -208,6 +208,11 @@ test "New Card is typed into To Do, or into the first column on show" {
     let r = rig(r.p)
     r.types("Buy tar")
     assert r.s.unsent() == [NewCard { board: .Some(id(1)), column: .Some(id(12)), title: "Buy tar" }]
+    // Another To Do is on show.
+    r.p.board.columns[2].value.role = .Todo
+    let r = rig(r.p)
+    r.types("Buy tar")
+    assert r.s.unsent() == [NewCard { board: .Some(id(1)), column: .Some(r.p.board.columns[2].value.id), title: "Buy tar" }]
 }
 
 test "a title that wasn't made is kept and comes back into its field, on its own board and after a restart" {
