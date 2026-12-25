@@ -356,6 +356,13 @@ final class PhoneTests: XCTestCase {
         XCTAssertTrue(end.waitForExistence(timeout: 5) && end.isHittable, "it is where it was left")
     }
 
+    func testAPageWithoutItsRuleShowsNothingAndSaysSo() {
+        open("-norule")
+        app.buttons["Canvas"].tap()
+        XCTAssertTrue(says("no rules").waitForExistence(timeout: 10))
+        XCTAssertFalse(app.webViews.staticTexts.firstMatch.waitForExistence(timeout: 2))
+    }
+
     /// The app tells the page what is on the board, sets how wide it is and asks how high. The page may copy only after a real press.
     func testWhatTheAppDoesInAPageIsNoPress() {
         // In large text the app sets the width too.
