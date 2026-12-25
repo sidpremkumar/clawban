@@ -32,6 +32,8 @@ packages() { sed -n "s/^run $1//p" <<<"$chosen"; }
 
 logs=build/check
 rm -rf "$logs"; mkdir -p "$logs" build/db
+# `publishing` and `pack` take Sparkle out of build/. It is fetched before them, or several would do that at once, each in the others' way.
+if runs publishing || runs pack; then pack/sparkle.sh >/dev/null || { echo "FAIL  sparkle: it can't be fetched, so nothing was run"; exit 1; }; fi
 lint() { scripts/kept.py run lint bash -c 'set -o pipefail; blood --db build/db/lint --json lint 2>/dev/null | scripts/facts.py lint'; }
 # What a step that failed said: its last 40 lines, and before them the first 20 further up that say what failed.
 shows() { { tail -r "$1" | sed 1,40d | tail -r | grep -iE '^[[:space:]]*fail(ed)?[^[:alpha:]]' | head -20; tail -40 "$1"; } | sed 's/^/        /'; }
@@ -56,7 +58,14 @@ guard() { scripts/kept_tests.py && scripts/grouped_tests.py && scripts/facts_tes
 step guard guard
 hands() { scripts/measure/usage_tests.sh && scripts/measure/beside_tests.sh && scripts/drive/play_tests.sh && scripts/takeover/window_tests.sh && scripts/update/gate_tests.sh; }
 some hands hands
-publishing() { scripts/pack/workflow_tests.rb && scripts/pack/signing_tests.rb && scripts/pack/plan_tests.sh && scripts/pack/tools_tests.sh && scripts/pack/publish_tests.sh; }
+publishing() {
+    local one code=0 all=()
+    for one in workflow_tests.rb signing_tests.rb plan_tests.sh tools_tests.sh publish_tests.sh; do "scripts/pack/$one" >"$logs/$one.log" 2>&1 & all+=("$! $one"); done
+    for one in "${all[@]}"; do
+        if wait "${one% *}"; then tail -1 "$logs/${one#* }.log"; else code=1; echo "FAIL  ${one#* }"; shows "$logs/${one#* }.log"; fi
+    done
+    return $code
+}
 some publishing publishing
 some bar scripts/bar_test.sh
 some drain scripts/drain_test.sh
@@ -96,8 +105,8 @@ for i in "${!names[@]}"; do
     else
         if only_timed "$logs/$name.log" "$name" $code; then again+=("$name"); else failed=1; fi
         echo "FAIL  $name"
-        # What its programs say on their way stands before their results, and nothing else can tell why one ended there.
-        if [ "$name" = box ]; then sed 's/^/        /' "$logs/$name.log"; else shows "$logs/$name.log"; fi
+        # What its programs say on their way stands before their results, and nothing else can tell why one ended there. The other has only what failed.
+        if [ "$name" = box ] || [ "$name" = publishing ]; then sed 's/^/        /' "$logs/$name.log"; else shows "$logs/$name.log"; fi
     fi
 done
 
