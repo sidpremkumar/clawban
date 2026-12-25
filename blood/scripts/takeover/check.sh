@@ -5,7 +5,7 @@ set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
 export PATH="$PATH:$HOME/.blood/bin" built=""
 if [ "${1:-}" = --built ]; then built=--built; shift; fi
-scripts/facts.py build $built takeover.trial:takeover-trial || exit 1
+scripts/facts.py build $built takeover || exit 1
 kills="${1:-60}"
 T="$(cd "$(mktemp -d "${LAB_ON:-/tmp}/clawban-takeover.XXXXXX")" && pwd -P)" && [ -n "$T" ] || exit 1
 sleepers=()

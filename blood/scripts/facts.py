@@ -37,7 +37,7 @@ ABOUT = {
     "drop": ("scripts/drop_test.sh", "shell"),
     "box": ("scripts/drive", "shell", "scripts/not-on-27.txt"),
     "pack": ("pack", "scripts/pack"),
-    "publishing": ("pack", "scripts/pack", "../.github/workflows", "../scripts", "scripts/facts.py", "scripts/check.sh", "proofs/signtrial"),
+    "publishing": ("pack", "scripts/pack", "../.github/workflows", "../scripts", "scripts/facts.py", "scripts/kept.py", "scripts/check.sh", "proofs/signtrial"),
     "takeover": ("pack", "scripts/takeover", "takeover"),
 }
 # What a change can be about beside blood/: what the tests of `publishing` read.
@@ -50,8 +50,9 @@ UNREAD = ("scripts", "spikes", "proofs", "pack", "docs", "..", "AGENTS.md", "PLA
 NOT_ON_27 = "scripts/not-on-27.txt"
 # What `check.sh --release` leaves out: whoever merges a release runs these by hand, on exactly its head (docs/releasing.md).
 NOT_FOR_A_RELEASE = ("test", "asan", "ubsan", "hands", "bar", "drain", "frame", "drop", "box", "engine", "mcp")
-# The steps that run scripts/STEP/check.sh as `pack` does, and the programs that each of them starts.
-PROGRAMS = {"build": ("mac",), "engine": ("engine.rounds", "engine.trial"), "mcp": ("engine.rounds", "engine.trial", "mcp.server", "mcp.bridge"), "takeover": ("takeover.trial",)}
+# The steps that run scripts/STEP/check.sh as `pack` does, and the programs that each of them starts, as PACKAGE:FILE.
+ENGINE = ("engine.rounds:engine-rounds", "engine.trial:engine-trial")
+PROGRAMS = {"build": ("mac:mac",), "engine": ENGINE, "mcp": (*ENGINE, "mcp.server:clawban-mcp-server", "mcp.bridge:clawban-mcp"), "takeover": ("takeover.trial:takeover-trial",)}
 # The most lines of product in all, without the proofs, whatever the steps may take (PLAN.md).
 MOST = 102_500
 CODE = {".blood", ".c", ".h", ".m", ".metal", ".py", ".rs", ".sh", ".swift"}
@@ -302,9 +303,9 @@ def made_of(name, have):
 
 
 def build(*args):
-    """Beside each program lies what it was built from. Its time says nothing: Blood leaves a program alone that would come out the same."""
+    """Each is PACKAGE:FILE, or a step of PROGRAMS for all of its. Beside each program lies what it was built from. The file's time says nothing: Blood leaves a program alone that would come out the same."""
     have, bad = packages(), []
-    for name, to in (one.split(":") for one in args if one != "--built"):
+    for name, to in dict.fromkeys(tuple(one.split(":")) for arg in args if arg != "--built" for one in PROGRAMS.get(arg, (arg,))):
         program, note = ROOT / "build" / to, ROOT / "build" / f"{to}.made-of"
         if name not in have:
             return [f"FAIL  {name} is no package of the workspace"]
@@ -373,7 +374,7 @@ def choose(files, have):
     if all(f.startswith("../") for f in files):
         left |= dict.fromkeys(("check", "lint"), "nothing changed in blood/")
     for step, more in PROGRAMS.items():
-        built, more = set(), list(more)
+        built, more = set(), [one.split(":")[0] for one in more]
         while more:
             name = more.pop()
             if name in have and name not in built:

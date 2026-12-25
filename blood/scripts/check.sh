@@ -76,10 +76,7 @@ for kind in asan ubsan; do some $kind tests $kind; done
 some box scripts/drive/box_tests.sh
 # Beside the tests, and one after the other, as they share a database: the programs of the last steps, and the app.
 built=()
-if runs engine || runs mcp; then built+=(engine.rounds:engine-rounds engine.trial:engine-trial); fi
-if runs mcp; then built+=(mcp.server:clawban-mcp-server mcp.bridge:clawban-mcp); fi
-if runs takeover; then built+=(takeover.trial:takeover-trial); fi
-if runs build; then built+=(mac:mac); fi
+for name in engine mcp takeover build; do if runs $name; then built+=($name); fi; done
 [ ${#built[@]} = 0 ] || step build scripts/kept.py run build scripts/facts.py build "${built[@]}"
 
 # What gets another run. The hands' scripts all do, as those after the late one didn't run.

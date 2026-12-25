@@ -180,7 +180,7 @@ class Chosen(unittest.TestCase):
             (["scripts/mcp/check.sh"], self.ALWAYS | {"mcp"}, [], None),
             (["pack/check.sh"], self.ALWAYS | {"pack", "publishing"}, [], None),
             (["scripts/facts.py"], self.ALWAYS | {"hands", "publishing"}, [], None),
-            *(([one], self.ALWAYS | {"publishing"}, [], None) for one in ("scripts/check.sh", "proofs/signtrial/trial.sh")),
+            *(([one], self.ALWAYS | {"publishing"}, [], None) for one in ("scripts/check.sh", "scripts/kept.py", "proofs/signtrial/trial.sh")),
             (["../.github/workflows/ci.yml"], {"publishing"}, [], None),
             (["../scripts/ci-release-plan.sh"], {"publishing"}, [], None),
             (["b/sample.sql"], self.ALWAYS | {"build", "mcp"}, [], ["b", "mac", "mcp.server"]),
@@ -600,6 +600,8 @@ class Built(unittest.TestCase):
                 put("build/one", "from before anybody wrote that down")
                 self.assertIn("isn't built from", facts.build("--built", "up:one")[0])
                 self.assertEqual((facts.build("up:one"), facts.build("--built", "up:one")), ([], []))
+                with mock.patch.object(facts, "PROGRAMS", {"both": ("up:one", "low:two"), "first": ("up:one",)}):
+                    self.assertEqual([len(facts.build(*args)) for args in (["--built", "both"], ["--built", "first"], ["first", "both"], ["--built", "both"])], [1, 0, 0, 0])
                 for at, counts in ("up/main.blood", True), ("low/main.blood", True), ("low/new.c", True), ("workspace.blood", True), ("other/main.blood", False), ("low/main_tests.blood", False):
                     with self.subTest(at=at):
                         was = (root / at).read_text() if (root / at).is_file() else None
