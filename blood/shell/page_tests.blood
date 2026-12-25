@@ -445,8 +445,8 @@ test "what the app calls in a page is no press of the user's, so the page may co
     provide { Native, RunLoop, Objects } {
         let window = Objects.ask(Objects.class(c"NSWindow"), Objects.selector(c"new"))
         let content = Objects.ask(window, Objects.selector(c"contentView"))
-        // It only asks whether it may: nothing in here copies.
-        let may = "const may = () => say([navigator.userActivation.isActive, navigator.userActivation.hasBeenActive, document.queryCommandEnabled('copy')].join())"
+        // Nothing in here copies. That a page can't without a press, and can after one, is in scripts/drive/copy_tests.m, which has a pasteboard of its own.
+        let may = "const may = () => say([navigator.userActivation.isActive, navigator.userActivation.hasBeenActive].join())"
         // Both before it is there and after, with what the app tells a canvas and what it asks of any page.
         let page = open("<style>p { position: fixed; inset: 0 }</style><p>x</p><script>$may; window.board = () => { may(); setTimeout(may) }; addEventListener('click', may)</script>")
         Objects.give(content, Objects.selector(c"addSubview:"), page)
@@ -459,12 +459,12 @@ test "what the app calls in a page is no press of the user's, so the page may co
             // That it is there is told somewhere between.
             for later in [false, true] {
                 let step = "${if is_there { "once it is there" } else { "before it is there" }}${if later { ", a moment later" } else { "" }}: "
-                let before = until(said("false,false,false"), step)
+                let before = until(said("false,false"), step)
                 assert before.all({ one => one is .Loaded { .. } })
             }
         }
         click(page)
-        assert until(said("true,true,true"), "after a real click: ").is_empty()
+        assert until(said("true,true"), "after a real click: ").is_empty()
         Native.page_keep(HOST, [])
     }
 }
