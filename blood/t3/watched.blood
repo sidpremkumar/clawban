@@ -2,13 +2,15 @@
 /// A thread that can't be read is `.None` and hides no other.
 namespace t3
 
-/// Each thread with the message the user typed last, if there is one. SQLite takes the other columns from the row with the highest
-/// ordinal. One without words, such as only a picture, counts too. The last column: there is one that doesn't say who wrote it.
-const TYPED: str = "SELECT t.thread_id, i.turn_item_id, json_extract(i.payload_json, '$.text'), MAX(i.ordinal),
-       EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items u WHERE u.thread_id = t.thread_id AND u.type = 'user_message' AND json_extract(u.payload_json, '$.createdBy') IS NULL)
+/// Each thread with the message the user typed last, if there is one, looked for from the end. One without words, such as only a picture,
+/// counts too. The last column, where there is none: whether one doesn't say who wrote it. That goes through all of them, so only then.
+const TYPED: str = "SELECT t.thread_id, i.turn_item_id, json_extract(i.payload_json, '$.text'),
+       CASE WHEN i.turn_item_id IS NULL THEN EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items u
+         WHERE u.thread_id = t.thread_id AND u.type = 'user_message' AND json_extract(u.payload_json, '$.createdBy') IS NULL) END
 FROM orchestration_v2_projection_threads t LEFT JOIN orchestration_v2_projection_turn_items i
-  ON i.thread_id = t.thread_id AND i.type = 'user_message' AND json_extract(i.payload_json, '$.createdBy') = 'user'
-WHERE t.thread_id IN (SELECT value FROM json_each(?1)) AND t.deleted_at IS NULL GROUP BY t.thread_id"
+  ON i.turn_item_id = (SELECT n.turn_item_id FROM orchestration_v2_projection_turn_items n
+    WHERE n.thread_id = t.thread_id AND n.type = 'user_message' AND json_extract(n.payload_json, '$.createdBy') = 'user' ORDER BY n.ordinal DESC LIMIT 1)
+WHERE t.thread_id IN (SELECT value FROM json_each(?1)) AND t.deleted_at IS NULL"
 
 /// Each thread with its latest run, if it has one, and whether any of its runs goes on.
 const LATEST_RUN: str = "SELECT t.thread_id, r.status, coalesce(r.completed_at, (SELECT MAX(completed_at) FROM orchestration_v2_projection_runs WHERE thread_id = t.thread_id)),
@@ -60,7 +62,7 @@ pub fn Db.said(mut db: Db, threads: Vec<base.TextId<base.of.Thread>>, mask: |str
             let is_answer = id.starts_with(ANSWER) || id.starts_with(FEEDBACK)
             found.insert(row.text(0) ?? "", data.Typed.Last { said: data.Said { id, text: if text.trim() == "" { "" } else { mask(text) }, is_answer } })
         }
-            else if !row.flag(4) { found.insert(row.text(0) ?? "", data.Typed.Nothing) }
+            else if !row.flag(3) { found.insert(row.text(0) ?? "", data.Typed.Nothing) }
     }
     [found.lookup(t.text) for t in threads]
 }
