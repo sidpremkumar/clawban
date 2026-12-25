@@ -29,9 +29,7 @@ pub fn Fade.slide(f: Fade, page: str, now_ns: u64) -> ui.Transition {
     if now_ns < f.until_ns || f.goes(page) { .Curve(ui.motion.SETTLE.enter) } else { .Snap }
 }
 
-/// Whether this is the layout in which it goes to `page`. What fades out has to be there once more, marked with `fade_exit`: with that
-/// mark all the time, each row in it that goes by itself would fade as well.
-pub fn Fade.goes(f: Fade, page: str) -> bool { f.page != page && f.page != "" && page != "" }
+priv fn Fade.goes(f: Fade, page: str) -> bool { f.page != page && f.page != "" && page != "" }
 
 /// After a layout. For true it is laid out again.
 pub fn Fade.shown(mut f: Fade, page: str, now_ns: u64) -> bool {

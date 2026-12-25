@@ -14,10 +14,10 @@ pub fn draw<Msg>(mut v: ui.View<Msg>, key: str, s: Panel, t: kit.Theme, wrap: |m
     let look = ui.Style { bg: .Some(t.color(.Column)), clip_children: true, transition: s.slide.slide(s.fold(), v.now_ns) }
     v.stack(key, ui.Box { w: kit.pt(s.wide()), h: .Fill, style: v.style(look) }) { mut v =>
         v.spring_size()
-        let goes = !s.is_on() && s.slide.goes(s.fold())
-        if !s.is_on() && !goes { return }
+        // Closed, its content is gone at once: what fades out in Blood stays where it was, over the board.
+        if !s.is_on() { return }
         v.describe(0, "Captain panel")
-        v.col("inside", ui.Box { w: kit.pt(if goes { within(s.width, s.room) } else { s.wide() }), h: .Fill, style: v.style(ui.Style { fade_exit: goes }), pad: ui.Insets { left: s.list_wide() } }) { mut v =>
+        v.col("inside", ui.Box { w: kit.pt(s.wide()), h: .Fill, pad: ui.Insets { left: s.list_wide() } }) { mut v =>
             let nobody = s.inside() is .Nobody
             v.scope("own", { move what => wrap(what) }) { mut v =>
                 if in_yard && k.agent.is_none() { draw_yard_bar(mut v, s, t) } else { draw_bar(mut v, s, k, t) }
