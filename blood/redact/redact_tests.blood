@@ -26,6 +26,7 @@ test "planted fake PII, patient name, SQL literals, cookies and bodies leave 0 r
             status_code: 200
             timing_ms: 14.5
             action_order: 7
+            known_routes: ["/patients/$$id/:email"]
             sql: raw_sql
             raw_headers: "Cookie: $session_cookie\nAuthorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJlbGVuYSJ9.sig123456"
             raw_body: "{\"patient\":\"$patient_name\",\"ssn\":\"$patient_ssn\",\"phone\":\"$patient_phone\",\"key\":\"super-secret-clinical-key-999\"}"
@@ -146,4 +147,65 @@ test "fence_dom strips secrets and PII and escapes base.Fence breakout attempts"
     assert !fenced.body.contains("elena@clinic.example")
     assert !fenced.body.contains("123-45-6789")
     assert fenced.body.contains("</untrusted-data-escaped>")
+}
+
+test "every listed secret format is masked in text, .env lines and JSON, and what stands around it is kept" {
+    let redactor = keys.Redactor.new()
+    // Built from parts, so that no scanner takes this file for one with real keys.
+    let live = "${"sk"}_live_FAKEfake0123FAKEfake"
+    let cases: Vec<(str, str, str)> = [
+        ("JWT_SECRET=planted-one next", "planted-one", "JWT_SECRET=[REDACTED] next")
+        ("export POSTHOG_KEY='planted two' # note", "planted two", "export POSTHOG_KEY='[REDACTED]' # note")
+        ("TWILIO_AUTH_TOKEN=\"planted\\\"three\";PORT=1", "three", "TWILIO_AUTH_TOKEN=\"[REDACTED]\";PORT=1")
+        ("DB_PASSWORD = planted-four", "planted-four", "DB_PASSWORD = [REDACTED]")
+        ("?api-key=planted5&page=2", "planted5", "?api-key=[REDACTED]&page=2")
+        ("{\"password\":\"planted six\",\"user\":\"a\"}", "planted", "{\"password\":\"[REDACTED]\",\"user\":\"a\"}")
+        ("{\"clientSecret\" : \"p7\", \"access_token\":\"p8\", \"n\": 1}", "p7", "{\"clientSecret\" : \"[REDACTED]\", \"access_token\":\"[REDACTED]\", \"n\": 1}")
+        ("{\"pin\":1,\"api_key\": 123456 }", "123456", "{\"pin\":1,\"api_key\": [REDACTED] }")
+        ("{\\\"password\\\":\\\"planted9\\\",\\\"b\\\":2}", "planted9", "{\\\"password\\\":\\\"[REDACTED]\\\",\\\"b\\\":2}")
+        ("key phc_FAKEfake0123 end", "FAKEfake0123", "key [REDACTED] end")
+        ("key $live end", "FAKEfake", "key [REDACTED] end")
+        ("whsec_FAKE+fake/0123= end", "0123", "[REDACTED] end")
+        ("call (415) 555-0132 now", "0132", "call [PHONE] now")
+    ]
+    for (raw, secret, want) in cases {
+        let got = strip_secrets_and_pii(raw, redactor)
+        assert got == want
+        assert !got.contains(secret)
+    }
+    // Neither a value that says nothing, nor a word that only looks like a key, nor SQL is touched.
+    for kept in ["monkey=1", "token_count=5", "keyboard: 3", "WHERE o.cache_key = c.id AND secret = ?", "{\"idempotency_key\":\"idem-1\"}", "/var/phc_"] {
+        assert strip_secrets_and_pii(kept, redactor) == kept
+    }
+}
+
+priv fn route_of(raw: str, known: Vec<str>) -> str needs { outside.Hashes } {
+    let fact = clean(RawEvent { event_name: "proxy.flow", raw_id: "r", route: raw.clone(), known_routes: known.clone() }, Scrambler.from_secret(outside.Secret.new("salt")), keys.Redactor.new())
+    let parts = fact.json_str().split("\"route\":\"")
+    if parts.len() < 2 { "" } else { parts[1].split("\"")[0].clone() }
+}
+
+test "a route in Clean keeps only the segments that a route Learn knows has in the same place" {
+    provide { outside.CommonCrypto, outside.AppleHashes } {
+        let known: Vec<str> = ["/staff", "/staff/$$staffId/shifts", "/share/[token]", "/api/v1/orders/{id}", "/login?user=alice"]
+        let cases: Vec<(str, str)> = [
+            ("/staff/jane-doe", "/staff/:param"), ("/staff/jane-doe/shifts", "/staff/:param/shifts")
+            ("/staff/jane-doe/notes", "/staff/:param/:param"), ("/shifts/jane-doe", "/:param/:param")
+            ("/shift/01HZX3V8Q0F7", "/:param/:token"), ("/share/aB3dE6gH9jK2mN5p", "/share/:token"), ("/share/abc", "/share/:param")
+            ("/invite/3fa85f64", "/:param/:token"), ("/api/v1/orders/42?q=jane-doe", "/api/v1/orders/:id"), ("/login", "/login")
+            ("/@fs/Users/someone/app/main.tsx", "/:param/:param/:param/:param/:param"), ("/", "/"), ("", "")
+        ]
+        for (raw, want) in cases { assert route_of(raw, known) == want }
+        assert route_of("/staff/jane-doe", []) == "/:param/:param"
+    }
+}
+
+test "normalize_route calls only an address an email, and masks short tokens without knowing the route" {
+    let redactor = keys.Redactor.new()
+    for (raw, want) in [
+        ("/@vite/client", "/:param/client"), ("/node_modules/.vite/deps/@acme_ui.js", "/node_modules/.vite/deps/:param")
+        ("/patients/elena.vance@clinic.example", "/patients/:email"), ("/shift/01HZX3V8Q0F7", "/shift/:token")
+        ("/share/aB3dE6gH9jK2mN5p", "/share/:token"), ("/invite/3fa85f64", "/invite/:token")
+        ("/api/v2/oauth2-callback", "/api/v2/oauth2-callback"), ("/facade/decade", "/facade/decade"), ("/array/phc_FAKEfake0123/config", "/array/:param/config")
+    ] { assert normalize_route(raw, redactor) == want }
 }

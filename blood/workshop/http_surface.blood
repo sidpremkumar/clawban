@@ -124,7 +124,7 @@ impl Surface for HttpSurface {
             return false
         }
         s.url = clean.clone()
-        s.tier = if s.front_door_port > 0 && !s.auth_token.is_empty() && clean.starts_with("http://127.0.0.1:${s.front_door_port}") { .Owned } else { classify_url(clean, s.policy) }
+        s.tier = if s.front_door_port > 0 && !s.auth_token.is_empty() && url_matches_loopback_port(clean, s.front_door_port) { .Owned } else { classify_url(clean, s.policy) }
         s.is_open = true
         s.webviews_spawned = 0
         s.last_refusal = .None

@@ -19,6 +19,9 @@ pub fn fact_clean_id(scrambler: redact.Scrambler, repo: str, key: str) -> redact
     redact.clean_id(scrambler, "r", "learn:$repo:$key")
 }
 
+/// The routes that were read from the code, for `redact.RawEvent.known_routes`.
+pub fn known_routes(facts: Vec<data.LearnFact>) -> Vec<str> { [f.route.clone() for f in facts if f.kind == "route" && !f.typed] }
+
 /// Converts a `data.LearnFact` into an allowlisted, pre-write `redact.CleanFact`.
 pub fn to_clean_fact(fact: data.LearnFact, repo: str, order: u64, scrambler: redact.Scrambler, redactor: keys.Redactor) -> redact.CleanFact needs { outside.Hashes } {
     let event = match fact.status {
@@ -27,7 +30,7 @@ pub fn to_clean_fact(fact: data.LearnFact, repo: str, order: u64, scrambler: red
     }
     redact.clean(redact.RawEvent {
         kind: fact.kind.clone(), event_name: event, raw_id: "learn:$repo:${fact.key}", id_prefix: "r"
-        route: fact.route.clone(), method: fact.method.clone(), status_code: fact.http_status
+        route: fact.route.clone(), known_routes: known_routes([fact.clone()]), method: fact.method.clone(), status_code: fact.http_status
         timing_ms: fact.timing_ms, action_order: order
     }, scrambler, redactor)
 }
@@ -174,7 +177,7 @@ pub fn discover_repo(repo: str, extra_routes: Vec<str> = []) -> (str, Vec<data.L
         if clean.starts_with("/") && !clean.contains(" ") {
             push_unique(mut facts, data.LearnFact {
                 key: "route:GET:$clean", kind: "route", method: "GET", route: clean.clone()
-                source_file: primary_file.clone(), file_hash: primary_hash.clone(), status: .NotTried
+                source_file: primary_file.clone(), file_hash: primary_hash.clone(), status: .NotTried, typed: true
             })
         }
     }

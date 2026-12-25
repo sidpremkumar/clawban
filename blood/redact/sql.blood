@@ -207,6 +207,7 @@ pub fn strip_secrets_and_pii(raw: str, redactor: keys.Redactor) -> str {
     let s = redactor.clean(raw)
     s = strip_headers(s)
     s = strip_kv_secrets(s)
+    s = strip_prefixed_keys(s)
     s = strip_jwts(s)
     s = strip_emails(s)
     s = strip_ssn_and_phones(s)
@@ -238,35 +239,99 @@ priv fn strip_headers(text: str) -> str {
     std.text.from_utf8_lossy(out)
 }
 
+/// Masks the value of every `KEY=value`, `"key": "value"` and `key: value` whose key says that it is a secret.
 priv fn strip_kv_secrets(text: str) -> str {
     let b: [u8] = text
     let out = std.bytes.Bytes.with_capacity(b.len())
     let i: u64 = 0
     while i < b.len() {
-        let matched: u64 = 0
-        for key in ["password=", "passwd=", "secret=", "token=", "session=", "sessionid=", "auth=", "api_key=", "apikey=", "cookie=", "email=", "ssn=", "__clawban_ws_"] {
-            if (i == 0 || !is_ident_char(b[i - 1])) && starts_fold(b, i, key) {
-                matched = key.len()
-                break
-            }
-        }
-        if matched > 0 {
-            // For `__clawban_ws_<port>=<val>` advance through `=`.
-            let end_k = i + matched
-            if starts_fold(b, i, "__clawban_ws_") {
-                while end_k < b.len() && b[end_k] != '=' && !is_space(b[end_k]) { end_k += 1 }
-                if end_k < b.len() && b[end_k] == '=' { end_k += 1 }
-            }
-            out.push_bytes(b[i..end_k])
+        let end = i
+        while end < b.len() && is_key_char(b[end]) { end += 1 }
+        if end == i { out.push_byte(b[i]); i += 1; continue }
+        if secret_value(b, i, end) is .Some((from, to)) {
+            out.push_bytes(b[i..from])
             out.push_str(REDACTED)
-            i = end_k
-            while i < b.len() && !is_space(b[i]) && b[i] != '&' && b[i] != ';' && b[i] != ',' && b[i] != '"' && b[i] != '\'' && b[i] != ')' && b[i] != '}' {
-                i += 1
-            }
+            i = to
         } else {
-            out.push_byte(b[i])
-            i += 1
+            out.push_bytes(b[i..end])
+            i = end
         }
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+priv fn is_key_char(c: u8) -> bool { is_ident_char(c) || c == '-' }
+
+/// The width of the quote at `at`: 1, or 2 when it is escaped, as in JSON inside a JSON string. 0 when none is there.
+priv fn quote_width(b: [u8], at: u64) -> u64 {
+    if at < b.len() && (b[at] == '"' || b[at] == '\'') { 1 }
+    else if at + 1 < b.len() && b[at] == '\\' && (b[at + 1] == '"' || b[at + 1] == '\'') { 2 }
+    else { 0 }
+}
+
+priv fn skip_spaces(b: [u8], start: u64) -> u64 {
+    let i = start
+    while i < b.len() && (b[i] == ' ' || b[i] == '\t') { i += 1 }
+    i
+}
+
+/// Where the value lies that belongs to the key `b[start..end]`, without its quotes. `.None` when the key names no secret, or
+/// when nothing is there to hide: a placeholder of SQL, an object, or what is masked already.
+priv fn secret_value(b: [u8], start: u64, end: u64) -> Option<(u64, u64)> {
+    let key_quote = quote_width(b, end)
+    let op = skip_spaces(b, end + key_quote)
+    if op >= b.len() || (b[op] != '=' && b[op] != ':') { return .None }
+    let name = std.text.from_utf8_lossy(b[start..end])
+    if !names_a_secret(name, b[op] == '=', key_quote > 0) { return .None }
+    let at = skip_spaces(b, op + 1)
+    let quote = quote_width(b, at)
+    let from = at + quote
+    if from >= b.len() || std.bytes.starts_with(b[from..], REDACTED) { return .None }
+    let to = from
+    if quote > 0 {
+        while to < b.len() && !(quote_width(b, to) == quote && b[to + quote - 1] == b[from - 1]) { to += if b[to] == '\\' { 2 } else { 1 } }
+        to = std.num.min(to, b.len())
+    } else {
+        let is_spaced = op > end || at > op + 1
+        // `a.token = b.token` joins two tables, `Token::new` and `secret://` are names, and `{` opens an object.
+        if b[op] == '=' && is_spaced && name != std.text.upper(name) { return .None }
+        if b[op] == ':' && (b[from] == ':' || b[from] == '/' || b[from] == '{' || b[from] == '[') { return .None }
+        if b[from] == '?' || (b[from] == '$' && from + 1 < b.len() && std.text.is_ascii_digit(b[from + 1])) { return .None }
+        while to < b.len() && !is_space(b[to]) && b[to] != '&' && b[to] != ';' && b[to] != ',' && b[to] != '"' && b[to] != '\'' && b[to] != ')' && b[to] != '}' { to += 1 }
+    }
+    if to == from { .None } else { .Some((from, to)) }
+}
+
+/// Whether `name` is the key of a secret: by its last word, such as `JWT_SECRET`, `clientSecret` and `api-key`. A plain `_key`
+/// counts before `=` or in capitals only, as `"idempotency_key":` is no secret.
+priv fn names_a_secret(name: str, before_equals: bool, is_quoted: bool) -> bool {
+    let low = std.text.lower(name)
+    let joined = low.replace("_", "").replace("-", "")
+    for word in ["password", "passwd", "secret", "token", "apikey", "accesskey", "privatekey", "secretkey"] { if joined.ends_with(word) { return true } }
+    if low.ends_with("_key") || low.ends_with("-key") { return before_equals || name == std.text.upper(name) }
+    if low.starts_with("__clawban_ws_") { return before_equals }
+    let words = low.split("-")
+    let last = words[words.len() - 1]
+    for word in ["session", "sessionid", "auth", "cookie", "email", "ssn"] { if before_equals && last == word { return true } }
+    is_quoted && (last == "authorization" || last == "cookie" || last == "ssn")
+}
+
+/// Masks keys that say by their first letters whose they are: PostHog, Stripe and webhook secrets.
+priv fn strip_prefixed_keys(text: str) -> str {
+    let b: [u8] = text
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    let i: u64 = 0
+    while i < b.len() {
+        let end = i
+        if i == 0 || !std.text.is_ascii_alnum(b[i - 1]) {
+            for prefix in ["phc_", "phx_", "sk_live_", "sk_test_", "rk_live_", "whsec_"] {
+                if !std.bytes.starts_with(b[i..], prefix) { continue }
+                end = i + prefix.len()
+                while end < b.len() && (is_key_char(b[end]) || (prefix == "whsec_" && is_token_char(b[end]))) { end += 1 }
+                if end == i + prefix.len() { end = i }
+            }
+        }
+        if end > i { out.push_str(REDACTED); i = end } else { out.push_byte(b[i]); i += 1 }
     }
     std.text.from_utf8_lossy(out)
 }
@@ -349,54 +414,85 @@ priv fn strip_ssn_and_phones(text: str) -> str {
             i += 12
             continue
         }
+        // Phone: (NNN) NNN-NNNN
+        if i + 13 <= b.len() && b[i] == '(' && is_digits(b, i + 1, 3) && b[i + 4] == ')' {
+            let at = skip_spaces(b, i + 5)
+            if is_digits(b, at, 3) && at + 3 < b.len() && (b[at + 3] == '-' || b[at + 3] == ' ') && is_digits(b, at + 4, 4) {
+                out.push_str("[PHONE]")
+                i = at + 8
+                continue
+            }
+        }
         out.push_byte(b[i])
         i += 1
     }
     std.text.from_utf8_lossy(out)
 }
 
-/// Converts a raw URL or path into an allowlisted route template with all query values,
-/// numeric IDs, UUIDs, emails, and opaque tokens stripped.
-pub fn normalize_route(raw: str, redactor: keys.Redactor) -> str {
-    let s = strip_secrets_and_pii(raw.trim(), redactor)
-    // Strip scheme + authority if a full URL was passed.
+/// The segments of the path of `text`, 12 at most, without scheme, host, query and fragment.
+priv fn path_segments(text: str) -> Vec<str> {
+    let s = text.clone()
     if (try s.find("://")).ok() is .Some(pos) {
         let rest = s[pos + 3..]
-        s = if (try rest.find("/")).ok() is .Some(slash) { rest[slash..].clone() } else { "/" }
+        s = if (try rest.find("/")).ok() is .Some(slash) { rest[slash..].clone() } else { "" }
     }
-    // Drop fragment and query string completely (query values often carry PII/tokens).
+    // Query values often carry names and tokens.
     if (try s.find("#")).ok() is .Some(pos) { s = s[..pos].clone() }
     if (try s.find("?")).ok() is .Some(pos) { s = s[..pos].clone() }
-    if s.is_empty() || s == "/" { return "/" }
-
-    let segs: Vec<str> = []
-    for part in s.split("/") {
-        if part.is_empty() { continue }
-        segs.push(normalize_segment(part))
-        if segs.len() >= 12 { break }
-    }
-    if segs.is_empty() { return "/" }
-    let out = "/${std.text.join(segs, "/")}"
-    base.first_chars(out, 128)
+    let segs = [part.clone() for part in s.split("/") if !part.is_empty()]
+    segs.slice(0, std.num.min(segs.len(), 12))
 }
 
+priv fn joined_route(segs: Vec<str>) -> str { base.first_chars("/${std.text.join(segs, "/")}", 128) }
+
+/// Converts a raw URL or path into a route template with all query values, numeric IDs, UUIDs, emails, and opaque tokens stripped.
+/// It keeps words, a name among them, as a route that is asked later needs them. What is written to disk goes through `known_route`.
+pub fn normalize_route(raw: str, redactor: keys.Redactor) -> str {
+    joined_route([normalize_segment(s) for s in path_segments(strip_secrets_and_pii(raw.trim(), redactor))])
+}
+
+/// `normalize_route`, and `:param` for every segment that no route of `known` has in the same place: `/staff/jane-doe` is
+/// `/staff/:param` when Learn read `/staff/$$id` or `/staff` from the code, and `/:param/:param` when it read neither.
+priv fn known_route(raw: str, known: Vec<str>, redactor: keys.Redactor) -> str {
+    let segs = path_segments(strip_secrets_and_pii(raw.trim(), redactor))
+    let routes = [path_segments(k) for k in known]
+    let out: Vec<str> = []
+    for i in 0..segs.len() {
+        let seg = normalize_segment(segs[i])
+        out.push(if seg.starts_with(":") || routes.any({ k => has_there(k, segs, i) }) { seg } else { ":param" })
+    }
+    joined_route(out)
+}
+
+/// Whether the known route `k` has segment `at` of `segs` as a fixed word, below the same segments.
+priv fn has_there(k: Vec<str>, segs: Vec<str>, at: u64) -> bool {
+    if k.len() <= at || k[at] != segs[at] { return false }
+    for i in 0..at { if k[i] != segs[i] && !is_placeholder(k[i]) { return false } }
+    true
+}
+
+/// `:id`, `$$id`, `[id]`, `{id}`, `<id>` and `*`, as routers write them.
+priv fn is_placeholder(seg: str) -> bool { [":", "$$", "[", "{", "<", "*"].any({ p => seg.starts_with(p) }) }
+
 priv fn normalize_segment(seg: str) -> str {
-    if seg.contains("@") || seg.contains("[EMAIL]") { return ":email" }
+    if seg.contains("[EMAIL]") { return ":email" }
     if seg.contains("[REDACTED]") || seg.contains("[SSN]") || seg.contains("[PHONE]") { return ":param" }
     let b: [u8] = seg
-    let all_digits = true
     let hex_or_dash = true
-    let has_digit = false
+    let digits: u64 = 0
+    let has_upper = false
     let clean_chars = true
     for ch in b {
-        if !std.text.is_ascii_digit(ch) { all_digits = false }
-        else { has_digit = true }
+        if std.text.is_ascii_digit(ch) { digits += 1 }
+        if ch >= 'A' && ch <= 'Z' { has_upper = true }
         if !(std.text.is_ascii_hexdigit(ch) || ch == '-') { hex_or_dash = false }
         if !(std.text.is_ascii_alnum(ch) || ch == '_' || ch == '-' || ch == '.') { clean_chars = false }
     }
-    if all_digits { return ":id" }
-    if hex_or_dash && b.len() >= 16 && has_digit { return ":uuid" }
-    if b.len() >= 20 && has_digit { return ":token" }
-    if !clean_chars || b.len() > 32 || seg == ".." || seg == "." { return ":param" }
+    if digits == b.len() { return ":id" }
+    if hex_or_dash && b.len() >= 16 && digits > 0 { return ":uuid" }
+    if !clean_chars || seg == ".." || seg == "." { return ":param" }
+    // A ULID, a share token such as `aB3dE6gH9jK2mN5p`, or a short hash.
+    if digits > 0 && (b.len() >= 20 || (b.len() >= 8 && (hex_or_dash || (has_upper && digits > 1)))) { return ":token" }
+    if b.len() > 32 { return ":param" }
     seg.clone()
 }

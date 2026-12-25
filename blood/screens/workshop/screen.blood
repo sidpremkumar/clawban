@@ -236,7 +236,7 @@ pub fn Screen.boot_target(mut s: Screen, repo: str, worktree: str) -> data.World
     data.WorldId.new("w-local-${s.local_ids.len()}")
 }
 
-/// The front-door token of the live World at exactly this loopback port (`127.0.0.1:<port>`), or "" when no World owns `url`.
+/// The front-door token of the live World at exactly this loopback port, or "" when no World owns `url`.
 pub fn world_token_for_url(url: str, worlds: Vec<data.WorldSummary>) -> str {
     let door = worlds.find({ w => (w.state is .Live) && w.front_door_port > 0 && workshop.url_matches_loopback_port(url, w.front_door_port) })
     match door { .Some(w) => w.auth_token, .None => "" }
@@ -298,8 +298,8 @@ pub fn Screen.apply_page(mut s: Screen, page: data.WorkshopPage) {
     let live_owned: Vec<str> = []
     for lw in s.worlds {
         if lw.state is .Live {
-            let target = if lw.front_door_port > 0 { "127.0.0.1:${lw.front_door_port}" } else { workshop.url_host_port(lw.url) ?? "" }
-            if !target.is_empty() && !live_owned.contains(target) { live_owned.push(target) }
+            let targets: Vec<str> = if lw.front_door_port > 0 { ["localhost:${lw.front_door_port}", "127.0.0.1:${lw.front_door_port}"] } else { [workshop.url_host_port(lw.url) ?? ""] }
+            for target in targets { if !target.is_empty() && !live_owned.contains(target) { live_owned.push(target.clone()) } }
         }
     }
     s.web.policy.owned_hosts = live_owned.clone(); s.web_b.policy.owned_hosts = live_owned
@@ -319,8 +319,7 @@ pub fn Screen.apply_page(mut s: Screen, page: data.WorkshopPage) {
                 if s.surface is .Web { s.push_open(w.url) } else { s.web.url = w.url.clone(); s.web.tier = .Owned }
             }
             if w.front_door_port > 0 {
-                let origin = "http://127.0.0.1:${w.front_door_port}"
-                s.web.flows.retain({ f => !(f.coverage is .Uncovered) || (!f.url.starts_with(origin) && !f.url.starts_with("/")) })
+                s.web.flows.retain({ f => !(f.coverage is .Uncovered) || (!workshop.url_matches_loopback_port(f.url, w.front_door_port) && !f.url.starts_with("/")) })
                 for pf in w.proxy_flows {
                     let st: workshop.FlowState = match pf.state { "held" => .Held, "delayed" => .Delayed, "dropped" => .Dropped, "refused" => .Refused, _ => .Done }
                     s.web.apply(.Flow(workshop.FlowUnit { id: 1_000_000 + pf.seq, transport: pf.transport.clone(), method: pf.method.clone(), url: pf.path.clone(), status: pf.status.to_u32(), duration_ms: pf.duration_ms, coverage: .Covered, state: st, detail: pf.detail.clone() }))

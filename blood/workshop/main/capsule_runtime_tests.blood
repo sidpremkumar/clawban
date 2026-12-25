@@ -376,3 +376,26 @@ test "a repo's boot steps still load after Learn wrote its routes into the same 
         assert capsules.load_repo_boot_recipe(repo) == .Ok(.Some(before))
     }
 }
+
+test "a Capsule's World sends its PostHog events to a stand-in of its own, which ends with it and with a boot that fails" {
+    let ws = Shared.new_mutex<outside.WorldsState>(outside.WorldsState {})
+    defer Shared.release_mutex<outside.WorldsState>(move ws)
+    let ps = Shared.new_mutex<worlds.FakeProxyState>(worlds.FakeProxyState {})
+    defer Shared.release_mutex<worlds.FakeProxyState>(move ps)
+    provide { std.sys.Host, capsules.NeverHalt, engine.Codes, outside.FakeWorlds(ws), worlds.FakeProxy(ps) } { provide { LiveWorldRuntime } {
+        let steps: Vec<data.BootStep> = [data.BootStep { name: "web", command: "web", env: [data.EnvVar { key: "POSTHOG_HOST", value: "https://us.i.posthog.com" }] }]
+        let .Ok(world) = capsules.CapsuleWorldRuntime.boot("/r", "/w", "/w", steps, "", capsules.Limits {}) else { assert false; return }
+        assert Shared.with_mutex(ws) { mut s => s.spawned[0].env[s.spawned[0].env.len() - 2..] == [("POSTHOG_HOST", "http://localhost:44100"), ("VITE_PUBLIC_POSTHOG_HOST", "http://localhost:44100")] }
+        capsules.CapsuleWorldRuntime.stop(world)
+        assert Shared.with_mutex(ps) { mut s => s.stopped == [1, 1_001] }
+
+        Shared.with_mutex(ws) { mut s => s.probes.push(outside.ProbeResult { ready: false, status: 0, pid_alive: false }) }
+        assert capsules.CapsuleWorldRuntime.boot("/r", "/w", "/w", steps, "", capsules.Limits { boot_ms: 300 }) is .Err(_)
+        assert Shared.with_mutex(ps) { mut s => s.stopped == [1, 1_001, 1_002] }
+        // Without the stand-in the events would go to the real PostHog: nothing starts.
+        let before = Shared.with_mutex(ws) { mut s => s.spawned.len() }
+        Shared.with_mutex(ps) { mut s => s.refuses_posthog = true }
+        assert capsules.CapsuleWorldRuntime.boot("/r", "/w", "/w", steps, "", capsules.Limits {}) is .Err(_)
+        assert Shared.with_mutex(ws) { mut s => s.spawned.len() == before }
+    } }
+}

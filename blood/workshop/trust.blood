@@ -113,9 +113,9 @@ pub fn url_host(url: str) -> Option<str> { let (_, host, _) = parse_url_authorit
 /// Lowercased `host:port` (explicit port or scheme default 80/443) from a validated `http`/`https` URL.
 pub fn url_host_port(url: str) -> Option<str> { let (_, host, port) = parse_url_authority(url)?; .Some("$host:$port") }
 
-/// Exact `http://127.0.0.1:<port>` check (never prefix-matches port `4123` against `41230`).
+/// Exact `http://127.0.0.1:<port>` or `http://localhost:<port>` check, the two names of a front door (never prefix-matches port `4123` against `41230`).
 pub fn url_matches_loopback_port(url: str, port: u16) -> bool {
-    port > 0 && match parse_url_authority(url) { .Some((7, host, p)) => host == "127.0.0.1" && p == port, _ => false }
+    port > 0 && match parse_url_authority(url) { .Some((7, host, p)) => (host == "127.0.0.1" || host == "localhost") && p == port, _ => false }
 }
 
 priv fn host_matches(host: str, port: u16, list: Vec<str>) -> bool {

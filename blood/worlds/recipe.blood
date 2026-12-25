@@ -43,14 +43,15 @@ pub fn BootPorts.port_of(p: BootPorts, step: data.BootStep) -> u16 {
 /// Where and for whom a step runs.
 pub struct StepPlace { pub world_id: data.WorldId, pub repo: str, pub worktree: str, pub worktree_root: str }
 
-/// The spawn of `step` with its ports filled in. `env` comes before the step's own variables, which win.
-pub fn BootPorts.spawn_of(p: BootPorts, step: data.BootStep, place: StepPlace, env: Vec<(str, str)> = []) -> outside.WorldSpawn {
+/// The spawn of `step` with its ports filled in. `env` comes before the step's own variables, which win; `forced` comes after them.
+pub fn BootPorts.spawn_of(p: BootPorts, step: data.BootStep, place: StepPlace, env: Vec<(str, str)> = [], forced: Vec<(str, str)> = []) -> outside.WorldSpawn {
     let port = p.port_of(step)
     let known = p.named.clone()
     known.push(("PORT", port))
     let vars = env.clone()
     for (key, n) in p.named { vars.push((key.clone(), "$n")) }
     for e in step.env { vars.push((e.key.clone(), data.fill_ports(e.value, known).ok() ?? e.value.clone())) }
+    for f in forced { vars.push(f.clone()) }
     let cwd = if step.cwd.is_empty() { place.worktree.clone() } else if step.cwd.starts_with("/") { step.cwd.clone() } else { std.path.join(place.worktree, step.cwd) }
     outside.WorldSpawn {
         world_id: place.world_id.clone(), repo: place.repo.clone(), cwd, worktree_root: place.worktree_root.clone(), clawban_worktree: true

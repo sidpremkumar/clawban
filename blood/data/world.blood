@@ -213,6 +213,8 @@ pub struct WorldSummary {
     pub pending_approval: Option<WorldApproval> = .None
     pub proxy_requests: u64 = 0, pub proxy_rejected: u64 = 0, pub proxy_flows: Vec<ProxyFlow> = []
     pub otel_port: u16 = 0, pub otel_rejected: u64 = 0, pub otel_received: u64 = 0, pub otel_decoded: u64 = 0, pub otel_dropped: u64 = 0, pub otel_spans: Vec<TraceSpan> = []
+    /// The World's own PostHog: its port, how many events the app sent it, and the names of the last ones.
+    pub posthog_port: u16 = 0, pub posthog_received: u64 = 0, pub posthog_events: Vec<str> = []
     @std.Json(omit_empty: true) pub board_id: Option<base.Id<base.of.Board>> = .None
 }
 
@@ -263,6 +265,8 @@ pub struct LearnFact {
     pub key: str, pub kind: str, pub method: str = "GET", pub route: str = ""
     pub source_file: str = "", pub file_hash: str = "", pub status: LearnStatus = .NotTried
     pub http_status: u16 = 0, pub timing_ms: f64 = 0.0
+    /// The user typed this route: it isn't in the code, so the World Graph doesn't keep its words.
+    pub typed: bool = false
 }
 
 /// One pinned commit snapshot created when merging `Proven` Repo Learn facts onto `main`.
