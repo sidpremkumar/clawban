@@ -1,6 +1,5 @@
 // The app's item in the menu bar.
 #import "shell.h"
-#import <objc/runtime.h>
 
 static ShellMenus *tray(void) {
     static ShellMenus *target;
@@ -48,15 +47,6 @@ void shell_tray(const uint8_t *text, size_t len, const uint8_t *count, size_t co
 void shell_to_front(void) {
     for (NSWindow *window in NSApp.windows) if (window.isMiniaturized) [window deminiaturize:nil];
     [NSApp activateIgnoringOtherApps:YES];
-}
-
-// Blood's host calls this each time it shows a window, and has no other way to show one.
-static void stays(id app, SEL call, BOOL others) { (void)app, (void)call, (void)others; }
-void shell_stay_back(uint64_t on) {
-    static IMP was;
-    Method front = class_getInstanceMethod(NSApplication.class, @selector(activateIgnoringOtherApps:));
-    if (on && !was) was = method_setImplementation(front, (IMP)stays);
-    else if (!on && was) method_setImplementation(front, was), was = NULL;
 }
 
 // The window under the item, and what waits for it to lose the keyboard.

@@ -36,6 +36,12 @@ test "a new version waits in Settings until the user presses for it" {
     assert r.says("Update refused: it is another app") && r.todo().is_empty()
 }
 
+test "what waits from before, or what nobody asked for, isn't let in" {
+    let r = with_updates()
+    for line in ["checking ", "found 0.1.8", "ready 202612240002", "gone ", "ready 202612240002", "ended "] { r.hear(.Update { it: .Said(line.clone()) }) }
+    assert !r.todo().contains(.Install)
+}
+
 test "Getting Started, opened after the updater began, has its switch" {
     let r = with_updates()
     r.hear(.Do { it: .GettingStarted })
