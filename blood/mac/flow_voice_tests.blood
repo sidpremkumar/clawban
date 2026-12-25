@@ -1,0 +1,27 @@
+/// What voice needs of the window while nothing on the Mac listens yet: words come in at one place, and leave no trace.
+namespace mac
+
+test "what a script says is heard once, and nobody else's app looks for it" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "ear")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("heard.txt")?
+        let ear = VoiceEar { played: path.clone() }
+        assert ear.next().is_none()
+        std.sys.write_text(path, " open work\n")?
+        assert VoiceEar {}.next().is_none()
+        assert ear.next() is .Some(.Voice { what: .Heard(text) }) && text == "open work"
+        assert ear.next().is_none()
+    }
+}
+
+test "while somebody speaks the bar shows it, and what listens ends with the window" {
+    let r = home_rig()
+    r.came(.Joined)
+    r.hear(.Voice { what: .Hearing("open wo") })
+    assert r.a.window.hears.wants && r.says("open wo") && !r.a.window.command.bar.is_open()
+    r.hear(.Closed)
+    assert !r.a.window.hears.wants
+    r.hear(.Reopened)
+    assert !r.says("open wo")
+}

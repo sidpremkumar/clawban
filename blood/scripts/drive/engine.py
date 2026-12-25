@@ -195,8 +195,20 @@ def flowed(command):
     return []
 
 
+# What the bar is asked about in such a case: a pull request to merge, and what is remembered about the Harbour.
+RINSE = {"checks": "passing", "number": 84, "review": "approved", "state": "open", "title": "Rinse the cans", "url": "https://github.com/acme/garden/pull/84", "branch": "work/84", "by": "ada", "added": 12, "removed": 3, "head": "c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00"}
+KNOWN = [
+    {"id": "bell", "kind": "decision", "at": ago(600), "text": "The bell rings at six, as the night shift sleeps until then.", "evidence": {"Merge": {"card": card_id(0x71), "number": 41}}},
+    {"id": "paint", "kind": "preference", "at": ago(900), "text": "White paint for whatever stands in the sun."},
+]
+# The engine's own words for what was only heard.
+HEARD = "Only your own press merges a pull request. Nothing was done."
+
+
 def flow_page(read):
     if read == "Boards": return of("Boards", {**flow["boards"], "boards": [b for b in flow["boards"]["boards"] if b["id"] not in gone], "agents": [c for c in cards if c["board"] not in gone]})
+    if read == "AllPulls": return of("AllPulls", {"repos": [{"repo": "acme/garden", "pulls": [{"pull": RINSE}]}]})
+    if "Memory" in read: return of("Own", of("Memory", {"board": read["Memory"], "entries": KNOWN if read["Memory"] == board_id(1) else []}))
     if read in ("NeedsYou", "Journal"): return of("Own", of(read, flow["needs" if read == "NeedsYou" else "journal"] if not gone else {}))
     if "Inbox" in read: return of("Inbox", [row for row in flow["inbox"] if read["Inbox"] in (None, row["board"]) and row["board"] not in gone])
     if "Missions" in read: return of("Missions", flow["missions"] if read["Missions"] == board_id(2) else {})
@@ -427,6 +439,13 @@ def answer(call, gone):
     if "Act" in call:
         command, change = call["Act"]["command"], call["Act"]["change"]
         sent = command.get("Agent", {})
+        if flow and "Pull" in command:
+            if call["Act"].get("origin") == "VoiceProposed": return of("Refused", {"why": HEARD, "kind": "Other"})
+            RINSE["state"] = "merged"
+            with news:
+                events.append(of("Changed", "AllPulls"))
+                news.notify_all()
+            return DID
         # The same change once more gets its answer, and does nothing.
         if change in seen: return DID
         seen.add(change)

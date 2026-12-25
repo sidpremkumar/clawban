@@ -5,6 +5,7 @@ namespace screens.workshop
 @derive(Copy, Eq, Show) pub enum Surface { Web, Http }
 @derive(Copy, Eq, Show) pub enum Layout { Single, SplitSessions, CompareWorlds }
 @derive(Copy, Eq, Show) pub enum Inspector { None, Trace, Time, Pin, Proof, Learn, Graph, Connections, Diagnostics }
+/// `Jump` is the bar, which is the window's: it opens nothing here.
 @derive(Copy, Eq, Show) pub enum Transient { None, Jump, Address, Approval }
 @derive(Copy, Eq, Show) pub enum BarMenu { None, Switcher, Overflow, Permissions, Environment }
 @derive(Copy, Eq, Show) pub enum AssertionOption { HttpStatus, JsonFieldEquals, BodyContains, HeaderEquals, TextEquals, ElementVisible }
@@ -29,8 +30,8 @@ pub fn Inspector.label(tab: Inspector) -> str {
 }
 
 pub enum In {
-    UrlField { what: kit.FieldIn }, UrlFieldB { what: kit.FieldIn }, JumpField { what: kit.FieldIn }
-    JumpMove { delta: i64 }, JumpPick { index: u64 }, JumpClose, BackToOrigin
+    UrlField { what: kit.FieldIn }, UrlFieldB { what: kit.FieldIn }
+    BackToOrigin
     Open, OpenB, OpenTarget { target: str }, Reload, ReloadB, CloseStage, ToggleSplit, FocusUrl, PickRepo
     FocusPane { index: u64 }, SwitchWorld { id: data.WorldId }, DismissRecipeNotice
     SetSurface { surface: Surface }, SetLayout { layout: Layout }
@@ -92,7 +93,7 @@ pub struct Screen {
     pub multiverse_obs: data.MultiverseState = data.MultiverseState {}
     pub http_mode: bool = false, pub http: data.HttpSurfaceState = data.HttpSurfaceState {}, pub gauntlet: Vec<data.GauntletEntry> = []
     pub canvas_w: f64 = 0.0, pub mv_secondary_idx: u64 = 1
-    pub url_field: ui.TextField = ui.TextField {}, pub url_field_b: ui.TextField = ui.TextField {}, pub jump_field: ui.TextField = ui.TextField {}
+    pub url_field: ui.TextField = ui.TextField {}, pub url_field_b: ui.TextField = ui.TextField {}
     pub url_error: str = "", pub selected_repo: str = "", pub selected_branch: str = "", pub card_title: str = "", pub recent_targets: Vec<str> = []
     pub missing_recipe_repo: str = "", pub show_xray_hint: bool = false, pub xray_hint_shown: bool = false, pub focused_pane: u64 = 0
     pub focused_capsule_id: str = "", pub focused_proof_label: str = "", pub compare_created_worlds: Vec<str> = []
@@ -131,7 +132,6 @@ pub fn Screen.url_field_id(s: Screen) -> ui.Id {
     if s.transient is .Address { ui.key("mac").child("workshop_over").child("sheet").child("address_sheet").child("url_box").child("url").child("text") }
     else { s.at.child("stage_row").child("empty").child("url_box").child("url").child("text") }
 }
-pub fn Screen.jump_field_id(_s: Screen) -> ui.Id { ui.key("mac").child("workshop_over").child("sheet").child("jump_sheet").child("jump_box").child("jump").child("text") }
 pub fn Screen.stage_visible(s: Screen) -> bool { s.multiverse.active || (s.web.status is .Loading | .Ready) }
 pub fn Screen.stage_b_visible(s: Screen) -> bool { s.split && (s.web_b.status is .Loading | .Ready) }
 pub fn Screen.has_target(s: Screen) -> bool { (s.surface is .Http) || s.stage_visible() || !s.web.url.is_empty() }
@@ -576,10 +576,7 @@ pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
         .UrlFieldB { what: .Change { change } } => { let _ = s.url_field_b.apply_change(change); s.url_error = "" }
         .UrlFieldB { what: .Submit } | .OpenB => s.submit_url_b()
         .UrlFieldB { what: .Escape | .Leave } => ()
-        .JumpField { what: .Change { change } } => { let _ = s.jump_field.apply_change(change) }
-        .JumpField { what: .Submit } => { let q = s.jump_field.value.trim(); if !q.is_empty() { s.url_field.set(q); s.submit_url(mut cmds) }; s.transient = .None }
-        .JumpField { what: .Escape } => s.dismiss_innermost()
-        .JumpField { what: .Leave } | .JumpMove { .. } | .JumpPick { .. } | .JumpClose | .BackToOrigin => ()
+        .BackToOrigin | .OpenTransient { what: .Jump } => ()
         .FocusPane { index } => {
             s.focused_pane = index
             if s.multiverse.active && index < s.multiverse.worlds.len() { let _ = s.multiverse.set_master(index) }
@@ -618,7 +615,7 @@ pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
         .SetInspector { tab } => s.open_inspector(tab)
         .ToggleInspector { tab } => if tab is .None || s.inspector == tab { s.open_inspector(.None) } else { s.open_inspector(tab) }
         .CloseInspector => s.open_inspector(.None)
-        .OpenTransient { what } => { s.bar_menu = .None; s.transient = what; if what is .Address { cmds.focus(s.url_field_id()) } else if what is .Jump { cmds.focus(s.jump_field_id()) } }
+        .OpenTransient { what } => { s.bar_menu = .None; s.transient = what; if what is .Address { cmds.focus(s.url_field_id()) } }
         .CloseTransient => { s.transient = .None; if s.pending_approval.is_some() { s.give_up_asked() }; s.pending_mcp_server = .None; s.pending_mcp_tool = .None }
         .ToggleBarMenu { menu } => s.bar_menu = if s.bar_menu == menu { .None } else { menu }
         .CloseBarMenu => s.bar_menu = .None

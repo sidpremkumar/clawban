@@ -12,6 +12,7 @@
 // One command a line; points from the content's top left:
 //   win TITLE (waits for it; the rest goes to this window) · size W H · wait MS · say WORDS
 //   move X Y · down X Y · drag X Y MS · up · click X Y [COUNT] · right X Y · wheel X Y DY [TIMES]
+//   heard WORDS (as if whoever listens had heard them: they wait in heard.txt in the app's folder, and the app looks there while it is played)
 //   keys (from here on the window believes that it has the keyboard; the user's app keeps it. Plain keys then bypass AppKit's
 //   key path and macOS's text input, see believe_in_keys: this shows what a view does with a key, not that one gets there) ·
 //   key CODE [cmd,shift,opt,ctrl] [then TEXT] (TEXT waits already when the key is read, as on a busy Mac) · type TEXT ·
@@ -450,6 +451,12 @@ static void run_line(NSString *line) {
     else if (is(@"trap")) {
         on_main(^{ plant_trap(), key(0, 0, @"!"); });
         usleep(5000000), stop(1, "it didn't trap", "");
+    }
+    else if (is(@"heard")) {
+        NSString *path = [@(getenv("CLAWBAN_HOME") ?: ".") stringByAppendingPathComponent:@"heard.txt"];
+        if (![words writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL]) stop(1, "can't write what is heard: ", path.UTF8String);
+        // So that the app's loop turns.
+        on_main(^{ mouse(NSEventTypeMouseMoved, g_x, g_y, 0); });
     }
     else if (is(@"opened")) {
         __block bool same;

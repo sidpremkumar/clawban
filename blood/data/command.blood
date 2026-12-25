@@ -20,6 +20,10 @@ pub enum Place { Board(base.Id<base.of.Board>), Card(base.Id<base.of.Card>), Inb
     Clawban
 }
 
+/// How a command of the user's came about. `VoiceProposed` is one that somebody's words only suggest: heard by the microphone, or read
+/// out of a text that an agent or a comment wrote. The engine does next to nothing for those: see `needs_a_hand` in `engine/owner.blood`.
+@derive(std.Json, std.Show, Copy, Eq) pub enum CommandOrigin { UiGesture, VoiceProposed, KeyboardShortcut }
+
 @derive(std.Json, Eq) pub enum Command {
     Board(BoardCommand)
     Card(CardCommand)

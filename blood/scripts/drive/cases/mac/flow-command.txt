@@ -1,0 +1,113 @@
+# The Clawban bar over the work of three hours away.
+# To see: 1 at rest along the bottom of Home; 2 a name in it, dark and light; 3 the task that Return opened, with the small bar off the box to
+# write in; 4 Home again after Back; 5 the same from inside Workshop, and Back into it; 6 an answer with its source; 7 "I don't know"; 8 a
+# message with whom it is for, before anything is sent; 9 a merge that was only heard: the engine refuses it, Return does nothing, and the
+# button does it; 10 done.
+engine flow
+launch
+win Clawban
+expect Since 3h ago
+keys
+size 1280 800
+menu View/Theme/Dark
+expect Clawban: Go anywhere
+wait 500
+shot 1-rest
+menu Board/Clawban…
+expect Esc closes
+type Moor
+expect Moor the ferry, Harbour
+wait 500
+shot 2-bar-dark
+ax 2-bar-dark
+menu View/Theme/Light
+wait 500
+shot 2-bar-light
+menu View/Theme/Dark
+key 36
+expect To: Moor the ferry
+gone Esc closes
+wait 700
+shot 3-pill
+ax 3-pill
+menu Board/Back
+expect Since 3h ago
+wait 300
+shot 4-back
+menu Board/Workshop
+gone Since 3h ago
+wait 700
+menu Board/Clawban…
+expect Esc closes
+wait 300
+shot 5-in-workshop
+type Rotate the lamps
+expect Rotate the lamps, Harbour
+key 36
+expect To: Rotate the lamps
+wait 500
+shot 5-task
+menu Board/Back
+gone To: Rotate the lamps
+gone Since 3h ago
+wait 500
+shot 5-workshop-again
+menu Board/Back
+expect Since 3h ago
+menu Board/Clawban…
+expect Esc closes
+type When does the bell ring in Harbour?
+expect The bell rings at six
+expect Harbour remembers
+wait 300
+shot 6-answer
+ax 6-answer
+key 53
+gone Esc closes
+menu Board/Clawban…
+expect Esc closes
+type Why did Harbour choose teak?
+expect I don't know
+expect Nothing about it is written down for Harbour
+wait 300
+shot 7-unknown
+key 53
+gone Esc closes
+menu Board/Clawban…
+expect Esc closes
+type Tell Moor the ferry: take the left one
+key 36
+expect To: Moor the ferry
+expect Its agent reads this after its turn
+expect Change
+wait 300
+shot 8-draft
+ax 8-draft
+key 36
+expect Done: Send
+wait 300
+shot 8-sent
+key 53
+gone Esc closes
+menu Board/Clawban…
+expect Esc closes
+type Reviews
+key 36
+gone Esc closes
+expect Rinse the cans
+heard merge PR 84
+expect To: acme/garden #84
+expect Only your own press merges a pull request
+expect only the button does it
+wait 300
+shot 9-refused
+ax 9-refused
+key 36
+wait 500
+expect Only your own press merges a pull request
+gone Done: Merge #84
+press Merge #84
+expect Done: Merge #84
+wait 300
+shot 10-merged
+quit

@@ -4,7 +4,7 @@ Tracks Workshop stages S1–S12 on `feat/workshop` independently of `blood/docs/
 
 - **State** is one of: `not begun`, `being built`, `in PR #n`, `merged`.
 - **Budget** is tracked under row `W` in `blood/scripts/budget.txt` (product & tests isolated from the port's `MOST`; `scripts/workshop/fixtures/**` counted as tests; `third_party/**` excluded as vendored).
-- **Shortcuts**: `⌘K` finds an agent on the boards, as in the port, and opens Workshop's palette while Workshop is showing. `⇧⌘K` (Jump…) opens that palette from anywhere.
+- **Shortcuts**: `⌘K` opens the Clawban bar, from anywhere: it finds every board, task, agent, mission, app, route and action that Workshop's palette did, and the rest of Clawban. `⇧⌘K` finds an agent on the boards; while Workshop is showing it opens the bar with its agents.
 
 | Stage | Feature | State | Notes |
 | --- | --- | --- | --- |

@@ -120,7 +120,8 @@ where its packages' rows add up to more.
 | `screens.yard` | The Shipping Yard's list | `data`, `kit` | 8 | 620 | 200 |
 | `screens.home` | Home, where the app opens: what needs the user, what was decided and what happened without them | `base`, `data`, `json`, `kit`, `screens.sent` | F | – | – |
 | `screens.work` | Work: tasks and missions in four states or in a project's columns, and the page of one of them with its talk, result, plan and changes | `base`, `data`, `json`, `kit`, `screens.board`, `screens.pulls`, `screens.sent` | F | – | – |
-| `screens.command`, `screens.memory` | The screens of the later cards of Flow Overhaul, stubs until then | `kit` | F | – | – |
+| `screens.command` | The Clawban bar: goes to a place, answers with its source, or shows what would be done until the user confirms it | `base`, `data`, `kit`, `screens.sent` | F | – | – |
+| `screens.memory` | The screen of a later card of Flow Overhaul, a stub until then | `kit` | F | – | – |
 | `ios` | The iPhone app, with a UIKit view of its own | `chat`, `data`, `files`, `kit`, `screens.bridge`, `screens.inbox`, `screens.missions`, `screens.page`, `screens.talk` | 9 | 3,000 | 1,000 |
 | `update` | Beta and release updates, in the app's process | `outside` | 10 | 2,000 | 1,000 |
 
