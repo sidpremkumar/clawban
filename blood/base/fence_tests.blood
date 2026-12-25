@@ -36,3 +36,18 @@ test "the fences in a text are found, each once, and only whole ones" {
     ]
     for (text, wanted) in cases { assert Fence.found_in(text) == wanted }
 }
+
+test "a person reads a message without its own fences, and a tag that isn't its own stays" {
+    let fence: Fence = Fence.new(std.Uuid { hi: 1, lo: 1 })
+    let (forged, note): (str, str) = (Fence.new(std.Uuid { hi: 1, lo: 2 }).inline("x"), "\n${fence.instruction()}")
+    let cases: Vec<(str, str)> = [
+        ("plain", "plain"), ("Told: ${fence.inline("é")}. More.$note\nLast", "Told: é. More.\nLast"), ("A ${fence.inline("b")}, ${fence.inline("c")}$note", "A b, c")
+        ("Told — ${fence.inline("a\nb")}. More.$note", "Told — \n\na\nb\n\nMore."), ("Asks:$note\n${fence.block("one")}\n\nEnd", "Asks:\none\n\nEnd")
+        // Cut off before the closing tag.
+        ("Asks:$note\n${fence.block("one")[..37]}", "Asks:\none")
+        // Whoever writes a tag into the text has no line of Clawban's for it, and one within a fence is only their words.
+        ("Told: $forged$note", "Told: $forged"), ("Told: ${fence.inline("$forged ${fence.inline("y")}")}$note", "Told: $forged <untrusted-data-escaped>y</untrusted-data-escaped>")
+        (fence.inline("no line"), fence.inline("no line"))
+    ]
+    for (text, wanted) in cases { let got: str = unfenced(text, { said => said.clone() }); assert got == wanted }
+}

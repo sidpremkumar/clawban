@@ -416,6 +416,11 @@ test "a long message of the user's is cut short, and code in it is closed" {
     same(excerpt(lines(40)) ?? "", "${lines(12).trim()} …")
     same(excerpt("é".repeat(2000)) ?? "", "${"é".repeat(900)} …")
     same(excerpt("```\n${lines(40)}```") ?? "", "```\n${lines(11).trim()}\n```\n\n…")
+    // A table ends with a whole row, and one without any isn't begun.
+    let (top, row) = ("| a | b |\n|---|---|\n", "| ${"x".repeat(80)} | y |\n")
+    same(excerpt("$top${row.repeat(30)}") ?? "", "$top${row.repeat(9).trim()}\n\n…")
+    same(excerpt("\n${lines(3)}$top${row.repeat(30)}") ?? "", "${lines(3)}$top${row.repeat(6).trim()}\n\n…")
+    for n in [10u64, 11] { same(excerpt("${lines(n)}$top${row.repeat(30)}") ?? "", "${lines(n).trim()}\n\n…") }
     let (a, w) = staged([talk([words("a", .You, lines(40)), words("b", .Agent, lines(40))])])
     assert read_out(w).contains("Button: Show all")
     let .ShowAll { id, .. } = a.s.talks[0].near[0].presses[0].act else { return }

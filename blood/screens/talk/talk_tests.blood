@@ -1,0 +1,19 @@
+namespace screens.talk
+
+priv const SAID: str = "The pier is **ready**.\n\n| Berth | Boat |\n|:--|--:|\n| 4 | Marigold |\n| 9 | |\n\nShall I go on?"
+
+priv fn shown(by: data.Speaker, text: str) -> str { item_of(data.ChatItem { by, id: "a", text: text.clone() }, false).source() }
+
+test "what Clawban tells an agent shows no tags, and the table in it is drawn" {
+    let fence = base.Fence.new(std.Uuid { hi: 1, lo: 7 })
+    let cases: Vec<(str, u64)> = [(base.noted(SAID, 1500), 2), (SAID, 2), (base.noted(SAID, 78), 2), (base.noted(SAID, 67), 1)]
+    for (quote, rows) in cases {
+        let text = "\"Mend the rope\" — agent finished — ${fence.inline(quote)}. Its run has ended.\n${fence.instruction()}"
+        let out = shown(.Clawban, text)
+        assert !out.contains("untrusted") && out.ends_with("\n\nIts run has ended.")
+        let tables = [table.clone() for block in kit.text.parse_blocks(out) if block is .Rows { table }]
+        assert tables.len() == 1 && tables[0].header == ["Berth", "Boat"] && tables[0].rows.len() == rows && tables[0].rows[0] == ["4", "Marigold"]
+        // What the user typed, and what the agent answers, is as they wrote it.
+        for by in [data.Speaker.User, .Agent] { assert shown(by, text) == text }
+    }
+}

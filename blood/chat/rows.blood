@@ -96,7 +96,8 @@ fn excerpt(text: str) -> Option<str> {
     let end: u64 = 0
     for i in 0..std.num.min(lines.len(), LINES) { end += lines[i].len() + 1 }
     end = std.num.min(end - 1, text.len())
-    let out = base.first_chars(text[..end], LETTERS).trim()
+    let start = base.first_chars(text[..end], LETTERS)
+    let out = start.trim()
     let fences: u64 = 0
     let seen: u64 = 0
     while std.text.find_sub_in(out, seen, out.len(), "```") is .Some(next) {
@@ -104,5 +105,18 @@ fn excerpt(text: str) -> Option<str> {
         seen = next + 3
     }
     // Cut inside a code block: that is closed.
-    if fences % 2 == 1 { .Some("$out\n```\n\n…") } else { .Some("$out …") }
+    if fences % 2 == 1 { return .Some("$out\n```\n\n…") }
+    .Some(if whole_rows(lines, start) is .Some(rows) { "$rows\n\n…" } else { "$out …" })
+}
+
+/// `out`, the start of `lines`, when it ends inside a table: up to its last whole row, or to before the table when no row of it is whole.
+priv fn whole_rows(lines: [view str], out: str) -> Option<str> {
+    let kept = std.text.split_views(out, "\n")
+    let last = kept.len() - 1
+    let top = last
+    while top > 0 && lines[top].contains("|") && !kit.text.starts_table(lines[top].to_owned(), lines[top + 1].to_owned()) { top -= 1 }
+    if top + 1 >= lines.len() || !kit.text.starts_table(lines[top].to_owned(), lines[top + 1].to_owned()) { return .None }
+    let end = if kept[last].trim_view() == lines[last].trim_view() { last + 1 } else { last }
+    if end < top + 3 && top > 0 { end = top }
+    .Some(std.text.join([line.to_owned() for line in kept[..end]], "\n").trim())
 }
