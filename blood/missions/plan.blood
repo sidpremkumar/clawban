@@ -132,11 +132,8 @@ fn has_proof(brief: str) -> bool {
             section = .Some("${section ?? ""}\n$line")
         }
     }
-    let left: str = trimmed(section ?? "")
     // Marks around the words are no words.
-    let from: u64 = std.text.skip_bytes(left, 0, { b => is_mark(b) })
-    let to: u64 = std.text.rskip_bytes(left, left.len(), { b => is_mark(b) })
-    from < to && std.text.char_count(left[from..to]) >= 20
+    std.text.char_count(std.text.trim_bytes(trimmed(section ?? ""), { b => is_mark(b) })) >= 20
 }
 
 priv fn is_mark(b: u8) -> bool { b == '*' || b == '_' || b == ':' || b == '#' || b == '-' || std.text.is_ascii_space(b) }
