@@ -430,6 +430,58 @@ test "a long message of the user's is cut short, and code in it is closed" {
     assert a.s.talks[0].near[0].h > was * 2.0 && read_out(w).contains("Button: Show less")
 }
 
+test "a long message is cut inside its last line, also when that has a pipe" {
+    for before in [300u64, 890, 899, 900, 1100] {
+        let long = "${"a".repeat(before)} | ${"b".repeat(1297 - before)}"
+        for text in ["short\n$long", "${lines(11)}$long", long.clone(), "a | b\n$long"] { same(excerpt(text) ?? "", "${base.first_chars(text, 900).trim()} …") }
+    }
+    same(excerpt("a | b\n${"c".repeat(1300)}") ?? "", "a | b\n${"c".repeat(894)} …")
+    // The last row of a table: it is left out, or shown in part when there is no other.
+    let top = "| a | b |\n|---|---|\n"
+    same(excerpt("$top| 1 | 2 |\n| ${"x".repeat(1300)} | y |") ?? "", "$top| 1 | 2 |\n\n…")
+    same(excerpt("$top| ${"x".repeat(1300)} | y |") ?? "", "${top.trim()}\n\n…")
+}
+
+/// Pieces of tables, tags, code and words in any order, always the same ones for a seed.
+priv fn jumble(seed: u64, pieces: [str], count: u64) -> str {
+    let at = seed * 7919 + 1
+    let out = ""
+    for _ in 0..count {
+        at = (at * 1103515245 + 12345) % 2147483648
+        out.push(pieces[(at / 65536) % pieces.len()])
+    }
+    out
+}
+priv fn bare(text: str) -> str { std.text.join([word.to_owned() for word in std.text.split_views(text.replace("\n", " "), " ")], "") }
+
+test "no message, wherever it is cut, is too odd to be shown" {
+    let fence = base.Fence.new(std.Uuid { hi: 1, lo: 7 })
+    let plain: Vec<str> = ["a", "é", " ", "\n", "-", ":", ". "]
+    let table: Vec<str> = ["|", "|", "| ", "|---", "|\n", "\\|", "| - | - |", "-", ":", " ", "\n", "b"]
+    let all: Vec<str> = ["<untrusted-data-0000000000000007>", "</untrusted-data-0000000000000007>", "\n${fence.instruction()}", "<untrusted-data-0000000000000008>", "```", "|", "|", "|---|", "\n", "\n", " ", "é", ". "]
+    for kind in [plain, table, all] {
+        for seed in 0..250u64 {
+            let whole = jumble(seed, kind, 24)
+            for (n, _) in whole.char_indices() { shows(whole[..n]) }
+            // Long enough to be cut short, by its lines and by its letters.
+            let long = jumble(seed, kind, 60)
+            shows(long.repeat(8))
+            shows("$long${"x".repeat(1201)}|$long")
+            shows("${"x".repeat(850)}$long${"y".repeat(400)}")
+        }
+    }
+}
+
+/// Whether all that a chat does to a message leaves it as it is, but for blanks and what belongs to a tag.
+priv fn shows(text: str) {
+    let flat = kit.text.unrolled(text)
+    assert bare(flat) == bare(text) && (text.contains("|") || flat == text.trim())
+    let read = base.unfenced(text, { said => said.clone() })
+    assert text.contains("<untrusted") || read == text.trim()
+    let short = excerpt(text) ?? return
+    if !text.contains("```") { assert short.ends_with("…") && bare(text).starts_with(bare(short[..short.len() - "…".len()])) }
+}
+
 test "a click opens a link, and a right click finds it for the menu" {
     let (a, w) = staged([talk([words("a", .Agent, "See the [notes](https://example.com/notes) **first**.")])])
     let (x, y) = a.find("notes")

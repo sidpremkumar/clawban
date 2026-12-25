@@ -114,7 +114,8 @@ priv fn whole_rows(lines: [view str], out: str) -> Option<str> {
     let kept = std.text.split_views(out, "\n")
     let last = kept.len() - 1
     let top = last
-    while top > 0 && lines[top].contains("|") && !kit.text.starts_table(lines[top].to_owned(), lines[top + 1].to_owned()) { top -= 1 }
+    // The last line of all has none after it.
+    while top > 0 && lines[top].contains("|") && !(top + 1 < lines.len() && kit.text.starts_table(lines[top].to_owned(), lines[top + 1].to_owned())) { top -= 1 }
     if top + 1 >= lines.len() || !kit.text.starts_table(lines[top].to_owned(), lines[top + 1].to_owned()) { return .None }
     let end = if kept[last].trim_view() == lines[last].trim_view() { last + 1 } else { last }
     if end < top + 3 && top > 0 { end = top }
