@@ -66,9 +66,12 @@ void shell_notices_clear(const uint8_t *ids, size_t n) {
     [center() removeDeliveredNotificationsWithIdentifiers:parts_of(ids, n)];
 }
 
-// How long what the click brings back is, 0 for none, and then that, once.
-uint64_t shell_notice_next(void) { return g_click.length; }
-void shell_notice_take(uint8_t *text, size_t n) { [g_click getBytes:text length:n], g_click = nil; }
+// What the click brings back, let go of once it is copied.
+uint64_t shell_notice_next(uint8_t *text, size_t cap) {
+    uint64_t n = shell_copy(g_click, text, cap);
+    if (n <= cap) g_click = nil;
+    return n;
+}
 
 // How macOS has it, asked by `look` and kept for the loop. A user can change it in macOS's settings at any time.
 static uint64_t g_permission;
@@ -92,12 +95,7 @@ void shell_notices_settings(void) {
     [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:at]];
 }
 // How long it is, 0 for none or one that has no room.
-uint64_t shell_bundle_id(uint8_t *text, size_t n) {
-    NSData *is = [NSBundle.mainBundle.bundleIdentifier dataUsingEncoding:NSUTF8StringEncoding];
-    if (is.length > n) return 0;
-    [is getBytes:text length:is.length];
-    return is.length;
-}
+uint64_t shell_bundle_id(uint8_t *text, size_t cap) { return shell_copy([NSBundle.mainBundle.bundleIdentifier dataUsingEncoding:NSUTF8StringEncoding], text, cap); }
 
 void shell_badge(uint64_t count) { NSApp.dockTile.badgeLabel = count ? @(count).stringValue : nil; }
 void shell_alert_sound(void) { NSBeep(); }

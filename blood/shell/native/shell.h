@@ -25,6 +25,11 @@ void shell_to_front(void);
 
 // Text from the app, empty when it is none.
 static inline NSString *shell_text(const uint8_t *text, size_t n) { return [[NSString alloc] initWithBytes:text length:n encoding:NSUTF8StringEncoding] ?: @""; }
+// Copies `d` for the app when it fits, and answers how long it is.
+static inline uint64_t shell_copy(NSData *d, uint8_t *out, size_t cap) {
+    if (d.length && d.length <= cap) memcpy(out, d.bytes, d.length);
+    return d.length;
+}
 
 // The paths of files, with a NUL behind each.
 static inline NSData *shell_paths(NSArray<NSURL *> *files) {

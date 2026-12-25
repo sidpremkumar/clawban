@@ -9,8 +9,7 @@ pub extern service Notices {
     fn can_post() -> u64 = "shell_notices_can_post";
     fn post(parts: [u8], sound: u64) = "shell_notice_post";
     fn take_back(ids: [u8]) = "shell_notices_clear";
-    fn next() -> u64 = "shell_notice_next";
-    fn take(mut text: [u8]) = "shell_notice_take";
+    fn next(mut out: [u8]) -> u64 = "shell_notice_next";
     /// Asks macOS how it stands. The answer is in `permission` after one of the next waits of the loop: 0 before any and outside a bundle,
     /// 1 allowed, 2 only quietly, 3 not, 4 the user wasn't asked yet.
     fn look() = "shell_notices_look";
@@ -19,7 +18,7 @@ pub extern service Notices {
     fn ask() = "shell_notices_ask";
     /// Opens macOS's settings at this app's notifications.
     fn open_settings() = "shell_notices_settings";
-    fn bundle(mut text: [u8]) -> u64 = "shell_bundle_id";
+    fn bundle(mut out: [u8]) -> u64 = "shell_bundle_id";
     /// 0 takes the number away.
     fn badge(count: u64) = "shell_badge";
     fn alert_sound() = "shell_alert_sound";
@@ -35,16 +34,9 @@ pub fn take_back(ids: Vec<str>) needs { Notices } { if !ids.is_empty() { Notices
 
 /// What the last click brings back, once. Whoever takes it brings the app to the front.
 pub fn next_click() -> Option<str> needs { Notices } {
-    let text = Vec.zeroed_u8(Notices.next())
-    if text.is_empty() { return .None }
-    Notices.take(mut text)
-    .Some(std.text.from_utf8_lossy(text))
+    let text = read_text({ mut b => Notices.next(mut b) })
+    if text.is_empty() { .None } else { .Some(move text) }
 }
 
 /// The app's id for macOS, or "" for a program outside a bundle.
-pub fn bundle_id() -> str needs { Notices } {
-    let text = Vec.zeroed_u8(255)
-    let long = Notices.bundle(mut text)
-    text.truncate(long)
-    std.text.from_utf8_lossy(text)
-}
+pub fn bundle_id() -> str needs { Notices } { read_text({ mut b => Notices.bundle(mut b) }) }
