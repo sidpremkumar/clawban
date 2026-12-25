@@ -42,7 +42,10 @@ So a docs-only PR labelled `release` is the way to just bump stable to the newes
 
 Everything runs on the self-hosted runner `clawban-build-mac` on Sid's Mac. Nothing uses GitHub-hosted runners.
 
-Before the merge, `.github/workflows/ci.yml` runs `rust/scripts/check.sh` on the PR. It has a token that can only read.
+Before the merge, `.github/workflows/ci.yml` runs `rust/scripts/check.sh` on the PR. When the PR changes `blood/`, or what its tests
+read beside it, it then runs as much of `blood/scripts/check.sh` as that change needs, in the same job. Blood comes from
+`blood/pack/toolchain.sh`, into a folder that the run removes at its end, with all that was built. Before that it looks whether the disk has room. The job has a token that can only read.
+Tests that aren't run on macOS 27 are in `blood/scripts/not-on-27.txt`, and every run names them.
 PRs from forks get no CI: the repo is public, and their code would run on Sid's Mac.
 
 On the push, `.github/workflows/rune-release.yml`:
@@ -72,7 +75,8 @@ The run summary shows both plans and the links.
 - **Don't also run `scripts/rune/publish-update.sh` or `scripts/rune/promote-release.sh` by hand after pushing.** Check
   `gh run list --workflow rune-release.yml -L 3` first. Manual runs are for when the runner is down, on the build
   Mac and on an up-to-date `main`: `publish-update.sh`, then `promote-release.sh` to release it (`--dry-run` shows what either
-  would do).
+  would do). Both are for the app in `rust/` only: `promote-release.sh` refuses when the newest build is one of
+  [the app in `blood/`](#the-app-in-blood-and-its-switch), whose own scripts nobody runs by hand.
 
 ## Stopping releases
 
@@ -118,7 +122,7 @@ publishes a beta at once; another turns it off. The tracks, the label, the two p
 - **Every run builds from nothing**: right after the checkout, and at its end, also after a failure, each job removes `blood/build` in its own checkout with
   `blood/scripts/pack/clear.sh`, and at its end the folder with Blood itself. The script removes no other path, and nothing that is a link or that git
   tracks or doesn't ignore: then it says so and leaves it. `rust/target` stays, but for
-  `rust/target/ci-feat-blood-port`, which was built for a branch that is merged and goes once. The log says what was free before and after, and how much went.
+  `ci-feat-blood-port` and `ci-clawban-blood-ci-checks` in it, which were built for a branch that is merged and for runs by hand, and go once. The log says what was free before and after, and how much went.
 - **Before the beta** the job starts an engine signed as for a release, with the certificate that the beta gets, and tries it with `blood/scripts/pack/signed.sh`.
   Unless it takes its own app and MCP server and refuses all others, nothing is uploaded.
 - **Publish beta**: the job empties `blood/build/pack`. Then `blood/pack/publish.sh` packs and signs the app from the commit, zips it, unpacks that and checks it again, and uploads last of all.
@@ -129,8 +133,8 @@ publishes a beta at once; another turns it off. The tracks, the label, the two p
 - **Run workflow** uploads nothing and makes an app for development: with an id of its own, the certificate, and an update key made for that run. It
   doesn't open the real update key or make an app with the installed one's id, so a real beta is the first that has both. `promote.sh` has no dry run.
 
-**Turning it off** publishes nothing by itself: the next change in `rust/` does. As long as the newest build is one from `blood/`, the job refuses to release it
-with the switch off, and says so. Copies of the app in `blood/` stay on what they have: they take only newer builds that their own feed offers.
+**Turning it off** publishes nothing by itself: the next change in `rust/` does. As long as the newest build is one from `blood/`, the job and
+`scripts/rune/promote-release.sh` refuse to release it with the switch off, and say so. Copies of the app in `blood/` stay on what they have: they take only newer builds that their own feed offers.
 
 **A bad build** of this app is mended by publishing a newer one ([as above](#a-bad-release)). It never goes to an older build, neither by itself nor because a
 feed offers one, so don't withdraw a release of it in favour of an earlier one.

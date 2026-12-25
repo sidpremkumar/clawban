@@ -115,8 +115,8 @@ cat >"$place/wrong" <<'END'
 #!/bin/bash
 kills() { kill -9 $(ps -axo pid=,ppid= | awk -v of="$1" '$2 == of { print $1 }') "$1"; }
 echo watching
-[ "$WRONG" != talks ] || { sleep 0.1; echo "one more word"; }
 until grep -q locked "$MEASURE_FAKE"; do sleep 0.02; done
+[ "$WRONG" != talks ] || echo "one more word"
 case "$WRONG" in late) (sleep 12; kills "$2") >/dev/null 2>&1 & ;; stays) sleep 12 & kills "$2" ;; *) kills "$2" ;; esac
 echo "the screen is locked"
 END

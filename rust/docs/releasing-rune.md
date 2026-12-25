@@ -108,7 +108,7 @@ the keys or the Apple identity it makes throwaway ones and says so. Actions → 
 the build Mac (GitHub shows that button once the workflow is on `main`).
 
 `scripts/rune/promote-release.sh --dry-run` shows what would be promoted. It reads GitHub, so it needs a login, and it
-stops while the newest build is a Swift one.
+stops while the newest build is a Swift one or one of the app in `blood/` ([docs/releasing.md](../../docs/releasing.md#the-app-in-blood-and-its-switch)).
 
 ## The cutover
 
