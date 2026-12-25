@@ -3,14 +3,47 @@
 #
 # Follows the constants in each function, in the order the code is written, to the operation (w0) of every __ulock call. An operation it can't
 # work out fails too.
+#
+# Which clang makes Blood's code depends on the Mac: Homebrew's if it is there, else Xcode's. Xcode's puts instructions that occur often in a function
+# of their own, _OUTLINED_FUNCTION_n, which may set any register for its caller. So those are read as if they were written where they're called.
 set -euo pipefail
 library="$1" where="?" op="" calls=0 seen="" wrong=""
 register='^[wx]([0-9]+)$' number='^#(-?(0x[0-9a-f]+|[0-9]+))$'
 r=() # What each register holds, where that is known.
 code="$(mktemp "${TMPDIR:-/tmp}/waits.XXXXXX")"
 trap 'rm -f "$code"' EXIT
-# Only the functions with such a call: the whole library is too much for bash.
-xcrun objdump -dr --no-show-raw-insn "$library" | awk '/^[0-9a-f]+ <.*>:$/ { if (ours) printf "%s", all; all = ""; ours = 0 } { all = all $0 "\n" } /___ulock_/ { ours = 1 } END { if (ours) printf "%s", all }' >"$code"
+# Only the functions with such a call: the whole library is too much for bash. Each file in the library counts its _OUTLINED_FUNCTION_n from 0.
+xcrun objdump -dr --no-show-raw-insn "$library" | awk '
+    function written(name, called,    line, count, i, to, all) {
+        count = split(code[name], line, "\n")
+        used[name] = 1
+        for (i = 1; i < count; i++) {
+            if (line[i + 1] ~ /BRANCH26[ \t]+_OUTLINED_FUNCTION_[^ \t]+$/) {
+                to = line[i + 1]
+                sub(/.*[ \t]/, "", to)
+                if (!(to in code)) { print "error: " to " is called and is not there" >"/dev/stderr"; failed = 1; exit 1 }
+                all = all written(to, called || line[i] ~ /\tbl\t/)
+                i++
+            } else {
+                if (called) sub(/\tbr?\t/, "\tbl\t", line[i]) # It ends with a jump to another function, which comes back to the caller.
+                all = all line[i] "\n"
+            }
+        }
+        return all
+    }
+    function show(name,    all) {
+        all = code[name] ~ /_OUTLINED_FUNCTION_|___ulock_/ ? written(name, 0) : ""
+        if (all ~ /___ulock_/) printf "0 <%s>:\n%s", name, all
+    }
+    function finish(    name) {
+        for (name in code) if (name !~ /^_OUTLINED_FUNCTION_/) show(name)
+        for (name in code) if (!(name in used) && name ~ /^_OUTLINED_FUNCTION_/) show(name)
+        split("", code); split("", used); ours = ""
+    }
+    /file format/ { finish(); next }
+    /^[0-9a-f]+ <.*>:$/ { ours = $0; sub(/^[^<]*</, "", ours); sub(/>:$/, "", ours); code[ours] = ""; next }
+    ours != "" { code[ours] = code[ours] $0 "\n" }
+    END { if (failed) exit 1; finish() }' >"$code"
 while IFS= read -r line; do
     if [[ "$line" =~ ^[0-9a-f]+\ \<(.*)\>:$ ]]; then where="${BASH_REMATCH[1]}" r=()
     elif [[ "$line" =~ BRANCH26[[:space:]]+___ulock_([A-Za-z0-9_]+) ]]; then

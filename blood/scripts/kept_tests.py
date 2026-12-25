@@ -6,9 +6,11 @@ import io
 import json
 import os
 import pathlib
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -164,7 +166,7 @@ class Kept(unittest.TestCase):
     def test_a_command_that_fails_with_a_copy_or_never_ends_runs_from_nothing_unless_a_test_failed(self):
         self.build = self.top / "build/db"
         self.build.mkdir(parents=True)
-        script = "import pathlib, sys; sys.path.insert(0, sys.argv[1]); import kept; kept.ROOT, kept.LONGEST = pathlib.Path.cwd(), {'check': 1}; kept.fits = lambda: %r; sys.exit(kept.main('run', 'check', '/bin/bash', '-c', sys.argv[2]))" % NOW
+        script = "import pathlib, sys; sys.path.insert(0, sys.argv[1]); import kept; kept.ROOT, kept.LONGEST = pathlib.Path.cwd(), {'check': int(sys.argv[3])}; kept.fits = lambda: %r; sys.exit(kept.main('run', 'check', '/bin/bash', '-c', sys.argv[2]))" % NOW
         env = {**{name: value for name, value in os.environ.items() if not name.startswith("GITHUB_")}, "KEPT": str(self.kept)}
         for with_one, code, wants in (("echo no; exit 1", 0, (0, "from nothing\n")), ("echo no; exit 1", 1, (1, "from nothing\n")), ("echo picked=1 failed=1 refused=0; exit 1", 0, (1, "picked=1 failed=1 refused=0\n")),
                                       ("echo '{\"failed\":2}'; exit 1", 0, (1, '{"failed":2}\n')), ("echo failed=0 refused=1; exit 2", 0, (0, "from nothing\n")), ("(sleep 987654 & echo failed=1; wait) | cat", 0, (0, "from nothing\n"))):
@@ -172,11 +174,23 @@ class Kept(unittest.TestCase):
                 self.built("check")
                 self.keep()
                 does = f"if [ -e build/db/check ]; then {with_one}; fi; echo from nothing; exit {code}"
-                done = subprocess.run([sys.executable, "-B", "-c", script, str(pathlib.Path(__file__).parent), does], cwd=self.top, env=env, capture_output=True, text=True, timeout=30)
+                done = subprocess.run([sys.executable, "-B", "-c", script, str(pathlib.Path(__file__).parent), does, "1" if "sleep" in with_one else "25"], cwd=self.top, env=env, capture_output=True, text=True, timeout=30)
                 self.assertEqual((done.returncode, done.stdout, "wasn't done after 1 s and was ended, so once more from nothing" in done.stderr), (*wants, "sleep" in with_one), done.stderr)
                 # Only a run from nothing that is good says that what was kept was not.
                 self.assertEqual((self.kept / "check").exists(), wants != (0, "from nothing\n"))
         self.assertEqual(subprocess.run(["pgrep", "-f", "^sleep 987654"], capture_output=True, text=True).stdout, "")
+
+    def test_a_step_is_done_when_its_own_process_ends_and_what_it_left_behind_goes_on(self):
+        self.build = self.top / "build/db"
+        # With a copy, with one that isn't done in time, and from nothing.
+        for has, late in (True, "[ -e again ] || { touch again; exec sleep 60; };"), (True, ""), (False, ""):
+            with self.subTest(has=has, late=late), mock.patch.multiple(kept, ROOT=self.top, LONGEST={"test-1": 2}, fits=lambda: NOW, take=lambda *_: has), \
+                    mock.patch.dict(os.environ, {"KEPT": str(self.kept), "GITHUB_ACTIONS": ""}), contextlib.redirect_stdout(io.StringIO()) as said:
+                began = time.monotonic()
+                self.says(kept.run, "test-1", "/bin/bash", "-c", f"cd {self.top}; (sleep 40 2>&1 & echo $! >>left); {late} echo one; echo two")
+                self.assertEqual((self.gave, said.getvalue(), time.monotonic() - began < 20), (0, "one\ntwo\n", True))
+        for one in (self.top / "left").read_text().split():
+            os.kill(int(one), signal.SIGKILL)  # It fails when that is gone.
 
     def test_whatever_is_wrong_with_the_folder_the_command_runs_and_nothing_turns_red(self):
         (self.top / "file").write_text("")
