@@ -1,0 +1,55 @@
+/// Draws Work: the line over it with the project and the ways to look at it, and under that the list, the columns or one page.
+namespace screens.work
+
+const INSIDE: f32 = 14.0
+const AROUND: f32 = 20.0
+
+/// `key` is the last part of `s.at`.
+pub fn draw(mut v: ui.View<In>, key: str, s: Work, t: kit.Theme) {
+    v.col(key, ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
+        v.describe(0, "Work")
+        if !s.has_boards {
+            if s.apart != "" { return kit.empty_state(mut v, "apart", .Empty, "wifi.slash", "Clawban's engine isn't connected", "Work fills in as soon as it is back. Nothing is lost meanwhile.", t) { _ => } }
+            return kit.empty_state(mut v, "coming", .Loading, "", "Opening Work", "", t) { _ => }
+        }
+        if s.open.is_some() { return draw_page(mut v, s, t) }
+        draw_top(mut v, s, t)
+        if s.mode == .Columns { draw_columns(mut v, s, t) } else if s.mode == .List { draw_list(mut v, s, t) }
+    }
+}
+
+/// What the project remembers stands under the line, and the window draws it: it is another screen's.
+pub fn Work.shows_known(s: Work) -> bool { s.has_boards && s.mode == .Known && s.open.is_none() }
+
+/// The projects to choose from. Columns are those of one, so "All projects" isn't among them there.
+fn Work.filters(s: Work) -> Vec<(Option<base.Id<base.of.Board>>, str)> {
+    let out: Vec<(Option<base.Id<base.of.Board>>, str)> = if s.mode == .List { [(.None, "All projects")] } else { [] }
+    for board in s.live() { out.push((.Some(board), s.name_of(board))) }
+    out
+}
+priv fn Work.chosen(s: Work) -> Option<base.Id<base.of.Board>> { if s.mode == .List { s.project } else { s.shown_board() } }
+
+pub fn draw_top(mut v: ui.View<In>, s: Work, t: kit.Theme) {
+    let choices: Vec<str> = ["List", "Columns"]
+    // It is about one project, so it is there once one is chosen.
+    if s.project.is_some() { choices.push("What Clawban Knows") }
+    let shown = if s.chosen() is .Some(board) { s.name_of(board) } else { "All projects" }
+    v.row("top", ui.Box { align: .Center, gap: 12.0, pad: ui.Insets { left: AROUND, right: AROUND, top: 14.0, bottom: 10.0 } }) { mut v =>
+        kit.menu_button(mut v, "project", "Project", shown, kit.pt(std.num.min(t.scaled(190.0), std.num.max(s.width * 0.34, 90.0))), s.layers, t, { what => In.Layer { what } })
+        v.row("room", ui.Box { w: .Fill }) { _ => }
+        kit.segmented(mut v, "mode", "How Work shows", choices, match s.mode { .List => 0, .Columns => 1, .Known => 2 }, t, { pick => In.Mode { pick } })
+    }
+}
+
+/// The menu over the window, and what the columns open.
+pub fn draw_over(mut v: ui.View<In>, key: str, s: Work, t: kit.Theme) {
+    if s.open.is_some() { return }
+    v.stack(key, ui.Box.fill()) { mut v =>
+        if s.layers.open.len() > 0 {
+            let chosen = s.chosen()
+            let items: Vec<kit.MenuItem> = [kit.MenuItem { label: one.1.clone(), on: .Some(one.0 == chosen) } for one in s.filters()]
+            kit.menu(mut v, "projects", "Project", s.layers.open[0], items, t.scaled(220.0), t, { what => In.Filter { what } })
+        }
+        if s.mode == .Columns { v.scope("columns", { move what: screens.board.In => In.Board { what: move what } }) { mut v => screens.board.draw_over(mut v, "all", s.columns, t) } }
+    }
+}

@@ -1,0 +1,389 @@
+/// What Work knows and what the user does there. The window gives it pages (`take`), the time (`look`) and its room (`sized`), and does
+/// what comes in `outs` and in `columns.outs`.
+namespace screens.work
+
+/// From this width of the window both halves of a task stand side by side.
+pub const SPLIT: f32 = 1040.0
+/// How many projects are read at once. The list says so when there are more.
+priv const MOST_BOARDS: u64 = 24
+/// How many entries of a chat, and how many pull requests of a mission, a page of a task asks for.
+priv const MOST_TALK: u32 = 80
+priv const MOST_PULLS: u64 = 6
+priv const GUESS: f32 = 44.0
+
+@derive(Copy, Eq) pub enum Subject { Card(base.Id<base.of.Card>), Mission { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> } }
+@derive(Copy, Eq) pub enum Mode { List, Columns, Known }
+@derive(Copy, Eq) pub enum Tab { Result, Plan, Changes }
+/// A button of a mission's plan or a card's result.
+@derive(Copy, Eq) pub enum Act { Plan, Approve, ApproveAnyway, KeepPlanning, TakeChange, LeaveChange, Continue, Rerun, FinishAnyway, Accept }
+/// What to do with words that were typed for a run that another one replaced.
+@derive(Copy, Eq) pub enum Stray { Send, Edit, Discard }
+
+/// Where the window goes.
+@derive(Eq) pub enum Place { Card(base.Id<base.of.Card>), Chat(base.Id<base.of.Card>), Mission { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> }, Captain(base.Id<base.of.Board>), Page { url: str } }
+
+pub enum Out { Do { n: u64, command: data.Command }, Show(Place), Say { text: str } }
+
+pub enum In {
+    List { what: kit.ScrollIn }, Talk { what: kit.ScrollIn }, Detail { what: kit.ScrollIn }
+    Layer { what: kit.LayerIn }, Filter { what: kit.MenuIn }
+    Mode { pick: kit.Pick }, Tab { pick: kit.Pick }, Half { pick: kit.Pick }
+    Open(Subject), Back, Show(Place)
+    Turn { key: str }
+    HandsOff
+    Words { what: kit.FieldIn }, Say, Stray { ask: str, how: Stray }
+    Form { key: str, ask: str, what: kit.FormIn }
+    Do { act: Act }
+    Board { what: screens.board.In }
+}
+
+struct Read { board: base.Id<base.of.Board>, page: data.BoardPage, revision: u64 }
+struct Missions { board: base.Id<base.of.Board>, page: data.MissionsPage }
+
+pub struct Work {
+    /// The id of its view, which `draw` gets the last part of as its key.
+    pub at: ui.Id
+    pub width: f32 = 1000.0
+    pub outs: Vec<Out> = []
+    /// Why no engine is there. What is on screen stays, and nothing can be sent.
+    pub apart: str = ""
+    pub mode: Mode = .List
+    /// The project shown alone, and `.None` for all.
+    pub project: Option<base.Id<base.of.Board>> = .None
+    pub open: Option<Subject> = .None
+    /// The columns of `shown_board`, with the same screen as on the board itself, so that a drag there and here is the same.
+    pub columns: screens.board.Screen
+    window: f32 = 1280.0
+    tab: Tab = .Result
+    /// In a narrow window, whether the talk shows and not what stands beside it.
+    is_talk: bool = true
+    boards: data.BoardsPage = data.BoardsPage {}
+    has_boards: bool = false
+    needs: data.NeedsYouPage = data.NeedsYouPage {}
+    journal: data.JournalPage = data.JournalPage {}
+    inbox: Vec<data.InboxRow> = []
+    reads_of: Vec<Read> = []
+    missions: Vec<Missions> = []
+    card: Option<data.CardPage> = .None
+    chat: Option<data.ChatPage> = .None
+    pulls: Vec<data.PullPage> = []
+    /// The pull requests that couldn't be read, and why.
+    unread: Vec<(str, str)> = []
+    now: base.Moment = base.Moment { ms: 0 }
+    turned: Vec<str> = []
+    /// What "I'll steer this one myself" was turned to, until the engine has it.
+    hands_off: Option<bool> = .None
+    items: Vec<Item> = []
+    lines: Vec<Line> = []
+    list: kit.Scroll
+    entries: Vec<Entry> = []
+    talk_lines: Vec<TalkLine> = []
+    talk: kit.Scroll
+    parts: Vec<Part> = []
+    detail: kit.Scroll
+    layers: kit.Layers = kit.Layers.new()
+    sent: screens.sent.Sent = screens.sent.Sent.new()
+}
+
+pub fn Work.new(at: ui.Id, over: ui.Id, site: screens.board.Site) -> Work {
+    let columns = screens.board.Screen.new(at.child("columns").child("all"), at.child("bar").child("all"), over, site)
+    Work { at, columns, list: kit.Scroll.new([]), talk: kit.Scroll.new([]), detail: kit.Scroll.new([]) }
+}
+
+// What it reads.
+
+fn Work.live(s: Work) -> Vec<base.Id<base.of.Board>> { [b.id for b in s.boards.boards if !b.completed && !b.today && b.review.is_none()] }
+fn Work.is_cut(s: Work) -> bool { s.project.is_none() && s.live().len() > MOST_BOARDS }
+/// The projects whose work is listed.
+fn Work.listed(s: Work) -> Vec<base.Id<base.of.Board>> {
+    if s.project is .Some(one) { return [one] }
+    let all = s.live()
+    all.truncate(MOST_BOARDS)
+    all
+}
+/// The project that Columns shows: the chosen one, or else the first, as columns are one board's.
+pub fn Work.shown_board(s: Work) -> Option<base.Id<base.of.Board>> { if s.project.is_some() { s.project } else { let all = s.live(); if all.is_empty() { .None } else { .Some(all[0]) } } }
+/// The page of the board that Columns shows, and its revision.
+pub fn Work.shown_page(s: Work) -> Option<(data.BoardPage, u64)> {
+    let board = s.shown_board()?
+    let one = s.reads_of.find({ one => one.board == board })?
+    .Some((one.page.clone(), one.revision))
+}
+
+/// The pages it needs now.
+pub fn Work.reads(s: Work) -> Vec<data.Read> {
+    let out: Vec<data.Read> = [.NeedsYou, .Journal, .Inbox(.None)]
+    for board in s.listed() { out.append_move([data.Read.Board(board), .Missions(board)]) }
+    if s.open is .Some(.Card(id)) { out.push(.Card(id)) }
+    if s.open is .Some(.Mission { board, .. }) && !out.contains(.Missions(board)) { out.append_move([data.Read.Board(board), .Missions(board)]) }
+    if s.thread() is .Some(thread) { out.push(.Chat { thread, most: MOST_TALK, before: .None }) }
+    if s.open.is_some() && s.tab != .Plan { for url in s.pull_urls() { out.push(.Pull(url.clone())) } }
+    out
+}
+
+/// The thread of the open card's agent, if its chat can be read.
+fn Work.thread(s: Work) -> Option<base.TextId<base.of.Thread>> {
+    let .Some(.Card(id)) = s.open else { return .None }
+    let row = s.row_of(id)?
+    if row.can_chat { row.thread.clone() } else { .None }
+}
+
+fn Work.pull_urls(s: Work) -> Vec<str> {
+    let urls: Vec<str> = [p.url.clone() for p in s.open_pulls()]
+    urls.truncate(MOST_PULLS)
+    urls
+}
+
+pub fn Work.take(mut s: Work, read: data.Read, page: data.Page, revision: u64) {
+    match page {
+        .Boards(boards) => {
+            s.boards = boards.clone()
+            s.has_boards = true
+            if s.project is .Some(id) && !boards.boards.view_of().any({ b => b.id == id }) { s.project = .None }
+        }
+        .Own(.NeedsYou(needs)) => { s.needs = needs.clone(); s.sent.news() }
+        .Own(.Journal(journal)) => s.journal = journal.clone()
+        .Inbox(rows) => { if read != .Inbox(.None) { return }; s.inbox = rows.clone(); s.sent.news() }
+        .Board(it) => {
+            s.reads_of.retain({ one => one.board != it.board.id })
+            s.reads_of.push(Read { board: it.board.id, page: it.clone(), revision })
+        }
+        .Missions(it) => {
+            let .Missions(board) = read else { return }
+            s.missions.retain({ one => one.board != board })
+            s.missions.push(Missions { board, page: it.clone() })
+            s.sent.news()
+        }
+        .Card(it) => {
+            if s.open != .Some(.Card(it.card.id)) { return }
+            s.card = .Some(it.clone())
+            s.sent.news()
+        }
+        .Chat(it) => { if s.thread() != .Some(it.thread.id.clone()) || read is .Chat { before: .Some(_), .. } { return }; s.chat = .Some(it.clone()) }
+        .Pull(it) => {
+            s.pulls.retain({ one => one.pull.url != it.pull.url })
+            s.unread.retain({ one => one.0 != it.pull.url })
+            s.pulls.push(it.clone())
+        }
+        _ => return
+    }
+    s.relist()
+}
+
+/// A pull request couldn't be read.
+pub fn Work.misses(mut s: Work, read: data.Read, why: str) {
+    let .Pull(url) = read else { return }
+    s.unread.retain({ one => one.0 != url })
+    s.unread.push((url.clone(), why.clone()))
+    s.relist()
+}
+
+pub fn Work.look(mut s: Work, now: base.Moment) {
+    let was = s.now
+    s.now = now
+    // What a coordinator holds comes back to the user by the clock alone.
+    if was.ms / 60_000 != now.ms / 60_000 { s.relist() }
+}
+
+/// The width of the window, and the room Work has in it.
+pub fn Work.sized(mut s: Work, window: f32, room: f32) { s.window = window; s.width = room }
+fn Work.is_split(s: Work) -> bool { s.window >= SPLIT }
+/// The words of the draft of another task aren't among them: each keeps its own.
+pub fn Work.unsent(s: Work) -> str { s.sent.written() }
+pub fn Work.bring_back(mut s: Work, unsent: str) { s.sent.read_back(unsent) }
+pub fn Work.leave(mut s: Work) { s.sent.leave() }
+
+// What it finds in them.
+
+fn Work.page_of(s: Work, board: base.Id<base.of.Board>) -> Option<data.BoardPage> { if s.reads_of.find({ one => one.board == board }) is .Some(one) { .Some(one.page.clone()) } else { .None } }
+fn Work.cards_of(s: Work, board: base.Id<base.of.Board>) -> Vec<data.CardRow> { if s.page_of(board) is .Some(page) { page.cards.clone() } else { [row.clone() for row in s.boards.agents if row.board == board] } }
+fn Work.missions_of(s: Work, board: base.Id<base.of.Board>) -> Vec<data.MissionRow> { if s.missions.find({ one => one.board == board }) is .Some(one) { one.page.missions.clone() } else { [] } }
+fn Work.name_of(s: Work, board: base.Id<base.of.Board>) -> str { if s.boards.boards.find({ b => b.id == board }) is .Some(row) { row.name.clone() } else { "" } }
+
+fn Work.row_of(s: Work, id: base.Id<base.of.Card>) -> Option<data.CardRow> {
+    if s.card is .Some(page) && page.card.id == id { return .Some(page.row.clone()) }
+    for one in s.reads_of { if one.page.cards.find({ row => row.id == id }) is .Some(row) { return .Some(row.clone()) } }
+    s.boards.agents.find({ row => row.id == id })
+}
+fn Work.mission_of(s: Work, id: base.Id<base.of.Mission>) -> Option<data.MissionRow> {
+    for one in s.missions { if one.page.missions.find({ row => row.mission.id == id }) is .Some(row) { return .Some(row.clone()) } }
+    .None
+}
+fn Work.open_mission(s: Work) -> Option<data.MissionRow> { if s.open is .Some(.Mission { mission, .. }) { s.mission_of(mission) } else { .None } }
+fn Work.open_card(s: Work) -> Option<data.CardRow> { if s.open is .Some(.Card(id)) { s.row_of(id) } else { .None } }
+
+fn Work.role_of(s: Work, row: data.CardRow) -> Option<data.ColumnRole> {
+    let page = s.page_of(row.board)?
+    let column = page.board.columns.find({ c => c.value.id == row.column })?
+    .Some(column.value.role)
+}
+
+/// What is open in `NeedsYouPage` about it now. The first of several leads.
+fn Work.asks_of(s: Work, subject: Subject) -> Option<data.ActionItem> {
+    s.needs.items.find({ item => item.waits(s.now) && match (item.what, subject) {
+        (.Card { row, .. }, .Card(id)) => row.id == id
+        (.Inbox(one), .Card(id)) => one.card_id == .Some(id)
+        (.Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. }, .Mission { mission: id, .. }) => mission == id
+        _ => false
+    } })
+}
+fn Work.card_stands(s: Work, row: data.CardRow) -> Stands { of_card(row, s.asks_of(.Card(row.id)).is_some(), s.role_of(row), s.now) }
+
+/// The pull requests of the open card, or of all stages of the open mission.
+fn Work.open_pulls(s: Work) -> Vec<data.Pull> {
+    if s.open_card() is .Some(row) { return row.pulls.clone() }
+    let out: Vec<data.Pull> = []
+    if s.open_mission() is .Some(row) { for stage in row.stages { if stage.stage.card_id is .Some(id) && s.row_of(id) is .Some(card) { for p in card.pulls { out.push(p.clone()) } } } }
+    out
+}
+
+// What the user does.
+
+/// Opens the page of a task or a mission.
+pub fn Work.opens(mut s: Work, subject: Subject) {
+    if s.open == .Some(subject) { return }
+    s.open = .Some(subject)
+    s.card = .None
+    s.chat = .None
+    s.hands_off = .None
+    s.is_talk = true
+    s.tab = if subject is .Mission { mission, .. } && s.mission_of(mission) is .Some(row) && !(row.mission.phase is .Checks | .Done) { .Plan } else { .Result }
+    s.talk = kit.Scroll.new([])
+    s.talk_lines = []
+    s.new_detail()
+    s.relist()
+}
+
+priv fn Work.new_detail(mut s: Work) { s.detail = kit.Scroll.new([]); s.parts = [] }
+
+pub fn Work.on(mut s: Work, move what: In, mut cmds: ui.Cmds<In>) {
+    match move what {
+        .List { what } => s.list.on(what, mut cmds, { what => In.List { what } })
+        .Talk { what } => s.talk.on(what, mut cmds, { what => In.Talk { what } })
+        .Detail { what } => s.detail.on(what, mut cmds, { what => In.Detail { what } })
+        .Layer { what } => s.layers.on(what, mut cmds)
+        .Filter { what } => match what {
+            .Layer { what } => s.layers.on(what, mut cmds)
+            .Pick { ix } => {
+                s.layers.on(.Close, mut cmds)
+                let choices = s.filters()
+                if ix < choices.len() { s.project = choices[ix].0 }
+                if s.project.is_none() && s.mode == .Known { s.mode = .List }
+            }
+        }
+        .Mode { pick } => {
+            if pick.focus is .Some(id) { cmds.focus(id) }
+            s.mode = match pick.ix { 0 => .List, 1 => .Columns, _ => .Known }
+        }
+        .Tab { pick } => {
+            if pick.focus is .Some(id) { cmds.focus(id) }
+            s.tab = match pick.ix { 0 => .Result, 1 => .Plan, _ => .Changes }
+            s.new_detail()
+        }
+        .Half { pick } => { if pick.focus is .Some(id) { cmds.focus(id) }; s.is_talk = pick.ix == 0 }
+        .Open(subject) => { s.opens(subject); return }
+        .Back => s.open = .None
+        .Show(place) => if !(place is .Page { url }) || (place is .Page { url } && base.is_web(url)) { s.outs.push(.Show(place.clone())) }
+        .Turn { key } => if s.turned.contains(key) { s.turned.retain({ one => one != key }) } else { s.turned.push(key.clone()) }
+        .HandsOff => if s.open_card() is .Some(row) {
+            let on = !(s.hands_off ?? row.hands_off)
+            if s.asks("hands-${row.id.text()}", .Card(.SetHandsOff { card: row.id, on })) { s.hands_off = .Some(on) }
+        }
+        .Words { what } => s.typed(what, mut cmds)
+        .Say => s.says()
+        .Stray { ask, how } => s.strays(ask, how, mut cmds)
+        .Form { key, ask, what } => s.heard(key, ask, move what)
+        .Do { act } => s.does(act)
+        .Board { what } => kit.hand_on(mut cmds, { move what => In.Board { what: move what } }) { mut asked => s.columns.on(what.clone(), mut asked) }
+    }
+    s.relist()
+}
+
+/// Whether it went out: not while the last one about the same is on its way.
+fn Work.asks(mut s: Work, key: str, command: data.Command, ask: str = "") -> bool {
+    if s.apart != "" { return false }
+    let .Some(n) = s.sent.asks(key, ask) else { return false }
+    s.outs.push(.Do { n, command: command.clone() })
+    true
+}
+
+/// How a command ended. True when the page says what there is to say.
+pub fn Work.went(mut s: Work, n: u64, how: data.How) -> bool {
+    let trouble = s.sent.went(n, how)
+    // No page has to change after a message, so none ends the wait for it.
+    s.sent.news("say-")
+    if trouble is .Some(it) {
+        if it.key.starts_with("hands-") { s.hands_off = .None }
+        s.outs.push(.Say { text: it.why.clone() })
+    }
+    s.relist()
+    trouble.is_some() && s.open.is_some()
+}
+
+fn act_key(row: data.MissionRow) -> str { "do-${row.mission.id.text()}" }
+
+priv fn Work.does(mut s: Work, act: Act) {
+    if s.open_card() is .Some(row) { if act == .Accept { let _ = s.asks("do-${row.id.text()}", .Card(.DismissTurn { card: row.id, dismissed: true })) }; return }
+    let .Some(row) = s.open_mission() else { return }
+    let (mission, plan_revision) = (row.mission.id, row.mission.plan_revision)
+    let command: data.Command = match act {
+        .Plan => .Mission(.Plan { mission, autonomy: row.mission.autonomy })
+        .Approve => .Mission(.Approve { mission, plan_revision, skip_review: false })
+        .ApproveAnyway => .Mission(.Approve { mission, plan_revision, skip_review: true })
+        .KeepPlanning => .Mission(.SendBack { mission, plan_revision, note: .None })
+        .TakeChange | .LeaveChange => if waiting_change(row) is .Some(change) { .Mission(.ResolveAmendment { mission, seq: change.seq, approved: act == .TakeChange }) } else { return }
+        .Continue => if next_stages(row) is .Some((wave, stages)) { .Mission(.Continue { mission, stage: .Some(if stages.len() == 1 { stages[0].clone() } else { "Wave $wave (${std.text.join(stages, ", ")})" }) }) } else { return }
+        .Rerun => .Mission(.Rerun { mission })
+        .FinishAnyway => .Mission(.FinishAnyway { mission })
+        .Accept => return
+    }
+    let _ = s.asks(act_key(row), command)
+}
+
+/// After a layout. True when it has to be laid out again.
+pub fn Work.measured<Msg>(mut s: Work, w: ui.Scene<Msg>, now_ns: u64) -> bool {
+    if !kit.is_there(w, s.at) { return false }
+    let again = s.layers.measured(w, now_ns)
+    let halves = s.at.child("halves")
+    if s.open.is_some() {
+        if s.talk.measured(w, halves.child("talk").child("list")) { again = true }
+        if s.detail.measured(w, halves.child("detail").child("list")) { again = true }
+        return again
+    }
+    if s.mode == .Columns { return s.columns.measured(w, now_ns) || again }
+    let kept: Option<u64> = .None
+    let strip = s.at.child("list").child("rows").child("strip")
+    for i in 0..s.lines.len() { if kept.is_none() && kit.has_focus_in(w, strip.child(line_key(s.lines[i]))) { kept = .Some(i) } }
+    s.list.kept = kept
+    s.list.measured(w, s.at.child("list")) || again
+}
+
+fn Work.relist(mut s: Work) {
+    s.items = s.all_items()
+    let lines = s.all_lines()
+    if lines != s.lines {
+        let sizes: Vec<f32> = [if s.lines.view_of().find_index({ was => was == line }) is .Some(i) { s.list.size(i) } else { GUESS } for line in lines]
+        let first = s.list.first()
+        let top: u64 = if first < s.lines.len() && lines.view_of().find_index({ line => line == s.lines[first] }) is .Some(i) { i } else { 0 }
+        s.list.refill(sizes, top)
+        s.list.kept = .None
+        s.lines = lines
+    }
+    if s.open.is_none() { return }
+    s.entries = s.all_entries()
+    let talk = s.all_talk()
+    if talk != s.talk_lines {
+        // It opens at the newest words, and stays there as long as the user doesn't leave them.
+        let ends = s.talk_lines.is_empty() || s.talk.at_end()
+        let sizes: Vec<f32> = [if s.talk_lines.view_of().find_index({ was => was == line }) is .Some(i) { s.talk.size(i) } else { GUESS } for line in talk]
+        s.talk.refill(sizes, std.num.min(s.talk.first(), talk.len().saturating_sub(1)))
+        s.talk_lines = talk
+        if ends { s.talk.to_end() }
+    }
+    let parts = s.all_parts()
+    if parts != s.parts {
+        let sizes: Vec<f32> = [if s.parts.view_of().find_index({ was => was == part }) is .Some(i) { s.detail.size(i) } else { 2.0 * GUESS } for part in parts]
+        s.detail.refill(sizes, std.num.min(s.detail.first(), parts.len().saturating_sub(1)))
+        s.parts = parts
+    }
+}

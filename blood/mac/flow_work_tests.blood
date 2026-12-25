@@ -1,0 +1,98 @@
+/// Work in the window, on `samples.flow()`: its pages are read while it shows, what is done there goes to the engine, and drafts live on.
+namespace mac
+
+priv fn Rig.gets_work(mut r: Rig, f: samples.Flow) {
+    r.brings(.Boards, .Boards(f.boards.clone()))
+    r.brings(.NeedsYou, .Own(.NeedsYou(f.needs.clone())))
+    r.brings(.Inbox(.None), .Inbox(f.inbox.clone()))
+    r.brings(.Missions(samples.beds_board()), .Missions(f.missions.clone()))
+    r.brings(.Journal, .Own(.Journal(f.journal.clone())))
+}
+priv fn working() -> Rig needs { std.test.Asserts } {
+    let r = home_rig()
+    r.size = ui.Size { w: 1280.0, h: 1600.0 }
+    r.w = ui.Scene.open<Msg>(8192, 1280.0, 1600.0)
+    r.w.prefer(.Instant)
+    r.came(.Joined)
+    r.hear(.Now { at: samples.FLOW_NOW, zone: base.Span.minutes(0) })
+    r.gets_work(samples.flow())
+    r.press("Work, ")
+    let _ = r.commands()
+    r
+}
+priv fn Rig.orders_of(mut r: Rig) -> Vec<data.Command> { [one.1.clone() for one in r.commands()] }
+
+test "Work shows every project's work, and its pages are read only while it is there" {
+    let r = working()
+    for words in ["Needs you", "Moor the ferry", "Water the beds by themselves", "In progress", "Rotate the lamps", "All projects"] { assert r.says(words) }
+    assert r.a.window.reads.contains(.Board(samples.pier())) && r.a.window.reads.contains(.Missions(samples.pier()))
+    r.press("Home, ")
+    assert !r.a.window.reads.contains(.Missions(samples.pier()))
+}
+
+test "a mission is approved on its page in Work, and Escape goes back to the list" {
+    let r = working()
+    r.press("Water the beds by themselves")
+    assert r.says("To: Water the beds by themselves · rev 1") && r.says("Plan, rev 1")
+    r.press("Approve plan")
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 is .Mission(.Approve { plan_revision, .. }) && plan_revision == .Some(1)
+    r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "The plan changed.", quoted: "" }) })
+    assert r.says("The plan changed.")
+    r.presses_key(.Escape)
+    assert r.a.window.work.screen.open.is_none() && r.says("Moor the ferry") && r.a.window.side.on is .Work
+}
+
+test "what is typed about a mission is there again after a look elsewhere and after a new start of the app" {
+    let r = working()
+    r.press("Water the beds by themselves")
+    r.hear(.Work { what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "Only the roses" } } } })
+    r.press("Home, ")
+    r.press("Work, ")
+    assert r.says("Only the roses")
+    let kept = r.a.window.work.screen.unsent()
+    let again = working()
+    again.a.window.work.screen.bring_back(kept)
+    again.press("Water the beds by themselves")
+    assert again.says("Only the roses")
+    again.press("Send")
+    let sent = again.orders_of()
+    assert sent.len() == 1 && sent[0] is .Crew(.Tell { text, .. }) && text == "Only the roses"
+}
+
+test "Columns shows the first project's own columns, and a card moved there is the board's own move" {
+    let r = working()
+    let page = samples.board()
+    page.board.id = samples.pier()
+    page.board.columns = [json.keep(data.Column { id: samples.id(8), name: "On the quay", role: .Todo }), json.keep(data.Column { id: samples.id(7), name: "At sea", role: .InProgress })]
+    r.brings(.Board(samples.pier()), .Board(page))
+    r.press("Columns")
+    assert r.says("On the quay") && r.says("At sea") && r.says("Count the ropes")
+    r.hear(.Work { what: .Board { what: .Board(.Picked { id: samples.id<base.of.Card>(30).text(), what: .MoveTo { column: samples.id<base.of.Column>(7).text() } }) } })
+    let sent = r.orders_of()
+    assert sent.len() == 1 && sent[0] is .Card(.Move { card, column, .. }) && card == samples.id(30) && column == samples.id(7)
+    r.press("List")
+    assert r.says("Water the beds by themselves") && r.says("Count the ropes")
+}
+
+test "a project's work leads to what Clawban knows of it" {
+    let r = working()
+    assert !r.says("What Clawban Knows")
+    r.press("Project")
+    r.press("Harbour")
+    assert r.a.window.work.screen.project == .Some(samples.pier())
+    r.press("What Clawban Knows")
+    assert r.a.window.work.screen.shows_known() && r.a.window.side.on is .Work
+    r.press("List")
+    assert !r.a.window.work.screen.shows_known() && r.says("Moor the ferry") && !r.says("Water the beds by themselves")
+}
+
+test "a narrow window shows the chat or the details of a task, and a wide one both" {
+    let r = working()
+    r.press("Water the beds by themselves")
+    assert r.says("To: Water the beds by themselves") && r.says("Plan, rev 1")
+    r.sized(960.0, 900.0)
+    assert r.says("To: Water the beds by themselves") && !r.says("Plan, rev 1")
+    r.press("Details")
+    assert !r.says("To: Water the beds by themselves") && r.says("Plan, rev 1")
+}

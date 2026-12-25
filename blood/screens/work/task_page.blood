@@ -1,0 +1,215 @@
+/// The page of a task or a mission: on the left what was said, with the work between folded, and the box to write in; on the right
+/// what came of it, the plan and the changes.
+namespace screens.work
+
+/// Something said, or a step of work. A step is all that no one said to the user: a tool, a thought, what the crew told each other, what
+/// was settled without the user.
+struct Entry { key: str, at: i64, who: str, text: str, step: bool, mine: bool = false }
+
+@derive(Eq) enum TalkLine { Said(str), Steps { key: str, count: u64, open: bool }, Step(str), Ask { key: str, ask: str }, Silent }
+
+fn talk_key(line: TalkLine) -> str { match line { .Said(key) => key.clone(), .Steps { key, .. } => key.clone(), .Step(key) => key.clone(), .Ask { ask, .. } => "asked-$ask", .Silent => "silent" } }
+
+priv fn speaker(by: data.Speaker) -> str {
+    match by { .User => "You", .Agent => "Agent", .Captain => "Captain", .MissionMate => "Mission mate", .Minion => "Minion", .Clawban => "Clawban", .Inbox => "Inbox", .Instructions => "Instructions" }
+}
+
+priv fn chat_entry(item: data.ChatItem, at: i64) -> Entry {
+    let is_said = item.body is .Words && (item.by is .User | .Agent)
+    let text = if item.body is .Question { answer, .. } && answer != "" { "${item.text} Answered: $answer" } else { item.text.clone() }
+    Entry { key: "chat-${item.id}", at, who: speaker(item.by), text, step: !is_said, mine: item.by is .User }
+}
+
+/// All that is known of the open one, the oldest first.
+fn Work.all_entries(s: Work) -> Vec<Entry> {
+    let said: Vec<Entry> = []
+    let last: i64 = 0
+    if s.chat is .Some(chat) { for item in chat.items { last = if item.at is .Some(at) { at.ms } else { last }; if item.text.trim() != "" { said.push(chat_entry(item, last)) } } }
+    let beside = s.beside_entries()
+    beside.sort_by({ a, b => a.at.cmp(b.at) })
+    // The chat keeps its own order, whatever its times say.
+    let out: Vec<Entry> = []
+    let from = 0
+    for one in said {
+        while from < beside.len() && beside[from].at < one.at { out.push(beside[from].clone()); from += 1 }
+        out.push(one.clone())
+    }
+    while from < beside.len() { out.push(beside[from].clone()); from += 1 }
+    out
+}
+
+/// What isn't in the agent's own chat: decisions made for the user, the journal, and the crew's messages about a mission.
+priv fn Work.beside_entries(s: Work) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    let Some(subject) = s.open else { return out }
+    let settled: Vec<str> = []
+    if subject is .Card(id) {
+        for row in s.inbox {
+            if row.item.card_id != .Some(id) || row.item.resolved_at.is_none() { continue }
+            settled.push(row.item.id.text.clone())
+            let mine = row.item.resolved_by is .Some(.User)
+            let ended = row.item.resolution ?? "Settled"
+            let alone = row.item.resolved_on_own ?? false
+            out.push(Entry { key: "inbox-${row.item.id.text}", at: (row.item.resolved_at ?? row.item.created_at).ms, who: if mine { "You" } else if alone { "Clawban" } else { "Captain" }, text: "${data.without_tag(row.item.summary)} → $ended", step: true })
+        }
+    }
+    for row in s.journal.rows {
+        if row.entry.forgotten { continue }
+        let is_mine = match (row.entry.evidence, subject) {
+            (.Some(.Agent { card, .. }), .Card(id)) => card == id
+            (.Some(.Merge { card, .. }), .Card(id)) => card == id
+            (.Some(.Question { mission, .. }), .Mission { mission: id, .. }) => mission == id
+            (.Some(.Default { mission, .. }), .Mission { mission: id, .. }) => mission == id
+            (.Some(.Stage { mission, .. }), .Mission { mission: id, .. }) => mission == id
+            _ => false
+        }
+        if is_mine { out.push(Entry { key: "journal-${row.entry.seq}", at: row.entry.at.ms, who: "Clawban", text: row.entry.text.clone(), step: true }) }
+    }
+    if subject is .Mission { mission, .. } {
+        for one in s.missions { for m in one.page.crew {
+            if m.mission_id != .Some(mission) { continue }
+            let mine = m.from == "user"
+            out.push(Entry { key: "crew-${m.id.text()}", at: m.created_at.ms, who: if mine { "You" } else { m.from.clone() }, text: m.text.clone(), step: !mine && m.to != .Some("user"), mine })
+        } }
+    }
+    out
+}
+
+/// The question that can be answered here. A secret and a sign-in are asked for in the full chat alone.
+fn Work.asked(s: Work) -> Option<(data.ActionItem, screens.sent.Ask)> {
+    let item = s.asks_of(s.open?)?
+    let ask: screens.sent.Ask = match item.what {
+        .Card { row, requests } => screens.sent.ask_of(if s.card is .Some(page) { page.requests } else { requests }, row.thread)?
+        .Question { question, .. } => screens.sent.Ask { id: question.id.text(), choices: [kit.choice_of(raw) for raw in question.options], text: question.question.clone() }
+        .Inbox(one) => screens.sent.Ask {
+            id: one.id.text.clone(), text: data.without_tag(one.summary)
+            choices: [kit.Choice { text: one.options[i].value.label.clone(), title: one.options[i].value.label.clone(), detail: one.options[i].value.detail.clone() ?? "", recommended: if one.pick is .Some(at) { at.to_u64() == i } else { false } } for i in 0..one.options.len()]
+        }
+        _ => return .None
+    }
+    if ask.kind is .Secret | .Link { .None } else { .Some((item, ask)) }
+}
+fn ask_key(item: data.ActionItem) -> str { "ask-${item.id.subject}@${item.id.generation}" }
+
+fn Work.heard(mut s: Work, key: str, ask: str, move what: kit.FormIn) {
+    let .Some((item, it)) = s.asked() else { return }
+    // Another question may stand there by now.
+    if ask_key(item) != key || it.id != ask { return }
+    let .Some(said) = s.sent.hears(key, it, move what) else { return }
+    let words = if said.picked.is_empty() { said.text.clone() ?? "" } else { said.picked[0].clone() }
+    let command: data.Command = match item.what {
+        .Card { row, .. } => if row.thread is .Some(thread) { .Agent(.Answer { thread: thread.clone(), request: it.id.clone(), picked: said.picked.clone(), text: said.text.clone(), each: said.each.clone() }) } else { return }
+        .Question { mission, question, .. } => .Mission(.Answer { mission, question: question.id, answer: words })
+        .Inbox(one) => if item.board_id is .Some(board) { .Inbox(.Answer { board, item: one.id.clone(), answer: words, on_own: false }) } else { return }
+        _ => return
+    }
+    let _ = s.asks(key, command, it.id)
+}
+
+/// Runs of steps are folded into one line each, under the key of their first.
+fn Work.all_talk(s: Work) -> Vec<TalkLine> {
+    let out: Vec<TalkLine> = []
+    let i: u64 = 0
+    while i < s.entries.len() {
+        if !s.entries[i].step { out.push(.Said(s.entries[i].key.clone())); i += 1; continue }
+        let end = i
+        while end < s.entries.len() && s.entries[end].step { end += 1 }
+        let key = "steps-${s.entries[i].key}"
+        let open = s.turned.contains(key)
+        out.push(.Steps { key, count: end - i, open })
+        if open { for at in i..end { out.push(.Step(s.entries[at].key.clone())) } }
+        i = end
+    }
+    if out.is_empty() { out.push(.Silent) }
+    if s.asked() is .Some((item, ask)) { out.push(.Ask { key: ask_key(item), ask: ask.id.clone() }) }
+    out
+}
+
+// Drawing.
+
+fn Work.talk_wide(s: Work) -> f32 { if s.is_split() { std.num.max(std.num.min(s.width * 0.42, 520.0), 320.0) } else { s.width } }
+fn Work.detail_wide(s: Work) -> f32 { if s.is_split() { s.width - s.talk_wide() - 1.0 } else { s.width } }
+
+fn draw_page(mut v: ui.View<In>, s: Work, t: kit.Theme) {
+    v.key(.Escape, ui.Mods {}, In.Back)
+    draw_page_top(mut v, s, t)
+    if s.open_card().is_none() && s.open_mission().is_none() { return kit.empty_state(mut v, "coming", .Loading, "", "Opening it", "", t) { _ => } }
+    v.row("halves", ui.Box { h: .Fill, style: v.style(kit.coming(ui.Style {}, kit.COMING, 4.0)) }) { mut v =>
+        if s.is_split() || s.is_talk { draw_talk(mut v, s, t) }
+        if s.is_split() { v.col("between", ui.Box { w: kit.pt(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Hairline)) }) }) { _ => } }
+        if s.is_split() || !s.is_talk { draw_detail(mut v, s, t) }
+    }
+}
+
+priv fn draw_page_top(mut v: ui.View<In>, s: Work, t: kit.Theme) {
+    let (title, stands, place): (str, Option<Stands>, Option<Place>) = if s.open_mission() is .Some(row) && s.open is .Some(subject) && subject is .Mission { board, mission } {
+        (row.mission.title.clone(), .Some(of_mission(row, s.asks_of(subject).is_some())), .Some(.Mission { board, mission }))
+    } else if s.open_card() is .Some(row) { (card_title(row), .Some(s.card_stands(row)), .Some(if row.can_chat { .Chat(row.id) } else { .Card(row.id) })) } else { ("", .None, .None) }
+    v.row("top", ui.Box { align: .Center, gap: 10.0, pad: ui.Insets { left: INSIDE, right: INSIDE, top: 12.0, bottom: 10.0 } }) { mut v =>
+        kit.icon_button(mut v, "back", "Back to Work", "chevron.left", kit.ButtonLook { kind: .Bare }, t, .Back)
+        v.row("words", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            if stands is .Some(it) { kit.dot(mut v, "dot", 7.0, t.color(it.state.tone())) }
+            kit.one_line(mut v, "title", title, t.strong(mut v, .Title, .Text))
+            if stands is .Some(it) { v.text("state", it.state.label(), t.words(mut v, .Meta, .TextDim)); if it.pill != "" && s.width >= 620.0 { draw_pill(mut v, it, t) } }
+        }
+        if !s.is_split() { kit.segmented(mut v, "half", "Which half shows", ["Chat", "Details"], if s.is_talk { 0 } else { 1 }, t, { pick => In.Half { pick } }) }
+        if place is .Some(there) { kit.icon_button(mut v, "full", if there is .Card(_) { "Open the card" } else { "Open full chat" }, "arrow.up.forward.square", kit.ButtonLook { kind: .Bare }, t, .Show(there.clone())) }
+    }
+    kit.rule(mut v, "under", t)
+}
+
+priv fn draw_talk(mut v: ui.View<In>, s: Work, t: kit.Theme) {
+    v.col("talk", ui.Box { w: kit.pt(s.talk_wide()), h: .Fill }) { mut v =>
+        v.describe(0, "Chat")
+        kit.scroll(mut v, "list", "What was said and done", s.talk, kit.ScrollLook {}, t, { what => In.Talk { what } }) { mut v, i =>
+            let line = s.talk_lines[i].clone()
+            kit.held(mut v, talk_key(line), s.talk, i, ui.Insets { left: INSIDE, right: INSIDE, top: if i == 0 { INSIDE } else { 0.0 }, bottom: 10.0 }) { mut v => draw_talk_line(mut v, s, line, t) }
+        }
+        if s.open_card() is .Some(row) { draw_steering(mut v, s, row, t) }
+        draw_composer(mut v, s, t)
+    }
+}
+
+/// Only the words are new: it is the card's `hands_off`, and off unless the user turns it on.
+priv fn draw_steering(mut v: ui.View<In>, s: Work, row: data.CardRow, t: kit.Theme) {
+    v.col("steering", ui.Box { pad: ui.Insets.xy(INSIDE, 2.0) }) { mut v =>
+        kit.toggle(mut v, "own", "I'll steer this one myself", kit.ToggleLook { on: s.hands_off ?? row.hands_off, disabled: s.apart != "" || s.sent.is_busy("hands-${row.id.text()}") }, t, .HandsOff)
+    }
+}
+
+priv fn draw_talk_line(mut v: ui.View<In>, s: Work, line: TalkLine, t: kit.Theme) {
+    match line {
+        .Said(key) => if s.entries.find({ one => one.key == key }) is .Some(it) { draw_said(mut v, it, t) }
+        .Steps { key, count, open } => kit.fold(mut v, "fold", "${kit.counted(count, "step")} of work", open, t, .Turn { key: key.clone() }) { _ => }
+        .Step(key) => if s.entries.find({ one => one.key == key }) is .Some(it) { draw_step(mut v, it, t) }
+        .Ask { key, ask } => if s.asked() is .Some((_, it)) && it.id == ask { draw_ask(mut v, s, key, it, t) }
+        .Silent => v.text("silent", if s.open is .Some(.Mission { .. }) { "Nobody has said anything about this mission yet." } else if s.thread().is_some() && s.chat.is_none() { "Opening the chat…" } else { "Nothing has been said here yet." }, t.words(mut v, .Meta, .TextDim))
+    }
+}
+
+priv fn draw_said(mut v: ui.View<In>, it: Entry, t: kit.Theme) {
+    let look = if it.mine { ui.Style { bg: .Some(t.wash(0.05)), radius: kit.RADIUS_LG } } else { ui.Style {} }
+    v.col("said", ui.Box { gap: 3.0, pad: if it.mine { ui.Insets.all(10.0) } else { ui.Insets.xy(4.0, 2.0) }, style: v.style(look) }) { mut v =>
+        v.text("who", it.who, t.strong(mut v, .Meta, .TextDim))
+        v.text("words", it.text, t.words(mut v, .Body, .Text))
+    }
+}
+
+priv fn draw_step(mut v: ui.View<In>, it: Entry, t: kit.Theme) {
+    v.row("step", ui.Box { gap: 8.0, pad: ui.Insets { left: t.scaled(18.0) } }) { mut v =>
+        v.text("who", it.who, t.strong(mut v, .Meta, .TextDim))
+        v.col("room", ui.Box {}) { mut v => v.text("words", base.first_chars(it.text, 400), t.words(mut v, .Meta, .TextDim)) }
+    }
+}
+
+priv fn draw_ask(mut v: ui.View<In>, s: Work, key: str, ask: screens.sent.Ask, t: kit.Theme) {
+    v.col("ask", ui.Box { gap: 8.0, pad: ui.Insets.all(INSIDE), style: v.style(ui.Style { bg: .Some(t.color(.Card)), border_w: 1.0, border: .Some(t.color(.CardBorder)), radius: kit.RADIUS_LG }) }) { mut v =>
+        v.describe(0, "Needs you")
+        v.text("question", ask.text, t.strong(mut v, .Body, .Text))
+        let look = s.sent.look(key, ask)
+        look.room = std.num.max(s.talk_wide() - 4.0 * INSIDE - 2.0, 1.0)
+        look.disabled = look.disabled || s.apart != ""
+        let words: ui.TextField = if s.sent.draft(key, ask.id) is .Some(typed) { typed.words } else { ui.TextField {} }
+        kit.form(mut v, "form", "Your answer", words, look, t, { move what => In.Form { key: key.clone(), ask: ask.id.clone(), what: move what } })
+    }
+}

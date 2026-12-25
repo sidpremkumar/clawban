@@ -1,4 +1,132 @@
-/// Work in the window. Its screen holds the place until the two panes come; they are wired here, and not in the window.
+/// Work in the window: it gets its pages while it shows, and what the user does there goes to the engine once. A project's columns are
+/// the board's own screen, so what they give out is done here as the board's is.
 namespace mac
 
-fn draw_work(w: Window, t: kit.Theme, mut v: ui.View<Msg>) { screens.work.draw(mut v, "work", w.side.running(), t) }
+/// What Work needs of the window besides its own state.
+struct AtWork {
+    screen: screens.work.Work
+    /// By the number of a command here, Work's own number for it, and the columns' own.
+    asked: Vec<(u64, u64)> = []
+    moved: Vec<(u64, u64)> = []
+    /// Lists of labels that are being read, each by the number of its order.
+    labels: Vec<(u64, str)> = []
+    themed: u64 = 0
+}
+
+/// `at` is the scope of all screens.
+fn AtWork.new(at: ui.Id) -> AtWork {
+    let site = screens.board.Site { now: screens.board.Now { at: base.Moment { ms: 0 } }, theme: kit.Theme.new(.Dark) }
+    AtWork { screen: screens.work.Work.new(at.child("rest").child("middle").child("work").child("all"), ui.key("mac").child("work_over").child("all").child("columns").child("all"), site) }
+}
+
+fn Mac.ask_work(mut a: Mac, mut cmds: ui.Cmds<Msg>, act: |mut Window, mut ui.Cmds<screens.work.In>|) {
+    kit.hand_on(mut cmds, { move what => Msg.Work { what: move what } }) { mut asked => act(mut a.window, mut asked) }
+}
+priv fn Mac.ask_columns(mut a: Mac, mut cmds: ui.Cmds<Msg>, act: |mut screens.board.Screen, mut ui.Cmds<screens.board.In>|) {
+    kit.hand_on(mut cmds, { move what => Msg.Work { what: .Board { what: move what } } }) { mut asked => act(mut a.window.work.screen.columns, mut asked) }
+}
+
+fn Mac.on_work(mut a: Mac, what: screens.work.In, mut cmds: ui.Cmds<Msg>) { a.ask_work(mut cmds) { mut w, mut asked => w.work.screen.on(what.clone(), mut asked) } }
+
+/// After each message: Work learns the time and how things look, its columns their newest page, and what it wants is done.
+fn Mac.heed_work(mut a: Mac, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    let now = a.window.side.now
+    // Whoever works here isn't away, which Home asks.
+    if msg is .Work { .. } { a.window.home.touched = now }
+    a.window.work.screen.apart = if a.window.stand is .Apart { why, .. } { why.why.clone() } else { "" }
+    a.window.work.screen.look(now)
+    if a.window.side.on is .Work {
+        if a.window.work.themed != a.window.cards.themed {
+            a.window.work.themed = a.window.cards.themed
+            a.window.work.screen.columns.site.theme = a.window.cards.screen.site.theme.clone()
+        }
+        a.window.work.screen.columns.site.look = a.window.cards.look.clone()
+        a.window.work.screen.columns.board.less_motion = a.window.cards.screen.board.less_motion
+        a.window.work.screen.columns.can_sync = a.window.side.can_sync
+        a.window.work.screen.columns.runtime = a.window.cards.runtime
+        let clock = screens.board.Now { at: now, zone: a.window.cards.zone }
+        a.ask_work(mut cmds) { mut w, mut asked => w.work.screen.arrange(clock, mut asked) }
+    }
+    for out in std.mem.replace(mut a.window.work.screen.outs, []) {
+        match out {
+            .Do { n, command } => {
+                a.window.act(command.clone())
+                a.window.work.asked.push((a.window.count, n))
+            }
+            .Show(place) => a.window.leaves_work(place)
+            .Say { text } => a.window.chats.asks.push(.Say { text: text.clone() })
+        }
+    }
+    for out in std.mem.replace(mut a.window.work.screen.columns.outs, []) { a.window.heed_column(out) }
+}
+
+priv fn Window.leaves_work(mut w: Window, place: screens.work.Place) {
+    match place {
+        .Card(id) => w.heads(.Some(.Card(id)))
+        .Chat(id) => w.heads(.Some(.Card(id)), .Some(.Agent(id)))
+        .Mission { board, mission } => w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, mission)))
+        .Captain(board) => w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)))
+        .Page { url } => w.open_web(url)
+    }
+}
+
+/// A card opens its page here. All that needs the board around it, such as a new session in a column, leads to the board.
+priv fn Window.heed_column(mut w: Window, out: screens.board.Out) {
+    let Some(board) = w.work.screen.shown_board() else { return }
+    match out {
+        .Do { n, command } => {
+            w.act(command.clone())
+            w.work.moved.push((w.count, n))
+        }
+        .Fresh { n } => w.work.moved.push((w.asks_anew(.Board(board)), n))
+        .Browse { url } | .Pull { url, on: .Chosen } => w.open_web(url)
+        .Pull { url, on: .GitHub } => w.in_browser(url)
+        .Pull { url, on: .Linear } => w.in_linear(url)
+        .Copy { text } => w.chats.asks.push(.Copy { text: text.clone() })
+        .Say { text } => w.chats.asks.push(.Say { text: text.clone() })
+        .Menu { of, x, y } => {
+            let menu = w.work.screen.columns.menu(of, { move what => Msg.Work { what: .Board { what: move what } } }).clone()
+            w.chats.asks.push(.Menu { win: .Main, x, y, menu })
+        }
+        .Labels { pull } => w.work.labels.push((w.asks_anew(.Sources(.PullLabels { pull: pull.clone() })), pull.clone()))
+        .Go(.Card(id)) => w.work.screen.opens(.Card(id))
+        .Go(.Chat(id)) => w.leaves_work(.Chat(id))
+        .Go(_) => w.heads(.Some(.Board(board)))
+    }
+}
+
+/// What the engine's threads brought. Work takes its pages also while it is hidden: then it is there at once.
+fn Mac.work_came(mut a: Mac, came: Came, mut cmds: ui.Cmds<Msg>) {
+    match came {
+        .Page { it } => a.window.work.screen.take(it.read, it.page, it.revision)
+        .Unread { it } => a.window.work.screen.misses(it.read, in_one(refusal(it.why)))
+        .Ended { n, how } => if take_own(mut a.window.work.moved, n) is .Some(own) { a.ask_columns(mut cmds) { mut s, mut asked => s.went(own, how.plain(), mut asked) } }
+        .Fresh { n, it } => {
+            if take_own(mut a.window.work.labels, n) is .Some(pull) {
+                let all: Result<Vec<str>, str> = match it { .Ok(held) => .Ok(if held.page is .Named(all) { [one.name.clone() for one in all] } else { [] }), .Err(why) => .Err(in_one(refusal(why))) }
+                return a.window.work.screen.columns.list.labels_came(data.pull_repo(pull), all)
+            }
+            let Some(own) = take_own(mut a.window.work.moved, n) else { return }
+            a.ask_columns(mut cmds) { mut s, mut asked =>
+                if it is .Ok(held) && held.page is .Board(page) { s.fresh(own, page, held.revision, mut asked) } else { s.went(own, .Gone(data.Gone { may_have_acted: false }), mut asked) }
+            }
+        }
+        _ => ()
+    }
+}
+
+/// How a command ended. True when it was Work's and Work says why. What the columns moved is said by the window.
+fn Window.work_went(mut w: Window, n: u64, how: Ended) -> bool {
+    let .Some(own) = take_own(mut w.work.asked, n) else { return false }
+    w.work.screen.went(own, how.plain())
+}
+
+fn draw_work(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    v.scope("work", { move what: screens.work.In => Msg.Work { what: move what } }) { mut v =>
+        if w.work.screen.shows_known() { screens.work.draw_top(mut v, w.work.screen, t) } else { screens.work.draw(mut v, "all", w.work.screen, t) }
+    }
+    if w.work.screen.shows_known() { draw_memory(t, mut v) }
+}
+fn draw_work_over(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    v.scope("work_over", { move what: screens.work.In => Msg.Work { what: move what } }) { mut v => screens.work.draw_over(mut v, "all", w.work.screen, t) }
+}
