@@ -299,8 +299,9 @@ pub const INSTRUCTIONS: u32 = 28
     /// With `notes` the engine reports once the message got through, and only then: `Noticed.NoteTold` for each of a mission, and one
     /// `Noticed.Heard` for the others. `about` is for the engine's log of [[PullNews]] alone, and only the engine's own watchers set it.
     Tell { board: base.Id<base.of.Board>, seat: Seat, card: Option<base.Id<base.of.Card>>, text: str, notes: Vec<Owed>, about: Vec<PullNews> = [] }
-    /// Starts a chat about the pull requests of a review board in T3 Code, or a lost one again. The user's alone. `text` is all it is told.
-    Review { board: base.Id<base.of.Board>, with: ReviewChat, text: str }
+    /// Starts a chat about a pull request, or a lost one again, where the board's agents run. It needs no review board, but a buddy does.
+    /// The user's alone. `text` is all it is told, and stays between the user and Clawban.
+    Review { board: base.Id<base.of.Board>, with: ReviewChat, text: PrivateNote }
     /// That chat is there. Only the engine says it. `was` is the thread it had when that began: when it has another by now, it is refused.
     Reviewing { board: base.Id<base.of.Board>, with: ReviewChat, was: Option<base.TextId<base.of.Thread>>, now: Coordinator }
     /// Settles the thread of whoever sits there, or takes it back out. Only `Outcome.next` has it, when a board is completed or reopened.
@@ -492,9 +493,10 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
 @derive(std.Json, Copy, Eq) pub enum PullVerdict { Approve, RequestChanges, Comment }
 
 @derive(std.Json, Eq) pub enum PullAct {
-    Comment { text: str }
-    Review { head: str, verdict: PullVerdict, text: str, comments: Vec<PullComment> }
-    Reply { thread: str, text: str }
+    Comment { text: PublicDraft }
+    /// `head` is the commit the user saw, and every comment names the same one.
+    Review { head: str, verdict: PullVerdict, text: PublicDraft, comments: Vec<AnchoredDraft> }
+    Reply { thread: str, text: PublicDraft }
     Resolve { thread: str, resolved: bool }
     Reviewers { add: Vec<str>, remove: Vec<str> }
     Labels { add: Vec<str>, remove: Vec<str> }

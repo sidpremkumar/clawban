@@ -5,7 +5,7 @@ const HEAD: str = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
 const PULL: str = "https://github.com/acme/trailhead/pull/4"
 const POSTED: str = "api -X POST repos/acme/trailhead/"
 
-priv fn on(line: u32, start: u32, side: data.DiffSide = .Right) -> data.PullComment { data.PullComment { by: "", path: .Some("src/map.rs"), line: .Some(line), start_line: .Some(start), side, text: "why?" } }
+priv fn on(line: u32, start: u32, side: data.DiffSide = .Right) -> data.AnchoredDraft { data.AnchoredDraft { head_sha: HEAD, file_path: "src/map.rs", line, start_line: .Some(start), side, body: data.PublicDraft.new("why?") } }
 priv fn line_of_run(run: outside.Run) -> str { "${run.args[0]} ${std.text.join(run.args[1..].to_vec(), " ")}" }
 priv fn steps(d: Desk) -> Vec<str> { [line_of_run(r) for r in d.runs()] }
 
@@ -14,12 +14,12 @@ priv fn every_act() -> Vec<(data.PullAct, str, str)> {
     let whole = r#"{"path":"src/map.rs","line":12,"side":"RIGHT","body":"why?","start_line":10,"start_side":"RIGHT"}"#
     let graph: str = "api graphql -X POST --input -"
     [
-        (data.PullAct.Comment { text: "Nice" }, "${POSTED}issues/4/comments --input -", r#"{"body":"Nice"}"#)
-        (.Review { head: HEAD, verdict: .RequestChanges, text: "See below", comments: [on(12, 10)] }, "${POSTED}pulls/4/reviews --input -", "{\"event\":\"REQUEST_CHANGES\",\"commit_id\":\"$HEAD\",\"body\":\"See below\",\"comments\":[$whole]}")
-        (.Review { head: HEAD, verdict: .Approve, text: "", comments: [] }, "${POSTED}pulls/4/reviews --input -", "{\"event\":\"APPROVE\",\"commit_id\":\"$HEAD\"}")
+        (data.PullAct.Comment { text: data.PublicDraft.new("Nice") }, "${POSTED}issues/4/comments --input -", r#"{"body":"Nice"}"#)
+        (.Review { head: HEAD, verdict: .RequestChanges, text: data.PublicDraft.new("See below"), comments: [on(12, 10)] }, "${POSTED}pulls/4/reviews --input -", "{\"event\":\"REQUEST_CHANGES\",\"commit_id\":\"$HEAD\",\"body\":\"See below\",\"comments\":[$whole]}")
+        (.Review { head: HEAD, verdict: .Approve, text: data.PublicDraft.new(""), comments: [] }, "${POSTED}pulls/4/reviews --input -", "{\"event\":\"APPROVE\",\"commit_id\":\"$HEAD\"}")
         // GitHub refuses a range of one line.
-        (.Review { head: HEAD, verdict: .Comment, text: "", comments: [on(3, 3, .Left)] }, "${POSTED}pulls/4/reviews --input -", "{\"event\":\"COMMENT\",\"commit_id\":\"$HEAD\",\"comments\":[{\"path\":\"src/map.rs\",\"line\":3,\"side\":\"LEFT\",\"body\":\"why?\"}]}")
-        (.Reply { thread: "T1", text: "Done" }, graph.clone(), "{\"query\":${quoted(REPLY)},\"variables\":{\"id\":\"T1\",\"body\":\"Done\"}}")
+        (.Review { head: HEAD, verdict: .Comment, text: data.PublicDraft.new(""), comments: [on(3, 3, .Left)] }, "${POSTED}pulls/4/reviews --input -", "{\"event\":\"COMMENT\",\"commit_id\":\"$HEAD\",\"comments\":[{\"path\":\"src/map.rs\",\"line\":3,\"side\":\"LEFT\",\"body\":\"why?\"}]}")
+        (.Reply { thread: "T1", text: data.PublicDraft.new("Done") }, graph.clone(), "{\"query\":${quoted(REPLY)},\"variables\":{\"id\":\"T1\",\"body\":\"Done\"}}")
         (.Resolve { thread: "T1", resolved: true }, graph.clone(), "{\"query\":${quoted(RESOLVE)},\"variables\":{\"id\":\"T1\"}}")
         (.Resolve { thread: "T1", resolved: false }, graph.clone(), "{\"query\":${quoted(UNRESOLVE)},\"variables\":{\"id\":\"T1\"}}")
         (.Reviewers { add: ["ann", "bo"], remove: [] }, "${POSTED}pulls/4/requested_reviewers --input -", r#"{"reviewers":["ann","bo"]}"#)
@@ -66,13 +66,15 @@ test "what names nobody, no commit or nothing of GitHub's sends nothing" {
         outside.GitHub.act(PULL, .Labels { add: [], remove: [] })?
         for head in ["", "a1b2c3", "--admin", "$HEAD "] { assert failure(try outside.GitHub.act(PULL, .Merge { head: head.clone(), method: .Squash, as_admin: true })).why.contains("only merged at the commit") }
         for check in ["https://github.com/other/trailhead/actions/runs/77", "https://ci.example.com/o/r/actions/runs/1", "https://github.com/o/r", "https://github.com/o/r/actions/runs/x", ""] { assert failure(try outside.GitHub.act(PULL, .RerunFailed { check: check.clone() })).fault is .Refused }
-        let nowhere = data.PullComment { by: "", text: "x" }
         for (head, verdict, on_line) in [("", data.PullVerdict.Approve, false), ("a1b2c3", .Approve, false), ("", .Comment, true), ("", .RequestChanges, true), ("", .Comment, false), ("", .RequestChanges, false), ("a1b2c3", .Comment, false), ("main", .RequestChanges, false)] {
-            let comments: Vec<data.PullComment> = if on_line { [on(3, 3)] } else { [] }
-            assert failure(try outside.GitHub.act(PULL, .Review { head: head.clone(), verdict, text: "x", comments })).why.contains("only sent for the commit")
+            let comments: Vec<data.AnchoredDraft> = if on_line { [on(3, 3)] } else { [] }
+            assert failure(try outside.GitHub.act(PULL, .Review { head: head.clone(), verdict, text: data.PublicDraft.new("x"), comments })).why.contains("only sent for the commit")
         }
-        assert failure(try outside.GitHub.act(PULL, .Review { head: HEAD, verdict: .Comment, text: "", comments: [nowhere] })).fault is .Refused
-        assert failure(try outside.GitHub.act(PULL, .Run { action: "x" })).fault is .Refused && failure(try outside.GitHub.act("nope", .Comment { text: "x" })).fault is .Refused
+        for sha in ["", "c".repeat(40)] {
+            let stale = data.AnchoredDraft { head_sha: sha.clone(), ..on(4, 4) }
+            assert failure(try outside.GitHub.act(PULL, .Review { head: HEAD, verdict: .Comment, text: data.PublicDraft.new("x"), comments: [on(3, 3), stale] })).why.contains("about another commit")
+        }
+        assert failure(try outside.GitHub.act(PULL, .Run { action: "x" })).fault is .Refused && failure(try outside.GitHub.act("nope", .Comment { text: data.PublicDraft.new("x") })).fault is .Refused
     }
     assert d.runs().is_empty()
 }
@@ -83,7 +85,7 @@ test "a review isn't sent when the pull request has other commits by now, or whe
             let d = Desk.new([ran.clone()])
             defer Desk.close(move d)
             provide { Desks, Hub(d.wire), Gh(d.held) } {
-                let said = failure(try outside.GitHub.act(PULL, .Review { head: HEAD, verdict, text: "x", comments: [on(3, 3)] }))
+                let said = failure(try outside.GitHub.act(PULL, .Review { head: HEAD, verdict, text: data.PublicDraft.new("x"), comments: [on(3, 3)] }))
                 assert said.fault is .Refused && (ran.status != 0 || said.why.contains("other commits than the ones you looked at")) && d.runs().len() == 1
             }
         }
@@ -97,7 +99,7 @@ test "what GitHub refuses comes back in its words, and nothing is sent a second 
         (data.PullAct.Merge { head: HEAD, method: .Squash, as_admin: true }, bad("GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)"), moved, "GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)")
         (.Merge { head: HEAD, method: .Squash, as_admin: false }, bad("Pull request is not mergeable"), "GitHub refused that.", "Pull request is not mergeable")
         (.Resolve { thread: "T1", resolved: true }, ok(r#"{"data":{"resolveReviewThread":null},"errors":[{"type":"FORBIDDEN","message":"No access."}]}"#), "GitHub refused that.", "No access.")
-        (.Comment { text: "x" }, bad("gh: Validation Failed (HTTP 422)", r#"{"message":"Validation Failed"}"#), "GitHub refused that.", "gh: Validation Failed (HTTP 422)")
+        (.Comment { text: data.PublicDraft.new("x") }, bad("gh: Validation Failed (HTTP 422)", r#"{"message":"Validation Failed"}"#), "GitHub refused that.", "gh: Validation Failed (HTTP 422)")
         (.Labels { add: ["ai"], remove: [] }, bad("could not add label: 'ai' not found"), "GitHub has no such label.", "ai")
         (.Labels { add: ["rate limit"], remove: [] }, bad("could not add label: 'rate limit' not found"), "GitHub has no such label.", "rate limit")
         (.Labels { add: ["ai", "help wanted"], remove: [] }, bad("labels not found: ai, help wanted"), "GitHub has no such label.", "ai\nhelp wanted")
@@ -142,7 +144,7 @@ test "after an answer that was lost nobody knows, and what never got out wasn't 
     // The same in the answer itself.
     let d = Desk.new([ok(r#"{"data":{"addPullRequestReviewThreadReply":null},"errors":[{"message":"Something went wrong while executing your query."}]}"#)])
     defer Desk.close(move d)
-    provide { Desks, Hub(d.wire), Gh(d.held) } { assert failure(try outside.GitHub.act(PULL, .Reply { thread: "T1", text: "x" })).fault is .TimedOut }
+    provide { Desks, Hub(d.wire), Gh(d.held) } { assert failure(try outside.GitHub.act(PULL, .Reply { thread: "T1", text: data.PublicDraft.new("x") })).fault is .TimedOut }
 }
 
 priv fn reference(name: str) -> str { "\"$${CLAWBAN_$name}\"" }

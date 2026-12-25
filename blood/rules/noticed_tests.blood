@@ -798,7 +798,7 @@ test "what Clawban does by itself leaves a hands-off card alone, but for its lab
     // What is asked for, and whether it is let through on a hands-off card.
     let cases: Vec<(data.Command, bool)> = [
         (settle.clone(), false), (labels, true), (.Pull(.Act { pull: pull.clone(), act: .Labels { add: ["agent"], remove: ["bug"] } }), false)
-        (.Pull(.Act { pull: pull.clone(), act: .Comment { text: "Hm" } }), false), (.Pull(.Act { pull: pull.clone(), act: .RerunFailed { check: "c" } }), false)
+        (.Pull(.Act { pull: pull.clone(), act: .Comment { text: data.PublicDraft.new("Hm") } }), false), (.Pull(.Act { pull: pull.clone(), act: .RerunFailed { check: "c" } }), false)
         (.Agent(.Send { thread: thread.clone(), text: "Go on", deliver: .Steer }), false), (.Agent(.Stop { thread: thread.clone() }), false), (.Agent(.Rename { thread, title: .None }), false), (.Agent(.Detach { card: c(1) }), false)
     ]
     for (command, is_let) in cases {

@@ -452,8 +452,8 @@ test "after an act that may have changed something outside, whoever watches it l
         (.Agent(.Unsend { thread: text_id("t"), message: "m" }), "LookAtThread"), (.Agent(.Push { thread: text_id("t"), message: "m", deliver: .Steer }), "LookAtThread"), (.Agent(.Stop { thread: text_id("t") }), "LookAtThread")
         (.Agent(.Answer { thread: text_id("t"), request: "r", picked: [], text: .None }), "LookAtThread"), (.Agent(.SetModel { thread: text_id("t"), model: data.T3Model { model: "small", provider: "codex" }, options: [] }), "")
         (.Pull(.Act { pull: "t", act: .Merge { head: "h", method: .Squash, as_admin: false } }), "LookAtPull"), (.Pull(.Act { pull: "t", act: .Labels { add: ["a"], remove: [] } }), "LookAtPull")
-        (.Pull(.Act { pull: "t", act: .Comment { text: "Hi" } }), "LookAtPull"), (.Pull(.Act { pull: "t", act: .Reply { thread: "x", text: "Hi" } }), "LookAtPull")
-        (.Pull(.Act { pull: "t", act: .Review { head: "h", verdict: .Approve, text: "", comments: [] } }), "LookAtPull"), (.Pull(.Act { pull: "t", act: .Reviewers { add: ["a"], remove: [] } }), "LookAtPull")
+        (.Pull(.Act { pull: "t", act: .Comment { text: data.PublicDraft.new("Hi") } }), "LookAtPull"), (.Pull(.Act { pull: "t", act: .Reply { thread: "x", text: data.PublicDraft.new("Hi") } }), "LookAtPull")
+        (.Pull(.Act { pull: "t", act: .Review { head: "h", verdict: .Approve, text: data.PublicDraft.new(""), comments: [] } }), "LookAtPull"), (.Pull(.Act { pull: "t", act: .Reviewers { add: ["a"], remove: [] } }), "LookAtPull")
         (.Agent(.Send { thread: text_id("t"), text: "Hi", deliver: .Steer }), "LookAtThread")
         (.Pull(.Act { pull: "t", act: .Resolve { thread: "x", resolved: true } }), "LookAtPull"), (.Pull(.Act { pull: "t", act: .RerunFailed { check: "c" } }), "")
     ]
@@ -567,6 +567,6 @@ test "the user's own button runs the command that the settings have now, once, a
     let dry: Seen = does_on(boards, [press.clone()], failing("github.run", .DryRun), .NotNeeded, .None, .Some(.Settings(all)))?
     assert dry.asked.len() == 2 && dry.asked[1].contains("nothing was sent to GitHub")
     // Nothing else on that pull request waits for it, and the same button isn't run twice at once.
-    let like: Errand = Errand { command: .Pull(.Act { pull: pull.clone(), act: .Comment { text: "Nice" } }), by_user: true, change: "b" }
+    let like: Errand = Errand { command: .Pull(.Act { pull: pull.clone(), act: .Comment { text: data.PublicDraft.new("Nice") } }), by_user: true, change: "b" }
     assert lanes([press.clone(), like, press]).len() == 2
 }

@@ -144,7 +144,7 @@ test "a page with unsent words asks before the app quits, and they are there at 
     assert next.a.window.pulls.has_draft() && next.a.work().pulls == r.a.work().pulls && next.commands().is_empty()
     next.press("Post Comment")
     let sent = next.commands()
-    assert sent.len() == 1 && sent[0].1 == .Pull(.Act { pull: url(7), act: .Comment { text: "Half a thought" } })
+    assert sent.len() == 1 && sent[0].1 == .Pull(.Act { pull: url(7), act: .Comment { text: data.PublicDraft.new("Half a thought") } })
 }
 
 test "a restart of the Mac waits for the answer about unsent words: Quit lets it go on, and Keep Writing calls it off" {
@@ -203,7 +203,7 @@ test "an act of the page goes to the engine once, its end is told on the page, a
     r.comments("Nice")
     for _ in 0..2 { r.press("Post Comment") }
     let sent = r.commands()
-    assert sent.len() == 1 && sent[0].1 == .Pull(.Act { pull: url(7), act: .Comment { text: "Nice" } })
+    assert sent.len() == 1 && sent[0].1 == .Pull(.Act { pull: url(7), act: .Comment { text: data.PublicDraft.new("Nice") } })
     // It counts as unsent for as long as GitHub hasn't said that it has it.
     r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "GitHub said no." }) })
     assert r.says("GitHub said no.") && r.a.window.pulls.has_draft() && r.a.toasts.is_empty()

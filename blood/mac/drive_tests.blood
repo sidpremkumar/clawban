@@ -37,7 +37,7 @@ test "the made-up pull requests of the window cases are ones that the app reads"
             assert data.Engine.read(.Sources(.Reviewers { pull: url.clone() }))? is .Named(people) && people.len() == 4 && data.Engine.read(.Sources(.PullLabels { pull: url.clone() }))? is .Named(_)
             assert data.Engine.read(.Settings)? is .Settings(settings) && (settings.settings.review.value.actions ?? []).len() == 2
             // It takes nothing for GitHub, a button of the user's answers, and Refresh finds that GitHub is away.
-            let posted: Option<data.Answer> = try data.Engine.act(data.Ask { change: "a", by: .User, command: .Pull(.Act { pull: url.clone(), act: .Comment { text: "Fine" } }) })
+            let posted: Option<data.Answer> = try data.Engine.act(data.Ask { change: "a", by: .User, command: .Pull(.Act { pull: url.clone(), act: .Comment { text: data.PublicDraft.new("Fine") } }) })
             assert posted.is_none()
             assert data.Engine.act(data.Ask { change: "b", by: .User, command: .Pull(.Act { pull: url.clone(), act: .Run { action: "stage" } }) })?.notes.len() == 1
             let _ = data.Engine.act(data.Ask { change: "c", by: .User, command: .App(.Reread {}) })?
