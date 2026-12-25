@@ -73,6 +73,8 @@ void shell_folder_keep(uint64_t host, const uint8_t *path, size_t n);
 - (void)pick:(NSMenuItem *)item;
 @end
 NSMenu *shell_make_menu(const uint8_t *text, size_t len, ShellMenus *target);
+// What keeps the picks of the menu bar, or with 1 of the app's item in it.
+ShellMenus *shell_menus(uint64_t tray);
 
 // Has the slots in dialogs asked first for the clicks (slots.m).
 void shell_slots_raise(NSWindow *window);
