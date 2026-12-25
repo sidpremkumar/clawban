@@ -123,13 +123,16 @@ test "only an app with the right signature, id and build is taken" {
 }
 
 /// Archives of the apps that `MAKE` makes, each in a folder like one of Sparkle's: `two` has two of them, `none` has none, and `kind` has one that isn't
-/// a zip by its name. `ours` is made as the one that is published. The rest have something beside the good app, or
+/// a zip by its name. `cut` is the first half of one, and `list` a changed app's without the end of its list, which macOS may still unpack. `ours` is made as the one that is published. The rest have something beside the good app, or
 /// links: `itself` is only one to it, in `out` one of its files leads out, and `through` has a file below such a link.
 const PACK: str = r#"cd "$1" || exit 1
 one() { mkdir -p "$1/It 0.1.7" && ditto -c -k "$2" "$1/It 0.1.7/It.zip"; }
 for app in good other broken; do mkdir in-$app && cp -R $app.app in-$app/ && one $app in-$app || exit 1; done
-mkdir -p none two/1 two/2 kind/1 cut/1 case/1 ours/1 && for to in two/1/It.zip two/2/It.zip kind/1/It.dmg; do cp "good/It 0.1.7/It.zip" $to || exit 1; done
-head -c 3000 "good/It 0.1.7/It.zip" > cut/1/It.zip && ditto -c -k --sequesterRsrc --keepParent good.app ours/1/It.zip || exit 1
+mkdir -p none two/1 two/2 kind/1 cut/1 list/1 case/1 ours/1 && for to in two/1/It.zip two/2/It.zip kind/1/It.dmg; do cp "good/It 0.1.7/It.zip" $to || exit 1; done
+long() { stat -f %z "$1/It 0.1.7/It.zip"; }
+head -c $(($(long good) / 2)) "good/It 0.1.7/It.zip" > cut/1/It.zip && head -c $(($(long broken) - 60)) "broken/It 0.1.7/It.zip" > list/1/It.zip || exit 1
+[ $(stat -f %z cut/1/It.zip) -lt $(long good) ] && [ $(stat -f %z list/1/It.zip) -lt $(long broken) ] || { echo "nothing was cut" >&2; exit 1; }
+ditto -c -k --sequesterRsrc --keepParent good.app ours/1/It.zip || exit 1
 for with in pkg folder link hidden both deep; do mkdir in-$with && cp -R good.app in-$with/It.app || exit 1; done
 echo x > in-pkg/Clawban.pkg; mkdir in-folder/Clawban && cp -R good.app/Contents in-folder/Clawban/; ln -s /Applications in-link/more; echo x > in-hidden/.more; cp -R other.app in-both/; mkdir in-deep/in && mv in-deep/It.app in-deep/in/
 for with in pkg folder link hidden both deep; do one $with in-$with || exit 1; done
@@ -160,6 +163,8 @@ test "an update is looked at before it is unpacked" {
         }
         assert !std.sys.Fs.exists("$at/outside/evil")?
         assert why_not(["$at/good", wants.clone(), id.clone(), "8", look.clone()]) == "it isn't the build that was offered"
+        // Unpacked or not, it is refused.
+        assert ["it isn't signed by the maker of this app", "the download can't be unpacked"].any({ says => why_not(["$at/list", wants.clone(), id.clone(), "7", look.clone()]).contains(says) })
         // Without the box nothing is unpacked, and one that is too big or takes too long is as good as broken.
         for (by, most, good) in [
             ("/usr/bin/sandbox-exec", "9000000", true), ("/usr/bin/sandbox-exec", "9000", false), ("$at/nothing", "9000000", false), ("/usr/bin/false", "9000000", false), ("$at/slow", "9000000", false)
