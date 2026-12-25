@@ -56,10 +56,12 @@ jobs:
         timeout-minutes: 5
         run: blood/scripts/pack/clear.sh blood/build || true
 
-      # Before anything is fetched or built. Nothing else is cleared away for it.
+      # Before anything is fetched or built. Only what is kept for pull requests is cleared away for it.
       - name: Room for the iPhone app
         timeout-minutes: 5
-        run: blood/scripts/pack/space.sh 5 "the iPhone app"
+        run: |
+          KEPT="$HOME/Library/Caches/clawban-blood-kept" blood/scripts/kept.py room 12 || true
+          blood/scripts/pack/space.sh 5 "the iPhone app"
 
       - name: Install XcodeGen
         timeout-minutes: 5
@@ -130,11 +132,13 @@ jobs:
           echo "plan=$plan" >> "$GITHUB_OUTPUT"
           echo "### iOS plan: \`$plan\` ($(git rev-parse --short HEAD))" >> "$GITHUB_STEP_SUMMARY"
 
-      # Before anything is fetched or built. Nothing else is cleared away for it.
+      # Before anything is fetched or built. Only what is kept for pull requests is cleared away for it.
       - name: Room for the iPhone app
         if: steps.plan.outputs.plan == 'testflight'
         timeout-minutes: 5
-        run: blood/scripts/pack/space.sh 5 "the iPhone app"
+        run: |
+          KEPT="$HOME/Library/Caches/clawban-blood-kept" blood/scripts/kept.py room 12 || true
+          blood/scripts/pack/space.sh 5 "the iPhone app"
 
       - name: Install XcodeGen
         if: steps.plan.outputs.plan == 'testflight'
