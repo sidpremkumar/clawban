@@ -1,5 +1,5 @@
 -- A small T3 Code database with invented threads, for tests and the Workbench's T3 pane.
--- By hand: sqlite3 sample.sqlite < t3/build-sample-db.sql
+-- By hand: sqlite3 sample.sqlite < t3/samples/build-sample-db.sql
 -- Only the tables and columns Clawban reads. Threads named "master" are from before captains were called captains.
 
 CREATE TABLE projection_projects (
