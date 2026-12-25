@@ -42,7 +42,7 @@ NOT_FOR_A_RELEASE = ("test", "asan", "ubsan", "hands", "bar", "drain", "frame", 
 # The steps that run scripts/STEP/check.sh as `pack` does, and the programs that each of them starts.
 PROGRAMS = {"build": ("mac",), "engine": ("engine.rounds", "engine.trial"), "mcp": ("engine.rounds", "engine.trial", "mcp.server", "mcp.bridge"), "takeover": ("takeover.trial",),
             "workshop": ("engine.rounds", "engine.trial", "workshop.main")}
-# The most lines of product in all, without the proofs, whatever the steps may take (PLAN.md).
+# The most lines of product in all, without the proofs, Flow Overhaul (F) and Workshop (W), whatever the steps may take (PLAN.md).
 MOST = 102_500
 CODE = {".blood", ".c", ".h", ".m", ".metal", ".py", ".rs", ".sh", ".swift"}
 
@@ -396,7 +396,7 @@ def lines():
                 step = paths[max(fits, key=len)]
                 count[step][is_test(f)] += n
                 wide[step] += 0 if is_test(f) else len(text)
-                if not f.startswith("proofs/") and step != "W":
+                if not f.startswith("proofs/") and step not in ("F", "W"):
                     lasting[is_test(f)] += n
                     lasting[2] += 0 if is_test(f) else len(text)
             else:
@@ -410,7 +410,7 @@ def lines():
                 bad.append(f"step {step} has {have:,} lines of {kind}, {have - limit:,} over its budget" + (f", accepted up to {also:,}" if also > limit else ""))
             elif have > limit:
                 print(f"step {step}: OVER BUDGET by {have - limit:,} lines of {kind}, accepted up to {also:,}: {why}")
-        if any(count[step]):
+        if any(count[step] + most):
             print("step {}: product {:,} of {:,}, {:,} characters, tests {:,} of {:,}".format(step, count[step][0], most[0], wide[step], count[step][1], most[1]))
     also, _, why = accepted.pop("all", (0, 0, ""))
     bad += [f"scripts/budget.txt accepts more for step {step}, which it doesn't have" for step in accepted]
