@@ -60,17 +60,17 @@ The last two columns are filled in as each step closes.
 | Step | Product code | Tests | Product code, counted | Tests, counted |
 | --- | ---: | ---: | --- | --- |
 | [1 Measuring](#1-measuring) | 0 | 1,472 | | |
-| [2 Window](#2-window) | 15,449 | 13,906 | | |
+| [2 Window](#2-window) | 15,449 | 13,922 | | |
 | [3 Board and chat](#3-board-and-chat) | 7,852 | 6,401 | | |
 | [4 Early proofs](#4-early-proofs) | 0 | 0 | 2,447 | 1,093 |
-| [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 7,776 | 5,299 | | |
+| [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 7,776 | 5,343 | | |
 | [6 Data, rules and engine](#6-data-rules-and-engine) | 28,716 | 32,500 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,178 | 5,149 | | |
 | [8 Other Mac screens](#8-other-mac-screens) | 30,955 | 25,523 | | |
 | [9 iPhone](#9-iphone) | 4,722 | 2,706 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 2,004 | 2,276 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 0 | 0 | | |
-| **Total** | **103,652** | **95,232** | | |
+| **Total** | **103,652** | **95,292** | | |
 
 Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
 and 40,000 stands. Another 250 came from step 8's tests: 125 for measuring only when nobody is at the Mac, and 125 for memory
@@ -113,7 +113,7 @@ engine's side of the settings, `engine/settings.blood` and `engine/checking.bloo
 - Tests are `*_tests.blood`, `*Tests.swift` and `blood/scripts/`. In `blood/proofs/`, a script that only starts, checks or pictures a proof
   counts as a test too: `scripts/`, `tests/`, `proof.*`, `drive.*` and `check-*`. Code that is part of a proof's app, or that the real app will
   take over, is product.
-- `blood/scripts/store/check.sh` and its Rust program use the crates in `rust/`, so step 12 removes that part with `rust/`. The same goes for
+- `blood/scripts/store/check.sh` has its boards in `samples/`. Only its Rust program uses the crates in `rust/`, so step 12 removes that part with `rust/`; until then the check names what it can't run. The same goes for
   `blood/scripts/engine/trial/back.py`, which reads made-up boards with the older store.
 - Step 12 removes `blood/proofs/`, so `blood/scripts/facts.py lines` also prints the total without it. Beside the lines of product it prints
   their characters. Those have no limit: they show whether code got shorter or only denser.
@@ -168,7 +168,7 @@ This file, the [trial report](docs/go-no-go.md), the measuring script, the Rust 
 
 ### 2 Window
 
-*Budget: 15,449 lines, 13,906 of tests.*
+*Budget: 15,449 lines, 13,922 of tests.*
 
 Only the foundations it needs (ids, time, theme, checks and test harness), our own loop, menus and right click, the native composer, the
 web view, scroll bars and bounce, focus and VoiceOver, and displays that aren't 2x. One card owns start time, start and drag peaks, and
@@ -215,7 +215,7 @@ the user's.
 
 ### 5 Interfaces and shared layers
 
-*Budget: 7,776 lines, 5,299 of tests.*
+*Budget: 7,776 lines, 5,343 of tests.*
 
 The interfaces between steps 6 to 10, fixed first by PR, and the shared layers: storage, HTTP, JSON, secrets.
 

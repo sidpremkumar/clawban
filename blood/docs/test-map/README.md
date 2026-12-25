@@ -18,7 +18,10 @@ is lost without a word:
   brings. The card that brings it replaces the row.
 - Several Rust tests may share one Blood test. Prefer a table there to a test for each.
 
-`blood/scripts/check.sh` fails when a named Rust test, Blood test or case doesn't exist, when a row says none of these, when
+Once `rust/` is gone, the left side is only a record of what the Rust app checked: nobody can look it up any more, and
+`facts.py map` says so. The right side is checked as before.
+
+While `rust/` is there, `blood/scripts/check.sh` fails when a named Rust test, Blood test or case doesn't exist, when a row says none of these, when
 it waits for a step that isn't in `scripts/budget.txt`, and when a Rust file named in a map has a test without a row. It
 can't tell whether the Blood test really checks the same: that is for you and the reviewer.
 

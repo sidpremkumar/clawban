@@ -187,7 +187,7 @@ class Chosen(unittest.TestCase):
             *(([one], self.ALWAYS | {"publishing"}, [], None) for one in ("scripts/check.sh", "proofs/signtrial/trial.sh")),
             (["../.github/workflows/ci.yml"], {"publishing"}, [], None),
             (["../scripts/ci-release-plan.sh"], {"publishing"}, [], None),
-            (["../fixtures/t3/a.sql"], set(), [], ["t3"]),
+            (["b/sample.sql"], self.ALWAYS | {"build", "mcp"}, [], ["b", "mac", "mcp.server"]),
             (["scripts/not-on-27.txt"], self.ALWAYS | {"box"}, [], []),
             (["package.lock"], self.ALWAYS, [], []),
             (["somewhere/new.json", "docs/a.md"], self.ALWAYS, [], []),
@@ -270,7 +270,7 @@ class Chosen(unittest.TestCase):
             for name in (".github/workflows", "scripts", "fixtures/t3", "rust"):
                 put(f"../{name}/it", "b")
             with mock.patch.object(facts, "ROOT", root):
-                self.assertEqual(facts.changed("main"), ["../.github/workflows/it", "../fixtures/t3/it", "../scripts/it", "edited", "gone", "here", "moved", "new"])
+                self.assertEqual(facts.changed("main"), ["../.github/workflows/it", "../scripts/it", "edited", "gone", "here", "moved", "new"])
                 self.assertIsNone(facts.changed("nowhere"))
                 version("2")
                 self.assertIsNone(facts.changed("main"))
@@ -358,7 +358,7 @@ class Map(unittest.TestCase):
             for name, text in (
                 ("scripts/budget.txt", "# STEP PRODUCT TESTS\n6      10 10\n11+12  10 10\n"),
                 ("docs/test-map/made-up.md", f"| `a/src/a.rs` `it_works` | {says} |\n"),
-                ("../rust/crates/a/src/a.rs", "".join(f"#[test]\nfn {name}() {{}}\n" for name in rust.split())),
+                *([("../rust/crates/a/src/a.rs", "".join(f"#[test]\nfn {name}() {{}}\n" for name in rust.split()))] if rust is not None else []),
                 *more,
             ):
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
@@ -429,6 +429,20 @@ class Map(unittest.TestCase):
                 for by_hand in ((), ("6",)):
                     self.assertEqual(sorted(self.problems(row, *by_hand, rust=rust, more=more)), sorted(behind + fails))
                     self.assertNotIn("note ", self.said)
+
+    def test_without_the_rust_app_ours_still_have_to_be_there(self):
+        for says, rust, wants in (
+            ("not covered: why", "", "a/src/a.rs has no test it_works"),
+            ("not covered: why", None, None),
+            ('`a_tests.blood` "it works"', None, 'no test "it works" in a_tests.blood'),
+            ("`scripts/drive/cases/a.txt`", None, "no case scripts/drive/cases/a.txt"),
+            ("later: step 7: why", None, "no step 7"),
+            ("later: why", None, "no reason and no later step"),
+        ):
+            with self.subTest(says=says, rust=rust):
+                found = self.problems(says, rust=rust)
+                self.assertEqual(len(found), 1 if wants else 0, found)
+                self.assertIn(wants or "", "".join(found))
 
 
 class Shows(unittest.TestCase):

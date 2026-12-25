@@ -264,8 +264,8 @@ pull("both checks, and Blood's looks at what the PR changes", CHECKS, jobs: ["bu
   ok("  it gets the base", w.calls.last == "blood-check --base HEAD^1", w.calls)
   ok("  no step sees a token, and none calls gh", w.envs.all? { |one| one[5] == "" && one[6] == "0" } && w.notes.none? { |one| one.start_with?("gh ") }, w.envs)
 end
-[["rust/crates/a.rs", "README.md"], ["project.yml"]].each { |files| pull("only #{files.join(" and ")} changed: nothing of Blood's", %w[rust-check], files: files) { |w| ok("  and nobody looks at the disk", w.notes.grep(LOOKS).empty?, w.notes) } }
-[".github/workflows/ios.yml", "scripts/ci-ios-plan.sh", "fixtures/t3/a.sql"].each { |one| pull("#{one} changed, which Blood's tests read: both", CHECKS, files: [one]) }
+[["rust/crates/a.rs", "README.md"], ["project.yml"], ["fixtures/t3/a.sql"]].each { |files| pull("only #{files.join(" and ")} changed: nothing of Blood's", %w[rust-check], files: files) { |w| ok("  and nobody looks at the disk", w.notes.grep(LOOKS).empty?, w.notes) } }
+[".github/workflows/ios.yml", "scripts/ci-ios-plan.sh"].each { |one| pull("#{one} changed, which Blood's tests read: both", CHECKS, files: [one]) }
 pull("too little room: nothing is fetched or checked, and the job fails", %w[rust-check], room: [NEEDS_CI - 1], good: false) { |w| ok("  and it says for what", w.log.include?("and this check needs #{NEEDS_CI / 1_048_576} GB"), w.log) }
 pull("the Rust check fails: Blood's runs all the same, and the job fails", CHECKS, fails: "rust-check", good: false)
 pull("Blood can't be fetched: its check doesn't run, and the job fails", CHECKS[0, 2], fails: "toolchain", good: false)

@@ -9,7 +9,7 @@ line by line. The trials under `spikes/` answer "can Blood do X"; read their REA
 blood/scripts/check.sh                                       # what every change has to pass, as far as it needs it; names what it left out
 blood/scripts/check.sh --all                                 # with all of them
 blood/scripts/check.sh --release                             # what the release job runs: the facts, check, lint, build, pack and takeover. The rest is run by hand before
-blood/scripts/store/check.sh                                 # after a change to store, files, json or data's records: the Rust store beside it, and 40 kills
+blood/scripts/store/check.sh                                 # after a change to store, files, json or data's records: boards as the Rust app left them, and 40 kills. With cargo and `rust/` also the Rust store beside it
 blood/scripts/engine/check.sh                                # check.sh runs it after a change to what the engine is built from: kills the engine 100 times while it saves, and all of the next line, a minute
 blood/scripts/engine/trial/check.py                          # after a change to how the engine's program begins or ends: the same order with nothing outside, 10 seconds
 blood/scripts/engine/trial/back.py                           # after a change to what a first start does or to a file the older Clawban reads: the way back, killed before each change. Needs cargo
