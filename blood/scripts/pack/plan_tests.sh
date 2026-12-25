@@ -7,8 +7,8 @@ root="$PWD" failed=0
 T="$(mktemp -d /tmp/clawban-plan.XXXXXX)" && [ -n "$T" ] || exit 1
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/repo/scripts" "$T/repo/blood/pack" "$T/bin"
-cp scripts/ci-release-plan.sh "$T/repo/scripts/"
-printf '#!/bin/bash\necho "Built from \\`$(cat "%s/base")\\`"\n' "$T" >"$T/bin/gh" && chmod +x "$T/bin/gh"
+cp scripts/ci-release-plan.sh scripts/ci-promote-plan.sh "$T/repo/scripts/"
+touch "$T/labelled"; printf '#!/bin/bash\n[ "$1" != pr ] || exec cat "%s/labelled"\necho "Built from \\`$(cat "%s/base")\\`"\n' "$T" "$T" >"$T/bin/gh" && chmod +x "$T/bin/gh"
 git() { command git -C "$T/repo" -c user.name=Mara -c user.email=mara@example.invalid -c commit.gpgsign=false "$@"; }
 git init -q -b main && git commit -q --allow-empty -m Base || exit 1
 # plan SWITCH MESSAGE FILE..: the plan for one commit that changes these.
@@ -53,6 +53,13 @@ is "on, a change of the app" "$(plan on Change blood/mac/main.blood)" release
 is "on, a change of the text for the captain" "$(plan on Change blood/prompts/captain.md)" release
 is "on, docs, tests, scripts, proofs, spikes and the iPhone app" "$(plan on Change blood/PLAN.md blood/AGENTS.md blood/docs/a.md blood/mac/a_tests.blood blood/rex/samples/a.json \
     blood/scripts/check.sh blood/proofs/a/main.blood blood/spikes/a/main.blood blood/ios/main.blood blood/pack/check.sh blood/pack/publish.sh blood/pack/promote.sh blood/.gitignore)" none
+is "on, the text of the first release" "$(plan on Change blood/pack/first-release.txt)" none
+# A pull request that brings only that text, merged with the label: no new build, and the newest beta is released.
+promotes() { (cd "$T/repo" && PATH="$T/bin:$PATH" scripts/ci-promote-plan.sh); }
+git rev-parse HEAD^ >"$T/base"
+is "  without the label" "$(promotes)" none
+echo "$(git rev-parse HEAD) 1 First release" >"$T/labelled"
+is "  with the label" "$(promotes)" promote
 is "on, a change in rust/" "$(plan on Change rust/crates/a.rs)" none
 is "on, a change that opts out" "$(plan on 'Change [skip release]' blood/mac/main.blood)" none
 is "off, a change in blood/" "$(plan off Change blood/mac/main.blood blood/package.lock)" none

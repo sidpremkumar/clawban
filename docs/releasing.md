@@ -130,6 +130,7 @@ publishes a beta at once; another turns it off. The tracks, the label, the two p
   offer the same build to copies of the app in `rust/`.
 - **Release to everyone**: `blood/pack/promote.sh`. Nothing is built again, but `appcast.xml` is signed as a whole, so with its new notes it is
   signed once more. **Releasing therefore needs the update key on the build Mac too.** It releases only a build that says `App: blood`.
+  The first release after one of the older app has the text of `blood/pack/first-release.txt` as its notes, and all later ones list their commits.
 - **Run workflow** uploads nothing and makes an app for development: with an id of its own, the certificate, and an update key made for that run. It
   doesn't open the real update key or make an app with the installed one's id, so a real beta is the first that has both. `promote.sh` has no dry run.
 
