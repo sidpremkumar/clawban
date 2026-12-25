@@ -184,6 +184,7 @@ test "a wish the app says nothing to is given up after half a minute, and no oth
         defer desk.release()
         let (app, server): (Guest, Guest) = (Guest { peer: Peer { program: .Some(.App), token: Token {} } }, Guest { peer: Peer { program: .Some(.Server), token: Token {} } })
         b.server.guests.insert(1, app)
+        b.server.listens = true
         provide { InApp(desk.door, desk.bell) } {
             scope {
                 let asker = fork { wished_for(.Badge(1)) }
@@ -265,5 +266,48 @@ test "all loops look at one copy of the boards, as new as their question, whole,
         let newest: Shared<data.Workspace> = on_shelf(desk)
         assert first_two(newest) == ["Changed", "Mow"]
         Shared.release(move newest)
+    }
+}
+
+/// The app as it is: every call has a connection of its own, and between two of them it has none. It says yes to each wish.
+fn answers_all(path: str) needs { data.Engine, Wire } {
+    let (engine, last): (str, u64) = ("", 0)
+    loop {
+        let news: data.News = data.Engine.news(engine, last, 1_000) catch { data.Gone { .. } => return }
+        engine = news.engine.clone()
+        last = news.last
+        for event in news.events { if event is .Wished { number, .. } { let _told: Option<()> = try tell_engine(path, "7", .Granted { number, granted: true, why: "" }, 5_000) } }
+    }
+}
+
+test "an app that has a new connection for each call is there between two of them, too" {
+    provide { std.sys.Host, Codes, Titles, From(.Some(.App)), Quiet, NoBearers, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+        defer std.sys.Net.close_quiet(move listener)
+        std.sys.Net.set_nonblocking(listener, true)?
+        let b: Bench = bench(dir.path(), listener)?
+        let desk: Desk = Desk.open(mut b.hub)?
+        defer desk.release()
+        let path: str = b.path.clone()
+        let heard: Vec<str> = provide { InApp(desk.door, desk.bell) } {
+            scope {
+                let app = fork { provide { Beside(path, "7", Patience { call_ms: 1_000, back_ms: 1_000, asks_again: false }) } { answers_all(path) } }
+                let asker = fork {
+                    // Also the first one, before it has asked for news.
+                    let said: Vec<str> = ["false"]
+                    while said[0] == "false" { said[0] = wished_for(.Badge(40)) }
+                    for n in 0..40u32 { said.push(wished_for(.Badge(n))) }
+                    let _ = (try quit(path)).is_ok()
+                    said
+                }
+                let _ = (try b.server.serve(mut b.hub, listener, desk)).is_ok()
+                desk.close()
+                std.tasks.Task.join_ok(move app)
+                std.tasks.Task.join_ok(move asker)
+            }
+        }
+        std.test.assert_eq("each: ${std.text.join(heard, " ")}", heard.all({ h => h == "true" }), true)
     }
 }

@@ -80,7 +80,9 @@ test "only the app says what the user looks at, only the MCP server reads it ove
             assert is_refused(b.ask(at.listener, app, .Read(.Looking))?, no)
         }
         let before: u64 = b.server.owner.last()
-        while b.server.has_app() { b.server.turn(mut b.hub, at.listener)? }
+        while b.server.is_connected() { b.server.turn(mut b.hub, at.listener)? }
+        b.server.alone_ms -= AWAY_MS
+        b.server.turn(mut b.hub, at.listener)?
         assert b.server.owner.news("one", before, true).events == [data.Event.Changed(.Looking)]
         assert b.server.owner.read(.Looking)? == .Looking { at: .None, board: .None, chat: .None, since: .None }
     }
@@ -116,5 +118,76 @@ test "an agent has the app show a place, and hears it when Clawban isn't open or
         // No other program hears of it, and it is in no file.
         assert b.ask(at.listener, agent, .News { engine: "one", after: before, wait_ms: 0 })? is .News(others) && others.events.is_empty()
         assert !std.sys.Fs.exists(at.dir.join(FILE)?)?
+    }
+}
+
+/// What the engine makes of an app: whether it knows where the user looks, brings it to the front for an agent, waits for its answer to a wish, and keeps what it was told of the Dock.
+priv fn knows_app(mut b: Bench, listener: std.os.Fd, agent: std.os.Fd, desk: Desk) -> str needs { Serves } fails { std.sys.IoError, std.json.Bad, data.Refused } {
+    b.server.led = .None
+    let looks: bool = b.server.owner.read(.Looking)? is .Looking { chat: .Some(_), .. }
+    let opens: bool = b.ask(listener, agent, .Act(data.Ask { change: "a", by: .Captain { board: HOME }, command: .App(.Open { at: .Card(FIRST) }) }))? is .Did(_)
+    let back: std.sync.Channel<Told> = std.sync.Channel.new<Told>(1)
+    defer std.sync.Channel.release(move back)
+    if move desk.door.send(Question { what: .App(.Badge(1)), back: back.sink() }) is .Err(.Full { item } | .Closed { item }) { let Question { back: unheard, .. } = move item; unheard.release() }
+    let waits: Vec<Waiting> = []
+    b.server.hear(mut b.hub, desk, mut waits)
+    let is_awaited: bool = waits.len() == 1
+    for w in move waits { gone(move w) }
+    b.server.dock = Dock { number: 3, has_met: true }
+    b.server.tell_app()
+    "looks $looks, opens $opens, awaited $is_awaited, dock ${b.server.dock.number}"
+}
+
+test "an app that hung up after a call is there until it is away for long" {
+    provide { std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
+        let desk: Desk = Desk.open(mut b.hub)?
+        defer desk.release()
+        let agent: std.os.Fd = b.joined(at.listener, .Some(.Server))?
+        defer std.sys.Net.close_quiet(move agent)
+        let _ = b.ask(at.listener, agent, .Hello { build: "7" })?
+        std.test.assert_eq("before one came: ${knows_app(mut b, at.listener, agent, desk)?}", knows_app(mut b, at.listener, agent, desk)? == "looks false, opens false, awaited false, dock 0", true)
+        {
+            let app: std.os.Fd = b.joined(at.listener, .Some(.App))?
+            defer std.sys.Net.close_quiet(move app)
+            let _ = b.ask(at.listener, app, .Hello { build: "7" })?
+            assert b.ask(at.listener, app, .Act(looks(.User, "captain")))? is .Did(_)
+        }
+        while b.server.guests.len() > 1 { b.server.turn(mut b.hub, at.listener)? }
+        let between: str = knows_app(mut b, at.listener, agent, desk)?
+        std.test.assert_eq("between two calls: $between", between == "looks true, opens true, awaited true, dock 3", true)
+        b.server.alone_ms -= AWAY_MS
+        b.server.turn(mut b.hub, at.listener)?
+        let after: str = knows_app(mut b, at.listener, agent, desk)?
+        std.test.assert_eq("away: $after", after == "looks false, opens false, awaited false, dock 0", true)
+    }
+}
+
+test "what is wished of an app that has just come waits until it listens, and reaches it once" {
+    provide { std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
+        let desk: Desk = Desk.open(mut b.hub)?
+        defer desk.release()
+        let app: std.os.Fd = b.joined(at.listener, .Some(.App))?
+        defer std.sys.Net.close_quiet(move app)
+        let _ = b.ask(at.listener, app, .Hello { build: "7" })?
+        let back: std.sync.Channel<Told> = std.sync.Channel.new<Told>(1)
+        defer std.sync.Channel.release(move back)
+        if move desk.door.send(Question { what: .App(.Badge(1)), back: back.sink() }) is .Err(.Full { item } | .Closed { item }) { let Question { back: unheard, .. } = move item; unheard.release() }
+        let waits: Vec<Waiting> = []
+        b.server.hear(mut b.hub, desk, mut waits)
+        for w in move waits { gone(move w) }
+        let (engine, last, wishes): (str, u64, u64) = ("", 0, 0)
+        for _ in 0..3 {
+            let .News(news) = b.ask(at.listener, app, .News { engine: engine.clone(), after: last, wait_ms: 0 })? else { break }
+            wishes += news.events.filter({ e => e is .Wished { .. } }).len()
+            engine = news.engine.clone()
+            last = news.last
+        }
+        std.test.assert_eq("wishes it heard: $wishes", wishes == 1, true)
     }
 }
