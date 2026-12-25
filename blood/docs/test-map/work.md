@@ -84,5 +84,5 @@ Different from the Rust app, and meant to be:
 - What would be lost with a worktree keeps it: `work/repos_tests.blood` "what git ignores keeps a worktree, unless a tool or a build makes it again", "a folder is made again
   only when git ignores all of it, and tracks nothing in it", "a worktree stays when more is ignored in it than there are files or time to look at", "a clone stays for a stash,
   a branch or a commit that neither the remote nor the project has", "what the project still has may go with a clone, and is asked for again right before the removal". By the
-  user's own command: `engine/main/settling_tests.blood` "settling a card with its worktree keeps the worktree and its agent while anything in it would be lost".
+  user's own command: `engine/main/settling_tests.blood` "settling a card with its worktree keeps the worktree and its agent while anything in it would be lost (timed)".
 - Each reason why a worktree stays is given; that a dry run holds everything back: "in a dry run no worktree is made or removed, and no t3.json is changed".
