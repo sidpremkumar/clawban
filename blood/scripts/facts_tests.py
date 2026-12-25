@@ -538,8 +538,8 @@ class Again(unittest.TestCase):
     def test_the_check_says_how_busy_the_mac_is_when_it_begins_and_ends(self):
         script = (facts.ROOT / "scripts/check.sh").read_text().splitlines()
         self.assertEqual((script.count("load"), script.index("load") < script.index("logs=build/check"), script[-3]), (2, True, "load"))
-        said = subprocess.run(["/bin/bash", "-c", next(line for line in script if line.startswith("load() ")) + "\nload"], capture_output=True, text=True).stdout
-        self.assertRegex(said, r"^      load \d+[.,]\d+ \d+[.,]\d+ \d+[.,]\d+, \d+ cores\n$")
+        said = subprocess.run(["/bin/bash", "-c", "\n".join(line for line in script if line.startswith(("load() ", "ours() ", "busy() "))) + "\nload"], capture_output=True, text=True).stdout
+        self.assertRegex(said, r"^      load \d+[.,]\d+ \d+[.,]\d+ \d+[.,]\d+, \d+ cores \d+% busy; \d+ blood, \d+ clawban, \d+ of our tests\n$")
 
     def test_the_sanitizers_start_when_the_other_tests_are_done_however_those_ended(self):
         script = (facts.ROOT / "scripts/check.sh").read_text()
