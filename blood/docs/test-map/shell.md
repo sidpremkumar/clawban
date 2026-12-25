@@ -26,7 +26,7 @@
 | `mac/src/shell/tests.rs` `everything_in_the_sidebar_and_toolbar_is_reached_with_tab` | `sidebar/sidebar_tests.blood` "everything in the sidebar is reached with Tab, and has a name". The toolbar comes with step 8 |
 | `mac/src/shell/tests.rs` `an_agent_to_review_opens_its_pull_request` | later: step 8: PR review is a screen of that step |
 | `mac/src/shell/tests.rs` `a_card_is_added_from_the_menu_bar` | `mac/quick_tests.blood` "a card is added from the menu bar without the window" |
-| `mac/src/platform/tray.rs` `voiceover_says_how_many_cards_wait` | `mac/tray_tests.blood` "the menu bar's item lists the agents, the most urgent first, and counts the cards that wait" |
+| `mac/src/platform/tray.rs` `voiceover_says_how_many_cards_wait` | `mac/tray_tests.blood` "the menu bar's item lists the agents, the most urgent first, and counts what waits" |
 | `mac/src/shell/tests.rs` `the_first_launch_imports_a_copy_and_remembers_where_it_came_from` | later: step 8: the first launch and the import are screens of that step |
 | `mac/src/shell/tests.rs` `an_import_that_fails_leaves_the_first_launch_with_the_reason` | later: step 8: the first launch and the import are screens of that step |
 | `mac/src/shell/tests.rs` `new_board_goes_on_without_an_import` | later: step 8: the first launch and the import are screens of that step |
