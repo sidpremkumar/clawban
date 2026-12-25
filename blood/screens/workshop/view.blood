@@ -15,7 +15,7 @@ priv fn tier_tint(tier: workshop.TrustTier, t: kit.Theme) -> kit.Srgb {
 }
 
 priv fn world_target_label(s: Screen) -> str {
-    if s.layout is .CompareWorlds { return "Compare (${s.multiverse.worlds.len()} worlds)" }
+    if s.layout is .CompareWorlds { return "Comparing ${s.multiverse.worlds.len()} versions" }
     let world_part = if s.current_world() is .Some(w) {
         if !w.branch.is_empty() { w.branch.clone() } else { short_repo_name(w.repo) }
     } else if !s.selected_branch.is_empty() {
@@ -28,7 +28,7 @@ priv fn world_target_label(s: Screen) -> str {
     let personas = s.learned_personas()
     let persona = if s.surface is .Http { "HTTP" }
         else if !s.web.chaos.role.is_empty() { s.web.chaos.role.clone() }
-        else if s.layout is .SplitSessions { if personas.len() >= 2 { "${personas[0]} + ${personas[1]}" } else { "Alice + Bob" } }
+        else if s.layout is .SplitSessions { if personas.len() >= 2 { "${personas[0]} + ${personas[1]}" } else { "First person + second person" } }
         else if !personas.is_empty() { personas[0].clone() }
         else { s.web.persona.clone() }
     "$world_part · $persona"
@@ -63,13 +63,13 @@ pub fn draw_world_bar_inner(mut v: ui.View<In>, key: str, s: Screen, show_title:
         v.space()
         if s.has_target() || !s.selected_branch.is_empty() || !s.card_title.is_empty() {
             let lbl = "${world_target_label(s)} ▾"
-            let url_tip = if !s.web.url.is_empty() { "$lbl — ${s.web.url} (⌘L for address)" } else if !s.card_title.is_empty() { "${s.card_title} · $lbl (⌘L for address)" } else { "$lbl — switch world, persona, or surface (⌘L)" }
+            let url_tip = if !s.web.url.is_empty() { "$lbl — ${s.web.url} (⌘L for address)" } else if !s.card_title.is_empty() { "${s.card_title} · $lbl (⌘L for address)" } else { "$lbl — switch app, person or view (⌘L)" }
             kit.button(mut v, "switcher", lbl, kit.ButtonLook { kind: .Plain, on: .Some(s.bar_menu is .Switcher), tip: url_tip }, t, .ToggleBarMenu { menu: .Switcher })
         }
         v.space()
         if s.has_target() {
-            let tier_tip = "${s.web.tier.label()} tier — ${s.web.tier.explanation()}"
-            kit.button(mut v, "tier", "● ${s.web.tier.label()}", kit.ButtonLook { kind: .Bare, tint: .Some(tier_tint(s.web.tier, t)), on: .Some(s.bar_menu is .Permissions), tip: tier_tip }, t, .ToggleBarMenu { menu: .Permissions })
+            let tier_tip = s.web.tier.explanation()
+            kit.button(mut v, "tier", "● ${s.web.tier.plain()}", kit.ButtonLook { kind: .Bare, tint: .Some(tier_tint(s.web.tier, t)), on: .Some(s.bar_menu is .Permissions), tip: tier_tip }, t, .ToggleBarMenu { menu: .Permissions })
         }
         kit.button(mut v, "jump", "Jump", kit.ButtonLook { kind: .Bare, shortcut: "⌘K", tip: "Jump to a URL, repository, or card (⌘K)" }, t, .OpenTransient { what: .Jump })
         if s.has_target() || !(s.inspector is .None) {
@@ -128,7 +128,7 @@ priv fn draw_missing_recipe_notice(mut v: ui.View<In>, repo: str, t: kit.Theme) 
     let style = v.style(ui.Style { bg: .Some(t.laid(t.shade(.Amber), 0.10)), pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_XS) })
     v.row("missing_recipe", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM, style }) { mut v =>
         kit.symbol(mut v, "mr_icon", "doc.questionmark", t.icon(.Meta), t.color(.AmberText))
-        v.text("mr_msg", "No boot recipe found for ${short_repo_name(repo)}. Add clawban-workshop.json or .clawban/workshop.json, or paste a running URL.", t.words(mut v, .Meta, .AmberText))
+        v.text("mr_msg", "Clawban doesn't know how to start ${short_repo_name(repo)}. Add clawban-workshop.json or .clawban/workshop.json, or paste a running URL.", t.words(mut v, .Meta, .AmberText))
         v.space()
         kit.button(mut v, "mr_addr", "Open Address ⌘L", kit.ButtonLook { kind: .Plain }, t, .OpenTransient { what: .Address })
         kit.button(mut v, "mr_dismiss", "Dismiss", kit.ButtonLook { kind: .Bare }, t, .DismissRecipeNotice)
@@ -211,8 +211,8 @@ priv fn draw_split_stages(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
         v.col("persona_a", ui.Box { w: .Fill, h: .Fill, style: pane }) { mut v =>
             let hdr = v.style(ui.Style { bg: .Some(t.color(.Column)), pad: ui.Insets.xy(kit.SPACE_MD, kit.SPACE_XS) })
             v.row("hdr_a", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM, style: hdr }) { mut v =>
-                v.text("badge_a", "Alice", t.strong(mut v, .Meta, .Text))
-                v.text("store_a", "Isolated session", t.words(mut v, .Micro, .TextDim))
+                v.text("badge_a", "First person", t.strong(mut v, .Meta, .Text))
+                v.text("store_a", "Signed in apart", t.words(mut v, .Micro, .TextDim))
                 v.space()
                 v.text("url_a", workshop.flow_short_path(s.web.url), t.words(mut v, .Mono, .TextFaint))
             }
@@ -223,19 +223,19 @@ priv fn draw_split_stages(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
         v.col("persona_b", ui.Box { w: .Fill, h: .Fill, style: pane }) { mut v =>
             let hdr = v.style(ui.Style { bg: .Some(t.color(.Column)), pad: ui.Insets.xy(kit.SPACE_MD, kit.SPACE_XS) })
             v.row("hdr_b", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM, style: hdr }) { mut v =>
-                v.text("badge_b", "Bob", t.strong(mut v, .Meta, .Text))
+                v.text("badge_b", "Second person", t.strong(mut v, .Meta, .Text))
                 v.col("url_b_box", ui.Box { w: .Fill }) { mut v =>
-                    kit.field(mut v, "url_b", "Persona B URL", s.url_field_b, kit.FieldLook { hint: "http://127.0.0.1:port/login?user=bob", role: .Mono }, t, { move what => In.UrlFieldB { what: move what } })
+                    kit.field(mut v, "url_b", "Address for the second person", s.url_field_b, kit.FieldLook { hint: "http://127.0.0.1:port/login", role: .Mono }, t, { move what => In.UrlFieldB { what: move what } })
                 }
                 kit.button(mut v, "open_b", "Go", kit.ButtonLook { kind: .Plain }, t, .OpenB)
-                if s.stage_b_visible() { kit.icon_button(mut v, "reload_b", "Reload Persona B", "arrow.clockwise", kit.ButtonLook {}, t, .ReloadB) }
+                if s.stage_b_visible() { kit.icon_button(mut v, "reload_b", "Reload for the second person", "arrow.clockwise", kit.ButtonLook {}, t, .ReloadB) }
             }
             kit.rule(mut v, "rule_b", t, .Hairline)
             v.col("slot_b_wrap", ui.Box.fill()) { mut v =>
                 if s.stage_b_visible() { v.surface("stage_b", s.slot_b, .Fill, .Fill) }
                 else {
-                    kit.empty_state(mut v, "empty_b", .Empty, "person.2", "Persona B (Bob)", "Enter a URL above to open an isolated second session beside Alice.", t) { mut v =>
-                        kit.button(mut v, "open_b_empty", "Open Bob", kit.ButtonLook { kind: .Primary, tint: .Some(t.shade(.Purple)) }, t, .OpenB)
+                    kit.empty_state(mut v, "empty_b", .Empty, "person.2", "Second person", "Enter an address above to use the app as someone else beside the first person.", t) { mut v =>
+                        kit.button(mut v, "open_b_empty", "Open for the second person", kit.ButtonLook { kind: .Primary, tint: .Some(t.shade(.Purple)) }, t, .OpenB)
                     }
                 }
             }
@@ -355,27 +355,27 @@ priv fn draw_popover_card(mut v: ui.View<In>, key: str, align: ui.Align, pad_top
 
 priv fn draw_switcher_menu(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
     draw_popover_card(mut v, key, .Center, WORLD_BAR_H + 4.0, 0.0, t) { mut v =>
-        v.text("sw_surf", "Surface", t.words(mut v, .Micro, .TextFaint))
+        v.text("sw_surf", "View", t.words(mut v, .Micro, .TextFaint))
         v.row("sw_surf_row", ui.Box { w: .Fill, gap: kit.SPACE_XS }) { mut v =>
             kit.button(mut v, "sw_web", "Web", kit.ButtonLook { kind: .Plain, on: .Some(s.surface is .Web) }, t, .SetSurface { surface: .Web })
             kit.button(mut v, "sw_http", "HTTP", kit.ButtonLook { kind: .Plain, on: .Some(s.surface is .Http) }, t, .SetSurface { surface: .Http })
         }
         v.text("sw_lay", "Layout", t.words(mut v, .Micro, .TextFaint))
         v.row("sw_lay_row", ui.Box { w: .Fill, gap: kit.SPACE_XS }) { mut v =>
-            kit.button(mut v, "sw_single", "Single", kit.ButtonLook { kind: .Plain, on: .Some(s.layout is .Single) }, t, .SetLayout { layout: .Single })
-            kit.button(mut v, "sw_split", "Split", kit.ButtonLook { kind: .Plain, on: .Some(s.layout is .SplitSessions), tip: "Two people, one app" }, t, .SetLayout { layout: .SplitSessions })
-            kit.button(mut v, "sw_compare", "Compare", kit.ButtonLook { kind: .Plain, on: .Some(s.layout is .CompareWorlds), tip: "Compare 2–3 distinct branch worlds" }, t, .SetLayout { layout: .CompareWorlds })
+            kit.button(mut v, "sw_single", "One person", kit.ButtonLook { kind: .Plain, on: .Some(s.layout is .Single) }, t, .SetLayout { layout: .Single })
+            kit.button(mut v, "sw_split", "Two people", kit.ButtonLook { kind: .Plain, on: .Some(s.layout is .SplitSessions), tip: "Use one app as two people, side by side" }, t, .SetLayout { layout: .SplitSessions })
+            kit.button(mut v, "sw_compare", "Compare versions", kit.ButtonLook { kind: .Plain, on: .Some(s.layout is .CompareWorlds), tip: "Two or three versions of the app, side by side" }, t, .SetLayout { layout: .CompareWorlds })
         }
         kit.rule(mut v, "sw_rule", t, .Hairline)
         if !s.worlds.is_empty() {
-            v.text("sw_worlds", "Worlds", t.words(mut v, .Micro, .TextFaint))
+            v.text("sw_worlds", "Running apps", t.words(mut v, .Micro, .TextFaint))
             for i in 0..std.num.min(s.worlds.len(), 4u64) {
                 let w = s.worlds[i].clone()
                 let lbl = "${if w.branch.is_empty() { short_repo_name(w.repo) } else { w.branch }} · ${w.state.label()}"
                 kit.button(mut v, "sw_w_$i", lbl, kit.ButtonLook { kind: .Bare, on: .Some(s.active_world == .Some(w.id.clone())) }, t, .SwitchWorld { id: w.id.clone() })
             }
             if s.current_world() is .Some(cw) && (cw.state is .Live) {
-                kit.button(mut v, "sw_stop", "Stop World", kit.ButtonLook { kind: .Danger, icon: "stop.fill" }, t, .StopWorld { id: cw.id.clone() })
+                kit.button(mut v, "sw_stop", "Stop this app", kit.ButtonLook { kind: .Danger, icon: "stop.fill" }, t, .StopWorld { id: cw.id.clone() })
             }
             kit.rule(mut v, "sw_wrule", t, .Hairline)
         }
@@ -389,20 +389,20 @@ priv fn draw_overflow_menu(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme
         if s.stage_visible() { kit.button(mut v, "ov_reload", "Reload", kit.ButtonLook { kind: .Bare, icon: "arrow.clockwise" }, t, .Reload) }
         kit.button(mut v, "ov_addr", "Open Address", kit.ButtonLook { kind: .Bare, shortcut: "⌘L", icon: "link" }, t, .OpenTransient { what: .Address })
         if s.has_target() {
-            kit.button(mut v, "ov_pin", if s.pin_mode { "Exit Pin Mode" } else { "Pin Mode" }, kit.ButtonLook { kind: .Bare, shortcut: "⇧⌘P", icon: "pin" }, t, .TogglePinMode)
+            kit.button(mut v, "ov_pin", if s.pin_mode { "Stop pointing" } else { "Point at something" }, kit.ButtonLook { kind: .Bare, shortcut: "⇧⌘P", icon: "pin" }, t, .TogglePinMode)
         }
         kit.rule(mut v, "ov_r1", t, .Hairline)
-        kit.button(mut v, "ov_learn", "Learn this repository", kit.ButtonLook { kind: .Bare, icon: "sparkles" }, t, .StartLearn)
-        kit.button(mut v, "ov_graph", "Explore repository", kit.ButtonLook { kind: .Bare, icon: "map" }, t, .SetInspector { tab: .Graph })
+        kit.button(mut v, "ov_learn", "Look through this repository", kit.ButtonLook { kind: .Bare, icon: "sparkles" }, t, .StartLearn)
+        kit.button(mut v, "ov_graph", "What Clawban knows", kit.ButtonLook { kind: .Bare, icon: "map" }, t, .SetInspector { tab: .Graph })
         kit.button(mut v, "ov_conn", "Connections", kit.ButtonLook { kind: .Bare, icon: "cable.connector" }, t, .SetInspector { tab: .Connections })
-        kit.button(mut v, "ov_proof", "Proofs & Capsules", kit.ButtonLook { kind: .Bare, icon: "checkmark.seal" }, t, .SetInspector { tab: .Proof })
-        kit.button(mut v, "ov_perms", "World permissions", kit.ButtonLook { kind: .Bare, icon: "lock.shield" }, t, .ToggleBarMenu { menu: .Permissions })
+        kit.button(mut v, "ov_proof", "Checks", kit.ButtonLook { kind: .Bare, icon: "checkmark.seal" }, t, .SetInspector { tab: .Proof })
+        kit.button(mut v, "ov_perms", "What agents may see", kit.ButtonLook { kind: .Bare, icon: "lock.shield" }, t, .ToggleBarMenu { menu: .Permissions })
         kit.button(mut v, "ov_diag", "Diagnostics", kit.ButtonLook { kind: .Bare, icon: "stethoscope" }, t, .SetInspector { tab: .Diagnostics })
         if s.has_target() || s.current_world().is_some() {
             kit.rule(mut v, "ov_r2", t, .Hairline)
-            if s.has_target() { kit.button(mut v, "ov_close", "Close Surface", kit.ButtonLook { kind: .Bare, icon: "xmark" }, t, .CloseStage) }
+            if s.has_target() { kit.button(mut v, "ov_close", "Close this page", kit.ButtonLook { kind: .Bare, icon: "xmark" }, t, .CloseStage) }
             if s.current_world() is .Some(w) && (w.state is .Live) {
-                kit.button(mut v, "ov_stop", "Stop World", kit.ButtonLook { kind: .Danger, icon: "stop.fill" }, t, .StopWorld { id: w.id.clone() })
+                kit.button(mut v, "ov_stop", "Stop this app", kit.ButtonLook { kind: .Danger, icon: "stop.fill" }, t, .StopWorld { id: w.id.clone() })
             }
         }
     }
@@ -410,14 +410,14 @@ priv fn draw_overflow_menu(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme
 
 priv fn draw_permissions_menu(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
     draw_popover_card(mut v, key, .End, WORLD_BAR_H + 4.0, 48.0, t) { mut v =>
-        v.text("perm_title", "${s.web.tier.label()} tier", t.strong(mut v, .Meta, .Text))
+        v.text("perm_title", s.web.tier.plain(), t.strong(mut v, .Meta, .Text))
         v.text("perm_desc", s.web.tier.explanation(), t.words(mut v, .Micro, .TextDim))
         let repo = if s.current_world() is .Some(w) { w.repo.clone() } else { s.selected_repo.clone() }
         if !repo.is_empty() {
             kit.rule(mut v, "perm_rule", t, .Hairline)
             let read_on = s.agent_read_repos.contains(repo)
-            kit.toggle(mut v, "perm_agent_read", "Allow agents to read scrubbed Workshop evidence", kit.ToggleLook { on: read_on }, t, .ToggleAgentRead { repo })
-            v.text("perm_agent_note", if read_on { "Opt-in enabled for this repository (board-scoped)." } else { "Off by default (user-only, board-scoped)." }, t.words(mut v, .Micro, .TextDim))
+            kit.toggle(mut v, "perm_agent_read", "Let agents read what the checks saw", kit.ToggleLook { on: read_on }, t, .ToggleAgentRead { repo })
+            v.text("perm_agent_note", if read_on { "On for this repository, for agents on its board." } else { "Off: only you see it." }, t.words(mut v, .Micro, .TextDim))
         }
     }
 }

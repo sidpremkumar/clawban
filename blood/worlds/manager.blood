@@ -99,6 +99,7 @@ pub struct Manager {
     priv log_seq: u64 = 1
     priv redactor: keys.Redactor = keys.Redactor.new()
     priv state_dir: str = ""
+    priv last_generation: u64 = 0
 }
 
 pub fn Manager.new(state_dir: str = "") -> Manager needs { Native } {
@@ -214,8 +215,13 @@ pub fn Manager.request_boot(mut m: Manager, id: data.WorldId, repo: str, worktre
         m.sync_pgids()
     }
 
+    // The clock keeps the numbers rising also after the program was started again.
+    let wall = base.Moment.at(std.sys.Clock.wall()).ms
+    m.last_generation = std.num.max(if wall > 0 { wall.to_u64() } else { 0 }, m.last_generation + 1)
     let summary = data.WorldSummary {
         id: id.clone()
+        commit: files.checkout_at(worktree).commit
+        generation: m.last_generation
         repo: repo.clone()
         worktree: worktree.clone()
         branch: branch.clone()

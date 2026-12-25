@@ -18,15 +18,24 @@ pub fn TrustTier.label(t: TrustTier) -> str {
     }
 }
 
+/// What a person reads instead of the tier.
+pub fn TrustTier.plain(t: TrustTier) -> str {
+    match t {
+        .Owned => "Test data, nothing real"
+        .Preview => "Shared preview"
+        .Foreign => "Someone else's site"
+    }
+}
+
 pub fn TrustTier.allows_write_duplication(t: TrustTier) -> bool { !(t is .Foreign) }
 
 pub fn TrustTier.allows_agent_clicks(t: TrustTier) -> bool { t is .Owned }
 
 pub fn TrustTier.explanation(t: TrustTier) -> str {
     match t {
-        .Foreign => "Look, delay, and drop only; write duplication and agent clicks disabled"
-        .Preview => "Preview target: inspect, delay, drop, and write duplication enabled; agent clicks disabled"
-        .Owned => "Owned repo target: inspect, delay, drop, write duplication, and agent clicks enabled"
+        .Foreign => "You can look, and slow down or drop its requests. Nothing is sent twice, and agents can't click here."
+        .Preview => "You can look, slow down, drop and repeat its requests. Agents can't click here."
+        .Owned => "Clawban started this app, so you and agents can do anything in it."
     }
 }
 

@@ -38,7 +38,7 @@ test "URL trust tier defaults to Foreign and respects Owned/Preview policy" {
     assert classify_url("http://127.0.0.1:4123", empty) == .Foreign
     assert classify_url("https://example.com", empty) == .Foreign
     assert !TrustTier.Foreign.allows_write_duplication() && !TrustTier.Foreign.allows_agent_clicks()
-    assert TrustTier.Foreign.explanation() == "Look, delay, and drop only; write duplication and agent clicks disabled"
+    assert TrustTier.Foreign.explanation().contains("Nothing is sent twice, and agents can't click here")
 
     let policy = TrustPolicy { owned_hosts: ["127.0.0.1"], preview_hosts: ["preview.example.test"] }
     assert classify_url("http://127.0.0.1:4123/orders", policy) == .Owned

@@ -2,7 +2,7 @@
 """The engine in a case with a line "engine": play.sh puts it beside the app as its `clawban-engine`. It has two made-up boards with a captain
 each. What the user sends is in the chat at once, and the captain answers. It saves nothing, asks nobody, and ends with its app or ten seconds
 after it. `mac/drive_tests.blood` holds it to the words that the app speaks."""
-import calendar, json, os, re, socket, socketserver, threading, time
+import calendar, http.server, json, os, re, socket, socketserver, threading, time
 
 HOME = os.environ["CLAWBAN_HOME"]
 PATH = os.path.join(HOME, "engine.sock")
@@ -324,7 +324,50 @@ def bare_page(read):
     return found
 
 
+# With a line "trial" the app of the first task, or of the first pull request, runs: a page on this Mac that counts how often it was opened, and
+# in itself how often its button was pressed. Its folder is a made-up checkout of the commit that it says.
+TRIAL, opened = os.path.exists(os.path.join(HOME, "trial")), [0]
+AT_COMMIT = pulls["pages"][0]["pull"]["head"] if pulls else "4f2a9c81d0b7e6355a1c2d3e4f5061728394a5b6"
+FERRY = """<!doctype html><meta name="color-scheme" content="light dark"><title>Harbour</title><style>
+body { font: 15px -apple-system; margin: 0; background: light-dark(#f6f4ef, #14181d); color: light-dark(#23272d, #e6e8ea) } main { max-width: 640px; margin: 0 auto; padding: 24px }
+h1 { font-size: 22px; margin: 0 0 14px } button { font: 600 16px -apple-system; width: 100%; height: 56px; border: 0; border-radius: 10px; background: #1f6f8b; color: #fff }
+p { font-size: 17px } li { padding: 10px 0; border-top: 1px solid light-dark(#dcd8ce, #2a3038); list-style: none } ul { padding: 0 }</style>
+<main><h1>Harbour ferry</h1><button onclick="n.textContent = ++count">Moor the ferry</button><p>Moored <b id="n">0</b> times. Opened OPENED time.</p>
+<ul><li>6:12 to the lighthouse, berth 4</li><li>9:30 to the long pier, berth 9</li><li>18:40 back to the harbour, berth 1</li></ul></main><script>let count = 0</script>"""
+
+
+class Ferry(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *said): pass
+
+    def do_GET(self):
+        opened[0] += self.path == "/"
+        self.send_response(200 if self.path == "/" else 404)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.end_headers()
+        if self.path == "/": self.wfile.write(FERRY.replace("OPENED", str(opened[0])).encode())
+
+
+if TRIAL:
+    ferry, folder = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Ferry), os.path.join(HOME, "ferry")
+    threading.Thread(target=ferry.serve_forever, daemon=True).start()
+    os.makedirs(os.path.join(folder, ".git"), exist_ok=True)
+    with open(os.path.join(folder, ".git", "HEAD"), "w") as head: head.write(AT_COMMIT)
+    # So long a talk that it has a place to come back to.
+    if flow: talks[cards[0]["thread"]][1:1] = [entry("agent", f"Rope {i} of 40 is checked.") for i in range(1, 41)]
+    # Without it the pull requests of such a case are on no task.
+elif BARE:
+    for repo in pulls["all"]["repos"]:
+        for row in repo.get("pulls", []): row.pop("card", None)
+
+
+def workshop():
+    port = ferry.server_address[1] if TRIAL else 0
+    ferries = [{"id": {"id": "w-card-00000000"}, "repo": folder, "worktree": folder, "branch": "ferry", "commit": AT_COMMIT, "generation": 1, "state": "Live", "url": f"http://127.0.0.1:{port}/", "port": port, "front_door_port": port, "auth_token": "ab" * 32}] if TRIAL else []
+    return {"health": {"Running": {"pid": 1, "restarts": 0}}, "worlds": ferries}
+
+
 def page(read, more=()):
+    if read == "Workshop": return of("Own", of("Workshop", workshop()))
     if read == "Boards":
         return of("Boards", {"boards": [{"id": board_id(n), "name": name, "symbol": "tray", "open": n, **({"icon": {"image": {"fileName": "lamp.gif"}}} if MISSIONS and n == 2 else {})} for name, n in BOARDS if board_id(n) not in gone] + list(more)})
     if "Board" in read:

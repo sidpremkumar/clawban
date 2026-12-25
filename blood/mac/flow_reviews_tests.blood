@@ -3,13 +3,13 @@
 namespace mac
 
 priv const PROJECT: u64 = 1
-priv const HEAD_WAS: str = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
-priv const PUSHED: str = "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432"
-priv const PATCH: str = "@@ -1,2 +1,3 @@\n rope\n+knot\n mast"
+const HEAD_WAS: str = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+const PUSHED: str = "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432"
+const PATCH: str = "@@ -1,2 +1,3 @@\n rope\n+knot\n mast"
 
-priv fn mate_url(n: u64) -> str { "https://github.com/acme/harbour/pull/$n" }
-priv fn mate(n: u64, head: str = HEAD_WAS) -> data.Pull { data.Pull { url: mate_url(n), number: n, title: "Tie the boat $n", state: .Open, checks: .Passing, review: .ReviewRequired, head: .Some(head.clone()), by: .Some("ada") } }
-priv fn mate_page(n: u64, head: str = HEAD_WAS, patch: str = PATCH) -> data.PullPage {
+fn mate_url(n: u64) -> str { "https://github.com/acme/harbour/pull/$n" }
+fn mate(n: u64, head: str = HEAD_WAS) -> data.Pull { data.Pull { url: mate_url(n), number: n, title: "Tie the boat $n", state: .Open, checks: .Passing, review: .ReviewRequired, head: .Some(head.clone()), by: .Some("ada") } }
+fn mate_page(n: u64, head: str = HEAD_WAS, patch: str = PATCH) -> data.PullPage {
     data.PullPage { base: "main", merge: .Clean, text: "Boat $n drifts.", pull: mate(n, head), files: [data.PullFile { path: "boat.txt", patch: .Some(patch.clone()), added: 1, removed: 0 }], changed: 1 }
 }
 /// One project that has a folder, and no review board.
@@ -23,7 +23,7 @@ priv fn project(chat: str = "", in_rex: bool = false) -> data.BoardPage {
 priv fn waits_for(n: u64) -> data.ActionItem { data.ActionItem { id: data.ActionId { subject: "pull:$n", generation: "1" }, verb: .Review, subject_id: mate_url(n), blocking: false, what: .Review { url: mate_url(n), title: "Tie the boat $n" } } }
 
 /// Reviews with 7 and 8 of a teammate's, both waiting for the user.
-priv fn in_reviews(wide: f32 = 1280.0) -> Rig {
+fn in_reviews(wide: f32 = 1280.0) -> Rig {
     let r = rig()
     r.sized(wide, 800.0)
     r.a.window.pulls.beside.fence = .Some(base.Fence.new(std.Uuid { hi: 1, lo: 2 }))
@@ -33,12 +33,12 @@ priv fn in_reviews(wide: f32 = 1280.0) -> Rig {
     r.brings(.AllPulls, .AllPulls(data.PullsPage { rest: [data.PullRow { group: "acme/harbour", pull: mate(n) } for n in [7u64, 8]] }))
     r
 }
-priv fn Rig.turns_to(mut r: Rig, n: u64) {
+fn Rig.turns_to(mut r: Rig, n: u64) {
     r.hear(.Pulls { what: .List { what: .Open { url: mate_url(n) } } })
     r.brings(.Pull(mate_url(n)), .Pull(mate_page(n)))
 }
 /// Typed into one of the page's boxes: 0 is the comment, 2 the one on lines, 3 the review.
-priv fn Rig.pens(mut r: Rig, at: u32, text: str) {
+fn Rig.pens(mut r: Rig, at: u32, text: str) {
     if shell.App.typed(r.a, Win.Main, PULL_SLOT + at, .Text { edit: 100_000, text: text.clone(), links: [], from: text.len(), to: text.len(), height: 20.0 }) is .Some(msg) { r.hear(msg.clone()) }
 }
 priv fn Rig.acts_on_page(mut r: Rig, move what: screens.review.PageIn) { r.hear(.Pulls { what: .Page { what: move what } }) }

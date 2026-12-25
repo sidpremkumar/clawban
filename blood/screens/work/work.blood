@@ -22,7 +22,7 @@ priv const GUESS: f32 = 44.0
 /// Where the window goes.
 @derive(Eq) pub enum Place { Card(base.Id<base.of.Card>), Chat(base.Id<base.of.Card>), Mission { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> }, Captain(base.Id<base.of.Board>), Page { url: str } }
 
-pub enum Out { Do { n: u64, command: data.Command }, Show(Place), Say { text: str } }
+pub enum Out { Do { n: u64, command: data.Command }, Show(Place), Say { text: str }, Try(TrialAct) }
 
 pub enum In {
     List { what: kit.ScrollIn }, Talk { what: kit.ScrollIn }, Detail { what: kit.ScrollIn }
@@ -34,6 +34,7 @@ pub enum In {
     Words { what: kit.FieldIn }, Say, Stray { ask: str, how: Stray }
     Form { key: str, ask: str, what: kit.FormIn }
     Do { act: Act }
+    Try { act: TrialAct }
     Board { what: screens.board.In }
 }
 
@@ -51,6 +52,8 @@ pub struct Work {
     /// The project shown alone, and `.None` for all.
     pub project: Option<base.Id<base.of.Board>> = .None
     pub open: Option<Subject> = .None
+    /// The running app of the open task, as the window has it.
+    pub trial: Trial = Trial {}
     /// The columns of `shown_board`, with the same screen as on the board itself, so that a drag there and here is the same.
     pub columns: screens.board.Screen
     window: f32 = 1280.0
@@ -294,6 +297,7 @@ pub fn Work.on(mut s: Work, move what: In, mut cmds: ui.Cmds<In>) {
         .Stray { ask, how } => s.strays(ask, how, mut cmds)
         .Form { key, ask, what } => s.heard(key, ask, move what)
         .Do { act } => s.does(act)
+        .Try { act } => s.outs.push(.Try(act))
         .Board { what } => kit.hand_on(mut cmds, { move what => In.Board { what: move what } }) { mut asked => s.columns.on(what.clone(), mut asked) }
     }
     s.relist()

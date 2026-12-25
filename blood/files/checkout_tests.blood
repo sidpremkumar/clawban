@@ -1,0 +1,43 @@
+namespace files
+
+const ONE: str = "1111111111111111111111111111111111111111"
+const TWO: str = "2222222222222222222222222222222222222222"
+
+priv fn write(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if (try std.path.parent(path)) is .Ok(dir) { std.sys.Fs.make_dir_all(dir)? }
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+test "the branch and the whole commit are read from a checkout, a folder in it and a linked worktree" {
+    provide { std.sys.MemFs } {
+        write("/repo/.git/HEAD", "ref: refs/heads/main\n")?
+        write("/repo/.git/refs/heads/main", "$ONE\n")?
+        write("/repo/.git/packed-refs", "# pack-refs with: peeled\n$TWO refs/heads/feat/one\n$ONE refs/heads/feat/one-more\n")?
+        std.sys.Fs.make_dir_all("/repo/apps/web")?
+        assert checkout_at("/repo").commit == ONE && checkout_at("/repo/apps/web").branch == "main"
+
+        // Its own HEAD, and a branch that is only among the packed ones of the repo.
+        write("/trees/one/.git", "gitdir: /repo/.git/worktrees/one\n")?
+        write("/repo/.git/worktrees/one/HEAD", "ref: refs/heads/feat/one\n")?
+        write("/repo/.git/worktrees/one/commondir", "../..\n")?
+        let one = checkout_at("/trees/one")
+        assert one.branch == "feat/one" && one.commit == TWO && one.name() == "feat/one"
+        // A commit that came later is in a file of its own, which counts more.
+        write("/repo/.git/refs/heads/feat/one", "$ONE\n")?
+        assert checkout_at("/trees/one").commit == ONE
+    }
+}
+
+test "a detached HEAD has no branch, and what can't be read is never guessed" {
+    provide { std.sys.MemFs } {
+        write("/loose/.git/HEAD", "$ONE\n")?
+        let loose = checkout_at("/loose")
+        assert loose.branch == "" && loose.commit == ONE && loose.name() == "111111111111"
+
+        write("/new/.git/HEAD", "ref: refs/heads/main\n")?
+        assert checkout_at("/new").commit == "" && checkout_at("/new").name() == "main"
+        write("/broken/.git/HEAD", "nonsense\n")?
+        assert checkout_at("/broken").name() == ""
+        assert checkout_at("/nowhere").name() == "" && checkout_at("").name() == "" && checkout_at("here").name() == ""
+    }
+}

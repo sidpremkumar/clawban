@@ -473,10 +473,12 @@ fn draw_pulls(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
         for page in w.pulls.page {
             v.col("page", ui.Box.fill()) { mut v =>
                 kit.head(mut v, "bar", kit.HeadLook { title: "Pull Request" }, t) { mut v =>
+                    draw_no_try(w, t, mut v)
                     kit.icon_button(mut v, "chat", if w.pulls.may_talk() { "Hide the chat" } else { "Chat about this pull request" }, "text.bubble", kit.ButtonLook { on: .Some(w.pulls.may_talk()) }, t, .Pulls { what: .Chat })
                     // Beside the queue there is always the one that is picked.
                     if !is_queue || !w.pulls.has_list() { kit.icon_button(mut v, "close", "Close the pull request", "xmark", kit.ButtonLook {}, t, .Pulls { what: .Close }) }
                 }
+                draw_pull_try(w, t, mut v)
                 v.scope("own", { move what: screens.review.PageIn => Msg.Pulls { what: .Page { what: move what } } }) { mut v => screens.review.draw_pull(mut v, "all", page, t) }
             }
         }

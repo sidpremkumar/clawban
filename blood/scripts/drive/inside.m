@@ -2,12 +2,13 @@
 // tree and not its picture. drive.m asks this with `play.sh --locked`, and only then.
 //
 // The tree comes from the methods that macOS itself calls for VoiceOver. The picture is put together from the
-// last frame that the app sent to its Metal layer, and AppKit's own drawing of the buttons, texts and moving signs. So it shows neither the
+// last frame that the app sent to its Metal layer, AppKit's own drawing of the buttons, texts and moving signs, and WebKit's pictures of its pages. So it shows neither the
 // window's round corners nor what macOS's own compositor makes of it: a picture for a PR's design is still best taken by eyes.
 #import <AppKit/AppKit.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
 #import <Vision/Vision.h>
+#import <WebKit/WebKit.h>
 
 NSString *inside(NSString *what, NSString *name, NSString *path, NSWindow *window);
 void inside_frame(CAMetalLayer *layer, id<CAMetalDrawable> frame);
@@ -20,6 +21,34 @@ void inside_frame(CAMetalLayer *layer, id<CAMetalDrawable> frame) {
         if (!g_frames) g_frames = [NSMapTable weakToStrongObjectsMapTable];
         if (frame) [g_frames setObject:frame.texture forKey:layer];
     }
+}
+
+// WebKit draws in another process, so only it has a picture of a page: asked for before the window's, off the main thread.
+static NSMapTable<NSView *, NSImage *> *g_pages;
+
+static void find_pages(NSView *v, NSMutableArray<WKWebView *> *out) {
+    if (v.hidden) return;
+    if ([v isKindOfClass:NSClassFromString(@"WKWebView")]) [out addObject:(WKWebView *)v];
+    else for (NSView *below in v.subviews) find_pages(below, out);
+}
+
+static void take_pages(NSWindow *w) {
+    enum { WAIT_SECONDS = 2 };
+    dispatch_group_t all = dispatch_group_create();
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        g_pages = [NSMapTable weakToStrongObjectsMapTable];
+        NSMutableArray<WKWebView *> *pages = [NSMutableArray new];
+        find_pages(w.contentView, pages);
+        for (WKWebView *page in pages) {
+            dispatch_group_enter(all);
+            [page takeSnapshotWithConfiguration:nil completionHandler:^(NSImage *image, NSError *no) {
+                (void)no;
+                if (image) [g_pages setObject:image forKey:page];
+                dispatch_group_leave(all);
+            }];
+        }
+    });
+    dispatch_group_wait(all, dispatch_time(DISPATCH_TIME_NOW, WAIT_SECONDS * NSEC_PER_SEC));
 }
 
 // MARK: The tree
@@ -110,7 +139,9 @@ static void draw(CGContextRef c, NSView *v, NSView *all) {
     NSRect cut = [v isKindOfClass:NSClassFromString(@"ShellSlot")] ? [[v valueForKey:@"cut"] rectValue] : NSZeroRect;
     if (!NSIsEmptyRect(cut)) CGContextAddRect(c, at), CGContextAddRect(c, place(v, cut, all)), CGContextEOClip(c);
     if ([v.layer isKindOfClass:CAMetalLayer.class]) draw_frame(c, (CAMetalLayer *)v.layer, at);
-    if (([v isKindOfClass:NSControl.class] || [v isKindOfClass:NSTextView.class]) && !NSIsEmptyRect(v.bounds)) {
+    NSImage *page = [g_pages objectForKey:v];
+    if (page) CGContextDrawImage(c, at, [page CGImageForProposedRect:NULL context:nil hints:nil]);
+    else if (([v isKindOfClass:NSControl.class] || [v isKindOfClass:NSTextView.class]) && !NSIsEmptyRect(v.bounds)) {
         NSBitmapImageRep *rep = [v bitmapImageRepForCachingDisplayInRect:v.bounds];
         [v cacheDisplayInRect:v.bounds toBitmapImageRep:rep];
         CGContextDrawImage(c, at, rep.CGImage);
@@ -172,6 +203,7 @@ NSString *inside(NSString *what, NSString *name, NSString *path, NSWindow *windo
         __block NSArray<NSString *> *seen = nil;
         __block NSBitmapImageRep *rep = nil;
         __block bool so = false;
+        if (is(@"shot") || is(@"see") || is(@"pixel")) take_pages(window);
         dispatch_sync(dispatch_get_main_queue(), ^{
             if (is(@"press")) so = press(name);
             else if (is(@"ax")) so = [tree() writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL];

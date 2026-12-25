@@ -43,6 +43,12 @@ struct WorkshopHere {
     /// Card currently waiting on its `CardPage` to resolve worktree/branch for Take Over.
     taking_over: Option<base.Id<base.of.Card>> = .None
     taking_over_compare: bool = false
+    /// The World, and which of its runs, whose page is on the first stage. `.None` for any other page.
+    mounted: Option<(data.WorldId, u64)> = .None
+    /// A World that ran already is about to be shown for a card. Its folder may have moved on since.
+    reused: Option<(data.WorldSummary, TakeOverTarget)> = .None
+    /// Esc was pressed in the page while the stage hands it back.
+    escaped: bool = false
     pending_repo: str = ""
     pending_base_branch: str = ""
     /// Deferred worktree HEAD resolution (runs in `sync_workshop` which has `std.sys.Fs`).
@@ -106,7 +112,7 @@ layer WkStage(host: u64, slot: u32, token: str): workshop.LiveSurface needs { sh
     fn close() { shell.Stages.close(host, slot) }
 }
 
-priv fn parse_stage_event(move ev: shell.StageEvent) -> Option<workshop.SurfaceEvent> {
+fn parse_stage_event(move ev: shell.StageEvent) -> Option<workshop.SurfaceEvent> {
     match ev.kind {
         .Loaded => .Some(.Loaded { url: ev.payload })
         .Failed => .Some(.Failed { why: ev.payload })
@@ -115,6 +121,7 @@ priv fn parse_stage_event(move ev: shell.StageEvent) -> Option<workshop.SurfaceE
         .Pinned => workshop.parse_pin_payload(ev.payload)
         .Semantic => workshop.parse_semantic_payload(ev.payload)
         .Closed => .Some(.Closed { why: ev.payload })
+        .Escape => .None
     }
 }
 
@@ -180,6 +187,7 @@ priv fn drain_both_stages(host: u64, mut ws: WorkshopHere, now_ms: u64) -> bool 
     while shell.next_stage_event() is .Some(ev) {
         if ev.host != host { continue }
         let slot = ev.slot
+        if ev.kind is .Escape { ws.escaped = true; any = true; continue }
         let .Some(parsed) = parse_stage_event(move ev) else { continue }
         match parsed {
             .PinModeChanged { on } => { ws.screen.pin_mode = on; ws.screen.web.pin_mode = on; any = true }
@@ -189,6 +197,8 @@ priv fn drain_both_stages(host: u64, mut ws: WorkshopHere, now_ms: u64) -> bool 
                 let (info, fenced) = if mv_web is .Some(mw) { build_fenced_pin_info(hit, mw.tier, mw.ring, mw.schedule, rand) }
                     else if slot == WORKSHOP_SLOT_B { build_fenced_pin_info(hit, ws.screen.web_b.tier, ws.screen.web_b.ring, ws.screen.web_b.schedule, rand) }
                     else { build_fenced_pin_info(hit, ws.screen.web.tier, ws.screen.web.ring, ws.screen.web.schedule, rand) }
+                let shown: Option<data.WorldSummary> = if ws.screen.multiverse.active { let of = ws.screen.multiverse.worlds.find({ mw => mw.slot == slot }).map({ move mw => mw.id }) ?? ""; ws.screen.worlds.find({ x => x.id.text() == of }) } else { ws.screen.current_world() }
+                if shown is .Some(x) { info.commit = x.commit.clone(); info.generation = x.generation }
                 ws.last_fenced = .Some(fenced)
                 let was_pin = ws.screen.pin_mode
                 ws.screen.record_pin(move info)
@@ -378,46 +388,10 @@ priv fn explicit_card_branch(page: data.CardPage) -> str {
     ""
 }
 
-/// Safely reads HEAD ref/SHA from an explicit card worktree directory (handles both linked worktree `.git` files and `.git/HEAD`).
-priv fn read_worktree_head_ref(worktree: str) -> str needs { std.sys.Fs } {
-    if worktree.trim().is_empty() { return "" }
-    let dot_git = std.path.join(worktree, ".git")
-    let head_path = std.path.join(dot_git, "HEAD")
-    let raw_git: Option<str> = try std.sys.Fs.read_text(dot_git)
-    if raw_git is .Some(text) {
-        let trimmed = text.trim()
-        if trimmed.starts_with("gitdir:") {
-            let dir = trimmed[7..].trim()
-            if !dir.is_empty() {
-                let resolved = if dir.starts_with("/") { dir.clone() } else { std.path.join(worktree, dir) }
-                head_path = std.path.join(resolved, "HEAD")
-            }
-        }
-    }
-    let raw_head: Option<str> = try std.sys.Fs.read_text(head_path)
-    let .Some(head) = raw_head else { return "" }
-    let line = head.trim()
-    if line.starts_with("ref: refs/heads/") { return line[16..].trim().clone() }
-    if line.starts_with("ref:") { return line[4..].trim().clone() }
-    if line.len() >= 7 && !line.contains(" ") { return base.first_chars(line, 12) }
-    ""
-}
-
-/// The branch, or the short commit, that is checked out at `at`, which may be a folder inside the checkout. "" when it can't be read.
-priv fn checked_out(at: str) -> str needs { std.sys.Fs } {
-    let actual = read_worktree_head_ref(at)
-    let dir = (try std.path.parent(at)).ok()
-    while actual.is_empty() && dir is .Some(up) && !up.is_empty() && up != "/" {
-        actual = read_worktree_head_ref(up)
-        dir = (try std.path.parent(up)).ok()
-    }
-    actual
-}
-
 /// Why booting `at` as `branch` would run other code: its checkout is on something else.
 priv fn wrong_checkout(at: str, branch: str) -> Option<str> needs { std.sys.Fs } {
     if branch.is_empty() { return .None }
-    let actual = checked_out(at)
+    let actual = files.checkout_at(at).name()
     if actual == branch { return .None }
     let found = if actual.is_empty() { "the branch checked out at $at can't be read" } else { "checkout at $at is on '$actual'" }
     .Some("Cannot boot '$branch': $found. Start the card's worktree first.")
@@ -442,16 +416,18 @@ fn Window.launch_resolved_take_over(mut w: Window, t: TakeOverTarget) -> Option<
         let bn = board_name.clone()
         w.workshop.return_ctx.origin = .Card { board_id, board_name: bn, card_id, title: t.title.clone(), branch: t.branch.clone() }
     }
-    if w.workshop.find_live_world(t.repo, t.worktree, t.branch) is .Some(existing) {
+    // Whoever starts one version wants just that, and not a World that ran before.
+    if w.tryit.wanted.is_none() && w.workshop.find_live_world(t.repo, t.worktree, t.branch) is .Some(existing) {
         w.workshop.screen.reuse_live_world(existing, t.title)
+        w.workshop.reused = .Some((existing.clone(), t.clone()))
         if t.compare_base {
             let base_br = w.workshop.pending_base_branch.clone()
-            let base_w: Option<data.WorldSummary> = w.workshop.screen.worlds.find({ lw => (lw.state is .Live) && lw.id != existing.id && lw.repo == existing.repo && (!base_br.is_empty() && lw.branch == base_br || lw.branch == "main" || lw.branch == "base") })
+            let base_w: Option<data.WorldSummary> = w.workshop.screen.worlds.find({ lw => (lw.state is .Live) && lw.id != existing.id && lw.repo == existing.repo && !base_br.is_empty() && lw.branch == base_br })
             if base_w is .Some(bw) && !bw.url.is_empty() && !existing.url.is_empty() {
                 let cmds = ui.Cmds.new<screens.workshop.In>()
                 w.workshop.screen.on(.OpenMultiverse { worlds: [(bw.id.text(), bw.branch.clone(), bw.url.clone(), bw.auth_token.clone()), (existing.id.text(), existing.branch.clone(), existing.url.clone(), existing.auth_token.clone())] }, mut cmds)
             } else {
-                missing = "Compare needs '${if base_br.is_empty() { "main" } else { base_br }}' of $name live too. Boot it from Open repository, then compare again."
+                missing = "Compare needs ${if base_br.is_empty() { "the base branch" } else { "'$base_br'" }} of $name live too. Boot it from Open repository, then compare again."
             }
         }
     } else {
@@ -463,6 +439,9 @@ fn Window.launch_resolved_take_over(mut w: Window, t: TakeOverTarget) -> Option<
     w.workshop.screen.url_error = missing.clone()
     .Some(kit.Toast { mood: .Info, title: "Compare isn't ready yet", detail: missing })
 }
+
+/// The World of a card is always this one.
+fn world_of(card: base.Id<base.of.Card>) -> data.WorldId { data.WorldId.new("w-card-${base.first_chars(card.text(), 8)}") }
 
 /// Resolves a card's `(repo, worktree, branch)` using captured board-level repo fallback + STRICT explicit branch/PR ref.
 /// Never falls back to `main` or `base_branch`: surfaces a clear plain-English error & toast if the card has no branch/PR yet.
@@ -495,7 +474,7 @@ fn Window.finish_take_over(mut w: Window, page: data.CardPage) -> Option<kit.Toa
     let agent_wt: str = if page.card.agent is .Some(a) && a.value.worktree_path is .Some(p) && !p.trim().is_empty() { p.trim().clone() } else { "" }
     let worktree: str = if !agent_wt.is_empty() { agent_wt.clone() } else { repo.clone() }
     let branch = explicit_card_branch(page)
-    let id = data.WorldId.new("w-card-${base.first_chars(page.card.id.text(), 8)}")
+    let id = world_of(page.card.id)
     if branch.is_empty() {
         if !agent_wt.is_empty() {
             w.workshop.pending_wt_probe = .Some(PendingWorktreeProbe { id, repo, worktree: agent_wt, title: page.card.title.clone(), compare_base })
@@ -659,7 +638,8 @@ fn Mac.open_jump(mut a: Mac, mut cmds: ui.Cmds<Msg>, initial: str = "") {
     cmds.focus(a.window.workshop.jump.field_id())
 }
 
-priv fn Mac.ensure_workshop_route(mut a: Mac, retract: bool) {
+fn Mac.ensure_workshop_route(mut a: Mac, retract: bool) {
+    a.window.tryit.full = false
     if !(a.window.side.on is .Workshop) {
         let origin: WorkshopOrigin = match a.window.side.on {
             .Board(id) => .Board { id, name: board_name_for(a.window, id) }
@@ -702,14 +682,8 @@ priv fn Mac.execute_jump_action(mut a: Mac, action: screens.workshop.JumpAction,
         .SplitPersona { persona } => {
             a.ensure_workshop_route(false)
             if !a.window.workshop.screen.split {
-                let p = std.text.lower(persona.trim())
-                if !p.is_empty() && !a.window.workshop.screen.web.url.is_empty() && a.window.workshop.screen.url_field_b.value.trim().is_empty() {
-                    let base_u = a.window.workshop.screen.web.url.clone()
-                    if base_u.contains("user=alice") {
-                        if (try base_u.find("user=alice")).ok() is .Some(i) {
-                            a.window.workshop.screen.url_field_b.set("${base_u[..i]}user=$p${base_u[i + 10..]}")
-                        }
-                    }
+                if a.window.workshop.screen.url_field_b.value.trim().is_empty() {
+                    if screens.workshop.as_persona(a.window.workshop.screen.web.url, persona) is .Some(url) { a.window.workshop.screen.url_field_b.set(url) }
                 }
                 a.on_workshop(.ToggleSplit, mut cmds)
             }
@@ -739,6 +713,7 @@ priv fn Mac.execute_jump_action(mut a: Mac, action: screens.workshop.JumpAction,
 }
 
 fn Mac.on_workshop(mut a: Mac, move what: screens.workshop.In, mut cmds: ui.Cmds<Msg>) {
+    if a.trying(what) { return }
     match what {
         .BackToOrigin => { a.workshop_back(mut cmds); return }
         .OpenTransient { what: .Jump } => { a.open_jump(mut cmds); return }
@@ -763,14 +738,17 @@ fn Mac.on_workshop(mut a: Mac, move what: screens.workshop.In, mut cmds: ui.Cmds
         .JumpField { what: .Leave } => return
         _ => ()
     }
-    let asked = ui.Cmds.new<screens.workshop.In>()
+    let (asked, had_approval) = (ui.Cmds.new<screens.workshop.In>(), a.window.workshop.screen.pending_approval.is_some())
+    let approves = what is .ApproveBoot
     a.window.workshop.screen.on(move what, mut asked)
+    // The user didn't let it run.
+    if had_approval && !approves && a.window.workshop.screen.pending_approval.is_none() { a.window.tryit.wanted = .None }
     asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Workshop { what: move what } })) })
 }
 
 /// Detaches native `WKWebView` slots (and closes any active Compare session stopping ONLY Compare-created Worlds).
 /// NEVER stops pre-existing live Worlds!
-priv fn Mac.teardown_workshop_stages(mut a: Mac, host: Option<u64>) needs { shell.Stages } {
+fn Mac.teardown_workshop_stages(mut a: Mac, host: Option<u64>) needs { shell.Stages } {
     if a.window.workshop.screen.multiverse.active {
         let wids: Vec<data.WorldId> = [data.WorldId.new(wid) for wid in std.mem.replace(mut a.window.workshop.screen.compare_created_worlds, [])]
         let run_id = a.window.workshop.screen.multiverse.run_id.clone()
@@ -786,6 +764,13 @@ priv fn Mac.teardown_workshop_stages(mut a: Mac, host: Option<u64>) needs { shel
     }
     a.window.workshop.screen.auto_opened_url = ""
     a.window.workshop.open_host = .None
+    a.window.workshop.mounted = .None
+    a.window.tryit.catches = false
+}
+
+/// The World that serves this page, and which of its runs.
+priv fn WorkshopHere.run_at(ws: WorkshopHere, url: str) -> Option<(data.WorldId, u64)> {
+    ws.screen.worlds.find({ w => (w.state is .Live) && w.url == url }).map({ move w => (w.id.clone(), w.generation) })
 }
 
 /// Synchronizes pending Workshop screen commands and live `ShellStage` events with `shell.Stages`.
@@ -793,7 +778,7 @@ priv fn Mac.teardown_workshop_stages(mut a: Mac, host: Option<u64>) needs { shel
 fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages, ui.WindowHost, std.sys.Fs, std.sys.Random, outside.Hashes } {
     let changed = false
     if a.window.workshop.pending_wt_probe.take() is .Some(probe) {
-        let br = read_worktree_head_ref(probe.worktree)
+        let br = files.checkout_at(probe.worktree).name()
         if br.is_empty() {
             a.window.workshop.screen.url_error = "Cannot Take Over \"${probe.title}\": this card has no branch or PR head ref yet. Start an agent or open a branch from Jump (⌘K)."
         } else {
@@ -801,12 +786,18 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
         }
         changed = true
     }
-    let active = a.open && a.window.side.on is .Workshop
+    if a.window.workshop.reused.take() is .Some((w, t)) && (w.commit.is_empty() || files.checkout_at(w.worktree).commit != w.commit) {
+        a.window.workshop.screen.unopens()
+        a.window.workshop.screen.take_over(t.id, t.repo, t.worktree, t.branch, t.title)
+        changed = true
+    }
     let now_ms = ui.WindowHost.now_ns() / 1_000_000
+    if a.sync_tryit(host, now_ms) { changed = true }
+    let active = a.open && (a.window.side.on is .Workshop || a.window.tryit.on)
     if active {
         if a.window.panel.room > 0.0 {
             let insp = if !(a.window.workshop.screen.inspector is .None) && a.window.panel.room >= 960.0 { screens.workshop.INSPECTOR_W + 1.0 } else { 0.0 }
-            let live_cw = std.num.max(320.0, a.window.panel.room - insp).to_f64()
+            let live_cw = std.num.max(320.0, a.window.panel.room + (if a.window.tryit.full { a.window.side.wide() } else { 0.0 }) - insp).to_f64()
             if a.window.workshop.screen.set_canvas_width(live_cw) { changed = true }
         }
         if a.window.workshop.screen.tick(now_ms) { changed = true }
@@ -818,6 +809,7 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
                         let _ = a.window.workshop.screen.web.open_live(url)
                     }
                     a.window.workshop.open_host = .Some(h)
+                    a.window.workshop.mounted = a.window.workshop.run_at(url)
                     changed = true
                 }
                 .OpenOwned { url, token } => {
@@ -825,6 +817,7 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
                         let _ = a.window.workshop.screen.web.open_live(url)
                     }
                     a.window.workshop.open_host = .Some(h)
+                    a.window.workshop.mounted = a.window.workshop.run_at(url)
                     changed = true
                 }
                 .OpenB { url } => {
@@ -885,7 +878,7 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
                         .Ok(.Some(steps)) => {
                             let root = std.path.parent(repo) ?? repo.clone()
                             let id = a.window.workshop.screen.boot_target(repo, repo)
-                            let branch = checked_out(repo)
+                            let branch = files.checkout_at(repo).name()
                             a.window.workshop.screen.ask_for(id, repo, repo, branch)
                             a.window.workshop.screen.missing_recipe_repo = ""
                             if a.window.workshop.screen.approved_repos.contains(repo) {
@@ -908,7 +901,8 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
                     changed = true
                 }
                 .TakeOverWorld { id, repo, worktree, branch } => {
-                    if worktree == repo && wrong_checkout(repo, branch) is .Some(why) {
+                    let why: Option<str> = if wrong_checkout(worktree, branch) is .Some(why) { .Some(why) } else { a.window.wrong_commit(worktree) }
+                    if why is .Some(why) {
                         a.window.workshop.screen.give_up_asked()
                         a.window.workshop.screen.url_error = why
                         changed = true
@@ -1003,6 +997,7 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
             }
         }
         if drain_both_stages(h, mut a.window.workshop, now_ms) { changed = true }
+        if std.mem.replace(mut a.window.workshop.escaped, false) { a.escapes_try() }
     } else if a.window.workshop.open_host is .Some(_) || a.window.workshop.screen.multiverse.active {
         let prev = a.window.workshop.open_host
         a.teardown_workshop_stages(prev)

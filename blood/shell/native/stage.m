@@ -8,7 +8,7 @@
 #import <WebKit/WebKit.h>
 #import <objc/message.h>
 
-enum { STAGE_LOADED = 1, STAGE_FAILED, STAGE_NET, STAGE_XRAY, STAGE_CLOSED, STAGE_PIN, STAGE_SEMANTIC };
+enum { STAGE_LOADED = 1, STAGE_FAILED, STAGE_NET, STAGE_XRAY, STAGE_CLOSED, STAGE_PIN, STAGE_SEMANTIC, STAGE_ESCAPE };
 enum { MOST_STAGE_EVENTS = 2000, MOST_STAGE_BYTES = 1 << 20 };
 extern NSString *const STAGE_PICK_JS;
 
@@ -191,7 +191,7 @@ static NSString *const STAGE_NET_JS = @""
 "      if (occ > 0 && ruleHits[key] !== occ) continue;\n"
 "      if (r.action === 'duplicate' && schedule.tier === 'Foreign' && isWrite(m)) {\n"
 "        refusedCount++;\n"
-"        const reason = 'Blocked on Foreign tier (D5): Duplicate is disabled for write requests (' + m + '). Look, delay, and drop only.';\n"
+"        const reason = 'Clawban didn\\'t start this site, so it won\\'t send ' + m + ' twice. Look, delay and drop work.';\n"
 "        post({ kind: 'refused', ruleId: r.id || 0, tier: 'Foreign', method: m, url: String(url || ''), reason });\n"
 "        return { action: 'refused', rule: r, reason };\n"
 "      }\n"
@@ -274,7 +274,7 @@ static NSString *const STAGE_NET_JS = @""
 "    const execOnce = (extraDetail) => origFetch(input, init).then((res) => {\n"
 "      const dur = performance.now() - t0;\n"
 "      const st = decision.action === 'refused' ? 'refused' : 'done';\n"
-"      const det = extraDetail || (decision.action === 'refused' ? 'Blocked on Foreign tier (D5)' : '');\n"
+"      const det = extraDetail || (decision.action === 'refused' ? 'Not allowed on a site that Clawban didn\\'t start' : '');\n"
 "      if (!proxied) emitFlow(id, 'fetch', method, url, res.status, t0, dur, 'covered', st, det);\n"
 "      const tp = (res.headers && res.headers.get && res.headers.get('traceparent')) || '';\n"
 "      recordNet(id, 'fetch', method, url, res.status, dur, clickSel, '', tp);\n"
@@ -339,7 +339,7 @@ static NSString *const STAGE_NET_JS = @""
 "      xhr.addEventListener('loadend', () => {\n"
 "        const dur = performance.now() - t0;\n"
 "        const st = decision.action === 'refused' ? 'refused' : (xhr.status === 0 ? 'dropped' : 'done');\n"
-"        const det = extraDetail || (decision.action === 'refused' ? 'Blocked on Foreign tier (D5)' : '');\n"
+"        const det = extraDetail || (decision.action === 'refused' ? 'Not allowed on a site that Clawban didn\\'t start' : '');\n"
 "        if (!proxied) emitFlow(id, 'xhr', meta.method, meta.url, xhr.status, t0, dur, 'covered', st, det);\n"
 "        const tp = (xhr.getResponseHeader && xhr.getResponseHeader('traceparent')) || '';\n"
 "        recordNet(id, 'xhr', meta.method, meta.url, xhr.status, dur, clickSel, xhr.status === 0 ? 'network error' : '', tp);\n"
@@ -669,6 +669,7 @@ static NSString *const STAGE_XRAY_JS = @""
 @property bool loadPending; // a page was asked for and its load hasn't started, so the one on screen is on its way out
 @property bool closed;
 @property bool pinMode;
+@property bool catchesEscape; // the stage fills the window: Esc goes back, whatever the page would do with it
 - (void)clearOwnedCookiesWithCompletion:(void (^)(void))done;
 @end
 
@@ -799,6 +800,16 @@ static void stage_install_scripts(WKUserContentController *ucc, NSString *schedJ
 }
 
 - (BOOL)acceptsFirstMouse:(NSEvent *)e { (void)e; return YES; }
+
+- (void)keyDown:(NSEvent *)e {
+    NSEventModifierFlags held = e.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagShift);
+    // An input method takes Esc for itself while it composes.
+    bool composes = [self conformsToProtocol:@protocol(NSTextInputClient)] && [(id<NSTextInputClient>)self hasMarkedText];
+    if (!self.catchesEscape || self.closed || e.keyCode != 53 || held || composes) { [super keyDown:e]; return; }
+    if (e.isARepeat) return;
+    [self emit:STAGE_ESCAPE text:@""];
+    shell_keys_to_blood(self.window);
+}
 
 - (void)userContentController:(WKUserContentController *)c didReceiveScriptMessage:(WKScriptMessage *)m {
     (void)c;
@@ -1062,7 +1073,7 @@ void shell_stage_set_schedule(uint64_t host, uint32_t slot, const uint8_t *json,
         if (!clean) return;
         for (NSNumber *rule in refused) {
             [stage emit:STAGE_NET text:[NSString stringWithFormat:@"{\"kind\":\"refused\",\"ruleId\":%@,\"tier\":\"Foreign\",\"method\":\"\",\"url\":\"\","
-                "\"reason\":\"Blocked on Foreign tier (D5): duplicate and hold rules run only on a page of your own World. Look, delay, and drop only.\"}", rule]];
+                "\"reason\":\"Clawban didn't start this site, so it won't send a request twice or hold it. Look, delay and drop work.\"}", rule]];
         }
     }
     g_stage_schedules[k] = clean;
@@ -1090,6 +1101,10 @@ void shell_stage_set_pin_mode(uint64_t host, uint32_t slot, uint64_t on) {
     NSString *js = stage.pinMode ? @"() => { if (window.__workshopSetPinMode) window.__workshopSetPinMode(true); }"
                                  : @"() => { if (window.__workshopSetPinMode) window.__workshopSetPinMode(false); }";
     shell_page_run(stage, workshop_world(), js, @[], nil);
+}
+
+void shell_stage_catch_escape(uint64_t host, uint32_t slot, uint64_t on) {
+    g_stages[stage_key(host, slot)].catchesEscape = on != 0;
 }
 
 void shell_stage_option(uint64_t host, uint32_t slot, uint64_t down) {

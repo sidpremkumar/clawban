@@ -1,0 +1,219 @@
+/// "Try it" on the page of a task or a pull request: the running app stands there, and one press gives it the whole window. It is the
+/// same stage in the same slot, so the page never loads again, and the page of the task keeps its place and its draft underneath.
+/// What runs has to be what the page is about: another commit is said to be another one, and is never shown in its place.
+namespace mac
+
+/// How often the folder of a World is asked again what it has checked out.
+priv const TRY_LOOK_MS: u64 = 2_000
+/// A pull request keeps most of its page for the changes.
+priv const PULL_STAGE: f32 = 240.0
+
+/// What the page on show is about.
+struct Tried {
+    card: Option<base.Id<base.of.Card>> = .None
+    /// The commit that a pull request is at. "" for a task, which is at what its own folder has.
+    head: str = ""
+    is_pull: bool = false
+    /// Why nothing can be tried.
+    why: str = ""
+}
+
+struct TryIt {
+    /// A task or a pull request is on show.
+    on: bool = false
+    /// The app has the whole window.
+    full: bool = false
+    trial: screens.work.Trial = screens.work.Trial {}
+    /// The card whose app is to start, and the run it had then: until there is a newer one, it is starting.
+    wanted: Option<(base.Id<base.of.Card>, u64)> = .None
+    /// The stage hands Esc back.
+    catches: bool = false
+    /// What was checked out in the World's folder at the last look.
+    place: str = "", checkout: files.Checkout = files.Checkout {}, looked_ms: u64 = 0
+}
+
+/// The sheets of Workshop belong here only in the whole window, and when the app needs a yes before it starts.
+fn TryIt.has_sheet(it: TryIt, ws: WorkshopHere) -> bool { it.full || it.wanted.is_some() && ws.screen.transient is .Approval }
+
+fn Window.tried(w: Window) -> Option<Tried> {
+    if w.side.on is .Work { return if w.work.screen.open is .Some(.Card(id)) { .Some(Tried { card: .Some(id) }) } else { .None } }
+    if !w.shows_pulls() || w.pulls.page.is_empty() { return .None }
+    let page = w.pulls.page[0]
+    let head = if page.read_page() is .Some(known) { known.pull.head.clone() ?? "" } else { "" }
+    let key = data.pull_key(page.url)
+    let card = w.card_with(key)
+    let why = if card.is_none() { "No task here has this pull request, so there is no folder to run it from." } else if head == "" { "GitHub hasn't said which commit this pull request is at." } else { "" }
+    .Some(Tried { card, head, is_pull: true, why })
+}
+
+/// The task with this pull request, as the list of all says, or a board that is open or was.
+priv fn Window.card_with(w: Window, key: str) -> Option<base.Id<base.of.Card>> {
+    if w.pulls.list.card_of(key) is .Some(card) { return .Some(card) }
+    if w.page is .Some(it) { for row in it.0.cards { if row.pulls.any({ p => data.pull_key(p.url) == key }) { return .Some(row.id) } } }
+    for board in w.workshop.cached_boards { for row in board.cards { if row.pulls.any({ p => data.pull_key(p.url) == key }) { return .Some(row.id) } } }
+    .None
+}
+
+/// What the World of that card is to the page: the app itself only when it runs exactly the commit the page is about.
+fn judge_trial(it: Tried, world: Option<data.WorldSummary>, checkout: files.Checkout) -> screens.work.TrialState {
+    if it.why != "" { return .Unavailable { why: it.why.clone() } }
+    let .Some(w) = world else { return .Idle }
+    match w.state {
+        .Suspended => return .Idle
+        .Invalid => return .Unavailable { why: if w.error == "" { "The app didn't start." } else { "The app didn't start: ${w.error}" } }
+        .Cold | .Prepared | .Ready => return .Starting { step: w.step.clone() }
+        .Live => ()
+    }
+    if w.commit == "" { return .Unavailable { why: "Nobody knows which commit this app was started from." } }
+    let at = if it.is_pull { it.head.clone() } else { checkout.commit.clone() }
+    if at == "" { return .Unavailable { why: "The folder of this work can't be read, so nobody knows if this app is up to date." } }
+    if w.commit == at { return .Live }
+    .Unavailable { why: "The app runs version ${short(w.commit)}, and ${if it.is_pull { "the pull request" } else { "the work" }} is at ${short(at)} now." }
+}
+
+priv fn short(commit: str) -> str { base.first_chars(commit, 7) }
+
+/// Before Workshop's own orders: which app the page on show has, whether it is the right one, and that it stands on the stage once.
+fn Mac.sync_tryit(mut a: Mac, host: Option<u64>, now_ms: u64) -> bool needs { shell.Stages, std.sys.Fs } {
+    let (was, was_full, was_on) = (a.window.tryit.trial.clone(), a.window.tryit.full, a.window.tryit.on)
+    let tried: Option<Tried> = if a.open { a.window.tried() } else { .None }
+    a.window.tryit.on = tried.is_some()
+    a.window.workshop.screen.is_held = tried.is_some()
+    if tried is .Some(it) { a.stands(it, host, now_ms) } else {
+        a.window.tryit.full = false
+        a.window.tryit.wanted = .None
+        a.window.tryit.trial = screens.work.Trial {}
+    }
+    if !a.window.tryit.trial.is_live() { a.window.tryit.full = false }
+    if host is .Some(h) && a.window.workshop.open_host == host && a.window.tryit.catches != a.window.tryit.full {
+        a.window.tryit.catches = a.window.tryit.full
+        shell.Stages.catch_escape(h, WORKSHOP_SLOT, if a.window.tryit.full { 1 } else { 0 })
+    }
+    a.window.work.screen.trial = a.window.tryit.trial.clone()
+    was != a.window.tryit.trial || was_full != a.window.tryit.full || was_on != a.window.tryit.on
+}
+
+priv fn Mac.stands(mut a: Mac, it: Tried, host: Option<u64>, now_ms: u64) needs { shell.Stages, std.sys.Fs } {
+    let id = if it.card is .Some(card) { world_of(card) } else { data.WorldId.new("") }
+    let world: Option<data.WorldSummary> = a.window.workshop.screen.worlds.find({ w => w.id == id })
+    if world is .Some(w) {
+        if a.window.tryit.place != w.worktree || now_ms >= a.window.tryit.looked_ms + TRY_LOOK_MS {
+            a.window.tryit.place = w.worktree.clone()
+            a.window.tryit.checkout = files.checkout_at(w.worktree)
+            a.window.tryit.looked_ms = now_ms
+        }
+    }
+    if a.window.tryit.wanted is .Some((card, run)) && (it.card != .Some(card) || (world is .Some(w) && w.generation > run)) { a.window.tryit.wanted = .None }
+    let state: screens.work.TrialState = if a.window.workshop.screen.health is .Crashed { .. } | .Restarting { .. } { .Unavailable { why: "The program that runs the app stopped. It starts again by itself." } }
+        else if a.window.tryit.wanted.is_some() { a.window.starting_trial() }
+        else { judge_trial(it, world, a.window.tryit.checkout) }
+    let is_live = state is .Live
+    let opened = a.window.workshop.open_host
+    a.window.tryit.trial = screens.work.Trial { state, slot: WORKSHOP_SLOT, version: if world is .Some(w) { short(w.commit) } else { "" }, can_start: it.why == "" }
+    if is_live && world is .Some(w) {
+        let is_there = a.window.workshop.mounted == .Some((w.id.clone(), w.generation)) && a.window.workshop.open_host == host && !a.window.workshop.screen.multiverse.active
+        if is_there { return }
+        if a.window.workshop.screen.multiverse.active || a.window.workshop.screen.split { a.teardown_workshop_stages(opened) }
+        a.window.workshop.screen.mounts(w)
+    } else {
+        if opened.is_some() || a.window.workshop.screen.multiverse.active { a.teardown_workshop_stages(opened) }
+        // Workshop may have picked another app just before this page came: nothing loads where nobody sees it.
+        a.window.workshop.screen.unopens()
+        a.window.workshop.screen.auto_opened_url = ""
+    }
+}
+
+/// Between the press and the first page with the new run.
+priv fn Window.starting_trial(w: Window) -> screens.work.TrialState {
+    if w.workshop.screen.url_error != "" { return .Unavailable { why: w.workshop.screen.url_error.clone() } }
+    .Starting { step: if w.workshop.screen.pending_approval.is_some() { "it waits for your approval" } else { "" } }
+}
+
+fn Mac.on_tryit(mut a: Mac, act: screens.work.TrialAct) {
+    match act {
+        .Start => a.window.starts_trial()
+        .Expand => a.window.tryit.full = a.window.tryit.trial.is_live()
+        .Leave => a.window.tryit.full = false
+        // The stage goes along: nothing opens again.
+        .Workshop => a.ensure_workshop_route(false)
+    }
+}
+
+/// Boots the folder of the card, and only that. Workshop's own way does the work, without its screen.
+priv fn Window.starts_trial(mut w: Window) {
+    let .Some(it) = w.tried() else { return }
+    let .Some(card) = it.card else { return }
+    if it.why != "" { return }
+    let id = world_of(card)
+    let run = if w.workshop.screen.worlds.find({ x => x.id == id }) is .Some(x) { x.generation } else { 0 }
+    w.tryit.wanted = .Some((card, run))
+    w.workshop.return_ctx = ReturnContext {}
+    w.workshop.taking_over = .Some(card)
+    w.workshop.taking_over_compare = false
+    w.workshop.pending_repo = ""
+    w.workshop.pending_base_branch = ""
+    w.workshop.screen.url_error = ""
+    w.workshop.screen.missing_recipe_repo = ""
+    // The page of a card that is open came before this, and isn't told again by itself.
+    if w.reads.contains(.Card(card)) { let _ = w.asks_anew(.Card(card)) }
+}
+
+/// Why the folder doesn't have what the pull request is at. Checked before anything runs.
+fn Window.wrong_commit(w: Window, worktree: str) -> Option<str> needs { std.sys.Fs } {
+    if w.tryit.wanted.is_none() { return .None }
+    let .Some(it) = w.tried() else { return .None }
+    if !it.is_pull || it.head == "" { return .None }
+    let at = files.checkout_at(worktree).commit
+    if at == it.head { return .None }
+    .Some("The pull request is at ${short(it.head)}, and its folder has ${if at == "" { "nothing that can be read" } else { short(at) }}. Bring the folder up to date, then start it again.")
+}
+
+/// What Workshop would do and the whole window does in its own way. True when that was all.
+fn Mac.trying(mut a: Mac, what: screens.workshop.In) -> bool {
+    if !a.window.tryit.on { return false }
+    if what is .CloseStage { a.window.tryit.full = false; return true }
+    if !a.window.tryit.full { return false }
+    if what is .BackToOrigin || (what is .Escape && a.window.workshop.screen.at_rest()) { a.window.tryit.full = false; return true }
+    // These show other pages than the one that is tried.
+    if what is .ToggleSplit | .ToggleMultiverse | .SwitchWorld { .. } | .OpenTransient { what: .Address } | .FocusUrl | .FocusPane { .. } | .SetLayout { .. } | .OpenTarget { .. } { a.ensure_workshop_route(false) }
+    false
+}
+
+/// Esc while the page has the keyboard. The stage gave the keyboard back before it said so.
+fn Mac.escapes_try(mut a: Mac) {
+    if !a.window.tryit.full { return }
+    if a.window.workshop.screen.at_rest() { a.window.tryit.full = false } else { let cmds = ui.Cmds.new<screens.workshop.In>(); a.window.workshop.screen.on(.Escape, mut cmds) }
+}
+
+fn draw_stage(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    v.scope("workshop", { move what: screens.workshop.In => Msg.Workshop { what: move what } }) { mut v => screens.workshop.draw_body(mut v, "all", w.workshop.screen, t) }
+}
+
+/// The bar over the app in the whole window.
+fn draw_try_bar(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { bg: .Some(t.color(.Toolbar)) })
+    v.col("try_bar", ui.Box { w: .Fill, h: kit.pt(kit.TOP_BAR), style }) { mut v =>
+        v.row("row", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: kit.SPACE_SM, pad: ui.Insets { left: kit.LIGHTS_ROOM, right: kit.SPACE_MD, top: 0.0, bottom: 0.0 } }) { mut v =>
+            kit.button(mut v, "back", "Back", kit.ButtonLook { kind: .Bare, icon: "chevron.left", shortcut: "esc", tip: "Back to where you were" }, t, .TryIt { act: .Leave })
+            v.text("driving", "You're driving", t.strong(mut v, .Body, .Text))
+            v.text("data", "Test data, nothing real · version ${w.tryit.trial.version}", t.words(mut v, .Meta, .TextDim))
+            v.space()
+            let known = w.workshop.screen.inspector is .Graph
+            kit.button(mut v, "check", "Save as a check", kit.ButtonLook { icon: "checkmark.seal", tip: "Keep what you see as a check that runs again" }, t, .Workshop { what: .PinFromTrace })
+            kit.button(mut v, "known", "What Clawban knows", kit.ButtonLook { kind: .Bare, on: .Some(known) }, t, .Workshop { what: .ToggleInspector { tab: .Graph } })
+            kit.button(mut v, "workshop", "Open in Workshop", kit.ButtonLook { kind: .Bare, tip: "Compare versions, slow down the network and more" }, t, .TryIt { act: .Workshop })
+        }
+        kit.rule(mut v, "rule", t, .ToolbarBorder)
+    }
+}
+
+/// In the bar of a pull request that has nothing to run from: most of those in Reviews, so it takes no room on the page.
+fn draw_no_try(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    let .Unavailable { why } = w.tryit.trial.state else { return }
+    if w.tryit.on && !w.tryit.trial.can_start { kit.icon_button(mut v, "no_try", "Try it. Check unavailable: $why", "play.rectangle", kit.ButtonLook { disabled: true, tip: "Check unavailable. $why" }, t, .TryIt { act: .Leave }) }
+}
+
+fn draw_pull_try(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    if !w.tryit.on || !w.tryit.trial.can_start { return }
+    v.col("try", ui.Box { w: .Fill, pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_SM) }) { mut v => screens.work.draw_trial(mut v, "trial", w.tryit.trial, t, { act => Msg.TryIt { act } }, PULL_STAGE) }
+}

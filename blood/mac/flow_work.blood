@@ -55,6 +55,7 @@ fn Mac.heed_work(mut a: Mac, msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
             .Show(place) => a.window.leaves_work(place)
             .Say { text } => a.window.chats.asks.push(.Say { text: text.clone() })
+            .Try(act) => a.on_tryit(act)
         }
     }
     for out in std.mem.replace(mut a.window.work.screen.columns.outs, []) { a.window.heed_column(out) }

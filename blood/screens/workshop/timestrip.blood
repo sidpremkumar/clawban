@@ -156,7 +156,7 @@ priv fn draw_refusal_banner(mut v: ui.View<In>, refusal: workshop.TrustRefusal, 
     let style = v.style(ui.Style { bg: .Some(t.laid(t.shade(.Red), 0.12)), border_w: 1.0, border: .Some(t.laid(t.shade(.Red), 0.35)), radius: kit.RADIUS_MD, pad: ui.Insets.xy(kit.SPACE_MD, kit.SPACE_XS) })
     v.row("refusal", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM, style }) { mut v =>
         kit.symbol(mut v, "icon", "hand.raised.fill", t.icon(.Meta), t.color(.RedText))
-        v.text("d5_badge", "D5 Refused", t.strong(mut v, .Micro, .RedText))
+        v.text("d5_badge", "Not allowed here", t.strong(mut v, .Micro, .RedText))
         v.text("reason", refusal.reason, t.words(mut v, .Meta, .RedText))
         v.space()
         kit.icon_button(mut v, "dismiss_refusal", "Dismiss refusal", "xmark", kit.ButtonLook {}, t, .DismissRefusal)
@@ -346,7 +346,7 @@ pub fn draw_trace_inspector(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
             kit.button(mut v, "tr_keep", if s.trace_pinned { "Pinned" } else { "Keep Open" }, kit.ButtonLook { kind: .Plain, on: .Some(s.trace_pinned), tint: if s.trace_pinned { .Some(t.shade(.Cyan)) } else { .None }, icon: "pin" }, t, .ToggleTracePin)
             v.space()
             if xm.is_some() {
-                kit.button(mut v, "tr_pin_cap", "Pin -> Capsule", kit.ButtonLook { kind: .Primary, tint: .Some(t.shade(.Purple)), icon: "lock.doc" }, t, .PinFromTrace)
+                kit.button(mut v, "tr_pin_cap", "Save as a check", kit.ButtonLook { kind: .Primary, tint: .Some(t.shade(.Purple)), icon: "lock.doc" }, t, .PinFromTrace)
             }
         }
         if xm is .Some(m) {

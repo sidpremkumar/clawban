@@ -84,6 +84,12 @@ pub struct List {
 
 pub fn List.new(at: ui.Id, above: ui.Id) -> List { List { at, above, list: kit.Scroll.new([]), offered: kit.Scroll.new([]), labels: Labels.new() } }
 
+/// The task that has this pull request, as `data.pull_key` spells it.
+pub fn List.card_of(s: List, key: str) -> Option<base.Id<base.of.Card>> {
+    for row in s.all { if row.card is .Some(card) && data.pull_key(row.pull.url) == key { return .Some(card) } }
+    .None
+}
+
 /// The page it needs. The window reads it, and gives it each new one with `take`.
 pub fn List.reads(s: List) -> Vec<data.Read> { if s.over is .Labels(pull) { [.AllPulls, .Sources(.PullLabels { pull: pull.clone() })] } else { [.AllPulls] } }
 

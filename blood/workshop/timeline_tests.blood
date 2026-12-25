@@ -74,7 +74,7 @@ test "D5 trust gating hard-refuses Duplicate on Foreign writes and sends 0 dupli
             match_op: OpMatcher { method: m.clone(), path_contains: "/api/save", occurrence: 0 }
             action: .Duplicate { count: 2 }
         })
-        assert res is .Err(refusal) && refusal.tier == .Foreign && refusal.reason.contains("Blocked on Foreign tier (D5)")
+        assert res is .Err(refusal) && refusal.tier == .Foreign && refusal.reason.contains("won't send a request that writes twice")
     }
     assert sched.is_empty()
 
@@ -94,7 +94,7 @@ test "D5 trust gating hard-refuses Duplicate on Foreign writes and sends 0 dupli
 
     let duplicates_sent: u32 = 0
     match engine.on_request(10, "fetch", "POST", "https://external.example.test/api/save", 32, 0, .Foreign) {
-        .Refused(r) => assert r.tier == .Foreign && r.method == "POST" && r.reason.contains("Blocked on Foreign tier (D5)")
+        .Refused(r) => assert r.tier == .Foreign && r.method == "POST" && r.reason.contains("won't send a request that writes twice")
         .Duplicated { extra_copies, .. } => { duplicates_sent += extra_copies; assert false }
         _ => assert false
     }
@@ -144,7 +144,7 @@ test "Web controller tracks Covered/Uncovered flows, D5 refusals, and serializes
         match_op: OpMatcher { method: "POST", path_contains: "/api/save" }
         action: .Duplicate { count: 1 }
     })
-    assert dup is .Err(r) && r.reason.contains("Blocked on Foreign tier (D5)")
+    assert dup is .Err(r) && r.reason.contains("won't send a request that writes twice")
     assert web.last_refusal is .Some(_)
 
     // Applying chaos pushes ChaosConfig JSON through Surface.send_input.

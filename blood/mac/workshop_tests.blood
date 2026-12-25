@@ -48,7 +48,7 @@ test "Workshop renders Foreign banner and Option X-Ray hit inside the Mac window
     r.a.window.workshop.screen.web.apply(.Mutated { id: 1, selectors: ["span#order-count"] })
     r.a.window.workshop.screen.web.apply(.Hovered(workshop.XrayHit { selector: "span#order-count", chain: ["span#order-count"], tag: "span", text: "1" }))
     r.hear(.WorkshopTick)
-    assert r.says("Foreign tier") && r.says("Look, delay, and drop only; write duplication and agent clicks disabled")
+    assert r.says("Someone else's site") && r.says("Nothing is sent twice, and agents can't click here")
     assert r.says("span#order-count") && r.says("POST /api/order | 200 | 3.1 ms")
 }
 
@@ -65,15 +65,16 @@ test "Workshop Split mode and Time Strip work inside the Mac window with Uncover
 
     r.hear(.Workshop { what: .ToggleSplit })
     assert r.a.window.workshop.screen.split
-    assert r.a.window.workshop.screen.url_field_b.value == "http://127.0.0.1:4123/login?user=bob"
+    // Nobody has learned who else can sign in here, so no name is made up.
+    assert r.a.window.workshop.screen.url_field_b.value == "http://127.0.0.1:4123/login?user=alice"
     r.a.window.workshop.screen.web_b.url = "http://127.0.0.1:4123/login?user=bob"
     r.a.window.workshop.screen.web_b.status = .Ready
     r.hear(.Workshop { what: .HoldPast { match_id: 1, release_id: 2 } })
     r.hear(.Workshop { what: .DuplicateSelected })
-    assert r.says("Alice") && r.says("Bob")
+    assert r.says("First person") && r.says("Second person")
     assert r.says("Hold POST /api/save -> GET /api/list")
     assert r.says("img /api/pixel.gif Uncovered")
-    assert r.says("D5 Refused") && r.says("Blocked on Foreign tier (D5)")
+    assert r.says("Not allowed here") && r.says("it won't send")
 }
 
 test "Workshop receives Read.Workshop page in Mac window, renders approval sheet, streaming cold-start + Cancel, and crash recovery banner" {
@@ -93,7 +94,7 @@ test "Workshop receives Read.Workshop page in Mac window, renders approval sheet
             pending_approval: .Some(data.WorldApproval { repo: "/work/demo", cwd: "/tmp/clawban-workshop/worlds/w-mac-1", commands: steps, approved: false, reason: "Approve before running." })
         }]
     })) } })
-    assert r.says("Approve Boot Commands") && r.says("/usr/bin/python3 server.py")
+    assert r.says("Start this app?") && r.says("/usr/bin/python3 server.py")
 
     r.came(.Page { it: data.Held { read: .Workshop, revision: 2, page: .Own(.Workshop(data.WorkshopPage {
         health: .Restarting { restarts: 1, reason: "killed by signal 9" }
@@ -103,7 +104,7 @@ test "Workshop receives Read.Workshop page in Mac window, renders approval sheet
             error: "clawban-workshop stopped; re-boot world to reconnect."
         }]
     })) } })
-    assert r.says("clawban-workshop restarting (restart #1)") && r.says("boards remain responsive")
+    assert r.says("The program that runs your apps is starting again") && r.says("Your boards still work.")
 }
 
 test "Card Take Over switches to Workshop, resolves card branch and worktree, and opens Owned World with 0 Uncovered badges" {
@@ -370,7 +371,7 @@ test "Take Over NEVER silently falls back to main or base_branch when card has n
         let wt = dir.join("wt")?
         std.sys.Fs.make_dir_all(std.path.join(wt, ".git"))?
         std.sys.write_text(std.path.join(std.path.join(wt, ".git"), "HEAD"), "ref: refs/heads/feat/wt-head\n")?
-        assert read_worktree_head_ref(wt) == "feat/wt-head"
+        assert files.checkout_at(wt).name() == "feat/wt-head"
     }
 }
 
@@ -510,7 +511,7 @@ test "Universal ⌘K Jump searches Find Agent, PR numbers, Worlds/branches, pers
     r.came(.Page { it: data.Held { read: .Workshop, revision: 3, page: .Own(.Workshop(data.WorkshopPage {
         health: .Running { pid: 6001, restarts: 0 }
         worlds: [data.WorldSummary { id: data.WorldId.new("w-main"), repo: "/repo/store", worktree: "/repo/store", branch: "main", state: .Live, url: "http://127.0.0.1:46100", front_door_port: 46100, auth_token: "tok-m" }]
-        learn: data.LearnState { repo: "/repo/store", discovered: [data.LearnFact { key: "route:POST:/api/order", kind: "route", method: "POST", route: "/api/order", status: .Proven { when: "now", evidence: "HTTP 200" } }] }
+        learn: data.LearnState { repo: "/repo/store", discovered: [data.LearnFact { key: "persona:bob", kind: "persona", route: "/login?user=bob" }, data.LearnFact { key: "route:POST:/api/order", kind: "route", method: "POST", route: "/api/order", status: .Proven { when: "now", evidence: "HTTP 200" } }] }
     })) } })
     r.a.window.workshop.screen.web.url = "http://127.0.0.1:46100/login?user=alice"
     r.a.window.workshop.screen.web.status = .Ready
@@ -522,17 +523,17 @@ test "Universal ⌘K Jump searches Find Agent, PR numbers, Worlds/branches, pers
     // 2. Typed query `412` -> PR #412 Take Over.
     r.a.window.workshop.jump.field.set("412")
     r.a.window.workshop.jump.refresh(r.a.window.jump_context())
-    assert r.a.window.workshop.jump.items.any({ it => it.title.contains("Take Over PR #412") && it.action is .TakeOverCard { card_id, .. } && card_id == c_agent })
+    assert r.a.window.workshop.jump.items.any({ it => it.title.contains("Try PR #412") && it.action is .TakeOverCard { card_id, .. } && card_id == c_agent })
 
     // 3. Typed query `main` -> Switch World: main.
     r.a.window.workshop.jump.field.set("main")
     r.a.window.workshop.jump.refresh(r.a.window.jump_context())
-    assert r.a.window.workshop.jump.items.any({ it => it.title.contains("Switch World: main") && it.action is .SwitchWorld { .. } })
+    assert r.a.window.workshop.jump.items.any({ it => it.title.contains("Switch app: main") && it.action is .SwitchWorld { .. } })
 
     // 4. Typed query `bob` -> Split Persona: Bob (Web surface).
     r.a.window.workshop.jump.field.set("bob")
     r.a.window.workshop.jump.refresh(r.a.window.jump_context())
-    assert r.a.window.workshop.jump.items.any({ it => it.title.contains("Split Persona: Bob") && it.action is .SplitPersona { .. } })
+    assert r.a.window.workshop.jump.items.any({ it => it.title.contains("Use it as two people: bob") && it.action is .SplitPersona { .. } })
 
     // 5. Typed query `/api/order` -> Inspect POST /api/order.
     r.a.window.workshop.jump.field.set("/api/order")
@@ -607,7 +608,7 @@ test "O3 Mac sync_workshop feeds real panel.room canvas width (minus docked Insp
 priv const WORLD_TOK: str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 /// A live World behind its own front door on `port`.
-priv fn live_world(id: str, repo: str, branch: str, port: u16) -> data.WorldSummary {
+fn live_world(id: str, repo: str, branch: str, port: u16) -> data.WorldSummary {
     data.WorldSummary { id: data.WorldId.new(id), repo: repo.clone(), worktree: repo.clone(), branch: branch.clone(), state: .Live, url: "http://127.0.0.1:$port", front_door_port: port, auth_token: WORLD_TOK }
 }
 fn Rig.worlds(mut r: Rig, revision: u64, move worlds: Vec<data.WorldSummary>) {
@@ -742,7 +743,7 @@ test "the stage itself keeps only delay and drop rules on a page no World owns" 
             if !owned {
                 let rules = r.a.window.workshop.screen.web.schedule.rules.clone()
                 assert rules[0].action is .Delay { .. } && rules[1].action is .Drop
-                assert r.a.window.workshop.screen.web.last_refusal is .Some(why) && why.reason.contains("Look, delay, and drop only")
+                assert r.a.window.workshop.screen.web.last_refusal is .Some(why) && why.reason.contains("Look, delay and drop work")
             }
             shell.Stages.close_all()
         }

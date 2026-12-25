@@ -20,9 +20,11 @@ fn run_capsules(jobs: std.sync.Channel<CapsuleJob>, done: std.sync.Channel<Capsu
             loop {
                 let job: CapsuleJob = jobs.recv() catch { std.sync.ChannelClosed { .. } => return }
                 if capsules.Halt.is_asked() { return }
-                let base_sha = capsules.resolve_commit_sha(job.repo, job.base_ref).ok() ?? job.base_ref.clone()
-                let head_sha = capsules.resolve_commit_sha(job.repo, job.head_ref).ok() ?? job.head_ref.clone()
-                let result = provide { capsules.WorldCapsuleExecutor(job.repo.clone(), job.approved_steps.clone(), capsules.Limits {}) } { capsules.run_red_to_green(job.capsule, base_sha, head_sha) }
+                let base_sha = capsules.resolve_commit_sha(job.repo, job.base_ref).ok() ?? ""
+                let head_sha = capsules.resolve_commit_sha(job.repo, job.head_ref).ok() ?? ""
+                // Without both exact versions nothing runs: a run of another one would prove nothing.
+                let missing = if base_sha == "" { job.base_ref.clone() } else { job.head_ref.clone() }
+                let result = if base_sha == "" || head_sha == "" { capsules.CapsuleResult { capsule_id: job.capsule.id.clone(), check_digest: job.capsule.check_digest.clone(), verdict: .Blocked, reason: "Check unavailable: the repository has no version '$missing'." } } else { provide { capsules.WorldCapsuleExecutor(job.repo.clone(), job.approved_steps.clone(), capsules.Limits {}) } { capsules.run_red_to_green(job.capsule, base_sha, head_sha) } }
                 // A run that was given up says nothing about the Capsule. The engine asks the next worker for it again.
                 if capsules.Halt.is_asked() || done.send(CapsuleDone { op: job.op.clone(), base_sha, head_sha, result }).is_err() { return }
             }

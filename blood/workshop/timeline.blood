@@ -170,7 +170,7 @@ pub fn check_rule_trust(tier: TrustTier, rule: Rule, url: str = "") -> Result<()
             tier
             method: shown.clone()
             url: target
-            reason: "Blocked on Foreign tier (D5): Duplicate is disabled for write requests ($shown). Look, delay, and drop only."
+            reason: "Clawban didn't start this site, so it won't send a request that writes twice ($shown). You can slow it down or drop it."
         })
     }
     .Ok(())
@@ -184,7 +184,7 @@ pub fn check_agent_input_trust(tier: TrustTier, url: str) -> Result<(), TrustRef
         tier
         method: "INPUT"
         url: url.clone()
-        reason: "Blocked on ${tier.label()} tier (D5): Programmatic agent input is only allowed on Owned targets."
+        reason: "Clawban didn't start this app, so agents can't click or type in it."
     })
 }
 
@@ -434,7 +434,7 @@ pub fn TimelineEngine.on_request(mut e: TimelineEngine, flow_id: u64, transport:
                         tier
                         method: method.clone()
                         url: url.clone()
-                        reason: "Blocked on Foreign tier (D5): Duplicate is disabled for write requests ($method). Look, delay, and drop only."
+                        reason: "Clawban didn't start this site, so it won't send a request that writes twice ($method). You can slow it down or drop it."
                     }
                     e.refusals.push(refusal.clone())
                     return .Refused(refusal)

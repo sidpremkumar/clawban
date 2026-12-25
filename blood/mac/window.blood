@@ -42,6 +42,7 @@ pub struct Window {
     bridge_asked: Vec<(u64, u64)> = []
     home: AtHome
     work: AtWork
+    tryit: TryIt = TryIt {}
     cards: Cards
     card: CardHere
     folder_for: Option<FolderFor> = .None
@@ -401,7 +402,7 @@ fn Window.read(mut w: Window) {
     if w.side.on is .Work { for one in w.work.screen.reads() { if !reads.contains(one) { reads.push(one.clone()) } } }
     // Its rows come with what waits, which is there already.
     if w.side.on is .Bridge { for one in w.bridge.reads() { if one != .Bridge && !reads.contains(one) { reads.push(one.clone()) } } }
-    if (w.side.on is .Workshop || w.workshop.jump.open) && !reads.contains(.Workshop) { reads.push(.Workshop) }
+    if (w.side.on is .Workshop || w.workshop.jump.open || w.tried().is_some()) && !reads.contains(.Workshop) { reads.push(.Workshop) }
     if w.picking is .Some(threads) { reads.push(threads.clone()) }
     if w.debug is .Some(board) { reads.push(.Debug(board)) }
     if w.goal is .Some(.Card(id)) && !reads.contains(.Card(id)) { reads.push(.Card(id)) }
@@ -567,19 +568,20 @@ fn Window.menus(mut w: Window, mut out: Vec<shell.Ask<Win, Msg>>) {
 
 fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     v.row("screens", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
-        v.scope("left", { move what: sidebar.In => Msg.Side { what: move what } }) { mut v => sidebar.draw(mut v, "sidebar", w.side, t) }
+        if !w.tryit.full { v.scope("left", { move what: sidebar.In => Msg.Side { what: move what } }) { mut v => sidebar.draw(mut v, "sidebar", w.side, t) } }
         v.col("rest", ui.Box.fill()) { mut v =>
-            draw_bar(w, t, mut v)
+            if w.tryit.full { draw_try_bar(w, t, mut v) } else { draw_bar(w, t, mut v) }
             draw_line(w, t, mut v)
             if quiet_line(w.quiet) is .Some(b) { draw_banner(b, t, mut v) }
             if w.trouble_line() is .Some(b) { draw_banner(b, t, mut v) }
             if older_line(w.before) is .Some(b) { draw_banner(b, t, mut v) }
             v.row("middle", ui.Box.fill()) { mut v =>
                 if w.diagnosing.is_open() { return draw_diagnostics(w, t, mut v) }
+                if w.tryit.full { return draw_stage(w, t, mut v) }
                 if w.side.on is .Home { return draw_home(w, t, mut v) }
                 if w.side.on is .Work { return draw_work(w, t, mut v) }
                 if w.side.on is .Bridge { return v.scope("bridge", { move what: screens.bridge.In => Msg.Bridge { what: move what } }) { mut v => screens.bridge.draw(mut v, "all", w.bridge, t) } }
-                if w.side.on is .Workshop { return v.scope("workshop", { move what: screens.workshop.In => Msg.Workshop { what: move what } }) { mut v => screens.workshop.draw_body(mut v, "all", w.workshop.screen, t) } }
+                if w.side.on is .Workshop { return draw_stage(w, t, mut v) }
                 if w.side.on is .Pulls { return draw_reviews(w, t, mut v) }
                 if w.on_queue() { draw_pulls(w, t, mut v) } else if !w.has_yard() {
                     v.col("board", ui.Box.fill()) { mut v =>
@@ -599,7 +601,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     if w.page is .Some(_) { v.scope("lists", { move what: screens.board.In => Msg.Cards { what: move what } }) { mut v => screens.board.draw_over(mut v, "all", w.cards.screen, t) } }
     draw_inbox_over(w, t, mut v)
     if w.side.on is .Work { draw_work_over(w, t, mut v) }
-    if w.side.on is .Workshop { v.scope("workshop_over", { move what: screens.workshop.In => Msg.Workshop { what: move what } }) { mut v => screens.workshop.draw_over(mut v, "sheet", w.workshop.screen, t) } }
+    if w.side.on is .Workshop || w.tryit.has_sheet(w.workshop) { v.scope("workshop_over", { move what: screens.workshop.In => Msg.Workshop { what: move what } }) { mut v => screens.workshop.draw_over(mut v, "sheet", w.workshop.screen, t) } }
     draw_page_over(w, t, mut v)
     draw_canvases_over(w, t, mut v)
     draw_pulls_over(w, t, mut v)
