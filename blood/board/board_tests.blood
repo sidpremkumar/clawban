@@ -1357,10 +1357,11 @@ test "the claw over a card in hand hangs straight again when the pointer rests, 
     assert r.a.b.swing.lean == 0.0 && r.a.b.next_due() is .None && r.a.b.drag is .Dragging { .. }
 }
 
-test "a card with everything on it, a column and the claw all the way are drawn whole, in small and in large" {
+/// Of the six cards with everything on them the two from `first` on, each alone in hand and in the claw, and the column. Every frame is drawn.
+priv fn drawn_whole(first: u64) {
     for zoom in [0.7f64, 1.8] {
         let most: u64 = 0
-        for ix in 0..6 {
+        for ix in first..first + 2 {
             let columns = everything()
             columns[0].cards.swap(0, ix)
             let id = columns[0].cards[0].id.clone()
@@ -1388,6 +1389,10 @@ test "a card with everything on it, a column and the claw all the way are drawn 
         assert r.a.b.drag.floats() == .Some(Held { column: true, from: Slot { col: 0, ix: 0 } })
     }
 }
+
+test "a card with everything on it, a column and the claw all the way are drawn whole, in small and in large: the first two" { drawn_whole(0) }
+test "a card with everything on it, a column and the claw all the way are drawn whole, in small and in large: the next two" { drawn_whole(2) }
+test "a card with everything on it, a column and the claw all the way are drawn whole, in small and in large: the last two" { drawn_whole(4) }
 
 test "a card that a strip names is opened, shown and focused, also from a column out of the way" {
     let r = rig(cols([3, 40]))
