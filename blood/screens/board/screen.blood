@@ -224,7 +224,7 @@ priv fn Screen.is_syncing(s: Screen) -> bool { s.on_show() is .Some(on) && s.syn
 
 /// That column if it is on show, else the one where new work goes, else the first on show. Without any it is empty.
 priv fn Screen.on_board(s: Screen, page: data.BoardPage, column: str) -> str {
-    let new = if column_for(page.board) is .Some(c) { c.id.text() } else { "" }
+    let new = if page.board.usual_column() is .Some(c) { c.id.text() } else { "" }
     for id in [column.clone(), new] { if s.board.cols.view_of().any({ c => c.id == id }) { return id.clone() } }
     if s.board.cols.is_empty() { "" } else { s.board.cols[0].id.clone() }
 }
