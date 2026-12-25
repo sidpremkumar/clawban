@@ -301,7 +301,7 @@ class Chosen(unittest.TestCase):
 
 
 class Phone(unittest.TestCase):
-    def test_what_the_iphone_app_is_made_of_builds_it_on_a_pull_request_and_uploads_it_from_main(self):
+    def test_the_iphones_own_things_build_it_on_a_pull_request_and_all_it_is_made_of_uploads_it_from_main(self):
         have, top = facts.packages(), facts.ROOT.parent
         folders = {name: f"blood/{have[name][0]}/" for name in have}
         ours = facts.used_by("ios", have=have)
@@ -310,7 +310,8 @@ class Phone(unittest.TestCase):
         text = (top / ".github/workflows/ios.yml").read_text()
         paths = re.findall(r"(?m)^      - '(.*)'$", re.search(r"(?m)^  pull_request:\n    paths:\n((?:      .*\n)+)", text)[1])
         workflow = [".github/workflows/ios.yml", "scripts/ci-ios-plan.sh", "scripts/testflight.sh"]
-        self.assertEqual(sorted(paths[:-1]), sorted([*beside, *workflow, *(f"{folders[name]}**" for name in ours)]))
+        # A pull request archives it for the iPhone's own things only. Below, each of them is in the plan's list for main, with all packages.
+        self.assertEqual(sorted(paths[:-1]), sorted([*beside, *workflow, f"{folders['ios']}**"]))
         # GitHub goes by the last one that fits, so this has to come after what it takes from.
         self.assertEqual(paths[-1], "!blood/**/*_tests.blood")
         with tempfile.TemporaryDirectory() as folder:

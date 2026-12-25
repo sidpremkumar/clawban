@@ -16,8 +16,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 VERBOSE="${1:-}"
 
-# Paths the iOS app is built from. Extended regex, matched per file. The packages are the ones blood/ios uses, directly or not, here and in
-# the paths of ios.yml. A test in blood/scripts fails when they differ.
+# Paths the iOS app is built from. Extended regex, matched per file. The packages are the ones blood/ios uses, directly or not. A test in
+# blood/scripts fails when they differ. The paths of ios.yml, for pull requests, are only the iPhone's own part of these.
 IOS_APP='^blood/(base|chat|data|files|ios|json|kit|screens/(bridge|inbox|missions|page|pick|pulls|sent|talk))/|^blood/(package\.lock|workspace\.blood|pack/toolchain\.sh|shell/native/ahead\.h)$'
 NOT_IOS_APP='_tests\.blood$|^blood/ios/app/PhoneTests\.swift$'
 

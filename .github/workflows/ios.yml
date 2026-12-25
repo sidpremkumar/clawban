@@ -1,6 +1,6 @@
 # Clawban for iPhone. Runs on Sid's Mac (self-hosted runners labelled clawban-build-mac, the same ones as ci.yml),
 # never on GitHub-hosted runners. See docs/ios.md.
-# PRs that touch the app in blood/ios, or what it is made of: archive it for a real iPhone and look it over. It is neither signed nor sent.
+# PRs that touch the iPhone's own things: archive the app for a real iPhone and look it over. It is neither signed nor sent.
 # Push to main: if that app changed since the last TestFlight build, archive, sign and upload a new one (scripts/ci-ios-plan.sh decides;
 # scripts/testflight.sh does it).
 # PRs from forks get no CI: this repo is public, and their code would run on Sid's Mac.
@@ -11,22 +11,9 @@ on:
     branches: [main]
   pull_request:
     paths:
-      # The packages that ios.host is made of, as in scripts/ci-ios-plan.sh: blood/scripts/facts_tests.py fails when they differ.
-      - 'blood/base/**'
-      - 'blood/chat/**'
-      - 'blood/data/**'
-      - 'blood/files/**'
+      # The iPhone's own things. The packages that it shares with the Mac app are only in scripts/ci-ios-plan.sh, for main:
+      # blood/scripts/facts_tests.py checks that these here are part of that list.
       - 'blood/ios/**'
-      - 'blood/json/**'
-      - 'blood/kit/**'
-      - 'blood/screens/bridge/**'
-      - 'blood/screens/inbox/**'
-      - 'blood/screens/missions/**'
-      - 'blood/screens/page/**'
-      - 'blood/screens/pick/**'
-      - 'blood/screens/pulls/**'
-      - 'blood/screens/sent/**'
-      - 'blood/screens/talk/**'
       - 'blood/package.lock'
       - 'blood/workspace.blood'
       - 'blood/pack/toolchain.sh'

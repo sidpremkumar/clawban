@@ -29,15 +29,15 @@ blood/ios/app/build.sh archive 0.0.1 1     # for a real iPhone, looked over; nei
 - Builds made this way have the id `dev.clawban.blood.phone`. Only `scripts/testflight.sh` gives the app its real one.
 - An archive is checked by `blood/ios/app/public.sh`: every name the app asks iOS for is in Apple's headers, and the icon, the line
   about encryption and the file about privacy are right.
-- When the app starts to use another package, add it to `IOS_APP` in `scripts/ci-ios-plan.sh` and to the paths in `ios.yml`; a test
-  fails until you do.
+- When the app starts to use another package, add it to `IOS_APP` in `scripts/ci-ios-plan.sh`; a test fails until you do.
 - New `Info.plist` keys (usage descriptions, URL schemes) go under the target's `info.properties` in `blood/ios/app/project.yml`.
 
 ## What happens on a push to main
 
 `.github/workflows/ios.yml` runs on the same self-hosted runners as `ci.yml` (`clawban-build-mac`, on Sid's Mac).
 
-1. **build**, on PRs that change the app (not forks): the unsigned archive above.
+1. **build**, on PRs that change the iPhone's own things (not forks): the unsigned archive above. A PR that only changes a package that both
+   apps use doesn't run it. If such a change breaks only the iPhone's archive, that shows on `main` as a red iOS run, and nothing is uploaded.
 2. **testflight**, `main` only:
    - **Plan**: `scripts/ci-ios-plan.sh` compares `main` with the newest `ios-build-<n>` tag. If nothing the
      app is built from changed (`blood/ios`, the packages it uses, the version of Blood), it prints `none` and nothing is uploaded.
