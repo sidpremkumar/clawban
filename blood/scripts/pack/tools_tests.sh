@@ -115,7 +115,7 @@ before="$(commit "Before the release")" released="$(commit Released)"; commit "O
 git switch -q -c side "$released"; elsewhere="$(commit "Not on main")"; git switch -q main
 thirteen="$(commit "Of 13 <xml> & \"it's\" ]]>")"; commit "Of 14" >/dev/null
 echo '{"tag_name":"beta-feed","draft":false,"prerelease":true,"body":"Always there"}' >"$T/feed"
-{ cat "$T/feed"; release 0.1.15 "$thirteen" 1 true true; release 0.1.13 "$thirteen" 202612200200 true; release 0.1.11 "$elsewhere" 5 true; release 0.1.10 0123456 6 true; release 0.1.12 "$twelve" 202612200100 true; release 0.1.9 "$released" "" false; release 0.1.8 "$before" 4 true; } | page
+{ cat "$T/feed"; release 0.1.15 "$thirteen" 1 true true; release 0.1.13 "$thirteen" 202612200200 true; release 0.1.11 "$elsewhere" 5 true; release 0.1.10 0123456 6 true; release 0.1.12 "$twelve" 202612200100 true; release 0.1.9 "$released" "" false; release 0.1.8 "$before" 4 true; release 0.1.7 "$before" "" false; } | page
 notes o/r
 is "a part for each beta since the last release, without drafts and what isn't an ancestor" "$(shows)" "202612200300 0.1.14: Of 14;202612200200 0.1.13: Of 13 &lt;xml&gt; &amp; &quot;it&#x27;s&quot; ]]&gt;;202612200100 0.1.12: Of 12, b, Of 12, a;"
 is "  for its page only what is new" "$(cat "$T/out/notes.md")" "- Of 14"
