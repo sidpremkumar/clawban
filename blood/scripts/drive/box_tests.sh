@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds and runs box_tests.m, opening_tests.m, picture_tests.m, secret_tests.m and slot_tests.m. They open no window and take no focus.
+# Builds and runs ahead_tests.m, box_tests.m, copy_tests.m, opening_tests.m, picture_tests.m, secret_tests.m and slot_tests.m. They open no window and take no focus.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 mkdir -p build/drive
@@ -11,12 +11,12 @@ build scripts/drive/slot_tests.m $native/{app,composer,menu,moving,slots,tray}.m
 build -DEnableSecureEventInput=keys_kept -DDisableSecureEventInput=keys_let_go scripts/drive/secret_tests.m $native/{app,composer,menu,moving,slots,tray}.m -o build/drive/secret_tests & secret=$!
 build -DNSBeep=beeped scripts/drive/opening_tests.m $native/opening.m $native/web.m -o build/drive/opening_tests & opening=$!
 build scripts/drive/box_tests.m $native/app.m $native/composer.m $native/menu.m $native/tray.m -o build/drive/box_tests
+build -framework WebKit -framework Network scripts/drive/ahead_tests.m $native/page.m -o build/drive/ahead_tests
+build -framework WebKit -framework Network scripts/drive/copy_tests.m $native/{page,pick}.m -o build/drive/copy_tests
 wait $pictures
 wait $slots
 wait $opening
 wait $secret
-build/drive/picture_tests
-build/drive/slot_tests
-build/drive/opening_tests
-build/drive/secret_tests
-build/drive/box_tests
+failed=0
+for one in picture slot opening secret box ahead copy; do "build/drive/${one}_tests" || failed=1; done
+exit $failed
