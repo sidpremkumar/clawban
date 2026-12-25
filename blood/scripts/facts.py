@@ -43,7 +43,7 @@ NOT_FOR_A_RELEASE = ("test", "asan", "ubsan", "hands", "bar", "drain", "frame", 
 PROGRAMS = {"build": ("mac",), "engine": ("engine.rounds", "engine.trial"), "mcp": ("engine.rounds", "engine.trial", "mcp.server", "mcp.bridge"), "takeover": ("takeover.trial",),
             "workshop": ("engine.rounds", "engine.trial", "workshop.main")}
 # The most lines of product in all, without the proofs, Flow Overhaul (F) and Workshop (W), whatever the steps may take (PLAN.md).
-MOST = 102_500
+MOST = 105_500
 CODE = {".blood", ".c", ".h", ".m", ".metal", ".py", ".rs", ".sh", ".swift"}
 
 

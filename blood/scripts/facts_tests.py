@@ -82,7 +82,7 @@ class Lines(unittest.TestCase):
                 return "".join(facts.lines()), said.getvalue()
 
     def test_all_steps_together_have_a_limit_of_their_own_and_flow_overhaul_has_only_its_budget(self):
-        self.assertEqual(facts.MOST, 102_500)
+        self.assertEqual(facts.MOST, 105_500)
         self.assertEqual(self.counted("4 20 5\n  a\n", (10, 5), MOST=10)[0], "")
         self.assertEqual(self.counted("4 20 5\n  a\n", (11, 5), MOST=10)[0], "11 lines of product without proofs/, 1 over the 10 for all steps")
         self.assertEqual(self.counted("F 20 5\n  a\n", (20, 5), MOST=10)[0], "")

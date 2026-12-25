@@ -9,53 +9,42 @@ The first line is BASE_SHA: feat/blood-port with Workshop merged in, on Blood 0.
 New files of Flow Overhaul are in the row F (18,000 product, 14,000 tests), which the limit of all steps leaves out.
 A line added to an existing file still counts for the step that has the file, and for the limit of all steps unless that is W.
 
-Room at BASE_SHA. "Limit" is the row's budget, or the number the captain accepted where the step is over it.
+At BASE_SHA steps 2, 3, 5 and 8 had no line left, step 6 none for tests, and all steps together 33 of product.
+So the captain approved a buffer for wiring on feat/flow-overhaul: 600 lines of product and 400 of tests more in the rows of
+steps 2, 3, 5, 6 and 8, and 3,000 more in MOST (102,500 -> 105,500). The accepted lines of 2, 3, 5, 8 and all went out of
+budget.txt, as each is within its limit again. The buffer is on top of the rows, so what a step was over comes off it.
 
-  Step   Product     Limit  Left     Tests     Limit  Left
-  2       15,486    15,486     0    13,455    13,455     0
-  3        7,865     7,865     0     6,401     6,401     0
-  5        7,785     7,785     0     5,302     5,302     0
-  6       28,554    28,716   162    32,500    32,500     0
-  8       30,981    30,981     0    25,526    25,526     0
-  W       17,431    17,500    69     9,345    10,000   655
-  all    103,428   103,461    33         -         -     -
+Room with the buffer, for the lines there are at BASE_SHA:
 
-"all" is MOST (102,500), which is 928 lines over and accepted up to 103,461. It has no limit for tests.
+  Step  Product     Limit  Left     Tests     Limit  Left
+  2      15,486    16,013   527    13,455    13,827   372
+  3       7,865     8,452   587     6,401     6,801   400
+  5       7,785     8,376   591     5,302     5,699   397
+  6      28,554    29,316   762    32,500    32,900   400
+  8      30,981    31,555   574    25,526    25,923   397
+  W      17,431    17,500    69     9,345    10,000   655
+  all   103,428   105,500 2,072         -         -     -
 
-What that means for the steps after this one:
-- One added line of product in an existing file of step 2, 3, 5 or 8 fails check.sh, unless the same step loses a line.
-- Step 6 can use only 33 of its 162 lines of product: "all" ends there.
-- One added line of tests in an existing file of step 2, 3, 5, 6 or 8 fails too. Step 2 has scripts/ (facts.py, facts_tests.py),
-  and step 3 has the existing files of scripts/scenes.
-- So steps 2, 3, 5 and 8, the tests of step 6, and "all" need a small buffer for wiring before Wave 2. Only the captain
-  decides on it, as accepted lines in scripts/budget.txt. None is added here.
+"all" is MOST, for product only. The five steps have 3,041 lines left between them, but "all" lets them use 2,072 together.
 
-What scripts/facts.py lines prints with the row F in place:
+What scripts/facts.py lines prints:
 
   step 1: product 0 of 0, 0 characters, tests 1,472 of 1,472
-  step 2: OVER BUDGET by 73 lines of product, accepted up to 15,486: Workshop's hooks
-  step 2: OVER BUDGET by 28 lines of tests, accepted up to 13,455: Workshop's hooks
-  step 2: product 15,486 of 15,413, 790,710 characters, tests 13,455 of 13,427
-  step 3: OVER BUDGET by 13 lines of product, accepted up to 7,865: Workshop's hooks
-  step 3: product 7,865 of 7,852, 391,672 characters, tests 6,401 of 6,401
+  step 2: product 15,486 of 16,013, 790,710 characters, tests 13,455 of 13,827
+  step 3: product 7,865 of 8,452, 391,672 characters, tests 6,401 of 6,801
   step 4: OVER BUDGET by 2,447 lines of product, accepted up to 2,447: step 12 removes the proofs
   step 4: OVER BUDGET by 1,093 lines of tests, accepted up to 1,093: step 12 removes the proofs
   step 4: product 2,447 of 0, 111,214 characters, tests 1,093 of 0
-  step 5: OVER BUDGET by 9 lines of product, accepted up to 7,785: Workshop's hooks
-  step 5: OVER BUDGET by 3 lines of tests, accepted up to 5,302: Workshop's hooks
-  step 5: product 7,785 of 7,776, 435,155 characters, tests 5,302 of 5,299
-  step 6: product 28,554 of 28,716, 1,716,604 characters, tests 32,500 of 32,500
+  step 5: product 7,785 of 8,376, 435,155 characters, tests 5,302 of 5,699
+  step 6: product 28,554 of 29,316, 1,716,604 characters, tests 32,500 of 32,900
   step 7: OVER BUDGET by 7 lines of product, accepted up to 6,185: Workshop's hooks
   step 7: product 6,185 of 6,178, 434,702 characters, tests 5,149 of 5,149
-  step 8: OVER BUDGET by 26 lines of product, accepted up to 30,981: Workshop's hooks
-  step 8: OVER BUDGET by 3 lines of tests, accepted up to 25,526: Workshop's hooks
-  step 8: product 30,981 of 30,955, 1,732,517 characters, tests 25,526 of 25,523
+  step 8: product 30,981 of 31,555, 1,732,517 characters, tests 25,526 of 25,923
   step 9: OVER BUDGET by 1 lines of product, accepted up to 4,723: Workshop's hooks
   step 9: product 4,723 of 4,722, 255,264 characters, tests 2,706 of 2,706
   step 10: product 1,849 of 1,849, 112,905 characters, tests 1,975 of 1,975
   step W: product 17,431 of 17,500, 976,342 characters, tests 9,345 of 10,000
   step F: product 0 of 18,000, 0 characters, tests 0 of 14,000
-  all steps: OVER THE LIMIT by 928 lines of product, accepted up to 103,461: sweep mends, until the clean-up round is over
   without proofs/, which step 12 removes: product 103,428, 5,869,529 characters, tests 94,486
   vendored (third_party/): 4,860
   generated: 328
