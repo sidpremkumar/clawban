@@ -21,9 +21,12 @@ WHERE t.thread_id IN (SELECT value FROM json_each(?1)) AND t.deleted_at IS NULL"
 const SIZED: str = "SELECT turn_item_id, ordinal, lower(type), lower(trim(status)), updated_at, payload_json FROM orchestration_v2_projection_turn_items
 WHERE thread_id = ?1 AND (?2 = '' OR ordinal < CAST(?2 AS INTEGER)) ORDER BY ordinal DESC LIMIT 200"
 
-/// What has changed since. An item may grow without a new time, so those of that very time come again.
+/// What has changed since, near the end of the chat. An item may grow without a new time, so those of that very time come again, and
+/// the newest one `?4` comes always.
 const RESIZED: str = "SELECT turn_item_id, ordinal, lower(type), lower(trim(status)), updated_at, payload_json FROM orchestration_v2_projection_turn_items
-WHERE thread_id = ?1 AND updated_at >= ?2"
+WHERE thread_id = ?1 AND ordinal >= CAST(?3 AS INTEGER) AND (updated_at >= ?2 OR turn_item_id = ?4)"
+/// How far before the newest item a change still counts. The count is only shown, and one missed is an estimate a little off.
+const NEAR: i64 = 200
 
 /// How the id of a message begins that answers a question or an approval. T3 writes the colon after the word as `%3A`.
 const ANSWER: str = "turn-item:message:async-answer%3A"
@@ -40,6 +43,8 @@ struct Measured {
     from: i64 = -1
     /// The newest time so far. T3's times sort as text.
     until: str = ""
+    /// The newest item: its ordinal and its id.
+    last_at: i64 = -1, last_id: str = ""
     /// The ordinal and the bytes of each item.
     items: Map<str, (i64, u64)> = Map.new()
 }
@@ -101,7 +106,17 @@ priv fn Db.measure(mut db: Db, thread: str) -> Option<data.Filled> needs { Sqlit
     if ones.is_empty() { return .None }
     // Taken out, not copied. When a question fails on the way, the next look reads the chat whole.
     let known = db.measured.remove(thread) ?? Measured {}
-    if known.until != "" { for row in db.rows(RESIZED, [thread.clone(), known.until.clone()])? { let _ = known.add(row) } } else {
+    let (last_at, last_id) = (known.last_at, known.last_id.clone())
+    let is_there = false
+    if known.until != "" {
+        for row in db.rows(RESIZED, [thread.clone(), known.until.clone(), "${last_at - NEAR}", last_id.clone()])? {
+            if row.text(0) == .Some(last_id.clone()) { is_there = true }
+            let _ = known.add(row)
+        }
+    }
+    // When the newest is gone, T3 took back more than can be told from here.
+    if !is_there {
+        known = Measured {}
         // From the newest back to where it started over: what lies before that can be any length.
         let below = ""
         loop {
@@ -141,6 +156,7 @@ priv fn Measured.add(mut m: Measured, row: Row) -> bool {
     }
     if starts_over { m.from = std.num.max(m.from, at) }
     if (row.text(4) ?? "") > m.until { m.until = row.text(4) ?? "" }
+    if at >= m.last_at { m.last_at = at; m.last_id = row.text(0) ?? "" }
     m.items.insert(row.text(0) ?? "", (at, bytes))
     starts_over
 }

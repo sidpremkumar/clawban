@@ -324,6 +324,24 @@ test "an answer to a coordinator is seen within seconds wherever it was given, a
     }
 }
 
+test "while a coordinator asks it is looked at every five seconds, but measured no more often than else" {
+    // It asks all the while, and T3 has something new of it from the first minute on.
+    let later: Vec<(i64, Step)> = []
+    for i in 0i64..12 { later.push((61 + 5 * i, .Writes("cap"))) }
+    let known: outside.Known = outside.Known { agents: asking(1), filled: by_key([("cap", size(9))]) }
+    let e: Evening = provide { std.sys.Clock.Test } { live(House { boards: at_rest(), later: later.clone(), ends_s: 121 }, known.clone(), current()) }
+    // At the start, and from 75 to 120. News is asked for at every one of the rounds.
+    assert "${e.count("agents.filled")} ${e.count("agents.news")} ${e.count("agents.look")}" == "5 25 14"
+    // What was too early to measure is owed, also when T3 writes nothing more.
+    later = [(61, .Writes("cap")), (62, .Fills("cap", 70))]
+    let owed: Evening = provide { std.sys.Clock.Test } { live(House { boards: at_rest(), later: later.clone(), ends_s: 121 }, known.clone(), current()) }
+    assert [(one.0, one.1[0].filled) for one in owed.house.saw] == [(0i64, .Some(size(9))), (75, .Some(size(70)))] && owed.count("agents.filled") == 2
+    // Whoever comes back to the board sees at once how full it is.
+    later = [(61, .Writes("cap")), (66, .Shows(false)), (67, .Writes("cap")), (68, .Fills("cap", 70)), (69, .Shows(true))]
+    let back: Evening = provide { std.sys.Clock.Test } { live(House { boards: at_rest(), later, ends_s: 74 }, known, current()) }
+    assert [one.0 for one in back.house.saw] == [0i64, 69]
+}
+
 // Two boards, and whether both coordinators of the second one ask for something.
 priv fn on_two(asks: bool) -> Vec<data.Agent> {
     let now: data.AgentStatus = if asks { .Waiting } else { .Idle }

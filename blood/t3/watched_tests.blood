@@ -87,6 +87,11 @@ test "a chat counts from its last compaction that worked, and an item that grows
         // Only what counts is kept, also when T3 touches an old item once more.
         write_once("${home.path()}/state.sqlite", "UPDATE orchestration_v2_projection_turn_items SET updated_at = '2026-12-21T10:00:00Z' WHERE turn_item_id = 'm1';")?
         assert tokens(mut fresh)? == 100 && (fresh.measured.lookup("t") ?? Measured {}).items.len() == 1
+        // T3 takes the end of the chat away, the new start with it, and later all of it. Something else then has the same place.
+        write_once("${home.path()}/state.sqlite", "DELETE FROM orchestration_v2_projection_turn_items WHERE ordinal > 400;")?
+        assert tokens(mut fresh)? == 164_910
+        write_once("${home.path()}/state.sqlite", "DELETE FROM orchestration_v2_projection_turn_items; ${item("n", 400, "assistant_message", long("n", 80))}")?
+        assert tokens(mut fresh)? == 20
         fresh.close()
         db.close()
     }
