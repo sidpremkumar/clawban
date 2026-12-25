@@ -1,0 +1,96 @@
+/// Probe Learn against real servers behind real front doors: it stays inside the repo that Learn read,
+/// and it sends a request that writes only for the one route that the user picked.
+namespace workshop.main
+
+/// Writes down each request but the readiness check, as `METHOD path body`, in `hits.log` beside it.
+const HITS_SERVER: str = r#"
+# @app.get("/ok")
+# @app.post("/danger/delete-all")
+# @app.post("/danger/reset")
+import http.server, os, sys
+class H(http.server.BaseHTTPRequestHandler):
+    def any(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+        if self.path != "/health":
+            with open("hits.log", "a") as f: f.write(f"{self.command} {self.path} {body}".strip() + "\n")
+        self.send_response(200); self.send_header("Content-Length", "2"); self.end_headers(); self.wfile.write(b"ok")
+    do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = any
+    def log_message(self, *a): pass
+http.server.HTTPServer(("127.0.0.1", int(os.environ.get("PORT") or sys.argv[-1])), H).serve_forever()
+"#
+
+priv fn hits(repo: str) -> Vec<str> needs { std.sys.Fs } {
+    let raw: Option<str> = try std.sys.Fs.read_text(std.path.join(repo, "hits.log"))
+    [l.clone() for l in (raw ?? "").lines() if !l.is_empty()]
+}
+
+priv fn learned(owner: GraphOwner, key: str) -> data.LearnStatus {
+    owner.learn_state.discovered.find({ f => f.key == key }).map({ move f => f.status }) ?? .Failed { why: "no such fact" }
+}
+
+test "ProbeLearn sends nothing to another repo's World, only GET to its own, and a write only to the one route that was picked" {
+    provide { std.sys.Host, std.os.Libc, engine.Codes, outside.CommonCrypto, worlds.Native, worlds.ProxyNative, worlds.OtelNative, work.ChanSys, web.Sys } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "ws-probe-learn")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let secrets_path = dir.join("secrets")?
+        std.sys.Fs.make_dir_all(secrets_path)?
+        let secrets = files.Folder.open(secrets_path) catch { _ => { assert false; return } }
+        let root = dir.join("worlds")?
+        let (mine, other) = (std.path.join(root, "mine"), std.path.join(root, "other"))
+        for repo in [mine.clone(), other.clone()] {
+            std.sys.Fs.make_dir_all(repo)?
+            std.sys.Fs.write(std.path.join(repo, "app.py"), std.bytes.of_str(HITS_SERVER))?
+        }
+        provide { worlds.LiveWorlds(dir.path()), worlds.LiveProxy, worlds.LiveOtel, outside.AppleHashes, files.NoNotes, work.LiveChannels(dir.path()), web.Native.Live } {
+            let owner = GraphOwner.open(dir.path(), secrets, true) catch { _ => { assert false; return } }
+            defer owner.close()
+            let mgr = worlds.Manager.new(dir.path())
+            defer mgr.stop_all(300)
+            let steps: Vec<data.BootStep> = [data.BootStep { name: "serve", command: "/usr/bin/python3", args: ["app.py"], ready_path: "/health" }]
+            let (w_mine, w_other) = (data.WorldId.new("w-mine"), data.WorldId.new("w-other"))
+            for (id, repo) in [(w_mine.clone(), mine.clone()), (w_other.clone(), other.clone())] {
+                mgr.approve_repo(repo, steps)
+                let _ = mgr.request_boot(id, repo, repo, root, steps)
+            }
+            for _ in 0..200u64 {
+                if mgr.summaries().all({ w => w.state is .Live }) { break }
+                let _ = mgr.tick(20)
+                std.sys.Clock.sleep(std.time.Duration { ns: 20_000_000 })
+            }
+            assert mgr.summaries().all({ w => w.state is .Live })
+            assert owner.apply_order(.StartLearn { repo: mine.clone(), extra_routes: [] }, mut mgr) && owner.learn_state.error == ""
+
+            // Another repo's World, though its id is given: both repos are named, and neither server hears a thing.
+            assert owner.apply_order(.ProbeLearn { world_id: w_other.clone() }, mut mgr)
+            assert owner.learn_state.error.starts_with("ERR_WRONG_REPO: ") && owner.learn_state.error.contains(mine) && owner.learn_state.error.contains(other)
+            assert hits(other).is_empty() && hits(mine).is_empty()
+            assert owner.learn_state.discovered.all({ f => f.status is .NotTried })
+
+            // Its own World: GET only.
+            assert owner.apply_order(.ProbeLearn { world_id: w_mine.clone() }, mut mgr) && owner.learn_state.error == ""
+            assert hits(mine) == ["GET /ok"] && hits(other).is_empty()
+            assert learned(owner, "route:GET:/ok") is .Proven { .. }
+            assert learned(owner, "route:POST:/danger/delete-all") is .NotTried
+
+            // The one route that the user picked, sent once. The World's id has to be right for that: no other one stands in.
+            let picked = "route:POST:/danger/reset"
+            assert owner.apply_order(.ProbeLearn { world_id: w_other.clone(), mutating_route: picked.clone() }, mut mgr) && owner.learn_state.error.starts_with("ERR_WRONG_REPO: ")
+            assert owner.apply_order(.ProbeLearn { world_id: data.WorldId.new("w-gone"), mutating_route: picked.clone() }, mut mgr) && owner.learn_state.error.starts_with("ERR_NO_WORLD: ")
+            assert hits(mine) == ["GET /ok"]
+            assert owner.apply_order(.ProbeLearn { world_id: w_mine.clone(), mutating_route: picked.clone() }, mut mgr) && owner.learn_state.error == ""
+            assert hits(mine) == ["GET /ok", "POST /danger/reset {}"]
+            assert learned(owner, picked) is .Proven { .. } && (learned(owner, "route:POST:/danger/delete-all") is .NotTried)
+
+            // The next plain probe doesn't send it again, and keeps what it showed.
+            assert owner.apply_order(.ProbeLearn { world_id: w_mine.clone() }, mut mgr)
+            assert hits(mine) == ["GET /ok", "POST /danger/reset {}", "GET /ok"] && (learned(owner, picked) is .Proven { .. })
+
+            // PUT and PATCH carry a body too, DELETE has none.
+            for m in ["PUT", "PATCH", "DELETE"] {
+                owner.learn_state.discovered.push(data.LearnFact { key: "route:$m:/r", kind: "route", method: m.clone(), route: "/r" })
+                assert owner.apply_order(.ProbeLearn { world_id: w_mine.clone(), mutating_route: "route:$m:/r" }, mut mgr) && owner.learn_state.error == ""
+            }
+            assert hits(mine)[3..] == ["PUT /r {}", "PATCH /r {}", "DELETE /r"] && hits(other).is_empty()
+        }
+    }
+}

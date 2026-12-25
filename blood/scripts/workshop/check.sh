@@ -405,6 +405,18 @@ sys.exit(0 if bogus and ok_r else 1)'
         }
         if until_so learn_probed; then
             ok "AC-6 Pass 2 live front-door probe marked valid routes Proven and /api/does-not-exist Failed (HTTP 404)"
+            # A plain probe sends no POST. The one that the user picks is sent, and the others still aren't.
+            posts() {
+                say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
+import json,sys
+l=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["learn"]
+p={f["route"]:f["status"] for f in l["discovered"] if f["kind"]=="route" and f["method"]!="GET"}
+print(l.get("error",""), len(p)>1, "Proven" in p.get("/api/save",""), all(s=="NotTried" or "NotTried" in s for r,s in p.items() if r!="/api/save"))'
+            }
+            is "Probe sent no route that writes" "$(posts)" " True False True"
+            say_app '{"Workshop":{"0":{"ProbeLearn":{"world_id":{"id":"w-learn-1"},"mutating_route":"route:POST:/api/save"}}}}' >/dev/null
+            one_post() { [ "$(posts)" = " True True True" ]; }
+            if until_so one_post; then ok "Probe sent the one POST that was picked, and no other"; else no "the picked POST wasn't probed alone: $(posts)"; fi
             heads="$(say_app '{"Read":{"0":"Workshop"}}' | python3 -c 'import json,sys; l=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["learn"]; print(l["main_head"], l["learn_head"])')"
             read -r mh lh <<<"$heads"
             # Guarded merge with stale head MUST fail closed with ERR_HEAD_CHANGED!

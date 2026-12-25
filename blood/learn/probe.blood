@@ -51,9 +51,10 @@ pub layer LiveProbeNet: ProbeNet needs { std.sys.Net, std.sys.Clock } {
         req.push_str("$method $path HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n")
         if !token.is_empty() { req.push_str("X-Clawban-World-Token: $token\r\n") }
         if !cookie.is_empty() { req.push_str("Cookie: $cookie\r\n") }
-        if method == "POST" { req.push_str("Content-Type: application/json\r\nContent-Length: 2\r\n") }
+        let has_body = method == "POST" || method == "PUT" || method == "PATCH"
+        if has_body { req.push_str("Content-Type: application/json\r\nContent-Length: 2\r\n") }
         req.push_str("Connection: close\r\n\r\n")
-        if method == "POST" { req.push_str("{}") }
+        if has_body { req.push_str("{}") }
         if (try std.sys.Net.send(fd, req.view_of())).is_err() { return HttpProbe { ok: false, detail: "send failed" } }
         let buf = std.bytes.Bytes.new()
         let _ = (try std.sys.Net.recv_upto(fd, mut buf, 4096)).is_ok()
@@ -74,12 +75,17 @@ priv fn fmt_ms(ms: f64) -> str {
 
 /// Pass 2/3 Clawban live probe: requires `approved == true`, signs in as synthetic personas, visits discovered
 /// routes through the S4 front door, and marks each fact `Proven | Failed` on `learn/<id>`.
+/// Any method but GET may write data, so such a route isn't asked and keeps its status. `mutating_route` is the key of the
+/// one that the user picked: then that one is asked, once, and no other route.
 pub fn probe_facts(
     repo: str, branch_name: str, approved: bool, front_door_port: u16, auth_token: str, when: str
-    facts: Vec<data.LearnFact>, scrambler: redact.Scrambler, redactor: keys.Redactor
+    facts: Vec<data.LearnFact>, scrambler: redact.Scrambler, redactor: keys.Redactor, mutating_route: str = ""
 ) -> (Vec<data.LearnFact>, u64) needs { ProbeNet, graph.Graph, outside.Hashes } fails { LearnError } {
     if !approved { fail err("ERR_UNAPPROVED", "Repo boot approval required before running live probes.") }
     if !outside.is_allocated_loopback_port(front_door_port, true) { fail err("ERR_PORT", "Invalid front-door loopback port.") }
+    if !mutating_route.is_empty() && !facts.any({ f => f.key == mutating_route && f.kind == "route" && f.method != "GET" }) {
+        fail err("ERR_ROUTE", "Learn found no route '$mutating_route' that writes. Nothing was sent.")
+    }
     let branch = redact.clean_name(branch_name) ?? fail err("ERR_BRANCH", "invalid learn branch")
     let out = facts.clone()
     let session_cookie = ""
@@ -101,7 +107,8 @@ pub fn probe_facts(
         learn_head = graph.Graph.put_fact(to_clean_fact(out[i], repo, seq, scrambler, redactor), branch) catch { e => fail err(e.code, e.detail) }
     }
     for i in 0..out.len() {
-        if out[i].kind != "route" { continue }
+        let is_asked = if mutating_route.is_empty() { out[i].method == "GET" } else { out[i].key == mutating_route }
+        if out[i].kind != "route" || !is_asked { continue }
         let res = ProbeNet.request(front_door_port, auth_token, out[i].method, out[i].route, session_cookie)
         out[i].http_status = res.status
         out[i].timing_ms = res.timing_ms

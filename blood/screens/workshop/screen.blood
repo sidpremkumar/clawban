@@ -41,7 +41,7 @@ pub enum In {
     HoldPast { match_id: u64, release_id: u64 }, DelaySelected { ms: u64 }, DropSelected, DuplicateSelected
     ClearSchedule, DismissRefusal, CycleClock, CycleTimezone, CycleNetwork, CycleRole
     RequestBoot, ApproveBoot, DismissApproval, CancelBoot { id: data.WorldId }, StopWorld { id: data.WorldId }, RebootWorld, DismissCrashBanner
-    RebuildGraph, StartLearn, ProbeLearn, MergeLearn, QuerySnapshot { snapshot: str }, CheckLearnStaleness, ExportLearnRecipe, ToggleLearnEvidence { key: str }
+    RebuildGraph, StartLearn, ProbeLearn, ProbeWrite { key: str }, MergeLearn, QuerySnapshot { snapshot: str }, CheckLearnStaleness, ExportLearnRecipe, ToggleLearnEvidence { key: str }
     TogglePinMode, OpenCapsuleComposer, CloseCapsuleComposer, SelectAssertion { kind: AssertionOption }, CycleCapsulePersona, CapsuleExpectedField { what: kit.FieldIn }
     FreezeCapsule, RunCapsule { base_ref: str = "", head_ref: str = "", tamper_check: str = "" }, DispatchPinToCaptain
     DiscoverMcp { home: str }, OpenMcpApproval { name: str }, DismissMcpApproval
@@ -60,7 +60,7 @@ pub enum Out {
     BootWorld { id: data.WorldId, repo: str, worktree: str, worktree_root: str, steps: Vec<data.BootStep>, approved: bool, branch: str = "" }
     ApproveAndBoot { id: data.WorldId, repo: str, worktree: str, worktree_root: str, steps: Vec<data.BootStep>, branch: str = "" }
     CancelWorld { id: data.WorldId }, StopWorld { id: data.WorldId }, RebuildGraph
-    StartLearn { repo: str, extra_routes: Vec<str> = [] }, ProbeLearn { world_id: data.WorldId }
+    StartLearn { repo: str, extra_routes: Vec<str> = [] }, ProbeLearn { world_id: data.WorldId, mutating_route: str = "" }
     MergeLearn { expected_head: u64, expected_source: u64, snapshot_name: str = "" }, QuerySnapshot { snapshot: str }, CheckLearnStaleness, ExportLearnRecipe
     FreezeCapsule { id: str, repo: str, commit: str, persona: str = "", start_route: str = "/", anchor: str, schedule_json: str = "", assertion_name: str = "", expected: str = "" }
     RunCapsule { repo: str, base_ref: str, head_ref: str, tamper_check: str = "" }, DispatchFencedPin { pin: data.PinnedPinInfo }
@@ -197,6 +197,12 @@ pub fn Screen.current_world(s: Screen) -> Option<data.WorldSummary> {
     if s.active_world is .Some(id) { for w in s.worlds { if w.id == id { return .Some(w.clone()) } } }
     if s.asked.is_none() && !s.worlds.is_empty() { return .Some(s.worlds[s.worlds.len() - 1].clone()) }
     .None
+}
+
+/// The World that runs the repo Learn read: the current one if it does, else a live one. An empty id when there is none.
+priv fn Screen.learn_world(s: Screen) -> data.WorldId {
+    if s.current_world() is .Some(w) && w.repo == s.learn.repo { return w.id.clone() }
+    s.worlds.find({ w => w.repo == s.learn.repo && (w.state is .Live) }).map({ move w => w.id }) ?? data.WorldId.new("")
 }
 
 /// Points the screen at a World that may not exist yet. No page swaps in another one until it shows up or is turned down.
@@ -656,7 +662,8 @@ pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
             let repo = if !s.selected_repo.is_empty() { s.selected_repo.clone() } else if s.current_world() is .Some(w) { w.repo.clone() } else { "" }
             if !repo.is_empty() { s.outs.push(.StartLearn { repo }) }
         }
-        .ProbeLearn => { let wid = s.active_world.clone() ?? (if s.current_world() is .Some(w) { w.id.clone() } else { data.WorldId.new("w-local-1") }); s.outs.push(.ProbeLearn { world_id: wid }) }
+        .ProbeLearn => s.outs.push(.ProbeLearn { world_id: s.learn_world() })
+        .ProbeWrite { key } => s.outs.push(.ProbeLearn { world_id: s.learn_world(), mutating_route: key })
         .MergeLearn => s.outs.push(.MergeLearn { expected_head: s.learn.main_head, expected_source: s.learn.learn_head })
         .QuerySnapshot { snapshot } => s.outs.push(.QuerySnapshot { snapshot })
         .CheckLearnStaleness => s.outs.push(.CheckLearnStaleness)

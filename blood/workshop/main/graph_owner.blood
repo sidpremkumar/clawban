@@ -288,12 +288,16 @@ pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, mut 
             g.refresh_status(true)
             true
         }
-        .ProbeLearn { world_id } => {
+        .ProbeLearn { world_id, mutating_route } => {
             let target_world: Option<data.WorldSummary> = .None
             for w in manager.summaries() {
-                if w.id == world_id || (target_world.is_none() && (w.state is .Live) && w.repo == g.learn_state.repo) { target_world = .Some(w.clone()) }
+                if w.id == world_id || (target_world.is_none() && mutating_route.is_empty() && (w.state is .Live) && w.repo == g.learn_state.repo) { target_world = .Some(w.clone()) }
             }
             let .Some(w) = target_world else { g.learn_state.error = "ERR_NO_WORLD: Boot an approved World before running live probes."; return true }
+            if w.repo != g.learn_state.repo {
+                g.learn_state.error = "ERR_WRONG_REPO: Learn read ${g.learn_state.repo}, but World '${w.id.text()}' runs ${w.repo}. Nothing was sent."
+                return true
+            }
             let approved = manager.approved_repos.contains(w.repo)
             if !approved || !(w.state is .Live) || w.front_door_port == 0 {
                 g.learn_state.error = if !approved { "ERR_UNAPPROVED: Repo boot approval required before running live probes." } else { "ERR_NOT_LIVE: World is not Live behind front door." }
@@ -301,7 +305,7 @@ pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, mut 
             }
             let res: Result<(Vec<data.LearnFact>, u64), learn.LearnError> = try {
                 provide { learn.LiveProbeNet, graph.CachedGraph(g.store) } {
-                    learn.probe_facts(g.learn_state.repo, g.learn_state.branch, approved, w.front_door_port, w.auth_token, "probed-live", g.learn_state.discovered, g.scrambler, g.redactor)?
+                    learn.probe_facts(g.learn_state.repo, g.learn_state.branch, approved, w.front_door_port, w.auth_token, "probed-live", g.learn_state.discovered, g.scrambler, g.redactor, mutating_route)?
                 }
             }
             match res {
