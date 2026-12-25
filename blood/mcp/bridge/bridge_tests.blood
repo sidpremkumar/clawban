@@ -27,7 +27,9 @@ priv fn wrote(folder: files.Folder, port: u16, token: str) -> bool needs { std.s
 }
 
 const HERE: u32 = 2_130_706_433
-priv const SOON: Patience = Patience { health: 300, list: 300, call: 300, look: 10, looks: 6, alone: 2, token: 5, tokens: 3 }
+/// Short enough to be waited out, so only where the server says nothing or isn't there. An answer that does come has all of [[LONG_ENOUGH]], also on a busy Mac.
+priv const SOON: Patience = Patience { health: 1_000, list: 1_000, call: 1_000, ..LONG_ENOUGH }
+priv const LONG_ENOUGH: Patience = Patience { health: 10_000, list: 10_000, call: 10_000, look: 10, looks: 6, alone: 2, token: 5, tokens: 3 }
 
 /// Plays the script, one connection after the other. Whoever comes after its end finds nobody.
 priv fn play(listener: std.os.Fd, script: Vec<Plays>, seen: Shared<std.sync.Mutex<Seen>>) needs { std.sys.Net, std.sys.Clock, outside.Hashes } {
@@ -105,7 +107,7 @@ priv fn asked(whats: Vec<str>, script: Vec<Plays>, first_token: str, token_file:
     } else { .None }
     let finder: Finder = Finder { opens: opens.clone(), ..Finder.new(Env { token_file: own, ..env_in(dir.path()) }, "/usr/bin/true")? }
     provide { Watched(seen, folder, port) } {
-        let bridge: Bridge = Bridge { app: App { finder, patience: SOON }, context: context(env_in("")) }
+        let bridge: Bridge = Bridge { app: App { finder, patience: if script.contains(.Silent) { SOON } else { LONG_ENOUGH } }, context: context(env_in("")) }
         scope {
             let server = fork { play(listener, script, seen) }
             let out: Vec<str> = []

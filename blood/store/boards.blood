@@ -138,7 +138,7 @@ priv fn unsaved(e: files.Failed) -> NotSaved { if e.why is .Gone { .Moved } else
 ///
 /// Something else may have changed the file since `open`: another Mac, when iCloud took it away and brought it back. If the backup doesn't
 /// get what is there now, or if that can't be read, it goes beside it. The save fails where nobody could look or keep that.
-priv fn Held.back_up(h: Held) needs { std.sys.Fs, std.sys.Random, files.Notes } fails { files.Failed } {
+priv fn Held.back_up(mut h: Held) needs { std.sys.Fs, std.sys.Random, files.Notes } fails { files.Failed } {
     let .Some(was) = h.folder.load_here(BOARDS, MOST)? else { return }
     let is_changed = h.opened != .Some(files.Notes.hash(was))
     let is_good = !is_changed || boards_in(was) is .Boards(_)
@@ -149,10 +149,10 @@ priv fn Held.back_up(h: Held) needs { std.sys.Fs, std.sys.Random, files.Notes } 
     } catch { std.sys.IoError { .. } => return }
     // Another one would take the place of one that only iCloud has, unseen.
     if !is_good || is_fresh || (h.folder.is_away(BACKUP) ?? true) {
-        if is_changed { h.keep_copy(if is_good { "workspace.changed-" } else { "workspace.unreadable-" }, was, base.Moment.at(modified))? }
+        if is_changed { h.theirs = .Some(h.keep_copy(if is_good { "workspace.changed-" } else { "workspace.unreadable-" }, was, base.Moment.at(modified))?) }
         return
     }
     // Boards of an older Clawban stay somebody else's in the backup. A start with either put in their place is a first one again.
     let saved = if h.folder.has_note(BOARDS, files.Notes.hash(was)) { try h.folder.save_noted(BACKUP, was, .Some(as_backup(was))) } else { try h.folder.save(BACKUP, was) }
-    if saved.is_err() && is_changed { h.keep_copy("workspace.changed-", was, base.Moment.at(modified))? }
+    if is_changed { h.theirs = .Some(if saved.is_ok() { BACKUP.clone() } else { h.keep_copy("workspace.changed-", was, base.Moment.at(modified))? }) }
 }

@@ -263,7 +263,7 @@ fn standing_in(seats: [data.SeatRow], seat: data.Seat) -> Standing {
 }
 
 /// `needs_user` says nothing without a status. Who waits and doesn't need the user watches something, such as its checks.
-fn standing(status: Option<data.AgentStatus>, needs_user: bool, starting: bool) -> Standing {
+priv fn standing(status: Option<data.AgentStatus>, needs_user: bool, starting: bool) -> Standing {
     if starting { return .Starting }
     let .Some(is) = status else { return .Unseen }
     match is {
@@ -449,9 +449,9 @@ pub fn Panel.measured<Msg>(mut s: Panel, w: ui.Scene<Msg>, now_ns: u64) -> bool 
     again
 }
 
-pub fn Panel.on(mut s: Panel, what: In, mut cmds: ui.Cmds<In>) {
+pub fn Panel.on(mut s: Panel, input: In, mut cmds: ui.Cmds<In>) {
     let .Some(k) = s.known else { return }
-    match what {
+    match input {
         .Tab { tab, focus } => {
             s.left.tab = tab
             s.under = .None

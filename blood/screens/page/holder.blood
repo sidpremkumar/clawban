@@ -50,7 +50,7 @@ pub fn Source.of_drawn(html: str, title: str) -> Source { Source { html: html.cl
     Settings
 }
 
-pub enum In {
+@derive(Copy) pub enum In {
     /// Tries the page again that couldn't be shown.
     Retry
     /// Has the page ask Grafana again.
@@ -172,7 +172,7 @@ pub fn Holder.heard(mut h: Holder, slot: u32, it: kit.WebEvent) -> bool {
         }
         .Failed { why } => if h.page.clone() is .Some(p) { h.page = .Some(OnShow { is: .Failed { why: why.clone() }, ..p }) }
         .Link { url } => h.outs.push(.Follow { url: url.clone() })
-        .Picked(part) => if h.page is .Some(_) && h.got is .Some(.Page(it)) && it.name != "" { h.outs.push(.Quote { text: kit.page_quote(it.name, part) }) }
+        .Picked(part) => if h.page is .Some(_) && h.got is .Some(.Page(own)) && own.name != "" { h.outs.push(.Quote { text: kit.page_quote(own.name, part) }) }
         .Said { text } => h.asked(text)
         // A page goes nowhere by itself.
         .Refused { .. } => ()

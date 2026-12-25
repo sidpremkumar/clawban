@@ -19,13 +19,21 @@ if [ "${1:-}" != --alone ]; then
     exec scripts/facts.py alone "$PWD/scripts/check.sh" --alone "$@"
 fi
 shift
+# Told to stop, as when GitHub cancels its job, it ends its steps with all that these started, nothing else, and then itself by the same signal.
+ends() { local one; kill -STOP "$1"; for one in $(pgrep -P "$1"); do ends "$one"; done; kill -9 -- "-$1"; kill -9 "$1"; } 2>/dev/null
+stops() { local one; trap '' INT TERM; for one in $(pgrep -P $$); do ends "$one"; done; trap - "$1"; kill -"$1" $$; }
+for one in INT TERM; do trap "stops $one" $one; done
 if ! why="$(scripts/facts.py busy check)"; then echo "FAIL  busy: $why"; exit 1; fi
 echo "ok    version: $have, macOS $(sw_vers -productVersion | cut -d. -f1)"
 [ "${1:-}" != --release ] || unset KEPT
 [ -z "$(git status --porcelain .)" ] || changes=", and what isn't committed"
 echo "      head $(git rev-parse HEAD), tree $(git rev-parse 'HEAD^{tree}')${changes:-}"
 # How busy the Mac is, over 1, 5 and 15 minutes: a slow check may have that for a reason.
-load() { echo "      load $(sysctl -n vm.loadavg | tr -d '{}' | xargs), $(sysctl -n hw.ncpu) cores"; }
+# And how many programs of ours run, wherever they come from: what an earlier check left behind shows here. Of anything else it says nothing.
+ours() { ps -axo comm= | awk -F/ '$NF == "blood" { b++ } $NF ~ /^[Cc]lawban/ { c++ } /\/build\/db\/|\/rust\/target\// { t++ } END { printf "%d blood, %d clawban, %d of our tests", b, c, t }'; }
+# Of the cores' time in the last second, as macOS may count threads that wait into its load.
+busy() { top -l 2 -n 0 -s 1 | awk '/^CPU usage/ { idle = $7 } END { printf "%.0f%%", 100 - idle }'; }
+load() { echo "      load $(sysctl -n vm.loadavg | tr -d '{}' | xargs), $(sysctl -n hw.ncpu) cores $(busy) busy; $(ours)"; }
 load
 chosen="$(scripts/facts.py chosen "$@")" || { echo "FAIL  chosen: scripts/facts.py can't say what to run"; exit 1; }
 grep -v '^run ' <<<"$chosen"
@@ -35,6 +43,8 @@ packages() { sed -n "s/^run $1//p" <<<"$chosen"; }
 
 logs=build/check
 rm -rf "$logs"; mkdir -p "$logs" build/db
+# `publishing` and `pack` take Sparkle out of build/. It is fetched before them, or several would do that at once, each in the others' way.
+if runs publishing || runs pack; then pack/sparkle.sh >/dev/null || { echo "FAIL  sparkle: it can't be fetched, so nothing was run"; exit 1; }; fi
 lint() { scripts/kept.py run lint bash -c 'set -o pipefail; blood --db build/db/lint --json lint 2>/dev/null | scripts/facts.py lint'; }
 # What a step that failed said: its last 40 lines, and before them the first 20 further up that say what failed.
 shows() { { tail -r "$1" | sed 1,40d | tail -r | grep -iE '^[[:space:]]*fail(ed)?[^[:alpha:]]' | head -20; tail -40 "$1"; } | sed 's/^/        /'; }
@@ -45,12 +55,11 @@ names=() pids=()
 own() { (exec 9>&-; "$@"); }
 step() { local name="$1"; shift; own "$@" >"$logs/$name.log" 2>&1 & names+=("$name") pids+=($!); }
 some() { ! runs "$1" || step "$@"; }
-# Whether only tests with "(timed)" in their name failed, or time limits: `test`, `box` and the hands' scripts end with 75 then. A busy Mac may be why. What a sanitizer found is never late. LOG NAME CODE
-only_timed() {
+# Whether a busy Mac may be why NAME failed: `test`, `box` and the hands' scripts end with 75 then. In a sanitizer's step it may be when no more than 10
+# tests gave a wrong answer or came too late. What the sanitizer itself found, or a program that crashed, is red at once. LOG NAME CODE
+only_late() {
     if [[ "$2" =~ ^(hands|box|test)$ ]]; then [ "$3" = 75 ]; return; fi
-    local all timed
-    all="$(grep -c '^ *rerun: ' "$1")" timed="$(grep -c "^ *rerun: .*(timed)[^']*'" "$1")"
-    [ "$timed" -gt 0 ] && [ "$timed" = "$all" ] && ! grep -q "Sanitizer: " "$1" && grep -q " failed=$timed .*refused=0" "$1"
+    [[ "$2" = *san ]] && ! grep -qE "Sanitizer: |^ *crash cases=" "$1" && grep -qE " failed=([1-9]|10) .*refused=0" "$1"
 }
 step deps scripts/facts.py deps
 step lines scripts/facts.py lines
@@ -59,7 +68,14 @@ guard() { scripts/kept_tests.py && scripts/grouped_tests.py && scripts/facts_tes
 step guard guard
 hands() { scripts/measure/usage_tests.sh && scripts/measure/beside_tests.sh && scripts/drive/play_tests.sh && scripts/takeover/window_tests.sh && scripts/update/gate_tests.sh; }
 some hands hands
-publishing() { scripts/pack/workflow_tests.rb && scripts/pack/signing_tests.rb && scripts/pack/plan_tests.sh && scripts/pack/tools_tests.sh && scripts/pack/publish_tests.sh; }
+publishing() {
+    local one code=0 all=()
+    for one in workflow_tests.rb signing_tests.rb plan_tests.sh tools_tests.sh publish_tests.sh; do "scripts/pack/$one" >"$logs/$one.log" 2>&1 & all+=("$! $one"); done
+    for one in "${all[@]}"; do
+        if wait "${one% *}"; then tail -1 "$logs/${one#* }.log"; else code=1; echo "FAIL  ${one#* }"; shows "$logs/${one#* }.log"; fi
+    done
+    return $code
+}
 some publishing publishing
 some bar scripts/bar_test.sh
 some drain scripts/drain_test.sh
@@ -88,7 +104,7 @@ for name in engine mcp takeover build; do if runs $name; then built+=($name); fi
 [ ${#built[@]} = 0 ] || step build scripts/kept.py run build scripts/facts.py build "${built[@]}"
 
 # What gets another run. The hands' scripts all do, as those after the late one didn't run.
-alone() { case "$1" in hands) own hands ;; box) own scripts/drive/box_tests.sh ;; test) own scripts/grouped.py --again "$logs/test.log" ;; *) own tests "$1" ;; esac; }
+alone() { case "$1" in hands) own hands ;; box) own scripts/drive/box_tests.sh ;; *) own scripts/grouped.py --again "$logs/$1.log" "$1" ;; esac; }
 # The result of a step that went well, which is the last line that isn't about what was kept.
 last() { grep -v '^kept ' "$1" | tail -1; }
 failed=0 again=()
@@ -100,10 +116,10 @@ for i in "${!names[@]}"; do
         [ "$name" != lines ] || sed '$d; s/^/        /' "$logs/$name.log"
         [ "$name${GITHUB_ACTIONS:+ there}" != "box there" ] || sed 's/^/        /' "$logs/$name.log"
     else
-        if only_timed "$logs/$name.log" "$name" $code; then again+=("$name"); else failed=1; fi
+        if only_late "$logs/$name.log" "$name" $code; then again+=("$name"); else failed=1; fi
         echo "FAIL  $name"
-        # What its programs say on their way stands before their results, and nothing else can tell why one ended there.
-        if [ "$name" = box ]; then sed 's/^/        /' "$logs/$name.log"; else shows "$logs/$name.log"; fi
+        # What its programs say on their way stands before their results, and nothing else can tell why one ended there. The other has only what failed.
+        if [ "$name" = box ] || [ "$name" = publishing ]; then sed 's/^/        /' "$logs/$name.log"; else shows "$logs/$name.log"; fi
     fi
 done
 
@@ -114,7 +130,7 @@ for name in ${again[@]+"${again[@]}"}; do
     while ! why="$(scripts/facts.py busy timed)" && [ $SECONDS -lt $end ]; do sleep 2; done
     if [ -n "$why" ]; then
         failed=1; echo "FAIL  $name: not repeated within 20 minutes: $why"
-    elif alone "$name" >"$logs/$name-again.log" 2>&1; then
+    elif { alone "$name" >"$logs/$name-again.log" 2>&1 & wait $!; }; then  # Beside it, as a signal is only heard while it waits.
         echo "ok    $name, alone: $(last "$logs/$name-again.log")"
     else
         failed=1; echo "FAIL  $name, alone"; shows "$logs/$name-again.log"

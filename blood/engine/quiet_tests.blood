@@ -54,7 +54,7 @@ test "in a quiet engine no command of anybody changes a file, sends a message or
                         set_underway(mut next, [Underway { what: .Card(FIRST), since: AT }])
                         set_noted(mut next, ["icons/old.png"])
                         let _ = Keeper.put(place.path(), .Icons, "old.png", b"old")?
-                        Keeper.save(place.path(), next)?
+                        let _ = Keeper.save(place.path(), next)?
                         std.sys.write_text(dir.join("data/outbox.json")?, r#"{"messages":[]}"#)?
                         was = std.json.encode<data.Workspace>(o.boards.value)
                         continue

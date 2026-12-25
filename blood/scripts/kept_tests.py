@@ -6,6 +6,7 @@ import io
 import json
 import os
 import pathlib
+import re
 import signal
 import subprocess
 import sys
@@ -101,6 +102,13 @@ class Kept(unittest.TestCase):
         self.take()
         self.assertEqual((self.there(), os.listdir(self.kept)), ("last", ["check"]))
 
+    def test_one_that_another_run_clears_away_while_it_is_kept_is_not_taken(self):
+        self.built("check")
+        real = kept.copy
+        with mock.patch.object(kept, "copy", lambda what, to: (real(what, to), (to / "HEAD").unlink())):
+            self.keep()
+        self.assertIn("check: from nothing, as what was kept isn't good", self.take())
+
     def test_all_of_it_has_a_limit_and_the_oldest_goes_first(self):
         self.assertLessEqual(kept.MOST, 10e9)
         for at, step in enumerate(("test-1", "check", "lint")):
@@ -175,7 +183,7 @@ class Kept(unittest.TestCase):
                 self.keep()
                 does = f"if [ -e build/db/check ]; then {with_one}; fi; echo from nothing; exit {code}"
                 done = subprocess.run([sys.executable, "-B", "-c", script, str(pathlib.Path(__file__).parent), does, "1" if "sleep" in with_one else "25"], cwd=self.top, env=env, capture_output=True, text=True, timeout=30)
-                self.assertEqual((done.returncode, done.stdout, "wasn't done after 1 s and was ended, so once more from nothing" in done.stderr), (*wants, "sleep" in with_one), done.stderr)
+                self.assertEqual((done.returncode, done.stdout, bool(re.search(r"wasn't done after 1 s, in which it computed for \d+ s, and was ended, so once more from nothing", done.stderr))), (*wants, "sleep" in with_one), done.stderr)
                 # Only a run from nothing that is good says that what was kept was not.
                 self.assertEqual((self.kept / "check").exists(), wants != (0, "from nothing\n"))
         self.assertEqual(subprocess.run(["pgrep", "-f", "^sleep 987654"], capture_output=True, text=True).stdout, "")
@@ -189,8 +197,11 @@ class Kept(unittest.TestCase):
                 began = time.monotonic()
                 self.says(kept.run, "test-1", "/bin/bash", "-c", f"cd {self.top}; (sleep 40 2>&1 & echo $! >>left); {late} echo one; echo two")
                 self.assertEqual((self.gave, said.getvalue(), time.monotonic() - began < 20), (0, "one\ntwo\n", True))
-        for one in (self.top / "left").read_text().split():
-            os.kill(int(one), signal.SIGKILL)  # It fails when that is gone.
+        # But what a step left that was ended for its time has gone with it, also without a parent.
+        ended, *left = map(int, (self.top / "left").read_text().split())
+        self.assertNotIn(subprocess.run(["ps", "-o", "stat=", "-p", str(ended)], capture_output=True, text=True).stdout[:1], list("RSIUT"))
+        for one in left:
+            os.kill(one, signal.SIGKILL)  # It fails when that is gone.
 
     def test_whatever_is_wrong_with_the_folder_the_command_runs_and_nothing_turns_red(self):
         (self.top / "file").write_text("")

@@ -54,6 +54,12 @@ NOT_FOR_A_RELEASE = ("test", "asan", "ubsan", "hands", "bar", "drain", "frame", 
 # The steps that run scripts/STEP/check.sh as `pack` does, and the programs that each of them starts, as PACKAGE:FILE.
 ENGINE = ("engine.rounds:engine-rounds", "engine.trial:engine-trial")
 PROGRAMS = {"build": ("mac:mac",), "engine": ENGINE, "mcp": (*ENGINE, "mcp.server:clawban-mcp-server", "mcp.bridge:clawban-mcp"), "takeover": ("takeover.trial:takeover-trial",)}
+# What `blood lint` finds in ours and stays as it is: the full name and the rule, and why. An entry that fits no finding is an error.
+ACCEPTED = {
+    ("screens.sent.Sent.fails", "swappable_str_params"): "a key, a reason and two more that most calls leave out: a struct for them would only add lines",
+    ("screens.theme.chosen", "bool_param_flag"): "the app has one call, with named values, and the second bool may be left out",
+    ("screens.tour.facts", "bool_param_flag"): "the app has one call, with named values",
+}
 # The most lines of product in all, without the proofs, whatever the steps may take (PLAN.md).
 MOST = 102_500
 CODE = {".blood", ".c", ".h", ".m", ".metal", ".py", ".rs", ".sh", ".swift"}
@@ -581,9 +587,12 @@ def lint():
     found = json.load(sys.stdin).get("findings")
     if found is None:
         return ["blood lint gave no findings; see check"]
-    table = allowed()
-    ours = [f for f in found if f["def_name"].split(".")[0] in table]
-    return [f"{f['def_name']}: {f['rule']}: {f['message']}" for f in ours or found if f in ours or f["severity"] == "warning"]
+    table, gone = allowed(), set(ACCEPTED) - {(f["def_name"], f["rule"]) for f in found}
+    found = [f for f in found if (f["def_name"], f["rule"]) not in ACCEPTED]
+    # A package's own name can have dots in it, and so can a test's.
+    ours = [f for f in found if any(f["def_name"].startswith(f"{name}.") for name in table)]
+    return [f"{f['def_name']}: {f['rule']}: {f['message']}" for f in ours or found if f in ours or f["severity"] == "warning"] + [
+        f"{name}: {rule}: lint doesn't find that any more, so take it out of ACCEPTED in facts.py" for name, rule in sorted(gone)]
 
 
 if __name__ == "__main__":

@@ -20,8 +20,7 @@ Copies of the two earlier apps update into this one too: ["Copies of the earlier
   stable feed doesn't see it. The rolling prerelease `beta-feed` holds a copy of the newest build's feed; don't delete
   it. The notes are written by `blood/pack/notes.sh`.
 - **Promoting** turns the newest beta's prerelease into the latest release. Nothing is rebuilt: stable
-  copies get the same zip beta copies already have, and the notes are rewritten to cover every commit since the previous
-  release. `appcast.xml` is signed as a whole, so with its new notes it is signed once more: **releasing needs the update key too**.
+  copies get the same zip beta copies already have, and the notes are [a short text by hand](#the-text-of-a-release). `appcast.xml` is signed as a whole, so with its new notes it is signed once more: **releasing needs the update key too**.
 - Turning beta off keeps the current build until a release passes it. No copy ever goes back to an older build.
 
 ## Releasing to everyone
@@ -36,6 +35,24 @@ If the labelled PR changed the app, its own build is published first and then re
 the newest existing beta is released. Check with `./scripts/ci-promote-plan.sh -v`.
 So a docs-only PR labelled `release` is the way to just bump stable to the newest beta without building anything.
 
+### The text of a release
+
+What a release says of itself, in the update window and on GitHub, is written by hand in `blood/pack/release.txt`. Betas need none: theirs list their commits.
+
+```
+After v0.1.4734
+- A line for each thing that is new, in words for whoever uses the app.
+- Another one.
+```
+
+- The first line names the release that is the latest one now: `gh release view --repo sidpremkumar/clawban --json tagName --jq .tagName`. The number of the new
+  one isn't known before the merge. Each line below it begins with `- `.
+- **When**: once it is decided that a release comes, in the PR that gets the label `release`, or in one merged before it. The file can stay after the
+  release. It then names an older one, so it can't be used again, and the next text takes its place.
+- Without a text, or with one for another release, `promote.sh` says so and stops before it changes anything. A beta that the same run built is out by
+  then, and stays a beta. The label waits: merge a PR with the text, and that run releases.
+- The text alone builds no beta and no iPhone app.
+
 ## What happens on a push to main
 
 Everything runs on the self-hosted runner `clawban-build-mac` on Sid's Mac. Nothing uses GitHub-hosted runners.
@@ -43,7 +60,7 @@ Everything runs on the self-hosted runner `clawban-build-mac` on Sid's Mac. Noth
 Before the merge, `.github/workflows/ci.yml` runs as much of `blood/scripts/check.sh` on the PR as its change needs, and nothing when it changes
 neither `blood/` nor what its tests read beside it. Blood comes from
 `blood/pack/toolchain.sh`, into a folder that the run removes at its end, with all that was built. Before that it looks whether the disk has room.
-Blood's databases are kept from one green run to the next, 8 GB at most, so that a PR computes only what it changes (`blood/scripts/kept.py`). They go first when room is short.
+Blood's databases are kept from one green run to the next, 8 GB at most, so that a PR computes only what it changes (`blood/scripts/kept.py`). They go first when room is short, also before a beta.
 A PR with the label `release` is checked from nothing, also when it gets the label later, and nothing that runs on `main` reads them. The job has a token that can only read.
 Tests that aren't run on macOS 27 are in `blood/scripts/not-on-27.txt`, and every run names them.
 PRs from forks get no CI: the repo is public, and their code would run on Sid's Mac.
@@ -63,7 +80,7 @@ On the push, `.github/workflows/rune-release.yml`:
      and checks it again, creates the prerelease `v0.1.<commit count>` and copies the feed to `beta-feed`, last of all. The body of the prerelease says
      `App: blood`.
    - **Release to everyone**: `blood/pack/promote.sh` promotes the newest beta (see above). It releases only a build that says `App: blood`.
-     The first release after one of the older app has the text of `blood/pack/first-release.txt` as its notes, and all later ones list their commits.
+     Its notes come from `blood/pack/release.txt` ([The text of a release](#the-text-of-a-release)).
 
 The run summary shows both plans and the links.
 
@@ -123,11 +140,17 @@ A copy never goes to an older build, neither by itself nor because a feed offers
 
 - **The one before this**, in Rust, reads two signed files, `beta.json` on the beta feed and `stable.json` on the latest release. Nobody makes new ones: the
   `beta.json` that is there stays, and `promote.sh` attaches the newest `stable.json` that any build has to each release, unchanged, and releases nothing
-  when there is none. Such a copy gets the build that its file names, however late it comes, and takes everything after that from `appcast.xml`. So
-  **never delete the releases that these two files name, or their zips**. No script of ours deletes a release. `blood/scripts/pack/older_copies.sh` only
+  when there is none. Such a copy gets the build that its file names, however late it comes, and takes everything after that from `appcast.xml`. That build
+  is `v0.1.4734`, and **the two files never name another one**. No script of ours deletes a release. `blood/scripts/pack/older_copies.sh` only
   downloads, says which releases they are, and looks whether both files still lead to a build of this app as those copies check it.
 - **The first one**, in Swift (last release `v0.1.509`), reads `appcast.xml` at the same two places as this app, and updates into it through Sparkle.
   Keep `SUPublicEDKey` in the bundle for as long as such a copy may still be opened: Sparkle refuses an update that drops the key.
+  This app can't read its boards. It leaves them as they are and tells the user to open `v0.1.515` once, which takes them over.
+
+**Never delete these two releases, or their zips:**
+
+- `v0.1.515`: the only way over for the boards of the app in Swift.
+- `v0.1.4734`: `beta.json` and `stable.json` name it, so without it no copy of the app in Rust gets any further.
 
 The scripts read five values from `project.yml`: the update key's public half and the two feeds (the setting group `sparkle`, which no target uses), the
 team and the identity. Keep all five.

@@ -24,7 +24,7 @@ REPO=${CLAWBAN_RELEASES_REPO:-sidpremkumar/clawban}
 # release it. Another Blood (blood/pack/toolchain.sh) counts. Extended regexes, matched per file.
 APP='^blood/'
 NOT_APP='^blood/(docs|proofs|spikes|scripts|ios)/|/samples/|_tests\.blood$'
-NOT_APP+='|^blood/(.*/)?(README|AGENTS|PLAN)\.md$|^blood/(.*/)?\.gitignore$|^blood/pack/(check\.(py|sh)|(publish|promote|feed|certificate|notes|appcast|ed25519)\.sh|ed25519\.swift|first-(beta|release)\.txt)$'
+NOT_APP+='|^blood/(.*/)?(README|AGENTS|PLAN)\.md$|^blood/(.*/)?\.gitignore$|^blood/pack/(check\.(py|sh)|(publish|promote|feed|certificate|notes|appcast|ed25519)\.sh|ed25519\.swift|(first-beta|release)\.txt)$'
 
 say() { if [ "$VERBOSE" = "-v" ]; then printf '%s\n' "$@" >&2; fi; }
 

@@ -64,7 +64,7 @@ test "a list of tokens that can't be read stops the start with a sentence, and s
 
 /// Its folder takes settings, or doesn't.
 layer Saves(is_full: bool): engine.Keeper {
-    fn save(home: str, boards: json.Kept<data.Workspace>) fails { data.Refused } {}
+    fn save(home: str, boards: json.Kept<data.Workspace>) -> Option<str> fails { data.Refused } { .None }
     fn save_settings(home: str, settings: json.Kept<data.Settings>, at: base.Moment) fails { data.Refused } { if is_full { fail data.Refused { why: "The disk is full." } } }
     fn folder(home: str, which: engine.Which) -> files.Folder fails { data.Refused } { fail data.Refused { why: "None here." } }
     fn put(home: str, which: engine.Which, name: str, bytes: [u8]) -> bool fails { data.Refused } { fail data.Refused { why: "Gone." } }

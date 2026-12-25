@@ -33,7 +33,7 @@ pub fn Held.prefs<T: std.Json>(h: Held, stem: str, now: base.Moment, keeps_copy:
     let text = text ?? "[]"
     let file: Option<json.Kept<T>> = try { .Some(std.json.decode<json.Kept<T>>(text)?) } catch { std.json.Bad { .. } => .None }
     if move file is .Some(file) { return Prefs<T> { file, name } }
-    if keeps_copy { h.keep_copy("$stem.unreadable-", bytes, now) catch { e => fail .Disk(e) } }
+    if keeps_copy { let _ = h.keep_copy("$stem.unreadable-", bytes, now) catch { e => fail .Disk(e) } }
     let left = std.json.decode<json.Kept<T>>(readable<T>(text, "", "")) catch {
         // `T` doesn't read `{}`, a mistake of ours.
         std.json.Bad { .. } => fail .Disk(files.Failed { doing: .Load, name, why: .Other { code: 0 } })
@@ -84,20 +84,21 @@ pub fn Held.save_prefs<T: std.Json + std.Clone>(h: Held, prefs: Prefs<T>) needs 
 }
 
 /// Copies `bytes` to `<stem><time>.json`, once however often the app is opened on the same broken file. A copy that only iCloud has counts
-/// as another one, and stays.
-fn Held.keep_copy(h: Held, stem: str, bytes: Vec<u8>, now: base.Moment) needs { std.sys.Fs, std.sys.Random, files.Notes } fails { files.Failed } {
+/// as another one, and stays. Gives the name of the one that has them.
+fn Held.keep_copy(h: Held, stem: str, bytes: Vec<u8>, now: base.Moment) -> str needs { std.sys.Fs, std.sys.Random, files.Notes } fails { files.Failed } {
     let first = "$stem${now.text().replace("-", "").replace(":", "").replace(".", "")}"
     let name = "$first.json"
     let n: u64 = 2
     while try { h.folder.load_here(name, MOST)?.map({ move had => had == bytes }) } catch { e => if e.why is .Away { .Some(false) } else { fail e } } is .Some(is_same) {
-        if is_same { return }
+        if is_same { return name }
         name = "$first-$n.json"
         n += 1
     }
     for entry in std.sys.Fs.list(h.place.path()) ?? [] {
         if !entry.name.starts_with(stem) || !(entry.kind is .File) { continue }
         let had = h.folder.load_here(entry.name, MOST) catch { e => if e.why is .Away { continue } else { fail e } }
-        if had is .Some(there) && there == bytes { return }
+        if had is .Some(there) && there == bytes { return entry.name.clone() }
     }
     h.folder.save(name, bytes)?
+    name
 }

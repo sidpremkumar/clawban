@@ -22,7 +22,7 @@ namespace screens.board
 }
 
 /// Where the user wants to go that isn't on this screen.
-@derive(Eq) pub enum Goes {
+@derive(Copy, Eq) pub enum Goes {
     Card(base.Id<base.of.Card>)
     /// The card is to be named in the message the user writes.
     Mention(base.Id<base.of.Card>)
@@ -100,7 +100,7 @@ pub struct Screen {
 /// `custom` is the user's own colour, also before the page has it.
 struct Painting { column: str, custom: Option<str>, picker: kit.ColourPicker }
 
-struct Starting { n: u64, card: base.Id<base.of.Card>, is_over: bool = false }
+@derive(Copy) struct Starting { n: u64, card: base.Id<base.of.Card>, is_over: bool = false }
 
 /// A card that the engine makes just now.
 struct Adding { n: u64, new: NewCard }
@@ -224,7 +224,7 @@ priv fn Screen.is_syncing(s: Screen) -> bool { s.on_show() is .Some(on) && s.syn
 
 /// That column if it is on show, else the one where new work goes, else the first on show. Without any it is empty.
 priv fn Screen.on_board(s: Screen, page: data.BoardPage, column: str) -> str {
-    let new = if column_for(page.board) is .Some(c) { c.id.text() } else { "" }
+    let new = if page.board.usual_column() is .Some(c) { c.id.text() } else { "" }
     for id in [column.clone(), new] { if s.board.cols.view_of().any({ c => c.id == id }) { return id.clone() } }
     if s.board.cols.is_empty() { "" } else { s.board.cols[0].id.clone() }
 }
@@ -331,8 +331,8 @@ priv fn Screen.all_missions(mut s: Screen) {
     s.outs.push(.Go(.AllMissions))
 }
 
-pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
-    match move what {
+pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
+    match move input {
         .Board(it) => kit.give(move it, mut cmds, { move what => In.Board(move what) }) { move it, mut asked => s.board.on(it, mut asked) }
         .Next(it) => kit.give(move it, mut cmds, { move what => In.Next(move what) }) { move it, mut asked => s.next.on(it, mut asked) }
         .List(it) => kit.give(move it, mut cmds, { move what => In.List(move what) }) { move it, mut asked => s.list.on(it, mut asked) }

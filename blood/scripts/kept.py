@@ -150,17 +150,20 @@ def take(kept, to, now):
 
 
 def end(pid):
-    """Ends a process and all that it started, from the last one on."""
+    """Ends a process and all that it started, from the last one on, and the group that is its own, if it has one: there is what lost its parent."""
+    with contextlib.suppress(ProcessLookupError):
+        os.kill(pid, signal.SIGSTOP)  # So that it starts nothing more meanwhile.
     for one in subprocess.run(["pgrep", "-P", str(pid)], capture_output=True, text=True).stdout.split():
         end(int(one))
-    with contextlib.suppress(ProcessLookupError):
-        os.kill(pid, signal.SIGKILL)
+    for ends in os.killpg, os.kill:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            ends(pid, signal.SIGKILL)
 
 
 def told(step, command, limit=None):
     """The exit code of `command`, or None when it was ended for its time, and all it said: in a file, as what it leaves behind may hold a pipe for long."""
     with tempfile.NamedTemporaryFile() as out:
-        done = subprocess.Popen(command, stdout=out, stderr=None if step.startswith("test-") else subprocess.STDOUT)
+        done = subprocess.Popen(command, stdout=out, stderr=None if step.startswith("test-") else subprocess.STDOUT, start_new_session=True)
         try:
             code = done.wait(limit)
         except subprocess.TimeoutExpired:
@@ -183,7 +186,7 @@ def run(step, *command):
             gone(to)
     (code, said), why = told(step, command, LONGEST[step] if has else None), ""
     if has and code is None:
-        why = f"it wasn't done after {LONGEST[step]} s and was ended"
+        why = f"it wasn't done after {LONGEST[step]} s, in which it computed for {sum(os.times()[2:4]):.0f} s, and was ended"
     elif has and code and not re.search(r'"failed":[1-9]|\bfailed=[1-9]', said):
         why = f"it ended with {code}"
     if why:
@@ -216,7 +219,8 @@ def keep(kept, build, now, most=None):
         new = kept / f"{step}.new"
         new.mkdir()
         copy(build / step, new / "db")
-        found = files(new / "db")
+        # Of what was built, as another run may clear away the copy meanwhile: then it isn't good, and says so when it is taken.
+        found = files(build / step)
         (new / "made.json").write_text(json.dumps({"fits": now, "size": sum(size for size, _ in found.values()), "files": found}))
         if (kept / step).exists():
             swap(new, kept / step)

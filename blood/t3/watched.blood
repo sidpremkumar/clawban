@@ -2,6 +2,13 @@
 /// A thread that can't be read is `.None` and hides no other.
 namespace t3
 
+/// Each thread with how many messages others and the user sent it, and the id and the time of the newest. T3 can put one before those that are
+/// there, which the number shows, and writes a new time at each change of one. Finding this reads no message.
+const NEWEST: str = "SELECT t.thread_id, (SELECT COUNT(*) FROM orchestration_v2_projection_turn_items u WHERE u.thread_id = t.thread_id AND u.type = 'user_message') || ' ' || COALESCE(i.turn_item_id || ' ' || i.updated_at, '')
+FROM orchestration_v2_projection_threads t LEFT JOIN orchestration_v2_projection_turn_items i
+  ON i.turn_item_id = (SELECT n.turn_item_id FROM orchestration_v2_projection_turn_items n WHERE n.thread_id = t.thread_id AND n.type = 'user_message' ORDER BY n.ordinal DESC LIMIT 1)
+WHERE t.thread_id IN (SELECT value FROM json_each(?1)) AND t.deleted_at IS NULL"
+
 /// Each thread with the message the user typed last, if there is one, looked for from the end. One without words, such as only a picture,
 /// counts too. The last column, where there is none: whether one doesn't say who wrote it. That goes through all of them, so only then.
 const TYPED: str = "SELECT t.thread_id, i.turn_item_id, json_extract(i.payload_json, '$.text'),
@@ -12,8 +19,10 @@ FROM orchestration_v2_projection_threads t LEFT JOIN orchestration_v2_projection
     WHERE n.thread_id = t.thread_id AND n.type = 'user_message' AND json_extract(n.payload_json, '$.createdBy') = 'user' ORDER BY n.ordinal DESC LIMIT 1)
 WHERE t.thread_id IN (SELECT value FROM json_each(?1)) AND t.deleted_at IS NULL"
 
-/// Each thread with its latest run, if it has one, and whether any of its runs goes on.
-const LATEST_RUN: str = "SELECT t.thread_id, r.status, coalesce(r.completed_at, (SELECT MAX(completed_at) FROM orchestration_v2_projection_runs WHERE thread_id = t.thread_id)),
+/// Each thread with its latest run, if it has one, and whether any of its runs goes on. When something ended last goes through all of
+/// them, so not while the latest is open.
+const LATEST_RUN: str = "SELECT t.thread_id, r.status, CASE WHEN r.status IN ('preparing', 'queued', 'starting', 'running', 'waiting') THEN NULL
+         ELSE coalesce(r.completed_at, (SELECT MAX(completed_at) FROM orchestration_v2_projection_runs WHERE thread_id = t.thread_id)) END,
        EXISTS (SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id = t.thread_id AND status IN ('preparing', 'queued', 'starting', 'running', 'waiting'))
 FROM orchestration_v2_projection_threads t LEFT JOIN orchestration_v2_projection_runs r
   ON r.thread_id = t.thread_id AND r.ordinal = (SELECT MAX(ordinal) FROM orchestration_v2_projection_runs WHERE thread_id = t.thread_id)
@@ -51,12 +60,24 @@ struct Measured {
     items: Map<str, (i64, u64)> = Map.new()
 }
 
+/// What `said` found last in a thread, when `NEWEST` gave `mark`. `at` is the question of the database that asked for it last.
+struct Typing { mark: str, told: Option<data.Typed>, at: u64 }
+
+/// What nobody asked for during so many questions is forgotten. Not at once: often only some threads are asked for.
+const FORGOTTEN: u64 = 1_000
+
 /// What the user typed last in each thread, not what Clawban, a coordinator or another thread sent. `.None` for a thread T3 hasn't got
 /// any more, and where nobody can tell who wrote. The text is empty when the message has no words; `Nothing` is only without any message.
 pub fn Db.said(mut db: Db, threads: Vec<base.TextId<base.of.Thread>>, mask: |str| -> str) -> Vec<Option<data.Typed>> needs { Sqlite } fails { outside.Failed } {
     db.begin()
+    let (marks, due): (Map<str, str>, Vec<str>) = (Map.new(), [])
+    for row in db.rows(NEWEST, [ids_of(threads)]) catch { why => return none_of(threads, why)? } {
+        let (id, mark) = (row.text(0) ?? "", "${db.mark} ${row.text(1) ?? ""}")
+        if !(db.typed.lookup(id) is .Some(known) && known.mark == mark) { due.push(id.clone()) }
+        marks.insert(id, mark)
+    }
     let found: Map<str, data.Typed> = Map.new()
-    for row in db.rows(TYPED, [ids_of(threads)]) catch { why => return none_of(threads, why)? } {
+    for row in if due.is_empty() { [] } else { db.rows(TYPED, [std.json.encode<Vec<str>>(due)]) catch { why => return none_of(threads, why)? } } {
         let text: str = row.text(2) ?? ""
         if row.text(1) is .Some(id) {
             let is_answer = id.starts_with(ANSWER) || id.starts_with(FEEDBACK)
@@ -64,7 +85,16 @@ pub fn Db.said(mut db: Db, threads: Vec<base.TextId<base.of.Thread>>, mask: |str
         }
             else if !row.flag(3) { found.insert(row.text(0) ?? "", data.Typed.Nothing) }
     }
-    [found.lookup(t.text) for t in threads]
+    for id in due { db.typed.insert(id.clone(), Typing { mark: marks.lookup(id) ?? "", told: found.lookup(id), at: 0 }) }
+    let now = db.asked
+    for id in marks.keys_view() { let _ = db.typed.modify(id, { mut one => one.at = now }) }
+    db.typed.retain { _, one => one.at + FORGOTTEN > now }
+    // Masked once more, for a secret that is known only since.
+    [if marks.contains(t.text) && db.typed.lookup(t.text) is .Some(one) { again(one.told, mask) } else { .None } for t in threads]
+}
+
+priv fn again(told: Option<data.Typed>, mask: |str| -> str) -> Option<data.Typed> {
+    if told is .Some(.Last { said }) { .Some(data.Typed.Last { said: data.Said { text: mask(said.text), ..said.clone() } }) } else { told.clone() }
 }
 
 /// How each thread's latest run stands. `.None` for a thread T3 hasn't got any more, and for a status this version doesn't know.

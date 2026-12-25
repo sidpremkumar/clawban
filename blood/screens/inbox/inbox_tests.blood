@@ -22,8 +22,8 @@ fn id<K>(n: u64) -> base.Id<K> { base.Id { uuid: std.Uuid { hi: 0x4000, lo: 0x80
 fn ago(hours: i64) -> base.Moment { base.Moment { ms: NOW - hours * HOUR } }
 
 fn item(n: u64, hours: i64, summary: str, kind: data.InboxKind = .Decision, options: Vec<str> = [], detail: str = "") -> data.InboxRow {
-    let options = options.map({ label => json.keep(data.InboxOption { label: label.clone(), detail: if label == "Slate" { .Some("Lasts longer") } else { .None } }) })
-    data.InboxRow { board: id(1), needs_user: kind != .Fyi, item: data.InboxItem { created_at: ago(hours), detail: detail.clone(), id: base.TextId { text: "ib-$n" }, kind, options, pick: .Some(1), summary: summary.clone() } }
+    let picks = options.map({ label => json.keep(data.InboxOption { label: label.clone(), detail: if label == "Slate" { .Some("Lasts longer") } else { .None } }) })
+    data.InboxRow { board: id(1), needs_user: kind != .Fyi, item: data.InboxItem { created_at: ago(hours), detail: detail.clone(), id: base.TextId { text: "ib-$n" }, kind, options: picks, pick: .Some(1), summary: summary.clone() } }
 }
 fn settled(n: u64, how: str) -> data.InboxRow {
     let row = item(100 + n, 90, "Settled $n")
