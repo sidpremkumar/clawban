@@ -179,9 +179,9 @@ class Chosen(unittest.TestCase):
             (["scripts/ios/files_tests.c"], self.ALWAYS | {"phone"}, [], None),
             (["scripts/engine/check.sh"], self.ALWAYS | native | {"engine", "mcp"}, ["engine.rounds"], ["engine.rounds"]),
             (["scripts/mcp/check.sh"], self.ALWAYS | {"mcp"}, [], None),
-            (["pack/check.sh"], self.ALWAYS | {"pack", "publishing"}, [], None),
+            *(([one], self.ALWAYS | {"pack", "publishing"}, [], None) for one in ("pack/check.sh", "scripts/pack/signtrial/trial.sh")),
             (["scripts/facts.py"], self.ALWAYS | {"hands", "publishing"}, [], None),
-            *(([one], self.ALWAYS | {"publishing"}, [], None) for one in ("scripts/check.sh", "scripts/kept.py", "proofs/signtrial/trial.sh")),
+            *(([one], self.ALWAYS | {"publishing"}, [], None) for one in ("scripts/check.sh", "scripts/kept.py")),
             (["../.github/workflows/ci.yml"], {"publishing"}, [], None),
             (["../scripts/ci-release-plan.sh"], {"publishing"}, [], None),
             (["b/sample.sql"], self.ALWAYS | {"build", "mcp"}, [], ["b", "mac", "mcp.server"]),
@@ -309,7 +309,7 @@ class Phone(unittest.TestCase):
         beside = ["blood/pack/toolchain.sh", "blood/package.lock", "blood/shell/native/ahead.h", "blood/workspace.blood"]
         text = (top / ".github/workflows/ios.yml").read_text()
         paths = re.findall(r"(?m)^      - '(.*)'$", re.search(r"(?m)^  pull_request:\n    paths:\n((?:      .*\n)+)", text)[1])
-        workflow = [".github/workflows/ios.yml", "scripts/ci-ios-plan.sh", "scripts/testflight.sh"]
+        workflow = [".github/workflows/ios.yml", "scripts/app-store.sh", "scripts/ci-ios-plan.sh", "scripts/testflight.sh"]
         # A pull request archives it for the iPhone's own things only. Below, each of them is in the plan's list for main, with all packages.
         self.assertEqual(sorted(paths[:-1]), sorted([*beside, *workflow, f"{folders['ios']}**"]))
         # GitHub goes by the last one that fits, so this has to come after what it takes from.
@@ -338,7 +338,7 @@ class Phone(unittest.TestCase):
             others = [f"{folders[name]}x.blood" for name in have if name not in ours]
             self.assertGreater(len(others), 10)
             self.assertEqual(plan(*others, "blood/ios/x_tests.blood", "blood/ios/app/PhoneTests.swift", "blood/docs/a.md", "blood/pack/switch", "project.yml", "docs/ios.md",
-                                  "rust/apps/ios/src/lib.rs", "scripts/testflight.sh", ".github/workflows/ios.yml"), "none")
+                                  "scripts/app-store.sh", "scripts/testflight.sh", ".github/workflows/ios.yml"), "none")
             self.assertEqual(plan("blood/ios/x.blood", message="a [skip testflight]"), "none")
 
 
