@@ -455,12 +455,11 @@ class Again(unittest.TestCase):
         part = script[script.index("# Whether only tests with"):script.index("step deps ")] + script[script.index("# What gets another run"):script.index("# These start real programs")]
         with tempfile.TemporaryDirectory() as folder:
             at = pathlib.Path(folder)
-            (at / "scripts/update").mkdir(parents=True)
-            for name, does in (("facts.py", 'n=$(($(cat turns 2>/dev/null || echo 0) + 1)); echo $n >turns; [ $n -ge ' + str(free) + ' ] || { echo "the Rust check is running"; exit 1; }'),
-                               ("update/gate_tests.sh", f"echo gate, after $(cat turns) looks; exit {alone}")):
-                (at / "scripts" / name).write_text(f"#!/bin/bash\n{does}\n")
-                (at / "scripts" / name).chmod(0o755)
-            begins = f"logs=. names=() pids=() beside={beside}\nshows() {{ cat \"$1\"; }}\nsleep() {{ :; }}\nown() {{ (\"$@\"); }}\ntests() {{ echo tests $1, after $(cat turns) looks; return {alone}; }}\n"
+            (at / "scripts").mkdir()
+            stub = at / "scripts/facts.py"
+            stub.write_text(f'#!/bin/bash\nn=$(($(cat turns 2>/dev/null || echo 0) + 1)); echo $n >turns; [ $n -ge {free} ] || {{ echo "the Rust check is running"; exit 1; }}\n')
+            stub.chmod(0o755)
+            begins = f"logs=. names=() pids=() beside={beside}\nshows() {{ cat \"$1\"; }}\nsleep() {{ :; }}\nown() {{ (\"$@\"); }}\nhands() {{ echo hands, after $(cat turns) looks; return {alone}; }}\ntests() {{ echo tests $1, after $(cat turns) looks; return {alone}; }}\n"
             for name, code, lines in steps:
                 (at / f"{name}.log").write_text("\n".join(lines) + "\n")
                 begins += f"(exit {code}) & names+=({name}) pids+=($!)\n"
@@ -470,7 +469,7 @@ class Again(unittest.TestCase):
 
     def test_what_was_only_late_runs_again_once_the_mac_is_free_and_that_counts(self):
         late = ("test", 1, [self.TIMED, "listed=0 failed=1 skipped=0 refused=0"])
-        for step, says in ((late, "ok    test, alone: tests test, after 3 looks"), (("hands", 75, ["FAIL  that took longer than 5 s"]), "ok    hands, alone: gate, after 3 looks")):
+        for step, says in ((late, "ok    test, alone: tests test, after 3 looks"), (("hands", 75, ["FAIL  that took longer than 5 s"]), "ok    hands, alone: hands, after 3 looks")):
             with self.subTest(step=step[0]):
                 self.assertEqual(self.results(step), (0, [says]))
                 code, said = self.results(step, alone=1)
