@@ -1,6 +1,6 @@
 #!/bin/bash
 # Releases the newest beta to everybody: its prerelease becomes the latest release, which is where the feed of the release track is read.
-# Usage: promote.sh. Only the workflow starts it, and only with "on" in blood/pack/switch. There is no dry run of it, for it needs the release key.
+# Usage: promote.sh. Only the workflow starts it. There is no dry run of it, for it needs the release key.
 #
 # Nothing is built. The notes in the feed get every commit since the last release, and because appcast.xml is signed as a whole, it is signed
 # again after that, with the key on the build Mac. All else in it has to be as it was. Anything wrong ends it before the first upload, and then the build

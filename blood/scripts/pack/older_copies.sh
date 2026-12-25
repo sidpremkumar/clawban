@@ -1,5 +1,5 @@
 #!/bin/bash
-# Do the signed files that copies of the app in rust/ read lead them to a build of this app, as those copies check it? Nobody makes new ones, so it has to be
+# Do the signed files that copies of the older app read lead them to a build of this app, as those copies check it? Nobody makes new ones, so it has to be
 # so before publish.sh stops making them, and for good. It only downloads. Usage: older_copies.sh [TAG]
 #   beta.json of the release beta-feed, and stable.json of the release TAG, without it the latest one, which is where copies look
 # For each: the channel, for all copies at once, a build whose page says "App: blood", the zip at that build's address with the size and SHA-256 it says,
@@ -10,9 +10,9 @@ cd "$(dirname "$0")/../../.."
 repo="${CLAWBAN_RELEASES_REPO:-sidpremkumar/clawban}"
 work="$(mktemp -d "${TMPDIR:-/tmp}/clawban-older.XXXXXX")" && [ -n "$work" ] || exit 1
 trap 'rm -rf "$work"' EXIT
-# What the app in rust/ was built with, and what this one is.
+# What the older app was built with, and what this one is.
 key="$(sed -n 's/^ *SUPublicEDKey: *//p' project.yml)"
-[ -n "$key" ] && { [ ! -e scripts/rune/manifest-key.pub ] || [ "$(grep -v '^#' scripts/rune/manifest-key.pub)" = "$key" ]; } || die "scripts/rune/manifest-key.pub and project.yml name different keys"
+[ -n "$key" ] || die "project.yml names no key for updates"
 latest="${1:-$(gh release view --repo "$repo" --json tagName --jq .tagName)}" && [ -n "$latest" ] || die "GitHub doesn't say which release is the latest"
 gh release download beta-feed --repo "$repo" --pattern beta.json --dir "$work" || die "beta-feed has no beta.json"
 gh release download "$latest" --repo "$repo" --pattern stable.json --dir "$work" || die "$latest has no stable.json"

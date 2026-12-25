@@ -17,9 +17,8 @@ the_release_key() {
     [ "$public" = "$(project SUPublicEDKey)" ] || die "that isn't the key of project.yml's SUPublicEDKey"
     echo "Updates are signed with the release key"
 }
-# Only the switch, and only a commit of main.
+# Only a commit of main.
 only_from_main() {
-    [ "$(cat blood/pack/switch 2>/dev/null)" = on ] || die "blood/pack/switch isn't on"
     gh auth status >/dev/null 2>&1 || die "gh isn't logged in"
     [ -z "$(git status --porcelain --untracked-files=no)" ] || die "there are changes that aren't committed"
     git fetch --quiet origin main || die "origin can't be reached"

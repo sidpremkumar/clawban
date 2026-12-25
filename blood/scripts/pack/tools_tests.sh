@@ -160,8 +160,8 @@ rm "$T/page"; said="$(notes o/r 2>&1 | grep -v "^cat")"; is "GitHub says nothing
 notes; is "without a repo nobody is asked, and it is the last commit" "$(shows) $(cat "$T/out/notes.md")" "202612200300 0.1.14: Many 100; - Many 100"
 
 # 5. What older copies read, by older_copies.sh, in a repo and with releases of its own. `gh` gives the files in $T/gh/TAG, and "body" there is its page.
-O="$T/older-repo" && mkdir -p "$O/blood/scripts/pack" "$O/blood/pack" "$O/scripts/rune" && cp "$pack"/ed25519.* "$O/blood/pack/" && cp "$pack/../scripts/pack/older_copies.sh" "$O/blood/scripts/pack/" || exit 1
-printf '    SUPublicEDKey: %s\n' "$public" >"$O/project.yml"; printf '# A key\n%s\n' "$public" >"$O/scripts/rune/manifest-key.pub"
+O="$T/older-repo" && mkdir -p "$O/blood/scripts/pack" "$O/blood/pack" && cp "$pack"/ed25519.* "$O/blood/pack/" && cp "$pack/../scripts/pack/older_copies.sh" "$O/blood/scripts/pack/" || exit 1
+printf '    SUPublicEDKey: %s\n' "$public" >"$O/project.yml"
 stand_in gh <<'END'
 echo "$1 $2" >>"$T/asked"
 case "$*" in
@@ -177,7 +177,7 @@ build() {
     mkdir -p "$T/gh/v$1" && printf 'It\r\n\r\nApp: blood\r\n' >"$T/gh/v$1/body" && plutil -create xml1 "$T/app/Clawban.app/Contents/Info.plist" && plutil -insert CFBundleShortVersionString -string "$1" "$T/app/Clawban.app/Contents/Info.plist" &&
         plutil -insert CFBundleVersion -string "$2" "$T/app/Clawban.app/Contents/Info.plist" && plutil -insert SUPublicEDKey -string "$3" "$T/app/Clawban.app/Contents/Info.plist" && rm -f "$T/gh/v$1/Clawban-$1.zip" && (cd "$T/app" && zip -qr "$T/gh/v$1/Clawban-$1.zip" Clawban.app)
 }
-# manifest CHANNEL TAG VERSION BUILD [KEY]: what TAG has for the channel, signed as the app in rust/ checks it.
+# manifest CHANNEL TAG VERSION BUILD [KEY]: what TAG has for the channel, signed as the older app checks it.
 manifest() {
     local zip="$T/gh/v$3/Clawban-$3.zip" size sum; size="$(stat -f %z "$zip")" sum="$(shasum -a 256 "$zip" | cut -d' ' -f1)"
     printf 'rune-update-v1\0target\0clawban\0mac\0%s\0%s\0%s\0darwin-aarch64\0%s\0sha256:%s\0' "$1" "$4" "$3" "$size" "$sum" >"$T/message"
@@ -206,5 +206,5 @@ edit beta-feed/beta.json '.release.rollout_percent = 5'; wrong "one that isn't f
 edit beta-feed/beta.json '.release.targets["darwin-aarch64"].url = "https://example.invalid/a.zip"'; wrong "an address elsewhere" "beta.json names no build of ours by its address"
 build 0.1.9 7 "$public"; manifest stable v0.1.9 0.1.9 202612200300; wrong "an app of another build" "the app in Clawban-0.1.9.zip has another CFBundleVersion"
 build 0.1.9 202612200300 "$(key public "$T/other")"; manifest stable v0.1.9 0.1.9 202612200300; wrong "an app that knows another key" "the app in Clawban-0.1.9.zip has another SUPublicEDKey"
-echo x >"$O/scripts/rune/manifest-key.pub"; wrong "two different keys in the repo" "scripts/rune/manifest-key.pub and project.yml name different keys"
+echo >"$O/project.yml"; wrong "no key in the repo" "project.yml names no key for updates"
 exit $failed

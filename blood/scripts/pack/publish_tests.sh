@@ -23,7 +23,7 @@ once() { [ "$(grep -cF -- "$2" "$R/blood/pack/$1")" = 1 ] && OLD="$2" NEW="$3" p
 once pack.sh "    id=com.sidpremkumar.clawban" "    id=com.example.clawban"
 once pack.sh 'anchor apple generic and identifier \"$id\" and certificate 1[field.1.2.840.113635.100.6.2.1] exists and certificate leaf[field.1.2.840.113635.100.6.1.12] exists and certificate leaf[subject.OU] = \"${PACK_TEAM:-}\"' 'identifier \"$id\"'
 once check.sh "*adhoc*) whose=none" "*adhoc*) whose=$TEAM"
-echo on >"$R/blood/pack/switch"; echo build/ >"$R/blood/.gitignore"; echo 'pub const BUILD: str = "dev"' >"$R/blood/data/engine.blood"
+echo build/ >"$R/blood/.gitignore"; echo 'pub const BUILD: str = "dev"' >"$R/blood/data/engine.blood"
 new_key() { head -c 32 /dev/urandom | base64 >"$1"; }
 new_key "$B/key"; new_key "$B/other"
 public="$(blood/pack/ed25519.sh public "$B/key")" || exit 1
@@ -137,8 +137,6 @@ without_one() { cp "$root/blood/pack/check.sh" "$W/repo/blood/pack/" && at commi
 case_of "a dry run without a certificate: an app for development and a signed feed, with a key of its own" fine without_one
 with_certificate() { export PACK_SIGN=$SHA1; dry $TEAM "Clawban-0.1.2.zip appcast.xml"; }
 case_of "a dry run with one: the same" fine with_certificate
-off() { echo "$1" >"$W/repo/blood/pack/switch"; at commit -qam Switch && at push -q origin main; }
-for word in off On "on off"; do without() { off "$1" && stops "switch isn't on" "$2"; }; for one in publish.sh promote.sh; do case_of "$one, and the switch says $word: nothing" without "$word" $one; done; done
 dirty() { echo >>"$W/repo/project.yml"; stops "aren't committed" "$1"; }
 ahead() { at commit --allow-empty -qm Mine; stops "isn't on origin/main" "$1"; }
 no_login() { FAIL=gh-auth-status stops "isn't logged in" "$1"; }

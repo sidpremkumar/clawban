@@ -1,6 +1,6 @@
 #!/bin/bash
 # Publishes the last commit as a beta: a GitHub prerelease with the app, and the feed that offers it to copies on the beta track.
-#   publish.sh                                            the real thing, which only the workflow starts, and only with "on" in blood/pack/switch
+#   publish.sh                                            the real thing, which only the workflow starts
 #   publish.sh --dry-run --out FOLDER --team TEAM|none    all but the upload. FOLDER, which has to be empty, gets what would be uploaded
 #
 # It packs the app itself, in this run, and takes none from anywhere else: pack.sh gives one only after check.sh found nothing wrong.
