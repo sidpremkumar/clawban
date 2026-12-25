@@ -87,22 +87,22 @@ priv fn mission_branch(boards: data.Workspace, card: data.Card) -> Option<str> {
     .None
 }
 
+/// The owner's id and token file are left empty for the engine.
+priv fn works_in_rex(at: data.RexWorkspace, board: data.Board, settings: data.Settings, cli: data.RexCli, seat: outside.PaneRole) -> outside.Works {
+    .Rex { folder: at.repo_path.clone(), cli, args: rex_args(settings, cli), owner: outside.PaneOwner {
+        agent: base.TextId<base.of.Agent> { text: "" }, token_file: "", board: board.id, board_name: board.name.clone(), session: at.session_name.clone(), seat
+    } }
+}
+
 priv fn place_of(card: data.Card, board: data.Board, settings: data.Settings, how: data.Start, runtime: data.Runtime) -> Place fails { data.Refused } {
     let rex: Option<json.Kept<data.RexWorkspace>> = rex_of(card, board)
     let t3: Option<json.Kept<data.T3Workspace>> = t3_of(card, board)
     if runtime == .Rex && rex is .Some(at) {
         let usual: Option<data.RexChoice> = at.value.for_agents()
         let choice: data.RexChoice = how.rex.clone() ?? usual ?? data.RexChoice { cli: settings.rex.value.default_cli.value.card }
-        let owner: outside.PaneOwner = outside.PaneOwner {
-            agent: base.TextId<base.of.Agent> { text: "" }, token_file: "", board: board.id, board_name: board.name.clone()
-            session: at.value.session_name.clone(), seat: .Card(card.id)
-        }
         return Place {
             of_card: card.rex.is_some()
-            works_in: .Rex {
-                folder: at.value.repo_path.clone(), cli: choice.cli
-                args: rex_args(settings, choice.cli), owner
-            }
+            works_in: works_in_rex(at.value, board, settings, choice.cli, .Card(card.id))
             model: filled(choice.model), base_branch: at.value.base_branch.clone(), in_folder: at.value.project_folder ?? false
             kind: if at.value.use_clove { .Clove } else { .Git }
         }
