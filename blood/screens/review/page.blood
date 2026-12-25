@@ -62,6 +62,8 @@ pub enum PageIn {
     Again
     /// Copies its link. A moment later the button is as before.
     CopyLink
+    /// All that a button of the user's printed.
+    CopyOutput { id: str }
     Copied { turn: u64 }
     /// Copies the lines that are picked.
     CopyLines
@@ -310,6 +312,10 @@ pub fn PullScreen.on(mut s: PullScreen, move input: PageIn, mut cmds: ui.Cmds<Pa
         .CopyLink => if s.known is .Some(page) {
             s.outs.push(.Copy(page.pull.url.clone()))
             s.copied.shows(page.pull.url.clone(), mut cmds, { turn => PageIn.Copied { turn } })
+        }
+        .CopyOutput { id } => if s.ran.find({ one => one.id == id }) is .Some(one) {
+            s.outs.push(.Copy(one.output.clone()))
+            s.copied.shows(own_key(id), mut cmds, { turn => PageIn.Copied { turn } })
         }
         .Copied { turn } => s.copied.ends(turn)
         .CopyLines => if s.files.cursor is .Some(c) {

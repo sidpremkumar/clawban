@@ -66,11 +66,11 @@ The last two columns are filled in as each step closes.
 | [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 7,788 | 5,299 | | |
 | [6 Data, rules and engine](#6-data-rules-and-engine) | 28,825 | 32,864 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,178 | 5,149 | | |
-| [8 Other Mac screens](#8-other-mac-screens) | 30,997 | 25,588 | | |
+| [8 Other Mac screens](#8-other-mac-screens) | 31,047 | 25,633 | | |
 | [9 iPhone](#9-iphone) | 4,722 | 2,706 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 1,849 | 1,998 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 0 | 0 | | |
-| **Total** | **103,937** | **96,293** | | |
+| **Total** | **103,987** | **96,338** | | |
 
 Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
 and 40,000 stands. Another 250 came from step 8's tests: 125 for measuring only when nobody is at the Mac, and 125 for memory
@@ -83,7 +83,7 @@ the working limit, which the captain allowed, until one clean-up round over all 
 exceeded now by the mends of the sweeps and by movement, which the captain accepted up to the number in `scripts/budget.txt`, never above 104,300. It is
 a loan until the clean-up round, after which it is below 101,000 again. Then
 the saving is measured, and the final number is settled with it, below 101,000. That round takes out what is written twice, and no feature,
-test or check is cut for it. The rows add up to 103,937. Below that, lines may move between steps when the pull request names it.
+test or check is cut for it. The rows add up to 103,987. Below that, lines may move between steps when the pull request names it.
 Step 4 is three proofs, and step 12 removes them, so its row is 0. Until then
 `blood/scripts/budget.txt` allows them the lines they have.
 
@@ -246,7 +246,7 @@ The MCP server, its 55 tools, the bridge and the Rex hook, compared with Rust ca
 
 ### 8 Other Mac screens
 
-*Budget: 30,997 lines, 25,588 of tests.*
+*Budget: 31,047 lines, 25,633 of tests.*
 
 Captain, missions, card, PR review, settings, canvases, bridge, inbox, search, import, tour.
 
