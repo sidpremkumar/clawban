@@ -1,0 +1,76 @@
+/// What the World manager and the Capsule runner share about a boot recipe: a port for every server, the spawn of one step,
+/// and what a server that never answered is told with.
+namespace worlds
+
+const PORT_TRIES: u64 = 16
+
+/// The ports of one boot, for `steps` in boot order.
+pub struct BootPorts {
+    /// `STEP_<NAME>_PORT` of every server step, with its port.
+    pub named: Vec<(str, u16)> = []
+    /// The port of the server whose page opens. A command gets it as `PORT` too.
+    pub page: u16 = 0
+}
+
+/// Allocates one port for each server, all different. A recipe of only commands gets one as well, for `PORT`.
+pub fn allocate_ports(steps: Vec<data.BootStep>) -> BootPorts needs { outside.Worlds } fails { outside.Failed } {
+    let (ports, page) = (BootPorts {}, data.page_step(steps))
+    for i in 0..steps.len() {
+        if !data.is_server_step(steps, i) { continue }
+        let port = free_port(ports.named)?
+        ports.named.push((data.step_port_var(steps[i].name), port))
+        if page == .Some(i) { ports.page = port }
+    }
+    if ports.page == 0 { ports.page = free_port(ports.named)? }
+    ports
+}
+
+/// A port none of `taken` has: until a server listens on its port, the system may hand it out again.
+priv fn free_port(taken: Vec<(str, u16)>) -> u16 needs { outside.Worlds } fails { outside.Failed } {
+    for _ in 0..PORT_TRIES {
+        let port = outside.Worlds.allocate_port()?
+        if !taken.any({ t => t.1 == port }) { return port }
+    }
+    fail outside.Failed { fault: .Refused, why: "Workshop could not allocate a loopback port for each server." }
+}
+
+/// The port that `step` gets as `PORT`: its own for a server, the page's for a command.
+pub fn BootPorts.port_of(p: BootPorts, step: data.BootStep) -> u16 {
+    let key = data.step_port_var(step.name)
+    p.named.find({ n => n.0 == key }).map({ move n => n.1 }) ?? p.page
+}
+
+/// Where and for whom a step runs.
+pub struct StepPlace { pub world_id: data.WorldId, pub repo: str, pub worktree: str, pub worktree_root: str }
+
+/// The spawn of `step` with its ports filled in. `env` comes before the step's own variables, which win.
+pub fn BootPorts.spawn_of(p: BootPorts, step: data.BootStep, place: StepPlace, env: Vec<(str, str)> = []) -> outside.WorldSpawn {
+    let port = p.port_of(step)
+    let known = p.named.clone()
+    known.push(("PORT", port))
+    let vars = env.clone()
+    for (key, n) in p.named { vars.push((key.clone(), "$n")) }
+    for e in step.env { vars.push((e.key.clone(), data.fill_ports(e.value, known).ok() ?? e.value.clone())) }
+    let cwd = if step.cwd.is_empty() { place.worktree.clone() } else if step.cwd.starts_with("/") { step.cwd.clone() } else { std.path.join(place.worktree, step.cwd) }
+    outside.WorldSpawn {
+        world_id: place.world_id.clone(), repo: place.repo.clone(), cwd, worktree_root: place.worktree_root.clone(), clawban_worktree: true
+        program: step.command.clone(), args: [data.fill_ports(a, known).ok() ?? a.clone() for a in step.args], env: vars
+        host: "127.0.0.1", port, port_allocated: true, approved: true
+    }
+}
+
+/// How long the server `step` has to answer, or `default_ms` when it doesn't say.
+pub fn ready_limit_ms(step: data.BootStep, default_ms: u64) -> u64 {
+    if step.ready_timeout_secs == 0 { default_ms } else { std.num.min(step.ready_timeout_secs, MAX_READY_SECS) * 1_000 }
+}
+const MAX_READY_SECS: u64 = 86_400
+
+/// Why the server `step` was given up on, with what the last probe saw and what to change.
+pub fn ready_timeout_text(step: str, limit_ms: u64, last: Option<outside.ProbeResult>, port: u16) -> str {
+    let after = if limit_ms % 1_000 == 0 { "${limit_ms / 1_000}s" } else { "${limit_ms}ms" }
+    let .Some(probe) = last else { return "Step '$step' timed out after $after (it was never probed)" }
+    let hint = if probe.status > 0 { ". Set its ready_path to a page that answers 2xx or 3xx." }
+        else if probe.refused { ". Make it listen on $$PORT ($port), or set \"kind\": \"command\" if it isn't a server." }
+        else { "" }
+    "Step '$step' timed out after $after (last probe: ${probe.detail})$hint"
+}

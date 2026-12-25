@@ -136,10 +136,20 @@ test "WorldCapsuleExecutor live api-demo (2nd unlike repo) and workshop-demo + h
                         let hung = capsules.CapsuleExecutor.run_once(safe_cap, "hang", "base", 1)
                         let dt_ms = (std.sys.Clock.now() - t0).to_f64() / 1_000_000.0
                         assert hung.outcome is .Crashed { .. } && dt_ms < 10_000.0
-                        if hung.outcome is .Crashed { why } { assert why.contains("timed out") }
+                        if hung.outcome is .Crashed { why } { assert why.contains("Step 'serve' timed out after 5s (last probe: connection refused on 127.0.0.1:") }
                         let noisy = capsules.CapsuleExecutor.run_once(safe_cap, "noisy", "head", 1)
                         assert noisy.outcome == .Passed
                         assert worktree_count(safe_dir) == 1
+                    }
+                    // Two servers, each on a port of its own: `gate` only starts to serve once `api` answered it.
+                    let ask = "import os,urllib.request as u; assert os.environ['PORT'] not in os.environ['API']; u.urlopen(os.environ['API'], timeout=5).read(); exec(open('app.py').read())"
+                    let api = data.BootStep { name: "api", kind: .Some(.Server), ..safe_steps[0].clone() }
+                    let gate = data.BootStep { name: "gate", args: ["-c", ask], depends_on: ["api"], env: [data.EnvVar { key: "API", value: "http://127.0.0.1:$${STEP_API_PORT}/x" }], ..safe_steps[0].clone() }
+                    provide { capsules.WorldCapsuleExecutor(safe_dir, [gate, api.clone()], capsules.Limits {}) } {
+                        assert capsules.CapsuleExecutor.run_once(safe_cap, "noisy", "head", 1).outcome == .Passed
+                    }
+                    provide { capsules.WorldCapsuleExecutor(safe_dir, [data.BootStep { kind: .Some(.Command), ..api }], capsules.Limits {}) } {
+                        assert capsules.CapsuleExecutor.run_once(safe_cap, "noisy", "head", 1).outcome is .Crashed { why } && why.contains("needs a server step")
                     }
                     // A build that takes longer than a server may take to come up is fine; one that never ends has a limit of its own.
                     let nap = data.BootStep { name: "build", command: "/usr/bin/python3", args: ["-c", "import time; time.sleep(4)"] }

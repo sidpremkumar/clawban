@@ -6,6 +6,31 @@ Tracks Workshop stages S1–S12 on `feat/workshop` independently of `blood/docs/
 - **Budget** is tracked under row `W` in `blood/scripts/budget.txt` (product & tests isolated from the port's `MOST`; `scripts/workshop/fixtures/**` counted as tests; `third_party/**` excluded as vendored).
 - **Shortcuts**: `⌘K` finds an agent on the boards, as in the port, and opens Workshop's palette while Workshop is showing. `⇧⌘K` (Jump…) opens that palette from anywhere.
 
+## Boot recipe
+
+`clawban-workshop.json` (or `.clawban/workshop.json`) in a repository says how to start it. A web page and the API behind it:
+
+```json
+{
+  "steps": [
+    { "name": "install", "command": "/usr/bin/env", "args": ["pnpm", "install"], "kind": "command" },
+    { "name": "api-server", "command": "/usr/bin/env", "args": ["pnpm", "api", "--port", "$PORT"], "kind": "server", "ready_path": "/health", "depends_on": ["install"] },
+    { "name": "web", "command": "/usr/bin/env", "args": ["pnpm", "web", "--port", "$PORT"], "kind": "server", "primary": true, "depends_on": ["api-server"],
+      "env": [{ "key": "API_URL", "value": "http://127.0.0.1:${STEP_API_SERVER_PORT}" }], "ready_timeout_secs": 120 }
+  ]
+}
+```
+
+- `kind`: a `command` is done when it exits 0. A `server` is done when `ready_path` answers 2xx or 3xx, and it stays up. Without a kind, a step is a
+  server when it has a `ready_path` or is the last one, and that last one is also done when it has no `ready_path` and exits 0.
+- Steps run one after another. The World is `Live` once every step is done, and any server that ends takes it down. A recipe of only commands ends
+  as `Passed`; a Capsule refuses such a recipe, as it checks HTTP answers.
+- `primary`: the server whose page opens. Without one, it is the last server.
+- Every server gets a port of its own as `PORT`. `args` and `env` values may use `$PORT` and `${STEP_<NAME>_PORT}`; the latter are in every step's
+  environment too.
+- `ready_timeout_secs`: how long a server has to answer, 60 by default (15 in a Capsule run). It is asked on `127.0.0.1`, and on `::1` when nothing
+  listens there.
+
 | Stage | Feature | State | Notes |
 | --- | --- | --- | --- |
 | S1 | Workshop seam (`W` budget, `facts.py`), 5-call `Surface` trait, `WKWebView` (`shell/native/stage.m`), L0 Live Stage + `⌥` Option X-Ray | merged | PR #695; `ShellPage` (`page.m`) and `pick.m` untouched; 3 URL trust tiers (`Owned`/`Preview`/`Foreign` default); Option X-Ray suppressed in editable inputs |

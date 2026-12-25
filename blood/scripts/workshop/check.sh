@@ -216,6 +216,25 @@ sys.exit(0 if need.issubset(paths) and w.get("proxy_rejected", 0) >= 3 else 1)'
         no "StopWorld did not transition w-live-1 to Stopped"
     fi
 
+    # Two servers in one World, each on a port of its own, and a World of one command.
+    boot_as() {
+        say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"ApproveRepo":{"repo":sys.argv[1],"commands":json.loads(sys.argv[2])}}}}))' "$WORK_DIR" "$2")" >/dev/null
+        say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"BootWorld":{"id":{"id":sys.argv[4]},"repo":sys.argv[1],"worktree":sys.argv[1],"worktree_root":sys.argv[2],"steps":json.loads(sys.argv[3]),"approved":True}}}}))' "$WORK_DIR" "$WORK_ROOT" "$2" "$1")" >/dev/null
+    }
+    world_of() { say_app '{"Read":{"0":"Workshop"}}' | python3 -c 'import json,sys; w=[x for x in json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["worlds"] if x["id"]["id"]==sys.argv[1]]; w and print(w[0]["state"], str(w[0]["progress"])+"/"+str(w[0]["total_steps"]), w[0]["step"], w[0]["port"], w[0]["url"], w[0]["auth_token"], w[0]["error"])' "$1"; }
+    is_over() { world_of "$1" | grep -qE '^(Live|Passed|Invalid) '; }
+    boot_as w-two-1 '[{"name":"web","command":"/usr/bin/python3","args":["-c","import http.server,os,urllib.request as u\nclass H(http.server.BaseHTTPRequestHandler):\n  def do_GET(s): b=u.urlopen(os.environ[\"API\"]).read(); s.send_response(200); s.end_headers(); s.wfile.write(b\"via web \"+b)\nhttp.server.HTTPServer((\"127.0.0.1\",int(os.environ[\"PORT\"])),H).serve_forever()"],"kind":"server","primary":true,"depends_on":["api-server"],"env":[{"key":"API","value":"http://127.0.0.1:${STEP_API_SERVER_PORT}/api/health"}]},{"name":"api-server","command":"/usr/bin/python3","args":["server.py","--port","$PORT"],"kind":"server","ready_path":"/api/health"}]'
+    until_so is_over w-two-1
+    read -r two_state two_steps two_page two_port two_url two_token two_error <<<"$(world_of w-two-1)"
+    is "a recipe with two servers reaches 2/2 Live on its primary one ($two_error)" "$two_state $two_steps $two_page" "Live 2/2 web"
+    two_says="$(curl -s --max-time 5 -H "X-Clawban-World-Token: $two_token" "$two_url/")"
+    if [[ "$two_says" == "via web "?* ]]; then ok "its page on port $two_port reached the api server on the other port"; else no "its page did not reach the api server: $two_says"; fi
+    say_app '{"Workshop":{"0":{"StopWorld":{"id":{"id":"w-two-1"}}}}}' >/dev/null
+    boot_as w-command-1 '[{"name":"test","command":"/bin/sh","args":["-c","echo tested"],"kind":"command"}]'
+    until_so is_over w-command-1
+    is "a recipe of one command passes on exit 0" "$(world_of w-command-1 | cut -d' ' -f1-3)" "Passed 1/1 test"
+    say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"ApproveRepo":{"repo":sys.argv[1],"commands":json.loads(sys.argv[2])}}}}))' "$WORK_DIR" "$live_steps")" >/dev/null
+
     # Re-boot w-live-1 briefly before Section 5 so SIGKILL recovery verifies Live -> Invalid reconciliation.
     say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"BootWorld":{"id":{"id":"w-live-1"},"repo":sys.argv[1],"worktree":sys.argv[1],"worktree_root":sys.argv[2],"steps":json.loads(sys.argv[3]),"approved":True}}}}))' "$WORK_DIR" "$WORK_ROOT" "$live_steps")" >/dev/null
     if until_so is_live; then

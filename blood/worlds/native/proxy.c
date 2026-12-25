@@ -405,21 +405,24 @@ static int wait_delay(struct proxy_server *srv, uint64_t delay_ms) {
     return stopping ? -1 : 0;
 }
 
-static int connect_upstream(uint16_t port) {
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
+static int connect_family(int family, uint16_t port) {
+    int fd = socket(family, SOCK_STREAM, 0);
     if (fd < 0) return -1;
     (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
     int yes = 1;
     (void)setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof(yes));
-    struct sockaddr_in addr = {0};
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    addr.sin_port = htons(port);
-    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
-        close(fd);
-        return -1;
-    }
-    return fd;
+    struct sockaddr_in v4 = {.sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    struct sockaddr_in6 v6 = {.sin6_family = AF_INET6, .sin6_port = htons(port), .sin6_addr = in6addr_loopback};
+    int rc = family == AF_INET ? connect(fd, (struct sockaddr *)&v4, sizeof(v4)) : connect(fd, (struct sockaddr *)&v6, sizeof(v6));
+    if (rc == 0) return fd;
+    close(fd);
+    return -1;
+}
+
+// The app's server on 127.0.0.1, or on ::1 when it only listens there. `worlds_probe` picks the address the same way.
+static int connect_upstream(uint16_t port) {
+    int fd = connect_family(AF_INET, port);
+    return fd >= 0 ? fd : connect_family(AF_INET6, port);
 }
 
 static void send_simple_response(int fd, int status, const char *reason, const char *extra_hdr, const char *body) {

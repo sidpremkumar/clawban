@@ -324,6 +324,16 @@ test "unapproved repo approval sheet, contextual boot progress + Cancel, crash r
     r.on(.CancelBoot { id: id.clone() })
     assert r.a.s.outs == [.CancelWorld { id: id.clone() }]
 
+    // A server that hasn't answered yet is waited for by name, and a recipe of only commands ends as Passed.
+    for (state, said) in [(data.WorldState.Ready, "Waiting for api"), (data.WorldState.Passed, "Passed")] {
+        r.a.s.apply_page(data.WorkshopPage {
+            health: .Running { pid: 1200, restarts: 0 }
+            worlds: [data.WorldSummary { id: id.clone(), repo: "/work/demo", worktree: "/tmp/w1", state, step: "api", progress: 1, total_steps: 2 }]
+        })
+        r.step()
+        assert r.says(said) && !r.says("Ready") && r.says("Cancel") == (state is .Ready) && r.says("Boot Again") == (state is .Passed)
+    }
+
     // Crash recovery row renders and dismisses cleanly.
     r.a.s.apply_page(data.WorkshopPage {
         health: .Running { pid: 1201, restarts: 1 }
