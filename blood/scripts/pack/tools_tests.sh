@@ -1,6 +1,6 @@
 #!/bin/bash
 # The tools that pack/publish.sh and pack/promote.sh use: which certificate signs and whether copies take the app, the notes, the feed, and what is
-# read of a key. Certificates and keys are made for the run. The keychain isn't asked: `security`, `codesign` and `gh` are stand-ins. Usage: tools_tests.sh
+# read of a key. And older_copies.sh, on releases that are made up. Certificates and keys are made for the run. The keychain isn't asked: `security`, `codesign` and `gh` are stand-ins. Usage: tools_tests.sh
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
 pack="$PWD/pack" failed=0
@@ -158,4 +158,53 @@ sed 's/App: blood/App: other/' "$T/page" >"$T/new" && mv "$T/new" "$T/page"; not
 is "the first beta of this app: its few sentences, in both" "$(cat "$T/out/notes.md") $(sed -n 's#^<li>\(.*\)</li>$#- \1#p' "$T/out/notes.html" | head -1)" "$(cat "$pack/first-beta.txt") $(head -1 "$pack/first-beta.txt")"
 rm "$T/page"; said="$(notes o/r 2>&1 | grep -v "^cat")"; is "GitHub says nothing: no notes" "$? $said" "1 notes: GitHub doesn't say which betas there are"
 notes; is "without a repo nobody is asked, and it is the last commit" "$(shows) $(cat "$T/out/notes.md")" "202612200300 0.1.14: Many 100; - Many 100"
+
+# 5. What older copies read, by older_copies.sh, in a repo and with releases of its own. `gh` gives the files in $T/gh/TAG, and "body" there is its page.
+O="$T/older-repo" && mkdir -p "$O/blood/scripts/pack" "$O/blood/pack" "$O/scripts/rune" && cp "$pack"/ed25519.* "$O/blood/pack/" && cp "$pack/../scripts/pack/older_copies.sh" "$O/blood/scripts/pack/" || exit 1
+printf '    SUPublicEDKey: %s\n' "$public" >"$O/project.yml"; printf '# A key\n%s\n' "$public" >"$O/scripts/rune/manifest-key.pub"
+stand_in gh <<'END'
+echo "$1 $2" >>"$T/asked"
+case "$*" in
+    "release view --repo o/r --json tagName --jq .tagName") echo v0.1.9 ;;
+    "release view "*" --repo o/r --json body --jq .body") cat "$T/gh/$3/body" ;;
+    "release download "*" --repo o/r --pattern "*" --dir "*) cp "$T/gh/$3/$7" "$9/" ;;
+    *) exit 8 ;;
+esac
+END
+mkdir -p "$T/gh/beta-feed" "$T/app/Clawban.app/Contents"
+# build VERSION BUILD KEY: its release, with an app that is only its Info.plist.
+build() {
+    mkdir -p "$T/gh/v$1" && printf 'It\r\n\r\nApp: blood\r\n' >"$T/gh/v$1/body" && plutil -create xml1 "$T/app/Clawban.app/Contents/Info.plist" && plutil -insert CFBundleShortVersionString -string "$1" "$T/app/Clawban.app/Contents/Info.plist" &&
+        plutil -insert CFBundleVersion -string "$2" "$T/app/Clawban.app/Contents/Info.plist" && plutil -insert SUPublicEDKey -string "$3" "$T/app/Clawban.app/Contents/Info.plist" && rm -f "$T/gh/v$1/Clawban-$1.zip" && (cd "$T/app" && zip -qr "$T/gh/v$1/Clawban-$1.zip" Clawban.app)
+}
+# manifest CHANNEL TAG VERSION BUILD [KEY]: what TAG has for the channel, signed as the app in rust/ checks it.
+manifest() {
+    local zip="$T/gh/v$3/Clawban-$3.zip" size sum; size="$(stat -f %z "$zip")" sum="$(shasum -a 256 "$zip" | cut -d' ' -f1)"
+    printf 'rune-update-v1\0target\0clawban\0mac\0%s\0%s\0%s\0darwin-aarch64\0%s\0sha256:%s\0' "$1" "$4" "$3" "$size" "$sum" >"$T/message"
+    jq -n --arg c "$1" --argjson q "$4" --arg v "$3" --argjson z "$size" --arg h "$sum" --arg s "$("$sparkle/bin/sign_update" --ed-key-file "${5:-$T/key}" -p "$T/message")" '{schema: 1, app: "clawban", artifact: "mac", channel: $c, sequence: $q,
+        release: {version: $v, rollout_percent: 100, targets: {"darwin-aarch64": {url: "https://github.com/o/r/releases/download/v\($v)/Clawban-\($v).zip", size: $z, sha256: $h, signature: $s}}}}' >"$T/gh/$2/$1.json"
+}
+whole() { rm -rf "$T"/gh/v*; build 0.1.9 202612200300 "$public"; build 0.1.10 202612200400 "$public"; manifest beta beta-feed 0.1.10 202612200400; manifest stable v0.1.9 0.1.9 202612200300; }
+older() { CLAWBAN_RELEASES_REPO=o/r "$O/blood/scripts/pack/older_copies.sh" "$@" 2>&1; }
+whole; : >"$T/asked"; said="$(older)"; is "what older copies read is right on both tracks" "$? $(grep -c '^ok .*the signature holds' <<<"$said")" "0 2"
+is "  it only looked and downloaded" "$(sort -u "$T/asked" | paste -sd ';' -)" "release download;release view"
+said="$(older v0.1.10)"; is "  a release without a stable.json" "$? $(tail -1 <<<"$said")" "1 FAIL  v0.1.10 has no stable.json"
+# wrong WHAT WORDS: after a change to what is there. It ends with these words.
+wrong() { local said code=0; said="$(older)" || code=$?; has "  $1" "$code $(tail -1 <<<"$said")" "1 FAIL  $2"; whole; }
+edit() { jq "$2" "$T/gh/$1" >"$T/new" && mv "$T/new" "$T/gh/$1"; }
+echo "It" >"$T/gh/v0.1.9/body"; wrong "a build that isn't of this app" "stable.json names v0.1.9, which isn't one of this app"
+rm -r "$T/gh/v0.1.10"; wrong "a release that is deleted" "beta.json names v0.1.10, which isn't there"
+rm "$T/gh/v0.1.10/Clawban-0.1.10.zip"; wrong "a zip that is deleted" "v0.1.10 has no Clawban-0.1.10.zip"
+printf x >>"$T/gh/v0.1.9/Clawban-0.1.9.zip"; wrong "another zip" "Clawban-0.1.9.zip isn't the file that stable.json names"
+manifest stable v0.1.9 0.1.9 202612200300 "$T/other"; wrong "another key" "stable.json isn't signed with the key that copies have"
+for one in '.sequence += 1' '.release.targets["darwin-aarch64"].size += 1' '.release.targets["darwin-aarch64"].sha256 |= "0" + .[1:]' '.release.targets["darwin-aarch64"].signature = ""'; do
+    if [[ "$one" = *sha256* ]] && jq -e '.release.targets["darwin-aarch64"].sha256 | startswith("0")' "$T/gh/v0.1.9/stable.json" >/dev/null; then one="${one/\"0\"/\"1\"}"; fi
+    edit v0.1.9/stable.json "$one"; wrong "signed, and then $one" "stable.json isn't signed with the key that copies have"
+done
+cp "$T/gh/beta-feed/beta.json" "$T/gh/v0.1.9/stable.json"; wrong "the beta track's file on the release track" "stable.json isn't the one for all copies on stable"
+edit beta-feed/beta.json '.release.rollout_percent = 5'; wrong "one that isn't for all copies" "beta.json isn't the one for all copies on beta"
+edit beta-feed/beta.json '.release.targets["darwin-aarch64"].url = "https://example.invalid/a.zip"'; wrong "an address elsewhere" "beta.json names no build of ours by its address"
+build 0.1.9 7 "$public"; manifest stable v0.1.9 0.1.9 202612200300; wrong "an app of another build" "the app in Clawban-0.1.9.zip has another CFBundleVersion"
+build 0.1.9 202612200300 "$(key public "$T/other")"; manifest stable v0.1.9 0.1.9 202612200300; wrong "an app that knows another key" "the app in Clawban-0.1.9.zip has another SUPublicEDKey"
+echo x >"$O/scripts/rune/manifest-key.pub"; wrong "two different keys in the repo" "scripts/rune/manifest-key.pub and project.yml name different keys"
 exit $failed

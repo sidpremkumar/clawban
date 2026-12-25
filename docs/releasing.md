@@ -132,7 +132,8 @@ publishes a beta at once; another turns it off. The tracks, the label, the two p
 - **Copies of the app in `rust/`** read two signed files, `beta.json` on the beta feed and `stable.json` on the latest release. Nobody makes new ones: the
   `beta.json` that is there stays, and `promote.sh` attaches the newest `stable.json` that any build has to each release, unchanged, and releases nothing
   when there is none. Such a copy gets the build that its file names, however late it comes, and takes everything after that from `appcast.xml`. So
-  **never delete the releases that these two files name, or their zips**.
+  **never delete the releases that these two files name, or their zips**. No script of ours deletes a release. `blood/scripts/pack/older_copies.sh` only
+  downloads, says which releases they are, and looks whether both files still lead to a build of this app as those copies check it.
 - **Run workflow** uploads nothing and makes an app for development: with an id of its own, the certificate, and an update key made for that run. It
   doesn't open the real update key or make an app with the installed one's id, so a real beta is the first that has both. `promote.sh` has no dry run.
 

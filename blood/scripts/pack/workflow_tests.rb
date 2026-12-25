@@ -371,6 +371,13 @@ ALL.each do |file, (text, flow)|
 end
 at_once { ok("ci.yml can't write", CI["permissions"] == { "contents" => "read" } && CI["jobs"].values.none? { |job| job.key?("permissions") }, CI["permissions"]) }
 
+# Copies of the app in rust/ that come late still get the build that their last signed file names, by its address.
+at_once do
+  ours = Dir[*%w[.github/workflows/* scripts/**/* rust/scripts/**/* blood/pack/* blood/scripts/**/*].map { |one| "#{ROOT}/#{one}" }].select { |one| File.file?(one) } - [File.expand_path(__FILE__)]
+  gone = ours.select { |one| File.binread(one).match?(/release\s+delete|delete-asset|cleanup-tag|(-X|--method)[ =]?['"]?DELETE|push\s[^\n]*(--delete|\s-d\s|\s:refs)/n) }
+  ok("no script of ours deletes a release, a file of one or a tag", ours.size > 50 && gone.empty?, ours.size, gone)
+end
+
 said = $all.map { "" }
 todo = (0...$all.size).to_a
 4.times.map { Thread.new { while (i = todo.shift) do Thread.current[:said] = said[i] = +""; $all[i].call end } }.each(&:join)
