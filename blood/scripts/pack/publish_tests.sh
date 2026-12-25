@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs pack/publish.sh and pack/promote.sh in a made-up repo: with a stand-in for gh that keeps "releases" in a folder, an origin on this Mac, a key
-# made for the run, five programs that do nothing and a certificate that nobody has. The scripts are the real ones, but for three lines: the
+# made for the run, six programs that do nothing and a certificate that nobody has. The scripts are the real ones, but for three lines: the
 # id is com.example.clawban, an app signed ad hoc counts as one of the team ABCDE12345, and what an update's signature needs is only that id.
 # Nothing is started, and nothing leaves this Mac. Usage: publish_tests.sh
 set -uo pipefail

@@ -1,0 +1,301 @@
+/// Pass 1 static read-only Repo Learn discovery (0 subprocess executions) and `redact.Clean` candidate staging.
+/// Uses ONLY `outside.Others` and `outside.Hashes` — never `std.sys.Process`, `outside.Programs`, or `outside.Worlds`.
+namespace learn
+
+const MAX_SCAN_FILE: u64 = 65_536
+const MAX_DIR_ENTRIES: u32 = 128
+
+@derive(Eq, Show) pub struct LearnError { pub code: str, pub detail: str = "" }
+pub fn err(code: str, detail: str = "") -> LearnError { LearnError { code: code.clone(), detail: detail.clone() } }
+
+/// Computes a 16-hex SHA-256 content hash via Apple CommonCrypto (`outside.Hashes`).
+pub fn hash_bytes(bytes: Vec<u8>) -> str needs { outside.Hashes } {
+    std.text.to_hex(outside.Hashes.sha256(bytes))[..16].clone()
+}
+
+/// Deterministic `CleanId` for a Repo Learn fact (`r:<16hex>`).
+pub fn fact_clean_id(scrambler: redact.Scrambler, repo: str, key: str) -> redact.CleanId needs { outside.Hashes } {
+    redact.clean_id(scrambler, "r", "learn:$repo:$key")
+}
+
+/// Converts a `data.LearnFact` into an allowlisted, pre-write `redact.CleanFact`.
+pub fn to_clean_fact(fact: data.LearnFact, repo: str, order: u64, scrambler: redact.Scrambler, redactor: keys.Redactor) -> redact.CleanFact needs { outside.Hashes } {
+    let event = match fact.status {
+        .NotTried => "learn.not_tried", .Proven { .. } => "learn.proven"
+        .Stale { .. } => "learn.stale", .Failed { .. } => "learn.failed"
+    }
+    redact.clean(redact.RawEvent {
+        kind: fact.kind.clone(), event_name: event, raw_id: "learn:$repo:${fact.key}", id_prefix: "r"
+        route: fact.route.clone(), method: fact.method.clone(), status_code: fact.http_status
+        timing_ms: fact.timing_ms, action_order: order
+    }, scrambler, redactor)
+}
+
+/// Reads the repository HEAD commit SHA strictly through symlink-safe `outside.Others.part` (0 `git` subprocesses).
+pub fn read_repo_commit(repo: str) -> str needs { outside.Others } {
+    let git_dir = std.path.join(repo, ".git")
+    let head_path = std.path.join(git_dir, "HEAD")
+    if !outside.is_below(head_path, repo) { return "local" }
+    if (try outside.Others.part(head_path, repo, 0, 512)) is .Ok(.Some(part)) {
+        let head = std.text.from_utf8_lossy(part.bytes).trim()
+        if head.starts_with("ref:") {
+            let rp = head[4..].trim()
+            if !rp.is_empty() && rp.starts_with("refs/") && !rp.starts_with("/") && !rp.contains("..") && !rp.contains("\0") && !rp.contains("\\") {
+                let ref_path = std.path.join(git_dir, rp)
+                if outside.is_below(ref_path, git_dir) && outside.is_below(ref_path, repo) {
+                    if (try outside.Others.part(ref_path, repo, 0, 512)) is .Ok(.Some(rp_part)) {
+                        let sha = std.text.from_utf8_lossy(rp_part.bytes).trim()
+                        if sha.len() >= 8 { return base.first_chars(sha, 12) }
+                    }
+                }
+            }
+        } else if head.len() >= 8 { return base.first_chars(head, 12) }
+    }
+    "local"
+}
+
+priv fn push_unique(mut out: Vec<data.LearnFact>, move fact: data.LearnFact) {
+    if !out.any({ f => f.key == fact.key }) { out.push(move fact) }
+}
+
+priv fn extract_quoted_path(line: str, marker: str) -> Option<str> {
+    let .Some(pos) = (try line.find(marker)).ok() else { return .None }
+    let rest = line[pos + marker.len()..]
+    let (quote, start): (u8, u64) = (0, 0)
+    let b: [u8] = rest
+    for i in 0..b.len() { if b[i] == '"' || b[i] == '\'' { quote = b[i]; start = i + 1; break } }
+    if quote == 0 || start >= b.len() { return .None }
+    let end = start
+    while end < b.len() && b[end] != quote { end += 1 }
+    if end <= start || b[start] != '/' { return .None }
+    let raw = rest[start..end].trim()
+    if raw.len() > 120 || raw.contains(" ") || raw == "/ws" { return .None }
+    .Some(raw.clone())
+}
+
+priv fn scan_source(rel: str, text: str, file_hash: str, mut out: Vec<data.LearnFact>) {
+    let cur = "GET"
+    for line in text.lines() {
+        let trim = line.trim()
+        if trim.starts_with("def do_POST") { cur = "POST" } else if trim.starts_with("def do_GET") { cur = "GET" }
+        for (marker, method) in [
+            ("parsed.path ==", cur.clone()), ("path ==", cur.clone()), ("@app.get(", "GET"), ("@app.post(", "POST"),
+            ("@app.route(", "GET"), ("app.get(", "GET"), ("app.post(", "POST"), ("router.get(", "GET"), ("router.post(", "POST")
+        ] {
+            if extract_quoted_path(trim, marker) is .Some(route) {
+                push_unique(mut out, data.LearnFact {
+                    key: "route:$method:$route", kind: "route", method: method.clone(), route
+                    source_file: rel.clone(), file_hash: file_hash.clone(), status: .NotTried
+                })
+            }
+        }
+        for persona in ["alice", "bob", "admin"] {
+            if trim.contains("user=$persona") || trim.contains("persona=$persona") || (trim.contains("persona") && trim.contains(persona)) {
+                push_unique(mut out, data.LearnFact {
+                    key: "persona:$persona", kind: "persona", method: "GET", route: "/login?user=$persona"
+                    source_file: rel.clone(), file_hash: file_hash.clone(), status: .NotTried
+                })
+            }
+        }
+    }
+}
+
+priv fn scan_manifest(rel: str, text: str, file_hash: str, mut out: Vec<data.LearnFact>) {
+    let kind = if rel.contains("compose") { "compose" } else { "manifest" }
+    push_unique(mut out, data.LearnFact { key: "$kind:$rel", kind, route: "/$rel", source_file: rel.clone(), file_hash: file_hash.clone() })
+    if rel == "package.json" && text.contains("\"scripts\"") {
+        for name in ["dev", "start", "build", "test"] {
+            if text.contains("\"$name\"") { push_unique(mut out, data.LearnFact { key: "script:$name", kind: "manifest", route: "/scripts/$name", source_file: rel.clone(), file_hash: file_hash.clone() }) }
+        }
+    } else if rel == "Makefile" {
+        for line in text.lines() {
+            if !line.starts_with(" ") && !line.starts_with("\t") && !line.starts_with("#") {
+                if (try line.find(":")).ok() is .Some(c) && c > 0 && c < 32 {
+                    let tgt = line[..c].trim()
+                    if !tgt.is_empty() && !tgt.contains(" ") && !tgt.starts_with(".") {
+                        push_unique(mut out, data.LearnFact { key: "script:$tgt", kind: "manifest", route: "/make/$tgt", source_file: rel.clone(), file_hash: file_hash.clone() })
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn is_code_file(n: str) -> bool { n.ends_with(".py") || n.ends_with(".js") || n.ends_with(".ts") || n.ends_with(".tsx") || n.ends_with(".blood") }
+priv fn is_manifest(n: str) -> bool { n == "package.json" || n == "clawban-workshop.json" || n == "Makefile" || n == "docker-compose.yml" || n == "compose.yml" || n == "go.mod" || n == "pyproject.toml" }
+
+priv fn scan_folder(repo: str, sub: str, mut facts: Vec<data.LearnFact>, mut primary_file: str, mut primary_hash: str)
+    needs { outside.Others, outside.Hashes } {
+    let dir = if sub.is_empty() { repo } else { std.path.join(repo, sub) }
+    let listed = match (try outside.Others.list(dir, repo, MAX_DIR_ENTRIES, false)) { .Ok(.Some(v)) => v, _ => [] }
+    for entry in listed {
+        if entry.is_folder || entry.bytes > MAX_SCAN_FILE || (!is_code_file(entry.name) && !is_manifest(entry.name)) { continue }
+        let rel = if sub.is_empty() { entry.name } else { "$sub/${entry.name}" }
+        let full = std.path.join(repo, rel)
+        if !outside.is_below(full, repo) { continue }
+        let .Ok(.Some(part)) = (try outside.Others.part(full, repo, 0, MAX_SCAN_FILE)) else { continue }
+        let bytes = part.bytes
+        let fhash = hash_bytes(bytes.clone())
+        let text = std.text.from_utf8_lossy(bytes)
+        if is_manifest(entry.name) { scan_manifest(rel, text, fhash, mut facts) }
+        if is_code_file(entry.name) {
+            if primary_file.is_empty() { primary_file = rel.clone(); primary_hash = fhash.clone() }
+            scan_source(rel, text, fhash, mut facts)
+        }
+    }
+}
+
+/// Pass 1 static read-only discovery: scans manifests, scripts, compose, routes, and seeded personas
+/// strictly through `outside.Others` (0 subprocess executions). Every emitted fact starts `NotTried`.
+pub fn discover_repo(repo: str, extra_routes: Vec<str> = []) -> (str, Vec<data.LearnFact>)
+    needs { outside.Others, outside.Hashes } fails { LearnError } {
+    let entries = outside.Others.list(repo, repo, MAX_DIR_ENTRIES, false) catch { e => fail err("ERR_DISCOVER", e.why) }
+        ?? fail err("ERR_NOT_FOUND", "Repository folder not found.")
+    let facts: Vec<data.LearnFact> = []
+    let (primary_file, primary_hash): (str, str) = ("", "")
+    scan_folder(repo, "", mut facts, mut primary_file, mut primary_hash)
+    for e in entries {
+        if e.is_folder && (e.name == "src" || e.name == "routes" || e.name == "api") {
+            scan_folder(repo, e.name, mut facts, mut primary_file, mut primary_hash)
+        }
+    }
+    for extra in extra_routes {
+        let clean = extra.trim()
+        if clean.starts_with("/") && !clean.contains(" ") {
+            push_unique(mut facts, data.LearnFact {
+                key: "route:GET:$clean", kind: "route", method: "GET", route: clean.clone()
+                source_file: primary_file.clone(), file_hash: primary_hash.clone(), status: .NotTried
+            })
+        }
+    }
+    facts.sort_by(|a: data.LearnFact, b: data.LearnFact| -> Ordering { std.Ord.cmp(a.key, b.key) })
+    let commit = read_repo_commit(repo)
+    (if commit == "local" && !primary_hash.is_empty() { primary_hash[..8].clone() } else { commit }, facts)
+}
+
+/// Stages Pass 1 candidate facts onto explicit `learn/<id>` branch via `redact.CleanFact` (never mutates `main`).
+pub fn stage_candidates(branch_name: str, repo: str, facts: Vec<data.LearnFact>, scrambler: redact.Scrambler, redactor: keys.Redactor)
+    -> (u64, u64) needs { graph.Graph, outside.Hashes } fails { LearnError } {
+    let main = redact.clean_name(graph.MAIN_BRANCH) ?? fail err("ERR_BRANCH", "invalid main branch")
+    let branch = redact.clean_name(branch_name) ?? fail err("ERR_BRANCH", "invalid learn branch")
+    let main_head = graph.Graph.branch_head(main) catch { e => fail err(e.code, e.detail) }
+    let _ = graph.Graph.create_branch(branch, main) catch { e => fail err(e.code, e.detail) }
+    let learn_head = main_head
+    for i in 0..facts.len() {
+        let f = facts[i].clone()
+        f.status = .NotTried
+        learn_head = graph.Graph.put_fact(to_clean_fact(f, repo, i + 1, scrambler, redactor), branch) catch { e => fail err(e.code, e.detail) }
+    }
+    (main_head, learn_head)
+}
+
+priv fn refuse(why: str) -> outside.Failed { outside.Failed { fault: .Refused, why: why.clone() } }
+priv fn check_clean_path(path: str) fails { outside.Failed } {
+    if !path.starts_with("/") || path.contains("\0") || path.split("/").contains("..") { fail refuse("invalid path") }
+}
+
+priv fn check_below_no_links(path: str, under: str) -> bool needs { std.sys.Fs } fails { outside.Failed } {
+    check_clean_path(under)?; check_clean_path(path)?
+    if path != under && !outside.is_below(path, under) { fail refuse("path outside root") }
+    let ustat = std.sys.Fs.lstat(under) catch { e => if e.kind is .NotFound { return false } else { fail refuse("root unreadable") } }
+    if !(ustat.kind is .Dir) { fail refuse("root is not a plain directory") }
+    let canon_under = std.sys.Fs.resolve(under) catch { _ => fail refuse("cannot resolve root") }
+    if path == under { return true }
+    let parts = path[under.len() + 1..].clone().split("/")
+    let cur = under.clone()
+    for i in 0..parts.len() {
+        cur = "$cur/${parts[i]}"
+        let st = std.sys.Fs.lstat(cur) catch { e => if e.kind is .NotFound { return false } else { fail refuse("path unreadable") } }
+        if st.kind is .Symlink { fail refuse("symlink refused") }
+        if i + 1 < parts.len() && !(st.kind is .Dir) { fail refuse("non-directory component") }
+    }
+    let canon_path = std.sys.Fs.resolve(path) catch { _ => fail refuse("cannot resolve target") }
+    if !outside.is_below(canon_path, canon_under) { fail refuse("canonical path escapes root") }
+    true
+}
+
+priv fn read_plain_nofollow(path: str, most: u64) -> Option<Vec<u8>> needs { std.sys.Fs } fails { outside.Failed } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) catch { e => if e.kind is .NotFound { return .None } else { fail refuse(e.kind.message()) } }
+    defer std.sys.Fs.close_quiet(move fd)
+    if !((std.sys.Fs.stat_fd(fd) catch { e => fail refuse(e.kind.message()) }).kind is .File) { fail refuse("not a regular file") }
+    let (out, cap) = (std.bytes.Bytes.new(), std.num.min(most, outside.MOST_PART))
+    while out.len() <= cap && (std.sys.Fs.read_some(fd, mut out) catch { e => fail refuse(e.kind.message()) }) > 0 {}
+    if out.len() > cap { fail refuse("file too large") }
+    .Some(std.bytes.Bytes.into_vec(move out))
+}
+
+priv fn write_nofollow_atomic(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { outside.Failed } {
+    check_clean_path(path)?
+    let parent = std.path.parent(path) ?? fail refuse("missing parent")
+    if !((std.sys.Fs.lstat(parent) catch { _ => fail refuse("parent missing") }).kind is .Dir) { fail refuse("parent is symlink or non-directory") }
+    if (try std.sys.Fs.lstat(path)) is .Ok(st) && !(st.kind is .File) { fail refuse("refusing to overwrite symlink or non-file") }
+    let (pid, nonce) = std.sys.Fs.temp_seed(path)
+    let tmp = std.path.join(parent, ".workshop-$pid-$nonce.tmp")
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(tmp), .CreateNew, 384) catch { e => fail refuse(e.kind.message()) }
+    let wr = try std.sys.Fs.write_all(fd, bytes)
+    std.sys.Fs.close_quiet(move fd)
+    if wr is .Err(e) { let _ = (try std.sys.Fs.remove(tmp)).is_ok(); fail refuse(e.kind.message()) }
+    let p_ok = (try std.sys.Fs.lstat(parent)).ok().map({ move st => st.kind is .Dir }) ?? false
+    let t_bad = (try std.sys.Fs.lstat(path)) is .Ok(st2) && !(st2.kind is .File)
+    if !p_ok || t_bad { let _ = (try std.sys.Fs.remove(tmp)).is_ok(); fail refuse("symlink appeared during save") }
+    std.sys.Fs.rename(tmp, path) catch { e => { let _ = (try std.sys.Fs.remove(tmp)).is_ok(); fail refuse(e.kind.message()) } }
+}
+
+/// Symlink-safe `outside.Others` layer over `std.sys.Fs` for `clawban-workshop` (0 subprocesses).
+pub layer FsOthers: outside.Others needs { std.sys.Fs } {
+    fn load(path: str) -> Option<Vec<u8>> fails { outside.Failed } {
+        check_clean_path(path)?
+        if (try std.path.parent(path)).ok() is .Some(parent) && (try std.sys.Fs.lstat(parent)) is .Ok(pst) && !(pst.kind is .Dir) { fail refuse("parent is symlink or non-directory") }
+        read_plain_nofollow(path, outside.MOST_PART)?
+    }
+    fn part(path: str, under: str, from: u64, most: u64) -> Option<outside.Part> fails { outside.Failed } {
+        if !check_below_no_links(path, under)? { return .None }
+        let .Some(bytes) = read_plain_nofollow(path, outside.MOST_PART)? else { return .None }
+        let start = std.num.min(from, bytes.len())
+        let end = std.num.min(start + std.num.min(most, outside.MOST_PART), bytes.len())
+        .Some(outside.Part { bytes: bytes[start..end].to_vec(), file: path.clone(), size: bytes.len(), modified_ns: 0 })
+    }
+    fn list(folder: str, under: str, most: u32, _links: bool) -> Option<Vec<outside.Found>> fails { outside.Failed } {
+        if !check_below_no_links(folder, under)? { return .None }
+        let .Ok(fst) = (try std.sys.Fs.lstat(folder)) else { return .None }
+        if !(fst.kind is .Dir) { fail refuse("not a directory") }
+        let .Ok(names) = (try std.sys.Fs.list(folder)) else { return .None }
+        if names.len() > most.to_u64() { fail refuse("too many entries") }
+        let out: Vec<outside.Found> = []
+        for entry in names {
+            let .Ok(st) = (try std.sys.Fs.lstat(std.path.join(folder, entry.name))) else { continue }
+            if (st.kind is .Symlink) || (!(st.kind is .Dir) && !(st.kind is .File)) { continue }
+            out.push(outside.Found { name: entry.name.clone(), is_folder: st.kind is .Dir, bytes: if st.kind is .Dir { 0 } else { st.len }, changed_at: base.Moment { ms: 0 } })
+        }
+        out.sort_by(|a: outside.Found, b: outside.Found| -> Ordering { std.Ord.cmp(a.name, b.name) }); .Some(out)
+    }
+    fn save(path: str, _was: Option<Vec<u8>>, now: Option<Vec<u8>>) fails { outside.Failed } {
+        match now {
+            .Some(bytes) => write_nofollow_atomic(path, bytes)?
+            .None => {
+                check_clean_path(path)?
+                if (try std.sys.Fs.lstat(path)) is .Ok(st) && !(st.kind is .File) { fail refuse("refusing to remove symlink") }
+                std.sys.Fs.remove(path) catch { e => fail refuse(e.kind.message()) }
+            }
+        }
+    }
+    fn save_unlinked(path: str, _was: Option<Vec<u8>>, now: Vec<u8>) fails { outside.Failed } { write_nofollow_atomic(path, now)? }
+    fn make_folder(folder: str, under: str) fails { outside.Failed } {
+        check_clean_path(under)?; check_clean_path(folder)?
+        if !outside.is_below(folder, under) { fail refuse("folder outside root") }
+        if !((std.sys.Fs.lstat(under) catch { _ => fail refuse("root missing") }).kind is .Dir) { fail refuse("root is not a directory") }
+        let canon_under = std.sys.Fs.resolve(under) catch { _ => fail refuse("cannot resolve root") }
+        let cur = under.clone()
+        for seg in folder[under.len() + 1..].clone().split("/") {
+            cur = "$cur/$seg"
+            match (try std.sys.Fs.lstat(cur)) {
+                .Ok(st) => if !(st.kind is .Dir) { fail refuse("symlink or non-directory in path") }
+                .Err(e) => if e.kind is .NotFound {
+                    std.sys.Fs.create_dir_mode(cur, 448) catch { ce => if !(ce.kind is .Exists) { fail refuse(ce.kind.message()) } }
+                    if !((std.sys.Fs.lstat(cur) catch { _ => fail refuse("created dir missing") }).kind is .Dir) { fail refuse("symlink appeared") }
+                } else { fail refuse(e.kind.message()) }
+            }
+        }
+        if !outside.is_below(std.sys.Fs.resolve(folder) catch { _ => fail refuse("cannot resolve folder") }, canon_under) { fail refuse("folder escapes root") }
+    }
+}

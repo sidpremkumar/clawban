@@ -254,15 +254,16 @@ priv fn wants(mut v: ui.View<In>, card: Card, at: Slot, what: str, detail: str, 
 /// The last line: what can be done with the card.
 priv fn draw_actions(mut v: ui.View<In>, card: Card, at: Slot, done: bool, t: kit.Theme) {
     if card.agent is .None { can_start } {
-        if !can_start { return }
+        if !can_start && !card.can_take_over { return }
         v.row("actions", ui.Box { align: .Center, gap: kit.SPACE_SM }) { mut v =>
             if card.due is .Some(due) { draw_due(mut v, due, done, t) }
             v.space()
-            kit.button(mut v, "start", "Start", kit.ButtonLook { tip: "Start an agent on this card in ${card.app()}" }, t, .Pressed { at, what: .Start })
+            if card.can_take_over { kit.button(mut v, "take_over", "Take Over", kit.ButtonLook { icon: "wrench.and.screwdriver", tip: "Open this card's branch World in Workshop as Owned" }, t, .Pressed { at, what: .TakeOver }) }
+            if can_start { kit.button(mut v, "start", "Start", kit.ButtonLook { tip: "Start an agent on this card in ${card.app()}" }, t, .Pressed { at, what: .Start }) }
         }
         return
     }
-    if !card.agent.is_there() && card.pulls.is_empty() { return }
+    if !card.agent.is_there() && card.pulls.is_empty() && !card.can_take_over { return }
     v.row("actions", ui.Box { align: .Center, gap: kit.SPACE_SM }) { mut v =>
         let asks = card.agent is .Waiting { .. }
         if asks { kit.button(mut v, "answer", "Answer", kit.ButtonLook { tint: .Some(t.shade(.AmberText)) }, t, .Pressed { at, what: .Answer }) }
@@ -272,6 +273,7 @@ priv fn draw_actions(mut v: ui.View<In>, card: Card, at: Slot, done: bool, t: ki
             draw_pulls(mut v, pull_words(card.pulls, asks), icon, t.color(tone), review, card.pulls.len(), t, .Pressed { at, what: .Pulls })
         }
         v.space()
+        if card.can_take_over { kit.button(mut v, "take_over", "Take Over", kit.ButtonLook { icon: "wrench.and.screwdriver", tip: "Open this card's branch World in Workshop as Owned" }, t, .Pressed { at, what: .TakeOver }) }
         if card.agent.is_there() {
             if card.chats { kit.icon_button(mut v, "chat", "Open the agent's chat here", "bubble.left", kit.ButtonLook {}, t, .Pressed { at, what: .Chat }) }
             kit.icon_button(mut v, "app", "Open in ${card.app()}", "arrow.up.forward.square", kit.ButtonLook {}, t, .Pressed { at, what: .OpenApp })

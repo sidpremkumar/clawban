@@ -63,10 +63,18 @@ static bool g_held;
 void shell_hold(void) { g_held = true; }
 void shell_listen(void) { g_held = false; }
 
-// Keys typed into a native text box can come all at once. The box holds the rest back itself where it has to.
+static bool is_stage_responder(NSResponder *r) {
+    Class stage = NSClassFromString(@"ShellStage");
+    if (!stage || ![r isKindOfClass:NSView.class]) return false;
+    for (NSView *v = (NSView *)r; v; v = v.superview) if ([v isKindOfClass:stage]) return true;
+    return false;
+}
+
+// Keys typed into a native text box or a live Workshop stage can come all at once. The box holds the rest back itself where it has to.
 static bool needs_answer(NSEvent *e) {
     if (e.type == NSEventTypeLeftMouseDown || e.type == NSEventTypeLeftMouseUp) return true;
-    return e.type == NSEventTypeKeyDown && ((e.modifierFlags & NSEventModifierFlagCommand) || ![e.window.firstResponder isKindOfClass:NSTextView.class]);
+    return e.type == NSEventTypeKeyDown && ((e.modifierFlags & NSEventModifierFlagCommand)
+        || (![e.window.firstResponder isKindOfClass:NSTextView.class] && !is_stage_responder(e.window.firstResponder)));
 }
 
 // MARK: Coming forward by itself

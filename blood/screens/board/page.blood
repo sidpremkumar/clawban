@@ -75,6 +75,7 @@ priv fn card(page: data.BoardPage, row: data.CardRow, names: Map<str, str>, site
         archives: page.board.linear.is_some() && row.issue.is_some() && row.linear_sync != .OnlyHere, dismissed: row.turn_dismissed
         // The face has room for two lines of it.
         help: match asks { .Some(.Failed) => why_failed(row), .Some(.Answer) => row.says.clone() ?? "", .Some(_) => YOUR_TURN.clone(), .None => "" }
+        can_take_over: !closed && (row.agent.is_some() || row.branch.is_some() || !row.pulls.is_empty())
     }
 }
 

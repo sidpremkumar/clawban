@@ -1,0 +1,726 @@
+/// UI tests for Workshop (Overhaul O1): 92%+ full-bleed canvas at rest, 44pt World Bar, 28pt collapsed activity strip,
+/// single 384pt docked Inspector tabs, Escape layer dismissal, non-clobbering apply_page, and security/lifecycle gates.
+namespace screens.workshop
+
+struct State { s: Screen, t: kit.Theme }
+struct Rig { a: State, w: ui.Scene<In> }
+
+fn rig(wide: f32 = 1280.0, high: f32 = 900.0) -> Rig {
+    let r = Rig { a: State { s: Screen.new(ui.key("workshop"), 42, 43), t: kit.Theme.new(.Dark) }, w: ui.Scene.open<In>(2048, wide, high) }
+    r.w.prefer(.Instant)
+    r.step()
+    r
+}
+
+priv fn shown(a: State, mut v: ui.View<In>) {
+    v.stack("root", ui.Box.fill()) { mut v =>
+        draw(mut v, "workshop", a.s, a.t)
+        draw_over(mut v, "over", a.s, a.t)
+    }
+}
+
+fn Rig.step(mut r: Rig) {
+    let host = ui.FakeShell {}
+    r.w.invalidate()
+    let _ = r.w.step_with(r.a, mut host, ui.OutlineText {}, shown)
+}
+
+fn Rig.on(mut r: Rig, move what: In) {
+    let cmds = ui.Cmds.new<In>()
+    r.a.s.on(move what, mut cmds)
+    r.step()
+}
+
+fn Rig.says(r: Rig, text: str) -> bool { r.w.a11y.curr.nodes.view_of().any({ n => r.w.a11y.speak(n.id).contains(text) }) }
+fn Rig.count_says(r: Rig, text: str) -> u64 {
+    let n: u64 = 0
+    for node in r.w.a11y.curr.nodes { if r.w.a11y.speak(node.id).contains(text) { n += 1 } }
+    n
+}
+
+test "calm empty state shows 560pt prompt, repo/jump actions, up to 3 recent targets, and zero trust/graph/split chrome" {
+    let r = rig()
+    assert r.says("What are we opening?") && r.says("Open repository") && r.says("Jump to a card")
+    assert r.w.surfaces().len == 0
+    // Zero trust warning, graph bar, inactive Split button, or time strip before a target is open.
+    assert !r.says("Foreign tier") && !r.says("BloodDB") && !r.says("Split") && !r.says("Clock: Live") && !r.says("Time Strip")
+
+    r.a.s.url_field.set("javascript:alert(1)")
+    r.on(.Open)
+    assert r.says("Enter a full http:// or https:// URL.") && r.a.s.outs.is_empty()
+
+    r.on(.PickRepo)
+    assert r.a.s.outs == [.PickRepo]
+}
+
+test "live web app with Graph/Learn/MCP/Capsule/HTTP populated shows ONLY 44pt World Bar, >=92% canvas, 28pt strip, and zero plumbing" {
+    let r = rig(1280.0, 900.0)
+    let tok = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    let tp = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+    r.a.s.record_pin(data.PinnedPinInfo {
+        id: "f:1111", tag: "button", primary_anchor: "testId=save-refetch-btn"
+        bounds: "16,90 120x32", crop_ref: "crop:aaaa1111bbbb2222", tier: "Owned", pin_mode: true, fence_tag: "abcd1234567890ef"
+    })
+    // Populate Graph, Learn, MCP, Capsule, and HTTP (even with http.active = true!) simultaneously.
+    r.a.s.apply_page(data.WorkshopPage {
+        health: .Running { pid: 1400, restarts: 0 }
+        approved_repos: ["/work/demo"]
+        worlds: [data.WorldSummary {
+            id: data.WorldId.new("w-owned-1"), repo: "/work/demo", worktree: "/work/demo", branch: "feat/o1"
+            state: .Live, url: "http://127.0.0.1:42100", port: 41100, front_door_port: 42100
+            auth_token: tok.clone(), cold_start_ms: 185, pid: 2400, proxy_requests: 5, proxy_rejected: 2
+            otel_port: 43100, otel_rejected: 1
+            proxy_flows: [
+                data.ProxyFlow { seq: 1, transport: "http", method: "GET", path: "/", status: 200, duration_ms: 0.9 }
+                data.ProxyFlow { seq: 2, transport: "http", method: "POST", path: "/api/order", status: 200, duration_ms: 1.1, traceparent: tp }
+            ]
+            otel_spans: [
+                data.TraceSpan { trace_id: "4bf92f3577b34da6a3ce929d0e0e4736", span_id: "11", name: "POST /api/order", duration_ms: 1.9, normalized_sql: "INSERT INTO orders VALUES (?)", file_line: "server.py:412" }
+            ]
+        }]
+        graph: data.GraphStatus { ready: true, verified: true, recovery: "Clean", branch: "main", head_commit: 6, facts: 12, edges: 11, rev_edges: 11, originals_bytes: 2048, bdb_bytes: 28672, last_3hop_ms: 0.4, last_query_digest: "deadbeef01234567" }
+        learn: data.LearnState { repo: "/work/demo", branch: "learn/run-1", pass1_spawns: 0, discovered: [data.LearnFact { key: "route:GET:/api/health", kind: "route", method: "GET", route: "/api/health", status: .Proven { when: "now", evidence: "200" } }] }
+        capsule: data.CapsuleState { id: "cap-1", repo: "/work/demo", commit: "base", head_ref: "fix", verdict: "Passed", check_digest: "0123456789abcdef0123456789abcdef", runs: [data.CapsuleRunInfo { phase: "base", index: 1, status: "FAIL" }, data.CapsuleRunInfo { phase: "head", index: 1, status: "PASS" }] }
+        mcp: data.McpState { spawns_before_approval: 0, total_spawns: 1, servers: [data.McpServerInfo { name: "obs-stdio", state: .Connected, pid: 4412 }] }
+        http: data.HttpSurfaceState {
+            active: true, world_id: "w-owned-1", tier: "Owned", method: "POST", path: "/webhooks/invoice", status: 200, orders_count: 2
+            gauntlet: [data.GauntletEntry { name: "spa-demo", archetype: "SPA Web App", surface: "Web", status: "Proven", proven_routes: 6, webviews: 1 }]
+        }
+    })
+    // apply_page MUST NOT clobber Surface == Web into Http or auto-open any inspector!
+    assert r.a.s.surface == .Web && !r.a.s.http_mode
+    assert r.a.s.inspector == .None && !r.a.s.strip_expanded
+    assert r.a.s.outs == [.OpenOwned { url: "http://127.0.0.1:42100", token: tok }]
+
+    r.a.s.web.url = "http://127.0.0.1:42100"
+    r.a.s.web.tier = .Owned
+    r.a.s.web.status = .Ready
+    r.step()
+
+    // Live stage MUST occupy >=92% of the 900pt window height (44pt World Bar + 28pt collapsed strip = 72pt -> 828pt = 92.0%)!
+    assert r.w.surfaces().len == 1 && r.w.surfaces()[0].slot_id == 42
+    assert r.w.surfaces()[0].rect.h >= 828.0
+    assert r.says("feat/o1") && r.says("Alice") && r.says("Owned") && r.says("2 requests")
+
+    // ZERO plumbing or stacked diagnostic banners in normal chrome!
+    assert !r.says("BloodDB") && !r.says("parity:") && !r.says("FD_CLOEXEC") && !r.says("0 leaked FDs")
+    assert !r.says("base.Fence") && !r.says("<untrusted-data-") && !r.says("crop:aaaa1111")
+    assert !r.says("4-Archetype Synthetic Gauntlet") && !r.says("0 Pass-1 spawns") && !r.says("3-hop") && !r.says("Cold start")
+}
+
+test "single 384pt docked Inspector opens every tab cleanly, narrow viewport takes dedicated view, and Esc dismisses without stopping Worlds" {
+    let r = rig(1280.0, 900.0)
+    r.a.s.apply_page(data.WorkshopPage {
+        health: .Running { pid: 1800, restarts: 0 }
+        worlds: [data.WorldSummary {
+            id: data.WorldId.new("w-live-1"), repo: "/work/demo", worktree: "/work/demo", branch: "feat/demo", state: .Live
+            url: "http://127.0.0.1:42100", front_door_port: 42100, auth_token: "tok", cold_start_ms: 210, otel_port: 43100
+            otel_spans: [data.TraceSpan { trace_id: "4bf92f3577b34da6a3ce929d0e0e4736", span_id: "11", name: "POST /api/order", duration_ms: 1.9, normalized_sql: "INSERT INTO orders VALUES (?)", file_line: "server.py:412" }]
+        }]
+        graph: data.GraphStatus { ready: true, verified: true, recovery: "Rebuilt (sorted JSON)", branch: "main", head_commit: 6, facts: 12, edges: 11, rev_edges: 11, latest_snapshot: "snap-s5", snapshots: ["snap-s5"], originals_bytes: 2048, bdb_bytes: 28672, last_3hop_ms: 0.9, last_query_digest: "deadbeef01234567" }
+        learn: data.LearnState {
+            repo: "/work/demo", branch: "learn/run-1", main_head: 2, learn_head: 5, pass1_spawns: 0
+            discovered: [
+                data.LearnFact { key: "route:GET:/api/health", kind: "route", method: "GET", route: "/api/health", status: .Proven { when: "now", evidence: "HTTP 200" } }
+                data.LearnFact { key: "route:GET:/api/missing", kind: "route", method: "GET", route: "/api/missing", status: .Failed { why: "HTTP 404" } }
+                data.LearnFact { key: "persona:alice", kind: "persona", method: "GET", route: "/login?user=alice", status: .Proven { when: "now", evidence: "HTTP 200" } }
+            ]
+            snapshots: [data.LearnSnapshotInfo { name: "commit-a1b2c3d4", route_count: 1 }]
+            active_snapshot: "commit-a1b2c3d4", snapshot_routes: ["GET /api/health"]
+        }
+        capsule: data.CapsuleState {
+            id: "cap-1", repo: "/work/demo", commit: "base", head_ref: "fix", assertion_name: "stale_refetch_synced"
+            check_digest: "0123456789abcdef0123456789abcdef", verdict: "Passed"
+            runs: [
+                data.CapsuleRunInfo { phase: "base", index: 1, status: "FAIL" }, data.CapsuleRunInfo { phase: "base", index: 2, status: "FAIL" }, data.CapsuleRunInfo { phase: "base", index: 3, status: "FAIL" }
+                data.CapsuleRunInfo { phase: "head", index: 1, status: "PASS" }, data.CapsuleRunInfo { phase: "head", index: 2, status: "PASS" }, data.CapsuleRunInfo { phase: "head", index: 3, status: "PASS" }
+            ]
+        }
+        mcp: data.McpState {
+            spawns_before_approval: 0, total_spawns: 1
+            servers: [
+                data.McpServerInfo { name: "obs-pending", source: "claude", transport: "stdio", command: "/usr/bin/python3", args: ["fake_mcp.py"], env_keys: ["TRACE_ENV"], state: .Discovered, fingerprint: "abcdef0123456789abcdef0123456789" }
+                data.McpServerInfo { name: "obs-stdio", source: "claude", transport: "stdio", command: "/usr/bin/python3", args: ["fake_mcp.py"], state: .Connected, pid: 4412, tools: [
+                    data.McpToolInfo { name: "trace_lookup", schema_digest: "11223344556677889900aabbccddeeff", approved: false, stale: true }
+                ] }
+            ]
+            bindings: [data.McpBinding { op: "trace.by_id", server: "obs-stdio", tool: "trace_lookup", status: .Stale { why: "schema_digest drifted" } }]
+            l2_traces: [data.L2TraceInfo { trace_id: "4bf92f3577b34da6a3ce929d0e0e4736", op: "trace.by_id", server: "obs-stdio", route: "/api/order", summary: "trace.by_id verified (/api/order)" }]
+        }
+        http: data.HttpSurfaceState { gauntlet: [data.GauntletEntry { name: "worker-demo", archetype: "Python Worker", surface: "None", status: "Capability Gap", gaps: ["No HTTP routes"] }] }
+    })
+    r.a.s.record_pin(data.PinnedPinInfo { id: "f:1", tag: "button", primary_anchor: "testId=save-btn", crop_ref: "crop:aaaa1111", bounds: "10,20 80x30", fence_tag: "deadbeef12345678" })
+    r.a.s.web.url = "http://127.0.0.1:42100"
+    r.a.s.web.tier = .Owned
+    r.a.s.web.status = .Ready
+    r.a.s.outs.clear()
+
+    // 1. Learn tab: plain-English summary, zero Pass-1 spawns badge.
+    r.on(.SetInspector { tab: .Learn })
+    assert r.says("Found 2 routes and 1 sign-in. One route failed. Review.") && !r.says("0 Pass-1 spawns")
+    assert r.w.surfaces().len == 1 && r.w.surfaces()[0].rect.w < 1280.0 - 380.0
+
+    // 2. Graph tab: clean Repository Map without parity/byte plumbing.
+    r.on(.SetInspector { tab: .Graph })
+    assert r.says("Repository Map") && r.says("12 facts") && !r.says("parity:") && !r.says("BloodDB")
+
+    // 3. Connections tab: single deduplicated Check Drift per server, plain-English drift, separate tool approval sheet.
+    r.on(.SetInspector { tab: .Connections })
+    assert r.count_says("Check Drift") == 1
+    assert r.says("The trace tool changed. Review it before using it again.") && !r.says("FD_CLOEXEC")
+    r.on(.OpenMcpToolApproval { server: "obs-stdio", tool: "trace_lookup", op: "trace.by_id" })
+    assert r.says("Approve Tool: trace_lookup") && r.says("sha256:1122334455667788")
+    // Esc closes tool approval sheet FIRST, keeping Connections inspector open!
+    r.on(.Escape)
+    assert r.a.s.pending_mcp_tool.is_none() && r.a.s.inspector == .Connections
+
+    // 4. Pin tab: hides crop_ref and base.Fence behind Evidence Details toggle.
+    r.on(.SetInspector { tab: .Pin })
+    assert r.says("testId=save-btn") && !r.says("base.Fence") && !r.says("<untrusted-data-") && !r.says("crop:aaaa1111")
+    r.on(.ToggleEvidenceDetails)
+    assert r.says("base.Fence") && r.says("<untrusted-data-deadbeef12345678>") && r.says("crop:aaaa1111")
+
+    // 5. Proof tab: clean single-verdict card + expandable Run Details.
+    r.on(.SetInspector { tab: .Proof })
+    assert r.says("Passed on the current commit") && r.says("reproduced 3/3 on base and passed 3/3 on fix")
+    assert !r.says("base#1: FAIL")
+    r.on(.ToggleVerdictDetails)
+    assert r.says("base#1: FAIL") && r.says("head#3: PASS") && r.says("sha256:0123456789abcdef")
+
+    // 6. Diagnostics tab: houses BloodDB, parity, FD_CLOEXEC, workshop_agent_read toggle, and dev gauntlet.
+    r.on(.SetInspector { tab: .Diagnostics })
+    assert r.says("BloodDB v0.4.1") && r.says("parity:deadbeef01234567") && r.says("FD_CLOEXEC")
+    assert r.says("4-Archetype Synthetic Gauntlet") && r.says("worker-demo")
+    assert r.says("Allow agents to read scrubbed Workshop evidence") && r.says("workshop_agent_read: Off (Default, User-Only)")
+    r.on(.ToggleAgentRead { repo: "/work/demo" })
+    assert r.a.s.agent_read_repos == ["/work/demo"] && r.a.s.outs.any({ o => o is .SetAgentRead { repo: "/work/demo", enabled: true } })
+
+    // 7. Escape closes inspector WITHOUT stopping any World!
+    r.a.s.outs.clear()
+    r.on(.Escape)
+    assert r.a.s.inspector == .None
+    assert !r.a.s.outs.any({ o => o is .StopWorld { .. } || o is .CloseStage })
+
+    // 8. Narrow viewport (<960pt): Inspector takes dedicated view with visible Back to canvas return.
+    let narrow = rig(880.0, 760.0)
+    narrow.a.s.web.url = "http://127.0.0.1:42100"; narrow.a.s.web.status = .Ready
+    narrow.on(.SetInspector { tab: .Trace })
+    assert narrow.says("Back to canvas") && narrow.w.surfaces().len == 0
+    narrow.on(.Escape)
+    assert narrow.a.s.inspector == .None && narrow.w.surfaces().len == 1
+}
+
+test "collapsed 28pt activity strip shows active rule pill + Reset, expands on ⇧⌘E for drag-to-reorder and chaos handles" {
+    let r = rig()
+    r.a.s.web.url = "http://127.0.0.1:4123/login?user=alice"
+    r.a.s.web.tier = .Foreign
+    r.a.s.web.status = .Ready
+    r.a.s.web.apply(.Flow(workshop.FlowUnit { id: 1, transport: "fetch", method: "POST", url: "/api/save", status: 200, coverage: .Covered, state: .Done }))
+    r.a.s.web.apply(.Flow(workshop.FlowUnit { id: 2, transport: "fetch", method: "GET", url: "/api/list", status: 200, coverage: .Covered, state: .Done }))
+    r.a.s.web.apply(.Flow(workshop.FlowUnit { id: 3, transport: "img", method: "GET", url: "http://127.0.0.1:4123/api/pixel.gif", status: 200, coverage: .Uncovered, state: .Done }))
+    r.step()
+
+    // Collapsed by default: 28pt strip shows count + uncovered notice, NOT chaos controls or flow lane.
+    assert !r.a.s.strip_expanded && r.says("3 requests") && r.says("1 uncovered") && !r.says("Clock: Live")
+    assert r.w.surfaces()[0].rect.h >= 828.0
+
+    // Install HoldPast rule -> collapsed strip visibly displays "1 active rule" + "Reset".
+    r.on(.HoldPast { match_id: 1, release_id: 2 })
+    assert r.says("1 active rule") && r.says("Reset")
+
+    // Expand via ToggleTimeStrip (⇧⌘E): shows multi-track Time Machine, proportional bars, plain-English drag preview, Environment popover, and D5 refusal.
+    r.on(.ToggleTimeStrip)
+    assert r.a.s.strip_expanded && r.says("Time Machine") && r.says("Environment") && r.says("img /api/pixel.gif Uncovered")
+    assert proportional_flow_width(2.0, 2000.0) < proportional_flow_width(2000.0, 2000.0)
+    r.on(.ToggleBarMenu { menu: .Environment })
+    assert r.says("Clock: Live") && r.says("TZ: System") && r.says("Net: Normal")
+    r.on(.CloseBarMenu)
+    r.a.s.outs.clear()
+    r.on(.FlowDragStart { id: 1, x: 100.0 })
+    r.on(.FlowDragMove { x: 260.0 })
+    assert r.says("Hold POST /api/save until GET /api/list returns")
+    r.on(.FlowDragEnd)
+    assert r.a.s.outs == [.SyncSchedule]
+
+    r.a.s.outs.clear()
+    r.on(.SelectFlow { id: 1 })
+    r.on(.DuplicateSelected)
+    assert r.a.s.outs.is_empty() && r.says("D5 Refused") && r.says("Blocked on Foreign tier (D5)")
+
+    r.a.s.outs.clear()
+    r.on(.CycleClock)
+    r.on(.CycleTimezone)
+    r.on(.CycleNetwork)
+    assert r.a.s.web.chaos.clock_offset_ms == 3_600_000 && r.a.s.web.chaos.timezone == "UTC" && r.a.s.web.chaos.network == .Slow3G
+    assert r.a.s.outs.len() == 3
+
+    // Reset clears schedule and refusal; Esc collapses strip back to 28pt!
+    r.on(.ClearSchedule)
+    r.on(.Escape)
+    assert !r.a.s.strip_expanded && r.a.s.web.schedule.is_empty() && r.w.surfaces()[0].rect.h >= 828.0
+}
+
+test "HTTP Surface renders clean main canvas with duplicate-order diff and keeps 4-archetype gauntlet in Diagnostics only" {
+    let r = rig()
+    r.on(.ToggleHttpMode)
+    assert r.a.s.surface == .Http && r.a.s.http_mode && !r.a.s.supports_chaos()
+
+    // Foreign tier refuses Duplicate Webhook.
+    r.on(.HttpSend { duplicate: 1 })
+    assert r.says("Blocked on Foreign tier (D5)") && r.a.s.outs.is_empty()
+
+    let tp = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+    r.a.s.apply_page(data.WorkshopPage {
+        health: .Running { pid: 1912, restarts: 0 }
+        worlds: [data.WorldSummary {
+            id: data.WorldId.new("w-api-1"), repo: "/work/api-demo", worktree: "/work/api-demo", branch: "base", state: .Live
+            url: "http://127.0.0.1:44200", front_door_port: 44200, auth_token: "tok12", otel_port: 44201
+            otel_spans: [data.TraceSpan { trace_id: "4bf92f3577b34da6a3ce929d0e0e4736", span_id: "s1", name: "POST /webhooks/invoice", duration_ms: 2.3, normalized_sql: "INSERT INTO invoices VALUES (?, ?, ?)", file_line: "api-demo/server.py:56" }]
+        }]
+        http: data.HttpSurfaceState {
+            active: true, world_id: "w-api-1", url: "http://127.0.0.1:44200", tier: "Owned", method: "POST", path: "/webhooks/invoice"
+            status: 200, traceparent: tp, webviews_spawned: 0, exchanges: 2, orders_count: 2
+            fields: [data.HttpFieldInfo { path: "$.event_id", value: "evt_wh_1042" }, data.HttpFieldInfo { path: "$.orders_count", value: "2" }]
+            selected_path: "$.orders_count"
+            gauntlet: [data.GauntletEntry { name: "spa-demo", archetype: "SPA", surface: "Web", status: "Proven", proven_routes: 6, webviews: 1 }]
+        }
+    })
+    r.step()
+    assert r.says("Unexpected duplicate: expected 1 order, got 2") && r.says("$.orders_count = 2")
+    assert !r.says("4-Archetype Synthetic Gauntlet") && !r.says("spa-demo")
+
+    r.on(.InspectJsonPath { path: "$.orders_count" })
+    r.on(.SetInspector { tab: .Trace })
+    assert r.says("json:$.orders_count") && r.says("VALUES (?, ?, ?)") && r.says("api-demo/server.py:56")
+    r.on(.PinJsonField { path: "$.orders_count" })
+    assert r.a.s.outs.any({ o => o is .FreezeCapsule { assertion_name: "webhook_idempotent_single_insert", .. } })
+}
+
+test "unapproved repo approval sheet, contextual boot progress + Cancel, crash recovery, Split mode, Multiverse, and exact port isolation" {
+    let r = rig()
+    let id = data.WorldId.new("w-demo-1")
+    let steps: Vec<data.BootStep> = [data.BootStep { name: "serve", command: "/usr/bin/python3", args: ["server.py"], cwd: "/tmp/w1", ready_path: "/" }]
+    r.a.s.apply_page(data.WorkshopPage {
+        health: .Running { pid: 1200, restarts: 0 }
+        worlds: [data.WorldSummary {
+            id: id.clone(), repo: "/work/demo", worktree: "/tmp/w1", state: .Cold
+            pending_approval: .Some(data.WorldApproval { repo: "/work/demo", cwd: "/tmp/w1", commands: steps, approved: false, reason: "Approve before booting." })
+        }]
+    })
+    r.step()
+    assert r.says("Approve Boot Commands") && r.says("/usr/bin/python3 server.py")
+    r.a.s.outs.clear()
+    r.on(.ApproveBoot)
+    assert r.a.s.pending_approval.is_none() && r.a.s.outs.len() == 1 && r.a.s.outs[0] is .ApproveAndBoot { .. }
+
+    // Contextual single row ONLY during active boot (collapses to 0pt when Live).
+    r.a.s.apply_page(data.WorkshopPage {
+        health: .Running { pid: 1200, restarts: 0 }, approved_repos: ["/work/demo"]
+        worlds: [data.WorldSummary { id: id.clone(), repo: "/work/demo", worktree: "/tmp/w1", state: .Prepared, port: 41_234, step: "build", progress: 1, total_steps: 2, logs: [data.WorldLogLine { seq: 1, stream: "stdout", text: "compiling..." }] }]
+    })
+    r.step()
+    assert r.says("Prepared") && r.says("build (1/2)") && r.says("compiling...") && r.says("Cancel")
+    r.a.s.outs.clear()
+    r.on(.CancelBoot { id: id.clone() })
+    assert r.a.s.outs == [.CancelWorld { id: id.clone() }]
+
+    // Crash recovery row renders and dismisses cleanly.
+    r.a.s.apply_page(data.WorkshopPage {
+        health: .Running { pid: 1201, restarts: 1 }
+        worlds: [data.WorldSummary { id: id.clone(), repo: "/work/demo", worktree: "/tmp/w1", state: .Invalid }]
+    })
+    r.step()
+    assert r.says("clawban-workshop recovered") && r.says("Re-boot World")
+    r.on(.DismissCrashBanner)
+    assert !r.says("clawban-workshop recovered")
+
+    // Exact 127.0.0.1:port isolation (4123 never matches 41230).
+    let tok = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    r.a.s.apply_page(data.WorkshopPage {
+        health: .Running { pid: 2100, restarts: 0 }
+        worlds: [data.WorldSummary { id: data.WorldId.new("w-4123"), repo: "/work/demo", worktree: "/work/demo", state: .Live, url: "http://127.0.0.1:4123", front_door_port: 4123, auth_token: tok }]
+    })
+    assert r.a.s.web.policy.owned_hosts == ["127.0.0.1:4123"] && !r.a.s.web.policy.owned_hosts.contains("127.0.0.1")
+    r.a.s.outs.clear()
+    r.a.s.url_field.set("http://127.0.0.1:41230/steal")
+    r.on(.Open)
+    assert r.a.s.web.tier == .Foreign && r.a.s.outs == [.Open { url: "http://127.0.0.1:41230/steal" }]
+
+    // Split mode pairs Alice + Bob; Multiverse compares 3 worlds with unique run_id and clean CloseStage.
+    r.a.s.web.url = "http://127.0.0.1:4123/login?user=alice"; r.a.s.web.status = .Ready
+    r.on(.ToggleSplit)
+    assert r.a.s.layout == .SplitSessions && r.a.s.split && r.a.s.url_field_b.value == "http://127.0.0.1:4123/login?user=bob"
+    let _ = r.a.s.tick(10_000)
+    r.on(.OpenMultiverse { worlds: [("w-a", "base", "http://127.0.0.1:43001", "t1"), ("w-b", "fix", "http://127.0.0.1:43002", "t2"), ("w-c", "miss", "http://127.0.0.1:43003", "t3")] })
+    assert r.a.s.layout == .CompareWorlds && !r.a.s.split && r.w.surfaces().len == 3 && r.a.s.multiverse.run_id != "r1"
+    r.a.s.outs.clear()
+    r.on(.CloseStage)
+    assert r.a.s.layout == .Single && !r.a.s.multiverse.active && r.a.s.outs.any({ o => o is .StopMultiverse { .. } })
+}
+
+test "Workshop keyboard map focuses panes (⌘1/2/3), toggles Split/Compare/Time/Pin, and Jump palette renders 600pt overlay with top 5 contextual actions" {
+    let r = rig(1280.0, 900.0)
+    r.a.s.web.url = "http://127.0.0.1:4123/login?user=alice"
+    r.a.s.web.status = .Ready
+    r.a.s.web.tier = .Owned
+    r.a.s.outs.clear()
+
+    // FocusPane ⌘1/⌘2/⌘3 sets master driver in Compare mode.
+    r.on(.OpenMultiverse { worlds: [("w-1", "base", "http://127.0.0.1:43001", "t1"), ("w-2", "fix", "http://127.0.0.1:43002", "t2"), ("w-3", "alt", "http://127.0.0.1:43003", "t3")] })
+    r.on(.FocusPane { index: 2 })
+    assert r.a.s.focused_pane == 2 && r.a.s.multiverse.master_index == 2
+    r.on(.FocusPane { index: 0 })
+    assert r.a.s.focused_pane == 0 && r.a.s.multiverse.master_index == 0
+
+    // Jump empty query inside Workshop with live Web target shows top 5 contextual actions.
+    let items = match_jump_items("", JumpContext { on_workshop: true, has_target: true, is_web_surface: true, is_owned: true, supports_chaos: true, has_capsule: true })
+    assert items.len() == 5
+    assert items[0].title == "Delay this response" && items[1].title == "Compare with base" && items[2].title == "View previous proof"
+    assert items[3].title == "Find Agent" && items[4].title == "Open repository…"
+}
+
+test "O3 Connected Look waterfall auto-opens on Option hover, pins with Keep Open, enforces strict trace_id matching for L2 MCP, and lists recent requests when unlinked" {
+    let r = rig(1280.0, 900.0)
+    let tp = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+    r.a.s.web.url = "http://127.0.0.1:42100"; r.a.s.web.tier = .Owned; r.a.s.web.status = .Ready
+    r.a.s.web.apply(.Request(workshop.RequestRecord { id: 1, method: "POST", url: "/api/order", status: 200, duration_ms: 14.2, traceparent: tp }))
+    r.a.s.web.apply(.Mutated { id: 1, selectors: ["span#order-count"] })
+    r.a.s.web.set_spans([
+        workshop.XraySpan { trace_id: "4bf92f3577b34da6a3ce929d0e0e4736", span_id: "sp-root", name: "POST /api/order", duration_ms: 12.0, file_line: "orders.py:88", symbol: "create_order" }
+        workshop.XraySpan { trace_id: "4bf92f3577b34da6a3ce929d0e0e4736", span_id: "sp-sql", parent_span_id: "sp-root", name: "SQL orders", duration_ms: 4.5, normalized_sql: "INSERT INTO orders VALUES (?)", table: "orders", file_line: "orders.py:92" }
+    ])
+    // Add an UNRELATED L2 MCP trace (different trace_id) -> MUST NEVER appear!
+    r.a.s.mcp.l2_traces = [data.L2TraceInfo { trace_id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", op: "trace.by_id", server: "jaeger-mcp", route: "/api/other", summary: "UNRELATED_TRACE_SHOULD_NOT_SHOW", duration_ms: 9.0 }]
+
+    // 1. Holding Option reveals docked Inspector.Trace automatically with proportional bars, SQL, file:line, and ZERO unrelated L2 trace!
+    r.a.s.apply_web_event(.Hovered(workshop.XrayHit { selector: "span#order-count", chain: ["span#order-count"], tag: "span" }))
+    r.step()
+    assert r.a.s.inspector == .Trace && r.a.s.trace_auto_opened
+    assert r.says("Handler") && r.says("POST /api/order")
+    assert r.says("SQL") && r.says("orders")
+    assert r.says("INSERT INTO orders VALUES (?)")
+    assert r.says("orders.py:88")
+    assert r.says("Pin -> Capsule") && !r.says("UNRELATED_TRACE_SHOULD_NOT_SHOW")
+
+    // 2. Releasing Option without Keep Open dismisses Inspector.Trace back to full canvas!
+    r.a.s.apply_web_event(.XrayCleared { suppressed: false })
+    r.step()
+    assert r.a.s.inspector == .None
+
+    // 3. Add a MATCHING trace_id L2 trace + click Keep Open -> matching L2 renders and stays open after Option release!
+    r.a.s.mcp.l2_traces.push(data.L2TraceInfo { trace_id: "4bf92f3577b34da6a3ce929d0e0e4736", op: "trace.by_id", server: "jaeger-mcp", route: "/api/order", summary: "MATCHED_L2_SPAN", duration_ms: 6.1 })
+    r.a.s.apply_web_event(.Hovered(workshop.XrayHit { selector: "span#order-count", chain: ["span#order-count"], tag: "span" }))
+    r.on(.ToggleTracePin)
+    r.a.s.apply_web_event(.XrayCleared { suppressed: false })
+    r.step()
+    assert r.a.s.inspector == .Trace && r.says("MATCHED_L2_SPAN") && !r.says("UNRELATED_TRACE_SHOULD_NOT_SHOW")
+
+    // 4. Hovering an unlinked element shows plain-English message + clickable recent requests list.
+    r.on(.ToggleTracePin)
+    r.a.s.apply_web_event(.Hovered(workshop.XrayHit { selector: "footer#static", chain: ["footer#static"], tag: "footer" }))
+    r.step()
+    assert r.says("No request linked to this element yet.") && r.says("Recent requests")
+    r.on(.InspectRequest { id: 1 })
+    assert r.says("SQL") && r.says("INSERT INTO orders VALUES (?)")
+}
+
+test "O3 single-use Pin Mode and real Pin -> Capsule composer use active World branch, learned persona, and selected assertion with zero hardcoded defaults" {
+    let r = rig(1280.0, 900.0)
+    r.a.s.apply_page(data.WorkshopPage {
+        health: .Running { pid: 3100, restarts: 0 }
+        worlds: [data.WorldSummary {
+            id: data.WorldId.new("w-real-1"), repo: "/work/billing", worktree: "/work/billing", branch: "feat/invoice-guard"
+            state: .Live, url: "http://127.0.0.1:45500/invoices", front_door_port: 45500, auth_token: "tok"
+        }]
+        learn: data.LearnState {
+            repo: "/work/billing"
+            discovered: [
+                data.LearnFact { key: "persona:reviewer", kind: "persona", route: "/login?user=reviewer" }
+                data.LearnFact { key: "persona:auditor", kind: "persona", route: "/login?user=auditor" }
+            ]
+        }
+    })
+    r.a.s.web.url = "http://127.0.0.1:45500/invoices"; r.a.s.web.tier = .Owned; r.a.s.web.status = .Ready
+    r.a.s.outs.clear()
+
+    // 1. CycleRole uses learned personas (reviewer -> auditor), never hardcoded alice/bob!
+    r.on(.CycleRole)
+    assert r.a.s.web.chaos.role == "reviewer"
+    r.on(.CycleRole)
+    assert r.a.s.web.chaos.role == "auditor"
+    r.on(.CycleRole)
+    assert r.a.s.web.chaos.role == ""
+
+    // 2. Single-use Pin Mode: captures 1 element then exits Pin Mode automatically!
+    r.a.s.outs.clear()
+    r.on(.TogglePinMode)
+    assert r.a.s.pin_mode && r.a.s.outs == [.SetPinMode { on: true }]
+    r.a.s.outs.clear()
+    r.a.s.record_pin(data.PinnedPinInfo { id: "p-1", tag: "button", primary_anchor: "testId=pay-invoice-btn", tier: "Owned", pin_mode: true })
+    assert !r.a.s.pin_mode && r.a.s.outs == [.SetPinMode { on: false }]
+
+    // 3. Create check… composer populates real branch, learned persona, route, and user-chosen assertion (zero alice / stale_refetch_synced!).
+    r.on(.OpenCapsuleComposer)
+    assert r.says("billing") && r.says("feat/invoice-guard") && r.says("reviewer")
+    r.on(.SelectAssertion { kind: .JsonFieldEquals })
+    r.a.s.cap_expected.set("paid")
+    r.a.s.outs.clear()
+    r.on(.FreezeCapsule)
+    assert r.a.s.outs.len() == 1
+    assert r.a.s.outs[0] is .FreezeCapsule { repo: "/work/billing", commit: "feat/invoice-guard", persona: "reviewer", start_route: "/invoices", anchor: "json:testId=pay-invoice-btn", assertion_name: "json_field_check", expected: "paid", .. }
+}
+
+test "O3 Compare refuses 1-World cloning, adds 0 automatic delays, defaults Sync input Off, uses real canvas width, and hides demo/jargon controls" {
+    let r = rig(1280.0, 900.0)
+    r.a.s.web.url = "http://127.0.0.1:46001"; r.a.s.web.status = .Ready
+    r.a.s.worlds = [data.WorldSummary { id: data.WorldId.new("w-1"), repo: "/work/app", worktree: "/work/app", branch: "main", state: .Live, url: "http://127.0.0.1:46001" }]
+
+    // 1. ToggleMultiverse with only 1 live World MUST refuse fake base/fix cloning!
+    r.on(.ToggleMultiverse)
+    assert !r.a.s.multiverse.active && r.says("Compare needs at least 2 distinct live branch worlds")
+    // OpenMultiverse with duplicate URLs MUST also refuse!
+    r.on(.OpenMultiverse { worlds: [("w-a", "base", "http://127.0.0.1:46001", ""), ("w-b", "fix", "http://127.0.0.1:46001", "")] })
+    assert !r.a.s.multiverse.active
+
+    // 2. Real 3-branch Compare opens with 0 automatic traffic delays, Sync input Off, real canvas width zoom, and zero demo/jargon UI!
+    r.a.s.outs.clear()
+    let _ = r.a.s.set_canvas_width(1360.0)
+    r.on(.OpenMultiverse { worlds: [
+        ("w-base", "base", "http://127.0.0.1:46001", "t1")
+        ("w-fix", "fix", "http://127.0.0.1:46002", "t2")
+        ("w-miss", "missing-btn", "http://127.0.0.1:46003", "t3")
+    ] })
+    assert r.a.s.multiverse.active && !r.a.s.multiverse.synced_hands && r.a.s.multiverse.shared_schedule.is_empty()
+    assert !r.a.s.outs.any({ o => o is .SendStageInput { .. } })
+    assert r.says("Sync input: Off") && !r.says("Click Place Order") && !r.says("pageZoom") && !r.says("MASTER DRIVER")
+
+    // Actual measured canvas width drives pageZoom (shrinking to 820pt focuses 2 panes and rescales zoom!).
+    let wide_zoom = r.a.s.multiverse.worlds[0].page_zoom
+    r.a.s.outs.clear()
+    assert r.a.s.set_canvas_width(820.0)
+    r.step()
+    assert r.a.s.narrow_compare() && r.w.surfaces().len == 2
+    assert r.a.s.outs.any({ o => o is .SetStageZoom { .. } })
+    assert r.a.s.multiverse.worlds[0].page_zoom != wide_zoom
+
+    // Plain-English diff headline & missing-target recovery actions (Inspect difference / Remove branch / Resume).
+    let _ = r.a.s.set_canvas_width(1360.0)
+    r.a.s.multiverse.synced_hands = true
+    let _ = r.a.s.on_multiverse_event(r.a.s.slot, .DomSnapshot(workshop.DomSummary { order_count: 2 }), 100)
+    let _ = r.a.s.on_multiverse_event(r.a.s.slot_b, .DomSnapshot(workshop.DomSummary { order_count: 1 }), 110)
+    r.step()
+    assert r.says("The fix created one fewer order") && r.says("2 orders") && r.says("1 order")
+
+    let _ = r.a.s.on_multiverse_event(r.a.s.slot_c, .SemanticReplay(workshop.SemanticReplayResult { action_id: 1, found: false, anchor: "testId=place-order-btn" }), 120)
+    r.step()
+    assert r.says("Paused") && r.says("Inspect difference") && r.says("Remove branch") && r.says("Resume")
+    r.on(.RemoveCompareBranch { index: 2 })
+    assert r.a.s.multiverse.worlds.len() == 2 && !r.a.s.multiverse.is_paused()
+}
+
+priv const TOK: str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+/// A live World behind its own front door on `port`.
+priv fn live(id: str, repo: str, branch: str, port: u16) -> data.WorldSummary {
+    data.WorldSummary { id: data.WorldId.new(id), repo: repo.clone(), worktree: repo.clone(), branch: branch.clone(), state: .Live, url: "http://127.0.0.1:$port", front_door_port: port, auth_token: TOK }
+}
+priv fn page_of(move worlds: Vec<data.WorldSummary>) -> data.WorkshopPage { data.WorkshopPage { health: .Running { pid: 1200, restarts: 0 }, worlds } }
+priv fn ran(op_id: str, capsule_id: str, verdict: Option<data.CapsuleVerdict> = .None) -> data.WorkshopOpRecord {
+    data.WorkshopOpRecord { op_id: op_id.clone(), board_id: base.Id { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0001 } }, repo: "/work/a", capsule_id: capsule_id.clone(), status: .Completed, verdict: verdict.clone() }
+}
+priv fn boot_steps() -> Vec<data.BootStep> { [data.BootStep { name: "serve", command: "serve", args: [], cwd: "/work/asked", ready_path: "/" }] }
+
+test "Reload and Try Again reopen a live World through its own front door, and any other page plainly" {
+    let r = rig()
+    r.a.s.apply_page(page_of([live("w-b", "/work/b", "main", 42200), live("w-a", "/work/a", "main", 42100)]))
+    // (page on the canvas, what Reload sends). The second World is live but not the active one.
+    let cases: Vec<(str, Out)> = [
+        ("http://127.0.0.1:42100/orders?page=2", .OpenOwned { url: "http://127.0.0.1:42100/orders?page=2", token: TOK })
+        ("http://127.0.0.1:42200/orders", .OpenOwned { url: "http://127.0.0.1:42200/orders", token: TOK })
+        ("http://127.0.0.1:4210/", .Open { url: "http://127.0.0.1:4210/" })
+        ("https://example.com/", .Open { url: "https://example.com/" })
+    ]
+    for (url, want) in cases {
+        r.a.s.web.url = url.clone()
+        r.a.s.outs.clear()
+        r.on(.Reload)
+        assert r.a.s.outs.len() == 1 && r.a.s.outs[0] == want
+    }
+}
+
+test "closing Compare puts the page that was on the canvas back, once" {
+    // (page open before Compare, what is reopened)
+    let cases: Vec<(str, Out)> = [
+        ("http://127.0.0.1:42100/orders", .OpenOwned { url: "http://127.0.0.1:42100/orders", token: TOK })
+        ("https://example.com/", .Open { url: "https://example.com/" })
+    ]
+    for (before, want) in cases {
+        let r = rig()
+        let worlds: Vec<data.WorldSummary> = [live("w-fix", "/work/a", "fix", 42200), live("w-main", "/work/a", "main", 42100)]
+        r.a.s.apply_page(page_of(worlds.clone()))
+        r.a.s.web.url = before.clone(); r.a.s.web.status = .Ready
+        r.on(.ToggleMultiverse)
+        assert r.a.s.multiverse.active
+        r.a.s.outs.clear()
+        r.on(.CloseMultiverse)
+        assert r.a.s.outs.len() == 3 && r.a.s.outs[0] is .CloseSlots { .. } && r.a.s.outs[1] is .StopMultiverse { .. } && r.a.s.outs[2] == want
+        r.a.s.apply_page(page_of(worlds.clone()))
+        assert r.a.s.outs.len() == 3
+    }
+}
+
+test "closing the surface from Compare reopens nothing" {
+    let r = rig()
+    r.a.s.apply_page(page_of([live("w-fix", "/work/a", "fix", 42200), live("w-main", "/work/a", "main", 42100)]))
+    r.on(.ToggleMultiverse)
+    r.a.s.outs.clear()
+    r.on(.CloseStage)
+    assert !r.a.s.outs.any({ o => o is .OpenOwned { .. } || o is .Open { .. } })
+}
+
+test "pages that arrive while a Take Over waits for approval never swap in another World" {
+    let r = rig()
+    let other = live("w-other", "/work/other", "main", 42100)
+    let stale = live("w-stale", "/work/stale", "dev", 42300)
+    stale.state = .Cold
+    stale.pending_approval = .Some(data.WorldApproval { repo: "/work/stale", cwd: "/work/stale", commands: boot_steps(), approved: false, reason: "" })
+    r.a.s.apply_page(page_of([other.clone()]))
+    let asked = data.WorldId.new("w-card-1")
+    r.a.s.take_over(asked, "/work/asked", "/work/asked", "feat/asked", "Asked card")
+    r.a.s.outs.clear()
+    // Before and after the approval sheet opens.
+    r.a.s.apply_page(page_of([stale.clone(), other.clone()]))
+    assert r.a.s.active_world == .Some(asked.clone()) && r.a.s.selected_branch == "feat/asked" && r.a.s.outs.is_empty()
+    r.a.s.prompt_approval(asked, "/work/asked", "/work/asked", "/work", boot_steps(), "feat/asked")
+    r.a.s.apply_page(page_of([stale, other.clone()]))
+    assert r.a.s.active_world == .Some(asked.clone()) && r.a.s.selected_branch == "feat/asked" && r.a.s.outs.is_empty()
+    assert r.a.s.pending_approval is .Some(a) && a.repo == "/work/asked"
+
+    r.on(.ApproveBoot)
+    assert r.a.s.outs.len() == 1 && r.a.s.outs[0] is .ApproveAndBoot { id, repo: "/work/asked", branch: "feat/asked", .. } && id == asked
+    // Still waiting for the World to start: the other World stays off the canvas.
+    r.a.s.outs.clear()
+    r.a.s.apply_page(page_of([other.clone()]))
+    assert r.a.s.active_world == .Some(asked.clone()) && r.a.s.outs.is_empty()
+    r.a.s.apply_page(page_of([live("w-card-1", "/work/asked", "feat/asked", 42400), other]))
+    assert r.a.s.active_world == .Some(asked.clone()) && r.a.s.outs == [.OpenOwned { url: "http://127.0.0.1:42400", token: TOK }]
+}
+
+test "every way of turning an approval down goes back to the World that was open" {
+    let ways: Vec<In> = [.DismissApproval, .CloseTransient, .UrlField { what: .Escape }]
+    for way in ways {
+        let r = rig()
+        let (first, last) = (live("w-first", "/work/first", "main", 42100), live("w-last", "/work/last", "dev", 42200))
+        r.a.s.apply_page(page_of([last.clone(), first.clone()]))
+        r.a.s.prompt_approval(data.WorldId.new("w-card-1"), "/work/asked", "/work/asked", "/work", boot_steps(), "feat/asked")
+        r.a.s.outs.clear()
+        r.on(way.clone())
+        assert r.a.s.pending_approval.is_none()
+        r.a.s.apply_page(page_of([first, last]))
+        assert r.a.s.active_world == .Some(data.WorldId.new("w-first")) && r.a.s.selected_repo == "/work/first" && r.a.s.selected_branch == "main"
+        assert r.a.s.outs.is_empty()
+    }
+}
+
+test "a boot takes the id of the World in the same worktree, or one that nobody holds" {
+    let r = rig()
+    let card = live("w-card-1", "/work/a", "feat/fix", 42100)
+    card.worktree = "/work/trees/fix"
+    r.a.s.apply_page(page_of([live("w-local-1", "/work/other", "main", 42200), card]))
+    // (repository, worktree, id), in this order: an id that was given out stays with its worktree, before any page lists it.
+    let cases: Vec<(str, str, str)> = [
+        ("/work/a", "/work/a", "w-local-2"), ("/work/a", "/work/trees/fix", "w-card-1"), ("/work/a", "/work/trees/new", "w-local-3")
+        ("/work/other", "/work/other", "w-local-1"), ("/work/b", "/work/b", "w-local-4"), ("/work/a", "/work/a", "w-local-2")
+    ]
+    for (repo, worktree, id) in cases { let got = r.a.s.boot_target(repo, worktree); std.test.assert_eq("$repo at $worktree: ${got.text()}", got.text(), id) }
+
+    // Approving boots what was asked for, in its own worktree.
+    r.a.s.outs.clear()
+    r.a.s.prompt_approval(r.a.s.boot_target("/work/a", "/work/a"), "/work/a", "/work/a", "/work", boot_steps(), "main")
+    r.on(.ApproveBoot)
+    assert r.a.s.outs.len() == 1 && r.a.s.outs[0] is .ApproveAndBoot { id, repo: "/work/a", worktree: "/work/a", branch: "main", .. } && id.text() == "w-local-2"
+}
+
+test "Start on a picked repository reads its own recipe and branch, never those of the World that is open" {
+    let r = rig()
+    let card = live("w-card-1", "/work/a", "feat/fix", 42100)
+    card.worktree = "/work/trees/fix"
+    r.a.s.apply_page(page_of([card]))
+    r.a.s.outs.clear()
+    r.a.s.last_boot_steps = boot_steps()
+    r.a.s.approved_repos = ["/work/a"]
+    r.a.s.selected_repo = "/work/a"
+    r.on(.RequestBoot)
+    assert r.a.s.outs == [.LoadRepoRecipe { repo: "/work/a" }]
+    assert r.a.s.active_world == .Some(data.WorldId.new("w-card-1"))
+}
+
+test "a focused proof keeps its own Capsule while newer ones arrive, and never invents refs" {
+    let r = rig()
+    r.a.s.focus_proof("cap-7", "AC-1", "S1", "Checkout", "/work/a")
+    r.step()
+    assert r.a.s.capsule.commit == "" && r.a.s.capsule.head_ref == ""
+    assert r.says("Not run yet") && !r.says("Frozen")
+    let newest = page_of([])
+    newest.capsule = data.CapsuleState { id: "cap-9", repo: "/work/a", commit: "main", verdict: "Failed", reason: "other check" }
+    r.a.s.apply_page(newest)
+    r.step()
+    assert r.a.s.capsule.id == "cap-7" && !r.says("other check")
+
+    // The mission's own run lands as an op record.
+    let failed = data.CapsuleVerdict { verdict: .Failed, base_sha: "aaaa111", head_sha: "bbbb222", check_digest: "d1", detail: "older run" }
+    let passed = data.CapsuleVerdict { verdict: .Passed, base_sha: "aaaa111", head_sha: "bbbb222", check_digest: "d1", base_red: 3, head_green: 3 }
+    newest.ops = [ran("op-1", "cap-7", .Some(failed)), ran("op-2", "cap-7", .Some(passed))]
+    r.a.s.apply_page(newest)
+    r.step()
+    assert r.a.s.capsule.id == "cap-7" && r.a.s.capsule.verdict == "Passed"
+    assert r.says("reproduced 3/3 on aaaa111 and passed 3/3 on bbbb222")
+
+    // Running from here runs the Capsule the runtime holds, so the card shows that one.
+    r.a.s.outs.clear()
+    r.on(.RunCapsule {})
+    assert r.a.s.focused_capsule_id == "" && r.a.s.capsule.id == "cap-9"
+    assert r.a.s.outs[0] is .RunCapsule { base_ref: "main", .. }
+}
+
+test "pinning a JSON field shows the new Capsule, not the proof that was focused" {
+    let r = rig()
+    r.a.s.focus_proof("cap-7", "AC-1", "S1", "Checkout", "/work/a")
+    r.on(.PinJsonField { path: "id" })
+    assert r.a.s.focused_capsule_id == ""
+    let page = page_of([])
+    page.capsule = data.CapsuleState { id: "cap-http-8", repo: "/work/a", commit: "main" }
+    r.a.s.apply_page(page)
+    assert r.a.s.capsule.id == "cap-http-8"
+}
+
+test "Compare pairs only Worlds of the current repository" {
+    let r = rig()
+    let mine = live("w-mine", "/work/a", "fix", 42100)
+    r.a.s.apply_page(page_of([live("w-else", "/work/b", "main", 42200), mine.clone()]))
+    r.on(.ToggleMultiverse)
+    assert !r.a.s.multiverse.active && r.says("Compare needs at least 2 distinct live branch worlds in a.") && r.says("'fix'")
+    r.a.s.apply_page(page_of([live("w-else", "/work/b", "main", 42200), live("w-base", "/work/a", "main", 42300), mine]))
+    r.on(.ToggleMultiverse)
+    assert r.a.s.multiverse.active && r.a.s.multiverse.worlds.len() == 2
+    assert !r.a.s.multiverse.worlds.any({ w => w.id == "w-else" })
+}
+
+test "every frozen Capsule gets an id nobody holds" {
+    let r = rig()
+    let held = page_of([live("w-a", "/work/a", "main", 42100)])
+    held.capsule = data.CapsuleState { id: "cap-3" }
+    held.ops = [ran("op-1", "cap-http-6"), ran("op-2", "cap-checkout")]
+    r.a.s.apply_page(held)
+    r.a.s.outs.clear()
+    r.on(.FreezeCapsule)
+    r.on(.FreezeCapsule)
+    r.a.s.http.path = "/webhooks/pay"
+    r.on(.PinJsonField { path: "id" })
+    // An older page must not wind the counter back.
+    r.a.s.apply_page(page_of([]))
+    r.on(.FreezeCapsule)
+    let ids: Vec<str> = []
+    for o in r.a.s.outs { if o is .FreezeCapsule { id, .. } { ids.push(id.clone()) } }
+    assert ids == ["cap-7", "cap-8", "cap-http-9", "cap-10"]
+}

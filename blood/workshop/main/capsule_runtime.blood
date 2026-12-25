@@ -1,0 +1,152 @@
+/// Live `capsules.CapsuleWorldRuntime` backed by `outside.Worlds` (FD_CLOEXEC + PGID reaping),
+/// `worlds.ProxyService` (S4 authenticated front door + S2 Schedule), and bounded loopback HTTP/1.1.
+namespace workshop.main
+
+priv fn resolve_step_cwd(step: data.BootStep, worktree: str) -> str {
+    if step.cwd.is_empty() { worktree.clone() } else if step.cwd.starts_with("/") { step.cwd.clone() } else { std.path.join(worktree, step.cwd) }
+}
+
+/// The most one answer may hold, and one chunk of it. No longer length than 8 digits is read, so none can overflow.
+const MAX_EXCHANGE_BYTES: u64 = 65_536
+const MAX_CHUNK_DIGITS: u64 = 8
+
+priv fn hex_digit(b: u8) -> Option<u64> {
+    if b >= '0' && b <= '9' { .Some((b - '0').to_u64()) } else if b >= 'a' && b <= 'f' { .Some((b - 'a').to_u64() + 10) } else if b >= 'A' && b <= 'F' { .Some((b - 'A').to_u64() + 10) } else { .None }
+}
+
+/// The length that the line `line` before a chunk says, without its extensions. `.None` if it isn't a plain one within the limits.
+priv fn chunk_length(line: [u8]) -> Option<u64> {
+    let digits = std.text.from_utf8_lossy(line[..std.bytes.find_byte(line, 0, line.len(), ';')]).trim().clone()
+    if digits.is_empty() || digits.len() > MAX_CHUNK_DIGITS { return .None }
+    let length: u64 = 0
+    for b in std.bytes.of_str(digits) { length = length * 16 + (hex_digit(b) ?? return .None) }
+    if length > MAX_EXCHANGE_BYTES { .None } else { .Some(length) }
+}
+
+/// The body of a chunked answer, put together from its bytes: a letter may be split between two chunks. What was cut off with the
+/// answer is left out; a length that can't be is refused.
+priv fn decode_chunked_body(raw: [u8]) -> Result<std.bytes.Bytes, str> {
+    let (out, at): (std.bytes.Bytes, u64) = (std.bytes.Bytes.new(), 0)
+    while at < raw.len() {
+        let line_end = std.bytes.find(raw, at, raw.len(), std.bytes.of_str("\r\n"))
+        if line_end >= raw.len() { break }
+        let .Some(length) = chunk_length(raw[at..line_end]) else { return .Err("malformed chunk length in HTTP response") }
+        let start = line_end + 2
+        if length == 0 { break }
+        if start + length > raw.len() { out.push_bytes(raw[start..]); break }
+        out.push_bytes(raw[start..start + length])
+        at = start + length
+        if at + 2 <= raw.len() && !(raw[at] == '\r' && raw[at + 1] == '\n') { return .Err("malformed chunk end in HTTP response") }
+        at += 2
+    }
+    .Ok(out)
+}
+
+/// Text is made of the body only once it is whole, as a letter may lie across any two of its pieces.
+priv fn parse_http_exchange(raw: [u8]) -> capsules.HttpExchangeRes {
+    let sep = std.bytes.find(raw, 0, raw.len(), std.bytes.of_str("\r\n\r\n"))
+    let head = std.text.from_utf8_lossy(raw[..sep]); let lines = head.split("\r\n")
+    if raw.is_empty() || lines.is_empty() { return capsules.HttpExchangeRes { error: "empty HTTP response" } }
+    let parts = lines[0].split(" ")
+    let status: u64 = if parts.len() >= 2 { (try std.text.parse_u64(parts[1].trim())).ok() ?? 0 } else { 0 }
+    let (headers, chunked): (Vec<(str, str)>, bool) = ([], false)
+    for i in 1..lines.len() {
+        let .Some(c) = (try lines[i].find(":")).ok() else { continue }
+        let (k, v) = (lines[i][..c].trim().clone(), lines[i][c + 1..].trim().clone())
+        if std.text.eq_ignore_ascii_case(k, "transfer-encoding") && std.text.lower(v).contains("chunked") { chunked = true }
+        headers.push((k, v))
+    }
+    let body: [u8] = if sep + 4 <= raw.len() { raw[sep + 4..] } else { raw[raw.len()..] }
+    let text = if chunked {
+        match decode_chunked_body(body) { .Ok(whole) => std.text.from_utf8_lossy(whole), .Err(why) => return capsules.HttpExchangeRes { error: why } }
+    } else { std.text.from_utf8_lossy(body) }
+    capsules.HttpExchangeRes { status: if status <= 999 { status.to_u16() } else { 0 }, headers, body: text }
+}
+
+priv fn drain_world_err(handle: u64, wait_ms: u64, mut last_err: str) -> Option<i32> needs { outside.Worlds } {
+    for pass in 0..8u64 {
+        let .Ok(.Polled(p)) = (try outside.Worlds.step(.Poll { handle, wait_ms: if pass == 0 { wait_ms } else { 0 } })) else { break }
+        for (stream, line) in p.lines { if stream == "stderr" && !line.trim().is_empty() { last_err = base.first_chars(line.trim(), 160) } }
+        if p.exited is .Some(code) { return .Some(code) }
+        if p.lines.is_empty() { break }
+    }
+    .None
+}
+
+/// Bounded loopback HTTP/1.1 exchange through an authenticated S4 front door (shared by `GraphOwner` & `LiveWorldRuntime`).
+pub fn front_door_exchange(world: capsules.BootedWorld, req: capsules.HttpExchangeReq, cookie: str, timeout_ms: u64) -> capsules.HttpExchangeRes
+    needs { capsules.Halt, outside.Worlds, std.sys.Net, std.sys.Clock, engine.Codes } {
+    if !outside.is_allocated_loopback_port(world.front_door_port, true) { return capsules.HttpExchangeRes { error: "invalid front-door loopback port" } }
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(world.front_door_port), .Some(std.os.Timespec { sec: 2, nsec: 0 })) catch { e => return capsules.HttpExchangeRes { error: e.kind.message() } }
+    defer std.sys.Net.close_quiet(move fd)
+    let _ = engine.Codes.socket_timeout(fd.borrow().raw_fd(), timeout_ms)
+    let (deadline, wire) = (std.sys.Clock.now() + timeout_ms * 1_000_000, std.bytes.Bytes.new())
+    wire.push_str("${req.method} ${req.path} HTTP/1.1\r\nHost: 127.0.0.1:${world.front_door_port}\r\nX-Clawban-World-Token: ${world.auth_token}\r\n")
+    if !cookie.is_empty() { wire.push_str("Cookie: $cookie\r\n") }
+    for (hk, hv) in req.headers { wire.push_str("$hk: $hv\r\n") }
+    if !req.body.is_empty() { wire.push_str("Content-Type: application/json\r\nContent-Length: ${req.body.len()}\r\n") } else if req.method == "POST" || req.method == "PUT" { wire.push_str("Content-Length: 0\r\n") }
+    wire.push_str("Connection: close\r\n\r\n")
+    if !req.body.is_empty() { wire.push_str(req.body) }
+    if (try std.sys.Net.send(fd, wire.view_of())).is_err() { return capsules.HttpExchangeRes { error: "front-door send failed" } }
+    // Short waits, so that the deadline is looked at however slowly the bytes trickle in.
+    let _ = engine.Codes.socket_timeout(fd.borrow().raw_fd(), EXCHANGE_LOOK_MS)
+    let (buf, ignored_err) = (std.bytes.Bytes.new(), "")
+    while buf.len() < MAX_EXCHANGE_BYTES {
+        if capsules.Halt.is_asked() { return capsules.HttpExchangeRes { error: capsules.HALTED.clone() } }
+        if std.sys.Clock.now() >= deadline { return capsules.HttpExchangeRes { error: "ERR_TIMEOUT: no whole answer from the front door in ${timeout_ms}ms" } }
+        if world.world_handle != 0 { let _ = drain_world_err(world.world_handle, 0, mut ignored_err) }
+        match (try std.sys.Net.recv_upto(fd, mut buf, 4096)) {
+            .Ok(n) => if n == 0 { break }
+            .Err(e) => if !(e.kind is .WouldBlock | .TimedOut) { return capsules.HttpExchangeRes { error: "front-door read failed: ${e.kind.message()}" } }
+        }
+    }
+    parse_http_exchange(buf.view_of())
+}
+const EXCHANGE_LOOK_MS: u64 = 80
+
+priv fn stop_quiet(handle: u64, grace_ms: u64) needs { outside.Worlds } { let _ = (try outside.Worlds.step(.Stop { handle, grace_ms })).is_ok() }
+
+/// Production `capsules.CapsuleWorldRuntime` using `outside.Worlds` + `worlds.ProxyService` + `std.sys.Net`.
+pub layer LiveWorldRuntime: capsules.CapsuleWorldRuntime needs { capsules.Halt, outside.Worlds, worlds.ProxyService, std.sys.Net, std.sys.Clock, std.sys.Process, engine.Codes } {
+    fn boot(repo: str, worktree: str, worktree_root: str, steps: Vec<data.BootStep>, schedule_json: str, limits: capsules.Limits) -> Result<capsules.BootedWorld, str> {
+        let port = outside.Worlds.allocate_port() catch { e => return .Err("port allocation failed: ${e.why}") }
+        let pid_self = std.sys.Process.pid()
+        for i in 0..steps.len() {
+            let (step, is_srv) = (steps[i].clone(), !steps[i].ready_path.is_empty() || i + 1 == steps.len())
+            let spec = outside.WorldSpawn { world_id: data.WorldId.new("cap-$pid_self-$i"), repo: repo.clone(), cwd: resolve_step_cwd(step, worktree), worktree_root: worktree_root.clone(), clawban_worktree: true, program: step.command.clone(), args: step.args.clone(), env: [(e.key.clone(), e.value.clone()) for e in step.env], host: "127.0.0.1", port, port_allocated: true, approved: true }
+            let proc = outside.Worlds.spawn(spec) catch { e => return .Err("spawn '${step.name}' failed: ${e.why}") }
+            // Each step has its own time: a long build takes none of the server's.
+            let (last_err, deadline) = ("", std.sys.Clock.now() + (if is_srv { limits.boot_ms } else { limits.build_ms }) * 1_000_000)
+            if !is_srv {
+                let done = false
+                while !capsules.Halt.is_asked() && std.sys.Clock.now() < deadline {
+                    if drain_world_err(proc.handle, 20, mut last_err) is .Some(code) {
+                        stop_quiet(proc.handle, 100)
+                        if code == 0 { done = true; break } else { return .Err("build step '${step.name}' failed (exit $code): $last_err") }
+                    }
+                }
+                if !done { stop_quiet(proc.handle, 200); return .Err(if capsules.Halt.is_asked() { capsules.HALTED.clone() } else { "build step '${step.name}' timed out (${limits.build_ms}ms)" }) }
+                continue
+            }
+            let ready_path = if step.ready_path.is_empty() { "/" } else { step.ready_path.clone() }
+            while !capsules.Halt.is_asked() && std.sys.Clock.now() < deadline {
+                if drain_world_err(proc.handle, 15, mut last_err) is .Some(code) { stop_quiet(proc.handle, 100); return .Err("server failed to boot (exit $code): $last_err") }
+                if (try outside.Worlds.step(.Probe { host: "127.0.0.1", port, port_allocated: true, path: ready_path.clone(), pid: proc.pid, timeout_ms: 200 })) is .Ok(.Probed(pr)) {
+                    if pr.ready && pr.pid_alive {
+                        let proxy = worlds.ProxyService.start(port) catch { e => { stop_quiet(proc.handle, 200); return .Err("S4 front door failed: ${e.why}") } }
+                        if !schedule_json.is_empty() { worlds.ProxyService.set_schedule(proxy.handle, schedule_json) }
+                        return .Ok(capsules.BootedWorld { world_handle: proc.handle, proxy_handle: proxy.handle, front_door_port: proxy.front_door_port, auth_token: proxy.token })
+                    } else if !pr.pid_alive { let _ = drain_world_err(proc.handle, 20, mut last_err); stop_quiet(proc.handle, 100); return .Err("server exited before ready: $last_err") }
+                }
+            }
+            stop_quiet(proc.handle, 200)
+            return .Err(if capsules.Halt.is_asked() { capsules.HALTED.clone() } else { "server boot timed out (${limits.boot_ms}ms)" })
+        }
+        .Err("unapproved or missing boot recipe: no server step")
+    }
+    fn request(world: capsules.BootedWorld, req: capsules.HttpExchangeReq, cookie: str, timeout_ms: u64) -> capsules.HttpExchangeRes { front_door_exchange(world, req, cookie, timeout_ms) }
+    fn stop(world: capsules.BootedWorld) {
+        if world.proxy_handle != 0 { worlds.ProxyService.stop(world.proxy_handle) }
+        if world.world_handle != 0 { stop_quiet(world.world_handle, 500) }
+    }
+}

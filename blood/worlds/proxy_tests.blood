@@ -1,0 +1,350 @@
+/// Comprehensive tests for `blood/worlds/proxy.blood` and `native/proxy.c`:
+/// - Per-World cryptographic token minting (`std.sys.Random`)
+/// - Strict `Host`, `Origin`, `Sec-Fetch-Site`, and `HttpOnly; SameSite=Strict` cookie/header auth (`403` without forwarding)
+/// - 5/5 fixture traffic capture (HTML, JS, `/api/pixel.gif`, `POST /api/order`, `POST /api/save`) via cookie bootstrap
+/// - 20/20 deterministic event-order race (`HoldUntil`) across HTTP/1.1 + SSE + WebSocket
+/// - Clean teardown with 0 leaked listening sockets (`lsof`)
+namespace worlds
+
+priv fn run_py(script: str, args: Vec<str>) -> (bool, str, str) needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/python3")
+    cmd.stdout = .Capture
+    cmd.stderr = .Capture
+    cmd.args.push("-c")
+    cmd.args.push(script.clone())
+    for a in args { cmd.args.push(a.clone()) }
+    match (try std.sys.Process.run_status(cmd)) {
+        .Ok(out) => (out.status == .Code { code: 0 }, out.stdout.trim().clone(), out.stderr.trim().clone())
+        .Err(why) => (false, "", why.kind.message())
+    }
+}
+
+priv fn file_exists(path: str) -> bool needs { std.sys.Fs } {
+    let raw: Option<str> = try std.sys.Fs.read_text(path)
+    raw.is_some()
+}
+
+priv fn demo_server_path() -> str needs { std.sys.Env, std.sys.Fs } {
+    let cwd = std.sys.Env.var("PWD") ?? "."
+    let direct = std.path.join(cwd, "scripts/workshop/fixtures/workshop-demo/server.py")
+    if file_exists(direct) { return direct }
+    let nested = std.path.join(cwd, "blood/scripts/workshop/fixtures/workshop-demo/server.py")
+    if file_exists(nested) { return nested }
+    direct
+}
+
+test "mint_world_token produces unique 64-hex tokens and validate_front_door_request enforces Host, Origin, and cookie/header auth" {
+    provide { std.sys.Host } {
+        let t1 = mint_world_token()?
+        let t2 = mint_world_token()?
+        assert t1.len() == 64 && t2.len() == 64 && t1 != t2
+        let port: u16 = 43_210
+        let host = "127.0.0.1:43210"
+        let origin = "http://127.0.0.1:43210"
+        let cookie = "${front_door_cookie_name(port)}=$t1; workshop_user=alice"
+
+        // Valid cookie, header, and bearer auth succeed.
+        assert validate_front_door_request(FrontDoorCheck { front_door_port: port, expected_token: t1.clone(), host: host.clone(), origin: origin.clone(), cookie_header: cookie.clone() }).is_ok()
+        assert validate_front_door_request(FrontDoorCheck { front_door_port: port, expected_token: t1.clone(), host: host.clone(), token_header: t1.clone() }).is_ok()
+        assert validate_front_door_request(FrontDoorCheck { front_door_port: port, expected_token: t1.clone(), host: host.clone(), origin: origin.clone(), auth_header: "Bearer $t1" }).is_ok()
+        assert front_door_set_cookie(port, t1).contains("HttpOnly; SameSite=Strict")
+
+        // Missing or wrong token -> 403.
+        assert validate_front_door_request(FrontDoorCheck { front_door_port: port, expected_token: t1.clone(), host: host.clone(), origin: origin.clone() }).is_err()
+        assert validate_front_door_request(FrontDoorCheck { front_door_port: port, expected_token: t1.clone(), host: host.clone(), origin: origin.clone(), cookie_header: "${front_door_cookie_name(port)}=$t2" }).is_err()
+        // Mismatched Host (DNS rebinding) -> 403 even with valid cookie!
+        assert validate_front_door_request(FrontDoorCheck { front_door_port: port, expected_token: t1.clone(), host: "evil.example:43210", origin: origin.clone(), cookie_header: cookie.clone() }).is_err()
+        assert validate_front_door_request(FrontDoorCheck { front_door_port: port, expected_token: t1.clone(), host: "localhost:43210", origin: origin.clone(), cookie_header: cookie.clone() }).is_err()
+        // Foreign Origin (CSRF) -> 403 even with valid cookie!
+        assert validate_front_door_request(FrontDoorCheck { front_door_port: port, expected_token: t1.clone(), host: host.clone(), origin: "https://evil.example", cookie_header: cookie.clone() }).is_err()
+        assert validate_front_door_request(FrontDoorCheck { front_door_port: port, expected_token: t1.clone(), host: host.clone(), origin: "null", cookie_header: cookie.clone() }).is_err()
+        // Cross-site Sec-Fetch-Site -> 403 even with valid cookie!
+        assert validate_front_door_request(FrontDoorCheck { front_door_port: port, expected_token: t1.clone(), host: host.clone(), cookie_header: cookie.clone(), sec_fetch_site: "cross-site" }).is_err()
+    }
+}
+
+test "front-door reverse proxy rejects unauthenticated/CSRF/DNS-rebinding with 403, captures 5/5 fixture requests via HttpOnly cookie, enforces 20/20 HTTP+SSE+WS races, and leaves 0 leaked sockets" {
+    provide { std.sys.Host, Native, ProxyNative } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "clawban-proxy-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let work_dir = dir.join("worlds")?
+        std.sys.Fs.make_dir_all(work_dir)?
+        let srv_py = demo_server_path()
+        assert file_exists(srv_py)
+
+        provide { LiveWorlds(dir.path()), LiveProxy } {
+            let app_port = outside.Worlds.allocate_port()?
+            let proc = outside.Worlds.spawn(outside.WorldSpawn {
+                world_id: data.WorldId.new("w-proxy-e2e")
+                repo: dir.path()
+                cwd: work_dir.clone()
+                worktree_root: work_dir.clone()
+                clawban_worktree: true
+                program: "/usr/bin/python3"
+                args: [srv_py.clone(), "--port", "$app_port"]
+                host: "127.0.0.1"
+                port: app_port
+                port_allocated: true
+                approved: true
+            })?
+            defer { let _ = (try outside.Worlds.step(.Stop { handle: proc.handle, grace_ms: 200 })).is_ok() }
+
+            // Wait until the synthetic demo app is ready on 127.0.0.1:<app_port>.
+            let ready = false
+            for _ in 0..40u64 {
+                if (try outside.Worlds.step(.Probe { host: "127.0.0.1", port: app_port, port_allocated: true, path: "/api/health", pid: proc.pid, timeout_ms: 250 })) is .Ok(.Probed(res)) {
+                    if res.ready { ready = true; break }
+                }
+                std.sys.Clock.sleep(std.time.Duration { ns: 50_000_000 })
+            }
+            assert ready
+
+            let started = ProxyService.start(app_port)?
+            let fp = started.front_door_port
+            let tok = started.token.clone()
+            let cookie_name = front_door_cookie_name(fp)
+
+            // 1. Auth, DNS-rebinding (Host), Foreign Origin (CSRF), and query-token rejection -> all 403, 0 forwarded!
+            let sec_script = r#"
+import json, socket, sys
+
+fp = int(sys.argv[1])
+tok = sys.argv[2]
+cname = sys.argv[3]
+
+def raw_req(raw):
+    with socket.create_connection(("127.0.0.1", fp), timeout=3) as s:
+        s.sendall(raw.encode("ascii"))
+        chunks = []
+        while True:
+            b = s.recv(65536)
+            if not b: break
+            chunks.append(b)
+    return b"".join(chunks).decode("latin1")
+
+def code_of(resp):
+    return int(resp.split(" ", 2)[1])
+
+# Unauthenticated GET & POST -> 403 (and POST must NOT increment order count!).
+assert code_of(raw_req(f"GET / HTTP/1.1\r\nHost: 127.0.0.1:{fp}\r\nConnection: close\r\n\r\n")) == 403
+assert code_of(raw_req(f"POST /api/order HTTP/1.1\r\nHost: 127.0.0.1:{fp}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}")) == 403
+# URL query token without cookie/header -> 403 (Minion Rev 2: never accept URL tokens).
+assert code_of(raw_req(f"GET /?token={tok} HTTP/1.1\r\nHost: 127.0.0.1:{fp}\r\nConnection: close\r\n\r\n")) == 403
+# Foreign Origin even WITH valid cookie -> 403!
+assert code_of(raw_req(f"GET / HTTP/1.1\r\nHost: 127.0.0.1:{fp}\r\nOrigin: https://evil.example\r\nCookie: {cname}={tok}\r\nConnection: close\r\n\r\n")) == 403
+# Mismatched Host (DNS rebinding) even WITH valid token -> 403!
+assert code_of(raw_req(f"GET / HTTP/1.1\r\nHost: evil.example:{fp}\r\nX-Clawban-World-Token: {tok}\r\nConnection: close\r\n\r\n")) == 403
+
+# Bootstrap GET / with X-Clawban-World-Token -> 200 + Set-Cookie: HttpOnly; SameSite=Strict.
+r1 = raw_req(f"GET / HTTP/1.1\r\nHost: 127.0.0.1:{fp}\r\nX-Clawban-World-Token: {tok}\r\nConnection: close\r\n\r\n")
+assert code_of(r1) == 200
+assert f"Set-Cookie: {cname}={tok}; Path=/; HttpOnly; SameSite=Strict" in r1
+
+# Verify 0 orders were created by the rejected POST /api/order above.
+me = raw_req(f"GET /me HTTP/1.1\r\nHost: 127.0.0.1:{fp}\r\nCookie: {cname}={tok}\r\nConnection: close\r\n\r\n")
+assert code_of(me) == 200 and json.loads(me.split("\r\n\r\n", 1)[1])["orders"] == 0
+
+# Now execute the remaining 4/5 fixture requests using ONLY the HttpOnly; SameSite=Strict cookie!
+assert code_of(raw_req(f"GET /app.js HTTP/1.1\r\nHost: 127.0.0.1:{fp}\r\nCookie: {cname}={tok}\r\nConnection: close\r\n\r\n")) == 200
+assert code_of(raw_req(f"GET /api/pixel.gif HTTP/1.1\r\nHost: 127.0.0.1:{fp}\r\nCookie: {cname}={tok}\r\nConnection: close\r\n\r\n")) == 200
+b_ord = '{"item":"Widget","note":"s4"}'
+assert code_of(raw_req(f"POST /api/order HTTP/1.1\r\nHost: 127.0.0.1:{fp}\r\nCookie: {cname}={tok}\r\nContent-Type: application/json\r\nContent-Length: {len(b_ord)}\r\nConnection: close\r\n\r\n{b_ord}")) == 200
+b_sav = '{"note":"v2-fresh"}'
+assert code_of(raw_req(f"POST /api/save HTTP/1.1\r\nHost: 127.0.0.1:{fp}\r\nCookie: {cname}={tok}\r\nContent-Type: application/json\r\nContent-Length: {len(b_sav)}\r\nConnection: close\r\n\r\n{b_sav}")) == 200
+
+# SSE stream through front door.
+sse = raw_req(f"GET /api/events HTTP/1.1\r\nHost: 127.0.0.1:{fp}\r\nAccept: text/event-stream\r\nCookie: {cname}={tok}\r\nConnection: close\r\n\r\n")
+assert code_of(sse) == 200 and "text/event-stream" in sse and '"seq":1' in sse
+print("SEC_AND_5OF5_OK")
+"#
+            let (ok1, out1, _err1) = run_py(sec_script, ["$fp", tok.clone(), cookie_name.clone()])
+            assert ok1 && out1 == "SEC_AND_5OF5_OK"
+
+            let snap1 = ProxyService.poll_flows(started.handle)
+            assert snap1.rejected >= 5 && snap1.requests >= 6
+            assert snap1.flows.any({ f => f.path == "/" && f.transport == "doc" })
+            assert snap1.flows.any({ f => f.path == "/app.js" && f.transport == "script" })
+            assert snap1.flows.any({ f => f.path == "/api/pixel.gif" && f.transport == "img" })
+            assert snap1.flows.any({ f => f.path == "/api/order" && f.method == "POST" })
+            assert snap1.flows.any({ f => f.path == "/api/save" && f.method == "POST" })
+            assert snap1.flows.any({ f => f.path == "/api/events" && f.transport == "sse" })
+
+            // 2. 20/20 deterministic HTTP/1.1 HoldUntil race + WebSocket upgrade/echo/CSRF + WS Drop rule!
+            let hold_sched = """
+{"tier":"Owned","caps":{"maxBytes":4194304,"maxMessages":128,"maxDurationMs":5000},"rules":[{"id":1,"matchOp":{"transport":"http","method":"POST","pathContains":"/api/save","occurrence":0},"action":"holdUntil","delayMs":0,"duplicateCount":0,"releaseAfter":{"transport":"http","method":"GET","pathContains":"/api/list","occurrence":1},"enabled":true},{"id":2,"matchOp":{"transport":"ws","method":"WS","pathContains":"/ws","occurrence":2},"action":"drop","delayMs":0,"duplicateCount":0,"enabled":true}]}
+"""
+            let (packed_test, _, _, _) = pack_schedule(hold_sched)
+            assert packed_test.len() > 0
+            ProxyService.set_schedule(started.handle, hold_sched)
+
+            let race_ws_script = r#"
+import base64, concurrent.futures, json, os, socket, struct, sys, time
+
+fp = int(sys.argv[1])
+tok = sys.argv[2]
+cname = sys.argv[3]
+
+def http_json(method, path, body=None):
+    data = json.dumps(body).encode("utf-8") if body is not None else b""
+    hdr = f"{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{fp}\r\nCookie: {cname}={tok}\r\nContent-Type: application/json\r\nContent-Length: {len(data)}\r\nConnection: close\r\n\r\n".encode("ascii")
+    with socket.create_connection(("127.0.0.1", fp), timeout=5) as s:
+        s.sendall(hdr + data)
+        chunks = []
+        while True:
+            b = s.recv(65536)
+            if not b: break
+            chunks.append(b)
+    raw = b"".join(chunks).decode("utf-8")
+    return json.loads(raw.split("\r\n\r\n", 1)[1])
+
+# 20/20 deterministic stale-refetch race enforced by the front-door reverse proxy:
+# POST /api/save is held until GET /api/list completes, so GET /api/list ALWAYS sees v1-initial!
+stale_hits = 0
+last_pair = None
+for _ in range(20):
+    http_json("POST", "/api/reset", {})
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        f_save = pool.submit(http_json, "POST", "/api/save", {"note": "v2-fresh"})
+        time.sleep(0.01)
+        f_list = pool.submit(http_json, "GET", "/api/list")
+        list_res = f_list.result(timeout=4)
+        save_res = f_save.result(timeout=4)
+        last_pair = (list_res, save_res)
+        if list_res["note"] == "v1-initial" and save_res["saved"] == "v2-fresh":
+            stale_hits += 1
+assert stale_hits == 20, f"expected 20/20, got {stale_hits}/20 last={last_pair}"
+
+# WebSocket: foreign Origin rejected with 403!
+ws_key = base64.b64encode(os.urandom(16)).decode("ascii")
+with socket.create_connection(("127.0.0.1", fp), timeout=3) as s:
+    s.sendall((
+        f"GET /ws HTTP/1.1\r\nHost: 127.0.0.1:{fp}\r\nOrigin: https://evil.example\r\nCookie: {cname}={tok}\r\n"
+        f"Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {ws_key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
+    ).encode("ascii"))
+    bad_ws = s.recv(1024).decode("latin1")
+assert bad_ws.startswith("HTTP/1.1 403")
+
+# WebSocket: same-origin upgrade succeeds (101), frame #1 echoes, frame #2 is dropped by schedule, frame #3 echoes!
+def ws_frame(text):
+    payload = text.encode("utf-8")
+    mask = b"\x12\x34\x56\x78"
+    masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+    return bytes([0x81, 0x80 | len(payload)]) + mask + masked
+
+def ws_recv_text(s):
+    h = s.recv(2)
+    plen = h[1] & 0x7F
+    return s.recv(plen).decode("utf-8")
+
+with socket.create_connection(("127.0.0.1", fp), timeout=3) as s:
+    s.sendall((
+        f"GET /ws HTTP/1.1\r\nHost: 127.0.0.1:{fp}\r\nOrigin: http://127.0.0.1:{fp}\r\nCookie: {cname}={tok}\r\n"
+        f"Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {ws_key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
+    ).encode("ascii"))
+    up = s.recv(4096).decode("latin1")
+    assert "101 Switching Protocols" in up
+    s.sendall(ws_frame("one"))
+    assert ws_recv_text(s) == "echo:one"
+    s.sendall(ws_frame("two-dropped"))
+    s.sendall(ws_frame("three"))
+    assert ws_recv_text(s) == "echo:three"
+print("RACE20_AND_WS_OK")
+"#
+            let (ok2, out2, err2) = run_py(race_ws_script, ["$fp", tok, cookie_name])
+            assert err2 == "" && out2 == "RACE20_AND_WS_OK" && ok2
+
+            // 3. Clean teardown: stop front-door proxy -> 0 leaked listening sockets!
+            ProxyService.stop(started.handle)
+            let closed_script = r#"
+import socket, subprocess, sys
+fp = int(sys.argv[1])
+try:
+    with socket.create_connection(("127.0.0.1", fp), timeout=0.5):
+        sys.exit(1)
+except OSError:
+    pass
+out = subprocess.run(["lsof", "-nP", f"-iTCP:{fp}", "-sTCP:LISTEN"], capture_output=True, text=True).stdout.strip()
+assert out == "", f"leaked socket: {out}"
+print("ZERO_SOCKETS_OK")
+"#
+            let (ok3, out3, _err3) = run_py(closed_script, ["$fp"])
+            assert ok3 && out3 == "ZERO_SOCKETS_OK"
+        }
+    }
+}
+
+/// Answers with the head of the request that it got, as its body.
+const ECHO_SERVER: str = r#"
+import http.server, os
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        b = str(self.headers).encode("latin1")
+        self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+http.server.HTTPServer(("127.0.0.1", int(os.environ["PORT"])), H).serve_forever()
+"#
+
+const ASK_AS: str = r#"
+import socket, sys
+fp, tok, cname = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+def ask(*lines):
+    with socket.create_connection(("127.0.0.1", fp), timeout=5) as s:
+        s.sendall("\r\n".join(["GET /me HTTP/1.1", f"Host: 127.0.0.1:{fp}", *lines, "Connection: close", "", ""]).encode("latin1"))
+        got = b""
+        while True:
+            b = s.recv(65536)
+            if not b: break
+            got += b
+    head, _, body = got.decode("latin1").partition("\r\n\r\n")
+    return int(head.split(" ", 2)[1]), body
+def auth(body): return [l.split(":", 1)[1].strip() for l in body.splitlines() if l.lower().startswith("authorization:")]
+cookie = f"Cookie: {cname}={tok}; app=1"
+jwt = "Bearer eyJhbGciOiJSUzI1NiJ9." + "A1b2" * 1500 + ".sig"
+
+# The app's own sign-in arrives whole, however long and of whatever kind.
+for own in (jwt, "Basic YWxpY2U6c2VjcmV0", "bearer short", "Token abc"):
+    code, body = ask(cookie, f"Authorization: {own}")
+    assert code == 200 and auth(body) == [own], (code, own[:20], len(body))
+    assert tok not in body and "__clawban_ws_" not in body and "app=1" in body
+code, body = ask(f"X-Clawban-World-Token: {tok}", f"Authorization: {jwt}")
+assert code == 200 and auth(body) == [jwt] and tok not in body and "world-token" not in body.lower()
+
+# The World's own secret never does, in any spelling, alone or beside the app's.
+for spelt in (f"Authorization: Bearer {tok}", f"authorization:bearer   {tok}  ", f"Authorization: Bearer\t{tok}"):
+    for more in ([], [cookie]):
+        code, body = ask(spelt, *more)
+        assert code == 200 and auth(body) == [] and tok not in body, (code, spelt[:22])
+for pair in ([f"Authorization: Bearer {tok}", f"Authorization: {jwt}"], [f"Authorization: {jwt}", f"Authorization: Bearer {tok}"]):
+    code, body = ask(*pair)
+    assert code == 200 and auth(body) == [jwt] and tok not in body
+
+# An app's sign-in opens no front door.
+assert ask(f"Authorization: {jwt}")[0] == 403
+assert ask(f"Authorization: Bearer {tok}x")[0] == 403
+print("AUTH_OK")
+"#
+
+test "front door hands the app its own Authorization whole, and never the World's secret" {
+    provide { std.sys.Host, Native, ProxyNative } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "clawban-proxy-auth")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        provide { LiveWorlds(dir.path()), LiveProxy } {
+            let port = outside.Worlds.allocate_port()?
+            let proc = outside.Worlds.spawn(outside.WorldSpawn {
+                world_id: data.WorldId.new("w-proxy-auth"), repo: dir.path(), cwd: dir.path(), worktree_root: dir.path(), clawban_worktree: true
+                program: "/usr/bin/python3", args: ["-c", ECHO_SERVER.clone()], host: "127.0.0.1", port, port_allocated: true, approved: true
+            })?
+            defer { let _ = (try outside.Worlds.step(.Stop { handle: proc.handle, grace_ms: 200 })).is_ok() }
+            let ready = false
+            for _ in 0..100u64 {
+                if (try outside.Worlds.step(.Probe { host: "127.0.0.1", port, port_allocated: true, path: "/", pid: proc.pid, timeout_ms: 250 })) is .Ok(.Probed(res)) && res.ready { ready = true; break }
+                std.sys.Clock.sleep(std.time.Duration { ns: 50_000_000 })
+            }
+            assert ready
+            let door = ProxyService.start(port)?
+            defer ProxyService.stop(door.handle)
+            let (ok, out, err) = run_py(ASK_AS, ["${door.front_door_port}", door.token.clone(), front_door_cookie_name(door.front_door_port)])
+            assert err == "" && out == "AUTH_OK" && ok
+        }
+    }
+}

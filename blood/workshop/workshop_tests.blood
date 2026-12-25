@@ -1,0 +1,128 @@
+/// Unit tests for Workshop core: URL trust tiers, 16 MiB bounded request ring, Surface trait, JSON bridge, and Web controller.
+namespace workshop
+
+struct FakeSurface {
+    opened: Vec<str> = []
+    inspected: Vec<(f64, f64)> = []
+    inputs: Vec<SurfaceInput> = []
+    pending: Vec<SurfaceEvent> = []
+    closed: u64 = 0
+    fail_open: bool = false
+}
+
+impl Surface for FakeSurface {
+    fn open(mut s: Self, url: str) -> bool {
+        if s.fail_open { return false }
+        s.opened.push(url.clone())
+        true
+    }
+    fn inspect_at(mut s: Self, x: f64, y: f64) { s.inspected.push((x, y)) }
+    fn send_input(mut s: Self, input: SurfaceInput) { s.inputs.push(input.clone()) }
+    fn read_events(mut s: Self) -> Vec<SurfaceEvent> { std.mem.replace(mut s.pending, []) }
+    fn close(mut s: Self) { s.closed += 1 }
+}
+
+test "URL normalization accepts http/https and rejects unsafe schemes or spaces" {
+    assert normalize_url("  http://127.0.0.1:4123/  ") == .Some("http://127.0.0.1:4123/")
+    assert normalize_url("HTTPS://Example.COM/app") == .Some("HTTPS://Example.COM/app")
+    assert normalize_url("") is .None
+    assert normalize_url("file:///etc/passwd") is .None
+    assert normalize_url("javascript:alert(1)") is .None
+    assert normalize_url("http://127.0.0.1:4123/bad path") is .None
+    assert normalize_url("http://:4123") is .None
+}
+
+test "URL trust tier defaults to Foreign and respects Owned/Preview policy" {
+    let empty = TrustPolicy {}
+    assert TrustTier.default() == .Foreign
+    assert classify_url("http://127.0.0.1:4123", empty) == .Foreign
+    assert classify_url("https://example.com", empty) == .Foreign
+    assert !TrustTier.Foreign.allows_write_duplication() && !TrustTier.Foreign.allows_agent_clicks()
+    assert TrustTier.Foreign.explanation() == "Look, delay, and drop only; write duplication and agent clicks disabled"
+
+    let policy = TrustPolicy { owned_hosts: ["127.0.0.1"], preview_hosts: ["preview.example.test"] }
+    assert classify_url("http://127.0.0.1:4123/orders", policy) == .Owned
+    assert classify_url("https://PREVIEW.example.test/", policy) == .Preview
+    assert classify_url("https://other.example.test/", policy) == .Foreign
+    assert TrustTier.Preview.allows_write_duplication() && !TrustTier.Preview.allows_agent_clicks()
+    assert TrustTier.Owned.allows_write_duplication() && TrustTier.Owned.allows_agent_clicks()
+}
+
+test "request ring enforces 16 MiB cap, evicts oldest FIFO, and correlates DOM mutations before clicks" {
+    assert RING_CAP_BYTES == 16 * 1024 * 1024
+    let ring = RequestRing.new(500)
+    ring.push(RequestRecord { id: 1, method: "POST", url: "/api/order", status: 200, duration_ms: 3.4, click_selector: "button#order-btn", body_bytes: 120 })
+    ring.push(RequestRecord { id: 2, method: "POST", url: "/api/save", status: 200, duration_ms: 2.1, click_selector: "button#save-btn", body_bytes: 120 })
+    assert ring.len() == 2 && ring.bytes <= 500 && ring.dropped == 0
+
+    // Third entry forces FIFO eviction of id 1.
+    ring.push(RequestRecord { id: 3, method: "GET", url: "/api/list", status: 200, duration_ms: 1.5, body_bytes: 120 })
+    assert ring.bytes <= 500 && ring.dropped >= 1
+    assert ring.all()[0].id >= 2
+
+    // Oversized single record is dropped without exceeding cap.
+    let before_dropped = ring.dropped
+    ring.push(RequestRecord { id: 4, method: "POST", url: "/api/huge", status: 200, body_bytes: 600 })
+    assert ring.dropped == before_dropped + 1 && ring.bytes <= 500
+
+    // Mutation correlation matches hovered counter directly to POST /api/order.
+    let corr = RequestRing.new()
+    corr.push(RequestRecord { id: 10, method: "POST", url: "/api/order", status: 201, duration_ms: 4.2, click_selector: "button#order-btn" })
+    corr.attach_selectors(10, ["span#order-count", "div#order-result"])
+    let hit = corr.find_for_chain(["span#order-count", "div#order-result", "main"])
+    assert hit is .Some(rec) && rec.method == "POST" && rec.url == "/api/order" && rec.status == 201 && rec.summary() == "POST /api/order | 201 | 4.2 ms"
+
+    // Hovering the clicked button also resolves to the request it triggered.
+    let by_click = corr.find_for_chain(["button#order-btn", "section"])
+    assert by_click is .Some(rec2) && rec2.id == 10
+}
+
+test "Web controller drives Surface, enforces Foreign agent-click gate, and tracks Option X-Ray suppression" {
+    let surface = FakeSurface {}
+    let web = Web.new()
+    assert web.open_url(mut surface, "not-a-url") is .Err(_)
+    assert web.status == .Empty
+
+    assert web.open_url(mut surface, "http://127.0.0.1:4123") == .Ok("http://127.0.0.1:4123")
+    assert web.tier == .Foreign && web.status == .Loading && surface.opened == ["http://127.0.0.1:4123"]
+    // Foreign tier blocks agent clicks.
+    assert !web.send_agent_input(mut surface, .ClickSelector { selector: "button#order-btn" })
+    assert surface.inputs.is_empty()
+
+    surface.pending = [
+        .Loaded { url: "http://127.0.0.1:4123/" },
+        .Request(RequestRecord { id: 1, method: "POST", url: "/api/order", status: 200, duration_ms: 3.8, click_selector: "button#order-btn" }),
+        .Mutated { id: 1, selectors: ["span#order-count"] },
+        .Hovered(XrayHit { selector: "span#order-count", chain: ["span#order-count", "div#order-result"], tag: "span", text: "1" }),
+    ]
+    assert web.poll(mut surface)
+    assert web.status == .Ready
+    assert web.xray is .Some(m) && m.hit.selector == "span#order-count" && m.request is .Some(r) && r.method == "POST" && r.url == "/api/order"
+
+    // Editable input focus suppresses Option X-Ray.
+    surface.pending = [.XrayCleared { suppressed: true }]
+    assert web.poll(mut surface)
+    assert web.xray is .None && web.xray_suppressed
+
+    // Closing resets stage and invokes Surface.close.
+    web.close(mut surface)
+    assert surface.closed == 1 && web.status == .Empty && web.ring.is_empty() && web.url == ""
+}
+
+test "stage.m wire JSON payloads decode cleanly and ignore malformed input" {
+    let net_ev = parse_net_payload("{\"kind\":\"net\",\"id\":7,\"transport\":\"fetch\",\"method\":\"POST\",\"url\":\"/api/order\",\"status\":200,\"durationMs\":4.12,\"clickSelector\":\"button#order-btn\",\"error\":\"\"}")
+    assert net_ev is .Some(.Request(r)) && r.id == 7 && r.method == "POST" && r.url == "/api/order" && r.status == 200
+
+    let attr_ev = parse_net_payload("{\"kind\":\"attr\",\"id\":7,\"selectors\":[\"span#order-count\"]}")
+    assert attr_ev is .Some(.Mutated { id: 7, selectors }) && selectors == ["span#order-count"]
+
+    let hover_ev = parse_xray_payload("{\"kind\":\"hover\",\"selector\":\"span#order-count\",\"chain\":[\"span#order-count\"],\"tag\":\"span\",\"text\":\"1\",\"x\":10,\"y\":20,\"w\":40,\"h\":18,\"suppressed\":false}")
+    assert hover_ev is .Some(.Hovered(h)) && h.selector == "span#order-count" && h.w == 40
+
+    let clear_ev = parse_xray_payload("{\"kind\":\"clear\",\"suppressed\":true}")
+    assert clear_ev == .Some(.XrayCleared { suppressed: true })
+
+    assert parse_net_payload("{not json") is .None
+    assert parse_xray_payload("{}") is .None
+    assert SurfaceInput.ClickSelector { selector: "button#order-btn" }.to_json().contains("\"kind\":\"click\"")
+}

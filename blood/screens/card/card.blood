@@ -36,6 +36,8 @@ pub enum Out {
     /// The chat of the card's agent, and the app it runs in: T3 Code or Rex.
     Chat(base.Id<base.of.Card>)
     App { card: base.Id<base.of.Card>, is_rex: bool }
+    /// Boot and open this card's branch World in Workshop as an Owned live stage.
+    TakeOver { card: base.Id<base.of.Card>, repo: str, worktree: str, branch: str }
     /// A page that its agent asks the user to open, and a pull request, where the user reads them. Always an `http` or `https` address.
     Page { url: str }
     Pull { url: str }
@@ -83,6 +85,7 @@ struct Known {
     auto_moves: bool, has_place: bool, in_linear: bool
     /// What its agent waits with, whether one can be started in Rex, and whether one is being started.
     requests: Vec<data.Request>, has_rex: bool, starting: bool
+    capsule: Option<data.CardCapsuleSummary> = .None
 }
 
 /// The title while it is edited, and as it was when that began or when it was last saved: what differs was typed since.
@@ -244,7 +247,7 @@ priv fn known_of(page: data.CardPage, board: data.BoardPage) -> Known {
         parent: if page.row.parent is .Some(id) { board.cards.find({ row => row.id == id }) } else { .None }
         auto_moves: card.agent is .Some(agent) && card.moves_with(b, agent.value).0
         requests: page.requests.clone(), has_rex: rex.is_some(), starting: board.starting.contains(card.id)
-        has_place: t3.is_some() || rex.is_some(), in_linear: b.linear.is_some(), card, board: b
+        has_place: t3.is_some() || rex.is_some(), in_linear: b.linear.is_some(), card, board: b, capsule: page.capsule.clone()
     }
 }
 

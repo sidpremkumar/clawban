@@ -62,7 +62,7 @@ pub const BUILD: str = "dev"
     /// The settings, the theme, and what is signed in or installed.
     Settings
     /// What is wrong and lasts: a failed save, a dead connection, a full rate limit.
-    Health
+    Health, Workshop
     /// `Read.Pushes` of this board says something else now.
     Pushes(base.Id<base.of.Board>)
     /// The user looks at another place or chat than before, or at none. Only what runs in the engine's process hears of it.
@@ -187,7 +187,7 @@ pub fn of_boards<T>(pick: |Workspace| -> T) -> Option<T> needs { Boards } fails 
     Granted { number: u64, granted: bool, why: str }
     News { engine: str, after: u64, wait_ms: u64 }
     /// The MCP server refused somebody a tool. It is only written down.
-    Denied(Denial)
+    Denied(Denial), Workshop(WorkshopCall)
 }
 
 /// `tool` and `block` may be the caller's own words, so whoever writes them down cuts and cleans them. `reason` is a word of the server's,
@@ -198,7 +198,7 @@ pub fn of_boards<T>(pick: |Workspace| -> T) -> Option<T> needs { Boards } fails 
 }
 
 /// `Hello` has the engine's build, `engine` as in `News`, and whether it is a quiet one.
-@derive(std.Json, Eq) pub enum Reply { Hello { build: str, engine: str, is_quiet: bool = false }, Did(Answer), Page(Page), News(News), Refused(Refused) }
+@derive(std.Json, Eq) pub enum Reply { Hello { build: str, engine: str, is_quiet: bool = false }, Did(Answer), Page(Page), News(News), Refused(Refused), Workshop(WorkshopReply) }
 
 /// Tells one command from another under the same `change`. It leaves out what may be a secret: from the hash of a short one it
 /// could be guessed, and the hash is in the file.

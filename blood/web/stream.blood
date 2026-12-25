@@ -1,0 +1,27 @@
+/// Incremental HTTP streaming reader for Streamable HTTP MCP (SSE / JSON-RPC) with strict `redirects: 0` hygiene.
+namespace web
+
+pub fn stream_ask(request: outside.Request, on_chunk: |[u8]| -> bool) -> outside.Response
+    needs { Native, std.sys.Poll, std.sys.Clock } fails { outside.Failed } {
+    let post = request.method == "POST"
+    if !post && (request.method != "GET" || !request.body.is_empty()) { fail outside.Failed { fault: .Refused, why: "Only GET and POST can be streamed." } }
+    if request.redirects > 0 && (post || outside.has_auth_header(request.headers)) { fail outside.Failed { fault: .Refused, why: "Authenticated or POST requests cannot follow redirects." } }
+    let id = Native.ask(std.bytes.of_str(request.url), packed(request.headers)?, request.body, if post { 1 } else { 0 }, if request.user_typed { 1 } else { 0 }, request.timeout_ms, request.max_bytes, request.redirects)
+    let got: Result<outside.Response, Trouble> = try {
+        let watch = Watch.open(id)?
+        let answer = outside.Response { status: 0, headers: Map.new(), body: [] }
+        let res: Result<(), Trouble> = try {
+            loop {
+                let .Some(taken) = watch.next(.None)? else { continue }
+                if taken.kind == HEAD { answer.status = taken.number; answer.headers = unpacked(taken.bytes) }
+                else if taken.kind == BYTES { answer.body.push_bytes(taken.bytes); if !on_chunk(taken.bytes[..]) { break } }
+                else { break }
+            }
+        }
+        Watch.close(move watch)
+        res?
+        answer
+    }
+    Native.close(id)
+    match got { .Ok(r) => r, .Err(t) => fail t.failed() }
+}

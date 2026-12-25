@@ -1,0 +1,108 @@
+/// Repo Learn review inside `Inspector.Learn`: plain-English summary, expandable route/sign-in evidence,
+/// guarded Merge Proven action, commit time-travel snapshots, file-drift indicator, and recipe export.
+namespace screens.workshop
+
+priv fn status_tone(st: data.LearnStatus) -> (str, kit.Tone) {
+    match st {
+        .Proven { .. } => ("Proven", .Green)
+        .Failed { .. } => ("Failed", .RedText)
+        .Stale { .. } => ("Stale", .AmberText)
+        .NotTried => ("Not tried", .TextDim)
+    }
+}
+
+priv fn status_detail(st: data.LearnStatus) -> str {
+    match st {
+        .Proven { when, evidence } => "$evidence ($when)"
+        .Failed { why } => why.clone()
+        .Stale { why } => why.clone()
+        .NotTried => "Discovered statically (not yet probed)"
+    }
+}
+
+priv fn learn_headline(routes: u32, personas: u32, failed: u32) -> str {
+    let r_word = if routes == 1 { "1 route" } else { "$routes routes" }
+    let p_word = if personas == 1 { "1 sign-in" } else { "$personas sign-ins" }
+    let f_part = if failed == 1 { "One route failed." } else if failed > 1 { "$failed routes failed." } else { "All checked routes passed." }
+    "Found $r_word and $p_word. $f_part Review."
+}
+
+/// Renders the Repo Learn review inside the docked `Inspector.Learn` tab.
+pub fn draw_learn_inspector(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let l = s.learn
+    if l.branch.is_empty() && l.discovered.is_empty() && l.snapshots.is_empty() && l.error.is_empty() {
+        v.text("learn_empty", "Learn inspects your repository's routes and sign-ins safely before booting.", t.words(mut v, .Meta, .TextDim))
+        kit.button(mut v, "start_learn", "Learn this repository", kit.ButtonLook { kind: .Primary, tint: .Some(t.shade(.Purple)), icon: "sparkles" }, t, .StartLearn)
+        return
+    }
+    let (routes, personas, proven, failed, stale, main_stale): (u32, u32, u32, u32, u32, u32) = (0, 0, 0, 0, 0, 0)
+    for f in l.discovered {
+        if f.kind == "route" { routes += 1 }
+        if f.kind == "persona" { personas += 1 }
+        match f.status { .Proven { .. } => proven += 1, .Failed { .. } => failed += 1, .Stale { .. } => stale += 1, .NotTried => () }
+    }
+    for mf in l.merged_facts { if mf.status is .Stale { .. } { main_stale += 1 } }
+    let total_stale = std.num.max(stale, main_stale)
+
+    v.col("learn_drawer", ui.Box { w: .Fill, gap: kit.SPACE_SM }) { mut v =>
+        v.text("learn_summary", learn_headline(routes, personas, failed), t.strong(mut v, .Body, .Text))
+        v.row("learn_meta", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
+            if !l.branch.is_empty() { v.text("learn_branch", l.branch, t.words(mut v, .Mono, .TextDim)) }
+            if !l.merged_facts.is_empty() { v.text("learn_main", "${l.merged_facts.len()} in main", t.words(mut v, .Micro, .TextDim)) }
+            if total_stale > 0 { v.text("learn_stale", "$total_stale changed on disk", t.words(mut v, .Micro, .AmberText)) }
+        }
+        v.row("learn_actions", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_XS }) { mut v =>
+            if proven > 0 { kit.button(mut v, "merge_proven", "Merge ($proven)", kit.ButtonLook { kind: .Primary, tint: .Some(t.shade(.Purple)) }, t, .MergeLearn) }
+            kit.button(mut v, "probe_learn", "Probe", kit.ButtonLook { kind: .Plain }, t, .ProbeLearn)
+            kit.button(mut v, "check_drift", "Check Drift", kit.ButtonLook { kind: .Plain }, t, .CheckLearnStaleness)
+            kit.button(mut v, "export_recipe", "Export", kit.ButtonLook { kind: .Plain }, t, .ExportLearnRecipe)
+        }
+        if !l.error.is_empty() { v.text("learn_err", l.error, t.words(mut v, .Meta, .RedText)) }
+        if !l.discovered.is_empty() {
+            let list_box = v.style(ui.Style { bg: .Some(t.color(.Canvas)), pad: ui.Insets.all(kit.SPACE_SM), radius: kit.RADIUS_MD, border_w: 1.0, border: .Some(t.color(.Hairline)) })
+            v.col("learn_rows", ui.Box { w: .Fill, gap: 6.0, style: list_box }) { mut v =>
+                let shown: u64 = 0
+                for i in 0..l.discovered.len() {
+                    let f = l.discovered[i].clone()
+                    if (f.kind != "route" && f.kind != "persona") || shown >= 12 { continue }
+                    shown += 1
+                    let merged_match = l.merged_facts.find({ m => m.key == f.key })
+                    let eff = if merged_match is .Some(mf) && (mf.status is .Stale { .. }) { mf.status.clone() } else { f.status.clone() }
+                    let (st_label, st_tone) = status_tone(eff)
+                    let is_open = s.expanded_learn_key == f.key || (eff is .Failed { .. })
+                    v.col("lrow_$i", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                        v.row("lrow_hdr_$i", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_XS }) { mut v =>
+                            v.text("lst_$i", st_label, t.strong(mut v, .Micro, st_tone))
+                            let label = if f.kind == "persona" { "${f.key} (${f.route})" } else { "${f.method} ${f.route}" }
+                            v.text("lpath_$i", label, t.words(mut v, .Mono, if eff is .Failed { .. } { .RedText } else { .Text }))
+                            v.space()
+                            kit.button(mut v, "levbtn_$i", if is_open { "Hide" } else { "Details" }, kit.ButtonLook { kind: .Bare }, t, .ToggleLearnEvidence { key: f.key.clone() })
+                        }
+                        if is_open {
+                            let tone: kit.Tone = if eff is .Failed { .. } { .RedText } else if eff is .Stale { .. } { .AmberText } else { .TextDim }
+                            v.text("lev_$i", status_detail(eff), t.words(mut v, .Micro, tone))
+                            if merged_match.is_some() { v.text("linmain_$i", "Merged into main", t.words(mut v, .Micro, .Green)) }
+                            else if eff is .Failed { .. } { v.text("lexcl_$i", "Excluded from main", t.words(mut v, .Micro, .RedText)) }
+                        }
+                    }
+                }
+            }
+        }
+        if !l.snapshots.is_empty() {
+            v.col("learn_snaps", ui.Box { w: .Fill, gap: kit.SPACE_XS }) { mut v =>
+                v.text("snap_lbl", "Commit snapshots", t.strong(mut v, .Micro, .TextDim))
+                for i in 0..std.num.min(l.snapshots.len(), 4u64) {
+                    let sn = l.snapshots[i].clone()
+                    let active = l.active_snapshot == sn.name
+                    kit.button(mut v, "snap_pick_$i", "${sn.name} (${sn.route_count} routes)", kit.ButtonLook { kind: .Plain, on: .Some(active), tint: if active { .Some(t.shade(.Cyan)) } else { .None } }, t, .QuerySnapshot { snapshot: sn.name.clone() })
+                }
+                if !l.active_snapshot.is_empty() && !l.snapshot_routes.is_empty() {
+                    v.text("snap_routes", "${l.active_snapshot}: ${std.text.join(l.snapshot_routes, ", ")}", t.words(mut v, .Mono, .Cyan))
+                }
+            }
+        }
+        if !l.exported_recipe.is_empty() {
+            v.text("recipe_exported", "Exported ${l.exported_recipe}", t.words(mut v, .Micro, .Green))
+        }
+    }
+}

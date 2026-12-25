@@ -1,0 +1,23 @@
+/// `base.Fence` wrapper for Foreign and Preview DOM text extracted for in-memory agent inspection.
+/// Intentionally NOT a `Clean` type: fenced DOM text can NEVER be written to disk originals or BloodDB.
+namespace redact
+
+@derive(Eq)
+pub struct FencedDom {
+    pub instruction: str
+    pub body: str
+    pub fence: base.Fence
+}
+
+/// Scrubs secrets, cookies, tokens, and PII from an untrusted DOM extract and encloses it
+/// in a per-message `base.Fence` tag so prompt injection inside a Foreign/Preview page cannot escape.
+pub fn fence_dom(raw_dom_text: str, random: std.Uuid, redactor: keys.Redactor, max_bytes: u64 = 4096) -> FencedDom {
+    let bounded = base.first_chars(raw_dom_text, max_bytes)
+    let scrubbed = strip_secrets_and_pii(bounded, redactor)
+    let fence = base.Fence.new(random)
+    FencedDom {
+        instruction: fence.instruction()
+        body: fence.block(scrubbed)
+        fence
+    }
+}

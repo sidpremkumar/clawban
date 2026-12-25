@@ -63,6 +63,8 @@ pub linear struct Link {
     priv came: std.sync.Channel<Came>
     /// One for each "Try Again", and with `false` one for each "Start Normally".
     priv tries: std.sync.Channel<bool>
+    /// Workshop lifecycle calls (`ApproveRepo`, `BootWorld`, `CancelWorld`, `StopWorld`).
+    priv workshop: std.sync.Channel<data.WorkshopCall>
 }
 
 /// How many long commands go on at once, and beside them how many of the quick ones.
@@ -91,6 +93,8 @@ pub shareable service ForApp {
     fn leave_quiet();
     /// `data.Engine.news`, but it says at once that nobody is there: whoever listens starts the next engine.
     fn listen(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone };
+    /// Sends a Workshop lifecycle call to `clawban-engine` without blocking boards.
+    fn workshop(call: data.WorkshopCall);
 }
 
 pub bundle Threads = { Copies, data.Engine, data.EngineHost, ForApp, shell.Waker, std.sys.Clock }
@@ -98,7 +102,7 @@ pub bundle Threads = { Copies, data.Engine, data.EngineHost, ForApp, shell.Waker
 pub fn Link.new() -> Link {
     Link {
         wants: std.sync.Channel.unbounded<Need>(), orders: std.sync.Channel.unbounded<Order>(), said: std.sync.Channel.unbounded<Order>(), quick: std.sync.Channel.unbounded<Order>(), keys: std.sync.Channel.unbounded<Order>(), pulls: std.sync.Channel.unbounded<Order>(), long: std.sync.Channel.unbounded<Order>()
-        copies: std.sync.Channel.unbounded<FileNeed>(), going: Shared.new_mutex<UnderWay>(UnderWay {}), came: std.sync.Channel.unbounded<Came>(), tries: std.sync.Channel.unbounded<bool>()
+        copies: std.sync.Channel.unbounded<FileNeed>(), going: Shared.new_mutex<UnderWay>(UnderWay {}), came: std.sync.Channel.unbounded<Came>(), tries: std.sync.Channel.unbounded<bool>(), workshop: std.sync.Channel.unbounded<data.WorkshopCall>()
     }
 }
 
@@ -134,6 +138,8 @@ fn Link.file(l: Link, move need: FileNeed) {
 
 pub fn Link.again(l: Link) { let _ = l.tries.send(true) }
 fn Link.start_normally(l: Link) { let _ = l.tries.send(false) }
+
+pub fn Link.workshop(l: Link, call: data.WorkshopCall) { let _ = l.workshop.send(call.clone()) }
 
 pub fn Link.take(l: Link) -> Vec<Came> {
     let all: Vec<Came> = []
@@ -205,11 +211,12 @@ pub fn Link.close(l: Link) {
     l.long.close()
     l.copies.close()
     l.tries.close()
+    l.workshop.close()
 }
 
 /// Once the threads are over.
 pub fn Link.release(move l: Link) {
-    let Link { wants, orders, said, quick, keys, pulls, long, copies, going, came, tries } = move l
+    let Link { wants, orders, said, quick, keys, pulls, long, copies, going, came, tries, workshop } = move l
     wants.release()
     orders.release()
     said.release()
@@ -221,6 +228,7 @@ pub fn Link.release(move l: Link) {
     Shared.release_mutex<UnderWay>(move going)
     came.release()
     tries.release()
+    workshop.release()
 }
 
 // The threads.
@@ -242,7 +250,7 @@ priv fn pass_on_both(one: std.sync.Channel<Order>, other: std.sync.Channel<Order
 /// All of them, each with the channels of a `Link` that it needs, until `Link.close`. Blood lets a thread borrow a channel, but nothing
 /// that has one in it. The window forks this and goes on beside it.
 fn run_link(
-    build: str, wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, said: std.sync.Channel<Order>, quick: std.sync.Channel<Order>, keys: std.sync.Channel<Order>, pulls: std.sync.Channel<Order>, long: std.sync.Channel<Order>, copies: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>
+    build: str, wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, said: std.sync.Channel<Order>, quick: std.sync.Channel<Order>, keys: std.sync.Channel<Order>, pulls: std.sync.Channel<Order>, long: std.sync.Channel<Order>, copies: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>, workshop: std.sync.Channel<data.WorkshopCall>
 ) needs { Threads, std.tasks.Tasks } {
     scope {
         let all: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
@@ -253,6 +261,7 @@ fn run_link(
         all.push(fork { pass_on(keys, came) })
         all.push(fork { pass_on(pulls, came) })
         all.push(fork { copy_two(copies, going, came) })
+        all.push(fork { pass_workshop(workshop) })
         for _ in 0..LONG { all.push(fork { pass_on_both(quick, long, came) }) }
         for one in move all { std.tasks.Task.join_ok(move one) }
     }

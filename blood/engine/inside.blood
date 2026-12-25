@@ -6,7 +6,7 @@ namespace engine
 pub linear struct Question { what: Within, back: std.sync.Sink<Told> }
 
 /// `Wish` is only for `InKeeps`, `Late`, `Found` and `Read` for `InLates`, `App` for `InApp`, `Went` and `Carry` for `InPosts`, `Look` for `InView`, and `SetUp` for `InSettingUp`.
-pub enum Within { Call(data.Call), Wish(Wish), Late { change: str, reply: data.Reply }, Found { change: str, seen: data.Seen }, App(data.Wish), Went { id: str, how: Sent }, Carry(data.Command), Look, SetUp { change: str, came: Result<SetUp, data.Refused> }, Read { what: data.Read, wants: Needed, came: Result<data.Page, data.Refused> } }
+pub enum Within { Call(data.Call), Wish(Wish), Late { change: str, reply: data.Reply }, Found { change: str, seen: data.Seen }, App(data.Wish), Went { id: str, how: Sent }, Carry(data.Command), Look, SetUp { change: str, came: Result<SetUp, data.Refused> }, Read { what: data.Read, wants: Needed, came: Result<data.Page, data.Refused> }, WorkshopDown { reason: str } }
 /// `Carries` is what whoever asked does itself now.
 pub enum Told { Reply(data.Reply), Granted(Granted), App(Result<bool, outside.Failed>), Carries(Vec<Errand>) }
 
@@ -153,6 +153,11 @@ fn Server.hear(mut s: Server, mut hub: Hub, desk: Desk, mut waits: Vec<Waiting>)
             .Look => {
                 desk.lay(s.owner.boards.value)
                 give(move back, .Granted(.Done))
+                continue
+            }
+            .WorkshopDown { reason } => {
+                if s.owner.workshop.on_worker_died(reason) { s.owner.tell([.Workshop]) }
+                give(move back, .Reply(.Did(data.Answer { made: [], notes: [] })))
                 continue
             }
             .App(wish) => {

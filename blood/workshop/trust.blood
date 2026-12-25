@@ -1,0 +1,138 @@
+/// URL trust classification (Decision D5): Owned, Preview, or Foreign (default).
+namespace workshop
+
+@derive(Copy, Eq, Show)
+pub enum TrustTier {
+    Owned
+    Preview
+    Foreign
+}
+
+pub fn TrustTier.default() -> TrustTier { .Foreign }
+
+pub fn TrustTier.label(t: TrustTier) -> str {
+    match t {
+        .Owned => "Owned"
+        .Preview => "Preview"
+        .Foreign => "Foreign"
+    }
+}
+
+pub fn TrustTier.allows_write_duplication(t: TrustTier) -> bool { !(t is .Foreign) }
+
+pub fn TrustTier.allows_agent_clicks(t: TrustTier) -> bool { t is .Owned }
+
+pub fn TrustTier.explanation(t: TrustTier) -> str {
+    match t {
+        .Foreign => "Look, delay, and drop only; write duplication and agent clicks disabled"
+        .Preview => "Preview target: inspect, delay, drop, and write duplication enabled; agent clicks disabled"
+        .Owned => "Owned repo target: inspect, delay, drop, write duplication, and agent clicks enabled"
+    }
+}
+
+/// Hosts explicitly promoted from Foreign to Owned or Preview (e.g. from approved repo config).
+@derive(Eq, Show)
+pub struct TrustPolicy {
+    pub owned_hosts: Vec<str> = []
+    pub preview_hosts: Vec<str> = []
+}
+
+priv fn find_first(s: str, needle: str) -> Option<u64> { (try s.find(needle)).ok() }
+
+priv fn lower_ascii(s: str) -> str {
+    let out: Vec<u8> = []
+    for b in std.bytes.of_str(s) {
+        out.push(if b >= 65 && b <= 90 { b + 32 } else { b })
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+/// Returns 7 for `http://`, 8 for `https://` (case-insensitive, UTF-8 safe), or 0 otherwise.
+pub fn http_scheme_len(s: str) -> u64 {
+    if s.starts_with("http://") || s.starts_with("HTTP://") { return 7 }
+    if s.starts_with("https://") || s.starts_with("HTTPS://") { return 8 }
+    let low = lower_ascii(s)
+    if low.starts_with("https://") { 8 } else if low.starts_with("http://") { 7 } else { 0 }
+}
+
+priv fn authority_end(rest: str) -> u64 {
+    let end = rest.len()
+    for delim in ["/", "?", "#", "\\"] { if find_first(rest, delim) is .Some(i) && i < end { end = i } }
+    end
+}
+
+priv fn parse_port(s: str) -> Option<u16> {
+    if s.is_empty() || s.len() > 5 { return .None }
+    let val: u64 = 0
+    for b in std.bytes.of_str(s) { if b < 48 || b > 57 { return .None }; val = val * 10 + (b - 48).to_u64() }
+    if val == 0 || val > 65535 { .None } else { .Some(val.to_u16()) }
+}
+
+priv fn parse_host_port(raw: str) -> Option<(str, Option<u16>)> {
+    if raw.is_empty() || raw.contains("@") { return .None }
+    if raw.starts_with("[") {
+        let close = find_first(raw, "]")?
+        if close <= 1 { return .None }
+        let host = lower_ascii(raw[..close + 1])
+        let tail = raw[close + 1..]
+        if tail.is_empty() { return .Some((host, .None)) }
+        if !tail.starts_with(":") { return .None }
+        return .Some((host, .Some(parse_port(tail[1..])?)))
+    }
+    match find_first(raw, ":") {
+        .Some(i) => { let h = lower_ascii(raw[..i]); if h.is_empty() { .None } else { .Some((h, .Some(parse_port(raw[i + 1..])?))) } }
+        .None => .Some((lower_ascii(raw), .None))
+    }
+}
+
+priv fn parse_url_authority(url: str) -> Option<(u64, str, u16)> {
+    let s = url.trim()
+    if s.is_empty() { return .None }
+    for b in std.bytes.of_str(s) { if b <= 32 || b == 127 { return .None } }
+    let prefix = http_scheme_len(s)
+    if prefix == 0 { return .None }
+    let rest = s[prefix..]
+    let authority = rest[..authority_end(rest)]
+    if authority.is_empty() { return .None }
+    let hostport = match find_first(authority, "@") {
+        .Some(i) => { let after = authority[i + 1..]; if after.is_empty() || after.contains("@") { return .None }; after }
+        .None => authority
+    }
+    let (host, opt_port) = parse_host_port(hostport)?
+    .Some((prefix, host, opt_port ?? (if prefix == 8 { 443u16 } else { 80u16 })))
+}
+
+pub fn is_loopback_host(host: str) -> bool { host == "127.0.0.1" || host == "localhost" || host == "[::1]" }
+
+/// Trims and validates an `http://` or `https://` URL. Refuses other schemes, empty hosts, ambiguous userinfo, and control/space characters.
+pub fn normalize_url(raw: str) -> Option<str> { let _ = parse_url_authority(raw)?; .Some(raw.trim().clone()) }
+
+/// Lowercased `host` (without port) from a validated `http`/`https` URL.
+pub fn url_host(url: str) -> Option<str> { let (_, host, _) = parse_url_authority(url)?; .Some(host) }
+
+/// Lowercased `host:port` (explicit port or scheme default 80/443) from a validated `http`/`https` URL.
+pub fn url_host_port(url: str) -> Option<str> { let (_, host, port) = parse_url_authority(url)?; .Some("$host:$port") }
+
+/// Exact `http://127.0.0.1:<port>` check (never prefix-matches port `4123` against `41230`).
+pub fn url_matches_loopback_port(url: str, port: u16) -> bool {
+    port > 0 && match parse_url_authority(url) { .Some((7, host, p)) => host == "127.0.0.1" && p == port, _ => false }
+}
+
+priv fn host_matches(host: str, port: u16, list: Vec<str>) -> bool {
+    for item in list {
+        let t = item.trim()
+        if t.is_empty() { continue }
+        if http_scheme_len(t) > 0 { if parse_url_authority(t) is .Some((_, th, tp)) && th == host && tp == port { return true } }
+        else if parse_host_port(t) is .Some((th, .Some(tp))) { if th == host && tp == port { return true } }
+        else if parse_host_port(t) is .Some((th, .None)) { if th == host { return true } }
+    }
+    false
+}
+
+/// Classifies a URL under `policy`. Unknown or unapproved URLs always default to `Foreign`.
+pub fn classify_url(url: str, policy: TrustPolicy) -> TrustTier {
+    let .Some((_, host, port)) = parse_url_authority(url) else { return .Foreign }
+    if host_matches(host, port, policy.owned_hosts) { return .Owned }
+    if host_matches(host, port, policy.preview_hosts) { return .Preview }
+    .Foreign
+}

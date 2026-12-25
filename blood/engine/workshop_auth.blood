@@ -1,0 +1,300 @@
+/// Engine-enforced board-scoping, per-repo `workshop_agent_read` opt-in (default `false`), and durable `op_id` reconciliation (S11).
+namespace engine
+
+/// Authenticated caller-scoped Workshop query path enforced inside `clawban-engine`.
+/// Rejects (a) non-agent callers, (b) cross-board access (including guessed IDs from Board B), and (c) agent reads when `workshop_agent_read == false`.
+pub fn Owner.workshop_scoped(mut o: Owner, q: data.WorkshopQuery) -> data.WorkshopQueryResult fails { data.Refused } {
+    if q.by is .User | .Clawban { fail data.Refused { why: "Workshop agent queries require an authenticated agent caller." } }
+    let caller_board: Option<base.Id<base.of.Board>> = match q.by {
+        .Captain { board } | .MissionMate { board, .. } | .Minion { board } | .CardAgent { board, .. } => .Some(board)
+        _ => .None
+    }
+    if caller_board is .Some(own) && own != q.board {
+        fail data.Refused { why: "Access denied: cross-board Workshop access refused (caller is scoped to its own board)." }
+    }
+    let .Some(bk) = o.boards.value.boards.find({ b => b.value.id == q.board }) else { fail data.Refused { why: "Board not found." } }
+    let board: data.Board = bk.value.clone()
+    let my_repos = board_repos_for(o, board)
+    let other_repos = other_board_repos(o, q.board)
+    let enabled_repos: Vec<str> = [r.clone() for r in my_repos if o.workshop.is_agent_read_enabled(r)]
+    let primary_repo = my_repos.get_cloned(0) ?? ""
+    let enabled_primary = enabled_repos.get_cloned(0) ?? ""
+    match q.action {
+        .Map { route, snapshot } => {
+            require_agent_read(o.workshop, my_repos, board.name)?
+            let learn_repo = o.workshop.learn.repo.clone()
+            let learn_ok = !learn_repo.is_empty() && my_repos.contains(learn_repo) && o.workshop.is_agent_read_enabled(learn_repo)
+            let routes: Vec<str> = []
+            if learn_ok {
+                for f in o.workshop.learn.merged_facts {
+                    if !route.is_empty() && !f.route.contains(route) { continue }
+                    routes.push("${f.method} ${f.route}")
+                }
+            }
+            let snaps: Vec<str> = if learn_ok {
+                [s.name.clone() for s in o.workshop.learn.snapshots if snapshot.is_empty() || s.name == snapshot]
+            } else { [] }
+            let (scoped_facts, scoped_edges): (u64, u64) = (if learn_ok { o.workshop.learn.merged_facts.len() } else { 0 }, 0)
+            for ev in o.workshop.evidence {
+                if ev.board_id == q.board && o.workshop.is_agent_read_enabled(ev.repo) { scoped_facts += 1 }
+            }
+            for w in o.workshop.worlds {
+                if !world_belongs(w, q.board, my_repos, other_repos) || !o.workshop.is_agent_read_enabled(w.repo) { continue }
+                scoped_facts += w.proxy_flows.len() + w.otel_spans.len()
+                scoped_edges += w.proxy_flows.len() + w.otel_spans.len()
+            }
+            let map_repo = if learn_ok { learn_repo } else { enabled_primary.clone() }
+            let payload = "{\"board\":\"${q.board.text()}\",\"repo\":${std.json.encode<str>(map_repo)},\"facts\":$scoped_facts,\"edges\":$scoped_edges,\"routes\":${std.json.encode<Vec<str>>(routes)},\"snapshots\":${std.json.encode<Vec<str>>(snaps)}}"
+            data.WorkshopQueryResult { board_id: q.board, repo: map_repo, summary: "World Graph map for \"${board.name}\" (${routes.len()} routes, ${snaps.len()} snapshots).", data_json: payload }
+        }
+        .Evidence { id, trace_id, limit } => {
+            if !id.is_empty() {
+                if o.workshop.evidence.find({ e => e.id == id }) is .Some(ev) {
+                    if ev.board_id != q.board { fail data.Refused { why: "Access denied: evidence \"$id\" belongs to another board (cross-board access refused)." } }
+                    if !o.workshop.is_agent_read_enabled(ev.repo) { fail opt_in_refusal(ev.repo) }
+                    return data.WorkshopQueryResult { board_id: q.board, repo: ev.repo.clone(), summary: "Scrubbed evidence \"$id\" (${ev.kind}): ${ev.summary}", data_json: std.json.encode<data.WorkshopEvidenceRecord>(ev) }
+                }
+            }
+            require_agent_read(o.workshop, my_repos, board.name)?
+            if !id.is_empty() { fail data.Refused { why: "Evidence \"$id\" not found in board \"${board.name}\" scope." } }
+            let cap = if limit == 0 { 20u64 } else { std.num.min<u64>(limit.to_u64(), 50) }
+            let items: Vec<data.WorkshopEvidenceRecord> = []
+            for ev in o.workshop.evidence {
+                if ev.board_id != q.board || !o.workshop.is_agent_read_enabled(ev.repo) { continue }
+                if !trace_id.is_empty() && ev.trace_id != trace_id { continue }
+                if items.len() < cap { items.push(ev.clone()) }
+            }
+            for w in o.workshop.worlds {
+                if !world_belongs(w, q.board, my_repos, other_repos) || !o.workshop.is_agent_read_enabled(w.repo) { continue }
+                for fl in w.proxy_flows {
+                    if items.len() >= cap { break }
+                    if !trace_id.is_empty() && !fl.traceparent.contains(trace_id) { continue }
+                    items.push(data.WorkshopEvidenceRecord { id: "flow:${w.id.text()}:${fl.seq}", board_id: q.board, repo: w.repo.clone(), kind: fl.transport.clone(), trace_id: fl.traceparent.clone(), route: fl.path.clone(), summary: "${fl.method} ${fl.path} -> ${fl.status}" })
+                }
+                for sp in w.otel_spans {
+                    if items.len() >= cap { break }
+                    if !trace_id.is_empty() && sp.trace_id != trace_id { continue }
+                    items.push(data.WorkshopEvidenceRecord { id: "span:${sp.span_id}", board_id: q.board, repo: w.repo.clone(), kind: "otel", trace_id: sp.trace_id.clone(), route: sp.route.clone(), summary: "${sp.name} ${sp.normalized_sql}" })
+                }
+            }
+            data.WorkshopQueryResult { board_id: q.board, repo: enabled_primary, summary: "Returned ${items.len()} scrubbed Workshop evidence item(s) for \"${board.name}\".", data_json: std.json.encode<Vec<data.WorkshopEvidenceRecord>>(items) }
+        }
+        .Capsule { capsule_id, mission } => {
+            if !capsule_id.is_empty() {
+                if o.workshop.capsules.find({ c => c.id == capsule_id }) is .Some(cap) {
+                    if cap.board_id != q.board { fail data.Refused { why: "Access denied: capsule \"$capsule_id\" belongs to another board (cross-board access refused)." } }
+                    if !o.workshop.is_agent_read_enabled(cap.repo) { fail opt_in_refusal(cap.repo) }
+                    return data.WorkshopQueryResult { board_id: q.board, repo: cap.repo.clone(), summary: "Capsule \"${cap.id}\" (sha256:${base.first_chars(cap.check_digest, 12)})", data_json: std.json.encode<data.WorkshopCapsuleRecord>(cap) }
+                }
+                if capsule_on_other_board(o, q.board, capsule_id) { fail data.Refused { why: "Access denied: capsule \"$capsule_id\" belongs to another board (cross-board access refused)." } }
+            }
+            require_agent_read(o.workshop, my_repos, board.name)?
+            let found: Vec<data.WorkshopCapsuleRecord> = [c.clone() for c in o.workshop.capsules if c.board_id == q.board && o.workshop.is_agent_read_enabled(c.repo) && (capsule_id.is_empty() || c.id == capsule_id)]
+            for kept in o.boards.value.missions.lookup(q.board.text()) ?? [] {
+                let m = kept.value
+                if !mission.is_empty() && m.id.text() != mission && std.text.lower(m.title) != std.text.lower(mission) { continue }
+                for ac in m.acceptance {
+                    if ac.value.capsule_id is .Some(cid) && (capsule_id.is_empty() || cid == capsule_id) && !found.any({ x => x.id == cid }) {
+                        if o.workshop.capsules.find({ c => c.id == cid }) is .Some(bound) {
+                            if bound.board_id != q.board || !o.workshop.is_agent_read_enabled(bound.repo) { continue }
+                        }
+                        if primary_repo.is_empty() || !o.workshop.is_agent_read_enabled(primary_repo) {
+                            if !capsule_id.is_empty() { fail opt_in_refusal(if primary_repo.is_empty() { board.name } else { primary_repo }) }
+                            continue
+                        }
+                        found.push(data.WorkshopCapsuleRecord { id: cid.clone(), board_id: q.board, repo: primary_repo.clone(), check_digest: ac.value.capsule_check_digest.clone() ?? "", mission_id: .Some(m.id), stage: ac.value.stage_tag.clone(), ac_id: ac.value.id.clone() })
+                    }
+                }
+            }
+            data.WorkshopQueryResult { board_id: q.board, repo: enabled_primary, summary: "Found ${found.len()} Capsule(s) on \"${board.name}\".", data_json: std.json.encode<Vec<data.WorkshopCapsuleRecord>>(found) }
+        }
+        .Compare { run_id, worlds } => {
+            if q.is_confined && q.by is .CardAgent { .. } { fail data.Refused { why: "Access denied: workshop_compare is restricted to coordinator/minion roles." } }
+            require_agent_read(o.workshop, my_repos, board.name)?
+            let mv = o.workshop.multiverse
+            let owner = multiverse_owner(o, mv, q.board, my_repos, other_repos)
+            if owner is .OtherBoard {
+                if !run_id.is_empty() && !mv.run_id.is_empty() && run_id == mv.run_id {
+                    fail data.Refused { why: "Access denied: multiverse run \"$run_id\" belongs to another board (cross-board access refused)." }
+                }
+                return data.WorkshopQueryResult { board_id: q.board, repo: enabled_primary, summary: "Multiverse comparison \"$run_id\" (0 branches, 0 diffs).", data_json: "[]" }
+            }
+            let branches: Vec<data.MultiverseBranchInfo> = []
+            let diffs: u64 = 0
+            let rid = run_id.clone()
+            if owner is .Mine && (run_id.is_empty() || mv.run_id.is_empty() || run_id == mv.run_id) {
+                for b in mv.branches {
+                    if !worlds.is_empty() && !worlds.contains(b.world) { continue }
+                    if branch_repo_denied(o, b.world, q.board, my_repos, other_repos) { continue }
+                    branches.push(b.clone())
+                }
+                if !branches.is_empty() { diffs = mv.branch_diffs }
+                if rid.is_empty() { rid = mv.run_id.clone() }
+            }
+            data.WorkshopQueryResult { board_id: q.board, repo: enabled_primary, summary: "Multiverse comparison \"$rid\" (${branches.len()} branches, $diffs diffs).", data_json: std.json.encode<Vec<data.MultiverseBranchInfo>>(branches) }
+        }
+        .Run { op_id, capsule_id, base_ref, head_ref, mission_id, stage, ac_id } => {
+            if op_id.trim().is_empty() || capsule_id.trim().is_empty() { fail data.Refused { why: "workshop_run requires non-empty `op_id` and `capsule_id`." } }
+            if o.workshop.ops.find({ op => op.op_id == op_id }) is .Some(existing) {
+                if existing.board_id != q.board { fail data.Refused { why: "Access denied: operation \"$op_id\" belongs to another board (cross-board access refused)." } }
+                if q.by is .CardAgent { card: caller_card, .. } && existing.mission_id is .Some(emid) {
+                    let on_board = o.boards.value.missions.lookup(q.board.text()) ?? []
+                    let .Some(em) = on_board.find({ m => m.value.id == emid }) else { fail data.Refused { why: "Access denied: mission not in board scope." } }
+                    require_card_stage_scope(em.value, existing.stage, existing.ac_id, caller_card)?
+                }
+                return data.WorkshopQueryResult { board_id: q.board, repo: existing.repo.clone(), summary: "Reconciled existing operation \"$op_id\" (status: ${existing.status}). Merging remains user-only.", data_json: std.json.encode<data.WorkshopOpRecord>(existing), op: .Some(existing) }
+            }
+            let cap_repo = primary_repo.clone()
+            let check_digest = ""
+            if o.workshop.capsules.find({ c => c.id == capsule_id }) is .Some(bound) {
+                if bound.board_id != q.board { fail data.Refused { why: "Access denied: capsule \"$capsule_id\" belongs to another board (cross-board access refused)." } }
+                if !bound.repo.is_empty() { cap_repo = bound.repo.clone() }
+                check_digest = bound.check_digest.clone()
+            } else if capsule_on_other_board(o, q.board, capsule_id) {
+                fail data.Refused { why: "Access denied: capsule \"$capsule_id\" belongs to another board (cross-board access refused)." }
+            }
+            if mission_id is .Some(mid) {
+                if q.by is .MissionMate { mission: own_mid, .. } && own_mid != mid {
+                    fail data.Refused { why: "Access denied: MissionMate cannot target another mission's Capsule verdict." }
+                }
+                let on_board = o.boards.value.missions.lookup(q.board.text()) ?? []
+                let .Some(found_m) = on_board.find({ m => m.value.id == mid }) else {
+                    fail data.Refused { why: "Access denied: mission does not belong to board \"${board.name}\" (cross-board access refused)." }
+                }
+                if q.by is .CardAgent { card: caller_card, .. } {
+                    require_card_stage_scope(found_m.value, stage, ac_id, caller_card)?
+                }
+                if !ac_id.is_empty() {
+                    if found_m.value.acceptance.find({ c => std.text.lower(c.value.id) == std.text.lower(ac_id) }) is .Some(ac) {
+                        if ac.value.capsule_check_digest is .Some(d) { check_digest = d.clone() }
+                    }
+                }
+            }
+            if cap_repo.is_empty() {
+                fail data.Refused { why: "Access denied: no repository is bound to board \"${board.name}\" for capsule \"$capsule_id\"." }
+            }
+            let rec = data.WorkshopOpRecord { op_id: op_id.clone(), board_id: q.board, repo: cap_repo.clone(), capsule_id: capsule_id.clone(), base_ref: base_ref.clone(), head_ref: head_ref.clone(), check_digest: check_digest.clone(), mission_id, stage: stage.clone(), ac_id: ac_id.clone(), status: .Queued }
+            o.workshop.push_op(rec)
+            o.workshop.queue_order(.RunCapsuleOp { op_id: op_id.clone(), board_id: q.board, repo: cap_repo.clone(), capsule_id: capsule_id.clone(), base_ref: base_ref.clone(), head_ref: head_ref.clone(), check_digest, mission_id, stage: stage.clone(), ac_id: ac_id.clone() })
+            o.tell([.Workshop])
+            data.WorkshopQueryResult { board_id: q.board, repo: cap_repo, summary: "Queued Clawban 3x base-red -> 3x head-green Capsule run \"$capsule_id\" (op_id: $op_id). Merging remains user-only.", data_json: std.json.encode<data.WorkshopOpRecord>(rec), op: .Some(rec) }
+        }
+        .Result { op_id } => {
+            let .Some(op) = o.workshop.ops.find({ x => x.op_id == op_id }) else { fail data.Refused { why: "Operation \"$op_id\" not found in board \"${board.name}\" scope." } }
+            if op.board_id != q.board { fail data.Refused { why: "Access denied: operation \"$op_id\" belongs to another board (cross-board access refused)." } }
+            data.WorkshopQueryResult { board_id: q.board, repo: op.repo.clone(), summary: "Operation \"$op_id\" (${op.capsule_id}): ${op.status}.", data_json: std.json.encode<data.WorkshopOpRecord>(op), op: .Some(op) }
+        }
+    }
+}
+
+/// Applies completed `RunCapsuleOp` verdicts from `clawban-workshop` onto their target Missions strictly as `Caller.Clawban`.
+/// Zero auto-merge paths: never creates or dispatches a Pull.Act(.Merge).
+pub fn Owner.reconcile_capsule_ops(mut o: Owner, at: base.Moment) needs { Rules, Saves } {
+    for i in 0..o.workshop.ops.len() {
+        let op = o.workshop.ops[i].clone()
+        if op.applied || op.status != .Completed { continue }
+        let (.Some(mid), .Some(verdict)) = (op.mission_id, op.verdict.clone()) else { continue }
+        o.workshop.ops[i].applied = true
+        let ac: Option<str> = if op.ac_id.is_empty() { .None } else { .Some(op.ac_id.clone()) }
+        let digest = if !op.check_digest.is_empty() { op.check_digest.clone() } else { verdict.check_digest.clone() }
+        let cmd: data.Command = .Mission(.RecordCapsuleVerdict { mission: mid, stage: op.stage.clone(), ac_id: ac, capsule_id: op.capsule_id.clone(), check_digest: digest, verdict })
+        if (try o.act(data.Ask { change: "", by: .Clawban, command: cmd }, at)) is .Err(why) {
+            o.workshop.ops[i].error = why.why.clone()
+        }
+    }
+}
+
+@derive(Copy) priv enum MultiverseOwner { Empty, Mine, OtherBoard }
+
+priv fn world_matches_branch(w: data.WorldSummary, world_label: str) -> bool {
+    !world_label.is_empty() && (w.branch == world_label || w.id.text() == world_label || w.id.text().ends_with("-$world_label"))
+}
+
+priv fn multiverse_owner(o: Owner, mv: data.MultiverseState, board: base.Id<base.of.Board>, my_repos: Vec<str>, other_repos: Vec<str>) -> MultiverseOwner {
+    if o.workshop.multiverse_board is .Some(bid) { return if bid == board { .Mine } else { .OtherBoard } }
+    if mv.run_id.is_empty() && mv.branches.is_empty() { return .Empty }
+    let matched_mine = false
+    for b in mv.branches {
+        for w in o.workshop.worlds {
+            if !world_matches_branch(w, b.world) { continue }
+            if world_belongs(w, board, my_repos, other_repos) { matched_mine = true } else { return .OtherBoard }
+        }
+    }
+    if matched_mine { .Mine } else { .OtherBoard }
+}
+
+priv fn branch_repo_denied(o: Owner, world_label: str, board: base.Id<base.of.Board>, my_repos: Vec<str>, other_repos: Vec<str>) -> bool {
+    for w in o.workshop.worlds {
+        if world_matches_branch(w, world_label) && world_belongs(w, board, my_repos, other_repos) && !o.workshop.is_agent_read_enabled(w.repo) { return true }
+    }
+    false
+}
+
+priv fn parse_stage_index(stage: str, count: u64) -> Option<u64> {
+    let t = stage.trim()
+    if t.len() < 2 || !(t.starts_with("S") || t.starts_with("s")) { return .None }
+    let parsed: Option<u64> = try std.text.parse_u64(t[1..])
+    let .Some(n) = parsed else { return .None }
+    if n == 0 || n > count { .None } else { .Some(n - 1) }
+}
+
+priv fn require_card_stage_scope(m: data.Mission, stage: str, ac_id: str, caller_card: base.Id<base.of.Card>) fails { data.Refused } {
+    let .Some(idx) = parse_stage_index(stage, m.stages.len()) else {
+        fail data.Refused { why: "Access denied: CardAgent must target its own mission stage (invalid stage \"$stage\")." }
+    }
+    if m.stages[idx].value.card_id != .Some(caller_card) {
+        fail data.Refused { why: "Access denied: CardAgent cannot target or overwrite mission stage \"$stage\" outside its own card scope." }
+    }
+    if !ac_id.is_empty() {
+        let stag = "S${idx + 1}"
+        let .Some(ac) = m.acceptance.find({ c => std.text.lower(c.value.id) == std.text.lower(ac_id) }) else {
+            fail data.Refused { why: "Access denied: acceptance criterion \"$ac_id\" not found on stage $stag." }
+        }
+        if !std.text.eq_ignore_ascii_case(ac.value.stage_tag, stag) {
+            fail data.Refused { why: "Access denied: CardAgent cannot target AC \"$ac_id\" belonging to another stage (${ac.value.stage_tag})." }
+        }
+    }
+}
+
+priv fn opt_in_refusal(repo: str) -> data.Refused {
+    data.Refused { why: "Access denied: workshop_agent_read is disabled (default false) for repo \"$repo\". Enable \"Allow agents to read scrubbed Workshop evidence\" in Workshop settings to opt in." }
+}
+
+priv fn require_agent_read(ws: WorkshopState, repos: Vec<str>, board_name: str) fails { data.Refused } {
+    for r in repos { if ws.is_agent_read_enabled(r) { return } }
+    fail opt_in_refusal(repos.get_cloned(0) ?? board_name)
+}
+
+priv fn board_repos_for(o: Owner, board: data.Board) -> Vec<str> {
+    let out = places(board)
+    for w in o.workshop.worlds { if w.board_id == .Some(board.id) && !w.repo.is_empty() && !out.contains(w.repo) { out.push(w.repo.clone()) } }
+    for ev in o.workshop.evidence { if ev.board_id == board.id && !ev.repo.is_empty() && !out.contains(ev.repo) { out.push(ev.repo.clone()) } }
+    for c in o.workshop.capsules { if c.board_id == board.id && !c.repo.is_empty() && !out.contains(c.repo) { out.push(c.repo.clone()) } }
+    out
+}
+
+priv fn other_board_repos(o: Owner, self_id: base.Id<base.of.Board>) -> Vec<str> {
+    let out: Vec<str> = []
+    for b in o.boards.value.boards {
+        if b.value.id == self_id { continue }
+        for r in places(b.value) { if !out.contains(r) { out.push(r.clone()) } }
+    }
+    for w in o.workshop.worlds { if w.board_id is .Some(bid) && bid != self_id && !w.repo.is_empty() && !out.contains(w.repo) { out.push(w.repo.clone()) } }
+    out
+}
+
+priv fn world_belongs(w: data.WorldSummary, board: base.Id<base.of.Board>, my_repos: Vec<str>, other_repos: Vec<str>) -> bool {
+    if w.board_id is .Some(bid) { return bid == board }
+    !w.repo.is_empty() && my_repos.contains(w.repo) && !other_repos.contains(w.repo)
+}
+
+priv fn capsule_on_other_board(o: Owner, self_id: base.Id<base.of.Board>, capsule_id: str) -> bool {
+    for b in o.boards.value.boards {
+        if b.value.id == self_id { continue }
+        for m in o.boards.value.missions.lookup(b.value.id.text()) ?? [] {
+            for ac in m.value.acceptance { if ac.value.capsule_id == .Some(capsule_id.clone()) { return true } }
+            for st in m.value.stages { if st.value.capsule_id == .Some(capsule_id.clone()) { return true } }
+        }
+    }
+    false
+}

@@ -51,6 +51,7 @@ namespace data
     Debug(base.Id<base.of.Board>)
     /// What still waits from before the first start in a folder of an older Clawban, as `Own.Before`.
     Before
+    Workshop, WorkshopScoped(WorkshopQuery)
     /// How each service does, in the order of [[Service]], also one that is `Off` or missing, and whether to offer Rex.
     Connections
     /// What T3 Code shows itself in: `Own.Theme`. `picks` is whether the user has the page Appearance open. Only for the app.
@@ -119,6 +120,7 @@ namespace data
     Repo(RepoPage)
     Sessions(SessionsPage)
     Theme(ThemePage)
+    Workshop(WorkshopPage), WorkshopResult(WorkshopQueryResult)
     Worktrees(Vec<WorktreeRow>)
 }
 
@@ -427,7 +429,7 @@ pub fn Stuck.shows(stuck: Stuck, at: base.Moment) -> bool { if stuck is .Item { 
 @derive(std.Json, Eq) pub struct CardPage {
     pub card: Card, pub children: Vec<CardRow> = []
     /// What the agent waits with.
-    pub requests: Vec<Request> = [], pub row: CardRow
+    pub requests: Vec<Request> = [], pub row: CardRow, @std.Json(omit_empty: true) pub capsule: Option<CardCapsuleSummary> = .None
 }
 
 /// `card` is the one the item names, also when only a link in its text does. With `in_review` the captain has yet to see it.

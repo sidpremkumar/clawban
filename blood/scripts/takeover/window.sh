@@ -46,7 +46,7 @@ trap 'echo "window: stopped, and nothing is counted" >&2; exit 3' USR1
 
 if [ -z "$built" ]; then
     built="$T/programs"; mkdir "$built"
-    for one in clawban:mac clawban-engine:engine.main clawban-mcp-server:mcp.server clawban-mcp:mcp.bridge clawban-rex-hook:rex.hook; do
+    for one in clawban:mac clawban-engine:engine.main clawban-mcp-server:mcp.server clawban-mcp:mcp.bridge clawban-rex-hook:rex.hook clawban-workshop:workshop.main; do
         nice "${BLOOD:-$HOME/.blood/bin/blood}" --db build/db/build build "${one#*:}.main" -o "$built/${one%%:*}" || exit 1
     done
 fi

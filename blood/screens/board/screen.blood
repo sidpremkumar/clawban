@@ -29,7 +29,7 @@ namespace screens.board
     /// The card that is open beside the board closes.
     NoCard
     /// Its agent's chat, or the app its agent runs in.
-    Chat(base.Id<base.of.Card>), App(base.Id<base.of.Card>)
+    Chat(base.Id<base.of.Card>), App(base.Id<base.of.Card>), TakeOver(base.Id<base.of.Card>), CompareBase(base.Id<base.of.Card>)
     /// Here comes one of the app's threads or panes, and there an issue, into this column if there is one.
     Import(data.Runtime), ImportIssue(Option<base.Id<base.of.Column>>)
     /// A new session, or one of an app's, whose card goes into this column.
@@ -460,6 +460,8 @@ priv fn Screen.pressed(mut s: Screen, card: str, what: board.Press, mut cmds: ui
         // Only Rex itself takes an answer to one of its own.
         .Answer | .Chat => s.outs.push(.Go(if what is .Answer && s.row(card) is .Some(row) && row.runtime == .Some(.Rex) { .App(id) } else { .Chat(id) }))
         .OpenApp => s.outs.push(.Go(.App(id)))
+        .TakeOver => s.outs.push(.Go(.TakeOver(id)))
+        .CompareBase => s.outs.push(.Go(.CompareBase(id)))
         .Pulls => if s.row(card) is .Some(row) {
             if row.pulls.len() == 1 { return s.opens(row.pulls[0].url, .Chosen) }
             s.lists(.None, card)

@@ -9,6 +9,7 @@ namespace sidebar
 /// A row. Numbers are places in the page it was made from, which `Sidebar` keeps beside it.
 @derive(Copy, Eq) pub enum Row {
     Bridge
+    Workshop
     /// The boards in no section.
     Boards
     Linear
@@ -39,7 +40,7 @@ priv fn is_loose(page: data.BoardsPage, b: data.BoardRow, review: bool) -> bool 
 
 /// The rows that scroll: the Bridge, the open boards in their groups, and the agents as they are at that moment.
 fn upper(page: data.BoardsPage, folded: Folded, now: base.Moment) -> Vec<Row> {
-    let out: Vec<Row> = [.Bridge, .Boards]
+    let out: Vec<Row> = [.Bridge, .Workshop, .Boards]
     boards(page, .None, mut out, { b => is_loose(page, b, false) && !b.linear })
     let before = out.len()
     out.push(.Linear)
@@ -84,6 +85,7 @@ fn section_key(id: base.Id<base.of.Section>) -> str { "section-${id.text()}" }
 fn Row.key(r: Row, page: data.BoardsPage) -> str {
     match r {
         .Bridge => "bridge"
+        .Workshop => "workshop"
         .Boards => "boards"
         .Linear => "linear"
         .Reviews => "reviews"

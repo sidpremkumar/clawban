@@ -22,7 +22,7 @@ echo '#include <unistd.h>
 int main(void) { sleep(30); return 0; }' >"$T/stays.c"
 echo '#include <stdio.h>
 int main(void) { char line[99]; while (fgets(line, 99, stdin)) { fputs(line, stdout); fflush(stdout); } return 0; }' >"$T/answers.c"
-for one in clawban-engine:stays clawban-mcp-server:stays clawban-mcp:answers clawban-rex-hook:answers; do clang -arch arm64 -mmacosx-version-min=15.0 "$T/${one#*:}.c" -o "$T/programs/${one%%:*}" || exit 1; done
+for one in clawban-engine:stays clawban-mcp-server:stays clawban-mcp:answers clawban-rex-hook:answers clawban-workshop:stays; do clang -arch arm64 -mmacosx-version-min=15.0 "$T/${one#*:}.c" -o "$T/programs/${one%%:*}" || exit 1; done
 made() { PACK_ID="${4:-$id}" PACK_VERSION="0.1.$2" PACK_BUILD="20261224000$2" pack/pack.sh "$T/$1.app" --built "$T/programs" >"$T/said" 2>&1 || { cat "$T/said"; exit 1; }; }
 made old 1; made new 2; made newer 3; made other 1 "" dev.clawban.blood.other
 

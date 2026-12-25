@@ -54,6 +54,8 @@ fn env_for(folder: str) -> Vec<str> needs { std.sys.Env } {
 layer Beside(socket: str, build: str, program: str, env: Vec<str>, own: Shared<std.sync.Mutex<Own>>, starts: Shared<std.sync.Mutex<Starts>>, folder: files.Folder, waits: Waits): data.EngineHost, ForApp needs { Hosts } {
     fn answer(number: u64, granted: bool, why: str) { let _told: Option<()> = try engine.tell_engine(socket, build, .Granted { number, granted, why: why.clone() }, ANSWER_MS) }
 
+    fn workshop(call: data.WorkshopCall) { let _told: Option<data.WorkshopReply> = try engine.tell_workshop(socket, build, call, ANSWER_MS) }
+
     fn listen(name: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } {
         let news: data.News = provide { engine.Beside(socket, build, engine.Patience { asks_again: false }) } { data.Engine.news(name, after, wait_ms)? }
         let now = now_ms()
