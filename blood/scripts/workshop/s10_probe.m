@@ -26,6 +26,7 @@ NSWindow *shell_window(uint64_t host) { (void)host; return g_probe_win; }
 uint64_t shell_host(NSWindow *window) { return window == g_probe_win ? 1 : 0; }
 void shell_wake(void) {}
 bool shell_slot_covered(NSView *view) { (void)view; return false; }
+bool shell_keys_to_blood(NSWindow *window) { (void)window; return false; }
 uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b) { (void)host, (void)kind, (void)mods, (void)a, (void)b; return 0; }
 void shell_slot_put(uint64_t host, uint32_t slot, NSView *view) {
     (void)host;
