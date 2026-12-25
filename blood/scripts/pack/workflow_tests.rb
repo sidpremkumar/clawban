@@ -283,7 +283,8 @@ case_of("ci.yml by hand: both, and all of Blood's steps", CHECKS, flow: CI, even
 at_once do
   job = CI["jobs"]["build-and-test"]
   ok("ci.yml has one job, with the name that main requires", CI["jobs"].keys == ["build-and-test"] && !job.key?("name"), CI["jobs"].keys)
-  ok("  a label starts it too, so that a release is checked from nothing", (CI[true] || CI["on"])["pull_request"]["types"].sort == %w[labeled opened reopened synchronize], CI[true])
+  others = Dir["#{ROOT}/.github/workflows/*.yml"].reject { |one| one.end_with?("/ci.yml") }.map { |one| File.read(one)[/^on:.*?^\S/m] }
+  ok("  a label starts it too, so that a release is checked from nothing, and starts nothing else", (CI[true] || CI["on"])["pull_request"]["types"].sort == %w[labeled opened reopened synchronize] && others.size == 2 && others.none? { |one| one.include?("types") }, others)
   ok("  nothing else knows where databases are kept, a release least of all", Dir["#{ROOT}/.github/workflows/*.yml", "#{ROOT}/blood/pack/*", "#{ROOT}/scripts/**/*"].select { |one| File.file?(one) && File.binread(one).match?(/clawban-blood-kept|KEPT=/n) } == ["#{ROOT}/.github/workflows/ci.yml"])
   sum = job["steps"].sum { |one| one["timeout-minutes"].to_i }
   ok("  its limit is at least 10 minutes more than its steps' together", job["timeout-minutes"] >= sum + 10, "sum #{sum}, job #{job["timeout-minutes"]}")
