@@ -4,9 +4,12 @@ whole run in one process leaves most of the Mac idle. Each group has a database 
 
 It fails unless each test that the source has was in exactly one group, whatever Blood says of the groups themselves. The last line says how many ran and
 how many Blood took over from an earlier run, as nothing that they reach has changed: together they are all.
-Usage: grouped.py [PACKAGE..]"""
+It ends with 75 when nothing was wrong but that at most MOST_LATE tests came too late, and names them: `grouped.py --again LOG` runs those once more.
+Usage: grouped.py [PACKAGE.. | --again LOG]"""
 import collections
 import json
+import os
+import pathlib
 import re
 import subprocess
 import sys
@@ -18,6 +21,8 @@ GROUPS = 3
 # Seconds that the slowest packages took by themselves, and what any other takes. It only decides who goes with whom: when it is off, a run takes longer.
 TAKES = {"mac": 41, "work": 32, "engine": 21, "t3": 11, "store": 12, "shell": 11, "board": 11, "webtest": 10, "ios": 9, "update": 8, "engine.main": 7, "rex": 7}
 ANY = 5
+# More than these aren't late because the Mac is busy: something hangs.
+MOST_LATE = 10
 
 
 def grouped(names):
@@ -65,6 +70,21 @@ def run(number, asks):
         return done.returncode or 1, {"refusals": [{"name": f"group {number}", "why": f"exit {done.returncode}, and no result: {done.stdout[-2000:]}"}], "choices": [], "ok": False}
 
 
+def again(log):
+    """Each test that LOG names as late by itself, one after the other, with the limit it always has. 0 when all pass now."""
+    os.environ.pop("KEPT", None)  # The databases of the first run are there.
+    have, names = facts.packages(), re.findall(r"^late  (.*)$", pathlib.Path(log).read_text(), re.M)
+    group = {name: number for number, group in enumerate(grouped(have), 1) for f in facts.files() if f.endswith(".blood") and facts.owner(f, have) in group for name in named((facts.ROOT / f).read_text())}
+    bad = not names
+    for name in names:
+        code, said = run(group[name], [name])
+        passed = not code and said["ok"] and [(one["name"], (one["observation"] or {}).get("stop")) for one in said["choices"]] == [(name, "Complete")]
+        print(*told(said), f"{'ok  ' if passed else 'FAIL'}  {name}", sep="\n")
+        bad |= not passed
+    print(f"{len(names)} that came too late {'did so or failed again' if bad else 'passed'}: {'; '.join(names)}")
+    return int(bad)
+
+
 def main(*names):
     have, out = facts.packages(), {name for step, name in facts.not_on_27() if step == "test" and facts.is_27()}
     # Every file, for a test may be in one that no group is given.
@@ -74,12 +94,13 @@ def main(*names):
     for number, group in enumerate(grouped(have), 1):
         asks = facts.without(["blood", "--db", f"build/db/test-{number}", "test"], [f for f in files if facts.owner(f, have) in group], out)
         if isinstance(asks, str):
-            return [asks]
+            print(asks)
+            return 1
         if asks:
             groups.append((number, asks))
     if not groups:
         print("these packages have no tests of their own")
-        return []
+        return 0
     with ThreadPoolExecutor(GROUPS) as pool:
         results = list(pool.map(lambda one: run(*one), groups))
     bad = [f"FAIL  group {number} ended with {code}" for (number, _), (code, said) in zip(groups, results) if code or not said["ok"]]
@@ -89,17 +110,24 @@ def main(*names):
     choices = [one for _, said in results for one in said["choices"]]
     refused = sum(len(said["refusals"]) for _, said in results) + sum(bool(one["refusal"]) for one in choices)
     # A group that didn't come to its tests has said why.
-    if not refused:
-        bad += compared([name for f in there for name in there[f] if name not in out], [one["name"] for one in choices])
+    wrong = [] if refused else compared([name for f in there for name in there[f] if name not in out], [one["name"] for one in choices])
     reused = sum(one["cached"] for one in choices)
-    failed = sum((one["observation"] or {}).get("stop") != "Complete" for one in choices if not one["refusal"])
+    stops = {one["name"]: (one["observation"] or {}).get("stop") for one in choices if not one["refusal"]}
+    failed = sum(stop != "Complete" for stop in stops.values())
+    # Blood ended these for their time, or their name says that they depend on speed.
+    late = [name for name, stop in stops.items() if stop == "Timeout" or stop != "Complete" and "(timed)" in name]
+    # And nothing else is wrong, with a group neither.
+    is_late = 0 < failed == len(late) <= MOST_LATE and not refused and not wrong and all({*late} & {one["name"] for one in said["choices"]} for code, said in results if code or not said["ok"])
+    bad += wrong
     if not bad and (failed or refused):
         bad = ["FAIL  Blood calls it good, and not all passed"]
     for line in bad:
         print(line)
     print(f"{len(choices)} tests in {len(groups)} groups{'' if bad else ', each in exactly one'}: {len(choices) - reused} ran and {reused} were reused, failed={failed} refused={refused}")
-    return bad
+    if is_late:
+        print(*(f"late  {name}" for name in late), sep="\n")
+    return 75 if is_late else int(bool(bad))
 
 
 if __name__ == "__main__":
-    sys.exit(bool(main(*sys.argv[1:])))
+    sys.exit(again(sys.argv[2]) if sys.argv[1:2] == ["--again"] else main(*sys.argv[1:]))
