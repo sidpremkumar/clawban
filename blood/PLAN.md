@@ -60,8 +60,8 @@ The last two columns are filled in as each step closes.
 | Step | Product code | Tests | Product code, counted | Tests, counted |
 | --- | ---: | ---: | --- | --- |
 | [1 Measuring](#1-measuring) | 0 | 1,472 | | |
-| [2 Window](#2-window) | 15,532 | 14,471 | | |
-| [3 Board and chat](#3-board-and-chat) | 7,859 | 6,407 | | |
+| [2 Window](#2-window) | 15,532 | 14,485 | | |
+| [3 Board and chat](#3-board-and-chat) | 7,861 | 6,407 | | |
 | [4 Early proofs](#4-early-proofs) | 0 | 0 | 2,447 | 1,093 |
 | [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 7,776 | 5,299 | | |
 | [6 Data, rules and engine](#6-data-rules-and-engine) | 28,716 | 32,500 | | |
@@ -70,7 +70,7 @@ The last two columns are filled in as each step closes.
 | [9 iPhone](#9-iphone) | 4,722 | 2,706 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 1,849 | 1,998 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 0 | 0 | | |
-| **Total** | **103,612,** | **95,525** | | |
+| **Total** | **103,614,** | **95,539** | | |
 
 Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
 and 40,000 stands. Another 250 came from step 8's tests: 125 for measuring only when nobody is at the Mac, and 125 for memory
@@ -83,7 +83,7 @@ the working limit, which the captain allowed, until one clean-up round over all 
 exceeded now by the mends of the sweeps and by movement, which the captain accepted up to the number in `scripts/budget.txt`, never above 104,000. It is
 a loan until the clean-up round, after which it is below 101,000 again. Then
 the saving is measured, and the final number is settled with it, below 101,000. That round takes out what is written twice, and no feature,
-test or check is cut for it. The rows add up to 103,612,. Below that, lines may move between steps when the pull request names it.
+test or check is cut for it. The rows add up to 103,614,. Below that, lines may move between steps when the pull request names it.
 Step 4 is three proofs, and step 12 removes them, so its row is 0. Until then
 `blood/scripts/budget.txt` allows them the lines they have.
 
@@ -168,7 +168,7 @@ This file, the [trial report](docs/go-no-go.md), the measuring script, the Rust 
 
 ### 2 Window
 
-*Budget: 15,532 lines, 14,471 of tests.*
+*Budget: 15,532 lines, 14,485 of tests.*
 
 Only the foundations it needs (ids, time, theme, checks and test harness), our own loop, menus and right click, the native composer, the
 web view, scroll bars and bounce, focus and VoiceOver, and displays that aren't 2x. One card owns start time, start and drag peaks, and
@@ -181,7 +181,7 @@ memory when hidden.
 
 ### 3 Board and chat
 
-*Budget: 7,859 lines, 6,407 of tests.*
+*Budget: 7,861 lines, 6,407 of tests.*
 
 The board and one chat screen on made-up data. Text in past messages can be selected across paragraphs, as in the Rust app.
 

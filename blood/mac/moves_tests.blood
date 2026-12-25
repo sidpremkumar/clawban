@@ -47,6 +47,7 @@ priv fn Moves.does(mut m: Moves, msg: Msg) {
     m.frame()
 }
 priv fn Moves.wide(m: Moves, id: ui.Id) -> f32 { if m.r.w.slab.shown.find(id) is .Some(i) { m.r.w.slab.shown.presented[i].w } else { -1.0 } }
+priv fn Moves.light(m: Moves, id: ui.Id) -> f32 { if m.r.w.slab.shown.find(id) is .Some(i) { m.r.w.slab.shown.alpha[i] } else { -1.0 } }
 
 test "the sidebar and the panel slide open and closed, and then nothing asks for a frame" {
     let m = moves()
@@ -152,6 +153,19 @@ test "a window at rest that is told the time draws no frame and lays nothing out
         m.r.w.later.clear()
         m.r.w.input_with(mut m.r.a, .Tick { now_ns: m.now }, shown, heard)
         assert !m.r.w.wants_frame_now() && m.r.w.step_with(m.r.a, mut host, ui.OutlineText {}, shown) is .Idle
+    }
+}
+
+test "a question of the sidebar fades in and out, and then nothing asks for a frame" {
+    let m = moves()
+    let over = ui.key("mac").child("over").child("above")
+    for (what, there) in [(sidebar.In.Ask(.Delete(number(1))), 1.0f32), (sidebar.In.Cancel, -1.0f32)] {
+        m.does(.Side { what: what.clone() })
+        m.frame()
+        m.frame()
+        std.test.assert_eq("on its way", m.light(over) > 0.05 && m.light(over) < 0.95, true)
+        let _ = m.rests()
+        std.test.assert_eq("there", m.light(over), there)
     }
 }
 
