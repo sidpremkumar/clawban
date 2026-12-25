@@ -129,18 +129,7 @@ priv fn skill_at(folder: str, file: str, name: str, fixed: bool, of: data.SkillO
 }
 
 /// `text` on one line, as [[base.printable]] leaves it, and cut after `most` characters.
-fn shown(text: str, most: u64) -> str {
-    let line = base.printable(text).replace("\n", " ").replace("\t", " ")
-    let (out, cut) = ("", "")
-    let left = most
-    for c in line.chars() {
-        if left == 0 { return "$cut…" }
-        if left == 1 { cut = out.clone() }
-        std.text.push_char(mut out, c)
-        left -= 1
-    }
-    out
-}
+fn shown(text: str, most: u64) -> str { base.cut(base.printable(text).replace("\n", " ").replace("\t", " "), most) }
 
 /// The plain `key: value` lines between the `---` that opens `text` and the next one, and what follows. Nested values are left out.
 fn front_of(text: str) -> (Map<str, str>, str) {
