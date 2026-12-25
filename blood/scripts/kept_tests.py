@@ -146,6 +146,21 @@ class Kept(unittest.TestCase):
                 said = kept.allowed({"KEPT": "/it", "GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": str(event), "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ATTEMPT": "1", **given})
                 self.assertIn(why, said) if why else self.assertIsNone(said)
 
+    def test_another_sdk_is_told_apart_also_where_xcrun_only_knows_its_place(self):
+        at, about = self.top / "sdk", "System/Library/CoreServices/SystemVersion.plist"
+        for name, does in ("blood", "echo blood"), ("xcrun", f'case "$*" in "clang --version") echo clang ;; --show-sdk-path) echo "{at}" ;; *) exit 1 ;; esac'):
+            (self.top / name).write_text(f"#!/bin/sh\n{does}\n")
+            (self.top / name).chmod(0o755)
+        with mock.patch.dict(os.environ, {"PATH": f"{self.top}:{os.environ['PATH']}"}):
+            self.assertRaises(kept.ODD, kept.fits)
+            (at / about).parent.mkdir(parents=True)
+            seen = []
+            for one, text in ("SDKSettings.json", "27.0"), (about, "26A1"), (about, "26A2"), ("SDKSettings.json", "27.1"):
+                (at / one).write_text(text)
+                seen.append(json.dumps(kept.fits()))
+                self.assertEqual(json.loads(seen[-1]), kept.fits())
+            self.assertEqual(len(set(seen)), 4)
+
     def test_a_command_that_fails_with_a_copy_or_never_ends_runs_from_nothing_unless_a_test_failed(self):
         self.build = self.top / "build/db"
         self.build.mkdir(parents=True)

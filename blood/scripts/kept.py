@@ -75,7 +75,13 @@ def home(folder):
 def fits():
     """What a database is good for. Another one isn't looked at: Blood itself doesn't check all of it when it opens one."""
     told = lambda *command: subprocess.run(command, check=True, capture_output=True, text=True).stdout.strip()
-    return ["1", told("blood", "--version"), told("sw_vers", "-buildVersion"), told("uname", "-m"), told("xcrun", "clang", "--version"), told("xcrun", "--show-sdk-build-version")]
+    return ["1", told("blood", "--version"), told("sw_vers", "-buildVersion"), told("uname", "-m"), told("xcrun", "clang", "--version"), sdk(pathlib.Path(told("xcrun", "--show-sdk-path")))]
+
+
+def sdk(at):
+    """The SDK by its own files, as xcrun can't tell the build of each. The first has to be there."""
+    said = [at / "SDKSettings.json", at / "System/Library/CoreServices/SystemVersion.plist"]
+    return [[hashlib.sha256(one.read_bytes()).hexdigest(), one.stat().st_mtime_ns] for one in said if one == said[0] or one.exists()]
 
 
 def files(folder):
