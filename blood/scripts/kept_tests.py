@@ -6,9 +6,11 @@ import io
 import json
 import os
 import pathlib
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -184,6 +186,18 @@ class Kept(unittest.TestCase):
                 # Only a run from nothing that is good says that what was kept was not.
                 self.assertEqual((self.kept / "check").exists(), wants != (0, "from nothing\n"))
         self.assertEqual(subprocess.run(["pgrep", "-f", "^sleep 987654"], capture_output=True, text=True).stdout, "")
+
+    def test_a_step_is_done_when_its_own_process_ends_and_what_it_left_behind_goes_on(self):
+        self.build = self.top / "build/db"
+        # With a copy, with one that isn't done in time, and from nothing.
+        for has, late in (True, "[ -e again ] || { touch again; exec sleep 60; };"), (True, ""), (False, ""):
+            with self.subTest(has=has, late=late), mock.patch.multiple(kept, ROOT=self.top, LONGEST={"test-1": 2}, fits=lambda: NOW, take=lambda *_: has), \
+                    mock.patch.dict(os.environ, {"KEPT": str(self.kept), "GITHUB_ACTIONS": ""}), contextlib.redirect_stdout(io.StringIO()) as said:
+                began = time.monotonic()
+                self.says(kept.run, "test-1", "/bin/bash", "-c", f"cd {self.top}; (sleep 40 2>&1 & echo $! >>left); {late} echo one; echo two")
+                self.assertEqual((self.gave, said.getvalue(), time.monotonic() - began < 20), (0, "one\ntwo\n", True))
+        for one in (self.top / "left").read_text().split():
+            os.kill(int(one), signal.SIGKILL)  # It fails when that is gone.
 
     def test_whatever_is_wrong_with_the_folder_the_command_runs_and_nothing_turns_red(self):
         (self.top / "file").write_text("")
