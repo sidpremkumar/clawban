@@ -511,6 +511,22 @@ class Again(unittest.TestCase):
         code, said = self.results(("lines", 1, []), ("hands", 75, []))
         self.assertEqual((code, len(said)), (1, 1))
 
+    def test_the_sanitizers_start_when_the_other_tests_are_done_however_those_ended(self):
+        script = (facts.ROOT / "scripts/check.sh").read_text()
+        part = script[script.index("tests() {"):script.index("some box ")]
+        for runs, wants in ("check test asan ubsan", ["test begins", "test ends", "asan", "ubsan"]), ("check asan ubsan", ["asan", "ubsan"]):
+            with self.subTest(runs), tempfile.TemporaryDirectory() as folder:
+                at = pathlib.Path(folder, "scripts")
+                at.mkdir()
+                (at / "grouped.py").write_text("#!/bin/bash\necho test begins >>said; sleep 1; echo test ends >>said; exit 1\n")
+                (at / "kept.py").write_text("#!/bin/bash\necho $2 >>said\n")
+                for one in at.iterdir():
+                    one.chmod(0o755)
+                begins = f"logs=.; echo 0 >check.code; packages() {{ :; }}; runs() {{ [[ ' {runs} ' = *\" $1 \"* ]]; }}; some() {{ ! runs $1 || \"${{@:2}}\" & }}\n"
+                subprocess.run(["/bin/bash", "-c", "set -uo pipefail\n" + begins + part + "wait"], cwd=folder, timeout=30)
+                said = pathlib.Path(folder, "said").read_text().splitlines()
+                self.assertEqual(said[:-2] + sorted(said[-2:]), wants)
+
     def test_the_box_is_only_late_when_no_program_of_it_failed_in_another_way(self):
         script = (facts.ROOT / "scripts/drive/box_tests.sh").read_text()
         ends = script[script.index("failed=0"):].replace('"$(scripts/facts.py left_out box)"', "")
