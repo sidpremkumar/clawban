@@ -60,17 +60,17 @@ The last two columns are filled in as each step closes.
 | Step | Product code | Tests | Product code, counted | Tests, counted |
 | --- | ---: | ---: | --- | --- |
 | [1 Measuring](#1-measuring) | 0 | 1,472 | | |
-| [2 Window](#2-window) | 15,413 | 13,427 | | |
-| [3 Board and chat](#3-board-and-chat) | 7,852 | 6,401 | | |
+| [2 Window](#2-window) | 15,488 | 13,454 | | |
+| [3 Board and chat](#3-board-and-chat) | 7,866 | 6,406 | | |
 | [4 Early proofs](#4-early-proofs) | 0 | 0 | 2,447 | 1,093 |
 | [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 7,776 | 5,299 | | |
 | [6 Data, rules and engine](#6-data-rules-and-engine) | 28,716 | 32,500 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,178 | 5,149 | | |
-| [8 Other Mac screens](#8-other-mac-screens) | 30,955 | 25,523 | | |
+| [8 Other Mac screens](#8-other-mac-screens) | 30,958 | 25,542 | | |
 | [9 iPhone](#9-iphone) | 4,722 | 2,706 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 1,849 | 1,993 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 0 | 0 | | |
-| **Total** | **103,461** | **94,470** | | |
+| **Total** | **103,553** | **94,521** | | |
 
 Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
 and 40,000 stands. Another 250 came from step 8's tests: 125 for measuring only when nobody is at the Mac, and 125 for memory
@@ -168,7 +168,7 @@ This file, the [trial report](docs/go-no-go.md), the measuring script, the Rust 
 
 ### 2 Window
 
-*Budget: 15,413 lines, 13,427 of tests.*
+*Budget: 15,488 lines, 13,454 of tests.*
 
 Only the foundations it needs (ids, time, theme, checks and test harness), our own loop, menus and right click, the native composer, the
 web view, scroll bars and bounce, focus and VoiceOver, and displays that aren't 2x. One card owns start time, start and drag peaks, and
@@ -181,7 +181,7 @@ memory when hidden.
 
 ### 3 Board and chat
 
-*Budget: 7,852 lines, 6,401 of tests.*
+*Budget: 7,866 lines, 6,406 of tests.*
 
 The board and one chat screen on made-up data. Text in past messages can be selected across paragraphs, as in the Rust app.
 
@@ -246,7 +246,7 @@ The MCP server, its 55 tools, the bridge and the Rex hook, compared with Rust ca
 
 ### 8 Other Mac screens
 
-*Budget: 30,955 lines, 25,523 of tests.*
+*Budget: 30,958 lines, 25,542 of tests.*
 
 Captain, missions, card, PR review, settings, canvases, bridge, inbox, search, import, tour.
 
