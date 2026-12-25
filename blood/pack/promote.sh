@@ -2,9 +2,9 @@
 # Releases the newest beta to everybody: its prerelease becomes the latest release, which is where the feeds of the release track are read.
 # Usage: promote.sh. Only the workflow starts it, and only with "on" in blood/pack/switch. There is no dry run of it, for it needs the release key.
 #
-# Nothing is built. The notes in both feeds get every commit since the last release, and because appcast.xml is signed as a whole, it is signed
-# again after that, with the key on the build Mac. All else in it has to be as it was. Anything wrong ends it before the first upload, and then the build
-# stays a beta. If it ends between the uploads, nobody on the release track has seen anything, and the next run does it again.
+# Nothing is built. Both feeds get new notes: every commit since the last release, or first-release.txt if that wasn't one of this app. As
+# appcast.xml is signed as a whole, it is signed again after that, with the key on the build Mac. All else in it has to be as it was. Anything wrong
+# ends it before the first upload, and the build stays a beta. If it ends between the uploads, the release track has seen nothing, and the next run does it again.
 set -euo pipefail
 die() { echo "promote: $*" >&2; exit 1; }
 root="$(cd "$(dirname "$0")/../.." && pwd)" && cd "$root"
@@ -48,8 +48,12 @@ manifest() { plutil -extract "$1" raw "$out/stable.json" 2>/dev/null; }
 rust/scripts/xtask.sh manifest-check "$(shasum -a 256 "$zip" | cut -d' ' -f1)" "$out/stable.json" >/dev/null && [ "$(manifest sequence)" = "$build" ] || die "stable.json of $tag offers something else"
 
 # 3. The notes since the last release. The manifest's signature doesn't cover its notes.
-last="$(gh api "repos/$repo/releases/latest" --jq '.body // ""' | built_from)" || last=""
-if [ -n "$last" ] && git merge-base --is-ancestor "$last" "$sha" 2>/dev/null; then notes="$(git log -n 100 --no-merges --pretty='- %s' "$last..$sha")"
+latest="$(gh api "repos/$repo/releases/latest" --jq '.body // ""')" || die "GitHub doesn't say what the latest release is"
+last="$(built_from <<<"$latest")"
+# The first release of this app has a few sentences in place of the commits. All later ones find it before them.
+if ! grep -qx "App: blood" <<<"${latest//$'\r'/}"; then
+    notes="$(cat blood/pack/first-release.txt 2>/dev/null)" && [[ "$notes" = *[![:space:]]* ]] || die "blood/pack/first-release.txt is missing or empty"
+elif [ -n "$last" ] && git merge-base --is-ancestor "$last" "$sha" 2>/dev/null; then notes="$(git log -n 100 --no-merges --pretty='- %s' "$last..$sha")"
 else notes="$(sed -e '/^App: blood$/d' -e '/Built from `/d' <<<"$text")"; fi
 [ -n "$notes" ] || notes="- Built again"
 html="$(sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's|^- \(.*\)|<li>\1</li>|' <<<"$notes")"

@@ -42,7 +42,8 @@ So a docs-only PR labelled `release` is the way to just bump stable to the newes
 
 Everything runs on the self-hosted runner `clawban-build-mac` on Sid's Mac. Nothing uses GitHub-hosted runners.
 
-Before the merge, `.github/workflows/ci.yml` runs `rust/scripts/check.sh` on the PR. When the PR changes `blood/`, or what its tests
+Before the merge, `.github/workflows/ci.yml` runs `rust/scripts/check.sh` when the PR changes `rust/`, `scripts/rune/`, `project.yml`,
+`rune-release.yml` or `ios.yml`. When the PR changes `blood/`, or what its tests
 read beside it, it then runs as much of `blood/scripts/check.sh` as that change needs, in the same job. Blood comes from
 `blood/pack/toolchain.sh`, into a folder that the run removes at its end, with all that was built. Before that it looks whether the disk has room. The job has a token that can only read.
 Tests that aren't run on macOS 27 are in `blood/scripts/not-on-27.txt`, and every run names them.
@@ -130,6 +131,7 @@ publishes a beta at once; another turns it off. The tracks, the label, the two p
   offer the same build to copies of the app in `rust/`.
 - **Release to everyone**: `blood/pack/promote.sh`. Nothing is built again, but `appcast.xml` is signed as a whole, so with its new notes it is
   signed once more. **Releasing therefore needs the update key on the build Mac too.** It releases only a build that says `App: blood`.
+  The first release after one of the older app has the text of `blood/pack/first-release.txt` as its notes, and all later ones list their commits.
 - **Run workflow** uploads nothing and makes an app for development: with an id of its own, the certificate, and an update key made for that run. It
   doesn't open the real update key or make an app with the installed one's id, so a real beta is the first that has both. `promote.sh` has no dry run.
 
