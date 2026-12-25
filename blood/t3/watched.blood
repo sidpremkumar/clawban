@@ -19,8 +19,10 @@ FROM orchestration_v2_projection_threads t LEFT JOIN orchestration_v2_projection
     WHERE n.thread_id = t.thread_id AND n.type = 'user_message' AND json_extract(n.payload_json, '$.createdBy') = 'user' ORDER BY n.ordinal DESC LIMIT 1)
 WHERE t.thread_id IN (SELECT value FROM json_each(?1)) AND t.deleted_at IS NULL"
 
-/// Each thread with its latest run, if it has one, and whether any of its runs goes on.
-const LATEST_RUN: str = "SELECT t.thread_id, r.status, coalesce(r.completed_at, (SELECT MAX(completed_at) FROM orchestration_v2_projection_runs WHERE thread_id = t.thread_id)),
+/// Each thread with its latest run, if it has one, and whether any of its runs goes on. When something ended last goes through all of
+/// them, so not while the latest is open.
+const LATEST_RUN: str = "SELECT t.thread_id, r.status, CASE WHEN r.status IN ('preparing', 'queued', 'starting', 'running', 'waiting') THEN NULL
+         ELSE coalesce(r.completed_at, (SELECT MAX(completed_at) FROM orchestration_v2_projection_runs WHERE thread_id = t.thread_id)) END,
        EXISTS (SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id = t.thread_id AND status IN ('preparing', 'queued', 'starting', 'running', 'waiting'))
 FROM orchestration_v2_projection_threads t LEFT JOIN orchestration_v2_projection_runs r
   ON r.thread_id = t.thread_id AND r.ordinal = (SELECT MAX(ordinal) FROM orchestration_v2_projection_runs WHERE thread_id = t.thread_id)
