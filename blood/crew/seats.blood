@@ -56,13 +56,13 @@ pub fn seat_launch(boards: data.Workspace, settings: data.Settings, id: base.Id<
         }
         let works_in: outside.Works = .Rex { folder: at.value.repo_path.clone(), cli: choice.cli, args: rex_args(settings, choice.cli), owner }
         let title: str = if seat is .MissionMate(_) { "mission: $mission" } else { seat.name() }
-        return outside.Launch { title, prompt: prompt.clone(), works_in, model: filled(choice.model), base_branch: "", branch: .None, worktree: .None }
+        return outside.Launch { title, prompt: prompt.clone(), works_in, model: filled(choice.model), base_branch: "", branch: .None, worktree: .None, packs: packs_for(settings, at.value.repo_path) }
     }
     let .Some(at) = board.t3 else { fail no("Link the board to a project or repo in Board Settings first.") }
     let model: Option<data.T3Model> = if how.model.is_some() { how.model.clone() } else { t3_model(board, settings, seat) }
     let (provider, name): (Option<str>, Option<str>) = match model { .Some(m) => (.Some(m.provider.clone()), .Some(m.model.clone())), .None => (.None, .None) }
     let title: str = match seat { .Captain => "$CAPTAIN_MARK: ${board.name}", .Minion => "$MINION_MARK: ${board.name}", .MissionMate(_) => "$MATE_MARK: $mission (${board.name})" }
-    outside.Launch { title, prompt: prompt.clone(), works_in: .T3 { project: at.value.project_id.clone(), provider }, model: name, options: how.options.clone(), base_branch: "", branch: .None, worktree: .None }
+    outside.Launch { title, prompt: prompt.clone(), works_in: .T3 { project: at.value.project_id.clone(), provider }, model: name, options: how.options.clone(), base_branch: "", branch: .None, worktree: .None, packs: packs_for(settings, at.value.workspace_root) }
 }
 
 /// A chat beside a pull request, with the captain's model. It is only ever in T3 Code, in the board's project.
@@ -83,7 +83,7 @@ pub fn chat_launch(boards: data.Workspace, settings: data.Settings, id: base.Id<
     }
     let model: Option<data.T3Model> = t3_model(board, settings, .Captain)
     let (provider, name): (Option<str>, Option<str>) = match model { .Some(m) => (.Some(m.provider.clone()), .Some(m.model.clone())), .None => (.None, .None) }
-    outside.Launch { title, prompt: prompt.clone(), works_in: .T3 { project: at.value.project_id.clone(), provider }, model: name, base_branch: "", branch: .None, worktree: .None }
+    outside.Launch { title, prompt: prompt.clone(), works_in: .T3 { project: at.value.project_id.clone(), provider }, model: name, base_branch: "", branch: .None, worktree: .None, packs: packs_for(settings, at.value.workspace_root) }
 }
 priv fn buddy_title(emoji: str, name: str) -> str { "[$emoji $name] review buddy" }
 

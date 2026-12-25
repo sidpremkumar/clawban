@@ -37,7 +37,15 @@ pub struct Launch {
     pub base_branch: str
     pub branch: Option<str>
     pub worktree: data.WorktreeKind
+    pub packs: Packs = Packs {}
 }
+
+/// The skill packs the user picked for new agents, and the repository this one works in, or empty. Only a repository in `trusted` brings its own.
+/// Whoever starts the agent reads them and puts them into the prompt.
+@derive(Eq) pub struct Packs { pub selected: Vec<str> = [], pub trusted: Vec<str> = [], pub repo: str = "" }
+
+/// A pack as it was read. `folder` has whatever else its text speaks of.
+@derive(Eq) pub struct Pack { pub name: str, pub folder: str, pub text: str }
 
 /// The `provider` of T3 counts only with a `model` in the launch: without one the project decides both.
 pub enum Works { T3 { project: base.TextId<base.of.Project>, provider: Option<str> }, Rex { folder: str, cli: data.RexCli, args: Vec<str>, owner: PaneOwner } }

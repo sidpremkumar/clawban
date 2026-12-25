@@ -13,6 +13,8 @@ pub struct SetUp {
     pub hooks: Vec<data.HookRow> = [], pub tools: Vec<data.ToolsRow> = [], pub repo: Option<data.LocalRepo> = .None, pub needs: Vec<data.NeedRow> = []
     /// By the path of a repository in the settings, whether it is set up for Clove. One that can't be read now isn't here.
     pub clove: Map<str, bool> = Map.new()
+    /// The skill packs there are to pick, by [[data.pack_id]]. `.None` when nobody looked.
+    pub packs: Option<Vec<str>> = .None
 }
 
 pub bundle SetsUp = { outside.Accounts, outside.Desktop, outside.Secrets, outside.RexHooks, outside.AgentTools, outside.Repos, outside.Dictation }
@@ -32,10 +34,17 @@ fn is_set_up(what: data.AppCommand) -> bool { what is .SetSecret { .. } || what 
 /// For the worker who does it. `home` is the data folder, and `signing_in` is the one that the live `outside.Accounts` looks at too.
 pub shareable service SettingUp { fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses: Uses); }
 
-pub layer InSettingUp(desk: std.sync.Sink<Question>, bell: std.sys.Waker, home: str, signing_in: Shared<std.sync.Mutex<SignIns>>): SettingUp needs { SetsUp, Finds, Fetches, Passes } {
+pub layer InSettingUp(desk: std.sync.Sink<Question>, bell: std.sys.Waker, home: str, signing_in: Shared<std.sync.Mutex<SignIns>>, homes: Homes): SettingUp needs { SetsUp, Finds, Fetches, Passes, outside.Others, data.Boards } {
     fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses: Uses) {
         let found: Result<SetUp, outside.Failed> = if what is .FindSetting { words } { try { SetUp { answer: find_setting(home, words)? } } } else if what is .FetchIcon { url } { try { SetUp { answer: fetch_icon(home, url)? } } } else { try set_up(what, grafana, repos, uses, signing_in) }
-        let came: Result<SetUp, data.Refused> = match found { .Ok(done) => .Ok(done), .Err(why) => .Err(refusal(why)) }
+        let packs: Option<Vec<str>> = .None
+        if found.is_ok() && what is .Recheck { by_itself } && by_itself != .Some(true) {
+            // Those of the settings and those of the boards.
+            let all: Vec<str> = repos.clone()
+            all.append_move((data.of_boards({ boards => folders(boards) }) catch { data.Gone { .. } => .None }) ?? [])
+            packs = .Some(skills.packs_there(homes.claude_now(), homes.home, all))
+        }
+        let came: Result<SetUp, data.Refused> = match found { .Ok(done) => .Ok(SetUp { packs, ..done }), .Err(why) => .Err(refusal(why)) }
         // An engine that is gone needs no word of it.
         let _ = (try asked_of(desk, bell, .SetUp { change: change.clone(), came })).is_ok()
     }

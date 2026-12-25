@@ -19,6 +19,19 @@ pub enum Motion {
     Claw
 }
 
+/// How what someone opened comes up: it settles in this many seconds, without going past its place.
+pub const COMING: ui.motion.Spring = ui.motion.Spring { duration: 0.2, bounce: 0.0 }
+/// The same for a tooltip.
+pub const HINTING: ui.motion.Spring = ui.motion.Spring { duration: 0.15, bounce: 0.0 }
+/// How strongly a control still shows while it is pressed.
+pub const PRESSED: f32 = 0.85
+
+/// `s` for something that fades in and comes from `dy` points below its place. It is for the topmost node that is new: Blood moves none
+/// whose parent is new too. With `now` it is there at once, as what a key opens all day has to be. With Reduce Motion it only fades.
+pub fn coming(s: ui.Style, spring: ui.motion.Spring, dy: f32, now: bool = false) -> ui.Style {
+    if now { ui.Style { transition: .Snap, ..s } } else { ui.Style { fade_enter: true, enter_dy: dy, transition: .Curve(spring), ..s } }
+}
+
 /// Slots from here on are for what moves. Views of an app's own take lower numbers.
 pub const MOVING_SLOTS: u32 = 0x8000_0000
 
