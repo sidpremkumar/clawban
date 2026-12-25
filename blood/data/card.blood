@@ -482,13 +482,7 @@ priv fn bare_issues(word: str) -> Vec<str> {
 
 /// An owner or a repository: letters, digits, "-", "_" and ".", and not only dots.
 pub fn is_repo_part(text: str) -> bool {
-    let only_dots: bool = true
-    let bytes: [u8] = text[..]
-    for b in bytes {
-        if b != 46 { only_dots = false }
-        if !(b == 45 || b == 46 || b == 95 || (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)) { return false }
-    }
-    !only_dots
+    text.skip_bytes(0, { c => c == '.' }) < text.len() && text.skip_bytes(0, { c => std.text.is_ascii_alnum(c) || c == '-' || c == '_' || c == '.' }) == text.len()
 }
 
 /// How the titles begin that Clawban gives the threads of cards.
