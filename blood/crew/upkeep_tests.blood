@@ -2,7 +2,7 @@
 namespace crew
 
 /// What happens in between.
-enum Step { Shows(bool), Fails(Vec<(str, outside.Fault)>), Writes(str), Threads(Vec<data.Agent>), Says(data.ChatPage), Fills(str, u64), Boards(data.Workspace) }
+enum Step { Shows(bool), Calls(str), Away(str), Fails(Vec<(str, outside.Fault)>), Writes(str), Threads(Vec<data.Agent>), Says(data.ChatPage), Fills(str, u64), Boards(data.Workspace) }
 
 struct House {
     boards: data.Workspace, shown: bool = true, ends_s: i64 = 3600
@@ -15,6 +15,8 @@ struct House {
     told: Vec<str> = [], prompt: str = "Do it."
     saw: Vec<(i64, Vec<Found>)> = []
     events: u64 = 0, wakes: u64 = 0, reads: u64 = 0
+    /// Whom Clawban did something with. No board is another one for it.
+    calls: Vec<str> = []
 }
 
 layer FakeKeeps(house: Shared<std.sync.Mutex<House>>): Keeps needs { std.sys.Clock } {
@@ -89,10 +91,13 @@ layer FakeEngine(house: Shared<std.sync.Mutex<House>>, known: Shared<std.sync.Mu
             let .Some((_, step)) = due else { break }
             match step {
                 .Shows(on) => Shared.with_mutex(house) { mut h => h.shown = on; h.events += 1 }
+                .Calls(thread) => Shared.with_mutex(house) { mut h => h.calls.push(thread.clone()); h.events += 1 }
                 .Boards(all) => Shared.with_mutex(house) { mut h => h.boards = all.clone(); h.events += 1 }
                 .Fails(all) => Shared.with_mutex(house) { mut h => h.fails = all.clone() }
                 .Writes(thread) => { written.push(base.TextId<base.of.Thread> { text: thread.clone() }) }
                 .Threads(all) => Shared.with_mutex(known) { mut k => k.agents = all.clone() }
+                // T3 Code fails at calls that begin so, or at none any more.
+                .Away(call) => Shared.with_mutex(known) { mut k => k.fails = if call == "" { [] } else { [(call.clone(), outside.Failed { fault: .Unreachable, why: "No." })] } }
                 .Says(page) => Shared.with_mutex(known) { mut k => k.chats = [page.clone()] }
                 .Fills(thread, tokens) => Shared.with_mutex(known) { mut k => if tokens == 0 { k.filled = Map.new() } else { let _ = k.filled.put(thread.clone(), size(tokens)) } }
             }
@@ -107,7 +112,8 @@ layer FakeEngine(house: Shared<std.sync.Mutex<House>>, known: Shared<std.sync.Mu
         Shared.with_mutex(house) { mut h =>
             if then >= h.ends_s * 1000 { fail data.Gone { may_have_acted: false } }
             if !engine.is_empty() { h.wakes += 1 }
-            data.News { engine: "e", last: h.events, events: if h.events > after { [.Changed(.Boards)] } else { [] } }
+            let calls: Vec<data.Event> = [.Changed(.LookAtThread(base.TextId<base.of.Thread> { text: one.clone() })) for one in std.mem.replace(mut h.calls, [])]
+            data.News { engine: "e", last: h.events, events: if !calls.is_empty() { calls } else if h.events > after { [.Changed(.Boards)] } else { [] } }
         }
     }
 }
@@ -293,6 +299,29 @@ test "how a coordinator's thread is, and whether it asks the user, is said when 
     let e: Evening = provide { std.sys.Clock.Test } { live(House { boards: at_rest(), later }, outside.Known { agents: both() }, current()) }
     let told: Vec<(i64, Option<data.AgentStatus>, bool)> = [(one.0, one.1[0].status, one.1[0].needs_user) for one in e.house.saw]
     assert told == [(0i64, .Some(.Idle), false), (120, .Some(.Running), false), (240, .Some(.Waiting), true), (360, .Some(.Missing), false)]
+}
+
+/// The captain with so many open questions.
+priv fn asking(open: u32) -> Vec<data.Agent> { [data.Agent { pending_request_count: open, ..thread("cap", if open == 0 { .Running } else { .Waiting }) }, thread("min", .Idle)] }
+
+test "an answer to a coordinator is seen within seconds wherever it was given, and an open question stays" {
+    // It asks from the first look on. What happens then, and when what is told of it.
+    let (answered, writes): ((i64, Step), (i64, Step)) = ((102, .Threads(asking(0))), (102, .Writes("cap")))
+    let cases: Vec<(str, Vec<(i64, Step)>, Vec<(i64, bool)>)> = [
+        ("in T3 Code beside the app", [answered.clone(), writes.clone()], [(0, true), (105, false)])
+        ("here", [answered.clone(), (102, .Calls("cap"))], [(0, true), (102, false)])
+        ("in T3 Code, then the app comes to the front", [(90, .Shows(false)), answered.clone(), writes.clone(), (104, .Shows(true))], [(0, true), (104, false)])
+        ("in T3 Code, and the app stays behind", [(90, .Shows(false)), answered.clone(), writes.clone()], [(0, true), (105, false)])
+        ("one of two questions", [(102, .Threads(asking(1))), writes.clone(), (102, .Calls("cap"))], [(0, true)])
+        ("none", [writes.clone(), (110, .Shows(false)), (150, .Shows(true)), (160, .Calls("cap"))], [(0, true)])
+        ("while T3 Code can't be read", [(50, .Away("agents.")), answered.clone(), writes.clone(), (102, .Calls("cap")), (201, .Away(""))], [(0, true), (205, false)])
+        ("while its thread can't be read", [(50, .Away("agents.sees cap")), answered.clone(), writes.clone(), (201, .Away(""))], [(0, true), (205, false)])
+    ]
+    for (what, later, told) in cases {
+        let e: Evening = provide { std.sys.Clock.Test } { live(House { boards: at_rest(), later: later.clone(), ends_s: 400 }, outside.Known { agents: asking(2) }, current()) }
+        let was: Vec<(i64, bool)> = [(one.0, one.1[0].needs_user) for one in e.house.saw]
+        std.test.assert_eq("answered $what: ${std.text.join(["${one.0} ${one.1}" for one in was], ", ")}", was, told)
+    }
 }
 
 test "a session is measured while the user sees its board, and only after news of it" {

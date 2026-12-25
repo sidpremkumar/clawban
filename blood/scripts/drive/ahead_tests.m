@@ -8,6 +8,8 @@ void shell_page_keep(uint64_t, const uint32_t *, size_t);
 
 void shell_wake(void) {}
 void shell_slot_put(uint64_t host, uint32_t slot, NSView *view) { (void)host, (void)slot, (void)view; }
+static bool g_behind;
+bool shell_slot_takes(NSView *view, NSPoint at) { (void)view, (void)at; return !g_behind; }
 uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b) { (void)host, (void)kind, (void)mods, (void)a, (void)b; return 0; }
 NSString *const SHELL_PICK = @"";
 
@@ -87,6 +89,13 @@ int main(void) {
         check("while its rule is being made a page loads nothing", [NSString stringWithFormat:@"%@, loads %d", news(0.5), page.loading || page.URL], @"nothing, loads 0");
         if (g_late) g_late();
         check("and then it loads", news(10), @"1");
+        // WebKit's own two are played: it would ask the page.
+        for (int i = 0; i < 2; i++) instead(WKWebView.class, i ? @selector(draggingUpdated:) : @selector(draggingEntered:), ^NSDragOperation(id on, id drag) { (void)on, (void)drag; return NSDragOperationCopy; });
+        for (int behind = 0; behind < 2; behind++) {
+            g_behind = behind;
+            id<NSDraggingInfo> drag = nil;
+            check(behind ? "and none behind a dialog" : "a page may take a drag", [NSString stringWithFormat:@"%lu %lu", [page draggingEntered:drag], [page draggingUpdated:drag]], behind ? @"0 0" : @"1 1");
+        }
         shell_page_keep(1, NULL, 0);
 
         // WebKit's switch is on, if there is one, and it tells what its rules stop. It does that only of a page with a store of its own, here in a folder that goes again.

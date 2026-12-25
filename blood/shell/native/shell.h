@@ -46,6 +46,8 @@ NSView *shell_page_view(uint64_t host, uint32_t slot);
 void shell_slot_put(uint64_t host, uint32_t slot, NSView *view);
 // Whether a dialog or the like lies over what fills a slot.
 bool shell_slot_covered(NSView *view);
+// Whether a view in a slot can get what is dragged to `at` in its window: not once it is hidden or gone, nor under what is drawn over it.
+bool shell_slot_takes(NSView *view, NSPoint at);
 
 // Where a slot is in the frame about to be shown, as `SlotAt` in shell/native.blood says it. An empty clip is no clip.
 typedef struct { uint32_t slot, shown : 1, over : 1, under : 1; float x, y, w, h, clip_x, clip_y, clip_w, clip_h, radius, cut_x, cut_y, cut_w, cut_h, light; } SlotAt;
@@ -78,8 +80,13 @@ bool shell_slot_typed(NSWindow *window);
 // Gives the keyboard to Blood's own view (composer.m).
 bool shell_keys_to_blood(NSWindow *window);
 
-// Slots from here on are for what moves (kit/moving.blood), which slots.m fills by itself with one of these (moving.m).
-enum : uint32_t { MOVING_SLOTS = 0x80000000 };
+// Slots from DROP_SLOTS are a composer's drop zone, a ShellZone; from MOVING_SLOTS are for what moves (kit/moving.blood), which slots.m fills by itself (moving.m).
+enum : uint32_t { DROP_SLOTS = 0x40000000, MOVING_SLOTS = 0x80000000 };
+_Static_assert(DROP_SLOTS < MOVING_SLOTS, "drop zones collide with moving slots");
+@protocol ShellZone
+// Whether text that is dropped on it goes to its box: in a dialog, where AppKit finds the zone and not the box.
+- (void)takesText:(bool)is;
+@end
 @interface ShellMoving : NSView
 - (instancetype)initWithSlot:(uint32_t)slot;
 // How far it draws past its slot's edge.

@@ -79,7 +79,7 @@ test "a chat counts from its last compaction that worked, and an item that grows
         write_once("${home.path()}/state.sqlite", "UPDATE orchestration_v2_projection_turn_items SET payload_json = '${long("x", 600_000)}' WHERE turn_item_id = 'i7';")?
         assert tokens(mut db)? == 161_000
         // More items than one page has, and then a new start.
-        write_once("${home.path()}/state.sqlite", std.text.join([item("m$i", i + 10, "assistant_message", long("m", 40)) for i in 0..450], ""))?
+        write_once("${home.path()}/state.sqlite", "BEGIN;${std.text.join([item("m$i", i + 10, "assistant_message", long("m", 40)) for i in 0..450], "")}COMMIT;")?
         let fresh = Db.at("${home.path()}/state.sqlite")
         assert tokens(mut fresh)? == 165_500
         write_once("${home.path()}/state.sqlite", item("z", 999, "compaction", long("z", 400)))?

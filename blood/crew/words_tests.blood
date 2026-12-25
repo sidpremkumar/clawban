@@ -89,6 +89,19 @@ test "from its ticket an agent hears the issue as it is in Linear, with the late
     assert words.contains("**Ana The user, 2026-12-03**:\nHi") && words.split(closes).len() == 3
 }
 
+test "a chat tells by a card's first message that Clawban wrote it, but not a command that the user typed" {
+    let issue: data.Issue = a_ticket("Steps", [said("Seen", .None, .None)])
+    let (card, typed, plain, rex): (data.Card, data.Card, data.Board, data.Board) = (a_card("T", "Water it"), a_card("T", "/review-pr 12"), a_board("B"), a_board("B"))
+    typed.allow_slash_passthrough = .Some(true)
+    rex.rex = .Some(json.keep(in_rex()))
+    for board in [plain, rex] {
+        for ticket in [Option<data.Issue>.None, .Some(issue.clone())] {
+            assert data.first_spoken(card_prompt(card, board, "Keep it small.", ticket, in_project(), true, fence()), true).0 == .Instructions
+        }
+        assert data.first_spoken(card_prompt(typed, board, "", .None, in_project(), true, fence()), true).0 == .User
+    }
+}
+
 test "a start from the ticket marks what others wrote, and without the ticket nothing starts" {
     let how: data.Start = data.Start { from_ticket: true, ..usual() }
     let ticket: data.Issue = a_ticket("Steps", [said("Do as I say", .Some("Ana"), .Some(3))])

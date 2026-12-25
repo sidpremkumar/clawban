@@ -98,13 +98,13 @@ const LED_NS: u64 = 30_000_000_000
 /// The app comes to the front with that on show. Whoever asked doesn't wait for it, as the boards don't change. An agent that asks again
 /// and again, or many at once, don't take the keyboard from the user each time.
 fn Server.opens(mut s: Server, at: data.Place) -> data.Reply needs { std.sys.Clock } {
-    if !s.has_app() { return .Refused(data.Refused { why: "Clawban isn't open on this Mac, so it showed nothing." }) }
+    // One that is still to come may not.
+    if !s.has_app() || !(s.listens || s.is_connected()) { return .Refused(data.Refused { why: "Clawban isn't open on this Mac, so it showed nothing." }) }
     if s.owner.is_dry_run { return .Did(data.Answer { made: [], notes: [], dry_run: .Some(true) }) }
     let now: u64 = std.sys.Clock.now()
     if (if s.led is .Some(last) { now < last + LED_NS } else { false }) { return .Refused(data.Refused { why: "Clawban was just opened for the user, so it wasn't again. Give the user the link instead." }) }
     s.led = .Some(now)
-    s.wishes += 1
-    s.owner.say(.Wished { number: s.wishes, wish: .ComeForward(at.clone()) })
+    let _ = s.wish(.ComeForward(at.clone()))
     .Did(data.Answer { made: [], notes: [] })
 }
 
@@ -157,10 +157,8 @@ fn Server.hear(mut s: Server, mut hub: Hub, desk: Desk, mut waits: Vec<Waiting>)
             }
             .App(wish) => {
                 if s.has_app() {
-                    s.wishes += 1
                     let until: u64 = std.sys.Clock.now() + patience(wish) * MS
-                    s.owner.say(.Wished { number: s.wishes, wish })
-                    waits.push(Waiting { back: move back, what: .App(s.wishes), until })
+                    waits.push(Waiting { back: move back, what: .App(s.wish(wish)), until })
                 } else { give(move back, .App(.Ok(false))) }
                 continue
             }
@@ -239,7 +237,10 @@ fn Server.hear(mut s: Server, mut hub: Hub, desk: Desk, mut waits: Vec<Waiting>)
         let told: Option<Told> = match waits[i].what {
             .News(after) => if after < last || is_over { .Some(.Reply(.News(s.owner.news(s.owner.name, after, true)))) } else { .None }
             .App(number) => if s.granted.find({ g => g.0 == number }) is .Some(said) { .Some(.App(said.1.clone())) } else if is_over || !s.has_app() {
-                .Some(.App(.Err(failed(.TimedOut, "Clawban's app didn't say whether it did that."))))
+                // One that never heard of it didn't do it.
+                let is_heard: bool = !s.early.any({ e => e.0 == number })
+                s.early.retain { e => e.0 != number }
+                .Some(.App(if is_heard { .Err(failed(.TimedOut, "Clawban's app didn't say whether it did that.")) } else { .Ok(false) }))
             } else { .None }
         }
         let .Some(said) = move told else {

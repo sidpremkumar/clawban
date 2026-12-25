@@ -17,7 +17,7 @@ priv fn click(mut a: Seat, mut scene: ui.Scene<Msg>, mut sh: ui.Window, at: ui.I
 test "both screens share the window, and each has its place" {
     let sh = ui.Window.headless(.Dark)
     let a = Seat { s: Scenes.new(.Some(.Both), few_columns(), true) }
-    let scene = ui.Scene.open<Msg>(8192, WIDTH, HEIGHT)
+    let scene = still(8192)
     assert settle(mut a, mut scene, mut sh)
     let (left, middle, right) = (place(scene, a.s.sidebar.s.at), place(scene, a.s.board.at), place(scene, a.s.chat[0].list_id()))
     assert left.x == 0.0 && left.w == 230.0 && left.h == HEIGHT && kit.TOP_BAR == 44.0
@@ -35,7 +35,7 @@ test "both screens share the window, and each has its place" {
 test "a click in the sidebar shows its board, and each board and the chat are kept meanwhile" {
     let sh = ui.Window.headless(.Dark)
     let a = Seat { s: Scenes.new(.Some(.Both), few_columns(), true) }
-    let scene = ui.Scene.open<Msg>(8192, WIDTH, HEIGHT)
+    let scene = still(8192)
     assert settle(mut a, mut scene, mut sh)
     agent_moves(mut a.s.board)
     a.s.chat[0].talks[0].note = "still here"
@@ -62,7 +62,7 @@ test "a click in the sidebar shows its board, and each board and the chat are ke
 test "the panel's tab picks the chat, its edge and its button give the board room" {
     let sh = ui.Window.headless(.Dark)
     let a = Seat { s: Scenes.new(.Some(.Both), few_columns(), true) }
-    let scene = ui.Scene.open<Msg>(8192, WIDTH, HEIGHT)
+    let scene = still(8192)
     assert settle(mut a, mut scene, mut sh)
     click(mut a, mut scene, mut sh, a.s.both.panel.at.child("inside").child("own").child("bar").child("tabs").child("Minion"))
     assert a.s.chat[0].now == 1
@@ -79,7 +79,7 @@ test "the panel's tab picks the chat, its edge and its button give the board roo
 test "the line over the board names the card that failed first, and a press shows it" {
     let sh = ui.Window.headless(.Dark)
     let a = Seat { s: Scenes.new(.Some(.Both), few_columns(), true) }
-    let scene = ui.Scene.open<Msg>(8192, WIDTH, HEIGHT)
+    let scene = still(8192)
     assert settle(mut a, mut scene, mut sh)
     assert a.s.both.next.waiting.len() == 3 && a.s.both.next.working == 2 && a.s.both.bar.title == "Harbour"
     click(mut a, mut scene, mut sh, a.s.both.next.at.child("lead").child("first").child("show"))
@@ -102,7 +102,7 @@ test "the line over the board names the card that failed first, and a press show
 test "Back and Forward go through the boards the user was on, also from beside the window's buttons" {
     let sh = ui.Window.headless(.Dark)
     let a = Seat { s: Scenes.new(.Some(.Both), few_columns(), true) }
-    let scene = ui.Scene.open<Msg>(8192, WIDTH, HEIGHT)
+    let scene = still(8192)
     assert settle(mut a, mut scene, mut sh)
     for n in [2u64, 5] { click(mut a, mut scene, mut sh, a.s.sidebar.s.board_id(id(n))) }
     shell.App.update(mut a.s, Msg.Sidebar { what: .Back }, mut ui.Cmds.new<Msg>())
@@ -118,7 +118,7 @@ test "Back and Forward go through the boards the user was on, also from beside t
 test "a card in hand, its shadow and its claw end where the captain's panel begins" {
     let sh = ui.Window.headless(.Dark)
     let a = Seat { s: Scenes.new(.Some(.Both), few_columns(), true) }
-    let scene = ui.Scene.open<Msg>(8192, WIDTH, HEIGHT)
+    let scene = still(8192)
     assert settle(mut a, mut scene, mut sh)
     let (all, from) = (place(scene, a.s.board.at), place(scene, a.s.board.card_id(board.Slot { col: 0, ix: 0 })))
     let (x, y) = (from.x + 20.0, from.y + 10.0)
@@ -138,7 +138,7 @@ test "a card in hand, its shadow and its claw end where the captain's panel begi
 test "what the Mac is set to reaches all three, and stays with the next board and scene" {
     let sh = ui.Window.headless(.Dark)
     let a = Seat { s: Scenes.new(.Some(.Both), few_columns(), true) }
-    let scene = ui.Scene.open<Msg>(8192, WIDTH, HEIGHT)
+    let scene = still(8192)
     assert settle(mut a, mut scene, mut sh)
     shell.App.update(mut a.s, Msg.System { bars: .Always, less_motion: true }, mut ui.Cmds.new<Msg>())
     click(mut a, mut scene, mut sh, a.s.sidebar.s.board_id(id(2)))

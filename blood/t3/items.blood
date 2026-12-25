@@ -1,8 +1,8 @@
 /// One turn item of T3's as an entry of the chat, in the words of the Rust app.
 namespace t3
 
-/// `.None` for one with nothing to show.
-fn item_of(mut shelf: Shelf, row: Row, mask: |str| -> str) -> Option<data.ChatItem> needs { outside.Others } {
+/// `.None` for one with nothing to show. `is_first` in its thread.
+fn item_of(mut shelf: Shelf, row: Row, is_first: bool, mask: |str| -> str) -> Option<data.ChatItem> needs { outside.Others } {
     let kind = row.text(1) ?? ""
     let payload = json.parsed(row.text(4) ?? "")
     if !payload.is_object() { return .None }
@@ -23,7 +23,7 @@ fn item_of(mut shelf: Shelf, row: Row, mask: |str| -> str) -> Option<data.ChatIt
             let by_agent = json.text_in(payload, "createdBy") is .Some(by) && by != "user"
             let (text, pictures) = pictures_of(mut shelf, if by_agent { message_today(said) } else { said.clone() }, payload)
             // Only now: it could change a path, and a secret is whole only without what stood in it.
-            let (by, words) = data.spoken(mask(text), by_agent)
+            let (by, words) = if is_first { data.first_spoken(mask(text), by_agent) } else { data.spoken(mask(text), by_agent) }
             item.by = by
             item.text = words
             item.pictures = [data.ChatPicture { name: mask(p.name), path: p.path.clone() } for p in pictures]

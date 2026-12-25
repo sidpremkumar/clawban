@@ -24,6 +24,11 @@ pub const YOU_MATE: str = "You are the **mate**"
 pub const YOU_MINION: str = "You are the **minion**"
 pub const YOU_MISSION_MATE: str = "You are the **mission mate**"
 
+/// How the first message about a pull request begins, and what follows the words of a card in its first message, with that one's end.
+pub const REVIEW_BEGINS: str = "You are helping me review a GitHub pull request. Read-only: "
+pub const CARD_PLACE: str = "---\nYou are working in "
+pub const CARD_ENDS: str = " If something is ambiguous, ask before guessing."
+
 /// What is added at the end for the thread that gets the message, and not for who reads the chat: from the minion to the captain, twice
 /// from the captain to the minion, and from the captain to a mission's mate.
 pub const HINT_FROM_MINION: str = " (From the board's minion. Tell the user only what is theirs to know, decide or do; answer it with clawban_tell_minion.)"
@@ -88,4 +93,11 @@ pub fn spoken(text: str, by_agent: bool) -> (Speaker, str) {
     if body.starts_with(FROM_OTHER_AGENT) || body.starts_with(FROM_AGENT) { return (.Clawban, body.clone()) }
     for start in STARTS { if body.starts_with(start) { return (.Instructions, body.clone()) } }
     (.User, text.clone())
+}
+
+/// The same for the first message of a chat, which can be what Clawban begins one with. Later on the same words were pasted.
+pub fn first_spoken(text: str, by_agent: bool) -> (Speaker, str) {
+    let body = text.trim()
+    let is_card = body.contains("\n\n$CARD_PLACE") && body.ends_with(CARD_ENDS) && (body.starts_with("# ") || base.Fence.found_in(body).any({ fence => body.starts_with(fence.instruction()) }))
+    if by_agent && (is_card || body.starts_with(REVIEW_BEGINS)) { (.Instructions, body.clone()) } else { spoken(text, by_agent) }
 }

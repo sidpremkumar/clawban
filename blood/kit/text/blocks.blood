@@ -225,6 +225,45 @@ priv fn list_item(line: view str) -> Option<(Option<u64>, str)> {
     if spaced { .Some((number, text[at..].trim())) } else { .None }
 }
 
+/// Whether a table starts with these two lines.
+pub fn starts_table(line: str, next: str) -> bool { head(line, next) is .Some(_) }
+
+/// `text`, which was put on one line, with each table in it on lines of its own again. Only a table with a pipe at both ends of its rows can
+/// be told, by its dashes: they say how many cells a row has. Its last row may be cut off.
+pub fn unrolled(text: str) -> str {
+    let pipes: Vec<u64> = [i for i in 0..text.len() if text.byte(i) == '|' && (i == 0 || text.byte(i - 1) != '\\')]
+    let out = ""
+    let (from, i): (u64, u64) = (0, 1)
+    while i < pipes.len() {
+        let wide: u64 = 0
+        while i + wide + 1 < pipes.len() && is_dashes(text[pipes[i + wide] + 1..pipes[i + wide + 1]].trim_view()) { wide += 1 }
+        let last = i + wide
+        // As many cells before them, and a row after them.
+        if wide == 0 || i < wide + 1 || pipes[i - 1 - wide] < from || !is_gap(text, pipes, i - 1) || !is_gap(text, pipes, last) { i += 1; continue }
+        out.push("${text[from..pipes[i - 1 - wide]].trim_view()}\n\n${text[pipes[i - 1 - wide]..pipes[i - 1] + 1]}\n${text[pipes[i]..pipes[last] + 1]}")
+        from = pipes[last] + 1
+        while is_gap(text, pipes, last) {
+            let first = last + 1
+            last = std.num.min(first + wide, pipes.len() - 1)
+            from = if first + wide < pipes.len() { pipes[last] + 1 } else { text.len() }
+            out.push("\n${text[pipes[first]..from]}")
+        }
+        out.push("\n\n")
+        i = last + 1
+    }
+    out.push(text[from..].trim_view())
+    out.trim()
+}
+
+/// Whether only blanks are between pipe `i` and another one after it: a row ends and the next one begins.
+priv fn is_gap(text: str, pipes: [u64], i: u64) -> bool { i + 1 < pipes.len() && text[pipes[i] + 1..pipes[i + 1]].trim_view().is_empty() }
+
+priv fn is_dashes(cell: view str) -> bool {
+    let from: u64 = if cell.starts_with(":") { 1 } else { 0 }
+    let to = if cell.len() > 1 && cell.ends_with(":") { cell.len() - 1 } else { cell.len() }
+    to > from && cell[from..to].skip_bytes(0, { b => b == '-' }) == to - from
+}
+
 /// The header of a table with its row of dashes; one that is still arriving stays text.
 priv fn head(line: str, next: str) -> Option<Table> {
     if !line.contains("|") || !next.contains("-") { return .None }
@@ -235,10 +274,7 @@ priv fn head(line: str, next: str) -> Option<Table> {
     for cell in dashes {
         let left = cell.starts_with(":")
         let right = cell.len() > 1 && cell.ends_with(":")
-        let from: u64 = if left { 1 } else { 0 }
-        let to: u64 = if right { cell.len() - 1 } else { cell.len() }
-        let bare: view str = cell[from..to]
-        if bare.is_empty() || bare.skip_bytes(0, { b => b == '-' }) < bare.len() { return .None }
+        if !is_dashes(cell) { return .None }
         aligns.push(if right { if left { .Center } else { .Trailing } } else { .Leading })
     }
     .Some(Table { header, aligns, rows: [] })

@@ -53,7 +53,7 @@ pub fn menu<Msg: std.Clone>(
 ) {
     let n = items.len()
     if n == 0 { return }
-    popover(mut v, key, label, layer, wide, t, send(.Layer { what: .Close })) { mut v =>
+    popover(mut v, key, label, layer, wide, t, send(.Layer { what: .Close }), { mut v =>
         v.col("items", ui.Box { pad: ui.Insets.all(SPACE_XS) }) { mut v =>
             let list = v.scope_id()
             // Before any has the focus, down goes to the first and up to the last.
@@ -68,7 +68,7 @@ pub fn menu<Msg: std.Clone>(
                 }
             }
         }
-    }
+    }, true)
 }
 
 priv fn press_of(list: ui.Id, i: u64) -> ui.Id { list.index(i).child("press") }
@@ -147,16 +147,30 @@ pub fn segmented<Msg>(mut v: ui.View<Msg>, key: str, label: str, choices: [str],
     let all = if stacked { v.open_col(key, ui.Box { w: .Fill, h: pt(h * n.to_f32()), style: v.style(track) }) } else { v.open_row(key, ui.Box { w: .Hug, h: pt(h), style: v.style(track) }) }
     v.describe(0, label)
     let row = v.scope_id()
+    let wides: Vec<f32> = [if tight { v.measure_text(c, font) + share } else { wide } for c in choices]
+    let high = h - 4.0 / n.to_f32()
+    // What the chosen one lies on. It takes no room, so it glides under the others, but only to another choice: with other words
+    // or other room it is a new one, and there at once.
+    if chosen < n {
+        let at = 0.0f32
+        for i in 0..chosen { at += if stacked { high } else { wides[i] } }
+        let none = pt(0.0)
+        v.col("under", ui.Box { w: if stacked { .Fill } else { none }, h: if stacked { none } else { .Fill }, pad: if stacked { ui.Insets { top: at, ..ui.Insets.zero() } } else { ui.Insets { left: at, ..ui.Insets.zero() } } }) { mut v =>
+            let bg = t.color(if t.look is .Dark { .SelectionFill } else { .Card })
+            let look = ui.Style { bg: .Some(bg), radius: RADIUS_MD - 2.0, border_w: 1.0, border: .Some(t.color(.HairlineStrong)), animate: true, transition: .Curve(FADE_IN) }
+            v.rect("pill $own $most", ui.Box { w: if stacked { .Fill } else { pt(wides[chosen]) }, h: if stacked { pt(high) } else { .Fill }, style: v.style(look) })
+            v.spring_size()
+            v.decorative()
+        }
+    }
     for i in 0..n {
         let on = i == chosen
         let clear = ui.Color.clear()
         let style = ui.Style {
             font, text_align: .Some(.Center), text_trim: .Cap, pad: ui.Insets.zero(), radius: RADIUS_MD - 2.0, border_w: 1.0, focus_for: row.child(choices[i])
-            bg: .Some(if on { t.color(if t.look is .Dark { .SelectionFill } else { .Card }) } else { clear })
-            hover_bg: if on { .None } else { .Some(t.wash(0.05)) }
-            border: .Some(if on { t.color(.HairlineStrong) } else { clear }), color: .Some(t.color(if on { .Text } else { .TextDim }))
+            bg: .Some(clear), hover_bg: if on { .None } else { .Some(t.wash(0.05)) }, border: .Some(clear), color: .Some(t.color(if on { .Text } else { .TextDim }))
         }
-        let w: ui.Sizing = if stacked { .Fill } else { pt(if tight { v.measure_text(choices[i], font) + share } else { wide }) }
+        let w: ui.Sizing = if stacked { .Fill } else { pt(wides[i]) }
         v.button_box(choices[i], choices[i], w, .Fill, v.style(style), pick(Pick { ix: i, focus: .None }))
         v.describe(ui.SELECTABLE | (if on { ui.SELECTED } else { 0u8 }), "")
         if i + 1 < n { v.on_key(if stacked { .Down } else { .Right }, ui.Mods {}, pick(Pick { ix: i + 1, focus: .Some(row.child(choices[i + 1])) })) }

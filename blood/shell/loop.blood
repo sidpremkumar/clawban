@@ -307,7 +307,7 @@ priv fn Loop.goes_on<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Stora
     if l.shots.goes_on(slot, news) is .Some(why) { l.hear(.Shot { slot, why }) }
 }
 
-priv fn motion_of(is: System) -> ui.MotionPref { if is.less_motion { .Reduced } else { .Full } }
+priv fn motion_of(is: System) -> ui.MotionPref { if is.less_motion { .Instant } else { .Full } }
 
 /// Has the display stop waking us. Blood tells it so only with a frame, so the last one is shown again.
 priv fn Pane.rest<Win, Msg>(mut p: Pane<Win, Msg>) needs { ui.WindowHost } {
@@ -347,12 +347,13 @@ fn Loop.look_around<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + s
     }
 }
 
-/// Runs the timers that are due. Blood's own time only moves with events, and there may be none.
-priv fn Loop.run_timers<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, now: u64) {
+/// Runs the timers that are due. Blood's own time only moves with events and the display, and there may be none. What a menu's item
+/// sets moving after a rest would then begin in the past and be over at once.
+fn Loop.run_timers<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, now: u64) {
     for p in mut l.panes {
         if p.gone { continue }
         p.scene.rebase_clock(now)
-        if p.scene.next_deadline_ns() is .Some(due) && due <= now {
+        if !p.ticking || p.scene.next_deadline_ns() is .Some(due) && due <= now {
             l.seat.win = .Some(p.win)
             p.scene.input(mut l.seat, .Tick { now_ns: now })
         }

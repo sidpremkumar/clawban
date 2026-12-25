@@ -266,7 +266,7 @@ answer is exit 0, or exit 1 with the reason:
   whom. The lock is outside the worktrees and ends with the process that has it, also after a crash. It runs under `nice`.
 - **Nothing is skipped or shortened for that, and no test gets a looser time limit.** Put `(timed)` in the name of a test that
   depends on speed: if only such tests fail beside a Rust check, `check.sh` runs them again alone and shows both results. The
-  one alone counts. `update/gate_tests.sh` ends with 75 when only a time limit was missed, and gets the same.
+  one alone counts. `usage_tests.sh` and `gate_tests.sh` end with 75 when only a time limit was missed, and `hands` gets the same.
 
 ## Limits of Blood 0.0.19 that cost the trials time
 

@@ -44,6 +44,44 @@ fn lines_of(patch: str) -> Vec<DiffLine> {
     out
 }
 
+/// The most letters of a line that are drawn. What a tool wrote may have a hundred thousand in one, which takes over a second to measure at
+/// each layout. Picking and copying go by the whole line.
+priv const LINE_MOST: u64 = 1_000
+
+/// Where the first `most` letters of a text end. None is cut in two, such as an emoji of several parts.
+priv fn end_of_first(text: str, most: u64) -> u64 {
+    let at: u64 = 0
+    for _ in 0..most { if at < text.len() { at = std.text.next_grapheme(text, at) } else { break } }
+    at
+}
+
+/// The first `most` letters, and how many more there are.
+fn beginning(text: str, most: u64) -> str {
+    let at = end_of_first(text, most)
+    if at >= text.len() { text.clone() } else { "${text[..at]}… and ${kit.counted(text[at..].char_count(), "more letter")}" }
+}
+
+/// A line as it is drawn. A changed one that is the same as before up to there says that the change comes later.
+fn shown_line(all: Vec<DiffLine>, at: u64) -> DiffLine {
+    let line: view DiffLine = all[at]
+    let text = beginning(line.text, LINE_MOST)
+    if text != line.text && other_of(all, at) is .Some(k) {
+        let end = end_of_first(line.text, LINE_MOST)
+        if all[k].text.starts_with(line.text[..end]) { text.push(". The change is further along") }
+    }
+    DiffLine { kind: line.kind, text }
+}
+
+/// The added line that takes the place of a removed one, or the other way round: they stand in the same order.
+priv fn other_of(all: Vec<DiffLine>, at: u64) -> Option<u64> {
+    let (from, removed, added): (u64, Vec<u64>, Vec<u64>) = (at, [], [])
+    while from > 0 && !(all[from - 1].kind is .Same { .. } | .Part) { from -= 1 }
+    for i in from..all.len() { match all[i].kind { .Removed { .. } => removed.push(i), .Added { .. } => added.push(i), .Note => (), _ => break } }
+    let (mine, others) = if all[at].kind is .Removed { .. } { (removed, added) } else { (added, removed) }
+    let k = mine.view_of().find_index({ i => i == at })?
+    if k < others.len() { .Some(others[k]) } else { .None }
+}
+
 /// The first old and the first new line of `@@ -12,4 +14,6 @@`.
 priv fn starts_of(head: str) -> Option<(u32, u32)> {
     let parts: Vec<str> = head.split(" ")

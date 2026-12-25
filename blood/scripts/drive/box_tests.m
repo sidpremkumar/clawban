@@ -27,10 +27,10 @@ static int g_failed;
 // What Blood and slots.m do for these two files.
 void *blood_mac_nswindow(uint64_t host) { (void)host; return (__bridge void *)g_win; }
 uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b) { (void)host, (void)kind, (void)mods, (void)a, (void)b; return 0; }
-void shell_slot_put(uint64_t host, uint32_t slot, NSView *view) { (void)host, (void)slot; if (slot >> 31) g_zone = g_zone ?: view; else if (view) [g_win.contentView addSubview:view]; }
+void shell_slot_put(uint64_t host, uint32_t slot, NSView *view) { (void)host, (void)slot; if (slot & DROP_SLOTS) g_zone = g_zone ?: view, g_zone.frame = NSMakeRect(0, 0, 9, 9); else if (view) [g_win.contentView addSubview:view]; }
 
 void shell_slots_raise(NSWindow *window) { (void)window; }
-bool shell_slot_covered(NSView *view) { (void)view; return g_covered; }
+bool shell_slot_takes(NSView *view, NSPoint at) { (void)view, (void)at; return !g_covered; }
 bool shell_slot_typed(NSWindow *window) { (void)window; return false; }
 
 static NSString *told(uint64_t (*ask)(uint64_t, uint32_t, uint8_t *, size_t)) {
@@ -90,6 +90,7 @@ static void hear_refusals(void) {
 @end
 @implementation Dragged
 - (NSPasteboard *)draggingPasteboard { return g_board; }
+- (NSPoint)draggingLocation { return NSZeroPoint; }
 // And what macOS wants of an app that only promises a file.
 - (NSString *)filePromiseProvider:(NSFilePromiseProvider *)one fileNameForType:(NSString *)type { (void)one, (void)type; return @"pier.jpg"; }
 - (void)filePromiseProvider:(NSFilePromiseProvider *)one writePromiseToURL:(NSURL *)to completionHandler:(void (^)(NSError *))done { (void)one, (void)to, done(nil); }
@@ -333,6 +334,16 @@ int main(void) {
             check(names[kind], [NSString stringWithFormat:@"%lu %@%@", over, heard_all(), took || kind == 0 ? @"" : @"no"], kind ? @"0 no" : all);
         }
         ((Dragged *)drag).draggingSource = nil, g_covered = false;
+        // Crossing from the drop zone into the box before AppKit reports exit on the zone keeps the drag alive.
+        [g_board clearContents], [g_board writeObjects:files];
+        took = [g_zone draggingEntered:drag] && [g_box draggingEntered:drag] && ([g_zone draggingExited:drag], [g_box prepareForDragOperation:drag]) && [g_box performDragOperation:drag];
+        check("moving a drag from the drop zone onto the box keeps it alive", [NSString stringWithFormat:@"%d %@", took, heard_all()], [NSString stringWithFormat:@"1 %d %d %@", OVER, AWAY, want]);
+        // A dialog comes over the box during a drag and goes again. AppKit asks the same view all along.
+        [g_box draggingEntered:drag], g_covered = true, over = [g_box draggingUpdated:drag];
+        NSString *behind = heard_all();
+        g_covered = false, took = [g_box draggingUpdated:drag] && [g_box prepareForDragOperation:drag] && [g_box performDragOperation:drag];
+        check("a dialog over the box puts out its light", [NSString stringWithFormat:@"%lu %@", over, behind], [NSString stringWithFormat:@"0 %d %d ", OVER, AWAY]);
+        check("and once it is gone a file still comes as a path", [NSString stringWithFormat:@"%d %@%@", took, heard_all(), g_box.string], [NSString stringWithFormat:@"1 %d %d %@", OVER, AWAY, want]);
         // The mouse's own buttons: 3 is back and 4 forward. Their release says nothing, and the middle button stays the app's.
         for (int button = 2; button <= 4; button++) for (int up = 0; up < 2; up++) {
             CGEventRef made = CGEventCreateMouseEvent(NULL, up ? kCGEventOtherMouseUp : kCGEventOtherMouseDown, CGPointZero, (CGMouseButton)button);

@@ -154,6 +154,35 @@ test "of a very long diff only what is near the view is drawn, and what is read 
     assert d.a.s.files.spots[d.a.s.files.list.first()] == .Head { file: 0 }
 }
 
+test "of a line with a hundred thousand letters the beginning is drawn, and picking and copying take all of it" {
+    let page = with_files()
+    let long = "let a = \"${"harbour/".repeat(12_500)}\"; "
+    page.files[0].patch = .Some("@@ -1 +1,2 @@\n-${long}BEFORE\n\\ No newline at end of file\n+${long}AFTER\n+short\n")
+    let d = on_files(page)
+    // Text of this length is measured again at each layout, letter by letter. That the two differ is said, as it can't be seen.
+    assert d.w.slab.v.decl.bytes.len() < 12_000 && d.says("… and 99018 more letters. The change is further along") && d.says("… and 99017 more letters. The change is further along")
+    assert d.says("short") && !d.says("BEFORE") && !d.says("AFTER")
+    d.a.s.files.cursor = .Some(Cursor { file: 0, from: 3, at: 3 })
+    d.settle()
+    assert d.w.slab.v.decl.bytes.len() < 12_000 && d.a.s.reads_at("src/ui/water.rs", .Right, 1, 1) == "1 ${long}AFTER\n"
+    tell(mut d, .CopyLines)
+    let copied = [text.clone() for one in d.a.s.outs if one is .Copy(text)]
+    assert copied == ["${long}AFTER"]
+}
+
+test "a cut line says that its change comes later only when it does, and no letter is cut in two" {
+    let a = "a".repeat(1_500)
+    let says: fn(str, u64) -> bool = { patch, at => shown_line(lines_of("@@ -1 +1 @@\n$patch"), at).text.contains("further along") }
+    assert says("-$a\n+${a}b", 1) && says("-$a\n+${a}b", 2) && !says("+$a", 1) && !says(" $a", 1)
+    // Seen in what is drawn, or one that has no other.
+    assert !says("-x$a\n+$a", 2) && !says("-x$a\n+$a", 1) && !says("-x\n+y\n+$a", 3) && !says("-$a\n $a\n+$a", 1)
+    // The second goes with the second.
+    assert says("-x\n-$a\n+y\n+${a}b", 4) && says("-x\n-$a\n+y\n+${a}b", 2)
+    let family = "👨‍👩‍👧"
+    for (letter, n) in [(family, "10"), ("👍🏽", "4"), ("🇮🇱", "4"), ("e\u{301}", "4"), ("ש", "2")] { assert beginning("${letter.repeat(5)}", 3) == "${letter.repeat(3)}… and $n more letters" }
+    assert beginning("abc", 3) == "abc" && beginning("abcd", 3) == "abc… and 1 more letter" && beginning("", 3) == ""
+}
+
 test "without room beside it the tree goes above the diffs, and a page without files says so" {
     let d = on_files(with_files())
     let body = d.a.s.at.child("body")
