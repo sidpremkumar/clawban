@@ -35,7 +35,7 @@ logs=build/check
 rm -rf "$logs"; mkdir -p "$logs" build/db
 # with STEP ARGS..: Blood with the database of that step.
 with() { scripts/kept.py run "$1" blood --db "build/db/$1" "${@:2}"; }
-lint() { scripts/kept.py run lint bash -c 'set -o pipefail; { blood --db build/db/lint --json lint 2>/dev/null || :; } | scripts/facts.py lint'; }
+lint() { scripts/kept.py run lint bash -c 'set -o pipefail; blood --db build/db/lint --json lint 2>/dev/null | scripts/facts.py lint'; }
 # What a step that failed said: its last 40 lines, and before them the first 20 further up that say what failed.
 shows() { { tail -r "$1" | sed 1,40d | tail -r | grep -iE '^[[:space:]]*fail(ed)?[^[:alpha:]]' | head -20; tail -40 "$1"; } | sed 's/^/        /'; }
 names=() pids=()
