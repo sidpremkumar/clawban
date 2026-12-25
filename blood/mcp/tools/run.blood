@@ -1,33 +1,82 @@
 /// Which function does which tool. Whether the caller may use it at all, the server asked before.
 namespace mcp.tools
 
-/// The engine, with a note once it has changed something or may have. A dry run changes nothing.
-priv layer Noting(acted: Shared<std.sync.Mutex<bool>>): data.Engine needs { data.Engine } {
+/// What came of a call's changes so far. `at_act`: the last thing asked of the engine was a change, and it failed.
+struct Log { done: Vec<str> = [], refused: Vec<data.Refused> = [], is_begun: bool = false, is_unsure: bool = false, at_act: bool = false }
+
+/// The engine, with a note of each change and what came of it.
+priv layer Noting(log: Shared<std.sync.Mutex<Log>>): data.Engine needs { data.Engine } {
     fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
         let answer: data.Answer = data.Engine.act(ask) catch {
-            data.Refused { why, quoted, may_have_happened } => { note(acted, may_have_happened); fail data.Refused { why, quoted, may_have_happened } }
-            data.Gone { may_have_acted } => { note(acted, may_have_acted); fail data.Gone { may_have_acted } }
+            data.Refused { why, quoted, may_have_happened } => {
+                let no: data.Refused = data.Refused { why, quoted, may_have_happened }
+                Shared.with_mutex(log) { mut l => l.at_act = true; l.is_unsure = l.is_unsure || may_have_happened; l.refused.push(no.clone()) }
+                fail no
+            }
+            data.Gone { may_have_acted } => { Shared.with_mutex(log) { mut l => l.at_act = true }; fail data.Gone { may_have_acted } }
         }
-        note(acted, answer.dry_run != .Some(true))
+        Shared.with_mutex(log) { mut l =>
+            l.at_act = false
+            l.done.push(done(ask.command, answer))
+            // The place for what the call is about is made first, and isn't what was asked for.
+            if !(ask.change.ends_with("/project") || ask.change.ends_with("/board")) { l.is_begun = true }
+        }
         answer
     }
-    fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } { data.Engine.read(what)? }
+    fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } { Shared.with_mutex(log) { mut l => l.at_act = false }; data.Engine.read(what)? }
     fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } { data.Engine.news(engine, after, wait_ms)? }
 }
 
-priv fn note(acted: Shared<std.sync.Mutex<bool>>, is: bool) { if is { Shared.with_mutex(acted) { mut did => did = true } } }
+/// A change that the engine took, for an agent that can't be shown what came of it.
+priv fn done(command: data.Command, answer: data.Answer) -> str {
+    let out: str = match command {
+        .Board(.Create { name, .. } | .CreateForProject { name, .. }) => "the board \"$name\" was made", .Board(.DueToday { .. }) => "the board for today was asked for"
+        .Card(.Add { cards, .. }) => "${cards.len()} card(s) were added", .Card(.ImportIssue { issue, .. }) => "$issue was imported"
+        .Board(_) => "the board was changed", .Card(_) => "the card was changed"
+        .Agent(.Start { .. }) => "an agent is starting on the card", .Agent(.Send { .. }) => "the message was sent to the agent", .Agent(.Import { thread, .. }) => "${thread.text} was imported"
+        .Crew(.Start { seat, .. }) => if seat == .Minion { "a minion is starting" } else { "a captain is starting" }, .Crew(.Seat { thread, .. }) => if thread.is_some() { "the captain was set" } else { "the captain was removed" }
+        .Crew(.Post { .. }) => "the message was posted to the board"
+        .Mission(.Propose { .. }) => "the mission was proposed", .Mission(.Ask { .. }) => "the user was asked", .Mission(_) => "the mission was changed"
+        .Inbox(.Add { item, .. }) => "${item.id.text} was added to the user's inbox", .Inbox(.Discuss { item, .. }) => "${item.text} was taken out of the user's inbox count"
+        .Inbox(.Withdraw { item, .. } | .Answer { item, .. } | .Dismiss { item, .. }) => "${item.text} was settled"
+        .Canvas(.Publish { .. }) => "the canvas was published", .Canvas(.Delete { canvas, .. }) => "the canvas ${canvas.text} was deleted", .Canvas(_) => "the canvas was linked or unlinked"
+        _ => "the change was made"
+    }
+    for place in answer.made {
+        out.push(match place { .Board(id) | .Inbox(id) => " ${board_link(id)}", .Card(id) => " ${card_link(id)}", .Mission(id) => " ${mission_link(id)}", .Canvas(id) => " (id ${id.text})", .Thread(id) => " (thread ${id.text})" })
+    }
+    if is_dry(answer) { out.push(" as far as a dry run goes, so nobody was told and nothing outside Clawban was changed") }
+    with_notes("$out.", answer)
+}
 
-/// `call.tool` is one of `tables.tools()`, by its name of today: `mcp.Request` has the old ones replaced. What goes wrong after a change
-/// says that it may have happened, or the agent would do it a second time.
+/// `call.tool` is one of `tables.tools()`, by its name of today: `mcp.Request` has the old ones replaced. What was done is never told as
+/// failed, or the agent would do it a second time: when it can't be looked at after that, the answer says so and is no refusal. A change
+/// that itself failed is refused as ever, with what was done before it.
 pub fn run(call: Call) -> Said needs { data.Engine, std.sys.Clock } fails { data.Refused, data.Gone } {
-    let acted: Shared<std.sync.Mutex<bool>> = Shared.new_mutex<bool>(false)
-    defer Shared.release_mutex<bool>(move acted)
-    provide { Noting(acted) } {
+    let state: Shared<std.sync.Mutex<Log>> = Shared.new_mutex<Log>(Log {})
+    defer Shared.release_mutex<Log>(move state)
+    provide { Noting(state) } {
         do(call) catch {
-            data.Refused { why, quoted, may_have_happened } => fail data.Refused { why, quoted, may_have_happened: may_have_happened || Shared.with_mutex(acted) { mut did => did } }
-            data.Gone { may_have_acted } => fail data.Gone { may_have_acted: may_have_acted || Shared.with_mutex(acted) { mut did => did } }
+            data.Refused { why, quoted, may_have_happened } => {
+                let log: Log = Shared.with_mutex(state) { mut l => l.clone() }
+                if log.done.is_empty() { fail data.Refused { why, quoted, may_have_happened: may_have_happened || log.is_unsure } }
+                call.after(log, data.Refused { why, quoted, may_have_happened })?
+            }
+            data.Gone { may_have_acted } => {
+                let log: Log = Shared.with_mutex(state) { mut l => l.clone() }
+                if log.done.is_empty() { fail data.Gone { may_have_acted: may_have_acted || log.is_unsure } }
+                call.after(log, data.Refused { why: "Clawban didn't answer.", may_have_happened: may_have_acted })?
+            }
         }
     }
+}
+
+/// What a call that broke off says when some of it was done by then.
+priv fn Call.after(call: Call, log: Log, no: data.Refused) -> Said fails { data.Refused } {
+    let words: str = std.text.join(log.done, " Also: ")
+    if log.at_act || !log.is_begun { fail data.Refused { why: "Already done, so don't do it again: $words After that: ${no.why}", ..no.clone() } }
+    for one in log.refused { words.push(" Not done: ${call.in_words(one)}") }
+    Said { words: "Done: $words The board couldn't be read just now, so how it looks after that isn't shown, and nothing else was done. Look later, and don't do this again." }
 }
 
 priv fn do(call: Call) -> Said needs { data.Engine, std.sys.Clock } fails { data.Refused, data.Gone } {
