@@ -57,7 +57,8 @@ end
 
 class World
   attr_reader :calls, :envs, :log, :jobs, :left, :notes, :signs, :temp, :builds
-  def initialize(files: ["blood/mac/main.blood"], message: "Change", newest: "Built from `BASE`", labelled: false, event: "push", ref: "refs/heads/main", fails: "", letters: nil, room: [NEEDS], flow: FLOW, from: "")
+  def initialize(files: ["blood/mac/main.blood"], message: "Change", newest: "Built from `BASE`", labelled: false, event: "push", ref: "refs/heads/main", fails: "", letters: nil, room: [NEEDS], flow: FLOW, from: "", moved: {}, shallow: false)
+    @moved, @shallow = moved, shallow
     # In /tmp, for the workflow takes no long path. The folder of a dry run has 13 letters more than this one of all runs.
     Dir.mktmpdir("flow", "/private/tmp") { |at| @temp = letters ? "#{at}/#{"x" * (letters - 14 - at.size)}" : "#{at}/temp"; run(File.realpath(at), files, message, newest, labelled, event, ref, fails, room, flow, from) }
   end
@@ -91,11 +92,15 @@ class World
       jq -r "$jq" "$CALLS.$from"
     SH
     File.write("#{@repo}/project.yml", "settings:\n  CODE_SIGN_IDENTITY: \"#{NAME}\"\n  DEVELOPMENT_TEAM: #{TEAM}\n")
+    @moved.each_key { |one| FileUtils.mkdir_p("#{@repo}/#{File.dirname(one)}"); File.write("#{@repo}/#{one}", "the same\n" * 9) }
     git("init", "-q", "-b", "main"); git("add", "-A"); git("commit", "-qm", "Base")
     base = git("rev-parse", "HEAD")
     files.each { |one| FileUtils.mkdir_p("#{@repo}/#{File.dirname(one)}"); File.write("#{@repo}/#{one}", "changed\n") }
+    @moved.each { |one, to| to ? (FileUtils.mkdir_p("#{@repo}/#{File.dirname(to)}"); File.rename("#{@repo}/#{one}", "#{@repo}/#{to}")) : File.delete("#{@repo}/#{one}") }
     git("add", "-A"); git("commit", "-q", "--allow-empty", "-m", message)
     @head = git("rev-parse", "HEAD")
+    # As a checkout without the commit before it.
+    File.write("#{@repo}/.git/shallow", "#{@head}\n") if @shallow
     # Left there by the run before, and what isn't Blood's.
     ["blood/build/pack/programs", "blood/build/sparkle", "build/other"].each { |one| FileUtils.mkdir_p("#{@repo}/#{one}"); File.write("#{@repo}/#{one}/old", "") }
     calls = "#{at}/calls"
@@ -247,6 +252,9 @@ pull("the check looks at what the PR changes", CHECKS, jobs: ["build-and-test"])
 end
 [["docs/a.md", "README.md"], ["project.yml"]].each { |files| pull("only #{files.join(" and ")} changed: nothing is checked, and the job main asks for passes", [], jobs: ["build-and-test"], files: files) { |w| ok("  and nobody looks at the disk", w.notes.grep(LOOKS).empty?, w.notes) } }
 [".github/workflows/ios.yml", "scripts/ci-ios-plan.sh"].each { |one| pull("#{one} changed, which the tests read: it runs", CHECKS, files: [one]) }
+pull("only what looks like blood/ changed: nothing is checked either", [], files: %w[docs/blood/a.md bloody/a.blood], jobs: ["build-and-test"])
+{ "docs/old.blood" => "moved out of blood/", nil => "deleted in blood/" }.each { |to, what| pull("a file is #{what}: it runs", CHECKS, files: [], moved: { "blood/mac/old.blood" => to }) }
+pull("what changed can't be told: it runs", CHECKS, files: ["README.md"], shallow: true)
 pull("too little room: nothing is fetched or checked, and the job fails", [], room: [NEEDS_CI - 1], good: false) { |w| ok("  and it says for what", w.log.include?("and this check needs #{NEEDS_CI / 1_048_576} GB"), w.log) }
 pull("Blood can't be fetched: its check doesn't run, and the job fails", CHECKS[0, 1], fails: "toolchain", good: false)
 pull("the check fails: the job does, and nothing is left", CHECKS, fails: "check", good: false)
