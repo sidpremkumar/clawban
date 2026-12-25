@@ -41,7 +41,7 @@ pub enum In {
     HoldPast { match_id: u64, release_id: u64 }, DelaySelected { ms: u64 }, DropSelected, DuplicateSelected
     ClearSchedule, DismissRefusal, CycleClock, CycleTimezone, CycleNetwork, CycleRole
     RequestBoot, ApproveBoot, DismissApproval, CancelBoot { id: data.WorldId }, StopWorld { id: data.WorldId }, RebootWorld, DismissCrashBanner
-    RebuildGraph, StartLearn, ProbeLearn, ProbeWrite { key: str }, MergeLearn, QuerySnapshot { snapshot: str }, CheckLearnStaleness, ExportLearnRecipe, ToggleLearnEvidence { key: str }
+    RebuildGraph, StartLearn, BootDraft { name: str }, ProbeLearn, ProbeWrite { key: str }, MergeLearn, QuerySnapshot { snapshot: str }, CheckLearnStaleness, ExportLearnRecipe, ToggleLearnEvidence { key: str }
     TogglePinMode, OpenCapsuleComposer, CloseCapsuleComposer, SelectAssertion { kind: AssertionOption }, CycleCapsulePersona, CapsuleExpectedField { what: kit.FieldIn }
     FreezeCapsule, RunCapsule { base_ref: str = "", head_ref: str = "", tamper_check: str = "" }, DispatchPinToCaptain
     DiscoverMcp { home: str }, OpenMcpApproval { name: str }, DismissMcpApproval
@@ -661,6 +661,13 @@ pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
             s.open_inspector(.Learn)
             let repo = if !s.selected_repo.is_empty() { s.selected_repo.clone() } else if s.current_world() is .Some(w) { w.repo.clone() } else { "" }
             if !repo.is_empty() { s.outs.push(.StartLearn { repo }) }
+        }
+        .BootDraft { name } => {
+            let .Some(step) = s.learn.drafted_steps.find({ d => d.name == name }) else { return }
+            let steps: Vec<data.BootStep> = [d.clone() for d in s.learn.drafted_steps if step.depends_on.contains(d.name)]
+            steps.push(step)
+            let repo = s.learn.repo.clone()
+            s.prompt_approval(s.boot_target(repo, repo), repo, repo, std.path.parent(repo) ?? repo.clone(), steps, "")
         }
         .ProbeLearn => s.outs.push(.ProbeLearn { world_id: s.learn_world() })
         .ProbeWrite { key } => s.outs.push(.ProbeLearn { world_id: s.learn_world(), mutating_route: key })

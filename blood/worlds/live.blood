@@ -23,6 +23,58 @@ const E_REFUSED: i32 = 61
 const E_TIMED_OUT: i32 = 60
 
 const SAFE_PATH: str = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+/// Where toolchains install themselves below the home folder.
+const HOME_TOOLS: [str; 4] = [".bun/bin", ".cargo/bin", ".blood/bin", ".local/bin"]
+const MAX_ENV_FILE: u64 = 65_536
+
+/// The `PATH` of every World. The home folder's tools come last, so that none of them hides one of the system's.
+priv fn tool_path(home: str) -> str {
+    if !home.starts_with("/") || home.contains(":") || home.contains("\0") { return SAFE_PATH.clone() }
+    let all: Vec<str> = [SAFE_PATH.clone()]
+    for tools in HOME_TOOLS { all.push(std.path.join(home, tools)) }
+    std.text.join(all, ":")
+}
+
+/// The variables of a `.env` file: `NAME=value` lines, also with `export` and in quotes. `$NAME` in a value stays as it is.
+/// `.Err` is the number of the first line that is none of these: what a line holds is never told, as it may be a secret.
+pub fn env_file_vars(text: str) -> Result<Vec<(str, str)>, u64> {
+    let (out, at): (Vec<(str, str)>, u64) = ([], 0)
+    for line in text.lines() {
+        at += 1
+        let trim = line.trim()
+        if trim.is_empty() || trim.starts_with("#") { continue }
+        let pair = (trim.strip_prefix("export ") ?? trim).trim().clone()
+        let .Some(eq) = (try pair.find("=")).ok() else { return .Err(at) }
+        let (key, raw) = (pair[..eq].trim().clone(), pair[eq + 1..].trim().clone())
+        if key.is_empty() || !std.bytes.of_str(key).all({ b => std.text.is_ascii_alnum(b) || b == '_' }) { return .Err(at) }
+        let value = raw.split(" #")[0].trim().clone()
+        for mark in ["\"", "'"] {
+            if !raw.starts_with(mark) { continue }
+            let .Some(end) = (try raw.find_from(mark, 1)).ok() else { return .Err(at) }
+            value = raw[1..end].clone()
+        }
+        // The World's own port and address are Workshop's to give.
+        if key != "PORT" && key != "HOST" { out.push((key, value)) }
+    }
+    .Ok(out)
+}
+
+priv fn bad_env_file(file: str, why: str) -> outside.Failed { outside.Failed { fault: .Refused, why: "The env_file $file $why" } }
+
+/// Reads the `env_file` of a step. It must be a plain file inside the worktree, with no link on the way to it.
+priv fn read_env_file(spec: outside.WorldSpawn) -> Vec<(str, str)> needs { std.sys.Fs } fails { outside.Failed } {
+    if spec.env_file.is_empty() { return [] }
+    let root = std.sys.Fs.resolve(spec.worktree) catch { _ => fail bad_env_file(spec.env_file, "has no worktree to be in.") }
+    let path = std.path.join(root, spec.env_file)
+    let real = std.sys.Fs.resolve(path) catch { _ => fail bad_env_file(spec.env_file, "can't be read.") }
+    if real != path || !outside.is_below(real, root) { fail bad_env_file(spec.env_file, "must be inside the worktree, without a link on the way to it.") }
+    let st = std.sys.Fs.lstat(real) catch { _ => fail bad_env_file(spec.env_file, "isn't in this worktree. Add it, or take env_file out of the recipe.") }
+    if !(st.kind is .File) || st.len > MAX_ENV_FILE { fail bad_env_file(spec.env_file, "must be a file of at most 64 KiB.") }
+    match env_file_vars(std.sys.Fs.read_text(real) catch { _ => fail bad_env_file(spec.env_file, "can't be read.") }) {
+        .Ok(vars) => vars
+        .Err(line) => fail bad_env_file(spec.env_file, "can't be read: line $line isn't NAME=value on one line.")
+    }
+}
 
 priv fn nul_list(texts: Vec<str>) -> Vec<u8> {
     let out = std.bytes.Bytes.new()
@@ -35,7 +87,7 @@ priv fn has_nul(texts: Vec<str>) -> bool { std.text.join(texts, "").contains("\0
 /// Builds a clean, minimal environment for a world child process: never passes `CLAWBAN_HOME` or secrets.
 pub fn child_env(spec: outside.WorldSpawn, home: str) -> Vec<str> {
     let env: Map<str, str> = Map.new()
-    env.insert("PATH", SAFE_PATH.clone())
+    env.insert("PATH", tool_path(home))
     if !home.is_empty() { env.insert("HOME", home.clone()) }
     env.insert("LANG", "en_US.UTF-8")
     env.insert("HOST", spec.host.clone())
@@ -60,7 +112,7 @@ priv fn probe_detail(status: u16, alive: bool, err: i32, port: u16, path: str) -
 }
 
 /// Real `outside.Worlds` layer for `clawban-workshop`.
-pub layer LiveWorlds(home: str): outside.Worlds needs { Native } {
+pub layer LiveWorlds(home: str): outside.Worlds needs { Native, std.sys.Fs } {
     fn allocate_port() -> u16 fails { outside.Failed } {
         let port: u16 = 0
         let err = Native.alloc_port(mut port)
@@ -80,9 +132,13 @@ pub layer LiveWorlds(home: str): outside.Worlds needs { Native } {
         if spec.program.is_empty() || spec.cwd.is_empty() {
             fail outside.Failed { fault: .Refused, why: "World boot step requires a program and working directory." }
         }
-        let words: Vec<str> = [spec.program.clone()]
+        // `env` looks a bare name up on the World's PATH; the system call that starts a process takes only a path.
+        let words: Vec<str> = if spec.program.contains("/") { [spec.program.clone()] } else { ["/usr/bin/env", spec.program.clone()] }
         for a in spec.args { words.push(a.clone()) }
-        let env = child_env(spec, home)
+        let filled = spec.clone()
+        filled.env = read_env_file(spec)?
+        for own in spec.env { filled.env.push(own.clone()) }
+        let env = child_env(filled, home)
         let cwd: Vec<str> = [spec.cwd.clone()]
         if has_nul(words) || has_nul(env) || has_nul(cwd) {
             fail outside.Failed { fault: .Refused, why: "World boot command contains a NUL byte." }

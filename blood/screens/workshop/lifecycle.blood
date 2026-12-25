@@ -10,7 +10,8 @@ pub fn short_repo_name(repo: str) -> str {
 }
 
 priv fn step_cmd_line(step: data.BootStep) -> str {
-    if step.args.is_empty() { step.command.clone() } else { "${step.command} ${std.text.join(step.args, " ")}" }
+    let line = if step.args.is_empty() { step.command.clone() } else { "${step.command} ${std.text.join(step.args, " ")}" }
+    if step.env_file.is_empty() { line } else { "$line  (reads ${step.env_file})" }
 }
 
 priv fn format_cold_start(ms: u64) -> str {

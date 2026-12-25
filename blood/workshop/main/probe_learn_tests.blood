@@ -94,3 +94,51 @@ test "ProbeLearn sends nothing to another repo's World, only GET to its own, and
         }
     }
 }
+
+/// Answers every path with 200, as the server of a one-page app does.
+const ANY_SERVER: str = r#"
+import http.server, os
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self): self.send_response(200); self.send_header("Content-Length", "2"); self.end_headers(); self.wfile.write(b"ok")
+    def log_message(self, *a): pass
+http.server.HTTPServer(("127.0.0.1", int(os.environ["PORT"])), H).serve_forever()
+"#
+
+test "Learn proposes steps only without a recipe, Probe asks only the routes of the app that booted, and Export keeps the steps that did" {
+    provide { std.sys.Host, std.os.Libc, engine.Codes, outside.CommonCrypto, worlds.Native, worlds.ProxyNative, worlds.OtelNative, work.ChanSys, web.Sys } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "ws-draft-learn")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (secrets_path, repo) = (dir.join("secrets")?, dir.join("shop")?)
+        for path in [secrets_path.clone(), std.path.join(repo, "apps/web/src"), std.path.join(repo, "apps/api/src")] { std.sys.Fs.make_dir_all(path)? }
+        let secrets = files.Folder.open(secrets_path) catch { _ => { assert false; return } }
+        for (rel, text) in [
+            ("package.json", "{\"workspaces\":[\"apps/*\"]}"), ("apps/web/app.py", ANY_SERVER.clone())
+            ("apps/web/package.json", "{\"scripts\":{\"dev\":\"vite\"}}"), ("apps/api/package.json", "{\"scripts\":{\"dev\":\"node .\"}}")
+            ("apps/web/src/routeTree.gen.ts", "export interface FileRoutesByFullPath {\n  '/orders': typeof A\n  '/orders/$$id': typeof B\n}\n"), ("apps/api/src/index.ts", "app.get('/api/orders', x)\n")
+        ] { std.sys.Fs.write(std.path.join(repo, rel), std.bytes.of_str(text))? }
+        provide { worlds.LiveWorlds(dir.path()), worlds.LiveProxy, worlds.LiveOtel, outside.AppleHashes, files.NoNotes, work.LiveChannels(dir.path()), web.Native.Live } {
+            let owner = GraphOwner.open(dir.path(), secrets, true) catch { _ => { assert false; return } }
+            defer owner.close()
+            let mgr = worlds.Manager.new(dir.path())
+            defer mgr.stop_all(300)
+            assert owner.apply_order(.StartLearn { repo: repo.clone(), extra_routes: [] }, mut mgr) && owner.learn_state.error == ""
+            assert [s.name.clone() for s in owner.learn_state.drafted_steps] == ["install", "api", "web"]
+            // Proposed is not approved, and nothing started.
+            assert !mgr.is_approved(repo, owner.learn_state.drafted_steps) && mgr.summaries().is_empty()
+
+            let web = data.BootStep { name: "web", command: "/usr/bin/python3", args: ["app.py"], cwd: "apps/web", kind: .Some(.Server) }
+            mgr.approve_repo(repo, [web.clone()])
+            let id = data.WorldId.new("w-shop")
+            let _ = mgr.request_boot(id, repo, repo, dir.path(), [web.clone()])
+            for _ in 0..200u64 { if mgr.summaries().all({ w => w.state is .Live }) { break }; let _ = mgr.tick(20); std.sys.Clock.sleep(std.time.Duration { ns: 20_000_000 }) }
+            assert owner.apply_order(.ProbeLearn { world_id: id }, mut mgr) && owner.learn_state.error == ""
+            // This server would say 200 to all three: only the first is really its page.
+            assert learned(owner, "route:GET:/orders") is .Proven { .. }
+            assert (learned(owner, "route:GET:/orders/$$id") is .NotTried) && (learned(owner, "route:GET:/api/orders") is .NotTried)
+
+            assert owner.apply_order(.ExportLearnRecipe, mut mgr) && owner.learn_state.error == ""
+            assert capsules.load_repo_boot_recipe(repo) == .Ok(.Some([web]))
+            assert owner.apply_order(.StartLearn { repo, extra_routes: [] }, mut mgr) && owner.learn_state.drafted_steps.is_empty()
+        }
+    }
+}
