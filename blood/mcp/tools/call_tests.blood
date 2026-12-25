@@ -82,14 +82,14 @@ test "what goes wrong after a change never reads as if nothing was done" {
     let before: u64 = with_engine(world(), call, data.Pretend { refuses: .Some(data.Refused { why: "No." }) }).reads.len()
     // The engine takes the cards and is gone when the tool looks at them.
     let lost: Did = with_engine(world(), call, data.Pretend { lasts: .Some(before) })
-    assert lost.asks.len() == 1 && lost.gone == .Some(data.Gone { may_have_acted: true })
+    assert lost.asks.len() == 1 && lost.gone.is_none() && lost.words().starts_with("Done: 1 card(s) were added. The board couldn't be read just now")
     // Gone before that, refused, or only tried: nothing was done.
     let early: Did = with_engine(world(), call, data.Pretend { lasts: .Some(before - 1) })
     assert early.asks.is_empty() && early.gone == .Some(data.Gone { may_have_acted: false })
     let no: Did = with_engine(world(), call, data.Pretend { refuses: .Some(data.Refused { why: "No." }) })
     assert no.why == "No." && !no.unsure
     let dry: Did = with_engine(world(), call, data.Pretend { lasts: .Some(before), answers: [data.Answer { made: [], notes: [], dry_run: .Some(true) }] })
-    assert dry.gone != .Some(data.Gone { may_have_acted: true })
+    assert dry.words().starts_with("Done: 1 card(s) were added as far as a dry run goes")
     // The app was asked to come to the front, and nobody knows whether it did.
     let open: Did = with_engine(world(), a_call("open", r#"{"board":"Garden"}"#, .Agent, false), data.Pretend { refuses: .Some(data.Refused { why: "No answer in time.", quoted: "sample trouble", may_have_happened: true }) })
     assert open.why.starts_with("No answer in time.") && open.unsure && open.quoted == "sample trouble"
