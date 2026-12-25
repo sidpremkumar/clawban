@@ -24,6 +24,9 @@ echo "ok    version: $have, macOS $(sw_vers -productVersion | cut -d. -f1)"
 [ "${1:-}" != --release ] || unset KEPT
 [ -z "$(git status --porcelain .)" ] || changes=", and what isn't committed"
 echo "      head $(git rev-parse HEAD), tree $(git rev-parse 'HEAD^{tree}')${changes:-}"
+# How busy the Mac is, over 1, 5 and 15 minutes: a slow check may have that for a reason.
+load() { echo "      load $(sysctl -n vm.loadavg | tr -d '{}' | xargs), $(sysctl -n hw.ncpu) cores"; }
+load
 chosen="$(scripts/facts.py chosen "$@")" || { echo "FAIL  chosen: scripts/facts.py can't say what to run"; exit 1; }
 grep -v '^run ' <<<"$chosen"
 # Whether the step NAME is to run, and with which packages, none for all.
@@ -42,12 +45,12 @@ names=() pids=()
 own() { (exec 9>&-; "$@"); }
 step() { local name="$1"; shift; own "$@" >"$logs/$name.log" 2>&1 & names+=("$name") pids+=($!); }
 some() { ! runs "$1" || step "$@"; }
-# Whether only tests with "(timed)" in their name failed, or time limits: `test`, `box` and the hands' scripts end with 75 then. A busy Mac may be why. LOG NAME CODE
+# Whether only tests with "(timed)" in their name failed, or time limits: `test`, `box` and the hands' scripts end with 75 then. A busy Mac may be why. What a sanitizer found is never late. LOG NAME CODE
 only_timed() {
     if [[ "$2" =~ ^(hands|box|test)$ ]]; then [ "$3" = 75 ]; return; fi
     local all timed
     all="$(grep -c '^ *rerun: ' "$1")" timed="$(grep -c "^ *rerun: .*(timed)[^']*'" "$1")"
-    [ "$timed" -gt 0 ] && [ "$timed" = "$all" ] && grep -q " failed=$timed .*refused=0" "$1"
+    [ "$timed" -gt 0 ] && [ "$timed" = "$all" ] && ! grep -q "Sanitizer: " "$1" && grep -q " failed=$timed .*refused=0" "$1"
 }
 step deps scripts/facts.py deps
 step lines scripts/facts.py lines
@@ -131,5 +134,6 @@ for i in "${!names[@]}"; do
 done
 grep -h '^kept ' "$logs"/*.log | sed 's/^/      /'
 [ $failed != 0 ] || [ -z "${KEPT:-}" ] || scripts/kept.py keep 2>&1 | sed 's/^/      /'
+load
 echo "      exit $failed"
 exit $failed
