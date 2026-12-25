@@ -189,8 +189,11 @@ class Kept(unittest.TestCase):
                 began = time.monotonic()
                 self.says(kept.run, "test-1", "/bin/bash", "-c", f"cd {self.top}; (sleep 40 2>&1 & echo $! >>left); {late} echo one; echo two")
                 self.assertEqual((self.gave, said.getvalue(), time.monotonic() - began < 20), (0, "one\ntwo\n", True))
-        for one in (self.top / "left").read_text().split():
-            os.kill(int(one), signal.SIGKILL)  # It fails when that is gone.
+        # But what a step left that was ended for its time has gone with it, also without a parent.
+        ended, *left = map(int, (self.top / "left").read_text().split())
+        self.assertNotIn(subprocess.run(["ps", "-o", "stat=", "-p", str(ended)], capture_output=True, text=True).stdout[:1], list("RSIUT"))
+        for one in left:
+            os.kill(one, signal.SIGKILL)  # It fails when that is gone.
 
     def test_whatever_is_wrong_with_the_folder_the_command_runs_and_nothing_turns_red(self):
         (self.top / "file").write_text("")
