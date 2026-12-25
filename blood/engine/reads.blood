@@ -253,8 +253,11 @@ priv fn Server.keeps_far(mut s: Server, what: data.Read, wants: Needed, came: Re
         return s.owner.read(what)?
     }
     if what is .Importable { .. } { return s.owner.importable(what, page)? }
-    // How full a coordinator's session is, `crew` measures.
-    if page is .Chat(chat) && s.owner.found.find({ one => data.same_thread(one.thread, chat.thread.id) }) is .Some(one) { return .Chat(data.ChatPage { filled: one.filled, ..chat.clone() }) }
+    // How full a coordinator's session is, `crew` measures. When the chat says something else than its last look, it looks again now.
+    if page is .Chat(chat) && s.owner.found.find({ one => data.same_thread(one.thread, chat.thread.id) }) is .Some(one) {
+        if one.status.is_some() && one.needs_user == chat.requests.is_empty() { s.owner.tell([.LookAtThread(chat.thread.id.clone())]) }
+        return .Chat(data.ChatPage { filled: one.filled, ..chat.clone() })
+    }
     if page is .Own(.Worktrees(rows)) && what is .Sources(.Worktrees { board }) { return .Own(.Worktrees(with_cards(s.owner.boards.value, board, rows))) }
     if page is .Own(.IssueAt(found)) { return .Own(.IssueAt(on_boards(s.owner.boards.value, found))) }
     let .AllPulls(list) = page.clone() else { return page }

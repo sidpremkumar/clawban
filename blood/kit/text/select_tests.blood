@@ -96,6 +96,12 @@ test "links are found under the pointer" {
     assert l.links[l.link_under(5.0, l.lines[1].y + 2.0).to_u64() - 1] == "https://c.example"
 }
 
+test "what is in colour by itself is an emoji, and a tick, a star and a bare heart are text" {
+    let runs: fn(str) -> Vec<str> = { text => [s.text.clone() for s in part_emoji([Span { text: text.clone() }]) if s.marks.emoji] }
+    assert runs("✓ ✗ ★ ☐ ✔ ❤ → é नि क्‍ष") == []
+    for one in ["✅", "❌", "⭐", "⏰", "🚀", "❤️", "❤️‍🔥", "✌🏽", "⚠️"] { assert runs("a $one b") == [one.clone()] }
+}
+
 test "an emoji of several parts stays whole" {
     let l = laid("a 👨‍👩‍👧 b", 400.0)
     let s = Selection {}

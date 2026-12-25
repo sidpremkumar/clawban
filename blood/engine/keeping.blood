@@ -138,8 +138,10 @@ priv fn Owner.saw(mut o: Owner, found: Vec<crew.Found>) {
     for one in found { both.push(one.clone()) }
     for one in both {
         let (before, now): (crew.Found, crew.Found) = (found_of(old, one.thread), found_of(found, one.thread))
-        if before.filled != now.filled && !topics.contains(.Chat(one.thread.clone())) { topics.push(.Chat(one.thread.clone())) }
-        if (before.status != now.status || before.needs_user != now.needs_user) && seat_of(o.boards.value, one.thread) is .Some((board, _)) && !topics.contains(.Board(board)) { topics.push(.Board(board)) }
+        let is_other: bool = before.status != now.status || before.needs_user != now.needs_user
+        // The chat goes along, so that it, the panel and the title bar say the same.
+        if (is_other || before.filled != now.filled) && !topics.contains(.Chat(one.thread.clone())) { topics.push(.Chat(one.thread.clone())) }
+        if is_other && seat_of(o.boards.value, one.thread) is .Some((board, _)) && !topics.contains(.Board(board)) { topics.push(.Board(board)) }
     }
     o.tell(topics)
 }
