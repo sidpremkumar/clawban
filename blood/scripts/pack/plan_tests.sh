@@ -1,13 +1,13 @@
 #!/bin/bash
-# What scripts/ci-release-plan.sh counts as a change of the app, with the switch on and off. It runs the real script in a made-up repo with a
-# stand-in for gh. That all files count which the five programs are built from is taken from the workspace itself. Usage: plan_tests.sh
+# What scripts/ci-release-plan.sh counts as a change of the app, with the switch on and off, and when scripts/ci-promote-plan.sh releases. It runs the
+# real scripts in a made-up repo with a stand-in for gh. That all files count which the five programs are built from is taken from the workspace itself. Usage: plan_tests.sh
 set -uo pipefail
 cd "$(dirname "$0")/../../.." || exit 1
 root="$PWD" failed=0
 T="$(mktemp -d /tmp/clawban-plan.XXXXXX)" && [ -n "$T" ] || exit 1
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/repo/scripts" "$T/repo/blood/pack" "$T/bin"
-cp scripts/ci-release-plan.sh "$T/repo/scripts/"
+cp scripts/ci-release-plan.sh scripts/ci-promote-plan.sh "$T/repo/scripts/"
 printf '#!/bin/bash\necho "Built from \\`$(cat "%s/base")\\`"\n' "$T" >"$T/bin/gh" && chmod +x "$T/bin/gh"
 git() { command git -C "$T/repo" -c user.name=Mara -c user.email=mara@example.invalid -c commit.gpgsign=false "$@"; }
 git init -q -b main && git commit -q --allow-empty -m Base || exit 1
@@ -63,4 +63,30 @@ echo off >"$T/repo/blood/pack/switch"; git add -A; git commit -qm Off; git rev-p
 is "the merge that turns it on" "$(cd "$T/repo" && PATH="$T/bin:$PATH" scripts/ci-release-plan.sh)" release
 git rev-parse HEAD >"$T/base"; echo off >"$T/repo/blood/pack/switch"; git commit -qam Off
 is "the merge that turns it off" "$(cd "$T/repo" && PATH="$T/bin:$PATH" scripts/ci-release-plan.sh)" none
+
+# Releasing. gh gives what GitHub would, out of these files: the page of the newest hundred, the latest release, and the merged PRs with the label.
+cat >"$T/bin/gh" <<END
+#!/bin/bash
+for last in "\$@"; do :; done
+case "\$*" in "api "*/releases/latest*) from=latest ;; "api "*) from=page ;; "pr list "*"--state merged --base main --label release "*) from=labelled ;; *) exit 8 ;; esac
+jq -r "\$last" "$T/\$from"
+END
+# releases MARK: the latest release has it, behind a page full of betas that have none.
+releases() {
+    jq -n --arg mark "$1 at \`$(git rev-parse HEAD)\`." '{tag_name: "v0.1.1", draft: false, prerelease: false, body: "It\n\n\($mark)\n"}' >"$T/latest"
+    jq -n '[range(200; 100; -1) | {tag_name: "v0.1.\(.)", draft: false, prerelease: true, body: ""}]' >"$T/page"; echo '[]' >"$T/labelled"
+}
+label() { jq -n --arg oid "$(git rev-parse HEAD)" '[{number: 5, title: "It", mergeCommit: {oid: $oid}}]' >"$T/labelled"; }
+later() { git commit -q --allow-empty -m "$1"; }
+promote() { (cd "$T/repo" && PATH="$T/bin:$PATH" scripts/ci-promote-plan.sh); }
+releases "Promoted"; later "It"
+is "a merged PR without the label" "$(promote)" none
+label
+is "one with the label" "$(promote)" promote
+later "Its release failed, and this came after"
+is "the label waits for the next push, however many betas came since the release" "$(promote)" promote
+mv "$T/labelled" "$T/same"; releases "Promoted"; mv "$T/same" "$T/labelled"
+is "once released, the same label does it no second time" "$(promote)" none
+later "$(printf 'It\n\nRelease: stable')"
+is "a commit that asks for it" "$(promote)" promote
 exit $failed

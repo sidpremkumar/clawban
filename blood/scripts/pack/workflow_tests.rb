@@ -351,6 +351,29 @@ at_once do
 end
 [["push", "refs/heads/other"], ["pull_request", "refs/heads/main"], ["schedule", "refs/heads/main"]].each { |event, ref| case_of("#{event} on #{ref} would run no job", [], jobs: [], event: event, ref: ref) }
 
+# What holds for every workflow there is. The repo is public, and all of them run on a Mac of our own.
+ALL = Dir["#{ROOT}/.github/workflows/*"].to_h { |one| [File.basename(one), File.read(one).then { |text| [text, YAML.load(text)] }] }
+at_once { ok("there are the workflows we know, and no other", ALL.keys.sort == %w[ci.yml ios.yml rune-release.yml], ALL.keys) }
+ALL.each do |file, (text, flow)|
+  on = flow[true] || flow["on"]
+  jobs = flow["jobs"].values
+  at_once do
+    # Others, as pull_request_target or workflow_run, would give what comes from a fork a token of ours.
+    ok("#{file} starts by a push to main, by a pull request or by hand, and by nothing else", (on.keys - %w[push pull_request workflow_dispatch]).empty? && [nil, ["main"]].include?(on.dig("push", "branches")) && (on["push"].nil? || on["push"].keys == ["branches"]), on)
+    ok("  each job runs on the build Mac, and none is a workflow from elsewhere", jobs.all? { |job| job["runs-on"] == %w[self-hosted clawban-build-mac] && !job.key?("uses") }, jobs.map { |job| job["runs-on"] })
+    ok("  no switch outside the repo", !text.match?(/\bvars\b\s*[.\[]/), text.lines.grep(/vars/))
+    publish = flow["jobs"].select { |_, job| job["steps"].any? { |step| step["run"].to_s.gsub(/^\s*#.*/, "").match?(/(?<![\w-])(publish|promote)(-update|-release)?\.sh(?! --dry-run )/) } }.keys
+    ok("  #{file == "rune-release.yml" ? "its release job alone publishes" : "it publishes nothing"}", publish == (file == "rune-release.yml" ? ["release"] : []), publish)
+  end
+  next unless on.key?("pull_request")
+  at_once do
+    from = ->(repo) { { "github.event_name" => "pull_request", "github.ref" => "refs/pull/5/merge", "github.repository" => "o/r", "github.event.pull_request.head.repo.full_name" => repo } }
+    runs = ->(repo) { flow["jobs"].select { |_, job| !job["if"] || value(job["if"], from[repo]) }.keys }
+    ok("  a pull request from a fork runs none of its jobs, one from here does", runs["somebody/r"].empty? && !runs["o/r"].empty?, runs["somebody/r"], runs["o/r"])
+  end
+end
+at_once { ok("ci.yml can't write", CI["permissions"] == { "contents" => "read" } && CI["jobs"].values.none? { |job| job.key?("permissions") }, CI["permissions"]) }
+
 said = $all.map { "" }
 todo = (0...$all.size).to_a
 4.times.map { Thread.new { while (i = todo.shift) do Thread.current[:said] = said[i] = +""; $all[i].call end } }.each(&:join)
