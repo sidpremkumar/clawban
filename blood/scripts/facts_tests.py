@@ -514,6 +514,27 @@ class Again(unittest.TestCase):
         code, said = self.results(("lines", 1, []), ("hands", 75, []))
         self.assertEqual((code, len(said)), (1, 1))
 
+    def test_told_to_stop_it_ends_its_steps_and_all_that_these_started_and_nothing_else(self):
+        script = (facts.ROOT / "scripts/check.sh").read_text()
+        long = f"sleep 9{os.getpid()}"
+        # A step that doesn't hear it, one with a grandchild, and one whose child has a group of its own.
+        steps = f"""for one in "trap '' TERM INT; {long}; :" "({long}; :) | cat" "set -m; {long} & wait"; do /bin/bash -c "$one" & done\n"""
+        part = script[script.index("# Told to stop"):script.index("if ! why=")] + steps
+        beside = subprocess.Popen(long.split())
+        for what, told, code, wants in ("wait", signal.SIGINT, 130, 1), ("wait", signal.SIGTERM, 143, 1), ("exit 3", None, 3, 4):
+            with self.subTest(what=what, told=told):
+                # In the background, where the tests run, INT isn't heard by itself.
+                check = subprocess.Popen(["/bin/bash", "-c", part + what], stderr=subprocess.DEVNULL, preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+                time.sleep(1)
+                if told:
+                    check.send_signal(told)
+                self.assertIn(check.wait(10), (code, 128 - code))
+                left = subprocess.run(["pgrep", "-f", f"^{long}$"], capture_output=True, text=True).stdout.split()
+                self.assertEqual(len(left), wants)
+        for one in left:
+            os.kill(int(one), signal.SIGKILL)
+        beside.wait()
+
     def test_the_check_says_how_busy_the_mac_is_when_it_begins_and_ends(self):
         script = (facts.ROOT / "scripts/check.sh").read_text().splitlines()
         self.assertEqual((script.count("load"), script.index("load") < script.index("logs=build/check"), script[-3]), (2, True, "load"))
