@@ -80,7 +80,7 @@ pub fn icon_button<Msg>(mut v: ui.View<Msg>, key: str, name: str, icon: str, b: 
     let opacity: f32 = if b.busy { 0.75 } else if b.disabled { 0.4 } else { 1.0 }
     v.stack(key, ui.Box { w: pt(side), h: pt(side) }) { mut v =>
         pressed(mut v, name, .Fill, pt(side), p.style(ui.Font.sized(HIDDEN_PT, 0), ui.Insets.zero(), opacity), b, move msg)
-        let ink = v.style(ui.Style { color: .Some(p.ink), hover_color: .Some(p.hover_ink), inherit_hover: true, opacity })
+        let ink = v.style(ui.Style { color: .Some(p.ink), hover_color: .Some(p.hover_ink), inherit_hover: true, opacity, pressed_opacity: .Some(opacity * PRESSED) })
         v.row("over", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
             v.decorative()
             if b.busy { spinner(mut v, "busy", b.kind.busy_tone(), size) }

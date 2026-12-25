@@ -237,3 +237,22 @@ test "the user allows a repository's commands on each board: the switch of the c
         assert rex_of(card, board) is .Some(place) && place.value == allowed("/work/repo", counts)
     }
 }
+
+test "an agent, a coordinator and a chat know which packs are picked and where they work, and packs go below the prompt" {
+    let settings: data.Settings = data.Settings {}
+    let skills: data.SettingsSkills = data.SettingsSkills { trusted_repos: ["/work/p"] }
+    settings.skills = .Some(json.keep(skills.clone()))
+    // Without a picked pack nobody looks for one.
+    assert start_of(world(false), settings, usual())?.packs == outside.Packs {}
+    skills.selected_packs = ["review"]
+    settings.skills = .Some(json.keep(skills))
+    for (rex, repo) in [(false, "/work/p"), (true, "/work/repo")] {
+        let wanted: outside.Packs = outside.Packs { selected: ["review"], trusted: ["/work/p"], repo: repo.clone() }
+        assert start_of(world(rex), settings, usual())?.packs == wanted
+        assert seat_launch(world(rex), settings, id_of<base.of.Board>(1), .Captain, usual(), "Your part.")?.packs == wanted
+    }
+    let launch: outside.Launch = start_of(world(false), settings, usual())?
+    let packed: outside.Launch = with_packs(launch, [outside.Pack { name: "review", folder: "/h/review", text: "Read it cold." }])
+    assert packed.prompt.starts_with(launch.prompt) && packed.prompt.ends_with("Read it cold.") && packed.packs == outside.Packs {}
+    assert with_packs(launch, []).prompt == launch.prompt
+}

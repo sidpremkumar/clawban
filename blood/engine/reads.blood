@@ -29,6 +29,8 @@ const MOST_DRAWN: u64 = 2_000_000
 pub struct Homes { pub home: str, pub claude: Option<str> = .None }
 /// T3 Code may name a project's folder from the user's own, as `~/…`, and neither `gh`, `git` nor a look at files knows that way.
 priv fn Homes.whole(h: Homes, folder: str) -> str { if folder == "~" || folder.starts_with("~/") { "${h.home}${folder[1..]}" } else { folder.clone() } }
+/// Claude's folder, as T3 Code has it.
+fn Homes.claude_now(h: Homes) -> str needs { outside.Others } { skills.claude_folder("${h.home}/.t3", h.claude, h.home) }
 /// `later` asked when it had begun. What they get is read after that, for they may have changed something in between.
 /// Who searches in the threads waits for one reading, whatever their words are, which `words` has.
 struct Reading { what: data.Read, guests: Vec<u64>, later: Vec<u64> = [], words: Vec<(u64, str)> = [] }
@@ -289,8 +291,7 @@ fn read_far(what: data.Read, wants: Needed, homes: Homes) -> data.Page needs { o
             .Opens { url } => .Own(.Opens(outside.Linear.opens(url, wants.links, homes.home)))
             .GrafanaSources => .Named(outside.Grafana.names(source)?)
             .Skills { folder, runtime } => {
-                let claude: str = skills.claude_folder("${homes.home}/.t3", homes.claude, homes.home)
-                .Named(skills.skills(skills.SkillPlaces { claude, home: homes.home.clone(), project: if folder is .Some(one) { .Some(homes.whole(one)) } else { .None } }, runtime))
+                .Named(skills.skills(skills.SkillPlaces { claude: homes.claude_now(), home: homes.home.clone(), project: if folder is .Some(one) { .Some(homes.whole(one)) } else { .None } }, runtime))
             }
         }
         _ => fail failed(.NotReady, NOT_YET)

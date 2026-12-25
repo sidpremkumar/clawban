@@ -119,6 +119,7 @@ test "the sidebar's scene does what its commands say, and its menus come after a
     let sh = ui.Window.headless(.Dark)
     let a = Seat { s: Scenes.new(.Some(.Sidebar), [], true) }
     let scene = ui.Scene.open<Msg>(4096, WIDTH, HEIGHT)
+    scene.prefer(.Instant)
     assert settle(mut a, mut scene, mut sh)
     let new = place(scene, a.s.sidebar.s.new_id())
     let (x, y) = (new.x + 5.0, new.y + 5.0)

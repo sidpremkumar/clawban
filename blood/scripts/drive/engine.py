@@ -130,6 +130,7 @@ SOURCES = {
 }
 NOTES = "Three lamps stand the wrong way round.\n\n- [x] Berth 1\n- [ ] Berth 4\n- [ ] Berth 9\n\nThe ladder is in the shed. `harbour light --berth 4` tries one."
 SERVICES = [{"service": "t3", "state": "works"}, {"service": "rex", "state": "off"}, {"service": "linear", "state": "needsSetup", "says": "Sign in"}, {"service": "grafana", "state": "off"}]
+PACKS = {f"pack:{one}": True for one in ["handoff", "review", "write-tests", "/w/garden:release", "/w/garden:seed-data", "/w/orchard:deploy"]}
 
 
 def card_page(row):
@@ -196,7 +197,7 @@ def changes(command):
 
 
 # As the user has them. The menu has Dark and Light only for a theme with both: not while it follows T3 Code's, and not for Clawban Classic.
-settings = {"appearance": {"theme": "t3-default", "mode": "system"}}
+settings = {"appearance": {"theme": "t3-default", "mode": "system"}, "skills": {"trustedRepos": ["/w/garden"]}}
 
 
 def pull_page(read):
@@ -248,7 +249,7 @@ def page(read, more=()):
     if "Missions" in read: return of("Missions", MISSIONS if read["Missions"] == board_id(1) else {"missions": [{"done": 0, "mission": BEDS}]} if MISSIONS else {})
     if "Drawn" in read: return of("Own", of("Drawn", PLAN))
     if read == "Connections": return of("Connections", {"rows": SERVICES if MISSIONS else [], "t3": "Closed" if os.path.exists(CLOSED) else "Fine"})
-    if read == "Settings": return of("Settings", {"settings": settings, "services": SERVICES if MISSIONS else []})
+    if read == "Settings": return of("Settings", {"settings": settings, "services": SERVICES if MISSIONS else [], "ready": PACKS})
     if read == "Before": return of("Own", of("Before", {}))
     if read == "Health": return of("Health", [])
     return of("Bridge", []) if read == "Bridge" else None

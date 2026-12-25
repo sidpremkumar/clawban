@@ -80,6 +80,7 @@ test "the line over the board names the card that failed first, and a press show
     let sh = ui.Window.headless(.Dark)
     let a = Seat { s: Scenes.new(.Some(.Both), few_columns(), true) }
     let scene = ui.Scene.open<Msg>(8192, WIDTH, HEIGHT)
+    scene.prefer(.Instant)
     assert settle(mut a, mut scene, mut sh)
     assert a.s.both.next.waiting.len() == 3 && a.s.both.next.working == 2 && a.s.both.bar.title == "Harbour"
     click(mut a, mut scene, mut sh, a.s.both.next.at.child("lead").child("first").child("show"))
