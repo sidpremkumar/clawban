@@ -3,7 +3,7 @@
 | Rust test | Blood |
 | --- | --- |
 | `mac/src/shell/tests.rs` `the_menus_have_every_command_with_its_shortcut` | `mac/menus_tests.blood` "the menus have every command with its shortcut, and no shortcut twice". The menu "Screens" is the Rust demo's and isn't ported |
-| `mac/src/shell/tests.rs` `the_text_grows_until_its_menu_item_is_off` | `mac/menus_tests.blood` "items are off when they can't do anything, and some come and go"; `kit/theme/theme_tests.blood` "text sizes are the Rust kit's, larger on an iPhone, and follow the zoom"; played in `scripts/drive/cases/mac/menus.txt` |
+| `mac/src/shell/tests.rs` `the_text_grows_until_its_menu_item_is_off` | `mac/menus_tests.blood` "items are off when they can't do anything, and some come and go"; `kit/theme/theme_tests.blood` "text sizes are one scale, larger on an iPhone, and follow the zoom"; played in `scripts/drive/cases/mac/menus.txt` |
 | `mac/src/shell/tests.rs` `a_theme_from_the_menu_colours_the_window` | `mac/menus_tests.blood` "items are off when they can't do anything, and some come and go"; the colour on screen in `scripts/drive/cases/mac/menus.txt` and `scripts/drive/cases/mac/frames.txt`. Themes other than Classic are step 8's |
 | `mac/src/shell/tests.rs` `menu_items_open_their_screens` | `mac/tour_tests.blood` "the first launch opens the tour once, and no other launch and no test does", "Diagnostics takes the board's place, reads the log each time it is asked, and any board takes its place" and "the menu bar goes to the Bridge and back"; the other screens each in the tests of their own area |
 | `mac/src/shell/tests.rs` `what_no_screen_answers_yet_says_so` | not covered: only the unfinished Rust app needed it; the placeholder window shows the command instead |

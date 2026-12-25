@@ -13,9 +13,12 @@ fn made_up_settings(t: kit.Theme) -> screens.settings.Screen {
     all.grafana.value.url = "http://grafana.example.com"
     all.appearance.value.role_colors.insert("done", "#14B8A6")
     all.review.value.actions = .Some([json.keep(data.ReviewAction { command: "gh pr review {number} --repo {repo} --approve", id: "action-1", symbol: .Some("checkmark.circle"), title: "Approve" })])
+    all.voice = .Some(json.keep(data.SettingsVoice { stt_backend: .WhisperCpp }))
+    all.skills = .Some(json.keep(data.SettingsSkills { selected_packs: ["review", "/w/garden:release"], trusted_repos: ["/w/garden"] }))
     let page = data.SettingsPage { settings: all, services: [data.ServiceRow { service: .Linear, state: .Works, says: "Synced just now." }, data.ServiceRow { service: .Grafana, state: .Unchecked }, data.ServiceRow { service: .Hex, state: .Works, says: "Hex 3.9.1 · Finch v3" }]
         tools: [data.ToolsRow { cli: .Claude, of: .Hex, state: .Some(.Installed), files: ["~/.claude.json"] }, data.ToolsRow { cli: .Codex, of: .Hex, state: .Some(.Missing), files: ["~/.codex/config.toml"] }] }
     page.ready.insert(data.GRAFANA_TOKEN.clone(), true)
+    for id in ["review", "write-tests", "handoff", "/w/garden:release", "/w/garden:seed-data", "/w/orchard:deploy"] { page.ready.insert("${data.PACK}$id", true) }
     s.show(page, 1)
     s.themes(data.ThemePage {}, t.look is .Dark)
     s

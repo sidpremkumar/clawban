@@ -8,6 +8,8 @@ pub fn pages() -> Vec<Page> {
     for (id, title, icon, says) in [
         ("appearance", "Appearance", "paintpalette", "Themes, status colors, working borders, and appearance mode"),
         ("integrations", "Integrations", "checklist", "Linear sign-in, API key, Grafana data sources, and Hex"),
+        ("voice", "Voice", "mic", "What hears you and what speaks to you"),
+        ("skills", "Skill Packs", "sparkles", "What your agents know, and which repositories you trust"),
         ("links", "Links", "link", "Where pasted PRs, pull requests, and Linear tickets open"),
         ("captain", "Captain & Daily", "text.bubble", "Standing captain instructions, mission stages, and daily Due Today boards"),
         ("reviews", "Reviews", "arrow.triangle.pull", "Your own review buttons, review bots, and how PRs merge"),
@@ -57,6 +59,8 @@ pub fn found(all: Vec<tables.Section>, query: str) -> Vec<tables.Section> {
 /// What a user should know of a section's rows.
 fn Screen.note(s: Screen, section: str) -> str {
     match section {
+        "voice" => "Clawban has no voice yet. What you pick here is kept for it. You pick from what Clawban knows: a command can't be entered here or in the settings file."
+        "skills" => "What a picked pack says goes into the prompt of every captain, minion and agent that starts from now on. A repository's packs are somebody else's instructions until you trust it: before that Clawban puts none of them into a prompt, picked or not, and they only ever go to agents that work in that repository."
         "links" => {
             let pulls = if s.value("links.pullRequests") == "\"custom\"" { "Placeholders: {owner} {repo} {number} {url} (URL-encoded). Falls back to GitHub if nothing handles the link." }
                 else { "Review and Open use the pull request app above. Right-click a PR for \"Open on GitHub\"." }
