@@ -180,6 +180,7 @@ class Chosen(unittest.TestCase):
             (["scripts/hands/x.blood"], self.ALWAYS, [], ["b", "hands", "mac", "mcp.server"]),
             (["scripts/drive/box_tests.m"], self.ALWAYS | {"hands", "box"}, [], ["mac"]),
             (["scripts/bar_test.sh"], self.ALWAYS | {"bar"}, [], None),
+            (["scripts/ios/files_tests.c"], self.ALWAYS | {"phone"}, [], None),
             (["scripts/engine/check.sh"], self.ALWAYS | native | {"engine", "mcp"}, ["engine.rounds"], ["engine.rounds"]),
             (["scripts/mcp/check.sh"], self.ALWAYS | {"mcp"}, [], None),
             (["pack/check.sh"], self.ALWAYS | {"pack", "publishing"}, [], None),
@@ -219,7 +220,7 @@ class Chosen(unittest.TestCase):
             with mock.patch.object(facts, "not_on_27", list), contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(facts.chosen(how), [])
             said[how] = out.getvalue().splitlines()
-        out = ["asan", "bar", "box", "drain", "drop", "engine", "frame", "hands", "mcp", "test", "ubsan"]
+        out = ["asan", "bar", "box", "drain", "drop", "engine", "frame", "hands", "mcp", "phone", "test", "ubsan"]
         self.assertEqual({line.split()[1] for line in said["--all"]}, set(facts.ABOUT) | set(facts.PROGRAMS) | {"check", "lint", "asan", "ubsan", "test"})
         self.assertEqual(sorted(line for line in said["--release"] if line.startswith("run ")), ["run build", "run check", "run lint", "run pack", "run publishing", "run takeover"])
         self.assertEqual(sorted(line.split(":")[0] for line in said["--release"] if not line.startswith("run ")), [f"left {step}" for step in out])

@@ -36,6 +36,7 @@ ABOUT = {
     "frame": ("scripts/frame_test.sh", "shell"),
     "drop": ("scripts/drop_test.sh", "shell"),
     "box": ("scripts/drive", "shell", "scripts/not-on-27.txt"),
+    "phone": ("ios/app", "scripts/ios"),
     "pack": ("pack", "scripts/pack"),
     "publishing": ("pack", "scripts/pack", "../.github/workflows", "../scripts", "../rust/scripts", "../rust/xtask/src"),
     "takeover": ("pack", "scripts/takeover", "takeover"),
@@ -49,7 +50,7 @@ UNREAD = ("scripts", "spikes", "proofs", "pack", "docs", "..", "AGENTS.md", "PLA
 # What isn't run on macOS 27 and later: STEP NAME, a line each.
 NOT_ON_27 = "scripts/not-on-27.txt"
 # What `check.sh --release` leaves out: whoever merges a release runs these by hand, on exactly its head (docs/releasing.md).
-NOT_FOR_A_RELEASE = ("test", "asan", "ubsan", "hands", "bar", "drain", "frame", "drop", "box", "engine", "mcp")
+NOT_FOR_A_RELEASE = ("test", "asan", "ubsan", "hands", "bar", "drain", "frame", "drop", "box", "phone", "engine", "mcp")
 # The steps that run scripts/STEP/check.sh as `pack` does, and the programs that each of them starts.
 PROGRAMS = {"build": ("mac",), "engine": ("engine.rounds", "engine.trial"), "mcp": ("engine.rounds", "engine.trial", "mcp.server", "mcp.bridge"), "takeover": ("takeover.trial",)}
 # The most lines of product in all, without the proofs, whatever the steps may take (PLAN.md).

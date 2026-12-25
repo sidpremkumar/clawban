@@ -112,7 +112,7 @@ publishes a beta at once; another turns it off. The tracks, the label, the two p
 
 - **Check**: `blood/scripts/check.sh --release`, with a Blood that the run fetches into a folder of its own and removes again. It runs the facts, `blood check`,
   lint, the build, the tests of these scripts, and the checks of the packed app and of taking an older app's place.
-  **It doesn't run the tests of the app**: not `blood test`, neither sanitizer, and not the steps `hands`, `bar`, `drain`, `frame`, `drop`, `box`, `engine`
+  **It doesn't run the tests of the app**: not `blood test`, neither sanitizer, and not the steps `hands`, `bar`, `drain`, `frame`, `drop`, `box`, `phone`, `engine`
   and `mcp`. Some of those don't pass on the build Mac yet. So whoever merges a release runs `blood/scripts/check.sh --all` by hand first, on exactly the
   commit that is merged. Bringing the tests back into the job is the next piece of work.
 - **What counts as a change of the app**: what is built from in `blood/`, the switch itself, and another version of Blood (`blood/pack/toolchain.sh`).
