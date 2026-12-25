@@ -27,7 +27,10 @@ priv fn prev_is_ident(b: [u8], at: u64) -> bool {
 /// Normalizes a SQL statement by stripping all comments and replacing every unparameterized
 /// string, hex/bit, dollar-quoted, and numeric literal with `?`.
 /// Example: `SELECT * FROM users WHERE email = 'alice@x.com' AND id = 42` -> `SELECT * FROM users WHERE email = ? AND id = ?`
-pub fn normalize_sql(raw: str, redactor: keys.Redactor) -> str {
+pub fn normalize_sql(raw: str, redactor: keys.Redactor) -> str { base.first_chars(normalize_sql_whole(raw, redactor), 512) }
+
+/// `normalize_sql` before its cut at 512 characters, for reading a table that comes after a long column list.
+pub fn normalize_sql_whole(raw: str, redactor: keys.Redactor) -> str {
     let b: [u8] = raw
     let out = std.bytes.Bytes.with_capacity(b.len())
     let i: u64 = 0
@@ -104,8 +107,7 @@ pub fn normalize_sql(raw: str, redactor: keys.Redactor) -> str {
         i += 1
     }
     let collapsed = base.one_line(std.text.from_utf8_lossy(out))
-    let scrubbed = strip_secrets_and_pii(collapsed, redactor)
-    base.first_chars(scrubbed, 512)
+    strip_secrets_and_pii(collapsed, redactor)
 }
 
 priv fn skip_single_quoted(b: [u8], open: u64, backslash_escapes: bool) -> u64 {

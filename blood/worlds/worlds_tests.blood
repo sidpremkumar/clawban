@@ -415,7 +415,7 @@ print(f"ALIVE:{alive}"); sys.exit(1)
             for _ in 0..40u64 { spans_list.push(span_json.clone()) }
             let batch = "{\"resourceSpans\":[{\"scopeSpans\":[{\"spans\":[${std.text.join(spans_list, ",")}]}]}]}"
             for _ in 0..10u64 {
-                Shared.with_mutex(os) { mut s => s.polls.insert(1, OtelPollOut { payloads: [batch.clone()], received: 1, rejected: 0 }) }
+                Shared.with_mutex(os) { mut s => s.polls.insert(1, OtelPollOut { payloads: [json_batch(batch)], received: 1 }) }
                 assert m.tick(0)
             }
             assert m.summaries()[0].otel_spans.len() == 32

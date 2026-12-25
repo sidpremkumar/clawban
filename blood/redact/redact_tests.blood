@@ -68,6 +68,14 @@ test "SQL literal normalizer handles hex, negative numbers, escaped quotes, comm
     assert !q2.contains("drop me")
 }
 
+test "SQL kept whole for reading its table has every literal scrubbed too, and normalize_sql is its first 512 characters" {
+    let redactor = keys.Redactor.new()
+    let raw = "SELECT ${std.text.join(["\"col_$i\"" for i in 0..80u64], ", ")} FROM patients WHERE name = 'Jane Doe' AND mrn = 987654321"
+    let whole = normalize_sql_whole(raw, redactor)
+    assert whole.ends_with("FROM patients WHERE name = ? AND mrn = ?") && !whole.contains("Jane") && !whole.contains("987654321")
+    assert normalize_sql(raw, redactor) == whole[..512] && whole.len() > 512
+}
+
 test "SQL literal normalizer preserves ANSI single-quote parity on trailing backslash literals without leaking subsequent literals" {
     let redactor = keys.Redactor.new()
     let q = normalize_sql("SELECT * FROM files WHERE dir = 'C:\\temp\\' AND owner = 'Elena Vance-Kowalski' AND note = 'O''Brien' AND ssn = '123-45-6789'", redactor)

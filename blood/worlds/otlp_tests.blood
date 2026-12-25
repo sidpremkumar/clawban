@@ -1,0 +1,129 @@
+/// Workshop's OTLP receiver against request bodies captured from the real exporters, and against bodies it must refuse.
+/// Each constant is the base64 of the exact bytes one exporter posted; the span in it is made up, with a name and a record number as sentinels.
+namespace worlds
+
+/// OTLPTraceExporter of @opentelemetry/exporter-trace-otlp-proto 0.302.0.
+const NODE_PROTO: str = "CvQICiAKHgoMc2VydmljZS5uYW1lEg4KDGNhcHR1cmUtZGVtbxLPCAoECgJwZxLGCAoQCiN8kjY4cWEPA805r+i9lRII0dOOlSK/Ni4qFHBnLnF1ZXJ5OlNFTEVDVCBkZW1vMAM5AAAqNv6clxdBoCVQNv6clxdKHgoOZGIuc3lzdGVtLm5hbWUSDAoKcG9zdGdyZXNxbEriBQoNZGIucXVlcnkudGV4dBLQBQrNBVNFTEVDVCAiZGVtb19vcmRlcnMiLiJjb2x1bW5fMCIsICJkZW1vX29yZGVycyIuImNvbHVtbl8xIiwgImRlbW9fb3JkZXJzIi4iY29sdW1uXzIiLCAiZGVtb19vcmRlcnMiLiJjb2x1bW5fMyIsICJkZW1vX29yZGVycyIuImNvbHVtbl80IiwgImRlbW9fb3JkZXJzIi4iY29sdW1uXzUiLCAiZGVtb19vcmRlcnMiLiJjb2x1bW5fNiIsICJkZW1vX29yZGVycyIuImNvbHVtbl83IiwgImRlbW9fb3JkZXJzIi4iY29sdW1uXzgiLCAiZGVtb19vcmRlcnMiLiJjb2x1bW5fOSIsICJkZW1vX29yZGVycyIuImNvbHVtbl8xMCIsICJkZW1vX29yZGVycyIuImNvbHVtbl8xMSIsICJkZW1vX29yZGVycyIuImNvbHVtbl8xMiIsICJkZW1vX29yZGVycyIuImNvbHVtbl8xMyIsICJkZW1vX29yZGVycyIuImNvbHVtbl8xNCIsICJkZW1vX29yZGVycyIuImNvbHVtbl8xNSIsICJkZW1vX29yZGVycyIuImNvbHVtbl8xNiIsICJkZW1vX29yZGVycyIuImNvbHVtbl8xNyIsICJkZW1vX29yZGVycyIuImNvbHVtbl8xOCIsICJkZW1vX29yZGVycyIuImNvbHVtbl8xOSIsICJkZW1vX29yZGVycyIuImNvbHVtbl8yMCIsICJkZW1vX29yZGVycyIuImNvbHVtbl8yMSIsICJkZW1vX29yZGVycyIuImNvbHVtbl8yMiIsICJkZW1vX29yZGVycyIuImNvbHVtbl8yMyIgRlJPTSAiZGVtb19vcmRlcnMiIFdIRVJFIG93bmVyID0gJ1NlbnRpbmVsIFEuIFBhdGllbnQnIEFORCBtcm4gPSA5MDIxMDQxN0o8Cg5jb2RlLmZpbGUucGF0aBIqCigvc3J2L2FwcC9wYWNrYWdlcy9hcGkvc3JjL29yZGVycy9yZXBvLnRzShcKEGNvZGUubGluZS5udW1iZXISAxiiA0omChJjb2RlLmZ1bmN0aW9uLm5hbWUSEAoOT3JkZXJSZXBvLmxpc3RKHAoTaHR0cC5yZXF1ZXN0Lm1ldGhvZBIFCgNnZXRKIAoZaHR0cC5yZXNwb25zZS5zdGF0dXNfY29kZRIDGMgBShIKBXJhdGlvEgkhAAAAAAAA4D9KCAoCb2sSAhABShQKBHRhZ3MSDCoKCgMKAWEKAwoBYnoAhQEBAQAA"
+/// the same exporter with `compression: "gzip"`.
+const NODE_PROTO_GZIP: str = "H4sIAAAAAAAAE32TsW8TMRSH73KNFJ5CFJlKBQlVJhIUReCL05KSCISikgqdWlpSpI7R5WIup96dXdtXKDMMDIiRhQGxsrGzAguCPwExsiExI+6SLgyuh5N9n9/vyZ9s+FMBDMtQVUweRQEjqZ8wVINq4AudSXZ9whKOvlVgAUoiRJ8qUP8Qv/z9sR9vbf969WJzo/MeVZ65Ts/Fn3vNRRGSw4zJ497eYGuw8RAX1S2na1nNzt83r5f6by/vzibeMtQmY6KOlWbJvGcVQHClQ8nUYez9LMPZfMMsjGj2RKPvZfhaPoltFLkjLidMqgZpBDzOknTUalwzEGokbSNZNZI1I7lhJB0jWTeSm0bSNZ/0FAlmC9SsgZo9ULMIajZBzSqo2QU1y6BmG22zjfYpd8Jso73awJvDne3/Md6/NxgOMH+cMolv45U9luooZTF+QPCur6N8uYL79+/iRKY577batLVG171bUAv4hJFHUcyI8PUUNeGqq+SR6wvhCj848EOm8kWU/wzceTdXMsGJVt4S1GfVcd6KpFkyZhI559853hVA89gsDXTE0/n7qkNtpwgYFuVxpLR3Ec5NtRZEsvyZKU0Spqd8gsrghEx7GC6cUCV4qhhR2teZGhXReZ8vtoegLPPTcXTmkjUbP+54FSjxA1Sq294iLGg/VKjaBHDA9ovP+Kn13LZty/oH9xTXPXcEAAA="
+/// OTLPTraceExporter of @opentelemetry/exporter-trace-otlp-http 0.302.0 (numeric `intValue`).
+const NODE_JSON: str = "eyJyZXNvdXJjZVNwYW5zIjpbeyJyZXNvdXJjZSI6eyJhdHRyaWJ1dGVzIjpbeyJrZXkiOiJzZXJ2aWNlLm5hbWUiLCJ2YWx1ZSI6eyJzdHJpbmdWYWx1ZSI6ImNhcHR1cmUtZGVtbyJ9fV19LCJzY29wZVNwYW5zIjpbeyJzY29wZSI6eyJuYW1lIjoicGcifSwic3BhbnMiOlt7InRyYWNlSWQiOiI1MTUxOWM1ZDU2YTA1OTlmM2I0Yjg4ZWMzYjYzZjZiZCIsInNwYW5JZCI6ImViYzk3OTI2Y2E2MmJlNDUiLCJuYW1lIjoicGcucXVlcnk6U0VMRUNUIGRlbW8iLCJraW5kIjozLCJzdGFydFRpbWVVbml4TmFubyI6IjE3MDAwMDAwMDAwMDAwMDAwMDAiLCJlbmRUaW1lVW5peE5hbm8iOiIxNzAwMDAwMDAwMDAyNTAwMDAwIiwiYXR0cmlidXRlcyI6W3sia2V5IjoiZGIuc3lzdGVtLm5hbWUiLCJ2YWx1ZSI6eyJzdHJpbmdWYWx1ZSI6InBvc3RncmVzcWwifX0seyJrZXkiOiJkYi5xdWVyeS50ZXh0IiwidmFsdWUiOnsic3RyaW5nVmFsdWUiOiJTRUxFQ1QgXCJkZW1vX29yZGVyc1wiLlwiY29sdW1uXzBcIiwgXCJkZW1vX29yZGVyc1wiLlwiY29sdW1uXzFcIiwgXCJkZW1vX29yZGVyc1wiLlwiY29sdW1uXzJcIiwgXCJkZW1vX29yZGVyc1wiLlwiY29sdW1uXzNcIiwgXCJkZW1vX29yZGVyc1wiLlwiY29sdW1uXzRcIiwgXCJkZW1vX29yZGVyc1wiLlwiY29sdW1uXzVcIiwgXCJkZW1vX29yZGVyc1wiLlwiY29sdW1uXzZcIiwgXCJkZW1vX29yZGVyc1wiLlwiY29sdW1uXzdcIiwgXCJkZW1vX29yZGVyc1wiLlwiY29sdW1uXzhcIiwgXCJkZW1vX29yZGVyc1wiLlwiY29sdW1uXzlcIiwgXCJkZW1vX29yZGVyc1wiLlwiY29sdW1uXzEwXCIsIFwiZGVtb19vcmRlcnNcIi5cImNvbHVtbl8xMVwiLCBcImRlbW9fb3JkZXJzXCIuXCJjb2x1bW5fMTJcIiwgXCJkZW1vX29yZGVyc1wiLlwiY29sdW1uXzEzXCIsIFwiZGVtb19vcmRlcnNcIi5cImNvbHVtbl8xNFwiLCBcImRlbW9fb3JkZXJzXCIuXCJjb2x1bW5fMTVcIiwgXCJkZW1vX29yZGVyc1wiLlwiY29sdW1uXzE2XCIsIFwiZGVtb19vcmRlcnNcIi5cImNvbHVtbl8xN1wiLCBcImRlbW9fb3JkZXJzXCIuXCJjb2x1bW5fMThcIiwgXCJkZW1vX29yZGVyc1wiLlwiY29sdW1uXzE5XCIsIFwiZGVtb19vcmRlcnNcIi5cImNvbHVtbl8yMFwiLCBcImRlbW9fb3JkZXJzXCIuXCJjb2x1bW5fMjFcIiwgXCJkZW1vX29yZGVyc1wiLlwiY29sdW1uXzIyXCIsIFwiZGVtb19vcmRlcnNcIi5cImNvbHVtbl8yM1wiIEZST00gXCJkZW1vX29yZGVyc1wiIFdIRVJFIG93bmVyID0gJ1NlbnRpbmVsIFEuIFBhdGllbnQnIEFORCBtcm4gPSA5MDIxMDQxNyJ9fSx7ImtleSI6ImNvZGUuZmlsZS5wYXRoIiwidmFsdWUiOnsic3RyaW5nVmFsdWUiOiIvc3J2L2FwcC9wYWNrYWdlcy9hcGkvc3JjL29yZGVycy9yZXBvLnRzIn19LHsia2V5IjoiY29kZS5saW5lLm51bWJlciIsInZhbHVlIjp7ImludFZhbHVlIjo0MTh9fSx7ImtleSI6ImNvZGUuZnVuY3Rpb24ubmFtZSIsInZhbHVlIjp7InN0cmluZ1ZhbHVlIjoiT3JkZXJSZXBvLmxpc3QifX0seyJrZXkiOiJodHRwLnJlcXVlc3QubWV0aG9kIiwidmFsdWUiOnsic3RyaW5nVmFsdWUiOiJnZXQifX0seyJrZXkiOiJodHRwLnJlc3BvbnNlLnN0YXR1c19jb2RlIiwidmFsdWUiOnsiaW50VmFsdWUiOjIwMH19LHsia2V5IjoicmF0aW8iLCJ2YWx1ZSI6eyJkb3VibGVWYWx1ZSI6MC41fX0seyJrZXkiOiJvayIsInZhbHVlIjp7ImJvb2xWYWx1ZSI6dHJ1ZX19LHsia2V5IjoidGFncyIsInZhbHVlIjp7ImFycmF5VmFsdWUiOnsidmFsdWVzIjpbeyJzdHJpbmdWYWx1ZSI6ImEifSx7InN0cmluZ1ZhbHVlIjoiYiJ9XX19fV0sInN0YXR1cyI6e30sImZsYWdzIjoyNTd9XX1dfV19"
+/// the same exporter with `compression: "gzip"`.
+const NODE_JSON_GZIP: str = "H4sIAAAAAAAAE4VVXW/aMBT9K5Ff+sKMHQKBSHuYNqZN2tqNdt3DmJDjXGhEYqf2TVeE+t/nBIrSFkzydH3OuR8nsb0lBqyujYTrSihLkj/bwwpJtkQgmjytEXbQGjYkIRbMQy6BKlEC6ZEHUdQt2TquWt3uQiJFhbWBdxmUmjw9/X3qESt11SnUho2wTZSQakUa0gFHIyR8zRwS8phHPB2NJIvGPJNsNJlEyzgW0TIKIybJTtZyIwYhH48ZG8lBCIw77JCf3tdgNsn19Nv0403QdtYj61w53cClQGHwJi/hl8ofL4XSTsNj9vpxElCZhxcOn3lH7ctSajcWoTxjYKUtrtzHuC+cfb2Ouh2CIjziafF+xDlphlxok4Gxc0LnROqiLtWCzUnvNMq9aOhFB1408qJDLzryorEXHXvRid+NM2b53eJ+u7jfL+43jPsd437LuN8z7jeN+10L/a6FZ/4xv2uhcy34PLv6/poS/P4ynU0D/U+BCd4HF9egMFdQBD9p8ENg7sKL4MPlp6A0yuETFnIW8bi7w6TOgC7zAmgl8O70Futb89AXVdWvhFyLFVgX5G5R9nfN9A1UmqJ9k7twDVFVlymYbvZc4T51xMdv+qmVxFyrM2fGVVN51tQtcovdyneIFTXgzg6LtAS809npNCs4prWVVhaoOyaxtoumrePth4x1xMa5rrvETNdpAXsuo8MOV6+7xFTrYk9DU0OHh2Jlu0xhjNjcPkft8v6KeTGWIE2Kl2spcVeTu57a49/N5RK4S2hZNBWScBg7tHn/A6pWSnApBwAA"
+/// effect 4.2.1 `OtlpTracer` with `OtlpSerialization.layerJson`.
+const EFFECT_JSON: str = "eyJyZXNvdXJjZVNwYW5zIjpbeyJyZXNvdXJjZSI6eyJhdHRyaWJ1dGVzIjpbeyJrZXkiOiJ0ZWxlbWV0cnkuc2RrLm5hbWUiLCJ2YWx1ZSI6eyJzdHJpbmdWYWx1ZSI6ImVmZmVjdCJ9fSx7ImtleSI6InRlbGVtZXRyeS5zZGsubGFuZ3VhZ2UiLCJ2YWx1ZSI6eyJzdHJpbmdWYWx1ZSI6Im5vZGVqcyJ9fSx7ImtleSI6InRlbGVtZXRyeS5zZGsudmVyc2lvbiIsInZhbHVlIjp7InN0cmluZ1ZhbHVlIjoiNC4yLjEifX0seyJrZXkiOiJzZXJ2aWNlLm5hbWUiLCJ2YWx1ZSI6eyJzdHJpbmdWYWx1ZSI6ImNhcHR1cmUtZGVtbyJ9fV0sImRyb3BwZWRBdHRyaWJ1dGVzQ291bnQiOjB9LCJzY29wZVNwYW5zIjpbeyJzY29wZSI6eyJuYW1lIjoiZWZmZWN0IiwidmVyc2lvbiI6IjQuMi4xIn0sInNwYW5zIjpbeyJ0cmFjZUlkIjoiMTJjOWJiMmJhNWMwMmE2ZjcxMTc2YmNiMGJiYmZmN2YiLCJzcGFuSWQiOiJmNTYxOTdhNDM0NDFkOGFhIiwibmFtZSI6InNxbC5leGVjdXRlIiwia2luZCI6MSwic3RhcnRUaW1lVW5peE5hbm8iOiIxNzk4MTU3ODQzNDc2MDAwMDAwIiwiZW5kVGltZVVuaXhOYW5vIjoiMTc5ODE1Nzg0MzQ3NjE0MzU0MSIsImF0dHJpYnV0ZXMiOlt7ImtleSI6ImRiLnF1ZXJ5LnRleHQiLCJ2YWx1ZSI6eyJzdHJpbmdWYWx1ZSI6ImRlbGV0ZSBmcm9tIG9ubHkgXCJhdWRpdF9sb2dcIiB3aGVyZSBub3RlID0gJ1NlbnRpbmVsIFEuIFBhdGllbnQnIGFuZCBtcm4gPSA5MDIxMDQxNyJ9fSx7ImtleSI6ImRiLnN0YXRlbWVudC50YWJsZSIsInZhbHVlIjp7InN0cmluZ1ZhbHVlIjoiYXVkaXRfbG9nIn19LHsia2V5IjoiY29kZS5maWxlLnBhdGgiLCJ2YWx1ZSI6eyJzdHJpbmdWYWx1ZSI6InBhY2thZ2VzL2FwaS9zcmMvYXVkaXQvcmVwby50cyJ9fSx7ImtleSI6ImNvZGUubGluZS5udW1iZXIiLCJ2YWx1ZSI6eyJpbnRWYWx1ZSI6Nzd9fSx7ImtleSI6ImNvZGUuZnVuY3Rpb24ubmFtZSIsInZhbHVlIjp7InN0cmluZ1ZhbHVlIjoiQXVkaXRSZXBvLnB1cmdlIn19XSwiZHJvcHBlZEF0dHJpYnV0ZXNDb3VudCI6MCwiZXZlbnRzIjpbXSwiZHJvcHBlZEV2ZW50c0NvdW50IjowLCJzdGF0dXMiOnsiY29kZSI6MH0sImxpbmtzIjpbXSwiZHJvcHBlZExpbmtzQ291bnQiOjB9XX1dfV19"
+/// effect 4.2.1 `OtlpTracer` with `OtlpSerialization.layerProtobuf`.
+const EFFECT_PROTO: str = "CuADCoYBCh4KEnRlbGVtZXRyeS5zZGsubmFtZRIICgZlZmZlY3QKIgoWdGVsZW1ldHJ5LnNkay5sYW5ndWFnZRIICgZub2RlanMKIAoVdGVsZW1ldHJ5LnNkay52ZXJzaW9uEgcKBTQuMi4xCh4KDHNlcnZpY2UubmFtZRIOCgxjYXB0dXJlLWRlbW8S1AIKDwoGZWZmZWN0EgU0LjIuMRLAAgoQdKEgZeesrzKAYSvKslfhzRIIHrDF5x06nSUqC3NxbC5leGVjdXRlMAE5wjqMFwhX9BhB1oSNFwhX9BhKZQoNZGIucXVlcnkudGV4dBJUClJkZWxldGUgZnJvbSBvbmx5ICJhdWRpdF9sb2ciIHdoZXJlIG5vdGUgPSAnU2VudGluZWwgUS4gUGF0aWVudCcgYW5kIG1ybiA9IDkwMjEwNDE3SiEKEmRiLnN0YXRlbWVudC50YWJsZRILCglhdWRpdF9sb2dKMgoOY29kZS5maWxlLnBhdGgSIAoecGFja2FnZXMvYXBpL3NyYy9hdWRpdC9yZXBvLnRzShYKEGNvZGUubGluZS5udW1iZXISAhhNSicKEmNvZGUuZnVuY3Rpb24ubmFtZRIRCg9BdWRpdFJlcG8ucHVyZ2V6AhgA"
+
+priv fn captured(b64: str, format: u8) -> Vec<u8> { let v = (try std.enc.base64_decode_vec(b64, .Standard)).ok() ?? []; v.push(format); v }
+
+test "bodies captured from the Node and Effect exporters decode into spans with SQL, table and source, and no literal survives" {
+    let redactor = keys.Redactor.new()
+    for (body, format) in [(NODE_PROTO, 1u8), (NODE_PROTO_GZIP, 3u8), (NODE_JSON, 0u8), (NODE_JSON_GZIP, 2u8)] {
+        let ring = OtelRing.new()
+        let got = ingest_otlp(captured(body, format), redactor, mut ring) ?? []
+        assert got.len() == 1 && ring.len() == 1
+        let s = got[0].clone()
+        // FROM comes after 512 characters of columns: the table is still found, the stored SQL is still cut.
+        assert s.table == "demo_orders" && s.normalized_sql.len() == 512 && !s.normalized_sql.contains("FROM")
+        assert s.file_line == "src/orders/repo.ts:418" && s.symbol == "OrderRepo.list" && s.method == "GET" && s.status == 200
+        assert s.name == "pg.query:SELECT demo" && s.duration_ms == 2.5 && s.trace_id.len() == 32 && s.span_id.len() == 16
+    }
+    for (body, format) in [(EFFECT_JSON, 0u8), (EFFECT_PROTO, 1u8)] {
+        let ring = OtelRing.new()
+        let got = ingest_otlp(captured(body, format), redactor, mut ring) ?? []
+        assert got.len() == 1
+        let s = got[0].clone()
+        assert s.normalized_sql == "delete from only \"audit_log\" where note = ? and mrn = ?" && s.table == "audit_log"
+        assert s.file_line == "packages/api/src/audit/repo.ts:77" && s.symbol == "AuditRepo.purge" && s.duration_ms > 0.0
+        let stored = std.json.encode(s)
+        assert !stored.contains("Sentinel") && !stored.contains("Patient") && !stored.contains("90210417")
+    }
+}
+
+test "OTLP JSON reads a 64-bit number as text or as a number, and legacy and current attribute names alike" {
+    let redactor = keys.Redactor.new()
+    for (line, from, to) in [("\"412\"", "\"1700000000000000000\"", "\"1700000000002500000\""), ("412", "1700000000000000000", "1700000000002500000")] {
+        for (sql, table, path, lineno, func) in [("db.statement", "db.sql.table", "code.filepath", "code.lineno", "code.function"), ("db.query.text", "db.collection.name", "code.file.path", "code.line.number", "code.function.name")] {
+            let raw = "{\"resourceSpans\":[{\"scopeSpans\":[{\"spans\":[{\"traceId\":\"4bf92f3577b34da6a3ce929d0e0e4736\",\"spanId\":\"00f067aa0ba902b7\",\"name\":\"q\",\"startTimeUnixNano\":$from,\"endTimeUnixNano\":$to,\"attributes\":[{\"key\":\"$sql\",\"value\":{\"stringValue\":\"select 1 where note = 'intValue\\\":7'\"}},{\"key\":\"$table\",\"value\":{\"stringValue\":\"orders\"}},{\"key\":\"$path\",\"value\":{\"stringValue\":\"src/a.ts\"}},{\"key\":\"$lineno\",\"value\":{\"intValue\":$line}},{\"key\":\"$func\",\"value\":{\"stringValue\":\"run\"}}]}]}]}]}"
+            let ring = OtelRing.new()
+            let got = ingest_otlp(json_batch(raw), redactor, mut ring) ?? []
+            assert got.len() == 1
+            assert got[0].normalized_sql == "select ? where note = ?" && got[0].table == "orders" && got[0].file_line == "src/a.ts:412" && got[0].symbol == "run" && got[0].duration_ms == 2.5
+        }
+    }
+}
+
+test "the SQL table comes from the statement's own FROM, not from a function call or ONLY" {
+    assert extract_sql_table("select extract(epoch from now()) from \"visits\" where id = ?") == "visits"
+    assert extract_sql_table("delete from only \"audit_log\"") == "audit_log"
+    assert extract_sql_table("INSERT INTO orders(id, note) VALUES (?, ?)") == "orders"
+    assert extract_sql_table("select ?") == ""
+}
+
+test "a cut or damaged body is refused or read, and never stops the program" {
+    let whole = captured(NODE_PROTO, 1)
+    assert decode_otlp(whole).is_some() && decode_otlp([]).is_none()
+    for cut in 1..whole.len() - 1 { let part = whole.slice(0, cut); part.push(1); assert decode_otlp(part).is_none() }
+    for body in [NODE_PROTO, NODE_PROTO_GZIP, NODE_JSON, NODE_JSON_GZIP] { for format in 0..4u8 {
+        let good = captured(body, format)
+        for i in 0..good.len() - 1 { for flip in [255u8, 128u8, 1u8] { let bad = good.clone(); bad[i] ^= flip; let _ = decode_otlp(bad) } }
+    } }
+    // A length of 2^64-1, an 11-byte varint and a deprecated group.
+    let shapes: Vec<Vec<u8>> = [[10u8, 255, 255, 255, 255, 255, 255, 255, 255, 255, 1, 1], [8u8, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 1], [11u8, 12, 1]]
+    for bad in shapes { assert decode_otlp(bad).is_none() }
+    // One span without a valid id refuses its whole batch, so the drop is counted.
+    assert decode_otlp(json_batch("{\"resourceSpans\":[{\"scopeSpans\":[{\"spans\":[{\"traceId\":\"00000000000000000000000000000000\",\"spanId\":\"00f067aa0ba902b7\"}]}]}]}")).is_none()
+}
+
+test "a world counts every trace batch its app sends: real exporters decode, unknown types get 415, unreadable bodies 400, metrics and logs 200" {
+    let ws = Shared.new_mutex<outside.WorldsState>(outside.WorldsState {})
+    defer Shared.release_mutex<outside.WorldsState>(move ws)
+    let ps = Shared.new_mutex<FakeProxyState>(FakeProxyState {})
+    defer Shared.release_mutex<FakeProxyState>(move ps)
+    provide { std.sys.Host, Native, OtelNative, outside.FakeWorlds(ws), FakeProxy(ps) } { provide { LiveOtel } {
+        let m = Manager.new()
+        let id = data.WorldId.new("w-otel-count")
+        let steps: Vec<data.BootStep> = [data.BootStep { name: "serve", command: "/usr/bin/python3", args: ["server.py"], ready_path: "/health" }]
+        m.approve_repo("/work/otel", steps)
+        let _ = m.request_boot(id, "/work/otel", "/tmp/clawban-workshop/worlds/w-otel-count", "/tmp/clawban-workshop/worlds", steps)
+        let (port, token) = (m.summaries()[0].otel_port, m.entries[0].otel_token.clone())
+        let script = r#"
+import base64, gzip, http.client, sys
+port, tok = int(sys.argv[1]), sys.argv[2]
+PB, JS = "application/x-protobuf", "application/json"
+def post(path, body, ctype=None, enc=None, chunked=False):
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    h = {"Authorization": f"Bearer {tok}"}
+    if ctype: h["Content-Type"] = ctype
+    if enc: h["Content-Encoding"] = enc
+    c.request("POST", path, iter([body[:9], body[9:]]) if chunked else body, h, encode_chunked=chunked)
+    r = c.getresponse(); return r.status, r.getheader("Content-Type"), r.read()
+np, npz, nj, njz, ej, ep = [base64.b64decode(a) for a in sys.argv[3:9]]
+okp, okj = (200, PB, b""), (200, JS, b'{"partialSuccess":{}}')
+def want(got, exp): assert got == exp, (got, exp)
+want(post("/v1/traces", np, PB), okp); want(post("/v1/traces", npz, PB, "gzip"), okp)
+want(post("/v1/traces", nj, JS), okj); want(post("/v1/traces?x=1", njz, JS + "; charset=utf-8", "GZIP"), okj)
+want(post("/v1/traces", ej, JS, "identity"), okj); want(post("/v1/traces", ep, PB, None, True), okp)
+for path in ("/v1/metrics", "/v1/logs"):
+    want(post(path, b"\x00garbage", PB), okp); want(post(path, b"{}", JS), okj); assert post(path, b"x", "text/csv")[0] == 200
+assert post("/v1/other", b"{}", JS)[0] == 404
+bad = [post("/v1/traces", np, "text/plain")[0], post("/v1/traces", np, PB, "deflate")[0], post("/v1/traces", b"\xff\x00garbage\x01", PB)[0],
+       post("/v1/traces", b"not json", JS)[0], post("/v1/traces", nj, PB)[0], post("/v1/traces", np, PB, "gzip")[0], post("/v1/traces", npz[:-20], PB, "gzip")[0],
+       post("/v1/traces", gzip.compress(b" " * 200_000_000, 9), JS, "gzip")[0], post("/v1/traces", b"[" * 2_000_000, JS)[0], post("/v1/traces", b'{"a":' * 500_000, JS)[0]]
+assert bad == [415, 415] + [400] * 8, bad
+print("SENT")
+"#
+        let (ok, out, err) = run_py(script, ["$port", token, NODE_PROTO, NODE_PROTO_GZIP, NODE_JSON, NODE_JSON_GZIP, EFFECT_JSON, EFFECT_PROTO])
+        assert err == "" && ok && out == "SENT"
+        assert m.tick(0)
+        let w = m.summaries()[0].clone()
+        assert w.otel_received == 16 && w.otel_decoded == 6 && w.otel_dropped == 10 && w.otel_rejected == 0
+        assert w.otel_spans.len() == 6 && w.otel_spans.all({ s => (s.table == "demo_orders" || s.table == "audit_log") && !s.file_line.is_empty() })
+        assert w.logs.any({ l => l.stream == "stderr" && l.text.contains("otel_dropped") })
+        let wire = std.json.encode(w)
+        assert !wire.contains("Sentinel") && !wire.contains("Patient") && !wire.contains("90210417")
+        assert wire.contains("\"otel_received\":16,\"otel_decoded\":6,\"otel_dropped\":10")
+        let _ = m.stop(id, 100)
+    } }
+}
