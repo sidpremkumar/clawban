@@ -1,6 +1,6 @@
 // What the app calls in a page is no press of the user's, so the page may copy only after a real one: the steps of that test in
 // shell/page_tests.blood, each with its time. When one takes longer than MOST_SECONDS, it says which, and where the main thread is, by the names of functions. The page
-// has nothing copied, and a private pasteboard stands in for the Mac's own, which is neither read nor written. No window comes on the
+// tries to copy each time, and says whether it could. A private pasteboard stands in for the Mac's own, which is neither read nor written, and must stay as it was until the click. No window comes on the
 // screen. scripts/drive/box_tests.sh builds and runs it.
 #import "../../shell/native/shell.h"
 #include <execinfo.h>
@@ -67,6 +67,15 @@ static void expect(const char *name, NSString *want) {
     printf("%s copying: %s%s, after %.1f s\n", ok ? "ok  " : "FAIL", name, ok ? "" : [NSString stringWithFormat:@": %@, wanted %@", have, want].UTF8String, -g_began.timeIntervalSinceNow);
 }
 
+// What is on the private pasteboard, a moment later at most.
+static void holds(const char *name, NSPasteboard *board, NSString *want) {
+    NSString *have = [board stringForType:NSPasteboardTypeString];
+    for (NSDate *end = [NSDate dateWithTimeIntervalSinceNow:8]; want && ![have isEqual:want] && end.timeIntervalSinceNow > 0; have = [board stringForType:NSPasteboardTypeString]) CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, true);
+    bool ok = want ? [have isEqual:want] : !board.types.count;
+    g_failed += !ok;
+    printf("%s copying: %s\n", ok ? "ok  " : "FAIL", name);
+}
+
 static void tell(const char *json) { shell_page_tell(1, 1, (const uint8_t *)"board", 5, (const uint8_t *)json, strlen(json)); }
 
 int main(void) {
@@ -85,9 +94,9 @@ int main(void) {
         step("a window that nobody sees");
         NSWindow *window = [NSWindow new];
         step("the page is made");
-        NSString *html = @"<style>p { position: fixed; inset: 0 }</style><p>x</p><script>const may = () => webkit.messageHandlers.clawban.postMessage([navigator.userActivation.isActive, "
-            "navigator.userActivation.hasBeenActive, document.queryCommandEnabled('copy')].join()); window.board = () => { may(); setTimeout(may) }; addEventListener('click', () => { may(); document.execCommand('copy') }); "
-            "addEventListener('copy', e => { e.preventDefault(); webkit.messageHandlers.clawban.postMessage('copies') })</script>";
+        NSString *html = @"<style>p { position: fixed; inset: 0 }</style><p>x</p><script>let tries = false, copied = false; const copy = () => { tries = true; copied = false; document.execCommand('copy'); tries = false; return copied }; const may = () => webkit.messageHandlers.clawban.postMessage([navigator.userActivation.isActive, "
+            "navigator.userActivation.hasBeenActive, copy()].join()); window.board = () => { may(); setTimeout(may) }; addEventListener('click', may); "
+            "addEventListener('copy', e => { e.preventDefault(); e.clipboardData.setData('text/plain', tries ? 'by the page' : 'by the user'); copied = true; if (!tries) webkit.messageHandlers.clawban.postMessage('copies') })</script>";
         NSData *data = [html dataUsingEncoding:NSUTF8StringEncoding];
         WKWebView *page = (__bridge WKWebView *)(void *)shell_page_show(1, 1, data.bytes, data.length, 0);
         step("the page goes into the window");
@@ -101,16 +110,18 @@ int main(void) {
         expect("what is told once it is there", @"false,false,false");
         expect("the same a moment later, again", @"false,false,false");
         step("a real click");
+        holds("nothing was copied without a click", board, nil);
         for (int up = 0; up < 2; up++) {
             NSEvent *event = [NSEvent mouseEventWithType:up ? NSEventTypeLeftMouseUp : NSEventTypeLeftMouseDown location:NSMakePoint(200, 200) modifierFlags:0 timestamp:0 windowNumber:0 context:nil eventNumber:1 clickCount:1 pressure:1];
             if (up) [page mouseUp:event]; else [page mouseDown:event];
         }
         expect("after a real click it may", @"true,true,true");
-        expect("what a click copies in the page", @"copies");
+        holds("what the page copies then", board, @"by the page");
         // The user's own, from the menu or the keyboard.
         step("the user copies");
         [NSApp sendAction:@selector(copy:) to:page from:nil];
         expect("the user copies from it", @"copies");
+        holds("and that is there", board, @"by the user");
         step("the page goes");
         shell_page_keep(1, NULL, 0);
     }
