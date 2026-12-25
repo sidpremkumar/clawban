@@ -166,8 +166,8 @@ priv fn Search.go(mut s: Search, way: Way) {
 /// Puts the keyboard in the field. The window calls it when it shows the search.
 pub fn Search.to_field(s: Search, mut cmds: ui.Cmds<In>) { s.find.to_field(mut cmds) }
 
-pub fn Search.on(mut s: Search, what: In, mut cmds: ui.Cmds<In>) {
-    match what {
+pub fn Search.on(mut s: Search, input: In, mut cmds: ui.Cmds<In>) {
+    match input {
         .Find { what } => {
             // Below the last agent that is listed comes the next one.
             if what is .Step { by: .Down } && s.current() is .Some(at) && at + 1 == s.limit && at + 1 < s.hits.len() && s.hits[at + 1] is .Agent(_) {

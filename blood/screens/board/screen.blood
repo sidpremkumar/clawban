@@ -331,8 +331,8 @@ priv fn Screen.all_missions(mut s: Screen) {
     s.outs.push(.Go(.AllMissions))
 }
 
-pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
-    match move what {
+pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
+    match move input {
         .Board(it) => kit.give(move it, mut cmds, { move what => In.Board(move what) }) { move it, mut asked => s.board.on(it, mut asked) }
         .Next(it) => kit.give(move it, mut cmds, { move what => In.Next(move what) }) { move it, mut asked => s.next.on(it, mut asked) }
         .List(it) => kit.give(move it, mut cmds, { move what => In.List(move what) }) { move it, mut asked => s.list.on(it, mut asked) }

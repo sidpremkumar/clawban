@@ -136,8 +136,8 @@ fn Yard.stage_of(s: Yard, card: data.CardRow) -> str {
     ""
 }
 
-pub fn Yard.on(mut s: Yard, move what: In, mut cmds: ui.Cmds<In>) {
-    match move what {
+pub fn Yard.on(mut s: Yard, move input: In, mut cmds: ui.Cmds<In>) {
+    match move input {
         .Take { step } => s.outs.push(match step {
             .Answer { mission, .. } | .Approve { mission, .. } | .Continue { mission, .. } => .Show(.Mission(mission))
             .Card { card, .. } => .Show(.Agent(card)), .Inbox { .. } => .Inbox

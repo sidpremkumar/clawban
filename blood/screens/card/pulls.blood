@@ -56,9 +56,9 @@ fn Pulls.measured<Msg>(mut p: Pulls, w: ui.Scene<Msg>, at: ui.Id) -> bool {
     again
 }
 
-fn Screen.on_pulls(mut s: Screen, move what: PullsIn, mut cmds: ui.Cmds<In>) {
+fn Screen.on_pulls(mut s: Screen, move input: PullsIn, mut cmds: ui.Cmds<In>) {
     let field = s.part("pulls").child("search").child("field").child("text")
-    match move what {
+    match move input {
         .Open { url } => if base.is_web(url) { s.outs.push(.Pull { url }) }
         .Copy { url } => {
             s.outs.push(.Copy { text: url.clone() })

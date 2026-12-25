@@ -56,10 +56,10 @@ priv fn Known.has_seat(k: Known, thread: base.TextId<base.of.Thread>) -> bool {
     seats.view_of().any({ seat => k.holder(seat) is .Some(them) && data.same_thread(them, thread) })
 }
 
-fn Panel.pick_on(mut s: Panel, k: Known, what: PickIn, mut cmds: ui.Cmds<In>) {
+fn Panel.pick_on(mut s: Panel, k: Known, input: PickIn, mut cmds: ui.Cmds<In>) {
     let list = s.sheet_id().child("body").child("found").child("list")
     let .Some(p) = std.mem.replace(mut s.picker, .None) else { return }
-    match what {
+    match input {
         .Close => {
             cmds.focus(if k.captain.is_some() { s.options_id().child("press") } else { s.own_id().child("nobody").child("actions").child("buttons").child("existing").child("press") })
             return
