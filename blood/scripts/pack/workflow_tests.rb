@@ -364,6 +364,9 @@ ALL.each do |file, (text, flow)|
     ok("  a pull request from a fork runs none of its jobs, one from here does", runs["somebody/r"].empty? && !runs["o/r"].empty?, runs["somebody/r"], runs["o/r"])
   end
 end
+# Only the first program of a step is told that its job is cancelled, and check.sh ends all of its own then.
+EXEC = { "ci.yml" => 2, "rune-release.yml" => 1 }.freeze
+EXEC.each { |file, many| at_once { ok("#{file}: check.sh is the first program of its step", ALL[file][0].scan(%r{(\S+) blood/scripts/check\.sh --}) == [["exec"]] * many) } }
 at_once { ok("ci.yml can't write", CI["permissions"] == { "contents" => "read" } && CI["jobs"].values.none? { |job| job.key?("permissions") }, CI["permissions"]) }
 
 # Copies of the older app that come late still get the build that their last signed file names, by its address.

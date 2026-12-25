@@ -471,7 +471,7 @@ class Again(unittest.TestCase):
 
     def results(self, *steps, alone=0, free=3):
         script = (facts.ROOT / "scripts/check.sh").read_text()
-        part = script[script.index("# Whether only tests with"):script.index("step deps ")] + script[script.index("# What gets another run"):script.index("# These start real programs")]
+        part = script[script.index("# Whether a busy Mac may be why"):script.index("step deps ")] + script[script.index("# What gets another run"):script.index("# These start real programs")]
         with tempfile.TemporaryDirectory() as folder:
             at = pathlib.Path(folder)
             (at / "scripts").mkdir()
@@ -493,8 +493,8 @@ class Again(unittest.TestCase):
             return done.returncode, [line for line in done.stdout.splitlines() if "after 3 looks" in line and "FAIL" not in line or ", alone" in line]
 
     def test_what_was_only_late_runs_again_once_the_mac_is_free_and_that_counts(self):
-        late = ("asan", 1, [self.TIMED, "listed=0 failed=1 skipped=0 refused=0"])
-        for step, says in ((late, "ok    asan, alone: tests asan, after 3 looks"), (("test", 75, ["late  a.b"]), "ok    test, alone: --again ./test.log, after 3 looks"),
+        late = ("asan", 1, [self.ANOTHER, "listed=0 failed=10 skipped=0 refused=0"])
+        for step, says in ((late, "ok    asan, alone: --again ./asan.log asan, after 3 looks"), (("test", 75, ["late  a.b"]), "ok    test, alone: --again ./test.log test, after 3 looks"),
                            (("hands", 75, ["FAIL  that took longer than 5 s"]), "ok    hands, alone: hands, after 3 looks"),
                            (("box", 75, ["FAIL a picture took longer than 2 s"]), "ok    box, alone: box, after 3 looks")):
             with self.subTest(step=step[0]):
@@ -503,7 +503,7 @@ class Again(unittest.TestCase):
                 self.assertEqual((code, said[0]), (1, f"FAIL  {step[0]}, alone"))
 
     def test_what_failed_in_another_way_too_is_red_at_once(self):
-        for step in (("asan", 1, [self.TIMED, self.ANOTHER, "listed=0 failed=2 skipped=0 refused=0"]), ("asan", 1, [self.TIMED, "listed=0 failed=1 skipped=0 refused=1"]), ("test", 1, [self.TIMED]),
+        for step in (("asan", 1, [self.TIMED, "listed=0 failed=11 skipped=0 refused=0"]), ("ubsan", 1, ["  crash cases=1: signal 11: ", self.TIMED, "listed=0 failed=1 skipped=0 refused=0"]), ("asan", 1, [self.TIMED, "listed=0 failed=1 skipped=0 refused=1"]), ("test", 1, [self.TIMED]),
                      ("hands", 1, ["FAIL  that took longer than 5 s", "FAIL  the box"]), ("box", 1, ["FAIL a picture took longer than 2 s", "FAIL a letter"]), ("lines", 75, [])):
             with self.subTest(step=step):
                 self.assertEqual(self.results(step), (1, []))
@@ -514,11 +514,32 @@ class Again(unittest.TestCase):
         code, said = self.results(("lines", 1, []), ("hands", 75, []))
         self.assertEqual((code, len(said)), (1, 1))
 
+    def test_told_to_stop_it_ends_its_steps_and_all_that_these_started_and_nothing_else(self):
+        script = (facts.ROOT / "scripts/check.sh").read_text()
+        long = f"sleep 9{os.getpid()}"
+        # A step that doesn't hear it, one with a grandchild, and one whose child has a group of its own.
+        steps = f"""for one in "trap '' TERM INT; {long}; :" "({long}; :) | cat" "set -m; {long} & wait"; do /bin/bash -c "$one" & done\n"""
+        part = script[script.index("# Told to stop"):script.index("if ! why=")] + steps
+        beside = subprocess.Popen(long.split())
+        for what, told, code, wants in ("wait", signal.SIGINT, 130, 1), ("wait", signal.SIGTERM, 143, 1), ("exit 3", None, 3, 4):
+            with self.subTest(what=what, told=told):
+                # In the background, where the tests run, INT isn't heard by itself.
+                check = subprocess.Popen(["/bin/bash", "-c", part + what], stderr=subprocess.DEVNULL, preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+                time.sleep(1)
+                if told:
+                    check.send_signal(told)
+                self.assertIn(check.wait(10), (code, 128 - code))
+                left = subprocess.run(["pgrep", "-f", f"^{long}$"], capture_output=True, text=True).stdout.split()
+                self.assertEqual(len(left), wants)
+        for one in left:
+            os.kill(int(one), signal.SIGKILL)
+        beside.wait()
+
     def test_the_check_says_how_busy_the_mac_is_when_it_begins_and_ends(self):
         script = (facts.ROOT / "scripts/check.sh").read_text().splitlines()
         self.assertEqual((script.count("load"), script.index("load") < script.index("logs=build/check"), script[-3]), (2, True, "load"))
-        said = subprocess.run(["/bin/bash", "-c", next(line for line in script if line.startswith("load() ")) + "\nload"], capture_output=True, text=True).stdout
-        self.assertRegex(said, r"^      load \d+[.,]\d+ \d+[.,]\d+ \d+[.,]\d+, \d+ cores\n$")
+        said = subprocess.run(["/bin/bash", "-c", "\n".join(line for line in script if line.startswith(("load() ", "ours() ", "busy() "))) + "\nload"], capture_output=True, text=True).stdout
+        self.assertRegex(said, r"^      load \d+[.,]\d+ \d+[.,]\d+ \d+[.,]\d+, \d+ cores \d+% busy; \d+ blood, \d+ clawban, \d+ of our tests\n$")
 
     def test_the_sanitizers_start_when_the_other_tests_are_done_however_those_ended(self):
         script = (facts.ROOT / "scripts/check.sh").read_text()
