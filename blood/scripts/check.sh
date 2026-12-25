@@ -2,7 +2,8 @@
 # What a change under blood/ has to pass: always the facts, and of `blood check`, lint, the tests and the slow
 # steps those that the change against the base (origin/main) needs. It names what it left out, and what it can't tell, it runs. Usage: check.sh [--all | --release | --base REF]
 # --release is what the release job runs: all but the steps that are run by hand before (NOT_FOR_A_RELEASE in facts.py).
-# The slow steps run side by side, each with a database of its own, which stays for the next time.
+# The slow steps run side by side, each with a database of its own, which stays for the next time. With KEPT set, as in ci.yml, they begin with a copy
+# of one that an earlier green check left there (kept.py). A release never does.
 # It opens no window and takes no focus; scripts/drive/play.sh is for that.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
@@ -21,6 +22,7 @@ shift
 if ! why="$(scripts/facts.py busy check)"; then echo "FAIL  busy: $why"; exit 1; fi
 beside="$(scripts/facts.py busy timed)"
 echo "ok    version: $have, macOS $(sw_vers -productVersion | cut -d. -f1)${beside:+, beside the Rust check}"
+[ "${1:-}" != --release ] || unset KEPT
 [ -z "$(git status --porcelain .)" ] || changes=", and what isn't committed"
 echo "      head $(git rev-parse HEAD), tree $(git rev-parse 'HEAD^{tree}')${changes:-}"
 chosen="$(scripts/facts.py chosen "$@")" || { echo "FAIL  chosen: scripts/facts.py can't say what to run"; exit 1; }
@@ -31,7 +33,9 @@ packages() { sed -n "s/^run $1//p" <<<"$chosen"; }
 
 logs=build/check
 rm -rf "$logs"; mkdir -p "$logs" build/db
-lint() { blood --db build/db/lint --json lint 2>/dev/null | scripts/facts.py lint; }
+# with STEP ARGS..: Blood with the database of that step.
+with() { scripts/kept.py run "$1" blood --db "build/db/$1" "${@:2}"; }
+lint() { scripts/kept.py run lint bash -c 'set -o pipefail; { blood --db build/db/lint --json lint 2>/dev/null || :; } | scripts/facts.py lint'; }
 # What a step that failed said: its last 40 lines, and before them the first 20 further up that say what failed.
 shows() { { tail -r "$1" | sed 1,40d | tail -r | grep -iE '^[[:space:]]*fail(ed)?[^[:alpha:]]' | head -20; tail -40 "$1"; } | sed 's/^/        /'; }
 names=() pids=()
@@ -54,7 +58,8 @@ step deps scripts/facts.py deps
 step lines scripts/facts.py lines
 # On GitHub a change in rust/ that no row knows yet fails nobody's pull request. By hand it fails.
 step map scripts/facts.py map ${GITHUB_ACTIONS:+--notes}
-step guard scripts/facts_tests.py
+guard() { scripts/kept_tests.py && scripts/grouped_tests.py && scripts/facts_tests.py; }
+step guard guard
 hands() { scripts/measure/usage_tests.sh && scripts/measure/beside_tests.sh && scripts/drive/play_tests.sh && scripts/takeover/window_tests.sh && scripts/update/gate_tests.sh; }
 some hands hands
 publishing() { scripts/pack/workflow_tests.rb && scripts/pack/signing_tests.rb && scripts/pack/plan_tests.sh && scripts/pack/publish_tests.sh; }
@@ -63,23 +68,31 @@ some bar scripts/bar_test.sh
 some drain scripts/drain_test.sh
 some frame scripts/frame_test.sh
 some drop scripts/drop_test.sh
-some check blood --db build/db/check check
+some check with check check
 some lint lint
 # shellcheck disable=SC2046 # the packages are a list
-tests() { scripts/facts.py tests "$1" $(packages "$1"); }
+tests() { if [ "$1" = test ]; then scripts/grouped.py $(packages test); else scripts/kept.py run "$1" scripts/facts.py tests "$1" $(packages "$1"); fi; }
 some test tests test
 for kind in asan ubsan; do some $kind tests $kind; done
 some box scripts/drive/box_tests.sh
-some build blood --db build/db/build build mac.main -o build/mac
+# Beside the tests, and one after the other, as they share a database: the programs of the last steps, and the app.
+built=()
+if runs engine || runs mcp; then built+=(engine.rounds:engine-rounds engine.trial:engine-trial); fi
+if runs mcp; then built+=(mcp.server:clawban-mcp-server mcp.bridge:clawban-mcp); fi
+if runs takeover; then built+=(takeover.trial:takeover-trial); fi
+if runs build; then built+=(mac:mac); fi
+[ ${#built[@]} = 0 ] || step build scripts/kept.py run build scripts/facts.py build "${built[@]}"
 
 # What gets another run. The hands' scripts all do, as those after the late one didn't run.
 alone() { if [ "$1" = hands ]; then own hands; else own tests "$1"; fi; }
+# The result of a step that went well, which is the last line that isn't about what was kept.
+last() { grep -v '^kept ' "$1" | tail -1; }
 failed=0 again=()
 for i in "${!names[@]}"; do
     name="${names[$i]}"
     wait "${pids[$i]}"; code=$?
     if [ $code = 0 ]; then
-        echo "ok    $name: $(tail -1 "$logs/$name.log")"
+        echo "ok    $name: $(last "$logs/$name.log")"
         [ "$name" != map ] || sed -n 's/^note /        note  /p' "$logs/$name.log"
         [ "$name" != lines ] || sed '$d; s/^/        /' "$logs/$name.log"
         [ "$name${GITHUB_ACTIONS:+ there}" != "box there" ] || sed 's/^/        /' "$logs/$name.log"
@@ -99,18 +112,24 @@ for name in ${again[@]+"${again[@]}"}; do
     if [ -n "$why" ]; then
         failed=1; echo "FAIL  $name: not repeated within 20 minutes: $why"
     elif alone "$name" >"$logs/$name-again.log" 2>&1; then
-        echo "ok    $name, alone: $(tail -1 "$logs/$name-again.log")"
+        echo "ok    $name, alone: $(last "$logs/$name-again.log")"
     else
         failed=1; echo "FAIL  $name, alone"; shows "$logs/$name-again.log"
     fi
 done
 
-# These start real programs and have the same database as the build, so they come last, one after the other.
+# These start real programs and look at the clock, so they come last, when nothing is built or tested any more. Beside each other they don't mind.
+names=() pids=()
 for name in engine mcp pack takeover; do
-    runs $name || continue
-    if own "scripts/$name/check.sh" >"$logs/$name.log" 2>&1; then echo "ok    $name: $(tail -1 "$logs/$name.log")"; else
+    if [ $name = pack ]; then some pack scripts/pack/check.sh; else some $name "scripts/$name/check.sh" --built; fi
+done
+for i in "${!names[@]}"; do
+    name="${names[$i]}"
+    if wait "${pids[$i]}"; then echo "ok    $name: $(last "$logs/$name.log")"; else
         failed=1; echo "FAIL  $name"; shows "$logs/$name.log"
     fi
 done
+grep -h '^kept ' "$logs"/*.log | sed 's/^/      /'
+[ $failed != 0 ] || [ -z "${KEPT:-}" ] || scripts/kept.py keep 2>&1 | sed 's/^/      /'
 echo "      exit $failed"
 exit $failed

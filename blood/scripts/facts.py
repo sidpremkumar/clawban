@@ -408,22 +408,32 @@ def left_out(step):
     return []
 
 
+def without(command, wanted, out):
+    """These test files, but in place of one that has a test of `out` its others by name, for `command` with more of them behind. It names what it leaves out. When it can't tell, that as a text."""
+    asks = []
+    for f in wanted:
+        if not any(f'test "{name.split(".", 1)[1]}"' in (ROOT / f).read_text() for name in out):
+            asks.append(f)
+            continue
+        listed = subprocess.run([*command, "--list", f], cwd=ROOT, capture_output=True, text=True).stdout
+        there = re.findall(r"^(\S.*) \(depth \d+, \w+\) \w+$", listed, re.M)
+        if not out & set(there):
+            return f"FAIL  {f}: which tests it has can't be told"
+        for name in sorted(out & set(there)):
+            print(f"left  {name}: not run on macOS 27", flush=True)
+        asks += [name for name in there if name not in out]
+    return asks
+
+
 def tests(kind, *names):
     """Becomes `blood test` for the tests of these packages, or all. What this macOS doesn't run isn't asked for, and is named."""
     have, out = packages(), {name for step, name in not_on_27() if step == "test" and is_27()}
     command = ["blood", "--db", f"build/db/{kind}", "test", *([] if kind == "test" else [f"--{kind}"])]
     if names or out:
         # By file: some packages have the name of something else, too.
-        wanted = [f for f in files() if f.endswith("_tests.blood") and (owner(f, have) in names if names else owner(f, have))]
-        for f in [f for f in wanted if any(f'test "{name.split(".", 1)[1]}"' in (ROOT / f).read_text() for name in out)]:
-            listed = subprocess.run([*command, "--list", f], cwd=ROOT, capture_output=True, text=True).stdout
-            there = re.findall(r"^(\S.*) \(depth \d+, \w+\) \w+$", listed, re.M)
-            if not out & set(there):
-                return [f"FAIL  {f}: which tests it has can't be told"]
-            for name in sorted(out & set(there)):
-                print(f"left  {name}: not run on macOS 27", flush=True)
-            at = wanted.index(f)
-            wanted[at:at + 1] = [name for name in there if name not in out]
+        wanted = without(command, [f for f in files() if f.endswith("_tests.blood") and (owner(f, have) in names if names else owner(f, have))], out)
+        if isinstance(wanted, str):
+            return [wanted]
         if not wanted:
             print("these packages have no tests of their own")
             return []

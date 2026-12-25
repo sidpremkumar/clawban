@@ -58,7 +58,7 @@ def value(text, known)
 end
 
 class World
-  attr_reader :calls, :envs, :log, :jobs, :left, :notes, :signs, :temp, :builds
+  attr_reader :kept, :calls, :envs, :log, :jobs, :left, :notes, :signs, :temp, :builds
   def initialize(switch: nil, files: ["rust/crates/a.rs"], message: "Change", newest: "Built from `BASE`", labelled: false, event: "push", ref: "refs/heads/main", fails: "", letters: nil, room: [NEEDS], flow: FLOW, from: "")
     # In /tmp, for the workflow takes no long path. The folder of a dry run has 13 letters more than this one of all runs.
     Dir.mktmpdir("flow", "/private/tmp") { |at| @temp = letters ? "#{at}/#{"x" * (letters - 14 - at.size)}" : "#{at}/temp"; run(File.realpath(at), switch, files, message, newest, labelled, event, ref, fails, room, flow, from) }
@@ -79,7 +79,7 @@ class World
     stand_in("#{@repo}/rust/scripts/signing-identity.sh", "certificate", "echo #{SHA1}")
     # Some folders of the real one can't be written, so they don't go by themselves.
     stand_in("#{@repo}/blood/pack/toolchain.sh", "toolchain", 'mkdir -p "$1/bin" "$1/shut" && touch "$1/shut/it" && printf "#!/bin/bash\n" >"$1/bin/blood" && chmod 755 "$1/bin/blood" && chmod 555 "$1/shut"')
-    stand_in("#{@repo}/blood/scripts/check.sh", "blood-check", "command -v blood >/dev/null || exit 9; #{BUILDS}")
+    stand_in("#{@repo}/blood/scripts/check.sh", "blood-check", "command -v blood >/dev/null || exit 9; echo \"KEPT=${KEPT:-}\" >>\"$CALLS.kept\"; #{BUILDS}")
     stand_in("#{@repo}/blood/pack/publish.sh", "blood-publish", 'echo "BLOOD=$BLOOD PACK_SIGN=${PACK_SIGN:-}" >>"$CALLS.sign"; [ ! -e blood/build/pack ] || echo "blood-publish found an old build"; ' + BUILDS)
     stand_in("#{@repo}/blood/pack/promote.sh", "blood-promote")
     stand_in("#{@repo}/blood/proofs/signtrial/trial.sh", "trial", "echo 'Authority=#{NAME}'; case \" $FAIL \" in *' no-answer '*) echo 'NO ANSWER'; exit 10 ;; *' no-words '*) ;; *) echo 'ANSWER: it loads without the entitlement' ;; esac")
@@ -87,7 +87,7 @@ class World
     stand_in("#{at}/bin/rustup", "rustup", '[ "$1 $2" != "toolchain list" ] || case " $FAIL " in *" no-rust "*) echo stable-aarch64 ;; *) echo 1.99.0-aarch64-apple-darwin ;; esac')
     FileUtils.mkdir_p("#{@repo}/blood/scripts/pack"); %w[space.sh clear.sh].each { |one| FileUtils.cp("#{ROOT}/blood/scripts/pack/#{one}", "#{@repo}/blood/scripts/pack/") }
     { "blood" => "/build/", "rust" => "target/" }.each { |one, what| File.write("#{@repo}/#{one}/.gitignore", "#{what}\n") }
-    FileUtils.cp("#{ROOT}/blood/scripts/facts.py", "#{@repo}/blood/scripts/"); File.write("#{@repo}/blood/workspace.blood", "Workspace { toolchain: \"1\" }\n")
+    %w[facts.py kept.py].each { |one| FileUtils.cp("#{ROOT}/blood/scripts/#{one}", "#{@repo}/blood/scripts/") }; File.write("#{@repo}/blood/workspace.blood", "Workspace { toolchain: \"1\" }\n")
     # What is free, first and once Blood was checked.
     stand_in("#{at}/bin/df", "df", "free='#{room[0]}'; ! grep -q ^blood-check \"$CALLS\" || free='#{room[-1]}'; printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/disk1 9 9 %s 9%% /\\n' \"$free\"")
     stand_in("#{at}/bin/cargo", "cargo")
@@ -124,6 +124,8 @@ class World
     @notes = File.readlines(calls, chomp: true)
     @envs = File.readlines("#{calls}.env", chomp: true).map { |one| one.split("|", -1) }
     @signs = File.read("#{calls}.sign").strip
+    # Where the check is told to keep databases, from the home folder on.
+    @kept = File.exist?("#{calls}.kept") ? File.readlines("#{calls}.kept", chomp: true).map { |one| one.sub("#{at}/home/", "~/") } : []
     @left = Dir.children(@temp)
     @builds = ["blood/build", "rust/target/ci-main/old", *ONCE].select { |one| File.exist?("#{@repo}/#{one}") }
   end
@@ -197,6 +199,7 @@ case_of("on: a change in blood/ gives Blood's", BLOOD, switch: "on\n", files: ["
   ok("  before the upload the engine's rule is looked at with the certificate and team of project.yml, in the folder of the run",
      w.calls[-2] == "signed #{SHA1} #{TEAM}" && w.notes.include?("certificate find #{NAME} #{TEAM}") && w.signs.start_with?("BLOOD=#{w.temp}/blood."), w.calls, w.signs)
   ok("  the check is the one for a release", w.calls[1] == "blood-check --release", w.calls)
+  ok("  and it is told of no kept databases", w.kept == ["KEPT="], w.kept)
   ok("  it sees no token, and its log says neither the certificate nor the team", one && one[7] == "" && one[8] == "0" && w.log.include?("signed for team (the team), by (the certificate)") && !w.log.include?(TEAM), one, w.log)
   ok("  what an earlier run packed is gone before", !w.log.include?("old build"), w.log)
 end
@@ -265,6 +268,7 @@ def pull(what, wants, files: ["blood/mac/main.blood"], room: [NEEDS_CI], **how, 
 end
 pull("both checks, and Blood's looks at what the PR changes", CHECKS, jobs: ["build-and-test"]) do |w|
   ok("  it gets the base", w.calls.last == "blood-check --base HEAD^1", w.calls)
+  ok("  and where databases are kept", w.kept == ["KEPT=~/Library/Caches/clawban-blood-kept"], w.kept)
   ok("  no step sees a token, and none calls gh", w.envs.all? { |one| one[7] == "" && one[8] == "0" } && w.notes.none? { |one| one.start_with?("gh ") }, w.envs)
 end
 [["rust/crates/a.rs", "README.md"], ["project.yml"]].each { |files| pull("only #{files.join(" and ")} changed: nothing of Blood's", %w[rust-check], files: files) { |w| ok("  and nobody looks at the disk", w.notes.grep(LOOKS).empty?, w.notes) } }
@@ -279,6 +283,8 @@ case_of("ci.yml by hand: both, and all of Blood's steps", CHECKS, flow: CI, even
 at_once do
   job = CI["jobs"]["build-and-test"]
   ok("ci.yml has one job, with the name that main requires", CI["jobs"].keys == ["build-and-test"] && !job.key?("name"), CI["jobs"].keys)
+  ok("  a label starts it too, so that a release is checked from nothing", (CI[true] || CI["on"])["pull_request"]["types"].sort == %w[labeled opened reopened synchronize], CI[true])
+  ok("  nothing else knows where databases are kept, a release least of all", Dir["#{ROOT}/.github/workflows/*.yml", "#{ROOT}/blood/pack/*", "#{ROOT}/scripts/**/*"].select { |one| File.file?(one) && File.binread(one).match?(/clawban-blood-kept|KEPT=/n) } == ["#{ROOT}/.github/workflows/ci.yml"])
   sum = job["steps"].sum { |one| one["timeout-minutes"].to_i }
   ok("  its limit is at least 10 minutes more than its steps' together", job["timeout-minutes"] >= sum + 10, "sum #{sum}, job #{job["timeout-minutes"]}")
   ok("  it has the base of the PR in its checkout", job["steps"][0]["with"]["fetch-depth"] == 2, job["steps"][0])
