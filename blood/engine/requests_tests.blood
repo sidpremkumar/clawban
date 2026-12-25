@@ -112,6 +112,33 @@ test "an answer goes out for the request it names, whatever is shown, and only C
     }
 }
 
+test "an agent or a coordinator whose chat says something else of waiting requests is looked at, and not again and again when that changes nothing" {
+    provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, OnThisMac } {
+        let o: Owner = opened("one")?
+        seat_somebody(mut o)
+        o.found = [crew.Found { thread: text_id("captain"), status: .Some(.Running) }]
+        o.boards.value.cards[1].value.agent = .Some(json.keep(data.Agent { runtime: .Some(.Rex), started_at: AT, status: .Waiting, thread_id: text_id("rex:1") }))
+        // Whether the first card's agent waits and with what, whose chat was read when, what waits there, and whether that is a reason to look.
+        let steps: Vec<(u32, Vec<str>, str, i64, Vec<str>, bool)> = [
+            (0, [], "t", 0, [], false), (0, [], "t", 1_000, ["a-1"], true), (0, [], "t", 2_000, ["a-1"], false), (0, [], "t", 60_999, ["a-1"], false), (0, [], "t", 61_000, ["a-1"], true)
+            (0, [], "t", 62_000, ["a-2"], true), (1, ["a-2"], "t", 63_000, ["a-2"], false), (1, ["a-2"], "t", 64_000, [], true), (1, ["a-2"], "t", 65_000, [], false)
+            (2, ["a-2", "a-3"], "t", 66_000, ["a-3"], true), (1, ["a-3"], "t", 67_000, ["a-3"], false), (0, [], "t", 68_000, [], false), (0, [], "t", 69_000, ["a-3"], true)
+            (0, [], "rex:1", 70_000, [], false), (0, [], "nobody", 71_000, ["a-1"], false)
+            (0, [], "captain", 72_000, [], false), (0, [], "captain", 73_000, ["b-1"], true), (0, [], "captain", 74_000, ["b-1"], false)
+        ]
+        for (waits, known, thread, ms, ids, is_reason) in steps {
+            o.boards.value.cards[0].value.agent = .Some(pausing("t", waits))
+            o.requests = Map.new()
+            if !known.is_empty() { o.requests.insert("t", [a_request(id, .Approval) for id in known]) }
+            let before: u64 = o.last()
+            let page: data.ChatPage = data.ChatPage { requests: [a_request(id, .Approval) for id in ids], thread: data.Thread { id: text_id(thread), runtime: .T3, status: .Running, title: "Beds" } }
+            o.compare_chat(page, base.Moment { ms: AT.ms + ms })
+            let looks: Vec<data.Event> = if is_reason { [.Changed(.LookAtThread(text_id(thread)))] } else { [] }
+            std.test.assert_eq(" at ", o.news(o.name, before, true).events == looks, true)
+        }
+    }
+}
+
 test "an agent that begins to wait and what it asks may come together" {
     provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, OnThisMac } {
         let o: Owner = opened("one")?

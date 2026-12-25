@@ -324,6 +324,38 @@ test "an answer to a coordinator is seen within seconds wherever it was given, a
     }
 }
 
+// Two boards, and whether both coordinators of the second one ask for something.
+priv fn on_two(asks: bool) -> Vec<data.Agent> {
+    let now: data.AgentStatus = if asks { .Waiting } else { .Idle }
+    [thread("cap", .Idle), thread("min", .Idle), data.Agent { pending_request_count: if asks { 1 } else { 0 }, ..thread("far", now) }, thread("beside", now)]
+}
+
+priv fn live_on_two(move boards: data.Workspace, move later: Vec<(i64, Step)>, shown: bool) -> Evening needs { std.sys.Clock } {
+    live(House { boards, shown, ends_s: 400, later }, outside.Known { agents: on_two(false) }, current())
+}
+
+test "a coordinator that is called is looked at once on whichever board it sits, and nobody else there is" {
+    let w: data.Workspace = at_rest()
+    let far: data.Board = data.Board { id: id_of<base.of.Board>(2), captain: knows("far", .Some(data.INSTRUCTIONS)), minion: knows("beside", .Some(data.INSTRUCTIONS)), ..w.boards[0].value.clone() }
+    w.boards.push(json.keep(far))
+    // What happens, whether the app is in front, and when it is told that the captain there asks. At 120 it is time for the board on show too.
+    let cases: Vec<(str, Vec<(i64, Step)>, bool, Vec<i64>)> = [
+        ("between", [(102, .Threads(on_two(true))), (102, .Calls("far"))], true, [102]), ("at the minute", [(120, .Threads(on_two(true))), (120, .Calls("far"))], true, [120])
+        ("behind", [(102, .Threads(on_two(true))), (102, .Calls("far"))], false, [102]), ("not called", [(102, .Threads(on_two(true)))], true, [])
+        ("while T3 Code can't be read", [(102, .Threads(on_two(true))), (102, .Away("agents.")), (102, .Calls("far")), (103, .Away(""))], true, [])
+    ]
+    for (what, later, shown, told) in cases {
+        let e: Evening = provide { std.sys.Clock.Test } { live_on_two(w.clone(), later.clone(), shown) }
+        let asks: Vec<i64> = [one.0 for one in e.house.saw if one.1.any({ f => f.thread.text == "far" && f.needs_user })]
+        std.test.assert_eq("told ", asks, told)
+        assert !(e.house.saw.any { one => one.1.any({ f => f.thread.text == "beside" }) })
+        if what == "not called" || told.is_empty() { continue }
+        // One look more than without the call, and it stays at that.
+        let quiet: Evening = provide { std.sys.Clock.Test } { live_on_two(w.clone(), [(102, .Threads(on_two(true)))], shown) }
+        assert e.count("agents.look") == quiet.count("agents.look") + 1 && e.count("agents.news") == quiet.count("agents.news")
+    }
+}
+
 test "a session is measured while the user sees its board, and only after news of it" {
     let later: Vec<(i64, Step)> = [
         (100, .Fills("cap", 150_000)), (200, .Writes("cap")), (290, .Fills("cap", 160_000)), (300, .Writes("min")), (400, .Shows(false)), (410, .Writes("cap")), (900, .Shows(true))

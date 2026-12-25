@@ -48,16 +48,9 @@ fn lines_of(patch: str) -> Vec<DiffLine> {
 /// each layout. Picking and copying go by the whole line.
 priv const LINE_MOST: u64 = 1_000
 
-/// Where the first `most` letters of a text end. None is cut in two, such as an emoji of several parts.
-priv fn end_of_first(text: str, most: u64) -> u64 {
-    let at: u64 = 0
-    for _ in 0..most { if at < text.len() { at = std.text.next_grapheme(text, at) } else { break } }
-    at
-}
-
 /// The first `most` letters, and how many more there are.
 fn beginning(text: str, most: u64) -> str {
-    let at = end_of_first(text, most)
+    let at = base.end_of_letters(text, most)
     if at >= text.len() { text.clone() } else { "${text[..at]}… and ${kit.counted(text[at..].char_count(), "more letter")}" }
 }
 
@@ -66,7 +59,7 @@ fn shown_line(all: Vec<DiffLine>, at: u64) -> DiffLine {
     let line: view DiffLine = all[at]
     let text = beginning(line.text, LINE_MOST)
     if text != line.text && other_of(all, at) is .Some(k) {
-        let end = end_of_first(line.text, LINE_MOST)
+        let end = base.end_of_letters(line.text, LINE_MOST)
         if all[k].text.starts_with(line.text[..end]) { text.push(". The change is further along") }
     }
     DiffLine { kind: line.kind, text }
