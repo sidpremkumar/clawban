@@ -318,6 +318,23 @@ test "a window that closes and opens again has the draft in its box, and a messa
     }
 }
 
+test "a chat's pictures are let go when no chat follows it: with another board, the Bridge, another tab or a closed panel" {
+    for way in 0..4u64 {
+        let r = rig()
+        r.page(boards(2))
+        r.board(1)
+        r.chat(1, [data.ChatItem { pictures: [data.ChatPicture { name: "Pier", path: "/tmp/pier.png" }], ..entry("a", .User, "The pier is ready.") }])
+        assert shell.App.asks(mut r.a).any({ ask => ask is .Picture { id: 1, .. } })
+        match way {
+            0 => r.hear(.Side { what: .Go(.Board(number(2))) })
+            1 => r.hear(.Side { what: .Go(.Bridge) })
+            2 => r.hear(.Panel { what: .Tab { tab: .Inbox, focus: .None } })
+            _ => r.hear(.Captain)
+        }
+        std.test.assert_eq("way $way: let go", shell.App.asks(mut r.a).any({ ask => ask is .DropPicture { id: 1, .. } }), true)
+    }
+}
+
 test "a page that an agent names has a button in the chat only at a web address" {
     for url in ["https://example.com/in", "file:///etc/hosts", "javascript:alert(1)", "clawban://card/1", "x-apple.systempreferences:", "https:///in", "https://example.com/a b", "/Applications", ""] {
         let r = rig()
