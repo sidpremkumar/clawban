@@ -1,7 +1,7 @@
 # Clawban in Blood: notes for agents
 
-The app's third port: Rust and Rune (`rust/`) to Blood, for lower memory and CPU. Port what the app does, not Rust's files
-line by line. The trials under `spikes/` answer "can Blood do X"; read their README before you solve something again.
+The Mac app, in Blood, with small Apple-native code beside it. It was written anew from an app in Rust and Rune, for lower memory and CPU.
+That one is in git's history, and so is what some of the trials compared with. The trials under `spikes/` answer "can Blood do X"; read their README before you solve something again.
 
 ## Commands
 
@@ -9,10 +9,9 @@ line by line. The trials under `spikes/` answer "can Blood do X"; read their REA
 blood/scripts/check.sh                                       # what every change has to pass, as far as it needs it; names what it left out
 blood/scripts/check.sh --all                                 # with all of them
 blood/scripts/check.sh --release                             # what the release job runs: the facts, check, lint, build, pack and takeover. The rest is run by hand before
-blood/scripts/store/check.sh                                 # after a change to store, files, json or data's records: boards as the Rust app left them, and 40 kills. With cargo and `rust/` also the Rust store beside it
+blood/scripts/store/check.sh                                 # after a change to store, files, json or data's records: boards as the older app left them, and 40 kills
 blood/scripts/engine/check.sh                                # check.sh runs it after a change to what the engine is built from: kills the engine 100 times while it saves, and all of the next line, a minute
-blood/scripts/engine/trial/check.py                          # after a change to how the engine's program begins or ends: the same order with nothing outside, 10 seconds
-blood/scripts/engine/trial/back.py                           # after a change to what a first start does or to a file the older Clawban reads: the way back, killed before each change. Needs cargo
+blood/scripts/engine/trial/check.py                          # after a change to how the engine's program begins or ends: the same order with nothing outside, and a first start on an older folder killed before each change. A minute
 blood/scripts/mcp/check.sh                                   # check.sh runs it after a change to that or to mcp: engine, server and bridge as programs, 10 seconds
 blood/scripts/pack/check.sh                                  # after a change to pack: apps that are wrong in one way each, 20 seconds
 blood/scripts/takeover/check.sh                              # after a change to takeover: every way that a change of apps ends, and 60 kills in the middle of one, a minute
@@ -218,10 +217,9 @@ PR text says that they agreed. `check.sh` prints it every time. It is no room fo
 ## Tests
 
 - `foo_tests.blood` beside `foo.blood`. Use a table where cases are alike.
-- Say in `docs/test-map/<area>.md` which Blood test covers each Rust test; its README has the form, `check.sh` checks it.
+- `docs/test-map/<area>.md` says which Blood test covers what each test of the older app checked. Who renames or removes one of ours changes its row; `check.sh` checks it.
 - A PR that brings a feature changes its line in `docs/features.md`. One without a line there gets it first.
   `not covered: why` means never, `later: step 6: why` means then.
-- Whoever writes a row of the test map opens the Rust test and names what its Blood test asserts; the review samples ten.
 - **A step isn't done while a row waits for it:** `blood/scripts/facts.py map 6` lists those rows and fails.
 - A case whose app opens again by itself has parts named `again` or `updated`, and runs only when nobody is at the Mac: see the
   top of `play.sh`.
@@ -259,14 +257,12 @@ answer is exit 0, or exit 1 with the reason:
 | `blood/scripts/facts.py busy check` | Blood's `check.sh` (asks it itself) | a measurement |
 | `blood/scripts/facts.py busy` | a simulator, a release build | a measurement |
 | `blood/scripts/facts.py busy play` | a window that a script plays in (`play.sh` asks it itself) | a measurement, a run of the tests with `--asan` or `--ubsan` |
-| `blood/scripts/facts.py busy timed` | the second run of a `(timed)` test (`check.sh` asks it itself) | a measurement, the Rust check |
-| `blood/scripts/facts.py busy measurement` | a measurement | another one, the Rust check, a Blood check, a run with `--asan` or `--ubsan` |
+| `blood/scripts/facts.py busy measurement` | a measurement | another one, a Blood check, a run with `--asan` or `--ubsan` |
 
-- **`check.sh` may run beside a Rust check, one Blood check at a time.** The next one waits up to 50 minutes and says for
+- **One Blood check at a time.** The next one waits up to 50 minutes and says for
   whom. The lock is outside the worktrees and ends with the process that has it, also after a crash. It runs under `nice`.
 - **Nothing is skipped or shortened for that, and no test gets a looser time limit.** Put `(timed)` in the name of a test that
-  depends on speed: if only such tests fail beside a Rust check, `check.sh` runs them again alone and shows both results. The
-  one alone counts.
+  depends on speed, so that whoever sees it fail on a busy Mac runs it again alone before they look for a mistake.
 
 ## Limits of Blood 0.0.19 that cost the trials time
 

@@ -1,15 +1,14 @@
-# Measuring Blood and Rust alike
+# Measuring the app
 
 ```sh
-blood/scripts/measure/prepare-rust.sh OUT                      # the two Rust apps, in OUT
 blood/scripts/measure/prepare-blood.sh OUT                     # the Blood app of the two screens, in OUT
-blood/scripts/measure/measure.sh --app "OUT/Rust whole.app"    # every scene, five rounds, then the table; --help has the rest
+blood/scripts/measure/measure.sh --app "OUT/An.app"             # every scene, five rounds, then the table; --help has the rest
 ```
 
 **A Blood app needs** an id that begins with `dev.clawban.blood`, and an ad hoc signature without the hardened runtime, because
 `probe.m` is loaded into it. An app of the two screens reads `$MEASURE_SCENE` (`board`, `chat`, `spinner` or `both`) and, from the folder
-`$MEASURE_DATA`, `board.json` and `chat.json`. Its columns, cards and chat stand where `rust-two-screens` has them, or the pointer's
-places in `measure.sh` miss them. One whose `MeasuredStandIns` names the board can't drag, so its `drag` runs
+`$MEASURE_DATA`, `board.json` and `chat.json`. Its columns, cards and chat stand where the pointer's places in `measure.sh` are,
+or these miss them. One whose `MeasuredStandIns` names the board can't drag, so its `drag` runs
 fail. Look at the pictures it leaves in `--out`.
 
 ## When a run is disturbed
@@ -21,11 +20,11 @@ The limits are the same for every run and app. Fixed on 2026-12-22, before the f
 
 Such a run is left out of the table, stays in `results.tsv` with the reason, and is repeated at the end, once. The table gives the
 rest of the Mac's load for each round that counts. That load, and so the 200%, includes the window server's work for the measured
-app itself: a scene that is always disturbed by "a busy Mac" while the Mac is quiet says something about the app. Nothing starts while a build, the Rust check, another measurement or any process
-over 100% of a core runs (20% for `replayd`, `shot` and `eyes`), nor the whole app while the update lab runs or 47822 is taken.
+app itself: a scene that is always disturbed by "a busy Mac" while the Mac is quiet says something about the app. Nothing starts while a build, another measurement or any process
+over 100% of a core runs (20% for `replayd`, `shot` and `eyes`), nor the whole app while 47822 is taken.
 
 **With `--memory`** only memory and frames at rest are measured (idle, hidden, long chat), so that a busy Mac doesn't matter. Fixed on
-2026-12-22, before the first of these runs. The limits on compilers and load above don't count here. It still doesn't start beside a Rust or
+2026-12-22, before the first of these runs. The limits on compilers and load above don't count here. It still doesn't start beside a
 Blood check, which can make the Mac swap. A run is spoiled instead by any of these,
 from the first second to the last:
 - the Mac's memory pressure isn't normal, its swap grows or shrinks, or a page is swapped in or out;

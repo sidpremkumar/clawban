@@ -4,13 +4,12 @@
 > [their own section](#changed-after-the-approval-by-the-captain).
 
 Rewrite Clawban in [Blood](https://github.com/anomalyco/blood) 0.0.20, as released, with small Apple-native code beside it, until it
-can replace the Rust app. This file is the build's record. It changes only by PR, and the mission canvas shows the same steps.
+can replace the Rust app, which it since has. This file is the build's record. It changes only by PR, and the mission canvas shows the same steps.
 What is still to be built, by whom, is in [docs/features.md](docs/features.md).
 What the seven trials found is in [docs/go-no-go.md](docs/go-no-go.md); fixes to the Rust app that must be carried over are in
 [docs/carry-over.md](docs/carry-over.md).
 
-A step closes only when the captain has rerun its checks and said so. Work that doesn't depend on it goes on meanwhile. Rust stays the
-shipped app until the end.
+A step closes only when the captain has rerun its checks and said so. Work that doesn't depend on it goes on meanwhile.
 
 - [What to know first](#what-to-know-first)
 - [Size: a budget](#size-a-budget)
@@ -59,18 +58,18 @@ The last two columns are filled in as each step closes.
 
 | Step | Product code | Tests | Product code, counted | Tests, counted |
 | --- | ---: | ---: | --- | --- |
-| [1 Measuring](#1-measuring) | 0 | 1,472 | | |
-| [2 Window](#2-window) | 15,449 | 13,922 | | |
+| [1 Measuring](#1-measuring) | 0 | 1,471 | | |
+| [2 Window](#2-window) | 15,449 | 13,833 | | |
 | [3 Board and chat](#3-board-and-chat) | 7,852 | 6,401 | | |
 | [4 Early proofs](#4-early-proofs) | 0 | 0 | 2,447 | 1,093 |
-| [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 7,776 | 5,343 | | |
-| [6 Data, rules and engine](#6-data-rules-and-engine) | 28,716 | 32,500 | | |
+| [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 7,776 | 5,292 | | |
+| [6 Data, rules and engine](#6-data-rules-and-engine) | 28,716 | 32,562 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,178 | 5,149 | | |
 | [8 Other Mac screens](#8-other-mac-screens) | 30,955 | 25,523 | | |
 | [9 iPhone](#9-iphone) | 4,722 | 2,706 | | |
-| [10 Updates and signing](#10-updates-and-signing) | 2,004 | 2,276 | | |
+| [10 Updates and signing](#10-updates-and-signing) | 2,003 | 2,266 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 0 | 0 | | |
-| **Total** | **103,652** | **95,292** | | |
+| **Total** | **103,651** | **95,203** | | |
 
 Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
 and 40,000 stands. Another 250 came from step 8's tests: 125 for measuring only when nobody is at the Mac, and 125 for memory
@@ -83,7 +82,7 @@ the working limit, which the captain allowed, until one clean-up round over all 
 exceeded now by the mends of the sweeps, which the captain accepted up to the number in `scripts/budget.txt`, never above 103,600. It is
 a loan until the clean-up round, after which it is below 101,000 again. Then
 the saving is measured, and the final number is settled with it, below 101,000. That round takes out what is written twice, and no feature,
-test or check is cut for it. The rows add up to 103,652. Below that, lines may move between steps when the pull request names it.
+test or check is cut for it. The rows add up to 103,651. Below that, lines may move between steps when the pull request names it.
 Step 4 is three proofs, and step 12 removes them, so its row is 0. Until then
 `blood/scripts/budget.txt` allows them the lines they have.
 
@@ -113,8 +112,8 @@ engine's side of the settings, `engine/settings.blood` and `engine/checking.bloo
 - Tests are `*_tests.blood`, `*Tests.swift` and `blood/scripts/`. In `blood/proofs/`, a script that only starts, checks or pictures a proof
   counts as a test too: `scripts/`, `tests/`, `proof.*`, `drive.*` and `check-*`. Code that is part of a proof's app, or that the real app will
   take over, is product.
-- `blood/scripts/store/check.sh` has its boards in `samples/`. Only its Rust program uses the crates in `rust/`, so step 12 removes that part with `rust/`; until then the check names what it can't run. The same goes for
-  `blood/scripts/engine/trial/back.py`, which reads made-up boards with the older store.
+- `blood/scripts/store/check.sh` has its boards in `samples/`, as the older app's own store wrote them. What ran that store beside ours, there and in the check of the way
+  back, went with `rust/`.
 - Step 12 removes `blood/proofs/`, so `blood/scripts/facts.py lines` also prints the total without it. Beside the lines of product it prints
   their characters. Those have no limit: they show whether code got shorter or only denser.
 - A step that goes over its share goes to the captain with the reason before it continues. If they accept it, its budget and the total stay as
@@ -150,7 +149,7 @@ Each step is a group of cards with their own files. Later cards can't be known i
 needs no new approval while the goal and the limits stay the same.
 
 Steps 6 to 10 run side by side once step 5 is in, each against the fixed interfaces. As many agents run at once as have files of their
-own and the Mac can carry. Builds stop only for measurements and while a Rust check runs.
+own and the Mac can carry. Builds stop only for measurements.
 
 For every step, "done" also means its Blood tests pass plain and with Blood's sanitizers, its line count is in the
 [budget table](#size-a-budget), and the captain has rerun the proof.
@@ -168,7 +167,7 @@ This file, the [trial report](docs/go-no-go.md), the measuring script, the Rust 
 
 ### 2 Window
 
-*Budget: 15,449 lines, 13,922 of tests.*
+*Budget: 15,449 lines, 13,833 of tests.*
 
 Only the foundations it needs (ids, time, theme, checks and test harness), our own loop, menus and right click, the native composer, the
 web view, scroll bars and bounce, focus and VoiceOver, and displays that aren't 2x. One card owns start time, start and drag peaks, and
@@ -215,7 +214,7 @@ the user's.
 
 ### 5 Interfaces and shared layers
 
-*Budget: 7,776 lines, 5,343 of tests.*
+*Budget: 7,776 lines, 5,292 of tests.*
 
 The interfaces between steps 6 to 10, fixed first by PR, and the shared layers: storage, HTTP, JSON, secrets.
 
@@ -225,7 +224,7 @@ The interfaces between steps 6 to 10, fixed first by PR, and the shared layers: 
 
 ### 6 Data, rules and engine
 
-*Budget: 28,716 lines, 32,500 of tests.*
+*Budget: 28,716 lines, 32,562 of tests.*
 
 Records, the domain with its missions, monitor, notify, sync, T3, Rex, Linear, GitHub, Grafana, worktrees. When it joins, the app is
 measured again, against the whole Rust app.
@@ -264,7 +263,7 @@ The iPhone app, compared with the Rust one; on a real iPhone if the user can len
 
 ### 10 Updates and signing
 
-*Budget: 2,004 lines, 2,276 of tests.*
+*Budget: 2,003 lines, 2,266 of tests.*
 
 Bundling, signing and Sparkle updates, with the Rust app updating to Blood and back in a lab; the TestFlight build script.
 
@@ -418,9 +417,9 @@ cases. Coverage must not drop.
 
 ## Fixes to the Rust app meanwhile
 
-The Rust app keeps getting fixes on `main`. When a step starts, a PR brings `main` into `feat/blood-port`, and the captain merges it like
-the others. [docs/carry-over.md](docs/carry-over.md) lists each `main` commit that touches `rust/` since the last one, with the Blood
-change that carries it over or the reason it isn't needed. Step 12 can't end with an open row.
+The Rust app kept getting fixes on `main` until it was removed. When a step started, a PR brought `main` into `feat/blood-port`, and the captain merged it like
+the others. [docs/carry-over.md](docs/carry-over.md) lists each `main` commit that touched `rust/`, with the Blood
+change that carries it over or the reason it wasn't needed. Step 12 can't end with an open row.
 
 ## What needs the user
 
@@ -440,12 +439,11 @@ on; the captain checks and merges into `feat/blood-port`.
 - Blood stays 0.0.20, unpatched. `PublicWaits.c` is tied to that version, and the build fails if Blood's wait operations change.
 - No Blood crypto or TLS protects the user.
 - One plain PR a card into `feat/blood-port`: no stacks, no labels.
-- No builds while a Rust check or a measurement runs, and at least 10 GB of disk stay free.
+- No builds while a measurement runs, and at least 10 GB of disk stay free.
 - Never port 47821, the real data folder or preferences, or a bundle with the installed app's id.
 - Only made-up data in the repo.
 
-Out of scope: merging into `main`, releasing, uploading, and removing `rust/`. Removal is a later PR of its own, once the Blood app has
-been out for a while.
+Out of scope: merging into `main`, releasing and uploading. `rust/` was removed in a PR of its own; where this plan speaks of it, it is in git's history.
 
 ## Done when
 

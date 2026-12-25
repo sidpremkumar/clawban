@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """What check.sh can tell without Blood: whether the Mac is needed for something else, who depends on whom, how many lines
-each step has, and which Rust tests are covered. facts.py busy [check | timed | play | measurement] | deps | lines | map [STEP] | lint
+each step has, and whether the tests that the map names are there. facts.py busy [check | play | measurement] | deps | lines | map [STEP] | lint
 facts.py alone COMMAND.. runs COMMAND when no other Blood check runs. facts.py chosen [--all | --release | --base REF] is what check.sh runs,
 and facts.py concerns --base REF says whether any of it is needed. facts.py tests test | asan | ubsan [PACKAGE..] runs the tests of those
 packages, or all. facts.py left_out STEP: what of a step this macOS doesn't run.
@@ -24,8 +24,7 @@ KEEPS_OUT = {
     # A window that has to answer in time. Next to a sanitizer run it doesn't.
     "play": ("a measurement", "a sanitizer run"),
     "check": ("a measurement",),
-    "timed": ("a measurement", "the Rust check"),
-    "measurement": ("a measurement", "the Rust check", "a Blood check", "a sanitizer run"),
+    "measurement": ("a measurement", "a Blood check", "a sanitizer run"),
 }
 # The steps of check.sh that only some changes need: the folders and files each one is about. Bar, drain, frame, drop and box build
 # parts of `shell`.
@@ -89,9 +88,9 @@ def running(listed, me, folder_of):
             # A try measures nothing that counts, so nothing has to wait for it.
             found |= set() if " --try" in command else {"a measurement"}
         elif path.name == "check.sh":
-            # Both have the same name, so a path that doesn't tell needs the folder the script works in.
+            # Others have that name too, so a path that doesn't tell needs the folder the script works in.
             folder = path.parts[-3] if len(path.parts) > 2 else folder_of(pid)
-            found |= {{"rust": "the Rust check", "blood": "a Blood check"}.get(folder)} - {None}
+            found |= {"a Blood check"} if folder == "blood" else set()
     return found
 
 
@@ -496,24 +495,11 @@ def lines():
     return bad
 
 
-def rust_tests(text):
-    """The names of the tests in a Rust file, also those a macro of that file makes, such as `goldens!` or `webkit_tests!`."""
-    names = re.findall(r"#\[test\]\s*(?:#\[[^\n]*\]\s*|//[^\n]*\n\s*)*fn (\w+)", text)
-    for macro, body in re.findall(r"^macro_rules! (\w+) \{\n(.*?)^\}", text, re.M | re.S):
-        if "#[test]" in body:
-            for made in re.findall(rf"^{macro}! \{{\n(.*?)^\}}", text, re.M | re.S):
-                names += re.findall(r"^    (?:fn )?(\w+)(?:\(\)| =>|:) ", made, re.M)
-    return set(names)
-
-
 def test_map(closing=None):
     """Reads the tables of docs/test-map/*.md, whose README has their form. With a step, also lists what still waits for it.
-    With --notes, as in CI, a change in rust/ that the tables don't know yet is only named.
 
-    The tests on the left are looked up only while the Rust app is beside us. Ours have to be there either way."""
-    rust, bad, rows, waived, later = ROOT.parent / "rust", [], 0, 0, 0
-    notes = closing == "--notes"
-    closing, behind = None if notes else closing, [] if notes else bad
+    The left side is a record of what the older app checked. Ours, on the right, have to be there."""
+    bad, rows, waived, later = [], 0, 0, 0
     # A line for two steps has both, as in 11+12.
     steps = set(re.findall(r"\d+", " ".join(re.findall(r"(?m)^[\d+]+", (ROOT / "scripts/budget.txt").read_text()))))
     if closing and closing not in steps:
@@ -521,14 +507,12 @@ def test_map(closing=None):
     for page in sorted((ROOT / "docs/test-map").glob("*.md")):
         if page.name == "README.md":
             continue
-        listed = {}
         for left, right in re.findall(r"^\| (`.*?) \| (.*) \|$", page.read_text(), re.M):
             rows += 1
             names = re.findall(r"`([^`]+)`", left)
             if len(names) != 2:
                 bad.append(f"{page.name}: {left}: wanted `file` `test`")
                 continue
-            listed.setdefault(names[0], set()).add(names[1])
             if re.match(r"not covered: \S", right):
                 waived += 1
                 continue
@@ -547,14 +531,7 @@ def test_map(closing=None):
                 there = (ROOT / file).read_text() if (ROOT / file).is_file() else ""
                 bad += [f"{page.name}: no test {t} in {file}" for t in re.findall('"[^"]+"', tests) if f"test {t}" not in there]
             bad += [f"{page.name}: no case {c}" for c in cases if not (ROOT / c).is_file()]
-        for file, have in listed.items() if rust.is_dir() else ():
-            found = [f for f in (rust / part / file for part in ("crates", "apps", "bins")) if f.is_file()]
-            tests = rust_tests(found[0].read_text()) if found else set()
-            behind += [f"{page.name}: {file} has no test {t}" for t in sorted(have - tests)]
-            behind += [f"{page.name}: {file} {t} has no row" for t in sorted(tests - have)]
-    for one in behind if notes else []:
-        print(f"note {one}")
-    print(f"{rows} Rust tests mapped, {later} of them for a later step, {waived} never covered" + ("" if rust.is_dir() else "; without rust/ beside us nobody looks whether it has them"))
+    print(f"{rows} tests of the older app mapped, {later} of them for a later step, {waived} never covered")
     return bad
 
 
