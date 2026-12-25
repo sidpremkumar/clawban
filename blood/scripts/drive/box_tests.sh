@@ -18,5 +18,5 @@ wait $slots
 wait $opening
 wait $secret
 failed=0; export LEFT_OUT; LEFT_OUT="$(scripts/facts.py left_out box)"
-for one in picture slot opening secret box ahead copy; do "build/drive/${one}_tests" || failed=1; done
+for one in picture slot opening secret box ahead copy; do echo "$one:"; "build/drive/${one}_tests" || failed=1; done
 exit $failed

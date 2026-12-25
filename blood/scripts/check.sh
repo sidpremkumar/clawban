@@ -81,7 +81,8 @@ for i in "${!names[@]}"; do
     else
         if only_timed "$logs/$name.log"; then again+=("$name"); else failed=1; fi
         echo "FAIL  $name${beside:+, beside the Rust check}"
-        shows "$logs/$name.log"
+        # What its programs say on their way stands before their results, and nothing else can tell why one ended there.
+        if [ "$name" = box ]; then sed 's/^/        /' "$logs/$name.log"; else shows "$logs/$name.log"; fi
     fi
 done
 
