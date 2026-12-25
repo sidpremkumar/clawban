@@ -208,6 +208,38 @@ test "a canvas goes only after the user said so" {
     assert r.outs() == ""
 }
 
+/// How much of it is seen after two more frames: 1 for all of it, -1 when it isn't there.
+priv fn Rig.seen(mut r: Rig, mut shell: ui.Window, mut now: u64, id: ui.Id) -> f32 {
+    r.w.invalidate()
+    for _ in 0..2 {
+        now += 16_666_667
+        r.w.input_with(mut r.a, .Tick { now_ns: now }, draw_shown, hear)
+        let _ = r.w.step_with(r.a, mut shell, ui.OutlineText {}, draw_shown)
+    }
+    if r.w.slab.shown.find(id) is .Some(i) { r.w.slab.shown.alpha[i] } else { -1.0 }
+}
+
+test "what goes from the sheet for a link is gone at once, and the question before a canvas goes fades out" {
+    let (r, shell, over) = (rig(), ui.Window.headless(.Light), ui.key("window").child("over"))
+    let now: u64 = 1_000_000_000
+    let wrong = kit.panel_id(over.child("question")).child("body").child("form").child("wrong")
+    r.tell(.Link { address: "", title: "" })
+    r.input(.Commit { text: "https://example.com/board" })
+    // Nothing takes the focus here while it fades in, so that begins only now.
+    r.w.prefer(.Full)
+    for _ in 0..30 { let _ = r.seen(mut shell, mut now, wrong) }
+    assert r.seen(mut shell, mut now, wrong) == 1.0
+    r.input(.Key { key: .Char { ch: 97 }, mods: ui.Mods { cmd: true } })
+    r.input(.Commit { text: "https://studio.vitalize.build/c/roadmap-1" })
+    assert r.a.s.asking is .Some(_) && r.seen(mut shell, mut now, wrong) == -1.0
+    r.tell(.Cancel)
+    assert r.seen(mut shell, mut now, over) == -1.0
+    r.tell(.Delete(cv("status")))
+    for _ in 0..30 { let _ = r.seen(mut shell, mut now, over) }
+    r.tell(.Cancel)
+    assert r.seen(mut shell, mut now, over) > 0.05
+}
+
 test "a page elsewhere is linked, renamed and unlinked" {
     let r = rig()
     let wrong: str = "That isn't a Studio canvas link or id."
