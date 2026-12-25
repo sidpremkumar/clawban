@@ -67,9 +67,6 @@ pub struct Server {
     /// It has asked for news, and what is wished of it until then, by number.
     priv listens: bool = false, priv early: Vec<(u64, data.Wish)> = []
     priv has_quit: bool
-    /// Whether nothing brings the older app back by itself any more, as it was when this engine began. If not, its unsent messages are its
-    /// own until `Wish.Settled` comes: see `rusts.blood`.
-    pub is_settled: bool = false
     /// When an agent last had the app come to the front.
     led: Option<u64> = .None
     /// How many wishes the app was sent, and what it said to them since `hear` looked last.
@@ -97,7 +94,7 @@ fn Server.now(mut s: Server) -> base.Moment needs { std.sys.Clock, Zone, Bearers
 /// Goes on until the app quits, or is gone too long. All that was answered is on the disk then.
 pub fn Server.serve(mut s: Server, mut hub: Hub, listener: std.os.Fd, desk: Desk) needs { Serves } fails { std.sys.IoError } {
     Outside.after(s.owner.say_left(s.now()))
-    if s.is_settled { s.owner.take_rusts(s.now()) }
+    s.owner.take_rusts(s.now())
     let waits: Vec<Waiting> = []
     let came: Result<(), std.sys.IoError> = try {
         while !s.is_over() {

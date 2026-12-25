@@ -8,14 +8,12 @@ That one is in git's history, and so is what some of the trials compared with. T
 ```sh
 blood/scripts/check.sh                                       # what every change has to pass, as far as it needs it; names what it left out
 blood/scripts/check.sh --all                                 # with all of them
-blood/scripts/check.sh --release                             # what the release job runs: the facts, check, lint, build, pack and takeover. The rest is run by hand before
+blood/scripts/check.sh --release                             # what the release job runs: the facts, check, lint, build and pack. The rest is run by hand before
 blood/scripts/store/check.sh                                 # after a change to store, files, json or data's records: boards as the older app left them, and 40 kills
 blood/scripts/engine/check.sh                                # check.sh runs it after a change to what the engine is built from: kills the engine 100 times while it saves, and all of the next line, a minute
 blood/scripts/engine/trial/check.py                          # after a change to how the engine's program begins or ends: the same order with nothing outside, and a first start on an older folder killed before each change. A minute
 blood/scripts/mcp/check.sh                                   # check.sh runs it after a change to that or to mcp: engine, server and bridge as programs, 10 seconds
 blood/scripts/pack/check.sh                                  # after a change to pack: apps that are wrong in one way each, 20 seconds
-blood/scripts/takeover/check.sh                              # after a change to takeover: every way that a change of apps ends, and 60 kills in the middle of one, a minute
-blood/scripts/takeover/window.sh --hands-off                # only with the user's yes, as it opens real windows: how long the app takes until it is up after a takeover
 blood/pack/pack.sh build/pack/Clawban.app                    # packs the last commit as an app of its own id, without a certificate, and looks it over
 blood/scripts/drive/play.sh PACKAGE CASE OUT                 # plays scripts/drive/cases/PACKAGE/CASE.txt into the app
 blood/scripts/drive/play.sh mac window /tmp/blood-window     # the app's window without an engine
@@ -55,7 +53,7 @@ blood build ios.host --emit staticlib --target ios-sim-arm64 -o build/libphone.a
 | `files` | nothing | no | Small private files, each replaced whole or not at all: `files.Folder` |
 | `kit` | `base`, `hands`, `parts`, `ui`, `ui.tokens` | no | The parts screens are made of, and `kit/theme`. `hands` and `parts` only for its tests |
 | `shell` | `base`, `files`, `kit`, `ui`, `ui.app`, `ui.authority`, `ui.doc`, `ui.tokens` | yes | The main loop and all Objective-C (card 2b makes it) |
-| `mac` | `base`, `board`, `chat`, `data`, `engine`, `files`, `hands`, `json`, `keys`, `kit`, `outside`, `recover`, `samples`, `screens.board`, `screens.board_settings`, `screens.bridge`, `screens.canvases`, `screens.captain`, `screens.card`, `screens.imports`, `screens.inbox`, `screens.missions`, `screens.page`, `screens.pick`, `screens.review`, `screens.search`, `screens.session`, `screens.settings`, `screens.talk`, `screens.theme`, `screens.tour`, `screens.yard`, `shell`, `sidebar`, `store`, `takeover`, `ui`, `ui.app`, `ui.tokens`, `update` | no | The Mac app's entry. `hands` and `samples` only for its tests |
+| `mac` | `base`, `board`, `chat`, `data`, `engine`, `files`, `hands`, `json`, `keys`, `kit`, `outside`, `recover`, `samples`, `screens.board`, `screens.board_settings`, `screens.bridge`, `screens.canvases`, `screens.captain`, `screens.card`, `screens.imports`, `screens.inbox`, `screens.missions`, `screens.page`, `screens.pick`, `screens.review`, `screens.search`, `screens.session`, `screens.settings`, `screens.talk`, `screens.theme`, `screens.tour`, `screens.yard`, `shell`, `sidebar`, `store`, `ui`, `ui.app`, `ui.tokens`, `update` | no | The Mac app's entry. `hands` and `samples` only for its tests |
 | `recover` | `base`, `files`, `store` | yes | The Mac app after a fault: the guard, the report, what was typed |
 | `board` | `hands`, `kit`, `shell`, `ui` | no | The board screen: plain values in, plain messages out. `hands` only for its tests |
 | `chat` | `base`, `kit`, `samples`, `ui` | no | The chat screen: a conversation as plain values, its rows, selecting over messages, and the box. `take_skills` gives the open one what a `/` lists. `samples` only for its tests |
@@ -81,7 +79,7 @@ blood build ios.host --emit staticlib --target ios-sim-arm64 -o build/libphone.a
 | `mcp.bridge` | `data`, `files`, `json`, `outside`, `store` | yes | `clawban-mcp`, a program of its own in `mcp/bridge`: agents' command lines start it, and it passes their calls on to the MCP server |
 | `mcp.server` | `base`, `data`, `engine`, `files`, `mcp`, `mcp.tools`, `outside`, `store` | yes | `clawban-mcp-server`, `mcp` as a program of its own in `mcp/server`: the engine starts it beside itself and keeps it running |
 | `engine` | `base`, `crew`, `data`, `files`, `json`, `keys`, `linear`, `missions`, `monitor`, `outside`, `rex`, `rules`, `skills`, `store`, `tables`, `themes` | yes | The one owner of the boards: commands in turn, saves, events, and `engine.sock`. `linear`, `missions`, `monitor` and `rules` only for its tests |
-| `engine.main` | `base`, `crew`, `data`, `engine`, `files`, `github`, `json`, `keys`, `linear`, `mcp`, `missions`, `monitor`, `outside`, `rex`, `rules`, `store`, `t3`, `takeover`, `themes`, `web`, `work` | yes | `clawban-engine`, the program in the bundle. `main.blood` puts the live parts together; `order.blood` has how it begins, runs and ends, also for the trial program in `scripts/engine/trial`. A development build still reads `$HOME/.t3` and the like, so it refuses the user's own `HOME` and is only started with a throwaway one |
+| `engine.main` | `base`, `crew`, `data`, `engine`, `files`, `github`, `json`, `keys`, `linear`, `mcp`, `missions`, `monitor`, `outside`, `rex`, `rules`, `store`, `t3`, `themes`, `web`, `work` | yes | `clawban-engine`, the program in the bundle. `main.blood` puts the live parts together; `order.blood` has how it begins, runs and ends, also for the trial program in `scripts/engine/trial`. A development build still reads `$HOME/.t3` and the like, so it refuses the user's own `HOME` and is only started with a throwaway one |
 | `linear` | `base`, `data`, `json`, `outside`, `rules` | no | Linear: the plan of a sync, `linear.Sync`, which fills in `data.SyncRules`, and `linear.Live`, which fills in `outside.Linear`. `rules` only for its tests |
 | `update` | nothing | yes | Updates by Sparkle, with our own look at each before it goes in, and the rules of when one does |
 | `web` | `outside` | yes | `outside.Web` and `outside.Sockets` through Apple's networking |
@@ -110,8 +108,6 @@ blood build ios.host --emit staticlib --target ios-sim-arm64 -o build/libphone.a
 | `store` | `base`, `data`, `files`, `json`, `outside` | no | The data folder: which one, who has it, `workspace.json` and the settings, read with every doubt refused |
 | `engine.rounds` | `base`, `data`, `engine`, `json`, `store` | yes | Test only: an app that kills its engine again and again, for `scripts/engine/check.sh`, and one that says single things to it, for the check of `engine.trial` |
 | `engine.trial` | `base`, `data`, `engine`, `engine.main`, `files`, `json`, `keys`, `linear`, `missions`, `monitor`, `outside`, `rex`, `rules`, `store` | yes | Test only: `clawban-engine`'s own order with nothing outside, for `scripts/engine/trial/check.py`. Never in the bundle |
-| `takeover` | `files`, `store` | yes | This app in the older one's place: `asked` does what the older app's updater wants of it, `began`, `came_up`, `quit_early` and `is_well` are for `mac`, and `may_go_back` for the engine. The older app stays beside it until the new one has been well for ten minutes, and goes back if it never comes up |
-| `takeover.trial` | `base`, `files`, `recover`, `store`, `takeover` | yes | Test only: an app without a window for `scripts/takeover/check.sh`. It never gets into the bundle |
 | `store.rounds` | `base`, `data`, `files`, `json`, `outside`, `store` | no | Test only: `store` as a program, for `scripts/store/check.sh` |
 | `hands` | `ui` | no | Test only: works a screen as someone does with a pointer, a keyboard or a screen reader. `settle`, `says`, `spoken`, `find`, `rect`, `click`, `press`, `timers`, `focuses`. A screen has it in `test_deps`, and its tests write none of that again |
 | `parts` | `kit`, `ui` | no | Test only: `scripts/parts`, every part of the kit in one window. `windows parts` opens it, and the tests of `kit` walk through it |
@@ -228,7 +224,7 @@ PR text says that they agreed. `check.sh` prints it every time. It is no room fo
   tree: use it before a `shot`.
 - `check.sh` always runs the facts. The rest goes by what changed since the branch left `main` (`--base REF` for another): `blood check` and
   lint for anything in `blood/`, the tests of each changed package and of all that use it, with `--asan` and `--ubsan` the changed packages that have native code, and the native scripts and
-  `engine/check.sh`, `mcp/check.sh`, `pack/check.sh` and `takeover/check.sh` only when their files or packages changed. What it can't tell, it runs. `facts.py chosen` shows it without running.
+  `engine/check.sh`, `mcp/check.sh` and `pack/check.sh` only when their files or packages changed. What it can't tell, it runs. `facts.py chosen` shows it without running.
 - `scripts/grouped.py` runs the tests in three groups side by side, each with a database of its own, `build/db/test-1` to `-3`. It is red unless every test in the
   source ran in exactly one of them, and says how many ran and how many Blood took over from an earlier run. A test stands in a file that ends with `_tests.blood`.
 - On GitHub a pull request's check begins with a copy of the databases that the last green one left there (`scripts/kept.py`). One that doesn't fit, or isn't as it was

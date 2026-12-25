@@ -54,7 +54,7 @@ step lines scripts/facts.py lines
 step map scripts/facts.py map
 guard() { scripts/kept_tests.py && scripts/grouped_tests.py && scripts/facts_tests.py; }
 step guard guard
-hands() { scripts/measure/usage_tests.sh && scripts/measure/beside_tests.sh && scripts/drive/play_tests.sh && scripts/takeover/window_tests.sh && scripts/update/gate_tests.sh; }
+hands() { scripts/measure/usage_tests.sh && scripts/measure/beside_tests.sh && scripts/drive/play_tests.sh && scripts/update/gate_tests.sh; }
 some hands hands
 publishing() { scripts/pack/workflow_tests.rb && scripts/pack/signing_tests.rb && scripts/pack/plan_tests.sh && scripts/pack/tools_tests.sh && scripts/pack/publish_tests.sh; }
 some publishing publishing
@@ -76,7 +76,7 @@ for kind in asan ubsan; do some $kind tests $kind; done
 some box scripts/drive/box_tests.sh
 # Beside the tests, and one after the other, as they share a database: the programs of the last steps, and the app.
 built=()
-for name in engine mcp takeover build; do if runs $name; then built+=($name); fi; done
+for name in engine mcp build; do if runs $name; then built+=($name); fi; done
 [ ${#built[@]} = 0 ] || step build scripts/kept.py run build scripts/facts.py build "${built[@]}"
 
 # What gets another run. The hands' scripts all do, as those after the late one didn't run.
@@ -115,7 +115,7 @@ done
 
 # These start real programs and look at the clock, so they come last, when nothing is built or tested any more. Beside each other they don't mind.
 names=() pids=()
-for name in engine mcp pack takeover; do
+for name in engine mcp pack; do
     if [ $name = pack ]; then some pack scripts/pack/check.sh; else some $name "scripts/$name/check.sh" --built; fi
 done
 for i in "${!names[@]}"; do

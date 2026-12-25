@@ -30,7 +30,7 @@ KEEPS_OUT = {
 # The steps of check.sh that only some changes need: the folders and files each one is about. Bar, drain, frame, drop and box build
 # parts of `shell`.
 ABOUT = {
-    "hands": ("scripts/measure", "scripts/drive", "scripts/takeover", "scripts/update", "scripts/facts.py"),
+    "hands": ("scripts/measure", "scripts/drive", "scripts/update", "scripts/facts.py"),
     "bar": ("scripts/bar_test.sh", "shell"),
     "drain": ("scripts/drain_test.sh", "shell"),
     "frame": ("scripts/frame_test.sh", "shell"),
@@ -38,7 +38,6 @@ ABOUT = {
     "box": ("scripts/drive", "shell", "scripts/not-on-27.txt"),
     "pack": ("pack", "scripts/pack"),
     "publishing": ("pack", "scripts/pack", "../.github/workflows", "../scripts", "scripts/facts.py", "scripts/kept.py", "scripts/check.sh", "proofs/signtrial"),
-    "takeover": ("pack", "scripts/takeover", "takeover"),
 }
 # What a change can be about beside blood/: what the tests of `publishing` read.
 BESIDE = (".github/workflows", "scripts")
@@ -52,7 +51,7 @@ NOT_ON_27 = "scripts/not-on-27.txt"
 NOT_FOR_A_RELEASE = ("test", "asan", "ubsan", "hands", "bar", "drain", "frame", "drop", "box", "engine", "mcp")
 # The steps that run scripts/STEP/check.sh as `pack` does, and the programs that each of them starts, as PACKAGE:FILE.
 ENGINE = ("engine.rounds:engine-rounds", "engine.trial:engine-trial")
-PROGRAMS = {"build": ("mac:mac",), "engine": ENGINE, "mcp": (*ENGINE, "mcp.server:clawban-mcp-server", "mcp.bridge:clawban-mcp"), "takeover": ("takeover.trial:takeover-trial",)}
+PROGRAMS = {"build": ("mac:mac",), "engine": ENGINE, "mcp": (*ENGINE, "mcp.server:clawban-mcp-server", "mcp.bridge:clawban-mcp")}
 # What `blood lint` finds in ours and stays as it is: the full name and the rule, and why. An entry that fits no finding is an error.
 ACCEPTED = {
     ("screens.sent.Sent.fails", "swappable_str_params"): "a key, a reason and two more that most calls leave out: a struct for them would only add lines",

@@ -119,8 +119,6 @@ pub fn run(
     denials: std.sync.Channel<data.Denial>, panes: Shared<std.sync.Mutex<rex.Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, places: rex.Places
 ) needs { Runs, std.tasks.Tasks, std.os.Libc } {
     let (place, is_dry_run, is_quiet, at, kept): (store.Place, bool, bool, Option<base.Moment>, Since) = (b.place.clone(), b.server.owner.is_dry_run, b.server.owner.is_quiet, b.server.owner.since(), since(b.server.owner))
-    let is_tried = may_go_back()
-    b.server.is_settled = !is_tried
     let named: Vec<data.RexPane> = [pane.clone() for (pane, _) in panes_on(b.server.owner.boards.value)]
     scope {
         let server = fork { if with_server { engine.keep_server(place, homes.home) } }
@@ -128,7 +126,6 @@ pub fn run(
         let workers = fork { engine.work_off(homes) }
         let crew = fork { if !is_quiet { tend() } }
         let refusals = fork { write_refusals(denials, panes, secrets, if is_quiet { .None } else { .Some(places.logs.clone()) }) }
-        let settling = fork { if is_tried && !is_quiet { settle() } }
         // The last, and nobody waits for them.
         let clearing = fork { if !is_quiet { engine.clear_unsent(place.path(), today(), is_dry_run, at) } }
         let rex_clearing = fork { clear_rex(places, today(), is_dry_run, kept, named) }
@@ -139,7 +136,6 @@ pub fn run(
         std.tasks.Task.join_ok(move watchers)
         std.tasks.Task.join_ok(move workers)
         std.tasks.Task.join_ok(move crew)
-        std.tasks.Task.join_ok(move settling)
         std.tasks.Task.join_ok(move clearing)
         std.tasks.Task.join_ok(move rex_clearing)
     }
@@ -151,15 +147,6 @@ fn write_refusals(denials: std.sync.Channel<data.Denial>, panes: Shared<std.sync
         let one: data.Denial = denials.recv() catch { std.sync.ChannelClosed { .. } => return }
         if logs is .Some(folder) { rex.note_denied(one, panes, secrets, folder) }
     }
-}
-
-/// Whether the older app may still come back by itself. Where nobody can tell, it may.
-priv fn may_go_back() -> bool needs { engine.Codes, std.sys.Fs } { if engine.own_program() is .Some(program) { takeover.may_go_back(program) } else { true } }
-
-/// Until the app that is on trial is up.
-priv fn settle() needs { engine.Posts, engine.Codes, std.sys.Fs, std.sys.Clock } {
-    while may_go_back() { std.sys.Clock.sleep(std.time.seconds(2)) }
-    engine.Posts.settled()
 }
 
 /// Until the engine is gone.
