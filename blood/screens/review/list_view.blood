@@ -8,7 +8,8 @@ pub fn draw_list(mut v: ui.View<ListIn>, key: str, s: List, t: kit.Theme) {
     v.col(key, ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
         v.describe(0, "Pull requests")
         v.row("header", ui.Box { h: kit.pt(t.bar(.Header)), align: .Center, gap: SIDE, pad: ui.Insets.xy(kit.SPACE_LG, 0.0), style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)) }) }) { mut v =>
-            kit.one_line(mut v, "summary", if s.all.is_empty() { "Pull requests" } else { s.says }, t.words(mut v, .Mono, .TextDim))
+            // Beside an open page there is no room for all the numbers.
+            kit.one_line(mut v, "summary", if s.all.is_empty() { "Pull requests" } else if s.width < t.scaled(480.0) { s.says.split(" \u{b7} ")[0] } else { s.says }, t.words(mut v, .Mono, .TextDim))
             let open = s.offers()
             let tip = if open == 1 { "Review the open pull request" } else { "Choose which of $open open pull requests to review" }
             if open > 0 { kit.button(mut v, "review", if open == 1 { "Review" } else { "Review $open" }, kit.ButtonLook { icon: "eye", tip }, t, .Review) }
@@ -17,8 +18,8 @@ pub fn draw_list(mut v: ui.View<ListIn>, key: str, s: List, t: kit.Theme) {
         kit.rule(mut v, "under", t, .ToolbarBorder)
         v.col("filters", ui.Box { gap: SIDE, pad: ui.Insets.xy(12.0, 10.0) }) { mut v =>
             kit.field(mut v, "search", "Search pull requests", s.query, kit.FieldLook { hint: "Search, or paste the link of any pull request", all_keys: true }, t, { move what => ListIn.Search { what: move what } })
-            let tabs: Vec<str> = [if s.counts[i] > 0 { "${FILTERS[i].title()} ${s.counts[i]}" } else { FILTERS[i].title() } for i in 0..FILTERS.len()]
             let on = tab_of(s.filter)
+            let tabs: Vec<str> = [if s.counts[i] > 0 && (i == on || s.width >= t.scaled(480.0)) { "${FILTERS[i].title()} ${s.counts[i]}" } else { FILTERS[i].title() } for i in 0..FILTERS.len()]
             kit.segmented(mut v, "tabs", "Which ones", tabs, on, t, { pick => ListIn.Filter { ix: pick.ix, focus: pick.focus } }, std.num.max(s.width - 24.0, 200.0))
         }
         // A link that isn't one says so at once, whatever else the list has.

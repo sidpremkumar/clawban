@@ -179,6 +179,13 @@ priv fn has_item(bar: str, path: str) -> bool {
     false
 }
 
+/// What is typed in the case of Reviews: a question goes to Clawban, and anything else into the box of the page that is open.
+priv fn Rig.writes_review(mut r: Rig, words: str) {
+    if words.ends_with("?") { return r.hear(.Pulls { what: .Beside { what: .Typed { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: words.clone() } } } } }) }
+    let slot = PULL_SLOT + (if r.says("Add to Review") { 2 } else { 0 })
+    if shell.App.typed(r.a, Win.Main, slot, .Text { edit: 100_000, text: words.clone(), links: [], from: words.len(), to: words.len(), height: 20.0 }) is .Some(msg) { r.hear(msg.clone()) }
+}
+
 /// What these window cases ask for that isn't there with the made-up engine: an item, a button or a word.
 priv fn missed(cases: Vec<str>) -> str needs { std.sys.Host, engine.Codes, std.test.Asserts } fails { std.sys.IoError, std.Malformed, std.json.Bad, files.Failed, data.Refused } {
     let missing: Vec<str> = []
@@ -192,7 +199,8 @@ priv fn missed(cases: Vec<str>) -> str needs { std.sys.Host, engine.Codes, std.t
             defer std.r#test.TempDir.close_quiet(move dir)
             let socket = dir.join(engine.SOCKET)?
             if script.contains("\nengine full\n") { std.sys.write_text(dir.join("missions.json")?, std.sys.Fs.read_text("scripts/drive/cases/mac/missions.json")?)? }
-            if script.contains("\nengine pulls\n") { std.sys.write_text(dir.join("pulls.json")?, std.sys.Fs.read_text("scripts/drive/cases/mac/pulls.json")?.replace("\"wait\": 2", "\"wait\": 0"))? }
+            if script.contains("\nengine reviews\n") { std.sys.write_text(dir.join("bare")?, "")? }
+            if script.contains("\nengine pulls\n") || script.contains("\nengine reviews\n") { std.sys.write_text(dir.join("pulls.json")?, std.sys.Fs.read_text("scripts/drive/cases/mac/pulls.json")?.replace("\"wait\": 2", "\"wait\": 0"))? }
             if script.contains("\nengine flow\n") { std.sys.write_text(dir.join("flow.json")?, std.sys.Fs.read_text("scripts/drive/cases/mac/flow.json")?)? }
             let own = Shared.new_mutex<Own>(Own {})
             defer Shared.release_mutex_with<Own>(move own) { move o => o.release() }
@@ -223,13 +231,15 @@ priv fn missed(cases: Vec<str>) -> str needs { std.sys.Host, engine.Codes, std.t
                     }
                     if !is_there { missing.push("$case: $line") }
                     if what == "menu" && chosen(words) is .Some(it) { r.hear(.Do { it }) }
+                    // The window has a fence at hand for each question.
+                    if line == "press Start" { provide { std.sys.Random.Live } { r.a.window.pulls.mint() } }
                     if is_there && what == "press" { r.press("$words, ") }
                     // The test's window has that size, too.
                     if what == "click" {
                         let at: Vec<f32> = [(std.num.parse_u64(one) ?? 0).to_f32() for one in words.split(" ")]
                         r.click_at(at[0], at[1])
                     }
-                    if what == "type" && case == "flow-work" { r.hear(.Work { what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: words.clone() } } } }) } else if what == "type" { r.writes(words) }
+                    if what == "type" && case == "flow-work" { r.hear(.Work { what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: words.clone() } } } }) } else if what == "type" && case == "flow-reviews" { r.writes_review(words) } else if what == "type" { r.writes(words) }
                     if what == "size" && case == "flow-work" { let to = words.split(" "); r.sized((std.num.parse_u64(to[0]) ?? 0).to_f32(), (std.num.parse_u64(to[1]) ?? 0).to_f32()) }
                     if what == "wheel" && is_sized {
                         let at: Vec<f32> = [(std.num.parse_i64(one) ?? 0).to_f32() for one in words.split(" ")]
@@ -243,6 +253,7 @@ priv fn missed(cases: Vec<str>) -> str needs { std.sys.Host, engine.Codes, std.t
                     // Only a real engine that ends is missed.
                     if line == "expect Add your first project" && case == "flow-home" { break }
                     if line == "key 53" { r.presses_key(.Escape) }
+                    if case == "flow-reviews" && (line == "key 125" || line == "key 36") { r.presses_key(if line == "key 36" { .Enter } else { .Down }) }
                     if what == "menu" || what == "press" || what == "key" || what == "click" || what == "wheel" { r.settles(mut n) }
                 }
                 data.EngineHost.end()?
@@ -288,4 +299,9 @@ test "the made-up three hours away are what the scenes have, and each word that 
 test "each item, button and word that the window case of Work asks for is there with the made-up engine" {
     let gone = provide { std.sys.Host, engine.Codes } { missed(["flow-work"])? }
     std.test.assert_eq(gone, gone == "", true)
+}
+
+test "each item, button and word that the window case of Reviews asks for is there with the made-up engine" {
+    let gone = provide { std.sys.Host, engine.Codes } { missed(["flow-reviews"])? }
+    assert gone == ""
 }

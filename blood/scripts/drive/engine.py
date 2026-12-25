@@ -89,6 +89,35 @@ pulls = json.load(open(PULLS), object_hook=dated) if os.path.exists(PULLS) else 
 if pulls: talks["review-37"] = [entry(by, text) for by, text in pulls["talk"]]
 # How often the list was read, and whether GitHub answers. The first press on Refresh finds that it doesn't, and the next one that it does.
 reads, away = [0], [False]
+# With the line "engine reviews" there is no review board: the Harbour has a folder, where a chat about any of them can run, GitHub takes the
+# user's review and comments, and Refresh finds a push to the first of them.
+BARE = bool(pulls) and os.path.exists(os.path.join(HOME, "bare"))
+bare_chats, waiting = {}, [one["pull"] for one in pulls["pages"]] if BARE else []
+AT = {"projectID": "harbour", "projectTitle": "harbour", "workspaceRoot": "/src/harbour"}
+
+
+def asked_for(pull): return {"id": {"subject": pull["url"], "generation": "1"}, "verb": "Review", "subject_id": pull["url"], "blocking": False, "what": of_review(pull)}
+def of_review(pull): return {"Review": {"url": pull["url"], "title": pull["title"]}}
+
+
+def bare_changes(command):
+    """What the user's chat, their review and Refresh change without a review board, and the pages that are new after it."""
+    first = pulls["pages"][0]
+    if "Reread" in command.get("App", {}):
+        first["pull"]["head"] = "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432"
+        first["files"][0]["patch"] = first["files"][0]["patch"].replace("thirty days", "sixty days").replace("gone: Option<Time>", "gone_at: Option<Time>")
+        return [of("Pull", first["pull"]["url"]), "AllPulls"]
+    if "Review" in command.get("Crew", {}):
+        asked = command["Crew"]["Review"]
+        name = "/".join(asked["with"]["Pull"]["pull"].split("/")[3:5]) + "#" + asked["with"]["Pull"]["pull"].split("/")[-1]
+        talks["bare-chat"] = [entry("user", asked["text"]["text"]), entry("agent", "Look at `src/trip.rs:3` first: an old copy of the app reads `gone` as yes or no.")]
+        bare_chats["github.com/" + name] = {"startedAt": ago(0), "threadID": "bare-chat"}
+        return [of("Board", board_id(1)), "Boards"]
+    on_pull = command.get("Pull", {}).get("Act", {})
+    if "Review" in on_pull.get("act", {}):
+        waiting[:] = [one for one in waiting if one["url"] != on_pull["pull"]]
+        return ["Boards", "AllPulls"]
+    return []
 DOWN = "GitHub can't be reached. Clawban tries again by itself."
 
 
@@ -266,6 +295,7 @@ settings = {"appearance": {"theme": "t3-default", "mode": "system"}, "skills": {
 
 def pull_page(read):
     """What a case about pull requests reads besides the boards."""
+    if BARE and read in ("Boards", "NeedsYou") or BARE and read == of_board(1): return bare_page(read)
     if read == "Boards": return page(read, [{"id": pulls["board"]["id"], "name": pulls["board"]["name"], "symbol": "eye", "review": pulls["board"]["review"]["preset"]}])
     if read == "AllPulls":
         reads[0] += 1
@@ -281,6 +311,17 @@ def pull_page(read):
     if "Sources" in read and "Reviewers" in read["Sources"]: return of("Named", pulls["people"])
     if "Sources" in read and "PullLabels" in read["Sources"]: return of("Named", pulls["labels"])
     return page(read)
+
+
+def of_board(n): return {"Board": board_id(n)}
+
+
+def bare_page(read):
+    if read == "NeedsYou": return of("Own", of("NeedsYou", {"items": [asked_for(one) for one in waiting], "unlinked_reviews": len(waiting), "total": len(waiting)}))
+    found = page(read)
+    if read == "Boards": found["Boards"]["0"]["boards"][0].update(hosts_chats=True, pull_chats=list(bare_chats))
+    else: found["Board"]["0"]["board"].update(t3=AT, pullChats=bare_chats)
+    return found
 
 
 def page(read, more=()):
@@ -346,7 +387,7 @@ def answer(call, gone):
         # The same change once more gets its answer, and does nothing.
         if change in seen: return DID
         seen.add(change)
-        if "Reread" in command.get("App", {}): away[0] = not away[0]
+        if "Reread" in command.get("App", {}) and not BARE: away[0] = not away[0]
         if command.get("App", {}).get("T3", {}).get("opens") and os.path.exists(CLOSED):
             # Nothing opens for real. It takes a moment, so that there is a picture of the wait.
             time.sleep(1)
@@ -357,7 +398,7 @@ def answer(call, gone):
         on_pull = command.get("Pull", {}).get("Act", {}).get("act", {})
         if "Run" in on_pull: return of("Did", {"made": [], "notes": ["Staged at https://stage.example.com/37"]})
         # GitHub takes nothing here, so what a page says then can be seen.
-        if on_pull: return of("Refused", {"why": "GitHub didn't take it: your sign-in may only read acme/garden."})
+        if on_pull and not (BARE and ("Review" in on_pull or "Comment" in on_pull)): return of("Refused", {"why": "GitHub didn't take it: your sign-in may only read acme/garden."})
         with news:
             if "Set" in command.get("App", {}):
                 group, _, key = command["App"]["Set"]["key"].partition(".")
@@ -368,7 +409,7 @@ def answer(call, gone):
                 events.append(of("Changed", of("Board", board_id(1))))
                 if "Delete" in command["Card"]: events.append(of("Changed", of("Card", command["Card"]["Delete"]["card"])))
                 news.notify_all()
-            for topic in changes(command) + (flowed(command) if flow else []):
+            for topic in changes(command) + (bare_changes(command) if BARE else []) + (flowed(command) if flow else []):
                 events.append(of("Changed", topic))
                 news.notify_all()
         if "Send" in sent:
