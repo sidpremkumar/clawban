@@ -56,7 +56,7 @@ def value(text, known)
 end
 
 class World
-  attr_reader :calls, :envs, :log, :jobs, :left, :notes, :signs, :temp, :builds
+  attr_reader :kept, :calls, :envs, :log, :jobs, :left, :notes, :signs, :temp, :builds
   def initialize(files: ["blood/mac/main.blood"], message: "Change", newest: "Built from `BASE`", labelled: false, event: "push", ref: "refs/heads/main", fails: "", letters: nil, room: [NEEDS], flow: FLOW, from: "", moved: {}, shallow: false)
     @moved, @shallow = moved, shallow
     # In /tmp, for the workflow takes no long path. The folder of a dry run has 13 letters more than this one of all runs.
@@ -75,14 +75,14 @@ class World
     stand_in("#{@repo}/blood/pack/certificate.sh", "certificate", "echo #{SHA1}")
     # Some folders of the real one can't be written, so they don't go by themselves.
     stand_in("#{@repo}/blood/pack/toolchain.sh", "toolchain", 'mkdir -p "$1/bin" "$1/shut" && touch "$1/shut/it" && printf "#!/bin/bash\n" >"$1/bin/blood" && chmod 755 "$1/bin/blood" && chmod 555 "$1/shut"')
-    stand_in("#{@repo}/blood/scripts/check.sh", "check", "command -v blood >/dev/null || exit 9; #{BUILDS}")
+    stand_in("#{@repo}/blood/scripts/check.sh", "check", "command -v blood >/dev/null || exit 9; echo \"KEPT=${KEPT:-}\" >>\"$CALLS.kept\"; #{BUILDS}")
     stand_in("#{@repo}/blood/pack/publish.sh", "publish", 'echo "BLOOD=$BLOOD PACK_SIGN=${PACK_SIGN:-}" >>"$CALLS.sign"; [ ! -e blood/build/pack ] || echo "publish found an old build"; ' + BUILDS)
     stand_in("#{@repo}/blood/pack/promote.sh", "promote")
     stand_in("#{@repo}/blood/proofs/signtrial/trial.sh", "trial", "echo 'Authority=#{NAME}'; case \" $FAIL \" in *' no-answer '*) echo 'NO ANSWER'; exit 10 ;; *' no-words '*) ;; *) echo 'ANSWER: it loads without the entitlement' ;; esac")
     stand_in("#{@repo}/blood/scripts/pack/signed.sh", "signed", 'echo "note  an engine signed for team $2, by $1"')
     FileUtils.mkdir_p("#{@repo}/blood/scripts/pack"); %w[space.sh clear.sh].each { |one| FileUtils.cp("#{ROOT}/blood/scripts/pack/#{one}", "#{@repo}/blood/scripts/pack/") }
     File.write("#{@repo}/blood/.gitignore", "/build/\n")
-    FileUtils.cp("#{ROOT}/blood/scripts/facts.py", "#{@repo}/blood/scripts/"); File.write("#{@repo}/blood/workspace.blood", "Workspace { toolchain: \"1\" }\n")
+    %w[facts.py kept.py].each { |one| FileUtils.cp("#{ROOT}/blood/scripts/#{one}", "#{@repo}/blood/scripts/") }; File.write("#{@repo}/blood/workspace.blood", "Workspace { toolchain: \"1\" }\n")
     # What is free, first and once Blood was checked.
     stand_in("#{at}/bin/df", "df", "free='#{room[0]}'; ! grep -q ^check \"$CALLS\" || free='#{room[-1]}'; printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/disk1 9 9 %s 9%% /\\n' \"$free\"")
     stand_in("#{at}/bin/gh", "gh", <<~'SH')
@@ -120,6 +120,8 @@ class World
     @notes = File.readlines(calls, chomp: true)
     @envs = File.readlines("#{calls}.env", chomp: true).map { |one| one.split("|", -1) }
     @signs = File.read("#{calls}.sign").strip
+    # Where the check is told to keep databases, from the home folder on.
+    @kept = File.exist?("#{calls}.kept") ? File.readlines("#{calls}.kept", chomp: true).map { |one| one.sub("#{at}/home/", "~/") } : []
     @left = Dir.children(@temp)
     @builds = ["blood/build", "build/other/old"].select { |one| File.exist?("#{@repo}/#{one}") }
   end
@@ -189,6 +191,7 @@ case_of("a change of the app gives a beta", BETA) do |w|
   ok("  before the upload the engine's rule is looked at with the certificate and team of project.yml, in the folder of the run",
      w.calls[-2] == "signed #{SHA1} #{TEAM}" && w.notes.include?("certificate find #{NAME} #{TEAM}") && w.signs.start_with?("BLOOD=#{w.temp}/blood."), w.calls, w.signs)
   ok("  the check is the one for a release", w.calls[1] == "check --release", w.calls)
+  ok("  and it is told of no kept databases", w.kept == ["KEPT="], w.kept)
   ok("  it sees no token, and its log says neither the certificate nor the team", one && one[5] == "" && one[6] == "0" && w.log.include?("signed for team (the team), by (the certificate)") && !w.log.include?(TEAM), one, w.log)
   ok("  what an earlier run packed is gone before", !w.log.include?("old build"), w.log)
 end
@@ -248,6 +251,7 @@ def pull(what, wants, files: ["blood/mac/main.blood"], room: [NEEDS_CI], **how, 
 end
 pull("the check looks at what the PR changes", CHECKS, jobs: ["build-and-test"]) do |w|
   ok("  it gets the base", w.calls.last == "check --base HEAD^1", w.calls)
+  ok("  and where databases are kept", w.kept == ["KEPT=~/Library/Caches/clawban-blood-kept"], w.kept)
   ok("  no step sees a token, and none calls gh", w.envs.all? { |one| one[5] == "" && one[6] == "0" } && w.notes.none? { |one| one.start_with?("gh ") }, w.envs)
 end
 [["docs/a.md", "README.md"], ["project.yml"]].each { |files| pull("only #{files.join(" and ")} changed: nothing is checked, and the job main asks for passes", [], jobs: ["build-and-test"], files: files) { |w| ok("  and nobody looks at the disk", w.notes.grep(LOOKS).empty?, w.notes) } }
@@ -264,6 +268,9 @@ case_of("ci.yml by hand: all of its steps", CHECKS, flow: CI, event: "workflow_d
 at_once do
   job = CI["jobs"]["build-and-test"]
   ok("ci.yml has one job, with the name that main requires", CI["jobs"].keys == ["build-and-test"] && !job.key?("name"), CI["jobs"].keys)
+  others = Dir["#{ROOT}/.github/workflows/*.yml"].reject { |one| one.end_with?("/ci.yml") }.map { |one| File.read(one)[/^on:.*?^\S/m] }
+  ok("  a label starts it too, so that a release is checked from nothing, and starts nothing else", (CI[true] || CI["on"])["pull_request"]["types"].sort == %w[labeled opened reopened synchronize] && others.size == 2 && others.none? { |one| one.include?("types") }, others)
+  ok("  nothing else knows where databases are kept, a release least of all", Dir["#{ROOT}/.github/workflows/*.yml", "#{ROOT}/blood/pack/*", "#{ROOT}/scripts/**/*"].select { |one| File.file?(one) && File.binread(one).match?(/clawban-blood-kept|KEPT=/n) } == ["#{ROOT}/.github/workflows/ci.yml"])
   sum = job["steps"].sum { |one| one["timeout-minutes"].to_i }
   ok("  its limit is at least 10 minutes more than its steps' together", job["timeout-minutes"] >= sum + 10, "sum #{sum}, job #{job["timeout-minutes"]}")
   ok("  it has the base of the PR in its checkout", job["steps"][0]["with"]["fetch-depth"] == 2, job["steps"][0])
