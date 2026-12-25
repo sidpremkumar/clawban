@@ -61,15 +61,15 @@ The last two columns are filled in as each step closes.
 | [1 Measuring](#1-measuring) | 0 | 1,201 | | |
 | [2 Window](#2-window) | 15,766 | 15,136 | | |
 | [3 Board and chat](#3-board-and-chat) | 7,832 | 6,483 | | |
-| [4 Early proofs](#4-early-proofs) | 0 | 0 | 2,447 | 1,093 |
+| [4 Early proofs](#4-early-proofs) | 0 | 0 | 2,293 | 1,093 |
 | [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 7,811 | 5,292 | | |
 | [6 Data, rules and engine](#6-data-rules-and-engine) | 28,735 | 32,779 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,209 | 5,347 | | |
 | [8 Other Mac screens](#8-other-mac-screens) | 30,951 | 25,707 | | |
 | [9 iPhone](#9-iphone) | 4,856 | 3,029 | | |
-| [10 Updates and signing](#10-updates-and-signing) | 2,040 | 2,408 | | |
+| [10 Updates and signing](#10-updates-and-signing) | 2,040 | 2,557 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 0 | 0 | | |
-| **Total** | **104,200** | **97,382** | | |
+| **Total** | **104,200** | **97,531** | | |
 
 Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
 and 40,000 stands. Another 250 came from step 8's tests: 125 for measuring only when nobody is at the Mac, and 125 for memory
@@ -192,7 +192,7 @@ The board and one chat screen on made-up data. Text in past messages can be sele
 
 ### 4 Early proofs
 
-*Budget: none that lasts, since step 12 removes them. Until then up to 2,447 lines, 1,093 of tests. Beside steps 1 to 3, and never holding them up.*
+*Budget: none that lasts, since step 12 removes them. Until then up to 2,293 lines, 1,093 of tests. Beside steps 1 to 3, and never holding them up.*
 
 These cards work in `blood/proofs/`, so later cards find the code and the findings there.
 
@@ -263,7 +263,7 @@ The iPhone app, compared with the Rust one; on a real iPhone if the user can len
 
 ### 10 Updates and signing
 
-*Budget: 2,040 lines, 2,408 of tests.*
+*Budget: 2,040 lines, 2,557 of tests.*
 
 Bundling, signing and Sparkle updates, with the Rust app updating to Blood and back in a lab; the TestFlight build script.
 

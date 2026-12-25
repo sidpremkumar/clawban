@@ -14,7 +14,7 @@ sign() { within 30 codesign --force --timestamp=none --options runtime --sign "$
 entitlements() { "$SRC/entitlements.sh" "$1"; }
 
 # 1. Sparkle and the program.
-sparkle="$("$SRC/../../pack/sparkle.sh")"
+sparkle="$("$SRC/../../../pack/sparkle.sh")"
 ditto "$SRC" "$T/src"
 (cd "$T/src" && nice blood --db "$T/db" build -o "$T/signtrial")
 

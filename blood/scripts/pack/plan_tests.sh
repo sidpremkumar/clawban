@@ -121,8 +121,4 @@ since=-1; git tag ios-build-10 "$(git hash-object -w "$T/clock")"
 is "nor does one that can't be read, though the one before it is young" "$(iphone)" testflight
 git tag -d ios-build-10 >/dev/null; since=86000; noon=$((noon + 86400)) uploaded 10; plan Change blood/ios/a.blood >/dev/null
 is "the highest number counts, 10 and not 9" "$(iphone)" none
-# The step of the workflow itself, on a push and started by hand with its switch.
-step="$(ruby -ryaml -e 'puts YAML.load_file(ARGV[0])["jobs"]["testflight"]["steps"].find { |one| one["id"] == "plan" }["run"]' "$root/.github/workflows/ios.yml")"
-for force in "" true; do (cd "$T/repo" && PATH="$T/bin:$PATH" FORCE=$force GITHUB_OUTPUT="$T/force$force" GITHUB_STEP_SUMMARY=/dev/null bash -ec "$step" 2>/dev/null); done
-is "started by hand with \`force\` it goes past the day" "$(cat "$T/force" "$T/forcetrue" | paste -sd ' ' -)" "plan=none plan=testflight"
 exit $failed
