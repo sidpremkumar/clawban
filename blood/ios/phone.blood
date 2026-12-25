@@ -373,30 +373,20 @@ priv fn Phone.hear(mut p: Phone) -> bool needs { data.Engine } {
 priv fn Phone.feed(mut p: Phone) -> bool {
     let needs = if p.place is .Inbox { p.bridge.reads() } else { p.live_reads() }
     if !needs.contains(.Bridge) { needs.push(.Bridge) }
-    let had = std.mem.replace(mut p.fed, [])
-    let is_new = false
-    for held in p.pages.held.clone() {
-        if !needs.contains(held.read) { continue }
-        let one = (held.read.clone(), held.revision)
-        if !had.contains(one) {
-            is_new = true
-            // Where the keyboard focus would go is of no use to a finger.
-            p.bridge.take(held.page, mut ui.Cmds.new<screens.bridge.In>())
-        }
-        p.fed.push(one)
-    }
+    let to_bridge = news_of(p.pages.held, needs, mut p.fed)
+    // Where the keyboard focus would go is of no use to a finger.
+    for held in to_bridge { p.bridge.take(held.page, mut ui.Cmds.new<screens.bridge.In>()) }
     p.show_tray()
-    let (needs, had) = (p.tray_reads(), std.mem.replace(mut p.trayed, []))
-    for held in p.pages.held.clone() {
-        if !needs.contains(held.read) { continue }
-        let one = (held.read.clone(), held.revision)
-        if !had.contains(one) {
-            is_new = true
-            if held.read is .Missions(board) && held.page is .Missions(page) { p.tray.take_missions(board, page) } else { p.tray.take(held.page) }
-        }
-        p.trayed.push(one)
-    }
-    is_new
+    let to_tray = news_of(p.pages.held, p.tray_reads(), mut p.trayed)
+    for held in to_tray { if held.read is .Missions(board) && held.page is .Missions(page) { p.tray.take_missions(board, page) } else { p.tray.take(held.page) } }
+    !to_bridge.is_empty() || !to_tray.is_empty()
+}
+
+/// The pages of `needs` that weren't in `had` as they are now. `had` then is those there are.
+priv fn news_of(all: Vec<data.Held>, needs: Vec<data.Read>, mut had: Vec<(data.Read, u64)>) -> Vec<data.Held> {
+    let mine = [one.clone() for one in all if needs.contains(one.read)]
+    let before = std.mem.replace(mut had, [(one.read.clone(), one.revision) for one in mine])
+    [one.clone() for one in mine if !before.contains((one.read.clone(), one.revision))]
 }
 
 /// Copies out what the pages have now. True when something is different.
