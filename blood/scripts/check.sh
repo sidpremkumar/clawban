@@ -100,7 +100,7 @@ phone() { scripts/ios/files_tests.sh && scripts/ios/waits_tests.sh && scripts/io
 some phone phone
 # Beside the tests, and one after the other, as they share a database: the programs of the last steps, and the app.
 built=()
-for name in engine mcp build; do if runs $name; then built+=($name); fi; done
+for name in engine mcp recover build; do if runs $name; then built+=($name); fi; done
 [ ${#built[@]} = 0 ] || step build scripts/kept.py run build scripts/facts.py build "${built[@]}"
 
 # What gets another run. The hands' scripts all do, as those after the late one didn't run.
@@ -139,7 +139,7 @@ done
 
 # These start real programs and look at the clock, so they come last, when nothing is built or tested any more. Beside each other they don't mind.
 names=() pids=()
-for name in engine mcp pack; do
+for name in engine mcp pack recover; do
     if [ $name = pack ]; then some pack scripts/pack/check.sh; else some $name "scripts/$name/check.sh" --built; fi
 done
 for i in "${!names[@]}"; do

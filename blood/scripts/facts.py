@@ -39,6 +39,7 @@ ABOUT = {
     "phone": ("ios/app", "scripts/ios", "../scripts/app-store.sh", "../scripts/testflight.sh"),
     "pack": ("pack", "scripts/pack"),
     "publishing": ("pack", "scripts/pack", "../.github/workflows", "../scripts", "scripts/facts.py", "scripts/kept.py", "scripts/check.sh"),
+    "recover": ("recover", "scripts/recover"),
 }
 # What a change can be about beside blood/: what the tests of `publishing` read.
 BESIDE = (".github/workflows", "scripts")
@@ -52,7 +53,7 @@ NOT_ON_27 = "scripts/not-on-27.txt"
 NOT_FOR_A_RELEASE = ("test", "asan", "ubsan", "hands", "bar", "drain", "frame", "drop", "box", "phone", "engine", "mcp")
 # The steps that run scripts/STEP/check.sh as `pack` does, and the programs that each of them starts, as PACKAGE:FILE.
 ENGINE = ("engine.rounds:engine-rounds", "engine.trial:engine-trial")
-PROGRAMS = {"build": ("mac:mac",), "engine": ENGINE, "mcp": (*ENGINE, "mcp.server:clawban-mcp-server", "mcp.bridge:clawban-mcp")}
+PROGRAMS = {"build": ("mac:mac",), "engine": ENGINE, "mcp": (*ENGINE, "mcp.server:clawban-mcp-server", "mcp.bridge:clawban-mcp"), "recover": ("recover.trial:recover-trial",)}
 # What `blood lint` finds in ours and stays as it is: the full name and the rule, and why. An entry that fits no finding is an error.
 ACCEPTED = {
     ("screens.sent.Sent.fails", "swappable_str_params"): "a key, a reason and two more that most calls leave out: a struct for them would only add lines",
