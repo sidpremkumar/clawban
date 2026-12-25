@@ -74,9 +74,10 @@ jobs:
         if: steps.change.outputs.blood == 'yes'
         # Up to 50 minutes of waiting for another checkout's check, and then its own time.
         timeout-minutes: 120
+        # `exec`, as a job that is cancelled tells only the first program of its step.
         run: |
           export KEPT="$HOME/Library/Caches/clawban-blood-kept"
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then blood/scripts/check.sh --base HEAD^1; else blood/scripts/check.sh --all; fi
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then exec blood/scripts/check.sh --base HEAD^1; else exec blood/scripts/check.sh --all; fi
 
       - name: Clean up
         if: always() && steps.blood.outputs.folder != ''

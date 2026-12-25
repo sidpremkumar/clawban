@@ -4,7 +4,8 @@
 # the runner is down. See docs/ios.md.
 #
 # - Version: <major.minor>.<n>, n one higher than the newest upload to App Store Connect (1.0.1, 1.0.2, ...).
-#   major.minor is MARKETING_VERSION on the ClawbanIOS target in project.yml. Build number = commit count of HEAD.
+#   major.minor is BASE below. Build number = commit count of HEAD.
+# - The app is blood/ios/app. Only here does it get its real id and a signature: blood/ios/app/build.sh archives and looks it over.
 # - Signing: "Apple Distribution" from the login keychain + the "Clawban iOS App Store" profile, which
 #   clawban-xtask ios-signing creates/renews through the App Store Connect API.
 # - Credentials: the App Store Connect API key env file on the build Mac (never in GitHub):
@@ -34,22 +35,15 @@ else
 fi
 
 build="$(git rev-list --count HEAD)"
-base="$(awk '/^  ClawbanIOS:/{t=1} t && /MARKETING_VERSION:/{gsub(/["[:space:]]/, "", $2); print $2; exit}' project.yml)"
-[[ "$base" =~ ^[0-9]+\.[0-9]+$ ]] || { echo "error: ClawbanIOS MARKETING_VERSION should be major.minor, got '$base'" >&2; exit 1; }
-version="$(rust/scripts/xtask.sh testflight-status --next-version "$base")"
+# major.minor: each upload adds the next patch (1.0.1, 1.0.2, ...). "1.1" starts 1.1.0.
+BASE=1.0
+version="$(rust/scripts/xtask.sh testflight-status --next-version "$BASE")"
 echo "Clawban iOS $version ($build)"
-rust/scripts/build-ios-xcframework.sh
-xcodegen generate
-archive=build/ios/ClawbanIOS.xcarchive
-rm -rf "$archive" build/ios/export
-xcodebuild archive -project Clawban.xcodeproj -scheme ClawbanIOS -configuration Release \
-  -destination 'generic/platform=iOS' -archivePath "$archive" -derivedDataPath build/iOSReleaseDD \
-  MARKETING_VERSION="$version" CURRENT_PROJECT_VERSION="$build" > build/ios/archive.log 2>&1 \
-  || { grep -E "error:" build/ios/archive.log | head -n 40; tail -n 30 build/ios/archive.log; exit 1; }
-
-app="$archive/Products/Applications/ClawbanIOS.app"
-got="$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist") ($(plutil -extract CFBundleVersion raw "$app/Info.plist"))"
-[ "$got" = "$version ($build)" ] || { echo "error: app says $got, expected $version ($build)" >&2; exit 1; }
+rm -rf build/ios/export
+blood/ios/app/build.sh archive "$version" "$build" PRODUCT_BUNDLE_IDENTIFIER=com.sidpremkumar.clawban.ios CODE_SIGNING_ALLOWED=YES CODE_SIGN_STYLE=Manual \
+  CODE_SIGN_IDENTITY="Apple Distribution" DEVELOPMENT_TEAM=TD6ZPWX7QD PROVISIONING_PROFILE_SPECIFIER="Clawban iOS App Store"
+archive=blood/build/ios/ClawbanPhone.xcarchive
+codesign --verify --strict "$archive/Products/Applications/ClawbanPhone.app"
 echo "Archived Clawban iOS $version ($build)"
 [ -z "${ARCHIVE_ONLY:-}" ] || exit 0
 

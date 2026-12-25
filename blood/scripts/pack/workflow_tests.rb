@@ -12,6 +12,8 @@ NAME = "Apple Development: Mara Muster (ABCDE12345)"
 TEAM = "ZZZZZ99999"
 # What the look before the check wants to be free, and the one before the release.
 NEEDS, AFTER = TEXT.scan(/pack\/space\.sh (\d+)/).map { |one| one[0].to_i * 1_048_576 }
+# How a release clears away what is kept for pull requests. It goes on when that fails.
+CLEARS = 'KEPT="$HOME/Library/Caches/clawban-blood-kept" blood/scripts/kept.py room 12 || true'
 $failed = 0
 # What `at_once` is given runs four at a time, and says in this order what came of it.
 $all = []
@@ -82,7 +84,9 @@ class World
     stand_in("#{@repo}/blood/scripts/pack/signed.sh", "signed", 'echo "note  an engine signed for team $2, by $1"')
     FileUtils.mkdir_p("#{@repo}/blood/scripts/pack"); %w[space.sh clear.sh].each { |one| FileUtils.cp("#{ROOT}/blood/scripts/pack/#{one}", "#{@repo}/blood/scripts/pack/") }
     File.write("#{@repo}/blood/.gitignore", "/build/\n")
-    %w[facts.py kept.py].each { |one| FileUtils.cp("#{ROOT}/blood/scripts/#{one}", "#{@repo}/blood/scripts/") }; File.write("#{@repo}/blood/workspace.blood", "Workspace { toolchain: \"1\" }\n")
+    # Its own tests say what it clears away, and when.
+    stand_in("#{@repo}/blood/scripts/kept.py", "kept", 'echo "kept in $KEPT" >>"$CALLS"')
+    FileUtils.cp("#{ROOT}/blood/scripts/facts.py", "#{@repo}/blood/scripts/"); File.write("#{@repo}/blood/workspace.blood", "Workspace { toolchain: \"1\" }\n")
     # What is free, first and once Blood was checked.
     stand_in("#{at}/bin/df", "df", "free='#{room[0]}'; ! grep -q ^check \"$CALLS\" || free='#{room[-1]}'; printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/disk1 9 9 %s 9%% /\\n' \"$free\"")
     stand_in("#{at}/bin/gh", "gh", <<~'SH')
@@ -116,7 +120,7 @@ class World
                "GITHUB_WORKSPACE" => @repo, "GITHUB_REPOSITORY" => "o/r", "GITHUB_SHA" => @head, "GITHUB_EVENT_NAME" => event, "GITHUB_STEP_SUMMARY" => "#{at}/summary" }
     @log, @jobs, @ended = +"", [], {}
     flow["jobs"].each { |name, job| run_job(name, job) }
-    @calls = File.readlines(calls, chomp: true).reject { |one| one.start_with?("gh ", "df ") }.map(&:strip)
+    @calls = File.readlines(calls, chomp: true).reject { |one| one.start_with?("gh ", "df ", "kept ") }.map(&:strip)
     @notes = File.readlines(calls, chomp: true)
     @envs = File.readlines("#{calls}.env", chomp: true).map { |one| one.split("|", -1) }
     @signs = File.read("#{calls}.sign").strip
@@ -203,9 +207,10 @@ end
 
 # The room on the disk. What is needed is enough.
 case_of("room enough: it is looked at before the check and before the beta", BETA, room: [NEEDS, AFTER]) do |w|
-  seen = w.notes.map { |one| one.split.first } & %w[df toolchain]
-  ok("  and before anything else is made", seen == %w[df toolchain] && w.notes.grep(LOOKS).size == 2, w.notes)
+  seen = w.notes.grep(/^(kept|toolchain) |#{LOOKS}/).map { |one| one[/^kept in .*home\K.*|^kept room .*|^\w+/] }
+  ok("  each time before anything else is made, and what is kept for pull requests goes first when 12 GB aren't free", seen == ["kept room 12", "/Library/Caches/clawban-blood-kept", "df", "toolchain"] * 2, w.notes)
 end
+case_of("the kept databases can't be cleared away: what is free decides", BETA, fails: "kept", room: [NEEDS, AFTER])
 { "too little" => [NEEDS - 1], "none" => [0], "a word" => ["-"], "nothing" => [""] }.each do |what, room|
   case_of("df says #{what}: no check, no build, no upload", [], jobs: ["check"], labelled: true, room: room, good: false) do |w|
     says = room[0].is_a?(Integer) ? "Only #{room[0] / 1_048_576} GB are free on this Mac, and a release needs #{NEEDS / 1_048_576} GB. This run ends here" : "can't be read. This run ends here"
@@ -270,7 +275,7 @@ at_once do
   ok("ci.yml has one job, with the name that main requires", CI["jobs"].keys == ["build-and-test"] && !job.key?("name"), CI["jobs"].keys)
   others = Dir["#{ROOT}/.github/workflows/*.yml"].reject { |one| one.end_with?("/ci.yml") }.map { |one| File.read(one)[/^on:.*?^\S/m] }
   ok("  a label starts it too, so that a release is checked from nothing, and starts nothing else", (CI[true] || CI["on"])["pull_request"]["types"].sort == %w[labeled opened reopened synchronize] && others.size == 2 && others.none? { |one| one.include?("types") }, others)
-  ok("  nothing else knows where databases are kept, a release least of all", Dir["#{ROOT}/.github/workflows/*.yml", "#{ROOT}/blood/pack/*", "#{ROOT}/scripts/**/*"].select { |one| File.file?(one) && File.binread(one).match?(/clawban-blood-kept|KEPT=/n) } == ["#{ROOT}/.github/workflows/ci.yml"])
+  ok("  nothing else knows where databases are kept, and a release only clears them away", TEXT.scan(CLEARS).size == 2 && !TEXT.gsub(CLEARS, "").match?(/kept\.py|KEPT/) && Dir["#{ROOT}/.github/workflows/*.yml", "#{ROOT}/blood/pack/*", "#{ROOT}/scripts/**/*"].select { |one| File.file?(one) && File.binread(one).match?(/clawban-blood-kept|KEPT=/n) }.sort == %w[ci rune-release].map { |one| "#{ROOT}/.github/workflows/#{one}.yml" })
   sum = job["steps"].sum { |one| one["timeout-minutes"].to_i }
   ok("  its limit is at least 10 minutes more than its steps' together", job["timeout-minutes"] >= sum + 10, "sum #{sum}, job #{job["timeout-minutes"]}")
   ok("  it has the base of the PR in its checkout", job["steps"][0]["with"]["fetch-depth"] == 2, job["steps"][0])
@@ -332,8 +337,8 @@ at_once do
        "sum #{sum}, job #{job["timeout-minutes"]}", steps.reject { |one| one["timeout-minutes"] })
   end
   runs = Dir[*%w[blood/pack/* scripts/ci-*-plan.sh blood/scripts/pack/* blood/proofs/signtrial/**/* .github/workflows/rune-release.yml].map { |one| "#{ROOT}/#{one}" }] - [File.expand_path(__FILE__)]
-  python = runs.select { |one| File.file?(one) && File.binread(one).match?(/python|\.py\b/in) }
-  ok("nothing that it runs needs Python, but for blood/scripts/check.sh", runs.size > 10 && python.empty?, python)
+  python = runs.select { |one| File.file?(one) && File.binread(one).gsub(CLEARS, "").match?(/python|\.py\b/in) }
+  ok("nothing that it runs needs Python, but for blood/scripts/check.sh, and what clears kept databases away may fail", runs.size > 10 && python.empty?, python)
   ok("only the release job may write", FLOW["jobs"].select { |_, job| job["permissions"].to_h.value?("write") }.keys == ["release"])
 end
 [["push", "refs/heads/other"], ["pull_request", "refs/heads/main"], ["schedule", "refs/heads/main"]].each { |event, ref| case_of("#{event} on #{ref} would run no job", [], jobs: [], event: event, ref: ref) }
@@ -359,6 +364,9 @@ ALL.each do |file, (text, flow)|
     ok("  a pull request from a fork runs none of its jobs, one from here does", runs["somebody/r"].empty? && !runs["o/r"].empty?, runs["somebody/r"], runs["o/r"])
   end
 end
+# Only the first program of a step is told that its job is cancelled, and check.sh ends all of its own then.
+EXEC = { "ci.yml" => 2, "rune-release.yml" => 1 }.freeze
+EXEC.each { |file, many| at_once { ok("#{file}: check.sh is the first program of its step", ALL[file][0].scan(%r{(\S+) blood/scripts/check\.sh --}) == [["exec"]] * many) } }
 at_once { ok("ci.yml can't write", CI["permissions"] == { "contents" => "read" } && CI["jobs"].values.none? { |job| job.key?("permissions") }, CI["permissions"]) }
 
 # Copies of the older app that come late still get the build that their last signed file names, by its address.

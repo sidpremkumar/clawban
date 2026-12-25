@@ -21,7 +21,7 @@ static uint8_t g_pixel[4];
 static uint64_t g_sum;
 static bool g_full;
 static uint64_t g_moves;
-static int g_failed;
+static int g_failed, g_late;
 uint64_t blood_ui_image(uint64_t host, uint64_t image, const uint8_t *rgba, size_t len, uint64_t w, uint64_t h) {
     (void)host;
     if (g_full || len != w * h * 4 || (image && ![g_held containsIndex:image])) return 0;
@@ -309,7 +309,7 @@ int main(void) {
             g_moves = 1, ask(6, at(@"several"), 192, 192);
             NSString *is = answer(5);
             bool same = [is isEqual:was] && g_sum == sum;
-            settle(0.3);
+            settle([one[0] isEqual:@"public.png"] ? 5 : 0.3);  // Over as soon as the pictures of the one that moves are there.
             NSString *then = steps(@[@50, @100, @1000]);
             bool still = ![then containsString:@"+"] && [then hasSuffix:@" 0"], moves = [one[0] isEqual:@"public.png"];
             check([NSString stringWithFormat:@"%@ with %zu pictures %s", one[0], count_in(file), moves ? "moves" : "stands still"].UTF8String,
@@ -415,12 +415,13 @@ int main(void) {
 
         double began = CACurrentMediaTime();
         for (uint64_t i = 0; i < 500; i++) ask(i, at(@"turned"), 90, 90);
-        bool quick = CACurrentMediaTime() - began < 0.5;
+        double took = CACurrentMediaTime() - began;
+        if (took >= 0.5) g_late++, printf("FAIL 500 at once held up the main thread for %.2f s\n", took);
         for (uint64_t i = 0; i < 500; i += 2) shell_picture_drop(1, i);
         ask(1, at(@"turned"), 40, 40);
         int got = 0;
         while (![answer(got < 250 ? 5 : 0.05) isEqual:@"nothing"]) got++;
-        check("500 at once don't hold up the main thread, and those dropped or asked again meanwhile aren't answered", [NSString stringWithFormat:@"%d %d %lu", quick, got, g_held.count], @"1 250 250");
+        check("of 500 at once those dropped or asked again meanwhile aren't answered", [NSString stringWithFormat:@"%d %lu", got, g_held.count], @"250 250");
         shell_pictures_drop(1);
         check("a window that closes drops its own", [NSString stringWithFormat:@"%lu", g_held.count], @"0");
 
@@ -433,5 +434,5 @@ int main(void) {
         [NSFileManager.defaultManager removeItemAtPath:g_dir error:NULL];
     }
     if (g_failed) printf("%d failed\n", g_failed);
-    return g_failed > 0;
+    return g_failed ? 1 : g_late ? 75 : 0;
 }

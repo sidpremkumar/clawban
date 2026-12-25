@@ -60,7 +60,7 @@ Everything runs on the self-hosted runner `clawban-build-mac` on Sid's Mac. Noth
 Before the merge, `.github/workflows/ci.yml` runs as much of `blood/scripts/check.sh` on the PR as its change needs, and nothing when it changes
 neither `blood/` nor what its tests read beside it. Blood comes from
 `blood/pack/toolchain.sh`, into a folder that the run removes at its end, with all that was built. Before that it looks whether the disk has room.
-Blood's databases are kept from one green run to the next, 8 GB at most, so that a PR computes only what it changes (`blood/scripts/kept.py`). They go first when room is short.
+Blood's databases are kept from one green run to the next, 8 GB at most, so that a PR computes only what it changes (`blood/scripts/kept.py`). They go first when room is short, also before a beta.
 A PR with the label `release` is checked from nothing, also when it gets the label later, and nothing that runs on `main` reads them. The job has a token that can only read.
 Tests that aren't run on macOS 27 are in `blood/scripts/not-on-27.txt`, and every run names them.
 PRs from forks get no CI: the repo is public, and their code would run on Sid's Mac.
@@ -102,7 +102,7 @@ The run summary shows both plans and the links.
 
 - `blood/scripts/check.sh --release` uses a Blood that the run fetches into a folder of its own and removes again. It runs the facts, `blood check`,
   lint, the build, the tests of these scripts, and the checks of the packed app and of taking an older app's place.
-  **It doesn't run the tests of the app**: not `blood test`, neither sanitizer, and not the steps `hands`, `bar`, `drain`, `frame`, `drop`, `box`, `engine`
+  **It doesn't run the tests of the app**: not `blood test`, neither sanitizer, and not the steps `hands`, `bar`, `drain`, `frame`, `drop`, `box`, `phone`, `engine`
   and `mcp`. Some of those don't pass on the build Mac yet. So whoever merges a release runs `blood/scripts/check.sh --all` by hand first, on exactly the
   commit that is merged. Bringing the tests back into the job is the next piece of work.
 - **Room**: before the check, and again before the beta, `blood/scripts/pack/space.sh` looks at how much of the disk is free. With less than a release
@@ -140,11 +140,17 @@ A copy never goes to an older build, neither by itself nor because a feed offers
 
 - **The one before this**, in Rust, reads two signed files, `beta.json` on the beta feed and `stable.json` on the latest release. Nobody makes new ones: the
   `beta.json` that is there stays, and `promote.sh` attaches the newest `stable.json` that any build has to each release, unchanged, and releases nothing
-  when there is none. Such a copy gets the build that its file names, however late it comes, and takes everything after that from `appcast.xml`. So
-  **never delete the releases that these two files name, or their zips**. No script of ours deletes a release. `blood/scripts/pack/older_copies.sh` only
+  when there is none. Such a copy gets the build that its file names, however late it comes, and takes everything after that from `appcast.xml`. That build
+  is `v0.1.4734`, and **the two files never name another one**. No script of ours deletes a release. `blood/scripts/pack/older_copies.sh` only
   downloads, says which releases they are, and looks whether both files still lead to a build of this app as those copies check it.
 - **The first one**, in Swift (last release `v0.1.509`), reads `appcast.xml` at the same two places as this app, and updates into it through Sparkle.
   Keep `SUPublicEDKey` in the bundle for as long as such a copy may still be opened: Sparkle refuses an update that drops the key.
+  This app can't read its boards. It leaves them as they are and tells the user to open `v0.1.515` once, which takes them over.
+
+**Never delete these two releases, or their zips:**
+
+- `v0.1.515`: the only way over for the boards of the app in Swift.
+- `v0.1.4734`: `beta.json` and `stable.json` name it, so without it no copy of the app in Rust gets any further.
 
 The scripts read five values from `project.yml`: the update key's public half and the two feeds (the setting group `sparkle`, which no target uses), the
 team and the identity. Keep all five.

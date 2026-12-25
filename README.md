@@ -212,7 +212,7 @@ Screenshots use the demo board, which a [development build](#development) opens 
 
 Data lives in `~/Library/Application Support/Clawban/workspace.json`. The app updates itself: Settings → Updates.
 
-**Coming from an earlier Clawban**? It updates into this one, and your boards and settings stay where they are. Before this app writes anything, it puts a dated copy of them into a folder "older-clawban-" with the time, inside Clawban's own data folder. Boards of the first, SwiftUI app have to be opened once with Clawban 0.1.515 or a newer one from before this app; this one says so and leaves them as they are.
+**Coming from an earlier Clawban**? It updates into this one, and your boards and settings stay where they are. Before this app writes anything, it puts a dated copy of them into a folder "older-clawban-" with the time, inside Clawban's own data folder. Boards of the first, SwiftUI app have to be opened once with Clawban 0.1.515, from its releases on GitHub; this one says so and leaves them as they are.
 
 ## MCP
 

@@ -132,11 +132,11 @@ printf '#!/bin/bash\n"${@: -1}/%s/clawban" &\n' "$bin" >"$T/opens"; chmod +x "$T
 lays old new; plays up; echo traps >"$HOME/does2"; CLAWBAN_REOPEN="$T/opens" "$place/$bin/clawban" 2>"$T/bug"; code=$?; settles "1 is up"
 [ $code != 0 ] && [ -s "$T/bug" ] || no "it has no bug"; code=0; ends "a bug at its first start, and its guard opens it again: the older one is back" 0 1 2 "2 opens;1 opens;1 is up;"
 
-# Ended while it is well: by a signal as a bug in native code sends it, or by force and as macOS does it, after its engine had a bug.
+# Ended while it is well: by a signal as a bug in native code sends it, or by force and as macOS does it, after its engine had a bug. That only once the guard has read of it, so that it sees the end.
 recovery="$HOME/Library/Application Support/Clawban-BloodDev/recovery"
 stopped() {
     lays new new; rm -rf "$recovery"; echo "traps stands ${2:-}" >"$HOME/does2"; CLAWBAN_REOPEN="$T/opens" "$place/$bin/clawban" 2>"$T/bug" & one=$!
-    settles "2 stands"; kill "-$1" $one; wait $one 2>/dev/null; code=0
+    settles "2 stands"; for _ in $(seq 200); do [ -z "${2:-}" ] || [ -s "$T/bug" ] && break; sleep 0.05; done; kill "-$1" $one; wait $one 2>/dev/null; code=0
 }
 for signal in SEGV BUS ABRT TRAP; do
     stopped $signal; settles "2 stands;2 opens;2 stands"; ends "a crash with SIG$signal: its guard opens it again, once" 0 2 - "2 opens;2 stands;2 opens;2 stands;"
