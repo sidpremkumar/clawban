@@ -31,11 +31,13 @@ test "what the captain hasn't looked at isn't the user's yet" {
     w.boards[0].captain = a_seat("t-captain")
     w.boards[0].minion = a_seat("t-minion")
     w.ask(an_item("ib-1", "Which fence?"))
+    w.inbox[0].in_review = true
     w.agent(0, an_agent(.Completed))
     w.turn(0, .Some(.Look), .Some(NOW))
     let html: str = page_of(w)
     assert html.contains("Nothing needs you right now.") && !html.contains("Which fence?") && !html.contains("Your turn")
     w.inbox[0].item.reviewed_at = .Some(NOW)
+    w.inbox[0].in_review = false
     w.rows[0].held_until = .None
     let later: str = page_of(w)
     assert later.contains("Which fence?") && later.contains("<span class=\"pill warn\">Your turn</span>")

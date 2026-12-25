@@ -179,7 +179,7 @@ test "a link in the sidebar opens only in the browser" {
     let r = on_board()
     let _ = r.commands()
     for (url, opens) in [("https://example.com/harbour", true), ("clawban://board/${number<base.of.Board>(2).text()}", false), ("file:///etc/hosts", false)] {
-        r.hear(.Side { what: .Browse { url: url.clone() } })
+        r.hear(.Side { what: .Give(.Browse { url: url.clone() }) })
         assert r.opened() == (if opens { [url.clone()] } else { [] }) && r.a.window.side.on == .Board(number(1))
     }
 }

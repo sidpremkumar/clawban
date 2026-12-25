@@ -115,8 +115,7 @@ priv fn waiting_rows(boards: data.Workspace, settings: data.Settings, seen: data
 }
 
 priv fn board_at(boards: data.Workspace, id: base.Id<base.of.Board>) -> u64 fails { data.Refused } {
-    for b in 0..boards.boards.len() { if boards.boards[b].value.id == id { return b } }
-    fail no("That board no longer exists.", "")
+    boards.boards.find_index({ b => b.value.id == id }) ?? fail no("That board no longer exists.", "")
 }
 
 priv fn missions_on(boards: data.Workspace, board: base.Id<base.of.Board>) -> Vec<json.Kept<data.Mission>> { boards.missions.get_cloned_str(board.text()) ?? [] }
@@ -212,7 +211,7 @@ priv fn Step.poll(mut step: Step, mut m: data.Mission) {
 
 /// A message that is owed until it got through.
 priv fn Step.owe(mut step: Step, m: data.Mission, to_minion: bool, text: str, note: data.MissionNote) {
-    let seat: data.Seat = if to_minion { .Minion } else if has_mate(m) { .MissionMate(m.id) } else { .Captain }
+    let seat: data.Seat = if to_minion { .Minion } else if m.has_mate() { .MissionMate(m.id) } else { .Captain }
     step.next.push(.Crew(.Tell { board: step.board.id, seat, card: .None, text: text.clone(), notes: [.Mission { mission: m.id, note }] }))
 }
 
@@ -354,12 +353,12 @@ priv fn show_live(mut boards: data.Workspace, settings: data.Settings, board: ba
     let m: view data.Mission = all[found.at].value
     // Also when it is live already: that is how a start that failed is tried again. The engine lets none begin beside one that
     // is under way, nor within 5 minutes of one that failed.
-    if m.phase.is_started() && !has_mate(m) {
+    if m.phase.is_started() && !m.has_mate() {
         let told: str = mate_prompt(m, site_of(boards, b, settings, now.seen), settings.captain.value.instructions, true)
-        out.next.push(.Crew(.Start { board, seat: .MissionMate(id), how: mate_start(told) }))
+        out.next.push(.Crew(.Start { board, seat: .MissionMate(id), how: data.Start { prompt: .Some(told.clone()) } }))
     }
     if before == mission { return out }
-    if boards.boards[b].value.captain.is_some() && !has_mate(m) {
+    if boards.boards[b].value.captain.is_some() && !m.has_mate() {
         let old: Option<str> = .None
         for other in all[..] { if before == .Some(other.value.id) { old = .Some(other.value.title.clone()) } }
         out.next.push(.Crew(.Tell { board, seat: .Captain, card: .None, text: focus(m, old), notes: [] }))
@@ -368,23 +367,15 @@ priv fn show_live(mut boards: data.Workspace, settings: data.Settings, board: ba
     out
 }
 
-/// What it runs on comes from the board and the settings.
-priv fn mate_start(told: str) -> data.Start {
-    data.Start { prompt: .Some(told.clone()) }
-}
-
-/// Its own mate has it. Until then, or once that one is settled, the captain does.
-fn has_mate(m: data.Mission) -> bool { m.has_mate() }
-
 /// Tells a mission's coordinator. When it is the one who asks, it hears so in the answer instead.
 fn Step.tell(mut step: Step, m: data.Mission, text: str) {
     let is_asking: bool = match step.by {
-        .MissionMate { mission, .. } => mission == m.id && has_mate(m)
-        .Captain { board } => board == step.board.id && !has_mate(m)
+        .MissionMate { mission, .. } => mission == m.id && m.has_mate()
+        .Captain { board } => board == step.board.id && !m.has_mate()
         _ => false
     }
     if is_asking { step.answer.notes.push(text.clone()); return }
-    step.next.push(.Crew(.Tell { board: step.board.id, seat: if has_mate(m) { .MissionMate(m.id) } else { .Captain }, card: .None, text: text.clone(), notes: [] }))
+    step.next.push(.Crew(.Tell { board: step.board.id, seat: if m.has_mate() { .MissionMate(m.id) } else { .Captain }, card: .None, text: text.clone(), notes: [] }))
 }
 
 /// Shows the user a notification that opens the mission.
@@ -428,7 +419,7 @@ priv fn Step.take(mut step: Step, mut m: data.Mission, what: data.MissionCommand
             m.autonomy = autonomy
             m.updated_at = step.now.seen.at
             let told: str = mate_prompt(m, step.site, step.settings.captain.value.instructions, false)
-            step.next.push(.Crew(.Start { board: step.board.id, seat: .MissionMate(m.id), how: mate_start(told) }))
+            step.next.push(.Crew(.Start { board: step.board.id, seat: .MissionMate(m.id), how: data.Start { prompt: .Some(told.clone()) } }))
         }
         .SendBack { note, plan_revision, .. } => {
             need(m, .Approve)?

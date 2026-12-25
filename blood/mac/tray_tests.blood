@@ -60,11 +60,11 @@ test "the menu bar's item lists the agents, the most urgent first, and counts th
     ] { assert tray_of(data.BoardsPage { agents: [c.clone()] }, base.Moment { ms: 1 }).menu.lines().contains("\tDone · $says\n") }
 }
 
-test "a line of it brings the window, closed or not, and there is an item only in the app that the user opens" {
+test "a line of it brings the window, closed or not, and there is an item, and a window that opens as it was left, only in the app that the user opens" {
     let r = rig()
-    assert shell.App.tray(r.a) is .None
+    assert shell.App.tray(r.a) is .None && !shell.App.windows(r.a)[0].kept
     r.a.has_tray = true
-    assert shell.App.tray(r.a) is .Some(_)
+    assert shell.App.tray(r.a) is .Some(_) && shell.App.windows(r.a)[0].kept
     for (what, says) in [(TrayIn.Open, ""), (.NewCard, "Open a board first."), (.Agent { card: number(32), what: .OpenApp }, "")] {
         r.hear(.Closed)
         assert !r.a.open
@@ -87,9 +87,9 @@ test "an agent opens in its own app from wherever it is named, without the windo
         if from == "menu bar" { r.hear(.Closed) }
         match from {
             "menu bar" => r.hear(.Tray { what: .Agent { card: number(31), what: .OpenApp } })
-            "sidebar" => r.hear(.Side { what: .Agent { card: number(31), what: .OpenApp } })
+            "sidebar" => r.hear(.Side { what: .Give(.Agent { card: number(31), what: .OpenApp }) })
             "board" => r.a.window.show_app(number(31))
-            "card" => { let _ = r.a.window.heed_page(.App { card: number(31), is_rex: false }) }
+            "card" => { r.a.window.heed_page(.App { card: number(31), is_rex: false }) }
             "inbox" => { r.a.window.inbox.screen.outs.push(.Show(.App { card: number(31), is_rex: false })); r.a.window.heed_inbox() }
             _ => { r.a.window.bridge.outs.push(.Show(.App { card: number(31), is_rex: false })); r.a.window.heed_bridge() }
         }
@@ -105,7 +105,7 @@ test "an agent opens in its own app from wherever it is named, without the windo
         assert r.a.open && r.a.window.goal == .Some(.Card(number(33))) && r.commands().is_empty()
         // On that card's page the engine is asked, and says what is wrong.
         r.a.window.card.on = .Some(number(33))
-        let _ = r.a.window.heed_page(.App { card: number(33), is_rex: false })
+        r.a.window.heed_page(.App { card: number(33), is_rex: false })
         assert [one.1.clone() for one in r.commands()].any({ one => one == .Agent(.Show { thread: thread("th-33") }) })
     }
 }
@@ -182,7 +182,8 @@ test "the panel's button for a runtime brings up that app alone, and says so whe
     let r = rig()
     r.page(boards(1))
     r.a.window.panel.outs.push(.OpenApp(.Rex))
-    assert r.a.window.heed_panel() == ""
+    r.a.window.heed_panel()
+    assert r.a.window.panel.outs.is_empty()
     let (apps, pages, _) = r.opening()
     assert apps == [(shell.AgentApp.Rex, "")] && pages.is_empty() && r.commands().is_empty()
     r.hear(.RexCame { is: true })
@@ -191,7 +192,8 @@ test "the panel's button for a runtime brings up that app alone, and says so whe
     assert r.says("Rex.app isn't on this Mac.")
     // T3 Code goes through the engine, as from the screen that asks for it, and only once for two presses.
     for _ in 0..2 { r.a.window.panel.outs.push(.OpenApp(.T3)) }
-    assert r.a.window.heed_panel() == ""
+    r.a.window.heed_panel()
+    assert r.a.window.panel.outs.is_empty()
     let sent = r.t3_orders()
     assert sent.len() == 1 && sent[0].1 && r.opening().0.is_empty()
     r.came(.Wished { number: 1, wish: data.Wish.Show { what: "", app: .Some(data.T3_BUNDLE) } })

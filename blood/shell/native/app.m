@@ -353,6 +353,47 @@ void shell_watch(uint64_t host) {
         [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; g_display_asked = 0, shell_wake(); }];
 }
 
+// Where the user left the main window: its content, on the screens as they are to macOS. It is written down at each move and change of size, so that no
+// way out, an update's or a crash, loses it. Full screen is none of the user's sizes. It is a setting of this app's own: a program without an id has none.
+static NSString *const PLACE = @"ClawbanWindow";
+
+// `at` within the one of `rooms` that it lies on most. In none of them it goes into the first.
+NSRect shell_fits(NSRect at, NSArray<NSValue *> *rooms) {
+    NSRect room = rooms.firstObject ? rooms[0].rectValue : at;
+    CGFloat most = 0;
+    for (NSValue *one in rooms) {
+        NSSize both = NSIntersectionRect(at, one.rectValue).size;
+        if (both.width * both.height > most) most = both.width * both.height, room = one.rectValue;
+    }
+    at.size = NSMakeSize(MIN(NSWidth(at), NSWidth(room)), MIN(NSHeight(at), NSHeight(room)));
+    return NSMakeRect(MAX(NSMinX(room), MIN(NSMinX(at), NSMaxX(room) - NSWidth(at))), MAX(NSMinY(room), MIN(NSMinY(at), NSMaxY(room) - NSHeight(at))), NSWidth(at), NSHeight(at));
+}
+
+// In: the least width and height. Out, with 1: x, y, width and height. 0 when nothing was kept, or nothing of use.
+uint64_t shell_place_kept(double *is, size_t n) {
+    NSRect at = NSRectFromString([NSUserDefaults.standardUserDefaults stringForKey:PLACE] ?: @"");
+    if (n < 4 || !NSBundle.mainBundle.bundleIdentifier || !(NSWidth(at) >= is[0] && NSHeight(at) >= is[1])) return 0;
+    NSMutableArray *rooms = [NSMutableArray array];
+    for (NSScreen *screen in NSScreen.screens) [rooms addObject:@(screen.visibleFrame)];
+    at = shell_fits(at, rooms);
+    is[0] = NSMinX(at), is[1] = NSMinY(at), is[2] = NSWidth(at), is[3] = NSHeight(at);
+    return 1;
+}
+
+// From now on this window's place is kept. With `was` it goes to x and y first.
+void shell_place_keep(uint64_t host, double x, double y, uint64_t was) {
+    NSWindow *window = shell_window(host);
+    if (!window || !NSBundle.mainBundle.bundleIdentifier) return;
+    if (was) [window setFrameOrigin:NSMakePoint(x, y)];
+    __block bool full = false;
+    for (NSNotificationName name in @[NSWindowDidMoveNotification, NSWindowDidResizeNotification, NSWindowWillEnterFullScreenNotification, NSWindowDidExitFullScreenNotification])
+        [NSNotificationCenter.defaultCenter addObserverForName:name object:window queue:nil usingBlock:^(NSNotification *n) {
+            NSWindow *it = n.object;
+            if (name == NSWindowWillEnterFullScreenNotification || name == NSWindowDidExitFullScreenNotification) full = name == NSWindowWillEnterFullScreenNotification;
+            if (!full && !(it.styleMask & NSWindowStyleMaskFullScreen)) [NSUserDefaults.standardUserDefaults setObject:NSStringFromRect([it contentRectForFrameRect:it.frame]) forKey:PLACE];
+        }];
+}
+
 // The red, yellow and green button from the window's `lights` on, and the box round them as much higher.
 static void place_lights(NSWindow *window) {
     static bool placing;

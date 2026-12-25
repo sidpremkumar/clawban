@@ -110,7 +110,7 @@ test "the chat of an agent on another board, opened from elsewhere, reads its fi
     r.page(.Boards(data.BoardsPage { boards: [data.BoardRow { id: number(1), name: "Trailhead", symbol: "map" }], agents: [done] }))
     let _ = r.commands()
     r.a.window.panel.outs.push(.Opened(number(31)))
-    let _ = r.a.window.heed_panel()
+    r.a.window.heed_panel()
     assert r.a.window.page is .None && r.commands().map({ c => c.1.clone() }) == [data.Command.Card(.MarkRead { card: .Some(number(31)) })]
 }
 
@@ -313,7 +313,7 @@ test "only the lost agent's own chat gives its words to the new one, and what th
         let how = data.Start { prompt: if told == "" { .None } else { .Some(told.clone()) } }
         let card: base.Id<base.of.Card> = if whose == "another card's" { number(10) } else { number(9) }
         r.a.window.panel.outs.push(.Do { n: 77, command: .Agent(.Start { card, how }) })
-        let _ = r.a.window.heed_panel()
+        r.a.window.heed_panel()
         let went = r.commands()
         assert went.len() == 1
         let want: Option<str> = if told != "" { .Some(told.clone()) } else if whose == "its" { .Some("Use the red paint") } else { .None }

@@ -113,3 +113,11 @@ pub fn skeleton<Msg>(mut v: ui.View<Msg>, key: str, label: str, rows: u64, tall:
         }
     }
 }
+
+/// A line that warns, with its sign before it.
+pub fn warning<Msg>(mut v: ui.View<Msg>, key: str, words: str, t: Theme, box: ui.Box = ui.Box {}) {
+    v.row(key, ui.Box { gap: 6.0, ..box }) { mut v =>
+        symbol(mut v, "icon", "exclamationmark.triangle.fill", t.icon(.Meta), t.color(.AmberText))
+        v.text_box("words", words, .Fill, .Hug, t.words(mut v, .Meta, .AmberText))
+    }
+}

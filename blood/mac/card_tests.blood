@@ -293,7 +293,7 @@ priv fn Rig.has_agent(mut r: Rig, waits: bool, asks: Vec<data.Request>) {
 }
 
 test "from the first page after a start a typed answer is kept on the card, in the inbox and on the Bridge while its agent waits, and goes once it is read that it doesn't" {
-    let of: fn(Rig, str) -> str = { r, place => match place { "card" => r.a.window.card.unsent(), "inbox" => r.a.window.inbox.screen.unsent(), _ => r.a.window.bridge.unsent() } }
+    let of: fn(Rig, str) -> str = { r, place => match place { "card" => r.a.window.card.unsent(), "inbox" => r.a.window.inbox.screen.sent.written(), _ => r.a.window.bridge.sent.written() } }
     for place in ["card", "inbox", "bridge"] {
         let begins: fn(mut Rig, bool) = { mut r, waits =>
             r.page(boards(2))

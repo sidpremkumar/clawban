@@ -223,16 +223,13 @@ pub fn Mission.is_being_read(m: Mission) -> bool { m.phase == .Approve || m.amen
 /// A cancelled mission keeps its switch and its milestone, but nothing goes between them any more.
 pub fn Mission.is_synced(m: Mission) -> bool { m.sync_to_linear && m.phase != .Cancelled }
 
-/// Without what Linear changes by itself: spaces and the ends of lines.
-pub fn even_words(text: str) -> str { std.text.join([word.clone() for word in std.text.split_whitespace(text)], " ") }
-
 /// Whether Linear may have its milestone from here. Not before the plan is approved, nor while the user reads one.
 pub fn Mission.may_write_milestone(m: Mission) -> bool { m.phase is .Build | .Checks | .Done && !m.is_being_read() }
 
 /// Whether its milestone in that project hasn't its words yet, or isn't there.
 pub fn Mission.is_unsent(m: Mission, project: base.TextId<base.of.LinearProject>) -> bool {
     if !m.is_synced() || !m.may_write_milestone() { return false }
-    if m.linear is .Some(to) && to.value.project_id == project { m.title != to.value.pushed_name || even_words(m.goal) != even_words(to.value.pushed_goal) } else { true }
+    if m.linear is .Some(to) && to.value.project_id == project { m.title != to.value.pushed_name || base.one_line(m.goal) != base.one_line(to.value.pushed_goal) } else { true }
 }
 
 /// Whether a mate of its own has it. One that was settled has left it, and then the captain does.
@@ -243,4 +240,13 @@ pub fn Mission.next_decision_number(m: Mission) -> u32 {
     let last: u32 = 0
     for one in m.decisions { last = std.num.max(last, one.value.number) }
     last + 1
+}
+
+/// How the notes of a card or a stage are to be written.
+pub const BRIEF_SECTIONS: str = "Use these sections: **Goal** (one or two sentences on the outcome). **Context** (why, and the relevant links, Linear issues, PRs and prior decisions). **Steps** (numbered, concrete actions naming exact files, paths, commands, services and accounts). **Done when** (a checklist of verifiable acceptance criteria). **Verify** (the exact commands, tests or checks that prove it). **Out of scope** (what not to touch). Name things exactly; don't write 'fix the config' when you mean a specific file."
+
+/// Too short to hand to an agent, or without a way to tell that it is done. `brief` has no blanks around it.
+pub fn is_thin(brief: str) -> bool {
+    let words: str = std.text.lower(brief)
+    std.text.char_count(words) < 280 || !["done when", "acceptance", "- [ ]"].any({ sign => words.contains(sign) })
 }

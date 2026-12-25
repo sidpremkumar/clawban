@@ -178,8 +178,8 @@ priv fn arrival(from: data.Board, column: base.Id<base.of.Column>, to: data.Boar
             if found.is_none() && !to.columns[i].value.hidden && to.columns[i].value.role == from.columns[old].value.role { found = .Some(i) }
         }
     }
-    if found.is_none() { found = column_for(to, .Todo) }
-    if found.is_none() { found = first_shown(to) }
+    if found.is_none() { found = to.column_for(.Todo) }
+    if found.is_none() { found = to.first_shown() }
     if found.is_none() && !to.columns.is_empty() { found = .Some(0) }
     let .Some(i) = found else { fail no_for("That board has no columns yet.", to.name) }
     to.columns[i].value.id

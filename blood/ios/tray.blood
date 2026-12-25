@@ -35,10 +35,7 @@ fn Phone.heed_tray(mut p: Phone) {
     for out in std.mem.take(mut p.tray.outs) {
         match out {
             .Do { n, command, secret } => p.todo.push((command.clone(), .Tray { n, secret }))
-            .Show(.Card(id)) | .Show(.Chat(id)) | .Show(.App { card: id, .. }) => {
-                let place = p.place
-                p.go(place, .None, .Some(id))
-            }
+            .Show(.Card(id)) | .Show(.Chat(id)) | .Show(.App { card: id, .. }) => p.goes_to(.Some(id))
             .Show(.Page { url }) => p.link(url)
             .Show(.Link { url }) => p.follow(url)
             .Say { text } => p.says.push(text.clone())

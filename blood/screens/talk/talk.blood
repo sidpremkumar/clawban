@@ -48,10 +48,7 @@ priv fn item_of(i: data.ChatItem, draws: bool) -> chat.Item {
 /// What Clawban told an agent, for a person: the tags round others' words are for the agent alone, and a table among them is one again.
 priv fn to_read(text: str) -> str { base.unfenced(text, { said => if said.contains("\n") { said.clone() } else { kit.text.unrolled(said) } }) }
 
-priv fn asked_in(page: data.ChatPage, id: str) -> Option<data.Request> {
-    for r in page.requests { if r.id == id { return .Some(r.clone()) } }
-    .None
-}
+priv fn asked_in(page: data.ChatPage, id: str) -> Option<data.Request> { page.requests.find({ r => r.id == id }) }
 
 /// A page to sign in on is only named, with its link: what is done there answers it.
 priv fn asking(r: data.Request) -> chat.Item {

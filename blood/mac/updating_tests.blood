@@ -22,7 +22,12 @@ test "a new version waits in Settings until the user presses for it" {
     for _ in 0..3 { r.hear(.Minute) }
     assert r.todo().is_empty() && !r.says("Install updates automatically")
     r.press("Restart to Update")
-    assert r.todo() == [.Fetch] && !r.says("Restart to Update")
+    // First whether there is a newer one by now.
+    assert r.todo() == [.Look] && !r.says("Restart to Update")
+    r.hear(.Update { it: .Said("checking ") })
+    assert r.says("Checking for updates, then restarting") && r.todo().is_empty()
+    r.hear(.Update { it: .Said("found 0.1.8") })
+    assert r.todo() == [.Fetch]
     r.hear(.Update { it: .Said("downloading 50") })
     assert r.says("Downloading 0.1.8: 50%, then restarting")
     r.hear(.Update { it: .Said("ready ") })

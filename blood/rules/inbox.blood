@@ -20,7 +20,7 @@ priv fn inbox_command(mut boards: data.Workspace, command: data.InboxCommand, by
             may_settle(by)?
             let b: u64 = board_at(boards, board)?
             let i: u64 = open_item(boards.boards[b].value, item)?
-            let words: str = one_line(answer)
+            let words: str = base.one_line(answer)
             if words.is_empty() { fail no("Write the answer first.") }
             next = tell_minion(boards.boards[b].value, boards.boards[b].value.inbox[i].value, words, by, on_own)
             settle(mut boards.boards[b].value, i, if by == .User { words } else if on_own { "${agent_name(by)}: $words" } else { "$words${passed_on(by)}" }, now.seen.at)
@@ -44,7 +44,7 @@ priv fn inbox_command(mut boards: data.Workspace, command: data.InboxCommand, by
             // The captain has to hear it only when it knew of the item.
             let is_news: bool = old.digested_at.is_some() || old.discussed_at.is_some()
             if is_news { boards.boards[b].value.inbox[i].value.withdrawn_unheard_at = .Some(now.seen.at) }
-            let words: str = one_line(why)
+            let words: str = base.one_line(why)
             settle(mut boards.boards[b].value, i, if words.is_empty() { "Withdrawn by the minion" } else { "Withdrawn: $words" }, now.seen.at)
         }
         .Discuss { board, item, on } => {
@@ -69,11 +69,11 @@ priv fn new_item(asked: data.InboxDraft, at: base.Moment) -> data.InboxItem fail
     if asked.id.text.is_empty() { fail no("An inbox item needs an id.") }
     if asked.pick is .Some(pick) { if pick.to_u64() >= asked.options.len() { fail no("The pick isn't one of the options.") } }
     let detail: str = data.without_tag(asked.detail)
-    let summary: str = data.without_tag(one_line(asked.summary))
+    let summary: str = data.without_tag(base.one_line(asked.summary))
     data.InboxItem {
-        card_id: asked.card, created_at: at, html: if asked.html is .Some(page) { .Some(first_chars(page, DRAWN_LIMIT)) } else { .None }
+        card_id: asked.card, created_at: at, html: if asked.html is .Some(page) { .Some(base.first_chars(page, DRAWN_LIMIT)) } else { .None }
         id: asked.id.clone(), kind: asked.kind, options: [json.keep(option.clone()) for option in asked.options], pick: asked.pick
-        summary: if summary.is_empty() { summary_of(detail) } else { cap(summary, SUMMARY_LIMIT) }, detail
+        summary: if summary.is_empty() { summary_of(detail) } else { base.cut(summary, SUMMARY_LIMIT, true) }, detail
     }
 }
 
@@ -174,7 +174,7 @@ priv fn card_of(item: data.InboxItem) -> Option<base.Id<base.of.Card>> {
     let link: str = "clawban://card/"
     for text in [item.detail.clone(), item.summary.clone()] {
         let at: u64 = text.find(link) ?? { continue }
-        let rest: str = first_chars(text[at + link.len()..], 36)
+        let rest: str = base.first_chars(text[at + link.len()..], 36)
         if base.Id.parse<base.of.Card>(rest) is .Some(id) { return .Some(id) }
     }
     .None
@@ -184,7 +184,7 @@ priv fn card_of(item: data.InboxItem) -> Option<base.Id<base.of.Card>> {
 priv fn summary_of(message: str) -> str {
     let paragraph: str = ""
     for part in message.split("\n\n") { if paragraph.is_empty() { paragraph = part.trim() } }
-    let line: str = one_line(paragraph.replace("**", "").replace("`", ""))
+    let line: str = base.one_line(paragraph.replace("**", "").replace("`", ""))
     let flat: str = line[line.skip_bytes(0, { b => b == '#' || b == '-' || b == '>' || b == '*' || b == ' ' })..].clone()
     let words: Vec<str> = []
     for word in flat.split(" ") {
@@ -192,5 +192,5 @@ priv fn summary_of(message: str) -> str {
         words.push(word.clone())
         if word.ends_with("!") || word.ends_with("?") { break }
     }
-    cap(std.text.join(words, " "), SUMMARY_LIMIT)
+    base.cut(std.text.join(words, " "), SUMMARY_LIMIT, true)
 }
