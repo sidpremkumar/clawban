@@ -29,7 +29,7 @@ and its MCP port. `cargo run -p clawban-mac` and `rust/scripts/bundle-mac.sh` ma
 
 ## Clawban for iPhone: pushing to `main` uploads a TestFlight build
 
-`rust/apps/ios` (target/scheme `ClawbanIOS`) is the iPhone app. `.github/workflows/ios.yml` builds it on PRs that
+`blood/ios` is the iPhone app; `blood/ios/app/build.sh` builds it, unsigned. `.github/workflows/ios.yml` builds it on PRs that
 touch it and, on `main`, uploads a TestFlight build when it changed (`scripts/ci-ios-plan.sh -v`; opt out with
 `[skip testflight]`). iOS-only commits don't build a Mac beta. Don't run `scripts/testflight.sh` by hand after pushing;
 check `gh run list --workflow ios.yml -L 3`. Details: `docs/ios.md`.

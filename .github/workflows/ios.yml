@@ -1,8 +1,8 @@
 # Clawban for iPhone. Runs on Sid's Mac (self-hosted runners labelled clawban-build-mac, the same ones as ci.yml),
 # never on GitHub-hosted runners. See docs/ios.md.
-# PRs that touch the iOS app, and every push to main: build it (unsigned).
-# Push to main (after the build passes): if the iOS app changed since the last TestFlight build, archive, sign and
-# upload a new one (scripts/ci-ios-plan.sh decides; scripts/testflight.sh does it).
+# PRs that touch the app in blood/ios, or what it is made of: archive it for a real iPhone and look it over. It is neither signed nor sent.
+# Push to main: if that app changed since the last TestFlight build, archive, sign and upload a new one (scripts/ci-ios-plan.sh decides;
+# scripts/testflight.sh does it).
 # PRs from forks get no CI: this repo is public, and their code would run on Sid's Mac.
 name: iOS
 
@@ -11,21 +11,32 @@ on:
     branches: [main]
   pull_request:
     paths:
-      - 'rust/apps/ios/**'
-      # The crates the app depends on: scripts/ci-ios-plan.sh says how they are kept right.
-      - 'rust/crates/clawban-domain/**'
-      - 'rust/crates/clawban-kit/**'
-      - 'rust/Cargo.toml'
-      - 'rust/Cargo.lock'
-      - 'rust/rust-toolchain.toml'
-      - 'rust/scripts/build-ios-xcframework.sh'
-      - 'Sources/ClawbanIOS/**'
-      - 'project.yml'
+      # The packages that ios.host is made of, as in scripts/ci-ios-plan.sh: blood/scripts/facts_tests.py fails when they differ.
+      - 'blood/base/**'
+      - 'blood/chat/**'
+      - 'blood/data/**'
+      - 'blood/files/**'
+      - 'blood/ios/**'
+      - 'blood/json/**'
+      - 'blood/kit/**'
+      - 'blood/screens/bridge/**'
+      - 'blood/screens/inbox/**'
+      - 'blood/screens/missions/**'
+      - 'blood/screens/page/**'
+      - 'blood/screens/pick/**'
+      - 'blood/screens/pulls/**'
+      - 'blood/screens/sent/**'
+      - 'blood/screens/talk/**'
+      - 'blood/package.lock'
+      - 'blood/workspace.blood'
+      - 'blood/pack/toolchain.sh'
+      # The one file of the Mac app that PageView.m takes in.
+      - 'blood/shell/native/ahead.h'
       - '.github/workflows/ios.yml'
+      - 'scripts/ci-ios-plan.sh'
       - 'scripts/testflight.sh'
-      - 'rust/xtask/src/asc.rs'
-      - 'rust/xtask/src/ios_signing.rs'
-      - 'rust/xtask/src/testflight_status.rs'
+      # The last one that fits a file counts.
+      - '!blood/**/*_tests.blood'
   workflow_dispatch:
     inputs:
       force:
@@ -33,89 +44,75 @@ on:
         type: boolean
         default: false
 
+permissions:
+  contents: read
+
 concurrency:
   group: ios-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, clawban-build-mac]
-    timeout-minutes: 60
-    outputs:
-      plan: ${{ steps.plan.outputs.plan }}
+    # More than its steps may take together, so that the last one still removes Blood's folder.
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@v4
         with:
-          # Push to main needs tags so scripts/ci-ios-plan.sh can skip non-iOS commits before building.
-          fetch-depth: ${{ github.event_name == 'pull_request' && 1 || 0 }}
           clean: false
+          persist-credentials: false
 
-      - name: Plan
-        id: plan
+      # What an earlier run built of Blood goes, and nothing else.
+      - name: Clear Blood's build folder
         timeout-minutes: 5
-        env:
-          EVENT: ${{ github.event_name }}
-          FORCE: ${{ inputs.force }}
-          TMPDIR: ${{ runner.temp }}
-        run: |
-          if [ "$EVENT" = "pull_request" ]; then
-            plan=build
-          elif [ "$FORCE" = "true" ]; then
-            plan=testflight
-          else
-            plan=$(./scripts/ci-ios-plan.sh -v)
-          fi
-          echo "plan=$plan" >> "$GITHUB_OUTPUT"
-          echo "### iOS plan: \`$plan\` ($(git rev-parse --short HEAD))" >> "$GITHUB_STEP_SUMMARY"
+        run: blood/scripts/pack/clear.sh blood/build || true
+
+      # Before anything is fetched or built. Nothing else is cleared away for it.
+      - name: Room for the iPhone app
+        timeout-minutes: 5
+        run: blood/scripts/pack/space.sh 5 "the iPhone app"
 
       - name: Install XcodeGen
-        if: steps.plan.outputs.plan != 'none'
+        timeout-minutes: 5
         run: command -v xcodegen >/dev/null || brew install xcodegen
 
-      # The runner is a LaunchAgent, so it doesn't read the shell profile that puts Cargo on PATH.
-      - name: Find rustup
-        if: steps.plan.outputs.plan != 'none'
+      # Blood itself, in a folder that is gone at the end. Nothing is installed.
+      - name: Blood
+        id: blood
+        timeout-minutes: 10
         run: |
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          PATH="$HOME/.cargo/bin:$PATH"
-          command -v rustup >/dev/null || { echo "::error::Install rustup on this Mac once: https://rustup.rs"; exit 1; }
+          folder=$(mktemp -d "$RUNNER_TEMP/blood.XXXXXX")
+          echo "folder=$folder" >> "$GITHUB_OUTPUT"
+          blood/pack/toolchain.sh "$folder/blood"
+          echo "$folder/blood/bin" >> "$GITHUB_PATH"
 
-      - name: Install the pinned toolchain and the iPhone targets
-        if: steps.plan.outputs.plan != 'none'
-        working-directory: rust
+      # For a real iPhone, with an id that is nobody's, and no simulator on the build Mac.
+      - name: Archive, not signed and not sent
+        timeout-minutes: 30
+        env:
+          BLOOD_PACKAGES: ${{ steps.blood.outputs.folder }}/blood/home/.cache/blood/pkgs
+        run: blood/ios/app/build.sh archive 0.0.1 1
+
+      - name: Clean up
+        if: always() && steps.blood.outputs.folder != ''
+        timeout-minutes: 5
+        env:
+          FOLDER: ${{ steps.blood.outputs.folder }}
         run: |
-          rustup toolchain install
-          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
-
-      - name: Build the XCFramework
-        if: steps.plan.outputs.plan != 'none'
-        timeout-minutes: 15
-        run: rust/scripts/build-ios-xcframework.sh
-
-      - name: Generate the Xcode project
-        if: steps.plan.outputs.plan != 'none'
-        run: xcodegen generate
-
-      # A generic device build: no signing, and no simulator needed on the build Mac.
-      - name: Build
-        if: steps.plan.outputs.plan != 'none'
-        timeout-minutes: 20
-        run: |
-          mkdir -p build
-          status=0
-          xcodebuild -project Clawban.xcodeproj -scheme ClawbanIOS -configuration Debug \
-            -destination 'generic/platform=iOS' -derivedDataPath build/iOSDD build \
-            CODE_SIGNING_ALLOWED=NO > build/ios-build.log 2>&1 || status=$?
-          grep -E ": error:" build/ios-build.log | head -n 60 || true
-          tail -n 5 build/ios-build.log
-          exit $status
+          # Both are tried, whatever becomes of the first.
+          cleared=0
+          blood/scripts/pack/clear.sh blood/build || cleared=1
+          case "$FOLDER" in "$RUNNER_TEMP"/blood.??????) ;; *) echo "::error::That isn't the folder of this run"; exit 1 ;; esac
+          chmod -R u+w "$FOLDER" || true
+          rm -rf "$FOLDER"
+          exit "$cleared"
 
   testflight:
-    needs: build
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.build.outputs.plan == 'testflight'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: [self-hosted, clawban-build-mac]
-    timeout-minutes: 60
+    # More than its steps may take together, so that the last one still removes Blood's folder.
+    timeout-minutes: 90
     concurrency:
       group: clawban-testflight
       cancel-in-progress: false
@@ -129,6 +126,11 @@ jobs:
           fetch-depth: 0
           clean: false
 
+      # What an earlier run built of Blood goes, and nothing else.
+      - name: Clear Blood's build folder
+        timeout-minutes: 5
+        run: blood/scripts/pack/clear.sh blood/build || true
+
       - name: Plan
         id: plan
         timeout-minutes: 5
@@ -140,27 +142,62 @@ jobs:
           echo "plan=$plan" >> "$GITHUB_OUTPUT"
           echo "### iOS plan: \`$plan\` ($(git rev-parse --short HEAD))" >> "$GITHUB_STEP_SUMMARY"
 
-      # The runner is a LaunchAgent, so it doesn't read the shell profile that puts Cargo on PATH.
-      - name: Find rustup
+      # Before anything is fetched or built. Nothing else is cleared away for it.
+      - name: Room for the iPhone app
+        if: steps.plan.outputs.plan == 'testflight'
+        timeout-minutes: 5
+        run: blood/scripts/pack/space.sh 5 "the iPhone app"
+
+      - name: Install XcodeGen
+        if: steps.plan.outputs.plan == 'testflight'
+        timeout-minutes: 5
+        run: command -v xcodegen >/dev/null || brew install xcodegen
+
+      # Blood itself, in a folder that is gone at the end. Nothing is installed.
+      - name: Blood
+        if: steps.plan.outputs.plan == 'testflight'
+        id: blood
+        timeout-minutes: 10
+        run: |
+          folder=$(mktemp -d "$RUNNER_TEMP/blood.XXXXXX")
+          echo "folder=$folder" >> "$GITHUB_OUTPUT"
+          blood/pack/toolchain.sh "$folder/blood"
+          echo "$folder/blood/bin" >> "$GITHUB_PATH"
+
+      # For scripts/testflight.sh's calls to App Store Connect. The runner is a LaunchAgent, so it doesn't read the shell profile that puts
+      # Cargo on PATH.
+      - name: Find rustup and the pinned toolchain
+        if: steps.plan.outputs.plan == 'testflight'
+        timeout-minutes: 10
         run: |
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           PATH="$HOME/.cargo/bin:$PATH"
           command -v rustup >/dev/null || { echo "::error::Install rustup on this Mac once: https://rustup.rs"; exit 1; }
-
-      - name: Install the pinned toolchain and the iPhone targets
-        working-directory: rust
-        run: |
-          rustup toolchain install
-          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+          cd rust && rustup toolchain install
 
       - name: Upload to TestFlight
         if: steps.plan.outputs.plan == 'testflight'
-        timeout-minutes: 25
+        timeout-minutes: 30
         env:
           # Don't hold a self-hosted build runner hostage for 15-20 min polling App Store Connect after upload + tag.
           NO_WAIT: "1"
+          BLOOD_PACKAGES: ${{ steps.blood.outputs.folder }}/blood/home/.cache/blood/pkgs
         run: |
           set -o pipefail
           mkdir -p build/ios
           ./scripts/testflight.sh | tee build/ios/testflight.log
           grep -E "^TestFlight:" build/ios/testflight.log >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Clean up
+        if: always() && steps.blood.outputs.folder != ''
+        timeout-minutes: 5
+        env:
+          FOLDER: ${{ steps.blood.outputs.folder }}
+        run: |
+          # Both are tried, whatever becomes of the first.
+          cleared=0
+          blood/scripts/pack/clear.sh blood/build || cleared=1
+          case "$FOLDER" in "$RUNNER_TEMP"/blood.??????) ;; *) echo "::error::That isn't the folder of this run"; exit 1 ;; esac
+          chmod -R u+w "$FOLDER" || true
+          rm -rf "$FOLDER"
+          exit "$cleared"

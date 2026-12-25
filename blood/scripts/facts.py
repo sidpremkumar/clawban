@@ -36,7 +36,7 @@ ABOUT = {
     "frame": ("scripts/frame_test.sh", "shell"),
     "drop": ("scripts/drop_test.sh", "shell"),
     "box": ("scripts/drive", "shell", "scripts/not-on-27.txt"),
-    "phone": ("ios/app", "scripts/ios"),
+    "phone": ("ios/app", "scripts/ios", "../scripts/testflight.sh"),
     "pack": ("pack", "scripts/pack"),
     "publishing": ("pack", "scripts/pack", "../.github/workflows", "../scripts", "../rust/scripts", "../rust/xtask/src"),
     "takeover": ("pack", "scripts/takeover", "takeover"),
@@ -260,14 +260,20 @@ def packages():
     return found
 
 
-def made_of(name, have):
-    """The code that a program is built from: its package's, and that of each it uses. Tests aren't in it. What Blood itself has is named with its version."""
-    built, more = set(), [name]
+def used_by(*names, have):
+    """These packages and each that they use, but for what only tests need."""
+    built, more = set(), list(names)
     while more:
         one = more.pop()
         if one in have and one not in built:
             built.add(one)
             more += have[one][2]
+    return built
+
+
+def made_of(name, have):
+    """The code that a program is built from: its package's, and that of each it uses. Tests aren't in it. What Blood itself has is named with its version."""
+    built = used_by(name, have=have)
     code = hashlib.sha256()
     for f in ["workspace.blood", "package.lock", *files()]:
         if (ROOT / f).is_file() and (owner(f, have) in built or f in ("workspace.blood", "package.lock")) and not f.endswith("_tests.blood"):
@@ -347,13 +353,7 @@ def choose(files, have):
     if all(f.startswith("../") for f in files):
         left |= dict.fromkeys(("check", "lint"), "nothing changed in blood/")
     for step, more in PROGRAMS.items():
-        built, more = set(), list(more)
-        while more:
-            name = more.pop()
-            if name in have and name not in built:
-                built.add(name)
-                more += have[name][2]
-        if not touched & built and f"scripts/{step}/check.sh" not in files:
+        if not touched & used_by(*more, have=have) and f"scripts/{step}/check.sh" not in files:
             left[step] = "nothing changed that it builds"
     return {step: names.get(step, []) for step in every if step not in left}, left
 

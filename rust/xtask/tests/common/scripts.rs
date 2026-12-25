@@ -107,7 +107,6 @@ impl ScriptsTest {
         let files = [
             "scripts/ci-release-plan.sh",
             "scripts/ci-promote-plan.sh",
-            "scripts/ci-ios-plan.sh",
             "project.yml",
             "rust/apps/mac/rune.toml",
             "rust/scripts/ed25519.swift",

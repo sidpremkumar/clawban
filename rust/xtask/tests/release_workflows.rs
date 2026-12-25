@@ -358,14 +358,6 @@ fn release_plan(t: &ScriptsTest, files: &[&str], message: &str) -> String {
     done.stdout.trim().to_owned()
 }
 
-fn ios_plan(t: &ScriptsTest, files: &[&str]) -> String {
-    t.base.git(&["tag", "-f", "ios-build-1"]);
-    t.base.commit("Change", files);
-    let done = t.script("ci-ios-plan.sh", &["-v"], &[]);
-    assert_eq!(done.code, 0, "{}", done.stderr);
-    done.stdout.trim().to_owned()
-}
-
 #[test]
 fn test_only_what_the_app_is_built_from_counts() {
     let t = ScriptsTest::new();
@@ -485,96 +477,4 @@ fn test_a_label_waits_for_the_next_push_however_many_betas_came_since_the_releas
             .join("\n")
             .contains("api repos/sidpremkumar/clawban/releases/latest")
     );
-}
-
-#[test]
-fn test_only_what_the_iphone_app_is_built_from_uploads_to_testflight() {
-    let t = ScriptsTest::new();
-    for file in [
-        "rust/apps/ios/src/lib.rs",
-        "rust/crates/clawban-kit/src/lib.rs",
-        "rust/crates/clawban-domain/src/lib.rs",
-        "rust/Cargo.toml",
-        "rust/Cargo.lock",
-        "rust/rust-toolchain.toml",
-        "rust/scripts/build-ios-xcframework.sh",
-        "Sources/ClawbanIOS/Assets.xcassets/Contents.json",
-        "project.yml",
-    ] {
-        assert_eq!(ios_plan(&t, &[file]), "testflight", "{file}");
-    }
-    let non_ios = [
-        "rust/crates/clawban-engine/src/lib.rs",
-        "rust/crates/clawban-store/src/lib.rs",
-        "rust/apps/mac/src/main.rs",
-        "rust/goldens/ios/home.png",
-        "Sources/Clawban/App.swift",
-        "docs/ios.md",
-    ];
-    assert_eq!(ios_plan(&t, &non_ios), "none");
-}
-
-#[test]
-fn test_the_iphone_paths_name_every_crate_the_app_depends_on() {
-    let t = ScriptsTest::new();
-    let root = repo_root();
-    let manifest = root.join("rust/Cargo.toml");
-    let tree = run_cmd(
-        "cargo",
-        &[
-            "tree",
-            "--locked",
-            "--manifest-path",
-            manifest.to_str().unwrap(),
-            "-p",
-            "clawban-ios",
-            "--target",
-            "aarch64-apple-ios",
-            "-e",
-            "normal,build",
-            "--prefix",
-            "none",
-        ],
-        None,
-        true,
-    )
-    .stdout;
-    let marker = format!("({}/rust/crates/", root.display());
-    let mut needed = BTreeSet::new();
-    for line in tree.lines() {
-        if let Some(pos) = line.find(&marker) {
-            let rest = &line[pos + marker.len()..];
-            if let Some(end) = rest.find([')', '/']) {
-                needed.insert(rest[..end].to_owned());
-            }
-        }
-    }
-    assert!(needed.contains("clawban-kit"), "needed={needed:?}");
-
-    let mut crates = BTreeSet::new();
-    for entry in fs::read_dir(root.join("rust/crates")).unwrap() {
-        let p = entry.unwrap().path();
-        if p.join("Cargo.toml").exists() {
-            crates.insert(p.file_name().unwrap().to_string_lossy().into_owned());
-        }
-    }
-    let planned: BTreeSet<String> = crates
-        .into_iter()
-        .filter(|crate_name| {
-            ios_plan(&t, &[&format!("rust/crates/{crate_name}/src/lib.rs")]) == "testflight"
-        })
-        .collect();
-    assert_eq!(planned, needed, "IOS_APP in scripts/ci-ios-plan.sh");
-
-    let ios_yml = fs::read_to_string(root.join(".github/workflows/ios.yml")).unwrap();
-    let yml_crates: BTreeSet<String> = ios_yml
-        .lines()
-        .filter_map(|line| {
-            let trimmed = line.trim();
-            let rest = trimmed.strip_prefix("- 'rust/crates/")?;
-            let crate_name = rest.strip_suffix("/**'")?;
-            Some(crate_name.to_owned())
-        })
-        .collect();
-    assert_eq!(yml_crates, needed);
 }

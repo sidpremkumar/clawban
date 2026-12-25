@@ -302,6 +302,46 @@ class Chosen(unittest.TestCase):
                 self.assertEqual(unread_in(text, root), sees, text)
 
 
+class Phone(unittest.TestCase):
+    def test_what_the_iphone_app_is_made_of_builds_it_on_a_pull_request_and_uploads_it_from_main(self):
+        have, top = facts.packages(), facts.ROOT.parent
+        folders = {name: f"blood/{have[name][0]}/" for name in have}
+        ours = facts.used_by("ios", have=have)
+        self.assertTrue({"ios", "base", "kit"} <= ours, ours)
+        beside = ["blood/pack/toolchain.sh", "blood/package.lock", "blood/shell/native/ahead.h", "blood/workspace.blood"]
+        text = (top / ".github/workflows/ios.yml").read_text()
+        paths = re.findall(r"(?m)^      - '(.*)'$", re.search(r"(?m)^  pull_request:\n    paths:\n((?:      .*\n)+)", text)[1])
+        workflow = [".github/workflows/ios.yml", "scripts/ci-ios-plan.sh", "scripts/testflight.sh"]
+        self.assertEqual(sorted(paths[:-1]), sorted([*beside, *workflow, *(f"{folders[name]}**" for name in ours)]))
+        # GitHub goes by the last one that fits, so this has to come after what it takes from.
+        self.assertEqual(paths[-1], "!blood/**/*_tests.blood")
+        with tempfile.TemporaryDirectory() as folder:
+            git = lambda *args: subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "commit.gpgsign=false", *args], cwd=folder, check=True, capture_output=True)
+            git("init", "-q", "-b", "main")
+            script = pathlib.Path(folder, "scripts/ci-ios-plan.sh")
+            script.parent.mkdir()
+            script.write_bytes((top / "scripts/ci-ios-plan.sh").read_bytes())
+
+            def plan(*files, message="a"):
+                git("add", "-A")
+                git("commit", "-q", "--allow-empty", "-m", "before")
+                git("tag", "-f", "ios-build-1")
+                for f in files:
+                    pathlib.Path(folder, f).parent.mkdir(parents=True, exist_ok=True)
+                    pathlib.Path(folder, f).write_text(f"{time.monotonic_ns()}")
+                git("add", "-A")
+                git("commit", "-q", "-m", message)
+                return subprocess.run(["bash", script], check=True, capture_output=True, text=True).stdout.strip()
+
+            for one in [*beside, "blood/ios/app/PhoneView.m", "blood/ios/app/project.yml", *(f"{folders[name]}x.blood" for name in ours)]:
+                self.assertEqual(plan(one), "testflight", one)
+            others = [f"{folders[name]}x.blood" for name in have if name not in ours]
+            self.assertGreater(len(others), 10)
+            self.assertEqual(plan(*others, "blood/ios/x_tests.blood", "blood/ios/app/PhoneTests.swift", "blood/docs/a.md", "blood/pack/switch", "project.yml", "docs/ios.md",
+                                  "rust/apps/ios/src/lib.rs", "scripts/testflight.sh", ".github/workflows/ios.yml"), "none")
+            self.assertEqual(plan("blood/ios/x.blood", message="a [skip testflight]"), "none")
+
+
 class NotOn27(unittest.TestCase):
     def test_the_list_names_only_what_there_is(self):
         have, named = facts.packages(), facts.not_on_27()

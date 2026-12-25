@@ -16,11 +16,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 VERBOSE="${1:-}"
 
-# Paths the iOS app is built from. Extended regex, matched per file. The crates are the ones rust/apps/ios depends on,
-# directly or not, and must follow its dependencies, here and in the paths of ios.yml:
-#   cd rust && cargo tree -p clawban-ios --target aarch64-apple-ios -e normal,build
-# rust/xtask/tests/release_workflows.rs fails when they differ.
-IOS_APP='^rust/(apps/ios|crates/clawban-(domain|kit))/|^rust/(Cargo\.(toml|lock)|rust-toolchain\.toml)$|^rust/scripts/build-ios-xcframework\.sh$|^Sources/ClawbanIOS/|^project\.yml$'
+# Paths the iOS app is built from. Extended regex, matched per file. The packages are the ones blood/ios uses, directly or not, here and in
+# the paths of ios.yml. A test in blood/scripts fails when they differ.
+IOS_APP='^blood/(base|chat|data|files|ios|json|kit|screens/(bridge|inbox|missions|page|pick|pulls|sent|talk))/|^blood/(package\.lock|workspace\.blood|pack/toolchain\.sh|shell/native/ahead\.h)$'
+NOT_IOS_APP='_tests\.blood$|^blood/ios/app/PhoneTests\.swift$'
 
 say() { if [ "$VERBOSE" = "-v" ]; then printf '%s\n' "$@" >&2; fi; }
 
@@ -36,7 +35,8 @@ say "Last TestFlight build was ${tag} (${base:0:7}); HEAD is $(git rev-parse --s
 
 for c in $(git rev-list --no-merges "$base..HEAD"); do
   files=$(git diff-tree --no-commit-id --name-only -r "$c")
-  [ -n "$files" ] && printf '%s\n' "$files" | /usr/bin/grep -E "$IOS_APP" >/dev/null || continue
+  files=$(printf '%s\n' "$files" | /usr/bin/grep -E "$IOS_APP" | /usr/bin/grep -Ev "$NOT_IOS_APP" || true)
+  [ -n "$files" ] || continue
   msg=$(git log -1 --format=%B "$c")
   if printf '%s\n' "$msg" | /usr/bin/grep -iF '[skip testflight]' >/dev/null || printf '%s\n' "$msg" | /usr/bin/grep -iE '^[[:space:]]*testflight:[[:space:]]*none' >/dev/null; then
     say "  ${c:0:7} changes the iOS app but opts out: $(git log -1 --format=%s "$c")"
