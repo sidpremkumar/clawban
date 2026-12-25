@@ -176,12 +176,16 @@ priv fn Loop.sync_windows<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clo
         let win = spec.win
         if !l.panes.view_of().any({ p => p.win == win }) {
             let mode: ui.SurfaceMode = if spec.under_tray { .FloatingPanel { start_hidden: true, min_w_pt: spec.min_w, min_h_pt: spec.min_h } } else { .Standard { start_hidden: true, min_w_pt: spec.min_w, min_h_pt: spec.min_h } }
-            let sh = ui.Window.open(spec.w, spec.h, spec.title, look, mode)
+            let at: Vec<f64> = [spec.min_w.to_f64(), spec.min_h.to_f64(), spec.w.to_f64(), spec.h.to_f64()]
+            let was: u64 = if spec.kept { Native.place_kept(mut at) } else { 0 }
+            let (wide, high) = (at[2].to_f32(), at[3].to_f32())
+            let sh = ui.Window.open(wide, high, spec.title, look, mode)
             if !sh.is_open() { continue }
             for f in kit.text.slanted() { let _ = sh.font(f.0, f.1, 0) }
             Native.watch(sh.host_handle())
+            if spec.kept { Native.place_keep(sh.host_handle(), at[0], at[1], was) }
             l.opened += 1
-            let scene = ui.Scene.open_in<Msg>(l.opened, ROOM, spec.w, spec.h)
+            let scene = ui.Scene.open_in<Msg>(l.opened, ROOM, wide, high)
             if l.system is .Some(is) { scene.prefer(motion_of(is)) }
             l.panes.push(Pane { win, title: spec.title.clone(), shell: move sh, scene: move scene, under_tray: spec.under_tray, behind: l.is_behind && !spec.under_tray })
         }

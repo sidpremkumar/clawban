@@ -26,8 +26,8 @@ pub enum BesideIn {
     Edge { what: kit.EdgeIn }
     /// The sheet for a new buddy.
     Buddy { on: bool }
-    Name { what: kit.FieldIn }
-    Emoji { what: kit.FieldIn }
+    /// The new buddy's name, or its emoji.
+    Named { face: bool, what: kit.FieldIn }
     Face { ix: u64 }
     StartBuddy
 }
@@ -72,7 +72,7 @@ pub struct Beside {
     board: Option<data.Board> = .None
     url: str = ""
     page: Option<data.PullPage> = .None
-    sent: screens.sent.Sent = screens.sent.Sent.new()
+    pub sent: screens.sent.Sent = screens.sent.Sent.new()
     starts: Vec<Starts> = []
     /// Threads that were lost and start again: who has the chat, by the row, and the thread it was.
     moves: Vec<Starts> = []
@@ -177,10 +177,6 @@ pub fn Beside.hears_of(mut s: Beside, thread: base.TextId<base.of.Thread>, is_go
     if is_gone { if s.talk() is .Some(it) && it.0 == thread { s.lost = .Some(thread.clone()) } } else if s.lost == .Some(thread.clone()) { s.lost = .None }
 }
 fn Beside.is_lost(s: Beside) -> bool { s.lost.is_some() && s.talk() is .Some(it) && s.lost == .Some(it.0) }
-
-/// A question is written that nobody was asked.
-pub fn Beside.unsent(s: Beside) -> Vec<screens.sent.Kept> { s.sent.unsent() }
-pub fn Beside.bring_back(mut s: Beside, all: Vec<screens.sent.Kept>) { s.sent.bring_back(all) }
 
 /// Asks the window for a start, unless one like it is on its way.
 priv fn Beside.begins(mut s: Beside, row: str, ask: str, with: data.ReviewChat, text: str, was: Option<base.TextId<base.of.Thread>> = .None, sent: str = "") {
@@ -297,7 +293,7 @@ pub fn Beside.on(mut s: Beside, move input: BesideIn, mut cmds: ui.Cmds<BesideIn
             let _ = s.sent.typed[i].words.apply_change(change)
         }
         .Typed { what: .Submit } | .Start => s.asks(s.words(s.pull_row()), OWN)
-        .Typed { .. } | .Name { what: .Escape | .Leave } | .Emoji { what: .Escape | .Leave } => {}
+        .Typed { .. } | .Named { what: .Escape | .Leave, .. } => {}
         .Talk { buddy } => s.edits(.ActiveBuddy(buddy))
         .Options => s.outs.push(.Menu { x: s.options.x, y: s.options.y + s.options.h + 4.0 })
         .Edge { what } => {
@@ -315,19 +311,15 @@ pub fn Beside.on(mut s: Beside, move input: BesideIn, mut cmds: ui.Cmds<BesideIn
                 cmds.focus(s.name_id())
             } else { cmds.focus(s.options_id()) }
         }
-        .Name { what: .Change { change } } => if s.new.clone() is .Some(new) {
-            let _ = new.name.apply_change(change)
-            s.new = .Some(new)
-        }
-        .Emoji { what: .Change { change } } => if s.new.clone() is .Some(new) {
-            let _ = new.emoji.apply_change(change)
+        .Named { face, what: .Change { change } } => if s.new.clone() is .Some(new) {
+            let _ = if face { new.emoji.apply_change(change) } else { new.name.apply_change(change) }
             s.new = .Some(new)
         }
         .Face { ix } => if s.new.clone() is .Some(new) && ix < FACES.len() {
             new.emoji.set(FACES[ix])
             s.new = .Some(new)
         }
-        .Name { what: .Submit } | .Emoji { what: .Submit } | .StartBuddy => s.starts_buddy()
+        .Named { what: .Submit, .. } | .StartBuddy => s.starts_buddy()
         .Do(what) => s.does(what)
     }
 }

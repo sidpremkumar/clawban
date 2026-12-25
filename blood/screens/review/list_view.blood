@@ -21,10 +21,7 @@ pub fn draw_list(mut v: ui.View<ListIn>, key: str, s: List, t: kit.Theme) {
             let on = tab_of(s.filter)
             kit.segmented(mut v, "tabs", "Which ones", tabs, on, t, { pick => ListIn.Filter { ix: pick.ix, focus: pick.focus } }, std.num.max(s.width - 24.0, 200.0))
         }
-        if s.trouble() != "" && !s.lines.is_empty() { v.row("why", ui.Box { gap: 6.0, pad: ui.Insets { left: 12.0, right: 12.0, bottom: SIDE } }) { mut v =>
-            kit.symbol(mut v, "icon", "exclamationmark.triangle.fill", t.icon(.Meta), t.color(.AmberText))
-            v.text_box("words", s.trouble(), .Fill, .Hug, t.words(mut v, .Meta, .AmberText))
-        } }
+        if s.trouble() != "" && !s.lines.is_empty() { kit.warning(mut v, "why", s.trouble(), t, ui.Box { pad: ui.Insets { left: 12.0, right: 12.0, bottom: SIDE } }) }
         v.row("body", ui.Box.fill()) { mut v =>
             if !s.lines.is_empty() { return kit.scroll(mut v, "list", "Pull requests", s.list, kit.ScrollLook {}, t, { what => ListIn.Scroll { what } }) { mut v, i => draw_line(mut v, s, i, t) } }
             if s.all.is_empty() && s.trouble() != "" { kit.empty_state(mut v, "empty", .Failed, "", "The pull requests can't be read", s.trouble(), t) { mut v => kit.button(mut v, "again", if s.is_reading { "Trying…" } else { "Try Again" }, kit.ButtonLook { busy: s.is_reading }, t, .Refresh) } }

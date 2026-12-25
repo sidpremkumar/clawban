@@ -83,9 +83,9 @@ pub fn draw_new_buddy(mut v: ui.View<BesideIn>, key: str, s: Beside, t: kit.Them
     kit.sheet(mut v, key, look, t, .Buddy { on: false }, { mut _v => }, { mut v =>
         v.col("both", ui.Box { h: .Fill, gap: 12.0, pad: ui.Insets.all(kit.SPACE_XL) }) { mut v =>
             v.row("named", ui.Box { gap: 8.0 }) { mut v =>
-                v.col("face", ui.Box { w: kit.pt(t.scaled(56.0)) }) { mut v => kit.field(mut v, "emoji", "Emoji", new.emoji, kit.FieldLook {}, t, { move what => BesideIn.Emoji { what: move what } }) }
+                v.col("face", ui.Box { w: kit.pt(t.scaled(56.0)) }) { mut v => kit.field(mut v, "emoji", "Emoji", new.emoji, kit.FieldLook {}, t, { move what => BesideIn.Named { face: true, what: move what } }) }
                 let repo: str = s.repo()
-                kit.field(mut v, "name", "Name", new.name, kit.FieldLook { hint: "Name, e.g. ${if repo == "" { "project" } else { repo.split("/")[1] }} reviewer" }, t, { move what => BesideIn.Name { what: move what } })
+                kit.field(mut v, "name", "Name", new.name, kit.FieldLook { hint: "Name, e.g. ${if repo == "" { "project" } else { repo.split("/")[1] }} reviewer" }, t, { move what => BesideIn.Named { face: false, what: move what } })
             }
             v.row("faces", ui.Box { gap: 4.0 }) { mut v =>
                 v.describe(0, "Emoji")

@@ -91,17 +91,15 @@ fn CardHere.unsent(c: CardHere) -> str {
 /// The same, when the app opens.
 fn CardHere.bring_back(mut c: CardHere, unsent: str) { c.screen.bring_back(std.json.decode<Vec<screens.card.Kept>>(unsent) ?? []) }
 
-/// Does what the page and its sheets gave out. Whatever the app can't do yet is named. A sheet that opens or closes wants the keyboard.
+/// Does what the page and its sheets gave out. A sheet that opens or closes wants the keyboard.
 priv fn Mac.heed_pages(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
-    let later = ""
     for out in std.mem.replace(mut a.window.card.screen.outs, []) {
         if out is .Wish { card, wish: .Labels } { a.open_sheet(.Labels, card, mut cmds); continue }
         if out is .Wish { card, wish: .Delete } { a.asks_delete(card, mut cmds); continue }
         if out is .Wish { card, wish: .LinkIssue } { a.open_sheet(.Ticket, card, mut cmds); continue }
-        let no = a.window.heed_page(out)
+        a.window.heed_page(out)
         // The keyboard goes back to the card on the board.
         if out is .Close { a.ask_cards(mut cmds) { mut w, mut asked => w.cards.screen.take_keys(mut asked) } }
-        if no != "" { later = no }
     }
     for out in std.mem.replace(mut a.window.card.sheets.outs, []) {
         match out {
@@ -121,7 +119,6 @@ priv fn Mac.heed_pages(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
                 else { a.ask_cards(mut cmds) { mut w, mut asked => w.cards.screen.take_keys(mut asked) } }
         }
     }
-    if later != "" { a.not_yet(later, mut cmds) }
 }
 
 /// The question before a card is deleted, from its page's menu and from the board's.
@@ -142,7 +139,7 @@ priv fn Mac.deletes(mut a: Mac, yes: bool, mut cmds: ui.Cmds<Msg>) {
 /// Once, however often it is asked for before the answer is there.
 priv fn CardHere.wants(mut c: CardHere, read: data.Read) { if !c.asks.contains(read) { c.asks.push(read.clone()) } }
 
-fn Window.heed_page(mut w: Window, out: screens.card.Out) -> str {
+fn Window.heed_page(mut w: Window, out: screens.card.Out) {
     match out {
         .Do { n, command, secret } => {
             w.act(command.clone(), secret)
@@ -171,7 +168,6 @@ fn Window.heed_page(mut w: Window, out: screens.card.Out) -> str {
         .Say { text } => w.chats.asks.push(.Say { text: text.clone() })
         .Close => w.close_card()
     }
-    ""
 }
 
 priv fn CardHere.page_of(c: CardHere, card: base.Id<base.of.Card>) -> Option<(data.CardPage, u64)> {

@@ -94,10 +94,10 @@ priv fn task_title(prompt: str) -> str {
     for line in prompt.lines() {
         let text: str = line.trim()
         if text.is_empty() { continue }
-        if has_word(text) { return cap(text, 80) }
+        if has_word(text) { return base.cut(text, 80, true) }
         if first.is_empty() { first = text }
     }
-    cap(first, 80)
+    base.cut(first, 80, true)
 }
 
 priv fn has_word(text: str) -> bool {
@@ -108,7 +108,7 @@ priv fn has_word(text: str) -> bool {
 /// The column asked for, else the first of these kinds there is, else the first on show.
 priv fn column_among(board: data.Board, asked: Option<base.Id<base.of.Column>>, roles: Vec<data.ColumnRole>) -> base.Id<base.of.Column> fails { data.Refused } {
     if asked is .Some(id) { if column_at(board, id).is_some() { return id } else { fail gone("column") } }
-    for role in roles { if column_for(board, role) is .Some(c) { return board.columns[c].value.id } }
+    for role in roles { if board.column_for(role) is .Some(c) { return board.columns[c].value.id } }
     usual_column(board)?
 }
 

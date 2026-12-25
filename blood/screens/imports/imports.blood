@@ -32,8 +32,6 @@ pub enum In {
     Switch { from: From }
     Ticket
     TurnOn
-    /// Reads the list again.
-    Again
     Settings
     Close
 }
@@ -136,10 +134,7 @@ fn Import.shown(s: Import) -> Vec<u64> {
     [i for i in 0..s.all.len() if has_all(fields_of(s.all[i]), words)]
 }
 
-priv fn has_all(fields: Vec<str>, words: Vec<str>) -> bool {
-    for word in words { if !fields.any({ field => std.text.lower(field).contains(word) }) { return false } }
-    true
-}
+priv fn has_all(fields: Vec<str>, words: Vec<str>) -> bool { words.all({ word => fields.any({ field => std.text.lower(field).contains(word) }) }) }
 
 priv fn fields_of(one: data.Importable) -> Vec<str> {
     let .Thread(thread) = one.what else { return [] }
@@ -327,7 +322,6 @@ pub fn Import.on(mut s: Import, what: In, mut cmds: ui.Cmds<In>) {
         }
         .Ticket => s.ticket = .Some(!s.makes_ticket())
         .TurnOn => if s.sent.is_none() { s.send(.TurnOn, .App(.Set { key: "rex.enabled", value: "true" })) }
-        .Again => s.look()
         .Settings => s.outs.push(.Settings)
         .Close => s.outs.push(.Close)
     }

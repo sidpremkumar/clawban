@@ -64,19 +64,11 @@ pub enum In {
     /// A right click, or without a point a key or a button.
     Menu { of: Of, at: Option<Pt> }
     Go(On)
-    NameBoard(base.Id<base.of.Board>)
-    Create { what: data.ReviewPreset }
     Fold { part: Part }
+    /// What the sidebar itself has no part in.
+    Give(Out)
     // From menus and buttons.
-    NewBoard
-    NewBoardFor { project: str }
-    Unsuggest { project: str }
-    Browse { url: str }
-    Settings(base.Id<base.of.Board>)
     Rename(base.Id<base.of.Board>)
-    File { board: base.Id<base.of.Board>, section: Option<base.Id<base.of.Section>> }
-    Sync(base.Id<base.of.Board>)
-    DeleteSection(base.Id<base.of.Section>)
     Ask(Question)
     Confirm
     Cancel
@@ -85,15 +77,9 @@ pub enum In {
     Upper { what: kit.ScrollIn }
     Lower { what: kit.ScrollIn }
     Edge { what: kit.EdgeIn }
-    Agent { card: base.Id<base.of.Card>, what: AgentDo }
-    Read { card: Option<base.Id<base.of.Card>> }
-    Back
-    Forward
     /// The list of services.
     Services { open: bool }
-    AppSettings
     Fix(data.Service)
-    OfferRex
     /// ⌘B.
     Toggle
 }
@@ -457,18 +443,9 @@ pub fn Sidebar.on(mut s: Sidebar, move input: In, mut cmds: ui.Cmds<In>) {
             s.outs.push(.Menu { of, x: to.x, y: to.y })
         }
         .Go(on) => s.go(on)
-        .NameBoard(id) => s.outs.push(.Name(id))
-        .Create { what } => s.tell(.CreateReview(what))
+        .Give(out) => s.outs.push(move out)
         .Fold { part } => s.fold(part)
-        .NewBoard => s.outs.push(.NewBoard)
-        .NewBoardFor { project } => s.outs.push(.NewBoardFor { project })
-        .Unsuggest { project } => s.outs.push(.Unsuggest { project })
-        .Browse { url } => s.outs.push(.Browse { url })
-        .Settings(id) => s.outs.push(.Settings(id))
         .Rename(id) => s.rename(id, mut cmds)
-        .File { board, section } => s.tell(.Place { board, before: .None, section })
-        .Sync(board) => s.tell(.Sync { board })
-        .DeleteSection(section) => s.tell(.DeleteSection { section })
         .Ask(q) => s.ask(q, mut cmds)
         .Confirm => s.answer(true, mut cmds)
         .Cancel => s.answer(false, mut cmds)
@@ -476,20 +453,14 @@ pub fn Sidebar.on(mut s: Sidebar, move input: In, mut cmds: ui.Cmds<In>) {
         .Upper { what } => s.upper.on(what, mut cmds, { what => .Upper { what } })
         .Lower { what } => s.lower.on(what, mut cmds, { what => .Lower { what } })
         .Edge { what } => s.drag_edge(what)
-        .Agent { card, what } => s.outs.push(.Agent { card, what })
-        .Read { card } => s.outs.push(.Read { card })
-        .Back => s.outs.push(.Back)
-        .Forward => s.outs.push(.Forward)
         .Services { open } => {
             if !open && s.list_open is .Some(_) { cmds.focus(s.services_id().child("press")) }
             s.list_open = if open { .Some(kit.Layer { from: s.services_id(), at: ui.Rect.zero() }) } else { .None }
         }
-        .AppSettings => s.outs.push(.AppSettings)
         .Fix(service) => {
             s.list_open = .None
             s.outs.push(.Fix(service))
         }
-        .OfferRex => s.outs.push(.OfferRex)
         .Toggle => s.toggle(mut cmds)
     }
 }

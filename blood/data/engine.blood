@@ -153,6 +153,10 @@ pub fn Refused.to_agent(no: Refused) -> str {
 /// How a command of a screen ended. An engine that only shows what it would do did nothing: that is `Refused`, or a button would wait
 /// for what never comes.
 pub enum How { Done, Refused(Refused), Gone(Gone) }
+/// Why it isn't done, in words for the user.
+pub fn How.refusal(how: How) -> Option<Refused> {
+    match how { .Done => .None, .Refused(no) => .Some(no.clone()), .Gone(no) => .Some(Refused { why: "Clawban's engine didn't answer.", may_have_happened: no.may_have_acted }) }
+}
 
 pub shareable service Engine {
     fn act(ask: Ask) -> Answer fails { Refused, Gone };

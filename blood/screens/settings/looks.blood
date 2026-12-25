@@ -31,10 +31,7 @@ priv fn Screen.own_colours(s: Screen) -> Map<str, str> { std.json.decode<Map<str
 priv fn Screen.own_colour(s: Screen, i: u64) -> Option<kit.Srgb> { screens.theme.own_role_colour(screens.theme.ROLES[i], s.own_colours()) }
 
 /// Which kind a menu's name stands for.
-fn kind_of(menu: str) -> Option<u64> {
-    for i in 0..screens.theme.ROLES.len() { if menu == "$COLOUR_OF${screens.theme.role_id(screens.theme.ROLES[i])}" { return .Some(i) } }
-    .None
-}
+fn kind_of(menu: str) -> Option<u64> { screens.theme.ROLES[..].find_index({ role => menu == "$COLOUR_OF${screens.theme.role_id(role)}" }) }
 
 priv fn Screen.choice(s: Screen, i: u64) -> kit.ColourChoice {
     let own = s.own_colour(i)

@@ -16,7 +16,6 @@ pub enum SweepIn {
     Find { what: screens.pick.FindIn }
     /// Ticks every worktree that may go. It removes nothing, and says yes to no file: those that hold some still wait for that.
     TickAll
-    Look
     Sweep
     Close
 }
@@ -151,10 +150,6 @@ pub fn Sweep.on(mut s: Sweep, move input: SweepIn, mut cmds: ui.Cmds<SweepIn>) {
             }
         }
         .TickAll => if s.can_tick() { for row in s.rows ?? [] { if may_go(row) { let _ = s.finder.ticked.insert(row.path.clone()) } } }
-        .Look => {
-            s.failed = ""
-            s.look()
-        }
         .Sweep => {
             let picks = s.picks()
             if s.is_sweeping || s.is_looking || picks.is_empty() { return }

@@ -140,7 +140,7 @@ priv fn publish(mut boards: data.Workspace, b: u64, asked: data.CanvasDraft, by:
     }
     let title: str = (asked.title ?? "").trim()
     if !title.is_empty() { new.value.title = title }
-    if asked.summary is .Some(text) { new.value.summary = if typed(text) is .Some(line) { .Some(cap(line, 200)) } else { .None } }
+    if asked.summary is .Some(text) { new.value.summary = if typed(text) is .Some(line) { .Some(base.cut(line, 200, true)) } else { .None } }
     if asked.favorite is .Some(on) { new.value.favorite = flag(on) }
     if new.value.mission_id.is_none() { new.value.mission_id = if by is .MissionMate { mission, .. } { .Some(mission) } else { asked.mission } }
     new.value.queries = Map.new()

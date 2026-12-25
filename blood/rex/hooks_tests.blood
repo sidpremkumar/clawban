@@ -238,7 +238,7 @@ fn place(home: str, path: str) -> (files.Folder, str) needs { std.sys.Fs } fails
     // A link is followed, as the real one does.
     let file = std.sys.Fs.resolve(path) ?? path.clone()
     let folder = files.Folder.open(std.path.parent(file) ?? "/") catch { e => fail outside.Failed { fault: .Unreadable, why: e.text() } }
-    (folder, last_part(file))
+    (folder, base.last_part(file) ?? "")
 }
 
 test "on a real disk, off gives the settings back byte for byte, and what can't be read is never written over" {
@@ -283,7 +283,7 @@ test "on a real disk, off gives the settings back byte for byte, and what can't 
                 std.sys.Fs.rename(folder, moved)?
                 std.sys.Fs.symlink(moved, folder)?
                 outside.RexHooks.set_hook(cli, true)?
-                assert std.sys.Fs.read_text("$moved/${last_part(path)}")?.contains(HOOK) && std.sys.Fs.lstat(folder)?.kind is .Symlink
+                assert std.sys.Fs.read_text("$moved/${base.last_part(path) ?? ""}")?.contains(HOOK) && std.sys.Fs.lstat(folder)?.kind is .Symlink
             }
         } }
     }

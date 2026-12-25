@@ -5,10 +5,7 @@ const GONE_STATE: str = "Linear sync (its Linear state was removed)"
 
 priv fn state_id(text: str) -> Option<base.TextId<base.of.LinearState>> { .Some(base.TextId<base.of.LinearState> { text: text.clone() }) }
 
-priv fn column_of(columns: Vec<json.Kept<data.Column>>, state: str) -> Option<u64> {
-    for i in 0..columns.len() { if columns[i].value.linear_state_id is .Some(id) { if id.text == state { return .Some(i) } } }
-    .None
-}
+priv fn column_of(columns: Vec<json.Kept<data.Column>>, state: str) -> Option<u64> { columns.find_index({ c => c.value.linear_state_id is .Some(id) && id.text == state }) }
 
 /// Makes the columns match `states`, which are in Linear's order. Names and colours follow; the order is the user's, and a new
 /// state goes right after the nearest one before it in Linear. Cards whose state is gone go to the first column on show. No
@@ -49,10 +46,7 @@ priv fn match_columns(mut boards: data.Workspace, b: u64, states: Vec<data.Named
 }
 
 /// 0 when all are hidden.
-priv fn first_shown(columns: Vec<json.Kept<data.Column>>) -> u64 {
-    for i in 0..columns.len() { if !columns[i].value.hidden { return i } }
-    0
-}
+priv fn first_shown(columns: Vec<json.Kept<data.Column>>) -> u64 { columns.find_index({ c => !c.value.hidden }) ?? 0 }
 
 /// The next new id. The engine hands in more than a pass needs; what finds none comes with the next pass.
 priv fn fresh<K>(now: data.Now, mut used: u64) -> Option<base.Id<K>> {

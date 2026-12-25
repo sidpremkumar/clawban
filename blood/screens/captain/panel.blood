@@ -411,15 +411,12 @@ pub fn Panel.went(mut s: Panel, n: u64, how: data.How) -> bool {
     let _ = s.asked.try_remove(i)
     let on_show = s.is_on() && s.known is .Some(k) && k.id == board
     let app: data.Runtime = if s.known is .Some(k) && k.works is .Rex { .. } { .Rex } else { .T3 }
-    let (why, quoted, unsure) = match how {
-        .Done => return false
-        .Refused(it) => (it.why.clone(), it.quoted.clone(), it.may_have_happened)
-        .Gone(it) => ("Clawban's engine didn't answer.", "", it.may_have_acted)
-    }
+    let .Some(no) = how.refusal() else { return false }
+    let (why, unsure) = (no.why.clone(), no.may_have_happened)
     // Another board has nothing to say of it, and its own panel is somewhere else.
     if !on_show { return false }
     if seat is .Minion && wish is .Start { why = "The minion didn't start. $why" }
-    let trouble = Trouble { board, wish, seat, was, why: why.clone(), quoted, look: if unsure { .Some(app) } else { .None } }
+    let trouble = Trouble { board, wish, seat, was, why: why.clone(), quoted: no.quoted.clone(), look: if unsure { .Some(app) } else { .None } }
     s.outs.push(.Say { text: if unsure { "$why ${trouble.unsure_words(app)}" } else { why } })
     s.trouble = .Some(trouble)
     true
