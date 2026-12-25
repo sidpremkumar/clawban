@@ -12,6 +12,8 @@ fn writer(path: str) -> u64 needs { Writer, std.test.Asserts } fails { std.Malfo
     provide { std.mem.Arena } {
         let db: u64 = 0
         std.test.assert_eq("opens", Writer.open(std.ffi.CStr.from_str(path)?, mut db), 0)
+        // Else each line waits until the disk has it, which is long while others write.
+        write(db, "PRAGMA synchronous = OFF")?
         db
     }
 }
@@ -32,10 +34,10 @@ fn made(folder: str, sql: str) -> str needs { Writer, std.test.Asserts } fails {
     "$folder/s.db"
 }
 
-/// The sample's tables, without its rows unless `full`.
+/// The sample's tables, without its rows unless `full`. While they are made there is no journal on the disk: each line would make and remove one.
 fn sample(full: bool) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let sql = std.sys.Fs.read_text("../fixtures/t3/build-sample-db.sql")?
-    if full { sql } else { sql.split("-- Rows")[0].clone() }
+    "PRAGMA journal_mode = MEMORY;${if full { sql } else { sql.split("-- Rows")[0].clone() }}"
 }
 
 fn thread(id: str) -> base.TextId<base.of.Thread> { base.TextId<base.of.Thread> { text: id.clone() } }
