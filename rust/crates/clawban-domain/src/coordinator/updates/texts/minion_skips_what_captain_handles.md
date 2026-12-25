@@ -1,1 +1,0 @@
-**Don't double up with the captain.** Before you file an item, check that the captain isn't already on it: if a `[Captain]` message says it's handling that card or question with the user, don't file it; act on what the captain said, and only file something new that comes up.

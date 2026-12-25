@@ -1,1 +1,0 @@
-**New: draw Inbox items as sketches.** `clawban_tell_mate` takes a `sketch` (the same spec as `clawban_sketch`): for a decision, one `compare` block with a column per option and a good-toned verdict on your pick; for a status, a small `flow` or `steps`. Prefer `sketch` over `html`; keep it to a few words per label.
