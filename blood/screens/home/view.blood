@@ -43,7 +43,7 @@ fn Home.says(s: Home) -> str {
 
 fn Home.since_words(s: Home) -> str {
     let last = s.since()
-    if last is .Some(at) { "Since ${s.now.since(at).ago()}" } else if s.journal.last_seq > 0 { "Since you started" } else { "Nothing has happened yet" }
+    if last is .Some(at) { let gone = s.now.since(at); if gone.ms < 60_000 { "Since a moment ago" } else { "Since ${gone.ago()}" } } else if s.journal.last_seq > 0 { "Since you started" } else { "Nothing has happened yet" }
 }
 
 priv fn draw_top(mut v: ui.View<In>, s: Home, t: kit.Theme) {

@@ -84,7 +84,7 @@ test "only the button marks what happened as seen, and only when the time to tak
     assert a.does(.CaughtUp).is_empty()
     let later = a.does(.Sure { n: 1 })
     let all = sent(later)
-    assert later[0] is .Sure && all.len() == 1 && all[0] == .Journal(.MarkSeen { through_seq: 47 }) && a.s.caught_at == .Some(NOW)
+    assert later[0] is .Sure && all.len() == 1 && all[0] == .Journal(.MarkSeen { through_seq: 47 }) && a.s.caught_at == .Some(NOW) && a.s.since_words() == "Since a moment ago"
     assert a.does(.Sure { n: 1 }).is_empty()
     // It is too late for "Undo".
     a.s.undo()

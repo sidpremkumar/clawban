@@ -162,7 +162,7 @@ def flowed(command):
         return ["Boards"]
     if (area, name) == ("Board", "Delete") and len(gone) == len(BOARDS):
         open(OVER, "w").close()
-        threading.Timer(12, os._exit, (0,)).start()
+        threading.Timer(4, os._exit, (0,)).start()
     return []
 
 
