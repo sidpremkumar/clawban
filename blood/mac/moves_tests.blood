@@ -72,6 +72,19 @@ test "the sidebar and the panel slide open and closed, and then nothing asks for
     }
 }
 
+test "the line of what needs you has its new width at once while the panel slides, so that no words lie over others" {
+    let m = moves()
+    let ends = ["lead", "facts"]
+    let line = m.r.a.window.cards.screen.next.at
+    let was = m.wide(line.child("lead"))
+    m.does(.Captain)
+    m.frame()
+    let now = [m.wide(line.child(end)) for end in ends]
+    std.test.assert_eq("at once", now[0] > was + 100.0 && m.wide(line) < now[0] - 1.0, true)
+    let _ = m.rests()
+    std.test.assert_eq("and stays", [m.wide(line.child(end)) for end in ends] == now && m.wide(line) == now[0], true)
+}
+
 test "a drag of the panel's edge stays under the pointer" {
     let m = moves()
     let panel = m.r.a.window.panel.at
