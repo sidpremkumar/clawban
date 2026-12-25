@@ -8,6 +8,14 @@ pub fn first_chars(text: str, most: u64) -> str {
     text[..at].clone()
 }
 
+/// Where the first `most` letters end, as a reader counts them: an emoji of several parts, or a letter with its accents, is one and is
+/// never cut in two.
+pub fn end_of_letters(text: str, most: u64) -> u64 {
+    let at: u64 = 0
+    for _ in 0..most { if at < text.len() { at = std.text.next_grapheme(text, at) } else { break } }
+    at
+}
+
 /// Without the white space around it, Unicode's too, as in the Rust app. `std.text.trim` only knows ASCII's.
 pub fn trimmed(text: str) -> str {
     let from: Option<u64> = .None
