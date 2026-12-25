@@ -251,7 +251,7 @@ pull("the check looks at what the PR changes", CHECKS, jobs: ["build-and-test"])
   ok("  no step sees a token, and none calls gh", w.envs.all? { |one| one[5] == "" && one[6] == "0" } && w.notes.none? { |one| one.start_with?("gh ") }, w.envs)
 end
 [["docs/a.md", "README.md"], ["project.yml"]].each { |files| pull("only #{files.join(" and ")} changed: nothing is checked, and the job main asks for passes", [], jobs: ["build-and-test"], files: files) { |w| ok("  and nobody looks at the disk", w.notes.grep(LOOKS).empty?, w.notes) } }
-[".github/workflows/ios.yml", "scripts/ci-ios-plan.sh"].each { |one| pull("#{one} changed, which the tests read: it runs", CHECKS, files: [one]) }
+%w[.github/workflows/ios.yml scripts/ci-ios-plan.sh scripts/ci-release-plan.sh scripts/ci-promote-plan.sh].each { |one| pull("#{one} changed, which the tests read: it runs", CHECKS, files: [one]) }
 pull("only what looks like blood/ changed: nothing is checked either", [], files: %w[docs/blood/a.md bloody/a.blood], jobs: ["build-and-test"])
 { "docs/old.blood" => "moved out of blood/", nil => "deleted in blood/" }.each { |to, what| pull("a file is #{what}: it runs", CHECKS, files: [], moved: { "blood/mac/old.blood" => to }) }
 pull("what changed can't be told: it runs", CHECKS, files: ["README.md"], shallow: true)

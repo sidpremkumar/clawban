@@ -47,13 +47,13 @@ missing="$(comm -23 "$T/built" "$T/counted")"
 is "of $(wc -l <"$T/built" | tr -d ' ') files that the five programs are built from, those that wouldn't count" "${missing:-none}" none
 # What else counts goes into the bundle, or makes it.
 more="$(command git -C "$root" ls-files -co --exclude-standard blood | counts | sort | comm -13 "$T/built" - | tr '\n' ' ')"
-is "what counts besides" "$more" "blood/pack/AppIcon.icns blood/pack/first-beta.txt blood/pack/info.sh blood/pack/pack.sh blood/pack/sparkle.sh blood/pack/toolchain.sh "
+is "what counts besides" "$more" "blood/pack/AppIcon.icns blood/pack/info.sh blood/pack/pack.sh blood/pack/sparkle.sh blood/pack/toolchain.sh "
 
 is "a change of the app" "$(plan Change blood/mac/main.blood)" release
 is "a change of the text for the captain" "$(plan Change blood/prompts/captain.md)" release
 is "docs, tests, scripts, proofs, spikes and the iPhone app" "$(plan Change blood/PLAN.md blood/AGENTS.md blood/docs/a.md blood/mac/a_tests.blood blood/rex/samples/a.json \
     blood/scripts/check.sh blood/proofs/a/main.blood blood/spikes/a/main.blood blood/ios/main.blood blood/pack/check.sh blood/pack/publish.sh blood/pack/promote.sh blood/pack/certificate.sh blood/pack/notes.sh blood/pack/appcast.sh blood/pack/ed25519.sh blood/pack/ed25519.swift blood/.gitignore)" none
-is "the text of the first release" "$(plan Change blood/pack/first-release.txt)" none
+is "the texts of the first beta and the first release" "$(plan Change blood/pack/first-beta.txt blood/pack/first-release.txt)" none
 is "a change beside blood/" "$(plan Change scripts/a.sh docs/a.md project.yml .github/workflows/a.yml)" none
 is "a change that opts out" "$(plan 'Change [skip release]' blood/mac/main.blood)" none
 

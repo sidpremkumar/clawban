@@ -41,7 +41,7 @@ xcodebuild -project Clawban.xcodeproj -scheme ClawbanIOS -destination 'generic/p
 - Most work needs no Xcode: `cd rust && cargo test -p clawban-ios` runs the state, touch and keyboard tests, and compares
   each screen with its picture in `rust/goldens/ios/`. After a change you meant, run it with `CLAWBAN_BLESS=1` and look at
   every picture it wrote.
-- Shared code with the Mac app is in `rust/crates/clawban-domain` and `rust/crates/clawban-kit`, and changes there ship to
+- The app is also built from `rust/crates/clawban-domain` and `rust/crates/clawban-kit`, so changes there ship to
   TestFlight too. When the app starts to depend on another crate, add it to `IOS_APP` in `scripts/ci-ios-plan.sh` and to
   the paths in `ios.yml`; a test fails until you do.
 - New `Info.plist` keys (usage descriptions, URL schemes) go under the target's `info.properties` in
