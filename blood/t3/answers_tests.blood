@@ -33,7 +33,7 @@ test "each answer goes to its own call" {
 test "an agent answers a plain question, and what is the user's alone it can't, also once the session is gone" {
     provide { std.sys.Host, Sqlite, Writer } {
         let more = "$ONE_QUESTION INSERT INTO orchestration_v2_projection_turn_items VALUES ('new', 't', 'r', 5, 'payment_request', 'waiting', '', '{\"requestId\":\"p\"}');"
-        let refused = failed(.Refused, "Only the user answers that, in Clawban or T3.")
+        let refused = outside.failed(.Refused, "Only the user answers that, in Clawban or T3.")
         // How much goes to T3 when the user answers; nothing does of a sign-in and of what this build doesn't know.
         for (id, what, sent) in [
             ("thread-cleanup", answer("item-cleanup-1", ["Approve once"], .None), 1u64), ("thread-cleanup", answer("item-cleanup-1", ["Decline"], .None), 1)

@@ -42,7 +42,7 @@ fn looked_up(what: Vec<Lookup>) -> data.Seen needs { outside.Linear, outside.Age
         match one {
             .Issue(name) => {
                 let found: Vec<data.Issue> = outside.Linear.issues(.One(name.clone()))?
-                if found.is_empty() { fail failed(.NotFound, "There is no such issue in Linear.") }
+                if found.is_empty() { fail outside.failed(.NotFound, "There is no such issue in Linear.") }
                 // One that was moved to another team is found by its old name, too.
                 if found[0].link.identifier != name { fail outside.Failed { fault: .NotFound, why: "That issue has another name in Linear now.", quoted: found[0].link.identifier.clone() } }
                 out.issues.push(found[0].clone())
@@ -63,7 +63,7 @@ fn looked_up(what: Vec<Lookup>) -> data.Seen needs { outside.Linear, outside.Age
                 // Only the app whose id it is: what is wrong with the other one doesn't matter here.
                 let (app, gone): (data.Runtime, str) = if id.text.starts_with("rex:") { (.Rex, "There is no such pane in Rex.") } else { (.T3, "There is no such thread in T3 Code.") }
                 let all: Vec<data.Thread> = outside.Agents.threads(.None, .Some(app))?
-                let i: u64 = all.find_index({ t => data.same_thread(t.id, id) }) ?? { fail failed(.NotFound, gone) }
+                let i: u64 = all.find_index({ t => data.same_thread(t.id, id) }) ?? { fail outside.failed(.NotFound, gone) }
                 out.threads.push(all[i].clone())
                 if all[i].runtime != .T3 { continue }
                 let .Some(project) = all[i].project.clone() else { continue }

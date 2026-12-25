@@ -19,22 +19,20 @@ pub layer Names.Live: Names needs { Native, std.sys.Poll, std.sys.Clock } {
     }
 }
 
-priv fn refused(why: str) -> outside.Failed { outside.Failed { fault: .Refused, why: why.clone() } }
-
 priv fn check(url: std.url.Url) fails { outside.Failed } {
-    if url.scheme != "https" || url.host.is_empty() { fail refused("The address must start with https://.") }
-    if !url.userinfo.is_empty() { fail refused("Addresses with a user name or password are not allowed.") }
+    if url.scheme != "https" || url.host.is_empty() { fail outside.refused("The address must start with https://.") }
+    if !url.userinfo.is_empty() { fail outside.refused("Addresses with a user name or password are not allowed.") }
     // `None` for the scheme's own, 443.
-    if url.port is .Some(_) { fail refused("Addresses must use port 443.") }
+    if url.port is .Some(_) { fail outside.refused("Addresses must use port 443.") }
 }
 
 /// What is at the request's address, if it is of `kind`. The time limit is for all of it, redirects too. An answer that doesn't
 /// say what it is, or only that it is bytes, passes: look at its first bytes.
 priv fn guarded(request: outside.Request, kind: str) -> outside.Response needs { Names, Native, std.sys.Poll, std.sys.Clock } fails { outside.Failed } {
     // A header may be a token, and this address isn't one of ours.
-    if request.method != "GET" || !request.headers.is_empty() { fail refused("A guarded download is a GET without headers.") }
+    if request.method != "GET" || !request.headers.is_empty() { fail outside.refused("A guarded download is a GET without headers.") }
     let deadline = std.sys.Clock.now() + request.timeout_ms * 1_000_000
-    let url = std.url.parse(request.url.trim()) catch { std.Malformed { .. } => fail refused("The address must start with https://.") }
+    let url = std.url.parse(request.url.trim()) catch { std.Malformed { .. } => fail outside.refused("The address must start with https://.") }
     let followed: u32 = 0
     loop {
         check(url)?
@@ -75,7 +73,7 @@ priv fn fetch(url: std.url.Url, kind: str, max_bytes: u64, deadline: u64) -> out
     // All of them, before the first is used.
     for address in addresses {
         let ip = std.sys.IpAddr.parse(address) catch { std.Malformed { .. } => fail Trouble { code: E_NOT_FOUND }.failed() }
-        if !is_public(ip) { fail refused("The address points to a private or reserved network.") }
+        if !is_public(ip) { fail outside.refused("The address points to a private or reserved network.") }
     }
     let worst = Trouble { code: E_NOT_FOUND }
     for address in addresses {

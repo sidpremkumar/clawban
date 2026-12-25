@@ -34,7 +34,7 @@ priv fn SignedIn.keep(mut s: SignedIn, tokens: Tokens) needs { outside.Secrets }
 priv fn no_sign_in(words: str, secrets: Vec<str>) -> outside.Failed {
     outside.Failed { fault: .Refused, why: "Linear sign-in failed.", quoted: without(words, secrets) }
 }
-priv fn expired() -> outside.Failed { failed(.NotReady, "Your Linear sign-in expired. Sign in again in Settings.") }
+priv fn expired() -> outside.Failed { outside.failed(.NotReady, "Your Linear sign-in expired. Sign in again in Settings.") }
 
 /// Registers Clawban, shows Linear's page in the browser, waits up to five minutes for the user to agree, and trades the code for
 /// tokens. Gives what to keep under `linear-oauth`, and the user's name. It isn't kept here: the user may have called it off
@@ -79,12 +79,12 @@ priv fn show_page(redirect: str) -> (str, str, str)
     let (verifier, state): (str, str) = (random(48)?, random(16)?)
     let challenge: str = std.enc.base64_str(outside.Hashes.sha256(std.bytes.of_str(verifier)), .UrlNoPad)
     let page: str = "$ISSUER/authorize?${form([("response_type", "code"), ("client_id", client.clone()), ("redirect_uri", redirect.clone()), ("code_challenge", challenge), ("code_challenge_method", "S256"), ("state", state.clone()), ("scope", "read write"), ("resource", RESOURCE)])}"
-    if !outside.Desktop.grant(.Show { what: page, app: .None })? { fail failed(.NotReady, "Clawban couldn't open your browser for the Linear sign-in.") }
+    if !outside.Desktop.grant(.Show { what: page, app: .None })? { fail outside.failed(.NotReady, "Clawban couldn't open your browser for the Linear sign-in.") }
     (client, verifier, state)
 }
 
 priv fn random(count: u64) -> str needs { std.sys.Random } fails { outside.Failed } {
-    std.enc.base64_str(std.sys.Random.bytes(count) catch { _ => fail failed(.NotReady, "The system gave no random numbers.") }, .UrlNoPad)
+    std.enc.base64_str(std.sys.Random.bytes(count) catch { _ => fail outside.failed(.NotReady, "The system gave no random numbers.") }, .UrlNoPad)
 }
 
 priv fn form(fields: Vec<(str, str)>) -> str {
@@ -103,7 +103,7 @@ priv fn good<T: std.Json>(answer: outside.Response) -> Option<T> {
 }
 
 priv fn not_granted(answer: outside.Response, secrets: Vec<str>) -> outside.Failed {
-    if answer.status >= 500 || answer.status == 429 { return failed(.Unreachable, "Linear's sign-in server returned HTTP ${answer.status}.") }
+    if answer.status >= 500 || answer.status == 429 { return outside.failed(.Unreachable, "Linear's sign-in server returned HTTP ${answer.status}.") }
     let said: NoGrant = std.json.decode<NoGrant>(std.text.from_utf8_lossy(answer.body)) ?? NoGrant {}
     no_sign_in(said.error_description ?? said.error ?? "HTTP ${answer.status}", secrets)
 }
@@ -151,9 +151,9 @@ priv fn access(state: Shared<std.sync.Mutex<SignedIn>>, rejected: str) -> str ne
         let .Some(old) = tokens.refresh_token.clone() else { fail expired() }
         let new: Tokens = granted([("grant_type", "refresh_token"), ("refresh_token", old.clone()), ("client_id", tokens.client_id.clone()), ("resource", RESOURCE)], tokens.client_id) catch { why => match why.fault {
             .Refused => fail expired()
-            .DryRun => fail failed(.DryRun, "The Linear sign-in has run out and isn't renewed now. ${why.why}")
+            .DryRun => fail outside.failed(.DryRun, "The Linear sign-in has run out and isn't renewed now. ${why.why}")
             // Not `TimedOut`: that would say that nobody knows about the change this token was for.
-            .TimedOut => fail failed(.Unreachable, "Linear's sign-in server took too long to answer.")
+            .TimedOut => fail outside.failed(.Unreachable, "Linear's sign-in server took too long to answer.")
             _ => fail why
         } }
         // It may keep the old one and not say so.

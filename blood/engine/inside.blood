@@ -116,7 +116,7 @@ pub layer InApp(desk: std.sync.Sink<Question>, bell: std.sys.Waker): outside.Des
             .Ok(.App(.Ok(granted))) => granted
             .Ok(.App(.Err(why))) => fail why
             .Err(data.Gone { may_have_acted: false }) => fail gone_now()
-            _ => fail failed(.TimedOut, "Clawban's engine went away before the app answered.")
+            _ => fail outside.failed(.TimedOut, "Clawban's engine went away before the app answered.")
         }
     }
 }
@@ -240,7 +240,7 @@ fn Server.hear(mut s: Server, mut hub: Hub, desk: Desk, mut waits: Vec<Waiting>)
                 // One that never heard of it didn't do it.
                 let is_heard: bool = !s.early.any({ e => e.0 == number })
                 s.early.retain { e => e.0 != number }
-                .Some(.App(if is_heard { .Err(failed(.TimedOut, "Clawban's app didn't say whether it did that.")) } else { .Ok(false) }))
+                .Some(.App(if is_heard { .Err(outside.failed(.TimedOut, "Clawban's app didn't say whether it did that.")) } else { .Ok(false) }))
             } else { .None }
         }
         let .Some(said) = move told else {

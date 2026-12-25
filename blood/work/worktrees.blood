@@ -32,7 +32,7 @@ fn is_managed(path: str, repo: str) -> bool needs { std.sys.Fs } {
 
 /// Finds out whose worktree it is.
 priv fn place_of(given: str) -> Place needs { outside.Programs, std.sys.Fs } fails { outside.Failed } {
-    if !given.starts_with("/") { fail refused("That isn't the whole path of a worktree.") }
+    if !given.starts_with("/") { fail outside.refused("That isn't the whole path of a worktree.") }
     let path = real(given) ?? fail outside.Failed { fault: .NotFound, why: "That worktree isn't there." }
     // A slash at the end would look behind the link.
     let bare = given.clone()
@@ -40,7 +40,7 @@ priv fn place_of(given: str) -> Place needs { outside.Programs, std.sys.Fs } fai
     let is_link = if (try std.sys.Fs.lstat(bare)) is .Ok(it) { it.kind is .Symlink } else { true }
     if copied_from(path) is .Some(repo) { return Place { repo: repo.clone(), path, kind: .Clove, is_link } }
     let repo = project_of(path)?
-    if repo == path { fail refused("That is a repository itself, not one of its worktrees.") }
+    if repo == path { fail outside.refused("That is a repository itself, not one of its worktrees.") }
     Place { repo, path, kind: .Git, is_link }
 }
 
@@ -220,7 +220,7 @@ priv fn unpushed(path: str) -> Result<u64, outside.Failed> needs { outside.Progr
     // Without an upstream, whatever no remote has counts.
     let ahead = try said(git(path, ["rev-list", "--count", "@{u}..HEAD"]))
     let text = if ahead is .Ok(n) { n.clone() } else { said(git(path, ["rev-list", "--count", "HEAD", "--not", "--remotes"])) catch { e => return .Err(e) } }
-    let n = std.num.parse_u64(text.trim()) catch { _ => return .Err(refused("Git's answer isn't a number.")) }
+    let n = std.num.parse_u64(text.trim()) catch { _ => return .Err(outside.refused("Git's answer isn't a number.")) }
     .Ok(n)
 }
 
@@ -344,7 +344,7 @@ fn may_go(path: str, why: outside.Going, is_left: bool) -> (Place, outside.Workt
         if !is_same_names(made_again, [one.path.clone() for one in seen.made_again]) { seen.why_not.push("Its build folders aren't those that were shown") }
     } else if !seen.ignored.is_empty() { seen.why_not.push("It holds files that git ignores: ${few(seen.ignored)}") }
     if seen.used_by is .Some(who) { if is_left { seen.why_not.push("$who is using it") } }
-    if !seen.why_not.is_empty() { fail refused("The worktree stays. ${std.text.join(seen.why_not, "; ")}.") }
+    if !seen.why_not.is_empty() { fail outside.refused("The worktree stays. ${std.text.join(seen.why_not, "; ")}.") }
     (at, seen)
 }
 
@@ -372,8 +372,8 @@ fn remove_worktree(path: str, why: outside.Going, allowed: Option<str>) needs { 
     run.timeout_ms = CHANGE_MS
     // The checks took a moment, and only what they looked at may go.
     let is_same = is_in_place(at) && is_unchanged(at, seen)
-    if !is_in_place(at) { fail refused("The worktree stays, since another folder took its place meanwhile.") }
-    if !is_same { fail refused("The worktree stays, since its files changed meanwhile.") }
+    if !is_in_place(at) { fail outside.refused("The worktree stays, since another folder took its place meanwhile.") }
+    if !is_same { fail outside.refused("The worktree stays, since its files changed meanwhile.") }
     let ran = outside.Programs.run(run) catch { no => fail if no.fault == .TimedOut { outside.Failed { why: "${no.why} Its folder may be half deleted: ${at.path}", ..no } } else { no } }
     if ran.status == 0 { return }
     if at.kind is .Clove && !(why is .GivenUpAlone) && says(ran, ["--keep-forks", "forked", "Forked", "has forks"]) {
@@ -394,7 +394,7 @@ priv fn says(ran: outside.Ran, any: Vec<str>) -> bool {
 
 /// When the name is taken it tries once more with a suffix. Without Clove, git makes it.
 fn make_worktree(folder: str, home: str, kind: data.WorktreeKind, branch: str, base_branch: str, allowed: Option<str>) -> outside.Made needs { outside.Programs, std.sys.Fs, std.sys.Random } fails { outside.Failed } {
-    for name in [branch.clone(), base_branch.clone()] { if !base.is_branch_name(name) { fail refused("\"$name\" can't be the name of a branch.") } }
+    for name in [branch.clone(), base_branch.clone()] { if !base.is_branch_name(name) { fail outside.refused("\"$name\" can't be the name of a branch.") } }
     let repo = real(folder) ?? fail outside.Failed { fault: .NotFound, why: "That folder isn't there." }
     let by_clove = kind is .Clove && outside.Programs.find("clove").is_some()
     let name = branch.clone()
@@ -414,7 +414,7 @@ fn make_worktree(folder: str, home: str, kind: data.WorktreeKind, branch: str, b
         }
         if is_second || !says(ran, ["already exists", "Already exists", "branch_already_exists"]) { fail unhappy(run.tool, ran) }
     }
-    fail refused("No worktree was made.")
+    fail outside.refused("No worktree was made.")
 }
 
 priv fn created(text: str, home: str) -> Option<str> {
@@ -424,7 +424,7 @@ priv fn created(text: str, home: str) -> Option<str> {
 }
 
 priv fn suffixed(branch: str) -> str needs { std.sys.Random } fails { outside.Failed } {
-    let random = std.sys.Random.bytes(2) catch { _ => fail refused("This Mac gives no random numbers.") }
+    let random = std.sys.Random.bytes(2) catch { _ => fail outside.refused("This Mac gives no random numbers.") }
     let start = "${branch[..std.num.min<u64>(branch.len(), base.LONGEST_BRANCH - 5)]}"
     while start.ends_with("/") || start.ends_with(".") { start = "${start[..start.len() - 1]}" }
     "$start-${std.text.to_hex(random)}"

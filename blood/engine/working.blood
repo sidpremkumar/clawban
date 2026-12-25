@@ -229,6 +229,6 @@ pub layer InPosts(desk: std.sync.Sink<Question>, bell: std.sys.Waker): Posts {
 /// thread.
 pub fn carry(command: data.Command) needs { Reach, Posts } fails { data.Refused, outside.Failed } {
     let errands: Vec<Errand> = Posts.begin(command)?
-    if errands.is_empty() && is_outside(command) { fail failed(.Refused, "The rules made something else of it, so it wasn't done.") }
+    if errands.is_empty() && is_outside(command) { fail outside.failed(.Refused, "The rules made something else of it, so it wasn't done.") }
     for (_, why) in (carry_out(errands) catch { data.Gone { .. } => fail gone_now() }) { fail why.clone() }
 }

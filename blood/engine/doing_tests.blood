@@ -50,7 +50,7 @@ layer Offers(state: Shared<std.sync.Mutex<outside.Known>>, offer: Chair): Chairs
         offer.clone()
     }
     fn ended(board: base.Id<base.of.Board>, seat: data.Seat, trouble: Option<str>) { let _ = (try outside.told(state, "chairs.ended ${trouble ?? "well"}")).is_ok() }
-    fn card(card: base.Id<base.of.Card>, how: data.Start, by_user: bool, ticket: Option<data.Issue>) -> Ready fails { outside.Failed } { let _ = outside.told(state, "chairs.card")?; fail failed(.NotFound, "No card.") }
+    fn card(card: base.Id<base.of.Card>, how: data.Start, by_user: bool, ticket: Option<data.Issue>) -> Ready fails { outside.Failed } { let _ = outside.told(state, "chairs.card")?; fail outside.failed(.NotFound, "No card.") }
     fn card_ended(card: base.Id<base.of.Card>) {}
     fn chat_ended(board: base.Id<base.of.Board>, chat: str) { let _ = (try outside.told(state, "chairs.chat_ended $chat")).is_ok() }
     fn acted(on: data.Topic) { let _ = (try outside.told(state, "chairs.acted ${std.json.encode<data.Topic>(on)}")).is_ok() }
@@ -66,7 +66,7 @@ layer Ends(state: Shared<std.sync.Mutex<outside.Known>>): Lates {
     fn read(what: data.Read, wants: Needed, came: Result<data.Page, data.Refused>) {}
 }
 layer NobodyWaits: Lates { fn over(change: str, reply: data.Reply) {} fn found(change: str, seen: data.Seen) {} fn read(what: data.Read, wants: Needed, came: Result<data.Page, data.Refused>) {} }
-layer Offline: outside.Web { fn ask(request: outside.Request) -> outside.Response fails { outside.Failed } { fail failed(.Unreachable, "No web here.") } }
+layer Offline: outside.Web { fn ask(request: outside.Request) -> outside.Response fails { outside.Failed } { fail outside.failed(.Unreachable, "No web here.") } }
 layer NoPocket: Pocket {
     fn put(picture: Vec<u8>) -> str { "" }
     fn look(name: str) -> Option<Vec<u8>> { .None }

@@ -13,7 +13,7 @@ layer Hub(wire: Shared<std.sync.Mutex<Wire>>): outside.Programs {
             if w.says.len() > 1 { w.says.remove(0) ?? ok("") } else { w.says[0].clone() }
         }
     }
-    fn follow(what: outside.Run) -> u64 fails { outside.Failed } { fail refused("Nothing follows here.") }
+    fn follow(what: outside.Run) -> u64 fails { outside.Failed } { fail outside.refused("Nothing follows here.") }
     fn next_line(program: u64, wait_ms: u64) -> Option<str> fails { outside.Failed } { .None }
     fn stop(program: u64) {}
 }
@@ -43,7 +43,7 @@ fn bad(errors: str, output: str = "", status: i32 = 1) -> outside.Ran { outside.
 fn failure<T>(got: Result<T, outside.Failed>) -> outside.Failed needs { std.test.Asserts } {
     if got is .Err(why) { return why.clone() }
     std.test.fail_msg("It did not fail.")
-    refused("It did not fail.")
+    outside.refused("It did not fail.")
 }
 fn link(number: u64) -> str { "https://github.com/demo/trailhead/pull/$number" }
 /// A pull request as GitHub writes it, with more fields.

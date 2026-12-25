@@ -124,19 +124,19 @@ test "a file that grows is read in parts, and one that takes its place is told a
         let (under, file) = ("${h.path}/way/logs", "${h.path}/way/logs/a/1.jsonl")
         std.sys.write_text(file, "one")?
         provide { OtherFiles } {
-            let first = outside.Others.part(file, under, 1, 9)? ?? fail refused("no file")
+            let first = outside.Others.part(file, under, 1, 9)? ?? fail outside.refused("no file")
             assert first.bytes == std.bytes.of_str("ne") && first.size == 3 && outside.Others.part(file, under, 1, 9)? == .Some(first.clone())
             for (from, most, size) in [(0u64, 2u64, 2u64), (0, 0, 0), (3, 9, 0), (99, 9, 0), (0, 18_446_744_073_709_551_615, 3), (18_446_744_073_709_551_615, 9, 0)] {
                 assert outside.Others.part(file, under, from, most)?.map({ move p => p.bytes.len() }) == .Some(size)
             }
             // Its program writes on, in the same file.
             append(file, " two")?
-            let grown = outside.Others.part(file, under, 3, 9)? ?? fail refused("no file")
+            let grown = outside.Others.part(file, under, 3, 9)? ?? fail outside.refused("no file")
             assert grown.bytes == std.bytes.of_str(" two") && grown.file == first.file && grown.modified_ns > first.modified_ns
             // Replaced between two reads, by one of the same size.
             std.sys.write_text("$file.new", "ONE TWO")?
             std.sys.Fs.rename("$file.new", file)?
-            let other = outside.Others.part(file, under, 3, 9)? ?? fail refused("no file")
+            let other = outside.Others.part(file, under, 3, 9)? ?? fail outside.refused("no file")
             assert other.bytes == std.bytes.of_str(" TWO") && other.file != first.file && other.size == grown.size
             for path in ["$under/a/2.jsonl", "$under/b/1.jsonl"] { assert outside.Others.part(path, under, 0, 9)?.is_none() }
         }

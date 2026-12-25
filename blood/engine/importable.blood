@@ -44,7 +44,7 @@ fn read_importable(from: data.Source, wants: Needed) -> data.Page needs { outsid
             let found: Vec<data.Issue> = outside.Linear.issues(.Due { day: wants.from[0].clone(), overdue: wants.from.len() > 1 })?
             return .Own(.Importable([data.Importable { what: .Issue(issue.clone()) } for issue in found]))
         }
-        _ => fail failed(.NotReady, NOT_YET)
+        _ => fail outside.failed(.NotReady, NOT_YET)
     }
     .Own(.Importable([data.Importable { what: .Thread(thread.clone()), project: if thread.project is .Some(id) { names.lookup(id.text) ?? "" } else { "" } } for thread in threads]))
 }

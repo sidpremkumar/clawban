@@ -75,7 +75,7 @@ layer MadeUp(world: Shared<std.sync.Mutex<World>>): outside.Sockets, outside.Pro
             w.late_ms = 14_000
             if w.play is .Shut(fault) {
                 if fault == .TimedOut { w.now += 5_000_000_000 }
-                fail failed(fault, "It didn't open.")
+                fail outside.failed(fault, "It didn't open.")
             }
             w.open += 1
             1
@@ -85,7 +85,7 @@ layer MadeUp(world: Shared<std.sync.Mutex<World>>): outside.Sockets, outside.Pro
         Shared.with_mutex(world) { mut w =>
             if !reads { w.said.push(text.clone()) } else {
                 w.pings += 1
-                if w.play is .Vanishes { fail failed(.Unreachable, "The connection was lost.") }
+                if w.play is .Vanishes { fail outside.failed(.Unreachable, "The connection was lost.") }
             }
         }
     }
@@ -106,7 +106,7 @@ layer MadeUp(world: Shared<std.sync.Mutex<World>>): outside.Sockets, outside.Pro
                     }
                     w.late_ms -= wait_ms
                 }
-                .HangsUp => fail failed(.Unreachable, "The connection was closed."),
+                .HangsUp => fail outside.failed(.Unreachable, "The connection was closed."),
                 .Chats => {
                     w.now += 1_000_000_000
                     return .Some("{\"_tag\":\"Pong\"}")
@@ -127,11 +127,11 @@ layer MadeUp(world: Shared<std.sync.Mutex<World>>): outside.Sockets, outside.Pro
             if !w.slow { write_quietly(w.path, SHOWS) }
             w.ran.remove(0) ?? {
                 w.now += what.timeout_ms * 1_000_000
-                fail failed(.TimedOut, "It took too long: sample-token")
+                fail outside.failed(.TimedOut, "It took too long: sample-token")
             }
         }
     }
-    fn follow(what: outside.Run) -> u64 fails { outside.Failed } { fail failed(.Refused, "Nobody follows T3.") }
+    fn follow(what: outside.Run) -> u64 fails { outside.Failed } { fail outside.failed(.Refused, "Nobody follows T3.") }
     fn next_line(program: u64, wait_ms: u64) -> Option<str> fails { outside.Failed } { .None }
     fn stop(program: u64) {}
     fn now() -> u64 { Shared.with_mutex(world) { mut w => w.now } }

@@ -13,7 +13,7 @@ const README: str = "Pictures Clawban attached to pull requests. Nothing here is
 fn post(held: Shared<std.sync.Mutex<Held>>, pull: str, picture: outside.Picture, in_text: bool) -> str needs { outside.Programs, outside.Hashes, std.sys.Clock } fails { outside.Failed } {
     let id = named_pull(pull)?
     let size = picture.png.len()
-    if size > MOST_PNG { fail refused("The picture is ${size / 1_000_000} MB, and GitHub takes ${MOST_PNG / 1_000_000} MB here. Use a smaller `scale`, `width` or `selector`.") }
+    if size > MOST_PNG { fail outside.refused("The picture is ${size / 1_000_000} MB, and GitHub takes ${MOST_PNG / 1_000_000} MB here. Use a smaller `scale`, `width` or `selector`.") }
     ensure_branch(held, id.repo)?
     let path = path_of(id.number, picture.name, outside.Hashes.sha256(picture.png))
     let stored = try send(held, "PUT", "repos/${id.repo.text()}/contents/$path", object([("message", quoted("Image for #${id.number}")), ("content", quoted(std.enc.base64_str(picture.png[..], .Standard))), ("branch", quoted(ASSETS))]))

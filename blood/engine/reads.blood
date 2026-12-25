@@ -296,7 +296,7 @@ fn read_far(what: data.Read, wants: Needed, homes: Homes) -> data.Page needs { o
                 .Named(skills.skills(skills.SkillPlaces { claude, home: homes.home.clone(), project: if folder is .Some(one) { .Some(homes.whole(one)) } else { .None } }, runtime))
             }
         }
-        _ => fail failed(.NotReady, NOT_YET)
+        _ => fail outside.failed(.NotReady, NOT_YET)
     }
 }
 
@@ -311,17 +311,17 @@ priv fn repo_page(folder: str) -> data.RepoPage needs { outside.Repos } fails { 
 priv fn drawn_page(path: str, folder: str) -> str needs { outside.Others } fails { outside.Failed } {
     let from: u64 = folder.len() + 1
     let id: str = if path.starts_with("$folder/") && path.ends_with(".html") && path.len() > from + 5 { path[from..path.len() - 5].clone() } else { "" }
-    if !is_plain(id) || id.contains(".") { fail failed(.Refused, "That isn't a page that T3 Code keeps.") }
-    let page: outside.Part = outside.Others.part(path, folder, 0, MOST_DRAWN)? ?? fail failed(.NotFound, "T3 Code no longer has this page.")
-    if page.size > MOST_DRAWN { fail failed(.Refused, "This page is larger than 2 MB, so it isn't shown.") }
-    std.text.from_utf8(page.bytes) ?? fail failed(.Unreadable, "This page isn't text, so it isn't shown.")
+    if !is_plain(id) || id.contains(".") { fail outside.failed(.Refused, "That isn't a page that T3 Code keeps.") }
+    let page: outside.Part = outside.Others.part(path, folder, 0, MOST_DRAWN)? ?? fail outside.failed(.NotFound, "T3 Code no longer has this page.")
+    if page.size > MOST_DRAWN { fail outside.failed(.Refused, "This page is larger than 2 MB, so it isn't shown.") }
+    std.text.from_utf8(page.bytes) ?? fail outside.failed(.Unreadable, "This page isn't text, so it isn't shown.")
 }
 
 /// What Linear knows of it. That its state has no name is no reason to show nothing.
 priv fn issue_at(text: str) -> data.IssueAt needs { outside.Linear } fails { outside.Failed } {
-    let name: str = data.issue_named(text) ?? fail failed(.NotFound, "That is no issue of Linear's. Write its name, like ENG-123, or paste its address.")
+    let name: str = data.issue_named(text) ?? fail outside.failed(.NotFound, "That is no issue of Linear's. Write its name, like ENG-123, or paste its address.")
     let found: Vec<data.Issue> = outside.Linear.issues(.One(name.clone()))?
-    let issue: data.Issue = found.get_cloned(0) ?? fail failed(.NotFound, "Linear has no issue $name.")
+    let issue: data.Issue = found.get_cloned(0) ?? fail outside.failed(.NotFound, "Linear has no issue $name.")
     let states: Vec<data.Named> = (try outside.Linear.names(.LinearStates { team: issue.team.text.clone() })).ok() ?? []
     data.IssueAt { state: if states.find({ one => one.id == issue.state.text }) is .Some(one) { one.name.clone() } else { "" }, issue }
 }

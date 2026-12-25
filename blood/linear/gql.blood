@@ -66,7 +66,7 @@ priv fn ask(key: outside.Secret, query: str, variables: str, reads: bool) -> Ans
     }
     // Most of these come with status 400.
     if answer.status == 429 || codes.contains("RATELIMITED") { fail too_many(answer) }
-    if answer.status == 401 || codes.contains("AUTHENTICATION_ERROR") { fail failed(.NotReady, "Linear rejected the API key.") }
+    if answer.status == 401 || codes.contains("AUTHENTICATION_ERROR") { fail outside.failed(.NotReady, "Linear rejected the API key.") }
     if answer.status >= 500 || codes.contains("INTERNAL_SERVER_ERROR") { fail unavailable(answer.status, !reads) }
     // It was done all the same, and as a refusal it would undo what the user changed.
     if !said.is_empty() && got is .Some(e) { if e.data is .Some(d) { if d.done is .Some(done) { if done.success { fail unreadable() } } } }
@@ -187,7 +187,7 @@ priv fn gql_names(key: outside.Secret, what: data.Source) -> Vec<data.Named> nee
             }
             fail too_many_milestones()
         }
-        _ => fail failed(.Refused, "Linear has no such list.")
+        _ => fail outside.failed(.Refused, "Linear has no such list.")
     }
 }
 
@@ -213,7 +213,7 @@ priv fn my_projects(key: outside.Secret) -> Vec<data.Named> needs { outside.Web,
 /// One change. `what` is for the user when Linear says it did nothing.
 priv fn change(key: outside.Secret, query: str, variables: str, what: str) -> Written needs { outside.Web, std.sys.Clock } fails { outside.Failed } {
     let done: Written = ask(key, query, variables, false)?.done ?? { fail unreadable() }
-    if !done.success { fail failed(.Refused, "Linear did not $what.") }
+    if !done.success { fail outside.failed(.Refused, "Linear did not $what.") }
     done
 }
 
@@ -256,7 +256,7 @@ priv fn gql_save(key: outside.Secret, issue: Option<str>, what: data.IssueChange
         let there: Vec<data.Issue> = gql_issues(key, .One(id.text)) catch { again => {
             if again.fault == .Refused || again.fault == .NotFound { fail why.clone() }
             // As when the answer to the first got lost, or it would be made once more under another id.
-            fail failed(.TimedOut, again.why)
+            fail outside.failed(.TimedOut, again.why)
         } }
         for first in there { return data.SavedIssue { link: first.link.clone(), text: .Some(first.description.clone()), title: .Some(first.title.clone()) } }
         fail why

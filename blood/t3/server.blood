@@ -22,9 +22,8 @@ const OPEN_MS: u64 = 5_000
 const PING_MS: u64 = 10_000
 const CHECK_MS: u64 = 5_000
 
-fn failed(fault: outside.Fault, why: str) -> outside.Failed { outside.Failed { fault, why: why.clone() } }
-fn unsure(what: str) -> outside.Failed { failed(.TimedOut, "$what, so Clawban doesn't know whether it happened.") }
-priv fn not_running() -> outside.Failed { failed(.Unreachable, "T3 Code isn't running.") }
+fn unsure(what: str) -> outside.Failed { outside.failed(.TimedOut, "$what, so Clawban doesn't know whether it happened.") }
+priv fn not_running() -> outside.Failed { outside.failed(.Unreachable, "T3 Code isn't running.") }
 
 /// The port in T3's `server-runtime.json`. The host in it is never used: Clawban only talks to this Mac.
 fn port_in(runtime: str) -> Option<u64> {
@@ -44,7 +43,7 @@ fn port(folder: str) -> u64 needs { outside.Others } fails { outside.Failed } {
 }
 
 fn token() -> outside.Secret needs { outside.Secrets } fails { outside.Failed } {
-    outside.Secrets.get(outside.T3_TOKEN)? ?? fail failed(.NotReady, "Clawban isn't connected to T3. Connect it in Settings → T3 Code.")
+    outside.Secrets.get(outside.T3_TOKEN)? ?? fail outside.failed(.NotReady, "Clawban isn't connected to T3. Connect it in Settings → T3 Code.")
 }
 
 priv fn bearer(token: outside.Secret) -> Vec<outside.Header> {
@@ -53,7 +52,7 @@ priv fn bearer(token: outside.Secret) -> Vec<outside.Header> {
 
 /// Asks T3 for `method` and waits until it says that it is done.
 fn call(folder: str, method: str, payload: str, whole: Due) needs { outside.Sockets, outside.Secrets, outside.Others, std.sys.Clock } fails { outside.Failed } {
-    if whole.left() < OPEN_MS { fail failed(.Unreachable, "T3 Code took too long, so Clawban didn't ask it for the rest.") }
+    if whole.left() < OPEN_MS { fail outside.failed(.Unreachable, "T3 Code took too long, so Clawban didn't ask it for the rest.") }
     let due = whole.sooner(CALL_MS)
     let token = token()?
     let socket = outside.Sockets.open("ws://127.0.0.1:${port(folder)?}/ws?orchestrationProtocol=2", bearer(token)) catch { e => fail unopened(e) }
@@ -86,8 +85,8 @@ fn call(folder: str, method: str, payload: str, whole: Due) needs { outside.Sock
 priv fn unopened(why: outside.Failed) -> outside.Failed {
     match why.fault {
         .Unreachable => not_running(),
-        .NotReady => failed(.NotReady, "T3 doesn't accept Clawban's token. Connect again in Settings → T3 Code."),
-        .TimedOut => failed(.Unreachable, "T3 Code didn't take the connection in time."),
+        .NotReady => outside.failed(.NotReady, "T3 doesn't accept Clawban's token. Connect again in Settings → T3 Code."),
+        .TimedOut => outside.failed(.Unreachable, "T3 Code didn't take the connection in time."),
         _ => why.clone(),
     }
 }

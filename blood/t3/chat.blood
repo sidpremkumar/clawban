@@ -31,7 +31,7 @@ fn model_in(row: Row) -> Option<Selection> { either(selection_in(json.parsed(row
 pub fn Db.chat(mut db: Db, folder: str, thread: str, most: u32, before: Option<str>, mask: |str| -> str) -> data.ChatPage needs { Sqlite, outside.Others } fails { outside.Failed } {
     db.begin()
     let ones = db.rows(ONE, [thread.clone()])?
-    if ones.is_empty() { fail failed(.NotFound, "T3 Code has no such thread any more.") }
+    if ones.is_empty() { fail outside.failed(.NotFound, "T3 Code has no such thread any more.") }
     let has = model_in(ones[0])
     let runs = db.runs(std.json.encode<Vec<str>>([thread.clone()]))?
     let page = data.ChatPage { thread: thread_of(ones[0], runs.lookup(thread) ?? []) }
