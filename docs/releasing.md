@@ -43,7 +43,7 @@ Everything runs on the self-hosted runner `clawban-build-mac` on Sid's Mac. Noth
 Before the merge, `.github/workflows/ci.yml` runs as much of `blood/scripts/check.sh` on the PR as its change needs, and nothing when it changes
 neither `blood/` nor what its tests read beside it. Blood comes from
 `blood/pack/toolchain.sh`, into a folder that the run removes at its end, with all that was built. Before that it looks whether the disk has room.
-Blood's databases are kept from one green run to the next, 8 GB at most, so that a PR computes only what it changes (`blood/scripts/kept.py`). They go first when room is short.
+Blood's databases are kept from one green run to the next, 8 GB at most, so that a PR computes only what it changes (`blood/scripts/kept.py`). They go first when room is short, also before a beta.
 A PR with the label `release` is checked from nothing, also when it gets the label later, and nothing that runs on `main` reads them. The job has a token that can only read.
 Tests that aren't run on macOS 27 are in `blood/scripts/not-on-27.txt`, and every run names them.
 PRs from forks get no CI: the repo is public, and their code would run on Sid's Mac.

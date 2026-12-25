@@ -99,6 +99,13 @@ class Kept(unittest.TestCase):
         self.take()
         self.assertEqual((self.there(), os.listdir(self.kept)), ("last", ["check"]))
 
+    def test_one_that_another_run_clears_away_while_it_is_kept_is_not_taken(self):
+        self.built("check")
+        real = kept.copy
+        with mock.patch.object(kept, "copy", lambda what, to: (real(what, to), (to / "HEAD").unlink())):
+            self.keep()
+        self.assertIn("check: from nothing, as what was kept isn't good", self.take())
+
     def test_all_of_it_has_a_limit_and_the_oldest_goes_first(self):
         self.assertLessEqual(kept.MOST, 10e9)
         for at, step in enumerate(("test-1", "check", "lint")):
