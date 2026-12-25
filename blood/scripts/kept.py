@@ -29,8 +29,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 STEPS = ("ubsan", "asan", "build", "lint", "check", "test-1", "test-2", "test-3")
 # In bytes, for all of it. A copy shares its blocks with what it was copied from, so while one takes the place of another both together need little more.
 MOST = 8 * 1024 ** 3
-# Seconds for a run with a copy, which takes much less, and for any other step. Blood 0.0.20 may never come to an end with a database of before and code that has a wrong type.
-LONGEST = dict.fromkeys(STEPS, 1200) | {"check": 300, "lint": 300, "build": 600}
+# Seconds for a run with a copy, which takes much less on a free Mac, and for any other step. Blood 0.0.20 may never come to an end with a database of before and code that has a wrong type.
+LONGEST = dict.fromkeys(STEPS, 2400) | {"check": 300, "lint": 300, "build": 600}
 # What the folder has to be called, so that a wrong KEPT never makes this remove anything else.
 NAME = "clawban-blood-kept"
 ODD = (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError, shutil.Error)
