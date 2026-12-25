@@ -763,3 +763,37 @@ test "Learn probes the World of the repo it read, not the active one, and a rout
     r.on(.ProbeLearn)
     assert r.a.s.outs == [.ProbeLearn { world_id: data.WorldId.new("") }]
 }
+
+test "Learn says what it found and never that routes passed when none was asked, and a proposed step boots only through the approval sheet" {
+    let r = rig(1280.0, 900.0)
+    let page = data.WorkshopPage { health: .Running { pid: 1, restarts: 0 }, learn: data.LearnState { repo: "/work/shop", branch: "learn/run-1" } }
+    r.on(.SetInspector { tab: .Learn })
+    let native: Vec<data.LearnFact> = [data.LearnFact { key: "native:project.yml", kind: "native", source_file: "project.yml" }]
+    let route = data.LearnFact { key: "route:GET:/a", kind: "route", route: "/a" }
+    let app = data.LearnFact { key: "app:apps/web", kind: "app" }
+    let proven = data.LearnFact { status: .Proven { when: "now", evidence: "ok" }, ..route.clone() }
+    let cases: Vec<(Vec<data.LearnFact>, str, bool)> = [
+        (native, "This is a native app (project.yml). Learn found no web routes in it, so there is nothing to check.", false)
+        ([app.clone()], "Found no routes or sign-ins, so nothing was checked.", false)
+        ([app.clone(), route], "Found 1 route and 0 sign-ins in 1 app. No route was checked yet. Review.", false)
+        ([app, proven], "Found 1 route and 0 sign-ins in 1 app. All checked routes passed. Review.", true)
+    ]
+    for (facts, says, has_passed) in cases {
+        page.learn.discovered = facts.clone()
+        r.a.s.apply_page(page)
+        r.on(.SetInspector { tab: .Learn })
+        assert r.says(says) && r.says("All checked routes passed.") == has_passed
+    }
+
+    let install = data.BootStep { name: "install", command: "bun", args: ["install"], kind: .Some(.Command) }
+    let web = data.BootStep { name: "web", command: "bun", args: ["run", "dev"], cwd: "apps/web", env_file: "apps/web/.env", depends_on: ["install"], kind: .Some(.Server) }
+    page.learn.drafted_steps = [install.clone(), data.BootStep { name: "api", ..web.clone() }, web.clone()]
+    r.a.s.apply_page(page)
+    r.on(.SetInspector { tab: .Learn })
+    assert r.says("web (apps/web)") && r.says("bun run dev  (reads apps/web/.env)")
+    r.a.s.outs.clear()
+    r.on(.BootDraft { name: "web" })
+    assert r.a.s.outs.is_empty() && r.a.s.pending_approval is .Some(asked) && asked.commands == [install.clone(), web.clone()] && !asked.approved
+    r.on(.ApproveBoot)
+    assert r.a.s.outs.len() == 1 && r.a.s.outs[0] is .ApproveAndBoot { repo: "/work/shop", steps, .. } && steps == [install, web]
+}

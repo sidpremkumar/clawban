@@ -163,6 +163,19 @@ priv fn WorldEntry.stop_procs(mut e: WorldEntry, grace_ms: u64) -> u32 needs { o
     left
 }
 
+/// The steps of the first `Live` World of `repo`: the user approved them, and they work.
+pub fn Manager.live_steps(m: Manager, repo: str) -> Vec<data.BootStep> {
+    m.entries.find({ e => e.summary.repo == repo && (e.summary.state is .Live) }).map({ move e => e.ordered_steps }) ?? []
+}
+
+/// The folder below its worktree that the page of World `id` is served from, or "" for the worktree itself.
+pub fn Manager.page_folder(m: Manager, id: data.WorldId) -> str {
+    let .Some(e) = m.entries.find({ e => e.summary.id == id }) else { return "" }
+    let .Some(at) = data.page_step(e.ordered_steps) else { return "" }
+    let cwd = e.ordered_steps[at].cwd.clone()
+    if cwd == e.summary.worktree { "" } else { (cwd.strip_prefix("${e.summary.worktree}/") ?? cwd).clone() }
+}
+
 priv fn Manager.fail_entry(mut m: Manager, idx: u64, err: str) needs { outside.Worlds, ProxyService, OtelService } {
     if m.entries[idx].proxy_handle is .Some(ph) { ProxyService.stop(ph); m.entries[idx].proxy_handle = .None }
     if m.entries[idx].otel_handle is .Some(oh) { OtelService.stop(oh); m.entries[idx].otel_handle = .None }

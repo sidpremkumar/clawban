@@ -67,6 +67,8 @@ pub struct BootStep {
     pub primary: bool = false
     /// Seconds this server has to answer; 0 means `DEFAULT_READY_SECS`.
     pub ready_timeout_secs: u64 = 0
+    /// A `.env` file for this step, as a path inside the worktree. `env` wins over it.
+    @std.Json(omit_empty: true) pub env_file: str = ""
 }
 
 /// Whether step `at` of `steps`, which are in boot order, is a server.
@@ -137,6 +139,7 @@ pub fn recipe_problem(steps: Vec<BootStep>) -> Option<str> {
         ports.push((key, 0))
     }
     for s in steps {
+        if s.env_file.starts_with("/") || s.env_file.contains("\0") || s.env_file.split("/").contains("..") { return .Some("The env_file of boot step '${s.name}' must be a path inside the worktree.") }
         let texts: Vec<str> = s.args.clone()
         for e in s.env { texts.push(e.value.clone()) }
         for text in texts {
@@ -274,6 +277,8 @@ pub struct LearnState {
     pub discovered: Vec<LearnFact> = [], pub merged_facts: Vec<LearnFact> = []
     pub snapshots: Vec<LearnSnapshotInfo> = [], pub active_snapshot: str = "", pub snapshot_routes: Vec<str> = []
     pub exported_recipe: str = "", pub error: str = ""
+    /// Boot steps to propose for a repository without a recipe. None runs before the user approves it.
+    pub drafted_steps: Vec<BootStep> = []
 }
 
 /// One run inside a 6-run (3x base + 3x head) Capsule proof.

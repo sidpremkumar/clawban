@@ -20,12 +20,36 @@ priv fn status_detail(st: data.LearnStatus, is_write: bool) -> str {
     }
 }
 
-priv fn learn_headline(routes: u32, personas: u32, failed: u32, writes: u32) -> str {
+/// What Learn found, and how the routes it asked answered. `checked` counts these.
+priv fn learn_headline(facts: Vec<data.LearnFact>, routes: u32, personas: u32, checked: u32, failed: u32, writes: u32) -> str {
+    let apps = [f.key.clone() for f in facts if f.kind == "app"].len()
+    let native: Vec<str> = [f.source_file.clone() for f in facts if f.kind == "native"]
+    if routes == 0 && personas == 0 {
+        if !native.is_empty() { return "This is a native app (${std.text.join(native, ", ")}). Learn found no web routes in it, so there is nothing to check." }
+        return "Found no routes or sign-ins, so nothing was checked."
+    }
     let r_word = if routes == 1 { "1 route" } else { "$routes routes" }
     let p_word = if personas == 1 { "1 sign-in" } else { "$personas sign-ins" }
-    let f_part = if failed == 1 { "One route failed." } else if failed > 1 { "$failed routes failed." } else { "All checked routes passed." }
+    let f_part = if failed == 1 { "One route failed." } else if failed > 1 { "$failed routes failed." } else if checked > 0 { "All checked routes passed." } else { "No route was checked yet." }
     let w_part = if writes == 0 { "" } else if writes == 1 { " 1 route not tried: would write data." } else { " $writes routes not tried: would write data." }
-    "Found $r_word and $p_word. $f_part$w_part Review."
+    let a_part = if apps == 0 { "" } else if apps == 1 { " in 1 app" } else { " in $apps apps" }
+    "Found $r_word and $p_word$a_part. $f_part$w_part Review."
+}
+
+/// The boot steps to propose for a repository without a recipe, each server with a button that opens the approval sheet for it.
+priv fn draw_drafted_steps(mut v: ui.View<In>, steps: Vec<data.BootStep>, t: kit.Theme) {
+    v.col("learn_drafts", ui.Box { w: .Fill, gap: kit.SPACE_XS }) { mut v =>
+        v.text("drafts_lbl", "Proposed boot steps. Nothing runs before you approve it.", t.strong(mut v, .Micro, .TextDim))
+        for i in 0..steps.len() {
+            let step = steps[i].clone()
+            v.row("draft_$i", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_XS }) { mut v =>
+                v.text("draft_name_$i", if step.cwd.is_empty() { step.name.clone() } else { "${step.name} (${step.cwd})" }, t.strong(mut v, .Micro, .Text))
+                v.space()
+                if step.kind == .Some(.Server) { kit.button(mut v, "draft_boot_$i", "Review & Boot", kit.ButtonLook { kind: .Plain }, t, .BootDraft { name: step.name.clone() }) }
+            }
+            v.text("draft_cmd_$i", step_cmd_line(step), t.words(mut v, .Mono, .Cyan))
+        }
+    }
 }
 
 /// Any method but GET may write data, so Probe leaves the route to a button of its own.
@@ -39,9 +63,9 @@ pub fn draw_learn_inspector(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
         kit.button(mut v, "start_learn", "Learn this repository", kit.ButtonLook { kind: .Primary, tint: .Some(t.shade(.Purple)), icon: "sparkles" }, t, .StartLearn)
         return
     }
-    let (routes, personas, proven, failed, stale, main_stale): (u32, u32, u32, u32, u32, u32) = (0, 0, 0, 0, 0, 0)
+    let (routes, personas, proven, failed, stale, main_stale, checked): (u32, u32, u32, u32, u32, u32, u32) = (0, 0, 0, 0, 0, 0, 0)
     for f in l.discovered {
-        if f.kind == "route" { routes += 1 }
+        if f.kind == "route" { routes += 1; if !(f.status is .NotTried) { checked += 1 } }
         if f.kind == "persona" { personas += 1 }
         match f.status { .Proven { .. } => proven += 1, .Failed { .. } => failed += 1, .Stale { .. } => stale += 1, .NotTried => () }
     }
@@ -50,7 +74,7 @@ pub fn draw_learn_inspector(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     let total_stale = std.num.max(stale, main_stale)
 
     v.col("learn_drawer", ui.Box { w: .Fill, gap: kit.SPACE_SM }) { mut v =>
-        v.text("learn_summary", learn_headline(routes, personas, failed, writes), t.strong(mut v, .Body, .Text))
+        v.text("learn_summary", learn_headline(l.discovered, routes, personas, checked, failed, writes), t.strong(mut v, .Body, .Text))
         v.row("learn_meta", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
             if !l.branch.is_empty() { v.text("learn_branch", l.branch, t.words(mut v, .Mono, .TextDim)) }
             if !l.merged_facts.is_empty() { v.text("learn_main", "${l.merged_facts.len()} in main", t.words(mut v, .Micro, .TextDim)) }
@@ -63,7 +87,8 @@ pub fn draw_learn_inspector(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
             kit.button(mut v, "export_recipe", "Export", kit.ButtonLook { kind: .Plain }, t, .ExportLearnRecipe)
         }
         if !l.error.is_empty() { v.text("learn_err", l.error, t.words(mut v, .Meta, .RedText)) }
-        if !l.discovered.is_empty() {
+        if !l.drafted_steps.is_empty() { draw_drafted_steps(mut v, l.drafted_steps, t) }
+        if routes + personas > 0 {
             let list_box = v.style(ui.Style { bg: .Some(t.color(.Canvas)), pad: ui.Insets.all(kit.SPACE_SM), radius: kit.RADIUS_MD, border_w: 1.0, border: .Some(t.color(.Hairline)) })
             v.col("learn_rows", ui.Box { w: .Fill, gap: 6.0, style: list_box }) { mut v =>
                 let (shown, shown_writes): (u64, u64) = (0, 0)

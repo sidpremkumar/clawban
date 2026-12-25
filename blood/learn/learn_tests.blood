@@ -383,22 +383,22 @@ test "Repo Learn and FsOthers block symlink escape in discovery, .git/HEAD refs,
         std.sys.Fs.symlink(outside_dir, std.path.join(repo, "src"))?
         assert (try outside.Others.part(std.path.join(repo, "server.py"), repo, 0, 1024)) is .Err(outside.Failed { fault: .Refused, .. })
 
-        // 2. Symlinked .git/HEAD, absolute ref:, traversal ref:, and symlinked ref target must all fail closed to "local".
+        // 2. Symlinked .git/HEAD, absolute ref:, traversal ref:, and symlinked ref target must all fail closed to "unknown".
         let head_file = std.path.join(repo, ".git/HEAD")
         std.sys.Fs.symlink(secret_key, head_file)?
-        assert read_repo_commit(repo) == "local"
+        assert read_repo_commit(repo) == "unknown"
         std.sys.Fs.remove(head_file)?
 
         std.sys.Fs.write(head_file, std.bytes.of_str("ref: $secret_key\n"))?
-        assert read_repo_commit(repo) == "local"
+        assert read_repo_commit(repo) == "unknown"
         std.sys.Fs.write(head_file, std.bytes.of_str("ref: ../../outside/id_rsa\n"))?
-        assert read_repo_commit(repo) == "local"
+        assert read_repo_commit(repo) == "unknown"
         std.sys.Fs.write(head_file, std.bytes.of_str("ref: refs/heads/main\n"))?
         std.sys.Fs.symlink(secret_key, std.path.join(repo, ".git/refs/heads/main"))?
-        assert read_repo_commit(repo) == "local"
+        assert read_repo_commit(repo) == "unknown"
 
         let (sha, facts) = discover_repo(repo, [])?
-        assert sha == "local"
+        assert sha == "unknown"
         assert !facts.any({ f => f.route == "/leaked-secret" || f.source_file == "server.py" })
 
         // 3. Symlinked .clawban directory OR symlinked .clawban/workshop.json must fail export with 0 writes to host files.

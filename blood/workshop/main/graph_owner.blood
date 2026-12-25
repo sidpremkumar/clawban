@@ -270,9 +270,12 @@ pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, mut 
         .StartLearn { repo, extra_routes } => {
             g.learn_seq += 1
             let branch = "learn/run-${g.learn_seq}"
+            let drafted: Vec<data.BootStep> = []
             let res: Result<(str, Vec<data.LearnFact>, u64, u64), learn.LearnError> = try {
                 provide { learn.FsOthers, graph.CachedGraph(g.store) } {
                     let (sha, facts) = learn.discover_repo(repo, extra_routes)?
+                    // A repository with a recipe has said how it starts, also when that recipe can't be read.
+                    drafted = if capsules.load_repo_boot_recipe(repo) is .Ok(.None) { learn.draft_steps(repo, facts) } else { [] }
                     let (mh, lh) = learn.stage_candidates(branch, repo, facts, g.scrambler, g.redactor)?
                     (sha, facts, mh, lh)
                 }
@@ -281,7 +284,7 @@ pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, mut 
                 .Ok((sha, facts, mh, lh)) => {
                     g.learn_state.repo = repo.clone(); g.learn_state.branch = branch; g.learn_state.commit_sha = sha
                     g.learn_state.main_head = mh; g.learn_state.learn_head = lh; g.learn_state.pass1_spawns = 0
-                    g.learn_state.discovered = facts; g.learn_state.error = ""
+                    g.learn_state.discovered = facts; g.learn_state.drafted_steps = drafted; g.learn_state.error = ""
                 }
                 .Err(e) => g.learn_state.error = "${e.code}: ${e.detail}"
             }
@@ -305,7 +308,7 @@ pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, mut 
             }
             let res: Result<(Vec<data.LearnFact>, u64), learn.LearnError> = try {
                 provide { learn.LiveProbeNet, graph.CachedGraph(g.store) } {
-                    learn.probe_facts(g.learn_state.repo, g.learn_state.branch, approved, w.front_door_port, w.auth_token, "probed-live", g.learn_state.discovered, g.scrambler, g.redactor, mutating_route)?
+                    learn.probe_facts(g.learn_state.repo, g.learn_state.branch, approved, w.front_door_port, w.auth_token, "probed-live", g.learn_state.discovered, g.scrambler, g.redactor, mutating_route, manager.page_folder(w.id))?
                 }
             }
             match res {
@@ -367,7 +370,8 @@ pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, mut 
             let res: Result<str, learn.LearnError> = try {
                 provide { learn.FsOthers } {
                     let src = if !g.learn_state.merged_facts.is_empty() { g.learn_state.merged_facts.clone() } else { g.learn_state.discovered.clone() }
-                    learn.export_recipe(g.learn_state.repo, g.learn_state.commit_sha, src, g.redactor)?
+                    let booted = if g.learn_state.drafted_steps.is_empty() { [] } else { manager.live_steps(g.learn_state.repo) }
+                    learn.export_recipe(g.learn_state.repo, g.learn_state.commit_sha, src, g.redactor, booted)?
                 }
             }
             match res {

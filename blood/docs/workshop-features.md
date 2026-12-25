@@ -30,6 +30,15 @@ Tracks Workshop stages S1–S12 on `feat/workshop` independently of `blood/docs/
   environment too.
 - `ready_timeout_secs`: how long a server has to answer, 60 by default (15 in a Capsule run). It is asked on `127.0.0.1`, and on `::1` when nothing
   listens there.
+- `command`: a path, or the bare name of a program. The `PATH` of a World has the system's and Homebrew's folders, and after them `~/.bun/bin`,
+  `~/.cargo/bin`, `~/.blood/bin` and `~/.local/bin`, so `"command": "bun"` works.
+- `env_file`: a file of `NAME=value` lines that a step also gets, such as `apps/web/.env`. It must be a file in the worktree of at most 64 KiB,
+  with no link on the way to it. `env` wins over it, its `PORT` and `HOST` don't count, and a `$NAME` in it stays as it is. The approval names
+  the file, and a value in it is never shown. A boot stops when the file is missing or has a line that isn't `NAME=value`.
+
+Learn drafts these steps for a repository without a recipe: an install when there is no `node_modules`, and a server for each app of the
+workspace that has a `dev` or `start` script. It takes the apps from `workspaces` in `package.json` or from `pnpm-workspace.yaml`, and the program
+from the lockfile. A drafted step runs only after "Review & Boot" and the approval. Once one is `Live`, Export writes the approved steps into the recipe.
 
 | Stage | Feature | State | Notes |
 | --- | --- | --- | --- |
