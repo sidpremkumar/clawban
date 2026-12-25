@@ -171,6 +171,7 @@ pub fn Workspace.everybody(w: Workspace) -> Vec<(base.TextId<base.of.Thread>, Op
         for one in [board.value.captain.clone(), board.value.minion.clone()] { seats.push(one.clone()) }
         for one in [board.value.handoff_digest.clone(), board.value.minion_handoff_digest.clone()] { if one is .Some(digest) { named.push(digest.value.session_id.clone()) } }
         for watch in board.value.watched_prs { given.push(watch.value.thread_id.clone()) }
+        for key in board.value.pull_chats.keys() { seats.push(board.value.pull_chats.lookup(key)) }
         if board.value.review is .Some(review) {
             for buddy in review.value.buddies { seats.push(.Some(buddy.value.thread.clone())) }
             for key in review.value.threads.keys() { seats.push(review.value.threads.lookup(key)) }

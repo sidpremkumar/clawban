@@ -1,5 +1,6 @@
 /// The pull requests in the window: the list over all boards, and the page of one beside it, or in its place where there is little room. What
-/// the user wrote on that page and GitHub doesn't have is never dropped without asking, and is there again after a fault.
+/// the user wrote on that page and GitHub doesn't have is never dropped without asking, and is there again after a fault. `flow_reviews`
+/// keeps it while another page is on show.
 namespace mac
 
 /// The first of the page's four boxes.
@@ -28,6 +29,10 @@ pub struct Pulls {
     /// None or one.
     page: Vec<screens.review.PullScreen> = []
     asking: Option<Leaving> = .None
+    /// Pages with unsent words that another one took the place of, each with its own `asked`.
+    parked: Vec<Parked> = []
+    /// Reviews on their way to GitHub, by the number of the command: the pull request each is for.
+    judged: Vec<(u64, str)> = []
     /// By the number of a command, the page's own number for it.
     asked: Vec<(u64, u64)> = []
     /// The same for the list's.
@@ -40,7 +45,7 @@ pub struct Pulls {
     /// What a page takes from them: how the user merges, and their own buttons.
     settings: Option<data.SettingsPage> = .None
     beside: screens.review.Beside
-    /// The review board whose chats these are.
+    /// The board whose chats these are.
     board: Option<base.Id<base.of.Board>> = .None
     /// The user wants the chat there.
     talks: bool = false
@@ -78,18 +83,19 @@ fn Pulls.has_draft(p: Pulls) -> bool { p.page.any({ it => it.has_draft() }) }
 priv fn Pulls.name(p: Pulls) -> str { if !p.page.is_empty() && data.pull_parts(p.page[0].url) is .Some(parts) { "pull request #${parts.1}" } else { "this pull request" } }
 
 /// What `recover` keeps of the two: the page's words, and the questions that nobody was asked.
-@derive(std.Json, Eq) struct PullWords { page: str = "", asks: Vec<screens.sent.Kept> = [] }
+@derive(std.Json, Eq) struct PullWords { page: str = "", asks: Vec<screens.sent.Kept> = [], parked: Vec<str> = [] }
 
 fn Pulls.unsent(p: Pulls) -> str {
-    let words = PullWords { page: if p.page.is_empty() { "" } else { p.page[0].unsent() }, asks: p.beside.unsent() }
-    if words.page == "" && words.asks.is_empty() { "" } else { std.json.encode(words) }
+    let words = PullWords { page: if p.page.is_empty() { "" } else { p.page[0].unsent() }, asks: p.beside.unsent(), parked: [one.page.unsent() for one in p.parked] }
+    if words.page == "" && words.asks.is_empty() && words.parked.is_empty() { "" } else { std.json.encode(words) }
 }
 /// Before the window opens. It gives a line that says where the words are, if there are any. The page itself waits until the user goes there:
 /// it may be what stopped the app.
 fn Pulls.bring_back(mut p: Pulls, unsent: str) -> str {
     let words = std.json.decode<PullWords>(unsent) ?? return ""
     p.beside.bring_back(words.asks)
-    let .Some(page) = screens.review.PullScreen.back(pull_id(), PULL_SLOT, words.page) else { return "" }
+    for kept in words.parked { if screens.review.PullScreen.back(pull_id(), PULL_SLOT, kept) is .Some(page) { p.parked.push(Parked { page }) } }
+    let .Some(page) = screens.review.PullScreen.back(pull_id(), PULL_SLOT, words.page) else { return p.says_parked() }
     p.page = [move page]
     "What you wrote about ${p.name()} isn't on GitHub yet. It is under Board, Pull Requests."
 }
@@ -111,17 +117,8 @@ fn Window.pull_reads(w: Window) -> Vec<data.Read> {
     for page in w.pulls.page { out.append_move(page.reads()) }
     if w.pulls.has_chat() && w.pulls.board is .Some(board) {
         out.push(.Board(board))
-        // The engine begins no chat about a repository that isn't on the board's list.
-        if w.pulls.beside.talk().is_none() { out.push(.Pulls(board)) }
     }
     out
-}
-
-/// The review board whose chats stand beside the page: the one on show, else the first in the sidebar.
-fn Window.pull_board(w: Window) -> Option<base.Id<base.of.Board>> {
-    if w.on_queue() { return w.on }
-    for b in w.boards.boards { if b.review.is_some() && !b.completed { return .Some(b.id) } }
-    .None
 }
 
 /// For the next chat, as `Making.mint` does for the next session.
@@ -132,6 +129,7 @@ fn Pulls.mint(mut p: Pulls) needs { std.sys.Random } {
 /// Before the pages are asked for: the chat hears of another pull request, and of a board that is gone.
 fn Window.set_beside(mut w: Window) {
     w.set_queue()
+    w.pulls.lists_drafts()
     w.side.names = w.shows_pulls() && w.pulls.has_chat()
     if w.pulls.page.is_empty() { return }
     let (url, known) = (w.pulls.page[0].url.clone(), w.pulls.page[0].read_page())
@@ -205,7 +203,8 @@ fn Window.pulls_went(mut w: Window, n: u64, how: Ended) -> bool {
     }
     if take_own(mut w.pulls.talked, n) is .Some(own) { return w.pulls.beside.went(own, how.plain()) }
     if take_own(mut w.pulls.listed, n) is .Some(own) { return w.pulls.list.went(own, how.plain()) }
-    let .Some(own) = take_own(mut w.pulls.asked, n) else { return false }
+    w.reviewed(n, how)
+    let .Some(own) = take_own(mut w.pulls.asked, n) else { return w.pulls.parked_went(n, how) }
     let is_told = false
     for page in mut w.pulls.page { is_told = page.went(own, how.plain(), if how is .Did(answer) { answer.notes.clone() } else { [] }) }
     is_told
@@ -276,7 +275,10 @@ fn Mac.on_pulls(mut a: Mac, move it: PullsIn, mut cmds: ui.Cmds<Msg>) {
                 a.window.end_pull()
                 a.to_list(mut cmds)
             }
-            .Some(.To(url)) => a.begin_pull(url)
+            .Some(.To(url)) => {
+                a.window.end_pull()
+                a.begin_pull(url)
+            }
             // The words are kept for the next time.
             .Some(.Quit) => a.quits(mut cmds)
             .None => ()
@@ -315,24 +317,31 @@ fn Window.end_pull(mut w: Window) {
 }
 
 fn Mac.begin_pull(mut a: Mac, url: str) {
-    a.window.end_pull()
+    if a.window.pulls.has_draft() { a.window.parks() } else { a.window.end_pull() }
+    if a.window.pulls.unparks(url, a.theme) { return a.dates_pull() }
     let page = screens.review.PullScreen.new(pull_id(), PULL_SLOT, url)
-    page.now = a.window.side.now
-    if a.window.pulls.settings is .Some(all) { page.settle(all) }
     page.dress(a.theme)
     a.window.pulls.page = [move page]
+    a.dates_pull()
+}
+/// The page on show takes the time and the user's settings, as it does whenever they change.
+priv fn Mac.dates_pull(mut a: Mac) {
+    for page in mut a.window.pulls.page {
+        page.now = a.window.side.now
+        if a.window.pulls.settings is .Some(all) { page.settle(all) }
+    }
 }
 
-/// Shows the page of that pull request, unless another one there has unsent words: then the user is asked first.
+/// Shows the page of that pull request. Unsent words about another one wait there until the user is back.
 fn Mac.open_pull(mut a: Mac, url: str, mut cmds: ui.Cmds<Msg>) {
     a.window.side.on = .Pulls
     a.turn_to(url, mut cmds)
 }
 
-/// The same, where the user is.
+/// The same, where the user is. A review board has one page and no list of what is unsent, so there the user is asked first.
 fn Mac.turn_to(mut a: Mac, url: str, mut cmds: ui.Cmds<Msg>) {
     if a.window.pulls.is_on(url) { return }
-    if a.window.pulls.has_draft() { a.asks_leave(.To(url.clone()), mut cmds) } else { a.begin_pull(url) }
+    if a.window.on_queue() && a.window.pulls.has_draft() { a.asks_leave(.To(url.clone()), mut cmds) } else { a.begin_pull(url) }
 }
 
 /// Puts words into the chat beside the page.
@@ -362,6 +371,7 @@ fn Mac.heed_pulls(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
             .Card(id) => a.window.heads(.Some(.Card(id)))
             .Do { n, command } => {
                 a.window.act(command.clone())
+                a.window.judges(command)
                 // Nobody on the page waits for one without a number.
                 if i < of_list { a.window.pulls.listed.push((a.window.count, n)) } else if n != 0 { a.window.pulls.asked.push((a.window.count, n)) }
             }
@@ -401,7 +411,8 @@ fn Window.folds_chat(mut w: Window, on: bool) {
     if on && std.mem.replace(mut w.pulls.captain, false) { w.panel.toggle() }
     if w.pulls.talks == on { return }
     w.pulls.talks = on
-    if w.pulls.beside.board_id() is .Some(board) && w.pulls.beside.is_folded() == on { w.act(.Board(.Review { board, edit: .ChatHidden(!on) })) }
+    let has_queue: bool = w.boards.boards.any({ b => b.review.is_some() && w.pulls.beside.board_id() == .Some(b.id) })
+    if has_queue && w.pulls.beside.board_id() is .Some(board) && w.pulls.beside.is_folded() == on { w.act(.Board(.Review { board, edit: .ChatHidden(!on) })) }
 }
 
 /// Does what the chat gave out.

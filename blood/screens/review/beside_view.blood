@@ -1,6 +1,8 @@
 /// Draws the chat beside a pull request: whose it is, and while it has no thread yet, whom to talk to and what about.
 namespace screens.review
 
+const PRIVATE: str = "Private · only you & Clawban"
+
 /// `key` is the last part of `s.at`. `talk` draws the thread's messages and its box, in a view of its own.
 pub fn draw_beside<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, s: Beside, t: kit.Theme, send: |move BesideIn| -> Msg from {}, talk: |mut ui.View<Msg>| -> ()) {
     v.row(key, ui.Box { w: kit.pt(s.wide()), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
@@ -14,6 +16,12 @@ pub fn draw_beside<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, s: Beside, t: 
                 if !s.menu().is_empty() { kit.icon_button(mut v, "options", "Chat options", "ellipsis", kit.ButtonLook {}, t, send(.Options)) }
                 kit.icon_button(mut v, "hide", "Hide the chat", "xmark", kit.ButtonLook {}, t, send(.Do(.Hide)))
             }
+            // Nothing written here goes to GitHub. The boxes that do say so themselves.
+            v.row("private", ui.Box { align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 6.0) }) { mut v =>
+                kit.badge(mut v, "private", PRIVATE, kit.BadgeLook { icon: "lock.fill", tint: .Some(t.shade(.Purple)), tip: "Nothing you write here goes to GitHub" }, t)
+                if s.trouble() == "" && s.board is .Some(b) { kit.one_line(mut v, "runs", "Runs in ${b.name}", t.words(mut v, .Meta, .TextFaint)) }
+            }
+            kit.rule(mut v, "under-private", t)
             if on is .Some(b) && s.page is .Some(page) && has_talk { draw_bring(mut v, b, page.pull, t, send) }
             if s.is_lost() { draw_lost(mut v, s, t, send) }
             if has_talk { v.col("room", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { top: kit.SPACE_SM } }) { mut v => talk(mut v) } } else { draw_choose(mut v, s, t, send) }
@@ -36,7 +44,7 @@ priv fn draw_lost<Msg: std.Clone>(mut v: ui.View<Msg>, s: Beside, t: kit.Theme, 
     let row = s.again_row()
     let is_busy = s.sent.is_busy(row)
     v.col("lost", ui.Box { gap: 6.0, pad: ui.Insets.xy(12.0, 8.0), style: v.style(ui.Style { bg: .Some(t.color(.Column)) }) }) { mut v =>
-        v.text_box("why", "T3 Code doesn't have this chat's thread any more. A new one begins without what was said.", .Fill, .Hug, t.words(mut v, .Meta, .AmberText))
+        v.text_box("why", "${s.app_name()} doesn't have this chat's thread any more. A new one begins without what was said.", .Fill, .Hug, t.words(mut v, .Meta, .AmberText))
         if s.trouble() != "" { v.text_box("trouble", s.trouble(), .Fill, .Hug, t.words(mut v, .Meta, .TextDim)) }
         else if s.sent.trouble_of(row) is .Some(it) { v.text_box("trouble", it.line(), .Fill, .Hug, t.words(mut v, .Meta, .RedText)) }
         v.row("foot", ui.Box {}) { mut v => kit.button(mut v, "again", "Start It Again", kit.ButtonLook { busy: is_busy, disabled: s.trouble() != "" || (s.buddy().is_none() && s.page.is_none()) }, t, send(.Do(.Again))) }
@@ -56,12 +64,13 @@ priv fn draw_choose<Msg: std.Clone>(mut v: ui.View<Msg>, s: Beside, t: kit.Theme
         let all = s.buddies()
         if !all.is_empty() { v.text("keep", "Keep going with a review buddy", t.words(mut v, .Meta, .TextFaint)) }
         for i in 0..all.len() { v.row_at("buddy", i, ui.Box {}) { mut v => kit.button(mut v, "talk", title_of(all[i]), kit.ButtonLook { tip: "Go on with ${all[i].name}" }, t, send(.Talk { buddy: .Some(all[i].id) })) } }
-        v.row("new", ui.Box {}) { mut v => kit.button(mut v, "buddy", "New Review Buddy…", kit.ButtonLook { icon: "person", tip: "A chat that is kept from one pull request to the next" }, t, send(.Buddy { on: true })) }
-        kit.rule(mut v, "between", t)
+        if s.config().is_some() { v.row("new", ui.Box {}) { mut v => kit.button(mut v, "buddy", "New Review Buddy…", kit.ButtonLook { icon: "person", tip: "A chat that is kept from one pull request to the next" }, t, send(.Buddy { on: true })) }
+            kit.rule(mut v, "between", t)
+        }
         let row = s.pull_row()
         let is_busy = s.sent.is_busy(row)
         let name: str = data.pull_name(s.url) ?? "this pull request"
-        v.text_box("about", "A chat just for ${name.split("/")[name.split("/").len() - 1]}. Starting one sends the pull request to T3 Code with your question.", .Fill, .Hug, t.words(mut v, .Meta, .TextFaint))
+        v.text_box("about", "A chat just for ${name.split("/")[name.split("/").len() - 1]}. Starting one sends the pull request to ${s.app_name()} with your question.", .Fill, .Hug, t.words(mut v, .Meta, .TextFaint))
         let asks: Vec<str> = if s.page is .Some(page) { prompts(page) } else { [] }
         for i in 0..asks.len() { let words = asks[i].clone(); v.row_at("prompt", i, ui.Box {}) { mut v => kit.button(mut v, "ask", words, kit.ButtonLook { disabled: is_busy }, t, send(.Ask { words: words.clone() })) } }
         v.row("own", ui.Box { align: .Center, gap: 6.0 }) { mut v =>

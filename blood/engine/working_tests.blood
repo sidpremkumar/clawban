@@ -209,12 +209,12 @@ priv fn goes_through(move known: outside.Known, cut: data.Ask, asks: Vec<data.As
 test "what the user does on GitHub is answered only when GitHub has it, and is asked of GitHub once whatever becomes of it" {
     let known: outside.Known = outside.Known {}
     let acts: Vec<data.PullAct> = [
-        .Comment { text: "Nice" }, .Review { head: "abc", verdict: .Approve, text: "", comments: [] }, .Reply { thread: "t", text: "Yes" }, .Resolve { thread: "t", resolved: true }, .Reviewers { add: ["ada"], remove: [] }
+        .Comment { text: data.PublicDraft.new("Nice") }, .Review { head: "abc", verdict: .Approve, text: data.PublicDraft.new(""), comments: [] }, .Reply { thread: "t", text: data.PublicDraft.new("Yes") }, .Resolve { thread: "t", resolved: true }, .Reviewers { add: ["ada"], remove: [] }
         .Labels { add: ["late"], remove: [] }, .RerunFailed { check: "c" }, .Merge { head: "abc", method: .Squash, as_admin: false }, .Run { action: "deploy" }
     ]
     for (pull, fault) in [("/no", outside.Fault.Refused), ("/late", .TimedOut), ("/dry", .DryRun)] { known.fails.push(("github.act $PULL$pull ", outside.Failed { fault, why: "It didn't work." })) }
     // One after the other. The one that is cut was asked before, by a caller whose connection broke.
-    let asks: Vec<data.Ask> = [data.Ask { change: name.clone(), by: .User, command: .Pull(.Act { pull: "$PULL/$name", act: .Comment { text: "Nice" } }) } for name in ["no", "late", "dry", "yes", "yes", "cut"]]
+    let asks: Vec<data.Ask> = [data.Ask { change: name.clone(), by: .User, command: .Pull(.Act { pull: "$PULL/$name", act: .Comment { text: data.PublicDraft.new("Nice") } }) } for name in ["no", "late", "dry", "yes", "yes", "cut"]]
     // Whatever it is that the user does there: once with a time limit, and once twice over.
     for i in 0..acts.len() {
         for way in ["act", "run"] { known.fails.push(("github.$way $PULL/lost$i ", outside.Failed { fault: .TimedOut, why: "It didn't work." })) }

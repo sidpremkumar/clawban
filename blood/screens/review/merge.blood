@@ -107,7 +107,7 @@ fn draw_merge_button(mut v: ui.View<PageIn>, s: PullScreen, page: data.PullPage,
 fn draw_merging(mut v: ui.View<PageIn>, s: PullScreen, on: Merging, t: kit.Theme) {
     v.col("merging", ui.Box { gap: 8.0, pad: ui.Insets.xy(AROUND, 10.0), style: v.style(ui.Style { bg: .Some(t.color(.Column)) }) }) { mut v =>
         v.describe(0, "Merge this pull request")
-        v.text_box("what", "Commit ${on.head[..std.num.min(on.head.len(), 7)]} goes into ${if on.base == "" { "its base" } else { on.base }}.", .Fill, .Hug, t.strong(mut v, .Meta, .Text))
+        v.text_box("what", "Commit ${short(on.head)} goes into ${if on.base == "" { "its base" } else { on.base }}.", .Fill, .Hug, t.strong(mut v, .Meta, .Text))
         if on.way.as_admin { v.text_box("admin", "Its rules aren't met, such as a review or a check. As an admin you merge past them.", .Fill, .Hug, t.words(mut v, .Meta, .RedText)) }
         // Of the page as it is now, so it goes along while the box is open.
         if s.known is .Some(page) && unfinished(page) != "" { v.row("checks", ui.Box { gap: 6.0 }) { mut v =>

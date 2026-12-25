@@ -1,13 +1,31 @@
 /// The tabs of the list, which of its pull requests they show, and what the window does for it.
 namespace screens.review
 
+/// Which of them a tab shows. A review that waits is never the user's own.
+@derive(Copy, Eq, Show) enum Which { Open, NeedsReview, Mine, Failing, Merged, Closed, All }
 /// The tabs in their order.
-const FILTERS: [screens.pick.Filter; 6] = [.Open, .NeedsReview, .Failing, .Merged, .Closed, .All]
+const FILTERS: [Which; 7] = [.Open, .NeedsReview, .Mine, .Failing, .Merged, .Closed, .All]
 
-fn tab_of(filter: screens.pick.Filter) -> u64 {
+fn Which.title(w: Which) -> str { match w { .Open => "All open", .NeedsReview => "Needs review", .Mine => "My PRs", .Failing => "Failing", .Merged => "Merged", .Closed => "Closed", .All => "All" } }
+fn Which.keeps(w: Which, p: data.Pull) -> bool {
+    let of: screens.pick.Filter = match w { .Open | .Mine => .Open, .NeedsReview => .NeedsReview, .Failing => .Failing, .Merged => .Merged, .Closed => .Closed, .All => .All }
+    of.keeps(p) && match w { .NeedsReview => !p.mine, .Mine => p.mine, _ => true }
+}
+
+fn tab_of(filter: Which) -> u64 {
     for i in 0..FILTERS.len() { if FILTERS[i] == filter { return i } }
     0
 }
+
+/// What was typed or pasted into the search as an address: a pull request's, spelled as GitHub does, or not one. `.None` for other words.
+fn address_in(text: str) -> Option<Result<str, str>> {
+    let lower = std.text.lower(text.trim())
+    if !["http://", "https://", "github.com/", "www.github.com/"][..].any({ start => lower.starts_with(start) }) { return .None }
+    .Some(if data.BarePrKey.of(text) is .Some(_) && data.pull_parts(text) is .Some(parts) { .Ok("https://github.com/${parts.0}/pull/${parts.1}") } else { .Err("Paste the address of a GitHub pull request, such as https://github.com/owner/repo/pull/123.") })
+}
+
+/// What GitHub or its tool says is wrong, with what helps where only the user can.
+fn helped(why: str) -> str { if why.contains(data.GH_SIGNED_OUT) && !why.contains("gh auth login") { "$why Run `gh auth login` in Terminal, then try again." } else { why.clone() } }
 
 /// For the window. Only `Do` changes anything, and it comes from the user's own press alone.
 @derive(Eq) pub enum Wish {
@@ -44,8 +62,8 @@ fn tab_of(filter: screens.pick.Filter) -> u64 {
 fn web(url: str) -> Option<Wish> { if base.is_web(url) { .Some(.Web(url.clone())) } else { .None } }
 
 /// The places of those that the filter and the search keep, the most urgent first.
-fn visible(all: Vec<data.PullRow>, filter: screens.pick.Filter, query: str) -> Vec<u64> {
+fn visible(all: Vec<data.PullRow>, filter: Which, query: str) -> Vec<u64> {
     let places: Map<str, u64> = Map.new()
     for i in 0..all.len() { if places.lookup(all[i].pull.url).is_none() { places.insert(all[i].pull.url.clone(), i) } }
-    [places.lookup(p.url) ?? 0 for p in screens.pick.found(screens.pick.listed([row.pull.clone() for row in all]), filter, query)]
+    [places.lookup(p.url) ?? 0 for p in screens.pick.found(screens.pick.listed([row.pull.clone() for row in all if filter.keeps(row.pull)]), .All, query)]
 }

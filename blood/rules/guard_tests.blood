@@ -370,8 +370,8 @@ test "an agent that waits for the user's answer gets no message from any other a
 
 test "whatever is done to a pull request is the user's alone, but for the labels that Clawban adds" {
     let acts: Vec<data.PullAct> = [
-        .Labels { add: ["agent"], remove: [] }, .Labels { add: ["agent"], remove: ["bug"] }, .Labels { add: [], remove: ["bug"] }, .Comment { text: "Hi" }, .Reply { thread: "x", text: "Hi" }, .Resolve { thread: "x", resolved: true }
-        .Resolve { thread: "x", resolved: false }, .Review { head: "h", verdict: .Comment, text: "Hi", comments: [] }, .Review { head: "h", verdict: .Approve, text: "", comments: [] }, .Reviewers { add: ["ada"], remove: [] }
+        .Labels { add: ["agent"], remove: [] }, .Labels { add: ["agent"], remove: ["bug"] }, .Labels { add: [], remove: ["bug"] }, .Comment { text: data.PublicDraft.new("Hi") }, .Reply { thread: "x", text: data.PublicDraft.new("Hi") }, .Resolve { thread: "x", resolved: true }
+        .Resolve { thread: "x", resolved: false }, .Review { head: "h", verdict: .Comment, text: data.PublicDraft.new("Hi"), comments: [] }, .Review { head: "h", verdict: .Approve, text: data.PublicDraft.new(""), comments: [] }, .Reviewers { add: ["ada"], remove: [] }
         .RerunFailed { check: "c" }, .Merge { head: "h", method: .Squash, as_admin: false }, .Merge { head: "h", method: .Squash, as_admin: true }, .Run { action: "a" }
     ]
     let callers: Vec<data.Caller> = agents()

@@ -1,4 +1,5 @@
-/// Reviews in the window: the list of all pull requests, until its own workspace comes. That is wired here, and not in the window.
+/// Reviews in the window: every pull request that waits, whether or not a board has it. What the user wrote about one stays with it while they
+/// look at another, its chat runs in whatever project can hold it, and a review that GitHub took is off the list of what waits at once.
 namespace mac
 
 /// All reviews that wait, on a board or not, and those that are on none: with the projects' counts these make Home's.
@@ -9,3 +10,80 @@ fn Window.count_reviews(mut w: Window) {
 }
 
 fn draw_reviews(w: Window, t: kit.Theme, mut v: ui.View<Msg>) { draw_pulls(w, t, mut v) }
+
+/// A page out of sight, with its unsent words and the numbers of what it still waits for.
+struct Parked { page: screens.review.PullScreen, asked: Vec<(u64, u64)> = [] }
+
+/// The page on show makes room for another one, and keeps what was written on it.
+fn Window.parks(mut w: Window) {
+    let asked = std.mem.replace(mut w.pulls.asked, [])
+    let pages = std.mem.replace(mut w.pulls.page, [])
+    for page in mut pages {
+        page.close()
+        for out in std.mem.replace(mut page.outs, []) { if out is .Box { slot, order } { w.chats.asks.push(.Box { win: .Main, slot, order: order.clone() }) } }
+    }
+    while pages.try_remove(0) is .Some(page) { w.pulls.parked.push(Parked { page, asked: asked.clone() }) }
+}
+
+/// Puts the parked page of that pull request on show, or gives false.
+fn Pulls.unparks(mut p: Pulls, url: str, t: kit.Theme) -> bool {
+    let key = data.pull_key(url)
+    let .Some(i) = p.parked.view_of().find_index({ one => data.pull_key(one.page.url) == key }) else { return false }
+    let .Some(one) = p.parked.try_remove(i) else { return false }
+    let Parked { page, asked } = one
+    page.reopens(t)
+    p.page = [move page]
+    p.asked = asked
+    true
+}
+
+/// How something ended that a parked page asked for: that page hears it. It gives false, as the user can't see the page and so a toast tells
+/// them.
+fn Pulls.parked_went(mut p: Pulls, n: u64, how: Ended) -> bool {
+    for one in mut p.parked {
+        let .Some(own) = take_own(mut one.asked, n) else { continue }
+        let _ = one.page.went(own, how.plain(), if how is .Did(answer) { answer.notes.clone() } else { [] })
+    }
+    // One with nothing left to send has no reason to wait.
+    p.parked.retain { one => one.page.has_draft() }
+    false
+}
+
+/// The list marks each that has unsent words.
+fn Pulls.lists_drafts(mut p: Pulls) {
+    let keys: Vec<str> = [data.pull_key(one.page.url) for one in p.parked]
+    for page in p.page { if page.has_draft() { keys.push(data.pull_key(page.url)) } }
+    if keys != p.list.drafts { p.list.drafts = keys }
+}
+
+/// Where words are that came back without a page on show, or "".
+fn Pulls.says_parked(p: Pulls) -> str {
+    if p.parked.is_empty() { "" } else { "What you wrote about ${kit.counted(p.parked.len(), "pull request")} isn't on GitHub yet. It is in Reviews, marked Unsent." }
+}
+
+/// The board whose chats stand beside the page. A review board's queue has its own. Elsewhere it is the one that already has a chat about
+/// this pull request, then a review board that can run one, then any project that can, then a review board that says what is missing.
+fn Window.pull_board(w: Window) -> Option<base.Id<base.of.Board>> {
+    if w.on_queue() { return w.on }
+    let key: str = if !w.pulls.page.is_empty() && data.BarePrKey.of(w.pulls.page[0].url) is .Some(one) { one.text() } else { "" }
+    let ways: Vec<fn(data.BoardRow, str) -> bool> = [
+        { b, key => b.pull_chats.contains(key) }, { b, _ => b.review.is_some() && b.hosts_chats }, { b, _ => b.hosts_chats }, { b, _ => b.review.is_some() }
+    ]
+    for way in ways { for b in w.boards.boards { if !b.completed && way(b, key) { return .Some(b.id) } } }
+    .None
+}
+
+/// Remembers a review that was just sent off. Whatever its verdict, GitHub then counts the user's review as given.
+fn Window.judges(mut w: Window, command: data.Command) { if command is .Pull(.Act { pull, act: .Review { .. } }) { w.pulls.judged.push((w.count, data.pull_key(pull))) } }
+
+/// How that ended. Once GitHub has it, nothing waits on the user there, and the numbers go down before the engine has read it again. After a
+/// refusal it still waits.
+fn Window.reviewed(mut w: Window, n: u64, how: Ended) {
+    let .Some(i) = w.pulls.judged.view_of().find_index({ one => one.0 == n }) else { return }
+    let (_, key) = w.pulls.judged[i].clone()
+    let _ = w.pulls.judged.try_remove(i)
+    if !(how is .Did(_)) { return }
+    let left: Vec<data.ActionItem> = [item.clone() for item in w.needs.items if !(item.what is .Review { url, .. } && data.pull_key(url) == key)]
+    w.needs = data.NeedsYouPage.of(left, w.side.now)
+    w.count_waiting()
+}

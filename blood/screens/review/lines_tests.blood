@@ -13,8 +13,8 @@ priv fn down(mut d: Desk, plain: u64, more: u64 = 0) {
     for _ in 0..more { key(mut d, .Down, true) }
 }
 priv fn at(d: Desk) -> str { if d.a.s.files.cursor is .Some(c) { "${c.file}:${c.from}-${c.at}" } else { "none" } }
-priv fn on(side: data.DiffSide, line: u32, text: str, start: Option<u32> = .None) -> data.PullComment { data.PullComment { by: "", path: .Some("src/ui/water.rs"), side, line: .Some(line), start_line: start, text: text.clone() } }
-priv fn review(verdict: data.PullVerdict, text: str, comments: Vec<data.PullComment>) -> data.PullAct { .Review { head: HEAD, verdict, text: text.clone(), comments: comments.clone() } }
+priv fn on(side: data.DiffSide, line: u32, text: str, start: Option<u32> = .None, head: str = HEAD) -> data.AnchoredDraft { data.AnchoredDraft { head_sha: head.clone(), file_path: "src/ui/water.rs", side, line, start_line: start, body: data.PublicDraft.new(text) } }
+priv fn review(verdict: data.PullVerdict, text: str, comments: Vec<data.AnchoredDraft>) -> data.PullAct { .Review { head: HEAD, verdict, text: data.PublicDraft.new(text), comments: comments.clone() } }
 
 /// A press on a line of a file's diff. With Shift it is as the list tells it, for a scene's press knows no keys.
 priv fn press(mut d: Desk, file: u64, line: u64, more: bool = false) {
@@ -165,14 +165,17 @@ test "comments wait under their lines and go out as one review, which stays unti
     assert asked(mut d).is_empty() && d.says("Pending comment on line 1 of src/ui/water.rs") && d.a.s.has_draft()
     d.press("Submit Review (2)")
     write(mut d, .Summary, "Good ")
-    let both: Vec<data.PullComment> = [on(.Right, 1, "One"), on(.Right, 2, "Two")]
+    let both: Vec<data.AnchoredDraft> = [on(.Right, 1, "One"), on(.Right, 2, "Two")]
     d.press("Submit Review")
+    assert asked(mut d).is_empty() && d.says("2 inline comments") && d.says("a1b2c3d")
+    d.press("Confirm: comment")
     types(mut d, .Summary, .Submit)
     assert asked(mut d) == [(1, review(.Comment, "Good", both.clone()))]
     // On its way nothing is taken out of it. Refused, all of it stays.
     tell(mut d, .Unpend { at: 0 })
     assert ends(mut d, 1, no(false)) && d.says("GitHub didn't take it.") && d.a.s.acts.pending.len() == 2 && d.a.s.acts.boxes[3].text == "Good "
     d.press("Submit Review")
+    d.press("Confirm: comment")
     assert asked(mut d).len() == 1
     // Written meanwhile: it waits for the next one.
     down(mut d, 4)
@@ -199,6 +202,8 @@ test "an approval needs no words, anything else does, and nobody approves their 
     d.input(.Focus { id: hands.find(d.w, "Request Changes") })
     key(mut d, .Left)
     key(mut d, .Enter, false, true)
+    assert asked(mut d).is_empty() && d.w.focused() == hands.find(d.w, "Cancel")
+    d.press("Confirm: approve")
     assert asked(mut d) == [(1, review(.Approve, "", []))] && ends(mut d, 1, .Done) && d.says("Approved.") && !d.a.s.acts.is_open
     // There are new commits while the form is open: nothing goes out before the user knows.
     d.press("Review")
@@ -210,7 +215,8 @@ test "an approval needs no words, anything else does, and nobody approves their 
     d.press("Submit Review")
     assert asked(mut d).is_empty() && d.says("There are other commits since you opened this.")
     d.press("Submit Review")
-    assert asked(mut d) == [(2, .Review { head: "b".repeat(40), verdict: .Approve, text: "", comments: [] })]
+    d.press("Confirm: approve")
+    assert asked(mut d) == [(2, .Review { head: "b".repeat(40), verdict: .Approve, text: data.PublicDraft.new(""), comments: [] })]
     let own = at_head()
     own.pull.mine = true
     let e = desk()
@@ -237,11 +243,13 @@ test "a review doesn't go out while the lines of one of its comments are others 
     d.settle()
     assert spots(d).starts_with("H0") && spots(d).contains("p0") && d.says("Its lines have changed since")
     d.press("Submit Review (1)")
-    d.press("Submit Review")
-    assert asked(mut d).is_empty() && d.says("The lines of a pending comment have changed since.") && d.a.s.has_draft()
+    // The button is off, and ⌘Return says the same.
+    types(mut d, .Summary, .Submit)
+    assert asked(mut d).is_empty() && d.a.s.acts.submitting.is_none() && d.says("The lines of a pending comment have changed since.") && d.a.s.has_draft()
     d.press("Remove pending comment 1")
     write(mut d, .Summary, "Fine")
     d.press("Submit Review")
+    d.press("Confirm: comment")
     assert asked(mut d) == [(1, review(.Comment, "Fine", []))]
 }
 
@@ -257,7 +265,7 @@ test "a comment on lines is written, kept for the review and sent with the keybo
         key(mut d, .Tab)
         std.test.assert_eq("after Cancel", d.w.focused() == hands.find(d.w, "Add to Review"), true)
         if sends { d.input(cmd); d.input(cmd) } else { key(mut d, .Enter) }
-        let comment: data.PullComment = on(.Right, 3, "Why?", .Some(2))
+        let comment: data.AnchoredDraft = on(.Right, 3, "Why?", .Some(2))
         if sends { assert asked(mut d) == [(1, review(.Comment, "", [comment.clone()]))] && d.a.s.acts.pending.is_empty() } else {
             assert asked(mut d).is_empty() && d.a.s.acts.pending.len() == 1 && d.a.s.acts.pending[0].comment() == comment && !d.a.s.files.spots.contains(.Write)
             assert d.says("Pending, goes out with your review") && d.says("Submit Review (1)")
@@ -273,6 +281,7 @@ test "an approval in a dry run says so and keeps its words, and its choices fit 
     d.press("Approve")
     write(mut d, .Summary, "Good to go")
     types(mut d, .Summary, .Submit)
+    d.press("Confirm: approve")
     assert asked(mut d) == [(1, review(.Approve, "Good to go", []))]
     assert ends(mut d, 1, .Refused(data.Refused { why: "This is a dry run, so nothing was sent to GitHub." }))
     assert d.says("This is a dry run, so nothing was sent to GitHub.") && !d.says("Approved.") && d.a.s.acts.boxes[3].text == "Good to go" && d.a.s.acts.is_open && d.a.s.has_draft()
