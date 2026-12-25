@@ -112,7 +112,7 @@ priv fn board_row(boards: data.Workspace, board: data.Board, turns: Vec<(u64, Tu
     let row: data.BoardRow = data.BoardRow {
         completed: board.completed_at.is_some(), icon: if board.icon is .Some(icon) { .Some(icon.value.clone()) } else { .None }
         id: board.id, linear: board.linear.is_some(), name: board.name.clone(), section: board.section_id, symbol: board.symbol.clone(), today: board.due_today.is_some()
-        hosts_chats: board.hosts_chats()
+        hosts_chats: board.hosts_chats(), pull_chats: board.pull_chats.keys()
     }
     if board.review is .Some(review) { row.review = review.value.preset }
     if board.linear is .Some(link) { row.trouble = link.value.last_sync_error.clone() }

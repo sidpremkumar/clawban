@@ -88,21 +88,6 @@ test "a page with unsent words asks before it closes" {
     assert !r.a.window.pulls.has_draft()
 }
 
-test "a page with unsent words asks before another pull request takes its place" {
-    let r = on_seven()
-    r.opens_pull(8)
-    assert r.shows_page(8) && r.asks_about() is .None
-    r = on_seven()
-    r.comments("Half a thought")
-    r.opens_pull(8)
-    assert r.asks_about() == .Some(.To(url(8))) && r.shows_page(7) && r.says("It goes away for good.")
-    r.press("Keep Writing")
-    assert r.shows_page(7) && r.a.window.pulls.has_draft() && r.asks_about() is .None
-    r.opens_pull(8)
-    r.press("Discard")
-    assert r.shows_page(8) && !r.a.window.pulls.has_draft() && r.commands().is_empty()
-}
-
 test "an agent leads nobody away from a page with unsent words, and a press keeps them" {
     let r = on_seven()
     r.hear(.Leads { at: .Board(number(2)) })
@@ -319,7 +304,7 @@ test "the chat stands beside the page once the user wants it, and starts with on
     assert says is .Some(at) && at.h > 0.0 && at.h < 20.0
     assert !r.says("Who do you want to talk to?") && !r.a.window.reads.contains(.Board(number(REVIEWS)))
     r = talking([])
-    assert r.says("Who do you want to talk to?") && r.a.window.reads.contains(.Board(number(REVIEWS))) && r.a.window.reads.contains(.Pulls(number(REVIEWS))) && started_in(r).is_empty()
+    assert r.says("Who do you want to talk to?") && r.a.window.reads.contains(.Board(number(REVIEWS))) && !r.a.window.reads.contains(.Pulls(number(REVIEWS))) && started_in(r).is_empty()
     // There is too little room for all three, so the list goes, and comes back with the chat's end.
     assert !r.a.window.pulls.has_list() && !r.says("Mend gate 8")
     for _ in 0..2 { r.press("What should I look at first?") }

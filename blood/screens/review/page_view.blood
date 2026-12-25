@@ -11,7 +11,7 @@ pub fn draw_pull(mut v: ui.View<PageIn>, key: str, s: PullScreen, t: kit.Theme) 
     v.col(key, ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
         let .Some(page) = s.known else {
             if s.why == "" { return kit.empty_state(mut v, "empty", .Loading, "", "Reading the pull request…", "", t) { _ => } }
-            return kit.empty_state(mut v, "empty", .Failed, "", "The pull request can't be read", s.why, t) { mut v =>
+            return kit.empty_state(mut v, "empty", .Failed, "", "The pull request can't be read", helped(s.why), t) { mut v =>
                 kit.button(mut v, "again", "Try Again", kit.ButtonLook { busy: s.is_reading }, t, .Again)
                 draw_github(mut v, s, t)
             }
@@ -21,7 +21,7 @@ pub fn draw_pull(mut v: ui.View<PageIn>, key: str, s: PullScreen, t: kit.Theme) 
         kit.rule(mut v, "under", t)
         if s.acts.has_keys is .Some(field) { v.key(.Enter, ui.Mods { cmd: true }, .Send { field }) }
         if s.acts.is_open {
-            v.col("review", ui.Box { pad: ui.Insets { top: 10.0 }, style: v.style(ui.Style { bg: .Some(t.color(.Column)) }) }) { mut v => draw_write(mut v, s, .Summary, t) }
+            v.col("review", ui.Box { pad: ui.Insets { top: 10.0 }, style: v.style(ui.Style { bg: .Some(t.color(.Column)) }) }) { mut v => if s.acts.submitting is .Some(head) { draw_submitting(mut v, s, head, t) } else { draw_write(mut v, s, .Summary, t) } }
             kit.rule(mut v, "after", t)
         }
         if s.acts.merging is .Some(on) {
@@ -107,7 +107,7 @@ priv fn draw_head(mut v: ui.View<PageIn>, s: PullScreen, page: data.PullPage, t:
         let tabs = tabs_of(page)
         kit.segmented(mut v, "tabs", "What to show", tabs, if s.tab is .Talk { 0 } else { 1 }, t, { pick => PageIn.Tab { ix: pick.ix, focus: pick.focus } }, std.num.max(s.width - 2.0 * AROUND, 200.0))
         for i in 0..page.lacks.len() { v.row_at("lacks", i, ui.Box {}) { mut v => v.text_box("words", page.lacks[i], .Fill, .Hug, t.words(mut v, .Meta, .AmberText)) } }
-        if s.why != "" { v.text_box("why", s.why, .Fill, .Hug, t.words(mut v, .Meta, .AmberText)) }
+        if s.why != "" { v.text_box("why", helped(s.why), .Fill, .Hug, t.words(mut v, .Meta, .AmberText)) }
     }
 }
 
@@ -268,11 +268,15 @@ fn draw_write(mut v: ui.View<PageIn>, s: PullScreen, field: Field, t: kit.Theme)
         .Comment => ("Leave a comment", .None, "Post Comment", has_words, 4)
         .Reply => ("", .Some(("Cancel", .Reply { thread: "" })), "Post Reply", has_words, 3)
         .Line => (if s.acts.lines is .Some(on) { "Comment on ${on.words()}" } else { "" }, .Some(("Cancel", .OffLines)), "Comment Now", has_words, 4)
-        .Summary => ("Finish your review", .Some(("Hide", .Review { on: false })), "Submit Review", s.can_review(), 3)
+        .Summary => ("Finish your review", .Some(("Hide", .Review { on: false })), "Submit Review", s.can_review() && !s.has_moved(), 3)
     }
     let around = match field { .Reply => ui.Insets.all(0.0), .Summary => ui.Insets { left: AROUND, right: AROUND, bottom: 10.0 }, _ => ui.Insets.xy(AROUND, if field == .Line { 8.0 } else { 14.0 }) }
     v.col("write", ui.Box { max_w: t.scaled(WIDEST), gap: 8.0, pad: around }) { mut v =>
-        if title != "" { v.text("name", title, t.strong(mut v, .Meta, .TextDim)) }
+        v.row("title", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            if title != "" { v.text("name", title, t.strong(mut v, .Meta, .TextDim)) }
+            draw_public(mut v, t)
+            if field == .Line && s.acts.lines is .Some(on) && s.outdated(on) != "" { draw_outdated(mut v, s.outdated(on), t) }
+        }
         s.acts.boxes[field.ix()].draw_plain("box", s.slot + field.ix().to_u32(), lines, t, mut v, .Focus { field })
         if field == .Summary {
             for at in 0..s.acts.pending.len() { draw_pending(mut v, s, at, true, t) }
@@ -281,7 +285,7 @@ fn draw_write(mut v: ui.View<PageIn>, s: PullScreen, field: Field, t: kit.Theme)
             kit.segmented(mut v, "verdict", "What the review says", names[..], all.view_of().find_index({ one => one.0 == s.acts.verdict }) ?? 0, t, { pick => PageIn.Verdict { ix: pick.ix, focus: pick.focus } }, std.num.max(std.num.min(s.width, t.scaled(WIDEST)) - 2.0 * AROUND, 200.0))
         }
         v.row("foot", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
-            draw_came(mut v, s.acts.note(key), t)
+            draw_came(mut v, if field == .Summary && s.has_moved() { (MOVED, true) } else { s.acts.note(key) }, t)
             if away is .Some(one) { kit.button(mut v, "cancel", one.0, kit.ButtonLook {}, t, one.1.clone()) }
             if field == .Line { kit.button(mut v, "later", "Add to Review", kit.ButtonLook { disabled: !can || is_busy, tip: "It goes out with your review" }, t, .Later) }
             kit.button(mut v, "send", send, kit.ButtonLook { busy: is_busy, disabled: !can, shortcut: "⌘⏎" }, t, .Send { field })
@@ -297,7 +301,8 @@ fn draw_pending(mut v: ui.View<PageIn>, s: PullScreen, at: u64, in_form: bool, t
         kit.symbol(mut v, "icon", "text.bubble", t.icon(.Meta), t.color(.AmberText))
         v.col("said", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
             let place = if in_form { "${one.on.path}, ${one.on.words()}" } else { "Pending, goes out with your review" }
-            v.text_box("place", if s.still_there(one.on) { place } else { "$place. Its lines have changed since" }, .Fill, .Hug, t.words(mut v, .Meta, .AmberText))
+            v.text_box("place", place, .Fill, .Hug, t.words(mut v, .Meta, .AmberText))
+            if s.outdated(one.on) != "" { v.row("moved", ui.Box {}) { mut v => draw_outdated(mut v, s.outdated(one.on), t) } }
             v.text_box("text", one.text, .Fill, .Hug, t.words(mut v, .Body, .Text))
         }
         kit.icon_button(mut v, "remove", "Remove pending comment ${at + 1}", "trash", kit.ButtonLook { disabled: s.acts.sent.is_busy(REVIEW) }, t, .Unpend { at })

@@ -16,18 +16,21 @@ pub fn draw_list(mut v: ui.View<ListIn>, key: str, s: List, t: kit.Theme) {
         }
         kit.rule(mut v, "under", t, .ToolbarBorder)
         v.col("filters", ui.Box { gap: SIDE, pad: ui.Insets.xy(12.0, 10.0) }) { mut v =>
-            kit.field(mut v, "search", "Search pull requests", s.query, kit.FieldLook { hint: "Search by title, number, repository or branch", all_keys: true }, t, { move what => ListIn.Search { what: move what } })
+            kit.field(mut v, "search", "Search pull requests", s.query, kit.FieldLook { hint: "Search, or paste the link of any pull request", all_keys: true }, t, { move what => ListIn.Search { what: move what } })
             let tabs: Vec<str> = [if s.counts[i] > 0 { "${FILTERS[i].title()} ${s.counts[i]}" } else { FILTERS[i].title() } for i in 0..FILTERS.len()]
             let on = tab_of(s.filter)
             kit.segmented(mut v, "tabs", "Which ones", tabs, on, t, { pick => ListIn.Filter { ix: pick.ix, focus: pick.focus } }, std.num.max(s.width - 24.0, 200.0))
         }
+        // A link that isn't one says so at once, whatever else the list has.
+        if address_in(s.query.value) is .Some(.Err(why)) { return kit.empty_state(mut v, "empty", .Failed, "", "That isn't a pull request's link", why, t) { mut v => kit.button(mut v, "clear", "Show all", kit.ButtonLook {}, t, .ClearSearch) } }
         if s.trouble() != "" && !s.lines.is_empty() { v.row("why", ui.Box { gap: 6.0, pad: ui.Insets { left: 12.0, right: 12.0, bottom: SIDE } }) { mut v =>
             kit.symbol(mut v, "icon", "exclamationmark.triangle.fill", t.icon(.Meta), t.color(.AmberText))
             v.text_box("words", s.trouble(), .Fill, .Hug, t.words(mut v, .Meta, .AmberText))
         } }
         v.row("body", ui.Box.fill()) { mut v =>
             if !s.lines.is_empty() { return kit.scroll(mut v, "list", "Pull requests", s.list, kit.ScrollLook {}, t, { what => ListIn.Scroll { what } }) { mut v, i => draw_line(mut v, s, i, t) } }
-            if s.all.is_empty() && s.trouble() != "" { kit.empty_state(mut v, "empty", .Failed, "", "The pull requests can't be read", s.trouble(), t) { mut v => kit.button(mut v, "again", if s.is_reading { "Trying…" } else { "Try Again" }, kit.ButtonLook { busy: s.is_reading }, t, .Refresh) } }
+            if s.asked() is .Some(url) { kit.empty_state(mut v, "empty", .Empty, "arrow.triangle.pull", "It isn't in this list", "Any pull request that you can read on GitHub opens here.", t) { mut v => kit.button(mut v, "open", "Open ${data.pull_name(url) ?? url}", kit.ButtonLook { kind: .Primary, shortcut: "⏎" }, t, .OpenAsked) } }
+            else if s.all.is_empty() && s.trouble() != "" { kit.empty_state(mut v, "empty", .Failed, "", "The pull requests can't be read", s.trouble(), t) { mut v => kit.button(mut v, "again", if s.is_reading { "Trying…" } else { "Try Again" }, kit.ButtonLook { busy: s.is_reading }, t, .Refresh) } }
             else if s.page.is_none() { kit.empty_state(mut v, "empty", .Loading, "", "Reading the pull requests…", "", t) { _ => } }
             else if s.all.is_empty() { kit.empty_state(mut v, "empty", .Empty, "arrow.triangle.pull", "No pull requests", "The open ones of your boards' repositories show up here, and those of your cards.", t) { _ => } }
             else { kit.empty_state(mut v, "empty", .Empty, "line.3.horizontal.decrease", "No matching pull requests", "None of the ${s.all.len()} fit the tab and the search.", t) { mut v => kit.button(mut v, "clear", "Show all", kit.ButtonLook {}, t, .ClearSearch) } }
@@ -57,8 +60,9 @@ fn named(p: data.Pull) -> str { "${if p.title == "" { "" } else { "Pull request 
 priv fn draw_row(mut v: ui.View<ListIn>, s: List, row: data.PullRow, t: kit.Theme) {
     let p: view data.Pull = row.pull
     let url = p.url.clone()
+    let has_words = s.drafts.contains(data.pull_key(p.url))
     v.stack("row", ui.Box { h: kit.pt(t.scaled(ROW) - 2.0) }) { mut v =>
-        kit.pressable(mut v, named(p), kit.RowLook { chosen: url == s.picked, help: screens.pulls.about(p, s.now) }, t, .Open { url: url.clone() })
+        kit.pressable(mut v, "${named(p)}${if has_words { ", Unsent" } else { "" }}", kit.RowLook { chosen: url == s.picked, help: screens.pulls.about(p, s.now) }, t, .Open { url: url.clone() })
         for (key, by) in [(ui.KeyIn.Up, Step.Up), (.Down, .Down), (.Home, .First), (.End, .Last)] { v.on_key(key, ui.Mods {}, .Move { by }) }
         v.on_key(.Char { ch: 'c' }, ui.Mods { cmd: true }, .Copy { url: url.clone() })
         // A wheel over it reaches nobody else.
@@ -71,6 +75,7 @@ priv fn draw_row(mut v: ui.View<ListIn>, s: List, row: data.PullRow, t: kit.Them
                 kit.row_name(mut v, screens.pulls.title_of(p), if screens.pulls.is_live(p) { 1.0 } else { 0.7 }, t.words(mut v, .Body, .Text))
                 if s.width > 640.0 { screens.pulls.draw_labels(mut v, p.labels, 2, t) }
                 if s.width > 760.0 && screens.pulls.size_of(p) != "" { v.text("size", screens.pulls.size_of(p), t.words(mut v, .Mono, .TextFaint)) }
+                if has_words { kit.badge(mut v, "begun", "Unsent", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Amber)), tip: "You wrote something here that GitHub doesn't have yet" }, t) }
                 if screens.pulls.queue_of(p) != "" { v.text("queue", screens.pulls.queue_of(p), t.words(mut v, .Micro, .TextDim)) }
                 if screens.pulls.review_of(p) is .Some((words, icon, tone)) { kit.badge(mut v, "review", words, kit.BadgeLook { as_: .Pill, icon, tint: .Some(t.shade(tone)) }, t) }
                 if screens.pulls.is_live(p) && !(p.checks is .None) { kit.dot(mut v, "checks", 7.0, t.color(screens.pulls.checks_of(p).0)) }

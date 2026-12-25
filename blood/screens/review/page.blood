@@ -42,6 +42,9 @@ pub enum PageIn {
     /// The form of the review.
     Review { on: bool }
     Verdict { ix: u64, focus: Option<ui.Id> }
+    /// The sheet with what would go out goes away, or what it shows goes to GitHub.
+    SubmitOff
+    SubmitNow { what: Submitting }
     /// Merging it: what is to be merged is shown, another way of it, none of it, and it goes.
     Merge { as_admin: bool }
     MergeBy { ix: u64, focus: Option<ui.Id> }
@@ -143,7 +146,10 @@ pub fn PullScreen.take(mut s: PullScreen, page: data.Page) {
     s.acts.sent.news()
     if s.known == .Some(all.clone()) { return }
     s.checks_merge(all)
+    s.checks_submit(all)
     let held = s.holds()
+    let around: Vec<Vec<DiffLine>> = [s.around(one.on) for one in s.acts.pending]
+    let writes: Vec<DiffLine> = if s.acts.lines is .Some(on) { s.around(on) } else { [] }
     s.known = .Some(all.clone())
     s.checks = []
     for end in [data.CheckEnd.Failed, .Pending, .Passed, .Skipped] {
@@ -162,7 +168,7 @@ pub fn PullScreen.take(mut s: PullScreen, page: data.Page) {
         s.said.push(Said { by: c.by.clone(), at: c.at, does, icon, tone, url: c.url.clone() ?? "", text: clean(c.text) })
     }
     s.talked = s.said.len()
-    s.take_files(all)
+    s.take_files(all, around, writes)
     s.goes_back(held)
     s.sift()
     s.laid_for = .None
@@ -267,7 +273,7 @@ pub fn PullScreen.on(mut s: PullScreen, move input: PageIn, mut cmds: ui.Cmds<Pa
             s.acts.boxes[field.ix()].focus()
             s.order()
         }
-        .Send { field } => s.sends(field)
+        .Send { field } => s.sends(field, mut cmds)
         .Reply { thread } => {
             if thread == "" { cmds.focus(s.talk_id(s.acts.to).child("foot").child("reply").child("press")) }
             s.replies(thread)
@@ -285,6 +291,7 @@ pub fn PullScreen.on(mut s: PullScreen, move input: PageIn, mut cmds: ui.Cmds<Pa
         }
         .Review { on } => {
             s.acts.is_open = on
+            s.acts.submitting = .None
             if on && s.known is .Some(page) { s.acts.seen = page.pull.head.clone() ?? "" }
             if on { s.acts.boxes[Field.Summary.ix()].focus(); s.write() } else { cmds.focus(s.review_id()) }
         }
@@ -292,6 +299,8 @@ pub fn PullScreen.on(mut s: PullScreen, move input: PageIn, mut cmds: ui.Cmds<Pa
             if ix < s.verdicts().len() { s.acts.verdict = s.verdicts()[ix].0 }
             if focus is .Some(id) { cmds.focus(id) }
         }
+        .SubmitOff => s.leaves_submit()
+        .SubmitNow { what } => s.submits_now(what)
         .Merge { as_admin } => s.asks_merge(as_admin, mut cmds)
         .MergeBy { ix, focus } => {
             s.merges_by(ix)
