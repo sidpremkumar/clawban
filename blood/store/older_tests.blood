@@ -202,32 +202,62 @@ priv fn may(left: Shared<std.sync.Mutex<(u64, Vec<str>)>>, what: str, name: str)
     if is_over { fail std.sys.io_of(std.os.ENOSPC, name) }
 }
 
-test "wherever a copy is cut off, nothing counts as one, nothing is changed, and the next start makes it" {
+/// What a start says whose copy is cut off after `after` writes, or nothing when it is whole by then.
+fn cut(place: Place, after: u64, dies: bool) -> Option<str> needs { std.sys.Fs, files.Notes } fails { NotHeld } {
+    let left: Shared<std.sync.Mutex<(u64, Vec<str>)>> = Shared.new_mutex<(u64, Vec<str>)>((after, []))
+    defer Shared.release_mutex<(u64, Vec<str>)>(move left)
+    provide { Runs(left, dies) } { try { let _ = begins(place, now())?; .None } catch { NoCopy { why, bytes } => .Some(NoCopy { why, bytes }.text()), _ => ? } }
+}
+
+/// Cuts a copy off after `first` writes and more, for every second number of them until it is whole, by a full disk or a process that `dies` there.
+fn cut_off(dir: str, first: u64, dies: bool) needs { std.sys.Fs, files.Notes } fails { std.sys.IoError, BadPlace, NotHeld, NoCopy } {
+    let (after, whole) = (first, false)
+    while !whole {
+        let place = Place.new("$dir/data$after")?
+        older_folder(place.path())?
+        let before = olds(place)?
+        let said = cut(place, after, dies)?
+        whole = said.is_none()
+        if whole { continue }
+        // After the rename it is whole, though nobody may rely on it yet.
+        let is_named = copies(place).len() == 1
+        assert olds(place)?.filter({ one => !one.0.starts_with(HALF) }) == before && std.sys.Fs.exists("${place.path()}/$HALF")? == (dies && !is_named)
+        assert said == .Some("Clawban couldn't keep a copy of your files as they were, so it changed nothing. The disk is full: make room for 1 MB, and open Clawban again.")
+        let (is_first, copy, count) = begins(place, LATER)?
+        assert is_first && copy.is_some() && count == 1 && !std.sys.Fs.exists("${place.path()}/$HALF")? && olds(place)? == before
+        after += 2
+    }
+    // Three for a file and for the list, then the folders, the name and the data folder.
+    assert after > 25
+}
+
+// Four, so that each has a time limit of its own: this Mac's drive is slow when others write, too.
+test "wherever a full disk cuts a copy off, nothing counts as one, nothing is changed, and the next start makes it: at the odd writes" {
     provide { std.sys.Host, Attributes, outside.CommonCrypto } { provide { outside.AppleHashes } { provide { FileNotes } {
         let dir = std.r#test.TempDir.with_prefix("older")?
         defer std.r#test.TempDir.close_quiet(move dir)
-        let (after, whole): (u64, bool) = (1, false)
-        while !whole {
-            for dies in [false, true] {
-                let place = Place.new(dir.join("data$after$dies")?)?
-                older_folder(place.path())?
-                let before = olds(place)?
-                let left: Shared<std.sync.Mutex<(u64, Vec<str>)>> = Shared.new_mutex<(u64, Vec<str>)>((after, []))
-                defer Shared.release_mutex<(u64, Vec<str>)>(move left)
-                let said: Option<str> = provide { Runs(left, dies) } { try { let _ = begins(place, now())?; .None } catch { NoCopy { why, bytes } => .Some(NoCopy { why, bytes }.text()), _ => ? } }
-                whole = said.is_none()
-                if whole { continue }
-                // After the rename it is whole, though nobody may rely on it yet.
-                let is_named = copies(place).len() == 1
-                assert olds(place)?.filter({ one => !one.0.starts_with(HALF) }) == before && std.sys.Fs.exists("${place.path()}/$HALF")? == (dies && !is_named)
-                assert said == .Some("Clawban couldn't keep a copy of your files as they were, so it changed nothing. The disk is full: make room for 1 MB, and open Clawban again.")
-                let (is_first, copy, count) = begins(place, LATER)?
-                assert is_first && copy.is_some() && count == 1 && !std.sys.Fs.exists("${place.path()}/$HALF")? && olds(place)? == before
-            }
-            after += 1
-        }
-        // Three for a file and for the list, then the folders, the name and the data folder.
-        assert after > 25
+        cut_off(dir.path(), 1, false)?
+    } } }
+}
+test "wherever a full disk cuts a copy off, nothing counts as one, nothing is changed, and the next start makes it: at the even writes" {
+    provide { std.sys.Host, Attributes, outside.CommonCrypto } { provide { outside.AppleHashes } { provide { FileNotes } {
+        let dir = std.r#test.TempDir.with_prefix("older")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        cut_off(dir.path(), 2, false)?
+    } } }
+}
+test "wherever a copy ends with its process, nothing counts as one, nothing is changed, and the next start makes it: at the odd writes" {
+    provide { std.sys.Host, Attributes, outside.CommonCrypto } { provide { outside.AppleHashes } { provide { FileNotes } {
+        let dir = std.r#test.TempDir.with_prefix("older")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        cut_off(dir.path(), 1, true)?
+    } } }
+}
+test "wherever a copy ends with its process, nothing counts as one, nothing is changed, and the next start makes it: at the even writes" {
+    provide { std.sys.Host, Attributes, outside.CommonCrypto } { provide { outside.AppleHashes } { provide { FileNotes } {
+        let dir = std.r#test.TempDir.with_prefix("older")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        cut_off(dir.path(), 2, true)?
     } } }
 }
 

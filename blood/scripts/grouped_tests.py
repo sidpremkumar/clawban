@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""The rules of grouped.py, with a made-up Blood: every test that the source has is run once, or the check is red."""
+import contextlib
+import io
+import json
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.dont_write_bytecode = True
+import facts  # noqa: E402
+import grouped  # noqa: E402
+
+
+def result(name, stop="Complete", cached=False, refusal="", **more):
+    return {"name": name, "refusal": refusal, "cached": cached, "observation": None if refusal else {"stop": stop, "detail": "", "stdout": "", "stderr": "", "rerun": "", **more}}
+
+
+class Grouped(unittest.TestCase):
+    TEXTS = {"a/a_tests.blood": 'namespace a\ntest "one" {}\ntest "a \\"b\\" $c." {}\n', "a/in/b_tests.blood": 'namespace a.in\n    test "too" {}\n', "b/b_tests.blood": 'namespace b\ntest "two" {}\n',
+             "a/a.blood": 'namespace a\n// test "no"\n', "c/c.blood": "namespace c\n", "proofs/x_tests.blood": 'namespace x\ntest "never" {}\n'}
+
+    def run_with(self, *names, change=lambda number, said: None, code=0, texts=None, left=()):
+        """What main says, with a Blood that runs what it is asked for, and `change` for what it says of a group."""
+        texts, self.asked = texts or self.TEXTS, []
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            for f, text in texts.items():
+                (root / f).parent.mkdir(parents=True, exist_ok=True)
+                (root / f).write_text(text)
+
+            def blood(command, **how):
+                if "--list" in command:
+                    return mock.Mock(stdout="".join(f"{name} (depth 0, Direct) native\n" for name in grouped.named(texts[command[-1]])))
+                number, asks = command[2][-1], command[command.index("test") + 1:]
+                self.asked.append(asks)
+                said = {"refusals": [], "ok": code == 0, "choices": [result(name) for ask in asks for name in (grouped.named(texts[ask]) if ask in texts else [ask])]}
+                change(number, said)
+                return mock.Mock(returncode=code, stdout=said.get("instead", json.dumps(said)))
+            have = {"a": ("a",), "b": ("b",), "c": ("c",)}
+            with mock.patch.multiple(facts, ROOT=root, files=lambda: sorted(texts), packages=lambda: have, not_on_27=lambda: [("test", one) for one in left], is_27=lambda: True), \
+                    mock.patch.object(subprocess, "run", blood), contextlib.redirect_stdout(io.StringIO()) as said:
+                bad = grouped.main(*names)
+        return bool(bad), said.getvalue().splitlines()
+
+    def test_all_tests_are_run_once_and_what_was_reused_is_told(self):
+        def cached(number, said):
+            said["choices"][0]["cached"] = number == "1"
+        self.assertEqual(self.run_with(change=cached), (False, ["4 tests in 2 groups, each in exactly one: 3 ran and 1 were reused, failed=0 refused=0"]))
+        self.assertEqual(sorted(self.asked), [["a/a_tests.blood", "a/in/b_tests.blood"], ["b/b_tests.blood"]])
+        self.assertEqual(self.run_with("b"), (False, ["1 tests in 1 groups, each in exactly one: 1 ran and 0 were reused, failed=0 refused=0"]))
+        self.assertEqual(self.run_with("c"), (False, ["these packages have no tests of their own"]))
+        self.assertEqual(self.run_with(left=["a.one"])[1], ["left  a.one: not run on macOS 27", "3 tests in 2 groups, each in exactly one: 3 ran and 0 were reused, failed=0 refused=0"])
+
+    def test_one_that_is_in_no_group_or_in_two_is_red(self):
+        for what, change, says in (
+            ("not run", lambda number, said: number == "1" and said["choices"].pop(0), "FAIL  in no group: a.one"),
+            ("twice", lambda number, said: number == "2" and said["choices"].append(result("a.in.too")), "FAIL  in more than one group: a.in.too"),
+            ("unknown", lambda number, said: number == "2" and said["choices"].append(result("a.new")), "FAIL  nobody knows of it: a.new"),
+        ):
+            with self.subTest(what):
+                bad, said = self.run_with(change=change)
+                self.assertTrue(bad)
+                self.assertEqual(said[0], says)
+                self.assertNotIn("exactly", said[-1])
+        # In a file that no group is given.
+        self.assertEqual(self.run_with(texts={**self.TEXTS, "c/c.blood": 'namespace c\ntest "here" {}\n'})[1][0], "FAIL  in no group: c.here")
+
+    def test_what_fails_is_told_as_check_sh_reads_it(self):
+        def late(number, said):
+            if number == "1":
+                said["choices"][0] = result("a.one (timed)", "Timeout", detail="late\nby far", rerun="blood test 'a.one (timed)'")
+        bad, said = self.run_with(change=late, code=1, texts={**self.TEXTS, "a/a_tests.blood": 'namespace a\ntest "one (timed)" {}\n'})
+        self.assertTrue(bad)
+        self.assertEqual(said[:4], ["FAIL  a.one (timed): Timeout", "  late", "  by far", "  rerun: blood test 'a.one (timed)'"])
+        self.assertRegex(said[-1], " failed=1 .*refused=0")
+        # Blood's own word doesn't count for more than its results.
+        self.assertEqual(self.run_with(change=lambda number, said: number == "2" and said["choices"][0]["observation"].update(stop="Failed"))[1][-2], "FAIL  Blood calls it good, and not all passed")
+
+    def test_a_group_that_never_came_to_its_tests_is_red_and_says_why(self):
+        for change, code, says in (
+            (lambda number, said: said.update(instead="no words\n"), 0, "exit 0, and no result: no words"),
+            (lambda number, said: said.update(instead=""), 3, "exit 3, and no result: "),
+            (lambda number, said: said.update(refusals=[{"name": "request", "why": "a type"}], choices=[]), 2, "FAIL  refused request: a type"),
+            (lambda number, said: said["choices"].__setitem__(0, result(said["choices"][0]["name"], refusal="too long")), 2, ": too long"),
+        ):
+            with self.subTest(says):
+                bad, said = self.run_with(change=change, code=code)
+                self.assertTrue(bad)
+                self.assertIn(says, "\n".join(said))
+                self.assertNotIn("refused=0", said[-1])
+
+    def test_a_package_is_always_in_the_same_group_and_the_slow_ones_are_apart(self):
+        have = facts.packages()
+        groups = grouped.grouped(have)
+        self.assertEqual(sorted(name for group in groups for name in group), sorted(have))
+        self.assertEqual(groups, grouped.grouped(dict(sorted(have.items(), reverse=True))))
+        self.assertEqual(len({number for number, group in enumerate(groups) for name in group if name in ("mac", "work", "engine")}), 3)
+        self.assertEqual(sorted(set(grouped.TAKES) - set(have)), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

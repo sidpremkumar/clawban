@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.." || exit 1
 export PATH="$PATH:$HOME/.blood/bin"
 built=""
 if [ "${1:-}" = --built ]; then built=--built; shift; elif ! why="$(scripts/facts.py busy)"; then echo "FAIL  busy: $why"; exit 1; fi
-scripts/facts.py build $built engine.rounds:engine-rounds engine.trial:engine-trial || exit 1
+scripts/facts.py build $built engine || exit 1
 BUILT="$PWD/build"
 # Not in TMPDIR: macOS takes no path to a socket longer than 103 letters.
 export TMP; TMP="$(mktemp -d /tmp/clawban-engine.XXXXXX)" && [ -n "$TMP" ] || exit 1

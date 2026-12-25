@@ -229,6 +229,10 @@ PR text says that they agreed. `check.sh` prints it every time. It is no room fo
 - `check.sh` always runs the facts. The rest goes by what changed since the branch left `main` (`--base REF` for another): `blood check` and
   lint for anything in `blood/`, the tests of each changed package and of all that use it, with `--asan` and `--ubsan` the changed packages that have native code, and the native scripts and
   `engine/check.sh`, `mcp/check.sh`, `pack/check.sh` and `takeover/check.sh` only when their files or packages changed. What it can't tell, it runs. `facts.py chosen` shows it without running.
+- `scripts/grouped.py` runs the tests in three groups side by side, each with a database of its own, `build/db/test-1` to `-3`. It is red unless every test in the
+  source ran in exactly one of them, and says how many ran and how many Blood took over from an earlier run. A test stands in a file that ends with `_tests.blood`.
+- On GitHub a pull request's check begins with a copy of the databases that the last green one left there (`scripts/kept.py`). One that doesn't fit, or isn't as it was
+  written, counts as none. From nothing begin a release, a pull request with the label `release`, a run by hand, and one that is run again: `Re-run jobs` when you doubt a result.
 - `scripts/not-on-27.txt` names the tests that aren't run on macOS 27, which the build Mac has. Whoever mends one takes its line out.
 - Tests don't run Objective-C: play a case for that.
 
