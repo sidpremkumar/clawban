@@ -317,6 +317,9 @@ test "all panes are listed in order, without starting Rex" {
         provide { outside.FakeSystem(w.system) } { provide { Rex(w.known, w.secrets, w.places) } {
             w.answers([two.clone(), ok("<html>"), session(["block:7"]), runs()])
             assert [one.id.text.clone() for one in outside.Agents.threads(.None, .None)?] == ["rex:block:7"]
+            // Nor does a window or a pane that can't be read hide the one beside it.
+            w.answers([two.clone(), ok("<html>"), ok("{\"session_id\":\"$SESSION\",\"windows\":[{\"window_id\":7,\"blocks\":[]},{\"window_id\":\"$WINDOW\",\"blocks\":[{\"block_id\":7},{\"block_id\":\"block:7\"}]}]}"), runs()])
+            assert [one.id.text.clone() for one in outside.Agents.threads(.None, .None)?] == ["rex:block:7"]
             w.answers([two, ok("<html>"), ok("<html>")])
             assert if (try outside.Agents.threads(.None, .None)) is .Err(e) { e.fault == .Unreadable } else { false }
         } }

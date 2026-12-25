@@ -1,13 +1,11 @@
-# The checks a PR has to pass: rust/scripts/check.sh (formatting, lints, tests, layout, the release scripts) when it changes rust/ or what is
-# released from there, and blood/scripts/check.sh when it changes blood/ or what the tests there read. One after the other in one job, because
-# main requires the job by its name. The job always runs, and only steps of it are left out. By hand it runs both.
-# It publishes nothing and has a token that can only read. A push to main is rune-release.yml's: it runs one of them,
+# The check every PR has to pass: blood/scripts/check.sh, as much of it as the change needs, and nothing when it changes neither blood/ nor
+# what the tests there read. The job runs either way, because main requires it by its name.
+# It publishes nothing and has a token that can only read. A push to main is rune-release.yml's: it checks again,
 # then publishes the Mac app. The iPhone app is ios.yml's.
 #
 # Everything runs on Sid's Mac (self-hosted runner clawban-build-mac), never on GitHub-hosted runners.
 # PRs from forks get no CI: this repo is public, and their code would run on Sid's Mac.
-# The Mac needs rustup installed once (https://rustup.rs); rust/rust-toolchain.toml picks the toolchain. Blood isn't installed: each
-# run fetches its own (blood/pack/toolchain.sh) and removes it.
+# Blood isn't installed on that Mac: each run fetches its own (blood/pack/toolchain.sh) and removes it.
 name: CI
 
 on:
@@ -27,13 +25,12 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, clawban-build-mac]
     # More than its steps may take together, so that the last one still removes Blood's folder.
-    timeout-minutes: 195
+    timeout-minutes: 160
     steps:
       - uses: actions/checkout@v4
         with:
           # The PR merged into its base, and the base: blood/scripts/check.sh looks at what differs.
           fetch-depth: 2
-          # Keep rust/target between runs (incremental builds).
           clean: false
 
       # What an earlier run built of Blood goes, and nothing else.
@@ -41,54 +38,8 @@ jobs:
         timeout-minutes: 5
         run: blood/scripts/pack/clear.sh blood/build || true
 
-      # For now: what was built for a branch that is merged, and for runs of this workflow by hand. A later PR takes both steps out, once every
-      # checkout is rid of them.
-      - name: Clear the Rust build of a merged branch, once
-        timeout-minutes: 5
-        run: blood/scripts/pack/clear.sh rust/target/ci-feat-blood-port || true
-
-      - name: Clear the Rust build of runs by hand, once
-        timeout-minutes: 5
-        run: blood/scripts/pack/clear.sh rust/target/ci-clawban-blood-ci-checks || true
-
-      # The runner is a LaunchAgent, so it doesn't read the shell profile that puts Cargo on PATH.
-      - name: Find rustup
-        run: |
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          PATH="$HOME/.cargo/bin:$PATH"
-          command -v rustup >/dev/null || { echo "::error::Install rustup on this Mac once: https://rustup.rs"; exit 1; }
-
-      # Keep one Cargo target dir per base branch so alternating between main and integration branches doesn't bust incremental builds.
-      - name: Per-base Cargo target dir
-        env:
-          BASE_REF: ${{ github.base_ref || github.ref_name }}
-        run: |
-          slug=$(printf '%s' "$BASE_REF" | tr '/ ' '--' | tr -cd 'A-Za-z0-9._-')
-          echo "CARGO_TARGET_DIR=$GITHUB_WORKSPACE/rust/target/ci-${slug:-default}" >> "$GITHUB_ENV"
-
-      - name: Install the pinned toolchain
-        working-directory: rust
-        run: rustup toolchain install
-
-      # Only when git plainly says that nothing of this differs is the Rust check left out. Of a renamed file both names count. By hand it always runs.
-      # The steps above stay, for the tests of Blood's release scripts build a tool of rust/.
-      - name: What changed for Rust
-        id: rust
-        run: |
-          rust=yes
-          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git diff --quiet --no-renames HEAD^1 HEAD -- \
-            rust scripts/rune project.yml .github/workflows/rune-release.yml .github/workflows/ios.yml; then rust=no; fi
-          echo "rust=$rust" >> "$GITHUB_OUTPUT"
-
-      - name: Check
-        if: steps.rust.outputs.rust != 'no'
-        timeout-minutes: 25
-        run: rust/scripts/check.sh
-
-      # From here on also when the Rust check failed or was left out: a PR hears of both at once, and the job fails all the same.
-      - name: What changed for Blood
+      - name: What changed
         id: change
-        if: ${{ !cancelled() }}
         timeout-minutes: 5
         run: |
           blood=yes
@@ -97,16 +48,15 @@ jobs:
 
       # Before anything is fetched or built. Nothing else is cleared away for it. From nothing, the check of a change that all depends on took 7.2 GB
       # at once. The rest is margin.
-      - name: Room for Blood's check
-        id: room
-        if: ${{ !cancelled() && steps.change.outputs.blood == 'yes' }}
+      - name: Room for the check
+        if: steps.change.outputs.blood == 'yes'
         timeout-minutes: 5
         run: blood/scripts/pack/space.sh 12 "this check"
 
       # Blood itself, in a folder that is gone at the end. Nothing is installed.
       - name: Blood
         id: blood
-        if: ${{ !cancelled() && steps.room.outcome == 'success' }}
+        if: steps.change.outputs.blood == 'yes'
         timeout-minutes: 10
         run: |
           folder=$(mktemp -d "$RUNNER_TEMP/blood.XXXXXX")
@@ -115,8 +65,8 @@ jobs:
           echo "$folder/blood/bin" >> "$GITHUB_PATH"
 
       # What the PR needs of it, against the commit it is merged into. By hand: all of it.
-      - name: Check Blood
-        if: ${{ !cancelled() && steps.blood.outcome == 'success' }}
+      - name: Check
+        if: steps.change.outputs.blood == 'yes'
         # Up to 50 minutes of waiting for another checkout's check, and then its own time.
         timeout-minutes: 120
         run: |

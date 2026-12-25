@@ -6,7 +6,7 @@ Rex Runtime is **off by default**. When disabled, Clawban makes zero `rex`, `clo
 
 ## Quickstart
 
-1. **Install Clawban**: download the prebuilt `Clawban.app` from [GitHub Releases](https://github.com/sidpremkumar/clawban/releases) (or run `./scripts/install.sh` to build from source).
+1. **Install Clawban**: download the prebuilt `Clawban.app` from [GitHub Releases](https://github.com/sidpremkumar/clawban/releases).
 2. **Prerequisites**:
    - **Rex** (`api_revision >= 37`, checked via `rex version --json`) installed in `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, or `Rex Server.app`.
    - One or more coding CLIs (`claude`, `codex`, `agy`) in a trusted directory (`~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `~/.cargo/bin`).

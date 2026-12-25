@@ -454,8 +454,8 @@ cut off before that save is a first start again. Nothing from up to then goes ou
   twice. What has no time counts as old, and a pull request found late is as old as GitHub says.
 - `Read.Before` has the rows for Settings, and the window says in one line how many there are. Closing that line starts nothing.
 
-**Going back.** An older Clawban opens the folder as it is, without the copy: `scripts/store/check.sh` has the Rust app's own code read and
-write what Blood left. It keeps `before`, `asked`, `changes`, `outbox` and `taken` as keys it doesn't know. What is lost on the way back:
+**Going back.** An older Clawban opens the folder as it is, without the copy. Its own code was seen to read and
+write what Blood left for as long as it was in this repo; nothing tries that any more. It keeps `before`, `asked`, `changes`, `outbox` and `taken` as keys it doesn't know. What is lost on the way back:
 
 - Messages that wait to go out stay in `workspace.json`, and the older app doesn't send them.
 - Whatever only this Clawban has a place for, such as why a message was given up, isn't shown there.
@@ -870,7 +870,7 @@ agent can start that program too; the engine decides what they may do. Neither t
 
 A row in `tables/settings.blood` has a setting's key, kind, first value, title and words, the section of the Settings window it
 is in (none when it is set elsewhere) and what its menu offers. The sections stand there too. `blood run tables.make.main` writes
-`data/generated/settings.blood` from it, and the docs. Of the 57 keys in `rust/docs/settings-keys.md`
+`data/generated/settings.blood` from it, and the docs. Of the 57 keys that the older app had
 
 - 41 are choices and have a row; `t3.models` is one row for three of them;
 - 13 say how the windows were left and are `ui-state.json`'s, under the same names as in the Rust app: `boards.captainPanels`,
