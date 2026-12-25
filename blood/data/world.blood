@@ -89,6 +89,10 @@ pub struct WorldSummary {
     pub repo: str
     pub worktree: str
     pub branch: str = ""
+    /// What was checked out in `worktree` when this run was asked for. "" when it couldn't be read, and then it proves nothing.
+    pub commit: str = ""
+    /// Another number for each run, higher than those before it.
+    pub generation: u64 = 0
     pub state: WorldState
     pub url: str = ""
     pub port: u16 = 0
@@ -176,6 +180,8 @@ pub struct PinnedPinInfo {
     pub id: str, pub tag: str, pub primary_anchor: str, pub anchors: Vec<str> = [], pub href_route: str = ""
     pub bounds: str = "", pub crop_ref: str = "", pub tier: str = "Foreign", pub pin_mode: bool = false
     pub fence_tag: str = "", pub fenced_preview: str = ""
+    /// The run it was seen in.
+    pub commit: str = "", pub generation: u64 = 0
 }
 
 /// Live Capsule & 3x Red-to-Green verdict state reported by `clawban-workshop` (memory-only; never `workspace.json`).

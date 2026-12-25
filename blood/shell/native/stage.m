@@ -8,7 +8,7 @@
 #import <WebKit/WebKit.h>
 #import <objc/message.h>
 
-enum { STAGE_LOADED = 1, STAGE_FAILED, STAGE_NET, STAGE_XRAY, STAGE_CLOSED, STAGE_PIN, STAGE_SEMANTIC };
+enum { STAGE_LOADED = 1, STAGE_FAILED, STAGE_NET, STAGE_XRAY, STAGE_CLOSED, STAGE_PIN, STAGE_SEMANTIC, STAGE_ESCAPE };
 enum { MOST_STAGE_EVENTS = 2000, MOST_STAGE_BYTES = 1 << 20 };
 extern NSString *const STAGE_PICK_JS;
 
@@ -669,6 +669,7 @@ static NSString *const STAGE_XRAY_JS = @""
 @property bool loadPending; // a page was asked for and its load hasn't started, so the one on screen is on its way out
 @property bool closed;
 @property bool pinMode;
+@property bool catchesEscape; // the stage fills the window: Esc goes back, whatever the page would do with it
 - (void)clearOwnedCookiesWithCompletion:(void (^)(void))done;
 @end
 
@@ -799,6 +800,16 @@ static void stage_install_scripts(WKUserContentController *ucc, NSString *schedJ
 }
 
 - (BOOL)acceptsFirstMouse:(NSEvent *)e { (void)e; return YES; }
+
+- (void)keyDown:(NSEvent *)e {
+    NSEventModifierFlags held = e.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagShift);
+    // An input method takes Esc for itself while it composes.
+    bool composes = [self conformsToProtocol:@protocol(NSTextInputClient)] && [(id<NSTextInputClient>)self hasMarkedText];
+    if (!self.catchesEscape || self.closed || e.keyCode != 53 || held || composes) { [super keyDown:e]; return; }
+    if (e.isARepeat) return;
+    [self emit:STAGE_ESCAPE text:@""];
+    shell_keys_to_blood(self.window);
+}
 
 - (void)userContentController:(WKUserContentController *)c didReceiveScriptMessage:(WKScriptMessage *)m {
     (void)c;
@@ -1090,6 +1101,10 @@ void shell_stage_set_pin_mode(uint64_t host, uint32_t slot, uint64_t on) {
     NSString *js = stage.pinMode ? @"() => { if (window.__workshopSetPinMode) window.__workshopSetPinMode(true); }"
                                  : @"() => { if (window.__workshopSetPinMode) window.__workshopSetPinMode(false); }";
     shell_page_run(stage, workshop_world(), js, @[], nil);
+}
+
+void shell_stage_catch_escape(uint64_t host, uint32_t slot, uint64_t on) {
+    g_stages[stage_key(host, slot)].catchesEscape = on != 0;
 }
 
 void shell_stage_option(uint64_t host, uint32_t slot, uint64_t down) {
