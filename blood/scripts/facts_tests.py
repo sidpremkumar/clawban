@@ -477,7 +477,11 @@ class Again(unittest.TestCase):
             (at / "scripts").mkdir()
             stub = at / "scripts/facts.py"
             stub.write_text(f'#!/bin/bash\nn=$(($(cat turns 2>/dev/null || echo 0) + 1)); echo $n >turns; [ $n -ge {free} ] || {{ echo "a measurement is running"; exit 1; }}\n')
-            stub.chmod(0o755)
+            box = at / "scripts/drive/box_tests.sh"
+            box.parent.mkdir()
+            box.write_text(f"#!/bin/bash\necho box, after $(cat turns) looks; exit {alone}\n")
+            for one in stub, box:
+                one.chmod(0o755)
             begins = f"logs=. names=() pids=()\nshows() {{ cat \"$1\"; }}\nsleep() {{ :; }}\nown() {{ (\"$@\"); }}\nhands() {{ echo hands, after $(cat turns) looks; return {alone}; }}\ntests() {{ echo tests $1, after $(cat turns) looks; return {alone}; }}\n"
             for name, code, lines in steps:
                 (at / f"{name}.log").write_text("\n".join(lines) + "\n")
@@ -488,7 +492,8 @@ class Again(unittest.TestCase):
 
     def test_what_was_only_late_runs_again_once_the_mac_is_free_and_that_counts(self):
         late = ("test", 1, [self.TIMED, "listed=0 failed=1 skipped=0 refused=0"])
-        for step, says in ((late, "ok    test, alone: tests test, after 3 looks"), (("hands", 75, ["FAIL  that took longer than 5 s"]), "ok    hands, alone: hands, after 3 looks")):
+        for step, says in ((late, "ok    test, alone: tests test, after 3 looks"), (("hands", 75, ["FAIL  that took longer than 5 s"]), "ok    hands, alone: hands, after 3 looks"),
+                           (("box", 75, ["FAIL a picture took longer than 2 s"]), "ok    box, alone: box, after 3 looks")):
             with self.subTest(step=step[0]):
                 self.assertEqual(self.results(step), (0, [says]))
                 code, said = self.results(step, alone=1)
@@ -496,12 +501,26 @@ class Again(unittest.TestCase):
 
     def test_what_failed_in_another_way_too_is_red_at_once(self):
         for step in (("test", 1, [self.TIMED, self.ANOTHER, "listed=0 failed=2 skipped=0 refused=0"]), ("test", 1, [self.TIMED, "listed=0 failed=1 skipped=0 refused=1"]),
-                     ("hands", 1, ["FAIL  that took longer than 5 s", "FAIL  the box"]), ("lines", 75, [])):
+                     ("hands", 1, ["FAIL  that took longer than 5 s", "FAIL  the box"]), ("box", 1, ["FAIL a picture took longer than 2 s", "FAIL a letter"]), ("lines", 75, [])):
             with self.subTest(step=step):
                 self.assertEqual(self.results(step), (1, []))
         # Beside one that was only late, too: that one still gets its run.
         code, said = self.results(("lines", 1, []), ("hands", 75, []))
         self.assertEqual((code, len(said)), (1, 1))
+
+    def test_the_box_is_only_late_when_no_program_of_it_failed_in_another_way(self):
+        script = (facts.ROOT / "scripts/drive/box_tests.sh").read_text()
+        ends = script[script.index("failed=0"):].replace('"$(scripts/facts.py left_out box)"', "")
+        names = re.search(r"for one in (.*); do", ends)[1].split()
+        for codes, wants in ({}, 0), ({"picture": 75}, 75), ({"picture": 75, "box": 75}, 75), ({"picture": 75, "copy": 1}, 1), ({"picture": 1, "box": 75}, 1), ({"box": 139}, 1):
+            with self.subTest(codes=codes), tempfile.TemporaryDirectory() as folder:
+                programs = pathlib.Path(folder, "build/drive")
+                programs.mkdir(parents=True)
+                for name in names:
+                    (programs / f"{name}_tests").write_text(f"#!/bin/bash\nexit {codes.get(name, 0)}\n")
+                    (programs / f"{name}_tests").chmod(0o755)
+                done = subprocess.run(["/bin/bash", "-c", "set -euo pipefail\n" + ends], cwd=folder, env={**os.environ, "HOME": folder}, capture_output=True, text=True)
+                self.assertEqual((done.returncode, done.stdout.split()), (wants, [f"{name}:" for name in names]), done.stderr)
 
 
 class Alone(unittest.TestCase):
