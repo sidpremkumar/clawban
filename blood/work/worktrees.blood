@@ -24,11 +24,6 @@ priv struct Seen { listed: Result<Vec<Listed>, str>, users: Result<Vec<User>, st
 
 fn is_inside(path: str, folder: str) -> bool { path.starts_with("$folder/") }
 
-fn file_name(path: str) -> str {
-    let parts = path.split("/")
-    parts[parts.len() - 1].clone()
-}
-
 /// Whether the real `path` is in one of the folders that worktrees of `repo` go into. Nothing else is ever removed.
 fn is_managed(path: str, repo: str) -> bool needs { std.sys.Fs } {
     for folder in ["$repo.clove", "$repo.worktrees", "$repo/.claude/worktrees"] { if is_inside(path, real(folder) ?? folder) { return true } }

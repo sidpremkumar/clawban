@@ -72,7 +72,7 @@ priv fn look_at_ignored(mut out: outside.Worktree, repo: str, ignored: Vec<str>,
     for path in ignored {
         let is_whole = path.ends_with("/")
         let bare = if is_whole { "${path[..path.len() - 1]}" } else { path.clone() }
-        let name = file_name(bare)
+        let name = std.path.file_name(bare) ?? bare
         let is_owned = is_whole && OWNED.any({ one => one.0 == name && (one.1 == "" || is_file("${out.path}/$bare/${one.1}")) })
         let is_made_again = is_owned || is_whole && MADE_AGAIN.any({ one => one == name })
         if is_made_again { out.made_again.push(data.MadeAgain { path: bare.clone() }) }
@@ -86,7 +86,7 @@ priv fn look_at_ignored(mut out: outside.Worktree, repo: str, ignored: Vec<str>,
 /// Looks for precious files and for repositories at `path` and `depth` folders below it. With `names` every other file that the project
 /// doesn't have too goes into `ignored`.
 priv fn look_into(mut out: outside.Worktree, repo: str, path: str, depth: u64, names: bool, mut left: Left) needs { std.sys.Fs, std.sys.Clock } {
-    let (whole, name) = ("${out.path}/$path", file_name(path))
+    let (whole, name) = ("${out.path}/$path", std.path.file_name(path) ?? path.clone())
     if left.files == 0 || std.sys.Clock.now() >= left.until {
         return note(mut out, "Git ignores more in it than can be looked at")
     }
@@ -169,7 +169,7 @@ priv fn look_for_others(mut out: outside.Worktree, listed: Result<Vec<Listed>, s
         .Err(e) => out.why_not.push("Its list of files can't be read: ${words(e)}")
     }
     // Whether the list can be read is asked with the lock.
-    if listed is .Ok(all) { for one in all { if is_inside(real(one.path) ?? one.path, out.path) { out.why_not.push("Another worktree is inside it: ${file_name(one.path)}") } } }
+    if listed is .Ok(all) { for one in all { if is_inside(real(one.path) ?? one.path, out.path) { out.why_not.push("Another worktree is inside it: ${std.path.file_name(one.path) ?? one.path}") } } }
 }
 
 /// The first three by name.
