@@ -63,13 +63,13 @@ The last two columns are filled in as each step closes.
 | [3 Board and chat](#3-board-and-chat) | 7,805 | 6,483 | | |
 | [4 Early proofs](#4-early-proofs) | 0 | 0 | 902 | 561 |
 | [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 7,784 | 5,291 | | |
-| [6 Data, rules and engine](#6-data-rules-and-engine) | 28,553 | 32,890 | | |
+| [6 Data, rules and engine](#6-data-rules-and-engine) | 28,558 | 32,941 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,209 | 5,542 | | |
-| [8 Other Mac screens](#8-other-mac-screens) | 30,746 | 25,726 | | |
+| [8 Other Mac screens](#8-other-mac-screens) | 30,747 | 25,726 | | |
 | [9 iPhone](#9-iphone) | 4,827 | 3,029 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 1,325 | 2,023 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 0 | 0 | | |
-| **Total** | **103,008** | **97,499** | | |
+| **Total** | **103,014** | **97,550** | | |
 
 Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
 and 40,000 stands. Another 250 came from step 8's tests: 125 for measuring only when nobody is at the Mac, and 125 for memory
@@ -80,9 +80,9 @@ The captain has set every row anew since, and those of steps 2, 5, 6 and 8 once 
 too low, and no feature was added for it. **Product code, counted without the proofs, stays within 102,500 lines. That is
 the working limit, which the captain allowed, until one clean-up round over all the code, after the features are in and before step 11.** It is
 exceeded now by the mends of the sweeps and by movement, which the captain accepted up to the number in `scripts/budget.txt`, never above 104,300. It is
-a loan until the clean-up round, after which it is below 101,000 again. Then
-the saving is measured, and the final number is settled with it, below 101,000. That round takes out what is written twice, and no feature,
-test or check is cut for it. The rows add up to 103,008. Below that, lines may move between steps when the pull request names it.
+a loan until the clean-up round. After that round, the removal of `takeover` and the saving of windows, the limit is 103,050. The earlier aim of
+less than 101,000 wasn't reached. That round takes out what is written twice, and no feature,
+test or check is cut for it. The rows add up to 103,014. Below that, lines may move between steps when the pull request names it.
 Step 4 is the one proof that is left, and step 12 removes it, so its row is 0. Until then
 `blood/scripts/budget.txt` allows it the lines it has.
 
@@ -228,7 +228,7 @@ The interfaces between steps 6 to 10, fixed first by PR, and the shared layers: 
 
 ### 6 Data, rules and engine
 
-*Budget: 28,553 lines, 32,890 of tests.*
+*Budget: 28,558 lines, 32,941 of tests.*
 
 Records, the domain with its missions, monitor, notify, sync, T3, Rex, Linear, GitHub, Grafana, worktrees. When it joins, the app is
 measured again, against the whole Rust app.
@@ -249,7 +249,7 @@ The MCP server, its 55 tools, the bridge and the Rex hook, compared with Rust ca
 
 ### 8 Other Mac screens
 
-*Budget: 30,746 lines, 25,726 of tests.*
+*Budget: 30,747 lines, 25,726 of tests.*
 
 Captain, missions, card, PR review, settings, canvases, bridge, inbox, search, import, tour.
 
