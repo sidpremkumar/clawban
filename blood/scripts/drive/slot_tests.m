@@ -18,6 +18,13 @@ static int moving(NSView *view) {
     return n;
 }
 
+// The box to write in, wherever it lies.
+static NSView *field(NSView *view) {
+    if ([view isKindOfClass:NSScrollView.class]) return view;
+    for (NSView *in in view.subviews) { NSView *found = field(in); if (found) return found; }
+    return nil;
+}
+
 int main(void) {
     int failed = 0;
     @autoreleasepool {
@@ -44,7 +51,7 @@ int main(void) {
             if (first != 1) shell_slots_place(i + 1, &at, 1);
             shell_composer_open(i + 1, 1), shell_composer_name(i + 1, 1, (const uint8_t *)"Box", 3, (const uint8_t *)"Hint", 4);
             at.shown = 1, shell_slots_place(i + 1, &at, 1);
-            NSView *slot = g_win.contentView.subviews.lastObject, *box = (dialog ? slot.subviews.firstObject : slot).subviews.firstObject;
+            NSView *box = field(g_win.contentView);
             NSBitmapImageRep *drawn = box && NSWidth(box.bounds) > 0 ? [box bitmapImageRepForCachingDisplayInRect:box.bounds] : nil;
             [box cacheDisplayInRect:box.bounds toBitmapImageRep:drawn];
             int ink = 0;
@@ -67,6 +74,17 @@ int main(void) {
         bool ok = first == 1 && hidden == 0 && seen == 1;
         failed += !ok;
         printf("%s what moves rests until the window is seen%s\n", ok ? "ok  " : "FAIL", ok ? "" : [NSString stringWithFormat:@": %d, %d, %d", first, hidden, seen].UTF8String);
+        // What takes files dropped on a chat, as the chat goes and comes back.
+        shell_composer_open(7, 1);
+        SlotAt drops = { .slot = 1 | 1u << 30, .shown = true, .light = 1, .x = 20, .y = 60, .w = 300, .h = 200 };
+        for (int i = 0; i < 3; i++) {
+            shell_slots_place(7, &drops, i != 1);
+            NSView *zone = nil;
+            for (NSView *slot in g_win.contentView.subviews) if (!slot.hidden && NSWidth(slot.frame) == 300) zone = slot.subviews.firstObject;
+            ok = i == 1 ? !zone : zone.registeredDraggedTypes.count > 0 && !moving(g_win.contentView);
+            failed += !ok;
+            printf("%s a chat that is %s takes files\n", ok ? "ok  " : "FAIL", i == 1 ? "gone no longer" : i ? "back" : "there");
+        }
     }
     return failed > 0;
 }

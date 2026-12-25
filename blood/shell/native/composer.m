@@ -424,7 +424,7 @@ static NSRange range(NSString *s, uint64_t from, uint64_t to) {
 }
 
 // The slot of a box's `DropZone` (`DROPS` in kit/composer).
-static const uint32_t ZONE = 1u << 31;
+static const uint32_t ZONE = 1u << 30;
 
 void shell_composer_open(uint64_t host, uint32_t slot) {
     NSWindow *w = shell_window(host);

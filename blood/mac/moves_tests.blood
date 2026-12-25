@@ -154,3 +154,9 @@ test "a window at rest that is told the time draws no frame and lays nothing out
         assert !m.r.w.wants_frame_now() && m.r.w.step_with(m.r.a, mut host, ui.OutlineText {}, shown) is .Idle
     }
 }
+
+test "what takes files dropped on a chat has a slot of its own, and none of those for what moves" {
+    let m = moves()
+    let drops = [s.slot_id for s in m.r.w.surfaces() if s.slot_id >= kit.composer.DROPS && s.slot_id < kit.MOVING_SLOTS]
+    std.test.assert_eq("there", drops.len(), 1)
+}
