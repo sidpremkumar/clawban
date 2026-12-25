@@ -158,12 +158,7 @@ priv fn changing(text: [u8], at: u64, in_word: bool) -> (u64, str) {
 
 priv fn in_token(b: u8) -> bool { b == '_' || is_word(b.to_u32()) }
 priv fn ends_token(text: [u8], at: u64) -> bool { at >= text.len() || !in_token(text[at]) }
-priv fn has_at(text: [u8], at: u64, word: str) -> bool {
-    let wanted: [u8] = word
-    if at + wanted.len() > text.len() { return false }
-    for i in 0..wanted.len() { if text[at + i] != wanted[i] { return false } }
-    true
-}
+priv fn has_at(text: [u8], at: u64, word: str) -> bool { at <= text.len() && std.bytes.starts_with(text[at..], word) }
 
 /// Whether the text at `at` has this shape: `0` is a digit, `h` a hexadecimal one, `t` a t or a space, anything else itself.
 priv fn fits(text: [u8], at: u64, shape: str) -> bool {
