@@ -140,6 +140,9 @@ pub fn Mission.note_defaults(mut m: Mission, at: base.Moment) {
     m.default_records = kept
 }
 
+/// The reason of the record that took the place of `id`.
+pub fn revised_from(id: str) -> str { "Revised by the user from $id" }
+
 /// What an agent says it assumes from now on. What the user has put other words for doesn't come back.
 pub fn Mission.set_defaults(mut m: Mission, texts: [str], at: base.Moment) {
     let since = m.updated_at
@@ -160,6 +163,6 @@ pub fn Mission.revise_default(mut m: Mission, id: str, replacement: str, at: bas
     for text in m.agent_defaults { if text != old { texts.push(text.clone()) } else if !new.is_empty() && !texts.contains(new) { texts.push(new.clone()) } }
     m.agent_defaults = texts
     m.note_defaults(at)
-    for one in mut m.default_records { if one.value.status == .Active && one.value.text == new { one.value.reason = "Revised by the user from $id" } }
+    for one in mut m.default_records { if one.value.status == .Active && one.value.text == new { one.value.reason = revised_from(id) } }
     .Some(old)
 }

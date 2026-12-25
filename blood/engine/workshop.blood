@@ -437,6 +437,7 @@ fn Server.workshop_asked(mut s: Server, mut hub: Hub, id: u64, q: data.WorkshopQ
 fn Server.workshop_called(mut s: Server, mut hub: Hub, id: u64, what: data.WorkshopCall) needs { Serves } {
     let is_hb = what is .Heartbeat { .. }
     let (reply, changed) = s.owner.workshop.on_call(what)
+    if what is .Heartbeat { pid, .. } { s.owner.meets_worker(pid) }
     if changed { s.owner.tell([.Workshop]) }
     if is_hb && s.owner.workshop.has_unapplied_ops() { s.owner.reconcile_capsule_ops(s.now()) }
     say(mut hub, id, .Workshop(reply), false)

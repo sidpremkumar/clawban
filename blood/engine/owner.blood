@@ -96,6 +96,8 @@ pub struct Owner {
     waits: data.NeedsYouPage = data.NeedsYouPage {}
     waits_at: Option<u64> = .None
     paused: Vec<data.BridgeRow> = []
+    /// What was decided and learned, and what Workshop remembers of it: `journal.blood`.
+    diary: Diary = Diary {}
     /// In-memory Workshop supervision and world state (never saved to `workspace.json`).
     pub workshop: WorkshopState = WorkshopState {}
     priv events: Vec<data.Event> = []
@@ -168,6 +170,7 @@ priv fn Owner.act_on(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
     o.seen.at = at
     // These are in a file of their own, whatever becomes of the boards.
     let chosen: Map<u64, Result<data.Answer, data.Refused>> = o.choose(asks, at)
+    o.marks_seen(asks, mut chosen)
     loop {
         let next: json.Kept<data.Workspace> = o.boards.clone()
         let (answers, after): (Vec<Result<data.Answer, data.Refused>>, Vec<Errand>) = ([], [])
@@ -248,7 +251,9 @@ fn Owner.commit(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.Mom
 priv fn Owner.put(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.Moment) -> Option<data.Refused> needs { Rules, Saves } {
     if o.hushed() is .Some(why) { return .Some(why) }
     note_removals(o.boards.value, mut next)
+    let rows: Vec<data.JournalEntry> = o.writes_rows(mut next.value, at)
     if (try Keeper.save(o.home, next)) is .Err(why) {
+        o.strikes_out(rows)
         o.trouble = .Some(data.Trouble { since: if o.trouble is .Some(old) { old.since } else { at }, text: why.why.clone(), in_files: true })
         o.tell([.Health])
         return .Some(why)
@@ -263,6 +268,7 @@ priv fn Owner.put(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.M
     let is_forgotten: bool = o.forget_gone()
     if o.trouble.take().is_some() || before != now || is_forgotten || is_shown { topics.push(.Health) }
     o.tell(topics)
+    o.follows(rows)
     remove_noted(mut o.boards, o.home)
     .None
 }
@@ -603,6 +609,8 @@ pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails 
         .Boards => if o.waits_at == .Some(o.revision) && o.sidebar is .Some(page) { return page.clone() }
         .Bridge => return .Bridge(o.needs_you().rows())
         .NeedsYou => return .Own(.NeedsYou(o.needs_you()))
+        .Journal => return .Own(.Journal(o.journal_page()))
+        .Memory(board) => return .Own(.Memory(o.memory_page(board)))
         .Pushes { board } => return .Pushes(o.pushing(board))
         .Looking => return o.looking.clone()
         .Importable { from, board } => if o.why_not(from, board) is .Some(why) { fail data.Refused { why } }

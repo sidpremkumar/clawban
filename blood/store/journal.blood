@@ -16,6 +16,8 @@ pub fn journal_file(board: base.Id<base.of.Board>) -> str { "${board.text()}.jso
 /// All rows there are, in their order. No row leaves without its board.
 pub struct Journal { priv rows: Vec<data.JournalEntry> = [], priv last: u64 = 0, priv seen: data.SeenCursor = data.SeenCursor {} }
 
+pub fn Journal.new() -> Journal { Journal {} }
+
 /// The two files of a board as they were read.
 pub struct JournalFiles { pub board: base.Id<base.of.Board>, pub older: Option<Vec<u8>> = .None, pub newer: Option<Vec<u8>> = .None }
 
@@ -82,11 +84,8 @@ priv fn is_only_ids(evidence: data.EvidenceRef, redactor: keys.Redactor) -> bool
         && redact.strip_secrets_and_pii(id, redactor) == id
 }
 
-/// Takes the rows after `last` away: their change wasn't saved.
-pub fn Journal.back_to(mut j: Journal, last: u64) {
-    j.rows.retain({ row => row.seq <= last })
-    j.last = std.num.min(j.last, last)
-}
+/// Takes the rows after `last` away: their change wasn't saved. Their numbers aren't given out again, as a file may still have them.
+pub fn Journal.back_to(mut j: Journal, last: u64) { j.rows.retain({ row => row.seq <= last }) }
 
 priv fn Journal.at(j: Journal, board: base.Id<base.of.Board>, seq: u64) -> Option<u64> { j.rows.find_index({ row => row.seq == seq && row.board == board && !row.forgotten }) }
 
