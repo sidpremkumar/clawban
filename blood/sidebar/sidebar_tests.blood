@@ -464,9 +464,9 @@ test "a board's menu has what it can do, and syncing only where Linear is connec
     assert r.menu(.Board(id(4))).contains("1\tec\t\tHome\n1\te\t\tWork")
     // Its board may be gone by the time it opens.
     assert r.menu(.Board(id(99))) == ""
-    r.pick(.File { board: id(4), section: .None })
-    r.pick(.Sync(id(3)))
-    r.pick(.DeleteSection(id(11)))
+    r.pick(.Give(.Do(.Place { board: id(4), before: .None, section: .None })))
+    r.pick(.Give(.Do(.Sync { board: id(3) })))
+    r.pick(.Give(.Do(.DeleteSection { section: id(11) })))
     assert r.outs() == [Out.Do(.Place { board: id(4), before: .None, section: .None }), Out.Do(.Sync { board: id(3) }), Out.Do(.DeleteSection { section: id(11) })]
 }
 
@@ -516,7 +516,7 @@ test "a suggested project's menu is there from the keyboard too" {
     r.p.suggested[0].url = .Some("https://linear.app/example/project/offline")
     r.news()
     assert r.menu(.Offer { project: "offline" }).contains("Open in Linear")
-    for what in [In.NewBoardFor { project: "offline" }, In.Browse { url: "https://linear.app/example" }, In.Unsuggest { project: "offline" }] { r.pick(what.clone()) }
+    for what in [In.Give(.NewBoardFor { project: "offline" }), In.Give(.Browse { url: "https://linear.app/example" }), In.Give(.Unsuggest { project: "offline" })] { r.pick(what.clone()) }
     assert r.outs() == [Out.NewBoardFor { project: "offline" }, Out.Browse { url: "https://linear.app/example" }, Out.Unsuggest { project: "offline" }]
 }
 
@@ -722,9 +722,9 @@ test "a press with Command names a board only while a chat wants it, and else go
     let e = ui.InputEvent { kind: .Down { button: .Left, clicks: 1 }, x: 4.0, y: 5.0, rect: ui.Rect.zero(), mods: ui.Mods { cmd: true }, time_ns: 0 }
     assert heard(r.a.s, .Board(id(2)), e) is .Send(.Down { .. })
     r.a.s.names = true
-    assert heard(r.a.s, .Board(id(2)), e) is .Send(.NameBoard(of)) && of == id(2)
+    assert heard(r.a.s, .Board(id(2)), e) is .Send(.Give(.Name(of))) && of == id(2)
     assert heard(r.a.s, .Section(id(11)), e) is .Send(.Down { .. }) && heard(r.a.s, .Board(id(2)), ui.InputEvent { mods: ui.Mods {}, ..e }) is .Send(.Down { .. })
-    r.pick(.NameBoard(id(2)))
+    r.pick(.Give(.Name(id(2))))
     assert r.outs() == [Out.Name(id(2))]
 }
 

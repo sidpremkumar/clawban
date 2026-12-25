@@ -505,9 +505,8 @@ fn Window.hand_over(mut w: Window, link: Link) needs { std.sys.Random } {
     }
 }
 
-/// Hands on what the sidebar gave out, but for a menu, which waits for its place. Whatever no screen takes yet is named.
-fn Window.heed(mut w: Window) -> str {
-    let later = ""
+/// Hands on what the sidebar gave out, but for a menu, which waits for its place.
+fn Window.heed(mut w: Window) {
     for one in std.mem.replace(mut w.side.outs, []) {
         match one {
             .Do(command) => w.act(.Board(command.clone()))
@@ -539,7 +538,6 @@ fn Window.heed(mut w: Window) -> str {
             .Browse { url } => w.open_web(url)
         }
     }
-    later
 }
 
 fn Window.menus(mut w: Window, mut out: Vec<shell.Ask<Win, Msg>>) {

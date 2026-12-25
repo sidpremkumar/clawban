@@ -43,7 +43,7 @@ test "Settings open once they are read, from the menu bar, the sidebar, a servic
     assert r.says("Your settings aren't read yet.") && !r.says("Close Settings")
     r.gets(settings_page("clawban-classic"))
     assert !r.says("Close Settings")
-    for (way, says) in [(Msg.Do { it: .Settings }, "Theme"), (.Side { what: .AppSettings }, "Theme"), (.Side { what: .Fix(.Linear) }, "Sign in"), (.Side { what: .OfferRex }, "Rex Runtime"), (.Banner { does: .EnableRex }, "Rex Runtime")] {
+    for (way, says) in [(Msg.Do { it: .Settings }, "Theme"), (.Side { what: .Give(.AppSettings) }, "Theme"), (.Side { what: .Fix(.Linear) }, "Sign in"), (.Side { what: .Give(.OfferRex) }, "Rex Runtime"), (.Banner { does: .EnableRex }, "Rex Runtime")] {
         r.hear(way.clone())
         assert r.says("Close Settings") && r.says(says)
         // The board under it isn't what the user looks at.

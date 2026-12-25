@@ -4,10 +4,7 @@ namespace screens.review
 /// The tabs in their order.
 const FILTERS: [screens.pick.Filter; 6] = [.Open, .NeedsReview, .Failing, .Merged, .Closed, .All]
 
-fn tab_of(filter: screens.pick.Filter) -> u64 {
-    for i in 0..FILTERS.len() { if FILTERS[i] == filter { return i } }
-    0
-}
+fn tab_of(filter: screens.pick.Filter) -> u64 { FILTERS[..].find_index({ one => one == filter }) ?? 0 }
 
 /// For the window. Only `Do` changes anything, and it comes from the user's own press alone.
 @derive(Eq) pub enum Wish {

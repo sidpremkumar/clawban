@@ -9,6 +9,7 @@ namespace data
 
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
 pub struct LocalRepo { pub default_branch: str, pub path: str, pub title: str, pub uses_clove: bool = false }
+pub fn LocalRepo.in_rex(r: LocalRepo) -> RexWorkspace { RexWorkspace { repo_path: r.path.clone(), repo_title: r.title.clone(), base_branch: r.default_branch.clone(), use_clove: r.uses_clove } }
 
 fn no_models() -> json.Kept<ByRole<T3Model>> { json.keep(ByRole<T3Model> {}) }
 

@@ -22,7 +22,7 @@ priv fn watch_pull(
     // Only when one card alone has it. With several none is named, so that any of them can be the user's own.
     let having: Vec<json.Kept<data.Card>> = boards.cards.filter({ card => !card.value.pending_archive && has_pull(card.value, pull) })
     if having.len() == 1 && having[0].value.board_id == id { new.value.card_id = .Some(having[0].value.id) } else if having.len() > 1 { new.value.card_id = .None }
-    let reason: str = first_chars(one_line(why ?? ""), WHY_LIMIT)
+    let reason: str = base.first_chars(base.one_line(why ?? ""), WHY_LIMIT)
     if !reason.is_empty() { new.value.why = .Some(reason) }
     watched.push(new)
     boards.boards[b].value.watched_prs = watched

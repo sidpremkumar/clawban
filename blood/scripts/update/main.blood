@@ -2,6 +2,8 @@
 /// `look` ends once it is known whether there is a new build, `fetch` once that is ready, or refused and Sparkle is done with it, and `install` puts it in: the app ends by that.
 /// `wait` asks for nothing: it is what comes of Sparkle's own look, and it ends when that found a new build and nothing more came for a while.
 /// `press` is the user's press while Sparkle looks by itself, and `early` one as soon as the app is there.
+/// `again` is the user's press after a look has found one and told so.
+/// `busy` is `again` where Sparkle looks by itself before that press gets to it. It says so when more than one updater stays: Sparkle keeps one for seven seconds.
 /// `back` is `install` by a user who stays when the app is to quit, and then changes the track: it ends by itself a while after.
 /// `leaves` is `back` by an app that ends as soon as it is asked for the other track, and `now` is `fetch` by one that ends as soon as it says refused.
 /// `second` is `now`, but without the look before Sparkle unpacks: only the one after that is there.
@@ -19,6 +21,9 @@ shareable extern service Turns {
     fn midway() = "trial_midway";
     fn blind() -> u64 = "trial_blind";
     fn hush() -> u64 = "trial_hush";
+    fn note() -> u64 = "trial_note";
+    fn busy() -> u64 = "trial_busy";
+    fn updaters() -> u64 = "trial_updaters";
 }
 bundle Needs = { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, update.Sparkle, Turns }
 
@@ -52,7 +57,7 @@ priv fn ends(code: u8) -> u8 needs { Needs } {
 priv fn run() -> u8 needs { Needs } {
     let args = std.os.args()
     let what = if args.is_empty() { "" } else { args[0].clone() }
-    if !["look", "wait", "press", "early", "fetch", "now", "second", "killed", "midway", "install", "back", "leaves"].any({ one => one == what }) {
+    if !["look", "wait", "press", "early", "again", "busy", "fetch", "now", "second", "killed", "midway", "install", "back", "leaves"].any({ one => one == what }) {
         say("opened")
         return 0
     }
@@ -71,11 +76,14 @@ priv fn run() -> u8 needs { Needs } {
     if what == "back" || what == "leaves" { Turns.stay() }
     if what == "killed" && Turns.die() != 1 || what == "second" && Turns.blind() != 1 { return 4 }
     if what == "midway" { Turns.midway() }
+    let twice = what == "again" || what == "busy"
+    if what == "busy" && (Turns.note() != 1 || Turns.busy() != 1) { return 4 }
     if what == "press" || what == "early" {
         Turns.turn(if what == "press" { 300 } else { 1 })
         next = u.ask()
     }
     for _ in 0..MOST {
+        if twice && next is .None && !u.is_asked && u.state is .Found { .. } { next = u.ask() }
         if next is .Some(it) { update.act(it) }
         next = .None
         Turns.turn(100)
@@ -100,8 +108,12 @@ priv fn run() -> u8 needs { Needs } {
             say("quits")
             return ends(0)
         }
+        if what == "busy" && u.state is .UpToDate | .Refused { .. } {
+            for _ in 0..100 { if Turns.updaters() > 1 { Turns.turn(100) } }
+            if Turns.updaters() != 1 { say("${Turns.updaters()} updaters") }
+        }
         match u.state {
-            .Found { .. } => if what == "look" || (what == "wait" && quiet > QUIET) { return 0 } else if what != "wait" && !["press", "early", "install", "back", "leaves"].any({ one => one == what }) && next is .None { next = .Some(.Fetch) }
+            .Found { .. } => if what == "look" || (what == "wait" && quiet > QUIET) { return 0 } else if what != "wait" && !["press", "early", "again", "busy", "install", "back", "leaves"].any({ one => one == what }) && next is .None { next = .Some(.Fetch) }
             .UpToDate => return 2
             // The app goes on after that, until Sparkle is done.
             .Refused { .. } => if is_over || !["fetch", "killed"].any({ one => one == what }) { return ends(2) }

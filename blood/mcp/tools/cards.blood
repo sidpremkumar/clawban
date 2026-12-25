@@ -2,9 +2,6 @@
 namespace mcp.tools
 
 const MOST_CARDS: u64 = 50
-/// Fewer characters are no brief for an agent.
-const SHORTEST_BRIEF: u64 = 280
-const SECTIONS: str = "Use these sections: **Goal** (one or two sentences on the outcome). **Context** (why, and the relevant links, Linear issues, PRs and prior decisions). **Steps** (numbered, concrete actions naming exact files, paths, commands, services and accounts). **Done when** (a checklist of verifiable acceptance criteria). **Verify** (the exact commands, tests or checks that prove it). **Out of scope** (what not to touch). Name things exactly; don't write 'fix the config' when you mean a specific file."
 
 @derive(std.Json) struct AddedInfo { board: str, cards: Vec<CardInfo> }
 
@@ -14,7 +11,7 @@ priv fn Call.priority(call: Call) -> Option<u8> fails { data.Refused } {
     let number: Option<i64> = found.as_i64()
     let name: str = if number is .Some(n) { "$n" } else { found.as_str() ?? { fail call.wrong("priority", "urgent, high, medium, low or none") } }
     if number is .Some(n) && n >= 0 && n <= 4 { return .Some(n.to_u8()) }
-    match if number.is_some() { "?" } else { letters_of(name) } {
+    match if number.is_some() { "?" } else { base.letters_of(name) } {
         "urgent" => .Some(1), "high" => .Some(2), "medium" | "normal" => .Some(3), "low" => .Some(4), "none" | "nopriority" | "" => .Some(0)
         _ => fail refused("Unknown priority \"$name\". Use urgent, high, medium, low or none.")
     }
@@ -27,12 +24,6 @@ priv fn Call.due(call: Call) -> Option<Option<base.Moment>> fails { data.Refused
     if day.is_empty() { return .Some(.None) }
     let noon: base.Moment = base.Moment.of_day(day) ?? { fail refused("due_date \"$day\" isn't yyyy-mm-dd.") }
     .Some(.Some(noon.minus(base.Span.minutes(call.zone_minutes))))
-}
-
-/// Too short for an agent, or without what tells when it is done.
-priv fn is_thin(notes: str) -> bool {
-    let text: str = std.text.lower(notes.trim())
-    text.len() == base.first_chars(text, SHORTEST_BRIEF - 1).len() || !["done when", "acceptance", "- [ ]"].any({ sign => text.contains(sign) })
 }
 
 priv fn drafted(new: Call, board: data.Board, title: str) -> data.CardDraft fails { data.Refused } {
@@ -54,11 +45,11 @@ priv fn add_cards(call: Call) -> Said needs { data.Engine } fails { data.Refused
     for i in 0..asked.len() {
         let title: str = asked[i].words("title")? ?? { fail refused("Card ${i + 1} has no title.") }
         drafts.push(drafted(asked[i], board, title) catch { data.Refused { why, quoted } => fail data.Refused { why: "Card ${i + 1} (\"$title\"): $why", quoted } })
-        if is_thin(asked[i].text("notes")? ?? "") { thin.push(title) }
+        if data.is_thin((asked[i].text("notes")? ?? "").trim()) { thin.push(title) }
     }
     let made: Vec<data.Place> = call.act("add", .Card(.Add { board: board.id, cards: drafts }))?.made
     let words: str = "Added ${made.len()} card(s) to \"${board.name}\". ${open_in_clawban(board_link(board.id))}"
-    if !thin.is_empty() { words.push("\n\nThese cards are too thin to hand to an agent: ${quoted(thin)}. Rewrite their notes with clawban_update_card. $SECTIONS") }
+    if !thin.is_empty() { words.push("\n\nThese cards are too thin to hand to an agent: ${quoted(thin)}. Rewrite their notes with clawban_update_card. ${data.BRIEF_SECTIONS}") }
     if board.linear.is_some() { words.push("\nThey will appear in Linear as issues within a few seconds (identifiers show up in clawban_get_board after the sync).") }
     let there: Vec<data.Card> = cards_on(board.id)?
     let cards: Vec<CardInfo> = [CardInfo { notes: "", ..call.card_info(card, board, there) } for card in there if made.contains(.Card(card.id))]

@@ -6,7 +6,7 @@ namespace ios
 
 /// Empty when there is nothing.
 pub fn Phone.unsent(p: Phone) -> str {
-    let it = Unsent { drafts: [Words { to: d.of.text.clone(), text: d.text.clone() } for d in p.drafts if d.text.trim_view() != ""], inbox: p.bridge.unsent(), tray: p.tray.unsent() }
+    let it = Unsent { drafts: [Words { to: d.of.text.clone(), text: d.text.clone() } for d in p.drafts if d.text.trim_view() != ""], inbox: p.bridge.sent.written(), tray: p.tray.sent.written() }
     if it.drafts.is_empty() && it.inbox == "" && it.tray == "" { "" } else { std.json.encode(it) }
 }
 
@@ -20,8 +20,8 @@ pub fn Phone.bring_back(mut p: Phone, unsent: str) -> bool {
         let of = base.TextId<base.of.Thread> { text: one.to.clone() }
         if p.drafts.view_of().find_index({ d => d.of == of }) is .Some(i) { p.drafts[i].text = both(one.text, p.drafts[i].text, "\n\n") } else { p.drafts.push(Draft { of, text: one.text.clone() }) }
     }
-    p.bridge.bring_back(joined(inbox, answers_of(p.bridge.unsent()) ?? []))
-    p.tray.bring_back(joined(tray, answers_of(p.tray.unsent()) ?? []))
+    p.bridge.sent.read_back(joined(inbox, answers_of(p.bridge.sent.written()) ?? []))
+    p.tray.sent.read_back(joined(tray, answers_of(p.tray.sent.written()) ?? []))
     p.refills += 1
     true
 }

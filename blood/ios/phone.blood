@@ -546,6 +546,12 @@ fn Phone.go(mut p: Phone, place: Place, board: Option<base.Id<base.of.Board>>, c
     if p.board is .Some(_) && mission is .Some(id) && p.missions.any({ m => m.mission.id == id }) { p.crew.open(mission) } else { p.goal = mission }
 }
 
+/// A card, or with `.None` its board, without leaving the place one is at.
+fn Phone.goes_to(mut p: Phone, card: Option<base.Id<base.of.Card>>) {
+    let place = p.place
+    p.go(place, .None, card)
+}
+
 /// Does what the Inbox and the missions gave out.
 fn Phone.heed(mut p: Phone) {
     p.heed_tray()
@@ -623,14 +629,8 @@ fn Phone.hears(mut p: Phone, move input: In, mut cmds: ui.Cmds<In>) {
         }
         .Asks { what } => p.asks.on(what, mut cmds, { w => In.Asks { what: w } })
         .Go { place } => p.go(place, .None, .None)
-        .Open { card } => {
-            let place = p.place
-            p.go(place, .None, .Some(card))
-        }
-        .Back => {
-            let place = p.place
-            p.go(place, .None, .None)
-        }
+        .Open { card } => p.goes_to(.Some(card))
+        .Back => p.goes_to(.None)
         .OpenMission { mission } => p.go(.Captain, .None, .None, .Some(mission))
         .Approve => if p.card is .Some(card) && p.board is .Some(board) {
             let .Some(column) = board.board.columns.find({ c => c.value.role is .Done }) else { p.trouble = "This board has no column for what is done."; return }

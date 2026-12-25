@@ -111,12 +111,6 @@ priv fn star_at(text: str, byte: u64) -> u64 {
     n
 }
 
-priv fn byte_at(text: str, star: u64) -> u64 {
-    let at: u64 = 0
-    for _ in 0..star { if at < text.len() { at = text.next_grapheme(at) } }
-    at
-}
-
 /// A field that shows a star for each letter, however many bytes it has.
 priv fn starred(f: ui.TextField) -> ui.TextField {
     let selection = ui.FieldSelection { anchor: star_at(f.value, f.selection.anchor), caret: star_at(f.value, f.selection.caret) }
@@ -125,7 +119,7 @@ priv fn starred(f: ui.TextField) -> ui.TextField {
 
 /// The places in the text itself for places among its stars.
 priv fn unstarred(text: str, s: ui.FieldSelection) -> ui.FieldSelection {
-    ui.FieldSelection { anchor: byte_at(text, s.anchor), caret: byte_at(text, s.caret) }
+    ui.FieldSelection { anchor: base.end_of_letters(text, s.anchor), caret: base.end_of_letters(text, s.caret) }
 }
 
 /// A name edited where it stands. Return, a press elsewhere or losing the focus saves it; Escape doesn't.

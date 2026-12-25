@@ -389,7 +389,7 @@ priv fn Session.rex_place(s: Session) -> Option<data.RexWorkspace> {
     let at: Option<data.RexWorkspace> = .None
     if s.board.board.rex is .Some(own) { if own.value.repo_path == folder { at = .Some(own.value.clone()) } }
     if at.is_none() { if s.repos().find({ one => one.path == folder }) is .Some(repo) {
-        at = screens.pick.Place.Repo { path: folder.clone() }.in_rex(repo.default_branch, repo.uses_clove).map({ move it => data.RexWorkspace { repo_title: repo.title.clone(), ..it } })
+        at = .Some(repo.in_rex())
     } }
     let own = at?
     let by: data.ByRole<data.RexChoice> = if own.models is .Some(all) { all.value.clone() } else { data.ByRole<data.RexChoice> {} }
@@ -401,10 +401,7 @@ priv fn Session.rex_place(s: Session) -> Option<data.RexWorkspace> {
 
 /// What the board has for its agents in Rex.
 priv fn Session.rex_choice(s: Session) -> Option<data.RexChoice> {
-    let .Some(at) = s.board.board.rex.clone() else { return .None }
-    let .Some(by) = at.value.models.clone() else { return .None }
-    let .Some(own) = by.value.agent.clone() else { return .None }
-    .Some(own.value.clone())
+    s.board.board.rex.clone()?.value.for_agents()
 }
 fn Session.which_cli(s: Session) -> data.RexCli { s.cli ?? (if s.rex_choice() is .Some(own) { own.cli } else { s.page.settings.rex.value.default_cli.value.card }) }
 fn Session.has_good_slug(s: Session) -> bool { s.slug.value.trim() == "" || base.is_model(s.slug.value.trim()) }

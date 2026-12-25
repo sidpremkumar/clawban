@@ -12,6 +12,7 @@
 
 typedef NS_ENUM(NSInteger, Choice) { ChoiceSkip, ChoiceInstall, ChoiceDismiss }; // SPUUserUpdateChoice
 typedef NS_ENUM(NSInteger, Stage) { StageFound, StageDownloaded, StageInstalling }; // SPUUserUpdateStage
+enum { NO_UPDATE = 1001 }; // SUNoUpdateError
 
 @protocol Updater // SPUUpdater
 - (instancetype)initWithHostBundle:(NSBundle *)host applicationBundle:(NSBundle *)app userDriver:(id)driver delegate:(id)delegate;
@@ -135,14 +136,19 @@ static bool installer_runs(void) {
 @interface ClawbanDriver : NSObject // SPUUserDriver, and SPUUpdaterDelegate
 @property NSString *feed;
 // The build that is on its way, and what waits for a word: to fetch it, and to install it. The word to install can be taken back until the app quits.
-@property NSString *build;
+@property NSString *build, *name;
 @property (copy) void (^fetch)(Choice), (^install)(Choice);
 @property uint64_t expects, has;
 // The feed is another one since the last look began: what that finds is of the old one. And somebody asked while Sparkle was busy: one look follows.
 @property bool moved, wanted;
 // The archive was refused, so what Sparkle says of it after that is no news. And the installer was told to let go of what it has unpacked.
 @property bool refused, let_go;
+// While this looks once more: what found one before, with its updater. They hold that one until this look has an answer.
+@property ClawbanDriver *before;
+@property id<Updater> holds;
 @end
+static ClawbanDriver *g_driver;
+static id<Updater> g_updater;
 static void look(id<Updater> updater);
 @implementation ClawbanDriver
 // Of macOS's, so it stays when the app is gone.
@@ -158,20 +164,27 @@ static void look(id<Updater> updater);
 }
 - (void)showUserInitiatedUpdateCheckWithCancellation:(void (^)(void))cancel { (void)cancel; tell(@"checking", @""); }
 - (void)showUpdateFoundWithAppcastItem:(id<Item>)item state:(id<State>)state reply:(void (^)(Choice))reply {
+    [self forget];
     // One that waits already goes in when the app quits, also after a dismiss.
     if (self.moved && state.stage == StageInstalling) return self.let_go = true, reply(ChoiceSkip);
     if (self.moved) return reply(ChoiceDismiss);
     self.wanted = false;
-    self.build = item.versionString;
+    self.build = item.versionString, self.name = item.displayVersionString;
     // One that waits already, from before this app was started: it is looked at like any other.
     if (state.stage == StageInstalling) return [self showReadyToInstallAndRelaunch:reply];
     self.fetch = reply;
-    tell(@"found", item.displayVersionString);
+    tell(@"found", self.name);
+}
+// The feed was read, so what it had before counts no more. A look that nobody answers keeps its updater, so that one is told. Then it goes.
+- (void)forget {
+    void (^found)(Choice) = self.before.fetch;
+    self.before = nil, self.holds = nil;
+    if (found) found(ChoiceDismiss);
 }
 - (void)showUpdateReleaseNotesWithDownloadData:(id)data { (void)data; }
 - (void)showUpdateReleaseNotesFailedToDownloadWithError:(NSError *)error { (void)error; }
-- (void)showUpdateNotFoundWithError:(NSError *)error acknowledgement:(void (^)(void))done { (void)error; tell(@"none", @""), done(); }
-- (void)showUpdaterError:(NSError *)error acknowledgement:(void (^)(void))done { if (!self.refused) tell(@"refused", reason(error)); done(); }
+- (void)showUpdateNotFoundWithError:(NSError *)error acknowledgement:(void (^)(void))done { (void)error; [self forget], tell(@"none", @""), done(); }
+- (void)showUpdaterError:(NSError *)error acknowledgement:(void (^)(void))done { if (!self.refused && !self.before) tell(@"refused", reason(error)); done(); }
 - (void)showDownloadInitiatedWithCancellation:(void (^)(void))cancel { (void)cancel; self.expects = self.has = 0, tell(@"downloading", @"0"); }
 - (void)showDownloadDidReceiveExpectedContentLength:(uint64_t)length { self.expects = length; }
 - (void)showDownloadDidReceiveDataOfLength:(uint64_t)length {
@@ -205,12 +218,21 @@ static void look(id<Updater> updater);
 - (BOOL)updater:(id)updater mayPerformUpdateCheck:(NSInteger)check error:(NSError **)error { (void)updater, (void)check, (void)error; self.moved = false; return YES; }
 // Every look ends here, also one of Sparkle's own that found nothing or failed: only this delegate hears of those.
 - (void)updater:(id<Updater>)updater didFinishUpdateCycleForUpdateCheck:(NSInteger)check error:(NSError *)error {
-    (void)check, (void)error;
+    (void)check;
+    if (self != g_driver) return; // Another has taken its place.
     self.refused = false;
     self.fetch = self.install = nil;
     // Sparkle writes down a leftover that is let go as skipped by the user, and never names it by itself again. Nobody can skip one here.
     for (NSString *key in @[@"SUSkippedVersion", @"SUSkippedMajorVersion", @"SUSkippedMajorSubreleaseVersion"]) [NSUserDefaults.standardUserDefaults removeObjectForKey:key];
-    if (self.wanted) look(updater); else tell(@"ended", @"");
+    if (self.wanted) return look(updater);
+    if (error.code == NO_UPDATE) [self forget];
+    if (!self.before) return tell(@"ended", @"");
+    // The feed couldn't be read: the one that was found before is there as it was. This updater goes, and its timer with it, so both are held to the end.
+    ClawbanDriver *before = self.before;
+    id<Updater> holds = self.holds;
+    self.before = nil, self.holds = nil;
+    g_driver = before, g_updater = holds;
+    tell(@"found", before.name);
 }
 // Sparkle is busy, too, while it only finds out when to look the next time. No look ends then, but this comes.
 - (void)updater:(id<Updater>)updater willScheduleUpdateCheckAfterDelay:(NSTimeInterval)delay {
@@ -222,9 +244,6 @@ static void look(id<Updater> updater);
 }
 @end
 
-static ClawbanDriver *g_driver;
-static id<Updater> g_updater;
-
 static NSString *text_of(const uint8_t *text, size_t n) { return [[NSString alloc] initWithBytes:text length:n encoding:NSUTF8StringEncoding] ?: @""; }
 
 // The feeds are in the app itself, under the names that they have in every Clawban.
@@ -235,6 +254,11 @@ static NSString *feed_key(bool beta) { return beta ? @"ClawbanBetaFeedURL" : @"S
 static NSString *const BETA = @"ClawbanBetaUpdates";
 enum { RUNS = 1, LOOKS = 2, IS_BETA = 4 };
 
+static id<Updater> started(ClawbanDriver *driver, NSError **error) {
+    NSBundle *app = NSBundle.mainBundle;
+    id<Updater> updater = [(id<Updater>)[NSClassFromString(@"SPUUpdater") alloc] initWithHostBundle:app applicationBundle:app userDriver:driver delegate:driver];
+    return [updater startUpdater:error] ? updater : nil;
+}
 // What of these is so. Without RUNS this copy can't update itself: one without Sparkle in it, without its feeds, without what it trusts, or
 // one whose Info.plist doesn't forbid Sparkle's silent way.
 uint64_t update_start(void) {
@@ -251,18 +275,26 @@ uint64_t update_start(void) {
     [chosen registerDefaults:@{ @"SUEnableAutomaticChecks": @YES }];
     bool beta = [chosen boolForKey:BETA];
     g_driver = [ClawbanDriver new], g_driver.feed = [app objectForInfoDictionaryKey:feed_key(beta)];
-    id<Updater> updater = [(id<Updater>)[NSClassFromString(@"SPUUpdater") alloc] initWithHostBundle:app applicationBundle:app userDriver:g_driver delegate:g_driver];
-    if (!updater) return tell(@"refused", @"Sparkle has another shape than this app knows."), 0;
-    if (![updater startUpdater:&error]) return tell(@"refused", reason(error)), 0;
-    g_updater = updater;
-    return RUNS | (updater.automaticallyChecksForUpdates ? LOOKS : 0) | (beta ? IS_BETA : 0);
+    g_updater = started(g_driver, &error);
+    if (!g_updater) return tell(@"refused", error ? reason(error) : @"Sparkle has another shape than this app knows."), 0;
+    return RUNS | (g_updater.automaticallyChecksForUpdates ? LOOKS : 0) | (beta ? IS_BETA : 0);
 }
 // While Sparkle is busy by itself, it starts no other look, and says nothing of it.
 static void look(id<Updater> updater) {
     g_driver.wanted = updater.sessionInProgress;
     if (g_driver.wanted) tell(@"busy", @""); else [updater checkForUpdates];
 }
-void update_look(void) { look(g_updater); }
+// An updater that has found one starts no other look before it has an answer, and that would let go of what it found. So another one looks at the same
+// feed. It takes the place of the first when it could read that, whatever the feed says, and else the first goes on.
+void update_look(void) {
+    if (!g_driver.fetch) return look(g_updater);
+    ClawbanDriver *next = [ClawbanDriver new];
+    next.feed = g_driver.feed, next.before = g_driver, next.holds = g_updater;
+    id<Updater> updater = started(next, nil);
+    if (!updater) return tell(@"found", g_driver.name);
+    g_driver = next, g_updater = updater;
+    look(updater);
+}
 void update_by_itself(uint64_t on) { g_updater.automaticallyChecksForUpdates = on != 0; }
 void update_fetch(void) { void (^go)(Choice) = g_driver.fetch; g_driver.fetch = nil; if (go) go(ChoiceInstall); else tell(@"gone", @""); }
 // Ends the app, puts the new one in its place and opens that.

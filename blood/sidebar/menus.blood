@@ -6,35 +6,35 @@ pub fn Sidebar.menu<Msg>(s: Sidebar, of: Of, send: |In| -> Msg) -> shell.Menu<Ms
     let m = shell.Menu.new<Msg>()
     match of {
         .New => {
-            m.item("New Board…", send(.NewBoard))
+            m.item("New Board…", send(.Give(.NewBoard)))
             m.item("New Section…", send(.Ask(.Section(.None))))
         }
         .Board(id) => if s.board(id) is .Some(at) { s.board_menu(s.page.boards[at], mut m, send) }
         .Section(id) => {
             m.item("Rename Section…", send(.Ask(.Section(.Some(id)))))
-            m.danger("Delete Section", send(.DeleteSection(id)))
+            m.danger("Delete Section", send(.Give(.Do(.DeleteSection { section: id }))))
         }
         .Offer { project } => {
-            m.item("Make Board and Start Captain…", send(.NewBoardFor { project: project.clone() }))
-            for p in s.page.suggested { if p.id == project && p.url is .Some(url) { m.item("Open in Linear", send(.Browse { url: url.clone() })) } }
+            m.item("Make Board and Start Captain…", send(.Give(.NewBoardFor { project: project.clone() })))
+            for p in s.page.suggested { if p.id == project && p.url is .Some(url) { m.item("Open in Linear", send(.Give(.Browse { url: url.clone() }))) } }
             m.line()
-            m.item("Don't Suggest", send(.Unsuggest { project: project.clone() }))
+            m.item("Don't Suggest", send(.Give(.Unsuggest { project: project.clone() })))
         }
         .Agent(id) => for c in s.page.agents { if c.id == id { agent_menu(c, s.now, mut m, send) } }
-        .Reviews(id) => for c in s.page.agents { if c.id == id { for p in reviews(c) { m.item(pull_name(p), send(.Agent { card: id, what: .Review { url: p.url.clone(), on_github: false } })) } } }
+        .Reviews(id) => for c in s.page.agents { if c.id == id { for p in reviews(c) { m.item(pull_name(p), send(.Give(.Agent { card: id, what: .Review { url: p.url.clone(), on_github: false } }))) } } }
     }
     m
 }
 
 priv fn Sidebar.board_menu<Msg>(s: Sidebar, b: data.BoardRow, mut m: shell.Menu<Msg>, send: |In| -> Msg) {
     let board = b.id
-    m.item("Board Settings…", send(.Settings(board)))
+    m.item("Board Settings…", send(.Give(.Settings(board))))
     m.item("Rename", send(.Rename(board)))
     m.begin("Move to Section")
-    m.item("Boards / Linear (default)", send(.File { board, section: .None }))
-    for x in s.page.sections { m.choice(x.name, send(.File { board, section: .Some(x.id) }), b.section == .Some(x.id)) }
+    m.item("Boards / Linear (default)", send(.Give(.Do(.Place { board, before: .None, section: .None }))))
+    for x in s.page.sections { m.choice(x.name, send(.Give(.Do(.Place { board, before: .None, section: .Some(x.id) }))), b.section == .Some(x.id)) }
     m.end()
-    if b.linear { m.item_if(s.can_sync, "Sync Now", send(.Sync(board))) }
+    if b.linear { m.item_if(s.can_sync, "Sync Now", send(.Give(.Do(.Sync { board })))) }
     m.line()
     m.item(if b.completed { "Reopen Board…" } else { "Complete Board…" }, send(.Ask(.Complete { board, done: !b.completed })))
     m.danger("Delete Board…", send(.Ask(.Delete(board))))

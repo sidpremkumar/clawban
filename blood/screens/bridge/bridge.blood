@@ -88,7 +88,7 @@ pub struct Bridge {
     listed: base.Moment = base.Moment { ms: 0 }
     pane: kit.Scroll
     /// By the items' keys.
-    sent: screens.sent.Sent = screens.sent.Sent.new()
+    pub sent: screens.sent.Sent = screens.sent.Sent.new()
     /// Where `draw_live` puts an item, by its key.
     pub live: Vec<(str, ui.Id)> = []
     /// The keyboard is on this screen.
@@ -189,12 +189,6 @@ pub fn Bridge.take(mut s: Bridge, page: data.Page, mut cmds: ui.Cmds<In>) {
 
 /// The window closes, or nobody is there who could take an answer: a secret that is half typed goes. Other words stay.
 pub fn Bridge.leave(mut s: Bridge) { s.sent.leave() }
-
-/// What is typed and not sent, for the next time the app opens. No secret is in it. Empty when there is nothing.
-pub fn Bridge.unsent(s: Bridge) -> str { s.sent.written() }
-
-/// The same, before its first page.
-pub fn Bridge.bring_back(mut s: Bridge, unsent: str) { s.sent.read_back(unsent) }
 
 /// The time now. A card that a coordinator has had long enough is then the user's.
 pub fn Bridge.look(mut s: Bridge, now: base.Moment) {

@@ -27,6 +27,9 @@ test "only what the user typed is what they said, also without words" {
             (item("turn-item:message:async-answer%3Ar-1", 6, "user_message", words("user", "Blue")), "turn-item:message:async-answer%3Ar-1", "Blue"),
             (item("turn-item:message:approval-feedback%3Ar-2", 7, "user_message", words("user", "Not that")), "turn-item:message:approval-feedback%3Ar-2", "Not that"),
             (item("turn-item:message:m-async-answer%3A", 8, "user_message", words("user", "Go on")), "turn-item:message:m-async-answer%3A", "Go on"),
+            // Far back, behind what others sent and one that nobody knows of. T3 can also take the newest away.
+            (std.text.join([item("s$i", i + 9, "user_message", words("agent", "Moved")) for i in 0..60], ""), "turn-item:message:m-async-answer%3A", "Go on"),
+            (item("w", 90, "user_message", "{\"text\":\"Whose?\"}"), "turn-item:message:m-async-answer%3A", "Go on"), ("DELETE FROM orchestration_v2_projection_turn_items WHERE ordinal = 8;", "turn-item:message:approval-feedback%3Ar-2", "Not that"),
         ] {
             write_once("${home.path()}/state.sqlite", more)?
             let got = db.said([thread("t"), thread("new"), thread("odd"), thread("u")]) { text => text.replace("hunter2", "[REDACTED]") }?
@@ -87,6 +90,11 @@ test "a chat counts from its last compaction that worked, and an item that grows
         // Only what counts is kept, also when T3 touches an old item once more.
         write_once("${home.path()}/state.sqlite", "UPDATE orchestration_v2_projection_turn_items SET updated_at = '2026-12-21T10:00:00Z' WHERE turn_item_id = 'm1';")?
         assert tokens(mut fresh)? == 100 && (fresh.measured.lookup("t") ?? Measured {}).items.len() == 1
+        // T3 takes the end of the chat away, the new start with it, and later all of it. Something else then has the same place.
+        write_once("${home.path()}/state.sqlite", "DELETE FROM orchestration_v2_projection_turn_items WHERE ordinal > 400;")?
+        assert tokens(mut fresh)? == 164_910
+        write_once("${home.path()}/state.sqlite", "DELETE FROM orchestration_v2_projection_turn_items; ${item("n", 400, "assistant_message", long("n", 80))}")?
+        assert tokens(mut fresh)? == 20
         fresh.close()
         db.close()
     }

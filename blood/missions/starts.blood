@@ -24,25 +24,10 @@ fn check_approval(m: data.Mission, board: data.Board, skip_review: bool) fails {
     if board.minion.is_some() && !skip_review && !is_reviewed(m) { fail no("The minion hasn't reviewed this plan yet.", m.title) }
 }
 
-/// Where the cards start: To do, else Backlog, else the first column that is shown.
-priv fn first_column(board: data.Board) -> Option<base.Id<base.of.Column>> {
-    for role in [data.ColumnRole.Todo, data.ColumnRole.Backlog] {
-        let hidden: Option<base.Id<base.of.Column>> = .None
-        for c in board.columns {
-            if c.value.role != role { continue }
-            if !c.value.hidden { return .Some(c.value.id) }
-            if hidden.is_none() { hidden = .Some(c.value.id) }
-        }
-        if hidden.is_some() { return hidden }
-    }
-    for c in board.columns { if !c.value.hidden { return .Some(c.value.id) } }
-    .None
-}
-
 /// Freezes the plan and moves on to Build. Returns the cards to make, one for each stage.
 fn approve(mut m: data.Mission, board: data.Board, skip_review: bool, now: data.Now, at: base.Moment) -> Vec<data.CardDraft> needs { outside.Hashes } fails { data.Refused } {
     check_approval(m, board, skip_review)?
-    let column: Option<base.Id<base.of.Column>> = first_column(board)
+    let column: Option<base.Id<base.of.Column>> = if board.usual_column() is .Some(one) { .Some(one.id) } else { .None }
     if column.is_none() { fail no("The board has no column to put the cards in.", "") }
     if m.stages.any({ s => trimmed(s.value.title).is_empty() }) { fail no("A stage has no title.", m.title) }
     let cards: Vec<data.CardDraft> = []

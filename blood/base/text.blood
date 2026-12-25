@@ -83,3 +83,25 @@ priv fn place_in(text: str, wanted: u32) -> Option<u64> {
     }
     .None
 }
+
+/// Only the letters and digits, in lower case: how names, goals and questions are compared.
+pub fn letters_of(text: str) -> str {
+    let out: str = ""
+    for c in std.text.lower(text).chars() { if std.text.is_alphanumeric(c) { std.text.push_scalar(mut out, c) } }
+    out
+}
+
+/// `text` cut to `most` characters, with how much is missing.
+pub fn capped(text: str, most: u64) -> str {
+    let kept = first_chars(text, most)
+    let left: u64 = 0
+    for c in text[kept.len()..].chars() { left += 1 }
+    if left == 0 { kept } else { "$kept\n… ($left more characters)" }
+}
+
+/// The name of a file or folder, from its path. `.None` when it has none.
+pub fn last_part(path: str) -> Option<str> {
+    let name: Option<str> = .None
+    for part in path.split("/") { if part != "" { name = .Some(part.clone()) } }
+    name
+}

@@ -136,11 +136,8 @@ priv fn add_cards(mut boards: data.Workspace, id: base.Id<base.of.Board>, drafts
 
 /// Where a new card goes when nobody says.
 priv fn usual_column(board: data.Board) -> base.Id<base.of.Column> fails { data.Refused } {
-    let found: Option<u64> = column_for(board, .Todo)
-    if found.is_none() { found = column_for(board, .Backlog) }
-    if found.is_none() { found = first_shown(board) }
-    let .Some(i) = found else { fail no_for("That board has no columns yet.", board.name) }
-    board.columns[i].value.id
+    let .Some(one) = board.usual_column() else { fail no_for("That board has no columns yet.", board.name) }
+    one.id
 }
 
 priv fn edit_card(mut card: data.Card, edits: Vec<data.CardEdit>, boards: data.Workspace, by: data.Caller) fails { data.Refused } {

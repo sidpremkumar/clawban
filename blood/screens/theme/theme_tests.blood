@@ -61,15 +61,17 @@ test "a theme that T3 Code shows by day or by night comes before the whole, if i
     assert following(SYNC, data.ThemePage {}, true) == .Some("T3 Code theme not detected — using T3 Code's default theme") && following("iris", data.ThemePage {}, true) is .None
 }
 
-test "what macOS draws goes with the theme, and light and dark are offered where they count" {
+test "a look that is picked or the only one stays by day and night, and light and dark are offered where they count" {
     let known = t3("mine", "", "", .System)
     for (id, mode, want, looks) in [
         ("iris", base.LookMode.Light, Option<kit.Look>.Some(.Light), true), ("iris", .Dark, .Some(.Dark), true), ("iris", .System, .None, true), ("clawban-classic", .Light, .Some(.Dark), false)
         ("mine", .System, .Some(.Dark), false), ("paper", .Dark, .Some(.Light), false), ("sync", .Light, .Some(.Dark), false), ("gone", .System, .None, true)
     ] {
         let set = data.SettingsAppearance { theme: id.clone(), mode }
-        assert frame(set, known) == want && has_looks(id, known) == looks
-        assert chosen(set, known, true).look == palette(id, mode, known, true).look
+        let (by_day, by_night) = (chosen(set, known, false).look, chosen(set, known, true).look)
+        let fixed: Option<kit.Look> = if by_day == by_night { .Some(by_day) } else { .None }
+        assert fixed == want && has_looks(id, known) == looks
+        assert by_night == palette(id, mode, known, true).look
     }
 }
 

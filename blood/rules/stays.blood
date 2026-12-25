@@ -25,5 +25,5 @@ priv fn goes_next(card: data.Card, board: data.Board, agent: data.Agent) -> Opti
     let done: data.Agent = data.Agent { background_work: .None, status: .Completed, ..agent.clone() }
     let steps: Vec<Way> = ways(card, board, agent, done)
     if steps.is_empty() { return .None }
-    .Some(board.columns[column_for(board, steps[steps.len() - 1].role)?].value.name.clone())
+    .Some(board.columns[board.column_for(steps[steps.len() - 1].role)?].value.name.clone())
 }

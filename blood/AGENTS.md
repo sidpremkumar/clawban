@@ -179,7 +179,7 @@ blood build ios.host --emit staticlib --target ios-sim-arm64 -o build/libphone.a
 | `kit.menu_press(e)` | Whether an input event asks for a menu, where, and whether by key. For every `on_input` of something that has one |
 | `kit.Layers`, with `sheet`, `question`, `foot`, `popover`, `menu`, `tooltip` | What lies over a screen, and where the focus goes back to. A sheet or a question is always a `sheet`, a `question` or a `plain_sheet`: `kit.sheets(scene)` counts those, and an agent's place waits while one is open. `facts.py` refuses any other |
 | `kit.composer.Offers` | What a `/` or an `@` lists over a box to write in: skills or names, as `Offer`s. `look` after each change of the draft, `key` before the box, `on`, `draw`, and `measured` after a layout |
-| `kit.CanvasUse.of(scene)` | For the tests of what draws on a canvas: assert `!….lost`. Blood takes 128 triangles and 256 strokes a canvas and drops the rest without a word |
+| `hands.CanvasUse.of(scene)` | For the tests of what draws on a canvas: assert `!….lost`. Blood takes 128 triangles and 256 strokes a canvas and drops the rest without a word |
 | `kit.Toasts` | The stack of toasts and their timers. Hand `to_say()` on in `asks`, or VoiceOver is silent about them |
 | `Theme.new(look, device, zoom, contrast)` | `contrast` follows Increase Contrast; `shell.System` says whether it is on, and which `kit.Bars` a list gets |
 

@@ -88,8 +88,8 @@ fn Rig.leaks(mut r: Rig, secret: str) -> bool needs { std.test.Asserts } {
 test "a command goes to the engine once, and nothing sends it again when the answer is lost or no" {
     let r = rig()
     r.page(boards(2))
-    r.hear(.Side { what: .Sync(number(1)) })
-    r.hear(.Side { what: .Sync(number(2)) })
+    r.hear(.Side { what: .Give(.Do(.Sync { board: number(1) })) })
+    r.hear(.Side { what: .Give(.Do(.Sync { board: number(2) })) })
     let sent = r.commands()
     assert sent.len() == 2 && sent[0].0 != sent[1].0 && sent[1].1 == .Board(.Sync { board: number(2) })
     r.came(.Ended { n: sent[0].0, how: .Gone(data.Gone { may_have_acted: true }) })
@@ -251,7 +251,7 @@ test "a card that a coordinator has counts at the Bridge only once its time is o
 test "the sidebar's agents stay folded the next time, and one is marked as read by the engine" {
     let r = rig()
     r.hear(.Side { what: .Fold { part: .Agents } })
-    r.hear(.Side { what: .Read { card: .Some(number(31)) } })
+    r.hear(.Side { what: .Give(.Read { card: .Some(number(31)) }) })
     assert r.commands().map({ c => c.1.clone() }) == [data.Command.Card(.MarkRead { card: .Some(number(31)) })]
     let next = Window.new()
     next.restore(r.a.window.left)

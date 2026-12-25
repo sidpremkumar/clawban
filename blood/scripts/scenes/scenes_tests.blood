@@ -147,7 +147,7 @@ test "the sidebar's scene does what its commands say, and its menus come after a
     let panel = above.child("question").child("place").child("raised").child("panel")
     assert place(scene, panel).x > 300.0 && scene.focused() == panel.child("foot").child("cancel").child("press")
     a.s.sidebar.on(.Cancel, mut cmds)
-    for what in [sidebar.In.File { board: id(2), section: .Some(id(22)) }, sidebar.In.DeleteSection(id(21))] { a.s.sidebar.on(what.clone(), mut cmds) }
+    for what in [sidebar.In.Give(.Do(.Place { board: id(2), before: .None, section: .Some(id(22)) })), sidebar.In.Give(.Do(.DeleteSection { section: id(21) }))] { a.s.sidebar.on(what.clone(), mut cmds) }
     assert settle(mut a, mut scene, mut sh) && a.s.sidebar.page.sections.len() == 1
     assert a.s.sidebar.page.boards[7].id == id(2) && a.s.sidebar.page.boards[7].section == .Some(id(22))
 }

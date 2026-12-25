@@ -290,7 +290,7 @@ priv fn pull_row(pull: data.PullRequest, known: Map<str, data.Pull>) -> Option<d
 /// What the card says under its title. Whether it is the user's turn, the screen adds from `CardRow.asks`.
 priv fn says(board: data.Board, card: data.Card, agent: data.Agent, turn: Turn) -> str {
     if turn.needs == .Some(.Failed) { return if is_paused(agent) { paused_words(agent) } else { failure_words(agent.failure) ?? "Agent failed" } }
-    if turn.needs == .Some(.Answer) { return one_line(agent.waiting_request.clone() ?? "Needs input") }
+    if turn.needs == .Some(.Answer) { return base.one_line(agent.waiting_request.clone() ?? "Needs input") }
     if turn.needs.is_some() { if ask_about(board, card.id) is .Some(item) { return base.noted(data.without_tag(item.summary), 70) } }
     // T3 Code doesn't always say what a thread waits for.
     if agent.is_working() && !agent.status.is_active() { return if agent.background_work is .Some(work) { work.clone() } else { UNNAMED_WORK.clone() } }

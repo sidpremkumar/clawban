@@ -58,7 +58,7 @@ test "the menu bar shows the list, a press on one its page beside it, and GitHub
     // On a board and in a closed window nobody sees it.
     r.hear(.Side { what: .Go(.Board(number(1))) })
     assert !r.a.window.reads.contains(.Pull(url(7))) && !r.a.window.reads.contains(.AllPulls) && !r.says("Gate 7 squeaks.")
-    r.hear(.Side { what: .Back })
+    r.hear(.Side { what: .Give(.Back) })
     assert r.says("Gate 7 squeaks.") && r.a.window.pulls.has_draft()
     r.hear(.Closed)
     assert !r.a.window.reads.contains(.Pull(url(7)))
@@ -388,11 +388,11 @@ test "a place named in the chat leads to its line, and what is named with Comman
     assert r.a.window.pulls.talks
     r.shows(review_page([]))
     r.on_page(.Do(.Mention("`gate.txt`")))
-    assert r.a.window.pulls.beside.unsent().len() == 1 && r.a.work().pulls.contains("`gate.txt`") && started_in(r).is_empty()
+    assert r.a.window.pulls.beside.sent.unsent().len() == 1 && r.a.work().pulls.contains("`gate.txt`") && started_in(r).is_empty()
     // It is there again at the next start, and nothing was asked.
     let next = rig()
     next.a.restore(recover.Start { work: r.a.work() })
-    assert next.a.window.pulls.beside.unsent() == r.a.window.pulls.beside.unsent() && next.a.notice == ""
+    assert next.a.window.pulls.beside.sent.unsent() == r.a.window.pulls.beside.sent.unsent() && next.a.notice == ""
 }
 
 test "from a chat that has no project yet the user gets to the settings of its board" {
@@ -405,7 +405,7 @@ test "from a chat that has no project yet the user gets to the settings of its b
 test "a question that was brought back waits for its board, and goes only once the engine says that this board is gone" {
     let r = talking([])
     r.on_page(.Do(.Mention("`gate.txt`")))
-    let kept = r.a.window.pulls.beside.unsent()
+    let kept = r.a.window.pulls.beside.sent.unsent()
     let next = rig()
     next.a.restore(recover.Start { work: r.a.work() })
     let mine: data.BoardRow = data.BoardRow { id: number(REVIEWS), name: "My PRs", symbol: "tray", review: .Some(.Mine) }
@@ -416,17 +416,17 @@ test "a question that was brought back waits for its board, and goes only once t
     next.reads_as(.Pull(url(7)), .Pull(a_page(7)))
     next.came(.Apart { why: data.Refused { why: "An older Clawban is still running." }, gave_up: false })
     next.came(.Joined)
-    assert kept.len() == 1 && next.a.window.pulls.beside.unsent() == kept
+    assert kept.len() == 1 && next.a.window.pulls.beside.sent.unsent() == kept
     // Nothing at all isn't a word about this board.
     let pages: Vec<Vec<data.BoardRow>> = [[], [mine.clone()], [other.clone(), mine.clone()]]
     for boards in pages {
         next.page(.Boards(data.BoardsPage { boards: boards.clone() }))
-        assert next.a.window.pulls.beside.unsent() == kept
+        assert next.a.window.pulls.beside.sent.unsent() == kept
     }
     // The chats are another board's now, and the question is still there.
     assert next.a.window.pulls.board == .Some(number(1)) && next.a.work().pulls.contains("`gate.txt`")
     next.page(.Boards(data.BoardsPage { boards: [other.clone()] }))
-    assert next.a.window.pulls.beside.unsent().is_empty() && next.a.work().pulls == ""
+    assert next.a.window.pulls.beside.sent.unsent().is_empty() && next.a.work().pulls == ""
 }
 
 test "a chat whose thread is gone starts again with what is in its box, and the rest goes along" {
@@ -463,7 +463,7 @@ test "what was typed while a chat starts is in its box when the user comes back,
         if away { r.elsewhere() }
         r.came(.Ended { n, how: .Did(data.Answer { made: [], notes: [] }) })
         r.shows(review_page([(GARDEN, "review-7")]))
-        assert r.a.window.pulls.beside.unsent().is_empty() && r.a.work().chats.contains("gate.txt")
+        assert r.a.window.pulls.beside.sent.unsent().is_empty() && r.a.work().chats.contains("gate.txt")
         if away {
             assert r.draft() == "" && r.a.window.chats.thread == .Some(chat_of("captain-1"))
             r.hear(.Do { it: .PullRequests })
@@ -513,7 +513,7 @@ test "a question of the user's whose chat starts while they are elsewhere goes o
             std.test.assert_eq("$way, $again: kept", kept.split("Is it safe?").len() - 1, if way == "arrived" { 0 } else { 1 })
             assert r.draft() == ""
             r.hear(.Do { it: .PullRequests })
-            let stands = if again || way == "arrived" { r.draft() } else if r.a.window.pulls.beside.unsent().is_empty() { "" } else { r.a.window.pulls.beside.unsent()[0].words.clone() }
+            let stands = if again || way == "arrived" { r.draft() } else if r.a.window.pulls.beside.sent.unsent().is_empty() { "" } else { r.a.window.pulls.beside.sent.unsent()[0].words.clone() }
             std.test.assert_eq("$way, $again: back", stands, if way == "arrived" { "" } else { "Is it safe?" })
             // Nobody knows whether it arrived, and T3 Code can't be asked: the line under the words says so.
             std.test.assert_eq("$way, $again: said", r.says("It may have been done all the same."), way == "unsure")
@@ -543,9 +543,9 @@ test "a press with Command on another board names it in the chat, and not the bo
     let r = talking([(GARDEN, "review-7")])
     r.thread_page("review-7", .Idle, "Ask me.")
     assert r.a.window.side.names
-    r.hear(.Side { what: .NameBoard(number(REVIEWS)) })
+    r.hear(.Side { what: .Give(.Name(number(REVIEWS))) })
     assert r.draft() == ""
-    r.hear(.Side { what: .NameBoard(number(1)) })
+    r.hear(.Side { what: .Give(.Name(number(1))) })
     assert r.draft() == "[Board: Board 1](clawban://board/${std.text.ascii_upper_str(number<base.of.Board>(1).text())}) " && r.a.window.side.on is .Pulls
     // Without the chat a press goes there, with or without Command.
     r.press("Hide the chat")
