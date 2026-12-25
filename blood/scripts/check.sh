@@ -42,9 +42,9 @@ names=() pids=()
 own() { (exec 9>&-; "$@"); }
 step() { local name="$1"; shift; own "$@" >"$logs/$name.log" 2>&1 & names+=("$name") pids+=($!); }
 some() { ! runs "$1" || step "$@"; }
-# Whether only tests with "(timed)" in their name failed, or a time limit of a hands' script, which ends with 75 then. A busy Mac may be why. LOG NAME CODE
+# Whether only tests with "(timed)" in their name failed, or time limits: `test`, `box` and the hands' scripts end with 75 then. A busy Mac may be why. LOG NAME CODE
 only_timed() {
-    if [ "$2" = hands ]; then [ "$3" = 75 ]; return; fi
+    if [[ "$2" =~ ^(hands|box|test)$ ]]; then [ "$3" = 75 ]; return; fi
     local all timed
     all="$(grep -c '^ *rerun: ' "$1")" timed="$(grep -c "^ *rerun: .*(timed)[^']*'" "$1")"
     [ "$timed" -gt 0 ] && [ "$timed" = "$all" ] && grep -q " failed=$timed .*refused=0" "$1"
@@ -74,13 +74,15 @@ tests() {
 some test tests test
 for kind in asan ubsan; do some $kind tests $kind; done
 some box scripts/drive/box_tests.sh
+phone() { scripts/ios/files_tests.sh && scripts/ios/waits_tests.sh && scripts/ios/upload_tests.sh; }
+some phone phone
 # Beside the tests, and one after the other, as they share a database: the programs of the last steps, and the app.
 built=()
 for name in engine mcp takeover build; do if runs $name; then built+=($name); fi; done
 [ ${#built[@]} = 0 ] || step build scripts/kept.py run build scripts/facts.py build "${built[@]}"
 
 # What gets another run. The hands' scripts all do, as those after the late one didn't run.
-alone() { if [ "$1" = hands ]; then own hands; else own tests "$1"; fi; }
+alone() { case "$1" in hands) own hands ;; box) own scripts/drive/box_tests.sh ;; test) own scripts/grouped.py --again "$logs/test.log" ;; *) own tests "$1" ;; esac; }
 # The result of a step that went well, which is the last line that isn't about what was kept.
 last() { grep -v '^kept ' "$1" | tail -1; }
 failed=0 again=()

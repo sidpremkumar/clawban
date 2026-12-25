@@ -268,7 +268,8 @@ answer is exit 0, or exit 1 with the reason:
   whom. The lock is outside the worktrees and ends with the process that has it, also after a crash. It runs under `nice`.
 - **Nothing is skipped or shortened for that, and no test gets a looser time limit.** Put `(timed)` in the name of a test that
   depends on speed: if only such tests fail, `check.sh` runs them again alone, when the Mac is free, and shows both results. The
-  one alone counts. `usage_tests.sh` and `gate_tests.sh` end with 75 when only a time limit was missed, and `hands` gets the same.
+  one alone counts. In the step `test` that goes for each test that Blood ended for its time too, at most ten, with its usual limit. `usage_tests.sh`, `gate_tests.sh` and `box_tests.sh` end with 75 when only a time limit was missed, and `hands`
+  and `box` get the same.
 
 ## Limits of Blood 0.0.19 that cost the trials time
 

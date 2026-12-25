@@ -176,6 +176,7 @@ class Chosen(unittest.TestCase):
             (["scripts/hands/x.blood"], self.ALWAYS, [], ["b", "hands", "mac", "mcp.server"]),
             (["scripts/drive/box_tests.m"], self.ALWAYS | {"hands", "box"}, [], ["mac"]),
             (["scripts/bar_test.sh"], self.ALWAYS | {"bar"}, [], None),
+            (["scripts/ios/files_tests.c"], self.ALWAYS | {"phone"}, [], None),
             (["scripts/engine/check.sh"], self.ALWAYS | native | {"engine", "mcp"}, ["engine.rounds"], ["engine.rounds"]),
             (["scripts/mcp/check.sh"], self.ALWAYS | {"mcp"}, [], None),
             (["pack/check.sh"], self.ALWAYS | {"pack", "publishing"}, [], None),
@@ -217,7 +218,7 @@ class Chosen(unittest.TestCase):
             with mock.patch.object(facts, "not_on_27", list), contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(facts.chosen(how), [])
             said[how] = out.getvalue().splitlines()
-        out = ["asan", "bar", "box", "drain", "drop", "engine", "frame", "hands", "mcp", "test", "ubsan"]
+        out = ["asan", "bar", "box", "drain", "drop", "engine", "frame", "hands", "mcp", "phone", "test", "ubsan"]
         self.assertEqual({line.split()[1] for line in said["--all"]}, set(facts.ABOUT) | set(facts.PROGRAMS) | {"check", "lint", "asan", "ubsan", "test"})
         self.assertEqual(sorted(line for line in said["--release"] if line.startswith("run ")), ["run build", "run check", "run lint", "run pack", "run publishing", "run takeover"])
         self.assertEqual(sorted(line.split(":")[0] for line in said["--release"] if not line.startswith("run ")), [f"left {step}" for step in out])
@@ -297,6 +298,48 @@ class Chosen(unittest.TestCase):
                                'let it = "scripts/drive/cases/$name.txt"': {"scripts/drive/cases/"}, 'let it = "scripts/drive/cases/o${n}e.txt"': {"scripts/drive/cases/"},
                                '"docs" "../" ".." "../gone.txt" "docs/gone.md" "/docs/a.md" "base/own.txt"': set()}.items():
                 self.assertEqual(unread_in(text, root), sees, text)
+
+
+class Phone(unittest.TestCase):
+    def test_the_iphones_own_things_build_it_on_a_pull_request_and_all_it_is_made_of_uploads_it_from_main(self):
+        have, top = facts.packages(), facts.ROOT.parent
+        folders = {name: f"blood/{have[name][0]}/" for name in have}
+        ours = facts.used_by("ios", have=have)
+        self.assertTrue({"ios", "base", "kit"} <= ours, ours)
+        beside = ["blood/pack/toolchain.sh", "blood/package.lock", "blood/shell/native/ahead.h", "blood/workspace.blood"]
+        text = (top / ".github/workflows/ios.yml").read_text()
+        paths = re.findall(r"(?m)^      - '(.*)'$", re.search(r"(?m)^  pull_request:\n    paths:\n((?:      .*\n)+)", text)[1])
+        workflow = [".github/workflows/ios.yml", "scripts/ci-ios-plan.sh", "scripts/testflight.sh"]
+        # A pull request archives it for the iPhone's own things only. Below, each of them is in the plan's list for main, with all packages.
+        self.assertEqual(sorted(paths[:-1]), sorted([*beside, *workflow, f"{folders['ios']}**"]))
+        # GitHub goes by the last one that fits, so this has to come after what it takes from.
+        self.assertEqual(paths[-1], "!blood/**/*_tests.blood")
+        with tempfile.TemporaryDirectory() as folder:
+            git = lambda *args: subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "commit.gpgsign=false", *args], cwd=folder, check=True, capture_output=True,
+                                              env={**os.environ, "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z"})  # At most one upload a day.
+            git("init", "-q", "-b", "main")
+            script = pathlib.Path(folder, "scripts/ci-ios-plan.sh")
+            script.parent.mkdir()
+            script.write_bytes((top / "scripts/ci-ios-plan.sh").read_bytes())
+
+            def plan(*files, message="a"):
+                git("add", "-A")
+                git("commit", "-q", "--allow-empty", "-m", "before")
+                git("tag", "-f", "ios-build-1")
+                for f in files:
+                    pathlib.Path(folder, f).parent.mkdir(parents=True, exist_ok=True)
+                    pathlib.Path(folder, f).write_text(f"{time.monotonic_ns()}")
+                git("add", "-A")
+                git("commit", "-q", "-m", message)
+                return subprocess.run(["bash", script], check=True, capture_output=True, text=True).stdout.strip()
+
+            for one in [*beside, "blood/ios/app/PhoneView.m", "blood/ios/app/project.yml", *(f"{folders[name]}x.blood" for name in ours)]:
+                self.assertEqual(plan(one), "testflight", one)
+            others = [f"{folders[name]}x.blood" for name in have if name not in ours]
+            self.assertGreater(len(others), 10)
+            self.assertEqual(plan(*others, "blood/ios/x_tests.blood", "blood/ios/app/PhoneTests.swift", "blood/docs/a.md", "blood/pack/switch", "project.yml", "docs/ios.md",
+                                  "rust/apps/ios/src/lib.rs", "scripts/testflight.sh", ".github/workflows/ios.yml"), "none")
+            self.assertEqual(plan("blood/ios/x.blood", message="a [skip testflight]"), "none")
 
 
 class NotOn27(unittest.TestCase):
@@ -434,7 +477,13 @@ class Again(unittest.TestCase):
             (at / "scripts").mkdir()
             stub = at / "scripts/facts.py"
             stub.write_text(f'#!/bin/bash\nn=$(($(cat turns 2>/dev/null || echo 0) + 1)); echo $n >turns; [ $n -ge {free} ] || {{ echo "a measurement is running"; exit 1; }}\n')
-            stub.chmod(0o755)
+            box = at / "scripts/drive/box_tests.sh"
+            box.parent.mkdir()
+            box.write_text(f"#!/bin/bash\necho box, after $(cat turns) looks; exit {alone}\n")
+            again = at / "scripts/grouped.py"
+            again.write_text(f'#!/bin/bash\necho "$*, after $(cat turns) looks"; exit {alone}\n')
+            for one in stub, box, again:
+                one.chmod(0o755)
             begins = f"logs=. names=() pids=()\nshows() {{ cat \"$1\"; }}\nsleep() {{ :; }}\nown() {{ (\"$@\"); }}\nhands() {{ echo hands, after $(cat turns) looks; return {alone}; }}\ntests() {{ echo tests $1, after $(cat turns) looks; return {alone}; }}\n"
             for name, code, lines in steps:
                 (at / f"{name}.log").write_text("\n".join(lines) + "\n")
@@ -444,21 +493,37 @@ class Again(unittest.TestCase):
             return done.returncode, [line for line in done.stdout.splitlines() if "after 3 looks" in line and "FAIL" not in line or ", alone" in line]
 
     def test_what_was_only_late_runs_again_once_the_mac_is_free_and_that_counts(self):
-        late = ("test", 1, [self.TIMED, "listed=0 failed=1 skipped=0 refused=0"])
-        for step, says in ((late, "ok    test, alone: tests test, after 3 looks"), (("hands", 75, ["FAIL  that took longer than 5 s"]), "ok    hands, alone: hands, after 3 looks")):
+        late = ("asan", 1, [self.TIMED, "listed=0 failed=1 skipped=0 refused=0"])
+        for step, says in ((late, "ok    asan, alone: tests asan, after 3 looks"), (("test", 75, ["late  a.b"]), "ok    test, alone: --again ./test.log, after 3 looks"),
+                           (("hands", 75, ["FAIL  that took longer than 5 s"]), "ok    hands, alone: hands, after 3 looks"),
+                           (("box", 75, ["FAIL a picture took longer than 2 s"]), "ok    box, alone: box, after 3 looks")):
             with self.subTest(step=step[0]):
                 self.assertEqual(self.results(step), (0, [says]))
                 code, said = self.results(step, alone=1)
                 self.assertEqual((code, said[0]), (1, f"FAIL  {step[0]}, alone"))
 
     def test_what_failed_in_another_way_too_is_red_at_once(self):
-        for step in (("test", 1, [self.TIMED, self.ANOTHER, "listed=0 failed=2 skipped=0 refused=0"]), ("test", 1, [self.TIMED, "listed=0 failed=1 skipped=0 refused=1"]),
-                     ("hands", 1, ["FAIL  that took longer than 5 s", "FAIL  the box"]), ("lines", 75, [])):
+        for step in (("asan", 1, [self.TIMED, self.ANOTHER, "listed=0 failed=2 skipped=0 refused=0"]), ("asan", 1, [self.TIMED, "listed=0 failed=1 skipped=0 refused=1"]), ("test", 1, [self.TIMED]),
+                     ("hands", 1, ["FAIL  that took longer than 5 s", "FAIL  the box"]), ("box", 1, ["FAIL a picture took longer than 2 s", "FAIL a letter"]), ("lines", 75, [])):
             with self.subTest(step=step):
                 self.assertEqual(self.results(step), (1, []))
         # Beside one that was only late, too: that one still gets its run.
         code, said = self.results(("lines", 1, []), ("hands", 75, []))
         self.assertEqual((code, len(said)), (1, 1))
+
+    def test_the_box_is_only_late_when_no_program_of_it_failed_in_another_way(self):
+        script = (facts.ROOT / "scripts/drive/box_tests.sh").read_text()
+        ends = script[script.index("failed=0"):].replace('"$(scripts/facts.py left_out box)"', "")
+        names = re.search(r"for one in (.*); do", ends)[1].split()
+        for codes, wants in ({}, 0), ({"picture": 75}, 75), ({"picture": 75, "box": 75}, 75), ({"picture": 75, "copy": 1}, 1), ({"picture": 1, "box": 75}, 1), ({"box": 139}, 1):
+            with self.subTest(codes=codes), tempfile.TemporaryDirectory() as folder:
+                programs = pathlib.Path(folder, "build/drive")
+                programs.mkdir(parents=True)
+                for name in names:
+                    (programs / f"{name}_tests").write_text(f"#!/bin/bash\nexit {codes.get(name, 0)}\n")
+                    (programs / f"{name}_tests").chmod(0o755)
+                done = subprocess.run(["/bin/bash", "-c", "set -euo pipefail\n" + ends], cwd=folder, env={**os.environ, "HOME": folder}, capture_output=True, text=True)
+                self.assertEqual((done.returncode, done.stdout.split()), (wants, [f"{name}:" for name in names]), done.stderr)
 
 
 class Alone(unittest.TestCase):

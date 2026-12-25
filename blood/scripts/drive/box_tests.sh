@@ -20,8 +20,13 @@ wait $pictures
 wait $slots
 wait $opening
 wait $secret
-failed=0; export LEFT_OUT; LEFT_OUT="$(scripts/facts.py left_out box)"
-for one in picture place slot opening secret box ahead copy; do echo "$one:"; "build/drive/${one}_tests" || failed=1; done
+failed=0 late=0; export LEFT_OUT; LEFT_OUT="$(scripts/facts.py left_out box)"
+for one in picture place slot opening secret box ahead copy; do
+    echo "$one:"; code=0; "build/drive/${one}_tests" || code=$?
+    case $code in 0) ;; 75) late=75 ;; *) failed=1 ;; esac
+done
 # macOS leaves an empty file of them.
 rm -f "$HOME/Library/Preferences/dev.clawban.blood.place-tests.plist"
+# With 75 only when nothing was wrong but a time limit: then check.sh runs it once more.
+[ $failed = 1 ] || failed=$late
 exit $failed

@@ -1,6 +1,7 @@
 // Web pages for the slots of a window: HTML that an agent wrote, so nothing in here trusts it. A page is loaded from memory
 // and gets no network, no files, no storage that outlives it, no window of its own and no frame with anything in it.
 // Loop.sync_pages opens and closes them, page.blood has the messages.
+#import "ahead.h"
 #import "shell.h"
 #import <Network/Network.h>
 #import <WebKit/WebKit.h>
@@ -105,22 +106,17 @@ static void refuse_ahead(void) {
     static bool asked;
     if (asked) return;
     asked = true;
-    // A folder of its own: where two programs make it in one, it fails now and then. WebKit keeps the file open, so the folder can go.
-    NSURL *folder = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString] isDirectory:YES];
-    [[WKContentRuleListStore storeWithURL:folder] compileContentRuleListForIdentifier:@"ahead"
-        encodedContentRuleList:@"[{\"trigger\":{\"url-filter\":\".*\",\"resource-type\":[\"ping\"]},\"action\":{\"type\":\"block\"}}]"
-        completionHandler:^(WKContentRuleList *list, NSError *error) {
-            [NSFileManager.defaultManager removeItemAtURL:folder error:nil];
-            asked = false, g_ahead = list;
-            for (ShellPage *page in g_pages.allValues) {
-                NSString *html = page.waits;
-                page.waits = nil;
-                // Each page there is, also one that failed before, as it may show something later.
-                if (list) [page.configuration.userContentController addContentRuleList:list];
-                if (html && list) [page begin:html];
-                else if (html) [page add:FAILED text:error.localizedDescription ?: @"no rules"];
-            }
-        }];
+    make_ahead(^(WKContentRuleList *list, NSError *error) {
+        asked = false, g_ahead = list;
+        for (ShellPage *page in g_pages.allValues) {
+            NSString *html = page.waits;
+            page.waits = nil;
+            // Each page there is, also one that failed before, as it may show something later.
+            if (list) [page.configuration.userContentController addContentRuleList:list];
+            if (html && list) [page begin:html];
+            else if (html) [page add:FAILED text:error.localizedDescription ?: @"no rules"];
+        }
+    });
 }
 
 void shell_page_run(WKWebView *page, WKContentWorld *world, NSString *function, NSArray *values, void (^then)(id)) {
