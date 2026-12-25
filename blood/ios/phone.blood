@@ -570,7 +570,7 @@ fn Phone.heed(mut p: Phone) {
             .Show(.Mission { board, mission }) => p.go(.Captain, .Some(board), .None, .Some(mission))
             .Show(.Page { url }) | .Show(.Pull { url }) => p.link(url)
             .Say { text } => p.says.push(text.clone())
-            .Keep => {}
+            .Keep | .Show(.Thread { .. } | .Link { .. }) => {}
         }
     }
     let wished = std.mem.take(mut p.crew.outs)

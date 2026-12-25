@@ -38,18 +38,7 @@ fn Window.heed_bridge(mut w: Window) {
                 w.act(command.clone(), secret)
                 w.bridge_asked.push((w.count, n))
             }
-            .Show(place) => {
-                match place {
-                    .Board(id) => w.heads(.Some(.Board(id)))
-                    .Card(id) => w.heads(.Some(.Card(id)))
-                    .Chat(id) => w.heads(.Some(.Card(id)), .Some(.Agent(id)))
-                    .Inbox { board, .. } => w.heads(.Some(.Board(board)), .Some(.Tab(.Inbox)))
-                    .Mission { board, mission } => w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, mission)))
-                    .App { card, .. } => w.show_app(card)
-                    // An agent named the page, so nothing but a web address counts, not even a place in Clawban.
-                    .Page { url } | .Pull { url } => w.open_web(url)
-                }
-            }
+            .Show(place) => w.goes_to(place)
             .Keep => {
                 w.left.value.bridge.value.group_by_board = w.bridge.by_board
                 w.rests += 1

@@ -63,12 +63,7 @@ fn Window.heed_inbox(mut w: Window) {
                 w.act(command.clone(), secret)
                 w.inbox.asked.push((w.count, n))
             }
-            .Show(.Card(id)) => w.heads(.Some(.Card(id)))
-            .Show(.Chat(id)) => w.heads(.Some(.Card(id)), .Some(.Agent(id)))
-            .Show(.App { card, .. }) => w.show_app(card)
-            // An agent named the page, so nothing but a web address counts, not even a place in Clawban.
-            .Show(.Page { url }) => w.open_web(url)
-            .Show(.Link { url }) => { let _ = w.follow(url) }
+            .Show(place) => w.goes_to(place)
             .Say { text } => w.chats.asks.push(.Say { text: text.clone() })
             .Copy { text } => w.chats.asks.push(.Copy { text: text.clone() })
             .Box { slot, order } => w.chats.asks.push(.Box { win: .Main, slot, order: order.clone() })
