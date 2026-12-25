@@ -141,6 +141,6 @@ pub fn sweep(root: files.Folder) needs { std.sys.Fs } {
     let paths: Vec<str> = [root.path.clone()]
     if (try std.sys.Fs.list("${root.path}/$MEMORY_SUBDIR")) is .Ok(boards) { for one in boards { paths.push("${root.path}/$MEMORY_SUBDIR/${one.name}") } }
     for path in paths {
-        let _ = try { let at: files.Folder = files.Folder.open(path)?; at.clear_store_leftovers()?; at.clear_leftovers()? } catch { files.Failed { .. } => () }
+        let _: bool = try { let at: files.Folder = files.Folder.open(path)?; at.clear_store_leftovers()?; at.clear_leftovers()?; true } catch { files.Failed { .. } => false }
     }
 }

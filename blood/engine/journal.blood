@@ -72,8 +72,8 @@ struct Diary {
 /// At the start: what an engine before this one wrote, but for rows of a change that was never saved. A quiet engine only reads.
 fn Owner.reads_journal(mut o: Owner) needs { Saves } {
     let (found, seen): (Vec<store.JournalFiles>, Option<Vec<u8>>) = ([], .None)
-    let folder: files.Folder = Keeper.folder(o.home, .Journal) catch { _ => { o.diary.unread = [b.value.id for b in o.boards.value.boards]; return } }
-    seen = Keeper.read(folder, store.SEEN_FILE, store.JOURNAL_READ) catch { _ => .None }
+    let folder: files.Folder = Keeper.folder(o.home, .Journal) catch { data.Refused { .. } => { o.diary.unread = [b.value.id for b in o.boards.value.boards]; return } }
+    seen = Keeper.read(folder, store.SEEN_FILE, store.JOURNAL_READ) catch { files.Failed { .. } => .None }
     for b in o.boards.value.boards {
         let name: str = store.journal_file(b.value.id)
         let read: Result<store.JournalFiles, files.Failed> = try { store.JournalFiles { board: b.value.id, older: Keeper.read(folder, "$name.1", store.JOURNAL_READ)?, newer: Keeper.read(folder, name, store.JOURNAL_READ)? } }
@@ -109,7 +109,7 @@ fn Owner.writes_rows(mut o: Owner, mut next: data.Workspace, at: base.Moment) ->
     if rows.is_empty() { return rows }
     for row in rows {
         if o.diary.torn.contains(row.board) { continue }
-        let wrote: bool = try { Keeper.append(Keeper.folder(o.home, .Journal)?, store.journal_file(row.board), store.journal_line(row), store.JOURNAL_BYTES)?; true } catch { _ => false }
+        let wrote: bool = (try Keeper.folder(o.home, .Journal)) is .Ok(folder) && (try Keeper.append(folder, store.journal_file(row.board), store.journal_line(row), store.JOURNAL_BYTES)).is_ok()
         if !wrote { o.diary.torn.push(row.board) }
     }
     o.mends()
