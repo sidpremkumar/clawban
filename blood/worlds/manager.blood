@@ -277,7 +277,8 @@ priv fn Manager.probe_current(mut m: Manager, idx: u64) -> bool needs { outside.
     }
     let changed = false
     if (try outside.Worlds.step(probe)) is .Ok(.Probed(res)) {
-        if !res.pid_alive {
+        // A step that may end by itself did so since it was read: the next look at its output tells how.
+        if !res.pid_alive && !ends_well(step) {
             m.fail_entry(idx, "Step '$name' exited before it was ready.")
             m.sync_pgids()
             return true
