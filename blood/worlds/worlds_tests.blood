@@ -58,6 +58,30 @@ test "dependency-ordered boot advances Cold -> Prepared -> Ready -> Live -> Susp
     assert Shared.with_mutex(ps) { mut s => s.started == [(1, 41_100, 42_100)] && s.schedules.len() == 1 && s.stopped == [1] }
 }
 
+test "a run says which commit its folder had, and no two runs have the same number" {
+    let ws = Shared.new_mutex<outside.WorldsState>(outside.WorldsState {})
+    defer Shared.release_mutex<outside.WorldsState>(move ws)
+    let ps = Shared.new_mutex<FakeProxyState>(FakeProxyState {})
+    defer Shared.release_mutex<FakeProxyState>(move ps)
+    let os = Shared.new_mutex<FakeOtelState>(FakeOtelState {})
+    defer Shared.release_mutex<FakeOtelState>(move os)
+    provide { std.sys.Host, Native, outside.FakeWorlds(ws), FakeProxy(ps), FakeOtel(os) } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "worlds")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        std.sys.Fs.make_dir_all(dir.join(".git")?)?
+        let at = dir.path()
+        let m = Manager.new()
+        m.approve_repo("/work/demo", demo_steps())
+        let runs: Vec<data.WorldSummary> = []
+        for sha in ["1111111111111111111111111111111111111111", "2222222222222222222222222222222222222222", ""] {
+            std.sys.write_text(dir.join(".git/HEAD")?, sha)?
+            runs.push(m.request_boot(data.WorldId.new("w-same"), "/work/demo", at, "/tmp", demo_steps(), "fix"))
+        }
+        assert runs[0].commit.starts_with("1111") && runs[1].commit.starts_with("2222") && runs[2].commit == ""
+        assert runs[0].generation > 0 && runs[1].generation > runs[0].generation && runs[2].generation > runs[1].generation
+    }
+}
+
 test "unapproved repo refuses to boot and presents exact commands and cwd; modified commands require re-approval" {
     let ws = Shared.new_mutex<outside.WorldsState>(outside.WorldsState {})
     defer Shared.release_mutex<outside.WorldsState>(move ws)

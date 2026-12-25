@@ -38,6 +38,9 @@ test "a stage rejects non-http URLs and closes cleanly without a window" {
         Stages.set_pin_mode(STAGE_HOST, 1, 0)
         Stages.set_zoom(STAGE_HOST, 1, 0.5)
         assert Stages.get_zoom(STAGE_HOST, 1) == 1.0
+        // Without a stage there is nobody to hand Esc back.
+        Stages.catch_escape(STAGE_HOST, 1, 1)
+        Stages.catch_escape(STAGE_HOST, 1, 0)
         Stages.option(STAGE_HOST, 1, 1)
         Stages.close(STAGE_HOST, 1)
         Stages.close_all()

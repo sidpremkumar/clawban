@@ -158,7 +158,7 @@ impl Surface for HttpSurface {
             .HttpSend { method, path, body, duplicate, .. } => {
                 // Duplicate webhook / write replay is strictly gated to Owned worlds (D5).
                 if duplicate > 0 && !(s.tier is .Owned) {
-                    let refusal = TrustRefusal { tier: s.tier, method: method.clone(), url: path.clone(), reason: "Blocked on ${s.tier.label()} tier (D5): Duplicate webhook delivery is gated to Owned worlds only." }
+                    let refusal = TrustRefusal { tier: s.tier, method: method.clone(), url: path.clone(), reason: "Clawban didn't start this site, so it won't send this request twice." }
                     s.last_refusal = .Some(refusal.clone())
                     s.events.push(.TrustRefused(refusal))
                     return

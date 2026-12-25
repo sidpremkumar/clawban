@@ -100,7 +100,7 @@ test "live web app with Graph/Learn/MCP/Capsule/HTTP populated shows ONLY 44pt W
     // Live stage MUST occupy >=92% of the 900pt window height (44pt World Bar + 28pt collapsed strip = 72pt -> 828pt = 92.0%)!
     assert r.w.surfaces().len == 1 && r.w.surfaces()[0].slot_id == 42
     assert r.w.surfaces()[0].rect.h >= 828.0
-    assert r.says("feat/o1") && r.says("Alice") && r.says("Owned") && r.says("2 requests")
+    assert r.says("feat/o1") && r.says("Test data, nothing real") && r.says("2 requests")
 
     // ZERO plumbing or stacked diagnostic banners in normal chrome!
     assert !r.says("BloodDB") && !r.says("parity:") && !r.says("FD_CLOEXEC") && !r.says("0 leaked FDs")
@@ -162,7 +162,7 @@ test "single 384pt docked Inspector opens every tab cleanly, narrow viewport tak
 
     // 2. Graph tab: clean Repository Map without parity/byte plumbing.
     r.on(.SetInspector { tab: .Graph })
-    assert r.says("Repository Map") && r.says("12 facts") && !r.says("parity:") && !r.says("BloodDB")
+    assert r.says("What Clawban knows") && r.says("12 facts") && !r.says("parity:") && !r.says("BloodDB")
 
     // 3. Connections tab: single deduplicated Check Drift per server, plain-English drift, separate tool approval sheet.
     r.on(.SetInspector { tab: .Connections })
@@ -191,7 +191,7 @@ test "single 384pt docked Inspector opens every tab cleanly, narrow viewport tak
     r.on(.SetInspector { tab: .Diagnostics })
     assert r.says("BloodDB v0.4.1") && r.says("parity:deadbeef01234567") && r.says("FD_CLOEXEC")
     assert r.says("4-Archetype Synthetic Gauntlet") && r.says("worker-demo")
-    assert r.says("Allow agents to read scrubbed Workshop evidence") && r.says("workshop_agent_read: Off (Default, User-Only)")
+    assert r.says("Let agents read what the checks saw") && r.says("workshop_agent_read: Off (Default, User-Only)")
     r.on(.ToggleAgentRead { repo: "/work/demo" })
     assert r.a.s.agent_read_repos == ["/work/demo"] && r.a.s.outs.any({ o => o is .SetAgentRead { repo: "/work/demo", enabled: true } })
 
@@ -245,7 +245,7 @@ test "collapsed 28pt activity strip shows active rule pill + Reset, expands on �
     r.a.s.outs.clear()
     r.on(.SelectFlow { id: 1 })
     r.on(.DuplicateSelected)
-    assert r.a.s.outs.is_empty() && r.says("D5 Refused") && r.says("Blocked on Foreign tier (D5)")
+    assert r.a.s.outs.is_empty() && r.says("Not allowed here") && r.says("it won't send")
 
     r.a.s.outs.clear()
     r.on(.CycleClock)
@@ -267,13 +267,13 @@ test "HTTP Surface renders clean main canvas with duplicate-order diff and keeps
 
     // Foreign tier refuses Duplicate Webhook.
     r.on(.HttpSend { duplicate: 1 })
-    assert r.says("Blocked on Foreign tier (D5)") && r.a.s.outs.is_empty()
+    assert r.says("Sending it twice works only in an app that Clawban started.") && r.a.s.outs.is_empty()
 
     let tp = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
     r.a.s.apply_page(data.WorkshopPage {
         health: .Running { pid: 1912, restarts: 0 }
         worlds: [data.WorldSummary {
-            id: data.WorldId.new("w-api-1"), repo: "/work/api-demo", worktree: "/work/api-demo", branch: "base", state: .Live
+            id: data.WorldId.new("w-api-1"), repo: "/work/api-demo", worktree: "/work/api-demo", branch: "base", state: .Live, commit: COMMIT, generation: 1
             url: "http://127.0.0.1:44200", front_door_port: 44200, auth_token: "tok12", otel_port: 44201
             otel_spans: [data.TraceSpan { trace_id: "4bf92f3577b34da6a3ce929d0e0e4736", span_id: "s1", name: "POST /webhooks/invoice", duration_ms: 2.3, normalized_sql: "INSERT INTO invoices VALUES (?, ?, ?)", file_line: "api-demo/server.py:56" }]
         }]
@@ -308,7 +308,7 @@ test "unapproved repo approval sheet, contextual boot progress + Cancel, crash r
         }]
     })
     r.step()
-    assert r.says("Approve Boot Commands") && r.says("/usr/bin/python3 server.py")
+    assert r.says("Start this app?") && r.says("/usr/bin/python3 server.py")
     r.a.s.outs.clear()
     r.on(.ApproveBoot)
     assert r.a.s.pending_approval.is_none() && r.a.s.outs.len() == 1 && r.a.s.outs[0] is .ApproveAndBoot { .. }
@@ -330,9 +330,9 @@ test "unapproved repo approval sheet, contextual boot progress + Cancel, crash r
         worlds: [data.WorldSummary { id: id.clone(), repo: "/work/demo", worktree: "/tmp/w1", state: .Invalid }]
     })
     r.step()
-    assert r.says("clawban-workshop recovered") && r.says("Re-boot World")
+    assert r.says("The program that runs your apps is back") && r.says("Start the app again")
     r.on(.DismissCrashBanner)
-    assert !r.says("clawban-workshop recovered")
+    assert !r.says("The program that runs your apps is back")
 
     // Exact 127.0.0.1:port isolation (4123 never matches 41230).
     let tok = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -349,7 +349,7 @@ test "unapproved repo approval sheet, contextual boot progress + Cancel, crash r
     // Split mode pairs Alice + Bob; Multiverse compares 3 worlds with unique run_id and clean CloseStage.
     r.a.s.web.url = "http://127.0.0.1:4123/login?user=alice"; r.a.s.web.status = .Ready
     r.on(.ToggleSplit)
-    assert r.a.s.layout == .SplitSessions && r.a.s.split && r.a.s.url_field_b.value == "http://127.0.0.1:4123/login?user=bob"
+    assert r.a.s.layout == .SplitSessions && r.a.s.split && r.a.s.url_field_b.value == "http://127.0.0.1:4123/login?user=alice"
     let _ = r.a.s.tick(10_000)
     r.on(.OpenMultiverse { worlds: [("w-a", "base", "http://127.0.0.1:43001", "t1"), ("w-b", "fix", "http://127.0.0.1:43002", "t2"), ("w-c", "miss", "http://127.0.0.1:43003", "t3")] })
     assert r.a.s.layout == .CompareWorlds && !r.a.s.split && r.w.surfaces().len == 3 && r.a.s.multiverse.run_id != "r1"
@@ -375,7 +375,7 @@ test "Workshop keyboard map focuses panes (⌘1/2/3), toggles Split/Compare/Time
     // Jump empty query inside Workshop with live Web target shows top 5 contextual actions.
     let items = match_jump_items("", JumpContext { on_workshop: true, has_target: true, is_web_surface: true, is_owned: true, supports_chaos: true, has_capsule: true })
     assert items.len() == 5
-    assert items[0].title == "Delay this response" && items[1].title == "Compare with base" && items[2].title == "View previous proof"
+    assert items[0].title == "Delay this response" && items[1].title == "Compare versions" && items[2].title == "View previous proof"
     assert items[3].title == "Find Agent" && items[4].title == "Open repository…"
 }
 
@@ -400,7 +400,7 @@ test "O3 Connected Look waterfall auto-opens on Option hover, pins with Keep Ope
     assert r.says("SQL") && r.says("orders")
     assert r.says("INSERT INTO orders VALUES (?)")
     assert r.says("orders.py:88")
-    assert r.says("Pin -> Capsule") && !r.says("UNRELATED_TRACE_SHOULD_NOT_SHOW")
+    assert r.says("Save as a check") && !r.says("UNRELATED_TRACE_SHOULD_NOT_SHOW")
 
     // 2. Releasing Option without Keep Open dismisses Inspector.Trace back to full canvas!
     r.a.s.apply_web_event(.XrayCleared { suppressed: false })
@@ -430,7 +430,7 @@ test "O3 single-use Pin Mode and real Pin -> Capsule composer use active World b
         health: .Running { pid: 3100, restarts: 0 }
         worlds: [data.WorldSummary {
             id: data.WorldId.new("w-real-1"), repo: "/work/billing", worktree: "/work/billing", branch: "feat/invoice-guard"
-            state: .Live, url: "http://127.0.0.1:45500/invoices", front_door_port: 45500, auth_token: "tok"
+            state: .Live, commit: COMMIT, generation: 1, url: "http://127.0.0.1:45500/invoices", front_door_port: 45500, auth_token: "tok"
         }]
         learn: data.LearnState {
             repo: "/work/billing"
@@ -456,7 +456,7 @@ test "O3 single-use Pin Mode and real Pin -> Capsule composer use active World b
     r.on(.TogglePinMode)
     assert r.a.s.pin_mode && r.a.s.outs == [.SetPinMode { on: true }]
     r.a.s.outs.clear()
-    r.a.s.record_pin(data.PinnedPinInfo { id: "p-1", tag: "button", primary_anchor: "testId=pay-invoice-btn", tier: "Owned", pin_mode: true })
+    r.a.s.record_pin(data.PinnedPinInfo { id: "p-1", tag: "button", primary_anchor: "testId=pay-invoice-btn", tier: "Owned", pin_mode: true, commit: COMMIT, generation: 1 })
     assert !r.a.s.pin_mode && r.a.s.outs == [.SetPinMode { on: false }]
 
     // 3. Create check… composer populates real branch, learned persona, route, and user-chosen assertion (zero alice / stale_refetch_synced!).
@@ -467,7 +467,7 @@ test "O3 single-use Pin Mode and real Pin -> Capsule composer use active World b
     r.a.s.outs.clear()
     r.on(.FreezeCapsule)
     assert r.a.s.outs.len() == 1
-    assert r.a.s.outs[0] is .FreezeCapsule { repo: "/work/billing", commit: "feat/invoice-guard", persona: "reviewer", start_route: "/invoices", anchor: "json:testId=pay-invoice-btn", assertion_name: "json_field_check", expected: "paid", .. }
+    assert r.a.s.outs[0] is .FreezeCapsule { repo: "/work/billing", commit: "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c", persona: "reviewer", start_route: "/invoices", anchor: "json:testId=pay-invoice-btn", assertion_name: "json_field_check", expected: "paid", .. }
 }
 
 test "O3 Compare refuses 1-World cloning, adds 0 automatic delays, defaults Sync input Off, uses real canvas width, and hides demo/jargon controls" {
@@ -477,7 +477,7 @@ test "O3 Compare refuses 1-World cloning, adds 0 automatic delays, defaults Sync
 
     // 1. ToggleMultiverse with only 1 live World MUST refuse fake base/fix cloning!
     r.on(.ToggleMultiverse)
-    assert !r.a.s.multiverse.active && r.says("Compare needs at least 2 distinct live branch worlds")
+    assert !r.a.s.multiverse.active && r.says("Compare needs two running versions")
     // OpenMultiverse with duplicate URLs MUST also refuse!
     r.on(.OpenMultiverse { worlds: [("w-a", "base", "http://127.0.0.1:46001", ""), ("w-b", "fix", "http://127.0.0.1:46001", "")] })
     assert !r.a.s.multiverse.active
@@ -492,7 +492,7 @@ test "O3 Compare refuses 1-World cloning, adds 0 automatic delays, defaults Sync
     ] })
     assert r.a.s.multiverse.active && !r.a.s.multiverse.synced_hands && r.a.s.multiverse.shared_schedule.is_empty()
     assert !r.a.s.outs.any({ o => o is .SendStageInput { .. } })
-    assert r.says("Sync input: Off") && !r.says("Click Place Order") && !r.says("pageZoom") && !r.says("MASTER DRIVER")
+    assert r.says("Sync input: Off") && !r.says("Place Order") && !r.says("pageZoom") && !r.says("MASTER DRIVER")
 
     // Actual measured canvas width drives pageZoom (shrinking to 820pt focuses 2 panes and rescales zoom!).
     let wide_zoom = r.a.s.multiverse.worlds[0].page_zoom
@@ -518,11 +518,13 @@ test "O3 Compare refuses 1-World cloning, adds 0 automatic delays, defaults Sync
     assert r.a.s.multiverse.worlds.len() == 2 && !r.a.s.multiverse.is_paused()
 }
 
+/// What the worktree of a made-up World had when it started.
+priv const COMMIT: str = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c"
 priv const TOK: str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 /// A live World behind its own front door on `port`.
 priv fn live(id: str, repo: str, branch: str, port: u16) -> data.WorldSummary {
-    data.WorldSummary { id: data.WorldId.new(id), repo: repo.clone(), worktree: repo.clone(), branch: branch.clone(), state: .Live, url: "http://127.0.0.1:$port", front_door_port: port, auth_token: TOK }
+    data.WorldSummary { id: data.WorldId.new(id), repo: repo.clone(), worktree: repo.clone(), branch: branch.clone(), state: .Live, commit: COMMIT, generation: 1, url: "http://127.0.0.1:$port", front_door_port: port, auth_token: TOK }
 }
 priv fn page_of(move worlds: Vec<data.WorldSummary>) -> data.WorkshopPage { data.WorkshopPage { health: .Running { pid: 1200, restarts: 0 }, worlds } }
 priv fn ran(op_id: str, capsule_id: str, verdict: Option<data.CapsuleVerdict> = .None) -> data.WorkshopOpRecord {
@@ -661,7 +663,7 @@ test "a focused proof keeps its own Capsule while newer ones arrive, and never i
     r.step()
     assert r.a.s.capsule.commit == "" && r.a.s.capsule.head_ref == ""
     assert r.says("Not run yet") && !r.says("Frozen")
-    let newest = page_of([])
+    let newest = page_of([live("w-a", "/work/a", "fix", 42100)])
     newest.capsule = data.CapsuleState { id: "cap-9", repo: "/work/a", commit: "main", verdict: "Failed", reason: "other check" }
     r.a.s.apply_page(newest)
     r.step()
@@ -680,11 +682,12 @@ test "a focused proof keeps its own Capsule while newer ones arrive, and never i
     r.a.s.outs.clear()
     r.on(.RunCapsule {})
     assert r.a.s.focused_capsule_id == "" && r.a.s.capsule.id == "cap-9"
-    assert r.a.s.outs[0] is .RunCapsule { base_ref: "main", .. }
+    assert r.a.s.outs.any({ o => o is .RunCapsule { base_ref: "main", head_ref: "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c", .. } })
 }
 
 test "pinning a JSON field shows the new Capsule, not the proof that was focused" {
     let r = rig()
+    r.a.s.apply_page(page_of([live("w-a", "/work/a", "main", 42100)]))
     r.a.s.focus_proof("cap-7", "AC-1", "S1", "Checkout", "/work/a")
     r.on(.PinJsonField { path: "id" })
     assert r.a.s.focused_capsule_id == ""
@@ -699,7 +702,7 @@ test "Compare pairs only Worlds of the current repository" {
     let mine = live("w-mine", "/work/a", "fix", 42100)
     r.a.s.apply_page(page_of([live("w-else", "/work/b", "main", 42200), mine.clone()]))
     r.on(.ToggleMultiverse)
-    assert !r.a.s.multiverse.active && r.says("Compare needs at least 2 distinct live branch worlds in a.") && r.says("'fix'")
+    assert !r.a.s.multiverse.active && r.says("Compare needs two running versions of a.") && r.says("'fix'")
     r.a.s.apply_page(page_of([live("w-else", "/work/b", "main", 42200), live("w-base", "/work/a", "main", 42300), mine]))
     r.on(.ToggleMultiverse)
     assert r.a.s.multiverse.active && r.a.s.multiverse.worlds.len() == 2
@@ -718,9 +721,51 @@ test "every frozen Capsule gets an id nobody holds" {
     r.a.s.http.path = "/webhooks/pay"
     r.on(.PinJsonField { path: "id" })
     // An older page must not wind the counter back.
-    r.a.s.apply_page(page_of([]))
+    r.a.s.apply_page(page_of([live("w-a", "/work/a", "main", 42100)]))
     r.on(.FreezeCapsule)
     let ids: Vec<str> = []
     for o in r.a.s.outs { if o is .FreezeCapsule { id, .. } { ids.push(id.clone()) } }
     assert ids == ["cap-7", "cap-8", "cap-http-9", "cap-10"]
+}
+
+test "a check is saved and run only on the exact commit of the run on show, and says so when nobody knows it" {
+    let r = rig()
+    // Nothing runs at all.
+    r.on(.FreezeCapsule)
+    r.on(.PinJsonField { path: "id" })
+    assert r.a.s.outs.is_empty() && r.says("Check unavailable")
+    // It runs, but nobody knows which commit it was started from: not its branch, not HEAD, not `main`.
+    let blind = live("w-a", "/work/a", "fix", 42100)
+    blind.commit = ""
+    r.a.s.apply_page(page_of([blind]))
+    r.a.s.outs.clear()
+    r.on(.FreezeCapsule)
+    r.on(.RunCapsule {})
+    assert r.a.s.outs.is_empty() && r.says("Check unavailable")
+
+    r.a.s.apply_page(page_of([live("w-a", "/work/a", "fix", 42100)]))
+    r.a.s.outs.clear()
+    r.on(.FreezeCapsule)
+    assert r.a.s.outs.len() == 1 && r.a.s.outs[0] is .FreezeCapsule { commit, .. } && commit == COMMIT
+    // Three times red and three times green on one and the same commit would prove nothing.
+    r.a.s.capsule.commit = COMMIT.clone()
+    r.a.s.outs.clear()
+    r.on(.RunCapsule {})
+    assert r.a.s.outs.is_empty() && r.says("Check unavailable: it was saved on the version that runs now.")
+}
+
+test "what was picked in one run of an app is gone with the next run" {
+    let r = rig()
+    let app = live("w-a", "/work/a", "fix", 42100)
+    r.a.s.apply_page(page_of([app.clone()]))
+    r.a.s.record_pin(data.PinnedPinInfo { id: "p-1", tag: "button", primary_anchor: "testId=save", commit: COMMIT, generation: 1 })
+    assert r.a.s.latest_pin() is .Some(pin) && pin.primary_anchor == "testId=save"
+    r.a.s.apply_page(page_of([app.clone()]))
+    assert r.a.s.latest_pin().is_some()
+    // Started again from the same commit: another run.
+    app.generation = 2
+    r.a.s.apply_page(page_of([app]))
+    r.a.s.outs.clear()
+    r.on(.DispatchPinToCaptain)
+    assert r.a.s.latest_pin().is_none() && r.a.s.outs.is_empty() && r.says("from an earlier run of the app")
 }

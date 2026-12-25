@@ -1048,7 +1048,7 @@ fi
 # 13b. Non-Owned duplicate webhook MUST be refused by D5 before booting Owned API world.
 say_app '{"Workshop":{"0":{"Http":{"0":{"Send":{"world_id":{"id":"w-nonowned"},"method":"POST","path":"/webhooks/invoice","body":"{\"event_id\":\"evt_x\"}","duplicate":1}}}}}}' >/dev/null
 s12_refused() {
-    say_app '{"Read":{"0":"Workshop"}}' | python3 -c 'import json,sys; h=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"].get("http",{}); sys.exit(0 if "Blocked on Foreign tier" in h.get("refusal","") and h.get("webviews_spawned",1)==0 else 1)'
+    say_app '{"Read":{"0":"Workshop"}}' | python3 -c 'import json,sys; h=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"].get("http",{}); sys.exit(0 if "start this site" in h.get("refusal","") and h.get("webviews_spawned",1)==0 else 1)'
 }
 if until_so s12_refused; then ok "AC-12 non-Owned duplicate webhook refused by D5 (0 WebViews)"; else no "AC-12 non-Owned duplicate webhook was not refused"; fi
 

@@ -46,8 +46,9 @@ fn Window.tried(w: Window) -> Option<Tried> {
     .Some(Tried { card, head, is_pull: true, why })
 }
 
-/// The task with this pull request, on the board that is open or on one that was.
+/// The task with this pull request, as the list of all says, or a board that is open or was.
 priv fn Window.card_with(w: Window, key: str) -> Option<base.Id<base.of.Card>> {
+    if w.pulls.list.card_of(key) is .Some(card) { return .Some(card) }
     if w.page is .Some(it) { for row in it.0.cards { if row.pulls.any({ p => data.pull_key(p.url) == key }) { return .Some(row.id) } } }
     for board in w.workshop.cached_boards { for row in board.cards { if row.pulls.any({ p => data.pull_key(p.url) == key }) { return .Some(row.id) } } }
     .None
@@ -114,8 +115,11 @@ priv fn Mac.stands(mut a: Mac, it: Tried, host: Option<u64>, now_ms: u64) needs 
         if is_there { return }
         if a.window.workshop.screen.multiverse.active || a.window.workshop.screen.split { a.teardown_workshop_stages(opened) }
         a.window.workshop.screen.mounts(w)
-    } else if opened.is_some() || a.window.workshop.screen.multiverse.active {
-        a.teardown_workshop_stages(opened)
+    } else {
+        if opened.is_some() || a.window.workshop.screen.multiverse.active { a.teardown_workshop_stages(opened) }
+        // Workshop may have picked another app just before this page came: nothing loads where nobody sees it.
+        a.window.workshop.screen.unopens()
+        a.window.workshop.screen.auto_opened_url = ""
     }
 }
 
@@ -203,7 +207,13 @@ fn draw_try_bar(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     }
 }
 
+/// In the bar of a pull request that has nothing to run from: most of those in Reviews, so it takes no room on the page.
+fn draw_no_try(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    let .Unavailable { why } = w.tryit.trial.state else { return }
+    if w.tryit.on && !w.tryit.trial.can_start { kit.icon_button(mut v, "no_try", "Try it. Check unavailable: $why", "play.rectangle", kit.ButtonLook { disabled: true, tip: "Check unavailable. $why" }, t, .TryIt { act: .Leave }) }
+}
+
 fn draw_pull_try(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
-    if !w.tryit.on { return }
+    if !w.tryit.on || !w.tryit.trial.can_start { return }
     v.col("try", ui.Box { w: .Fill, pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_SM) }) { mut v => screens.work.draw_trial(mut v, "trial", w.tryit.trial, t, { act => Msg.TryIt { act } }, PULL_STAGE) }
 }

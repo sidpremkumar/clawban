@@ -616,13 +616,13 @@ pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, mut 
             let target: Option<data.WorldSummary> = manager.summaries().find({ w => w.id == world_id })
             let .Some(w) = target else {
                 g.http_state.active = true; g.http_state.webviews_spawned = 0
-                if duplicate > 0 { g.http_state.refusal = "Blocked on Foreign tier (D5): Duplicate webhook delivery is gated to Owned worlds only." }
+                if duplicate > 0 { g.http_state.refusal = "Clawban didn't start this site, so it won't send this request twice." }
                 else { g.http_state.error = "ERR_NO_WORLD: Boot a Live Owned world first." }
                 return true
             }
             if !(w.state is .Live) || w.front_door_port == 0 || w.auth_token.is_empty() {
                 g.http_state.active = true; g.http_state.webviews_spawned = 0
-                if duplicate > 0 { g.http_state.refusal = "Blocked on Foreign tier (D5): Duplicate webhook delivery is gated to Owned worlds only." }
+                if duplicate > 0 { g.http_state.refusal = "Clawban didn't start this site, so it won't send this request twice." }
                 else { g.http_state.error = "ERR_NOT_LIVE: World is not Live behind S4 front door." }
                 return true
             }

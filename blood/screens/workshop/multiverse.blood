@@ -1,6 +1,6 @@
 /// Workshop Compare Branches UI: 2–3 distinct real branch Worlds with slim 32pt headers, plain-English outcome summary,
 /// opt-in Sync input (off by default), narrow-window 2-pane focus, and calm missing-target pause recovery.
-/// Hides internal `pageZoom` numbers, pixel offsets, `MASTER DRIVER` jargon, and demo order buttons from general UI.
+/// Hides internal `pageZoom` numbers, pixel offsets, `MASTER DRIVER` jargon, and made-up buttons from general UI.
 namespace screens.workshop
 
 priv const PANE_HEADER_H: f32 = 32.0
@@ -23,7 +23,7 @@ pub fn draw_multiverse_bar(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     let mv = s.multiverse
     let bg = v.style(ui.Style { bg: .Some(t.color(.Column)), pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_XS) })
     v.col("mv_panel", ui.Box { w: .Fill, gap: kit.SPACE_XS, style: bg }) { mut v =>
-        v.describe(0, "Compare Branches")
+        v.describe(0, "Compare versions")
         v.row("mv_hdr", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
             let headline = mv.plain_english_summary()
             let htone: kit.Tone = if mv.is_paused() { .RedText } else if mv.diffs.any({ d => d.diverged }) { .AmberText } else { .Text }
@@ -83,7 +83,7 @@ pub fn draw_multiverse_stages(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
                 let hdr = v.style(ui.Style { bg: .Some(hdr_bg), pad: ui.Insets.xy(kit.SPACE_MD, 0.0) })
                 v.row("mv_phdr_$i", ui.Box { w: .Fill, h: kit.pt(PANE_HEADER_H), align: .Center, gap: kit.SPACE_SM, style: hdr }) { mut v =>
                     if is_driver {
-                        v.text("mv_drv_$i", "●", t.strong(mut v, .Micro, .Cyan))
+                        v.text("mv_drv_$i", "You're driving", t.strong(mut v, .Micro, .Cyan))
                     } else {
                         kit.button(mut v, "mv_mk_master_$i", "Drive", kit.ButtonLook { kind: .Bare, tip: "Make ${w.branch} the driving branch" }, t, .SetMasterDriver { index: i })
                     }
