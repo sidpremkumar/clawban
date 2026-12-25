@@ -18,6 +18,15 @@ static int moving(NSView *view) {
     return n;
 }
 
+static NSView *slot_view(NSView *in, uint32_t want) {
+    for (NSView *v in in.subviews) {
+        if ([v respondsToSelector:NSSelectorFromString(@"slot")] && [[v valueForKey:@"slot"] unsignedIntValue] == want) return v.subviews.firstObject;
+        NSView *deep = slot_view(v, want);
+        if (deep) return deep;
+    }
+    return nil;
+}
+
 int main(void) {
     int failed = 0;
     @autoreleasepool {
@@ -44,7 +53,7 @@ int main(void) {
             if (first != 1) shell_slots_place(i + 1, &at, 1);
             shell_composer_open(i + 1, 1), shell_composer_name(i + 1, 1, (const uint8_t *)"Box", 3, (const uint8_t *)"Hint", 4);
             at.shown = 1, shell_slots_place(i + 1, &at, 1);
-            NSView *slot = g_win.contentView.subviews.lastObject, *box = (dialog ? slot.subviews.firstObject : slot).subviews.firstObject;
+            NSView *box = slot_view(g_win.contentView, 1);
             NSBitmapImageRep *drawn = box && NSWidth(box.bounds) > 0 ? [box bitmapImageRepForCachingDisplayInRect:box.bounds] : nil;
             [box cacheDisplayInRect:box.bounds toBitmapImageRep:drawn];
             int ink = 0;
@@ -67,6 +76,27 @@ int main(void) {
         bool ok = first == 1 && hidden == 0 && seen == 1;
         failed += !ok;
         printf("%s what moves rests until the window is seen%s\n", ok ? "ok  " : "FAIL", ok ? "" : [NSString stringWithFormat:@": %d, %d, %d", first, hidden, seen].UTF8String);
+        // A chat's drop zone stays a drop zone before open, after hiding and when shown again, and never turns into a spinner.
+        g_win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 300) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+        g_win.releasedWhenClosed = NO;
+        shell_watch(8);
+        SlotAt chat[] = {
+            { .slot = 1, .shown = 1, .light = 1, .x = 20, .y = 260, .w = 360, .h = 20 },
+            { .slot = 1 | DROP_SLOTS, .shown = 1, .light = 1, .x = 0, .y = 0, .w = 400, .h = 250 },
+        };
+        shell_slots_place(8, chat, 2);
+        int before = moving(g_win.contentView);
+        shell_composer_open(8, 1);
+        shell_slots_place(8, chat, 2);
+        shell_slots_place(8, chat, 0);
+        shell_slots_place(8, chat, 2);
+        NSView *zone = slot_view(g_win.contentView, 1u | DROP_SLOTS);
+        int after = moving(g_win.contentView);
+        NSView *bad = [NSView new];
+        shell_slot_put(8, MOVING_SLOTS + 1, bad);
+        bool drop_ok = before == 0 && after == 0 && zone && ![zone isKindOfClass:ShellMoving.class] && !bad.superview;
+        failed += !drop_ok;
+        printf("%s a chat's drop zone never collides with moving slots%s\n", drop_ok ? "ok  " : "FAIL", drop_ok ? "" : [NSString stringWithFormat:@": before=%d after=%d zone=%@ bad=%@", before, after, zone, bad.superview].UTF8String);
     }
     return failed > 0;
 }

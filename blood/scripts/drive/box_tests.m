@@ -27,7 +27,7 @@ static int g_failed;
 // What Blood and slots.m do for these two files.
 void *blood_mac_nswindow(uint64_t host) { (void)host; return (__bridge void *)g_win; }
 uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b) { (void)host, (void)kind, (void)mods, (void)a, (void)b; return 0; }
-void shell_slot_put(uint64_t host, uint32_t slot, NSView *view) { (void)host, (void)slot; if (slot >> 31) g_zone = g_zone ?: view; else if (view) [g_win.contentView addSubview:view]; }
+void shell_slot_put(uint64_t host, uint32_t slot, NSView *view) { (void)host, (void)slot; if (slot & DROP_SLOTS) g_zone = g_zone ?: view; else if (view) [g_win.contentView addSubview:view]; }
 
 void shell_slots_raise(NSWindow *window) { (void)window; }
 bool shell_slot_covered(NSView *view) { (void)view; return g_covered; }

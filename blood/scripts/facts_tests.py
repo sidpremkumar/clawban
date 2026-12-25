@@ -592,6 +592,16 @@ class Sheets(unittest.TestCase):
             with self.subTest(text=text[-60:]):
                 self.assertEqual(facts.runs_as_press(text), found)
 
+    def test_reserved_slot_ranges_match_and_stay_disjoint(self):
+        good = {
+            "kit/composer/view.blood": "pub const DROPS: u32 = 0x4000_0000\n",
+            "kit/moving.blood": "pub const MOVING_SLOTS: u32 = 0x8000_0000\n",
+            "shell/native/shell.h": "enum : uint32_t { DROP_SLOTS = 0x40000000, MOVING_SLOTS = 0x80000000 };\n",
+        }
+        self.assertEqual(facts.slot_ranges(good), [])
+        self.assertIn("overlaps", " ".join(facts.slot_ranges({**good, "kit/composer/view.blood": "pub const DROPS: u32 = 0x8000_0000\n", "shell/native/shell.h": "enum : uint32_t { DROP_SLOTS = 0x80000000, MOVING_SLOTS = 0x80000000 };\n"})))
+        self.assertIn("DROP_SLOTS", " ".join(facts.slot_ranges({**good, "kit/composer/view.blood": "pub const DROPS: u32 = 0x2000_0000\n"})))
+
 
 class Built(unittest.TestCase):
     def test_a_program_of_other_code_is_refused_and_a_change_that_is_not_in_it_is_none(self):

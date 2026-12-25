@@ -423,9 +423,6 @@ static NSRange range(NSString *s, uint64_t from, uint64_t to) {
     return NSMakeRange(start, walk(s, to, &at, &done) - start);
 }
 
-// The slot of a box's `DropZone` (`DROPS` in kit/composer).
-static const uint32_t ZONE = 1u << 31;
-
 void shell_composer_open(uint64_t host, uint32_t slot) {
     NSWindow *w = shell_window(host);
     if (!w || box(host, slot)) return;
@@ -465,12 +462,12 @@ void shell_composer_open(uint64_t host, uint32_t slot) {
     DropZone *zone = [DropZone new];
     zone.box = c;
     [zone registerForDraggedTypes:[@[NSPasteboardTypeFileURL] arrayByAddingObjectsFromArray:NSFilePromiseReceiver.readableDraggedTypes]];
-    shell_slot_put(host, slot | ZONE, zone);
+    shell_slot_put(host, slot | DROP_SLOTS, zone);
 }
 
 void shell_composer_close(uint64_t host, uint32_t slot) {
     if (!box(host, slot)) return;
-    shell_slot_put(host, slot, nil), shell_slot_put(host, slot | ZONE, nil);
+    shell_slot_put(host, slot, nil), shell_slot_put(host, slot | DROP_SLOTS, nil);
     [[g_boxes objectForKey:shell_window(host)] removeObjectForKey:@(slot)];
 }
 
