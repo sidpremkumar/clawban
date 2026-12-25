@@ -4,13 +4,12 @@
 > [their own section](#changed-after-the-approval-by-the-captain).
 
 Rewrite Clawban in [Blood](https://github.com/anomalyco/blood) 0.0.20, as released, with small Apple-native code beside it, until it
-can replace the Rust app. This file is the build's record. It changes only by PR, and the mission canvas shows the same steps.
+can replace the Rust app, which it since has. This file is the build's record. It changes only by PR, and the mission canvas shows the same steps.
 What is still to be built, by whom, is in [docs/features.md](docs/features.md).
 What the seven trials found is in [docs/go-no-go.md](docs/go-no-go.md); fixes to the Rust app that must be carried over are in
 [docs/carry-over.md](docs/carry-over.md).
 
-A step closes only when the captain has rerun its checks and said so. Work that doesn't depend on it goes on meanwhile. Rust stays the
-shipped app until the end.
+A step closes only when the captain has rerun its checks and said so. Work that doesn't depend on it goes on meanwhile.
 
 - [What to know first](#what-to-know-first)
 - [Size: a budget](#size-a-budget)
@@ -113,8 +112,8 @@ engine's side of the settings, `engine/settings.blood` and `engine/checking.bloo
 - Tests are `*_tests.blood`, `*Tests.swift` and `blood/scripts/`. In `blood/proofs/`, a script that only starts, checks or pictures a proof
   counts as a test too: `scripts/`, `tests/`, `proof.*`, `drive.*` and `check-*`. Code that is part of a proof's app, or that the real app will
   take over, is product.
-- `blood/scripts/store/check.sh` and its Rust program use the crates in `rust/`, so step 12 removes that part with `rust/`. The same goes for
-  `blood/scripts/engine/trial/back.py`, which reads made-up boards with the older store.
+- `blood/scripts/store/check.sh` has its boards in `samples/`, as the older app's own store wrote them. What ran that store beside ours, there and in the check of the way
+  back, went with `rust/`.
 - Step 12 removes `blood/proofs/`, so `blood/scripts/facts.py lines` also prints the total without it. Beside the lines of product it prints
   their characters. Those have no limit: they show whether code got shorter or only denser.
 - A step that goes over its share goes to the captain with the reason before it continues. If they accept it, its budget and the total stay as
@@ -150,7 +149,7 @@ Each step is a group of cards with their own files. Later cards can't be known i
 needs no new approval while the goal and the limits stay the same.
 
 Steps 6 to 10 run side by side once step 5 is in, each against the fixed interfaces. As many agents run at once as have files of their
-own and the Mac can carry. Builds stop only for measurements and while a Rust check runs.
+own and the Mac can carry. Builds stop only for measurements.
 
 For every step, "done" also means its Blood tests pass plain and with Blood's sanitizers, its line count is in the
 [budget table](#size-a-budget), and the captain has rerun the proof.
@@ -418,9 +417,9 @@ cases. Coverage must not drop.
 
 ## Fixes to the Rust app meanwhile
 
-The Rust app keeps getting fixes on `main`. When a step starts, a PR brings `main` into `feat/blood-port`, and the captain merges it like
-the others. [docs/carry-over.md](docs/carry-over.md) lists each `main` commit that touches `rust/` since the last one, with the Blood
-change that carries it over or the reason it isn't needed. Step 12 can't end with an open row.
+The Rust app kept getting fixes on `main` until it was removed. When a step started, a PR brought `main` into `feat/blood-port`, and the captain merged it like
+the others. [docs/carry-over.md](docs/carry-over.md) lists each `main` commit that touched `rust/`, with the Blood
+change that carries it over or the reason it wasn't needed. Step 12 can't end with an open row.
 
 ## What needs the user
 
@@ -440,12 +439,11 @@ on; the captain checks and merges into `feat/blood-port`.
 - Blood stays 0.0.20, unpatched. `PublicWaits.c` is tied to that version, and the build fails if Blood's wait operations change.
 - No Blood crypto or TLS protects the user.
 - One plain PR a card into `feat/blood-port`: no stacks, no labels.
-- No builds while a Rust check or a measurement runs, and at least 10 GB of disk stay free.
+- No builds while a measurement runs, and at least 10 GB of disk stay free.
 - Never port 47821, the real data folder or preferences, or a bundle with the installed app's id.
 - Only made-up data in the repo.
 
-Out of scope: merging into `main`, releasing, uploading, and removing `rust/`. Removal is a later PR of its own, once the Blood app has
-been out for a while.
+Out of scope: merging into `main`, releasing and uploading. `rust/` was removed in a PR of its own; where this plan speaks of it, it is in git's history.
 
 ## Done when
 

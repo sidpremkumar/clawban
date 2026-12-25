@@ -20,21 +20,11 @@ cd "$(dirname "$0")/.."
 VERBOSE="${1:-}"
 REPO=${CLAWBAN_RELEASES_REPO:-sidpremkumar/clawban}
 
-# What Clawban.app is built from: rust/, without its docs, tests, dev app and iPhone app, and the scripts that only check or
-# release it. Sample data under tests/ or fixtures/ doesn't count, though --demo has some. Extended regexes, matched per file.
-APP='^rust/'
-NOT_APP='^rust/(docs|goldens|apps/ios|apps/workbench|xtask)/|/(tests|fixtures|examples)/|(/|_)tests\.rs$|/(testing|goldens)\.rs$|^rust/clippy\.toml$'
-# Not every .md: what the captain and the minion are told is compiled in.
-NOT_APP+='|/(README|AGENTS)\.md$'
-NOT_APP+='|^rust/scripts/(check|check-layout|gen-test-map|update-lab|lab-signing|lab-data|render-tour-video|sparkle|build-ios-xcframework)\.sh$'
-NOT_APP+='|^rust/scripts/(ed25519\.(swift|sh)$|signing-identity\.sh$|xtask\.sh$|sparkle-host/)'
-# With the word "on" in blood/pack/switch it is about the app in blood/ instead, and what that one is built from. A change of the
-# switch itself counts, and so does another Blood (blood/pack/toolchain.sh).
-if [ "$(cat blood/pack/switch 2>/dev/null || true)" = on ]; then
-  APP='^blood/'
-  NOT_APP='^blood/(docs|proofs|spikes|scripts|ios)/|/samples/|_tests\.blood$'
-  NOT_APP+='|^blood/(.*/)?(README|AGENTS|PLAN)\.md$|^blood/(.*/)?\.gitignore$|^blood/pack/(check\.(py|sh)|(publish|promote|feed)\.sh|first-release\.txt)$'
-fi
+# What Clawban.app is built from: blood/, without its docs, tests, trials, samples and iPhone app, and the scripts that only check or
+# release it. Another Blood (blood/pack/toolchain.sh) counts. Extended regexes, matched per file.
+APP='^blood/'
+NOT_APP='^blood/(docs|proofs|spikes|scripts|ios)/|/samples/|_tests\.blood$'
+NOT_APP+='|^blood/(.*/)?(README|AGENTS|PLAN)\.md$|^blood/(.*/)?\.gitignore$|^blood/pack/(check\.(py|sh)|(publish|promote|feed|certificate|notes|appcast|ed25519)\.sh|ed25519\.swift|first-release\.txt)$'
 
 say() { if [ "$VERBOSE" = "-v" ]; then printf '%s\n' "$@" >&2; fi; }
 

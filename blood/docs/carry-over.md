@@ -1,6 +1,8 @@
 # Fixes to the Rust app to carry over
 
-Each commit on `main` that touches `rust/` and isn't on `feat/blood-port`, newest first. The last column gets the Blood change that
+`rust/` is gone from `main`, so no row comes any more. To look into one: `git show COMMIT`.
+
+Each commit on `main` that touched `rust/` and wasn't on `feat/blood-port`, newest first. The last column gets the Blood change that
 carries it over, or the reason it isn't needed. Until then it says **Open**, what Blood has to do, in which step, and which Rust
 tests show it: the card that does it gives those a row in the [test map](test-map/README.md) and puts its PR here. An empty one is open
 too, and [step 12](../PLAN.md#12-qa) can't end with an open row.
