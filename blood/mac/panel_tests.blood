@@ -432,11 +432,17 @@ test "the way back from an agent's chat leads to the captain, whichever tab was 
                 let r = crewed()
                 r.presses(.Tab { tab, focus: .None })
                 if in_yard { r.a.window.panel.toggle_yard() }
+                // From a closed panel as from an open one, the chat stands over the tab.
+                if back is .Back && !in_yard { r.presses(.Close) }
                 r.presses(.Switch { card: .Some(number(9)) })
+                assert r.a.window.panel.talk() == .Some(chat_of("agent"))
                 r.presses(back.clone())
                 let left = left_of(r, 1)
                 assert left.agent_card is .None && left.tab == (if in_yard { tab } else { .Chat }) && left.shipping_yard == in_yard
                 if !in_yard { assert r.a.window.chats.thread == .Some(chat_of("captain-1")) }
+                r.presses(.Switch { card: .Some(number(9)) })
+                r.a.window.panel.open(tab)
+                assert r.a.window.panel.left.agent_card is .None && r.a.window.panel.tab() == tab
             }
         }
     }

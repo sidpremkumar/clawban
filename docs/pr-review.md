@@ -31,10 +31,9 @@ Review / Cards switch moves between the two views. Turning it off leaves the car
 
 Everything goes through the signed-in `gh` (no token of Clawban's own): GraphQL for the queue, the PR, its checks and its
 threads, REST for the files (only REST has the patches, 100 a page, five pages) and for posting line comments and
-reviews. In `rust/`: `crates/clawban-domain/src/pr/` (the data), `crates/clawban-integrations/src/github/` (the calls) and
-`apps/mac/src/screens/pr_review/`.
+reviews. In `blood/`: `data/` (the data), `github/` (the calls) and `screens/review/`.
 
-Try it without touching real data: `cd rust && cargo run -p clawban-mac -- --demo`, then the Screens menu. It shows made-up pull requests.
+To see it without touching real data: the tests in `blood/screens/review/` have made-up pull requests.
 
 ## Not yet
 

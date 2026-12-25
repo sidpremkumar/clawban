@@ -13,15 +13,14 @@ WANTED="blood 0.0.20 "
 
 have="$(blood --version 2>/dev/null)"
 case "$have" in "$WANTED"*) ;; *) echo "FAIL  version: wanted ${WANTED% }, found ${have:-no blood}"; exit 1 ;; esac
-# One Blood check at a time on this Mac, and under `nice`, so that a Rust check beside it keeps most of the machine.
+# One Blood check at a time on this Mac, and under `nice`, so that whoever works beside it keeps most of the machine.
 if [ "${1:-}" != --alone ]; then
     case "$#${1:-}" in 0|1--all|1--release|2--base) ;; *) echo "usage: check.sh [--all | --release | --base REF]"; exit 2 ;; esac
     exec scripts/facts.py alone "$PWD/scripts/check.sh" --alone "$@"
 fi
 shift
 if ! why="$(scripts/facts.py busy check)"; then echo "FAIL  busy: $why"; exit 1; fi
-beside="$(scripts/facts.py busy timed)"
-echo "ok    version: $have, macOS $(sw_vers -productVersion | cut -d. -f1)${beside:+, beside the Rust check}"
+echo "ok    version: $have, macOS $(sw_vers -productVersion | cut -d. -f1)"
 [ "${1:-}" != --release ] || unset KEPT
 [ -z "$(git status --porcelain .)" ] || changes=", and what isn't committed"
 echo "      head $(git rev-parse HEAD), tree $(git rev-parse 'HEAD^{tree}')${changes:-}"
@@ -43,24 +42,21 @@ names=() pids=()
 own() { (exec 9>&-; "$@"); }
 step() { local name="$1"; shift; own "$@" >"$logs/$name.log" 2>&1 & names+=("$name") pids+=($!); }
 some() { ! runs "$1" || step "$@"; }
-# Whether only tests with "(timed)" in their name failed, or a time limit of a hands' script, which ends with 75 then, and that beside a Rust check,
-# which may be why. LOG NAME CODE
+# Whether only tests with "(timed)" in their name failed, or a time limit of a hands' script, which ends with 75 then. A busy Mac may be why. LOG NAME CODE
 only_timed() {
-    [ -n "$beside" ] || beside="$(scripts/facts.py busy timed)"
-    if [ "$2" = hands ]; then [ -n "$beside" ] && [ "$3" = 75 ]; return; fi
+    if [ "$2" = hands ]; then [ "$3" = 75 ]; return; fi
     local all timed
     all="$(grep -c '^ *rerun: ' "$1")" timed="$(grep -c "^ *rerun: .*(timed)[^']*'" "$1")"
-    [ -n "$beside" ] && [ "$timed" -gt 0 ] && [ "$timed" = "$all" ] && grep -q " failed=$timed .*refused=0" "$1"
+    [ "$timed" -gt 0 ] && [ "$timed" = "$all" ] && grep -q " failed=$timed .*refused=0" "$1"
 }
 step deps scripts/facts.py deps
 step lines scripts/facts.py lines
-# On GitHub a change in rust/ that no row knows yet fails nobody's pull request. By hand it fails.
-step map scripts/facts.py map ${GITHUB_ACTIONS:+--notes}
+step map scripts/facts.py map
 guard() { scripts/kept_tests.py && scripts/grouped_tests.py && scripts/facts_tests.py; }
 step guard guard
 hands() { scripts/measure/usage_tests.sh && scripts/measure/beside_tests.sh && scripts/drive/play_tests.sh && scripts/takeover/window_tests.sh && scripts/update/gate_tests.sh; }
 some hands hands
-publishing() { scripts/pack/workflow_tests.rb && scripts/pack/signing_tests.rb && scripts/pack/plan_tests.sh && scripts/pack/publish_tests.sh; }
+publishing() { scripts/pack/workflow_tests.rb && scripts/pack/signing_tests.rb && scripts/pack/plan_tests.sh && scripts/pack/tools_tests.sh && scripts/pack/publish_tests.sh; }
 some publishing publishing
 some bar scripts/bar_test.sh
 some drain scripts/drain_test.sh
@@ -96,18 +92,17 @@ for i in "${!names[@]}"; do
     wait "${pids[$i]}"; code=$?
     if [ $code = 0 ]; then
         echo "ok    $name: $(last "$logs/$name.log")"
-        [ "$name" != map ] || sed -n 's/^note /        note  /p' "$logs/$name.log"
         [ "$name" != lines ] || sed '$d; s/^/        /' "$logs/$name.log"
         [ "$name${GITHUB_ACTIONS:+ there}" != "box there" ] || sed 's/^/        /' "$logs/$name.log"
     else
         if only_timed "$logs/$name.log" "$name" $code; then again+=("$name"); else failed=1; fi
-        echo "FAIL  $name${beside:+, beside the Rust check}"
+        echo "FAIL  $name"
         # What its programs say on their way stands before their results, and nothing else can tell why one ended there.
         if [ "$name" = box ]; then sed 's/^/        /' "$logs/$name.log"; else shows "$logs/$name.log"; fi
     fi
 done
 
-# What was only late beside a Rust check gets one more run with the Mac to itself, and that result counts.
+# What was only late gets one more run with the Mac to itself, and that result counts.
 end=$((SECONDS + 1200))
 for name in ${again[@]+"${again[@]}"}; do
     echo "wait  $name again, when the Mac is free"

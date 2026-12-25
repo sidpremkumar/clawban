@@ -12,7 +12,7 @@
 #
 # Usage: scripts/ci-promote-plan.sh [-v]   (-v explains the decision on stderr)
 #   CLAWBAN_RELEASES_REPO  where releases live (default sidpremkumar/clawban). Needs gh (GH_TOKEN works).
-# scripts/rune/promote-release.sh does the promoting. Whatever paths the PR changed, a label or a commit line asks for it.
+# blood/pack/promote.sh does the promoting. Whatever paths the PR changed, a label or a commit line asks for it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 VERBOSE="${1:-}"
