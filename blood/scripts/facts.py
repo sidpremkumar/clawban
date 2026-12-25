@@ -37,7 +37,7 @@ ABOUT = {
     "drop": ("scripts/drop_test.sh", "shell"),
     "box": ("scripts/drive", "shell", "scripts/not-on-27.txt"),
     "pack": ("pack", "scripts/pack"),
-    "publishing": ("pack", "scripts/pack", "../.github/workflows", "../scripts", "../rust/scripts", "../rust/xtask/src"),
+    "publishing": ("pack", "scripts/pack", "../.github/workflows", "../scripts", "../rust/scripts", "../rust/xtask/src", "scripts/facts.py", "scripts/check.sh", "proofs/signtrial"),
     "takeover": ("pack", "scripts/takeover", "takeover"),
 }
 # What a change can be about beside blood/: what the tests of `publishing` and of t3 read.

@@ -183,6 +183,8 @@ class Chosen(unittest.TestCase):
             (["scripts/engine/check.sh"], self.ALWAYS | native | {"engine", "mcp"}, ["engine.rounds"], ["engine.rounds"]),
             (["scripts/mcp/check.sh"], self.ALWAYS | {"mcp"}, [], None),
             (["pack/check.sh"], self.ALWAYS | {"pack", "publishing"}, [], None),
+            (["scripts/facts.py"], self.ALWAYS | {"hands", "publishing"}, [], None),
+            *(([one], self.ALWAYS | {"publishing"}, [], None) for one in ("scripts/check.sh", "proofs/signtrial/trial.sh")),
             (["../.github/workflows/ci.yml"], {"publishing"}, [], None),
             (["../scripts/ci-release-plan.sh"], {"publishing"}, [], None),
             (["../fixtures/t3/a.sql"], set(), [], ["t3"]),
