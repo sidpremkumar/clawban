@@ -22,7 +22,7 @@ static NSTextView *g_box;
 static NSPasteboard *g_board;
 static NSView *g_zone;
 static bool g_covered;
-static int g_failed;
+static int g_failed, g_late;
 
 // What Blood and slots.m do for these two files.
 void *blood_mac_nswindow(uint64_t host) { (void)host; return (__bridge void *)g_win; }
@@ -48,6 +48,12 @@ static void check(const char *name, NSString *have, NSString *want) {
     bool ok = [have isEqual:want];
     g_failed += !ok;
     printf("%s %s%s\n", ok ? "ok  " : "FAIL", name, ok ? "" : [NSString stringWithFormat:@": %@, wanted %@", have.debugDescription, want.debugDescription].UTF8String);
+}
+
+// A picture has 2 seconds, which are 500 turns. It is waited for longer, as one that comes after them is only late, and one that never does is not.
+enum { SOON = 500, AT_LAST = 2500 };
+static void in_time(const char *name, int turns) {
+    if (turns > SOON && turns < AT_LAST) g_late++, printf("FAIL %s took longer than 2 s\n", name);
 }
 
 // `text` without the paths of the Mac this runs on.
@@ -276,7 +282,9 @@ int main(void) {
             g_box.string = @"", [g_box didChangeText], [g_sent setString:@""], g_picture = nil;
             NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
             press(@"a"), press(@"V"), press(@"⏎");
-            for (int n = 0; n < 500 && ![g_sent hasSuffix:@"]"]; n++) turn(true), usleep(4000);
+            int n = 0;
+            for (; n < AT_LAST && ![g_sent hasSuffix:@"]"]; n++) turn(true), usleep(4000);
+            in_time(type.UTF8String, n);
             bool png = g_picture.length > 8 && !memcmp(g_picture.bytes, "\x89PNG", 4) && [NSBitmapImageRep imageRepWithData:g_picture].pixelsWide == 900;
             check(type.UTF8String, [NSString stringWithFormat:@"%@ paste %d png %d left %lu", g_sent, [g_box validateUserInterfaceItem:item], png, picture().length], @"picture [a] paste 1 png 1 left 0");
         }
@@ -287,12 +295,13 @@ int main(void) {
             shell_composer_open(1, 2);
             [((NSScrollView *)g_win.contentView.subviews.lastObject).documentView paste:nil];
             if (closes) shell_composer_close(1, 2), shell_composer_open(1, 2);
-            int own = 0, other = 0;
-            for (int n = 0; n < (closes ? 60 : 500) && !own; n++, usleep(4000)) {
+            int own = 0, other = 0, n = 0;
+            for (; n < (closes ? 60 : AT_LAST) && !own; n++, usleep(4000)) {
                 for (uint64_t what; (what = shell_composer_heard(1, 2));) own += what == PICTURE;
                 for (uint64_t what; (what = shell_composer_heard(1, 1));) other += what == PICTURE;
             }
             shell_composer_close(1, 2);
+            in_time("a picture that comes to its box", n);
             check(closes ? "a box that takes the slot of a closed one doesn't get its picture" : "a picture comes to the box it was pasted into", [NSString stringWithFormat:@"%d %d", own, other], closes ? @"0 0" : @"1 0");
         }
 
@@ -384,5 +393,5 @@ int main(void) {
         [g_board releaseGlobally];
     }
     if (g_failed) printf("%d failed\n", g_failed);
-    return g_failed > 0;
+    return g_failed ? 1 : g_late ? 75 : 0;
 }

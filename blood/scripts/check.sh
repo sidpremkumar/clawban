@@ -24,6 +24,9 @@ echo "ok    version: $have, macOS $(sw_vers -productVersion | cut -d. -f1)"
 [ "${1:-}" != --release ] || unset KEPT
 [ -z "$(git status --porcelain .)" ] || changes=", and what isn't committed"
 echo "      head $(git rev-parse HEAD), tree $(git rev-parse 'HEAD^{tree}')${changes:-}"
+# How busy the Mac is, over 1, 5 and 15 minutes: a slow check may have that for a reason.
+load() { echo "      load $(sysctl -n vm.loadavg | tr -d '{}' | xargs), $(sysctl -n hw.ncpu) cores"; }
+load
 chosen="$(scripts/facts.py chosen "$@")" || { echo "FAIL  chosen: scripts/facts.py can't say what to run"; exit 1; }
 grep -v '^run ' <<<"$chosen"
 # Whether the step NAME is to run, and with which packages, none for all.
@@ -42,12 +45,12 @@ names=() pids=()
 own() { (exec 9>&-; "$@"); }
 step() { local name="$1"; shift; own "$@" >"$logs/$name.log" 2>&1 & names+=("$name") pids+=($!); }
 some() { ! runs "$1" || step "$@"; }
-# Whether only tests with "(timed)" in their name failed, or a time limit of a hands' script, which ends with 75 then. A busy Mac may be why. LOG NAME CODE
+# Whether only tests with "(timed)" in their name failed, or time limits: `test`, `box` and the hands' scripts end with 75 then. A busy Mac may be why. What a sanitizer found is never late. LOG NAME CODE
 only_timed() {
-    if [ "$2" = hands ]; then [ "$3" = 75 ]; return; fi
+    if [[ "$2" =~ ^(hands|box|test)$ ]]; then [ "$3" = 75 ]; return; fi
     local all timed
     all="$(grep -c '^ *rerun: ' "$1")" timed="$(grep -c "^ *rerun: .*(timed)[^']*'" "$1")"
-    [ "$timed" -gt 0 ] && [ "$timed" = "$all" ] && grep -q " failed=$timed .*refused=0" "$1"
+    [ "$timed" -gt 0 ] && [ "$timed" = "$all" ] && ! grep -q "Sanitizer: " "$1" && grep -q " failed=$timed .*refused=0" "$1"
 }
 step deps scripts/facts.py deps
 step lines scripts/facts.py lines
@@ -69,18 +72,23 @@ some lint lint
 # shellcheck disable=SC2046 # the packages are a list
 tests() {
     if runs check; then until [ -s "$logs/check.code" ]; do sleep 0.2; done; [ "$(cat "$logs/check.code")" = 0 ] || { echo "FAIL  not run, as check failed"; return 1; }; fi
-    if [ "$1" = test ]; then scripts/grouped.py $(packages test); else scripts/kept.py run "$1" scripts/facts.py tests "$1" $(packages "$1"); fi
+    if [ "$1" = test ]; then local code=0; scripts/grouped.py $(packages test) || code=$?; echo $code >"$logs/test.code"; return $code; fi
+    # Not beside the three groups: all five at once are more than the build Mac can carry, and tests come too late.
+    if runs test; then until [ -s "$logs/test.code" ]; do sleep 0.2; done; fi
+    scripts/kept.py run "$1" scripts/facts.py tests "$1" $(packages "$1")
 }
 some test tests test
 for kind in asan ubsan; do some $kind tests $kind; done
 some box scripts/drive/box_tests.sh
+phone() { scripts/ios/files_tests.sh && scripts/ios/waits_tests.sh && scripts/ios/upload_tests.sh; }
+some phone phone
 # Beside the tests, and one after the other, as they share a database: the programs of the last steps, and the app.
 built=()
 for name in engine mcp takeover build; do if runs $name; then built+=($name); fi; done
 [ ${#built[@]} = 0 ] || step build scripts/kept.py run build scripts/facts.py build "${built[@]}"
 
 # What gets another run. The hands' scripts all do, as those after the late one didn't run.
-alone() { if [ "$1" = hands ]; then own hands; else own tests "$1"; fi; }
+alone() { case "$1" in hands) own hands ;; box) own scripts/drive/box_tests.sh ;; test) own scripts/grouped.py --again "$logs/test.log" ;; *) own tests "$1" ;; esac; }
 # The result of a step that went well, which is the last line that isn't about what was kept.
 last() { grep -v '^kept ' "$1" | tail -1; }
 failed=0 again=()
@@ -126,5 +134,6 @@ for i in "${!names[@]}"; do
 done
 grep -h '^kept ' "$logs"/*.log | sed 's/^/      /'
 [ $failed != 0 ] || [ -z "${KEPT:-}" ] || scripts/kept.py keep 2>&1 | sed 's/^/      /'
+load
 echo "      exit $failed"
 exit $failed

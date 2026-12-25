@@ -21,6 +21,7 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -28,8 +29,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 STEPS = ("ubsan", "asan", "build", "lint", "check", "test-1", "test-2", "test-3")
 # In bytes, for all of it. A copy shares its blocks with what it was copied from, so while one takes the place of another both together need little more.
 MOST = 8 * 1024 ** 3
-# Seconds for a run with a copy, which takes much less, and for any other step. Blood 0.0.20 may never come to an end with a database of before and code that has a wrong type.
-LONGEST = dict.fromkeys(STEPS, 1200) | {"check": 300, "lint": 300, "build": 600}
+# Seconds for a run with a copy, which takes much less on a free Mac, and for any other step. Blood 0.0.20 may never come to an end with a database of before and code that has a wrong type.
+LONGEST = dict.fromkeys(STEPS, 2400) | {"check": 300, "lint": 300, "build": 600}
 # What the folder has to be called, so that a wrong KEPT never makes this remove anything else.
 NAME = "clawban-blood-kept"
 ODD = (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError, shutil.Error)
@@ -156,8 +157,21 @@ def end(pid):
         os.kill(pid, signal.SIGKILL)
 
 
+def told(step, command, limit=None):
+    """The exit code of `command`, or None when it was ended for its time, and all it said: in a file, as what it leaves behind may hold a pipe for long."""
+    with tempfile.NamedTemporaryFile() as out:
+        done = subprocess.Popen(command, stdout=out, stderr=None if step.startswith("test-") else subprocess.STDOUT)
+        try:
+            code = done.wait(limit)
+        except subprocess.TimeoutExpired:
+            end(done.pid)
+            done.wait()
+            code = None
+        return code, pathlib.Path(out.name).read_text(errors="replace")
+
+
 def run(step, *command):
-    """The exit code of `command`. What it says goes on as it comes, but for that of a run which doesn't count."""
+    """The exit code of `command`. At its end comes what it said, but for that of a run which doesn't count."""
     to, has = ROOT / "build/db" / step, False
     if not allowed():
         try:
@@ -167,26 +181,20 @@ def run(step, *command):
         except ODD as odd:
             say(f"{step}: from nothing: {odd}")
             gone(to)
-    if not has:
-        return subprocess.run(command).returncode
-    done, why = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=None if step.startswith("test-") else subprocess.STDOUT, text=True, errors="replace"), ""
-    try:
-        said = done.communicate(timeout=LONGEST[step])[0]
-        if done.returncode and not re.search(r'"failed":[1-9]|\bfailed=[1-9]', said):
-            why = f"it ended with {done.returncode}"
-    except subprocess.TimeoutExpired:
-        end(done.pid)
-        done.communicate()
+    (code, said), why = told(step, command, LONGEST[step] if has else None), ""
+    if has and code is None:
         why = f"it wasn't done after {LONGEST[step]} s and was ended"
-    if not why:
-        print(said, end="", flush=True)
-        return done.returncode
-    say(f"{step}: {why}, so once more from nothing")
-    gone(to)
-    code = subprocess.run(command).returncode
-    # Else it is the code that is wrong, and what was kept is as good as before.
-    if not code:
-        gone(kept / step)
+    elif has and code and not re.search(r'"failed":[1-9]|\bfailed=[1-9]', said):
+        why = f"it ended with {code}"
+    if why:
+        say(f"{step}: {why}, so once more from nothing")
+        gone(to)
+        code, said = told(step, command)
+        # Else it is the code that is wrong, and what was kept is as good as before.
+        if not code:
+            with contextlib.suppress(OSError):
+                gone(kept / step)
+    print(said, end="", flush=True)
     return code
 
 

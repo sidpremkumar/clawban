@@ -230,7 +230,7 @@ PR text says that they agreed. `check.sh` prints it every time. It is no room fo
   lint for anything in `blood/`, the tests of each changed package and of all that use it, with `--asan` and `--ubsan` the changed packages that have native code, and the native scripts and
   `engine/check.sh`, `mcp/check.sh`, `pack/check.sh` and `takeover/check.sh` only when their files or packages changed. What it can't tell, it runs. `facts.py chosen` shows it without running.
 - `scripts/grouped.py` runs the tests in three groups side by side, each with a database of its own, `build/db/test-1` to `-3`. It is red unless every test in the
-  source ran in exactly one of them, and says how many ran and how many Blood took over from an earlier run. A test stands in a file that ends with `_tests.blood`.
+  source ran in exactly one of them, and says how many ran and how many Blood took over from an earlier run. `--asan` and `--ubsan` begin after them. A test stands in a file that ends with `_tests.blood`.
 - On GitHub a pull request's check begins with a copy of the databases that the last green one left there (`scripts/kept.py`). One that doesn't fit, or isn't as it was
   written, counts as none. From nothing begin a release, a pull request with the label `release`, a run by hand, and one that is run again: `Re-run jobs` when you doubt a result.
 - `scripts/not-on-27.txt` names the tests that aren't run on macOS 27, which the build Mac has. Whoever mends one takes its line out.
@@ -268,7 +268,8 @@ answer is exit 0, or exit 1 with the reason:
   whom. The lock is outside the worktrees and ends with the process that has it, also after a crash. It runs under `nice`.
 - **Nothing is skipped or shortened for that, and no test gets a looser time limit.** Put `(timed)` in the name of a test that
   depends on speed: if only such tests fail, `check.sh` runs them again alone, when the Mac is free, and shows both results. The
-  one alone counts. `usage_tests.sh` and `gate_tests.sh` end with 75 when only a time limit was missed, and `hands` gets the same.
+  one alone counts. In the step `test` that goes for each test that Blood ended for its time too, at most ten, with its usual limit. `usage_tests.sh`, `gate_tests.sh` and `box_tests.sh` end with 75 when only a time limit was missed, and `hands`
+  and `box` get the same.
 
 ## Limits of Blood 0.0.19 that cost the trials time
 
