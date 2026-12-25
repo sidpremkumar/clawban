@@ -205,7 +205,7 @@ server beside the engine in an app, a real agent as the client, and a day's runn
 | No light mode or text size | Our view passes both in |
 | A clickable card has no name for VoiceOver | A button as big as the card |
 | **Blood calls two functions Apple doesn't publish** | `PublicWaits.c` replaces them with public ones |
-| **The name `proc_pid_rusage` stays in the program** | None found. [Only an upload shows](../spikes/ios/README.md#private-apple-names) whether Apple minds |
+| **The name `proc_pid_rusage` stays in the program** | None found. It is only looked up when `BLOOD_PROFILE_STATS_FD` is set, which iOS doesn't do. [Only an upload shows](../spikes/ios/README.md#private-apple-names) whether Apple minds |
 | Text of several lines wasn't tried | Probably a `UITextView` in the same kind of slot |
 
 **[Not proven](../spikes/ios/README.md#not-tried):** a real iPhone, a signed archive, a TestFlight upload, iPad, several lines of text, long

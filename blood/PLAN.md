@@ -61,7 +61,7 @@ The last two columns are filled in as each step closes.
 | [1 Measuring](#1-measuring) | 0 | 1,201 | | |
 | [2 Window](#2-window) | 15,749 | 14,931 | | |
 | [3 Board and chat](#3-board-and-chat) | 7,832 | 6,483 | | |
-| [4 Early proofs](#4-early-proofs) | 0 | 0 | 2,447 | 1,093 |
+| [4 Early proofs](#4-early-proofs) | 0 | 0 | 1,880 | 923 |
 | [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 7,814 | 5,293 | | |
 | [6 Data, rules and engine](#6-data-rules-and-engine) | 28,768 | 32,870 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,237 | 5,540 | | |
@@ -83,7 +83,7 @@ exceeded now by the mends of the sweeps and by movement, which the captain accep
 a loan until the clean-up round, after which it is below 101,000 again. Then
 the saving is measured, and the final number is settled with it, below 101,000. That round takes out what is written twice, and no feature,
 test or check is cut for it. The rows add up to 104,092. Below that, lines may move between steps when the pull request names it.
-Step 4 is three proofs, and step 12 removes them, so its row is 0. Until then
+Step 4 is the proofs that are left, and step 12 removes them, so its row is 0. Until then
 `blood/scripts/budget.txt` allows them the lines they have.
 
 950 lines of product went to tests: 800 to steps 6 and 7, of which steps 2 and 3 gave 300 each and steps 11 and 12 gave 200, and 150 to
@@ -192,7 +192,7 @@ The board and one chat screen on made-up data. Text in past messages can be sele
 
 ### 4 Early proofs
 
-*Budget: none that lasts, since step 12 removes them. Until then up to 2,447 lines, 1,093 of tests. Beside steps 1 to 3, and never holding them up.*
+*Budget: none that lasts, since step 12 removes them. Until then up to 1,880 lines, 923 of tests. Beside steps 1 to 3, and never holding them up.*
 
 These cards work in `blood/proofs/`, so later cards find the code and the findings there.
 
