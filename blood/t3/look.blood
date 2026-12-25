@@ -18,11 +18,10 @@ WHERE thread_id IN (SELECT value FROM json_each(?1)) AND status IN ('waiting', '
   AND type IN ('user_input_request', 'approval_request', 'secret_request', 'link_request')
 ORDER BY ordinal"
 
-/// SQLite takes the other columns from the row with the highest ordinal. A message still being written is left out, or each of
-/// its words would be news.
-const LAST_SAID: str = "SELECT thread_id, json_extract(payload_json, '$.text'), MAX(ordinal) FROM orchestration_v2_projection_turn_items
-WHERE thread_id IN (SELECT value FROM json_each(?1)) AND type = 'assistant_message' AND status = 'completed'
-GROUP BY thread_id"
+/// From the end of each thread back to the newest message, so that a long chat costs no more than a short one. One still being written
+/// is left out, or each of its words would be news.
+const LAST_SAID: str = "SELECT value, (SELECT json_extract(payload_json, '$.text') FROM orchestration_v2_projection_turn_items
+  WHERE thread_id = value AND type = 'assistant_message' AND status = 'completed' ORDER BY ordinal DESC LIMIT 1) FROM json_each(?1)"
 
 /// The latest run of each thread, if it failed, with its newest error first.
 const FAILURES: str = "SELECT r.thread_id, r.completed_at, json_extract(e.payload_json, '$.title'), json_extract(e.payload_json, '$.failure.message')

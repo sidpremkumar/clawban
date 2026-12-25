@@ -2,13 +2,15 @@
 /// A thread that can't be read is `.None` and hides no other.
 namespace t3
 
-/// Each thread with the message the user typed last, if there is one. SQLite takes the other columns from the row with the highest
-/// ordinal. One without words, such as only a picture, counts too. The last column: there is one that doesn't say who wrote it.
-const TYPED: str = "SELECT t.thread_id, i.turn_item_id, json_extract(i.payload_json, '$.text'), MAX(i.ordinal),
-       EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items u WHERE u.thread_id = t.thread_id AND u.type = 'user_message' AND json_extract(u.payload_json, '$.createdBy') IS NULL)
+/// Each thread with the message the user typed last, if there is one, looked for from the end. One without words, such as only a picture,
+/// counts too. The last column, where there is none: whether one doesn't say who wrote it. That goes through all of them, so only then.
+const TYPED: str = "SELECT t.thread_id, i.turn_item_id, json_extract(i.payload_json, '$.text'),
+       CASE WHEN i.turn_item_id IS NULL THEN EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items u
+         WHERE u.thread_id = t.thread_id AND u.type = 'user_message' AND json_extract(u.payload_json, '$.createdBy') IS NULL) END
 FROM orchestration_v2_projection_threads t LEFT JOIN orchestration_v2_projection_turn_items i
-  ON i.thread_id = t.thread_id AND i.type = 'user_message' AND json_extract(i.payload_json, '$.createdBy') = 'user'
-WHERE t.thread_id IN (SELECT value FROM json_each(?1)) AND t.deleted_at IS NULL GROUP BY t.thread_id"
+  ON i.turn_item_id = (SELECT n.turn_item_id FROM orchestration_v2_projection_turn_items n
+    WHERE n.thread_id = t.thread_id AND n.type = 'user_message' AND json_extract(n.payload_json, '$.createdBy') = 'user' ORDER BY n.ordinal DESC LIMIT 1)
+WHERE t.thread_id IN (SELECT value FROM json_each(?1)) AND t.deleted_at IS NULL"
 
 /// Each thread with its latest run, if it has one, and whether any of its runs goes on.
 const LATEST_RUN: str = "SELECT t.thread_id, r.status, coalesce(r.completed_at, (SELECT MAX(completed_at) FROM orchestration_v2_projection_runs WHERE thread_id = t.thread_id)),
@@ -21,9 +23,12 @@ WHERE t.thread_id IN (SELECT value FROM json_each(?1)) AND t.deleted_at IS NULL"
 const SIZED: str = "SELECT turn_item_id, ordinal, lower(type), lower(trim(status)), updated_at, payload_json FROM orchestration_v2_projection_turn_items
 WHERE thread_id = ?1 AND (?2 = '' OR ordinal < CAST(?2 AS INTEGER)) ORDER BY ordinal DESC LIMIT 200"
 
-/// What has changed since. An item may grow without a new time, so those of that very time come again.
+/// What has changed since, near the end of the chat. An item may grow without a new time, so those of that very time come again, and
+/// the newest one `?4` comes always.
 const RESIZED: str = "SELECT turn_item_id, ordinal, lower(type), lower(trim(status)), updated_at, payload_json FROM orchestration_v2_projection_turn_items
-WHERE thread_id = ?1 AND updated_at >= ?2"
+WHERE thread_id = ?1 AND ordinal >= CAST(?3 AS INTEGER) AND (updated_at >= ?2 OR turn_item_id = ?4)"
+/// How far before the newest item a change still counts. The count is only shown, and one missed is an estimate a little off.
+const NEAR: i64 = 200
 
 /// How the id of a message begins that answers a question or an approval. T3 writes the colon after the word as `%3A`.
 const ANSWER: str = "turn-item:message:async-answer%3A"
@@ -40,6 +45,8 @@ struct Measured {
     from: i64 = -1
     /// The newest time so far. T3's times sort as text.
     until: str = ""
+    /// The newest item: its ordinal and its id.
+    last_at: i64 = -1, last_id: str = ""
     /// The ordinal and the bytes of each item.
     items: Map<str, (i64, u64)> = Map.new()
 }
@@ -55,7 +62,7 @@ pub fn Db.said(mut db: Db, threads: Vec<base.TextId<base.of.Thread>>, mask: |str
             let is_answer = id.starts_with(ANSWER) || id.starts_with(FEEDBACK)
             found.insert(row.text(0) ?? "", data.Typed.Last { said: data.Said { id, text: if text.trim() == "" { "" } else { mask(text) }, is_answer } })
         }
-            else if !row.flag(4) { found.insert(row.text(0) ?? "", data.Typed.Nothing) }
+            else if !row.flag(3) { found.insert(row.text(0) ?? "", data.Typed.Nothing) }
     }
     [found.lookup(t.text) for t in threads]
 }
@@ -101,7 +108,17 @@ priv fn Db.measure(mut db: Db, thread: str) -> Option<data.Filled> needs { Sqlit
     if ones.is_empty() { return .None }
     // Taken out, not copied. When a question fails on the way, the next look reads the chat whole.
     let known = db.measured.remove(thread) ?? Measured {}
-    if known.until != "" { for row in db.rows(RESIZED, [thread.clone(), known.until.clone()])? { let _ = known.add(row) } } else {
+    let (last_at, last_id) = (known.last_at, known.last_id.clone())
+    let is_there = false
+    if known.until != "" {
+        for row in db.rows(RESIZED, [thread.clone(), known.until.clone(), "${last_at - NEAR}", last_id.clone()])? {
+            if row.text(0) == .Some(last_id.clone()) { is_there = true }
+            let _ = known.add(row)
+        }
+    }
+    // When the newest is gone, T3 took back more than can be told from here.
+    if !is_there {
+        known = Measured {}
         // From the newest back to where it started over: what lies before that can be any length.
         let below = ""
         loop {
@@ -141,6 +158,7 @@ priv fn Measured.add(mut m: Measured, row: Row) -> bool {
     }
     if starts_over { m.from = std.num.max(m.from, at) }
     if (row.text(4) ?? "") > m.until { m.until = row.text(4) ?? "" }
+    if at >= m.last_at { m.last_at = at; m.last_id = row.text(0) ?? "" }
     m.items.insert(row.text(0) ?? "", (at, bytes))
     starts_over
 }

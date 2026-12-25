@@ -8,9 +8,10 @@ WHERE thread_id = ?1 AND (?2 = '' OR ordinal < (SELECT ordinal FROM orchestratio
                'error', 'notification', 'system_notice', 'compaction', 'run_interrupt_result', 'user_input_request', 'approval_request', 'secret_request', 'link_request')
 ORDER BY ordinal DESC LIMIT CAST(?3 AS INTEGER)"
 
-/// What waits for the user, wherever it is in the chat.
+/// What waits for the user, wherever it is in the chat. The plus leaves SQLite free to look for the few by kind instead of going
+/// through the whole chat in order.
 const OPEN: str = "SELECT turn_item_id, type, payload_json FROM orchestration_v2_projection_turn_items
-WHERE thread_id = ?1 AND status IN ('waiting', 'pending') AND type IN ('user_input_request', 'approval_request', 'secret_request', 'link_request') ORDER BY ordinal"
+WHERE thread_id = ?1 AND status IN ('waiting', 'pending') AND type IN ('user_input_request', 'approval_request', 'secret_request', 'link_request') ORDER BY +ordinal"
 
 /// The thread, and the model its provider works with when it has none of its own.
 const ONE: str = "SELECT t.thread_id, t.payload_json, t.project_id, json_extract(p.payload_json, '$.nativeMetadata.modelSelection')

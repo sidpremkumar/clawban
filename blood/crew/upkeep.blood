@@ -8,9 +8,10 @@
 namespace crew
 
 const EVERY: base.Span = base.Span { ms: 60_000 }
-/// How often the coordinators of the board that the user sees are looked at and measured, when there is news of them.
+/// How often the coordinators of the board that the user sees are looked at when there is news of them, and at most measured.
 const MEASURED: base.Span = base.Span { ms: 15_000 }
-/// The same while one of them asks the user something: they may answer it in T3 Code. And while the app isn't in front. As for agents on cards.
+/// How often they are looked at while one of them asks the user something: they may answer it in T3 Code. And the same while the app
+/// isn't in front. As for agents on cards.
 const ASKED: base.Span = base.Span { ms: 5_000 }
 const ASKED_BEHIND: base.Span = base.Span { ms: 20_000 }
 const RETRY: base.Span = base.Span { ms: 300_000 }
@@ -71,6 +72,7 @@ pub struct Upkeep {
     priv is_called: bool = false
     /// When T3 was last asked for news. The engine has many events, and most of them are none of T3's.
     priv heard_at: Option<base.Moment> = .None
+    priv measured_at: Option<base.Moment> = .None
     priv found: Vec<Found> = []
     priv said: u64 = 0
 }
@@ -148,7 +150,10 @@ pub fn Upkeep.round(mut u: Upkeep, boards: data.Workspace, now: base.Moment) -> 
     }
     let is_called: bool = std.mem.replace(mut u.is_called, false)
     if is_called || (asks && !(is_time && shown.is_some())) { u.look_after_news(all, shown, is_time) }
-    if asks { u.measure(seen, is_time) }
+    if asks && (is_time || is_back || is_due(u.measured_at, MEASURED, now)) {
+        u.measured_at = .Some(now)
+        u.measure(seen, is_time)
+    }
     u.report(all)
     if keys.is_empty() { return .None }
     let next: base.Moment = (u.looked_at ?? now).plus(EVERY)
