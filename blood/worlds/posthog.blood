@@ -1,0 +1,65 @@
+/// The World's own PostHog, so that clicking around in a World never counts in the real one. `proxy.c` serves it on a loopback port
+/// (`POSTHOG_STUB`): it answers config, flags and events to pages of this Mac, and sends nothing on. An event is kept as its scrubbed
+/// name alone; its properties hold addresses, names and ids of whoever is on the page.
+namespace worlds
+
+const MAX_POSTHOG_BODY: u64 = 4 * 1024 * 1024
+const MAX_EVENT_NAME: u64 = 64
+const MAX_POSTHOG_EVENTS: u64 = 32
+
+@derive(Copy, Eq, Show) pub struct PosthogStarted { pub handle: u64, pub port: u16 }
+
+/// Which answer a path gets, in the order that `serve_posthog` in `proxy.c` has them.
+const PH_UNKNOWN: i64 = 0
+const PH_CONFIG: i64 = 1
+const PH_SCRIPT: i64 = 2
+const PH_LISTS: i64 = 3
+const PH_EVENTS: i64 = 4
+
+/// What an app reads its PostHog address from. They go over the step's own variables and its `env_file`.
+pub fn posthog_env_vars(port: u16) -> Vec<(str, str)> {
+    if port == 0 { return [] }
+    [("POSTHOG_HOST", "http://localhost:$port"), ("VITE_PUBLIC_POSTHOG_HOST", "http://localhost:$port")]
+}
+
+/// The kind of answer for `path`, which has no query.
+pub fn posthog_answer(path: str) -> i64 {
+    let parts = [p.clone() for p in path.split("/") if !p.is_empty()]
+    if parts.is_empty() { return PH_UNKNOWN }
+    match parts[0] {
+        "flags" | "decide" => PH_CONFIG
+        "array" => if parts.len() != 3 { PH_UNKNOWN } else if parts[2] == "config" { PH_CONFIG } else if parts[2].ends_with(".js") { PH_SCRIPT } else { PH_UNKNOWN }
+        "static" => if path.ends_with(".js") { PH_SCRIPT } else { PH_UNKNOWN }
+        "api" => PH_LISTS
+        "e" | "i" | "s" | "batch" | "capture" | "track" | "engage" => PH_EVENTS
+        _ => PH_UNKNOWN
+    }
+}
+/// `proxy.c` asks this on the connection's thread.
+@c_fn("worlds_posthog_answer") pub fn worlds_posthog_answer(path: [u8]) -> i64 { posthog_answer(std.text.from_utf8_lossy(path)) }
+
+/// The scrubbed names of the events in one body: JSON, plain, zipped, or as `data=<base64>` of a form. None when it can't be read.
+pub fn posthog_events(body: [u8], redactor: keys.Redactor) -> Vec<str> {
+    let is_zipped = body.len() > 2 && body[0] == 0x1f && body[1] == 0x8b
+    let unzipped: Vec<u8> = if is_zipped { (try std.compress.gzip.decompress(body, MAX_POSTHOG_BODY)).ok() ?? [] } else { [] }
+    let text = std.text.from_utf8_lossy(if is_zipped { unzipped[..] } else { body })
+    if text.starts_with("data=") { text = form_data(text) ?? return [] }
+    let .Ok(root) = (try std.json.decode<std.json.Value>(text)) else { return [] }
+    let list = root.get("batch") ?? root
+    let events: Vec<std.json.Value> = if list.is_array() { [list.at(i) ?? .Null for i in 0..list.len()] } else { [list] }
+    let out: Vec<str> = []
+    for event in events {
+        let named = event.get("event") ?? .Null
+        if named.as_str() is .Some(name) && !name.trim().is_empty() {
+            out.push(base.first_chars(redact.strip_secrets_and_pii(name.trim(), redactor), MAX_EVENT_NAME))
+        }
+    }
+    out
+}
+
+/// What the field `data` of the form `text` holds.
+priv fn form_data(text: str) -> Option<str> {
+    let packed = ""
+    std.enc.push_percent_decode_lossy(mut packed, text["data=".len()..text.find("&") ?? text.len()])
+    .Some(std.text.from_utf8_lossy((try std.enc.base64_decode_vec(packed, .Standard)).ok()?))
+}

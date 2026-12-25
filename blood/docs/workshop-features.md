@@ -40,6 +40,17 @@ Learn drafts these steps for a repository without a recipe: an install when ther
 workspace that has a `dev` or `start` script. It takes the apps from `workspaces` in `package.json` or from `pnpm-workspace.yaml`, and the program
 from the lockfile. A drafted step runs only after "Review & Boot" and the approval. Once one is `Live`, Export writes the approved steps into the recipe.
 
+## A World's address, PostHog and what the graph keeps
+
+- A World's page opens at `http://localhost:<port>`, so an API on `localhost` sees the page as same-site. `127.0.0.1` still answers. Any other
+  `Host`, a missing token or a foreign `Origin` gets a `403` on both names.
+- Every step gets `POSTHOG_HOST` and `VITE_PUBLIC_POSTHOG_HOST`, set to a stand-in for PostHog on this Mac. They win over the recipe and
+  its `env_file`. The stand-in keeps scrubbed event names only and sends nothing on. A World doesn't start without it. An app that reads its PostHog
+  address from another variable isn't covered.
+- The files a bundler serves (`/@fs/`, `/@id/`, `/@vite/`, `/node_modules/.vite/`, `*.map`, and source files such as `.tsx`) stay out of the
+  traffic list and the World Graph.
+- A route's word is kept in the graph only when Learn found it as part of a route. Anything else in a path becomes `:param`.
+
 | Stage | Feature | State | Notes |
 | --- | --- | --- | --- |
 | S1 | Workshop seam (`W` budget, `facts.py`), 5-call `Surface` trait, `WKWebView` (`shell/native/stage.m`), L0 Live Stage + `⌥` Option X-Ray | merged | PR #695; `ShellPage` (`page.m`) and `pick.m` untouched; 3 URL trust tiers (`Owned`/`Preview`/`Foreign` default); Option X-Ray suppressed in editable inputs |

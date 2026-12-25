@@ -142,7 +142,7 @@ test "a server has 60 seconds by default, and any server that ends takes the Wor
         }
         assert m.tick(0) && m.summaries()[0].state == .Invalid && m.summaries()[0].error == "Step 'api' exited with status 1."
         assert Shared.with_mutex(ws) { mut s => s.stopped == [1, 3, 2] }
-        assert Shared.with_mutex(ps) { mut s => s.stopped.len() == 1 }
+        assert Shared.with_mutex(ps) { mut s => s.stopped == [1_001, 1, 1_002] } // each boot's PostHog stand-in, and the one front door
 
         // The last step of an older recipe ends between the look at its output and the probe: it still passes.
         let once: Vec<data.BootStep> = [data.BootStep { name: "worker", command: "worker" }]

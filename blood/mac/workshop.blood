@@ -86,7 +86,7 @@ priv fn WorkshopHere.cached_board_info(ws: WorkshopHere, id: base.Id<base.of.Boa
 }
 
 /// Live `WKWebView` driver implementing `workshop.LiveSurface` over `shell.Stages`.
-/// When `token` is non-empty, opens through `open_owned` (`HttpOnly; SameSite=Strict` cookie auth on `127.0.0.1:<front-door>`).
+/// When `token` is non-empty, opens through `open_owned` (`HttpOnly; SameSite=Strict` cookie auth on `localhost:<front-door>`).
 layer WkStage(host: u64, slot: u32, token: str): workshop.LiveSurface needs { shell.Stages } {
     fn open(url: str) -> bool {
         if !token.is_empty() { shell.Stages.open_owned(host, slot, std.bytes.of_str(url), std.bytes.of_str(token)) != 0 }

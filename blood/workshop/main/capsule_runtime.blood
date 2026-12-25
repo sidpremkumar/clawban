@@ -142,14 +142,14 @@ priv fn ended_server(up: Vec<(str, u64)>) -> Option<str> needs { outside.Worlds 
     .None
 }
 
-/// Starts `steps` in order and leaves their servers running in `up`, also when it fails.
-priv fn boot_steps(repo: str, worktree: str, worktree_root: str, steps: Vec<data.BootStep>, ports: worlds.BootPorts, limits: capsules.Limits, mut up: Vec<(str, u64)>) -> Result<(), str>
+/// Starts `steps` in order, with `forced` over their own variables, and leaves their servers running in `up`, also when it fails.
+priv fn boot_steps(repo: str, worktree: str, worktree_root: str, steps: Vec<data.BootStep>, ports: worlds.BootPorts, forced: Vec<(str, str)>, limits: capsules.Limits, mut up: Vec<(str, u64)>) -> Result<(), str>
     needs { capsules.Halt, outside.Worlds, std.sys.Clock, std.sys.Process } {
     let pid_self = std.sys.Process.pid()
     for i in 0..steps.len() {
         let step = steps[i].clone()
         let place = worlds.StepPlace { world_id: data.WorldId.new("cap-$pid_self-$i"), repo: repo.clone(), worktree: worktree.clone(), worktree_root: worktree_root.clone() }
-        let proc = outside.Worlds.spawn(ports.spawn_of(step, place)) catch { e => return .Err("spawn '${step.name}' failed: ${e.why}") }
+        let proc = outside.Worlds.spawn(ports.spawn_of(step, place, [], forced)) catch { e => return .Err("spawn '${step.name}' failed: ${e.why}") }
         // Each step has its own time: a long build takes none of the server's.
         let done = if data.is_server_step(steps, i) {
             up.push((step.name.clone(), proc.handle))
@@ -169,17 +169,20 @@ pub layer LiveWorldRuntime: capsules.CapsuleWorldRuntime needs { capsules.Halt, 
     fn boot(repo: str, worktree: str, worktree_root: str, steps: Vec<data.BootStep>, schedule_json: str, limits: capsules.Limits) -> Result<capsules.BootedWorld, str> {
         if data.page_step(steps).is_none() { return .Err("this boot recipe has only command steps: a Capsule checks HTTP answers, so it needs a server step") }
         let ports = worlds.allocate_ports(steps) catch { e => return .Err("port allocation failed: ${e.why}") }
+        // Without the stand-in, what a Capsule does would count in the real PostHog.
+        let posthog = worlds.ProxyService.start_posthog() catch { e => return .Err(e.why.clone()) }
         let up: Vec<(str, u64)> = []
-        let booted = boot_steps(repo, worktree, worktree_root, steps, ports, limits, mut up)
+        let booted = boot_steps(repo, worktree, worktree_root, steps, ports, worlds.posthog_env_vars(posthog.port), limits, mut up)
         let handles: Vec<u64> = [s.1 for s in up]
-        if booted is .Err(why) { stop_servers(handles, 200); return .Err(why) }
-        let proxy = worlds.ProxyService.start(ports.page) catch { e => { stop_servers(handles, 200); return .Err("S4 front door failed: ${e.why}") } }
+        if booted is .Err(why) { stop_servers(handles, 200); worlds.ProxyService.stop(posthog.handle); return .Err(why) }
+        let proxy = worlds.ProxyService.start(ports.page) catch { e => { stop_servers(handles, 200); worlds.ProxyService.stop(posthog.handle); return .Err("S4 front door failed: ${e.why}") } }
         if !schedule_json.is_empty() { worlds.ProxyService.set_schedule(proxy.handle, schedule_json) }
-        .Ok(capsules.BootedWorld { world_handles: handles, proxy_handle: proxy.handle, front_door_port: proxy.front_door_port, auth_token: proxy.token })
+        .Ok(capsules.BootedWorld { world_handles: handles, proxy_handle: proxy.handle, front_door_port: proxy.front_door_port, auth_token: proxy.token, posthog_handle: posthog.handle })
     }
     fn request(world: capsules.BootedWorld, req: capsules.HttpExchangeReq, cookie: str, timeout_ms: u64) -> capsules.HttpExchangeRes { front_door_exchange(world, req, cookie, timeout_ms) }
     fn stop(world: capsules.BootedWorld) {
         if world.proxy_handle != 0 { worlds.ProxyService.stop(world.proxy_handle) }
         stop_servers(world.world_handles, 500)
+        if world.posthog_handle != 0 { worlds.ProxyService.stop(world.posthog_handle) }
     }
 }

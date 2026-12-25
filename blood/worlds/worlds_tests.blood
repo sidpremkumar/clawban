@@ -45,7 +45,7 @@ test "dependency-ordered boot advances Cold -> Prepared -> Ready -> Live -> Susp
         // Tick 3 probes HTTP 200 + pid_alive -> Live behind authenticated front door!
         assert m.tick(0)
         let live = m.summaries()[0].clone()
-        assert live.state == .Live && live.front_door_port == 42_100 && live.url == "http://127.0.0.1:42100" && live.auth_token.len() == 64 && live.logs.any({ l => l.text.contains("compiled 42 modules") })
+        assert live.state == .Live && live.front_door_port == 42_100 && live.url == "http://localhost:42100" && live.auth_token.len() == 64 && live.logs.any({ l => l.text.contains("compiled 42 modules") })
 
         // Schedule pushes through to the active front-door proxy.
         assert m.set_schedule(id, "{\"tier\":\"Owned\",\"rules\":[]}")
@@ -55,7 +55,7 @@ test "dependency-ordered boot advances Cold -> Prepared -> Ready -> Live -> Susp
         assert m.summaries()[0].state == .Suspended && m.summaries()[0].url.is_empty() && m.summaries()[0].front_door_port == 0 && m.summaries()[0].auth_token.is_empty() && m.summaries()[0].pid == 0
     }
     assert Shared.with_mutex(ws) { mut s => s.spawned.len() == 2 && s.spawned[0].program == "/bin/sh" && s.spawned[1].program == "/usr/bin/python3" && s.stopped == [1, 2] }
-    assert Shared.with_mutex(ps) { mut s => s.started == [(1, 41_100, 42_100)] && s.schedules.len() == 1 && s.stopped == [1] }
+    assert Shared.with_mutex(ps) { mut s => s.started == [(1, 41_100, 42_100)] && s.schedules.len() == 1 && s.stopped == [1, 1_001] }
 }
 
 test "unapproved repo refuses to boot and presents exact commands and cwd; modified commands require re-approval" {
@@ -334,10 +334,11 @@ r_chunk = b"".join(chunks).decode("latin1")
 assert code_of(r_chunk) == 200
 assert json.loads(r_chunk.split("\r\n\r\n", 1)[1])["body"] == "hello chunked world"
 
-# 5. Oversized header near P_MAX_HDR_BYTES -> 431 (no snprintf over-read/crash), proxy remains healthy.
-pad = "".join(f"X-Pad-{i:03d}: " + ("a" * 992) + "\r\n" for i in range(65)) + ("Origin:\r\n" * 8)
-r_big_hdr = raw_req(f"GET /echo HTTP/1.1\r\nHost: 127.0.0.1:{fp}\r\nX-Clawban-World-Token: {tok}\r\n{pad}\r\n")
-assert code_of(r_big_hdr) == 431, f"expected 431 for near-64KiB headers, got: {r_big_hdr[:120]}"
+# 5. Headers that fill P_MAX_HDR_BYTES without an end -> 431; repeated empty Origins are no page of ours -> 403. The proxy stays healthy.
+big = f"GET /echo HTTP/1.1\r\nHost: 127.0.0.1:{fp}\r\nX-Clawban-World-Token: {tok}\r\n" + "".join(f"X-Pad-{i:03d}: " + ("a" * 992) + "\r\n" for i in range(64))
+r_big_hdr = raw_req(big + "X-Last: " + "a" * (65536 - len(big) - 8))
+assert code_of(r_big_hdr) == 431, f"expected 431 for headers of 64 KiB, got: {r_big_hdr[:120]}"
+assert code_of(raw_req(big + ("Origin:\r\n" * 8) + "\r\n")) == 403
 assert code_of(raw_req(f"GET /echo HTTP/1.1\r\nHost: 127.0.0.1:{fp}\r\nX-Clawban-World-Token: {tok}\r\nConnection: close\r\n\r\n")) == 200
 print("PROXY_F1_OK")
 "#

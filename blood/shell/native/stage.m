@@ -683,9 +683,10 @@ static bool g_option_down;
 
 static NSString *stage_key(uint64_t host, uint32_t slot) { return [NSString stringWithFormat:@"%llu/%u", host, slot]; }
 
-static bool stage_url_is_owned(NSURL *u, uint16_t port) {
-    return port > 0 && [u.scheme.lowercaseString isEqualToString:@"http"] && [u.host.lowercaseString isEqualToString:@"127.0.0.1"]
-        && u.port != nil && u.port.unsignedIntValue == port;
+// Whether `u` is a page of the World at `origin`. The World's other name is another site: its cookie isn't sent there.
+static bool stage_url_is_owned(NSURL *u, NSString *origin) {
+    return origin.length > 0 && u.port != nil
+        && [origin isEqualToString:[NSString stringWithFormat:@"%@://%@:%@", u.scheme.lowercaseString, u.host.lowercaseString, u.port]];
 }
 
 // The schedule a page no World owns may run (D5): marked Foreign, with only its delay and drop rules.
@@ -750,7 +751,7 @@ static void stage_install_scripts(WKUserContentController *ucc, NSString *schedJ
     }
     if (self.ownedPort > 0 && action.targetFrame && action.targetFrame.isMainFrame) {
         NSURL *dest = action.request.URL;
-        if (!stage_url_is_owned(dest, self.ownedPort)) {
+        if (!stage_url_is_owned(dest, self.ownedOrigin)) {
             // Never leak Owned front-door cookies or Owned tier when navigating away to any other host or port.
             NSString *k = stage_key(self.host, self.slot);
             [g_stage_owned_origin removeObjectForKey:k];
@@ -983,7 +984,7 @@ uint64_t shell_stage_open(uint64_t host, uint32_t slot, const uint8_t *url_bytes
     return (uint64_t)(__bridge void *)stage;
 }
 
-// Opens an Owned World behind `127.0.0.1:<front-door>`, authenticating via an `HttpOnly; SameSite=Strict` cookie
+// Opens an Owned World behind `localhost:<front-door>` or `127.0.0.1:<front-door>`, authenticating via an `HttpOnly; SameSite=Strict` cookie
 // injected into the stage's isolated `WKWebsiteDataStore.httpCookieStore` + initial bootstrap header (never URL query tokens,
 // and strictly refused for non-loopback / Foreign origins).
 uint64_t shell_stage_open_owned(uint64_t host, uint32_t slot, const uint8_t *url_bytes, size_t len,
@@ -992,18 +993,18 @@ uint64_t shell_stage_open_owned(uint64_t host, uint32_t slot, const uint8_t *url
     if (!is_valid_world_token(token_bytes, token_len)) return 0;
     NSString *raw = stage_text(url_bytes, len);
     NSURL *url = [NSURL URLWithString:raw];
-    if (!url || ![url.scheme.lowercaseString isEqualToString:@"http"] || ![url.host isEqualToString:@"127.0.0.1"]) return 0;
+    if (!url || ![url.scheme.lowercaseString isEqualToString:@"http"] || ![@[@"localhost", @"127.0.0.1"] containsObject:url.host ?: @""]) return 0;
     unsigned int port = url.port.unsignedIntValue;
     if (port < 1024 || port > 65535 || port == 47821) return 0;
 
     NSString *k = stage_key(host, slot);
-    NSString *origin = [NSString stringWithFormat:@"http://127.0.0.1:%u", port];
+    NSString *origin = [NSString stringWithFormat:@"http://%@:%u", url.host, port];
     NSString *token = stage_text(token_bytes, token_len);
     g_stage_owned_origin[k] = origin;
 
     ShellStage *prev = g_stages[k];
     if (prev && prev.ownedPort != (uint16_t)port) {
-        // Fresh nonPersistentDataStore per World so host-scoped 127.0.0.1 cookies never leak between World A and World B.
+        // Fresh nonPersistentDataStore per World so cookies, which are scoped to the host and not the port, never leak between World A and World B.
         [prev closeStage];
         [g_stages removeObjectForKey:k];
     }
@@ -1055,7 +1056,7 @@ void shell_stage_set_schedule(uint64_t host, uint32_t slot, const uint8_t *json,
     NSString *k = stage_key(host, slot);
     ShellStage *stage = g_stages[k];
     // The screen's word isn't enough: the page on this stage has to be the World's own, or still about to load it.
-    bool owned = stage.ownedPort > 0 && (stage.loadPending || !stage.URL || stage_url_is_owned(stage.URL, stage.ownedPort));
+    bool owned = stage.ownedPort > 0 && (stage.loadPending || !stage.URL || stage_url_is_owned(stage.URL, stage.ownedOrigin));
     if (!owned) {
         NSMutableArray *refused = [NSMutableArray array];
         clean = stage_schedule_unowned(clean, refused);

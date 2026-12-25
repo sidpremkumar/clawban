@@ -1,5 +1,5 @@
 // Loopback-only authenticated HTTP/1.1 + WebSocket + SSE reverse-proxy front door for `clawban-workshop`.
-// Binds strictly to 127.0.0.1:<front-door> -> 127.0.0.1:<app-port>, enforces strict Host + Origin + per-World
+// Binds strictly to 127.0.0.1:<front-door> and [::1]:<front-door> -> 127.0.0.1:<app-port>, enforces strict Host + Origin + per-World
 // HttpOnly/SameSite=Strict cookie or bootstrap header authentication (403 on failure, never forwarded upstream),
 // executes S2 event-order schedules (HoldUntil/Delay/Drop/Duplicate) with bounded queues, records 100% traffic
 // telemetry, and tears down cleanly with 0 leaked sockets.
@@ -88,7 +88,8 @@ struct proxy_conn {
     struct proxy_server *srv;
 };
 
-typedef int64_t (*otel_check_fn)(const uint8_t *batch, size_t len); // 1 = the batch decodes; runs on the connection thread
+typedef int64_t (*ask_fn)(const uint8_t *text, size_t len); // a question to Blood; it runs on the connection thread
+enum server_kind { FRONT_DOOR, OTLP_RECEIVER, POSTHOG_STUB };
 struct proxy_server {
     uint64_t handle;
     struct proxy_server *next;
@@ -96,10 +97,8 @@ struct proxy_server {
     uint16_t upstream_port;
     char token[129];
     size_t token_len;
-    char expected_host[40];
-    char expected_origin[48];
     char cookie_name[40];
-    int listen_fd;
+    int listen_fd, listen_fd6; // 127.0.0.1 and ::1; the second is -1 where the Mac has no IPv6
     int wake_pipe[2];
     pthread_t accept_tid;
 
@@ -125,7 +124,10 @@ struct proxy_server {
     uint64_t next_seq;
     uint64_t total_requests;
     uint64_t total_rejected;
-    int is_otel; uint8_t *otel_q[64]; size_t otel_ql[64]; size_t otel_qh, otel_qc, otel_qbytes; uint64_t otel_rx, otel_drop; otel_check_fn otel_check;
+    enum server_kind kind;
+    // FRONT_DOOR: 1 = the path is a bundler's module. OTLP_RECEIVER: 1 = the batch decodes. POSTHOG_STUB: how to answer the path (`posthog_answer`).
+    ask_fn ask;
+    uint8_t *otel_q[64]; size_t otel_ql[64]; size_t otel_qh, otel_qc, otel_qbytes; uint64_t otel_rx, otel_drop; // received bodies until they are polled
 };
 
 static pthread_mutex_t g_proxy_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -276,8 +278,10 @@ static void mint_traceparent(char out[64]) {
 static void record_flow(struct proxy_server *srv, const char *transport, const char *method,
                         const char *path, uint16_t status, uint64_t duration_us,
                         const char *state, const char *detail, const char *traceparent) {
+    int is_module = srv->ask((const uint8_t *)path, strlen(path)) == 1;
     pthread_mutex_lock(&srv->lock);
     srv->total_requests++;
+    if (is_module) { pthread_mutex_unlock(&srv->lock); return; } // counted, but a page load has hundreds and would push the calls out
     size_t idx = (srv->flow_head + srv->flow_count) % P_MAX_FLOWS;
     if (srv->flow_count == P_MAX_FLOWS) {
         srv->flow_head = (srv->flow_head + 1) % P_MAX_FLOWS;
@@ -450,6 +454,41 @@ static uint8_t *otel_pop(struct proxy_server *srv, size_t *n) {
     return p;
 }
 
+// Keeps `body` until it is polled; the oldest ones make room. The caller holds the lock, and gives `body` away.
+static void otel_push(struct proxy_server *srv, uint8_t *body, size_t len) {
+    while (srv->otel_qc > 0 && (srv->otel_qc == 64 || srv->otel_qbytes + len > P_MAX_OTEL_QUEUE_BYTES)) {
+        size_t n; uint8_t *old = otel_pop(srv, &n);
+        memset(old, 0, n); free(old); srv->otel_drop++;
+    }
+    size_t at = (srv->otel_qh + srv->otel_qc++) % 64;
+    srv->otel_q[at] = body; srv->otel_ql[at] = len; srv->otel_qbytes += len;
+}
+
+// The name by which `host` asks for this server at its own port, or NULL for a stranger's: with it, a page whose DNS points here
+// would reach the server. An exporter of traces only ever uses the address.
+static const char *own_name(const struct proxy_server *srv, const char *host) {
+    static const char *const names[] = { "127.0.0.1", "localhost" };
+    for (int i = 0; i < (srv->kind == OTLP_RECEIVER ? 1 : 2); i++) {
+        char want[40];
+        snprintf(want, sizeof(want), "%s:%u", names[i], (unsigned)srv->front_port);
+        if (strcmp(host, want) == 0) return names[i];
+    }
+    return NULL;
+}
+
+// Whether `origin` is a page of this Mac: http, `localhost` or 127.0.0.1, and nothing but a port after it.
+static int is_loopback_origin(const char *origin) {
+    static const char *const starts[] = { "http://localhost", "http://127.0.0.1" };
+    for (int i = 0; i < 2; i++) {
+        size_t n = strlen(starts[i]);
+        if (strncmp(origin, starts[i], n) != 0) continue;
+        const char *rest = origin + n;
+        if (!rest[0]) return 1;
+        if (rest[0] == ':' && rest[1] && strlen(rest) <= 6 && strspn(rest + 1, "0123456789") == strlen(rest + 1)) return 1;
+    }
+    return 0;
+}
+
 static int cookie_has_token(const char *cookie_hdr, const char *cookie_name, const char *token, size_t token_len) {
     size_t name_len = strlen(cookie_name);
     const char *p = cookie_hdr;
@@ -531,6 +570,7 @@ static const char *classify_http_transport(const char *path, const char *accept,
 }
 
 // Reads bytes until `needle` appears or `cap` is reached, returning total bytes read and setting `*hdr_end`.
+// -431 when the headers are longer than `cap`, -1 when they never came.
 static ssize_t read_until_hdr_end(struct proxy_server *srv, int fd, uint8_t *buf, size_t cap, size_t *hdr_end) {
     size_t total = 0;
     uint64_t deadline = now_ns() + 5000000000ULL;
@@ -553,7 +593,7 @@ static ssize_t read_until_hdr_end(struct proxy_server *srv, int fd, uint8_t *buf
             }
         }
     }
-    return -1;
+    return -431;
 }
 
 static int read_exact(struct proxy_server *srv, int fd, uint8_t *buf, size_t want, uint64_t timeout_ms) {
@@ -575,6 +615,18 @@ static int read_exact(struct proxy_server *srv, int fd, uint8_t *buf, size_t wan
         got += (size_t)n;
     }
     return 0;
+}
+
+// Reads away what the client of a refused request still sends, for a quarter of a second at most: closing with unread bytes resets
+// the connection, and the client would lose the answer.
+static void drain_refused(struct proxy_server *srv, int fd) {
+    uint8_t sink[4096];
+    uint64_t deadline = now_ns() + 250000000ULL;
+    (void)shutdown(fd, SHUT_WR);
+    while (now_ns() < deadline && !atomic_load(&srv->stopping)) {
+        struct pollfd pfd = { .fd = fd, .events = POLLIN, .revents = 0 };
+        if (poll(&pfd, 1, 50) > 0 && recv(fd, sink, sizeof(sink), 0) <= 0) return;
+    }
 }
 
 struct chunk_reader { struct proxy_server *srv; int fd; const uint8_t *pre; size_t pre_len, pre_pos, tmp_len, tmp_pos; uint8_t tmp[4096]; uint64_t deadline; };
@@ -656,6 +708,57 @@ static int read_chunked_body(struct proxy_server *srv, int fd, const uint8_t *pr
     }
     if (!buf && !(buf = calloc(1, 1))) return -1;
     buf[len] = 0; *out_buf = buf; *out_len = len; return 0;
+}
+
+// Reads the rest of a body of `want` bytes, or of a chunked one, into `*out`, with a spare byte after it. 0, -400 or -413.
+static int read_whole_body(struct proxy_server *srv, int fd, const uint8_t *pre, size_t pre_len, int is_chunked, size_t want, uint8_t **out, size_t *out_len) {
+    if (is_chunked) return read_chunked_body(srv, fd, pre, pre_len, P_MAX_BODY_BYTES, out, out_len);
+    if (want > P_MAX_BODY_BYTES) return -413;
+    if (!(*out = calloc(want + 1, 1))) return -400;
+    *out_len = want;
+    size_t have = pre_len < want ? pre_len : want;
+    if (have > 0) memcpy(*out, pre, have);
+    return have < want && read_exact(srv, fd, *out + have, want - have, P_READ_TIMEOUT_MS) != 0 ? -400 : 0;
+}
+
+// Answers as PostHog would to an account without flags, surveys or recordings, and keeps the body of events for `posthog.blood`.
+// Nothing is sent on. It takes `body`.
+static void serve_posthog(struct proxy_server *srv, int fd, const char *method, const char *target, const char *origin,
+                          const char *asked_headers, uint8_t *body, size_t len) {
+    enum { UNKNOWN, CONFIG, SCRIPT, LISTS, EVENTS }; // as in `posthog.blood`
+    static const char *const answers[] = {
+        [UNKNOWN] = "{}",
+        [CONFIG] = "{\"supportedCompression\":[],\"featureFlags\":{},\"featureFlagPayloads\":{},\"flags\":{},\"errorsWhileComputingFlags\":false,"
+                   "\"sessionRecording\":false,\"surveys\":false,\"heatmaps\":false,\"capturePerformance\":false,\"siteApps\":[],"
+                   "\"toolbarParams\":{},\"isAuthenticated\":false}",
+        [SCRIPT] = "",
+        [LISTS] = "{\"flags\":[],\"group_type_mapping\":{},\"cohorts\":{},\"surveys\":[],\"earlyAccessFeatures\":[],\"experiments\":[]}",
+        [EVENTS] = "{\"status\":1}",
+    };
+    int64_t kind = srv->ask((const uint8_t *)target, strcspn(target, "?"));
+    if (kind < UNKNOWN || kind > EVENTS) kind = UNKNOWN;
+    int is_preflight = ci_eq(method, "OPTIONS"), is_post = ci_eq(method, "POST");
+    int status = is_preflight ? 204 : !is_post && !ci_eq(method, "GET") ? 405 : kind == UNKNOWN ? 404 : 200;
+    const char *reason = status == 200 ? "OK" : status == 204 ? "No Content" : status == 404 ? "Not Found" : "Method Not Allowed";
+    const char *answer = status == 204 ? "" : status == 200 ? answers[kind] : answers[UNKNOWN];
+
+    if (status == 200 && kind == EVENTS && body && len > 0) {
+        pthread_mutex_lock(&srv->lock);
+        otel_push(srv, body, len); body = NULL;
+        pthread_mutex_unlock(&srv->lock);
+    }
+    if (body) { memset(body, 0, len); free(body); }
+
+    char out[2048];
+    size_t n = 0;
+    int full = append_fmt(out, sizeof(out), &n, "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nCache-Control: no-store\r\nConnection: close\r\n",
+                          status, reason, kind == SCRIPT ? "text/javascript" : "application/json");
+    if (status != 204) full |= append_fmt(out, sizeof(out), &n, "Content-Length: %zu\r\n", strlen(answer));
+    if (origin[0]) full |= append_fmt(out, sizeof(out), &n, "Access-Control-Allow-Origin: %s\r\nVary: Origin\r\n", origin);
+    if (origin[0] && is_preflight) full |= append_fmt(out, sizeof(out), &n, "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Max-Age: 600\r\n");
+    if (origin[0] && is_preflight && asked_headers[0]) full |= append_fmt(out, sizeof(out), &n, "Access-Control-Allow-Headers: %s\r\n", asked_headers);
+    full |= append_fmt(out, sizeof(out), &n, "\r\n%s", answer);
+    if (!full) (void)write_all(fd, out, n);
 }
 
 // Relays a WebSocket connection after 101 Switching Protocols, applying S2 WS schedule rules to client->server frames.
@@ -777,6 +880,7 @@ static void *conn_worker(void *arg) {
 
     size_t hdr_end = 0;
     ssize_t total = read_until_hdr_end(srv, cfd, hdr_buf, P_MAX_HDR_BYTES, &hdr_end);
+    if (total == -431) goto hdr_too_large;
     if (total <= 0 || hdr_end == 0) goto cleanup;
     uint8_t saved_first_body = hdr_buf[hdr_end];
     hdr_buf[hdr_end] = 0;
@@ -794,11 +898,12 @@ static void *conn_worker(void *arg) {
     char host_val[256] = {0}, origin_val[256] = {0}, cookie_val[4096] = {0};
     char token_hdr[256] = {0}, upgrade_val[64] = {0};
     char sec_fetch_site[64] = {0}, sec_fetch_dest[64] = {0}, accept_val[256] = {0}, traceparent_val[64] = {0}, ctype[128] = {0}, cenc[64] = {0};
-    int host_count = 0, has_cl = 0, has_te = 0, is_chunked = 0, authed_bearer = 0;
+    char asked_headers[512] = {0};
+    int host_count = 0, has_origin = 0, has_cl = 0, has_te = 0, is_chunked = 0, authed_bearer = 0;
     size_t content_len = 0, out_len = 0;
 
     // Build filtered upstream request headers in one pass (checked bounds on every append).
-    if (append_fmt((char *)out_hdr, P_MAX_HDR_BYTES, &out_len, "%s %s HTTP/1.1\r\nHost: 127.0.0.1:%u\r\n", method, target, (unsigned)srv->upstream_port) != 0) goto hdr_too_large;
+    if (append_fmt((char *)out_hdr, P_MAX_HDR_BYTES, &out_len, "%s %s HTTP/1.1\r\n", method, target) != 0) goto hdr_too_large;
 
     char *p = line_end + 2, *hdr_limit = (char *)hdr_buf + hdr_end - 2;
     while (p < hdr_limit) {
@@ -810,10 +915,8 @@ static void *conn_worker(void *arg) {
             trim_ws(p, (size_t)(colon - p), hname, sizeof(hname));
             trim_ws(colon + 1, llen - (size_t)(colon + 1 - p), hval, sizeof(hval));
             if (ci_eq(hname, "Host")) { host_count++; strlcpy(host_val, hval, sizeof(host_val)); }
-            else if (ci_eq(hname, "Origin")) {
-                strlcpy(origin_val, hval, sizeof(origin_val));
-                if (append_fmt((char *)out_hdr, P_MAX_HDR_BYTES, &out_len, "Origin: http://127.0.0.1:%u\r\n", (unsigned)srv->upstream_port) != 0) goto hdr_too_large;
-            } else if (ci_eq(hname, "Cookie")) {
+            else if (ci_eq(hname, "Origin")) { has_origin = 1; strlcpy(origin_val, hval, sizeof(origin_val)); }
+            else if (ci_eq(hname, "Cookie")) {
                 if (cookie_val[0]) strlcat(cookie_val, "; ", sizeof(cookie_val));
                 strlcat(cookie_val, hval, sizeof(cookie_val));
             } else if (ci_eq(hname, "X-Clawban-World-Token")) strlcpy(token_hdr, hval, sizeof(token_hdr));
@@ -832,6 +935,7 @@ static void *conn_worker(void *arg) {
                 else if (ci_eq(hname, "Accept")) strlcpy(accept_val, hval, sizeof(accept_val));
                 else if (ci_eq(hname, "Content-Type")) { strlcpy(ctype, hval, sizeof(ctype)); ctype[strcspn(ctype, "; \t")] = 0; }
                 else if (ci_eq(hname, "Content-Encoding")) strlcpy(cenc, hval, sizeof(cenc));
+                else if (ci_eq(hname, "Access-Control-Request-Headers")) strlcpy(asked_headers, hval, sizeof(asked_headers));
                 if (out_len + llen + 3 >= P_MAX_HDR_BYTES) goto hdr_too_large;
                 memcpy(out_hdr + out_len, p, llen); out_len += llen; out_hdr[out_len++] = '\r'; out_hdr[out_len++] = '\n';
             }
@@ -842,19 +946,28 @@ static void *conn_worker(void *arg) {
     if ((has_cl && has_te) || (has_te && !is_chunked)) { send_simple_response(cfd, 400, "Bad Request", NULL, "Conflicting Content-Length and Transfer-Encoding\n"); goto cleanup; }
 
     // === STRICT SECURITY GATE: Host, Origin, Sec-Fetch-Site, Per-World Token ===
-    int host_ok = (host_count == 1 && strcmp(host_val, srv->expected_host) == 0);
-    int origin_ok = (!origin_val[0] || ci_eq(origin_val, srv->expected_origin));
-    int fetch_site_ok = (!sec_fetch_site[0] || !ci_eq(sec_fetch_site, "cross-site"));
+    // `localhost` and 127.0.0.1 are two origins to a browser, so a page of one name may not ask by the other.
+    const char *name = host_count == 1 ? own_name(srv, host_val) : NULL;
+    char own_origin[64] = {0};
+    if (name) snprintf(own_origin, sizeof(own_origin), "http://%s:%u", name, (unsigned)srv->front_port);
+    int host_ok = name != NULL;
+    int origin_ok = !has_origin || ci_eq(origin_val, own_origin);
+    int fetch_site_ok = !ci_eq(sec_fetch_site, "cross-site");
+    if (srv->kind == POSTHOG_STUB) { // any page on this Mac's own loopback may send its events here, also by the other name
+        origin_ok = !has_origin || is_loopback_origin(origin_val);
+        fetch_site_ok = fetch_site_ok || has_origin;
+    }
 
     int authed_cookie = cookie_val[0] ? cookie_has_token(cookie_val, srv->cookie_name, srv->token, srv->token_len) : 0;
     int authed_header = ct_eq(token_hdr, strlen(token_hdr), srv->token, srv->token_len);
-    int authed = srv->is_otel ? (authed_header || authed_bearer) : (authed_cookie || authed_header || authed_bearer);
+    // An SDK of PostHog sends no token of ours, and what the stand-in gets goes nowhere.
+    int authed = srv->kind == POSTHOG_STUB || authed_header || authed_bearer || (srv->kind == FRONT_DOOR && authed_cookie);
 
     if (!host_ok || !origin_ok || !fetch_site_ok || !authed) {
         pthread_mutex_lock(&srv->lock);
         srv->total_rejected++;
         pthread_mutex_unlock(&srv->lock);
-        int code = (srv->is_otel && host_ok && origin_ok && fetch_site_ok && !authed) ? 401 : 403;
+        int code = (srv->kind == OTLP_RECEIVER && host_ok && origin_ok && fetch_site_ok && !authed) ? 401 : 403;
         const char *reason = code == 401 ? "Unauthorized" : "Forbidden";
         const char *extra = code == 401 ? "WWW-Authenticate: Bearer\r\n" : NULL;
         const char *why = !host_ok ? "Forbidden: invalid Host header\n"
@@ -863,6 +976,7 @@ static void *conn_worker(void *arg) {
                         : (code == 401 ? "Unauthorized: missing or invalid OTLP bearer token\n"
                                        : "Forbidden: missing or invalid Clawban Workshop token\n");
         send_simple_response(cfd, code, reason, extra, why);
+        drain_refused(srv, cfd);
         goto cleanup;
     }
 
@@ -870,31 +984,34 @@ static void *conn_worker(void *arg) {
     hdr_buf[hdr_end] = saved_first_body;
     size_t already = (size_t)total > hdr_end ? ((size_t)total - hdr_end) : 0;
 
-    if (srv->is_otel) {
+    if (srv->kind == POSTHOG_STUB) {
+        uint8_t *copy = NULL; size_t take = 0;
+        int bad = read_whole_body(srv, cfd, hdr_buf + hdr_end, already, is_chunked, has_cl ? content_len : already, &copy, &take);
+        if (bad == -400) { free(copy); goto cleanup; }
+        serve_posthog(srv, cfd, method, target, origin_val, asked_headers, copy, bad ? 0 : take);
+        goto cleanup;
+    }
+
+    // Written now that the name is known to be ours: the app sees the one that the browser used, with its own port.
+    if (srv->kind == FRONT_DOOR) {
+        if (append_fmt((char *)out_hdr, P_MAX_HDR_BYTES, &out_len, "Host: %s:%u\r\n", name, (unsigned)srv->upstream_port) != 0) goto hdr_too_large;
+        if (has_origin && append_fmt((char *)out_hdr, P_MAX_HDR_BYTES, &out_len, "Origin: http://%s:%u\r\n", name, (unsigned)srv->upstream_port) != 0) goto hdr_too_large;
+    }
+
+    if (srv->kind == OTLP_RECEIVER) {
         if (!ci_eq(method, "POST")) { send_simple_response(cfd, 405, "Method Not Allowed", NULL, "POST required\n"); goto cleanup; }
         target[strcspn(target, "?")] = 0;
         int traces = strcmp(target, "/v1/traces") == 0, is_pb = ci_eq(ctype, "application/x-protobuf"), is_gz = ci_eq(cenc, "gzip"), bad = 0;
         int known = traces || strcmp(target, "/v1/metrics") == 0 || strcmp(target, "/v1/logs") == 0;
         uint8_t *copy = NULL; size_t take = 0;
-        if (is_chunked) bad = read_chunked_body(srv, cfd, hdr_buf + hdr_end, already, P_MAX_BODY_BYTES, &copy, &take);
-        else if (content_len > P_MAX_BODY_BYTES) bad = -413;
-        else {
-            take = has_cl ? content_len : already; size_t pre = already < take ? already : take;
-            if (!(copy = calloc(take + 1, 1))) goto cleanup;
-            if (pre > 0) memcpy(copy, hdr_buf + hdr_end, pre);
-            if (pre < take && read_exact(srv, cfd, copy + pre, take - pre, P_READ_TIMEOUT_MS) != 0) bad = -400;
-        }
+        bad = read_whole_body(srv, cfd, hdr_buf + hdr_end, already, is_chunked, has_cl ? content_len : already, &copy, &take);
         if (!known) bad = -404; // only after the body is read: closing with unread bytes resets the connection and loses the answer
         // Metrics and logs are accepted and discarded. A trace batch is queued only when Workshop can decode it.
         if (traces && !bad && ((!is_pb && ctype[0] && !ci_eq(ctype, "application/json")) || (!is_gz && cenc[0] && !ci_eq(cenc, "identity")))) bad = -415;
-        if (traces && !bad) { copy[take++] = (uint8_t)(is_pb | is_gz << 1); if (srv->otel_check(copy, take) != 1) bad = -400; } // both readers leave a spare byte for the format
+        if (traces && !bad) { copy[take++] = (uint8_t)(is_pb | is_gz << 1); if (srv->ask(copy, take) != 1) bad = -400; } // both readers leave a spare byte for the format
         pthread_mutex_lock(&srv->lock);
         srv->otel_rx += (uint64_t)traces; srv->otel_drop += (uint64_t)(traces && bad);
-        if (traces && !bad) {
-            while (srv->otel_qc > 0 && (srv->otel_qc == 64 || srv->otel_qbytes + take > P_MAX_OTEL_QUEUE_BYTES)) { size_t n; uint8_t *old = otel_pop(srv, &n); memset(old, 0, n); free(old); srv->otel_drop++; }
-            size_t qslot = (srv->otel_qh + srv->otel_qc++) % 64;
-            srv->otel_q[qslot] = copy; srv->otel_ql[qslot] = take; srv->otel_qbytes += take; copy = NULL;
-        }
+        if (traces && !bad) { otel_push(srv, copy, take); copy = NULL; }
         pthread_mutex_unlock(&srv->lock);
         if (copy) { memset(copy, 0, take); free(copy); }
         if (bad == -404) send_simple_response(cfd, 404, "Not Found", NULL, "Use /v1/traces\n");
@@ -1070,6 +1187,7 @@ static void *conn_worker(void *arg) {
 
 hdr_too_large:
     send_simple_response(cfd, 431, "Request Header Fields Too Large", NULL, "Header too large\n");
+    drain_refused(srv, cfd);
 cleanup:
     free(body_buf);
     free(resp_buf);
@@ -1104,11 +1222,12 @@ static void *accept_loop(void *arg) {
     struct proxy_server *srv = (struct proxy_server *)arg;
     while (1) {
         reap_finished_conns(srv);
-        struct pollfd pfds[2] = {
+        struct pollfd pfds[3] = {
             { .fd = srv->listen_fd, .events = POLLIN, .revents = 0 },
             { .fd = srv->wake_pipe[0], .events = POLLIN, .revents = 0 },
+            { .fd = srv->listen_fd6, .events = POLLIN, .revents = 0 }, // poll passes over -1
         };
-        int rc = poll(pfds, 2, 100);
+        int rc = poll(pfds, 3, 100);
         if (rc < 0) { if (errno == EINTR) continue; break; }
         if (atomic_load(&srv->stopping)) break;
         if (pfds[1].revents & POLLIN) {
@@ -1116,9 +1235,9 @@ static void *accept_loop(void *arg) {
             (void)read(srv->wake_pipe[0], drain, sizeof(drain));
             break;
         }
-        if (!(pfds[0].revents & POLLIN)) continue;
+        if (!((pfds[0].revents | pfds[2].revents) & POLLIN)) continue;
 
-        int cfd = accept(srv->listen_fd, NULL, NULL);
+        int cfd = accept(pfds[0].revents & POLLIN ? srv->listen_fd : srv->listen_fd6, NULL, NULL);
         if (cfd < 0) continue;
         (void)fcntl(cfd, F_SETFD, FD_CLOEXEC);
         int yes = 1;
@@ -1161,13 +1280,27 @@ static struct proxy_server *find_proxy(uint64_t handle) {
     return p;
 }
 
-static uint64_t start_loopback_server(uint16_t upstream_port, otel_check_fn otel_check, const uint8_t *token,
+// Listens on [::1]:`port` as well: `localhost` is that address first, and whoever else took it would be sent the World's cookie.
+// -1 when the port is taken there, -2 when this Mac has no IPv6.
+static int listen_on_v6(uint16_t port) {
+    int fd = socket(AF_INET6, SOCK_STREAM, 0);
+    if (fd < 0) return -2;
+    (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+    int yes = 1;
+    (void)setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &yes, sizeof(yes));
+    struct sockaddr_in6 addr = { .sin6_family = AF_INET6, .sin6_addr = IN6ADDR_LOOPBACK_INIT, .sin6_port = htons(port) };
+    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0 && listen(fd, 64) == 0) return fd;
+    int is_taken = errno == EADDRINUSE;
+    close(fd);
+    return is_taken ? -1 : -2;
+}
+
+static uint64_t start_loopback_server(enum server_kind kind, uint16_t upstream_port, ask_fn ask, const uint8_t *token,
                                       size_t token_len, uint16_t *front_port_out) {
     *front_port_out = 0;
-    int is_otel = otel_check != NULL;
-    if ((!is_otel && (upstream_port < 1024 || upstream_port == P_RESERVED_MCP_PORT)) || token_len < 32 || token_len > 128) return 0;
+    if ((kind == FRONT_DOOR && (upstream_port < 1024 || upstream_port == P_RESERVED_MCP_PORT)) || !ask || token_len > 128 || (kind != POSTHOG_STUB && token_len < 32)) return 0;
 
-    int lfd = -1;
+    int lfd = -1, lfd6 = -1;
     uint16_t front_port = 0;
     for (int tries = 0; tries < 16; tries++) {
         int fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -1185,6 +1318,8 @@ static uint64_t start_loopback_server(uint16_t upstream_port, otel_check_fn otel
         uint16_t port = ntohs(addr.sin_port);
         if (port < 1024 || port == P_RESERVED_MCP_PORT || port == upstream_port) { close(fd); continue; }
         if (listen(fd, 64) != 0) { close(fd); return 0; }
+        if (kind != OTLP_RECEIVER && (lfd6 = listen_on_v6(port)) == -1) { close(fd); continue; }
+        if (lfd6 < 0) lfd6 = -1;
         lfd = fd;
         front_port = port;
         break;
@@ -1196,6 +1331,7 @@ static uint64_t start_loopback_server(uint16_t upstream_port, otel_check_fn otel
         fcntl(wpipe[0], F_SETFD, FD_CLOEXEC) != 0 || fcntl(wpipe[1], F_SETFD, FD_CLOEXEC) != 0 ||
         fcntl(wpipe[0], F_SETFL, O_NONBLOCK) != 0 || fcntl(wpipe[1], F_SETFL, O_NONBLOCK) != 0) {
         close(lfd);
+        close_fd(&lfd6);
         close_fd(&wpipe[0]);
         close_fd(&wpipe[1]);
         return 0;
@@ -1204,20 +1340,21 @@ static uint64_t start_loopback_server(uint16_t upstream_port, otel_check_fn otel
     struct proxy_server *srv = calloc(1, sizeof(*srv));
     if (!srv) {
         close(lfd);
+        close_fd(&lfd6);
         close_fd(&wpipe[0]);
         close_fd(&wpipe[1]);
         return 0;
     }
     srv->front_port = front_port;
     srv->upstream_port = upstream_port;
-    srv->is_otel = is_otel; srv->otel_check = otel_check;
-    memcpy(srv->token, token, token_len);
+    srv->kind = kind;
+    srv->ask = ask;
+    if (token_len > 0) memcpy(srv->token, token, token_len);
     srv->token[token_len] = 0;
     srv->token_len = token_len;
-    snprintf(srv->expected_host, sizeof(srv->expected_host), "127.0.0.1:%u", (unsigned)front_port);
-    snprintf(srv->expected_origin, sizeof(srv->expected_origin), "http://127.0.0.1:%u", (unsigned)front_port);
     snprintf(srv->cookie_name, sizeof(srv->cookie_name), "__clawban_ws_%u", (unsigned)front_port);
     srv->listen_fd = lfd;
+    srv->listen_fd6 = lfd6;
     srv->wake_pipe[0] = wpipe[0];
     srv->wake_pipe[1] = wpipe[1];
     srv->cap_bytes = P_MAX_BODY_BYTES;
@@ -1234,6 +1371,7 @@ static uint64_t start_loopback_server(uint16_t upstream_port, otel_check_fn otel
         pthread_cond_destroy(&srv->hold_cond);
         pthread_mutex_destroy(&srv->lock);
         close(lfd);
+        close_fd(&lfd6);
         close_fd(&wpipe[0]);
         close_fd(&wpipe[1]);
         free(srv);
@@ -1251,8 +1389,9 @@ static uint64_t start_loopback_server(uint16_t upstream_port, otel_check_fn otel
     return handle;
 }
 
-uint64_t worlds_proxy_start(uint16_t upstream_port, const uint8_t *token, size_t token_len, uint16_t *front_port_out) { return start_loopback_server(upstream_port, NULL, token, token_len, front_port_out); }
-uint64_t worlds_otel_start(const uint8_t *token, size_t token_len, otel_check_fn check, uint16_t *otel_port_out) { return start_loopback_server(0, check, token, token_len, otel_port_out); }
+uint64_t worlds_proxy_start(uint16_t upstream_port, const uint8_t *token, size_t token_len, ask_fn is_module, uint16_t *front_port_out) { return start_loopback_server(FRONT_DOOR, upstream_port, is_module, token, token_len, front_port_out); }
+uint64_t worlds_otel_start(const uint8_t *token, size_t token_len, ask_fn check, uint16_t *otel_port_out) { return start_loopback_server(OTLP_RECEIVER, 0, check, token, token_len, otel_port_out); }
+uint64_t worlds_posthog_start(ask_fn answer, uint16_t *port_out) { return start_loopback_server(POSTHOG_STUB, 0, answer, NULL, 0, port_out); }
 
 void worlds_otel_poll(uint64_t handle, uint8_t *buf, size_t cap, uint64_t *len_out, uint64_t *rx_out, uint64_t *drop_out, uint64_t *rej_out) {
     *len_out = 0; *rx_out = 0; *drop_out = 0; *rej_out = 0;
@@ -1379,6 +1518,7 @@ void worlds_proxy_stop(uint64_t handle) {
     for (struct proxy_hold *h = srv->holds; h != NULL; h = h->next) h->released = 1;
     pthread_cond_broadcast(&srv->hold_cond);
     if (srv->listen_fd >= 0) (void)shutdown(srv->listen_fd, SHUT_RDWR);
+    if (srv->listen_fd6 >= 0) (void)shutdown(srv->listen_fd6, SHUT_RDWR);
     for (int i = 0; i < P_MAX_CONNS; i++) {
         if (srv->conns[i].client_fd >= 0) (void)shutdown(srv->conns[i].client_fd, SHUT_RDWR);
         if (srv->conns[i].upstream_fd >= 0) (void)shutdown(srv->conns[i].upstream_fd, SHUT_RDWR);
@@ -1404,6 +1544,7 @@ void worlds_proxy_stop(uint64_t handle) {
 
     for (size_t i = 0; i < 64; i++) if (srv->otel_q[i]) { memset(srv->otel_q[i], 0, srv->otel_ql[i]); free(srv->otel_q[i]); }
     close_fd(&srv->listen_fd);
+    close_fd(&srv->listen_fd6);
     close_fd(&srv->wake_pipe[0]);
     close_fd(&srv->wake_pipe[1]);
     pthread_cond_destroy(&srv->hold_cond);

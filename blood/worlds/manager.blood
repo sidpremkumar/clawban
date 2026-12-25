@@ -59,6 +59,8 @@ pub fn reconcile_after_crash(previous: Vec<data.WorldSummary>, reason: str) -> V
             next.proxy_flows = []
             next.otel_port = 0
             next.otel_spans = []
+            next.posthog_port = 0
+            next.posthog_events = []
             next.error = reason.clone()
             next.step = "Interrupted by worker restart"
         }
@@ -82,6 +84,7 @@ priv struct WorldEntry {
     last_probe: Option<outside.ProbeResult> = .None
     proxy_handle: Option<u64> = .None
     otel_handle: Option<u64> = .None
+    posthog_handle: Option<u64> = .None
     otel_token: str = "", otel_unread: u64 = 0
     otel_ring: OtelRing = OtelRing {}
     schedule_json: str = ""
@@ -176,9 +179,15 @@ pub fn Manager.page_folder(m: Manager, id: data.WorldId) -> str {
     if cwd == e.summary.worktree { "" } else { (cwd.strip_prefix("${e.summary.worktree}/") ?? cwd).clone() }
 }
 
+priv fn WorldEntry.stop_posthog(mut e: WorldEntry) needs { ProxyService } {
+    if e.posthog_handle is .Some(handle) { ProxyService.stop(handle); e.posthog_handle = .None }
+    e.summary.posthog_port = 0; e.summary.posthog_events = []
+}
+
 priv fn Manager.fail_entry(mut m: Manager, idx: u64, err: str) needs { outside.Worlds, ProxyService, OtelService } {
     if m.entries[idx].proxy_handle is .Some(ph) { ProxyService.stop(ph); m.entries[idx].proxy_handle = .None }
     if m.entries[idx].otel_handle is .Some(oh) { OtelService.stop(oh); m.entries[idx].otel_handle = .None }
+    m.entries[idx].stop_posthog()
     let _ = m.entries[idx].stop_procs(100)
     m.entries[idx].summary.state = .Invalid; m.entries[idx].summary.url = ""; m.entries[idx].summary.front_door_port = 0
     m.entries[idx].summary.auth_token = ""; m.entries[idx].summary.otel_port = 0; m.entries[idx].summary.otel_spans = []
@@ -197,7 +206,7 @@ priv fn Manager.spawn_current_step(mut m: Manager, idx: u64) needs { outside.Wor
     let port = m.entries[idx].ports.port_of(step)
     m.entries[idx].step_started_ns = std.sys.Clock.now(); m.entries[idx].last_probe = .None
     m.entries[idx].summary.step = step.name.clone(); m.entries[idx].summary.progress = (m.entries[idx].step_index + 1).to_u32(); m.entries[idx].summary.port = port
-    match (try outside.Worlds.spawn(m.entries[idx].ports.spawn_of(step, place, env))) {
+    match (try outside.Worlds.spawn(m.entries[idx].ports.spawn_of(step, place, env, posthog_env_vars(m.entries[idx].summary.posthog_port)))) {
         .Ok(proc) => {
             m.entries[idx].procs.push(StepProcess { name: step.name.clone(), handle: proc.handle, pid: proc.pid, port })
             m.entries[idx].summary.pid = proc.pid; m.entries[idx].summary.error = ""
@@ -219,6 +228,7 @@ priv fn Manager.advance(mut m: Manager, idx: u64) needs { outside.Worlds, ProxyS
     m.entries[idx].summary.cold_start_ms = elapsed_ms
     if m.entries[idx].procs.is_empty() {
         if m.entries[idx].otel_handle is .Some(oh) { OtelService.stop(oh); m.entries[idx].otel_handle = .None }
+        m.entries[idx].stop_posthog()
         m.entries[idx].summary.state = .Passed; m.entries[idx].summary.pid = 0; m.entries[idx].summary.port = 0; m.entries[idx].summary.otel_port = 0
         push_world_log(mut m.log_seq, mut m.entries[idx].summary, "system", "Passed: every step exited 0 (${elapsed_ms} ms)")
         return
@@ -229,7 +239,7 @@ priv fn Manager.advance(mut m: Manager, idx: u64) needs { outside.Worlds, ProxyS
     let (name, pid, port) = (m.entries[idx].procs[at].name.clone(), m.entries[idx].procs[at].pid, m.entries[idx].procs[at].port)
     match (try ProxyService.start(port)) {
         .Ok(started) => {
-            let url = "http://127.0.0.1:${started.front_door_port}"
+            let url = "http://localhost:${started.front_door_port}"
             m.entries[idx].proxy_handle = .Some(started.handle); m.entries[idx].summary.front_door_port = started.front_door_port
             m.entries[idx].summary.auth_token = started.token.clone(); m.entries[idx].summary.url = url.clone()
             m.entries[idx].summary.step = name.clone(); m.entries[idx].summary.pid = pid; m.entries[idx].summary.port = port; m.entries[idx].summary.state = .Live
@@ -323,6 +333,7 @@ pub fn Manager.request_boot(mut m: Manager, id: data.WorldId, repo: str, worktre
     if m.find_index(id) is .Some(prev) {
         if m.entries[prev].proxy_handle is .Some(ph) { ProxyService.stop(ph) }
         if m.entries[prev].otel_handle is .Some(oh) { OtelService.stop(oh) }
+        m.entries[prev].stop_posthog()
         let _ = m.entries[prev].stop_procs(500)
         let _ = m.entries.try_remove(prev)
         m.sync_pgids()
@@ -374,9 +385,19 @@ pub fn Manager.request_boot(mut m: Manager, id: data.WorldId, repo: str, worktre
             m.entries.push(WorldEntry { summary: summary.clone(), worktree_root: worktree_root.clone() }); return summary
         }
     }
+    // Without the stand-in, a click in the World would count in the real PostHog.
+    let posthog = match (try ProxyService.start_posthog()) {
+        .Ok(p) => p
+        .Err(why) => {
+            OtelService.stop(otel.handle)
+            summary.state = .Invalid; summary.error = why.why.clone(); push_world_log(mut m.log_seq, mut summary, "stderr", why.why)
+            m.entries.push(WorldEntry { summary: summary.clone(), worktree_root: worktree_root.clone() }); return summary
+        }
+    }
+    summary.posthog_port = posthog.port
     summary.state = .Prepared; summary.port = ports.page; summary.otel_port = otel.otel_port; summary.total_steps = ordered.len().to_u32()
     let taken: Vec<str> = ["$key=$port" for (key, port) in ports.named]
-    push_world_log(mut m.log_seq, mut summary, "system", "Allocated loopback ports ${if taken.is_empty() { "PORT=${ports.page}" } else { std.text.join(taken, " ") }} (OTel 127.0.0.1:${otel.otel_port})")
+    push_world_log(mut m.log_seq, mut summary, "system", "Allocated loopback ports ${if taken.is_empty() { "PORT=${ports.page}" } else { std.text.join(taken, " ") }} (OTel 127.0.0.1:${otel.otel_port}, PostHog localhost:${posthog.port})")
     let idx = m.entries.len()
     m.entries.push(WorldEntry {
         summary
@@ -384,6 +405,7 @@ pub fn Manager.request_boot(mut m: Manager, id: data.WorldId, repo: str, worktre
         ordered_steps: ordered
         step_index: 0
         otel_handle: .Some(otel.handle)
+        posthog_handle: .Some(posthog.handle)
         otel_token: otel.token
         boot_started_ns: std.sys.Clock.now()
         ports
@@ -410,6 +432,9 @@ pub fn Manager.tick(mut m: Manager, wait_ms: u64 = 20) -> bool needs { outside.W
                 changed = true
             }
         }
+        if m.entries[idx].posthog_handle is .Some(handle) {
+            for body in ProxyService.poll_posthog(handle) { if m.keep_posthog(idx, posthog_events(body, m.redactor)) { changed = true } }
+        }
         if m.entries[idx].otel_handle is .Some(oh) {
             let polled = OtelService.poll(oh)
             if polled.rejected != m.entries[idx].summary.otel_rejected { m.entries[idx].summary.otel_rejected = polled.rejected; changed = true }
@@ -429,6 +454,17 @@ pub fn Manager.tick(mut m: Manager, wait_ms: u64 = 20) -> bool needs { outside.W
     changed
 }
 
+/// Counts the events `names`, keeps the last of them, and says a new one once in the World's log.
+priv fn Manager.keep_posthog(mut m: Manager, idx: u64, names: Vec<str>) -> bool {
+    for name in names {
+        if !m.entries[idx].summary.posthog_events.contains(name) { push_world_log(mut m.log_seq, mut m.entries[idx].summary, "system", "PostHog stand-in: event '$name'") }
+        m.entries[idx].summary.posthog_received += 1
+        m.entries[idx].summary.posthog_events.push(name.clone())
+        if m.entries[idx].summary.posthog_events.len() > MAX_POSTHOG_EVENTS { let _ = m.entries[idx].summary.posthog_events.try_remove(0) }
+    }
+    !names.is_empty()
+}
+
 /// Pushes an S2 event-order schedule to a world's active front-door proxy (or stores it until Live).
 pub fn Manager.set_schedule(mut m: Manager, id: data.WorldId, schedule_json: str) -> bool needs { ProxyService } {
     let .Some(idx) = m.find_index(id) else { return false }
@@ -443,6 +479,7 @@ priv fn Manager.teardown(mut m: Manager, id: data.WorldId, grace_ms: u64, step_l
     let .Some(idx) = m.find_index(id) else { return 0 }
     if m.entries[idx].proxy_handle is .Some(ph) { ProxyService.stop(ph); m.entries[idx].proxy_handle = .None }
     if m.entries[idx].otel_handle is .Some(oh) { OtelService.stop(oh); m.entries[idx].otel_handle = .None }
+    m.entries[idx].stop_posthog()
     m.entries[idx].otel_token = ""; m.entries[idx].otel_ring.clear()
     let orphans = m.entries[idx].stop_procs(grace_ms)
     m.entries[idx].summary.url = ""
@@ -465,7 +502,7 @@ pub fn Manager.stop(mut m: Manager, id: data.WorldId, grace_ms: u64 = 1_000) -> 
 
 /// Stops all active worlds before `clawban-workshop` exits.
 pub fn Manager.stop_all(mut m: Manager, grace_ms: u64 = 500) needs { outside.Worlds, ProxyService, OtelService, std.sys.Fs } {
-    let ids: Vec<data.WorldId> = [e.summary.id.clone() for e in m.entries if !e.procs.is_empty() || e.proxy_handle.is_some() || e.otel_handle.is_some()]
+    let ids: Vec<data.WorldId> = [e.summary.id.clone() for e in m.entries if !e.procs.is_empty() || e.proxy_handle.is_some() || e.otel_handle.is_some() || e.posthog_handle.is_some()]
     for id in ids { let _ = m.stop(id, grace_ms) }
 }
 
