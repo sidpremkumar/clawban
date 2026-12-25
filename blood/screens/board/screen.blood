@@ -22,7 +22,7 @@ namespace screens.board
 }
 
 /// Where the user wants to go that isn't on this screen.
-@derive(Eq) pub enum Goes {
+@derive(Copy, Eq) pub enum Goes {
     Card(base.Id<base.of.Card>)
     /// The card is to be named in the message the user writes.
     Mention(base.Id<base.of.Card>)
@@ -100,7 +100,7 @@ pub struct Screen {
 /// `custom` is the user's own colour, also before the page has it.
 struct Painting { column: str, custom: Option<str>, picker: kit.ColourPicker }
 
-struct Starting { n: u64, card: base.Id<base.of.Card>, is_over: bool = false }
+@derive(Copy) struct Starting { n: u64, card: base.Id<base.of.Card>, is_over: bool = false }
 
 /// A card that the engine makes just now.
 struct Adding { n: u64, new: NewCard }
