@@ -213,9 +213,4 @@ fn plain_path(path: str) -> str {
     "/${std.text.join(parts, "/")}"
 }
 
-priv fn items_in(from: std.json.Value, key: str) -> Vec<std.json.Value> {
-    let .Some(list) = from.get_view(key) else { return [] }
-    let out: Vec<std.json.Value> = []
-    if list.is_array() { for i in 0..list.len() { if list.at_view(i) is .Some(item) { out.push(item.to_owned()) } } }
-    out
-}
+priv fn items_in(from: std.json.Value, key: str) -> Vec<std.json.Value> { if from.get_view(key) is .Some(list) { json.items(list) } else { [] } }

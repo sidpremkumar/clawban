@@ -173,7 +173,7 @@ fn link_in(session: str) -> Link {
     if !said.is_object() { return .Unreadable }
     if !flag_in(said, "authenticated") { return .TokenRejected }
     if said.get_view("scopes") is .Some(scopes) {
-        for i in 0..scopes.len() { if scopes.at_view(i) is .Some(scope) { if scope.as_str() == .Some("orchestration:operate") { return .Connected } } }
+        if json.items(scopes).any({ scope => scope.as_str() == .Some("orchestration:operate") }) { return .Connected }
     }
     .ReadOnly
 }
