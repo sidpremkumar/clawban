@@ -82,6 +82,8 @@ pub struct Owner {
     undone: Vec<data.Trouble> = []
     /// Why the Rust app's unsent messages couldn't be taken over.
     left_behind: Option<data.Trouble> = .None
+    /// Since when the boards that something else saved are in a file beside ours.
+    replaced: Option<data.Trouble> = .None
     /// The newest copy of the files as an older Clawban left them.
     older: Option<data.OlderCopy> = .None
     /// The notifications of what was settled since `tell_app` looked.
@@ -244,12 +246,17 @@ fn Owner.commit(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.Mom
 priv fn Owner.put(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.Moment) -> Option<data.Refused> needs { Rules, Saves } {
     if o.hushed() is .Some(why) { return .Some(why) }
     note_removals(o.boards.value, mut next)
-    if (try Keeper.save(o.home, next)) is .Err(why) {
+    let saved: Result<Option<str>, data.Refused> = try Keeper.save(o.home, next)
+    if saved is .Err(why) {
         o.trouble = .Some(data.Trouble { since: if o.trouble is .Some(old) { old.since } else { at }, text: why.why.clone(), in_files: true })
         o.tell([.Health])
-        return .Some(why)
+        return .Some(why.clone())
     }
     let topics: Vec<data.Topic> = changed(o.boards.value, next.value)
+    if saved is .Ok(.Some(theirs)) && o.replaced.is_none() {
+        o.replaced = .Some(data.Trouble { since: at, text: "Something else, such as another Mac, saved your boards after Clawban had read them. Clawban goes on with its own. The others are in the data folder, in $theirs." })
+        topics.push(.Health)
+    }
     let (before, now): (Vec<data.Trouble>, Vec<data.Trouble>) = (undelivered(o.boards.value), undelivered(next.value))
     for id in done_with(o.boards.value, next.value) { o.settled.push(id.clone()) }
     let is_shown: bool = waiting(o.boards.value) != waiting(next.value) || o.boards.value.before.is_some() && o.boards.value.before != next.value.before
@@ -592,7 +599,7 @@ priv fn with_paused(rows: Vec<data.BridgeRow>, paused: Vec<data.BridgeRow>) -> V
 /// All that the user should know of, the engine's own trouble first. With `of` nothing that is about another board, nor what doesn't say which.
 fn Owner.troubles(o: Owner, of: Option<base.Id<base.of.Board>> = .None) -> Vec<data.Trouble> {
     let troubles: Vec<data.Trouble> = []
-    for trouble in [o.trouble.clone(), o.settings_trouble.clone()] { if trouble is .Some(one) { troubles.push(one.clone()) } }
+    for trouble in [o.trouble.clone(), o.settings_trouble.clone(), o.replaced.clone()] { if trouble is .Some(one) { troubles.push(one.clone()) } }
     if o.hushed() is .Some(why) { troubles.push(data.Trouble { since: o.seen.at, text: why.why }) }
     if o.left_behind is .Some(trouble) { troubles.push(trouble.clone()) }
     if o.without_notes is .Some(since) { troubles.push(data.Trouble { since, text: "The disk with your boards can't mark what this Clawban wrote. If another Clawban saves there, or a save is cut off, the next start holds back what is under way and makes a further copy.", in_files: true }) }

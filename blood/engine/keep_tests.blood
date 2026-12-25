@@ -254,3 +254,33 @@ test "a link in the place of the logs gets no line, nothing is written where it 
         }
     }
 }
+
+test "the user reads where the boards are that another Mac saved after the start" {
+    provide { std.sys.Host, TitleRules, NoMissions, Syncs, OnThisMac, files.NoNotes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place: store.Place = store.Place.new(dir.join("data")?)?
+        std.sys.Fs.make_dir_all(place.path())?
+        for name in ["workspace.json", "workspace.backup.json"] { std.sys.write_text(dir.join("data/$name")?, START)? }
+        let held: Shared<std.sync.Mutex<store.Held>> = hold(place)?
+        defer let_go(move held)
+        provide { InStore(place, held) } {
+            let o: Owner = Owner.start("one", place, held, seen())?
+            let .Health(none) = o.read(.Health)? else { assert false; return }
+            let theirs: str = "$START "
+            std.sys.write_text(dir.join("data/workspace.json")?, theirs)?
+            let before: u64 = o.last()
+            let _ = o.act(asking("a", "Mow"), AT)?
+            assert o.news("one", before).events.contains(.Changed(.Health))
+            // Said once, and it stays until the engine ends.
+            let after: u64 = o.last()
+            let _ = o.act(asking("b", "Prune"), base.Moment { ms: AT.ms + 1 })?
+            assert !o.news("one", after).events.contains(.Changed(.Health))
+            let .Health(all) = o.read(.Health)? else { assert false; return }
+            let said: Vec<data.Trouble> = all.filter({ one => !none.contains(one) })
+            let kept: Vec<str> = [e.name.clone() for e in std.sys.Fs.list(place.path())? if e.name.starts_with("workspace.changed-")]
+            assert said.len() == 1 && said[0].since == AT && !said[0].in_files && kept.len() == 1 && said[0].text.ends_with("in ${kept[0]}.")
+            assert text_of(dir.join("data/${kept[0]}")?)? == theirs && titles(o)[0] == "Prune"
+        }
+    }
+}
