@@ -13,6 +13,7 @@ void shell_page_take(uint8_t *, size_t), shell_page_keep(uint64_t, const uint32_
 
 void shell_wake(void) {}
 void shell_slot_put(uint64_t host, uint32_t slot, NSView *view) { (void)host, (void)slot, (void)view; }
+bool shell_slot_takes(NSView *view, NSPoint at) { (void)view, (void)at; return true; }
 uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b) { (void)host, (void)kind, (void)mods, (void)a, (void)b; return 0; }
 
 enum { MOST_SECONDS = 15, FRAMES = 40 };

@@ -10,19 +10,17 @@
 @property NSPasteboard *draggingPasteboard;
 @property NSDragOperation draggingSourceOperationMask;
 @property NSWindow *draggingDestinationWindow;
+@property id draggingSource;
+@property NSInteger draggingSequenceNumber;
 @end
 @implementation DragProbe
 @end
 
-static id drag_target(NSWindow *win, NSPasteboard *pb, NSPoint in_content) {
-    DragProbe *d = [DragProbe new];
-    d.draggingPasteboard = pb, d.draggingSourceOperationMask = NSDragOperationCopy, d.draggingDestinationWindow = win;
-    d.draggingLocation = [win.contentView convertPoint:in_content toView:nil];
-    return ((id (*)(id, SEL, id))objc_msgSend)(win, NSSelectorFromString(@"_findDragTargetFrom:"), d);
-}
-
 void shell_start(void), shell_watch(uint64_t), shell_stay_back(uint64_t), shell_moving_run(uint64_t, uint64_t);
 void shell_composer_open(uint64_t, uint32_t), shell_composer_name(uint64_t, uint32_t, const uint8_t *, size_t, const uint8_t *, size_t);
+
+uint64_t shell_composer_heard(uint64_t, uint32_t);
+void shell_composer_close(uint64_t, uint32_t);
 
 static NSWindow *g_win;
 void *blood_mac_nswindow(uint64_t host) { (void)host; return (__bridge void *)g_win; }
@@ -33,6 +31,79 @@ static int moving(NSView *view) {
     for (CALayer *layer in view.layer.sublayers) n += layer.animationKeys.count > 0;
     for (NSView *in in view.subviews) n += moving(in);
     return n;
+}
+
+// The window of the test. The first `slots` of: the chat's drop zone and box, the dialog's box and drop zone. The chat lies behind the dialog when there is one. With `cut`
+// Blood draws something over all of them.
+static uint64_t host = 7;
+// How far the dialog lies from its place, and how much wider it is.
+static float g_away, g_wider;
+static void lay_out(int slots, bool cut) {
+    bool dialog = slots > 2;
+    SlotAt at[] = {
+        { .slot = 1 | DROP_SLOTS, .shown = 1, .under = dialog, .light = 1, .x = 10, .y = 10, .w = 350, .h = 270 },
+        { .slot = 1, .shown = 1, .under = dialog, .light = 1, .x = 40, .y = 40, .w = 200, .h = 40 },
+        { .slot = 2, .shown = 1, .over = 1, .light = 1, .x = 60 + g_away, .y = 100, .w = 100 + g_wider, .h = 40 },
+        { .slot = 2 | DROP_SLOTS, .shown = 1, .over = 1, .light = 1, .x = 50 + g_away, .y = 90, .w = 200 + g_wider, .h = 100 },
+    };
+    for (int i = 0; i < 4 && cut; i++) at[i].cut_w = 400, at[i].cut_h = 300;
+    shell_slots_place(host, at, (size_t)slots);
+}
+
+static NSTextView *g_texts[3];
+static void find_texts(NSView *in, uint32_t slot) {
+    if ([in isKindOfClass:NSTextView.class] && in != g_texts[2]) g_texts[slot] = (NSTextView *)in;
+    for (NSView *view in in.subviews) find_texts(view, slot);
+}
+
+// Stands in for Blood's own view, which gets what no slot wants.
+static NSView *g_over;
+static void page_and_dialog(int slots, bool cut) {
+    shell_composer_close(host, 1), shell_composer_close(host, 2);
+    g_win.contentView = [NSView new];
+    // The dialog's box is there first, so the chat's lie above its drop zone until a frame has them.
+    shell_composer_open(host, 2), find_texts(g_win.contentView, 2);
+    lay_out(slots, cut), lay_out(0, cut);
+    shell_composer_open(host, 1), find_texts(g_win.contentView, 1);
+    lay_out(slots, cut);
+    g_over = [[NSView alloc] initWithFrame:g_win.contentView.bounds];
+    [g_win.contentView addSubview:g_over];
+    shell_slots_raise(g_win);
+}
+
+static int g_lit;
+// What came to the two boxes: their text, or how often files did. And how many are still lit up.
+static NSString *came(bool words) {
+    enum { FILES = 15, OVER = 17, AWAY };
+    int n[3] = { 0 };
+    g_lit = 0;
+    for (uint32_t slot = 1; slot < 3; slot++) for (uint64_t what; (what = shell_composer_heard(host, slot));) n[slot] += what == FILES, g_lit += (what == OVER) - (what == AWAY);
+    // A file never comes as text.
+    return words || g_texts[1].string.length + g_texts[2].string.length ? [NSString stringWithFormat:@"1:%@ 2:%@", g_texts[1].string, g_texts[2].string] : [NSString stringWithFormat:@"1:%d 2:%d", n[1], n[2]];
+}
+
+static NSPoint in_window(NSPoint at) { return [g_win.contentView convertPoint:NSMakePoint(at.x, NSHeight(g_win.contentView.bounds) - at.y) toView:nil]; }
+
+enum { OPENS = 1, GOES, BOX_GOES, MOVES, GROWS };
+// `meanwhile` happens to the dialog once the drag is over what AppKit finds, which then hears of it once more, whatever it said before.
+static void drop(NSPasteboard *pb, NSPoint in_content, int meanwhile) {
+    DragProbe *d = [DragProbe new];
+    d.draggingPasteboard = pb, d.draggingSourceOperationMask = NSDragOperationCopy, d.draggingDestinationWindow = g_win, d.draggingSequenceNumber = 1;
+    d.draggingLocation = in_window(in_content);
+    id<NSDraggingInfo> drag = (id)d;
+    NSView *to = ((id (*)(id, SEL, id))objc_msgSend)(g_win, NSSelectorFromString(@"_findDragTargetFrom:"), d);
+    bool may = [to draggingEntered:drag] != NSDragOperationNone && [to draggingUpdated:drag] != NSDragOperationNone;
+    g_away = meanwhile == MOVES ? 150 : 0, g_wider = meanwhile == GROWS ? 50 : 0;
+    if (meanwhile) lay_out(meanwhile == GOES || meanwhile == BOX_GOES ? 2 : 4, false);
+    if (meanwhile == BOX_GOES) shell_composer_close(host, 2);
+    if (meanwhile) may = [to draggingUpdated:drag] != NSDragOperationNone;
+    g_away = g_wider = 0;
+    if (may && [to prepareForDragOperation:drag] && [to performDragOperation:drag]) [to concludeDragOperation:drag];
+}
+
+static void fill(NSPasteboard *pb, bool words) {
+    [pb clearContents];
+    words ? [pb setString:@"words" forType:NSPasteboardTypeString] : [pb writeObjects:@[[NSURL fileURLWithPath:@"/etc/hosts"]]];
 }
 
 int main(void) {
@@ -99,40 +170,61 @@ int main(void) {
             printf("%s a chat that is %s takes files\n", ok ? "ok  " : "FAIL", i == 1 ? "gone no longer" : i ? "back" : "there");
         }
 
-        // AppKit finds a freshly opened composer and its drop zone for drags both on the page and inside a dialog (ShellFront),
-        // skips covered or cut-out slots, and a drop zone that hides for a frame never turns into a ShellMoving.
+        // A chat in slot 1 with its drop zone, and a dialog's box in slot 2 with one drawn for it or not. Blood's view lies over the page.
+        // Each drop goes as AppKit has it: to what it finds, which is asked and then given it. What came to each box is counted.
         NSPasteboard *pb = [NSPasteboard pasteboardWithUniqueName];
-        for (int dialog = 0; dialog < 2; dialog++) {
-            g_win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 300) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
-            g_win.releasedWhenClosed = NO;
-            shell_watch(8 + (uint64_t)dialog);
-            shell_composer_open(8 + (uint64_t)dialog, 1);
-            SlotAt both[2] = {
-                { .slot = 1, .shown = 1, .over = (uint32_t)dialog, .light = 1, .x = 40, .y = 40, .w = 200, .h = 60 },
-                { .slot = 1 | DROP_SLOTS, .shown = 1, .over = (uint32_t)dialog, .light = 1, .x = 20, .y = 20, .w = 320, .h = 220 },
-            };
-            shell_slots_place(8 + (uint64_t)dialog, both, 2);
-            // Hide the drop zone for a frame, then show it again: it must stay a DropZone, never become ShellMoving.
-            shell_slots_place(8 + (uint64_t)dialog, both, 1);
-            shell_slots_place(8 + (uint64_t)dialog, both, 2);
-            NSPoint on_box = NSMakePoint(100, 230), beside_box = NSMakePoint(280, 150);
-            [pb clearContents], [pb writeObjects:@[[NSURL fileURLWithPath:@"/etc/hosts"]]];
-            id f_box = drag_target(g_win, pb, on_box), f_zone = drag_target(g_win, pb, beside_box);
-            [pb clearContents], [pb addTypes:NSFilePromiseReceiver.readableDraggedTypes owner:nil];
-            id p_box = drag_target(g_win, pb, on_box), p_zone = drag_target(g_win, pb, beside_box);
-            [pb clearContents], [pb setString:@"hello" forType:NSPasteboardTypeString];
-            id t_box = drag_target(g_win, pb, on_box), t_zone = drag_target(g_win, pb, beside_box);
-            bool hit = f_box && p_box && [NSStringFromClass([t_box class]) isEqual:@"Composer"]
-                && [NSStringFromClass([f_zone class]) isEqual:@"DropZone"] && [NSStringFromClass([p_zone class]) isEqual:@"DropZone"] && !t_zone;
-            // Covered or cut out: neither box nor drop zone catches the drag.
-            both[0].under = 1, both[1].under = 1, shell_slots_place(8 + (uint64_t)dialog, both, 2);
-            [pb clearContents], [pb writeObjects:@[[NSURL fileURLWithPath:@"/etc/hosts"]]];
-            bool blocked = !drag_target(g_win, pb, on_box) && !drag_target(g_win, pb, beside_box);
-            both[0].under = 0, both[1].under = 0, both[0].cut_x = 40, both[0].cut_y = 40, both[0].cut_w = 200, both[0].cut_h = 60;
-            both[1].cut_x = 20, both[1].cut_y = 20, both[1].cut_w = 320, both[1].cut_h = 220, shell_slots_place(8 + (uint64_t)dialog, both, 2);
-            blocked &= !drag_target(g_win, pb, on_box) && !drag_target(g_win, pb, beside_box);
-            failed += !(hit && blocked);
-            printf("%s %s drag hit-testing finds composer and drop zone and skips covered slots\n", hit && blocked ? "ok  " : "FAIL", dialog ? "in a dialog," : "on the page,");
+        const struct { const char *name; int slots, cut, x, y; const char *files, *words; } drops_at[] = {
+            { "a chat's box takes both", 2, 0, 100, 60, "1:1 2:0", "1:words 2:" },
+            { "the rest of a chat takes files", 2, 0, 280, 150, "1:1 2:0", "1: 2:" },
+            { "beside a chat nothing is taken", 2, 0, 390, 290, "1:0 2:0", "1: 2:" },
+            { "a dialog's box takes both", 4, 0, 100, 110, "1:0 2:1", "1: 2:words" },
+            { "the rest of a dialog takes files, and the chat behind it nothing", 4, 0, 200, 170, "1:0 2:1", "1: 2:" },
+            { "beside a dialog the chat behind it takes nothing", 4, 0, 330, 60, "1:0 2:0", "1: 2:" },
+            { "a dialog's box without a drop zone of its own takes both", 3, 0, 100, 110, "1:0 2:1", "1: 2:words" },
+            { "the rest of that dialog takes nothing", 3, 0, 200, 170, "1:0 2:0", "1: 2:" },
+            { "what is drawn over a dialog takes nothing", 4, 1, 100, 110, "1:0 2:0", "1: 2:" },
+            { "nor what is drawn over a chat", 2, 1, 100, 60, "1:0 2:0", "1: 2:" },
+        };
+        for (size_t i = 0; i < sizeof drops_at / sizeof *drops_at; i++) for (int words = 0; words < 2; words++) {
+            typeof(*drops_at) *it = &drops_at[i];
+            page_and_dialog(it->slots, it->cut);
+            fill(pb, words);
+            NSPoint at = NSMakePoint(it->x, it->y);
+            drop(pb, at, 0);
+            NSString *got = came(words), *want = @(words ? it->words : it->files);
+            // What is clicked and scrolled there: the box that takes words, or else what Blood draws. Never the drop zone.
+            g_over.hidden = YES;
+            NSView *hit = [g_win.contentView hitTest:[g_win.contentView.superview convertPoint:in_window(at) fromView:nil]];
+            ok = [got isEqual:want] && hit == ([@(it->words) hasPrefix:@"1:words"] ? g_texts[1] : [@(it->words) hasSuffix:@":words"] ? g_texts[2] : g_win.contentView);
+            failed += !ok;
+            printf("%s %s: %s%s\n", ok ? "ok  " : "FAIL", it->name, words ? "words" : "files", ok ? "" : [NSString stringWithFormat:@": %@, not %@, %@", got, want, hit].UTF8String);
+        }
+        // Two boxes in one dialog, neither with a drop zone drawn for it: each takes its own.
+        for (uint32_t mine = 1; mine < 3; mine++) for (int words = 0; words < 2; words++) {
+            page_and_dialog(0, false);
+            SlotAt both[] = { { .slot = 1, .shown = 1, .over = 1, .light = 1, .x = 60, .y = 40, .w = 100, .h = 40 }, { .slot = 2, .shown = 1, .over = 1, .light = 1, .x = 60, .y = 100, .w = 100, .h = 40 } };
+            shell_slots_place(host, both, 2);
+            fill(pb, words), drop(pb, NSMakePoint(100, mine == 1 ? 60 : 110), 0);
+            NSString *got = came(words), *want = words ? mine == 1 ? @"1:words 2:" : @"1: 2:words" : mine == 1 ? @"1:1 2:0" : @"1:0 2:1";
+            ok = [got isEqual:want];
+            failed += !ok;
+            printf("%s of two boxes in a dialog, number %u takes its own: %s%s\n", ok ? "ok  " : "FAIL", mine, words ? "words" : "files", ok ? "" : [NSString stringWithFormat:@": %@", got].UTF8String);
+        }
+        const struct { const char *name; int slots, what, x, y; const char *files, *words; } meanwhile[] = {
+            { "a dialog that opens during a drag over a chat stops the drop", 2, OPENS, 100, 60, "1:0 2:0", "1: 2:" },
+            { "a drop on a dialog that just went goes nowhere", 4, GOES, 100, 110, "1:0 2:0", "1: 2:" },
+            { "nor on one whose box is gone", 4, BOX_GOES, 100, 110, "1:0 2:0", "1: 2:" },
+            { "nor on one that moved away", 4, MOVES, 100, 110, "1:0 2:0", "1: 2:" },
+            { "one that grew still takes it", 4, GROWS, 100, 110, "1:0 2:1", "1: 2:words" },
+            { "a chat whose dialog goes during the drag takes it again", 4, GOES, 100, 60, "1:1 2:0", "1:words 2:" },
+        };
+        for (size_t i = 0; i < sizeof meanwhile / sizeof *meanwhile; i++) for (int words = 0; words < 2; words++) {
+            page_and_dialog(meanwhile[i].slots, false);
+            fill(pb, words), drop(pb, NSMakePoint(meanwhile[i].x, meanwhile[i].y), meanwhile[i].what);
+            NSString *got = came(words), *want = @(words ? meanwhile[i].words : meanwhile[i].files);
+            ok = [got isEqual:want] && g_lit == 0;
+            failed += !ok;
+            printf("%s %s: %s%s\n", ok ? "ok  " : "FAIL", meanwhile[i].name, words ? "words" : "files", ok ? "" : [NSString stringWithFormat:@": %@, %d", got, g_lit].UTF8String);
         }
         [pb releaseGlobally];
     }

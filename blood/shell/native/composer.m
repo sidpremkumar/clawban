@@ -264,30 +264,30 @@ static NSURL *drop_folder(void) {
 // A drag that began in this app has a source. A page in it, which an agent wrote, may give one the address of any file, so none of its files
 // is taken, nor its address as text.
 static bool is_ours(id<NSDraggingInfo> drag) { return drag.draggingSource && (has_files(drag.draggingPasteboard) || has_promised(drag.draggingPasteboard)); }
-// Nor is anything taken behind a dialog.
-- (bool)refuses:(id<NSDraggingInfo>)drag { return is_ours(drag) || shell_slot_covered(self); }
-- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)drag {
-    if ([self refuses:drag]) return NSDragOperationNone;
-    if (!has_files(drag.draggingPasteboard) && !has_promised(drag.draggingPasteboard)) return [super draggingEntered:drag];
-    [self over:true from:1];
-    return NSDragOperationCopy;
+static bool brings_files(id<NSDraggingInfo> drag) { return has_files(drag.draggingPasteboard) || has_promised(drag.draggingPasteboard); }
+// Nor is anything taken behind a dialog or once the box is gone. What was over it until then no longer is.
+- (bool)refuses:(id<NSDraggingInfo>)drag {
+    bool no = is_ours(drag) || !shell_slot_takes(self, drag.draggingLocation);
+    if (no) [self over:false from:3];
+    return no;
 }
-- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)drag {
-    if ([self refuses:drag]) return NSDragOperationNone;
-    return (self.overMask & 1) ? NSDragOperationCopy : [super draggingUpdated:drag];
-}
-- (void)draggingExited:(id<NSDraggingInfo>)drag { (self.overMask & 1) ? [self over:false from:1] : [super draggingExited:drag]; }
-- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)drag { return ![self refuses:drag] && ((self.overMask & 1) || [super prepareForDragOperation:drag]); }
-- (BOOL)performDragOperation:(id<NSDraggingInfo>)drag {
-    if ([self refuses:drag]) return NO;
-    if (!(self.overMask & 1)) return [super performDragOperation:drag];
+- (BOOL)drops:(id<NSDraggingInfo>)drag {
     [self over:false from:3];
     if (![self takeFiles:drag.draggingPasteboard]) [self takePromised:drag.draggingPasteboard];
     return YES;
 }
-- (void)concludeDragOperation:(id<NSDraggingInfo>)drag {
-    if (!has_files(drag.draggingPasteboard) && !has_promised(drag.draggingPasteboard)) [super concludeDragOperation:drag];
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)drag { return [self refuses:drag] ? NSDragOperationNone : brings_files(drag) ? [self draggingUpdated:drag] : [super draggingEntered:drag]; }
+// Files are asked about anew each time: a dialog may have closed since they came.
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)drag {
+    if ([self refuses:drag]) return NSDragOperationNone;
+    if (!brings_files(drag)) return [super draggingUpdated:drag];
+    [self over:true from:1];
+    return NSDragOperationCopy;
 }
+- (void)draggingExited:(id<NSDraggingInfo>)drag { brings_files(drag) ? [self over:false from:1] : [super draggingExited:drag]; }
+- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)drag { return ![self refuses:drag] && (brings_files(drag) || [super prepareForDragOperation:drag]); }
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)drag { return ![self refuses:drag] && (brings_files(drag) ? [self drops:drag] : [super performDragOperation:drag]); }
+- (void)concludeDragOperation:(id<NSDraggingInfo>)drag { if (!brings_files(drag)) [super concludeDragOperation:drag]; }
 
 // What is dropped, dictated or typed. Signs that mean something to Blood (`cleaned` in kit/composer) aren't for a message.
 - (void)insertText:(id)text replacementRange:(NSRange)r {
@@ -297,7 +297,8 @@ static bool is_ours(id<NSDraggingInfo> drag) { return drag.draggingSource && (ha
     if ([plain rangeOfCharacterFromSet:signs].length) text = [[plain componentsSeparatedByCharactersInSet:signs] componentsJoinedByString:@""];
     [super insertText:text replacementRange:r];
 }
-- (NSArray<NSPasteboardType> *)readablePasteboardTypes { return @[NSPasteboardTypeString]; }
+// AppKit takes dropped words only by the older name of the two.
+- (NSArray<NSPasteboardType> *)readablePasteboardTypes { return @[NSPasteboardTypeString, @"NSStringPboardType"]; }
 - (BOOL)readSelectionFromPasteboard:(NSPasteboard *)board type:(NSPasteboardType)type {
     NSString *text = [board stringForType:type];
     if (text) [self insertText:text replacementRange:self.rangeForUserTextChange];
@@ -372,29 +373,42 @@ static bool is_ours(id<NSDraggingInfo> drag) { return drag.draggingSource && (ha
 @end
 
 // What is dropped anywhere on a chat goes to its box. The app draws the chat over a slot of its own for this; clicks and the wheel
-// pass through it, while AppKit finds it for a drag all the same.
-@interface DropZone : NSView
+// pass through it, while AppKit finds it for a drag all the same. In a dialog it takes what is for the box itself too (slots.m).
+@interface DropZone : NSView <ShellZone>
 @property (weak) Composer *box;
+// Whether it is for text too, and whether some is over its box.
+@property bool text, within;
 @end
 @implementation DropZone
 - (NSView *)hitTest:(NSPoint)point { (void)point; return nil; }
 - (BOOL)isAccessibilityElement { return NO; }
-- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)drag {
-    // Other things, such as text, only go to the box itself.
-    bool files = has_files(drag.draggingPasteboard) || has_promised(drag.draggingPasteboard);
-    if (!files || !self.box || [self.box refuses:drag]) return NSDragOperationNone;
-    [self.box over:true from:2];
-    return NSDragOperationCopy;
+- (void)takesText:(bool)is {
+    NSArray *files = [@[NSPasteboardTypeFileURL] arrayByAddingObjectsFromArray:NSFilePromiseReceiver.readableDraggedTypes];
+    if (is == self.text && self.registeredDraggedTypes.count) return;
+    self.text = is;
+    [self unregisterDraggedTypes], [self registerForDraggedTypes:is ? self.box.acceptableDragTypes ?: files : files];
 }
-- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)drag { return self.box && (self.box.overMask & 2) && ![self.box refuses:drag] ? NSDragOperationCopy : NSDragOperationNone; }
-- (void)draggingExited:(id<NSDraggingInfo>)drag { (void)drag; if (self.box.overMask & 2) [self.box over:false from:2]; }
-- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)drag { return self.box && (self.box.overMask & 2) && ![self.box refuses:drag]; }
-- (BOOL)performDragOperation:(id<NSDraggingInfo>)drag {
-    if (!self.box || !(self.box.overMask & 2) || [self.box refuses:drag]) return NO;
-    [self.box over:false from:3];
-    if (![self.box takeFiles:drag.draggingPasteboard]) [self.box takePromised:drag.draggingPasteboard];
-    return YES;
+// Text only goes to the box itself.
+- (bool)takes:(id<NSDraggingInfo>)drag {
+    NSView *box = brings_files(drag) ? self : self.box.enclosingScrollView;
+    return self.box && ![self.box refuses:drag] && shell_slot_takes(self, drag.draggingLocation) && NSPointInRect([box convertPoint:drag.draggingLocation fromView:nil], box.bounds);
 }
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)drag { return self.within = false, [self draggingUpdated:drag]; }
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)drag {
+    if (![self takes:drag]) return [self draggingExited:drag], NSDragOperationNone;
+    if (brings_files(drag)) return [self.box over:true from:2], NSDragOperationCopy;
+    bool was = self.within;
+    self.within = true;
+    return was ? [self.box draggingUpdated:drag] : [self.box draggingEntered:drag];
+}
+- (void)draggingExited:(id<NSDraggingInfo>)drag {
+    if (self.within) [self.box draggingExited:drag];
+    self.within = false;
+    [self.box over:false from:2];
+}
+- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)drag { return [self takes:drag] && [self.box prepareForDragOperation:drag]; }
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)drag { return [self takes:drag] && [self.box performDragOperation:drag]; }
+- (void)concludeDragOperation:(id<NSDraggingInfo>)drag { self.within = false, [self.box concludeDragOperation:drag]; }
 @end
 
 // MARK: Boxes by window and slot
@@ -472,7 +486,7 @@ void shell_composer_open(uint64_t host, uint32_t slot) {
     shell_slot_put(host, slot, scroll);
     DropZone *zone = [DropZone new];
     zone.box = c;
-    [zone registerForDraggedTypes:[@[NSPasteboardTypeFileURL] arrayByAddingObjectsFromArray:NSFilePromiseReceiver.readableDraggedTypes]];
+    [zone takesText:false];
     shell_slot_put(host, slot | DROP_SLOTS, zone);
 }
 
