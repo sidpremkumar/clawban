@@ -55,7 +55,7 @@ step map scripts/facts.py map ${GITHUB_ACTIONS:+--notes}
 step guard scripts/facts_tests.py
 hands() { scripts/measure/usage_tests.sh && scripts/measure/beside_tests.sh && scripts/drive/play_tests.sh && scripts/takeover/window_tests.sh && scripts/update/gate_tests.sh; }
 some hands hands
-publishing() { scripts/pack/workflow_tests.rb && scripts/pack/signing_tests.rb && scripts/pack/plan_tests.sh && scripts/pack/publish_tests.sh; }
+publishing() { scripts/pack/workflow_tests.rb && scripts/pack/signing_tests.rb && scripts/pack/plan_tests.sh && scripts/pack/tools_tests.sh && scripts/pack/publish_tests.sh; }
 some publishing publishing
 some bar scripts/bar_test.sh
 some drain scripts/drain_test.sh

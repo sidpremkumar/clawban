@@ -52,7 +52,7 @@ is "what counts besides" "$more" "blood/pack/AppIcon.icns blood/pack/first-beta.
 is "on, a change of the app" "$(plan on Change blood/mac/main.blood)" release
 is "on, a change of the text for the captain" "$(plan on Change blood/prompts/captain.md)" release
 is "on, docs, tests, scripts, proofs, spikes and the iPhone app" "$(plan on Change blood/PLAN.md blood/AGENTS.md blood/docs/a.md blood/mac/a_tests.blood blood/rex/samples/a.json \
-    blood/scripts/check.sh blood/proofs/a/main.blood blood/spikes/a/main.blood blood/ios/main.blood blood/pack/check.sh blood/pack/publish.sh blood/pack/promote.sh blood/.gitignore)" none
+    blood/scripts/check.sh blood/proofs/a/main.blood blood/spikes/a/main.blood blood/ios/main.blood blood/pack/check.sh blood/pack/publish.sh blood/pack/promote.sh blood/pack/certificate.sh blood/pack/notes.sh blood/pack/appcast.sh blood/pack/ed25519.sh blood/pack/ed25519.swift blood/.gitignore)" none
 is "on, a change in rust/" "$(plan on Change rust/crates/a.rs)" none
 is "on, a change that opts out" "$(plan on 'Change [skip release]' blood/mac/main.blood)" none
 is "off, a change in blood/" "$(plan off Change blood/mac/main.blood blood/package.lock)" none

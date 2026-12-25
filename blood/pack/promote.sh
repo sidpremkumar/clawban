@@ -40,7 +40,7 @@ ditto -x -k "$zip" "$work/app" && app="$work/app/Clawban.app" || die "the zip of
 id="$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" public="$(plutil -extract SUPublicEDKey raw "$app/Contents/Info.plist")" || die "the app of $tag can't be read"
 blood/pack/check.sh "$app" --id "$id" --version "$version" --build "$build" --team "$team" --release || die "the app of $tag isn't as it has to be"
 rm -rf "$work/app"
-[ "$(rust/scripts/ed25519.sh public "$key_file")" = "$public" ] || die "the app of $tag knows another key"
+[ "$(blood/pack/ed25519.sh public "$key_file")" = "$public" ] || die "the app of $tag knows another key"
 [ "$of" = "$version" ] && [ "$url" = "https://github.com/$repo/releases/download/$tag/Clawban-$version.zip" ] && [ "$length" = "$(stat -f %z "$zip")" ] || die "the feed of $tag offers something else"
 signed "$public" "$signature" "$zip" || die "the zip of $tag isn't signed with the key that its app knows"
 signed_feed "$public" "$out/appcast.xml" || die "the feed of $tag isn't signed as it was"

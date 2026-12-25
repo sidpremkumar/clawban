@@ -220,7 +220,7 @@ jobs:
           NAME=$(sed -n 's/^ *CODE_SIGN_IDENTITY: *//p' project.yml | head -1 | sed 's/^"\(.*\)"$/\1/')
           TEAM=$(sed -n 's/^ *DEVELOPMENT_TEAM: *//p' project.yml | head -1)
           [ -n "$NAME" ] && [[ "$TEAM" =~ ^[A-Z0-9]{10}$ ]] || { echo "::error::project.yml doesn't name them"; exit 1; }
-          SHA1=$(rust/scripts/signing-identity.sh find "$NAME" "$TEAM" 2>/dev/null) && [[ "$SHA1" =~ ^[0-9A-F]{40}$ ]] || { echo "::error::No certificate that project.yml names can be used"; exit 1; }
+          SHA1=$(blood/pack/certificate.sh find "$NAME" "$TEAM" 2>/dev/null) && [[ "$SHA1" =~ ^[0-9A-F]{40}$ ]] || { echo "::error::No certificate that project.yml names can be used"; exit 1; }
           SIGNED_IN="$FOLDER" blood/scripts/pack/signed.sh "$SHA1" "$TEAM" 2>&1 |
             perl -pe 'BEGIN { $| = 1 } s/\Q$ENV{SHA1}\E|Apple Development: .*?\([A-Z0-9]{10}\)|\Q$ENV{NAME}\E/(the certificate)/gi; s/\Q$ENV{TEAM}\E/(the team)/g'
 
@@ -362,7 +362,7 @@ jobs:
           [ -n "$name" ] && [[ "$team" =~ ^[A-Z0-9]{10}$ ]] || { echo "::error::project.yml doesn't name them"; exit 1; }
           printf '%s' "$name" > "$FOLDER/name"
           printf '%s' "$team" > "$FOLDER/team"
-          if ! rust/scripts/signing-identity.sh find "$name" "$team" > "$FOLDER/certificate" 2> "$FOLDER/why"; then
+          if ! blood/pack/certificate.sh find "$name" "$team" > "$FOLDER/certificate" 2> "$FOLDER/why"; then
             case "$(cat "$FOLDER/why")" in
               *"of another team or expired"*) why="there are only expired ones, or some of another team" ;;
               *"no signing identity"*) why="there is none with the name in project.yml" ;;

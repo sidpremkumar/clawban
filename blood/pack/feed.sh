@@ -9,14 +9,13 @@ project() {
     [ -n "$value" ] || die "project.yml has no $1"
     echo "$value"
 }
-# The key that signs releases, or it stops. It has to be the one that installed copies know, by both of the places that name it.
+# The key that signs releases, or it stops. It has to be the one that installed copies know.
 the_release_key() {
-    local about
+    local public
     [ -f "$key_file" ] || die "the key that signs updates isn't on this Mac"
-    about="$(scripts/rune/manifest-key.sh "$key_file" 2>/dev/null)" || die "the key that signs updates can't be read, or can't sign all the feeds"
-    case "$about" in "release key "*) ;; *) die "that isn't the key of scripts/rune/manifest-key.pub" ;; esac
-    [ "$(rust/scripts/ed25519.sh public "$key_file")" = "$(project SUPublicEDKey)" ] || die "that isn't the key of project.yml's SUPublicEDKey"
-    echo "Updates are signed with the $about"
+    public="$(blood/pack/ed25519.sh manifest-public "$key_file" 2>/dev/null)" || die "the key that signs updates can't be read, or can't sign all the feeds"
+    [ "$public" = "$(project SUPublicEDKey)" ] || die "that isn't the key of project.yml's SUPublicEDKey"
+    echo "Updates are signed with the release key"
 }
 # Only the switch, and only a commit of main.
 only_from_main() {
@@ -28,7 +27,7 @@ only_from_main() {
 }
 sign_update() { "$sparkle/bin/sign_update" --ed-key-file "$key_file" "$@"; }
 # signed PUBLIC SIGNATURE FILE. By Apple's own code, with the public key that the app itself has.
-signed() { rust/scripts/ed25519.sh verify "$1" "$2" "$3" 2>/dev/null; }
+signed() { blood/pack/ed25519.sh verify "$1" "$2" "$3" 2>/dev/null; }
 # signed_feed PUBLIC FEED: Sparkle signs the first bytes, and says at the end how many they are. Nothing else may stand after them.
 signed_feed() {
     local length signature

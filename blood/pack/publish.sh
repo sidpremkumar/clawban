@@ -35,7 +35,7 @@ certificate="${PACK_SIGN:--}"
 if [ -z "$dry" ]; then
     only_from_main
     team="$(project DEVELOPMENT_TEAM)" out="$work/out"
-    certificate="$(rust/scripts/signing-identity.sh find "$(project CODE_SIGN_IDENTITY)" "$team" 2>/dev/null)" || die "this Mac has no certificate that project.yml names and that can be used"
+    certificate="$(blood/pack/certificate.sh find "$(project CODE_SIGN_IDENTITY)" "$team" 2>/dev/null)" || die "this Mac has no certificate that project.yml names and that can be used"
 fi
 [ -z "$(git status --porcelain -- blood)" ] || die "there are changes in blood/ that aren't committed, and an update has to be a commit"
 [ "$(git rev-parse --is-shallow-repository)" = false ] || die "this is a shallow clone, and the version is the number of commits"
@@ -62,7 +62,7 @@ fi
 sparkle="$(blood/pack/sparkle.sh)"
 
 # 2. The app, packed and then as it comes out of its zip.
-app="$work/Clawban.app" public="$(rust/scripts/ed25519.sh public "$key_file")"
+app="$work/Clawban.app" public="$(blood/pack/ed25519.sh public "$key_file")"
 env -u PACK_ID -u PACK_REQUIREMENT PACK_VERSION="$version" PACK_BUILD="$build" PACK_SIGN="$certificate" PACK_TEAM="$team" PACK_KEY="$public" \
     PACK_FEED="$(project SUFeedURL)" PACK_BETA_FEED="$(project ClawbanBetaFeedURL)" blood/pack/pack.sh "$app" $release
 value() { plutil -extract "$1" raw "$app/Contents/Info.plist"; }
@@ -70,20 +70,14 @@ id="$(value CFBundleIdentifier)"
 ditto -c -k --sequesterRsrc --keepParent "$app" "$out/$zip"
 rm -rf "$app" && ditto -x -k "$out/$zip" "$work"
 blood/pack/check.sh "$app" --id "$id" --version "$version" --build "$build" --team "$team" $release || die "what comes out of the zip isn't the app"
-[ "$team" = none ] || rust/scripts/signing-identity.sh check "$app" "$id" "$(project CODE_SIGN_IDENTITY)" "$team" >/dev/null 2>&1 || die "installed copies wouldn't take this app's signature"
+[ "$team" = none ] || blood/pack/certificate.sh check "$app" "$id" "$(project CODE_SIGN_IDENTITY)" "$team" >/dev/null 2>&1 || die "installed copies wouldn't take this app's signature"
 public="$(value SUPublicEDKey)" length="$(stat -f %z "$out/$zip")" sum="$(shasum -a 256 "$out/$zip" | cut -d' ' -f1)"
 rm -rf "$app"
 
 # 3. The notes, and the feeds. Both plans read "Built from", and the workflow and promote.sh "App: blood".
 attributes="$(sign_update "$out/$zip")" || die "Sparkle doesn't sign the zip"
 signature="$(sed -n 's/.*sparkle:edSignature="\([^"]*\)".*/\1/p' <<<"$attributes")"
-if [ -n "$dry" ]; then from=(--dry-run); else
-    from=(--repo "$repo")
-    # The first beta of this app has a few sentences in place of its commits. All later ones find one before them.
-    texts="$(gh api "repos/$repo/releases?per_page=100" --jq '.[].body // ""')" || die "GitHub doesn't say which betas there are"
-    grep -qx "App: blood" <<<"${texts//$'\r'/}" || from+=(--override-notes "$(cat blood/pack/first-beta.txt)")
-fi
-rust/scripts/xtask.sh beta-notes --version "$version" --build "$build" --html-out "$work/notes.html" --notes-out "$work/notes.md" "${from[@]}"
+blood/pack/notes.sh "$version" "$build" "$work" ${release:+"$repo"} || die "the notes can't be written"
 printf '%s\n\nApp: blood\nBuilt from `%s` (build `%s`).\n' "$(cat "$work/notes.md")" "$sha" "$build" >"$work/text.md"
 files=("$out/$zip" "$out/appcast.xml") feeds=("$out/appcast.xml")
 if [ "$team" != none ]; then
@@ -95,7 +89,7 @@ if [ "$team" != none ]; then
     done
     feeds+=("$out/beta.json")
 fi
-scripts/rune/appcast.sh "$version" "$build" "$url" "$attributes" "$work/notes.html" >"$out/appcast.xml"
+blood/pack/appcast.sh "$version" "$build" "$url" "$attributes" "$work/notes.html" >"$out/appcast.xml"
 # The last change to it.
 sign_update "$out/appcast.xml" >/dev/null || die "Sparkle doesn't sign the feed"
 

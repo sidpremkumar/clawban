@@ -18,8 +18,8 @@ if [ ! -x "${CLAWBAN_XTASK:-}" ]; then rust/scripts/xtask.sh >/dev/null 2>&1; ex
 
 # The world that each case gets a copy of: repo/, origin/, bin/ first on the PATH, gh/ with what is published.
 B="$T/base" R="$T/base/repo"
-mkdir -p "$B/bin" "$B/gh" "$B/tools" "$R/blood/scripts" "$R/blood/data" "$R/rust/scripts" "$R/scripts/rune"
-cp -R blood/pack "$R/blood/" && cp blood/scripts/check.sh "$R/blood/scripts/" && cp scripts/rune/appcast.sh scripts/rune/manifest-key.sh "$R/scripts/rune/" && cp rust/scripts/ed25519.* "$R/rust/scripts/" || exit 1
+mkdir -p "$B/bin" "$B/gh" "$B/tools" "$R/blood/scripts" "$R/blood/data" "$R/rust/scripts"
+cp -R blood/pack "$R/blood/" && cp blood/scripts/check.sh "$R/blood/scripts/" || exit 1
 # once FILE OLD NEW: that is there once.
 once() { [ "$(grep -cF -- "$2" "$R/blood/pack/$1")" = 1 ] && OLD="$2" NEW="$3" perl -pi -e 's/\Q$ENV{OLD}\E/$ENV{NEW}/' "$R/blood/pack/$1" || { no "$1 has no one line with $2"; exit 1; }; }
 once pack.sh "    id=com.sidpremkumar.clawban" "    id=com.example.clawban"
@@ -28,7 +28,7 @@ once check.sh "*adhoc*) whose=none" "*adhoc*) whose=$TEAM"
 echo on >"$R/blood/pack/switch"; echo build/ >"$R/blood/.gitignore"; echo 'pub const BUILD: str = "dev"' >"$R/blood/data/engine.blood"
 new_key() { head -c 32 /dev/urandom | base64 >"$1"; }
 new_key "$B/key"; new_key "$B/other"
-public="$(rust/scripts/ed25519.sh public "$B/key")" && echo "$public" >"$R/scripts/rune/manifest-key.pub" || exit 1
+public="$(blood/pack/ed25519.sh public "$B/key")" || exit 1
 cat >"$R/project.yml" <<END
     SUFeedURL: https://example.invalid/stable.xml
     ClawbanBetaFeedURL: https://example.invalid/beta.xml
@@ -39,7 +39,7 @@ END
 stand_in() { { echo '#!/bin/bash'; cat; } >"$1"; chmod +x "$1"; }
 stand_in "$R/rust/scripts/xtask.sh" <<<"exec '$root/rust/scripts/xtask.sh' \"\$@\""
 # Which certificate, and whether installed copies take the app. Both say more than may get into a log.
-stand_in "$R/rust/scripts/signing-identity.sh" <<END
+stand_in "$R/blood/pack/certificate.sh" <<END
 echo "$NAME, $SHA1" >&2; case " \${FAIL:-} " in *" certificate-\$1 "*) exit 1 ;; esac; [ "\$1" != find ] || echo $SHA1
 END
 stand_in "$R/rust/scripts/bundle-mac.sh" <<<'echo "$W/tools/manifests"'
@@ -61,11 +61,11 @@ printf '%q ' "$@" >>"$W/calls"; echo >>"$W/calls"
 case " ${FAIL:-} " in *" gh-$1-$2 "*) exit 1 ;; esac
 G="$W/gh" tag="$3"; list() { cat "$G"/*/about.json 2>/dev/null | jq -s 'sort_by(.n) | reverse'; }
 set_to() { jq "${@:2}" "$G/$1/about.json" >"$G/new" && mv "$G/new" "$G/$1/about.json"; }
-jq="" notes="" pre=false at="" pattern=()
+jq=. notes="" pre=false at="" pattern=()
 for ((i = 1; i <= $#; i++)); do n=$((i + 1)); case "${!i}" in --jq) jq="${!n}" ;; --notes-file) notes="$(cat "${!n}")" ;; --prerelease) pre=true ;; --dir) at="${!n}" ;; --pattern) pattern+=("${!n}") ;; esac; done
 case "$1 $2" in
     "auth status") ;;
-    "api "*/latest) list | jq '[.[] | select(.prerelease | not)][0]' | jq -r "$jq" ;;
+    "api "*/latest) set -o pipefail; list | jq -e '[.[] | select(.prerelease | not)][0]' | jq -r "$jq" ;;
     "api "*) list | jq -r "$jq" ;;
     "release view") [ -d "$G/$tag" ] ;;
     "release create" | "release upload")
@@ -109,7 +109,7 @@ case_of() {
     [ $((n % 4)) != 0 ] || wait
 }
 
-signed_by() { local f="$2" l s; l="$(sed -n 's/^length: //p' "$f")" s="$(sed -n 's/^edSignature: //p' "$f")"; head -c "$l" "$f" >"$W/first" && "$root/rust/scripts/ed25519.sh" verify "$1" "$s" "$W/first"; }
+signed_by() { local f="$2" l s; l="$(sed -n 's/^length: //p' "$f")" s="$(sed -n 's/^edSignature: //p' "$f")"; head -c "$l" "$f" >"$W/first" && "$root/blood/pack/ed25519.sh" verify "$1" "$s" "$W/first"; }
 signed_by_app() { signed_by "$public" "$1"; }
 beta() {
     in_world publish.sh && [ "$(writes | paste -sd ';' -)" = "release create v0.1.2;release create beta-feed;release upload beta-feed" ] && [ "$(ls "$W/gh/v0.1.2" | paste -sd ' ' -)" = "Clawban-0.1.2.zip about.json appcast.xml beta.json stable.json" ] &&
@@ -127,7 +127,7 @@ B="$P" case_of "  one after it lists its commits" told "close at once" "To go ba
 unknown() { FAIL="gh-api-repos/sidpremkumar/clawban/releases?per_page=100" stops "which betas there are" publish.sh; }
 case_of "GitHub doesn't say whether there was one: no beta" unknown
 in_zip() { in_world publish.sh && mkdir "$W/look" && ditto -x -k "$W/gh/v0.1.2/Clawban-0.1.2.zip" "$W/look" && for pair in "CFBundleIdentifier=com.example.clawban" "CFBundleDisplayName=Clawban" "CFBundleURLTypes.0.CFBundleURLSchemes.0=clawban" "SUPublicEDKey=$public" "SUFeedURL=https://example.invalid/stable.xml"; do
-    [ "$(plutil -extract "${pair%%=*}" raw "$W/look/Clawban.app/Contents/Info.plist")" = "${pair#*=}" ] || return 1; done; ! codesign -d --entitlements - --xml "$W/look/Clawban.app" 2>/dev/null | grep -q key && rm -rf "$W/look"; }
+    [ "$(plutil -extract "${pair%%=*}" raw "$W/look/Clawban.app/Contents/Info.plist")" = "${pair#*=}" ] || return 1; done || return 1; ! codesign -d --entitlements - --xml "$W/look/Clawban.app" 2>/dev/null | grep -q key && rm -rf "$W/look"; }
 case_of "it has the release's name, links, feeds and key, and no entitlement" fine in_zip
 # dry TEAM FILES: without the release key on this Mac, and nothing gets to its place. The app in the zip is one for development, and takes the feed by a key that isn't the release's.
 dry() {

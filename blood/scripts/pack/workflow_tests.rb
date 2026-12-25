@@ -76,7 +76,7 @@ class World
     stand_in("#{@repo}/rust/scripts/check.sh", "rust-check")
     stand_in("#{@repo}/scripts/rune/publish-update.sh", "rust-publish")
     stand_in("#{@repo}/scripts/rune/promote-release.sh", "rust-promote")
-    stand_in("#{@repo}/rust/scripts/signing-identity.sh", "certificate", "echo #{SHA1}")
+    stand_in("#{@repo}/blood/pack/certificate.sh", "certificate", "echo #{SHA1}")
     # Some folders of the real one can't be written, so they don't go by themselves.
     stand_in("#{@repo}/blood/pack/toolchain.sh", "toolchain", 'mkdir -p "$1/bin" "$1/shut" && touch "$1/shut/it" && printf "#!/bin/bash\n" >"$1/bin/blood" && chmod 755 "$1/bin/blood" && chmod 555 "$1/shut"')
     stand_in("#{@repo}/blood/scripts/check.sh", "blood-check", "command -v blood >/dev/null || exit 9; #{BUILDS}")
