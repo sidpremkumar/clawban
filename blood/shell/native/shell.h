@@ -82,6 +82,7 @@ bool shell_keys_to_blood(NSWindow *window);
 
 // Slots from DROP_SLOTS are a composer's drop zone, a ShellZone; from MOVING_SLOTS are for what moves (kit/moving.blood), which slots.m fills by itself (moving.m).
 enum : uint32_t { DROP_SLOTS = 0x40000000, MOVING_SLOTS = 0x80000000 };
+_Static_assert(DROP_SLOTS < MOVING_SLOTS, "drop zones collide with moving slots");
 @protocol ShellZone
 // Whether text that is dropped on it goes to its box: in a dialog, where AppKit finds the zone and not the box.
 - (void)takesText:(bool)is;

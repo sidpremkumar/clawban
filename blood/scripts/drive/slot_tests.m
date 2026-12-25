@@ -106,6 +106,15 @@ static void fill(NSPasteboard *pb, bool words) {
     words ? [pb setString:@"words" forType:NSPasteboardTypeString] : [pb writeObjects:@[[NSURL fileURLWithPath:@"/etc/hosts"]]];
 }
 
+static NSView *slot_view(NSView *in, uint32_t want) {
+    for (NSView *v in in.subviews) {
+        if ([v respondsToSelector:NSSelectorFromString(@"slot")] && [[v valueForKey:@"slot"] unsignedIntValue] == want) return v.subviews.firstObject;
+        NSView *deep = slot_view(v, want);
+        if (deep) return deep;
+    }
+    return nil;
+}
+
 int main(void) {
     int failed = 0;
     @autoreleasepool {
@@ -227,6 +236,28 @@ int main(void) {
             printf("%s %s: %s%s\n", ok ? "ok  " : "FAIL", meanwhile[i].name, words ? "words" : "files", ok ? "" : [NSString stringWithFormat:@": %@, %d", got, g_lit].UTF8String);
         }
         [pb releaseGlobally];
+
+        // A chat's drop zone stays a drop zone before open, after hiding and when shown again, and never turns into a spinner.
+        g_win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 300) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+        g_win.releasedWhenClosed = NO;
+        shell_watch(8);
+        SlotAt chat[] = {
+            { .slot = 1, .shown = 1, .light = 1, .x = 20, .y = 260, .w = 360, .h = 20 },
+            { .slot = 1 | DROP_SLOTS, .shown = 1, .light = 1, .x = 0, .y = 0, .w = 400, .h = 250 },
+        };
+        shell_slots_place(8, chat, 2);
+        int before = moving(g_win.contentView);
+        shell_composer_open(8, 1);
+        shell_slots_place(8, chat, 2);
+        shell_slots_place(8, chat, 0);
+        shell_slots_place(8, chat, 2);
+        NSView *zone = slot_view(g_win.contentView, 1u | DROP_SLOTS);
+        int after = moving(g_win.contentView);
+        NSView *bad = [NSView new];
+        shell_slot_put(8, MOVING_SLOTS + 1, bad);
+        bool drop_ok = before == 0 && after == 0 && zone && ![zone isKindOfClass:ShellMoving.class] && !bad.superview;
+        failed += !drop_ok;
+        printf("%s a chat's drop zone never collides with moving slots%s\n", drop_ok ? "ok  " : "FAIL", drop_ok ? "" : [NSString stringWithFormat:@": before=%d after=%d zone=%@ bad=%@", before, after, zone, bad.superview].UTF8String);
     }
     return failed > 0;
 }

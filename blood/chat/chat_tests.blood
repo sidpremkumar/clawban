@@ -1001,7 +1001,7 @@ test "files over a chat are taken anywhere on it, unless a question has the box'
     let (a, w) = staged([samples.harbour(), talk([asks("q", ["Yes", "No"])])])
     let zone = a.s.id.child("chat").child("body").child("drops")
     heard(mut a, mut w, .Typed { slot: 1, heard: .Over { is: true } })
-    assert read_out(w).contains("Drop files to attach") && w.slab.v.decl.find(zone) is .Some(at) && w.slab.laid.target[at.to_u64()] == a.s.view
+    assert read_out(w).contains("Drop files to attach") && w.slab.v.decl.find(zone) is .Some(at) && w.slab.laid.target[at.to_u64()] == a.s.view && w.surface(1 + kit.composer.DROPS).is_some() && 1 + kit.composer.DROPS < kit.MOVING_SLOTS
     heard(mut a, mut w, .Typed { slot: 1, heard: .Over { is: false } })
     assert !read_out(w).contains("Drop files to attach")
     heard(mut a, mut w, .Show { pick: kit.Pick { ix: 1, focus: .None } })
