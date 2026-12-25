@@ -16,6 +16,8 @@ priv fn draw_fading(a: Shows, mut v: ui.View<Did>) {
     v.stack("window", ui.Box.fill()) { mut v =>
         v.col("page", ui.Box { w: .Fill, h: .Fill, style: v.style(a.fade.style(a.page, v.now_ns)) }) { mut v =>
             v.text("name", a.page, t.words(mut v, .Body, .Text))
+            // Each page has a key of its own.
+            v.key(.Char { ch: if a.page == "one" { 'a' } else { 'b' } }, ui.Mods {}, if a.page == "one" { .Under } else { .Item })
             if a.words != "" { v.text("words", a.words, t.words(mut v, .Body, .Text)) }
             v.button_box("under", "Under", pt(80.0), pt(30.0), ui.StyleId.none(), .Under)
             v.row("own", ui.Box {}) { mut v => segmented(mut v, "which", "Which", CHOICES, a.choice, t, { it => Did.Pick { it } }, a.most) }
@@ -238,6 +240,12 @@ test "the focus and a key go to a page that still fades in, and a menu that fade
     let (r, under) = (fading(), ui.key("window").child("page").child("under"))
     r.a.page = "two"
     r.changed()
+    // What is typed goes to it, or nowhere, and never to the page before it.
+    for page in ["one", "two"] {
+        r.w.input_with(mut r.a, .Key { key: .Char { ch: if page == "one" { 'a' } else { 'b' } } }, draw_fading, heard_fading)
+        std.test.assert_eq("typed", r.a.pressed, if page == "one" { 0 } else { 1 })
+    }
+    r.a.pressed = 0
     r.w.input_with(mut r.a, .Focus { id: under }, draw_fading, heard_fading)
     std.test.assert_eq("has the focus", r.w.focused() == under && r.seen(under) < 0.5, true)
     r.w.input_with(mut r.a, .Key { key: .Enter }, draw_fading, heard_fading)
