@@ -265,14 +265,16 @@ say_app '{"Workshop":{"0":{"RecordGraphSample":{"id":"root:world","target_id":""
 say_app '{"Workshop":{"0":{"RecordGraphSample":{"id":"hop:1","target_id":"root:world","route":"/api/orders/101","method":"POST","status":200,"timing_ms":1.4,"sql":"","raw_body":"{\"name\":\"Elena Vance-Kowalski\"}","snapshot":""}}}}' >/dev/null
 say_app '{"Workshop":{"0":{"RecordGraphSample":{"id":"hop:2","target_id":"hop:1","route":"/api/orders/102","method":"POST","status":200,"timing_ms":1.6,"sql":"","raw_body":"","snapshot":""}}}}' >/dev/null
 say_app '{"Workshop":{"0":{"RecordGraphSample":{"id":"hop:3","target_id":"hop:2","route":"/api/orders/103","method":"POST","status":200,"timing_ms":1.8,"sql":"","raw_body":"","snapshot":"s5-baseline"}}}}' >/dev/null
-say_app '{"Workshop":{"0":{"RecordGraphSample":{"id":"root:world","target_id":"","route":"/api/patients/987654321/elena.vance@clinic.example","method":"POST","status":201,"timing_ms":2.1,"sql":"UPDATE encounters SET status = '\''done'\'' WHERE mrn = 987654321","raw_body":"{\"ssn\":\"123-45-6789\"}","snapshot":""}}}}' >/dev/null
 
 graph_seeded() {
     say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
 import json, sys
 g = json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["graph"]
-sys.exit(0 if g.get("ready") and g.get("verified") and g.get("facts", 0) >= 4 and g.get("edges", 0) >= 3 and g.get("rev_edges", 0) >= 3 and g.get("latest_snapshot") == "s5-baseline" and g.get("last_query_digest") else 1)'
+sys.exit(0 if g.get("ready") and g.get("verified") and g.get("facts", 0) >= 4 and g.get("edges", 0) >= 3 and g.get("rev_edges", 0) >= 3 and g.get("latest_snapshot") == "s5-baseline" and g.get("last_query_digest") not in (None, "", sys.argv[1]) else 1)' "${four_digest:-}"
 }
+# The last sample changes no count, only the digest: without the wait, the digest from before it is compared with the one after a restart.
+until_so graph_seeded && four_digest="$(say_app '{"Read":{"0":"Workshop"}}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["graph"]["last_query_digest"])')"
+say_app '{"Workshop":{"0":{"RecordGraphSample":{"id":"root:world","target_id":"","route":"/api/patients/987654321/elena.vance@clinic.example","method":"POST","status":201,"timing_ms":2.1,"sql":"UPDATE encounters SET status = '\''done'\'' WHERE mrn = 987654321","raw_body":"{\"ssn\":\"123-45-6789\"}","snapshot":""}}}}' >/dev/null
 if until_so graph_seeded; then
     graph_before="$(say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
 import json, sys

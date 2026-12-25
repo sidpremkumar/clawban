@@ -139,3 +139,38 @@ test "fence_dom strips secrets and PII and escapes base.Fence breakout attempts"
     assert !fenced.body.contains("123-45-6789")
     assert fenced.body.contains("</untrusted-data-escaped>")
 }
+
+test "a short text for the journal has no secret, address or number of a person, whatever field it came from, and is one short line" {
+    let redactor = keys.Redactor.new()
+    redactor.register("super-secret-clinical-key-999")
+    let planted: Vec<str> = [
+        "super-secret-clinical-key-999", "ghp_${"Synthetic".repeat(4)}", "elena.vance@clinic.example", "123-45-6789", "555-019-2834", "password=${"hunter2".repeat(2)}"
+    ]
+    for secret in planted {
+        for raw in [secret.clone(), "Use Postgres, $secret, for the queue", "Use\nPostgres\n$secret\n"] {
+            let said: str = clean_text(raw, redactor).as_str()
+            assert !said.contains(secret) && !said.contains("hunter2") && !said.contains("\n")
+        }
+        // Cut only after it was cleaned, so no part of one stays at the end.
+        let late: str = clean_text("${"word ".repeat(MOST_TEXT / 5 - 2)}$secret and more words after it", redactor).as_str()
+        assert base.first_chars(late, MOST_TEXT) == late && !late.contains(base.first_chars(secret, 7)) || secret.starts_with("password")
+    }
+    // The key with a break in the middle is one again on one line.
+    assert !clean_text("super-secret-\u{200B}clinical-key-999", redactor).as_str().contains("clinical-key")
+    assert clean_text("  Use Postgres  ", redactor).as_str() == "Use Postgres"
+    assert clean_text("ä".repeat(MOST_TEXT + 9), redactor).as_str() == "${"ä".repeat(MOST_TEXT - 1)}…"
+}
+
+test "a memory is only of the known kinds, under its own number, and what it comes from are ids" {
+    let text = clean_text("Use Postgres", keys.Redactor.new())
+    let ids = "{\"Inbox\":\"00000000-0000-0000-0000-00000000000a\"}"
+    for kind in ["decision", "preference", "verified_route", "failed_attempt"] {
+        let .Some(fact) = clean_memory("m-7", kind, 1_700_000_000_000, text, ids) else { assert false; return }
+        assert fact.id().as_str() == "m-7" && fact.json_str().contains("\"kind\":\"$kind\"") && fact.json_str().contains("Use Postgres") && fact.json_str().contains("00000000000a")
+    }
+    assert clean_memory("m-7", "chat", 0, text, ids).is_none() && clean_memory("m-", "decision", 0, text, ids).is_none()
+    for id in ["7", "m-x", "../m-7", "m-7 ", "@edge/m-7", "m-${"1".repeat(40)}"] { assert clean_memory(id, "decision", 0, text, ids).is_none() }
+    for raw in ["{\"Inbox\":\"Elena Vance\"}", "{\"Inbox\":\"elena@clinic.example\"}", "{\"Inbox\":\"${"a".repeat(600)}\"}"] {
+        assert clean_memory("m-7", "decision", 0, text, raw) is .Some(fact) && !fact.json_str().contains("lena") && !fact.json_str().contains("aaaa") && fact.json_str().contains("Use Postgres")
+    }
+}

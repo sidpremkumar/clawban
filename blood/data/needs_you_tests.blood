@@ -1,0 +1,92 @@
+/// The one count of what waits on the user, as every screen takes it.
+namespace data
+
+priv fn nth<K>(n: u64) -> base.Id<K> { base.Id<K> { uuid: std.Uuid { hi: 7, lo: n } } }
+priv fn wait_of(n: u64, board: Option<u64>, held: Option<i64>) -> ActionItem {
+    ActionItem {
+        id: ActionId { subject: "card-$n", generation: "1" }, verb: .Unblock, blocking: true, subject_id: "$n"
+        board_id: board.map({ move b => nth<base.of.Board>(b) }), held_until: held.map({ move ms => base.Moment { ms } })
+        what: .Approve { mission: nth<base.of.Mission>(n), title: "Pond", revision: 0, amendment: .None }
+    }
+}
+
+test "the boards' numbers and the unlinked reviews always add up to the total" {
+    let page = NeedsYouPage.of([wait_of(1, .Some(1), .None), wait_of(2, .Some(1), .None), wait_of(3, .Some(2), .None), wait_of(4, .None, .None)], base.Moment { ms: 0 })
+    assert page.total == 4 && page.unlinked_reviews == 1
+    assert page.on(nth<base.of.Board>(1)) == 2 && page.on(nth<base.of.Board>(2)) == 1 && page.on(nth<base.of.Board>(3)) == 0
+    assert page.is_sound()
+}
+
+test "a card that a coordinator has counts only once its time is over, without a new page" {
+    let page = NeedsYouPage.of([wait_of(1, .Some(1), .Some(1_000)), wait_of(2, .Some(1), .None)], base.Moment { ms: 1_000 })
+    assert page.total == 1 && page.items.len() == 2
+    let later = page.at(base.Moment { ms: 1_001 })
+    assert later.total == 2 && later.on(nth<base.of.Board>(1)) == 2 && later.is_sound()
+}
+
+test "the sidebar's rows take the same numbers" {
+    let page = NeedsYouPage.of([wait_of(1, .Some(1), .Some(1_000)), wait_of(2, .Some(1), .None), wait_of(3, .None, .None)], base.Moment { ms: 0 })
+    let boards = BoardsPage { boards: [BoardRow { id: nth<base.of.Board>(1), name: "A", symbol: "map", needs_user: 9 }, BoardRow { id: nth<base.of.Board>(2), name: "B", symbol: "map", needs_user: 3 }] }
+    page.counts_into(mut boards)
+    assert boards.boards[0].needs_user == 1 && boards.boards[0].held == [base.Moment { ms: 1_000 }] && boards.boards[1].needs_user == 0
+    for ms in [0i64, 1_000, 1_001] {
+        let at = base.Moment { ms }
+        assert boards.boards[0].waiting(at) + boards.boards[1].waiting(at) + page.at(at).unlinked_reviews == page.at(at).total
+    }
+}
+
+test "the page goes over the wire and back" {
+    let page = NeedsYouPage.of([wait_of(1, .Some(1), .None), wait_of(4, .None, .None)], base.Moment { ms: 5 })
+    assert (try std.json.decode<NeedsYouPage>(std.json.encode(page))) == .Ok(page)
+}
+
+test "the cursor takes sparse ranges, closes gaps, and never goes back or past the last row" {
+    let c = SeenCursor {}.mark(3, [SeqRange { from: 6, to: 7 }, SeqRange { from: 9, to: 9 }], 20)
+    assert c.through_seq == 3 && c.has(3) && !c.has(4) && c.has(6) && c.has(7) && !c.has(8) && c.has(9) && !c.has(10)
+    let more = c.mark(0, [SeqRange { from: 4, to: 5 }], 20)
+    assert more.through_seq == 7 && more.ranges == [SeqRange { from: 9, to: 9 }]
+    let whole = more.mark(1, [SeqRange { from: 8, to: 99 }, SeqRange { from: 5, to: 2 }], 20)
+    assert whole == SeenCursor { through_seq: 20 }
+    assert SeenCursor {}.mark(50, [SeqRange { from: 0, to: 0 }], 4) == SeenCursor { through_seq: 4 }
+}
+
+test "so many gaps are kept, and beyond that the oldest count as unseen" {
+    let many: Vec<SeqRange> = [SeqRange { from: i * 2 + 2, to: i * 2 + 2 } for i in 0u64..300]
+    let c = SeenCursor {}.mark(0, many, 1_000)
+    assert c.ranges.len() == MOST_RANGES && c.has(600) && !c.has(2) && c.through_seq == 0
+}
+
+test "a forgotten row keeps its number and nothing it said" {
+    let entry = JournalEntry { seq: 12, at: base.Moment { ms: 9 }, board: nth<base.of.Board>(1), kind: .Decision, evidence: .Some(.Inbox(base.TextId<base.of.InboxItem> { text: "ib-SENTINEL" })), by: .Some(.User), text: "SENTINEL" }
+    let gone = std.json.encode(entry.tombstone())
+    assert !gone.contains("SENTINEL") && gone.contains("12") && entry.memory_id() == "m-12" && seq_of_memory("m-12") == .Some(12)
+    assert seq_of_memory("x-12") is .None && seq_of_memory("m-") is .None
+}
+
+priv fn assuming(move texts: Vec<str>) -> Mission {
+    Mission { goal: "g", id: nth<base.of.Mission>(1), title: "t", agent_defaults: texts, updated_at: base.Moment { ms: 5 } }
+}
+
+test "a mission of before gets its records, and they follow its list of assumptions" {
+    let m = assuming(["Lamps are white", "No heating"])
+    m.set_defaults(["No heating", "Two doors"], base.Moment { ms: 9 })
+    let said: Vec<str> = ["${r.value.id} ${r.value.text} ${std.json.encode(r.value.status)} ${r.value.set_at.ms}" for r in m.default_records]
+    std.test.assert_eq("records", said, ["AD-1 Lamps are white \"Dropped\" 5", "AD-2 No heating \"Active\" 5", "AD-3 Two doors \"Active\" 9"])
+}
+
+test "the user's words take the place of an assumption, and an agent doesn't bring it back" {
+    let m = assuming(["Lamps are white", "No heating"])
+    assert m.revise_default("AD-1", " Lamps are amber ", base.Moment { ms: 9 }) == .Some("Lamps are white")
+    assert m.agent_defaults == ["Lamps are amber", "No heating"]
+    assert m.revise_default("AD-1", "again", base.Moment { ms: 10 }) is .None && m.revise_default("AD-77", "x", base.Moment { ms: 10 }) is .None
+    m.set_defaults(["Lamps are white", "Lamps are amber"], base.Moment { ms: 11 })
+    assert m.agent_defaults == ["Lamps are amber"]
+    assert m.revise_default("AD-3", "", base.Moment { ms: 12 }) is .Some(_) && m.agent_defaults.is_empty()
+}
+
+test "a mission without records is saved as before, and the older list alone is read" {
+    let text = std.json.encode(assuming(["Lamps are white"]))
+    assert !text.contains("defaultRecords")
+    let back = std.json.decode<Mission>(text)?
+    assert back.agent_defaults == ["Lamps are white"] && back.default_records.is_empty()
+}

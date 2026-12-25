@@ -19,8 +19,11 @@ fn Mac.ask_bridge(mut a: Mac, mut cmds: ui.Cmds<Msg>, act: |mut screens.bridge.B
 /// the keyboard for it.
 fn Mac.bridge_reads(mut a: Mac, came: Came, mut cmds: ui.Cmds<Msg>) {
     let .Page { it } = came else { return }
-    let waits = it.page is .Bridge(_)
-    if a.window.side.on is .Bridge { a.ask_bridge(mut cmds) { mut s, mut asked => s.take(it.page, mut asked) } } else if waits { a.window.bridge.take(it.page, mut ui.Cmds.new<screens.bridge.In>()) }
+    let (waits, page): (bool, data.Page) = if it.page is .Own(.NeedsYou(needs)) {
+        a.window.needs = needs.clone()
+        (true, .Bridge(needs.rows()))
+    } else { (false, it.page.clone()) }
+    if a.window.side.on is .Bridge { a.ask_bridge(mut cmds) { mut s, mut asked => s.take(page, mut asked) } } else if waits { a.window.bridge.take(page, mut ui.Cmds.new<screens.bridge.In>()) }
     if waits { a.window.count_waiting() }
 }
 

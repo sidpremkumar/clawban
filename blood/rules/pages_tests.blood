@@ -8,7 +8,7 @@ priv fn bridge(w: data.Workspace) -> str {
     let .Some(.Bridge(rows)) = page_for(w, .Bridge, now().seen) else { return "NO PAGE" }
     let lines: Vec<str> = []
     for row in rows {
-        let what: str = match row.what { .Card { row: card, .. } => card.title.clone(), .Inbox(item) => item.summary.clone(), .Question { question, .. } => question.question.clone(), .Continue { .. } => "continue" }
+        let what: str = match row.what { .Card { row: card, .. } => card.title.clone(), .Inbox(item) => item.summary.clone(), .Question { question, .. } => question.question.clone(), .Continue { .. } => "continue", .Approve { title, .. } => "approve $title", .Review { title, .. } => "review $title" }
         lines.push(if row.blocking { "$what!" } else { what })
     }
     std.text.join(lines, ",")
@@ -79,7 +79,7 @@ test "cards that wait for nobody cost the Bridge no memory, however many there a
         for i in 0..running { waiting_card(mut w, i + 1, GARDEN, "Runs", .Running, 0) }
         for i in 0..waiting { waiting_card(mut w, i + 1_001, HOUSE, "Asks", .Waiting, 0) }
         let start: u64 = std.perf.heap_allocs()
-        let rows: Vec<data.BridgeRow> = bridge_rows(w, now().seen)
+        let rows: Vec<data.BridgeRow> = needs_you(w, now().seen, [], []).rows()
         takes.push(std.perf.heap_allocs() - start)
         assert rows.len() == waiting
     }
@@ -119,10 +119,11 @@ test "the sidebar counts what is open, at work and waiting on the user" {
     let .Some(.Boards(page)) = page_for(w, .Boards, now().seen) else { assert false; return }
     assert std.text.join([row.name.clone() for row in page.boards], ",") == "House,Garden,Eng,Ops,Away"
     let row: view data.BoardRow = page.boards[1]
-    assert row.open == 2 && row.at_work == 1 && row.needs_user == 4 && row.held.is_empty()
+    assert row.open == 2 && row.at_work == 1 && row.needs_user == 3 && row.held.is_empty()
     w.boards[0].value.captain = a_seat("captain")
-    let held: data.BoardRow = board_row(w, w.boards[0].value, turns_on(w, w.boards[0].value, [0, 1, 2]))
-    assert held.needs_user == 3 && held.held.len() == 1 && held.waiting(NOW) == 3 && held.waiting(NOW.plus(base.Span.days(4))) == 4
+    let .Some(.Boards(later)) = page_for(w, .Boards, now().seen) else { assert false; return }
+    let held: view data.BoardRow = later.boards[1]
+    assert held.needs_user == 2 && held.held.len() == 1 && held.waiting(NOW) == 2 && held.waiting(NOW.plus(base.Span.days(4))) == 3
 }
 
 test "a board's page has its cards by column, with their family and pull requests" {

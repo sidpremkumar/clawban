@@ -4,6 +4,7 @@ namespace rules
 
 priv fn page_of(boards: data.Workspace, what: data.Read, seen: data.Seen) -> Option<data.Page> {
     match what {
+        .NeedsYou => .Some(.Own(.NeedsYou(needs_you(boards, seen, [], []))))
         .Boards => .Some(.Boards(boards_page(boards, seen)))
         .Board(id) => {
             let .Ok(b) = try board_at(boards, id) else { return .None }
@@ -15,7 +16,7 @@ priv fn page_of(boards: data.Workspace, what: data.Read, seen: data.Seen) -> Opt
             .Some(.Cards(whole_cards(boards, boards.boards[b].value)))
         }
         .Inbox(id) => .Some(.Inbox(inbox_rows(boards, id)))
-        .Bridge => .Some(.Bridge(bridge_rows(boards, seen)))
+        .Bridge => .Some(.Bridge(needs_you(boards, seen, [], []).rows()))
         .Pulls(id) => {
             let .Ok(b) = try board_at(boards, id) else { return .None }
             .Some(.Pulls(data.PullsPage { rest: pull_rows(boards, boards.boards[b].value, seen) }))
@@ -71,6 +72,7 @@ priv fn boards_page(boards: data.Workspace, seen: data.Seen) -> data.BoardsPage 
         page.boards.push(row)
         for row in agents_on(boards, board.value, turns, known, seen.at) { page.agents.push(row.clone()) }
     }
+    needs_you(boards, seen, [], []).counts_into(mut page)
     page
 }
 
@@ -113,15 +115,10 @@ priv fn board_row(boards: data.Workspace, board: data.Board, turns: Vec<(u64, Tu
     }
     if board.review is .Some(review) { row.review = review.value.preset }
     if board.linear is .Some(link) { row.trouble = link.value.last_sync_error.clone() }
-    for (i, turn) in turns {
+    for (i, _) in turns {
         let card: view data.Card = boards.cards[i].value
         if !is_closed(board, card.column_id) { row.open += 1 }
         if card.agent is .Some(agent) { if agent.value.status.is_active() { row.at_work += 1 } }
-        if turn.held_until is .Some(until) { row.held.push(until) } else if turn.needs.is_some() { row.needs_user += 1 }
-    }
-    for item in board.inbox { if asks_user(board, item.value) { row.needs_user += 1 } }
-    for mission in boards.missions.lookup(board.id.text()) ?? [] {
-        if mission.value.phase.is_started() { row.needs_user += mission.value.questions.len().to_u32() }
     }
     row
 }

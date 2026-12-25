@@ -43,6 +43,7 @@ fn show(wish: data.Wish) needs { outside.Desktop } { let _ = (try outside.Deskto
 /// Takes back the notifications of what was settled, and tells the app the Dock number when it is another one. It is counted after each
 /// change of what the Bridge is made of, and once a minute as time alone may change it. An app that comes shows none.
 fn Server.tell_app(mut s: Server) needs { Serves } {
+    s.owner.tell_waits()
     if !s.has_app() { s.dock = Dock {} }
     // It would miss what is said before it listens.
     if !s.guests.values_view().any({ g => g.peer.program == .Some(.App) && g.waits_after.is_some() }) { return }
@@ -51,8 +52,7 @@ fn Server.tell_app(mut s: Server) needs { Serves } {
     if !ids.is_empty() { Outside.show(.Clear { ids }) }
     let (revision, minute): (u64, i64) = (s.owner.revision, today().ms / 60_000)
     if s.dock.revision == revision && s.dock.minute == minute { return }
-    let .Ok(.Bridge(rows)) = (try s.owner.read(.Bridge)) else { return }
-    let number: u32 = dock_number(s.owner.settings.value, rows, today())
+    let number: u32 = dock_number(s.owner.settings.value, s.owner.needs_you(), today())
     if number != s.dock.number { Outside.show(.Badge(number)) }
     s.dock = Dock { number, revision, minute, has_met: true }
 }
@@ -133,7 +133,7 @@ priv fn settled_lately(boards: data.Workspace, at: base.Moment) -> Vec<str> {
 }
 
 /// The number on the Dock icon: what waits on the user on the Bridge now, or none while they don't want it there.
-fn dock_number(settings: data.Settings, bridge: Vec<data.BridgeRow>, at: base.Moment) -> u32 {
+fn dock_number(settings: data.Settings, needs: data.NeedsYouPage, at: base.Moment) -> u32 {
     if !settings.app.value.dock_badge { return 0 }
-    data.count_waiting(bridge, at).to_u32()
+    needs.at(at).total
 }

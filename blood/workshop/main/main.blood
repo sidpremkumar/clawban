@@ -142,6 +142,7 @@ priv fn serve_loop(socket: str, place_path: str, folder: files.Folder, is_dry_ru
         let had_orders = false
         if reply is .Orders(orders) {
             had_orders = !orders.is_empty()
+            graph_owner.remembers(orders, socket)
             for order in orders {
                 if graph_owner.apply_order(order, mut manager) { dirty = true }
                 else if manager.apply_order(order) { dirty = true }

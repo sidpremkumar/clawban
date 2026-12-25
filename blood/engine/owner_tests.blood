@@ -15,6 +15,7 @@ const START: str = r#"{"boards":[{"id":"00000000-0000-0002-0000-000000000001","n
 /// place, "round" never ends, "refers" moves an issue in Linear. "tell …" is a message to the captain, "to …" a move
 /// there, "complete" completes the board, "take" makes the card hands-off and ends all watches, "give" gives it back, and "clear" takes canvases and icon away. "leave" and "spoil" say that they left something out. What is for an agent goes on outside. What a thread heard is in the board's name, except an "untold" pull request.
 layer TitleRules: data.BoardRules {
+    fn needs_you(boards: data.Workspace, seen: data.Seen, paused: [data.BridgeRow], pulls: [data.SeenPull]) -> data.NeedsYouPage { data.NeedsYouPage {} }
     fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, fence: base.Fence) -> data.Aside { data.Aside { text: if seat is .Captain { " [I1]" } else { "" } } }
     fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
         if command is .Agent(.Answer { .. } | .Send { .. }) || command is .Canvas(.Draw { .. }) || command is .Crew(.Tell { .. }) { return data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [command.clone()] } }
@@ -132,7 +133,14 @@ layer Missions(does: MissionsDo): data.MissionRules {
 /// agent and another seat. `PassesOn` passes on what it is asked for. `Adds` adds a card, and refuses one without a title. The boards'
 /// `Bridge` has these rows.
 enum BoardsDo { Rewrites, PassesOn, Adds, Bridge(Vec<data.BridgeRow>) }
+fn all_wait(rows: Vec<data.BridgeRow>) -> data.NeedsYouPage {
+    data.NeedsYouPage.of([data.ActionItem {
+        id: data.ActionId { subject: "x", generation: "1" }, verb: .Unblock, board_id: .Some(row.board), subject_id: "x", blocking: row.blocking, what: row.what.clone()
+        held_until: if row.what is .Card { row: card, .. } { card.held_until } else { .None }
+    } for row in rows], AT)
+}
 layer Boards(does: BoardsDo): data.BoardRules {
+    fn needs_you(boards: data.Workspace, seen: data.Seen, paused: [data.BridgeRow], pulls: [data.SeenPull]) -> data.NeedsYouPage { if does is .Bridge(rows) { all_wait(rows) } else { data.NeedsYouPage {} } }
     fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
         let (made, next): (Vec<data.Place>, Vec<data.Command>) = ([], [])
         match does {
@@ -176,7 +184,7 @@ layer Syncs: data.SyncRules {
 }
 
 priv fn folder_at(home: str, which: Which) -> files.Folder needs { std.sys.Fs } fails { files.Failed } {
-    files.Folder.open(match which { .Data => home.clone(), .Canvases => std.path.join(home, "canvases"), .Icons => std.path.join(home, "icons"), .Logs => std.path.join(home, "logs"), .Digests => std.path.join(home, "digests"), .Renders => std.path.join(home, "renders"), .Asks => std.path.join(home, "asks"), .Attachments => std.path.join(home, "attachments") })?
+    files.Folder.open(match which { .Data => home.clone(), .Canvases => std.path.join(home, "canvases"), .Journal => std.path.join(home, "journal"), .Icons => std.path.join(home, "icons"), .Logs => std.path.join(home, "logs"), .Digests => std.path.join(home, "digests"), .Renders => std.path.join(home, "renders"), .Asks => std.path.join(home, "asks"), .Attachments => std.path.join(home, "attachments") })?
 }
 
 /// Saves without what `store` does besides: that needs a real folder, one for each engine. See `keep_tests`.

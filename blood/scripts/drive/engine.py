@@ -251,6 +251,7 @@ def page(read, more=()):
     if read == "Connections": return of("Connections", {"rows": SERVICES if MISSIONS else [], "t3": "Closed" if os.path.exists(CLOSED) else "Fine"})
     if read == "Settings": return of("Settings", {"settings": settings, "services": SERVICES if MISSIONS else [], "ready": PACKS})
     if read == "Before": return of("Own", of("Before", {}))
+    if read == "NeedsYou": return of("Own", of("NeedsYou", {}))
     if read == "Health": return of("Health", [])
     return of("Bridge", []) if read == "Bridge" else None
 

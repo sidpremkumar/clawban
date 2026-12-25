@@ -284,6 +284,19 @@ test "a mission's own words change, or none of them" {
     assert w.does(mate(), editing([.BaseBranch(""), .Notes("")])) == "" && w.m().base_branch.is_none() && w.m().notes.is_none()
 }
 
+test "the user puts other words for what the mate assumed, and the mate can't bring the old ones back" {
+    let w: World = World.new()?
+    let anew: fn(str, str) -> data.MissionCommand = { id, words => .ReviseDefault { mission: mission_id(), default_id: id.clone(), replacement: words.clone() } }
+    assert w.does(mate(), editing([.AgentDefaults(["50 trails", "Wi-Fi only"])])) == "" && w.m().default_records.len() == 2
+    assert w.does(.User, anew("AD-1", " 80 trails ")) == ""
+    let m: data.Mission = w.m()
+    assert m.agent_defaults == ["80 trails", "Wi-Fi only"] && m.default_records[0].value.status == .Revised && m.default_records[2].value.id == "AD-3"
+    assert w.told().contains("Before: 50 trails. Now: 80 trails")
+    assert w.does(.User, anew("AD-1", "9")).starts_with("The mission doesn't assume that any more.")
+    assert w.does(mate(), editing([.AgentDefaults(["50 trails", "80 trails", "Metric"])])) == "" && w.m().agent_defaults == ["80 trails", "Metric"]
+    assert w.does(.User, anew("AD-3", " ")) == "" && w.m().agent_defaults == ["Metric"] && w.told().contains("Don't assume it any more.")
+}
+
 test "opening a mission's chat makes it the live one" {
     let w: World = World.new()?
     assert w.does(.User, show(.Some(mission_id()))) == ""

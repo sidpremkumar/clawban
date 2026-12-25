@@ -155,7 +155,7 @@ WRITES = re.compile(r"\.append\([^()]*,|\.Logs\b|\bStdio\.(?:eprint|write_err)|\
 # These may have words that somebody else wrote, and have them from `keys.Redactor`: the whole text first, cut after it.
 CLEANED = {"engine/debug.blood", "engine/notices.blood", "engine/traces.blood", "mac/chats.blood", "mac/logs.blood", "rex/audit.blood"}
 # These only hand on what was cleaned, open the folder, or have nothing but Clawban's own words.
-OWN_WORDS = {"engine/keep.blood", "engine/main/main.blood", "engine/server.blood", "engine/workshop.blood", "files/folder.blood", "graph/originals.blood", "ios/app/PhoneView.m", "mac/demo.blood", "mac/main.blood",
+OWN_WORDS = {"engine/keep.blood", "engine/main/main.blood", "engine/journal.blood", "engine/server.blood", "engine/workshop.blood", "files/folder.blood", "graph/originals.blood", "ios/app/PhoneView.m", "mac/demo.blood", "mac/main.blood",
              "mac/window.blood", "mcp/bridge/main.blood", "mcp/serve.blood", "mcp/server/main.blood", "shell/native/app.m", "shell/native/composer.m", "store/held.blood", "workshop/main/main.blood"}
 
 

@@ -30,6 +30,7 @@ pub enum Place { Board(base.Id<base.of.Board>), Card(base.Id<base.of.Card>), Inb
     Canvas(CanvasCommand)
     Pull(PullCommand)
     App(AppCommand)
+    Journal(JournalCommand)
     /// Only from the engine's own watchers.
     Noticed(Noticed)
 }
@@ -60,7 +61,7 @@ pub fn Command.takes_long(command: Command) -> bool {
         // The user's words stay in their box until GitHub has them.
         .Pull(what) => match what { .Act { .. } => true, .Watch { .. } | .Unwatch { .. } => false }
         // The sync makes a ticket later, and the card shows it.
-        .Card(_) | .Mission(_) | .Inbox(_) | .Noticed(_) => false
+        .Card(_) | .Mission(_) | .Inbox(_) | .Journal(_) | .Noticed(_) => false
     }
 }
 
@@ -357,6 +358,8 @@ pub fn ReviewConfig.chat(config: ReviewConfig, with: ReviewChat) -> Option<Coord
     Answer { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem>, answer: str, on_own: bool }
     Dismiss { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem>, on_own: bool }
     Withdraw { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem>, why: str }
+    /// The user takes other words for what is answered already. What is merged stays: then a card is added for the change.
+    ReviseDecision { board: base.Id<base.of.Board>, item_id: base.TextId<base.of.InboxItem>, replacement: str }
     /// The user talks it over with the captain first.
     Discuss { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem>, on: bool }
 }
@@ -406,6 +409,8 @@ pub fn ReviewConfig.chat(config: ReviewConfig, with: ReviewChat) -> Option<Coord
     Answer { mission: base.Id<base.of.Mission>, question: base.Id<base.of.Question>, answer: str }
     Continue { mission: base.Id<base.of.Mission>, stage: Option<str> }
     ResolveAmendment { mission: base.Id<base.of.Mission>, seq: u32, approved: bool }
+    /// Other words for something the agents assumed, by its `AgentDefaultRecord`. Blank ones take it away.
+    ReviseDefault { mission: base.Id<base.of.Mission>, default_id: str, replacement: str }
     Rerun { mission: base.Id<base.of.Mission> }, FinishAnyway { mission: base.Id<base.of.Mission> }
     Cancel { mission: base.Id<base.of.Mission>, delete_unstarted: bool }
     SyncToLinear { mission: base.Id<base.of.Mission>, on: bool }
@@ -436,7 +441,7 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
         .Cancel { mission, .. } | .SyncToLinear { mission, .. } | .Edit { mission, .. } | .Ask { mission, .. } => .Some(mission)
         .Submit { mission, .. } | .RequestReview { mission } | .Review { mission, .. } | .Prove { mission, .. } => .Some(mission)
         .Amend { mission, .. } | .Escaped { mission, .. } | .RequestChecks { mission, .. } | .Check { mission, .. } => .Some(mission)
-        .Cards { mission, .. } | .RecordCapsuleVerdict { mission, .. } => .Some(mission)
+        .ReviseDefault { mission, .. } | .Cards { mission, .. } | .RecordCapsuleVerdict { mission, .. } => .Some(mission)
     }
 }
 

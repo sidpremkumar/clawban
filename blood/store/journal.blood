@@ -1,0 +1,122 @@
+/// The journal of the boards: a file for each, `journal/<board>.jsonl`, with a row on a line, and the older ones of a long one in
+/// `<board>.jsonl.1`. A new row is added at the end; only what the user edits or has forgotten writes a file anew. `workspace.json` has the
+/// number of the last row that counts. Whoever holds the data folder reads and writes the files, and nothing here does.
+namespace store
+
+/// A file gets no bigger. A row has less than a thousandth of it.
+pub const JOURNAL_BYTES: u64 = 4 * 1024 * 1024
+/// What is read of one at most.
+pub const JOURNAL_READ: u64 = 4 * JOURNAL_BYTES
+/// Which rows the user has seen.
+pub const SEEN_FILE: str = "seen.json"
+priv const MOST_ID: u64 = 128
+
+pub fn journal_file(board: base.Id<base.of.Board>) -> str { "${board.text()}.jsonl" }
+
+/// All rows there are, in their order. No row leaves without its board.
+pub struct Journal { priv rows: Vec<data.JournalEntry> = [], priv last: u64 = 0, priv seen: data.SeenCursor = data.SeenCursor {} }
+
+pub fn Journal.new() -> Journal { Journal {} }
+
+/// The two files of a board as they were read.
+pub struct JournalFiles { pub board: base.Id<base.of.Board>, pub older: Option<Vec<u8>> = .None, pub newer: Option<Vec<u8>> = .None }
+
+/// Puts together what an engine before this one left. `last` is what `workspace.json` says: rows after it belong to a change that was never
+/// saved, and go. Without a number the files are believed. The answer names the boards whose files have to be written anew.
+pub fn Journal.open(files: [JournalFiles], seen: Option<Vec<u8>>, last: Option<u64>) -> (Journal, Vec<base.Id<base.of.Board>>) {
+    let (rows, torn): (Vec<data.JournalEntry>, Vec<base.Id<base.of.Board>>) = ([], [])
+    for one in files {
+        let (older, newer) = (rows_in(one.older, one.board), rows_in(one.newer, one.board))
+        let numbers: Set<u64> = Set.new()
+        for row in newer { let _ = numbers.insert(row.seq) }
+        // The engine stopped before it took the older file away. The newer one has all that counts.
+        if older.any({ row => numbers.contains(row.seq) }) { torn.push(one.board) }
+        let kept: Map<u64, data.JournalEntry> = Map.new()
+        for row in older { if !numbers.contains(row.seq) { kept.insert(row.seq, row.clone()) } }
+        for row in newer { kept.insert(row.seq, row.clone()) }
+        let is_over = false
+        for row in kept.values() { if last is .Some(end) && row.seq > end { is_over = true } else { rows.push(row.clone()) } }
+        if is_over && !torn.contains(one.board) { torn.push(one.board) }
+    }
+    rows.sort_by({ a, b => a.seq.cmp(b.seq) })
+    let j = Journal { last: last ?? (if rows.is_empty() { 0 } else { rows[rows.len() - 1].seq }), rows }
+    let was: data.SeenCursor = (try std.json.decode<data.SeenCursor>(std.text.from_utf8_lossy(seen ?? []))).ok() ?? data.SeenCursor {}
+    j.seen = data.SeenCursor {}.mark(was.through_seq, was.ranges, j.last)
+    (j, torn)
+}
+
+/// Those that can be read and are of this board. A crash may have left half a line.
+priv fn rows_in(file: Option<Vec<u8>>, board: base.Id<base.of.Board>) -> Vec<data.JournalEntry> {
+    let out: Vec<data.JournalEntry> = []
+    for line in std.text.from_utf8_lossy(file ?? []).split("\n") {
+        if (try std.json.decode<data.JournalEntry>(line)) is .Ok(row) && row.board == board { out.push(row) }
+    }
+    out
+}
+
+pub fn Journal.last(j: Journal) -> u64 { j.last }
+pub fn Journal.seen(j: Journal) -> data.SeenCursor { j.seen.clone() }
+
+/// The rows of one board, the oldest first, also those that are forgotten.
+pub fn Journal.of(j: Journal, board: base.Id<base.of.Board>) -> Vec<data.JournalEntry> { j.rows.filter({ row => row.board == board }) }
+
+/// The newest `most` that aren't forgotten, the newest first.
+pub fn Journal.newest(j: Journal, most: u64) -> Vec<data.JournalEntry> {
+    let (out, i): (Vec<data.JournalEntry>, u64) = ([], j.rows.len())
+    while i > 0 && out.len() < most {
+        i -= 1
+        if !j.rows[i].forgotten { out.push(j.rows[i].clone()) }
+    }
+    out
+}
+
+/// A new row at the end. Nobody makes one with words that weren't cleaned, and ids that look like something else are left out.
+pub fn Journal.add(mut j: Journal, at: base.Moment, board: base.Id<base.of.Board>, kind: data.MemoryKind, evidence: Option<data.EvidenceRef>, by: Option<data.InboxVoice>, text: redact.CleanText, redactor: keys.Redactor) -> data.JournalEntry {
+    j.last += 1
+    let row = data.JournalEntry { seq: j.last, at, board, kind, evidence: if evidence is .Some(from) && is_only_ids(from, redactor) { evidence.clone() } else { .None }, by, text: text.as_str() }
+    j.rows.push(row.clone())
+    row
+}
+
+priv fn is_only_ids(evidence: data.EvidenceRef, redactor: keys.Redactor) -> bool {
+    let id: str = match evidence { .Inbox(item) => item.text.clone(), .Default { id, .. } => id.clone(), .Stage { tag, .. } => tag.clone(), .Question { .. } | .Agent { .. } | .Merge { .. } => return true }
+    !id.is_empty() && id.len() <= MOST_ID && !std.bytes.of_str(id).any({ b => !(std.text.is_ascii_alnum(b) || b == '-' || b == '_' || b == '.' || b == ':') })
+        && redact.strip_secrets_and_pii(id, redactor) == id
+}
+
+/// Takes the rows after `last` away: their change wasn't saved. Their numbers aren't given out again, as a file may still have them.
+pub fn Journal.back_to(mut j: Journal, last: u64) { j.rows.retain({ row => row.seq <= last }) }
+
+priv fn Journal.at(j: Journal, board: base.Id<base.of.Board>, seq: u64) -> Option<u64> { j.rows.find_index({ row => row.seq == seq && row.board == board && !row.forgotten }) }
+
+/// Other words for a row of this board. False when it has none with that number.
+pub fn Journal.edit(mut j: Journal, board: base.Id<base.of.Board>, seq: u64, text: redact.CleanText) -> bool {
+    let i = j.at(board, seq) ?? return false
+    j.rows[i].text = text.as_str()
+    true
+}
+
+/// Only the number of the row stays. False when this board has none with it.
+pub fn Journal.forget(mut j: Journal, board: base.Id<base.of.Board>, seq: u64) -> bool {
+    let i = j.at(board, seq) ?? return false
+    j.rows[i] = j.rows[i].tombstone()
+    true
+}
+
+/// Says whether that is news.
+pub fn Journal.mark_seen(mut j: Journal, through_seq: u64, ranges: [data.SeqRange]) -> bool {
+    let was: data.SeenCursor = j.seen.clone()
+    j.seen = was.mark(through_seq, ranges, j.last)
+    j.seen != was
+}
+
+pub fn Journal.seen_bytes(j: Journal) -> Vec<u8> { std.bytes.of_str(std.json.encode<data.SeenCursor>(j.seen)) }
+/// As it is added to a file.
+pub fn journal_line(row: data.JournalEntry) -> str { "${std.json.encode<data.JournalEntry>(row)}\n" }
+/// The whole file of a board, which takes the place of both. Of a very long one the oldest rows are left out.
+pub fn Journal.bytes(j: Journal, board: base.Id<base.of.Board>) -> Vec<u8> {
+    let (lines, size): (Vec<str>, u64) = ([journal_line(row) for row in j.of(board)], 0)
+    let from = lines.len()
+    while from > 0 && size + lines[from - 1].len() <= JOURNAL_BYTES { from -= 1; size += lines[from].len() }
+    std.bytes.of_str(std.text.join(lines.slice(from, lines.len()), ""))
+}

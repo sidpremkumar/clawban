@@ -86,7 +86,7 @@ pub struct Window {
     /// Why the engine is quiet, or "".
     quiet: str = ""
     /// The pages on screen, as they were asked for last.
-    reads: Vec<data.Read> = [.Boards, .Bridge, .Connections, .Settings, .Before, .Health]
+    reads: Vec<data.Read> = [.Boards, .NeedsYou, .Connections, .Settings, .Before, .Health]
     stand: Stand = .Starting
     orders: Vec<ToLink> = []
     /// How many frames gave orders.
@@ -115,6 +115,7 @@ pub struct Window {
     looked: Option<data.AppCommand> = .None
     looks: Vec<u64> = []
     boards: data.BoardsPage = data.BoardsPage {}
+    needs: data.NeedsYouPage = data.NeedsYouPage {}
     revision: u64 = 0
     /// How the window was left. `rests` counts its changes: once they stop for a moment, or the app quits, it is saved.
     left: json.Kept<Left> = json.keep(Left {})
@@ -139,11 +140,11 @@ fn Window.new() -> Window {
     let panel = screens.captain.Panel.new(at.child("rest").child("middle").child("panel"), ui.key("mac").child("beside"))
     let side = sidebar.Sidebar.new(at.child("left").child("sidebar"), ui.key("mac").child("over").child("above"))
     side.beside = at.child("rest").child("bar").child("nav").child("beside")
-    Window { side, chats: Chats.new(panel.room_id()), cards: Cards.new(at), card: CardHere.new(at.child("rest").child("middle")), missions: Missions.new(panel.room_id()), inbox: InboxHere.new(panel.room_id()), canvases: Canvases.new(panel.room_id()), yard: new_yard(panel.at), workshop: WorkshopHere.new(at), panel, bridge: screens.bridge.Bridge.new(at.child("rest").child("middle").child("bridge").child("all"), BRIDGE_SLOT), orders: [.Show([.Boards, .Bridge, .Connections, .Settings, .Before, .Health])] }
+    Window { side, chats: Chats.new(panel.room_id()), cards: Cards.new(at), card: CardHere.new(at.child("rest").child("middle")), missions: Missions.new(panel.room_id()), inbox: InboxHere.new(panel.room_id()), canvases: Canvases.new(panel.room_id()), yard: new_yard(panel.at), workshop: WorkshopHere.new(at), panel, bridge: screens.bridge.Bridge.new(at.child("rest").child("middle").child("bridge").child("all"), BRIDGE_SLOT), orders: [.Show([.Boards, .NeedsYou, .Connections, .Settings, .Before, .Health])] }
 }
 
-/// Beside the Bridge in the sidebar stands what waits on the user now, the same number as on the Dock.
-fn Window.count_waiting(mut w: Window) { w.side.waiting = data.count_waiting(w.bridge.rows, w.side.now) }
+/// Beside the Bridge in the sidebar stands what waits on the user now, the same number as on the Dock and in the menu bar.
+fn Window.count_waiting(mut w: Window) { w.side.waiting = w.needs.at(w.side.now).total.to_u64() }
 
 fn Window.act(mut w: Window, move command: data.Command, hides: bool = false) {
     w.count += 1
@@ -376,7 +377,7 @@ fn Window.drop_secrets(mut w: Window) {
 
 /// After each message and each frame: the engine's pages for what is on screen now.
 fn Window.read(mut w: Window) {
-    let reads: Vec<data.Read> = [.Boards, .Bridge, .Connections, .Settings, .Before, .Health]
+    let reads: Vec<data.Read> = [.Boards, .NeedsYou, .Connections, .Settings, .Before, .Health]
     let on: Option<base.Id<base.of.Board>> = if w.side.on is .Board(board) { .Some(board) } else { .None }
     w.panel_comes(on)
     w.show_missions()
@@ -389,7 +390,8 @@ fn Window.read(mut w: Window) {
     w.heed_drawn()
     if on is .Some(board) { reads.append_move([data.Read.Board(board), .Inbox(.Some(board))]) }
     if on is .Some(board) && (w.panel.has_captain() || w.panel.left.open || w.panel.left.filter_mission.is_some()) { reads.push(.Missions(board)) }
-    if w.side.on is .Bridge { for one in w.bridge.reads() { if !reads.contains(one) { reads.push(one.clone()) } } }
+    // Its rows come with what waits, which is there already.
+    if w.side.on is .Bridge { for one in w.bridge.reads() { if one != .Bridge && !reads.contains(one) { reads.push(one.clone()) } } }
     if (w.side.on is .Workshop || w.workshop.jump.open) && !reads.contains(.Workshop) { reads.push(.Workshop) }
     if w.picking is .Some(threads) { reads.push(threads.clone()) }
     if w.debug is .Some(board) { reads.push(.Debug(board)) }

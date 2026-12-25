@@ -1,0 +1,140 @@
+/// The journal's files, as an engine finds them that starts again.
+namespace store
+
+const POND: base.Id<base.of.Board> = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0, lo: 177 } }
+const LAKE: base.Id<base.of.Board> = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0, lo: 178 } }
+const ITEM: data.EvidenceRef = data.EvidenceRef.Inbox(base.TextId<base.of.InboxItem> { text: "item-1" })
+
+priv fn told(mut j: Journal, board: base.Id<base.of.Board>, text: str) -> data.JournalEntry {
+    let redactor = keys.Redactor.new()
+    j.add(now(), board, .Decision, .Some(ITEM), .Some(.User), redact.clean_text(text, redactor), redactor)
+}
+priv fn texts(rows: [data.JournalEntry]) -> Vec<str> { [row.text.clone() for row in rows] }
+priv fn numbers(rows: [data.JournalEntry]) -> Vec<u64> { [row.seq for row in rows] }
+priv fn bytes_of(rows: [data.JournalEntry]) -> Vec<u8> { std.bytes.of_str(std.text.join([journal_line(row) for row in rows], "")) }
+/// As the engine writes a row, and as the next one reads the files.
+priv fn write(folder: files.Folder, row: data.JournalEntry, most: u64 = JOURNAL_BYTES) needs { std.sys.Fs, files.Notes } fails { files.Failed } { folder.append(journal_file(row.board), journal_line(row), most)? }
+priv fn read(folder: files.Folder, last: Option<u64>) -> (Journal, Vec<base.Id<base.of.Board>>) needs { std.sys.Fs, files.Notes } fails { files.Failed } {
+    let found: Vec<JournalFiles> = []
+    for board in [POND, LAKE] { found.push(JournalFiles { board, older: folder.load_here("${journal_file(board)}.1", JOURNAL_READ)?, newer: folder.load_here(journal_file(board), JOURNAL_READ)? }) }
+    Journal.open(found, folder.load_here(SEEN_FILE, JOURNAL_READ)?, last)
+}
+
+test "rows come back after a restart, each only for its own board, and the numbers go on over both" {
+    provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes } {
+        let folder = files.Folder.open("/home/journal")?
+        let j = Journal {}
+        for (board, text) in [(POND, "Dig"), (LAKE, "Fill"), (POND, "Plant")] { write(folder, told(mut j, board, text))? }
+        assert j.last() == 3
+        let (again, torn) = read(folder, .Some(3))?
+        assert torn.is_empty() && again.last() == 3 && again.of(POND) == j.of(POND) && again.of(LAKE) == j.of(LAKE)
+        assert texts(again.of(POND)) == ["Dig", "Plant"] && numbers(again.of(POND)) == [1, 3] && texts(again.of(LAKE)) == ["Fill"]
+        assert texts(again.newest(2)) == ["Plant", "Fill"] && told(mut again, LAKE, "Swim").seq == 4
+    }
+}
+
+test "after a crash between the row and the boards the row goes, and after a power cut no number is given twice" {
+    provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes } {
+        let folder = files.Folder.open("/home/journal")?
+        let j = Journal {}
+        for text in ["Dig", "Fill", "Plant"] { write(folder, told(mut j, POND, text))? }
+        // The boards were saved when there were two.
+        let (short, torn) = read(folder, .Some(2))?
+        assert texts(short.of(POND)) == ["Dig", "Fill"] && torn == [POND] && told(mut short, POND, "Swim").seq == 3
+        // The boards say that there were five, and the drive never got the last two.
+        let (long, torn) = read(folder, .Some(5))?
+        assert long.of(POND).len() == 3 && torn.is_empty() && told(mut long, POND, "Swim").seq == 6
+        // Boards from before the journal had numbers.
+        assert read(folder, .None)?.0.last() == 3
+        j.back_to(1)
+        assert texts(j.of(POND)) == ["Dig"] && j.last() == 3
+    }
+}
+
+test "half a line, a row of another board and what isn't a row are passed over" {
+    let j = Journal {}
+    let (dig, fill) = (told(mut j, POND, "Dig"), told(mut j, LAKE, "Fill"))
+    let half = journal_line(fill)[..40].clone()
+    let found = Journal.open([JournalFiles { board: POND, newer: .Some(std.bytes.of_str("${journal_line(dig)}${journal_line(fill)}not json\n[]\n$half")) }], .Some(std.bytes.of_str("{")), .Some(9)).0
+    assert texts(found.of(POND)) == ["Dig"] && found.of(LAKE).is_empty() && found.seen() == data.SeenCursor {}
+}
+
+test "a long journal goes on in a second file, and both are read" {
+    provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes } {
+        let folder = files.Folder.open("/home/journal")?
+        let j = Journal {}
+        let size = journal_line(told(mut Journal {}, POND, "Row 1")).len()
+        for i in 1..=5u64 { write(folder, told(mut j, POND, "Row $i"), size * 3 + 5)? }
+        assert folder.load("${journal_file(POND)}.1", JOURNAL_READ)?.is_some()
+        assert texts(read(folder, .Some(5))?.0.of(POND)) == ["Row 1", "Row 2", "Row 3", "Row 4", "Row 5"]
+    }
+}
+
+test "what is forgotten leaves its number and none of its words, also when the engine stopped in the middle of it" {
+    provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes } {
+        let folder = files.Folder.open("/home/journal")?
+        let j = Journal {}
+        for text in ["Dig", "SENTINEL-77", "Plant"] { write(folder, told(mut j, POND, text), 1)? }
+        // Only this board's, and only one that is there.
+        assert !j.forget(LAKE, 2) && !j.forget(POND, 9) && j.forget(POND, 2) && !j.forget(POND, 2)
+        let whole = std.text.from_utf8_lossy(j.bytes(POND))
+        assert !whole.contains("SENTINEL") && whole.split("item-1").len() == 3 && whole.split("\n").len() == 4
+        assert numbers(j.of(POND)) == [1, 2, 3] && j.of(POND)[1] == j.of(POND)[1].tombstone() && texts(j.newest(9)) == ["Plant", "Dig"]
+        // The new file is there and the older one still has the words: they don't count, and the files are written anew.
+        folder.save("${journal_file(POND)}.1", bytes_of(told_before("SENTINEL-77")))?
+        folder.save(journal_file(POND), j.bytes(POND))?
+        let (again, torn) = read(folder, .Some(3))?
+        assert again.of(POND) == j.of(POND) && torn == [POND]
+        assert !again.edit(POND, 2, redact.clean_text("Back", keys.Redactor.new())) && !again.edit(LAKE, 1, redact.clean_text("Mine", keys.Redactor.new()))
+        assert again.edit(POND, 1, redact.clean_text("Dig deep", keys.Redactor.new())) && texts(again.of(POND)) == ["Dig deep", "", "Plant"]
+    }
+}
+priv fn told_before(text: str) -> Vec<data.JournalEntry> { let j = Journal {}; let first = told(mut j, POND, "Dig"); [first, told(mut j, POND, text)] }
+
+test "what the user has seen is kept with its gaps, and nothing that isn't written yet counts" {
+    let j = Journal {}
+    for text in ["Dig", "Fill", "Plant", "Swim"] { let _ = told(mut j, POND, text) }
+    assert j.mark_seen(1, [data.SeqRange { from: 3, to: 3 }]) && !j.mark_seen(1, []) && !j.mark_seen(0, [data.SeqRange { from: 9, to: 12 }])
+    let again = Journal.open([JournalFiles { board: POND, newer: .Some(j.bytes(POND)) }], .Some(j.seen_bytes()), .Some(4)).0
+    assert again.seen() == j.seen() && again.seen().has(1) && !again.seen().has(2) && again.seen().has(3) && !again.seen().has(4)
+    // The boards were put back to an older copy, so the numbers of what was seen are given out again.
+    assert !Journal.open([], .Some(j.seen_bytes()), .Some(2)).0.seen().has(3)
+}
+
+test "no field of a row takes a secret, whatever it was made from" {
+    let redactor = keys.Redactor.new()
+    redactor.register("super-secret-clinical-key-999")
+    for secret in ["super-secret-clinical-key-999", "ghp_${"Synthetic".repeat(4)}", "elena.vance@clinic.example", "123-45-6789", "password=hunter2hunter2"] {
+        let (mission, card) = (base.Id<base.of.Mission> { uuid: std.Uuid { hi: 0, lo: 1 } }, base.Id<base.of.Card> { uuid: std.Uuid { hi: 0, lo: 2 } })
+        let places: Vec<data.EvidenceRef> = [
+            .Inbox(base.TextId<base.of.InboxItem> { text: secret.clone() })
+            .Default { mission, id: secret.clone() }
+            .Stage { mission, tag: "S1 $secret" }
+            .Agent { card, attempt: now() }
+        ]
+        for evidence in places {
+            let j = Journal {}
+            let is_agent = evidence is .Agent { .. }
+            let row = j.add(now(), POND, .FailedAttempt, Option.Some(evidence.clone()), .None, redact.clean_text("It said $secret and stopped", redactor), redactor)
+            assert row.evidence.is_some() == is_agent && row.text.starts_with("It said ")
+            assert !journal_line(row).contains(secret) && !std.text.from_utf8_lossy(j.bytes(POND)).contains(secret)
+            assert j.edit(POND, 1, redact.clean_text("Now $secret", redactor)) && !std.text.from_utf8_lossy(j.bytes(POND)).contains(secret)
+        }
+    }
+    let j = Journal {}
+    assert j.add(now(), POND, .Decision, .Some(ITEM), .None, redact.clean_text("Dig", redactor), redactor).evidence == .Some(ITEM)
+}
+
+test "what a save of a journal left that was cut off goes at the start, as it may have words that were forgotten since" {
+    provide { std.sys.Host, files.NoNotes } {
+        let dir = std.r#test.TempDir.with_prefix("journal-left")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let held = Held.take(Place.new(dir.join("data")?)?, .Engine)?
+        defer held.release()
+        let folder = held.inner(.Journal)?
+        write(folder, told_before("Rake")[0])?
+        std.sys.write_text("${folder.path}/.a.0a1b.clawban-tmp", "Rake")?
+        held.clear_leftovers(.None)
+        assert [one.name.clone() for one in std.sys.Fs.list(folder.path)?] == [journal_file(POND)]
+    }
+}

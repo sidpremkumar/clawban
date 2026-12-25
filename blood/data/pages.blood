@@ -15,6 +15,12 @@ namespace data
     Mission(base.Id<base.of.Mission>)
     /// All that waits on the user, across the boards.
     Bridge
+    /// The same with its numbers, which every count of it is taken from: `Own.NeedsYou`.
+    NeedsYou
+    /// What was decided and learned, the newest first: `Own.Journal`.
+    Journal
+    /// What Workshop remembers for a board: `Own.Memory`.
+    Memory(base.Id<base.of.Board>)
     /// The pull requests of a board's cards, or those of a review board.
     Pulls(base.Id<base.of.Board>)
     Pull(str)
@@ -114,6 +120,7 @@ namespace data
     FoundThreads(FoundThreads)
     Importable(Vec<Importable>)
     IssueAt(IssueAt)
+    Journal(JournalPage), Memory(MemoryPage), NeedsYou(NeedsYouPage)
     MissionOn(base.Id<base.of.Board>)
     Names(NamesPage)
     Opens(Opening)
@@ -458,6 +465,10 @@ pub fn count_waiting(rows: [BridgeRow], at: base.Moment) -> u64 { [true for row 
     Question { mission: base.Id<base.of.Mission>, title: str, question: Question, waiting: u32 }
     /// The mission pauses until the user lets these stages start.
     Continue { mission: base.Id<base.of.Mission>, title: str, wave: u32, stages: Vec<str> }
+    /// A plan to read, by its revision, or that change of an approved one.
+    Approve { mission: base.Id<base.of.Mission>, title: str, revision: u32, amendment: Option<u32> }
+    /// A teammate's pull request.
+    Review { url: str, title: str }
 }
 
 /// Where a stage is, read off its card.
