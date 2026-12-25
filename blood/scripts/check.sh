@@ -69,7 +69,10 @@ some lint lint
 # shellcheck disable=SC2046 # the packages are a list
 tests() {
     if runs check; then until [ -s "$logs/check.code" ]; do sleep 0.2; done; [ "$(cat "$logs/check.code")" = 0 ] || { echo "FAIL  not run, as check failed"; return 1; }; fi
-    if [ "$1" = test ]; then scripts/grouped.py $(packages test); else scripts/kept.py run "$1" scripts/facts.py tests "$1" $(packages "$1"); fi
+    if [ "$1" = test ]; then local code=0; scripts/grouped.py $(packages test) || code=$?; echo $code >"$logs/test.code"; return $code; fi
+    # Not beside the three groups: all five at once are more than the build Mac can carry, and tests come too late.
+    if runs test; then until [ -s "$logs/test.code" ]; do sleep 0.2; done; fi
+    scripts/kept.py run "$1" scripts/facts.py tests "$1" $(packages "$1")
 }
 some test tests test
 for kind in asan ubsan; do some $kind tests $kind; done
