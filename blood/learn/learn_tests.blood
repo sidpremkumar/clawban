@@ -149,6 +149,44 @@ test "Pass 2 live probe refuses unapproved repos with ERR_UNAPPROVED and execute
     }
 }
 
+/// Says 200 to all, and writes down what it was asked.
+priv layer SpyProbe(asked: Shared<std.sync.Mutex<Vec<str>>>): ProbeNet {
+    fn request(_port: u16, _token: str, method: str, path: str, _cookie: str) -> HttpProbe {
+        Shared.with_mutex(asked) { mut a => a.push("$method $path") }
+        HttpProbe { ok: true, status: 200, timing_ms: 1.0 }
+    }
+}
+
+priv fn route_fact(method: str, route: str) -> data.LearnFact { data.LearnFact { key: "route:$method:$route", kind: "route", method: method.clone(), route: route.clone() } }
+
+test "a probe asks for GET routes only: POST, PUT, PATCH, DELETE and a method it doesn't know stay NotTried" {
+    let asked = Shared.new_mutex<Vec<str>>([])
+    defer Shared.release_mutex<Vec<str>>(move asked)
+    let gstate = Shared.new_mutex<graph.FakeState>(graph.FakeState.new())
+    defer Shared.release_mutex<graph.FakeState>(move gstate)
+
+    provide { outside.CommonCrypto, outside.AppleHashes, SpyProbe(asked), graph.FakeGraph(gstate) } {
+        let scrambler = redact.Scrambler.from_secret(outside.Secret.new("get-only-salt"))
+        let redactor = keys.Redactor.new()
+        let facts = [route_fact(m, "/r") for m in ["GET", "POST", "PUT", "PATCH", "DELETE", "PURGE"]]
+        let _ = stage_candidates("learn/get", "/work/demo", facts, scrambler, redactor)?
+        let (out, _) = probe_facts("/work/demo", "learn/get", true, 41_234, "tok", "now", facts, scrambler, redactor)?
+        assert Shared.with_mutex(asked) { a => a.clone() } == ["GET /r"]
+        assert out[0].status is .Proven { .. }
+        for f in out[1..] { assert f.status is .NotTried && f.http_status == 0 }
+
+        // Picked by its key, one route that writes is asked, and no other. A key that is no such route asks nothing at all.
+        let (picked, _) = probe_facts("/work/demo", "learn/get", true, 41_234, "tok", "now", out, scrambler, redactor, "route:PUT:/r")?
+        assert Shared.with_mutex(asked) { a => a.clone() } == ["GET /r", "PUT /r"]
+        assert picked[2].status is .Proven { .. }
+        for i in [1u64, 3, 4, 5] { assert picked[i].status is .NotTried }
+        for key in ["route:POST:/gone", "route:GET:/r", "PUT"] {
+            assert (try probe_facts("/work/demo", "learn/get", true, 41_234, "tok", "now", out, scrambler, redactor, key)) is .Err(LearnError { code: "ERR_ROUTE", .. })
+        }
+        assert Shared.with_mutex(asked) { a => a.len() } == 2
+    }
+}
+
 test "end-to-end live probe on workshop-demo rejects /api/does-not-exist, guarded merge promotes only Proven + snapshot time-travel + file-drift Stale + Clean export" {
     provide { std.sys.Host, outside.CommonCrypto, outside.AppleHashes, worlds.Native, worlds.ProxyNative, files.NoNotes } {
         let dir = std.r#test.TempDir.new_in("/tmp", "clawban-learn-e2e")?

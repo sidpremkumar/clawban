@@ -430,7 +430,7 @@ pub enum WorkshopOrder {
     RecordGraphSample { id: str, target_id: str = "", route: str = "", method: str = "GET", status: u16 = 200, timing_ms: f64 = 1.0, sql: str = "", raw_body: str = "", snapshot: str = "" }
     RebuildGraph
     StartLearn { repo: str, extra_routes: Vec<str> = [] }
-    ProbeLearn { world_id: WorldId }
+    ProbeLearn { world_id: WorldId, mutating_route: str = "" }
     MergeLearn { expected_head: u64, expected_source: u64, snapshot_name: str = "" }
     QuerySnapshot { snapshot: str }
     CheckLearnStaleness
@@ -477,7 +477,7 @@ pub enum WorkshopCall {
     RebuildGraph
     /// Sent ONLY by `Program.App` for S6 probe-verified Repo Learn branches, guarded merges, snapshots, staleness, and export.
     StartLearn { repo: str, extra_routes: Vec<str> = [] }
-    ProbeLearn { world_id: WorldId }
+    ProbeLearn { world_id: WorldId, mutating_route: str = "" }
     MergeLearn { expected_head: u64, expected_source: u64, snapshot_name: str = "" }
     QuerySnapshot { snapshot: str }
     CheckLearnStaleness

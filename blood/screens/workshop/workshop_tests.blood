@@ -734,3 +734,32 @@ test "every frozen Capsule gets an id nobody holds" {
     for o in r.a.s.outs { if o is .FreezeCapsule { id, .. } { ids.push(id.clone()) } }
     assert ids == ["cap-7", "cap-8", "cap-http-9", "cap-10"]
 }
+
+priv fn live_world(id: str, repo: str) -> data.WorldSummary { data.WorldSummary { id: data.WorldId.new(id), repo: repo.clone(), worktree: repo.clone(), state: .Live, front_door_port: 42100 } }
+
+test "Learn probes the World of the repo it read, not the active one, and a route that writes waits for its own button" {
+    let r = rig(1280.0, 900.0)
+    // More GET routes than the list shows, which must not push the ones that write out of it.
+    let facts = [data.LearnFact { key: "route:GET:/g$i", kind: "route", route: "/g$i" } for i in 0..20u64]
+    facts.push(data.LearnFact { key: "route:POST:/danger/delete-all", kind: "route", method: "POST", route: "/danger/delete-all" })
+    let page = data.WorkshopPage {
+        health: .Running { pid: 1, restarts: 0 }, worlds: [live_world("w-a", "/work/a"), live_world("w-b", "/work/b")]
+        learn: data.LearnState { repo: "/work/a", branch: "learn/run-1", discovered: facts }
+    }
+    r.a.s.apply_page(page)
+    r.a.s.active_world = .Some(data.WorldId.new("w-b"))
+    r.on(.SetInspector { tab: .Learn })
+    assert r.says("1 route not tried: would write data.") && r.says("POST /danger/delete-all") && r.says("Not tried: would write data") && r.says("Send one POST")
+
+    r.a.s.outs.clear()
+    r.on(.ProbeLearn)
+    r.on(.ProbeWrite { key: "route:POST:/danger/delete-all" })
+    let a = data.WorldId.new("w-a")
+    assert r.a.s.outs == [.ProbeLearn { world_id: a.clone() }, .ProbeLearn { world_id: a, mutating_route: "route:POST:/danger/delete-all" }]
+
+    // With no World of that repo it names none, and never another repo's.
+    r.a.s.worlds = [live_world("w-b", "/work/b")]
+    r.a.s.outs.clear()
+    r.on(.ProbeLearn)
+    assert r.a.s.outs == [.ProbeLearn { world_id: data.WorldId.new("") }]
+}

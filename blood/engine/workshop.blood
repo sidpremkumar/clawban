@@ -234,8 +234,8 @@ pub fn WorkshopState.on_call(mut w: WorkshopState, call: data.WorkshopCall) -> (
             w.pending_orders.push(.StartLearn { repo: repo.clone(), extra_routes: extra_routes.clone() })
             (.Ok, true)
         }
-        .ProbeLearn { world_id } => {
-            w.pending_orders.push(.ProbeLearn { world_id: world_id.clone() })
+        .ProbeLearn { world_id, mutating_route } => {
+            w.pending_orders.push(.ProbeLearn { world_id: world_id.clone(), mutating_route: mutating_route.clone() })
             (.Ok, true)
         }
         .MergeLearn { expected_head, expected_source, snapshot_name } => {
