@@ -97,9 +97,7 @@ pub fn start(folder: str, launch: outside.Launch, now: base.Moment) -> data.Agen
     let named: Option<u64> = .None
     // A dash in front would make the title a switch of the command.
     let title = launch.title.trim().clone()
-    let marks: u64 = 0
-    for c in title.chars() { if c == '-' || c == ' ' || c == '\t' || c == '\n' || c == '\r' { marks += 1 } else { break } }
-    title = title[marks..].clone()
+    title = title[title.skip_bytes(0, { c => c == '-' || c == ' ' || c == '\t' || c == '\n' || c == '\r' })..].clone()
     if title != "" { add(mut args, "--title", title) }
     if launch.worktree != .None {
         add(mut args, "--worktree", launch.base_branch)
