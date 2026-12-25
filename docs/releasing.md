@@ -140,11 +140,17 @@ A copy never goes to an older build, neither by itself nor because a feed offers
 
 - **The one before this**, in Rust, reads two signed files, `beta.json` on the beta feed and `stable.json` on the latest release. Nobody makes new ones: the
   `beta.json` that is there stays, and `promote.sh` attaches the newest `stable.json` that any build has to each release, unchanged, and releases nothing
-  when there is none. Such a copy gets the build that its file names, however late it comes, and takes everything after that from `appcast.xml`. So
-  **never delete the releases that these two files name, or their zips**. No script of ours deletes a release. `blood/scripts/pack/older_copies.sh` only
+  when there is none. Such a copy gets the build that its file names, however late it comes, and takes everything after that from `appcast.xml`. That build
+  is `v0.1.4734`, and **the two files never name another one**. No script of ours deletes a release. `blood/scripts/pack/older_copies.sh` only
   downloads, says which releases they are, and looks whether both files still lead to a build of this app as those copies check it.
 - **The first one**, in Swift (last release `v0.1.509`), reads `appcast.xml` at the same two places as this app, and updates into it through Sparkle.
   Keep `SUPublicEDKey` in the bundle for as long as such a copy may still be opened: Sparkle refuses an update that drops the key.
+  This app can't read its boards. It leaves them as they are and tells the user to open `v0.1.515` once, which takes them over.
+
+**Never delete these two releases, or their zips:**
+
+- `v0.1.515`: the only way over for the boards of the app in Swift.
+- `v0.1.4734`: `beta.json` and `stable.json` name it, so without it no copy of the app in Rust gets any further.
 
 The scripts read five values from `project.yml`: the update key's public half and the two feeds (the setting group `sparkle`, which no target uses), the
 team and the identity. Keep all five.
