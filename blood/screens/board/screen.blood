@@ -79,20 +79,11 @@ pub struct Screen {
     /// that one is asked for then, by the number in `awaits`, and until it is there the board stays as the user left it.
     ahead: Vec<u64> = []
     awaits: Option<u64> = .None
-    /// Those that are being synced, one command each.
-    syncing: Vec<(u64, base.Id<base.of.Board>)> = []
-    /// Cards whose agent is being settled, or brought back.
-    settles: Vec<(u64, base.Id<base.of.Card>)> = []
-    /// Pull requests whose labels are being changed.
-    labels: Vec<(u64, str)> = []
-    /// Cards that a ticket is being made for in Linear.
-    tickets: Vec<(u64, base.Id<base.of.Card>)> = []
-    /// Cards whose agent is being started. Each stays until its command failed, or a page came after it was done: that one says how it is.
-    starts: Vec<Starting> = []
+    /// The other commands that are under way and count for something until they end.
+    going: Vec<(u64, Going)> = []
     /// The column whose colour is chosen, and what that opened.
     paints: Option<Painting> = .None
     pub layers: kit.Layers = kit.Layers.new()
-    adds: Vec<Adding> = []
     /// Titles of cards that weren't made. Each waits until its field is free.
     drafts: Vec<NewCard> = []
 }
@@ -100,10 +91,19 @@ pub struct Screen {
 /// `custom` is the user's own colour, also before the page has it.
 struct Painting { column: str, custom: Option<str>, picker: kit.ColourPicker }
 
-@derive(Copy) struct Starting { n: u64, card: base.Id<base.of.Card>, is_over: bool = false }
-
-/// A card that the engine makes just now.
-struct Adding { n: u64, new: NewCard }
+@derive(Eq) enum Going {
+    Syncs(base.Id<base.of.Board>)
+    /// The card's agent, or it is brought back.
+    Settles(base.Id<base.of.Card>)
+    /// Changes the labels of that pull request.
+    Labels(str)
+    /// Makes a ticket for the card in Linear.
+    Tickets(base.Id<base.of.Card>)
+    /// The card's agent. It stays until its command failed, or a page came after it was done: that one says how it is.
+    Starts { card: base.Id<base.of.Card>, is_over: bool }
+    /// The engine makes this card.
+    Adds(NewCard)
+}
 
 /// `at` is the view of `draw`, `bar` that of `draw_tools` and `over` that of `draw_over`.
 pub fn Screen.new(at: ui.Id, bar: ui.Id, over: ui.Id, site: Site) -> Screen {
@@ -123,7 +123,7 @@ pub fn Screen.show(mut s: Screen, page: data.BoardPage, revision: u64, mut cmds:
     if !same { s.leave() }
     s.seen = revision
     s.page = .Some(page.clone())
-    s.starts.retain({ one => !one.is_over })
+    s.going.retain({ one => !(one.1 is .Starts { is_over: true, .. }) })
     if !s.is_ahead() { s.again(mut cmds) }
 }
 
@@ -135,7 +135,7 @@ pub fn Screen.fresh(mut s: Screen, n: u64, page: data.BoardPage, revision: u64, 
     if s.on_show() != .Some(page.board.id) { return }
     s.seen = revision
     s.page = .Some(page.clone())
-    s.starts.retain({ one => !one.is_over })
+    s.going.retain({ one => !(one.1 is .Starts { is_over: true, .. }) })
     // Else the user did something since, and another one is asked for after that.
     if s.awaits != .Some(n) { return }
     s.awaits = .None
@@ -208,7 +208,7 @@ pub fn Screen.again(mut s: Screen, mut cmds: ui.Cmds<In>) {
 /// The agent of a card that is being settled can't be settled again meanwhile.
 fn Screen.with_settling(s: Screen, page: data.BoardPage, site: Site) -> Vec<board.Column> {
     let out = columns(page, site)
-    for one in s.settles { for i in 0..out.len() { for n in 0..out[i].cards.len() { if out[i].cards[n].id == one.1.text() { out[i].cards[n].settling = true } } } }
+    for one in s.going { if one.1 is .Settles(card) { for i in 0..out.len() { for n in 0..out[i].cards.len() { if out[i].cards[n].id == card.text() { out[i].cards[n].settling = true } } } } }
     out
 }
 
@@ -220,7 +220,7 @@ fn Screen.listed(s: Screen) -> Vec<board.Column> {
     [board.Column { cards: [card.clone() for card in c.cards if card.id == s.about], ..c.clone() } for c in all]
 }
 
-priv fn Screen.is_syncing(s: Screen) -> bool { s.on_show() is .Some(on) && s.syncing.view_of().any({ one => one.1 == on }) }
+priv fn Screen.is_syncing(s: Screen) -> bool { s.on_show() is .Some(on) && s.is_going(.Syncs(on)) }
 
 /// That column if it is on show, else the one where new work goes, else the first on show. Without any it is empty.
 priv fn Screen.on_board(s: Screen, page: data.BoardPage, column: str) -> str {
@@ -233,7 +233,7 @@ priv fn Screen.on_board(s: Screen, page: data.BoardPage, column: str) -> str {
 /// board that is gone are in it, too: only the window knows which boards there are, and it leaves them out when it keeps this.
 pub fn Screen.unsent(s: Screen) -> Vec<NewCard> {
     let out = s.drafts.clone()
-    for one in s.adds { out.push(one.new.clone()) }
+    for one in s.going { if one.1 is .Adds(new) { out.push(new.clone()) } }
     if s.typed() is .Some(new) { out.push(new) }
     out
 }
@@ -285,22 +285,18 @@ pub fn Screen.went(mut s: Screen, n: u64, how: data.How, mut cmds: ui.Cmds<In>) 
     let shows = failed
     if s.awaits == .Some(n) {
         s.awaits = .None
-    } else if s.syncing.view_of().find_index({ one => one.0 == n }) is .Some(i) {
-        let _ = s.syncing.try_remove(i)
-        shows = true
-    } else if s.labels.view_of().find_index({ one => one.0 == n }) is .Some(i) {
-        if s.labels.try_remove(i) is .Some((_, url)) { s.list.labelling.retain({ one => one != url }) }
-        // The board has them once GitHub was looked at again.
-        if s.page is .Some(page) && !failed { let _ = s.asks(.App(.Reread { board: .Some(page.board.id) })) }
-    } else if s.settles.view_of().find_index({ one => one.0 == n }) is .Some(i) {
-        let _ = s.settles.try_remove(i)
-        shows = true
-    } else if s.tickets.view_of().find_index({ one => one.0 == n }) is .Some(i) {
-        let _ = s.tickets.try_remove(i)
-    } else if s.starts.view_of().find_index({ one => one.n == n }) is .Some(i) {
-        if failed { let _ = s.starts.try_remove(i) } else { s.starts[i].is_over = true }
-    } else if s.adds.view_of().find_index({ one => one.n == n }) is .Some(i) {
-        if s.adds.try_remove(i) is .Some(one) && failed { s.drafts.push(one.new.clone()) }
+    } else if s.going.view_of().find_index({ one => one.0 == n }) is .Some(i) && s.going.try_remove(i) is .Some((_, what)) {
+        match what {
+            .Syncs(_) | .Settles(_) => shows = true
+            .Labels(url) => {
+                s.list.labelling.retain({ one => one != url })
+                // The board has them once GitHub was looked at again.
+                if s.page is .Some(page) && !failed { let _ = s.asks(.App(.Reread { board: .Some(page.board.id) })) }
+            }
+            .Tickets(_) => ()
+            .Starts { card, .. } => if !failed { s.going.push((n, .Starts { card, is_over: true })) }
+            .Adds(new) => if failed { s.drafts.push(new.clone()) }
+        }
     } else if s.ahead.contains(n) {
         s.ahead.retain({ one => one != n })
         if !failed && s.ahead.is_empty() {
@@ -317,6 +313,8 @@ priv fn Screen.asks(mut s: Screen, command: data.Command) -> u64 {
     s.outs.push(.Do { n: s.count, command: command.clone() })
     s.count
 }
+
+priv fn Screen.is_going(s: Screen, what: Going) -> bool { s.going.view_of().any({ one => one.1 == what }) }
 
 /// For what the board shows at once.
 priv fn Screen.saves(mut s: Screen, command: data.Command) {
@@ -377,7 +375,7 @@ priv fn Screen.hears_board(mut s: Screen, mut cmds: ui.Cmds<In>) {
             .Deleted { card } => if base.Id.parse<base.of.Card>(card) is .Some(id) { s.outs.push(.Go(.Delete(id))) }
             .Added { column, title } => {
                 let new = NewCard { board: .Some(on), column: base.Id.parse<base.of.Column>(column), title: title.clone() }
-                if new.command() is .Some(command) { s.adds.push(Adding { n: s.asks(command), new }) }
+                if new.command() is .Some(command) { s.going.push((s.asks(command), .Adds(new))) }
             }
             .ColumnMoved { column, at } => if base.Id.parse<base.of.Column>(column) is .Some(id) {
                 let before: Option<base.Id<base.of.Column>> = if at + 1 < s.board.cols.len() { base.Id.parse<base.of.Column>(s.board.cols[at + 1].id) } else { .None }
@@ -441,7 +439,7 @@ priv fn Screen.opens(mut s: Screen, pull: str, on: board.Site) { if is_web(pull)
 priv fn Screen.pressed(mut s: Screen, card: str, what: board.Press, mut cmds: ui.Cmds<In>) {
     let .Some(id) = base.Id.parse<base.of.Card>(card) else { return }
     match what {
-        .Start => if !s.starts.view_of().any({ one => one.card == id }) { s.starts.push(Starting { n: s.asks(.Agent(.Start { card: id, how: FREELY })), card: id }) }
+        .Start => if !s.going.view_of().any({ one => one.1 is .Starts { card: whose, .. } && whose == id }) { s.going.push((s.asks(.Agent(.Start { card: id, how: FREELY })), .Starts { card: id, is_over: false })) }
         // Only Rex itself takes an answer to one of its own.
         .Answer | .Chat => s.outs.push(.Go(if what is .Answer && s.row(card) is .Some(row) && row.runtime == .Some(.Rex) { .App(id) } else { .Chat(id) }))
         .OpenApp => s.outs.push(.Go(.App(id)))
@@ -457,7 +455,7 @@ priv fn Screen.pressed(mut s: Screen, card: str, what: board.Press, mut cmds: ui
         .LinkIssue => s.outs.push(.Go(.LinkIssue(id)))
         .Labels => s.outs.push(.Go(.Labels(id)))
         .Thread => s.outs.push(.Go(.Thread(id)))
-        .CreateTicket => if !s.tickets.view_of().any({ one => one.1 == id }) { s.tickets.push((s.asks(.Card(.CreateTicket { card: id })), id)) }
+        .CreateTicket => if !s.is_going(.Tickets(id)) { s.going.push((s.asks(.Card(.CreateTicket { card: id })), .Tickets(id))) }
         .AutoMove => if s.row(card) is .Some(row) { let _ = s.asks(.Card(.SetAutoMove { card: id, on: !(row.moves is .Along) })) }
         .HandsOff => if s.row(card) is .Some(row) { let _ = s.asks(.Card(.SetHandsOff { card: id, on: !row.hands_off })) }
         .Dismiss => if s.row(card) is .Some(row) { let _ = s.asks(.Card(.DismissTurn { card: id, dismissed: !row.turn_dismissed })) }
@@ -467,8 +465,8 @@ priv fn Screen.pressed(mut s: Screen, card: str, what: board.Press, mut cmds: ui
 
 /// Once, until it is known how that went.
 priv fn Screen.settles_it(mut s: Screen, card: base.Id<base.of.Card>, is: bool, mut cmds: ui.Cmds<In>) {
-    if s.settles.view_of().any({ one => one.1 == card }) { return }
-    s.settles.push((s.asks(.Agent(.Settle { card, settled: is, remove_worktree: false })), card))
+    if s.is_going(.Settles(card)) { return }
+    s.going.push((s.asks(.Agent(.Settle { card, settled: is, remove_worktree: false })), .Settles(card)))
     if !s.is_ahead() { s.again(mut cmds) }
 }
 
@@ -522,7 +520,7 @@ priv fn Screen.hears_bars(mut s: Screen, mut cmds: ui.Cmds<In>) {
             .Labels { url } => if data.pull_repo(url) != "" { s.outs.push(.Labels { pull: url.clone() }) }
             .Label { url, name, on } => if data.pull_repo(url) != "" && !s.list.labelling.contains(url) {
                 let act: data.PullAct = .Labels { add: if on { [name.clone()] } else { [] }, remove: if on { [] } else { [name.clone()] } }
-                s.labels.push((s.asks(.Pull(.Act { pull: url.clone(), act })), url.clone()))
+                s.going.push((s.asks(.Pull(.Act { pull: url.clone(), act })), .Labels(url.clone())))
                 s.list.labelling.push(url.clone())
             }
             .Menu { row, x, y } => s.outs.push(.Menu { of: .Row(row), x, y })
@@ -558,7 +556,7 @@ priv fn Screen.option(mut s: Screen, pick: board.OptionPick, mut cmds: ui.Cmds<I
             s.again(mut cmds)
         }
         .Sync => if !s.is_syncing() {
-            s.syncing.push((s.asks(.Board(.Sync { board: on })), on))
+            s.going.push((s.asks(.Board(.Sync { board: on })), .Syncs(on)))
             s.again(mut cmds)
         }
         .OpenLinear => if s.team_page() is .Some(url) { s.browses(url) }

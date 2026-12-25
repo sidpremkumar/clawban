@@ -76,8 +76,8 @@ fn Rig.sent(mut r: Rig) -> Vec<(data.Command, bool)> {
     for one in std.mem.replace(mut r.a.s.outs, []) { if one is .Do { command, secret, .. } { out.push((command.clone(), secret)) } }
     out
 }
-fn Rig.shown(mut r: Rig) -> Vec<Place> {
-    let out: Vec<Place> = []
+fn Rig.shown(mut r: Rig) -> Vec<screens.sent.Place> {
+    let out: Vec<screens.sent.Place> = []
     for one in std.mem.replace(mut r.a.s.outs, []) { if one is .Show(place) { out.push(place.clone()) } }
     out
 }
@@ -170,7 +170,7 @@ test "an item can be talked over with the captain, its message unfolds, and its 
     assert !r.says().contains("two tins")
     r.press("Paint the pier")
     r.press("Open agent chat")
-    assert r.shown() == [Place.Card(id(5)), .Chat(id(5))]
+    assert r.shown() == [screens.sent.Place.Card(id(5)), .Chat(id(5))]
     r.press("Discuss with captain")
     r.press("Discuss with captain")
     assert r.sent() == [(.Inbox(.Discuss { board: id(1), item: base.TextId { text: "ib-1" }, on: true }), false)]
@@ -186,7 +186,7 @@ test "an item's full message is drawn as Markdown, and its links and its code ar
     assert r.a.s.told.len() == 2 && r.a.s.told[0].wide > r.a.s.told[1].wide && r.says().contains("Plan") && !r.says().contains("](")
     let links = r.a.s.told[0].laid.links.len()
     for link in 0..links.to_u32() + 2 { r.a.s.on(.Told { key: key.clone(), in_tray: false, what: .Link { link } }, mut ui.Cmds.new<In>()) }
-    assert r.shown() == [Place.Page { url: "https://example.com/plan" }, .Link { url: "clawban://card/$card" }]
+    assert r.shown() == [screens.sent.Place.Page { url: "https://example.com/plan" }, .Link { url: "clawban://card/$card" }]
     for pane in 0..3u32 { r.a.s.on(.Told { key: key.clone(), in_tray: true, what: .Copy { pane } }, mut ui.Cmds.new<In>()) }
     assert r.a.s.outs.len() == 1 && r.a.s.outs[0] is .Copy { text } && text.trim() == "let lamp = 1"
     // That was in the tray, which isn't on show, so no button of the tab says so until its own code is copied, and then for a moment.
@@ -248,7 +248,7 @@ test "words of a message are selected with the pointer and copied, and a link op
     r.drags((at.x + at.w - 1.0, low), (at.x + 2.0, low))
     assert r.shown().is_empty()
     r.drags((at.x + 2.0, low), (at.x + 3.0, low))
-    assert r.shown() == [Place.Page { url: "https://example.com/plan" }] && r.a.s.chosen.is_empty()
+    assert r.shown() == [screens.sent.Place.Page { url: "https://example.com/plan" }] && r.a.s.chosen.is_empty()
     r.command('a')
     r.command('c')
     assert r.copied() == ["Seven lamps are lit\nthe page of today"]
@@ -310,7 +310,7 @@ test "an agent is answered in place once its question is here, and else in its a
     assert r.a.s.reads().contains(.Card(id(4))) && r.says().contains("Which rope?") && r.says().contains("Answer it in Rex")
     r.press("Open in Rex")
     r.press("Open Card")
-    assert r.shown() == [Place.App { card: id(4), is_rex: true }, .Card(id(4))]
+    assert r.shown() == [screens.sent.Place.App { card: id(4), is_rex: true }, .Card(id(4))]
     r.asks(waits, request(.Approval, ["Allow", "Deny"]))
     assert !r.says().contains("Your answer") && r.says().contains("What the agent wants")
     r.key(.Enter)
@@ -328,7 +328,7 @@ test "an agent is answered in place once its question is here, and else in its a
     assert r.shown().is_empty()
     r.press("Open Page")
     r.a.s.on(.Show(.Page { url: "file:///etc" }), mut ui.Cmds.new<In>())
-    assert r.shown() == [Place.Page { url: "https://example.com/sign-in" }]
+    assert r.shown() == [screens.sent.Place.Page { url: "https://example.com/sign-in" }]
 }
 
 fn Rig.types_secret(mut r: Rig) needs { std.test.Asserts } {

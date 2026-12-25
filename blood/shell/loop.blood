@@ -672,7 +672,7 @@ pub fn Loop.turn_keeping<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq
     l.hear_pictures()
     l.hear_picked()
     loop {
-        let line = Native.bar_picked()
+        let line = Native.picked(0)
         if line < 0 { break }
         if sent_by(l.bar, line) is .Some(msg) { l.hear_pick(msg) }
     }
@@ -682,7 +682,7 @@ pub fn Loop.turn_keeping<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq
         l.hear(.Stepped { back: side == 1 })
     }
     loop {
-        let line = Native.tray_picked()
+        let line = Native.picked(1)
         if line < 0 { break }
         let sent: Option<Msg> = if l.tray is .Some(tray) { sent_by(tray.menu, line) } else { .None }
         if sent is .Some(msg) { l.send(msg) }

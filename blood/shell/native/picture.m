@@ -314,7 +314,7 @@ void shell_picture_ask(uint64_t host, uint64_t number, const uint8_t *path, size
     ShellPicture *p = [ShellPicture new];
     p.host = host, p.number = number, p.moves = moves == 1;
     [g_all addObject:p];
-    NSString *at = [[NSString alloc] initWithBytes:path length:n encoding:NSUTF8StringEncoding] ?: @"";
+    NSString *at = shell_text(path, n);
     if ([at hasPrefix:@"~/"]) at = [NSHomeDirectory() stringByAppendingString:[at substringFromIndex:1]];
     double w = fmin(most_w, MOST_SIDE), h = fmin(most_h, MOST_SIDE);
     bool is_film = [[UTType typeWithFilenameExtension:at.pathExtension] conformsToType:UTTypeMovie];

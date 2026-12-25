@@ -27,7 +27,7 @@ pub enum In {
     /// The message board over Captain or not, and whom to write to there.
     Wall { on: bool }, Reader { key: str }
     /// The canvas over everything or not, what is pressed in its place, and a copy of it for another app.
-    Over { on: bool }, Canvas { what: screens.page.In }, Share
+    Over { on: bool }, Canvas { what: kit.WebPress }, Share
     Sheet { which: Option<Sheet> }, Found { what: kit.ScrollIn }, Search { what: kit.FieldIn }, Pick { board: base.Id<base.of.Board> }
 }
 
@@ -570,7 +570,7 @@ fn Phone.heed(mut p: Phone) {
             .Show(.Mission { board, mission }) => p.go(.Captain, .Some(board), .None, .Some(mission))
             .Show(.Page { url }) | .Show(.Pull { url }) => p.link(url)
             .Say { text } => p.says.push(text.clone())
-            .Keep => {}
+            .Keep | .Show(.Thread { .. } | .Link { .. }) => {}
         }
     }
     let wished = std.mem.take(mut p.crew.outs)

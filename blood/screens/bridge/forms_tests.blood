@@ -130,7 +130,7 @@ test "a page an agent names is opened by a press, and only on the web" {
             let other = waiting([data.Request { url: .Some(bad.clone()), ..asks("a-1", kind) }])
             assert !other.says().contains("Open Page")
             // Nor when something asks for it all the same.
-            for place in [Place.Page { url: bad.clone() }, .Pull { url: bad.clone() }] { other.does({ mut s, mut cmds => s.on(.Show(place.clone()), mut cmds) }) }
+            for place in [screens.sent.Place.Page { url: bad.clone() }, .Pull { url: bad.clone() }] { other.does({ mut s, mut cmds => s.on(.Show(place.clone()), mut cmds) }) }
             assert !other.a.s.outs.view_of().any({ one => one is .Show(_) })
         }
     }

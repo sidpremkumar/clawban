@@ -11,20 +11,7 @@ priv const THREADS: u64 = 12
 /// What a line may be high; the layout finds out how high it is.
 priv const GUESS: f32 = 40.0
 
-/// Where what was found is. The window goes there and closes the search.
-@derive(Eq) pub enum Place {
-    Board(base.Id<base.of.Board>)
-    /// On its board.
-    Card(base.Id<base.of.Card>)
-    /// The chat of the card's agent.
-    Chat(base.Id<base.of.Card>)
-    /// The app the card's agent runs in, T3 Code or Rex. `is_news`: its run is over and the user hasn't seen that.
-    App { card: base.Id<base.of.Card>, thread: Option<base.TextId<base.of.Thread>>, is_news: bool, is_rex: bool }
-    /// One that no card has, in the app it runs in: only that has its chat.
-    Thread { thread: base.TextId<base.of.Thread>, link: Option<str>, is_rex: bool }
-}
-
-pub enum Out { Show(Place), Close }
+pub enum Out { Show(screens.sent.Place), Close }
 
 /// Return, ⌘Return, and the button for the agent's own app.
 @derive(Copy, Eq) pub enum Way { Open, OnBoard, InApp }
@@ -142,7 +129,7 @@ fn key_of(hit: Hit) -> str { match hit { .Agent(card) | .Card(card) => "found-${
 fn Search.current(s: Search) -> Option<u64> { s.hits.view_of().find_index({ hit => key_of(hit) == s.find.rows.on }) }
 
 /// Where that leads. `.None` when there is nothing: only an agent has an app it runs in, and a thread without a card no board.
-fn place_of(hit: Hit, way: Way) -> Option<Place> {
+fn place_of(hit: Hit, way: Way) -> Option<screens.sent.Place> {
     match hit {
         .Board(board) => if way is .InApp { .None } else { .Some(.Board(board.id)) }
         .Card(card) => if way is .InApp { .None } else { .Some(.Card(card.id)) }

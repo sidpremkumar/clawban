@@ -80,16 +80,18 @@ int64_t shell_popup(uint64_t host, float x, float y, const uint8_t *text, size_t
     return target.picks.count ? target.picks[0].longLongValue : -1;
 }
 
-static ShellMenus *bar(void) {
-    static ShellMenus *target;
-    if (!target) target = [ShellMenus new], target.bar = true, target.picks = [NSMutableArray new];
+ShellMenus *shell_menus(uint64_t tray) {
+    static ShellMenus *all[2];
+    ShellMenus *target = all[tray != 0];
+    if (!target) target = all[tray != 0] = [ShellMenus new], target.bar = true, target.picks = [NSMutableArray new];
     return target;
 }
 
-// The line of the menu bar that was picked, or -1 when there is none left.
-int64_t shell_bar_picked(void) {
-    NSNumber *first = bar().picks.firstObject;
-    if (first) [bar().picks removeObjectAtIndex:0];
+// The line that was picked in the menu bar, or with 1 in the menu of the app's item there. -1 when there is none left.
+int64_t shell_menu_picked(uint64_t tray) {
+    NSMutableArray<NSNumber *> *picks = shell_menus(tray).picks;
+    NSNumber *first = picks.firstObject;
+    if (first) [picks removeObjectAtIndex:0];
     return first ? first.longLongValue : -1;
 }
 
@@ -101,7 +103,7 @@ void shell_bar(const uint8_t *text, size_t len) {
     ours = [NSMutableArray new];
     NSMenu *main = NSApp.mainMenu;
     bool first = true;
-    for (NSMenuItem *made in shell_make_menu(text, len, bar()).itemArray.copy) {
+    for (NSMenuItem *made in shell_make_menu(text, len, shell_menus(0)).itemArray.copy) {
         NSMenuItem *into = nil;
         for (NSMenuItem *item in main.itemArray) if ([item.submenu.title isEqual:made.title]) into = item;
         if (first) into = main.itemArray.firstObject;

@@ -3,23 +3,20 @@
 
 // Nothing but a web address leaves this way: another scheme could start any app that asked macOS for it.
 void shell_open_web(const uint8_t *url, size_t n) {
-    NSString *text = [[NSString alloc] initWithBytes:url length:n encoding:NSUTF8StringEncoding];
-    NSURL *to = text ? [NSURL URLWithString:text] : nil;
+    NSURL *to = [NSURL URLWithString:shell_text(url, n)];
     if (!to.host.length || ![@[@"http", @"https"] containsObject:to.scheme.lowercaseString] || ![NSWorkspace.sharedWorkspace openURL:to]) NSBeep();
 }
 
 // Whether an app on this Mac takes such an address. It only looks.
 uint64_t shell_takes(const uint8_t *url, size_t n) {
-    NSString *text = [[NSString alloc] initWithBytes:url length:n encoding:NSUTF8StringEncoding];
-    NSURL *to = text ? [NSURL URLWithString:text] : nil;
+    NSURL *to = [NSURL URLWithString:shell_text(url, n)];
     return to.scheme.length && !to.isFileURL && [NSWorkspace.sharedWorkspace URLForApplicationToOpenURL:to] ? 1 : 0;
 }
 
 // An address that the settings lead to, in whichever app takes it. A file could be a program, so none is opened. 0 if no app takes
 // it, 1 if it was opened, 2 if that failed.
 uint64_t shell_open_app(const uint8_t *url, size_t n) {
-    NSString *text = [[NSString alloc] initWithBytes:url length:n encoding:NSUTF8StringEncoding];
-    NSURL *to = text ? [NSURL URLWithString:text] : nil;
+    NSURL *to = [NSURL URLWithString:shell_text(url, n)];
     if (!to.scheme.length || to.isFileURL || ![NSWorkspace.sharedWorkspace URLForApplicationToOpenURL:to]) return 0;
     return [NSWorkspace.sharedWorkspace openURL:to] ? 1 : 2;
 }
@@ -33,7 +30,7 @@ static void went(NSURL *page, BOOL ok, BOOL (^browse)(NSURL *), void (^beep)(voi
 // For tests: 1 when the browser was asked, and 2 more when it beeped.
 uint64_t shell_open_went(const uint8_t *page, size_t n, uint64_t ok, uint64_t browser) {
     __block uint64_t did = 0;
-    NSString *text = [[NSString alloc] initWithBytes:page length:n encoding:NSUTF8StringEncoding];
+    NSString *text = shell_text(page, n);
     went(n ? [NSURL URLWithString:text] : nil, ok != 0, ^BOOL(NSURL *to) { did |= 1; return [to.absoluteString isEqualToString:text] && browser; }, ^{ did |= 2; });
     return did;
 }
@@ -45,8 +42,7 @@ uint64_t shell_open_in(uint64_t app, const uint8_t *page, size_t n) {
     if (!which || (app == 2 && n)) return 0;
     NSURLComponents *to = nil;
     if (n) {
-        NSString *text = [[NSString alloc] initWithBytes:page length:n encoding:NSUTF8StringEncoding];
-        to = text ? [NSURLComponents componentsWithString:text] : nil;
+        to = [NSURLComponents componentsWithString:shell_text(page, n)];
         if (![to.scheme isEqualToString:@"https"] || ![to.host isEqualToString:@"app.t3.codes"] || ![to.path hasPrefix:@"/threads/"] ||
             to.user || to.password || to.port || to.query || to.fragment || !to.URL) return 0;
     }
