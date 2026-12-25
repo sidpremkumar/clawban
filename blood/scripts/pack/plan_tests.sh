@@ -53,7 +53,7 @@ is "a change of the app" "$(plan Change blood/mac/main.blood)" release
 is "a change of the text for the captain" "$(plan Change blood/prompts/captain.md)" release
 is "docs, tests, scripts, proofs, spikes and the iPhone app" "$(plan Change blood/PLAN.md blood/AGENTS.md blood/docs/a.md blood/mac/a_tests.blood blood/rex/samples/a.json \
     blood/scripts/check.sh blood/proofs/a/main.blood blood/spikes/a/main.blood blood/ios/main.blood blood/pack/check.sh blood/pack/publish.sh blood/pack/promote.sh blood/pack/certificate.sh blood/pack/notes.sh blood/pack/appcast.sh blood/pack/ed25519.sh blood/pack/ed25519.swift blood/.gitignore)" none
-is "the texts of the first beta and the first release" "$(plan Change blood/pack/first-beta.txt blood/pack/first-release.txt)" none
+is "the texts of the first beta and of a release" "$(plan Change blood/pack/first-beta.txt blood/pack/release.txt)" none
 is "a change beside blood/" "$(plan Change scripts/a.sh docs/a.md project.yml .github/workflows/a.yml)" none
 is "a change that opts out" "$(plan 'Change [skip release]' blood/mac/main.blood)" none
 
@@ -80,8 +80,8 @@ later "Its release failed, and this came after"
 is "the label waits for the next push, however many betas came since the release" "$(promote)" promote
 mv "$T/labelled" "$T/same"; releases "Promoted"; mv "$T/same" "$T/labelled"
 is "once released, the same label does it no second time" "$(promote)" none
-releases "Promoted"; echo "- It" >"$T/repo/blood/pack/first-release.txt"; git add -A; later "Its text"
-is "a merged PR that brings only the text of the first release, without the label" "$(promote)" none
+releases "Promoted"; echo "- It" >"$T/repo/blood/pack/release.txt"; git add -A; later "Its text"
+is "a merged PR that brings only the text of a release, without the label" "$(promote)" none
 label
 is "  with the label: the newest beta is released" "$(promote)" promote
 releases "Promoted"; later "$(printf 'It\n\nRelease: stable')"
@@ -96,7 +96,7 @@ iphone() {
 }
 for one in rust/apps/ios/src/lib.rs rust/Cargo.toml rust/Cargo.lock rust/rust-toolchain.toml rust/scripts/build-ios-xcframework.sh Sources/ClawbanIOS/Assets.xcassets/Contents.json project.yml \
     $(command git -C "$root" ls-files 'rust/crates/*/Cargo.toml'); do is "iPhone: $one" "$(iphone "$one")" testflight; done
-is "iPhone: what it isn't built from" "$(iphone rust/xtask/src/main.rs rust/goldens/ios/home.png Sources/Clawban/a.swift docs/ios.md blood/mac/main.blood)" none
+is "iPhone: what it isn't built from" "$(iphone rust/xtask/src/main.rs rust/goldens/ios/home.png Sources/Clawban/a.swift docs/ios.md blood/mac/main.blood blood/pack/release.txt)" none
 is "iPhone: a change that opts out" "$(MESSAGE="Change [skip testflight]" iphone rust/Cargo.toml)" none
 is "iPhone: the crates in ios.yml" "$(sed -n "s|^ *- '\(rust/crates/.*\)/\*\*'$|\1|p" "$root/.github/workflows/ios.yml" | sort | paste -sd ' ' -)" "$(cd "$root" && ls -d rust/crates/* | paste -sd ' ' -)"
 exit $failed

@@ -20,8 +20,7 @@ Copies of the two earlier apps update into this one too: ["Copies of the earlier
   stable feed doesn't see it. The rolling prerelease `beta-feed` holds a copy of the newest build's feed; don't delete
   it. The notes are written by `blood/pack/notes.sh`.
 - **Promoting** turns the newest beta's prerelease into the latest release. Nothing is rebuilt: stable
-  copies get the same zip beta copies already have, and the notes are rewritten to cover every commit since the previous
-  release. `appcast.xml` is signed as a whole, so with its new notes it is signed once more: **releasing needs the update key too**.
+  copies get the same zip beta copies already have, and the notes are [a short text by hand](#the-text-of-a-release). `appcast.xml` is signed as a whole, so with its new notes it is signed once more: **releasing needs the update key too**.
 - Turning beta off keeps the current build until a release passes it. No copy ever goes back to an older build.
 
 ## Releasing to everyone
@@ -35,6 +34,24 @@ Any of these promotes the newest beta on the next run of the release job:
 If the labelled PR changed the app, its own build is published first and then released. If it didn't (docs only),
 the newest existing beta is released. Check with `./scripts/ci-promote-plan.sh -v`.
 So a docs-only PR labelled `release` is the way to just bump stable to the newest beta without building anything.
+
+### The text of a release
+
+What a release says of itself, in the update window and on GitHub, is written by hand in `blood/pack/release.txt`. Betas need none: theirs list their commits.
+
+```
+After v0.1.4734
+- A line for each thing that is new, in words for whoever uses the app.
+- Another one.
+```
+
+- The first line names the release that is the latest one now: `gh release view --repo sidpremkumar/clawban --json tagName --jq .tagName`. The number of the new
+  one isn't known before the merge. Each line below it begins with `- `.
+- **When**: once it is decided that a release comes, in the PR that gets the label `release`, or in one merged before it. The file can stay after the
+  release. It then names an older one, so it can't be used again, and the next text takes its place.
+- Without a text, or with one for another release, `promote.sh` says so and stops before it changes anything. A beta that the same run built is out by
+  then, and stays a beta. The label waits: merge a PR with the text, and that run releases.
+- The text alone builds no beta and no iPhone app.
 
 ## What happens on a push to main
 
@@ -61,7 +78,7 @@ On the push, `.github/workflows/rune-release.yml`:
      and checks it again, creates the prerelease `v0.1.<commit count>` and copies the feed to `beta-feed`, last of all. The body of the prerelease says
      `App: blood`.
    - **Release to everyone**: `blood/pack/promote.sh` promotes the newest beta (see above). It releases only a build that says `App: blood`.
-     The first release after one of the older app has the text of `blood/pack/first-release.txt` as its notes, and all later ones list their commits.
+     Its notes come from `blood/pack/release.txt` ([The text of a release](#the-text-of-a-release)).
 
 The run summary shows both plans and the links.
 
