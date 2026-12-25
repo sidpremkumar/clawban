@@ -122,7 +122,6 @@ blood build ios.host --emit staticlib --target ios-sim-arm64 -o build/libphone.a
 | `update.trial` | `update` | yes | Test only: `update` in an app without a window |
 | `webtest` | `outside`, `web` | yes | Test only: `scripts/web`, a server on this Mac and the tests of `web` against it |
 | `windows` | `kit`, `parts`, `shell`, `ui` | no | Test only: two windows on our own loop, for `scripts/drive/cases/windows` |
-| `crash` | `ui` | yes | `proofs/crash`, a proof with checks of its own: how work comes back after a fault |
 | `ios` | `base`, `chat`, `data`, `files`, `hands`, `json`, `kit`, `screens.bridge`, `screens.inbox`, `screens.missions`, `screens.page`, `screens.sent`, `screens.talk`, `ui` | yes | The iPhone app on made-up boards. `ios.host` has the C functions its UIKit view in `ios/app` calls. `hands` only for its tests. `ios/app/build.sh` builds the app for the simulator, `build.sh test` also runs `PhoneTests.swift` in one of its own |
 | `proof` | nothing | no | `proofs/engine-mcp`, a proof with checks of its own: the engine that owns the boards |
 | `proof.server` | `proof` | no | `proofs/engine-mcp/server`: its MCP server, a process of its own |
@@ -190,7 +189,16 @@ Put a new colour or size in those tables, never in a screen.
 
 A trap ends the whole app. `recover` has a second process, the guard, that then writes `crash-<time>.txt` without anything private in
 it and opens the app again, with only a message at the third time within a minute or the fifth within ten. `Mac.work` says what comes
-back: add the screen and the unsent text of every new screen there. So that it is rarely needed:
+back: add the screen and the unsent text of every new screen there. What ends what, tried with Blood 0.0.19 on a Mac and in an iPhone simulator:
+
+| Fault | Mac | iPhone |
+| --- | --- | --- |
+| A trap: an index past the end, text cut inside a character, a number too big or below zero, division by zero, a shift too far, `assert`, `requires`, `ensures`, far too much memory | The app ends with status 101. macOS writes no report and tells the user nothing | Only the call into Blood ends. Blood's view then stays there and answers nothing, so our own looks after each call |
+| The same in a parallel task | The same, with the right line | The same, but without the line |
+| Endless recursion, bad memory access in native code | The app ends with `SIGSEGV`, and macOS writes a report | The app ends, and only Apple's report has it |
+| An Objective-C exception, `abort()` | The app ends with `SIGABRT`, and macOS writes a report | The app ends, and only Apple's report has it |
+
+So that it is rarely needed:
 
 - Read lists with `get_view(i)` and `let .Some(x) = … else { … }`. Write `v[i]` only where the line above proves `i`.
 - Cut text only at `floor_char_boundary` or a place `find` gave. `a - b` on unsigned numbers needs `a >= b` first, and sums of

@@ -61,7 +61,7 @@ The last two columns are filled in as each step closes.
 | [1 Measuring](#1-measuring) | 0 | 1,201 | | |
 | [2 Window](#2-window) | 15,749 | 14,931 | | |
 | [3 Board and chat](#3-board-and-chat) | 7,832 | 6,483 | | |
-| [4 Early proofs](#4-early-proofs) | 0 | 0 | 1,880 | 923 |
+| [4 Early proofs](#4-early-proofs) | 0 | 0 | 1,056 | 561 |
 | [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 7,814 | 5,293 | | |
 | [6 Data, rules and engine](#6-data-rules-and-engine) | 28,768 | 32,870 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,237 | 5,540 | | |
@@ -192,7 +192,7 @@ The board and one chat screen on made-up data. Text in past messages can be sele
 
 ### 4 Early proofs
 
-*Budget: none that lasts, since step 12 removes them. Until then up to 1,880 lines, 923 of tests. Beside steps 1 to 3, and never holding them up.*
+*Budget: none that lasts, since step 12 removes them. Until then up to 1,056 lines, 561 of tests. Beside steps 1 to 3, and never holding them up.*
 
 These cards work in `blood/proofs/`, so later cards find the code and the findings there.
 
