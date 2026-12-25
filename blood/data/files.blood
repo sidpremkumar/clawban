@@ -107,6 +107,12 @@ pub fn Opened.refusal(found: Opened, folder: str) -> Option<Refused> {
 /// `new:`, the card, when Linear was asked, and the id made up for the issue.
 pub fn issue_note(card: base.Id<base.of.Card>) -> str { "new:${card.text()}:" }
 
+pub fn Workspace.board(w: Workspace, id: base.Id<base.of.Board>) -> Option<Board> { .Some(w.boards.find({ b => b.value.id == id })?.value) }
+/// A mission of that board, whatever its phase.
+pub fn Workspace.mission(w: Workspace, board: base.Id<base.of.Board>, id: base.Id<base.of.Mission>) -> Option<Mission> {
+    .Some(w.missions.get_view(board.text())?.find({ m => m.value.id == id })?.value)
+}
+
 /// The threads of everybody with a seat, on any board. They outlive any card, so nothing settles them for one.
 pub fn Workspace.live_coordinators(w: Workspace) -> Vec<base.TextId<base.of.Thread>> {
     let out: Vec<base.TextId<base.of.Thread>> = []

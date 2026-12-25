@@ -82,9 +82,7 @@ priv fn filled(text: Option<str>) -> Option<str> {
 
 /// The branch that all of a mission's stages start from, if it has one of its own.
 priv fn mission_branch(boards: data.Workspace, card: data.Card) -> Option<str> {
-    let (.Some(id), .Some(there)) = (card.mission_id, boards.missions.get_view(card.board_id.text())) else { return .None }
-    for mission in there.view_of() { if mission.value.id == id { return mission.value.base_branch.clone() } }
-    .None
+    boards.mission(card.board_id, card.mission_id?)?.base_branch
 }
 
 /// The owner's id and token file are left empty for the engine.

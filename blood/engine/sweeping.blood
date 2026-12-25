@@ -119,7 +119,7 @@ fn with_cards(boards: data.Workspace, board: base.Id<base.of.Board>, rows: Vec<d
 /// or once the engine is gone.
 fn sweep(board: base.Id<base.of.Board>, picks: Vec<data.SweepPick>, by_user: bool) -> Result<data.Swept, outside.Failed> needs { Reach } fails { data.Gone } {
     if !by_user { return .Err(outside.failed(.Refused, "Only the user takes worktrees away.")) }
-    let .Some(found) = data.of_boards({ boards => board_now(boards, board) })? else { return .Err(outside.failed(.NotReady, NO_BOARDS)) }
+    let .Some(found) = data.of_boards({ boards => boards.board(board) })? else { return .Err(outside.failed(.NotReady, NO_BOARDS)) }
     let .Some(own) = found else { return .Err(outside.failed(.NotFound, "That board no longer exists.")) }
     let allowed: Option<str> = if own.rex is .Some(rex) { rex.value.allowed() } else { .None }
     let known: Map<str, Vec<data.Pull>> = match (try pulls_by_path(places(own))) { .Ok(all) => all.clone(), .Err(why) => return .Err(why.clone()) }
@@ -147,11 +147,6 @@ fn sweep(board: base.Id<base.of.Board>, picks: Vec<data.SweepPick>, by_user: boo
         } else { out.gone.push(pick.path.clone()) }
     }
     .Ok(out)
-}
-
-priv fn board_now(boards: data.Workspace, board: base.Id<base.of.Board>) -> Option<data.Board> {
-    for b in boards.boards { if b.value.id == board { return .Some(b.value.clone()) } }
-    .None
 }
 
 /// Only what is among a board's own may go, whatever path was sent: each worktree of its repositories, with the known pull requests.

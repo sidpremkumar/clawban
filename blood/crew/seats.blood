@@ -8,8 +8,7 @@ const MATE_MARK: str = "[⚓ mate]"
 const REVIEW_MARK: str = "[🔍 review]"
 
 priv fn board_of(boards: data.Workspace, id: base.Id<base.of.Board>) -> data.Board fails { data.Refused } {
-    for kept in boards.boards[..] { if kept.value.id == id { return kept.value.clone() } }
-    fail no("That board no longer exists.")
+    boards.board(id) ?? fail no("That board no longer exists.")
 }
 
 /// The missions of the board that the seat is for: a mate's own, and for the others all that are open.

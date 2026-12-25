@@ -21,7 +21,7 @@ priv fn asked(mut boards: data.Workspace, card: base.Id<base.of.Card>, thread: b
 priv fn still_waits(boards: data.Workspace, one: data.Asked, at: base.Moment) -> bool {
     let i: u64 = card_at(boards, one.card) ?? { return false }
     let is_its: bool = if boards.cards[i].value.agent is .Some(agent) { data.same_thread(agent.value.thread_id, one.thread) } else { false }
-    let is_there: bool = if one.seat is .MissionMate(id) { if mission_of(boards, one.board, id) is .Some(mission) { mission.phase.is_open() } else { false } } else { true }
+    let is_there: bool = if one.seat is .MissionMate(id) { if boards.mission(one.board, id) is .Some(mission) { mission.phase.is_open() } else { false } } else { true }
     is_its && is_there && boards.cards[i].value.board_id == one.board && at.since(one.at).ms < ANSWER_WITHIN.ms
 }
 
