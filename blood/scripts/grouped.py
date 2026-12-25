@@ -74,7 +74,8 @@ def again(log, kind="test"):
     """Each test that LOG names as late, or as failed with a sanitizer, by itself, one after the other, with the limit it always has. 0 when all pass now."""
     os.environ.pop("KEPT", None)  # The databases of the first run are there.
     have, text = facts.packages(), pathlib.Path(log).read_text()
-    names = re.findall(r"^late  (.*)$" if kind == "test" else r"^(\S.*) \(depth \d+, \w+\) native$", text, re.M)
+    # Blood also names one that passed, when it has several cases.
+    names = re.findall(r"^late  (.*)$" if kind == "test" else r"^(\S.*) \(depth \d+, \w+\) native$(?!\n  pass )", text, re.M)
     group = {name: number for number, group in enumerate(grouped(have), 1) for f in facts.files() if f.endswith(".blood") and facts.owner(f, have) in group for name in named((facts.ROOT / f).read_text())}
     # Each that failed has to be among them.
     bad = not names or kind != "test" and f" failed={len(names)} " not in text

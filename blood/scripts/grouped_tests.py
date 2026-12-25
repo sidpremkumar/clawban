@@ -99,7 +99,7 @@ class Grouped(unittest.TestCase):
                 self.assertEqual((self.code, [line[6:] for line in said if line.startswith("late  ")]), (wants, list(stops) if wants == 75 else []))
 
     def test_each_that_was_late_runs_by_itself_with_its_usual_limit_and_has_to_pass(self):
-        seen = "".join(f"a.{name} (depth 0, Direct) native\n  fail cases=1: a wrong answer\n" for name in ("one", "two"))
+        seen = "a.many (depth 0, Direct) native\n  pass cases=8\n" + "".join(f"a.{name} (depth 0, Direct) native\n  fail cases=1: a wrong answer\n" for name in ("one", "two"))
         for kind, stop, ran, code, wants in (("test", "Complete", "a.one", 0, 0), ("test", "Timeout", "a.one", 1, 1), ("test", "Failed", "a.one", 1, 1), ("test", "Complete", "a.other", 0, 1),
                                              ("asan", "Complete", "a.one", 0, 0), ("asan", "Failed", "a.one", 1, 1), ("ubsan", "Complete", "a.one", 0, 1)):
             with self.subTest(kind=kind, stop=stop, ran=ran), tempfile.TemporaryDirectory() as folder:
