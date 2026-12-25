@@ -150,6 +150,7 @@ pub struct Sidebar {
     /// What is in the field of either.
     typed: ui.TextField = ui.TextField {}
     edge: kit.Edge = kit.Edge {}
+    slide: kit.Fade = kit.Fade.new()
     focus: ui.Id = ui.Id.none()
 }
 
@@ -159,6 +160,8 @@ pub fn Sidebar.new(at: ui.Id, over: ui.Id) -> Sidebar {
 
 /// The room it takes in the window.
 pub fn Sidebar.wide(s: Sidebar) -> f32 { if s.hidden { 0.0 } else { s.width } }
+
+fn Sidebar.stands(s: Sidebar) -> str { if s.hidden { "folded" } else { "open" } }
 
 /// Within the limits. A saved width that is no number is as at first.
 pub fn within(width: f32) -> f32 { if width.is_finite() { std.num.clamp(width, LEAST, MOST) } else { WIDTH } }
@@ -277,7 +280,8 @@ fn Sidebar.of_id(s: Sidebar, of: Of) -> ui.Id {
 }
 
 /// Takes from a layout what the sidebar goes by. The main loop calls it after each, and for true lays out again.
-pub fn Sidebar.measured<Msg>(mut s: Sidebar, w: ui.Scene<Msg>) -> bool {
+pub fn Sidebar.measured<Msg>(mut s: Sidebar, w: ui.Scene<Msg>, now_ns: u64) -> bool {
+    let slides = s.slide.shown(s.stands(), now_ns)
     // A menu opens below what it is about.
     for i in 0..s.outs.len() {
         if s.outs[i] is .Menu { of, x, y } && x < 0.0 && y < 0.0 {
@@ -285,8 +289,8 @@ pub fn Sidebar.measured<Msg>(mut s: Sidebar, w: ui.Scene<Msg>) -> bool {
             s.outs[i] = .Menu { of: of.clone(), x: r.x, y: r.y + r.h }
         }
     }
-    if s.hidden { return false }
-    let again = s.upper.measured(w, s.upper_id())
+    if s.hidden { return slides }
+    let again = s.upper.measured(w, s.upper_id()) || slides
     if s.list_open is .Some(open) && w.rect_of(open.from) is .Some(at) && at != open.at {
         s.list_open = .Some(kit.Layer { from: open.from, at })
         again = true

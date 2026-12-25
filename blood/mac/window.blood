@@ -29,6 +29,8 @@ pub struct Window {
     /// The dictation there is.
     speaking: Option<Speaking> = .None
     side: sidebar.Sidebar
+    /// What stands beside it comes in with this.
+    fade: kit.Fade = kit.Fade.new()
     chats: Chats
     /// The board on show, and its page once it came. Until then the panel isn't there: it would still have the last board's captain.
     on: Option<base.Id<base.of.Board>> = .None
@@ -550,6 +552,12 @@ fn Window.menus(mut w: Window, mut out: Vec<shell.Ask<Win, Msg>>) {
     w.canvas_menus(mut out)
 }
 
+/// Where the user went, for `Fade`: a screen, or a board and what of it.
+fn Window.place(w: Window) -> str {
+    if w.diagnosing.is_open() { return "diagnostics" }
+    match w.side.on { .Bridge => "bridge", .Pulls => "pulls", _ => if w.on is .Some(board) { "board ${board.text()} ${w.on_queue()} ${w.has_yard()}" } else { "" } }
+}
+
 fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     v.row("screens", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
         v.scope("left", { move what: sidebar.In => Msg.Side { what: move what } }) { mut v => sidebar.draw(mut v, "sidebar", w.side, t) }
@@ -559,17 +567,20 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
             if quiet_line(w.quiet) is .Some(b) { draw_banner(b, t, mut v) }
             if w.trouble_line() is .Some(b) { draw_banner(b, t, mut v) }
             if older_line(w.before) is .Some(b) { draw_banner(b, t, mut v) }
-            v.row("middle", ui.Box.fill()) { mut v =>
+            // The panel beside a board has its own, as it stays while the board turns.
+            let (fade, plain) = (w.fade.style(w.place(), v.now_ns), ui.Style {})
+            let is_board = !w.diagnosing.is_open() && !(w.side.on is .Bridge | .Pulls) && !w.on_queue()
+            v.row("middle", ui.Box { w: .Fill, h: .Fill, style: v.style(if is_board { plain } else { fade }) }) { mut v =>
                 if w.diagnosing.is_open() { return draw_diagnostics(w, t, mut v) }
                 if w.side.on is .Bridge { return v.scope("bridge", { move what: screens.bridge.In => Msg.Bridge { what: move what } }) { mut v => screens.bridge.draw(mut v, "all", w.bridge, t) } }
                 if w.side.on is .Pulls { return draw_pulls(w, t, mut v) }
                 if w.on_queue() { draw_pulls(w, t, mut v) } else if !w.has_yard() {
-                    v.col("board", ui.Box.fill()) { mut v =>
+                    v.col("board", ui.Box { w: .Fill, h: .Fill, style: v.style(fade) }) { mut v =>
                         draw_banners(w, t, mut v)
                         draw_middle(w, t, mut v)
                     }
                 }
-                if w.page is .Some(_) && w.card.on.is_some() { draw_page(w, t, mut v) }
+                if w.page is .Some(_) { draw_page(w, t, mut v) }
                 if w.page is .Some(_) { screens.captain.draw(mut v, "panel", w.panel, t, { move what => Msg.Panel { what: move what } }, { mut v => draw_yard(w, t, mut v) }) { mut v => draw_inside(w, t, mut v) } }
             }
         }

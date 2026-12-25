@@ -120,6 +120,7 @@ pub struct Screen {
     list: kit.Scroll
     /// The section to bring to the top, once a layout has found out how high those above it are.
     goal: Option<u64> = .None
+    fade: kit.Fade = kit.Fade.new()
     layers: kit.Layers = kit.Layers.new()
     /// The setting whose menu is open, or what else is changed there.
     menu: str = ""
@@ -336,6 +337,7 @@ pub fn Screen.measured<Msg>(mut s: Screen, w: ui.Scene<Msg>, now_ns: u64) -> boo
         s.list.to(s.list.top(row))
         again = true
     }
+    if s.fade.shown(s.page, now_ns) { again = true }
     s.layers.measured(w, now_ns) || again
 }
 

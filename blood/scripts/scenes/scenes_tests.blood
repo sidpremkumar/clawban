@@ -52,6 +52,12 @@ impl ui.App<Msg> for Seat {
     fn on(mut a: Self, msg: Msg, mut cmds: ui.Cmds<Msg>) { shell.App.update(mut a.s, msg, mut cmds) }
 }
 
+/// A window whose clock stands still, so nothing slides or fades in it.
+fn still(nodes: u64) -> ui.Scene<Msg> {
+    let w = ui.Scene.open<Msg>(nodes, WIDTH, HEIGHT)
+    w.prefer(.Instant)
+    w
+}
 /// Lays out until every height is known, as the loop does. True when it settled in as many passes as the loop has.
 priv fn settle(mut a: Seat, mut scene: ui.Scene<Msg>, mut sh: ui.Window) -> bool {
     for _ in 0..4 {
@@ -75,7 +81,7 @@ priv fn column(name: str, count: u64) -> board.Column {
 
 test "what the measuring script points at is where the Rust app has it" {
     let sh = ui.Window.headless(.Dark)
-    let scene = ui.Scene.open<Msg>(256, WIDTH, HEIGHT)
+    let scene = still(256)
     let a = Seat { s: Scenes.new(.Some(.Board), [column("a", 12), column("b", 1968), column("c", 6)], false) }
     assert settle(mut a, mut scene, mut sh)
     // It scrolls and drags in the second column at x = 400, and drops in the third at 640. The columns stand 16 points lower
@@ -103,7 +109,7 @@ test "what the measuring script points at is where the Rust app has it" {
     let words: Vec<Line> = [Line { id: "m$i", who: "captain", text: "Nothing else is waiting on you.", output: .None } for i in 0..2000]
     a = Seat { s: Scenes.new(.Some(.Spinner), [], false) }
     a.s.put_chat(measured_chat(Lines { messages: move words }, true))
-    scene = ui.Scene.open<Msg>(256, WIDTH, HEIGHT)
+    scene = still(256)
     assert settle(mut a, mut scene, mut sh)
     let spinner = place(scene, chat_id().child("chat").child("line").child("works"))
     assert spinner.x == 16.0 && spinner.w == 10.5 && (spinner.y - 771.75).abs() <= 0.5
@@ -118,7 +124,7 @@ test "what the measuring script points at is where the Rust app has it" {
 test "the sidebar's scene does what its commands say, and its menus come after a layout" {
     let sh = ui.Window.headless(.Dark)
     let a = Seat { s: Scenes.new(.Some(.Sidebar), [], true) }
-    let scene = ui.Scene.open<Msg>(4096, WIDTH, HEIGHT)
+    let scene = still(4096)
     assert settle(mut a, mut scene, mut sh)
     let new = place(scene, a.s.sidebar.s.new_id())
     let (x, y) = (new.x + 5.0, new.y + 5.0)
@@ -149,7 +155,7 @@ test "the sidebar's scene does what its commands say, and its menus come after a
 test "the scene of Settings has the text it was given, and its boxes go with it" {
     let sh = ui.Window.headless(.Dark)
     let a = Seat { s: Scenes.new(.Some(.Settings), [], true) }
-    let scene = ui.Scene.open<Msg>(4096, WIDTH, HEIGHT)
+    let scene = still(4096)
     let cmds = ui.Cmds.new<Msg>()
     shell.App.update(mut a.s, Msg.Settings { what: .Page { id: "captain" } }, mut cmds)
     assert settle(mut a, mut scene, mut sh)
@@ -164,7 +170,7 @@ test "the scene of Settings has the text it was given, and its boxes go with it"
 test "the scene of the canvases does what its commands say, and its menus come after a layout" {
     let sh = ui.Window.headless(.Dark)
     let a = Seat { s: Scenes.new(.Some(.Canvases), [], true) }
-    let scene = ui.Scene.open<Msg>(4096, WIDTH, HEIGHT)
+    let scene = still(4096)
     assert settle(mut a, mut scene, mut sh)
     let more = place(scene, a.s.canvases.s.options_id())
     let (x, y) = (more.x + 5.0, more.y + 5.0)
@@ -193,7 +199,7 @@ test "the scene of the canvases does what its commands say, and its menus come a
 test "the scene of the missions takes what is pressed, and a plan that goes back comes again reviewed" {
     let sh = ui.Window.headless(.Dark)
     let a = Seat { s: Scenes.new(.Some(.Missions), [], true) }
-    let scene = ui.Scene.open<Msg>(8192, WIDTH, HEIGHT)
+    let scene = still(8192)
     let cmds = ui.Cmds.new<Msg>()
     assert settle(mut a, mut scene, mut sh)
     let id = samples.id<base.of.Mission>(1)
@@ -209,7 +215,7 @@ test "the scene of the missions takes what is pressed, and a plan that goes back
 
 test "a picture of the chat's is asked of the shell, drawn once it is there, and given back" {
     let sh = ui.Window.headless(.Dark)
-    let scene = ui.Scene.open<Msg>(256, WIDTH, HEIGHT)
+    let scene = still(256)
     let a = Seat { s: Scenes.new(.Some(.Chat), [], false) }
     let words: Vec<chat.Item> = [chat.Item { id: "a", body: .Words { who: .You, text: "Look", pictures: ["/tmp/pier.png"] } }]
     a.s.put_chat(chat.Screen.new([chat.Talk.new("captain", "Captain", "The captain", move words)], chat_id()))
@@ -231,7 +237,7 @@ priv fn removes(mut s: Scenes, path: str) -> bool { shell.App.asks(mut s).any({ 
 test "a picture that was sent is removed once the agent is done, stopped or left" {
     for end in 0u64..3 {
         let sh = ui.Window.headless(.Dark)
-        let scene = ui.Scene.open<Msg>(256, WIDTH, HEIGHT)
+        let scene = still(256)
         let a = Seat { s: Scenes.new(.Some(.Chat), few_columns(), true) }
         assert settle(mut a, mut scene, mut sh)
         let evs: Vec<kit.composer.Heard> = [.PictureComing, .PastePicture { path: "/tmp/one.png" }, .Return]
@@ -249,7 +255,7 @@ test "a picture that was sent is removed once the agent is done, stopped or left
 test "the scene of the Bridge has each kind of item, and one that is dismissed goes" {
     let sh = ui.Window.headless(.Dark)
     let a = Seat { s: Scenes.new(.Some(.Bridge), few_columns(), true) }
-    let scene = ui.Scene.open<Msg>(8192, WIDTH, HEIGHT)
+    let scene = still(8192)
     assert settle(mut a, mut scene, mut sh)
     let says = std.text.join([scene.a11y.speak(n.id) for n in scene.a11y.curr.nodes], "\n")
     for words in ["4 blocking", "2 review", "How long is the pier open?", "Harbour lights", "Pick the paint", "Save crossings to a wish list", "Close the chart on Escape"] { std.test.assert_eq(words, says.contains(words), true) }
@@ -265,7 +271,7 @@ test "each scene is drawn, and says what it shows" {
     for i in 0..12 {
         let sh = ui.Window.headless(.Dark)
         let a = Seat { s: Scenes.new(.Some(SCENES[i].0), few_columns(), true) }
-        let scene = ui.Scene.open<Msg>(8192, WIDTH, HEIGHT)
+        let scene = still(8192)
         // The worktrees ask for what they show.
         let _ = shell.App.asks(mut a.s)
         let settled = settle(mut a, mut scene, mut sh)

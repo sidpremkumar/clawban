@@ -1,0 +1,235 @@
+/// What fades, that it is whole in the end, and that nothing asks for frames after that.
+namespace kit
+
+priv const FRAME: u64 = 16_666_667
+priv const SOME_TIME: u64 = 1_000_000_000
+priv const CHOICES: [str; 3] = ["Cards", "Review", "Everything else"]
+
+priv struct Shows { page: str = "one", fade: Fade = Fade {}, words: str = "", menu: bool = false, sheet: bool = false, toasts: Toasts = Toasts.new(), pressed: u64 = 0, choice: u64 = 0, most: f32 = 0.0 }
+
+@derive(Copy, Eq) priv enum Did { Open, Close, Item, Under, Pick { it: Pick }, Toast { what: ToastIn } }
+
+priv struct Fading { a: Shows, w: ui.Scene<Did>, shell: ui.Window, now: u64 = SOME_TIME, drawn: u64 = 0 }
+
+priv fn draw_fading(a: Shows, mut v: ui.View<Did>) {
+    let t = Theme.new(.Light)
+    v.stack("window", ui.Box.fill()) { mut v =>
+        v.col("page", ui.Box { w: .Fill, h: .Fill, style: v.style(a.fade.style(a.page, v.now_ns)) }) { mut v =>
+            v.text("name", a.page, t.words(mut v, .Body, .Text))
+            if a.words != "" { v.text("words", a.words, t.words(mut v, .Body, .Text)) }
+            v.button_box("under", "Under", pt(80.0), pt(30.0), ui.StyleId.none(), .Under)
+            v.row("own", ui.Box {}) { mut v => segmented(mut v, "which", "Which", CHOICES, a.choice, t, { it => Did.Pick { it } }, a.most) }
+        }
+        if a.menu { menu(mut v, "menu", "Things", Layer { from: ui.key("window").child("page").child("under"), at: ui.Rect.new(20.0, 20.0, 24.0, 24.0) }, [MenuItem { label: "First" }], 170.0, t, { what => if what is .Pick { .. } { Did.Item } else { .Close } }) }
+        if a.sheet { plain_sheet(mut v, "sheet", SheetLook { title: "Paint", h: 200.0 }, t, Did.Close) { mut v => v.text("inside", "Inside", t.words(mut v, .Body, .Text)) } }
+        toasts(mut v, a.toasts, t, { what => Did.Toast { what } })
+    }
+}
+
+priv fn heard_fading(mut a: Shows, move what: Did, move cmds: ui.Cmds<Did>) -> ui.Cmds<Did> {
+    match what {
+        .Open => a.menu = true
+        .Close => { a.menu = false; a.sheet = false }
+        .Item => { a.menu = false; a.pressed += 1 }
+        .Under => a.pressed += 10
+        .Pick { it } => a.choice = it.ix
+        .Toast { what: one } => { let _ = a.toasts.on(one, mut cmds, { one => Did.Toast { what: one } }) }
+    }
+    move cmds
+}
+
+priv fn fading(pref: ui.MotionPref = .Full) -> Fading needs { std.test.Asserts } {
+    let r = Fading { a: Shows {}, w: ui.Scene.open<Did>(1024, 800.0, 600.0), shell: ui.Window.headless(.Light) }
+    r.w.prefer(pref)
+    r.changed()
+    r.rests()
+    r
+}
+
+/// One frame, as the main loop makes it. How often `draw` was called for it is in `drawn`.
+priv fn Fading.frame(mut r: Fading) {
+    r.now += FRAME
+    r.w.input_with(mut r.a, .Tick { now_ns: r.now }, draw_fading, heard_fading)
+    r.drawn = 0
+    for _ in 0..4 {
+        if r.w.step_with(r.a, mut r.shell, ui.OutlineText {}, draw_fading) is .Rebuild { .. } { r.drawn += 1 }
+        if !r.a.fade.shown(r.a.page, r.now) { return }
+        r.w.invalidate()
+    }
+    assert false
+}
+
+priv fn Fading.changed(mut r: Fading) { r.w.invalidate(); r.frame() }
+
+/// Goes on until no more frames are asked for, and none may be drawn anew for it. In three quarters of a second it has to be over.
+priv fn Fading.rests(mut r: Fading) -> u64 needs { std.test.Asserts } {
+    let frames: u64 = 0
+    while r.w.wants_frame_now() {
+        r.frame()
+        std.test.assert_eq("drawn anew", r.drawn, 0)
+        frames += 1
+        std.test.assert_eq("ends", frames < 45, true)
+    }
+    r.frame()
+    assert !r.w.wants_frame_now() && r.drawn == 0
+    frames
+}
+
+/// How much of it is seen: 0 for nothing, 1 for all of it. -1 when it isn't there.
+priv fn Fading.seen(r: Fading, id: ui.Id) -> f32 { if r.w.slab.shown.find(id) is .Some(i) { r.w.slab.shown.alpha[i] } else { -1.0 } }
+
+/// Where its upper edge is seen now.
+priv fn Fading.top(r: Fading, id: ui.Id) -> f32 { r.w.slab.shown.presented[r.w.slab.shown.find(id) ?? 0].y }
+
+priv fn Fading.click(mut r: Fading, x: f32, y: f32) { for ev in [ui.Input.Move { x, y }, .Down { x, y }, .Up { x, y }] { r.w.input_with(mut r.a, ev, draw_fading, heard_fading) } }
+
+test "a page the user goes to fades in without another drawing, and what comes in on it by itself is there at once" {
+    let (r, name) = (fading(), ui.key("window").child("page").child("name"))
+    assert r.seen(name) == 1.0
+    r.a.words = "Came in"
+    r.changed()
+    assert r.seen(name) == 1.0 && !r.w.wants_frame_now()
+    r.a.page = "two"
+    r.changed()
+    assert r.seen(name) < 0.1 && r.w.wants_frame_now()
+    r.frame()
+    r.frame()
+    let half = r.seen(name)
+    assert half > 0.1 && half < 0.9
+    // Data in the middle of it neither ends it nor starts it again.
+    r.a.words = "More came in"
+    r.changed()
+    assert r.seen(name) > half && r.seen(name) < 1.0
+    assert r.rests() > 3 && r.seen(name) == 1.0
+}
+
+test "the first page, one after none, and any with less motion are there at once" {
+    let name = ui.key("window").child("page").child("name")
+    for (pref, from, to) in [(ui.MotionPref.Full, "", "two"), (.Full, "one", ""), (.Instant, "one", "two")] {
+        let r = fading(pref)
+        r.a.page = from.clone()
+        r.changed()
+        let _ = r.rests()
+        r.a.page = to.clone()
+        r.changed()
+        assert r.seen(name) == 1.0 && !r.w.wants_frame_now()
+    }
+}
+
+test "menus and sheets fade in, a menu fades out, and with less motion both are there and gone at once" {
+    for (pref, fades) in [(ui.MotionPref.Full, true), (.Instant, false)] {
+        for (is_menu, key) in [(true, "menu"), (false, "sheet")] {
+            let (r, panel) = (fading(pref), panel_id(ui.key("window").child(key)))
+            if is_menu { r.a.menu = true } else { r.a.sheet = true }
+            r.changed()
+            assert (r.seen(panel) < 0.1) == fades
+            let _ = r.rests()
+            assert r.seen(panel) == 1.0
+            r.a.menu = false
+            r.a.sheet = false
+            r.changed()
+            r.frame()
+            assert (r.seen(panel) > 0.1) == (fades && is_menu)
+            let _ = r.rests()
+            assert r.seen(panel) == -1.0
+        }
+    }
+}
+
+test "a press goes to the new state right away: in a page or menu that still fades in, and to what is under a menu that fades out" {
+    let r = fading()
+    r.a.page = "two"
+    r.changed()
+    let at = r.w.rect_of(ui.key("window").child("page").child("under")) ?? ui.Rect.zero()
+    r.click(at.x + 5.0, at.y + 5.0)
+    std.test.assert_eq("on the page", r.a.pressed, 10)
+    r.a.menu = true
+    r.changed()
+    r.w.input_with(mut r.a, .Key { key: .Escape }, draw_fading, heard_fading)
+    std.test.assert_eq("Escape in the first frame", r.a.menu, false)
+    r.a.menu = true
+    r.changed()
+    let item = r.w.rect_of(panel_id(ui.key("window").child("menu"))) ?? ui.Rect.zero()
+    r.click(item.x + 20.0, item.y + 14.0)
+    std.test.assert_eq("in the menu", (r.a.pressed, r.a.menu), (11, false))
+    r.frame()
+    r.click(at.x + 5.0, at.y + 5.0)
+    std.test.assert_eq("under it", r.a.pressed, 21)
+}
+
+test "toasts fade in and out, and those under one that goes glide up" {
+    let (r, cmds) = (fading(), ui.Cmds.new<Did>())
+    let ids: Vec<u64> = []
+    for title in ["One", "Two"] {
+        ids.push(r.a.toasts.show(Toast { mood: .Info, title: title.clone(), stays: true }, mut cmds, { what => Did.Toast { what } }))
+        r.changed()
+        assert r.w.wants_frame_now()
+        let _ = r.rests()
+    }
+    let card = ui.key("window").child("toasts").child("stack").index(ids[1])
+    let was = r.top(card)
+    r.a.toasts.dismiss(ids[0])
+    r.changed()
+    r.frame()
+    let mid = r.top(card)
+    let _ = r.rests()
+    assert mid < was && mid > r.top(card) && r.seen(card) == 1.0
+}
+
+/// Where the mark of the chosen one is, and where the choice itself is.
+priv fn Fading.mark(r: Fading, ix: u64) -> (ui.Rect, ui.Rect) {
+    let row = ui.key("window").child("page").child("own").child("which")
+    let slot = r.w.slab.shown.find(row.child("under")) ?? 0
+    // The mark is the only thing in its place.
+    (r.w.slab.shown.presented[slot + 1], r.w.slab.shown.presented[r.w.slab.shown.find(row.child(CHOICES[ix])) ?? 0])
+}
+priv fn away(a: ui.Rect, b: ui.Rect) -> f32 { (a.x - b.x).abs() + (a.y - b.y).abs() + (a.w - b.w).abs() + (a.h - b.h).abs() }
+
+test "the mark of a choice glides to the next one, and is there at once when the room changes or with less motion" {
+    for most in [0.0f32, 230.0, 90.0] {
+        let r = fading()
+        r.a.most = most
+        r.changed()
+        let (mark, first) = r.mark(0)
+        assert away(mark, first) < 0.5 && !r.w.wants_frame_now()
+        let to = r.mark(2).1
+        r.click(to.x + to.w / 2.0, to.y + to.h / 2.0)
+        std.test.assert_eq("chosen", r.a.choice, 2)
+        r.frame()
+        r.frame()
+        let (mid, last) = r.mark(2)
+        assert away(mid, first) > 1.0 && away(mid, last) > 1.0
+        let _ = r.rests()
+        assert away(r.mark(2).0, last) < 0.5
+        r.a.most = 250.0
+        r.changed()
+        let (mark, last) = r.mark(2)
+        assert away(mark, last) < 0.5 && !r.w.wants_frame_now()
+    }
+    let r = fading(.Instant)
+    r.a.choice = 1
+    r.changed()
+    let (mark, at) = r.mark(1)
+    assert away(mark, at) < 0.5 && !r.w.wants_frame_now()
+}
+
+priv fn Fading.reads(r: Fading, words: str) -> bool { r.w.a11y.curr.nodes.view_of().any({ n => r.w.a11y.speak(n.id).contains(words) }) }
+
+test "two quick changes end on the last one, which a screen reader has from the first frame on" {
+    let r = fading()
+    for page in ["two", "three"] {
+        r.a.page = page.clone()
+        r.changed()
+        std.test.assert_eq("read out", r.reads(page), true)
+        r.frame()
+    }
+    r.a.choice = 2
+    r.changed()
+    r.frame()
+    r.a.choice = 1
+    r.changed()
+    let _ = r.rests()
+    let (mark, at) = r.mark(1)
+    assert away(mark, at) < 0.5 && r.seen(ui.key("window").child("page").child("name")) == 1.0
+    assert r.reads("three") && !r.reads("two")
+}

@@ -1,0 +1,88 @@
+/// The window as the user moves through it: what slides, that nothing is asked of `draw` for it.
+namespace mac
+
+priv const FRAME_NS: u64 = 16_666_667
+
+/// A window with all its movement, at rest. `draws` counts how often it was drawn.
+priv struct Moves { r: Rig, now: u64 = 1_000_000_000, draws: u64 = 0 }
+
+priv fn moves(cards: u64 = 1) -> Moves needs { std.test.Asserts } {
+    let page = harbour()
+    for n in 0..cards { page.cards.push(plain_row(1000 + n, "Card $n of the harbour, with words enough for two lines", if n % 2 == 0 { 70 } else { 71 })) }
+    let m = Moves { r: rig() }
+    m.r.page(boards(2))
+    m.r.shows(page.clone())
+    m.r.hear(.Captain)
+    m.r.w.prefer(.Full)
+    let _ = m.rests()
+    m
+}
+
+/// A frame as the loop makes it.
+priv fn Moves.frame(mut m: Moves) {
+    m.now += FRAME_NS
+    let host = ui.FakeShell {}
+    m.r.w.input_with(mut m.r.a, .Tick { now_ns: m.now }, shown, heard)
+    for _ in 0..4 {
+        if m.r.w.step_with(m.r.a, mut host, ui.OutlineText {}, shown) is .Rebuild { .. } { m.draws += 1 }
+        if !shell.App.laid_out(mut m.r.a, Win.Main, m.r.w, m.now) { break }
+        m.r.w.invalidate()
+    }
+}
+/// The frames until it asks for none.
+priv fn Moves.rests(mut m: Moves) -> u64 needs { std.test.Asserts } {
+    let frames: u64 = 0
+    m.draws = 0
+    while m.r.w.wants_frame_now() {
+        m.frame()
+        frames += 1
+        std.test.assert_eq("it ends", frames < 60, true)
+    }
+    frames
+}
+priv fn Moves.does(mut m: Moves, msg: Msg) {
+    let cmds = ui.Cmds.new<Msg>()
+    shell.App.update(mut m.r.a, msg, mut cmds)
+    m.r.w.invalidate()
+    m.frame()
+}
+priv fn Moves.wide(m: Moves, id: ui.Id) -> f32 { if m.r.w.slab.shown.find(id) is .Some(i) { m.r.w.slab.shown.presented[i].w } else { -1.0 } }
+
+test "the sidebar and the panel slide open and closed, and then nothing asks for a frame" {
+    let m = moves()
+    let (side, panel) = (m.r.a.window.side.at, m.r.a.window.panel.at)
+    for (id, msg) in [(side, Msg.Side { what: .Toggle }), (panel, Msg.Captain)] {
+        let full = m.wide(id)
+        std.test.assert_eq("open", full > 100.0, true)
+        for opens in [false, true] {
+            m.does(msg)
+            m.frame()
+            m.frame()
+            let mid = m.wide(id)
+            std.test.assert_eq("on its way", mid > 1.0 && mid < full - 1.0, true)
+            // What was in it goes with it, and leaves nothing behind.
+            std.test.assert_eq("still seen", m.wide(id.child("inside")) > 100.0, true)
+            let _ = m.rests()
+            std.test.assert_eq("there", m.wide(id), if opens { full } else { 0.0 })
+            std.test.assert_eq("and in it", m.wide(id.child("inside")) > 100.0, opens)
+        }
+    }
+}
+
+test "a drag of the panel's edge stays under the pointer" {
+    let m = moves()
+    let panel = m.r.a.window.panel.at
+    let was = m.wide(panel)
+    for what in [kit.EdgeIn.Down { x: 900.0 }, .Move { x: 860.0 }] { m.does(.Panel { what: .Edge { what } }) }
+    std.test.assert_eq("as wide as dragged", m.wide(panel), was + 40.0)
+}
+
+test "what comes or goes by itself in the sidebar, the panel or a board moves nothing" {
+    let m = moves(3)
+    m.r.page(boards(1))
+    std.test.assert_eq("a board that goes", m.r.w.wants_frame_now(), false)
+    m.r.shows(harbour())
+    std.test.assert_eq("cards that go", m.r.w.wants_frame_now(), false)
+    m.r.page(boards(3))
+    std.test.assert_eq("boards that come", m.r.w.wants_frame_now(), false)
+}
