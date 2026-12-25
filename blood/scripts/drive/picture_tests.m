@@ -309,7 +309,7 @@ int main(void) {
             g_moves = 1, ask(6, at(@"several"), 192, 192);
             NSString *is = answer(5);
             bool same = [is isEqual:was] && g_sum == sum;
-            settle(0.3);
+            settle([one[0] isEqual:@"public.png"] ? 5 : 0.3);  // Over as soon as the pictures of the one that moves are there.
             NSString *then = steps(@[@50, @100, @1000]);
             bool still = ![then containsString:@"+"] && [then hasSuffix:@" 0"], moves = [one[0] isEqual:@"public.png"];
             check([NSString stringWithFormat:@"%@ with %zu pictures %s", one[0], count_in(file), moves ? "moves" : "stands still"].UTF8String,
