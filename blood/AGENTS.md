@@ -62,7 +62,7 @@ blood build ios.host --emit staticlib --target ios-sim-arm64 -o build/libphone.a
 | `screens.inbox` | `base`, `data`, `hands`, `json`, `kit`, `screens.page`, `screens.sent`, `ui` | no | A board's inbox from the pages `Inbox`, `Board`, `Card` and `Missions`: the tab with the agents that wait, the minion's items and the settled ones, or with the message board to read and write to, and the tray over the captain's chat. `Inbox.show`, `reads`, `take`, `take_missions`, `went`, `draw`, `draw_tray`, `draw_over`, `leave`, `unsent`, `bring_back`. `hands` only for its tests |
 | `screens.session` | `base`, `data`, `hands`, `json`, `kit`, `screens.pick`, `screens.sent`, `ui` | no | New Session, in `screens/session`: what an agent is to do, where and with what, and one `QuickTask` that makes its card and starts it. `Session.new` with a new card's id, `show`, `knows`, `looks_for`, `others`, `heard`, `picked`, `went`, `in_rex`, `leave`, `unsent`, `bring_back`, `draw`, `draw_over`; it only asks, in `outs`. `hands` only for its tests |
 | `screens.missions` | `base`, `data`, `hands`, `json`, `kit`, `samples`, `ui` | no | The missions over a board's chat, in `screens/missions`: tabs, proposal, the plan to approve, the build with its Continue and amendments, the closing checks. What can be pressed is `MissionRow.next`. `Screen.show`, `answered`, `draw`, `draw_over`; what only the window can do is a `Wish`. `hands` and `samples` only for its tests |
-| `screens.search` | `base`, `data`, `hands`, `json`, `kit`, `screens.pick`, `ui` | no | Find an agent, a card, a board or a thread by its words, in `screens/search`, from the pages `Search` and `SearchThreads`. `Search.reads` says which pages it needs, `take`, `take_threads`, `draw`, `on`, `measured`; where the user goes waits in `outs`. `hands` only for its tests |
+| `screens.search` | `base`, `data`, `hands`, `json`, `kit`, `screens.pick`, `screens.sent`, `ui` | no | Find an agent, a card, a board or a thread by its words, in `screens/search`, from the pages `Search` and `SearchThreads`. `Search.reads` says which pages it needs, `take`, `take_threads`, `draw`, `on`, `measured`; where the user goes waits in `outs`. `hands` only for its tests |
 | `screens.settings` | `base`, `data`, `hands`, `json`, `kit`, `screens.pick`, `screens.theme`, `tables`, `ui` | no | Settings, in `screens/settings`: its rows come from `tables`. `Screen.show`, `answered`, `told`, `themes`, `reads`, `show_models`, `draw`, `draw_over`; what only the app can do is a `Wish`. `hands` only for its tests |
 | `screens.board_settings` | `base`, `data`, `hands`, `json`, `kit`, `screens.pick`, `screens.theme`, `ui` | no | A board's settings, from the page `Board`, in `screens/board_settings`: one `Together` at Save, with only what the user changed. `Screen.show`, `answered`, `chose`, `heard`, `know`, `chose_folder`, `added`, `crew`, `leave`, `unsent`, `bring_back`, `draw`, `draw_over`, `foot`, and `colour_choice` for a column's color. Labels for agents' pull requests: `Out.Label` answers to `labelling`, and `Event.PullsLabelled` to `labelled`. Its worktrees are a sheet of their own, from `Source.Worktrees`: `Sweep.new`, `heard`, `answered`, `on`, `measured`, `set_bars` and `draw_sweep`; only what the user ticked goes into `BoardCommand.Sweep`. `hands` only for its tests |
 | `sidebar` | `base`, `data`, `hands`, `json`, `kit`, `shell`, `ui` | no | The sidebar, from the page `Boards`: messages in, commands and wishes out. `Sidebar.show`, `draw`, `draw_over`, `menu`. `hands` only for its tests |
@@ -95,7 +95,7 @@ blood build ios.host --emit staticlib --target ios-sim-arm64 -o build/libphone.a
 | `screens.page` | `base`, `data`, `hands`, `json`, `kit`, `ui` | no | One web page an agent made, for every screen that shows one: when it loads, its board, its links and quotes, its questions to Grafana. `Holder.wants`, `came`, `on_board`, `dress`, `web`, `web_html`, `heard`, `answered`, `draw`; it knows no screen. `Cards` has those that stand in something longer, each cut to a height until the user wants all of it: `shows`, `missing`, `came`, `draw_card`; it only asks, in `outs`. `hands` only for its tests |
 | `screens.pulls` | `base`, `data`, `kit`, `ui` | no | What is said of a pull request wherever one is shown: `title_of`, `state_of`, `checks_of`, `review_of`, `queue_of`, `size_of`, all of it in `about`, and `draw_labels`. It reads and opens nothing |
 | `screens.review` | `base`, `data`, `hands`, `json`, `kit`, `screens.pick`, `screens.pulls`, `screens.sent`, `ui` | no | Pull requests, in `screens/review`: `List`, all of them from the page `AllPulls`, and `PullScreen`, one of them from its page `Pull`, with what the user does on GitHub in `acts.blood`, `merge.blood`, `people.blood`, `own.blood` and `labels.blood`: `went`, `dress`, `close`, `has_draft`, `unsent`. `Beside`, the chat next to it, whose first message is in `words.blood`. `Queue`, what a review board has to look at, with its searches in `board_form.blood`: `show`, `take`, `on_show`, `viewed`, `marks`, `draw_queue`, `draw_queue_over`. `reads`, `take`, `refused`, `draw_list`, `draw_pull`, `prepare`; what is opened or copied waits in `outs`. Only `web` makes an address one that is opened |
-| `screens.sent` | `base`, `data`, `kit`, `ui` | no | What a screen sent about each of its rows (busy until the engine has answered and a page came), the refusal beside a row, and the words typed there, which go once they were sent. A question answered where it stands is an `Ask`, with `look` for its form and `hears` for what comes back. No secret is kept: `Sent.asks`, `went`, `news`, `keep`, `unsent` |
+| `screens.sent` | `base`, `data`, `kit`, `ui` | no | What a screen sent about each of its rows (busy until the engine has answered and a page came), the refusal beside a row, and the words typed there, which go once they were sent. A question answered where it stands is an `Ask`, with `look` for its form and `hears` for what comes back. No secret is kept: `Sent.asks`, `went`, `news`, `keep`, `unsent`. `Place` is where the Bridge, the inbox and the search send the user |
 | `screens.talk` | `base`, `chat`, `data`, `kit` | no | A thread's page as the entries of a `chat.Screen`: `show` for the newest page, `items_of` for an older one |
 | `screens.theme` | `base`, `data`, `kit` | no | Which theme the app is drawn in, from the settings and what `themes` read, and which ones the menu bar and Settings offer: `chosen`, `offers`, `following`. Also the colour of each kind of column: `role_colour` |
 | `screens.tour` | `base`, `board`, `data`, `hands`, `kit`, `screens.settings`, `ui` | no | Getting Started, whose steps set things up with the controls of a `screens.settings.Screen`, and Diagnostics, from the text of the log. `Tour.measured` moves the picture; `draw`, `draw_diagnostics`; both only ask, in `outs`. `hands` only for its tests |
@@ -118,12 +118,10 @@ blood build ios.host --emit staticlib --target ios-sim-arm64 -o build/libphone.a
 | `update.trial` | `update` | yes | Test only: `update` in an app without a window |
 | `webtest` | `outside`, `web` | yes | Test only: `scripts/web`, a server on this Mac and the tests of `web` against it |
 | `windows` | `kit`, `parts`, `shell`, `ui` | no | Test only: two windows on our own loop, for `scripts/drive/cases/windows` |
-| `crash` | `ui` | yes | `proofs/crash`, a proof with checks of its own: how work comes back after a fault |
 | `ios` | `base`, `chat`, `data`, `files`, `hands`, `json`, `kit`, `screens.bridge`, `screens.inbox`, `screens.missions`, `screens.page`, `screens.sent`, `screens.talk`, `ui` | yes | The iPhone app on made-up boards. `ios.host` has the C functions its UIKit view in `ios/app` calls. `hands` only for its tests. `ios/app/build.sh` builds the app for the simulator, `build.sh test` also runs `PhoneTests.swift` in one of its own |
-| `phone` | `ui` | yes | `proofs/testflight`, a proof with checks of its own: the small iPhone app for TestFlight |
 | `proof` | nothing | no | `proofs/engine-mcp`, a proof with checks of its own: the engine that owns the boards |
 | `proof.server` | `proof` | no | `proofs/engine-mcp/server`: its MCP server, a process of its own |
-| `signtrial` | nothing | yes | `proofs/signtrial`, a proof with checks of its own: whether an app loads a Sparkle that the same certificate signed |
+| `signtrial` | nothing | yes | Test only: `scripts/pack/signtrial`, part of a dry run of a release: whether an app loads a Sparkle that the same certificate signed |
 
 - A new package goes in this table, in `workspace.blood` and in its step of `scripts/budget.txt`.
 - A package that depends on `outside` writes `allow_ffi: true` in that `Dep`. Without it `outside` can lose the right to
@@ -187,7 +185,16 @@ Put a new colour or size in those tables, never in a screen.
 
 A trap ends the whole app. `recover` has a second process, the guard, that then writes `crash-<time>.txt` without anything private in
 it and opens the app again, with only a message at the third time within a minute or the fifth within ten. `Mac.work` says what comes
-back: add the screen and the unsent text of every new screen there. So that it is rarely needed:
+back: add the screen and the unsent text of every new screen there. What ends what, tried with Blood 0.0.19 on a Mac and in an iPhone simulator:
+
+| Fault | Mac | iPhone |
+| --- | --- | --- |
+| A trap: an index past the end, text cut inside a character, a number too big or below zero, division by zero, a shift too far, `assert`, `requires`, `ensures`, far too much memory | The app ends with status 101. macOS writes no report and tells the user nothing | Only the call into Blood ends. Blood's view then stays there and answers nothing, so our own looks after each call |
+| The same in a parallel task | The same, with the right line | The same, but without the line |
+| Endless recursion, bad memory access in native code | The app ends with `SIGSEGV`, and macOS writes a report | The app ends, and only Apple's report has it |
+| An Objective-C exception, `abort()` | The app ends with `SIGABRT`, and macOS writes a report | The app ends, and only Apple's report has it |
+
+So that it is rarely needed:
 
 - Read lists with `get_view(i)` and `let .Some(x) = … else { … }`. Write `v[i]` only where the line above proves `i`.
 - Cut text only at `floor_char_boundary` or a place `find` gave. `a - b` on unsigned numbers needs `a >= b` first, and sums of
@@ -226,7 +233,7 @@ PR text says that they agreed. `check.sh` prints it every time. It is no room fo
   lint for anything in `blood/`, the tests of each changed package and of all that use it, with `--asan` and `--ubsan` the changed packages that have native code, and the native scripts and
   `engine/check.sh`, `mcp/check.sh` and `pack/check.sh` only when their files or packages changed. What it can't tell, it runs. `facts.py chosen` shows it without running.
 - `scripts/grouped.py` runs the tests in three groups side by side, each with a database of its own, `build/db/test-1` to `-3`. It is red unless every test in the
-  source ran in exactly one of them, and says how many ran and how many Blood took over from an earlier run. A test stands in a file that ends with `_tests.blood`.
+  source ran in exactly one of them, and says how many ran and how many Blood took over from an earlier run. `--asan` and `--ubsan` begin after them. A test stands in a file that ends with `_tests.blood`.
 - On GitHub a pull request's check begins with a copy of the databases that the last green one left there (`scripts/kept.py`). One that doesn't fit, or isn't as it was
   written, counts as none. From nothing begin a release, a pull request with the label `release`, a run by hand, and one that is run again: `Re-run jobs` when you doubt a result.
 - `scripts/not-on-27.txt` names the tests that aren't run on macOS 27, which the build Mac has. Whoever mends one takes its line out.
@@ -264,7 +271,9 @@ answer is exit 0, or exit 1 with the reason:
   whom. The lock is outside the worktrees and ends with the process that has it, also after a crash. It runs under `nice`.
 - **Nothing is skipped or shortened for that, and no test gets a looser time limit.** Put `(timed)` in the name of a test that
   depends on speed: if only such tests fail, `check.sh` runs them again alone, when the Mac is free, and shows both results. The
-  one alone counts. `usage_tests.sh` and `gate_tests.sh` end with 75 when only a time limit was missed, and `hands` gets the same.
+  one alone counts. In the step `test` that goes for each test that Blood ended for its time too, at most ten, with its usual limit. In `asan` and `ubsan` it goes
+  for whatever failed, at most ten too, but never when the sanitizer found something or a program crashed. `usage_tests.sh`, `gate_tests.sh` and `box_tests.sh` end with 75 when only a time limit was missed, and `hands`
+  and `box` get the same.
 
 ## Limits of Blood 0.0.19 that cost the trials time
 

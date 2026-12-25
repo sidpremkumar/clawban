@@ -72,8 +72,8 @@ priv fn Rig.click(mut r: Rig, at: ui.Id) { for ev in hands.click(r.w, at) { r.in
 priv fn Rig.press(mut r: Rig, name: str) needs { std.test.Asserts } { for ev in hands.press(r.w, name) { r.input(ev) } }
 priv fn Rig.press_of(r: Rig, i: u64) -> ui.Id { r.a.s.find.at.child("found").child("list").child("rows").child("strip").child(key_of(r.a.s.hits[i])).child("press") }
 priv fn Rig.says(r: Rig) -> str { hands.says(r.w) }
-priv fn Rig.places(mut r: Rig) -> Vec<Place> {
-    let out: Vec<Place> = []
+priv fn Rig.places(mut r: Rig) -> Vec<screens.sent.Place> {
+    let out: Vec<screens.sent.Place> = []
     for one in std.mem.replace(mut r.a.s.outs, []) { if one is .Show(place) { out.push(place.clone()) } }
     out
 }
@@ -105,12 +105,12 @@ test "the arrows stop at the ends, the keyboard stays in the field, and Return o
     r.key(.Enter)
     r.key(.Up)
     r.key(.Enter)
-    assert r.w.focused() == r.a.s.find.field_id() && r.places() == [Place.Chat(id(1)), Place.Board(id(3)), Place.Card(id(5))]
+    assert r.w.focused() == r.a.s.find.field_id() && r.places() == [screens.sent.Place.Chat(id(1)), screens.sent.Place.Board(id(3)), screens.sent.Place.Card(id(5))]
     // What was picked is gone from what other words find.
     r.input(.Key { key: .Char(97), mods: ui.Mods { cmd: true } })
     r.finds("many")
     r.key(.Enter)
-    assert r.places() == [Place.Chat(id(100))]
+    assert r.places() == [screens.sent.Place.Chat(id(100))]
 }
 
 test "a card is shown on its board, and an agent in the app it runs in" {
@@ -118,7 +118,7 @@ test "a card is shown on its board, and an agent in the app it runs in" {
     r.key(.Enter, true)
     r.press("Open the agent in the app it runs in")
     r.press("Show on Board")
-    assert r.places() == [Place.Card(id(1)), Place.App { card: id(1), thread: .None, is_news: false, is_rex: true }, Place.Card(id(1))]
+    assert r.places() == [screens.sent.Place.Card(id(1)), screens.sent.Place.App { card: id(1), thread: .None, is_news: false, is_rex: true }, screens.sent.Place.Card(id(1))]
     // A card without an agent has no app. The search is another one, as the first closed when it led somewhere.
     let other = rig()
     other.finds("pier")
@@ -132,7 +132,7 @@ test "a click picks and leaves the keyboard in the field, and a double click ope
     r.click(r.press_of(1))
     assert r.w.focused() == r.a.s.find.field_id() && r.places().is_empty() && r.a.s.current() == .Some(1)
     r.click(r.press_of(1))
-    assert r.places() == [Place.Chat(id(2))]
+    assert r.places() == [screens.sent.Place.Chat(id(2))]
 }
 
 test "Return before the engine has answered opens what those words find, and a late page changes nothing" {
@@ -143,7 +143,7 @@ test "Return before the engine has answered opens what those words find, and a l
     r.a.s.take("", page_for("pier"))
     assert r.a.s.hits.len() == 2 && r.places().is_empty()
     r.answer()
-    assert r.places() == [Place.Chat(id(100))]
+    assert r.places() == [screens.sent.Place.Chat(id(100))]
     // Who types on wants something else.
     r.types("x")
     r.key(.Enter)
@@ -164,7 +164,7 @@ test "what changes while the user goes through the list leaves the picked line, 
     r.settle()
     assert r.a.s.current() == .Some(2) && r.w.focused() == r.a.s.find.field_id() && r.says().contains("Paint the long pier")
     r.key(.Enter)
-    assert r.places() == [Place.Card(id(6))]
+    assert r.places() == [screens.sent.Place.Card(id(6))]
 }
 
 test "a long list shows sixty agents, and more when asked or when the arrows get there" {
@@ -211,10 +211,10 @@ test "threads that no card has come last and by themselves, open in their app, a
     r.key(.Enter, true)
     assert r.places().is_empty() && r.says().contains("Open in Rex")
     r.key(.Enter)
-    assert r.places() == [Place.Thread { thread: base.TextId<base.of.Thread> { text: "rex:b" }, link: .Some("app://rex:b"), is_rex: true }]
+    assert r.places() == [screens.sent.Place.Thread { thread: base.TextId<base.of.Thread> { text: "rex:b" }, link: .Some("app://rex:b"), is_rex: true }]
     r.key(.Up)
     r.press("Open in T3 Code")
-    assert r.places() == [Place.Thread { thread: base.TextId<base.of.Thread> { text: "a" }, link: .Some("app://a"), is_rex: false }]
+    assert r.places() == [screens.sent.Place.Thread { thread: base.TextId<base.of.Thread> { text: "a" }, link: .Some("app://a"), is_rex: false }]
 }
 
 test "Return waits for the threads when nothing else was found, and an app that couldn't be read is named" {
@@ -225,7 +225,7 @@ test "Return waits for the threads when nothing else was found, and an app that 
     r.key(.Enter)
     assert r.places().is_empty() && r.says().contains("Looking in T3 Code and Rex") && !r.says().contains("No matching agents.")
     r.a.s.take_threads("lost", .Ok(threads_for("lost")))
-    assert r.places() == [Place.Thread { thread: base.TextId<base.of.Thread> { text: "a" }, link: .Some("app://a"), is_rex: false }]
+    assert r.places() == [screens.sent.Place.Thread { thread: base.TextId<base.of.Thread> { text: "a" }, link: .Some("app://a"), is_rex: false }]
     let other = rig()
     other.finds("pond")
     assert other.says().contains("No matching agents.") && other.says().contains("Rex's threads couldn't be read: it didn't answer.")

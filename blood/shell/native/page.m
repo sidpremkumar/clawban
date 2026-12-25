@@ -1,6 +1,7 @@
 // Web pages for the slots of a window: HTML that an agent wrote, so nothing in here trusts it. A page is loaded from memory
 // and gets no network, no files, no storage that outlives it, no window of its own and no frame with anything in it.
 // Loop.sync_pages opens and closes them, page.blood has the messages.
+#import "ahead.h"
 #import "shell.h"
 #import <Network/Network.h>
 #import <WebKit/WebKit.h>
@@ -105,22 +106,17 @@ static void refuse_ahead(void) {
     static bool asked;
     if (asked) return;
     asked = true;
-    // A folder of its own: where two programs make it in one, it fails now and then. WebKit keeps the file open, so the folder can go.
-    NSURL *folder = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString] isDirectory:YES];
-    [[WKContentRuleListStore storeWithURL:folder] compileContentRuleListForIdentifier:@"ahead"
-        encodedContentRuleList:@"[{\"trigger\":{\"url-filter\":\".*\",\"resource-type\":[\"ping\"]},\"action\":{\"type\":\"block\"}}]"
-        completionHandler:^(WKContentRuleList *list, NSError *error) {
-            [NSFileManager.defaultManager removeItemAtURL:folder error:nil];
-            asked = false, g_ahead = list;
-            for (ShellPage *page in g_pages.allValues) {
-                NSString *html = page.waits;
-                page.waits = nil;
-                // Each page there is, also one that failed before, as it may show something later.
-                if (list) [page.configuration.userContentController addContentRuleList:list];
-                if (html && list) [page begin:html];
-                else if (html) [page add:FAILED text:error.localizedDescription ?: @"no rules"];
-            }
-        }];
+    make_ahead(^(WKContentRuleList *list, NSError *error) {
+        asked = false, g_ahead = list;
+        for (ShellPage *page in g_pages.allValues) {
+            NSString *html = page.waits;
+            page.waits = nil;
+            // Each page there is, also one that failed before, as it may show something later.
+            if (list) [page.configuration.userContentController addContentRuleList:list];
+            if (html && list) [page begin:html];
+            else if (html) [page add:FAILED text:error.localizedDescription ?: @"no rules"];
+        }
+    });
 }
 
 void shell_page_run(WKWebView *page, WKContentWorld *world, NSString *function, NSArray *values, void (^then)(id)) {
@@ -154,13 +150,9 @@ uint64_t shell_page_passes(uint64_t up, uint64_t down, double dx, double dy) {
     return fabs(dy) >= fabs(dx) && ((dy > 0 && !up) || (dy < 0 && !down));
 }
 
-static NSString *text(const uint8_t *bytes, size_t len) {
-    return [[NSString alloc] initWithBytes:bytes length:len encoding:NSUTF8StringEncoding] ?: @"";
-}
-
 // Whether a page may have `url` opened outside of it, `since` seconds after the user pressed something in it.
 uint64_t shell_page_opens(const uint8_t *url, size_t len, double since) {
-    NSString *kind = [NSURL URLWithString:text(url, len)].scheme.lowercaseString ?: @"";
+    NSString *kind = [NSURL URLWithString:shell_text(url, len)].scheme.lowercaseString ?: @"";
     return since >= 0 && since < 1 && [@[@"https", @"http", @"clawban"] containsObject:kind];
 }
 
@@ -336,7 +328,7 @@ uint64_t shell_page_show(uint64_t host, uint32_t slot, const uint8_t *html, size
     }
     // Without it a page flashes white while it loads.
     set_unpublished(page, @"drawsBackground", !clear);
-    [page show:text(html, len)];
+    [page show:shell_text(html, len)];
     return (uint64_t)(__bridge void *)page;
 }
 
@@ -347,7 +339,7 @@ void shell_page_zoom(uint64_t host, uint32_t slot, float zoom) { g_pages[key(hos
 // Calls the function `name` of the page, if it has one, now or as soon as it is loaded.
 void shell_page_tell(uint64_t host, uint32_t slot, const uint8_t *name, size_t name_len, const uint8_t *json, size_t json_len) {
     ShellPage *page = g_pages[key(host, slot)];
-    NSArray<NSString *> *words = @[text(name, name_len), text(json, json_len)];
+    NSArray<NSString *> *words = @[shell_text(name, name_len), shell_text(json, json_len)];
     if (page.loaded) [page tell:words]; else [page.told addObject:words];
 }
 

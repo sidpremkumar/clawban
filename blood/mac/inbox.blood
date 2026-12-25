@@ -11,8 +11,6 @@ priv const CHROME: f32 = 130.0
 
 pub struct InboxHere {
     screen: screens.inbox.Inbox
-    /// By the number of a command, the inbox's own number for it.
-    asked: Vec<(u64, u64)> = []
 }
 
 /// `room` is what the panel has its tab and its chat in.
@@ -49,26 +47,15 @@ fn Mac.on_inbox(mut a: Mac, move what: screens.inbox.In, mut cmds: ui.Cmds<Msg>)
     kit.give(move what, mut cmds, { move what => Msg.Inbox { what: move what } }) { move what, mut asked => a.window.inbox.screen.on(move what, mut asked) }
 }
 
-/// How a command ended. True when it was the inbox's and the inbox says why.
-fn Window.inbox_went(mut w: Window, n: u64, how: Ended) -> bool {
-    let .Some(own) = take_own(mut w.inbox.asked, n) else { return false }
-    w.inbox.screen.went(own, how.plain())
-}
-
 /// Does what the inbox gave out. Whatever the app can't do yet is named.
 fn Window.heed_inbox(mut w: Window) {
     for out in std.mem.replace(mut w.inbox.screen.outs, []) {
         match out {
             .Do { n, command, secret } => {
                 w.act(command.clone(), secret)
-                w.inbox.asked.push((w.count, n))
+                w.owes(.Inbox, n)
             }
-            .Show(.Card(id)) => w.heads(.Some(.Card(id)))
-            .Show(.Chat(id)) => w.heads(.Some(.Card(id)), .Some(.Agent(id)))
-            .Show(.App { card, .. }) => w.show_app(card)
-            // An agent named the page, so nothing but a web address counts, not even a place in Clawban.
-            .Show(.Page { url }) => w.open_web(url)
-            .Show(.Link { url }) => { let _ = w.follow(url) }
+            .Show(place) => w.goes_to(place)
             .Say { text } => w.chats.asks.push(.Say { text: text.clone() })
             .Copy { text } => w.chats.asks.push(.Copy { text: text.clone() })
             .Box { slot, order } => w.chats.asks.push(.Box { win: .Main, slot, order: order.clone() })

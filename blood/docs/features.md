@@ -304,7 +304,7 @@ line here is open**, that is until every line says "merged" or "not built".
 | The iPhone app | 9 | 6b | merged | 4,413 / 2,291 |
 | Rows of the missions, the Bridge and the chat go under each other where there is little room or large text | 9 | 6b | merged | 190 / 113 |
 | The iPhone app's UIKit view, its build and the tests that touch the screen | 9 | 6b | merged | 660 / 180 |
-| The iPhone app's build keeps what it needs of the TestFlight trial in `ios/app`, before step 12 removes the proofs | 9 | 6b | merged | – |
+| The iPhone app's build keeps what it needs of the TestFlight trial in `ios/app`; the trial is gone | 9 | 6b | merged | – |
 | A finger that is taken away as the iPhone app goes to the background lets go of what it pressed | 9 | 6b | merged | – |
 | The iPhone's Inbox has what waits on every board, answered in place, and leads to its card, board, mission or web page | 9 | 6b | merged | – |
 | The iPhone shows the missions with their plans, runs and questions, and changes them | 9 | 6b | merged | – |
@@ -331,6 +331,8 @@ line here is open**, that is until every line says "merged" or "not built".
 | On the iPhone a page may copy only after the user's own press in it, and an open page follows the text size (A) | 9 | 6b | merged | 45 / 35 |
 | On the iPhone a card in hand stays that card when the board changes, and is let go when somebody else moved it; what is half written goes along to whoever has the card or the seat next, and to nobody else (A) | 9 | 3c | merged | 55 / 120 |
 | The iPhone's buttons beside the clock begin where iOS says that a bar may, under the clock and the Dynamic Island (A) | 9 | 3c | merged | 55 / 35 |
+| On the iPhone canvas pages stay offline, and open links only on a click (A) | 9 | 3c | in PR #820 | 35 / 10 |
+| The iPhone app uses only functions from Apple's headers, and has its icon and all that Apple asks for in the build | 9 | 3c | in PR #820 | 85 / 95 |
 | The iPhone's Settings have what can be set from the phone, in the place of the page that only says that the connection will be there | 9 | Open | not begun: A | – |
 | An item of the iPhone's Inbox says its question once | 9 | Open | not begun: B | – |
 | The iPhone's connection to a Mac: the app shows made-up data, and Settings only says that the connection will be there | 9 | Open | not begun: A | – |

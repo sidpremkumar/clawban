@@ -1,18 +1,6 @@
 // The app's item in the menu bar.
 #import "shell.h"
 
-static ShellMenus *tray(void) {
-    static ShellMenus *target;
-    if (!target) target = [ShellMenus new], target.bar = true, target.picks = [NSMutableArray new];
-    return target;
-}
-
-int64_t shell_tray_picked(void) {
-    NSNumber *first = tray().picks.firstObject;
-    if (first) [tray().picks removeObjectAtIndex:0];
-    return first ? first.longLongValue : -1;
-}
-
 // A small board of three columns: outlines, or filled. macOS tints it for the menu bar.
 static NSImage *tray_icon(bool filled) {
     NSImage *image = [NSImage imageWithSize:NSMakeSize(22, 22) flipped:YES drawingHandler:^BOOL(NSRect all) {
@@ -29,19 +17,17 @@ static NSImage *tray_icon(bool filled) {
     return image;
 }
 
-static NSString *text_of(const uint8_t *text, size_t len) { return [[NSString alloc] initWithBytes:text length:len encoding:NSUTF8StringEncoding] ?: @""; }
-
 static NSStatusItem *g_item;
 
 // The first call puts the item there. It stays until the app ends.
 void shell_tray(const uint8_t *text, size_t len, const uint8_t *count, size_t count_len, const uint8_t *label, size_t label_len) {
     if (!g_item) g_item = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
-    g_item.menu = shell_make_menu(text, len, tray());
-    g_item.button.title = text_of(count, count_len);
+    g_item.menu = shell_make_menu(text, len, shell_menus(1));
+    g_item.button.title = shell_text(count, count_len);
     g_item.button.image = tray_icon(count_len > 0);
     g_item.button.imagePosition = count_len ? NSImageLeading : NSImageOnly;
     g_item.button.toolTip = @"Clawban";
-    g_item.button.accessibilityLabel = text_of(label, label_len);
+    g_item.button.accessibilityLabel = shell_text(label, label_len);
 }
 
 void shell_to_front(void) {

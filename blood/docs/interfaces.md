@@ -403,7 +403,7 @@ Blood doesn't take over the Swift app's data; the Rust app does. When a folder h
 
 1. **Nothing in the folder is changed or made**, neither a file nor a lock that stays.
 2. **Clawban doesn't start with an empty board.** That would look as if all boards were lost.
-3. It says: "Your boards are from an older Clawban. Open Clawban 0.1.515 or newer once, then open this one again."
+3. It says: "Your boards are from an older Clawban. Get Clawban 0.1.515 from its releases on GitHub, open it once and let it update. Until then your boards stay as they are."
 
 `store` finds it out before anything else (`Opened.OldSwift`) and has the test: a folder with only `store.json` is byte for byte the same
 afterwards and gives that refusal; with both files `workspace.json` counts; with neither it is a new user, who gets the first

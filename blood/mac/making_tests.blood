@@ -188,7 +188,7 @@ test "a chosen folder goes to the side that asked, and what is wrong with it is 
         assert sent.len() == 1 && sent[0].1 == .App(.AddRepo { folder: "/src/mole" })
         let why = if on_form { "No repository there." } else { "That is no git repository." }
         r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: why.clone() }) })
-        assert (if on_form { r.a.window.making.adds is .None } else { r.says(why) }) && r.a.toasts.is_empty()
+        assert (if on_form { r.a.window.making.asked.is_empty() } else { r.says(why) }) && r.a.toasts.is_empty()
     }
 }
 

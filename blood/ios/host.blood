@@ -287,6 +287,21 @@ priv fn hand_out(text: str, mut out: [u8]) -> u64 {
     bytes.len()
 }
 
+/// The same for the first of them, which goes once it is written.
+priv fn hand_first(mut all: Vec<str>, mut out: [u8]) -> u64 {
+    if all.is_empty() { return 0 }
+    let n = hand_out(all[0], mut out)
+    if n <= out.len() { let _ = all.try_remove(0) }
+    n
+}
+
+/// What `does` answers for the phone behind the handle, and `none` where there is none, or a call for it is still under way.
+priv fn on<R: std.Copy>(handle: u64, none: R, does: |mut Host| -> R) -> R {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return none }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    does(mut h)
+}
+
 /// `path` is a folder of the app's own. `faults` is how often in a row it failed before this.
 @export("phone_open")
 pub fn open(path: [u8], faults: u32) -> u64 { std.hot.box_new<Host>(provide { std.sys.SystemFs, std.sys.Random.Live } { Host.open(std.text.from_utf8_lossy(path), faults) }) }
@@ -301,25 +316,13 @@ pub fn due(handle: u64) -> i64 {
 }
 
 @export("phone_stops")
-pub fn stops(handle: u64, x: f32, y: f32) -> bool {
-    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return true }
-    defer { std.hot.box_put<Host>(handle, move h) }
-    h.stops(x, y)
-}
+pub fn stops(handle: u64, x: f32, y: f32) -> bool { on(handle, true) { mut h => h.stops(x, y) } }
 
 @export("phone_pages")
-pub fn pages(handle: u64, mut out: [f32]) -> u32 {
-    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
-    defer { std.hot.box_put<Host>(handle, move h) }
-    h.pages(mut out)
-}
+pub fn pages(handle: u64, mut out: [f32]) -> u32 { on(handle, 0) { mut h => h.pages(mut out) } }
 
 @export("phone_page_html")
-pub fn page_html(handle: u64, slot: u32, mut out: [u8]) -> u64 {
-    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
-    defer { std.hot.box_put<Host>(handle, move h) }
-    hand_out(h.page_html(slot), mut out)
-}
+pub fn page_html(handle: u64, slot: u32, mut out: [u8]) -> u64 { on(handle, 0) { mut h => hand_out(h.page_html(slot), mut out) } }
 
 @export("phone_page_did")
 pub fn page_did(handle: u64, slot: u32, what: u32, text: [u8], t_ns: u64) -> u32 {
@@ -330,23 +333,14 @@ pub fn page_did(handle: u64, slot: u32, what: u32, text: [u8], t_ns: u64) -> u32
 
 /// The next thing a page is to be told: its slot, a function and its JSON, a line each. With room for it, it is forgotten here.
 @export("phone_tell")
-pub fn tell(handle: u64, mut out: [u8]) -> u64 {
-    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
-    defer { std.hot.box_put<Host>(handle, move h) }
-    if h.phone.tells.is_empty() { return 0 }
-    let n = hand_out(h.phone.tells[0], mut out)
-    if n <= out.len() { let _ = h.phone.tells.try_remove(0) }
-    n
-}
+pub fn tell(handle: u64, mut out: [u8]) -> u64 { on(handle, 0) { mut h => hand_first(mut h.phone.tells, mut out) } }
 
 priv fn node_id(a: i32, b: i32) -> ui.Id { ui.engine.a11y_event_id(ui.engine.HostEvent { kind: ui.engine.EV_A11Y_ACTION, mods: 0, a, b, t_ns: 0 }) }
 
 /// The columns that the card under this node of VoiceOver's, in two halves, can go to, a line each. Empty when it is no card.
 @export("phone_moves")
 pub fn moves(handle: u64, a: i32, b: i32, mut out: [u8]) -> u64 {
-    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
-    defer { std.hot.box_put<Host>(handle, move h) }
-    hand_out(std.text.join([c.name.clone() for c in h.phone.moves(h.surface.window, node_id(a, b))], "\n"), mut out)
+    on(handle, 0) { mut h => hand_out(std.text.join([c.name.clone() for c in h.phone.moves(h.surface.window, node_id(a, b))], "\n"), mut out) }
 }
 
 /// Moves that card to the column of that name, the one at `at` in that list, as its last.
@@ -392,14 +386,7 @@ pub fn keyed(handle: u64, step: u32, text: [u8], t_ns: u64) -> u32 {
 
 /// The next web page to open. Answers how long its address is, and with room for it writes and forgets it.
 @export("phone_link")
-pub fn link(handle: u64, mut out: [u8]) -> u64 {
-    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
-    defer { std.hot.box_put<Host>(handle, move h) }
-    if h.phone.links.is_empty() { return 0 }
-    let n = hand_out(h.phone.links[0], mut out)
-    if n <= out.len() { let _ = h.phone.links.try_remove(0) }
-    n
-}
+pub fn link(handle: u64, mut out: [u8]) -> u64 { on(handle, 0) { mut h => hand_first(mut h.phone.links, mut out) } }
 
 @export("phone_hold")
 pub fn hold(handle: u64, step: u32, x: f32, y: f32, t_ns: u64) -> u32 {
@@ -410,19 +397,11 @@ pub fn hold(handle: u64, step: u32, x: f32, y: f32, t_ns: u64) -> u32 {
 
 /// Answers another number when the text view has to take over `phone_words`.
 @export("phone_field")
-pub fn field(handle: u64, mut out: [f32]) -> u32 {
-    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
-    defer { std.hot.box_put<Host>(handle, move h) }
-    h.field(mut out)
-}
+pub fn field(handle: u64, mut out: [f32]) -> u32 { on(handle, 0) { mut h => h.field(mut out) } }
 
 /// What is in the box, or with `hint` what it is for. Answers how long it is, and writes it if there is room.
 @export("phone_words")
-pub fn words(handle: u64, hint: bool, mut out: [u8]) -> u64 {
-    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
-    defer { std.hot.box_put<Host>(handle, move h) }
-    hand_out(if hint { h.phone.hint() } else { h.phone.draft() }, mut out)
-}
+pub fn words(handle: u64, hint: bool, mut out: [u8]) -> u64 { on(handle, 0) { mut h => hand_out(if hint { h.phone.hint() } else { h.phone.draft() }, mut out) } }
 
 @export("phone_typed")
 pub fn typed(handle: u64, text: [u8], high: f32) {

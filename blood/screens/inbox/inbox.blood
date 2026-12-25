@@ -8,25 +8,12 @@ const GUESS: f32 = 48.0
 const SETTLED: u64 = 25
 const SETTLED_IN_TRAY: u64 = 10
 
-/// Where something lives. The window goes there.
-@derive(Eq) pub enum Place {
-    Card(base.Id<base.of.Card>)
-    /// The chat of the card's agent.
-    Chat(base.Id<base.of.Card>)
-    /// The app the card's agent runs in, T3 Code or Rex.
-    App { card: base.Id<base.of.Card>, is_rex: bool }
-    /// A page that an agent asks the user to open, always an `http` or `https` address.
-    Page { url: str }
-    /// A `clawban://` link in what the minion wrote. The window looks up whether there is such a thing.
-    Link { url: str }
-}
-
 pub enum Out {
     /// For the engine. `went` hears how it went, by the same number. `secret`: there is one in it, so the window hides it, as it does
     /// for the chat.
     Do { n: u64, command: data.Command, secret: bool = false }
     /// Only after a press of the user's.
-    Show(Place)
+    Show(screens.sent.Place)
     /// For a screen reader: it stands on the screen already.
     Say { text: str }
     /// Words or code out of a message, for the clipboard.
@@ -47,7 +34,7 @@ pub enum In {
     Dismiss { key: str }
     /// The captain takes it up with the user.
     Discuss { key: str }
-    Show(Place)
+    Show(screens.sent.Place)
     /// Opens the tray, or closes it.
     Tray
     /// Shows what was settled, or hides it.

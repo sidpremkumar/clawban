@@ -7,28 +7,12 @@ pub const TWO_PANES: f32 = 720.0
 /// What a row and an item may be high; the layout finds out how high they are.
 priv const GUESS: f32 = 48.0
 
-/// Where something lives. The window goes there, and Back leads to the Bridge again.
-@derive(Eq) pub enum Place {
-    Board(base.Id<base.of.Board>)
-    Card(base.Id<base.of.Card>)
-    /// The chat of the card's agent.
-    Chat(base.Id<base.of.Card>)
-    Mission { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> }
-    Inbox { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem> }
-    /// The app the card's agent runs in, T3 Code or Rex.
-    App { card: base.Id<base.of.Card>, is_rex: bool }
-    /// A page that an agent asks the user to open, always an `http` or `https` address.
-    Page { url: str }
-    /// A pull request, where the user reads them.
-    Pull { url: str }
-}
-
 pub enum Out {
     /// For the engine. `went` hears how it went, by the same number. `secret`: there is one in it, so the window hides it, as it does
     /// for the chat.
     Do { n: u64, command: data.Command, secret: bool = false }
     /// Only after a press of the user's.
-    Show(Place)
+    Show(screens.sent.Place)
     /// `by_board` is another: the window keeps it.
     Keep
     /// For a screen reader: it stands on the screen already.
@@ -43,7 +27,7 @@ pub enum In {
     ToForm, ToList
     /// The picked item's main step.
     Submit
-    Show(Place)
+    Show(screens.sent.Place)
     Dismiss { key: str, card: base.Id<base.of.Card> }
     /// `ask` is the question that was on screen.
     Form { key: str, ask: str, what: kit.FormIn }
@@ -285,7 +269,7 @@ pub fn Bridge.to_list(mut s: Bridge, mut cmds: ui.Cmds<In>) {
 }
 
 /// What an item's main button leads to.
-fn place_of(row: data.BridgeRow) -> Place {
+fn place_of(row: data.BridgeRow) -> screens.sent.Place {
     match row.what {
         .Card { row: card, .. } => if card.needs == .Some(.Answer) { .App { card: card.id, is_rex: card.runtime == .Some(.Rex) } } else if card.can_chat { .Chat(card.id) } else { .Card(card.id) }
         .Inbox(item) => .Inbox { board: row.board, item: item.id.clone() }

@@ -21,17 +21,18 @@ Details (the two tracks, promoting), the runner setup and the keys: `docs/releas
 
 Read `blood/AGENTS.md` first. `blood/scripts/check.sh` is what CI runs on every PR, as much of it as the change needs; it needs Blood in the
 version it names and no signing identity. The earlier Swift app is gone; its last release is the tag `v0.1.509`. The one in Rust that came
-after it is gone too; what is left in `rust/` belongs to the iPhone app.
+after it is gone too, with its iPhone app.
 
 Never open a bundle with the id `com.sidpremkumar.clawban` that you built: it takes over the user's own Clawban, its folder
 and its MCP port. `blood/pack/pack.sh build/pack/Clawban.app` makes a development build that doesn't.
 
 ## Clawban for iPhone: pushing to `main` uploads a TestFlight build
 
-`rust/apps/ios` (target/scheme `ClawbanIOS`) is the iPhone app. `.github/workflows/ios.yml` builds it on PRs that
+`blood/ios` is the iPhone app; `blood/ios/app/build.sh` builds it, unsigned. `.github/workflows/ios.yml` builds it on PRs that
 touch it and, on `main`, uploads a TestFlight build when it changed (`scripts/ci-ios-plan.sh -v`; opt out with
 `[skip testflight]`). iOS-only commits don't build a Mac beta. Don't run `scripts/testflight.sh` by hand after pushing;
 check `gh run list --workflow ios.yml -L 3`. Details: `docs/ios.md`.
+At most one upload a day: a shared change that breaks only the iPhone archive can stay unseen until the next one.
 
 ## Getting Started tour
 

@@ -1,5 +1,5 @@
 #!/usr/bin/ruby
-# What proofs/signtrial/trial.sh and scripts/pack/signed.sh say on Macs that differ in what they let run. Both scripts are the real ones. Blood,
+# What scripts/pack/signtrial/trial.sh and scripts/pack/signed.sh say on Macs that differ in what they let run. Both scripts are the real ones. Blood,
 # codesign and the engine are stand-ins, so nothing is built or signed, and no certificate is looked for. Usage: signing_tests.rb
 require "tmpdir"; require "fileutils"; require "open3"
 BLOOD = File.expand_path("../..", __dir__)
@@ -16,7 +16,7 @@ def script(path, text)
 end
 
 Dir.mktmpdir("sign", "/private/tmp") do |at|
-  %w[proofs/signtrial/trial.sh scripts/pack/signed.sh].each { |one| FileUtils.mkdir_p(File.dirname("#{at}/#{one}")); FileUtils.cp("#{BLOOD}/#{one}", "#{at}/#{one}") }
+  %w[scripts/pack/signtrial/trial.sh scripts/pack/signed.sh].each { |one| FileUtils.mkdir_p(File.dirname("#{at}/#{one}")); FileUtils.cp("#{BLOOD}/#{one}", "#{at}/#{one}") }
   FileUtils.mkdir_p("#{at}/build")
   env = { "PATH" => "#{at}/bin:/usr/bin:/bin:/usr/sbin:/sbin", "TRIAL_IN" => at, "SIGNED_IN" => at }
 
@@ -25,10 +25,10 @@ Dir.mktmpdir("sign", "/private/tmp") do |at|
   # Notes beside what it signs how it did.
   script("#{at}/bin/codesign", "#!/bin/bash\n[ ! -f \"${@: -1}\" ] || echo \"$*\" >\"${@: -1}.signed\"\n")
   script("#{at}/pack/sparkle.sh", "#!/bin/bash\nmkdir -p '#{at}/sparkle/Sparkle.framework'; echo '#{at}/sparkle'\n")
-  script("#{at}/proofs/signtrial/entitlements.sh", "#!/bin/bash\n[[ \"$1\" = */C.app ]] || exit 0\nsed 's/.*security.\\([^<]*\\)<.*/\\1 (NEVER)/' \"${1%/*}/bad.plist\"; echo 'signtrial arm64: no hardened runtime'; exit 1\n")
+  script("#{at}/scripts/pack/signtrial/entitlements.sh", "#!/bin/bash\n[[ \"$1\" = */C.app ]] || exit 0\nsed 's/.*security.\\([^<]*\\)<.*/\\1 (NEVER)/' \"${1%/*}/bad.plist\"; echo 'signtrial arm64: no hardened runtime'; exit 1\n")
   [["0", "1", 0, "ANSWER: it loads without the entitlement"], ["0", "0", 10, "NO ANSWER: this Mac doesn't tell the two apart"], ["0", "-9", 1, "STOP: B ended with 137"], ["0", "-ALRM", 1, "STOP: B ended with 142"],
    ["0", "2", 1, "STOP: B ended with 2"], ["1", "1", 1, "STOP: it does not load"], ["1", "0", 1, "STOP: it does not load"]].each do |a, b, code, last|
-    said, done = Open3.capture2e(env.merge("END_A" => a, "END_B" => b), "#{at}/proofs/signtrial/trial.sh", SHA1)
+    said, done = Open3.capture2e(env.merge("END_A" => a, "END_B" => b), "#{at}/scripts/pack/signtrial/trial.sh", SHA1)
     ok("the trial, A ends with #{a} and B with #{b}: #{last}", done.exitstatus == code && said.lines.last.to_s.start_with?(last) && !said.include?(SHA1), "exit #{done.exitstatus}\n#{said}")
   end
 

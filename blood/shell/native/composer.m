@@ -420,13 +420,7 @@ static Composer *box(uint64_t host, uint32_t slot) {
     return w ? [g_boxes objectForKey:w][@(slot)] : nil;
 }
 
-static NSString *string(const uint8_t *bytes, size_t n) { return [[NSString alloc] initWithBytes:bytes length:n encoding:NSUTF8StringEncoding] ?: @""; }
-
-static uint64_t copy_data(NSData *d, uint8_t *out, size_t cap) {
-    if (d.length && d.length <= cap) memcpy(out, d.bytes, d.length);
-    return d.length;
-}
-static uint64_t copy_out(NSString *s, uint8_t *out, size_t cap) { return copy_data([s dataUsingEncoding:NSUTF8StringEncoding], out, cap); }
+static uint64_t copy_out(NSString *s, uint8_t *out, size_t cap) { return shell_copy([s dataUsingEncoding:NSUTF8StringEncoding], out, cap); }
 
 static uint64_t bytes_before(NSString *s, NSUInteger at) { return [[s substringToIndex:at] lengthOfBytesUsingEncoding:NSUTF8StringEncoding]; }
 
@@ -517,8 +511,8 @@ void shell_composer_look(uint64_t host, uint32_t slot, float points, const float
 
 void shell_composer_name(uint64_t host, uint32_t slot, const uint8_t *label, size_t n, const uint8_t *hint, size_t m) {
     Composer *c = box(host, slot);
-    c.accessibilityLabel = string(label, n);
-    c.accessibilityPlaceholderValue = string(hint, m);
+    c.accessibilityLabel = shell_text(label, n);
+    c.accessibilityPlaceholderValue = shell_text(hint, m);
     c.needsDisplay = YES;
 }
 
@@ -543,7 +537,7 @@ void shell_composer_edit(uint64_t host, uint32_t slot, uint64_t edit, uint64_t f
     c.edit = edit;
     if (c.hasMarkedText) [c unmarkText];
     NSMutableAttributedString *in = [NSMutableAttributedString new];
-    for (NSString *part in [string(parts, n) componentsSeparatedByString:@"\x1e"]) {
+    for (NSString *part in [shell_text(parts, n) componentsSeparatedByString:@"\x1e"]) {
         NSArray<NSString *> *is = [part componentsSeparatedByString:@"\x1f"];
         if (is.count != 3) continue;
         if (is[2].length) [in appendAttributedString:pill(c, is[0], (NSUInteger)is[1].integerValue, is[2])];
@@ -599,7 +593,7 @@ uint64_t shell_composer_pasted(uint64_t host, uint32_t slot, uint8_t *out, size_
 
 uint64_t shell_composer_files(uint64_t host, uint32_t slot, uint8_t *out, size_t cap) {
     Composer *c = box(host, slot);
-    uint64_t n = copy_data(c.files, out, cap);
+    uint64_t n = shell_copy(c.files, out, cap);
     if (n <= cap) c.files = nil;
     return n;
 }
@@ -607,7 +601,7 @@ uint64_t shell_composer_files(uint64_t host, uint32_t slot, uint8_t *out, size_t
 // The PNG that was pasted last, let go of once it is copied.
 uint64_t shell_composer_picture(uint64_t host, uint32_t slot, uint8_t *out, size_t cap) {
     Composer *c = box(host, slot);
-    uint64_t n = copy_data(c.picture, out, cap);
+    uint64_t n = shell_copy(c.picture, out, cap);
     if (n <= cap) c.picture = nil;
     return n;
 }

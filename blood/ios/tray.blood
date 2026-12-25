@@ -40,8 +40,8 @@ fn Phone.heed_tray(mut p: Phone) {
             .Show(.Link { url }) => p.follow(url)
             .Say { text } => p.says.push(text.clone())
             .Copy { text } => p.copies.push(text.clone())
-            // The Mac's, for the message board.
-            .Box { .. } => {}
+            // The box is the Mac's, for the message board, and the inbox sends nobody anywhere else.
+            .Box { .. } | .Show(_) => {}
         }
     }
 }
