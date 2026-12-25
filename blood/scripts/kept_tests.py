@@ -149,7 +149,7 @@ class Kept(unittest.TestCase):
     def test_a_command_that_fails_with_a_copy_or_never_ends_runs_from_nothing_unless_a_test_failed(self):
         self.build = self.top / "build/db"
         self.build.mkdir(parents=True)
-        script = "import pathlib, sys; sys.path.insert(0, sys.argv[1]); import kept; kept.ROOT, kept.LONGEST = pathlib.Path.cwd(), 1; kept.fits = lambda: %r; sys.exit(kept.main('run', 'check', '/bin/bash', '-c', sys.argv[2]))" % NOW
+        script = "import pathlib, sys; sys.path.insert(0, sys.argv[1]); import kept; kept.ROOT, kept.LONGEST = pathlib.Path.cwd(), {'check': 1}; kept.fits = lambda: %r; sys.exit(kept.main('run', 'check', '/bin/bash', '-c', sys.argv[2]))" % NOW
         env = {**{name: value for name, value in os.environ.items() if not name.startswith("GITHUB_")}, "KEPT": str(self.kept)}
         for with_one, code, wants in (("echo no; exit 1", 0, (0, "from nothing\n")), ("echo no; exit 1", 1, (1, "from nothing\n")), ("echo picked=1 failed=1 refused=0; exit 1", 0, (1, "picked=1 failed=1 refused=0\n")),
                                       ("echo '{\"failed\":2}'; exit 1", 0, (1, '{"failed":2}\n')), ("echo failed=0 refused=1; exit 2", 0, (0, "from nothing\n")), ("(sleep 987654 & echo failed=1; wait) | cat", 0, (0, "from nothing\n"))):
@@ -158,7 +158,7 @@ class Kept(unittest.TestCase):
                 self.keep()
                 does = f"if [ -e build/db/check ]; then {with_one}; fi; echo from nothing; exit {code}"
                 done = subprocess.run([sys.executable, "-B", "-c", script, str(pathlib.Path(__file__).parent), does], cwd=self.top, env=env, capture_output=True, text=True, timeout=30)
-                self.assertEqual((done.returncode, done.stdout), wants, done.stderr)
+                self.assertEqual((done.returncode, done.stdout, "wasn't done after 1 s and was ended, so once more from nothing" in done.stderr), (*wants, "sleep" in with_one), done.stderr)
                 # Only a run from nothing that is good says that what was kept was not.
                 self.assertEqual((self.kept / "check").exists(), wants != (0, "from nothing\n"))
         self.assertEqual(subprocess.run(["pgrep", "-f", "^sleep 987654"], capture_output=True, text=True).stdout, "")
