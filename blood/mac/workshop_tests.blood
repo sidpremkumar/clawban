@@ -370,7 +370,7 @@ test "Take Over NEVER silently falls back to main or base_branch when card has n
         let wt = dir.join("wt")?
         std.sys.Fs.make_dir_all(std.path.join(wt, ".git"))?
         std.sys.write_text(std.path.join(std.path.join(wt, ".git"), "HEAD"), "ref: refs/heads/feat/wt-head\n")?
-        assert read_worktree_head_ref(wt) == "feat/wt-head"
+        assert files.checkout_at(wt).name() == "feat/wt-head"
     }
 }
 

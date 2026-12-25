@@ -104,20 +104,26 @@ pub struct Screen {
     pub mcp: data.McpState = data.McpState {}, pub pending_mcp_server: Option<str> = .None, pub pending_mcp_tool: Option<(str, str, str)> = .None
     pub last_captain_dispatch: str = "", pub active_world: Option<data.WorldId> = .None, pub pending_approval: Option<data.WorldApproval> = .None
     pub pending_worktree_root: str = "", pub last_boot_steps: Vec<data.BootStep> = [], pub dismissed_restart: u32 = 0
+    /// Another place says which World is on the stage: no page of the engine opens one.
+    pub is_held: bool = false
     pub auto_opened_url: str = "", pub now_ms: u64 = 0, priv next_multiverse_run: u64 = 0, priv asked: Option<Asked> = .None
     /// The (repository, worktree) that each `w-local-N` was given to, N from 1. An id is never given to another place.
     priv local_ids: Vec<(str, str)> = []
     /// The Capsule the runtime holds. `capsule` is the one on the card, which a focused proof keeps to itself.
+    priv seen_run: Option<(str, str, u64)> = .None
     priv held_capsule: data.CapsuleState = data.CapsuleState {}, priv capsule_seq: u64 = 0, pub outs: Vec<Out> = []
 }
+
+/// A check is worth something only when it names the exact version it ran on.
+const NO_COMMIT: str = "Check unavailable: nobody knows which version of the app runs here. Start it again from its folder."
 
 pub fn Screen.new(at: ui.Id, slot: u32, slot_b: u32 = 0, slot_c: u32 = 0) -> Screen {
     let second = if slot_b != 0 { slot_b } else { slot + 1 }
     let third = if slot_c != 0 { slot_c } else { second + 1 }
     Screen {
         at, slot, slot_b: second, slot_c: third
-        web: workshop.Web.new(workshop.TrustPolicy {}, workshop.RING_CAP_BYTES, "Alice")
-        web_b: workshop.Web.new(workshop.TrustPolicy {}, workshop.RING_CAP_BYTES, "Bob")
+        web: workshop.Web.new(workshop.TrustPolicy {}, workshop.RING_CAP_BYTES, "First person")
+        web_b: workshop.Web.new(workshop.TrustPolicy {}, workshop.RING_CAP_BYTES, "Second person")
     }
 }
 
@@ -183,14 +189,33 @@ pub fn Screen.prepare_capsule_draft(mut s: Screen) {
     } else if xm is .Some(m) && m.request is .Some(req) {
         let rp = workshop.flow_short_path(req.url)
         s.cap_route = if std.text.eq_ignore_ascii_case(req.method, "GET") { rp.clone() } else { "${req.method} $rp" }
-        s.cap_anchor = if !s.pins.is_empty() { s.pins[s.pins.len() - 1].primary_anchor.clone() } else { m.hit.selector.clone() }
+        s.cap_anchor = if s.latest_pin().is_some() { s.latest_anchor() } else { m.hit.selector.clone() }
         s.cap_assertion = .HttpStatus; s.cap_expected.set(if req.status > 0 { "${req.status}" } else { "200" })
     } else {
         s.cap_route = if !s.web.url.is_empty() { workshop.flow_short_path(s.web.url) } else { "/" }
-        s.cap_anchor = if !s.pins.is_empty() { s.pins[s.pins.len() - 1].primary_anchor.clone() } else if xm is .Some(m) { m.hit.selector.clone() } else { "" }
+        s.cap_anchor = if s.latest_pin().is_some() { s.latest_anchor() } else if xm is .Some(m) { m.hit.selector.clone() } else { "" }
         s.cap_assertion = if !s.cap_anchor.is_empty() { .ElementVisible } else { .HttpStatus }
         if s.cap_expected.value.trim().is_empty() { s.cap_expected.set(if s.cap_assertion is .HttpStatus { "200" } else { "" }) }
     }
+}
+
+/// The newest pin of the run that is on show. One from an earlier run or another version says nothing about this one.
+pub fn Screen.latest_pin(s: Screen) -> Option<data.PinnedPinInfo> {
+    let (commit, generation) = if s.current_world() is .Some(w) { (w.commit.clone(), w.generation) } else { ("", 0u64) }
+    let found: Option<data.PinnedPinInfo> = .None
+    for pin in s.pins { if pin.commit == commit && pin.generation == generation { found = .Some(pin.clone()) } }
+    found
+}
+priv fn Screen.latest_anchor(s: Screen) -> str { if s.latest_pin() is .Some(pin) { pin.primary_anchor.clone() } else { "" } }
+
+/// Another run or version is on show: what was seen in the last one goes.
+priv fn Screen.notes_run(mut s: Screen, w: data.WorldSummary) {
+    let run = (w.id.text(), w.commit.clone(), w.generation)
+    if s.seen_run is .Some(was) && was != run {
+        s.pinned_xray = .None; s.trace_pinned = false; s.web.xray = .None
+        s.cap_anchor = ""; s.cap_route = ""; s.capsule_composer_open = false
+    }
+    s.seen_run = .Some(run)
 }
 
 pub fn Screen.current_world(s: Screen) -> Option<data.WorldSummary> {
@@ -304,10 +329,10 @@ pub fn Screen.apply_page(mut s: Screen, page: data.WorkshopPage) {
     if s.current_world() is .Some(w) {
         // The World asked for showed up. One left over from an older run of the same card has another branch.
         if s.asked is .Some(q) && s.pending_approval.is_none() && (q.branch.is_empty() || w.branch.is_empty() || w.branch == q.branch) { s.asked = .None }
-        s.active_world = .Some(w.id.clone())
+        s.active_world = .Some(w.id.clone()); s.notes_run(w)
         if s.asked.is_none() && !w.branch.is_empty() { s.selected_branch = w.branch.clone() }
         if (w.state is .Live) && !w.url.is_empty() {
-            if s.asked.is_none() && !s.multiverse.active && s.auto_opened_url != w.url {
+            if s.asked.is_none() && !s.is_held && !s.multiverse.active && s.auto_opened_url != w.url {
                 s.auto_opened_url = w.url.clone(); s.url_field.set(w.url); s.missing_recipe_repo = ""
                 if !s.xray_hint_shown && (!s.card_title.is_empty() || !s.selected_branch.is_empty()) { s.show_xray_hint = true; s.xray_hint_shown = true }
                 if s.surface is .Web { s.push_open(w.url) } else { s.web.url = w.url.clone(); s.web.tier = .Owned }
@@ -360,6 +385,24 @@ pub fn Screen.reuse_live_world(mut s: Screen, w: data.WorldSummary, title: str =
         s.auto_opened_url = w.url.clone(); s.url_field.set(w.url)
         if s.surface is .Web { s.push_open(w.url) }
     }
+}
+
+/// Puts just this World on the first stage, in place of all that waits to be opened.
+pub fn Screen.mounts(mut s: Screen, w: data.WorldSummary) {
+    s.outs.retain({ out => !(out is .Open { .. } | .OpenOwned { .. } | .OpenB { .. } | .CloseStage) })
+    s.set_layout(.Single); s.set_surface(.Web); s.xray_hint_shown = true
+    s.reuse_live_world(w)
+}
+
+/// Nothing lies open that Esc would close first.
+pub fn Screen.at_rest(s: Screen) -> bool {
+    s.drag_flow.is_none() && s.bar_menu is .None && s.transient is .None && s.pending_approval.is_none() && !s.strip_expanded && !s.capsule_composer_open && s.inspector is .None
+}
+
+/// Takes back what was just opened: it isn't what was asked for.
+pub fn Screen.unopens(mut s: Screen) {
+    s.outs.retain({ out => !(out is .Open { .. } | .OpenOwned { .. } | .OpenB { .. } | .OpenMultiverseSlot { .. } | .StartMultiverse { .. }) })
+    if s.multiverse.active { let _ = s.multiverse.close(); s.set_layout(.Single) }
 }
 
 pub fn Screen.switch_to_world(mut s: Screen, id: data.WorldId) {
@@ -430,16 +473,19 @@ pub fn Screen.prompt_approval(mut s: Screen, id: data.WorldId, repo: str, cwd: s
 pub fn Screen.draft_url(s: Screen) -> str { let typed = s.url_field.value.trim(); if !typed.is_empty() { typed.clone() } else { s.web.url.clone() } }
 pub fn Screen.restore_draft(mut s: Screen, draft: str) { if !draft.trim().is_empty() { s.url_field.set(draft.trim()) } }
 
+/// The same page as somebody else, when the address says who is signed in.
+pub fn as_persona(url: str, who: str) -> Option<str> {
+    let name = std.text.lower(who.trim())
+    let at = (try url.find("user=")).ok()?
+    if name.is_empty() { return .None }
+    let rest = url[at + 5..]
+    let end = (try rest.find("&")).ok() ?? rest.len()
+    .Some("${url[..at]}user=$name${rest[end..]}")
+}
+
+/// Only people that were learned from the repository: nobody else is known to exist there.
 priv fn paired_persona_b_url(primary_url: str, personas: [str]) -> str {
-    if personas.len >= 2 {
-        let (p0, p1) = (personas[0].clone(), personas[1].clone())
-        let needle = "user=$p0"
-        if primary_url.contains(needle) {
-            if (try primary_url.find(needle)).ok() is .Some(i) { return "${primary_url[..i]}user=$p1${primary_url[i + needle.len()..]}" }
-        }
-        return primary_url.clone()
-    }
-    if primary_url.contains("user=alice") { if (try primary_url.find("user=alice")).ok() is .Some(i) { return "${primary_url[..i]}user=bob${primary_url[i + 10..]}" } }
+    if personas.len >= 2 && primary_url.contains("user=${personas[0]}") { return as_persona(primary_url, personas[1]) ?? primary_url.clone() }
     primary_url.clone()
 }
 
@@ -462,7 +508,7 @@ priv fn Screen.submit_url(mut s: Screen, mut cmds: ui.Cmds<In>) {
 }
 
 priv fn Screen.submit_url_b(mut s: Screen) {
-    let .Some(clean) = workshop.normalize_url(s.url_field_b.value) else { s.url_error = "Enter a full http:// or https:// URL for Persona B."; return }
+    let .Some(clean) = workshop.normalize_url(s.url_field_b.value) else { s.url_error = "Enter a full http:// or https:// URL for the second person."; return }
     s.url_error = ""; s.url_field_b.set(clean); s.web_b.tier = workshop.classify_url(clean, s.web_b.policy); s.outs.push(.OpenB { url: clean })
 }
 
@@ -644,10 +690,8 @@ pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
         .StopWorld { id } => { s.bar_menu = .None; s.outs.push(.StopWorld { id }) }
         .RebootWorld => if s.current_world() is .Some(w) {
             s.auto_opened_url = ""
-            if s.last_boot_steps.is_empty() { s.outs.push(.TakeOverWorld { id: w.id, repo: w.repo, worktree: w.worktree, branch: w.branch }); return }
-            let steps = s.last_boot_steps.clone()
-            let root = if s.pending_worktree_root.is_empty() { w.worktree.clone() } else { s.pending_worktree_root.clone() }
-            s.outs.push(.BootWorld { id: w.id, repo: w.repo, worktree: w.worktree, worktree_root: root, steps, approved: s.approved_repos.contains(w.repo), branch: w.branch.clone() })
+            // The folder may have another branch by now, and the steps of the last boot may be another repository's.
+            s.outs.push(.TakeOverWorld { id: w.id, repo: w.repo, worktree: w.worktree, branch: w.branch })
         }
         .DismissCrashBanner => match s.health { .Running { restarts, .. } | .Crashed { restarts, .. } | .Restarting { restarts, .. } => s.dismissed_restart = restarts, .Starting => () }
         .RebuildGraph => s.outs.push(.RebuildGraph)
@@ -656,7 +700,7 @@ pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
             let repo = if !s.selected_repo.is_empty() { s.selected_repo.clone() } else if s.current_world() is .Some(w) { w.repo.clone() } else { "" }
             if !repo.is_empty() { s.outs.push(.StartLearn { repo }) }
         }
-        .ProbeLearn => { let wid = s.active_world.clone() ?? (if s.current_world() is .Some(w) { w.id.clone() } else { data.WorldId.new("w-local-1") }); s.outs.push(.ProbeLearn { world_id: wid }) }
+        .ProbeLearn => if s.current_world() is .Some(w) { s.outs.push(.ProbeLearn { world_id: w.id }) } else { s.url_error = "Check unavailable: no app runs here. Start one first." }
         .MergeLearn => s.outs.push(.MergeLearn { expected_head: s.learn.main_head, expected_source: s.learn.learn_head })
         .QuerySnapshot { snapshot } => s.outs.push(.QuerySnapshot { snapshot })
         .CheckLearnStaleness => s.outs.push(.CheckLearnStaleness)
@@ -683,9 +727,10 @@ pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
         .FreezeCapsule => {
             let cur = s.current_world()
             let repo = if cur is .Some(w) && !w.repo.is_empty() { w.repo.clone() } else { s.selected_repo.clone() }
-            let commit = if cur is .Some(w) && !w.branch.is_empty() { w.branch.clone() } else if !s.selected_branch.is_empty() { s.selected_branch.clone() } else { "" }
+            let commit = if cur is .Some(w) { w.commit.clone() } else { "" }
+            if commit.is_empty() { s.url_error = NO_COMMIT; return }
             let persona = if !s.cap_persona.is_empty() { s.cap_persona.clone() } else if !s.web.chaos.role.is_empty() { s.web.chaos.role.clone() } else { let lp = s.learned_personas(); if !lp.is_empty() { lp[0].clone() } else { "" } }
-            let raw_anchor = if !s.cap_anchor.is_empty() { s.cap_anchor.clone() } else if !s.pins.is_empty() { s.pins[s.pins.len() - 1].primary_anchor.clone() } else if s.active_xray() is .Some(m) { m.hit.selector.clone() } else { "" }
+            let raw_anchor = if !s.cap_anchor.is_empty() { s.cap_anchor.clone() } else if s.latest_pin().is_some() { s.latest_anchor() } else if s.active_xray() is .Some(m) { m.hit.selector.clone() } else { "" }
             let route = if !s.cap_route.is_empty() { s.cap_route.clone() } else if !s.web.url.is_empty() { workshop.flow_short_path(s.web.url) } else { "/" }
             let wire_anchor = s.cap_assertion.wire_anchor(if !raw_anchor.is_empty() { raw_anchor } else { route.clone() })
             let expected = s.cap_expected.value.trim().clone()
@@ -700,11 +745,15 @@ pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
             if s.focused_capsule_id != s.held_capsule.id { s.unfocus_proof() }
             let cur = s.current_world()
             let repo = if !s.capsule.repo.is_empty() { s.capsule.repo.clone() } else if !s.selected_repo.is_empty() { s.selected_repo.clone() } else if cur is .Some(w) { w.repo.clone() } else { "" }
-            let b_ref = if !base_ref.is_empty() { base_ref.clone() } else if !s.capsule.commit.is_empty() { s.capsule.commit.clone() } else { "main" }
-            let h_ref = if !head_ref.is_empty() { head_ref.clone() } else if cur is .Some(w) && !w.branch.is_empty() { w.branch.clone() } else if !s.selected_branch.is_empty() { s.selected_branch.clone() } else { "HEAD" }
+            let b_ref = if !base_ref.is_empty() { base_ref.clone() } else { s.capsule.commit.clone() }
+            let h_ref = if !head_ref.is_empty() { head_ref.clone() } else if cur is .Some(w) && (w.state is .Live) { w.commit.clone() } else { "" }
+            if b_ref.is_empty() { s.url_error = "Check unavailable: nobody knows which version this check was saved on. Save it again."; return }
+            if h_ref.is_empty() { s.url_error = NO_COMMIT; return }
+            if b_ref == h_ref { s.url_error = "Check unavailable: it was saved on the version that runs now. Start the version with the fix, then run it."; return }
+            s.url_error = ""
             s.outs.push(.RunCapsule { repo, base_ref: b_ref, head_ref: h_ref, tamper_check })
         }
-        .DispatchPinToCaptain => if !s.pins.is_empty() { s.outs.push(.DispatchFencedPin { pin: s.pins[s.pins.len() - 1].clone() }) }
+        .DispatchPinToCaptain => if s.latest_pin() is .Some(pin) { s.outs.push(.DispatchFencedPin { pin }) } else { s.url_error = "Check unavailable: what you picked is from an earlier run of the app. Pick it again." }
         .DiscoverMcp { home } => s.outs.push(.DiscoverMcp { home })
         .OpenMcpApproval { name } => { s.pending_mcp_server = .Some(name); s.transient = .Approval }
         .DismissMcpApproval => { s.pending_mcp_server = .None; if s.transient is .Approval { s.transient = .None } }
@@ -732,8 +781,8 @@ pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
                 }
                 if live.len() >= 2 { s.url_error = ""; s.open_multiverse(live) }
                 else {
-                    let have = if live.is_empty() { "None is live" } else { "Only '${live[0].1}' is live" }
-                    s.url_error = "Compare needs at least 2 distinct live branch worlds in ${short_repo_name(repo)}. $have: start or take over another branch first."
+                    let have = if live.is_empty() { "None runs" } else { "Only '${live[0].1}' runs" }
+                    s.url_error = "Compare needs two running versions of ${short_repo_name(repo)}. $have: start another branch first."
                 }
             }
         }
@@ -775,11 +824,11 @@ pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
         .ToggleHttpMode => { s.bar_menu = .None; s.set_surface(if s.surface is .Http { .Web } else { .Http }) }
         .HttpSend { duplicate } => {
             let owned = s.http.tier == "Owned" || (s.web.tier is .Owned)
-            if duplicate > 0 && !owned { s.http.refusal = "Blocked on ${s.web.tier.label()} tier (D5): Duplicate webhook delivery is gated to Owned worlds only."; return }
+            if duplicate > 0 && !owned { s.http.refusal = "Sending it twice works only in an app that Clawban started."; return }
             s.http.refusal = ""
-            let wid = s.active_world.clone() ?? (if s.current_world() is .Some(w) { w.id.clone() } else { data.WorldId.new("w-http-1") })
-            let body = if !s.http.body.is_empty() { s.http.body.clone() } else { "{\"event_id\":\"evt_wh_1042\",\"amount_cents\":4900}" }
-            s.outs.push(.SendHttpSurface { world_id: wid, method: s.http.method.clone(), path: s.http.path.clone(), body, duplicate })
+            let .Some(w) = s.current_world() else { s.url_error = "Check unavailable: no app runs here. Start one first."; return }
+            let body = s.http.body.clone()
+            s.outs.push(.SendHttpSurface { world_id: w.id, method: s.http.method.clone(), path: s.http.path.clone(), body, duplicate })
         }
         .InspectJsonPath { path } => {
             s.http.selected_path = path.clone()
@@ -793,7 +842,8 @@ pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
             s.http.pinned_path = clean.clone()
             let cur = s.current_world()
             let repo = if cur is .Some(w) && !w.repo.is_empty() { w.repo.clone() } else { s.selected_repo.clone() }
-            let commit = if cur is .Some(w) && !w.branch.is_empty() { w.branch.clone() } else { s.selected_branch.clone() }
+            let commit = if cur is .Some(w) { w.commit.clone() } else { "" }
+            if commit.is_empty() { s.url_error = NO_COMMIT; return }
             let aname = if s.http.path.starts_with("/webhooks") { "webhook_idempotent_single_insert" } else { "json_field_check" }
             let exp = if s.http.path.starts_with("/webhooks") { "1" } else { s.http.fields.find({ f => f.path == path }).map({ move f => f.value }) ?? "" }
             s.unfocus_proof()
@@ -813,7 +863,7 @@ priv fn Screen.open_multiverse(mut s: Screen, worlds: Vec<(str, str, str, str)>)
         if distinct.len() >= workshop.MAX_MULTIVERSE_WORLDS { break }
     }
     if distinct.len() < 2 {
-        s.url_error = "Compare needs at least 2 distinct live branch worlds. Start or take over a second branch first."
+        s.url_error = "Compare needs two running versions. Start another branch first."
         return
     }
     s.url_error = ""

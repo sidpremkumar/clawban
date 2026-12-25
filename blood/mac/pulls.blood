@@ -477,6 +477,7 @@ fn draw_pulls(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
                     // Beside the queue there is always the one that is picked.
                     if !is_queue || !w.pulls.has_list() { kit.icon_button(mut v, "close", "Close the pull request", "xmark", kit.ButtonLook {}, t, .Pulls { what: .Close }) }
                 }
+                draw_pull_try(w, t, mut v)
                 v.scope("own", { move what: screens.review.PageIn => Msg.Pulls { what: .Page { what: move what } } }) { mut v => screens.review.draw_pull(mut v, "all", page, t) }
             }
         }

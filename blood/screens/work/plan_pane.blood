@@ -144,14 +144,11 @@ priv fn entry(mut v: ui.View<In>, key: str, tag: str, text: str, under: str, t: 
     }
 }
 
-/// The place where the running work is tried. It says what is missing instead of offering a button that does nothing.
+/// The place where the running work is tried, and where the user says that it is right. A mission has no app of its own: each of its tasks does.
 priv fn draw_try(mut v: ui.View<In>, s: Work, t: kit.Theme) {
-    v.row("try", ui.Box { align: .Center, gap: 12.0, pad: ui.Insets.all(INSIDE), style: v.style(well(t)) }) { mut v =>
-        kit.symbol(mut v, "icon", "play.rectangle", t.icon(.Title), t.color(.TextDim))
-        v.col("words", ui.Box { gap: 2.0 }) { mut v =>
-            v.text("title", "Try it", t.strong(mut v, .Body, .Text))
-            v.text("why", "Nothing runs here yet. Workshop opens the running app in this place once it is connected.", t.words(mut v, .Meta, .TextDim))
-        }
+    v.col("try", ui.Box { gap: 8.0 }) { mut v =>
+        let it = if s.open is .Some(.Card(_)) { s.trial.clone() } else { Trial { state: .Unavailable { why: "A mission has no app of its own. Open one of its tasks to try it." } } }
+        draw_trial(mut v, "trial", it, t, { act => In.Try { act } })
         if s.open_card() is .Some(row) && s.asks_of(.Card(row.id)) is .Some(item) && item.what is .Card { row: asked, .. } && (asked.needs is .Some(.Look) | .Some(.Review)) {
             kit.button(mut v, "accept", "Looks right", kit.ButtonLook { icon: "checkmark", disabled: s.apart != "" || s.sent.is_busy("do-${row.id.text()}"), tip: "Nothing more for its agent to do" }, t, .Do { act: .Accept })
         }
