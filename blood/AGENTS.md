@@ -117,7 +117,7 @@ blood build ios.host --emit staticlib --target ios-sim-arm64 -o build/libphone.a
 | `keys` | `base`, `data`, `files`, `outside` | no | Keys and tokens in `secrets.json`, and taking them out of whatever is logged |
 | `github` | `base`, `data`, `json`, `outside` | no | `outside.GitHub` for real, through the `gh` command, and `outside.Grafana` over its API |
 | `work` | `base`, `data`, `json`, `outside` | yes | `outside.Programs`, `outside.Others` and `outside.Repos` for real: programs on this Mac, the files of other programs, and git, Clove and worktrees |
-| `store` | `base`, `data`, `files`, `json`, `outside` | no | The data folder: which one, who has it, `workspace.json` and the settings, read with every doubt refused |
+| `store` | `base`, `data`, `files`, `json`, `outside`, `redact` | no | The data folder: which one, who has it, `workspace.json` and the settings, read with every doubt refused |
 | `engine.rounds` | `base`, `data`, `engine`, `json`, `store` | yes | Test only: an app that kills its engine again and again, for `scripts/engine/check.sh`, and one that says single things to it, for the check of `engine.trial` |
 | `engine.trial` | `base`, `data`, `engine`, `engine.main`, `files`, `json`, `keys`, `linear`, `missions`, `monitor`, `outside`, `rex`, `rules`, `store` | yes | Test only: `clawban-engine`'s own order with nothing outside, for `scripts/engine/trial/check.py`. Never in the bundle |
 | `takeover` | `files`, `store` | yes | This app in the older one's place: `asked` does what the older app's updater wants of it, `began`, `came_up`, `quit_early` and `is_well` are for `mac`, and `may_go_back` for the engine. The older app stays beside it until the new one has been well for ten minutes, and goes back if it never comes up |
