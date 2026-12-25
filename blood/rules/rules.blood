@@ -94,14 +94,3 @@ priv fn put<T: std.Clone>(mut place: Option<json.Kept<T>>, value: Option<T>) {
     let extras: Vec<json.Extra> = if place is .Some(old) { old.extras.clone() } else { [] }
     place = .Some(json.Kept<T> { value: new.clone(), extras })
 }
-
-/// The list with `new` before the one at `at`, or last.
-priv fn with_at<T: std.Clone>(list: Vec<T>, at: u64, new: T) -> Vec<T> {
-    let out: Vec<T> = []
-    for i in 0..list.len() {
-        if i == at { out.push(new.clone()) }
-        out.push(list[i].clone())
-    }
-    if at >= list.len() { out.push(new.clone()) }
-    out
-}

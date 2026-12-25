@@ -32,8 +32,8 @@ priv fn search_page(boards: data.Workspace, text: str, seen: data.Seen) -> data.
                 if is_named(card, query) { best = NAMED } else if by_words {
                     // All cards of a board share its name, so it counts for less than a good title.
                     if named_so is .Some(points) && card.agent.is_some() { best = points * 6 / 10 }
-                    best = max(best, score(wanted, base.bare(card.title)) ?? 0)
-                    if data.issue_of(card) is .Some(link) { best = max(best, score(wanted, base.bare(link.value.identifier)) ?? 0) }
+                    best = std.num.max(best, score(wanted, base.bare(card.title)) ?? 0)
+                    if data.issue_of(card) is .Some(link) { best = std.num.max(best, score(wanted, base.bare(link.value.identifier)) ?? 0) }
                 }
                 if best == 0 { continue }
             }
@@ -76,8 +76,6 @@ priv fn found_threads(boards: data.Workspace, threads: Vec<data.Thread>, text: s
     found.truncate(MOST_THREADS)
     [one.2.clone() for one in found]
 }
-
-priv fn max(a: i64, b: i64) -> i64 { if a > b { a } else { b } }
 
 /// It looks like a link, so it isn't compared with titles.
 priv fn is_address(query: str) -> bool {

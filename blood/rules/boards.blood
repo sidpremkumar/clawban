@@ -304,7 +304,8 @@ priv fn move_column(mut board: data.Board, column: base.Id<base.of.Column>, befo
     if before is .Some(other) { to = column_at(board, other) ?? 0 } else {
         for i in 0..board.columns.len() { if !board.columns[i].value.hidden { to = i + 1 } }
     }
-    board.columns = with_at(board.columns, to, moved)
+    // `to` is a place in the list or the one behind it.
+    board.columns.insert(to, moved) ?? {}
 }
 
 /// The columns as Board Settings leaves them; those without an id are new. Cards of a removed one go to the first.

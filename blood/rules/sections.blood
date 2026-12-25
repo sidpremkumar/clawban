@@ -2,8 +2,7 @@
 namespace rules
 
 priv fn section_at(boards: data.Workspace, id: base.Id<base.of.Section>) -> u64 fails { data.Refused } {
-    for i in 0..boards.sections.len() { if boards.sections[i].value.id == id { return i } }
-    fail gone("section")
+    boards.sections.find_index({ s => s.value.id == id }) ?? fail gone("section")
 }
 
 /// Where a board stands in the sidebar: its section, else under Boards or under Linear. A section that is gone is none.
@@ -33,8 +32,7 @@ priv fn move_section(mut boards: data.Workspace, id: base.Id<base.of.Section>, b
     if before == .Some(id) { return }
     boards.sections.sort_by { a, b => a.value.sort_order.value.cmp(b.value.sort_order.value) }
     let moved: json.Kept<data.Section> = boards.sections.remove(section_at(boards, id)?) ?? { return }
-    let to: u64 = boards.sections.len()
-    for i in 0..boards.sections.len() { if before == .Some(boards.sections[i].value.id) { to = i } }
-    boards.sections = with_at(boards.sections, to, moved)
+    let to: u64 = boards.sections.find_index({ s => before == .Some(s.value.id) }) ?? boards.sections.len()
+    boards.sections.insert(to, moved) ?? {}
     for i in 0..boards.sections.len() { boards.sections[i].value.sort_order = json.Order { value: i.to_f64() } }
 }

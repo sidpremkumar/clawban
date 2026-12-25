@@ -114,8 +114,7 @@ priv fn replaces(new: data.HandoffDigest, last: Option<json.Kept<data.HandoffDig
 }
 
 priv fn canvas_at(board: data.Board, id: base.TextId<base.of.Canvas>) -> u64 fails { data.Refused } {
-    for i in 0..board.canvases.len() { if board.canvases[i].value.id == id { return i } }
-    fail gone("canvas")
+    board.canvases.find_index({ c => c.value.id == id }) ?? fail gone("canvas")
 }
 
 /// A new canvas, or the next version of the one with that id. A next version keeps what isn't given: a blank title, no
@@ -130,7 +129,7 @@ priv fn publish(mut boards: data.Workspace, b: u64, asked: data.CanvasDraft, by:
     } else if asked.id is .Some(id) {
         // Pages are kept by id alone, and macOS takes "a" and "A" for one file, and so "é" and "É". Older ids may have such
         // letters and stay as they are; a new one may not, as only plain letters are compared here.
-        if !base.names_a_canvas(id.text) || !is_plain(id.text) { fail no("A new canvas's id is letters from a to z, digits and dashes only.") }
+        if !base.names_a_canvas(id.text) || !std.text.is_ascii(id.text) { fail no("A new canvas's id is letters from a to z, digits and dashes only.") }
         for board in boards.boards {
             if board.value.canvases.any({ old => old.value.id.text.eq_ignore_ascii_case(id.text) }) {
                 fail no_for("Another canvas already has that id. Leave the id out to make a new one.", id.text)
@@ -148,11 +147,6 @@ priv fn publish(mut boards: data.Workspace, b: u64, asked: data.CanvasDraft, by:
     let id: base.TextId<base.of.Canvas> = new.value.id.clone()
     if there is .Some(i) { boards.boards[b].value.canvases[i] = new } else { boards.boards[b].value.canvases.push(new) }
     id
-}
-
-priv fn is_plain(text: str) -> bool {
-    for i in 0..text.len() { if text.byte(i) >= 128 { return false } }
-    true
 }
 
 /// The canvas a mission shows as its plan. It has to be on the mission's board.

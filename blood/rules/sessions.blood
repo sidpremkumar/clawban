@@ -42,7 +42,7 @@ priv fn alike(boards: data.Workspace, text: str, names: Vec<str>) -> Vec<Alike> 
         if out.any({ other => other.card == one.card }) { continue }
         let title: str = base.bare(boards.cards[one.card].value.title)
         // The title is in the prompt, or the prompt in the title.
-        let points: i64 = max(score(wanted, title) ?? 0, if title.split_whitespace().len() < FEWEST_WORDS { 0 } else { score(title, wanted) ?? 0 })
+        let points: i64 = std.num.max(score(wanted, title) ?? 0, if title.split_whitespace().len() < FEWEST_WORDS { 0 } else { score(title, wanted) ?? 0 })
         if points >= CLOSE { close.push(Alike { points, ..one }) }
     }
     close = in_turn(boards, close)
