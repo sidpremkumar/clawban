@@ -50,7 +50,7 @@ fn edit(mut m: data.Mission, edits: Vec<data.MissionEdit>, now: base.Moment) fai
             .Title(text) => if filled(.Some(text.clone())) is .Some(title) { m.title = title }
             .Goal(text) => if filled(.Some(text.clone())) is .Some(goal) { m.goal = goal }
             .Notes(text) => { m.notes = filled(.Some(first(trimmed(text), 4000))) }
-            .AgentDefaults(all) => { m.agent_defaults = defaults(all) }
+            .AgentDefaults(all) => { let texts = defaults(all); m.set_defaults(texts, now) }
             .BaseBranch(text) => {
                 let name: str = trimmed(text)
                 if !name.is_empty() && !base.is_branch_name(name) { fail no("That isn't a valid branch name for base_branch.", name) }
@@ -237,7 +237,7 @@ fn submit(mut m: data.Mission, plan: str, stages: Vec<data.StageDraft>, edits: V
     let has_criteria: bool = false
     for change in edits {
         match change {
-            .AgentDefaults(all) => { m.agent_defaults = defaults(all) }
+            .AgentDefaults(all) => { let texts = defaults(all); m.set_defaults(texts, seen.at) }
             .Scoping(all) => { m.scoping = checked_scoping(all)? }
             .Acceptance(all) => { m.acceptance = checked_criteria(all, .Some(stages.len()))?; has_criteria = true }
             _ => fail no("A plan brings agent defaults, scoping and acceptance criteria. Change the rest with `clawban_update_mission`.", "")

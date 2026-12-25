@@ -1,0 +1,140 @@
+/// What waits on the user: that each thing is counted once, on one board or on none, and the same wherever the number is shown.
+namespace rules
+
+priv fn waiting_now(w: data.Workspace, paused: [data.BridgeRow], pulls: [data.SeenPull]) -> data.NeedsYouPage {
+    provide { Rules } { data.BoardRules.needs_you(w, now().seen, paused, pulls) }
+}
+priv fn teammates(number: u64) -> data.Pull {
+    data.Pull { checks: .Passing, number, review: .ReviewRequired, state: .Open, title: "Pull $number", url: "https://github.com/acme/pond/pull/$number", by: .Some("sam"), created_at: .Some(NOW) }
+}
+priv fn in_list(board: Option<u64>, pull: data.Pull) -> data.SeenPull { data.SeenPull { board: board.map({ move b => n<base.of.Board>(b) }), pull: pull.clone() } }
+/// What each is about, with its verb and board.
+priv fn shown_as(page: data.NeedsYouPage) -> str {
+    assert page.is_sound()
+    let lines: Vec<str> = []
+    for item in page.items { lines.push("${std.json.encode(item.verb).replace("\"", "")} ${if item.board_id.is_some() { item.board_name.clone() } else { "-" }}") }
+    std.text.join(lines, ", ")
+}
+priv fn planned(phase: data.Phase, revision: u32) -> json.Kept<data.Mission> {
+    let m: json.Kept<data.Mission> = a_mission(phase, [])
+    m.value.plan_revision = .Some(revision)
+    m
+}
+priv fn for_review(mut w: data.Workspace, b: u64) {
+    w.boards[b].value.review = .Some(json.keep(data.ReviewConfig { queries: ["is:pr is:open review-requested:@me"] }))
+}
+
+test "a plan that waits for approval is one, without a card, on every page, and none once it is approved" {
+    let w: data.Workspace = world()
+    let garden: str = n<base.of.Board>(GARDEN).text()
+    w.missions.insert(garden.clone(), [planned(.Approve, 2)])
+    let page: data.NeedsYouPage = waiting_now(w, [], [])
+    assert shown_as(page) == "Approve Garden" && page.total == 1 && page.on(n<base.of.Board>(GARDEN)) == 1 && page.items[0].id.generation == "2"
+    assert bridge(w) == "approve Grow!"
+    let .Some(.Boards(boards)) = page_for(w, .Boards, now().seen) else { assert false; return }
+    assert [row.needs_user for row in boards.boards] == [1u32, 0, 0, 0, 0]
+    // Another plan is another thing to approve.
+    w.missions.insert(garden.clone(), [planned(.Approve, 3)])
+    assert waiting_now(w, [], []).items[0].id != page.items[0].id
+    w.missions.insert(garden.clone(), [planned(.Build, 3)])
+    assert waiting_now(w, [], []) == data.NeedsYouPage {} && bridge(w) == ""
+}
+
+test "a mission asks for one thing at a time: its questions, then its plan, then a change of it" {
+    let w: data.Workspace = world()
+    let garden: str = n<base.of.Board>(GARDEN).text()
+    w.missions.insert(garden.clone(), [a_mission(.Approve, ["How long?", "Which?"])])
+    assert shown_as(waiting_now(w, [], [])) == "Decide Garden"
+    let m: json.Kept<data.Mission> = planned(.Build, 3)
+    m.value.amendments = [json.keep(data.Amendment { proposed_at: NOW, reason: "r", seq: 4, status: .Pending, summary: "s" })]
+    w.missions.insert(garden.clone(), [m])
+    let page: data.NeedsYouPage = waiting_now(w, [], [])
+    assert shown_as(page) == "Approve Garden" && page.items[0].id.subject.starts_with("amendment:") && page.items[0].id.generation == "4"
+}
+
+test "a teammate's pull request of no board counts once, and with no board" {
+    let page: data.NeedsYouPage = waiting_now(world(), [], [in_list(.None, teammates(1)), in_list(.None, teammates(1))])
+    assert shown_as(page) == "Review -" && page.unlinked_reviews == 1 && page.total == 1 && page.by_board.is_empty()
+    assert page.rows()[0].board_name == "Reviews" && page.rows()[0].what is .Review { .. }
+}
+
+test "one that two review boards and the list of all have counts on the first of the boards alone" {
+    let w: data.Workspace = world()
+    for_review(mut w, 1)
+    for_review(mut w, 3)
+    let page: data.NeedsYouPage = waiting_now(w, [], [in_list(.None, teammates(1)), in_list(.Some(OPS), teammates(1)), in_list(.Some(HOUSE), teammates(1)), in_list(.Some(OPS), teammates(2))])
+    assert shown_as(page) == "Review House, Review Ops" && page.total == 2 && page.unlinked_reviews == 0
+    w.boards[1].value.completed_at = .Some(NOW)
+    assert shown_as(waiting_now(w, [], [in_list(.Some(HOUSE), teammates(1)), in_list(.Some(OPS), teammates(1))])) == "Review Ops"
+}
+
+test "one that is on a card is that card's board's, and none beside a card that waits itself" {
+    let w: data.Workspace = world()
+    for_review(mut w, 1)
+    waiting_card(mut w, 1, GARDEN, "Runs", .Running, 0)
+    let _ = with_pull(mut w, 0, 1)
+    let pulls: Vec<data.SeenPull> = [in_list(.Some(HOUSE), teammates(1)), in_list(.None, teammates(1))]
+    assert shown_as(waiting_now(w, [], pulls)) == "Review Garden"
+    w.cards[0].value.agent = .Some(json.keep(an_agent("t-1", .Failed)))
+    let _ = with_pull(mut w, 0, 1)
+    assert shown_as(waiting_now(w, [], pulls)) == "Fix Garden"
+}
+priv fn with_pull(mut w: data.Workspace, card: u64, number: u64) -> bool {
+    if w.cards[card].value.agent is .Some(agent) {
+        let had: json.Kept<data.Agent> = agent.clone()
+        had.value.pull_requests = [json.keep(data.PullRequest { number, url: "https://github.com/Acme/pond/pull/$number" })]
+        w.cards[card].value.agent = .Some(had)
+        return true
+    }
+    false
+}
+
+test "the user's own, drafts, and those reviewed, decided on or hidden ask nothing" {
+    let mine: data.Pull = data.Pull { mine: true, ..teammates(1) }
+    let others: Vec<data.Pull> = [
+        mine, data.Pull { draft: true, ..teammates(2) }, data.Pull { reviewed: true, ..teammates(3) }, data.Pull { review: .Approved, ..teammates(4) }
+        data.Pull { review: .ChangesRequested, ..teammates(5) }, data.Pull { state: .Merged, ..teammates(6) }
+    ]
+    let pulls: Vec<data.SeenPull> = [in_list(.None, one) for one in others]
+    assert waiting_now(world(), [], pulls).total == 0
+    let w: data.Workspace = world()
+    for_review(mut w, 1)
+    if w.boards[1].value.review is .Some(review) {
+        let hiding: json.Kept<data.ReviewConfig> = review.clone()
+        hiding.value.hidden_repos = ["ACME/pond"]
+        w.boards[1].value.review = .Some(hiding)
+    }
+    assert waiting_now(w, [], [in_list(.None, teammates(1)), in_list(.Some(HOUSE), teammates(1))]).total == 0
+}
+
+test "what is asked keeps its id while it waits, and another run or question has another" {
+    let w: data.Workspace = world()
+    waiting_card(mut w, 1, GARDEN, "Asks", .Waiting, 50)
+    let first: data.ActionId = waiting_now(w, [], []).items[0].id.clone()
+    let look: fn(mut data.Agent) = { mut agent => agent.updated_at = .Some(NOW.plus(base.Span.minutes(9))) }
+    change_agent(mut w, look)
+    assert waiting_now(w, [], []).items[0].id == first
+    change_agent(mut w, { mut agent => agent.waiting_request = .Some("And which now?") })
+    assert waiting_now(w, [], []).items[0].id != first && waiting_now(w, [], []).items[0].id.subject == first.subject
+}
+priv fn change_agent(mut w: data.Workspace, by: fn(mut data.Agent)) {
+    let .Some(agent) = w.cards[0].value.agent.clone() else { return }
+    by(mut agent.value)
+    w.cards[0].value.agent = .Some(agent)
+}
+
+test "with all of it at once the boards and the unlinked reviews add up, now and later" {
+    let w: data.Workspace = world()
+    for_review(mut w, 1)
+    waiting_card(mut w, 1, GARDEN, "Asks", .Waiting, 50)
+    waiting_card(mut w, 2, GARDEN, "Done", .Completed, 0)
+    w.boards[0].value.captain = a_seat("captain")
+    w.boards[2].value.inbox = [json.keep(an_item("ib-1", .Decision)), json.keep(an_item("ib-2", .Fyi))]
+    w.missions.insert(n<base.of.Board>(OPS).text(), [planned(.Approve, 1)])
+    let paused: data.BridgeRow = data.BridgeRow { blocking: true, board: n<base.of.Board>(HOUSE), board_name: "House", what: .Continue { mission: n<base.of.Mission>(7), title: "Roof", wave: 2, stages: ["S1"] } }
+    let page: data.NeedsYouPage = waiting_now(w, [paused], [in_list(.Some(HOUSE), teammates(1)), in_list(.None, teammates(2))])
+    assert shown_as(page) == "Unblock Garden, Approve Ops, Unblock House, Decide Eng, TryIt Garden, Review House, Review -"
+    assert page.total == 6 && page.items.len() == 7
+    let later: data.NeedsYouPage = page.at(NOW.plus(base.Span.days(4)))
+    assert later.total == 7 && later.on(n<base.of.Board>(GARDEN)) == 2 && later.is_sound()
+}

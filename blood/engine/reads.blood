@@ -171,6 +171,7 @@ fn Owner.list(mut o: Owner, what: data.Read, wants: Needed, move page: data.Pull
         }
     }
     o.lists.push(Listed { what: what.clone(), wants: wants.clone(), at, page })
+    o.revision += 1
 }
 
 /// Puts what a loop saw of a pull request into the lists that have it. Which of them read differently now?
@@ -181,6 +182,7 @@ fn Owner.relist(mut o: Owner, pull: data.Pull) -> Vec<data.Topic> {
         for repo in mut list.page.repos { is_new = renewed(mut repo.pulls, key, pull) || is_new }
         is_new = renewed(mut list.page.rest, key, pull) || is_new
         if is_new { out.push(if list.what is .Pulls(board) { .Pulls(board) } else { .AllPulls }) }
+        if is_new { o.revision += 1 }
     }
     out
 }

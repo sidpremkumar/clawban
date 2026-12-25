@@ -336,6 +336,8 @@ pub enum WorkshopOrder {
     StartMultiverse { run_id: str, snapshot: str, worlds: Vec<str> }
     RecordMultiverseObs { run_id: str, world: str, route: str, method: str, status: u16, order_count: u64, timing_ms: f64, missing_anchor: str = "" }
     StopMultiverse { run_id: str, world_ids: Vec<WorldId> }
+    /// In an enum of its own, as this one has no more room: see `Noticed`.
+    Memory(MemoryOrder)
     Http(WorkshopHttpCall)
     RunCapsuleOp { op_id: str, board_id: base.Id<base.of.Board>, repo: str, capsule_id: str, base_ref: str, head_ref: str, check_digest: str = "", @std.Json(omit_empty: true) mission_id: Option<base.Id<base.of.Mission>> = .None, stage: str = "", ac_id: str = "" }
 }
@@ -401,7 +403,7 @@ pub enum WorkshopReply {
 pub fn Call.may_come_from_workshop(call: Call) -> bool {
     match call {
         .Hello { .. } | .News { .. } | .Read(.Workshop) => true
-        .Workshop(.Heartbeat { .. } | .PollOrders | .Status) => true
+        .Workshop(.Heartbeat { .. } | .PollOrders | .Status) | .Memory(.Answer { .. }) => true
         _ => false
     }
 }

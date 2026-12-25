@@ -1,4 +1,4 @@
-/// The app's item in macOS's menu bar: how many cards wait on the user, and a menu with the agents and the way back to the window.
+/// The app's item in macOS's menu bar: how much waits on the user, and a menu with the agents and the way back to the window.
 namespace mac
 
 @derive(Eq) pub enum TrayIn {
@@ -25,7 +25,7 @@ priv fn state_of(c: data.CardRow, group: data.AgentGroup) -> str {
 }
 
 /// The agents stand under what they are up to, the most urgent first, as in the sidebar.
-fn tray_of(page: data.BoardsPage, now: base.Moment) -> shell.Tray<Msg> {
+fn tray_of(page: data.BoardsPage, needs: data.NeedsYouPage, now: base.Moment) -> shell.Tray<Msg> {
     let m = shell.Menu.new<Msg>()
     for group in data.AGENT_GROUPS {
         let is_first = true
@@ -42,9 +42,8 @@ fn tray_of(page: data.BoardsPage, now: base.Moment) -> shell.Tray<Msg> {
     m.item("Open Clawban", .Tray { what: .Open })
     m.line()
     m.item("Quit Clawban", .Quit)
-    let count: u64 = 0
-    for b in page.boards { count += b.waiting(now).to_u64() }
-    let label = if count == 0 { "Clawban" } else { "Clawban, ${kit.counted(count, "card")} ${if count == 1 { "needs" } else { "need" }} you" }
+    let count: u64 = needs.at(now).total.to_u64()
+    let label = if count == 0 { "Clawban" } else { "Clawban, ${kit.counted(count, "thing")} ${if count == 1 { "needs" } else { "need" }} you" }
     shell.Tray { menu: move m, count, label }
 }
 

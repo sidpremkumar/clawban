@@ -1,0 +1,49 @@
+/// What waits on the user, as the engine counts it, and its journal.
+namespace engine
+
+priv fn a_plan() -> json.Kept<data.Mission> {
+    json.keep(data.Mission { goal: "Grow", id: MISSION, phase: .Approve, plan_revision: .Some(2), title: "Pond", created_at: AT, updated_at: AT })
+}
+priv fn a_review(number: u64) -> data.PullRow { pull_row(data.Pull { mine: false, review: .ReviewRequired, ..pull_at(number) }) }
+/// The number of the sidebar's boards, of the Bridge, of the page and of the Dock.
+priv fn counts(o: Owner) -> (u32, u64, u32, u32) needs { Rules } fails { data.Refused } {
+    let on_boards: u32 = 0
+    if o.read(.Boards)? is .Boards(page) { for row in page.boards { on_boards += row.waiting(AT) } }
+    let rows: u64 = if o.read(.Bridge)? is .Bridge(all) { data.count_waiting(all, AT) } else { 99 }
+    let total: u32 = if o.read(.NeedsYou)? is .Own(.NeedsYou(page)) { assert page.is_sound(); page.at(AT).total } else { 99 }
+    (on_boards, rows, total, dock_number(o.settings.value, o.needs_you(), AT))
+}
+
+test "a plan without cards is one everywhere, a teammate's pull request is one of no board, and an approval takes the plan away" {
+    provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac } {
+        let o: Owner = opened("one")?
+        assert counts(o)? == (0, 0, 0, 0)
+        o.tell_waits()
+        let next: json.Kept<data.Workspace> = o.boards.clone()
+        next.value.missions.insert(HOME.text(), [a_plan()])
+        let before: u64 = o.last()
+        assert o.commit(next, AT).is_none()
+        assert counts(o)? == (1, 1, 1, 1) && o.news("one", before).events.contains(.Changed(.Boards))
+        // It is on no board, so only the Bridge's own row in the sidebar has it.
+        before = o.last()
+        o.list(.AllPulls, Needed {}, data.PullsPage { rest: [a_review(9), pull_row(data.Pull { mine: true, ..pull_at(8) })] }, AT)
+        o.tell_waits()
+        assert counts(o)? == (1, 2, 2, 2) && o.needs_you().unlinked_reviews == 1 && o.news("one", before).events.contains(.Changed(.Boards))
+        // Nothing changed, so nobody hears of it.
+        before = o.last()
+        o.tell_waits()
+        assert o.last() == before
+        let done: json.Kept<data.Workspace> = o.boards.clone()
+        done.value.missions.insert(HOME.text(), [])
+        assert o.commit(done, AT).is_none() && counts(o)? == (0, 1, 1, 1)
+    }
+}
+
+test "a mission that waits for a Continue counts on its board, too" {
+    provide { files.Fake, rules.Rules, Missions(.Pauses), Syncs, Plain, files.NoNotes, OnThisMac } {
+        let o: Owner = opened("one")?
+        assert counts(o)? == (1, 1, 1, 1)
+        o.tell_waits()
+        assert counts(o)? == (1, 1, 1, 1)
+    }
+}

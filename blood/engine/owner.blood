@@ -92,6 +92,10 @@ pub struct Owner {
     revision: u64 = 0
     /// The one that `sidebar` is of.
     sidebar_at: u64 = 0
+    /// What waits on the user, at the revision `waits_at`, and the missions among it that wait for a Continue. See `needs_you`.
+    waits: data.NeedsYouPage = data.NeedsYouPage {}
+    waits_at: Option<u64> = .None
+    paused: Vec<data.BridgeRow> = []
     /// In-memory Workshop supervision and world state (never saved to `workspace.json`).
     pub workshop: WorkshopState = WorkshopState {}
     priv events: Vec<data.Event> = []
@@ -129,7 +133,7 @@ pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
     // What was seen counts whatever became of the asks, and is said once.
     let told: Vec<data.Event> = o.news(o.name, before, true).events
     o.tell(topics.filter({ topic => !told.contains(.Changed(topic.clone())) }))
-    if o.sidebar_changed() { o.tell([.Boards]) }
+    o.tell_waits()
     done
 }
 
@@ -236,7 +240,7 @@ fn Owner.saves(mut o: Owner, moves: Moves, move next: json.Kept<data.Workspace>,
 /// Puts `next` on the disk, then in the place of the boards, and tells what changed. Else it says why not, and all is as it was.
 fn Owner.commit(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.Moment) -> Option<data.Refused> needs { Rules, Saves } {
     let failed: Option<data.Refused> = o.put(next, at)
-    if failed.is_none() && o.sidebar_changed() { o.tell([.Boards]) }
+    if failed.is_none() { o.tell_waits() }
     failed
 }
 
@@ -451,7 +455,7 @@ priv fn is_the_users(what: data.MissionCommand, follows: bool) -> bool {
     match what {
         .Answer { .. } | .Continue { .. } => follows
         .Plan { .. } | .Approve { .. } | .SendBack { .. } | .ResolveAmendment { .. } => true
-        .Rerun { .. } | .FinishAnyway { .. } | .Cancel { .. } | .SyncToLinear { .. } => true
+        .Rerun { .. } | .FinishAnyway { .. } | .Cancel { .. } | .SyncToLinear { .. } | .ReviseDefault { .. } => true
         .Together(all) => all.any({ one => is_the_users(one, follows) })
         .Propose { .. } | .ShowLive { .. } | .Edit { .. } | .Ask { .. } | .Submit { .. } | .RequestReview { .. } | .Review { .. } => false
         .Prove { .. } | .Amend { .. } | .Escaped { .. } | .RequestChecks { .. } | .Check { .. } | .Cards { .. } | .RecordCapsuleVerdict { .. } => false
@@ -510,7 +514,7 @@ priv fn new_ids(count: u64) -> Vec<std.Uuid> needs { std.sys.Random } fails { da
 pub fn is_outside(command: data.Command) -> bool {
     match command {
         .Agent(what) => !(what is .ResetLoop { .. })
-        .App(_) => true
+        .App(_) | .Journal(_) => true
         .Crew(what) => what is .Start { .. } || what is .Replace { .. } || what is .Review { .. } || what is .Settle { .. } || what is .Tell { .. } || what is .NotifyUser { .. }
         .Pull(what) => what is .Act { .. }
         // By name, so that a new one doesn't pass for a change of the boards unseen.
@@ -576,19 +580,6 @@ pub fn Owner.news(o: Owner, engine: str, after: u64, inside: bool = false) -> da
     data.News { engine: o.name.clone(), last, missed, events: if missed { [] } else { o.events.slice(after - o.gone, o.events.len()).filter({ e => inside || !e.is_inside() }) } }
 }
 
-priv fn joined(lists: Vec<Vec<data.BridgeRow>>) -> Vec<data.BridgeRow> {
-    let out: Vec<data.BridgeRow> = []
-    for list in lists { for row in list { out.push(row.clone()) } }
-    out
-}
-
-/// The Bridge with the missions that wait for a Continue: after the agents and the missions' questions, before the inbox.
-priv fn with_paused(rows: Vec<data.BridgeRow>, paused: Vec<data.BridgeRow>) -> Vec<data.BridgeRow> {
-    let first: u64 = 0
-    while first < rows.len() && rows[first].blocking && !(rows[first].what is .Inbox(_)) { first += 1 }
-    joined([rows.slice(0, first), paused.clone(), rows.slice(first, rows.len())])
-}
-
 /// All that the user should know of, the engine's own trouble first. With `of` nothing that is about another board, nor what doesn't say which.
 fn Owner.troubles(o: Owner, of: Option<base.Id<base.of.Board>> = .None) -> Vec<data.Trouble> {
     let troubles: Vec<data.Trouble> = []
@@ -609,7 +600,9 @@ pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails 
     match what {
         // One that is only kept until Linear has put its issue away is gone for whoever looks.
         .Card(id) => if !o.boards.value.cards.any({ c => c.value.id == id && !c.value.pending_archive }) { fail not_there(.Gone) }
-        .Boards => if o.sidebar_at == o.revision && o.sidebar is .Some(page) { return page.clone() }
+        .Boards => if o.waits_at == .Some(o.revision) && o.sidebar is .Some(page) { return page.clone() }
+        .Bridge => return .Bridge(o.needs_you().rows())
+        .NeedsYou => return .Own(.NeedsYou(o.needs_you()))
         .Pushes { board } => return .Pushes(o.pushing(board))
         .Looking => return o.looking.clone()
         .Importable { from, board } => if o.why_not(from, board) is .Some(why) { fail data.Refused { why } }
@@ -625,7 +618,11 @@ pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails 
     }
     let missions: Option<data.Page> = data.MissionRules.page(o.boards.value, o.settings.value, what, o.seen)
     if data.BoardRules.page(o.boards.value, o.settings.value, what, o.seen) is .Some(page) {
-        if page is .Bridge(rows) && missions is .Some(.Bridge(paused)) { return .Bridge(with_paused(rows, paused)) }
+        if page is .Boards(it) {
+            let own: data.BoardsPage = it.clone()
+            o.needs_you().counts_into(mut own)
+            page = .Boards(own)
+        }
         if page is .Board(it) {
             let own: data.BoardPage = it.clone()
             own.seats = o.seats(it.board.id)

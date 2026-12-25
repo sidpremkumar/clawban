@@ -115,6 +115,8 @@ pub fn key_of(row: data.BridgeRow) -> str {
         .Inbox(item) => "inbox-${item.id.text}"
         .Question { question, .. } => "question-${question.id.text()}"
         .Continue { mission, wave, .. } => "continue-${mission.text()}-$wave"
+        .Approve { mission, revision, amendment, .. } => "approve-${mission.text()}-$revision-${amendment ?? 0}"
+        .Review { url, .. } => "review-$url"
     }
     "${row.board.text()}-$what"
 }
@@ -295,7 +297,8 @@ fn place_of(row: data.BridgeRow) -> Place {
     match row.what {
         .Card { row: card, .. } => if card.needs == .Some(.Answer) { .App { card: card.id, is_rex: card.runtime == .Some(.Rex) } } else if card.can_chat { .Chat(card.id) } else { .Card(card.id) }
         .Inbox(item) => .Inbox { board: row.board, item: item.id.clone() }
-        .Question { mission, .. } | .Continue { mission, .. } => .Mission { board: row.board, mission }
+        .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } => .Mission { board: row.board, mission }
+        .Review { url, .. } => .Pull { url: url.clone() }
     }
 }
 

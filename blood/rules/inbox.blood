@@ -47,6 +47,7 @@ priv fn inbox_command(mut boards: data.Workspace, command: data.InboxCommand, by
             let words: str = one_line(why)
             settle(mut boards.boards[b].value, i, if words.is_empty() { "Withdrawn by the minion" } else { "Withdrawn: $words" }, now.seen.at)
         }
+        .ReviseDecision { board, item_id, replacement } => next = revise(mut boards, board, item_id, replacement, by, now)?
         .Discuss { board, item, on } => {
             let b: u64 = board_at(boards, board)?
             if on && boards.boards[b].value.captain.is_none() { fail no("This board has no captain to talk it through with.") }
@@ -62,6 +63,38 @@ priv fn inbox_command(mut boards: data.Workspace, command: data.InboxCommand, by
         }
     }
     data.Outcome { answer: data.Answer { made, notes: [] }, next }
+}
+
+/// Other words for an answer. The minion hears them. What is merged stays as it is, and a new card has the change to make.
+priv fn revise(mut boards: data.Workspace, board: base.Id<base.of.Board>, id: base.TextId<base.of.InboxItem>, replacement: str, by: data.Caller, now: data.Now) -> Vec<data.Command> fails { data.Refused } {
+    if by != .User { fail no("Only the user changes what was decided.") }
+    let b: u64 = board_at(boards, board)?
+    let i: u64 = boards.boards[b].value.inbox.find_index({ item => item.value.id == id }) ?? fail no("That inbox item no longer exists.")
+    let item: data.InboxItem = boards.boards[b].value.inbox[i].value.clone()
+    if item.resolved_at.is_none() { fail no("That is still open. Answer it instead.") }
+    let was: str = item.resolution ?? ""
+    if was.starts_with("Withdrawn") { fail no("That was withdrawn, so there is no decision to change.") }
+    let words: str = one_line(replacement)
+    if words.is_empty() { fail no("Write the new decision first.") }
+    if words == was { return [] }
+    let next: Vec<data.Command> = []
+    let told: str = "$words (this takes the place of: ${base.noted(was, WORDS)})"
+    if card_of(item) is .Some(card) && boards.cards.any({ c => c.value.id == card && is_landed(boards.boards[b].value, c.value) }) {
+        let title: str = "Follow-up: ${cap(item.summary, SUMMARY_LIMIT)}"
+        let notes: str = "The user decided this anew after its work was merged. Leave what is merged as it is, and make the change on top of it.\n\nDecision: ${item.summary}\nBefore: $was\nNow: $words\nThe earlier card: clawban://card/${card.text()}"
+        next.push(.Card(.Add { board, cards: [data.CardDraft { title: title.clone(), column: .None, local_only: true, edits: [.Notes(notes)] }] }))
+        told.push(". Its work is merged and stays: a new card, \"$title\", has the change")
+    }
+    for one in tell_minion(boards.boards[b].value, item, told, by, false) { next.push(one.clone()) }
+    settle(mut boards.boards[b].value, i, words, now.seen.at)
+    sent_by(mut boards.boards[b].value, id, by, false)
+    next
+}
+
+/// Whether its work is in already.
+priv fn is_landed(board: data.Board, card: data.Card) -> bool {
+    let is_merged: bool = if card.agent is .Some(agent) { agent.value.pull_requests.any({ p => p.value.state == .Some(.Merged) }) } else { false }
+    is_merged || column_at(board, card.column_id) is .Some(at) && board.columns[at].value.role == .Done
 }
 
 /// As an agent brought it, but tidy, open and from now.

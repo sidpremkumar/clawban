@@ -86,7 +86,7 @@ fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme) 
     let (key, place, ask) = (key_of(row), place_of(row), s.asked(row))
     // The agent's app is on the Mac. A phone has its chat.
     let on_phone = t.device is .IPhone
-    let (open, app): (str, str) = match place { .Mission { .. } => ("Open Mission", ""), .Inbox { .. } => ("Open Inbox", ""), .App { is_rex, .. } => { let app: str = if is_rex { "Rex" } else { "T3 Code" }; (if on_phone { "Open Chat" } else { "Open in $app" }, app) }, _ => ("Open Card", "") }
+    let (open, app): (str, str) = match place { .Mission { .. } => ("Open Mission", ""), .Inbox { .. } => ("Open Inbox", ""), .App { is_rex, .. } => { let app: str = if is_rex { "Rex" } else { "T3 Code" }; (if on_phone { "Open Chat" } else { "Open in $app" }, app) }, .Pull { .. } => ("Open Pull Request", ""), _ => ("Open Card", "") }
     let look = if ask is .Some(it) { s.sent.look(key, it) } else { kit.FormLook { trouble: if s.sent.trouble_of(key) is .Some(it) { it.why.clone() } else { "" } } }
     look.room = s.inside()
     draw_form(mut v, t) { mut v =>

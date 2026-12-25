@@ -1,0 +1,53 @@
+/// What the engine knows of the user's own share of the work: what waits on them now, and the journal of what they decided and what the agents
+/// learned.
+namespace engine
+
+/// All that waits on the user. The Bridge, the sidebar, the Dock and the menu bar show no other number than one of this page.
+fn Owner.needs_you(o: Owner) -> data.NeedsYouPage needs { Rules } {
+    if o.waits_at == .Some(o.revision) { return o.waits.clone() }
+    data.BoardRules.needs_you(o.boards.value, o.seen, o.paused_now(), o.asked_pulls())
+}
+
+priv fn Owner.paused_now(o: Owner) -> Vec<data.BridgeRow> needs { Rules } {
+    if data.MissionRules.page(o.boards.value, o.settings.value, .Bridge, o.seen) is .Some(.Bridge(rows)) { rows.clone() } else { [] }
+}
+
+/// Of the lists of pull requests that were read, those that may ask the user for a review.
+fn Owner.asked_pulls(o: Owner) -> Vec<data.SeenPull> {
+    let out: Vec<data.SeenPull> = []
+    for list in o.lists {
+        let board: Option<base.Id<base.of.Board>> = if list.what is .Pulls(id) { .Some(id) } else { .None }
+        for repo in list.page.repos { for row in repo.pulls { if row.pull.asks_review() { out.push(data.SeenPull { board, pull: row.pull.clone() }) } } }
+        for row in list.page.rest { if row.pull.asks_review() { out.push(data.SeenPull { board, pull: row.pull.clone() }) } }
+    }
+    out
+}
+
+/// Looks at it anew after any change, and tells whoever shows the sidebar when that is another one now. Without a change it does nothing.
+fn Owner.tell_waits(mut o: Owner) needs { Rules } {
+    if o.waits_at == .Some(o.revision) { return }
+    let paused: Vec<data.BridgeRow> = o.paused_now()
+    let is_other: bool = std.mem.replace(mut o.paused, paused.clone()) != paused
+    if o.sidebar_at != o.revision {
+        if o.sidebar_changed() { o.tell([.Boards]) }
+    } else if is_other || o.waits_at.is_none() {
+        // The page is made already, by a setting that also decides which missions go on by themselves. Only its numbers are others.
+        let was: data.NeedsYouPage = std.mem.replace(mut o.waits, data.BoardRules.needs_you(o.boards.value, o.seen, o.paused, o.asked_pulls()))
+        if o.sidebar is .Some(.Boards(it)) {
+            let page: data.BoardsPage = it.clone()
+            o.waits.counts_into(mut page)
+            o.sidebar = .Some(.Boards(page))
+        }
+        if o.waits != was && o.waits_at.is_some() {
+            o.revision += 1
+            o.sidebar_at = o.revision
+            o.tell([.Boards])
+        }
+    }
+    o.waits_at = .Some(o.revision)
+}
+
+/// What the app wants changed in a board's memory, or what Workshop says it has.
+fn Server.remembers(mut s: Server, mut hub: Hub, id: u64, what: data.MemoryCall) needs { Serves } {
+    say(mut hub, id, .Workshop(.Ok), false)
+}

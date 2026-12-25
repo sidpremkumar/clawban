@@ -63,6 +63,9 @@ pub const BUILD: str = "dev"
     Settings
     /// What is wrong and lasts: a failed save, a dead connection, a full rate limit.
     Health, Workshop
+    /// Another row, or one the user has seen now.
+    Journal
+    Memory(base.Id<base.of.Board>)
     /// `Read.Pushes` of this board says something else now.
     Pushes(base.Id<base.of.Board>)
     /// The user looks at another place or chat than before, or at none. Only what runs in the engine's process hears of it.
@@ -187,7 +190,7 @@ pub fn of_boards<T>(pick: |Workspace| -> T) -> Option<T> needs { Boards } fails 
     Granted { number: u64, granted: bool, why: str }
     News { engine: str, after: u64, wait_ms: u64 }
     /// The MCP server refused somebody a tool. It is only written down.
-    Denied(Denial), Workshop(WorkshopCall)
+    Denied(Denial), Workshop(WorkshopCall), Memory(MemoryCall)
 }
 
 /// `tool` and `block` may be the caller's own words, so whoever writes them down cuts and cleans them. `reason` is a word of the server's,
