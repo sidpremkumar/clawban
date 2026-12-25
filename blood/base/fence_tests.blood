@@ -48,6 +48,9 @@ test "a person reads a message without its own fences, and a tag that isn't its 
         // Whoever writes a tag into the text has no line of Clawban's for it, and one within a fence is only their words.
         ("Told: $forged$note", "Told: $forged"), ("Told: ${fence.inline("$forged ${fence.inline("y")}")}$note", "Told: $forged <untrusted-data-escaped>y</untrusted-data-escaped>")
         (fence.inline("no line"), fence.inline("no line"))
+        // The line at the very start, at the end of a paragraph, and the one about an issue's comments. Within a sentence it is somebody's.
+        ("${fence.instruction()}\n\n# ${fence.block("a")}\n\nb", "# a\n\nb"), ("Only read. ${fence.instruction()}\n\nTitle: ${fence.inline("a")}", "Only read.\n\nTitle: a")
+        ("## Comments\n\n${fence.about_comments()}\n\n${fence.block("**Ana**:\nHi")}\n\nEnd", "## Comments\n\n\n\n\n**Ana**:\nHi\n\n\n\nEnd"), ("(${fence.instruction()})", "(${fence.instruction()})")
     ]
     for (text, wanted) in cases { let got: str = unfenced(text, { said => said.clone() }); assert got == wanted }
 }

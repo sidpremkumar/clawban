@@ -17,3 +17,17 @@ test "what Clawban tells an agent shows no tags, and the table in it is drawn" {
         for by in [data.Speaker.User, .Agent] { assert shown(by, text) == text }
     }
 }
+
+test "the first message of a card and of a pull request shows all that others wrote, and no tags" {
+    let fence = base.Fence.new(std.Uuid { hi: 1, lo: 7 })
+    let said = "Fix the gate\n\n- one\n- two"
+    let texts: Vec<str> = [
+        "${fence.instruction()}\n\n# ${fence.block("Gate")}\n\n${fence.block(said)}\n\n---\nGo on.", "Only read. ${fence.instruction()}\n\nTitle: ${fence.inline("Gate")}\n\n${fence.block(said)}\n\nGo on."
+        "# Gate\n\n## Comments\n\n${fence.about_comments()}\n\n${fence.block(said)}\n\nGo on."
+    ]
+    for text in texts {
+        let out = shown(.Instructions, text)
+        assert !out.contains("untrusted") && !out.contains("like ") && out.contains("Gate") && out.contains(said) && out.ends_with("Go on.")
+        assert shown(.User, text) == text
+    }
+}

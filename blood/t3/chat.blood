@@ -48,7 +48,7 @@ pub fn Db.chat(mut db: Db, folder: str, thread: str, most: u32, before: Option<s
             page.more = true
             break
         }
-        if item_of(mut shelf, rows[i], mask) is .Some(item) { taken.push(item) }
+        if item_of(mut shelf, rows[i], i + 1 == rows.len(), mask) is .Some(item) { taken.push(item) }
     }
     for i in 0..taken.len() { page.items.push(taken[taken.len() - 1 - i].clone()) }
     for row in db.rows(OPEN, [thread.clone()])? {

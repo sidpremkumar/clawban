@@ -19,6 +19,8 @@ struct Tail {
     at: u64 = 0, before: Vec<u8> = []
     /// In the middle of a line that is left out.
     skips: bool = false
+    /// Read from its beginning.
+    is_whole: bool = true
     lines: u64 = 0, items: Vec<data.ChatItem> = []
     /// Whether only the tokens are of interest, and those of the last answer that says them, with its model.
     only_counts: bool = false, used: Option<(u64, Option<str>)> = .None
@@ -48,7 +50,7 @@ fn Tail.read(move old: Tail, secrets: Shared<std.sync.Mutex<keys.Redactor>>, pat
     let goes_on = got.file == tail.file && got.size > tail.size && got.size - tail.at <= CHUNK && got.bytes.len() >= known && got.bytes[..known] == tail.before[..]
     let new: Vec<u8> = if goes_on { got.bytes[known..].to_vec() } else {
         let start = if got.size > CHUNK { got.size - CHUNK } else { 0 }
-        tail = Tail { path: path.clone(), at: start, skips: start > 0, only_counts: tail.only_counts, used: tail.used.clone() }
+        tail = Tail { path: path.clone(), at: start, skips: start > 0, is_whole: start == 0, only_counts: tail.only_counts, used: tail.used.clone() }
         got = outside.Others.part(path, under, start, CHUNK)? ?? return .None
         got.bytes.clone()
     }
@@ -66,7 +68,7 @@ priv fn Tail.take(mut tail: Tail, secrets: Shared<std.sync.Mutex<keys.Redactor>>
         if !tail.skips && i - start <= LONGEST_ENTRY {
             tail.lines += 1
             let line = std.text.from_utf8_lossy(new[start..i])
-            if !tail.only_counts { take_line(secrets, line, tail.lines, mut tail.items) } else if used_in(line) is .Some(used) { tail.used = .Some(used) }
+            if !tail.only_counts { take_line(secrets, line, tail.lines, tail.is_whole, mut tail.items) } else if used_in(line) is .Some(used) { tail.used = .Some(used) }
         }
         tail.skips = false
         start = i + 1
@@ -83,14 +85,14 @@ priv fn Tail.take(mut tail: Tail, secrets: Shared<std.sync.Mutex<keys.Redactor>>
 }
 
 /// Adds what one line of a transcript says. The tools' answers come as if the user had said them; each goes to its call.
-fn take_line(secrets: Shared<std.sync.Mutex<keys.Redactor>>, line: str, number: u64, mut out: Vec<data.ChatItem>) {
+fn take_line(secrets: Shared<std.sync.Mutex<keys.Redactor>>, line: str, number: u64, is_first: bool, mut out: Vec<data.ChatItem>) {
     let .Some(all) = json.object_of(line) else { return }
     let .Some(message) = json.object_in(all, "message") else { return }
     let id = json.text_in(all, "uuid") ?? "line-$number"
     let at = base.Moment.parse(json.text_in(all, "timestamp") ?? "")
     let by: data.Speaker = if (json.text_in(message, "role") ?? json.text_in(all, "type") ?? "") == "user" { .User } else { .Agent }
     if json.text_in(message, "content") is .Some(said) {
-        let (who, text, pictures) = said_by(secrets, by, said)
+        let (who, text, pictures) = said_by(secrets, by, said, is_first && out.is_empty())
         if !text.is_empty() || !pictures.is_empty() { out.push(data.ChatItem { at, by: who, id: "$id-0", pictures, text }) }
         return
     }
@@ -100,7 +102,7 @@ fn take_line(secrets: Shared<std.sync.Mutex<keys.Redactor>>, line: str, number: 
         let item = data.ChatItem { at, by: .Agent, id: "$id-$i", text: "" }
         match json.text_in(block, "type") ?? "" {
             "text" => {
-                let (who, text, pictures) = said_by(secrets, by, json.text_in(block, "text") ?? "")
+                let (who, text, pictures) = said_by(secrets, by, json.text_in(block, "text") ?? "", is_first && out.is_empty())
                 item.by = who
                 item.text = text
                 item.pictures = pictures
@@ -162,10 +164,10 @@ priv fn call(secrets: Shared<std.sync.Mutex<keys.Redactor>>, name: str, input: s
 
 /// The words, and the pictures that the user sent as paths. They and Clawban's notes come out first, as cleaning and cutting could change a path. An
 /// agent that writes such a line keeps it. In a pane everything is typed, so who sent it is told by how it begins alone.
-priv fn said_by(secrets: Shared<std.sync.Mutex<keys.Redactor>>, by: data.Speaker, text: str) -> (data.Speaker, str, Vec<data.ChatPicture>) {
+priv fn said_by(secrets: Shared<std.sync.Mutex<keys.Redactor>>, by: data.Speaker, text: str, is_first: bool) -> (data.Speaker, str, Vec<data.ChatPicture>) {
     if by != .User { return (by, shown(secrets, text), []) }
     let (words, pictures) = data.own_words(text)
-    let (who, said) = if words.trim().starts_with(LONG_PROMPT) { (data.Speaker.Instructions, words.clone()) } else { data.spoken(words, true) }
+    let (who, said) = if words.trim().starts_with(LONG_PROMPT) { (data.Speaker.Instructions, words.clone()) } else if is_first { data.first_spoken(words, true) } else { data.spoken(words, true) }
     (who, shown(secrets, said), [data.ChatPicture { name: shown(secrets, p.name), path: p.path.clone() } for p in pictures])
 }
 
