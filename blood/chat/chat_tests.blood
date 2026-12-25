@@ -425,6 +425,24 @@ test "a long message of the user's is cut short, and code in it is closed" {
     assert a.s.talks[0].near[0].h > was * 2.0 && read_out(w).contains("Button: Show less")
 }
 
+test "the buttons of a chat and a tick have the theme's colours, dark and light" {
+    let asked = Item { id: "q", body: .Question { text: "Which rope?", choices: [], answer: "The blue ✓ one" } }
+    for look in [kit.Look.Dark, .Light] {
+        let (a, w) = staged([talk([asked.clone(), words("a", .You, lines(40)), words("b", .Agent, "```\nlet a = 1\n```")])])
+        a.t = kit.Theme.new(look)
+        a.frame(mut w)
+        assert read_out(w).contains("Button: Show all") && read_out(w).contains("Button: Copy")
+        let decl: view ui.engine.Decl = w.slab.v.decl
+        // Without a fill Blood takes one of its own, and what it draws as an emoji has no ink.
+        for i in 0..decl.len() {
+            if !(decl.kind[i] is .Button) { continue }
+            let its = decl.styles[decl.style[i].to_u64()]
+            assert its.bg.is_some() && its.color.is_some()
+        }
+        assert !a.s.talks[0].near.any({ n => n.bits.any({ b => b.laid.pieces.any({ p => p.marks.emoji }) }) })
+    }
+}
+
 test "a click opens a link, and a right click finds it for the menu" {
     let (a, w) = staged([talk([words("a", .Agent, "See the [notes](https://example.com/notes) **first**.")])])
     let (x, y) = a.find("notes")

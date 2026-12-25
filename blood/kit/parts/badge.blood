@@ -54,7 +54,8 @@ pub fn board_icon<Msg>(mut v: ui.View<Msg>, key: str, what: BoardIcon, size: f32
     v.row(key, ui.Box { w: pt(size), h: pt(size), align: .Center, justify: .Center }) { mut v =>
         v.decorative()
         match what {
-            .Emoji { text } => v.icon("emoji", text, ui.Size { w: size, h: size }, ui.IconSpec { kind: .Emoji, pt_size: size * 0.8 })
+            // What an agent chose may be a sign that is no emoji.
+            .Emoji { text } => if !kit.text.has_emoji(text) { v.text("sign", text, v.style(ui.Style { font: ui.Font.sized(size * 0.8, 0), color: .Some(color) })) } else { v.icon("emoji", text, ui.Size { w: size, h: size }, ui.IconSpec { kind: .Emoji, pt_size: size * 0.8 }) }
             // All of it, as wide and as high as it is.
             .Picture { image, w, h } => {
                 let by = size / std.f32.max(1.0, std.f32.max(w, h))
