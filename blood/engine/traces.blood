@@ -107,16 +107,20 @@ fn needed(boards: data.Workspace) -> Map<str, str> {
 }
 priv fn note(mut files: Map<str, str>, name: str) { files.insert(name.lower(), name.clone()) }
 
-/// `None` for a list that can't be read. Then it stays as it is and no file goes, which is no reason to refuse a change.
-fn noted(boards: json.Kept<data.Workspace>, key: str = REMOVALS) -> Option<Vec<str>> {
-    for extra in boards.extras { if extra.key == key { return .Some(std.json.decode<Vec<str>>(extra.raw) catch { std.json.Bad { .. } => return .None }) } }
+/// A list beside the boards in their file. `None` for one that can't be read.
+fn beside<T: std.Json>(boards: json.Kept<data.Workspace>, key: str) -> Option<Vec<T>> {
+    for extra in boards.extras { if extra.key == key { return .Some(std.json.decode<Vec<T>>(extra.raw) catch { std.json.Bad { .. } => return .None }) } }
     .Some([])
 }
 
-fn set_noted(mut boards: json.Kept<data.Workspace>, list: Vec<str>, key: str = REMOVALS) {
+fn set_beside<T: std.Json>(mut boards: json.Kept<data.Workspace>, key: str, list: Vec<T>) {
     boards.extras = boards.extras.filter({ e => e.key != key })
-    if !list.is_empty() { boards.extras.push(json.Extra { key: key.clone(), raw: std.json.encode<Vec<str>>(list) }) }
+    if !list.is_empty() { boards.extras.push(json.Extra { key: key.clone(), raw: std.json.encode<Vec<T>>(list) }) }
 }
+
+/// A list that can't be read stays as it is and no file goes, which is no reason to refuse a change.
+fn noted(boards: json.Kept<data.Workspace>, key: str = REMOVALS) -> Option<Vec<str>> { beside<str>(boards, key) }
+fn set_noted(mut boards: json.Kept<data.Workspace>, list: Vec<str>, key: str = REMOVALS) { set_beside(mut boards, key, list) }
 
 /// Notes in `new` which files nobody needs any more, before it is saved.
 fn note_removals(old: data.Workspace, mut new: json.Kept<data.Workspace>) {
