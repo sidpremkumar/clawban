@@ -67,7 +67,7 @@ The last two columns are filled in as each step closes.
 | [6 Data, rules and engine](#6-data-rules-and-engine) | 28,716 | 32,500 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,178 | 5,149 | | |
 | [8 Other Mac screens](#8-other-mac-screens) | 30,955 | 25,523 | | |
-| [9 iPhone](#9-iphone) | 4,829 | 2,843 | | |
+| [9 iPhone](#9-iphone) | 4,829 | 2,988 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 1,849 | 1,993 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 0 | 0 | | |
 | **Total** | **103,614** | **95,128** | | |
@@ -255,7 +255,7 @@ Captain, missions, card, PR review, settings, canvases, bridge, inbox, search, i
 
 ### 9 iPhone
 
-*Budget: 4,829 lines, 2,843 of tests.*
+*Budget: 4,829 lines, 2,988 of tests.*
 
 The iPhone app, compared with the Rust one; on a real iPhone if the user can lend one.
 

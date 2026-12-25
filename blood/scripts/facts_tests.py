@@ -311,7 +311,7 @@ class Phone(unittest.TestCase):
         beside = ["blood/pack/toolchain.sh", "blood/package.lock", "blood/shell/native/ahead.h", "blood/workspace.blood"]
         text = (top / ".github/workflows/ios.yml").read_text()
         paths = re.findall(r"(?m)^      - '(.*)'$", re.search(r"(?m)^  pull_request:\n    paths:\n((?:      .*\n)+)", text)[1])
-        workflow = [".github/workflows/ios.yml", "scripts/ci-ios-plan.sh", "scripts/testflight.sh"]
+        workflow = [".github/workflows/ios.yml", "scripts/app-store.sh", "scripts/ci-ios-plan.sh", "scripts/testflight.sh"]
         self.assertEqual(sorted(paths[:-1]), sorted([*beside, *workflow, *(f"{folders[name]}**" for name in ours)]))
         # GitHub goes by the last one that fits, so this has to come after what it takes from.
         self.assertEqual(paths[-1], "!blood/**/*_tests.blood")
@@ -338,7 +338,7 @@ class Phone(unittest.TestCase):
             others = [f"{folders[name]}x.blood" for name in have if name not in ours]
             self.assertGreater(len(others), 10)
             self.assertEqual(plan(*others, "blood/ios/x_tests.blood", "blood/ios/app/PhoneTests.swift", "blood/docs/a.md", "blood/pack/switch", "project.yml", "docs/ios.md",
-                                  "rust/apps/ios/src/lib.rs", "scripts/testflight.sh", ".github/workflows/ios.yml"), "none")
+                                  "rust/apps/ios/src/lib.rs", "scripts/app-store.sh", "scripts/testflight.sh", ".github/workflows/ios.yml"), "none")
             self.assertEqual(plan("blood/ios/x.blood", message="a [skip testflight]"), "none")
 
 

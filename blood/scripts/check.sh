@@ -68,7 +68,7 @@ tests() { scripts/facts.py tests "$1" $(packages "$1"); }
 some test tests test
 for kind in asan ubsan; do some $kind tests $kind; done
 some box scripts/drive/box_tests.sh
-phone() { scripts/ios/files_tests.sh && scripts/ios/upload_tests.sh; }
+phone() { scripts/ios/files_tests.sh && scripts/ios/upload_tests.sh && scripts/ios/app_store_tests.sh; }
 some phone phone
 some build blood --db build/db/build build mac.main -o build/mac
 

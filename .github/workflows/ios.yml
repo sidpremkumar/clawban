@@ -33,6 +33,7 @@ on:
       # The one file of the Mac app that PageView.m takes in.
       - 'blood/shell/native/ahead.h'
       - '.github/workflows/ios.yml'
+      - 'scripts/app-store.sh'
       - 'scripts/ci-ios-plan.sh'
       - 'scripts/testflight.sh'
       # The last one that fits a file counts.
@@ -163,17 +164,6 @@ jobs:
           echo "folder=$folder" >> "$GITHUB_OUTPUT"
           blood/pack/toolchain.sh "$folder/blood"
           echo "$folder/blood/bin" >> "$GITHUB_PATH"
-
-      # For scripts/testflight.sh's calls to App Store Connect. The runner is a LaunchAgent, so it doesn't read the shell profile that puts
-      # Cargo on PATH.
-      - name: Find rustup and the pinned toolchain
-        if: steps.plan.outputs.plan == 'testflight'
-        timeout-minutes: 10
-        run: |
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          PATH="$HOME/.cargo/bin:$PATH"
-          command -v rustup >/dev/null || { echo "::error::Install rustup on this Mac once: https://rustup.rs"; exit 1; }
-          cd rust && rustup toolchain install
 
       - name: Upload to TestFlight
         if: steps.plan.outputs.plan == 'testflight'

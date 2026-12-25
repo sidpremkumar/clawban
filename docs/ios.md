@@ -57,16 +57,16 @@ blood/ios/app/build.sh archive 0.0.1 1     # for a real iPhone, looked over; nei
 
 ## The build Mac
 
-Nothing is stored in GitHub. The runner reads everything from the Mac, which needs rustup installed once, for
-`clawban-xtask`:
+Nothing is stored in GitHub. The runner reads everything from the Mac. `scripts/app-store.sh` asks App Store Connect,
+with the tools that come with macOS (`curl`, `jq`, `openssl`):
 
 - **App Store Connect API key**: `~/.donzo-release/env` (`DONZO_ASC_KEY_ID`, `DONZO_ASC_ISSUER_ID`,
   `DONZO_ASC_KEY_PATH`), shared with Sid's other apps. Point `CLAWBAN_ASC_ENV` at another file to use a different key.
 - **Signing**: "Apple Distribution: SpareChange Incorporated (NYC)" in the login keychain (the runner's
-  LaunchAgent must not have `SessionCreate`; see `docs/releasing.md`). `clawban-xtask ios-signing` registers the bundle
-  ID, and creates/renews the "Clawban iOS App Store" profile through the API when it's missing or within 14 days of
+  LaunchAgent must not have `SessionCreate`; see `docs/releasing.md`). `scripts/app-store.sh ios-signing`
+  creates/renews the "Clawban iOS App Store" profile through the API when it's missing or within 14 days of
   expiring, installing it in `~/Library/Developer/Xcode/UserData/Provisioning Profiles`.
-- **App Store Connect app record**: made by hand (the API can't). Without it `clawban-xtask ios-signing` stops the upload
+- **App Store Connect app record**: made by hand (the API can't). Without it the upload stops
   with a message saying so.
 
 ## One-time setup (done once per app)
