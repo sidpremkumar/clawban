@@ -566,7 +566,7 @@ priv fn board_of(boards: data.Workspace, place: data.Place) -> Option<base.Id<ba
     match place {
         .Board(board) | .Inbox(board) => return .Some(board)
         .Card(card) => for c in boards.cards { if c.value.id == card { return .Some(c.value.board_id) } }
-        .Mission(mission) => for b in boards.boards { if (boards.missions.lookup(b.value.id.text()) ?? []).any({ m => m.value.id == mission }) { return .Some(b.value.id) } }
+        .Mission(mission) => for b in boards.boards { if boards.mission(b.value.id, mission).is_some() { return .Some(b.value.id) } }
         .Canvas(canvas) => for b in boards.boards { if b.value.canvases.any({ c => c.value.id == canvas }) { return .Some(b.value.id) } }
         .Thread(thread) => {
             if seat_of(boards, thread) is .Some((board, _)) { return .Some(board) }
