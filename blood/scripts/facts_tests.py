@@ -471,7 +471,7 @@ class Again(unittest.TestCase):
 
     def results(self, *steps, alone=0, free=3):
         script = (facts.ROOT / "scripts/check.sh").read_text()
-        part = script[script.index("# Whether only tests with"):script.index("step deps ")] + script[script.index("# What gets another run"):script.index("# These start real programs")]
+        part = script[script.index("# Whether a busy Mac may be why"):script.index("step deps ")] + script[script.index("# What gets another run"):script.index("# These start real programs")]
         with tempfile.TemporaryDirectory() as folder:
             at = pathlib.Path(folder)
             (at / "scripts").mkdir()
@@ -493,8 +493,8 @@ class Again(unittest.TestCase):
             return done.returncode, [line for line in done.stdout.splitlines() if "after 3 looks" in line and "FAIL" not in line or ", alone" in line]
 
     def test_what_was_only_late_runs_again_once_the_mac_is_free_and_that_counts(self):
-        late = ("asan", 1, [self.TIMED, "listed=0 failed=1 skipped=0 refused=0"])
-        for step, says in ((late, "ok    asan, alone: tests asan, after 3 looks"), (("test", 75, ["late  a.b"]), "ok    test, alone: --again ./test.log, after 3 looks"),
+        late = ("asan", 1, [self.ANOTHER, "listed=0 failed=10 skipped=0 refused=0"])
+        for step, says in ((late, "ok    asan, alone: --again ./asan.log asan, after 3 looks"), (("test", 75, ["late  a.b"]), "ok    test, alone: --again ./test.log test, after 3 looks"),
                            (("hands", 75, ["FAIL  that took longer than 5 s"]), "ok    hands, alone: hands, after 3 looks"),
                            (("box", 75, ["FAIL a picture took longer than 2 s"]), "ok    box, alone: box, after 3 looks")):
             with self.subTest(step=step[0]):
@@ -503,7 +503,7 @@ class Again(unittest.TestCase):
                 self.assertEqual((code, said[0]), (1, f"FAIL  {step[0]}, alone"))
 
     def test_what_failed_in_another_way_too_is_red_at_once(self):
-        for step in (("asan", 1, [self.TIMED, self.ANOTHER, "listed=0 failed=2 skipped=0 refused=0"]), ("asan", 1, [self.TIMED, "listed=0 failed=1 skipped=0 refused=1"]), ("test", 1, [self.TIMED]),
+        for step in (("asan", 1, [self.TIMED, "listed=0 failed=11 skipped=0 refused=0"]), ("ubsan", 1, ["  crash cases=1: signal 11: ", self.TIMED, "listed=0 failed=1 skipped=0 refused=0"]), ("asan", 1, [self.TIMED, "listed=0 failed=1 skipped=0 refused=1"]), ("test", 1, [self.TIMED]),
                      ("hands", 1, ["FAIL  that took longer than 5 s", "FAIL  the box"]), ("box", 1, ["FAIL a picture took longer than 2 s", "FAIL a letter"]), ("lines", 75, [])):
             with self.subTest(step=step):
                 self.assertEqual(self.results(step), (1, []))

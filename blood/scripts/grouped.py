@@ -5,7 +5,8 @@ whole run in one process leaves most of the Mac idle. Each group has a database 
 It fails unless each test that the source has was in exactly one group, whatever Blood says of the groups themselves. The last line says how many ran and
 how many Blood took over from an earlier run, as nothing that they reach has changed: together they are all.
 It ends with 75 when nothing was wrong but that at most MOST_LATE tests came too late, and names them: `grouped.py --again LOG` runs those once more.
-Usage: grouped.py [PACKAGE.. | --again LOG]"""
+With asan or ubsan it is the log of that step, whose failed tests run once more with that sanitizer.
+Usage: grouped.py [PACKAGE.. | --again LOG [test | asan | ubsan]]"""
 import collections
 import json
 import os
@@ -59,29 +60,30 @@ def told(said):
                 yield f"  rerun: {seen['rerun']}"
 
 
-def run(number, asks):
+def run(step, asks):
     """The result of a group, or what came in place of one."""
-    step = f"test-{number}"
     done = subprocess.run([facts.ROOT / "scripts/kept.py", "run", step, "blood", "--db", f"build/db/{step}", "--json", "test", *asks], cwd=facts.ROOT, stdout=subprocess.PIPE, text=True)
     try:
         said = json.loads(done.stdout.strip().splitlines()[-1])
         return done.returncode, {key: said[key] for key in ("refusals", "choices", "ok")}
     except (IndexError, ValueError, KeyError, TypeError):
-        return done.returncode or 1, {"refusals": [{"name": f"group {number}", "why": f"exit {done.returncode}, and no result: {done.stdout[-2000:]}"}], "choices": [], "ok": False}
+        return done.returncode or 1, {"refusals": [{"name": step, "why": f"exit {done.returncode}, and no result: {done.stdout[-2000:]}"}], "choices": [], "ok": False}
 
 
-def again(log):
-    """Each test that LOG names as late by itself, one after the other, with the limit it always has. 0 when all pass now."""
+def again(log, kind="test"):
+    """Each test that LOG names as late, or as failed with a sanitizer, by itself, one after the other, with the limit it always has. 0 when all pass now."""
     os.environ.pop("KEPT", None)  # The databases of the first run are there.
-    have, names = facts.packages(), re.findall(r"^late  (.*)$", pathlib.Path(log).read_text(), re.M)
+    have, text = facts.packages(), pathlib.Path(log).read_text()
+    names = re.findall(r"^late  (.*)$" if kind == "test" else r"^(\S.*) \(depth \d+, \w+\) native$", text, re.M)
     group = {name: number for number, group in enumerate(grouped(have), 1) for f in facts.files() if f.endswith(".blood") and facts.owner(f, have) in group for name in named((facts.ROOT / f).read_text())}
-    bad = not names
+    # Each that failed has to be among them.
+    bad = not names or kind != "test" and f" failed={len(names)} " not in text
     for name in names:
-        code, said = run(group[name], [name])
+        code, said = run(f"test-{group[name]}", [name]) if kind == "test" else run(kind, [f"--{kind}", name])
         passed = not code and said["ok"] and [(one["name"], (one["observation"] or {}).get("stop")) for one in said["choices"]] == [(name, "Complete")]
         print(*told(said), f"{'ok  ' if passed else 'FAIL'}  {name}", sep="\n")
         bad |= not passed
-    print(f"{len(names)} that came too late {'did so or failed again' if bad else 'passed'}: {'; '.join(names)}")
+    print(f"{len(names)} that {'came too late' if kind == 'test' else 'failed'} {'did so or failed again' if bad else 'passed'}: {'; '.join(names)}")
     return int(bad)
 
 
@@ -97,13 +99,13 @@ def main(*names):
             print(asks)
             return 1
         if asks:
-            groups.append((number, asks))
+            groups.append((f"test-{number}", asks))
     if not groups:
         print("these packages have no tests of their own")
         return 0
     with ThreadPoolExecutor(GROUPS) as pool:
         results = list(pool.map(lambda one: run(*one), groups))
-    bad = [f"FAIL  group {number} ended with {code}" for (number, _), (code, said) in zip(groups, results) if code or not said["ok"]]
+    bad = [f"FAIL  {step} ended with {code}" for (step, _), (code, said) in zip(groups, results) if code or not said["ok"]]
     for _, said in results:
         for line in told(said):
             print(line)
@@ -130,4 +132,4 @@ def main(*names):
 
 
 if __name__ == "__main__":
-    sys.exit(again(sys.argv[2]) if sys.argv[1:2] == ["--again"] else main(*sys.argv[1:]))
+    sys.exit(again(*sys.argv[2:]) if sys.argv[1:2] == ["--again"] else main(*sys.argv[1:]))

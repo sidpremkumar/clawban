@@ -99,11 +99,13 @@ class Grouped(unittest.TestCase):
                 self.assertEqual((self.code, [line[6:] for line in said if line.startswith("late  ")]), (wants, list(stops) if wants == 75 else []))
 
     def test_each_that_was_late_runs_by_itself_with_its_usual_limit_and_has_to_pass(self):
-        for stop, ran, code, wants in ("Complete", "a.one", 0, 0), ("Timeout", "a.one", 1, 1), ("Failed", "a.one", 1, 1), ("Complete", "a.other", 0, 1):
-            with self.subTest(stop=stop, ran=ran), tempfile.TemporaryDirectory() as folder:
+        seen = "".join(f"a.{name} (depth 0, Direct) native\n  fail cases=1: a wrong answer\n" for name in ("one", "two"))
+        for kind, stop, ran, code, wants in (("test", "Complete", "a.one", 0, 0), ("test", "Timeout", "a.one", 1, 1), ("test", "Failed", "a.one", 1, 1), ("test", "Complete", "a.other", 0, 1),
+                                             ("asan", "Complete", "a.one", 0, 0), ("asan", "Failed", "a.one", 1, 1), ("ubsan", "Complete", "a.one", 0, 1)):
+            with self.subTest(kind=kind, stop=stop, ran=ran), tempfile.TemporaryDirectory() as folder:
                 root = pathlib.Path(folder)
                 (root / "a_tests.blood").write_text('namespace a\ntest "one" {}\ntest "two" {}\n')
-                (root / "log").write_text("FAIL  a.one: Timeout\nlate  a.one\nlate  a.two\n")
+                (root / "log").write_text("FAIL  a.one: Timeout\nlate  a.one\nlate  a.two\n" if kind == "test" else f"{seen}picked=9 failed={2 if kind == 'asan' else 3} skipped=0\n")
                 asked, names = [], {"a.one": ran}
                 def blood(command, **how):
                     asked.append(command[3:])
@@ -112,8 +114,8 @@ class Grouped(unittest.TestCase):
                     return mock.Mock(returncode=0 if good else code, stdout=json.dumps(said))
                 with mock.patch.multiple(facts, ROOT=root, files=lambda: ["a_tests.blood"], packages=lambda: {"a": ("",)}, owner=lambda f, have: "a"), mock.patch.object(subprocess, "run", blood), \
                         contextlib.redirect_stdout(io.StringIO()) as out:
-                    self.assertEqual(grouped.again(root / "log"), wants)
-                self.assertEqual(asked, [["blood", "--db", "build/db/test-1", "--json", "test", name] for name in ("a.one", "a.two")])
+                    self.assertEqual(grouped.again(root / "log", kind), wants)
+                self.assertEqual(asked, [["blood", "--db", f"build/db/{'test-1' if kind == 'test' else kind}", "--json", "test", *([] if kind == "test" else [f"--{kind}"]), name] for name in ("a.one", "a.two")])
                 self.assertIn("a.one; a.two", out.getvalue().splitlines()[-1])
 
     def test_a_group_that_never_came_to_its_tests_is_red_and_says_why(self):
