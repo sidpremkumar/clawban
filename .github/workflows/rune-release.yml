@@ -52,7 +52,8 @@ jobs:
         timeout-minutes: 5
         run: blood/scripts/pack/clear.sh blood/build || true
 
-      # Before the long check, and only when there is something to release. Nothing else is cleared away for it.
+      # Before the long check, and only when there is something to release. When less than 12 GB is free, the databases kept for pull requests go, as in
+      # ci.yml, and nothing else is cleared away for it. This run never reads them.
       # It has to be enough for what this run still writes. From nothing, the check took 2.8 GB at once and the release 3.3, without the zip of
       # publish.sh and the copy it unpacks. The rest is margin. If another job fills the disk meanwhile, a later step fails, and nothing is uploaded.
       - name: Room for the release
@@ -62,7 +63,10 @@ jobs:
           TMPDIR: ${{ runner.temp }}
         run: |
           plan=$(scripts/ci-release-plan.sh)
-          if [ "$plan" = release ]; then blood/scripts/pack/space.sh 8; fi
+          if [ "$plan" = release ]; then
+            KEPT="$HOME/Library/Caches/clawban-blood-kept" blood/scripts/kept.py room 12 || true
+            blood/scripts/pack/space.sh 8
+          fi
 
       # Blood itself, in a folder that is gone at the end. Nothing is installed.
       - name: Blood
@@ -140,7 +144,9 @@ jobs:
       - name: Room for the release
         if: needs.check.outputs.plan == 'release'
         timeout-minutes: 5
-        run: blood/scripts/pack/space.sh 8
+        run: |
+          KEPT="$HOME/Library/Caches/clawban-blood-kept" blood/scripts/kept.py room 12 || true
+          blood/scripts/pack/space.sh 8
 
       # Blood itself, in a folder that is gone at the end. Nothing is installed.
       - name: Blood

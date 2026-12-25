@@ -186,7 +186,8 @@ def run(step, *command):
     code = subprocess.run(command).returncode
     # Else it is the code that is wrong, and what was kept is as good as before.
     if not code:
-        gone(kept / step)
+        with contextlib.suppress(OSError):
+            gone(kept / step)
     return code
 
 
@@ -208,7 +209,8 @@ def keep(kept, build, now, most=None):
         new = kept / f"{step}.new"
         new.mkdir()
         copy(build / step, new / "db")
-        found = files(new / "db")
+        # Of what was built, as another run may clear away the copy meanwhile: then it isn't good, and says so when it is taken.
+        found = files(build / step)
         (new / "made.json").write_text(json.dumps({"fits": now, "size": sum(size for size, _ in found.values()), "files": found}))
         if (kept / step).exists():
             swap(new, kept / step)
