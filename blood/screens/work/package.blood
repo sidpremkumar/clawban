@@ -1,8 +1,17 @@
-/// Work: what the agents build, project by project. A stub until its own card, so that the cards after this one change no list of packages.
+/// Work: every project's tasks and missions as a list of four states or as a board's columns, and the page of one of them, with its talk
+/// on the left and its result, plan and changes on the right.
 Package {
-    name: "screens.work", caps: []
+    name: "screens.work"
+    caps: [.Fs, .Random]
     deps: [
+        Dep { name: "base", source: .Path { path: "../../base" }, caps: [] }
+        Dep { name: "data", source: .Path { path: "../../data" }, caps: [] }
+        Dep { name: "json", source: .Path { path: "../../json" }, caps: [] }
         Dep { name: "kit", source: .Path { path: "../../kit" }, allow_ffi: true }
+        Dep { name: "screens.board", source: .Path { path: "../board" }, caps: [.Fs, .Random], allow_ffi: true }
+        Dep { name: "screens.pulls", source: .Path { path: "../pulls" }, allow_ffi: true }
+        Dep { name: "screens.sent", source: .Path { path: "../sent" }, allow_ffi: true }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
     ]
+    test_deps: [Dep { name: "samples", source: .Path { path: "../../scripts/samples" }, allow_ffi: true }]
 }

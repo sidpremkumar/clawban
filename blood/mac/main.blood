@@ -13,6 +13,7 @@ pub enum Msg {
     Toasts { what: kit.ToastIn }
     Side { what: sidebar.In }
     Home { what: screens.home.In }
+    Work { what: screens.work.In }
     Bridge { what: screens.bridge.In }
     Workshop { what: screens.workshop.In }
     WorkshopTick
@@ -135,7 +136,7 @@ pub struct Mac {
 fn Mac.work(a: Mac) -> recover.Work {
     recover.Work {
         screen: if a.window.side.on is .Workshop { "workshop" } else { "" }, draft: a.window.workshop.screen.draft_url()
-        chats: a.window.chats.unsent(), cards: a.window.unsent_cards(), inbox: a.window.inbox.screen.unsent(), home: a.window.home.screen.unsent(), bridge: a.window.bridge.unsent(), card: a.window.card.unsent(), missions: a.window.missions.screen.unsent(), making: a.window.unsent_making(), quick: a.window.quick.unsent(), pulls: a.window.pulls.unsent()
+        chats: a.window.chats.unsent(), cards: a.window.unsent_cards(), inbox: a.window.inbox.screen.unsent(), home: a.window.home.screen.unsent(), work: a.window.work.screen.unsent(), bridge: a.window.bridge.unsent(), card: a.window.card.unsent(), missions: a.window.missions.screen.unsent(), making: a.window.unsent_making(), quick: a.window.quick.unsent(), pulls: a.window.pulls.unsent()
     }
 }
 
@@ -146,6 +147,7 @@ fn Mac.restore(mut a: Mac, move back: recover.Start) {
     a.window.cards.bring_back(back.work.cards)
     a.window.inbox.screen.bring_back(back.work.inbox)
     a.window.home.screen.bring_back(back.work.home)
+    a.window.work.screen.bring_back(back.work.work)
     a.window.bridge.bring_back(back.work.bridge)
     a.window.card.bring_back(back.work.card)
     a.window.missions.screen.bring_back(back.work.missions)
@@ -314,6 +316,7 @@ impl shell.App<Win, Msg> for Mac {
         }
         a.window.panel.room = size.w - a.window.side.wide()
         a.window.home.screen.width = a.window.panel.room
+        a.window.work.screen.sized(size.w, a.window.panel.room)
         a.window.bridge.width = a.window.panel.room
         a.window.show_bench()
         // Also T3 Code's, for the pages in a chat and for the canvases.
@@ -383,6 +386,7 @@ impl shell.App<Win, Msg> for Mac {
             .Panel { what } => a.on_panel(what, mut cmds)
             .Captain => a.window.panel.toggle()
             .Home { what } => a.on_home(what, mut cmds)
+            .Work { what } => a.on_work(what, mut cmds)
             .Bridge { what } => a.ask_bridge(mut cmds) { mut s, mut asked => s.on(what.clone(), mut asked) }
             .Card { what } => a.on_card(what, mut cmds)
             .Folder { path } => a.window.took_folder(path)
@@ -423,6 +427,7 @@ impl shell.App<Win, Msg> for Mac {
                 if a.window.cards.look != look { a.set_theme() }
                 if std.mem.replace(mut a.window.comes, false) { a.come() }
                 a.window.home_takes(it)
+                a.work_came(it, mut cmds)
                 a.bridge_reads(it, mut cmds)
                 a.cards_came(it, mut cmds)
                 a.card_came(it, mut cmds)
@@ -503,6 +508,7 @@ impl shell.App<Win, Msg> for Mac {
             }
         }
         a.heed_home(msg, on, mut cmds)
+        a.heed_work(msg, mut cmds)
         a.window.heed_bridge()
         // Before the missions, which it may tell to open another.
         a.window.heed_yard()
@@ -614,6 +620,7 @@ impl shell.App<Win, Msg> for Mac {
         if a.window.panel.measured(scene) { moved = true }
         // Those that can have a secret in a field hear of a window without them, too.
         if a.window.home.screen.measured(scene) { moved = true }
+        if a.window.work.screen.measured(scene, now_ns) { moved = true }
         if a.window.bridge.measured(scene) { moved = true }
         if a.window.has_yard() && a.window.yard.measured(scene) { moved = true }
         if a.window.page is .Some(_) && !a.window.has_yard() && !a.window.on_queue() && a.window.cards.screen.measured(scene, now_ns) { moved = true }

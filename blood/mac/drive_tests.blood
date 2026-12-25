@@ -229,7 +229,8 @@ priv fn missed(cases: Vec<str>) -> str needs { std.sys.Host, engine.Codes, std.t
                         let at: Vec<f32> = [(std.num.parse_u64(one) ?? 0).to_f32() for one in words.split(" ")]
                         r.click_at(at[0], at[1])
                     }
-                    if what == "type" { r.writes(words) }
+                    if what == "type" && case == "flow-work" { r.hear(.Work { what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: words.clone() } } } }) } else if what == "type" { r.writes(words) }
+                    if what == "size" && case == "flow-work" { let to = words.split(" "); r.sized((std.num.parse_u64(to[0]) ?? 0).to_f32(), (std.num.parse_u64(to[1]) ?? 0).to_f32()) }
                     if what == "wheel" && is_sized {
                         let at: Vec<f32> = [(std.num.parse_i64(one) ?? 0).to_f32() for one in words.split(" ")]
                         // Down is less than 0 for a mouse.
@@ -282,4 +283,9 @@ test "the made-up three hours away are what the scenes have, and each word that 
         missed(["flow-home"])?
     }
     assert gone == ""
+}
+
+test "each item, button and word that the window case of Work asks for is there with the made-up engine" {
+    let gone = provide { std.sys.Host, engine.Codes } { missed(["flow-work"])? }
+    std.test.assert_eq(gone, gone == "", true)
 }

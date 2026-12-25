@@ -1,0 +1,118 @@
+/// The one box to write in: whom it goes to and about which revision or run, and the words, which belong to exactly that. Words for a run
+/// that another one replaced go nowhere until the user says so.
+namespace screens.work
+
+/// Whom a message goes to. `run` is what makes the draft another one: the thread and when its agent started, or the mate's.
+struct To { board: base.Id<base.of.Board>, key: str, name: str, rev: str, who: str, run: str, thread: Option<base.TextId<base.of.Thread>> = .None, seat: data.Seat = .Captain, card: Option<base.Id<base.of.Card>> = .None, why_not: str = "" }
+
+/// The draft's name in `sent`: recipient and run. Board and subject are in the key.
+fn To.ask(to: To) -> str { "${to.who}|${to.run}" }
+/// The line above the box.
+fn To.line(to: To) -> str { "To: ${to.name}${if to.rev == "" { "" } else { " · ${to.rev}" }}" }
+
+priv fn Work.has_captain(s: Work, board: base.Id<base.of.Board>) -> bool {
+    let .Some(page) = s.page_of(board) else { return true }
+    page.seats.view_of().any({ one => one.seat is .Captain && (one.starting || one.status is .Some(status) && status != .Missing) })
+}
+
+/// `.None` until the page of the open one is there: before that nobody knows which run it is.
+fn Work.to(s: Work) -> Option<To> {
+    let subject = s.open?
+    match subject {
+        .Card(id) => {
+            let page = s.card.clone()?
+            let row = page.row
+            let key = "say-${row.board.text()}-${id.text()}"
+            if row.can_chat && row.thread is .Some(thread) {
+                let started: i64 = if page.card.agent is .Some(agent) { agent.value.started_at.ms } else { 0 }
+                return .Some(To { board: row.board, key, name: card_title(row), rev: "run ${page.card.past_thread_ids.len() + 1}", who: "agent", run: "${thread.text}@$started", thread: .Some(thread.clone()) })
+            }
+            .Some(s.to_captain(row.board, key, card_title(row), "", .Some(id)))
+        }
+        .Mission { board, mission } => {
+            let row = s.mission_of(mission)?
+            let key = "say-${board.text()}-${mission.text()}"
+            let rev = if row.mission.plan_revision is .Some(n) { "rev $n" } else { "no plan yet" }
+            if row.mission.mate is .Some(mate) { return .Some(To { board, key, name: row.mission.title.clone(), rev, who: "mate", run: "${mate.value.thread_id.text}@${mate.value.started_at.ms}", seat: .MissionMate(mission) }) }
+            .Some(s.to_captain(board, key, row.mission.title, rev, .None))
+        }
+    }
+}
+priv fn Work.to_captain(s: Work, board: base.Id<base.of.Board>, key: str, name: str, rev: str, card: Option<base.Id<base.of.Card>>) -> To {
+    To { board, key: key.clone(), name: name.clone(), rev: rev.clone(), who: "captain", run: "", card, why_not: if s.has_captain(board) { "" } else { "Nobody is there to read it: this project has no captain, and no agent has this yet." } }
+}
+
+/// Words typed for the same subject, for somebody who isn't who it goes to now.
+fn Work.stray(s: Work, to: To) -> Option<screens.sent.Typed> { s.sent.typed.find({ one => one.key == to.key && one.ask != to.ask() && one.words.value.trim() != "" }) }
+
+fn Work.words(s: Work, to: To) -> ui.TextField { if s.sent.draft(to.key, to.ask()) is .Some(typed) { typed.words } else { ui.TextField {} } }
+
+fn Work.typed(mut s: Work, what: kit.FieldIn, mut cmds: ui.Cmds<In>) {
+    let .Some(to) = s.to() else { return }
+    match what {
+        .Change { change } => { let i = s.sent.typing(to.key, to.ask()); let _ = s.sent.typed[i].words.apply_change(change) }
+        .Submit => { s.says() }
+        .Escape | .Leave => ()
+    }
+}
+
+/// Sends what is typed. The words stay in the box until the engine has them.
+fn Work.says(mut s: Work) {
+    let .Some(to) = s.to() else { return }
+    let text = s.words(to).value.trim().clone()
+    if text == "" || to.why_not != "" { return }
+    let command: data.Command = if to.thread is .Some(thread) { .Agent(.Send { thread: thread.clone(), text, deliver: .AfterTurn, pictures: [] }) } else { .Crew(.Tell { board: to.board, seat: to.seat, card: to.card, text, notes: [] }) }
+    let _ = s.asks(to.key, command, to.ask())
+}
+
+/// What was typed for another run goes to this one, into its box, or away.
+fn Work.strays(mut s: Work, ask: str, how: Stray, mut cmds: ui.Cmds<In>) {
+    let .Some(to) = s.to() else { return }
+    let .Some(old) = s.sent.draft(to.key, ask) else { return }
+    if s.sent.is_busy(to.key) { return }
+    s.sent.typed.retain({ one => !(one.key == to.key && one.ask == ask) })
+    if how == .Discard { return }
+    // Nothing that is in the box already gets lost.
+    let had = s.words(to).value.trim().clone()
+    s.sent.write(to.key, to.ask(), if had == "" { old.words.value.clone() } else { "$had ${old.words.value}" })
+    if how == .Send && had == "" { s.says() } else { cmds.focus(s.box_id()) }
+}
+
+/// The field, to give it the focus.
+fn Work.box_id(s: Work) -> ui.Id { s.at.child("halves").child("talk").child("composer").child("box").child("line").child("field").child("text") }
+
+fn draw_composer(mut v: ui.View<In>, s: Work, t: kit.Theme) {
+    let .Some(to) = s.to() else { return }
+    v.col("composer", ui.Box { gap: 8.0, pad: ui.Insets { left: INSIDE, right: INSIDE, top: 8.0, bottom: INSIDE } }) { mut v =>
+        if s.stray(to) is .Some(old) { draw_stray(mut v, s, old, t) }
+        let look = ui.Style { bg: .Some(t.color(.Card)), border_w: 1.0, border: .Some(t.color(.CardBorder)), radius: kit.RADIUS_LG }
+        v.col("box", ui.Box { gap: 8.0, pad: ui.Insets.all(10.0), style: v.style(look) }) { mut v =>
+            v.describe(0, "Message")
+            kit.one_line(mut v, "to", to.line(), t.strong(mut v, .Meta, .TextDim))
+            v.row("line", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                let busy = s.sent.is_busy(to.key)
+                let words = s.words(to)
+                let hint = if to.who == "agent" { "Message its agent…" } else if to.who == "mate" { "Message the mission's mate…" } else { "Message ${s.name_of(to.board)}'s captain…" }
+                kit.field(mut v, "field", to.line(), words, kit.FieldLook { hint, disabled: s.apart != "" || to.why_not != "" }, t, { move what => In.Words { what: move what } })
+                kit.button(mut v, "send", "Send", kit.ButtonLook { kind: .Primary, busy, disabled: busy || s.apart != "" || to.why_not != "" || words.value.trim() == "" }, t, .Say)
+            }
+            let why = if to.why_not != "" { to.why_not.clone() } else if s.apart != "" { "Not connected. What you write stays here." } else if s.sent.trouble_of(to.key) is .Some(it) { it.line() } else { "" }
+            if why != "" { v.text("why", why, t.words(mut v, .Meta, .AmberText)) }
+        }
+    }
+}
+
+priv fn draw_stray(mut v: ui.View<In>, s: Work, old: screens.sent.Typed, t: kit.Theme) {
+    let look = ui.Style { border_w: 1.0, border: .Some(t.color(.CardBorder)), radius: kit.RADIUS_LG }
+    v.col("stray", ui.Box { gap: 6.0, pad: ui.Insets.all(10.0), style: v.style(kit.coming(look, kit.COMING, 4.0)) }) { mut v =>
+        v.describe(0, "A draft for an earlier run")
+        v.text("title", "Send to replacement run?", t.strong(mut v, .Body, .Text))
+        let was = if old.ask.starts_with("captain|") { "You wrote this for the captain, before there was a run" } else { "The run you wrote this for was replaced" }
+        v.text("words", "$was: “${base.first_chars(old.words.value, 160)}”", t.words(mut v, .Meta, .TextDim))
+        let all: Vec<(str, Stray)> = [("Send it", .Send), ("Edit first", .Edit), ("Discard", .Discard)]
+        let widths: Vec<f32> = [kit.button_width(mut v, one.0, t) for one in all]
+        kit.flow(mut v, "buttons", s.talk_wide() - 2.0 * INSIDE - 22.0, 8.0, widths, { mut v, i =>
+            kit.button(mut v, "do-$i", all[i].0, kit.ButtonLook { disabled: s.apart != "" && i == 0 }, t, .Stray { ask: old.ask.clone(), how: all[i].1 })
+        }, .Whole)
+    }
+}
