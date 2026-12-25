@@ -62,7 +62,10 @@ test "the sidebar and the panel slide open and closed, and then nothing asks for
             std.test.assert_eq("on its way", mid > 1.0 && mid < full - 1.0, true)
             // What was in it goes with it, and leaves nothing behind.
             std.test.assert_eq("still seen", m.wide(id.child("inside")) > 100.0, true)
-            let _ = m.rests()
+            // It comes to its place without a jump.
+            let last = mid
+            while m.r.w.wants_frame_now() { last = m.wide(id); m.frame() }
+            std.test.assert_eq("no jump", (m.wide(id) - last).abs() < 1.0, true)
             std.test.assert_eq("there", m.wide(id), if opens { full } else { 0.0 })
             std.test.assert_eq("and in it", m.wide(id.child("inside")) > 100.0, opens)
         }
@@ -85,4 +88,25 @@ test "what comes or goes by itself in the sidebar, the panel or a board moves no
     std.test.assert_eq("cards that go", m.r.w.wants_frame_now(), false)
     m.r.page(boards(3))
     std.test.assert_eq("boards that come", m.r.w.wants_frame_now(), false)
+}
+
+test "a card's page slides open and closed in the panel's place, and then nothing asks for a frame" {
+    let m = moves()
+    let page = ui.key("mac").child("screens").child("rest").child("middle").child("card")
+    m.r.opens_card(21)
+    m.r.card(page_of(21, "Paint the pier"))
+    let _ = m.rests()
+    let full = m.wide(page)
+    std.test.assert_eq("open", full > 100.0, true)
+    for opens in [false, true] {
+        if opens { m.r.a.window.open_card(number(21)) } else { m.r.a.window.close_card() }
+        m.does(.Minute)
+        m.frame()
+        m.frame()
+        let mid = m.wide(page)
+        std.test.assert_eq("on its way", mid > 1.0 && mid < full - 1.0, true)
+        let _ = m.rests()
+        std.test.assert_eq("there", m.wide(page), if opens { full } else { 0.0 })
+        std.test.assert_eq("the panel", m.wide(m.r.a.window.panel.at) > 100.0, !opens)
+    }
 }
