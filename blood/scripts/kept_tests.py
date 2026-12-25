@@ -146,22 +146,22 @@ class Kept(unittest.TestCase):
                 said = kept.allowed({"KEPT": "/it", "GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": str(event), "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ATTEMPT": "1", **given})
                 self.assertIn(why, said) if why else self.assertIsNone(said)
 
-    def test_a_command_that_fails_with_a_copy_runs_from_nothing_unless_a_test_failed(self):
-        root = self.top / "blood"
-        self.build = root / "build/db"
+    def test_a_command_that_fails_with_a_copy_or_never_ends_runs_from_nothing_unless_a_test_failed(self):
+        self.build = self.top / "build/db"
         self.build.mkdir(parents=True)
-        # It says whether it had a database, and fails with one.
-        does = 'if [ -e build/db/check ]; then echo "%s"; exit 1; fi; echo from nothing; exit %d'
-        for with_one, code, wants in (("no such thing", 0, (0, "from nothing\n")), ("no such thing", 1, (1, "from nothing\n")), ("picked=1 failed=1 refused=0", 0, (1, "picked=1 failed=1 refused=0\n")),
-                                      ('{"failed":2}', 0, (1, '{"failed":2}\n')), ("failed=0 refused=1", 0, (0, "from nothing\n"))):
+        script = "import pathlib, sys; sys.path.insert(0, sys.argv[1]); import kept; kept.ROOT, kept.LONGEST = pathlib.Path.cwd(), 1; kept.fits = lambda: %r; sys.exit(kept.main('run', 'check', '/bin/bash', '-c', sys.argv[2]))" % NOW
+        env = {**{name: value for name, value in os.environ.items() if not name.startswith("GITHUB_")}, "KEPT": str(self.kept)}
+        for with_one, code, wants in (("echo no; exit 1", 0, (0, "from nothing\n")), ("echo no; exit 1", 1, (1, "from nothing\n")), ("echo picked=1 failed=1 refused=0; exit 1", 0, (1, "picked=1 failed=1 refused=0\n")),
+                                      ("echo '{\"failed\":2}'; exit 1", 0, (1, '{"failed":2}\n')), ("echo failed=0 refused=1; exit 2", 0, (0, "from nothing\n")), ("(sleep 987654 & echo failed=1; wait) | cat", 0, (0, "from nothing\n"))):
             with self.subTest(with_one=with_one, code=code):
                 self.built("check")
                 self.keep()
-                script = "import pathlib, sys; sys.path.insert(0, sys.argv[1]); import kept; kept.ROOT = pathlib.Path.cwd(); kept.fits = lambda: %r; sys.exit(kept.main('run', 'check', '/bin/bash', '-c', sys.argv[2]))" % NOW
-                env = {**{name: value for name, value in os.environ.items() if not name.startswith("GITHUB_")}, "KEPT": str(self.kept)}
-                done = subprocess.run([sys.executable, "-B", "-c", script, str(pathlib.Path(__file__).parent), does % (with_one.replace('"', '\\"'), code)], cwd=root, env=env, capture_output=True, text=True)
+                does = f"if [ -e build/db/check ]; then {with_one}; fi; echo from nothing; exit {code}"
+                done = subprocess.run([sys.executable, "-B", "-c", script, str(pathlib.Path(__file__).parent), does], cwd=self.top, env=env, capture_output=True, text=True, timeout=30)
                 self.assertEqual((done.returncode, done.stdout), wants, done.stderr)
-                self.assertEqual((self.kept / "check").exists(), done.stdout != "from nothing\n")
+                # Only a run from nothing that is good says that what was kept was not.
+                self.assertEqual((self.kept / "check").exists(), wants != (0, "from nothing\n"))
+        self.assertEqual(subprocess.run(["pgrep", "-f", "^sleep 987654"], capture_output=True, text=True).stdout, "")
 
     def test_whatever_is_wrong_with_the_folder_the_command_runs_and_nothing_turns_red(self):
         (self.top / "file").write_text("")
