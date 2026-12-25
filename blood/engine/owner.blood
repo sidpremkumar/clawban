@@ -254,7 +254,7 @@ priv fn Owner.put(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.M
     }
     let topics: Vec<data.Topic> = changed(o.boards.value, next.value)
     if saved is .Ok(.Some(theirs)) && o.replaced.is_none() {
-        o.replaced = .Some(data.Trouble { since: at, text: "Something else, such as another Mac, saved your boards after Clawban had read them. Clawban goes on with its own. The others are in the data folder, in $theirs." })
+        o.replaced = .Some(data.Trouble { since: at, text: "Something else, such as another Mac, changed the file with your boards after Clawban had read it. Clawban goes on with the boards it has. What was in the file is kept in the data folder, in $theirs." })
         topics.push(.Health)
     }
     let (before, now): (Vec<data.Trouble>, Vec<data.Trouble>) = (undelivered(o.boards.value), undelivered(next.value))

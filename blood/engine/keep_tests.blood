@@ -262,6 +262,12 @@ test "the user reads where the boards are that another Mac saved after the start
         let place: store.Place = store.Place.new(dir.join("data")?)?
         std.sys.Fs.make_dir_all(place.path())?
         for name in ["workspace.json", "workspace.backup.json"] { std.sys.write_text(dir.join("data/$name")?, START)? }
+        // The first start of all saves at once, a later one only when something changes.
+        if true {
+            let first: Shared<std.sync.Mutex<store.Held>> = hold(place)?
+            defer let_go(move first)
+            provide { InStore(place, first) } { let _ = Owner.start("zero", place, first, seen())? }
+        }
         let held: Shared<std.sync.Mutex<store.Held>> = hold(place)?
         defer let_go(move held)
         provide { InStore(place, held) } {
