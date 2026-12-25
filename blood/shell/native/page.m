@@ -165,6 +165,9 @@ uint64_t shell_page_opens(const uint8_t *url, size_t len, double since) {
 }
 
 @implementation ShellPage
+// AppKit finds a page for a drag behind a dialog too.
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)drag { return shell_slot_takes(self, drag.draggingLocation) ? [super draggingEntered:drag] : NSDragOperationNone; }
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)drag { return shell_slot_takes(self, drag.draggingLocation) ? [super draggingUpdated:drag] : NSDragOperationNone; }
 - (void)add:(int)kind text:(NSString *)text {
     if (g_events.count >= MOST_EVENTS) return;
     [g_events addObject:@[@(kind), @(self.host), @(self.slot), [text dataUsingEncoding:NSUTF8StringEncoding] ?: NSData.data]];
