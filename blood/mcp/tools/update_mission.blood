@@ -120,8 +120,8 @@ fn Call.decided(call: Call, m: data.Mission) -> Vec<(base.Id<base.of.Question>, 
 
 priv fn question_named(name: str, m: data.Mission) -> Option<base.Id<base.of.Question>> {
     for i in 0..m.questions.len() { if is_same("Q${i + 1}", name) { return .Some(m.questions[i].value.id) } }
-    let (id, key): (Option<base.Id<base.of.Question>>, str) = (base.Id.parse<base.of.Question>(name), letters_of(name))
-    for kept in m.questions { if id == .Some(kept.value.id) || (!key.is_empty() && letters_of(kept.value.question) == key) { return .Some(kept.value.id) } }
+    let (id, key): (Option<base.Id<base.of.Question>>, str) = (base.Id.parse<base.of.Question>(name), base.letters_of(name))
+    for kept in m.questions { if id == .Some(kept.value.id) || (!key.is_empty() && base.letters_of(kept.value.question) == key) { return .Some(kept.value.id) } }
     .None
 }
 

@@ -55,7 +55,7 @@ priv fn lost() -> Ended { .Gone(data.Gone { may_have_acted: true }) }
 
 test "a board's settings open from the menu bar, its toolbar and its row, also of a board that isn't on show" {
     let r = at_board()
-    for way in [Msg.Do { it: .BoardSettings }, .Cards { what: .Option(.Settings) }, .Side { what: .Settings(number(1)) }] {
+    for way in [Msg.Do { it: .BoardSettings }, .Cards { what: .Option(.Settings) }, .Side { what: .Give(.Settings(number(1))) }] {
         r.hear(way.clone())
         assert r.shows_own(1)
         // The user looks at the settings, not at the board under them.
@@ -64,7 +64,7 @@ test "a board's settings open from the menu bar, its toolbar and its row, also o
         r.press("Cancel")
         assert !r.a.window.board_prefs.is_open() && r.commands().is_empty()
     }
-    r.hear(.Side { what: .Settings(number(2)) })
+    r.hear(.Side { what: .Give(.Settings(number(2))) })
     assert !r.a.window.board_prefs.is_open() && r.a.window.reads.contains(.Board(number(2)))
     r.brings(.Board(number(2)), .Board(board_page(2, false)))
     assert r.shows_own(2) && r.a.window.side.on == .Board(number(1))
@@ -236,7 +236,7 @@ test "while worktrees are being removed a second press sends nothing, also from 
     // Another board's have to wait for it.
     r.press("Close")
     r.press("Cancel")
-    r.hear(.Side { what: .Settings(number(2)) })
+    r.hear(.Side { what: .Give(.Settings(number(2))) })
     r.brings(.Board(number(2)), .Board(board_page(2, false)))
     r.on_own(.Worktrees { from: r.w.focused() })
     assert r.says("Worktrees of another board are still being removed.") && !r.a.window.board_prefs.shows_sweep()
@@ -366,7 +366,7 @@ test "a sheet that closes and leads to a board's settings or the form for a new 
     let r = crewed()
     r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
     r.shows(board_page(1, false))
-    for (way, is_form) in [(Msg.Panel { what: .Settings }, false), (.Side { what: .Settings(number(1)) }, false), (.Side { what: .NewBoard }, true)] {
+    for (way, is_form) in [(Msg.Panel { what: .Settings }, false), (.Side { what: .Give(.Settings(number(1))) }, false), (.Side { what: .Give(.NewBoard) }, true)] {
         r.presses(.PickThread)
         assert r.a.window.is_asked()
         // The layout still has the sheet while both are heard.
@@ -385,7 +385,7 @@ test "a board's settings whose page comes late don't open over a question that c
     for asks in [false, true] {
         let r = on_board()
         r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
-        r.hear(.Side { what: .Settings(number(2)) })
+        r.hear(.Side { what: .Give(.Settings(number(2))) })
         assert !r.a.window.board_prefs.is_open()
         if asks { r.hear(.Side { what: .Ask(.Delete(number(1))) }) }
         r.shows(board_page(2, false))

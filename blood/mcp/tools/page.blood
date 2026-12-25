@@ -16,14 +16,8 @@ priv fn show_board(call: Call) -> Said needs { data.Engine } fails { data.Refuse
     let page: data.BoardPage = call.board_or_own()?
     let .Inbox(rows) = data.Engine.read(.Inbox(.Some(page.board.id)))? else { fail unexpected() }
     let shown: Shown = Shown { call: call.clone(), page: page.clone(), cards: cards_on(page.board.id)? }
-    let html: str = shown.html([row.item.clone() for row in rows if is_for_user(page.board, row.item)])
+    let html: str = shown.html([row.item.clone() for row in rows if row.item.resolved_at.is_none() && row.item.discussed_at.is_none() && !row.in_review])
     Said { page: .Some(html), ..said(READY, PageInfo { title: "${base.first_chars(page.board.name, 180)} board", height: HEIGHT })? }
-}
-
-/// Open, not being talked about already, and seen by the captain where a minion wrote it.
-priv fn is_for_user(board: data.Board, item: data.InboxItem) -> bool {
-    if item.resolved_at.is_some() || item.discussed_at.is_some() { return false }
-    board.captain.is_none() || board.minion.is_none() || item.reviewed_at.is_some() || item.notified_at.is_some()
 }
 
 /// Fit for a page, between its tags and in quotes.

@@ -29,7 +29,7 @@ priv fn milestone_of(m: data.Mission, project: base.TextId<base.of.LinearProject
 /// both sides the mission's stays. What isn't written yet stays a difference, so that a later pass sees it.
 fn compare(m: data.Mission, to: data.MissionLinear, there: data.Named) -> Compared {
     let is_new_name: bool = m.title != there.name && m.title != to.pushed_name
-    let (ours, known, theirs): (str, str, str) = (data.even_words(m.goal), data.even_words(to.pushed_goal), data.even_words(there.more))
+    let (ours, known, theirs): (str, str, str) = (base.one_line(m.goal), base.one_line(to.pushed_goal), base.one_line(there.more))
     let is_torn: bool = ours != theirs && ours != known && theirs != known
     let is_new_goal: bool = ours != known && theirs == known
     let writes: bool = m.may_write_milestone()
@@ -91,7 +91,7 @@ pub fn sync_missions(boards: data.Workspace, board: base.Id<base.of.Board>) -> M
         }
         if boards.keeps_milestone(m.updated_at) { continue }
         // One just like it that no mission has was made by an earlier try whose answer got lost.
-        let made: data.Named = if listed.find({ l => l.name == m.title && data.even_words(l.more) == data.even_words(m.goal) && !taken.contains(l.id) }) is .Some(own) { own } else {
+        let made: data.Named = if listed.find({ l => l.name == m.title && base.one_line(l.more) == base.one_line(m.goal) && !taken.contains(l.id) }) is .Some(own) { own } else {
             outside.Linear.save_milestone(project.text, .None, m.title, m.goal) catch { why => { not_saved(m, why, mut trouble); continue } }
         }
         taken.push(made.id.clone())

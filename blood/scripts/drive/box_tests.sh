@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds and runs ahead_tests.m, box_tests.m, copy_tests.m, opening_tests.m, picture_tests.m, secret_tests.m and slot_tests.m. They open no window and take no focus.
+# Builds and runs ahead_tests.m, box_tests.m, copy_tests.m, opening_tests.m, picture_tests.m, place_tests.m, secret_tests.m and slot_tests.m. They open no window and take no focus.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 mkdir -p build/drive
@@ -13,10 +13,15 @@ build -DNSBeep=beeped scripts/drive/opening_tests.m $native/opening.m $native/we
 build scripts/drive/box_tests.m $native/app.m $native/composer.m $native/menu.m $native/tray.m -o build/drive/box_tests
 build -framework WebKit -framework Network scripts/drive/ahead_tests.m $native/page.m -o build/drive/ahead_tests
 build -framework WebKit -framework Network scripts/drive/copy_tests.m $native/{page,pick}.m -o build/drive/copy_tests
+# With an id, for its settings are its own. They go at its end.
+echo '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.clawban.blood.place-tests</string></dict></plist>' >build/drive/place.plist
+build -Wl,-sectcreate,__TEXT,__info_plist,build/drive/place.plist scripts/drive/place_tests.m $native/app.m -o build/drive/place_tests
 wait $pictures
 wait $slots
 wait $opening
 wait $secret
 failed=0; export LEFT_OUT; LEFT_OUT="$(scripts/facts.py left_out box)"
-for one in picture slot opening secret box ahead copy; do echo "$one:"; "build/drive/${one}_tests" || failed=1; done
+for one in picture place slot opening secret box ahead copy; do echo "$one:"; "build/drive/${one}_tests" || failed=1; done
+# macOS leaves an empty file of them.
+rm -f "$HOME/Library/Preferences/dev.clawban.blood.place-tests.plist"
 exit $failed

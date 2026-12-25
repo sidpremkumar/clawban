@@ -81,12 +81,12 @@ priv fn take_details(mut card: data.Card, issue: data.Issue, seen: data.Seen) {
 
 priv fn short_notes(description: str, url: str) -> str {
     let text: str = description.trim()
-    let head: str = first_chars(text, NOTES_LIMIT)
+    let head: str = base.first_chars(text, NOTES_LIMIT)
     if head == text { return text }
     // At the last line or word that fits, unless that throws away half.
     let cut: Option<u64> = try head.rfind("\n")
     if cut.is_none() { cut = try head.rfind(" ") }
-    if cut is .Some(at) { if first_chars(head[0..at], NOTES_LIMIT / 2 + 1).len() < at { head = head[0..at].clone() } }
+    if cut is .Some(at) { if base.first_chars(head[0..at], NOTES_LIMIT / 2 + 1).len() < at { head = head[0..at].clone() } }
     "${head.trim()}\n\n… (cut short; the full description is in Linear: $url)"
 }
 

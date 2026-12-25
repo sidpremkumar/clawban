@@ -38,7 +38,7 @@ fn item_key(id: str) -> str { "inbox-${number<base.of.Board>(1).text()}-$id" }
 fn agent_key() -> str { "agent-${number<base.of.Board>(1).text()}-${number<base.of.Card>(9).text()}" }
 /// Everything that is kept or shown, but for the order to the engine.
 fn Rig.knows(r: Rig, secret: str) -> bool {
-    r.says(secret) || r.a.work().chats.contains(secret) || r.a.work().inbox.contains(secret) || r.a.window.inbox.screen.unsent().contains(secret) || std.json.encode(r.a.window.left).contains(secret)
+    r.says(secret) || r.a.work().chats.contains(secret) || r.a.work().inbox.contains(secret) || r.a.window.inbox.screen.sent.written().contains(secret) || std.json.encode(r.a.window.left).contains(secret)
 }
 
 test "the inbox shows in its tab, and as the tray between the captain's chat and its box, but over no other chat" {

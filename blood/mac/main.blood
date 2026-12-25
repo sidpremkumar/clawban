@@ -129,13 +129,13 @@ pub struct Mac {
     notice: str = ""
 }
 
-fn Mac.work(a: Mac) -> recover.Work { recover.Work { chats: a.window.chats.unsent(), cards: a.window.unsent_cards(), inbox: a.window.inbox.screen.unsent(), bridge: a.window.bridge.unsent(), card: a.window.card.unsent(), missions: a.window.missions.screen.unsent(), making: a.window.unsent_making(), quick: a.window.quick.unsent(), pulls: a.window.pulls.unsent() } }
+fn Mac.work(a: Mac) -> recover.Work { recover.Work { chats: a.window.chats.unsent(), cards: a.window.unsent_cards(), inbox: a.window.inbox.screen.sent.written(), bridge: a.window.bridge.sent.written(), card: a.window.card.unsent(), missions: a.window.missions.screen.unsent(), making: a.window.unsent_making(), quick: a.window.quick.unsent(), pulls: a.window.pulls.unsent() } }
 
 fn Mac.restore(mut a: Mac, move back: recover.Start) {
     a.window.chats.bring_back(back.work.chats)
     a.window.cards.bring_back(back.work.cards)
-    a.window.inbox.screen.bring_back(back.work.inbox)
-    a.window.bridge.bring_back(back.work.bridge)
+    a.window.inbox.screen.sent.read_back(back.work.inbox)
+    a.window.bridge.sent.read_back(back.work.bridge)
     a.window.card.bring_back(back.work.card)
     a.window.missions.screen.bring_back(back.work.missions)
     a.window.making.bring_back(back.work.making)
@@ -187,11 +187,6 @@ fn Mac.reopen(mut a: Mac) {
     a.open = true
 }
 
-/// Until the screens are there that take it.
-fn Mac.not_yet(mut a: Mac, what: str, mut cmds: ui.Cmds<Msg>) {
-    a.show(kit.Toast { mood: .Info, title: "$what isn't in this version yet.", key: "later" }, mut cmds)
-}
-
 fn Mac.on_side(mut a: Mac, move what: sidebar.In, mut cmds: ui.Cmds<Msg>) {
     if what is .Services { open: true } { a.window.asking.wants = true }
     kit.give(move what, mut cmds, { move what => Msg.Side { what: move what } }) { move what, mut asked => a.window.side.on(move what, mut asked) }
@@ -200,8 +195,7 @@ fn Mac.on_side(mut a: Mac, move what: sidebar.In, mut cmds: ui.Cmds<Msg>) {
         if out is .NewBoard { makes = .Some("") }
         if out is .NewBoardFor { project } { makes = .Some(project.clone()) }
     }
-    let later = a.window.heed()
-    if later != "" { a.not_yet(later, mut cmds) }
+    a.window.heed()
     if makes is .Some(project) { a.make(true, project, mut cmds) }
 }
 
@@ -232,8 +226,8 @@ fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
             return
         }
         .ToggleSidebar => return a.on_side(.Toggle, mut cmds)
-        .Back => return a.on_side(.Back, mut cmds)
-        .Forward => return a.on_side(.Forward, mut cmds)
+        .Back => return a.on_side(.Give(.Back), mut cmds)
+        .Forward => return a.on_side(.Give(.Forward), mut cmds)
         .NewCard => return a.new_card(mut cmds)
         .BoardSettings => {
             if a.window.side.on is .Board(id) { a.window.board_prefs.to = .Some(id) } else { a.show(kit.Toast { mood: .Info, title: "Open a board first.", key: "later" }, mut cmds) }
@@ -252,7 +246,7 @@ fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
         }
         .Diagnostics => return a.window.open_diagnostics()
         .ToggleBridge => {
-            if a.window.side.on is .Bridge { a.on_side(.Back, mut cmds) } else {
+            if a.window.side.on is .Bridge { a.on_side(.Give(.Back), mut cmds) } else {
                 a.window.heads(.None)
                 a.window.side.on = .Bridge
             }
@@ -276,7 +270,7 @@ impl shell.App<Win, Msg> for Mac {
     fn theme(a: Self) -> view kit.Theme { a.theme }
 
     fn windows(a: Self) -> Vec<shell.Spec<Win>> {
-        let all: Vec<shell.Spec<Win>> = [shell.Spec { win: Win.Main, title: "Clawban", w: 1280.0, h: 800.0, min_w: 900.0, min_h: 560.0, shown: a.open, lights: .Some((14.0, 15.0)) }]
+        let all: Vec<shell.Spec<Win>> = [shell.Spec { win: Win.Main, title: "Clawban", w: 1280.0, h: 800.0, min_w: 900.0, min_h: 560.0, shown: a.open, lights: .Some((14.0, 15.0)), kept: a.has_tray }]
         if a.window.quick.on { all.push(quick_window(a.theme)) }
         all
     }
@@ -510,8 +504,7 @@ impl shell.App<Win, Msg> for Mac {
         if had_prefs && !a.window.has_setup() { a.to_finds(mut cmds) }
         if a.window.arrive() is .Some(toast) { a.show(toast, mut cmds) }
         if a.window.side.on is .Bridge && !(on is .Bridge) { a.show_bridge(mut cmds) }
-        let later = a.window.heed_panel()
-        if later != "" { a.not_yet(later, mut cmds) }
+        a.window.heed_panel()
         // A captain who has no place to work leads to the settings of the board.
         a.open_board_prefs(mut cmds)
         a.heed_board_prefs(mut cmds)

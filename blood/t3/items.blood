@@ -50,7 +50,7 @@ fn item_of(mut shelf: Shelf, row: Row, is_first: bool, mask: |str| -> str) -> Op
         _ => {
             let call = call_of(shelf.folder, kind, payload, title, mask)
             item.text = call.line
-            item.body = .Call { tool: call.tool, input: capped(call.input), output: capped(call.output), drawn: if item.state != .Done && call.drawn is .Some(.Canvas { .. }) { .None } else { call.drawn } }
+            item.body = .Call { tool: call.tool, input: base.capped(call.input, LONGEST_OUTPUT), output: base.capped(call.output, LONGEST_OUTPUT), drawn: if item.state != .Done && call.drawn is .Some(.Canvas { .. }) { .None } else { call.drawn } }
         }
     }
     .Some(item)
@@ -78,7 +78,7 @@ priv fn call_of(folder: str, kind: str, payload: std.json.Value, title: Option<s
             let file = mask(json.text_in(payload, "fileName") ?? "")
             let diff = mask(json.text_in(payload, "diffStr") ?? "")
             let verb = if diff.starts_with("--- /dev/null") { "Created" } else { "Edited" }
-            Call { tool: .Edit, line: "$verb ${code(last_part(file) ?? "file", 200)}", input: file, output: diff }
+            Call { tool: .Edit, line: "$verb ${code(base.last_part(file) ?? "file", 200)}", input: file, output: diff }
         }
         "file_search" => {
             let pattern = mask(either(json.text_in(payload, "pattern"), title) ?? "")
@@ -147,21 +147,6 @@ fn drawn_in(folder: str, output: std.json.Value, mask: |str| -> str) -> Option<d
 
 /// The first line of `text` as code, cut after `most` characters.
 priv fn code(text: str, most: u64) -> str { "`${first_line(text, most).replace("`", "'")}`" }
-
-/// `text` cut to `LONGEST_OUTPUT`, with how much is missing.
-fn capped(text: str) -> str {
-    let kept = base.first_chars(text, LONGEST_OUTPUT)
-    let left: u64 = 0
-    for c in text[kept.len()..].chars() { left += 1 }
-    if left == 0 { kept } else { "$kept\n… ($left more characters)" }
-}
-
-/// Of a path; `.None` when it has none.
-fn last_part(path: str) -> Option<str> {
-    let name: Option<str> = .None
-    for part in path.split("/") { if part != "" { name = .Some(part.clone()) } }
-    name
-}
 
 /// What was asked, never with a secret in it: T3 doesn't record one.
 priv fn asked_text(kind: data.RequestKind, payload: std.json.Value, mask: |str| -> str) -> str {

@@ -85,6 +85,9 @@ pub struct BoardIcon { @std.Json(omit_empty: true) pub emoji: Option<str> = .Non
     pub use_clove: bool = true
 }
 
+/// What it has for its agents, if anything.
+pub fn RexWorkspace.for_agents(w: RexWorkspace) -> Option<RexChoice> { .Some(w.models.clone()?.value.agent.clone()?.value.clone()) }
+
 /// The repository whose own commands the user allows here, if they do.
 pub fn RexWorkspace.allowed(at: RexWorkspace) -> Option<str> { if at.approve_clove_steps == .Some(true) { .Some(at.repo_path.clone()) } else { .None } }
 
@@ -313,6 +316,21 @@ pub fn Board.syncs_with(on: Board, team: base.TextId<base.of.LinearTeam>, projec
 pub fn Board.takes(on: Board, issue: Issue) -> bool {
     let .Some(link) = on.linear else { return true }
     link.value.team_id == issue.team && (link.value.project_id.is_none() || link.value.project_id == issue.project)
+}
+
+/// The column with this role, a hidden one only when there is no other.
+pub fn Board.column_for(board: Board, role: ColumnRole) -> Option<u64> {
+    let all = board.columns.view_of()
+    if all.find_index({ c => c.value.role == role && !c.value.hidden }) is .Some(shown) { return .Some(shown) }
+    all.find_index({ c => c.value.role == role })
+}
+
+pub fn Board.first_shown(board: Board) -> Option<u64> { board.columns.find_index({ c => !c.value.hidden }) }
+
+/// Where a new card goes when nobody says: To Do, else Backlog, else the first column that is shown.
+pub fn Board.usual_column(board: Board) -> Option<Column> {
+    let at = board.column_for(.Todo) ?? board.column_for(.Backlog) ?? board.first_shown()?
+    .Some(board.columns[at].value.clone())
 }
 
 /// What `old` watched is watched by the one that takes over from it, each pull request once, also when that one watches it already.

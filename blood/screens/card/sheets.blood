@@ -141,17 +141,14 @@ pub fn Sheets.went(mut s: Sheets, n: u64, how: data.How) -> bool {
         s.open = .Some(o)
         return false
     }
-    let (why, unsure) = match how {
-        .Done => {
-            if o.kind is .Ticket(l) && l.moves_to(o.card, o.board) is .Some(board) { s.outs.push(.Moved { card: o.card.id, board }) }
-            s.outs.push(.Closed)
-            return false
-        }
-        .Refused(it) => (if it.quoted == "" { it.why.clone() } else { "${it.why} ${it.quoted}" }, it.may_have_happened)
-        .Gone(it) => ("Clawban's engine didn't answer.", it.may_have_acted)
+    let .Some(no) = how.refusal() else {
+        if o.kind is .Ticket(l) && l.moves_to(o.card, o.board) is .Some(board) { s.outs.push(.Moved { card: o.card.id, board }) }
+        s.outs.push(.Closed)
+        return false
     }
+    let why = if no.quoted == "" { no.why.clone() } else { "${no.why} ${no.quoted}" }
     o.sent = .None
-    o.why = if unsure { "$why It may have happened all the same: look before you try again." } else { why }
+    o.why = if no.may_have_happened { "$why It may have happened all the same: look before you try again." } else { why }
     s.outs.push(.Say { text: o.why.clone() })
     s.open = .Some(o)
     true

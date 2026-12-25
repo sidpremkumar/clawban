@@ -80,15 +80,15 @@ fn press_of(c: data.CardRow) -> Option<AgentDo> {
 fn agent_menu<Msg>(c: data.CardRow, now: base.Moment, mut m: shell.Menu<Msg>, send: |In| -> Msg) {
     let open = reviews(c)
     if open.len() == 1 {
-        m.item("Open PR in Linear", send(.Agent { card: c.id, what: .Review { url: open[0].url.clone(), on_github: false } }))
-        m.item("Open PR on GitHub", send(.Agent { card: c.id, what: .Review { url: open[0].url.clone(), on_github: true } }))
+        m.item("Open PR in Linear", send(.Give(.Agent { card: c.id, what: .Review { url: open[0].url.clone(), on_github: false } })))
+        m.item("Open PR on GitHub", send(.Give(.Agent { card: c.id, what: .Review { url: open[0].url.clone(), on_github: true } })))
     }
-    if c.can_chat { m.item("Open Chat", send(.Agent { card: c.id, what: .Chat })) }
-    if c.has_app() { m.item(app_words(c), send(.Agent { card: c.id, what: .OpenApp })) }
-    m.item("Show on Board in Clawban", send(.Agent { card: c.id, what: .Card }))
+    if c.can_chat { m.item("Open Chat", send(.Give(.Agent { card: c.id, what: .Chat }))) }
+    if c.has_app() { m.item(app_words(c), send(.Give(.Agent { card: c.id, what: .OpenApp }))) }
+    m.item("Show on Board in Clawban", send(.Give(.Agent { card: c.id, what: .Card })))
     if c.has_news(now) {
         m.line()
-        m.item("Mark as Read", send(.Read { card: .Some(c.id) }))
+        m.item("Mark as Read", send(.Give(.Read { card: .Some(c.id) })))
     }
 }
 
@@ -101,7 +101,7 @@ priv fn draw_group(mut v: ui.View<In>, group: data.AgentGroup, count: u64, t: ki
             v.stack("clear", ui.Box { w: .Hug }) { mut v =>
                 let clear = ui.Color.clear()
                 let style = ui.Style { font: t.font(.Micro), color: .Some(t.color(.SidebarMuted)), hover_color: .Some(t.color(.SidebarText)), bg: .Some(clear), hover_bg: .Some(clear), pressed_bg: .Some(clear), pad: ui.Insets.zero(), text_trim: .Cap, focus_for: v.scope_id().child("press") }
-                v.button_box("press", "Clear All", .Hug, kit.pt(std.num.max(t.scaled(16.0), t.touch())), v.style(style), .Read { card: .None })
+                v.button_box("press", "Clear All", .Hug, kit.pt(std.num.max(t.scaled(16.0), t.touch())), v.style(style), .Give(.Read { card: .None }))
                 v.describe(0, "Mark every finished run as seen")
                 kit.tip(mut v, "Mark every finished run as seen")
             }
@@ -124,7 +124,7 @@ priv fn draw_agent(mut v: ui.View<In>, s: Sidebar, c: data.CardRow, group: data.
     let time = if group is .Running && c.agent_since is .Some(since) { ran(s.now.since(since).ms) } else { "" }
     let end = v.scope_id().child("row").child("tools").child("open").child("press")
     v.stack("row", ui.Box { h: high(t) }) { mut v =>
-        kit.pressable(mut v, "${c.title}, ${group.label()}", kit.RowLook { help }, t, if press_of(c) is .Some(what) { .Agent { card: c.id, what: move what } } else { .Menu { of: .Reviews(c.id), at: .None } })
+        kit.pressable(mut v, "${c.title}, ${group.label()}", kit.RowLook { help }, t, if press_of(c) is .Some(what) { .Give(.Agent { card: c.id, what: move what }) } else { .Menu { of: .Reviews(c.id), at: .None } })
         v.on_input { move e => row_heard(of, e) }
         kit.row_face(mut v, SIDE, 7.0) { mut v =>
             v.row("mark", ui.Box { w: kit.pt(t.scaled(15.0)), align: .Center, justify: .Center }) { mut v =>
@@ -139,7 +139,7 @@ priv fn draw_agent(mut v: ui.View<In>, s: Sidebar, c: data.CardRow, group: data.
         let chat = open.len() > 0 && c.can_chat
         if chat || c.has_app() {
             v.row("tools", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets { right: 5.0 }, style: v.style(ui.Style { opacity: if s.focus == end { 1.0 } else { UNSEEN }, hover_opacity: .Some(1.0), inherit_hover: true }) }) { mut v =>
-                kit.icon_button(mut v, "open", if chat { "Open Chat" } else { app_words(c) }, if chat { "bubble.left" } else { "arrow.up.right.square" }, kit.ButtonLook {}, t, .Agent { card: c.id, what: if chat { .Chat } else { .OpenApp } })
+                kit.icon_button(mut v, "open", if chat { "Open Chat" } else { app_words(c) }, if chat { "bubble.left" } else { "arrow.up.right.square" }, kit.ButtonLook {}, t, .Give(.Agent { card: c.id, what: if chat { .Chat } else { .OpenApp } }))
             }
         }
     }
@@ -175,7 +175,7 @@ priv fn draw_foot(mut v: ui.View<In>, s: Sidebar, t: kit.Theme) {
     kit.rule(mut v, "foot-line", t, .SidebarBorder)
     if s.offers_rex {
         v.stack("rex", ui.Box { h: high(t), pad: ui.Insets { left: 6.0, right: 6.0, top: 3.0 } }) { mut v =>
-            kit.pressable(mut v, "Rex detected. Enable Rex Runtime.", kit.RowLook { help: "Rex is installed on this Mac. Click to enable Rex Runtime and import active sessions." }, t, .OfferRex)
+            kit.pressable(mut v, "Rex detected. Enable Rex Runtime.", kit.RowLook { help: "Rex is installed on this Mac. Click to enable Rex Runtime and import active sessions." }, t, .Give(.OfferRex))
             kit.row_face(mut v, SIDE, 6.0) { mut v =>
                 kit.dot(mut v, "dot", 6.0, t.color(.Accent))
                 kit.row_name(mut v, "Rex detected · Enable…", 1.0, t.words(mut v, .Meta, .SidebarText))
@@ -199,7 +199,7 @@ priv fn draw_foot(mut v: ui.View<In>, s: Sidebar, t: kit.Theme) {
                 }
             }
         }
-        kit.icon_button(mut v, "settings", "Open Settings", "gearshape", kit.ButtonLook { tip: "Settings (⌘,)" }, t, .AppSettings)
+        kit.icon_button(mut v, "settings", "Open Settings", "gearshape", kit.ButtonLook { tip: "Settings (⌘,)" }, t, .Give(.AppSettings))
     }
 }
 

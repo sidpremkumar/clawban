@@ -70,7 +70,7 @@ priv fn start_agent(call: Call) -> Said needs { data.Engine } fails { data.Refus
         if named is .Some(name) { model = ", model $name" }
         if named.is_some() || call.words("cli")?.is_some() {
             let usual: data.RexChoice = data.RexChoice { cli: settings()?.rex.value.default_cli.value.card }
-            if (if card.rex.is_some() { card.rex.clone() } else { board.rex.clone() }) is .Some(rex) && rex.value.models is .Some(models) && models.value.agent is .Some(own) { usual = own.value.clone() }
+            if (if card.rex.is_some() { card.rex.clone() } else { board.rex.clone() }) is .Some(rex) && rex.value.for_agents() is .Some(own) { usual = own }
             how.rex = .Some(call.rex_choice(usual)?)
         }
     } else {

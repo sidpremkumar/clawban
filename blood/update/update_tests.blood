@@ -24,9 +24,22 @@ test "an update that is asked for is looked for, fetched and put in, however bus
     assert hears(mut u, COMES.to_vec()) == [.Fetch, .Install] && u.says() == "0.1.8 goes in when Clawban quits" && u.ask() is .None
     // Sparkle couldn't, after all.
     assert hears(mut u, ["refused the disk is full"]).is_empty() && u.says() == "Update refused: the disk is full"
-    // One that was found already isn't looked for again.
+    // Since one was found, a newer one may have come out: that is the one that goes in.
     let found = Updates {}
-    assert hears(mut found, ["found 0.1.8"]).is_empty() && found.ask() == .Some(.Fetch)
+    assert hears(mut found, ["checking ", "found 0.1.8"]).is_empty() && found.ask() == .Some(.Look)
+    assert hears(mut found, ["checking ", "found 0.1.9", "downloading 0", "unpacking "]) == [.Fetch] && found.says() == "Checking 0.1.9, then restarting"
+    assert hears(mut found, ["ready "]) == [.Install] && found.says() == "0.1.9 goes in when Clawban quits"
+    // The feed can't be read: the one from before is named again, and goes in.
+    let found = Updates {}
+    assert hears(mut found, ["found 0.1.8"]).is_empty() && found.ask() == .Some(.Look)
+    assert hears(mut found, ["checking ", "found 0.1.8", "downloading 0", "unpacking ", "ready "]) == [.Fetch, .Install] && found.says() == "0.1.8 goes in when Clawban quits"
+    // It can, and has none any more: the wish is over, and nothing goes in later.
+    let found = Updates {}
+    assert hears(mut found, ["found 0.1.8"]).is_empty() && found.ask() == .Some(.Look)
+    assert hears(mut found, ["checking ", "none ", "ended "]).is_empty() && !found.is_asked && found.says() == "Up to date"
+    assert hears(mut found, ["found 0.1.8"]).is_empty()
+    // Who only looks again gets nothing in by that.
+    assert found.look() == .Some(.Look) && hears(mut found, ["checking ", "found 0.1.9"]).is_empty() && found.says() == "0.1.9 is there"
     // With none there, or a bad one, the wish is over: a later one doesn't restart the app out of nothing.
     for end in ["none ", "refused it is another app"] {
         let u = Updates {}
@@ -58,7 +71,7 @@ test "a wish is over with the look that it was for, and one made while Sparkle l
     let u = Updates {}
     assert hears(mut u, ["found 0.1.8", "ended "]).is_empty() && u.state is .Idle && u.ask() == .Some(.Look)
     let u = Updates {}
-    assert hears(mut u, ["found 0.1.8"]).is_empty() && u.ask() == .Some(.Fetch)
+    assert hears(mut u, ["found 0.1.8"]).is_empty() && u.ask() == .Some(.Look) && hears(mut u, ["checking ", "found 0.1.8"]) == [.Fetch]
     assert hears(mut u, ["gone "]) == [.Look] && hears(mut u, ["checking ", "none ", "ended "]).is_empty() && !u.is_asked
     // A look by itself that does find one is as good as the user's.
     let u = Updates {}

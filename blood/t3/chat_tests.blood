@@ -109,9 +109,9 @@ test "a chat comes in pages, the newest first, each from the oldest to the newes
 
 test "what an agent is given and gives is cut, and secrets go before that" {
     provide { std.sys.Host, Sqlite, Writer } {
-        assert capped("") == "" && capped("short") == "short"
+        assert base.capped("", LONGEST_OUTPUT) == "" && base.capped("short", LONGEST_OUTPUT) == "short"
         let long = std.text.join(["é" for i in 0..6_005], "")
-        assert capped(long).ends_with("é\n… (5 more characters)")
+        assert base.capped(long, LONGEST_OUTPUT).ends_with("é\n… (5 more characters)")
         // The secret lies across the place where the output is cut, and where a line is.
         let output = "${std.text.join(["y" for i in 0..5_992], "")} hunter2hunter2"
         let command = "curl ${std.text.join(["x" for i in 0..58], "")} hunter2hunter2"

@@ -92,7 +92,7 @@ pub struct Inbox {
     tab: List
     tray: List
     /// By the items' keys, of every board.
-    sent: screens.sent.Sent = screens.sent.Sent.new()
+    pub sent: screens.sent.Sent = screens.sent.Sent.new()
     /// The tab shows the message board.
     has_crew: bool = false
     /// The tab is the message board and nothing else, as in the Shipping Yard.
@@ -375,11 +375,5 @@ pub fn Inbox.measured<Msg>(mut s: Inbox, w: ui.Scene<Msg>, now_ns: u64) -> bool 
     if s.layers.measured(w, now_ns) { tab = true }
     s.tray.scroll.measured(w, s.tray_at.child("room").child("list")) || tab
 }
-
-/// What is typed and not sent, for the next time the app opens. No secret is in it. Empty when there is nothing.
-pub fn Inbox.unsent(s: Inbox) -> str { s.sent.written() }
-
-/// The same, before a board shows.
-pub fn Inbox.bring_back(mut s: Inbox, unsent: str) { s.sent.read_back(unsent) }
 
 pub fn Inbox.next_due(s: Inbox) -> Option<u64> { s.layers.next_due() }

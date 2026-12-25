@@ -18,10 +18,7 @@ pub fn draw_queue(mut v: ui.View<QueueIn>, key: str, s: Queue, t: kit.Theme) {
         v.row("switch", ui.Box { pad: ui.Insets { left: EDGE, right: EDGE, top: EDGE } }) { mut v => draw_switch(mut v, true, t, { pick => QueueIn.View { cards: pick.ix == 1 } }) }
         v.col("find", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(EDGE) }) { mut v =>
             screens.pick.ask(mut v, "Search pull requests", "Search pull requests", s.find, t, { move what => QueueIn.Find { what: move what } }) { _ => }
-            if why != "" && !rows.is_empty() { v.row("why", ui.Box { gap: 6.0 }) { mut v =>
-                kit.symbol(mut v, "icon", "exclamationmark.triangle.fill", t.icon(.Meta), t.color(.AmberText))
-                v.text_box("words", why, .Fill, .Hug, t.words(mut v, .Meta, .AmberText))
-            } }
+            if why != "" && !rows.is_empty() { kit.warning(mut v, "why", why, t) }
             let what: screens.pick.Found = if !s.lines.is_empty() { .Here } else if s.page.is_none() && why == "" { .Looking { title: "Reading the pull requests…" } }
                 else if rows.is_empty() && why != "" { .Failed { title: "The pull requests can't be read", why } }
                 else if rows.is_empty() { .Nothing { icon: "checkmark.circle", title: "Nothing to review", why: "This board's searches find no open pull request." } }

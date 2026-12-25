@@ -140,7 +140,7 @@ test "a description can't end the block it is in, however it is cut, and nobody 
     k.a.s.fence = .None
     k.a.s.on(.Start, mut ui.Cmds.new<BesideIn>())
     k.settle()
-    assert k.starts().is_empty() && k.says("macOS gave no random number, so nobody was asked.") && k.a.s.unsent().len() == 1
+    assert k.starts().is_empty() && k.says("macOS gave no random number, so nobody was asked.") && k.a.s.sent.unsent().len() == 1
     k.press("Start")
     assert k.starts().len() == 1 && k.a.s.fence == .Some(mark())
 }
@@ -161,7 +161,7 @@ test "nothing starts before the user presses, one press starts one chat, and a f
     let k = seated(.Some(review_board(data.ReviewConfig {})))
     assert k.starts().is_empty() && k.says("Who do you want to talk to?") && k.says("A chat just for garden#37.") && k.a.s.talk().is_none()
     k.asks_own("Is it safe?")
-    assert k.starts().is_empty() && k.a.s.unsent().len() == 1
+    assert k.starts().is_empty() && k.a.s.sent.unsent().len() == 1
     k.press("Start")
     k.input(.Key { key: .Enter, mods: ui.Mods {} })
     k.a.s.on(.Ask { words: "Why?" }, mut ui.Cmds.new<BesideIn>())
@@ -169,13 +169,13 @@ test "nothing starts before the user presses, one press starts one chat, and a f
     assert all.len() == 1 && all[0].1 == .Pull { pull: address(37), title: "Undo deleting a trip" } && all[0].2 == opening(a_page(), "Is it safe?", mark()) && k.says("Starting the thread…")
     assert k.a.s.went(all[0].0, .Refused(data.Refused { why: "T3 Code isn't running." })) && !k.a.s.went(all[0].0, .Done)
     k.settle()
-    assert k.says("T3 Code isn't running.") && !k.says("Starting the thread…") && k.a.s.unsent().len() == 1 && k.starts().is_empty()
+    assert k.says("T3 Code isn't running.") && !k.says("Starting the thread…") && k.a.s.sent.unsent().len() == 1 && k.starts().is_empty()
     // The next try is the user's.
     k.press("Start")
     let again = k.starts()
     assert again.len() == 1 && k.a.s.went(again[0].0, .Done) && k.says("Who do you want to talk to?")
     k.takes(review_board(with_thread("new")))
-    assert k.a.s.talk() is .Some(it) && it.0 == thread("new") && k.says("The thread's messages") && k.a.s.unsent().is_empty()
+    assert k.a.s.talk() is .Some(it) && it.0 == thread("new") && k.says("The thread's messages") && k.a.s.sent.unsent().is_empty()
     assert !k.outs().any({ one => one is .Put { .. } })
 }
 
@@ -198,7 +198,7 @@ test "what is typed beside a question that was pressed goes into the chat's box,
     k.a.s.goes_to(address(37), .Some(a_page()))
     let put = k.outs()
     assert put.len() == 1 && put[0] is .Put { thread: to, words } && to == thread("new") && words == "Is the undo tested?"
-    assert [one.words.clone() for one in k.a.s.unsent()] == ["Another one"]
+    assert [one.words.clone() for one in k.a.s.sent.unsent()] == ["Another one"]
     // Another board has neither the chat nor the question.
     k.takes(review_board(data.ReviewConfig {}, 2))
     assert k.a.s.talk().is_none() && k.a.s.words(k.a.s.pull_row()) == ""
@@ -214,9 +214,9 @@ test "a question stays while its board is there and for reviews, and goes with i
         k.takes(review_board(data.ReviewConfig {}, 2))
         k.asks_own("Why?")
         k.a.s.has_boards([row_of(1), row_of(2), row_of(3)])
-        assert [one.words.clone() for one in k.a.s.unsent()] == ["Is it safe?", "Why?"]
+        assert [one.words.clone() for one in k.a.s.sent.unsent()] == ["Is it safe?", "Why?"]
         if is_deleted { k.a.s.has_boards([row_of(2), row_of(3)]) } else { k.takes(data.Board { review: .None, ..review_board(data.ReviewConfig {}) }) }
-        assert [one.words.clone() for one in k.a.s.unsent()] == ["Why?"]
+        assert [one.words.clone() for one in k.a.s.sent.unsent()] == ["Why?"]
     }
 }
 

@@ -169,9 +169,7 @@ pub fn Screen.leave(mut s: Screen) {
 pub fn Screen.put_down(mut s: Screen, mut cmds: ui.Cmds<In>) {
     s.close_lists()
     s.shut(mut cmds)
-    let asked = ui.Cmds.new<board.In>()
-    s.board.put_down(mut asked)
-    s.pass(move asked, mut cmds)
+    kit.hand_on(mut cmds, { move what => In.Board(move what) }) { mut asked => s.board.put_down(mut asked) }
     s.hears_board(mut cmds)
 }
 
@@ -264,21 +262,14 @@ pub fn Screen.show_card(mut s: Screen, card: base.Id<base.of.Card>, mut cmds: ui
 
 /// Gives the keyboard to the card that was opened last.
 pub fn Screen.take_keys(mut s: Screen, mut cmds: ui.Cmds<In>) {
-    let asked = ui.Cmds.new<board.In>()
-    s.board.take_keys(mut asked)
-    s.pass(move asked, mut cmds)
+    kit.hand_on(mut cmds, { move what => In.Board(move what) }) { mut asked => s.board.take_keys(mut asked) }
 }
 
 priv fn Screen.finds(mut s: Screen, id: str, mut cmds: ui.Cmds<In>) -> bool {
-    let asked = ui.Cmds.new<board.In>()
-    let found = s.board.show_card(id, mut asked)
-    s.pass(move asked, mut cmds)
+    let found = false
+    kit.hand_on(mut cmds, { move what => In.Board(move what) }) { mut asked => found = s.board.show_card(id, mut asked) }
     s.hears_board(mut cmds)
     found
-}
-
-priv fn Screen.pass(s: Screen, move asked: ui.Cmds<board.In>, mut cmds: ui.Cmds<In>) {
-    asked.drain({ move effect => cmds.push((move effect).map({ move what => In.Board(move what) })) })
 }
 
 /// Opens the field for a new card: where new work goes, or in the first column on show.
@@ -342,11 +333,7 @@ priv fn Screen.all_missions(mut s: Screen) {
 
 pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
     match move what {
-        .Board(it) => {
-            let asked = ui.Cmds.new<board.In>()
-            s.board.on(it, mut asked)
-            s.pass(move asked, mut cmds)
-        }
+        .Board(it) => kit.give(move it, mut cmds, { move what => In.Board(move what) }) { move it, mut asked => s.board.on(it, mut asked) }
         .Next(it) => kit.give(move it, mut cmds, { move what => In.Next(move what) }) { move it, mut asked => s.next.on(it, mut asked) }
         .List(it) => kit.give(move it, mut cmds, { move what => In.List(move what) }) { move it, mut asked => s.list.on(it, mut asked) }
         .Tools(it) => s.bar.on(it)
@@ -435,9 +422,7 @@ priv fn Screen.chooses(mut s: Screen, move what: kit.ColourIn, mut cmds: ui.Cmds
     if s.choice(p.column, p.custom) is .Some(choice) && p.picker.on(move what, choice) is .Some(done) {
         let pick: board.Pick = match done { .Pick { colour } => .Paint { to: colour }, .Reset => .Unpaint }
         p.custom = match done { .Pick { colour } => .Some(colour.hex()), .Reset => .None }
-        let asked = ui.Cmds.new<board.In>()
-        s.board.on(.Picked { id: p.column.clone(), what: pick }, mut asked)
-        s.pass(move asked, mut cmds)
+        kit.hand_on(mut cmds, { move what => In.Board(move what) }) { mut asked => s.board.on(.Picked { id: p.column.clone(), what: pick.clone() }, mut asked) }
     }
     s.paints = .Some(move p)
 }
@@ -520,11 +505,7 @@ priv fn Screen.hears_bars(mut s: Screen, mut cmds: ui.Cmds<In>) {
                 s.filter = text.clone()
                 s.again(mut cmds)
             }
-            .Leave => {
-                let asked = ui.Cmds.new<board.In>()
-                s.board.take_keys(mut asked)
-                s.pass(move asked, mut cmds)
-            }
+            .Leave => s.take_keys(mut cmds)
         }
     }
     for one in std.mem.replace(mut s.list.outs, []) {
@@ -549,11 +530,7 @@ priv fn Screen.hears_bars(mut s: Screen, mut cmds: ui.Cmds<In>) {
     }
 }
 
-priv fn Screen.row(s: Screen, card: str) -> Option<data.CardRow> {
-    let page = s.page?
-    for row in page.cards { if row.id.text() == card { return .Some(row.clone()) } }
-    .None
-}
+priv fn Screen.row(s: Screen, card: str) -> Option<data.CardRow> { s.page?.cards.find({ row => row.id.text() == card }) }
 
 /// The first that is open, or else the first there is.
 priv fn first_pull(row: data.CardRow) -> Option<str> {

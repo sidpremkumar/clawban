@@ -34,7 +34,7 @@ priv fn Rig.settle(mut r: Rig) {
     for _ in 0..12 {
         let _ = r.w.step_with(r.a, mut shell, ui.OutlineText {}, draw_shown)
         // Whatever a test here lays out is drawn whole.
-        assert !kit.CanvasUse.of(r.w).lost
+        assert !hands.CanvasUse.of(r.w).lost
         if !r.a.b.measured(r.w, r.now) { return }
         r.w.invalidate()
     }
@@ -1369,7 +1369,7 @@ test "a card with everything on it, a column and the claw all the way are drawn 
             r.settle()
             // `settle` looks at every one of these.
             r.carry(0, 0, 326.0, 300.0)
-            for _ in 0..30 { r.frames(1); most = std.num.max(most, kit.CanvasUse.of(r.w).tris) }
+            for _ in 0..30 { r.frames(1); most = std.num.max(most, hands.CanvasUse.of(r.w).tris) }
             r.key(.Escape)
             r.land()
             r.others_move([id])
