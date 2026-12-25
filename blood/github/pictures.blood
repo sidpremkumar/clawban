@@ -16,20 +16,18 @@ fn post(held: Shared<std.sync.Mutex<Held>>, pull: str, picture: outside.Picture,
     if size > MOST_PNG { fail outside.refused("The picture is ${size / 1_000_000} MB, and GitHub takes ${MOST_PNG / 1_000_000} MB here. Use a smaller `scale`, `width` or `selector`.") }
     ensure_branch(held, id.repo)?
     let path = path_of(id.number, picture.name, outside.Hashes.sha256(picture.png))
-    let stored = try send(held, "PUT", "repos/${id.repo.text()}/contents/$path", object([("message", quoted("Image for #${id.number}")), ("content", quoted(std.enc.base64_str(picture.png[..], .Standard))), ("branch", quoted(ASSETS))]))
-    // The path has the picture's hash in it, so what is there already is the same picture.
-    if stored is .Err(why) { if !why.quoted.contains("\"sha\" wasn't supplied") && !why.quoted.contains("already exists") { fail during("storing the picture", why) } }
+    let _ = send(held, "PUT", "repos/${id.repo.text()}/contents/$path", object([("message", quoted("Image for #${id.number}")), ("content", quoted(std.enc.base64_str(picture.png[..], .Standard))), ("branch", quoted(ASSETS))])) catch {
+        // The path has the picture's hash in it, so what is there already is the same picture.
+        why => if !why.quoted.contains("\"sha\" wasn't supplied") && !why.quoted.contains("already exists") { fail during("storing the picture", why) } else { "" }
+    }
     let shown = markdown("https://github.com/${id.repo.text()}/blob/$ASSETS/$path?raw=true", picture)
     if !in_text {
-        let went = try comment(held, id, shown)
-        if went is .Err(why) { fail during("adding the comment", why) }
+        let _ = comment(held, id, shown) catch { why => fail during("adding the comment", why) }
         return shown
     }
-    let read = try printed(held, gh(["pr", "view", id.url(), "--json", "body"], true, REVIEWING_MS))
-    if read is .Err(why) { fail during("reading the description", why) }
-    let was = json.text_in(json.parsed(read?), "body") ?? fail during("reading the description", unreadable())
-    let went = try printed(held, gh(["pr", "edit", id.url(), "--body-file", "-"], false, REVIEWING_MS, with_block(shown, was)))
-    if went is .Err(why) { fail during("updating the description", why) }
+    let read = printed(held, gh(["pr", "view", id.url(), "--json", "body"], true, REVIEWING_MS)) catch { why => fail during("reading the description", why) }
+    let was = json.text_in(json.parsed(read), "body") ?? fail during("reading the description", unreadable())
+    let _ = printed(held, gh(["pr", "edit", id.url(), "--body-file", "-"], false, REVIEWING_MS, with_block(shown, was))) catch { why => fail during("updating the description", why) }
     shown
 }
 

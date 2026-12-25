@@ -82,10 +82,8 @@ priv fn merge(held: Shared<std.sync.Mutex<Held>>, id: PullId, head: str, method:
     let args: Vec<str> = ["pr", "merge", id.url(), match method { .Squash => "--squash", .Merge => "--merge", .Rebase => "--rebase" }, "--match-head-commit", head.clone()]
     // Past rules that aren't met.
     if as_admin { args.push("--admin") }
-    let went = try printed(held, gh(args, false, REVIEWING_MS))
-    if went is .Err(why) {
-        if why.quoted.contains("Head branch was modified") { fail outside.Failed { fault: .Refused, why: "It wasn't merged: it has other commits than the ones you looked at.", quoted: why.quoted.clone() } }
-        fail why.clone()
+    let _ = printed(held, gh(args, false, REVIEWING_MS)) catch {
+        why => if why.quoted.contains("Head branch was modified") { fail outside.Failed { fault: .Refused, why: "It wasn't merged: it has other commits than the ones you looked at.", quoted: why.quoted.clone() } } else { fail why }
     }
 }
 
