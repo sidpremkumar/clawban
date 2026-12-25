@@ -113,8 +113,12 @@ priv fn draw_item(mut v: ui.View<In>, s: Work, item: Item, t: kit.Theme) {
                 kit.dot(mut v, "dot", 7.0, t.color(item.stands.state.tone()))
                 v.row("words", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
                     kit.one_line(mut v, "title", item.title, t.words(mut v, .Body, .Text))
+                    // Only what may be long shares the room with the title, so that all short words and pills end at the right.
+                    if item.about != "" && s.width >= 620.0 {
+                        let look = t.words(mut v, .Meta, .TextFaint)
+                        if item.about.len() > 40 { kit.one_line(mut v, "about", item.about, look) } else { v.text("about", item.about, look) }
+                    }
                     if item.stands.pill != "" { draw_pill(mut v, item.stands, t) }
-                    if item.about != "" && s.width >= 620.0 { kit.one_line(mut v, "about", item.about, t.words(mut v, .Meta, .TextFaint)) }
                 }
                 if s.project.is_none() && item.under == "" && s.board_name(item) != "" { v.text("project", s.board_name(item), t.words(mut v, .Meta, .TextDim)) }
                 if item.at is .Some(at) { v.text("at", s.now.since(at).compact(), t.words(mut v, .Mono, .TextFaint)) }
