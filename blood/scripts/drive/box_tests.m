@@ -27,7 +27,7 @@ static int g_failed;
 // What Blood and slots.m do for these two files.
 void *blood_mac_nswindow(uint64_t host) { (void)host; return (__bridge void *)g_win; }
 uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b) { (void)host, (void)kind, (void)mods, (void)a, (void)b; return 0; }
-void shell_slot_put(uint64_t host, uint32_t slot, NSView *view) { (void)host, (void)slot; if (slot >> 31) g_zone = g_zone ?: view; else if (view) [g_win.contentView addSubview:view]; }
+void shell_slot_put(uint64_t host, uint32_t slot, NSView *view) { (void)host, (void)slot; if (slot & DROP_SLOTS) g_zone = g_zone ?: view; else if (view) [g_win.contentView addSubview:view]; }
 
 void shell_slots_raise(NSWindow *window) { (void)window; }
 bool shell_slot_covered(NSView *view) { (void)view; return g_covered; }
@@ -333,6 +333,10 @@ int main(void) {
             check(names[kind], [NSString stringWithFormat:@"%lu %@%@", over, heard_all(), took || kind == 0 ? @"" : @"no"], kind ? @"0 no" : all);
         }
         ((Dragged *)drag).draggingSource = nil, g_covered = false;
+        // Crossing from the drop zone into the box before AppKit reports exit on the zone keeps the drag alive.
+        [g_board clearContents], [g_board writeObjects:files];
+        took = [g_zone draggingEntered:drag] && [g_box draggingEntered:drag] && ([g_zone draggingExited:drag], [g_box prepareForDragOperation:drag]) && [g_box performDragOperation:drag];
+        check("moving a drag from the drop zone onto the box keeps it alive", [NSString stringWithFormat:@"%d %@", took, heard_all()], [NSString stringWithFormat:@"1 %d %d %@", OVER, AWAY, want]);
         // The mouse's own buttons: 3 is back and 4 forward. Their release says nothing, and the middle button stays the app's.
         for (int button = 2; button <= 4; button++) for (int up = 0; up < 2; up++) {
             CGEventRef made = CGEventCreateMouseEvent(NULL, up ? kCGEventOtherMouseUp : kCGEventOtherMouseDown, CGPointZero, (CGMouseButton)button);

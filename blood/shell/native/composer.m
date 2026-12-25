@@ -71,10 +71,10 @@ bool shell_keys_to_blood(NSWindow *window) {
 @property NSMutableArray<Pasted *> *pictures;
 @property NSData *picture;
 // The paths of files that were pasted, dropped or written, with a NUL behind each: those of each FILES and WRITTEN in `events`, and the last
-// that Blood was told of. And whether some are over it.
+// that Blood was told of. Bit 1 is a drag over the box, bit 2 over its DropZone.
 @property NSMutableArray<NSData *> *drops;
 @property NSData *files;
-@property bool over;
+@property uint8_t overMask;
 @property bool listOpen;
 // The last edit it was given.
 @property uint64_t edit;
@@ -249,13 +249,17 @@ static NSURL *drop_folder(void) {
 }
 
 // Files that are dropped on it go to Blood, and never as text into the message.
+- (void)viewDidMoveToWindow {
+    [super viewDidMoveToWindow];
+    if (self.window) [self updateDragTypeRegistration];
+}
 - (NSArray<NSPasteboardType> *)acceptableDragTypes {
     return [[super.acceptableDragTypes arrayByAddingObject:NSPasteboardTypeFileURL] arrayByAddingObjectsFromArray:NSFilePromiseReceiver.readableDraggedTypes];
 }
-- (void)over:(bool)is {
-    if (self.over == is) return;
-    self.over = is;
-    [self tell:is ? OVER : AWAY];
+- (void)over:(bool)is from:(uint8_t)who {
+    bool was = self.overMask != 0;
+    if (is) self.overMask |= who; else self.overMask &= (uint8_t)~who;
+    if (was != (self.overMask != 0)) [self tell:self.overMask ? OVER : AWAY];
 }
 // A drag that began in this app has a source. A page in it, which an agent wrote, may give one the address of any file, so none of its files
 // is taken, nor its address as text.
@@ -265,19 +269,19 @@ static bool is_ours(id<NSDraggingInfo> drag) { return drag.draggingSource && (ha
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)drag {
     if ([self refuses:drag]) return NSDragOperationNone;
     if (!has_files(drag.draggingPasteboard) && !has_promised(drag.draggingPasteboard)) return [super draggingEntered:drag];
-    [self over:true];
+    [self over:true from:1];
     return NSDragOperationCopy;
 }
 - (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)drag {
     if ([self refuses:drag]) return NSDragOperationNone;
-    return self.over ? NSDragOperationCopy : [super draggingUpdated:drag];
+    return (self.overMask & 1) ? NSDragOperationCopy : [super draggingUpdated:drag];
 }
-- (void)draggingExited:(id<NSDraggingInfo>)drag { self.over ? [self over:false] : [super draggingExited:drag]; }
-- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)drag { return ![self refuses:drag] && (self.over || [super prepareForDragOperation:drag]); }
+- (void)draggingExited:(id<NSDraggingInfo>)drag { (self.overMask & 1) ? [self over:false from:1] : [super draggingExited:drag]; }
+- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)drag { return ![self refuses:drag] && ((self.overMask & 1) || [super prepareForDragOperation:drag]); }
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)drag {
     if ([self refuses:drag]) return NO;
-    if (!self.over) return [super performDragOperation:drag];
-    [self over:false];
+    if (!(self.overMask & 1)) return [super performDragOperation:drag];
+    [self over:false from:3];
     if (![self takeFiles:drag.draggingPasteboard]) [self takePromised:drag.draggingPasteboard];
     return YES;
 }
@@ -378,12 +382,19 @@ static bool is_ours(id<NSDraggingInfo> drag) { return drag.draggingSource && (ha
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)drag {
     // Other things, such as text, only go to the box itself.
     bool files = has_files(drag.draggingPasteboard) || has_promised(drag.draggingPasteboard);
-    return files && self.box ? [self.box draggingEntered:drag] : NSDragOperationNone;
+    if (!files || !self.box || [self.box refuses:drag]) return NSDragOperationNone;
+    [self.box over:true from:2];
+    return NSDragOperationCopy;
 }
-- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)drag { return self.box.over ? [self.box draggingUpdated:drag] : NSDragOperationNone; }
-- (void)draggingExited:(id<NSDraggingInfo>)drag { if (self.box.over) [self.box draggingExited:drag]; }
-- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)drag { return self.box.over && [self.box prepareForDragOperation:drag]; }
-- (BOOL)performDragOperation:(id<NSDraggingInfo>)drag { return self.box.over && [self.box performDragOperation:drag]; }
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)drag { return self.box && (self.box.overMask & 2) && ![self.box refuses:drag] ? NSDragOperationCopy : NSDragOperationNone; }
+- (void)draggingExited:(id<NSDraggingInfo>)drag { (void)drag; if (self.box.overMask & 2) [self.box over:false from:2]; }
+- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)drag { return self.box && (self.box.overMask & 2) && ![self.box refuses:drag]; }
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)drag {
+    if (!self.box || !(self.box.overMask & 2) || [self.box refuses:drag]) return NO;
+    [self.box over:false from:3];
+    if (![self.box takeFiles:drag.draggingPasteboard]) [self.box takePromised:drag.draggingPasteboard];
+    return YES;
+}
 @end
 
 // MARK: Boxes by window and slot
@@ -422,9 +433,6 @@ static NSRange range(NSString *s, uint64_t from, uint64_t to) {
     NSUInteger start = walk(s, from, &at, &done);
     return NSMakeRange(start, walk(s, to, &at, &done) - start);
 }
-
-// The slot of a box's `DropZone` (`DROPS` in kit/composer).
-static const uint32_t ZONE = 1u << 31;
 
 void shell_composer_open(uint64_t host, uint32_t slot) {
     NSWindow *w = shell_window(host);
@@ -465,12 +473,12 @@ void shell_composer_open(uint64_t host, uint32_t slot) {
     DropZone *zone = [DropZone new];
     zone.box = c;
     [zone registerForDraggedTypes:[@[NSPasteboardTypeFileURL] arrayByAddingObjectsFromArray:NSFilePromiseReceiver.readableDraggedTypes]];
-    shell_slot_put(host, slot | ZONE, zone);
+    shell_slot_put(host, slot | DROP_SLOTS, zone);
 }
 
 void shell_composer_close(uint64_t host, uint32_t slot) {
     if (!box(host, slot)) return;
-    shell_slot_put(host, slot, nil), shell_slot_put(host, slot | ZONE, nil);
+    shell_slot_put(host, slot, nil), shell_slot_put(host, slot | DROP_SLOTS, nil);
     [[g_boxes objectForKey:shell_window(host)] removeObjectForKey:@(slot)];
 }
 

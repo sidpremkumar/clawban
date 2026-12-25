@@ -20,7 +20,7 @@ NSWindow *shell_window(uint64_t host) { return host ? g_window : nil; }
 void shell_wake(void) {}
 void shell_hold(void) {}
 // Not the view beside it that takes what is dropped on the rest of a chat.
-void shell_slot_put(uint64_t host, uint32_t slot, NSView *view) { (void)host; if (!(slot >> 31)) g_box = view, [g_window.contentView addSubview:view]; }
+void shell_slot_put(uint64_t host, uint32_t slot, NSView *view) { (void)host; if (!(slot & DROP_SLOTS)) g_box = view, [g_window.contentView addSubview:view]; }
 static bool g_covered;
 bool shell_slot_covered(NSView *view) { (void)view; return g_covered; }
 
