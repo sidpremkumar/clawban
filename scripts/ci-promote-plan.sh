@@ -35,7 +35,9 @@ fi
 range=${base:+$base..}HEAD
 say "Looking at $range"
 
-# A merged PR with the label whose merge commit is in the range.
+# A merged PR with the label whose merge commit is in the range. A PR that came to main inside another one, as one of a bundle, counts too: GitHub
+# marks it merged when its head reaches main, and gives that head as its merge commit, or none. So the head stands in, and so does a PR into another
+# branch than main: what counts is whether the commit is in main.
 while read -r oid number title; do
   [ -n "$oid" ] || continue
   git cat-file -e "$oid^{commit}" 2>/dev/null || continue
@@ -43,8 +45,8 @@ while read -r oid number title; do
     say "  PR #$number is labelled $LABEL: $title"
     echo promote; exit 0
   fi
-done < <(gh pr list --repo "$REPO" --state merged --base main --label "$LABEL" --limit 30 \
-  --json number,title,mergeCommit --jq '.[] | select(.mergeCommit != null) | "\(.mergeCommit.oid) \(.number) \(.title)"')
+done < <(gh pr list --repo "$REPO" --state merged --label "$LABEL" --limit 30 \
+  --json number,title,mergeCommit,headRefOid --jq '.[] | "\(.mergeCommit.oid // .headRefOid) \(.number) \(.title)"')
 
 # A commit pushed straight to main that asks for it.
 for c in $(git rev-list "$range"); do

@@ -4,6 +4,8 @@ namespace t3
 /// How it treats one connection.
 enum Play {
     Does
+    /// Answers with this value.
+    Says(str)
     Refuses(str)
     /// Refuses, as this statement on the database came before.
     Overtaken(str)
@@ -94,6 +96,7 @@ layer MadeUp(world: Shared<std.sync.Mutex<World>>): outside.Sockets, outside.Pro
             w.heard += 1
             match w.play {
                 .Does => return .Some("[{\"_tag\":\"Pong\"},$DONE]"),
+                .Says(value) => return .Some("[{\"_tag\":\"Pong\"},{\"_tag\":\"Exit\",\"requestId\":\"1\",\"exit\":{\"_tag\":\"Success\",\"value\":$value}}]"),
                 .Refuses(why) => return .Some("{\"_tag\":\"Exit\",\"requestId\":\"1\",\"exit\":{\"_tag\":\"Failure\",\"cause\":[{\"_tag\":\"Fail\",\"error\":{\"message\":${quoted(why)}}}]}}"),
                 .Overtaken(sql) => {
                     write_quietly(w.path, sql)

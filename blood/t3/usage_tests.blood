@@ -1,0 +1,53 @@
+namespace t3
+
+const CONFIG: str = r#"{"environment":{"label":"made-up-host"},"settings":{"token":"made-up-setting"},"providers":[
+    {"instanceId":"claude-1","driver":"claudeAgent","displayName":"Claude","enabled":true,"auth":{"status":"ok","email":"mara@example.com"},"usageLimits":{"checkedAt":"2027-01-15T08:00:00Z","credentialFingerprint":"made-up-print","windows":[
+        {"id":"five_hour","kind":"session","label":"Session","usedPercent":58.2,"resetsAt":"2027-01-15T10:14:00.000Z","windowDurationMins":300},
+        {"id":"week","kind":"weekly","label":"Weekly","usedPercent":90},{"id":"opus","kind":"weekly","label":"Opus","modelIds":["opus"],"usedPercent":3},{"id":"bad","kind":"other","label":"x"}]}},
+    {"instanceId":"codex-1","driver":"codex","displayName":"Second","enabled":true,"usageLimits":{"windows":[],"unavailable":{"reason":"failed","message":"made-up-message"}}},
+    {"instanceId":"cursor-1","driver":"cursor","enabled":false,"usageLimits":{"windows":[{"kind":"monthly","label":"Plan","usedPercent":99}]}},
+    {"instanceId":"other","driver":"opencode","enabled":true}, 7]}"#
+
+/// What came of it, and the world after.
+priv fn usage_of(play: World) -> (Result<Vec<data.UsageReading>, outside.Failed>, World) needs { Writer } {
+    let secrets: Map<str, str> = Map.new()
+    secrets.insert(outside.T3_TOKEN.clone(), "sample-token")
+    let files: Map<str, Vec<u8>> = Map.new()
+    files.insert("/made-up/userdata/server-runtime.json", std.bytes.of_str("{\"port\":3773}"))
+    let system = Shared.new_mutex<outside.System>(outside.System { files, secrets })
+    defer Shared.release_mutex<outside.System>(move system)
+    let world = Shared.new_mutex<World>(play.clone())
+    defer Shared.release_mutex<World>(move world)
+    let got = provide { outside.FakeSystem(system) } { provide { MadeUp(world) } {
+        if play.dry { provide { outside.DryRun(.Dry) } { try usage("/made-up") } } else { try usage("/made-up") }
+    } }
+    (move got, Shared.with_mutex(world) { mut w => w.clone() })
+}
+
+test "T3 Code is asked for its limits, which changes nothing there, and only they are taken" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        // Also in a dry run.
+        for dry in [false, true] {
+            let (said, world) = usage_of(World { dry, plays: [.Says(CONFIG)] })
+            let now = base.Moment.parse("2027-01-15T08:00:00Z") ?? base.Moment { ms: 0 }
+            let lines: Vec<str> = []
+            assert said.is_ok()
+            for reading in (said.ok() ?? []) { if reading.quota(.T3Code, now, { t => t.clone() }) is .Some(q) { lines.push(q.line(now)) } }
+            std.test.assert_eq("dry $dry", std.text.join(lines, "\n"), "Claude, 5-hour: 42% left, resets in 2h 14m\nClaude, Weekly: 10% left\nClaude, Weekly (Opus): 97% left\nCodex (Second): T3 Code couldn't read its limits.")
+            assert world.said.is_empty() && world.asked.len() == 1
+        }
+    }
+}
+
+test "a T3 Code that has no limits, or isn't there, is no more than that" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        for says in ["null", "{}", "[]", "{\"providers\":{}}", "{\"providers\":[{\"driver\":7,\"enabled\":true,\"usageLimits\":[]}]}"] {
+            let (said, _) = usage_of(World { plays: [.Says(says.clone())] })
+            assert said is .Ok(none) && none.is_empty()
+        }
+        for play in [Play.Shut(.Unreachable), .Shut(.NotReady), .Silent, .Refuses("no")] {
+            let (said, world) = usage_of(World { plays: [play.clone()] })
+            assert said.is_err() && world.asked.len() <= 1
+        }
+    }
+}

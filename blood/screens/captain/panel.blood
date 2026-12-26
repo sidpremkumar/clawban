@@ -64,6 +64,8 @@ pub enum In {
     Tab { tab: Tab, focus: Option<ui.Id> }, Edge { what: kit.EdgeIn }, Close, Back, ShowCard, Start, PickThread, Settings, OpenApp
     /// `turn` is that of the panel when the button was drawn.
     Run { wish: Wish, seat: data.Seat, turn: u64 }
+    /// Forgets these messages, which never arrived.
+    Clear { letters: Vec<str> }
     Menu { which: Listed }
     Open { what: Under }
     /// Hides the board's canvas in the yard, or shows it again.
@@ -480,6 +482,11 @@ pub fn Panel.on(mut s: Panel, input: In, mut cmds: ui.Cmds<In>) {
         .Run { wish, seat, turn } => {
             s.shuts(mut cmds)
             s.run(k, wish, seat, turn)
+        }
+        .Clear { letters } => {
+            // The button that was pressed goes with its line.
+            if k.stuck.any({ one => one is .Letter { id, .. } && !letters.contains(id) }) { cmds.focus(s.first_id(.Stuck)) } else { s.shuts(mut cmds) }
+            if !s.is_sending(.Clear) { s.asks(k, .Clear, .Captain, .DropGivenUp { board: k.id, letters: letters.clone() }) }
         }
         .PickThread => s.picks(k, mut cmds)
         .Pick { what } => s.pick_on(k, what, mut cmds)

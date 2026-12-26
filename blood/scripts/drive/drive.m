@@ -319,15 +319,16 @@ static void turns(int ms, int least, int most) {
 // MARK: Faults
 
 // Our own process and others of the same program; the one that isn't us is the guard.
-static int same_program(pid_t *other) {
-    char own[PROC_PIDPATHINFO_MAXSIZE] = "", path[PROC_PIDPATHINFO_MAXSIZE];
+static int same_program(pid_t *guard) {
+    char own[PROC_PIDPATHINFO_MAXSIZE] = "", path[PROC_PIDPATHINFO_MAXSIZE], beside[PROC_PIDPATHINFO_MAXSIZE + 32];
     pid_t all[8192];
     proc_pidpath(getpid(), own, sizeof own);
+    snprintf(beside, sizeof beside, "%.*sclawban-guard", (int)(strrchr(own, '/') + 1 - own), own);
     int n = proc_listallpids(all, sizeof all), found = 0;
     for (int i = 0; i < n; i++) {
-        if (proc_pidpath(all[i], path, sizeof path) <= 0 || strcmp(path, own)) continue;
+        if (proc_pidpath(all[i], path, sizeof path) <= 0 || (strcmp(path, own) && strcmp(path, beside))) continue;
         found++;
-        if (all[i] != getpid()) *other = all[i];
+        if (!strcmp(path, beside)) *guard = all[i];
     }
     return found;
 }
