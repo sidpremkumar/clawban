@@ -247,10 +247,10 @@ static void make(void) {
     id<MTLCommandQueue> queue = [device newCommandQueue];
     dispatch_async(dispatch_get_main_queue(), ^{ g_queue = queue, g_drawn_by = by, [NSNotificationCenter.defaultCenter postNotificationName:MADE object:nil]; });
 }
-// Off the main thread: macOS takes a moment to make a program for the GPU of the text above.
+// Off the main thread: macOS takes a moment to make a program for the GPU of the text above. The user waits for it, before an empty place.
 static void warm(void) {
     if (g_maker) return;
-    g_maker = dispatch_queue_create("clawban.avatar", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
+    g_maker = dispatch_queue_create("clawban.avatar", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
     dispatch_async(g_maker, ^{ @autoreleasepool { make(); } });
 }
 
