@@ -169,7 +169,7 @@ static void draw(CGContextRef c, NSView *v, NSView *all) {
         NSBitmapImageRep *rep = [v bitmapImageRepForCachingDisplayInRect:v.bounds];
         [v cacheDisplayInRect:v.bounds toBitmapImageRep:rep];
         CGContextDrawImage(c, at, rep.CGImage);
-    } else if ([v isKindOfClass:NSClassFromString(@"ShellMoving")] || [v isKindOfClass:NSClassFromString(@"ShellSeam")]) {
+    } else if ([v isKindOfClass:NSClassFromString(@"ShellMoving")] || [v isKindOfClass:NSClassFromString(@"ShellSeam")] || [v isKindOfClass:NSClassFromString(@"ShellRecess")]) {
         // Core Animation moves it and AppKit draws nothing of it, so its layers as they stand now.
         CGContextTranslateCTM(c, at.origin.x, at.origin.y);
         if (v.layer.contentsAreFlipped) CGContextTranslateCTM(c, 0, at.size.height), CGContextScaleCTM(c, 1, -1);

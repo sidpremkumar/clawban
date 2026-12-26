@@ -258,3 +258,126 @@ test "it leads to what a line is about, and to no address that isn't a web page"
 test "it reads the missions of the boards that have one here, and no others" {
     assert away().s.reads() == [.NeedsYou, .Journal, .Inbox(.None), .Missions(samples.beds_board())]
 }
+
+// What moves as "Caught up" is pressed and taken back.
+
+/// Lays it out in a window of that height until nothing changes, as the main loop does, and gives what is to move after it.
+priv fn Seat.moves(mut a: Seat, high: f32) -> Option<Recess> {
+    let (scene, sh) = (ui.Scene.open<In>(8192, 1000.0, high), ui.Window.headless(.Dark))
+    for _ in 0..4 {
+        scene.invalidate()
+        let _ = scene.step_outline(a, mut sh, ui.OutlineText {})
+        if !a.s.measured(scene) { break }
+    }
+    a.s.recess.take()
+}
+priv fn keys(it: Recess) -> Vec<str> { [row.key.clone() for row in it.rows] }
+/// What was seen of it, in the order in which it stands there.
+priv fn seen_lines(s: Home) -> Vec<str> { [line_key(line) for line in s.lines if line is .Settled(_) | .Happened(_)] }
+priv fn meets(a: ui.Rect, b: ui.Rect) -> bool { a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h }
+priv fn lies_in(a: ui.Rect, b: ui.Rect) -> bool { a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h }
+
+test "caught up, every seen line sinks where it was, and nothing of it lies on a line that is there now" {
+    let a = away()
+    assert a.moves(3000.0).is_none()
+    let (all, was) = (seen_lines(a.s), a.s.places.clone())
+    assert all.len() > 4
+    let _ = a.does(.CaughtUp)
+    // The state is the new one at once, before anything moves.
+    assert seen_lines(a.s).is_empty() && a.s.unseen().is_empty()
+    let .Some(it) = a.moves(3000.0) else { assert false; return }
+    assert !it.lifts && !it.rows.is_empty() && keys(it).view_of().all({ key => all.contains(key) })
+    for row in it.rows {
+        assert was.any({ one => one.key == row.key && one.at == row.at })
+        assert !row.shows.is_empty()
+        for part in row.shows { assert lies_in(part, row.at) && !a.s.places.any({ now => meets(part, now.at) }) }
+    }
+    assert a.moves(3000.0).is_none()
+}
+
+test "caught up far down the list, nothing shows in the gaps between the cards that come there" {
+    let a = away()
+    let _ = a.moves(700.0)
+    a.s.list.to_end()
+    let _ = a.moves(700.0)
+    assert !a.s.seen_ones().is_empty()
+    let _ = a.does(.CaughtUp)
+    let moved = a.moves(700.0)
+    let ends: f32 = 0.0
+    for now in a.s.places { ends = std.num.max(ends, now.at.y + now.at.h) }
+    if moved is .Some(it) { for row in it.rows { for part in row.shows { assert part.y >= ends } } }
+}
+
+test "Undo lifts each line in its own place among the others, and says so once" {
+    let a = away()
+    let _ = a.moves(3000.0)
+    let (all, was) = (seen_lines(a.s), a.s.places.clone())
+    let _ = a.does(.CaughtUp)
+    let _ = a.moves(3000.0)
+    a.s.undo()
+    assert seen_lines(a.s) == all
+    let .Some(it) = a.moves(3000.0) else { assert false; return }
+    assert it.lifts && keys(it) == all
+    for row in it.rows { assert was.any({ one => one.key == row.key && one.at == row.at }) && row.shows == [row.at] }
+    assert a.moves(3000.0).is_none()
+}
+
+test "pressed and taken back before a frame, only the last of it moves" {
+    let a = away()
+    let _ = a.moves(3000.0)
+    for _ in 0..5 { let _ = a.does(.CaughtUp); a.s.undo() }
+    let .Some(it) = a.moves(3000.0) else { assert false; return }
+    assert it.lifts
+    let _ = a.does(.CaughtUp)
+    a.s.undo()
+    let _ = a.does(.CaughtUp)
+    let .Some(it) = a.moves(3000.0) else { assert false; return }
+    assert !it.lifts && a.moves(3000.0).is_none()
+}
+
+test "a line out of sight doesn't move, and one that is cut off moves only as far as it shows" {
+    let a = away()
+    let _ = a.moves(700.0)
+    let .Some(view) = a.s.view else { assert false; return }
+    let all = seen_lines(a.s)
+    let _ = a.does(.CaughtUp)
+    if a.moves(700.0) is .Some(it) { for row in it.rows { for part in row.shows { assert lies_in(part, view) } } }
+    a.s.undo()
+    if a.moves(700.0) is .Some(it) {
+        assert it.rows.len() < all.len()
+        for row in it.rows { for part in row.shows { assert lies_in(part, view) } }
+    }
+    // Only what needs the user is in sight.
+    let b = away()
+    let _ = b.moves(260.0)
+    let _ = b.does(.CaughtUp)
+    assert b.moves(260.0).is_none()
+}
+
+test "what lies over Home is left out, and under a dialog nothing moves" {
+    let a = away()
+    let _ = a.moves(3000.0)
+    let _ = a.does(.CaughtUp)
+    let toast = ui.Rect { x: 600.0, y: 0.0, w: 400.0, h: 3000.0 }
+    a.s.over = toast
+    let .Some(it) = a.moves(3000.0) else { assert false; return }
+    for row in it.rows { for part in row.shows { assert !meets(part, toast) } }
+    a.s.is_covered = true
+    a.s.undo()
+    assert !(a.moves(3000.0) is .Some(it) && !it.rows.is_empty())
+}
+
+test "another layout on the way ends it, and so does leaving Home" {
+    let a = away()
+    let _ = a.moves(3000.0)
+    let _ = a.does(.CaughtUp)
+    assert a.moves(3000.0).is_some()
+    let _ = a.does(.CatchUp { open: true })
+    a.s.width = 700.0
+    a.gets(samples.flow())
+    let _ = a.moves(3000.0)
+    a.s.undo()
+    assert a.moves(3000.0) is .Some(it) && it.lifts
+    assert a.moves(500.0) is .Some(it) && it.rows.is_empty()
+    assert a.moves(500.0).is_none()
+}

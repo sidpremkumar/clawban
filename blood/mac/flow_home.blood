@@ -85,6 +85,23 @@ fn Mac.undo_caught_up(mut a: Mac) {
     a.window.home.screen.undo()
 }
 
+/// After each layout of the window, before Home's: what lies over it. An "Undo" comes from a toast that is gone by then, so where the last one was counts.
+fn Window.covers_home<Msg>(mut w: Window, scene: ui.Scene<Msg>) {
+    if scene.rect_of(ui.key("mac").child("toasts").child("stack")) is .Some(at) { w.home.screen.over = at }
+    w.home.screen.is_covered = w.sheets > 0
+}
+
+/// What moves on Home goes to the native side, once.
+fn Mac.sync_home(mut a: Mac, host: Option<u64>) needs { shell.Stages } {
+    let .Some(it) = a.window.home.screen.recess.take() else { return }
+    let .Some(h) = host else { return }
+    let rows: Vec<shell.RecessAt> = []
+    for row in it.rows {
+        for part in row.shows { rows.push(shell.RecessAt { x: row.at.x, y: row.at.y, w: row.at.w, h: row.at.h, part_x: part.x, part_y: part.y, part_w: part.w, part_h: part.h, radius: if row.is_card { kit.RADIUS_LG } else { kit.RADIUS_MD } }) }
+    }
+    shell.Stages.recess(h, if it.lifts { 1 } else { 0 }, rows, nth(.CardHover))
+}
+
 fn Mac.on_home(mut a: Mac, what: screens.home.In, mut cmds: ui.Cmds<Msg>) {
     kit.hand_on(mut cmds, { move what => Msg.Home { what: move what } }) { mut asked => a.window.home.screen.on(what.clone(), mut asked) }
 }
