@@ -345,21 +345,6 @@ p { font-size: 17px } li { padding: 10px 0; border-top: 1px solid light-dark(#dc
 <main><h1>Harbour ferry</h1><button onclick="n.textContent = ++count">Moor the ferry</button><p>Moored <b id="n">0</b> times. Opened OPENED time.</p>
 <ul><li>6:12 to the lighthouse, berth 4</li><li>9:30 to the long pier, berth 9</li><li>18:40 back to the harbour, berth 1</li></ul><input placeholder="Name of the boat"></main><p id="at">Scrolled 0</p><script>let count = 0; onscroll = () => at.textContent = "Scrolled " + Math.round(scrollY)</script>"""
 
-# In the whole window only: what takes Esc for itself. The name is composed as with an input method, the notice keeps Esc from its default, and
-# the chart is the browser's own dialog, which closes without a word to anyone.
-ESCAPES = """<style>#esc { position: fixed; left: 16px; bottom: 16px; width: 330px } #esc button { height: 44px; margin-top: 10px } @media (max-height: 700px) { #esc { display: none } }
-#notice { position: fixed; inset: 0; background: #7a2e1d; color: #fff; padding: 120px 40% } #notice[hidden] { display: none }</style>
-<div id="esc"><p id="said">Nothing was taken back</p><input id="name" placeholder="Name of the ferry"><button onclick="compose()">Write a name</button>
-<button onclick="notice.hidden = false">Read the notice</button><button onclick="chart.showModal()">Open the chart</button></div>
-<div id="notice" hidden><h1>Storm at noon</h1></div><dialog id="chart" onclose="said.textContent = 'The chart is closed'"><h1>Depth nine</h1></dialog><script>
-const field = document.getElementById("name"), tells = (kind) => field.dispatchEvent(new CompositionEvent(kind, { bubbles: true })); let composes = false
-function compose() { field.focus(); composes = true; tells("compositionstart"); field.value = "minato"; said.textContent = "The name is half written" }
-document.addEventListener("keydown", (e) => {
-  if (e.key !== "Escape") return
-  if (composes) { composes = false; field.value = ""; tells("compositionend"); said.textContent = "The name is taken back" }
-  else if (!notice.hidden) { e.preventDefault(); notice.hidden = true; said.textContent = "The notice is closed" }
-})</script>"""
-
 
 class Ferry(http.server.BaseHTTPRequestHandler):
     def log_message(self, *said): pass
@@ -369,7 +354,7 @@ class Ferry(http.server.BaseHTTPRequestHandler):
         self.send_response(200 if self.path == "/" else 404)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.end_headers()
-        if self.path == "/": self.wfile.write((FERRY.replace("OPENED", str(opened[0])) + ESCAPES).encode())
+        if self.path == "/": self.wfile.write((FERRY.replace("OPENED", str(opened[0])) + remembered.ESCAPES).encode())
 
 
 if TRIAL:
