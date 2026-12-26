@@ -6,10 +6,10 @@ pub const WIDTH: f32 = 1400.0
 pub const HEIGHT: f32 = 900.0
 
 @derive(Copy, Eq, Show)
-pub enum Scene { Board, Chat, Spinner, Sidebar, Both, Bridge, Settings, BoardSettings, NewBoard, Worktrees, Missions, Canvases, Home, Work, Reviews, Command, Memory }
+pub enum Scene { Board, Chat, Spinner, Sidebar, Both, Bridge, Settings, BoardSettings, NewBoard, Worktrees, Missions, Canvases, Home, Work, Reviews, Command, Memory, Busy }
 
 /// The word that picks each scene, and what it shows.
-priv const SCENES: [(Scene, str, str); 17] = [
+priv const SCENES: [(Scene, str, str); 18] = [
     (.Board, "board", "Columns of cards, each scrolling by itself"),
     (.Chat, "chat", "The captain's chat, at its end"),
     (.Spinner, "spinner", "The same chat with a turn running"),
@@ -27,6 +27,7 @@ priv const SCENES: [(Scene, str, str); 17] = [
     (.Reviews, "reviews", "Reviews, with a pull request open and the chat beside it"),
     (.Command, "command", "The Command Bar with a message to confirm, and as it rests"),
     (.Memory, "memory", "Memory, what the harbour remembers"),
+    (.Busy, "busy", "A board with ten cards at work and one that waits for the user"),
 ]
 
 fn scene_words() -> str { std.text.join([word.clone() for (_, word, _) in SCENES], ", ") }
@@ -112,6 +113,7 @@ pub fn Scenes.new(scene: Option<Scene>, move cols: Vec<board.Column>, picks: boo
 
 priv fn Scenes.show(mut s: Scenes, scene: Option<Scene>) {
     if s.scene is .Some(.Both) { s.part() }
+    if scene is .Some(.Busy) || s.scene is .Some(.Busy) { s.board = board_of(if scene is .Some(.Busy) { busy_columns() } else { few_columns() }) }
     s.scene = scene
     s.done_with_pictures()
     if s.settings.len() > 0 {
@@ -208,7 +210,7 @@ impl shell.App<Win, Msg> for Scenes {
         v.col("window", ui.Box { w: .Fill, h: .Fill, style: back }) { mut v =>
             match s.scene {
                 .None => draw_list(s.theme, mut v)
-                .Some(.Board) => draw_board(s.theme, s.board, mut v)
+                .Some(.Board | .Busy) => draw_board(s.theme, s.board, mut v)
                 .Some(.Sidebar) => draw_sidebar(s.theme, s.sidebar, mut v)
                 .Some(.Both) => draw_both(s, mut v)
                 .Some(.Bridge) => v.scope("scene", { move what => Msg.Bridge { what: move what } }) { mut v => screens.bridge.draw(mut v, "bridge", s.bridge.s, s.theme) }

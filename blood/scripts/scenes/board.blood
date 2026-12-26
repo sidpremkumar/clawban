@@ -64,6 +64,32 @@ pub fn agent_moves(mut b: board.Board) {
 
 priv fn card(n: u64, title: str) -> board.Card { board.Card { id: "HRB-$n", title: title.clone(), issue: "HRB-$n" } }
 
+/// Ten cards at work, one that waits for the user, and pull requests at every step.
+pub fn busy_columns() -> Vec<board.Column> {
+    let titles: [str; 10] = [
+        "Tide forecast for the crossing dates", "Rename a berth in place", "Say why a crossing is blocked", "Keep the charts when the harbour is out of reach", "Write the harbour guide"
+        "Tint boats by status, off by default", "Show which boat is waiting", "Light the lamps before the tide turns", "Measure a harbour switch on 300 boats", "Retry a failed signal with a longer wait each time"
+    ]
+    let doing: Vec<board.Card> = []
+    let review: Vec<board.Card> = []
+    for i in 0..titles.len() {
+        let one = board.Card { priority: if i % 3 == 0 { .High } else { .Medium }, labels: [if i % 2 == 0 { "lamps" } else { "pier" }], agent: .Working { since: "${i + 3}m" }, ..card(20 + i, titles[i]) }
+        if i < 5 { doing.push(one) } else { review.push(one) }
+    }
+    review[1].pulls = [board.Pull { number: 41, state: .Draft }, board.Pull { number: 38, state: .Merged }, board.Pull { number: 37, state: .Merged }]
+    review[2].pulls = [board.Pull { number: 42 }, board.Pull { number: 39, state: .Merged }]
+    let asks = board.Card { labels: ["pier"], agent: .Waiting { asks: "Needs an answer from you", detail: "Should the rope ladder be longer?" }, pulls: [board.Pull { number: 43, state: .Merged }, board.Pull { number: 44, queued: true }], ..card(31, "Ask before a berth is deleted") }
+    doing.insert(1, asks) catch { _ => {} }
+    let done: Vec<board.Card> = [board.Card { agent: .Quiet { says: "Agent finished 2 hours ago" }, pulls: [board.Pull { number: 18, state: .Merged }, board.Pull { number: 19, state: .Merged }], ..card(2, "Close the chart on Escape") }]
+    let todo: Vec<board.Card> = [board.Card { priority: .High, labels: ["lamps"], agent: .None { can_start: true }, ..card(9, "Import a fleet and match its berths to columns, keeping the order people gave them") }]
+    [
+        board.Column { id: "todo", title: "To do", color: kit.parse_hex("#919196") ?? kit.white(0.6), cards: move todo }
+        board.Column { id: "doing", title: "In progress", color: kit.parse_hex("#B27AFA") ?? kit.white(0.6), cards: move doing }
+        board.Column { id: "review", title: "In review", color: kit.parse_hex("#5C85FF") ?? kit.white(0.6), cards: move review }
+        board.Column { id: "done", title: "Done", color: kit.parse_hex("#4DCC85") ?? kit.white(0.6), done: true, cards: move done }
+    ]
+}
+
 pub fn few_columns() -> Vec<board.Column> {
     let start: board.Agent = .None { can_start: true }
     [

@@ -645,6 +645,20 @@ test "long titles and larger text stay inside their card, and nothing runs over 
     }
 }
 
+test "however many cards work, one that waits for the user stands out more, unless the user wants those at work loud" {
+    let (r, col) = (rig(cols([1])), Column { id: "a", title: "A", color: kit.white(0.5) })
+    let id = r.a.b.card_id(Slot { col: 0, ix: 0 })
+    for mode in [kit.Look.Dark, .Light] {
+        let t = kit.Theme.new(mode)
+        let look: fn(Agent, bool, ui.Id, Column, kit.Theme) -> ui.Style = { agent, loud, id, col, t => face_style(Card { id: "x", title: "X", agent: agent.clone() }, id, col, FaceLook { loud }, t) }
+        let (rests, works, waits) = (look(.Quiet { says: "" }, false, id, col, t), look(.Working { since: "4m" }, false, id, col, t), look(.Waiting { asks: "", detail: "" }, false, id, col, t))
+        // The same surface as a card at rest, on an edge no wider.
+        assert works.bg == rests.bg && works.border_w == rests.border_w && works.border != rests.border
+        assert waits.border_w > works.border_w
+        assert look(.Working { since: "4m" }, true, id, col, t).bg != rests.bg
+    }
+}
+
 /// How many places for a thing that moves are on screen.
 priv fn Rig.movers(r: Rig, motion: kit.Motion) -> u64 {
     let n: u64 = 0
@@ -654,9 +668,12 @@ priv fn Rig.movers(r: Rig, motion: kit.Motion) -> u64 {
 
 priv fn one_card(move card: Card) -> Rig { rig([Column { id: "a", title: "A", color: kit.white(0.5), cards: [move card] }, Column { id: "b", title: "B", color: kit.white(0.5) }]) }
 
-test "a card at work has a claw and a light on its edge, and a board without one draws no frame by itself" {
+test "a card at work has a claw, and a light on its edge only for whoever wants it loud, and a board without one draws no frame by itself" {
     for (agent, works) in [(Agent.Starting, 1u64), (.Working { since: "4m" }, 1), (.Holding { says: "Waiting for a build" }, 0), (.Quiet { says: "" }, 0)] {
         let r = one_card(Card { id: "x", title: "X", agent: agent.clone() })
+        assert r.movers(.Claw) == works && r.movers(.Comet) == 0
+        r.a.b.loud = true
+        r.settle()
         assert r.movers(.Claw) == works && r.movers(.Comet) == works
         let light = r.rect(r.a.b.card_id(Slot { col: 0, ix: 0 }).child("light"))
         assert works == 0 || light == r.card(0, 0)

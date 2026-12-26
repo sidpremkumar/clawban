@@ -10,17 +10,18 @@ priv fn washed(tone: kit.Tone, by: Option<(kit.Srgb, f64)>, t: kit.Theme) -> ui.
 }
 
 @derive(Copy)
-/// With `lit` a light runs round on its edge, and with `loud` a card at work is colored all over.
+/// With `loud` a card at work is colored all over, and with `lit` a light runs round on its edge.
 struct FaceLook { selected: bool = false, floats: bool = false, tint: bool = false, lit: bool = false, loud: bool = false }
 
 priv fn face_style(card: Card, id: ui.Id, column: Column, look: FaceLook, t: kit.Theme) -> ui.Style {
+    // Many work at once, so one that does has only a quiet edge and its sign. What waits for the user is to be seen first.
     let works = card.agent.works()
-    let wash: Option<(kit.Srgb, f64)> = if works { .Some((t.shade(.Purple), if look.loud { 0.22 } else { 0.06 })) } else if look.tint { .Some((column.color, 0.10)) } else { .None }
+    let wash: Option<(kit.Srgb, f64)> = if works && look.loud { .Some((t.shade(.Purple), 0.22)) } else if look.tint { .Some((column.color, 0.10)) } else { .None }
     let (edge, hover, wide): (ui.Color, ui.Color, f32) = match card.agent {
         .Waiting { .. } => (t.laid(t.shade(.Amber), 0.8), t.laid(t.shade(.Amber), 0.8), 1.5)
         .Failed { .. } => (t.laid(t.shade(.Red), 0.8), t.laid(t.shade(.Red), 0.8), 1.5)
         _ => if look.selected { (t.color(.FocusRing), t.color(.FocusRing), 1.5) }
-            else if works { (t.laid(t.shade(.Purple), 0.35), t.laid(t.shade(.Purple), 0.55), 1.0) }
+            else if works { (t.laid(t.shade(.Purple), if look.loud { 0.35 } else { 0.2 }), t.laid(t.shade(.Purple), if look.loud { 0.55 } else { 0.4 }), 1.0) }
             else if look.tint { (t.laid(column.color, 0.4), t.laid(column.color, 0.65), 1.0) }
             else { (t.color(.CardBorder), t.color(.HairlineStrong), 1.0) }
     }

@@ -238,7 +238,7 @@ priv fn draw_card(mut v: ui.View<In>, b: Board, at: Slot, t: kit.Theme) {
     let gone = b.flies(card.id)
     let chosen = b.selected == card.id
     // The ring of the chosen one is on the same edge.
-    let lit = card.agent.works() && !gone && !chosen
+    let lit = b.loud && card.agent.works() && !gone && !chosen
     let look = if gone { v.style(ui.Style { opacity: 0.0 }) } else { ui.StyleId.none() }
     v.stack("card", ui.Box { style: look }) { mut v =>
         v.describe(if chosen { ui.SELECTED } else { 0u8 }, card_words(b.cols, at))
