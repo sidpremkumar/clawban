@@ -289,7 +289,7 @@ priv fn Rig.has_agent(mut r: Rig, waits: bool, asks: Vec<data.Request>) {
     let page = page_of(9, row.title, asked(.Question))
     if !waits && page.card.agent is .Some(agent) { page.card.agent = .Some(json.keep(data.Agent { status: .Running, waiting_request: .None, ..agent.value.clone() })) }
     r.card(data.CardPage { requests: asks.clone(), row: row.clone(), ..page })
-    r.page(.Bridge(if waits { [data.BridgeRow { blocking: true, board: number(1), board_name: "Board 1", what: .Card { row, requests: asks.clone() } }] } else { [] }))
+    r.page(waiting_page(if waits { [data.BridgeRow { blocking: true, board: number(1), board_name: "Board 1", what: .Card { row, requests: asks.clone() } }] } else { [] }))
 }
 
 test "from the first page after a start a typed answer is kept on the card, in the inbox and on the Bridge while its agent waits, and goes once it is read that it doesn't" {

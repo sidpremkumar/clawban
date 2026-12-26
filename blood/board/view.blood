@@ -169,14 +169,14 @@ priv fn draw_strip(mut v: ui.View<In>, b: Board, col: u64, floats: bool, t: kit.
         if !floats { v.describe(0, column_words(b.cols, col)) }
         kit.icon_button(mut v, "expand", "Expand ${c.title}", "arrow.left.and.line.vertical.and.arrow.right", kit.ButtonLook {}, t, .Collapse { col, is: false })
         draw_dot(mut v, c, col, t)
-        v.text("count", "${c.cards.len()}", t.words(mut v, .Mono, .TextDim))
+        v.text("count", "${c.cards.len()}", if t.traits.title == 0 { t.words(mut v, .Mono, .TextDim) } else { t.name_words(mut v, .Meta, .TextDim) })
         v.col("name", ui.Box { w: .Hug, align: .Center, gap: 1.0 }) { mut v =>
             v.decorative()
-            let ink = t.strong(mut v, .Meta, .Text)
+            let (name, ink) = (t.named(c.title), t.name_words(mut v, .Meta, .Text))
             let at: u64 = 0
-            while at < c.title.len() {
-                let next = c.title.next_grapheme(at)
-                v.text("letter-$at", c.title[at..next], ink)
+            while at < name.len() {
+                let next = name.next_grapheme(at)
+                v.text("letter-$at", name[at..next], ink)
                 at = next
             }
         }

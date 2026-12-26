@@ -1,0 +1,81 @@
+# Voice in the Clawban bar, with nobody who speaks: `heard` plays what native/voice.m would say.
+# To see: 1 the small line at the bottom while the key is held, dark and light; 2 the words so far; 3 the key is up; 4 what was heard is only a
+# draft, and the engine refuses it; 5 no model on this Mac: the bar is open to type in and says why; 6 the same without the permission; 7
+# what was typed after it works.
+engine flow
+launch
+win Clawban
+expect Since 3h ago
+keys
+size 1280 800
+menu View/Theme/Dark
+expect Clawban: Go anywhere
+heard reviews
+expect Rinse the cans
+menu Board/Back
+expect Since 3h ago
+heard =listening
+expect Listening…
+wait 400
+shot 1-listening-dark
+ax 1-listening-dark
+menu View/Theme/Light
+wait 500
+shot 1-listening-light
+menu View/Theme/Dark
+heard =hearing merge PR
+expect merge PR
+wait 300
+shot 2-words
+heard =transcribing
+expect Transcribing
+wait 300
+shot 3-writing
+heard merge PR 84
+expect To: acme/garden #84
+expect Only your own press merges a pull request
+expect only the button does it
+wait 300
+shot 4-refused
+ax 4-refused
+key 36
+wait 500
+expect Only your own press merges a pull request
+gone Done: Merge #84
+key 53
+wait 200
+key 53
+gone only the button does it
+heard =listening
+expect Listening…
+heard =missing
+expect This Mac has no speech model for your language
+expect Esc closes
+wait 400
+shot 5-no-model-dark
+menu View/Theme/Light
+wait 500
+shot 5-no-model-light
+menu View/Theme/Dark
+key 53
+gone Esc closes
+gone This Mac has no speech model
+heard =listening
+expect Listening…
+heard =denied
+expect Clawban can't use the microphone
+expect Esc closes
+wait 400
+shot 6-denied-dark
+ax 6-denied-dark
+menu View/Theme/Light
+wait 500
+shot 6-denied-light
+menu View/Theme/Dark
+type Reviews
+key 36
+gone Esc closes
+expect Rinse the cans
+wait 300
+shot 7-typed
+quit

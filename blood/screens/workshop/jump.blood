@@ -1,0 +1,287 @@
+/// What the Clawban bar finds of Workshop's and of what Workshop can show: pull requests by number, Worlds and branches, personas, routes,
+/// stale mission checks, boards, cards, agents, missions, pasted addresses, and what can be done with the open page. Without words it is
+/// the five that matter most now.
+namespace screens.workshop
+
+@derive(Eq)
+pub enum JumpAction {
+    GoBoard { id: base.Id<base.of.Board> }, GoBridge, GoWorkshop, BackToOrigin
+    OpenAgent { board_id: base.Id<base.of.Board>, card_id: base.Id<base.of.Card> }
+    TakeOverCard { board_id: base.Id<base.of.Board>, card_id: base.Id<base.of.Card>, compare_base: bool = false }
+    OpenMission { board_id: base.Id<base.of.Board>, mission_id: base.Id<base.of.Mission> }
+    ViewMissionProof { board_id: base.Id<base.of.Board>, mission_id: base.Id<base.of.Mission>, title: str, stage: str, ac_id: str, capsule_id: str }
+    SwitchWorld { id: data.WorldId }, SplitPersona { persona: str }, InspectRoute { method: str, route: str }
+    OpenUrl { url: str }, OpenRepo { path: str }, PickRepo, OpenAddress, DelayResponse { ms: u64 }
+    CompareWithBase, ToggleTimeStrip, TogglePinMode, ToggleHttpMode
+    OpenInspector { tab: Inspector }, CloseSurface, StopWorld { id: data.WorldId }, FilterAgents
+}
+
+pub struct JumpBoard { pub id: base.Id<base.of.Board>, pub name: str, pub open: u32 = 0 }
+pub struct JumpCard {
+    pub board_id: base.Id<base.of.Board>, pub board_name: str, pub card_id: base.Id<base.of.Card>, pub title: str
+    pub has_agent: bool = false, pub agent_label: str = "", pub can_take_over: bool = false, pub prs: Vec<u64> = [], pub branch: str = ""
+}
+pub struct JumpMission {
+    pub board_id: base.Id<base.of.Board>, pub board_name: str, pub mission_id: base.Id<base.of.Mission>, pub title: str
+    pub stage: str = "", pub ac_id: str = "", pub capsule_id: str = "", pub stale: bool = false, pub stale_diff: str = "", pub verdict: str = ""
+}
+pub struct JumpRoute { pub method: str, pub route: str, pub status: str = "" }
+pub struct JumpContext {
+    pub on_workshop: bool = false, pub on_bridge: bool = false, pub current_board: Option<base.Id<base.of.Board>> = .None
+    pub can_back: bool = false, pub back_label: str = "", pub has_target: bool = false, pub is_web_surface: bool = true
+    pub is_owned: bool = false, pub supports_chaos: bool = false, pub has_flows: bool = false, pub has_capsule: bool = false
+    pub active_world_id: Option<data.WorldId> = .None, pub active_world_live: bool = false
+    pub boards: Vec<JumpBoard> = [], pub cards: Vec<JumpCard> = [], pub missions: Vec<JumpMission> = []
+    pub worlds: Vec<data.WorldSummary> = [], pub routes: Vec<JumpRoute> = [], pub personas: Vec<str> = []
+}
+
+@derive(Eq)
+pub struct JumpResult { pub category: str, pub title: str, pub subtitle: str = "", pub shortcut: str = "", pub badge: str = "", pub score: i32 = 0, pub action: JumpAction }
+
+priv fn ci_contains(hay: str, needle: str) -> bool {
+    if needle.is_empty() { return true }
+    std.text.lower(hay).contains(std.text.lower(needle))
+}
+
+priv fn parse_pr_digits(q: str) -> Option<u64> {
+    let s = std.text.lower(q.trim())
+    if s.starts_with("pr ") { s = s[3..].trim() }
+    else if s.starts_with("pr#") { s = s[3..].trim() }
+    if s.starts_with("#") { s = s[1..].trim() }
+    if s.is_empty() { return .None }
+    let n: u64 = 0
+    for b in std.bytes.of_str(s) {
+        if b < '0' || b > '9' { return .None }
+        let d = (b - '0').to_u64()
+        if n > 100_000_000 { return .None }
+        n = n * 10 + d
+    }
+    if n > 0 { .Some(n) } else { .None }
+}
+
+priv fn push_unique(mut out: Vec<JumpResult>, move item: JumpResult) {
+    if !out.any({ x => x.action == item.action }) { out.push(move item) }
+}
+
+/// Computes ranked results for `raw_query` given Clawban's current `JumpContext`.
+pub fn match_jump_items(raw_query: str, ctx: JumpContext) -> Vec<JumpResult> {
+    let q = raw_query.trim()
+    if q.is_empty() { return empty_query_items(ctx) }
+    let ql = std.text.lower(q)
+    let out: Vec<JumpResult> = []
+
+    // 1. Pasted URL -> Open in Workshop immediately.
+    if workshop.normalize_url(q) is .Some(clean) {
+        push_unique(mut out, JumpResult { category: "URL", title: "Open in Workshop", subtitle: clean.clone(), badge: "Web", score: 120, action: .OpenUrl { url: clean } })
+    }
+    // 2. Local repository path -> Open in Workshop.
+    if q.starts_with("/") && !q.contains("..") && q.len() > 1 && !ctx.routes.any({ r => r.route == q }) {
+        push_unique(mut out, JumpResult { category: "Repository", title: "Open repository in Workshop", subtitle: q.clone(), score: 110, action: .OpenRepo { path: q.clone() } })
+    }
+    // 3. PR numbers (e.g. `412`, `#412`, `pr 412`) -> Take Over matching card.
+    if parse_pr_digits(q) is .Some(num) {
+        for c in ctx.cards {
+            let exact = c.prs.contains(num)
+            // The number that is said is the one whose app opens, also when only a part of it was typed.
+            let hit: Option<u64> = if exact { .Some(num) } else { c.prs.find({ p => "$p".contains("$num") }) }
+            if hit is .Some(pr) {
+                push_unique(mut out, JumpResult {
+                    category: "Pull Request", title: "Try PR #$pr · ${c.title}", subtitle: c.board_name.clone()
+                    badge: if exact { "PR #$num" } else { "PR" }, score: if exact { 115 } else { 95 }
+                    action: .TakeOverCard { board_id: c.board_id, card_id: c.card_id }
+                })
+            }
+        }
+    }
+    // 4. Stale mission checks & Capsule proofs (`stale`, `proof`, `ac-`, `capsule`, or mission title).
+    let wants_stale = ql.contains("stale")
+    for m in ctx.missions {
+        let has_capsule = !m.capsule_id.is_empty() || !m.ac_id.is_empty() || !m.verdict.is_empty()
+        let matches_stale = wants_stale && m.stale
+        let matches_text = ci_contains(m.title, q) || ci_contains(m.ac_id, q) || ci_contains(m.stage, q) || ci_contains(m.capsule_id, q) || (ql.contains("proof") && has_capsule) || (ql.contains("mission"))
+        if matches_stale || matches_text {
+            if has_capsule {
+                let target = if !m.ac_id.is_empty() { "${m.title} · ${m.ac_id}" } else if !m.stage.is_empty() { "${m.title} · ${m.stage}" } else { m.title.clone() }
+                let badge = if m.stale { "Stale" } else if !m.verdict.is_empty() { m.verdict.clone() } else { "Proof" }
+                let sub = if m.stale && !m.stale_diff.is_empty() { "${m.board_name} · ${m.stale_diff}" } else { m.board_name.clone() }
+                push_unique(mut out, JumpResult {
+                    category: "Mission Proof", title: if m.stale { "View stale proof: $target" } else { "View Proof: $target" }
+                    subtitle: sub, badge, score: if matches_stale { 108 } else { 88 }
+                    action: .ViewMissionProof { board_id: m.board_id, mission_id: m.mission_id, title: m.title.clone(), stage: m.stage.clone(), ac_id: m.ac_id.clone(), capsule_id: m.capsule_id.clone() }
+                })
+            } else if !wants_stale {
+                push_unique(mut out, JumpResult {
+                    category: "Mission", title: m.title.clone(), subtitle: m.board_name.clone(), badge: "Mission", score: 78
+                    action: .OpenMission { board_id: m.board_id, mission_id: m.mission_id }
+                })
+            }
+        }
+    }
+    // 5. Running Worlds / branches (`main`, branch name, repo name, world id).
+    for w in ctx.worlds {
+        let br = if !w.branch.is_empty() { w.branch.clone() } else { short_repo_name(w.repo) }
+        if ci_contains(br, q) || ci_contains(w.repo, q) || ci_contains(w.id.text(), q) || ci_contains("world", q) {
+            let live = w.state is .Live
+            push_unique(mut out, JumpResult {
+                category: "World", title: "Switch app: $br", subtitle: if !w.url.is_empty() { w.url.clone() } else { w.repo.clone() }
+                badge: w.status(), score: if live { 102 } else { 82 }, action: .SwitchWorld { id: w.id.clone() }
+            })
+        }
+    }
+    // 6. Personas (ONLY when Web surface supports Split Sessions — never on HTTP-only!).
+    if ctx.is_web_surface && (ctx.has_target || ctx.on_workshop) {
+        for p in ctx.personas {
+            if ci_contains(p, q) || ci_contains("split persona", q) {
+                push_unique(mut out, JumpResult {
+                    category: "Person", title: "Use it as two people: $p", subtitle: "Opens $p beside the first person, signed in apart"
+                    shortcut: "⇧⌘S", badge: "Split", score: 96, action: .SplitPersona { persona: p.clone() }
+                })
+            }
+        }
+    }
+    // 7. Routes (learned routes + live flows -> Inspect).
+    for r in ctx.routes {
+        let full = "${r.method} ${r.route}"
+        if ci_contains(full, q) || ci_contains(r.route, q) || (q.starts_with("/") && ci_contains(r.route, q)) {
+            push_unique(mut out, JumpResult {
+                category: "Route", title: "Inspect $full", subtitle: if r.status.is_empty() { "Open in Trace Inspector" } else { r.status.clone() }
+                badge: "Inspect", score: 94, action: .InspectRoute { method: r.method.clone(), route: r.route.clone() }
+            })
+        }
+    }
+    // 8. Find Agent + Cards across boards (preserves Find Agent workflow!).
+    let wants_agent = ql.contains("agent") || ql.contains("find")
+    for c in ctx.cards {
+        let title_hit = ci_contains(c.title, q) || ci_contains(c.branch, q) || ci_contains(c.board_name, q)
+        if c.has_agent && (wants_agent || title_hit) {
+            push_unique(mut out, JumpResult {
+                category: "Agent", title: "Agent: ${c.title}", subtitle: "${c.board_name}${if c.agent_label.is_empty() { "" } else { " · ${c.agent_label}" }}"
+                badge: "Find Agent", score: if wants_agent { 98 } else { 86 }
+                action: .OpenAgent { board_id: c.board_id, card_id: c.card_id }
+            })
+        }
+        if c.can_take_over && (title_hit || ql.contains("take over")) {
+            push_unique(mut out, JumpResult {
+                category: "Card", title: "Try it: ${c.title}", subtitle: "${c.board_name}${if c.branch.is_empty() { "" } else { " · ${c.branch}" }}"
+                badge: "Workshop", score: 84, action: .TakeOverCard { board_id: c.board_id, card_id: c.card_id }
+            })
+        }
+    }
+    // 9. Boards & Bridge & Workshop.
+    if ci_contains("The Bridge", q) {
+        push_unique(mut out, JumpResult { category: "Navigation", title: "The Bridge", subtitle: "Waiting agents & approvals across boards", shortcut: "⇧⌘B", score: 80, action: .GoBridge })
+    }
+    if ci_contains("Workshop", q) && !ctx.on_workshop {
+        push_unique(mut out, JumpResult { category: "Navigation", title: "Workshop", subtitle: "Open live app workbench", shortcut: "⌥⌘W", score: 80, action: .GoWorkshop })
+    }
+    for b in ctx.boards {
+        if ci_contains(b.name, q) {
+            push_unique(mut out, JumpResult { category: "Board", title: b.name.clone(), subtitle: "${b.open} open cards", badge: "Board", score: 76, action: .GoBoard { id: b.id } })
+        }
+    }
+    // 10. Capability-gated Workshop actions.
+    for act in contextual_workshop_actions(ctx) {
+        if ci_contains(act.title, q) || ci_contains(act.subtitle, q) || ci_contains(act.category, q) {
+            push_unique(mut out, act.clone())
+        }
+    }
+    // Sort descending by score (simple deterministic insertion sort).
+    let n = out.len()
+    for i in 1..n {
+        let j = i
+        while j > 0 && out[j].score > out[j - 1].score {
+            let tmp = out[j - 1].clone()
+            out[j - 1] = out[j].clone()
+            out[j] = tmp
+            j -= 1
+        }
+    }
+    if out.len() > 10 {
+        let trimmed: Vec<JumpResult> = []
+        for i in 0..10 { trimmed.push(out[i].clone()) }
+        return trimmed
+    }
+    out
+}
+
+/// Top 5 contextual actions for a bar without words.
+priv fn empty_query_items(ctx: JumpContext) -> Vec<JumpResult> {
+    let out: Vec<JumpResult> = []
+    if ctx.on_workshop {
+        if ctx.supports_chaos {
+            push_unique(mut out, JumpResult { category: "Action", title: "Delay this response", subtitle: "Add 250ms delay to the latest covered request", badge: "Time", score: 100, action: .DelayResponse { ms: 250 } })
+        }
+        if ctx.is_web_surface && (ctx.has_target || ctx.worlds.len() >= 2) {
+            push_unique(mut out, JumpResult { category: "Action", title: "Compare versions", subtitle: "This version and the one before the work, side by side", shortcut: "⇧⌘M", badge: "Compare", score: 96, action: .CompareWithBase })
+        }
+        if ctx.has_capsule || ctx.missions.any({ m => !m.capsule_id.is_empty() }) {
+            push_unique(mut out, JumpResult { category: "Action", title: "View previous proof", subtitle: "Opens the last check", badge: "Proof", score: 92, action: .OpenInspector { tab: .Proof } })
+        }
+        push_unique(mut out, JumpResult { category: "Action", title: "Find Agent", subtitle: "Search running and completed agents across boards", badge: "Agents", score: 88, action: .FilterAgents })
+        push_unique(mut out, JumpResult { category: "Action", title: "Open repository…", subtitle: "Pick a local folder to boot in Workshop", score: 84, action: .PickRepo })
+        if out.len() < 5 && ctx.can_back {
+            push_unique(mut out, JumpResult { category: "Navigation", title: "Back to ${if ctx.back_label.is_empty() { "Origin" } else { ctx.back_label }}", subtitle: "Your apps keep running", shortcut: "⌥⌘W", score: 80, action: .BackToOrigin })
+        }
+        if out.len() < 5 {
+            push_unique(mut out, JumpResult { category: "Action", title: "Open Address…", subtitle: "Paste an http:// or https:// URL", shortcut: "⌘L", score: 76, action: .OpenAddress })
+        }
+    } else {
+        push_unique(mut out, JumpResult { category: "Action", title: "Find Agent", subtitle: "Jump to an agent thread on any board", badge: "Agents", score: 100, action: .FilterAgents })
+        for c in ctx.cards {
+            if c.has_agent && out.len() < 3 {
+                push_unique(mut out, JumpResult { category: "Agent", title: "Agent: ${c.title}", subtitle: c.board_name.clone(), badge: "Agent", score: 94, action: .OpenAgent { board_id: c.board_id, card_id: c.card_id } })
+            }
+        }
+        for m in ctx.missions {
+            if m.stale && out.len() < 4 {
+                push_unique(mut out, JumpResult { category: "Mission Proof", title: "View stale proof: ${m.title} · ${m.ac_id}", subtitle: m.stale_diff.clone(), badge: "Stale", score: 90, action: .ViewMissionProof { board_id: m.board_id, mission_id: m.mission_id, title: m.title.clone(), stage: m.stage.clone(), ac_id: m.ac_id.clone(), capsule_id: m.capsule_id.clone() } })
+            }
+        }
+        push_unique(mut out, JumpResult { category: "Navigation", title: "Open Workshop", subtitle: "Inspect and test live apps", shortcut: "⌥⌘W", score: 86, action: .GoWorkshop })
+        if !ctx.on_bridge {
+            push_unique(mut out, JumpResult { category: "Navigation", title: "The Bridge", subtitle: "Waiting agents & approvals across boards", shortcut: "⇧⌘B", score: 82, action: .GoBridge })
+        }
+        push_unique(mut out, JumpResult { category: "Action", title: "Open repository…", subtitle: "Boot a local repository in Workshop", score: 78, action: .PickRepo })
+    }
+    if out.len() > 5 {
+        let top: Vec<JumpResult> = []
+        for i in 0..5 { top.push(out[i].clone()) }
+        return top
+    }
+    out
+}
+
+/// Capability-gated Workshop actions offered ONLY when the active target actually supports them.
+priv fn contextual_workshop_actions(ctx: JumpContext) -> Vec<JumpResult> {
+    let out: Vec<JumpResult> = [
+        JumpResult { category: "Action", title: "Find Agent", subtitle: "List agents across boards", badge: "Agents", score: 72, action: .FilterAgents }
+        JumpResult { category: "Action", title: "Open repository…", subtitle: "Pick a repository folder for Workshop", score: 70, action: .PickRepo }
+        JumpResult { category: "Action", title: "Open Address…", subtitle: "Edit target URL", shortcut: "⌘L", score: 69, action: .OpenAddress }
+    ]
+    if ctx.on_workshop && ctx.can_back {
+        out.push(JumpResult { category: "Navigation", title: "Back to ${if ctx.back_label.is_empty() { "Origin" } else { ctx.back_label }}", subtitle: "Your apps keep running", shortcut: "⌥⌘W", score: 75, action: .BackToOrigin })
+    }
+    if ctx.supports_chaos {
+        out.push(JumpResult { category: "Action", title: "Delay this response", subtitle: "Add 250ms delay to covered request", badge: "Time", score: 74, action: .DelayResponse { ms: 250 } })
+    }
+    if ctx.is_web_surface && (ctx.has_target || ctx.worlds.len() >= 2) {
+        out.push(JumpResult { category: "Action", title: "Compare versions", subtitle: "Two or three versions of the app, side by side", shortcut: "⇧⌘M", badge: "Compare", score: 73, action: .CompareWithBase })
+    }
+    if ctx.is_web_surface && ctx.has_target {
+        out.push(JumpResult { category: "Action", title: "Point at something", subtitle: "Picks one thing in the app for a check", shortcut: "⇧⌘P", badge: "Pin", score: 71, action: .TogglePinMode })
+    }
+    if ctx.has_target {
+        out.push(JumpResult { category: "Action", title: "Time Machine", subtitle: "Expand or collapse the Time Strip", shortcut: "⇧⌘E", badge: "Time", score: 71, action: .ToggleTimeStrip })
+        out.push(JumpResult { category: "Action", title: "Close this page", subtitle: "Your apps keep running", score: 64, action: .CloseSurface })
+    }
+    if ctx.on_workshop {
+        out.push(JumpResult { category: "Surface", title: if ctx.is_web_surface { "HTTP Surface" } else { "Web Surface" }, subtitle: "Switch between Web and HTTP surfaces", score: 68, action: .ToggleHttpMode })
+        for tab in [Inspector.Trace, .Time, .Pin, .Proof, .Learn, .Graph, .Connections, .Diagnostics] {
+            out.push(JumpResult { category: "Inspector", title: "Inspector: ${tab.label()}", subtitle: "Open ${tab.label()} drawer", score: 66, action: .OpenInspector { tab } })
+        }
+    }
+    if ctx.active_world_live && ctx.active_world_id is .Some(wid) {
+        out.push(JumpResult { category: "World", title: "Stop this app", subtitle: "Ends the app that runs now", badge: "Stop", score: 62, action: .StopWorld { id: wid.clone() } })
+    }
+    out
+}

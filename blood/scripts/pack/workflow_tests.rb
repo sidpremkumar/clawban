@@ -1,10 +1,10 @@
 #!/usr/bin/ruby
-# Does what .github/workflows/rune-release.yml, ci.yml and ios.yml say, here, in a made-up repo: which jobs and steps run, in which order, and what is left
+# Does what .github/workflows/release.yml, ci.yml and ios.yml say, here, in a made-up repo: which jobs and steps run, in which order, and what is left
 # when one fails. At the end, what holds for every workflow there is. The texts of the workflows and of the plan scripts are the real ones. All that they call is a stand-in that only notes that it was called,
 # gh among them, so nothing is built, signed or uploaded. Usage: workflow_tests.rb
 require "yaml"; require "json"; require "tmpdir"; require "fileutils"; require "open3"
 ROOT = File.expand_path("../../..", __dir__)
-TEXT, IOS_TEXT = %w[rune-release ios].map { |one| File.read("#{ROOT}/.github/workflows/#{one}.yml") }
+TEXT, IOS_TEXT = %w[release ios].map { |one| File.read("#{ROOT}/.github/workflows/#{one}.yml") }
 FLOW = YAML.load(TEXT)
 CI, IOS = %w[ci ios].map { |one| YAML.load_file("#{ROOT}/.github/workflows/#{one}.yml") }
 SHA1 = "0123456789ABCDEF0123456789ABCDEF01234567"
@@ -31,7 +31,7 @@ def stand_in(path, name, more = "")
   FileUtils.mkdir_p(File.dirname(path))
   File.write(path, <<~SH)
     #!/bin/bash
-    echo "#{name} $*" >>"$CALLS"
+    all="$*"; echo "#{name} ${all//$'\n'/\\n}" >>"$CALLS"
     echo "#{name}|$PWD|${TMPDIR:-}|${GH_CONFIG_DIR:-}|$HOME|${GH_TOKEN:-}|$(env | grep -c "a-token")" >>"$CALLS.env"
     case " $FAIL " in *" #{name} "*) case "#{name}" in certificate|trial|signed) knows=1 ;; *) knows="${PACK_SIGN:-}" ;; esac
       [ -z "$knows" ] || echo "#{NAME}: errSec, #{SHA1.downcase} and #{SHA1}" >&2; exit 3 ;; esac
@@ -64,9 +64,9 @@ def value(text, known)
 end
 
 class World
-  attr_reader :calls, :envs, :log, :jobs, :left, :notes, :signs, :temp, :builds
-  def initialize(files: ["blood/mac/main.blood"], message: "Change", newest: "Built from `BASE`", labelled: false, event: "push", ref: "refs/heads/main", fails: "", letters: nil, room: [NEEDS], flow: FLOW, from: "", moved: {}, shallow: false, force: "", sent: nil)
-    @moved, @shallow, @force, @sent = moved, shallow, force, sent
+  attr_reader :calls, :envs, :log, :jobs, :left, :notes, :signs, :temp, :builds, :main, :parents
+  def initialize(files: ["blood/mac/main.blood"], message: "Change", newest: "Built from `BASE`", labelled: false, event: "push", ref: "refs/heads/main", fails: "", letters: nil, room: [NEEDS], flow: FLOW, from: "", moved: {}, force: "", sent: nil, base: "main", bundle: "", others: [], own: nil, changes: [])
+    @moved, @force, @sent, @base, @bundle, @others, @own, @changes = moved, force, sent, base, bundle, others, own, changes
     # In /tmp, for the workflow takes no long path. The folder of a dry run has 13 letters more than this one of all runs.
     Dir.mktmpdir("flow", "/private/tmp") { |at| @temp = letters ? "#{at}/#{"x" * (letters - 14 - at.size)}" : "#{at}/temp"; run(File.realpath(at), files, message, newest, labelled, event, ref, fails, room, flow, from) }
   end
@@ -79,11 +79,12 @@ class World
   def run(at, files, message, newest, labelled, event, ref, fails, room, flow, from)
     @at, @repo = at, "#{at}/repo"
     FileUtils.mkdir_p(%W[#{@repo}/scripts #{@repo}/blood/pack #{at}/bin #{at}/home #{@temp}])
-    %w[ci-release-plan.sh ci-promote-plan.sh ci-ios-plan.sh].each { |one| FileUtils.cp("#{ROOT}/scripts/#{one}", "#{@repo}/scripts/") }
+    %w[ci-release-plan.sh ci-promote-plan.sh ci-ios-plan.sh ci-bundle.sh].each { |one| FileUtils.cp("#{ROOT}/scripts/#{one}", "#{@repo}/scripts/") }
     stand_in("#{@repo}/blood/pack/certificate.sh", "certificate", "echo #{SHA1}")
     # Some folders of the real one can't be written, so they don't go by themselves.
     stand_in("#{@repo}/blood/pack/toolchain.sh", "toolchain", 'mkdir -p "$1/bin" "$1/shut" && touch "$1/shut/it" && printf "#!/bin/bash\n" >"$1/bin/blood" && chmod 755 "$1/bin/blood" && chmod 555 "$1/shut"')
-    stand_in("#{@repo}/blood/scripts/check.sh", "check", "command -v blood >/dev/null || exit 9; #{BUILDS}")
+    # With check-N in FAIL it fails on a tree that has PR N.
+    stand_in("#{@repo}/blood/scripts/check.sh", "check", "command -v blood >/dev/null || exit 9; for n in $FAIL; do [ \"${n#check-}\" = \"$n\" ] || [ ! -e \"blood/others/${n#check-}\" ] || exit 3; done; #{BUILDS}")
     stand_in("#{@repo}/blood/pack/publish.sh", "publish", 'echo "BLOOD=$BLOOD PACK_SIGN=${PACK_SIGN:-}" >>"$CALLS.sign"; [ ! -e blood/build/pack ] || echo "publish found an old build"; ' + BUILDS)
     stand_in("#{@repo}/blood/pack/promote.sh", "promote")
     # The two that make the iPhone app note where they look for Blood's packages.
@@ -101,7 +102,12 @@ class World
     stand_in("#{at}/bin/gh", "gh", <<~'SH')
       jq="" from=""
       for ((i = 1; i <= $#; i++)); do [ "${!i}" != --jq ] || { i=$((i + 1)); jq="${!i}"; }; done
-      case "$*" in *releases/latest*) from=latest ;; "pr list"*) from=pulls ;; "release view"*) from=view ;; *releases*) from=releases ;; *) exit 8 ;; esac
+      # What ci.yml asks: the open PRs, a PR's files, a head's checks. Each check it makes gets the next number, from 71.
+      case "$*" in "api --paginate repos/o/r/pulls?"*) from=open ;; "api --paginate repos/o/r/pulls/"*/files*) from=files ;;
+        "api repos/o/r/commits/"*/check-runs*) from="runs-$(sed 's#.*/commits/\([0-9a-f]*\)/.*#\1#' <<<"$*")"; [ -e "$CALLS.$from" ] || from=none ;;
+        "api -X POST repos/o/r/check-runs "*) echo "{\"id\": $((70 + $(grep -c '^gh api -X POST' "$CALLS")))}" | jq -r "$jq"; exit ;;
+        "api -X PATCH "* | "workflow run "*) exit ;; esac
+      [ -n "$from" ] || case "$*" in *releases/latest*) from=latest ;; "pr list"*) from=pulls ;; "release view"*) from=view ;; *releases*) from=releases ;; *) exit 8 ;; esac
       jq -r "$jq" "$CALLS.$from"
     SH
     File.write("#{@repo}/project.yml", "settings:\n  CODE_SIGN_IDENTITY: \"#{NAME}\"\n  DEVELOPMENT_TEAM: #{TEAM}\n")
@@ -112,10 +118,19 @@ class World
     @moved.each { |one, to| to ? (FileUtils.mkdir_p("#{@repo}/#{File.dirname(to)}"); File.rename("#{@repo}/#{one}", "#{@repo}/#{to}")) : File.delete("#{@repo}/#{one}") }
     git("add", "-A"); git("commit", "-q", "--allow-empty", "-m", message)
     @head = git("rev-parse", "HEAD")
+    # For ci.yml: the checkout is of the PR, main is where it began, and origin is the repo itself. Other PRs are each a commit of their own on main.
+    if flow == CI
+      git("checkout", "-q", "--detach"); git("update-ref", "refs/heads/main", base); git("update-ref", "refs/heads/#{@base}", base)
+      git("remote", "add", "origin", @repo); git("config", "uploadpack.allowAnySHA1InWant", "true")
+      @others = @others.map do |one|
+        git("checkout", "-q", "--detach", base); FileUtils.mkdir_p("#{@repo}/blood/others"); File.write("#{@repo}/blood/others/#{one[:number]}", "#{one[:number]}\n")
+        git("add", "-A"); git("commit", "-qm", "PR #{one[:number]}")
+        one.merge(sha: git("rev-parse", "HEAD"))
+      end
+      git("checkout", "-q", "--detach", @head)
+    end
     # The last upload was of this commit, which is a moment old.
     git("tag", "ios-build-1", @sent) if @sent
-    # As a checkout without the commit before it.
-    File.write("#{@repo}/.git/shallow", "#{@head}\n") if @shallow
     # A cancelled run of another branch left the first there, and the run before the others, of which one isn't Blood's.
     FileUtils.mkdir_p("#{@repo}/blood/rules"); File.write("#{@repo}/#{LEFT}", "")
     ["blood/build/pack/programs", "blood/build/sparkle", "build/other"].each { |one| FileUtils.mkdir_p("#{@repo}/#{one}"); File.write("#{@repo}/#{one}/old", "") }
@@ -126,8 +141,17 @@ class World
     File.write("#{calls}.releases", JSON.dump([release[newest]]))
     File.write("#{calls}.view", JSON.dump(tagName: "v0.1.2", url: "u"))
     File.write("#{calls}.pulls", JSON.dump(labelled ? [{ number: 5, title: "It", mergeCommit: { oid: @head } }] : []))
+    own = event == "pull_request" ? [{ number: 5, sha: @head, draft: false, from: "o/r", base: @base }.merge(@own || {})] : []
+    File.write("#{calls}.open", JSON.dump((own + @others).sort_by { |one| one[:number] }.map { |one| { number: one[:number], draft: one[:draft] || false, base: { ref: one[:base] || "main" }, head: { sha: one[:sha], repo: { full_name: one[:from] || "o/r" } } } }))
+    File.write("#{calls}.files", JSON.dump((@changes.empty? ? files : @changes).map { |one| { filename: one } }))
+    File.write("#{calls}.none", JSON.dump(check_runs: []))
+    (own + @others).each do |one|
+      runs = Array(one[:result]).each_with_index.map { |(status, conclusion), i| { id: 10 + i, status: status, conclusion: conclusion, app: { slug: "github-actions" } } }
+      File.write("#{calls}.runs-#{one[:sha]}", JSON.dump(check_runs: runs)) unless runs.empty?
+    end
     @github = { "github.event_name" => event, "github.ref" => ref, "github.token" => "a-token", "github.repository" => "o/r", "github.workspace" => @repo, "runner.temp" => @temp,
-                "inputs.force" => @force, "github.base_ref" => "some/base", "github.ref_name" => "main", "github.event.pull_request.head.repo.full_name" => from }
+                "inputs.force" => @force, "github.base_ref" => event == "pull_request" ? @base : "", "inputs.bundle" => @bundle, "github.server_url" => "https://github.com", "github.run_id" => "9",
+                "github.event.pull_request.number" => event == "pull_request" ? "5" : "", "github.event.pull_request.head.sha" => event == "pull_request" ? @head : "", "github.ref_name" => "main", "github.event.pull_request.head.repo.full_name" => from }
     @outer = { "PATH" => "#{at}/bin:/usr/bin:/bin:/usr/sbin:/sbin:#{File.dirname(`which jq`.strip)}", "HOME" => "#{at}/home", "CALLS" => calls, "FAIL" => fails, "RUNNER_TEMP" => @temp,
                "GITHUB_WORKSPACE" => @repo, "GITHUB_REPOSITORY" => "o/r", "GITHUB_SHA" => @head, "GITHUB_EVENT_NAME" => event, "GITHUB_STEP_SUMMARY" => "#{at}/summary" }
     @log, @jobs, @ended = +"", [], {}
@@ -138,6 +162,8 @@ class World
     @signs = File.read("#{calls}.sign").strip
     @left = Dir.children(@temp)
     @builds = [LEFT, "blood/build", "build/other/old"].select { |one| File.exist?("#{@repo}/#{one}") }
+    # What ci.yml's check left checked out: the last tree it merged, and on what.
+    @main, @parents, @tree = git("rev-parse", "main"), git("rev-parse", "HEAD^@").split, git("ls-files").split("\n") if flow == CI
   end
   def fill(hash, known)
     (hash || {}).to_h { |key, text| [key, text.to_s.gsub(/\$\{\{(.*?)\}\}/) { value($1, known) }] }
@@ -146,7 +172,8 @@ class World
 
   def run_job(name, job)
     needs = Array(job["needs"])
-    return unless needs.all? { |one| @ended.key?(one) && @ended[one] }
+    # A job with always() runs after needs that failed or were left out, as on GitHub.
+    return unless job["if"].to_s.include?("always()") || needs.all? { |one| @ended.key?(one) && @ended[one] }
     return unless value(job["if"], @github.merge(@given || {}))
     @jobs << name
     known, path, good = @github.merge(@given || {}), [], true
@@ -169,6 +196,15 @@ class World
     end
     @ended[name] = good
     @given = (@given || {}).merge(fill(job["outputs"], known).transform_keys { |key| "needs.#{name}.outputs.#{key}" })
+  end
+
+  # The head of PR N: 5 is the one whose run it is.
+  def pr(number)
+    number == 5 ? @head : @others.find { |one| one[:number] == number }[:sha]
+  end
+
+  def has?(file)
+    @tree.include?(file)
   end
 
   def names
@@ -194,7 +230,9 @@ def look_at(what, wants, jobs, good, kept, w)
   ok(what, w.names == wants && w.left.empty? && w.good? == good && (jobs.nil? || w.jobs == jobs) && !w.secret?,
      "called: #{w.calls.join("; ")}", "wanted: #{wants.join("; ")}", "jobs: #{w.jobs}, good: #{w.good?}, left: #{w.left}, names the certificate: #{w.secret?}", w.log)
   # What Blood built goes at both ends of a job, however it ended. A dry run by hand leaves that alone. What a cancelled run left goes in every job.
-  stays = (w.jobs.empty? ? [LEFT] : []) + (w.jobs != ["dry-run"] && !w.jobs.empty? && !kept ? [] : ["blood/build"]) + ["build/other/old"]
+  # ci.yml's "bundle" and "report" check out nothing, so they clear nothing either.
+  cleared = w.jobs - %w[bundle report]
+  stays = (cleared.empty? ? [LEFT] : []) + (cleared != ["dry-run"] && !cleared.empty? && !kept ? [] : ["blood/build"]) + ["build/other/old"]
   ok("  of what was there before stays: #{stays.join(", ")}", w.builds == stays, w.builds)
   yield w if block_given?
 end
@@ -255,34 +293,108 @@ end
 case_of("the folder's path has 75 letters: all of it runs", DRY, jobs: ["dry-run"], event: "workflow_dispatch", letters: 75)
 case_of("it has 76, too many for a socket: nothing runs", [], jobs: ["dry-run"], event: "workflow_dispatch", letters: 76, good: false)
 
-# A pull request, and ci.yml by hand.
+# A pull request, and ci.yml by hand. "bundle" says which PRs, "check" checks them, "report" gives each head its result as the check main requires.
 CHECKS = %w[toolchain check]
-NEEDS_CI = File.read("#{ROOT}/.github/workflows/ci.yml")[/space\.sh (\d+)/, 1].to_i * 1_048_576
+NEEDS_CI = File.read("#{ROOT}/scripts/ci-bundle.sh")[/space\.sh (\d+)/, 1].to_i * 1_048_576
+ALL_CI = %w[bundle check report]
 def pull(what, wants, files: ["blood/mac/main.blood"], room: [NEEDS_CI], **how, &more)
   case_of("pull request: #{what}", wants, flow: CI, event: "pull_request", ref: "refs/pull/5/merge", from: "o/r", files: files, room: room, **how, &more)
 end
-pull("the check looks at what the PR changes", CHECKS, jobs: ["build-and-test"]) do |w|
-  ok("  it gets the base", w.calls.last == "check --base HEAD^1", w.calls)
-  ok("  no step sees a token, and none calls gh", w.envs.all? { |one| one[5] == "" && one[6] == "0" } && w.notes.none? { |one| one.start_with?("gh ") }, w.envs)
+# What gh was asked to do: "made SHA" for a check in progress, "gave ID CONCLUSION" for a result, "started main's check".
+def told(w)
+  w.notes.grep(/^gh api -X (POST|PATCH)|^gh workflow run/).map do |one|
+    case one
+    when /^gh api -X POST .*-f name=build-and-test -f head_sha=(\h{40}) -f status=in_progress/ then "made #{$1}"
+    when %r{^gh api -X PATCH repos/o/r/check-runs/(\d+) -f status=completed -f conclusion=(\w+)} then "gave #{$1} #{$2}"
+    when "gh workflow run ci.yml --repo o/r --ref main -f bundle=true" then "started main's check"
+    else one
+    end
+  end
 end
-[["docs/a.md", "README.md"], ["project.yml"]].each { |files| pull("only #{files.join(" and ")} changed: nothing is checked, and the job main asks for passes", [], jobs: ["build-and-test"], files: files) { |w| ok("  and nobody looks at the disk", w.notes.grep(LOOKS).empty?, w.notes) } }
+pull("one PR alone: it is checked against main, and its head gets the result", CHECKS, jobs: ALL_CI) do |w|
+  ok("  a check in progress, then its result", told(w) == ["made #{w.pr(5)}", "gave 71 success"], told(w))
+  ok("  check.sh gets main as the base, on the PR merged into main", w.calls.last == "check --base #{w.main}" && w.parents == [w.main, w.pr(5)], w.calls, w.parents)
+  ok("  only gh sees a token, and it works in the run's own folder", w.envs.all? { |one| one[0] == "gh" ? one[1] == w.temp : one[5] == "" && one[6] == "0" }, w.envs)
+  ok("  room is looked for before Blood is fetched", room_of(w) == ROOM, w.notes)
+end
+pull("its check fails: its head gets a failure, and the job that checked doesn't fail for it", CHECKS, fails: "check", jobs: ALL_CI) { |w| ok("  the result", told(w).last == "gave 71 failure", told(w)) }
+[["docs/a.md", "README.md"], ["project.yml"]].each do |files|
+  pull("only #{files.join(" and ")} changed: nothing is checked, and it passes", [], jobs: ALL_CI, files: files) do |w|
+    ok("  and nobody looks at the disk", w.notes.grep(LOOKS).empty? && told(w).last == "gave 71 success", w.notes)
+  end
+end
 %w[.github/workflows/ios.yml scripts/ci-ios-plan.sh scripts/ci-release-plan.sh scripts/ci-promote-plan.sh].each { |one| pull("#{one} changed, which the tests read: it runs", CHECKS, files: [one]) }
-pull("only what looks like blood/ changed: nothing is checked either", [], files: %w[docs/blood/a.md bloody/a.blood], jobs: ["build-and-test"])
+pull("only what looks like blood/ changed: nothing is checked either", [], files: %w[docs/blood/a.md bloody/a.blood], jobs: ALL_CI)
 { "docs/old.blood" => "moved out of blood/", nil => "deleted in blood/" }.each { |to, what| pull("a file is #{what}: it runs", CHECKS, files: [], moved: { "blood/mac/old.blood" => to }) }
-pull("what changed can't be told: it runs", CHECKS, files: ["README.md"], shallow: true)
-pull("too little room: nothing is fetched or checked, and the job fails", [], room: [NEEDS_CI - 1], good: false) { |w| ok("  and it says for what", w.log.include?("and this check needs #{NEEDS_CI / 1_048_576} GB"), w.log) }
-pull("Blood can't be fetched: its check doesn't run, and the job fails", CHECKS[0, 1], fails: "toolchain", good: false)
-pull("the check fails: the job does, and nothing is left", CHECKS, fails: "check", good: false)
-pull("what it built can't be removed: Blood's own folder goes all the same, and the job fails", CHECKS, fails: "tracked", good: false, kept: true)
+pull("too little room: nothing is fetched or checked, the job fails, and the head gets no result", [], room: [NEEDS_CI - 1], good: false, jobs: ALL_CI) do |w|
+  ok("  it says for what, and the check in progress is marked cancelled", w.log.include?("and this check needs #{NEEDS_CI / 1_048_576} GB") && told(w).last == "gave 71 cancelled", w.log, told(w))
+end
+pull("Blood can't be fetched: its check doesn't run, and the head gets no result", CHECKS[0, 1], fails: "toolchain", good: false) { |w| ok("  cancelled", told(w).last == "gave 71 cancelled", told(w)) }
+pull("what it built can't be removed: Blood's own folder goes all the same, the job fails, and the result stands", CHECKS, fails: "tracked", good: false, kept: true) { |w| ok("  passed", told(w).last == "gave 71 success", told(w)) }
 pull("one from a fork runs nothing", [], jobs: [], from: "somebody/r")
-case_of("ci.yml by hand: all of its steps", CHECKS, flow: CI, event: "workflow_dispatch", room: [NEEDS_CI], jobs: ["build-and-test"]) { |w| ok("  it gets --all", w.calls.last == "check --all", w.calls) }
+case_of("ci.yml by hand: all of check.sh on what it is run on, and no result is given", CHECKS, flow: CI, event: "workflow_dispatch", room: [NEEDS_CI], jobs: %w[bundle check]) do |w|
+  ok("  it gets --all, and gh is asked nothing", w.calls.last == "check --all" && w.notes.grep(/^gh /).empty?, w.calls, w.notes)
+end
+
+# In bulk. Beside the PR whose run it is, #5, others wait: a draft, one from a fork, one with a result, and those whose newest check is none.
+WAIT = [{ number: 3, draft: true }, { number: 4, result: [%w[completed success]] }, { number: 6 }, { number: 7, from: "somebody/r" },
+        { number: 8, result: [%w[completed failure], %w[completed cancelled]] }, { number: 9, result: [%w[in_progress]] }, { number: 2, result: [%w[completed failure]] }]
+pull("four that wait: one check takes them all, by number, and each head gets its result", CHECKS, jobs: ALL_CI, others: WAIT) do |w|
+  made = told(w).grep(/^made/).map { |one| one.split.last }
+  ok("  #5, #6, #8 and #9: not the draft, the one from a fork, nor those that passed or failed", made == [5, 6, 8, 9].map { |n| w.pr(n) }, told(w))
+  ok("  all of them in one check", w.calls.count { |one| one.start_with?("check ") } == 1 && %w[6 8 9].all? { |n| w.has?("blood/others/#{n}") }, w.calls)
+  ok("  each gets its own result", told(w).grep(/^gave/) == ["gave 71 success", "gave 72 success", "gave 73 success", "gave 74 success"], told(w))
+end
+pull("one of them fails: the bundle is split, and only it fails", %w[toolchain check check check check check], jobs: ALL_CI, others: [{ number: 6 }, { number: 8 }], fails: "check-6") do |w|
+  ok("  #6 fails, #5 and #8 pass", told(w).grep(/^gave/) == ["gave 71 success", "gave 72 failure", "gave 73 success"], told(w), w.calls)
+end
+pull("its own PR is checked again though it has a result, as when it is run again", CHECKS, jobs: ALL_CI, own: { result: [%w[completed failure]] }) { |w| ok("  it", told(w) == ["made #{w.pr(5)}", "gave 71 success"], told(w)) }
+pull("a draft's own run checks it, and takes the others", CHECKS, jobs: ALL_CI, own: { draft: true }, others: [{ number: 6 }]) { |w| ok("  both", told(w).grep(/^gave/).size == 2, told(w)) }
+pull("a PR to another branch: the PRs to each branch are a bundle, checked one after the other", %w[toolchain check check], jobs: ALL_CI, base: "feat/x", others: [{ number: 6 }, { number: 8, base: "feat/x" }]) do |w|
+  ok("  all three, each with its result", told(w) == ["made #{w.pr(5)}", "made #{w.pr(6)}", "made #{w.pr(8)}", "gave 71 success", "gave 72 success", "gave 73 success"], told(w))
+  ok("  #5 and #8 together on feat/x, then #6 on main", w.log.scan(/^== (.*) on (\S+) at/) == [["#5 and #8", "feat/x"], ["#6", "main"]], w.log)
+end
+pull("a PR that changes ci.yml is checked alone, and then main's check takes those that waited", CHECKS, jobs: ALL_CI, others: [{ number: 6 }], changes: [".github/workflows/ci.yml", "blood/mac/main.blood"]) do |w|
+  ok("  only it, and main's check starts after", told(w) == ["made #{w.pr(5)}", "gave 71 success", "started main's check"], told(w))
+end
+pull("  with nobody waiting, nothing is started", CHECKS, jobs: ALL_CI, others: [{ number: 6, result: [%w[completed success]] }], changes: [".github/workflows/ci.yml"]) { |w| ok("  nothing", told(w).last == "gave 71 success", told(w)) }
+case_of("ci.yml by hand with `bundle`: the PRs to main that wait, and no other", CHECKS, flow: CI, event: "workflow_dispatch", bundle: "true", room: [NEEDS_CI], jobs: ALL_CI, others: [{ number: 6 }, { number: 3, draft: true }]) do |w|
+  ok("  #6", told(w) == ["made #{w.pr(6)}", "gave 71 success"], told(w))
+end
+case_of("  with none waiting, nothing is checked", [], flow: CI, event: "workflow_dispatch", bundle: "true", jobs: ["bundle"], others: [{ number: 6, result: [%w[completed success]] }])
+
 at_once do
-  job = CI["jobs"]["build-and-test"]
-  ok("ci.yml has one job, with the name that main requires", CI["jobs"].keys == ["build-and-test"] && !job.key?("name"), CI["jobs"].keys)
+  jobs = CI["jobs"]
+  ok("ci.yml has three jobs, and none has the name of the check main requires: only the report gives it", jobs.keys == ALL_CI && jobs.values.none? { |job| job.key?("name") } &&
+     jobs["bundle"]["steps"][0]["run"].include?("-f name=build-and-test"), jobs.keys)
   ok("  no label starts it or any other", Dir["#{ROOT}/.github/workflows/*.yml"].none? { |one| File.read(one)[/^on:.*?^\S/m].include?("types") })
-  sum = job["steps"].sum { |one| one["timeout-minutes"].to_i }
-  ok("  its limit is at least 10 minutes more than its steps' together", job["timeout-minutes"] >= sum + 10, "sum #{sum}, job #{job["timeout-minutes"]}")
-  ok("  it has the base of the PR in its checkout", job["steps"][0]["with"]["fetch-depth"] == 2, job["steps"][0])
+  jobs.each do |name, job|
+    sum = job["steps"].sum { |one| one["timeout-minutes"].to_i }
+    ok("  #{name}: each step has a limit, and the job's is at least 10 minutes more than their sum", job["steps"].all? { |one| one["uses"] || one["timeout-minutes"] } && job["timeout-minutes"] >= sum + 10, "sum #{sum}, job #{job["timeout-minutes"]}")
+  end
+  ok("  the check has all of the history in its checkout, for the merges", jobs["check"]["steps"][0]["with"]["fetch-depth"] == 0, jobs["check"]["steps"][0])
+  ok("  the job that runs the PRs' code can only read", CI["permissions"] == { "contents" => "read" } && !jobs["check"].key?("permissions"), CI["permissions"])
+  ok("  the two that write may write checks and nothing else, and the report may start main's check", jobs["bundle"]["permissions"] == { "checks" => "write", "pull-requests" => "read" } &&
+     jobs["report"]["permissions"] == { "checks" => "write", "actions" => "write" }, jobs["bundle"]["permissions"], jobs["report"]["permissions"])
+  small = jobs.values_at("bundle", "report").flat_map { |job| job["steps"] }
+  ok("  they check out nothing, run nothing of the repo, and begin in the run's own folder", small.none? { |one| one["uses"] } &&
+     small.all? { |one| one["run"].start_with?("cd \"$RUNNER_TEMP\"\n") && !one["run"].match?(%r{(?<![\w/])(scripts|blood)/}) }, small.map { |one| one["run"][0, 60] })
+  ok("  the check is the first program of its step, by `exec`, and the script tells check.sh", jobs["check"]["steps"].map { |one| one["run"].to_s }.join.scan(%r{(\S+) scripts/ci-bundle\.sh}) == [["exec"]] * 2 &&
+     File.read("#{ROOT}/scripts/ci-bundle.sh").include?('kill -TERM "$child"'))
+  # The line: GitHub runs one job of a group, and keeps only the newest that waits. The group and whether it is cut off, by what starts a run.
+  line = ->(event, base, from, bundle, ref) do
+    known = { "github.event_name" => event, "github.base_ref" => base, "github.event.pull_request.head.repo.full_name" => from, "github.repository" => "o/r", "inputs.bundle" => bundle, "github.ref" => ref }
+    CI["concurrency"].values_at("group", "cancel-in-progress").map do |text|
+      code = text[/\$\{\{(.*)\}\}/m, 1].gsub(/format\('ci-\{0\}', github\.ref\)/, "(\"ci-\" + #{ref.dump})")
+      code = code.gsub(/'([^']*)'|\b(?:github|inputs)(?:\.[\w-]+)+/) { $1 ? $1.dump : known.fetch($&).then { |is| is == "" ? "nil" : is.dump } }
+      eval(code.gsub('"true"', "true")) # rubocop:disable Security/Eval
+    end
+  end
+  { ["pull_request", "main", "o/r", "", "refs/pull/5/merge"] => ["ci-bundle", false], ["pull_request", "feat/x", "o/r", "", "refs/pull/5/merge"] => ["ci-bundle", false],
+    ["pull_request", "main", "somebody/r", "", "refs/pull/5/merge"] => ["ci-refs/pull/5/merge", true], ["workflow_dispatch", "", "", "true", "refs/heads/main"] => ["ci-bundle", false],
+    ["workflow_dispatch", "", "", "", "refs/heads/x"] => ["ci-refs/heads/x", true] }.each do |given, wants|
+    ok("  #{given[0]} #{given[1]} #{given[2]} #{given[3]}: in the line #{wants[0]}, #{wants[1] ? "cut off by a newer one" : "never cut off"}", line[*given] == wants, line[*given])
+  end
 end
 
 # The iPhone app: archived for a pull request, uploaded for a push to main.
@@ -391,6 +503,8 @@ leftovers("it is another checkout than the script's", /#{ENDS}GITHUB_WORKSPACE i
 leftovers("git doesn't have the script", /#{ENDS}GITHUB_WORKSPACE is another checkout than this script's$/, good: false) { |_, _, git| git["rm", "-q", "--cached", "blood/scripts/pack/clear.sh"] }
 at_once do
   jobs = [FLOW, CI, IOS].flat_map { |flow| flow["jobs"].to_a }
+  # But for ci.yml's two that write, which check out nothing.
+  jobs = jobs.reject { |name, job| %w[bundle report].include?(name) && job["steps"].none? { |one| one["uses"] } }
   ok("every job checks out by itself and leaves there what git doesn't know", jobs.size == 6 && jobs.all? { |_, job| job["steps"].map { |one| one.dig("with", "clean") if one["uses"].to_s.start_with?("actions/checkout") } == [false] + [nil] * (job["steps"].size - 1) }, jobs.map(&:first))
   jobs.each do |name, job|
     first, left, built = job["steps"]
@@ -416,7 +530,7 @@ at_once do
     ok("#{name}: each step has a limit, and the job's is at least 10 minutes more than their sum", steps.size > 2 && steps.all? { |one| one["timeout-minutes"] } && job["timeout-minutes"] >= sum + 10,
        "sum #{sum}, job #{job["timeout-minutes"]}", steps.reject { |one| one["timeout-minutes"] })
   end
-  runs = Dir[*%w[blood/pack/* scripts/ci-*-plan.sh blood/scripts/pack/**/* .github/workflows/rune-release.yml].map { |one| "#{ROOT}/#{one}" }] - [File.expand_path(__FILE__)]
+  runs = Dir[*%w[blood/pack/* scripts/ci-*-plan.sh blood/scripts/pack/**/* .github/workflows/release.yml].map { |one| "#{ROOT}/#{one}" }] - [File.expand_path(__FILE__)]
   python = runs.select { |one| File.file?(one) && File.binread(one).match?(/python|\.py\b/in) }
   ok("nothing that it runs needs Python, but for blood/scripts/check.sh", runs.size > 10 && python.empty?, python)
   ok("only the release job may write", FLOW["jobs"].select { |_, job| job["permissions"].to_h.value?("write") }.keys == ["release"])
@@ -425,7 +539,7 @@ end
 
 # What holds for every workflow there is. The repo is public, and all of them run on a Mac of our own.
 ALL = Dir["#{ROOT}/.github/workflows/*"].to_h { |one| [File.basename(one), File.read(one).then { |text| [text, YAML.load(text)] }] }
-at_once { ok("there are the workflows we know, and no other", ALL.keys.sort == %w[ci.yml ios.yml rune-release.yml], ALL.keys) }
+at_once { ok("there are the workflows we know, and no other", ALL.keys.sort == %w[ci.yml ios.yml release.yml], ALL.keys) }
 ALL.each do |file, (text, flow)|
   on = flow[true] || flow["on"]
   jobs = flow["jobs"].values
@@ -435,7 +549,7 @@ ALL.each do |file, (text, flow)|
     ok("  each job runs on the build Mac, and none is a workflow from elsewhere", jobs.all? { |job| job["runs-on"] == %w[self-hosted clawban-build-mac] && !job.key?("uses") }, jobs.map { |job| job["runs-on"] })
     ok("  no switch outside the repo", !text.match?(/\bvars\b\s*[.\[]/), text.lines.grep(/vars/))
     publish = flow["jobs"].select { |_, job| job["steps"].any? { |step| step["run"].to_s.gsub(/^\s*#.*/, "").match?(/(?<![\w-])(publish|promote)\.sh(?! --dry-run )/) } }.keys
-    ok("  #{file == "rune-release.yml" ? "its release job alone publishes" : "it publishes nothing"}", publish == (file == "rune-release.yml" ? ["release"] : []), publish)
+    ok("  #{file == "release.yml" ? "its release job alone publishes" : "it publishes nothing"}", publish == (file == "release.yml" ? ["release"] : []), publish)
   end
   next unless on.key?("pull_request")
   at_once do
@@ -445,9 +559,8 @@ ALL.each do |file, (text, flow)|
   end
 end
 # Only the first program of a step is told that its job is cancelled. check.sh ends what it finds of its own then, and the runner's clean-up what is left.
-EXEC = { "ci.yml" => 2, "rune-release.yml" => 1 }.freeze
+EXEC = { "ci.yml" => 0, "release.yml" => 1 }.freeze
 EXEC.each { |file, many| at_once { ok("#{file}: check.sh is the first program of its step", ALL[file][0].scan(%r{(\S+) blood/scripts/check\.sh --}) == [["exec"]] * many) } }
-at_once { ok("ci.yml can't write", CI["permissions"] == { "contents" => "read" } && CI["jobs"].values.none? { |job| job.key?("permissions") }, CI["permissions"]) }
 
 # Copies of the older app that come late still get the build that their last signed file names, by its address.
 at_once do

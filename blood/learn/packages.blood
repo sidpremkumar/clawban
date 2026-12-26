@@ -1,0 +1,296 @@
+/// The apps of a JS/TS repository, read as files only: its workspaces, the routes of each app, and the boot steps to propose for them.
+/// Nothing here runs a script. A drafted step is only shown until the user approves it in the approval sheet.
+namespace learn
+
+const MAX_WORKSPACES: u64 = 128
+const MAX_ROUTES: u64 = 512
+/// The most folders and files that the source of one app is looked through for.
+const MAX_WALK: u64 = 2_000
+/// How far behind a call its method and path may be written, as a formatter puts them on lines of their own.
+const CALL_CHARS: u64 = 300
+
+const METHODS: [str; 5] = ["GET", "POST", "PUT", "PATCH", "DELETE"]
+const SKIPPED: [str; 5] = ["node_modules", "dist", "build", "__tests__", "__mocks__"]
+
+/// One `package.json`. `folder` is "" for the one at the top of the repository.
+priv struct PackageFile { folder: str, file: str, hash: str, json: std.json.Value }
+
+/// The file that a route was found in, with the hash of what it had then.
+priv struct Source { file: str, hash: str }
+
+priv fn list_folder(repo: str, sub: str) -> Vec<outside.Found> needs { outside.Others } {
+    let dir = if sub.is_empty() { repo.clone() } else { std.path.join(repo, sub) }
+    match (try outside.Others.list(dir, repo, MAX_DIR_ENTRIES, false)) { .Ok(.Some(found)) => found, _ => [] }
+}
+
+/// The bytes of the file `rel` of the repository, or `.None` when it is missing, too large, a link, or outside of it.
+priv fn read_in(repo: str, rel: str) -> Option<Vec<u8>> needs { outside.Others } {
+    let full = std.path.join(repo, rel)
+    if rel.split("/").contains("..") || !outside.is_below(full, repo) { return .None }
+    let .Ok(.Some(part)) = (try outside.Others.part(full, repo, 0, MAX_SCAN_FILE)) else { return .None }
+    if part.size > MAX_SCAN_FILE { .None } else { .Some(part.bytes) }
+}
+
+priv fn in_folder(folder: str, name: str) -> str { if folder.is_empty() { name.clone() } else { "$folder/$name" } }
+
+priv fn package_in(repo: str, folder: str) -> Option<PackageFile> needs { outside.Others, outside.Hashes } {
+    let file = in_folder(folder, "package.json")
+    let bytes = read_in(repo, file)?
+    let json = json.object_of(std.text.from_utf8_lossy(bytes))?
+    .Some(PackageFile { folder: folder.clone(), file, hash: hash_bytes(bytes), json })
+}
+
+/// The patterns under `packages:` in `pnpm-workspace.yaml`.
+priv fn pnpm_patterns(text: str) -> Vec<str> {
+    let (out, is_inside): (Vec<str>, bool) = ([], false)
+    for line in text.lines() {
+        let trim = line.trim()
+        if trim.is_empty() || trim.starts_with("#") { continue }
+        if !trim.starts_with("-") { is_inside = trim == "packages:"; continue }
+        if !is_inside { continue }
+        let words = trim[1..].clone().split(" #")
+        out.push(words[0].replace("\"", "").replace("'", "").trim().clone())
+    }
+    out
+}
+
+/// The patterns of the root `package.json`, which are a list or an object with the list `packages`, and those of pnpm.
+priv fn workspace_patterns(repo: str, root: Option<PackageFile>) -> Vec<str> needs { outside.Others } {
+    let out: Vec<str> = []
+    if root is .Some(top) && top.json.get_view("workspaces") is .Some(found) {
+        let list = if found.is_object() { found.get_view("packages") ?? found } else { found }
+        if list.is_array() { for i in 0..list.len() { if list.at_view(i) is .Some(item) && item.as_str() is .Some(text) { out.push(text) } } }
+    }
+    if read_in(repo, "pnpm-workspace.yaml") is .Some(bytes) { out.append_move(pnpm_patterns(std.text.from_utf8_lossy(bytes))) }
+    out
+}
+
+/// The top package and each workspace, in the order of their folders. `apps/*` and `apps/**` are the folders right below `apps`.
+priv fn packages_of(repo: str) -> Vec<PackageFile> needs { outside.Others, outside.Hashes } {
+    let root = package_in(repo, "")
+    let (folders, left_out): (Vec<str>, Vec<str>) = ([], [])
+    for pattern in workspace_patterns(repo, root) {
+        let is_out = pattern.starts_with("!")
+        let from = if is_out { pattern[1..].clone() } else { pattern.clone() }
+        let clean = (from.strip_prefix("./") ?? from).clone()
+        let base = (clean.strip_suffix("/**") ?? clean.strip_suffix("/*") ?? clean.strip_suffix("/") ?? clean).clone()
+        if base.is_empty() || base.contains("*") { continue }
+        let is_deep = clean.ends_with("/*") || clean.ends_with("/**")
+        let found: Vec<str> = if is_deep { ["$base/${e.name}" for e in list_folder(repo, base) if e.is_folder] } else { [base] }
+        for folder in found { if is_out { left_out.push(folder.clone()) } else if !folders.contains(folder) { folders.push(folder.clone()) } }
+    }
+    folders.retain({ f => !left_out.contains(f) })
+    folders.sort()
+    let out: Vec<PackageFile> = []
+    if root is .Some(top) { out.push(top) }
+    for i in 0..std.num.min(folders.len(), MAX_WORKSPACES) { if package_in(repo, folders[i]) is .Some(found) { out.push(found) } }
+    out
+}
+
+/// The script that serves the package: `dev`, else `start`, with its text.
+priv fn serve_script(p: PackageFile) -> Option<(str, str)> {
+    let scripts = json.object_in(p.json, "scripts")?
+    for name in ["dev", "start"] { if json.filled(scripts, name) is .Some(text) { return .Some((name.clone(), text)) } }
+    .None
+}
+
+priv fn depends_on(p: PackageFile, name: str) -> bool {
+    for part in ["dependencies", "devDependencies"] { if json.object_in(p.json, part) is .Some(all) && all.get_view(name).is_some() { return true } }
+    false
+}
+
+/// Whether `route` has a part that only a real value fills: `$id`, `:id`, `[id]`, `{id}` or `*`.
+pub fn has_param(route: str) -> bool { ["$$", ":", "[", "{", "*"].any({ mark => route.contains(mark) }) }
+
+/// Whether the last part of a route is a usual name of a health page. A page about health isn't one.
+priv fn is_health(route: str) -> bool {
+    let name = std.path.file_name(route) ?? ""
+    !has_param(route) && ["health", "healthz", "health-check", "healthcheck", "_health", "livez", "readyz"].any({ known => known == name })
+}
+
+priv fn push_route(mut out: Vec<data.LearnFact>, method: str, route: str, source: Source) {
+    if route.len() > 160 || route.contains(" ") || route.contains("$${") || out.len() >= MAX_ROUTES { return }
+    let path = if route.len() > 1 && route.ends_with("/") { route[..route.len() - 1].clone() } else { route.clone() }
+    push_unique(mut out, data.LearnFact { key: "route:$method:$path", kind: "route", method: method.clone(), route: path, source_file: source.file.clone(), file_hash: source.hash.clone() })
+}
+
+/// Every full path of TanStack Router's generated tree: the keys of `FileRoutesByFullPath`.
+priv fn scan_route_tree(text: str, source: Source, mut out: Vec<data.LearnFact>) {
+    let is_inside = false
+    for line in text.lines() {
+        let trim = line.trim()
+        if trim.starts_with("export interface FileRoutesByFullPath") { is_inside = true; continue }
+        if is_inside && trim.starts_with("}") { return }
+        if is_inside && quoted_path(trim, 0) is .Some(path) { push_route(mut out, "GET", path, source) }
+    }
+}
+
+/// The route that the file `rel` of Next.js's `app` or `pages` folder serves, or `.None` when it serves none.
+priv fn next_route(rel: str, is_pages: bool) -> Option<str> {
+    let parts = rel.split("/")
+    let name = parts.pop() ?? ""
+    let stem = name.split(".")[0].clone()
+    if is_pages { if stem != "index" { parts.push(stem) } } else if stem != "page" && stem != "route" { return .None }
+    // `_app` and `_lib` are private, and `(.)photo` is another page's route drawn inside of this one.
+    if parts.any({ p => p.starts_with("_") || (p.starts_with("(") && !p.ends_with(")")) }) { return .None }
+    parts.retain({ p => is_pages || !(p.starts_with("(") || p.starts_with("@")) })
+    .Some("/${std.text.join(parts, "/")}")
+}
+
+priv fn scan_next(repo: str, folder: str, mut out: Vec<data.LearnFact>) needs { outside.Others, outside.Hashes } {
+    for sub in ["app", "src/app", "pages", "src/pages"] {
+        let (top, is_pages) = (in_folder(folder, sub), sub.ends_with("pages"))
+        for file in code_below(repo, top) {
+            let .Some(route) = next_route(file[top.len() + 1..], is_pages) else { continue }
+            let .Some(bytes) = read_in(repo, file) else { continue }
+            let (source, text) = (Source { file: file.clone(), hash: hash_bytes(bytes) }, std.text.from_utf8_lossy(bytes))
+            if is_pages || !(std.path.file_name(file) ?? "").starts_with("route.") { push_route(mut out, "GET", route, source); continue }
+            for method in METHODS {
+                if text.contains("function $method(") || text.contains("const $method ") || text.contains("const $method:") { push_route(mut out, method, route, source) }
+            }
+        }
+    }
+}
+
+/// The JS/TS files below `top`, without tests, stories, types, builds and what was installed. At most `MAX_WALK` things are looked at.
+priv fn code_below(repo: str, top: str) -> Vec<str> needs { outside.Others } {
+    let (out, waiting, seen): (Vec<str>, Vec<str>, u64) = ([], [top.clone()], 0)
+    while (try waiting.pop()).ok() is .Some(folder) {
+        for e in list_folder(repo, folder) {
+            seen += 1
+            if seen > MAX_WALK { return out }
+            if e.name.starts_with(".") || SKIPPED.any({ s => s == e.name }) { continue }
+            if e.is_folder { waiting.push("$folder/${e.name}"); continue }
+            if [".test.", ".spec.", ".stories.", ".d.ts"].any({ mark => e.name.contains(mark) }) { continue }
+            if [".ts", ".tsx", ".js", ".jsx", ".mjs"].any({ end => e.name.ends_with(end) }) { out.push("$folder/${e.name}") }
+        }
+    }
+    out.sort()
+    out
+}
+
+/// The first `most` texts in quotes in `text`.
+priv fn quoted(text: str, most: u64) -> Vec<str> {
+    let raw: [u8] = text
+    let (out, at): (Vec<str>, u64) = ([], 0)
+    while at < raw.len() && out.len() < most {
+        let mark = raw[at]
+        at += 1
+        if mark != '"' && mark != '\'' && mark != '`' { continue }
+        let end = std.bytes.find_byte(raw, at, raw.len(), mark)
+        if end >= raw.len() { break }
+        out.push(text[at..end].clone())
+        at = end + 1
+    }
+    out
+}
+
+/// The text in quotes number `at` in `text`, when it is a path.
+priv fn quoted_path(text: str, at: u64) -> Option<str> { quoted(text, at + 1).get_cloned(at).filter({ p => p.starts_with("/") }) }
+
+/// The routes that calls in `text` declare: `app.get("/x")`, `HttpRouter.add("GET", "/x")` and `HttpApiEndpoint.get("name", "/x")`.
+priv fn scan_calls(text: str, source: Source, mut out: Vec<data.LearnFact>) {
+    if !text.contains("outer.") && !text.contains("HttpApiEndpoint.") && !text.contains("app.") { return }
+    for (call, method) in [("get", "GET"), ("post", "POST"), ("put", "PUT"), ("patch", "PATCH"), ("del", "DELETE"), ("delete", "DELETE")] {
+        for owner in ["app", "router", "Router"] {
+            for (_, after) in calls(text, "$owner.$call(") { if quoted_path(after, 0) is .Some(path) { push_route(mut out, method, path, source) } }
+        }
+        for (at, after) in calls(text, "HttpApiEndpoint.$call(") {
+            if quoted_path(after, 1) is .Some(path) { push_route(mut out, method, "${group_prefix(text[at..])}$path", source) }
+        }
+    }
+    for marker in ["outer.add(", "outer.route("] {
+        for (_, after) in calls(text, marker) {
+            let .Some(path) = quoted_path(after, 1) else { continue }
+            let method = quoted(after, 1)[0].clone()
+            if METHODS.any({ m => m == method }) { push_route(mut out, method, path, source) }
+        }
+    }
+}
+
+/// Where each `marker` in `text` that isn't in a line comment ends, with what comes right after it.
+priv fn calls(text: str, marker: str) -> Vec<(u64, str)> {
+    let raw: [u8] = text
+    let (out, from): (Vec<(u64, str)>, u64) = ([], 0)
+    while (try text.find_from(marker, from)).ok() is .Some(at) {
+        from = at + marker.len()
+        let start = at
+        while start > 0 && raw[start - 1] != '\n' { start -= 1 }
+        let line = text[start..at].clone()
+        if !line.contains("//") && !line.trim().starts_with("*") { out.push((from, base.first_chars(text[from..], CALL_CHARS))) }
+    }
+    out
+}
+
+/// The path that the Effect group around an endpoint puts before it: its `.prefix("/x")`, which is written after its endpoints.
+priv fn group_prefix(after: str) -> str {
+    let group = after.split("HttpApiGroup.make(")[0].clone()
+    let .Some(at) = (try group.find(".prefix(")).ok() else { return "" }
+    quoted_path(group[at..], 0) ?? ""
+}
+
+/// Adds each workspace that serves something as an `app` fact, and the routes of every package that does.
+priv fn scan_packages(repo: str, mut facts: Vec<data.LearnFact>) needs { outside.Others, outside.Hashes } {
+    for p in packages_of(repo) {
+        if serve_script(p).is_none() { continue }
+        if !p.folder.is_empty() { push_unique(mut facts, data.LearnFact { key: "app:${p.folder}", kind: "app", method: "", source_file: p.file.clone(), file_hash: p.hash.clone() }) }
+        let before = facts.len()
+        for tree in ["src/routeTree.gen.ts", "app/routeTree.gen.ts", "routeTree.gen.ts"] {
+            let file = in_folder(p.folder, tree)
+            if read_in(repo, file) is .Some(bytes) { scan_route_tree(std.text.from_utf8_lossy(bytes), Source { file: file.clone(), hash: hash_bytes(bytes) }, mut facts) }
+        }
+        if depends_on(p, "next") { scan_next(repo, p.folder, mut facts) }
+        // An app with a file router declares its routes there. Any other one is searched for calls that do.
+        if facts.len() > before { continue }
+        for file in code_below(repo, in_folder(p.folder, "src")) {
+            if read_in(repo, file) is .Some(bytes) { scan_calls(std.text.from_utf8_lossy(bytes), Source { file: file.clone(), hash: hash_bytes(bytes) }, mut facts) }
+        }
+    }
+}
+
+/// The variables of a script that hold a port, other than `PORT` itself: `WEB_PORT` in `vite --port ${WEB_PORT:-3000}`.
+priv fn port_vars(script: str) -> Vec<str> {
+    let (out, parts): (Vec<str>, Vec<str>) = ([], script.split("$$"))
+    for i in 1..parts.len() {
+        let raw: [u8] = parts[i]
+        let start: u64 = if !raw.is_empty() && raw[0] == '{' { 1 } else { 0 }
+        let end = start
+        while end < raw.len() && (std.text.is_ascii_alnum(raw[end]) || raw[end] == '_') { end += 1 }
+        let name = parts[i][start..end].clone()
+        if name.ends_with("_PORT") && !out.contains(name) { out.push(name) }
+    }
+    out
+}
+
+/// One server step for each app that has a `dev` or `start` script, and the install before them when nothing is installed.
+/// Each server listens on the port that Workshop gives it. Its `.env` is named, never read.
+pub fn draft_steps(repo: str, facts: Vec<data.LearnFact>) -> Vec<data.BootStep> needs { outside.Others, outside.Hashes } {
+    let top: Vec<str> = [e.name.clone() for e in list_folder(repo, "")]
+    let tool = if top.contains("bun.lock") || top.contains("bun.lockb") { "bun" }
+        else if top.contains("pnpm-lock.yaml") || top.contains("pnpm-workspace.yaml") { "pnpm" }
+        else if top.contains("yarn.lock") { "yarn" } else { "npm" }
+    let apps = packages_of(repo)
+    apps.retain({ p => serve_script(p).is_some() })
+    // The script at the top of a monorepo starts all of its apps at once, on ports of their own choice.
+    if apps.any({ p => !p.folder.is_empty() }) { apps.retain({ p => !p.folder.is_empty() }) }
+    let (out, before): (Vec<data.BootStep>, Vec<str>) = ([], [])
+    if !apps.is_empty() && !top.contains("node_modules") {
+        out.push(data.BootStep { name: "install", command: tool.clone(), args: ["install"], kind: .Some(.Command) })
+        before.push("install")
+    }
+    for p in apps {
+        let .Some((script, text)) = serve_script(p) else { continue }
+        let short = std.path.file_name(if p.folder.is_empty() { repo } else { p.folder }) ?? "app"
+        let args: Vec<str> = ["run", script]
+        // Vite reads no PORT. npm passes on only what comes after `--`.
+        if text.contains("vite") && !text.contains("--port") { if tool == "npm" { args.push("--") }; args.push("--port"); args.push("$$PORT") }
+        let health = facts.find({ f => f.kind == "route" && f.method == "GET" && is_health(f.route) && f.source_file.starts_with(in_folder(p.folder, "")) })
+        let has_env = list_folder(repo, p.folder).any({ e => e.name == ".env" && !e.is_folder })
+        out.push(data.BootStep {
+            name: if out.any({ s => s.name == short }) { p.folder.replace("/", "-") } else { short.clone() }, command: tool.clone(), args, cwd: p.folder.clone()
+            ready_path: health.map({ move f => f.route }) ?? "", depends_on: before.clone(), env: [data.EnvVar { key: name.clone(), value: "$$PORT" } for name in port_vars(text)]
+            env_file: if has_env { in_folder(p.folder, ".env") } else { "" }, kind: .Some(.Server)
+        })
+    }
+    out
+}

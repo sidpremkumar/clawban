@@ -37,7 +37,7 @@ test "the made-up pull requests of the window cases are ones that the app reads"
             assert data.Engine.read(.Sources(.Reviewers { pull: url.clone() }))? is .Named(people) && people.len() == 4 && data.Engine.read(.Sources(.PullLabels { pull: url.clone() }))? is .Named(_)
             assert data.Engine.read(.Settings)? is .Settings(settings) && (settings.settings.review.value.actions ?? []).len() == 2
             // It takes nothing for GitHub, a button of the user's answers, and Refresh finds that GitHub is away.
-            let posted: Option<data.Answer> = try data.Engine.act(data.Ask { change: "a", by: .User, command: .Pull(.Act { pull: url.clone(), act: .Comment { text: "Fine" } }) })
+            let posted: Option<data.Answer> = try data.Engine.act(data.Ask { change: "a", by: .User, command: .Pull(.Act { pull: url.clone(), act: .Comment { text: data.PublicDraft.new("Fine") } }) })
             assert posted.is_none()
             assert data.Engine.act(data.Ask { change: "b", by: .User, command: .Pull(.Act { pull: url.clone(), act: .Run { action: "stage" } }) })?.notes.len() == 1
             let _ = data.Engine.act(data.Ask { change: "c", by: .User, command: .App(.Reread {}) })?
@@ -108,7 +108,7 @@ test "the engine that the window cases play with speaks the app's words" {
 }
 
 /// What the window wants to know from the engine, and what it wants done, until it wants nothing new. `n` numbers what is done.
-priv fn Rig.settles(mut r: Rig, mut n: u64) needs { data.Engine } {
+priv fn Rig.settles(mut r: Rig, mut n: u64) needs { data.Engine, ForApp } {
     let (known, is_new): (Vec<data.Read>, bool) = ([], true)
     while is_new {
         is_new = false
@@ -119,12 +119,17 @@ priv fn Rig.settles(mut r: Rig, mut n: u64) needs { data.Engine } {
             let page: Result<data.Page, data.Refused> = try { .Ok(data.Engine.read(read)?) } catch { data.Refused { why, kind, .. } => .Err(data.Refused { why, kind }), data.Gone { .. } => .Err(data.Refused { why: "gone" }) }
             match page { .Ok(it) => r.gives(read.clone(), it.clone()), .Err(why) => r.came(.Unread { it: data.Unread { read: read.clone(), why: why.clone() } }) }
         }
+        // Those that nobody pressed for, but only said.
+        let heard: Vec<u64> = []
+        for one in r.a.window.orders { if one is .Act { n: at, origin: .VoiceProposed, .. } { heard.push(at) } }
+        if r.settles_memory(mut known) { is_new = true }
         for (at, command) in r.commands() {
             n += 1
             is_new = true
             known.clear()
-            let done: Option<data.Answer> = try data.Engine.act(data.Ask { change: "case-$n", by: .User, command: command.clone() })
-            if done is .Some(answer) { r.came(.Ended { n: at, how: .Did(answer.clone()) }) }
+            let ask = data.Ask { change: "case-$n", by: .User, command: command.clone(), origin: if heard.contains(at) { .VoiceProposed } else { .UiGesture } }
+            let how: Ended = try { .Did(data.Engine.act(ask)?) } catch { data.Refused { why, kind, .. } => .Refused(data.Refused { why, kind }), data.Gone { .. } => .Refused(data.Refused { why: "gone" }) }
+            r.came(.Ended { n: at, how: how.clone() })
         }
     }
 }
@@ -161,7 +166,7 @@ priv fn chosen(path: str) -> Option<Command> {
         "View/Theme/Dark" => .Some(.Look { mode: .Dark }), "View/Theme/Light" => .Some(.Look { mode: .Light }), "View/Toggle Sidebar" => .Some(.ToggleSidebar)
         "File/New T3 Session or Board…" => .Some(.NewTask), "File/New Board…" => .Some(.NewBoard), "Board/Shipping Yard" => .Some(.ToggleShippingYard)
         "Clawban/Settings…" => .Some(.Settings), "Board/Board Settings…" => .Some(.BoardSettings), "Board/The Bridge" => .Some(.ToggleBridge)
-        "Board/Pull Requests" => .Some(.PullRequests), "Board/Find Agent…" => .Some(.FindAgent), "Help/Diagnostics" => .Some(.Diagnostics)
+        "Board/Pull Requests" => .Some(.PullRequests), "Board/Clawban…" => .Some(.Clawban), "Board/Workshop" => .Some(.ToggleWorkshop), "Board/Back" => .Some(.Back), "Board/Find Agent…" => .Some(.FindAgent), "Help/Diagnostics" => .Some(.Diagnostics)
         "Help/Getting Started" => .Some(.GettingStarted), _ => .None
     }
 }
@@ -179,6 +184,13 @@ priv fn has_item(bar: str, path: str) -> bool {
     false
 }
 
+/// What is typed in the case of Reviews: a question goes to Clawban, and anything else into the box of the page that is open.
+priv fn Rig.writes_review(mut r: Rig, words: str) {
+    if words.ends_with("?") { return r.hear(.Pulls { what: .Beside { what: .Typed { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: words.clone() } } } } }) }
+    let slot = PULL_SLOT + (if r.says("Add to Review") { 2 } else { 0 })
+    if shell.App.typed(r.a, Win.Main, slot, .Text { edit: 100_000, text: words.clone(), links: [], from: words.len(), to: words.len(), height: 20.0 }) is .Some(msg) { r.hear(msg.clone()) }
+}
+
 /// What these window cases ask for that isn't there with the made-up engine: an item, a button or a word.
 priv fn missed(cases: Vec<str>) -> str needs { std.sys.Host, engine.Codes, std.test.Asserts } fails { std.sys.IoError, std.Malformed, std.json.Bad, files.Failed, data.Refused } {
     let missing: Vec<str> = []
@@ -192,7 +204,9 @@ priv fn missed(cases: Vec<str>) -> str needs { std.sys.Host, engine.Codes, std.t
             defer std.r#test.TempDir.close_quiet(move dir)
             let socket = dir.join(engine.SOCKET)?
             if script.contains("\nengine full\n") { std.sys.write_text(dir.join("missions.json")?, std.sys.Fs.read_text("scripts/drive/cases/mac/missions.json")?)? }
-            if script.contains("\nengine pulls\n") { std.sys.write_text(dir.join("pulls.json")?, std.sys.Fs.read_text("scripts/drive/cases/mac/pulls.json")?.replace("\"wait\": 2", "\"wait\": 0"))? }
+            if script.contains("\nengine reviews\n") { std.sys.write_text(dir.join("bare")?, "")? }
+            if script.contains("\nengine pulls\n") || script.contains("\nengine reviews\n") { std.sys.write_text(dir.join("pulls.json")?, std.sys.Fs.read_text("scripts/drive/cases/mac/pulls.json")?.replace("\"wait\": 2", "\"wait\": 0"))? }
+            if script.contains("\nengine flow\n") { std.sys.write_text(dir.join("flow.json")?, std.sys.Fs.read_text("scripts/drive/cases/mac/flow.json")?)? }
             let own = Shared.new_mutex<Own>(Own {})
             defer Shared.release_mutex_with<Own>(move own) { move o => o.release() }
             let starts = Shared.new_mutex<Starts>(Starts {})
@@ -200,8 +214,11 @@ priv fn missed(cases: Vec<str>) -> str needs { std.sys.Host, engine.Codes, std.t
             let is_sized = script.contains("\nsize 1280 800\n")
             provide { engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "scripts/drive/engine.py", env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, Waits {}) } {
                 data.EngineHost.start()?
-                let (r, n) = (rig(), 0u64)
+                let (r, n) = (home_rig(), 0u64)
                 r.a.window.restore(std.json.decode<json.Kept<Left>>(std.sys.Fs.read_text("scripts/drive/cases/mac/left.json")?)?)
+                // Home is higher than the window, and macOS presses there what a hand would have to scroll to.
+                if case == "flow-home" { r.sized(1280.0, 2400.0) }
+                r.hear(.Now { at: base.Moment.at(std.sys.Clock.wall()), zone: base.Span.minutes(0) })
                 r.came(.Joined)
                 r.settles(mut n)
                 let played: Vec<str> = []
@@ -219,21 +236,34 @@ priv fn missed(cases: Vec<str>) -> str needs { std.sys.Host, engine.Codes, std.t
                     }
                     if !is_there { missing.push("$case: $line") }
                     if what == "menu" && chosen(words) is .Some(it) { r.hear(.Do { it }) }
-                    if is_there && what == "press" { r.press(words) }
+                    // The window has a fence at hand for each question.
+                    if line == "press Start" { provide { std.sys.Random.Live } { r.a.window.pulls.mint() } }
+                    if is_there && what == "press" { r.press("$words, ") }
                     // The test's window has that size, too.
                     if what == "click" {
                         let at: Vec<f32> = [(std.num.parse_u64(one) ?? 0).to_f32() for one in words.split(" ")]
                         r.click_at(at[0], at[1])
                     }
-                    if what == "type" { r.writes(words) }
+                    if what == "heard" { r.hear(.Voice { what: .Heard(words.clone()) }) }
+                    if what == "type" && case == "flow-command" { r.types_bar(words) } else if what == "type" && case == "flow-memory" { r.types_memory(words) } else if what == "type" && case == "flow-work" { r.hear(.Work { what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: words.clone() } } } }) } else if what == "type" && case == "flow-reviews" { r.writes_review(words) } else if what == "type" { r.writes(words) }
+                    if what == "size" && case == "flow-work" { let to = words.split(" "); r.sized((std.num.parse_u64(to[0]) ?? 0).to_f32(), (std.num.parse_u64(to[1]) ?? 0).to_f32()) }
                     if what == "wheel" && is_sized {
                         let at: Vec<f32> = [(std.num.parse_i64(one) ?? 0).to_f32() for one in words.split(" ")]
                         // Down is less than 0 for a mouse.
                         for _ in 0..(if at.len() > 3 { at[3].to_u64() } else { 1 }) { r.w.input_with(mut r.a, .Wheel { x: at[0], y: at[1], dy: 0.0 - at[2] }, shown, heard) }
                         r.hear(.Front { is: true })
                     }
-                    if line == "key 53" { r.presses_key(.Escape) }
-                    if what == "menu" || what == "press" || what == "key" || what == "click" || what == "wheel" { r.settles(mut n) }
+                    if line.starts_with("say now the boards go") { r.sized(1280.0, 800.0) }
+                    // The time for "Undo" is over, of the last press.
+                    if line == "wait 9000" { r.hear(.Home { what: .Sure { n: played.count({ was => was == "press Caught up" }) } }); r.settles(mut n) }
+                    // Only a real engine that ends is missed.
+                    if line == "expect Add your first project" && case == "flow-home" { break }
+                    if line == "key 53" { if case == "flow-command" { r.hear(.Command { what: .Words { what: .Escape } }) } else if case == "flow-memory" { r.hear(.Memory { what: .Search { what: .Escape } }) } else { r.presses_key(.Escape) } }
+                    // Nothing has the keyboard here: a test of the bar's own does.
+                    if case == "flow-command" && line == "key 36" { r.enters_bar() }
+                    if case == "flow-memory" && line == "key 36" { r.enters_memory() }
+                    if case == "flow-reviews" && (line == "key 125" || line == "key 36") { r.presses_key(if line == "key 36" { .Enter } else { .Down }) }
+                    if what == "menu" || what == "press" || what == "key" || what == "click" || what == "wheel" || what == "heard" || what == "type" && (case == "flow-command" || case == "flow-memory") { r.settles(mut n) }
                 }
                 data.EngineHost.end()?
             }
@@ -290,4 +320,32 @@ test "each item, button and word that the window cases of the board and its miss
 test "each item, button and word that the window cases of the menus and the frames ask for is there with the made-up engine" {
     let gone = provide { std.sys.Host, engine.Codes } { missed(["menus", "frames", "press"])? }
     assert gone == ""
+}
+
+test "the made-up three hours away are what the scenes have, and each word that their window case asks for is there" {
+    let gone = provide { std.sys.Host, engine.Codes } {
+        assert std.json.decode<samples.Flow>(std.sys.Fs.read_text("scripts/drive/cases/mac/flow.json")?)? == samples.flow()
+        missed(["flow-home"])?
+    }
+    assert gone == ""
+}
+
+test "each item, button and word that the window case of Work asks for is there with the made-up engine" {
+    let gone = provide { std.sys.Host, engine.Codes } { missed(["flow-work"])? }
+    std.test.assert_eq(gone, gone == "", true)
+}
+
+test "each item, button and word that the window case of Reviews asks for is there with the made-up engine" {
+    let gone = provide { std.sys.Host, engine.Codes } { missed(["flow-reviews"])? }
+    assert gone == ""
+}
+
+test "each item, button and word that the window case of the Clawban bar asks for is there with the made-up engine" {
+    let gone = provide { std.sys.Host, engine.Codes } { missed(["flow-command"])? }
+    std.test.assert_eq(gone, gone == "", true)
+}
+
+test "each item, button and word that the window case of What Clawban Knows asks for is there with the made-up engine, and what is forgotten is in no file" {
+    let gone = provide { std.sys.Host, engine.Codes } { missed(["flow-memory"])? }
+    std.test.assert_eq(gone, gone == "", true)
 }

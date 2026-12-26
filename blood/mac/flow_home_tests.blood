@@ -1,0 +1,195 @@
+/// Home in the window, on `samples.flow()`: where the app opens, when it opens what happened, and what alone moves the mark of what was
+/// seen.
+namespace mac
+
+priv fn Rig.clock(mut r: Rig, minutes: i64) { r.hear(.Now { at: base.Moment { ms: samples.FLOW_NOW.ms + minutes * 60_000 }, zone: base.Span.minutes(0) }) }
+priv fn Rig.gets_flow(mut r: Rig, f: samples.Flow) {
+    r.brings(.Boards, .Boards(f.boards.clone()))
+    r.brings(.NeedsYou, .Own(.NeedsYou(f.needs.clone())))
+    r.brings(.Inbox(.None), .Inbox(f.inbox.clone()))
+    r.brings(.Missions(samples.beds_board()), .Missions(f.missions.clone()))
+    r.brings(.Journal, .Own(.Journal(f.journal.clone())))
+}
+priv fn homely() -> Rig {
+    let r = home_rig()
+    r.size = ui.Size { w: 1280.0, h: 2400.0 }
+    r.w = ui.Scene.open<Msg>(8192, 1280.0, 2400.0)
+    r.w.prefer(.Instant)
+    r.came(.Joined)
+    r.clock(0)
+    r.gets_flow(samples.flow())
+    let _ = r.commands()
+    r
+}
+priv fn Rig.goes(mut r: Rig, on: sidebar.On) { r.hear(.Side { what: .Go(on) }) }
+priv fn Rig.sent_from_home(mut r: Rig) -> Vec<data.Command> { [one.1.clone() for one in r.commands()] }
+/// What the engine is told of what the user saw.
+priv fn Rig.marks(mut r: Rig) -> Vec<data.Command> { [one.clone() for one in r.sent_from_home() if one is .Journal(.MarkSeen { .. })] }
+/// When the user was caught up last, as the next start of the app has it.
+priv fn Rig.kept(r: Rig) -> Option<base.Moment> { r.a.window.left.value.home.value.caught_at }
+/// The time of the toast is over.
+priv fn Rig.waits_out(mut r: Rig) { r.hear(.Home { what: .Sure { n: r.a.window.home.screen.presses } }) }
+
+test "the app opens on Home, with what happened while the user was away" {
+    let r = home_rig()
+    assert r.a.window.side.on is .Home
+    let r = homely()
+    assert r.a.window.side.on is .Home && r.a.window.home.screen.is_open
+    for words in ["Which paint for the crane?", "Water the beds by themselves", "Clawban Decided For You", "What Happened", "Still Going"] { assert r.says(words) }
+}
+
+test "neither a look, a scroll nor half an hour elsewhere moves the mark of what was seen" {
+    let r = homely()
+    for minutes in 1..40i64 {
+        r.goes(if minutes % 2 == 0 { .Home } else { .Work })
+        r.clock(minutes)
+    }
+    r.hear(.Home { what: .All })
+    r.hear(.Closed)
+    r.hear(.Reopened)
+    r.clock(100)
+    r.goes(.Home)
+    assert r.marks().is_empty() && r.a.window.home.screen.journal.seen.through_seq == 40
+    r.press("Caught up")
+    assert r.marks().is_empty() && r.says("You're caught up")
+    r.waits_out()
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .Journal(.MarkSeen { through_seq: 47 }) && r.kept() is .None && !r.says("You're caught up")
+    // The time of the press is kept, and only once the engine has it.
+    let (at, rests) = (r.a.window.side.now, r.a.window.rests)
+    r.clock(101)
+    r.came(.Ended { n: sent[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+    assert r.kept() == .Some(at) && r.a.window.rests > rests
+}
+
+test "a mark that never reaches the engine, or that it refuses, is kept nowhere, and Home shows again what was decided" {
+    let r = homely()
+    r.press("Caught up")
+    r.came(.Apart { why: data.Refused { why: "The engine stopped." }, gave_up: false })
+    r.waits_out()
+    assert r.marks().is_empty() && r.kept() is .None && !r.says("You're caught up")
+    assert r.says("Clawban Decided For You") && r.says("Nothing was marked as seen")
+    r.came(.Joined)
+    r.clock(1)
+    // The toast lies over the button.
+    r.press("Dismiss notification")
+    r.press("Caught up")
+    assert !r.says("Clawban Decided For You")
+    r.waits_out()
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 is .Journal(.MarkSeen { .. })
+    r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "The disk is full.", quoted: "" }) })
+    assert r.kept() is .None && r.says("The disk is full.") && r.says("Clawban Decided For You")
+}
+
+test "what was caught up goes to the engine once its time is over, without waiting for the user's next move" {
+    let r = homely()
+    r.press("Caught up")
+    let now: u64 = 0
+    while r.a.window.orders.is_empty() && r.w.next_deadline_ns() is .Some(at) && at < 60_000_000_000 {
+        now = at
+        r.w.input_with(mut r.a, .Tick { now_ns: now }, shown, heard)
+    }
+    // The loop runs timers, waits, and only then gives the engine what they asked for. So another one has to end that wait.
+    assert r.a.window.home.screen.is_sure && r.w.next_deadline_ns() is .Some(next) && next <= now + 20_000_000
+    assert r.marks().len() == 1
+}
+
+test "Undo in the toast brings back what happened, and nothing went to the engine" {
+    let r = homely()
+    r.press("Caught up")
+    assert !r.says("What Happened")
+    r.press("Undo")
+    assert r.says("What Happened") && !r.says("You're caught up")
+    // The time of the first press is over, and it was taken back.
+    r.waits_out()
+    assert r.marks().is_empty() && r.a.window.left.value.home.value.caught_at.is_none()
+}
+
+test "what sinks or comes up goes to the native side right after its frame, once, and leaves the toast free" {
+    provide { shell.Stages } {
+        let r = homely()
+        assert r.a.window.home.screen.recess.is_none()
+        for name in ["Caught up", "Undo"] {
+            r.press(name)
+            let .Some(it) = r.a.window.home.screen.recess else { assert false; return }
+            assert it.lifts == (name == "Undo") && !it.rows.is_empty()
+            let toast = r.a.window.home.screen.over
+            assert toast.w > 0.0
+            for row in it.rows { for part in row.shows { assert part.x + part.w <= toast.x || part.x >= toast.x + toast.w || part.y >= toast.y + toast.h || part.y + part.h <= toast.y } }
+            // The loop wakes for it without another event.
+            assert shell.App.due(r.a) == .Some(r.a.window.asked)
+            r.a.sync_home(.Some(0))
+            assert r.a.window.home.screen.recess.is_none() && shell.App.due(r.a) != .Some(r.a.window.asked)
+        }
+    }
+}
+
+test "Home opens what happened by itself only as the user comes back after half an hour, and never under their hands" {
+    let r = homely()
+    r.goes(.Work)
+    r.clock(5)
+    r.goes(.Home)
+    assert !r.a.window.home.screen.is_open
+    // An hour goes by in front of it, with news. Nobody left and came.
+    r.clock(65)
+    r.gets_flow(samples.flow())
+    assert !r.a.window.home.screen.is_open
+    r.hear(.Front { is: true })
+    assert r.a.window.home.screen.is_open
+    // Somebody who works elsewhere in the app isn't away.
+    r.goes(.Work)
+    r.clock(110)
+    r.goes(.Pulls)
+    r.clock(130)
+    r.goes(.Home)
+    assert !r.a.window.home.screen.is_open
+}
+
+test "Home's count is that of the projects and of the reviews in none, with a plan that has no card yet and two projects of one repo" {
+    let f = samples.flow()
+    let r = homely()
+    r.gets_flow(f)
+    let side = r.a.window.side
+    assert side.waiting == 4 && side.unlinked == 1 && side.reviews == 1
+    assert [row.needs_user for row in side.page.boards] == [2, 1]
+    assert side.waiting == [row.needs_user for row in side.page.boards].fold(side.unlinked, { sum, n => sum + n.to_u64() })
+    for words in ["Home, 4 waiting for you", "Harbour, 2 waiting for you", "Garden, 1 waiting for you", "Reviews, 1 review waiting, 1 in no project", "Work, 1 agent at work"] { assert r.says(words) }
+}
+
+test "an answer, a plan and a change go to the engine from Home, and it says how the change ended" {
+    let r = homely()
+    r.press("White, There today, recommended")
+    r.press("Approve")
+    r.hear(.Home { what: .Form { key: "settled-bell", ask: "change", what: .Pick { ix: 0 } } })
+    let sent = r.commands()
+    assert sent.len() == 3 && sent[0].1 is .Inbox(.Answer { answer, .. }) && answer == "White" && sent[1].1 is .Mission(.Approve { .. })
+    assert sent[2].1 is .Inbox(.ReviseDecision { replacement: "The large one", .. })
+    r.came(.Ended { n: sent[2].0, how: .Did(data.Answer { made: [], notes: [] }) })
+    assert r.says("Changed, as follow-up work")
+    r.came(.Ended { n: sent[1].0, how: .Refused(data.Refused { why: "The plan changed.", quoted: "" }) })
+    assert r.says("The plan changed.") && r.a.window.side.on is .Home
+}
+
+test "a link leaves Home for its board, and Work, Reviews and a project are a press away" {
+    let r = homely()
+    r.hear(.Link { url: "clawban://board/${samples.beds_board().text()}" })
+    assert r.a.window.side.on == .Board(samples.beds_board())
+    r.press("Home, ")
+    assert r.a.window.side.on is .Home
+    r.press("Work, ")
+    assert r.a.window.side.on is .Work && r.says("Work")
+    r.press("Reviews, ")
+    assert r.a.window.side.on is .Pulls
+    r.press("Harbour, ")
+    assert r.a.window.side.on == .Board(samples.pier())
+}
+
+test "without an engine Home keeps what it has, and says so" {
+    let r = homely()
+    r.came(.Apart { why: data.Refused { why: "The engine stopped." }, gave_up: false })
+    assert r.says("Not connected") && r.says("Which paint for the crane?")
+    r.came(.Joined)
+    r.clock(1)
+    assert !r.says("Not connected")
+}

@@ -9,6 +9,7 @@ Package {
         Dep { name: "crew", source: .Path { path: "../crew" }, caps: [.Clock], allow_ffi: true }
         Dep { name: "files", source: .Path { path: "../files" }, caps: [.Fs, .Random] }
         Dep { name: "keys", source: .Path { path: "../keys" }, caps: [.Fs, .Random] }
+        Dep { name: "redact", source: .Path { path: "../redact" }, caps: [.Fs, .Random], allow_ffi: true }
         Dep { name: "rex", source: .Path { path: "../rex" }, caps: [.Clock, .Fs, .Random], allow_ffi: true }
         Dep { name: "skills", source: .Path { path: "../skills" }, caps: [], allow_ffi: true }
         Dep { name: "store", source: .Path { path: "../store" }, caps: [.Fs, .Random], allow_ffi: true }
@@ -24,6 +25,6 @@ Package {
     ]
     ffi: Ffi {
         symbols: ["engine_*"]
-        macos: Link { c_sources: ["native/caller.c"], c_flags: ["-std=c23", "-Wall", "-Wextra", "-Werror"], frameworks: ["CoreFoundation", "Security"] }
+        macos: Link { c_sources: ["native/caller.c", "native/caller_cache.c"], c_flags: ["-std=c23", "-Wall", "-Wextra", "-Werror"], frameworks: ["CoreFoundation", "Security"] }
     }
 }

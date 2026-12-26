@@ -1,4 +1,4 @@
-/// The sections that more than one coordinator's prompt has, in the Rust app's words. A prompt puts them one below the other
+/// The sections that more than one coordinator's prompt has, in the older app's words. A prompt puts them one below the other
 /// with an empty line between.
 namespace prompts
 
@@ -32,4 +32,11 @@ pub fn standing_instructions(everywhere: str, here: str) -> str {
     if !std.text.trim(here).is_empty() { parts.push("For this board:\n${std.text.trim(here)}") }
     if parts.is_empty() { return "" }
     "\n\n## The user's standing instructions\nFollow these on every card and event, on top of the rules above. `clawban_board_status` always returns the current ones.\n\n${std.text.join(parts, "\n\n")}"
+}
+
+/// The packs that the user picked in Settings for every agent, each as its name, its folder and its text. Empty when there are none.
+pub fn skill_packs(packs: Vec<(str, str, str)>) -> str {
+    let parts: Vec<str> = ["### Pack \"$name\"\nFrom `$folder`: a file it names lies there.\n\n${std.text.trim(text)}" for (name, folder, text) in packs]
+    if parts.is_empty() { return "" }
+    "\n\n## Skill packs\nThe user picked these for every agent. Follow each one where it fits the work; the rules above and what the user says go before them.\n\n${std.text.join(parts, "\n\n")}"
 }

@@ -1,0 +1,116 @@
+/// What Home has to say after three hours away, for its tests, its scene and the made-up engine. That one reads it from
+/// `scripts/drive/cases/mac/flow.json`, which `mac/drive_tests.blood` holds to this.
+namespace samples
+
+/// When it is.
+pub const FLOW_NOW: base.Moment = base.Moment { ms: 1_800_000_000_000 }
+
+@derive(std.Json, Eq) pub struct Flow { pub boards: data.BoardsPage, pub needs: data.NeedsYouPage, pub journal: data.JournalPage, pub inbox: Vec<data.InboxRow>, pub missions: data.MissionsPage, pub memory: Vec<data.MemoryPage> = [] }
+
+pub fn pier() -> base.Id<base.of.Board> { id(0xB1) }
+pub fn beds_board() -> base.Id<base.of.Board> { id(0xB2) }
+priv fn before(minutes: i64) -> base.Moment { base.Moment { ms: FLOW_NOW.ms - minutes * 60_000 } }
+
+priv fn flow_card(n: u64, title: str, agent: data.AgentStatus, minutes: i64) -> data.CardRow {
+    data.CardRow { id: id(n), title: title.clone(), agent: .Some(agent), agent_since: .Some(before(minutes)), thread: .Some(base.TextId { text: "flow-$n" }), can_chat: true, runtime: .Some(.T3), board: pier(), column: id(0xC1), order: json.Order { value: n.to_f64() } }
+}
+
+priv fn choice(label: str, detail: str) -> json.Kept<data.InboxOption> { json.keep(data.InboxOption { label: label.clone(), detail: .Some(detail.clone()) }) }
+
+/// Asked for the user.
+priv fn paint() -> data.InboxItem {
+    data.InboxItem {
+        id: base.TextId { text: "paint" }, kind: .Decision, created_at: before(40), summary: "Which paint for the crane?", detail: "The old tin is empty, and the crane has to be dry by Friday."
+        options: [choice("White", "There today"), choice("Blue", "Comes on Friday")], pick: .Some(0)
+    }
+}
+
+/// Settled by the captain while nobody was there. Its work is merged since.
+priv fn bell() -> data.InboxItem {
+    data.InboxItem {
+        id: base.TextId { text: "bell" }, kind: .Decision, created_at: before(150), card_id: .Some(id(0x71)), summary: "Which bell rings at dawn?", detail: "Both hang in the shed."
+        options: [choice("The small one", "It wakes the crew and not the town"), choice("The large one", "It carries to the lighthouse")]
+        resolution: .Some("The small one"), resolved_at: .Some(before(130)), resolved_by: .Some(.Captain), resolved_on_own: .Some(true)
+    }
+}
+
+/// A plan that waits for the user before it has a single card.
+priv fn beds() -> data.MissionRow {
+    let assumed = data.AgentDefaultRecord { id: "AD-1", text: "The beds are watered at six in the morning", reason: "The sun is low then, so less water is lost.", set_at: before(135) }
+    data.MissionRow {
+        done: 0, next: [.Approve, .SendBack, .Cancel(data.CancelPreview {})]
+        stages: [stage(1, "Lay the hoses", "One hose for each bed.", .S, [], 1, ["garden/hoses"]), stage(2, "Set the timer", "It opens the hoses, and closes them after rain.", .S, [1], 2, ["garden/timer"])]
+        mission: data.Mission {
+            id: id(0xE3), title: "Water the beds by themselves", goal: "No bed is dry in the morning, and nobody carries a can.", phase: .Approve, plan_revision: .Some(1)
+            plan: .Some("First a hose for each bed, then the timer that opens them. Both can be tried on one bed before the others get them.")
+            agent_defaults: [assumed.text.clone()], default_records: [json.keep(assumed)]
+        }
+    }
+}
+
+priv fn wrote(seq: u64, minutes: i64, kind: data.MemoryKind, evidence: data.EvidenceRef, title: str, text: str) -> data.JournalRow {
+    data.JournalRow { entry: data.JournalEntry { seq, at: before(minutes), board: pier(), kind, evidence: .Some(evidence.clone()), text: text.clone() }, board_name: "Harbour", title: title.clone(), is_seen: seq <= 40 }
+}
+
+/// Longer ago, and by the user where they decided it. The mast's question is gone since, so it has no title.
+priv fn learned(seq: u64, board: base.Id<base.of.Board>, days: i64, kind: data.MemoryKind, evidence: data.EvidenceRef, title: str, text: str, by: Option<data.InboxVoice> = .Some(.User)) -> data.JournalRow {
+    data.JournalRow { entry: data.JournalEntry { seq, at: before(days * 1440), board, kind, evidence: .Some(evidence.clone()), by, text: text.clone() }, board_name: if board == pier() { "Harbour" } else { "Garden" }, title: title.clone(), is_seen: true }
+}
+
+/// What Workshop has of a board: of the crane only its last run, and the bell in the user's own words.
+priv fn remembered(rows: Vec<data.JournalRow>, board: base.Id<base.of.Board>) -> data.MemoryPage {
+    let entries: Vec<data.MemoryEntry> = []
+    for row in rows {
+        let e = row.entry.clone()
+        if e.board != board || e.seq == 45 || e.seq == 44 { continue }
+        entries.push(data.MemoryEntry { id: "m-${e.seq}", kind: e.kind, at: e.at, text: if e.seq == 47 { "The bell rings at six, as the night shift sleeps until then: merged as #41" } else { e.text }, evidence: e.evidence })
+    }
+    data.MemoryPage { board, entries }
+}
+/// The page of a board that has the repository of both, so that nothing but their own page keeps their memories apart.
+pub fn on_repo(of_board: base.Id<base.of.Board>) -> data.BoardPage {
+    let page = board()
+    page.board.id = of_board
+    page.board.t3 = .Some(json.keep(data.T3Workspace { project_id: base.TextId { text: "garden" }, project_title: "garden", workspace_root: REPO }))
+    page
+}
+pub const REPO: str = "/w/garden"
+
+pub fn flow() -> Flow {
+    let ferry = data.CardRow { needs: .Some(.Answer), asks_for: .Some(.Question), waiting_since: .Some(before(8)), says: .Some("Which of the two bollards?"), ..flow_card(0x72, "Moor the ferry", .Waiting, 50) }
+    let merged = data.CardRow { says: .Some(data.MERGED), finished_at: .Some(before(55)), ..flow_card(0x71, "Hang the bell", .Completed, 140) }
+    let boards = data.BoardsPage {
+        agents: [ferry.clone(), flow_card(0x73, "Rotate the lamps", .Running, 12), merged]
+        boards: [data.BoardRow { id: pier(), name: "Harbour", symbol: "tray", open: 3, at_work: 1 }, data.BoardRow { id: beds_board(), name: "Garden", symbol: "leaf", open: 0 }]
+    }
+    let asks = data.Request { id: "q1", kind: .Question, text: "Which of the two bollards?", choices: [data.InboxOption { label: "The left one" }, data.InboxOption { label: "The right one", detail: .Some("It was painted in May") }] }
+    let pull = "https://github.com/acme/garden/pull/38"
+    let items: Vec<data.ActionItem> = [
+        data.ActionItem { id: data.ActionId { subject: "mission-beds", generation: "1" }, verb: .Approve, board_id: .Some(beds_board()), board_name: "Garden", subject_id: beds().mission.id.text(), blocking: true, waiting_since: .Some(before(120)), what: .Approve { mission: beds().mission.id, title: beds().mission.title, revision: 1, amendment: .None } }
+        data.ActionItem { id: data.ActionId { subject: "inbox-paint", generation: "1" }, verb: .Decide, board_id: .Some(pier()), board_name: "Harbour", subject_id: "paint", blocking: true, waiting_since: .Some(before(40)), what: .Inbox(paint()) }
+        data.ActionItem { id: data.ActionId { subject: "card-ferry", generation: "1" }, verb: .Unblock, board_id: .Some(pier()), board_name: "Harbour", subject_id: ferry.id.text(), blocking: true, waiting_since: .Some(before(8)), what: .Card { row: ferry, requests: [asks] } }
+        data.ActionItem { id: data.ActionId { subject: pull.clone(), generation: "1" }, verb: .Review, subject_id: pull.clone(), blocking: false, waiting_since: .Some(before(100)), what: .Review { url: pull, title: "Ask before deleting a trip" } }
+    ]
+    let needs = data.NeedsYouPage.of(move items, FLOW_NOW)
+    needs.counts_into(mut boards)
+    let crane: base.Id<base.of.Card> = id(0x74)
+    let failed = "Paint the crane's arm: the agent failed"
+    let rows: Vec<data.JournalRow> = [
+        wrote(47, 55, .VerifiedRoute, .Merge { card: id(0x71), number: 41 }, "Hang the bell", "Hang the bell: merged as #41")
+        wrote(46, 70, .FailedAttempt, .Agent { card: crane, attempt: before(75) }, "Paint the crane's arm", failed)
+        wrote(45, 90, .FailedAttempt, .Agent { card: crane, attempt: before(95) }, "Paint the crane's arm", failed)
+        wrote(44, 110, .FailedAttempt, .Agent { card: crane, attempt: before(115) }, "Paint the crane's arm", failed)
+        wrote(43, 115, .VerifiedRoute, .Stage { mission: id(2), tag: "S1" }, "Sort the ropes", "Count the ropes: proven")
+        wrote(42, 130, .Decision, .Inbox(base.TextId { text: "bell" }), "Which bell rings at dawn?", "Which bell rings at dawn? → The small one")
+        wrote(40, 180, .VerifiedRoute, .Merge { card: id(0x75), number: 40 }, "Sweep the pier", "Sweep the pier: merged as #40")
+        learned(32, pier(), 3, .Preference, .Default { mission: id(2), id: "AD-4" }, "Sort the ropes", "White paint for whatever stands in the sun")
+        learned(31, pier(), 4, .Preference, .Default { mission: id(2), id: "AD-2" }, "Sort the ropes", "Ask before anything is thrown away")
+        learned(30, pier(), 6, .Decision, .Question { mission: id(2), question: id(0x9A) }, "Sort the ropes", "Rope or chain for the gangway? → Rope, it is quieter at night")
+        learned(29, beds_board(), 7, .Decision, .Question { mission: id(0xE3), question: id(0x9B) }, "Water the beds by themselves", "Barrels or cans in the greenhouse? → Barrels")
+        learned(28, beds_board(), 8, .Preference, .Default { mission: id(0xE3), id: "AD-1" }, "Water the beds by themselves", "Nothing is watered after nine")
+        learned(12, pier(), 20, .Decision, .Inbox(base.TextId { text: "mast" }), "", "Which rope for the old mast? → Hemp")
+        learned(9, pier(), 121, .VerifiedRoute, .Merge { card: id(0x76), number: 12 }, "Read the tide table", "The tide table comes from the harbour office at five: merged as #12", .None)
+    ]
+    let memory: Vec<data.MemoryPage> = [remembered(rows, pier()), remembered(rows, beds_board())]
+    Flow { memory, boards, needs, journal: data.JournalPage { rows, last_seq: 47, seen: data.SeenCursor { through_seq: 40 } }, inbox: [data.InboxRow { board: pier(), item: paint(), needs_user: true }, data.InboxRow { board: pier(), card: .Some(id(0x71)), item: bell(), needs_user: false }], missions: data.MissionsPage { missions: [beds()] } }
+}

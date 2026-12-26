@@ -6,7 +6,7 @@ Taking secrets out of texts (`redact.rs`) is in `keys.md`.
 
 | Rust test | Blood |
 | --- | --- |
-| `clawban-integrations/src/rex/telemetry/tests.rs` `a_state_file_is_read_until_the_program_ends` | `rex/states_tests.blood` "the state file the Rust app's hook writes is read", `rex/states_tests.blood` "odd fields cost no more than themselves, and a secret in a message is masked", `rex/look_tests.blood` "a program that ended is never running, and keeps the time of its end after its pane has closed" |
+| `clawban-integrations/src/rex/telemetry/tests.rs` `a_state_file_is_read_until_the_program_ends` | `rex/states_tests.blood` "the state file the older app's hook writes is read", `rex/states_tests.blood` "odd fields cost no more than themselves, and a secret in a message is masked", `rex/look_tests.blood` "a program that ended is never running, and keeps the time of its end after its pane has closed" |
 | `clawban-integrations/src/rex/telemetry/tests.rs` `files_that_could_be_somebody_elses_say_nothing` | `rex/states_tests.blood` "a file that could be somebody else's says nothing", `rex/states_tests.blood` "a link in place of the folder is neither read nor cleared"; a folder in the file's place for the pipe, which `files` refuses the same way |
 | `clawban-integrations/src/rex/telemetry/tests.rs` `a_coordinators_run_ends_with_its_turn_or_its_program` | `rex/look_tests.blood` "an agent is doing what its hook said last, as long as its program runs", `rex/look_tests.blood` "a program that ended is never running, and keeps the time of its end after its pane has closed", `rex/filled_tests.blood` "a run goes on until its turn or its program ends, and what the user typed is never known" |
 | `clawban-integrations/src/rex/telemetry/tests.rs` `state_files_go_with_their_agent_or_after_a_week` | `rex/states_tests.blood` "a state file goes with its agent, or after a week, and so does a prompt" |
@@ -39,9 +39,9 @@ Taking secrets out of texts (`redact.rs`) is in `keys.md`.
 | `clawban-rex-protocol/src/id.rs` `only_the_exact_forms_pass` | `base/pane_tests.blood` "only the exact forms of ids pass", `rex/ids_tests.blood` "a session and a window have a form of their own" |
 | `clawban-rex-protocol/src/state.rs` `a_record_is_sorted_compact_json` | `rex/hook/event_tests.blood` "the file is one line of JSON with its keys in order, and nothing for what wasn't said" |
 | `clawban-rex-protocol/src/state.rs` `long_text_is_cut` | `rex/hook/event_tests.blood` "a long message and a long name are cut, and what a reader sees as one character counts once" |
-| `clawban-rex-protocol/src/state.rs` `what_the_hook_writes_the_app_reads` | `rex/states_tests.blood` "the state file the Rust app's hook writes is read", `rex/states_tests.blood` "odd fields cost no more than themselves, and a secret in a message is masked" |
+| `clawban-rex-protocol/src/state.rs` `what_the_hook_writes_the_app_reads` | `rex/states_tests.blood` "the state file the older app's hook writes is read", `rex/states_tests.blood` "odd fields cost no more than themselves, and a secret in a message is masked" |
 | `clawban-rex-protocol/src/state.rs` `times_are_utc` | `rex/hook/event_tests.blood` "times are in UTC, to the second" |
-| `clawban-rex-protocol/src/state.rs` `a_file_name_keeps_sibling_blocks_apart` | `rex/states_tests.blood` "the state file the Rust app's hook writes is read" |
+| `clawban-rex-protocol/src/state.rs` `a_file_name_keeps_sibling_blocks_apart` | `rex/states_tests.blood` "the state file the older app's hook writes is read" |
 | `clawban-rex-protocol/src/payload/tests.rs` `the_first_filled_key_wins_and_other_types_are_skipped` | `rex/hook/event_tests.blood` "the first filled key counts, and a value of another type is none" |
 | `clawban-rex-protocol/src/payload/tests.rs` `anything_but_an_object_is_an_empty_payload` | `rex/hook/event_tests.blood` "anything but one JSON object says nothing". Half of an emoji is written as `�` and the event counts; an event with values more than 128 deep in each other says nothing |
 | `clawban-rex-protocol/src/payload/tests.rs` `each_cli_event_has_its_state` | `rex/hook/event_tests.blood` "each event of a command line has its state" |
@@ -94,10 +94,10 @@ Taking secrets out of texts (`redact.rs`) is in `keys.md`.
 | `clawban-integrations/src/rex/models.rs` `a_switch_is_left_out_in_every_spelling` | `rex/launch_tests.blood` "a switch is left out in every spelling", "nothing that switches off approvals is passed on" |
 | `clawban-integrations/src/rex/models.rs` `ordinary_switches_pass_unchanged_and_in_order` | `rex/launch_tests.blood` "ordinary switches pass unchanged and in order" |
 | `clawban-integrations/src/rex/models.rs` `what_is_left_out_brings_no_blocked_pair_together` | `rex/launch_tests.blood` "what is left out brings no blocked pair together" |
-| `clawban-integrations/src/rex/audit.rs` `each_entry_is_a_line_and_a_full_log_moves_aside` | `rex/audit_tests.blood` "an entry is one line in the Rust app's words, without secrets, and a full log moves aside", `rex/audit_tests.blood` "two that write at the same time lose no line"; links and the length of a line are `files`' |
+| `clawban-integrations/src/rex/audit.rs` `each_entry_is_a_line_and_a_full_log_moves_aside` | `rex/audit_tests.blood` "an entry is one line in the older app's words, without secrets, and a full log moves aside", `rex/audit_tests.blood` "two that write at the same time lose no line"; links and the length of a line are `files`' |
 | `clawban-integrations/src/rex/audit.rs` `what_a_caller_can_put_in_an_entry_is_cut` | `rex/audit_tests.blood` "a refusal says who, as far as it is known, and what a caller put into it is cleaned and cut" |
 | `clawban-integrations/src/rex/audit.rs` `a_caller_is_named_as_far_as_it_is_known` | `rex/audit_tests.blood` "a refusal says who, as far as it is known, and what a caller put into it is cleaned and cut" |
-| `clawban-integrations/src/rex/audit.rs` `the_log_is_in_the_data_folder_and_never_in_one_of_the_shipped_app` | `rex/audit_tests.blood` "an entry is one line in the Rust app's words, without secrets, and a full log moves aside"; `rex` writes only in the folder `store` opens for logs, which is in our data folder |
+| `clawban-integrations/src/rex/audit.rs` `the_log_is_in_the_data_folder_and_never_in_one_of_the_shipped_app` | `rex/audit_tests.blood` "an entry is one line in the older app's words, without secrets, and a full log moves aside"; `rex` writes only in the folder `store` opens for logs, which is in our data folder |
 
 ## Transcripts
 

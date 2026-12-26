@@ -87,9 +87,16 @@ fn board_start(project: data.Named, boards: data.Workspace, is_rex_on: bool) -> 
 fn Owner.sidebar_changed(mut o: Owner) -> bool needs { data.BoardRules } {
     if o.sidebar_at == o.revision { return false }
     o.sidebar_at = o.revision
+    let (was, waits): (Vec<data.ActionItem>, data.NeedsYouPage) = (o.waits.unlinked(), data.BoardRules.needs_you(o.boards.value, o.seen, o.paused, o.asked_pulls()))
     let now: Option<data.Page> = .None
-    if data.BoardRules.page(o.boards.value, o.settings.value, .Boards, o.seen) is .Some(page) { now = .Some(with_suggested(page, o.boards.value, o.projects, o.settings.value.rex.value.enabled)) }
-    let is_new: bool = now != o.sidebar
+    if data.BoardRules.page(o.boards.value, o.settings.value, .Boards, o.seen) is .Some(.Boards(it)) {
+        let page: data.BoardsPage = it.clone()
+        waits.counts_into(mut page)
+        now = .Some(with_suggested(.Boards(page), o.boards.value, o.projects, o.settings.value.rex.value.enabled))
+    }
+    // The Bridge's row in the sidebar counts also what is of no board.
+    let is_new: bool = now != o.sidebar || waits.unlinked() != was
+    o.waits = waits
     o.sidebar = now
     is_new
 }

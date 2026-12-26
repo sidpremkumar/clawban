@@ -24,7 +24,7 @@ test "what belongs together is done in its order, and nothing else waits for it"
     let draw: data.Command = .Canvas(.Draw { board: HOME, canvas: base.TextId<base.of.Canvas> { text: "plan" }, path: .None, width: 800, scale: 2, pull: .None })
     let notify: data.Command = .Crew(.NotifyUser { board: .Some(HOME), card: .None, mission: .None, title: "Done", text: "", action: .None })
     let move_it: data.Command = .Card(.MoveIssue { issue: base.TextId<base.of.LinearIssue> { text: "i" }, role: .Done, column: "Done" })
-    let all: Vec<data.Command> = [draw, .App(.SignIn), .App(.EndSignIn), .App(.Recheck {}), .App(.FetchIcon { url: "https://example.com/a.png" }), notify, .App(.RexHook { cli: .Claude, on: true }), .App(.Clove { folder: "/w", on: true }), seating(.Captain), move_it.clone()]
+    let all: Vec<data.Command> = [draw, .App(.SignIn), .App(.EndSignIn), .App(.InstallHex), .App(.Recheck {}), .App(.FetchIcon { url: "https://example.com/a.png" }), notify, .App(.RexHook { cli: .Claude, on: true }), .App(.Clove { folder: "/w", on: true }), seating(.Captain), move_it.clone()]
     let each: Vec<Job> = lanes([Errand { command: command.clone(), by_user: true } for command in all])
     assert each.len() == all.len() && lanes([pushes[0].clone(), Errand { command: move_it, by_user: false }]).len() == 1
 }
@@ -109,7 +109,7 @@ test "what the engine gives out is done, a message counts as sent once it is, an
         Outside.after(done.after)
         let desk: Desk = Desk.open(mut b.hub)?
         defer desk.release()
-        let said: Vec<str> = provide { Inside(desk.door, desk.bell), InView(desk.door, desk.bell, desk.shelf), InChairs(desk.door, desk.bell), InPosts(desk.door, desk.bell), InLates(desk.door, desk.bell), InJobs(works.todo, works.rings, works.bell) } {
+        let said: Vec<str> = provide { Inside(desk.door, desk.bell), InView(desk.door, desk.bell, desk.shelf), InChairs(desk.door, desk.bell, Homes { home: "/h" }), InPosts(desk.door, desk.bell), InLates(desk.door, desk.bell), InJobs(works.todo, works.rings, works.bell) } {
             scope {
                 let path: str = b.path.clone()
                 let workers = fork { work_off(Homes { home: "/h" }) }
@@ -183,7 +183,7 @@ priv fn goes_through(move known: outside.Known, cut: data.Ask, asks: Vec<data.As
         sets(mut b.server.owner)
         let desk: Desk = Desk.open(mut b.hub)?
         defer desk.release()
-        let replies: Vec<data.Reply> = provide { Inside(desk.door, desk.bell), InView(desk.door, desk.bell, desk.shelf), InChairs(desk.door, desk.bell), InPosts(desk.door, desk.bell), InLates(desk.door, desk.bell), InJobs(works.todo, works.rings, works.bell), SetsNothing, Notes(state) } {
+        let replies: Vec<data.Reply> = provide { Inside(desk.door, desk.bell), InView(desk.door, desk.bell, desk.shelf), InChairs(desk.door, desk.bell, Homes { home: "/h" }), InPosts(desk.door, desk.bell), InLates(desk.door, desk.bell), InJobs(works.todo, works.rings, works.bell), SetsNothing, Notes(state) } {
             scope {
                 let path: str = b.path.clone()
                 let workers = fork { work_off(Homes { home: "/h" }) }
@@ -209,12 +209,12 @@ priv fn goes_through(move known: outside.Known, cut: data.Ask, asks: Vec<data.As
 test "what the user does on GitHub is answered only when GitHub has it, and is asked of GitHub once whatever becomes of it" {
     let known: outside.Known = outside.Known {}
     let acts: Vec<data.PullAct> = [
-        .Comment { text: "Nice" }, .Review { head: "abc", verdict: .Approve, text: "", comments: [] }, .Reply { thread: "t", text: "Yes" }, .Resolve { thread: "t", resolved: true }, .Reviewers { add: ["ada"], remove: [] }
+        .Comment { text: data.PublicDraft.new("Nice") }, .Review { head: "abc", verdict: .Approve, text: data.PublicDraft.new(""), comments: [] }, .Reply { thread: "t", text: data.PublicDraft.new("Yes") }, .Resolve { thread: "t", resolved: true }, .Reviewers { add: ["ada"], remove: [] }
         .Labels { add: ["late"], remove: [] }, .RerunFailed { check: "c" }, .Merge { head: "abc", method: .Squash, as_admin: false }, .Run { action: "deploy" }
     ]
     for (pull, fault) in [("/no", outside.Fault.Refused), ("/late", .TimedOut), ("/dry", .DryRun)] { known.fails.push(("github.act $PULL$pull ", outside.Failed { fault, why: "It didn't work." })) }
     // One after the other. The one that is cut was asked before, by a caller whose connection broke.
-    let asks: Vec<data.Ask> = [data.Ask { change: name.clone(), by: .User, command: .Pull(.Act { pull: "$PULL/$name", act: .Comment { text: "Nice" } }) } for name in ["no", "late", "dry", "yes", "yes", "cut"]]
+    let asks: Vec<data.Ask> = [data.Ask { change: name.clone(), by: .User, command: .Pull(.Act { pull: "$PULL/$name", act: .Comment { text: data.PublicDraft.new("Nice") } }) } for name in ["no", "late", "dry", "yes", "yes", "cut"]]
     // Whatever it is that the user does there: once with a time limit, and once twice over.
     for i in 0..acts.len() {
         for way in ["act", "run"] { known.fails.push(("github.$way $PULL/lost$i ", outside.Failed { fault: .TimedOut, why: "It didn't work." })) }
@@ -316,7 +316,7 @@ test "when the time for it runs out, whoever waits hears so, and nothing else is
         let link: data.Command = .Card(.LinkIssue { card: FIRST, issue: "ENG-1", take_title: false, board: .None })
         let start: data.Command = .Agent(.Start { card: FIRST, how: how() })
         let asks: Vec<data.Ask> = [wrote("late", "one"), data.Ask { change: "link", by: .User, command: link }, data.Ask { change: "start", by: .User, command: start }, press("seat", .Captain)]
-        let replies: Vec<data.Reply> = provide { Inside(desk.door, desk.bell), InView(desk.door, desk.bell, desk.shelf), InChairs(desk.door, desk.bell), InPosts(desk.door, desk.bell), InLates(desk.door, desk.bell), InJobs(works.todo, works.rings, works.bell), SetsNothing, Notes(state) } {
+        let replies: Vec<data.Reply> = provide { Inside(desk.door, desk.bell), InView(desk.door, desk.bell, desk.shelf), InChairs(desk.door, desk.bell, Homes { home: "/h" }), InPosts(desk.door, desk.bell), InLates(desk.door, desk.bell), InJobs(works.todo, works.rings, works.bell), SetsNothing, Notes(state) } {
             scope {
                 let path: str = b.path.clone()
                 let workers = fork { work_off(Homes { home: "/h" }) }

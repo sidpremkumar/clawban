@@ -180,13 +180,22 @@ pub shareable service Chairs {
     fn noted(line: str);
 }
 
-pub layer InChairs(desk: std.sync.Sink<Question>, bell: std.sys.Waker): Chairs {
+/// `launch` with the skill packs that the user picked. They are read here, by whoever starts it, and never by the engine itself.
+fn Homes.packed(h: Homes, launch: outside.Launch) -> outside.Launch needs { outside.Others } {
+    if launch.packs.selected.is_empty() { return launch.clone() }
+    crew.with_packs(launch, skills.packs(h.claude_now(), h.home, launch.packs))
+}
+
+pub layer InChairs(desk: std.sync.Sink<Question>, bell: std.sys.Waker, homes: Homes): Chairs needs { outside.Others } {
     fn chair(command: data.Command) -> Chair fails { outside.Failed } {
-        match wished(desk, bell, .Chair(command.clone()))? { .Chair(it) => it, .Not(why) => fail why, _ => fail gone_now() }
+        match wished(desk, bell, .Chair(command.clone()))? {
+            .Chair(.Free { launch, was, handoff, has_minion }) => .Free { launch: homes.packed(launch), was, handoff, has_minion }
+            .Chair(it) => it, .Not(why) => fail why, _ => fail gone_now()
+        }
     }
     fn ended(board: base.Id<base.of.Board>, seat: data.Seat, trouble: Option<str>) { let _ = (try wished(desk, bell, .Seated { board, seat, trouble: trouble.clone() })).is_ok() }
     fn card(card: base.Id<base.of.Card>, how: data.Start, by_user: bool, ticket: Option<data.Issue>) -> Ready fails { outside.Failed } {
-        match wished(desk, bell, .Card { card, how: how.clone(), by_user, ticket: ticket.clone() })? { .Ready(it) => it, .Not(why) => fail why, _ => fail gone_now() }
+        match wished(desk, bell, .Card { card, how: how.clone(), by_user, ticket: ticket.clone() })? { .Ready(it) => Ready { launch: homes.packed(it.launch), ..it }, .Not(why) => fail why, _ => fail gone_now() }
     }
     fn card_ended(card: base.Id<base.of.Card>) { let _ = (try wished(desk, bell, .CardEnded(card))).is_ok() }
     fn chat_ended(board: base.Id<base.of.Board>, chat: str) { let _ = (try wished(desk, bell, .ChatEnded { board, chat: chat.clone() })).is_ok() }
@@ -220,7 +229,7 @@ fn Owner.chair(mut o: Owner, command: data.Command, at: base.Moment) -> Chair ne
     // Before the one who sits there is asked for a handoff.
     if o.boards.value.boards.any({ b => b.value.id == board && b.value.rex.is_some() }) { o.needs_rex()? }
     if command is .Crew(.Replace { without_handoff: false, .. }) {
-        match crew.handover(o.boards.value, board, seat, o.left_file(board)?, o.left_page(board, seat)?, at)? {
+        match crew.handover(o.boards.value, board, seat, o.left_file(board)?, o.left_page(board, seat), at)? {
             .Ask { text, why } => {
                 // It has it already when the user presses again.
                 if !o.boards.value.outbox.any({ l => l.value.board == board && l.value.seat == seat && l.value.given_up.is_none() && l.value.lines.any({ line => line.value.text == text }) }) {
@@ -254,12 +263,9 @@ priv fn Owner.left_file(o: Owner, board: base.Id<base.of.Board>) -> crew.LeftFil
     }
 }
 
-priv fn Owner.left_page(o: Owner, board: base.Id<base.of.Board>, seat: data.Seat) -> Option<str> needs { Keeper } fails { data.Refused } {
+priv fn Owner.left_page(o: Owner, board: base.Id<base.of.Board>, seat: data.Seat) -> Option<str> needs { Keeper } {
     let .Some(canvas) = crew.noted_canvas(o.boards.value, board, seat) else { return .None }
-    let (folder, name): (files.Folder, str) = (Keeper.folder(o.home, .Canvases)?, "${canvas.text}.html")
     // Without it the file counts, or the one there is asked for a handoff.
-    let page: Option<Vec<u8>> = Keeper.read(folder, name, MOST_BYTES) catch {
-        files.Failed { why, .. } => if why is .Away { fail data.Refused { why: "The handoff in canvases/$name is only in iCloud. Download it in Finder, and try again." } } else { .None }
-    }
+    let page: Option<Vec<u8>> = Keeper.doc(o.home, store.canvas_key("${canvas.text}.html")) catch { data.Refused { .. } => .None }
     page.map({ move html => std.text.from_utf8_lossy(html) })
 }

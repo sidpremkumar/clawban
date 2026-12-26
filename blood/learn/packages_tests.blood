@@ -1,0 +1,184 @@
+/// Learn on repositories with several apps, on native ones, and on what `git gc` leaves of a branch.
+namespace learn
+
+priv fn lay_out(repo: str, files: Vec<(str, str)>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for (rel, text) in files {
+        let path = std.path.join(repo, rel)
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+        std.sys.Fs.write(path, std.bytes.of_str(text))?
+    }
+}
+
+priv fn routes_of(facts: Vec<data.LearnFact>, folder: str) -> Vec<str> {
+    [f.key.replace("route:", "") for f in facts if f.kind == "route" && f.source_file.starts_with("$folder/")]
+}
+
+const TREE: str = r#"
+import { Route as rootRouteImport } from './routes/__root'
+const x = '/not-a-route'
+export interface FileRoutesByFullPath {
+  '/': typeof IndexRoute
+  '/orders': typeof OrdersRoute
+  '/orders/$orderId': typeof OrderRoute
+  '/reports/': typeof ReportsIndexRoute
+}
+export interface FileRoutesByTo {
+  '/only-by-to': typeof OrdersRoute
+}
+"#
+
+const EFFECT_API: str = r#"
+// HttpRouter.add("GET", "/in-a-comment", x)
+const health = HttpRouter.add("GET", "/health", ok)
+const save = HttpRouter.add(
+  "POST",
+  "/save",
+  Effect.gen(function* () {}),
+)
+class Orders extends HttpApiGroup.make("orders")
+  .add(HttpApiEndpoint.get("list", "/", { success: Row }))
+  .add(
+    HttpApiEndpoint.del(
+      "remove",
+      "/:id",
+      { success: Row },
+    ),
+  )
+  .prefix("/api/orders") {}
+class Ping extends HttpApiGroup.make("ping").add(HttpApiEndpoint.get("ping", "/ping")) {}
+"#
+
+/// Made-up shop with a TanStack Router app, a Next.js app, an Effect server, and a library. `with` is what its lockfile and patterns say.
+priv fn shop(repo: str, with: Vec<(str, str)>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    lay_out(repo, with)?
+    lay_out(repo, [
+        ("turbo.json", "{}"), ("docker-compose.yaml", "services: {}\n")
+        ("apps/web/package.json", r#"{"name":"@shop/web","scripts":{"dev":"vite --port ${WEB_PORT:-3000}","build":"vite build"}}"#)
+        ("apps/web/src/routeTree.gen.ts", TREE.clone()), ("apps/web/.env", "WEB_SECRET=kept-out\n")
+        ("apps/admin/package.json", r#"{"scripts":{"dev":"next dev"},"dependencies":{"next":"16.0.0"}}"#)
+        ("apps/admin/app/page.tsx", "export default 1"), ("apps/admin/app/(staff)/users/[id]/page.tsx", "export default 1")
+        ("apps/admin/app/api/users/route.ts", "export async function GET() {}\nexport const POST = 1\n"), ("apps/admin/app/_lib/page.tsx", "x")
+        ("apps/admin/pages/old/index.tsx", "x"), ("apps/admin/pages/_app.tsx", "x")
+        ("apps/api/package.json", r#"{"scripts":{"start":"node src/index.js"},"dependencies":{"effect":"4.0.0"}}"#)
+        ("apps/api/src/http/router.ts", EFFECT_API.clone()), ("apps/api/src/http/router.test.ts", "app.get('/in-a-test')")
+        ("apps/api/node_modules/dep/src/index.js", "app.get('/in-a-dependency')")
+        ("packages/ui/package.json", r#"{"scripts":{"build":"tsc"}}"#), ("packages/ui/src/client.ts", "app.get('/of-a-library')")
+        ("apps/gone/package.json", r#"{"scripts":{"dev":"vite"}}"#)
+    ])?
+}
+
+test "Learn finds the workspaces of a monorepo, the TanStack, Next and Effect routes of each, and no script as a route" {
+    provide { std.sys.Host, FsOthers, outside.CommonCrypto, outside.AppleHashes } {
+        let dir = std.r#test.TempDir.with_prefix("learn-shop")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        // The same shop as npm, bun and pnpm write it down. `apps/gone` is left out by its pattern.
+        let shapes: Vec<(str, Vec<(str, str)>)> = [
+            ("bun", [("package.json", r#"{"workspaces":["apps/*","packages/*","!apps/gone"],"scripts":{"dev":"turbo run dev","lint:all":"x"}}"#), ("bun.lock", "{}")])
+            ("npm", [("package.json", r#"{"workspaces":{"packages":["./apps/*","packages/ui","!apps/gone"]},"scripts":{"dev":"turbo run dev","lint:all":"x"}}"#)])
+            ("pnpm", [("package.json", r#"{"scripts":{"dev":"turbo run dev","lint:all":"x"}}"#), ("pnpm-workspace.yaml", "packages:\n  # all\n  - 'apps/*' # web\n  - \"packages/**\"\n  - '!apps/gone'\ncatalog:\n  - x\n")])
+        ]
+        for (tool, with) in shapes {
+            let repo = dir.join(tool)?
+            shop(repo, with)?
+            let (_, facts) = discover_repo(repo, [])?
+            assert [f.key.clone() for f in facts if f.kind == "app"] == ["app:apps/admin", "app:apps/api", "app:apps/web"]
+            assert routes_of(facts, "apps/web") == ["GET:/orders", "GET:/orders/$$orderId", "GET:/reports"]
+            assert routes_of(facts, "apps/admin") == ["GET:/", "GET:/api/users", "GET:/old", "GET:/users/[id]", "POST:/api/users"]
+            assert routes_of(facts, "apps/api") == ["DELETE:/api/orders/:id", "GET:/api/orders", "GET:/health", "GET:/ping", "POST:/save"]
+            assert [f.key.clone() for f in facts if f.kind == "route"].len() == 13
+
+            // Scripts are read as JSON, and are names only.
+            let scripts: Vec<data.LearnFact> = [f.clone() for f in facts if f.key.starts_with("script:")]
+            assert [f.key.clone() for f in scripts] == ["script:dev", "script:lint:all"]
+            assert facts.all({ f => f.kind == "route" || f.kind == "persona" || (f.route == "" && f.method == "") })
+            assert facts.any({ f => f.key == "compose:docker-compose.yaml" }) && facts.any({ f => f.key == "manifest:turbo.json" })
+
+            // One step for each app, on the ports that Workshop gives, and the install first as nothing is installed.
+            let steps = draft_steps(repo, facts)
+            assert [s.name.clone() for s in steps] == ["install", "admin", "api", "web"] && steps.all({ s => s.command == tool })
+            assert steps[0].kind == .Some(.Command) && steps[1..].to_vec().all({ s => s.kind == .Some(.Server) && s.depends_on == ["install"] })
+            assert steps[2].args == ["run", "start"] && steps[2].cwd == "apps/api" && steps[2].ready_path == "/health" && steps[2].env_file == ""
+            assert steps[3].args == ["run", "dev"] && steps[3].env == [data.EnvVar { key: "WEB_PORT", value: "$$PORT" }] && steps[3].env_file == "apps/web/.env"
+            assert !recipe_text(steps).contains("kept-out") && data.recipe_problem(steps).is_none()
+        }
+    }
+}
+
+priv fn recipe_text(steps: Vec<data.BootStep>) -> str { std.json.encode<Vec<data.BootStep>>(steps) }
+
+test "a repository with one app gets one step at its top, and Vite is told its port" {
+    provide { std.sys.Host, FsOthers, outside.CommonCrypto, outside.AppleHashes } {
+        let dir = std.r#test.TempDir.with_prefix("learn-one-app")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let repo = dir.join("solo")?
+        lay_out(repo, [("package.json", r#"{"scripts":{"dev":"vite"}}"#), ("node_modules/x/package.json", "{}"), ("src/routeTree.gen.ts", TREE.clone())])?
+        let (_, facts) = discover_repo(repo, [])?
+        assert routes_of(facts, "src").len() == 4 && !facts.any({ f => f.kind == "app" })
+        let steps = draft_steps(repo, facts)
+        assert steps.len() == 1 && steps[0].name == "solo" && steps[0].command == "npm" && steps[0].cwd == "" && steps[0].args == ["run", "dev", "--", "--port", "$$PORT"]
+
+        // No script and no package file: nothing to propose. A package.json that isn't JSON isn't guessed at.
+        for text in ["{\"name\":\"dev\"}", "{ \"scripts\": { \"dev\": "] {
+            std.sys.Fs.write(std.path.join(repo, "package.json"), std.bytes.of_str(text))?
+            let (_, after) = discover_repo(repo, [])?
+            assert draft_steps(repo, after).is_empty() && !after.any({ f => f.key.starts_with("script:") })
+        }
+    }
+}
+
+test "a workspace pattern can't lead out of the repository, by dots or by a link" {
+    provide { std.sys.Host, FsOthers, outside.CommonCrypto, outside.AppleHashes } {
+        let dir = std.r#test.TempDir.with_prefix("learn-out")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (repo, other) = (dir.join("repo")?, dir.join("other")?)
+        lay_out(other, [("app/package.json", r#"{"scripts":{"dev":"vite"}}"#), ("app/src/routeTree.gen.ts", TREE.clone())])?
+        lay_out(repo, [("package.json", r#"{"workspaces":["../other/*","../other/app","/etc","apps/*"]}"#), ("apps/README.md", "x")])?
+        std.sys.Fs.symlink(std.path.join(other, "app"), std.path.join(repo, "apps/linked"))?
+        let (_, facts) = discover_repo(repo, [])?
+        assert [f.key.clone() for f in facts] == ["manifest:package.json"] && draft_steps(repo, facts).is_empty()
+    }
+}
+
+test "a native repository is told by its files" {
+    provide { std.sys.Host, FsOthers, outside.CommonCrypto, outside.AppleHashes } {
+        let dir = std.r#test.TempDir.with_prefix("learn-native")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let repo = dir.join("app")?
+        lay_out(repo, [("project.yml", "name: App\n"), ("rust/Cargo.toml", "[workspace]\n"), ("blood/workspace.blood", "Workspace {}\n"), ("Sources/App/main.swift", "print(1)\n")])?
+        let (sha, facts) = discover_repo(repo, [])?
+        assert sha == "unknown" && [f.key.clone() for f in facts] == ["native:blood/workspace.blood", "native:project.yml", "native:rust/Cargo.toml"]
+        assert facts.all({ f => f.kind == "native" && !f.file_hash.is_empty() }) && draft_steps(repo, facts).is_empty()
+    }
+}
+
+test "the commit comes from the branch's own file, else from packed-refs, and is unknown when neither has it" {
+    provide { std.sys.Host, FsOthers } {
+        let dir = std.r#test.TempDir.with_prefix("learn-packed")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let repo = dir.join("repo")?
+        let (packed, loose, tagged) = ("306c3862415acd0dbd76a4f3b5f4e20b3185d71f", "aaaabbbbccccddddeeeeffff0000111122223333", "1111111111111111111111111111111111111111")
+        // More refs than one small read holds, a branch whose name ends alike, and a tag with the commit it points at.
+        let many = std.text.join(["$tagged refs/remotes/origin/topic-$i" for i in 0..3_000u64], "\n")
+        lay_out(repo, [(".git/HEAD", "ref: refs/heads/main\n"), (".git/packed-refs", "# pack-refs with: peeled fully-peeled sorted\n$many\n$tagged refs/heads/old/refs/heads/main\n$packed refs/heads/main\n$tagged refs/tags/v1\n^$tagged\n")])?
+        assert read_repo_commit(repo) == packed[..12]
+
+        lay_out(repo, [(".git/HEAD", "ref: refs/heads/never-committed\n"), ("server.py", "x = 1\n")])?
+        assert read_repo_commit(repo) == "unknown"
+        provide { outside.CommonCrypto, outside.AppleHashes } { let (sha, _) = discover_repo(repo, [])?; assert sha == "unknown" }
+
+        lay_out(repo, [(".git/HEAD", "ref: refs/heads/main\n"), (".git/refs/heads/main", "$loose\n")])?
+        assert read_repo_commit(repo) == loose[..12]
+        lay_out(repo, [(".git/HEAD", "$tagged\n")])?
+        assert read_repo_commit(repo) == tagged[..12]
+
+        // A linked packed-refs isn't followed, and a linked worktree keeps its refs outside of the folder.
+        std.sys.Fs.remove(std.path.join(repo, ".git/refs/heads/main"))?
+        std.sys.Fs.rename(std.path.join(repo, ".git/packed-refs"), dir.join("packed")?)?
+        std.sys.Fs.symlink(dir.join("packed")?, std.path.join(repo, ".git/packed-refs"))?
+        lay_out(repo, [(".git/HEAD", "ref: refs/heads/main\n")])?
+        assert read_repo_commit(repo) == "unknown"
+        let tree = dir.join("tree")?
+        lay_out(tree, [(".git", "gitdir: $repo/.git/worktrees/tree\n")])?
+        assert read_repo_commit(tree) == "unknown"
+    }
+}

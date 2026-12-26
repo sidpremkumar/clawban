@@ -1,7 +1,9 @@
-/// Hex, the user's own app that writes down what is said, by its command line. Clawban never opens the app, and what it prints is only text here.
+/// Hex, the user's own app that writes down what is said, by its command line, and its installing by Homebrew. Clawban never opens the app, and
+/// what it prints is only text here.
 namespace work
 
 const HEX_MS: u64 = 5_000
+const BREW_MS: u64 = 180_000
 /// The most of what it says about itself that anybody sees.
 const HEX_SAYS: u64 = 160
 
@@ -28,11 +30,31 @@ priv fn hex_line(text: str) -> str { base.cut(base.without_secrets(base.in_a_lin
 
 /// How it is doing, for a user who turned it on.
 pub fn hex_stands() -> (data.ServiceState, str) needs { outside.Programs } {
-    if outside.Programs.find("hex").is_none() { return (.NeedsSetup, "Hex wasn't found. Install Hex.app from anoma.ly/hex.") }
+    if outside.Programs.find("hex").is_none() { return (.NeedsSetup, data.NO_HEX) }
     match (try hex(["status", "--json"], "status")) {
         .Err(no) => (match no.fault { .NotReady => .NeedsSetup, .DryRun => .Unchecked, _ => .Refused }, if no.quoted == "" { no.why } else { "${no.why} ${no.quoted}" })
         .Ok(is) => if !is.permissions.ready { (.NeedsSetup, "Finish setting up Hex's permissions in Hex.app.") } else if !is.model.installed { (.NeedsSetup, "Download a speech model in Hex.app.") }
             else if !is.listener.running { (.NeedsSetup, "Hex is running, but it isn't listening.") }
             else { (.Works, hex_line("Hex ${is.app_version ?? ""} · ${is.model.name ?? is.model.id ?? "no name for its model"}")) }
     }
+}
+
+/// Runs `data.GET_HEX`, once the user was shown it and said yes. The words are fixed, and no shell reads them. A full name like this is also what has
+/// Homebrew trust that one cask of somebody else's tap.
+pub fn install_hex() needs { outside.Programs } fails { outside.Failed } {
+    if outside.Programs.find("hex").is_some() { return }
+    if outside.Programs.find("brew").is_none() { fail outside.Failed { fault: .NotReady, why: "Homebrew wasn't found. Install it from brew.sh and try again, or get Hex.app from anoma.ly/hex." } }
+    let ran: outside.Ran = outside.Programs.run(outside.Run { tool: "brew", args: ["install", "--cask", "anomalyco/tap/hex"], timeout_ms: BREW_MS }) catch { why => fail outside.Failed { quoted: hex_line(why.quoted), ..why } }
+    if ran.status != 0 { fail outside.Failed { fault: .Refused, why: "Homebrew couldn't install Hex.", quoted: hex_line(telling(if ran.errors.trim() == "" { ran.output } else { ran.errors })) } }
+    if outside.Programs.find("hex").is_none() { fail outside.Failed { fault: .NotReady, why: "Homebrew is done, but Hex wasn't found. Get Hex.app from anoma.ly/hex." } }
+}
+
+/// The line that says what went wrong, or else the last one. Secrets come out first, as one may go over several lines.
+priv fn telling(said: str) -> str {
+    let last: str = ""
+    for line in base.without_secrets(said, []).split("\n") {
+        if line.starts_with("Error:") { return line.clone() }
+        if line.trim() != "" { last = line.clone() }
+    }
+    last
 }

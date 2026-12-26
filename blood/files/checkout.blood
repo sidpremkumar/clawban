@@ -1,0 +1,58 @@
+/// What git has checked out in a folder, read from its files: no program runs, so a screen can ask before each boot.
+namespace files
+
+pub struct Checkout {
+    /// "" while HEAD is detached.
+    pub branch: str = ""
+    /// The whole SHA. "" when it can't be read, and then nobody may guess another.
+    pub commit: str = ""
+}
+
+/// The branch, or the short commit of a detached HEAD.
+pub fn Checkout.name(c: Checkout) -> str { if c.branch.is_empty() { short_commit(c.commit) } else { c.branch.clone() } }
+
+pub fn short_commit(commit: str) -> str { if commit.len() > 12 { commit[..12].clone() } else { commit.clone() } }
+
+/// `at` may be a folder inside the checkout. Both are "" when no checkout can be read.
+pub fn checkout_at(at: str) -> Checkout needs { std.sys.Fs } {
+    let dir = at.trim().clone()
+    while dir.starts_with("/") && dir != "/" {
+        if git_dir(dir) is .Some(git) { return read_head(git) }
+        let up: Option<str> = (try std.path.parent(dir)).ok()
+        dir = if up is .Some(parent) && parent != dir { parent } else { "" }
+    }
+    Checkout {}
+}
+
+priv fn text_at(path: str) -> Option<str> needs { std.sys.Fs } {
+    let text: Option<str> = try std.sys.Fs.read_text(path)
+    .Some(text?.trim().clone())
+}
+
+/// A linked worktree has a file `.git` that names the folder.
+priv fn git_dir(dir: str) -> Option<str> needs { std.sys.Fs } {
+    let dot_git = std.path.join(dir, ".git")
+    if text_at(dot_git) is .Some(text) { return if text.starts_with("gitdir:") { .Some(from(dir, text[7..].trim())) } else { .None } }
+    if text_at(std.path.join(dot_git, "HEAD")).is_some() { .Some(dot_git) } else { .None }
+}
+
+priv fn from(dir: str, path: str) -> str { if path.starts_with("/") { path.clone() } else { std.path.join(dir, path) } }
+
+priv fn read_head(git: str) -> Checkout needs { std.sys.Fs } {
+    let .Some(head) = text_at(std.path.join(git, "HEAD")) else { return Checkout {} }
+    if !head.starts_with("ref:") { return Checkout { commit: if is_sha(head) { head } else { "" } } }
+    let name = head[4..].trim().clone()
+    let branch = if name.starts_with("refs/heads/") { name[11..].clone() } else { name.clone() }
+    // The branches of a linked worktree are in the folder it shares with the others.
+    let common = if text_at(std.path.join(git, "commondir")) is .Some(path) { from(git, path) } else { git.clone() }
+    for place in [git.clone(), common.clone()] {
+        if text_at(std.path.join(place, name)) is .Some(sha) && is_sha(sha) { return Checkout { branch, commit: sha } }
+    }
+    for line in (text_at(std.path.join(common, "packed-refs")) ?? "").split("\n") {
+        let parts: Vec<str> = [part.clone() for part in line.trim().split(" ")]
+        if parts.len() == 2 && parts[1] == name && is_sha(parts[0]) { return Checkout { branch, commit: parts[0].clone() } }
+    }
+    Checkout { branch }
+}
+
+priv fn is_sha(text: str) -> bool { (text.len() == 40 || text.len() == 64) && std.bytes.of_str(text).all({ b => (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') }) }

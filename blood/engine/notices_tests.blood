@@ -52,13 +52,13 @@ test "nobody is notified of what is before them, and of everything else they are
 test "the number on the Dock is what waits on the Bridge now, and none while the user has it off" {
     let settings: data.Settings = data.Settings {}
     let row: data.BridgeRow = data.BridgeRow { blocking: true, board: HOME, board_name: "Garden", what: .Continue { mission: MISSION, title: "Grow", wave: 1, stages: [] } }
-    assert dock_number(settings, [row.clone(), row.clone()], AT) == 2 && dock_number(settings, [], AT) == 0
+    assert dock_number(settings, all_wait([row.clone(), row.clone()]), AT) == 2 && dock_number(settings, all_wait([]), AT) == 0
     // A coordinator still has this one.
     let held: data.CardRow = data.CardRow { board: HOME, column: base.Id<base.of.Column> { uuid: std.Uuid { hi: 3, lo: 1 } }, held_until: .Some(AT), id: FIRST, needs: .Some(.Look), order: json.Order {}, title: "Dig" }
-    let bridge: Vec<data.BridgeRow> = [row.clone(), data.BridgeRow { what: .Card { row: held, requests: [] }, ..row.clone() }]
+    let bridge: data.NeedsYouPage = all_wait([row.clone(), data.BridgeRow { what: .Card { row: held, requests: [] }, ..row.clone() }])
     assert dock_number(settings, bridge, AT) == 1 && dock_number(settings, bridge, base.Moment { ms: AT.ms + 1 }) == 2
     settings.app.value.dock_badge = false
-    assert dock_number(settings, [row], AT) == 0
+    assert dock_number(settings, all_wait([row]), AT) == 0
 }
 
 test "an agent's words are cut, and the notification of an Inbox item leads there and goes once it is settled" {

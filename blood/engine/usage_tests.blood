@@ -1,0 +1,57 @@
+/// What is left of the providers' quotas: how the engine keeps it, and when it is looked for anew.
+namespace engine
+
+priv fn quota_of(left: u64, at: base.Moment) -> data.UsageSnapshot {
+    let reading = data.UsageReading { provider: "codex", label: "Weekly", used: .Some((100 - left).to_f64()) }
+    let quotas: Vec<data.ProviderQuota> = if reading.quota(.T3Code, at, { text => text.clone() }) is .Some(q) { [q] } else { [] }
+    data.UsageSnapshot.of(quotas, [], at)
+}
+
+test "a page of the quotas is what was heard last, and a round that finds nothing takes nothing away" {
+    provide { Real } {
+        let o: Owner = opened("one")?
+        assert o.read(.Usage)? is .Own(.Usage(none)) && none.looked_at.is_none()
+        let from = o.last()
+        assert o.grant(.Usage(quota_of(12, AT)), AT) is .Done
+        assert o.read(.Usage)? is .Own(.Usage(page)) && page.quotas[0].remaining_pct == .Some(12)
+        assert o.news("one", from).events.any({ e => e is .Changed(.Usage) })
+        let later: base.Moment = AT.plus(base.Span { ms: 60_000 })
+        assert o.grant(.Usage(data.UsageSnapshot.of([], [], later)), later) is .Done
+        assert o.read(.Usage)? is .Own(.Usage(page)) && page.quotas.len() == 1 && page.looked_at == .Some(later)
+    }
+}
+
+/// `changes`: the news that come, and when. After `ends` the engine is gone.
+struct Rounds { now: u64 = 0, changes: Vec<(u64, data.Topic)>, asked: Vec<u64> = [], ends: u64 }
+
+layer Played(state: Shared<std.sync.Mutex<Rounds>>): Meters, Posts, data.Engine, std.sys.Clock {
+    fn look() -> data.UsageSnapshot { Shared.with_mutex(state) { mut s => s.asked.push(s.now / MS_NS) }; data.UsageSnapshot {} }
+    fn went(id: str, how: Sent) {}
+    fn failed(why: str) {}
+    fn held_back() {}
+    fn begin(command: data.Command) -> Vec<Errand> fails { data.Refused, outside.Failed } { [] }
+    fn usage(found: data.UsageSnapshot) -> bool { Shared.with_mutex(state) { mut s => s.now / MS_NS < s.ends } }
+    fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } { fail data.Gone { may_have_acted: false } }
+    fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } { fail data.Gone { may_have_acted: false } }
+    fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } {
+        Shared.with_mutex(state) { mut s =>
+            let until: u64 = s.now / MS_NS + wait_ms
+            if s.changes.is_empty() || s.changes[0].0 > until { s.now = until * MS_NS; return data.News { engine: "one", last: after, events: [] } }
+            let (at, topic) = s.changes[0].clone()
+            let _ = s.changes.try_remove(0)
+            s.now = std.num.max(s.now, at * MS_NS)
+            data.News { engine: "one", last: after + 1, events: [.Changed(topic)] }
+        }
+    }
+    fn now() -> u64 { Shared.with_mutex(state) { mut s => s.now } }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn zone_offset(t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(d: std.time.Duration) {}
+}
+
+test "the sources are asked every three minutes, whatever else changes meanwhile" {
+    let state: Shared<std.sync.Mutex<Rounds>> = Shared.new_mutex<Rounds>(Rounds { changes: [(10_000, .Boards), (20_000, .Settings), (200_000, .Boards)], ends: 300_000 })
+    defer Shared.release_mutex<Rounds>(move state)
+    provide { Played(state) } { keep_usage() }
+    assert Shared.with_mutex(state) { mut s => s.asked.clone() } == [0, 180_000, 360_000]
+}

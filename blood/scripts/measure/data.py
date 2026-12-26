@@ -3,7 +3,7 @@
 
 OUT/board.json  {"columns": [{"id", "title", "color", "cards": [{"id", "title", "issue", "priority", "label"}]}]}, 2,000 cards
 OUT/chat.json   {"messages": [{"id", "who": "you" | "captain" | "tool", "text", "output"}]}, 2,000 of them, text in markdown
-OUT/whole/      the same cards and messages as the whole Rust app 0.1.514 stores them: whole/board, whole/chat, whole/spinner
+OUT/whole/      the same cards and messages as the whole older app 0.1.514 stores them: whole/board, whole/chat, whole/spinner
                 and whole/both (the board beside the captain's chat) each hold `home` (for $HOME, with a T3 database) and `clawban` (for $CLAWBAN_HOME)
 Nothing is random: every run writes the same words.
 """

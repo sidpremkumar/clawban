@@ -1,0 +1,53 @@
+/// Tests for D9 per-World Multiverse observation branching (`multiverse/<run>/<world>` forked from pinned snapshot).
+namespace graph
+
+test "multiverse forks isolated branches from pinned snapshot, keeps observations disjoint, and survives rebuild" {
+    provide { std.sys.Host, outside.CommonCrypto, outside.AppleHashes, files.NoNotes } {
+        let dir = std.r#test.TempDir.with_prefix("mv-graph")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let folder = files.Folder.open(dir.path())?
+        let scrambler = redact.Scrambler.from_secret(outside.Secret.new("mv-test-salt"))
+        let redactor = keys.Redactor.new()
+        let .Some(main_b) = redact.clean_name(MAIN_BRANCH) else { fail err("ERR_TEST", "main") }
+        let .Some(snap) = redact.clean_name("mv-pin-1") else { fail err("ERR_TEST", "snap") }
+
+        let base_fact = redact.clean(redact.RawEvent { kind: "http", event_name: "seed", raw_id: "seed:1", id_prefix: "s", route: "/api/health", method: "GET", status_code: 200 }, scrambler, redactor)
+        let obs_base = redact.clean(redact.RawEvent { kind: "http", event_name: "order.obs", raw_id: "obs:order", id_prefix: "s", route: "/api/order", method: "POST", status_code: 200, action_order: 2, timing_ms: 260.0 }, scrambler, redactor)
+        let obs_fix = redact.clean(redact.RawEvent { kind: "http", event_name: "order.obs", raw_id: "obs:order", id_prefix: "s", route: "/api/order", method: "POST", status_code: 200, action_order: 1, timing_ms: 120.0 }, scrambler, redactor)
+
+        {
+            let st = BloodDbStore.open(folder, false)?
+            defer BloodDbStore.close(move st)
+            let _ = st.put_fact(base_fact, main_b)?
+            let _ = st.create_snapshot(snap, main_b)?
+        }
+
+        provide { LiveGraph(folder, false) } {
+            let branches = fork_multiverse_branches("r1", snap, ["base", "fix"])?
+            assert branches.len() == 2 && branches[0].as_str() == "multiverse/r1/base" && branches[1].as_str() == "multiverse/r1/fix"
+
+            // Both forked branches see the pinned seed fact, and writes stay strictly isolated per branch.
+            assert Graph.get_fact(base_fact.id(), branches[0])?.is_some()
+            assert Graph.get_fact(base_fact.id(), branches[1])?.is_some()
+            let _ = Graph.put_fact(obs_base, branches[0])?
+            let _ = Graph.put_fact(obs_fix, branches[1])?
+
+            // main is completely untouched by per-World observations!
+            assert Graph.get_fact(obs_base.id(), main_b)?.is_none()
+
+            let diffs = diff_multiverse_branches(branches[0], branches[1], [base_fact.id(), obs_base.id()])?
+            assert diffs.len() == 1 && diffs[0].fact_id == obs_base.id().as_str()
+            assert diffs[0].left_json != diffs[0].right_json
+        }
+
+        // Delete .bdb and rebuild from sorted JSON originals: snapshot-forked Multiverse branches survive with 100% parity!
+        let st2 = BloodDbStore.open(folder, false)?
+        defer BloodDbStore.close(move st2)
+        st2.rebuild_from_originals()?
+        let .Some(b0) = multiverse_branch_name("r1", "base") else { fail err("ERR_TEST", "b0") }
+        let .Some(b1) = multiverse_branch_name("r1", "fix") else { fail err("ERR_TEST", "b1") }
+        let left_v = st2.get_fact(obs_base.id(), b0)?
+        let right_v = st2.get_fact(obs_fix.id(), b1)?
+        assert left_v.is_some() && right_v.is_some() && left_v != right_v
+    }
+}

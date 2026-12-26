@@ -1,0 +1,58 @@
+/// The key and what is heard, played: no microphone, no recognizer and no voice. How fast the real one answers, scripts/drive/voice.sh measures.
+namespace shell
+
+/// Says these one after another, and counts how often the microphone was asked for.
+priv layer Played(left: Shared<std.sync.Mutex<Vec<Heard>>>, opened: Shared<std.sync.Mutex<u64>>): Voice {
+    fn open() { Shared.with_mutex(opened) { mut n => n += 1 } }
+    fn next() -> Option<Heard> { Shared.with_mutex(left) { mut all => if all.is_empty() { .None } else { try all.remove(0) } } }
+}
+
+/// What a talk goes through, and how often it opened the microphone.
+priv fn goes(said: Vec<Heard>, key: str = "⌥") -> (Vec<Speech>, u64) {
+    let (left, opened) = (Shared.new_mutex<Vec<Heard>>(said.clone()), Shared.new_mutex<u64>(0))
+    defer Shared.release_mutex<Vec<Heard>>(move left)
+    defer Shared.release_mutex<u64>(move opened)
+    let (talk, out): (PushToTalk, Vec<Speech>) = (PushToTalk { key: key.clone() }, [])
+    provide { Played(left, opened) } { for _ in 0..said.len() { if talk.next() { out.push(talk.is.clone()) } } }
+    (out, Shared.with_mutex(opened) { mut n => n })
+}
+
+test "a hold listens, writes down and is ready, and nothing listens without one" {
+    let (went, opened) = goes([.Held, .Words("merge"), .Words("merge PR"), .LetGo, .All("merge PR 84")])
+    assert went == [.Listening(""), .Listening("merge"), .Listening("merge PR"), .Transcribing {}, .Ready("merge PR 84")] && opened == 1
+    for stray in [Heard.LetGo, .Left, .Words("a"), .All("a"), .Recorded, .NoModel, .Asked] { let (none, opened) = goes([stray.clone()]); assert none.is_empty() && opened == 0 }
+}
+
+test "another key gives it up, and what comes of it later counts for nothing" {
+    let (went, _) = goes([.Held, .Left, .Words("merge"), .All("merge PR 84")])
+    assert went == [.Listening(""), .Cancelled]
+    let (again, opened) = goes([.Held, .LetGo, .Held, .LetGo, .All("open work"), .All("open work")])
+    assert again.len() == 5 && again[4] == .Ready("open work") && opened == 2
+}
+
+test "without a microphone, the user's yes or a model it says what to do instead, and never listens on" {
+    for no in [Heard.NoMicrophone, .NoSpeech, .Asked, .Broke] {
+        let (went, _) = goes([.Held, no.clone(), .Words("a"), .All("a")])
+        assert went.len() == 2 && went[1] is .Denied(why) && why.contains("ype it here")
+    }
+    assert goes([.Held, .NoModel, .LetGo]).0 == [.Listening(""), .ModelMissing] && NO_MODEL.contains("never sends your voice to Apple")
+    for key in ["⌥", "Right ⌥", "fn"] {
+        assert goes([.Held, .LetGo, .All("  ")], key).0[2] is .Denied(why) && why == "I heard nothing. Hold $key while you speak, or type it here."
+        assert goes([.Held, .Asked], key).0[1] is .Denied(asks) && asks.contains("Then hold $key and say it again")
+    }
+}
+
+test "the user's own program gets the sound once the key is up" {
+    assert goes([.Held, .LetGo, .Recorded]).0 == [.Listening(""), .Transcribing {}, .Transcribing { is_recorded: true }]
+}
+
+test "what is said comes and goes beside a hold, and changes nothing of it" {
+    let (went, opened) = goes([.Sounds, .Held, .Quiet, .Words("merge"), .LetGo, .Sounds, .All("merge PR 84"), .Quiet])
+    assert went == [.Idle, .Listening(""), .Listening(""), .Listening("merge"), .Transcribing {}, .Transcribing {}, .Ready("merge PR 84"), .Ready("merge PR 84")] && opened == 1
+}
+
+test "each number of voice.m is one thing, and any other nothing" {
+    let all: Vec<Heard> = [.Held, .LetGo, .Left, .Words("a"), .All("a"), .Recorded, .NoMicrophone, .NoSpeech, .NoModel, .Asked, .Broke, .Sounds, .Quiet]
+    for i in 0..all.len() { assert heard_of(i + 1, "a") == .Some(all[i].clone()) }
+    assert heard_of(0, "a").is_none() && heard_of(all.len() + 1, "a").is_none()
+}

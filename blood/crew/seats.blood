@@ -51,19 +51,18 @@ pub fn seat_launch(boards: data.Workspace, settings: data.Settings, id: base.Id<
         let choice: data.RexChoice = how.rex.clone() ?? usual ?? data.RexChoice { cli: if seat == .Minion { defaults.minion } else { defaults.captain } }
         let works_in: outside.Works = works_in_rex(at.value, board, settings, choice.cli, .Seat(seat))
         let title: str = if seat is .MissionMate(_) { "mission: $mission" } else { seat.name() }
-        return outside.Launch { title, prompt: prompt.clone(), works_in, model: filled(choice.model), base_branch: "", branch: .None, worktree: .None }
+        return outside.Launch { title, prompt: prompt.clone(), works_in, model: filled(choice.model), base_branch: "", branch: .None, worktree: .None, packs: packs_for(settings, at.value.repo_path) }
     }
     let .Some(at) = board.t3 else { fail no("Link the board to a project or repo in Board Settings first.") }
     let model: Option<data.T3Model> = if how.model.is_some() { how.model.clone() } else { t3_model(board, settings, seat) }
     let (provider, name): (Option<str>, Option<str>) = match model { .Some(m) => (.Some(m.provider.clone()), .Some(m.model.clone())), .None => (.None, .None) }
     let title: str = match seat { .Captain => "$CAPTAIN_MARK: ${board.name}", .Minion => "$MINION_MARK: ${board.name}", .MissionMate(_) => "$MATE_MARK: $mission (${board.name})" }
-    outside.Launch { title, prompt: prompt.clone(), works_in: .T3 { project: at.value.project_id.clone(), provider }, model: name, options: how.options.clone(), base_branch: "", branch: .None, worktree: .None }
+    outside.Launch { title, prompt: prompt.clone(), works_in: .T3 { project: at.value.project_id.clone(), provider }, model: name, options: how.options.clone(), base_branch: "", branch: .None, worktree: .None, packs: packs_for(settings, at.value.workspace_root) }
 }
 
-/// A chat beside a pull request, with the captain's model. It is only ever in T3 Code, in the board's project.
-pub fn chat_launch(boards: data.Workspace, settings: data.Settings, id: base.Id<base.of.Board>, with: data.ReviewChat, prompt: str) -> outside.Launch fails { data.Refused } {
+/// A chat beside a pull request, with the captain's model: in the board's project in T3 Code, or without one in its repo in Rex.
+pub fn chat_launch(boards: data.Workspace, settings: data.Settings, id: base.Id<base.of.Board>, with: data.ReviewChat, note: data.PrivateNote) -> outside.Launch fails { data.Refused } {
     let board: data.Board = board_of(boards, id)?
-    let .Some(at) = board.t3 else { fail no("Link a T3 Code project in Board Settings first.") }
     let title: str = match with {
         .Pull { pull, title } => {
             let .Some((repo, number)) = data.pull_parts(pull) else { fail no("That isn't a pull request on GitHub.") }
@@ -76,9 +75,10 @@ pub fn chat_launch(boards: data.Workspace, settings: data.Settings, id: base.Id<
             buddy_title(one.value.emoji, one.value.name)
         }
     }
+    let .Some(at) = board.t3 else { return outside.Launch { title, ..seat_launch(boards, settings, id, .Captain, data.Start {}, note.words())? } }
     let model: Option<data.T3Model> = t3_model(board, settings, .Captain)
     let (provider, name): (Option<str>, Option<str>) = match model { .Some(m) => (.Some(m.provider.clone()), .Some(m.model.clone())), .None => (.None, .None) }
-    outside.Launch { title, prompt: prompt.clone(), works_in: .T3 { project: at.value.project_id.clone(), provider }, model: name, base_branch: "", branch: .None, worktree: .None }
+    outside.Launch { title, prompt: note.words(), works_in: .T3 { project: at.value.project_id.clone(), provider }, model: name, base_branch: "", branch: .None, worktree: .None, packs: packs_for(settings, at.value.workspace_root) }
 }
 priv fn buddy_title(emoji: str, name: str) -> str { "[$emoji $name] review buddy" }
 

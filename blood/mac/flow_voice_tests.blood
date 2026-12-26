@@ -1,0 +1,191 @@
+/// Voice in the window, with nobody who listens: what a hold brings, what the engine is asked for a program of the user's, and that whatever
+/// was heard gets to the engine as a proposal only.
+namespace mac
+
+layer Says(all: Shared<std.sync.Mutex<Vec<shell.Heard>>>): shell.Voice {
+    fn open() {}
+    fn next() -> Option<shell.Heard> { Shared.with_mutex(all) { mut left => if left.is_empty() { .None } else { try left.remove(0) } } }
+}
+
+test "what a script says is heard once, and what the shell hears comes the same way" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "ear")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("heard.txt")?
+        let ear = VoiceEar { played: path.clone() }
+        assert ear.reads().is_none()
+        std.sys.write_text(path, " open work\n")?
+        assert ear.reads() is .Some(.Voice { what: .Heard(text) }) && text == "open work"
+        assert ear.reads().is_none()
+        std.sys.write_text(path, "=missing")?
+        assert ear.reads() is .Some(.Voice { what: .Trouble(why) }) && why == shell.NO_MODEL
+    }
+    let all: Shared<std.sync.Mutex<Vec<shell.Heard>>> = Shared.new_mutex<Vec<shell.Heard>>([.Held, .Words("open"), .LetGo, .All("open work"), .Held, .Left])
+    defer Shared.release_mutex<Vec<shell.Heard>>(move all)
+    let (ear, came): (VoiceEar, Vec<screens.command.Voice>) = (VoiceEar {}, [])
+    provide { Says(all) } { while ear.hears() is .Some(.Voice { what }) { came.push(what.clone()) } }
+    assert came == [.Listening, .Hearing("open"), .Transcribing, .Heard("open work"), .Listening, .Off]
+}
+
+test "the wave is there for a hold and for what is read aloud, and gone with the last of it" {
+    let heard: Shared<std.sync.Mutex<Vec<shell.Heard>>> = Shared.new_mutex<Vec<shell.Heard>>([.Sounds, .Held, .Quiet, .Left, .Sounds, .Quiet])
+    defer Shared.release_mutex<Vec<shell.Heard>>(move heard)
+    let (ear, came): (VoiceEar, Vec<screens.command.Voice>) = (VoiceEar {}, [])
+    provide { Says(heard) } { while ear.hears() is .Some(.Voice { what }) { came.push(what.clone()) } }
+    assert came == [.Speaks(true), .Listening, .Speaks(false), .Off, .Speaks(true), .Speaks(false)]
+    let r = home_rig()
+    r.came(.Joined)
+    let waves: Vec<Option<kit.Motion>> = []
+    for what in came { r.hear(.Voice { what: what.clone() }); waves.push(r.a.window.command.bar.wave()) }
+    assert waves == [.Some(.Speaks), .Some(.Listens), .Some(.Listens), .None, .Some(.Speaks), .None]
+    assert played_as("=speaking") == .Speaks(true) && played_as("=quiet") == .Speaks(false)
+    // What is read aloud is no hold, so it asks nobody for anything, and it ends with the window.
+    r.hear(.Voice { what: .Speaks(true) })
+    assert r.says("Speaking") && !r.a.window.hears.wants && !r.a.window.command.bar.is_open()
+    r.hear(.Closed)
+    r.hear(.Reopened)
+    assert !r.says("Speaking") && r.a.window.command.bar.wave().is_none()
+}
+
+test "while somebody speaks the bar shows it, and what listens ends with the window" {
+    let r = home_rig()
+    r.came(.Joined)
+    r.hear(.Voice { what: .Hearing("open wo") })
+    assert r.a.window.hears.wants && r.says("open wo") && !r.a.window.command.bar.is_open()
+    r.hear(.Closed)
+    assert !r.a.window.hears.wants
+    r.hear(.Reopened)
+    assert !r.says("open wo")
+}
+
+/// A window whose settings say who hears and who speaks. What it wants of the shell is in `voices`.
+priv fn with_voice(own: data.SettingsVoice) -> Rig {
+    let r = home_rig()
+    r.came(.Joined)
+    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings { voice: .Some(json.keep(own)) } }))
+    r
+}
+priv fn Rig.voices(mut r: Rig) -> Vec<shell.VoiceAsk> {
+    let out: Vec<shell.VoiceAsk> = []
+    for ask in std.mem.replace(mut r.a.window.chats.asks, []) { if ask is .Voice(what) { out.push(what.clone()) } }
+    out
+}
+/// What the engine is asked for the voice, each with its number.
+priv fn Rig.voice_work(mut r: Rig) -> Vec<(u64, data.VoiceWork)> {
+    let out: Vec<(u64, data.VoiceWork)> = []
+    for (n, command) in r.commands() { if command is .App(.Voice { what }) { out.push((n, what.clone())) } }
+    out
+}
+
+test "macOS hears and speaks by itself: a quick word first, then the answer, and nothing of it is a command for the engine" {
+    let r = with_voice(data.SettingsVoice {})
+    assert r.voices() == [.Rules { hears: .Apple, speaks: true, key: .Option }] && r.voice_work().is_empty()
+    r.hear(.Voice { what: .Heard("what is the wifi password?") })
+    assert r.voices() == [.Say { text: "Got it.", quick: true }, .Say { text: screens.command.UNKNOWN }]
+    // Typed words are answered on the screen only.
+    r.hear(.Command { what: .Close })
+    r.asks_bar("tell nobody: hello")
+    r.enters_bar()
+    assert r.voices().is_empty()
+    let cases: Vec<(data.SettingsVoice, u64)> = [(data.SettingsVoice { spoken_acks: false }, 1), (data.SettingsVoice { tts_backend: .Off }, 0)]
+    for (own, says) in cases {
+        let other = with_voice(own)
+        let _ = other.voices()
+        other.hear(.Voice { what: .Heard("what is the wifi password?") })
+        std.test.assert_eq("says", other.voices().len(), says)
+    }
+}
+
+test "the key that is picked in Settings goes to the shell at once, and every screen and answer calls it so" {
+    let r = home_rig()
+    r.came(.Joined)
+    r.a.window.tour.to = true
+    r.hear(.Minute)
+    assert r.says("Hold ⌥. Watch it build.") && r.a.window.command.bar.key == "⌥" && r.a.window.home.screen.key == "⌥"
+    for (picked, key, sign) in [(data.VoiceHoldKey.RightOption, shell.VoiceKey.RightOption, "Right ⌥"), (.Fn, .Fn, "fn"), (.Option, .Option, "⌥")] {
+        let _ = r.voices()
+        r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings { voice: .Some(json.keep(data.SettingsVoice { hold_key: picked, stt_backend: .Hex })) } }))
+        assert r.voices() == [.Rules { hears: .Itself, speaks: true, key }]
+        assert r.says("Hold $sign. Watch it build.") && r.says("Hold $sign to talk")
+        assert r.a.window.command.bar.key == sign && r.a.window.home.screen.key == sign
+        r.a.window.hears.asked.push((900, .End))
+        assert r.a.window.voice_went(900, did([])) && r.a.window.hears.told == .Some(.Trouble("I heard nothing. Hold $sign while you speak, or type it here."))
+        r.a.window.hears.told = .None
+    }
+}
+
+test "a program of the user's hears nothing before they allowed that very copy, and what it wrote down is only a proposal" {
+    let r = with_voice(data.SettingsVoice { stt_backend: .WhisperCpp })
+    assert r.voices() == [.Rules { hears: .Itself, speaks: true, key: .Option }]
+    let asked = r.voice_work()
+    assert asked.len() == 1 && asked[0].1 == .Check { with: .WhisperCpp, speaks: false }
+    r.came(.Ended { n: asked[0].0, how: did(["whisper-cli", "/opt/whisper-cli", "abcdef0123456789"]) })
+    assert r.voices() == [.Rules { hears: .Itself, speaks: true, key: .Option }]
+    r.hear(.Voice { what: .Listening })
+    assert r.says("May /opt/whisper-cli write down what you say?") && r.says("abcdef012345") && !r.a.window.hears.wants
+    // What else comes of that hold is nothing.
+    r.hear(.Voice { what: .Transcribing })
+    assert r.voice_work().is_empty() && r.says("May /opt/whisper-cli")
+    r.press("Allow")
+    let orders = std.mem.replace(mut r.a.window.orders, [])
+    let allows = [one.clone() for one in orders if one is .Act { command: .App(.Voice { what: .Allow { .. } }), origin: .UiGesture, .. }]
+    assert allows.len() == 1
+    let .Act { n, .. } = allows[0] else { assert false; return }
+    r.came(.Ended { n, how: did([]) })
+    assert r.voices() == [.Rules { hears: .Program, speaks: true, key: .Option }] && r.says("Allowed. Hold ⌥ and speak.")
+    for what in [screens.command.Voice.Listening, .Transcribing, .Recorded] { r.hear(.Voice { what: what.clone() }) }
+    let hears = r.voice_work()
+    assert hears.len() == 1 && hears[0].1 == .Hear { with: .WhisperCpp } && r.says("Transcribing")
+    r.came(.Ended { n: hears[0].0, how: did(["tell moor the ferry: take the left one"]) })
+    assert r.a.window.command.bar.is_heard() && r.a.window.command.bar.text() == "tell moor the ferry: take the left one"
+    let sent = [one.clone() for one in std.mem.replace(mut r.a.window.orders, []) if one is .Act { command: .Agent(_), .. }]
+    assert !sent.any({ one => !(one is .Act { origin: .VoiceProposed, .. }) })
+}
+
+test "a program that isn't there or fails leaves the user a field to type in" {
+    let r = with_voice(data.SettingsVoice { stt_backend: .MlxAudio })
+    let asked = r.voice_work()
+    r.came(.Ended { n: asked[0].0, how: .Refused(data.Refused { why: "mlx_audio isn't on this Mac." }) })
+    r.hear(.Voice { what: .Listening })
+    assert r.a.window.command.bar.is_open() && r.says("mlx_audio isn't on this Mac. Type it here.")
+    // It is looked for once more, and may hear now.
+    let again = r.voice_work()
+    r.came(.Ended { n: again[0].0, how: did([]) })
+    for what in [screens.command.Voice.Listening, .Transcribing, .Recorded] { r.hear(.Voice { what: what.clone() }) }
+    let hears = r.voice_work()
+    r.came(.Ended { n: hears[0].0, how: .Refused(data.Refused { why: "It didn't work." }) })
+    assert r.says("It didn't work.") && !r.a.window.command.bar.is_heard()
+}
+
+test "Hex hears for itself, from the key's press to its end, and is told when the user gives it up" {
+    let r = with_voice(data.SettingsVoice { stt_backend: .Hex })
+    let asked = r.voice_work()
+    r.came(.Ended { n: asked[0].0, how: did([]) })
+    assert r.voices().len() == 2
+    for (what, wanted) in [(screens.command.Voice.Listening, data.Dictate.Start), (.Off, .Cancel), (.Listening, .Start), (.Transcribing, .Stop)] {
+        r.hear(.Voice { what: what.clone() })
+        let sent = [one.1.clone() for one in r.commands()]
+        assert sent.len() == 1 && sent[0] is .App(.Dictate { what: is }) && is == wanted
+    }
+}
+
+test "the program that reads aloud is asked about once, and until then macOS's own voice reads" {
+    let r = with_voice(data.SettingsVoice { tts_backend: .MlxAudio })
+    let asked = r.voice_work()
+    assert asked[0].1 == .Check { with: .MlxAudio, speaks: true }
+    r.came(.Ended { n: asked[0].0, how: did(["mlx_audio.tts.generate", "/opt/mlx", "ab"]) })
+    r.hear(.Voice { what: .Listening })
+    assert r.says("May /opt/mlx read answers to you?")
+    r.hear(.Command { what: .Close })
+    r.hear(.Voice { what: .Listening })
+    assert r.a.window.hears.wants
+    let _ = r.voices()
+    r.a.window.speaks_answer("Done.")
+    assert r.voices() == [.Say { text: "Done." }]
+    r.a.window.hears.speaks = .Free
+    r.a.window.speaks_answer("Done.")
+    let says = r.voice_work()
+    assert says[0].1 == .Speak { with: .MlxAudio, text: "Done." }
+    r.came(.Ended { n: says[0].0, how: did([]) })
+    assert r.voices() == [.Play]
+}

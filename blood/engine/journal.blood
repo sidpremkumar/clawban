@@ -1,0 +1,356 @@
+/// What the engine knows of the user's own share of the work: what waits on them now, and the journal of what they decided and what the agents
+/// learned.
+namespace engine
+
+/// All that waits on the user. The Bridge, the sidebar, the Dock and the menu bar show no other number than one of this page.
+fn Owner.needs_you(o: Owner) -> data.NeedsYouPage needs { Rules } {
+    if o.waits_at == .Some(o.revision) { return o.waits.clone() }
+    data.BoardRules.needs_you(o.boards.value, o.seen, o.paused_now(), o.asked_pulls())
+}
+
+priv fn Owner.paused_now(o: Owner) -> Vec<data.BridgeRow> needs { Rules } {
+    if data.MissionRules.page(o.boards.value, o.settings.value, .Bridge, o.seen) is .Some(.Bridge(rows)) { rows.clone() } else { [] }
+}
+
+/// Of the lists of pull requests that were read, those that may ask the user for a review.
+fn Owner.asked_pulls(o: Owner) -> Vec<data.SeenPull> {
+    let out: Vec<data.SeenPull> = []
+    for list in o.lists {
+        let board: Option<base.Id<base.of.Board>> = if list.what is .Pulls(id) { .Some(id) } else { .None }
+        for repo in list.page.repos { for row in repo.pulls { if row.pull.asks_review() { out.push(data.SeenPull { board, pull: row.pull.clone() }) } } }
+        for row in list.page.rest { if row.pull.asks_review() { out.push(data.SeenPull { board, pull: row.pull.clone() }) } }
+    }
+    out
+}
+
+/// Looks at it anew after any change, and tells whoever shows the sidebar when that is another one now. Without a change it does nothing.
+fn Owner.tell_waits(mut o: Owner) needs { Rules } {
+    if o.waits_at == .Some(o.revision) { return }
+    let paused: Vec<data.BridgeRow> = o.paused_now()
+    let is_other: bool = std.mem.replace(mut o.paused, paused.clone()) != paused
+    if o.sidebar_at != o.revision {
+        if o.sidebar_changed() { o.tell([.Boards]) }
+    } else if is_other || o.waits_at.is_none() {
+        // The page is made already, by a setting that also decides which missions go on by themselves. Only its numbers are others.
+        let was: data.NeedsYouPage = std.mem.replace(mut o.waits, data.BoardRules.needs_you(o.boards.value, o.seen, o.paused, o.asked_pulls()))
+        if o.sidebar is .Some(.Boards(it)) {
+            let page: data.BoardsPage = it.clone()
+            o.waits.counts_into(mut page)
+            o.sidebar = .Some(.Boards(page))
+        }
+        if o.waits != was && o.waits_at.is_some() {
+            o.revision += 1
+            o.sidebar_at = o.revision
+            o.tell([.Boards])
+        }
+    }
+    o.waits_at = .Some(o.revision)
+}
+
+/// So many rows a page of the journal has, and so many memories a board.
+const MOST_ROWS: u64 = 500
+const MOST_MEMORIES: u64 = 300
+/// Of a question, so that its answer still has room.
+const QUESTION: u64 = 120
+const NOT_WRITTEN: str = "The journal of what was decided can't be saved. Clawban tries again with the next decision, but until then a restart loses it."
+
+/// The journal in memory, and how far what is saved and Workshop are behind it. By the ids of the boards.
+struct Diary {
+    journal: store.Journal = store.Journal.new()
+    /// What is saved doesn't have all of it, or more. It is written anew with the next row.
+    torn: Vec<base.Id<base.of.Board>> = []
+    /// What is saved can't be read. Nothing is put in its place.
+    unread: Vec<base.Id<base.of.Board>> = []
+    /// The `clawban-workshop` that was asked last, and for which boards.
+    worker: u32 = 0
+    asked: Vec<base.Id<base.of.Board>> = []
+    /// What it was told to have, and what it said that it has.
+    sent: Map<str, Vec<data.MemoryEntry>> = Map.new()
+    has: Map<str, Vec<data.MemoryEntry>> = Map.new()
+}
+
+/// At the start: what an engine before this one wrote, but for rows of a change that was never saved. A quiet engine only reads.
+fn Owner.reads_journal(mut o: Owner) needs { Saves } {
+    let was: Diaries = Keeper.journal(o.home, [b.value.id for b in o.boards.value.boards], o.boards.value.last_seq)
+    o.diary.journal = was.journal
+    o.diary.torn = was.torn
+    o.diary.unread = was.unread
+    if !o.is_quiet { o.mends() }
+}
+
+/// Writes all rows of a board anew. What was forgotten is in no file then.
+priv fn Owner.rewrites(o: Owner, board: base.Id<base.of.Board>) needs { Saves } fails { data.Refused } {
+    if o.diary.unread.contains(board) { fail data.Refused { why: "Nothing was changed. This board's journal can't be read." } }
+    Keeper.set_rows(o.home, o.diary.journal, board)?
+}
+
+/// Tries those that are behind once more.
+priv fn Owner.mends(mut o: Owner) needs { Saves } {
+    let still: Vec<base.Id<base.of.Board>> = []
+    for board in o.diary.torn { if (try o.rewrites(board)).is_err() { still.push(board) } }
+    o.diary.torn = still
+}
+
+/// Adds the rows for what `next` has and the boards don't, before the boards are saved: `next` gets the number of the last one, and a row
+/// after that never counts. The user's own work doesn't wait for a journal that can't be written.
+fn Owner.writes_rows(mut o: Owner, mut next: data.Workspace, at: base.Moment) -> Vec<data.JournalEntry> needs { Saves } {
+    let rows: Vec<data.JournalEntry> = []
+    for one in learned(o.boards.value, next, o.redactor) { rows.push(o.diary.journal.add(at, one.board, one.kind, one.evidence, one.by, redact.clean_text(one.text, o.redactor), o.redactor)) }
+    if rows.is_empty() { return rows }
+    let whole: Vec<data.JournalEntry> = rows.filter({ row => !o.diary.torn.contains(row.board) })
+    if !whole.is_empty() && (try Keeper.add_rows(o.home, whole)).is_err() { for row in whole { if !o.diary.torn.contains(row.board) { o.diary.torn.push(row.board) } } }
+    o.mends()
+    // Not by `failed`, which also sets the time of what was seen: this is in the middle of a save.
+    if !o.diary.torn.is_empty() && !o.undone.any({ t => t.text == NOT_WRITTEN && at.since(t.since).ms <= SAID_FOR.ms }) {
+        o.undone.push(data.Trouble { since: at, text: NOT_WRITTEN.clone() })
+        o.tell([.Health])
+    }
+    next.last_seq = .Some(o.diary.journal.last())
+    rows
+}
+
+/// The boards weren't saved, so nothing of it happened.
+fn Owner.strikes_out(mut o: Owner, rows: Vec<data.JournalEntry>) needs { Saves } {
+    if rows.is_empty() { return }
+    o.diary.journal.back_to(rows[0].seq - 1)
+    for row in rows { if !o.diary.torn.contains(row.board) { o.diary.torn.push(row.board) } }
+    o.mends()
+}
+
+/// The boards are saved: whoever shows the journal hears of the rows, and Workshop gets them. A new board is asked about, too.
+fn Owner.follows(mut o: Owner, rows: Vec<data.JournalEntry>) {
+    if !rows.is_empty() { o.tell([.Journal]) }
+    for board in [b.value.id for b in o.boards.value.boards] { if !o.diary.asked.contains(board) || rows.any({ row => row.board == board }) { o.syncs(board) } }
+}
+
+/// A row to be.
+priv struct Learned { board: base.Id<base.of.Board>, kind: data.MemoryKind, evidence: Option<data.EvidenceRef>, by: Option<data.InboxVoice> = .None, text: str }
+
+/// What changed for good between the two. Only what was there before counts, so a board that comes in with its past says nothing.
+priv fn learned(old: data.Workspace, new: data.Workspace, redactor: keys.Redactor) -> Vec<Learned> {
+    let out: Vec<Learned> = []
+    if old.boards != new.boards {
+        for b in new.boards {
+            let i: u64 = old.boards.find_index({ was => was.value.id == b.value.id }) ?? continue
+            if old.boards[i].value.inbox == b.value.inbox { continue }
+            for item in b.value.inbox {
+                let at: u64 = old.boards[i].value.inbox.find_index({ was => was.value.id == item.value.id }) ?? continue
+                let words: str = item.value.resolution ?? ""
+                let is_same: bool = old.boards[i].value.inbox[at].value.resolution == item.value.resolution
+                // Nobody signs for what was withdrawn.
+                if is_same || item.value.resolved_at.is_none() || item.value.resolved_by.is_none() || is_dismissal(words) { continue }
+                out.push(Learned { board: b.value.id, kind: .Decision, evidence: .Some(.Inbox(item.value.id.clone())), by: item.value.resolved_by, text: answer_to(item.value.summary, words, redactor) })
+            }
+        }
+    }
+    for key in new.missions.keys() {
+        let (was, now) = (old.missions.lookup(key) ?? [], new.missions.lookup(key) ?? [])
+        if was == now { continue }
+        let board: base.Id<base.of.Board> = base.Id.parse<base.of.Board>(key) ?? continue
+        for m in now { if was.find_index({ one => one.value.id == m.value.id }) is .Some(i) { learned_of_mission(board, was[i].value, m.value, redactor, mut out) } }
+    }
+    if old.cards != new.cards {
+        for i in 0..new.cards.len() {
+            // Most stand where they stood.
+            if old.cards.get_view(i) is .Some(same) && same == new.cards[i] { continue }
+            let at: u64 = old.cards.find_index({ was => was.value.id == new.cards[i].value.id }) ?? continue
+            learned_of_card(old.cards[at].value, new.cards[i].value, redactor, mut out)
+        }
+    }
+    out
+}
+
+/// As `rules` writes it for the user, for an agent, and for one that passed on the user's word.
+priv fn is_dismissal(words: str) -> bool { words == "Dismissed" || words.starts_with("Dismissed (the user's word") || words == "Captain dismissed it" || words == "Mission mate dismissed it" || words == "Agent dismissed it" }
+
+/// Cleaned before it is cut, or half a secret would get through.
+priv fn in_short(text: str, redactor: keys.Redactor) -> str { base.cut(redact.clean_text(text, redactor).as_str(), QUESTION, true) }
+priv fn answer_to(question: str, answer: str, redactor: keys.Redactor) -> str { "${in_short(question, redactor)} → $answer" }
+
+priv fn learned_of_mission(board: base.Id<base.of.Board>, old: data.Mission, new: data.Mission, redactor: keys.Redactor, mut out: Vec<Learned>) {
+    let mission: base.Id<base.of.Mission> = new.id
+    for d in new.decisions {
+        if old.decisions.any({ was => was.value.number == d.value.number }) { continue }
+        let evidence: Option<data.EvidenceRef> = if old.questions.find_index({ q => q.value.question == d.value.question }) is .Some(i) { .Some(.Question { mission, question: old.questions[i].value.id }) } else { .None }
+        let by: Option<data.InboxVoice> = match d.value.answered_by { .Some(.User) => .Some(.User), .Some(.Captain) => .Some(.Captain), _ => .None }
+        out.push(Learned { board, kind: .Decision, evidence, by, text: answer_to(d.value.question, d.value.answer, redactor) })
+    }
+    for one in new.default_records {
+        let id: str = one.value.id.clone()
+        if one.value.status != .Revised || old.default_records.any({ was => was.value.id == id && was.value.status == .Revised }) { continue }
+        let after: str = if new.default_records.find_index({ next => next.value.reason == data.revised_from(id) }) is .Some(i) { new.default_records[i].value.text.clone() } else { "not any more" }
+        out.push(Learned { board, kind: .Preference, evidence: .Some(.Default { mission, id }), by: .Some(.User), text: answer_to(one.value.text, after, redactor) })
+    }
+    for i in 0..new.stages.len() {
+        let stage: view data.Stage = new.stages[i].value
+        let was: u64 = old.stages.find_index({ s => s.value.id == stage.id }) ?? continue
+        if stage.proved_at.is_some() && old.stages[was].value.proved_at.is_none() { out.push(Learned { board, kind: .VerifiedRoute, evidence: .Some(.Stage { mission, tag: "S${i + 1}" }), text: "${in_short(stage.title, redactor)}: proven" }) }
+    }
+}
+
+/// Never what the agent or its program said: only that it failed.
+priv fn learned_of_card(old: data.Card, new: data.Card, redactor: keys.Redactor, mut out: Vec<Learned>) {
+    let .Some(agent) = new.agent else { return }
+    let (before, failed): (Vec<json.Kept<data.PullRequest>>, Option<base.Moment>) = if old.agent is .Some(was) { (was.value.pull_requests.clone(), was.value.failed_at) } else { ([], .None) }
+    for pull in agent.value.pull_requests {
+        if pull.value.state != .Some(.Merged) || before.any({ was => was.value.url == pull.value.url && was.value.state == .Some(.Merged) }) { continue }
+        out.push(Learned { board: new.board_id, kind: .VerifiedRoute, evidence: .Some(.Merge { card: new.id, number: pull.value.number }), text: "${in_short(new.title, redactor)}: merged as #${pull.value.number}" })
+    }
+    if agent.value.failed_at.is_some() && agent.value.failed_at != failed {
+        out.push(Learned { board: new.board_id, kind: .FailedAttempt, evidence: .Some(.Agent { card: new.id, attempt: agent.value.started_at }), text: "${in_short(new.title, redactor)}: the agent failed" })
+    }
+}
+
+/// The user saw rows. That is saved by itself and changes nothing on the boards.
+fn Owner.marks_seen(mut o: Owner, asks: Vec<data.Ask>, mut chosen: Map<u64, Result<data.Answer, data.Refused>>) needs { Saves } {
+    for i in 0..asks.len() {
+        let .Journal(.MarkSeen { through_seq, ranges }) = asks[i].command else { continue }
+        let was: store.Journal = o.diary.journal.clone()
+        let came: Result<(), data.Refused> = try {
+            if asks[i].by != .User { fail data.Refused { why: "Only the user says what they saw." } }
+            if o.diary.journal.mark_seen(through_seq, ranges) {
+                Keeper.keep(o.home, [store.Change { key: store.SEEN, value: .Some(o.diary.journal.seen_bytes()) }])?
+                o.tell([.Journal])
+            }
+        }
+        if came is .Err(why) { o.diary.journal = was; chosen.insert(i, .Err(why.clone())) } else { chosen.insert(i, .Ok(data.Answer { made: [], notes: [] })) }
+    }
+}
+
+/// The newest rows, under the names that things have now.
+fn Owner.journal_page(o: Owner) -> data.JournalPage {
+    let seen: data.SeenCursor = o.diary.journal.seen()
+    let rows: Vec<data.JournalRow> = []
+    for entry in o.diary.journal.newest(MOST_ROWS) {
+        let b: u64 = o.boards.value.boards.find_index({ b => b.value.id == entry.board }) ?? continue
+        rows.push(data.JournalRow { is_seen: seen.has(entry.seq), board_name: o.boards.value.boards[b].value.name.clone(), title: title_of(o.boards.value, b, entry), entry: entry.clone() })
+    }
+    data.JournalPage { rows, last_seq: o.diary.journal.last(), seen }
+}
+
+priv fn title_of(boards: data.Workspace, b: u64, entry: data.JournalEntry) -> str {
+    let .Some(from) = entry.evidence else { return "" }
+    match from {
+        .Inbox(id) => { for item in boards.boards[b].value.inbox { if item.value.id == id { return item.value.summary.clone() } } }
+        .Question { mission, .. } | .Default { mission, .. } | .Stage { mission, .. } => { for m in boards.missions.lookup(entry.board.text()) ?? [] { if m.value.id == mission { return m.value.title.clone() } } }
+        .Agent { card, .. } | .Merge { card, .. } => { for c in boards.cards { if c.value.id == card { return c.value.title.clone() } } }
+    }
+    ""
+}
+
+/// What Workshop has of this board, and of no other. A pull request that is on no board has no memory.
+fn Owner.memory_page(o: Owner, board: base.Id<base.of.Board>) -> data.MemoryPage {
+    if !o.boards.value.boards.any({ b => b.value.id == board }) { return data.MemoryPage { board } }
+    if o.diary.has.lookup(board.text()) is .Some(entries) { data.MemoryPage { board, entries } } else { data.MemoryPage { board, is_loading: true } }
+}
+
+/// What a board's memory should be: of all that comes from the same thing only the newest, and of a great many the newest.
+priv fn memories(rows: Vec<data.JournalEntry>) -> Vec<data.MemoryEntry> {
+    let (out, told, i): (Vec<data.MemoryEntry>, Set<str>, u64) = ([], Set.new(), rows.len())
+    while i > 0 && out.len() < MOST_MEMORIES {
+        i -= 1
+        let row: data.JournalEntry = rows[i].clone()
+        if row.forgotten || row.evidence is .Some(from) && !told.insert(std.json.encode<data.EvidenceRef>(from)) { continue }
+        out.push(data.MemoryEntry { id: row.memory_id(), kind: row.kind, at: row.at, text: row.text.clone(), evidence: row.evidence.clone() })
+    }
+    out.reverse()
+    out
+}
+
+/// A `clawban-workshop` that wasn't there before. Orders for the one before it may be lost, so it says first what it has.
+fn Owner.meets_worker(mut o: Owner, pid: u32) {
+    if pid == 0 || pid == o.diary.worker { return }
+    o.diary.worker = pid
+    o.diary.asked = []
+    o.diary.sent = Map.new()
+    o.diary.has = Map.new()
+    for board in [b.value.id for b in o.boards.value.boards] { o.syncs(board) }
+}
+
+/// Orders what a board's memory lacks and what it has too much. Workshop alone writes it, and is asked first what it has. While the journal
+/// can't be read nothing says what should be there.
+priv fn Owner.syncs(mut o: Owner, board: base.Id<base.of.Board>) {
+    if o.diary.worker == 0 { return }
+    let key: str = board.text()
+    let .Some(sent) = o.diary.sent.lookup(key) else {
+        if !o.diary.asked.contains(board) {
+            o.diary.asked.push(board)
+            o.workshop.queue_order(.Memory(.QueryMemory { board_id: board }))
+        }
+        return
+    }
+    if o.diary.unread.contains(board) { return }
+    let (want, has): (Vec<data.MemoryEntry>, Vec<data.MemoryEntry>) = (memories(o.diary.journal.of(board)), o.diary.has.lookup(key) ?? [])
+    for one in want {
+        if sent.find_index({ was => was.id == one.id }) is .Some(i) {
+            if sent[i].text == one.text { continue }
+            o.workshop.queue_order(.Memory(.EditMemory { board_id: board, id: one.id.clone(), text: one.text.clone() }))
+            for shown in mut has { if shown.id == one.id { shown.text = one.text.clone() } }
+        } else { o.workshop.queue_order(.Memory(.UpsertMemory { board_id: board, entry: one.clone() })) }
+    }
+    for was in sent { if !want.any({ one => one.id == was.id }) { o.workshop.queue_order(.Memory(.ForgetMemory { board_id: board, id: was.id.clone() })) } }
+    has.retain({ shown => want.any({ one => one.id == shown.id }) })
+    o.shows(board, move has)
+    o.diary.sent.insert(key, want)
+}
+
+/// What its page has from now on.
+priv fn Owner.shows(mut o: Owner, board: base.Id<base.of.Board>, move has: Vec<data.MemoryEntry>) {
+    let is_news: bool = if o.diary.has.lookup(board.text()) is .Some(was) { was != has } else { true }
+    o.diary.has.insert(board.text(), has)
+    if is_news { o.tell([.Memory(board)]) }
+}
+
+/// What Workshop says it has. The first word of a new one is compared with the journal. Later ones are what orders came to, and may be older
+/// than an order that is on its way.
+fn Owner.hears_memory(mut o: Owner, board: base.Id<base.of.Board>, query: str, entries: Vec<data.MemoryEntry>) {
+    if !query.is_empty() || !o.diary.asked.contains(board) { return }
+    let key: str = board.text()
+    let is_first: bool = !o.diary.sent.contains(key)
+    if is_first { o.diary.sent.insert(board.text(), entries.clone()) }
+    let want: Vec<data.MemoryEntry> = o.diary.sent.lookup(key) ?? []
+    o.shows(board, entries.filter({ one => want.any({ w => w.id == one.id }) }))
+    if is_first { o.syncs(board) }
+}
+
+/// The user changes a memory or has it forgotten. The journal goes first, since the memory follows it: with a memory goes all that it took
+/// the place of, or that would come back.
+fn Owner.changes_memory(mut o: Owner, what: data.MemoryCall, at: base.Moment) needs { Saves } fails { data.Refused } {
+    if o.hushed() is .Some(why) { fail why }
+    let (board, id): (base.Id<base.of.Board>, str) = match what { .Edit { board_id, id, .. } => (board_id, id.clone()), .Forget { board_id, id } => (board_id, id.clone()), .Answer { .. } => return }
+    let gone: data.Refused = data.Refused { why: "This board doesn't have that memory any more.", kind: .Gone }
+    let seq: u64 = data.seq_of_memory(id) ?? fail gone
+    let was: store.Journal = o.diary.journal.clone()
+    if what is .Edit { text, .. } {
+        let words: redact.CleanText = redact.clean_text(text, o.redactor)
+        if words.as_str().is_empty() { fail data.Refused { why: "Write what should be remembered first." } }
+        if !o.diary.journal.edit(board, seq, words) { fail gone }
+    } else {
+        let rows: Vec<data.JournalEntry> = was.of(board)
+        let i: u64 = rows.find_index({ row => row.seq == seq && !row.forgotten }) ?? fail gone
+        for row in rows { if row.seq == seq || row.evidence.is_some() && row.evidence == rows[i].evidence { let _ = o.diary.journal.forget(board, row.seq) } }
+    }
+    if (try o.rewrites(board)) is .Err(why) {
+        o.diary.journal = was
+        if !o.diary.torn.contains(board) { o.diary.torn.push(board) }
+        fail why
+    }
+    o.tell([.Journal])
+    o.syncs(board)
+}
+
+/// What the app wants changed in a board's memory, or what Workshop says it has.
+fn Server.remembers(mut s: Server, mut hub: Hub, id: u64, what: data.MemoryCall) needs { Serves } {
+    if what is .Answer { board_id, query, entries } { s.owner.hears_memory(board_id, query, entries) }
+    let came: Result<(), data.Refused> = try s.owner.changes_memory(what, s.now())
+    say(mut hub, id, if came is .Err(why) { .Refused(why.clone()) } else { .Workshop(.Ok) }, false)
+}
+
+/// For `Program.Workshop`: tells the engine what a board has. Whether the engine heard it.
+pub fn tell_memory(path: str, build: str, told: data.MemoryCall, ms: u64) -> bool needs { Wire } {
+    let heard: Option<(str, data.WorkshopReply)> = try hello_and_call(path, build, .Memory(told.clone()), ms)
+    heard.is_some()
+}
+
+/// For the app: edits or forgets what a board remembers, or says why not. It is in the journal once this is back.
+pub fn change_memory(path: str, build: str, call: data.MemoryCall, ms: u64) needs { Wire } fails { data.Refused, data.Gone } { let _ = hello_and_call(path, build, .Memory(call.clone()), ms)? }

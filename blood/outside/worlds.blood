@@ -1,0 +1,125 @@
+/// Scoped world execution service (`outside.Worlds`) for `clawban-workshop`: loopback port allocation,
+/// FD-isolated process-group spawning, streaming output polling, process-identity + HTTP readiness probing,
+/// and 0-orphan teardown.
+///
+/// In development builds (`DryRun` / `DryRunWorlds`), `outside.Worlds` is allowed ONLY for:
+/// 1. Repositories whose exact boot commands were explicitly approved (`approved == true`),
+/// 2. Directories inside a Clawban-allocated worktree or clone (`clawban_worktree && is_clawban_worktree`),
+/// 3. Loopback host (`127.0.0.1` / `::1`) and a port allocated by Clawban itself (`>= 1024`, never `47821`).
+/// Real MCP sign-ins, secrets, external hosts, and arbitrary paths remain strictly blocked in dev builds.
+namespace outside
+
+/// Port reserved for the installed Clawban MCP server; Workshop must never allocate or probe it.
+pub const RESERVED_MCP_PORT: u16 = 47_821
+
+@derive(Eq)
+pub struct WorldSpawn {
+    pub world_id: data.WorldId
+    pub repo: str
+    pub cwd: str
+    /// Parent root of the Clawban-allocated worktree/clone (e.g., `<repo>.clove` or `<home>/worlds`).
+    pub worktree_root: str
+    pub clawban_worktree: bool = false
+    pub program: str
+    pub args: Vec<str> = []
+    pub env: Vec<(str, str)> = []
+    /// A `.env` file to read below `worktree` just before the start, or "".
+    pub env_file: str = ""
+    pub worktree: str = ""
+    pub host: str = "127.0.0.1"
+    pub port: u16 = 0
+    pub port_allocated: bool = false
+    pub approved: bool = false
+}
+
+@derive(Copy, Eq)
+pub struct WorldProc { pub handle: u64, pub pid: u32, pub pgid: u32 }
+
+@derive(Eq)
+pub struct WorldPoll { pub lines: Vec<(str, str)> = [], pub exited: Option<i32> = .None }
+
+@derive(Eq)
+pub struct ProbeResult {
+    pub ready: bool, pub status: u16 = 0, pub pid_alive: bool = false
+    /// What the probe saw, such as "HTTP 404 on /".
+    pub detail: str = ""
+    /// Nothing listens on the port, on `127.0.0.1` or `::1`.
+    pub refused: bool = false
+}
+
+@derive(Eq)
+pub enum WorldStep {
+    Poll { handle: u64, wait_ms: u64 }
+    Probe { host: str, port: u16, port_allocated: bool, path: str, pid: u32, timeout_ms: u64 }
+    Stop { handle: u64, grace_ms: u64 }
+}
+
+@derive(Eq)
+pub enum WorldOut {
+    Polled(WorldPoll)
+    Probed(ProbeResult)
+    /// `orphans` is the number of processes still alive in the process group after teardown (must be 0).
+    Stopped { orphans: u32 }
+}
+
+/// System boundary for `clawban-workshop`'s world lifecycle.
+pub shareable service Worlds {
+    /// Allocates an ephemeral port owned by Clawban, free on `127.0.0.1` and `::1` (never port 47821).
+    fn allocate_port() -> u16 fails { Failed };
+    /// Spawns a world boot/dev-server step in its own process group with `FD_CLOEXEC` and close-above-2.
+    fn spawn(spec: WorldSpawn) -> WorldProc fails { Failed };
+    /// Polls streaming stdout/stderr, probes process-identity + loopback HTTP readiness, or stops the process group.
+    fn step(op: WorldStep) -> WorldOut fails { Failed };
+}
+
+/// Strictly loopback addresses only (`127.0.0.1` or `::1`). Rejects `0.0.0.0`, external IPs, and remote hostnames.
+pub fn is_loopback_host(host: str) -> bool { host == "127.0.0.1" || host == "::1" }
+
+/// Strictly a non-privileged port allocated by Clawban and never the installed app's MCP port.
+pub fn is_allocated_loopback_port(port: u16, allocated: bool) -> bool {
+    allocated && port >= 1024 && port != RESERVED_MCP_PORT
+}
+
+/// Validates that `cwd` lies inside `root` (or equals a Clawban worktree/clone root) with no traversal or NULs.
+pub fn is_clawban_worktree(cwd: str, root: str) -> bool {
+    if !root.starts_with("/") || !cwd.starts_with("/") || root == "/" || cwd == "/" { return false }
+    if root.contains("\0") || cwd.contains("\0") || root.contains("..") || cwd.contains("..") { return false }
+    let scoped = root.contains(".clove") || root.contains(".worktrees") || root.contains("/worlds") || root.contains("/clawban-workshop")
+    if !scoped { return false }
+    cwd == root || is_below(cwd, root)
+}
+
+/// Dev-build (`DryRun`) policy gate for `Worlds.spawn`.
+pub fn dry_run_world_spawn(spec: WorldSpawn) fails { Failed } {
+    if !spec.approved {
+        fail Failed { fault: .Refused, why: "Boot commands for ${spec.repo} have not been approved." }
+    }
+    if !spec.clawban_worktree || !is_clawban_worktree(spec.cwd, spec.worktree_root) {
+        fail Failed { fault: .DryRun, why: "In a dry run, Workshop only runs inside a Clawban-allocated worktree or clone." }
+    }
+    if !is_loopback_host(spec.host) {
+        fail Failed { fault: .DryRun, why: "In a dry run, Workshop only binds loopback (127.0.0.1)." }
+    }
+    if !is_allocated_loopback_port(spec.port, spec.port_allocated) {
+        fail Failed { fault: .DryRun, why: "In a dry run, Workshop only uses a loopback port allocated by Clawban." }
+    }
+}
+
+/// Dev-build (`DryRun`) policy gate for `Worlds.step`.
+pub fn dry_run_world_step(op: WorldStep) fails { Failed } {
+    if op is .Probe { host, port, port_allocated, .. } {
+        if !is_loopback_host(host) {
+            fail Failed { fault: .DryRun, why: "In a dry run, Workshop only probes loopback (127.0.0.1)." }
+        }
+        if !is_allocated_loopback_port(port, port_allocated) {
+            fail Failed { fault: .DryRun, why: "In a dry run, Workshop only probes a Clawban-allocated loopback port." }
+        }
+    }
+}
+
+/// Standalone dry-run wrapper for `clawban-workshop` in development builds.
+pub layer DryRunWorlds: Worlds needs { Worlds } {
+    fn allocate_port() -> u16 fails { Failed } { Worlds.allocate_port()? }
+    fn spawn(spec: WorldSpawn) -> WorldProc fails { Failed } { dry_run_world_spawn(spec)?; Worlds.spawn(spec)? }
+    fn step(op: WorldStep) -> WorldOut fails { Failed } { dry_run_world_step(op)?; Worlds.step(op)? }
+}

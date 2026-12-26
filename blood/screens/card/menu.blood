@@ -7,7 +7,7 @@ fn priority_word(n: u8) -> str { if n < 5 { PRIORITIES[n.to_u64()].clone() } els
 
 /// What an entry or a button does.
 @derive(Eq) pub enum Act {
-    Nothing, Do(data.Command), Wish(Wish), Reveal { path: str }, Chat, App, Page { url: str }
+    Nothing, Do(data.Command), Wish(Wish), Reveal { path: str }, Chat, App, TakeOver, Page { url: str }
     /// For an agent that is to start: where it works, in a folder the user has yet to pick, and with which model.
     Into(screens.pick.Place), Folder, Model { id: str }, Think { id: str }
 }
@@ -28,6 +28,7 @@ fn Screen.does(mut s: Screen, k: Known, act: Act) {
         .Reveal { path } => s.outs.push(.Reveal { path: path.clone() })
         .Chat => s.outs.push(.Chat(k.card.id))
         .App => s.outs.push(.App { card: k.card.id, is_rex: k.card.agent is .Some(agent) && agent.value.runs_in() is .Rex })
+        .TakeOver => if k.take_over_target() is .Some((repo, worktree, branch)) { s.outs.push(.TakeOver { card: k.card.id, repo, worktree, branch }) }
         .Into(place) => s.goes_to(k, place)
         .Folder => s.wants_folder(k)
         .Model { id } => s.picks_model(k, id)

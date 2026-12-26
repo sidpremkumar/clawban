@@ -6,12 +6,27 @@ namespace data
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum PrTarget { Browser, LinearApp, DonzoCode, Custom }
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum SessionTarget { Clawban, AgentApp }
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum MergeMethod { Squash, Merge, Rebase }
+/// What hears and what speaks. A closed list: a command is never a setting, for whoever writes the file would run it.
+@derive(std.Json, std.Show, Copy, Eq) @std.Json(rename_all: "snake_case") pub enum VoiceBackend { Apple, WhisperCpp, MlxAudio, Hex, Off }
+/// The key that is held to speak. `Option` is either of the two.
+@derive(std.Json, std.Show, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum VoiceHoldKey { Option, RightOption, Fn }
+/// What the key is called wherever the user is told to hold it.
+pub fn VoiceHoldKey.sign(key: VoiceHoldKey) -> str { match key { .Option => "⌥", .RightOption => "Right ⌥", .Fn => "fn" } }
 
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
 pub struct LocalRepo { pub default_branch: str, pub path: str, pub title: str, pub uses_clove: bool = false }
 pub fn LocalRepo.in_rex(r: LocalRepo) -> RexWorkspace { RexWorkspace { repo_path: r.path.clone(), repo_title: r.title.clone(), base_branch: r.default_branch.clone(), use_clove: r.uses_clove } }
 
 fn no_models() -> json.Kept<ByRole<T3Model>> { json.keep(ByRole<T3Model> {}) }
+
+/// The groups that the file leaves out while nothing in them was changed.
+pub fn Settings.voice_now(s: Settings) -> SettingsVoice { if s.voice is .Some(own) { own.value } else { SettingsVoice {} } }
+pub fn Settings.skills_now(s: Settings) -> SettingsSkills { if s.skills is .Some(own) { own.value.clone() } else { SettingsSkills {} } }
+
+/// Before each pack in `SettingsPage.ready`, where its name follows: `review` for the user's own, `/w/garden:review` for a repository's.
+pub const PACK: str = "pack:"
+/// The name that `skills.selectedPacks` has for a pack: with its repository's folder, so that no other one's stands in for it.
+pub fn pack_id(repo: Option<str>, name: str) -> str { if repo is .Some(at) { "$at:$name" } else { name.clone() } }
 
 /// As many stages as a plan may have, and so as many as can build side by side.
 pub const MOST_STAGES: u64 = 12

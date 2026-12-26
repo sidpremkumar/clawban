@@ -1,0 +1,21 @@
+/// Probe-verified Repo Learn (S6): Pass 1 read-only static discovery (0 subprocesses),
+/// Pass 2/3 Clawban live route & persona probing through the S4 front door, guarded `--if-head --if-source`
+/// merge of `Proven` facts onto `main` + ~4.5 KiB commit snapshots, file-drift staleness, and Clean recipe export.
+Package {
+    name: "learn", caps: [.Clock, .Fs, .Net, .Random], test_caps: [.Env, .Process]
+    ffi: Ffi { symbols: ["CC_SHA256"] }
+    deps: [
+        Dep { name: "base", source: .Path { path: "../base" }, caps: [] }
+        Dep { name: "data", source: .Path { path: "../data" }, caps: [] }
+        Dep { name: "graph", source: .Path { path: "../graph" }, caps: [.Fs, .Random], allow_ffi: true }
+        Dep { name: "json", source: .Path { path: "../json" }, caps: [] }
+        Dep { name: "keys", source: .Path { path: "../keys" }, caps: [.Fs, .Random] }
+        Dep { name: "mcpclient", source: .Path { path: "../mcpclient" }, caps: [.Fs, .Random], allow_ffi: true }
+        Dep { name: "outside", source: .Path { path: "../outside" }, caps: [], allow_ffi: true }
+        Dep { name: "redact", source: .Path { path: "../redact" }, caps: [.Fs, .Random], allow_ffi: true }
+    ]
+    test_deps: [
+        Dep { name: "files", source: .Path { path: "../files" }, caps: [.Fs, .Random] }
+        Dep { name: "worlds", source: .Path { path: "../worlds" }, caps: [.Clock, .Fs, .Net, .Random], allow_ffi: true }
+    ]
+}

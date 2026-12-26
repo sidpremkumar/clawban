@@ -1,0 +1,36 @@
+/// What the page of a card has for Workshop: where its branch is opened, and the Capsule of its stage.
+namespace screens.card
+
+/// Resolves `(repo, worktree, branch)` for opening this card's branch World in Workshop.
+fn Known.take_over_target(k: Known) -> Option<(str, str, str)> {
+    let repo: str = if k.card.rex is .Some(w) && !w.value.repo_path.is_empty() { w.value.repo_path.clone() }
+        else if k.card.t3 is .Some(w) && !w.value.workspace_root.is_empty() { w.value.workspace_root.clone() }
+        else if k.board.rex is .Some(w) && !w.value.repo_path.is_empty() { w.value.repo_path.clone() }
+        else if k.board.t3 is .Some(w) && !w.value.workspace_root.is_empty() { w.value.workspace_root.clone() }
+        else if k.card.agent is .Some(a) && a.value.worktree_path is .Some(p) && !p.is_empty() { p.clone() }
+        else { return .None }
+    let worktree: str = if k.card.agent is .Some(a) && a.value.worktree_path is .Some(p) && !p.is_empty() { p.clone() } else { repo.clone() }
+    let branch: str = if k.card.agent is .Some(a) && a.value.branch is .Some(b) && !b.trim().is_empty() { b.trim().clone() }
+        else if k.row.branch is .Some(b) && !b.trim().is_empty() { b.trim().clone() }
+        else {
+            let pr_br = ""
+            for p in k.row.pulls { if p.branch is .Some(b) && !b.trim().is_empty() { pr_br = b.trim().clone(); break } }
+            pr_br
+        }
+    if branch.is_empty() { return .None }
+    .Some((repo, worktree, branch))
+}
+
+fn draw_capsule(mut v: ui.View<In>, k: Known, t: kit.Theme) {
+    if k.capsule is .Some(cap) {
+        kit.rule(mut v, "after-capsule", t)
+        fact(mut v, "capsule", "Capsule", t) { mut v =>
+            let (clbl, ctone): (str, kit.Tone) = match cap.verdict {
+                .Some(ver) => if !cap.stale_diff.is_empty() { ("Stale · ${cap.stale_diff}", .Amber) } else if ver.flaky || ver.verdict == .Inconclusive { ("Flaky", .Amber) } else if ver.verdict == .Passed { ("${ver.base_red}x red -> ${ver.head_green}x green", .Green) } else { (ver.verdict.label(), .Red) }
+                .None => ("Awaiting 3x red -> 3x green", .Purple)
+            }
+            kit.badge(mut v, "cap_state", clbl, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(ctone)) }, t)
+            if !cap.check_digest.is_empty() { kit.badge(mut v, "cap_dig", "sha256:${base.first_chars(cap.check_digest, 8)}", kit.BadgeLook { as_: .Mono }, t) }
+        }
+    }
+}

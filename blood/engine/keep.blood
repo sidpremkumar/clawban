@@ -1,26 +1,38 @@
-/// Where the boards are saved. The engine has no other way to write `workspace.json`: `store` alone does, with its backup, its
+/// Where all of the engine's own state is saved. It has no other way to write `clawban.bdb`: `store` alone does, with its backup, its
 /// sign that there were boards, and its look whether the folder is still ours.
 namespace engine
 
 const SETTINGS: str = "settings"
 
 pub shareable service Keeper {
-    /// Replaces the boards in the data folder `home`, or leaves the file as it is. Gives [[store.Held.theirs]].
+    /// Replaces the boards in the data folder `home`, or leaves them as they are. Gives [[store.Held.theirs]].
     fn save(home: str, boards: json.Kept<data.Workspace>) -> Option<str> fails { data.Refused };
-    /// The same for `settings.json`. `at` names a copy of a file that can't be read.
+    /// The same for the settings. `at` names a copy of some that can't be read.
     fn save_settings(home: str, settings: json.Kept<data.Settings>, at: base.Moment) fails { data.Refused };
-    /// The data folder, or the one of the canvases, icons, logs, handoffs or pictures in it, made when it isn't there. Everything with it fails once the data
+    /// The data folder, or the one of the icons, logs, handoffs or pictures in it, made when it isn't there. Everything with it fails once the data
     /// folder was moved or replaced.
     fn folder(home: str, which: Which) -> files.Folder fails { data.Refused };
-    /// A file in one of them that an older Clawban may have written too, so its content is noted. Gives whether what it replaced was noted as well.
-    fn put(home: str, which: Which, name: str, bytes: [u8]) -> bool fails { data.Refused };
+    /// A file in one of them.
+    fn put(home: str, which: Which, name: str, bytes: [u8]) fails { data.Refused };
+    /// [[store.Held.doc]] and [[store.Held.keep]].
+    fn doc(home: str, key: str) -> Option<Vec<u8>> fails { data.Refused };
+    fn keep(home: str, changes: Vec<store.Change>) fails { data.Refused };
+    /// [[store.Held.journal]], [[store.Held.add_rows]] and [[store.Held.set_rows]].
+    fn journal(home: str, boards: Vec<base.Id<base.of.Board>>, last: Option<u64>) -> Diaries;
+    fn add_rows(home: str, rows: Vec<data.JournalEntry>) fails { data.Refused };
+    fn set_rows(home: str, journal: store.Journal, board: base.Id<base.of.Board>) fails { data.Refused };
+    /// All that the boards say, as they were saved last.
+    fn words(home: str) -> str fails { data.Refused };
     /// [[files.Folder.load_here]], [[files.Folder.append]] and [[files.Folder.is_away]]: a file in one of them that only iCloud has fails with `Away`, and nobody waits for it.
     fn read(folder: files.Folder, name: str, most: u64) -> Option<Vec<u8>> fails { files.Failed };
     fn append(folder: files.Folder, name: str, entry: str, most: u64) fails { files.Failed };
     fn is_away(folder: files.Folder, name: str) -> bool fails { files.Failed };
 }
 
-@derive(Copy, Eq) pub enum Which { Data, Canvases, Icons, Logs, Digests, Renders, Asks, Attachments }
+@derive(Copy, Eq) pub enum Which { Data, Icons, Logs, Digests, Renders, Asks, Attachments }
+
+/// What the journal of each board has, the boards whose rows have to be written anew, and those whose rows can't be read.
+pub struct Diaries { pub journal: store.Journal = store.Journal.new(), pub torn: Vec<base.Id<base.of.Board>> = [], pub unread: Vec<base.Id<base.of.Board>> = [] }
 
 /// The real one. `held` is the folder at `place`, which this engine holds as long as it lives.
 pub layer InStore(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>): Keeper needs { std.sys.Fs, std.sys.Random, files.Notes } {
@@ -32,35 +44,61 @@ pub layer InStore(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>):
     fn save_settings(home: str, settings: json.Kept<data.Settings>, at: base.Moment) fails { data.Refused } {
         if home != place.path() { fail data.Refused { why: "Nothing was changed. These settings are from another folder." } }
         Shared.with_mutex(held) { mut h =>
-            // Read once more, so that nothing is put in the place of a newer build's file, or of one nobody has a copy of.
+            // Read once more, so that nothing is put in the place of a newer build's, or of some nobody has a copy of.
             let there: store.Prefs<data.Settings> = h.prefs<data.Settings>(SETTINGS, at) catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
             there.file = settings.clone()
             h.save_prefs(there) catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
         }
     }
     fn folder(home: str, which: Which) -> files.Folder fails { data.Refused } { folder_in(place, held, home, which)? }
-    fn put(home: str, which: Which, name: str, bytes: [u8]) -> bool fails { data.Refused } {
+    fn put(home: str, which: Which, name: str, bytes: [u8]) fails { data.Refused } {
         let folder: files.Folder = folder_in(place, held, home, which)?
         // One that can't be read, or that only iCloud has, isn't replaced.
-        let old: Option<Vec<u8>> = folder.load_here(name, MOST_BYTES) catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
-        let was_noted: bool = if old is .Some(there) { folder.has_note(name, files.Notes.hash(there)) } else { false }
-        folder.save_noted(name, bytes) catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
-        was_noted
+        let _ = folder.load_here(name, MOST_BYTES) catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
+        folder.save(name, bytes) catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
+    }
+    fn doc(home: str, key: str) -> Option<Vec<u8>> fails { data.Refused } {
+        if home != place.path() { fail data.Refused { why: "Nothing was changed. These boards are from another folder." } }
+        from_store(Shared.with_mutex(held) { mut h => try { h.doc(key)? } })?
+    }
+    fn keep(home: str, changes: Vec<store.Change>) fails { data.Refused } {
+        if home != place.path() { fail data.Refused { why: "Nothing was changed. These boards are from another folder." } }
+        from_store(Shared.with_mutex(held) { mut h => try { h.keep(changes)? } })?
+    }
+    fn journal(home: str, boards: Vec<base.Id<base.of.Board>>, last: Option<u64>) -> Diaries {
+        if home != place.path() { return Diaries { unread: boards.clone() } }
+        let (journal, torn, unread) = Shared.with_mutex(held) { mut h => h.journal(boards, last) }
+        Diaries { journal, torn, unread }
+    }
+    fn add_rows(home: str, rows: Vec<data.JournalEntry>) fails { data.Refused } {
+        if home != place.path() { fail data.Refused { why: "Nothing was changed. This journal is from another folder." } }
+        from_store(Shared.with_mutex(held) { mut h => try { h.add_rows(rows)? } })?
+    }
+    fn set_rows(home: str, journal: store.Journal, board: base.Id<base.of.Board>) fails { data.Refused } {
+        if home != place.path() { fail data.Refused { why: "Nothing was changed. This journal is from another folder." } }
+        from_store(Shared.with_mutex(held) { mut h => try { h.set_rows(journal, board)? } })?
+    }
+    fn words(home: str) -> str fails { data.Refused } {
+        if home != place.path() { fail data.Refused { why: "These boards are from another folder." } }
+        from_store(Shared.with_mutex(held) { mut h => try { h.words()? } })?
     }
     fn read(folder: files.Folder, name: str, most: u64) -> Option<Vec<u8>> fails { files.Failed } { folder.load_here(name, most)? }
     fn append(folder: files.Folder, name: str, entry: str, most: u64) fails { files.Failed } { folder.append(name, entry, most)? }
     fn is_away(folder: files.Folder, name: str) -> bool fails { files.Failed } { folder.is_away(name)? }
 }
 
+priv fn from_store<T>(move came: Result<T, store.NotSaved>) -> T fails { data.Refused } { match move came { .Ok(it) => it, .Err(e) => fail data.Refused { why: "Nothing was changed. ${e.text()}" } } }
+
 priv fn folder_in(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>, home: str, which: Which) -> files.Folder needs { std.sys.Fs } fails { data.Refused } {
     if home != place.path() { fail data.Refused { why: "Nothing was changed. These boards are from another folder." } }
     let found: Result<files.Folder, files.Failed> = Shared.with_mutex(held) { mut h =>
-        try { match which { .Data => h.folder.clone(), .Canvases => h.inner(.Canvases)?, .Icons => h.inner(.Icons)?, .Logs => h.inner(.Logs)?, .Digests => h.inner(.Digests)?, .Renders => h.inner(.Renders)?, .Asks => h.inner(.Asks)?, .Attachments => h.inner(.Attachments)? } }
+        try { match which { .Data => h.folder.clone(), .Icons => h.inner(.Icons)?, .Logs => h.inner(.Logs)?, .Digests => h.inner(.Digests)?, .Renders => h.inner(.Renders)?, .Asks => h.inner(.Asks)?, .Attachments => h.inner(.Attachments)? } }
     }
     match move found { .Ok(folder) => folder, .Err(e) => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
 }
 
-/// Reads the boards and the settings once, at the start of the engine. Where there are none and never were, they are saved at once, with
+/// Reads the boards and the settings once, at the start of the engine. Boards in the files of a Clawban before this one are saved at once, which
+/// takes those files over. Where there are none and never were, they are saved at once too, with
 /// `first` unless an older Clawban left something there (`Held.is_bare`): a folder with settings and no boards would be taken for one that
 /// lost them. A quiet one makes no first board, saves nothing, clears nothing away and makes no copy: the next ordinary start does. After any
 /// refusal nothing was written, and nothing can be.
@@ -74,16 +112,16 @@ pub fn Owner.start(name: str, place: store.Place, held: Shared<std.sync.Mutex<st
         h.keep_older(seen.at, { name => name == RUSTS || (name.contains("/") && !now.contains_str(name.lower())) }) catch { e => fail data.Refused { why: e.text() } }
     } }
     if older.is_first { hold_back(mut boards, seen.at) }
-    let theirs: Option<str> = if !is_quiet && (found is .New || older.is_first) { Keeper.save(place.path(), boards)? } else { .None }
+    let needs_save: bool = Shared.with_mutex(held) { mut h => h.needs_save() }
+    let theirs: Option<str> = if !is_quiet && needs_save { Keeper.save(place.path(), boards)? } else { .None }
     let since: Option<base.Moment> = boards.value.before.clone().map({ move b => b.value.since })
     if !is_quiet { Shared.with_mutex(held) { mut h => h.clear_leftovers(since) } }
     // Only now: nothing is written beside boards that can't be read, not even a copy of the settings.
     let settings: store.Prefs<data.Settings> = Shared.with_mutex(held) { mut h => h.prefs<data.Settings>(SETTINGS, seen.at, !is_quiet) catch { e => fail data.Refused { why: e.text() } } }
     let o: Owner = Owner.new(name, place.path(), boards, settings.file.value.clone(), seen, is_quiet)?
     o.settings = settings.file
-    let is_unmarked: bool = Shared.with_mutex(held) { mut h => h.is_without_notes() }
-    if is_unmarked { o.without_notes = .Some(o.seen.at) }
     o.names_theirs(.Ok(theirs), o.seen.at)
     o.older = older.copy.clone()
+    o.reads_journal()
     o
 }

@@ -18,7 +18,7 @@ first: others are building on them. Adding an `Option` field or a variant is a s
 - [The iPhone](#the-iphone)
 - [The tools](#the-tools)
 - [The settings](#the-settings)
-- [Where each area of the Rust app goes](#where-each-area-of-the-rust-app-goes)
+- [Where each area of the older app goes](#where-each-area-of-the-older-app-goes)
 - [What isn't built twice](#what-isnt-built-twice)
 - [Decided, and still open](#decided-and-still-open)
 
@@ -26,7 +26,7 @@ first: others are building on them. Adding an `Option` field or a variant is a s
 
 | Program | Has | Talks to the engine |
 | --- | --- | --- |
-| The Mac app, `mac` | The windows, `ui-state.json`, and what only AppKit can do | over `engine.sock` |
+| The Mac app, `mac` | The windows, how they were left (`clawban-ui.bdb`), and what only AppKit can do | over `engine.sock` |
 | The engine, `engine` | The boards, the settings, all rules, all watchers, all connections to T3, Rex, Linear, GitHub and Grafana | is it |
 | The MCP server, `mcp` | The token check and the 55 tools | over `engine.sock` |
 
@@ -98,6 +98,7 @@ no limit any more.
 | `linear` | `outside.Linear`, the sign-in, and the plan of a sync; `linear` and `milestones` in `monitor`, with their tests, count here | `json`, `data`, `outside` | 6 | 1,900 | 2,060 |
 | `github` | `outside.GitHub` over `gh`, and `outside.Grafana` | `json`, `data`, `outside` | 6 | 1,520 | 867 |
 | `work` | `outside.Repos`: git, Clove; `outside.Programs` for real | `json`, `data`, `outside`, `files` | 6 | 1,560 | 1,173 |
+| `usage` | What is left of the AI providers' quotas, from T3 Code or else a command of an allowlist | `json`, `data`, `outside` | Flow Overhaul | 191 | 145 |
 | `themes` | T3 Code's theme, read from its files and handed over as plain strings; `kit` works out the colours | `json`, `data`, `outside`, `files` | 6 | 508 | 240 |
 | `mcp` | The local server: tokens, callers, limits, one text for each answer with marks round what came from outside | `json`, `data`, `tables`, `files` | 7 | 1,800 | 1,100 |
 | `mcp.tools` | The 55 tools: arguments to a command or a page, and the answer's words | `json`, `data`, `tables` | 7 | 5,000 | 3,200 |
@@ -116,8 +117,12 @@ no limit any more.
 | `screens.pick` | The menu of models, and a field with a list under it, for the other screens | `base`, `data`, `kit`, `ui` | 8 | with those | – |
 | `screens.search` | Search, quick task, import | the same | 8 | 1,200 | 343 |
 | `screens.talk` | A thread's page as the chat's entries, for the Mac and the phone | `chat`, `data` | 8 | in `screens.captain` | |
-| `screens.tour` | Getting Started, Diagnostics | `data`, `kit`, `board`, `screens.settings` | 8 | 500 | 167 |
+| `screens.tour` | Getting Started, Diagnostics | `data`, `kit`, `screens.settings` | 8 | 500 | 167 |
 | `screens.yard` | The Shipping Yard's list | `data`, `kit` | 8 | 620 | 200 |
+| `screens.home` | Home, where the app opens: what needs the user, what was decided and what happened without them | `base`, `data`, `json`, `kit`, `screens.sent` | F | – | – |
+| `screens.work` | Work: tasks and missions in four states or in a project's columns, and the page of one of them with its talk, result, plan and changes | `base`, `data`, `json`, `kit`, `screens.board`, `screens.pulls`, `screens.sent` | F | – | – |
+| `screens.command` | The Clawban bar: goes to a place, answers with its source, or shows what would be done until the user confirms it | `base`, `data`, `kit`, `screens.sent` | F | – | – |
+| `screens.memory` | The screen of a later card of Flow Overhaul, a stub until then | `kit` | F | – | – |
 | `ios` | The iPhone app, with a UIKit view of its own | `chat`, `data`, `files`, `kit`, `screens.bridge`, `screens.inbox`, `screens.missions`, `screens.page`, `screens.talk` | 9 | 3,000 | 1,000 |
 | `update` | Beta and release updates, in the app's process | `outside` | 10 | 2,000 | 1,000 |
 
@@ -190,7 +195,7 @@ no limit any more.
   agent got through, and the rules do the rest: one entry for a card, none when the coordinator hears of the agent anyway. It goes when
   the run ends, after twelve hours, and when the card is gone or has another agent or board.
 - **What got stuck** is `BoardPage.stuck`: messages that were given up, and inbox items the captain hasn't finished reviewing. A letter
-  that is given up or sent again changes that page.
+  that is given up, sent again or cleared changes that page.
 - **The engine finds two things itself, by comparing the boards before and after a command**; no rule reports them:
   - A line for `moves.log`, for each card whose `last_move` is another one now. Not for one whose column changed without it: a
     move to another board isn't logged. Linking an issue may take the card to the column of its state: that gets a line.
@@ -255,6 +260,8 @@ no limit any more.
   up nothing else. In a dry run one line in `Read.Health` says that nothing is done outside.
 - **`Read.Sessions(words)` is what a new session's words are about**: cards with an agent, with why (`LikeWhy`), and in `ticket` an issue
   they name that no card has, as `Page.Own(.Sessions)`. `Page.Search` has cards without an agent in `plain`. No tool reads either `Sessions` or `plain`.
+- `Read.Usage` is what is left of the AI providers' quotas, as the engine heard last, and nobody outside is asked for it. It comes as `Page.Own(.Usage)`, and `Topic.Usage`
+  says when it changed. A `data.ProviderQuota` can only be made by `UsageReading.quota`, which takes keys and long words out of the two labels that come from outside.
 - `Read.Pushes { board }` are the cards of which something is on its way to Linear, and `Topic.Pushes(board)` says that they changed. A
   pass of the sync is over once there is none. A card is there from the save that asks for the push until its `IssuePushed` was
   answered, whatever that says, and also when it was refused or couldn't be saved. Only what runs in the engine's process may
@@ -301,28 +308,63 @@ no limit any more.
   - `crew` says what came of a start as `Noticed.Crew`, and `Noticed.StartFailed` or `MateFailed`. What that means is a rule's to say.
   - The engine says of a card's agent that runs now `Noticed.Started`. Refused, the agent isn't its card's: the engine stops it and ends its token.
   - Messages wait and are repeated in the engine's outbox only, and whatever either wants done outside, the engine does.
-- The save comes before the user's notification, as in Rust: a crash between the two loses the notification, and never shows it twice.
+- The save comes before the user's notification, as in the older app: a crash between the two loses the notification, and never shows it twice.
 - `t3`, `rex`, `skills`, `linear`, `github`, `work` and `themes` don't know each other or the engine. `engine` and `monitor` see only
   `data` and `outside`, and only `engine.main` puts the live ones in. That file is written last. `engine` also asks
   `skills`, which has no service of its own.
 - Nothing in step 7 or 8 may use `rules`, `missions` or `engine`. A screen that needs a rule needs a field in its page.
 - The board screen and the sidebar come from step 3 and read the same pages. `mac` puts all screens together, and holds
-  `ui-state.json` with `store`.
+  `clawban-ui.bdb` with `store`.
 
 ## The files and who may change them
 
-| File | Record | Who writes | Who reads |
+Everything Clawban itself has to remember is in one BloodDB file, `clawban.bdb`. `clawban-engine` has it open under BloodDB's exclusive
+`flock` for as long as it runs, and nobody else writes or reads it. `store.AppDb` is the one place that opens it. `clawban-workshop` has a file
+of its own, `world-graph.bdb`, through `graph`: neither program ever opens the other's.
+
+| Key in `clawban.bdb` | What | Before, in |
+| --- | --- | --- |
+| `workspace`, `order` | what belongs to no single board, and the order of the lists | `workspace.json` |
+| `boards/`, `cards/`, `missions/`, `linear/`, `outbox/` | one row for each, so that a save writes only what changed (`store/split.blood`) | `workspace.json` |
+| `settings` | `data.Settings` | `settings.json` |
+| `seen` | how far Catch Up was read | `journal/seen.json` |
+| `journal/<board>/<number>` | a row of Catch Up, `data.JournalEntry` | `journal/<board>.jsonl` and `.jsonl.1` |
+| `canvases/<file>` | a canvas's page; the name in small letters, as macOS ignores case | `canvases/<id>.html` |
+| `restarts/threads` | `data.SessionRestarts`, for `outside.Restarts` | `session-restarts.json` |
+| `rust-outbox` | what the older app hadn't sent, until the engine has taken it | `outbox.json` |
+| `about` | the schema, and the hashes of the files that were taken over | |
+
+- **How the windows were left is in `clawban-ui.bdb`**, under `ui-state` (before: `ui-state.json`). The app writes it before there is an
+  engine and after the engine has gone, and `clawban.bdb` is the engine's alone. One writer for each file, so two files.
+- **A save is one BloodDB commit**: all of it or nothing, and on the drive before it is confirmed. A commit that was cut off
+  (`ERR_TORN_TAIL`) is taken off at the next start, and what was confirmed before it is there. Any other damage is refused with its reason,
+  and the file isn't written.
+- **`clawban.backup.bdb`** is a whole copy without Catch Up, made at most once a day before the first save of a run. To go back to it, quit
+  Clawban and give it the name `clawban.bdb`. Clawban then holds back what waited to go out, as at a first start.
+- Words that Catch Up forgets are gone from the file too: BloodDB only appends, so the file is written anew without them.
+
+These stay files, each for a reason:
+
+| File | Why | Who writes | Who reads |
 | --- | --- | --- | --- |
-| `workspace.json` | `data.Workspace` | the engine | the engine |
-| `settings.json` | `data.Settings` | the engine | the engine |
-| `ui-state.json` | in `mac` | the Mac app | the Mac app |
-| `secrets.json`, 0600 | by name, through `outside.Secrets` | the engine | the engine |
+| `clawban-ui.bdb` | see above | the Mac app | the Mac app |
+| `mcp.json`, 0600 | port and token, while the server runs: the bridge finds the server with it | the MCP server | the bridge |
+| `workshop.json`, 0600 | the process of `clawban-workshop` while it runs, for whoever looks from outside | the workshop | `scripts/workshop/check.sh` |
+| `tokens/<agent>.token`, 0600 | the bridge in an agent's pane reads that agent's own | the engine | the bridge |
+| `tokens/registry.json`, 0600 | whose those tokens are. It has hashes alone, has to fit the files beside it, and never goes into a copy | the engine | the engine |
+| `secrets.json`, `t3-token`, 0600 | keys and sign-ins never lie in `clawban.bdb`. By name, through `outside.Secrets` | the engine | the engine |
+| `rex-state/<agent>.<block>.json` | the Rex hook, a program of its own, writes them | `rex.hook` | `rex` |
+| `rex-prompts/` | an agent's command line gets the path | the engine | the agent |
 | `older-clawban-<date>/` | the older files, with `copy.json` | the engine, once | the user |
-| `canvases/<id>.html` | the page | the engine | the engine |
+| `*.unreadable-*.json` | a value that couldn't be read, kept for the user | whoever read it | the user |
+| `clawban.aside-<time>.bdb`, `clawban.changed-<time>.bdb` | a `clawban.bdb` that another one took the place of | the engine | the user |
+| `engine-starts.json` | the app counts dying engines, so it can't be the engine's | the Mac app | the Mac app |
+| `icons/<name>` | a picture as it is | the engine | the app |
 | `renders/<name>.png` | a canvas's picture nobody named a file for | the app, where `engine.draw` says | who asked for it |
 | `attachments/<name>/image.png` | a picture pasted into a message | the app | the agent that gets its path |
-| `session-restarts.json` | `data.SessionRestarts` | the engine, for `outside.Restarts` | the engine |
-| `mcp.json`, 0600 | port and token, while the server runs | the MCP server | the bridge |
+| `digests/`, `recovery/` | text for agents and the user | the engine | who gets the path |
+| `logs/`, `*.log` | only grow | each program its own | the user |
+| `store.lock` and other locks | empty | | |
 
 - **A key nobody knows stays where it was, at every level.** Each object in a file is a `json.Kept<T>`: the record in
   `.value`, the unknown keys in `.extras`. Change `.value` in place. Never build a new `Kept` from an old one's value, or its
@@ -330,37 +372,37 @@ no limit any more.
 - `Kept` finds the unknown keys by writing the record again, so no list of known keys can fall behind. A `null` counts as
   absent. A key that stands twice in one object is refused.
 - A field nobody set isn't written. `Option<bool>` is for a flag whose absence means something, and its comment says what.
-- An unknown word in an enum (`"phase": "paused"`) makes the file unreadable, as in the Rust app: guessing would lose it.
+- An unknown word in an enum (`"phase": "paused"`) makes the file unreadable, as in the older app: guessing would lose it.
   The kind of a Linear state isn't kept, so nothing depends on it.
 - `std.json` turns half a surrogate pair into U+FFFD unless told otherwise. `store` parses with
   `std.json.ParseOptions { surrogates: .Reject }`, so it refuses such a file, and has no scanner of its own.
-- Keys are written in the order of their names, indented by two, as the Rust app does, so either app can read the other's
-  file. The Rust app keeps `asked`, `changes`, `outbox` and `taken` as unknown keys of the file.
-- **Messages to captains, minions and mission mates** are `outbox` in `workspace.json`, saved with the change they come from.
-  After a spell with the Rust app they are old: one that waited for more than a day, or whose board, mission or thread is gone,
-  is given up and shown, and only the user sends it again (`CrewCommand.SendAgain`). A message's age
+- Put together, the rows of the boards are the JSON object that `workspace.json` was, and it is read with the same doubts. Keys are in the order of their names.
+- **Messages to captains, minions and mission mates** are `outbox` in the boards, saved with the change they come from.
+  After a spell with the older app they are old: one that waited for more than a day, or whose board, mission or thread is gone,
+  is given up and shown, and only the user sends it again (`CrewCommand.SendAgain`) or clears it (`DropGivenUp`, by the ids
+  that were on screen). A cleared note that a mission or a rule still owes is asked for again, with the words of then. A message's age
   is its own `since`, never the file's.
-- **The Rust app's unsent messages**, in its `outbox.json`, are taken over once, when the engine starts: for each captain, minion and
-  mission mate they are shown as from before the change, and go out only if the user sends them again. Our copy is saved first, and then the file goes. Until it is gone,
-  `taken` in `workspace.json` has the ids, so that none is shown again that the user sent or dropped meanwhile. Left there, the Rust app would
-  send them by itself after a change back, a second time if they went out here. So the Rust app
-  doesn't know of them any more, and they wait in `workspace.json`. A file that can't be read stays, and Clawban says so.
-  All of them go out as ones that may be there already: the Rust app saves only after a send.
-  One for a thread that no board has any more is left out, with a line in `moves.log`; the file goes only once that line is there.
-- **No answer to a secret request is in `workspace.json`.** It is handed to the agent's app and forgotten; if it doesn't arrive, the
+- **The older app's unsent messages**, in its `outbox.json`, are taken over once. The import puts the file under `rust-outbox` as it is, and the engine takes it from there when it starts: for each captain, minion and
+  mission mate they are shown as from before the change, and go out only if the user sends them again. Our copy is saved first, and then `rust-outbox` goes. Until it is gone,
+  `taken` in the boards has the ids, so that none is shown again that the user sent or dropped meanwhile. Left there, the older app would
+  send them by itself after a change back, a second time if they went out here. So the older app
+  doesn't know of them any more, and they wait with the boards. A list that can't be read stays, and Clawban says so.
+  All of them go out as ones that may be there already: the older app saves only after a send.
+  One for a thread that no board has any more is left out, with a line in `moves.log`; the list goes only once that line is there.
+- **No answer to a secret request is saved.** It is handed to the agent's app and forgotten; if it doesn't arrive, the
   request is still open and asks again. The hash in `changes` leaves out the text of an answer and the value of a key.
 - Ids and time come from `base`. An id Clawban makes is a `base.Id`; one from elsewhere is a `base.TextId`.
 
 - **JSON is derived; only three things are written by hand.** Blood's derive reads and writes every record here, so no record has
   code for its fields. By hand, once in `json` and `base`: keeping unknown keys (`Kept`; the derive drops them), whole numbers
-  as `3.0` (`Order`), and ids. The order of the keys is that of the fields, which stand in the order Rust writes. A wrong
+  as `3.0` (`Order`), and ids. The order of the keys is that of the fields, which stand in the order the older app writes. A wrong
   type deep inside makes the whole file unreadable, with its place, and nothing is written over it.
 - **Nothing in a file stays raw.** Missions and review boards are typed down to their last part, and the round-trip test has
   unknown keys down to the deepest of them.
 
 ### What Rex's agents say
 
-`rex-state/` holds a file for each pane, written by `rex.hook` and read by `rex`. The Rust app's hook and app use the same, so
+`rex-state/` holds a file for each pane, written by `rex.hook` and read by `rex`. The older app's hook and app use the same, so
 either program works with the other app.
 
 - An agent's command line starts `clawban-rex-hook --provider claude|codex|agy --state-dir <folder>`, with the event as JSON on its
@@ -385,21 +427,21 @@ taken for a new user. `store` looks at the folder first and answers with one cas
 | Case | When | Then |
 | --- | --- | --- |
 | `New` | no file, and no sign that there were boards | the first board |
-| `Boards` | `workspace.json` reads well | they are shown |
-| `Missing` | no folder or no `workspace.json`, but a sign | nothing is written, and Clawban says so |
+| `Boards` | `clawban.bdb`, or the `workspace.json` of before it, reads well | they are shown |
+| `Missing` | no folder, or neither `clawban.bdb` nor `workspace.json`, but a sign | nothing is written, and Clawban says so |
 | `OldSwift` | only `store.json` | see below |
 | `Unreadable` | anything else, also a file that may not be read | nothing is written, and Clawban says so |
 
 The sign lies next to the folder and not in it, since the folder can go: an empty file `<folder's name>.had-boards`, made after
-the first save, and again whenever boards are read and it isn't there. The settings, a backup or a canvas in the folder count as a sign too. So a folder of the Rust app's
+the first save, and again whenever boards are read and it isn't there. The settings, a backup or a canvas in the folder count as a sign too. So a folder of the older app's
 where somebody began empty and changed only a setting is `Missing`: rare, and nothing is lost. `Opened.refusal(folder)` has the
 words. Whoever wants to begin anew moves the sign away as well.
-After `New`, a `workspace.json` that turns up before the first save makes that save refuse: nobody has read it.
+After `New`, a `clawban.bdb` or `workspace.json` that turns up before the first save makes that save refuse: nobody has read it.
 `store`'s card tests each case on a real disk.
 
 ### A folder with only the old Swift data
 
-Blood doesn't take over the Swift app's data; the Rust app does. When a folder has `store.json` and no `workspace.json`:
+Blood doesn't take over the Swift app's data; the older app does. When a folder has `store.json` and no `workspace.json`:
 
 1. **Nothing in the folder is changed or made**, neither a file nor a lock that stays.
 2. **Clawban doesn't start with an empty board.** That would look as if all boards were lost.
@@ -431,14 +473,36 @@ folder puts it there and saves it with `Folder.save_noted`, or `scripts/engine/t
   Settings says so, and what would change it is refused with the reason and not saved over it. It is looked at again at each use.
 - **Who wrote last?** Each file on the list has a note of its content's hash as an extended attribute, put on the temporary file before
   the rename. A file whose note is missing or doesn't fit was written by somebody else. Then there is a further copy beside the first, and
-  the start counts as a first one again if it was `workspace.json`. No copy is ever replaced, and only the user deletes one.
+  the start counts as a first one again if it was `workspace.json`. No copy is ever replaced, and only the user deletes one. All this is about the
+  files from before `clawban.bdb`: once that is there and none of them is, nobody else writes the boards.
   `workspace.backup.json` made from an older Clawban's boards has no note either, and one made from our own has a note that fits only a backup.
   So with either in the boards' place everything is held again: what waited in it may have gone out since.
-- A disk that takes no notes: after each save of the boards their hash lies in `workspace.saved`. While it fits, the start is no first one and
-  makes no further copy, also when only the settings, a canvas or an icon was changed elsewhere. When it doesn't fit, as after a save that
-  was cut off, everything is held again. Health says that the disk is one of these.
+- A disk that takes no notes: a Clawban before `clawban.bdb` left the hash of its last save in `workspace.saved`. While it fits, the start is no first one,
+  also when only the settings, a canvas or an icon was changed elsewhere. When it doesn't fit, as after a save that was cut off, everything is held again.
+- Catch Up (`journal/`) is in the copy too, or going back would lose it. So what the user has Clawban forget afterwards is still in the copy,
+  as with everything else in it, until the user deletes that.
 - Not in the copy, as Clawban leaves what is there alone: logs, which only grow, `renders`, `attachments`, `digests`, locks, and what
   nobody knows. Nor keys and sign-ins (`secrets.json`, `tokens`, `mcp.json`): Settings says so beside the copy's place.
+
+**Then the files are taken over, all in one step** (`store/import.blood`). It needs nobody to ask for it, and is done once:
+
+1. The engine reads `workspace.json` with every doubt refused, as above. If it can't, nothing is changed and Clawban says why.
+2. The first save builds the new file as `.clawban.bdb.<random>.clawban-tmp`, with the boards and all that the files in the table above
+   have, and with the hash of each of those files under `about`.
+3. Each value is read back from it and compared, all of BloodDB's checksums are looked at, and the file is synced. Only then does it get its name, `clawban.bdb`. That
+   rename is the one moment of the change.
+4. Each former file goes, if its content still has the hash that was taken over. Another one is somebody's, and stays. `canvases` and
+   `journal` go once they are empty.
+
+- **When the process ends before the rename**, every former file is as it was, and the next start begins again. **After the rename**
+  `clawban.bdb` counts, and the next start goes on with step 4. `store/app_db_tests.blood` ends it at every single write, and
+  `scripts/store/check.sh` with `kill -9`.
+- What can't be taken over stays a file and is read there: a page that is no text and larger than 4 MB, or the second of two names that
+  differ only in capitals.
+- **A `workspace.json` that turns up beside `clawban.bdb` later** was put there by the user, unless it has a hash from `about`. It is taken
+  over in the same way, and what was in `clawban.bdb` stays as `clawban.aside-<time>.bdb`.
+- An engine that starts quiet writes nothing, so it reads the former files where they are.
+- `ui-state.json` is the app's: it goes into `clawban-ui.bdb` in the same way.
 
 **Then what is under way there waits.** In the same save, `Workspace.before` gets the time and what it holds (`data.Before`). A start that is
 cut off before that save is a first start again. Nothing from up to then goes out by itself, neither now nor at a later start:
@@ -453,11 +517,9 @@ cut off before that save is a first start again. Nothing from up to then goes ou
   twice. What has no time counts as old, and a pull request found late is as old as GitHub says.
 - `Read.Before` has the rows for Settings, and the window says in one line how many there are. Closing that line starts nothing.
 
-**Going back.** An older Clawban opens the folder as it is, without the copy. Its own code was seen to read and
-write what Blood left for as long as it was in this repo; nothing tries that any more. It keeps `before`, `asked`, `changes`, `outbox` and `taken` as keys it doesn't know. What is lost on the way back:
-
-- Messages that wait to go out stay in `workspace.json`, and the older app doesn't send them.
-- Whatever only this Clawban has a place for, such as why a message was given up, isn't shown there.
+**Going back.** A Clawban from before `clawban.bdb` doesn't open the folder: it finds the sign and no `workspace.json`, writes nothing and says that
+the boards are missing. To go back, quit Clawban and copy what is in `older-clawban-<date>`, but for `copy.json`, into the data folder. That is how the boards were at the
+change: whatever came later is only in `clawban.bdb`, which stays. The next start of this Clawban then takes those files over, as above.
 
 ## Asking the engine
 
@@ -546,7 +608,7 @@ ones without a certificate our own builds have. A path or a pid could be another
   too, and so is the user's word inside a record. What an agent hands in comes as a draft, such as `StageDraft`,
   `AcceptanceDraft`, `ReviewDraft`, `InboxDraft` or `CanvasDraft`, which has no room for it, for who sent it, or for what became
   of it. A tool that takes a `status` for a criterion refuses any but `failing`. On the Bridge, screens show the rows of which
-  `BridgeRow.waits(at)` is true. The groups of agents in the sidebar and the Shipping Yard are `CardRow.group(at)`, and `MarkRead`
+  `BridgeRow.waits(at)` is true. The groups of agents in the menu bar and the Shipping Yard are `CardRow.group(at)`, and `MarkRead`
   without a card reads by the same.
 - **A mission's `Answer` and `Continue` may be passed on** for the user, by the board's captain or that mission's own mate.
   `missions` alone checks that `Ask.by` is one of the two and refuses all other agents; the engine passes `Ask.by` on as it is.
@@ -629,7 +691,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | SHA-256: digests, sign-ins, tokens | `outside.Hashes`, 32 bytes | `outside.AppleHashes` with `outside.CommonCrypto`, both from the entry | none: the real one works in tests |
 | T3 Code, Rex | `outside.Agents` | `t3`, `rex` | `outside.FakeAgents` |
 | What happens in Rex's panes, so that `monitor` looks at once | `outside.RexStirs`, for one listener | `rex`, over `Programs` | `FakeRexStirs` |
-| Trying a key, signing in, how a service stands | `outside.Accounts` | `engine.main`, over `linear`, `github`, `t3` and `rex` | `FakeSystem` |
+| Trying a key, signing in, how a service stands, installing Hex | `outside.Accounts` | `engine.main`, over `linear`, `github`, `t3` and `rex` | `FakeSystem` |
 | Dictation with Hex, only between the user's two presses | `outside.Dictation`; `rest` gives a recording up when the engine ends | `work`, over `Programs` | a layer in the test |
 | Clawban's hook in the command lines' settings | `outside.RexHooks` | `rex`, over `Others` | `FakeRexHooks` |
 | Restarts of coordinators' sessions | `outside.Restarts` | `engine`, over the data folder | `FakeRestarts` in `crew`'s tests |
@@ -690,7 +752,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
   which folder the bridge looks in, so it can prevent a start or change where the bridge looks, but never which program or bundle is
   opened. This doesn't go through `outside.DryRun`: a dry run is a setting of the engine, which isn't there yet when the bridge opens
   its app.
-- The app's guard, in `recover`, opens the app again after a fault: for the installed app `/usr/bin/open` with the bundle that
+- The app's guard, `clawban-guard` in `recover`, opens the app again after a fault: for the installed app `/usr/bin/open` with the bundle that
   `store.installed_app` names, an empty environment, and `CLAWBAN_HOME` in `--env` alone. It opens nothing when it can't tell which app it is in.
 - `work` sets `Run.reads` on every program that only looks, such as `git status`, and never on one that writes, such as `git fetch`.
 - `outside.Secret` can't be printed, compared or written as JSON. Only the line that fills a header calls `expose()`.
@@ -778,7 +840,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
 - **Updates are the app's own**, and no page or command has them. `update` tells the app one of: none, there is one,
   downloading, ready, failed. "Restart to Update" may be asked for at any of them: `update` remembers it and does it once the
   update is ready. The app then ends the engine, which answers what it has saved and refuses the rest, and starts both anew.
-- Zoom, widths, scrolling, open tabs and dismissed hints are `ui-state.json` and stay in the app.
+- Zoom, widths, scrolling, open tabs and dismissed hints are `ui-state` in `clawban-ui.bdb` and stay in the app.
 - After a fault `recover` brings back the open screen and the text that wasn't sent, from a file of its own: each chat's
   draft with its pasted pictures, and each message the engine hasn't answered for. That one says that it may have arrived, and a
   button puts it back into the box. A picture whose file is gone is said. An answer that
@@ -883,11 +945,11 @@ is in (none when it is set elsewhere) and what its menu offers. The sections sta
 `data/generated/settings.blood` from it, and the docs. Of the 57 keys that the older app had
 
 - 41 are choices and have a row; `t3.models` is one row for three of them;
-- 13 say how the windows were left and are `ui-state.json`'s, under the same names as in the Rust app: `boards.captainPanels`,
+- 13 say how the windows were left and are `ui-state`'s in `clawban-ui.bdb`, under the same names as in the older app: `boards.captainPanels`,
   `boards.scrollX`, `bridge.groupByBoard`, `collapsed.activeAgents`, `.completedBoards`, `.suggestedCaptains`,
   `dismissed.rexBanner`, `.suggestedCaptains`, `panels.captain`, `.card`, `.reviewChat`, `.sidebar` and `zoom`. Their record
   belongs to `mac`, with `json.Kept` and `store` like the others;
-- 3 (`mcpSession…`) the Rust app dropped already.
+- 3 (`mcpSession…`) the older app dropped already.
 
 `hex.enabled` isn't in that list yet: it came with the commit 04779963f on `main`.
 
@@ -895,11 +957,16 @@ A setting changes with `AppCommand.Set { key, value }`,
 and the engine refuses a key without a row or a value that doesn't decode. Only the user changes one (`engine/settings.blood`). It is
 saved before the memory changes, by itself: never with the boards, whose rules don't see it, nor kept back when they refuse something.
 
+`voice.holdKey` is the key that is held to speak: `option` (either one, at first), `rightOption` or `fn`. Only the window needs it: `Window.rules_voice`
+sends it to `native/voice.m` with who hears and speaks, in `VoiceAsk.Rules`, whenever `Settings` brings other voice settings, and `Window.names_key`
+gives the bar, Home and Getting Started what it is called (`VoiceHoldKey.sign`). A hold counts from 200 ms on, and a key, a click or another
+modifier in that time makes it none.
+
 Sparkle's two settings (look for updates, install them by itself) stay in the preferences and belong to `update`.
 
-## Where each area of the Rust app goes
+## Where each area of the older app goes
 
-| Area in Rust | What it does for a user | Goes to |
+| Area in the older app | What it does for a user | Goes to |
 | --- | --- | --- |
 | `domain`: `board`, `card`, `inbox`, `subtask`, `color`, `yard` | Boards, columns, cards, priorities, subtasks, "Your Turn", inbox items, canvases, the yard's list | records in `data`, rules in `rules` |
 | `domain`: `mission` | Missions from proposal to checks, the plan's order, stages, proofs, amendments, digests | records in `data`, rules in `missions` |
@@ -935,9 +1002,9 @@ Sparkle's two settings (look for updates, install them by itself) stay in the pr
 
 ## What isn't built twice
 
-What Rust has more than once, or only because of Rust or Rune. The new packages have it once or not at all.
+What the older app has more than once, or only because of its language or toolkit. The new packages have it once or not at all.
 
-- **One record, not three.** The Rust app has a stored type, a draft and a view of cards, missions, reviews and inbox items,
+- **One record, not three.** The older app has a stored type, a draft and a view of cards, missions, reviews and inbox items,
   with code between them. Here a command and a page carry the record of the file.
 - **One set of commands.** The MCP tools have a layer of their own over the engine (`for_mcp.rs`); here they ask as a screen.
 - **One way out.** Hands, eyes, look-ups, runtimes and ports are five sets of interfaces with fakes each. Here it is
@@ -947,8 +1014,8 @@ What Rust has more than once, or only because of Rust or Rune. The new packages 
 - **One table for the settings**, where the record, the preferences' list, the Settings window and the docs each had one; and
   one for the tools instead of 55 schema files, a registry and a docs table.
 - **No rows by hand for what changed.** The engine compares pages' rows.
-- Only because of Rust: shared pointers for each board and card so that a view is cheap, separate types for each error of
-  each client, and builders for test data. Only because of Rune: caches of element trees and of made lists for each frame.
+- Only because of its language: shared pointers for each board and card so that a view is cheap, separate types for each error of
+  each client, and builders for test data. Only because of its toolkit: caches of element trees and of made lists for each frame.
 - Not needed with the engine beside the app: handing work back to the main thread, and guarding the windows from slow reads.
 
 ## Decided, and still open
@@ -956,8 +1023,8 @@ What Rust has more than once, or only because of Rust or Rune. The new packages 
 | Question | Answer |
 | --- | --- |
 | The Swift app's boards and preferences | Not taken over (the captain): [one rule](#a-folder-with-only-the-old-swift-data) instead |
-| The iPhone | As in the Rust app today: a fake engine and no connection, with the same pages as the Mac |
-| Keys and tokens | In `secrets.json` (0600), as in the Rust app, so that going back loses nothing |
+| The iPhone | As in the older app today: a fake engine and no connection, with the same pages as the Mac |
+| Keys and tokens | In `secrets.json` (0600), as in the older app, so that going back loses nothing |
 | A secret while it is typed | `shell` has macOS keep the keys from other programs while a `kit.field` with `secret` has them, so a secret never goes into any other kind of field |
 | The old names `set_master`, `tell_master` and their arguments | They go on working: `mcp.Request` puts the new ones in their place |
 | The dry run; Diagnostics with its timings | Both stay. Every build but the installed app is a dry run, and no switch such as `--live` changes that |

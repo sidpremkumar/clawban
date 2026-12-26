@@ -1,0 +1,130 @@
+/// Memory on made-up words: what is in which section, what a search finds, and what an edit and "Forget" ask for.
+namespace screens.memory
+
+struct Seat { s: Memory, cmds: ui.Cmds<In> }
+
+priv const WHITE: str = "White paint for whatever stands in the sun"
+priv fn entry(id: str, section: Section, text: str, source: str, why: str = "") -> Entry { Entry { id: id.clone(), section, text: text.clone(), day: "Mon 2", source: source.clone(), leads: section != .Stale, why: why.clone(), finds: std.text.lower("$text $source") } }
+priv fn page() -> Page {
+    Page { entries: [
+        entry("m-5", .Likes, WHITE, "Your answer to “Which paint?”"), entry("m-4", .Likes, "Ask before anything is thrown away", "Added by hand"), entry("m-3", .Decided, "The small bell rings at six", "Your answer to “Which bell?”")
+        entry("m-2", .Works, "Two ropes hold the gangway", "#40, from “Sweep the pier”"), entry("m-1", .Tried, "Paint on wet wood came off", "An agent's run of “Paint the crane”"), entry("m-0", .Stale, "The mast stays up", "A question that is gone", "What it came from is gone.")
+    ] }
+}
+priv fn seated(move of: Option<Page> = .Some(page())) -> Seat {
+    let a = Seat { s: Memory.new(ui.key("window").child("memory")), cmds: ui.Cmds.new<In>() }
+    a.s.show(of, false)
+    a
+}
+/// The page without that memory, or with another state of it.
+priv fn Seat.gets(mut a: Seat, id: str, change: |Entry| -> Option<Entry>) {
+    let next = Page {}
+    for one in page().entries { if one.id != id { next.entries.push(one.clone()) } else if change(one) is .Some(it) { next.entries.push(it) } }
+    a.s.show(.Some(next), false)
+}
+priv fn Seat.does(mut a: Seat, move what: In) -> Vec<Out> {
+    a.s.on(move what, mut a.cmds)
+    std.mem.replace(mut a.s.outs, [])
+}
+/// Typed behind the words that are there.
+priv fn adds(before: str, words: str) -> kit.FieldIn { .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection { anchor: before.len(), caret: before.len() }, text: words.clone() } } }
+
+impl ui.App<In> for Seat {
+    fn draw(a: Self, mut v: ui.View<In>) {
+        let t = kit.Theme.new(.Dark)
+        v.stack("window", ui.Box.fill()) { mut v => draw(mut v, "memory", a.s, t); draw_over(mut v, "over", a.s, t) }
+    }
+    fn on(mut a: Self, msg: In, mut cmds: ui.Cmds<In>) { a.s.on(msg.clone(), mut cmds) }
+}
+/// Blood's `speak` writes a letter that isn't ASCII as a `?` for each of its bytes.
+priv fn plain(words: str) -> str { words.replace("“", "???").replace("”", "???").replace("…", "???") }
+/// What a screen reader finds in a window that is high enough for all of it.
+priv fn Seat.has(mut a: Seat, words: str) -> bool {
+    let (scene, sh) = (ui.Scene.open<In>(8192, 1000.0, 3000.0), ui.Window.headless(.Dark))
+    scene.prefer(.Instant)
+    for _ in 0..4 {
+        scene.invalidate()
+        let _ = scene.step_outline(a, mut sh, ui.OutlineText {})
+        if !a.s.measured(scene) { break }
+    }
+    std.text.join([scene.a11y.speak(n.id) for n in scene.a11y.curr.nodes], "\n").contains(plain(words))
+}
+priv fn Seat.found(a: Seat) -> Vec<str> { [id.clone() for line in a.s.lines if line is .Entry(id)] }
+
+test "each memory stands in its section with its source, and what speaks against it" {
+    let a = seated()
+    assert a.found() == ["m-5", "m-4", "m-3", "m-2", "m-1", "m-0"]
+    for words in ["How you like it", "Decided", "How it works", "Tried, didn't work", "Might be out of date", "Your answer to “Which bell?”", "#40, from “Sweep the pier”", "A question that is gone", "What it came from is gone."] { std.test.assert_eq(words, a.has(words), true) }
+    assert a.does(.Open { id: "m-2" }) == [.Open { id: "m-2" }] && !a.has("Skill packs")
+}
+
+test "a search needs every word, whatever the case, and finds a memory by its source too" {
+    let a = seated()
+    let wanted: [(str, Vec<str>); 5] = [("BELL six", ["m-3"]), ("paint", ["m-5", "m-1"]), ("#40", ["m-2"]), ("rope gangway", ["m-2"]), ("bell gangway", [])]
+    for (words, ids) in wanted {
+        let _ = a.does(.ClearSearch)
+        let _ = a.does(.Search { what: adds("", words) })
+        std.test.assert_eq(words, a.found() == ids, true)
+    }
+    assert a.has("Nothing about “bell gangway”")
+    let _ = a.does(.Search { what: .Escape })
+    assert a.found().len() == 6
+}
+
+test "an edit starts with the words there are, Return saves once, and Escape or no change asks for nothing" {
+    let a = seated()
+    let _ = a.does(.Edit { id: "m-5" })
+    assert a.s.edited() == .Some(("m-5", WHITE)) && a.has("Return saves, Escape leaves it as it was.")
+    assert a.does(.Save).is_empty() && a.s.edited() is .None
+    let _ = a.does(.Edit { id: "m-5" })
+    let _ = a.does(.Words { what: adds(WHITE, ", also at night") })
+    assert a.does(.Words { what: .Escape }).is_empty()
+    let _ = a.does(.Edit { id: "m-5" })
+    assert a.s.typed() == WHITE
+    let _ = a.does(.Words { what: adds(WHITE, ", also at night") })
+    let text = "$WHITE, also at night"
+    assert a.does(.Words { what: .Submit }) == [.Edit { id: "m-5", text: text.clone() }] && a.does(.Save).is_empty()
+    // While it is on its way nothing else about it is asked for.
+    a.gets("m-5", { one => .Some(Entry { busy: true, ..one.clone() }) })
+    let _ = a.does(.Forget { id: "m-5" })
+    assert a.s.asked_about() is .None
+    // What wasn't saved is there again, until the user leaves it.
+    a.gets("m-5", { one => .Some(Entry { trouble: "The disk is full.", unsent: text.clone(), ..one.clone() }) })
+    let _ = a.does(.Edit { id: "m-4" })
+    assert a.has("The disk is full.") && a.does(.Edit { id: "m-5" }).is_empty() && a.s.typed() == text && a.does(.Keep) == [.Drop { id: "m-5" }]
+}
+
+test "Forget asks first and goes out once, and a memory that is gone meanwhile is asked about no more" {
+    let a = seated()
+    assert a.does(.Forget { id: "m-5" }).is_empty() && a.has("Forget this?") && a.has("What it came from stays")
+    assert a.does(.Spare).is_empty() && !a.has("Forget this?") && a.does(.ForgetNow).is_empty()
+    let _ = a.does(.Forget { id: "m-5" })
+    assert a.does(.ForgetNow) == [.Forget { id: "m-5" }] && a.does(.ForgetNow).is_empty()
+    let _ = a.does(.Forget { id: "m-5" })
+    a.gets("m-5", { _ => .None })
+    assert !a.has("Forget this?") && a.does(.ForgetNow).is_empty() && !a.has("White paint") && a.has("Ask before anything is thrown away")
+}
+
+test "it waits for Workshop's word, says when nothing is remembered, and keeps what it has while Workshop or the engine is away" {
+    let a = seated(.None)
+    assert a.has("Opening what Clawban knows")
+    a.s.show(.None, true)
+    assert a.has("Workshop isn't running") && a.does(.Workshop) == [.Workshop]
+    a.s.show(.Some(Page {}), false)
+    assert a.has("Nothing remembered yet") && !a.has("Search what Clawban knows")
+    a.s.show(.Some(page()), true)
+    assert a.has("This is what it said last.") && a.has("White paint")
+    a.s.apart = "The engine stopped."
+    assert a.does(.Check).is_empty() && a.has("Not connected")
+    let _ = a.does(.Forget { id: "m-5" })
+    assert a.s.asked_about() is .None
+    a.s.clear()
+    assert a.found().is_empty() && a.has("Clawban's engine isn't connected")
+}
+
+test "nothing out of date is said too, the files that changed are listed, and so are the packs" {
+    let a = seated(.Some(Page { entries: [entry("m-5", .Likes, WHITE, "Added by hand")], packs: ["review", "release"], is_learned: true }))
+    assert a.has("Nothing looks out of date") && a.has("no file that Workshop learned from has changed") && a.has("Skill packs") && a.does(.Packs) == [.Packs]
+    a.s.show(.Some(Page { entries: [entry("m-5", .Likes, WHITE, "Added by hand")], files: ["src/file-$i.ts" for i in 1..11], is_learned: true }), false)
+    assert a.has("10 files changed since Workshop learned this repository") && a.has("src/file-8.ts") && !a.has("src/file-9.ts") && a.has("and 2 more") && !a.has("Nothing looks out of date")
+}

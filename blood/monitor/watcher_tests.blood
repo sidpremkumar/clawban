@@ -1,8 +1,8 @@
 namespace monitor
 
 const HOUR: i64 = 3600
-/// Rust's timer for agents, in an hour. It has a second one like it for pull requests, and some that are faster.
-const RUST_WAKES: u64 = 720
+/// The older app's timer for agents, in an hour. It has a second one like it for pull requests, and some that are faster.
+const OLDER_WAKES: u64 = 720
 
 priv fn noticed(m: Morning) -> Vec<data.Noticed> {
     let out: Vec<data.Noticed> = []
@@ -12,7 +12,7 @@ priv fn noticed(m: Morning) -> Vec<data.Noticed> {
 
 priv fn pulls_said(m: Morning) -> u64 { noticed(m).count { w => w is .Pulls { .. } } }
 
-test "wake-ups in an hour are counted, and never more than Rust's" {
+test "wake-ups in an hour are counted, and never more than the older app's" {
     let done: Vec<data.Agent> = [an_agent("t-$i", .Completed) for i in 0..200]
     let merged: Vec<data.Agent> = [with_pull(an_agent("t-1", .Completed), 7, .Merged)]
     let open: Vec<data.Agent> = [with_pull(an_agent("t-1", .Completed), 8, .Open)]
@@ -24,7 +24,7 @@ test "wake-ups in an hour are counted, and never more than Rust's" {
         provide { std.sys.Clock.Test } {
             let m: Morning = sleep_through(Night { boards: boards(agents), ends_s: HOUR }, known, in_front)
             std.test.assert_eq("wake-ups", m.wakes, want)
-            assert m.wakes <= RUST_WAKES
+            assert m.wakes <= OLDER_WAKES
             // What it says once, it doesn't say again.
             let first: u64 = agents.len() + pulls_said(m)
             assert m.asks.len() == first && pulls_said(m) <= 1

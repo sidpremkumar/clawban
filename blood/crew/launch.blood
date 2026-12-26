@@ -54,7 +54,20 @@ pub fn card_launch(
         works_in: place.works_in.clone(), model: place.model.clone(), base_branch: if in_worktree { base_branch } else { "" }
         options: if place.works_in is .T3 { .. } { how.options.clone() } else { [] }
         branch: if in_worktree { .Some(filled(how.branch) ?? branch_for(card)) } else { .None }, worktree: if in_worktree { place.kind } else { .None }
+        packs: packs_for(settings, if place.works_in is .Rex { folder, .. } { folder.clone() } else { root_of(t3_of(card, board)) })
     }
+}
+
+/// Nothing when no pack is picked, so that nobody looks for one.
+fn packs_for(settings: data.Settings, repo: str) -> outside.Packs {
+    let chosen: data.SettingsSkills = settings.skills_now()
+    if chosen.selected_packs.is_empty() { outside.Packs {} } else { outside.Packs { selected: chosen.selected_packs, trusted: chosen.trusted_repos, repo: repo.clone() } }
+}
+fn root_of(at: Option<json.Kept<data.T3Workspace>>) -> str { if at is .Some(t3) { t3.value.workspace_root.clone() } else { "" } }
+
+/// `launch` with the packs that were read for it, below all else it is told.
+pub fn with_packs(launch: outside.Launch, packs: Vec<outside.Pack>) -> outside.Launch {
+    outside.Launch { prompt: "${launch.prompt}${prompts.skill_packs(packs.map({ p => (p.name.clone(), p.folder.clone(), p.text.clone()) }))}", packs: outside.Packs {}, ..launch.clone() }
 }
 
 /// The folder of whose repository the card's agent would get a worktree. `.None` when it works in the folder itself.

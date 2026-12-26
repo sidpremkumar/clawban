@@ -1,0 +1,11 @@
+namespace engine.main
+
+/// The sources of the providers' quotas for real. `folder` is T3 Code's. Nobody waits for the redactor while a source is asked.
+layer Quotas(redactor: Shared<std.sync.Mutex<keys.Redactor>>, folder: str): engine.Meters
+    needs { outside.Secrets, outside.Programs, outside.Sockets, outside.Others, std.sys.Clock } {
+    fn look() -> data.UsageSnapshot {
+        let said: Result<Vec<data.UsageReading>, outside.Failed> = try t3.usage(folder)
+        usage.round(said, today(), { text => cleaned(redactor, text) })
+    }
+}
+priv fn cleaned(redactor: Shared<std.sync.Mutex<keys.Redactor>>, text: str) -> str { Shared.with_mutex(redactor) { mut r => r.clean(text) } }

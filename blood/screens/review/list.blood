@@ -6,6 +6,8 @@ pub enum ListIn {
     Filter { ix: u64, focus: Option<ui.Id> }
     Search { what: kit.FieldIn }
     ClearSearch
+    /// Opens the pull request whose address is typed.
+    OpenAsked
     Move { by: Step }
     Open { url: str }
     Do(Wish)
@@ -53,14 +55,16 @@ pub struct List {
     /// How far the user's clock is from UTC.
     pub zone_minutes: i64 = 0
     pub outs: Vec<Wish> = []
-    filter: screens.pick.Filter = .Open
+    /// Those with words that GitHub doesn't have, as `data.pull_key` spells them.
+    pub drafts: Vec<str> = []
+    filter: Which = .Open
     query: ui.TextField = ui.TextField {}
     page: Option<data.PullsPage> = .None
     why: str = ""
     /// Refresh was pressed, and the answer isn't there yet.
     is_reading: bool = false
     all: Vec<data.PullRow> = []
-    counts: Vec<u64> = [0, 0, 0, 0, 0, 0]
+    counts: Vec<u64> = [0, 0, 0, 0, 0, 0, 0]
     /// "12 open · 2 failing"
     says: str = ""
     lines: Vec<Line> = []
@@ -79,6 +83,15 @@ pub struct List {
 }
 
 pub fn List.new(at: ui.Id, above: ui.Id) -> List { List { at, above, list: kit.Scroll.new([]), offered: kit.Scroll.new([]), labels: Labels.new() } }
+
+/// All that are in it, whatever it is narrowed to.
+pub fn List.pulls(s: List) -> Vec<data.Pull> { [row.pull.clone() for row in s.all] }
+
+/// The task that has this pull request, as `data.pull_key` spells it.
+pub fn List.card_of(s: List, key: str) -> Option<base.Id<base.of.Card>> {
+    for row in s.all { if row.card is .Some(card) && data.pull_key(row.pull.url) == key { return .Some(card) } }
+    .None
+}
 
 /// The page it needs. The window reads it, and gives it each new one with `take`.
 pub fn List.reads(s: List) -> Vec<data.Read> { if s.over is .Labels(pull) { [.AllPulls, .Sources(.PullLabels { pull: pull.clone() })] } else { [.AllPulls] } }
@@ -104,10 +117,10 @@ pub fn List.refused(mut s: List, why: str) {
 fn List.trouble(s: List) -> str { trouble_of(s.why, s.page, s.zone_minutes) }
 
 fn trouble_of(why: str, known: Option<data.PullsPage>, zone_minutes: i64) -> str {
-    if why != "" { return why.clone() }
+    if why != "" { return helped(why) }
     let .Some(page) = known else { return "" }
     if page.paused_until is .Some(at) { return "GitHub rate limit low · PR updates paused until ${clock(at, zone_minutes)}" }
-    page.trouble.clone() ?? ""
+    helped(page.trouble.clone() ?? "")
 }
 
 /// "3:04 PM"
@@ -206,6 +219,16 @@ priv fn List.copies(mut s: List, url: str, mut cmds: ui.Cmds<ListIn>) {
     s.copied.shows(url.clone(), mut cmds, { turn => ListIn.Copied { turn } })
 }
 
+/// The pull request whose address is in the search. It may be on no list here.
+fn List.asked(s: List) -> Option<str> { if address_in(s.query.value) is .Some(.Ok(url)) { .Some(url) } else { .None } }
+/// The list is whole again for when the user comes back.
+priv fn List.opens(mut s: List, url: str) {
+    s.query = ui.TextField {}
+    s.outs.push(.Pull(url.clone()))
+    s.relist()
+    s.refind()
+}
+
 /// Closes what lies on top. Under the menu of one that is offered for a review, that choice is still there.
 priv fn List.leave(mut s: List, mut cmds: ui.Cmds<ListIn>) {
     s.layers.on(.Close, mut cmds)
@@ -226,11 +249,14 @@ pub fn List.on(mut s: List, move input: ListIn, mut cmds: ui.Cmds<ListIn>) {
             if focus is .Some(id) { cmds.focus(id) }
         }
         .Search { what: .Change { change } } => {
+            let before = s.query.value.len()
             let _ = s.query.apply_change(change)
+            // More than a key gives at once was pasted, and an address that was pasted is opened.
+            if s.query.value.len() > before + 8 && s.asked() is .Some(url) { return s.opens(url) }
             s.relist()
             s.refind()
         }
-        .Search { what: .Submit } => s.to_rows(mut cmds)
+        .Search { what: .Submit } | .OpenAsked => if s.asked() is .Some(url) { s.opens(url) } else { s.to_rows(mut cmds) }
         .Search { what: .Escape } => {
             s.query = ui.TextField {}
             s.relist()

@@ -1,0 +1,66 @@
+/// Tests for incremental HTTP streaming (`web.stream_ask`) and `redirects: 0` auth hygiene.
+namespace web
+
+/// What web.m says when an answer is over.
+priv const DONE: i32 = 3
+
+struct StreamFake { events: Vec<(i32, u32, Vec<u8>)>, fd: i32 }
+
+layer FakeStreamNative(state: Shared<std.sync.Mutex<StreamFake>>): Native {
+    fn ask(_u: [u8], _h: [u8], _b: [u8], _p: u32, _t: u32, _ms: u64, _mb: u64, _rd: u32) -> u64 { 1 }
+    fn connect(_u: [u8], _h: [u8], _ms: u64, _mb: u64) -> u64 { 0 }
+    fn say(_id: u64, _b: [u8]) -> i32 { 0 }
+    fn lookup(_h: [u8], _ms: u64) -> u64 { 0 }
+    fn pipe(_a: [u8], _p: u32, _n: [u8], _r: [u8], _ms: u64, _mb: u64) -> u64 { 0 }
+    fn watch(_id: u64) -> i32 { Shared.with_mutex(state) { mut s => s.fd } }
+    fn unwatch(_fd: i32) {}
+    fn take(_id: u64, mut buffer: [u8], mut len: u64, mut number: u32) -> i32 {
+        Shared.with_mutex(state) { mut s =>
+            let .Ok((kind, num, bytes)) = (try s.events.remove(0)) else { return DONE }
+            number = num; len = std.num.min(bytes.len(), buffer.len)
+            for i in 0..len { buffer[i] = bytes[i] }
+            kind
+        }
+    }
+    fn close(_id: u64) {}
+}
+
+test "stream_ask refuses redirects on POST and authenticated GET" {
+    let st = Shared.new_mutex<StreamFake>(StreamFake { events: [], fd: -1 })
+    defer Shared.release_mutex<StreamFake>(move st)
+    provide { std.sys.Host } {
+        provide { FakeStreamNative(st) } {
+            let post = outside.Request { method: "POST", url: "http://127.0.0.1:9000/mcp", redirects: 1, reads: true }
+            assert (try stream_ask(post, { _ => true })) is .Err(outside.Failed { fault: .Refused, .. })
+            let auth = outside.Request { method: "GET", url: "http://127.0.0.1:9000/mcp", headers: [outside.Header { name: "Authorization", value: outside.Secret.new("Bearer x") }], redirects: 2, reads: true }
+            assert (try stream_ask(auth, { _ => true })) is .Err(outside.Failed { fault: .Refused, .. })
+        }
+    }
+}
+
+test "stream_ask delivers incremental chunks and supports early stop" {
+    provide { std.sys.Host } {
+        let .Ok(listener) = (try std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})) else { assert false; return }
+        let raw_fd = std.os.into_raw(move listener)
+        defer std.sys.Net.close_quiet(std.os.from_raw(raw_fd))
+        let st = Shared.new_mutex<StreamFake>(StreamFake {
+            events: [
+                (HEAD, 200, std.bytes.of_str("content-type\0text/event-stream\0mcp-session-id\0s1\0"))
+                (BYTES, 0, std.bytes.of_str("data: {\"id\":1,\"result\":{}}\n\n"))
+                (BYTES, 0, std.bytes.of_str("data: second-chunk-should-not-read\n\n"))
+                (DONE, 0, [])
+            ]
+            fd: raw_fd
+        })
+        defer Shared.release_mutex<StreamFake>(move st)
+        let chunks: u32 = 0
+        provide { FakeStreamNative(st) } {
+            let req = outside.Request { method: "POST", url: "http://127.0.0.1:9000/mcp", redirects: 0, reads: true }
+            let .Ok(resp) = (try stream_ask(req, { _chunk => chunks += 1; false })) else { assert false; return }
+            assert resp.status == 200
+            assert resp.headers.lookup("mcp-session-id") == .Some("s1")
+            assert chunks == 1
+            assert !std.text.from_utf8_lossy(resp.body).contains("second-chunk")
+        }
+    }
+}

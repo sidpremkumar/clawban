@@ -90,7 +90,7 @@ pub fn Diagnostics.on(mut d: Diagnostics, move input: LookIn, mut cmds: ui.Cmds<
 pub fn Diagnostics.measured<Msg>(mut d: Diagnostics, w: ui.Scene<Msg>) -> bool { d.list.measured(w, d.at.child("page")) }
 
 pub fn draw_diagnostics(mut v: ui.View<LookIn>, key: str, d: Diagnostics, now: base.Moment, t: kit.Theme) {
-    v.col(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
+    v.col(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: t.page() }) }) { mut v =>
         kit.scroll(mut v, "page", "Diagnostics", d.list, kit.ScrollLook { takes_keys: true }, t, { what => LookIn.Scroll { what } }) { mut v, i =>
             v.col_ix(i, ui.Box { w: .Fill, pad: ui.Insets { left: 32.0, right: 32.0, top: if i == 0 { 32.0 } else { 6.0 }, bottom: 6.0 } }) { mut v =>
                 if i == 0 { draw_top_of(mut v, d, t) } else if d.found is .Some(all) { draw_hang(mut v, i - 1, all[i - 1], d.open == .Some(i - 1), now, t) }

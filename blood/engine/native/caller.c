@@ -1,4 +1,6 @@
 // Which program is at the other end of a socket, by its code and not by its path or number: both can be another's by now.
+#include "caller_cache.h"
+
 #include <Security/Security.h>
 #include <dispatch/dispatch.h>
 #include <fcntl.h>
@@ -116,9 +118,13 @@ int32_t engine_own_signs(const uint8_t *real, size_t length) {
 
 // Of the process with this token: its code in `out`, and how it is signed. -1 when it is gone, or is another program by now, or its code
 // isn't what was signed, or it runs without the hardened runtime, or any of it can't be read.
-// Everybody waits while one is looked at, so macOS isn't to ask the network for it.
+// Everybody waits while one is looked at, so macOS isn't to ask the network for it. What was found is kept for as long as the process
+// lives as that program, for its calls come many times a second; what wasn't is looked for again.
 int32_t engine_caller_code(const uint8_t *token, size_t size, const uint8_t *real, size_t length, uint8_t *out, size_t room) {
     if (size != TOKEN || room != HASH) { return -1; }
+    struct caller_start start;
+    int32_t kept = caller_kept(token, real, length, out, &start);
+    if (kept >= 0) { return kept; }
     CFDataRef data = CFDataCreate(NULL, token, TOKEN);
     const void *key = kSecGuestAttributeAudit, *value = data;
     CFDictionaryRef which = CFDictionaryCreate(NULL, &key, &value, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
@@ -129,6 +135,7 @@ int32_t engine_caller_code(const uint8_t *token, size_t size, const uint8_t *rea
     if (code != NULL) { CFRelease(code); }
     CFRelease(which);
     CFRelease(data);
+    if (signs >= 0) { caller_keep(token, real, length, out, signs, &start); }
     return signs;
 }
 

@@ -31,7 +31,7 @@ test "a comment goes out once, by its button or ⌘Return, and its words stay un
         // Pressed again while it is on its way.
         send(mut d, by_key)
         types(mut d, .Comment, .Submit)
-        assert asked(mut d) == [(1, .Comment { text: "Nice\nwork" })]
+        assert asked(mut d) == [(1, .Comment { text: data.PublicDraft.new("Nice\nwork") })]
         assert ends(mut d, 1, no(false)) && d.says("GitHub didn't take it.") && !d.says("may have been done") && d.a.s.acts.boxes[0].text == "Nice\nwork " && d.a.s.has_draft()
         // Nobody knows whether it is there. The words stay, and nothing goes by itself, nor with a page that comes.
         send(mut d, by_key)
@@ -92,12 +92,12 @@ test "a reply goes to its own thread, and what was begun for another one waits t
     assert d.a.s.acts.boxes[1].text == "Yes"
     d.press("Post Reply")
     types(mut d, .Reply, .Submit)
-    assert asked(mut d) == [(1, .Reply { thread: "t1", text: "Yes" })]
+    assert asked(mut d) == [(1, .Reply { thread: "t1", text: data.PublicDraft.new("Yes") })]
     // The box is under the other one when it ends, and stays there with its words.
     tell(mut d, .Reply { thread: "t2" })
     assert ends(mut d, 1, .Done) && d.a.s.acts.to == "t2" && d.a.s.acts.boxes[1].text == "No" && d.says("Reply posted.")
     types(mut d, .Reply, .Submit)
-    assert asked(mut d) == [(2, .Reply { thread: "t2", text: "No" })] && ends(mut d, 2, .Done) && d.a.s.acts.to == "" && !d.a.s.has_draft()
+    assert asked(mut d) == [(2, .Reply { thread: "t2", text: data.PublicDraft.new("No") })] && ends(mut d, 2, .Done) && d.a.s.acts.to == "" && !d.a.s.has_draft()
 }
 
 test "a thread is resolved and opened again as it is on show, once, and a reply to it stays" {
@@ -130,12 +130,12 @@ test "⌘Return sends from the form's buttons too, and from nowhere else on the 
     d.input(.Focus { id: hands.find(d.w, "Post Comment") })
     d.input(cmd)
     d.input(cmd)
-    assert asked(mut d) == [(1, .Comment { text: "Nice" })]
+    assert asked(mut d) == [(1, .Comment { text: data.PublicDraft.new("Nice") })]
     let e = on_files(with_files())
     tell(mut e, .Reply { thread: "t1" })
     write(mut e, .Reply, "Yes")
     e.input(.Focus { id: hands.find(e.w, "Cancel") })
     e.input(cmd)
     // It is sent, and not put away.
-    assert asked(mut e) == [(1, .Reply { thread: "t1", text: "Yes" })] && e.a.s.acts.to == "t1"
+    assert asked(mut e) == [(1, .Reply { thread: "t1", text: data.PublicDraft.new("Yes") })] && e.a.s.acts.to == "t1"
 }
