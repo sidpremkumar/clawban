@@ -592,8 +592,9 @@ const WHOLE: u64 = 7
 /// where it was. One whose files are still on their way is looked at again next time, as they come through its box.
 priv fn Screen.let_go(mut s: Screen, was: u64) {
     let now = s.now
-    s.recent.retain { ix => ix != was && ix != now }
-    s.recent.insert(0, was) catch { std.NotFound { .. } => {} }
+    let others = [ix for ix in s.recent if ix != was && ix != now]
+    s.recent = [was]
+    for ix in others { s.recent.push(ix) }
     if s.recent.len() <= WHOLE { return }
     let rest = s.recent[WHOLE..].to_vec()
     s.recent.truncate(WHOLE)
