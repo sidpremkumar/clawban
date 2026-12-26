@@ -216,8 +216,9 @@ priv fn answer_agent(call: Call) -> Said needs { data.Engine } fails { data.Refu
             fail refused("${ids[0]} asks several things at once: ${call.fence.inline(asked.text)}. \"${call.fence.inline(one)}\" doesn't say which of them it answers. Begin each answer with its question's number, such as \"2. …\". Nothing was sent.")
         } else if !several { typed.push(one.clone()) } else {
             let (at, own): (u64, str) = (number - 1, numbered(one).1)
-            if each[at] != "" && !asked.asks[at].many { fail refused("Question $number of ${ids[0]} takes one answer, and here are two. Nothing was sent.") }
-            each[at] = if each[at] == "" { own } else { "${each[at]}, $own" }
+            // It may be one answer in pieces, whose own numbers would send a part of it to another question.
+            if each[at] != "" { fail refused("Question $number of ${ids[0]} has more than one typed answer, and nothing was sent. Send all answers again, with one text for each question: its number and then all that the user typed for it, lists too, such as \"$number. …\".") }
+            each[at] = own
         }
     }
     // T3 Code takes all of them at once, and none can be answered afterwards.
