@@ -1,4 +1,4 @@
-/// Voice in the window. The user holds fn and speaks: shell/voice.blood hears, and here it is decided who writes it down, macOS on this
+/// Voice in the window. The user holds a key and speaks: shell/voice.blood hears, and here it is decided who writes it down, macOS on this
 /// Mac or the user's own program, which the engine runs. Whatever is heard goes to the bar as a proposal. The bar knows of voice only as plain words.
 namespace mac
 
@@ -172,15 +172,26 @@ fn Mac.heeds_voice(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
         if outside.voice_tool(own.stt_backend, false).is_some() { a.window.looks_at(false) }
         if outside.voice_tool(own.tts_backend, true).is_some() { a.window.looks_at(true) }
         a.window.rules_voice()
+        a.window.names_key()
     }
     if std.mem.replace(mut a.window.hears.told, .None) is .Some(what) { a.on_voice(what, mut cmds) }
+}
+
+/// The key that the user holds to speak, and what it is called on every screen. Before the settings are there it is the first choice.
+fn Window.hold_key(w: Window) -> data.VoiceHoldKey { if w.hears.has is .Some(own) { own.hold_key } else { data.SettingsVoice {}.hold_key } }
+fn Window.names_key(mut w: Window) {
+    let sign = w.hold_key().sign()
+    w.command.bar.key = sign.clone()
+    w.home.screen.key = sign.clone()
+    for one in mut w.tour.open { one.key = sign.clone() }
 }
 
 /// The microphone is only for macOS, or for a program that may have what it hears. For Hex, and to ask the user, the key is enough.
 priv fn Window.rules_voice(mut w: Window) {
     let .Some(own) = w.hears.has else { return }
     let hears: shell.VoiceHears = match own.stt_backend { .Off => .Nobody, .Apple => .Apple, .Hex => .Itself, .WhisperCpp | .MlxAudio => if w.hears.hears == .Free { .Program } else { .Itself } }
-    w.chats.asks.push(.Voice(.Rules { hears, speaks: own.tts_backend != .Off }))
+    let key: shell.VoiceKey = match own.hold_key { .Option => .Option, .RightOption => .RightOption, .Fn => .Fn }
+    w.chats.asks.push(.Voice(.Rules { hears, speaks: own.tts_backend != .Off, key }))
 }
 
 /// A word at once, by macOS's own voice whoever speaks the answers. `Out.Say` brings what came of it.
@@ -209,9 +220,9 @@ fn Window.voice_went(mut w: Window, n: u64, how: Ended) -> bool {
         .Allow { speaks } => {
             // Asked anew after a no: another copy may be there.
             if is_done { if speaks { w.hears.speaks = .Free } else { w.hears.hears = .Free }; w.rules_voice() } else { w.looks_at(speaks) }
-            w.hears.told = .Some(if is_done { .Tells("Allowed. Hold fn and speak.") } else { .Trouble(how.why()) })
+            w.hears.told = .Some(if is_done { .Tells("Allowed. Hold ${w.hold_key().sign()} and speak.") } else { .Trouble(how.why()) })
         }
-        .Hear | .End => w.hears.told = .Some(if is_done && notes.len() > 0 && notes[0].trim() != "" { .Heard(notes[0].clone()) } else if is_done { .Trouble("I heard nothing. Hold fn while you speak, or type it here.") } else { .Trouble(how.why()) })
+        .Hear | .End => w.hears.told = .Some(if is_done && notes.len() > 0 && notes[0].trim() != "" { .Heard(notes[0].clone()) } else if is_done { .Trouble(shell.silence(w.hold_key().sign())) } else { .Trouble(how.why()) })
         .Begin => if !is_done { w.hears.is_over = true; w.hears.told = .Some(.Trouble(how.why())) }
         .Speak => if is_done { w.chats.asks.push(.Voice(.Play)) }
         .GiveUp => ()

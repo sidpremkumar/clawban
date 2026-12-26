@@ -1,4 +1,4 @@
-/// `workspace.json`: read with every doubt refused, and saved whole or not at all.
+/// The boards: read with every doubt refused, and saved whole or not at all. They are in [[AppDb]], and were in `workspace.json` before.
 namespace store
 
 const BACKUP: str = "workspace.backup.json"
@@ -7,7 +7,7 @@ const DAY_NS: i64 = 86_400_000_000_000
 const MOST: u64 = 1_073_741_824
 
 /// Why a file isn't used. It says where, and never what is there: that may be private.
-struct Unfit { why: str }
+@derive(Eq) struct Unfit { why: str }
 
 pub enum NotSaved {
     /// The folder's boards weren't opened by this process, or couldn't be.
@@ -21,39 +21,80 @@ pub enum NotSaved {
     Disk(files.Failed)
     /// An older Clawban wrote it, and the engine hasn't made its copy yet.
     NotKept
+    /// The former file isn't what was opened any more.
+    Changed
+    Db(NoDb)
 }
 
 pub fn NotSaved.text(e: NotSaved) -> str {
     match e {
         .NotOpened => "Nothing is saved, because the boards aren't open."
-        .TurnedUp => "Nothing is saved, because a $BOARDS turned up in the data folder, where there was none before. Open Clawban again to use it."
+        .TurnedUp => "Nothing is saved, because boards turned up in the data folder, where there were none before. Open Clawban again to use them."
         .Moved => "Nothing is saved, because the data folder was moved."
         .NoJson => "Nothing is saved, because Clawban made a value that can't be written."
         .Disk(why) => why.text()
         .NotKept => "Nothing is saved until there is a copy of your files as they were."
+        .Changed => "Nothing is saved, because $BOARDS was changed while Clawban took it over. Open Clawban again."
+        .Db(why) => why.text()
     }
 }
 
 /// The boards. Only the engine asks, once, right after `take`. After any answer but `New` and `Boards`, `save` refuses, and always
 /// to the app.
-pub fn Held.open(mut h: Held) -> data.Opened needs { std.sys.Fs, files.Notes } {
+///
+/// Boards in `workspace.json` are taken over by the first save. That is also done when there is an [[APP_DB]] too, unless they are what a
+/// clearing that was cut off left: then somebody put them there. Nothing is written here, but for what a crash left half done in the file.
+pub fn Held.open(mut h: Held) -> data.Opened needs { std.sys.Fs, std.sys.Random, files.Notes } {
     h.boards = .Closed
+    h.is_importing = false
+    h.is_replacing = false
+    h.known = .None
+    h.db.shut()
     if !h.folder.is_same() { return .Unreadable { why: "the folder was moved" } }
-    let found = look(h.place) ?? h.read_boards()
-    h.boards = match found { .New if h.who is .Engine => .New, .Boards(_) if h.who is .Engine => .Open, _ => .Closed }
-    if h.boards is .Open { let _ = h.has_sign() }
+    if h.who is .App { return .Unreadable { why: "only the engine opens them" } }
+    let found = if h.is_there(APP_DB) { h.read_db() } else { look(h.place) ?? h.read_former() }
+    h.boards = match found { .New => .New, .Boards(_) => if h.is_importing { .New } else { .Open }, _ => .Closed }
+    if !(h.boards is .Open) { h.db.shut() }
+    if found is .Boards(_) { let _ = h.has_sign() }
     found
 }
 
-priv fn Held.read_boards(mut h: Held) -> data.Opened needs { std.sys.Fs, files.Notes } {
+/// Whether a save has to be before anything else: there is no file yet, or it is a backup, and what waits in it to go out may have gone out.
+pub fn Held.needs_save(h: Held) -> bool { h.boards is .New || h.db.about.is_backup }
+
+priv fn Held.read_db(mut h: Held) -> data.Opened needs { std.sys.Fs, std.sys.Random, files.Notes } {
+    if h.folder.is_away(APP_DB) ?? true { return .Unreadable { why: "iCloud hasn't brought $APP_DB to this Mac yet" } }
+    let came = try h.db.open()
+    if came is .Err(.Newer { .. }) || !h.is_there(BOARDS) { if came is .Err(why) { return .Unreadable { why: why.text() } } } else {
+        let hash = (h.folder.load_here(BOARDS, MOST) ?? .None).map({ move bytes => hash_of(bytes) })
+        if came.is_err() || !h.db.about.imported.any({ one => one.name == BOARDS && hash == Option.Some(one.hash.clone()) }) {
+            h.is_replacing = true
+            return h.read_former()
+        }
+    }
+    let docs = h.boards_there() catch { e => return .Unreadable { why: e.text() } }
+    let text = joined_up(docs) catch { Unfit { why } => return .Unreadable { why: "$APP_DB: $why" } }
+    h.known = .Some(docs)
+    boards_in(std.bytes.of_str(text), APP_DB)
+}
+
+/// The values that the boards are made of.
+fn Held.boards_there(h: Held) -> Map<str, str> needs { std.sys.Fs } fails { NoDb } {
+    let docs: Map<str, str> = Map.new()
+    for key in h.db.keys("")? { if is_of_boards(key) { docs.insert(key.clone(), std.text.from_utf8_lossy(h.db.get(key)? ?? [])) } }
+    docs
+}
+
+priv fn Held.read_former(mut h: Held) -> data.Opened needs { std.sys.Fs, files.Notes } {
     let read = h.folder.load_here(BOARDS, MOST) catch { e => return .Unreadable { why: e.text() } }
     // It was there a moment ago.
     let .Some(bytes) = read else { return .Missing }
     h.opened = .Some(files.Notes.hash(bytes))
-    boards_in(bytes)
+    h.is_importing = true
+    boards_in(bytes, BOARDS)
 }
 
-priv fn boards_in(bytes: [u8]) -> data.Opened {
+priv fn boards_in(bytes: [u8], name: str) -> data.Opened {
     try {
         let doc = strict(bytes)?
         let schema = schema_of(doc) ?? fail Unfit { why: "the file doesn't say which schema it has" }
@@ -66,7 +107,7 @@ priv fn boards_in(bytes: [u8]) -> data.Opened {
             if !is_list { fail Unfit { why: "it has no list of $key" } }
         }
         .Boards(std.json.decode_bytes<json.Kept<data.Workspace>>(bytes) catch { e => fail unfit(e, bytes) })
-    } catch { Unfit { why } => .Unreadable { why: "$BOARDS: $why" } }
+    } catch { Unfit { why } => .Unreadable { why: "$name: $why" } }
 }
 
 /// The Swift app's files say `version`.
@@ -102,57 +143,65 @@ priv fn unfit(e: std.json.Bad, bytes: [u8]) -> Unfit {
     Unfit { why: "line ${at.line}, column ${at.column} isn't what belongs there" }
 }
 
-/// Replaces the boards. When it returns, the drive has them; when it fails, the file is as it was. It waits for no other computer: the first
-/// save is refused while only iCloud has the boards from before, as nobody could keep a copy of them.
+/// Replaces the boards. When it returns, the drive has them; when it fails, what was there is as it was. Only what changed is written.
+/// The first save of boards that were in `workspace.json` makes the file, with all that lay in others beside them.
 pub fn Held.save(mut h: Held, boards: json.Kept<data.Workspace>) needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NotSaved } {
     if h.boards is .Closed { fail .NotOpened }
     if !h.folder.is_same() { fail .Moved }
-    if h.boards is .New && h.has_boards_now() { fail .TurnedUp }
-    if h.boards is .Open && !h.is_backed_up {
-        h.back_up() catch { e => fail unsaved(files.Failed { doing: .Save, name: BOARDS, why: e.why }) }
+    let docs = parted(boards)
+    let had = h.known.clone() ?? Map.new()
+    for (key, text) in docs.entries() { if had.lookup(key) != Option.Some(text.clone()) && (try std.json.Value.parse(text)).is_err() { fail .NoJson } }
+    if h.boards is .New {
+        if h.is_there(APP_DB) != h.is_replacing || !h.is_importing && h.is_there(BOARDS) { fail .TurnedUp }
+        if (h.is_importing || FORMER.any({ one => h.is_there(one.0) })) && !h.is_older_kept { fail .NotKept }
+        h.create(docs, boards.value.last_seq)?
+    } else {
+        h.stays_ours()?
+        if h.known.is_none() { had = h.boards_there() catch { e => fail no_db(e) } }
+        let changes: Vec<Change> = []
+        for (key, text) in docs.entries() { if had.lookup(key) != Option.Some(text.clone()) { changes.push(put_text(key, text)) } }
+        for key in had.keys_view() { if !docs.contains_str(key) { changes.push(Change { key: key.clone() }) } }
+        // Until this is done nobody knows what the file has.
+        h.known = .None
+        // Once a day it is written anew, or what the user took away would stay in it.
+        let is_due = !h.is_backed_up && h.backs_up()
+        (if is_due || h.db.about.is_backup { h.db.rebuild(changes)? } else { h.db.commit(changes)? }) catch { e => fail no_db(e) }
     }
-    let written: str = h.write(BOARDS, std.json.encode<json.Kept<data.Workspace>>(boards))?
-    // Not before: until then it may still be somebody else's that is there.
+    h.known = .Some(docs)
     h.is_backed_up = true
     h.boards = .Open
-    h.remember(written)
     let _ = h.has_sign()
 }
 
-/// Whether anything has the boards' name now, a link too, or iCloud has some that this Mac hasn't got. When macOS doesn't say, yes.
-priv fn Held.has_boards_now(h: Held) -> bool needs { std.sys.Fs, files.Notes } {
-    try { let _ = std.sys.Fs.lstat("${h.place.path()}/$BOARDS")?; true } catch { e => !(e.kind is .NotFound) || (h.folder.is_away(BOARDS) ?? true) }
+/// Whether anything has the name now, a link too, or iCloud has a file of it that this Mac hasn't got. When macOS doesn't say, yes.
+priv fn Held.is_there(h: Held, name: str) -> bool needs { std.sys.Fs, files.Notes } {
+    try { let _ = std.sys.Fs.lstat("${h.place.path()}/$name")?; true } catch { e => !(e.kind is .NotFound) || h.is_only_away(name) }
+}
+priv fn Held.is_only_away(h: Held, name: str) -> bool needs { std.sys.Fs, files.Notes } { if name.contains("/") { false } else { h.folder.is_away(name) ?? true } }
+
+/// Another Mac may have changed the file, when iCloud took it away and brought it back, or it is gone. What this engine has open is still what
+/// it saved: that gets the name again, and what stands there now goes beside it.
+fn Held.stays_ours(mut h: Held) needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NotSaved } {
+    if h.db.is_doubtful { h.known = .None; h.db.open() catch { e => fail no_db(e) } }
+    if h.db.is_same() { return }
+    // What only iCloud has is this one, taken from this Mac.
+    if !h.is_only_away(APP_DB) && h.is_there(APP_DB) { h.theirs = .Some(h.set_aside("clawban.changed-") catch { e => fail unsaved(e) }) }
+    h.db.rebuild([]) catch { e => fail no_db(e) }
 }
 
-/// Indented, as the Rust app does. Gives what it wrote.
-fn Held.write(h: Held, name: str, text: str) -> str needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NotSaved } {
-    let bytes = std.json.format_pretty_with(text, std.json.PrettyOptions { max_output: MOST }) catch { _ => fail .NoJson }
-    h.folder.save_noted(name, bytes) catch { e => fail unsaved(e) }
-    bytes
-}
+fn no_db(e: NoDb) -> NotSaved { if e is .Disk(why) { unsaved(why) } else { .Db(e.clone()) } }
+fn unsaved(e: files.Failed) -> NotSaved { if e.why is .Gone && e.doing is .Save { .Moved } else { .Disk(e.clone()) } }
 
-priv fn unsaved(e: files.Failed) -> NotSaved { if e.why is .Gone { .Moved } else { .Disk(e.clone()) } }
-
-/// Copies the boards that an earlier process left, before this one's first save. A copy less than a day older than they are
-/// stays, so that an engine that starts again and again doesn't push the good one out.
-///
-/// Something else may have changed the file since `open`: another Mac, when iCloud took it away and brought it back. If the backup doesn't
-/// get what is there now, or if that can't be read, it goes beside it. The save fails where nobody could look or keep that.
-priv fn Held.back_up(mut h: Held) needs { std.sys.Fs, std.sys.Random, files.Notes } fails { files.Failed } {
-    let .Some(was) = h.folder.load_here(BOARDS, MOST)? else { return }
-    let is_changed = h.opened != .Some(files.Notes.hash(was))
-    let is_good = !is_changed || boards_in(was) is .Boards(_)
-    let (modified, is_fresh) = try {
-        let modified = std.sys.Fs.lstat("${h.place.path()}/$BOARDS")?.modified
-        // One far ahead of them is from a time when the clock was wrong.
-        (modified, try { (modified.ns - std.sys.Fs.lstat("${h.place.path()}/$BACKUP")?.modified.ns).abs() < DAY_NS } catch { std.sys.IoError { .. } => false })
-    } catch { std.sys.IoError { .. } => return }
+/// Copies what an earlier process left, before this one's first save, but for the journal: what was forgotten in that is to be gone. A copy less
+/// than a day older stays, so that an engine that starts again and again doesn't push the good one out. Says whether it was time for one.
+priv fn Held.backs_up(h: Held) -> bool needs { std.sys.Fs, std.sys.Random, files.Notes } {
     // Another one would take the place of one that only iCloud has, unseen.
-    if !is_good || is_fresh || (h.folder.is_away(BACKUP) ?? true) {
-        if is_changed { h.theirs = .Some(h.keep_copy(if is_good { "workspace.changed-" } else { "workspace.unreadable-" }, was, base.Moment.at(modified))?) }
-        return
-    }
-    // Boards of an older Clawban stay somebody else's in the backup. A start with either put in their place is a first one again.
-    let saved = if h.folder.has_note(BOARDS, files.Notes.hash(was)) { try h.folder.save_noted(BACKUP, was, .Some(as_backup(was))) } else { try h.folder.save(BACKUP, was) }
-    if is_changed { h.theirs = .Some(if saved.is_ok() { BACKUP.clone() } else { h.keep_copy("workspace.changed-", was, base.Moment.at(modified))? }) }
+    if h.folder.is_away(APP_BACKUP) ?? true { return false }
+    let is_fresh = try {
+        let modified = std.sys.Fs.lstat("${h.place.path()}/$APP_DB")?.modified
+        // One far ahead of it is from a time when the clock was wrong.
+        (modified.ns - std.sys.Fs.lstat("${h.place.path()}/$APP_BACKUP")?.modified.ns).abs() < DAY_NS
+    } catch { std.sys.IoError { .. } => false }
+    if !is_fresh { let _ = (try h.db.copy_to(APP_BACKUP, "journal/")).is_ok() }
+    !is_fresh
 }

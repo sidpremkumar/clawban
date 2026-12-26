@@ -29,7 +29,7 @@ test "each setting can be set to what it is at first, and one that can be unset 
             // Only one that isn't set isn't in the file, and what came after the Rust app, until something in it is changed.
             let is_later: bool = s.section is "voice" | "skills"
             assert at.is_some() != (is_later || s.kind.starts_with("Option<"))
-            let first: str = if !is_later { "null" } else if s.kind == "VoiceBackend" { s.choices[0].0.clone() } else { s.start.clone() }
+            let first: str = if !is_later { "null" } else if s.kind == "VoiceBackend" || s.kind == "VoiceHoldKey" { s.choices[0].0.clone() } else { s.start.clone() }
             let _ = o.act(setting(s.key, if at is .Some(node) { text[node.start..node.end].clone() } else { first }), AT)?
         }
         assert o.settings.value == data.Settings {} && o.last() == 0
@@ -53,6 +53,19 @@ test "voice and skills are in the file from their first change until all is as i
     }
 }
 
+test "the key to speak is saved, read back, and gone from the file once it is either Option again" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        for (value, is) in [("\"rightOption\"", data.VoiceHoldKey.RightOption), ("\"fn\"", .Fn)] {
+            let _ = o.act(setting("voice.holdKey", value), AT)?
+            assert o.settings.value.voice_now() == data.SettingsVoice { hold_key: is }
+            assert std.json.decode<json.Kept<data.Settings>>(std.sys.Fs.read_text(SAVED)?)? == o.settings
+        }
+        let _ = o.act(setting("voice.holdKey", "\"option\""), AT)?
+        assert o.settings.value == data.Settings {} && !std.sys.Fs.read_text(SAVED)?.contains("voice")
+    }
+}
+
 test "what is no setting, no value for it or not from the user is refused, and nothing changes" {
     provide { files.Fake, Titles } {
         let o: Owner = opened("one")?
@@ -61,6 +74,7 @@ test "what is no setting, no value for it or not from the user is refused, and n
             ("appearance.mode", "\"blue\""), ("missions.maxParallelStages", "-1"), ("review.bots", "[1]")
             // A command is no setting, and what hears doesn't speak.
             ("voice.sttCommand", "\"say\""), ("voice.ttsCommand", "\"say\""), ("voice.sttBackend", "\"/bin/sh\""), ("voice.sttBackend", "\"off\""), ("voice.ttsBackend", "\"hex\""), ("voice.ttsBackend", "\"whisper_cpp\"")
+            ("voice.holdKey", "\"command\""), ("voice.holdKey", "null"), ("voice.holdKey", "58")
             ("voice.spokenAcks", "null"), ("voice", "{}"), ("skills.selectedPacks", "[\"\"]"), ("skills.selectedPacks", "\"review\""), ("labs.voice", "true")
             ("skills.trustedRepos", "[\"garden\"]"), ("skills.trustedRepos", "[\"/\"]"), ("skills.trustedRepos", "[\"/w/../etc\"]"), ("skills.trustedRepos", "[\"~/w\"]")
             // Two settings at once, or the end of the file.
@@ -123,14 +137,12 @@ test "what couldn't be saved is saved once more when the user asks for it, the b
         assert none.is_empty() && o.news("one", o.last() - 1).events == [.Changed(.Health)]
         assert std.json.decode<json.Kept<data.Settings>>(std.sys.Fs.read_text(SAVED)?)? == o.settings && !o.settings.value.rex.value.enabled
         // What no save mends stays, and the user reads so, also when something else was saved.
-        o.without_notes = .Some(AT)
-        assert why(try o.act(saving(.User), later)).contains("saving again doesn't change that")
         o.left_behind = .Some(data.Trouble { since: AT, text: "Left.", in_files: true })
         o.trouble = .Some(data.Trouble { since: AT, text: "Not saved.", in_files: true })
         let notes: Vec<str> = o.act(saving(.User), later)?.notes
-        assert notes.len() == 3 && notes[0].contains("saved again") && notes[1].contains("starts next") && o.trouble.is_none()
+        assert notes.len() == 2 && notes[0].contains("saved again") && notes[1].contains("starts next") && o.trouble.is_none()
         let .Health(stay) = o.read(.Health)? else { assert false; return }
-        assert stay.len() == 2 && stay.all({ one => one.in_files })
+        assert stay.len() == 1 && stay.all({ one => one.in_files })
     }
 }
 

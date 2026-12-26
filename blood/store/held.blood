@@ -21,14 +21,22 @@ pub linear struct Held {
     /// Everything with it fails with `Gone` once the data folder was moved or replaced. The engine gives it to `keys.Stored` too.
     pub folder: files.Folder
     boards: Boards
-    /// The hash of what `open` read.
+    /// The engine's own file, open once there are boards in it.
+    db: AppDb
+    /// What it has of the boards. `.None` when a save failed, until the next one has looked.
+    known: Option<Map<str, str>> = .None
+    /// The boards are still in `workspace.json`.
+    is_importing: bool = false
+    /// They are, and there is an [[APP_DB]] whose place they take.
+    is_replacing: bool = false
+    /// There is a copy of what an older Clawban left, or there was nothing to copy.
+    is_older_kept: bool = false
+    /// The hash of the `workspace.json` that `open` read.
     opened: Option<Vec<u8>>
     /// The boards from before this process were copied, or it was tried.
     is_backed_up: bool
-    /// The file in the data folder that has the boards which something else saved after `open`, and which this process replaced.
+    /// The file in the data folder that has the boards which something else put there after `open`, and which this process replaced.
     pub theirs: Option<str> = .None
-    /// Whether the disk keeps a note on a file. `.None` before anything showed it.
-    has_notes: Option<bool> = .None
 }
 
 pub enum NotHeld {
@@ -64,7 +72,7 @@ fn name_here(name: str) -> str {
     if name.len() > 8 && name.starts_with(".") && name.ends_with(".icloud") { name[1..name.len() - 7].clone() } else { name.clone() }
 }
 
-/// What one name in the data folder tells of a folder without `workspace.json`. This is the one list for it.
+/// What one name in the data folder tells of a folder without boards. This is the one list for it.
 @derive(Copy, Eq) enum Tells {
     /// There were boards: nothing starts in that folder.
     Boards
@@ -78,14 +86,13 @@ fn name_here(name: str) -> str {
 }
 
 fn tells(name: str) -> Tells {
-    if name.starts_with("workspace.") { return .Boards }
+    if name.starts_with("workspace.") || name.starts_with("clawban.") && name.contains(".bdb") { return .Boards }
     if name.starts_with("swift-backup-") || name.starts_with(COPIES) { return .Likely }
     match name {
         "store.json" => .Swift
         "settings.json" | "canvases" => .Likely
-        "icons" | "outbox.json" | "rex-prompts" | "rex-state" | "secrets.json" | "session-restarts.json" | "t3-token" | "tokens" => .Older
-        // How the window was left. This Clawban's window may write it before its engine first saves, so a new user may have it.
-        "ui-state.json" => .Nothing
+        "icons" | "journal" | "outbox.json" | "rex-prompts" | "rex-state" | "secrets.json" | "session-restarts.json" | "t3-token" | "tokens" => .Older
+        // How the window was left isn't in this list. The window may write it before the engine first saves, so a new user may have it.
         _ => .Nothing
     }
 }
@@ -100,19 +107,19 @@ pub fn Held.is_bare(h: Held) -> bool needs { std.sys.Fs } {
     } catch { std.sys.IoError { .. } => false }
 }
 
-/// What the names in the folder say, without writing anything. `.None` is a `workspace.json` to read.
+/// What the names in the folder say, without writing anything. `.None` is boards to read.
 fn look(place: Place) -> Option<data.Opened> needs { std.sys.Fs } {
     try {
         // Copies of the boards tell as much as the sign does.
         let had_boards = std.sys.Fs.exists(sign(place))?
         let is_likely = false
         let is_swift = false
-        let is_away = false
+        let away = ""
         if std.sys.Fs.exists(place.path())? {
             for entry in std.sys.Fs.list(place.path())? {
-                if entry.name == BOARDS { return .None }
+                if entry.name == BOARDS || entry.name == APP_DB { return .None }
                 let name = name_here(entry.name)
-                is_away = is_away || name == BOARDS
+                if name == BOARDS || name == APP_DB { away = name.clone() }
                 match tells(name) {
                     .Boards => had_boards = true
                     .Swift => is_swift = true
@@ -123,7 +130,7 @@ fn look(place: Place) -> Option<data.Opened> needs { std.sys.Fs } {
             }
         }
         // The Swift app has canvases too, and its file stays for good beside newer boards.
-        if is_away { .Some(.Unreadable { why: "iCloud hasn't brought $BOARDS to this Mac yet" }) } else if had_boards { .Some(.Missing) } else if is_swift { .Some(.OldSwift) } else if is_likely { .Some(.Missing) } else { .Some(.New) }
+        if !away.is_empty() { .Some(.Unreadable { why: "iCloud hasn't brought $away to this Mac yet" }) } else if had_boards { .Some(.Missing) } else if is_swift { .Some(.OldSwift) } else if is_likely { .Some(.Missing) } else { .Some(.New) }
     } catch { e => .Some(.Unreadable { why: said(e.kind) }) }
 }
 
@@ -159,11 +166,12 @@ pub fn Held.take(place: Place, who: Who) -> Held needs { std.sys.Fs, files.Notes
     folder = folder.known_by(lock.0, lock.1)
     // The lock holds without the note.
     let _ = has_left_note(fd)
-    Held { fd: move fd, lock, who, place: place.clone(), folder, boards: .Closed, opened: .None, is_backed_up: false }
+    Held { fd: move fd, lock, who, place: place.clone(), folder, boards: .Closed, db: AppDb.closed(folder, APP_DB), opened: .None, is_backed_up: false }
 }
 
 pub fn Held.release(move h: Held) needs { std.sys.Fs } {
-    let Held { fd, .. } = move h
+    let Held { fd, db, .. } = move h
+    db.close()
     std.sys.Fs.close_quiet(move fd)
 }
 
@@ -182,11 +190,12 @@ priv fn has_left_note(fd: std.os.Fd) -> bool needs { std.sys.Fs } {
     } catch { std.sys.IoError { .. } => false }
 }
 
-/// Takes away what saves of this engine's left that were cut off. What was there `before` stays. For the start, and saves work beside it too.
-/// So does the journal's folder: a cut-off save there may have words that were forgotten since.
-pub fn Held.clear_leftovers(h: Held, before: Option<base.Moment>) needs { std.sys.Fs } {
+/// Takes away what saves of this engine's left that were cut off, and the former files that were taken over. What was there `before` stays. For the
+/// start, and saves work beside it too.
+pub fn Held.clear_leftovers(mut h: Held, before: Option<base.Moment>) needs { std.sys.Fs, std.sys.Random, files.Notes } {
     let _ = (try h.folder.clear_leftovers(before.map({ move at => std.time.Timestamp { ns: at.ms * 1_000_000 } }))).is_ok()
-    if (try h.inner(.Journal)) is .Ok(journal) { let _ = (try journal.clear_leftovers()).is_ok() }
+    let _ = (try h.folder.clear_store_leftovers()).is_ok()
+    h.finish_import()
 }
 
 /// Without the sign the boards are as safe, and the next save tries again.
@@ -204,21 +213,19 @@ fn Held.has_sign(h: Held) -> bool needs { std.sys.Fs } {
 /// One of the folders in the data folder, made for this user alone when it isn't there. A link in its place is refused, also later.
 /// `files.Folder` takes no name that leads out of it, and its files are this user's alone. It is ours only as long as the data folder is.
 pub fn Held.inner(h: Held, which: Inner) -> files.Folder needs { std.sys.Fs } fails { files.Failed } {
-    let name = match which { .Canvases => "canvases", .Journal => "journal", .Icons => "icons", .Logs => "logs", .Digests => "digests", .Renders => "renders", .States => "rex-state", .Prompts => "rex-prompts", .Tokens => "tokens", .Attachments => "attachments", .Asks => "asks", .Recovery => "recovery" }
+    let name = match which { .Icons => "icons", .Logs => "logs", .Digests => "digests", .Renders => "renders", .States => "rex-state", .Prompts => "rex-prompts", .Tokens => "tokens", .Attachments => "attachments", .Asks => "asks", .Recovery => "recovery" }
     let path = "${h.place.path()}/$name"
     if !h.folder.is_same() { fail files.Failed { doing: .Open, name, why: .Gone } }
     files.Folder.open(path)?.known_by(h.lock.0, h.lock.1).unlinked()?
 }
 
 @derive(Copy, Eq) pub enum Inner {
-    /// The canvases' pages, the boards' icons, the logs, the handoffs of coordinators, the pictures of canvases, and those pasted into messages.
-    Canvases, Icons, Logs, Digests, Renders, Attachments
+    /// The boards' icons, the logs, the handoffs of coordinators, the pictures of canvases, and those pasted into messages.
+    Icons, Logs, Digests, Renders, Attachments
     /// What the hook in Rex says of its agents (`rex.STATES`), what a new one there is told to read, and their tokens.
     States, Prompts, Tokens
     /// Empty: Claude Code is asked in it, so that it reads no project's instructions.
     Asks
     /// What `recover` keeps of the app: unsent text, and how it ended.
     Recovery
-    /// What was decided and learned on each board: `journal.blood`.
-    Journal
 }

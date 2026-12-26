@@ -8,11 +8,11 @@ priv layer Played(left: Shared<std.sync.Mutex<Vec<Heard>>>, opened: Shared<std.s
 }
 
 /// What a talk goes through, and how often it opened the microphone.
-priv fn goes(said: Vec<Heard>) -> (Vec<Speech>, u64) {
+priv fn goes(said: Vec<Heard>, key: str = "⌥") -> (Vec<Speech>, u64) {
     let (left, opened) = (Shared.new_mutex<Vec<Heard>>(said.clone()), Shared.new_mutex<u64>(0))
     defer Shared.release_mutex<Vec<Heard>>(move left)
     defer Shared.release_mutex<u64>(move opened)
-    let (talk, out): (PushToTalk, Vec<Speech>) = (PushToTalk {}, [])
+    let (talk, out): (PushToTalk, Vec<Speech>) = (PushToTalk { key: key.clone() }, [])
     provide { Played(left, opened) } { for _ in 0..said.len() { if talk.next() { out.push(talk.is.clone()) } } }
     (out, Shared.with_mutex(opened) { mut n => n })
 }
@@ -36,7 +36,10 @@ test "without a microphone, the user's yes or a model it says what to do instead
         assert went.len() == 2 && went[1] is .Denied(why) && why.contains("ype it here")
     }
     assert goes([.Held, .NoModel, .LetGo]).0 == [.Listening(""), .ModelMissing] && NO_MODEL.contains("never sends your voice to Apple")
-    assert goes([.Held, .LetGo, .All("  ")]).0[2] is .Denied(why) && why == SILENCE
+    for key in ["⌥", "Right ⌥", "fn"] {
+        assert goes([.Held, .LetGo, .All("  ")], key).0[2] is .Denied(why) && why == "I heard nothing. Hold $key while you speak, or type it here."
+        assert goes([.Held, .Asked], key).0[1] is .Denied(asks) && asks.contains("Then hold $key and say it again")
+    }
 }
 
 test "the user's own program gets the sound once the key is up" {

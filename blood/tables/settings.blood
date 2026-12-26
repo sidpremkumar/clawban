@@ -35,7 +35,7 @@ pub fn sections() -> Vec<Section> {
         ("grafana", "integrations", "Grafana", "chart.bar", "Grafana URL and token so the captain and mates can chart live queries on canvases", "charts prometheus clickhouse token metrics canvas"),
         ("hex", "integrations", "Hex", "mic", "Hex's MCP server for the agents' command lines (anoma.ly/hex)", "voice dictation speech microphone mic meetings transcript whisper parakeet anoma.ly mcp"),
         ("usage", "integrations", "Provider quotas", "chart.bar", "What is left of your Claude, Codex, Gemini and Cursor limits, and when they start again", "usage quota limit remaining left weekly session reset claude codex gemini cursor codexbar"),
-        ("voice", "voice", "Voice", "mic", "What hears you and what speaks to you, on this Mac", "speech to text speaking listening talk stt tts whisper mlx apple spoken acknowledgement"),
+        ("voice", "voice", "Voice", "mic", "What hears you and what speaks to you, on this Mac", "speech to text speaking listening push to talk key hold option fn stt tts whisper mlx apple spoken acknowledgement"),
         ("links", "links", "Links", "link", "Where Linear tickets, pull requests and pasted PR links open: Clawban's chat, T3 Code, Rex, the browser, Donzo", "open paste pr pull request github url browser donzo t3 chat cmd v cmd n session review link"),
         ("captainInstructions", "captain", "Captain instructions", "text.bubble", "Standing instructions every board's captain follows", "prompt rules system prompt standing global instructions"),
         ("skills", "skills", "Skill packs", "sparkles", "SKILL.md packs that every agent Clawban starts is given, and the repositories trusted to bring theirs", "skill.md skills pack trust repository repo project global prompt instructions"),
@@ -67,11 +67,12 @@ priv fn choices_of(key: str, kind: str) -> Vec<(str, str)> {
         "MergeMethod" => [("\"squash\"", "Squash and merge"), ("\"merge\"", "Create a merge commit"), ("\"rebase\"", "Rebase and merge")]
         "RexCli" => [("\"claude\"", "Claude Code"), ("\"codex\"", "Codex"), ("\"agy\"", "Antigravity")]
         "VoiceBackend" => [("\"apple\"", "Apple"), ("\"whisper_cpp\"", "whisper.cpp"), ("\"mlx_audio\"", "MLX Audio"), ("\"hex\"", "Hex")]
+        "VoiceHoldKey" => [("\"option\"", "Option (⌥)"), ("\"rightOption\"", "Right Option (Right ⌥)"), ("\"fn\"", "fn")]
         _ => []
     }
 }
 
-/// `settings.json`: what the user chose. The engine owns it.
+/// `settings` in `clawban.bdb`: what the user chose. The engine owns it.
 pub fn settings() -> Vec<Setting> {
     [Setting {
         key: key.clone(), kind: kind.clone(), start: start.clone(), section: section.clone(), title: title.clone(), about: about.clone(), choices: choices_of(key, kind)
@@ -119,6 +120,7 @@ pub fn settings() -> Vec<Setting> {
         ("t3.model", "Option<str>", ".None", "models", "Model", "Unset, it is T3 Code's own choice."),
         ("t3.models", "json.Kept<ByRole<T3Model>>", "no_models()", "models", "Model for each role", "Unset, it is the model above."),
         ("t3.provider", "Option<str>", ".None", "models", "Provider", ""),
+        ("voice.holdKey", "VoiceHoldKey", ".Option", "voice", "Push to talk", "The key that you hold to speak."),
         ("voice.spokenAcks", "bool", "true", "voice", "Speak acknowledgements", "Says a few words when it has heard you."),
         ("voice.sttBackend", "VoiceBackend", ".Apple", "voice", "Speech to text", "What writes down what you say."),
         ("voice.ttsBackend", "VoiceBackend", ".Apple", "voice", "Text to speech", "What reads answers to you."),

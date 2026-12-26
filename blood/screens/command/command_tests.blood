@@ -65,7 +65,7 @@ impl ui.App<In> for Seat {
     fn on(mut a: Self, msg: In, mut cmds: ui.Cmds<In>) { a.s.on(msg.clone(), mut cmds) }
 }
 /// Blood's `speak` writes a letter that isn't ASCII as a `?` for each of its bytes.
-priv fn plain(words: str) -> str { words.replace("·", "??").replace("“", "???").replace("”", "???").replace("’", "???") }
+priv fn plain(words: str) -> str { words.replace("·", "??").replace("“", "???").replace("”", "???").replace("’", "???").replace("⌥", "???") }
 /// All that a screen reader finds.
 priv fn Seat.says(mut a: Seat) -> str {
     let (scene, sh) = (ui.Scene.open<In>(4096, 1280.0, 800.0), ui.Window.headless(.Dark))
@@ -247,6 +247,16 @@ test "a message that wasn't sent is there again, and neither a heard one nor one
 test "at rest it says what it is for, and what is heard while somebody speaks" {
     let a = seated()
     assert a.says().contains("Clawban: $HINT")
+    // How to talk stands there and in the open bar, with the key that is picked in Settings.
+    for key in ["⌥", "Right ⌥", "fn"] {
+        let b = seated()
+        b.s.key = key.clone()
+        assert b.says().contains(plain("Hold $key to talk"))
+        let _ = b.does(.Open {})
+        assert b.says().contains(plain("Hold $key to talk · Esc closes"))
+        let _ = b.does(.Voice(.Heard("tell garden: water twice")))
+        assert !b.says().contains(plain("Hold $key to talk · Esc closes"))
+    }
     let _ = a.does(.Voice(.Hearing("go to the har")))
     assert !a.s.is_open()
     for voice in [Voice.Listening, .Trouble("The microphone is off.")] { let _ = a.does(.Voice(voice.clone())); assert a.does(.Voice(voice.clone())).sent.is_empty() && voice.line() != "" }

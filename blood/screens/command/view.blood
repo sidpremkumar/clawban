@@ -38,10 +38,14 @@ pub fn draw_over(mut v: ui.View<In>, key: str, s: Bar, t: kit.Theme) {
     }
 }
 
+/// How to speak instead of typing.
+pub fn Bar.talk(s: Bar) -> str { "Hold ${s.key} to talk" }
+
 /// What the keys do now.
 priv fn Bar.keys(s: Bar) -> str {
     if s.app.is_some() { return "Heard, so only the button opens it · Esc closes" }
     if s.mode() == .Go && s.wants_press(s.picked ?? 0) { return "Heard, so only a click opens it · ↑↓ picks · Esc closes" }
+    if s.words.value.trim() == "" { return "${if s.lines() == 0 { "" } else { "↵ opens · ↑↓ picks · " }}${s.talk()} · Esc closes" }
     if s.mode() != .Do && s.lines() == 0 { return "Esc closes" }
     match s.mode() {
         .Go => "↵ opens · ↑↓ picks · Esc closes"
@@ -180,11 +184,12 @@ pub fn draw_rest(mut v: ui.View<In>, key: str, s: Bar, t: kit.Theme) {
         let tone: kit.Tone = if heard == "" { .TextDim } else { .Text }
         let says = if heard == "" { HINT } else { heard }
         v.stack("box", ui.Box { max_w: t.scaled(RESTS_WIDE), style: v.style(look) }) { mut v =>
-            kit.pressable(mut v, "Clawban: $says", kit.RowLook {}, t, .Open {})
+            kit.pressable(mut v, "Clawban: $says", kit.RowLook { help: s.talk() }, t, .Open {})
             v.row("over", ui.Box { align: .Center, gap: kit.SPACE_MD, pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_SM) }) { mut v =>
                 v.decorative()
                 kit.symbol(mut v, "icon", if heard == "" { "command" } else { "mic" }, t.icon(.Meta), t.color(tone))
                 kit.one_line(mut v, "hint", says, t.words(mut v, .Meta, tone))
+                if heard == "" { v.text("talk", s.talk(), t.words(mut v, .Micro, .TextFaint)) }
                 v.text("keys", "⌘K", t.words(mut v, .Micro, .TextFaint))
             }
         }
@@ -207,6 +212,6 @@ pub fn draw_pill(mut v: ui.View<In>, key: str, s: Bar, t: kit.Theme) {
     v.row(key, ui.Box { w: .Hug, align: .Center, gap: kit.SPACE_SM, style: v.style(look) }) { mut v =>
         draw_low(mut v, s, t)
         let heard = s.voice.live()
-        kit.button(mut v, "open", if heard == "" { "Clawban" } else { base.cut(heard, 40) }, kit.ButtonLook { icon: if heard == "" { "command" } else { "mic" }, shortcut: "⌘K", tip: HINT }, t, .Open {})
+        kit.button(mut v, "open", if heard == "" { "Clawban" } else { base.cut(heard, 40) }, kit.ButtonLook { icon: if heard == "" { "command" } else { "mic" }, shortcut: "⌘K", tip: "$HINT. ${s.talk()}." }, t, .Open {})
     }
 }

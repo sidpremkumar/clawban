@@ -277,7 +277,7 @@ pub struct LearnFact {
 @derive(std.Json, Eq)
 pub struct LearnSnapshotInfo { pub name: str, pub commit_sha: str = "", pub delta_bytes: u64 = 0, pub route_count: u32 = 0 }
 
-/// Live Repo Learn branch diff and commit time-travel state reported by `clawban-workshop` (memory-only; never `workspace.json`).
+/// Live Repo Learn branch diff and commit time-travel state reported by `clawban-workshop` (memory-only; never `clawban.bdb`).
 @derive(std.Json, Eq)
 pub struct LearnState {
     pub repo: str = "", pub branch: str = "", pub commit_sha: str = ""
@@ -303,7 +303,7 @@ pub struct PinnedPinInfo {
     pub commit: str = "", pub generation: u64 = 0
 }
 
-/// Live Capsule & 3x Red-to-Green verdict state reported by `clawban-workshop` (memory-only; never `workspace.json`).
+/// Live Capsule & 3x Red-to-Green verdict state reported by `clawban-workshop` (memory-only; never `clawban.bdb`).
 @derive(std.Json, Eq)
 pub struct CapsuleState {
     pub id: str = "", pub repo: str = "", pub commit: str = "", pub head_ref: str = "", pub persona: str = ""
@@ -341,7 +341,7 @@ pub struct CapsuleState {
     pub missing_anchor: str = ""
 }
 
-/// Live Multiverse observation-branch and diff summary reported by `clawban-workshop` (memory-only; never `workspace.json`).
+/// Live Multiverse observation-branch and diff summary reported by `clawban-workshop` (memory-only; never `clawban.bdb`).
 @derive(std.Json, Eq) pub struct MultiverseState {
     pub run_id: str = "", pub snapshot: str = "", pub branches: Vec<MultiverseBranchInfo> = []
     pub branch_diffs: u64 = 0, pub paused_reason: str = "", pub error: str = ""
@@ -418,7 +418,7 @@ pub fn CapsuleVerdictKind.label(kind: CapsuleVerdictKind) -> str { match kind { 
     RunGauntlet { root: str }
 }
 
-/// The `Read.Workshop` page served by `clawban-engine` (memory-only; never written into `workspace.json`).
+/// The `Read.Workshop` page served by `clawban-engine` (memory-only; never written into `clawban.bdb`).
 @derive(std.Json, Eq)
 pub struct WorkshopPage {
     pub health: WorkshopHealth = .Starting

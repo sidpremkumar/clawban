@@ -105,9 +105,9 @@ test "an engine whose app is gone ends half a minute later by itself, with a new
             let is_good: bool = provide { engine.InStore(b.place, b.held) } { (try b.server.serve(mut b.hub, b.listener, b.desk)).is_ok() }
             let took: u64 = (Shared.with_mutex(night) { mut n => n.now } - begins) / MS
             b.release()
-            let boards = std.json.decode<json.Kept<data.Workspace>>(std.sys.Fs.read_text("$home/workspace.json")?)?.value
+            let boards = kept_at(home)?.value
             assert boards.boards.len() == 1 && boards.boards[0].value.name == data.FIRST_BOARD && boards.boards[0].value.columns.len() == data.FIRST_COLUMNS.len() && boards.cards.len() == 2
-            assert is_good && is_kept && took == data.ALONE_MS.to_u64() && std.sys.Fs.exists("$home/workspace.json")? && !std.sys.Fs.exists("$home/renders/canvas-old.png")?
+            assert is_good && is_kept && took == data.ALONE_MS.to_u64() && !std.sys.Fs.exists("$home/renders/canvas-old.png")?
         }
     }
 }
@@ -116,6 +116,14 @@ priv fn set_mode(path: str, mode: u32) needs { std.sys.Fs, std.os.Libc } fails {
     let fd = std.sys.Fs.open(path, .Read)?
     defer std.sys.Fs.close_quiet(move fd)
     std.os.fchmod(fd.borrow().raw_fd(), mode)?
+}
+
+/// The boards that an engine before left there.
+priv fn kept_at(home: str) -> json.Kept<data.Workspace> needs { std.sys.Fs, std.sys.Random, files.Notes } fails { store.BadPlace, store.NotHeld, data.Refused } {
+    let held = store.Held.take(store.Place.new(home)?, .Engine)?
+    let found = held.open()
+    held.release()
+    if move found is .Boards(there) { there } else { fail data.Refused { why: "no boards" } }
 }
 
 /// What the folder has been left with, and what a start of the engine makes of it: a refusal that says this, or so many boards.
@@ -160,8 +168,8 @@ test "the first board is made once, only in a folder that was read to its end an
                 // On a disk that takes no notes this tells the engine that it saved the boards itself.
                 if it.is_ours { std.sys.write_text("$home/workspace.saved", std.text.to_hex(files.Notes.hash(std.bytes.of_str(it.text))))? }
             }
-            let boards = "$home/workspace.json"
-            let was: str = ""
+            let boards = "$home/clawban.bdb"
+            let was = json.keep(data.Workspace {})
             // The second start finds what the first one left, even when that ended before it left its sign beside the folder.
             for turn in 0..2 {
                 provide { Told(home, "/made/up"), engine.OnThisMac, engine.NoBearers, Nothing, Nobody } {
@@ -171,18 +179,20 @@ test "the first board is made once, only in a folder that was read to its end an
                             b.release()
                             assert it.refusal == "" && all == it.boards
                         }
-                        .Err(why) => { assert it.refusal != "" && why.why.contains(it.refusal) && (it.name == "workspace.json" || !std.sys.Fs.exists(boards)?) }
+                        .Err(why) => { assert it.refusal != "" && why.why.contains(it.refusal) && !std.sys.Fs.exists(boards)? }
                     }
                 }
                 if it.refusal != "" { continue }
-                let now = std.sys.Fs.read_text(boards)?
+                let now = kept_at(home)?
                 if turn == 0 { was = now } else { assert now == was }
                 std.sys.Fs.remove("$home.had-boards")?
             }
             // Nobody can read the one that is shut, so only its size tells.
             if it.is_shut { assert std.sys.Fs.stat(path)?.len == it.text.len(); continue }
             // An older Clawban's boards get a line that says when this one came, and nothing else.
-            if it.name == "workspace.json" && it.refusal == "" && !it.is_ours { assert std.json.decode<json.Kept<data.Workspace>>(was)?.value.before.is_some(); continue }
+            if it.name == "workspace.json" && it.refusal == "" && !it.is_ours { assert was.value.before.is_some() && !std.sys.Fs.exists(path)?; continue }
+            let is_taken = ["workspace.json", "session-restarts.json"].any({ name => name == it.name })
+            if is_taken && it.refusal == "" { assert !std.sys.Fs.exists(path)?; continue }
             if it.name != "" && !it.name.ends_with("-tmp") { assert std.sys.Fs.read_text(path)? == it.text }
         }
     }

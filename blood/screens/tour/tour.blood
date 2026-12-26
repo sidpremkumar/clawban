@@ -8,7 +8,7 @@ const FRAME_NS: u64 = 8_333_333
 /// A card that is approved, and an app that lifts into the window.
 const SINKS_NS: u64 = 145_000_000
 const LIFTS_NS: u64 = 210_000_000
-/// How long a key stays down that was pressed without a hand on it, and fn so that its wave can be seen.
+/// How long a key stays down that was pressed without a hand on it, and the one to talk so that its wave can be seen.
 const TAP_NS: u64 = 140_000_000
 const HOLD_NS: u64 = 1_100_000_000
 priv const WAKES_NS: u64 = 260_000_000
@@ -39,7 +39,7 @@ priv const WAKES_NS: u64 = 260_000_000
     Trouble(str)
 }
 
-@derive(Copy, Eq) pub enum Cap { Fn, Bar, Esc }
+@derive(Copy, Eq) pub enum Cap { Talk, Bar, Esc }
 
 pub enum In {
     Back, Next, Close
@@ -66,6 +66,8 @@ pub struct Tour {
     pub still: bool = false
     /// Something is read aloud right now.
     pub speaks: bool = false
+    /// What the key is called that is held to talk, by the user's settings.
+    pub key: str = "⌥"
     /// The repo that the user picked.
     pub folder: str = ""
     step: Step = .Talk
@@ -73,7 +75,7 @@ pub struct Tour {
     /// The cap under the pointer's press, and one that goes up again by itself, with when it went down.
     under: Option<Cap> = .None
     tap: Option<(Cap, Option<u64>)> = .None
-    /// The real fn is down.
+    /// The real key to talk is down.
     hears: bool = false
     waits: bool = false
     wave: Glide = Glide { long_ns: WAKES_NS }
@@ -96,13 +98,13 @@ pub fn Tour.next_id(s: Tour) -> ui.Id { s.panel().child("foot").child("next").ch
 fn Tour.panel(s: Tour) -> ui.Id { kit.panel_id(s.at) }
 fn Tour.stage(s: Tour) -> ui.Id { s.panel().child("stage").child("on") }
 fn Tour.cap_id(s: Tour, cap: Cap) -> ui.Id {
-    match cap { .Fn => s.stage().child("talk").child("fn"), .Esc => s.stage().child("esc").child("cap"), .Bar => s.stage().child("set-up").child("keys").child("bar") }.child("press")
+    match cap { .Talk => s.stage().child("talk").child("key"), .Esc => s.stage().child("esc").child("cap"), .Bar => s.stage().child("set-up").child("keys").child("bar") }.child("press")
 }
 
 /// Whether what is heard is for the tour and not for the bar.
 pub fn Tour.listens(s: Tour) -> bool { s.step is .Talk }
 
-fn Tour.is_down(s: Tour, cap: Cap) -> bool { s.under == .Some(cap) || (s.tap is .Some((one, _)) && one == cap) || cap is .Fn && s.hears }
+fn Tour.is_down(s: Tour, cap: Cap) -> bool { s.under == .Some(cap) || (s.tap is .Some((one, _)) && one == cap) || cap is .Talk && s.hears }
 
 fn Tour.go(mut s: Tour, ix: u64) {
     let all = steps()
@@ -149,17 +151,17 @@ pub fn Tour.hear(mut s: Tour, what: Hears) {
     s.wakes()
 }
 
-priv fn Tour.wakes(mut s: Tour) { s.wave.turn(s.is_down(.Fn), s.now, s.still) }
+priv fn Tour.wakes(mut s: Tour) { s.wave.turn(s.is_down(.Talk), s.now, s.still) }
 
 priv fn Tour.press(mut s: Tour, cap: Cap, mut cmds: ui.Cmds<In>) {
     match cap {
         .Esc => s.lands(mut cmds)
         .Bar => s.leave(.Bar)
         // A pointer held it for as long as the user liked, and `measured` saw that. Any other press is held for them.
-        .Fn => if s.under == .Some(.Fn) { s.under = .None; s.wakes(); s.greet() } else {
+        .Talk => if s.under == .Some(.Talk) { s.under = .None; s.wakes(); s.greet() } else {
             s.trouble = ""
             s.words = ""
-            s.tap = .Some((.Fn, .None))
+            s.tap = .Some((.Talk, .None))
             s.wakes()
         }
     }
@@ -201,9 +203,9 @@ pub fn Tour.measured<Msg>(mut s: Tour, w: ui.Scene<Msg>, now_ns: u64) -> bool {
     let again = s.list.measured(w, s.panel().child("words").child("list"))
     let pressed = w.pressed()
     let under: Option<Cap> = .None
-    if !pressed.is_none() { for cap in [Cap.Fn, .Bar, .Esc] { if s.cap_id(cap) == pressed { under = .Some(cap) } } }
+    if !pressed.is_none() { for cap in [Cap.Talk, .Bar, .Esc] { if s.cap_id(cap) == pressed { under = .Some(cap) } } }
     if under != s.under {
-        if under == .Some(.Fn) { s.words = ""; s.trouble = "" }
+        if under == .Some(.Talk) { s.words = ""; s.trouble = "" }
         s.under = under
         again = true
     }
@@ -213,7 +215,7 @@ pub fn Tour.measured<Msg>(mut s: Tour, w: ui.Scene<Msg>, now_ns: u64) -> bool {
         else if now_ns >= from + long_of(cap) {
             s.tap = .None
             again = true
-            if cap is .Fn { s.greet() }
+            if cap is .Talk { s.greet() }
         }
     }
     s.wakes()
@@ -224,7 +226,7 @@ pub fn Tour.measured<Msg>(mut s: Tour, w: ui.Scene<Msg>, now_ns: u64) -> bool {
     again || now_ns != was && (wave || card || app || s.ripples())
 }
 
-priv fn long_of(cap: Cap) -> u64 { if cap is .Fn { HOLD_NS } else { TAP_NS } }
+priv fn long_of(cap: Cap) -> u64 { if cap is .Talk { HOLD_NS } else { TAP_NS } }
 
 /// The tour's own wave runs, as nothing real is heard.
 priv fn Tour.ripples(s: Tour) -> bool { !s.still && !s.hears && (s.wave.on || s.wave.moves) }

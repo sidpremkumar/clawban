@@ -1,0 +1,191 @@
+/// The files that Clawban had before [[AppDb]]. They are taken over once, all in one step: until the new file has its name nothing of the old
+/// ones is changed, and only then they go, each if it still has what was taken over. So whenever the process ends, the next start either
+/// begins again or goes on with the clearing. Before any of it [[Held.keep_older]] has made a copy of them.
+namespace store
+
+/// Under which keys they are now. The boards are in [[split.blood]].
+pub const SETTINGS: str = "settings"
+pub const SEEN: str = "seen"
+/// What waited in the Rust app's `outbox.json`, as it was, until the engine has taken it into the boards.
+pub const RUST_OUTBOX: str = "rust-outbox"
+pub const RESTARTS: str = "restarts/threads"
+/// How the window was left, in [[WINDOW_DB]].
+const UI_STATE: str = "ui-state"
+
+const FORMER: [(str, str); 4] = [("settings.json", SETTINGS), ("outbox.json", RUST_OUTBOX), ("session-restarts.json", RESTARTS), ("journal/seen.json", SEEN)]
+/// A page is text. What isn't and has more than this stays where it is: written as text it is twice as long.
+const MOST_ODD: u64 = 4 * 1024 * 1024
+
+/// macOS ignores the case of a name.
+pub fn canvas_key(file: str) -> str { "canvases/${std.text.lower(file)}" }
+priv fn journal_prefix(board: base.Id<base.of.Board>) -> str { "journal/${board.text()}/" }
+/// The keys of a board's rows stand in the order of their numbers.
+fn row_of(row: data.JournalEntry) -> Change { put_text("${journal_prefix(row.board)}${"0".repeat(20 - "${row.seq}".len())}${row.seq}", std.json.encode<data.JournalEntry>(row)) }
+
+/// What the file `name` has, at any depth, or `.None` when it isn't there. Of one that only iCloud has it fails.
+priv fn Held.former(h: Held, name: str) -> Option<Vec<u8>> needs { std.sys.Fs, files.Notes } fails { files.Failed } {
+    let .Some((folder, file)) = h.where_is(name)? else { return .None }
+    folder.load_any(file, MOST)?
+}
+
+/// The names of the ordinary files right in a folder of the data folder.
+priv fn Held.names_in(h: Held, folder: str) -> Vec<str> needs { std.sys.Fs } fails { files.Failed } {
+    if h.where_is("$folder/x")?.is_none() { return [] }
+    let out: Vec<str> = []
+    for entry in std.sys.Fs.list("${h.place.path()}/$folder") catch { _ => fail files.Failed { doing: .Open, name: folder.clone(), why: .Other { code: 0 } } } {
+        let real = name_here(entry.name)
+        if real != entry.name { fail files.Failed { doing: .Load, name: "$folder/$real", why: .Away } }
+        if entry.kind is .File && is_copied(real) { out.push(real) }
+    }
+    out.sort()
+    out
+}
+
+/// All of the former files but the boards: the values to be, and which files have them.
+priv fn Held.taken_over(h: Held, last: Option<u64>) -> (Vec<Change>, Vec<Imported>) needs { std.sys.Fs, files.Notes } fails { files.Failed } {
+    let (out, from): (Vec<Change>, Vec<Imported>) = ([], [])
+    for (name, key) in FORMER {
+        let .Some(bytes) = h.former(name)? else { continue }
+        from.push(Imported { name: name.clone(), hash: hash_of(bytes) })
+        out.push(Change { key: key.clone(), value: .Some(bytes) })
+    }
+    for name in h.names_in("canvases")? {
+        let key = canvas_key(name)
+        // A disk that tells capitals apart may have two of one name. The second stays a file.
+        if key.len() > 200 || key.contains(PART) || key.contains("\r") || key.contains("\n") || out.any({ one => one.key == key }) { continue }
+        let .Some(bytes) = h.former("canvases/$name")? else { continue }
+        if bytes.len() > MOST_ODD && (try std.text.from_utf8(bytes)).is_err() { continue }
+        from.push(Imported { name: "canvases/$name", hash: hash_of(bytes) })
+        out.push(Change { key, value: .Some(bytes) })
+    }
+    let files: Vec<JournalFiles> = []
+    for name in h.names_in("journal")? {
+        let of = if name.ends_with(".jsonl.1") { name[..name.len() - 8].clone() } else if name.ends_with(".jsonl") { name[..name.len() - 6].clone() } else { continue }
+        let .Some(board) = base.Id.parse<base.of.Board>(of) else { continue }
+        let .Some(bytes) = h.former("journal/$name")? else { continue }
+        from.push(Imported { name: "journal/$name", hash: hash_of(bytes) })
+        let at = files.find_index({ one => one.board == board }) ?? { files.push(JournalFiles { board }); files.len() - 1 }
+        if name.ends_with(".1") { files[at].older = .Some(bytes) } else { files[at].newer = .Some(bytes) }
+    }
+    let (journal, _) = Journal.open(files, .None, last)
+    for one in files { for row in journal.of(one.board) { out.push(row_of(row)) } }
+    (out, from)
+}
+
+fn hash_of(bytes: [u8]) -> str needs { files.Notes } { std.text.to_hex(files.Notes.hash(bytes)) }
+
+/// Makes the file, with these boards and all that the former files have.
+fn Held.create(mut h: Held, docs: Map<str, str>, last: Option<u64>) needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NotSaved } {
+    let all: Map<str, Vec<u8>> = Map.new()
+    let from: Vec<Imported> = []
+    if h.is_replacing {
+        // The user put former boards beside this file. It stays, under another name, and what the former files don't say comes from it.
+        h.set_aside("clawban.aside-") catch { e => fail unsaved(e) }
+        if (try h.db.open()).is_ok() { for one in h.db.all() catch { e => fail no_db(e) } { if !is_of_boards(one.key) { all.insert(one.key.clone(), one.value.clone() ?? continue) } } }
+    }
+    try {
+        for name in [BOARDS, BACKUP, SAVED] {
+            let .Some(bytes) = h.former(name)? else { continue }
+            if name == BOARDS && h.opened != .Some(files.Notes.hash(bytes)) { fail NotSaved.Changed }
+            from.push(Imported { name: name.clone(), hash: hash_of(bytes) })
+        }
+        let (changes, files) = h.taken_over(last)?
+        for one in changes { all.insert(one.key.clone(), one.value.clone() ?? continue) }
+        for one in files { from.push(one.clone()) }
+    } catch { files.Failed { doing, name, why } => fail unsaved(files.Failed { doing, name, why }), e => fail e }
+    for (key, text) in docs.entries() { all.insert(key.clone(), std.bytes.of_str(text)) }
+    h.db.replace([Change { key: key.clone(), value: .Some(value.clone()) } for (key, value) in all.entries()], About { schema: DB_SCHEMA, imported: from }) catch { e => fail no_db(e) }
+    h.is_importing = false
+    h.is_replacing = false
+    h.finish_import()
+}
+
+/// Takes the former files away that were taken over. One that has something else by now is somebody's, and stays. What can't go is tried again at
+/// the next start.
+fn Held.finish_import(mut h: Held) needs { std.sys.Fs, std.sys.Random, files.Notes } {
+    if !h.db.is_open() || h.db.about.imported.is_empty() || !h.folder.is_same() { return }
+    let still: Vec<Imported> = []
+    for one in h.db.about.imported.clone() {
+        let is_done = try {
+            if h.former(one.name)? is .Some(bytes) && hash_of(bytes) == one.hash { if h.where_is(one.name)? is .Some((folder, file)) { folder.remove(file)? } }
+            true
+        } catch { files.Failed { .. } => false }
+        if !is_done { still.push(one.clone()) }
+    }
+    // Only an empty one goes.
+    for name in ["canvases", "journal"] {
+        let path = "${h.place.path()}/$name"
+        let is_empty = try { std.sys.Fs.lstat(path)?.kind is .Dir && std.sys.Fs.list(path)?.is_empty() } catch { std.sys.IoError { .. } => false }
+        if is_empty { let _ = (try std.sys.Fs.remove_tree(path)).is_ok() }
+    }
+    let _ = (try h.db.say(About { imported: still, ..h.db.about.clone() })).is_ok()
+}
+
+/// Copies the file as it is to one of its own.
+fn Held.set_aside(h: Held, stem: str) -> str needs { std.sys.Fs, std.sys.Random, files.Notes } fails { files.Failed } {
+    let bytes = h.folder.load_here(APP_DB, MOST)? ?? fail files.Failed { doing: .Load, name: APP_DB, why: .Gone }
+    let stat = std.sys.Fs.lstat("${h.place.path()}/$APP_DB") catch { _ => fail files.Failed { doing: .Load, name: APP_DB, why: .Gone } }
+    h.keep_copy(stem, bytes, base.Moment.at(stat.modified), ".bdb")?
+}
+
+priv fn gone() -> NotSaved { .Disk(files.Failed { doing: .Load, name: APP_DB, why: .Gone }) }
+
+/// The value of `key`, or `.None` when nobody saved one. Where a quiet engine changes nothing, the former files still have them.
+pub fn Held.doc(h: Held, key: str) -> Option<Vec<u8>> needs { std.sys.Fs, files.Notes } fails { NotSaved } {
+    if !h.folder.is_same() { fail gone() }
+    if h.db.is_open() { return h.db.get(key) catch { e => fail no_db(e) } }
+    let name: str = if key.starts_with("canvases/") { key.clone() } else { "" }
+    for (file, of) in FORMER { if of == key { name = file.clone() } }
+    if name.is_empty() { return .None }
+    h.former(name) catch { e => fail unsaved(e) }
+}
+
+/// Saves values under these keys, all or none. With `under` it is all there is from now on that begins so, and what was there isn't in the
+/// file any more, not even where nobody looks.
+pub fn Held.keep(mut h: Held, changes: [Change], under: str = "") needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NotSaved } {
+    if !(h.boards is .Open) || !h.db.is_open() { fail .NotOpened }
+    if !h.folder.is_same() { fail .Moved }
+    h.stays_ours()?
+    if under.is_empty() { h.db.commit(changes) catch { e => fail no_db(e) }; return }
+    let all: Vec<Change> = [one.clone() for one in changes]
+    let there: Vec<str> = h.db.keys(under) catch { e => fail no_db(e) }
+    for key in there { if !all.any({ one => one.key == key }) { all.push(Change { key: key.clone() }) } }
+    h.db.rebuild(all) catch { e => fail no_db(e) }
+}
+
+/// The journal of these boards as an engine before this one left it, the boards whose rows have to be written anew, and those whose rows can't be
+/// read. See [[Journal.open]].
+pub fn Held.journal(h: Held, boards: Vec<base.Id<base.of.Board>>, last: Option<u64>) -> (Journal, Vec<base.Id<base.of.Board>>, Vec<base.Id<base.of.Board>>) needs { std.sys.Fs, files.Notes } {
+    let (found, long, unread): (Vec<JournalFiles>, Vec<base.Id<base.of.Board>>, Vec<base.Id<base.of.Board>>) = ([], [], [])
+    for board in boards {
+        try {
+            if h.db.is_open() {
+                let rows = std.bytes.Bytes.new()
+                for key in h.db.keys(journal_prefix(board))? { for b in h.db.get(key)? ?? [] { rows.push_byte(b) }; rows.push_byte('\n') }
+                if rows.len() > 2 * JOURNAL_BYTES { long.push(board) }
+                found.push(JournalFiles { board, newer: .Some(std.bytes.Bytes.into_vec(move rows)) })
+            } else { found.push(JournalFiles { board, older: h.former("journal/${journal_file(board)}.1")?, newer: h.former("journal/${journal_file(board)}")? }) }
+        } catch { files.Failed { .. } | NoDb.Disk(_) | NoDb.Broken { .. } | NoDb.Held { .. } | NoDb.Newer { .. } => unread.push(board) }
+    }
+    let (journal, torn) = Journal.open(found, (try h.doc(SEEN)).ok() ?? .None, last)
+    for board in long { if !torn.contains(board) { torn.push(board) } }
+    (journal, torn, unread)
+}
+
+/// Rows at the end of their boards' journals.
+pub fn Held.add_rows(mut h: Held, rows: Vec<data.JournalEntry>) needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NotSaved } {
+    let all: Vec<Change> = [row_of(row) for row in rows]
+    h.keep(all)?
+}
+/// All rows a board's journal has from now on. Of a very long one the oldest are left out.
+pub fn Held.set_rows(mut h: Held, journal: Journal, board: base.Id<base.of.Board>) needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NotSaved } {
+    let all: Vec<Change> = [row_of(row) for row in journal.kept(board)]
+    h.keep(all, journal_prefix(board))?
+}
+
+/// All that the boards say, as one text. Empty when none were saved.
+pub fn Held.words(h: Held) -> str needs { std.sys.Fs, files.Notes } fails { NotSaved } {
+    if !h.folder.is_same() { fail gone() }
+    if !h.db.is_open() { return std.text.from_utf8((h.former(BOARDS) catch { e => fail unsaved(e) }) ?? return "") catch { _ => fail .NoJson } }
+    joined_up(h.boards_there() catch { e => fail no_db(e) }) catch { _ => fail .NoJson }
+}

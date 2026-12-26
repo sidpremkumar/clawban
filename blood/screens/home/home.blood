@@ -79,6 +79,8 @@ pub struct Home {
     pub outs: Vec<Out> = []
     /// Why no engine is there. What is on screen stays, and nothing can be answered.
     pub apart: str = ""
+    /// What the key is called that is held to talk, by the user's settings.
+    pub key: str = "⌥"
     /// When the user last was caught up. The window keeps it: the journal doesn't say when a row was seen.
     pub caught_at: Option<base.Moment> = .None
     needs: data.NeedsYouPage = data.NeedsYouPage {}
@@ -107,6 +109,17 @@ pub struct Home {
     groups: Vec<Happened> = []
     settled: Vec<Settled> = []
     list: kit.Scroll
+    /// What is to move now. The window takes it after a layout.
+    pub recess: Option<Recess> = .None
+    /// What lies over Home beside its own lines, such as the toast, and whether a dialog does. The window sets both before `measured`.
+    pub over: ui.Rect = ui.Rect.zero()
+    pub is_covered: bool = false
+    /// The lines on screen since the last layout, and the part of the window that shows them.
+    places: Vec<Stands> = []
+    view: Option<ui.Rect> = .None
+    /// What the next layout sets in motion, and whether something may still be on its way.
+    waits: Option<Waits> = .None
+    is_moving: bool = false
     sent: screens.sent.Sent = screens.sent.Sent.new()
 }
 
@@ -374,6 +387,7 @@ pub fn Home.on(mut s: Home, move input: In, mut cmds: ui.Cmds<In>) {
             let n = s.presses
             cmds.after(std.time.millis(UNDO_MS), In.Sure { n })
             s.outs.push(.Caught)
+            s.waits = .Some(.Sinks(s.seen_ones()))
             s.relist()
         }
         .Sure { n } => {
@@ -396,6 +410,7 @@ pub fn Home.undo(mut s: Home) {
     if s.mark.is_none() || s.is_sure { return }
     s.mark = .None
     s.is_open = true
+    s.waits = .Some(.Lifts)
     s.relist()
 }
 
@@ -455,10 +470,16 @@ priv fn Home.changes(mut s: Home, it: Settled, said: screens.sent.Said) {
 pub fn Home.measured<Msg>(mut s: Home, w: ui.Scene<Msg>) -> bool {
     let list = s.list_id().child("rows").child("strip")
     s.sent.drop_unseen(w, { key, ask => [list.child(key).child("middle").child("whole").child("ask-$ask")] })
-    if !kit.is_there(w, s.at) { return false }
+    if !kit.is_there(w, s.at) {
+        s.places = []
+        s.stops()
+        return false
+    }
     // The line with the keyboard is drawn out of sight too, or it would lose it.
     let kept: Option<u64> = .None
     for i in 0..s.lines.len() { if kept.is_none() && kit.has_focus_in(w, s.line_id(line_key(s.lines[i]))) { kept = .Some(i) } }
     s.list.kept = kept
-    s.list.measured(w, s.list_id())
+    if s.list.measured(w, s.list_id()) { return true }
+    s.moves(w)
+    false
 }
