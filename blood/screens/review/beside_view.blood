@@ -78,10 +78,10 @@ priv fn draw_choose<Msg: std.Clone>(mut v: ui.View<Msg>, s: Beside, t: kit.Theme
 pub fn draw_new_buddy(mut v: ui.View<BesideIn>, key: str, s: Beside, t: kit.Theme) {
     let .Some(new) = s.new else { return }
     let row = buddy_row(new.board)
-    let look = kit.SheetLook { title: "New Review Buddy", icon: "person", subtitle: "A T3 Code thread you keep and name. It goes with you from one PR to the next. Creating it reviews nothing.", w: t.scaled(460.0), h: t.scaled(260.0) }
+    let look = kit.SheetLook { title: "New Review Buddy", icon: "person", subtitle: "A T3 Code thread you keep and name. It goes with you from one PR to the next. Creating it reviews nothing.", w: t.scaled(460.0), h: 0.0 }
     let wide = look.wide(v.vp())
     kit.sheet(mut v, key, look, t, .Buddy { on: false }, { mut _v => }, { mut v =>
-        v.col("both", ui.Box { h: .Fill, gap: 12.0, pad: ui.Insets.all(kit.SPACE_XL) }) { mut v =>
+        v.col("both", ui.Box { gap: 12.0, pad: ui.Insets.all(kit.SPACE_XL) }) { mut v =>
             v.row("named", ui.Box { gap: 8.0 }) { mut v =>
                 v.col("face", ui.Box { w: kit.pt(t.scaled(56.0)) }) { mut v => kit.field(mut v, "emoji", "Emoji", new.emoji, kit.FieldLook {}, t, { move what => BesideIn.Named { face: true, what: move what } }) }
                 let repo: str = s.repo()

@@ -114,11 +114,10 @@ priv fn draw_delete(mut v: ui.View<In>, title: str, t: kit.Theme) {
 
 priv fn draw_link(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     let linked = s.linked()
-    let rows = std.num.min(linked.len(), 8).to_f32()
-    let look = kit.SheetLook { title: "Link Canvas", icon: "square.stack", w: t.scaled(500.0), h: t.scaled(280.0 + (if rows > 0.0 { 60.0 } else { 0.0 })) + rows * (t.control() + 10.0) }
+    let look = kit.SheetLook { title: "Link Canvas", icon: "square.stack", w: t.scaled(500.0), fits: s.form.total() }
     let wide = look.wide(v.vp())
-    kit.sheet(mut v, "question", look, t, .Cancel, { mut _v => }, { mut v =>
-        v.col("form", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(kit.SPACE_XL), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+    kit.sheet(mut v, "question", look, t, .Cancel, { mut _v => }, { mut v => kit.sheet_body(mut v, look.title, s.form, t, { what => In.Form { what } }) { mut v =>
+        v.col("form", ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets.all(kit.SPACE_XL) }) { mut v =>
             v.text("about", "Paste a Vitalize canvas to use as this board's status page. The board's agents can read and update it.", t.words(mut v, .Body, .TextDim))
             kit.field(mut v, "address", "Canvas link", s.address, kit.FieldLook { hint: "https://studio.vitalize.build/c/…", role: .Mono, invalid: s.is_wrong() }, t, { move what => In.Address { what: move what } })
             kit.field(mut v, "title", "Title", s.title, kit.FieldLook { hint: "Title (optional)" }, t, { move what => In.Title { what: move what } })
@@ -134,7 +133,7 @@ priv fn draw_link(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
                 }
             }
         }
-    }, { mut v =>
+    } }, { mut v =>
         kit.foot(mut v, kit.Foot { wide, close: "Close", go: "Link", can_go: s.typed() is .Some(_) }, t, .Cancel, .Confirm)
     })
 }

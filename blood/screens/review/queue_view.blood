@@ -158,12 +158,12 @@ pub fn draw_queue_over(mut v: ui.View<QueueIn>, key: str, s: Queue, t: kit.Theme
 }
 
 priv fn draw_add(mut v: ui.View<QueueIn>, key: str, s: Queue, add: Adding, t: kit.Theme) {
-    let look = kit.SheetLook { title: "Add a Pull Request", icon: "arrow.triangle.pull", subtitle: "It joins the queue even when no search finds it.", w: t.scaled(460.0), h: t.scaled(250.0) }
+    let look = kit.SheetLook { title: "Add a Pull Request", icon: "arrow.triangle.pull", subtitle: "It joins the queue even when no search finds it.", w: t.scaled(460.0), h: 0.0 }
     let (wide, all) = (look.wide(v.vp()), s.from_cards())
     let typed = !add.link.value.trim_view().is_empty()
     let why = if add.why != "" { add.why.clone() } else if typed && add.looks == "" && !add.can_go() { "That isn't a pull request link." } else { "" }
     kit.sheet(mut v, key, look, t, QueueIn.Form { what: .Close }, { mut _v => }, { mut v =>
-        v.col("all", ui.Box { h: .Fill, gap: EDGE, pad: ui.Insets.all(kit.SPACE_XL) }) { mut v =>
+        v.col("all", ui.Box { gap: EDGE, pad: ui.Insets.all(kit.SPACE_XL) }) { mut v =>
             kit.field(mut v, "link", "Link to the pull request", add.link, kit.FieldLook { hint: "https://github.com/owner/repo/pull/123", role: .Mono }, t, { move what => QueueIn.Form { what: .Link { what: move what } } })
             v.text_box("help", "A link of GitHub's, owner/repo#123, or a review link of Linear's.", .Fill, .Hug, t.words(mut v, .Meta, .TextFaint))
             if !all.is_empty() { kit.button(mut v, "cards", "Add the ${kit.counted(all.len(), "PR")} this board's cards opened", kit.ButtonLook {}, t, .Form { what: .FromCards }) }

@@ -38,7 +38,7 @@ pub enum In {
 pub struct Draft { pub of: base.TextId<base.of.Thread>, pub text: str }
 
 /// Who hears how a command ended.
-pub enum Asker { Phone, Message { it: Draft }, Bridge { n: u64, secret: bool }, Tray { n: u64, secret: bool }, Mission { of: Option<base.Id<base.of.Mission>> }, Talk { key: str, item: str, secret: bool }, Nobody }
+pub enum Asker { Phone, Message { it: Draft }, Bridge { n: u64, secret: bool }, Tray { n: u64, secret: bool }, Mission { of: Option<base.Id<base.of.Mission>> }, Talk { key: str, item: str, secret: bool, box: Option<base.TextId<base.of.Thread>> }, Nobody }
 
 pub struct Phone {
     pub at: ui.Id
@@ -300,7 +300,7 @@ priv fn Phone.went(mut p: Phone, by: Asker, how: data.How) {
         .Message { it } => if why == "" { p.arrived(it) } else { p.trouble = why }
         .Bridge { n, .. } => if !p.bridge.went(n, how) { p.trouble = why }
         .Tray { n, .. } => if !p.tray.went(n, how) { p.trouble = why }
-        .Talk { key, item, .. } => { p.talk.answer_went(key, item, match how { .Done => .Did, .Refused(it) => if it.may_have_happened { .Unsure } else { .Not }, .Gone(it) => if it.may_have_acted { .Unsure } else { .Not } }); p.trouble = why }
+        .Talk { key, item, box, .. } => { p.talk.answer_went(key, item, match how { .Done => .Did, .Refused(it) => if it.may_have_happened { .Unsure } else { .Not }, .Gone(it) => if it.may_have_acted { .Unsure } else { .Not } }); p.takes_back(key, box); p.trouble = why }
         .Mission { of } => if of is .Some(mission) { p.crew.answered(mission, why) } else { p.trouble = why }
     }
 }
@@ -475,8 +475,13 @@ fn Phone.sort_cards(mut p: Phone) {
 /// kept for the card or the seat, so they go along to whoever has it next.
 fn Phone.box(p: Phone) -> Option<base.TextId<base.of.Thread>> {
     if p.wall.is_some() { return p.wall_draft() }
+    if p.thread().is_some() && p.is_over && p.canvas_of() is .Some(id) { return .Some(canvas_box(id)) }
+    p.chat_box()
+}
+
+/// The same for the chat itself, also while something lies over it.
+fn Phone.chat_box(p: Phone) -> Option<base.TextId<base.of.Thread>> {
     let _ = p.thread()?
-    if p.is_over && p.canvas_of() is .Some(id) { return .Some(canvas_box(id)) }
     let seat = if p.card is .Some(id) { "card ${id.text()}" } else if p.crew.on is .Some(id) { "mate ${id.text()}" } else { "captain ${p.on?.text()}" }
     .Some(base.TextId<base.of.Thread> { text: seat })
 }

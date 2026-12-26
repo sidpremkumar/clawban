@@ -287,3 +287,19 @@ test "five hundred pull requests are searched and filtered, and only those in si
     r.news()
     assert r.a.s.pulls.filter == .All && r.pulls_built() == 2
 }
+
+test "the field for an answer has its buttons under it where the card is too narrow for both" {
+    //                                          the card, the text, whether they are under it
+    let all: [(data.RequestKind, f32, f64, bool); 6] = [(.Secret, 420.0, 1.0, false), (.Secret, 300.0, 1.0, true), (.Secret, 300.0, 1.8, true), (.Question, 300.0, 1.0, false), (.Question, 300.0, 1.8, true), (.Question, 600.0, 1.8, false)]
+    for (kind, wide, size, under) in all {
+        let r = asking(question("s1", kind, []))
+        r.a.t = kit.Theme.new(.Dark, .Mac, kit.Zoom.nearest(size))
+        r.input(.Resize { width: wide, height: 700.0 })
+        let form = r.a.s.part("agent").child("asks").child("ask-s1")
+        let (all, field, send) = (r.w.rect_of(form) ?? ui.Rect.zero(), r.w.rect_of(form.child("own").child("words")) ?? ui.Rect.zero(), r.w.rect_of(form.child("own").child("send")) ?? ui.Rect.zero())
+        assert all.w > 0.0 && field.w > 0.0 && send.w > 0.0
+        std.test.assert_eq("$wide $size", send.y >= field.y + field.h, under)
+        assert field.w >= std.num.min(r.a.t.scaled(150.0), all.w) && send.x + send.w <= all.x + all.w + 0.5
+        if kind is .Secret { let decline = r.w.rect_of(form.child("own").child("decline")) ?? ui.Rect.zero(); assert decline.w > 0.0 && decline.x + decline.w <= all.x + all.w + 0.5 }
+    }
+}

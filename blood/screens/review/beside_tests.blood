@@ -347,3 +347,20 @@ test "a press with Command names a file, lines, a comment and a check in the cha
     // A line that the diff doesn't have leaves the user on the file, and another file is none of this page's.
     assert d.a.s.shows("$path:99999", mut cmds) && !d.a.s.shows("else/where.txt:1", mut cmds) && !d.a.s.shows(path, mut cmds)
 }
+
+test "the sheet for a new buddy shows all of it, also in the smallest window, with the largest text and with why it wasn't started" {
+    for size in [1.0f64, 1.8] {
+        let k = seated(.Some(review_board(data.ReviewConfig {})))
+        k.press("New Review Buddy…")
+        k.input(.Commit { text: "Owl" })
+        k.a.t = kit.Theme.new(.Dark, .Mac, kit.Zoom.nearest(size))
+        k.input(.Resize { width: 900.0, height: 560.0 })
+        let sheet = kit.panel_id(ui.key("window").child("buddy"))
+        let both = sheet.child("body").child("both")
+        std.test.assert_eq("at $size", hands.cut_off(k.w, sheet, [both.child("named"), both.child("faces")]), "")
+        k.a.s.on(.StartBuddy, mut ui.Cmds.new<BesideIn>())
+        assert k.a.s.went(k.starts()[0].0, .Refused(data.Refused { why: "T3 Code isn't running, so no thread could be started for it." }))
+        k.settle()
+        std.test.assert_eq("refused at $size", hands.cut_off(k.w, sheet, [both.child("named"), both.child("faces")]), "")
+    }
+}

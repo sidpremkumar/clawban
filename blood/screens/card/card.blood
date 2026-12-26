@@ -152,6 +152,8 @@ pub struct Screen {
     ask_open: bool = false
     reply_open: bool = false
     pulls: Pulls
+    /// How wide the layout made the agent's part.
+    room: f32 = 0.0
     start: Start = Start {}
     around: Around = Around {}
     placing: Option<Placing> = .None
@@ -365,6 +367,10 @@ pub fn Screen.measured<Msg>(mut s: Screen, w: ui.Scene<Msg>, now_ns: u64) -> boo
     s.drop_unseen(w)
     let again = s.list.measured(w, s.at.child("page"))
     if s.pulls.measured(w, s.part("pulls")) { again = true }
+    if w.slab.v.decl.find(s.part("agent")) is .Some(node) {
+        let wide = w.slab.laid.target[node.to_u64()].w
+        if wide != s.room { s.room = wide; again = true }
+    }
     s.layers.measured(w, now_ns) || again
 }
 /// The keyboard goes to the menu of the card, from where its sheets open.
