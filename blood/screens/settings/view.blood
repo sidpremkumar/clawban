@@ -3,6 +3,7 @@ namespace screens.settings
 
 priv const RAIL: f32 = 200.0
 priv const MENU: f32 = 210.0
+priv const MODEL_MENU: f32 = 280.0
 priv const SIDE: f32 = 16.0
 
 /// `key` is the last part of `s.at`.
@@ -25,6 +26,10 @@ pub fn draw_over(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
 priv fn draw_menu(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
     if kind_of(s.menu) is .Some(i) {
         draw_colour(mut v, key, s, i, t)
+        return
+    }
+    if s.menu.starts_with(MODEL_OF) {
+        screens.pick.draw_combo(mut v, key, s.models_menu(s.menu[MODEL_OF.len()..]).title, s.layers.open[0], s.combo, t.scaled(MODEL_MENU), t, { move what => In.ModelCombo { what: move what } })
         return
     }
     let open = s.menu_of()

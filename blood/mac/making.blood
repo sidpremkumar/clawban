@@ -91,7 +91,7 @@ fn Window.new_session(mut w: Window, column: Option<base.Id<base.of.Column>>, t:
     let into = column
     if back is .Some(one) && into is .None && page.board.columns.any({ has => one.column == .Some(has.value.id) }) { into = one.column }
     w.making.on_board = false
-    w.making.session.push(screens.session.Session.new(making_id().child("session").child("new"), SESSION_SLOT, card, page, into, settings, t))
+    w.making.session.push(screens.session.Session.new(making_id().child("session").child("new"), SESSION_SLOT, card, page, into, settings, t, making_id().child("session").child("over")))
     for s in mut w.making.session { s.files = w.making.files }
     if back is .Some(one) { for s in mut w.making.session { s.bring_back(one.prompt, one.pictures) } }
     ""
@@ -103,7 +103,7 @@ fn Window.new_board(mut w: Window, project: str, t: kit.Theme) -> str {
     let .Some(page) = w.making.settings.clone() else { return "Your settings are still opening." }
     w.making.on_board = true
     if !w.making.form.is_empty() { return "" }
-    let form = screens.board_settings.Screen.new_board(form_id(), BOARD_SLOT, page.settings, w.today(), t)
+    let form = screens.board_settings.Screen.new_board(form_id(), BOARD_SLOT, page.settings, w.today(), t, making_id().child("over").child("all"))
     form.linear(w.side.can_sync)
     if project != "" { form.fill(project, w.boards) }
     if w.making.kept.board is .Some(was) {

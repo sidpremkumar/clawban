@@ -48,7 +48,7 @@ fn settings(rex: bool = false, repos: Vec<str> = [], ready: Vec<(str, bool)> = [
 
 fn rig(board: data.BoardPage, page: data.SettingsPage, column: Option<base.Id<base.of.Column>> = .None) -> Rig {
     let t = kit.Theme.new(.Dark)
-    let r = Rig { a: Shown { s: Session.new(ui.key("window").child("sheet"), SLOT, id(77), board, column, page, t), t: t.clone() }, w: ui.Scene.open<In>(16384, 760.0, 700.0) }
+    let r = Rig { a: Shown { s: Session.new(ui.key("window").child("sheet"), SLOT, id(77), board, column, page, t, ui.key("window").child("over")), t: t.clone() }, w: ui.Scene.open<In>(16384, 760.0, 700.0) }
     r.w.prefer(.Instant)
     r.settle()
     r
@@ -111,7 +111,12 @@ test "a session starts with one command, in the project that was picked, with wh
     assert r.outs() == [] && r.a.s.lacks() == "Choose a project first."
     r.answer(.Branches { folder: "/w/mole" }, [data.Named { id: "dev", name: "dev", more: "default" }])
     assert r.has("Work in a new worktree off dev") && r.has("worktree:dev")
-    r.picks("T3 model", "Two")
+    r.press("T3 model")
+    assert r.w.focused() == r.a.s.combo.field_id()
+    r.input(.Commit { text: "two" })
+    assert r.a.s.combo.shown_labels() == ["Two"]
+    r.input(.Key { key: .Enter, mods: ui.Mods {} })
+    assert !r.a.s.has_menu()
     // Without one is for the place where the user said so, and for no other.
     r.press("Work in a new worktree")
     r.picks("T3 project", "pier")

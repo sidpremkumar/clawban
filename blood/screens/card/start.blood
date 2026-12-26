@@ -46,9 +46,15 @@ pub fn Screen.knows(mut s: Screen, page: data.SettingsPage) {
 /// The engine's answer to an `Out.Ask`.
 pub fn Screen.heard(mut s: Screen, what: data.Source, came: Result<Vec<data.Named>, str>) {
     match what {
-        .Models(_) => if came is .Ok(all) { s.start.models = all.clone() }
+        .Models(_) => if came is .Ok(all) {
+            s.start.models = all.clone()
+            if s.known is .Some(k) && s.under is .Model && s.layers.open.len() > 0 { s.combo.refresh(s.start.choices.models(s.offer(k))) }
+        }
         // A project that T3 can't be asked about starts with T3's own choice.
-        .StartsWith { project } => if project == s.start.project { s.start.own = if came is .Ok(all) && all.len() > 0 { .Some(all[0].clone()) } else { .None } }
+        .StartsWith { project } => if project == s.start.project {
+            s.start.own = if came is .Ok(all) && all.len() > 0 { .Some(all[0].clone()) } else { .None }
+            if s.known is .Some(k) && s.under is .Model && s.layers.open.len() > 0 { s.combo.refresh(s.start.choices.models(s.offer(k))) }
+        }
         .Projects => {
             s.start.projects = .Some(came.clone())
             if s.known is .Some(k) && s.under is .Place && s.layers.open.len() > 0 { s.menu = s.places_menu(k) }
@@ -151,7 +157,7 @@ fn Screen.asks_for_start(mut s: Screen, k: Known) {
     if project != "" { s.outs.push(.Ask(.StartsWith { project })) }
 }
 
-priv fn Screen.offer(s: Screen, k: Known) -> screens.pick.Offer {
+fn Screen.offer(s: Screen, k: Known) -> screens.pick.Offer {
     screens.pick.Offer { models: s.start.models.clone(), own: s.start.own.clone(), set: if s.around.settings is .Some(all) { all.card_model(k.board) } else { .None } }
 }
 

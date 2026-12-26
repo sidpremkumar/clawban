@@ -47,6 +47,10 @@ fn Screen.opens(mut s: Screen, k: Known, which: Under, mut cmds: ui.Cmds<In>) {
         return cmds.focus(kit.day_button(s.calendar_id(), day))
     }
     if which is .Place { return s.opens_places(k) }
+    if which is .Model {
+        s.menu = s.models_menu(k)
+        return s.combo.open(s.start.choices.models(s.offer(k)), mut cmds)
+    }
     s.menu = match which { .Model => s.models_menu(k), .Thinking => s.thinking_menu(k), .Column => k.columns_menu(), .Priority => k.priorities_menu(), _ => s.more_menu(k) }
 }
 
@@ -107,6 +111,8 @@ pub fn draw_over(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
         let layer = s.layers.open[0]
         if s.under is .Due {
             kit.popover(mut v, key, "Due date", layer, t.calendar_wide(), t, In.Under { which: .Due, what: .Close }) { mut v => kit.calendar(mut v, "calendar", "Due date", s.calendar, t, { what => In.Day { what } }) }
+        } else if s.under is .Model {
+            screens.pick.draw_combo(mut v, key, "T3 model", layer, s.combo, t.scaled(280.0), t, { move what => In.ModelCombo { what: move what } })
         } else {
             let items: Vec<kit.MenuItem> = [one.clone() for (one, _) in s.menu]
             let (label, wide): (str, f32) = match s.under { .Column => ("Card column", 200.0), .Priority => ("Card priority", 160.0), .Place => ("Where the agent works", 330.0), .Model => ("T3 model", 260.0), .Thinking => ("How hard it thinks", 200.0), _ => ("Card actions", 330.0) }

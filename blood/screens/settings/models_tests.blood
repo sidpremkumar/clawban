@@ -34,6 +34,13 @@ test "a model is picked for all threads and for each kind of them" {
     r.press("Default model")
     r.press("Automatic")
     assert r.outs() == "t3.provider=null t3.model=null " && r.a.s.model_for("default") is .None && r.a.s.model_for("captain") is .Some(_)
+    // Search narrows the combobox and Return picks the match.
+    r.press("Minion model")
+    assert r.w.focused() == r.a.s.combo.field_id()
+    r.input(.Commit { text: "two sma" })
+    assert r.a.s.combo.shown_labels() == ["Small"]
+    r.input(.Key { key: .Enter, mods: ui.Mods {} })
+    assert r.a.s.layers.open.is_empty() && r.a.s.model_for("minion") == .Some(data.T3Model { model: "small", provider: "two" })
 }
 
 const WAY: str = "t3.provider=null t3.model=\"small\" t3.provider=\"two\" "

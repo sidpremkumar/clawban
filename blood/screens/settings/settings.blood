@@ -67,6 +67,7 @@ pub enum In {
     Set { key: str, value: str }
     Menu { key: str, what: kit.LayerIn }
     Pick { what: kit.MenuIn }
+    ModelCombo { what: screens.pick.ComboIn }
     Search { what: kit.FieldIn }
     ClearSearch, Ask
     Template { what: kit.FieldIn }
@@ -94,8 +95,9 @@ pub enum In {
 priv struct Text { draft: kit.composer.Draft, changed: bool = false }
 
 pub struct Screen {
-    /// The id of its view, which `draw` gets the last part of as its key.
+    /// The id of its view, which `draw` gets the last part of as its key, and that of `draw_over`.
     pub at: ui.Id
+    pub over: ui.Id
     pub slot: u32
     pub around: Around = Around {}
     pub page: str = "appearance"
@@ -124,6 +126,7 @@ pub struct Screen {
     layers: kit.Layers = kit.Layers.new()
     /// The setting whose menu is open, or what else is changed there.
     menu: str = ""
+    combo: screens.pick.Combo
     /// What is folded out.
     folds: Vec<str> = []
     services: Services = Services {}
@@ -143,8 +146,8 @@ pub struct Screen {
     before: data.BeforePage = data.BeforePage {}
 }
 
-pub fn Screen.new(at: ui.Id, slot: u32, t: kit.Theme) -> Screen {
-    let s = Screen { at, slot, texts: [], list: kit.Scroll.new([]) }
+pub fn Screen.new(at: ui.Id, slot: u32, t: kit.Theme, over: ui.Id = ui.Id.none()) -> Screen {
+    let s = Screen { at, over, slot, texts: [], list: kit.Scroll.new([]), combo: screens.pick.Combo.new(over) }
     for key in LONG { s.texts.push(Text { draft: kit.composer.Draft.plain(setting(key).title, "") }) }
     s.dress(t)
     s.open(s.page.clone(), "")
@@ -338,7 +341,8 @@ pub fn Screen.measured<Msg>(mut s: Screen, w: ui.Scene<Msg>, now_ns: u64) -> boo
         again = true
     }
     if s.fade.shown(s.page, now_ns) { again = true }
-    s.layers.measured(w, now_ns) || again
+    let combo = s.layers.open.len() > 0 && s.menu.starts_with(MODEL_OF) && s.combo.measured(w)
+    s.layers.measured(w, now_ns) || again || combo
 }
 
 /// When the main loop has to call `measured` again for a tooltip, if nothing else happens.
@@ -366,8 +370,18 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
         .Set { key, value } => s.set(key, value)
         .Menu { key, what } => {
             if what is .Open { .. } && kind_of(key) is .Some(i) { s.open_colour(i) }
+            let opens_model = what is .Open { .. } && key.starts_with(MODEL_OF)
             s.menu = move key
             s.layers.on(what, mut cmds)
+            if opens_model { s.combo.open(s.model_rows(s.menu[MODEL_OF.len()..]), mut cmds) }
+        }
+        .ModelCombo { what } => match s.combo.on(move what, mut cmds, { move what => In.ModelCombo { what: move what } }) {
+            .Pick { id } => {
+                s.layers.on(.Close, mut cmds)
+                if s.menu.starts_with(MODEL_OF) { s.pick_model(s.menu[MODEL_OF.len()..].clone(), id) }
+            }
+            .Close => s.layers.on(.Close, mut cmds)
+            .Nothing => ()
         }
         .Pick { what: .Layer { what } } => s.layers.on(what, mut cmds)
         .Pick { what: .Pick { ix } } => {

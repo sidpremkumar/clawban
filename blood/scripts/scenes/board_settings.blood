@@ -5,12 +5,12 @@ fn made_up_sheet(t: kit.Theme) -> screens.board_settings.Screen {
     let columns: Vec<json.Kept<data.Column>> = []
     for (n, name, role) in [(1u64, "To Do", data.ColumnRole.Todo), (2, "Under way", .InProgress), (3, "Ashore", .Done)] { columns.push(json.keep(data.Column { id: id(n), name: name.clone(), role })) }
     let page = data.BoardPage { board: data.Board { created_at: NOW, id: id(1), name: "Harbour", symbol: "shippingbox", sort_order: json.Order { value: 1.0 }, columns, captain_instructions: .Some("Tie up every open thread before you sail.") } }
-    screens.board_settings.Screen.new(ui.key("window").child("scene").child("all").child("sheet"), SETTINGS_SLOT, page, 1, data.Settings {}, t)
+    screens.board_settings.Screen.new(ui.key("window").child("scene").child("all").child("sheet"), SETTINGS_SLOT, page, 1, data.Settings {}, t, ui.key("window").child("scene").child("all").child("above"))
 }
 
 /// Linear and T3 Code answer it at once, with two teams and two projects.
 fn made_up_form(t: kit.Theme) -> screens.board_settings.Screen {
-    let s = screens.board_settings.Screen.new_board(ui.key("window").child("scene").child("all").child("form"), SETTINGS_SLOT, data.Settings {}, "2026-03-14", t)
+    let s = screens.board_settings.Screen.new_board(ui.key("window").child("scene").child("all").child("form"), SETTINGS_SLOT, data.Settings {}, "2026-03-14", t, ui.key("window").child("scene").child("all").child("above"))
     s.linear(true)
     s
 }

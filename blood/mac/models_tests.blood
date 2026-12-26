@@ -36,7 +36,16 @@ priv fn chatting() -> Rig {
 
 test "a picked model and level show at once, go to the engine once, and go back when T3 Code won't have them" {
     let r = chatting()
-    assert r.opens("Big") == "0|||One\n0|ec||Big\n0|e||Small\n0|||-\n0|||Two\n0|e||Deep\n"
+    // Model button opens the searchable combobox over the chat.
+    r.press("Big")
+    assert r.a.window.chats.models.open_for == "captain-1"
+    assert r.w.focused() == r.a.window.chats.models.combo.field_id()
+    assert r.a.window.chats.models.combo.shown_labels() == ["Big", "Small", "Deep"]
+    r.w.input_with(mut r.a, .Commit { text: "dee" }, shown, heard)
+    r.hear(.Front { is: true })
+    assert r.a.window.chats.models.combo.shown_labels() == ["Deep"]
+    r.presses_key(.Escape)
+    assert r.a.window.chats.models.open_for == ""
     assert r.opens("Low") == "0|||Effort\n0|ec||Low\n0|e||High\n"
     assert r.picks("one/big").is_empty()
     let sent = r.picks("high", true)
@@ -47,7 +56,13 @@ test "a picked model and level show at once, go to the engine once, and go back 
     r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "The agent asks you something." }) })
     assert r.says("Low") && !r.says("High") && r.says("The agent asks you something.")
     // What was taken shows until T3 Code says what it is now, also when that is something else.
-    let again = r.picks("one/small")
+    r.press("Big")
+    r.w.input_with(mut r.a, .Commit { text: "sma" }, shown, heard)
+    r.hear(.Front { is: true })
+    r.presses_key(.Enter)
+    assert r.a.window.chats.models.open_for == ""
+    let again = r.commands()
+    assert again.len() == 1 && again[0].1 == .Agent(.SetModel { thread: chat_of("captain-1"), model: data.T3Model { model: "small", provider: "one" }, options: [] })
     r.came(.Ended { n: again[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
     r.uses("big")
     assert r.says("Small") && !r.says("Big")

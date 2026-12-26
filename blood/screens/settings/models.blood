@@ -15,7 +15,10 @@ struct Models { all: Option<Vec<data.Named>> = .None, why: str = "", picks: Opti
 /// The page to ask the engine for, while the models show. Its answer goes to `Screen.show_models`, or `Screen.no_models`.
 pub fn Screen.reads(s: Screen) -> Vec<data.Read> { if s.page == "t3" { [.Sources(.Models(.T3))] } else { [] } }
 
-pub fn Screen.show_models(mut s: Screen, all: Vec<data.Named>) { s.models = Models { all: .Some(all.clone()), picks: s.models.picks.clone() } }
+pub fn Screen.show_models(mut s: Screen, all: Vec<data.Named>) {
+    s.models = Models { all: .Some(all.clone()), picks: s.models.picks.clone() }
+    if s.layers.open.len() > 0 && s.menu.starts_with(MODEL_OF) { s.combo.refresh(s.model_rows(s.menu[MODEL_OF.len()..])) }
+}
 
 /// What is chosen stays, and so does the list from before.
 pub fn Screen.no_models(mut s: Screen, why: str) { s.models.why = why.clone() }
@@ -73,8 +76,12 @@ pub fn Screen.is_picking(s: Screen) -> bool { s.models.picks.is_some() }
 /// What the menu says is chosen, also while it is being saved.
 priv fn Screen.shown_for(s: Screen, kind: str) -> Option<data.T3Model> { if kind == DEFAULT && s.models.picks is .Some(m) { .Some(m.clone()) } else { s.model_for(kind) } }
 
+fn Screen.model_rows(s: Screen, kind: str) -> Vec<screens.pick.Row> {
+    screens.pick.models(s.models.all ?? [], s.shown_for(kind), if kind == DEFAULT { "Automatic" } else { "Same as default" })
+}
+
 fn Screen.models_menu(s: Screen, kind: str) -> Menu {
-    let rows = screens.pick.models(s.models.all ?? [], s.shown_for(kind), if kind == DEFAULT { "Automatic" } else { "Same as default" })
+    let rows = s.model_rows(kind)
     let now = ""
     let choices: Vec<(str, str)> = []
     for row in rows {
