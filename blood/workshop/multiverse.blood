@@ -615,7 +615,8 @@ pub fn Multiverse.plain_english_summary(m: Multiverse) -> str {
         }
         if !d.dom_diffs.is_empty() { return "${d.branch} rendered differently from ${master.branch}" }
     }
-    if m.diffs.is_empty() { "Comparing ${m.worlds.len()} branches" } else { "All ${m.worlds.len()} branches match" }
+    // Nobody knows yet whether a version that still loads, or that can't be opened, is the same.
+    if m.diffs.is_empty() || m.worlds.any({ w => !(w.web.status is .Ready) }) { "Comparing ${m.worlds.len()} branches" } else { "All ${m.worlds.len()} branches match" }
 }
 
 /// Closes Multiverse cleanly, returning every mounted slot ID so callers immediately terminate all `WebContent` processes.

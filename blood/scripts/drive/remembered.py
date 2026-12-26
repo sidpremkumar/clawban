@@ -1,9 +1,37 @@
 """What the made-up engine of `engine.py` remembers of each board in a case with the line "engine flow". It is in files like the journal's and
 Workshop's own, so that a look through the whole folder means something. Both boards are on one repository."""
-import json, os
+import http.server, json, os, threading, time, urllib.request
 
 REPO = {"projectID": "garden", "projectTitle": "garden", "workspaceRoot": "/w/garden"}
 PACKS = ["review", "/w/garden:release", "/w/orchard:deploy"]
+
+
+DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+class Versions:
+    """The other versions of the app that runs in a case with the line "trial BRANCH[:SECONDS] ...": Workshop compares them with it. Each has a server
+    of its own that shows the app's page under its branch's name, and answers only that many seconds after it is asked. The first one stands before the app."""
+    def __init__(self, words): self.asked, self.rows = [word.partition(":") for word in words], []
+
+    def beside(self, worlds):
+        if worlds and not self.rows: self.rows = [self.start(worlds[0], i, branch, float(late or 0)) for i, (branch, _, late) in enumerate(self.asked)]
+        return self.rows[:1] + worlds + self.rows[1:]
+
+    def start(self, world, i, branch, late):
+        class Page(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *said): pass
+
+            def do_GET(self):
+                time.sleep(late)
+                self.send_response(200 if self.path == "/" else 404)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.end_headers()
+                if self.path == "/": self.wfile.write(DIRECT.open(world["url"]).read().replace(b"Harbour ferry", f"Harbour ferry, {branch}".encode()))
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        port = server.server_address[1]
+        return {**world, "id": {"id": f"w-card-0000000{i + 1}"}, "branch": branch, "url": f"http://127.0.0.1:{port}/", "port": port, "front_door_port": port}
 
 
 def of(name, value): return {name: {"0": value}}
@@ -14,6 +42,8 @@ class Memory:
         self.home, self.flow, self.file, self.ago, self.forgotten = home, flow, file, ago, []
         proven = {"Proven": {"when": ago(900), "evidence": "200"}}
         self.learned = {"repo": "/w/garden", "branch": "main", "merged_facts": [{"key": one, "kind": "route", "route": "/" + one, "source_file": f"src/{one}.ts", "status": proven} for one in ("beds", "tides")]}
+        trial = os.path.join(home, "trial")
+        self.versions = Versions(open(trial).read().split() if os.path.exists(trial) else [])
         self.write()
 
     def write(self):
@@ -39,7 +69,9 @@ class Memory:
 
     def page(self, read, workshop):
         """A board's memory, or Workshop, as `workshop` has it, with what it learned of the repository."""
-        if read == "Workshop": return of("Own", of("Workshop", {**workshop(), "learn": self.learned}))
+        if read == "Workshop":
+            here = workshop()
+            return of("Own", of("Workshop", {**here, "worlds": self.versions.beside(here["worlds"]), "learn": self.learned}))
         if "Memory" not in read: return None
         entries = next((page["entries"] for page in self.flow["memory"] if page["board"] == read["Memory"]), [])
         # So that a case sees it if some come back later.

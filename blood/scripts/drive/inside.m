@@ -153,8 +153,11 @@ static void draw(CGContextRef c, NSView *v, NSView *all) {
     CALayer *now = [v.layer animationForKey:@"fly"] ? v.layer.presentationLayer : nil;
     if (now) at = place(v.superview, now.frame, all);
     CGContextSaveGState(c);
-    if ([v isKindOfClass:NSClassFromString(@"ShellLift")]) { if (now) draw_lift(c, now, at); CGContextRestoreGState(c); return; }
+    if ([v isMemberOfClass:NSClassFromString(@"ShellLift")]) { if (now) draw_lift(c, now, at); CGContextRestoreGState(c); return; }
     if (v.clipsToBounds || v.layer.masksToBounds) CGContextClipToRect(c, at);
+    // A page of Compare that comes out from beneath the one beside it shows only so much of it.
+    CALayer *bare = [v.layer.mask animationForKey:@"fly"] ? v.layer.mask.presentationLayer : nil;
+    if (bare) CGContextClipToRect(c, CGRectMake(at.origin.x + bare.frame.origin.x, at.origin.y, bare.frame.size.width, at.size.height));
     if (v.alphaValue < 1) CGContextSetAlpha(c, v.alphaValue);
     NSRect cut = [v isKindOfClass:NSClassFromString(@"ShellSlot")] ? [[v valueForKey:@"cut"] rectValue] : NSZeroRect;
     if (!NSIsEmptyRect(cut)) CGContextAddRect(c, at), CGContextAddRect(c, place(v, cut, all)), CGContextEOClip(c);
@@ -166,7 +169,7 @@ static void draw(CGContextRef c, NSView *v, NSView *all) {
         NSBitmapImageRep *rep = [v bitmapImageRepForCachingDisplayInRect:v.bounds];
         [v cacheDisplayInRect:v.bounds toBitmapImageRep:rep];
         CGContextDrawImage(c, at, rep.CGImage);
-    } else if ([v isKindOfClass:NSClassFromString(@"ShellMoving")]) {
+    } else if ([v isKindOfClass:NSClassFromString(@"ShellMoving")] || [v isKindOfClass:NSClassFromString(@"ShellSeam")]) {
         // Core Animation moves it and AppKit draws nothing of it, so its layers as they stand now.
         CGContextTranslateCTM(c, at.origin.x, at.origin.y);
         if (v.layer.contentsAreFlipped) CGContextTranslateCTM(c, 0, at.size.height), CGContextScaleCTM(c, 1, -1);
