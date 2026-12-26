@@ -7,7 +7,7 @@ test "workshop_tools exposes 6 Family.Workshop tools without mutating tables.too
     let combined = all_tools()
     assert port.len() == 55
     assert ws.len() == 6
-    assert combined.len() == 61
+    assert combined.len() == 62 && usage_tools().len() == 1
     let names = [t.name.clone() for t in ws]
     std.test.assert_eq("workshop names", names, ["workshop_map", "workshop_evidence", "workshop_capsule", "workshop_compare", "workshop_run", "workshop_result"])
     let seen: Set<str> = Set.new()
@@ -23,4 +23,11 @@ test "workshop_tools exposes 6 Family.Workshop tools without mutating tables.too
         assert t.who.captain && t.who.mate && t.who.minion
         assert t.who.card == (t.name != "workshop_compare")
     }
+}
+
+test "every agent may ask what is left of the quotas, and the tool has no word of an account or a key to give" {
+    let tool = usage_tools()[0].clone()
+    assert tool.name == "usage" && tool.family == .Usage
+    assert tool.who.captain && tool.who.mate && tool.who.minion && tool.who.card && !tool.who.interactive_only
+    assert [arg.name.clone() for arg in tool.args] == ["provider"] && !tool.args[0].needed
 }

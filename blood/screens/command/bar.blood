@@ -39,6 +39,8 @@ pub enum In {
     Landed
     /// The user's press on what `Voice.Asks` asks.
     Allow
+    /// A press on the quota that is low.
+    Quota
 }
 
 pub enum Out {
@@ -72,6 +74,8 @@ pub struct Bar {
     pub voice: Voice = .Off
     /// Clawban is saying something.
     pub speaks: bool = false
+    /// The quota that is low, such as "Codex 5% left", or "".
+    pub low: str = ""
     /// What was understood so far, which stays to be read until all of it is there.
     partial: str = ""
     /// The words came into the field just now.
@@ -143,6 +147,7 @@ pub fn Bar.take(mut s: Bar, read: data.Read, page: data.Page) {
     match page {
         .Boards(boards) => s.known.boards = boards.clone()
         .Own(.NeedsYou(needs)) => s.known.needs = needs.clone()
+        .Own(.Usage(usage)) => s.known.usage = usage.clone()
         .Own(.Memory(memory)) => { s.known.memory.retain({ one => one.board != memory.board }); s.known.memory.push(memory.clone()) }
         .Board(it) => { s.known.pages.retain({ one => one.board.id != it.board.id }); s.known.pages.push(it.clone()) }
         .Missions(it) => {
@@ -197,6 +202,7 @@ pub fn Bar.on(mut s: Bar, move what: In, mut cmds: ui.Cmds<In>) {
         .Change => { s.drops(); cmds.focus(s.field_id()) }
         .Voice(voice) => s.hears(voice, mut cmds)
         .Landed => ()
+        .Quota => s.outs.push(.Go { place: .Setting("usage"), is_heard: false })
         .Allow => if s.voice is .Asks(_) { s.voice = .Off; s.outs.push(.Allow) }
     }
 }
@@ -363,7 +369,7 @@ priv fn Bar.hears(mut s: Bar, voice: Voice, mut cmds: ui.Cmds<In>) {
     s.opens(base.one_line(text), true)
     match s.mode() {
         .Go => if s.found.ties == 1 && s.found.targets[0].leads is .Place(_) { s.leads_to(0, true) } else { s.asks_which = s.found.ties > 1 }
-        .Ask => { let it = s.answer(); if !it.is_loading { s.outs.push(.Say { text: if it.facts.is_empty() { UNKNOWN } else { it.facts[0].text.clone() } }) } }
+        .Ask => { let it = s.answer(); if !it.is_loading { s.outs.push(.Say { text: it.aloud() }) } }
         .Do => if s.reading() is .Cannot(why) { s.outs.push(.Say { text: why.clone() }) } else { s.proposes() }
     }
     if !s.open { return }

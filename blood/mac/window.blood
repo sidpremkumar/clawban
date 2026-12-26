@@ -91,7 +91,7 @@ pub struct Window {
     /// Why the engine is quiet, or "".
     quiet: str = ""
     /// The pages on screen, as they were asked for last.
-    reads: Vec<data.Read> = [.Boards, .NeedsYou, .Connections, .Settings, .Before, .Health]
+    reads: Vec<data.Read> = [.Boards, .NeedsYou, .Connections, .Settings, .Before, .Health, .Usage]
     stand: Stand = .Starting
     orders: Vec<ToLink> = []
     /// How many frames gave orders.
@@ -387,9 +387,10 @@ fn Window.drop_secrets(mut w: Window) {
 
 /// After each message and each frame: the engine's pages for what is on screen now.
 fn Window.read(mut w: Window) {
-    let reads: Vec<data.Read> = [.Boards, .NeedsYou, .Connections, .Settings, .Before, .Health]
+    let reads: Vec<data.Read> = [.Boards, .NeedsYou, .Connections, .Settings, .Before, .Health, .Usage]
     let on: Option<base.Id<base.of.Board>> = if w.side.on is .Board(board) { .Some(board) } else { .None }
     w.panel_comes(on)
+    w.show_usage()
     w.show_missions()
     w.show_yard()
     w.show_bench()

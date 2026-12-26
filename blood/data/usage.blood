@@ -1,0 +1,173 @@
+/// How much of each AI provider's quota is left, as a program on this Mac says. No key, cookie or token has a place in here: a provider is
+/// one of those named below, a trouble is Clawban's own sentence, and the two labels that come from outside go through `label_of`.
+namespace data
+
+/// Below so many percent left, a quota is low.
+pub const LOW_QUOTA: u64 = 15
+/// After so long, what was read is said with its age.
+pub const STALE_AFTER: base.Span = base.Span.minutes(30)
+/// After so long, it says nothing any more.
+const GONE_AFTER: base.Span = base.Span.hours(24)
+pub const MOST_QUOTAS: u64 = 24
+const LABEL: u64 = 40
+/// Nobody names an account with a longer word, but a key is one.
+const LONGEST_WORD: u64 = 24
+
+pub const NO_USAGE: str = "No quota source found. Connect T3 Code in Settings → T3 Code, or install codexbar or ai-usage-cli."
+pub const USAGE_NOT_READ: str = "The quotas haven't been read yet. Clawban looks a few seconds after it starts."
+
+/// Who said it.
+@derive(std.Json, Copy, Eq) pub enum UsageSource { T3Code, ExternalCli }
+pub fn UsageSource.title(source: UsageSource) -> str { match source { .T3Code => "T3 Code", .ExternalCli => "a usage command" } }
+
+/// One window of one account. The percents are whole, and together 100.
+@derive(std.Json, Eq) pub struct ProviderQuota {
+    pub provider: str
+    pub account_label: str = ""
+    pub window_label: str = ""
+    pub used_pct: Option<u64> = .None
+    pub remaining_pct: Option<u64> = .None
+    pub resets_at: Option<base.Moment> = .None
+    pub source: UsageSource
+    /// When the source had it from the provider, if it says so.
+    pub fetched_at: base.Moment
+    pub error: Option<str> = .None
+}
+
+/// Why a source gave nothing.
+@derive(std.Json, Eq) pub struct UsageTrouble { pub source: UsageSource, pub why: str }
+
+/// All that is known now. `looked_at` is `.None` until the first round is over.
+@derive(std.Json, Eq) pub struct UsageSnapshot {
+    pub quotas: Vec<ProviderQuota> = []
+    pub looked_at: Option<base.Moment> = .None
+    pub troubles: Vec<UsageTrouble> = []
+}
+
+/// What an adapter read, before anything of it is believed. `is_part`: the window is only that of some models.
+pub struct UsageReading {
+    pub provider: str
+    pub account: str = ""
+    pub label: str = ""
+    pub is_part: bool = false
+    pub used: Option<f64> = .None
+    pub minutes: Option<u64> = .None
+    pub resets_at: Option<base.Moment> = .None
+    pub observed_at: Option<base.Moment> = .None
+    /// The source knows the account but couldn't read its limits.
+    pub failed: bool = false
+}
+
+/// The provider that a source means by this, if Clawban shows it.
+pub fn usage_provider(said: str) -> Option<str> {
+    match std.text.lower(said) {
+        "claude" | "claudeagent" | "claude-code" | "anthropic" => .Some("Claude")
+        "codex" | "openai" | "openai-codex" => .Some("Codex")
+        "gemini" | "gemini-cli" | "google" => .Some("Gemini")
+        "cursor" | "cursor-agent" => .Some("Cursor")
+        _ => .None
+    }
+}
+
+/// The only way from outside into a snapshot. Nothing for another provider, or without a number. `clean` takes out the secrets in use.
+pub fn UsageReading.quota(r: UsageReading, source: UsageSource, now: base.Moment, clean: |str| -> str) -> Option<ProviderQuota> {
+    let provider = usage_provider(r.provider)?
+    let account: str = if usage_provider(r.account) == .Some(provider.clone()) { "" } else { label_of(clean(near(r.account))) }
+    let read = r.observed_at ?? now
+    let fetched_at = if read.ms > now.ms { now } else { read }
+    if r.failed { return .Some(ProviderQuota { provider: provider.clone(), account_label: account, source, fetched_at, error: .Some("${source.title()} couldn't read its limits.") }) }
+    let used = percent(r.used?)?
+    let window: str = r.window(label_of(clean(near(r.label))))
+    .Some(ProviderQuota { provider, account_label: account, window_label: window, used_pct: .Some(used), remaining_pct: .Some(100 - used), resets_at: r.resets_at, source, fetched_at })
+}
+/// So much of a label is read.
+priv fn near(said: str) -> str { base.in_a_line(base.first_chars(said, 400)) }
+
+priv fn percent(used: f64) -> Option<u64> {
+    if used != used { return .None }
+    .Some((std.num.min(std.num.max(used, 0.0), 100.0) + 0.5).to_u64())
+}
+
+priv fn UsageReading.window(r: UsageReading, label: str) -> str {
+    let minutes = r.minutes ?? 0
+    if minutes == 0 { return if label == "" { "Limit" } else { label.clone() } }
+    let name: str = if minutes == 10_080 { "Weekly" } else if minutes >= 40_320 && minutes <= 44_640 { "Monthly" } else if minutes % 1440 == 0 { "${minutes / 1440}-day" } else if minutes % 60 == 0 { "${minutes / 60}-hour" } else { "$minutes-minute" }
+    if r.is_part && label != "" { "$name ($label)" } else { name }
+}
+
+/// A label from outside, short and in one line. An address keeps its first letter and its host. What has a key in it, or a word as long as one, is no label.
+priv fn label_of(said: str) -> str {
+    let words: Vec<str> = []
+    for word in base.without_secrets(said, []).split_whitespace() {
+        if word.contains("[REDACTED") { return "" }
+        let shown: str = word.clone()
+        if (try word.find("@")) is .Ok(at) { shown = "${base.first_chars(word, 1)}…${word[at..]}" }
+        if shown.len() > LONGEST_WORD + 8 || !word.contains("@") && word.len() > LONGEST_WORD { return "" }
+        words.push(shown)
+    }
+    base.cut(std.text.join(words, " "), LABEL)
+}
+
+pub fn UsageSnapshot.of(quotas: Vec<ProviderQuota>, troubles: Vec<UsageTrouble>, now: base.Moment) -> UsageSnapshot {
+    UsageSnapshot { quotas: [quotas[i].clone() for i in 0..std.num.min(quotas.len(), MOST_QUOTAS)], looked_at: .Some(now), troubles: troubles.clone() }
+}
+
+/// What is known after another round. One that found nothing doesn't take away what was read within the day.
+pub fn UsageSnapshot.then(s: UsageSnapshot, next: UsageSnapshot) -> UsageSnapshot {
+    if !next.quotas.is_empty() { return next.clone() }
+    let now = next.looked_at ?? return s.clone()
+    UsageSnapshot { quotas: [q.clone() for q in s.quotas if now.since(q.fetched_at).ms <= GONE_AFTER.ms], ..next.clone() }
+}
+
+/// Its window began again since it was read, so nobody knows how much is left.
+pub fn ProviderQuota.is_over(q: ProviderQuota, now: base.Moment) -> bool { if q.resets_at is .Some(at) { at.ms <= now.ms } else { false } }
+pub fn ProviderQuota.is_stale(q: ProviderQuota, now: base.Moment) -> bool { q.is_over(now) || now.since(q.fetched_at).ms > STALE_AFTER.ms }
+/// In a window what is left only gets less, so an old number that was low still is, until the window starts again.
+pub fn ProviderQuota.is_low(q: ProviderQuota, now: base.Moment) -> bool { !q.is_over(now) && (q.remaining_pct ?? 100) < LOW_QUOTA }
+
+/// The low ones, that with the least left first.
+pub fn UsageSnapshot.low(s: UsageSnapshot, now: base.Moment) -> Vec<ProviderQuota> {
+    let out: Vec<ProviderQuota> = [q.clone() for q in s.quotas if q.is_low(now)]
+    out.sort_by_key({ q => q.remaining_pct ?? 100 })
+    out
+}
+/// For the pill.
+pub fn UsageSnapshot.warning(s: UsageSnapshot, now: base.Moment) -> Option<str> {
+    let low = s.low(now)
+    if low.is_empty() { .None } else { .Some("${low[0].provider} ${low[0].remaining_pct ?? 0}% left") }
+}
+
+/// "in 2h 5m".
+pub fn countdown(left: base.Span) -> str {
+    let m: i64 = left.ms / 60_000
+    if m < 1 { return "now" }
+    let (big, small, a, b): (i64, i64, str, str) = if m < 60 { (m, 0, "m", "") } else if m < 1440 { (m / 60, m % 60, "h", "m") } else { (m / 1440, m % 1440 / 60, "d", "h") }
+    if small == 0 { "in $big$a" } else { "in $big$a $small$b" }
+}
+
+pub fn ProviderQuota.name(q: ProviderQuota) -> str {
+    let who: str = if q.account_label == "" { q.provider.clone() } else { "${q.provider} (${q.account_label})" }
+    if q.window_label == "" { who } else { "$who, ${q.window_label}" }
+}
+/// "42% left, resets in 2h 14m".
+pub fn ProviderQuota.state(q: ProviderQuota, now: base.Moment) -> str {
+    let after = q.after(now)
+    if q.error.is_some() || q.is_over(now) { return after }
+    "${q.remaining_pct ?? 0}% left${if after == "" { "" } else if after.starts_with("(") { " $after" } else { ", $after" }}"
+}
+/// The same without the number: "resets in 2h 14m (read 45m ago)".
+pub fn ProviderQuota.after(q: ProviderQuota, now: base.Moment) -> str {
+    if q.error is .Some(why) { return why.clone() }
+    if q.is_over(now) { return "has started again since it was last read" }
+    let resets: str = if q.resets_at is .Some(at) { "resets ${countdown(at.since(now))}" } else { "" }
+    let age: str = if q.is_stale(now) { "(read ${now.since(q.fetched_at).ago()})" } else { "" }
+    "$resets $age".trim().clone()
+}
+pub fn ProviderQuota.line(q: ProviderQuota, now: base.Moment) -> str { "${q.name()}: ${q.state(now)}" }
+
+/// A line for each, or what to do when there is none.
+pub fn UsageSnapshot.lines(s: UsageSnapshot, now: base.Moment) -> Vec<str> {
+    if s.looked_at.is_none() { return [USAGE_NOT_READ] }
+    if s.quotas.is_empty() { return [NO_USAGE] }
+    [q.line(now) for q in s.quotas]
+}
