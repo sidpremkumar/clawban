@@ -18,6 +18,7 @@ uint64_t shell_picture_next(uint64_t *, size_t), shell_pictures_step(uint64_t, u
 // Blood's pictures: which are held, and the first pixel and a sum of all of the newest.
 static NSMutableIndexSet *g_held;
 static uint8_t g_pixel[4];
+static NSData *g_all;
 static uint64_t g_sum;
 static bool g_full;
 static uint64_t g_moves;
@@ -25,7 +26,7 @@ static int g_failed, g_late;
 uint64_t blood_ui_image(uint64_t host, uint64_t image, const uint8_t *rgba, size_t len, uint64_t w, uint64_t h) {
     (void)host;
     if (g_full || len != w * h * 4 || (image && ![g_held containsIndex:image])) return 0;
-    memcpy(g_pixel, rgba, 4), g_sum = crc32(0, rgba, (uInt)len);
+    memcpy(g_pixel, rgba, 4), g_all = [NSData dataWithBytes:rgba length:len], g_sum = crc32(0, rgba, (uInt)len);
     if (image) return image;
     static uint64_t last;
     [g_held addIndex:++last];
@@ -130,6 +131,32 @@ static NSData *kind(NSString *type, size_t w, size_t h, bool turned) {
     return out;
 }
 static NSData *picture(size_t w, size_t h, bool turned) { return kind(@"public.png", w, h, turned); }
+
+// A red one of 80 by 40 whose upper left quarter is blue, lying as `turn` says in EXIF.
+static NSData *lying(int turn) {
+    CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef c = CGBitmapContextCreate(NULL, 80, 40, 8, 0, srgb, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGContextSetRGBFillColor(c, 1, 0, 0, 1), CGContextFillRect(c, CGRectMake(0, 0, 80, 40));
+    CGContextSetRGBFillColor(c, 0, 0, 1, 1), CGContextFillRect(c, CGRectMake(0, 20, 40, 20));
+    CGImageRef image = CGBitmapContextCreateImage(c);
+    NSMutableData *out = [NSMutableData new];
+    CGImageDestinationRef to = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)out, CFSTR("public.png"), 1, NULL);
+    CGImageDestinationAddImage(to, image, (__bridge CFDictionaryRef)@{ (id)kCGImagePropertyOrientation: @(turn) });
+    CGImageDestinationFinalize(to);
+    CFRelease(to), CGImageRelease(image), CGContextRelease(c), CGColorSpaceRelease(srgb);
+    return out;
+}
+// In which corner of the picture that was given last blue is.
+static NSString *blue_corner(size_t w, size_t h) {
+    uint8_t const *all = g_all.bytes;
+    if (g_all.length != w * h * 4) return @"another size";
+    NSMutableArray *in = [NSMutableArray new];
+    for (size_t i = 0; i < 4; i++) {
+        uint8_t const *one = all + ((i / 2 ? h - 3 : 2) * w + (i % 2 ? w - 3 : 2)) * 4;
+        if (one[2] > 200 && one[0] < 50) [in addObject:@[@"upper left", @"upper right", @"lower left", @"lower right"][i]];
+    }
+    return [in componentsJoinedByString:@", "];
+}
 
 // A real picture whose file has this many bytes: noise, which hardly gets smaller, and one more of the parts that a PNG may have.
 static NSData *heavy(size_t bytes) {
@@ -269,6 +296,14 @@ int main(void) {
             // Each takes the place of the one before, and a failure leaves none.
             check(cases[i].name.UTF8String, [NSString stringWithFormat:@"%@, %lu held", got, g_held.count], [NSString stringWithFormat:@"%@, %d held", cases[i].want, ![cases[i].want hasSuffix:@"-"]]);
         }
+        // Upright, whichever way the camera was held. From 5 on it lay on its side.
+        NSString *corners[] = { @"upper left", @"upper right", @"lower right", @"lower left", @"upper left", @"upper right", @"lower right", @"lower left" };
+        for (int turn = 1; turn <= 8; turn++) {
+            [lying(turn) writeToFile:at(@"lying") atomically:NO];
+            ask(7, at(@"lying"), 40, 40), answer(5);
+            check([NSString stringWithFormat:@"one that lies as %d stands upright", turn].UTF8String, blue_corner(turn > 4 ? 20 : 40, turn > 4 ? 40 : 20), corners[turn - 1]);
+        }
+        shell_picture_drop(1, 7);
         ask(1, at(@"good"), 50, 50), answer(5);
         check("the colour is told without its alpha", [NSString stringWithFormat:@"%d %d %d", g_pixel[0] > 250, g_pixel[1] < 5, abs(g_pixel[3] - 128) < 3], @"1 1 1");
         shell_picture_drop(1, 1);
