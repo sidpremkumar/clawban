@@ -1,7 +1,6 @@
-/// Universal ⌘K Jump palette across all of Clawban (Boards, Bridge, Workshop):
-/// 600pt wide, up to 440pt tall, centered near top. Empty query shows top 5 contextual actions for current selection;
-/// typed queries match PR numbers, Worlds/branches, personas, routes, stale mission checks, boards, cards, agents,
-/// missions, pasted URLs, and capability-gated Workshop actions.
+/// What the Clawban bar finds of Workshop's and of what Workshop can show: pull requests by number, Worlds and branches, personas, routes,
+/// stale mission checks, boards, cards, agents, missions, pasted addresses, and what can be done with the open page. Without words it is
+/// the five that matter most now.
 namespace screens.workshop
 
 @derive(Eq)
@@ -38,27 +37,6 @@ pub struct JumpContext {
 
 @derive(Eq)
 pub struct JumpResult { pub category: str, pub title: str, pub subtitle: str = "", pub shortcut: str = "", pub badge: str = "", pub score: i32 = 0, pub action: JumpAction }
-pub struct JumpState { pub open: bool = false, pub field: ui.TextField = ui.TextField {}, pub selected: u64 = 0, pub items: Vec<JumpResult> = [] }
-
-pub fn JumpState.field_id(_j: JumpState) -> ui.Id { ui.key("mac").child("universal_jump").child("jump_sheet").child("jump_box").child("jump").child("text") }
-pub fn JumpState.open_with(mut j: JumpState, ctx: JumpContext, initial: str = "") { j.open = true; j.field.set(initial); j.selected = 0; j.refresh(ctx) }
-pub fn JumpState.close(mut j: JumpState) { j.open = false; j.selected = 0 }
-pub fn JumpState.refresh(mut j: JumpState, ctx: JumpContext) {
-    j.items = match_jump_items(j.field.value.trim(), ctx)
-    if j.items.is_empty() { j.selected = 0 } else if j.selected >= j.items.len() { j.selected = j.items.len() - 1 }
-}
-
-pub fn JumpState.move_selection(mut j: JumpState, delta: i64) {
-    if j.items.is_empty() { j.selected = 0; return }
-    let n = j.items.len().to_i64()
-    let next = (j.selected.to_i64() + delta) % n
-    j.selected = (if next < 0 { next + n } else { next }).to_u64()
-}
-
-pub fn JumpState.picked(j: JumpState, index: Option<u64> = .None) -> Option<JumpAction> {
-    let i = index ?? j.selected
-    if i < j.items.len() { .Some(j.items[i].action.clone()) } else { .None }
-}
 
 priv fn ci_contains(hay: str, needle: str) -> bool {
     if needle.is_empty() { return true }
@@ -85,7 +63,7 @@ priv fn push_unique(mut out: Vec<JumpResult>, move item: JumpResult) {
     if !out.any({ x => x.action == item.action }) { out.push(move item) }
 }
 
-/// Computes ranked Jump results for `raw_query` given Clawban's current `JumpContext`.
+/// Computes ranked results for `raw_query` given Clawban's current `JumpContext`.
 pub fn match_jump_items(raw_query: str, ctx: JumpContext) -> Vec<JumpResult> {
     let q = raw_query.trim()
     if q.is_empty() { return empty_query_items(ctx) }
@@ -224,7 +202,7 @@ pub fn match_jump_items(raw_query: str, ctx: JumpContext) -> Vec<JumpResult> {
     out
 }
 
-/// Top 5 contextual actions shown when Jump opens with an empty query.
+/// Top 5 contextual actions for a bar without words.
 priv fn empty_query_items(ctx: JumpContext) -> Vec<JumpResult> {
     let out: Vec<JumpResult> = []
     if ctx.on_workshop {
@@ -304,66 +282,4 @@ priv fn contextual_workshop_actions(ctx: JumpContext) -> Vec<JumpResult> {
         out.push(JumpResult { category: "World", title: "Stop this app", subtitle: "Ends the app that runs now", badge: "Stop", score: 62, action: .StopWorld { id: wid.clone() } })
     }
     out
-}
-
-/// Renders the universal 600pt x max-440pt Jump palette over ANY Clawban screen (Boards, Bridge, or Workshop).
-pub fn draw_jump_palette(mut v: ui.View<In>, key: str, j: JumpState, t: kit.Theme) {
-    if !j.open { return }
-    let scrim = v.style(ui.Style { bg: .Some(t.laid(t.shade(.Canvas), 0.60)), overlay: true, blocks_input: true })
-    v.stack(key, ui.Box { w: .Fill, h: .Fill, style: scrim }) { mut v =>
-        v.key(.Escape, ui.Mods {}, .JumpClose)
-        v.key(.Down, ui.Mods {}, .JumpMove { delta: 1 })
-        v.key(.Up, ui.Mods {}, .JumpMove { delta: -1 })
-        v.button_box("outside", "Close Jump", .Fill, .Fill, v.style(ui.Style { color: .Some(ui.Color.clear()), bg: .Some(ui.Color.clear()) }), .JumpClose)
-        v.col("jump_place", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { top: 64.0 } }) { mut v =>
-            let card = v.style(ui.Style { bg: .Some(t.color(.Card)), radius: kit.RADIUS_LG, border_w: 1.0, border: .Some(t.color(.HairlineStrong)), clip_children: true })
-            v.col("jump_sheet", ui.Box { w: kit.pt(600.0), max_h: 440.0, style: card }) { mut v =>
-                v.describe(0, "Jump")
-                v.row("jump_box", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM, pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_MD) }) { mut v =>
-                    kit.symbol(mut v, "jump_ic", "magnifyingglass", t.icon(.Body), t.color(.TextDim))
-                    v.col("jump_wrap", ui.Box { w: .Fill }) { mut v =>
-                        kit.field(mut v, "jump", "Jump", j.field, kit.FieldLook { hint: "Jump to boards, agents, PRs, worlds, routes, proofs, or paste URL…", all_keys: true }, t, { move what => In.JumpField { what: move what } })
-                    }
-                    v.text("jump_esc", "Esc", t.words(mut v, .Micro, .TextFaint))
-                    kit.icon_button(mut v, "jump_close", "Close Jump", "xmark", kit.ButtonLook {}, t, .JumpClose)
-                }
-                kit.rule(mut v, "jump_rule", t, .Hairline)
-                v.col("jump_list", ui.Box { w: .Fill, gap: 2.0, pad: ui.Insets.all(kit.SPACE_SM) }) { mut v =>
-                    if j.items.is_empty() {
-                        v.row("jump_empty", ui.Box { w: .Fill, pad: ui.Insets.xy(kit.SPACE_MD, kit.SPACE_LG) }) { mut v =>
-                            v.text("jump_none", "No matching boards, agents, worlds, routes, or actions.", t.words(mut v, .Meta, .TextDim))
-                        }
-                    } else {
-                        let shown = std.num.min(j.items.len(), 8u64)
-                        for i in 0..shown {
-                            let item = j.items[i]
-                            let is_sel = i == j.selected
-                            let row_bg = if is_sel { t.laid(t.shade(.Purple), 0.18) } else { ui.Color.clear() }
-                            let row_s = v.style(ui.Style { bg: .Some(row_bg), hover_bg: .Some(t.laid(t.shade(.Purple), 0.12)), radius: kit.RADIUS_MD, pad: ui.Insets.xy(kit.SPACE_MD, kit.SPACE_SM) })
-                            v.stack("jrow_$i", ui.Box { w: .Fill, style: row_s }) { mut v =>
-                                v.button_box("jpress_$i", "${item.category}: ${item.title}", .Fill, .Fill, v.style(ui.Style { color: .Some(ui.Color.clear()), bg: .Some(ui.Color.clear()) }), .JumpPick { index: i })
-                                v.row("jline_$i", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
-                                    v.decorative()
-                                    v.col("jtxt_$i", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
-                                        v.text("jtitle_$i", item.title, t.strong(mut v, .Meta, .Text))
-                                        if !item.subtitle.is_empty() { v.text("jsub_$i", item.subtitle, t.words(mut v, .Micro, .TextDim)) }
-                                    }
-                                    if !item.badge.is_empty() {
-                                        let btone: kit.Tone = if item.badge == "Stale" { .Amber } else if item.badge == "Live" { .Green } else if item.badge == "Stop" { .Red } else { .Cyan }
-                                        kit.badge(mut v, "jbadge_$i", item.badge, kit.BadgeLook { tint: .Some(t.shade(btone)) }, t)
-                                    }
-                                    if !item.shortcut.is_empty() { v.text("jkey_$i", item.shortcut, t.words(mut v, .Micro, .TextFaint)) }
-                                    v.text("jcat_$i", item.category, t.words(mut v, .Micro, .TextFaint))
-                                }
-                            }
-                        }
-                    }
-                }
-                kit.rule(mut v, "jump_foot_rule", t, .Hairline)
-                v.row("jump_foot", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_MD, pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_XS) }) { mut v =>
-                    v.text("jf_hint", if j.field.value.trim().is_empty() { "Top contextual actions · type PR #, branch, /route, agent, stale, or URL" } else { "↑↓ navigate · ↵ open · Esc close" }, t.words(mut v, .Micro, .TextFaint))
-                }
-            }
-        }
-    }
 }

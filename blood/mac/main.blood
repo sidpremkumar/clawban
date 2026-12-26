@@ -15,6 +15,9 @@ pub enum Msg {
     Home { what: screens.home.In }
     Work { what: screens.work.In }
     TryIt { act: screens.work.TrialAct }
+    Command { what: screens.command.In }
+    /// What was heard, from whatever listens.
+    Voice { what: screens.command.Voice }
     Bridge { what: screens.bridge.In }
     Workshop { what: screens.workshop.In }
     WorkshopTick
@@ -137,7 +140,7 @@ pub struct Mac {
 fn Mac.work(a: Mac) -> recover.Work {
     recover.Work {
         screen: if a.window.side.on is .Workshop { "workshop" } else { "" }, draft: a.window.workshop.screen.draft_url()
-        chats: a.window.chats.unsent(), cards: a.window.unsent_cards(), inbox: a.window.inbox.screen.unsent(), home: a.window.home.screen.unsent(), work: a.window.work.screen.unsent(), bridge: a.window.bridge.unsent(), card: a.window.card.unsent(), missions: a.window.missions.screen.unsent(), making: a.window.unsent_making(), quick: a.window.quick.unsent(), pulls: a.window.pulls.unsent()
+        chats: a.window.chats.unsent(), cards: a.window.unsent_cards(), inbox: a.window.inbox.screen.unsent(), home: a.window.home.screen.unsent(), work: a.window.work.screen.unsent(), command: a.window.command.bar.unsent(), bridge: a.window.bridge.unsent(), card: a.window.card.unsent(), missions: a.window.missions.screen.unsent(), making: a.window.unsent_making(), quick: a.window.quick.unsent(), pulls: a.window.pulls.unsent()
     }
 }
 
@@ -149,6 +152,7 @@ fn Mac.restore(mut a: Mac, move back: recover.Start) {
     a.window.inbox.screen.bring_back(back.work.inbox)
     a.window.home.screen.bring_back(back.work.home)
     a.window.work.screen.bring_back(back.work.work)
+    a.window.command.bar.bring_back(back.work.command)
     a.window.bridge.bring_back(back.work.bridge)
     a.window.card.bring_back(back.work.card)
     a.window.missions.screen.bring_back(back.work.missions)
@@ -228,6 +232,10 @@ fn Mac.on_panel(mut a: Mac, what: screens.captain.In, mut cmds: ui.Cmds<Msg>) {
 fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
     // The menu bar is there without the window too, and what it does shows only there.
     if !a.open || !a.window.is_seen { a.come() }
+    // It says itself what has to close, as it also closes.
+    if it is .Clawban { return a.open_bar(mut cmds) }
+    // How things look can be seen beside it.
+    if !(it is .TextBigger | .TextSmaller | .TextActual | .Theme { .. } | .Look { .. }) { a.leaves_bar(mut cmds) }
     if !it.keeps_prefs() {
         a.leave_prefs(mut cmds)
         // What is opened now would be under a sheet with changes in it.
@@ -261,9 +269,9 @@ fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
         .CheckForUpdates | .InstallUpdate | .SwitchUpdateTrack => return a.update_from_menu(it)
         .NewTask => return a.make(false, "", mut cmds)
         .NewBoard => return a.make(true, "", mut cmds)
-        // Over a stage the palette of Workshop does it, which finds agents too. `Jump` is that one from anywhere.
-        .FindAgent => return if a.window.side.on is .Workshop { a.open_jump(mut cmds) } else { a.find_agent(mut cmds) }
-        .Jump => return a.open_jump(mut cmds)
+        // Over a stage the bar does it, which finds agents too.
+        .FindAgent => return if a.window.side.on is .Workshop { a.open_bar(mut cmds, "agent") } else { a.find_agent(mut cmds) }
+        .Clawban => ()
         .GettingStarted => {
             a.window.tour.to = true
             return
@@ -315,6 +323,7 @@ impl shell.App<Win, Msg> for Mac {
             a.icons_at = a.changes
             a.window.show_icons()
         }
+        a.window.command.size = size
         a.window.panel.room = size.w - a.window.side.wide()
         a.window.home.screen.width = a.window.panel.room
         a.window.work.screen.sized(size.w, a.window.panel.room)
@@ -389,6 +398,8 @@ impl shell.App<Win, Msg> for Mac {
             .Home { what } => a.on_home(what, mut cmds)
             .Work { what } => a.on_work(what, mut cmds)
             .TryIt { act } => a.on_tryit(act)
+            .Command { what } => a.on_command(what, mut cmds)
+            .Voice { what } => a.on_voice(what, mut cmds)
             .Bridge { what } => a.ask_bridge(mut cmds) { mut s, mut asked => s.on(what.clone(), mut asked) }
             .Card { what } => a.on_card(what, mut cmds)
             .Folder { path } => a.window.took_folder(path)
@@ -429,6 +440,7 @@ impl shell.App<Win, Msg> for Mac {
                 if a.window.cards.look != look { a.set_theme() }
                 if std.mem.replace(mut a.window.comes, false) { a.come() }
                 a.window.home_takes(it)
+                a.window.command_takes(it)
                 a.work_came(it, mut cmds)
                 a.bridge_reads(it, mut cmds)
                 a.cards_came(it, mut cmds)
@@ -478,6 +490,8 @@ impl shell.App<Win, Msg> for Mac {
             // The app stays in the menu bar.
             .Closed => {
                 a.open = false
+                a.leaves_bar(mut cmds)
+                a.window.stops_listening()
                 a.leave_prefs(mut cmds)
                 a.window.shows_chat(false)
                 // The time that a link has goes with the window.
@@ -493,12 +507,14 @@ impl shell.App<Win, Msg> for Mac {
             .Link { url } => {
                 a.come()
                 a.window.board_prefs.give_way()
+                a.leaves_bar(mut cmds)
                 a.leave_prefs(mut cmds)
                 if !a.window.follow(url) { a.show(kit.Toast { mood: .Info, title: "That link opens nothing in Clawban.", key: "link" }, mut cmds) }
             }
             .Clicked { at } => {
                 a.come()
                 a.window.board_prefs.give_way()
+                a.leaves_bar(mut cmds)
                 a.leave_prefs(mut cmds)
                 a.window.go(at)
             }
@@ -509,6 +525,7 @@ impl shell.App<Win, Msg> for Mac {
                 if a.window.pulls.has_draft() { a.asks_leave(.Quit, mut cmds) } else { a.quits(mut cmds) }
             }
         }
+        a.heed_command(mut cmds)
         a.heed_home(msg, on, mut cmds)
         a.heed_work(msg, mut cmds)
         a.window.heed_bridge()
@@ -641,6 +658,7 @@ impl shell.App<Win, Msg> for Mac {
         if a.window.shows_pulls() && a.window.pulls.measured(scene, now_ns) { moved = true }
         if a.window.page is .Some(_) && a.window.queue.screen.measured(scene, now_ns) { moved = true }
         for s in mut a.window.prefs.open { if s.measured(scene, now_ns) { moved = true } }
+        if a.window.places_pill(scene) { moved = true }
         // There may be room for the page now, or none any more.
         if a.fill_queue() { moved = true }
         // The view came to where older entries are to be read.
@@ -726,6 +744,7 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
     let says = trouble.clone()
     let (posted, first) = (Posted {}, FirstAsk.of(shell.bundle_id(), is_played()))
     let is_up = false
+    let ear = VoiceEar.new()
     let stand: Stand = .Starting
     while turn(mut l, mut s, { mut a, mut saving =>
         stand = a.window.stand.clone()
@@ -770,6 +789,7 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
             told.push(.Clicked { at: move to })
         }
         if shell.next_link() is .Some(url) { told.push(.Link { url }) }
+        if ear.next() is .Some(heard) { told.push(move heard) }
         let now = base.Moment.at(std.sys.Clock.wall())
         if now.ms / 60_000 != minute {
             // Before the first turn there is no window to hear anything.

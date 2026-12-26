@@ -115,13 +115,13 @@ pub fn Link.show(l: Link, reads: Vec<data.Read>) { let _ = l.wants.send(.Shown(r
 pub fn Link.fresh(l: Link, n: u64, what: data.Read) { let _ = l.wants.send(.Fresh(n, what.clone())) }
 
 /// Passes on what the user did. `n`, which the window counts, comes back in `Came.Ended`. `hides` is for a secret that the command
-/// itself doesn't show, such as an answer to somebody who asked for one. A key is hidden whatever it says.
-pub fn Link.act(l: Link, n: u64, command: data.Command, hides: bool = false) needs { std.sys.Random } {
+/// itself doesn't show, such as an answer to somebody who asked for one. A key is hidden whatever it says. `origin` is how it came about.
+pub fn Link.act(l: Link, n: u64, command: data.Command, hides: bool = false, origin: data.CommandOrigin = .UiGesture) needs { std.sys.Random } {
     let change: str = try { std.Uuid.v4()?.text() } catch { std.os.Errno { .. } => {
         let _ = l.came.send(.Ended { n, how: .Refused(data.Refused { why: "macOS gave no random number, so nothing was sent." }) })
         return
     } }
-    let ask = data.Ask { change, by: .User, command: command.clone() }
+    let ask = data.Ask { change, by: .User, command: command.clone(), origin }
     if typed_in(command, hides) is .Some(typed) { Shared.with_mutex(l.going) { mut g => g.orders.push(OnItsWay { n, is_long: command.takes_long(), typed }) } }
     let order = Order.Ask { n, ask, hides: hides || command is .App(.SetSecret { .. }) }
     let _ = if command is .Agent(.Send { .. } | .Unsend { .. } | .Push { .. } | .SetModel { .. } | .Rename { .. }) { l.said.send(move order) }

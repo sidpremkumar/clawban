@@ -15,7 +15,7 @@ enum Stand {
 enum ToLink {
     Show(Vec<data.Read>)
     /// `hides`: there is a secret in it.
-    Act { n: u64, command: data.Command, hides: bool = false }
+    Act { n: u64, command: data.Command, hides: bool = false, origin: data.CommandOrigin = .UiGesture }
     /// The board's page once more, for its screen's own question `n`.
     Fresh { n: u64, read: data.Read }
     /// How a wish of the engine's went.
@@ -42,6 +42,8 @@ pub struct Window {
     bridge_asked: Vec<(u64, u64)> = []
     home: AtHome
     work: AtWork
+    command: AtCommand
+    hears: AtVoice = AtVoice {}
     tryit: TryIt = TryIt {}
     cards: Cards
     card: CardHere
@@ -144,7 +146,7 @@ fn Window.new() -> Window {
     let side = sidebar.Sidebar.new(at.child("left").child("sidebar"), ui.key("mac").child("over").child("above"))
     side.on = .Home
     side.beside = at.child("rest").child("bar").child("nav").child("beside")
-    Window { side, home: AtHome.new(at), work: AtWork.new(at), chats: Chats.new(panel.room_id()), cards: Cards.new(at), card: CardHere.new(at.child("rest").child("middle")), missions: Missions.new(panel.room_id()), inbox: InboxHere.new(panel.room_id()), canvases: Canvases.new(panel.room_id()), yard: new_yard(panel.at), workshop: WorkshopHere.new(at), panel, bridge: screens.bridge.Bridge.new(at.child("rest").child("middle").child("bridge").child("all"), BRIDGE_SLOT), orders: [.Show([.Boards, .NeedsYou, .Connections, .Settings, .Before, .Health])] }
+    Window { side, home: AtHome.new(at), work: AtWork.new(at), command: AtCommand.new(), chats: Chats.new(panel.room_id()), cards: Cards.new(at), card: CardHere.new(at.child("rest").child("middle")), missions: Missions.new(panel.room_id()), inbox: InboxHere.new(panel.room_id()), canvases: Canvases.new(panel.room_id()), yard: new_yard(panel.at), workshop: WorkshopHere.new(at), panel, bridge: screens.bridge.Bridge.new(at.child("rest").child("middle").child("bridge").child("all"), BRIDGE_SLOT), orders: [.Show([.Boards, .NeedsYou, .Connections, .Settings, .Before, .Health])] }
 }
 
 /// Beside Home in the sidebar stands what waits on the user now, the same number as on the Dock and in the menu bar.
@@ -153,11 +155,11 @@ fn Window.count_waiting(mut w: Window) {
     w.count_reviews()
 }
 
-fn Window.act(mut w: Window, move command: data.Command, hides: bool = false) {
+fn Window.act(mut w: Window, move command: data.Command, hides: bool = false, origin: data.CommandOrigin = .UiGesture) {
     w.count += 1
     if hides { w.led.has_secret = false }
     if naming(w.count, command) is .Some(one) { w.namings.push(one) }
-    w.orders.push(.Act { n: w.count, command: move command, hides })
+    w.orders.push(.Act { n: w.count, command: move command, hides, origin })
 }
 
 /// After each message: the engine hears what the user looks at once that is another place, so that nobody is told of what they see.
@@ -198,7 +200,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         // How it went is said as for any other command.
         if w.canvases.sending == .Some(n) { w.canvases.sends(.None) }
         // The screen says it where the user pressed.
-        if w.panel_went(n, how) || w.home_went(n, how) || w.work_went(n, how) || w.bridge_went(n, how) || w.mission_went(n, how) || w.inbox_went(n, how) || w.making_went(n, how) || w.finds_went(n, how) || w.card_went(n, how) || w.prefs_went(n, how) || w.pulls_went(n, how) || w.board_prefs_went(n, how) { return .None }
+        if w.panel_went(n, how) || w.home_went(n, how) || w.work_went(n, how) || w.command_went(n, how) || w.bridge_went(n, how) || w.mission_went(n, how) || w.inbox_went(n, how) || w.making_went(n, how) || w.finds_went(n, how) || w.card_went(n, how) || w.prefs_went(n, how) || w.pulls_went(n, how) || w.board_prefs_went(n, how) { return .None }
     }
     if what is .Ended { n, how } {
         if w.gate.press == .Some(n) { w.gate.press = .None }
@@ -402,7 +404,8 @@ fn Window.read(mut w: Window) {
     if w.side.on is .Work { for one in w.work.screen.reads() { if !reads.contains(one) { reads.push(one.clone()) } } }
     // Its rows come with what waits, which is there already.
     if w.side.on is .Bridge { for one in w.bridge.reads() { if one != .Bridge && !reads.contains(one) { reads.push(one.clone()) } } }
-    if (w.side.on is .Workshop || w.workshop.jump.open || w.tried().is_some()) && !reads.contains(.Workshop) { reads.push(.Workshop) }
+    for one in w.command.bar.reads() { if !reads.contains(one) { reads.push(one.clone()) } }
+    if (w.side.on is .Workshop || w.command.bar.is_open() || w.tried().is_some()) && !reads.contains(.Workshop) { reads.push(.Workshop) }
     if w.picking is .Some(threads) { reads.push(threads.clone()) }
     if w.debug is .Some(board) { reads.push(.Debug(board)) }
     if w.goal is .Some(.Card(id)) && !reads.contains(.Card(id)) { reads.push(.Card(id)) }
@@ -509,7 +512,7 @@ fn Window.hand_over(mut w: Window, link: Link) needs { std.sys.Random } {
     for one in std.mem.replace(mut w.orders, []) {
         match one {
             .Show(reads) => link.show(reads)
-            .Act { n, command, hides } => link.act(n, command, hides)
+            .Act { n, command, hides, origin } => link.act(n, command, hides, origin)
             .Fresh { n, read } => link.fresh(n, read)
             .Answer { number, granted, why } => link.answer(number, granted, why)
             .Again => link.again()
@@ -592,8 +595,10 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
                 if w.page is .Some(_) && w.card.on.is_some() { draw_page(w, t, mut v) }
                 if w.page is .Some(_) { screens.captain.draw(mut v, "panel", w.panel, t, { move what => Msg.Panel { what: move what } }, { mut v => draw_yard(w, t, mut v) }) { mut v => draw_inside(w, t, mut v) } }
             }
+            draw_command_rest(w, t, mut v)
         }
     }
+    draw_command_pill(w, t, mut v)
     if w.page is .Some(_) { v.scope("beside", { move what: screens.captain.In => Msg.Panel { what } }) { mut v => screens.captain.draw_over(mut v, w.panel, t) } }
     w.chats.screen.draw_tip(t, mut v)
     draw_missions(w, t, mut v, true)
@@ -613,7 +618,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     draw_finds(w, t, mut v)
     draw_tour(w, t, mut v)
     draw_prefs(w, t, mut v)
-    draw_universal_jump(w, t, mut v)
+    draw_command(w, t, mut v)
 }
 
 priv fn draw_bar(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {

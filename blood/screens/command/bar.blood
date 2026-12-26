@@ -1,0 +1,291 @@
+/// The bar's state, and the one place that changes it. It goes somewhere, answers, or prepares something to be done: the words decide
+/// which. Nothing is done before the user confirmed the draft on screen, and what was only heard asks for a press of its button.
+namespace screens.command
+
+@derive(Copy, Eq) pub enum Mode { Go, Ask, Do }
+
+/// What whoever listens says, in plain words. The bar neither hears nor speaks itself.
+@derive(Eq) pub enum Voice {
+    Off
+    Listening
+    /// What was understood so far.
+    Hearing(str)
+    /// All of it. It counts as proposed: never as the user's own press.
+    Heard(str)
+    Trouble(str)
+}
+
+pub enum In {
+    /// ⌘K, or a press on the resting bar. `text` is typed already.
+    Open { text: str = "" }
+    Close
+    Words { what: kit.FieldIn }
+    Move { down: bool }
+    /// A line of what was found, or the source of an answer.
+    Pick { i: u64 }
+    /// The button of the draft on screen.
+    Confirm
+    /// Back to the words, to change them.
+    Change
+    Voice(Voice)
+}
+
+pub enum Out {
+    Go(FlowPlace)
+    /// What the window found, by its number there.
+    Own(u64)
+    /// For the engine. `went` hears how it went, by the same number.
+    Do { n: u64, command: data.Command, origin: data.CommandOrigin }
+    Say { text: str }
+}
+
+/// What the bar looks like while it isn't open: along the bottom, or a small one beside a box to write in.
+@derive(Copy, Eq) pub enum Rests { Bar, Pill, Away }
+
+pub struct Bar {
+    /// The id of what `draw_over` draws, whose last part is its key.
+    pub at: ui.Id
+    pub outs: Vec<Out> = []
+    pub known: Known = Known {}
+    /// Why no engine is there. Then nothing can be sent.
+    pub apart: str = ""
+    pub voice: Voice = .Off
+    open: bool = false
+    words: ui.TextField = ui.TextField {}
+    /// The words were heard and not typed.
+    was_heard: bool = false
+    found: Found = Found {}
+    /// The line that the arrows are on. `.None` until the user moves.
+    picked: Option<u64> = .None
+    /// Return didn't open anything, as several fit.
+    asks_which: bool = false
+    /// The draft that the user is asked to confirm. It doesn't change any more, whatever the engine's pages do.
+    held: Option<Draft> = .None
+    /// The engine wants the user's own press, and this is what it said.
+    refused: str = ""
+    done: str = ""
+    sent: screens.sent.Sent = screens.sent.Sent.new()
+}
+
+priv const SENDS: str = "bar"
+
+pub fn Bar.new(at: ui.Id) -> Bar { Bar { at } }
+pub fn Bar.is_open(s: Bar) -> bool { s.open }
+/// What stands in the field.
+pub fn Bar.text(s: Bar) -> str { s.words.value.clone() }
+
+pub fn Bar.mode(s: Bar) -> Mode {
+    let text = s.words.value.trim()
+    if s.found.ties > 0 && s.found.targets[0].is_called(text) { return .Go }
+    if is_order(text) { .Do } else if is_question(text) { .Ask } else { .Go }
+}
+/// A place whose name happens to begin like a question or an order.
+priv fn Target.is_called(it: Target, text: str) -> bool { !it.is_second && same(words_of(it.title), words_of(text)) }
+
+/// What Return and the button are about: the draft the user is asked about, else the one that the words make.
+pub fn Bar.reading(s: Bar) -> Reading { if s.held is .Some(draft) { .Draft(draft.clone()) } else { s.known.drafts(s.words.value) } }
+pub fn Bar.answer(s: Bar) -> Answer { s.known.answer(s.words.value) }
+
+/// The pages it needs now. Closed it needs none: ⌘K shows what is there, and the rest a moment later.
+pub fn Bar.reads(s: Bar) -> Vec<data.Read> {
+    if !s.open { return [] }
+    let out: Vec<data.Read> = [.NeedsYou]
+    for board in s.known.boards.boards {
+        if board.completed || board.today || out.len() > 2 * MOST_BOARDS { continue }
+        out.append_move([data.Read.Board(board.id), .Missions(board.id)])
+    }
+    // One project's memory, never two at once.
+    if s.mode() == .Ask && s.known.scope(s.words.value) is .Some(board) { out.push(.Memory(board)) }
+    out
+}
+/// How many projects are read at once.
+priv const MOST_BOARDS: u64 = 24
+
+pub fn Bar.take(mut s: Bar, read: data.Read, page: data.Page) {
+    match page {
+        .Boards(boards) => s.known.boards = boards.clone()
+        .Own(.NeedsYou(needs)) => s.known.needs = needs.clone()
+        .Own(.Memory(memory)) => { s.known.memory.retain({ one => one.board != memory.board }); s.known.memory.push(memory.clone()) }
+        .Board(it) => { s.known.pages.retain({ one => one.board.id != it.board.id }); s.known.pages.push(it.clone()) }
+        .Missions(it) => {
+            let .Missions(board) = read else { return }
+            s.known.missions.retain({ one => one.0 != board })
+            s.known.missions.push((board, it.missions.clone()))
+        }
+        _ => return
+    }
+    s.finds()
+}
+
+/// After each message, while it is open: what the window knows by itself.
+pub fn Bar.look(mut s: Bar, here: Option<base.Id<base.of.Board>>, move extras: Vec<Target>, pulls: Vec<data.Pull>, now: base.Moment) {
+    s.known.here = here
+    s.known.pulls = pulls.clone()
+    s.known.now = now
+    s.known.extras = extras
+    s.finds()
+}
+
+/// What was picked stays picked, wherever it is now.
+priv fn Bar.finds(mut s: Bar) {
+    if !s.open { return }
+    let was: Option<Leads> = if s.picked is .Some(i) && i < s.found.targets.len() { .Some(s.found.targets[i].leads.clone()) } else { .None }
+    s.found = s.known.find(s.words.value)
+    if was is .Some(leads) { s.picked = s.found.targets.view_of().find_index({ one => one.leads == leads }) }
+}
+
+pub fn Bar.on(mut s: Bar, move what: In, mut cmds: ui.Cmds<In>) {
+    match move what {
+        .Open { text } => {
+            if s.open && text == "" { return s.closes() }
+            s.opens(text, false)
+            cmds.focus(s.field_id())
+        }
+        .Close => s.closes()
+        .Words { what: .Change { change } } => {
+            let was = s.words.value.clone()
+            let _ = s.words.apply_change(change)
+            if s.words.value != was { s.anew(false) }
+        }
+        .Words { what: .Submit } => s.enters(mut cmds)
+        // One step back: from the draft to its words, and from there out.
+        .Words { what: .Escape } => if s.held.is_some() && !s.sent.is_busy(SENDS) { s.drops() } else { s.closes() }
+        .Words { what: .Leave } => ()
+        .Move { down } => s.moves(down)
+        .Pick { i } => s.picks(i)
+        .Confirm => s.confirms(.UiGesture)
+        .Change => { s.drops(); cmds.focus(s.field_id()) }
+        .Voice(voice) => s.hears(voice, mut cmds)
+    }
+}
+
+/// The field, to give it the focus.
+pub fn Bar.field_id(s: Bar) -> ui.Id { s.at.child("place").child("raised").child("panel").child("ask").child("field").child("text") }
+
+priv fn Bar.opens(mut s: Bar, text: str, heard: bool) {
+    // A message that wasn't sent is still there.
+    let keeps = text == "" && s.mode() == .Do && s.words.value.trim() != ""
+    s.open = true
+    if !keeps { s.words.set(text) }
+    s.anew(heard)
+}
+priv fn Bar.closes(mut s: Bar) {
+    s.open = false
+    if s.mode() != .Do || s.was_heard || s.done != "" { s.words.set("") }
+    s.anew(false)
+    s.found = Found {}
+}
+/// Other words: nothing that was found or asked for the old ones counts.
+priv fn Bar.anew(mut s: Bar, heard: bool) {
+    s.was_heard = heard
+    s.picked = .None
+    s.done = ""
+    s.drops()
+    s.finds()
+}
+priv fn Bar.drops(mut s: Bar) {
+    s.held = .None
+    s.refused = ""
+    s.asks_which = false
+    s.sent.troubles.retain({ it => it.key != SENDS })
+}
+
+priv fn Bar.moves(mut s: Bar, down: bool) {
+    let n = s.lines()
+    if n == 0 { return }
+    s.asks_which = false
+    s.picked = .Some(match s.picked { .Some(i) => if down { (i + 1) % n } else { (i + n - 1) % n }, .None => if down && s.mode() == .Go && n > 1 { 1 } else if down { 0 } else { n - 1 } })
+}
+/// How many lines the arrows go through.
+fn Bar.lines(s: Bar) -> u64 { match s.mode() { .Go => s.found.targets.len(), .Ask => s.answer().facts.len(), .Do => 0 } }
+
+priv fn Bar.enters(mut s: Bar, mut cmds: ui.Cmds<In>) {
+    match s.mode() {
+        .Go => if s.picked is .Some(i) { s.picks(i) } else if s.found.ties == 1 || s.words.value.trim() == "" { s.picks(0) } else if s.found.ties > 1 { s.asks_which = true }
+        .Ask => if s.picked is .Some(i) { s.picks(i) }
+        // The first Return holds the draft, and the second one confirms what was read. Heard words want the button.
+        .Do => if s.held.is_none() { s.holds() } else if !s.was_heard { s.confirms(.KeyboardShortcut) }
+    }
+}
+priv fn Bar.holds(mut s: Bar) { if s.reading() is .Draft(draft) { s.held = .Some(draft.clone()) } }
+
+priv fn Bar.picks(mut s: Bar, i: u64) {
+    if s.mode() == .Ask {
+        let facts = s.answer().facts.clone()
+        if i < facts.len() { s.goes(.Place(facts[i].leads.clone())) }
+        return
+    }
+    if i < s.found.targets.len() { s.goes(s.found.targets[i].leads.clone()) }
+}
+priv fn Bar.goes(mut s: Bar, leads: Leads) {
+    s.closes()
+    s.outs.push(match leads { .Place(place) => .Go(place.clone()), .Own(n) => .Own(n) })
+}
+
+/// Sends the draft that the user was shown. There is no other way for a command out of the bar but `proposes`.
+priv fn Bar.confirms(mut s: Bar, origin: data.CommandOrigin) {
+    // A click on the button of a draft that nobody held yet confirms the one it stands on.
+    if s.held.is_none() { s.holds() }
+    let .Some(draft) = s.held else { return }
+    if s.apart != "" || s.done != "" { return }
+    let .Some(n) = s.sent.asks(SENDS) else { return }
+    s.refused = ""
+    s.outs.push(.Do { n, command: draft.command.clone(), origin })
+}
+
+/// What was heard goes to the engine as a proposal. The engine refuses all that changes something, and then the button is there.
+priv fn Bar.proposes(mut s: Bar) {
+    s.holds()
+    let .Some(draft) = s.held else { return }
+    if s.apart != "" { return }
+    let .Some(n) = s.sent.asks(SENDS) else { return }
+    s.outs.push(.Do { n, command: draft.command.clone(), origin: .VoiceProposed })
+    s.refused = PROPOSED
+}
+/// Until the engine answers.
+priv const PROPOSED: str = "Heard, not done."
+
+/// How a command of the bar ended. True when the bar says what there is to say.
+pub fn Bar.went(mut s: Bar, n: u64, how: data.How) -> bool {
+    let trouble = s.sent.went(n, how)
+    // No page tells the bar more about it.
+    s.sent.news(SENDS)
+    if s.held.is_none() { return false }
+    let is_proposal = s.refused == PROPOSED
+    match trouble {
+        .Some(it) => {
+            if is_proposal && how is .Refused(_) { s.refused = it.why.clone(); s.sent.troubles.retain({ one => one.key != SENDS }) } else { s.refused = "" }
+            s.outs.push(.Say { text: it.why.clone() })
+        }
+        .None => {
+            s.done = if s.held is .Some(draft) { "Done: ${draft.button}, ${draft.to}" } else { "" }
+            s.held = .None
+            s.refused = ""
+            s.words.set("")
+            s.finds()
+            s.outs.push(.Say { text: s.done.clone() })
+        }
+    }
+    true
+}
+
+/// Somebody spoke. A place opens at once if the words name just one, since going there changes nothing. What is to be done becomes a draft.
+priv fn Bar.hears(mut s: Bar, voice: Voice, mut cmds: ui.Cmds<In>) {
+    s.voice = voice.clone()
+    let .Heard(text) = voice else { return }
+    s.voice = .Off
+    if text.trim() == "" { return }
+    s.opens(base.one_line(text), true)
+    match s.mode() {
+        .Go => if s.found.ties == 1 && s.found.targets[0].leads is .Place(_) { s.picks(0) } else { s.asks_which = s.found.ties > 1 }
+        .Ask => ()
+        .Do => s.proposes()
+    }
+    if s.open { cmds.focus(s.field_id()) }
+}
+
+/// The user goes away from the window, or closes it.
+pub fn Bar.leave(mut s: Bar) { s.voice = .Off }
+/// A message that was typed and not sent, for the next time the app opens. One with a secret in it isn't kept.
+pub fn Bar.unsent(s: Bar) -> str { if s.mode() == .Do && !s.was_heard && s.done == "" && base.without_secrets(s.words.value, []) == s.words.value { s.words.value.clone() } else { "" } }
+pub fn Bar.bring_back(mut s: Bar, unsent: str) { s.words.set(unsent) }

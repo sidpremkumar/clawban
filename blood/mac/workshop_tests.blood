@@ -480,7 +480,7 @@ test "Mission View Proof jumps directly to Workshop Proof Inspector focused on C
     assert r.a.window.missions.screen.focused_ac == "AC-2" && r.a.window.missions.screen.focused_stage == "S1"
 }
 
-test "Universal ⌘K Jump searches Find Agent, PR numbers, Worlds/branches, personas, routes, stale proofs, boards, URLs, and capability-gated actions" {
+test "The bar finds all that Jump did from any screen: agents, PR numbers, Worlds/branches, personas, routes, stale proofs, boards, URLs, and capability-gated actions" {
     let r = rig()
     let b1 = number<base.of.Board>(1)
     let b2 = number<base.of.Board>(2)
@@ -516,67 +516,52 @@ test "Universal ⌘K Jump searches Find Agent, PR numbers, Worlds/branches, pers
     r.a.window.workshop.screen.web.url = "http://127.0.0.1:46100/login?user=alice"
     r.a.window.workshop.screen.web.status = .Ready
 
-    // 1. Open Universal Jump via ⇧⌘K (Command.Jump) from a Board!
-    r.hear(.Do { it: .Jump })
-    assert r.a.window.workshop.jump.open && r.says("Find Agent") && r.a.window.workshop.jump.items.len() <= 5
+    // 1. ⌘K opens it from a board.
+    r.hear(.Do { it: .Clawban })
+    assert r.a.window.command.bar.is_open() && r.says("Find Agent")
 
-    // 2. Typed query `412` -> PR #412 Take Over.
-    r.a.window.workshop.jump.field.set("412")
-    r.a.window.workshop.jump.refresh(r.a.window.jump_context())
-    assert r.a.window.workshop.jump.items.any({ it => it.title.contains("Try PR #412") && it.action is .TakeOverCard { card_id, .. } && card_id == c_agent })
+    // 2. The number of a pull request finds its task's app.
+    r.asks_bar("412")
+    assert r.says("Try PR #412")
 
-    // 3. Typed query `main` -> Switch World: main.
-    r.a.window.workshop.jump.field.set("main")
-    r.a.window.workshop.jump.refresh(r.a.window.jump_context())
-    assert r.a.window.workshop.jump.items.any({ it => it.title.contains("Switch app: main") && it.action is .SwitchWorld { .. } })
+    // 3. A World by its branch.
+    r.asks_bar("main")
+    assert r.says("Switch app: main") && r.a.window.command.actions.any({ it => it is .SwitchWorld { .. } })
 
-    // 4. Typed query `bob` -> Split Persona: Bob (Web surface).
-    r.a.window.workshop.jump.field.set("bob")
-    r.a.window.workshop.jump.refresh(r.a.window.jump_context())
-    assert r.a.window.workshop.jump.items.any({ it => it.title.contains("Use it as two people: bob") && it.action is .SplitPersona { .. } })
+    // 4. A persona, and 5. a route that Workshop learned.
+    r.asks_bar("bob")
+    assert r.says("Use it as two people: bob") && r.a.window.command.actions.any({ it => it is .SplitPersona { .. } })
+    r.asks_bar("/api/order")
+    assert r.says("Inspect POST /api/order") && r.a.window.command.actions.any({ it => it is .InspectRoute { .. } })
 
-    // 5. Typed query `/api/order` -> Inspect POST /api/order.
-    r.a.window.workshop.jump.field.set("/api/order")
-    r.a.window.workshop.jump.refresh(r.a.window.jump_context())
-    assert r.a.window.workshop.jump.items.any({ it => it.title.contains("Inspect POST /api/order") && it.action is .InspectRoute { .. } })
+    // 6. Proof that is older than its code.
+    r.asks_bar("stale")
+    assert r.says("View stale proof") && r.a.window.command.actions.any({ it => it is .ViewMissionProof { ac_id: "AC-3", .. } })
 
-    // 6. Typed query `stale` -> View stale proof for AC-3.
-    r.a.window.workshop.jump.field.set("stale")
-    r.a.window.workshop.jump.refresh(r.a.window.jump_context())
-    assert r.a.window.workshop.jump.items.any({ it => it.title.contains("View stale proof") && it.action is .ViewMissionProof { ac_id: "AC-3", .. } })
+    // 7. An agent's chat.
+    r.asks_bar("agent")
+    assert r.says("Agent: Fix Checkout Timeout")
 
-    // 7. Typed query `agent` -> Find Agent lists Fix Checkout Timeout and opens agent chat!
-    r.a.window.workshop.jump.field.set("agent")
-    r.a.window.workshop.jump.refresh(r.a.window.jump_context())
-    assert r.a.window.workshop.jump.items.any({ it => it.title.contains("Agent: Fix Checkout Timeout") && it.action is .OpenAgent { card_id, .. } && card_id == c_agent })
-
-    // 8. Pasted URL -> Open in Workshop!
-    r.a.window.workshop.jump.field.set("https://example.com/checkout")
-    r.a.window.workshop.jump.refresh(r.a.window.jump_context())
-    assert r.a.window.workshop.jump.items[0].action == .OpenUrl { url: "https://example.com/checkout" }
-    r.hear(.Workshop { what: .JumpPick { index: 0 } })
-    assert !r.a.window.workshop.jump.open && r.a.window.side.on is .Workshop
+    // 8. A pasted address opens in Workshop with Return, as it is the very thing.
+    r.asks_bar("https://example.com/checkout")
+    r.enters_bar()
+    assert !r.a.window.command.bar.is_open() && r.a.window.side.on is .Workshop
     assert r.a.window.workshop.screen.outs.any({ o => o is .Open { url: "https://example.com/checkout" } })
 
-    // 9. Inside Workshop with HTTP Surface: capability gating hides Web-only Split Persona & Pin Mode & Delay!
+    // 9. Over an API there is no page to split, to point at or to slow down.
     r.hear(.Workshop { what: .SetSurface { surface: .Http } })
-    r.a.window.workshop.jump.field.set("bob")
-    r.a.window.workshop.jump.refresh(r.a.window.jump_context())
-    assert !r.a.window.workshop.jump.items.any({ it => it.action is .SplitPersona { .. } })
-    r.a.window.workshop.jump.field.set("pin")
-    r.a.window.workshop.jump.refresh(r.a.window.jump_context())
-    assert !r.a.window.workshop.jump.items.any({ it => it.action is .TogglePinMode })
-    r.a.window.workshop.jump.field.set("")
-    r.a.window.workshop.jump.refresh(r.a.window.jump_context())
-    assert !r.a.window.workshop.jump.items.any({ it => it.action is .DelayResponse { .. } })
+    for (words, gone) in [("bob", "Use it as two people"), ("pin", "Point at"), ("delay", "Delay this response")] {
+        r.asks_bar(words)
+        assert !r.says(gone)
+    }
+    assert !r.a.window.command.actions.any({ it => it is .SplitPersona { .. } | .TogglePinMode | .DelayResponse { .. } })
 
-    // 10. Board jump (`Board 2`) from Workshop navigates to Board 2!
+    // 10. Find Agent opens the same bar here, and a board's name leads out of Workshop.
+    r.hear(.Command { what: .Close })
     r.hear(.Do { it: .FindAgent })
-    r.a.window.workshop.jump.field.set("Board 2")
-    r.a.window.workshop.jump.refresh(r.a.window.jump_context())
-    let b2_idx = r.a.window.workshop.jump.items.view_of().find_index({ it => it.action == .GoBoard { id: b2 } })
-    assert b2_idx.is_some()
-    r.hear(.Workshop { what: .JumpPick { index: b2_idx ?? 0 } })
+    assert r.a.window.command.bar.text() == "agent"
+    r.asks_bar("Board 2")
+    r.enters_bar()
     assert r.a.window.side.on == .Board(b2)
 }
 

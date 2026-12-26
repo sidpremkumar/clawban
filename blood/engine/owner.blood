@@ -105,6 +105,8 @@ pub struct Owner {
     priv gone: u64 = 0
 }
 
+const A_HAND: str = "Only your own press does that."
+
 pub bundle Rules = { data.BoardRules, data.MissionRules, data.SyncRules }
 bundle Saves = { std.sys.Fs, std.sys.Random, Keeper, Pictures }
 
@@ -128,6 +130,8 @@ pub struct Done { pub answers: Vec<Result<data.Answer, data.Refused>>, pub after
 /// that is full, leaves nothing half done.
 pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done needs { Rules, Saves } {
     if o.hushed() is .Some(why) { return Done { answers: [.Err(why.clone()) for _ in asks], after: [] } }
+    // Before anything looks at them: settings, and what was seen, are taken ahead of the rules.
+    if asks.any({ ask => only_proposed(ask).is_some() }) { return o.act_without_proposed(asks, at) }
     let before: u64 = o.last()
     let topics: Vec<data.Topic> = o.see(asks)
     let done: Done = o.act_on(asks, at)
@@ -137,6 +141,96 @@ pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
     o.tell(topics.filter({ topic => !told.contains(.Changed(topic.clone())) }))
     o.tell_waits()
     done
+}
+
+/// The others are done as if those that were only proposed had never come.
+priv fn Owner.act_without_proposed(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done needs { Rules, Saves } {
+    let rest: Vec<data.Ask> = asks.filter({ ask => only_proposed(ask).is_none() })
+    let done: Done = if rest.is_empty() { Done { answers: [], after: [] } } else { o.act_all(rest, at) }
+    let (answers, next): (Vec<Result<data.Answer, data.Refused>>, u64) = ([], 0)
+    for ask in asks {
+        if only_proposed(ask) is .Some(why) {
+            answers.push(.Err(why))
+            continue
+        }
+        answers.push(done.answers[next].clone())
+        next += 1
+    }
+    Done { answers, after: done.after }
+}
+
+/// Why it isn't done, when it was only proposed: by words that were heard, or that stand in a text somebody else wrote. The user
+/// presses a button for it, and then it comes again as theirs.
+fn only_proposed(ask: data.Ask) -> Option<data.Refused> {
+    if ask.origin != .VoiceProposed { return .None }
+    let why: str = needs_a_hand(ask.command)?
+    .Some(data.Refused { why: "$why Nothing was done." })
+}
+
+/// What a proposal alone never does, and which hand it needs. `.None` is only for what changes nothing. Every command stands here by
+/// name, so that nobody adds one without deciding.
+priv fn needs_a_hand(command: data.Command) -> Option<str> {
+    match command {
+        .Board(what) => match what {
+            .Delete { .. } | .DeleteSection { .. } | .Sweep { .. } => .Some("Only your own press deletes that.")
+            .CreateForProject { .. } | .Sync { .. } | .LabelPulls { .. } => .Some("Only your own press writes to Linear or GitHub.")
+            .Together(all) => first_hand([data.Command.Board(one.clone()) for one in all])
+            .Create { .. } | .CreateReview(_) | .DueToday { .. } | .Edit { .. } | .Complete { .. } | .Place { .. } | .SetColumns { .. } => .Some(A_HAND)
+            .EditColumn { .. } | .MoveColumn { .. } | .Review { .. } | .AddSection { .. } | .RenameSection { .. } | .MoveSection { .. } => .Some(A_HAND)
+        }
+        .Card(what) => match what {
+            .Delete { .. } => .Some("Only your own press deletes that.")
+            .CreateTicket { .. } | .LinkIssue { .. } | .ImportIssue { .. } | .MoveIssue { .. } | .PushIssue(_) => .Some("Only your own press writes to Linear or GitHub.")
+            .Together(all) => first_hand([data.Command.Card(one.clone()) for one in all])
+            .Add { .. } | .Edit { .. } | .Move { .. } | .MoveToBoard { .. } | .SetParent { .. } | .SetAutoMove { .. } | .SetHandsOff { .. } | .DismissTurn { .. } | .MarkRead { .. } => .Some(A_HAND)
+        }
+        .Agent(what) => match what {
+            .Send { .. } | .Push { .. } | .Answer { .. } => .Some("Only your own press sends that to an agent.")
+            .Start { .. } | .QuickTask { .. } => .Some("Only your own press starts an agent.")
+            .ResetLoop { .. } | .Unsend { .. } | .Stop { .. } | .Show { .. } | .SetModel { .. } | .Rename { .. } | .LookAgain { .. } | .Settle { .. } | .Detach { .. } | .Import { .. } => .Some(A_HAND)
+        }
+        .Crew(what) => match what {
+            .Tell { .. } | .SendAgain { .. } | .SendInbox { .. } | .AskForCanvas { .. } | .Post { .. } => .Some("Only your own press sends that to an agent.")
+            .Start { .. } | .Replace { .. } | .Review { .. } => .Some("Only your own press starts an agent.")
+            .Seat { .. } | .Reviewing { .. } | .Settle { .. } | .FromBefore(_) | .NotifyUser { .. } => .Some(A_HAND)
+        }
+        .Mission(what) => match what {
+            .Approve { .. } | .SendBack { .. } | .ResolveAmendment { .. } | .Continue { .. } | .FinishAnyway { .. } => .Some("Only your own press approves a plan.")
+            .SyncToLinear { .. } => .Some("Only your own press writes to Linear or GitHub.")
+            .Together(all) => first_hand([data.Command.Mission(one.clone()) for one in all])
+            .Propose { .. } | .Plan { .. } | .ShowLive { .. } | .Answer { .. } | .ReviseDefault { .. } | .Rerun { .. } | .Cancel { .. } | .Edit { .. } | .Ask { .. } | .Submit { .. } => .Some(A_HAND)
+            .RequestReview { .. } | .Review { .. } | .Prove { .. } | .Amend { .. } | .Escaped { .. } | .RequestChecks { .. } | .Check { .. } | .Cards { .. } | .RecordCapsuleVerdict { .. } => .Some(A_HAND)
+        }
+        .Inbox(what) => match what {
+            .Add { .. } | .Answer { .. } | .Dismiss { .. } | .Withdraw { .. } | .ReviseDecision { .. } | .Discuss { .. } => .Some(A_HAND)
+        }
+        .Canvas(what) => match what {
+            .Delete { .. } => .Some("Only your own press deletes that.")
+            .Publish { .. } | .Favorite { .. } | .ForMission { .. } | .Link { .. } | .Unlink { .. } | .Draw { .. } => .Some(A_HAND)
+        }
+        .Pull(what) => match what {
+            .Act { act, .. } => match act {
+                .Merge { .. } => .Some("Only your own press merges a pull request.")
+                .Comment { .. } | .Review { .. } | .Reply { .. } | .Resolve { .. } | .Reviewers { .. } | .Labels { .. } | .RerunFailed { .. } => .Some("Only your own press writes to Linear or GitHub.")
+                .Run { .. } => .Some(A_HAND)
+            }
+            .Watch { .. } | .Unwatch { .. } => .Some(A_HAND)
+        }
+        .App(what) => match what {
+            // The only two: another place on the screen, and pages read anew.
+            .Open { .. } | .Reread { .. } => .None
+            .SetSecret { .. } | .SignIn | .EndSignIn | .ConnectT3 | .ConfirmGrafana { .. } => .Some("Only your own press touches a key or a sign-in.")
+            .Set { .. } | .Recheck { .. } | .T3 { .. } | .Look { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } | .Dictate { .. } | .SaveAgain | .AddRepo { .. } | .FindSetting { .. } | .FetchIcon { .. } => .Some(A_HAND)
+        }
+        .Journal(what) => match what { .MarkSeen { .. } => .Some(A_HAND) }
+        .Noticed(_) => .Some(A_HAND)
+    }
+}
+
+/// Of several at once the first that says why. Together they change something also when none of them does alone.
+priv fn first_hand(all: Vec<data.Command>) -> Option<str> {
+    for one in all { if needs_a_hand(one) is .Some(why) && why != A_HAND { return .Some(why) } }
+    .Some(A_HAND)
 }
 
 /// One whose rules need what was just read outside for it. That counts for this one alone.
@@ -153,6 +247,7 @@ fn Owner.act_with(mut o: Owner, ask: data.Ask, found: data.Seen, at: base.Moment
 /// Why the rules refuse it whatever is read outside for it: whoever may not do it hears nothing from there, and nothing is asked.
 /// It works on a copy, and nothing of it stays.
 fn Owner.refuses(o: Owner, ask: data.Ask, at: base.Moment) -> Option<data.Refused> needs { Rules, Saves } {
+    if only_proposed(ask) is .Some(why) { return .Some(why) }
     let (next, seen): (json.Kept<data.Workspace>, data.Seen) = (o.boards.clone(), data.Seen { at, ..o.seen.clone() })
     let (made, after, moves): (bool, Vec<Errand>, Moves) = (false, [], Moves.new(next.value, o.on_way, o.redactor))
     let came = try { make(o.home, mut next, o.settings.value, ask, seen, o.is_dry_run, mut made, mut after, mut moves)? }

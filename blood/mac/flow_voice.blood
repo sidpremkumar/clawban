@@ -1,0 +1,46 @@
+/// Voice in the window. What listens belongs here and not in the bar, which knows of voice only as plain words: `Voice` says what was
+/// heard so far, and `Heard` is all of it. Nothing on this Mac listens yet; `VoiceEar.next` is where it will be asked.
+namespace mac
+
+/// What voice needs of the window besides the bar's own state.
+@derive(Copy) struct AtVoice {
+    /// Whether the user asked it to listen.
+    wants: bool = false
+}
+
+/// What the window's loop asks once in each turn.
+struct VoiceEar {
+    /// Where a script that plays the app leaves what it "says". "" while nobody plays it.
+    played: str = ""
+}
+
+fn VoiceEar.new() -> VoiceEar needs { std.sys.Env } { VoiceEar { played: if is_played() && std.sys.Env.var("CLAWBAN_HOME") is .Some(home) { "$home/heard.txt" } else { "" } } }
+
+/// What was heard since the last turn, if anything.
+fn VoiceEar.next(e: VoiceEar) -> Option<Msg> needs { std.sys.Fs } {
+    if e.played == "" { return .None }
+    let said: Option<str> = try std.sys.Fs.read_text(e.played)
+    let .Some(text) = said else { return .None }
+    let _ = (try std.sys.Fs.remove(e.played)).is_ok()
+    .Some(.Voice { what: .Heard(text.trim().clone()) })
+}
+
+/// Everything that is heard comes this way. It goes to the bar as a proposal, never as the user's own press. While the bar can't open it
+/// isn't kept for later: by then nobody knows what it was about.
+fn Mac.on_voice(mut a: Mac, what: screens.command.Voice, mut cmds: ui.Cmds<Msg>) {
+    if !a.open { return }
+    a.window.hears.wants = what is .Listening | .Hearing(_)
+    if what is .Heard(text) && text != "" {
+        a.leave_prefs(mut cmds)
+        if !a.window.finds.search.is_empty() { a.window.ends_finds() }
+        if !a.window.may_open_bar() || a.window.board_prefs.is_open() { return a.show(kit.Toast { mood: .Info, title: "Close what is open first, then say it again.", key: "voice" }, mut cmds) }
+        a.window.tells_bar(text)
+    }
+    a.ask_command(mut cmds) { mut bar, mut asked => bar.on(.Voice(what.clone()), mut asked) }
+}
+
+/// The window closes, or the user goes away from it.
+fn Window.stops_listening(mut w: Window) {
+    w.hears.wants = false
+    w.command.bar.leave()
+}

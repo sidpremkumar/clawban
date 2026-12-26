@@ -38,9 +38,9 @@ fn Rig.count_says(r: Rig, text: str) -> u64 {
     n
 }
 
-test "calm empty state shows 560pt prompt, repo/jump actions, up to 3 recent targets, and zero trust/graph/split chrome" {
+test "calm empty state shows 560pt prompt, buttons for a repo and a card, up to 3 recent targets, and zero trust/graph/split chrome" {
     let r = rig()
-    assert r.says("What are we opening?") && r.says("Open repository") && r.says("Jump to a card")
+    assert r.says("What are we opening?") && r.says("Open repository") && r.says("Find a card")
     assert r.w.surfaces().len == 0
     // Zero trust warning, graph bar, inactive Split button, or time strip before a target is open.
     assert !r.says("Foreign tier") && !r.says("BloodDB") && !r.says("Split") && !r.says("Clock: Live") && !r.says("Time Strip")
@@ -358,7 +358,7 @@ test "unapproved repo approval sheet, contextual boot progress + Cancel, crash r
     assert r.a.s.layout == .Single && !r.a.s.multiverse.active && r.a.s.outs.any({ o => o is .StopMultiverse { .. } })
 }
 
-test "Workshop keyboard map focuses panes (⌘1/2/3), toggles Split/Compare/Time/Pin, and Jump palette renders 600pt overlay with top 5 contextual actions" {
+test "Workshop keyboard map focuses panes (⌘1/2/3), toggles Split/Compare/Time/Pin, and the bar without words gets the 5 actions that matter" {
     let r = rig(1280.0, 900.0)
     r.a.s.web.url = "http://127.0.0.1:4123/login?user=alice"
     r.a.s.web.status = .Ready
@@ -372,7 +372,7 @@ test "Workshop keyboard map focuses panes (⌘1/2/3), toggles Split/Compare/Time
     r.on(.FocusPane { index: 0 })
     assert r.a.s.focused_pane == 0 && r.a.s.multiverse.master_index == 0
 
-    // Jump empty query inside Workshop with live Web target shows top 5 contextual actions.
+    // Without words, over a live page, the bar gets these five.
     let items = match_jump_items("", JumpContext { on_workshop: true, has_target: true, is_web_surface: true, is_owned: true, supports_chaos: true, has_capsule: true })
     assert items.len() == 5
     assert items[0].title == "Delay this response" && items[1].title == "Compare versions" && items[2].title == "View previous proof"

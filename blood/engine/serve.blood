@@ -214,6 +214,8 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
             say(mut hub, id, .Did(data.Answer { made: [], notes: [] }), true)
         }
         .Act(ask) => {
+            // Also what goes past the owner, such as a key.
+            if only_proposed(ask) is .Some(why) { return say(mut hub, id, .Refused(why), false) }
             // Before anything outside is asked for it. What the user looks at changes nothing.
             if !(ask.command is .App(.Look { .. })) && s.owner.hushed() is .Some(why) { return say(mut hub, id, s.owner.answer_hushed(ask, why), false) }
             if s.is_late(ask.change) {

@@ -1,6 +1,6 @@
 /// Workshop in the Mac window: binds `screens.workshop.Screen` and `workshop.LiveSurface` to `shell.Stages` (`stage.m`),
 /// manages typed `WorkshopOrigin` / `ReturnContext` (board-level repo fallback, explicit branch safety, sidebar + Captain
-/// auto-retract & restore without stopping live Worlds), Mission `View Proof`, and universal `⌘K` Jump across Clawban.
+/// auto-retract & restore without stopping live Worlds), Mission `View Proof`, and what the bar finds in all of it.
 namespace mac
 
 /// Dedicated native slots for Workshop's live `ShellStage`s (disjoint from chat, inbox, and Bridge slots).
@@ -31,7 +31,6 @@ struct MissionProofRef { mission_id: base.Id<base.of.Mission>, title: str, stage
 
 struct WorkshopHere {
     screen: screens.workshop.Screen
-    jump: screens.workshop.JumpState = screens.workshop.JumpState {}
     /// Host window handle that currently owns mounted `ShellStage`(s), if any.
     open_host: Option<u64> = .None
     /// Remembered route to return to when toggling Workshop off via ⌥⌘W or Back.
@@ -53,7 +52,7 @@ struct WorkshopHere {
     pending_base_branch: str = ""
     /// Deferred worktree HEAD resolution (runs in `sync_workshop` which has `std.sys.Fs`).
     pending_wt_probe: Option<PendingWorktreeProbe> = .None
-    /// Per-board cached workspace/cards and missions so Take Over and Universal Jump work from any screen.
+    /// Per-board cached workspace/cards and missions so Take Over and the bar work from any screen.
     cached_boards: Vec<CachedBoard> = []
     cached_missions: Vec<(base.Id<base.of.Board>, data.MissionsPage)> = []
     /// Latest `base.Fence`-wrapped Spatial Evidence payload ready for Captain/Minion dispatch.
@@ -239,6 +238,9 @@ priv fn origin_breadcrumb(w: Window) -> str {
         .Direct => match w.workshop.before {
             .Board(id) => board_name_for(w, id)
             .Bridge => "The Bridge"
+            .Home => "Home"
+            .Work => "Work"
+            .Pulls => "Reviews"
             _ => ""
         }
     }
@@ -259,14 +261,6 @@ fn draw_workshop_bar(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
             }
         }
         kit.rule(mut v, "ws_bar_rule", t, .ToolbarBorder)
-    }
-}
-
-/// Renders the universal ⌘K Jump palette over any Clawban screen (Boards, Bridge, or Workshop).
-fn draw_universal_jump(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
-    if !w.workshop.jump.open { return }
-    v.scope("universal_jump", { move what: screens.workshop.In => Msg.Workshop { what: move what } }) { mut v =>
-        screens.workshop.draw_jump_palette(mut v, "universal_jump", w.workshop.jump, t)
     }
 }
 
@@ -310,7 +304,6 @@ fn Mac.workshop_back(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     if ctx.retracted { a.window.side.hidden = !ctx.restore_sidebar }
     a.window.workshop.taking_over = .None
     a.window.workshop.pending_wt_probe = .None
-    a.window.workshop.jump.close()
     a.on_side(.Go(target), mut cmds)
     if target is .Board(bid) {
         a.window.panel_comes(.Some(bid))
@@ -481,7 +474,7 @@ fn Window.finish_take_over(mut w: Window, page: data.CardPage) -> Option<kit.Toa
             w.asked += 1
             return .None
         }
-        let msg = "Cannot Take Over \"${page.card.title}\": this card has no agent branch or PR head ref yet. Start an agent or open a branch from Jump (⌘K)."
+        let msg = "Cannot Take Over \"${page.card.title}\": this card has no agent branch or PR head ref yet. Start an agent or open a branch from Clawban (⌘K)."
         w.workshop.screen.url_error = msg.clone()
         return .Some(kit.Toast { mood: .Warning, title: "Card has no branch yet", detail: msg })
     }
@@ -535,7 +528,7 @@ priv fn load_repo_steps(repo: str, worktree: str = "") -> Result<Option<Vec<data
     capsules.load_repo_boot_recipe(repo)
 }
 
-/// Builds a snapshot of Clawban's current state for universal `⌘K` Jump across Boards, Bridge, Cards, Agents, Missions, Worlds, Routes & Actions.
+/// A snapshot of Clawban's current state for what the bar finds of Boards, Bridge, Cards, Agents, Missions, Worlds, Routes & Actions.
 priv fn append_jump_missions(mut missions: Vec<screens.workshop.JumpMission>, bid: base.Id<base.of.Board>, bname: str, mp: data.MissionsPage) {
     for row in mp.missions {
         let added_ac = false
@@ -630,14 +623,6 @@ fn Window.jump_context(w: Window) -> screens.workshop.JumpContext {
     }
 }
 
-fn Mac.open_jump(mut a: Mac, mut cmds: ui.Cmds<Msg>, initial: str = "") {
-    a.window.workshop.screen.bar_menu = .None
-    if a.window.workshop.screen.transient is .Jump { a.window.workshop.screen.transient = .None }
-    let ctx = a.window.jump_context()
-    a.window.workshop.jump.open_with(ctx, initial)
-    cmds.focus(a.window.workshop.jump.field_id())
-}
-
 fn Mac.ensure_workshop_route(mut a: Mac, retract: bool) {
     a.window.tryit.full = false
     if !(a.window.side.on is .Workshop) {
@@ -650,12 +635,7 @@ fn Mac.ensure_workshop_route(mut a: Mac, retract: bool) {
     }
 }
 
-priv fn Mac.execute_jump_action(mut a: Mac, action: screens.workshop.JumpAction, mut cmds: ui.Cmds<Msg>) {
-    if action is .FilterAgents {
-        a.open_jump(mut cmds, "agent")
-        return
-    }
-    a.window.workshop.jump.close()
+fn Mac.execute_jump_action(mut a: Mac, action: screens.workshop.JumpAction, mut cmds: ui.Cmds<Msg>) {
     match action {
         .GoBoard { id } => a.on_side(.Go(.Board(id)), mut cmds)
         .GoBridge => a.on_side(.Go(.Bridge), mut cmds)
@@ -708,7 +688,7 @@ priv fn Mac.execute_jump_action(mut a: Mac, action: screens.workshop.JumpAction,
         .OpenInspector { tab } => { a.ensure_workshop_route(false); a.on_workshop(.SetInspector { tab }, mut cmds) }
         .CloseSurface => a.on_workshop(.CloseStage, mut cmds)
         .StopWorld { id } => a.on_workshop(.StopWorld { id: id.clone() }, mut cmds)
-        .FilterAgents => ()
+        .FilterAgents => a.open_bar(mut cmds, "agent")
     }
 }
 
@@ -716,26 +696,7 @@ fn Mac.on_workshop(mut a: Mac, move what: screens.workshop.In, mut cmds: ui.Cmds
     if a.trying(what) { return }
     match what {
         .BackToOrigin => { a.workshop_back(mut cmds); return }
-        .OpenTransient { what: .Jump } => { a.open_jump(mut cmds); return }
-        .JumpClose => { a.window.workshop.jump.close(); return }
-        .JumpMove { delta } => { a.window.workshop.jump.move_selection(delta); return }
-        .JumpPick { index } => {
-            if a.window.workshop.jump.picked(.Some(index)) is .Some(act) { a.execute_jump_action(act, mut cmds) }
-            return
-        }
-        .JumpField { what: .Change { change } } => {
-            let _ = a.window.workshop.jump.field.apply_change(change)
-            a.window.workshop.jump.refresh(a.window.jump_context())
-            return
-        }
-        .JumpField { what: .Submit } => {
-            a.window.workshop.jump.refresh(a.window.jump_context())
-            if a.window.workshop.jump.picked() is .Some(act) { a.execute_jump_action(act, mut cmds) }
-            else { a.window.workshop.jump.close() }
-            return
-        }
-        .JumpField { what: .Escape } => { a.window.workshop.jump.close(); return }
-        .JumpField { what: .Leave } => return
+        .OpenTransient { what: .Jump } => return a.open_bar(mut cmds)
         _ => ()
     }
     let (asked, had_approval) = (ui.Cmds.new<screens.workshop.In>(), a.window.workshop.screen.pending_approval.is_some())
@@ -780,7 +741,7 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
     if a.window.workshop.pending_wt_probe.take() is .Some(probe) {
         let br = files.checkout_at(probe.worktree).name()
         if br.is_empty() {
-            a.window.workshop.screen.url_error = "Cannot Take Over \"${probe.title}\": this card has no branch or PR head ref yet. Start an agent or open a branch from Jump (⌘K)."
+            a.window.workshop.screen.url_error = "Cannot Take Over \"${probe.title}\": this card has no branch or PR head ref yet. Start an agent or open a branch from Clawban (⌘K)."
         } else {
             let _ = a.window.launch_resolved_take_over(TakeOverTarget { id: probe.id, repo: probe.repo, worktree: probe.worktree, branch: br, title: probe.title, compare_base: probe.compare_base })
         }

@@ -71,7 +71,7 @@ pub fn draw_world_bar_inner(mut v: ui.View<In>, key: str, s: Screen, show_title:
             let tier_tip = s.web.tier.explanation()
             kit.button(mut v, "tier", "● ${s.web.tier.plain()}", kit.ButtonLook { kind: .Bare, tint: .Some(tier_tint(s.web.tier, t)), on: .Some(s.bar_menu is .Permissions), tip: tier_tip }, t, .ToggleBarMenu { menu: .Permissions })
         }
-        kit.button(mut v, "jump", "Jump", kit.ButtonLook { kind: .Bare, shortcut: "⌘K", tip: "Jump to a URL, repository, or card (⌘K)" }, t, .OpenTransient { what: .Jump })
+        kit.button(mut v, "jump", "Clawban", kit.ButtonLook { kind: .Bare, shortcut: "⌘K", tip: "Go anywhere, ask, or say what to do (⌘K)" }, t, .OpenTransient { what: .Jump })
         if s.has_target() || !(s.inspector is .None) {
             let open = !(s.inspector is .None)
             let next_tab = if open { Inspector.None } else { s.last_inspector }
@@ -86,7 +86,6 @@ pub fn draw_body(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
     v.col(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
         v.key(.Escape, ui.Mods {}, .Escape)
         v.key(.Char { ch: 'l' }, ui.Mods { cmd: true }, .OpenTransient { what: .Address })
-        v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .OpenTransient { what: .Jump })
         v.key(.Char { ch: 'p' }, ui.Mods { cmd: true, shift: true }, .TogglePinMode)
         v.key(.Char { ch: 's' }, ui.Mods { cmd: true, shift: true }, .ToggleSplit)
         v.key(.Char { ch: 'm' }, ui.Mods { cmd: true, shift: true }, .ToggleMultiverse)
@@ -182,7 +181,7 @@ priv fn draw_empty_state(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
         }
         v.row("empty_actions", ui.Box { w: .Hug, align: .Center, gap: kit.SPACE_MD }) { mut v =>
             kit.button(mut v, "repo", "Open repository…", kit.ButtonLook { icon: "folder", tip: "Open repository… (Select Repo)" }, t, .PickRepo)
-            kit.button(mut v, "jump_card", "Jump to a card…", kit.ButtonLook { icon: "magnifyingglass", shortcut: "⌘K" }, t, .OpenTransient { what: .Jump })
+            kit.button(mut v, "jump_card", "Find a card…", kit.ButtonLook { icon: "magnifyingglass", shortcut: "⌘K" }, t, .OpenTransient { what: .Jump })
             if !s.selected_repo.is_empty() {
                 kit.button(mut v, "boot_repo", "Start ${short_repo_name(s.selected_repo)}", kit.ButtonLook { kind: .Primary, tint: .Some(t.shade(.Purple)), icon: "play.fill" }, t, .RequestBoot)
             }
@@ -292,7 +291,7 @@ priv fn draw_insp_tab(mut v: ui.View<In>, tab: Inspector, active: bool, t: kit.T
     kit.button(mut v, "tab_$lbl", lbl, kit.ButtonLook { kind: if active { .Plain } else { .Bare }, on: .Some(active), tint: if active { .Some(t.shade(.Cyan)) } else { .None } }, t, .SetInspector { tab })
 }
 
-/// Renders Workshop's active transient overlay (Approval sheets, Address ⌘L, Jump ⌘K, or World Bar popovers).
+/// Renders Workshop's active transient overlay (Approval sheets, Address ⌘L, or World Bar popovers).
 pub fn draw_over(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
     if s.pending_mcp_tool is .Some((srv, tool, op)) {
         draw_mcp_tool_approval_sheet(mut v, key, s, srv, tool, op, t)

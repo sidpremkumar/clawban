@@ -203,6 +203,6 @@ fn Window.step(mut w: Window, back: bool) {
     w.heads(.None)
     let boards = w.boards.boards.clone()
     if back && w.diagnosing.is_open() && w.been.here() is .Some(place) { return w.returns(place) }
-    let to = w.been.step(back, { place => if place.on is .Board(id) && !boards.view_of().any({ b => b.id == id }) { .None } else { .Some(place) } })
+    let to = w.been.step(back, { place => if place.on is .Board(id) && !boards.view_of().any({ b => b.id == id }) { .None } else { .Some(place.clone()) } })
     if to is .Some(place) { w.returns(place) }
 }
