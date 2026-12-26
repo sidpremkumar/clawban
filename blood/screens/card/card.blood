@@ -7,7 +7,7 @@ priv const PAUSE_MS: i64 = 300
 /// What a section may be high; the layout finds out how high it is.
 priv const GUESS: f32 = 120.0
 /// The sections, from the top.
-const PARTS: [str; 5] = ["head", "agent", "facts", "pulls", "notes"]
+const PARTS: [str; 6] = ["head", "agent", "facts", "pulls", "notes", "photos"]
 const AGENT: u64 = 1
 
 /// What only the window can do for the card.
@@ -20,6 +20,8 @@ const AGENT: u64 = 1
     Delete
     /// macOS's dialog for a folder with a repository for its agent. What the user picks goes to `picked`.
     Folder
+    /// macOS's panel for files, whose paths go to `add_photos`.
+    Photos
 }
 
 pub enum Out {
@@ -43,6 +45,11 @@ pub enum Out {
     Pull { url: str }
     Copy { text: str }
     Box { slot: u32, order: kit.composer.Order }
+    /// The pixels of a photo of the card, small, for `In.Picture`; or no longer.
+    Picture { path: str }
+    DropPicture { path: str }
+    /// A press on a photo: macOS opens its file.
+    OpenPhoto { path: str }
     /// For a screen reader: it stands on the page already.
     Say { text: str }
     Close
@@ -73,6 +80,16 @@ pub enum In {
     Pulls { what: PullsIn }
     Day { what: kit.CalendarIn }
     Scroll { what: kit.ScrollIn }
+    /// The notes in their box, in place of how they read.
+    EditNotes
+    /// A link in the notes as they read.
+    NoteLink { url: str }
+    AddPhotos
+    /// By the photo's `file_name`.
+    OpenPhoto { name: str }
+    RemovePhoto { name: str }
+    /// The pixels of a photo, from the window.
+    Picture { path: str, image: Option<ui.ImageId>, w: f32, h: f32 }
 }
 
 /// What the page takes from the card's and the board's.
@@ -135,6 +152,12 @@ pub struct Screen {
     notes: kit.composer.Draft
     notes_was: str = ""
     notes_open: bool = false
+    /// The notes stand in their box, which the user asked for. Else they are shown as they read once there are any.
+    notes_edit: bool = false
+    /// Where the window finds the photos' files: `photos` in the data folder. "" while it doesn't know.
+    pub photos_folder: str = ""
+    /// The photos on show, each with its pixels and size once the window has them.
+    thumbs: Vec<(str, Option<(ui.ImageId, f32, f32)>)> = []
     /// Something was typed since the last time it went out. Counted by key, so that only the pause after the last one saves.
     typed: bool = false
     keys: u64 = 0
@@ -164,7 +187,7 @@ pub struct Screen {
     extra: kit.composer.Draft
 }
 
-pub fn Screen.new(at: ui.Id, over: ui.Id, slot: u32) -> Screen { Screen { at, over, slot, list: kit.Scroll.new([GUESS; 5]), pulls: Pulls.new(), notes: kit.composer.Draft.plain("Card notes", ""), extra: no_extra() } }
+pub fn Screen.new(at: ui.Id, over: ui.Id, slot: u32) -> Screen { Screen { at, over, slot, list: kit.Scroll.new([GUESS; 6]), pulls: Pulls.new(), notes: kit.composer.Draft.plain("Card notes", ""), extra: no_extra() } }
 
 /// The card on show.
 pub fn Screen.card(s: Screen) -> Option<base.Id<base.of.Card>> { if s.known is .Some(k) { .Some(k.card.id) } else { .None } }
@@ -179,6 +202,7 @@ pub fn Screen.dress(mut s: Screen, t: kit.Theme) {
 priv fn Screen.order(mut s: Screen) {
     for order in s.notes.take_orders() { s.outs.push(.Box { slot: s.slot, order: order.clone() }) }
     for order in s.extra.take_orders() { s.outs.push(.Box { slot: s.slot + 1, order: order.clone() }) }
+    s.order_photos()
 }
 
 /// Takes the card's page and its board's. `revision` goes up with each new one of either; with the one it has, that costs nothing.
@@ -211,7 +235,7 @@ pub fn Screen.show(mut s: Screen, page: data.CardPage, board: data.BoardPage, re
         s.extra = no_extra()
         s.takes_up(k)
         s.dress(t)
-        s.list = kit.Scroll.new([GUESS; 5])
+        s.list = kit.Scroll.new([GUESS; 6])
         cmds.focus(s.first(k))
         let lost: Vec<Lost> = [it.clone() for it in s.lost if it.one.card == page.card.id]
         s.lost.retain({ it => it.one.card != page.card.id })
@@ -236,6 +260,7 @@ pub fn Screen.show(mut s: Screen, page: data.CardPage, board: data.BoardPage, re
     }
     s.asks_for_start(k)
     s.refill()
+    s.order_photos()
 }
 
 priv fn known_of(page: data.CardPage, board: data.BoardPage) -> Known {
@@ -275,8 +300,10 @@ pub fn Screen.close(mut s: Screen, gone: bool) {
     s.extra.close()
     s.order()
     s.known = .None
+    s.order_photos()
     s.title = .None
     s.notes_open = false
+    s.notes_edit = false
     s.typed = false
     s.trouble = .None
     s.layers = kit.Layers.new()
@@ -441,7 +468,19 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
         .Fold => {
             s.save()
             s.notes_open = !s.notes_open
+            s.notes_edit = false
         }
+        .EditNotes => {
+            s.notes_open = true
+            s.notes_edit = true
+            s.notes.focus()
+            s.order()
+        }
+        .NoteLink { url } => if base.is_web(url) { s.outs.push(.Page { url: url.clone() }) }
+        .AddPhotos => s.outs.push(.Wish { card: k.card.id, wish: .Photos })
+        .OpenPhoto { name } => s.opens_photo(k, name)
+        .RemovePhoto { name } => s.removes_photo(k, name)
+        .Picture { path, image, w, h } => s.pictured(path, image, w, h)
         .Typed { at: 1, heard } => {
             if heard is .Focus { cmds.focus(kit.composer.stop_id(s.part("agent").child("choices"), "extra")) }
             if heard is .Escape { cmds.focus(s.part("agent").child("go").child("options").child("press")) }
@@ -459,6 +498,7 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
             if leaves {
                 s.save()
                 s.refill()
+                s.notes_edit = false
             }
             s.order()
         }

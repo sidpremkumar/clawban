@@ -198,6 +198,13 @@ pub struct CardDraft {
 @derive(std.Json, Eq) pub enum CardEdit {
     Title(str), Notes(str), Priority(u8), Due(Option<base.Moment>), Labels(Vec<str>), PrLabels(Option<Vec<str>>)
     T3(Option<T3Workspace>), Rex(Option<RexWorkspace>), Mission(Option<base.Id<base.of.Mission>>), TitleFollowsThread(bool)
+    /// A photo from a file on this Mac, by its whole path: only the user adds one. The rules give it back in `Outcome.next`, and the
+    /// engine reads the file and has it be `AddPhoto` in the same save, or refuses the whole command.
+    PhotoFrom { path: str }
+    /// Only the engine, with the file it saved.
+    AddPhoto(Photo)
+    /// By its `file_name`. The file goes once no card has it.
+    RemovePhoto(str)
 }
 
 /// Something set on a model, such as `effort` to `high`, in the words of the agent's app. A switch is `true` or `false`.

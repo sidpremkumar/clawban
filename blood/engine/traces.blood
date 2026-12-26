@@ -2,7 +2,8 @@
 /// from its coordinators, and no files of what is gone.
 namespace engine
 
-/// Files whose canvas or icon is gone, as `canvases/<id>.html` and `icons/<name>`. They stand in `workspace.json` beside what
+/// Files whose canvas, icon or photo is gone, as `canvases/<id>.html`, `icons/<name>` and `photos/<name>`. An older build drops a
+/// `photos/` line without taking the file away. They stand in `workspace.json` beside what
 /// `data.Workspace` has, saved with the change, so the next engine takes away what this one didn't come to.
 const REMOVALS: str = "removals"
 /// The log moves to `moves.log.1` when it would grow over this.
@@ -22,6 +23,8 @@ struct Moves {
     lines: Vec<str>
     /// Files for `icons`, by their names.
     pictures: Vec<(str, Vec<u8>)>
+    /// And for `photos`.
+    photos: Vec<(str, Vec<u8>)> = []
     /// What was drawn on canvases, by their ids, the newest last.
     pages: Vec<(str, str)>
     redactor: keys.Redactor
@@ -103,6 +106,7 @@ fn needed(boards: data.Workspace) -> Map<str, str> {
         for c in b.value.canvases { if is_plain(c.value.id.text) { note(mut out, "canvases/${c.value.id.text}.html") } }
         if b.value.icon is .Some(icon) && icon.value.image is .Some(image) && is_plain(image.value.file_name) { note(mut out, "icons/${image.value.file_name}") }
     }
+    for c in boards.cards { for photo in c.value.photos { if is_plain(photo.value.file_name) { note(mut out, "photos/${photo.value.file_name}") } } }
     out
 }
 priv fn note(mut files: Map<str, str>, name: str) { files.insert(name.lower(), name.clone()) }
@@ -142,14 +146,14 @@ fn remove_noted(mut boards: json.Kept<data.Workspace>, home: str) needs { std.sy
 priv fn is_removed(home: str, file: str) -> bool needs { std.sys.Fs, Keeper } {
     let parts: Vec<str> = file.split("/")
     // Whatever else stands in the list is no file of ours.
-    if parts.len() != 2 || (parts[0] != "canvases" && parts[0] != "icons") || !is_plain(parts[1]) { return true }
+    if parts.len() != 2 || (parts[0] != "canvases" && parts[0] != "icons" && parts[0] != "photos") || !is_plain(parts[1]) { return true }
     try {
         // Not for a data folder that is gone: there it stays noted, for an engine that has it.
         if !Keeper.folder(home, .Data)?.is_same() { return false }
         // A link in its place would lead out of the data folder.
         let path: str = std.path.join(home, parts[0])
         if !std.sys.Fs.exists(path)? || !(std.sys.Fs.lstat(path)?.kind is .Dir) { return true }
-        Keeper.folder(home, if parts[0] == "icons" { Which.Icons } else { Which.Canvases })?.remove(parts[1])?
+        Keeper.folder(home, if parts[0] == "icons" { Which.Icons } else if parts[0] == "photos" { Which.Photos } else { Which.Canvases })?.remove(parts[1])?
         true
     } catch { files.Failed { .. } | std.sys.IoError { .. } | data.Refused { .. } => false }
 }

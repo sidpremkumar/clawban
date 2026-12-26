@@ -1,15 +1,15 @@
-/// The files that belong to a change: a canvas's page, and a board's icon from a file on this Mac. For an icon the rules say who may ask
+/// The files that belong to a change: a canvas's page, a board's icon and a card's photos from files on this Mac. For an icon the rules say who may ask
 /// and give `IconFrom` back in `Outcome.next`. The engine then reads the file and has them set `Icon` instead, in the same save; when that
 /// can't be, the whole command is refused.
 namespace engine
 
 pub shareable service Pictures {
-    /// The file at `path`, which the user named.
-    fn read(path: str) -> Vec<u8> fails { data.Refused };
+    /// The file at `path`, which the user named. Of one over `most` bytes only a little more than that is read.
+    fn read(path: str, most: u64) -> Vec<u8> fails { data.Refused };
 }
 
 pub layer OnThisMac: Pictures needs { std.sys.Fs } {
-    fn read(path: str) -> Vec<u8> fails { data.Refused } {
+    fn read(path: str, most: u64) -> Vec<u8> fails { data.Refused } {
         if !path.starts_with("/") { fail data.Refused { why: "A picture needs its whole path.", quoted: path.clone() } }
         let out: std.bytes.Bytes = std.bytes.Bytes.new()
         // A pipe would keep the engine waiting, so this looks what it is before it reads.
@@ -17,7 +17,7 @@ pub layer OnThisMac: Pictures needs { std.sys.Fs } {
             let fd: std.os.Fd = std.sys.Fs.open(path, .ReadNonBlock)?
             defer std.sys.Fs.close_quiet(move fd)
             let is_file: bool = std.sys.Fs.stat_fd(fd)?.kind is .File
-            while is_file && out.len() <= data.MOST_PICTURE && std.sys.Fs.read_some(fd, mut out)? > 0 {}
+            while is_file && out.len() <= most && std.sys.Fs.read_some(fd, mut out)? > 0 {}
             is_file
         } catch { e => fail data.Refused { why: if e.kind is .NotFound { "There is no such picture." } else { "The picture can't be read." }, quoted: path.clone() } }
         if !is_file { fail data.Refused { why: "That is no picture but something else.", quoted: path.clone() } }
@@ -29,11 +29,16 @@ pub layer OnThisMac: Pictures needs { std.sys.Fs } {
 priv fn kind_of(picture: Vec<u8>) -> str fails { data.Refused } {
     if picture.is_empty() { fail data.Refused { why: "The picture is empty." } }
     if picture.len() > data.MOST_PICTURE { fail data.Refused { why: "The picture is over 5 MB." } }
-    if has(picture, 0, [137, 80, 78, 71]) { return "png" }
-    if has(picture, 0, [255, 216, 255]) { return "jpg" }
-    if has(picture, 0, std.bytes.of_str("GIF8")) { return "gif" }
-    if has(picture, 0, std.bytes.of_str("RIFF")) && has(picture, 8, std.bytes.of_str("WEBP")) { return "webp" }
-    fail data.Refused { why: "That is no PNG, JPEG, GIF or WebP picture." }
+    sign_of(picture) ?? fail data.Refused { why: "That is no PNG, JPEG, GIF or WebP picture." }
+}
+
+/// PNG, JPEG, GIF or WebP, by their first bytes.
+priv fn sign_of(picture: Vec<u8>) -> Option<str> {
+    if has(picture, 0, [137, 80, 78, 71]) { return .Some("png") }
+    if has(picture, 0, [255, 216, 255]) { return .Some("jpg") }
+    if has(picture, 0, std.bytes.of_str("GIF8")) { return .Some("gif") }
+    if has(picture, 0, std.bytes.of_str("RIFF")) && has(picture, 8, std.bytes.of_str("WEBP")) { return .Some("webp") }
+    .None
 }
 
 priv fn has(picture: Vec<u8>, at: u64, sign: Vec<u8>) -> bool { picture.len() >= at + sign.len() && picture[at..at + sign.len()].to_vec() == sign }
@@ -45,7 +50,7 @@ fn wanted(command: data.Command) -> Option<(base.Id<base.of.Board>, str)> {
 
 /// Reads it, and keeps it with what the batch leaves. The answer sets it.
 fn Moves.picture(mut m: Moves, board: base.Id<base.of.Board>, path: str) -> data.Command needs { Pictures, std.sys.Random } fails { data.Refused } {
-    let picture: Vec<u8> = Pictures.read(path)?
+    let picture: Vec<u8> = Pictures.read(path, data.MOST_PICTURE)?
     let kind: str = kind_of(picture)?
     // A new name each time, so nobody shows one kept from the last.
     let file_name: str = "${board.text()}-${new_ids(1)?[0].text()[0..8]}.$kind"
@@ -53,12 +58,40 @@ fn Moves.picture(mut m: Moves, board: base.Id<base.of.Board>, path: str) -> data
     .Board(.Edit { board, edits: [.Icon(.Some(data.BoardIcon { image: .Some(json.keep(data.IconImage { file_name })) }))] })
 }
 
-/// Before the save, so that no saved icon is without its file. Not one that something later in the batch replaced.
+/// A card's photo, from the file the user named. The rules allowed it.
+fn photo_wanted(command: data.Command) -> Option<(base.Id<base.of.Card>, str)> {
+    if command is .Card(.Edit { card, edits }) && edits.len() == 1 && edits[0] is .PhotoFrom { path } { .Some((card, path.clone())) } else { .None }
+}
+
+/// Reads it, and keeps it with what the batch leaves, as `picture` does for an icon. Over `data.MOST_PHOTO` it is refused, and nothing of
+/// the command is saved.
+fn Moves.photo(mut m: Moves, card: base.Id<base.of.Card>, path: str, at: base.Moment) -> data.Command needs { Pictures, std.sys.Random } fails { data.Refused } {
+    let bytes: Vec<u8> = Pictures.read(path, data.MOST_PHOTO)?
+    let kind: str = photo_kind(bytes)?
+    let file_name: str = "${card.text()}-${new_ids(1)?[0].text()[0..8]}.$kind"
+    m.photos.push((file_name.clone(), bytes))
+    let name: str = base.in_a_line(std.path.file_name(path) ?? "")
+    .Card(.Edit { card, edits: [.AddPhoto(data.Photo { added_at: at, file_name, name: base.cut(name, 200) })] })
+}
+
+/// As `kind_of`, with HEIC beside them: what an iPhone takes.
+fn photo_kind(photo: Vec<u8>) -> str fails { data.Refused } {
+    if photo.is_empty() { fail data.Refused { why: "The photo is empty, so it wasn't added." } }
+    if photo.len() > data.MOST_PHOTO { fail data.Refused { why: "The photo is over ${data.MOST_PHOTO / 1_048_576} MB, so it wasn't added. Make it smaller first." } }
+    if has(photo, 4, std.bytes.of_str("ftyp")) && (has(photo, 8, std.bytes.of_str("heic")) || has(photo, 8, std.bytes.of_str("heix")) || has(photo, 8, std.bytes.of_str("mif1"))) { return "heic" }
+    sign_of(photo) ?? fail data.Refused { why: "That is no PNG, JPEG, GIF, WebP or HEIC photo, so it wasn't added." }
+}
+
+/// Before the save, so that no saved icon or photo is without its file. Not one that something later in the batch replaced.
 fn Moves.save_pictures(m: Moves, home: str, next: data.Workspace) needs { Keeper } fails { data.Refused } {
     let now: Map<str, str> = needed(next)
     for (name, bytes) in m.pictures {
         if !now.contains_str("icons/${name.lower()}") { continue }
         let _ = Keeper.put(home, .Icons, name, bytes)?
+    }
+    for (name, bytes) in m.photos {
+        if !now.contains_str("photos/${name.lower()}") { continue }
+        let _ = Keeper.put(home, .Photos, name, bytes)?
     }
 }
 
@@ -115,10 +148,15 @@ fn put_back(home: str, was: Vec<OldPage>) -> bool needs { Keeper, std.sys.Fs, st
 
 /// The boards weren't saved, so nobody needs them. One that can't be removed only takes room.
 fn Moves.drop_pictures(m: Moves, home: str) -> bool needs { Keeper, std.sys.Fs } {
-    if m.pictures.is_empty() { return true }
     try {
-        let folder: files.Folder = Keeper.folder(home, .Icons)?
-        for (name, _) in m.pictures { folder.remove(name)? }
+        if !m.pictures.is_empty() {
+            let folder: files.Folder = Keeper.folder(home, .Icons)?
+            for (name, _) in m.pictures { folder.remove(name)? }
+        }
+        if !m.photos.is_empty() {
+            let folder: files.Folder = Keeper.folder(home, .Photos)?
+            for (name, _) in m.photos { folder.remove(name)? }
+        }
         true
     } catch { files.Failed { .. } | data.Refused { .. } => false }
 }

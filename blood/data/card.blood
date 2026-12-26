@@ -140,6 +140,20 @@ pub struct Reminder { pub count: u32, pub last_at: base.Moment, pub since: base.
     pub written_at: base.Moment
 }
 
+/// The most bytes of one photo of a card, and how many a card has at most. A larger one, or one more, is refused whole.
+pub const MOST_PHOTO: u64 = 20_971_520
+pub const MOST_PHOTOS: u64 = 20
+
+/// A photo on a card. Its file is `photos/<file_name>` in the data folder, never in `workspace.json`. An older build keeps the list
+/// as a key it doesn't know and writes it back, and it never takes a file out of `photos`.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Photo {
+    pub added_at: base.Moment
+    /// Made by the engine: plain letters, digits, `-` and the kind's ending.
+    pub file_name: str
+    /// What the file was called on this Mac, for the user to read.
+    pub name: str = ""
+}
+
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Card {
     @std.Json(omit_empty: true) pub agent: Option<json.Kept<Agent>> = .None
     /// `.None` is false, as for every `Option<bool>` of a card but `auto_move`.
@@ -167,6 +181,8 @@ pub struct Reminder { pub count: u32, pub last_at: base.Moment, pub since: base.
     @std.Json(omit_empty: true) pub parent_identifier: Option<str> = .None
     @std.Json(omit_empty: true, rename: "pastThreadIDs") pub past_thread_ids: Vec<base.TextId<base.of.Thread>> = []
     pub pending_archive: bool = false
+    /// The oldest first.
+    @std.Json(omit_empty: true) pub photos: Vec<json.Kept<Photo>> = []
     /// `.None` for the board's labels, an empty list for none.
     @std.Json(omit_empty: true) pub pr_label_override: Option<Vec<str>> = .None
     @std.Json(omit_empty: true) pub pr_labels: Vec<str> = []

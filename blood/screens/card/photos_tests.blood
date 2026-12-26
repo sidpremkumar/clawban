@@ -1,0 +1,94 @@
+/// A card's photos on its page, and its notes as they read: with made-up pictures and no window.
+namespace screens.card
+
+priv const FOLDER: str = "/made-up/data/photos"
+
+priv fn a_photo(name: str, said: str) -> json.Kept<data.Photo> { json.keep(data.Photo { added_at: NOON, file_name: name.clone(), name: said.clone() }) }
+/// The made-up card with two photos, and the folder the window has for them.
+priv fn with_photos() -> Rig {
+    let r = rig({ mut m => m.page.card.photos = [a_photo("a-1.png", "Trail map.png"), a_photo("a-2.jpg", "")] })
+    r.a.s.photos_folder = FOLDER
+    r.news()
+    r
+}
+
+test "a card's photos are read small from their folder while the page is there, and let go of after" {
+    let r = with_photos()
+    assert r.outs() == "picture $FOLDER/a-1.png; picture $FOLDER/a-2.jpg"
+    assert r.says().contains("Photos (2)") && r.says().contains("Open Trail map.png") && r.says().contains("Open Photo 2")
+    r.tell(.Picture { path: "$FOLDER/a-1.png", image: .Some(ui.ImageId { raw: 7 }), w: 400.0, h: 300.0 })
+    assert r.a.s.thumb("$FOLDER/a-1.png") == .Some((ui.ImageId { raw: 7 }, 400.0, 300.0))
+    // One that went from the card goes from the page too.
+    r.page.card.photos = [r.page.card.photos[1].clone()]
+    r.news()
+    assert r.outs() == "drop picture $FOLDER/a-1.png" && r.a.s.thumb("$FOLDER/a-1.png").is_none()
+    r.tell(.Close)
+    assert r.outs() == "drop picture $FOLDER/a-2.jpg; close"
+}
+
+test "a photo opens in macOS and is removed with its button, and more come from the panel" {
+    let r = with_photos()
+    let _ = r.outs()
+    r.press("Open Trail map.png")
+    assert r.outs() == "open photo $FOLDER/a-1.png"
+    r.press("Remove Trail map.png")
+    assert r.outs() == "{\"RemovePhoto\":{\"0\":\"a-1.png\"}}"
+    r.press("Add photo…")
+    assert r.outs() == "Wish.Photos"
+    // What the user picked goes in one command; for another card, or none at all, nothing goes.
+    r.a.s.add_photos(id(4), ["/made-up/shed.png"])
+    r.a.s.add_photos(id(2), [])
+    assert r.outs() == ""
+    r.a.s.add_photos(id(2), ["/made-up/shed.png", "/made-up/fence.heic"])
+    assert r.outs() == "{\"PhotoFrom\":{\"path\":\"/made-up/shed.png\"}} {\"PhotoFrom\":{\"path\":\"/made-up/fence.heic\"}}"
+    // A name that leads out of the folder is never opened.
+    r.page.card.photos = [a_photo("../secret", "Secret")]
+    r.news()
+    r.tell(.OpenPhoto { name: "../secret" })
+    assert !r.outs().contains("open photo")
+}
+
+test "a card without photos says how to add one, and one that has 20 takes no more" {
+    let r = plain()
+    r.a.s.photos_folder = FOLDER
+    r.news()
+    // A screen reader's words come out here in plain letters only, so "…" isn't looked for.
+    assert r.says().contains("No photos yet.") && r.says().contains("Add photo")
+    r.page.card.photos = [a_photo("p-$k.png", "") for k in 0..data.MOST_PHOTOS]
+    r.news()
+    assert r.says().contains("Photos (20)") && !r.says().contains("Add photo")
+}
+
+test "notes read with their headings, lists and checklists, and the box comes for them with Edit notes or a press on them" {
+    let r = rig({ mut m => m.page.card.notes = "# Packing\n\n- [x] Tent\n- [ ] Stove\n\nSee [the map](https://example.com/map)." })
+    r.press("Notes")
+    let says = r.says()
+    assert says.contains("Packing") && says.contains("Tent") && says.contains("Stove") && says.contains("Edit notes") && r.a.s.notes_read()
+    assert !says.contains("[x]") && !says.contains("](https")
+    // Only a link to the web leaves.
+    r.tell(.NoteLink { url: "https://example.com/map" })
+    r.tell(.NoteLink { url: "file:///etc/passwd" })
+    assert r.outs() == "page https://example.com/map"
+    r.press("Edit notes")
+    assert !r.a.s.notes_read() && r.a.s.notes_edit
+    r.tell(.Typed { heard: .Focus })
+    r.writes("# Packing\n\n- [x] Tent")
+    r.tell(.Typed { heard: .Blur })
+    assert r.outs() == "notes=# Packing\n\n- [x] Tent" && !r.a.s.notes_edit
+    // Saved, they read again; folded, the box goes too.
+    r.page.card.notes = "# Packing\n\n- [x] Tent"
+    r.news()
+    assert !r.went(.Done) && r.a.s.notes_read()
+    r.tell(.EditNotes)
+    r.press("Notes")
+    assert !r.a.s.notes_open && !r.a.s.notes_edit
+    // No notes are no text to read: the box is there at once.
+    r.page.card.notes = ""
+    r.news()
+    r.press("Notes")
+    assert !r.a.s.notes_read()
+}
+
+test "a checklist's boxes read as boxes, and nothing else changes" {
+    assert checked("- [ ] a\n* [x] b\n- [X] c\n[ ] d") == "- ☐ a\n* ☑ b\n- ☑ c\n[ ] d"
+}

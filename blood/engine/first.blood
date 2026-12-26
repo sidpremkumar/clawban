@@ -39,7 +39,7 @@ pub layer InPocket(state: Shared<std.sync.Mutex<Kept>>): Pocket {
 
 /// For the engine's own thread, which never waits for the web.
 pub layer Downloaded: Pictures needs { Pictures, Pocket } {
-    fn read(path: str) -> Vec<u8> fails { data.Refused } { if Pocket.look(path) is .Some(picture) { picture } else { Pictures.read(path)? } }
+    fn read(path: str, most: u64) -> Vec<u8> fails { data.Refused } { if Pocket.look(path) is .Some(picture) { picture } else { Pictures.read(path, most)? } }
 }
 
 /// Gives what the engine answered. The project comes last, since nothing can take it back.

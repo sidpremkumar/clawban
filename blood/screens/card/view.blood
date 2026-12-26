@@ -1,4 +1,4 @@
-/// Draws the card's page: where the card is and how its agent does, its title, its facts and its notes.
+/// Draws the card's page: where the card is and how its agent does, its title, its facts, its notes and its photos.
 namespace screens.card
 
 /// The most of folded notes, of a pane's id and of a parent's title that is shown, in letters.
@@ -28,7 +28,7 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
 
 priv fn draw_part(mut v: ui.View<In>, s: Screen, k: Known, i: u64, t: kit.Theme) {
     v.col("all", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-        match i { 0 => draw_head(mut v, s, k, t), 1 => draw_agent(mut v, s, k, t), 2 => draw_facts(mut v, s, k, t), 3 => draw_pulls(mut v, s.pulls, s.now, t), _ => draw_notes(mut v, s, k, t) }
+        match i { 0 => draw_head(mut v, s, k, t), 1 => draw_agent(mut v, s, k, t), 2 => draw_facts(mut v, s, k, t), 3 => draw_pulls(mut v, s.pulls, s.now, t), 4 => draw_notes(mut v, s, k, t), _ => draw_photos(mut v, s, k, t) }
     }
 }
 
@@ -187,6 +187,45 @@ priv fn draw_runtime(mut v: ui.View<In>, s: Screen, agent: data.Agent, t: kit.Th
 
 priv fn draw_notes(mut v: ui.View<In>, s: Screen, k: Known, t: kit.Theme) {
     let folded = if s.notes.text == "" { "none" } else { base.first_chars(s.notes.text, FOLDED).replace("\n", " ") }
+    let reads = s.notes_read()
     kit.fold(mut v, "fold", "Notes", s.notes_open, t, .Fold) { mut v => if !s.notes_open { kit.one_line(mut v, "says", folded, t.words(mut v, .Meta, .TextFaint)) } }
-    if s.notes_open { s.notes.draw_plain("box", s.slot, 4, t, mut v, .Focus { at: 0 }) }
+    if !s.notes_open { return }
+    if !reads { return s.notes.draw_plain("box", s.slot, 8, t, mut v, .Focus { at: 0 }) }
+    draw_read_notes(mut v, s, t)
+    v.row("tools", ui.Box { align: .Center }) { mut v =>
+        v.space()
+        kit.button(mut v, "edit", "Edit notes", kit.ButtonLook { kind: .Bare, icon: "pencil", tip: "They take Markdown: # headings, - lists, - [ ] checklists and links" }, t, .EditNotes)
+    }
+}
+
+/// Whether the notes are shown as they read: with headings, lists, checklists and links. Not while they are typed, or are none.
+fn Screen.notes_read(s: Screen) -> bool { !s.notes_edit && !s.notes.focused && s.notes.text.trim() != "" && s.notes.text == s.notes_was }
+
+/// A checklist's boxes as they read. Markdown has no such thing of its own.
+fn checked(text: str) -> str {
+    let out = text.clone()
+    for (mark, is) in [("- [ ] ", "- ☐ "), ("- [x] ", "- ☑ "), ("- [X] ", "- ☑ "), ("* [ ] ", "* ☐ "), ("* [x] ", "* ☑ "), ("* [X] ", "* ☑ ")] { out = out.replace(mark, is) }
+    out
+}
+
+priv fn draw_read_notes(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let wide = std.num.max(s.room - 12.0, 120.0)
+    let laid = kit.text.lay_message(kit.text.parse_blocks(checked(s.notes.text)), wide, t.zoom.factor(), kit.text.LinkIndex {}, { words, font => v.measure_text(words, font) })
+    let links: Vec<str> = laid.links.clone()
+    v.col("reads", ui.Box { pad: ui.Insets.xy(6.0, 2.0) }) { mut v =>
+        laid.draw(kit.text.Paint { bands: [], top: 0.0, bottom: laid.h + 1.0 }, t, wide, mut v, { act => match act { .Open { link } => In.NoteLink { url: link_in(links, link) }, .CopyCode { .. } => In.EditNotes } }, { move e => hears_notes(laid, e) })
+    }
+}
+
+priv fn link_in(links: [str], link: u32) -> str { if link > 0 && link.to_u64() <= links.len() { links[link.to_u64() - 1].clone() } else { "" } }
+
+/// A press on a link opens it, and anywhere else the box comes for the notes.
+priv fn hears_notes(l: kit.text.Laid, e: ui.InputEvent) -> ui.Reply<In> {
+    match e.kind {
+        .Down { button: .Left, .. } => {
+            let link = l.link_under(e.x, e.y)
+            if link > 0 { .Send(.NoteLink { url: link_in(l.links, link) }) } else { .Send(.EditNotes) }
+        }
+        _ => .Pass
+    }
 }

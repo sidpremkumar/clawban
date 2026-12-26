@@ -1,0 +1,49 @@
+/// A card's photos: only the user adds one, from a file that the engine reads in the same save, and removes one.
+namespace rules
+
+priv fn photo(name: str) -> data.Photo { data.Photo { added_at: NOW, file_name: name.clone(), name: "made-up $name" } }
+
+/// What follows from a command, as the engine gets it.
+priv fn follows(mut w: data.Workspace, command: data.CardCommand, by: data.Caller) -> Vec<data.Command> {
+    provide { Rules } {
+        match (try data.BoardRules.apply(mut w, data.Settings {}, .Card(command.clone()), by, now())) { .Ok(came) => came.next.clone(), .Err(_) => [] }
+    }
+}
+
+test "a photo from a file is the engine's to read, and the card has it once the engine gives it back" {
+    let w: data.Workspace = world()
+    let i: u64 = with_card(mut w, 1, GARDEN, 0, "Water")
+    let next: Vec<data.Command> = follows(mut w, .Edit { card: n<base.of.Card>(1), edits: [.Notes("Roses"), .PhotoFrom { path: "/made-up/a.png" }, .PhotoFrom { path: "/made-up/b.png" }] }, .User)
+    // The notes are there at once, and each photo follows by itself.
+    assert w.cards[i].value.notes == "Roses" && w.cards[i].value.photos.is_empty()
+    assert next == [.Card(.Edit { card: n<base.of.Card>(1), edits: [.PhotoFrom { path: "/made-up/a.png" }] }), .Card(.Edit { card: n<base.of.Card>(1), edits: [.PhotoFrom { path: "/made-up/b.png" }] })]
+    assert run(mut w, .Card(.Edit { card: n<base.of.Card>(1), edits: [.AddPhoto(photo("a-1.png"))] }), .Clawban) == ""
+    assert run(mut w, .Card(.Edit { card: n<base.of.Card>(1), edits: [.AddPhoto(photo("b-2.png"))] }), .Clawban) == ""
+    // The same one twice is there once.
+    assert run(mut w, .Card(.Edit { card: n<base.of.Card>(1), edits: [.AddPhoto(photo("b-2.png"))] }), .Clawban) == ""
+    assert [one.value.file_name.clone() for one in w.cards[i].value.photos] == ["a-1.png", "b-2.png"]
+}
+
+test "only the user adds and removes photos, a card has 20 at most, and a name leads nowhere else" {
+    let w: data.Workspace = world()
+    let i: u64 = with_card(mut w, 1, GARDEN, 0, "Water")
+    let card: base.Id<base.of.Card> = n<base.of.Card>(1)
+    let only: str = "Only the user adds and removes a card's photos, in Clawban."
+    assert run(mut w, .Card(.Edit { card, edits: [.PhotoFrom { path: "/made-up/a.png" }] }), .Agent) == only
+    assert run(mut w, .Card(.Edit { card, edits: [.PhotoFrom { path: "/made-up/a.png" }] }), .Clawban) == only
+    assert run(mut w, .Card(.Edit { card, edits: [.AddPhoto(photo("a.png"))] }), .User) == only
+    assert run(mut w, .Card(.Edit { card, edits: [.RemovePhoto("a.png")] }), .Agent) == only
+    assert does(mut w, .Edit { card, edits: [.PhotoFrom { path: "a.png" }] }) == "A photo needs its whole path."
+    for name in ["../a.png", ".hidden", "a/b.png", ""] { assert run(mut w, .Card(.Edit { card, edits: [.AddPhoto(photo(name))] }), .Clawban) == "That is no name of a photo's file." }
+    for k in 0..data.MOST_PHOTOS { w.cards[i].value.photos.push(json.keep(photo("p-$k.png"))) }
+    let full: str = "A card has at most 20 photos. Remove one first."
+    assert does(mut w, .Edit { card, edits: [.PhotoFrom { path: "/made-up/a.png" }] }) == full
+    assert run(mut w, .Card(.Edit { card, edits: [.AddPhoto(photo("more.png"))] }), .Clawban) == full
+    // One less, and two at once are still one too many.
+    assert does(mut w, .Edit { card, edits: [.RemovePhoto("p-3.png")] }) == "" && w.cards[i].value.photos.len() == 19
+    assert !w.cards[i].value.photos.any({ one => one.value.file_name == "p-3.png" })
+    assert does(mut w, .Edit { card, edits: [.PhotoFrom { path: "/made-up/a.png" }, .PhotoFrom { path: "/made-up/b.png" }] }) == full
+    assert follows(mut w, .Edit { card, edits: [.PhotoFrom { path: "/made-up/a.png" }] }, .User).len() == 1
+    // A photo that went already is gone all the same.
+    assert does(mut w, .Edit { card, edits: [.RemovePhoto("p-3.png")] }) == "" && w.cards[i].value.photos.len() == 19
+}

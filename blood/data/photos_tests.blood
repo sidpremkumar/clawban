@@ -1,0 +1,35 @@
+/// A card's photos in `workspace.json`: only their names, and nothing for a card without any, so an older file and an older build go on.
+namespace data
+
+/// A card as a build before photos knew it: what it doesn't know of the file stays beside it.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") struct OlderCard { pub notes: str = "", pub title: str }
+
+const PHOTO: str = r#"{"addedAt":"2026-03-01T09:00:00Z","fileName":"00000000-0000-4000-8000-0000000000a1-1a2b3c4d.png","name":"whiteboard.png"}"#
+
+test "a card without photos writes no key for them, and a board from before them reads as it was" {
+    let read: json.Kept<Workspace> = std.json.decode<json.Kept<Workspace>>(FILE)?
+    assert read.value.cards[0].value.photos.is_empty()
+    let written: str = std.json.encode<json.Kept<Workspace>>(read)
+    assert !written.contains("\"photos\"") && std.json.format_pretty(written)? == std.json.format_pretty(FILE)?
+}
+
+test "a card's photos read back as they were written, the oldest first" {
+    let read: json.Kept<Workspace> = std.json.decode<json.Kept<Workspace>>(FILE)?
+    let one: Photo = std.json.decode<Photo>(PHOTO)?
+    assert one.name == "whiteboard.png" && one.file_name.ends_with(".png") && one.added_at.text() == "2026-03-01T09:00:00Z"
+    read.value.cards[0].value.photos = [json.keep(one.clone()), json.keep(Photo { file_name: "b.jpg", added_at: one.added_at })]
+    let written: str = std.json.encode<json.Kept<Workspace>>(read)
+    // Only the names: no bytes of a picture go into the file.
+    assert written.contains("\"photos\":[$PHOTO,{\"addedAt\":\"2026-03-01T09:00:00Z\",\"fileName\":\"b.jpg\",\"name\":\"\"}]")
+    let again: json.Kept<Workspace> = std.json.decode<json.Kept<Workspace>>(written)?
+    assert again.value.cards[0].value.photos.len() == 2 && again.value.cards[0].value.photos[0].value == one && again.value.cards[0].value.photos[1].value.file_name == "b.jpg"
+    assert std.json.encode<json.Kept<Workspace>>(again) == written
+}
+
+test "an older build that changes a card's notes keeps its photos" {
+    let card: str = "{\"notes\":\"Measure the shed.\",\"photos\":[$PHOTO],\"title\":\"Shed\"}"
+    let older: json.Kept<OlderCard> = std.json.decode<json.Kept<OlderCard>>(card)?
+    older.value.notes = "Measure the shed twice."
+    let written: str = std.json.encode<json.Kept<OlderCard>>(older)
+    assert written == "{\"notes\":\"Measure the shed twice.\",\"photos\":[$PHOTO],\"title\":\"Shed\"}"
+}
