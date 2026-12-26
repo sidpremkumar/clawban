@@ -195,7 +195,7 @@ priv fn draw_need(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.The
     let (key, title, behind, ask) = (key_of(item), title_of(item), s.behind(item), s.asked(item))
     let failed = item.what is .Card { row, .. } && row.needs == .Some(.Failed)
     draw_card(mut v, title, t) { mut v =>
-        draw_about(mut v, s, title, item.board_id, "${if item.board_id.is_some() { item.board_name.clone() } else { "Reviews" }} · ${sort_words(item)}", item.waiting_since, if failed { .Red } else if item.blocking { .Amber } else { .Blue }, t)
+        draw_about(mut v, s, title, item.board_id, "${if item.board_id.is_some() { item.board_name.clone() } else { "Reviews" }} · ${sort_words(item)}", item.waiting_since, if failed { .Red } else if item.blocking { t.asking_tone() } else { .Blue }, t)
         if behind != "" { kit.long_text(mut v, "behind", behind, kit.LongLook { open: s.is_turned(key) }, t, .Turn { key: key.clone() }) }
         if ask is .Some(it) && it.kind != .Link { draw_form(mut v, s, key, it, if it.kind == .Secret { "The secret" } else { "Your answer" }, t) }
         // The form says itself what went wrong with it.

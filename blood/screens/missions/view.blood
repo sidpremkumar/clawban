@@ -180,9 +180,9 @@ priv fn draw_tab(mut v: ui.View<In>, s: Screen, at: Option<u64>, t: kit.Theme) {
     v.row(key, ui.Box { w: kit.pt(lead + wide + 6.0), min_w: lead + wide + 6.0, h: .Fill, align: .Center, pad: ui.Insets { left: lead, right: 6.0 } }) { mut v =>
         let look = ui.Style { border_w: 1.0, border: .Some(if on { t.color(.SelectionBorder) } else { ui.Color.clear() }), bg: if on { .Some(t.color(.SelectionFill)) } else { .None }, hover_bg: if on { .Some(t.color(.SelectionFill)) } else { .None } }
         pressed(mut v, "tab", spoken, if id is .Some(_) { "⌘-click to mention this mission in the chat" } else { "" }, ui.SELECTABLE | (if on { ui.SELECTED } else { 0u8 }), kit.pt(wide), look, t, .Tab { mission: id }, { mut v =>
-            if at is .Some(_) { kit.dot(mut v, "dot", 6.0, t.color(if asks { .Amber } else { .Green })) }
+            if at is .Some(_) { kit.dot(mut v, "dot", 6.0, t.color(if asks { t.asking_tone() } else { .Green })) }
             v.text("name", title, if on { t.strong(mut v, .Meta, .Text) } else { t.words(mut v, .Meta, .TextDim) })
-            if badge != "" { v.text("badge", badge, t.words(mut v, .Micro, if asks { .AmberText } else { .TextDim })) }
+            if badge != "" { v.text("badge", badge, t.words(mut v, .Micro, if asks { t.asking_tone(.AmberText) } else { .TextDim })) }
         }, id)
     }
 }
@@ -223,7 +223,7 @@ priv fn draw_header(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.
                 v.text("steps", steps, t.words(mut v, .Micro, .TextDim))
                 kit.tip(mut v, "Phase: $phase")
             }
-            .Mate => kit.badge(mut v, "mate", mate, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(does)), tip: "What you lock goes to the mission's mate" }, t)
+            .Mate => kit.badge(mut v, "mate", mate, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(t.state_tone(does))), tip: "What you lock goes to the mission's mate" }, t)
             .Name => if s.is_at_bench { v.text_box("title", m.title, .Fill, .Hug, t.strong(mut v, .Body, .Text)) } else { pressed(mut v, "fold", "$phase: ${m.title}", if s.folded { "Show the mission" } else { "Fold the mission away" }, if s.folded { 0u8 } else { ui.EXPANDED }, .Fill, ui.Style {}, t, .Fold) { mut v =>
                 kit.symbol(mut v, "arrow", if s.folded { "chevron.right" } else { "chevron.down" }, t.icon(.Micro), t.color(.TextFaint))
                 if s.is_tight(t) { v.col("words", ui.Box { gap: 2.0 }) { mut v =>
@@ -237,7 +237,7 @@ priv fn draw_header(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.
                 v.text_box("name", m.title, .Fill, .Hug, t.strong(mut v, .Body, .Text))
                 if row.cards > 0 { v.text("done", "${row.done}/${row.cards}", t.words(mut v, .Mono, .TextDim)) }
             } }
-            .Needs => if s.folded { kit.button(mut v, "needs", needs, kit.ButtonLook { tint: .Some(t.shade(.Amber)), tip: "The mate is waiting on a decision from you" }, t, .Fold) } else { tag(mut v, "needs", needs, .Amber, t) }
+            .Needs => if s.folded { kit.button(mut v, "needs", needs, kit.ButtonLook { tint: .Some(t.asking()), tip: "The mate is waiting on a decision from you" }, t, .Fold) } else { tag(mut v, "needs", needs, t.asking_tone(), t) }
             .With => {
                 let why = if coming { "This mission is getting its own mate, briefed from its plan and decisions. Until then the board's captain has it." }
                     else { "This mission has no mate of its own yet, so the board's captain runs it. Opening its tab again tries in a few minutes." }

@@ -113,11 +113,11 @@ fn draw_agent(mut v: ui.View<In>, s: Screen, k: Known, t: kit.Theme) {
     }
     if asks_here(agent) {
         if main != .Answer { kit.fold(mut v, "request", "Pending request: ${agent.waiting_request ?? ""}", s.ask_open, t, .FoldAsk) { _ => () } }
-        if main == .Answer || s.ask_open { callout(mut v, "asks", .Amber, t) { mut v => draw_request(mut v, s, k, agent, t) } }
+        if main == .Answer || s.ask_open { callout(mut v, "asks", t.asking_tone(), t) { mut v => draw_request(mut v, s, k, agent, t) } }
     }
     if rex && agent.needs_input() {
-        callout(mut v, "waits", .Amber, t) { mut v =>
-            note(mut v, "says", agent.waiting_request.clone() ?? "Waiting for your input in Rex", .AmberText, t)
+        callout(mut v, "waits", t.asking_tone(), t) { mut v =>
+            note(mut v, "says", agent.waiting_request.clone() ?? "Waiting for your input in Rex", t.asking_tone(.AmberText), t)
             kit.button(mut v, "answer", "Answer in Rex", kit.ButtonLook { kind: filled(main == .AnswerInRex), disabled: !can_open(agent) }, t, .Act { act: .App })
         }
     }
@@ -143,7 +143,7 @@ fn draw_agent(mut v: ui.View<In>, s: Screen, k: Known, t: kit.Theme) {
         }
     }
     if agent.gave_back() {
-        if k.row.asks(s.now) is .Some(.Look | .Review) { note(mut v, "turn", "Finished without a PR — your turn.", .AmberText, t) }
+        if k.row.asks(s.now) is .Some(.Look | .Review) { note(mut v, "turn", "Finished without a PR — your turn.", t.asking_tone(.AmberText), t) }
         else if k.row.is_held(s.now) { v.stack("turn", ui.Box {}) { mut v =>
             note(mut v, "words", "Finished without a PR — the captain has it and will bring it to you if it needs you.", .TextDim, t)
             kit.tip(mut v, WITH_CAPTAIN)

@@ -165,7 +165,7 @@ priv fn draw_thread(mut v: ui.View<In>, s: Import, one: data.Importable, thread:
         if on != "" { kit.badge(mut v, "on", on, kit.BadgeLook { tint: .Some(t.shade(.Green)) }, t) }
         if thread.pane is .Some(pane) { return kit.badge(mut v, "cli", pane.cli.title(), kit.BadgeLook { as_: .Mono }, t) }
         if thread.settled { kit.badge(mut v, "settled", "Settled", kit.BadgeLook {}, t) }
-        let tint: Option<kit.Srgb> = if thread.status is .Waiting { .Some(t.shade(.Amber)) } else if thread.status.is_active() { .Some(t.shade(.Blue)) } else { .None }
+        let tint: Option<kit.Srgb> = if thread.status is .Waiting { .Some(t.asking()) } else if thread.status.is_active() { .Some(t.shade(.Blue)) } else { .None }
         kit.badge(mut v, "status", status, kit.BadgeLook { tint }, t)
     })
 }

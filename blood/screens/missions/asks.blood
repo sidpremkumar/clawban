@@ -19,14 +19,14 @@ priv fn draw_question(mut v: ui.View<In>, s: Screen, m: data.Mission, q: data.Qu
     let .Some(o) = s.own_at(id) else { return }
     let .Some(a) = s.asked_at(o, q.id) else { return }
     let of = m.questions.len()
-    boxed(mut v, q.id.text(), "${m.title} asks: ${q.question}", .Some(.Amber), t) { mut v =>
+    boxed(mut v, q.id.text(), "${m.title} asks: ${q.question}", .Some(t.asking_tone()), t) { mut v =>
         if !own {
             let who = "${m.title} asks"
             let widths = [std.num.min(v.measure_text(who, t.font_in(.Meta, ui.FACE_SEMIBOLD)), t.scaled(150.0)) + t.icon(.Micro) * 1.2 + 6.0, kit.button_width(mut v, "Open mission", t)]
             kit.flow(mut v, "mission", s.inside(), 6.0, widths) { mut v, i =>
                 if i == 1 { kit.button(mut v, "open", "Open mission", kit.ButtonLook { kind: .Bare, tip: "Its own tab, to talk it through with its mate" }, t, .Tab { mission: .Some(id) }); return }
                 v.row("who", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
-                    kit.symbol(mut v, "icon", "flag.fill", t.icon(.Micro), t.color(.AmberText))
+                    kit.symbol(mut v, "icon", "flag.fill", t.icon(.Micro), t.color(t.asking_tone(.AmberText)))
                     if s.is_tight(t) { v.text_box("name", who, .Fill, .Hug, t.strong(mut v, .Meta, .Text)) } else { kit.row_name(mut v, who, 1.0, t.strong(mut v, .Meta, .Text)) }
                 }
             }

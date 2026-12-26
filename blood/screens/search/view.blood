@@ -89,7 +89,8 @@ priv fn draw_hit(mut v: ui.View<In>, s: Search, hit: Hit, t: kit.Theme) {
         let size = t.icon(.Body)
         match hit {
             .Agent(card) => {
-                let (icon, tone) = mark(card, s.now)
+                let (icon, state) = mark(card, s.now)
+                let tone = t.state_tone(state)
                 kit.symbol(mut v, "icon", icon, size, t.color(tone))
             }
             .Card(_) => kit.symbol(mut v, "icon", "doc.text", size, t.color(.TextDim))
