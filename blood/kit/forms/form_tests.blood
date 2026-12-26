@@ -39,7 +39,7 @@ test "a reason goes out with the option that is pressed, and never by itself" {
     let (form, no) = (ui.key("form"), ui.key("form").child("option-1").child("press"))
     let look = FormLook { choices: [choice_of("Approve"), choice_of("Decline")], own: false, note: true }
     for (at, words, want) in [(no, "  too broad ", "Decline: too broad"), (no, "  ", "Decline"), (form_field(form), "too broad", ""), (form_field(form), "", "")] {
-        let (a, w, shell) = (Asked { words: ui.TextField { value: words.clone() }, look }, ui.Scene.open<FormIn>(1024, 400.0, 500.0), ui.FakeShell {})
+        let (a, w, shell) = (Asked { words: ui.TextField { value: words.clone() }, look: look.clone() }, ui.Scene.open<FormIn>(1024, 400.0, 500.0), ui.FakeShell {})
         for ev in [ui.Input.Focus { id: at }, .Focus { id: at }, .Key { key: .Enter }] {
             w.invalidate()
             let _ = w.step_with(a, mut shell, ui.OutlineText {}, draw_asked)

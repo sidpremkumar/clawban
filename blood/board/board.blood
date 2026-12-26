@@ -732,6 +732,7 @@ priv fn Board.typed(mut b: Board, what: kit.FieldIn, mut cmds: ui.Cmds<In>) {
             b.takes_name(.NewCard { col }, true)
             b.name.begin("")
             b.title.set("")
+            b.title.height = 0.0
             b.lanes[col].list.to_end()
         } else {
             let on = b.editing
@@ -750,6 +751,8 @@ priv fn Board.typed(mut b: Board, what: kit.FieldIn, mut cmds: ui.Cmds<In>) {
 /// The box starts on the name as it is, with nothing to undo.
 priv fn Board.opens_title(mut b: Board) {
     b.title.set(b.name.text.value)
+    // That of the title before it. The box says its own once it is there.
+    b.title.height = 0.0
     b.undressed = true
 }
 

@@ -275,6 +275,7 @@ pub fn Screen.close(mut s: Screen, gone: bool) {
     s.notes.close()
     s.extra.close()
     s.title.close()
+    s.title.height = 0.0
     s.order()
     s.known = .None
     s.title_was = .None
@@ -361,6 +362,8 @@ priv fn Screen.takes_back(mut s: Screen, one: Asked, trouble: Trouble) {
     if one.title is .Some(text) {
         if s.title_was is .None { s.title.set(text) }
         s.title_was = .Some(k.card.title.clone())
+        // The box has them again, too.
+        s.order()
     }
     if one.notes.is_some() { s.notes_was = k.card.notes.clone() }
     s.trouble = .Some(trouble.clone())

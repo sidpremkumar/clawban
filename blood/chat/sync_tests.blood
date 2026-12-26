@@ -168,7 +168,7 @@ test "an approval is answered by what is picked alone, and what is typed goes wi
     let (a, w) = staged([talk([ask.clone()])])
     heard(mut a, mut w, .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: " too broad " } } })
     heard(mut a, mut w, .Reply)
-    assert !a.outs.any({ o => o is .Answer { .. } }) && a.s.talks[0].waiting() is .Some(_) && read_out(w).contains("Why not")
+    assert !a.outs.any({ o => o is .Answer { .. } }) && a.s.talks[0].waiting() is .Some(_) && w.a11y.curr.nodes.any({ n => w.a11y.speak(n.id).contains("Why not") })
     heard(mut a, mut w, .Pick { ix: 1 })
     same(a.s.talks[0].own.value, " too broad ")
     heard(mut a, mut w, .Reply)

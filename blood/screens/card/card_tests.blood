@@ -253,7 +253,9 @@ test "words that couldn't be saved stay, and go out again" {
     r.title(.Return)
     assert r.outs() == "title=Share a trip!"
     assert r.went(.Refused(data.Refused { why: "The disk is full." }))
-    assert r.outs() == "say Not saved: The disk is full." && r.says().contains("Share a trip!")
+    // They are in AppKit's box, which was told so.
+    assert r.a.s.outs.any({ o => o is .Box { slot: 22, order: .Edit { parts, .. } } && parts.len() == 1 && parts[0].text == "Share a trip!" })
+    assert r.outs() == "say Not saved: The disk is full." && r.a.s.title.text == "Share a trip!" && r.a.s.new_title() == .Some("Share a trip!")
     r.press("Try Again")
     assert r.outs() == "title=Share a trip!" && !r.says().contains("The disk is full")
     // Also those of a card that was left before the answer came.
