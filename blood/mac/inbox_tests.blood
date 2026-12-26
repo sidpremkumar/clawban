@@ -30,7 +30,11 @@ fn Rig.asks_secret(mut r: Rig) {
     r.brings(.Card(row.id), .Card(data.CardPage { card, requests: [data.Request { id: "k", kind: .Secret, text: "The key?" }], row }))
 }
 fn Rig.hears(mut r: Rig, move what: screens.inbox.In) { r.hear(.Inbox { what: move what }) }
-fn Rig.tab(mut r: Rig, tab: screens.captain.Tab) { r.hear(.Panel { what: .Tab { tab, focus: .None } }) }
+/// The minion's chat has the cards beside it here, so that nothing of the inbox is on show.
+fn Rig.tab(mut r: Rig, tab: screens.captain.Tab) {
+    if tab is .Minion { r.a.window.panel.show_place(.Cards) }
+    r.hear(.Panel { what: .Tab { tab, focus: .None } })
+}
 fn Rig.fills(mut r: Rig, key: str, ask: str, text: str) {
     r.hears(.Form { key: key.clone(), ask: ask.clone(), what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: text.clone() } } } })
 }
@@ -41,7 +45,7 @@ fn Rig.knows(r: Rig, secret: str) -> bool {
     r.says(secret) || r.a.work().chats.contains(secret) || r.a.work().inbox.contains(secret) || r.a.window.inbox.screen.sent.written().contains(secret) || std.json.encode(r.a.window.left).contains(secret)
 }
 
-test "the inbox shows in its tab, and as the tray between the captain's chat and its box, but over no other chat" {
+test "the inbox shows in the board's place, and as the tray between the captain's chat and its box, but over no other chat" {
     let r = crewed_inbox()
     let room = r.a.window.panel.room_id()
     let spot: fn(Rig, ui.Id) -> ui.Rect = { r, at => hands.rect(r.w, at) }
@@ -128,19 +132,20 @@ test "a secret half typed in the inbox is gone when the window closes or the eng
     }
 }
 
-/// What ends a secret in the inbox's tab or in the tray over the captain's chat: the user goes on in another item's form, or this one is
-/// out of sight. `Chat` has the tray folded in.
-@derive(Copy, Eq) priv enum Hides { Nothing, Item, Page, Chat, OtherTab, Fold, Agent, Panel, Board, Bridge, Settled, Window, Engine }
+/// What ends a secret in the inbox or in the tray over the captain's chat: the user goes on in another item's form, or this one is
+/// out of sight.
+@derive(Copy, Eq) priv enum Hides { Nothing, Item, Page, OtherTab, Fold, Agent, Panel, Cards, Canvases, Board, Bridge, Settled, Window, Engine }
 priv fn Rig.hides(mut r: Rig, how: Hides) needs { std.test.Asserts } {
     match how {
         .Nothing => r.hear(.Front { is: false })
         .Item => r.fills(item_key("ib-1"), "ib-1", "Teal")
         .Page => r.hears(.Page { pick: kit.Pick { ix: 1, focus: .None } })
-        .Chat => r.tab(.Chat)
         .OtherTab => r.tab(.Minion)
         .Fold => r.press("Inbox: 1 agent waiting")
         .Agent => { r.a.window.panel.left.agent_card = .Some(number(9)); r.hear(.Front { is: true }) }
         .Panel => r.hear(.Captain)
+        .Cards => r.press("Back to the board")
+        .Canvases => r.press("Canvases, ")
         .Board => r.hear(.Side { what: .Go(.Board(number(2))) })
         .Bridge => r.hear(.Side { what: .Go(.Bridge) })
         .Settled => { let p = board_page(1, true); p.cards = []; r.brings(.Board(number(1)), .Board(p)) }
@@ -149,8 +154,8 @@ priv fn Rig.hides(mut r: Rig, how: Hides) needs { std.test.Asserts } {
     }
 }
 
-test "a secret half typed in the inbox is gone with its form, whatever takes that away, in the tab and in the tray" {
-    for (in_tray, ways) in [(false, [Hides.Nothing, .Item, .Page, .Chat, .OtherTab, .Panel, .Board, .Bridge, .Settled, .Window, .Engine]), (true, [.Nothing, .Item, .Fold, .OtherTab, .Agent, .Panel, .Board, .Bridge, .Settled, .Window, .Engine])] {
+test "a secret half typed in the inbox is gone with its form, whatever takes that away, in the board's place and in the tray" {
+    for (in_tray, ways) in [(false, [Hides.Nothing, .Item, .Page, .OtherTab, .Cards, .Canvases, .Board, .Bridge, .Settled, .Window, .Engine]), (true, [.Nothing, .Item, .Fold, .OtherTab, .Agent, .Panel, .Board, .Bridge, .Settled, .Window, .Engine])] {
         for how in ways {
             let r = crewed_inbox()
             r.asks_secret()
@@ -162,7 +167,8 @@ test "a secret half typed in the inbox is gone with its form, whatever takes tha
             if how is .Window { r.hear(.Reopened) }
             if how is .Engine { r.came(.Joined) }
             if how is .Agent { r.a.window.panel.left.agent_card = .None }
-            r.hear(.Side { what: .Go(.Board(number(1))) })
+            // On the board itself that leads to its cards.
+            if !(how is .Nothing) { r.hear(.Side { what: .Go(.Board(number(1))) }) }
             r.has_cards(1)
             if !r.a.window.panel.left.open { r.hear(.Captain) }
             r.tab(.Inbox)

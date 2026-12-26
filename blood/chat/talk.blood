@@ -365,10 +365,20 @@ fn Talk.lay_near(mut c: Talk, room: Room, t: kit.Theme, index: kit.text.LinkInde
         c.near.clear()
     }
     c.scroll.kept = if c.sel.grip is .Some((seq, part, _)) { .Some(c.row_of(seq, part)) } else { .None }
-    let shown = c.scroll.shown()
+    // Rows that are higher or less high than they were bring others near the view, but not for long.
+    for _ in 0..3 {
+        let shown = c.scroll.shown()
+        c.lay_rows(shown.first, shown.end, room, t, index, mut sizes, measure)
+        let is_other = false
+        for i in shown.first..shown.end { if c.near_of(c.rows[i]) is .Some(at) && c.scroll.knows(i, c.near[at].h + c.under(i)) { is_other = true } }
+        if !is_other { return }
+    }
+}
+
+priv fn Talk.lay_rows(mut c: Talk, first: u64, end: u64, room: Room, t: kit.Theme, index: kit.text.LinkIndex, mut sizes: kit.text.Sizes, measure: |str, ui.Font| -> f32) {
     let had = std.mem.replace(mut c.near, [])
     let now: Vec<Near> = []
-    for i in shown.first..shown.end {
+    for i in first..end {
         let row = c.rows[i]
         match had.view_of().find_index({ n => n.row.seq == row.seq && n.row.part == row.part }) {
             .Some(at) => {

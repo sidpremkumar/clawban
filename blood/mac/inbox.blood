@@ -1,4 +1,4 @@
-/// A board's inbox in the window: a tab of the captain's panel, and the tray between the captain's chat and its box. Both are one
+/// A board's inbox in the window: in the board's place, and the tray between the captain's chat and its box. Both are one
 /// `screens.inbox.Inbox`, and what the user does there goes to the engine once.
 namespace mac
 
@@ -13,7 +13,7 @@ pub struct InboxHere {
     screen: screens.inbox.Inbox
 }
 
-/// `room` is what the panel has its tab and its chat in.
+/// `room` is what the panel has its chat in, and the message board while the yard shows that.
 fn InboxHere.new(room: ui.Id) -> InboxHere { InboxHere { screen: screens.inbox.Inbox.new(room.child("inbox").child("all"), room.child("tray").child("all"), SLOT, INBOX_PAGES) } }
 
 /// Whose chat the tray stands in: the captain's, and nobody else's.
@@ -22,11 +22,21 @@ fn Window.is_with_captain(w: Window) -> bool {
     w.panel.tab() is .Chat && page.board.captain is .Some(it) && w.panel.talk() == .Some(it.value.thread_id.clone())
 }
 
+fn Window.has_inbox_place(w: Window) -> bool { w.page.is_some() && w.beside() == .Some(.Inbox) }
 /// The message board alone, as the yard has it, counts too.
-fn Window.has_inbox_tab(w: Window) -> bool { w.page.is_some() && w.panel.is_on() && w.panel.inside() is .Inbox | .Crew }
+fn Window.has_inbox_tab(w: Window) -> bool { w.has_inbox_place() || w.page.is_some() && w.panel.is_on() && w.panel.inside() is .Crew }
+
+/// How wide it gets in the board's place, so that it stays good to read.
+priv const READABLE: f32 = 860.0
+fn Window.inbox_wide(w: Window) -> f32 { if w.has_inbox_place() { std.num.clamp(w.panel.room - w.beside_wide(), 0.0, READABLE) } else { w.panel.room_width() } }
+/// With all of it on show, the tray would say the same again.
+fn Window.has_tray(w: Window) -> bool { w.is_with_captain() && !w.has_inbox_tab() }
 
 /// After each message. Once neither is on show, what was typed for a secret is gone.
-fn Window.show_inbox(mut w: Window) { if !w.has_inbox_tab() && !w.is_with_captain() { w.inbox.screen.show(.None) } else { w.inbox.screen.show(w.on) } }
+fn Window.show_inbox(mut w: Window) {
+    w.inbox.screen.at = (if w.has_inbox_place() { place_id().child("with-bar").child("room") } else { w.panel.room_id() }).child("inbox").child("all")
+    if !w.has_inbox_tab() && !w.is_with_captain() { w.inbox.screen.show(.None) } else { w.inbox.screen.show(w.on) }
+}
 
 /// The pages it needs beside those of the board.
 fn Window.inbox_reads(w: Window) -> Vec<data.Read> { if w.has_inbox_tab() || w.is_with_captain() { w.inbox.screen.reads() } else { [] } }
@@ -38,8 +48,7 @@ fn Window.inbox_takes(mut w: Window, it: data.Held) {
 
 /// Before the window is drawn: whichever is on show gets the width that it has.
 fn Window.lay_inbox(mut w: Window, t: kit.Theme, measure: |str, ui.Font| -> f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {
-    let wide = w.panel.room_width()
-    w.inbox.screen.prepare(if w.has_inbox_tab() { wide } else { 0.0 }, if w.is_with_captain() { wide } else { 0.0 }, t, measure, stops)
+    w.inbox.screen.prepare(if w.has_inbox_tab() { w.inbox_wide() } else { 0.0 }, if w.has_tray() { w.panel.room_width() } else { 0.0 }, t, measure, stops)
 }
 
 /// Lets the inbox do something, and passes on what it wants of the keyboard and the clock.
@@ -78,13 +87,13 @@ fn draw_inbox_tab(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
 
 /// It takes no more of the window than leaves room for the chat, and for a question in it.
 fn draw_inbox_tray(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
-    if !w.is_with_captain() || !w.inbox.screen.has_tray() { return }
+    if !w.has_tray() || !w.inbox.screen.has_tray() { return }
     let tall = w.missions.screen.room
     let most = if w.chats.screen.has_box() { tall * 0.45 } else { (tall - CHROME) * 0.3 }
     v.scope("tray", { move what: screens.inbox.In => Msg.Inbox { what: move what } }) { mut v => screens.inbox.draw_tray(mut v, "all", w.inbox.screen, most, t) }
 }
 
-/// What lies over the window for the tab.
+/// What lies over the window for the inbox.
 fn draw_inbox_over(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     if !w.has_inbox_tab() { return }
     v.scope("inbox-over", { move what: screens.inbox.In => Msg.Inbox { what: move what } }) { mut v => screens.inbox.draw_over(mut v, "over", w.inbox.screen, t) }

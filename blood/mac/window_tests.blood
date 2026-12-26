@@ -226,7 +226,7 @@ test "each engine hears what the user looks at, and that it is nothing once the 
     let _ = r.commands()
     let want: Vec<(Option<data.Place>, Option<base.TextId<base.of.Thread>>)> = [
         (.Some(.Board(number(1))), .None), (.Some(.Board(number(2))), .None), (.None, .None), (.None, .None)
-        (.Some(.Board(number(2))), .None), (.Some(.Board(number(2))), .Some(chat_of("captain-2"))), (.Some(.Inbox(number(2))), .None), (.Some(.Board(number(1))), .None)
+        (.Some(.Board(number(2))), .None), (.Some(.Board(number(2))), .Some(chat_of("captain-2"))), (.Some(.Inbox(number(2))), .Some(chat_of("captain-2"))), (.Some(.Board(number(1))), .None)
     ]
     assert r.looks == [data.Command.App(.Look { at: w.0.clone(), chat: w.1.clone() }) for w in want]
 }
@@ -287,9 +287,9 @@ test "a click on a notification opens the window at its board, also before the f
     // The part that a link before it waits to open stays closed, and one about the inbox opens that.
     r.hear(.Link { url: "clawban://card/${number<base.of.Card>(31).text()}/chat" })
     r.hear(.Clicked { at: Opens { at: .Some(.Board(number(3))) } })
-    assert r.a.window.side.on == .Board(number(3)) && !r.a.window.panel.left.open
+    assert r.a.window.side.on == .Board(number(3)) && r.a.window.panel.left.agent_card.is_none()
     r.hear(.Clicked { at: Opens { at: .Some(.Inbox(number(2))) } })
-    assert r.a.window.side.on == .Board(number(2)) && r.a.window.panel.left.open && r.a.window.panel.left.tab == .Inbox
+    assert r.a.window.side.on == .Board(number(2)) && r.a.window.panel.place == .Inbox
     r.hear(.Clicked { at: Opens { at: .Some(.Inbox(number(4))) } })
     assert r.a.window.side.on == .Board(number(2)) && r.says("That is gone.")
 }

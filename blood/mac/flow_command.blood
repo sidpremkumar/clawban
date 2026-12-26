@@ -239,7 +239,7 @@ fn Window.rests(w: Window) -> screens.command.Rests {
     let writes = match w.side.on {
         .Work => w.work.screen.open.is_some()
         .Pulls => !w.pulls.page.is_empty()
-        .Board(_) => w.page.is_some() && (w.panel.is_on() || w.card.on.is_some() || w.on_queue() && !w.pulls.page.is_empty())
+        .Board(_) => w.page.is_some() && (w.panel.is_on() || w.beside() == .Some(.Inbox) || w.card.on.is_some() || w.on_queue() && !w.pulls.page.is_empty())
         _ => false
     }
     if writes { .Pill } else { .Bar }
@@ -250,7 +250,7 @@ fn Window.places_pill(mut w: Window, scene: ui.Scene<Msg>) -> bool {
     if w.rests() != .Pill { return false }
     let (is_at, size) = ((PILL_AWAY, PILL_AWAY), w.command.size)
     if scene.rect_of(ui.key("mac").child("command_pill").child("place").child("all")) is .Some(pill) {
-        for id in [w.work.screen.composer_id(), w.chat_room().child("foot"), w.chat_room().child("inbox").child("all").child("foot")] {
+        for id in [w.work.screen.composer_id(), w.chat_room().child("foot"), w.inbox.screen.at.child("foot")] {
             let .Some(box) = scene.rect_of(id) else { continue }
             let x = size.w - is_at.0 - pill.w
             let y = size.h - is_at.1 - pill.h
