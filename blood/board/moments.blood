@@ -16,7 +16,7 @@ const MOMENT_NS: u64 = 1_400_000_000
 priv fn Card.merged(c: Card, p: Pull) -> bool { c.pulls.any({ one => one.url == p.url && one.number == p.number && one.state is .Merged }) }
 
 /// What became of a card, if that is worth a moment. A card the board didn't have before is only new.
-fn moment_of(old: Card, was_done: bool, new: Card, is_done: bool) -> Option<Moment> {
+priv fn moment_of(old: Card, was_done: bool, new: Card, is_done: bool) -> Option<Moment> {
     if is_done && !was_done { return .Some(.Done) }
     let merged = old.pulls.any({ p => !(p.state is .Merged) && new.merged(p) })
     if merged || (old.agent.works() && !new.agent.works() && new.finished) { .Some(.Swept) } else { .None }
@@ -54,7 +54,10 @@ fn Board.with_parting(b: Board, move cols: Vec<Column>) -> Vec<Column> {
     for id in b.parting {
         let .Some(at) = find_card(b.cols, id) else { continue }
         if find_card(cols, id) is .Some(_) { continue }
-        if column_at(cols, b.cols[at.col].id) is .Some(col) { let _ = try cols[col].cards.insert(std.num.min(at.ix, cols[col].cards.len()), b.cols[at.col].cards[at.ix].clone()) }
+        if column_at(cols, b.cols[at.col].id) is .Some(col) {
+            // The place is never past the end.
+            cols[col].cards.insert(std.num.min(at.ix, cols[col].cards.len()), b.cols[at.col].cards[at.ix].clone()) catch { std.NotFound { .. } => continue }
+        }
     }
     cols
 }

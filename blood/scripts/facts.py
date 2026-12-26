@@ -55,6 +55,7 @@ ENGINE = ("engine.rounds:engine-rounds", "engine.trial:engine-trial")
 PROGRAMS = {"build": ("mac:mac",), "engine": ENGINE, "mcp": (*ENGINE, "mcp.server:clawban-mcp-server", "mcp.bridge:clawban-mcp"), "recover": ("recover.trial:recover-trial",)}
 # What `blood lint` finds in ours and stays as it is: the full name and the rule, and why. An entry that fits no finding is an error.
 ACCEPTED = {
+    ("kit.Theme.of", "bool_param_flag"): "the app has one call, with named values, and both bools may be left out",
     ("screens.sent.Sent.fails", "swappable_str_params"): "a key, a reason and two more that most calls leave out: a struct for them would only add lines",
     ("screens.theme.chosen", "bool_param_flag"): "the app has one call, with named values, and the second bool may be left out",
     ("screens.tour.facts", "bool_param_flag"): "the app has one call, with named values",
