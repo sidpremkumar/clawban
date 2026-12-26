@@ -288,7 +288,7 @@ answer is exit 0, or exit 1 with the reason:
   busy stands behind `facts.py beside`, and the second run behind `facts.py quiet`. Only `check.sh` does that: the builds of a release and of the iPhone app stay out
   of it, as a release must not wait on a check. In the step `test` that goes for each test that Blood ended for its time too, at most ten, with its usual limit. In `asan` and `ubsan` it goes
   for whatever failed, at most ten too, but never when the sanitizer found something or a program crashed. `usage_tests.sh`, `gate_tests.sh` and `box_tests.sh` end with 75 when only a time limit was missed, and `hands`
-  and `box` get the same.
+  and `box` get the same. So does `guard`, when `facts_tests.py` had nothing wrong but programs that took longer than their time limit.
 
 ## Limits of Blood 0.0.19 that cost the trials time
 

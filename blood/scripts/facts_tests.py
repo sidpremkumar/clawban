@@ -401,6 +401,14 @@ class Shows(unittest.TestCase):
                 self.assertEqual(said.splitlines(), ["        " + line for line in [*first, "FAIL  at the end", *end]])
 
 
+def code(result):
+    """What these tests end with: 75 when nothing was wrong but that programs took longer than their time limit, maybe as the Mac is busy."""
+    late = lambda told: told.count("Traceback (most recent call last)") == 1 and re.match(r"subprocess\.TimeoutExpired: .* timed out after ", told.rstrip().splitlines()[-1])
+    if result.wasSuccessful():
+        return 0
+    return 75 if result.errors and not result.failures and not result.unexpectedSuccesses and all(late(told) for _, told in result.errors) else 1
+
+
 class Again(unittest.TestCase):
     """The part of check.sh that reads the results, with made-up steps and a Mac that is free after a moment."""
     TIMED = "  rerun: blood test 'a.b (timed)'"
@@ -421,7 +429,7 @@ class Again(unittest.TestCase):
             again.write_text(f'#!/bin/bash\necho "$*, after $(cat turns) looks"; exit {alone}\n')
             for one in stub, box, again:
                 one.chmod(0o755)
-            begins = f"logs=. names=() pids=()\nshows() {{ cat \"$1\"; }}\nsleep() {{ :; }}\nown() {{ (\"$@\"); }}\nhands() {{ echo hands, after $(cat turns) looks; return {alone}; }}\ntests() {{ echo tests $1, after $(cat turns) looks; return {alone}; }}\n"
+            begins = f"logs=. names=() pids=()\nshows() {{ cat \"$1\"; }}\nsleep() {{ :; }}\nown() {{ (\"$@\"); }}\nhands() {{ echo hands, after $(cat turns) looks; return {alone}; }}\nguard() {{ echo guard, after $(cat turns) looks; return {alone}; }}\ntests() {{ echo tests $1, after $(cat turns) looks; return {alone}; }}\n"
             for name, code, lines in steps:
                 (at / f"{name}.log").write_text("\n".join(lines) + "\n")
                 begins += f"(exit {code}) & names+=({name}) pids+=($!)\n"
@@ -433,6 +441,7 @@ class Again(unittest.TestCase):
         late = ("asan", 1, [self.ANOTHER, "listed=0 failed=10 skipped=0 refused=0"])
         for step, says in ((late, "ok    asan, alone: --again ./asan.log asan, after 3 looks"), (("test", 75, ["late  a.b"]), "ok    test, alone: --again ./test.log test, after 3 looks"),
                            (("hands", 75, ["FAIL  that took longer than 5 s"]), "ok    hands, alone: hands, after 3 looks"),
+                           (("guard", 75, ["subprocess.TimeoutExpired: that timed out after 10 seconds"]), "ok    guard, alone: guard, after 3 looks"),
                            (("box", 75, ["FAIL a picture took longer than 2 s"]), "ok    box, alone: box, after 3 looks")):
             with self.subTest(step=step[0]):
                 self.assertEqual(self.results(step), (0, [says]))
@@ -441,7 +450,7 @@ class Again(unittest.TestCase):
 
     def test_what_failed_in_another_way_too_is_red_at_once(self):
         for step in (("asan", 1, [self.TIMED, "listed=0 failed=11 skipped=0 refused=0"]), ("ubsan", 1, ["  crash cases=1: signal 11: ", self.TIMED, "listed=0 failed=1 skipped=0 refused=0"]), ("asan", 1, [self.TIMED, "listed=0 failed=1 skipped=0 refused=1"]), ("test", 1, [self.TIMED]),
-                     ("hands", 1, ["FAIL  that took longer than 5 s", "FAIL  the box"]), ("box", 1, ["FAIL a picture took longer than 2 s", "FAIL a letter"]), ("map", 75, [])):
+                     ("hands", 1, ["FAIL  that took longer than 5 s", "FAIL  the box"]), ("box", 1, ["FAIL a picture took longer than 2 s", "FAIL a letter"]), ("guard", 1, ["subprocess.TimeoutExpired: that timed out after 10 seconds", "AssertionError: 1 != 2"]), ("map", 75, [])):
             with self.subTest(step=step):
                 self.assertEqual(self.results(step), (1, []))
         # What a sanitizer finds says nothing about how busy the Mac is.
@@ -450,6 +459,17 @@ class Again(unittest.TestCase):
         # Beside one that was only late, too: that one still gets its run.
         code, said = self.results(("map", 1, []), ("hands", 75, []))
         self.assertEqual((code, len(said)), (1, 1))
+
+    def test_these_tests_end_with_75_only_when_nothing_was_wrong_but_a_time_limit(self):
+        late, wrong, broken = "subprocess.run(['sleep', '9'], timeout=0.01)", "self.fail('no')", "{}['no']"
+        both = f"\n   try: {wrong}\n   finally: {late}"
+        for tests, wants in ([], 0), (["pass"], 0), ([late], 75), ([late, "pass", late], 75), ([f"\n   with self.subTest(): {late}"], 75), ([wrong], 1), ([broken], 1), ([late, wrong], 1), ([late, broken], 1), ([both], 1):
+            with self.subTest(tests=tests):
+                here = {"subprocess": subprocess}
+                exec("\n".join(["import unittest", "class Made(unittest.TestCase):", "  def test_nothing(self): pass", *(f"  def test_{n}(self): {does}" for n, does in enumerate(tests))]), here)
+                result = unittest.TestResult()
+                unittest.defaultTestLoader.loadTestsFromTestCase(here["Made"]).run(result)
+                self.assertEqual(code(result), wants)
 
     def test_the_settings_that_the_box_keeps_are_this_runs_own(self):
         script = (facts.ROOT / "scripts/drive/box_tests.sh").read_text()
@@ -463,19 +483,18 @@ class Again(unittest.TestCase):
         steps = f"""for one in "trap '' TERM INT; {long}; :" "({long}; :) | cat" "set -m; {long} & wait"; do /bin/bash -c "$one" & done\n"""
         part = script[script.index("# Told to stop"):script.index("if ! why=")] + steps
         beside = subprocess.Popen(long.split())
+        self.addCleanup(beside.wait)
+        self.addCleanup(subprocess.run, ["pkill", "-9", "-f", long])
+        # Not in a `subTest`: what one that came late leaves behind would be a wrong answer in the next.
         for what, told, code, wants in ("wait", signal.SIGINT, 130, 1), ("wait", signal.SIGTERM, 143, 1), ("exit 3", None, 3, 4):
-            with self.subTest(what=what, told=told):
-                # In the background, where the tests run, INT isn't heard by itself.
-                check = subprocess.Popen(["/bin/bash", "-c", part + what], stderr=subprocess.DEVNULL, preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
-                time.sleep(1)
-                if told:
-                    check.send_signal(told)
-                self.assertIn(check.wait(10), (code, 128 - code))
-                left = subprocess.run(["pgrep", "-f", f"^{long}$"], capture_output=True, text=True).stdout.split()
-                self.assertEqual(len(left), wants)
-        for one in left:
-            os.kill(int(one), signal.SIGKILL)
-        beside.wait()
+            # In the background, where the tests run, INT isn't heard by itself.
+            check = subprocess.Popen(["/bin/bash", "-c", part + what], stderr=subprocess.DEVNULL, preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+            time.sleep(1)
+            if told:
+                check.send_signal(told)
+            self.assertIn(check.wait(10), (code, 128 - code), what)
+            left = subprocess.run(["pgrep", "-f", f"^{long}$"], capture_output=True, text=True).stdout.split()
+            self.assertEqual(len(left), wants, (what, told))
 
     def test_the_check_says_how_busy_the_mac_is_when_it_begins_and_ends(self):
         script = (facts.ROOT / "scripts/check.sh").read_text().splitlines()
@@ -847,4 +866,4 @@ class Lint(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    sys.exit(code(unittest.main(exit=False).result))

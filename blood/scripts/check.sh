@@ -61,10 +61,10 @@ step() { local name="$1"; shift; own "$@" >"$logs/$name.log" 2>&1 & names+=("$na
 some() { ! runs "$1" || step "$@"; }
 # `facts.py beside` stands before every step that keeps the Mac busy: it lets another check's second run go first. This is for a step that is a function here.
 beside() { export logs; export -f shows "$1"; scripts/facts.py beside bash -c "$1"; }
-# Whether a busy Mac may be why NAME failed: `test`, `box` and the hands' scripts end with 75 then. In a sanitizer's step it may be when no more than 10
+# Whether a busy Mac may be why NAME failed: `test`, `box`, `guard` and the hands' scripts end with 75 then. In a sanitizer's step it may be when no more than 10
 # tests gave a wrong answer or came too late. What the sanitizer itself found, or a program that crashed, is red at once. LOG NAME CODE
 only_late() {
-    if [[ "$2" =~ ^(hands|box|test)$ ]]; then [ "$3" = 75 ]; return; fi
+    if [[ "$2" =~ ^(guard|hands|box|test)$ ]]; then [ "$3" = 75 ]; return; fi
     [[ "$2" = *san ]] && ! grep -qE "Sanitizer: |^ *crash cases=" "$1" && grep -qE " failed=([1-9]|10) .*refused=0" "$1"
 }
 step deps scripts/facts.py deps
@@ -108,9 +108,9 @@ built=()
 for name in engine mcp workshop recover build; do if runs $name; then built+=($name); fi; done
 [ ${#built[@]} = 0 ] || step build scripts/facts.py beside scripts/facts.py build "${built[@]}"
 
-# What gets another run. The hands' scripts all do, as those after the late one didn't run.
+# What gets another run. The hands' and the guard's scripts all do, as those after the late one didn't run.
 quiet() { own scripts/facts.py quiet $((end - SECONDS)) "$@"; }
-alone() { case "$1" in hands) export -f hands; quiet bash -c hands ;; box) quiet scripts/drive/box_tests.sh ;; *) quiet scripts/grouped.py --again "$logs/$1.log" "$1" ;; esac; }
+alone() { case "$1" in guard|hands) export -f "$1"; quiet bash -c "$1" ;; box) quiet scripts/drive/box_tests.sh ;; *) quiet scripts/grouped.py --again "$logs/$1.log" "$1" ;; esac; }
 failed=0 again=()
 for i in "${!names[@]}"; do
     name="${names[$i]}"
