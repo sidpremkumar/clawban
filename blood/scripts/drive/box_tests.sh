@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds and runs box_tests.m, opening_tests.m, picture_tests.m, secret_tests.m, slot_tests.m and wave_tests.m. They open no window and take no focus.
+# Builds and runs box_tests.m, lift_tests.m, opening_tests.m, picture_tests.m, secret_tests.m, slot_tests.m and wave_tests.m. They open no window and take no focus.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 mkdir -p build/drive
@@ -9,6 +9,7 @@ build() { clang -std=c23 -fobjc-arc -Wall -Wextra -Werror $frameworks "$@"; }
 build -lz -Dgetmntinfo_r_np=disks -Dfstatfs=looked scripts/drive/picture_tests.m $native/picture.m -o build/drive/picture_tests & pictures=$!
 build scripts/drive/slot_tests.m $native/{app,composer,menu,moving,slots,tray,voice,voice_wave}.m -o build/drive/slot_tests & slots=$!
 build -DEnableSecureEventInput=keys_kept -DDisableSecureEventInput=keys_let_go scripts/drive/secret_tests.m $native/{app,composer,menu,moving,slots,tray,voice,voice_wave}.m -o build/drive/secret_tests & secret=$!
+build -framework WebKit scripts/drive/lift_tests.m $native/{app,composer,menu,moving,slots,tray,voice,voice_wave}.m -o build/drive/lift_tests & lift=$!
 build scripts/drive/wave_tests.m $native/{app,composer,menu,moving,slots,tray,voice_wave}.m -o build/drive/wave_tests & wave=$!
 build -DNSBeep=beeped scripts/drive/opening_tests.m $native/opening.m $native/web.m -o build/drive/opening_tests & opening=$!
 build scripts/drive/box_tests.m $native/app.m $native/composer.m $native/menu.m $native/tray.m $native/voice.m -o build/drive/box_tests
@@ -17,8 +18,10 @@ wait $slots
 wait $opening
 wait $secret
 wait $wave
+wait $lift
 build/drive/picture_tests
 build/drive/slot_tests
+build/drive/lift_tests
 build/drive/opening_tests
 build/drive/secret_tests
 build/drive/box_tests
