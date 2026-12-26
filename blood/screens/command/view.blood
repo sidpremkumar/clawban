@@ -174,7 +174,7 @@ pub fn draw_voice(mut v: ui.View<In>, key: str, s: Bar, t: kit.Theme, is_small: 
 
 /// Along the bottom of a screen. It takes a strip of its own, so it never lies over the last line of a list.
 pub fn draw_rest(mut v: ui.View<In>, key: str, s: Bar, t: kit.Theme) {
-    v.row(key, ui.Box { justify: .Center, pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_SM) }) { mut v =>
+    v.row(key, ui.Box { justify: .Center, align: .Center, gap: kit.SPACE_MD, pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_SM) }) { mut v =>
         let look = ui.Style { bg: .Some(t.color(.Card)), border_w: 1.0, border: .Some(t.color(.HairlineStrong)), radius: kit.RADIUS_LG }
         let heard = s.voice.live()
         let tone: kit.Tone = if heard == "" { .TextDim } else { .Text }
@@ -188,13 +188,24 @@ pub fn draw_rest(mut v: ui.View<In>, key: str, s: Bar, t: kit.Theme) {
                 v.text("keys", "⌘K", t.words(mut v, .Micro, .TextFaint))
             }
         }
+        draw_low(mut v, s, t)
+    }
+}
+/// A quota that is low, beside the resting bar. A press leads to all of them.
+priv fn draw_low(mut v: ui.View<In>, s: Bar, t: kit.Theme) {
+    if s.low == "" { return }
+    v.stack("low", ui.Box.hug()) { mut v =>
+        kit.badge(mut v, "badge", s.low, kit.BadgeLook { tint: .Some(t.shade(.Amber)), icon: "exclamationmark.triangle" }, t)
+        v.decorative()
+        kit.pressable(mut v, "Provider quota: ${s.low}", kit.RowLook {}, t, .Quota)
     }
 }
 
 /// Beside a box to write in: small, so that nobody takes it for a second one.
 pub fn draw_pill(mut v: ui.View<In>, key: str, s: Bar, t: kit.Theme) {
     let look = ui.Style { bg: .Some(t.color(.Card)), radius: kit.RADIUS_MD }
-    v.row(key, ui.Box { w: .Hug, style: v.style(look) }) { mut v =>
+    v.row(key, ui.Box { w: .Hug, align: .Center, gap: kit.SPACE_SM, style: v.style(look) }) { mut v =>
+        draw_low(mut v, s, t)
         let heard = s.voice.live()
         kit.button(mut v, "open", if heard == "" { "Clawban" } else { base.cut(heard, 40) }, kit.ButtonLook { icon: if heard == "" { "command" } else { "mic" }, shortcut: "⌘K", tip: HINT }, t, .Open {})
     }

@@ -1,0 +1,110 @@
+namespace data
+
+priv const NOW: base.Moment = base.Moment { ms: 1_800_000_000_000 }
+/// For a reading that gave nothing, which no test wants here.
+priv const NONE: ProviderQuota = ProviderQuota { provider: "nothing", source: .ExternalCli, fetched_at: NOW }
+priv fn reading(provider: str, used: f64) -> UsageReading {
+    UsageReading { provider: provider.clone(), used: .Some(used), minutes: .Some(300), resets_at: .Some(NOW.plus(base.Span.minutes(134))), observed_at: .Some(NOW) }
+}
+priv fn quota(provider: str, used: f64) -> ProviderQuota { reading(provider, used).quota(.T3Code, NOW, { t => t.clone() }) ?? NONE }
+/// What a secret of each kind looks like. None is written out here, and none was ever one.
+priv fn made_up(starts: str) -> str { "$starts${"Ab1".repeat(14)}" }
+
+test "a reading becomes whole percents, a window's name and a provider's own name" {
+    for (used, left) in [(0.0f64, 100u64), (41.2, 59), (84.9, 15), (85.1, 15), (85.6, 14), (100.0, 0), (180.0, 0), (-4.0, 100)] {
+        let q = quota("claudeAgent", used)
+        std.test.assert_eq("$used", q.remaining_pct, .Some(left))
+        assert q.used_pct == .Some(100 - left) && q.provider == "Claude" && q.window_label == "5-hour" && q.error.is_none()
+    }
+    assert reading("codex", 0.0 / 0.0).quota(.T3Code, NOW, { t => t.clone() }).is_none()
+    for (said, name) in [("Anthropic", "Claude"), ("claude", "Claude"), ("codex", "Codex"), ("openai", "Codex"), ("gemini-cli", "Gemini"), ("cursor", "Cursor")] {
+        std.test.assert_eq(said, quota(said, 1.0).provider, name.clone())
+    }
+    for other in ["", "opencode", made_up("sk-ant-")] { assert reading(other, 1.0).quota(.T3Code, NOW, { t => t.clone() }).is_none() }
+    for (minutes, label, want) in [(10_080u64, "Weekly limit", "Weekly"), (43_200, "", "Monthly"), (0, "Opus weekly", "Opus weekly"), (0, "", "Limit"), (120, "", "2-hour")] {
+        let it = UsageReading { minutes: if minutes == 0 { .None } else { .Some(minutes) }, label: label.clone(), ..reading("codex", 5.0) }
+        std.test.assert_eq(want, (it.quota(.ExternalCli, NOW, { t => t.clone() }) ?? NONE).window_label, want.clone())
+    }
+}
+
+test "a model's own window keeps its name beside the whole week" {
+    let it = UsageReading { minutes: .Some(10_080), label: "Opus", is_part: true, ..reading("claude", 5.0) }
+    assert (it.quota(.T3Code, NOW, { t => t.clone() }) ?? NONE).window_label == "Weekly (Opus)"
+}
+
+test "nothing secret gets into a snapshot, its JSON or its words" {
+    let key = "made-up-key-in-use"
+    let secrets: Vec<str> = [made_up("sk-ant-"), made_up("sk-proj-"), made_up("ghp_"), made_up("Bearer "), "${made_up("eyJ")}.${made_up("eyJ")}.${made_up("")}", made_up("Cookie: sessionKey="), made_up("ya29."), key.clone()]
+    for secret in secrets {
+        let it = UsageReading { account: "Work $secret", label: "Limit $secret", minutes: .None, ..reading("claude", 90.0) }
+        let q = it.quota(.ExternalCli, NOW, { t => base.without_secrets(t, [key.clone()]) }) ?? NONE
+        let shot = UsageSnapshot { quotas: [q], looked_at: .Some(NOW) }
+        for said in [std.json.encode<UsageSnapshot>(shot), std.text.join(shot.lines(NOW), "\n"), shot.warning(NOW) ?? ""] {
+            std.test.assert_eq("${secret[..8]} in $said", said.contains(secret) || said.contains("Ab1Ab1") || said.contains("key-in-use"), false)
+        }
+    }
+}
+
+test "an account's address is only hinted at, and names stay short" {
+    for (said, want) in [("mara@example.com", "m…@example.com"), ("Team mara.long@example.com", "Team m…@example.com"), ("Work", "Work"), ("", ""), ("a\nb\t c", "a b c")] {
+        let q = UsageReading { account: said.clone(), ..reading("codex", 1.0) }.quota(.ExternalCli, NOW, { t => t.clone() }) ?? NONE
+        std.test.assert_eq(said, q.account_label, want.clone())
+    }
+    let long = UsageReading { account: "é ".repeat(500), label: "é ".repeat(500), minutes: .None, ..reading("codex", 1.0) }.quota(.ExternalCli, NOW, { t => t.clone() }) ?? NONE
+    assert long.account_label.len() <= 100 && long.window_label.len() <= 100
+}
+
+test "an account whose limits a source couldn't read says so, in Clawban's words" {
+    let q = UsageReading { provider: "codex", account: "codex", failed: true }.quota(.T3Code, NOW, { t => t.clone() }) ?? NONE
+    std.test.assert_eq("failed", q.line(NOW), "Codex: T3 Code couldn't read its limits.")
+    assert !q.is_low(NOW)
+}
+
+test "low is below fifteen percent, until the window starts again" {
+    assert !quota("codex", 85.0).is_low(NOW) && quota("codex", 86.0).is_low(NOW)
+    let q = quota("codex", 99.0)
+    assert !q.is_low(NOW.plus(base.Span.minutes(134)))
+    // What isn't known is never low.
+    assert !ProviderQuota { remaining_pct: .None, error: .Some("x"), ..quota("codex", 99.0) }.is_low(NOW)
+    let shot = UsageSnapshot { quotas: [quota("claude", 90.0), quota("codex", 95.0), quota("cursor", 10.0)], looked_at: .Some(NOW) }
+    assert shot.warning(NOW) == .Some("Codex 5% left") && shot.low(NOW).len() == 2
+    assert UsageSnapshot { quotas: [quota("cursor", 10.0)] }.warning(NOW).is_none()
+}
+
+test "words say what is left, when it starts again and how old it is" {
+    let q = quota("claude", 58.0)
+    std.test.assert_eq("now", q.line(NOW), "Claude, 5-hour: 42% left, resets in 2h 14m")
+    std.test.assert_eq("over", q.line(NOW.plus(base.Span.minutes(134))), "Claude, 5-hour: has started again since it was last read")
+    std.test.assert_eq("account", ProviderQuota { account_label: "Work", resets_at: .None, ..quota("claude", 58.0) }.line(NOW), "Claude (Work), 5-hour: 42% left")
+    assert !q.is_stale(NOW.plus(base.Span.minutes(30))) && q.is_stale(NOW.plus(base.Span.minutes(31)))
+    std.test.assert_eq("old", q.line(NOW.plus(base.Span.minutes(60))), "Claude, 5-hour: 42% left, resets in 1h 14m (read 60m ago)")
+    std.test.assert_eq("error", ProviderQuota { remaining_pct: .None, used_pct: .None, window_label: "", error: .Some("T3 Code couldn't read it."), ..quota("claude", 58.0) }.line(NOW), "Claude: T3 Code couldn't read it.")
+    for (minutes, want) in [(0i64, "now"), (1, "in 1m"), (59, "in 59m"), (60, "in 1h"), (125, "in 2h 5m"), (1440, "in 1d"), (4500, "in 3d 3h")] { std.test.assert_eq("$minutes", countdown(base.Span.minutes(minutes)), want.clone()) }
+}
+
+test "without a source it says what to do, and never that there is no quota" {
+    let none = UsageSnapshot { looked_at: .Some(NOW) }
+    assert none.lines(NOW) == [NO_USAGE.clone()] && NO_USAGE.contains("T3 Code") && NO_USAGE.contains("codexbar")
+    assert UsageSnapshot {}.lines(NOW) == [USAGE_NOT_READ.clone()]
+}
+
+test "a round that finds nothing keeps what was read before, with its age" {
+    let before = UsageSnapshot { quotas: [quota("claude", 10.0)], looked_at: .Some(NOW) }
+    let later = NOW.plus(base.Span.minutes(45))
+    let after = before.then(UsageSnapshot { looked_at: .Some(later), troubles: [UsageTrouble { source: .T3Code, why: "T3 Code isn't running." }] })
+    assert after.quotas == before.quotas && after.looked_at == .Some(later) && after.troubles.len() == 1 && after.quotas[0].is_stale(later)
+    // A day later it says nothing anybody can use.
+    assert before.then(UsageSnapshot { looked_at: .Some(NOW.plus(base.Span.hours(25))) }).quotas.is_empty()
+    let fresh = UsageSnapshot { quotas: [quota("codex", 10.0)], looked_at: .Some(later) }
+    assert before.then(fresh) == fresh
+}
+
+test "a source can't fill the page" {
+    let many: Vec<ProviderQuota> = [quota("claude", 5.0) for _ in 0..90u64]
+    assert UsageSnapshot.of(many, [], NOW).quotas.len() == MOST_QUOTAS
+}
+
+test "a window that began again since it was read is stale, whatever its number was" {
+    let q = UsageReading { resets_at: .Some(NOW.minus(base.Span.minutes(1))), ..reading("codex", 95.0) }.quota(.T3Code, NOW.minus(base.Span.minutes(5)), { t => t.clone() }) ?? NONE
+    assert q.is_stale(NOW) && !q.is_low(NOW) && q.after(NOW) == "has started again since it was last read"
+}

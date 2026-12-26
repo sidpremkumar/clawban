@@ -13,7 +13,11 @@ pub struct Answer {
     pub facts: Vec<Fact> = []
     /// Workshop hasn't said yet what it remembers.
     pub is_loading: bool = false
+    /// What is said aloud, when that is more than the first fact.
+    pub says: str = ""
 }
+
+fn Answer.aloud(a: Answer) -> str { if a.facts.is_empty() { UNKNOWN } else if a.says != "" { a.says.clone() } else { a.facts[0].text.clone() } }
 
 /// So many facts at most.
 priv const MOST_FACTS: u64 = 4
@@ -46,6 +50,7 @@ pub fn Known.answer(k: Known, text: str) -> Answer {
     let words = words_of(text)
     let scope = k.scope(text)
     let out = Answer { project: if scope is .Some(board) { k.name_of(board) } else { "" } }
+    if asks_what_is_left(words) { return k.what_is_left(words) }
     if asks_what_waits(words) {
         for item in k.needs.items { if item.waits(k.now) && k.leads_to(item) is .Some(place) { out.facts.push(Fact { text: "${title_of(item)} waits for you", source: if item.board_name == "" { "Reviews" } else { item.board_name.clone() }, leads: place }) } }
         if out.facts.is_empty() { out.facts.push(Fact { text: "Nothing waits for you", source: "Home", leads: .Home }) }

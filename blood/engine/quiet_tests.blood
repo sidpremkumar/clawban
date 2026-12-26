@@ -70,7 +70,7 @@ test "in a quiet engine no command of anybody changes a file, sends a message or
                     let commands: Vec<data.Command> = [any_command(mut d, o.boards.value) for _ in 0..60]
                     commands.append_move([
                         .App(.Set { key: "app.perfTimings", value: "true" }), .App(.SaveAgain), .App(.Clove { folder: "/w/garden", on: true }), .Agent(.Send { thread: base.TextId { text: "t" }, text: "Go on", deliver: .AfterTurn }), .Crew(.Post { board: HOME, mission: .None, to: .None, text: "Go on" })
-                        .Crew(.FromBefore(.Send("due"))), .Crew(.SendAgain { board: HOME }), .Noticed(.StartFailed { card: FIRST, why: "gone" })
+                        .Crew(.FromBefore(.Send("due"))), .Crew(.SendAgain { board: HOME }), .Crew(.DropGivenUp { board: HOME, letters: ["due"] }), .Noticed(.StartFailed { card: FIRST, why: "gone" })
                     ])
                     for n in 0..commands.len() {
                         let callers: Vec<data.Caller> = agents()

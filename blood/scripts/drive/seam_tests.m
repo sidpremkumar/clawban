@@ -110,16 +110,29 @@ int main(void) {
         see(until(10, ^bool { return [g_pages[0].title isEqual:@"base"]; }) && rests(0), @"and comes up in its place without another uncovering", said(0));
 
         // Three Worlds: both seams open in the same frame, away from the one in the middle.
-        close_all(2), put(3, three), lay(3, WIDE);
-        run(0.03);
-        double left = NSWidth(shows(0)), right = NSWidth(shows(2));
-        see(moves(0) && moves(2) && rests(1) && moves(0).beginTime == moves(2).beginTime, @"with three Worlds both seams open together", [said(0) stringByAppendingString:said(2)]);
-        see(fabs(left - right) < 1 && fabs(NSMaxX(shows(0)) - NSWidth(g_pages[0].bounds)) < 0.5 && fabs(NSMinX(shows(2))) < 0.5, @"each away from the World between them", [said(0) stringByAppendingString:said(2)]);
-        see(NSMinX(seam(2).frame) == 0 && fabs(NSMaxX(seam(0).frame) - NSWidth(g_pages[0].frame)) < 0.01, @"and each shadow lies at its own divider", seam(2).description);
-        see(![seam(0) hitTest:NSMakePoint(NSMaxX(seam(0).frame) - 1, 200)] && !seam(0).accessibilityElement, @"which takes no clicks and says nothing", @"it does");
-        lay(3, WIDE - 90);
-        see(moves(0) && flat(0, 3, WIDE - 90) && fabs(mask(0).bounds.size.width - NSWidth(g_pages[0].bounds)) < 0.01 && fabs(NSMaxX(seam(0).frame) - NSWidth(g_pages[0].frame)) < 0.01,
-            @"another size of the window on the way is followed at once", said(0));
+        // They are on the way for 175 ms. On a Mac so busy that a look comes after that, by the clock and whatever it saw, they open once more.
+        bool both = false, away = false, own = false, quiet = false, follows = false;
+        NSString *ways = nil, *shadow = nil, *after = nil;
+        for (int i = 0; i < 40; i++) {
+            close_all(3), lay(0, WIDE);
+            double from = CACurrentMediaTime();
+            put(3, three), lay(3, WIDE), run(0.03);
+            double left = NSWidth(shows(0)), right = NSWidth(shows(2));
+            both = moves(0) && moves(2) && rests(1) && moves(0).beginTime == moves(2).beginTime;
+            away = fabs(left - right) < 1 && fabs(NSMaxX(shows(0)) - NSWidth(g_pages[0].bounds)) < 0.5 && fabs(NSMinX(shows(2))) < 0.5;
+            own = NSMinX(seam(2).frame) == 0 && fabs(NSMaxX(seam(0).frame) - NSWidth(g_pages[0].frame)) < 0.01;
+            quiet = ![seam(0) hitTest:NSMakePoint(NSMaxX(seam(0).frame) - 1, 200)] && !seam(0).accessibilityElement;
+            ways = [said(0) stringByAppendingString:said(2)], shadow = seam(2).description;
+            lay(3, WIDE - 90);
+            follows = moves(0) && flat(0, 3, WIDE - 90) && fabs(mask(0).bounds.size.width - NSWidth(g_pages[0].bounds)) < 0.01 && fabs(NSMaxX(seam(0).frame) - NSWidth(g_pages[0].frame)) < 0.01;
+            after = said(0);
+            if (CACurrentMediaTime() - from < 0.17) break;
+        }
+        see(both, @"with three Worlds both seams open together", ways);
+        see(away, @"each away from the World between them", ways);
+        see(own, @"and each shadow lies at its own divider", shadow);
+        see(quiet, @"which takes no clicks and says nothing", @"it does");
+        see(follows, @"another size of the window on the way is followed at once", after);
         see(until(2, ^bool { return all_rest(3); }), @"three Worlds rest too", said(2));
 
         // Shift Command M again and again: each time it starts anew, and nothing of the last one stays.
@@ -133,8 +146,14 @@ int main(void) {
         see(ran == 40, @"20 times closed and opened on the way starts anew each time, with one shadow", @(ran).stringValue);
         see(until(2, ^bool { return all_rest(3); }) && flat(0, 3, WIDE), @"and rests at the end", said(0));
 
-        put(3, three), run(0.02);
-        see(moves(0) && moves(2), @"a pane that is there already uncovers without another frame", said(0));
+        bool uncovers = false;
+        for (int i = 0; i < 40; i++) {
+            double from = CACurrentMediaTime();
+            put(3, three), run(0.02), uncovers = moves(0) && moves(2);
+            if (CACurrentMediaTime() - from < 0.17) break;
+            until(2, ^bool { return all_rest(3); });
+        }
+        see(uncovers, @"a pane that is there already uncovers without another frame", said(0));
         lay(0, WIDE);
         see(all_rest(3) && g_pages[0].superview.hidden, @"it ends when Workshop goes", said(0));
         lay(3, WIDE);
