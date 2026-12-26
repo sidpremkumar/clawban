@@ -239,33 +239,46 @@ fn Window.rests(w: Window) -> screens.command.Rests {
     let writes = match w.side.on {
         .Work => w.work.screen.open.is_some()
         .Pulls => !w.pulls.page.is_empty()
-        .Board(_) => w.page.is_some() && (w.panel.is_on() || w.card.on.is_some() || w.on_queue() && !w.pulls.page.is_empty())
+        .Board(_) => w.page.is_some() && (w.panel.is_on() || w.beside() == .Some(.Inbox) || w.card.on.is_some() || w.on_queue() && !w.pulls.page.is_empty())
         _ => false
     }
     if writes { .Pill } else { .Bar }
 }
 
-/// Keeps the small one off the boxes to write in: left of one that is at the right, else over it.
+/// Keeps the small one off all the boxes to write in, also with the inbox's beside the chat's: at the bottom, left of one, before over it.
 fn Window.places_pill(mut w: Window, scene: ui.Scene<Msg>) -> bool {
     if w.rests() != .Pill { return false }
     let (is_at, size) = ((PILL_AWAY, PILL_AWAY), w.command.size)
     if scene.rect_of(ui.key("mac").child("command_pill").child("place").child("all")) is .Some(pill) {
         // "foot" of a chat is only a scope, which has no place of its own: "chat" in it has.
-        for (id, needs, clear) in [
-            (w.work.screen.composer_id(), PILL_ROOM, 0.0f32), (w.chat_room().child("foot").child("chat"), pill.w + 2.0 * PILL_AWAY, PILL_CLEAR)
-            (w.chat_room().child("inbox").child("all").child("foot"), pill.w + 2.0 * PILL_AWAY, 0.0)
-        ] {
+        let chat = w.chat_room().child("foot").child("chat")
+        let boxes: Vec<ui.Rect> = []
+        let (rights, bottoms, over): (Vec<f32>, Vec<f32>, f32) = ([], [], PILL_AWAY)
+        for (id, needs) in [(w.work.screen.composer_id(), PILL_ROOM), (chat, pill.w + 2.0 * PILL_AWAY), (w.inbox.screen.at.child("foot"), pill.w + 2.0 * PILL_AWAY)] {
             let .Some(box) = scene.rect_of(id) else { continue }
-            let x = size.w - is_at.0 - pill.w
-            let y = size.h - is_at.1 - pill.h
-            if box.w <= 0.0 || box.h <= 0.0 || x >= box.x + box.w || x + pill.w <= box.x || y >= box.y + box.h || y + pill.h <= box.y { continue }
-            let left = w.side.wide()
-            is_at = if box.x - left >= needs { (size.w - box.x + PILL_AWAY, PILL_AWAY) } else { (is_at.0 + clear, size.h - box.y + PILL_AWAY / 2.0) }
+            if box.w <= 0.0 || box.h <= 0.0 { continue }
+            if box.x - w.side.wide() >= needs { rights.push(size.w - box.x + PILL_AWAY) }
+            if id == chat { over += PILL_CLEAR }
+            bottoms.push(size.h - box.y + PILL_AWAY / 2.0)
+            boxes.push(box)
         }
+        is_at = place_off(boxes, pill, size, rights, bottoms, over)
     }
     if w.command.inset == is_at { return false }
     w.command.inset = is_at
     true
+}
+/// Its room from the right and the bottom of the window: the first of these that is on none of the boxes.
+priv fn place_off(boxes: [ui.Rect], pill: ui.Rect, size: ui.Size, rights: [f32], bottoms: [f32], over: f32) -> (f32, f32) {
+    for up in 0..bottoms.len() + 1 {
+        let (first, bottom) = if up == 0 { (PILL_AWAY, PILL_AWAY) } else { (over, bottoms[up - 1]) }
+        for along in 0..rights.len() + 1 {
+            let right = if along == 0 { first } else { rights[along - 1] }
+            let (x, y) = (size.w - right - pill.w, size.h - bottom - pill.h)
+            if !boxes.any({ box => x < box.x + box.w && x + pill.w > box.x && y < box.y + box.h && y + pill.h > box.y }) { return (right, bottom) }
+        }
+    }
+    (PILL_AWAY, PILL_AWAY)
 }
 /// Over a chat's box it leaves this to "Jump to latest".
 priv const PILL_CLEAR: f32 = 32.0

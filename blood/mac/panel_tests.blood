@@ -28,36 +28,102 @@ fn crewed() -> Rig {
 }
 fn left_of(r: Rig, n: u64) -> screens.captain.Left { (r.a.window.left.value.boards.value.captain_panels.get(number<base.of.Board>(n).text()) ?? json.keep(screens.captain.Left {})).value }
 
-test "each board has its panel as it was left, also the next time, and shows none before its page came" {
+test "the panel is one for all boards, as wide and as open as it was left, also the next time, and shows none before its page came" {
     let r = crewed()
     let panel = r.a.window.panel
     assert r.w.rect_of(panel.room_id().child("talk").child("chat")) is .Some(at) && at.w == panel.room_width() && at.x + at.w == 1280.0
-    r.presses(.Tab { tab: .Inbox, focus: .None })
+    r.presses(.Tab { tab: .Minion, focus: .None })
     r.hear(.Side { what: .Go(.Board(number(2))) })
     assert !r.says("Captain panel")
     // A press that was on its way to the last board's panel does nothing on this one.
     r.presses(.Close)
     r.presses(.Run { wish: .Leave, seat: .Captain, turn: 1 })
     r.shows(board_page(2, true))
-    assert !r.says("Captain panel") && r.commands().is_empty() && left_of(r, 1).open && !left_of(r, 2).open
-    r.hear(.Captain)
+    assert r.says("Captain panel") && r.commands().is_empty() && r.a.window.chats.thread == .Some(chat_of("captain-2"))
+    for what in [kit.EdgeIn.Down { x: 900.0 }, .Move { x: 780.0 }, .Up] { r.presses(.Edge { what }) }
     let next = rig()
-    // Without one of its own, a board's panel is as wide as the file says for all.
-    r.a.window.left.value.panels.value.captain = .Some(500.0)
     next.a.restore_left(r.a.window.left)
     next.page(boards(2))
     next.shows(board_page(1, true))
-    assert next.says("Captain panel") && next.a.window.panel.tab() is .Inbox && next.a.window.panel.wide() == 500.0 && next.a.window.chats.thread is .None
+    assert next.says("Captain panel") && next.a.window.panel.tab() is .Minion && next.a.window.panel.wide() == 500.0 && next.a.window.chats.thread == .Some(chat_of("minion-1"))
     next.hear(.Side { what: .Go(.Board(number(2))) })
     next.shows(board_page(2, true))
     assert next.a.window.panel.tab() is .Chat && next.a.window.chats.thread == .Some(chat_of("captain-2"))
+    // Once closed it stays so everywhere.
+    next.hear(.Captain)
+    let last = rig()
+    last.a.restore_left(next.a.window.left)
+    last.page(boards(2))
+    for n in [1u64, 2] {
+        last.hear(.Side { what: .Go(.Board(number(n))) })
+        last.shows(board_page(n, true))
+        assert !last.says("Captain panel")
+    }
+}
+
+test "a file from before has the panel of each board as it was there, until the user moves one" {
+    let r = rig()
+    let left = json.keep(Left {})
+    let _ = left.value.boards.value.captain_panels.insert(number<base.of.Board>(1).text(), json.keep(screens.captain.Left { open: true, width: .Some(420.0) }))
+    r.a.restore_left(left)
+    r.page(boards(2))
+    r.shows(board_page(1, true))
+    assert r.a.window.panel.wide() == 420.0
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    r.shows(board_page(2, true))
+    assert !r.a.window.panel.is_on()
+    r.hear(.Captain)
+    r.hear(.Side { what: .Go(.Board(number(1))) })
+    r.shows(board_page(1, true))
+    assert r.a.window.panel.is_on() && r.a.window.panel.wide() == screens.captain.WIDTH
+}
+
+test "the inbox and the canvases open beside the chat, which keeps its draft, its place in the talk and its width" {
+    let r = crewed()
+    for what in [kit.EdgeIn.Down { x: 900.0 }, .Move { x: 860.0 }, .Up] { r.presses(.Edge { what }) }
+    r.writes("Light the lamp")
+    let (draft, talk) = (r.draft(), hands.rect(r.w, r.a.window.panel.room_id().child("talk").child("chat")))
+    for (tool, says) in [(board.Tool.Inbox, "Inbox"), (.Canvases, "Canvases")] {
+        r.hear(.Cards { what: .Tools(.Press { what: tool }) })
+        assert r.a.window.panel.is_on() && r.a.window.chats.thread == .Some(chat_of("captain-1")) && r.draft() == draft
+        let (now, place) = (hands.rect(r.w, r.a.window.panel.room_id().child("talk").child("chat")), hands.rect(r.w, place_id()))
+        assert now == talk && place.w > 300.0 && place.x + place.w <= hands.rect(r.w, r.a.window.panel.at).x && r.says(says) && !r.a.window.has_cards()
+        // The way back.
+        r.press("Back to the board")
+        assert r.a.window.has_cards() && r.draft() == draft && hands.rect(r.w, r.a.window.panel.room_id().child("talk").child("chat")) == talk
+    }
+}
+
+test "the chat never lies over the cards, and in a window without room for both it has the board's place and leads back" {
+    for wide in [900.0f32, 1280.0, 1700.0] {
+        let r = crewed()
+        r.resized(wide)
+        let cards = hands.rect(r.w, ui.key("mac").child("screens").child("rest").child("middle").child("board"))
+        let panel = hands.rect(r.w, r.a.window.panel.at)
+        assert cards.w >= screens.captain.BOARD_LEAST && cards.x + cards.w <= panel.x && panel.x + panel.w <= wide
+    }
+    let r = crewed()
+    r.resized(700.0)
+    // What stood beside the cards doesn't come over them.
+    assert r.a.window.panel.is_narrow() && r.a.window.has_cards() && !r.says("Captain panel")
+    r.hear(.Captain)
+    assert r.a.window.beside() is .None
+    assert r.says("Captain panel") && r.w.rect_of(ui.key("mac").child("screens").child("rest").child("middle").child("board")).is_none()
+    r.press("Board, ")
+    assert r.a.window.has_cards() && !r.says("Captain panel")
+}
+
+fn Rig.resized(mut r: Rig, wide: f32) {
+    r.size = ui.Size { w: wide, h: 560.0 }
+    r.w.input_with(mut r.a, .Resize { width: wide, height: 560.0 }, shown, heard)
+    r.hear(.Minute)
 }
 
 priv fn kept(r: Rig) -> Vec<str> { [key.clone() for key in r.a.window.left.value.boards.value.captain_panels.keys()] }
 /// A press on the first card, with Command or without.
 priv fn press(cmd: bool) -> Msg { .Cards { what: .Board(.Down { on: .Card { at: board.Slot { col: 0, ix: 0 } }, x: 0.0, y: 0.0, clicks: 1, cmd }) } }
 
-test "a board's panel has a width of its own, and nothing is kept of one that is as new or whose board is gone" {
+test "nothing is kept of a panel that is as new or whose board is gone" {
     let r = crewed()
     for what in [kit.EdgeIn.Down { x: 900.0 }, .Move { x: 800.0 }, .Up] { r.presses(.Edge { what }) }
     let wide = r.a.window.panel.width
@@ -65,12 +131,15 @@ test "a board's panel has a width of its own, and nothing is kept of one that is
     r.hear(.Side { what: .Go(.Board(number(2))) })
     r.shows(board_page(2, true))
     r.hear(.Captain)
-    assert r.a.window.panel.wide() == screens.captain.WIDTH && left_of(r, 2).width is .None && kept(r).len() == 2
+    r.hear(.Captain)
+    assert r.a.window.panel.wide() == wide && left_of(r, 2).width is .None && kept(r).len() == 2
     r.hear(.Captain)
     assert kept(r) == [number<base.of.Board>(1).text()]
     r.hear(.Side { what: .Go(.Board(number(1))) })
     r.shows(board_page(1, true))
+    r.hear(.Captain)
     assert r.a.window.panel.wide() == wide
+    r.hear(.Captain)
     // The one that isn't on show: the other says itself how far to the side it is.
     r.hear(.Side { what: .Go(.Board(number(2))) })
     r.shows(board_page(2, true))
@@ -426,7 +495,7 @@ test "after a start that was refused the words are still there, and a second try
 }
 
 test "the way back from an agent's chat leads to the captain, whichever tab was open, and the yard leaves the tab as it was" {
-    for tab in [screens.captain.Tab.Minion, .Inbox, .Canvas] {
+    for tab in [screens.captain.Tab.Minion, .Chat] {
         for back in [screens.captain.In.Back, .Switch { card: .None }] {
             for in_yard in [false, true] {
                 let r = crewed()
@@ -529,22 +598,32 @@ test "the board's debug text is read once, copied with the end of the open chat,
     assert !r.a.window.reads.contains(read) && r.says("That isn't there any more.")
 }
 
-test "the small Clawban button never touches the chat's box, however wide the panel and the window are, also in the yard" {
+test "the small Clawban button never touches a box to write in, however wide the panel and the window are, with the board, the inbox or the yard" {
     let r = crewed()
     let pill_id = ui.key("mac").child("command_pill").child("place").child("all")
-    let (beside, over) = (0u64, 0u64)
-    for yard in [false, true] {
-        if yard { r.a.window.panel.toggle_yard() }
-        for (w, h) in [(1280.0f32, 800.0f32), (960.0, 700.0), (1600.0, 1000.0), (2200.0, 1200.0)] { for wide in [300.0f32, 380.0, 520.0, 780.0, 1200.0] {
+    let (beside, over, both) = (0u64, 0u64, 0u64)
+    for with in ["board", "inbox", "yard"] {
+        if with == "inbox" {
+            r.hear(.Cards { what: .Tools(.Press { what: .Inbox }) })
+            r.hear(.Inbox { what: .Page { pick: kit.Pick { ix: 1, focus: .None } } })
+        } else if with == "yard" { r.a.window.panel.toggle_yard() }
+        for (w, h) in [(1280.0f32, 800.0f32), (960.0, 700.0), (700.0, 700.0), (1600.0, 1000.0), (2200.0, 1200.0)] { for wide in [300.0f32, 380.0, 520.0, 780.0, 1200.0] {
             r.a.window.panel.width = wide
             r.sized(w, h)
-            assert r.a.window.rests() == .Pill
-            let foot = r.a.window.chat_room().child("foot").child("chat")
-            let (.Some(pill), .Some(box)) = (r.w.rect_of(pill_id), r.w.rect_of(foot.child("write").child("middle").child("box"))) else { assert false; return }
-            assert pill.w > 0.0 && box.w > 0.0 && pill.x >= 0.0 && pill.x + pill.w <= w && pill.y >= 0.0 && pill.y + pill.h <= h
-            assert pill.x + pill.w <= box.x || pill.y + pill.h <= box.y || pill.x >= box.x + box.w
-            if pill.x + pill.w <= box.x { beside += 1 } else { over += 1 }
+            if r.a.window.rests() != .Pill { continue }
+            let .Some(pill) = r.w.rect_of(pill_id) else { assert false; return }
+            assert pill.w > 0.0 && pill.x >= 0.0 && pill.x + pill.w <= w && pill.y >= 0.0 && pill.y + pill.h <= h
+            let seen = 0u64
+            for id in [r.a.window.chat_room().child("foot").child("chat").child("write").child("middle").child("box"), r.a.window.inbox.screen.at.child("foot")] {
+                let .Some(box) = r.w.rect_of(id) else { continue }
+                if box.w <= 0.0 { continue }
+                assert pill.x + pill.w <= box.x || pill.y + pill.h <= box.y || pill.x >= box.x + box.w
+                seen += 1
+                if pill.x + pill.w <= box.x { beside += 1 } else { over += 1 }
+            }
+            assert seen > 0
+            if seen == 2 { both += 1 }
         } }
     }
-    assert beside > 0 && over > 0
+    assert beside > 0 && over > 0 && both > 0
 }
