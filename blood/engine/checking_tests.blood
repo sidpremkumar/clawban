@@ -43,6 +43,7 @@ layer KeyRings(ring: Shared<std.sync.Mutex<KeyRing>>, signing_in: Shared<std.syn
         outside.SignedIn { keep: outside.Secret.new(KEY), name: "Ada" }
     }
     fn connect_t3() fails { outside.Failed } { told_ring(ring, "connect")? }
+    fn install_hex() fails { outside.Failed } { told_ring(ring, "install Hex")? }
     fn stands(service: data.Service) -> data.ServiceRow {
         Shared.with_mutex(ring) { mut d => d.asked.push("look ${std.json.encode(service)}") }
         data.ServiceRow { service, state: .NeedsSetup }
@@ -246,6 +247,15 @@ test "how the command lines stand is looked at again, and after a change that on
     assert fault_of(failed[0]) == .Some(.TimedOut) && ring.asked.len() == 1
 }
 
+test "after an install Hex is looked at again, and a failed one is told as it is" {
+    let (came, ring) = at_ring([.InstallHex], KeyRing {})
+    let .Ok(done) = came[0] else { assert false; return }
+    assert ring.asked == ["install Hex", "look \"hex\""] && done.services.len() == 1 && done.answer.notes == ["Hex is installed. Open Hex.app to finish mic permissions."]
+    assert hex_next(data.ServiceRow { service: .Hex, state: .Works, says: "Hex 3.9.1 · Finch v3" }) == "Hex 3.9.1 · Finch v3 is ready."
+    let (failed, ring) = at_ring([.InstallHex], KeyRing { fails: unwell(.NotReady) })
+    assert fault_of(failed[0]) == .Some(.NotReady) && ring.asked == ["install Hex"]
+}
+
 test "Hex is looked for only while the user has it on, and its server is added only then" {
     for uses_hex in [false, true] {
         let (came, ring) = at_ring([.Recheck {}, .Recheck { by_itself: .Some(true) }, .Tools { cli: .Codex, on: true, of: .Hex }], KeyRing {}, GRAFANA, true, uses_hex)
@@ -349,6 +359,7 @@ layer Browser(ring: Shared<std.sync.Mutex<KeyRing>>, signing_in: Shared<std.sync
         outside.SignedIn { keep: outside.Secret.new(KEY), name: "Ada" }
     }
     fn connect_t3() fails { outside.Failed } {}
+    fn install_hex() fails { outside.Failed } {}
     fn stands(service: data.Service) -> data.ServiceRow { data.ServiceRow { service, state: .Unchecked } }
     fn needs() -> outside.Needs { outside.Needs { rex: data.ServiceRow { service: .Rex, state: .Unchecked } } }
     fn is_here(app: data.Runtime) -> bool { true }
@@ -398,11 +409,13 @@ test "only the user gets as far as the workers, a sign-in is given up while it w
             let _ = b.ask(listener, app, .Hello { build: "7" })?
             let _ = b.ask(listener, other, .Hello { build: "7" })?
             for by in agents() {
-                for what in [key(data.LINEAR_KEY), .SignIn, .EndSignIn, .Recheck {}, .Recheck { by_itself: .Some(true) }, .T3 { opens: true }, .T3 { opens: false }, .ConnectT3, .ConfirmGrafana { address: GRAFANA }, .Tools { cli: .Claude, on: true }, .Tools { cli: .Claude, on: true, of: .Hex }, .Dictate { what: .Start }, .Dictate { what: .Stop }, .Dictate { what: .Cancel }, .AddRepo { folder: "/w/atlas" }, .FindSetting { words: "dark" }, .FetchIcon { url: "https://example.com/a.png" }] {
+                for what in [key(data.LINEAR_KEY), .SignIn, .EndSignIn, .InstallHex, .Recheck {}, .Recheck { by_itself: .Some(true) }, .T3 { opens: true }, .T3 { opens: false }, .ConnectT3, .ConfirmGrafana { address: GRAFANA }, .Tools { cli: .Claude, on: true }, .Tools { cli: .Claude, on: true, of: .Hex }, .Dictate { what: .Start }, .Dictate { what: .Stop }, .Dictate { what: .Cancel }, .AddRepo { folder: "/w/atlas" }, .FindSetting { words: "dark" }, .FetchIcon { url: "https://example.com/a.png" }] {
                     b.server.sets_up(mut b.hub, 1, data.Ask { change: "a", by, command: .App(what.clone()) }, what)
                     assert said_by(b.told(listener, desk, app)?) == ONLY_THE_USER
                 }
             }
+            // The user's own words come from the app too, and are no press.
+            assert said_by(b.ask(listener, app, .Act(data.Ask { change: "said", by: .User, command: .App(.InstallHex), origin: .VoiceProposed }))?) == "Only your own press installs that. Nothing was done."
             assert b.server.late.is_empty() && Shared.with_mutex(works.todo) { mut t => t.jobs.is_empty() } && Passes.clean(KEY) == KEY
             let said: Vec<str> = []
             let went: Option<bool> = provide { Inside(desk.door, desk.bell), InView(desk.door, desk.bell, desk.shelf), InChairs(desk.door, desk.bell, Homes { home: "/h" }), InPosts(desk.door, desk.bell), InLates(desk.door, desk.bell), InJobs(works.todo, works.rings, works.bell), InSettingUp(desk.door, desk.bell, dir.path(), signing_in, Homes { home: "/h" }) } {

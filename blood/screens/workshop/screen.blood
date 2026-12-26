@@ -80,7 +80,7 @@ pub enum Out {
 priv struct Asked { id: data.WorldId, repo: str, worktree: str, branch: str, before: Option<data.WorldId>, before_url: str }
 
 pub struct Screen {
-    pub at: ui.Id, pub slot: u32, pub slot_b: u32, pub slot_c: u32
+    pub at: ui.Id, pub slot: u32, pub slot_b: u32, pub slot_c: u32, pub slot_tab: u32
     pub surface: Surface = .Web, pub layout: Layout = .Single, pub inspector: Inspector = .None, pub last_inspector: Inspector = .Trace
     pub transient: Transient = .None, pub bar_menu: BarMenu = .None
     pub strip_expanded: bool = false, pub show_verdict_details: bool = false, pub show_evidence_details: bool = false
@@ -120,11 +120,11 @@ pub struct Screen {
 /// A check is worth something only when it names the exact version it ran on.
 const NO_COMMIT: str = "Check unavailable: nobody knows which version of the app runs here. Start it again from its folder."
 
-pub fn Screen.new(at: ui.Id, slot: u32, slot_b: u32 = 0, slot_c: u32 = 0) -> Screen {
+pub fn Screen.new(at: ui.Id, slot: u32, slot_b: u32 = 0, slot_c: u32 = 0, slot_tab: u32 = 0) -> Screen {
     let second = if slot_b != 0 { slot_b } else { slot + 1 }
     let third = if slot_c != 0 { slot_c } else { second + 1 }
     Screen {
-        at, slot, slot_b: second, slot_c: third
+        at, slot, slot_b: second, slot_c: third, slot_tab: if slot_tab != 0 { slot_tab } else { third + 1 }
         web: workshop.Web.new(workshop.TrustPolicy {}, workshop.RING_CAP_BYTES, "First person")
         web_b: workshop.Web.new(workshop.TrustPolicy {}, workshop.RING_CAP_BYTES, "Second person")
     }

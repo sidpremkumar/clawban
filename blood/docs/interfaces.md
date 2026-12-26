@@ -686,7 +686,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | SHA-256: digests, sign-ins, tokens | `outside.Hashes`, 32 bytes | `outside.AppleHashes` with `outside.CommonCrypto`, both from the entry | none: the real one works in tests |
 | T3 Code, Rex | `outside.Agents` | `t3`, `rex` | `outside.FakeAgents` |
 | What happens in Rex's panes, so that `monitor` looks at once | `outside.RexStirs`, for one listener | `rex`, over `Programs` | `FakeRexStirs` |
-| Trying a key, signing in, how a service stands | `outside.Accounts` | `engine.main`, over `linear`, `github`, `t3` and `rex` | `FakeSystem` |
+| Trying a key, signing in, how a service stands, installing Hex | `outside.Accounts` | `engine.main`, over `linear`, `github`, `t3` and `rex` | `FakeSystem` |
 | Dictation with Hex, only between the user's two presses | `outside.Dictation`; `rest` gives a recording up when the engine ends | `work`, over `Programs` | a layer in the test |
 | Clawban's hook in the command lines' settings | `outside.RexHooks` | `rex`, over `Others` | `FakeRexHooks` |
 | Restarts of coordinators' sessions | `outside.Restarts` | `engine`, over the data folder | `FakeRestarts` in `crew`'s tests |

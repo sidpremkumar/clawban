@@ -115,7 +115,7 @@ priv fn heard_in(command: data.Command) -> str {
         }
         .Canvas(what) => match what { .Draw { .. } => "", .Publish { .. } | .Favorite { .. } | .Delete { .. } | .ForMission { .. } | .Link { .. } | .Unlink { .. } => BOARDS }
         .App(what) => match what {
-            .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck { .. } | .T3 { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .AddRepo { .. } | .FindSetting { .. } | .FetchIcon { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } | .Dictate { .. } | .Voice { .. } => ""
+            .SetSecret { .. } | .SignIn | .EndSignIn | .InstallHex | .Recheck { .. } | .T3 { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .AddRepo { .. } | .FindSetting { .. } | .FetchIcon { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } | .Dictate { .. } | .Voice { .. } => ""
             .Set { .. } | .SaveAgain => "the answer, which comes after the save"
             .Look { .. } | .Open { .. } | .Reread { .. } => "the window itself"
         }
@@ -151,7 +151,7 @@ fn one_of_each() -> Vec<data.Command> {
         .Crew(.Start { board: HOME, seat: .Captain, how: how.clone() }), .Crew(.Replace { board: HOME, seat: .Captain }), .Crew(.Tell { board: HOME, seat: .Captain, card: .None, text: "t", notes: [] }), .Crew(.Settle { board: HOME, seat: .Captain, settled: true })
         .Crew(.NotifyUser { board: .None, card: .None, mission: .None, title: "", text: "t", action: .None }), .Crew(.Seat { board: HOME, seat: .Captain, thread: .None }), .Crew(.SendAgain { board: HOME }), .Crew(.SendInbox { board: HOME }), .Crew(.AskForCanvas { board: HOME }), wants_chat("", OF_SEVEN).command
         .Canvas(.Draw { board: HOME, canvas: base.TextId<base.of.Canvas> { text: "c" }, path: .None, width: 1, scale: 1, pull: .None }), .Pull(.Act { pull: PULL, act: .Comment { text: data.PublicDraft.new("t") } }), .Pull(.Unwatch { board: HOME, pull: PULL, thread: .None })
-        .App(.SignIn), .App(.EndSignIn), .App(.Recheck {}), .App(.T3 { opens: true }), .App(.ConnectT3), .App(.ConfirmGrafana { address: "a" }), .App(.SetSecret { name: "n", value: .None }), .App(.AddRepo { folder: "/w" }), .App(.FindSetting { words: "dark" }), .App(.FetchIcon { url: "https://example.com/a.png" }), .App(.Tools { cli: .Claude, on: true }), .App(.RexHook { cli: .Claude, on: true })
+        .App(.SignIn), .App(.EndSignIn), .App(.InstallHex), .App(.Recheck {}), .App(.T3 { opens: true }), .App(.ConnectT3), .App(.ConfirmGrafana { address: "a" }), .App(.SetSecret { name: "n", value: .None }), .App(.AddRepo { folder: "/w" }), .App(.FindSetting { words: "dark" }), .App(.FetchIcon { url: "https://example.com/a.png" }), .App(.Tools { cli: .Claude, on: true }), .App(.RexHook { cli: .Claude, on: true })
         .App(.Dictate { what: .Start }), .App(.Clove { folder: "/w", on: true }), .App(.Set { key: "k", value: "1" }), .App(.Look { at: .None }), .App(.Open { at: .Board(HOME) }), .Card(.MoveIssue { issue: base.TextId<base.of.LinearIssue> { text: "i" }, role: .Done, column: "Done" })
         .Card(.Delete { card: FIRST }), .Card(.CreateTicket { card: FIRST }), .Board(.Sweep { board: HOME, picks: [] }), .Board(.Sync { board: HOME }), .Board(.LabelPulls { board: HOME }), .Board(.Complete { board: HOME, done: true })
         .Board(.Edit { board: HOME, edits: [.IconFrom { path: "https://example.com/a.png" }] }), .Board(.Edit { board: HOME, edits: [.Name("n")] })

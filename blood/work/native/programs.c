@@ -295,10 +295,11 @@ int32_t work_is_kept(int32_t folder, uint32_t user) {
 // The real path of `path`, which ends with a NUL, when nobody but `user` or root could have put the program there or changed
 // it: each link on the way belongs to one of them, and so do the file they lead to and every folder above it. No one else may write
 // the file or its own folder, and not everybody a folder further up. 0 when there is no such program.
+// Its own folder may be written by the group `shared` too, if that is the folder's: Homebrew's own program lies in such a one. -1 is no group.
 // All of it is asked of what was opened, a file only through its opened folder, so nothing can take a place between two questions.
 // It is started by this path later, not by the file that was opened here. So whoever may still change something on the way can swap it
 // in between: this user, root, and the group of each folder further up. Homebrew's folders need that the group may.
-int64_t work_trusted(const uint8_t *path, size_t length, uint32_t user, uint8_t *out, size_t size) {
+int64_t work_trusted(const uint8_t *path, size_t length, uint32_t user, uint32_t shared, uint8_t *out, size_t size) {
     char next[PATH_MAX], real[PATH_MAX], target[PATH_MAX];
     if (!length || path[0] != '/' || strlcpy(next, (const char *)path, sizeof next) >= sizeof next) return 0;
     for (int links = 0; links < 16; links++) {
@@ -310,7 +311,7 @@ int64_t work_trusted(const uint8_t *path, size_t length, uint32_t user, uint8_t 
         // Opens only what may be run, and no link.
         int file = openat(folder, name, O_EXEC | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
         int link = file < 0 && errno == ELOOP ? openat(folder, name, O_RDONLY | O_SYMLINK | O_NONBLOCK | O_CLOEXEC) : -1;
-        int is_safe = file >= 0 && !fstat(folder, &above) && !fstat(file, &seen) && S_ISREG(seen.st_mode) && SAFE(seen) && SAFE(above) && work_is_kept(folder, user);
+        int is_safe = file >= 0 && !fstat(folder, &above) && !fstat(file, &seen) && S_ISREG(seen.st_mode) && SAFE(seen) && (SAFE(above) || (OWNED(above) && above.st_gid == shared && !(above.st_mode & S_IWOTH))) && work_is_kept(folder, user);
         ssize_t to = link >= 0 && !fstat(link, &seen) && S_ISLNK(seen.st_mode) && OWNED(seen) ? freadlink(link, target, sizeof target - 1) : -1;
         close(folder);
         if (file >= 0) close(file);

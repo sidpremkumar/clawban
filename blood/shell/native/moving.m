@@ -20,7 +20,7 @@ void shell_tint(uint32_t tone, CGFloat part[4]) {
     if (tone < g_tint_count) memcpy(part, g_tints[tone], 4 * sizeof *part);
 }
 
-static CGColorRef tint(uint32_t tone, CGFloat alpha) CF_RETURNS_RETAINED {
+CGColorRef shell_tint_color(uint32_t tone, CGFloat alpha) {
     static CGColorSpaceRef linear;
     if (!linear) linear = CGColorSpaceCreateWithName(kCGColorSpaceLinearSRGB);
     CGFloat part[4];
@@ -99,7 +99,7 @@ static const struct { CGFloat part, peak; CFTimeInterval seconds; } BANDS[] = { 
     CGPathAddArc(arc, NULL, w / 2, h / 2, MAX(MIN(w, h) - line, 0) / 2, 0.12 * 2 * M_PI, 0.78 * 2 * M_PI, false);
     CAShapeLayer *shape = [self shape:arc];
     CGPathRelease(arc);
-    CGColorRef ink = tint(_tone, 1);
+    CGColorRef ink = shell_tint_color(_tone, 1);
     shape.strokeColor = ink;
     CGColorRelease(ink);
     shape.lineWidth = line;
@@ -110,7 +110,7 @@ static const struct { CGFloat part, peak; CFTimeInterval seconds; } BANDS[] = { 
 - (void)drawPulse {
     CGRect dot = CGRectInset(self.layer.bounds, self.reach, self.reach);
     CGPathRef round = CGPathCreateWithEllipseInRect(dot, NULL);
-    CGColorRef ink = tint(_tone, 1), pale = tint(_tone, 0.28);
+    CGColorRef ink = shell_tint_color(_tone, 1), pale = shell_tint_color(_tone, 0.28);
     CAShapeLayer *ring = [self shape:round], *still = [self shape:round];
     ring.fillColor = pale;
     still.fillColor = ink;
@@ -124,7 +124,7 @@ static const struct { CGFloat part, peak; CFTimeInterval seconds; } BANDS[] = { 
 - (CAGradientLayer *)gradient:(CGRect)frame alphas:(const CGFloat *)alphas stops:(NSArray<NSNumber *> *)stops {
     CAGradientLayer *light = [CAGradientLayer layer];
     NSMutableArray *colors = [NSMutableArray new];
-    for (NSUInteger i = 0; i < stops.count; i++) [colors addObject:CFBridgingRelease(tint(_tone, alphas[i]))];
+    for (NSUInteger i = 0; i < stops.count; i++) [colors addObject:CFBridgingRelease(shell_tint_color(_tone, alphas[i]))];
     light.frame = frame;
     light.colors = colors;
     light.locations = stops;
@@ -155,7 +155,7 @@ static const struct { CGFloat part, peak; CFTimeInterval seconds; } BANDS[] = { 
 // The claw of board/claw.blood, in the same box of 24, closed. Its arms turn about their shoulders.
 - (void)drawClaw {
     CGFloat u = _size.width / 24;
-    CGColorRef ink = tint(_tone, 1);
+    CGColorRef ink = shell_tint_color(_tone, 1);
     CGMutablePathRef head = CGPathCreateMutable();
     CGPathAddRect(head, NULL, CGRectMake(10.9 * u, 0, 2.2 * u, 4 * u));
     CGPathAddRoundedRect(head, NULL, CGRectMake(7.5 * u, 3 * u, 9 * u, 6.4 * u), 2.6 * u, 2.6 * u);
