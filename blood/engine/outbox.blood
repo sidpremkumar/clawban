@@ -317,6 +317,15 @@ fn send_again(mut boards: data.Workspace, board: base.Id<base.of.Board>, at: bas
     data.Answer { made: [], notes: [match count { 0 => "There is nothing to send again.", 1 => "1 message goes out again.", _ => "$count messages go out again." }] }
 }
 
+/// The user clears what was given up on a board. One that goes out again by now stays. What a mission or a rule owes is asked for again while it
+/// is still owed, with the words of then.
+fn drop_given_up(mut boards: data.Workspace, board: base.Id<base.of.Board>, ids: [str]) -> data.Answer {
+    let before: u64 = boards.outbox.len()
+    boards.outbox = boards.outbox.filter({ l => l.value.board != board || l.value.given_up.is_none() || !ids.any({ id => id == l.value.id }) })
+    let count: u64 = before - boards.outbox.len()
+    data.Answer { made: [], notes: [match count { 0 => "There is nothing to clear.", 1 => "1 message is cleared.", _ => "$count messages are cleared." }] }
+}
+
 /// When a letter may go, which is not before its thread is free. While a message to the thread is on its way that wakes the engine.
 priv fn Owner.after_hold(o: Owner, l: data.Letter, too_old: base.Moment) -> base.Moment {
     let .Some(who) = seated(o.boards.value, l.board, l.seat).0 else { return l.at }

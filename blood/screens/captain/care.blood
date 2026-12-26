@@ -42,7 +42,7 @@ fn draw_line(mut v: ui.View<In>, s: Panel, k: Known, t: kit.Theme) {
 /// How much got stuck, which opens the list of it.
 fn draw_stuck_button(mut v: ui.View<In>, stuck: [StuckLine], t: kit.Theme) {
     if stuck.len() == 0 { return }
-    let letters = stuck.any({ one => one.is_letter })
+    let letters = stuck.any({ one => one.letter.is_some() })
     let tip = "What this board's captain, minion and mates still have to get"
     kit.button(mut v, "stuck", "${stuck.len()}", kit.ButtonLook { icon: "exclamationmark.triangle.fill", tint: .Some(t.shade(if letters { .Red } else { .Amber })), tip }, t, .Open { what: .Stuck })
 }
@@ -125,24 +125,33 @@ pub fn draw_over(mut v: ui.View<In>, s: Panel, t: kit.Theme) {
 
 /// The button that has the keyboard first in what is open.
 fn Panel.first_id(s: Panel, what: Under) -> ui.Id {
-    let key = match what { .Full => "replace", .Stuck => if s.stuck_lines().view_of().any({ one => one.is_letter }) { "again" } else { "inbox" } }
+    let key = match what { .Full => "replace", .Stuck => if s.stuck_lines().view_of().any({ one => one.letter.is_some() }) { "again" } else { "inbox" } }
     kit.panel_id(s.over.child("under")).child("in").child("buttons").child(key).child("press")
 }
 
 priv fn draw_stuck(mut v: ui.View<In>, s: Panel, layer: kit.Layer, t: kit.Theme) {
     let lines = s.stuck_lines()
-    let letters = lines.view_of().any({ one => one.is_letter })
-    let items = lines.view_of().any({ one => !one.is_letter })
+    let letters = lines.view_of().any({ one => one.letter.is_some() })
+    let items = lines.view_of().any({ one => one.letter.is_none() })
     kit.popover(mut v, "under", "Still on the way", layer, t.scaled(360.0), t, In.Shut) { mut v =>
         v.col("in", ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets.all(14.0) }) { mut v =>
-            v.text("title", "Still on the way", t.words(mut v, .Title, .Text))
+            v.row("head", ui.Box { w: .Fill, gap: kit.SPACE_MD, align: .Center }) { mut v =>
+                v.text("title", "Still on the way", t.words(mut v, .Title, .Text))
+                v.space()
+                if letters {
+                    let (all, busy): (Vec<str>, bool) = ([], s.is_sending(.Clear))
+                    for one in lines { if one.letter is .Some(id) { all.push(id.clone()) } }
+                    kit.button(mut v, "clear", if busy { "Clearing…" } else { "Clear messages" }, kit.ButtonLook { busy, tip: "Forget them without sending them" }, t, .Clear { letters: all })
+                }
+            }
             for i in 0..std.num.min(lines.len(), LINES) {
                 v.row_at("line", i, ui.Box { w: .Fill, gap: kit.SPACE_MD }) { mut v =>
-                    kit.symbol(mut v, "icon", if lines[i].is_letter { "paperplane" } else { "tray" }, t.icon(.Meta), t.color(if lines[i].is_letter { .RedText } else { .AmberText }))
+                    kit.symbol(mut v, "icon", if lines[i].letter.is_some() { "paperplane" } else { "tray" }, t.icon(.Meta), t.color(if lines[i].letter.is_some() { .RedText } else { .AmberText }))
                     v.col("words", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
                         v.text_box("title", lines[i].title, .Fill, .Hug, t.words(mut v, .Body, .Text))
                         words(mut v, "detail", lines[i].detail, t, .TextDim)
                     }
+                    if lines[i].letter is .Some(id) { kit.icon_button(mut v, "clear", "Clear this message without sending it", "xmark", kit.ButtonLook { disabled: s.is_sending(.Clear) }, t, .Clear { letters: [id.clone()] }) }
                 }
             }
             if lines.len() > LINES { words(mut v, "more", "And ${lines.len() - LINES} more.", t, .TextDim) }

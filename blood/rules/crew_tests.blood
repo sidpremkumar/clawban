@@ -331,7 +331,7 @@ test "only the user asks the captain for the board's canvas, in Clawban's own wo
         // Pressed again before the captain has it, and after it never got there. Another board's message is no matter.
         let letter: data.Letter = data.Letter { at: NOW, board, id: "l-1", lines: [json.keep(data.LetterLine { text: "Mow." }), json.keep(data.LetterLine { text: text.clone() })], seat: .Captain, since: NOW }
         let cases: Vec<(data.Letter, str, u64)> = [
-            (letter.clone(), "", 0), (data.Letter { given_up: .Some("No"), ..letter.clone() }, "The captain was asked already, and the message didn't get through. Send it again from the captain's panel.", 0)
+            (letter.clone(), "", 0), (data.Letter { given_up: .Some("No"), ..letter.clone() }, "The captain was asked already, and the message didn't get through. Send it again or clear it in the captain's panel.", 0)
             (data.Letter { board: n<base.of.Board>(HOUSE), ..letter.clone() }, "", 1), (data.Letter { seat: .Minion, ..letter.clone() }, "", 1)
         ]
         for (there, says, count) in cases {
