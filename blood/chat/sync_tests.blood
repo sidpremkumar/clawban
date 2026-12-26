@@ -371,7 +371,7 @@ test "what was typed for a question that is gone is in the box when it surely di
         // Whichever chat is on show, it is that one's box.
         if elsewhere { a.s.open("mate", "Mate", "The mate") }
         a.outs.clear()
-        let page = if elsewhere { [Item { state: .Done, ..wants("q1", secret) }, words("m1", .Agent, "Blue it is.")] } else { said(40, 50) }
+        let page: Vec<Item> = if elsewhere { [Item { state: .Done, ..wants("q1", secret) }, words("m1", .Agent, "Blue it is.")] } else { said(40, 50) }
         if page_first { a.show(mut w, page); assert !a.s.talks[0].is_answered_here() }
         // Heard twice, it is there once.
         for _ in 0..2 { a.s.answer_went(TALK, "q1", went); a.show(mut w, page) }
