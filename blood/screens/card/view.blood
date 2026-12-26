@@ -98,7 +98,8 @@ fn state_of(agent: data.Agent, needs: Option<data.Needs>, pulls: [data.Pull]) ->
 
 priv fn draw_state(mut v: ui.View<In>, s: Screen, k: Known, agent: data.Agent, t: kit.Theme) {
     let (says, state, icon) = state_of(agent, k.row.asks(s.now), k.row.pulls)
-    let tone = t.state_tone(state)
+    // Only `AmberText` waits for the user here: `Amber` is a pull request in the merge queue.
+    let tone = if state == .AmberText { t.asking_tone(state) } else { state }
     let tip = if says == "Your turn" { "The agent finished. The next step is yours." } else { "" }
     kit.badge(mut v, "state", says, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(tone)), icon: icon.clone(), busy: if icon == "" { .Some(tone) } else { .None }, tip }, t)
 }
