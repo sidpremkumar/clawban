@@ -10,7 +10,7 @@ awk '/^pub fn Loop.beat</ { draws = 1 } draws && /\.frame\(/ { frames = 1 } /^}/
     END { exit !(n == 1 && between) }' shell/loop.blood || { echo "Loop.turn doesn't call Native.drain once, between drawing and its wait"; exit 1; }
 mkdir -p build
 clang -std=c23 -fobjc-arc -Wall -Wextra -Werror -Ishell/native -framework AVFoundation -framework Accelerate -framework AppKit -framework Carbon -framework Metal -framework QuartzCore -framework Speech -x objective-c - \
-    shell/native/{app,composer,menu,moving,slots,tray,voice,voice_wave}.m -o build/drain_test <<'END'
+    shell/native/{app,composer,flair,menu,moving,slots,tray,voice,voice_wave}.m -o build/drain_test <<'END'
 #import "shell.h"
 #import <objc/runtime.h>
 #include <pthread.h>

@@ -18,7 +18,7 @@ priv fn face_style(card: Card, id: ui.Id, column: Column, look: FaceLook, t: kit
     let works = card.agent.works()
     let wash: Option<(kit.Srgb, f64)> = if works && look.loud { .Some((t.shade(.Purple), 0.22)) } else if look.tint { .Some((column.color, 0.10)) } else { .None }
     let (edge, hover, wide): (ui.Color, ui.Color, f32) = match card.agent {
-        .Waiting { .. } => (t.laid(t.shade(.Amber), 0.8), t.laid(t.shade(.Amber), 0.8), 1.5)
+        .Waiting { .. } => (t.laid(t.asking(), 0.8), t.laid(t.asking(), 0.8), 1.5)
         .Failed { .. } => (t.laid(t.shade(.Red), 0.8), t.laid(t.shade(.Red), 0.8), 1.5)
         _ => if look.selected { (t.color(.FocusRing), t.color(.FocusRing), 1.5) }
             else if works { (t.laid(t.shade(.Purple), if look.loud { 0.35 } else { 0.2 }), t.laid(t.shade(.Purple), if look.loud { 0.55 } else { 0.4 }), 1.0) }
@@ -210,7 +210,7 @@ priv fn draw_status(mut v: ui.View<In>, card: Card, at: Slot, t: kit.Theme) {
 priv fn at_work(mut v: ui.View<In>, at: Slot, words: str, since: str, help: str, t: kit.Theme) {
     v.row("works", ui.Box { gap: kit.SPACE_SM, align: .Center }) { mut v =>
         let side = t.scaled(SMALL)
-        kit.moving(mut v, "claw", .Claw, .Purple, kit.pt(side), kit.pt(side))
+        kit.moving(mut v, "claw", t.traits.works, .Purple, kit.pt(side), kit.pt(side))
         v.text("words", words, t.strong(mut v, .Meta, .Purple))
         rests_on(mut v, at, help)
         if since != "" { v.text("since", "· $since", t.words(mut v, .Mono, .Purple)) }
@@ -267,7 +267,7 @@ priv fn draw_actions(mut v: ui.View<In>, card: Card, at: Slot, done: bool, t: ki
     if !card.agent.is_there() && card.pulls.is_empty() && !card.can_take_over { return }
     v.row("actions", ui.Box { align: .Center, gap: kit.SPACE_SM }) { mut v =>
         let asks = card.agent is .Waiting { .. }
-        if asks { kit.button(mut v, "answer", "Answer", kit.ButtonLook { tint: .Some(t.shade(.AmberText)) }, t, .Pressed { at, what: .Answer }) }
+        if asks { kit.button(mut v, "answer", "Answer", kit.ButtonLook { kind: if t.traits.rim is .Inked { .Primary } else { .Plain }, tint: .Some(t.asking(.AmberText)) }, t, .Pressed { at, what: .Answer }) }
         if card.pulls.len() > 0 {
             let (icon, tone) = pull_icon(card.pulls)
             let review = !asks && card.pulls.any({ p => p.open() })

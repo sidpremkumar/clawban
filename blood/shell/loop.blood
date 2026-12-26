@@ -183,6 +183,7 @@ priv fn Loop.sync_windows<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clo
             let sh = ui.Window.open(wide, high, spec.title, look, mode)
             if !sh.is_open() { continue }
             for f in kit.text.slanted() { let _ = sh.font(f.0, f.1, 0) }
+            for f in kit.title_faces() { let _ = sh.font(f.0, f.1, 0) }
             Native.watch(sh.host_handle())
             if spec.kept { Native.place_keep(sh.host_handle(), at[0], at[1], was) }
             l.opened += 1
@@ -603,7 +604,10 @@ priv fn slot_at<Msg>(w: ui.Scene<Msg>, i: u64) -> SlotAt {
     let part = ui.engine.clip_to(s.clip, s.rect)
     let under = w.slab.out.hits.view_of().any({ h => h.blocks && h.node > node && ui.engine.clip_to(h.at, part) == part })
     let (cut, light): (ui.Rect, f32) = if s.overlay { covered(w, node.to_u64(), part) } else { (ui.Rect.zero(), 1.0) }
-    let is: u32 = (if s.visible { 1 } else { 0 }) + (if s.overlay { 2 } else { 0 }) + (if under { 4 } else { 0 })
+    // A field's glow is there while the field has the keyboard.
+    let decl: view ui.engine.Decl = w.slab.v.decl
+    let shown = s.visible && (!kit.is_focus_slot(s.slot_id) || w.focused() == decl.id[decl.parent[node.to_u64()].to_u64()].child("text"))
+    let is: u32 = (if shown { 1 } else { 0 }) + (if s.overlay { 2 } else { 0 }) + (if under { 4 } else { 0 })
     SlotAt {
         id: s.slot_id, is, x: s.rect.x, y: s.rect.y, w: s.rect.w, h: s.rect.h
         clip_x: s.clip.x, clip_y: s.clip.y, clip_w: s.clip.w, clip_h: s.clip.h, radius: s.radii.tl

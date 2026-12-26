@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """What check.sh can tell without Blood: whether the Mac is needed for something else, who depends on whom, and
 whether the tests that the map names are there. facts.py busy [check | timed | play | measurement] | deps | map [STEP] | lint
-facts.py alone COMMAND.. runs COMMAND when no other Blood check runs. facts.py chosen [--all | --release | --base REF] is what check.sh runs,
+facts.py placed COMMAND.. runs COMMAND, a whole check, once one of this Mac's places for them is free. In a check, facts.py beside COMMAND.. runs a step
+that keeps the Mac busy, and facts.py quiet SECONDS COMMAND.. one while no check has such a step. facts.py chosen [--all | --release | --base REF] is what check.sh runs,
 and facts.py concerns --base REF says whether any of it is needed. facts.py tests test | asan | ubsan [PACKAGE..] runs the tests of those
 packages, or all. facts.py left_out STEP: what of a step this macOS doesn't run.
 facts.py build [--built] PACKAGE:PROGRAM.. builds programs into build/, or with --built says which of those there are of other code."""
@@ -16,8 +17,10 @@ import sys
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-# Outside the worktrees, so that all of them share it.
-LOCK = pathlib.Path.home() / "Library/Caches/clawban-blood-trials/check.lock"
+# Outside the worktrees, so that all of them share it. The first place has the name that the one lock had: a branch from then takes that one.
+LOCKS = pathlib.Path.home() / "Library/Caches/clawban-blood-trials"
+# What one whole check takes, by the runs that places() goes by, and what is left for everything else on the Mac, in GB.
+CORES_EACH, MEMORY_EACH, MEMORY_FOR_OTHERS = 10, 18, 12
 # What each kind of work can't have beside it. "window" is also for release builds and simulators.
 KEEPS_OUT = {
     "window": ("a measurement",),
@@ -56,6 +59,7 @@ PROGRAMS = {"build": ("mac:mac",), "engine": ENGINE, "mcp": (*ENGINE, "mcp.serve
             "workshop": (*ENGINE, "workshop.main:clawban-workshop")}
 # What `blood lint` finds in ours and stays as it is: the full name and the rule, and why. An entry that fits no finding is an error.
 ACCEPTED = {
+    ("kit.Theme.of", "bool_param_flag"): "the app has one call, with named values, and both bools may be left out",
     ("screens.sent.Sent.fails", "swappable_str_params"): "a key, a reason and two more that most calls leave out: a struct for them would only add lines",
     ("screens.theme.chosen", "bool_param_flag"): "the app has one call, with named values, and the second bool may be left out",
     ("screens.tour.facts", "bool_param_flag"): "the app has one call, with named values",
@@ -115,37 +119,79 @@ def busy(work="window"):
     return [f"{job} is running on this Mac; try again when it is done" for job in KEEPS_OUT[work] if job in found]
 
 
-def alone(*command, lock=LOCK, minutes=50):
-    """Becomes COMMAND, under `nice`, once this process has the lock. The system frees it when the process ends in any way.
+def places(cores=None, memory=None):
+    """How many whole checks this Mac has room for at once: see "What may run beside what" in AGENTS.md for where the numbers come from."""
+    cores = cores or os.cpu_count()
+    memory = memory or os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
+    return max(2, int(min(cores / CORES_EACH, (memory - MEMORY_FOR_OTHERS) / MEMORY_EACH)))
+
+
+def lock(at, how, file=None):
+    """Opens the file `at`, as number `file` if that is given, and gives the number once it has its lock, or None when that is taken and `how` has LOCK_NB.
+
+    It is a lock of `lockf`'s kind because that stays with this one process: children it leaves behind don't keep it, and the system frees it when
+    the process ends in any way."""
+    at.parent.mkdir(parents=True, exist_ok=True)
+    opened = os.open(at, os.O_RDWR | os.O_CREAT, 0o600)
+    if file is not None and file != opened:
+        os.dup2(opened, file)
+        # Now, as closing it later would give the lock away.
+        os.close(opened)
+        opened = file
+    try:
+        fcntl.lockf(opened, how)
+        return opened
+    except (BlockingIOError, PermissionError):
+        os.close(opened)
+        return None
+
+
+def placed(*command, locks=LOCKS, many=None, minutes=50):
+    """Becomes COMMAND, under `nice`, once this process has one of the places.
 
     The wait is long enough for a whole check on the build Mac, which took 42 minutes. rune-release.yml's limit counts on it.
-    It is a lock of `lockf`'s kind because that stays with this one process: children it leaves behind don't keep it.
-    COMMAND has it open as file 9, whatever else was open, and can close that for what it starts."""
-    lock.parent.mkdir(parents=True, exist_ok=True)
-    opened = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
-    file = os.dup2(opened, 9)
-    # Now, as closing it later would give the lock away.
-    if opened != file:
-        os.close(opened)
-    # When it was opened as 9 already, `dup2` leaves it as it is, and it would be closed for COMMAND.
-    os.set_inheritable(file, True)
+    COMMAND has the lock open as file 9, whatever else was open, and can close that for what it starts."""
+    files = [locks / ("check.lock" if n == 1 else f"check-{n}.lock") for n in range(1, (many or places()) + 1)]
     end, said = time.monotonic() + minutes * 60, None
-    while True:
-        try:
-            fcntl.lockf(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            break
-        except (BlockingIOError, PermissionError):
-            owner = os.pread(file, 1000, 0).decode()
-            if time.monotonic() > end:
-                return [f"FAIL  busy: waited {minutes} minutes for the Blood check of {owner}"]
-            if owner != said:
-                print(f"wait  up to {minutes} minutes for the Blood check of {owner}", flush=True)
-                said = owner
-            time.sleep(0.5)
-    os.ftruncate(file, 0)
-    os.pwrite(file, f"process {os.getpid()} in {ROOT}".replace(str(pathlib.Path.home()), "~").encode(), 0)
+    while all(lock(at, fcntl.LOCK_EX | fcntl.LOCK_NB, 9) is None for at in files):
+        # A place that is taken this moment may not say yet by whom.
+        owners = "; ".join(at.read_text() or "one that just began" for at in files)
+        if time.monotonic() > end:
+            return [f"FAIL  busy: waited {minutes} minutes for one of the {len(files)} places for a Blood check, taken by {owners}"]
+        if owners != said:
+            print(f"wait  up to {minutes} minutes for one of the {len(files)} places for a Blood check, taken by {owners}", flush=True)
+            said = owners
+        time.sleep(0.5)
+    os.set_inheritable(9, True)
+    os.ftruncate(9, 0)
+    os.pwrite(9, f"process {os.getpid()} in {ROOT}".replace(str(pathlib.Path.home()), "~").encode(), 0)
     os.nice(10)
     os.execv(command[0], command)
+
+
+# How the steps of several checks go beside each other. Those that keep the Mac busy share the lock "busy", and a second run of what was only late has it for
+# itself. Whoever wants it takes "turn" first, so a second run waits only for the steps that are already going, and later ones wait for it.
+def ran(command):
+    """Runs COMMAND, which gets none of the locks, and gives how it ended as a shell does."""
+    code = subprocess.run(command).returncode
+    return code if code >= 0 else 128 - code
+
+
+def beside(*command, locks=LOCKS):
+    turn = lock(locks / "turn.lock", fcntl.LOCK_SH)
+    lock(locks / "busy.lock", fcntl.LOCK_SH)
+    os.close(turn)
+    sys.exit(ran(command))
+
+
+def quiet(seconds, *command, locks=LOCKS):
+    end = time.monotonic() + float(seconds)
+    for name in "turn.lock", "busy.lock":
+        while lock(locks / name, fcntl.LOCK_EX | fcntl.LOCK_NB) is None:
+            if time.monotonic() > end:
+                return ["FAIL  not repeated in time: another Blood check still builds or tests"]
+            time.sleep(0.5)
+    sys.exit(ran(command))
 
 
 def allowed():
@@ -554,7 +600,7 @@ def lint():
 
 
 if __name__ == "__main__":
-    facts = {"busy": busy, "alone": alone, "deps": deps, "map": test_map, "lint": lint, "chosen": chosen, "concerns": concerns, "left_out": left_out, "tests": tests, "build": build}
+    facts = {"busy": busy, "placed": placed, "beside": beside, "quiet": quiet, "deps": deps, "map": test_map, "lint": lint, "chosen": chosen, "concerns": concerns, "left_out": left_out, "tests": tests, "build": build}
     problems = facts[sys.argv[1]](*sys.argv[2:])
     for problem in problems:
         print(problem)

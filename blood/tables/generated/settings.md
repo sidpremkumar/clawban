@@ -5,6 +5,7 @@
 | Record timings | `app.perfTimings` | false | Writes how long things take to the log in Diagnostics. |
 | Board for quick tasks | `app.quickAddBoard` | .None | Unset, it is the first personal board. |
 |  | `app.tourSeen` | false | Whether Getting Started was shown. |
+| Effects | `appearance.effects` | true | The glow, the rain and the little creature of Blood and Hemo. Without them they keep their colors and fonts. |
 | Cards at work stand out | `appearance.loudWorkingCards` | false | Colors the whole card while its agent works, and a light runs round it. |
 | Appearance | `appearance.mode` | .System | Light, dark, or as the Mac is. |
 | Column colors | `appearance.roleColors` | Map.new() | A hex color by the column's role. |

@@ -706,6 +706,111 @@ test "a card at work has a claw, and a light on its edge only for whoever wants 
     assert !r.w.wants_frame_now()
 }
 
+priv fn themed(id: str, move columns: Vec<Column>, effects: bool = true) -> Rig {
+    let r = rig(move columns)
+    if kit.built_in_theme(id) is .Some(s) { r.a.t = kit.Theme.of(s.palette(.Dark), .Mac, kit.Zoom.actual(), false, effects) }
+    r.a.b.moments = r.a.t.traits.moments
+    r.settle()
+    r
+}
+/// How many places there are for this, whatever its colour, and the number the last of them has.
+priv fn Rig.has(r: Rig, motion: kit.Motion) -> (u64, f32) {
+    let (n, number) = (0u64, 0.0f32)
+    for s in r.w.surfaces() { if (s.slot_id - kit.MOVING_SLOTS) / 256 == std.arena.Ordinal.index(motion).to_u32() { n += 1; number = s.radii.tl } }
+    (n, number)
+}
+
+test "in Blood it rains for as many agents as work, up to four, one empty column has company, and what waits glows" {
+    let some: fn(u64) -> Vec<Column> = { n =>
+        let all = cols([0, 6, 0])
+        for i in 0..n { all[1].cards[i].agent = .Working { since: "4m" } }
+        all[1].cards[5].agent = .Waiting { asks: "Agent asks", detail: "" }
+        all
+    }
+    for (n, much) in [(0u64, 0.0f32), (2, 2.0), (5, 4.0)] {
+        let r = themed("blood", some(n))
+        assert r.has(.Rain) == (1, much) && r.has(.Creature).0 == 1 && r.has(.Halftone).0 == 2 && r.has(.Glow).0 == 1
+        assert r.has(.Drop).0 == n && r.has(.Claw).0 == 0 && r.all_says().contains("No cards. Suspicious.")
+        assert !r.w.wants_frame_now() && r.a.b.next_due() is .None
+    }
+    for r in [themed("blood", some(2), false), themed("grove", some(2))] {
+        for motion in [kit.Motion.Rain, .Creature, .Halftone, .Glow, .Drop, .Ink] { assert r.has(motion).0 == 0 }
+        assert r.has(.Claw).0 == 2 && r.all_says().contains("No cards")
+    }
+}
+
+priv fn at_seven(agent: Agent, finished: bool, state: PullState) -> Card { Card { id: "x", title: "X", agent: agent.clone(), finished, pulls: [Pull { number: 7, state, url: "https://github.com/acme/harbor/pull/7" }] } }
+priv fn open_or_done(c: Card, done: bool) -> Vec<Column> {
+    let all: Vec<Column> = [Column { id: "a", title: "A", color: kit.white(0.5) }, Column { id: "b", title: "B", color: kit.white(0.5), done: true }]
+    all[if done { 1u64 } else { 0 }].cards.push(c.clone())
+    all
+}
+
+test "a card shows once that its agent finished, its pull request was merged or it is done, and nothing else does" {
+    let works = at_seven(.Working { since: "4m" }, false, .Open)
+    for (next, done, what) in [
+        (at_seven(.Quiet { says: "Agent finished" }, true, .Open), false, Option<Moment>.Some(.Swept)), (at_seven(.Working { since: "5m" }, false, .Merged), false, .Some(.Swept))
+        (at_seven(.Quiet { says: "Agent stopped" }, false, .Open), false, .None), (at_seven(.Failed { why: "Agent failed", detail: "" }, false, .Open), false, .None), (works.clone(), false, .None)
+        (at_seven(.Quiet { says: "Agent finished" }, true, .Merged), true, .Some(.Done))
+    ] {
+        let r = themed("blood", open_or_done(works, false))
+        r.a.b.show(open_or_done(next, done))
+        // The claw brings it first.
+        r.settle()
+        if done { assert r.has(.Stamp).0 == 0 }
+        let steps: u64 = 0
+        while r.a.b.moment("x") is .None && steps < 600 { r.frames(1); steps += 1 }
+        assert r.a.b.moment("x") == what
+        assert (r.has(.Sweep).0, r.has(.Stamp).0) == (if what == .Some(.Swept) { 1 } else { 0 }, if what == .Some(.Done) { 1 } else { 0 })
+        if what is .None { continue }
+        assert r.a.b.next_due() is .Some(_) && !r.w.wants_frame_now()
+        r.frames(1, 1500)
+        assert r.has(.Sweep).0 + r.has(.Stamp).0 == 0 && r.a.b.next_due() is .None
+        // The same page once more is no news.
+        r.a.b.show(open_or_done(next, done))
+        r.frames(2)
+        assert r.a.b.moment("x") is .None
+    }
+    // By hand, and in a theme without it.
+    for (id, stamps) in [("blood", 1u64), ("grove", 0)] {
+        let r = themed(id, open_or_done(at_seven(.None { can_start: false }, false, .Open), false))
+        r.carry(0, 0, 326.0, 300.0)
+        r.drop()
+        r.frames(2)
+        assert r.a.b.cols[1].cards.len() == 1 && r.has(.Stamp).0 == stamps
+    }
+}
+
+test "a card that is done stays for its stamp where the Done column is out of sight, and then goes" {
+    let with: fn(bool) -> Vec<Column> = { x =>
+        let all = cols([3])
+        if x { all[0].cards.push(Card { id: "x", title: "X" }) }
+        all
+    }
+    for (id, stays) in [("blood", true), ("grove", false)] {
+        let r = themed(id, with(true))
+        // The page may come more than once meanwhile.
+        for _ in 0..3u64 {
+            r.a.b.sees_off(["x", "gone long ago"])
+            r.a.b.show(with(false))
+            r.frames(1)
+            assert r.a.b.cols[0].cards.len() == (if stays { 4 } else { 3 })
+        }
+        assert r.has(.Stamp).0 == (if stays { 1 } else { 0 })
+        r.frames(1, 1500)
+        r.settle()
+        assert r.a.b.cols[0].cards.len() == 3 && r.has(.Stamp).0 == 0 && r.a.b.next_due() is .None
+        r.a.b.sees_off(["x"])
+        r.a.b.show(with(false))
+        assert r.a.b.cols[0].cards.len() == 3
+    }
+    // One that is deleted has none.
+    let r = themed("blood", with(true))
+    r.a.b.sees_off([])
+    r.a.b.show(with(false))
+    assert r.a.b.cols[0].cards.len() == 3
+}
+
 /// All a screen reader comes by, a line each.
 priv fn Rig.all_says(r: Rig) -> str {
     let out = ""

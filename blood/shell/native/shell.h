@@ -111,6 +111,18 @@ _Static_assert(DROP_SLOTS < MOVING_SLOTS, "drop zones collide with moving slots"
 // Whether text that is dropped on it goes to its box: in a dialog, where AppKit finds the zone and not the box.
 - (void)takesText:(bool)is;
 @end
+// The numbers of kit.Motion (kit/moving.blood) after those that moving.m draws: first the voice's wave (voice_wave.m), and from FLAIR_MOTIONS on
+// those of a theme's own (flair.m).
+enum { WAVE_LISTENS = 6, WAVE_THINKS, WAVE_SPEAKS, WAVE_SETTLES, WAVE_LANDS, FLAIR_MOTIONS, MOVING_TONES = 256 };
+// Whether one lies under everything Blood draws, on the window's ground.
+bool shell_flair_under(uint32_t motion);
+@interface ShellFlair : NSObject
+- (instancetype)initWithMotion:(uint32_t)motion tone:(uint32_t)tone in:(NSView *)view;
+@property (readonly) CGFloat reach;
+- (void)draw:(NSSize)size number:(CGFloat)number fresh:(bool)fresh;
+// `calm`: nothing is to move, though someone sees it.
+- (void)run:(bool)run calm:(bool)calm;
+@end
 @interface ShellMoving : NSView
 // One for that slot: a ShellWave if it is the voice's.
 + (ShellMoving *)forSlot:(uint32_t)slot;
@@ -120,8 +132,7 @@ _Static_assert(DROP_SLOTS < MOVING_SLOTS, "drop zones collide with moving slots"
 - (void)drawWithRadius:(CGFloat)radius;
 - (void)run:(bool)run;
 @end
-// The wave of the voice, which Metal draws (voice_wave.m). Its motions come after all others.
-enum { WAVE_LISTENS = 6, WAVE_THINKS, WAVE_SPEAKS, WAVE_SETTLES, WAVE_LANDS, MOVING_TONES = 256 };
+// The wave of the voice, which Metal draws (voice_wave.m).
 @interface ShellWave : ShellMoving
 @end
 // Linear red, green, blue and alpha of a kit.Tone, clear for one that isn't there (moving.m).
