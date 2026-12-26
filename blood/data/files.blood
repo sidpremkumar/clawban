@@ -1,4 +1,4 @@
-/// `workspace.json`: all boards in one file, saved whole. The engine alone reads and writes it.
+/// All boards as one record. `store` saves it in parts in `clawban.bdb`; before, it was `workspace.json`. The engine alone reads and writes it.
 namespace data
 
 pub const SCHEMA: u32 = 3
@@ -146,7 +146,7 @@ pub fn Workspace.makes_issue(w: Workspace, card: base.Id<base.of.Card>) -> Optio
     @std.Json(omit_empty: true) pub recovered: Vec<base.Moment> = []
 }
 
-/// `session-restarts.json`, by the thread's id. Another `version` is refused, and nothing is written over it.
+/// `restarts/threads` in `clawban.bdb`, by the thread's id. Another `version` is refused, and nothing is written over it.
 @derive(std.Json, Eq) pub struct SessionRestarts { pub threads: Map<str, json.Kept<Restarted>> = Map.new(), pub version: u32 }
 
 /// Everybody with a seat on the board: its captain, its minion, and the mates of the missions that are open. One that is filed away has none.

@@ -58,7 +58,8 @@ NOT_FOR_A_RELEASE = ("test", "asan", "ubsan", "hands", "bar", "drain", "frame", 
 # What only `check.sh --all` runs: next to the other steps these took half an hour more. For a pull request they are named, with the packages they would have had.
 NOT_FOR_A_PULL = ("asan", "ubsan")
 # The steps that run scripts/STEP/check.sh as `pack` does, and the programs that each of them starts, as PACKAGE:FILE.
-ENGINE = ("engine.rounds:engine-rounds", "engine.trial:engine-trial")
+# The last one reads what is saved, for the scripts: scripts/store/state.py.
+ENGINE = ("engine.rounds:engine-rounds", "engine.trial:engine-trial", "store.rounds:rounds")
 PROGRAMS = {"build": ("mac:mac",), "engine": ENGINE, "mcp": (*ENGINE, "mcp.server:clawban-mcp-server", "mcp.bridge:clawban-mcp"), "recover": ("recover.trial:recover-trial", "recover.beside:clawban-guard"),
             "workshop": (*ENGINE, "workshop.main:clawban-workshop")}
 # What `blood lint` finds in ours and stays as it is: the full name and the rule, and why. An entry that fits no finding is an error.
@@ -270,7 +271,7 @@ WRITES = re.compile(r"\.append\([^()]*,|\.Logs\b|\bStdio\.(?:eprint|write_err)|\
 # These may have words that somebody else wrote, and have them from `keys.Redactor`: the whole text first, cut after it.
 CLEANED = {"engine/debug.blood", "engine/notices.blood", "engine/traces.blood", "mac/chats.blood", "mac/logs.blood", "rex/audit.blood"}
 # These only hand on what was cleaned, open the folder, or have nothing but Clawban's own words.
-OWN_WORDS = {"engine/keep.blood", "engine/main/main.blood", "engine/journal.blood", "engine/server.blood", "engine/workshop.blood", "files/folder.blood", "graph/originals.blood", "ios/app/PhoneView.m", "mac/demo.blood", "mac/main.blood",
+OWN_WORDS = {"engine/keep.blood", "engine/main/main.blood", "engine/server.blood", "engine/workshop.blood", "files/folder.blood", "graph/originals.blood", "ios/app/PhoneView.m", "mac/demo.blood", "mac/main.blood",
              "mac/window.blood", "mcp/bridge/main.blood", "mcp/serve.blood", "mcp/server/main.blood", "shell/native/app.m", "shell/native/composer.m", "shell/native/voice_wave.m", "store/held.blood", "workshop/main/main.blood"}
 
 

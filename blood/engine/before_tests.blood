@@ -205,7 +205,7 @@ test "nothing from before goes out by itself, neither at the first start nor aft
                 for start in 0..3u64 {
                     // Then the user puts the backup in place, which is the older Clawban's boards.
                     let folder: str = place.path()
-                    if start == 2 { std.sys.Fs.rename("$folder/workspace.backup.json", "$folder/workspace.json")? }
+                    if start == 2 { std.sys.Fs.rename("$folder/clawban.backup.bdb", "$folder/clawban.bdb")? }
                     let begun: base.Moment = base.Moment.at(std.sys.Clock.wall())
                     let held: Shared<std.sync.Mutex<store.Held>> = hold(place)?
                     defer let_go(move held)
@@ -215,6 +215,8 @@ test "nothing from before goes out by itself, neither at the first start nor aft
                         if !is_held { o.boards = json.keep(boards.clone()) }
                         // As if a sync or a rule had changed every card since: that is no word of the user's.
                         if start == 1 { for card in mut o.boards.value.cards { card.value.updated_at = base.Moment.at(std.sys.Clock.wall()) } }
+                        // The first save of an engine copies what the one before it left.
+                        if start == 1 { let _ = Keeper.save(place.path(), o.boards)? }
                         let day: Shared<std.sync.Mutex<Day>> = Shared.new_mutex<Day>(Day { o })
                         defer Shared.release_mutex<Day>(move day)
                         Day.lives(day, 90)?
@@ -263,8 +265,14 @@ test "our own backup put back sends nothing that went out since, neither then no
         provide { std.sys.Clock.Test, NoHashes, InMind(marks), rules.Rules, linear.Sync, OnThisMac, outside.FakeAgents(known), outside.FakeGitHub(known), outside.FakeLinear(known) } { provide { missions.Rules } {
             std.sys.Clock.sleep(std.time.Duration { ns: AT.ms * 1_000_000 })
             files.Folder.open(folder)?.save_noted("workspace.json", std.bytes.of_str(std.json.encode<json.Kept<data.Workspace>>(ours)))?
+            // It was taken over the day before.
+            if true {
+                let held: Shared<std.sync.Mutex<store.Held>> = hold(place)?
+                defer let_go(move held)
+                provide { InStore(place, held) } { let _ = Owner.start("b", place, held, data.Seen { at: AT, zone_minutes: 0 })? }
+            }
             for start in 0..3u64 {
-                if start == 1 { std.sys.Fs.rename("$folder/workspace.backup.json", "$folder/workspace.json")? }
+                if start == 1 { std.sys.Fs.rename("$folder/clawban.backup.bdb", "$folder/clawban.bdb")? }
                 let held: Shared<std.sync.Mutex<store.Held>> = hold(place)?
                 defer let_go(move held)
                 provide { InStore(place, held) } {
@@ -284,7 +292,7 @@ test "our own backup put back sends nothing that went out since, neither then no
                     if start == 0 {
                         // The day on which all of it went out, and the backup is from its beginning.
                         for kind in ["Old words.", "Card ends", "Card new", "restarted captain", "save_milestone"] { if !out.any({ line => line.contains(kind) }) { std.test.fail_msg("no $kind in\n${std.text.join(out, "\n")}") } }
-                        assert std.sys.Fs.read_text("$folder/workspace.backup.json")?.contains("Old words.")
+                        assert std.text.from_utf8_lossy(std.sys.Fs.read("$folder/clawban.backup.bdb")?).contains("Old words.")
                     } else {
                         if !out.is_empty() { std.test.fail_msg("start $start:\n${std.text.join(out, "\n")}") }
                         Shared.with_mutex(day) { mut d =>
@@ -368,8 +376,6 @@ test "what waits from before goes out at the user's own word, one by one, and cl
             assert is_done(mut o, .User, .Card(.Edit { card: nth<base.of.Card>(1, 8), edits: [.Title("Own words")] }), at.plus(base.Span.minutes(1))) && !o.boards.value.keeps_unsent(nth<base.of.Card>(1, 8))
             assert o.before_page().rows == [.Linear { cards: 1, missions: 1 }]
             assert is_done(mut o, .User, .Crew(.FromBefore(all[3].clone())), at) && o.before_page().rows.is_empty() && !o.boards.value.keeps_unsent(nth<base.of.Card>(1, 8))
-            // On this made-up disk no file has a note, and the user reads that.
-            assert o.read(.Health)? is .Health(troubles) && troubles.any({ one => one.text.contains("can't mark what this Clawban wrote") })
             let hello: data.Command = .Agent(.Send { thread: text_id("captain"), text: "Hello", deliver: .Steer })
             let _ = is_done(mut o, .Agent, hello, at)
             assert o.boards.value.holds_seat(text_id("captain"))

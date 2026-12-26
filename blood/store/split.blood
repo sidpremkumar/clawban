@@ -1,0 +1,61 @@
+/// The boards as [[AppDb]] has them: each board, card, waiting message, and all missions of a board under a key of its own, so that a save writes
+/// only what changed. Put together again they are one JSON object, as `workspace.json` was, and it is read with the same doubts.
+namespace store
+
+/// All that is in no list below.
+const ROOT: str = "workspace"
+const ORDER: str = "order"
+const LISTS: [str; 5] = ["boards", "cards", "outbox", "missions", "linearSync"]
+
+/// What an entry of one of the maps is called there. The key of its value may be another, as not every name can be one.
+@derive(std.Json, Eq) struct Named { at: str, name: str }
+
+/// The keys of the values, in the order of the lists.
+@derive(std.Json, Eq) struct Order { boards: Vec<str> = [], cards: Vec<str> = [], outbox: Vec<str> = [], missions: Vec<Named> = [], linear: Vec<Named> = [] }
+
+fn is_of_boards(key: str) -> bool { key == ROOT || key == ORDER || ["boards/", "cards/", "outbox/", "missions/", "linear/"].any({ start => key.starts_with(start) }) }
+
+/// `start` and `name`, or a number when the name can't be in a key or somebody has it.
+priv fn place_for(docs: Map<str, str>, start: str, name: str) -> str {
+    let is_plain = !name.is_empty() && name.len() <= 128 && !std.bytes.of_str(name).any({ b => !(std.text.is_ascii_alnum(b) || b == '-' || b == '_' || b == '.' || b == ':') })
+    if is_plain && !docs.contains_str("$start$name") { return "$start$name" }
+    let n: u64 = 1
+    while docs.contains_str("$start~$n") { n += 1 }
+    "$start~$n"
+}
+
+/// Every value by its key.
+fn parted(boards: json.Kept<data.Workspace>) -> Map<str, str> {
+    let (out, order): (Map<str, str>, Order) = (Map.new(), Order {})
+    for one in boards.value.boards { let at = place_for(out, "boards/", one.value.id.text()); out.insert(at.clone(), std.json.encode<json.Kept<data.Board>>(one)); order.boards.push(at) }
+    for one in boards.value.cards { let at = place_for(out, "cards/", one.value.id.text()); out.insert(at.clone(), std.json.encode<json.Kept<data.Card>>(one)); order.cards.push(at) }
+    for one in boards.value.outbox { let at = place_for(out, "outbox/", one.value.id); out.insert(at.clone(), std.json.encode<json.Kept<data.Letter>>(one)); order.outbox.push(at) }
+    for (name, all) in boards.value.missions.entries() { let at = place_for(out, "missions/", name); out.insert(at.clone(), std.json.encode<Vec<json.Kept<data.Mission>>>(all)); order.missions.push(Named { at, name: name.clone() }) }
+    for (name, all) in boards.value.linear_sync.entries() { let at = place_for(out, "linear/", name); out.insert(at.clone(), std.json.encode<Map<str, json.Kept<data.AgreedIssue>>>(all)); order.linear.push(Named { at, name: name.clone() }) }
+    let rest = json.Kept<data.Workspace> { value: data.Workspace { boards: [], cards: [], outbox: [], missions: Map.new(), linear_sync: Map.new(), ..boards.value.clone() }, extras: boards.extras.clone() }
+    out.insert(ROOT.clone(), std.json.encode<json.Kept<data.Workspace>>(rest))
+    out.insert(ORDER.clone(), std.json.encode<Order>(order))
+    out
+}
+
+/// The one object. It fails when a value isn't there.
+fn joined_up(docs: Map<str, str>) -> str fails { Unfit } {
+    let missing = Unfit { why: "a part of the boards is missing" }
+    let listed = docs.lookup(ORDER) ?? fail missing.clone()
+    let order = std.json.decode<Order>(listed) catch { std.json.Bad { .. } => fail missing.clone() }
+    let root = docs.lookup(ROOT) ?? fail missing.clone()
+    let parts = json.members(std.bytes.of_str(root)) catch { std.json.Bad { .. } => fail missing.clone() }
+    parts.retain({ part => !LISTS.any({ name => name == part.key }) })
+    for (name, keys) in [("boards", order.boards.clone()), ("cards", order.cards.clone()), ("outbox", order.outbox.clone())] {
+        if keys.is_empty() && name == "outbox" { continue }
+        let all: Vec<str> = []
+        for key in keys { all.push(docs.lookup(key) ?? fail missing.clone()) }
+        parts.push(json.Extra { key: name.clone(), raw: "[${std.text.join(all, ",")}]" })
+    }
+    for (name, entries) in [("missions", order.missions.clone()), ("linearSync", order.linear.clone())] {
+        let all: Vec<json.Extra> = []
+        for one in entries { all.push(json.Extra { key: one.name.clone(), raw: docs.lookup(one.at) ?? fail missing.clone() }) }
+        parts.push(json.Extra { key: name.clone(), raw: "{${std.text.join(all.map({ one => "${std.json.encode<str>(one.key)}:${one.raw}" }), ",")}}" })
+    }
+    json.object(mut parts)
+}

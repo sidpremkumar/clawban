@@ -1,13 +1,12 @@
-/// The Rust app keeps its unsent messages in `outbox.json`. After a change to this app they are taken over once, given up:
-/// they are shown, and go out only when the user says so. Then the file goes, or the Rust app would send them as well as soon as
-/// somebody changes back.
+/// The Rust app kept its unsent messages in `outbox.json`, which `store` has under [[store.RUST_OUTBOX]]. After a change to this app they are
+/// taken into the boards once, given up: they are shown, and go out only when the user says so. Then what was in the file goes.
 ///
 /// Any of them may have arrived. The file is from before the last send, so when that was cut off, what was on its way stands there
 /// as if it had never been tried: a batch with `failedSends` 0, or lines still in `pending`.
 namespace engine
 
 const RUSTS: str = "outbox.json"
-/// In the boards' file: the ids of what was taken over, until `outbox.json` is gone. The user may have sent or dropped them by then.
+/// In the boards: the ids of what was taken over, until the rest is gone. The user may have sent or dropped them by then.
 const TAKEN: str = "taken"
 const FROM_BEFORE: str = "it was waiting in boards that this Clawban didn't save last, and it may have arrived all the same. It goes out only if you send it again."
 
@@ -42,9 +41,9 @@ fn seat_of(boards: data.Workspace, thread: base.TextId<base.of.Thread>) -> Optio
     .Some((board, seat))
 }
 
-/// First they are saved here, and then the file goes. An engine that ends in between finds them again by their ids. What fails is told in
+/// First they are saved here, and then the rest goes. An engine that ends in between finds them again by their ids. What fails is told in
 /// `Health` and tried again at the next start.
-pub fn Owner.take_rusts(mut o: Owner, at: base.Moment) needs { Rules, Saves, files.Notes } {
+pub fn Owner.take_rusts(mut o: Owner, at: base.Moment) needs { Rules, Saves } {
     if o.is_quiet || o.is_dry_run { return }
     if (try o.take(at)) is .Err(why) {
         o.left_behind = .Some(data.Trouble { since: at, text: why.why, in_files: true })
@@ -52,10 +51,8 @@ pub fn Owner.take_rusts(mut o: Owner, at: base.Moment) needs { Rules, Saves, fil
     }
 }
 
-priv fn Owner.take(mut o: Owner, at: base.Moment) needs { Rules, Saves, files.Notes } fails { data.Refused } {
-    let folder: files.Folder = o.folder.clone()
-    // One that only iCloud has isn't gone, so what was taken over from it stays known.
-    let bytes: Option<Vec<u8>> = folder.load_here(RUSTS, MOST_BYTES) catch { e => fail data.Refused { why: e.text() } }
+priv fn Owner.take(mut o: Owner, at: base.Moment) needs { Rules, Saves } fails { data.Refused } {
+    let bytes: Option<Vec<u8>> = Keeper.doc(o.home, store.RUST_OUTBOX)?
     let batches: Vec<RustBatch> = if bytes is .Some(there) { read(there)? } else { [] }
     if batches.is_empty() { o.forget_taken(at); return }
     let next: json.Kept<data.Workspace> = o.boards.clone()
@@ -77,13 +74,13 @@ priv fn Owner.take(mut o: Owner, at: base.Moment) needs { Rules, Saves, files.No
     }
     set_noted(mut next, taken, TAKEN)
     if next != o.boards && o.commit(next, at) is .Some(why) { fail why }
-    // The file goes only once there is a line for all of it that wasn't taken over.
+    // It goes only once there is a line for all of it that wasn't taken over.
     if !lost.write(o.home) { fail data.Refused { why: "$RUSTS stays, because logs/moves.log can't be written: it has messages for a thread that no board has any more." } }
-    folder.remove(RUSTS) catch { e => fail data.Refused { why: e.text() } }
+    Keeper.keep(o.home, [store.Change { key: store.RUST_OUTBOX }])?
     o.forget_taken(at)
 }
 
-/// The file is gone. Another one there later is new, whatever is in it. Should the save fail, the next start does it.
+/// It is gone. Another one there later is new, whatever is in it. Should the save fail, the next start does it.
 priv fn Owner.forget_taken(mut o: Owner, at: base.Moment) needs { Rules, Saves } {
     let next: json.Kept<data.Workspace> = o.boards.clone()
     set_noted(mut next, [], TAKEN)
