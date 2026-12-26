@@ -1,0 +1,43 @@
+/// `clawban_usage`: what is left of the providers' quotas, from the page that the engine has in memory. It asks nobody outside and changes nothing.
+namespace mcp.tools
+
+@derive(std.Json) struct UsageInfo {
+    /// When Clawban asked the sources last.
+    @std.Json(omit_empty: true) looked_at: Option<str>
+    low_below_pct: u64
+    quotas: Vec<QuotaInfo>
+    /// What is low, that with the least left first.
+    warnings: Vec<str>
+    /// Why a source gave nothing.
+    @std.Json(omit_empty: true) sources_without_answer: Option<Vec<SourceTrouble>>
+}
+/// Each field stands here by name, so nothing that a source said gets out by itself. `source` is the adapter.
+@derive(std.Json) struct QuotaInfo {
+    provider: str, @std.Json(omit_empty: true) account: Option<str>, window: str
+    @std.Json(omit_empty: true) remaining_pct: Option<u64>, @std.Json(omit_empty: true) used_pct: Option<u64>
+    @std.Json(omit_empty: true) resets_at: Option<str>, @std.Json(omit_empty: true) resets_in: Option<str>
+    source: str, fetched_at: str, stale: bool, low: bool
+    @std.Json(omit_empty: true) error: Option<str>
+}
+@derive(std.Json) struct SourceTrouble { source: str, why: str }
+
+fn usage(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let only: Option<str> = call.words("provider")?
+    let .Own(.Usage(all)) = data.Engine.read(.Usage)? else { fail unexpected() }
+    let shown: data.UsageSnapshot = data.UsageSnapshot { quotas: [q.clone() for q in all.quotas if only.is_none() || only == .Some(q.provider.clone())], ..all.clone() }
+    let warnings: Vec<str> = ["${q.provider} ${q.remaining_pct ?? 0}% left" for q in shown.low(call.now)]
+    let lines: str = std.text.join(shown.lines(call.now), "\n")
+    // How an account and a window are called, the source said.
+    let words: str = if !shown.quotas.is_empty() { call.fence.block(lines) } else if all.quotas.is_empty() { lines } else { "No source says what is left of ${only ?? ""}." }
+    if !warnings.is_empty() { words.push("\nLow: ${std.text.join(warnings, "; ")}.") }
+    said(words, UsageInfo {
+        looked_at: if all.looked_at is .Some(at) { .Some(iso(at)) } else { .None }, low_below_pct: data.LOW_QUOTA, warnings
+        quotas: [QuotaInfo {
+            provider: q.provider.clone(), account: if q.account_label == "" { .None } else { .Some(q.account_label.clone()) }, window: q.window_label.clone()
+            remaining_pct: q.remaining_pct, used_pct: q.used_pct, resets_at: if q.resets_at is .Some(at) { .Some(iso(at)) } else { .None }
+            resets_in: if q.resets_at is .Some(at) && at.ms > call.now.ms { .Some(data.countdown(at.since(call.now))) } else { .None }
+            source: q.source.title(), fetched_at: iso(q.fetched_at), stale: q.is_stale(call.now), low: q.is_low(call.now), error: q.error.clone()
+        } for q in shown.quotas]
+        sources_without_answer: if all.troubles.is_empty() { .None } else { .Some([SourceTrouble { source: one.source.title(), why: one.why.clone() } for one in all.troubles]) }
+    })?
+}

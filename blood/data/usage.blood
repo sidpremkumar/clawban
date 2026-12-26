@@ -95,14 +95,14 @@ priv fn UsageReading.window(r: UsageReading, label: str) -> str {
     if r.is_part && label != "" { "$name ($label)" } else { name }
 }
 
-/// A label from outside, short and in one line. An address keeps its first letter and its host, and a word as long as a key is gone.
+/// A label from outside, short and in one line. An address keeps its first letter and its host. What has a key in it, or a word as long as one, is no label.
 priv fn label_of(said: str) -> str {
     let words: Vec<str> = []
     for word in base.without_secrets(said, []).split_whitespace() {
-        if word.contains("[REDACTED") { continue }
+        if word.contains("[REDACTED") { return "" }
         let shown: str = word.clone()
         if (try word.find("@")) is .Ok(at) { shown = "${base.first_chars(word, 1)}…${word[at..]}" }
-        if shown.len() > LONGEST_WORD + 8 || !word.contains("@") && word.len() > LONGEST_WORD { continue }
+        if shown.len() > LONGEST_WORD + 8 || !word.contains("@") && word.len() > LONGEST_WORD { return "" }
         words.push(shown)
     }
     base.cut(std.text.join(words, " "), LABEL)
@@ -119,8 +119,9 @@ pub fn UsageSnapshot.then(s: UsageSnapshot, next: UsageSnapshot) -> UsageSnapsho
     UsageSnapshot { quotas: [q.clone() for q in s.quotas if now.since(q.fetched_at).ms <= GONE_AFTER.ms], ..next.clone() }
 }
 
-priv fn ProviderQuota.is_over(q: ProviderQuota, now: base.Moment) -> bool { if q.resets_at is .Some(at) { at.ms <= now.ms } else { false } }
-pub fn ProviderQuota.is_stale(q: ProviderQuota, now: base.Moment) -> bool { now.since(q.fetched_at).ms > STALE_AFTER.ms }
+/// Its window began again since it was read, so nobody knows how much is left.
+pub fn ProviderQuota.is_over(q: ProviderQuota, now: base.Moment) -> bool { if q.resets_at is .Some(at) { at.ms <= now.ms } else { false } }
+pub fn ProviderQuota.is_stale(q: ProviderQuota, now: base.Moment) -> bool { q.is_over(now) || now.since(q.fetched_at).ms > STALE_AFTER.ms }
 /// In a window what is left only gets less, so an old number that was low still is, until the window starts again.
 pub fn ProviderQuota.is_low(q: ProviderQuota, now: base.Moment) -> bool { !q.is_over(now) && (q.remaining_pct ?? 100) < LOW_QUOTA }
 
@@ -150,11 +151,17 @@ pub fn ProviderQuota.name(q: ProviderQuota) -> str {
 }
 /// "42% left, resets in 2h 14m".
 pub fn ProviderQuota.state(q: ProviderQuota, now: base.Moment) -> str {
+    let after = q.after(now)
+    if q.error.is_some() || q.is_over(now) { return after }
+    "${q.remaining_pct ?? 0}% left${if after == "" { "" } else if after.starts_with("(") { " $after" } else { ", $after" }}"
+}
+/// The same without the number: "resets in 2h 14m (read 45m ago)".
+pub fn ProviderQuota.after(q: ProviderQuota, now: base.Moment) -> str {
     if q.error is .Some(why) { return why.clone() }
     if q.is_over(now) { return "has started again since it was last read" }
-    let resets: str = if q.resets_at is .Some(at) { ", resets ${countdown(at.since(now))}" } else { "" }
-    let age: str = if q.is_stale(now) { " (read ${now.since(q.fetched_at).ago()})" } else { "" }
-    "${q.remaining_pct ?? 0}% left$resets$age"
+    let resets: str = if q.resets_at is .Some(at) { "resets ${countdown(at.since(now))}" } else { "" }
+    let age: str = if q.is_stale(now) { "(read ${now.since(q.fetched_at).ago()})" } else { "" }
+    "$resets $age".trim().clone()
 }
 pub fn ProviderQuota.line(q: ProviderQuota, now: base.Moment) -> str { "${q.name()}: ${q.state(now)}" }
 

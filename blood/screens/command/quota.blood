@@ -1,0 +1,39 @@
+/// "How much quota do I have left?", from the page that the engine has in memory.
+namespace screens.command
+
+/// The section of Settings that has all of it.
+priv const QUOTAS: str = "usage"
+priv const PROVIDERS: [str; 4] = ["Claude", "Codex", "Gemini", "Cursor"]
+
+/// Not what somebody decided about quotas, which is in the memory.
+fn asks_what_is_left(words: Vec<str>) -> bool {
+    if words.any({ word => is_among(["decide", "decided", "remember", "why", "who"], word) }) { return false }
+    let left = words.any({ word => is_among(["left", "remaining", "reset", "resets"], word) })
+    if words.any({ word => is_among(["quota", "quotas"], word) }) { return left || words.any({ word => is_among(["much", "most", "my", "low", "have"], word) }) }
+    left && (named(words) is .Some(_) || words.any({ word => is_among(["usage", "limit", "limits", "credits", "tokens"], word) }))
+}
+priv fn named(words: Vec<str>) -> Option<str> {
+    for word in words { if data.usage_provider(word) is .Some(provider) { return .Some(provider) } }
+    .None
+}
+
+/// A line for each provider, that with the least left first.
+fn Known.what_is_left(k: Known, words: Vec<str>) -> Answer {
+    let only = named(words)
+    let all: Vec<(u64, Fact, str)> = []
+    for provider in PROVIDERS {
+        if only is .Some(one) { if one != provider { continue } }
+        let its: Vec<data.ProviderQuota> = [q.clone() for q in k.usage.quotas if q.provider == provider]
+        if its.is_empty() { continue }
+        its.sort_by_key({ q => q.remaining_pct ?? 101 })
+        let lines = ["${if q.account_label == "" { q.window_label.clone() } else { "${q.account_label}, ${q.window_label}" }} ${q.state(k.now)}" for q in its]
+        let says = if its[0].error is .Some(why) { "$provider: $why" } else { "$provider has ${its[0].state(k.now)}." }
+        all.push((its[0].remaining_pct ?? 101, Fact { text: "$provider: ${std.text.join(lines, " · ").trim()}", source: its[0].source.title(), leads: .Setting(QUOTAS) }, says))
+    }
+    all.sort_by_key({ one => one.0 })
+    if all.is_empty() {
+        let text: str = if only is .Some(provider) && !k.usage.quotas.is_empty() { "No source says what is left of $provider." } else { k.usage.lines(k.now)[0].clone() }
+        return Answer { facts: [Fact { text, source: "Settings", leads: .Setting(QUOTAS) }] }
+    }
+    Answer { facts: [fact.clone() for (_, fact, _) in all], says: std.text.join([says.clone() for (_, _, says) in all], " ") }
+}

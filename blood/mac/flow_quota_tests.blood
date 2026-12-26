@@ -1,0 +1,28 @@
+/// The quota that is low, in the whole window.
+namespace mac
+
+priv fn usage_page(used: f64, now: base.Moment) -> data.Page {
+    let reading = data.UsageReading { provider: "codex", label: "5-hour", used: .Some(used) }
+    .Own(.Usage(data.UsageSnapshot.of([q for r in [reading] if r.quota(.T3Code, now, { text => text.clone() }) is .Some(q)], [], now)))
+}
+
+test "a quota below 15% shows beside the bar, leads to its settings, and goes once there is enough again" {
+    let r = at_home()
+    assert r.a.window.reads.contains(.Usage) && !r.says("% left")
+    r.brings(.Usage, usage_page(80.0, r.a.window.side.now))
+    assert !r.says("% left")
+    r.brings(.Usage, usage_page(92.0, r.a.window.side.now))
+    assert r.says("Provider quota: Codex 8% left")
+    r.press("Provider quota")
+    assert r.a.window.prefs.is_open() && r.a.window.prefs.open[0].around.usage.quotas[0].remaining_pct == .Some(8)
+    r.brings(.Usage, usage_page(1.0, r.a.window.side.now))
+    assert r.a.window.command.bar.low == "" && r.a.window.prefs.open[0].around.usage.quotas[0].remaining_pct == .Some(99)
+}
+
+test "the bar answers from what the window has, and asks the engine nothing for it" {
+    let r = at_home()
+    r.brings(.Usage, usage_page(92.0, r.a.window.side.now))
+    let _ = r.commands()
+    r.hear(.Voice { what: .Heard("how much quota do I have left?") })
+    assert r.a.window.command.bar.is_open() && r.says("Codex: 5-hour 8% left") && r.commands().is_empty()
+}

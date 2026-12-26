@@ -1,0 +1,44 @@
+namespace mcp.tools
+
+priv fn reads(provider: str, label: str, used: f64, resets_in_min: i64) -> data.UsageReading {
+    data.UsageReading { provider: provider.clone(), label: label.clone(), used: .Some(used), resets_at: .Some(usage_now().plus(base.Span { ms: resets_in_min * 60_000 })) }
+}
+priv fn usage_now() -> base.Moment { a_call("usage", "{}", .Agent, false).now }
+priv fn usage_world(snapshot: data.UsageSnapshot) -> World {
+    let w = world()
+    w.more.push((.Usage, .Own(.Usage(snapshot.clone()))))
+    w
+}
+priv fn snapshot_of(readings: Vec<data.UsageReading>, ago_min: i64 = 0) -> data.UsageSnapshot {
+    let at: base.Moment = base.Moment { ms: usage_now().ms - ago_min * 60_000 }
+    data.UsageSnapshot.of([q for r in readings if r.quota(.T3Code, at, { text => text.clone() }) is .Some(q)], [], at)
+}
+
+test "an agent hears of each window what is left, when it starts again, where that is from and what is low" {
+    let w = usage_world(snapshot_of([reads("claude", "Weekly", 40.0, 1500), reads("codex", "5-hour", 95.0, 134)]))
+    let .Some(said) = does(w, "usage", "{}").said else { std.test.fail_msg("no answer"); return }
+    assert said.words.contains("Codex, 5-hour: 5% left, resets in 2h 14m") && said.words.contains("Low: Codex")
+    let json: str = std.json.encode<std.json.Value>(said.data ?? .Null)
+    for part in ["\"provider\":\"Codex\"", "\"remaining_pct\":5", "\"used_pct\":95", "\"source\":\"T3 Code\"", "\"stale\":false", "\"low\":true", "\"resets_at\":", "\"warnings\":["] { if !json.contains(part) { std.test.fail_msg("$part isn't in $json") } }
+    let .Some(one) = does(w, "usage", "{\"provider\":\"Claude\"}").said else { std.test.fail_msg("no answer"); return }
+    assert one.words.contains("60% left") && !one.words.contains("Codex")
+}
+
+test "an old number is told as old, and without a source the agent hears what the user can do" {
+    let .Some(old) = does(usage_world(snapshot_of([reads("claude", "Weekly", 40.0, 1500)], 45)), "usage", "{}").said else { std.test.fail_msg("no answer"); return }
+    assert std.json.encode<std.json.Value>(old.data ?? .Null).contains("\"stale\":true")
+    let .Some(none) = does(usage_world(snapshot_of([])), "usage", "{}").said else { std.test.fail_msg("no answer"); return }
+    assert none.words.contains(data.NO_USAGE)
+    let .Some(before) = does(usage_world(data.UsageSnapshot {}), "usage", "{}").said else { std.test.fail_msg("no answer"); return }
+    assert before.words.contains(data.USAGE_NOT_READ)
+}
+
+test "no key, cookie or address of an account comes out of the tool, wherever a source put it" {
+    let key: str = "sk${"-"}${"Ab1".repeat(14)}"
+    let bad = data.UsageReading { account: "Bearer $key someone@example.com", label: "session=$key", ..reads("claude", "", 97.0, 60) }
+    let failed = data.UsageReading { account: "Authorization: $key", label: "Bearer $key", failed: true, ..reads("gemini", "", 97.0, 60) }
+    let named = data.UsageReading { account: "someone@example.com", label: "Weekly", ..reads("codex", "", 97.0, 60) }
+    let .Some(said) = does(usage_world(snapshot_of([bad, failed, named])), "usage", "{}").said else { std.test.fail_msg("no answer"); return }
+    let all: str = "${said.words}${std.json.encode<std.json.Value>(said.data ?? .Null)}"
+    for part in [key.clone(), "Ab1Ab1", "someone", "Bearer", "Authorization"] { if all.contains(part) { std.test.fail_msg("$part is in it") } }
+}

@@ -109,6 +109,11 @@ pub struct SettingsT3 {
     @std.Json(omit_empty: true) pub provider: Option<str> = .None
 }
 
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct SettingsUsage {
+    pub cli_proxy_url: str = ""
+}
+
 @derive(std.Json, Eq, Copy) @std.Json(rename_all: "camelCase")
 pub struct SettingsVoice {
     pub spoken_acks: bool = true
@@ -132,5 +137,6 @@ pub struct Settings {
     pub rex: json.Kept<SettingsRex> = json.keep(SettingsRex {})
     @std.Json(omit_empty: true) pub skills: Option<json.Kept<SettingsSkills>> = .None
     pub t3: json.Kept<SettingsT3> = json.keep(SettingsT3 {})
+    @std.Json(omit_empty: true) pub usage: Option<json.Kept<SettingsUsage>> = .None
     @std.Json(omit_empty: true) pub voice: Option<json.Kept<SettingsVoice>> = .None
 }

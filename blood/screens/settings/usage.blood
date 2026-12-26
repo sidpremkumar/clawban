@@ -1,0 +1,37 @@
+/// The section with what is left of the providers' quotas: a line for each window, or what to do when no source is there.
+namespace screens.settings
+
+const PROXY: str = "usage.cliProxyUrl"
+
+/// Comes after each message of the window. The page shows minutes, so nothing changes within one.
+pub fn Screen.show_usage(mut s: Screen, usage: data.UsageSnapshot, now: base.Moment) {
+    if s.around.usage != usage { s.around.usage = usage.clone() }
+    if s.around.now != now { s.around.now = now }
+}
+
+fn draw_proxy(mut v: ui.View<In>, s: Screen, title: str, t: kit.Theme) {
+    v.text("name", title, t.words(mut v, .Body, .TextDim))
+    kit.field(mut v, "control", title, s.proxy, kit.FieldLook { hint: "http://127.0.0.1:8317", role: .Mono, all_keys: true }, t, { move what => In.Proxy { what: move what } })
+}
+
+fn draw_usage(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let (usage, now) = (s.around.usage.clone(), s.around.now)
+    v.text("key", "To read from CLIProxyAPI, put its management key into secrets.json in Clawban's folder yourself, as \"${data.CLIPROXY_KEY}\". Clawban only reads it, and sends it to that address alone.", t.words(mut v, .Meta, .TextFaint))
+    kit.rule(mut v, "line", t)
+    if usage.quotas.is_empty() {
+        for line in usage.lines(now) { v.text("none", line, t.words(mut v, .Body, .TextDim)) }
+    }
+    for i in 0..usage.quotas.len() { draw_quota(mut v, "quota-$i", usage.quotas[i], now, t) }
+    // With numbers there, a source that isn't used is no trouble.
+    if usage.quotas.is_empty() { for i in 0..usage.troubles.len() { v.text("trouble-$i", usage.troubles[i].why, t.words(mut v, .Meta, .TextFaint)) } }
+}
+
+priv fn draw_quota(mut v: ui.View<In>, key: str, q: data.ProviderQuota, now: base.Moment, t: kit.Theme) {
+    let left: str = if q.is_over(now) { "–" } else if q.remaining_pct is .Some(n) { "$n%" } else { "–" }
+    kit.labelled(mut v, key, q.name(), t) { mut v =>
+        v.row("is", ui.Box { w: .Hug, align: .Center, gap: kit.SPACE_MD }) { mut v =>
+            v.text("more", q.after(now), t.words(mut v, .Meta, .TextFaint))
+            kit.badge(mut v, "left", left, kit.BadgeLook { as_: .Mono, tint: if q.is_low(now) { .Some(t.shade(.Amber)) } else { .None }, tip: "From ${q.source.title()}" }, t)
+        }
+    }
+}

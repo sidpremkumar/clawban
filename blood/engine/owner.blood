@@ -103,6 +103,8 @@ pub struct Owner {
     paused: Vec<data.BridgeRow> = []
     /// What was decided and learned, and what Workshop remembers of it: `journal.blood`.
     diary: Diary = Diary {}
+    /// What is left of the providers' quotas. In memory only.
+    usage: data.UsageSnapshot = data.UsageSnapshot {}
     /// In-memory Workshop supervision and world state (never saved to `workspace.json`).
     pub workshop: WorkshopState = WorkshopState {}
     priv events: Vec<data.Event> = []
@@ -726,6 +728,7 @@ pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails 
         .AllPulls | .Pulls(_) => if o.listed(what) is .Some(page) { return page }
         .SearchThreads(_) => return o.found_threads(what)?
         .Settings => return .Settings(o.settings_page())
+        .Usage => return .Own(.Usage(o.usage.clone()))
         .Before => return .Own(.Before(o.before_page()))
         .Connections => return .Connections(o.connections())
         .Workshop => return .Own(.Workshop(o.workshop.page()))

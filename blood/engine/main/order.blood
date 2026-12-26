@@ -90,7 +90,7 @@ fn taken(place: store.Place, wait_ms: u64) -> store.Held needs { std.sys.Fs, std
 }
 
 /// What `run` does beside serving.
-pub bundle Runs = { engine.Codes, engine.WorkshopWatch, std.sys.Process, std.sys.Stdio, engine.Serves, monitor.Watches, crew.Tends, engine.Reach, engine.Posts, engine.SettingUp, engine.Jobs, outside.Grafana, outside.Others, engine.Looks, outside.RexStirs, outside.Dictation, engine.Keeper, files.Notes }
+pub bundle Runs = { engine.Codes, engine.WorkshopWatch, std.sys.Process, std.sys.Stdio, engine.Serves, monitor.Watches, crew.Tends, engine.Reach, engine.Posts, engine.Meters, engine.SettingUp, engine.Jobs, outside.Grafana, outside.Others, engine.Looks, outside.RexStirs, outside.Dictation, engine.Keeper, files.Notes }
 
 /// For the watchers, on their own thread.
 pub layer InCarries: monitor.Carries needs { engine.Reach, engine.Posts } {
@@ -105,7 +105,7 @@ pub struct Opened { priv is_done: bool }
 /// The first steps of the program. No start writes into the file of keys.
 pub fn open_up() -> Opened needs { outside.Secrets } {
     // The redactor has each once it was read.
-    for name in [outside.LINEAR_KEY, outside.LINEAR_SIGN_IN, outside.GRAFANA_TOKEN, outside.T3_TOKEN] { let _ = (try outside.Secrets.get(name)).is_ok() }
+    for name in [outside.LINEAR_KEY, outside.LINEAR_SIGN_IN, outside.GRAFANA_TOKEN, outside.T3_TOKEN, data.CLIPROXY_KEY] { let _ = (try outside.Secrets.get(name)).is_ok() }
     Opened { is_done: true }
 }
 
@@ -127,6 +127,7 @@ pub fn run(
         let watchers = fork { if !is_quiet { monitor.watch() } }
         let workers = fork { engine.work_off(homes) }
         let crew = fork { if !is_quiet { tend() } }
+        let quotas = fork { if !is_quiet { engine.keep_usage() } }
         let refusals = fork { write_refusals(denials, panes, secrets, if is_quiet { .None } else { .Some(places.logs.clone()) }) }
         // The last, and nobody waits for them.
         let clearing = fork { if !is_quiet { engine.clear_unsent(place.path(), today(), is_dry_run, at) } }
@@ -139,6 +140,7 @@ pub fn run(
         std.tasks.Task.join_ok(move watchers)
         std.tasks.Task.join_ok(move workers)
         std.tasks.Task.join_ok(move crew)
+        std.tasks.Task.join_ok(move quotas)
         std.tasks.Task.join_ok(move clearing)
         std.tasks.Task.join_ok(move rex_clearing)
     }

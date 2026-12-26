@@ -68,9 +68,19 @@ pub fn workshop_tools() -> Vec<Tool> {
     ]
 }
 
-/// All MCP tools served to agents: the unmodified 55 Blood port tools plus the 6 Workshop tools.
+/// What is left of the providers' quotas. Beside `tools()` for the same reason: the older server had none.
+pub fn usage_tools() -> Vec<Tool> {
+    [Tool {
+        name: "usage", family: .Usage, who: EVERYBODY
+        about: "How much is left of the user's AI provider quotas (Claude, Codex, Gemini, Cursor), per 5-hour, weekly or other window: percent left, when it resets, where the number is from, whether it is stale or low (below 15%). Look before you pick a provider for much work. Read-only, answered from what Clawban read within the last minutes, and asks no provider."
+        args: [Arg { name: "provider", kind: .OneOf(["Claude", "Codex", "Gemini", "Cursor"]), about: "Only this one." }]
+    }]
+}
+
+/// All MCP tools served to agents: the unmodified 55 Blood port tools, the 6 Workshop tools and `clawban_usage`.
 pub fn all_tools() -> Vec<Tool> {
     let out = tools()
     for t in move workshop_tools() { out.push(move t) }
+    for t in move usage_tools() { out.push(move t) }
     out
 }

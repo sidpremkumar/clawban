@@ -103,3 +103,8 @@ test "a source can't fill the page" {
     let many: Vec<ProviderQuota> = [quota("claude", 5.0) for _ in 0..90u64]
     assert UsageSnapshot.of(many, [], NOW).quotas.len() == MOST_QUOTAS
 }
+
+test "a window that began again since it was read is stale, whatever its number was" {
+    let q = UsageReading { resets_at: .Some(NOW.minus(base.Span.minutes(1))), ..reading("codex", 95.0) }.quota(.T3Code, NOW.minus(base.Span.minutes(5)), { t => t.clone() }) ?? NONE
+    assert q.is_stale(NOW) && !q.is_low(NOW) && q.after(NOW) == "has started again since it was last read"
+}

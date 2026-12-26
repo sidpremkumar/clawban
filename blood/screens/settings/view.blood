@@ -132,7 +132,7 @@ fn Screen.has_row(s: Screen, row: tables.Setting) -> bool {
 }
 
 /// The settings with a row of their own; those of the pages T3 Code and Rex get theirs with them.
-priv const OWN: [str; 9] = [TEMPLATE, "missions.maxParallelStages", THEME, COLOURS, "grafana.url", ACTIONS, "review.bots", PACKS, TRUSTED]
+priv const OWN: [str; 10] = [TEMPLATE, PROXY, "missions.maxParallelStages", THEME, COLOURS, "grafana.url", ACTIONS, "review.bots", PACKS, TRUSTED]
 
 /// Whether its kind alone says how it is drawn, or it has a row of its own.
 fn is_drawn(row: tables.Setting) -> bool { row.kind == "bool" || row.choices.len() > 0 || OWN[..].any({ key => key == row.key }) || long_at(row.key) is .Some(_) }
@@ -152,7 +152,7 @@ priv fn draw_row(mut v: ui.View<In>, s: Screen, row: tables.Setting, t: kit.Them
         } else if row.key == "missions.maxParallelStages" { draw_stages(mut v, s, row, t) } else if row.key == TEMPLATE {
             v.text("name", row.title, t.words(mut v, .Body, .TextDim))
             kit.field(mut v, "control", row.title, s.template, kit.FieldLook { hint: "myapp://pr/{owner}/{repo}/{number}", role: .Mono, all_keys: true }, t, { move what => In.Template { what: move what } })
-        } else if long_at(row.key) is .Some(at) {
+        } else if row.key == PROXY { draw_proxy(mut v, s, row.title, t) } else if long_at(row.key) is .Some(at) {
             s.texts[at].draft.draw_plain("control", s.slot + at.to_u32(), if at == 0 { 5 } else { 4 }, t, mut v, .Focus { at })
         }
         if s.refused.get_cloned_str(row.key) is .Some(why) { draw_said(mut v, "refused", why, true, t) }
@@ -235,6 +235,7 @@ priv fn draw_after(mut v: ui.View<In>, s: Screen, section: str, t: kit.Theme) {
         "t3" => draw_t3(mut v, s, t)
         "rex" => draw_rex(mut v, s, t)
         "mcp" => draw_mcp(mut v, s, t)
+        "usage" => draw_usage(mut v, s, t)
         "models" => draw_models(mut v, s, t.scaled(MENU), t)
         "dueToday" => {
             v.row("buttons", ui.Box { align: .Center, gap: 8.0 }) { mut v =>

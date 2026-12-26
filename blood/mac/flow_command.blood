@@ -83,6 +83,14 @@ fn Window.tells_bar(mut w: Window, words: str) {
     w.command.bar.look(w.here(), extras, pulls, w.side.now)
 }
 
+/// After each message: which quota is low now, and what the open Settings show of them. A window that began again since is no longer low.
+fn Window.show_usage(mut w: Window) {
+    let (usage, now) = (w.command.bar.known.usage.clone(), w.side.now)
+    let low: str = usage.warning(now) ?? ""
+    if w.command.bar.low != low { w.command.bar.low = low }
+    for s in mut w.prefs.open { s.show_usage(usage, now) }
+}
+
 /// The project that the user looks at.
 priv fn Window.here(w: Window) -> Option<base.Id<base.of.Board>> {
     match w.side.on {
