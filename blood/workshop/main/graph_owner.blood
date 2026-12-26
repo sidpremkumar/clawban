@@ -468,7 +468,11 @@ pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, mut 
             let (servers, secrets) = provide { learn.FsOthers } { mcpclient.discover_configs_with_secrets(home) }
             for name in secrets.keys() {
                 // The header is `Bearer <token>`; the token alone is a secret too.
-                if secrets.lookup(name) is .Some(secret) { for part in [secret.expose(), secret.expose().split(" ").last().clone()] { g.redactor.register(part) } }
+                if secrets.lookup(name) is .Some(secret) {
+                    let whole = secret.expose().clone()
+                    g.redactor.register(whole)
+                    for part in whole.split(" ") { g.redactor.register(part) }
+                }
             }
             manager.hide(g.redactor)
             g.mcp_state.servers = servers; g.mcp_secrets = secrets; g.mcp_state.error = ""; true
