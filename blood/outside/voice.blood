@@ -1,0 +1,58 @@
+/// The user's own programs that hear and speak in the place of macOS. The list is closed and every argument is Clawban's: neither a
+/// setting nor a page names a program, a model or a word of a command line. What was said and what is to be said go through a file or
+/// standard input, never through an argument, which every program on the Mac can read.
+namespace outside
+
+@derive(Copy, Eq) pub enum VoiceTool { WhisperCli, MlxHears, MlxSpeaks, Hex }
+
+pub const VOICE_TOOLS: [VoiceTool; 4] = [.WhisperCli, .MlxHears, .MlxSpeaks, .Hex]
+
+/// Its program, by the name that `work` looks for.
+pub fn VoiceTool.program(tool: VoiceTool) -> str {
+    match tool { .WhisperCli => "whisper-cli", .MlxHears => "mlx_audio.stt.generate", .MlxSpeaks => "mlx_audio.tts.generate", .Hex => "hex" }
+}
+
+/// `.None` for what macOS does itself, for what is off, and for what that one can't do.
+pub fn voice_tool(with: data.VoiceBackend, speaks: bool) -> Option<VoiceTool> {
+    match with {
+        .WhisperCpp => if speaks { .None } else { .Some(.WhisperCli) }
+        .MlxAudio => .Some(if speaks { .MlxSpeaks } else { .MlxHears })
+        .Hex => if speaks { .None } else { .Some(.Hex) }
+        .Apple | .Off => .None
+    }
+}
+
+/// The files in the data folder's `voice`, which only the user can open. Each is there for one command.
+pub const VOICE_FOLDER: str = "voice"
+pub const VOICE_HEARD: str = "heard.wav"
+pub const VOICE_SAYS: str = "says"
+/// Where the user puts the model for whisper.cpp. Clawban brings none along and fetches none.
+pub const WHISPER_MODEL: str = "whisper.bin"
+const MLX_HEARS: str = "mlx-community/whisper-large-v3-turbo-asr-fp16"
+const MLX_SPEAKS: str = "mlx-community/Kokoro-82M-bf16"
+
+/// How it is started. `folder` is the whole path of the folder `voice`. Hex has commands of its own: `Dictation`.
+pub fn VoiceTool.run(tool: VoiceTool, folder: str, text: str = "") -> Run {
+    let args: Vec<str> = match tool {
+        .WhisperCli => ["--model", "$folder/$WHISPER_MODEL", "--file", "$folder/$VOICE_HEARD", "--language", "auto", "--no-timestamps", "--no-prints"]
+        .MlxHears => ["--model", MLX_HEARS, "--audio", "$folder/$VOICE_HEARD", "--output-path", "-", "--format", "txt"]
+        .MlxSpeaks => ["--model", MLX_SPEAKS, "--output_path", folder.clone(), "--file_prefix", VOICE_SAYS, "--join_audio", "--audio_format", "wav"]
+        .Hex => []
+    }
+    // A model that isn't on the Mac is never fetched, and nobody is told that it was used.
+    Run { tool: tool.program(), args, env: [("HF_HUB_OFFLINE", "1"), ("HF_HUB_DISABLE_TELEMETRY", "1")], input: text.clone(), timeout_ms: 60_000 }
+}
+
+/// The very copy of a program that the user is asked about.
+@derive(std.Json, Eq) pub struct VoiceCopy { pub tool: str, pub path: str, pub sha256: str }
+
+pub shareable service VoicePrograms {
+    /// The copy that the user has to allow first. `.None` when it may run.
+    fn check(tool: VoiceTool) -> Option<VoiceCopy> fails { Failed };
+    /// Only for the user's own press. Refused when another copy is there by now.
+    fn allow(copy: VoiceCopy) fails { Failed };
+    /// What was said in the file. The file is gone after this, whatever comes of it.
+    fn hear(tool: VoiceTool) -> str fails { Failed };
+    /// Leaves the sound in the folder.
+    fn speak(tool: VoiceTool, text: str) fails { Failed };
+}

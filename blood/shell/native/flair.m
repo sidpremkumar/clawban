@@ -19,19 +19,19 @@ static CGFloat chance(uint32_t of, uint32_t which) {
 }
 
 static void fill(CAShapeLayer *shape, uint32_t tone, CGFloat alpha) {
-    CGColorRef ink = shell_tint(tone, alpha);
+    CGColorRef ink = shell_tint_color(tone, alpha);
     shape.fillColor = ink;
     CGColorRelease(ink);
 }
 static void stroke(CAShapeLayer *shape, uint32_t tone, CGFloat alpha, CGFloat wide) {
-    CGColorRef ink = shell_tint(tone, alpha);
+    CGColorRef ink = shell_tint_color(tone, alpha);
     shape.strokeColor = ink;
     shape.lineWidth = wide;
     CGColorRelease(ink);
 }
 // Kept as a picture by the window server, as a shadow is dear to draw.
 static void shine(CALayer *layer, uint32_t tone, CGFloat alpha, CGFloat wide) {
-    CGColorRef ink = shell_tint(tone, 1);
+    CGColorRef ink = shell_tint_color(tone, 1);
     layer.shadowColor = ink;
     CGColorRelease(ink);
     layer.shadowOpacity = (float)alpha, layer.shadowRadius = wide, layer.shadowOffset = CGSizeZero;
@@ -208,7 +208,7 @@ static void once(CALayer *layer, CAAnimation *a, CFTimeInterval seconds) {
 }
 
 - (void)drawGround:(CALayer *)in {
-    CGColorRef plain = shell_tint(CANVAS, 1);
+    CGColorRef plain = shell_tint_color(CANVAS, 1);
     in.backgroundColor = plain;
     CGColorRelease(plain);
     CAGradientLayer *pool = [CAGradientLayer layer];
@@ -219,7 +219,7 @@ static void once(CALayer *layer, CAAnimation *a, CFTimeInterval seconds) {
     // As a soft light falls off. Two colours alone would show where it ends.
     for (int i = 0; i <= 8; i++) {
         CGFloat at = i / 8.0, much = pow(cos(at * M_PI_2), 2);
-        [colors addObject:CFBridgingRelease(shell_tint(_tone, much * _number / 100))], [stops addObject:@(at)];
+        [colors addObject:CFBridgingRelease(shell_tint_color(_tone, much * _number / 100))], [stops addObject:@(at)];
     }
     pool.colors = colors, pool.locations = stops;
     [in addSublayer:pool];
@@ -251,7 +251,7 @@ static void once(CALayer *layer, CAAnimation *a, CFTimeInterval seconds) {
     // Near ones are longer, brighter and faster.
     CGFloat near = chance(i, 1), h = 26 + 44 * near, w = 1 + 0.6 * near, slant = 0.24;
     CAGradientLayer *streak = [CAGradientLayer layer];
-    CGColorRef head = shell_tint(_tone, 0.20 + 0.34 * near), tail = shell_tint(_tone, 0);
+    CGColorRef head = shell_tint_color(_tone, 0.20 + 0.34 * near), tail = shell_tint_color(_tone, 0);
     streak.colors = @[(__bridge id)tail, (__bridge id)head];
     CGColorRelease(head), CGColorRelease(tail);
     streak.bounds = CGRectMake(0, 0, w, h), streak.cornerRadius = w / 2;
@@ -358,11 +358,11 @@ static void once(CALayer *layer, CAAnimation *a, CFTimeInterval seconds) {
     CAGradientLayer *light = [CAGradientLayer layer];
     light.frame = CGRectMake(0, 0, wide, _size.height);
     light.startPoint = CGPointMake(0, 0.5), light.endPoint = CGPointMake(1, 0.5);
-    light.colors = @[CFBridgingRelease(shell_tint(_tone, 0)), CFBridgingRelease(shell_tint(_tone, 0.34)), CFBridgingRelease(shell_tint(_tone, 0))];
+    light.colors = @[CFBridgingRelease(shell_tint_color(_tone, 0)), CFBridgingRelease(shell_tint_color(_tone, 0.34)), CFBridgingRelease(shell_tint_color(_tone, 0))];
     light.locations = @[@0, @0.97, @1];
     CALayer *line = [CALayer layer];
     line.frame = CGRectMake(wide - 4, 0, 2, _size.height);
-    CGColorRef ink = shell_tint(_tone, 1);
+    CGColorRef ink = shell_tint_color(_tone, 1);
     line.backgroundColor = ink;
     CGColorRelease(ink);
     [light addSublayer:line];
@@ -416,7 +416,7 @@ static CGPathRef letters(NSString *words, NSString *font, CGFloat size) CF_RETUR
         [block addSublayer:second];
     } else {
         fill(block, _tone, 1), fill(text, ON_ACCENT, 1);
-        CGColorRef ink = shell_tint(_tone, 1);
+        CGColorRef ink = shell_tint_color(_tone, 1);
         block.shadowColor = ink, block.shadowOpacity = hand == GLOWS ? 0.8f : 0, block.shadowRadius = 5, block.shadowOffset = CGSizeZero;
         CGColorRelease(ink);
     }
@@ -443,7 +443,7 @@ static CGPathRef letters(NSString *words, NSString *font, CGFloat size) CF_RETUR
 
 // The pink one is as pink by day, where the accent is too dark for it.
 static void flesh(CAShapeLayer *shape, Hand hand, uint32_t tone) { if (hand == PINK) shape.fillColor = [NSColor colorWithSRGBRed:1 green:0.56 blue:0.69 alpha:1].CGColor; else fill(shape, tone, 1); }
-static NSColor *features(Hand hand) { return hand == PINK ? [NSColor colorWithSRGBRed:0.2 green:0.09 blue:0.2 alpha:1] : [NSColor colorWithCGColor:(__bridge CGColorRef)CFBridgingRelease(shell_tint(ON_ACCENT, 1))]; }
+static NSColor *features(Hand hand) { return hand == PINK ? [NSColor colorWithSRGBRed:0.2 green:0.09 blue:0.2 alpha:1] : [NSColor colorWithCGColor:(__bridge CGColorRef)CFBridgingRelease(shell_tint_color(ON_ACCENT, 1))]; }
 
 // Our own: a drop with a tip that falls to the side, two eyes, a brow that doubts, and feet.
 - (void)drawCreature:(CALayer *)in {

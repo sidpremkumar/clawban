@@ -45,10 +45,10 @@ fn approved(m: data.Mission, most: u64) -> str {
 
 /// What to do about a stage's proof: it went stale, it's there, or it has to be recorded.
 priv fn proof_line(stage: data.Stage, me: str, head: Option<str>) -> str {
-    if shown_proof(stage).is_none() {
+    if shown_proof(stage).is_none() && stage.capsule_verdict.is_none() {
         return "No proof is recorded for $me yet: record it now with `clawban_stage_proof` (stage $me: the steps run in the running app, what was seen, and a screenshot path; ask its agent if you don't have them). The user sees it missing on the Build card. "
     }
-    if moved_on(stage.proof_head_sha, head) is .Some(diff) {
+    if moved_past(stage, head) is .Some(diff) {
         return "Proof stale for $me ($diff; commits were pushed after proof was recorded). Re-verify in the running app and update `## Proof` on the PR or call `clawban_stage_proof`. "
     }
     if is_from_pull(stage) { "Its proof was taken from the PR description. " } else { "Its proof is recorded. " }

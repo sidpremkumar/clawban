@@ -1,0 +1,87 @@
+/// World Graph interface (`Graph` trait) and plain value types.
+/// Every persistence write method requires `redact.Clean*` types so raw unredacted strings cannot compile.
+namespace graph
+
+pub const MAIN_BRANCH: str = "main"
+pub const REV_PREFIX: str = "rev:"
+pub const MAX_REBUILD_ROWS: u64 = 60_000
+pub const MAX_REBUILD_BYTES: u64 = 24 * 1024 * 1024
+
+@derive(Eq, Show)
+pub struct GraphError {
+    pub code: str
+    pub detail: str = ""
+}
+
+pub fn err(code: str, detail: str = "") -> GraphError { GraphError { code: code.clone(), detail: detail.clone() } }
+
+/// How the BloodDB projection opened at startup.
+@derive(Copy, Eq, Show)
+pub enum RecoveryMode { Fresh, Clean, RepairedTornTail, RebuiltFromOriginals }
+
+pub fn RecoveryMode.label(mode: RecoveryMode) -> str {
+    match mode {
+        .Fresh => "Fresh"
+        .Clean => "Clean"
+        .RepairedTornTail => "Repaired (ERR_TORN_TAIL)"
+        .RebuiltFromOriginals => "Rebuilt (sorted JSON)"
+    }
+}
+
+@derive(Eq)
+pub struct EdgeRecord {
+    pub from: str
+    pub relation: str
+    pub to: str
+    pub props_json: str
+}
+
+@derive(Eq)
+pub struct VectorMatch {
+    pub id: str
+    pub score: f64
+    pub prov_json: str
+}
+
+@derive(Eq)
+pub struct HealthReport {
+    pub recovery: RecoveryMode = .Clean
+    pub verified: bool = false
+    pub branch: str = MAIN_BRANCH
+    pub head_commit: u64 = 0
+    pub latest_rev: u64 = 0
+    pub facts: u64 = 0
+    pub edges: u64 = 0
+    pub rev_edges: u64 = 0
+    pub vectors: u64 = 0
+    pub snapshots: Vec<str> = []
+    pub originals_bytes: u64 = 0
+    pub bdb_bytes: u64 = 0
+}
+
+/// Own `Graph` trait decoupling Workshop from BloodDB internals and enforcing compile-time `redact.Clean` writes.
+pub service Graph {
+    fn put_fact(fact: redact.CleanFact, branch: redact.CleanName) -> u64 fails { GraphError };
+    fn put_edge(edge: redact.CleanEdge, branch: redact.CleanName) -> u64 fails { GraphError };
+    fn put_vector(prov: redact.CleanVectorProv, f32le: Vec<u8>, branch: redact.CleanName) -> u64 fails { GraphError };
+    fn create_branch(name: redact.CleanName, from_branch: redact.CleanName) -> u64 fails { GraphError };
+    fn create_branch_from_snapshot(name: redact.CleanName, from_snapshot: redact.CleanName) -> u64 fails { GraphError };
+    fn merge_branch(source: redact.CleanName, target: redact.CleanName, expected_head: u64, expected_source: u64) -> u64 fails { GraphError };
+    fn create_snapshot(name: redact.CleanName, branch: redact.CleanName) -> u64 fails { GraphError };
+    fn get_fact(id: redact.CleanId, branch: redact.CleanName) -> Option<str> fails { GraphError };
+    fn get_fact_at_snapshot(id: redact.CleanId, snapshot: redact.CleanName) -> Option<str> fails { GraphError };
+    fn outgoing_edges(from: redact.CleanId, relation: str, branch: redact.CleanName) -> Vec<EdgeRecord> fails { GraphError };
+    fn three_hop_incoming(start: redact.CleanId, relation: redact.CleanName, branch: redact.CleanName) -> Vec<str> fails { GraphError };
+    fn three_hop_outgoing(start: redact.CleanId, relation: redact.CleanName, branch: redact.CleanName) -> Vec<str> fails { GraphError };
+    fn search_vectors(query_f32le: Vec<u8>, limit: u64, prefix: str, branch: redact.CleanName) -> Vec<VectorMatch> fails { GraphError };
+    fn branch_head(branch: redact.CleanName) -> u64 fails { GraphError };
+    fn health() -> HealthReport fails { GraphError };
+}
+
+/// Validates that a BloodDB edge key for `(from, relation, to)` and its explicit reverse edge
+/// both stay strictly within BloodDB's 256-byte `MAX_ID` limit.
+pub fn validate_edge_keys(from: str, relation: str, to: str) -> (str, str) fails { GraphError } {
+    let fwd = blooddb.check_edge_key(from, relation, to) catch { e => fail err(e.code, "forward edge key exceeded 256B") }
+    let rev = blooddb.check_edge_key(to, "$REV_PREFIX$relation", from) catch { e => fail err(e.code, "reverse edge key exceeded 256B") }
+    (fwd, rev)
+}

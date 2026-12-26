@@ -1,0 +1,174 @@
+/// What was decided, learned and tried on a board, one numbered row each, and what Workshop remembers of it. The journal is the truth and
+/// the memory follows it. A row has ids and short clean words; titles are looked up when it is read.
+namespace data
+
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "snake_case") pub enum MemoryKind { Decision, Preference, VerifiedRoute, FailedAttempt }
+
+/// What a row comes from.
+@derive(std.Json, Eq) pub enum EvidenceRef {
+    Inbox(base.TextId<base.of.InboxItem>)
+    Question { mission: base.Id<base.of.Mission>, question: base.Id<base.of.Question> }
+    Default { mission: base.Id<base.of.Mission>, id: str }
+    /// A stage that was proven, by its tag.
+    Stage { mission: base.Id<base.of.Mission>, tag: str }
+    /// A card, and which run of its agent.
+    Agent { card: base.Id<base.of.Card>, attempt: base.Moment }
+    Merge { card: base.Id<base.of.Card>, number: u64 }
+}
+
+@derive(std.Json, Eq) pub struct JournalEntry {
+    /// Goes up by one over all boards, and is never given out twice.
+    pub seq: u64, pub at: base.Moment, pub board: base.Id<base.of.Board>, pub kind: MemoryKind
+    /// `.None` once it is forgotten.
+    @std.Json(omit_empty: true) pub evidence: Option<EvidenceRef> = .None
+    @std.Json(omit_empty: true) pub by: Option<InboxVoice> = .None
+    pub text: str = ""
+    /// The user had it forgotten: only the number is left.
+    pub forgotten: bool = false
+}
+
+/// The same row without anything that it said.
+pub fn JournalEntry.tombstone(e: JournalEntry) -> JournalEntry { JournalEntry { seq: e.seq, at: base.Moment { ms: 0 }, board: e.board, kind: e.kind, forgotten: true } }
+
+/// What the memory calls it.
+pub fn JournalEntry.memory_id(e: JournalEntry) -> str { "m-${e.seq}" }
+pub fn seq_of_memory(id: str) -> Option<u64> { number_after("m-", id) }
+
+priv fn number_after(start: str, id: str) -> Option<u64> {
+    let digits = id.strip_prefix(start) ?? return .None
+    let n = std.num.parse_u64(digits) ?? return .None
+    .Some(n)
+}
+
+/// Both ends are in it.
+@derive(std.Json, Copy, Eq) pub struct SeqRange { pub from: u64, pub to: u64 }
+
+/// Which rows the user has seen: all up to `through_seq`, and those of `ranges` after it.
+@derive(std.Json, Eq) pub struct SeenCursor { pub through_seq: u64 = 0, pub ranges: Vec<SeqRange> = [] }
+
+/// So many gaps are kept. Beyond that the oldest ranges count as unseen again.
+pub const MOST_RANGES: u64 = 200
+
+pub fn SeenCursor.has(c: SeenCursor, seq: u64) -> bool { seq <= c.through_seq || c.ranges.any({ r => r.from <= seq && seq <= r.to }) }
+
+/// Adds what was seen. It never takes anything back, and nothing after `last` counts, as that isn't written yet.
+pub fn SeenCursor.mark(c: SeenCursor, through_seq: u64, ranges: [SeqRange], last: u64) -> SeenCursor {
+    let through = std.num.max(c.through_seq, std.num.min(through_seq, last))
+    let all: Vec<SeqRange> = [SeqRange { from: r.from, to: std.num.min(r.to, last) } for r in c.ranges if r.from <= std.num.min(r.to, last)]
+    for r in ranges { if r.from <= std.num.min(r.to, last) { all.push(SeqRange { from: r.from, to: std.num.min(r.to, last) }) } }
+    all.sort_by({ a, b => a.from.cmp(b.from) })
+    let kept: Vec<SeqRange> = []
+    for r in all {
+        // `from` can't be 0 past here, so taking one from it is safe.
+        if r.from <= through || r.from - 1 == through { through = std.num.max(through, r.to); continue }
+        let i = kept.len()
+        if i > 0 && kept[i - 1].to >= r.from - 1 { kept[i - 1].to = std.num.max(kept[i - 1].to, r.to) } else { kept.push(r) }
+    }
+    while kept.len() > MOST_RANGES { let _ = kept.try_remove(0) }
+    SeenCursor { through_seq: through, ranges: kept }
+}
+
+/// Only the app sends it.
+@derive(std.Json, Eq) pub enum JournalCommand {
+    /// The user has seen these rows: all up to `through_seq`, and the ranges.
+    MarkSeen { through_seq: u64, ranges: Vec<SeqRange> = [] }
+}
+
+@derive(std.Json, Eq) pub struct JournalRow {
+    pub entry: JournalEntry, pub board_name: str
+    /// Of the card, mission or Inbox item, as it is called now. "" when it is gone.
+    pub title: str = "", pub is_seen: bool
+}
+@derive(std.Json, Eq) pub struct JournalPage { pub rows: Vec<JournalRow> = [], pub last_seq: u64 = 0, pub seen: SeenCursor = SeenCursor {} }
+
+@derive(std.Json, Eq) pub struct MemoryEntry { pub id: str, pub kind: MemoryKind, pub at: base.Moment, pub text: str, @std.Json(omit_empty: true) pub evidence: Option<EvidenceRef> = .None }
+
+/// What Workshop remembers for one board, and for no other.
+@derive(std.Json, Eq) pub struct MemoryPage {
+    pub board: base.Id<base.of.Board>, pub entries: Vec<MemoryEntry> = []
+    /// Workshop hasn't said yet what it has.
+    pub is_loading: bool = false
+}
+
+/// What only Workshop does, as it alone writes the store. A board's memory is its own, so each names the board.
+@derive(std.Json, Eq) pub enum MemoryOrder {
+    UpsertMemory { board_id: base.Id<base.of.Board>, entry: MemoryEntry }
+    /// "" takes them all.
+    QueryMemory { board_id: base.Id<base.of.Board>, query: str = "" }
+    EditMemory { board_id: base.Id<base.of.Board>, id: str, text: str }
+    ForgetMemory { board_id: base.Id<base.of.Board>, id: str }
+}
+
+pub fn MemoryOrder.board(order: MemoryOrder) -> base.Id<base.of.Board> {
+    match order { .UpsertMemory { board_id, .. } | .QueryMemory { board_id, .. } | .EditMemory { board_id, .. } | .ForgetMemory { board_id, .. } => board_id }
+}
+
+@derive(std.Json, Eq) pub enum MemoryCall {
+    /// Sent ONLY by `Program.Workshop`: all it has of a board that fits `query`, after every order for that board.
+    Answer { board_id: base.Id<base.of.Board>, query: str, entries: Vec<MemoryEntry> }
+    /// Sent ONLY by `Program.App`. Both change the journal first.
+    Edit { board_id: base.Id<base.of.Board>, id: str, text: str }
+    Forget { board_id: base.Id<base.of.Board>, id: str }
+}
+
+@derive(std.Json, Copy, Eq) pub enum DefaultStatus { Active, Revised, Dropped }
+
+/// Something an agent assumed as long as the user hadn't decided it. The words of those that hold are in `Mission.agent_defaults` too, which
+/// is all that older versions read.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct AgentDefaultRecord {
+    pub id: str, pub reason: str = "", pub set_at: base.Moment, pub status: DefaultStatus = .Active, pub text: str
+}
+
+/// So many records of a mission are kept: those that hold, and the newest of the others.
+const MOST_RECORDS: u64 = 100
+
+/// Has the records say what `agent_defaults` says: a new text gets one, and one whose text is gone is dropped. A mission of before gets its
+/// records here.
+pub fn Mission.note_defaults(mut m: Mission, at: base.Moment) {
+    let texts = m.agent_defaults.clone()
+    for one in mut m.default_records { if one.value.status != .Dropped && one.value.status != .Revised && !texts.contains(one.value.text) { one.value.status = .Dropped } }
+    let next: u64 = 1
+    for one in m.default_records { if number_after("AD-", one.value.id) is .Some(n) { next = std.num.max(next, n + 1) } }
+    for text in texts {
+        if m.default_records.any({ one => one.value.status == .Active && one.value.text == text }) { continue }
+        m.default_records.push(json.keep(AgentDefaultRecord { id: "AD-$next", text: text.clone(), set_at: at }))
+        next += 1
+    }
+    let over = m.default_records.len().saturating_sub(MOST_RECORDS)
+    let kept: Vec<json.Kept<AgentDefaultRecord>> = []
+    for one in m.default_records { if over > 0 && one.value.status != .Active { over -= 1 } else { kept.push(one.clone()) } }
+    m.default_records = kept
+}
+
+/// The reason of the record that took the place of `id`.
+pub fn revised_from(id: str) -> str { "Revised by the user from $id" }
+
+/// The assumptions that hold in the user's own words.
+pub fn Mission.users_defaults(m: Mission) -> Vec<str> { [one.value.text.clone() for one in m.default_records if one.value.status == .Active && one.value.reason.starts_with(revised_from(""))] }
+
+/// What an agent says it assumes from now on. What the user has put other words for doesn't come back, and their words stay, also when they
+/// are what an agent assumed before.
+pub fn Mission.set_defaults(mut m: Mission, texts: [str], at: base.Moment) {
+    let since = m.updated_at
+    m.note_defaults(since)
+    let own = m.users_defaults()
+    m.agent_defaults = [text.clone() for text in texts if own.contains(text) || !m.default_records.any({ one => one.value.status == .Revised && one.value.text == text })]
+    for text in own { if !m.agent_defaults.contains(text) { m.agent_defaults.push(text.clone()) } }
+    m.note_defaults(at)
+}
+
+/// The user's own words in the place of an assumption. Blank ones take it away. The old record stays, as `Revised`. The answer is what it said.
+pub fn Mission.revise_default(mut m: Mission, id: str, replacement: str, at: base.Moment) -> Option<str> {
+    let since = m.updated_at
+    m.note_defaults(since)
+    let i = m.default_records.find_index({ one => one.value.id == id && one.value.status == .Active })?
+    let old = m.default_records[i].value.text.clone()
+    m.default_records[i].value.status = .Revised
+    let new: str = replacement.trim().clone()
+    let texts: Vec<str> = []
+    for text in m.agent_defaults { if text != old { texts.push(text.clone()) } else if !new.is_empty() && !texts.contains(new) { texts.push(new.clone()) } }
+    m.agent_defaults = texts
+    m.note_defaults(at)
+    for one in mut m.default_records { if one.value.status == .Active && one.value.text == new { one.value.reason = revised_from(id) } }
+    .Some(old)
+}

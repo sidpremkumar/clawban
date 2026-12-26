@@ -130,6 +130,16 @@ test "a program is trusted only where nobody else could have put or changed it" 
             allow(path, 448)?
             assert trusted(real, me).is_some()
         }
+        // Homebrew's own program lies in a folder that a group may write, and is fine when that is the one named. Never a file it may write.
+        allow("$home/real", 509)?
+        let fits: Vec<u32> = [group for group in [0u32, 20, 80] if trusted(real, me, group).is_some()]
+        assert fits.len() == 1 && trusted(real, me).is_none() && trusted(real, me + 1, fits[0]).is_none()
+        allow(real, 509)?
+        assert trusted(real, me, fits[0]).is_none()
+        allow(real, 448)?
+        allow("$home/real", 511)?
+        assert trusted(real, me, fits[0]).is_none()
+        allow("$home/real", 448)?
         // Whoever may write a folder further up can change the one below for another, but not in one like /tmp.
         script("$home/up/on/bin", "tool", 493, "exit 0")?
         for (mode, is_fine) in [(511u32, false), (503, false), (1023, true), (509, true), (493, true)] { for folder in ["up", "up/on"] {

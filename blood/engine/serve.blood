@@ -243,6 +243,8 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
             say(mut hub, id, .Did(data.Answer { made: [], notes: [] }), true)
         }
         .Act(ask) => {
+            // Also what goes past the owner, such as a key.
+            if only_proposed(ask) is .Some(why) { return say(mut hub, id, .Refused(why), false) }
             // Before anything outside is asked for it. What the user looks at changes nothing.
             if !(ask.command is .App(.Look { .. })) && s.owner.hushed() is .Some(why) { return say(mut hub, id, s.owner.answer_hushed(ask, why), false) }
             if s.is_late(ask.change) {
@@ -268,6 +270,7 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
         }
         .Read(what) => {
             if what is .Chat { thread, .. } && guest.peer.program != .Some(.App) && !is_heard(s.owner.boards.value, thread) { return say(mut hub, id, .Refused(data.Refused { why: NO_CHAT }), false) }
+            if what is .WorkshopScoped(q) { return s.workshop_asked(mut hub, id, q) }
             if s.reads(mut hub, id, what) { return }
             let page: data.Reply = try {
                 let known: data.Page = with_html(s.owner.home, s.owner.read(what)?)?
@@ -290,6 +293,8 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
             s.granted.push((number, if granted || why.is_empty() { .Ok(granted) } else { .Err(outside.failed(.Refused, why)) }))
             say(mut hub, id, .Did(data.Answer { made: [], notes: [] }), false)
         }
+        .Workshop(what) => s.workshop_called(mut hub, id, what)
+        .Memory(what) => s.remembers(mut hub, id, what)
     }
 }
 

@@ -26,7 +26,7 @@ priv fn first<T>(mut from: Vec<T>, what: str) -> T fails { Failed } {
 }
 
 /// The test keeps `state`, made with `Shared.new_mutex<System>(…)`, and looks at it with `asked`.
-pub layer FakeSystem(state: Shared<std.sync.Mutex<System>>): Web, Sockets, Programs, Others, Secrets, Desktop, Accounts {
+pub layer FakeSystem(state: Shared<std.sync.Mutex<System>>): Web, Sockets, Programs, Others, Secrets, Desktop, Accounts, Worlds {
     fn ask(request: Request) -> Response fails { Failed } {
         Shared.with_mutex(state) { mut s =>
             let guard: str = if request.guarded is .Some(kind) { " guarded $kind" } else { "" }
@@ -104,12 +104,16 @@ pub layer FakeSystem(state: Shared<std.sync.Mutex<System>>): Web, Sockets, Progr
         SignedIn { keep: Secret.new("made-up"), name: "Ada" }
     }
     fn connect_t3() fails { Failed } { let _ = note(state, "connect T3") }
+    fn install_hex() fails { Failed } { let _ = note(state, "install Hex") }
     fn stands(service: data.Service) -> data.ServiceRow {
         let _ = note(state, "look at ${std.json.encode(service)}")
         data.ServiceRow { service, state: .Works }
     }
     fn needs() -> Needs { Needs { rex: data.ServiceRow { service: .Rex, state: .Works } } }
     fn is_here(app: data.Runtime) -> bool { true }
+    fn allocate_port() -> u16 fails { Failed } { 41_100 }
+    fn spawn(spec: WorldSpawn) -> WorldProc fails { Failed } { let _ = note(state, "world spawn ${spec.program}"); WorldProc { handle: 1, pid: 1, pgid: 1 } }
+    fn step(op: WorldStep) -> WorldOut fails { Failed } { match op { .Poll { .. } => .Polled(WorldPoll {}), .Probe { .. } => .Probed(ProbeResult { ready: true, status: 200, pid_alive: true }), .Stop { .. } => .Stopped { orphans: 0 } } }
 }
 
 priv fn note(state: Shared<std.sync.Mutex<System>>, text: str) -> u64 {

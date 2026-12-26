@@ -143,8 +143,8 @@ priv fn Screen.draw_near(s: Screen, n: Near, left: f32, top: f32, t: kit.Theme, 
         let p = n.plates[i]
         let (tone, fill, edge): (kit.Tone, f64, f64) = match p.fill {
             .Bubble => (.Accent, if t.look is .Dark { 0.16 } else { 0.12 }, 0.28)
-            .Asks => (.Amber, 0.10, 0.40)
-            .Asked => (.Amber, 0.04, 0.18)
+            .Asks => (t.asking_tone(), 0.10, 0.40)
+            .Asked => (t.asking_tone(), 0.04, 0.18)
             .Rail => (.HairlineStrong, 1.0, 0.0)
         }
         let look = ui.Style { bg: .Some(t.laid(t.shade(tone), fill)), border: .Some(t.laid(t.shade(tone), edge)), border_w: if edge > 0.0 { 1.0 } else { 0.0 }, radius: if edge > 0.0 { kit.RADIUS_LG } else { 0.0 } }
@@ -219,7 +219,7 @@ priv fn draw_fold(f: Fold, left: f32, t: kit.Theme, mut v: ui.View<In>) {
                 if !f.icon.is_empty() {
                     match f.state {
                         .Running => kit.spinner(mut v, "busy", .Blue, 9.0)
-                        .Waiting => kit.dot(mut v, "waits", 6.0, t.color(.Amber))
+                        .Waiting => kit.dot(mut v, "waits", 6.0, t.color(t.asking_tone()))
                         .Failed => kit.symbol(mut v, "failed", "xmark.circle.fill", t.icon(.Micro), t.color(.RedText))
                         .Stopped => kit.symbol(mut v, "stopped", "stop.circle", t.icon(.Micro), t.color(.TextFaint))
                         .Done => {}
@@ -336,13 +336,13 @@ priv fn Screen.draw_form(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
     let .Some(ix) = c.waiting() else { return }
     let several = c.look()
     let .Question { text, choices, many, url, secret, .. } = c.items[ix].body else { return }
-    let fill = v.style(ui.Style { bg: .Some(t.laid(t.shade(.Amber), 0.06)) })
+    let fill = v.style(ui.Style { bg: .Some(t.laid(t.asking(), 0.06)) })
     let room = c.laid_for.w
-    v.rect("edge", ui.Box { w: .Fill, h: kit.pt(1.0), style: v.style(ui.Style { bg: .Some(t.laid(t.shade(.Amber), 0.5)) }) })
+    v.rect("edge", ui.Box { w: .Fill, h: kit.pt(1.0), style: v.style(ui.Style { bg: .Some(t.laid(t.asking(), 0.5)) }) })
     v.decorative()
     v.row("form", ui.Box { w: .Fill, justify: .Center, style: fill, pad: ui.Insets.xy(EDGE, 12.0) }) { mut v =>
         v.col("middle", ui.Box { w: .Fill, max_w: if s.readable > 0.0 { s.readable - EDGE * 2.0 } else { 0.0 }, gap: 8.0 }) { mut v =>
-            v.text("needs", "The agent needs your answer to continue", t.strong(mut v, .Meta, .AmberText))
+            v.text("needs", "The agent needs your answer to continue", t.strong(mut v, .Meta, t.asking_tone(.AmberText)))
             if several is .Some(look) { return s.draw_several(look, t, mut v) }
             v.text_box("question", text, .Fill, .Hug, t.strong(mut v, .Body, .Text))
             if !url.is_empty() { kit.button(mut v, "page", "Open the page", kit.ButtonLook { icon: "arrow.up.right.square", tip: url.clone() }, t, .Open { url: url.clone() }) }
@@ -350,13 +350,13 @@ priv fn Screen.draw_form(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
             for i in 0..choices.len() {
                 let on = c.picked.contains(i)
                 v.stack_at("choice", i, ui.Box { w: .Fill }) { mut v =>
-                    let look = ui.Style { bg: .Some(t.color(.Card)), hover_bg: .Some(t.color(.CardHover)), border: .Some(t.color(if on { .Amber } else { .HairlineStrong })), border_w: 1.0, radius: kit.RADIUS_MD, pad: ui.Insets.xy(10.0, 7.0) }
+                    let look = ui.Style { bg: .Some(t.color(.Card)), hover_bg: .Some(t.color(.CardHover)), border: .Some(t.color(if on { t.asking_tone() } else { .HairlineStrong })), border_w: 1.0, radius: kit.RADIUS_MD, pad: ui.Insets.xy(10.0, 7.0) }
                     v.col("press", ui.Box { w: .Fill, min_h: t.touch(), gap: 2.0, justify: .Center, style: v.style(look) }) { mut v =>
                         v.on_click(.Pick { ix: i })
                         v.describe(if on { ui.CHECKED } else { 0u8 }, "${choices[i].label}. ${choices[i].says}")
                         v.row("label", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                             v.decorative()
-                            kit.symbol(mut v, "mark", if many { if on { "checkmark.square.fill" } else { "square" } } else if on { "largecircle.fill.circle" } else { "circle" }, t.icon(.Meta), t.color(if on { .Amber } else { .TextDim }))
+                            kit.symbol(mut v, "mark", if many { if on { "checkmark.square.fill" } else { "square" } } else if on { "largecircle.fill.circle" } else { "circle" }, t.icon(.Meta), t.color(if on { t.asking_tone() } else { .TextDim }))
                             v.text("words", choices[i].label, t.strong(mut v, .Meta, .Text))
                         }
                         if !choices[i].says.is_empty() {

@@ -1,0 +1,101 @@
+/// The skill packs that go into every agent's prompt: the user's own, and those of a repository once the user trusts it.
+namespace screens.settings
+
+const PACKS: str = "skills.selectedPacks"
+const TRUSTED: str = "skills.trustedRepos"
+/// About as many letters as fit beside each other in a row of buttons, each with this much around it.
+priv const A_LINE: u64 = 66
+priv const AROUND: u64 = 6
+
+fn Screen.list_of(s: Screen, key: str) -> Vec<str> { std.json.decode<Vec<str>>(s.value(key)) ?? [] }
+
+/// Puts `one` into the list of a setting, or takes it out.
+fn Screen.flip(mut s: Screen, key: str, one: str) {
+    let all = s.list_of(key)
+    if all.contains(one) { all.retain({ x => x != one }) } else { all.push(one.clone()) }
+    s.set(key, std.json.encode(all))
+}
+
+/// The folder of the repository that a pack is from, "" for the user's own, and its name.
+fn pack_parts(id: str) -> (str, str) {
+    if !id.starts_with("/") { return ("", id.clone()) }
+    let at = id.rfind(":") catch { std.NotFound { .. } => return (id.clone(), "") }
+    (id[..at].clone(), id[at + 1..].clone())
+}
+
+/// The packs there are, by the folder they are from: "" first. A picked or trusted one that is gone stays, so that it can be taken out.
+fn Screen.packs(s: Screen) -> Vec<(str, Vec<str>)> {
+    let ids = [key[data.PACK.len()..].clone() for key in s.services.ready.keys() if key.starts_with(data.PACK)]
+    for one in s.list_of(PACKS) { if !ids.contains(one) { ids.push(one.clone()) } }
+    ids.sort()
+    let out: Vec<(str, Vec<str>)> = [("", [])]
+    for id in ids {
+        let from = pack_parts(id).0
+        // A path comes before a name, and the user's own come first.
+        let at = if from == "" { 0 } else { out.len() - 1 }
+        if out[at].0 != from {
+            out.push((from, []))
+            at += 1
+        }
+        out[at].1.push(id.clone())
+    }
+    for repo in s.list_of(TRUSTED) { if !out.view_of().any({ x => x.0 == repo }) { out.push((repo.clone(), [])) } }
+    out
+}
+
+/// What a pack's button says. One that nobody found when Settings opened says so.
+priv fn Screen.pack_name(s: Screen, id: str) -> str { if s.services.ready.contains_str("${data.PACK}$id") { pack_parts(id).1 } else { "${pack_parts(id).1} (not found)" } }
+
+priv fn draw_buttons(mut v: ui.View<In>, s: Screen, ids: Vec<str>, disabled: bool, t: kit.Theme) {
+    let on = s.list_of(PACKS)
+    let lines: Vec<Vec<str>> = [[]]
+    let left = A_LINE
+    for id in ids {
+        let wide = s.pack_name(id).len() + AROUND
+        if wide > left && left != A_LINE {
+            lines.push([])
+            left = A_LINE
+        }
+        left -= std.num.min(wide, left)
+        let last = lines.len() - 1
+        lines[last].push(id.clone())
+    }
+    for i in 0..lines.len() {
+        v.row_ix(i, ui.Box { gap: 6.0 }) { mut v =>
+            for id in lines[i] { kit.button(mut v, id, s.pack_name(id), kit.ButtonLook { on: .Some(on.contains(id)), disabled }, t, .Flip { key: PACKS.clone(), one: id.clone() }) }
+        }
+    }
+}
+
+fn draw_packs(mut v: ui.View<In>, s: Screen, title: str, t: kit.Theme) {
+    v.row("heading", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+        v.text("name", title, t.strong(mut v, .Meta, .Text))
+        v.space()
+        kit.button(mut v, "look", "Look Again", kit.ButtonLook { busy: s.is_busy(.Look) }, t, .Press(.Look))
+    }
+    let own = s.packs()[0].1.clone()
+    if own.is_empty() { v.text("none", "None in your Claude folder's skills yet.", t.words(mut v, .Meta, .TextFaint)) } else {
+        v.col("own", ui.Box { gap: 6.0 }) { mut v =>
+            v.describe(0, title)
+            draw_buttons(mut v, s, own, false, t)
+        }
+    }
+}
+
+fn draw_trusted(mut v: ui.View<In>, s: Screen, title: str, t: kit.Theme) {
+    let trusted = s.list_of(TRUSTED)
+    let all = s.packs()
+    kit.rule(mut v, "line", t)
+    v.text("name", title, t.strong(mut v, .Meta, .Text))
+    if all.len() == 1 { v.text("none", "None of your boards' repositories has a .claude/skills folder.", t.words(mut v, .Meta, .TextFaint)) }
+    for i in 1..all.len() {
+        let (repo, ids) = all[i].clone()
+        let on = trusted.contains(repo)
+        v.col(repo, ui.Box { gap: 5.0, pad: ui.Insets { top: 4.0, bottom: 4.0 } }) { mut v =>
+            v.describe(0, repo)
+            kit.toggle(mut v, "trust", "Trust ${repo[(repo.rfind("/") ?? 0) + 1..]}", kit.ToggleLook { on }, t, .Flip { key: TRUSTED.clone(), one: repo.clone() })
+            kit.one_line(mut v, "path", repo, t.words(mut v, .Mono, .TextDim))
+            draw_buttons(mut v, s, ids, !on, t)
+        }
+    }
+}

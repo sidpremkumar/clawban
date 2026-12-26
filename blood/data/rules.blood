@@ -88,6 +88,9 @@ pub shareable service BoardRules {
     /// whose words are in `MissionRules`. It says whether the board has a minion, so start that one first.
     fn prompt(boards: Workspace, settings: Settings, seen: Seen, board: base.Id<base.of.Board>, seat: Seat) -> str;
     fn page(boards: Workspace, settings: Settings, what: Read, seen: Seen) -> Option<Page>;
+    /// All that waits on the user. `paused` are the missions that wait for a Continue, from `MissionRules`; `pulls` what the engine has of
+    /// the lists of pull requests.
+    fn needs_you(boards: Workspace, seen: Seen, paused: [BridgeRow], pulls: [SeenPull]) -> NeedsYouPage;
     /// What goes along with the user's words to that coordinator: what is new in the Inbox, for a captain, and the open questions,
     /// which those words may answer. Empty when there is none. The engine puts it before `MissionRules.reminders`.
     /// The items are an agent's words, so they come in `fence`, with its instruction.

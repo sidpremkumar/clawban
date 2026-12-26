@@ -109,7 +109,7 @@ fn Window.show_cards(mut w: Window, mut asked: ui.Cmds<screens.board.In>) {
         if w.cards.screen.on_show().is_some() { w.cards.screen.leave() }
         w.cards.given = .None
         w.cards.screen.bar.is_away = false
-        w.cards.screen.bar.title = if w.side.on is .Bridge { "The Bridge" } else if w.side.on is .Pulls { "Pull Requests" } else if w.diagnosing.is_open() { "Diagnostics" } else if row is .Some(b) { b.name.clone() } else { "" }
+        w.cards.screen.bar.title = if w.side.on is .Home { "Home" } else if w.side.on is .Work { "Work" } else if w.side.on is .Bridge { "The Bridge" } else if w.side.on is .Pulls { "Reviews" } else if w.side.on is .Workshop { "Workshop" } else if w.diagnosing.is_open() { "Diagnostics" } else if row is .Some(b) { b.name.clone() } else { "" }
         return
     }
     let mission: Option<data.MissionRow> = .None
@@ -211,6 +211,8 @@ priv fn Window.goes(mut w: Window, to: screens.board.Goes) {
             w.mention_card(card)
         }
         .App(card) => w.show_app(card)
+        .TakeOver(card) => w.start_take_over(card, false)
+        .CompareBase(card) => w.start_take_over(card, true)
         .Review => w.turn_queue(true)
         .CaptainsCanvas => w.show_captains_canvas()
         .Yard => w.turn_yard()

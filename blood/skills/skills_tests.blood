@@ -122,3 +122,25 @@ test "what a skill's file says is cut and cleaned, and one with an odd name isn'
     let cut = "${long[..238]}…"
     assert said == ["/a: $cut (project)", "/b: $cut (project)"]
 }
+
+priv fn read_as(wanted: outside.Packs) -> Vec<str> needs { outside.Others } { packs("/h/.claude", "/h", wanted).map({ p => "${p.folder}: ${p.text.trim()}" }) }
+
+test "a pack goes into a prompt when it is picked, and a repository's only when the user trusts that one" {
+    let long: str = std.text.repeat("ä", 20_000)
+    let system = Shared.new_mutex<outside.System>(folder_of([
+        ("/h/.claude/skills/review/SKILL.md", skill("review", "User review")), ("/h/.claude/skills/other/SKILL.md", skill("other", "Not picked")), ("/h/.claude/skills/empty/notes.md", "No skill"),
+        ("/h/w/.claude/skills/review/SKILL.md", "Project review."), ("/h/w/.claude/skills/deploy/SKILL.md", long), ("/x/.claude/skills/deploy/SKILL.md", "Elsewhere."),
+    ]))
+    defer Shared.release_mutex<outside.System>(move system)
+    let selected: Vec<str> = ["review", "/h/w:deploy", "/h/w:review", "/h/w:gone", "/x:deploy"]
+    provide { outside.FakeSystem(system) } {
+        assert read_as(outside.Packs { selected: selected.clone(), repo: "/h/w" }) == ["/h/.claude/skills/review: # Body"]
+        assert read_as(outside.Packs { selected: selected.clone(), trusted: ["/x"], repo: "/h/w" }) == ["/h/.claude/skills/review: # Body"]
+        // As T3 Code may name it.
+        let all = read_as(outside.Packs { selected: selected.clone(), trusted: ["/h/w"], repo: "~/w/" })
+        assert all.len() == 3 && all[2] == "/h/w/.claude/skills/review: Project review."
+        assert all[1].starts_with("/h/w/.claude/skills/deploy: ää") && all[1].ends_with("[Cut here. The rest is in `/h/w/.claude/skills/deploy/SKILL.md`.]") && all[1].len() < LONGEST_PACK + 200
+        assert read_as(outside.Packs { trusted: ["/h/w"], repo: "/h/w" }).is_empty() && read_as(outside.Packs { selected: ["/h/w:review"], trusted: ["/h/w"] }).is_empty()
+        assert packs_there("/h/.claude", "/h", ["~/w", "/h/w", "/none"]) == ["other", "review", "/h/w:deploy", "/h/w:review"]
+    }
+}

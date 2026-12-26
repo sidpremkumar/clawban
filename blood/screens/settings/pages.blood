@@ -8,6 +8,8 @@ pub fn pages() -> Vec<Page> {
     for (id, title, icon, says) in [
         ("appearance", "Appearance", "paintpalette", "Themes, status colors, working borders, and appearance mode"),
         ("integrations", "Integrations", "checklist", "Linear sign-in, API key, Grafana data sources, and Hex"),
+        ("voice", "Voice", "mic", "What hears you and what speaks to you"),
+        ("skills", "Skill Packs", "sparkles", "What your agents know, and which repositories you trust"),
         ("links", "Links", "link", "Where pasted PRs, pull requests, and Linear tickets open"),
         ("captain", "Captain & Daily", "text.bubble", "Standing captain instructions, mission stages, and daily Due Today boards"),
         ("reviews", "Reviews", "arrow.triangle.pull", "Your own review buttons, review bots, and how PRs merge"),
@@ -57,12 +59,14 @@ pub fn found(all: Vec<tables.Section>, query: str) -> Vec<tables.Section> {
 /// What a user should know of a section's rows.
 fn Screen.note(s: Screen, section: str) -> str {
     match section {
+        "voice" => "Hold fn and speak, and let go: the words come into the Clawban bar, and only your own press does what they say. Apple's speech recognition runs on this Mac alone, and your voice is never sent away. If macOS also does something at fn, change \"Press fn key to\" in System Settings > Keyboard. A program of your own hears nothing before you allow that very copy, and a command can't be entered here or in the settings file."
+        "skills" => "What a picked pack says goes into the prompt of every captain, minion and agent that starts from now on. A repository's packs are somebody else's instructions until you trust it: before that Clawban puts none of them into a prompt, picked or not, and they only ever go to agents that work in that repository."
         "links" => {
             let pulls = if s.value("links.pullRequests") == "\"custom\"" { "Placeholders: {owner} {repo} {number} {url} (URL-encoded). Falls back to GitHub if nothing handles the link." }
                 else { "Review and Open use the pull request app above. Right-click a PR for \"Open on GitHub\"." }
             let linear = if s.value("links.linear") == "\"donzo\"" { "Tickets Donzo tracks open as that task; anything else opens in the Linear app if installed, otherwise the browser." }
                 else { "Linear tickets, projects and PR reviews open in the Linear desktop app when installed, falling back to the browser." }
-            "⌘V or ⌘N with a GitHub PR link a session already has opens that session: its chat in Clawban, or its thread in T3 Code (Rex for Rex agents). Any other PR link goes to ⌘K.\n$pulls\n$linear"
+            "⌘V or ⌘N with a GitHub PR link a session already has opens that session: its chat in Clawban, or its thread in T3 Code (Rex for Rex agents). Any other PR link opens the agent search (⇧⌘K).\n$pulls\n$linear"
         }
         "captainInstructions" => "Standing instructions every board's captain follows, e.g. \"Once an agent is done and has a PR, make sure it is green, my PR bot has commented and no comments are left open.\" Each board can add its own in Board Settings. The captain re-reads them with every status check."
         "missions" => "How many of a mission's stages can build at the same time, each in its own worktree. Stages only run together when the plan says they write different files. Applies to the next stage that starts."

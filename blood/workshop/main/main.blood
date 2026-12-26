@@ -1,0 +1,170 @@
+/// `clawban-workshop`: the 4th crash-isolated program supervised by `clawban-engine`.
+/// Isolates world lifecycle child processes, Blood traps, and future reverse-proxy / BloodDB / OTel work from boards.
+namespace workshop.main
+
+struct Stop { why: str }
+
+@derive(std.Json, Eq)
+struct ReadyFile { pid: u32, dry_run: bool, engine: str }
+
+const READY_FILE: str = "workshop.json"
+const POLL_MS: u64 = 100
+const IDLE_POLL_MS: u64 = 1_500
+const ACTIVE_HOLD_TICKS: u64 = 10
+const CALL_MS: u64 = 5_000
+const HEARTBEAT_EVERY: u64 = 10
+
+bundle Needs = {
+    std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.os.Libc,
+    engine.Codes, outside.CommonCrypto, worlds.Native, worlds.ProxyNative, worlds.OtelNative, work.ChanSys, web.Sys, std.tasks.Tasks
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, engine.Codes, outside.CommonCrypto, worlds.Native, worlds.ProxyNative, worlds.OtelNative, work.ChanSys, web.Sys, std.tasks.PoolTasks } {
+        // MANDATORY: MUST be the VERY FIRST call before opening any file or socket.
+        if !engine.begins_clean() { return said("it was started with a connection to the engine") }
+        std.sys.Process.ignore_sigpipe()
+        provide { outside.AppleHashes, store.Attributes } { provide { store.FileNotes } { try { run()?; 0 } catch { Stop { why } => said(why) } } }
+    }
+}
+
+priv fn said(why: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("clawban-workshop: $why")
+    1
+}
+
+priv fn is_installed_app(program: str) -> bool needs { std.sys.Fs } {
+    match (try store.installed_app(program)) {
+        .Ok(.Some(_)) => true
+        _ => false
+    }
+}
+
+priv fn run() needs { Needs, files.Notes } fails { Stop } {
+    let (told, home): (str, str) = (std.sys.Env.var("CLAWBAN_HOME") ?? "", std.sys.Env.var("HOME") ?? "")
+    if told.is_empty() || home.is_empty() {
+        fail Stop { why: "The engine has to say which folder is its own, and which the user's." }
+    }
+    let own = engine.own_program() ?? ""
+    let place: store.Place = store.Place.for_program(own, .Some(told.clone()), home) catch { e => fail Stop { why: e.text() } }
+    let socket: str = std.path.join(place.path(), engine.SOCKET)
+    let folder: files.Folder = files.Folder.open(place.path()) catch { e => fail Stop { why: e.text() } }
+    let is_dry_run = !is_installed_app(own)
+    // Reap any orphaned child dev-server process groups persisted before a prior SIGKILL/trap before entering serve_loop.
+    let _ = worlds.reap_orphaned_pgids(place.path(), 200)
+    if place.path() != told { let _ = worlds.reap_orphaned_pgids("", 200) }
+
+    // Their dev servers are gone now, so the checkouts of a killed worker's Capsules can go as well.
+    let _ = capsules.reap_stale_worktrees()
+
+    provide { worlds.LiveWorlds(home), worlds.LiveProxy, worlds.LiveOtel, outside.AppleHashes, work.LiveChannels(home), web.Native.Live } {
+        provide { web.Names.Live } {
+            provide { web.Apple } {
+                if is_dry_run {
+                    provide { outside.DryRunWorlds, outside.DryRunChannels } { serve_all(socket, place.path(), folder, is_dry_run)? }
+                } else {
+                    serve_all(socket, place.path(), folder, is_dry_run)?
+                }
+            }
+        }
+    }
+}
+
+priv fn write_ready(folder: files.Folder, pid: u32, is_dry_run: bool, eng: str) needs { std.sys.Fs, std.sys.Random } {
+    let text = std.json.encode<ReadyFile>(ReadyFile { pid, dry_run: is_dry_run, engine: eng.clone() })
+    let _ = (try folder.save(READY_FILE, std.bytes.of_str(text))).is_ok()
+}
+
+priv fn clear_ready(folder: files.Folder) needs { std.sys.Fs } {
+    let _ = (try folder.remove(READY_FILE)).is_ok()
+}
+
+/// The loop, and beside it the thread that runs Capsules. When the loop ends, the run that goes on is given up and its worktree and
+/// dev server go before the program does.
+priv fn serve_all(socket: str, place_path: str, folder: files.Folder, is_dry_run: bool)
+    needs { Needs, files.Notes, outside.Worlds, outside.Channels, outside.Hashes, worlds.ProxyService, worlds.OtelService, web.Native } fails { Stop } {
+    // One Capsule at a time: `GraphOwner` hands over the next when it has the result of the last.
+    let (jobs, told): (std.sync.Channel<CapsuleJob>, std.sync.Channel<CapsuleDone>) = (std.sync.Channel.new<CapsuleJob>(1), std.sync.Channel.new<CapsuleDone>(1))
+    defer { std.sync.Channel.release(move jobs); std.sync.Channel.release(move told) }
+    let served: Result<(), Stop> = scope {
+        let worker = fork { run_capsules(jobs, told) }
+        let served: Result<(), Stop> = try serve_loop(socket, place_path, folder, is_dry_run, jobs, told)
+        jobs.close()
+        std.tasks.Task.join_ok(move worker)
+        served
+    }
+    served?
+}
+
+/// Connects to `engine.sock`, proves `Program.Workshop` CDHash auth via `Heartbeat`, owns the sole `.bdb` World Graph,
+/// and serves world + graph orders until the engine exits.
+priv fn serve_loop(socket: str, place_path: str, folder: files.Folder, is_dry_run: bool, jobs: std.sync.Channel<CapsuleJob>, told: std.sync.Channel<CapsuleDone>)
+    needs { Needs, files.Notes, outside.Worlds, outside.Channels, outside.Hashes, worlds.ProxyService, worlds.OtelService, web.Native } fails { Stop } {
+    let pid: u32 = std.os.current_pid()
+    let graph_owner = GraphOwner.open(place_path, folder, is_dry_run)?
+    defer GraphOwner.close(move graph_owner)
+    let engine_name: str = ""
+
+    // Wait briefly for our engine to authenticate us via Own.workshop CDHash + hardened runtime.
+    for _ in 0..50u64 {
+        let joined: Option<str> = try {
+            let (eng, _) = engine.workshop_hello_and_call(socket, data.BUILD, .Heartbeat { pid, worlds: [], graph: graph_owner.status(), learn: graph_owner.learn_status(), capsule: graph_owner.capsule_status(), mcp: graph_owner.mcp_status(), multiverse: graph_owner.multiverse_status(), http: graph_owner.http_status(), ops: graph_owner.ops_status() }, CALL_MS)?
+            .Some(eng)
+        } catch {
+            data.Refused { why, .. } => fail Stop { why }
+            data.Gone { .. } => .None
+        }
+        if joined is .Some(eng) {
+            engine_name = eng
+            break
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: 100_000_000 })
+    }
+    if engine_name.is_empty() { fail Stop { why: "No Clawban engine answered on engine.sock." } }
+
+    write_ready(folder, pid, is_dry_run, engine_name)
+    let manager = worlds.Manager.new()
+    defer {
+        graph_owner.close_mcp_channels()
+        manager.stop_all(500)
+        clear_ready(folder)
+    }
+
+    let ticks: u64 = 0
+    let active_hold: u64 = ACTIVE_HOLD_TICKS
+    loop {
+        let polled: Option<(str, data.WorkshopReply)> = try engine.workshop_hello_and_call(socket, data.BUILD, .PollOrders, CALL_MS)
+        let .Some((now_engine, reply)) = polled else { break }
+        // Another engine replaced ours: tear down and exit so the new engine supervises its own worker.
+        if now_engine != engine_name { break }
+
+        let dirty = false
+        let had_orders = false
+        if reply is .Orders(orders) {
+            had_orders = !orders.is_empty()
+            graph_owner.remembers(orders, socket)
+            for order in orders {
+                if graph_owner.apply_order(order, mut manager) { dirty = true }
+                else if manager.apply_order(order) { dirty = true }
+            }
+        }
+        if graph_owner.pass_capsules(jobs, told) { dirty = true }
+        if manager.tick(POLL_MS) { dirty = true }
+        let summaries = manager.summaries()
+        if graph_owner.ingest_world_flows(summaries) { dirty = true }
+        if graph_owner.ingest_world_spans(summaries) { dirty = true }
+        let is_active = dirty || had_orders || summaries.any({ w => w.state is .Prepared | .Ready | .Live }) || graph_owner.has_active_work()
+        if is_active { active_hold = ACTIVE_HOLD_TICKS } else if active_hold > 0 { active_hold -= 1 }
+        ticks += 1
+
+        if dirty || ticks % HEARTBEAT_EVERY == 0 {
+            let hb: Option<(str, data.WorkshopReply)> = try engine.workshop_hello_and_call(socket, data.BUILD, .Heartbeat { pid, worlds: summaries, graph: graph_owner.status(), learn: graph_owner.learn_status(), capsule: graph_owner.capsule_status(), mcp: graph_owner.mcp_status(), multiverse: graph_owner.multiverse_status(), http: graph_owner.http_status(), ops: graph_owner.ops_status() }, CALL_MS)
+            let .Some((hb_engine, _)) = hb else { break }
+            if hb_engine != engine_name { break }
+        }
+        if !dirty {
+            let sleep_ms = if active_hold > 0 { POLL_MS } else { IDLE_POLL_MS }
+            std.sys.Clock.sleep(std.time.Duration { ns: (sleep_ms * 1_000_000).to_i64() })
+        }
+    }
+}

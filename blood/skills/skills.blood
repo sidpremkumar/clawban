@@ -56,6 +56,47 @@ pub fn skills(places: SkillPlaces, runtime: data.Runtime) -> Vec<data.Named> nee
     out
 }
 
+/// How much of a pack goes into a prompt, and the most packs in one.
+const LONGEST_PACK: u64 = 32_768
+const MOST_PACKS: u64 = 12
+
+/// The packs of `wanted.selected` that are the user's own or its repository's, as they are now: the user's first. A repository that the user
+/// doesn't trust isn't even looked into. One that is gone or can't be read is left out.
+pub fn packs(claude: str, home: str, wanted: outside.Packs) -> Vec<outside.Pack> needs { outside.Others } {
+    let out: Vec<outside.Pack> = []
+    if wanted.selected.is_empty() { return out }
+    let places: Vec<(Option<str>, str)> = [(.None, claude.clone())]
+    let repo: str = plain_path(from_home(wanted.repo, home))
+    if wanted.repo != "" && wanted.trusted.contains(repo) { places.push((.Some(repo.clone()), "$repo/.claude")) }
+    for (of, folder) in places {
+        for (name, at) in entries("$folder/skills") ?? [] {
+            if out.len() == MOST_PACKS { return out }
+            if !wanted.selected.contains(data.pack_id(of, name)) { continue }
+            let .Some(part) = first_of(at, "SKILL.md") else { continue }
+            let (whole, cut): (str, str) = (front_of(std.text.from_utf8_lossy(part.bytes)).1, "")
+            // Never in the middle of a character.
+            if whole.len() > LONGEST_PACK { cut = "\n\n[Cut here. The rest is in `$at/SKILL.md`.]" }
+            out.push(outside.Pack { name: name.clone(), folder: at.clone(), text: "${std.text.from_utf8_lossy(std.bytes.of_str(whole)[..std.num.min(whole.len(), LONGEST_PACK)].to_vec())}$cut" })
+        }
+    }
+    out
+}
+
+/// Each pack there is to pick, by its [[data.pack_id]]: the user's own, and those of `repos`. Only their names are read, so it also says what an
+/// untrusted repository would bring.
+pub fn packs_there(claude: str, home: str, repos: Vec<str>) -> Vec<str> needs { outside.Others } {
+    let out: Vec<str> = []
+    let places: Vec<(Option<str>, str)> = [(.None, claude.clone())]
+    for one in repos {
+        let repo: str = plain_path(from_home(one, home))
+        if !places.any({ p => p.1 == "$repo/.claude" }) { places.push((.Some(repo.clone()), "$repo/.claude")) }
+    }
+    for (of, folder) in places {
+        for (name, at) in entries("$folder/skills") ?? [] { if shown(name, LONGEST_NAME) == name && first_of(at, "SKILL.md").is_some() { out.push(data.pack_id(of, name)) } }
+    }
+    out
+}
+
 /// The user's settings, then the project's shared and its local ones: the last word counts.
 priv fn chosen_in(places: SkillPlaces) -> Chosen needs { outside.Others } {
     let files: Vec<str> = ["${places.claude}/settings.json"]
@@ -205,7 +246,7 @@ priv fn is_meant(place: std.json.Value, project: Option<str>) -> bool {
 }
 
 /// `path` without `.` and `..`, whether or not it is there.
-fn plain_path(path: str) -> str {
+pub fn plain_path(path: str) -> str {
     let parts: Vec<str> = []
     for part in path.split("/") {
         if part == ".." { if !parts.is_empty() { let _ = parts.try_remove(parts.len() - 1) } } else if part != "" && part != "." { parts.push(part.clone()) }

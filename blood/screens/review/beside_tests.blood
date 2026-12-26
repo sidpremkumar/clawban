@@ -51,7 +51,7 @@ priv fn Seat.outs(mut k: Seat) -> Vec<BesideOut> { std.mem.replace(mut k.a.s.out
 /// The starts that it asked for: the number, whose chat, and the first message.
 priv fn Seat.starts(mut k: Seat) -> Vec<(u64, data.ReviewChat, str)> {
     let out: Vec<(u64, data.ReviewChat, str)> = []
-    for one in k.outs() { if one is .Do { n, command: .Crew(.Review { with, text, .. }) } { out.push((n, with.clone(), text.clone())) } }
+    for one in k.outs() { if one is .Do { n, command: .Crew(.Review { with, text, .. }) } { out.push((n, with.clone(), text.words())) } }
     out
 }
 priv fn Seat.edits(mut k: Seat) -> Vec<data.ReviewEdit> {
@@ -215,16 +215,16 @@ test "a question stays while its board is there and for reviews, and goes with i
         k.asks_own("Why?")
         k.a.s.has_boards([row_of(1), row_of(2), row_of(3)])
         assert [one.words.clone() for one in k.a.s.sent.unsent()] == ["Is it safe?", "Why?"]
-        if is_deleted { k.a.s.has_boards([row_of(2), row_of(3)]) } else { k.takes(data.Board { review: .None, ..review_board(data.ReviewConfig {}) }) }
+        if is_deleted { k.a.s.has_boards([row_of(2), row_of(3)]) } else { k.takes(data.Board { review: .None, ..review_board(data.ReviewConfig {}, 1, false) }) }
         assert [one.words.clone() for one in k.a.s.sent.unsent()] == ["Why?"]
     }
 }
 
-test "without a review board or its project no chat can begin, and it says what to do" {
+test "without a project no chat can begin, and it says what to do" {
     let k = seated(.None)
-    assert !k.says("Board Settings…") && k.says("Create a PR review board") && !k.says("Who do you want to talk to?")
+    assert !k.says("Board Settings…") && k.says("A chat runs in one of your projects.") && !k.says("Who do you want to talk to?")
     k.takes(review_board(data.ReviewConfig {}, 1, false))
-    assert k.says("Link a T3 Code project to “My PRs” in its board settings first")
+    assert k.says("Link a T3 Code project or a Rex repository to “My PRs” in its board settings first")
     k.press("Board Settings…")
     assert std.mem.replace(mut k.a.s.outs, []).any { one => if one is .Settings(board) { k.a.s.board_id() == .Some(board) } else { false } }
     for what in [BesideIn.Ask { words: "Why?" }, .Start, .Buddy { on: true }, .StartBuddy] { k.a.s.on(what.clone(), mut ui.Cmds.new<BesideIn>()) }

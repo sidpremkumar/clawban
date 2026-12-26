@@ -1,0 +1,32 @@
+/// What Clawban's Capsules say about a stage and about a criterion, and the way to their proof in Workshop.
+namespace screens.missions
+
+fn draw_stage_capsule(mut v: ui.View<In>, row: data.MissionRow, one: data.StageRow, t: kit.Theme) {
+    if one.stage.capsule_id.is_some() || one.stage.capsule_verdict.is_some() {
+        let diff = proof_diff(one)
+        let (clbl, ctone): (str, kit.Tone) = match one.stage.capsule_verdict {
+            .Some(ver) => if diff != "" { ("Capsule · Stale · $diff", .Amber) } else if ver.flaky || ver.verdict == .Inconclusive { ("Capsule · Flaky", .Amber) } else if ver.verdict == .Passed { ("${ver.base_red}x red -> ${ver.head_green}x green", .Green) } else { ("Capsule · ${ver.verdict.label()}", .Red) }
+            .None => ("Capsule · pending 3x red -> 3x green", .Purple)
+        }
+        v.row("stage-capsule", ui.Box { align: .Center, gap: 5.0 }) { mut v =>
+            tag(mut v, "cap-pill", clbl, ctone, t)
+            if one.stage.capsule_check_digest is .Some(d) { code(mut v, "cap-dig", "sha256:${base.first_chars(d, 8)}", "Frozen check_digest", t) }
+            kit.button(mut v, "cap-view-proof", "View Proof", kit.ButtonLook { kind: .Bare, icon: "checkmark.seal", tip: "Open ${one.tag}'s proof in Workshop" }, t, .Wish(.ViewProof { mission: row.mission.id, title: row.mission.title.clone(), stage: one.tag.clone(), capsule_id: one.stage.capsule_id.clone() ?? "" }))
+        }
+    }
+}
+
+fn draw_criterion_capsule(mut v: ui.View<In>, row: data.MissionRow, one: data.Acceptance, old: Option<str>, t: kit.Theme) {
+    if one.capsule_id.is_some() || one.capsule_check_digest.is_some() || one.capsule_verdict.is_some() {
+        let (cap_lbl, cap_tone): (str, kit.Tone) = match one.capsule_verdict {
+            .Some(ver) => if old is .Some(diff) { ("Capsule · Stale · $diff", .Amber) } else if ver.flaky || ver.verdict == .Inconclusive { ("Capsule · Flaky", .Amber) } else if ver.verdict == .Passed { ("Capsule · ${ver.base_red}x red -> ${ver.head_green}x green", .Green) } else { ("Capsule · ${ver.verdict.label()}", .Red) }
+            .None => ("Capsule · awaiting 3x red -> 3x green", .Purple)
+        }
+        v.row("capsule", ui.Box { align: .Center, gap: 5.0 }) { mut v =>
+            tag(mut v, "cap-verdict", cap_lbl, cap_tone, t)
+            if one.capsule_check_digest is .Some(d) { code(mut v, "cap-digest", "sha256:${base.first_chars(d, 8)}", "Frozen Capsule check_digest (human Amendment required to edit)", t) }
+            if one.capsule_verdict is .Some(ver) && !ver.head_sha.is_empty() { code(mut v, "cap-sha", "@${base.first_chars(ver.head_sha, 7)}", "Verified head commit SHA", t) }
+            kit.button(mut v, "ac-view-proof", "View Proof", kit.ButtonLook { kind: .Bare, icon: "checkmark.seal", tip: "Open ${one.id}'s proof in Workshop" }, t, .Wish(.ViewProof { mission: row.mission.id, title: row.mission.title.clone(), stage: one.stage_tag.clone(), ac_id: one.id.clone(), capsule_id: one.capsule_id.clone() ?? "" }))
+        }
+    }
+}

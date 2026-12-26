@@ -1,0 +1,32 @@
+/// Obsidian Forge: what the tour and the empty states are made of, in both looks and the same in every theme. Dark is volcanic glass, light is
+/// paper. The one accent is `Tone.Live`, and only for what is live.
+namespace kit
+
+pub struct Forge {
+    /// What the keys stand on.
+    pub ground: Srgb
+    /// A keycap's face, from its top to its foot, and the side of it that shows below.
+    pub cap: Srgb
+    pub cap_low: Srgb
+    pub side: Srgb
+    /// The edge all round, and the light along the top one.
+    pub rim: Srgb
+    pub light: Srgb
+    /// How strong the shadow under a key is.
+    pub shadow: f32
+}
+
+pub fn Theme.forge(t: Theme) -> Forge {
+    if t.look is .Dark {
+        Forge { ground: rgb(0.035294, 0.035294, 0.043137), cap: rgb(0.152941, 0.152941, 0.172549), cap_low: rgb(0.090196, 0.090196, 0.105882), side: rgb(0.019608, 0.019608, 0.027451), rim: white(0.16), light: white(0.34), shadow: 0.65 }
+    } else {
+        Forge { ground: rgb(0.964706, 0.960784, 0.94902), cap: white(1.0), cap_low: rgb(0.929412, 0.92549, 0.913725), side: rgb(0.772549, 0.764706, 0.74902), rim: black(0.16), light: white(1.0), shadow: 0.2 }
+    }
+}
+
+/// The one line of a beat, larger than a title. Nothing else is written at this size.
+priv const HEADLINE: f32 = 24.0
+pub fn Theme.headline(t: Theme) -> ui.Font { ui.Font.sized(t.scaled(HEADLINE), ui.FACE_SEMIBOLD) }
+
+/// Figures and states in one line, such as "0 waiting · LOCAL": monospaced, so nothing jumps as they change.
+pub fn telemetry<Msg>(mut v: ui.View<Msg>, key: str, parts: Vec<str>, t: Theme, tone: Tone = .TextFaint) { v.text(key, std.text.join(parts, " · "), t.words(mut v, .Mono, tone)) }

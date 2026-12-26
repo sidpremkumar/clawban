@@ -16,6 +16,12 @@ fn answered(m: data.Mission, d: data.Decision) -> str {
     "[Clawban] Decision D${d.number} on mission \"${base.noted(m.title)}\" (the user's words): ${base.in_a_line(d.question)} -> ${d.answer}"
 }
 
+/// The user's own words in the place of what the mate assumed.
+fn assumed_anew(m: data.Mission, old: str, new: str) -> str {
+    let now: str = if new.trim().is_empty() { "Don't assume it any more." } else { "Now: ${base.noted(new, SAID_MOST)}" }
+    "[Clawban] The user changed what you assumed on mission \"${base.noted(m.title)}\". Before: ${base.noted(old, SAID_MOST)}. $now"
+}
+
 fn kept_planning(m: data.Mission, note: Option<str>) -> str {
     let more: str = if filled(note) is .Some(said) { " They said: $said" } else { " Ask them what's missing, one decision at a time." }
     "[Clawban] The user wants to keep planning mission \"${base.noted(m.title)}\" instead of approving it. It's back in Plan; no cards were made.$more Resubmit with `clawban_submit_plan` when it's ready."

@@ -1,0 +1,219 @@
+namespace blooddb
+
+priv struct Lines {
+    chunk: std.bytes.Bytes
+    pos: u64 = 0
+    line: std.bytes.Bytes
+}
+
+priv fn lines() -> Lines {
+    Lines { chunk: std.bytes.Bytes.with_capacity(65536), line: std.bytes.Bytes.new() }
+}
+
+/// Split only on byte 10, including across reads. Limit memory before
+/// appending a chunk. Allow one CR before LF even at the document limit.
+priv fn next_line(mut r: Lines, fd: std.os.Fd, stdin: bool, limit: u64) -> bool
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    r.line.clear()
+    loop {
+        if r.pos == r.chunk.len() {
+            r.chunk.clear()
+            r.pos = 0
+            let count = if stdin { std.sys.Stdio.read_in_max(mut r.chunk, 65536)? }
+                else { std.sys.Fs.read_some_max(fd, mut r.chunk, 65536)? }
+            if count == 0 {
+                if r.line.is_empty() { return false }
+                break
+            }
+        }
+        let end = std.bytes.find_byte(r.chunk, r.pos, r.chunk.len(), '\n')
+        if r.line.len() + (end - r.pos) > limit + 1 { fail err("ERR_LIMIT_EXCEEDED") }
+        r.line.push_bytes(r.chunk.view_of()[r.pos..end])
+        r.pos = end
+        if end < r.chunk.len() { r.pos += 1; break }
+    }
+    let n = r.line.len()
+    if n > 0 && r.line.view_of()[n - 1] == '\r' { r.line.truncate(n - 1) }
+    if r.line.len() > limit { fail err("ERR_LIMIT_EXCEEDED") }
+    true
+}
+
+priv fn blank(data: [u8]) -> bool {
+    for v in data { if v != ' ' && v != '\t' { return false } }
+    true
+}
+
+pub fn import_jsonl(fd: std.os.Fd, mut idx: Index, path: str, field: str)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    if field.is_empty() { fail err("ERR_INVALID_ARG") }
+    let input = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close(move input)?
+    let source = std.sys.Fs.stat_fd(input)?
+    if source.file_id() is .Some(a) {
+        if std.sys.Fs.stat_fd(fd)?.file_id() is .Some(b) && a == b { fail err("ERR_INVALID_ARG") }
+    }
+    let count: u64 = 0
+    let line: u64 = 1
+    let r = lines()
+    let buf = std.bytes.Bytes.new()
+    try {
+        while next_line(mut r, input, false, MAX_DOC)? {
+            if !blank(r.line) {
+                let id = validate(r.line, field)?
+                let _ = append(fd, mut idx, mut buf, id, r.line)?
+                count += 1
+            }
+            line += 1
+        }
+    } catch {
+        Error { code, .. } => fail Error { code, line, imported: count }
+        std.sys.IoError { .. } => fail Error { code: "ERR_IO", line, imported: count }
+    }
+    out("{\"imported\":$count,\"latest_rev\":${idx.latest}}")?
+}
+
+pub fn report_put(id: str, rev: u64) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    out("{\"id\":${std.json.encode(id)},\"rev\":$rev,\"op\":\"put\"}")?
+}
+
+pub fn perform_by_id(fd: std.os.Fd, mut idx: Index, mut buf: std.bytes.Bytes, op: str, id: str,
+    rev: Option<u64>, batch: bool)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    match op {
+        "delete" => {
+            let n = remove_doc(fd, mut idx, mut buf, id)?
+            out("{\"id\":${std.json.encode(id)},\"rev\":$n,\"op\":\"delete\"}")?
+        }
+        "restore" => {
+            let .Some(target) = rev else { fail err("ERR_INVALID_ARG") }
+            let (n, old) = restore(fd, mut idx, mut buf, id, target)?
+            out("{\"id\":${std.json.encode(id)},\"rev\":$n,\"op\":\"restore\",\"restored_from_rev\":$old}")?
+        }
+        "get" => show_one(fd, idx, id, rev, batch)?
+        "history" => show_history(fd, idx, id, batch)?
+        _ => fail err("ERR_INVALID_ARG")
+    }
+}
+
+priv struct Request {
+    op: str
+    id: str
+    rev: Option<u64> = .None
+    kind: u8 = 0
+    data: std.bytes.Bytes
+}
+
+priv fn request(data: [u8], typed: bool, memory: bool) -> Request
+    fails { Error, std.json.Bad } {
+    let p = std.json.Pull.with_surrogates(data, .Reject)
+    p.enter_object()?
+    let op: Option<str> = .None
+    let id: Option<str> = .None
+    let rev: Option<u64> = .None
+    let kind: u8 = 0
+    let body = std.bytes.Bytes.new()
+    let source: Option<str> = .None
+    let relation: Option<str> = .None
+    let target: Option<str> = .None
+    let array = false
+    while p.next_field_key()? is .Some(raw) {
+        let k = std.json.key_str(raw)?
+        match k {
+            "op" if op.is_none() => op = .Some(p.read_str()?)
+            "id" if id.is_none() => {
+                if !(p.peek_kind()? is .Str) { fail err("ERR_INVALID_ID") }
+                id = .Some(p.read_str()?)
+            }
+            "rev" if rev.is_none() => {
+                let n = p.read_u64() catch { std.json.Bad { .. } => fail err("ERR_INVALID_ARG") }
+                rev = .Some(n)
+            }
+            "doc" if kind == 0 => {
+                let start = p.offset()
+                let _ = object(mut p, 1, "")?
+                if p.offset() - start > MAX_DOC { fail err("ERR_LIMIT_EXCEEDED") }
+                body.push_bytes(data[start..p.offset()])
+                kind = 1
+            }
+            "vector" if kind == 0 && typed => {
+                if !memory { fail err("ERR_MEMORY_DISABLED") }
+                body = vector_input(p.read_raw()?)?
+                kind = 4
+                array = true
+            }
+            "from" if source.is_none() && typed => source = .Some(p.read_str()?)
+            "relation" if relation.is_none() && typed => relation = .Some(p.read_str()?)
+            "to" if target.is_none() && typed => target = .Some(p.read_str()?)
+            "text" if kind == 0 && typed => {
+                body.push_str(p.read_str()?)
+                kind = 3
+            }
+            "base64" if kind == 0 && typed => {
+                let value = p.read_str()?
+                let decoded = std.enc.base64_decode_vec(value, .Standard) catch {
+                    std.Malformed { .. } => fail err("ERR_INVALID_ARG")
+                }
+                body = std.bytes.Bytes.from_vec(move decoded)
+                kind = 4
+            }
+            "id" | "op" | "rev" | "doc" => fail err("ERR_DUPLICATE_KEY")
+            _ => fail err("ERR_INVALID_ARG")
+        }
+    }
+    if !p.at_end() { fail err("ERR_INVALID_JSON") }
+    let .Some(action) = op else { fail err("ERR_INVALID_ARG") }
+    if typed && (action == "edge" || action == "unedge") {
+        if !memory { fail err("ERR_MEMORY_DISABLED") }
+        if id.is_some() || rev.is_some() || (action == "unedge" && kind != 0) || kind > 1 {
+            fail err("ERR_INVALID_ARG")
+        }
+        let .Some(a) = source else { fail err("ERR_INVALID_EDGE") }
+        let .Some(b) = relation else { fail err("ERR_INVALID_EDGE") }
+        let .Some(c) = target else { fail err("ERR_INVALID_EDGE") }
+        let key = edge_key(a, b, c)?
+        if action == "edge" {
+            if kind == 0 { body.push_str("{}") }
+            return Request { op: "put", id: key, kind: 1, data: move body }
+        }
+        return Request { op: "delete", id: key, data: move body }
+    }
+    if source.is_some() || relation.is_some() || target.is_some() { fail err("ERR_INVALID_ARG") }
+    let .Some(key) = id else { fail err("ERR_INVALID_ID") }
+    if typed && (action == "vector" || action == "unvector") {
+        if !memory { fail err("ERR_MEMORY_DISABLED") }
+        let write = action == "vector"
+        if rev.is_some() || (write && kind != 4) || (!write && kind != 0) { fail err("ERR_INVALID_ARG") }
+        return Request { op: if write { "put" } else { "delete" }, id: vector_key(key)?, kind, data: move body }
+    }
+    if array { fail err("ERR_INVALID_ARG") }
+    if (action == "put") != (kind != 0) || (rev.is_some() && action != "get" && action != "restore") ||
+        (action == "restore" && rev.is_none()) { fail err("ERR_INVALID_ARG") }
+    if body.len() > MAX_DOC { fail err("ERR_LIMIT_EXCEEDED") }
+    if action == "put" { check_id(key)? }
+    Request { op: move action, id: move key, rev, kind, data: move body }
+}
+
+priv fn batch_line(fd: std.os.Fd, mut idx: Index, mut buf: std.bytes.Bytes, data: [u8])
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError, std.json.Bad } {
+    let r = request(data, false, false)?
+    if r.op == "put" {
+        let n = append(fd, mut idx, mut buf, r.id, r.data)?
+        report_put(r.id, n)?
+    } else {
+        perform_by_id(fd, mut idx, mut buf, r.op, r.id, r.rev, true)?
+    }
+}
+
+pub fn batch_stream(fd: std.os.Fd, mut idx: Index)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let r = lines()
+    let buf = std.bytes.Bytes.new()
+    while next_line(mut r, fd, true, MAX_DOC + 65536)? {
+        if blank(r.line) { continue }
+        batch_line(fd, mut idx, mut buf, r.line) catch {
+            std.json.Bad { .. } => out(diagnostic(err("ERR_INVALID_JSON")))?
+            Error { code, .. } if exit_code(code) == 2 || exit_code(code) == 3 => out(diagnostic(err(code)))?
+            _ => ?
+        }
+    }
+}

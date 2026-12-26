@@ -1,0 +1,81 @@
+/// The four states of Work, and which one each agent, card and mission is in. Every status and every group is named here, so that a new
+/// one doesn't compile until somebody says where it belongs.
+namespace screens.work
+
+@derive(Copy, Eq) pub enum State { NeedsYou, InProgress, Planned, Done }
+
+/// In the order Work shows them.
+pub const STATES: [State; 4] = [.NeedsYou, .InProgress, .Planned, .Done]
+
+pub fn State.label(state: State) -> str { match state { .NeedsYou => "Needs you", .InProgress => "In progress", .Planned => "Planned", .Done => "Done" } }
+fn State.tone(state: State) -> kit.Tone { match state { .NeedsYou => .Amber, .InProgress => .Blue, .Planned => .TextFaint, .Done => .Green } }
+
+/// Where something is. `pill` says what the state alone doesn't, such as that its agent stopped midway.
+@derive(Eq) pub struct Stands { pub state: State, pub pill: str = "" }
+
+/// Of a run alone, when nothing else is known of its card.
+pub fn of_status(status: data.AgentStatus) -> State {
+    match status {
+        .Idle | .Preparing | .Queued => .Planned
+        .Starting | .Running | .Waiting => .InProgress
+        .Failed | .Interrupted | .RolledBack | .Unknown | .Missing => .NeedsYou
+        .Completed | .Cancelled => .Done
+    }
+}
+
+/// What has to be recovered after a run that ended without saying how it went, and empty for all others.
+pub fn recovery(status: data.AgentStatus) -> str {
+    match status {
+        .Interrupted => "Stopped midway", .RolledBack => "Rolled back", .Unknown => "Lost track of it", .Missing => "Agent is gone"
+        .Idle | .Preparing | .Queued | .Starting | .Running | .Waiting | .Completed | .Failed | .Cancelled => ""
+    }
+}
+
+/// `.ToReview` is a pull request that waits for its checks or a merge. It needs the user only once `NeedsYouPage` has an item for it.
+pub fn of_group(group: data.AgentGroup) -> State {
+    match group { .Failed | .NeedsInput | .YourTurn => .NeedsYou, .ToReview | .WithCaptain | .Running | .Background => .InProgress, .RecentlyFinished => .Done }
+}
+
+fn is_open(p: data.Pull) -> bool { p.state == .Open }
+
+/// A card at `at`. `asks`: something open in `NeedsYouPage` is about it. `role` is the kind of column it is in, once its board is read.
+/// What waits on the user comes first, then what is over, then what its agent does.
+pub fn of_card(row: data.CardRow, asks: bool, role: Option<data.ColumnRole>, at: base.Moment) -> Stands {
+    let lost = if row.agent is .Some(status) { recovery(status) } else { "" }
+    if asks { return Stands { state: .NeedsYou, pill: if lost != "" { lost } else { row.waits_for() } } }
+    if row.is_merged() { return Stands { state: .Done, pill: "Merged" } }
+    if role is .Some(.Done) | .Some(.Canceled) || row.settled { return Stands { state: .Done, pill: lost } }
+    let Some(status) = row.agent else { return Stands { state: .Planned } }
+    let open = row.pulls.view_of().any({ p => is_open(p) })
+    if row.group(at) is .Some(group) {
+        // Its group counts one that hasn't begun as running.
+        let state = if group == .Running { of_status(status) } else { of_group(group) }
+        // Finished isn't done while its pull request is open.
+        if state == .Done && open { return Stands { state: .InProgress, pill: "Pull request open" } }
+        return Stands { state, pill: match group {
+            .Failed | .NeedsInput | .YourTurn => row.waits_for(), .ToReview => "Pull request open", .WithCaptain => "With the captain", .Background => "In the background"
+            .Running | .RecentlyFinished => lost
+        } }
+    }
+    let state = of_status(status)
+    if state == .Done && status != .Cancelled && open { return Stands { state: .InProgress, pill: "Pull request open" } }
+    Stands { state, pill: if status == .Cancelled { "Cancelled" } else if status == .Failed { row.waits_for() } else { lost } }
+}
+
+/// A plan nobody approved yet is only planned, unless it is the user who is waited for.
+pub fn of_mission(row: data.MissionRow, asks: bool) -> Stands {
+    let state: State = match row.mission.phase { .Proposed | .Planning | .Approve => .Planned, .Build | .Checks => .InProgress, .Done | .Cancelled => .Done }
+    let pill = if row.mission.phase is .Build && row.cards > 0 { "${row.done} of ${row.cards} merged" } else { row.mission.phase.label() }
+    if asks && state != .Done { return Stands { state: .NeedsYou, pill } }
+    Stands { state, pill: if pill == state.label() { "" } else { pill } }
+}
+
+/// A stage of a mission, by its card where it has one.
+fn of_stage(stage: data.StageRow, card: Option<Stands>) -> Stands {
+    if stage.stands == .Merged { return Stands { state: .Done, pill: "Merged" } }
+    if card is .Some(it) { return it.clone() }
+    match stage.stands {
+        .NotStarted => Stands { state: .Planned, pill: if stage.after.is_empty() { "" } else { "After ${std.text.join(stage.after, ", ")}" } }
+        .Working => Stands { state: .InProgress }, .PrOpen => Stands { state: .InProgress, pill: "Pull request open" }, .Merged => Stands { state: .Done }
+    }
+}

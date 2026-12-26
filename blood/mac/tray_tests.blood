@@ -16,6 +16,9 @@ priv fn sample() -> data.BoardsPage {
     }
 }
 
+priv fn waiting_card(n: u64, until: Option<base.Moment>) -> data.BridgeRow { data.BridgeRow { blocking: false, board: number(1), board_name: "Trailhead", what: .Card { row: data.CardRow { held_until: until, ..row(n, "Asks", .Waiting) }, requests: [] } } }
+priv fn needed(rows: Vec<data.BridgeRow>) -> data.NeedsYouPage { if waiting_page(rows) is .Own(.NeedsYou(page)) { page.clone() } else { data.NeedsYouPage {} } }
+
 const LINES: str = "0|||Failed
 0|e||Broke · Thread missing
 0|||-
@@ -35,19 +38,22 @@ const LINES: str = "0|||Failed
 0|e||Quit Clawban
 "
 
-test "the menu bar's item lists the agents, the most urgent first, and counts the cards that wait" {
-    let at = tray_of(sample(), base.Moment { ms: 1_000 })
+test "the menu bar's item lists the agents, the most urgent first, and counts what waits" {
+    // Three things wait, and the captain has a fourth up to a second. The boards' own numbers count nothing here.
+    let needs = needed([waiting_card(32, .None), waiting_card(33, .None), waiting_card(36, .None), waiting_card(34, .Some(base.Moment { ms: 1_000 }))])
+    let (nothing, quiet) = (data.NeedsYouPage {}, base.Moment { ms: 0 })
+    let at = tray_of(sample(), needs, base.Moment { ms: 1_000 })
     assert at.menu.lines().replace("\t", "|") == LINES
-    assert at.count == 3 && at.label == "Clawban, 3 cards need you"
+    assert at.count == 3 && at.label == "Clawban, 3 things need you"
     // A moment later the captain's time is over.
-    let later = tray_of(sample(), base.Moment { ms: 1_001 })
+    let later = tray_of(sample(), needs, base.Moment { ms: 1_001 })
     assert later.count == 4 && !later.menu.lines().contains("With the Captain")
-    let one = tray_of(data.BoardsPage { boards: [data.BoardRow { id: number(1), name: "Chores", symbol: "tray", needs_user: 1 }] }, base.Moment { ms: 0 })
-    assert one.label == "Clawban, 1 card needs you"
-    let none = tray_of(data.BoardsPage {}, base.Moment { ms: 0 })
+    let one = tray_of(data.BoardsPage {}, needed([waiting_card(32, .None)]), quiet)
+    assert one.label == "Clawban, 1 thing needs you"
+    let none = tray_of(data.BoardsPage {}, nothing, quiet)
     assert none.count == 0 && none.label == "Clawban" && none.menu.lines().starts_with("0\te\t\tQuick Add…\n")
     // As many characters as fit, whatever they are.
-    let long = tray_of(data.BoardsPage { agents: [row(35, "ä".repeat(61), .Running)] }, base.Moment { ms: 0 })
+    let long = tray_of(data.BoardsPage { agents: [row(35, "ä".repeat(61), .Running)] }, nothing, quiet)
     assert long.menu.lines().contains("\t${"ä".repeat(60)}… · Running\n")
     let pull = data.Pull { checks: .None, number: 7, review: .None, state: .Open, title: "Paint", url: "https://github.com/acme/harbor/pull/7" }
     let news = data.CardRow { finished_at: .Some(base.Moment { ms: 0 }), ..row(36, "Done", .Completed) }
@@ -57,7 +63,7 @@ test "the menu bar's item lists the agents, the most urgent first, and counts th
         // It has another one that the row leaves out, as nobody knows yet how it is.
         (data.CardRow { pulls: [data.Pull { state: .Merged, ..pull.clone() }], says: .Some("Finished"), ..news.clone() }, "Finished")
         (data.CardRow { background: true, says: .Some("Waiting for CI"), ..news.clone() }, "Waiting for CI")
-    ] { assert tray_of(data.BoardsPage { agents: [c.clone()] }, base.Moment { ms: 1 }).menu.lines().contains("\tDone · $says\n") }
+    ] { assert tray_of(data.BoardsPage { agents: [c.clone()] }, nothing, base.Moment { ms: 1 }).menu.lines().contains("\tDone · $says\n") }
 }
 
 test "a line of it brings the window, closed or not, and there is an item, and a window that opens as it was left, only in the app that the user opens" {

@@ -19,8 +19,7 @@ fn same_commit(a: str, b: str) -> bool {
 /// `abc1234 → def5678` when the pull request has moved past the commit something was seen on. Unknown is never stale.
 fn moved_on(seen: Option<str>, head: Option<str>) -> Option<str> {
     let .Some(a) = filled(seen) else { return .None }
-    let .Some(b) = filled(head) else { return .None }
-    if same_commit(a, b) { .None } else { .Some("${first(a, 7)} → ${first(b, 7)}") }
+    moved_on_sha(a, head)
 }
 
 /// Its proof, unless a file holds an empty one.
@@ -40,8 +39,11 @@ fn Site.open_head(s: Site, stage: data.Stage) -> Option<str> {
     if pull.state == .Open { pull.head.clone() } else { .None }
 }
 
-/// How far the head of a stage's pull request has moved past the one its proof is from.
-fn moved_past(stage: data.Stage, head: Option<str>) -> Option<str> { if shown_proof(stage).is_some() { moved_on(stage.proof_head_sha, head) } else { .None } }
+/// How far the head of a stage's pull request has moved past the one its proof or Capsule verdict is from.
+fn moved_past(stage: data.Stage, head: Option<str>) -> Option<str> {
+    if stage.capsule_verdict is .Some(v) { return moved_on_sha(v.head_sha, head) }
+    if shown_proof(stage).is_some() { moved_on(stage.proof_head_sha, head) } else { .None }
+}
 
 /// The same for each passing criterion of the stage, by its id.
 fn stale_criteria(m: data.Mission, at: u64, head: Option<str>) -> Vec<(str, str)> {
@@ -49,7 +51,7 @@ fn stale_criteria(m: data.Mission, at: u64, head: Option<str>) -> Vec<(str, str)
     for kept in m.acceptance {
         let c: view data.Acceptance = kept.value
         if c.status != .Passing || !same(c.stage_tag, tag(at)) { continue }
-        let diff: Option<str> = if filled(c.proof_head_sha).is_some() { moved_on(c.proof_head_sha, head) } else { moved_on(m.stages[at].value.proof_head_sha, head) }
+        let diff: Option<str> = if c.capsule_verdict is .Some(v) { moved_on_sha(v.head_sha, head) } else if filled(c.proof_head_sha).is_some() { moved_on(c.proof_head_sha, head) } else { moved_on(m.stages[at].value.proof_head_sha, head) }
         if diff is .Some(diff) { out.push((c.id.clone(), diff)) }
     }
     out
@@ -94,9 +96,9 @@ fn capture(mut m: data.Mission, site: Site, now: base.Moment) {
             let .Some(details) = site.pull(pull.url) else { continue }
             let .Some(text) = filled(details.text) else { continue }
             if stage.proof == .Some(text.clone()) { break }
-            if sha_of(details.head) is .Some(sha) { for met in evidence(text) { pass(mut m, i, met.id, met.words, sha, now) } }
+            if sha_of(details.head) is .Some(sha) { for met in evidence(text) { if open_criterion(m, i, met.id) is .Some(ci) && is_capsule_ac(m.acceptance[ci].value) { continue }; pass(mut m, i, met.id, met.words, sha, now) } }
             m.stages[i].value.proof = .Some(text)
-            m.stages[i].value.proof_head_sha = details.head.clone()
+            if m.stages[i].value.capsule_verdict.is_none() { m.stages[i].value.proof_head_sha = details.head.clone() }
             m.stages[i].value.proof_pr_url = .Some(pull.url.clone())
             m.stages[i].value.proof_source = .Some(.Pr)
             m.stages[i].value.proved_at = .Some(now)
@@ -129,7 +131,7 @@ fn prove(mut m: data.Mission, site: Site, stage: Option<str>, card: Option<base.
     let written: Vec<Shown> = evidence(words)
     let met: Vec<(str, str, str)> = []
     if meets.is_empty() && sha is .Some(commit) {
-        for w in written { if open_criterion(m, at, w.id) is .Some(i) { met.push((m.acceptance[i].value.id.clone(), w.words.clone(), commit.clone())) } }
+        for w in written { if open_criterion(m, at, w.id) is .Some(i) { if is_capsule_ac(m.acceptance[i].value) { fail capsule_prose_refusal(m.acceptance[i].value) }; met.push((m.acceptance[i].value.id.clone(), w.words.clone(), commit.clone())) } }
     }
     for one in meets {
         let name: str = trimmed(one.id)
@@ -137,6 +139,7 @@ fn prove(mut m: data.Mission, site: Site, stage: Option<str>, card: Option<base.
         let c: data.Acceptance = m.acceptance[i].value.clone()
         if !same(c.stage_tag, tag(at)) { fail no("That acceptance criterion belongs to another stage than ${tag(at)}.", "${c.id} (${c.stage_tag})") }
         if c.status == .Superseded { fail no("That acceptance criterion was superseded and cannot be marked passing.", "${c.id} → ${c.superseded_by ?? "a replacement AC"}") }
+        if is_capsule_ac(c) { fail capsule_prose_refusal(c) }
         let shown: Option<str> = filled(one.evidence)
         if one.evidence.is_none() && written.find_index({ w => same(w.id, name) }) is .Some(k) { shown = filled(.Some(written[k].words.clone())) }
         let .Some(seen) = shown else {
@@ -150,7 +153,7 @@ fn prove(mut m: data.Mission, site: Site, stage: Option<str>, card: Option<base.
     }
     for (id, seen, commit) in met { pass(mut m, at, id, seen, commit, now) }
     m.stages[at].value.proof = .Some(first(words, RECORDED_MOST))
-    m.stages[at].value.proof_head_sha = sha
+    if m.stages[at].value.capsule_verdict.is_none() { m.stages[at].value.proof_head_sha = sha }
     m.stages[at].value.proof_pr_url = if pull is .Some(p) { .Some(p.url) } else { .None }
     m.stages[at].value.proof_source = .Some(.Mate)
     m.stages[at].value.proved_at = .Some(now)

@@ -1,0 +1,29 @@
+/// Clawban's sign as lines: a peak with a bar across, alone or in the rings of an empty page.
+namespace kit
+
+/// The sign's own box, and that of the page's picture.
+priv const SIGN: f32 = 16.0
+priv const RINGS: f32 = 120.0
+
+pub fn emblem<Msg>(mut v: ui.View<Msg>, key: str, side: f32, ink: ui.Color) {
+    let by = side / SIGN
+    v.canvas_static(key, ui.Size { w: side, h: side }) { mut c =>
+        let line = ui.canvas.StrokeStyle { width: 1.6 * by, ink }
+        for (ax, ay, bx, by_) in [(3.0f32, 12.0f32, 8.0f32, 2.5f32), (8.0, 2.5, 13.0, 12.0), (5.2, 9.2, 10.8, 9.2)] { c.line(at(ax * by, ay * by), at(bx * by, by_ * by), line) }
+    }
+    v.decorative()
+}
+
+/// Two rings round a peak, for a page with nothing on it. The middle is vermilion only while something is `live`.
+pub fn forge_mark<Msg>(mut v: ui.View<Msg>, key: str, side: f32, live: bool, t: Theme) {
+    let by = side / RINGS
+    let (ink, soft, middle) = (t.color(.TextDim), t.wash(0.18), at(60.0 * by, 60.0 * by))
+    let turn = 6.2831855f32
+    v.canvas_static(key, ui.Size { w: side, h: side }) { mut c =>
+        c.arc(middle, 46.0 * by, 0.0, turn, Dashes { line: 1.0, on: 3.0, off: 5.0 }.stroke(soft, 46.0 * by * turn))
+        c.arc(middle, 32.0 * by, 0.0, turn, ui.canvas.StrokeStyle { width: 1.4 * by, ink: soft })
+        for (ax, ay, bx, by_) in [(60.0f32, 22.0f32, 92.0f32, 78.0f32), (92.0, 78.0, 28.0, 78.0), (28.0, 78.0, 60.0, 22.0)] { c.line(at(ax * by, ay * by), at(bx * by, by_ * by), ui.canvas.StrokeStyle { width: 2.0 * by, ink }) }
+        c.arc(middle, 2.5 * by, 0.0, turn, ui.canvas.StrokeStyle { width: 5.0 * by, ink: if live { t.color(.Live) } else { ink } })
+    }
+    v.decorative()
+}

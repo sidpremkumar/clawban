@@ -1,0 +1,88 @@
+# "Try it" on a task whose app runs: the app on the task's page, then in the whole window and back, and it is never opened again.
+# To see: 1 the running app under the result; 2 it has the whole window, with one press on its own button kept; 3 Esc while that page has
+# the keyboard leads back to the same place and the same half-typed words; 4 the same again in light; 5 to 7 the page takes Esc for itself, for
+# half a name, a notice and a dialog of its own, and the whole window stays; 8 the next Esc, for which it has no use, leads back.
+engine flow
+trial
+launch
+win Clawban
+expect Since 3h ago
+keys
+size 1440 900
+menu View/Theme/Dark
+press Work, 1 agent at work
+press Moor the ferry, Needs you
+expect To: Moor the ferry
+wheel 480 400 40 12
+wait 300
+click 480 868
+type Take the left one, and
+see Opened 1 time
+click 1089 298
+see Moored 1 times
+wait 500
+shot 1-embedded
+ax 1-embedded
+press Try it
+expect You're driving
+see Moored 1 times
+click 720 136
+see Moored 2 times
+wait 500
+shot 2-takeover
+ax 2-takeover
+key 53
+expect To: Moor the ferry
+expect Take the left one, and
+gone You're driving
+see Moored 2 times
+see Opened 1 time
+wait 500
+shot 3-back
+click 480 868
+type  wait
+expect Take the left one, and wait
+menu View/Theme/Light
+wait 500
+shot 4-embedded-light
+press Try it
+expect You're driving
+see Moored 2 times
+wait 500
+shot 4-takeover-light
+press Back
+expect Take the left one, and wait
+press Try it
+expect You're driving
+see Nothing was taken back
+click 180 726
+see The name is half written
+shot 5-half-a-name
+key 53
+see The name is taken back
+wait 900
+expect You're driving
+click 180 780
+see Storm at noon
+shot 6-notice
+key 53
+see The notice is closed
+wait 900
+expect You're driving
+shot 6-notice-closed
+click 180 834
+see Depth nine
+key 53
+see The chart is closed
+wait 900
+expect You're driving
+shot 7-chart-closed
+key 53
+gone You're driving
+expect To: Moor the ferry
+expect Take the left one, and wait
+see Moored 2 times
+see Opened 1 time
+wait 500
+shot 8-back
+quit

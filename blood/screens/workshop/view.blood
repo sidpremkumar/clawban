@@ -1,0 +1,448 @@
+/// Draws the Workshop screen: 44pt integrated World Bar, calm Empty State, full-bleed live canvas (>=92% height at rest),
+/// single 384pt docked Inspector drawer on demand, 28pt collapsed activity strip, and clean transient overlays.
+namespace screens.workshop
+
+pub const WORLD_BAR_H: f32 = kit.TOP_BAR
+pub const INSPECTOR_W: f32 = 384.0
+priv const NARROW_BREAKPOINT: f32 = 960.0
+
+priv fn tier_tint(tier: workshop.TrustTier, t: kit.Theme) -> kit.Srgb {
+    match tier {
+        .Owned => t.shade(.Green)
+        .Preview => t.shade(.Cyan)
+        .Foreign => t.shade(.Amber)
+    }
+}
+
+priv fn world_target_label(s: Screen) -> str {
+    if s.layout is .CompareWorlds { return "Comparing ${s.multiverse.worlds.len()} versions" }
+    let world_part = if s.current_world() is .Some(w) {
+        if !w.branch.is_empty() { w.branch.clone() } else { short_repo_name(w.repo) }
+    } else if !s.selected_branch.is_empty() {
+        s.selected_branch.clone()
+    } else if !s.web.url.is_empty() {
+        workshop.url_host_port(s.web.url) ?? s.web.url.clone()
+    } else if !s.selected_repo.is_empty() {
+        short_repo_name(s.selected_repo)
+    } else { "Live" }
+    let personas = s.learned_personas()
+    let persona = if s.surface is .Http { "HTTP" }
+        else if !s.web.chaos.role.is_empty() { s.web.chaos.role.clone() }
+        else if s.layout is .SplitSessions { if personas.len() >= 2 { "${personas[0]} + ${personas[1]}" } else { "First person + second person" } }
+        else if !personas.is_empty() { personas[0].clone() }
+        else { s.web.persona.clone() }
+    "$world_part · $persona"
+}
+
+/// Standalone entry point (draws the 44pt World Bar + body). Used by standalone screen tests.
+pub fn draw(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
+    v.col(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: t.page() }) }) { mut v =>
+        v.describe(0, "Workshop")
+        draw_world_bar(mut v, s, t)
+        draw_body(mut v, "body", s, t)
+    }
+}
+
+/// Renders the standalone 44pt World Bar (exact 44pt height including its bottom hairline).
+pub fn draw_world_bar(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let style = v.style(ui.Style { bg: .Some(t.color(.Toolbar)) })
+    v.col("world_bar_wrap", ui.Box { w: .Fill, h: kit.pt(WORLD_BAR_H), style }) { mut v =>
+        v.row("world_bar_row", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: kit.SPACE_SM, pad: ui.Insets.xy(kit.SPACE_LG, 0.0) }) { mut v =>
+            draw_world_bar_inner(mut v, "world_bar", s, true, t)
+        }
+        kit.rule(mut v, "world_bar_rule", t, .ToolbarBorder)
+    }
+}
+
+/// Renders the inner controls of the 44pt World Bar (shared between standalone Workshop and `mac/window.blood`'s header bar).
+pub fn draw_world_bar_inner(mut v: ui.View<In>, key: str, s: Screen, show_title: bool, t: kit.Theme) {
+    v.row(key, ui.Box { w: .Fill, h: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
+        if show_title {
+            v.text("ws_title", "Workshop", t.strong(mut v, .Meta, .TextDim))
+        }
+        v.space()
+        if s.has_target() || !s.selected_branch.is_empty() || !s.card_title.is_empty() {
+            let lbl = "${world_target_label(s)} ▾"
+            let url_tip = if !s.web.url.is_empty() { "$lbl — ${s.web.url} (⌘L for address)" } else if !s.card_title.is_empty() { "${s.card_title} · $lbl (⌘L for address)" } else { "$lbl — switch app, person or view (⌘L)" }
+            kit.button(mut v, "switcher", lbl, kit.ButtonLook { kind: .Plain, on: .Some(s.bar_menu is .Switcher), tip: url_tip }, t, .ToggleBarMenu { menu: .Switcher })
+        }
+        v.space()
+        if s.has_target() {
+            let tier_tip = s.web.tier.explanation()
+            kit.button(mut v, "tier", "● ${s.web.tier.plain()}", kit.ButtonLook { kind: .Bare, tint: .Some(tier_tint(s.web.tier, t)), on: .Some(s.bar_menu is .Permissions), tip: tier_tip }, t, .ToggleBarMenu { menu: .Permissions })
+        }
+        kit.button(mut v, "jump", "Clawban", kit.ButtonLook { kind: .Bare, shortcut: "⌘K", tip: "Go anywhere, ask, or say what to do (⌘K)" }, t, .OpenTransient { what: .Jump })
+        if s.has_target() || !(s.inspector is .None) {
+            let open = !(s.inspector is .None)
+            let next_tab = if open { Inspector.None } else { s.last_inspector }
+            kit.button(mut v, "inspector_toggle", "Inspector", kit.ButtonLook { kind: .Plain, on: .Some(open), tint: if open { .Some(t.shade(.Cyan)) } else { .None }, icon: "sidebar.right", tip: "Toggle Inspector drawer" }, t, .ToggleInspector { tab: next_tab })
+        }
+        kit.icon_button(mut v, "overflow", "Workshop menu", "ellipsis", kit.ButtonLook { on: .Some(s.bar_menu is .Overflow), tip: "More Workshop actions" }, t, .ToggleBarMenu { menu: .Overflow })
+    }
+}
+
+/// Renders the Workshop canvas body beneath the 44pt World Bar.
+pub fn draw_body(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
+    v.col(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: t.page() }) }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Escape)
+        v.key(.Char { ch: 'l' }, ui.Mods { cmd: true }, .OpenTransient { what: .Address })
+        v.key(.Char { ch: 'p' }, ui.Mods { cmd: true, shift: true }, .TogglePinMode)
+        v.key(.Char { ch: 's' }, ui.Mods { cmd: true, shift: true }, .ToggleSplit)
+        v.key(.Char { ch: 'm' }, ui.Mods { cmd: true, shift: true }, .ToggleMultiverse)
+        v.key(.Char { ch: 'e' }, ui.Mods { cmd: true, shift: true }, .ToggleTimeStrip)
+        v.key(.Char { ch: '1' }, ui.Mods { cmd: true }, .FocusPane { index: 0 })
+        v.key(.Char { ch: '2' }, ui.Mods { cmd: true }, .FocusPane { index: 1 })
+        v.key(.Char { ch: '3' }, ui.Mods { cmd: true }, .FocusPane { index: 2 })
+        // Contextual single-row banners ONLY when needed (0pt on healthy live worlds).
+        draw_crash_banner(mut v, s, t)
+        draw_boot_progress(mut v, s, t)
+        draw_multiverse_bar(mut v, s, t)
+        if !s.missing_recipe_repo.is_empty() { draw_missing_recipe_notice(mut v, s.missing_recipe_repo, t) }
+        if !s.url_error.is_empty() { draw_error(mut v, s.url_error, t) }
+        // Full-bleed live stage (or calm Empty State) + optional single 384pt docked Inspector drawer.
+        let inspector_open = !(s.inspector is .None)
+        let narrow = v.vp().w > 0.0 && v.vp().w < NARROW_BREAKPOINT
+        v.row("stage_row", ui.Box.fill()) { mut v =>
+            if inspector_open && narrow {
+                draw_inspector_drawer(mut v, s, true, t)
+            } else {
+                v.col("canvas_pane", ui.Box.fill()) { mut v =>
+                    if s.surface is .Http { draw_http_panel(mut v, s, t) }
+                    else { draw_stage_body(mut v, s, t) }
+                }
+                if inspector_open {
+                    v.rect("inspector_div", ui.Box { w: kit.pt(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.ToolbarBorder)) }) })
+                    draw_inspector_drawer(mut v, s, false, t)
+                }
+            }
+        }
+        // 28pt collapsed bottom activity strip (expands on click or ⇧⌘E).
+        if s.stage_visible() || (s.surface is .Http) {
+            draw_time_strip(mut v, s, t)
+        }
+    }
+}
+
+priv fn draw_missing_recipe_notice(mut v: ui.View<In>, repo: str, t: kit.Theme) {
+    let style = v.style(ui.Style { bg: .Some(t.laid(t.shade(.Amber), 0.10)), pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_XS) })
+    v.row("missing_recipe", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM, style }) { mut v =>
+        kit.symbol(mut v, "mr_icon", "doc.questionmark", t.icon(.Meta), t.color(.AmberText))
+        v.text("mr_msg", "Clawban doesn't know how to start ${short_repo_name(repo)}. Add clawban-workshop.json or .clawban/workshop.json, or paste a running URL.", t.words(mut v, .Meta, .AmberText))
+        v.space()
+        kit.button(mut v, "mr_addr", "Open Address ⌘L", kit.ButtonLook { kind: .Plain }, t, .OpenTransient { what: .Address })
+        kit.button(mut v, "mr_dismiss", "Dismiss", kit.ButtonLook { kind: .Bare }, t, .DismissRecipeNotice)
+    }
+    kit.rule(mut v, "missing_recipe_rule", t, .Hairline)
+}
+
+priv fn draw_error(mut v: ui.View<In>, msg: str, t: kit.Theme) {
+    let style = v.style(ui.Style { bg: .Some(t.laid(t.shade(.Red), 0.10)), pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_XS) })
+    v.row("error", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM, style }) { mut v =>
+        kit.symbol(mut v, "icon", "exclamationmark.triangle", t.icon(.Meta), t.color(.RedText))
+        v.text("msg", msg, t.words(mut v, .Meta, .RedText))
+    }
+    kit.rule(mut v, "error_rule", t, .Hairline)
+}
+
+priv fn draw_stage_body(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    if s.multiverse.active {
+        draw_multiverse_stages(mut v, s, t)
+        return
+    }
+    match s.web.status {
+        .Empty => draw_empty_state(mut v, s, t)
+        .Failed { why } => {
+            kit.empty_state(mut v, "failed", .Failed, "exclamationmark.triangle", "Stage could not load", why, t) { mut v =>
+                kit.button(mut v, "retry", "Try Again", kit.ButtonLook { kind: .Primary, tint: .Some(t.shade(.Purple)) }, t, .Reload)
+                kit.button(mut v, "close_failed", "Close", kit.ButtonLook {}, t, .CloseStage)
+            }
+        }
+        .Loading | .Ready => {
+            if s.split { draw_split_stages(mut v, s, t) }
+            else {
+                v.col("stage_wrap", ui.Box.fill()) { mut v =>
+                    v.surface("stage", s.slot, .Fill, .Fill)
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_empty_state(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    v.col("empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: kit.SPACE_LG, pad: ui.Insets.all(24.0) }) { mut v =>
+        v.describe(0, "Open a live app in Workshop")
+        kit.symbol(mut v, "empty_icon", "wrench.and.screwdriver", t.scaled(26.0), t.color(.TextFaint))
+        v.text("empty_title", "What are we opening?", t.strong(mut v, .Title, .Text))
+        v.row("url_box", ui.Box { w: .Fill, max_w: t.scaled(560.0), align: .Center, gap: kit.SPACE_SM }) { mut v =>
+            v.col("url_wrap", ui.Box { w: .Fill }) { mut v =>
+                kit.field(mut v, "url", "Paste URL", s.url_field, kit.FieldLook { hint: "What are we opening? Paste a URL, choose a repository, or find a running app", role: .Body, invalid: !s.url_error.is_empty() }, t, { move what => In.UrlField { what: move what } })
+            }
+            kit.button(mut v, "open_empty", "Open", kit.ButtonLook { kind: .Primary, tint: .Some(t.shade(.Purple)), icon: "arrow.right" }, t, .Open)
+        }
+        v.row("empty_actions", ui.Box { w: .Hug, align: .Center, gap: kit.SPACE_MD }) { mut v =>
+            kit.button(mut v, "repo", "Open repository…", kit.ButtonLook { icon: "folder", tip: "Open repository… (Select Repo)" }, t, .PickRepo)
+            kit.button(mut v, "jump_card", "Find a card…", kit.ButtonLook { icon: "magnifyingglass", shortcut: "⌘K" }, t, .OpenTransient { what: .Jump })
+            if !s.selected_repo.is_empty() {
+                kit.button(mut v, "boot_repo", "Start ${short_repo_name(s.selected_repo)}", kit.ButtonLook { kind: .Primary, tint: .Some(t.shade(.Purple)), icon: "play.fill" }, t, .RequestBoot)
+            }
+        }
+        if !s.selected_repo.is_empty() {
+            v.text("selected_repo_path", s.selected_repo, t.words(mut v, .Mono, .TextDim))
+        }
+        if !s.recent_targets.is_empty() {
+            v.col("recent_wrap", ui.Box { w: .Fill, max_w: t.scaled(560.0), gap: kit.SPACE_XS }) { mut v =>
+                v.text("recent_lbl", "Recent", t.words(mut v, .Micro, .TextFaint))
+                v.row("recent_row", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
+                    let n = std.num.min(s.recent_targets.len(), 3u64)
+                    for i in 0..n {
+                        let target = s.recent_targets[i].clone()
+                        kit.button(mut v, "recent_$i", target.clone(), kit.ButtonLook { kind: .Plain }, t, .OpenTarget { target })
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_split_stages(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let pane = v.style(ui.Style { clip_children: true })
+    v.row("split_wrap", ui.Box.fill()) { mut v =>
+        v.col("persona_a", ui.Box { w: .Fill, h: .Fill, style: pane }) { mut v =>
+            let hdr = v.style(ui.Style { bg: .Some(t.color(.Column)), pad: ui.Insets.xy(kit.SPACE_MD, kit.SPACE_XS) })
+            v.row("hdr_a", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM, style: hdr }) { mut v =>
+                v.text("badge_a", "First person", t.strong(mut v, .Meta, .Text))
+                v.text("store_a", "Signed in apart", t.words(mut v, .Micro, .TextDim))
+                v.space()
+                v.text("url_a", workshop.flow_short_path(s.web.url), t.words(mut v, .Mono, .TextFaint))
+            }
+            kit.rule(mut v, "rule_a", t, .Hairline)
+            v.col("slot_a_wrap", ui.Box.fill()) { mut v => v.surface("stage", s.slot, .Fill, .Fill) }
+        }
+        v.rect("split_div", ui.Box { w: kit.pt(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.ToolbarBorder)) }) })
+        v.col("persona_b", ui.Box { w: .Fill, h: .Fill, style: pane }) { mut v =>
+            let hdr = v.style(ui.Style { bg: .Some(t.color(.Column)), pad: ui.Insets.xy(kit.SPACE_MD, kit.SPACE_XS) })
+            v.row("hdr_b", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM, style: hdr }) { mut v =>
+                v.text("badge_b", "Second person", t.strong(mut v, .Meta, .Text))
+                v.col("url_b_box", ui.Box { w: .Fill }) { mut v =>
+                    kit.field(mut v, "url_b", "Address for the second person", s.url_field_b, kit.FieldLook { hint: "http://127.0.0.1:port/login", role: .Mono }, t, { move what => In.UrlFieldB { what: move what } })
+                }
+                kit.button(mut v, "open_b", "Go", kit.ButtonLook { kind: .Plain }, t, .OpenB)
+                if s.stage_b_visible() { kit.icon_button(mut v, "reload_b", "Reload for the second person", "arrow.clockwise", kit.ButtonLook {}, t, .ReloadB) }
+            }
+            kit.rule(mut v, "rule_b", t, .Hairline)
+            v.col("slot_b_wrap", ui.Box.fill()) { mut v =>
+                if s.stage_b_visible() { v.surface("stage_b", s.slot_b, .Fill, .Fill) }
+                else {
+                    kit.empty_state(mut v, "empty_b", .Empty, "person.2", "Second person", "Enter an address above to use the app as someone else beside the first person.", t) { mut v =>
+                        kit.button(mut v, "open_b_empty", "Open for the second person", kit.ButtonLook { kind: .Primary, tint: .Some(t.shade(.Purple)) }, t, .OpenB)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_inspector_drawer(mut v: ui.View<In>, s: Screen, full_width: bool, t: kit.Theme) {
+    let w: ui.Sizing = if full_width { .Fill } else { kit.pt(INSPECTOR_W) }
+    let bg = v.style(ui.Style { bg: .Some(t.color(.Column)), clip_children: true })
+    v.col("inspector_drawer", ui.Box { w, h: .Fill, style: bg }) { mut v =>
+        v.describe(0, "Workshop Inspector: ${s.inspector.label()}")
+        // Header: return button (on narrow viewports) or title + close button.
+        v.row("insp_hdr", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM, pad: ui.Insets.xy(kit.SPACE_MD, kit.SPACE_SM) }) { mut v =>
+            if full_width {
+                kit.button(mut v, "insp_back", "Back to canvas", kit.ButtonLook { kind: .Bare, icon: "chevron.left" }, t, .CloseInspector)
+            } else {
+                v.text("insp_title", s.inspector.label(), t.strong(mut v, .Meta, .Text))
+            }
+            v.space()
+            kit.icon_button(mut v, "insp_close", "Close Inspector", "xmark", kit.ButtonLook { tip: "Close Inspector (Esc)" }, t, .CloseInspector)
+        }
+        // Two compact rows of 4 tabs each so all 8 inspector tabs fit cleanly inside 384pt.
+        let row1: [Inspector; 4] = [.Trace, .Time, .Pin, .Proof]
+        let row2: [Inspector; 4] = [.Learn, .Graph, .Connections, .Diagnostics]
+        v.col("insp_tabs", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets { left: kit.SPACE_MD, right: kit.SPACE_MD, bottom: kit.SPACE_SM } }) { mut v =>
+            v.row("insp_r1", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                for tab in row1 { draw_insp_tab(mut v, tab, s.inspector == tab, t) }
+            }
+            v.row("insp_r2", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                for tab in row2 { draw_insp_tab(mut v, tab, s.inspector == tab, t) }
+            }
+        }
+        kit.rule(mut v, "insp_rule", t, .Hairline)
+        // Single active inspector body.
+        v.col("insp_body", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(kit.SPACE_MD), gap: kit.SPACE_SM }) { mut v =>
+            match s.inspector {
+                .None => ()
+                .Trace => draw_trace_inspector(mut v, s, t)
+                .Time => draw_time_inspector(mut v, s, t)
+                .Pin => draw_pin_inspector(mut v, s, t)
+                .Proof => draw_proof_inspector(mut v, s, t)
+                .Learn => draw_learn_inspector(mut v, s, t)
+                .Graph => draw_graph_inspector(mut v, s, t)
+                .Connections => draw_mcp_inspector(mut v, s, t)
+                .Diagnostics => draw_diagnostics_inspector(mut v, s, t)
+            }
+        }
+    }
+}
+
+priv fn draw_insp_tab(mut v: ui.View<In>, tab: Inspector, active: bool, t: kit.Theme) {
+    let lbl = tab.label()
+    kit.button(mut v, "tab_$lbl", lbl, kit.ButtonLook { kind: if active { .Plain } else { .Bare }, on: .Some(active), tint: if active { .Some(t.shade(.Cyan)) } else { .None } }, t, .SetInspector { tab })
+}
+
+/// Renders Workshop's active transient overlay (Approval sheets, Address ⌘L, or World Bar popovers).
+pub fn draw_over(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
+    if s.pending_mcp_tool is .Some((srv, tool, op)) {
+        draw_mcp_tool_approval_sheet(mut v, key, s, srv, tool, op, t)
+        return
+    }
+    if s.pending_mcp_server is .Some(name) {
+        if s.mcp.servers.find({ x => x.name == name }) is .Some(srv) { draw_mcp_approval_sheet(mut v, key, srv, t); return }
+    }
+    if s.pending_approval is .Some(approval) && !approval.approved {
+        draw_boot_approval_sheet(mut v, key, approval, t)
+        return
+    }
+    match s.transient {
+        .Address => { draw_address_transient(mut v, key, s, t); return }
+        .None | .Jump | .Approval => ()
+    }
+    match s.bar_menu {
+        .Switcher => draw_switcher_menu(mut v, key, s, t)
+        .Overflow => draw_overflow_menu(mut v, key, s, t)
+        .Permissions => draw_permissions_menu(mut v, key, s, t)
+        .Environment => draw_environment_menu(mut v, key, s, t)
+        .None => ()
+    }
+}
+
+priv fn draw_address_transient(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
+    let scrim = v.style(ui.Style { bg: .Some(t.laid(t.shade(.Canvas), 0.65)), overlay: true, blocks_input: true })
+    v.col(key, ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { top: 72.0 }, style: scrim }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Escape)
+        let card = v.style(ui.Style { bg: .Some(t.color(.Card)), radius: kit.RADIUS_LG, pad: ui.Insets.all(kit.SPACE_LG), border_w: 1.0, border: .Some(t.color(.HairlineStrong)) })
+        v.col("address_sheet", ui.Box { w: kit.pt(560.0), gap: kit.SPACE_SM, style: card }) { mut v =>
+            v.describe(0, "Open Address")
+            v.row("addr_hdr", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                v.text("addr_title", "Open Address", t.strong(mut v, .Meta, .Text))
+                v.space()
+                kit.icon_button(mut v, "addr_close", "Close", "xmark", kit.ButtonLook {}, t, .CloseTransient)
+            }
+            v.row("url_box", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
+                v.col("url_wrap", ui.Box { w: .Fill }) { mut v =>
+                    kit.field(mut v, "url", "Target URL", s.url_field, kit.FieldLook { hint: "http://127.0.0.1:port or repository path", role: .Mono, invalid: !s.url_error.is_empty(), all_keys: true }, t, { move what => In.UrlField { what: move what } })
+                }
+                kit.button(mut v, "addr_open", "Open", kit.ButtonLook { kind: .Primary, tint: .Some(t.shade(.Purple)) }, t, .Open)
+            }
+            if !s.url_error.is_empty() { v.text("addr_err", s.url_error, t.words(mut v, .Micro, .RedText)) }
+        }
+    }
+}
+
+@inline
+priv fn draw_popover_card(mut v: ui.View<In>, key: str, align: ui.Align, pad_top: f32, pad_right: f32, t: kit.Theme, body: |mut ui.View<In>| -> ()) {
+    v.stack(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Escape)
+        v.button_box("outside", "Close menu", .Fill, .Fill, v.style(ui.Style { color: .Some(ui.Color.clear()), bg: .Some(ui.Color.clear()) }), .CloseBarMenu)
+        v.col("place", ui.Box { w: .Fill, h: .Fill, align, pad: ui.Insets { top: pad_top, right: pad_right, left: 12.0 } }) { mut v =>
+            let card = v.style(ui.Style { bg: .Some(t.color(.Card)), radius: kit.RADIUS_LG, pad: ui.Insets.all(kit.SPACE_MD), border_w: 1.0, border: .Some(t.color(.HairlineStrong)) })
+            v.col("menu_card", ui.Box { w: kit.pt(280.0), gap: kit.SPACE_XS, style: card }) { mut v => body(mut v) }
+        }
+    }
+}
+
+priv fn draw_switcher_menu(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
+    draw_popover_card(mut v, key, .Center, WORLD_BAR_H + 4.0, 0.0, t) { mut v =>
+        v.text("sw_surf", "View", t.words(mut v, .Micro, .TextFaint))
+        v.row("sw_surf_row", ui.Box { w: .Fill, gap: kit.SPACE_XS }) { mut v =>
+            kit.button(mut v, "sw_web", "Web", kit.ButtonLook { kind: .Plain, on: .Some(s.surface is .Web) }, t, .SetSurface { surface: .Web })
+            kit.button(mut v, "sw_http", "HTTP", kit.ButtonLook { kind: .Plain, on: .Some(s.surface is .Http) }, t, .SetSurface { surface: .Http })
+        }
+        v.text("sw_lay", "Layout", t.words(mut v, .Micro, .TextFaint))
+        v.row("sw_lay_row", ui.Box { w: .Fill, gap: kit.SPACE_XS }) { mut v =>
+            kit.button(mut v, "sw_single", "One person", kit.ButtonLook { kind: .Plain, on: .Some(s.layout is .Single) }, t, .SetLayout { layout: .Single })
+            kit.button(mut v, "sw_split", "Two people", kit.ButtonLook { kind: .Plain, on: .Some(s.layout is .SplitSessions), tip: "Use one app as two people, side by side" }, t, .SetLayout { layout: .SplitSessions })
+            kit.button(mut v, "sw_compare", "Compare versions", kit.ButtonLook { kind: .Plain, on: .Some(s.layout is .CompareWorlds), tip: "Two or three versions of the app, side by side" }, t, .SetLayout { layout: .CompareWorlds })
+        }
+        kit.rule(mut v, "sw_rule", t, .Hairline)
+        if !s.worlds.is_empty() {
+            v.text("sw_worlds", "Running apps", t.words(mut v, .Micro, .TextFaint))
+            for i in 0..std.num.min(s.worlds.len(), 4u64) {
+                let w = s.worlds[i].clone()
+                let lbl = "${if w.branch.is_empty() { short_repo_name(w.repo) } else { w.branch }} · ${w.status()}"
+                kit.button(mut v, "sw_w_$i", lbl, kit.ButtonLook { kind: .Bare, on: .Some(s.active_world == .Some(w.id.clone())) }, t, .SwitchWorld { id: w.id.clone() })
+            }
+            if s.current_world() is .Some(cw) && (cw.state is .Live) {
+                kit.button(mut v, "sw_stop", "Stop this app", kit.ButtonLook { kind: .Danger, icon: "stop.fill" }, t, .StopWorld { id: cw.id.clone() })
+            }
+            kit.rule(mut v, "sw_wrule", t, .Hairline)
+        }
+        kit.button(mut v, "sw_addr", "Open Address", kit.ButtonLook { kind: .Bare, shortcut: "⌘L", icon: "link" }, t, .OpenTransient { what: .Address })
+        kit.button(mut v, "sw_repo", "Open repository…", kit.ButtonLook { kind: .Bare, icon: "folder" }, t, .PickRepo)
+    }
+}
+
+priv fn draw_overflow_menu(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
+    draw_popover_card(mut v, key, .End, WORLD_BAR_H + 4.0, 12.0, t) { mut v =>
+        if s.stage_visible() { kit.button(mut v, "ov_reload", "Reload", kit.ButtonLook { kind: .Bare, icon: "arrow.clockwise" }, t, .Reload) }
+        kit.button(mut v, "ov_addr", "Open Address", kit.ButtonLook { kind: .Bare, shortcut: "⌘L", icon: "link" }, t, .OpenTransient { what: .Address })
+        if s.has_target() {
+            kit.button(mut v, "ov_pin", if s.pin_mode { "Stop pointing" } else { "Point at something" }, kit.ButtonLook { kind: .Bare, shortcut: "⇧⌘P", icon: "pin" }, t, .TogglePinMode)
+        }
+        kit.rule(mut v, "ov_r1", t, .Hairline)
+        kit.button(mut v, "ov_learn", "Look through this repository", kit.ButtonLook { kind: .Bare, icon: "sparkles" }, t, .StartLearn)
+        kit.button(mut v, "ov_graph", "What Clawban knows", kit.ButtonLook { kind: .Bare, icon: "map" }, t, .SetInspector { tab: .Graph })
+        kit.button(mut v, "ov_conn", "Connections", kit.ButtonLook { kind: .Bare, icon: "cable.connector" }, t, .SetInspector { tab: .Connections })
+        kit.button(mut v, "ov_proof", "Checks", kit.ButtonLook { kind: .Bare, icon: "checkmark.seal" }, t, .SetInspector { tab: .Proof })
+        kit.button(mut v, "ov_perms", "What agents may see", kit.ButtonLook { kind: .Bare, icon: "lock.shield" }, t, .ToggleBarMenu { menu: .Permissions })
+        kit.button(mut v, "ov_diag", "Diagnostics", kit.ButtonLook { kind: .Bare, icon: "stethoscope" }, t, .SetInspector { tab: .Diagnostics })
+        if s.has_target() || s.current_world().is_some() {
+            kit.rule(mut v, "ov_r2", t, .Hairline)
+            if s.has_target() { kit.button(mut v, "ov_close", "Close this page", kit.ButtonLook { kind: .Bare, icon: "xmark" }, t, .CloseStage) }
+            if s.current_world() is .Some(w) && (w.state is .Live) {
+                kit.button(mut v, "ov_stop", "Stop this app", kit.ButtonLook { kind: .Danger, icon: "stop.fill" }, t, .StopWorld { id: w.id.clone() })
+            }
+        }
+    }
+}
+
+priv fn draw_permissions_menu(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
+    draw_popover_card(mut v, key, .End, WORLD_BAR_H + 4.0, 48.0, t) { mut v =>
+        v.text("perm_title", s.web.tier.plain(), t.strong(mut v, .Meta, .Text))
+        v.text("perm_desc", s.web.tier.explanation(), t.words(mut v, .Micro, .TextDim))
+        let repo = if s.current_world() is .Some(w) { w.repo.clone() } else { s.selected_repo.clone() }
+        if !repo.is_empty() {
+            kit.rule(mut v, "perm_rule", t, .Hairline)
+            let read_on = s.agent_read_repos.contains(repo)
+            kit.toggle(mut v, "perm_agent_read", "Let agents read what the checks saw", kit.ToggleLook { on: read_on }, t, .ToggleAgentRead { repo })
+            v.text("perm_agent_note", if read_on { "On for this repository, for agents on its board." } else { "Off: only you see it." }, t.words(mut v, .Micro, .TextDim))
+        }
+    }
+}
+
+priv fn draw_environment_menu(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
+    if !s.supports_chaos() { return }
+    let c = s.web.chaos
+    v.stack(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Escape)
+        v.button_box("env_outside", "Close Environment menu", .Fill, .Fill, v.style(ui.Style { color: .Some(ui.Color.clear()), bg: .Some(ui.Color.clear()) }), .CloseBarMenu)
+        v.col("env_place", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets { right: 20.0, bottom: 214.0 } }) { mut v =>
+            let card = v.style(ui.Style { bg: .Some(t.color(.Card)), radius: kit.RADIUS_LG, pad: ui.Insets.all(kit.SPACE_MD), border_w: 1.0, border: .Some(t.color(.HairlineStrong)) })
+            v.col("env_card", ui.Box { w: kit.pt(280.0), gap: kit.SPACE_XS, style: card }) { mut v =>
+                v.describe(0, "Browser Environment")
+                v.text("env_title", "Browser Environment", t.strong(mut v, .Meta, .Text))
+                v.row("env_r1", ui.Box { w: .Fill, gap: kit.SPACE_XS }) { mut v =>
+                    kit.button(mut v, "env_clk", clock_label(c.clock_offset_ms), kit.ButtonLook { kind: .Plain, on: .Some(c.clock_offset_ms != 0), tint: if c.clock_offset_ms != 0 { .Some(t.shade(.Cyan)) } else { .None } }, t, .CycleClock)
+                    kit.button(mut v, "env_tz", tz_label(c.timezone), kit.ButtonLook { kind: .Plain, on: .Some(!c.timezone.is_empty()), tint: if !c.timezone.is_empty() { .Some(t.shade(.Cyan)) } else { .None } }, t, .CycleTimezone)
+                }
+                v.row("env_r2", ui.Box { w: .Fill, gap: kit.SPACE_XS }) { mut v =>
+                    let net_on = !(c.network is .Normal)
+                    kit.button(mut v, "env_net", "Net: ${c.network.label()}", kit.ButtonLook { kind: .Plain, on: .Some(net_on), tint: if c.network is .Offline { .Some(t.shade(.Red)) } else if net_on { .Some(t.shade(.Amber)) } else { .None } }, t, .CycleNetwork)
+                    let role_on = !c.role.is_empty()
+                    kit.button(mut v, "env_role", if role_on { "Role: ${c.role}" } else { "Role: Auto" }, kit.ButtonLook { kind: .Plain, on: .Some(role_on) }, t, .CycleRole)
+                }
+            }
+        }
+    }
+}

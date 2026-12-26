@@ -200,7 +200,7 @@ fn Talk.lay(c: Talk, row: Row, room: Room, t: kit.Theme, index: kit.text.LinkInd
         .Question { text, answer, .. } => {
             let waits = item.state is .Waiting
             let h = line_h(.Meta, t)
-            let ink: kit.Tone = if waits { .AmberText } else { .TextDim }
+            let ink: kit.Tone = if waits { t.asking_tone(.AmberText) } else { .TextDim }
             let said = if waits { "Waiting for your answer" } else if answer.is_empty() { "Asked" } else { "Asked · answered" }
             n.notes.push(Note { at: ui.Rect.new(11.0, 11.0, room.w - 22.0, h), icon: "questionmark.bubble.fill", text: said, role: .Strong, tone: ink })
             n.as_is(if answer.is_empty() { text.clone() } else { "$text\n✓ $answer" }, 11.0, 15.0 + h, room.w - 22.0, .Body, .Text, room.zoom, { s, f => sizes.of(s, f, measure) })

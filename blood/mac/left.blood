@@ -18,6 +18,9 @@ namespace mac
 
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub struct BridgeLeft { pub group_by_board: bool = false }
 
+/// When the user last said that they are caught up. Whether something was seen, the engine's journal says.
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub struct HomeLeft { @std.Json(omit_empty: true) pub caught_at: Option<base.Moment> = .None }
+
 /// By the board's id.
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct BoardsLeft {
     pub captain_panels: Map<str, json.Kept<screens.captain.Left>> = Map.new(), pub scroll_x: Map<str, f64> = Map.new()
@@ -25,6 +28,6 @@ namespace mac
 
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Left {
     pub boards: json.Kept<BoardsLeft> = json.keep(BoardsLeft {}), pub bridge: json.Kept<BridgeLeft> = json.keep(BridgeLeft {})
-    pub collapsed: json.Kept<Collapsed> = json.keep(Collapsed {}), pub dismissed: json.Kept<Dismissed> = json.keep(Dismissed {})
+    pub collapsed: json.Kept<Collapsed> = json.keep(Collapsed {}), pub dismissed: json.Kept<Dismissed> = json.keep(Dismissed {}), pub home: json.Kept<HomeLeft> = json.keep(HomeLeft {})
     pub panels: json.Kept<Widths> = json.keep(Widths {}), pub zoom: f64 = 1.0
 }

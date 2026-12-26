@@ -1,0 +1,44 @@
+/// Reviews alone in the window: made-up pull requests of teammates, one of them open, and the private chat about it. It only shows, so what is
+/// pressed does nothing.
+namespace scenes
+
+priv fn pull_at(n: u64) -> str { "https://github.com/acme/garden/pull/$n" }
+priv fn teammates(n: u64, title: str, by: str, checks: data.PrChecks) -> data.Pull {
+    data.Pull { by: .Some(by.clone()), checks, head: .Some("a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"), number: n, review: .ReviewRequired, state: .Open, title: title.clone(), url: pull_at(n) }
+}
+priv fn garden_pulls() -> Vec<data.PullRow> {
+    [
+        data.PullRow { pull: teammates(38, "Ask before deleting a trip", "linus", .Passing) }, data.PullRow { pull: teammates(37, "Undo deleting a trip", "ada", .Failing) }
+        data.PullRow { pull: teammates(43, "Update the tiles", "grace", .Pending) }
+    ]
+}
+priv fn undo_page() -> data.PullPage {
+    data.PullPage {
+        base: "main", changed: 1, pull: teammates(37, "Undo deleting a trip", "ada", .Failing), text: "Trips can come back for **thirty days**."
+        checks: [data.PullCheck { name: "tests", end: .Failed, note: .Some("2 tests failed"), required: true }, data.PullCheck { name: "lint", end: .Passed }]
+        comments: [data.PullComment { by: "grace", text: "Works for me. I deleted three trips and had them back.", verdict: .Some(.Approved) }]
+        files: [data.PullFile { added: 1, path: "docs/undo.md", patch: .Some("@@ -0,0 +1 @@\n+A deleted trip can come back for thirty days.\n"), removed: 0 }]
+        reviewers: [data.Reviewer { name: "grace", verdict: .Some(.Approved) }, data.Reviewer { name: "linus" }]
+    }
+}
+
+fn draw_reviews(t: kit.Theme, mut v: ui.View<Msg>) {
+    let at = ui.key("window").child("scene")
+    let list = screens.review.List.new(at.child("reviews").child("list"), ui.key("window").child("over"))
+    list.width = 360.0
+    list.now = samples.FLOW_NOW
+    list.take(.AllPulls, .AllPulls(data.PullsPage { repos: [data.RepoPulls { repo: "acme/garden", pulls: garden_pulls() }] }))
+    let page = screens.review.PullScreen.new(at.child("page").child("pull"), 40, pull_at(37))
+    page.now = samples.FLOW_NOW
+    page.dress(t)
+    page.take(.Pull(undo_page()))
+    page.prepare(660.0, t, { text, font => text.len().to_f32() * font.effective_pt() * 0.5 })
+    let beside = screens.review.Beside.new(at.child("beside"), ui.key("window").child("buddy"))
+    beside.room = 380.0
+    beside.goes_to(pull_at(37), .Some(undo_page()))
+    v.row("reviews", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("list", ui.Box { w: kit.pt(360.0), h: .Fill }) { mut v => v.scope("reviews", { move _ => Msg.Nothing }) { mut v => screens.review.draw_list(mut v, "list", list, t) } }
+        v.col("page", ui.Box { w: .Fill, h: .Fill }) { mut v => v.scope("page", { move _ => Msg.Nothing }) { mut v => screens.review.draw_pull(mut v, "pull", page, t) } }
+        screens.review.draw_beside(mut v, "beside", beside, t, { move _ => Msg.Nothing }) { mut _v => }
+    }
+}

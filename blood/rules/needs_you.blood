@@ -1,0 +1,156 @@
+/// All that waits on the user, found in one walk. Whoever shows a number of it takes it from here: the Bridge, the sidebar, the Dock and
+/// the menu bar.
+namespace rules
+
+/// The places of the cards whose agent may wait for somebody, by their column's id and in its order. On a full Mac these are few, and the
+/// Bridge is made after every change, so it looks no closer at the others.
+priv fn waiting_by_column(boards: data.Workspace) -> Map<str, Vec<u64>> {
+    let (out, places): (Map<str, Vec<u64>>, Vec<u64>) = (Map.new(), [])
+    for i in 0..boards.cards.len() {
+        let card: view data.Card = boards.cards[i].value
+        if !card.pending_archive && card.agent is .Some(agent) && may_wait(agent.value) { places.push(i) }
+    }
+    places.sort_by { a, b => boards.cards[a].value.sort_order.value.cmp(boards.cards[b].value.sort_order.value) }
+    for i in places { out.push_entry(boards.cards[i].value.column_id.text(), i) }
+    out
+}
+
+/// In the order to take it. A card a coordinator has is in it with its `held_until`, as only the clock says when it is the user's.
+/// `paused` is what `missions` knows of: the missions that wait for a Continue. `pulls` are the lists of pull requests that were read.
+///
+/// Each thing is in it once. A mission has one item for its questions, as they are answered one after the other, and one for its plan once
+/// they are; how many cards it has makes no difference.
+priv fn needs_you(boards: data.Workspace, seen: data.Seen, paused: [data.BridgeRow], pulls: [data.SeenPull]) -> data.NeedsYouPage {
+    let ranked: Vec<(u32, data.ActionItem)> = []
+    let (waiting, known): (Map<str, Vec<u64>>, Map<str, data.Pull>) = (waiting_by_column(boards), known_pulls(seen))
+    for kept in boards.boards {
+        let board: view data.Board = kept.value
+        if board.completed_at.is_some() { continue }
+        for mission in boards.missions.lookup(board.id.text()) ?? [] { mission_asks(mut ranked, board, mission.value) }
+        for item in board.inbox {
+            if !asks_user(board, item.value) { continue }
+            let it: data.InboxItem = item.value.clone()
+            ranked.push((3, action(board, if it.kind == .Decision { .Decide } else { .Unblock }, "inbox", item.value.id.text, "1", true, .Some(it.created_at), .Inbox(it))))
+        }
+        let (family, is_known): (Family, bool) = (nobody(), false)
+        for column in board.columns {
+            for i in waiting.lookup(column.value.id.text()) ?? [] {
+                let card: view data.Card = boards.cards[i].value
+                let turn: Turn = turn_of(boards, board, card)
+                let Some(needs) = turn.needs else { continue }
+                // An ask about the card says it already, and leads to the agent.
+                if needs != .Answer && board.inbox.any({ item => asks_user(board, item.value) && card_of(item.value) == .Some(card.id) }) { continue }
+                // What a card is part of is looked up only on a board that has one to show.
+                if !is_known { family = family_of(boards, board, data.cards_on(boards, board.id)) }
+                is_known = true
+                let row: data.CardRow = row_of(boards, board, i, turn, family, known)
+                let (rank, verb): (u32, data.ActionVerb) = match needs { .Answer => (0, .Unblock), .Failed => (4, .Fix), .Review => (5, .Review), .Look => (5, .TryIt) }
+                let since: Option<base.Moment> = row.waiting_since
+                let one: data.ActionItem = action(board, verb, "card", card.id.text(), attempt_of(card), needs == .Answer, since, .Card { row, requests: [] })
+                one.held_until = turn.held_until
+                ranked.push((rank, one))
+            }
+        }
+    }
+    for row in paused {
+        let .Continue { mission, wave, .. } = row.what else { continue }
+        let one: data.ActionItem = data.ActionItem {
+            id: data.ActionId { subject: "continue:${mission.text()}", generation: "$wave" }, verb: .Unblock, board_id: .Some(row.board), board_name: row.board_name.clone()
+            subject_id: mission.text(), blocking: true, waiting_since: row.since, what: row.what.clone()
+        }
+        ranked.push((2, one))
+    }
+    asked_reviews(mut ranked, boards, pulls)
+    ranked.sort_by { a, b => if a.0 == b.0 { since_ms(a.1).cmp(since_ms(b.1)) } else { a.0.cmp(b.0) } }
+    data.NeedsYouPage.of([one.1.clone() for one in ranked], seen.at)
+}
+
+/// `kind` keeps the ids of a card, a mission and an Inbox item apart.
+priv fn action(board: data.Board, verb: data.ActionVerb, kind: str, subject: str, generation: str, blocking: bool, since: Option<base.Moment>, move what: data.Waits) -> data.ActionItem {
+    data.ActionItem {
+        id: data.ActionId { subject: "$kind:$subject", generation: generation.clone() }, verb, board_id: .Some(board.id), board_name: board.name.clone()
+        subject_id: subject.clone(), blocking, waiting_since: since, what
+    }
+}
+
+/// Which run of its agent it is, and which request of that run. When the agent was last looked at isn't in it, as that changes while it waits.
+priv fn attempt_of(card: data.Card) -> str {
+    let Some(kept) = card.agent else { return "" }
+    let agent: view data.Agent = kept.value
+    let ends: Option<base.Moment> = if agent.status == .Failed && agent.failed_at.is_some() { agent.failed_at } else { agent.last_finished_at }
+    "${agent.started_at.ms}/${if ends is .Some(at) { at.ms } else { 0 }}${if agent.waiting_request is .Some(asks) { "/${data.plain_hash(asks)}" } else { "" }}"
+}
+
+priv fn mission_asks(mut ranked: Vec<(u32, data.ActionItem)>, board: data.Board, m: data.Mission) {
+    if !m.phase.is_started() { return }
+    let (id, title): (str, str) = (m.id.text(), m.title.clone())
+    if !m.questions.is_empty() {
+        let question: data.Question = m.questions[0].value.clone()
+        ranked.push((1, action(board, .Decide, "question", id, question.id.text(), true, .Some(question.asked_at), .Question { mission: m.id, title, question, waiting: m.questions.len().to_u32() })))
+        return
+    }
+    let revision: u32 = m.plan_revision ?? 0
+    if m.phase == .Approve {
+        ranked.push((1, action(board, .Approve, "plan", id, "$revision", true, .Some(m.review_requested_at ?? m.updated_at), .Approve { mission: m.id, title, revision, amendment: .None })))
+        return
+    }
+    for a in m.amendments {
+        if a.value.status != .Pending { continue }
+        ranked.push((1, action(board, .Approve, "amendment", id, "${a.value.seq}", true, .Some(a.value.proposed_at), .Approve { mission: m.id, title, revision, amendment: .Some(a.value.seq) })))
+        return
+    }
+}
+
+/// The teammates' pull requests, each once however many lists have it: with the board of the card it is on, else with the first review
+/// board that lists it, else with none. One that the user hid on a review board is only on another that lists it, and one whose card
+/// waits already isn't counted beside it.
+priv fn asked_reviews(mut ranked: Vec<(u32, data.ActionItem)>, boards: data.Workspace, pulls: [data.SeenPull]) {
+    let asked: Vec<data.SeenPull> = [one.clone() for one in pulls if one.pull.asks_review()]
+    if asked.is_empty() { return }
+    let (on_card, done): (Map<str, u64>, std.Set<str>) = (Map.new(), std.Set.new())
+    for i in 0..boards.cards.len() {
+        let card: view data.Card = boards.cards[i].value
+        if card.pending_archive { continue }
+        if card.agent is .Some(agent) { for pull in agent.value.pull_requests { let _ = on_card.ensure(data.pull_key(pull.value.url), i) } }
+    }
+    for one in asked {
+        let key: str = data.pull_key(one.pull.url)
+        if !done.insert(key.clone()) { continue }
+        let place: Option<u64> = .None
+        if on_card.lookup(key) is .Some(i) {
+            let card: view data.Card = boards.cards[i].value
+            if ranked.any({ r => r.1.what is .Card { row, .. } && row.id == card.id }) { continue }
+            place = boards.boards.find_index({ b => b.value.id == card.board_id && b.value.completed_at.is_none() })
+        }
+        if place.is_none() {
+            let is_hidden: bool = false
+            for b in 0..boards.boards.len() {
+                let board: view data.Board = boards.boards[b].value
+                let .Some(review) = board.review else { continue }
+                if board.completed_at.is_some() { continue }
+                if hides(review.value, one.pull) { is_hidden = true; continue }
+                if place.is_none() && asked.any({ other => other.board == .Some(board.id) && data.pull_key(other.pull.url) == key }) { place = .Some(b) }
+            }
+            if place.is_none() && is_hidden { continue }
+        }
+        let what: data.Waits = .Review { url: one.pull.url.clone(), title: one.pull.title.clone() }
+        let item: data.ActionItem = data.ActionItem {
+            // A push asks for nothing new, so its commit isn't in it.
+            id: data.ActionId { subject: "pull:$key", generation: "1" }, verb: .Review, subject_id: one.pull.url.clone(), blocking: false
+            waiting_since: one.pull.created_at, what
+        }
+        if place is .Some(b) {
+            item.board_id = .Some(boards.boards[b].value.id)
+            item.board_name = boards.boards[b].value.name.clone()
+        }
+        ranked.push((6, item))
+    }
+}
+
+priv fn hides(config: data.ReviewConfig, pull: data.Pull) -> bool {
+    let (repo, _) = data.pull_parts(pull.url) ?? return false
+    config.hidden_repos.any({ one => same(one, repo) }) || config.hidden.any({ one => same(one.value.repo, repo) && one.value.number == pull.number })
+}
+
+/// Without a known beginning it comes last.
+priv fn since_ms(item: data.ActionItem) -> i64 { if item.waiting_since is .Some(at) { at.ms } else { 9_000_000_000_000_000 } }

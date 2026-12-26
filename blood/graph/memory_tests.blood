@@ -1,0 +1,155 @@
+/// What `clawban-workshop` remembers for a board: each board has a store of its own, and what the user has forgotten is in no file any more.
+namespace graph
+
+const POND: base.Id<base.of.Board> = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0, lo: 177 } }
+const HILL: base.Id<base.of.Board> = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0, lo: 178 } }
+const NO_BOARD: base.Id<base.of.Board> = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0, lo: 0 } }
+const SENTINEL: str = "ZEBRAFORGOTTEN"
+
+priv fn entry(n: u64, text: str) -> data.MemoryEntry {
+    data.MemoryEntry { id: "m-$n", kind: .Decision, at: base.Moment { ms: 1_772_400_000_000 }, text: text.clone(), evidence: .Some(.Inbox(base.TextId<base.of.InboxItem> { text: "ask-$n" })) }
+}
+priv fn upsert(board: base.Id<base.of.Board>, n: u64, text: str) -> data.WorkshopOrder { .Memory(.UpsertMemory { board_id: board, entry: entry(n, text) }) }
+priv fn asked(board: base.Id<base.of.Board>, query: str = "") -> data.WorkshopOrder { .Memory(.QueryMemory { board_id: board, query: query.clone() }) }
+priv fn forget(board: base.Id<base.of.Board>, n: u64) -> data.WorkshopOrder { .Memory(.ForgetMemory { board_id: board, id: "m-$n" }) }
+
+/// The texts of the last answer. "NONE" when there was no answer.
+priv fn told(root: str, orders: Vec<data.WorkshopOrder>) -> Vec<str> needs { std.sys.Fs, std.sys.Random, files.Notes } {
+    let done: Done = remembers(root, orders, keys.Redactor.new())
+    if done.answers.is_empty() { return ["NONE"] }
+    let .Answer { entries, .. } = done.answers[done.answers.len() - 1] else { return ["NONE"] }
+    [e.text.clone() for e in entries]
+}
+priv fn store_of(root: str, board: base.Id<base.of.Board>) -> str { "$root/memory/${board.text()}" }
+
+/// Every file under `path`, hidden ones too, that has `needle` in its bytes or in its name.
+priv fn files_with(path: str, needle: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    for ent in std.sys.Fs.list(path)? {
+        let at: str = "$path/${ent.name}"
+        if std.sys.Fs.lstat(at)?.kind is .Dir { for one in files_with(at, needle)? { out.push(one.clone()) }; continue }
+        if ent.name.contains(needle) || bytes_contain(std.sys.Fs.read(at)?, needle) { out.push(ent.name.clone()) }
+    }
+    out
+}
+
+test "two boards of one monorepo never see each other's memory, and one can't change the other's" {
+    provide { std.sys.Host, files.NoNotes } {
+        let dir = std.r#test.TempDir.with_prefix("memory-boards")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        // The same id and the same source on both, as two boards that share a repo could have.
+        assert told(dir.path(), [upsert(POND, 1, "Clover in the monorepo"), upsert(HILL, 1, "Heather in the monorepo"), asked(POND)]) == ["Heather in the monorepo"]
+        assert told(dir.path(), [asked(POND)]) == ["Clover in the monorepo"] && told(dir.path(), [asked(HILL)]) == ["Heather in the monorepo"]
+        assert told(dir.path(), [asked(POND, "heather")]).is_empty() && told(dir.path(), [asked(HILL, "monorepo")]) == ["Heather in the monorepo"]
+        assert files_with(store_of(dir.path(), POND), "Heather")?.is_empty() && files_with(store_of(dir.path(), HILL), "Clover")?.is_empty()
+        assert told(dir.path(), [forget(HILL, 1)]).is_empty() && told(dir.path(), [asked(POND)]) == ["Clover in the monorepo"]
+    }
+}
+
+test "a board that nothing is known of has an empty memory, no board has none, and asking makes no files" {
+    provide { std.sys.Host, files.NoNotes } {
+        let dir = std.r#test.TempDir.with_prefix("memory-empty")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        for board in [POND, NO_BOARD] { assert told(dir.path(), [asked(board), forget(board, 1)]).is_empty() }
+        assert told(dir.path(), [upsert(NO_BOARD, 1, "Of no board")]).is_empty() && std.sys.Fs.list(dir.path())?.is_empty()
+    }
+}
+
+test "what is there twice is written once, words find a memory, and a new text takes the old one out of every file" {
+    provide { std.sys.Host, files.NoNotes } {
+        let dir = std.r#test.TempDir.with_prefix("memory-edit")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        assert told(dir.path(), [upsert(POND, 2, "Which seeds? → $SENTINEL"), upsert(POND, 10, "Tabs → Spaces")]) == ["Which seeds? → $SENTINEL", "Tabs → Spaces"]
+        let size: u64 = std.sys.Fs.read("${store_of(dir.path(), POND)}/$ORIGINALS_FILE")?.len()
+        assert told(dir.path(), [upsert(POND, 10, "Tabs → Spaces")]).len() == 2 && std.sys.Fs.read("${store_of(dir.path(), POND)}/$ORIGINALS_FILE")?.len() == size
+        assert told(dir.path(), [asked(POND, "SPACES  tabs")]) == ["Tabs → Spaces"]
+        assert told(dir.path(), [.Memory(.EditMemory { board_id: POND, id: "m-2", text: "Clover" })]) == ["Clover", "Tabs → Spaces"]
+        assert files_with(dir.path(), SENTINEL)?.is_empty()
+        // One that isn't there can't be changed.
+        assert told(dir.path(), [.Memory(.EditMemory { board_id: POND, id: "m-3", text: "Nothing" })]) == ["Clover", "Tabs → Spaces"]
+        let done: Done = remembers(dir.path(), [asked(POND)], keys.Redactor.new())
+        assert done.failed.is_empty() && done.answers.len() == 1 && done.answers[0] == .Answer { board_id: POND, query: "", entries: [data.MemoryEntry { text: "Clover", ..entry(2, "") }, entry(10, "Tabs → Spaces")] }
+    }
+}
+
+test "a secret in a memory's text gets into no file" {
+    provide { std.sys.Host, files.NoNotes } {
+        let dir = std.r#test.TempDir.with_prefix("memory-secret")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let secret: str = "ghp_${"Synthetic".repeat(4)}"
+        assert told(dir.path(), [upsert(POND, 1, "Use $secret"), .Memory(.EditMemory { board_id: POND, id: "m-1", text: "Write to someone@example.com" })]).len() == 1
+        assert files_with(dir.path(), secret)?.is_empty() && files_with(dir.path(), "someone@")?.is_empty()
+    }
+}
+
+test "what is forgotten is in no byte of the folder: not in the archives, not on a branch or in a snapshot, not in the store or in what a killed one left" {
+    provide { std.sys.Host, files.NoNotes } {
+        let dir = std.r#test.TempDir.with_prefix("memory-forget")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        assert told(dir.path(), [upsert(POND, 1, "Old $SENTINEL"), upsert(POND, 2, "Stays"), upsert(HILL, 1, "Of the hill")]).len() == 1
+        let folder: files.Folder = files.Folder.open(store_of(dir.path(), POND))?
+        {
+            let (main, side, snap) = (redact.clean_name(MAIN_BRANCH) ?? fail err("ERR_TEST"), redact.clean_name("side") ?? fail err("ERR_TEST"), redact.clean_name("snap") ?? fail err("ERR_TEST"))
+            let store = BloodDbStore.open(folder, true)?
+            defer BloodDbStore.close(move store)
+            let _ = store.create_snapshot(snap, main)?
+            let _ = store.create_branch(side, main)?
+            let _ = store.put_fact(redact.clean_memory("m-1", "decision", 1, redact.clean_text("On a branch $SENTINEL", keys.Redactor.new()), "") ?? fail err("ERR_TEST"), side)?
+        }
+        // Two archives and the one of older versions, an edge and a vector of it, a line that was cut off, and what was left by a kill.
+        let old: str = std.json.encode<OriginalEntry>(.Fact { branch: MAIN_BRANCH, id: "m-1", json: "{\"text\":\"$SENTINEL\"}" })
+        let kept: str = std.json.encode<OriginalEntry>(.Fact { branch: MAIN_BRANCH, id: "m-2", json: std.json.encode<str>("Stays") })
+        let edge: str = std.json.encode<OriginalEntry>(.Edge { branch: MAIN_BRANCH, from: "m-2", relation: "calls", to: "m-1", props: "{\"why\":\"$SENTINEL\"}" })
+        let near: str = std.json.encode<OriginalEntry>(.Vector { branch: MAIN_BRANCH, id: "m-1", prov_key: "prov/m-1", prov_json: "{\"why\":\"$SENTINEL\"}", f32le_b64: "AACAPw==" })
+        folder.save("world-graph.000001.jsonl", std.bytes.of_str("$old\n$kept\n"))?
+        folder.save("world-graph.000002.jsonl", std.bytes.of_str("$old\n"))?
+        folder.save("world-graph.jsonl.1", std.bytes.of_str("$edge\n$near\n{\"Fact\":{\"id\":\"m-9\",\"json\":\"$SENTINEL"))?
+        for left in ["world-graph.bdb.bak", "world-graph.bdb.0a1b2c3d.tmp", ".blooddb-1.tmp"] { std.sys.write_text("${folder.path}/$left", "x $SENTINEL")? }
+        assert files_with(dir.path(), SENTINEL)?.len() >= 8
+        let done: Done = remembers(dir.path(), [forget(POND, 1)], keys.Redactor.new())
+        assert done.failed.is_empty() && files_with(dir.path(), SENTINEL)?.is_empty()
+        assert told(dir.path(), [asked(POND)]) == ["Stays"] && told(dir.path(), [asked(HILL)]) == ["Of the hill"]
+        // It stays so when the store is built anew from its files.
+        std.sys.Fs.remove("${folder.path}/$BDB_FILE")?
+        assert told(dir.path(), [asked(POND)]) == ["Stays"] && files_with(dir.path(), SENTINEL)?.is_empty()
+        // The last one goes as well.
+        assert told(dir.path(), [forget(POND, 2)]).is_empty() && files_with(dir.path(), "Stays")?.is_empty()
+    }
+}
+
+test "at the start what a killed store left goes, in the graph's folder and in each board's, and nothing else" {
+    provide { std.sys.Host, files.NoNotes } {
+        let dir = std.r#test.TempDir.with_prefix("memory-sweep")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        assert told(dir.path(), [upsert(POND, 1, "Stays")]) == ["Stays"]
+        for at in [dir.path(), store_of(dir.path(), POND)] { for left in ["world-graph.bdb.bak", "world-graph.bdb.0a1b2c3d.tmp", ".blooddb-1.tmp"] { std.sys.write_text("$at/$left", SENTINEL)? } }
+        std.sys.write_text("${dir.path()}/other.tmp", "mine")?
+        sweep(files.Folder.open(dir.path())?)
+        assert files_with(dir.path(), SENTINEL)?.is_empty() && files_with(dir.path(), "mine")? == ["other.tmp"] && told(dir.path(), [asked(POND)]) == ["Stays"]
+        // A folder that isn't there is as good.
+        sweep(files.Folder.open("${dir.path()}/none")?)
+    }
+}
+
+test "a store that can't be opened fails for its own board only, and says a code without a path" {
+    provide { std.sys.Host, files.NoNotes } {
+        let dir = std.r#test.TempDir.with_prefix("memory-broken")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let _ = files.Folder.open("${dir.path()}/memory")?
+        std.sys.write_text(store_of(dir.path(), POND), "a file where the folder goes")?
+        let done: Done = remembers(dir.path(), [upsert(POND, 1, "Lost"), upsert(HILL, 1, "Kept")], keys.Redactor.new())
+        assert done.failed.len() == 1 && done.failed[0].starts_with("ERR_") && !done.failed[0].contains("/") && done.answers.len() == 1
+    }
+}
+
+test "a store whose files are spoiled is made again from what can be read, so forgetting still works" {
+    provide { std.sys.Host, files.NoNotes } {
+        let dir = std.r#test.TempDir.with_prefix("memory-spoiled")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        assert told(dir.path(), [upsert(POND, 1, SENTINEL), upsert(POND, 2, "Stays")]).len() == 2
+        let at: str = store_of(dir.path(), POND)
+        std.sys.write_text("$at/$ORIGINALS_FILE", "${std.sys.Fs.read_text("$at/$ORIGINALS_FILE")?}{\"Fact\":{\"json\":\"$SENTINEL")?
+        std.sys.write_text("$at/$BDB_FILE", "no store, but $SENTINEL")?
+        assert told(dir.path(), [forget(POND, 1)]) == ["Stays"] && files_with(dir.path(), SENTINEL)?.is_empty()
+    }
+}

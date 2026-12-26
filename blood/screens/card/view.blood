@@ -122,7 +122,7 @@ priv fn draw_family(mut v: ui.View<In>, k: Known, t: kit.Theme) {
 }
 
 @inline
-priv fn fact(mut v: ui.View<In>, key: str, name: str, t: kit.Theme, value: |mut ui.View<In>| -> ()) {
+fn fact(mut v: ui.View<In>, key: str, name: str, t: kit.Theme, value: |mut ui.View<In>| -> ()) {
     v.row(key, ui.Box { align: .Center, gap: 6.0, pad: ui.Insets.xy(10.0, 5.0) }) { mut v =>
         v.row("name", ui.Box { w: kit.pt(t.scaled(NAMES)) }) { mut v => v.text("words", name, t.words(mut v, .Meta, .TextFaint)) }
         value(mut v)
@@ -154,6 +154,7 @@ priv fn draw_facts(mut v: ui.View<In>, s: Screen, k: Known, t: kit.Theme) {
             kit.rule(mut v, "after-due", t)
             fact(mut v, "runtime", "Runtime", t) { mut v => draw_runtime(mut v, s, agent.value, t) }
         }
+        draw_capsule(mut v, k, t)
     }
 }
 

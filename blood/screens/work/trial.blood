@@ -1,0 +1,64 @@
+/// "Try it": the running app of one task or pull request, on its page. The window says how far it is and which stage shows it. The same
+/// stage fills the window later, so nothing here opens or loads a page.
+namespace screens.work
+
+@derive(Eq) pub enum TrialState {
+    /// Nothing runs yet.
+    Idle
+    Starting { step: str }
+    Live
+    /// What runs isn't what is asked about, or nothing can run. Another version never takes its place.
+    Unavailable { why: str }
+}
+
+/// `Leave` and `Workshop` come from the full window.
+@derive(Copy, Eq) pub enum TrialAct { Start, Expand, Leave, Workshop }
+
+@derive(Eq) pub struct Trial {
+    pub state: TrialState = .Idle
+    /// The native slot of the live page.
+    pub slot: u32 = 0
+    /// The first characters of the commit that runs.
+    pub version: str = ""
+    pub can_start: bool = false
+}
+
+const STAGE_TALL: f32 = 340.0
+
+pub fn Trial.is_live(it: Trial) -> bool { it.state is .Live }
+
+/// What stands beside the title: never more than what is known.
+fn Trial.says(it: Trial) -> str {
+    match it.state {
+        .Idle => "Start the app from this work and use it here."
+        .Starting { step } => if step == "" { "Starting the app" } else { "Starting the app: $step" }
+        .Live => "Test data, nothing real · version ${it.version}"
+        .Unavailable { why } => why.clone()
+    }
+}
+
+pub fn draw_trial<Msg>(mut v: ui.View<Msg>, key: str, it: Trial, t: kit.Theme, say: |TrialAct| -> Msg from {}, tall: f32 = STAGE_TALL) {
+    v.col(key, ui.Box { w: .Fill, style: v.style(well(t)) }) { mut v =>
+        v.describe(0, "Try it")
+        v.row("head", ui.Box { w: .Fill, align: .Center, gap: 12.0, pad: ui.Insets.all(INSIDE) }) { mut v =>
+            match it.state {
+                .Starting { .. } => kit.spinner(mut v, "icon", .TextDim, t.icon(.Title))
+                .Unavailable { .. } => kit.symbol(mut v, "icon", "exclamationmark.triangle", t.icon(.Title), t.color(.AmberText))
+                _ => kit.symbol(mut v, "icon", "play.rectangle", t.icon(.Title), t.color(.TextDim))
+            }
+            v.col("words", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                v.text("title", if it.state is .Unavailable { .. } { "Check unavailable" } else { "Try it" }, t.strong(mut v, .Body, .Text))
+                v.text("why", it.says(), t.words(mut v, .Meta, .TextDim))
+            }
+            match it.state {
+                .Live => kit.button(mut v, "expand", "Try it", kit.ButtonLook { kind: .Primary, icon: "arrow.up.left.and.arrow.down.right", tip: "Use it in the whole window" }, t, say(.Expand))
+                .Idle | .Unavailable { .. } => if it.can_start { kit.button(mut v, "start", "Start this version", kit.ButtonLook { icon: "play", tip: "Runs the app from the folder of this work" }, t, say(.Start)) }
+                _ => ()
+            }
+        }
+        if it.is_live() {
+            v.col("line", ui.Box { w: .Fill, h: kit.pt(1.0), style: v.style(ui.Style { bg: .Some(t.color(.Hairline)) }) }) { _ => }
+            v.col("app", ui.Box { w: .Fill, h: kit.pt(tall) }) { mut v => v.surface("stage", it.slot, .Fill, .Fill) }
+        }
+    }
+}

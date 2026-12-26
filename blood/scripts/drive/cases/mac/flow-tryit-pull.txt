@@ -1,0 +1,51 @@
+# "Try it" on a pull request that a task has: its app runs on the page above the changes, takes the whole window and gives it back.
+# To see: 1 the app above the changes, which are scrolled; 2 the whole window; 3 Esc while the page has the keyboard leads back to the
+# same lines and the same words; 4 after a push the app is another version than the pull request, and isn't shown as it.
+# Its comment stays unsent, so it doesn't quit: the app would ask first.
+engine reviews
+trial
+launch
+win Clawban
+expect Harbour
+keys
+size 1440 900
+menu View/Theme/Dark
+menu Board/Pull Requests
+press Pull request #37, Undo deleting a trip, Open, Checks failing
+expect Works for me.
+see Opened 1 time
+wheel 1035 700 -40 20
+wait 300
+click 1035 800
+type The old copy of the app
+expect The old copy of the app
+wait 300
+shot 0-comment
+press Files 4
+wheel 1035 700 -40 4
+click 1035 238
+see Moored 1 times
+wait 500
+shot 1-embedded
+ax 1-embedded
+press Try it
+expect You're driving
+click 720 136
+see Moored 2 times
+wait 500
+shot 2-takeover
+key 53
+expect Refresh from GitHub
+gone You're driving
+see Moored 2 times
+see Opened 1 time
+wait 500
+shot 3-back
+press Conversation
+expect The old copy of the app
+press Refresh from GitHub
+expect Check unavailable
+expect The app runs version a1b2c3d, and the pull request is at 9f8e7d6 now.
+gone You're driving
+wait 500
+shot 4-pushed

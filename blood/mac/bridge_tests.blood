@@ -1,12 +1,25 @@
 /// The Bridge in the app's window, on pages and answers that the test brings.
 namespace mac
 
+/// The engine's page with these rows. The board with the empty id is none.
+fn waiting_page(rows: Vec<data.BridgeRow>) -> data.Page {
+    let items: Vec<data.ActionItem> = []
+    for row in rows {
+        let subject: str = "${items.len()}"
+        items.push(data.ActionItem {
+            id: data.ActionId { subject: subject.clone(), generation: "1" }, verb: .Decide, subject_id: subject, blocking: row.blocking, waiting_since: row.since, what: row.what.clone()
+            board_id: if row.is_unlinked() { .None } else { .Some(row.board) }, board_name: row.board_name.clone(), held_until: if row.what is .Card { row: card, .. } { card.held_until } else { .None }
+        })
+    }
+    .Own(.NeedsYou(data.NeedsYouPage.of(items, base.Moment { ms: 0 })))
+}
+
 /// Two agents wait on board 1: one with a question that hides its answer, one that is done.
 priv fn waiting() -> data.Page {
     let card = data.CardRow { agent: .Some(.Completed), board: number(1), can_chat: true, column: number(70), id: number(4), needs: .Some(.Answer), order: json.Order {}, thread: .Some(chat_of("agent")), title: "Moor the ferry" }
     let row = data.BridgeRow { blocking: true, board: number(1), board_name: "Board 1", since: .None, what: .Card { row: card.clone(), requests: [data.Request { id: "k", kind: .Secret, text: "The key?" }] } }
     let done = data.CardRow { id: number(5), needs: .Some(.Look), title: "Weed the path", ..card }
-    .Bridge([row.clone(), data.BridgeRow { blocking: false, what: .Card { row: done, requests: [] }, ..row }])
+    waiting_page([row.clone(), data.BridgeRow { blocking: false, what: .Card { row: done, requests: [] }, ..row }])
 }
 priv fn at_bridge() -> Rig {
     let r = rig()
@@ -40,7 +53,7 @@ test "the sidebar counts the rows that the Bridge shows, also those that come an
     r.hear(.Side { what: .Go(.Board(number(1))) })
     // A coordinator has it for now.
     let held = data.CardRow { board: number(1), column: number(70), held_until: .Some(base.Moment { ms: 5 }), id: number(9), needs: .Some(.Look), order: json.Order {}, title: "Rake" }
-    r.page(.Bridge([data.BridgeRow { blocking: false, board: number(1), board_name: "Board 1", what: .Card { row: held, requests: [] } }]))
+    r.page(waiting_page([data.BridgeRow { blocking: false, board: number(1), board_name: "Board 1", what: .Card { row: held, requests: [] } }]))
     assert r.a.window.side.waiting == 0
     r.hear(.Side { what: .Go(.Bridge) })
     assert !r.says("Rake") && !r.says("Weed the path")
@@ -49,6 +62,20 @@ test "the sidebar counts the rows that the Bridge shows, also those that come an
     assert r.a.window.side.waiting == 1
     r.hear(.Side { what: .Go(.Bridge) })
     assert r.says("Rake")
+}
+
+test "the menu bar, the sidebar and the Bridge show one number, also for a plan without a card and a review of no board, and it drops once the user acted" {
+    let r = at_bridge()
+    let plan = data.BridgeRow { blocking: true, board: number(1), board_name: "Board 1", what: .Approve { mission: number(3), title: "Pave the yard", revision: 1, amendment: .None } }
+    let bare = data.BridgeRow { blocking: false, board: base.Id<base.of.Board> { uuid: std.Uuid { hi: 0, lo: 0 } }, board_name: "Reviews", what: .Review { url: "https://github.com/acme/harbor/pull/7", title: "Paint the boat" } }
+    r.a.has_tray = true
+    for count in [2u64, 1, 0] {
+        let rows: Vec<data.BridgeRow> = if count == 2 { [plan.clone(), bare.clone()] } else if count == 1 { [bare.clone()] } else { [] }
+        r.page(waiting_page(rows))
+        let .Some(tray) = shell.App.tray(r.a) else { assert false; return }
+        assert tray.count == count && r.a.window.side.waiting == count && r.a.window.bridge.rows.len() == count
+        assert r.says("Pave the yard") == (count == 2) && r.says("Paint the boat") == (count > 0)
+    }
 }
 
 test "an answer from the Bridge goes out once and hidden, and the Bridge says there why something wasn't done" {
@@ -73,7 +100,7 @@ test "an answer from the Bridge goes out once and hidden, and the Bridge says th
 /// An agent on board 1 that asks this.
 priv fn asking_page(kind: data.RequestKind) -> data.Page {
     let card = data.CardRow { agent: .Some(.Completed), board: number(1), can_chat: true, column: number(70), id: number(4), needs: .Some(.Answer), order: json.Order {}, thread: .Some(chat_of("agent")), title: "Moor the ferry" }
-    .Bridge([data.BridgeRow { blocking: true, board: number(1), board_name: "Board 1", what: .Card { row: card, requests: [data.Request { id: "k", kind, text: "Which rope?" }] } }])
+    waiting_page([data.BridgeRow { blocking: true, board: number(1), board_name: "Board 1", what: .Card { row: card, requests: [data.Request { id: "k", kind, text: "Which rope?" }] } }])
 }
 priv fn Rig.answers(mut r: Rig, text: str) {
     let key = "${number<base.of.Board>(1).text()}-agent-${number<base.of.Card>(4).text()}"
@@ -129,7 +156,7 @@ fn Rig.opened(mut r: Rig) -> Vec<str> {
 test "the page of an item is in the window only while the Bridge shows, and its links open like every other" {
     let r = at_bridge()
     let item = data.InboxItem { created_at: base.Moment { ms: 0 }, detail: "", html: .Some("<p>Topo</p>"), id: base.TextId { text: "ib-1" }, kind: .Decision, summary: "Which map?" }
-    r.page(.Bridge([data.BridgeRow { blocking: true, board: number(1), board_name: "Board 1", what: .Inbox(item) }]))
+    r.page(waiting_page([data.BridgeRow { blocking: true, board: number(1), board_name: "Board 1", what: .Inbox(item) }]))
     let pages = shell.App.pages(r.a, Win.Main)
     assert pages.len() == 1 && pages[0].slot == BRIDGE_SLOT && shell.App.page_html(r.a, Win.Main, BRIDGE_SLOT).ends_with("<p>Topo</p>") && shell.App.pages(r.a, Win.Quick).is_empty()
     // It has the colours of the theme that is picked.

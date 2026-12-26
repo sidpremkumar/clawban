@@ -1,0 +1,33 @@
+/// Verifies `tables.workshop_tools()` (`Family.Workshop`) keeps the Blood port's 55-tool invariant 100% intact.
+namespace tables
+
+test "workshop_tools exposes 6 Family.Workshop tools without mutating tables.tools() 55-tool invariant" {
+    let port = tools()
+    let ws = workshop_tools()
+    let combined = all_tools()
+    assert port.len() == 55
+    assert ws.len() == 6
+    assert combined.len() == 62 && usage_tools().len() == 1
+    let names = [t.name.clone() for t in ws]
+    std.test.assert_eq("workshop names", names, ["workshop_map", "workshop_evidence", "workshop_capsule", "workshop_compare", "workshop_run", "workshop_result"])
+    let seen: Set<str> = Set.new()
+    for t in combined { assert seen.insert(t.name.clone()) }
+    for t in ws {
+        assert t.family == .Workshop
+        assert !t.about.is_empty() && !t.who.interactive_only
+        let parsed = std.json.Value.parse(t.definition())?
+        assert parsed.is_object() && parsed.get_view("name").is_some() && parsed.get_view("inputSchema").is_some()
+    }
+    // `workshop_compare` is crew-only; the remaining 5 allow card agents too (still subject to engine board + opt-in auth).
+    for t in ws {
+        assert t.who.captain && t.who.mate && t.who.minion
+        assert t.who.card == (t.name != "workshop_compare")
+    }
+}
+
+test "every agent may ask what is left of the quotas, and the tool has no word of an account or a key to give" {
+    let tool = usage_tools()[0].clone()
+    assert tool.name == "usage" && tool.family == .Usage
+    assert tool.who.captain && tool.who.mate && tool.who.minion && tool.who.card && !tool.who.interactive_only
+    assert [arg.name.clone() for arg in tool.args] == ["provider"] && !tool.args[0].needed
+}

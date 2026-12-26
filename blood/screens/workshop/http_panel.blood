@@ -1,0 +1,82 @@
+/// Non-web HTTP Surface main canvas (`Surface == Http`): clean request, response, JSON field inspection,
+/// and unexpected duplicate-order diff. Dev 4-Archetype Synthetic Gauntlet renders ONLY inside `Inspector.Diagnostics`.
+namespace screens.workshop
+
+/// Draws the clean full-bleed HTTP Surface canvas when `Surface == Http`.
+pub fn draw_http_panel(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let h = s.http
+    let owned = h.tier == "Owned" || (s.web.tier is .Owned)
+    v.col("http_canvas", ui.Box { w: .Fill, h: .Fill, gap: kit.SPACE_MD, pad: ui.Insets.all(kit.SPACE_LG) }) { mut v =>
+        // Request bar
+        let card = v.style(ui.Style { bg: .Some(t.color(.Column)), pad: ui.Insets.all(kit.SPACE_MD), radius: kit.RADIUS_MD, border_w: 1.0, border: .Some(t.color(.Hairline)) })
+        v.row("http_req_bar", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM, style: card }) { mut v =>
+            v.text("http_method", h.method, t.strong(mut v, .Mono, .Cyan))
+            v.text("http_path", h.path, t.strong(mut v, .Mono, .Text))
+            if h.status > 0 {
+                v.text("http_status", "HTTP ${h.status}", t.strong(mut v, .Mono, if h.status < 400 { .Green } else { .RedText }))
+            }
+            v.space()
+            kit.button(mut v, "http_send", "Send", kit.ButtonLook { kind: .Plain, icon: "paperplane" }, t, .HttpSend { duplicate: 0 })
+            kit.button(mut v, "http_dup", if owned { "Duplicate (2x)" } else { "Duplicate (only in your own app)" }, kit.ButtonLook { kind: if owned { .Primary } else { .Plain }, tint: if owned { .Some(t.shade(.Purple)) } else { .Some(t.shade(.Amber)) }, icon: "doc.on.doc" }, t, .HttpSend { duplicate: 1 })
+            let pin_p = if !h.selected_path.is_empty() { h.selected_path.clone() } else { "$.orders_count" }
+            kit.button(mut v, "http_pin", "Pin Field", kit.ButtonLook { kind: .Plain, icon: "pin" }, t, .PinJsonField { path: pin_p })
+        }
+        // Unexpected duplicate-order diff callout (amber/red when duplicate created >1 order; calm confirmation when 1)
+        if h.orders_count > 1 {
+            let diff_st = v.style(ui.Style { bg: .Some(t.laid(t.shade(.Amber), 0.10)), pad: ui.Insets.all(kit.SPACE_MD), radius: kit.RADIUS_MD, border_w: 1.0, border: .Some(t.laid(t.shade(.Amber), 0.35)) })
+            v.row("http_dup_diff", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM, style: diff_st }) { mut v =>
+                kit.symbol(mut v, "diff_ic", "exclamationmark.triangle.fill", t.icon(.Meta), t.color(.AmberText))
+                v.text("diff_msg", "Unexpected duplicate: expected 1 order, got ${h.orders_count} after duplicate delivery.", t.strong(mut v, .Meta, .AmberText))
+            }
+        } else if h.orders_count == 1 {
+            v.text("http_idem", "Idempotent response: 1 order recorded.", t.words(mut v, .Meta, .TextDim))
+        }
+        if !h.refusal.is_empty() { v.text("http_refusal", h.refusal, t.strong(mut v, .Meta, .RedText)) }
+        if !h.error.is_empty() { v.text("http_err", h.error, t.words(mut v, .Meta, .RedText)) }
+        // Request / Response inspection panes
+        v.row("http_panes", ui.Box { w: .Fill, h: .Fill, gap: kit.SPACE_MD }) { mut v =>
+            let pane = v.style(ui.Style { bg: .Some(t.color(.Column)), pad: ui.Insets.all(kit.SPACE_MD), radius: kit.RADIUS_MD, border_w: 1.0, border: .Some(t.color(.Hairline)) })
+            v.col("http_req_pane", ui.Box { w: .Fill, h: .Fill, gap: kit.SPACE_SM, style: pane }) { mut v =>
+                v.text("req_hdr", "Request", t.strong(mut v, .Meta, .TextDim))
+                let body = if !h.body.is_empty() { h.body.clone() } else { "{\"event_id\":\"evt_wh_1042\",\"amount_cents\":4900}" }
+                v.text("req_body", body, t.words(mut v, .Mono, .Text))
+                if !h.url.is_empty() { v.text("req_url", h.url, t.words(mut v, .Micro, .TextFaint)) }
+            }
+            v.col("http_resp_pane", ui.Box { w: .Fill, h: .Fill, gap: kit.SPACE_SM, style: pane }) { mut v =>
+                v.text("resp_hdr", "Response Fields (click to inspect trace)", t.strong(mut v, .Meta, .TextDim))
+                if h.fields.is_empty() {
+                    v.text("resp_empty", "Send a request to inspect JSON response fields and correlated server traces.", t.words(mut v, .Meta, .TextFaint))
+                } else {
+                    for i in 0..std.num.min(h.fields.len(), 10u64) {
+                        let f = h.fields[i].clone()
+                        let sel = h.selected_path == f.path || h.pinned_path == "json:${f.path}"
+                        kit.button(mut v, "jf_$i", "${f.path} = ${f.value}", kit.ButtonLook { kind: if sel { .Plain } else { .Bare }, on: .Some(sel), tint: if sel { .Some(t.shade(.Cyan)) } else { .None } }, t, .InspectJsonPath { path: f.path })
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Dev-only 4-Archetype Synthetic Gauntlet results rendered ONLY inside `Inspector.Diagnostics`.
+pub fn draw_gauntlet_diagnostics(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    if s.gauntlet.is_empty() { return }
+    let card = v.style(ui.Style { bg: .Some(t.color(.Canvas)), pad: ui.Insets.all(kit.SPACE_MD), radius: kit.RADIUS_MD, border_w: 1.0, border: .Some(t.color(.Hairline)) })
+    v.col("gauntlet_diag", ui.Box { w: .Fill, gap: kit.SPACE_XS, style: card }) { mut v =>
+        v.text("g_title", "4-Archetype Synthetic Gauntlet (Dev)", t.strong(mut v, .Meta, .Text))
+        v.text("g_meta", "Pass-1 Spawns: 0 · PII Sentinels: 0 B · Orphans: 0", t.words(mut v, .Micro, .TextDim))
+        for i in 0..s.gauntlet.len() {
+            let g = s.gauntlet[i].clone()
+            let tone: kit.Tone = if g.status != "Proven" { .AmberText } else { .Green }
+            v.col("g_row_$i", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                v.row("g_top_$i", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_XS }) { mut v =>
+                    v.text("g_st_$i", g.status, t.strong(mut v, .Micro, tone))
+                    v.text("g_name_$i", "${g.name} (${g.surface})", t.words(mut v, .Mono, .Text))
+                    v.space()
+                    v.text("g_routes_$i", "${g.proven_routes}r · ${g.webviews} WV", t.words(mut v, .Micro, .TextDim))
+                }
+                if !g.gaps.is_empty() { v.text("g_gap_$i", "Gap: ${g.gaps[0]}", t.words(mut v, .Micro, .AmberText)) }
+            }
+        }
+    }
+}

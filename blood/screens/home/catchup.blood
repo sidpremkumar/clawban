@@ -1,0 +1,103 @@
+/// What went on since the user last said that they are caught up, from the journal alone: no model writes a word of it.
+namespace screens.home
+
+/// What pressed most in a group, in the order the headline names them.
+@derive(Copy, Eq) pub enum Sort { Merged, Proven, Failed, Decided, Learned }
+priv const SORTS: [Sort; 5] = [.Merged, .Proven, .Failed, .Decided, .Learned]
+
+/// All the journal says of one card, mission or decision, the newest row first. Ten failed runs of an agent are one group.
+pub struct Happened { pub key: str, pub sort: Sort, pub rows: Vec<data.JournalRow> }
+
+fn sort_of(e: data.JournalEntry) -> Sort {
+    match e.evidence {
+        .Some(.Merge { .. }) => .Merged
+        .Some(.Stage { .. }) => .Proven
+        .Some(.Agent { .. }) => if e.kind == .FailedAttempt { .Failed } else { .Proven }
+        .Some(.Inbox(_)) | .Some(.Question { .. }) | .Some(.Default { .. }) => .Decided
+        .None => .Learned
+    }
+}
+
+/// What a row is about: a card's runs and its merge are together, and so are the stages of a mission.
+priv fn subject_of(e: data.JournalEntry) -> str {
+    match e.evidence {
+        .Some(.Merge { card, .. }) | .Some(.Agent { card, .. }) => "card-${card.text()}"
+        .Some(.Stage { mission, .. }) => "mission-${mission.text()}"
+        _ => "row-${e.seq}"
+    }
+}
+
+/// The groups in the order of their newest rows. A merge says how it ended, so it is what its group shows.
+pub fn groups_of(rows: Vec<data.JournalRow>) -> Vec<Happened> {
+    let out: Vec<Happened> = []
+    for row in rows {
+        let (key, sort) = (subject_of(row.entry), sort_of(row.entry))
+        if out.view_of().find_index({ one => one.key == key }) is .Some(i) {
+            out[i].rows.push(row.clone())
+            if sort == .Merged { out[i].sort = .Merged }
+        } else { out.push(Happened { key, sort, rows: [row.clone()] }) }
+    }
+    out
+}
+
+/// The row that speaks for the group.
+pub fn Happened.face(h: Happened) -> data.JournalRow { h.rows.find({ row => sort_of(row.entry) == h.sort }) ?? h.rows[0].clone() }
+
+/// "2 merged, 1 agent failed, 3 decided", or "" when nothing happened.
+pub fn headline(groups: Vec<Happened>) -> str {
+    let parts: Vec<str> = []
+    for sort in SORTS {
+        let n = groups.count({ one => one.sort == sort })
+        if n == 0 { continue }
+        parts.push(match sort { .Merged => "$n merged", .Proven => "$n proven", .Failed => "${kit.counted(n, "agent")} failed", .Decided => "$n decided", .Learned => "$n noted" })
+    }
+    std.text.join(parts, ", ")
+}
+
+/// Something an agent settled without the user, who may still have it otherwise.
+pub struct Settled {
+    pub key: str, pub board: base.Id<base.of.Board>, pub board_name: str, pub at: base.Moment
+    pub question: str, pub answer: str
+    /// Who settled it, and why.
+    pub who: str, pub why: str
+    pub choices: Vec<kit.Choice> = []
+    /// Its work is merged already, so a change of it is new work.
+    pub is_merged: bool = false
+    pub of: SettledOf
+}
+pub enum SettledOf {
+    Inbox(base.TextId<base.of.InboxItem>)
+    Default { mission: base.Id<base.of.Mission>, id: str }
+}
+
+/// Whether the user had no word in it. An older item says it only in `resolved_on_own`.
+fn is_settled(item: data.InboxItem) -> bool { item.resolved_at.is_some() && item.resolved_by != .Some(.User) && (item.resolved_by == .Some(.Captain) || item.resolved_on_own == .Some(true)) && item.resolved_on_own != .Some(false) }
+
+fn settled_item(row: data.InboxRow, board_name: str, is_merged: bool) -> Settled {
+    let (item, answer) = (row.item.clone(), row.item.resolution.clone() ?? "")
+    let why: str = item.detail.trim().clone()
+    for one in item.options { if one.value.label == answer && one.value.detail is .Some(detail) && detail.trim() != "" { why = detail.trim().clone() } }
+    Settled {
+        key: "settled-${item.id.text}", board: row.board, board_name: board_name.clone(), at: item.resolved_at ?? item.created_at, question: data.without_tag(item.summary), answer: answer.clone()
+        who: if item.resolved_on_own == .Some(true) { "Your captain decided this on its own" } else { "Your captain answered this" }
+        why, is_merged, of: .Inbox(item.id.clone())
+        choices: [kit.Choice { text: one.value.label.clone(), title: one.value.label.clone(), detail: one.value.detail.clone() ?? "" } for one in item.options if one.value.label != answer]
+    }
+}
+
+/// What the agents of a mission assume because nobody said otherwise.
+fn assumed(row: data.MissionRow, one: data.AgentDefaultRecord, board: base.Id<base.of.Board>, board_name: str) -> Settled {
+    Settled {
+        key: "assumed-${row.mission.id.text()}-${one.id}", board, board_name: board_name.clone(), at: one.set_at, question: row.mission.title.clone(), answer: one.text.clone()
+        who: "Assumed for this mission", why: one.reason.trim().clone()
+        is_merged: row.stages.any({ stage => stage.stands == .Merged }), of: .Default { mission: row.mission.id, id: one.id.clone() }
+    }
+}
+
+/// What becomes of a change when the work is merged. The rules do the same.
+fn Settled.follow_up(it: Settled) -> str {
+    match it.of {
+        .Inbox(_) => "The work is merged, so it stays. Your change becomes a new card: “Follow-up: ${it.question}”."
+        .Default { .. } => "Some of this mission is merged, and that stays. Its coordinator gets your change as follow-up work."
+    }
+}

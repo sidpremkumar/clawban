@@ -1,4 +1,4 @@
-/// The chats beside the pull requests of a review board. Only the user starts one, and the engine says when it is there.
+/// The chats beside pull requests. Its own chat needs no review board, and a buddy does. Only the user starts one, and the engine says when it is there.
 namespace rules
 
 const NO_REVIEW: str = "This board isn't a review board."
@@ -7,28 +7,34 @@ const EMOJI_LIMIT: u64 = 8
 const BUDDY_LIMIT: u64 = 60
 
 /// Clawban itself is refused too: a thread that nobody asked for costs the user money.
-priv fn may_review(boards: data.Workspace, board: base.Id<base.of.Board>, with: data.ReviewChat, text: str, by: data.Caller) fails { data.Refused } {
+priv fn may_review(boards: data.Workspace, board: base.Id<base.of.Board>, with: data.ReviewChat, text: data.PrivateNote, by: data.Caller) fails { data.Refused } {
     if by != .User { fail no(ONLY_THE_USER) }
     let there: view data.Board = boards.boards[board_at(boards, board)?].value
-    let .Some(review) = there.review else { fail no(NO_REVIEW) }
-    if there.t3.is_none() { fail no("Link a T3 Code project in Board Settings first.") }
-    if text.trim().is_empty() { fail no("Write a question first.") }
+    if !(with is .Pull { .. }) && there.review.is_none() { fail no(NO_REVIEW) }
+    if there.t3.is_none() && there.rex.is_none() { fail no("Link a project or repo in Board Settings first.") }
+    if text.words().trim().is_empty() { fail no("Write a question first.") }
     match with {
         .Pull { pull, .. } => if data.pull_parts(pull).is_none() { fail no("That isn't a pull request on GitHub.") }
         .NewBuddy { emoji, name } => {
             if emoji.trim().is_empty() || name.trim().is_empty() || base.first_chars(emoji, EMOJI_LIMIT) != emoji || base.first_chars(name, BUDDY_LIMIT) != name { fail no("A buddy needs an emoji and a short name.") }
         }
-        .Buddy(id) => if !review.value.buddies.any({ b => b.value.id == id }) { fail no("This buddy isn't on the board any more.") }
+        .Buddy(id) => if !(there.review is .Some(review) && review.value.buddies.any({ b => b.value.id == id })) { fail no("This buddy isn't on the board any more.") }
     }
 }
 
 /// Whoever started it stops it when this refuses, so nothing is seated that the user has given up meanwhile.
 priv fn chat_came(mut boards: data.Workspace, board: base.Id<base.of.Board>, with: data.ReviewChat, was: Option<base.TextId<base.of.Thread>>, who: data.Coordinator, now: data.Now) fails { data.Refused } {
     let b: u64 = board_at(boards, board)?
-    let .Some(review) = boards.boards[b].value.review.clone() else { fail no(NO_REVIEW) }
-    let holder: Option<data.Coordinator> = review.value.chat(with)
+    let holder: Option<data.Coordinator> = boards.boards[b].value.pull_chat(with)
     let is_same: bool = match (holder, was) { (.Some(one), .Some(old)) => data.same_thread(one.thread_id, old), (.None, _) => true, _ => false }
     if !is_same { fail no("That chat has another thread by now.") }
+    let config: Option<json.Kept<data.ReviewConfig>> = boards.boards[b].value.review.clone()
+    if config.is_none() && with is .Pull { pull, .. } {
+        let .Some(key) = data.BarePrKey.of(pull) else { fail no("That isn't a pull request on GitHub.") }
+        boards.boards[b].value.pull_chats.insert(key.text(), json.keep(who.clone()))
+        return
+    }
+    let .Some(review) = config else { fail no(NO_REVIEW) }
     match with {
         .Pull { .. } => {
             let .Some(key) = with.key() else { fail no("That isn't a pull request on GitHub.") }

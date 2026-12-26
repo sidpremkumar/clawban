@@ -194,6 +194,7 @@ test "new checks renew the sidebar and whatever shows the pull request once, and
 
 /// Counts the pages that the boards' rules make.
 layer CountsPages(made: Shared<std.sync.Mutex<Vec<data.Read>>>): data.BoardRules needs { data.BoardRules } {
+    fn needs_you(boards: data.Workspace, seen: data.Seen, paused: [data.BridgeRow], pulls: [data.SeenPull]) -> data.NeedsYouPage { data.BoardRules.needs_you(boards, seen, paused, pulls) }
     fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } { data.BoardRules.apply(mut boards, settings, command, by, now)? }
     fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, fence: base.Fence) -> data.Aside { data.BoardRules.reminders(boards, board, seat, fence) }
     fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { data.BoardRules.prompt(boards, settings, seen, board, seat) }
@@ -218,8 +219,8 @@ layer Stages: data.MissionRules {
 /// and how many more wait on the Bridge.
 priv const TURNS: [(str, bool, i64); 20] = [
     ("nothing", false, 0), ("an answer", false, 0), ("a letter", false, 0), ("a look", false, 0), ("a chat", false, 0), ("notes", false, 0), ("a name", true, 0), ("a section", true, 0)
-    ("a failed agent", true, 1), ("a title", true, 0), ("checks", true, 0), ("an item", true, 1), ("a question", true, 1), ("a project", true, 0), ("the same project", false, 0), ("the most stages", false, -1)
-    ("a start", false, -1), ("its end", false, 1), ("no badge", false, -4), ("a completed board", true, 0)
+    ("a failed agent", true, 1), ("a title", true, 0), ("checks", true, 0), ("an item", true, 1), ("a question", true, 1), ("a project", true, 0), ("the same project", false, 0), ("the most stages", true, -1)
+    ("a start", true, -1), ("its end", true, 1), ("no badge", false, -4), ("a completed board", true, 0)
 ]
 
 priv fn happens(mut o: Owner, what: str) needs { Rules, Saves } fails { data.Refused } {
@@ -253,6 +254,11 @@ priv fn happens(mut o: Owner, what: str) needs { Rules, Saves } fails { data.Ref
 /// Both pages as they are when they are made anew.
 priv fn afresh(o: Owner, what: data.Read) -> data.Page needs { Rules } fails { data.Refused } {
     let page: data.Page = data.BoardRules.page(o.boards.value, o.settings.value, what, o.seen) ?? fail data.Refused { why: "No page." }
+    if page is .Boards(it) {
+        let own: data.BoardsPage = it.clone()
+        Owner { waits_at: .None, ..o.clone() }.needs_you().counts_into(mut own)
+        page = .Boards(own)
+    }
     with_suggested(page, o.boards.value, o.projects, o.settings.value.rex.value.enabled)
 }
 
@@ -284,8 +290,7 @@ test "whatever makes another sidebar or Dock number is told, whichever way it ca
             std.test.assert_eq("$what: sidebar", sidebar == afresh(s.owner, .Boards)?, true)
             std.test.assert_eq("$what: another", sidebar != was, is_other)
             std.test.assert_eq("$what: told", s.owner.news("one", before, true).events.filter({ e => e == .Changed(.Boards) }).len(), if is_other { 1 } else { 0 })
-            let .Bridge(rows) = s.owner.read(.Bridge)? else { assert false; return }
-            let now: i64 = dock_number(s.owner.settings.value, rows, today()).to_i64()
+            let now: i64 = dock_number(s.owner.settings.value, s.owner.needs_you(), today()).to_i64()
             std.test.assert_eq("$what: number", now - number, more)
             number = now
             std.test.assert_eq("$what: badge", Shared.with_mutex(shown) { mut all => all.clone() }, if more == 0 { [] } else { [data.Wish.Badge(now.to_u32())] })
@@ -299,6 +304,6 @@ test "whatever makes another sidebar or Dock number is told, whichever way it ca
         assert Shared.with_mutex(made) { mut all => all.is_empty() }
         std.sys.Clock.TestControl.advance(std.time.Duration { ns: 60 * SECOND_NS.to_i64() })
         s.tell_app()
-        assert Shared.with_mutex(made) { mut all => all.clone() } == [.Bridge]
+        assert Shared.with_mutex(made) { mut all => all.is_empty() }
     } }
 }

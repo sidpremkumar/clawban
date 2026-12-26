@@ -251,3 +251,18 @@ test "a file that only iCloud has is neither read nor written to, and a log gets
         assert why(try f.append("a.log", "two", 100)) == .Some(Failed { doing: .Save, name: "a.log", why: .Away }) && names(dir.join("in")?)? == [".a.log.icloud"]
     }
 }
+
+test "what a store of BloodDB left when it was killed goes at the start, and the store and its originals stay" {
+    provide { std.sys.MemFs, std.sys.Random.Live } {
+        let folder = Folder.open("/home/graph")?
+        let stays: Vec<str> = ["world-graph.bdb", "world-graph.jsonl", "world-graph.000001.jsonl", "world-graph.jsonl.1", "notes.tmp", "my.bdb.tmp", "my.bdb.12345xyz.tmp", ".blooddb"]
+        let goes: Vec<str> = ["world-graph.bdb.0123abcd.tmp", "world-graph.bdb.bak", ".blooddb-77-1a2b.tmp"]
+        for name in stays { std.sys.write_text("/home/graph/$name", "1")? }
+        for name in goes { std.sys.write_text("/home/graph/$name", "1")? }
+        std.sys.Fs.create_dir("/home/graph/other.bdb.bak")?
+        assert folder.clear_store_leftovers()? == 3
+        let left: Vec<str> = [entry.name.clone() for entry in std.sys.Fs.list("/home/graph")?]
+        assert left.len() == stays.len() + 1 && left.contains("other.bdb.bak") && stays.all({ name => left.contains(name) })
+        assert folder.clear_store_leftovers()? == 0
+    }
+}

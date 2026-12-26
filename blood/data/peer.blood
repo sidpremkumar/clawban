@@ -2,11 +2,12 @@
 namespace data
 
 /// The program at the other end, as macOS names it and never as it calls itself: both lie in the engine's own bundle.
-@derive(Copy, Eq) pub enum Program { App, Server }
+@derive(Copy, Eq) pub enum Program { App, Server, Workshop }
 
 /// `from` is `.None` for any other program, and when macOS can't tell.
 pub fn Call.may_come_from(call: Call, from: Option<Program>) -> bool {
     let .Some(program) = from else { return false }
+    if program == .Workshop { return call.may_come_from_workshop() }
     // Where a picture may go is for the rules to say, so nobody sends it.
     if call is .Act(ask) && ask.command is .Canvas(.Draw { into, .. }) && !into.is_empty() { return false }
     match call {
@@ -14,9 +15,11 @@ pub fn Call.may_come_from(call: Call, from: Option<Program>) -> bool {
         .Read(.Who { .. }) | .Denied(_) => program == .Server
         .Read(what) => if program == .Server { what.has_tool() } else { !(what is .Pushes { .. } || what is .Looking || what is .Cards { .. }) }
         .Quit | .Granted { .. } => program == .App
+        .Workshop(what) => what.may_come_from(program), .Memory(what) => program == .App && !(what is .Answer { .. })
         .Act(ask) => match program {
             .App => ask.by == .User && !(ask.command is .Noticed(_)) && !(ask.command is .Card(.MoveIssue { .. })) && !(ask.command is .Card(.PushIssue(_))) && !(ask.command is .Crew(.Settle { .. } | .Reviewing { .. }))
             .Server => ask.by != .User && ask.by != .Clawban && ask.command.has_tool()
+            .Workshop => false
         }
     }
 }
@@ -27,10 +30,10 @@ fn Read.has_tool(what: Read) -> bool {
     match what {
         .Boards | .Board(_) | .Card(_) | .Cards { .. } | .Inbox(_) | .Missions(_) | .Bridge | .Pulls(_) | .Pull(_) | .Canvas { .. } | .Canvases { .. } => true
         // The engine refuses a chat that no board has.
-        .Chat { .. } | .Search(_) | .Settings | .Query { .. } | .Health | .Connections | .Looking => true
+        .Chat { .. } | .Search(_) | .Settings | .Query { .. } | .Health | .Connections | .Looking | .Usage => true
         .Sources(.Projects | .Repos | .Branches { .. } | .Models(_) | .Model { .. } | .Labels { .. } | .Reviewers { .. } | .Panes | .DueIssues { .. }) => true
         .Sources(.LinearTeams | .LinearProjects { .. } | .LinearStates { .. } | .LinearMilestones { .. } | .GrafanaSources) => true
-        _ => false
+        .WorkshopScoped(q) => q.by != .User && q.by != .Clawban, _ => false
     }
 }
 
@@ -70,7 +73,10 @@ pub fn Command.has_tool(command: Command) -> bool {
         .Inbox(what) => match what {
             .Add { .. } | .Answer { .. } | .Dismiss { .. } | .Withdraw { .. } => true
             .Discuss { on, .. } => on
+            // What the user decided, only the user decides anew.
+            .ReviseDecision { .. } => false
         }
+        .Journal(_) => false
         .Canvas(what) => match what {
             .Publish { .. } | .Delete { .. } | .ForMission { .. } | .Link { .. } | .Unlink { .. } | .Draw { .. } => true
             _ => false

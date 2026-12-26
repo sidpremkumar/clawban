@@ -211,3 +211,26 @@ test "a message about an item says which card it is about" {
         }
     }
 }
+
+test "the user decides anew: the minion hears it, and merged work gets a card for the change" {
+    let item: data.InboxItem = data.InboxItem { card_id: .Some(n<base.of.Card>(1)), ..an_item("ib-1", .Decision) }
+    let anew: data.InboxCommand = .ReviseDecision { board: n<base.of.Board>(GARDEN), item_id: item_id("ib-1"), replacement: " Lead\npipes " }
+    // Not while it is open, and by nobody else.
+    let w: data.Workspace = crewed([item])
+    let _ = with_card(mut w, 1, GARDEN, 1, "Pipes")
+    assert run(mut w, .Inbox(anew.clone()), .User) == "That is still open. Answer it instead."
+    let _ = told(mut w, .Answer { board: n<base.of.Board>(GARDEN), item: item_id("ib-1"), answer: "Copper", on_own: false }, .User)?
+    for by in [data.Caller.Agent, .Captain { board: n<base.of.Board>(GARDEN) }] { assert run(mut w, .Inbox(anew.clone()), by) != "" }
+    let landed: data.Workspace = w.clone()
+    // Its card still runs.
+    let next: Vec<data.Command> = provide { Rules } { data.BoardRules.apply(mut w, data.Settings {}, .Inbox(anew.clone()), .User, now())?.next.clone() }
+    assert next.len() == 1 && next[0] is .Crew(.Tell { text, .. }) && text.contains("Lead pipes") && text.contains("Copper")
+    let it: view data.InboxItem = w.boards[0].value.inbox[0].value
+    assert it.resolution == .Some("Lead pipes") && it.resolved_by == .Some(.User) && it.resolved_at.is_some()
+    // Its work is merged.
+    landed.cards[0].value.column_id = col(GARDEN, 3)
+    let after: Vec<data.Command> = provide { Rules } { data.BoardRules.apply(mut landed, data.Settings {}, .Inbox(anew.clone()), .User, now())?.next.clone() }
+    assert after.len() == 2 && after[0] is .Card(.Add { cards, .. }) && cards[0].title == "Follow-up: Pick" && cards[0].edits[0] is .Notes(notes) && notes.contains("Now: Lead pipes") && notes.contains("Before: Copper")
+    assert after[1] is .Crew(.Tell { text: said, .. }) && said.contains("merged and stays")
+    assert landed.cards.len() == 1 && landed.boards[0].value.inbox[0].value.resolution == .Some("Lead pipes")
+}

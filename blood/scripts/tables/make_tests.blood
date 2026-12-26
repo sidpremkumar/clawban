@@ -28,7 +28,14 @@ test "every choice is JSON and has words" {
         for (value, words) in s.choices { assert words != "" && std.json.encode(std.json.decode<std.json.Value>(value)?) == value }
         if s.choices.len() > 0 { menus = menus + 1 }
     }
-    assert menus == 9
+    assert menus == 11
+}
+
+/// The older app writes neither group, so a file that nobody changed them in has to be the same from both.
+test "a group that came later is only written once something in it was changed" {
+    let made: str = files()[0].1.clone()
+    for (group, of) in [("skills", "Skills"), ("voice", "Voice")] { assert made.contains("    @std.Json(omit_empty: true) pub $group: Option<json.Kept<Settings$of>> = .None\n") }
+    assert made.contains("    pub links: json.Kept<SettingsLinks> = json.keep(SettingsLinks {})\n")
 }
 
 test "a schema has every kind of argument" {

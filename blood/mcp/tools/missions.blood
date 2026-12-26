@@ -98,7 +98,7 @@ fn Call.acceptance(call: Call) -> Option<data.MissionEdit> fails { data.Refused 
     for one in all {
         let id: str = one.or_blank("id")?
         if one.words("status")? is .Some(status) && !is_same(status, "failing") { fail refused("Acceptance item $id must start with status `failing` (got \"$status\").") }
-        out.push(data.AcceptanceDraft { id, text: one.or_blank("text")?, stage_tag: one.or_blank("stage")?, proof_signal: one.or_blank("proof_signal")? })
+        out.push(data.AcceptanceDraft { id, text: one.or_blank("text")?, stage_tag: one.or_blank("stage")?, proof_signal: one.or_blank("proof_signal")?, capsule_id: one.words("capsule_id")?, capsule_check_digest: one.words("capsule_check_digest")? })
     }
     .Some(.Acceptance(out))
 }
@@ -125,7 +125,7 @@ fn submit_plan(call: Call) -> Said needs { data.Engine } fails { data.Refused, d
         }
         stages.push(data.StageDraft {
             id: ids[i], title: one.or_blank("title")?, brief: one.or_blank("brief")?, deps, write_scopes: one.texts("write_scopes")?
-            size: one.choice("size", [data.StageSize.Xs, .S, .M, .L, .Xl])?
+            size: one.choice("size", [data.StageSize.Xs, .S, .M, .L, .Xl])?, capsule_id: one.words("capsule_id")?, capsule_check_digest: one.words("capsule_check_digest")?
         })
     }
     let edits: Vec<data.MissionEdit> = []
