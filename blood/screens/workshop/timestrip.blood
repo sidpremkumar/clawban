@@ -79,7 +79,8 @@ pub fn draw_time_strip(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
         v.describe(0, "Time Strip")
         draw_strip_controls(mut v, s, t)
         if s.web.last_refusal is .Some(refusal) { draw_refusal_banner(mut v, refusal, t) }
-        draw_time_ruler(mut v, s, t)
+        // A refusal needs the room, and gets it only for as long as it stands there.
+        if s.web.last_refusal is .None && !s.scrub_starts().is_empty() { draw_scrub(mut v, s, t) } else { draw_time_ruler(mut v, s, t) }
         draw_flow_lane(mut v, s, t)
         draw_streams_and_spans_track(mut v, s, t)
         draw_active_rules_track(mut v, s, t)
@@ -208,7 +209,7 @@ priv fn draw_flow_bar(mut v: ui.View<In>, s: Screen, f: workshop.FlowUnit, max_d
     let tint = flow_tint(f, t)
     let selected = s.selected_flow == .Some(f.id)
     let dragging = s.drag_flow == .Some(f.id)
-    let is_target = s.drag_release_target() is .Some(tf) && tf.id == f.id
+    let is_target = (s.drag_release_target() is .Some(tf) && tf.id == f.id) || (f.coverage is .Covered && s.previews() == .Some(f.id))
     let bg = if dragging { t.laid(t.shade(.Purple), 0.22) } else if is_target { t.laid(t.shade(.Cyan), 0.18) } else if selected { t.laid(tint, 0.16) } else { t.laid(tint, 0.08) }
     let border = if dragging || is_target { t.shade(.Purple).color() } else if selected { tint.color() } else { t.laid(tint, 0.35) }
     let bar_w = proportional_flow_width(f.duration_ms, max_dur_ms)
