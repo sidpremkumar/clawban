@@ -25,11 +25,20 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Home, t: kit.Theme) {
 
 /// Before the first project.
 priv fn draw_first(mut v: ui.View<In>, s: Home, t: kit.Theme) {
-    kit.empty_state(mut v, "first", .Empty, "square.stack.3d.up", "Add your first project", if s.apart == "" { "A project is a board for one repo. What its agents need from you, and what they finish, comes here." } else { "Not connected. A project can be added once Clawban's engine is back." }, t) { mut v =>
-        kit.button(mut v, "add", "Add Project…", kit.ButtonLook { kind: .Primary, disabled: s.apart != "" }, t, .AddProject)
-        kit.button(mut v, "tour", "Getting Started", kit.ButtonLook {}, t, .Tour)
+    v.col("first", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 12.0, pad: ui.Insets.all(AROUND) }) { mut v =>
+        kit.forge_mark(mut v, "mark", t.scaled(104.0), false, t)
+        v.text("title", "Add your first project", v.style(ui.Style { font: t.headline(), color: .Some(t.color(.Text)) }))
+        v.row("room", ui.Box { w: .Hug, max_w: t.scaled(380.0) }) { mut v => v.text("why", if s.apart == "" { "A clean forge. Point Clawban at a repo, and what its agents need from you lands here." } else { "Not connected. You can add one once Clawban's engine is back." }, v.style(ui.Style { font: t.font(.Body), color: .Some(t.color(.TextDim)), text_align: .Some(.Center) })) }
+        v.row("does", ui.Box { w: .Hug, gap: SIDE, pad: ui.Insets { top: 4.0, bottom: 4.0 } }) { mut v =>
+            kit.button(mut v, "add", "Add Project…", kit.ButtonLook { kind: .Primary, disabled: s.apart != "" }, t, .AddProject)
+            kit.button(mut v, "tour", "Replay Tour", kit.ButtonLook {}, t, .Tour)
+        }
+        kit.telemetry(mut v, "facts", ["0 projects", "0 waiting", s.where_it_is()], t)
     }
 }
+
+/// The engine runs on this Mac, or it isn't reached right now.
+priv fn Home.where_it_is(s: Home) -> str { if s.apart == "" { "LOCAL" } else { "OFFLINE" } }
 
 /// The headline: what happened in numbers, or that nothing did.
 fn Home.says(s: Home) -> str {
@@ -38,7 +47,7 @@ fn Home.says(s: Home) -> str {
     if n > 0 { words = if words == "" { "$n decided for you" } else { "$words, $n decided for you" } }
     if words != "" { return words }
     let waiting = s.waiting()
-    if waiting == 0 { "You're all caught up" } else { "${if waiting == 1 { "One thing needs" } else { "$waiting things need" }} you" }
+    if waiting == 0 { "Zero fires." } else { "${if waiting == 1 { "One thing needs" } else { "$waiting things need" }} you" }
 }
 
 fn Home.since_words(s: Home) -> str {
@@ -92,12 +101,18 @@ priv fn draw_more(mut v: ui.View<In>, label: str, look: kit.ButtonLook, above: f
     v.col("whole", ui.Box { max_w: WHOLE, pad: ui.Insets { top: above } }) { mut v => kit.button(mut v, "more", label, look, t, does.clone()) }
 }
 
+/// Nothing waits. The mark glows only while agents are at work.
 priv fn draw_cleared(mut v: ui.View<In>, s: Home, t: kit.Theme) {
-    v.row("whole", ui.Box { max_w: WHOLE, align: .Center, gap: 10.0, pad: ui.Insets.xy(INSIDE, 18.0) }) { mut v =>
-        kit.symbol(mut v, "icon", "checkmark.circle", t.icon(.Title), t.color(.Green))
-        v.col("words", ui.Box { gap: 2.0 }) { mut v =>
-            v.text("title", "Nothing needs you", t.strong(mut v, .Body, .Text))
-            v.text("why", if s.going().is_empty() { "Every project is quiet." } else { "Your agents are at work. What they need comes here." }, t.words(mut v, .Meta, .TextDim))
+    let going = s.going().len()
+    v.row("whole", ui.Box { max_w: WHOLE, align: .Center, gap: 20.0, pad: ui.Insets.xy(INSIDE, 20.0) }) { mut v =>
+        kit.forge_mark(mut v, "mark", t.scaled(76.0), going > 0, t)
+        v.col("words", ui.Box { gap: 5.0 }) { mut v =>
+            v.text("title", "Nothing needs you", v.style(ui.Style { font: t.headline(), color: .Some(t.color(.Text)) }))
+            v.text("why", if going == 0 { "Hit ⌘K or hold fn, and start something." } else { "Your agents are on it. Go get a coffee, or hit ⌘K." }, t.words(mut v, .Body, .TextDim))
+            v.row("foot", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
+                kit.telemetry(mut v, "facts", ["0 waiting", "$going at work", s.where_it_is()], t)
+                kit.button(mut v, "tour", "Replay Tour", kit.ButtonLook { kind: .Bare }, t, .Tour)
+            }
         }
     }
 }
