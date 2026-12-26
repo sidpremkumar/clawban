@@ -1,6 +1,6 @@
 namespace mac
 
-priv const RUST: str = r##"{"boards":{"captainPanels":{"00000000-0000-4000-8000-000000000001":{"agentCard":null,"canvas":"a1","crewOpen":true,"open":true,"tab":"inbox","width":512.0}},"scrollX":{"00000000-0000-4000-8000-000000000001":120.5}},"collapsed":{"completedBoards":false},"dismissed":{"rexBanner":true,"suggestedCaptains":["ferry"]},"minor":3,"panels":{"card":440.0,"sidebar":300.0},"schema":1,"tideTable":[1,2],"zoom":1.3}"##
+priv const OLDER: str = r##"{"boards":{"captainPanels":{"00000000-0000-4000-8000-000000000001":{"agentCard":null,"canvas":"a1","crewOpen":true,"open":true,"tab":"inbox","width":512.0}},"scrollX":{"00000000-0000-4000-8000-000000000001":120.5}},"collapsed":{"completedBoards":false},"dismissed":{"rexBanner":true,"suggestedCaptains":["ferry"]},"minor":3,"panels":{"card":440.0,"sidebar":300.0},"schema":1,"tideTable":[1,2],"zoom":1.3}"##
 
 /// As if this Clawban had written every file.
 layer OursAll: files.Notes {
@@ -31,11 +31,11 @@ priv fn after(text: Option<str>, do_it: |mut Mac|) -> str needs { std.sys.Fs, st
 
 test "the window comes back as the other app left it, and what this one doesn't know stays in the file" {
     provide { std.sys.MemFs, std.sys.Random.Live, OursAll } {
-        assert after(.Some(RUST), { mut a =>
+        assert after(.Some(OLDER), { mut a =>
             let side = a.window.side
             assert side.width == 300.0 && !side.folded.completed && !side.folded.suggested && a.menu.zoom.factor() == 1.3
-        })? == RUST
-        let changed = after(.Some(RUST)) { mut a =>
+        })? == OLDER
+        let changed = after(.Some(OLDER)) { mut a =>
             let cmds = ui.Cmds.new<Msg>()
             for page in [boards(1), .Board(board_page(1, true))] { shell.App.update(mut a, Msg.Came { it: .Page { it: data.Held { read: .Boards, revision: 1, page: page.clone() } } }, mut cmds) }
             shell.App.update(mut a, Msg.Side { what: .Go(.Board(number(1))) }, mut cmds)

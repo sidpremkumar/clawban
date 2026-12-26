@@ -100,7 +100,7 @@ fn start(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<ke
     made
 }
 
-/// As it stands in the pane and in the log. A mission's mate is a mate like a captain, as in the Rust app.
+/// As it stands in the pane and in the log. A mission's mate is a mate like a captain, as in the older app.
 priv fn role_of(seat: outside.PaneRole) -> str { match seat { .Card(_) => "card", .Seat(.Minion) => "minion", .Seat(_) => "mate" } }
 
 /// Where a pane finds programs. Written out in full, since nothing there would put a home folder for a `~`.
@@ -262,7 +262,7 @@ priv fn client(answer: str) -> Option<str> {
 }
 
 /// Every pane in Rex, in the order of the names the user sees. Rex isn't started for it. A session that doesn't answer is left out, as
-/// in the Rust app; it fails when that leaves nothing.
+/// in the older app; it fails when that leaves nothing.
 fn panes(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>) -> Vec<data.Thread>
     needs { outside.Programs, std.sys.Clock, std.sys.Random } fails { outside.Failed } {
     let until = std.sys.Clock.now() + LOOK_MS * MS

@@ -131,7 +131,7 @@ fn with_setting(settings: json.Kept<data.Settings>, key: str, value: str) -> jso
         std.json.decode<json.Kept<data.Settings>>(text)?
     } catch { std.json.Bad { .. } => fail bad }
     if !are_packs(next.value.skills_now()) { fail bad }
-    // As it was before anybody changed it, so that the file is what the Rust app writes too.
+    // As it was before anybody changed it, so that the file is what the older app writes too.
     if next.value.voice == .Some(json.keep(data.SettingsVoice {})) { next.value.voice = .None }
     if next.value.skills == .Some(json.keep(data.SettingsSkills {})) { next.value.skills = .None }
     next

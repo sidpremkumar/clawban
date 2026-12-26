@@ -1,5 +1,5 @@
 #!/bin/bash
-# scripts/ci-promote-plan.sh — should the push-to-main release (.github/workflows/rune-release.yml) also promote
+# scripts/ci-promote-plan.sh — should the push-to-main release (.github/workflows/release.yml) also promote
 # the newest beta to a release that every copy gets? Prints one word:
 #
 #   promote   a PR labelled "release" was merged, or a commit has a "Release: stable" line, since the last promotion

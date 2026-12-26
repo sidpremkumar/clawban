@@ -99,7 +99,7 @@ priv fn boards_in(bytes: [u8], name: str) -> data.Opened {
         let doc = strict(bytes)?
         let schema = schema_of(doc) ?? fail Unfit { why: "the file doesn't say which schema it has" }
         if schema > data.SCHEMA.to_u64() { fail Unfit { why: "a newer Clawban saved it (schema $schema). Update Clawban to open it" } }
-        // The same words help: a Rust Clawban brings either up to date.
+        // The same words help: an older Clawban brings either up to date.
         if schema < data.SCHEMA.to_u64() { return .OldSwift }
         for key in ["boards", "cards"] {
             // The record would take a missing list for an empty one.

@@ -1,5 +1,5 @@
 /// A board and what hangs on it, as `clawban.bdb` has it. In every record the fields stand in the order of their names
-/// in the file, which is the order the Rust app writes. An `Option<bool>` says in its comment what `.None` stands for.
+/// in the file, which is the order the older app writes. An `Option<bool>` says in its comment what `.None` stands for.
 namespace data
 
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum ColumnRole { Triage, Backlog, Todo, InProgress, Review, Done, Canceled }
@@ -130,7 +130,7 @@ pub struct InboxOption { @std.Json(omit_empty: true) pub detail: Option<str> = .
     @std.Json(omit_empty: true) pub presented_at: Option<base.Moment> = .None
     @std.Json(omit_empty: true) pub resolution: Option<str> = .None
     @std.Json(omit_empty: true) pub resolved_at: Option<base.Moment> = .None
-    /// Who sent the answer or the dismissal, from `Ask.by`. The Rust app has this only in the words of `resolution`, and drops
+    /// Who sent the answer or the dismissal, from `Ask.by`. The older app has this only in the words of `resolution`, and drops
     /// both keys when it saves; then, and for a withdrawal, it is `.None`.
     @std.Json(omit_empty: true) pub resolved_by: Option<InboxVoice> = .None
     /// What the agent that sent it says: true, it decided this itself; false, it passed on the user's word. `.None` is not known,

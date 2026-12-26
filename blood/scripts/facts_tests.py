@@ -530,9 +530,11 @@ class Locks(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.locks = pathlib.Path(folder.name)
 
-    def start(self, call, *command, first="pass"):
+    def start(self, call, *command, first="pass", places=None):
+        """`places` is what CLAWBAN_CHECK_PLACES says. What this Mac says there is never passed on."""
+        env = {name: value for name, value in os.environ.items() if name != "CLAWBAN_CHECK_PLACES"} | ({} if places is None else {"CLAWBAN_CHECK_PLACES": places})
         code = first + f"; import facts, pathlib, sys; locks = pathlib.Path(sys.argv[1]); command = sys.argv[2:]; print(*facts.{call})"
-        process = subprocess.Popen([sys.executable, "-B", "-c", code, str(self.locks), *command], cwd=pathlib.Path(__file__).parent, stdout=subprocess.PIPE, text=True)
+        process = subprocess.Popen([sys.executable, "-B", "-c", code, str(self.locks), *command], cwd=pathlib.Path(__file__).parent, env=env, stdout=subprocess.PIPE, text=True)
         self.addCleanup(process.stdout.close)
         self.addCleanup(process.wait)
         self.addCleanup(process.kill)
@@ -620,6 +622,38 @@ class Placed(Locks):
         self.assertEqual([facts.places(5 * facts.CORES_EACH, roomy), facts.places(5 * facts.CORES_EACH - 1, roomy)], [5, 4])
         self.assertEqual(facts.places(99 * facts.CORES_EACH, facts.MEMORY_FOR_OTHERS + 3 * facts.MEMORY_EACH), 3)
         self.assertGreaterEqual(facts.places(), 2)
+
+    def test_a_mac_can_say_how_many_places_it_has(self):
+        said = self.locks / "places"
+        self.assertEqual(facts.places_for(self.locks, {}), facts.places())
+        said.write_text("12\n")
+        self.assertEqual(facts.places_for(self.locks, {}), 12)
+        said.write_text(" 1 \nfor a while\n")
+        self.assertEqual(facts.places_for(self.locks, {}), 1)
+        self.assertEqual(facts.places_for(self.locks, {"CLAWBAN_CHECK_PLACES": " 7 "}), 7)
+        with mock.patch.dict(os.environ, CLAWBAN_CHECK_PLACES="5"):
+            self.assertEqual(facts.places_for(self.locks), 5)
+
+    def test_what_is_no_number_of_places_is_passed_over(self):
+        said = self.locks / "places"
+        for wrong in "", " \n", "0", "-3", "2.5", "many":
+            with self.subTest(wrong=wrong):
+                said.write_text("4")
+                self.assertEqual(facts.places_for(self.locks, {"CLAWBAN_CHECK_PLACES": wrong}), 4)
+                said.write_text(wrong)
+                self.assertEqual(facts.places_for(self.locks, {"CLAWBAN_CHECK_PLACES": wrong}), facts.places())
+        said.write_bytes(b"\xff\xfe")
+        self.assertEqual(facts.places_for(self.locks, {}), facts.places())
+        said.unlink()
+        said.mkdir()
+        self.assertEqual(facts.places_for(self.locks, {}), facts.places())
+
+    def test_checks_go_by_what_the_mac_says(self):
+        (self.locks / "places").write_text("4\n")
+        for _ in range(4):
+            self.holder(None)
+        self.assertIn("for one of the 4 places for a Blood check", self.check(many=None, minutes=0.01).communicate(timeout=20)[0])
+        self.assertEqual(self.check(many=None, places="5").stdout.readline(), "in\n")
 
 
 class Quiet(Locks):
