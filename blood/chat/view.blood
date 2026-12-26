@@ -369,9 +369,10 @@ priv fn Screen.draw_form(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
                 }
             }
             kit.field(mut v, s.own_key(), "Your own answer", c.own, kit.FieldLook { hint: if choices.is_empty() { "Type your answer" } else { "Or type your own answer" }, secret }, t, { move what => .Own { what: move what, of: s.own_key() } })
-            let widths = [kit.button_width(mut v, "Write a message instead", t), kit.button_width(mut v, "Send answer", t)]
+            let widths = [kit.button_width(mut v, name, t) for name in ["Write a message instead", "Decline", "Send answer"] if secret || name != "Decline"]
             kit.flow(mut v, "acts", room, 8.0, widths, { mut v, i =>
                 if i == 0 { kit.button(mut v, "aside", "Write a message instead", kit.ButtonLook { kind: .Bare, room }, t, .Aside { on: true }) }
+                else if i + 1 < widths.len() { kit.button(mut v, "decline", "Decline", kit.ButtonLook { room, tip: "The agent hears that you won't give it this" }, t, .Decline { of: s.own_key() }) }
                 else { kit.button(mut v, "reply", "Send answer", kit.ButtonLook { kind: .Primary, disabled: s.answer().is_empty(), room }, t, .Reply) }
             }, .Apart)
         }

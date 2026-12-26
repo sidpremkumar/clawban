@@ -261,7 +261,7 @@ fn Chats.ended(mut c: Chats, n: u64, how: Ended) -> bool {
     // Nobody but the user does anything a second time that may be done already.
     let went: chat.Went = match how { .Did(_) => .Did, .Gone(gone) => if gone.may_have_acted { .Unsure } else { .Not }, .Refused(why) => if why.may_have_happened { .Unsure } else { .Not } }
     match what {
-        .Answered => c.screen.answer_went(key, id, went is .Did)
+        .Answered => c.screen.answer_went(key, id, went)
         .Queued => c.screen.queue_went(key, id, went)
         .Stopped => c.screen.stop_went(key)
         .Sent => {
@@ -331,7 +331,7 @@ fn Window.heed_chat(mut w: Window, move outs: Vec<chat.Out>) {
                 w.chats.asked.push(Asked { n: w.count, key, id, what: .Sent, pictures })
             }
             .Answer { chat: key, item, text, picked, secret, each } => {
-                let words: Option<str> = if picked.is_empty() && each.is_empty() { .Some(text) } else { .None }
+                let words: Option<str> = if picked.is_empty() && each.is_empty() && text != "" { .Some(text) } else { .None }
                 w.act(.Agent(.Answer { thread: thread_of(key), request: item.clone(), picked, text: words, each }), secret)
                 w.chats.asked.push(Asked { n: w.count, key, id: item, what: .Answered })
             }

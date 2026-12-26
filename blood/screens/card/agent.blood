@@ -61,7 +61,7 @@ fn Screen.look(s: Screen, k: Known, ask: data.Request) -> kit.FormLook {
 fn Screen.hears(mut s: Screen, k: Known, ask: str, move what: kit.FormIn, mut cmds: ui.Cmds<In>) {
     let .Some(agent) = k.card.agent else { return }
     if k.requests.is_empty() || k.requests[0].id != ask || k.requests[0].kind == .Link {
-        if what is .Pick { .. } | .Send { s.outs.push(.Say { text: "That isn't asked any more, so nothing was sent." }) }
+        if what is .Pick { .. } | .Send | .Decline { s.outs.push(.Say { text: "That isn't asked any more, so nothing was sent." }) }
         return
     }
     match move what {

@@ -18,7 +18,7 @@ Both are `screens.tour`. The window opens them in `mac/tour.blood` and `mac/diag
 | `mac/src/screens/tour/tests.rs` `every_control_has_a_name_and_is_reached_with_tab` | `screens/tour/tour_tests.blood` "what is set up in Settings is done here, and the rest is set up with its controls". They are pressed by the names a screen reader says |
 | `mac/src/screens/tour/tests.rs` `how_each_step_looks` | `screens/tour/tour_tests.blood` "the picture moves with the time, and holds still when nothing may move" |
 | `mac/src/screens/tour/tests.rs` `a_filmed_step_moves_and_a_held_one_stands_still` | `screens/tour/tour_tests.blood` "the picture moves with the time, and holds still when nothing may move" |
-| `mac/src/screens/tour/tests.rs` `the_script_films_every_step_for_one_loop` | later: step 12: the film for the README is made from this tour then |
+| `mac/src/screens/tour/tests.rs` `the_script_films_every_step_for_one_loop` | not covered: no film is made by a script here |
 | `mac/src/screens/diagnostics/logs.rs` `a_line_has_only_labels_and_numbers` | `mac/logs_tests.blood` "a switch is timed from the end of the wait to its frame, a drag as one, and nothing while timings are off" |
 | `mac/src/screens/diagnostics/logs.rs` `a_log_makes_its_folder_and_stays_under_its_limit` | `mac/logs_tests.blood` "a hang is written down with where it was and when it was over, and nothing after the app quits" |
 | `mac/src/screens/diagnostics/logs.rs` `what_the_watchdog_wrote_is_read_back_newest_first` | `screens/tour/tour_tests.blood` "a log of hangs is read back as it was written, newest first" |

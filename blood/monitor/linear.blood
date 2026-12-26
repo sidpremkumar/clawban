@@ -173,8 +173,8 @@ fn Passes.keep(mut p: Passes, linked: Vec<base.Id<base.of.Board>>) {
 /// All that a pass needs of Linear, or a failure: with a part of it cards would go. `milestones` are those that
 /// `sync_missions` just read; without them no card changes its mission. `.None` when the board isn't linked.
 pub fn read_linear(boards: data.Workspace, board: base.Id<base.of.Board>, milestones: Option<Vec<data.Named>>) -> Option<data.Noticed> needs { outside.Linear, std.sys.Clock } fails { outside.Failed } {
-    let .Some(on) = boards.boards.find({ b => b.value.id == board }) else { return .None }
-    let .Some(kept) = on.value.linear else { return .None }
+    let .Some(on) = boards.board(board) else { return .None }
+    let .Some(kept) = on.linear else { return .None }
     let link: data.LinearLink = kept.value
     // From before the first request, so that nothing newer than the list is taken for gone.
     let read_at: base.Moment = base.Moment.at(std.sys.Clock.wall())

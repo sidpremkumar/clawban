@@ -357,6 +357,10 @@ test "a secret for an agent is hidden, goes once, and is nowhere afterwards" {
     assert r.a.s.went(1, .Refused(data.Refused { why: "It wasn't taken.", quoted: "hunter2" }))
     r.settle()
     assert r.says().contains("It wasn't taken.") && !r.says().contains("hunter2")
+    // Declined it goes with nothing of what was typed.
+    r.types_secret()
+    r.press("Decline")
+    assert r.sent() == agent_answer([], .None, true) && !r.has_secret() && !r.says().contains("hunter2")
 }
 
 test "a request that is for a secret now, or no longer, starts empty, and what is typed then is treated as what it is" {

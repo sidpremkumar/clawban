@@ -300,7 +300,7 @@ priv fn Phone.went(mut p: Phone, by: Asker, how: data.How) {
         .Message { it } => if why == "" { p.arrived(it) } else { p.trouble = why }
         .Bridge { n, .. } => if !p.bridge.went(n, how) { p.trouble = why }
         .Tray { n, .. } => if !p.tray.went(n, how) { p.trouble = why }
-        .Talk { key, item, .. } => { p.talk.answer_went(key, item, why == ""); p.trouble = why }
+        .Talk { key, item, .. } => { p.talk.answer_went(key, item, match how { .Done => .Did, .Refused(it) => if it.may_have_happened { .Unsure } else { .Not }, .Gone(it) => if it.may_have_acted { .Unsure } else { .Not } }); p.trouble = why }
         .Mission { of } => if of is .Some(mission) { p.crew.answered(mission, why) } else { p.trouble = why }
     }
 }

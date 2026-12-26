@@ -26,7 +26,7 @@ pub enum Wish {
     ChatEnded { board: base.Id<base.of.Board>, chat: str }
     Card { card: base.Id<base.of.Card>, how: data.Start, by_user: bool, ticket: Option<data.Issue> }
     CardEnded(base.Id<base.of.Card>)
-    Acted(data.Topic)
+    Acted(data.Topic), Answering { thread: base.TextId<base.of.Thread>, request: str, went: bool }
     SendEnded(u64), Noted(str)
     /// For `InPosts`: something couldn't be done outside.
     Failed(str), HeldBack
@@ -163,6 +163,11 @@ fn Owner.grant(mut o: Owner, wish: Wish, at: base.Moment) -> Granted needs { Rul
         .Card { card, how, by_user, ticket } => match (try o.ready(card, how, by_user, ticket)) { .Ok(ready) => .Ready(ready.clone()), .Err(data.Refused { why, .. }) => .Not(outside.failed(.NotReady, why)) }
         .CardEnded(card) => { o.end_card(card); .Done }
         .Acted(on) => { o.tell(o.answered(on)); o.tell([on.clone()]); .Done }
+        .Answering { thread, request, went } => {
+            if !went && o.hides(thread, request) { return .Not(outside.failed(.Refused, "That was answered a moment ago, so nothing was sent again. If the agent still asks in a minute, answer it then.")) }
+            if went { o.taken.push(Taken { thread: thread.clone(), request: request.clone(), at }) }
+            .Done
+        }
         .SendEnded(turn) => { o.send_ended(turn); .Done }
         .Failed(why) => { o.failed(why, at); .Done }
         .Noted(line) => {

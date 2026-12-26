@@ -262,10 +262,10 @@ priv fn draw_chip(mut v: ui.View<In>, s: Sidebar, what: Moving, t: kit.Theme) {
 
 priv fn draw_question(mut v: ui.View<In>, s: Sidebar, q: Question, words: Words, t: kit.Theme) {
     let named = q is .Section(_)
-    let look = kit.SheetLook { title: words.title.clone(), w: t.scaled(380.0), h: t.scaled(if named || q is .Complete { done: true, .. } { 210.0 } else { 170.0 }) }
+    let look = kit.SheetLook { title: words.title.clone(), w: t.scaled(380.0), h: 0.0 }
     let wide = look.wide(v.vp())
     kit.sheet(mut v, "question", look, t, .Cancel, { mut _v => }, { mut v =>
-        v.col("words", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(kit.SPACE_XL) }) { mut v =>
+        v.col("words", ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets.all(kit.SPACE_XL) }) { mut v =>
             v.text("text", words.body, t.words(mut v, .Body, .TextDim))
             if named { kit.field(mut v, "name", "Name", s.typed, kit.FieldLook { hint: "Name" }, t, { move what => In.Name { what: move what } }) }
         }

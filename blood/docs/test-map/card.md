@@ -7,8 +7,8 @@ The words for a day are in `board.md`, and what a sync or a rule does to a card 
 | Rust test | Blood |
 | --- | --- |
 | `mac/src/screens/card/tests.rs` `an_answer_given_in_the_panel_reaches_the_agent_once_and_shows_in_the_bridge` | `screens/card/agent_tests.blood` "a request is answered on the page, once" |
-| `mac/src/screens/card/tests.rs` `a_dry_run_says_what_it_would_have_sent` | later: step 8: the app's window says what a dry run would have done |
-| `mac/src/screens/card/tests.rs` `a_dry_run_says_which_pane_it_would_have_let_go_of` | later: step 8: the app's window says what a dry run would have done |
+| `mac/src/screens/card/tests.rs` `a_dry_run_says_what_it_would_have_sent` | `engine/doing_tests.blood` "whatever the user asks for that ends as a dry run is refused, unless the board has changed", `kit/parts/toast_tests.blood` "a dry run says what would have happened, once". One rule for every screen |
+| `mac/src/screens/card/tests.rs` `a_dry_run_says_which_pane_it_would_have_let_go_of` | `engine/doing_tests.blood` "whatever the user asks for that ends as a dry run is refused, unless the board has changed", `kit/parts/toast_tests.blood` "a dry run says what would have happened, once". One rule for every screen |
 | `mac/src/screens/card/tests.rs` `what_is_typed_and_picked_under_start_options_starts_the_agent` | `screens/card/start_tests.blood` "what is typed and picked under the start options starts the agent" |
 | `mac/src/screens/card/tests.rs` `a_pane_whose_worktree_has_forks_is_settled_when_the_forks_may_stay` | `engine/doing_tests.blood` "forks stay only at the user's own word, and nobody else's removal goes past them"; the buttons in `screens/card/agent_tests.blood` |
 | `mac/src/screens/card/tests.rs` `an_agent_is_settled_or_detached_once` | `screens/card/card_tests.blood` "an agent is let go of once" |
@@ -57,11 +57,11 @@ The words for a day are in `board.md`, and what a sync or a rule does to a card 
 | Rust test | Blood |
 | --- | --- |
 | `mac/src/screens/card/labels/tests.rs` `a_cards_own_labels_replace_the_boards_until_they_are_taken_back` | `screens/card/sheets_tests.blood` "a card's own labels replace the board's until they are taken back" |
-| `mac/src/screens/card/labels/tests.rs` `saving_in_a_dry_run_says_which_labels_github_would_have_got` | later: step 8: the app's window says what a dry run would have done |
+| `mac/src/screens/card/labels/tests.rs` `saving_in_a_dry_run_says_which_labels_github_would_have_got` | `engine/doing_tests.blood` "whatever the user asks for that ends as a dry run is refused, unless the board has changed", `kit/parts/toast_tests.blood` "a dry run says what would have happened, once". One rule for every screen |
 | `mac/src/screens/card/labels/tests.rs` `the_names_are_typed_when_gh_is_signed_out` | `screens/card/sheets_tests.blood` "a card can go without the board's labels, and one without a repository has their names typed", `screens/pick/labels_tests.blood` "names are typed where there is no list, and it is asked for again" |
 | `mac/src/screens/card/labels/tests.rs` `labels_that_could_not_be_read_are_asked_for_again` | `screens/card/sheets_tests.blood` "a card can go without the board's labels, and one without a repository has their names typed", `screens/pick/labels_tests.blood` "names are typed where there is no list, and it is asked for again" |
 | `mac/src/screens/card/labels/tests.rs` `every_state_works_from_the_keyboard` | `screens/card/sheets_tests.blood` "everything in the sheets is reached with Tab and has a name", `screens/pick/labels_tests.blood` "labels are ticked and found from the keyboard, and one that isn't in the repository can only be let go of" |
-| `mac/src/screens/card/labels/tests.rs` `every_state_looks_as_it_did` | later: step 8: a picture of the page, with those of all screens |
+| `mac/src/screens/card/labels/tests.rs` `every_state_looks_as_it_did` | not covered: it only compares a picture, and no test here does. What the screen says and does is in `screens/card` |
 | `mac/src/screens/card/labels/tests.rs` `a_project_in_the_users_own_folder_has_its_labels_read` | `engine/reads_tests.blood` "each list to choose from comes from the service that has it" |
 | `mac/src/screens/card/ticket/tests.rs` `a_ticket_is_looked_up_and_linked_with_return` | `screens/card/ticket_tests.blood` "a ticket is looked up and linked with Return, and is confirmed first" |
 | `mac/src/screens/card/ticket/tests.rs` `a_ticket_found_by_its_title_can_leave_the_cards_title_alone` | `screens/card/ticket_tests.blood` "a ticket is found by words of its title once the typing rests, and the card can keep its own title" |
@@ -70,37 +70,37 @@ The words for a day are in `board.md`, and what a sync or a rule does to a card 
 | `mac/src/screens/card/ticket/tests.rs` `a_ticket_that_syncs_on_another_card_is_only_a_reference` | `screens/card/ticket_tests.blood` "a ticket that syncs on another card is only a reference" |
 | `mac/src/screens/card/ticket/tests.rs` `a_ticket_linear_does_not_have_says_so_and_another_can_be_tried` | `screens/card/ticket_tests.blood` "a ticket that can't be had says why, and another can be tried" |
 | `mac/src/screens/card/ticket/tests.rs` `every_state_works_from_the_keyboard` | `screens/card/ticket_tests.blood` "everything in the ticket's sheet is reached with Tab and has a name" |
-| `mac/src/screens/card/ticket/tests.rs` `every_state_looks_as_it_did` | later: step 8: a picture of the page, with those of all screens |
+| `mac/src/screens/card/ticket/tests.rs` `every_state_looks_as_it_did` | not covered: it only compares a picture, and no test here does. What the screen says and does is in `screens/card` |
 | `mac/src/screens/card/ticket/tests.rs` `keys_that_cannot_be_read_say_so_rather_than_that_linear_is_not_connected` | `screens/card/ticket_tests.blood` "a ticket that can't be had says why, and another can be tried". The sheet shows the engine's own sentence |
 | `mac/src/screens/card/thread/tests.rs` `a_card_follows_the_thread_that_is_picked_from_the_keyboard` | `screens/card/sheets_tests.blood` "a card follows the thread that is picked from the keyboard" |
-| `mac/src/screens/card/thread/tests.rs` `a_dry_run_says_which_thread_it_would_have_switched_to` | later: step 8: the app's window says what a dry run would have done |
+| `mac/src/screens/card/thread/tests.rs` `a_dry_run_says_which_thread_it_would_have_switched_to` | `engine/doing_tests.blood` "whatever the user asks for that ends as a dry run is refused, unless the board has changed", `kit/parts/toast_tests.blood` "a dry run says what would have happened, once". One rule for every screen |
 | `mac/src/screens/card/thread/tests.rs` `a_click_lights_a_thread_and_a_double_click_switches` | `screens/card/sheets_tests.blood` "a click picks a thread and a double click switches, and words find one" |
 | `mac/src/screens/card/thread/tests.rs` `a_switch_under_way_is_not_started_twice` | `screens/card/sheets_tests.blood` "a card follows the thread that is picked from the keyboard" |
 | `mac/src/screens/card/thread/tests.rs` `every_state_works_from_the_keyboard` | `screens/card/sheets_tests.blood` "everything in the sheets is reached with Tab and has a name", "a card follows the thread that is picked from the keyboard" |
-| `mac/src/screens/card/thread/tests.rs` `every_state_looks_as_it_did` | later: step 8: a picture of the page, with those of all screens |
+| `mac/src/screens/card/thread/tests.rs` `every_state_looks_as_it_did` | not covered: it only compares a picture, and no test here does. What the screen says and does is in `screens/card` |
 | `mac/src/screens/card/thread/tests.rs` `a_redraw_or_an_arrow_key_looks_for_no_thread_again` | `screens/card/sheets_tests.blood` "a card follows the thread that is picked from the keyboard". The list is made anew only when a page, an answer or a word comes, and `t3` is asked once |
 
 ## Its pictures
 
 | Rust test | Blood |
 | --- | --- |
-| `mac/src/screens/card/goldens.rs` `an_agent_at_work` | later: step 8: a picture of the page, with those of all screens |
-| `mac/src/screens/card/goldens.rs` `an_agent_that_waits_for_an_answer` | later: step 8: a picture of the page, with those of all screens |
-| `mac/src/screens/card/goldens.rs` `an_agent_that_finished_without_a_pull_request` | later: step 8: a picture of the page, with those of all screens |
-| `mac/src/screens/card/goldens.rs` `a_stuck_agent` | later: step 8: a picture of the page, with those of all screens |
-| `mac/src/screens/card/goldens.rs` `an_agent_that_failed` | later: step 8: a picture of the page, with those of all screens |
-| `mac/src/screens/card/goldens.rs` `a_pane_that_is_gone` | later: step 8: a picture of the page, with those of all screens |
-| `mac/src/screens/card/goldens.rs` `a_thread_that_is_gone` | later: step 8: a picture of the page, with those of all screens |
-| `mac/src/screens/card/goldens.rs` `a_pane_that_would_not_settle` | later: step 8: a picture of the page, with those of all screens |
-| `mac/src/screens/card/goldens.rs` `a_card_to_start_an_agent_on` | later: step 8: a picture of the page, with those of all screens |
-| `mac/src/screens/card/goldens.rs` `an_agent_being_started` | later: step 8: a picture of the page, with those of all screens |
-| `mac/src/screens/card/goldens.rs` `a_card_without_a_repo` | later: step 8: a picture of the page, with those of all screens |
-| `mac/src/screens/card/goldens.rs` `the_calendar` | later: step 8: a picture of the page, with those of all screens |
-| `mac/src/screens/card/goldens.rs` `the_notes` | later: step 8: a picture of the page, with those of all screens |
-| `mac/src/screens/card/goldens.rs` `many_pull_requests` | later: step 8: a picture of the page, with those of all screens |
-| `mac/src/screens/card/goldens.rs` `no_pull_request_that_matches` | later: step 8: a picture of the page, with those of all screens |
-| `mac/src/screens/card/goldens.rs` `the_pull_requests_without_gh` | later: step 8: a picture of the page, with those of all screens |
-| `mac/src/screens/card/goldens.rs` `the_pull_requests_with_gh_signed_out` | later: step 8: a picture of the page, with those of all screens |
+| `mac/src/screens/card/goldens.rs` `an_agent_at_work` | not covered: it only compares a picture, and no test here does. What the screen says and does is in `screens/card` |
+| `mac/src/screens/card/goldens.rs` `an_agent_that_waits_for_an_answer` | not covered: it only compares a picture, and no test here does. What the screen says and does is in `screens/card` |
+| `mac/src/screens/card/goldens.rs` `an_agent_that_finished_without_a_pull_request` | not covered: it only compares a picture, and no test here does. What the screen says and does is in `screens/card` |
+| `mac/src/screens/card/goldens.rs` `a_stuck_agent` | not covered: it only compares a picture, and no test here does. What the screen says and does is in `screens/card` |
+| `mac/src/screens/card/goldens.rs` `an_agent_that_failed` | not covered: it only compares a picture, and no test here does. What the screen says and does is in `screens/card` |
+| `mac/src/screens/card/goldens.rs` `a_pane_that_is_gone` | not covered: it only compares a picture, and no test here does. What the screen says and does is in `screens/card` |
+| `mac/src/screens/card/goldens.rs` `a_thread_that_is_gone` | not covered: it only compares a picture, and no test here does. What the screen says and does is in `screens/card` |
+| `mac/src/screens/card/goldens.rs` `a_pane_that_would_not_settle` | not covered: it only compares a picture, and no test here does. What the screen says and does is in `screens/card` |
+| `mac/src/screens/card/goldens.rs` `a_card_to_start_an_agent_on` | not covered: it only compares a picture, and no test here does. What the screen says and does is in `screens/card` |
+| `mac/src/screens/card/goldens.rs` `an_agent_being_started` | not covered: it only compares a picture, and no test here does. What the screen says and does is in `screens/card` |
+| `mac/src/screens/card/goldens.rs` `a_card_without_a_repo` | not covered: it only compares a picture, and no test here does. What the screen says and does is in `screens/card` |
+| `mac/src/screens/card/goldens.rs` `the_calendar` | not covered: it only compares a picture, and no test here does. What the screen says and does is in `screens/card` |
+| `mac/src/screens/card/goldens.rs` `the_notes` | not covered: it only compares a picture, and no test here does. What the screen says and does is in `screens/card` |
+| `mac/src/screens/card/goldens.rs` `many_pull_requests` | not covered: it only compares a picture, and no test here does. What the screen says and does is in `screens/card` |
+| `mac/src/screens/card/goldens.rs` `no_pull_request_that_matches` | not covered: it only compares a picture, and no test here does. What the screen says and does is in `screens/card` |
+| `mac/src/screens/card/goldens.rs` `the_pull_requests_without_gh` | not covered: it only compares a picture, and no test here does. What the screen says and does is in `screens/card` |
+| `mac/src/screens/card/goldens.rs` `the_pull_requests_with_gh_signed_out` | not covered: it only compares a picture, and no test here does. What the screen says and does is in `screens/card` |
 
 New here, in `screens/card/card_tests.blood`, because the engine answers later and may refuse: "words that couldn't be saved stay, and go
 out again". And because no Rust test has them: "the page says where the card is, whose it is and how its agent does" and "an agent's state

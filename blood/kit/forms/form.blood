@@ -65,9 +65,9 @@ priv const WORDS: f32 = 150.0
 /// How high a line of text is, for each point of its size.
 priv const LINE: f32 = 1.19
 
-/// Return in the field comes as `Send`, so `Words` never has a `Submit`. Escape and leaving the field come as `Words`.
+/// `Decline` is the button of that name beside a secret's field, and no key. Return in the field comes as `Send`, so `Words` never has a `Submit`. Escape and leaving the field come as `Words`.
 /// `of` is the question whose field it is.
-pub enum FormIn { Pick { ix: u64 }, Words { what: FieldIn, of: u64 = 0 }, Send }
+pub enum FormIn { Pick { ix: u64 }, Words { what: FieldIn, of: u64 = 0 }, Send, Decline }
 
 /// The field of the form with that id, to give it the focus, and with several questions the one for question `of`.
 pub fn form_field(form: ui.Id, of: u64 = 0) -> ui.Id { form.child(if of == 0 { "own" } else { "own-$of" }).child("words").child("field").child("text") }
@@ -88,7 +88,7 @@ pub fn FormLook.answer(f: FormLook, what: FormIn, words: str) -> Option<str> {
     match what {
         .Pick { ix } => if ix < f.choices.len() { .Some(f.choices[ix].text.clone()) } else { .None }
         .Send => if !f.own || words.trim() == "" { .None } else { .Some(if f.secret { words.clone() } else { words.trim().clone() }) }
-        .Words { .. } => .None
+        .Words { .. } | .Decline => .None
     }
 }
 
@@ -145,8 +145,9 @@ priv fn FormDraft.picks(mut d: FormDraft, f: FormLook, ix: u64) {
 }
 
 /// A press on an option, or Send: the options that go out as they were written, and own words, which are in `each` where there are several
-/// questions. None when it only marked one, or nothing can be sent.
+/// questions. None when it only marked one, or nothing can be sent. A secret that is declined sends neither, and what was typed is gone.
 pub fn FormDraft.sends(mut d: FormDraft, f: FormLook, what: FormIn) -> Option<(Vec<str>, Option<str>)> {
+    if what is .Decline { return if f.secret && !f.disabled && !f.busy { d.words = ui.TextField {}; .Some(([], .None)) } else { .None } }
     if !f.many && f.parts.is_empty() {
         let said: str = f.answer(what, d.words.value) ?? { return .None }
         return .Some(if what is .Pick { .. } { ([said], .None) } else { ([], .Some(said)) })
@@ -179,10 +180,11 @@ pub fn form<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, label: str, words: ui
             }
         }
         if !f.parts.is_empty() { button(mut v, "send", "Send", ButtonLook { kind: .Primary, busy: f.busy, disabled: f.disabled || !f.is_full(f.picked, words, f.rest), tip: "Answer every question first" }, t, send(.Send)) } else if f.own {
-            let under = f.room > 0.0 && f.room - button_width(mut v, "Send", t) - 6.0 < t.scaled(WORDS)
+            let under = f.room > 0.0 && f.room - button_width(mut v, "Send", t) - (if f.secret { button_width(mut v, "Decline", t) + 6.0 } else { 0.0 }) - 6.0 < t.scaled(WORDS)
             let own = if under { v.open_col("own", ui.Box { gap: 6.0 }) } else { v.open_row("own", ui.Box { align: .Center, gap: 6.0 }) }
             own_words(mut v, label, words, FieldLook { hint: f.hint.clone(), disabled: f.disabled, secret: f.secret, all_keys: true }, 0, t, send)
             button(mut v, "send", "Send", ButtonLook { kind: .Primary, busy: f.busy, disabled: f.disabled || (words.value.trim() == "" && f.picked.len() == 0) }, t, send(.Send))
+            if f.secret { button(mut v, "decline", "Decline", ButtonLook { disabled: off, tip: "The agent hears that you won't give it this" }, t, send(.Decline)) }
             v.end(move own)
         }
         if f.trouble != "" { v.text_box("trouble", f.trouble, .Fill, .Hug, t.words(mut v, .Meta, .RedText)) }
@@ -190,7 +192,7 @@ pub fn form<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, label: str, words: ui
 }
 
 priv fn option<Msg>(mut v: ui.View<Msg>, at: u64, c: Choice, lit: bool, off: bool, on: Option<bool>, room: f32, t: Theme, move msg: Msg) {
-    v.stack("option-$at", ui.Box { min_h: t.touch(), style: v.style(ui.Style { opacity: if off { 0.45 } else { 1.0 } }) }) { mut v =>
+    v.stack("option-$at", ui.Box { min_h: t.touch(), style: v.style(ui.Style { opacity: if off { t.unusable() } else { 1.0 } }) }) { mut v =>
         let label = "${c.title}${if c.detail == "" { "" } else { ", ${c.detail}" }}${if c.recommended { ", recommended" } else { "" }}"
         let over = t.color(.SelectionFill)
         let look = ui.Style { bg: .Some(if on == .Some(true) { over } else { t.color(.Card) }), hover_bg: .Some(over), pressed_bg: .Some(over), border_w: 1.0, border: .Some(t.color(if on == .Some(true) { .SelectionBorder } else { .HairlineStrong })), hover_border: .Some(t.color(.SelectionBorder)), radius: RADIUS_LG, focus_for: v.scope_id().child("press"), ..unseen() }
