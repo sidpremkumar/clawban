@@ -34,6 +34,7 @@ static const struct { CGFloat part, peak; CFTimeInterval seconds; } BANDS[] = { 
 
 @implementation ShellMoving {
     Motion _motion;
+    ShellFlair *_flair; // It draws the rest of them.
     uint32_t _tone;
     CALayer *_mover;
     CALayer *_other; // The claw's left arm. `_mover` is its right one.
@@ -43,12 +44,14 @@ static const struct { CGFloat part, peak; CFTimeInterval seconds; } BANDS[] = { 
 }
 
 + (ShellMoving *)forSlot:(uint32_t)slot {
-    return [[((slot - MOVING_SLOTS) / TONES >= WAVE_LISTENS ? ShellWave.class : ShellMoving.class) alloc] initWithSlot:slot];
+    uint32_t motion = (slot - MOVING_SLOTS) / TONES;
+    return [[(motion >= WAVE_LISTENS && motion <= WAVE_LANDS ? ShellWave.class : ShellMoving.class) alloc] initWithSlot:slot];
 }
 - (instancetype)initWithSlot:(uint32_t)slot {
     self = [super initWithFrame:NSZeroRect];
     _motion = (slot - MOVING_SLOTS) / TONES;
     _tone = slot % TONES;
+    if (_motion >= FLAIR_MOTIONS) _flair = [[ShellFlair alloc] initWithMotion:_motion tone:_tone in:self];
     self.wantsLayer = YES;
     self.accessibilityElement = NO;
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(redraw) name:SHELL_TINTED object:nil];
@@ -61,14 +64,20 @@ static const struct { CGFloat part, peak; CFTimeInterval seconds; } BANDS[] = { 
     [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];
 }
 - (BOOL)isFlipped { return YES; }
-- (CGFloat)reach { return _motion == PULSE ? 5 : 0; }
+- (CGFloat)reach { return _flair ? _flair.reach : _motion == PULSE ? 5 : 0; }
 - (void)viewDidChangeBackingProperties { [super viewDidChangeBackingProperties]; [self redraw]; }
 - (void)redraw { _drawn = false; [self drawWithRadius:_radius]; }
 
 - (void)drawWithRadius:(CGFloat)radius {
     NSSize size = self.bounds.size;
     if (_drawn && radius == _radius && NSEqualSizes(size, _size)) return;
+    bool fresh = !_drawn;
     _drawn = true, _radius = radius, _size = size;
+    if (_flair) {
+        if (MIN(size.width, size.height) <= 2 * self.reach) { self.layer.sublayers = nil; return; }
+        [_flair run:!_stopped calm:NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion];
+        return [_flair draw:size number:radius fresh:fresh];
+    }
     self.layer.sublayers = nil;
     self.layer.mask = nil;
     _mover = _other = nil;
@@ -200,6 +209,7 @@ static const struct { CGFloat part, peak; CFTimeInterval seconds; } BANDS[] = { 
 - (void)run:(bool)run {
     if (run != _stopped) return;
     _stopped = !run;
+    if (_flair) return [_flair run:run calm:NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion];
     if (run) [self start]; else [_mover removeAllAnimations], [_other removeAllAnimations];
 }
 

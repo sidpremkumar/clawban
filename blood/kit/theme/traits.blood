@@ -1,0 +1,129 @@
+/// What a theme has besides its colours: the face of its titles, what glows, what lies behind the board and what moves there. Every
+/// theme but two has none of it. The kit's parts read these, so that no screen asks which theme it is drawn in.
+namespace kit
+
+/// The hand a theme is drawn with.
+@derive(Copy, Eq, Show, std.Enum)
+pub enum Flair {
+    None
+    /// Hot red on black, after dark; by day a printed poster.
+    Blood
+    /// Round and sweet.
+    Hemo
+}
+
+/// The faces of titles, which a window gets when it opens (`title_faces`).
+pub const FACE_POSTER: u8 = ui.FACE_USER + 2
+pub const FACE_ROUND: u8 = ui.FACE_USER + 3
+
+/// Fonts that macOS has, by their own names.
+pub fn title_faces() -> [(u8, str); 2] { [(FACE_POSTER, "Didot-Bold"), (FACE_ROUND, "ArialRoundedMTBold")] }
+
+/// The edge of the button a view is for: plain, as if printed with too much ink, or round.
+@derive(Copy, Eq, Show) pub enum Rim { Plain, Inked, Round }
+/// What comes down behind the board while agents work.
+@derive(Copy, Eq, Show) pub enum Weather { None, Rain, Sparkles }
+/// Who sits where there is nothing to show: nobody, a drop, or that one in pink.
+@derive(Copy, Eq, Show) pub enum Creature { None, Drop, Sweet }
+
+@derive(Copy, Eq, Show)
+pub struct Traits {
+    /// The face of titles, 0 for the role's own, and how much larger than the role's it has to be to read as well.
+    pub title: u8 = 0
+    pub title_scale: f32 = 1.0
+    /// The names of boards and columns are in capitals.
+    pub capitals: bool = false
+    /// What has the focus, is selected or waits for the user has a line in the accent that glows.
+    pub bloom: bool = false
+    pub rim: Rim = .Plain
+    /// How much of the accent is in the pool of light behind everything, in hundredths. 0 is a plain ground.
+    pub ground: u8 = 0
+    /// Dots at the foot of an empty column.
+    pub halftone: bool = false
+    /// The sign that an agent works.
+    pub works: Motion = .Claw
+    pub creature: Creature = .None
+    pub weather: Weather = .None
+    /// A card shows for a moment that its agent finished, its pull request was merged or it is done.
+    pub moments: bool = false
+}
+
+/// `effects` is the user's switch: without them a theme keeps its colours and its type.
+fn Flair.traits(f: Flair, look: Look, effects: bool) -> Traits {
+    let type_only = match f {
+        .None => return Traits {}
+        .Blood => Traits { title: FACE_POSTER, title_scale: 1.08, capitals: true }
+        .Hemo => Traits { title: FACE_ROUND, title_scale: 1.0 }
+    }
+    if !effects { return type_only }
+    let some = Traits { halftone: true, works: .Drop, creature: .Drop, moments: true, rim: .Inked, ..type_only }
+    if f is .Hemo { return Traits { halftone: false, creature: .Sweet, rim: .Round, weather: .Sparkles, ground: 7, ..some } }
+    if look is .Dark { Traits { bloom: true, ground: 11, weather: .Rain, ..some } } else { some }
+}
+
+/// The name of a board or a column, as the theme writes it. Letters beyond English ones stay as they are.
+pub fn Theme.named(t: Theme, name: str) -> str { if t.traits.capitals { std.text.ascii_upper_str(name) } else { name.clone() } }
+
+/// The colour of what waits for the user: the one ink where the theme prints with one, else amber.
+pub fn Theme.asking(t: Theme, other: Tone = .Amber) -> Srgb { t.shade(if t.traits.rim is .Inked { .Accent } else { other }) }
+
+/// The edge of what has the keyboard.
+pub fn Theme.focused(t: Theme) -> Tone { if t.traits.bloom { .Accent } else { .FocusRing } }
+
+/// The font of a name among text of `role`, such as a column's: heavier, or in the face of titles.
+pub fn Theme.name_font(t: Theme, role: TextRole) -> ui.Font {
+    if t.traits.title == 0 { t.font_in(role, ui.FACE_SEMIBOLD) } else { ui.Font.sized(t.scaled(role.points(t.device) * t.traits.title_scale), t.traits.title) }
+}
+pub fn Theme.name_words<Msg>(t: Theme, mut v: ui.View<Msg>, role: TextRole, tone: Tone) -> ui.StyleId {
+    v.style(ui.Style { font: t.name_font(role), color: .Some(t.color(tone)) })
+}
+
+/// What a page is painted with: nothing where the theme's own ground shows through.
+pub fn Theme.page(t: Theme) -> Option<ui.Color> { if t.traits.ground == 0 { .Some(t.color(.Canvas)) } else { .None } }
+
+/// The fill of something large on the ground: some of what is behind it shows where there is something to see there.
+pub fn Theme.panel(t: Theme, c: Srgb) -> ui.Color { if t.traits.ground == 0 { c.color() } else { c.faded(t.panel_share()).color() } }
+/// So much that text on it reads whatever comes down behind it. By day the ink of a warning has little to spare.
+fn Theme.panel_share(t: Theme) -> f64 { if t.look is .Dark { 0.72 } else { 0.95 } }
+
+/// Lies under everything in the window that has a `Theme.page` for its ground. First in its box, and as large as that is.
+pub fn ground<Msg>(mut v: ui.View<Msg>, t: Theme) {
+    if t.traits.ground > 0 { moving(mut v, "ground", .Ground, .Accent, .Fill, .Fill, t.traits.ground.to_f32()) }
+}
+
+/// Behind the board, for as many agents as work there. It is there without any too, to let the last of it fade.
+pub fn weather<Msg>(mut v: ui.View<Msg>, working: u64, t: Theme) {
+    let what: Motion = match t.traits.weather { .None => return, .Rain => .Rain, .Sparkles => .Sparkles }
+    moving(mut v, "weather", what, .Accent, .Fill, .Fill, std.num.min(working, MOST_WEATHER).to_f32())
+}
+/// More agents than this make no more of it.
+const MOST_WEATHER: u64 = 4
+
+/// A thin line in the accent with a soft light round it, over the edge of the box it is called in. Draws a little past that.
+pub fn glow<Msg>(mut v: ui.View<Msg>, radius: f32, t: Theme) { if t.traits.bloom { moving(mut v, "glow", .Glow, .Accent, .Fill, .Fill, radius) } }
+
+/// What a card shows for a moment, in the number that its motion takes: how round a band is, or whose stamp it is.
+pub fn stamp_look(radius: f32, stamp: bool, t: Theme) -> f32 { if !stamp { radius } else { t.hand() } }
+/// Which of the drawings in shell/native/flair.m the theme has: 0 on paper, 1 in pink, 2 where it glows.
+priv fn Theme.hand(t: Theme) -> f32 { if t.traits.creature is .Sweet { 1.0 } else if t.traits.bloom { 2.0 } else { 0.0 } }
+
+/// What sits where there is nothing to show, over a short line of its own. `seed` picks which: the same one each time for the same thing.
+pub fn creature<Msg>(mut v: ui.View<Msg>, key: str, seed: str, side: f32, t: Theme) {
+    if t.traits.creature is .None { return }
+    v.col(key, ui.Box { w: .Hug, align: .Center, gap: SPACE_MD }) { mut v =>
+        moving(mut v, "is", .Creature, .Accent, pt(side), pt(side), t.hand())
+        v.text("says", quip(seed), v.style(ui.Style { font: t.font(.Meta), color: .Some(t.color(.TextDim)), text_align: .Some(.Center) }))
+    }
+}
+
+const QUIPS: [str; 10] = [
+    "No cards. Suspicious.", "Nothing here. I checked twice.", "So empty. So clean.", "It's quiet. I like it.", "All done? Bold claim."
+    "Nothing to report. This is my face.", "I'm not idle. I'm coagulating.", "Empty, like my calendar.", "I'd hold a card, but I have no arms.", "You may go outside now."
+]
+/// What it says. The first is for cards alone, so only a column asks for that by name.
+fn quip(seed: str) -> str {
+    if seed == "" { return QUIPS[0].clone() }
+    let n: u64 = 0
+    for b in std.bytes.of_str(seed) { n = std.u64.wrapping_mul(n ^ b.to_u64(), 1_099_511_628_211) }
+    QUIPS[1 + n % (QUIPS.len() - 1)].clone()
+}

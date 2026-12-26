@@ -228,3 +228,25 @@ test "an env file: comments, export, quotes and empty values, and the number of 
     assert env_file_vars(text) == .Ok(want)
     for (bad, line) in [("A=1\nnot a variable", 2u64), ("=x", 1u64), ("A B=1", 1u64), ("K='open", 1u64)] { assert env_file_vars(bad) == .Err(line) }
 }
+
+test "the last words of a program that ends at once are told before its end, each time" {
+    provide { std.sys.Host, Native } {
+        provide { LiveWorlds("") } {
+            let early: u64 = 0
+            for _ in 0..300u64 {
+                let proc = outside.Worlds.spawn(outside.WorldSpawn { world_id: data.WorldId.new("w-echo"), repo: "/tmp", worktree_root: "/tmp", program: "/bin/echo", args: ["last words"], cwd: "/tmp", approved: true })?
+                let said = false
+                let deadline = std.sys.Clock.now() + 5_000_000_000
+                while std.sys.Clock.now() < deadline {
+                    // Without a wait, so that it looks at every moment of so short a life.
+                    let .Ok(.Polled(p)) = (try outside.Worlds.step(.Poll { handle: proc.handle, wait_ms: 0 })) else { break }
+                    if p.lines.any({ l => l.1 == "last words" }) { said = true }
+                    if p.exited.is_some() { break }
+                }
+                if !said { early += 1 }
+                let _ = (try outside.Worlds.step(.Stop { handle: proc.handle, grace_ms: 0 })).is_ok()
+            }
+            assert early == 0
+        }
+    }
+}

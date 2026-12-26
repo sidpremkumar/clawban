@@ -51,6 +51,11 @@ jobs:
           clean: false
           persist-credentials: false
 
+      # What a cancelled run left in blood/ goes: files that git neither tracks nor ignores. Where they can't be cleared, the job ends here.
+      - name: Clear what an earlier run left
+        timeout-minutes: 5
+        run: blood/scripts/pack/clear.sh blood
+
       # What an earlier run built of Blood goes, and nothing else.
       - name: Clear Blood's build folder
         timeout-minutes: 5
@@ -113,6 +118,11 @@ jobs:
           # Full history and tags: the build number is the commit count, and the plan diffs against the last tag.
           fetch-depth: 0
           clean: false
+
+      # What a cancelled run left in blood/ goes: files that git neither tracks nor ignores. Where they can't be cleared, the job ends here.
+      - name: Clear what an earlier run left
+        timeout-minutes: 5
+        run: blood/scripts/pack/clear.sh blood
 
       # What an earlier run built of Blood goes, and nothing else.
       - name: Clear Blood's build folder
