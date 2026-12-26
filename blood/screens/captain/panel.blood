@@ -6,18 +6,24 @@ pub const LEAST: f32 = 300.0
 pub const WIDTH: f32 = 380.0
 /// How much of the room it may take, so that the board keeps some.
 priv const MOST: f32 = 0.75
+/// What the board keeps beside it: a column of cards. In a window that hasn't room for both, only one of them shows.
+pub const BOARD_LEAST: f32 = 320.0
 /// How wide a chat gets in the yard.
 priv const READABLE: f32 = 860.0
 /// The line at its left side.
 priv const RULE: f32 = 1.0
 
+/// What stands beside the chat, in the board's place.
+@derive(Copy, Eq) pub enum Place { Cards, Inbox, Canvas }
+
+/// `Inbox` and `Canvas` were tabs of the panel once, and a file may still have them. To `Panel.open` they are the places.
 @derive(std.Json, Copy, Eq, std.Enum) @std.Json(rename_all: "camelCase") pub enum Tab { Chat, Minion, Inbox, Canvas }
 
 /// How the panel of one board was left. The names are those of the file.
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Left {
     /// The card whose agent's chat is there in place of the captain's.
     @std.Json(omit_empty: true) pub agent_card: Option<base.Id<base.of.Card>> = .None
-    /// What the Canvas tab shows. `.None` is the board's own.
+    /// The canvas that is open beside the chat. `.None` is the list of them.
     @std.Json(omit_empty: true) pub canvas: Option<base.TextId<base.of.Canvas>> = .None
     /// The board shows only the cards of this mission.
     @std.Json(omit_empty: true) pub filter_mission: Option<base.Id<base.of.Mission>> = .None
@@ -94,9 +100,6 @@ pub enum In {
 /// What is under the bar.
 @derive(Eq) pub enum Inside {
     Talk(base.TextId<base.of.Thread>)
-    Inbox
-    /// `.None` for a board without canvases.
-    Canvas(Option<base.TextId<base.of.Canvas>>)
     /// The message board, only in the Shipping Yard: beside the board it is a page of the inbox.
     Crew
     /// No captain: the panel says itself what one is.
@@ -121,7 +124,6 @@ struct Known {
     starting: Vec<base.Id<base.of.Card>> = []
     /// The card of `Left.agent_card`, if its agent can be talked with.
     agent: Option<(str, Sitter)> = .None
-    canvas: Option<base.TextId<base.of.Canvas>> = .None
     /// Agents that wait for an answer.
     waiting: u64 = 0
     /// What the captain and the minion, or those before them, left for the next.
@@ -165,6 +167,10 @@ pub struct Panel {
     pub outs: Vec<Out> = []
     /// Something else stands in its place: until that is gone the panel is as if it were closed, and `left` stays as it is.
     pub covered: bool = false
+    /// Nobody keeps it: a board that comes shows its cards.
+    pub place: Place = .Cards
+    /// Where only one of the two has room, whether that is the board. The chat is still open, and is there again once there is room.
+    pub aside: bool = true
     known: Option<Known> = .None
     /// The page `known` is from, and for which card.
     seen: Option<(u64, Option<base.Id<base.of.Card>>)> = .None
@@ -193,21 +199,30 @@ pub fn Panel.new(at: ui.Id, over: ui.Id) -> Panel { Panel { at, over, spots: (ui
 pub fn Panel.in_yard(s: Panel) -> bool { s.left.shipping_yard && s.has_captain() }
 pub fn Panel.has_captain(s: Panel) -> bool { s.known is .Some(k) && k.captain.is_some() }
 
+/// Whether the window hasn't room for the board and the chat.
+pub fn Panel.is_narrow(s: Panel) -> bool { s.room > 0.0 && s.room < BOARD_LEAST + LEAST }
 /// Whether it is there, beside the board or in the yard, and nothing covers it.
-pub fn Panel.is_on(s: Panel) -> bool { s.is_open() && !s.covered }
+pub fn Panel.is_on(s: Panel) -> bool { s.is_open() && !s.covered && (s.in_yard() || !s.is_narrow() || !s.aside) }
+/// It has the board's place too, until the user goes back to the board.
+pub fn Panel.fills(s: Panel) -> bool { s.known.is_some() && s.is_on() && !s.in_yard() && s.is_narrow() }
+/// What has the board's place beside it, and whether that shows.
+pub fn Panel.beside(s: Panel) -> Option<Place> { if s.fills() || s.in_yard() && !s.covered { .None } else { .Some(s.place) } }
 /// The same, also while something covers it.
 pub fn Panel.is_open(s: Panel) -> bool { s.left.open || s.in_yard() }
 
+/// How a button calls it.
+fn Place.name(p: Place) -> str { match p { .Cards => "Board", .Inbox => "Inbox", .Canvas => "Canvases" } }
+
 /// How wide it is now: as the user wants it, as far as there is room.
-pub fn Panel.wide(s: Panel) -> f32 { if !s.is_on() || s.known.is_none() { 0.0 } else if s.in_yard() { s.room } else { within(s.width, s.room) } }
+pub fn Panel.wide(s: Panel) -> f32 { if !s.is_on() || s.known.is_none() { 0.0 } else if s.in_yard() || s.fills() { s.room } else { within(s.width, s.room) } }
 
 /// The yard takes the window at once, what covered the panel gives its place back at once, and a board that isn't read yet has nothing to
 /// slide from.
-fn Panel.fold(s: Panel) -> str { if s.known.is_none() || s.in_yard() || s.covered { "" } else if s.is_on() { "open" } else { "folded" } }
+fn Panel.fold(s: Panel) -> str { if s.known.is_none() || s.in_yard() || s.covered || s.is_narrow() { "" } else if s.is_on() { "open" } else { "folded" } }
 
 /// That width in a room so wide. A card's page, which stands in the panel's place, keeps to the same.
 pub fn within(width: f32, room: f32) -> f32 {
-    let most = if room > 0.0 { std.num.max(std.f32.floor(room * MOST), LEAST) } else { std.f32.MAX }
+    let most = if room > 0.0 { std.num.max(std.num.min(std.f32.floor(room * MOST), room - BOARD_LEAST), LEAST) } else { std.f32.MAX }
     std.num.clamp(if width.is_finite() { width } else { WIDTH }, LEAST, most)
 }
 
@@ -232,7 +247,7 @@ pub fn Panel.show(mut s: Panel, page: data.BoardPage, revision: u64) {
         s.under = .None
         s.picker = .None
     }
-    let k = Known { id: page.board.id, canvas: page.main_canvas.clone(), seats: page.seats.clone(), mates: s.mates.clone(), stuck: page.stuck.clone(), starting: page.starting.clone() }
+    let k = Known { id: page.board.id, seats: page.seats.clone(), mates: s.mates.clone(), stuck: page.stuck.clone(), starting: page.starting.clone() }
     if page.board.rex is .Some(rex) { k.works = .Rex { repo: rex.value.repo_title.clone() } } else if page.board.t3 is .Some(t3) { k.works = .T3 { project: t3.value.project_title.clone(), id: t3.value.project_id.clone() } }
     k.captain = sitter(page, page.board.captain, .Captain)
     k.minion = sitter(page, page.board.minion, .Minion)
@@ -275,8 +290,11 @@ priv fn standing(status: Option<data.AgentStatus>, needs_user: bool, starting: b
     }
 }
 
-/// The tab on show. A board that lost its minion shows the captain's chat. The yard has no tabs, so there it is always the first.
-pub fn Panel.tab(s: Panel) -> Tab { if s.in_yard() || s.left.tab is .Minion && !(s.known is .Some(k) && k.minion.is_some()) { .Chat } else { s.left.tab } }
+/// The tab on show, `Chat` or `Minion`. A board that lost its minion shows the captain's chat, and the yard has no tabs.
+pub fn Panel.tab(s: Panel) -> Tab { if !s.in_yard() && s.left.tab is .Minion && s.known is .Some(k) && k.minion.is_some() { .Minion } else { .Chat } }
+
+/// How much of the board's inbox waits for the user, with the agents that ask something.
+pub fn Panel.waiting(s: Panel) -> u64 { s.inbox + (if s.known is .Some(k) { k.waiting } else { 0 }) }
 
 pub fn Panel.inside(s: Panel) -> Inside {
     let .Some(k) = s.known else { return .Nobody }
@@ -284,10 +302,8 @@ pub fn Panel.inside(s: Panel) -> Inside {
     let .Some(captain) = k.captain else { return .Nobody }
     if s.in_yard() && s.left.crew_open { return .Crew }
     match s.tab() {
-        .Inbox => .Inbox
-        .Canvas => .Canvas(if s.left.canvas.is_some() { s.left.canvas.clone() } else { k.canvas.clone() })
         .Minion => if k.minion is .Some(who) { .Talk(who.thread.clone()) } else { .Nobody }
-        .Chat => {
+        _ => {
             for (mission, thread) in s.mates { if s.left.mission == .Some(mission) { return .Talk(thread.clone()) } }
             .Talk(captain.thread.clone())
         }
@@ -308,10 +324,12 @@ pub fn Panel.talk(s: Panel) -> Option<base.TextId<base.of.Thread>> { if s.is_on(
 
 /// The Captain button: shows the panel as it was left, or hides it.
 pub fn Panel.toggle(mut s: Panel) {
-    let tab = s.left.tab
-    // From under what covers it, it comes out as it was.
-    if std.mem.replace(mut s.covered, false) && s.is_on() { return }
-    if s.is_on() { s.close() } else { s.open(tab) }
+    // From under what covers it, or has the one place there is, it comes out as it was.
+    let (was_on, tab) = (s.is_on(), s.tab())
+    s.covered = false
+    if was_on { return s.close() }
+    s.aside = false
+    if !s.is_on() { s.open(tab) }
 }
 
 /// The Shipping Yard, or the board again. A board without a captain has none.
@@ -320,8 +338,19 @@ pub fn Panel.toggle_yard(mut s: Panel) {
     if !s.has_captain() { return }
     let _ = s.edge.on(.Cancel, mut s.width, { w => w })
     s.left.shipping_yard = true
+    s.place = .Cards
     s.outs.push(.Keep)
 }
+
+/// That has the board's place, and the chat stays as it is, with whoever it shows. The yard has no such place, so it goes.
+pub fn Panel.show_place(mut s: Panel, place: Place) {
+    s.place = place
+    s.aside = true
+    if s.left.shipping_yard { s.left.shipping_yard = false; s.left.crew_open = false; s.outs.push(.Keep) }
+}
+
+/// The buttons for the inbox and the canvases: there, or the board's cards again.
+pub fn Panel.turn_place(mut s: Panel, place: Place) { s.show_place(if s.beside() == .Some(place) { .Cards } else { place }) }
 
 /// Whether the yard shows the board's own chat, the only one that the board's canvas belongs to.
 pub fn Panel.on_board_chat(s: Panel) -> bool { s.in_yard() && !s.left.crew_open && s.left.agent_card.is_none() && s.left.mission.is_none() }
@@ -334,9 +363,12 @@ pub fn Panel.open_crew(mut s: Panel) {
     s.keeps()
 }
 
-/// A tab of the panel. The yard has none but the first, so for the others it goes.
+/// A chat of the panel, or what stands beside it. The yard has no tabs, so for the minion's it goes.
 pub fn Panel.open(mut s: Panel, tab: Tab) {
+    if tab is .Inbox { return s.show_place(.Inbox) }
+    if tab is .Canvas { return s.show_place(.Canvas) }
     s.covered = false
+    s.aside = false
     if !(tab is .Chat && s.in_yard()) { s.left.open = true }
     s.left.tab = tab
     s.left.crew_open = false
@@ -348,6 +380,7 @@ pub fn Panel.open(mut s: Panel, tab: Tab) {
 /// Shows the chat of a card's agent, once `show` was called again. In the yard, the panel beside the board stays as it is.
 pub fn Panel.open_agent(mut s: Panel, card: base.Id<base.of.Card>) {
     s.covered = false
+    s.aside = false
     if !s.in_yard() { s.left.open = true }
     s.left.agent_card = .Some(card)
     s.left.crew_open = false
@@ -382,6 +415,8 @@ priv fn Panel.keeps(mut s: Panel) {
 
 priv fn Panel.close(mut s: Panel) {
     let _ = s.edge.on(.Cancel, mut s.width, { w => w })
+    // Back to the board where only one of them has room. The chat stays open for when there is more.
+    if s.fills() { s.aside = true; return }
     // From the Shipping Yard back to the board first.
     if s.left.shipping_yard { s.left.shipping_yard = false } else { s.left.open = false }
     if s.left.open { return s.outs.push(.Keep) }
@@ -453,6 +488,7 @@ pub fn Panel.on(mut s: Panel, input: In, mut cmds: ui.Cmds<In>) {
     let .Some(k) = s.known else { return }
     match input {
         .Tab { tab, focus } => {
+            if tab is .Inbox | .Canvas { return s.open(tab) }
             s.left.tab = tab
             s.under = .None
             s.outs.push(.Keep)

@@ -1,14 +1,14 @@
-/// The board's canvases in the window: in the captain's panel, and beside a screen that asks for one. Each has its pages read only while it
+/// The board's canvases in the window: in the board's place, and beside a screen that asks for one. Each has its pages read only while it
 /// shows, and what the user does there goes to the engine once.
 namespace mac
 
-/// The slot of the page in the panel. The one beside a screen has the next.
+/// The slot of the page in the board's place. The one beside a screen has the next.
 const CANVAS_SLOT: u32 = 1_100_000
 
 /// The places of `Canvases.spots`.
-const IN_PANEL: u64 = 0
+const IN_PLACE: u64 = 0
 const BESIDE: u64 = 1
-/// Has no canvas and no page, only the sheet that the board's toolbar opens. So it needs no panel, which a board without a captain hasn't.
+/// Has no canvas and no page, only the sheet that the board's toolbar opens. So it is there whatever has the board's place.
 const SHEET: u64 = 2
 
 struct CanvasSpot {
@@ -33,10 +33,9 @@ struct Canvases {
     asked: Vec<(u64, data.Read)> = []
 }
 
-/// `room` is what the panel has its tab in.
-fn Canvases.new(room: ui.Id) -> Canvases {
+fn Canvases.new() -> Canvases {
     let over: fn(str) -> ui.Id = { layer => ui.key("mac").child(layer).child("over") }
-    let panel = screens.canvases.Screen.new(room.child("canvases").child("all"), over("canvas-asks"), CANVAS_SLOT)
+    let panel = screens.canvases.Screen.new(place_id().child("canvases").child("all"), over("canvas-asks"), CANVAS_SLOT)
     let beside = screens.canvases.Screen.new(ui.key("mac").child("canvas-beside").child("all"), over("beside-asks"), CANVAS_SLOT + 1)
     beside.place = .Yard
     let sheet = screens.canvases.Screen.new(ui.key("mac").child("canvas-sheet").child("all"), over("link-asks"), CANVAS_SLOT + 2)
@@ -69,9 +68,9 @@ fn Canvases.dress(mut c: Canvases, palette: kit.Palette, t: kit.Theme) {
 priv fn Window.shows_canvas(w: Window, at: u64) -> bool {
     if at == SHEET { return w.is_open && w.page.is_some() && w.canvases.spots[at].news.is_some() && w.canvases.spots[at].screen.asks() }
     if !w.is_open || !(w.canvases.page is .Some((board, _)) && w.on == .Some(board)) || w.page.is_none() { return false }
-    if at == BESIDE { w.canvases.is_beside } else { w.has_canvas_tab() }
+    if at == BESIDE { w.canvases.is_beside } else { w.has_canvas_place() }
 }
-priv fn Window.has_canvas_tab(w: Window) -> bool { w.page.is_some() && w.panel.is_on() && w.panel.inside() is .Canvas(_) }
+fn Window.has_canvas_place(w: Window) -> bool { w.page.is_some() && w.beside() == .Some(.Canvas) }
 
 /// After each message: whatever is on show has the board's pages, and what isn't any more lets go of its own.
 fn Window.show_canvases(mut w: Window) {
@@ -113,7 +112,7 @@ priv fn CanvasSpot.turn(mut s: CanvasSpot) -> Option<data.Read> {
 /// The pages they need beside that of the board.
 fn Window.canvas_reads(w: Window) -> Vec<data.Read> {
     let .Some(board) = w.on else { return [] }
-    if w.page.is_none() || !w.is_open || !(w.canvases.is_beside || w.has_canvas_tab()) { return [] }
+    if w.page.is_none() || !w.is_open || !(w.canvases.is_beside || w.has_canvas_place()) { return [] }
     let out = [data.Read.Canvases { board }]
     for s in w.canvases.spots { for r in s.reads { out.push(r.clone()) } }
     out
@@ -201,18 +200,18 @@ fn Mac.link_canvas(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     a.on_canvases(SHEET, .Link { address: "", title: "" }, mut cmds)
 }
 
-/// From the board's toolbar: the captain's canvas in the panel, whichever was picked there before.
+/// From the board's toolbar: the captain's canvas, whichever was open before.
 fn Window.show_captains_canvas(mut w: Window) {
     if w.page is .Some((board, _)) && board.main_canvas is .Some(canvas) { w.show_canvas(canvas) } else { w.panel.open(.Canvas) }
 }
 
-/// That canvas in the panel.
+/// That canvas in the board's place.
 fn Window.show_canvas(mut w: Window, canvas: base.TextId<base.of.Canvas>) {
     w.led.went = true
     w.panel.open(.Canvas)
-    // The one for the panel's first look at this board, the other for every later one.
+    // The one for the first look at this board's, the other for every later one.
     w.panel.left.canvas = .Some(canvas.clone())
-    w.canvases.spots[IN_PANEL].screen.pick(canvas)
+    w.canvases.spots[IN_PLACE].screen.pick(canvas)
     w.keep_panel()
 }
 
@@ -225,9 +224,10 @@ fn Window.heed_canvases(mut w: Window) {
                 .Do(command) => w.act(.Canvas(command.clone()))
                 .Keep(canvas) => {
                     w.led.went = true
-                    w.panel.left.canvas = .Some(canvas.clone())
+                    w.panel.left.canvas = canvas.clone()
                     w.keep_panel()
                 }
+                .Close => w.panel.show_place(.Cards)
                 .Quote { text } => w.quote(text)
                 .Browse { url } => w.open_web(url)
                 .Copy { text } => w.chats.asks.push(.Copy { text: text.clone() })

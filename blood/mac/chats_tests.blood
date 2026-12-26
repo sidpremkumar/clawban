@@ -3,7 +3,7 @@ namespace mac
 
 fn chat_of(name: str) -> base.TextId<base.of.Thread> { base.TextId<base.of.Thread> { text: name.clone() } }
 fn Rig.board(mut r: Rig, n: u64) {
-    let board = data.Board { created_at: base.Moment { ms: 0 }, id: number(n), name: "Board $n", sort_order: json.Order {}, captain: .Some(json.keep(data.Coordinator { started_at: base.Moment { ms: 0 }, thread_id: chat_of("captain-$n") })) }
+    let board = data.Board { created_at: base.Moment { ms: 0 }, id: number(n), name: "Board $n", sort_order: json.Order {}, captain: .Some(json.keep(data.Coordinator { started_at: base.Moment { ms: 0 }, thread_id: chat_of("captain-$n") })), minion: .Some(json.keep(data.Coordinator { started_at: base.Moment { ms: 0 }, thread_id: chat_of("minion-$n") })) }
     r.came(.Page { it: data.Held { read: .Board(number(n)), revision: 1, page: .Board(data.BoardPage { board }) } })
     if !r.a.window.panel.left.open { r.hear(.Captain) }
 }
@@ -153,7 +153,7 @@ test "a secret typed in a chat is gone with another board, the Bridge, another t
         assert !r.leaks("made-up-key")
         match way {
             0 => { r.hear(.Side { what: .Go(.Board(number(2))) }); r.hear(.Side { what: .Go(.Board(number(1))) }); r.board(1) }
-            1 => { r.hear(.Panel { what: .Tab { tab: .Inbox, focus: .None } }); r.hear(.Panel { what: .Tab { tab: .Chat, focus: .None } }) }
+            1 => { r.hear(.Panel { what: .Tab { tab: .Minion, focus: .None } }); r.hear(.Panel { what: .Tab { tab: .Chat, focus: .None } }) }
             2 => { r.hear(.Captain); assert !r.says("Captain panel"); r.hear(.Captain) }
             3 => { r.hear(.Side { what: .Go(.Bridge) }); r.hear(.Side { what: .Go(.Board(number(1))) }); r.board(1) }
             4 => { r.hear(.Chat { it: .Aside { on: true } }); r.hear(.Chat { it: .Aside { on: false } }) }
@@ -180,7 +180,7 @@ test "the keyboard is in a field for a secret only until its form goes away: wit
         match way {
             0 => r.hear(.Side { what: .Go(.Board(number(2))) })
             1 => r.hear(.Side { what: .Go(.Bridge) })
-            2 => r.hear(.Panel { what: .Tab { tab: .Inbox, focus: .None } })
+            2 => r.hear(.Panel { what: .Tab { tab: .Minion, focus: .None } })
             3 => r.chat(1, [], [])
             4 => r.hear(.Captain)
             // The field stays, without what was typed there.
@@ -365,7 +365,7 @@ test "a chat's pictures are let go when no chat follows it, with another board, 
         match way {
             0 => r.hear(.Side { what: .Go(.Board(number(2))) })
             1 => r.hear(.Side { what: .Go(.Bridge) })
-            2 => r.hear(.Panel { what: .Tab { tab: .Inbox, focus: .None } })
+            2 => r.hear(.Panel { what: .Tab { tab: .Minion, focus: .None } })
             _ => r.hear(.Captain)
         }
         let gone = shell.App.asks(mut r.a)
@@ -518,7 +518,7 @@ test "a drop goes only into a box that is in sight, and picked files into the ch
                 r.hear(.Side { what: .Go(.Board(number(2))) })
                 r.board(2)
             }
-            "another tab" => r.hear(.Panel { what: .Tab { tab: .Inbox, focus: .None } })
+            "another tab" => r.hear(.Panel { what: .Tab { tab: .Minion, focus: .None } })
             _ => ()
         }
         r.hear(.Files { paths: ["/home/plan.pdf"] })

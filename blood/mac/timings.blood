@@ -18,18 +18,19 @@ priv const STILL_NS: u64 = 250_000_000
 @derive(Eq) struct OnShow {
     board: Option<base.Id<base.of.Board>> = .None, open: bool = false, width: f32 = 0.0, hidden: bool = false
     tab: screens.captain.Tab = .Chat, mission: Option<base.Id<base.of.Mission>> = .None, agent: Option<base.Id<base.of.Card>> = .None, yard: bool = false
+    place: screens.captain.Place = .Cards
 }
 
 fn Window.on_show(w: Window) -> OnShow {
     let board: Option<base.Id<base.of.Board>> = if w.side.on is .Board(id) { .Some(id) } else { .None }
     let left = w.panel.left
-    OnShow { board, open: left.open, width: w.panel.width, hidden: w.side.hidden, tab: left.tab, mission: left.mission, agent: left.agent_card, yard: left.shipping_yard }
+    OnShow { board, open: left.open, width: w.panel.width, hidden: w.side.hidden, tab: left.tab, mission: left.mission, agent: left.agent_card, yard: left.shipping_yard, place: w.panel.place }
 }
 
 /// What the user did to get from `was` to `is`: the largest of the changes.
 priv fn change(was: OnShow, is: OnShow) -> Option<Timed> {
     if was.board != is.board { .Some(.Switch) } else if was.open != is.open { .Some(if is.open { .Open } else { .Close }) } else if was.width != is.width { .Some(.Width) }
-    else if was.tab != is.tab || was.mission != is.mission || was.agent != is.agent || was.yard != is.yard { .Some(.Pick) } else if was.hidden != is.hidden { .Some(.Sidebar) } else { .None }
+    else if was.tab != is.tab || was.mission != is.mission || was.agent != is.agent || was.yard != is.yard || was.place != is.place { .Some(.Pick) } else if was.hidden != is.hidden { .Some(.Sidebar) } else { .None }
 }
 
 @derive(Copy) priv struct Drag { start: u64, moved: u64, is_new: bool = true, frames: u64 = 0, last: u64 = 0, longest: u64 = 0 }

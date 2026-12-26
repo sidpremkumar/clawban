@@ -146,7 +146,7 @@ fn Window.new() -> Window {
     let side = sidebar.Sidebar.new(at.child("left").child("sidebar"), ui.key("mac").child("over").child("above"))
     side.on = .Home
     side.beside = at.child("rest").child("bar").child("nav").child("beside")
-    Window { side, home: AtHome.new(at), work: AtWork.new(at), memory: AtMemory.new(at), command: AtCommand.new(), chats: Chats.new(panel.room_id()), cards: Cards.new(at), card: CardHere.new(at.child("rest").child("middle")), missions: Missions.new(panel.room_id()), inbox: InboxHere.new(panel.room_id()), canvases: Canvases.new(panel.room_id()), yard: new_yard(panel.at), workshop: WorkshopHere.new(at), panel, bridge: screens.bridge.Bridge.new(at.child("rest").child("middle").child("bridge").child("all"), BRIDGE_SLOT), orders: [.Show([.Boards, .NeedsYou, .Connections, .Settings, .Before, .Health])] }
+    Window { side, home: AtHome.new(at), work: AtWork.new(at), memory: AtMemory.new(at), command: AtCommand.new(), chats: Chats.new(panel.room_id()), cards: Cards.new(at), card: CardHere.new(at.child("rest").child("middle")), missions: Missions.new(panel.room_id()), inbox: InboxHere.new(panel.room_id()), canvases: Canvases.new(), yard: new_yard(panel.at), workshop: WorkshopHere.new(at), panel, bridge: screens.bridge.Bridge.new(at.child("rest").child("middle").child("bridge").child("all"), BRIDGE_SLOT), orders: [.Show([.Boards, .NeedsYou, .Connections, .Settings, .Before, .Health])] }
 }
 
 /// Beside Home in the sidebar stands what waits on the user now, the same number as on the Dock and in the menu bar.
@@ -164,7 +164,7 @@ fn Window.act(mut w: Window, move command: data.Command, hides: bool = false, or
 
 /// After each message: the engine hears what the user looks at once that is another place, so that nobody is told of what they see.
 fn Window.look(mut w: Window, is_open: bool) {
-    let at: Option<data.Place> = if !w.is_front || !is_open || w.has_setup() || w.board_prefs.is_open() { .None } else if w.side.on is .Board(id) { .Some(if w.panel.is_on() && w.panel.inside() is .Inbox { .Inbox(id) } else { .Board(id) }) } else { .None }
+    let at: Option<data.Place> = if !w.is_front || !is_open || w.has_setup() || w.board_prefs.is_open() { .None } else if w.side.on is .Board(id) { .Some(if w.beside() == .Some(.Inbox) { .Inbox(id) } else { .Board(id) }) } else { .None }
     let look = data.AppCommand.Look { chat: if at is .Some(_) { w.chats.thread.clone() } else { .None }, at }
     if !(w.stand is .There) || w.looked == .Some(look.clone()) { return }
     w.looked = .Some(look.clone())
@@ -532,7 +532,11 @@ fn Window.heed(mut w: Window) {
             .Do(command) => w.act(.Board(command.clone()))
             .Menu { .. } => w.side.outs.push(one.clone())
             // Whoever goes somewhere by hand isn't taken elsewhere by a link from before.
-            .Show(_) => w.heads(.None)
+            .Show(on) => {
+                w.heads(.None)
+                // The board that is on show already shows its cards again.
+                if on is .Board(id) && w.on == .Some(id) && !w.has_yard() { w.panel.show_place(.Cards) }
+            }
             .Keep => w.keep()
             .Name(id) => w.names_board(id)
             .Unsuggest { project } => {
@@ -572,7 +576,7 @@ fn Window.menus(mut w: Window, mut out: Vec<shell.Ask<Win, Msg>>) {
 /// Where the user went, for `Fade`: a screen, or a board and what of it.
 fn Window.place(w: Window) -> str {
     if w.diagnosing.is_open() { return "diagnostics" }
-    match w.side.on { .Bridge => "bridge", .Pulls => "pulls", _ => if w.on is .Some(board) { "board ${board.text()} ${w.on_queue()} ${w.has_yard()}" } else { "" } }
+    match w.side.on { .Bridge => "bridge", .Pulls => "pulls", _ => if w.on is .Some(board) { "board ${board.text()} ${w.on_queue()} ${w.has_yard()} ${w.beside() == .Some(.Inbox)} ${w.beside() == .Some(.Canvas)}" } else { "" } }
 }
 
 fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
@@ -596,7 +600,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
                 if w.side.on is .Bridge { return v.scope("bridge", { move what: screens.bridge.In => Msg.Bridge { what: move what } }) { mut v => screens.bridge.draw(mut v, "all", w.bridge, t) } }
                 if w.side.on is .Workshop { return draw_stage(w, t, mut v) }
                 if w.side.on is .Pulls { return draw_reviews(w, t, mut v) }
-                if w.on_queue() { draw_pulls(w, t, mut v) } else if !w.has_yard() {
+                if w.on_queue() { draw_pulls(w, t, mut v) } else if w.beside() is .Some(place) && place != .Cards { draw_place(w, place, t, v.style(fade), mut v) } else if w.has_cards() {
                     v.col("board", ui.Box { w: .Fill, h: .Fill, style: v.style(fade) }) { mut v =>
                         draw_banners(w, t, mut v)
                         draw_middle(w, t, mut v)

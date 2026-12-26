@@ -113,6 +113,25 @@ test "a drag of the panel's edge stays under the pointer" {
     std.test.assert_eq("as wide as dragged", m.wide(panel), was + 40.0)
 }
 
+test "each step of a drag of the panel's edge draws one frame, and the board is laid out once in it" {
+    // Also beside the inbox, and on a board that is long.
+    for place in [screens.captain.Place.Cards, .Inbox] {
+        let m = moves(200)
+        m.r.a.window.panel.show_place(place)
+        m.does(.Minute)
+        let _ = m.rests()
+        m.does(.Panel { what: .Edge { what: .Down { x: 900.0 } } })
+        let _ = m.rests()
+        let all = ""
+        for n in 1..30u64 {
+            m.draws = 0
+            m.does(.Panel { what: .Edge { what: .Move { x: 900.0 - 4.0 * n.to_f32() } } })
+            all.push("${m.draws}${if m.r.w.wants_frame_now() { "+" } else { "" }} ")
+        }
+        std.test.assert_eq("step $all", all.trim(), "")
+    }
+}
+
 test "what comes or goes by itself in the sidebar, the panel or a board moves nothing" {
     let m = moves(3)
     m.r.page(boards(1))
