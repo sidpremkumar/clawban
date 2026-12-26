@@ -380,9 +380,11 @@ pub fn Home.on(mut s: Home, move what: In, mut cmds: ui.Cmds<In>) {
             let .Some((through, _)) = s.mark else { return }
             if n != s.presses || s.is_sure { return }
             s.outs.push(.Sure)
-            let .Some(n) = s.asks(CAUGHT, .Journal(.MarkSeen { through_seq: through })) else { s.outs.push(.Unseen { why: s.apart.clone() }); s.undo(); return }
+            let .Some(asked) = s.asks(CAUGHT, .Journal(.MarkSeen { through_seq: through })) else { s.outs.push(.Unseen { why: s.apart.clone() }); s.undo(); return }
             s.is_sure = true
-            s.marking = .Some(n)
+            s.marking = .Some(asked)
+            // The loop waits after a timer, and what this one asked for goes out only then. A second one ends that wait, and does nothing.
+            cmds.after(std.time.millis(1), In.Sure { n })
         }
         .AddProject => s.outs.push(.AddProject)
         .Tour => s.outs.push(.Tour)

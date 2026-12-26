@@ -85,12 +85,14 @@ test "a mark that never reaches the engine, or that it refuses, is kept nowhere,
 test "what was caught up goes to the engine once its time is over, without waiting for the user's next move" {
     let r = homely()
     r.press("Caught up")
-    let _ = r.marks()
-    // The loop took this moment already, so only another one gives the engine what a timer asked for.
-    r.a.window.orders.push(.Again)
-    let taken = r.a.due()
-    r.waits_out()
-    assert taken.is_some() && r.a.due() != taken
+    let now: u64 = 0
+    while r.a.window.orders.is_empty() && r.w.next_deadline_ns() is .Some(at) && at < 60_000_000_000 {
+        now = at
+        r.w.input_with(mut r.a, .Tick { now_ns: now }, shown, heard)
+    }
+    // The loop runs timers, waits, and only then gives the engine what they asked for. So another one has to end that wait.
+    assert r.a.window.home.screen.is_sure && r.w.next_deadline_ns() is .Some(next) && next <= now + 20_000_000
+    assert r.marks().len() == 1
 }
 
 test "Undo in the toast brings back what happened, and nothing went to the engine" {
