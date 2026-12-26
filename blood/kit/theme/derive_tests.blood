@@ -84,6 +84,12 @@ test "what waits for the user reads on a wash of its own colour" {
             let have = t.asking(.AmberText).contrast(on)
             if have < 4.5 { low.push("$id, $look: on $ground, $have") }
         }
+        // The dot before a board's count, which is in the sidebar's own ink.
+        for ground in [Tone.Sidebar, .SidebarRowHover, .SidebarRowSelected] {
+            let have = t.asking().contrast(p.shade(ground))
+            if have < 3.0 { low.push("$id, $look: on $ground, $have") }
+        }
+        assert t.state_tone(.AmberText) == t.asking_tone(.AmberText) && t.state_tone(.Red) == .Red
     } }
     assert std.text.join(low, "; ") == ""
 }

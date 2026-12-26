@@ -93,7 +93,8 @@ fn state_of(agent: data.Agent, needs: Option<data.Needs>) -> (str, kit.Tone, str
 }
 
 priv fn draw_state(mut v: ui.View<In>, s: Screen, k: Known, agent: data.Agent, t: kit.Theme) {
-    let (says, tone, icon) = state_of(agent, k.row.asks(s.now))
+    let (says, state, icon) = state_of(agent, k.row.asks(s.now))
+    let tone = t.state_tone(state)
     let tip = if says == "Your turn" { "The agent finished. The next step is yours." } else { "" }
     kit.badge(mut v, "state", says, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(tone)), icon: icon.clone(), busy: if icon == "" { .Some(tone) } else { .None }, tip }, t)
 }

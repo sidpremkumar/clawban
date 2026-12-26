@@ -104,7 +104,7 @@ priv fn draw_agent_strips(mut v: ui.View<In>, s: Panel, k: Known, row: data.Card
 priv fn draw_elsewhere(mut v: ui.View<In>, s: Panel, who: Sitter, open: In, t: kit.Theme) {
     if !(who.is is .NeedsUser) || s.is_answered_here || !(s.inside() is .Talk(_)) { return }
     v.col("elsewhere", strip()) { mut v =>
-        words(mut v, "why", "It waits for your answer, which only ${app_name(who.app)} can take.", t, .AmberText)
+        words(mut v, "why", "It waits for your answer, which only ${app_name(who.app)} can take.", t, t.asking_tone(.AmberText))
         kit.button(mut v, "open", "Answer in ${app_name(who.app)}", kit.ButtonLook { kind: .Primary }, t, open.clone())
     }
     kit.rule(mut v, "after-elsewhere", t)

@@ -15,7 +15,7 @@ fn draw_build(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme)
             let widths: Vec<f32> = [v.measure_text("$word $short", t.font(.Mono)) + t.icon(.Micro) * 1.2 + 19.0]
             if waiting > 0 { widths.push(kit.badge_width(mut v, changes, t)) }
             kit.flow(mut v, "frozen", s.inside(), 6.0, widths, { mut v, i =>
-                if i == 1 { tag(mut v, "pending", changes, .Amber, t); return }
+                if i == 1 { tag(mut v, "pending", changes, t.asking_tone(), t); return }
                 let from = v.scope_id().child("digest").child("press")
                 pressed(mut v, "digest", "Plan $word, digest $short", "The plan as it was approved. Click for its whole digests.", 0u8, .Hug, look, t, .Peek { what: .Digest, from }) { mut v =>
                     kit.symbol(mut v, "icon", "lock.fill", t.icon(.Micro), t.written(t.shade(tone)))
@@ -32,8 +32,8 @@ fn draw_build(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme)
         draw_chain(mut v, row, s.inside(), t)
         draw_changes(mut v, s, m, t)
         if m.questions.len() > 0 { v.row("asks", ui.Box { align: .Center, gap: 5.0 }) { mut v =>
-            kit.symbol(mut v, "icon", "questionmark.bubble.fill", t.icon(.Meta), t.color(.AmberText))
-            v.text("words", "Waiting on your decision", t.strong(mut v, .Meta, .AmberText))
+            kit.symbol(mut v, "icon", "questionmark.bubble.fill", t.icon(.Meta), t.color(t.asking_tone(.AmberText)))
+            v.text("words", "Waiting on your decision", t.strong(mut v, .Meta, t.asking_tone(.AmberText)))
         } } else if continue_of(row) is .Some(go) {
             // A change to the plan is settled first.
             draw_go(mut v, s, row, go, if waiting > 0 { .Plain } else { .Primary }, t)
@@ -129,7 +129,7 @@ priv fn draw_changes(mut v: ui.View<In>, s: Screen, m: data.Mission, t: kit.Them
     v.col("changes", ui.Box { gap: 6.0 }) { mut v =>
         pressed(mut v, "fold", title, "", if open { ui.EXPANDED } else { 0u8 }, .Fill, ui.Style {}, t, .Amendments { mission: m.id }) { mut v =>
             kit.symbol(mut v, "arrow", if open { "chevron.down" } else { "chevron.right" }, t.icon(.Micro), t.color(.TextFaint))
-            sum_with(mut v, "line", s.inside() - 24.0 - t.icon(.Micro), title, if waiting > 0 { "$waiting PENDING" } else { "" }, .Amber, true, t)
+            sum_with(mut v, "line", s.inside() - 24.0 - t.icon(.Micro), title, if waiting > 0 { "$waiting PENDING" } else { "" }, t.asking_tone(), true, t)
         }
         if !open { return }
         let first = true
@@ -152,7 +152,7 @@ priv fn draw_changes(mut v: ui.View<In>, s: Screen, m: data.Mission, t: kit.Them
 
 /// `first` is the one to decide next.
 priv fn draw_amendment(mut v: ui.View<In>, s: Screen, id: base.Id<base.of.Mission>, one: data.Amendment, first: bool, t: kit.Theme) {
-    let (is, tone): (str, kit.Tone) = match one.status { .Pending => ("PENDING", .Amber), .Approved => ("APPROVED", .Green), .Rejected => ("REJECTED", .Red) }
+    let (is, tone): (str, kit.Tone) = match one.status { .Pending => ("PENDING", t.asking_tone()), .Approved => ("APPROVED", .Green), .Rejected => ("REJECTED", .Red) }
     boxed(mut v, "amendment-${one.seq}", "Amendment ${one.seq}, $is: ${one.summary}", .Some(tone), t) { mut v =>
         let (name, n) = ("AMENDMENT #${one.seq}", one.affected_stages.len())
         let widths: Vec<f32> = [v.measure_text(name, t.font_in(.Mono, ui.FACE_SEMIBOLD)) + 1.0]

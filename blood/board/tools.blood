@@ -151,7 +151,7 @@ priv fn draw_tools(mut v: ui.View<ToolIn>, b: Toolbar, tools: Tools, roomy: bool
         worded(mut v, "session", "New Session", roomy, kit.ButtonLook { icon: "plus", tip: "New session: start a coding agent on its own card (⌘N)" }, t, .NewSession)
         kit.icon_button(mut v, "more", "More ways to add a card", "chevron.down", kit.ButtonLook {}, t, .Press { what: .NewMore })
     }
-    let (needs, amber) = (tools.captain is .NeedsUser, t.shade(.AmberText))
+    let (needs, amber) = (tools.captain is .NeedsUser, t.asking(.AmberText))
     let does = "show or hide the chat with the agent that runs this board (⌥⌘M)"
     let captain = kit.ButtonLook {
         icon: "sailboat", tip: if tools.captain is .Working { "Captain, working: $does" } else { "Captain: $does" }, on: .Some(tools.captain_open)
@@ -170,7 +170,7 @@ priv fn draw_yard(mut v: ui.View<ToolIn>, tools: Tools, roomy: bool, t: kit.Them
     let .Some(n) = tools.yard else { return }
     let look = kit.ButtonLook {
         icon: "shippingbox", tip: if n > 0 { "Shipping Yard, $n waiting on you" } else { "The board's missions and how far they are" }, on: .Some(tools.yard_open)
-        tint: if n > 0 && !tools.yard_open { .Some(t.shade(.AmberText)) } else { .None }
+        tint: if n > 0 && !tools.yard_open { .Some(t.asking(.AmberText)) } else { .None }
     }
     worded(mut v, "yard", if n > 0 { "Shipping Yard · $n" } else { "Shipping Yard" }, roomy, look, t, .Yard)
 }

@@ -9,7 +9,7 @@ priv const AROUND: f32 = 18.0
 @derive(Copy, Eq) enum Leads { Nowhere, To(Peek), Takes(base.Id<base.of.Question>) }
 
 /// One of the strip. `tip` says it in full.
-@derive(Eq) struct Pill { key: str, words: str, tip: str, tone: Option<kit.Tone> = .None, leads: Leads = .Nowhere }
+@derive(Eq) struct Pill { key: str, words: str, tip: str, tone: Option<kit.Tone> = .None, leads: Leads = .Nowhere, asks: bool = false }
 
 /// "2/4 cards", "1/3 decided", or the phase while there is nothing to count.
 fn progress(row: data.MissionRow) -> str {
@@ -28,7 +28,7 @@ fn Screen.pills(s: Screen, row: data.MissionRow) -> Vec<Pill> {
     }
     for i in 0..m.questions.len() {
         let (n, q): (u32, view data.Question) = (m.next_decision_number() + i.to_u32(), m.questions[i].value)
-        out.push(Pill { key: "waits-${q.id.text()}", words: "D$n", tip: "D$n waits on you: ${q.question}", tone: .Some(.Amber), leads: .Takes(q.id) })
+        out.push(Pill { key: "waits-${q.id.text()}", words: "D$n", tip: "D$n waits on you: ${q.question}", tone: .Some(.Amber), leads: .Takes(q.id), asks: true })
     }
     if out.is_empty() { out.push(Pill { key: "none", words: "No decisions locked yet", tip: "" }) }
     if m.phase == .Build { for one in row.stages {
@@ -49,7 +49,7 @@ fn Screen.pills(s: Screen, row: data.MissionRow) -> Vec<Pill> {
         let (more, about) = if old > 0 { (" · $old stale", "; $old stale after new commits") } else { ("", "") }
         out.push(Pill { key: "criteria", words: "AC $met/$all$more", tip: "$met of $all acceptance criteria passing$about", tone: if old > 0 { .Some(.Amber) } else if met == all { .Some(.Green) } else { .None } })
     }
-    if pending(m) > 0 { out.push(Pill { key: "amendments", words: kit.counted(pending(m), "amendment"), tip: "A change to the plan waits for your approval", tone: .Some(.Amber) }) }
+    if pending(m) > 0 { out.push(Pill { key: "amendments", words: kit.counted(pending(m), "amendment"), tip: "A change to the plan waits for your approval", tone: .Some(.Amber), asks: true }) }
     let waves = waves(row)
     if waves.any({ w => w.len() > 1 }) { out.push(Pill { key: "waves", words: "${kit.counted(waves.len(), "wave")} · parallel", tip: "Up to ${s.most()} stages that don't overlap run at once" }) }
     if m.agent_defaults.len() > 0 { out.push(Pill { key: "assumed", words: "${m.agent_defaults.len()} assumed", tip: "Assumed by the mate, not yet decided", leads: .To(.Assumed) }) }
@@ -86,7 +86,7 @@ priv fn draw_strip(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.T
 priv fn draw_pill(mut v: ui.View<In>, one: Pill, first: bool, t: kit.Theme) {
     let (lead, wide): (f32, f32) = (if first { SIDE } else { 0.0 }, v.measure_text(one.words, t.font_in(.Micro, ui.FACE_SEMIBOLD)) + 14.0)
     v.row(one.key, ui.Box { w: kit.pt(lead + wide + 5.0), min_w: lead + wide + 5.0, h: .Fill, align: .Center, pad: ui.Insets { left: lead, right: 5.0 } }) { mut v =>
-        let tint = if one.tone is .Some(tone) { t.shade(tone) } else { t.shade(.TextFaint) }
+        let tint = if one.asks { t.asking() } else if one.tone is .Some(tone) { t.shade(tone) } else { t.shade(.TextFaint) }
         let look = ui.Style { bg: .Some(t.laid(tint, 0.12)), border_w: 1.0, border: .Some(t.laid(tint, 0.35)) }
         let ink = v.style(ui.Style { font: t.font_in(.Micro, ui.FACE_SEMIBOLD), color: .Some(if one.tone is .Some(_) { t.written(tint) } else { t.color(.TextDim) }) })
         let from = v.scope_id().child("pill").child("press")

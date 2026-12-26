@@ -72,7 +72,7 @@ priv fn draw_line(mut v: ui.View<In>, i: u64, icon: str, title: str, about: str,
                 kit.one_line(mut v, "title", title, t.strong(mut v, .Meta, .Text))
                 if about != "" { kit.one_line(mut v, "about", about, t.words(mut v, .Micro, .TextDim)) }
             }
-            if badge != "" { kit.badge(mut v, "badge", badge, kit.BadgeLook { tint: .Some(t.shade(if badge == "Needs you" || badge == "Stale" { .Amber } else { .Cyan })) }, t) }
+            if badge != "" { kit.badge(mut v, "badge", badge, kit.BadgeLook { tint: .Some(if badge == "Needs you" { t.asking() } else { t.shade(if badge == "Stale" { .Amber } else { .Cyan }) }) }, t) }
             if shortcut != "" { v.text("shortcut", shortcut, t.words(mut v, .Micro, .TextFaint)) }
         }
     }
