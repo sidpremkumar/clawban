@@ -376,6 +376,25 @@ test "before a board is completed the user reads who is settled and who is skipp
     assert !r.says().contains("ettle")
 }
 
+test "a question about a board with a very long name fits, also in the smallest window and with the largest text" {
+    let r = rig(page())
+    for b in mut r.p.boards { b.name = "Harbour ".repeat(25).trim().clone() }
+    r.p.boards[0].closing = data.Closing { agents: 12, captain: true, mates: 12, minion: true, panes: 4, skipped: 12 }
+    r.news()
+    r.input(.Resize { width: 900.0, height: 560.0 })
+    for size in [1.0f64, 1.8] {
+        r.a.t = kit.Theme.new(.Dark, .Mac, kit.Zoom.nearest(size))
+        for q in [Question.Delete(id(1)), .Complete { board: id(1), done: true }, .Complete { board: id(5), done: false }, .Section(.Some(id(11)))] {
+            r.pick(.Ask(q))
+            let (sheet, words) = (r.a.s.sheet_id(), r.a.s.sheet_id().child("body").child("words"))
+            let (head, body, text, foot) = (r.rect(sheet.child("head")), r.rect(sheet.child("body")), r.rect(words.child("text")), r.rect(sheet.child("foot")))
+            assert head.y >= 0.0 && head.y + head.h <= body.y && text.h > 0.0 && text.y + text.h <= body.y + body.h && body.y + body.h <= foot.y && foot.y + foot.h <= 560.0
+            if q is .Section(_) { let name = r.rect(words.child("name")); assert name.h > 0.0 && name.y >= text.y + text.h && name.y + name.h <= body.y + body.h }
+            r.key(.Escape)
+        }
+    }
+}
+
 test "a board is dragged before another, to the end of a section, and to none" {
     let r = rig(page())
     //                   to, what it does
