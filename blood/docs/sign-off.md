@@ -43,8 +43,11 @@ No further round has been made after these mends. One more is planned after the 
 
 ## Figures
 
+Every memory figure says which of two it is: the footprint, which is what macOS counts against an app, or the resident memory (RSS). Where both were taken they
+stand side by side. The whole older app was measured in RSS only, so a footprint of the whole app has no figure of the older one beside it.
+
 - **Against the older app: not measured.** Three scenes of a small build with two of its screens were taken on 22 December 2026, on a busy Mac, three or four runs
-  each, without the count of window pictures that the rule asks for. They are in [the plan](../PLAN.md#the-margins) as "partly measured". No conclusion is drawn from them.
+  each, without the count of window pictures that the rule asks for. They are in [the plan](../PLAN.md#the-margins) as "partly measured"; their memory is footprint. No conclusion is drawn from them.
 - **Memory and CPU of the whole app on a real Mac, before and after on real boards: open.** The captain takes that reading. It isn't a miss, and it isn't met.
 - **The engine and its helpers, against the limits set beforehand, and a board with 300 cards:** *to come, with date and conditions.*
 - **The early proof's cases `quick`, `extra` and `idle`:** dropped, not measured.
@@ -114,13 +117,13 @@ here by its subject.
 
 | Word | Lines |
 | --- | --- |
-| Became a card | Say why when you decline an agent's approval. Pull request titles on links in a chat. Copying a chat message on the iPhone, which waits for live data. Two tests that were never proven on macOS 27: copying out of a canvas, and one picture case. A buddy's emoji that is made of several parts is cut in two |
+| Became a card | Say why when you decline an agent's approval. Pull request titles on links in a chat. Copying a chat message on the iPhone, which waits for live data. Two tests that were never proven on macOS 27: copying out of a canvas, and one picture case. A buddy's emoji that is made of several parts is cut in two. Letting go of chats that were left long ago |
 | Goes with the last pull request, where it is still so | Long questions are cut off in the sidebar. Numbered answers can land at the wrong question. Disabled controls are faint in the light theme. Typed words are lost after a late answer is refused; this one becomes a card if it takes more than a few lines. *What came of the four is to come*. A question whose T3 Code session has closed may still look open after its answer: once answered it is hidden, and shows again after 60 seconds if T3 Code still lists it. The line in `ci.yml` that cleared away old databases |
 | Being measured | The fade of a newly opened board, typing, the start, a very full engine, a hidden window. *To come, under Figures* |
 | Dropped | Tidying up Clove's clones. Saying why an update is refused on a full disk. A second opening after a forced end. A quicker look at a coordinator in Rex. The settings of a model in one step. All remaining ideas for checks and test speed. Saying why an app was refused by its own engine. A file that git ignores and that appears after the last look goes with a removed worktree. Two more tests for canvas pages. Two time limits in tests that a busy build machine can go over. How much room `ci.yml` asks for |
 | Waits for Sid | Live data on the iPhone, and signing. The app's tests back in the release job |
 | For the next official release's notes | Updates wait for "Restart to Update" |
-| Known, for Blood itself | 25 MB for the frame buffers of a scene. Nothing is filed |
+| Known, for Blood itself | 25 MB of footprint for the frame buffers of a scene; no RSS was taken for them alone. Nothing is filed |
 
 Done, and where it shows:
 
