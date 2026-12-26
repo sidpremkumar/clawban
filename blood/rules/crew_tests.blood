@@ -272,6 +272,8 @@ test "a chat needs a project, a pull request or a buddy, and a question, and onl
         (seven.clone(), "Go.", ""), (.Buddy(n<base.of.Buddy>(5)), "Go.", ""), (.NewBuddy { emoji: "🌱", name: "Moss" }, "Go.", ""), (seven.clone(), "  ", "Write a question first.")
         (.Pull { pull: "https://example.com/acme/garden/pull/7", title: "" }, "Go.", "That isn't a pull request on GitHub."), (.Buddy(n<base.of.Buddy>(6)), "Go.", "This buddy isn't on the board any more.")
         (.NewBuddy { emoji: " ", name: "Moss" }, "Go.", "A buddy needs an emoji and a short name."), (.NewBuddy { emoji: "🌱", name: "" }, "Go.", "A buddy needs an emoji and a short name.")
+        // A family is seven characters, and two of them are two emoji.
+        (.NewBuddy { emoji: "👨‍👩‍👧‍👦👩🏽‍🚀", name: "Moss" }, "Go.", ""), (.NewBuddy { emoji: "🌱🌱🌱🌱🌱", name: "Moss" }, "Go.", "A buddy needs an emoji and a short name.")
     ]
     for (with, text, why) in cases {
         let w: data.Workspace = reviewed()

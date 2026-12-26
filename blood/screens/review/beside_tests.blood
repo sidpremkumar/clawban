@@ -263,6 +263,18 @@ test "a new buddy needs a face and a name, is told that it reviews nothing yet, 
     assert k.a.s.went(k.starts()[0].0, .Done) && !k.a.s.has_sheet()
 }
 
+test "a buddy's emoji of several parts is never cut in two" {
+    for (typed, face) in [("👨‍👩‍👧‍👦", "👨‍👩‍👧‍👦"), (" 👩🏽‍🚀🏴‍☠️ ", "👩🏽‍🚀🏴‍☠️"), ("🌱🌱🌱🌱🌱", "🌱🌱🌱🌱")] {
+        let k = seated(.Some(review_board(data.ReviewConfig {})))
+        k.press("New Review Buddy…")
+        k.input(.Commit { text: "Owl" })
+        if k.a.s.new is .Some(new) { let typing = new.clone(); typing.emoji.set(typed); k.a.s.new = .Some(typing) }
+        k.a.s.on(.StartBuddy, mut ui.Cmds.new<BesideIn>())
+        let all = k.starts()
+        assert all.len() == 1 && all[0].1 == .NewBuddy { emoji: face.clone(), name: "Owl" }
+    }
+}
+
 test "a buddy goes along to the next pull request, and brings one in only when the user says so" {
     let k = seated(.Some(review_board(with_owl(false))))
     k.press("🦉 Owl")
