@@ -14,10 +14,10 @@ pub fn draw_setup(mut v: ui.View<In>, s: Screen, section: str, t: kit.Theme) {
         "hex" => if s.has_hex() { draw_done(mut v, "done", "Hex is ready", t) } else {
             v.text("how", "Hex writes down what you say, all on this Mac. Clawban can install it with Homebrew.", t.words(mut v, .Meta, .TextDim))
             draw_install(mut v, s, t)
-            buttons(mut v, "buttons") { mut v =>
-                if s.lacks_hex() && !s.services.asks_hex { kit.button(mut v, "install", "Install Hex", kit.ButtonLook {}, t, .Press(.AskHex)) }
+            if !s.services.asks_hex { buttons(mut v, "buttons") { mut v =>
+                if s.lacks_hex() { kit.button(mut v, "install", "Install Hex", kit.ButtonLook {}, t, .Press(.AskHex)) }
                 if s.is_on(HEX) { kit.button(mut v, "look", "Check Again", kit.ButtonLook { busy: s.is_busy(.Look) }, t, .Press(.Look)) } else { kit.button(mut v, "on", "Turn On Hex", kit.ButtonLook {}, t, .Set { key: HEX.clone(), value: "true" }) }
-            }
+            } }
             if s.refused.get_cloned_str(HEX) is .Some(why) { draw_said(mut v, "refused", why, true, t) }
         }
         "notifications" => if s.around.alerts is .Allowed | .Quiet { draw_done(mut v, "done", "Notifications are on", t) }
@@ -38,6 +38,9 @@ pub fn draw_setup(mut v: ui.View<In>, s: Screen, section: str, t: kit.Theme) {
 
 /// Whether what `draw_setup` shows for `section` has a field, which then needs the arrow keys.
 pub fn Screen.has_field(s: Screen, section: str) -> bool { section == "linear" && s.is_open(BY_KEY) }
+
+/// Whether the command that installs Hex is shown and waits for a yes.
+pub fn Screen.asks_hex(s: Screen) -> bool { s.services.asks_hex }
 
 /// Something that needs no more setting up.
 priv fn draw_done(mut v: ui.View<In>, key: str, words: str, t: kit.Theme) { draw_mark(mut v, key, "checkmark.circle.fill", words, .Green, t) }

@@ -187,7 +187,10 @@ pub fn Tour.on(mut s: Tour, move input: In, mut cmds: ui.Cmds<In>) {
             s.list = kit.Scroll.new([200.0])
         }
         .Set { what } => {
+            let asked = s.setup.asks_hex()
             kit.give(move what, mut cmds, { move what => In.Set { what: move what } }) { move what, mut mine => s.setup.on(move what, mut mine) }
+            // Its buttons are under it, where there may be no room left.
+            if s.setup.asks_hex() && !asked { s.list.to_end() }
         }
         .Scroll { what } => s.list.on(what, mut cmds, { what => .Scroll { what } })
     }
