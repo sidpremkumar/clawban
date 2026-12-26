@@ -78,7 +78,36 @@ pub fn Inline.parse(markdown: str, index: LinkIndex = LinkIndex {}) -> Inline {
         if text.is_empty() { continue }
         if out.len() > 0 && out[out.len() - 1].marks == marks { out[out.len() - 1].text.push(text) } else { out.push(Span { text, marks }) }
     }
-    Inline { spans: out, links: r.links.clone() }
+    let all = Inline { spans: out, links: r.links.clone() }
+    if index.titles.len() > 0 { all.add_titles(index) }
+    all
+}
+
+/// A pull request that is named by its number alone gets its title behind it, once in a line and only where the text doesn't say it itself.
+priv fn Inline.add_titles(mut x: Inline, index: LinkIndex) {
+    let words: Map<u32, str> = Map.new()
+    let done: std.Set<str> = std.Set.new()
+    let line: Option<str> = .None
+    for i in 0..x.links.len() {
+        let .Some(title) = index.title(x.links[i]) else { continue }
+        let .Some(name) = pull_name(x.said_of(i.to_u32() + 1), x.links[i]) else { continue }
+        if line.is_none() { line = .Some(std.text.lower(x.text())) }
+        if line is .Some(all) && all.contains(std.text.lower(title.replace("…", ""))) || !done.insert(title.clone()) { continue }
+        let _ = words.insert(i.to_u32() + 1, "$name $title")
+    }
+    if words.len() > 0 { x.relabel(words) }
+}
+
+/// The words of a link.
+priv fn Inline.said_of(x: Inline, link: u32) -> str { std.text.join([s.text.clone() for s in x.spans if s.marks.link == link], "") }
+
+/// How a link that says only which pull request it is names it: "#12", "web-app#12", "PR #12", or its address, which becomes short.
+priv fn pull_name(said: str, url: str) -> Option<str> {
+    if base.is_web(said) { return short_label(url) }
+    let at: Option<u64> = try said.rfind("#")
+    let (name, number): (view str, view str) = (said[..at?], said[at? + 1..])
+    let bare = name.skip_bytes(0, { b => is_name(b) || b == '/' }) == name.len() || std.text.eq_ignore_ascii_case(name, "PR ")
+    if bare && pull_request(url) is .Some(p) && p.number == number { .Some(said.clone()) } else { .None }
 }
 
 /// Markdown without its marks, for a label of one line.

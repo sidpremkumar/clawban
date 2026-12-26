@@ -53,7 +53,7 @@ fn Chats.link_to(mut c: Chats, cards: [data.CardRow], now: base.Moment) {
     c.screen.about = Map.new()
     for card in cards {
         for pull in card.pulls { let _ = c.screen.about.insert(chat.pull_key(pull.url), screens.pulls.about(pull, now)) }
-        let pulls = [kit.text.CardPull { number: pull.number, url: pull.url.clone() } for pull in card.pulls]
+        let pulls = [kit.text.CardPull { number: pull.number, url: pull.url.clone(), title: pull.title.clone() } for pull in card.pulls]
         if card.issue.is_none() && pulls.is_empty() { continue }
         linked.push(kit.text.LinkedCard { link: "clawban://card/${card.id.text()}", issue: card.issue.clone() ?? "", issue_url: card.issue_url.clone() ?? "", pulls })
     }

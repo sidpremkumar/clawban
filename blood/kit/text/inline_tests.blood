@@ -155,6 +155,26 @@ test "mentions of issues and pull requests become links" {
     ], three())
 }
 
+test "a pull request that is named by its number has its title behind it, cut to fit in a sentence" {
+    let address = "https://github.com/octo/web-app/pull/12"
+    let (long, short) = ("Batch GraphQL PR discovery for Rex worktrees and more", "Batch GraphQL PR discovery for Rex…")
+    let index = LinkIndex.new([LinkedCard { pulls: [CardPull { number: 12, url: address.clone(), title: long.clone() }, CardPull { number: 14, url: "https://github.com/Octo/web-app/pull/14" }] }], Map.new())
+    check_inline([
+        ("PR #12 is up", "PR ${web("#12 $short", 12)} is up")
+        ("**PR #12**", "{b PR }[$address: {b #12 $short}]")
+        (address.clone(), web("web-app#12 $short", 12))
+        ("[$address]($address)", web("web-app#12 $short", 12))
+        ("[PR #12]($address/files)", "[$address/files: PR #12 $short]")
+        ("octo/web-app#12, then #12 again: PR #12", "${web("octo/web-app#12 $short", 12)}, then #12 again: PR ${web("#12", 12)}")
+        // Its own words, a title that is there already, and one that nobody knows.
+        ("[the fix]($address)", web("the fix", 12)), ("[fixes #12]($address)", web("fixes #12", 12))
+        ("PR #12: $long", "PR ${web("#12", 12)}: $long"), ("PR #14 is up", "PR [https://github.com/Octo/web-app/pull/14: #14] is up")
+    ], index)
+    for (title, says) in [("  Mend\n the pier ", "Mend the pier"), ("x".repeat(40), "${"x".repeat(36)}…"), ("a ${"x".repeat(40)}", "a ${"x".repeat(34)}…"), ("${"é".repeat(36)} and", "${"é".repeat(36)}…"), ("é".repeat(36), "é".repeat(36))] {
+        std.test.assert_eq(title, short_title(title), says)
+    }
+}
+
 test "a board with one repository" {
     check_inline([
         ("#777", web("#777", 777)),
