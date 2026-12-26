@@ -1,0 +1,143 @@
+/// The Time Strip's playhead: a press lifts its tab, which goes along with the pointer, and a release on a measured start picks that request.
+namespace screens.workshop
+
+const WIDE: f32 = 1280.0 - 2.0 * kit.SPACE_LG
+
+fn flow(id: u64, start_ms: f64, coverage: workshop.FlowCoverage = .Covered) -> workshop.FlowUnit {
+    workshop.FlowUnit { id, transport: "fetch", url: "/$id", status: 200, start_ms, duration_ms: 12.0, coverage, state: .Done }
+}
+
+/// Starts at 100, 300.25 and 1100 ms; two others have none, and one is no request that can be picked.
+priv fn strip(high: f32 = 900.0) -> Rig {
+    let r = rig(1280.0, high)
+    r.a.s.at = ui.key("root").child("workshop").child("body")
+    r.a.s.web.url = "http://127.0.0.1:4123/"
+    r.a.s.web.status = .Ready
+    r.a.s.strip_expanded = true
+    let all = [flow(1, 100.0), flow(2, 300.25), flow(3, 0.0), flow(4, 1100.0), flow(5, -3.0), flow(6, 700.0, .Uncovered)]
+    for f in all { r.a.s.web.apply(.Flow(f.clone())) }
+    r.step()
+    r
+}
+
+fn Rig.scrub(r: Rig) -> ui.Rect { r.w.rect_of(r.a.s.scrub_id()) ?? ui.Rect.zero() }
+fn Rig.part(r: Rig, name: str) -> Option<ui.Rect> { r.w.rect_of(r.a.s.scrub_id().child(name).child("at")) }
+fn Rig.tab_at(r: Rig) -> Option<ui.Rect> {
+    for p in r.w.surfaces() { if p.slot_id == TAB_SLOT { return .Some(p.rect) } }
+    .None
+}
+fn Rig.hand(mut r: Rig, ev: ui.Input) {
+    r.w.input_with(mut r.a, ev, shown, { mut a, move what, move cmds => let out = move cmds; a.s.on(move what, mut out); out })
+    r.step()
+}
+/// Where a start is across the track, as the axis has it: from 100 to 1100 ms.
+fn across(ms: f64) -> f32 { GUTTER + ((ms - 100.0) / 1000.0).to_f32() * (WIDE - 2.0 * GUTTER) }
+fn Rig.press(mut r: Rig, x: f32) { let at = r.scrub(); r.hand(.Down { x: at.x + x, y: at.y + 20.0 }) }
+fn Rig.move_to(mut r: Rig, x: f32) { let at = r.scrub(); r.hand(.Move { x: at.x + x, y: at.y + 20.0 }) }
+fn Rig.release(mut r: Rig, x: f32) { let at = r.scrub(); r.hand(.Up { x: at.x + x, y: at.y + 20.0 }) }
+fn is_near(a: f32, b: f32, by: f32 = 0.51) -> bool { std.f32.abs(a - b) <= by }
+
+test "the axis has only starts that were measured, each at its own place" {
+    let r = strip()
+    assert [m.start_ms for m in starts(r.a.s.web)] == [100.0, 300.25, 1100.0]
+    assert r.scrub().w == WIDE && r.part("tick_0").is_some() && r.part("tick_2").is_some() && r.part("tick_3") is .None
+    let .Some(second) = r.part("tick_1") else { assert false; return }
+    assert is_near(second.x + 0.5 - r.scrub().x, across(300.25), 1.01)
+    assert r.says("100.00 ms") && r.says("1100.00 ms")
+    // Nothing is picked yet, so there is no tab that says so.
+    assert r.a.s.tab() is .None && r.tab_at() is .None && r.part("line") is .None
+}
+
+test "a press lifts the tab at the pointer, and what was picked stays marked until the release picks another" {
+    let r = strip()
+    r.on(.SelectFlow { id: 1 })
+    assert r.a.s.tab() == .Some(Tab { text: "100.00 ms", up: false })
+    let x = across(300.25) + 6.0
+    r.press(x)
+    assert r.a.s.tab() == .Some(Tab { text: "300.25 ms", up: true })
+    assert r.a.s.selected_flow == .Some(1) && r.part("picked").is_some()
+    let (.Some(tab), .Some(line)) = (r.tab_at(), r.part("line")) else { assert false; return }
+    assert is_near(tab.x + tab.w / 2.0 - r.scrub().x, x) && is_near(line.x + 0.5 - r.scrub().x, across(300.25), 1.01)
+    r.release(x)
+    assert r.a.s.tab() == .Some(Tab { text: "300.25 ms", up: false })
+    assert r.a.s.selected_flow == .Some(2) && r.part("picked") is .None
+    let (.Some(seated), .Some(under)) = (r.tab_at(), r.part("line")) else { assert false; return }
+    assert seated.x + seated.w / 2.0 == under.x + 0.5 && under.x == line.x
+}
+
+test "the tab follows the pointer in the same frame, through quick turns and past both ends" {
+    let r = strip()
+    r.press(300.0)
+    for x in [900.0f32, 200.0, 1000.0, 199.0, 640.0, 639.0, 641.0, 210.0] {
+        r.move_to(x)
+        let .Some(tab) = r.tab_at() else { assert false; return }
+        assert is_near(tab.x + tab.w / 2.0 - r.scrub().x, x)
+    }
+    r.move_to(-500.0)
+    assert r.tab_at().map({ move p => p.x }) == .Some(r.scrub().x)
+    r.move_to(5000.0)
+    assert r.tab_at().map({ move p => p.x + p.w }) == .Some(r.scrub().x + r.scrub().w)
+}
+
+test "between the samples it says that there is none, and a release there keeps what was picked" {
+    let r = strip()
+    r.on(.SelectFlow { id: 4 })
+    // Where the uncovered request started: it is no sample that can be picked either.
+    r.press(across(700.0))
+    assert r.a.s.tab() == .Some(Tab { text: "No sample", up: true }) && r.part("line") is .None && r.part("picked").is_some()
+    r.release(across(700.0))
+    assert r.a.s.selected_flow == .Some(4) && r.a.s.tab() == .Some(Tab { text: "1100.00 ms", up: false })
+    r.on(.SelectFlow { id: 3 })
+    assert r.a.s.tab() is .None && r.tab_at() is .None
+}
+
+test "Esc and a lost pointer put the tab back, and Esc leaves the strip open" {
+    let r = strip()
+    r.on(.SelectFlow { id: 1 })
+    r.press(across(1100.0))
+    r.on(.Escape)
+    assert r.a.s.strip_expanded && r.a.s.selected_flow == .Some(1) && r.a.s.tab() == .Some(Tab { text: "100.00 ms", up: false })
+    r.release(across(1100.0))
+    assert r.a.s.selected_flow == .Some(1)
+    r.press(across(1100.0))
+    r.hand(.Cancel)
+    assert r.a.s.selected_flow == .Some(1) && r.a.s.tab() == .Some(Tab { text: "100.00 ms", up: false })
+}
+
+test "requests that arrive during a drag move nothing under the pointer, and one that is gone can't be picked" {
+    let r = strip()
+    r.press(across(300.25))
+    r.a.s.web.apply(.Flow(flow(9, 9000.0)))
+    r.step()
+    assert r.a.s.tab() == .Some(Tab { text: "300.25 ms", up: true })
+    r.a.s.web.flows.clear()
+    r.release(across(300.25))
+    assert r.a.s.selected_flow is .None && r.a.s.tab() is .None
+}
+
+test "one start alone and equal starts have a place" {
+    let one = [Start { id: 1, start_ms: 40.5 }]
+    assert start_x(one, 0, 900.0) == GUTTER && nearest(one, GUTTER + 3.0, 900.0) == .Some(0) && nearest(one, 500.0, 900.0) is .None
+    let same = [Start { id: 1, start_ms: 5.0 }, Start { id: 2, start_ms: 5.0 }]
+    assert start_x(same, 1, 900.0) == GUTTER
+    assert nearest([], 10.0, 900.0) is .None
+}
+
+test "every line stands on whole points, so it is sharp at 1x and at 2x, and the tab is centred on it" {
+    for i in 0..400 {
+        let r = [Start { id: 1, start_ms: 1.0 }, Start { id: 2, start_ms: 1.0 + i.to_f64() * 2.37 }, Start { id: 3, start_ms: 1000.0 }]
+        let left = line_left(start_x(r, 1, 1111.0))
+        for scale in [1.0f32, 2.0] { assert std.f32.floor(left * scale) == left * scale && is_near(left + 0.5, start_x(r, 1, 1111.0)) }
+        assert tab_left(left + 0.5, 1111.0) + TAB_W / 2.0 == left + 0.5 || left < TAB_W / 2.0 || left > 1111.0 - TAB_W / 2.0
+    }
+}
+
+test "all tracks still have their room with the axis there" {
+    let r = strip()
+    // Bars of one line each, as they are in the app: the tests' own letters are too wide for a whole address.
+    for f in mut r.a.s.web.flows { f.url = "/"; f.duration_ms = 0.0 }
+    r.step()
+    let all = r.w.rect_of(r.a.s.at.child("timestrip")) ?? ui.Rect.zero()
+    let rules = r.w.rect_of(r.a.s.at.child("timestrip").child("rules_track")) ?? ui.Rect.zero()
+    assert all.h == TIME_MACHINE_H && rules.h > 0.0 && rules.y + rules.h <= all.y + all.h
+}

@@ -48,6 +48,8 @@ struct WorkshopHere {
     reused: Option<(data.WorldSummary, TakeOverTarget)> = .None
     /// Esc was pressed in the page while the stage hands it back.
     escaped: bool = false
+    /// The Time Strip's tab as the window has it.
+    tab: Option<(u64, screens.workshop.Tab)> = .None
     pending_repo: str = ""
     pending_base_branch: str = ""
     /// Deferred worktree HEAD resolution (runs in `sync_workshop` which has `std.sys.Fs`).
@@ -763,6 +765,11 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
         }
         if a.window.workshop.screen.tick(now_ms) { changed = true }
         let .Some(h) = host else { return changed }
+        let tab = a.window.workshop.screen.tab().map({ move tab => (h, tab) })
+        if tab != a.window.workshop.tab {
+            if tab is .Some(now) { shell.Stages.playhead(h, screens.workshop.TAB_SLOT, std.bytes.of_str(now.1.text), if now.1.up { 1 } else { 0 }) }
+            a.window.workshop.tab = tab
+        }
         for out in std.mem.replace(mut a.window.workshop.screen.outs, []) {
             match out {
                 .Open { url } => {

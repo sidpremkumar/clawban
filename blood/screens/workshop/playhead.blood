@@ -1,0 +1,118 @@
+/// The Time Strip's axis, with a tick at each start that was measured, and the playhead over it. Its tab is in a slot, which the app fills
+/// (shell/native/playhead.m). The line under it is drawn here, always on a start and never between two.
+namespace screens.workshop
+
+pub const TAB_SLOT: u32 = 1_900_000
+/// Odd, so that a line of one point is in its middle.
+pub const TAB_W: f32 = 85.0
+const TAB_H: f32 = 18.0
+/// What it rises by, and a point.
+priv const TAB_TOP: f32 = 4.0
+const SCRUB_H: f32 = 36.0
+/// On each side of the axis, for the first and the last start in words.
+const GUTTER: f32 = 92.0
+/// So near the pointer has to be to a start.
+priv const CATCH: f32 = 14.0
+
+/// When a request started, in milliseconds since its page began, as the page measured it.
+@derive(Copy, Eq, Show) pub struct Start { pub id: u64, pub start_ms: f64 }
+/// A press on the axis that isn't over: the pointer, how wide all of it is, and the starts as they were then.
+pub struct Scrub { x: f32, wide: f32, starts: Vec<Start> }
+/// What the tab says. It is up while the user only looks, and down on what is picked.
+@derive(Eq, Show) pub struct Tab { pub text: str, pub up: bool }
+pub enum ScrubIn { Press { x: f32, wide: f32 }, Move { x: f32 }, Release, Cancel }
+
+/// The starts of the requests in the lane that can be picked. One that wasn't measured is left out.
+pub fn starts(w: workshop.Web) -> Vec<Start> { [Start { id: f.id, start_ms: f.start_ms } for f in strip_flows(w) if (f.coverage is .Covered) && f.start_ms > 0.0] }
+
+fn ends(all: [Start]) -> (f64, f64) {
+    if all.is_empty() { return (0.0, 0.0) }
+    let (first, last) = (all[0].start_ms, all[0].start_ms)
+    for one in all { first = std.num.min(first, one.start_ms); last = std.num.max(last, one.start_ms) }
+    (first, last)
+}
+fn start_x(all: [Start], i: u64, wide: f32) -> f32 {
+    let (first, last) = ends(all)
+    if last <= first { return GUTTER }
+    GUTTER + ((all[i].start_ms - first) / (last - first) * (wide - 2.0 * GUTTER).to_f64()).to_f32()
+}
+fn nearest(all: [Start], x: f32, wide: f32) -> Option<u64> {
+    let (found, best): (Option<u64>, f32) = (.None, CATCH)
+    for i in 0..all.len() {
+        let away = std.f32.abs(start_x(all, i, wide) - x)
+        if away <= best { best = away; found = .Some(i) }
+    }
+    found
+}
+/// The left edges of what is centred on `x`. On whole points an edge is sharp at 1x and at 2x.
+fn line_left(x: f32) -> f32 { ui.snapped_edge(x - 0.5).to_f32() }
+fn tab_left(x: f32, wide: f32) -> f32 { std.num.clamp(ui.snapped_edge(x - TAB_W / 2.0).to_f32(), 0.0, std.num.max(0.0, wide - TAB_W)) }
+priv fn said(ms: f64) -> str { let all = std.f64.round(ms * 100.0).to_u64(); let part = all % 100; "${all / 100}.${if part < 10 { "0" } else { "" }}$part ms" }
+
+fn Screen.scrub_id(s: Screen) -> ui.Id { s.at.child("timestrip").child("scrub") }
+fn Screen.scrub_starts(s: Screen) -> Vec<Start> { if s.scrub is .Some(on) { on.starts.clone() } else { starts(s.web) } }
+/// The request under the pointer while the tab is up.
+fn Screen.previews(s: Screen) -> Option<u64> {
+    let .Some(on) = s.scrub else { return .None }
+    nearest(on.starts, on.x, on.wide).map({ move i => on.starts[i].id })
+}
+/// The tab as it is now, if there is one.
+pub fn Screen.tab(s: Screen) -> Option<Tab> {
+    if s.scrub is .Some(on) { return .Some(Tab { text: if nearest(on.starts, on.x, on.wide) is .Some(i) { said(on.starts[i].start_ms) } else { "No sample" }, up: true }) }
+    if !s.strip_expanded { return .None }
+    let .Some(id) = s.selected_flow else { return .None }
+    starts(s.web).find({ one => one.id == id }).map({ move one => Tab { text: said(one.start_ms), up: false } })
+}
+fn Screen.on_scrub(mut s: Screen, what: ScrubIn) {
+    match what {
+        .Press { x, wide } => s.scrub = .Some(Scrub { x, wide, starts: starts(s.web) })
+        .Move { x } => if s.scrub.take() is .Some(on) { s.scrub = .Some(Scrub { x, wide: on.wide, starts: on.starts }) }
+        .Cancel => s.scrub = .None
+        .Release => {
+            let .Some(on) = s.scrub.take() else { return }
+            // The page may have gone, or its requests with it.
+            if nearest(on.starts, on.x, on.wide) is .Some(i) && starts(s.web).contains(on.starts[i]) { s.selected_flow = .Some(on.starts[i].id) }
+        }
+    }
+}
+
+priv fn put(mut v: ui.View<In>, key: str, x: f32, y: f32, w: f32, h: f32, ink: ui.Color) {
+    v.col(key, ui.Box { w: kit.pt(x + w), h: kit.pt(y + h), pad: ui.Insets { left: x, top: y } }) { mut v => v.rect("at", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ink) }) }) }
+}
+
+/// The axis with a tick at each start, the line on the start that is meant, and the tab over it.
+fn draw_scrub(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let (all, wide) = (s.scrub_starts(), (if s.strip_w > 0.0 { s.strip_w } else { v.vp().w }) - 2.0 * kit.SPACE_LG)
+    let (first, last) = ends(all)
+    let held = s.scrub.is_some()
+    let picked: Option<u64> = if s.selected_flow is .Some(id) { all.find_index({ one => one.id == id }) } else { .None }
+    let meant = if s.scrub is .Some(on) { nearest(all, on.x, wide) } else { picked }
+    v.stack("scrub", ui.Box { w: .Fill, h: kit.pt(SCRUB_H) }) { mut v =>
+        v.describe(0, if s.tab() is .Some(tab) { "Request starts, ${tab.text}" } else { "Request starts" })
+        put(mut v, "axis", GUTTER, SCRUB_H - 1.0, wide - 2.0 * GUTTER, 1.0, t.color(.HairlineStrong))
+        for i in 0..all.len() { put(mut v, "tick_$i", line_left(start_x(all, i, wide)), SCRUB_H - 8.0, 1.0, 7.0, t.color(.TextDim)) }
+        v.row("ends", ui.Box { w: .Fill, h: .Fill, align: .End }) { mut v =>
+            v.text("first", said(first), t.words(mut v, .Mono, .TextFaint))
+            v.space()
+            if last > first { v.text("last", said(last), t.words(mut v, .Mono, .TextFaint)) }
+        }
+        // It stays while the user looks at others.
+        if held && picked is .Some(i) { put(mut v, "picked", line_left(start_x(all, i, wide)), TAB_TOP, 1.0, SCRUB_H - TAB_TOP, t.color(.Cyan)) }
+        if meant is .Some(i) { put(mut v, "line", line_left(start_x(all, i, wide)), TAB_H / 2.0, 1.0, SCRUB_H - TAB_H / 2.0, t.color(if held { .Text } else { .Cyan })) }
+        let at: Option<f32> = if s.scrub is .Some(on) { .Some(on.x) } else if picked is .Some(i) { .Some(line_left(start_x(all, i, wide)) + 0.5) } else { .None }
+        if at is .Some(x) {
+            let left = tab_left(x, wide)
+            v.col("tab", ui.Box { w: kit.pt(left + TAB_W), h: kit.pt(TAB_TOP + TAB_H), pad: ui.Insets { left, top: TAB_TOP } }) { mut v => v.surface("at", TAB_SLOT, .Fill, .Fill) }
+        }
+    }
+    v.on_input { move e =>
+        match e.kind {
+            .Down { button: .Left, .. } => .Send(.Scrub { what: .Press { x: e.x, wide: e.rect.w } })
+            .Move => if held { .Send(.Scrub { what: .Move { x: e.x } }) } else { .Pass }
+            .Up { .. } => if held { .Send(.Scrub { what: .Release }) } else { .Pass }
+            .Cancel => if held { .Send(.Scrub { what: .Cancel }) } else { .Pass }
+            .Key { key: .Escape, .. } => if held { .Send(.Scrub { what: .Cancel }) } else { .Pass }
+            _ => .Pass
+        }
+    }
+}

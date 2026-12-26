@@ -38,7 +38,7 @@ pub enum In {
     SetInspector { tab: Inspector }, ToggleInspector { tab: Inspector }, CloseInspector
     OpenTransient { what: Transient }, CloseTransient, ToggleBarMenu { menu: BarMenu }, CloseBarMenu
     ToggleTimeStrip, ToggleVerdictDetails, ToggleEvidenceDetails, ToggleTracePin, InspectRequest { id: u64 }, PinFromTrace, Escape
-    SelectFlow { id: u64 }, FlowDragStart { id: u64, x: f32 }, FlowDragMove { x: f32 }, FlowDragEnd, FlowDragCancel
+    SelectFlow { id: u64 }, FlowDragStart { id: u64, x: f32 }, FlowDragMove { x: f32 }, FlowDragEnd, FlowDragCancel, Scrub { what: ScrubIn }
     HoldPast { match_id: u64, release_id: u64 }, DelaySelected { ms: u64 }, DropSelected, DuplicateSelected
     ClearSchedule, DismissRefusal, CycleClock, CycleTimezone, CycleNetwork, CycleRole
     RequestBoot, ApproveBoot, DismissApproval, CancelBoot { id: data.WorldId }, StopWorld { id: data.WorldId }, RebootWorld, DismissCrashBanner
@@ -98,6 +98,8 @@ pub struct Screen {
     pub missing_recipe_repo: str = "", pub show_xray_hint: bool = false, pub xray_hint_shown: bool = false, pub focused_pane: u64 = 0
     pub focused_capsule_id: str = "", pub focused_proof_label: str = "", pub compare_created_worlds: Vec<str> = []
     pub selected_flow: Option<u64> = .None, pub drag_flow: Option<u64> = .None, pub drag_origin_x: f32 = 0.0, pub drag_x: f32 = 0.0
+    /// The Time Strip's width, and the press on its axis that isn't over.
+    pub strip_w: f32 = 0.0, pub scrub: Option<Scrub> = .None
     pub health: data.WorkshopHealth = .Starting, pub worlds: Vec<data.WorldSummary> = []
     pub approved_repos: Vec<str> = [], pub agent_read_repos: Vec<str> = [], pub ops: Vec<data.WorkshopOpRecord> = []
     pub graph: data.GraphStatus = data.GraphStatus {}, pub learn: data.LearnState = data.LearnState {}, pub expanded_learn_key: str = ""
@@ -555,6 +557,7 @@ priv fn Screen.sync_chaos_out(mut s: Screen) { s.web_b.chaos = s.web.chaos.clone
 
 /// Dismisses ONLY the innermost transient / menu / expanded-strip / inspector layer (never stops a live World).
 priv fn Screen.dismiss_innermost(mut s: Screen) {
+    if s.scrub is .Some(_) { s.scrub = .None; return }
     if s.drag_flow is .Some(_) { s.drag_flow = .None; return }
     if !(s.bar_menu is .None) { s.bar_menu = .None; return }
     if s.pending_mcp_tool.is_some() { s.pending_mcp_tool = .None; if s.pending_approval.is_none() && s.pending_mcp_server.is_none() && (s.transient is .Approval) { s.transient = .None }; return }
@@ -588,7 +591,7 @@ pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
         .Reload => { s.bar_menu = .None; if !s.web.url.is_empty() { let url = s.web.url.clone(); s.push_open(url) } }
         .ReloadB => if !s.web_b.url.is_empty() { s.outs.push(.OpenB { url: s.web_b.url.clone() }) }
         .CloseStage => {
-            s.url_error = ""; s.set_layout(.Single); s.set_surface(.Web); s.bar_menu = .None; s.selected_flow = .None; s.drag_flow = .None; s.auto_opened_url = ""
+            s.url_error = ""; s.set_layout(.Single); s.set_surface(.Web); s.bar_menu = .None; s.selected_flow = .None; s.drag_flow = .None; s.scrub = .None; s.auto_opened_url = ""
             s.web.tier = .Foreign; s.web_b.tier = .Foreign; if s.multiverse.active { s.close_multiverse(false) }; s.outs.push(.CloseStage)
         }
         .ToggleSplit => {
@@ -619,7 +622,7 @@ pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
         .CloseTransient => { s.transient = .None; if s.pending_approval.is_some() { s.give_up_asked() }; s.pending_mcp_server = .None; s.pending_mcp_tool = .None }
         .ToggleBarMenu { menu } => s.bar_menu = if s.bar_menu == menu { .None } else { menu }
         .CloseBarMenu => s.bar_menu = .None
-        .ToggleTimeStrip => s.strip_expanded = !s.strip_expanded
+        .ToggleTimeStrip => { s.strip_expanded = !s.strip_expanded; s.scrub = .None }
         .ToggleVerdictDetails => s.show_verdict_details = !s.show_verdict_details
         .ToggleEvidenceDetails => s.show_evidence_details = !s.show_evidence_details
         .ToggleTracePin => {
@@ -650,6 +653,7 @@ pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
         .FlowDragMove { x } => if s.drag_flow is .Some(_) { s.drag_x = x }
         .FlowDragEnd => { let drag = s.drag_flow; let target = s.drag_release_target(); s.drag_flow = .None; if drag is .Some(from_id) && target is .Some(to_flow) { s.install_hold_past(from_id, to_flow.id) } }
         .FlowDragCancel => s.drag_flow = .None
+        .Scrub { what } => s.on_scrub(what)
         .HoldPast { match_id, release_id } => s.install_hold_past(match_id, release_id)
         .DelaySelected { ms } => s.apply_rule_to_target(.Delay { ms }, false)
         .DropSelected => s.apply_rule_to_target(.Drop, false)
