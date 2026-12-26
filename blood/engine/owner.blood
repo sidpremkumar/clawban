@@ -347,6 +347,10 @@ priv fn make(home: str, mut kept: json.Kept<data.Workspace>, settings: data.Sett
             if i > 0 || ask.by != .User { fail data.Refused { why: "Only the user sends given-up messages again." } }
             answer = send_again(mut kept.value, board, at)
             made = true
+        } else if command is .Crew(.DropGivenUp { board, letters }) {
+            if i > 0 || ask.by != .User { fail data.Refused { why: "Only the user clears messages that were given up." } }
+            answer = drop_given_up(mut kept.value, board, letters)
+            made = true
         } else if command is .Crew(.FromBefore(act)) {
             if i > 0 || ask.by != .User { fail data.Refused { why: "Only the user says what becomes of what is from before." } }
             made = true

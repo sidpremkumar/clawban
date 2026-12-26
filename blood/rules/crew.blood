@@ -67,7 +67,7 @@ priv fn crew_command(mut boards: data.Workspace, command: data.CrewCommand, by: 
         .SendInbox { board } => { next = send_inbox(boards, board, by, now)? }
         .AskForCanvas { board } => { next = ask_for_canvas(boards, board, by)? }
         // The messages that wait are the engine's own, and it never asks the rules about them.
-        .SendAgain { .. } | .FromBefore(_) => fail no("Only the engine sends messages again.")
+        .SendAgain { .. } | .DropGivenUp { .. } | .FromBefore(_) => fail no("Only the engine sends messages again, or forgets them.")
     }
     data.Outcome { answer: data.Answer { made: [], notes: [] }, next }
 }
@@ -81,7 +81,7 @@ priv fn ask_for_canvas(boards: data.Workspace, id: base.Id<base.of.Board>, by: d
     for kept in boards.outbox {
         let l: view data.Letter = kept.value
         if l.board != id || l.seat != .Captain || !l.lines.any({ line => line.value.text == text }) { continue }
-        if l.given_up.is_some() { fail no("The captain was asked already, and the message didn't get through. Send it again from the captain's panel.") }
+        if l.given_up.is_some() { fail no("The captain was asked already, and the message didn't get through. Send it again or clear it in the captain's panel.") }
         return []
     }
     [.Crew(.Tell { board: id, seat: .Captain, card: .None, text, notes: [] })]
