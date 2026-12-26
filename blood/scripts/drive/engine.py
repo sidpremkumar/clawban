@@ -206,7 +206,7 @@ HEARD = "Only your own press merges a pull request. Nothing was done."
 def flow_page(read):
     if read == "Boards": return of("Boards", {**flow["boards"], "boards": [b for b in flow["boards"]["boards"] if b["id"] not in gone], "agents": [c for c in cards if c["board"] not in gone]})
     if read == "AllPulls": return of("AllPulls", {"repos": [{"repo": "acme/garden", "pulls": [{"pull": RINSE}]}]})
-    if own := memory.page(read) or "Board" in read and page(read): return memory.on_repo(own)
+    if own := memory.page(read, workshop) or "Board" in read and page(read): return memory.on_repo(own)
     if read in ("NeedsYou", "Journal"): return of("Own", of(read, flow["needs" if read == "NeedsYou" else "journal"] if not gone else {}))
     if "Inbox" in read: return of("Inbox", [row for row in flow["inbox"] if read["Inbox"] in (None, row["board"]) and row["board"] not in gone])
     if "Missions" in read: return of("Missions", flow["missions"] if read["Missions"] == board_id(2) else {})
