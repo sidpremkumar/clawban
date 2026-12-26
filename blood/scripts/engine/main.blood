@@ -117,8 +117,8 @@ priv fn kill(place: store.Place, rounds: u64) needs { Needs } fails { Stop } {
         if told.is_some() && again != told { fail Stop { why: "card $n got two answers" } }
         if told.is_some() { confirmed += 1 }
     }
-    let text = std.sys.Fs.read_text("${place.path()}/workspace.json") catch { _ => fail Stop { why: "no boards" } }
-    let boards = std.json.decode<json.Kept<data.Workspace>>(text) catch { _ => fail Stop { why: "the boards can't be read" } }
+    // Nobody has it any more: the last engine was killed.
+    let boards = saved(place)?
     // Not those of the board that a new user finds.
     let titles = boards.value.cards.filter({ c => c.value.board_id == board }).map { c => c.value.title.clone() }
     for n in 0..rounds {
@@ -127,6 +127,15 @@ priv fn kill(place: store.Place, rounds: u64) needs { Needs } fails { Stop } {
     }
     if titles.len() != rounds { fail Stop { why: "${titles.len()} cards instead of $rounds" } }
     std.sys.Stdio.write_out("$rounds kills while a card was added, $confirmed of them after its answer: each card is there once\n") catch { _ => fail Stop { why: "nobody listens" } }
+}
+
+priv fn saved(place: store.Place) -> json.Kept<data.Workspace> needs { std.sys.Fs, std.sys.Random } fails { Stop } {
+    provide { files.NoNotes } {
+        let held = store.Held.take(place, .Engine) catch { _ => fail Stop { why: "somebody still has the folder" } }
+        defer held.release()
+        let .Boards(boards) = held.open() else { fail Stop { why: "the boards can't be read" } }
+        boards.clone()
+    }
 }
 
 /// Says "up" for each engine that is there.

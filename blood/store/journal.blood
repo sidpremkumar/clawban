@@ -1,17 +1,13 @@
-/// The journal of the boards: a file for each, `journal/<board>.jsonl`, with a row on a line, and the older ones of a long one in
-/// `<board>.jsonl.1`. A new row is added at the end; only what the user edits or has forgotten writes a file anew. `workspace.json` has the
-/// number of the last row that counts. Whoever holds the data folder reads and writes the files, and nothing here does.
+/// The journal of the boards: `journal/<board>/<number>` in [[AppDb]] for each row, and formerly a file for each board, `journal/<board>.jsonl`, with
+/// a row on a line and the older ones of a long one in `<board>.jsonl.1`. The boards have the number of the last row that counts. Whoever holds
+/// the data folder reads and writes them, and nothing here does.
 namespace store
 
-/// A file gets no bigger. A row has less than a thousandth of it.
+/// A board has no more when its rows are written anew, which is done when it has twice as much. A row has less than a thousandth of it.
 pub const JOURNAL_BYTES: u64 = 4 * 1024 * 1024
-/// What is read of one at most.
-pub const JOURNAL_READ: u64 = 4 * JOURNAL_BYTES
-/// Which rows the user has seen.
-pub const SEEN_FILE: str = "seen.json"
 priv const MOST_ID: u64 = 128
 
-pub fn journal_file(board: base.Id<base.of.Board>) -> str { "${board.text()}.jsonl" }
+fn journal_file(board: base.Id<base.of.Board>) -> str { "${board.text()}.jsonl" }
 
 /// All rows there are, in their order. No row leaves without its board.
 pub struct Journal { priv rows: Vec<data.JournalEntry> = [], priv last: u64 = 0, priv seen: data.SeenCursor = data.SeenCursor {} }
@@ -111,12 +107,14 @@ pub fn Journal.mark_seen(mut j: Journal, through_seq: u64, ranges: [data.SeqRang
 }
 
 pub fn Journal.seen_bytes(j: Journal) -> Vec<u8> { std.bytes.of_str(std.json.encode<data.SeenCursor>(j.seen)) }
-/// As it is added to a file.
-pub fn journal_line(row: data.JournalEntry) -> str { "${std.json.encode<data.JournalEntry>(row)}\n" }
-/// The whole file of a board, which takes the place of both. Of a very long one the oldest rows are left out.
-pub fn Journal.bytes(j: Journal, board: base.Id<base.of.Board>) -> Vec<u8> {
-    let (lines, size): (Vec<str>, u64) = ([journal_line(row) for row in j.of(board)], 0)
-    let from = lines.len()
-    while from > 0 && size + lines[from - 1].len() <= JOURNAL_BYTES { from -= 1; size += lines[from].len() }
-    std.bytes.of_str(std.text.join(lines.slice(from, lines.len()), ""))
+/// The rows of a board that stay when they are written anew: of a very long one not the oldest.
+fn Journal.kept(j: Journal, board: base.Id<base.of.Board>) -> Vec<data.JournalEntry> {
+    let (rows, size): (Vec<data.JournalEntry>, u64) = (j.of(board), 0)
+    let from = rows.len()
+    while from > 0 {
+        size += std.json.encode<data.JournalEntry>(rows[from - 1]).len() + 1
+        if size > JOURNAL_BYTES { break }
+        from -= 1
+    }
+    rows.slice(from, rows.len())
 }
