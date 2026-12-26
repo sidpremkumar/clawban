@@ -20,7 +20,7 @@ priv const CATCH: f32 = 14.0
 pub struct Scrub { x: f32, wide: f32, starts: Vec<Start> }
 /// What the tab says. It is up while the user only looks, and down on what is picked.
 @derive(Eq, Show) pub struct Tab { pub text: str, pub up: bool }
-pub enum ScrubIn { Press { x: f32, wide: f32 }, Move { x: f32 }, Release, Cancel }
+@derive(Copy) pub enum ScrubIn { Press { x: f32, wide: f32 }, Move { x: f32 }, Release, Cancel }
 
 /// The starts of the requests in the lane that can be picked. One that wasn't measured is left out.
 pub fn starts(w: workshop.Web) -> Vec<Start> { [Start { id: f.id, start_ms: f.start_ms } for f in strip_flows(w) if (f.coverage is .Covered) && f.start_ms > 0.0] }
