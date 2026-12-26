@@ -82,6 +82,17 @@ test "a mark that never reaches the engine, or that it refuses, is kept nowhere,
     assert r.kept() is .None && r.says("The disk is full.") && r.says("Clawban Decided For You")
 }
 
+test "what was caught up goes to the engine once its time is over, without waiting for the user's next move" {
+    let r = homely()
+    r.press("Caught up")
+    let _ = r.marks()
+    // The loop took this moment already, so only another one gives the engine what a timer asked for.
+    r.a.window.orders.push(.Again)
+    let taken = r.a.due()
+    r.waits_out()
+    assert taken.is_some() && r.a.due() != taken
+}
+
 test "Undo in the toast brings back what happened, and nothing went to the engine" {
     let r = homely()
     r.press("Caught up")
