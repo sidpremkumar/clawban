@@ -149,14 +149,23 @@ pub fn fill_next(mut bar: board.NextBar, page: data.BoardPage, inbox: u64, synci
     bar.working = working
     bar.open = open
     bar.mission = if site.mission is .Some(m) { .Some(board.MissionShown { id: m.mission.id.text(), title: m.mission.title.clone(), cards: m.cards.to_u64(), done: m.done.to_u64() }) } else { .None }
-    let (repo, moves) = if page.board.t3 is .Some(w) { ("${w.value.project_title} (${w.value.base_branch})", w.value.auto_move_cards) }
-        else if page.board.rex is .Some(w) { ("${w.value.repo_title} (${w.value.base_branch})", w.value.auto_move_cards) } else { ("", false) }
-    bar.repo_help = if repo == "" { "" } else if moves { "Cards move on their own as their agents work" } else { "Cards stay where you put them" }
-    bar.repo = repo
+    let (project, branch, moves) = if page.board.t3 is .Some(w) { (w.value.project_title.clone(), w.value.base_branch.clone(), w.value.auto_move_cards) }
+        else if page.board.rex is .Some(w) { (w.value.repo_title.clone(), w.value.base_branch.clone(), w.value.auto_move_cards) } else { ("", "", false) }
+    bar.repo = where_agents_work(page.board.name, project, branch)
+    bar.repo_help = if bar.repo == "" { "" } else { "New agents work in ${project} and begin at its branch ${branch}. ${if moves { "Cards move on their own as their agents work." } else { "Cards stay where you put them." }} Board Settings has both." }
     bar.linear = linear_note(page.board, site.now)
     bar.canvases = [c.value.title.clone() for c in page.board.linked_canvases]
     bar.syncing = syncing && page.board.linear.is_some()
 }
+
+/// Nothing in the usual case, a board named after its project whose agents begin at the main branch: then it says only what everybody knows.
+priv fn where_agents_work(board: str, project: str, branch: str) -> str {
+    let elsewhere = project != "" && plain_name(project) != plain_name(board)
+    let aside = branch != "" && branch != "main" && branch != "master"
+    if elsewhere && aside { "Agents work in $project, from $branch" } else if elsewhere { "Agents work in $project" } else if aside { "Agents start from $branch" } else { "" }
+}
+/// "Harbour App" and "harbour-app" are one name.
+priv fn plain_name(name: str) -> str { std.text.lower(name).replace(" ", "").replace("-", "").replace("_", "") }
 
 priv fn linear_note(on: data.Board, now: Now) -> Option<board.LinearNote> {
     let .Some(link) = on.linear else { return .None }

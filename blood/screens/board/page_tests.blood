@@ -197,13 +197,23 @@ test "Linear says its project, then when it synced, then what failed" {
     assert !bar(page([]), site(), 0, true).syncing
 }
 
-test "the line names the repository, and whether cards move on their own" {
+test "the line says where agents work only when that is another project or branch than usual, and whether cards move on their own" {
     let p = page([])
     let t3 = data.T3Workspace { project_id: base.TextId { text: "p-1" }, project_title: "harbour", workspace_root: "/made-up/harbour" }
-    p.board.t3 = .Some(json.keep(t3.clone()))
-    assert (bar(p, site()).repo, bar(p, site()).repo_help) == ("harbour (main)", "Cards move on their own as their agents work")
-    p.board.t3 = .Some(json.keep(data.T3Workspace { auto_move_cards: false, ..t3.clone() }))
-    assert bar(p, site()).repo_help == "Cards stay where you put them"
+    let table: [(str, str, str, str); 7] = [
+        ("Harbour", "harbour", "main", ""), ("Harbour App", "harbour-app", "master", ""), ("Harbour", "harbour", "develop", "Agents start from develop")
+        ("Season", "harbour", "main", "Agents work in harbour"), ("Season", "harbour", "develop", "Agents work in harbour, from develop"), ("Harbour", "", "main", ""), ("Harbour", "harbour", "", "")
+    ]
+    for (name, project, branch, says) in table {
+        p.board.name = name.clone()
+        p.board.t3 = .Some(json.keep(data.T3Workspace { project_title: project.clone(), base_branch: branch.clone(), ..t3.clone() }))
+        std.test.assert_eq("$name $project $branch", bar(p, site()).repo, says)
+        assert (bar(p, site()).repo_help == "") == (says == "")
+    }
+    p.board.t3 = .Some(json.keep(data.T3Workspace { base_branch: "develop", ..t3.clone() }))
+    std.test.assert_eq("help", bar(p, site()).repo_help, "New agents work in harbour and begin at its branch develop. Cards move on their own as their agents work. Board Settings has both.")
+    p.board.t3 = .Some(json.keep(data.T3Workspace { auto_move_cards: false, base_branch: "develop", ..t3.clone() }))
+    assert bar(p, site()).repo_help.contains("Cards stay where you put them.")
 }
 
 priv fn captain(needs_user: bool, status: data.AgentStatus) -> board.CaptainIs {
