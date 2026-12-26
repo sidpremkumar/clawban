@@ -37,6 +37,10 @@ pub enum In {
     Go { key: str }
     Pane { what: kit.ScrollIn }
     Drawn(screens.page.CardIn)
+    /// Opens or hides the Harbour Master beside the list, and starts one when there is none.
+    Harbour
+    /// Starts one again, after a start that was refused.
+    StartHarbour
 }
 
 /// A line of the list. `at` is the item's place in `rows`.
@@ -47,8 +51,16 @@ pub struct Bridge {
     pub at: ui.Id
     /// One board at a time, instead of what presses most first. The window keeps it.
     pub by_board: bool = false
-    /// The room it has. The window sets it before each layout.
+    /// The room the list has, and with the Harbour Master's pane. The window sets them with `sized` before each layout.
     pub width: f32 = 1000.0
+    room: f32 = 1000.0
+    /// Where the window draws it, beside the Bridge.
+    beside: ui.Id
+    /// The Harbour Master's pane is open.
+    talking: bool = false
+    /// Who it is, and where a new one would work, from the page `Boards`.
+    harbour: Option<data.Harbour> = .None
+    harbour_home: Option<base.Id<base.of.Board>> = .None
     /// The boards' icons, as the sidebar has them.
     pub icons: Vec<(base.Id<base.of.Board>, kit.BoardIcon)> = []
     pub outs: Vec<Out> = []
@@ -83,7 +95,7 @@ pub struct Bridge {
 }
 
 /// `slot` is the first of the slots its web pages get.
-pub fn Bridge.new(at: ui.Id, slot: u32) -> Bridge { Bridge { at, list: screens.pick.Rows.new(true), pane: kit.Scroll.new([GUESS]), pages: screens.page.Cards.new(slot) } }
+pub fn Bridge.new(at: ui.Id, slot: u32) -> Bridge { Bridge { at, beside: at, list: screens.pick.Rows.new(true), pane: kit.Scroll.new([GUESS]), pages: screens.page.Cards.new(slot) } }
 
 fn Bridge.is_wide(s: Bridge) -> bool { s.width >= TWO_PANES }
 /// How wide the list is that stands beside an item.
@@ -288,7 +300,7 @@ fn Bridge.asks(mut s: Bridge, key: str, command: data.Command, ask: str = "", se
 /// How a command of this screen ended. True when the screen says what there is to say: then the window needn't.
 pub fn Bridge.went(mut s: Bridge, n: u64, how: data.How) -> bool {
     let .Some(it) = s.sent.went(n, how) else { return false }
-    if !s.keys.contains(it.key) {
+    if !s.keys.contains(it.key) && it.key != HARBOUR_ROW {
         s.sent.troubles.retain({ t => t.key != it.key })
         return false
     }
@@ -328,6 +340,8 @@ pub fn Bridge.on(mut s: Bridge, move input: In, mut cmds: ui.Cmds<In>) {
         .Dismiss { key, card } => s.asks(key, .Card(.DismissTurn { card, dismissed: true }))
         .Pane { what } => s.pane.on(what, mut cmds, { what => In.Pane { what } })
         .Drawn(what) => s.pages.on(what)
+        .Harbour => s.harbour_pressed()
+        .StartHarbour => if s.harbour.is_none() { s.start_harbour() }
     }
 }
 

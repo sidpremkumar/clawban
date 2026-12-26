@@ -47,6 +47,21 @@ pub fn harbour() -> chat.Talk {
     c
 }
 
+/// The Harbour Master's chat beside the Bridge: what waits on every board, and work handed to two captains.
+pub fn harbour_master() -> chat.Talk {
+    chat.Talk.new("harbour", "Harbour Master", "The Harbour Master", [
+        chat.words("h1", .You, "What needs me today?", "09:12")
+        call("h2", .Mcp, "clawban_list_boards", "Harbour, Garden, Pier")
+        call("h3", .Mcp, "clawban_board_status Harbour", "1 agent waits on you, 1 PR green")
+        call("h4", .Mcp, "clawban_board_status Garden", "a decision on Evening visits")
+        chat.words("h5", .Agent, "Three boards are open.\n\n- **Harbour**: HRB-12 asks which rope to use, and PR #41 is green for your review.\n- **Garden**: the mission *Evening visits* waits for your call on the pier hours.\n- **Pier** has no captain yet. You can start one in its captain panel.", "09:12")
+        chat.words("h6", .You, "Have Garden plan the spring beds, and Harbour fix the gutter at berth 9 before the rain.", "09:14")
+        call("h7", .Mcp, "clawban_tell_captain Garden", "Handed to the captain of \"Garden\"")
+        call("h8", .Mcp, "clawban_tell_captain Harbour", "Handed to the captain of \"Harbour\"")
+        chat.words("h9", .Agent, "Told both captains. Garden plans the beds as cards; Harbour starts on the gutter once the rope is decided. I'll check their boards when you ask.", "09:14")
+    ])
+}
+
 /// A chat whose agent waits for an answer.
 pub fn asking() -> chat.Talk {
     chat.Talk.new("minion", "HRB-12", "The agent", [

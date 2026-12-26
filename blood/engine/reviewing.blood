@@ -16,7 +16,8 @@ fn Owner.chat_chair(o: Owner, board: base.Id<base.of.Board>, with: data.ReviewCh
     let .Some(there) = o.boards.value.boards.find({ b => b.value.id == board }) else { fail data.Refused { why: "The board is gone, so no chat was started." } }
     let launch: outside.Launch = crew.chat_launch(o.boards.value, o.settings.value, board, with, note)?
     if launch.works_in is .Rex { .. } { o.needs_rex()? }
-    .Free { launch, was: there.value.pull_chat(with), handoff: .None, has_minion: false }
+    let was: Option<data.Coordinator> = if with == .Harbour { o.boards.value.harbour_chat() } else { there.value.pull_chat(with) }
+    .Free { launch, was, handoff: .None, has_minion: false }
 }
 
 fn Owner.chat_ended(mut o: Owner, board: base.Id<base.of.Board>, chat: str, at: base.Moment) needs { Rules, Saves } {
@@ -27,6 +28,7 @@ fn Owner.chat_ended(mut o: Owner, board: base.Id<base.of.Board>, chat: str, at: 
 
 /// Whether a chat that was starting then is there.
 fn has_chat(boards: data.Workspace, board: base.Id<base.of.Board>, chat: str, since: base.Moment) -> bool {
+    if chat == data.HARBOUR_KEY { return if boards.harbour_chat() is .Some(one) { one.started_at.ms >= since.ms } else { false } }
     let .Some(there) = boards.boards.find({ b => b.value.id == board }) else { return true }
     if there.value.pull_chats.lookup("github.com/${std.text.lower(chat)}") is .Some(one) && one.value.started_at.ms >= since.ms { return true }
     let .Some(config) = there.value.review else { return false }

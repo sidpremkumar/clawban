@@ -19,6 +19,8 @@ priv fn may_review(boards: data.Workspace, board: base.Id<base.of.Board>, with: 
             if emoji.trim().is_empty() || name.trim().is_empty() || base.first_chars(emoji, EMOJI_LIMIT) != emoji || base.first_chars(name, BUDDY_LIMIT) != name { fail no("A buddy needs an emoji and a short name.") }
         }
         .Buddy(id) => if !(there.review is .Some(review) && review.value.buddies.any({ b => b.value.id == id })) { fail no("This buddy isn't on the board any more.") }
+        // `harbour.blood` has its own.
+        .Harbour => fail no(ONLY_THE_USER)
     }
 }
 
@@ -50,6 +52,7 @@ priv fn chat_came(mut boards: data.Workspace, board: base.Id<base.of.Board>, wit
             if holder.is_none() { fail no("This buddy isn't on the board any more.") }
             for one in mut review.value.buddies { if one.value.id == id { one.value.thread = json.keep(who.clone()) } }
         }
+        .Harbour => fail no("The Harbour Master sits over all boards, not on one.")
     }
     boards.boards[b].value.review = .Some(review)
 }

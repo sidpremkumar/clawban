@@ -27,6 +27,20 @@ fn Mac.bridge_reads(mut a: Mac, came: Came, mut cmds: ui.Cmds<Msg>) {
     if waits { a.window.count_waiting() }
 }
 
+/// The Harbour Master's thread beside the Bridge, if that is the chat on show.
+fn Window.harbour_talk(w: Window) -> Option<(base.TextId<base.of.Thread>, str, str)> {
+    if !(w.side.on is .Bridge) { return .None }
+    if w.bridge.harbour_talk() is .Some(thread) { .Some((thread, "Harbour Master", "The Harbour Master")) } else { .None }
+}
+
+/// The Bridge, and the Harbour Master beside it with the window's chat in it.
+fn draw_bridge(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    // In the window's own row, so that the Bridge keeps the place its keys are known by.
+    v.scope("bridge", { move what: screens.bridge.In => Msg.Bridge { what: move what } }) { mut v => screens.bridge.draw(mut v, "all", w.bridge, t) }
+    if !w.bridge.is_talking() { return }
+    screens.bridge.draw_harbour(mut v, w.bridge, t, { move what => Msg.Bridge { what: move what } }) { mut v => draw_room(mut v, w, t) }
+}
+
 /// Does what the Bridge gave out. Whatever the app can't do yet is named.
 fn Window.heed_bridge(mut w: Window) {
     for out in std.mem.replace(mut w.bridge.outs, []) {

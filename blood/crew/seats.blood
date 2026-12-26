@@ -6,6 +6,7 @@ const MINION_MARK: str = "[🤖 minion]"
 const CAPTAIN_MARK: str = "[⚓ captain]"
 const MATE_MARK: str = "[⚓ mate]"
 const REVIEW_MARK: str = "[🔍 review]"
+const HARBOUR_MARK: str = "[🗼 harbour master]"
 
 priv fn board_of(boards: data.Workspace, id: base.Id<base.of.Board>) -> data.Board fails { data.Refused } {
     boards.board(id) ?? fail no("That board no longer exists.")
@@ -60,7 +61,8 @@ pub fn seat_launch(boards: data.Workspace, settings: data.Settings, id: base.Id<
     outside.Launch { title, prompt: prompt.clone(), works_in: .T3 { project: at.value.project_id.clone(), provider }, model: name, options: how.options.clone(), base_branch: "", branch: .None, worktree: .None, packs: packs_for(settings, at.value.workspace_root) }
 }
 
-/// A chat beside a pull request, with the captain's model: in the board's project in T3 Code, or without one in its repo in Rex.
+/// A chat beside a pull request, with the captain's model: in the board's project in T3 Code, or without one in its repo in Rex. The
+/// Harbour Master's goes the same way, but only in T3 Code.
 pub fn chat_launch(boards: data.Workspace, settings: data.Settings, id: base.Id<base.of.Board>, with: data.ReviewChat, note: data.PrivateNote) -> outside.Launch fails { data.Refused } {
     let board: data.Board = board_of(boards, id)?
     let title: str = match with {
@@ -74,7 +76,9 @@ pub fn chat_launch(boards: data.Workspace, settings: data.Settings, id: base.Id<
             let .Some(one) = review.value.buddies.find({ b => b.value.id == buddy }) else { fail no("This buddy isn't on the board any more.") }
             buddy_title(one.value.emoji, one.value.name)
         }
+        .Harbour => HARBOUR_MARK
     }
+    if with == .Harbour && board.t3.is_none() { fail no("The Harbour Master works in a board's T3 Code project. Link one to a board in Board Settings first.") }
     let .Some(at) = board.t3 else { return outside.Launch { title, ..seat_launch(boards, settings, id, .Captain, data.Start {}, note.words())? } }
     let model: Option<data.T3Model> = t3_model(board, settings, .Captain)
     let (provider, name): (Option<str>, Option<str>) = match model { .Some(m) => (.Some(m.provider.clone()), .Some(m.model.clone())), .None => (.None, .None) }
