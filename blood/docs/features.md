@@ -377,6 +377,8 @@ leave unproven. [Step 12](../PLAN.md#12-qa) asks that every line says "merged", 
 | Settings → Voice: what turns speech into text and what reads aloud, each from a closed list, and never a command to run | 8 | Flow Overhaul | merged | 40 / 40 |
 | Settings → Skill Packs: the user's own `SKILL.md` packs and those in a repository's `.claude/skills`, once the user trusts that repository, go into the prompt of every agent that starts | 8 | Flow Overhaul | merged | 330 / 230 |
 | A quieter look in every theme: surfaces a step apart, lines between things at 4 to 7 percent, a press that shows on every control, and layers that fade in, or are there at once where a key opens them | 8 | Flow Overhaul | merged | 90 / 80 |
+| One Inbox: a board's Inbox has an item for everything on it that waits on the user, also a mission's question, plan or Continue, finished work to try or review, a failed agent and a pull request, each settled there or leading to its place. Its tab says the sidebar's number, and the captain points the user there instead of asking again in chat | 8 | One Inbox | in PR | 260 / 120 |
+| The board's list of its agents at work stands out on the board's line, and Home names each board with agents at work once, leading to that list | 8 | One Inbox | in PR | 60 / 30 |
 
 ## Known limits
 

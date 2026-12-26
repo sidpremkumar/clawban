@@ -170,8 +170,8 @@ priv fn NextBar.lead(b: NextBar, tier: Tier, t: kit.Theme) -> Vec<Group> {
         if others > 0 { out.push(alone(Piece { key: "more", text: "$others more", help: "The other cards that wait on you", shape: .Link { pad: 4.0 }, font: t.font(.Mono), ink: dim })) }
     }
     if b.inbox > 0 {
-        let help = "Decisions and actions the minion brought you. Opens the captain panel's Inbox tab."
-        out.push(alone(Piece { key: "inbox", text: if tier is .Narrow { "${b.inbox} inbox" } else { "${b.inbox} in the inbox" }, help, shape: .Link { pad: 0.0 }, font: medium, ink: text, press: .Some(.Inbox) }))
+        let help = "All that waits on you on this board, each with what settles it. Opens the captain panel's Inbox tab."
+        out.push(alone(Piece { key: "inbox", text: if tier is .Narrow { "${b.inbox} inbox" } else { "${b.inbox} in the Inbox" }, help, shape: .Link { pad: 0.0 }, font: medium, ink: text, press: .Some(.Inbox) }))
     } else if b.waiting.len() == 0 { out.push(alone(Piece { key: "nothing", text: "Nothing needs you", font: meta, ink: dim })) }
     if b.mission is .Some(m) && !(tier is .Narrow) {
         let (green, mono, link) = (t.color(.Green), t.font(.Mono), Shape.Link { pad: 4.0 })
@@ -191,9 +191,11 @@ priv fn NextBar.lead(b: NextBar, tier: Tier, t: kit.Theme) -> Vec<Group> {
 priv fn NextBar.facts(b: NextBar, tier: Tier, t: kit.Theme) -> Vec<Group> {
     let (mono, faint, full, link) = (t.font(.Mono), t.color(.TextFaint), tier is .Full, Shape.Link { pad: 4.0 })
     let counts: Vec<Piece> = []
+    // The board's own list of its agents at work: the one place that has them, so it stands out from the counts.
     if b.working > 0 {
-        let help = if b.working == 1 { "Show the working card" } else { "Show the ${b.working} working cards" }
-        counts.push(Piece { key: "working", text: "${b.working} working", help, shape: link, font: mono, ink: faint, press: .Some(.Cards { of: .Working }) })
+        let help = if b.working == 1 { "This board's agent at work: what it does, and its chat" } else { "This board's ${b.working} agents at work: what each does, and its chat" }
+        let (text, narrow) = ("${b.working} working", tier is .Narrow)
+        counts.push(Piece { key: "working", text, help, icon: if narrow { "" } else { "person.2.fill" }, shape: link, font: t.font_in(.Mono, ui.FACE_SEMIBOLD), ink: t.color(.Purple), press: .Some(.Cards { of: .Working }) })
         counts.push(Piece { key: "dot", text: "·", font: mono, ink: faint })
     }
     let help = if b.open == 0 { "Show cards on this board" } else if b.open == 1 { "Show the open card" } else { "Show the ${b.open} open cards" }

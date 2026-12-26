@@ -258,3 +258,17 @@ test "it leads to what a line is about, and to no address that isn't a web page"
 test "it reads the missions of the boards that have one here, and no others" {
     assert away().s.reads() == [.NeedsYou, .Journal, .Inbox(.None), .Missions(samples.beds_board())]
 }
+
+test "what is still going is a line for each board, and it leads to the board's own list of its agents" {
+    let f = samples.flow()
+    let second = f.boards.agents[1].clone()
+    second.id = base.Id<base.of.Card> { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0099 } }
+    second.title = "Trim the hedge"
+    f.boards.agents.push(second)
+    let a = after(SOON, f)
+    let says = a.says()
+    assert says.contains("Harbour, 2 agents working. Show them on the board") && !says.contains("Trim the hedge") && !says.contains("Rotate the lamps")
+    assert a.s.lines.count({ line => line is .Going(_) }) == 1
+    let outs = a.does(.Show(.Agents(samples.pier())))
+    assert outs.len() == 1 && outs[0] is .Show(.Agents(board)) && board == samples.pier()
+}

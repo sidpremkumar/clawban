@@ -56,8 +56,10 @@ const FREELY: data.Start = data.Start { prompt: .None, runtime: .None, model: .N
 pub struct Screen {
     /// The window changes it, and calls `again`.
     pub site: Site
-    /// How many of the inbox's items wait for the user.
+    /// How much on the board waits for the user: the Inbox has an item for each.
     pub inbox: u64 = 0
+    /// The list of the agents at work opens once the board is on show, as Home asked for it.
+    pub wants_working: bool = false
     pub captain_open: bool = false
     /// Linear is connected.
     pub can_sync: bool = false
@@ -119,12 +121,20 @@ pub fn Screen.on_show(s: Screen) -> Option<base.Id<base.of.Board>> { if s.page i
 /// Takes the page of the board on show. With the revision it has, that costs nothing.
 pub fn Screen.show(mut s: Screen, page: data.BoardPage, revision: u64, mut cmds: ui.Cmds<In>) {
     let same = s.on_show() == .Some(page.board.id)
-    if same && s.seen == revision { return }
+    if same && s.seen == revision { return s.working_list() }
     if !same { s.leave() }
     s.seen = revision
     s.page = .Some(page.clone())
     s.going.retain({ one => !(one.1 is .Starts { is_over: true, .. }) })
     if !s.is_ahead() { s.again(mut cmds) }
+    s.working_list()
+}
+
+/// The board's own list of its agents at work, which Home leads to. With none at work, the board is enough.
+priv fn Screen.working_list(mut s: Screen) {
+    if !s.wants_working || s.page.is_none() { return }
+    s.wants_working = false
+    if s.next.working > 0 { s.lists(.Some(.Working), "") }
 }
 
 /// Whether the board is ahead of its page. `again` would show what was before the user did something.

@@ -25,6 +25,8 @@ priv const CAUGHT: str = "caught-up"
     /// A page that an agent asks the user to open, always an `http` or `https` address.
     Page { url: str }
     Pull { url: str }
+    /// The board's own list of the agents that work on it.
+    Agents(base.Id<base.of.Board>)
 }
 
 pub enum Out {
@@ -47,13 +49,11 @@ pub enum Out {
     Say { text: str }
 }
 
-/// What a button of an item does.
-@derive(Copy, Eq) pub enum Act { Approve, KeepPlanning, Continue, Dismiss }
 
 pub enum In {
     List { what: kit.ScrollIn }
     Show(Place)
-    Do { key: str, act: Act }
+    Do { key: str, act: screens.sent.Act }
     /// `ask` is the question that was on screen.
     Form { key: str, ask: str, what: kit.FormIn }
     /// More or less of what stands behind it: a plan, the rows of a group, or the form for a change.
@@ -68,7 +68,7 @@ pub enum In {
     Tour
 }
 
-@derive(Eq) enum Line { Heading { title: str, count: u64 }, Need(str), Cleared, Settled(str), Folded, Happened(str), Rest(u64), Going(base.Id<base.of.Card>) }
+@derive(Eq) enum Line { Heading { title: str, count: u64 }, Need(str), Cleared, Settled(str), Folded, Happened(str), Rest(u64), Going(base.Id<base.of.Board>) }
 
 pub struct Home {
     /// The id of its view, which `draw` gets the last part of as its key.
@@ -230,6 +230,16 @@ priv fn Home.all_settled(s: Home) -> Vec<Settled> {
 
 fn Home.going(s: Home) -> Vec<data.CardRow> { [card.clone() for card in s.boards.agents if card.group(s.now) is .Some(group) && (group == .Running || group == .Background)] }
 
+/// The boards that have agents at work, in the order of their first, and how many each has. Home names a board once: its own list
+/// has the agents.
+fn Home.going_by_board(s: Home) -> Vec<(base.Id<base.of.Board>, u64)> {
+    let out: Vec<(base.Id<base.of.Board>, u64)> = []
+    for card in s.going() {
+        if out.view_of().find_index({ one => one.0 == card.board }) is .Some(i) { out[i].1 += 1 } else { out.push((card.board, 1)) }
+    }
+    out
+}
+
 fn Home.relist(mut s: Home) {
     s.settled = s.all_settled()
     // What stands above with its reason isn't said twice, and what the user decided is no news to them.
@@ -252,7 +262,7 @@ fn Home.relist(mut s: Home) {
     } else if !s.settled.is_empty() || !s.groups.is_empty() { lines.push(.Folded) }
     let going = s.going()
     if !going.is_empty() { lines.push(.Heading { title: "Still Going", count: going.len() }) }
-    for card in going { lines.push(.Going(card.id)) }
+    for (board, _) in s.going_by_board() { lines.push(.Going(board)) }
     if lines != s.lines {
         // The row at the top keeps its place, and those that stay their heights.
         let sizes: Vec<f32> = [if s.lines.view_of().find_index({ was => was == line }) is .Some(i) { s.list.size(i) } else { GUESS } for line in lines]
@@ -269,7 +279,7 @@ fn Home.relist(mut s: Home) {
 fn line_key(line: Line) -> str {
     match line {
         .Heading { title, .. } => "heading-$title", .Need(key) => key.clone(), .Settled(key) => key.clone(), .Happened(key) => "happened-$key"
-        .Cleared => "cleared", .Folded => "folded", .Rest(_) => "rest", .Going(card) => "going-${card.text()}"
+        .Cleared => "cleared", .Folded => "folded", .Rest(_) => "rest", .Going(board) => "going-${board.text()}"
     }
 }
 fn Home.list_id(s: Home) -> ui.Id { s.at.child("list") }
@@ -399,20 +409,14 @@ pub fn Home.undo(mut s: Home) {
     s.relist()
 }
 
-priv fn Home.does(mut s: Home, key: str, act: Act) {
+priv fn Home.does(mut s: Home, key: str, act: screens.sent.Act) {
     let .Some(item) = s.item(key) else { return }
-    let command: data.Command = match (act, item.what) {
-        (.Approve, .Approve { mission, revision, amendment, .. }) => if amendment is .Some(seq) { .Mission(.ResolveAmendment { mission, seq, approved: true }) } else { .Mission(.Approve { mission, plan_revision: .Some(revision), skip_review: false }) }
-        (.KeepPlanning, .Approve { mission, revision, amendment, .. }) => if amendment is .Some(seq) { .Mission(.ResolveAmendment { mission, seq, approved: false }) } else { .Mission(.SendBack { mission, plan_revision: .Some(revision), note: .None }) }
-        (.Continue, .Continue { mission, wave, stages, .. }) => .Mission(.Continue { mission, stage: .Some(wave_name(wave, stages)) })
-        (.Dismiss, .Card { row, .. }) => .Card(.DismissTurn { card: row.id, dismissed: true })
-        _ => return
-    }
+    let .Some(command) = screens.sent.command_of(act, item.what) else { return }
     let _ = s.asks(key, command)
 }
 
 /// "Wave 2 (S2, S3)", or the one stage that is left of it.
-fn wave_name(wave: u32, stages: Vec<str>) -> str { if stages.len() == 1 { stages[0].clone() } else { "Wave $wave (${std.text.join(stages, ", ")})" } }
+fn wave_name(wave: u32, stages: Vec<str>) -> str { screens.sent.wave_name(wave, stages) }
 
 priv fn Home.heard(mut s: Home, key: str, ask: str, move what: kit.FormIn) {
     if s.settled_of(key) is .Some(it) {

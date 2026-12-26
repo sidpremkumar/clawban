@@ -46,11 +46,11 @@ pub fn draw_tray(mut v: ui.View<In>, key: str, s: Inbox, tallest: f32, t: kit.Th
     }
 }
 
-/// "1 agent waiting · 2 need you · 1 fyi · 1 with captain". Empty when there is nothing to count.
+/// "1 agent waiting · 2 to settle · 2 need you · 1 fyi · 1 with captain". Empty when there is nothing to count.
 fn Inbox.bar_text(s: Inbox) -> str {
     let (needs, fyi, held) = s.counts()
-    let agents = s.agents.len()
-    let parts = [(agents, "$agents agent${if agents == 1 { "" } else { "s" }} waiting"), (needs, "$needs need you"), (fyi, "$fyi fyi"), (held, "$held with captain")]
+    let (agents, more) = (s.agents.len(), s.needs.len())
+    let parts = [(agents, "$agents agent${if agents == 1 { "" } else { "s" }} waiting"), (more, "$more to settle"), (needs, "$needs need you"), (fyi, "$fyi fyi"), (held, "$held with captain")]
     std.text.join([part.1.clone() for part in parts if part.0 > 0], " · ")
 }
 
@@ -73,7 +73,7 @@ priv fn draw_line(mut v: ui.View<In>, s: Inbox, in_tray: bool, i: u64, t: kit.Th
     let list = if in_tray { s.tray } else { s.tab }
     let line = list.lines[i]
     let side: f32 = if in_tray { TRAY_SIDE } else { SIDE }
-    let key = match line { .Heading { of, .. } => match of { .Agents => "heading-agents", .Minion => "heading-minion", .Review => "heading-review" }, .Nothing => "nothing", .Fold { .. } => "fold", .Settled { at } => "settled-${item_key(s.rows[at])}", _ => s.key_at(line) }
+    let key = match line { .Heading { of, .. } => match of { .Agents => "heading-agents", .Needs => "heading-needs", .Minion => "heading-minion", .Review => "heading-review" }, .Nothing => "nothing", .Fold { .. } => "fold", .Settled { at } => "settled-${item_key(s.rows[at])}", _ => s.key_at(line) }
     kit.held(mut v, key, list.scroll, i, ui.Insets { left: side, right: side, top: if i == 0 { side } else { 0.0 }, bottom: GAP }) { mut v => draw_middle(mut v, s, line, in_tray, t) }
 }
 
@@ -84,8 +84,9 @@ priv fn draw_middle(mut v: ui.View<In>, s: Inbox, line: Line, in_tray: bool, t: 
             match line {
                 .Heading { of, count } => draw_heading(mut v, s, of, count, t)
                 .Agent { at } => draw_agent(mut v, s, s.agents[at], in_tray, t)
+                .Need { at } => draw_need(mut v, s, s.needs[at], in_tray, t)
                 .Item { at } => draw_item(mut v, s, s.rows[at], in_tray, t)
-                .Nothing => v.col("empty", ui.Box { pad: ui.Insets { top: 40.0 } }) { mut v => kit.empty_state(mut v, "zero", .Empty, "tray", "Inbox zero", "Nothing is waiting on you. Decisions and actions the minion brings, and agents blocked on an answer, show up here.", t) { _ => } }
+                .Nothing => v.col("empty", ui.Box { pad: ui.Insets { top: 40.0 } }) { mut v => kit.empty_state(mut v, "zero", .Empty, "tray", "Inbox zero", "Nothing is waiting on you. Everything on this board that needs you shows up here, each with what settles it: agents' questions, missions' plans and decisions, finished work to try, and what the minion brings.", t) { _ => } }
                 .Fold { count } => kit.fold(mut v, "resolved", if !in_tray { "Resolved, $count" } else if s.settled { "Hide resolved" } else { "Show resolved" }, s.settled, t, .Settled) { _ => }
                 .Settled { at } => draw_settled(mut v, s.rows[at].item, t)
             }
@@ -96,6 +97,7 @@ priv fn draw_middle(mut v: ui.View<In>, s: Inbox, line: Line, in_tray: bool, t: 
 priv fn draw_heading(mut v: ui.View<In>, s: Inbox, of: Group, count: u64, t: kit.Theme) {
     let (icon, title, tone): (str, str, kit.Tone) = match of {
         .Agents => ("hand.raised", "Agents waiting", t.asking_tone())
+        .Needs => ("checklist", "To settle", t.asking_tone())
         .Minion => ("tray", "From the minion", if s.counts().0 > 0 { t.asking_tone() } else { .TextDim })
         .Review => ("clock", "Awaiting captain review", .TextDim)
     }
@@ -155,6 +157,35 @@ priv fn draw_agent(mut v: ui.View<In>, s: Inbox, card: data.CardRow, in_tray: bo
             1 => kit.button(mut v, "app", app, kit.ButtonLook { room }, t, .Show(.App { card: card.id, is_rex }))
             _ => kit.button(mut v, "card", "Open Card", kit.ButtonLook { room }, t, .Show(.Card(card.id)))
         } }, .Whole)
+    }
+}
+
+/// The rest of what waits on the user: a mission's question, plan or Continue, finished work to try or review, a failed agent, a pull
+/// request. Settled here where a press or an answer does it, else it leads to where it is.
+priv fn draw_need(mut v: ui.View<In>, s: Inbox, item: data.ActionItem, in_tray: bool, t: kit.Theme) {
+    let (key, ask, acts) = (need_key(item), s.ask(need_key(item)), screens.sent.acts_of(item.what))
+    let failed = item.what is .Card { row, .. } && row.needs == .Some(.Failed)
+    let icon: str = match item.what { .Question { .. } => "arrow.triangle.branch", .Approve { .. } => "doc.text", .Continue { .. } => "play", .Review { .. } => "arrow.triangle.pull", .Card { .. } => if failed { "exclamationmark.triangle" } else { "checkmark.circle" }, _ => "tray" }
+    let behind: str = match item.what { .Question { question, .. } => question.context.clone() ?? "", .Card { row, .. } => (if failed { row.failure.clone() } else { row.says.clone() }) ?? "", _ => "" }
+    let (room, busy) = (s.inside(in_tray), s.sent.is_busy(key))
+    draw_well(mut v, false, t) { mut v =>
+        v.row("title", ui.Box { gap: 6.0 }) { mut v =>
+            kit.symbol(mut v, "icon", icon, t.icon(.Meta), t.color(if failed { .RedText } else { t.asking_tone(.AmberText) }))
+            v.text_box("summary", screens.sent.title_of(item.what), .Fill, .Hug, t.strong(mut v, .Body, .Text))
+            if item.waiting_since is .Some(at) { v.text("age", s.now.since(at).compact(), t.words(mut v, .Mono, .TextFaint)) }
+        }
+        v.text_box("sort", screens.sent.sort_of(item.what), .Fill, .Hug, t.words(mut v, .Meta, if failed { .RedText } else { .TextDim }))
+        if behind.trim() != "" { v.text_box("behind", base.cut_after(behind.trim(), 400), .Fill, .Hug, t.words(mut v, .Body, .TextDim)) }
+        if ask is .Some(it) { draw_form(mut v, s, key, it, "Your answer", in_tray, t) } else { draw_trouble(mut v, s, key, t) }
+        let open: str = match item.what { .Question { .. } | .Approve { .. } | .Continue { .. } => "Open Mission", .Review { .. } => "Open Pull Request", _ => "Open Card" }
+        let place = if item.board_id is .Some(board) { screens.sent.place_of(item.what, board) } else { screens.sent.Place.Page { url: "" } }
+        let names: Vec<str> = [screens.sent.act_words(act, item.what) for act in acts]
+        names.push(open.clone())
+        let widths: Vec<f32> = [kit.button_width(mut v, name, t) for name in names]
+        kit.flow(mut v, "buttons", room, 6.0, widths, { mut v, i =>
+            if i < acts.len() { kit.button(mut v, "act-$i", names[i], kit.ButtonLook { kind: if i == 0 { .Primary } else { .Plain }, busy: busy && i == 0, disabled: busy, room }, t, .Act { key: key.clone(), act: acts[i] }) }
+            else { kit.button(mut v, "open", open, kit.ButtonLook { kind: if acts.is_empty() && ask.is_none() { .Primary } else { .Plain }, room }, t, .Show(place.clone())) }
+        }, .Whole)
     }
 }
 
