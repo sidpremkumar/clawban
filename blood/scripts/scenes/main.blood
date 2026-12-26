@@ -6,10 +6,10 @@ pub const WIDTH: f32 = 1400.0
 pub const HEIGHT: f32 = 900.0
 
 @derive(Copy, Eq, Show)
-pub enum Scene { Board, Chat, Spinner, Sidebar, Both, Bridge, Settings, BoardSettings, NewBoard, Worktrees, Missions, Canvases }
+pub enum Scene { Board, Chat, Spinner, Sidebar, Both, Bridge, Settings, BoardSettings, NewBoard, Worktrees, Missions, Canvases, Home, Work, Reviews, Command, Memory }
 
 /// The word that picks each scene, and what it shows.
-priv const SCENES: [(Scene, str, str); 12] = [
+priv const SCENES: [(Scene, str, str); 17] = [
     (.Board, "board", "Columns of cards, each scrolling by itself"),
     (.Chat, "chat", "The captain's chat, at its end"),
     (.Spinner, "spinner", "The same chat with a turn running"),
@@ -22,6 +22,11 @@ priv const SCENES: [(Scene, str, str); 12] = [
     (.Worktrees, "worktrees", "The worktrees that agents left, to tick and remove"),
     (.Missions, "missions", "A plan to approve, a build that waits and a proposal, as they stand over the chat"),
     (.Canvases, "canvases", "A board's canvases in tabs, with their menus and sheets"),
+    (.Home, "home", "Three hours of work to catch up on; the Home menu has its other states"),
+    (.Work, "work", "Work, with the plan of a mission that waits for its approval"),
+    (.Reviews, "reviews", "Reviews, with a pull request open and the chat beside it"),
+    (.Command, "command", "The Command Bar with a message to confirm, and as it rests"),
+    (.Memory, "memory", "Memory, what the harbour remembers"),
 ]
 
 fn scene_words() -> str { std.text.join([word.clone() for (_, word, _) in SCENES], ", ") }
@@ -58,6 +63,8 @@ pub enum Msg {
     Sweep { what: screens.board_settings.SweepIn }
     Missions { what: screens.missions.In }
     Canvases { what: screens.canvases.In }
+    Home { what: screens.home.In }
+    HomeIs { state: HomeState }
     Page { slot: u32, it: kit.WebEvent }
     /// What the Mac is set to.
     System { bars: kit.Bars, less_motion: bool }
@@ -94,10 +101,11 @@ pub struct Scenes {
     sweep: Vec<screens.board_settings.Sweep> = []
     missions: MissionsScene
     canvases: CanvasesScene
+    home: HomeScene
 }
 
 pub fn Scenes.new(scene: Option<Scene>, move cols: Vec<board.Column>, picks: bool) -> Scenes {
-    let s = Scenes { theme: kit.Theme.new(.Dark), scene: .None, board: board_of(move cols), sidebar: SidebarScene.alone(), both: Both.new(), bridge: BridgeScene.new(), missions: MissionsScene.new(), canvases: CanvasesScene.new(), picks }
+    let s = Scenes { theme: kit.Theme.new(.Dark), scene: .None, board: board_of(move cols), sidebar: SidebarScene.alone(), both: Both.new(), bridge: BridgeScene.new(), missions: MissionsScene.new(), canvases: CanvasesScene.new(), home: HomeScene.new(.CatchUp), picks }
     s.show(scene)
     s
 }
@@ -151,7 +159,7 @@ fn Scenes.put_chat(mut s: Scenes, move c: chat.Screen) {
 }
 
 priv fn draw_list(t: kit.Theme, mut v: ui.View<Msg>) {
-    v.col("list", ui.Box { w: .Fill, h: .Fill, gap: kit.SPACE_MD, pad: ui.Insets { left: 40.0, right: 40.0, top: 60.0 } }) { mut v =>
+    v.col("list", ui.Box { w: .Fill, h: .Fill, gap: kit.SPACE_XS, pad: ui.Insets { left: 40.0, right: 40.0, top: 60.0 } }) { mut v =>
         for (scene, word, says) in SCENES {
             let look = v.style(ui.Style { bg: .Some(t.color(.Card)), hover_bg: .Some(t.color(.CardHover)), radius: kit.RADIUS_LG, pad: ui.Insets.all(kit.SPACE_LG) })
             v.col(word, ui.Box { w: .Fill, gap: kit.SPACE_XS, style: look }) { mut v =>
@@ -167,7 +175,7 @@ impl shell.App<Win, Msg> for Scenes {
     fn theme(s: Self) -> view kit.Theme { s.theme }
 
     fn windows(s: Self) -> Vec<shell.Spec<Win>> {
-        // In the middle of the bar over the sidebar, as the Rust app's `TRAFFIC_LIGHTS`.
+        // In the middle of the bar over the sidebar, as in the older app.
         let lights: Option<(f32, f32)> = if s.scene is .Some(.Sidebar | .Both) { .Some((14.0, 15.0)) } else { .None }
         [shell.Spec { win: Win.Main, title: "Clawban scenes", w: WIDTH, h: HEIGHT, lights }]
     }
@@ -182,6 +190,7 @@ impl shell.App<Win, Msg> for Scenes {
         m.line()
         for (scene, word, _) in SCENES { m.item_if(s.picks, word, .Show { scene: .Some(scene) }) }
         m.end()
+        if s.scene is .Some(.Home) { HomeScene.menu(s.home, mut m) }
         m.begin("View")
         m.choice("Dark", .Look { is: .Dark }, s.theme.look is .Dark)
         m.choice("Light", .Look { is: .Light }, s.theme.look is .Light)
@@ -208,6 +217,11 @@ impl shell.App<Win, Msg> for Scenes {
                 .Some(.Worktrees) => draw_sweep(s.theme, s.sweep[0], mut v)
                 .Some(.Missions) => s.missions.draw(s.theme, mut v)
                 .Some(.Canvases) => draw_canvases(s.theme, s.canvases, mut v)
+                .Some(.Home) => s.home.draw(s.theme, mut v)
+                .Some(.Work) => draw_work(s.theme, mut v)
+                .Some(.Reviews) => draw_reviews(s.theme, mut v)
+                .Some(.Command) => draw_command(s.theme, mut v)
+                .Some(.Memory) => draw_memory(s.theme, mut v)
                 .Some(_) => v.scope("talk", { move it => .Chat { it } }, { mut v => s.chat[0].draw(s.theme, mut v, { mut _v, _item => }) })
             }
         }
@@ -290,6 +304,8 @@ impl shell.App<Win, Msg> for Scenes {
                 mine.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Sweep { what: move what } })) })
             }
             .Missions { what } => s.missions.on(what.clone(), mut cmds)
+            .Home { what } => s.home.on(what.clone(), mut cmds)
+            .HomeIs { state } => s.home = HomeScene.new(state)
             .Canvases { what } => {
                 let mine = ui.Cmds.new<screens.canvases.In>()
                 s.canvases.s.on(what.clone(), mut mine)
@@ -353,6 +369,7 @@ impl shell.App<Win, Msg> for Scenes {
         if s.sweep.len() > 0 && s.sweep[0].measured(scene) { again = true }
         if s.scene is .Some(.Missions) && s.missions.s.measured(scene, now_ns) { again = true }
         if s.scene is .Some(.Canvases) && s.canvases.s.measured(scene, now_ns) { again = true }
+        if s.scene is .Some(.Home) && s.home.s.measured(scene) { again = true }
         s.heed() || again
     }
 
@@ -364,6 +381,7 @@ impl shell.App<Win, Msg> for Scenes {
     fn prepare(mut s: Self, _win: Win, size: ui.Size, measure: |str, ui.Font| -> f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {
         s.both.panel.room = size.w - s.sidebar.s.wide()
         s.bridge.s.width = size.w
+        s.home.s.width = size.w
         s.bridge.s.pages.dress(kit.Palette.plain(s.theme.look), s.theme.scaled(1.0))
         if s.chat.len() > 0 { s.chat[0].prepare(s.chat_room(size.w), s.theme, measure, stops) }
     }

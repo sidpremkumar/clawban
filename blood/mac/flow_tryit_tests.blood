@@ -1,0 +1,123 @@
+/// "Try it" on a task and on a pull request: which app may be shown as what, one stage for both sizes, and the way back.
+namespace mac
+
+priv const HERE: str = "4f2a9c81d0b7e6355a1c2d3e4f5061728394a5b6"
+priv const THERE: str = "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432"
+priv const FERRY_AT: u16 = 45901
+
+/// The app of the first task of `samples.flow()`, or of any other made-up card, as their ids begin alike.
+priv fn ferry(commit: str, at: str = "/work/ferry", generation: u64 = 1) -> data.WorldSummary {
+    let w = live_world("w-card-00000000", at, "ferry", FERRY_AT)
+    w.commit = commit.clone()
+    w.generation = generation
+    w
+}
+/// As the main loop: Workshop's orders, then the window once more.
+priv fn Rig.syncs(mut r: Rig, host: u64) needs { shell.Stages, ui.WindowHost, std.sys.Fs, std.sys.Random, outside.Hashes } {
+    let _ = r.a.sync_workshop(.Some(host))
+    r.hear(.Front { is: true })
+}
+priv fn in_state(state: data.WorldState) -> data.WorldSummary { let w = ferry(HERE); w.state = state; w }
+
+test "only the app of the exact commit is shown, and every other case says what is wrong" {
+    let task = Tried { card: .Some(samples.id(1)) }
+    let pull = Tried { card: .Some(samples.id(1)), head: THERE, is_pull: true }
+    let at = files.Checkout { branch: "ferry", commit: HERE }
+    assert judge_trial(task, .None, at) is .Idle && judge_trial(task, .Some(in_state(.Suspended)), at) is .Idle
+    assert judge_trial(task, .Some(in_state(.Ready)), at) is .Starting { .. }
+    assert judge_trial(task, .Some(in_state(.Passed)), at) is .Unavailable { why } && why.contains("none of them serves a page")
+    assert judge_trial(task, .Some(ferry(HERE)), at) is .Live
+    assert judge_trial(Tried { card: .Some(samples.id(1)), head: HERE, is_pull: true }, .Some(ferry(HERE)), files.Checkout {}) is .Live
+    // (what is tried, what runs, what the folder has, what the reason names)
+    let cases: Vec<(Tried, data.WorldSummary, files.Checkout, str)> = [
+        (task.clone(), ferry(THERE), at.clone(), "version 9f8e7d6, and the work is at 4f2a9c8")
+        (pull.clone(), ferry(HERE), at.clone(), "version 4f2a9c8, and the pull request is at 9f8e7d6")
+        (task.clone(), ferry(""), at.clone(), "Nobody knows which commit")
+        (task.clone(), ferry(HERE), files.Checkout { branch: "ferry" }, "can't be read")
+        (task.clone(), in_state(.Invalid), at.clone(), "didn't start")
+        (Tried { why: "No task here" }, ferry(HERE), at.clone(), "No task here")
+    ]
+    for (it, runs, folder, words) in cases {
+        let says = judge_trial(it, .Some(runs.clone()), folder)
+        assert says is .Unavailable { why } && why.contains(words)
+    }
+}
+
+test "the app of a task gets the whole window and gives it back on one stage that opens once, and the draft stays" {
+    let host: u64 = 131
+    provide { shell.Stages, ui.WindowHost, std.sys.Host, outside.CommonCrypto, outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "ferry")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        std.sys.Fs.make_dir_all(dir.join(".git")?)?
+        std.sys.write_text(dir.join(".git/HEAD")?, HERE)?
+        let at = dir.path()
+        let r = working()
+        r.press("Moor the ferry")
+        let Some((item, asked)) = r.a.window.work.screen.asked() else { assert false; return }
+        r.hear(.Work { what: .Form { key: "ask-${item.id.subject}@${item.id.generation}", ask: asked.id.clone(), what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "Take the left one, and" } } } } })
+        assert r.says("Take the left one, and")
+        assert r.a.window.reads.contains(.Workshop)
+        r.worlds(2, [ferry(HERE, at)])
+        r.syncs(host)
+        assert r.a.window.tryit.trial.is_live() && r.says("Test data, nothing real")
+        let (stage, mounted) = (shell.Stages.store_id(host, WORKSHOP_SLOT), r.a.window.workshop.mounted.clone())
+        assert stage != 0 && mounted.is_some()
+        r.press("Try it, ")
+        assert r.a.window.tryit.full && r.says("You're driving") && !r.says("To: Moor the ferry")
+        r.syncs(host)
+        assert r.a.window.tryit.catches
+        // What the stage says when Esc comes while its page has the keyboard.
+        r.a.escapes_try()
+        // It is told within the same turn, so the next frame flies back.
+        assert !r.a.window.tryit.catches
+        r.hear(.Minute)
+        assert !r.a.window.tryit.full && r.says("Take the left one, and") && !r.says("You're driving")
+        r.syncs(host)
+        assert !r.a.window.tryit.catches
+        assert shell.Stages.store_id(host, WORKSHOP_SLOT) == stage && r.a.window.workshop.mounted == mounted
+        assert !r.a.window.workshop.screen.outs.any({ o => o is .Open { .. } })
+        // Out of the whole window the stage has no more to say.
+        r.a.escapes_try()
+        assert r.a.window.work.screen.open.is_some()
+        // The folder moves on, and the app is no longer the work's.
+        r.press("Try it, ")
+        std.sys.write_text(dir.join(".git/HEAD")?, THERE)?
+        r.a.window.tryit.looked_ms = 0
+        r.a.window.tryit.place = ""
+        r.syncs(host)
+        assert !r.a.window.tryit.full && r.says("Check unavailable") && shell.Stages.store_id(host, WORKSHOP_SLOT) == 0
+        shell.Stages.close_all()
+    }
+}
+
+test "a pull request on no task can't be tried and says why, and nothing else that runs is shown instead" {
+    let host: u64 = 132
+    provide { shell.Stages, ui.WindowHost, std.sys.Host, outside.CommonCrypto, outside.AppleHashes } {
+        let r = in_reviews()
+        r.turns_to(7)
+        r.worlds(9, [ferry(HEAD_WAS), live_world("w-main", "/src/harbour", "main", 45902)])
+        r.syncs(host)
+        assert r.says("Try it. Check unavailable: No task here has this pull request, so there is no folder to run it from.")
+        assert !r.a.window.tryit.trial.is_live() && shell.Stages.store_id(host, WORKSHOP_SLOT) == 0
+        shell.Stages.close_all()
+    }
+}
+
+test "a pull request of a task shows its app at the head only, and a push ends that" {
+    let host: u64 = 133
+    provide { shell.Stages, ui.WindowHost, std.sys.Host, outside.CommonCrypto, outside.AppleHashes } {
+        let r = in_reviews()
+        r.brings(.AllPulls, .AllPulls(data.PullsPage { rest: [data.PullRow { group: "acme/harbour", pull: mate(7), card: .Some(samples.id(1)) }] }))
+        r.turns_to(7)
+        r.pens(0, "Seven needs a knot")
+        r.worlds(9, [ferry(HEAD_WAS)])
+        r.syncs(host)
+        assert r.a.window.tryit.trial.is_live()
+        r.press("Try it, ")
+        assert r.says("You're driving")
+        r.brings(.Pull(mate_url(7)), .Pull(mate_page(7, PUSHED)))
+        r.syncs(host)
+        assert !r.a.window.tryit.full && r.says("Check unavailable") && r.a.window.pulls.has_draft() && shell.Stages.store_id(host, WORKSHOP_SLOT) == 0
+        shell.Stages.close_all()
+    }
+}

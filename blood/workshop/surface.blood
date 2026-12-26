@@ -1,0 +1,278 @@
+/// The 5-call `Surface` trait behind which WKWebView (`stage.m`) and future backends (e.g. Chromium CDP) sit.
+namespace workshop
+
+@derive(Eq, Show)
+pub enum SurfaceInput {
+    ClickSelector { selector: str }
+    ClickAt { x: f64, y: f64 }
+    Focus { selector: str }
+    Blur
+    TypeText { selector: str, text: str }
+    OptionKey { down: bool }
+    SetPinMode { on: bool }
+    PinSelector { selector: str }
+    SetSchedule { json: str }
+    SetChaos { json: str }
+    SetPageZoom { zoom: f64 }
+    SemanticClick { action_id: u64, test_id: str = "", aria_role: str = "", aria_name: str = "", app_key: str = "", selector: str = "" }
+    SemanticType { action_id: u64, test_id: str = "", aria_role: str = "", aria_name: str = "", app_key: str = "", selector: str = "", text: str = "" }
+    SnapshotDom
+    HttpSend { method: str, path: str, body: str = "", duplicate: u32 = 0, idempotency_key: str = "" }
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+priv struct WireInput {
+    kind: str
+    @std.Json(omit_empty: true) selector: Option<str> = .None
+    @std.Json(omit_empty: true) text: Option<str> = .None
+    @std.Json(omit_empty: true) x: Option<f64> = .None
+    @std.Json(omit_empty: true) y: Option<f64> = .None
+    @std.Json(omit_empty: true) down: Option<bool> = .None
+    @std.Json(omit_empty: true) on: Option<bool> = .None
+    @std.Json(omit_empty: true) action_id: Option<u64> = .None
+    @std.Json(omit_empty: true) test_id: Option<str> = .None
+    @std.Json(omit_empty: true) aria_role: Option<str> = .None
+    @std.Json(omit_empty: true) aria_name: Option<str> = .None
+    @std.Json(omit_empty: true) app_key: Option<str> = .None
+    @std.Json(omit_empty: true) method: Option<str> = .None
+    @std.Json(omit_empty: true) path: Option<str> = .None
+    @std.Json(omit_empty: true) duplicate: Option<u32> = .None
+}
+
+priv fn opt_str(s: str) -> Option<str> { if s.is_empty() { .None } else { .Some(s.clone()) } }
+
+/// Serializes `SurfaceInput` to the JSON object `stage.m`'s `__workshopSendInput` expects.
+pub fn SurfaceInput.to_json(input: SurfaceInput) -> str {
+    let w: WireInput = match input {
+        .ClickSelector { selector } => WireInput { kind: "click", selector: .Some(selector.clone()) }
+        .ClickAt { x, y } => WireInput { kind: "click", x: .Some(x), y: .Some(y) }
+        .Focus { selector } => WireInput { kind: "focus", selector: .Some(selector.clone()) }
+        .Blur => WireInput { kind: "blur" }
+        .TypeText { selector, text } => WireInput { kind: "type", selector: opt_str(selector), text: .Some(text.clone()) }
+        .OptionKey { down } => WireInput { kind: "option", down: .Some(down) }
+        .SetPinMode { on } => WireInput { kind: "pinMode", on: .Some(on) }
+        .PinSelector { selector } => WireInput { kind: "pin", selector: .Some(selector.clone()) }
+        .SetSchedule { json } => return json.clone()
+        .SetChaos { json } => return json.clone()
+        .SetPageZoom { zoom } => return "{\"kind\":\"zoom\",\"zoom\":$zoom}"
+        .SemanticClick { action_id, test_id, aria_role, aria_name, app_key, selector } => WireInput { kind: "semanticClick", action_id: .Some(action_id), test_id: opt_str(test_id), aria_role: opt_str(aria_role), aria_name: opt_str(aria_name), app_key: opt_str(app_key), selector: opt_str(selector) }
+        .SemanticType { action_id, test_id, aria_role, aria_name, app_key, selector, text } => WireInput { kind: "semanticType", action_id: .Some(action_id), test_id: opt_str(test_id), aria_role: opt_str(aria_role), aria_name: opt_str(aria_name), app_key: opt_str(app_key), selector: opt_str(selector), text: .Some(text.clone()) }
+        .SnapshotDom => WireInput { kind: "domSnapshot" }
+        .HttpSend { method, path, body, duplicate, .. } => WireInput { kind: "httpSend", method: opt_str(method), path: opt_str(path), text: opt_str(body), duplicate: if duplicate > 0 { .Some(duplicate) } else { .None } }
+    }
+    std.json.encode(w)
+}
+
+@derive(Eq, Show)
+pub struct PinHit {
+    pub tag: str = "", pub selector: str = "", pub test_id: str = "", pub aria_role: str = "", pub aria_name: str = ""
+    pub source: str = "", pub href: str = "", pub chain: Vec<str> = []
+    pub x: i64 = 0, pub y: i64 = 0, pub w: i64 = 0, pub h: i64 = 0
+    pub text: str = "", pub pin_mode: bool = false, pub url: str = ""
+}
+
+@derive(Eq, Show)
+pub struct XrayHit {
+    pub selector: str
+    pub chain: Vec<str> = []
+    pub tag: str = ""
+    pub text: str = ""
+    pub x: i64 = 0
+    pub y: i64 = 0
+    pub w: i64 = 0
+    pub h: i64 = 0
+}
+
+@derive(Eq, Show)
+pub enum SurfaceEvent {
+    Loaded { url: str }
+    Failed { why: str }
+    Request(RequestRecord)
+    Mutated { id: u64, selectors: Vec<str> }
+    Flow(FlowUnit)
+    TrustRefused(TrustRefusal)
+    Hovered(XrayHit)
+    XrayCleared { suppressed: bool }
+    Pinned(PinHit)
+    PinModeChanged { on: bool }
+    MasterAction(SemanticAction)
+    SemanticReplay(SemanticReplayResult)
+    DomSnapshot(DomSummary)
+    Closed { why: str }
+}
+
+/// The 5-call browser surface boundary shared by WKWebView (`stage.m`) and future backends.
+pub trait Surface {
+    fn open(mut s: Self, url: str) -> bool
+    fn inspect_at(mut s: Self, x: f64, y: f64)
+    fn send_input(mut s: Self, input: SurfaceInput)
+    fn read_events(mut s: Self) -> Vec<SurfaceEvent>
+    fn close(mut s: Self)
+}
+
+/// Effectful 5-call `Surface` service for live native drivers (such as `shell.Stages` in `mac/workshop.blood`).
+pub service LiveSurface {
+    fn open(url: str) -> bool;
+    fn inspect_at(x: f64, y: f64);
+    fn send_input(input: SurfaceInput);
+    fn read_events() -> Vec<SurfaceEvent>;
+    fn close();
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+priv struct WireNet {
+    kind: str = ""
+    id: u64 = 0
+    transport: str = "fetch"
+    method: str = "GET"
+    url: str = ""
+    status: u64 = 0
+    duration_ms: f64 = 0.0
+    click_selector: str = ""
+    error: str = ""
+    traceparent: str = ""
+    selectors: Vec<str> = []
+    start_ms: f64 = 0.0
+    coverage: str = "covered"
+    state: str = "done"
+    detail: str = ""
+    rule_id: u64 = 0
+    tier: str = "Foreign"
+    reason: str = ""
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+priv struct WireXray {
+    kind: str = ""
+    selector: str = ""
+    chain: Vec<str> = []
+    tag: str = ""
+    text: str = ""
+    x: i64 = 0
+    y: i64 = 0
+    w: i64 = 0
+    h: i64 = 0
+    suppressed: bool = false
+}
+
+/// Parses a `STAGE_NET` JSON payload emitted by `stage.m`'s `pageWorld` hook.
+pub fn parse_net_payload(raw: str) -> Option<SurfaceEvent> {
+    let .Ok(msg) = (try std.json.decode<WireNet>(raw)) else { return .None }
+    if msg.kind == "net" {
+        let status = std.num.min(msg.status, 9999).to_u32()
+        return .Some(.Request(RequestRecord {
+            id: msg.id, transport: msg.transport, method: msg.method, url: msg.url
+            status, duration_ms: msg.duration_ms, click_selector: msg.click_selector, error: msg.error, traceparent: msg.traceparent
+        }))
+    }
+    if msg.kind == "attr" && msg.id > 0 && !msg.selectors.is_empty() {
+        return .Some(.Mutated { id: msg.id, selectors: msg.selectors })
+    }
+    if msg.kind == "flow" {
+        let status = std.num.min(msg.status, 9999).to_u32()
+        let coverage: FlowCoverage = if msg.coverage == "uncovered" { .Uncovered } else { .Covered }
+        let state: FlowState = match msg.state {
+            "pending" => .Pending
+            "held" => .Held
+            "delayed" => .Delayed
+            "dropped" => .Dropped
+            "refused" => .Refused
+            _ => .Done
+        }
+        return .Some(.Flow(FlowUnit {
+            id: msg.id
+            transport: msg.transport
+            method: msg.method
+            url: msg.url
+            status
+            start_ms: msg.start_ms
+            duration_ms: msg.duration_ms
+            coverage
+            state
+            detail: msg.detail
+        }))
+    }
+    if msg.kind == "refused" {
+        let tier: TrustTier = match msg.tier {
+            "Owned" => .Owned
+            "Preview" => .Preview
+            _ => .Foreign
+        }
+        return .Some(.TrustRefused(TrustRefusal {
+            rule_id: msg.rule_id
+            tier
+            method: msg.method
+            url: msg.url
+            reason: msg.reason
+        }))
+    }
+    .None
+}
+
+/// Parses a `STAGE_XRAY` JSON payload emitted by `stage.m`'s isolated `workshop` world.
+pub fn parse_xray_payload(raw: str) -> Option<SurfaceEvent> {
+    let .Ok(msg) = (try std.json.decode<WireXray>(raw)) else { return .None }
+    if msg.kind == "hover" && !msg.selector.is_empty() {
+        return .Some(.Hovered(XrayHit {
+            selector: msg.selector, chain: msg.chain, tag: msg.tag, text: msg.text
+            x: msg.x, y: msg.y, w: msg.w, h: msg.h
+        }))
+    }
+    if msg.kind == "clear" {
+        return .Some(.XrayCleared { suppressed: msg.suppressed })
+    }
+    .None
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+priv struct WirePin {
+    kind: str = "", tag: str = "", selector: str = "", test_id: str = "", aria_role: str = "", aria_name: str = ""
+    source: str = "", href: str = "", chain: Vec<str> = [], x: i64 = 0, y: i64 = 0, w: i64 = 0, h: i64 = 0
+    text: str = "", pin_mode: bool = false, url: str = "", on: bool = false
+}
+
+/// Parses a `STAGE_PIN` JSON payload emitted by `stage_pick.m` inside the isolated `workshop` world.
+pub fn parse_pin_payload(raw: str) -> Option<SurfaceEvent> {
+    let .Ok(m) = (try std.json.decode<WirePin>(raw)) else { return .None }
+    if m.kind == "pinMode" { return .Some(.PinModeChanged { on: m.on }) }
+    if m.kind == "pin" && (!m.selector.is_empty() || !m.tag.is_empty()) {
+        return .Some(.Pinned(PinHit {
+            tag: m.tag, selector: m.selector, test_id: m.test_id, aria_role: m.aria_role, aria_name: m.aria_name
+            source: m.source, href: m.href, chain: m.chain, x: m.x, y: m.y, w: m.w, h: m.h
+            text: m.text, pin_mode: m.pin_mode, url: m.url
+        }))
+    }
+    .None
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+priv struct WireSemantic {
+    kind: str = "", action_id: u64 = 0, found: bool = false, matched_by: str = "", anchor: str = ""
+    test_id: str = "", aria_role: str = "", aria_name: str = "", app_key: str = "", selector: str = ""
+    tag: str = "", text: str = "", x: i64 = 0, y: i64 = 0, w: i64 = 0, h: i64 = 0
+    viewport_width: u64 = 0, mobile_collapsed: bool = false, order_count: u64 = 0
+    rendered_note: str = "", committed_note: str = "", race_status: str = "", visible_anchors: Vec<str> = []
+}
+
+/// Parses a `STAGE_SEMANTIC` JSON payload emitted by `stage.m` (`masterClick`, `semanticResult`, `domSummary`).
+pub fn parse_semantic_payload(raw: str) -> Option<SurfaceEvent> {
+    let .Ok(m) = (try std.json.decode<WireSemantic>(raw)) else { return .None }
+    if m.kind == "masterClick" {
+        let target = SemanticTarget { test_id: m.test_id, aria_role: m.aria_role, aria_name: m.aria_name, app_key: m.app_key, selector: m.selector }
+        return .Some(.MasterAction(SemanticAction { action_id: 0, kind: "click", target, text: "" }))
+    }
+    if m.kind == "semanticResult" {
+        return .Some(.SemanticReplay(SemanticReplayResult {
+            action_id: m.action_id, found: m.found, matched_by: m.matched_by, anchor: m.anchor, selector: m.selector
+            x: m.x, y: m.y, w: m.w, h: m.h, viewport_width: std.num.min(m.viewport_width, 9999).to_u32(), mobile_collapsed: m.mobile_collapsed
+        }))
+    }
+    if m.kind == "domSummary" {
+        return .Some(.DomSnapshot(DomSummary {
+            viewport_width: std.num.min(m.viewport_width, 9999).to_u32(), order_count: m.order_count
+            rendered_note: m.rendered_note, committed_note: m.committed_note, race_status: m.race_status
+            mobile_collapsed: m.mobile_collapsed, visible_anchors: m.visible_anchors
+        }))
+    }
+    .None
+}

@@ -26,9 +26,11 @@ test "each setting can be set to what it is at first, and one that can be unset 
         for s in tables.settings() {
             let at: Option<json.Node> = .Some(first.clone())
             for name in s.key.split(".") { at = if at is .Some(node) { node.get(name) } else { .None } }
-            // Only one that isn't set isn't in the file.
-            assert at.is_some() || s.kind.starts_with("Option<")
-            let _ = o.act(setting(s.key, if at is .Some(node) { text[node.start..node.end].clone() } else { "null" }), AT)?
+            // Only one that isn't set isn't in the file, and what came after the older app, until something in it is changed.
+            let is_later: bool = s.section is "voice" | "skills"
+            assert at.is_some() != (is_later || s.kind.starts_with("Option<"))
+            let first: str = if !is_later { "null" } else if s.kind == "VoiceBackend" { s.choices[0].0.clone() } else { s.start.clone() }
+            let _ = o.act(setting(s.key, if at is .Some(node) { text[node.start..node.end].clone() } else { first }), AT)?
         }
         assert o.settings.value == data.Settings {} && o.last() == 0
         for (value, is) in [("\"opus\"", Option<str>.Some("opus")), ("\"a \\\"b\\\"\"", .Some("a \"b\"")), ("null", .None)] {
@@ -38,12 +40,29 @@ test "each setting can be set to what it is at first, and one that can be unset 
     }
 }
 
+test "voice and skills are in the file from their first change until all is as it was" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        for (key, value) in [("voice.sttBackend", "\"whisper_cpp\""), ("voice.ttsBackend", "\"off\""), ("skills.trustedRepos", "[\"/w/garden\"]"), ("skills.selectedPacks", "[\"/w/garden:review\"]")] { let _ = o.act(setting(key, value), AT)? }
+        assert o.settings.value.voice_now() == data.SettingsVoice { stt_backend: .WhisperCpp, tts_backend: .Off }
+        assert o.settings.value.skills_now() == data.SettingsSkills { selected_packs: ["/w/garden:review"], trusted_repos: ["/w/garden"] }
+        assert std.json.decode<json.Kept<data.Settings>>(std.sys.Fs.read_text(SAVED)?)? == o.settings
+        for (key, value) in [("voice.sttBackend", "\"apple\""), ("voice.ttsBackend", "\"apple\""), ("skills.trustedRepos", "[]"), ("skills.selectedPacks", "[]")] { let _ = o.act(setting(key, value), AT)? }
+        let text: str = std.sys.Fs.read_text(SAVED)?
+        assert o.settings.value == data.Settings {} && !text.contains("voice") && !text.contains("skills")
+    }
+}
+
 test "what is no setting, no value for it or not from the user is refused, and nothing changes" {
     provide { files.Fake, Titles } {
         let o: Owner = opened("one")?
         for (key, value) in [
             ("appearance", "{}"), ("appearance.moon", "true"), ("", "1"), ("schema", "2"), ("grafana.token", "\"x\""), ("app.dockBadge", "1"), ("app.dockBadge", ""), ("app.dockBadge", "tru")
             ("appearance.mode", "\"blue\""), ("missions.maxParallelStages", "-1"), ("review.bots", "[1]")
+            // A command is no setting, and what hears doesn't speak.
+            ("voice.sttCommand", "\"say\""), ("voice.ttsCommand", "\"say\""), ("voice.sttBackend", "\"/bin/sh\""), ("voice.sttBackend", "\"off\""), ("voice.ttsBackend", "\"hex\""), ("voice.ttsBackend", "\"whisper_cpp\"")
+            ("voice.spokenAcks", "null"), ("voice", "{}"), ("skills.selectedPacks", "[\"\"]"), ("skills.selectedPacks", "\"review\""), ("labs.voice", "true")
+            ("skills.trustedRepos", "[\"garden\"]"), ("skills.trustedRepos", "[\"/\"]"), ("skills.trustedRepos", "[\"/w/../etc\"]"), ("skills.trustedRepos", "[\"~/w\"]")
             // Two settings at once, or the end of the file.
             ("app.dockBadge", "false,\"tourSeen\":true"), ("app.dockBadge", "false}"), ("app.dockBadge", "false} {"),
         ] {
@@ -342,5 +361,19 @@ test "an argument that no agent starts with isn't added, and one that is there a
         // The others' arguments are their own.
         let o: Owner = opened("one")?
         assert why(try o.act(setting("rex.arguments.claude", "[\"--permission-mode\",\"bypassPermissions\"]"), AT)).contains(" --permission-mode.") && (try o.act(setting("rex.arguments.claude", "[\"--yolo\"]"), AT)).is_ok()
+    }
+}
+
+test "the packs that a look found stay until the next look, whatever else is found out" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        let done: data.Answer = data.Answer { made: [], notes: [] }
+        o.has_set_up(SetUp { answer: done.clone(), ready: .Some(Map.new()), packs: .Some(["review", "/w/garden:deploy"]) }, AT)?
+        let secrets: Map<str, bool> = Map.new()
+        secrets.insert(data.LINEAR_KEY.clone(), true)
+        o.has_set_up(SetUp { answer: done.clone(), ready: .Some(secrets) }, AT)?
+        for key in ["pack:review", "pack:/w/garden:deploy", data.LINEAR_KEY] { assert o.settings_page().ready.lookup(key) == .Some(true) }
+        o.has_set_up(SetUp { answer: done, packs: .Some(["review"]) }, AT)?
+        assert o.settings_page().ready.len() == 2 && o.settings_page().ready.lookup("pack:/w/garden:deploy") is .None
     }
 }

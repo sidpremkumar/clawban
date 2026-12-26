@@ -21,7 +21,7 @@ fn panes_of(boards: data.Workspace) -> Option<Vec<(str, base.TextId<base.of.Thre
     for card in boards.cards {
         if card.value.agent is .Some(agent) && agent.value.rex is .Some(pane) && next_look(agent.value, .None, false).is_some() { out.push((pane.value.block_id.text.clone(), agent.value.thread_id.clone())) }
     }
-    let has_seat: bool = boards.boards.any({ board => board.value.completed_at.is_none() && boards.seats_on(board.value.id).any({ sits => sits.1.runs_in() == .Rex }) })
+    let has_seat: bool = boards.boards.any({ board => board.value.completed_at.is_none() && (boards.seats_on(board.value.id).any({ sits => sits.1.runs_in() == .Rex }) || board.value.has_rex_chat()) })
     if out.is_empty() && !has_seat { .None } else { .Some(out) }
 }
 

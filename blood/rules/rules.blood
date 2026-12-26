@@ -27,14 +27,15 @@ pub layer Rules: data.BoardRules {
                 unwatch_pull(mut boards, board, pull, thread, by)?
                 data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
             }
-            // Missions and settings are not for these rules.
-            .Mission(_) | .App(_) => fail no("The boards don't know that command.")
+            // Missions, settings and the journal are not for these rules.
+            .Mission(_) | .App(_) | .Journal(_) => fail no("The boards don't know that command.")
         }
         tidy_asked(mut boards, now.seen.at)
         out
     }
     fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { crew_prompt(boards, settings, board, seat) }
     fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { page_of(boards, what, seen) }
+    fn needs_you(boards: data.Workspace, seen: data.Seen, paused: [data.BridgeRow], pulls: [data.SeenPull]) -> data.NeedsYouPage { needs_you(boards, seen, paused, pulls) }
     fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, fence: base.Fence) -> data.Aside { beside(boards, board, seat, fence) }
 }
 

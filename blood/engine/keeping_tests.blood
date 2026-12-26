@@ -172,7 +172,7 @@ fn keeps(what: str, who: crew.Sitter, fails: Vec<(str, outside.Fault)>, status: 
         b.server.owner.look(.Some(.Board(HOME)), .None, AT)
         let desk: Desk = Desk.open(mut b.hub)?
         defer desk.release()
-        let said: str = provide { InKeeps(desk.door, desk.bell), InChairs(desk.door, desk.bell) } {
+        let said: str = provide { outside.Others = NoFiles, InKeeps(desk.door, desk.bell), InChairs(desk.door, desk.bell, Homes { home: "/h" }) } {
             scope {
                 let path: str = b.path.clone()
                 let loop_of_crew = fork { kept(path, what, who) }

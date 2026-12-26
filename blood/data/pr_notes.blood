@@ -1,0 +1,44 @@
+/// What the user writes beside a pull request, as two types that never become one another: a [[PrivateNote]] goes to Clawban's chat and a
+/// [[PublicDraft]] goes to GitHub. Only the second fits into a [[PullAct]], so the compiler refuses a note on its way to GitHub.
+namespace data
+
+/// For Clawban alone. Nothing here turns it into a draft, and its text is read by whoever starts or feeds the chat.
+@derive(std.Json, Eq) pub struct PrivateNote { priv text: str = "" }
+pub fn PrivateNote.new(text: str) -> PrivateNote { PrivateNote { text: text.clone() } }
+pub fn PrivateNote.words(n: PrivateNote) -> str { n.text.clone() }
+
+/// For everybody who can read the pull request.
+@derive(std.Json, Eq) pub struct PublicDraft { priv text: str = "" }
+pub fn PublicDraft.new(text: str) -> PublicDraft { PublicDraft { text: text.clone() } }
+pub fn PublicDraft.words(d: PublicDraft) -> str { d.text.clone() }
+
+/// A comment on lines of a file, with the commit whose line numbers it means. `start_line` is the first of several.
+@derive(std.Json, Eq) pub struct AnchoredDraft {
+    pub head_sha: str, pub file_path: str, pub side: DiffSide = .Right, pub start_line: Option<u32> = .None, pub line: u32, pub body: PublicDraft
+}
+
+/// A pull request by itself, without a card, a mission or a review board. GitHub tells no two repositories apart by capitals.
+@derive(std.Json, Eq) pub struct BarePrKey { pub host: str, pub repo: str, pub number: u64 }
+
+/// `.None` for the address of anything else, or of another host.
+pub fn BarePrKey.of(url: str) -> Option<BarePrKey> {
+    let (repo, number): (str, u64) = pull_parts(url)?
+    .Some(BarePrKey { host: "github.com", repo: std.text.lower(repo), number })
+}
+/// `github.com/acme/garden#7`, which its chat and its drafts are kept by.
+pub fn BarePrKey.text(k: BarePrKey) -> str { "${k.host}/${k.repo}#${k.number}" }
+pub fn BarePrKey.url(k: BarePrKey) -> str { "https://${k.host}/${k.repo}/pull/${k.number}" }
+
+/// Whether a chat about any pull request can run there: it needs a folder, and an app to run in.
+pub fn Board.hosts_chats(b: Board) -> bool { b.completed_at.is_none() && (b.t3.is_some() || b.rex.is_some()) }
+
+/// Who has that chat now. One that a review board already had stays the one.
+pub fn Board.pull_chat(b: Board, with: ReviewChat) -> Option<Coordinator> {
+    if b.review is .Some(review) && review.value.chat(with) is .Some(one) { return .Some(one) }
+    let .Pull { pull, .. } = with else { return .None }
+    let one: json.Kept<Coordinator> = b.pull_chats.lookup(BarePrKey.of(pull)?.text())?
+    .Some(one.value)
+}
+
+/// Whether a chat about a pull request runs in Rex, which only says how its program ended to who listens.
+pub fn Board.has_rex_chat(b: Board) -> bool { b.pull_chats.keys().any({ key => b.pull_chats.lookup(key) is .Some(one) && one.value.runs_in() == .Rex }) }

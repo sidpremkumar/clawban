@@ -1,0 +1,23 @@
+/// `clawban-workshop`, the 4th crash-isolated program supervised beside `clawban-engine`.
+/// Sole writer of the Workshop World Graph (`.bdb` + plain JSON originals) gated by `blood/redact`.
+Package {
+    name: "workshop.main", entry: "workshop.main.main"
+    deps: [
+        Dep { name: "base", source: .Path { path: "../../base" }, caps: [] }
+        Dep { name: "capsules", source: .Path { path: "../../capsules" }, caps: [.Clock, .Fs, .Process, .Random], allow_ffi: true }
+        Dep { name: "data", source: .Path { path: "../../data" }, caps: [] }
+        Dep { name: "engine", source: .Path { path: "../../engine" }, caps: [.Clock, .Fs, .Net, .Random], allow_ffi: true }
+        Dep { name: "files", source: .Path { path: "../../files" }, caps: [.Fs, .Random] }
+        Dep { name: "graph", source: .Path { path: "../../graph" }, caps: [.Fs, .Random], allow_ffi: true }
+        Dep { name: "keys", source: .Path { path: "../../keys" }, caps: [.Fs, .Random], allow_ffi: true }
+        Dep { name: "learn", source: .Path { path: "../../learn" }, caps: [.Clock, .Fs, .Net, .Random], allow_ffi: true }
+        Dep { name: "mcpclient", source: .Path { path: "../../mcpclient" }, caps: [.Fs, .Random], allow_ffi: true }
+        Dep { name: "outside", source: .Path { path: "../../outside" }, caps: [], allow_ffi: true }
+        Dep { name: "redact", source: .Path { path: "../../redact" }, caps: [.Fs, .Random], allow_ffi: true }
+        Dep { name: "store", source: .Path { path: "../../store" }, caps: [.Fs, .Random], allow_ffi: true }
+        Dep { name: "web", source: .Path { path: "../../web" }, caps: [.Clock, .Net], allow_ffi: true }
+        Dep { name: "work", source: .Path { path: "../../work" }, caps: [.Clock, .Env, .Fs, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "worlds", source: .Path { path: "../../worlds" }, caps: [.Clock, .Fs, .Net, .Random], allow_ffi: true }
+    ]
+    ffi: Ffi { symbols: ["engine_*", "worlds_*", "work_*", "web_*", "CC_SHA256"] }
+}

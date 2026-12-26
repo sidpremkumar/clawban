@@ -42,11 +42,11 @@ fn Mac.find_agent(mut a: Mac, mut cmds: ui.Cmds<Msg>, words: str = "") {
 }
 
 /// Whether a sheet of the window's own is open. They make way for each other.
-fn Window.is_own(w: Window) -> bool { w.has_setup() || w.board_prefs.is_open() || w.making.is_open() || w.finds.is_open() }
+fn Window.is_own(w: Window) -> bool { w.has_setup() || w.board_prefs.is_open() || w.making.is_open() || w.finds.is_open() || w.command.bar.is_open() }
 /// How many of them are drawn. Settings show alone, and a board's settings lie under the others, with its worktrees over them.
 fn Window.own_sheets(w: Window) -> u64 {
     if w.prefs.is_open() { return 1 }
-    let above: u64 = if w.tour.is_open() || w.finds.is_open() || w.making.is_open() { 1 } else { 0 }
+    let above: u64 = if w.tour.is_open() || w.finds.is_open() || w.making.is_open() || w.command.bar.is_open() { 1 } else { 0 }
     if !w.board_prefs.is_open() { return above }
     above + (if w.board_prefs.shows_sweep() { 2 } else { 1 })
 }
@@ -57,7 +57,7 @@ fn Window.is_asked(w: Window) -> bool { w.sheets > w.own }
 /// Whether the box that a drop is for is in sight: `NEW_SESSION`'s, or that of the chat with this key. Under anything that lies over it or
 /// stands in its place it isn't. One that a workbench folds away counts, as files open it.
 fn Window.sees_box(w: Window, whose: str) -> bool {
-    if w.is_asked() || w.has_setup() || w.board_prefs.is_open() || w.finds.is_open() { return false }
+    if w.is_asked() || w.has_setup() || w.board_prefs.is_open() || w.finds.is_open() || w.command.bar.is_open() { return false }
     if whose == NEW_SESSION { return !w.making.session.is_empty() && !w.making.shows_form() }
     let is_on: bool = if w.chats.thread is .Some(thread) { thread.text == whose } else { false }
     is_on && !w.making.is_open() && !w.diagnosing.is_open()
@@ -178,7 +178,7 @@ fn Window.goes_to(mut w: Window, place: screens.sent.Place) {
 }
 
 /// How a command that is still on its way ends, the user hears like of any other then. New Session is there again if it was open.
-priv fn Window.ends_finds(mut w: Window) {
+fn Window.ends_finds(mut w: Window) {
     w.finds.close()
     w.making.comes_back()
 }

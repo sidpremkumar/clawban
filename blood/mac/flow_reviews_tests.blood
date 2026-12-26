@@ -1,0 +1,192 @@
+/// Reviews in the window without any review board: what the user writes about each pull request, the chat that only Clawban reads, and the
+/// review that GitHub gets. No test asks GitHub.
+namespace mac
+
+priv const PROJECT: u64 = 1
+const HEAD_WAS: str = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+const PUSHED: str = "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432"
+const PATCH: str = "@@ -1,2 +1,3 @@\n rope\n+knot\n mast"
+
+fn mate_url(n: u64) -> str { "https://github.com/acme/harbour/pull/$n" }
+fn mate(n: u64, head: str = HEAD_WAS) -> data.Pull { data.Pull { url: mate_url(n), number: n, title: "Tie the boat $n", state: .Open, checks: .Passing, review: .ReviewRequired, head: .Some(head.clone()), by: .Some("ada") } }
+fn mate_page(n: u64, head: str = HEAD_WAS, patch: str = PATCH) -> data.PullPage {
+    data.PullPage { base: "main", merge: .Clean, text: "Boat $n drifts.", pull: mate(n, head), files: [data.PullFile { path: "boat.txt", patch: .Some(patch.clone()), added: 1, removed: 0 }], changed: 1 }
+}
+/// One project that has a folder, and no review board.
+priv fn project(chat: str = "", in_rex: bool = false) -> data.BoardPage {
+    let page = board_page(PROJECT, false)
+    page.cards = []
+    if in_rex { page.board.rex = .Some(json.keep(data.RexWorkspace { repo_path: "/src/harbour", repo_title: "harbour" })) } else { page.board.t3 = .Some(json.keep(data.T3Workspace { project_id: base.TextId { text: "harbour" }, project_title: "harbour", workspace_root: "/src/harbour" })) }
+    if chat != "" { page.board.pull_chats.insert("github.com/acme/harbour#7", json.keep(data.Coordinator { started_at: base.Moment { ms: 0 }, thread_id: chat_of(chat) })) }
+    page
+}
+priv fn waits_for(n: u64) -> data.ActionItem { data.ActionItem { id: data.ActionId { subject: "pull:$n", generation: "1" }, verb: .Review, subject_id: mate_url(n), blocking: false, what: .Review { url: mate_url(n), title: "Tie the boat $n" } } }
+
+/// Reviews with 7 and 8 of a teammate's, both waiting for the user.
+fn in_reviews(wide: f32 = 1280.0) -> Rig {
+    let r = rig()
+    r.sized(wide, 800.0)
+    r.a.window.pulls.beside.fence = .Some(base.Fence.new(std.Uuid { hi: 1, lo: 2 }))
+    r.page(.Boards(data.BoardsPage { boards: [data.BoardRow { id: number(PROJECT), name: "Harbour", symbol: "tray", hosts_chats: true }] }))
+    r.brings(.NeedsYou, .Own(.NeedsYou(data.NeedsYouPage.of([waits_for(7), waits_for(8)], base.Moment { ms: 0 }))))
+    r.hear(.Do { it: .PullRequests })
+    r.brings(.AllPulls, .AllPulls(data.PullsPage { rest: [data.PullRow { group: "acme/harbour", pull: mate(n) } for n in [7u64, 8]] }))
+    r
+}
+fn Rig.turns_to(mut r: Rig, n: u64) {
+    r.hear(.Pulls { what: .List { what: .Open { url: mate_url(n) } } })
+    r.brings(.Pull(mate_url(n)), .Pull(mate_page(n)))
+}
+/// Typed into one of the page's boxes: 0 is the comment, 2 the one on lines, 3 the review.
+fn Rig.pens(mut r: Rig, at: u32, text: str) {
+    if shell.App.typed(r.a, Win.Main, PULL_SLOT + at, .Text { edit: 100_000, text: text.clone(), links: [], from: text.len(), to: text.len(), height: 20.0 }) is .Some(msg) { r.hear(msg.clone()) }
+}
+priv fn Rig.acts_on_page(mut r: Rig, move what: screens.review.PageIn) { r.hear(.Pulls { what: .Page { what: move what } }) }
+/// A comment on the new line of the diff, which waits for the review.
+priv fn Rig.pends(mut r: Rig, text: str) {
+    r.acts_on_page(.Tab { ix: 1, focus: .None })
+    r.acts_on_page(.Enter { file: 0 })
+    r.acts_on_page(.Step { by: .Down, more: false })
+    r.acts_on_page(.OnLines)
+    r.pens(2, text)
+    r.acts_on_page(.Later)
+}
+priv fn Rig.to_github(mut r: Rig) -> Vec<(u64, data.Command)> { [one.clone() for one in r.commands() if one.1 is .Pull(_)] }
+
+test "each pull request keeps its own unsent words while the user looks at others, also over a new start, and nobody is asked" {
+    let r = in_reviews()
+    r.turns_to(7)
+    r.pens(0, "Seven needs a knot")
+    r.turns_to(8)
+    assert r.a.window.pulls.asking is .None && r.a.window.pulls.is_on(mate_url(8)) && !r.says("Seven needs a knot") && r.says("Unsent")
+    assert !r.a.window.pulls.has_draft()
+    r.pens(0, "Eight is fine")
+    r.turns_to(7)
+    assert r.a.window.pulls.page[0].unsent().contains("Seven needs a knot") && !r.a.window.pulls.page[0].unsent().contains("Eight is fine")
+    // The new box gets the words, too.
+    r.hear(.Minute)
+    std.test.assert_eq("parked", r.a.window.pulls.parked.len(), 1u64)
+    let next = rig()
+    next.a.restore(recover.Start { work: r.a.work() })
+    assert next.a.window.pulls.is_on(mate_url(7)) && next.a.window.pulls.parked.len() == 1 && next.a.notice.contains("pull request #7")
+    next.hear(.Do { it: .PullRequests })
+    next.turns_to(8)
+    assert next.a.window.pulls.page[0].unsent().contains("Eight is fine") && next.a.window.pulls.parked[0].page.unsent().contains("Seven needs a knot")
+    assert r.to_github().is_empty()
+}
+
+test "how a comment ended that went out before the user turned away is told, and leaves nothing behind when GitHub has it" {
+    for is_done in [true, false] {
+        let r = in_reviews()
+        r.turns_to(7)
+        r.pens(0, "Seven needs a knot")
+        r.press("Post Comment")
+        let sent = r.to_github()
+        r.turns_to(8)
+        assert sent.len() == 1 && r.a.window.pulls.parked.len() == 1
+        r.came(.Ended { n: sent[0].0, how: if is_done { .Did(data.Answer { made: [], notes: [] }) } else { .Refused(data.Refused { why: "GitHub said no." }) } })
+        assert r.a.window.pulls.parked.is_empty() == is_done && r.a.toasts.is_empty() == is_done && r.a.window.pulls.page[0].unsent() == ""
+        r.turns_to(7)
+        assert r.says("GitHub said no.") != is_done && r.a.window.pulls.has_draft() != is_done
+    }
+}
+
+test "a pull request that no board has gets a private chat in a project, in T3 Code as in Rex, and GitHub hears nothing of it" {
+    for in_rex in [false, true] {
+        let r = in_reviews()
+        r.turns_to(7)
+        r.pens(0, "For everybody")
+        r.press("Chat about this pull request")
+        assert r.a.window.pulls.board == .Some(number(PROJECT)) && r.a.window.reads.contains(.Board(number(PROJECT))) && !r.a.window.reads.contains(.Pulls(number(PROJECT)))
+        r.brings(.Board(number(PROJECT)), .Board(project("", in_rex)))
+        assert r.says("Private · only you & Clawban") && r.says("Public · posts to GitHub")
+        r.hear(.Pulls { what: .Beside { what: .Ask { words: "Is ada careless?" } } })
+        let sent = r.commands()
+        assert sent.len() == 1 && sent[0].1 is .Crew(.Review { board, with, text }) && board == number<base.of.Board>(PROJECT) && with == .Pull { pull: mate_url(7), title: "Tie the boat 7" }
+        if sent[0].1 is .Crew(.Review { text, .. }) {
+            // What others wrote is in the fence of this message, and the public draft isn't in it at all.
+            let words = text.words()
+            let fence = base.Fence.new(std.Uuid { hi: 1, lo: 2 })
+            assert words.contains(fence.instruction()) && words.contains(fence.inline("Tie the boat 7")) && words.contains(fence.inline("ada")) && words.contains("+knot") && words.contains("Boat 7 drifts.")
+            assert words.ends_with("Is ada careless?") && !words.contains("For everybody")
+        }
+        r.came(.Ended { n: sent[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+        r.brings(.Board(number(PROJECT)), .Board(project("bare-7", in_rex)))
+        assert r.a.window.chats.thread == .Some(chat_of("bare-7")) && r.a.window.pulls.page[0].unsent().contains("For everybody")
+        // Folding it away is no board's setting where there is no queue.
+        r.press("Hide the chat")
+        assert r.commands().is_empty() && !r.a.window.pulls.has_chat()
+    }
+}
+
+test "the chats are of the project that has one about this pull request, then of a review board that can run it, then of any that can" {
+    let plain = data.BoardRow { id: number(1), name: "Harbour", symbol: "tray", hosts_chats: true }
+    let unlinked = data.BoardRow { id: number(2), name: "Mine", symbol: "tray", review: .Some(.Mine) }
+    let linked = data.BoardRow { id: number(3), hosts_chats: true, ..unlinked.clone() }
+    let has_it = data.BoardRow { id: number(4), pull_chats: ["github.com/acme/harbour#7"], ..plain.clone() }
+    let r = in_reviews()
+    r.turns_to(7)
+    let cases: Vec<(Vec<data.BoardRow>, u64)> = [([plain.clone(), unlinked.clone(), linked.clone(), has_it.clone()], 4u64), ([plain.clone(), unlinked.clone(), linked.clone()], 3), ([unlinked.clone(), plain.clone()], 1), ([unlinked.clone()], 2)]
+    for (boards, on) in cases {
+        r.page(.Boards(data.BoardsPage { boards: boards.clone() }))
+        assert r.a.window.pulls.board == .Some(number(on))
+    }
+    r.page(.Boards(data.BoardsPage { boards: [data.BoardRow { completed: true, ..has_it }] }))
+    assert r.a.window.pulls.board is .None
+}
+
+test "the sheet shows what goes to GitHub, and once GitHub has it nothing waits on the user there" {
+    for is_done in [true, false] {
+        let r = in_reviews()
+        r.turns_to(7)
+        r.pends("A bowline here")
+        assert r.a.window.side.reviews == 2
+        r.press("Submit Review (1)")
+        r.acts_on_page(.Verdict { ix: 1, focus: .None })
+        r.press("Submit Review")
+        for words in ["Submit this review?", "Public · posts to GitHub", "Approve", "1 inline comment", "a1b2c3d"] { assert r.says(words) }
+        assert r.to_github().is_empty()
+        r.press("Confirm: approve")
+        let sent = r.to_github()
+        assert sent.len() == 1 && sent[0].1 is .Pull(.Act { pull, act: .Review { head, verdict, comments, .. } }) && pull == mate_url(7) && head == HEAD_WAS && verdict is .Approve && comments.len() == 1 && comments[0].line == 2
+        r.came(.Ended { n: sent[0].0, how: if is_done { .Did(data.Answer { made: [], notes: [] }) } else { .Refused(data.Refused { why: "GitHub said no." }) } })
+        std.test.assert_eq("still waiting", (r.a.window.needs.items.len(), r.a.window.side.reviews, r.a.window.side.unlinked), if is_done { (1u64, 1u64, 1u64) } else { (2u64, 2u64, 2u64) })
+    }
+}
+
+test "a push takes the sheet away: a comment whose lines only moved goes along, and one whose lines changed is outdated and stops the review" {
+    for (patch, is_moved) in [("@@ -11,2 +11,3 @@\n rope\n+knot\n mast", true), ("@@ -1,2 +1,3 @@\n rope\n+hitch\n mast", false)] {
+        let r = in_reviews()
+        r.turns_to(7)
+        r.pends("A bowline here")
+        r.press("Submit Review (1)")
+        r.press("Submit Review")
+        assert r.says("Submit this review?")
+        r.brings(.Pull(mate_url(7)), .Pull(mate_page(7, PUSHED, patch)))
+        std.test.assert_eq("sheet, why, outdated", (r.says("Submit this review?"), r.says("the pull request is at 9f8e7d6 now, and was at a1b2c3d"), r.says("Outdated (was a1b2c3d)")), (false, is_moved, !is_moved))
+        assert is_moved || r.says("The lines of a pending comment have changed since.")
+        // The press was on its way to the sheet.
+        r.acts_on_page(.SubmitNow { what: screens.review.Submitting { verdict: .Comment, comments: 1 } })
+        assert r.to_github().is_empty()
+        r.press("Submit Review")
+        if !is_moved { assert !r.says("Submit this review?") && r.to_github().is_empty(); continue }
+        r.press("Confirm: comment")
+        let sent = r.to_github()
+        assert sent.len() == 1 && sent[0].1 is .Pull(.Act { act: .Review { head, comments, .. }, .. }) && head == PUSHED && comments[0].line == 12 && comments[0].head_sha == PUSHED
+    }
+}
+
+test "at 1280 points the list makes room for the chat, and in a wide window all of them stand side by side" {
+    for (wide, has_all) in [(1280.0f32, false), (1900.0, true)] {
+        let r = in_reviews(wide)
+        r.turns_to(7)
+        assert r.a.window.pulls.has_list()
+        r.press("Chat about this pull request")
+        r.brings(.Board(number(PROJECT)), .Board(project()))
+        assert r.a.window.pulls.has_list() == has_all
+        let (.Some(page), .Some(chat)) = (r.w.rect_of(pull_id()), r.w.rect_of(beside_id())) else { assert false; return }
+        assert page.w >= 500.0 && chat.x + chat.w == wide && page.x + page.w == chat.x
+        r.press("Hide the chat")
+        assert r.a.window.pulls.has_list()
+    }
+}

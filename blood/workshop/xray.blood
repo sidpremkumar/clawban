@@ -1,0 +1,35 @@
+/// W3C `traceparent` parsing and exact local OTel span waterfall correlation for Option X-Ray.
+namespace workshop
+
+@derive(Eq, Show)
+pub struct XraySpan {
+    pub trace_id: str, pub span_id: str, pub parent_span_id: str = "", pub name: str, pub duration_ms: f64 = 0.0
+    pub normalized_sql: str = "", pub table: str = "", pub file_line: str = "", pub symbol: str = ""
+}
+
+/// Validates W3C `traceparent` (`00-<32hex>-<16hex>-<2hex>`) and returns lowercase 32-hex `trace_id`, or `""`.
+pub fn parse_trace_id(traceparent: str) -> str {
+    let p = traceparent.trim().split("-")
+    if p.len() != 4 || p[0] != "00" || p[1].len() != 32 || p[2].len() != 16 || p[3].len() != 2 { return "" }
+    let tid = std.text.lower(p[1]); let nz = false
+    for ch in std.bytes.of_str(tid) { if !std.text.is_ascii_hexdigit(ch) { return "" }; if ch != '0' { nz = true } }
+    if nz { tid } else { "" }
+}
+
+/// Joins an HTTP `RequestRecord` to its pre-redacted local OTel span waterfall strictly by exact `traceparent`.
+pub fn correlate_spans(req: Option<RequestRecord>, spans: [XraySpan]) -> Vec<XraySpan> {
+    let .Some(r) = req else { return [] }
+    let tid = parse_trace_id(r.traceparent)
+    if tid.is_empty() { return [] }
+    let m: Vec<XraySpan> = [s.clone() for s in spans if std.text.lower(s.trace_id) == tid]
+    if m.len() <= 1 { return m }
+    let ids: Vec<str> = [s.span_id.clone() for s in m]
+    let out: Vec<XraySpan> = [s.clone() for s in m if s.parent_span_id.is_empty() || !ids.contains(s.parent_span_id)]
+    for s in m { if !out.any({ x => x.span_id == s.span_id }) { out.push(s.clone()) } }
+    out
+}
+
+pub fn XraySpan.short_label(s: XraySpan) -> str {
+    let tenths = std.f64.round(std.num.max(s.duration_ms, 0.0) * 10.0).to_u64()
+    "${s.name} (${tenths / 10}.${tenths % 10} ms)"
+}

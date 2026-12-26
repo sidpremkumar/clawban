@@ -63,7 +63,7 @@ test "on a real disk, files are private from their first moment, and a killed sa
         assert left.len() == 3 && left[2] == "a.json"
         for name in left { assert mode_of("$path/$name")? == 384 }
         assert std.sys.Fs.read_text("$path/${left[0]}")? == "new, and longer" && text_of(f, "a.json") == "old"
-        // As the Rust app names its own, which is cleared too; other files stay.
+        // As the older app names its own, which is cleared too; other files stay.
         std.sys.write_text("$path/.workspace.json.0a1b2c3d.clawban-tmp", "x")?
         std.sys.write_text("$path/.keep", "x")?
         Folder.open(path)?.clear_leftovers()?
@@ -249,5 +249,20 @@ test "a file that only iCloud has is neither read nor written to, and a log gets
         std.sys.Fs.remove(dir.join("in/..note.icloud")?)?
         std.sys.write_text(dir.join("in/.a.log.icloud")?, "x")?
         assert why(try f.append("a.log", "two", 100)) == .Some(Failed { doing: .Save, name: "a.log", why: .Away }) && names(dir.join("in")?)? == [".a.log.icloud"]
+    }
+}
+
+test "what a store of BloodDB left when it was killed goes at the start, and the store and its originals stay" {
+    provide { std.sys.MemFs, std.sys.Random.Live } {
+        let folder = Folder.open("/home/graph")?
+        let stays: Vec<str> = ["world-graph.bdb", "world-graph.jsonl", "world-graph.000001.jsonl", "world-graph.jsonl.1", "notes.tmp", "my.bdb.tmp", "my.bdb.12345xyz.tmp", ".blooddb"]
+        let goes: Vec<str> = ["world-graph.bdb.0123abcd.tmp", "world-graph.bdb.bak", ".blooddb-77-1a2b.tmp"]
+        for name in stays { std.sys.write_text("/home/graph/$name", "1")? }
+        for name in goes { std.sys.write_text("/home/graph/$name", "1")? }
+        std.sys.Fs.create_dir("/home/graph/other.bdb.bak")?
+        assert folder.clear_store_leftovers()? == 3
+        let left: Vec<str> = [entry.name.clone() for entry in std.sys.Fs.list("/home/graph")?]
+        assert left.len() == stays.len() + 1 && left.contains("other.bdb.bak") && stays.all({ name => left.contains(name) })
+        assert folder.clear_store_leftovers()? == 0
     }
 }

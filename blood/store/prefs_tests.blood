@@ -79,10 +79,10 @@ test "bytes that aren't UTF-8 stay in a copy before anything else is saved, and 
     }
 }
 
-test "what the Rust app writes is read: null is unset" {
+test "what the older app writes is read: null is unset" {
     provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes } {
-        let rust = r#"{"schema":1,"minor":0,"app":{"quickAddBoard":null,"tourSeen":true},"links":{"linear":null,"pullRequests":null},"review":{"actions":null},"t3":{"model":null,"provider":null}}"#
-        let (found, copies, written) = round(.Some(rust))?
+        let older = r#"{"schema":1,"minor":0,"app":{"quickAddBoard":null,"tourSeen":true},"links":{"linear":null,"pullRequests":null},"review":{"actions":null},"t3":{"model":null,"provider":null}}"#
+        let (found, copies, written) = round(.Some(older))?
         assert found.app.value.tour_seen && found.links.value.linear.is_none() && copies == 0 && !written.contains("null")
     }
 }

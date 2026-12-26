@@ -56,6 +56,8 @@ namespace mcp.tools
     /// Commits were pushed after the proof.
     @std.Json(omit_empty: true) proof_stale: Option<bool> = .None
     @std.Json(omit_empty: true) current_head_sha: Option<str> = .None
+    @std.Json(omit_empty: true) capsule_id: Option<str> = .None, @std.Json(omit_empty: true) capsule_check_digest: Option<str> = .None
+    @std.Json(omit_empty: true) capsule_verdict: Option<data.CapsuleVerdict> = .None
 }
 
 @derive(std.Json) struct CheckInfo {
@@ -87,6 +89,8 @@ namespace mcp.tools
     @std.Json(omit_empty: true) stale_diff: Option<str> = .None
     @std.Json(omit_empty: true) proof_stale: Option<bool> = .None
     @std.Json(omit_empty: true) current_head_sha: Option<str> = .None
+    @std.Json(omit_empty: true) capsule_id: Option<str> = .None, @std.Json(omit_empty: true) capsule_check_digest: Option<str> = .None
+    @std.Json(omit_empty: true) capsule_verdict: Option<data.CapsuleVerdict> = .None
 }
 
 @derive(std.Json) struct AmendmentInfo {
@@ -171,6 +175,7 @@ priv fn stage_info(row: data.MissionRow, at: u64, cards: Vec<data.Card>) -> Stag
     let info: StageInfo = StageInfo {
         id: on.tag.clone(), title: stage.title.clone(), wave: on.wave, deps, write_scopes: stage.write_scopes ?? [], size: stage.size
         card: if stage.card_id is .Some(id) { .Some(id.text()) } else { .None }, status: .Some(stand_name(on.stands))
+        capsule_id: stage.capsule_id.clone(), capsule_check_digest: stage.capsule_check_digest.clone(), capsule_verdict: stage.capsule_verdict.clone()
     }
     if cards.find({ card => stage.card_id == .Some(card.id) }) is .Some(card) && card.agent is .Some(agent) && agent.value.shown_pull() is .Some(pull) {
         info.pr = .Some(pull.number)
@@ -194,6 +199,7 @@ priv fn criterion_info(row: data.MissionRow, c: data.Acceptance) -> CriterionInf
     let info: CriterionInfo = CriterionInfo {
         id: c.id.clone(), text: c.text.clone(), stage: c.stage_tag.clone(), proof_signal: c.proof_signal.clone(), status: c.status
         superseded_by: c.superseded_by.clone(), evidence: c.evidence.clone(), proof_head_sha: c.proof_head_sha.clone(), verified_at: time_of(c.verified_at)
+        capsule_id: c.capsule_id.clone(), capsule_check_digest: c.capsule_check_digest.clone(), capsule_verdict: c.capsule_verdict.clone()
     }
     if row.stale.get_cloned(c.id) is .Some(diff) {
         info.effective_status = .Some("stale")

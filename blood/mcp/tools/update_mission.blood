@@ -85,7 +85,7 @@ fn Call.amendment(call: Call) -> data.AmendmentDraft fails { data.Refused } {
     for one in call.records("supersedes_ac")? ?? [] {
         out.supersedes.push(data.Supersession {
             id: one.or_blank("id")?, replacement_id: one.or_blank("replacement_id")?, replacement_text: one.or_blank("replacement_text")?
-            stage_tag: one.or_blank("stage_tag")?, proof_signal: one.or_blank("proof_signal")?
+            stage_tag: one.or_blank("stage_tag")?, proof_signal: one.or_blank("proof_signal")?, capsule_id: one.words("capsule_id")?, capsule_check_digest: one.words("capsule_check_digest")?
         })
     }
     for one in call.records("updated_briefs")? ?? [] { out.updated_briefs.push(data.StageBrief { stage_tag: one.or_blank("stage")?, brief: one.or_blank("brief")? }) }

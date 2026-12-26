@@ -11,7 +11,7 @@ fn recognize(state: Shared<std.sync.Mutex<rex.Known>>, threads: Option<Vec<base.
     }
 }
 
-/// The panes of cards and of coordinators, each with the folder it works in: the card's worktree, or else the repository that the card names,
+/// The panes of cards, of coordinators and of chats about pull requests, each with the folder it works in: the card's worktree, or else the repository that the card names,
 /// or its board. The mate of a mission that is over has its pane until it is settled.
 fn panes_on(boards: data.Workspace) -> Vec<(data.RexPane, str)> {
     let out: Vec<(data.RexPane, str)> = []
@@ -26,6 +26,12 @@ fn panes_on(boards: data.Workspace) -> Vec<(data.RexPane, str)> {
         for seat in [board.value.captain.clone(), board.value.minion.clone()] {
             if seat is .Some(who) && who.value.rex is .Some(pane) { out.push((pane.value.clone(), folder.clone())) }
         }
+        let chats: Vec<Option<json.Kept<data.Coordinator>>> = [board.value.pull_chats.lookup(key) for key in board.value.pull_chats.keys()]
+        if board.value.review is .Some(review) {
+            for key in review.value.threads.keys() { chats.push(review.value.threads.lookup(key)) }
+            for buddy in review.value.buddies { chats.push(.Some(buddy.value.thread.clone())) }
+        }
+        for chat in chats { if chat is .Some(who) && who.value.rex is .Some(pane) { out.push((pane.value.clone(), folder.clone())) } }
         for mission in boards.missions.lookup(board.value.id.text()) ?? [] {
             if mission.value.mate is .Some(mate) && !(mate.value.settled ?? false) && mate.value.rex is .Some(pane) { out.push((pane.value.clone(), folder.clone())) }
         }

@@ -1,0 +1,12 @@
+/// What the engine keeps from itself and starts instead: the dev servers of repos belong to `clawban-workshop`.
+namespace engine.main
+
+/// `clawban-engine` never spawns repo dev servers directly; `clawban-workshop` owns `outside.Worlds`.
+layer NoWorlds: outside.Worlds {
+    fn allocate_port() -> u16 fails { outside.Failed } { fail not_yet() }
+    fn spawn(spec: outside.WorldSpawn) -> outside.WorldProc fails { outside.Failed } { fail not_yet() }
+    fn step(op: outside.WorldStep) -> outside.WorldOut fails { outside.Failed } { fail not_yet() }
+}
+
+/// Which sidecar programs `run` supervises beside `clawban-engine`.
+@derive(Copy, Eq) pub struct Sidecars { pub server: bool = false, pub workshop: bool = false }

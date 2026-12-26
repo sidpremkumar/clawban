@@ -58,7 +58,7 @@ priv fn boards_in(bytes: [u8]) -> data.Opened {
         let doc = strict(bytes)?
         let schema = schema_of(doc) ?? fail Unfit { why: "the file doesn't say which schema it has" }
         if schema > data.SCHEMA.to_u64() { fail Unfit { why: "a newer Clawban saved it (schema $schema). Update Clawban to open it" } }
-        // The same words help: a Rust Clawban brings either up to date.
+        // The same words help: an older Clawban brings either up to date.
         if schema < data.SCHEMA.to_u64() { return .OldSwift }
         for key in ["boards", "cards"] {
             // The record would take a missing list for an empty one.
@@ -124,7 +124,7 @@ priv fn Held.has_boards_now(h: Held) -> bool needs { std.sys.Fs, files.Notes } {
     try { let _ = std.sys.Fs.lstat("${h.place.path()}/$BOARDS")?; true } catch { e => !(e.kind is .NotFound) || (h.folder.is_away(BOARDS) ?? true) }
 }
 
-/// Indented, as the Rust app does. Gives what it wrote.
+/// Indented, as the older app does. Gives what it wrote.
 fn Held.write(h: Held, name: str, text: str) -> str needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NotSaved } {
     let bytes = std.json.format_pretty_with(text, std.json.PrettyOptions { max_output: MOST }) catch { _ => fail .NoJson }
     h.folder.save_noted(name, bytes) catch { e => fail unsaved(e) }

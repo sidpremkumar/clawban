@@ -68,7 +68,7 @@ pub struct Beside {
     /// The room for it and the pull request.
     pub room: f32 = 0.0
     edge: kit.Edge = kit.Edge { side: .Left }
-    /// The review board whose chats these are, and the pull request on show, by its address and as far as it was read.
+    /// The board whose chats these are, and the pull request on show, by its address and as far as it was read.
     board: Option<data.Board> = .None
     url: str = ""
     page: Option<data.PullPage> = .None
@@ -87,7 +87,7 @@ pub struct Beside {
 
 pub fn Beside.new(at: ui.Id, over: ui.Id) -> Beside { Beside { at, over } }
 
-priv fn Beside.config(s: Beside) -> Option<data.ReviewConfig> { if s.board is .Some(b) && b.review is .Some(review) { .Some(review.value.clone()) } else { .None } }
+fn Beside.config(s: Beside) -> Option<data.ReviewConfig> { if s.board is .Some(b) && b.review is .Some(review) { .Some(review.value.clone()) } else { .None } }
 
 /// The buddy whose chat is on show.
 fn Beside.buddy(s: Beside) -> Option<data.ReviewBuddy> {
@@ -108,12 +108,20 @@ fn Beside.with(s: Beside) -> data.ReviewChat {
 
 /// The thread on show, with what it is called and who is in it.
 pub fn Beside.talk(s: Beside) -> Option<(base.TextId<base.of.Thread>, str, str)> {
-    let who = s.config()?.chat(s.with())?
+    let board = s.board.clone()?
+    let who = board.pull_chat(s.with())?
     .Some(if s.buddy() is .Some(b) { (who.thread_id.clone(), b.name.clone(), "The buddy") } else { (who.thread_id.clone(), "Review", "The agent") })
 }
 
 /// Where its agent works, for the skills that only this project has.
-pub fn Beside.folder(s: Beside) -> Option<str> { if s.board is .Some(b) && b.t3 is .Some(at) { .Some(at.value.workspace_root.clone()) } else { .None } }
+pub fn Beside.folder(s: Beside) -> Option<str> { if s.app() == .Rex { if s.board is .Some(b) && b.rex is .Some(at) { .Some(at.value.repo_path.clone()) } else { .None } } else if s.board is .Some(b) && b.t3 is .Some(at) { .Some(at.value.workspace_root.clone()) } else { .None } }
+
+/// Where the chat on show runs, or would.
+fn Beside.app(s: Beside) -> data.Runtime {
+    let .Some(b) = s.board else { return .T3 }
+    if b.pull_chat(s.with()) is .Some(who) { who.runs_in() } else if b.t3.is_none() && b.rex.is_some() { .Rex } else { .T3 }
+}
+fn Beside.app_name(s: Beside) -> str { if s.app() == .Rex { "Rex" } else { "T3 Code" } }
 
 /// Whether the user folded it away on that board.
 pub fn Beside.is_folded(s: Beside) -> bool { if s.config() is .Some(config) { config.chat_hidden == .Some(true) } else { false } }
@@ -138,9 +146,9 @@ priv fn Beside.forgets(mut s: Beside, is_there: |str| -> bool) {
 /// All boards as the engine has read them. None at all may also mean that their file couldn't be read, so that takes nothing along.
 pub fn Beside.has_boards(mut s: Beside, boards: Vec<data.BoardRow>) { if !boards.is_empty() { s.forgets({ id => boards.view_of().any({ b => b.id.text() == id }) }) } }
 
-/// The board as the engine has it now. None when no review board is there.
+/// The board as the engine has it now. None when no chat can run on any.
 pub fn Beside.on_board(mut s: Beside, board: Option<data.Board>) {
-    if board is .Some(b) && b.review.is_none() { let gone = b.id.text(); s.forgets({ id => id != gone }) }
+    if board is .Some(b) && b.review.is_none() && !b.hosts_chats() { let gone = b.id.text(); s.forgets({ id => id != gone }) }
     s.board = board.clone()
     if board is .Some(b) {
         s.sent.news("ask ${b.id.text()}")
@@ -183,7 +191,7 @@ priv fn Beside.begins(mut s: Beside, row: str, ask: str, with: data.ReviewChat, 
     let .Some(board) = s.board_id() else { return }
     let .Some(n) = s.sent.asks(row, ask) else { return }
     s.starts.push(Starts { n, row: if was.is_some() { s.who() } else { row.clone() }, was: was.clone(), sent: sent.clone() })
-    s.outs.push(.Do { n, command: .Crew(.Review { board, with: with.clone(), text: text.clone() }) })
+    s.outs.push(.Do { n, command: .Crew(.Review { board, with: with.clone(), text: data.PrivateNote.new(text) }) })
 }
 /// The same for a chat that hears of a pull request first. Each message takes a new fence, and without one nobody is asked.
 priv fn Beside.opens(mut s: Beside, row: str, ask: str, with: data.ReviewChat, page: data.PullPage, question: str, was: Option<base.TextId<base.of.Thread>> = .None, sent: str = "") {
@@ -195,8 +203,8 @@ priv fn Beside.edits(mut s: Beside, edit: data.ReviewEdit) { if s.board_id() is 
 
 /// Why no chat can begin here, or "".
 fn Beside.trouble(s: Beside) -> str {
-    let .Some(b) = s.board else { return "Chats about pull requests belong to a review board. The sidebar has “Create a PR review board”." }
-    if b.t3.is_none() { "Link a T3 Code project to “${b.name}” in its board settings first, usually the repository you review. Chats are T3 Code threads." } else { "" }
+    let .Some(b) = s.board else { return "A chat runs in one of your projects. Make one with New Project, and link a T3 Code project or a Rex repository to it." }
+    if b.t3.is_none() && b.rex.is_none() { "Link a T3 Code project or a Rex repository to “${b.name}” in its board settings first, usually the repository you review. Chats run there." } else { "" }
 }
 fn Beside.can_ask(s: Beside) -> bool { s.page.is_some() && s.trouble() == "" && !s.sent.is_busy(s.pull_row()) }
 
@@ -266,9 +274,9 @@ pub fn Beside.menu(s: Beside) -> Vec<Option<(str, bool, BesideIn)>> {
     let out: Vec<Option<(str, bool, BesideIn)>> = []
     if s.url != "" { out.push(.Some(("A Chat Just for This PR", on.is_none(), .Talk { buddy: .None }))) }
     for b in s.buddies() { out.push(.Some((title_of(b), on is .Some(now) && now.id == b.id, .Talk { buddy: .Some(b.id) }))) }
-    if s.trouble() == "" { out.push(.Some(("New Review Buddy…", false, .Buddy { on: true }))) }
+    if s.trouble() == "" && s.config().is_some() { out.push(.Some(("New Review Buddy…", false, .Buddy { on: true }))) }
     let more: Vec<Option<(str, bool, BesideIn)>> = []
-    if s.talk().is_some() { more.push(.Some(("Open in T3 Code", false, .Do(.OpenApp)))) }
+    if s.talk().is_some() { more.push(.Some(("Open in ${s.app_name()}", false, .Do(.OpenApp)))) }
     if on.is_some() {
         more.push(.Some(("Retire This Buddy", false, .Do(.Retire))))
         more.push(.Some(("Remove This Buddy from the Board", false, .Do(.Remove))))
@@ -303,7 +311,7 @@ pub fn Beside.on(mut s: Beside, move input: BesideIn, mut cmds: ui.Cmds<BesideIn
         }
         .Buddy { on } => {
             s.new = .None
-            if on && s.board_id() is .Some(board) {
+            if on && s.config().is_some() && s.board_id() is .Some(board) {
                 let emoji = ui.TextField {}
                 emoji.set(FACES[0])
                 s.sent.troubles.retain({ it => it.key != buddy_row(board) })

@@ -1,0 +1,542 @@
+/// World lifecycle state machine (`Cold -> Prepared -> Ready -> Live | Passed -> Suspended | Invalid`),
+/// dependency-ordered boot planning, per-repo boot command approval verification, streaming progress logs,
+/// Cancel teardown (0 orphans), and crash/restart reconciliation. Pure logic over `outside.Worlds`.
+namespace worlds
+
+const MAX_LOG_LINES: u64 = 120
+
+/// Canonical fingerprint of a repository's exact boot commands + args + cwd + dependencies.
+/// Changing any command invalidates prior approval and forces re-approval.
+pub fn boot_fingerprint(steps: Vec<data.BootStep>) -> str {
+    std.json.encode<Vec<data.BootStep>>(steps)
+}
+
+/// Topological sort of `steps` respecting `depends_on`. Returns an error on unknown deps or cycles.
+pub fn resolve_boot_order(steps: Vec<data.BootStep>) -> Result<Vec<data.BootStep>, str> {
+    if steps.is_empty() { return .Err("Repository has no boot steps configured.") }
+    let names: Vec<str> = []
+    for s in steps {
+        if s.name.trim().is_empty() { return .Err("Boot step is missing a name.") }
+        if names.contains(s.name) { return .Err("Duplicate boot step name: ${s.name}") }
+        names.push(s.name.clone())
+    }
+    for s in steps {
+        for dep in s.depends_on {
+            if !names.contains(dep) { return .Err("Boot step '${s.name}' depends on unknown step '$dep'.") }
+        }
+    }
+    let ordered: Vec<data.BootStep> = []
+    let done: Vec<str> = []
+    while ordered.len() < steps.len() {
+        let progressed = false
+        for s in steps {
+            if done.contains(s.name) { continue }
+            let ready = s.depends_on.all({ d => done.contains(d) })
+            if ready {
+                ordered.push(s.clone())
+                done.push(s.name.clone())
+                progressed = true
+            }
+        }
+        if !progressed { return .Err("Cyclic dependency detected in boot steps.") }
+    }
+    if data.recipe_problem(ordered) is .Some(why) { return .Err(why) }
+    .Ok(ordered)
+}
+
+/// Reconciles previously reported worlds after `clawban-workshop` crashes or restarts:
+/// any previously `Prepared`, `Ready`, or `Live` world becomes `Invalid` so the UI never trusts stale ports/PIDs.
+pub fn reconcile_after_crash(previous: Vec<data.WorldSummary>, reason: str) -> Vec<data.WorldSummary> {
+    let out: Vec<data.WorldSummary> = []
+    for w in previous {
+        let next = w.clone()
+        if next.state is .Prepared | .Ready | .Live {
+            next.state = .Invalid
+            next.pid = 0
+            next.url = ""
+            next.front_door_port = 0
+            next.auth_token = ""
+            next.proxy_flows = []
+            next.otel_port = 0
+            next.otel_spans = []
+            next.posthog_port = 0
+            next.posthog_events = []
+            next.error = reason.clone()
+            next.step = "Interrupted by worker restart"
+        }
+        out.push(next)
+    }
+    out
+}
+
+/// One process of a World that is still up.
+priv struct StepProcess { name: str, handle: u64, pid: u32, port: u16 }
+
+priv struct WorldEntry {
+    summary: data.WorldSummary
+    worktree_root: str
+    ordered_steps: Vec<data.BootStep> = []
+    step_index: u64 = 0
+    /// The servers that are up, in the order they started. While a boot runs, the last one is the process of the current step.
+    procs: Vec<StepProcess> = []
+    ports: BootPorts = BootPorts {}
+    step_started_ns: u64 = 0
+    last_probe: Option<outside.ProbeResult> = .None
+    proxy_handle: Option<u64> = .None
+    otel_handle: Option<u64> = .None
+    posthog_handle: Option<u64> = .None
+    otel_token: str = "", otel_unread: u64 = 0
+    otel_ring: OtelRing = OtelRing {}
+    schedule_json: str = ""
+    boot_started_ns: u64 = 0
+}
+
+const PGID_TRACK_FILE: str = "workshop-pgids.txt"
+
+/// Reaps any orphaned child dev-server process groups recorded under `state_dir` (or `$CLAWBAN_HOME` when empty)
+/// before a prior `clawban-workshop` SIGKILL or Blood trap.
+pub fn reap_orphaned_pgids(state_dir: str = "", grace_ms: u64 = 200) -> u32 needs { Native } {
+    Native.reap_pgids(std.bytes.of_str(state_dir), grace_ms)
+}
+
+/// Manages all Workshop worlds inside `clawban-workshop`.
+pub struct Manager {
+    priv entries: Vec<WorldEntry> = []
+    priv approved_prints: Map<str, str> = Map.new()
+    pub approved_repos: Vec<str> = []
+    priv log_seq: u64 = 1
+    priv redactor: keys.Redactor = keys.Redactor.new()
+    priv state_dir: str = ""
+    priv last_generation: u64 = 0
+}
+
+pub fn Manager.new(state_dir: str = "") -> Manager needs { Native } {
+    let _ = reap_orphaned_pgids(state_dir, 200)
+    Manager { state_dir: state_dir.clone() }
+}
+
+priv fn Manager.sync_pgids(m: Manager) needs { std.sys.Fs } {
+    if m.state_dir.is_empty() { return }
+    let path = std.path.join(m.state_dir, PGID_TRACK_FILE)
+    let lines: Vec<str> = []
+    for e in m.entries { for proc in e.procs { if proc.pid > 1 { lines.push("${proc.pid}") } } }
+    if lines.is_empty() {
+        let _ = (try std.sys.Fs.remove(path)).is_ok()
+    } else {
+        let body = "${std.text.join(lines, "\n")}\n"
+        let _ = (try std.sys.Fs.write(path, std.bytes.of_str(body))).is_ok()
+    }
+}
+
+pub fn Manager.approve_repo(mut m: Manager, repo: str, steps: Vec<data.BootStep>) {
+    m.approved_prints.insert(repo.clone(), boot_fingerprint(steps))
+    if !m.approved_repos.contains(repo) { m.approved_repos.push(repo.clone()) }
+    for entry in mut m.entries {
+        if entry.summary.repo == repo && entry.summary.pending_approval is .Some(a) {
+            let updated = a.clone()
+            updated.approved = true
+            entry.summary.pending_approval = .Some(updated)
+        }
+    }
+}
+
+pub fn Manager.is_approved(m: Manager, repo: str, steps: Vec<data.BootStep>) -> bool {
+    m.approved_prints.lookup(repo) == .Some(boot_fingerprint(steps))
+}
+
+priv fn push_world_log(mut log_seq: u64, mut w: data.WorldSummary, stream: str, text: str) {
+    let seq = log_seq
+    log_seq += 1
+    w.logs.push(data.WorldLogLine { seq, stream: stream.clone(), text: text.clone() })
+    if w.logs.len() > MAX_LOG_LINES {
+        w.logs = w.logs.slice(w.logs.len() - MAX_LOG_LINES, w.logs.len())
+    }
+}
+
+priv fn Manager.find_index(m: Manager, id: data.WorldId) -> Option<u64> {
+    m.entries.find_index({ e => e.summary.id == id })
+}
+
+/// Stops every process of a World, the newest first, and returns how many outlived it.
+priv fn WorldEntry.stop_procs(mut e: WorldEntry, grace_ms: u64) -> u32 needs { outside.Worlds } {
+    let left: u32 = 0
+    while (try e.procs.pop()) is .Ok(proc) {
+        if (try outside.Worlds.step(.Stop { handle: proc.handle, grace_ms })) is .Ok(.Stopped { orphans }) { left += orphans }
+    }
+    e.summary.pid = 0
+    left
+}
+
+/// The steps of the first `Live` World of `repo`: the user approved them, and they work.
+pub fn Manager.live_steps(m: Manager, repo: str) -> Vec<data.BootStep> {
+    m.entries.find({ e => e.summary.repo == repo && (e.summary.state is .Live) }).map({ move e => e.ordered_steps }) ?? []
+}
+
+/// The folder below its worktree that the page of World `id` is served from, or "" for the worktree itself.
+pub fn Manager.page_folder(m: Manager, id: data.WorldId) -> str {
+    let .Some(e) = m.entries.find({ e => e.summary.id == id }) else { return "" }
+    let .Some(at) = data.page_step(e.ordered_steps) else { return "" }
+    let cwd = e.ordered_steps[at].cwd.clone()
+    if cwd == e.summary.worktree { "" } else { (cwd.strip_prefix("${e.summary.worktree}/") ?? cwd).clone() }
+}
+
+priv fn WorldEntry.stop_posthog(mut e: WorldEntry) needs { ProxyService } {
+    if e.posthog_handle is .Some(handle) { ProxyService.stop(handle); e.posthog_handle = .None }
+    e.summary.posthog_port = 0; e.summary.posthog_events = []
+}
+
+priv fn Manager.fail_entry(mut m: Manager, idx: u64, err: str) needs { outside.Worlds, ProxyService, OtelService } {
+    if m.entries[idx].proxy_handle is .Some(ph) { ProxyService.stop(ph); m.entries[idx].proxy_handle = .None }
+    if m.entries[idx].otel_handle is .Some(oh) { OtelService.stop(oh); m.entries[idx].otel_handle = .None }
+    m.entries[idx].stop_posthog()
+    let _ = m.entries[idx].stop_procs(100)
+    m.entries[idx].summary.state = .Invalid; m.entries[idx].summary.url = ""; m.entries[idx].summary.front_door_port = 0
+    m.entries[idx].summary.auth_token = ""; m.entries[idx].summary.otel_port = 0; m.entries[idx].summary.otel_spans = []
+    m.entries[idx].summary.error = err.clone()
+    push_world_log(mut m.log_seq, mut m.entries[idx].summary, "stderr", err)
+}
+
+priv fn Manager.spawn_current_step(mut m: Manager, idx: u64) needs { outside.Worlds, ProxyService, OtelService, std.sys.Clock, std.sys.Fs } {
+    if idx >= m.entries.len() || m.entries[idx].step_index >= m.entries[idx].ordered_steps.len() { return }
+    let step = m.entries[idx].ordered_steps[m.entries[idx].step_index].clone()
+    let env: Vec<(str, str)> = if m.entries[idx].summary.otel_port > 0 && !m.entries[idx].otel_token.is_empty() { otel_env_vars(m.entries[idx].summary.otel_port, m.entries[idx].otel_token) } else { [] }
+    let place = StepPlace {
+        world_id: m.entries[idx].summary.id.clone(), repo: m.entries[idx].summary.repo.clone()
+        worktree: m.entries[idx].summary.worktree.clone(), worktree_root: m.entries[idx].worktree_root.clone()
+    }
+    let port = m.entries[idx].ports.port_of(step)
+    m.entries[idx].step_started_ns = std.sys.Clock.now(); m.entries[idx].last_probe = .None
+    m.entries[idx].summary.step = step.name.clone(); m.entries[idx].summary.progress = (m.entries[idx].step_index + 1).to_u32(); m.entries[idx].summary.port = port
+    match (try outside.Worlds.spawn(m.entries[idx].ports.spawn_of(step, place, env, posthog_env_vars(m.entries[idx].summary.posthog_port)))) {
+        .Ok(proc) => {
+            m.entries[idx].procs.push(StepProcess { name: step.name.clone(), handle: proc.handle, pid: proc.pid, port })
+            m.entries[idx].summary.pid = proc.pid; m.entries[idx].summary.error = ""
+            m.entries[idx].summary.state = if data.is_server_step(m.entries[idx].ordered_steps, m.entries[idx].step_index) { .Ready } else { .Prepared }
+            let (prog, tot) = (m.entries[idx].summary.progress, m.entries[idx].summary.total_steps)
+            push_world_log(mut m.log_seq, mut m.entries[idx].summary, "system", "Starting step $prog/$tot: ${step.name}")
+        }
+        .Err(why) => m.fail_entry(idx, if why.quoted.is_empty() { why.why.clone() } else { "${why.why} (${why.quoted})" })
+    }
+    m.sync_pgids()
+}
+
+/// Starts the step after the current one, or ends the boot when that was the last.
+priv fn Manager.advance(mut m: Manager, idx: u64) needs { outside.Worlds, ProxyService, OtelService, std.sys.Clock, std.sys.Fs } {
+    m.entries[idx].step_index += 1
+    if m.entries[idx].step_index < m.entries[idx].ordered_steps.len() { m.spawn_current_step(idx); return }
+    let now = std.sys.Clock.now(); let started_ns = m.entries[idx].boot_started_ns
+    let elapsed_ms = if now >= started_ns { (now - started_ns) / 1_000_000 } else { 0 }
+    m.entries[idx].summary.cold_start_ms = elapsed_ms
+    if m.entries[idx].procs.is_empty() {
+        if m.entries[idx].otel_handle is .Some(oh) { OtelService.stop(oh); m.entries[idx].otel_handle = .None }
+        m.entries[idx].stop_posthog()
+        m.entries[idx].summary.state = .Passed; m.entries[idx].summary.pid = 0; m.entries[idx].summary.port = 0; m.entries[idx].summary.otel_port = 0
+        push_world_log(mut m.log_seq, mut m.entries[idx].summary, "system", "Passed: every step exited 0 (${elapsed_ms} ms)")
+        return
+    }
+    // The page's server; the last one that is up when the page's step ended by itself.
+    let page = data.page_step(m.entries[idx].ordered_steps).map({ move at => m.entries[idx].ordered_steps[at].name.clone() }) ?? ""
+    let at = m.entries[idx].procs.find_index({ p => p.name == page }) ?? m.entries[idx].procs.len() - 1
+    let (name, pid, port) = (m.entries[idx].procs[at].name.clone(), m.entries[idx].procs[at].pid, m.entries[idx].procs[at].port)
+    match (try ProxyService.start(port)) {
+        .Ok(started) => {
+            let url = "http://localhost:${started.front_door_port}"
+            m.entries[idx].proxy_handle = .Some(started.handle); m.entries[idx].summary.front_door_port = started.front_door_port
+            m.entries[idx].summary.auth_token = started.token.clone(); m.entries[idx].summary.url = url.clone()
+            m.entries[idx].summary.step = name.clone(); m.entries[idx].summary.pid = pid; m.entries[idx].summary.port = port; m.entries[idx].summary.state = .Live
+            if !m.entries[idx].schedule_json.is_empty() { ProxyService.set_schedule(started.handle, m.entries[idx].schedule_json) }
+            push_world_log(mut m.log_seq, mut m.entries[idx].summary, "system", "Ready: '$name' behind front door $url (${elapsed_ms} ms)")
+        }
+        .Err(err) => m.fail_entry(idx, err.why)
+    }
+}
+
+/// Reads what every process of a World wrote and looks for one that ended. Ends the current step when that was its command, and
+/// the World when it was anything else. Returns whether something changed.
+priv fn Manager.poll_procs(mut m: Manager, idx: u64, wait_ms: u64) -> bool needs { outside.Worlds, ProxyService, OtelService, std.sys.Clock, std.sys.Fs } {
+    let changed = false
+    let many = m.entries[idx].ports.named.len() > 1
+    let ended: Option<(u64, i32)> = .None
+    for at in 0..m.entries[idx].procs.len() {
+        let (handle, name) = (m.entries[idx].procs[at].handle, m.entries[idx].procs[at].name.clone())
+        let .Ok(.Polled(polled)) = (try outside.Worlds.step(.Poll { handle, wait_ms: if at == 0 { wait_ms } else { 0 } })) else { continue }
+        for (stream, line) in polled.lines {
+            push_world_log(mut m.log_seq, mut m.entries[idx].summary, stream, if many { "[$name] $line" } else { line.clone() })
+            changed = true
+        }
+        if ended.is_none() && polled.exited is .Some(code) { ended = .Some((at, code)) }
+    }
+    let .Some((at, code)) = ended else { return changed }
+    let (name, handle) = (m.entries[idx].procs[at].name.clone(), m.entries[idx].procs[at].handle)
+    let is_current = (m.entries[idx].summary.state is .Prepared | .Ready) && at + 1 == m.entries[idx].procs.len()
+    if is_current && code == 0 && ends_well(m.entries[idx].ordered_steps[m.entries[idx].step_index]) {
+        let _ = (try outside.Worlds.step(.Stop { handle, grace_ms: 100 })).is_ok()
+        let _ = m.entries[idx].procs.try_remove(at)
+        push_world_log(mut m.log_seq, mut m.entries[idx].summary, "system", "Completed step $name (exit 0)")
+        m.advance(idx)
+    } else {
+        m.fail_entry(idx, "Step '$name' exited with status $code.")
+    }
+    m.sync_pgids()
+    true
+}
+
+/// Whether `step` is done when it exits 0. The last step of an older recipe says nothing about its kind, so its exit does.
+priv fn ends_well(step: data.BootStep) -> bool {
+    match step.kind { .Some(kind) => kind is .Command, .None => step.ready_path.is_empty() }
+}
+
+/// Asks the current step's server whether it is up. Returns whether something changed.
+priv fn Manager.probe_current(mut m: Manager, idx: u64) -> bool needs { outside.Worlds, ProxyService, OtelService, std.sys.Clock, std.sys.Fs } {
+    if m.entries[idx].procs.is_empty() { return false }
+    let at = m.entries[idx].procs.len() - 1
+    let (name, pid, port) = (m.entries[idx].procs[at].name.clone(), m.entries[idx].procs[at].pid, m.entries[idx].procs[at].port)
+    let step = m.entries[idx].ordered_steps[m.entries[idx].step_index].clone()
+    let before = m.entries[idx].last_probe.clone()
+    // A server that took the connection gets longer to answer: a page may take a while to render.
+    let is_slow = before is .Some(b) && b.pid_alive && b.status == 0 && !b.refused
+    let probe = outside.WorldStep.Probe {
+        host: "127.0.0.1", port, port_allocated: true, path: if step.ready_path.is_empty() { "/" } else { step.ready_path.clone() }
+        pid, timeout_ms: if is_slow { SLOW_PROBE_MS } else { PROBE_MS }
+    }
+    let changed = false
+    if (try outside.Worlds.step(probe)) is .Ok(.Probed(res)) {
+        // A step that may end by itself did so since it was read: the next look at its output tells how.
+        if !res.pid_alive && !ends_well(step) {
+            m.fail_entry(idx, "Step '$name' exited before it was ready.")
+            m.sync_pgids()
+            return true
+        }
+        if res.ready {
+            push_world_log(mut m.log_seq, mut m.entries[idx].summary, "system", "Step '$name' is ready (${res.detail})")
+            m.advance(idx)
+            m.sync_pgids()
+            return true
+        }
+        if res.status > 0 && !(before is .Some(b) && b.detail == res.detail) {
+            push_world_log(mut m.log_seq, mut m.entries[idx].summary, "system", "Waiting for '$name': ${res.detail}")
+            changed = true
+        }
+        m.entries[idx].last_probe = .Some(res)
+    }
+    let (now, limit_ms) = (std.sys.Clock.now(), ready_limit_ms(step, data.DEFAULT_READY_SECS * 1_000))
+    if now < m.entries[idx].step_started_ns + limit_ms * 1_000_000 { return changed }
+    m.fail_entry(idx, ready_timeout_text(name, limit_ms, m.entries[idx].last_probe, port))
+    m.sync_pgids()
+    true
+}
+const PROBE_MS: u64 = 250
+const SLOW_PROBE_MS: u64 = 1_000
+
+/// Requests booting a world. Refuses and populates `pending_approval` when the repo's exact boot commands are not approved.
+pub fn Manager.request_boot(mut m: Manager, id: data.WorldId, repo: str, worktree: str, worktree_root: str, steps: Vec<data.BootStep>, branch: str = "") -> data.WorldSummary needs { outside.Worlds, ProxyService, OtelService, std.sys.Clock, std.sys.Fs } {
+    // Stop any previous proxy, OTLP receiver, and child process for this WorldId before replacing it.
+    if m.find_index(id) is .Some(prev) {
+        if m.entries[prev].proxy_handle is .Some(ph) { ProxyService.stop(ph) }
+        if m.entries[prev].otel_handle is .Some(oh) { OtelService.stop(oh) }
+        m.entries[prev].stop_posthog()
+        let _ = m.entries[prev].stop_procs(500)
+        let _ = m.entries.try_remove(prev)
+        m.sync_pgids()
+    }
+
+    // The clock keeps the numbers rising also after the program was started again.
+    let wall = base.Moment.at(std.sys.Clock.wall()).ms
+    m.last_generation = std.num.max(if wall > 0 { wall.to_u64() } else { 0 }, m.last_generation + 1)
+    let summary = data.WorldSummary {
+        id: id.clone()
+        commit: files.checkout_at(worktree).commit
+        generation: m.last_generation
+        repo: repo.clone()
+        worktree: worktree.clone()
+        branch: branch.clone()
+        state: .Cold
+        total_steps: steps.len().to_u32()
+    }
+
+    // D5 gate: unapproved repo MUST refuse to execute boot commands and present exact commands & cwd.
+    if !m.is_approved(repo, steps) {
+        summary.pending_approval = .Some(data.WorldApproval {
+            repo: repo.clone()
+            cwd: worktree.clone()
+            commands: steps.clone()
+            approved: false
+            reason: "Review and approve these exact boot commands before Workshop runs them."
+        })
+        push_world_log(mut m.log_seq, mut summary, "system", "Boot blocked: repository commands require approval.")
+        m.entries.push(WorldEntry { summary: summary.clone(), worktree_root: worktree_root.clone() })
+        return summary
+    }
+
+    let ordered = match resolve_boot_order(steps) {
+        .Ok(list) => list
+        .Err(why) => {
+            summary.state = .Invalid; summary.error = why.clone(); push_world_log(mut m.log_seq, mut summary, "stderr", why)
+            m.entries.push(WorldEntry { summary: summary.clone(), worktree_root: worktree_root.clone() }); return summary
+        }
+    }
+
+    let ports = match (try allocate_ports(ordered)) {
+        .Ok(p) => p
+        .Err(why) => {
+            summary.state = .Invalid; summary.error = why.why.clone(); push_world_log(mut m.log_seq, mut summary, "stderr", why.why)
+            m.entries.push(WorldEntry { summary: summary.clone(), worktree_root: worktree_root.clone() }); return summary
+        }
+    }
+
+    let otel = match (try OtelService.start()) {
+        .Ok(o) => o
+        .Err(why) => {
+            summary.state = .Invalid; summary.error = why.why.clone(); push_world_log(mut m.log_seq, mut summary, "stderr", why.why)
+            m.entries.push(WorldEntry { summary: summary.clone(), worktree_root: worktree_root.clone() }); return summary
+        }
+    }
+    // Without the stand-in, a click in the World would count in the real PostHog.
+    let posthog = match (try ProxyService.start_posthog()) {
+        .Ok(p) => p
+        .Err(why) => {
+            OtelService.stop(otel.handle)
+            summary.state = .Invalid; summary.error = why.why.clone(); push_world_log(mut m.log_seq, mut summary, "stderr", why.why)
+            m.entries.push(WorldEntry { summary: summary.clone(), worktree_root: worktree_root.clone() }); return summary
+        }
+    }
+    summary.posthog_port = posthog.port
+    summary.state = .Prepared; summary.port = ports.page; summary.otel_port = otel.otel_port; summary.total_steps = ordered.len().to_u32()
+    let taken: Vec<str> = ["$key=$port" for (key, port) in ports.named]
+    push_world_log(mut m.log_seq, mut summary, "system", "Allocated loopback ports ${if taken.is_empty() { "PORT=${ports.page}" } else { std.text.join(taken, " ") }} (OTel 127.0.0.1:${otel.otel_port}, PostHog localhost:${posthog.port})")
+    let idx = m.entries.len()
+    m.entries.push(WorldEntry {
+        summary
+        worktree_root: worktree_root.clone()
+        ordered_steps: ordered
+        step_index: 0
+        otel_handle: .Some(otel.handle)
+        posthog_handle: .Some(posthog.handle)
+        otel_token: otel.token
+        boot_started_ns: std.sys.Clock.now()
+        ports
+    })
+    m.spawn_current_step(idx)
+    m.entries[idx].summary.clone()
+}
+
+/// Polls active worlds in place (0 `otel_ring` clones), advances to the next step as soon as a command exits 0 or a server
+/// answers, gives up on a server past its deadline, and polls captured proxy traffic.
+pub fn Manager.tick(mut m: Manager, wait_ms: u64 = 20) -> bool needs { outside.Worlds, ProxyService, OtelService, std.sys.Clock, std.sys.Fs } {
+    let changed = false
+    for idx in 0..m.entries.len() {
+        if m.entries[idx].procs.is_empty() { continue }
+        let step_before = m.entries[idx].step_index
+        if m.poll_procs(idx, wait_ms) { changed = true }
+        if m.entries[idx].step_index != step_before { continue }
+        if (m.entries[idx].summary.state is .Ready) && m.probe_current(idx) { changed = true }
+
+        if (m.entries[idx].summary.state is .Live) && m.entries[idx].proxy_handle is .Some(ph) {
+            let snap = ProxyService.poll_flows(ph)
+            if snap.requests != m.entries[idx].summary.proxy_requests || snap.rejected != m.entries[idx].summary.proxy_rejected || snap.flows != m.entries[idx].summary.proxy_flows {
+                m.entries[idx].summary.proxy_requests = snap.requests; m.entries[idx].summary.proxy_rejected = snap.rejected; m.entries[idx].summary.proxy_flows = snap.flows
+                changed = true
+            }
+        }
+        if m.entries[idx].posthog_handle is .Some(handle) {
+            for body in ProxyService.poll_posthog(handle) { if m.keep_posthog(idx, posthog_events(body, m.redactor)) { changed = true } }
+        }
+        if m.entries[idx].otel_handle is .Some(oh) {
+            let polled = OtelService.poll(oh)
+            if polled.rejected != m.entries[idx].summary.otel_rejected { m.entries[idx].summary.otel_rejected = polled.rejected; changed = true }
+            if !polled.payloads.is_empty() {
+                for batch in polled.payloads { if ingest_otlp(batch, m.redactor, mut m.entries[idx].otel_ring).is_some() { m.entries[idx].summary.otel_decoded += 1 } else { m.entries[idx].otel_unread += 1 } }
+                m.entries[idx].summary.otel_spans = m.entries[idx].otel_ring.recent(32)
+                changed = true
+            }
+            let dropped = polled.dropped + m.entries[idx].otel_unread
+            if polled.received > m.entries[idx].summary.otel_received { m.entries[idx].summary.otel_received = polled.received; changed = true }
+            if dropped > m.entries[idx].summary.otel_dropped {
+                if m.entries[idx].summary.otel_dropped == 0 { push_world_log(mut m.log_seq, mut m.entries[idx].summary, "stderr", "OTel: the app sent trace batches Workshop could not keep (unknown format, unreadable or too many); otel_dropped counts them") }
+                m.entries[idx].summary.otel_dropped = dropped; changed = true
+            }
+        }
+    }
+    changed
+}
+
+/// Counts the events `names`, keeps the last of them, and says a new one once in the World's log.
+priv fn Manager.keep_posthog(mut m: Manager, idx: u64, names: Vec<str>) -> bool {
+    for name in names {
+        if !m.entries[idx].summary.posthog_events.contains(name) { push_world_log(mut m.log_seq, mut m.entries[idx].summary, "system", "PostHog stand-in: event '$name'") }
+        m.entries[idx].summary.posthog_received += 1
+        m.entries[idx].summary.posthog_events.push(name.clone())
+        if m.entries[idx].summary.posthog_events.len() > MAX_POSTHOG_EVENTS { let _ = m.entries[idx].summary.posthog_events.try_remove(0) }
+    }
+    !names.is_empty()
+}
+
+/// Pushes an S2 event-order schedule to a world's active front-door proxy (or stores it until Live).
+pub fn Manager.set_schedule(mut m: Manager, id: data.WorldId, schedule_json: str) -> bool needs { ProxyService } {
+    let .Some(idx) = m.find_index(id) else { return false }
+    m.entries[idx].schedule_json = schedule_json.clone()
+    if m.entries[idx].proxy_handle is .Some(ph) {
+        ProxyService.set_schedule(ph, schedule_json)
+    }
+    true
+}
+
+priv fn Manager.teardown(mut m: Manager, id: data.WorldId, grace_ms: u64, step_label: str, msg_prefix: str) -> u32 needs { outside.Worlds, ProxyService, OtelService, std.sys.Fs } {
+    let .Some(idx) = m.find_index(id) else { return 0 }
+    if m.entries[idx].proxy_handle is .Some(ph) { ProxyService.stop(ph); m.entries[idx].proxy_handle = .None }
+    if m.entries[idx].otel_handle is .Some(oh) { OtelService.stop(oh); m.entries[idx].otel_handle = .None }
+    m.entries[idx].stop_posthog()
+    m.entries[idx].otel_token = ""; m.entries[idx].otel_ring.clear()
+    let orphans = m.entries[idx].stop_procs(grace_ms)
+    m.entries[idx].summary.url = ""
+    m.entries[idx].summary.front_door_port = 0; m.entries[idx].summary.auth_token = ""; m.entries[idx].summary.otel_port = 0; m.entries[idx].summary.otel_spans = []
+    m.entries[idx].summary.state = .Suspended; m.entries[idx].summary.step = step_label.clone(); m.entries[idx].summary.error = ""
+    push_world_log(mut m.log_seq, mut m.entries[idx].summary, "system", "$msg_prefix ($orphans orphan PIDs, 0 front-door sockets).")
+    m.sync_pgids()
+    orphans
+}
+
+/// Cancels an in-flight boot (or stops a live world), tearing down proxies + process group with 0 orphans.
+pub fn Manager.cancel(mut m: Manager, id: data.WorldId, grace_ms: u64 = 500) -> u32 needs { outside.Worlds, ProxyService, OtelService, std.sys.Fs } {
+    m.teardown(id, grace_ms, "Cancelled", "Boot cancelled")
+}
+
+/// Cleanly stops a live or running world, closing its front-door + OTel listeners (0 leaked sockets) and process group.
+pub fn Manager.stop(mut m: Manager, id: data.WorldId, grace_ms: u64 = 1_000) -> u32 needs { outside.Worlds, ProxyService, OtelService, std.sys.Fs } {
+    m.teardown(id, grace_ms, "Stopped", "World stopped")
+}
+
+/// Stops all active worlds before `clawban-workshop` exits.
+pub fn Manager.stop_all(mut m: Manager, grace_ms: u64 = 500) needs { outside.Worlds, ProxyService, OtelService, std.sys.Fs } {
+    let ids: Vec<data.WorldId> = [e.summary.id.clone() for e in m.entries if !e.procs.is_empty() || e.proxy_handle.is_some() || e.otel_handle.is_some() || e.posthog_handle.is_some()]
+    for id in ids { let _ = m.stop(id, grace_ms) }
+}
+
+pub fn Manager.summaries(m: Manager) -> Vec<data.WorldSummary> {
+    [e.summary.clone() for e in m.entries]
+}
+
+pub fn Manager.apply_order(mut m: Manager, order: data.WorkshopOrder) -> bool needs { outside.Worlds, ProxyService, OtelService, std.sys.Clock, std.sys.Fs } {
+    match order {
+        .ApproveRepo { repo, commands } => {
+            m.approve_repo(repo, commands)
+            true
+        }
+        .Boot { id, repo, worktree, worktree_root, steps, branch, .. } => {
+            let _ = m.request_boot(id, repo, worktree, worktree_root, steps, branch)
+            true
+        }
+        .SetSchedule { id, schedule_json } => {
+            m.set_schedule(id, schedule_json)
+        }
+        .Cancel { id } => {
+            let _ = m.cancel(id, 500)
+            true
+        }
+        .Stop { id } => {
+            let _ = m.stop(id, 1_000)
+            true
+        }
+        _ => false
+    }
+}

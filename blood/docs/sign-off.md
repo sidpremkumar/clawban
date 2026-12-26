@@ -40,7 +40,10 @@ twice, a leaked secret, and the update. It found three things to mend. All three
 - A burst of refused calls wasn't written to the log whole.
 
 **The mends of the last pull request, 25 December 2026.** Built and tested: 1,736 tests of the packages that it touches, none failed. The check, lint, the
-workflows' tests, `hands`, the Mac programs and the iPhone app's build for the simulator are green. *The whole check on its final head is still to come.*
+workflows' tests, `hands`, the Mac programs and the iPhone app's build for the simulator are green.
+The whole check, with everything and both sanitizers, ran on its final head,
+[2631645c0](https://github.com/sidpremkumar/clawban/commit/2631645c06cec0272eda2d5d7e5c4cffa2a770cf): 3,404 tests, none failed. The pull request is
+[#829](https://github.com/sidpremkumar/clawban/pull/829).
 
 - Long questions are shown whole in the sidebar.
 - An answer in numbered pieces that an agent passes on is refused whole, so none lands at the wrong question.
@@ -49,9 +52,18 @@ workflows' tests, `hands`, the Mac programs and the iPhone app's build for the s
   fail without the guards for that.
 - A request that was answered is hidden for up to 60 seconds, and a second answer to it is refused meanwhile. The form is gone in that time, but "needs you" and the
   counts stay until T3 Code itself stops listing the request. That was seen in a throwaway test. How long T3 Code lists one wasn't measured.
-- A request for a secret can be declined. On a card at its narrowest, with the largest text, the field for the secret is narrow and its hint is cut off. It can be used.
+- A request for a secret can be declined. On a narrow card the buttons stand under the field, so that it has the whole width
+  ([#833](https://github.com/sidpremkumar/clawban/pull/833)).
 
-No further round has been made after these mends. One more is planned after the last pull request. *How it ends is to come.*
+**The last round, 26 December 2026.** Two sweeps, by reading, of `main` at
+[9b950a1be](https://github.com/sidpremkumar/clawban/commit/9b950a1be), with the 243 commits since the round before. Nothing was built or measured for it.
+
+- Performance: nothing serious. Eight small points are on cards: three costs of the Blood and Hemo effects, moving board icons that redraw the whole window, a
+  log thread that wakes twice a second, the memory of chats and of canvases, and the engine's with 5,000 cards.
+- Bugs: nothing serious. Four small points are on a card: how long the MCP server waits for calls when the engine ends, a line over 16 MiB to the bridge, a
+  message that may name a backup which a later one replaces, and a line of [features.md](features.md) that was out of date.
+
+What came into `main` after that commit isn't covered by this round.
 
 ## Figures
 

@@ -1,0 +1,191 @@
+/// Bounded per-world HTTP request ring (16 MiB cap) with DOM selector attribution for Option X-Ray.
+namespace workshop
+
+/// Default per-world memory cap: 16 MiB.
+pub const RING_CAP_BYTES: u64 = 16 * 1024 * 1024
+priv const RECORD_OVERHEAD: u64 = 96
+
+@derive(Eq, Show)
+pub struct RequestRecord {
+    pub id: u64
+    pub transport: str = "fetch"
+    pub method: str = "GET"
+    pub url: str = ""
+    pub status: u32 = 0
+    pub duration_ms: f64 = 0.0
+    pub click_selector: str = ""
+    pub mutated_selectors: Vec<str> = []
+    pub error: str = ""
+    pub traceparent: str = ""
+    /// Optional captured payload bytes accounted toward the 16 MiB ring cap.
+    pub body_bytes: u64 = 0
+}
+
+pub fn record_bytes(r: RequestRecord) -> u64 {
+    let mut_bytes: u64 = 0
+    for s in r.mutated_selectors { mut_bytes += s.len() + 16 }
+    RECORD_OVERHEAD + r.transport.len() + r.method.len() + r.url.len() + r.click_selector.len() + r.error.len() + r.traceparent.len() + mut_bytes + r.body_bytes
+}
+
+/// Short human-readable summary for the X-Ray HUD: e.g. `POST /api/order | 200 | 3.4 ms`.
+pub fn RequestRecord.summary(r: RequestRecord) -> str {
+    let path = short_path(r.url)
+    let tenths = std.f64.round(std.num.max(r.duration_ms, 0.0) * 10.0).to_u64()
+    let ms = "${tenths / 10}.${tenths % 10} ms"
+    if r.status > 0 { "${r.method} $path | ${r.status} | $ms" }
+    else if !r.error.is_empty() { "${r.method} $path | failed | $ms" }
+    else { "${r.method} $path | pending | $ms" }
+}
+
+priv fn short_path(url: str) -> str {
+    if url.starts_with("/") { return url.clone() }
+    let start = http_scheme_len(url)
+    if start == 0 { return url.clone() }
+    let rest = url[start..]
+    match (try rest.find("/")).ok() { .Some(i) => rest[i..].clone(), .None => "/" }
+}
+
+pub struct RequestRing {
+    pub cap_bytes: u64 = RING_CAP_BYTES
+    pub bytes: u64 = 0
+    pub dropped: u64 = 0
+    priv entries: Vec<RequestRecord> = []
+}
+
+pub fn RequestRing.new(cap_bytes: u64 = RING_CAP_BYTES) -> RequestRing { RequestRing { cap_bytes } }
+
+pub fn RequestRing.len(r: RequestRing) -> u64 { r.entries.len() }
+
+pub fn RequestRing.is_empty(r: RequestRing) -> bool { r.entries.is_empty() }
+
+pub fn RequestRing.all(r: RequestRing) -> Vec<RequestRecord> { r.entries.clone() }
+
+/// Counts records matching `(method, short_path)` in place without cloning the ring.
+pub fn RequestRing.count_route(r: RequestRing, method: str, path: str) -> u64 {
+    let n: u64 = 0
+    for rec in r.entries {
+        if std.text.eq_ignore_ascii_case(rec.method, method) && short_path(rec.url) == path { n += 1 }
+    }
+    n
+}
+
+/// Visits every ring entry in place without cloning the underlying `Vec`.
+pub fn RequestRing.for_each(r: RequestRing, visit: |RequestRecord|) {
+    for i in 0..r.entries.len() { visit(r.entries[i]) }
+}
+
+/// The newest `limit` records, newest first. Copies only what it returns, never the full ring.
+pub fn RequestRing.recent(r: RequestRing, limit: u64) -> Vec<RequestRecord> {
+    let n = r.entries.len()
+    let out: Vec<RequestRecord> = []
+    for step in 0..std.num.min(n, limit) { out.push(r.entries[n - 1 - step].clone()) }
+    out
+}
+
+/// The newest record with this id. Copies that one only.
+pub fn RequestRing.find_id(r: RequestRing, id: u64) -> Option<RequestRecord> {
+    for step in 0..r.entries.len() {
+        let i = r.entries.len() - 1 - step
+        if r.entries[i].id == id { return .Some(r.entries[i].clone()) }
+    }
+    .None
+}
+
+pub fn RequestRing.latest(r: RequestRing) -> Option<RequestRecord> {
+    if r.entries.is_empty() { .None } else { .Some(r.entries[r.entries.len() - 1].clone()) }
+}
+
+pub fn RequestRing.clear(mut r: RequestRing) {
+    r.entries.clear()
+    r.bytes = 0
+}
+
+priv fn RequestRing.evict_until(mut r: RequestRing, needed: u64) {
+    while !r.entries.is_empty() && r.bytes + needed > r.cap_bytes {
+        if r.entries.try_remove(0) is .Some(old) {
+            let w = record_bytes(old)
+            r.bytes = if r.bytes >= w { r.bytes - w } else { 0 }
+            r.dropped += 1
+        }
+    }
+}
+
+/// Appends `rec`, evicting oldest records FIFO to stay within `cap_bytes`. Drops `rec` if it alone exceeds `cap_bytes`.
+pub fn RequestRing.push(mut r: RequestRing, move rec: RequestRecord) {
+    let w = record_bytes(rec)
+    if w > r.cap_bytes {
+        r.dropped += 1
+        return
+    }
+    r.evict_until(w)
+    r.bytes += w
+    r.entries.push(move rec)
+}
+
+/// Attaches newly mutated DOM selectors to an existing request record while keeping the ring within `cap_bytes`.
+pub fn RequestRing.attach_selectors(mut r: RequestRing, req_id: u64, selectors: Vec<str>) {
+    let idx: Option<u64> = .None
+    for i in 0..r.entries.len() {
+        let pos = r.entries.len() - 1 - i
+        if r.entries[pos].id == req_id {
+            idx = .Some(pos)
+            break
+        }
+    }
+    let .Some(at) = idx else { return }
+    let added: Vec<str> = []
+    let extra: u64 = 0
+    for s in selectors {
+        if s.is_empty() || r.entries[at].mutated_selectors.contains(s) || added.contains(s) { continue }
+        extra += s.len() + 16
+        added.push(s.clone())
+    }
+    if added.is_empty() || extra > r.cap_bytes { return }
+    // Evict older entries strictly before `at` so we never evict the record being updated.
+    let kept_at = at
+    while kept_at > 0 && r.bytes + extra > r.cap_bytes {
+        if r.entries.try_remove(0) is .Some(old) {
+            let w = record_bytes(old)
+            r.bytes = if r.bytes >= w { r.bytes - w } else { 0 }
+            r.dropped += 1
+            kept_at -= 1
+        }
+    }
+    if r.bytes + extra > r.cap_bytes { return }
+    for s in move added { r.entries[kept_at].mutated_selectors.push(move s) }
+    r.bytes += extra
+}
+
+/// Backfills a front-door `traceparent` onto the latest matching Owned World request lacking one.
+pub fn RequestRing.attach_traceparent(mut r: RequestRing, method: str, path: str, traceparent: str) {
+    if parse_trace_id(traceparent).is_empty() || r.entries.is_empty() { return }
+    let n = r.entries.len()
+    for step in 0..n {
+        let pos = n - 1 - step
+        if r.entries[pos].traceparent == traceparent { return }
+        if r.entries[pos].traceparent.is_empty() && r.entries[pos].method == method && short_path(r.entries[pos].url) == path {
+            if r.bytes + traceparent.len() <= r.cap_bytes { r.entries[pos].traceparent = traceparent.clone(); r.bytes += traceparent.len() }
+            return
+        }
+    }
+}
+
+/// Finds the most recent HTTP request associated with any selector in `chain` (DOM mutation match first, then click trigger).
+pub fn RequestRing.find_for_chain(r: RequestRing, chain: [str]) -> Option<RequestRecord> {
+    if chain.len() == 0 || r.entries.is_empty() { return .None }
+    let n = r.entries.len()
+    for step in 0..n {
+        let rec = r.entries[n - 1 - step]
+        for sel in chain {
+            if rec.mutated_selectors.contains(sel) { return .Some(rec.clone()) }
+        }
+    }
+    for step in 0..n {
+        let rec = r.entries[n - 1 - step]
+        if rec.click_selector.is_empty() { continue }
+        for sel in chain {
+            if rec.click_selector == sel { return .Some(rec.clone()) }
+        }
+    }
+    .None
+}

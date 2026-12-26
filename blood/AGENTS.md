@@ -1,6 +1,6 @@
 # Clawban in Blood: notes for agents
 
-The Mac app, in Blood, with small Apple-native code beside it. It was written anew from an app in Rust and Rune, for lower memory and CPU.
+The Mac app, in Blood, with small Apple-native code beside it. It was written anew from an older app, for lower memory and CPU.
 That one is in git's history, and so are the trials that answered "can Blood do X". Read what they found in [docs/go-no-go.md](docs/go-no-go.md) before you solve something again.
 
 ## Commands
@@ -14,6 +14,7 @@ blood/scripts/engine/check.sh                                # check.sh runs it 
 blood/scripts/engine/trial/check.py                          # after a change to how the engine's program begins or ends: the same order with nothing outside, and a first start on an older folder killed before each change. A minute
 blood/scripts/mcp/check.sh                                   # check.sh runs it after a change to that or to mcp: engine, server and bridge as programs, 10 seconds
 blood/scripts/pack/check.sh                                  # after a change to pack: apps that are wrong in one way each, 20 seconds
+blood/scripts/drive/voice.sh                                 # after a change to shell/native/voice.m: how fast it answers, and a hold of fn with a made-up microphone, 15 seconds
 blood/scripts/recover/check.sh                               # after a change to recover: its guard beside an app that has a bug, crashes or is ended by force
 blood/pack/pack.sh build/pack/Clawban.app                    # packs the last commit as an app of its own id, without a certificate, and looks it over
 blood/scripts/drive/play.sh PACKAGE CASE OUT                 # plays scripts/drive/cases/PACKAGE/CASE.txt into the app
@@ -53,9 +54,10 @@ blood build ios.host --emit staticlib --target ios-sim-arm64 -o build/libphone.a
 | `base` | nothing | no | Dates, ids, the marks round text from outside, and what `rex` and its hook both have to say of a pane. Plain values |
 | `files` | nothing | no | Small private files, each replaced whole or not at all: `files.Folder` |
 | `kit` | `base`, `hands`, `parts`, `ui`, `ui.tokens` | no | The parts screens are made of, and `kit/theme`. `hands` and `parts` only for its tests |
-| `shell` | `base`, `files`, `kit`, `ui`, `ui.app`, `ui.authority`, `ui.doc`, `ui.tokens` | yes | The main loop and all Objective-C (card 2b makes it) |
-| `mac` | `base`, `board`, `chat`, `data`, `engine`, `files`, `hands`, `json`, `keys`, `kit`, `outside`, `recover`, `samples`, `screens.board`, `screens.board_settings`, `screens.bridge`, `screens.canvases`, `screens.captain`, `screens.card`, `screens.imports`, `screens.inbox`, `screens.missions`, `screens.page`, `screens.pick`, `screens.review`, `screens.search`, `screens.session`, `screens.settings`, `screens.talk`, `screens.theme`, `screens.tour`, `screens.yard`, `shell`, `sidebar`, `store`, `ui`, `ui.app`, `ui.tokens`, `update` | no | The Mac app's entry. `hands` and `samples` only for its tests |
+| `shell` | `base`, `files`, `kit`, `ui`, `ui.app`, `ui.authority`, `ui.doc`, `ui.tokens` | yes | The main loop and all Objective-C (card 2b makes it). `voice.blood` and `native/voice.m`: hold fn and speak, only ever on this Mac. Tests play `Voice`; `scripts/drive/voice.sh` runs the native part |
+| `mac` | `base`, `board`, `capsules`, `chat`, `data`, `engine`, `files`, `hands`, `json`, `keys`, `kit`, `outside`, `recover`, `redact`, `samples`, `screens.board_settings`, `screens.board`, `screens.bridge`, `screens.canvases`, `screens.captain`, `screens.card`, `screens.command`, `screens.home`, `screens.imports`, `screens.inbox`, `screens.memory`, `screens.missions`, `screens.page`, `screens.pick`, `screens.review`, `screens.search`, `screens.session`, `screens.settings`, `screens.talk`, `screens.theme`, `screens.tour`, `screens.work`, `screens.workshop`, `screens.yard`, `shell`, `sidebar`, `store`, `tables`, `ui.app`, `ui.tokens`, `ui`, `update`, `workshop` | no | The Mac app's entry. `hands` and `samples` only for its tests |
 | `recover` | `base`, `files`, `store` | yes | The Mac app after a fault: the guard, the report, what was typed |
+| `recover.beside` | `files`, `recover` | yes | `clawban-guard`, a program of its own in `recover/beside`: the app starts it beside itself, and it opens the app again after a fault |
 | `board` | `hands`, `kit`, `shell`, `ui` | no | The board screen: plain values in, plain messages out. `hands` only for its tests |
 | `chat` | `base`, `kit`, `samples`, `ui` | no | The chat screen: a conversation as plain values, its rows, selecting over messages, and the box. `take_skills` gives the open one what a `/` lists. `samples` only for its tests |
 | `screens.canvases` | `base`, `data`, `hands`, `json`, `kit`, `screens.page`, `shell`, `ui` | no | A board's canvases, in `screens/canvases`: tabs, menus and sheets. `Screen.show`, `draw`, `draw_over`, `menu`; it only asks, in `outs`. `hands` only for its tests |
@@ -69,7 +71,7 @@ blood build ios.host --emit staticlib --target ios-sim-arm64 -o build/libphone.a
 | `sidebar` | `base`, `data`, `hands`, `json`, `kit`, `shell`, `ui` | no | The sidebar, from the page `Boards`: messages in, commands and wishes out. `Sidebar.show`, `draw`, `draw_over`, `menu`. `hands` only for its tests |
 | `json` | `base` | no | Records that keep the keys they don't know. Start at `docs/interfaces.md` for this and the next three |
 | `data` | `base`, `json` | no | The files' records, commands, events, pages and the engine's interface |
-| `outside` | `base`, `data`, `json` | no | What the engine needs from the system and the services, as interfaces with fakes. Apple's SHA-256 is here for real |
+| `outside` | `base`, `data`, `json` | no | What the engine needs from the system and the services, as interfaces with fakes. Apple's SHA-256 is here for real. `voice.blood` has the closed list of the user's own voice programs |
 | `monitor` | `base`, `data`, `json`, `missions`, `outside`, `rules` | no | Looks at agents and pull requests when their time has come, and tells the engine. One wait, no timers. `monitor.Passes` says when a board is synced with Linear, `monitor.sync_missions` brings its missions and their milestones together, and `monitor.read_linear` reads the rest. `missions` and `rules` only for its tests |
 | `crew` | `base`, `data`, `json`, `outside`, `prompts` | no | Starts, replaces and restarts captains, minions and mission mates, and says how an agent on a card starts |
 | `prompts` | `tables` | no | The sections that the captain's and a mission mate's prompts share, and the tools a prompt may name |
@@ -79,8 +81,8 @@ blood build ios.host --emit staticlib --target ios-sim-arm64 -o build/libphone.a
 | `mcp` | `base`, `data`, `engine`, `files`, `json`, `outside`, `skills`, `tables` | yes | The MCP server: who calls, which tools they may use, and what in an answer is marked as somebody else's words |
 | `mcp.bridge` | `data`, `files`, `json`, `outside`, `store` | yes | `clawban-mcp`, a program of its own in `mcp/bridge`: agents' command lines start it, and it passes their calls on to the MCP server |
 | `mcp.server` | `base`, `data`, `engine`, `files`, `mcp`, `mcp.tools`, `outside`, `store` | yes | `clawban-mcp-server`, `mcp` as a program of its own in `mcp/server`: the engine starts it beside itself and keeps it running |
-| `engine` | `base`, `crew`, `data`, `files`, `json`, `keys`, `linear`, `missions`, `monitor`, `outside`, `rex`, `rules`, `skills`, `store`, `tables`, `themes` | yes | The one owner of the boards: commands in turn, saves, events, and `engine.sock`. `linear`, `missions`, `monitor` and `rules` only for its tests |
-| `engine.main` | `base`, `crew`, `data`, `engine`, `files`, `github`, `json`, `keys`, `linear`, `mcp`, `missions`, `monitor`, `outside`, `rex`, `rules`, `store`, `t3`, `themes`, `web`, `work` | yes | `clawban-engine`, the program in the bundle. `main.blood` puts the live parts together; `order.blood` has how it begins, runs and ends, also for the trial program in `scripts/engine/trial`. A development build still reads `$HOME/.t3` and the like, so it refuses the user's own `HOME` and is only started with a throwaway one |
+| `engine` | `base`, `crew`, `data`, `files`, `json`, `keys`, `linear`, `missions`, `monitor`, `outside`, `redact`, `rex`, `rules`, `skills`, `store`, `tables`, `themes` | yes | The one owner of the boards: commands in turn, saves, events, and `engine.sock`. `linear`, `missions`, `monitor` and `rules` only for its tests |
+| `engine.main` | `base`, `crew`, `data`, `engine`, `files`, `github`, `json`, `keys`, `linear`, `mcp`, `missions`, `monitor`, `outside`, `rex`, `rules`, `store`, `t3`, `themes`, `usage`, `web`, `work` | yes | `clawban-engine`, the program in the bundle. `main.blood` puts the live parts together; `order.blood` has how it begins, runs and ends, also for the trial program in `scripts/engine/trial`. A development build still reads `$HOME/.t3` and the like, so it refuses the user's own `HOME` and is only started with a throwaway one |
 | `linear` | `base`, `data`, `json`, `outside`, `rules` | no | Linear: the plan of a sync, `linear.Sync`, which fills in `data.SyncRules`, and `linear.Live`, which fills in `outside.Linear`. `rules` only for its tests |
 | `update` | nothing | yes | Updates by Sparkle, with our own look at each before it goes in, and the rules of when one does |
 | `web` | `outside` | yes | `outside.Web` and `outside.Sockets` through Apple's networking |
@@ -99,22 +101,37 @@ blood build ios.host --emit staticlib --target ios-sim-arm64 -o build/libphone.a
 | `screens.sent` | `base`, `data`, `kit`, `ui` | no | What a screen sent about each of its rows (busy until the engine has answered and a page came), the refusal beside a row, and the words typed there, which go once they were sent. A question answered where it stands is an `Ask`, with `look` for its form and `hears` for what comes back. No secret is kept: `Sent.asks`, `went`, `news`, `keep`, `unsent`. `Place` is where the Bridge, the inbox and the search send the user |
 | `screens.talk` | `base`, `chat`, `data`, `kit` | no | A thread's page as the entries of a `chat.Screen`: `show` for the newest page, `items_of` for an older one |
 | `screens.theme` | `base`, `data`, `kit` | no | Which theme the app is drawn in, from the settings and what `themes` read, and which ones the menu bar and Settings offer: `chosen`, `offers`, `following`. Also the colour of each kind of column: `role_colour` |
-| `screens.tour` | `base`, `board`, `data`, `hands`, `kit`, `screens.settings`, `ui` | no | Getting Started, whose steps set things up with the controls of a `screens.settings.Screen`, and Diagnostics, from the text of the log. `Tour.measured` moves the picture; `draw`, `draw_diagnostics`; both only ask, in `outs`. `hands` only for its tests |
+| `screens.tour` | `base`, `data`, `hands`, `kit`, `screens.settings`, `ui` | no | Getting Started, four beats that the user plays, the last with the controls of a `screens.settings.Screen`, and Diagnostics, from the text of the log. `Tour.measured` moves what moves, and `Tour.hear` gets what the voice hears; `draw`, `draw_diagnostics`; both only ask, in `outs`. `hands` only for its tests |
 | `screens.yard` | `base`, `data`, `hands`, `json`, `kit`, `ui` | no | The Shipping Yard's list, in `screens/yard`: what is next on a board, its chats, missions and agents, from the pages `Board`, `Missions` and `Bridge`. `Yard.show`, `pick`, `look`, `on`, `draw`; which chat was asked for waits in `outs`. `steps` is what the toolbar counts. `hands` only for its tests |
+| `screens.workshop` | `base`, `data`, `hands`, `json`, `kit`, `ui`, `workshop` | no | Clawban Workshop (L0–L1), in `screens/workshop`: empty state, URL bar, trust-tier badge, Split personas, Time Strip, `⌥` Option X-Ray HUD, boot-command approval sheet, streaming cold-start + Cancel, and `clawban-workshop` crash recovery banner. `hands` only for its tests |
+| `screens.home` | `base`, `data`, `hands`, `json`, `kit`, `samples`, `screens.sent`, `ui` | no | Home, where the app opens, in `screens/home`: what needs the user, what was decided for them, what happened since they were caught up, what still goes on, from the pages `NeedsYou`, `Journal`, `Inbox` and `Missions`. `Home.enter` alone opens what happened, `CaughtUp` alone moves what was seen; `reads`, `take`, `went`, `draw`, `on`, `undo`; what only the window can do is an `Out`. `samples` only for its tests |
+| `screens.work` | `base`, `data`, `json`, `kit`, `samples`, `screens.board`, `screens.pulls`, `screens.sent`, `ui` | no | Work, in `screens/work`: every project's tasks and missions as a list in four states, from the pages `Board`, `Missions` and `NeedsYou`, or a project's own columns, which are a `screens.board.Screen`; and the page of one of them, with its talk on the left and Result, Plan and Changes on the right. `state_map.blood` alone says which state anything is in. `Work.reads`, `take`, `went`, `draw`, `draw_over`; it only asks, in `outs`. `samples` only for its tests |
+| `screens.command` | `base`, `data`, `kit`, `samples`, `screens.sent`, `ui` | no | The Clawban bar (⌘K), in `screens/command`: goes to a `FlowPlace`, answers with sources from what the engine gave, or shows a draft of what the user wants done. `Bar.take` and `look` give it what it looks in, `on` hears, and what is to happen waits in `outs`: only a confirmed draft, or a `.VoiceProposed` one that the engine refuses. What was heard comes as plain `Voice` words from `mac/flow_voice.blood`, and only `In.Allow`, a press, lets a program hear. `samples` only for its tests |
+| `screens.memory` | `kit`, `ui` | no | What a project remembers, in `screens/memory`: a stub with `draw` until its screen comes |
+| `workshop` | `base`, `json` | no | Clawban Workshop core: 5-call `Surface` trait, `TrustTier` (`Owned`, `Preview`, `Foreign` default), `Web` controller, and bounded 16 MiB per-world request ring |
+| `worlds` | `base`, `data`, `files`, `json`, `keys`, `outside`, `redact` | yes | Workshop world lifecycle state machine, loopback port allocation, dependency-ordered boot, process-identity + HTTP readiness probe, per-repo boot approval, FD-isolated 0-orphan teardown, authenticated reverse-proxy front door on `localhost` and `127.0.0.1` (`traceparent`), authenticated local OTLP/HTTP receiver with SQL scrubbing, and the PostHog stand-in that every step's `POSTHOG_HOST` and `VITE_PUBLIC_POSTHOG_HOST` name |
+| `blooddb` | nothing | no | Vendored MIT BloodDB v0.4.1 (`third_party/blooddb`, zero `std.crypto`, format-2 facade). Allowed dependency ONLY for `graph` |
+| `redact` | `base`, `files`, `keys`, `outside` | no | Pre-write `Clean` allowlist redactor constructed solely by `redact.clean_*`, routes of which only the words that Learn read from the code stay, SQL literal normalizer, per-Mac keyed-hash ID scrambler, secret/cookie/body stripper, and `base.Fence` DOM helper. `files` only for its tests |
+| `graph` | `base`, `blooddb`, `data`, `files`, `json`, `keys`, `outside`, `redact` | no | Workshop World Graph (`Graph` trait accepting ONLY `redact.Clean` on writes, deterministic fake, plain JSON originals log, and BloodDB rebuildable projection with `ERR_TORN_TAIL` recovery and explicit `rev:*` reverse edges), and what is remembered for each board, in a store of its own per board. Only `clawban-workshop` opens either |
+| `learn` | `base`, `data`, `files`, `graph`, `json`, `keys`, `mcpclient`, `outside`, `redact`, `worlds` | no | Probe-verified Repo Learn (S6) and L2 two-way MCP observability probes (S9): Pass 1 read-only discovery (0 subprocesses) -> `learn/<id>` branch -> Pass 2/3 live probes -> guarded merge + snapshots + Clean `.clawban/workshop.json` export + two-way MCP trace probes. `files` and `worlds` only for its tests |
+| `mcpclient` | `base`, `data`, `json`, `keys`, `outside`, `redact` | no | Outbound duplex stdio (`outside.Channels`) + Streamable HTTP (`outside.Web`, `redirects: 0`) MCP client (S9): read-only harness config discovery (0 spawns), explicit per-server approval gate, SHA-256 `schema_digest` tool pinning (ignoring untrusted `readOnlyHint`), and declarative canonical ops (`trace.by_id`, `logs.by_trace`, `errors.by_route`, `friction.by_route`, `replay.link`) |
+| `capsules` | `base`, `data`, `keys`, `outside`, `redact`, `workshop` | no | Spatial Evidence Bundles (`Clean` + `base.Fence`) and Clawban 3x base-red to 3x head-green Capsule runner with SHA-256 `check_digest` via `outside.Hashes` |
+| `workshop.main` | `base`, `capsules`, `data`, `engine`, `files`, `graph`, `keys`, `learn`, `mcpclient`, `outside`, `redact`, `store`, `web`, `work`, `worlds`, `workshop` | yes | `clawban-workshop`, the 4th crash-isolated program in `workshop/main`: calls `engine.begins_clean()` first, authenticates via `Own.workshop` CDHash, owns the sole `.bdb` World Graph writer, and runs `worlds.Manager`, `learn`, `capsules`, and outbound `mcpclient` beside `clawban-engine` |
+| `usage` | `base`, `data`, `json`, `outside` | no | What is left of the AI providers' quotas: T3 Code, or else `codexbar` or `ai-usage-cli`. `usage.round` asks them in turn, and the engine keeps the last answer. No key, token or text of theirs leaves it but names, plans, percentages and times |
 | `themes` | `base`, `data`, `json`, `outside` | no | The theme that is picked in T3 Code, read from its files and followed: `themes.Follower` |
 | `tables` | nothing | no | The settings and the MCP tools, a row each |
 | `keys` | `base`, `data`, `files`, `outside` | no | Keys and tokens in `secrets.json`, and taking them out of whatever is logged |
 | `github` | `base`, `data`, `json`, `outside` | no | `outside.GitHub` for real, through the `gh` command, and `outside.Grafana` over its API |
-| `work` | `base`, `data`, `json`, `outside` | yes | `outside.Programs`, `outside.Others` and `outside.Repos` for real: programs on this Mac, the files of other programs, and git, Clove and worktrees |
-| `store` | `base`, `data`, `files`, `json`, `outside` | no | The data folder: which one, who has it, `workspace.json` and the settings, read with every doubt refused |
+| `work` | `base`, `data`, `files`, `json`, `outside` | yes | `outside.Programs`, `outside.Others` and `outside.Repos` for real: programs on this Mac, the files of other programs, and git, Clove and worktrees. `voice.blood` runs the user's own voice programs for the engine: its own arguments, never a shell, and only the copy whose path and SHA-256 the user allowed |
+| `store` | `base`, `data`, `files`, `json`, `keys`, `outside`, `redact` | no | The data folder: which one, who has it, `workspace.json` and the settings, read with every doubt refused |
 | `engine.rounds` | `base`, `data`, `engine`, `json`, `store` | yes | Test only: an app that kills its engine again and again, for `scripts/engine/check.sh`, and one that says single things to it, for the check of `engine.trial` |
 | `engine.trial` | `base`, `data`, `engine`, `engine.main`, `files`, `json`, `keys`, `linear`, `missions`, `monitor`, `outside`, `rex`, `rules`, `store` | yes | Test only: `clawban-engine`'s own order with nothing outside, for `scripts/engine/trial/check.py`. Never in the bundle |
 | `recover.trial` | `base`, `files`, `recover` | yes | Test only: an app without a window that has faults, for `scripts/recover/check.sh`. It never gets into the bundle |
 | `store.rounds` | `base`, `data`, `files`, `json`, `outside`, `store` | no | Test only: `store` as a program, for `scripts/store/check.sh` |
 | `hands` | `ui` | no | Test only: works a screen as someone does with a pointer, a keyboard or a screen reader. `settle`, `says`, `spoken`, `find`, `rect`, `click`, `press`, `timers`, `focuses`. A screen has it in `test_deps`, and its tests write none of that again |
 | `parts` | `kit`, `ui` | no | Test only: `scripts/parts`, every part of the kit in one window. `windows parts` opens it, and the tests of `kit` walk through it |
-| `samples` | `base`, `chat`, `data`, `json`, `kit` | no | Test only: `scripts/samples`, made-up conversations and missions, for the tests of the screens and for `scenes`. A screen has it in `test_deps` |
-| `scenes` | `base`, `board`, `chat`, `data`, `hands`, `json`, `kit`, `samples`, `screens.board_settings`, `screens.bridge`, `screens.canvases`, `screens.captain`, `screens.missions`, `screens.page`, `screens.settings`, `screens.theme`, `shell`, `sidebar`, `ui` | no | Test only: `scripts/scenes`, one screen at a time on made-up data, or `both` with the sidebar: `scenes [SCENE]`, and what `scripts/measure` measures of Blood. `hands` only for its tests |
+| `samples` | `base`, `chat`, `data`, `json`, `kit` | no | Test only: `scripts/samples`, made-up conversations, missions and three hours away from Home, for the tests of the screens and for `scenes`. A screen has it in `test_deps` |
+| `scenes` | `base`, `board`, `chat`, `data`, `hands`, `json`, `kit`, `samples`, `screens.board`, `screens.board_settings`, `screens.bridge`, `screens.canvases`, `screens.captain`, `screens.command`, `screens.home`, `screens.memory`, `screens.missions`, `screens.page`, `screens.review`, `screens.settings`, `screens.theme`, `screens.work`, `shell`, `sidebar`, `ui` | no | Test only: `scripts/scenes`, one screen at a time on made-up data, or `both` with the sidebar: `scenes [SCENE]`, and what `scripts/measure` measures of Blood. `hands` only for its tests |
 | `tables.make` | `tables` | no | Test only: `scripts/tables`, which writes what is made from the tables. Its test fails when that is behind |
 | `probe` | `ui`, `ui.app` | no | Test only: the window `scripts/drive/cases/probe` checks the harness with |
 | `update.trial` | `update` | yes | Test only: `update` in an app without a window |
@@ -139,7 +156,7 @@ blood build ios.host --emit staticlib --target ios-sim-arm64 -o build/libphone.a
 
 | Name | What |
 | --- | --- |
-| `base.Moment` | UTC to the millisecond, `Moment.parse(text)` and `.text()`, JSON as the Rust app writes it |
+| `base.Moment` | UTC to the millisecond, `Moment.parse(text)` and `.text()`, JSON as the older app writes it |
 | `base.Span` | The time between two: `t.since(earlier)`, `Span.minutes(5)`, `.compact()` "3h", `.ago()` "3h ago" |
 | `base.Id<base.of.Card>` | A UUID that can only be a card's: `Id.parse`, `.text()`, JSON. `base.of` has every kind |
 | `base.TextId<base.of.Thread>` | An id someone else gave out, as they wrote it |
@@ -184,7 +201,7 @@ Put a new colour or size in those tables, never in a screen.
 
 ## When something goes wrong
 
-A trap ends the whole app. `recover` has a second process, the guard, that then writes `crash-<time>.txt` without anything private in
+A trap ends the whole app. `recover` has a second process, the guard (`clawban-guard`), that then writes `crash-<time>.txt` without anything private in
 it and opens the app again, with only a message at the third time within a minute or the fifth within ten. `Mac.work` says what comes
 back: add the screen and the unsent text of every new screen there. What ends what, tried with Blood 0.0.19 on a Mac and in an iPhone simulator:
 
@@ -222,10 +239,12 @@ of the app's own process should.
   `see WORDS` does so in the window's picture. The picture can be a few tenths of a second behind the
   tree: use it before a `shot`.
 - `check.sh` always runs the facts. The rest goes by what changed since the branch left `main` (`--base REF` for another): `blood check` and
-  lint for anything in `blood/`, the tests of each changed package and of all that use it, with `--asan` and `--ubsan` the changed packages that have native code, and the native scripts and
+  lint for anything in `blood/`, the tests of each changed package and of all that use it, and the native scripts and
   `engine/check.sh`, `mcp/check.sh`, `pack/check.sh` and `recover/check.sh` only when their files or packages changed. What it can't tell, it runs. `facts.py chosen` shows it without running.
+  **The sanitizers run only with `--all`**, for all packages: beside the rest they took half an hour more. The check of a pull request names them as left out, with the changed
+  packages that have native code. If you change native code, run `scripts/facts.py tests asan PACKAGE..` and `ubsan` for those yourself, and say so in the PR.
 - `scripts/grouped.py` runs the tests in three groups side by side, each with a database of its own, `build/db/test-1` to `-3`. It is red unless every test in the
-  source ran in exactly one of them, and says how many ran and how many Blood took over from an earlier run. `--asan` and `--ubsan` begin after them. A test stands in a file that ends with `_tests.blood`.
+  source ran in exactly one of them, and says how many ran and how many Blood took over from an earlier run. With `--all`, `--asan` and `--ubsan` begin after them. A test stands in a file that ends with `_tests.blood`.
 - `scripts/not-on-27.txt` names the tests that aren't run on macOS 27, which the build Mac has. Whoever mends one takes its line out.
 - Tests don't run Objective-C: play a case for that.
 
@@ -262,6 +281,7 @@ answer is exit 0, or exit 1 with the reason:
   `facts.py` counts the places from the cores and the memory: 10 cores and 18 GB for each, with 12 GB left for everything else, and two at least. That is
   what the check of a large change takes, with nothing built before: it keeps most of 12 cores busy by itself, so more places give no more
   checks in an hour, only less waiting for the small ones. Two large ones swap on a Mac with 36 GB, and stay green.
+  A Mac can have another number: `CLAWBAN_CHECK_PLACES`, or else the number in `~/Library/Caches/clawban-blood-trials/places`, goes before the count.
 - **A check shares nothing with another one but the Mac.** Build output goes into `blood/build`, temporary files into a folder made with `mktemp`, ports are
   those that macOS picks, and whatever is kept under a name for the whole Mac (settings, a pasteboard, a job) has this run's own number in the name.
 - **Nothing is skipped or shortened for that, and no test gets a looser time limit.** Put `(timed)` in the name of a test that
@@ -270,7 +290,7 @@ answer is exit 0, or exit 1 with the reason:
   busy stands behind `facts.py beside`, and the second run behind `facts.py quiet`. Only `check.sh` does that: the builds of a release and of the iPhone app stay out
   of it, as a release must not wait on a check. In the step `test` that goes for each test that Blood ended for its time too, at most ten, with its usual limit. In `asan` and `ubsan` it goes
   for whatever failed, at most ten too, but never when the sanitizer found something or a program crashed. `usage_tests.sh`, `gate_tests.sh` and `box_tests.sh` end with 75 when only a time limit was missed, and `hands`
-  and `box` get the same.
+  and `box` get the same. So does `guard`, when `facts_tests.py` had nothing wrong but programs that took longer than their time limit.
 
 ## Limits of Blood 0.0.19 that cost the trials time
 

@@ -7,7 +7,7 @@ pub const MOST_TRIES: u32 = 5
 /// What goes before a message that may be there already, for an app that can't tell.
 pub const MAY_BE_THERE: str = "[Clawban] (retried) An earlier send of the lines below failed or timed out, so some may have reached you already. Don't act on a line twice."
 
-/// One that waited longer isn't news any more. It goes by the message's own `since`: the file may be new, for the Rust app
+/// One that waited longer isn't news any more. It goes by the message's own `since`: the file may be new, for the older app
 /// writes the list again just as it was, days later.
 const MOST_WAIT: base.Span = base.Span.hours(24)
 /// How long a letter takes in more lines. An old one is given up soon, and a new line isn't to go with it.
@@ -315,6 +315,15 @@ fn send_again(mut boards: data.Workspace, board: base.Id<base.of.Board>, at: bas
         count += 1
     }
     data.Answer { made: [], notes: [match count { 0 => "There is nothing to send again.", 1 => "1 message goes out again.", _ => "$count messages go out again." }] }
+}
+
+/// The user clears what was given up on a board. One that goes out again by now stays. What a mission or a rule owes is asked for again while it
+/// is still owed, with the words of then.
+fn drop_given_up(mut boards: data.Workspace, board: base.Id<base.of.Board>, ids: [str]) -> data.Answer {
+    let before: u64 = boards.outbox.len()
+    boards.outbox = boards.outbox.filter({ l => l.value.board != board || l.value.given_up.is_none() || !ids.any({ id => id == l.value.id }) })
+    let count: u64 = before - boards.outbox.len()
+    data.Answer { made: [], notes: [match count { 0 => "There is nothing to clear.", 1 => "1 message is cleared.", _ => "$count messages are cleared." }] }
 }
 
 /// When a letter may go, which is not before its thread is free. While a message to the thread is on its way that wakes the engine.

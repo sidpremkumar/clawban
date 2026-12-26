@@ -81,7 +81,7 @@ pub struct Owner {
     found: Vec<crew.Found> = []
     /// What couldn't be done outside, the newest last. In memory only.
     undone: Vec<data.Trouble> = []
-    /// Why the Rust app's unsent messages couldn't be taken over.
+    /// Why the older app's unsent messages couldn't be taken over.
     left_behind: Option<data.Trouble> = .None
     /// Since when the boards that something else saved are in a file beside ours.
     replaced: Option<data.Trouble> = .None
@@ -97,10 +97,22 @@ pub struct Owner {
     revision: u64 = 0
     /// The one that `sidebar` is of.
     sidebar_at: u64 = 0
+    /// What waits on the user, at the revision `waits_at`, and the missions among it that wait for a Continue. See `needs_you`.
+    waits: data.NeedsYouPage = data.NeedsYouPage {}
+    waits_at: Option<u64> = .None
+    paused: Vec<data.BridgeRow> = []
+    /// What was decided and learned, and what Workshop remembers of it: `journal.blood`.
+    diary: Diary = Diary {}
+    /// What is left of the providers' quotas. In memory only.
+    usage: data.UsageSnapshot = data.UsageSnapshot {}
+    /// In-memory Workshop supervision and world state (never saved to `workspace.json`).
+    pub workshop: WorkshopState = WorkshopState {}
     priv events: Vec<data.Event> = []
     /// How many events went before those in `events`.
     priv gone: u64 = 0
 }
+
+const A_HAND: str = "Only your own press does that."
 
 pub bundle Rules = { data.BoardRules, data.MissionRules, data.SyncRules }
 bundle Saves = { std.sys.Fs, std.sys.Random, Keeper, Pictures }
@@ -125,6 +137,8 @@ pub struct Done { pub answers: Vec<Result<data.Answer, data.Refused>>, pub after
 /// that is full, leaves nothing half done.
 pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done needs { Rules, Saves } {
     if o.hushed() is .Some(why) { return Done { answers: [.Err(why.clone()) for _ in asks], after: [] } }
+    // Before anything looks at them: settings, and what was seen, are taken ahead of the rules.
+    if asks.any({ ask => only_proposed(ask).is_some() }) { return o.act_without_proposed(asks, at) }
     let before: u64 = o.last()
     let topics: Vec<data.Topic> = o.see(asks)
     let done: Done = o.act_on(asks, at)
@@ -132,8 +146,99 @@ pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
     // What was seen counts whatever became of the asks, and is said once.
     let told: Vec<data.Event> = o.news(o.name, before, true).events
     o.tell(topics.filter({ topic => !told.contains(.Changed(topic.clone())) }))
-    if o.sidebar_changed() { o.tell([.Boards]) }
+    o.tell_waits()
     done
+}
+
+/// The others are done as if those that were only proposed had never come.
+priv fn Owner.act_without_proposed(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done needs { Rules, Saves } {
+    let rest: Vec<data.Ask> = asks.filter({ ask => only_proposed(ask).is_none() })
+    let done: Done = if rest.is_empty() { Done { answers: [], after: [] } } else { o.act_all(rest, at) }
+    let (answers, next): (Vec<Result<data.Answer, data.Refused>>, u64) = ([], 0)
+    for ask in asks {
+        if only_proposed(ask) is .Some(why) {
+            answers.push(.Err(why))
+            continue
+        }
+        answers.push(done.answers[next].clone())
+        next += 1
+    }
+    Done { answers, after: done.after }
+}
+
+/// Why it isn't done, when it was only proposed: by words that were heard, or that stand in a text somebody else wrote. The user
+/// presses a button for it, and then it comes again as theirs.
+fn only_proposed(ask: data.Ask) -> Option<data.Refused> {
+    if ask.origin != .VoiceProposed { return .None }
+    let why: str = needs_a_hand(ask.command)?
+    .Some(data.Refused { why: "$why Nothing was done." })
+}
+
+/// What a proposal alone never does, and which hand it needs. `.None` is only for what changes nothing. Every command stands here by
+/// name, so that nobody adds one without deciding.
+priv fn needs_a_hand(command: data.Command) -> Option<str> {
+    match command {
+        .Board(what) => match what {
+            .Delete { .. } | .DeleteSection { .. } | .Sweep { .. } => .Some("Only your own press deletes that.")
+            .CreateForProject { .. } | .Sync { .. } | .LabelPulls { .. } => .Some("Only your own press writes to Linear or GitHub.")
+            .Together(all) => first_hand([data.Command.Board(one.clone()) for one in all])
+            .Create { .. } | .CreateReview(_) | .DueToday { .. } | .Edit { .. } | .Complete { .. } | .Place { .. } | .SetColumns { .. } => .Some(A_HAND)
+            .EditColumn { .. } | .MoveColumn { .. } | .Review { .. } | .AddSection { .. } | .RenameSection { .. } | .MoveSection { .. } => .Some(A_HAND)
+        }
+        .Card(what) => match what {
+            .Delete { .. } => .Some("Only your own press deletes that.")
+            .CreateTicket { .. } | .LinkIssue { .. } | .ImportIssue { .. } | .MoveIssue { .. } | .PushIssue(_) => .Some("Only your own press writes to Linear or GitHub.")
+            .Together(all) => first_hand([data.Command.Card(one.clone()) for one in all])
+            .Add { .. } | .Edit { .. } | .Move { .. } | .MoveToBoard { .. } | .SetParent { .. } | .SetAutoMove { .. } | .SetHandsOff { .. } | .DismissTurn { .. } | .MarkRead { .. } => .Some(A_HAND)
+        }
+        .Agent(what) => match what {
+            .Send { .. } | .Push { .. } | .Answer { .. } => .Some("Only your own press sends that to an agent.")
+            .Start { .. } | .QuickTask { .. } => .Some("Only your own press starts an agent.")
+            .ResetLoop { .. } | .Unsend { .. } | .Stop { .. } | .Show { .. } | .SetModel { .. } | .Rename { .. } | .LookAgain { .. } | .Settle { .. } | .Detach { .. } | .Import { .. } => .Some(A_HAND)
+        }
+        .Crew(what) => match what {
+            .Tell { .. } | .SendAgain { .. } | .SendInbox { .. } | .AskForCanvas { .. } | .Post { .. } => .Some("Only your own press sends that to an agent.")
+            .Start { .. } | .Replace { .. } | .Review { .. } => .Some("Only your own press starts an agent.")
+            .Seat { .. } | .Reviewing { .. } | .Settle { .. } | .DropGivenUp { .. } | .FromBefore(_) | .NotifyUser { .. } => .Some(A_HAND)
+        }
+        .Mission(what) => match what {
+            .Approve { .. } | .SendBack { .. } | .ResolveAmendment { .. } | .Continue { .. } | .FinishAnyway { .. } => .Some("Only your own press approves a plan.")
+            .SyncToLinear { .. } => .Some("Only your own press writes to Linear or GitHub.")
+            .Together(all) => first_hand([data.Command.Mission(one.clone()) for one in all])
+            .Propose { .. } | .Plan { .. } | .ShowLive { .. } | .Answer { .. } | .ReviseDefault { .. } | .Rerun { .. } | .Cancel { .. } | .Edit { .. } | .Ask { .. } | .Submit { .. } => .Some(A_HAND)
+            .RequestReview { .. } | .Review { .. } | .Prove { .. } | .Amend { .. } | .Escaped { .. } | .Check { .. } | .Cards { .. } | .RecordCapsuleVerdict { .. } => .Some(A_HAND)
+        }
+        .Inbox(what) => match what {
+            .Add { .. } | .Answer { .. } | .Dismiss { .. } | .Withdraw { .. } | .ReviseDecision { .. } | .Discuss { .. } => .Some(A_HAND)
+        }
+        .Canvas(what) => match what {
+            .Delete { .. } => .Some("Only your own press deletes that.")
+            .Publish { .. } | .Favorite { .. } | .ForMission { .. } | .Link { .. } | .Unlink { .. } | .Draw { .. } => .Some(A_HAND)
+        }
+        .Pull(what) => match what {
+            .Act { act, .. } => match act {
+                .Merge { .. } => .Some("Only your own press merges a pull request.")
+                .Comment { .. } | .Review { .. } | .Reply { .. } | .Resolve { .. } | .Reviewers { .. } | .Labels { .. } | .RerunFailed { .. } => .Some("Only your own press writes to Linear or GitHub.")
+                .Run { .. } => .Some(A_HAND)
+            }
+            .Watch { .. } | .Unwatch { .. } => .Some(A_HAND)
+        }
+        .App(what) => match what {
+            // The only two: another place on the screen, and pages read anew.
+            .Open { .. } | .Reread { .. } => .None
+            .SetSecret { .. } | .SignIn | .EndSignIn | .ConnectT3 | .ConfirmGrafana { .. } => .Some("Only your own press touches a key or a sign-in.")
+            .InstallHex => .Some("Only your own press installs that.")
+            .Set { .. } | .Recheck { .. } | .T3 { .. } | .Look { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } | .Dictate { .. } | .Voice { .. } | .SaveAgain | .AddRepo { .. } | .FindSetting { .. } | .FetchIcon { .. } => .Some(A_HAND)
+        }
+        .Journal(what) => match what { .MarkSeen { .. } => .Some(A_HAND) }
+        .Noticed(_) => .Some(A_HAND)
+    }
+}
+
+/// Of several at once the first that says why. Together they change something also when none of them does alone.
+priv fn first_hand(all: Vec<data.Command>) -> Option<str> {
+    for one in all { if needs_a_hand(one) is .Some(why) && why != A_HAND { return .Some(why) } }
+    .Some(A_HAND)
 }
 
 /// One whose rules need what was just read outside for it. That counts for this one alone.
@@ -150,6 +255,7 @@ fn Owner.act_with(mut o: Owner, ask: data.Ask, found: data.Seen, at: base.Moment
 /// Why the rules refuse it whatever is read outside for it: whoever may not do it hears nothing from there, and nothing is asked.
 /// It works on a copy, and nothing of it stays.
 fn Owner.refuses(o: Owner, ask: data.Ask, at: base.Moment) -> Option<data.Refused> needs { Rules, Saves } {
+    if only_proposed(ask) is .Some(why) { return .Some(why) }
     let (next, seen): (json.Kept<data.Workspace>, data.Seen) = (o.boards.clone(), data.Seen { at, ..o.seen.clone() })
     let (made, after, moves): (bool, Vec<Errand>, Moves) = (false, [], Moves.new(next.value, o.on_way, o.redactor))
     let came = try { make(o.home, mut next, o.settings.value, ask, seen, o.is_dry_run, mut made, mut after, mut moves)? }
@@ -167,6 +273,7 @@ priv fn Owner.act_on(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
     o.seen.at = at
     // These are in a file of their own, whatever becomes of the boards.
     let chosen: Map<u64, Result<data.Answer, data.Refused>> = o.choose(asks, at)
+    o.marks_seen(asks, mut chosen)
     loop {
         let next: json.Kept<data.Workspace> = o.boards.clone()
         let (answers, after): (Vec<Result<data.Answer, data.Refused>>, Vec<Errand>) = ([], [])
@@ -239,7 +346,7 @@ fn Owner.saves(mut o: Owner, moves: Moves, move next: json.Kept<data.Workspace>,
 /// Puts `next` on the disk, then in the place of the boards, and tells what changed. Else it says why not, and all is as it was.
 fn Owner.commit(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.Moment) -> Option<data.Refused> needs { Rules, Saves } {
     let failed: Option<data.Refused> = o.put(next, at)
-    if failed.is_none() && o.sidebar_changed() { o.tell([.Boards]) }
+    if failed.is_none() { o.tell_waits() }
     failed
 }
 
@@ -247,8 +354,10 @@ fn Owner.commit(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.Mom
 priv fn Owner.put(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.Moment) -> Option<data.Refused> needs { Rules, Saves } {
     if o.hushed() is .Some(why) { return .Some(why) }
     note_removals(o.boards.value, mut next)
+    let rows: Vec<data.JournalEntry> = o.writes_rows(mut next.value, at)
     let saved: Result<Option<str>, data.Refused> = try Keeper.save(o.home, next)
     if saved is .Err(why) {
+        o.strikes_out(rows)
         o.trouble = .Some(data.Trouble { since: if o.trouble is .Some(old) { old.since } else { at }, text: why.why.clone(), in_files: true })
         o.tell([.Health])
         return .Some(why.clone())
@@ -264,6 +373,7 @@ priv fn Owner.put(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.M
     let is_forgotten: bool = o.forget_gone()
     if o.trouble.take().is_some() || before != now || is_forgotten || is_shown { topics.push(.Health) }
     o.tell(topics)
+    o.follows(rows)
     remove_noted(mut o.boards, o.home)
     .None
 }
@@ -346,6 +456,10 @@ priv fn make(home: str, mut kept: json.Kept<data.Workspace>, settings: data.Sett
         if command is .Crew(.SendAgain { board }) {
             if i > 0 || ask.by != .User { fail data.Refused { why: "Only the user sends given-up messages again." } }
             answer = send_again(mut kept.value, board, at)
+            made = true
+        } else if command is .Crew(.DropGivenUp { board, letters }) {
+            if i > 0 || ask.by != .User { fail data.Refused { why: "Only the user clears messages that were given up." } }
+            answer = drop_given_up(mut kept.value, board, letters)
             made = true
         } else if command is .Crew(.FromBefore(act)) {
             if i > 0 || ask.by != .User { fail data.Refused { why: "Only the user says what becomes of what is from before." } }
@@ -463,10 +577,10 @@ priv fn is_the_users(what: data.MissionCommand, follows: bool) -> bool {
     match what {
         .Answer { .. } | .Continue { .. } => follows
         .Plan { .. } | .Approve { .. } | .SendBack { .. } | .ResolveAmendment { .. } => true
-        .Rerun { .. } | .FinishAnyway { .. } | .Cancel { .. } | .SyncToLinear { .. } => true
+        .Rerun { .. } | .FinishAnyway { .. } | .Cancel { .. } | .SyncToLinear { .. } | .ReviseDefault { .. } => true
         .Together(all) => all.any({ one => is_the_users(one, follows) })
         .Propose { .. } | .ShowLive { .. } | .Edit { .. } | .Ask { .. } | .Submit { .. } | .RequestReview { .. } | .Review { .. } => false
-        .Prove { .. } | .Amend { .. } | .Escaped { .. } | .Check { .. } | .Cards { .. } => false
+        .Prove { .. } | .Amend { .. } | .Escaped { .. } | .Check { .. } | .Cards { .. } | .RecordCapsuleVerdict { .. } => false
     }
 }
 
@@ -522,7 +636,7 @@ priv fn new_ids(count: u64) -> Vec<std.Uuid> needs { std.sys.Random } fails { da
 pub fn is_outside(command: data.Command) -> bool {
     match command {
         .Agent(what) => !(what is .ResetLoop { .. })
-        .App(_) => true
+        .App(_) | .Journal(_) => true
         .Crew(what) => what is .Start { .. } || what is .Replace { .. } || what is .Review { .. } || what is .Settle { .. } || what is .Tell { .. } || what is .NotifyUser { .. }
         .Pull(what) => what is .Act { .. }
         // By name, so that a new one doesn't pass for a change of the boards unseen.
@@ -588,19 +702,6 @@ pub fn Owner.news(o: Owner, engine: str, after: u64, inside: bool = false) -> da
     data.News { engine: o.name.clone(), last, missed, events: if missed { [] } else { o.events.slice(after - o.gone, o.events.len()).filter({ e => inside || !e.is_inside() }) } }
 }
 
-priv fn joined(lists: Vec<Vec<data.BridgeRow>>) -> Vec<data.BridgeRow> {
-    let out: Vec<data.BridgeRow> = []
-    for list in lists { for row in list { out.push(row.clone()) } }
-    out
-}
-
-/// The Bridge with the missions that wait for a Continue: after the agents and the missions' questions, before the inbox.
-priv fn with_paused(rows: Vec<data.BridgeRow>, paused: Vec<data.BridgeRow>) -> Vec<data.BridgeRow> {
-    let first: u64 = 0
-    while first < rows.len() && rows[first].blocking && !(rows[first].what is .Inbox(_)) { first += 1 }
-    joined([rows.slice(0, first), paused.clone(), rows.slice(first, rows.len())])
-}
-
 /// All that the user should know of, the engine's own trouble first. With `of` nothing that is about another board, nor what doesn't say which.
 fn Owner.troubles(o: Owner, of: Option<base.Id<base.of.Board>> = .None) -> Vec<data.Trouble> {
     let troubles: Vec<data.Trouble> = []
@@ -621,22 +722,32 @@ pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails 
     match what {
         // One that is only kept until Linear has put its issue away is gone for whoever looks.
         .Card(id) => if !o.boards.value.cards.any({ c => c.value.id == id && !c.value.pending_archive }) { fail not_there(.Gone) }
-        .Boards => if o.sidebar_at == o.revision && o.sidebar is .Some(page) { return page.clone() }
+        .Boards => if o.waits_at == .Some(o.revision) && o.sidebar is .Some(page) { return page.clone() }
+        .Bridge => return .Bridge(o.needs_you().rows())
+        .NeedsYou => return .Own(.NeedsYou(o.needs_you()))
+        .Journal => return .Own(.Journal(o.journal_page()))
+        .Memory(board) => return .Own(.Memory(o.memory_page(board)))
         .Pushes { board } => return .Pushes(o.pushing(board))
         .Looking => return o.looking.clone()
         .Importable { from, board } => if o.why_not(from, board) is .Some(why) { fail data.Refused { why } }
         .AllPulls | .Pulls(_) => if o.listed(what) is .Some(page) { return page }
         .SearchThreads(_) => return o.found_threads(what)?
         .Settings => return .Settings(o.settings_page())
+        .Usage => return .Own(.Usage(o.usage.clone()))
         .Before => return .Own(.Before(o.before_page()))
         .Connections => return .Connections(o.connections())
+        .Workshop => return .Own(.Workshop(o.workshop.page()))
         .Debug(board) => return .Own(.Debug(o.debug(board)?))
         .Health => return .Health(o.troubles())
         _ => ()
     }
     let missions: Option<data.Page> = data.MissionRules.page(o.boards.value, o.settings.value, what, o.seen)
     if data.BoardRules.page(o.boards.value, o.settings.value, what, o.seen) is .Some(page) {
-        if page is .Bridge(rows) && missions is .Some(.Bridge(paused)) { return .Bridge(with_paused(rows, paused)) }
+        if page is .Boards(it) {
+            let own: data.BoardsPage = it.clone()
+            o.needs_you().counts_into(mut own)
+            page = .Boards(own)
+        }
         if page is .Board(it) {
             let own: data.BoardPage = it.clone()
             own.seats = o.seats(it.board.id)

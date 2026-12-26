@@ -4,11 +4,12 @@ Package {
     deps: [
         Dep { name: "base", source: .Path { path: "../base" }, caps: [] }
         Dep { name: "data", source: .Path { path: "../data" }, caps: [] }
+        Dep { name: "files", source: .Path { path: "../files" }, caps: [.Fs, .Random] }
         Dep { name: "json", source: .Path { path: "../json" }, caps: [] }
         Dep { name: "outside", source: .Path { path: "../outside" }, caps: [], allow_ffi: true }
     ]
     ffi: Ffi {
         symbols: ["work_*"]
-        macos: Link { c_sources: ["native/programs.c"], c_flags: ["-std=c23", "-Wall", "-Wextra", "-Werror"] }
+        macos: Link { c_sources: ["native/programs.c", "native/channels.c"], c_flags: ["-std=c23", "-Wall", "-Wextra", "-Werror"] }
     }
 }

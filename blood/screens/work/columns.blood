@@ -1,0 +1,28 @@
+/// The columns of one project, drawn by the board's own screen: a drag there gives the same `Card.Move` as on the board, so that a
+/// project's own columns stay as they are and Linear hears of it as before.
+namespace screens.work
+
+/// Lets the columns show the newest page of their board. The window calls it after each message.
+pub fn Work.arrange(mut s: Work, now: screens.board.Now, mut cmds: ui.Cmds<In>) {
+    if s.mode != .Columns || s.open.is_some() { return }
+    let .Some(i) = s.shown_at() else {
+        if s.columns.on_show().is_some() { s.columns.leave() }
+        return
+    }
+    let is_later = s.columns.site.now.at != now.at || s.columns.site.now.zone != now.zone
+    s.columns.site.now = now
+    s.columns.boards = [(b.id.text(), b.name.clone()) for b in s.boards.boards if !b.completed && !b.today]
+    kit.hand_on(mut cmds, { move what => In.Board { what: move what } }) { mut asked =>
+        // With the revision it has already, this copies nothing.
+        s.columns.show(s.reads_of[i].page, s.reads_of[i].revision, mut asked)
+        // What the user just did stays until the page after it is there.
+        if is_later && !s.columns.is_ahead() { s.columns.again(mut asked) }
+    }
+}
+
+fn draw_columns(mut v: ui.View<In>, s: Work, t: kit.Theme) {
+    if s.shown_at().is_none() || s.columns.on_show() != s.shown_board() {
+        return if s.shown_board().is_none() { kit.empty_state(mut v, "none", .Empty, "square.stack.3d.up", "No project yet", "Columns are those of a project.", t) { _ => } } else { kit.empty_state(mut v, "coming", .Loading, "", "Opening the columns", "", t) { _ => } }
+    }
+    v.scope("columns", { move what: screens.board.In => In.Board { what: move what } }) { mut v => screens.board.draw(mut v, "all", s.columns, s.width, t) }
+}

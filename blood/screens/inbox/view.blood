@@ -56,9 +56,9 @@ fn Inbox.bar_text(s: Inbox) -> str {
 
 priv fn draw_bar(mut v: ui.View<In>, s: Inbox, t: kit.Theme) {
     let (text, blocks) = (s.bar_text(), s.waiting() > 0)
-    let ink = t.color(if blocks { .AmberText } else { .TextDim })
+    let ink = t.color(if blocks { t.asking_tone(.AmberText) } else { .TextDim })
     let says = if text != "" { "Inbox: $text" } else if s.tray_open { "Hide resolved" } else { "Show resolved" }
-    v.stack("bar", ui.Box { h: kit.pt(std.num.max(t.scaled(BAR), t.touch())), style: v.style(ui.Style { bg: if blocks { .Some(t.laid(t.shade(.Amber), if t.look is .Dark { 0.10 } else { 0.08 })) } else { .None } }) }) { mut v =>
+    v.stack("bar", ui.Box { h: kit.pt(std.num.max(t.scaled(BAR), t.touch())), style: v.style(ui.Style { bg: if blocks { .Some(t.laid(t.asking(), if t.look is .Dark { 0.10 } else { 0.08 })) } else { .None } }) }) { mut v =>
         kit.pressable(mut v, says, kit.RowLook { help: if text == "" { "" } else if s.tray_open { "Hide the inbox" } else { "Show what the minion brought" } }, t, .Tray)
         if s.tray_open { v.describe(ui.EXPANDED, "") }
         kit.row_face(mut v, 12.0, 6.0) { mut v =>
@@ -95,8 +95,8 @@ priv fn draw_middle(mut v: ui.View<In>, s: Inbox, line: Line, in_tray: bool, t: 
 
 priv fn draw_heading(mut v: ui.View<In>, s: Inbox, of: Group, count: u64, t: kit.Theme) {
     let (icon, title, tone): (str, str, kit.Tone) = match of {
-        .Agents => ("hand.raised", "Agents waiting", .Amber)
-        .Minion => ("tray", "From the minion", if s.counts().0 > 0 { .Amber } else { .TextDim })
+        .Agents => ("hand.raised", "Agents waiting", t.asking_tone())
+        .Minion => ("tray", "From the minion", if s.counts().0 > 0 { t.asking_tone() } else { .TextDim })
         .Review => ("clock", "Awaiting captain review", .TextDim)
     }
     v.stack("heading", ui.Box { h: .Hug, pad: ui.Insets { top: 6.0 } }) { mut v =>
@@ -104,7 +104,7 @@ priv fn draw_heading(mut v: ui.View<In>, s: Inbox, of: Group, count: u64, t: kit
             v.decorative()
             kit.symbol(mut v, "icon", icon, t.icon(.Micro), t.color(tone))
             v.text("title", std.text.upper(title), t.words(mut v, .Micro, .TextDim))
-            kit.badge(mut v, "count", "$count", kit.BadgeLook { as_: .Mono, tint: if tone == .Amber { .Some(t.shade(.Amber)) } else { .None } }, t)
+            kit.badge(mut v, "count", "$count", kit.BadgeLook { as_: .Mono, tint: if tone != .TextDim { .Some(t.shade(tone)) } else { .None } }, t)
         }
         v.text_box("says", "", .Fill, .Fill, v.style(ui.Style { skip_text_measure: true }))
         v.describe(ui.READ_ONLY, "$title, $count")
@@ -170,7 +170,7 @@ priv fn draw_item(mut v: ui.View<In>, s: Inbox, row: data.InboxRow, in_tray: boo
     draw_well(mut v, is_held(row) || row.in_review, t) { mut v =>
         v.row("title", ui.Box { gap: 6.0 }) { mut v =>
             v.stack("kind", ui.Box.hug()) { mut v =>
-                kit.symbol(mut v, "icon", icon, t.icon(.Meta), t.color(if item.kind == .Fyi { .TextDim } else { .AmberText }))
+                kit.symbol(mut v, "icon", icon, t.icon(.Meta), t.color(if item.kind == .Fyi { .TextDim } else { t.asking_tone(.AmberText) }))
                 kit.tip(mut v, kind)
             }
             v.text_box("summary", summary, .Fill, .Hug, t.strong(mut v, .Body, .Text))

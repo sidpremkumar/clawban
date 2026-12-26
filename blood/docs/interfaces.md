@@ -18,7 +18,7 @@ first: others are building on them. Adding an `Option` field or a variant is a s
 - [The iPhone](#the-iphone)
 - [The tools](#the-tools)
 - [The settings](#the-settings)
-- [Where each area of the Rust app goes](#where-each-area-of-the-rust-app-goes)
+- [Where each area of the older app goes](#where-each-area-of-the-older-app-goes)
 - [What isn't built twice](#what-isnt-built-twice)
 - [Decided, and still open](#decided-and-still-open)
 
@@ -98,6 +98,7 @@ no limit any more.
 | `linear` | `outside.Linear`, the sign-in, and the plan of a sync; `linear` and `milestones` in `monitor`, with their tests, count here | `json`, `data`, `outside` | 6 | 1,900 | 2,060 |
 | `github` | `outside.GitHub` over `gh`, and `outside.Grafana` | `json`, `data`, `outside` | 6 | 1,520 | 867 |
 | `work` | `outside.Repos`: git, Clove; `outside.Programs` for real | `json`, `data`, `outside`, `files` | 6 | 1,560 | 1,173 |
+| `usage` | What is left of the AI providers' quotas, from T3 Code or else a command of an allowlist | `json`, `data`, `outside` | Flow Overhaul | 191 | 145 |
 | `themes` | T3 Code's theme, read from its files and handed over as plain strings; `kit` works out the colours | `json`, `data`, `outside`, `files` | 6 | 508 | 240 |
 | `mcp` | The local server: tokens, callers, limits, one text for each answer with marks round what came from outside | `json`, `data`, `tables`, `files` | 7 | 1,800 | 1,100 |
 | `mcp.tools` | The 55 tools: arguments to a command or a page, and the answer's words | `json`, `data`, `tables` | 7 | 5,000 | 3,200 |
@@ -116,8 +117,12 @@ no limit any more.
 | `screens.pick` | The menu of models, and a field with a list under it, for the other screens | `base`, `data`, `kit`, `ui` | 8 | with those | – |
 | `screens.search` | Search, quick task, import | the same | 8 | 1,200 | 343 |
 | `screens.talk` | A thread's page as the chat's entries, for the Mac and the phone | `chat`, `data` | 8 | in `screens.captain` | |
-| `screens.tour` | Getting Started, Diagnostics | `data`, `kit`, `board`, `screens.settings` | 8 | 500 | 167 |
+| `screens.tour` | Getting Started, Diagnostics | `data`, `kit`, `screens.settings` | 8 | 500 | 167 |
 | `screens.yard` | The Shipping Yard's list | `data`, `kit` | 8 | 620 | 200 |
+| `screens.home` | Home, where the app opens: what needs the user, what was decided and what happened without them | `base`, `data`, `json`, `kit`, `screens.sent` | F | – | – |
+| `screens.work` | Work: tasks and missions in four states or in a project's columns, and the page of one of them with its talk, result, plan and changes | `base`, `data`, `json`, `kit`, `screens.board`, `screens.pulls`, `screens.sent` | F | – | – |
+| `screens.command` | The Clawban bar: goes to a place, answers with its source, or shows what would be done until the user confirms it | `base`, `data`, `kit`, `screens.sent` | F | – | – |
+| `screens.memory` | The screen of a later card of Flow Overhaul, a stub until then | `kit` | F | – | – |
 | `ios` | The iPhone app, with a UIKit view of its own | `chat`, `data`, `files`, `kit`, `screens.bridge`, `screens.inbox`, `screens.missions`, `screens.page`, `screens.talk` | 9 | 3,000 | 1,000 |
 | `update` | Beta and release updates, in the app's process | `outside` | 10 | 2,000 | 1,000 |
 
@@ -190,7 +195,7 @@ no limit any more.
   agent got through, and the rules do the rest: one entry for a card, none when the coordinator hears of the agent anyway. It goes when
   the run ends, after twelve hours, and when the card is gone or has another agent or board.
 - **What got stuck** is `BoardPage.stuck`: messages that were given up, and inbox items the captain hasn't finished reviewing. A letter
-  that is given up or sent again changes that page.
+  that is given up, sent again or cleared changes that page.
 - **The engine finds two things itself, by comparing the boards before and after a command**; no rule reports them:
   - A line for `moves.log`, for each card whose `last_move` is another one now. Not for one whose column changed without it: a
     move to another board isn't logged. Linking an issue may take the card to the column of its state: that gets a line.
@@ -255,6 +260,8 @@ no limit any more.
   up nothing else. In a dry run one line in `Read.Health` says that nothing is done outside.
 - **`Read.Sessions(words)` is what a new session's words are about**: cards with an agent, with why (`LikeWhy`), and in `ticket` an issue
   they name that no card has, as `Page.Own(.Sessions)`. `Page.Search` has cards without an agent in `plain`. No tool reads either `Sessions` or `plain`.
+- `Read.Usage` is what is left of the AI providers' quotas, as the engine heard last, and nobody outside is asked for it. It comes as `Page.Own(.Usage)`, and `Topic.Usage`
+  says when it changed. A `data.ProviderQuota` can only be made by `UsageReading.quota`, which takes keys and long words out of the two labels that come from outside.
 - `Read.Pushes { board }` are the cards of which something is on its way to Linear, and `Topic.Pushes(board)` says that they changed. A
   pass of the sync is over once there is none. A card is there from the save that asks for the push until its `IssuePushed` was
   answered, whatever that says, and also when it was refused or couldn't be saved. Only what runs in the engine's process may
@@ -301,7 +308,7 @@ no limit any more.
   - `crew` says what came of a start as `Noticed.Crew`, and `Noticed.StartFailed` or `MateFailed`. What that means is a rule's to say.
   - The engine says of a card's agent that runs now `Noticed.Started`. Refused, the agent isn't its card's: the engine stops it and ends its token.
   - Messages wait and are repeated in the engine's outbox only, and whatever either wants done outside, the engine does.
-- The save comes before the user's notification, as in Rust: a crash between the two loses the notification, and never shows it twice.
+- The save comes before the user's notification, as in the older app: a crash between the two loses the notification, and never shows it twice.
 - `t3`, `rex`, `skills`, `linear`, `github`, `work` and `themes` don't know each other or the engine. `engine` and `monitor` see only
   `data` and `outside`, and only `engine.main` puts the live ones in. That file is written last. `engine` also asks
   `skills`, which has no service of its own.
@@ -330,22 +337,23 @@ no limit any more.
 - `Kept` finds the unknown keys by writing the record again, so no list of known keys can fall behind. A `null` counts as
   absent. A key that stands twice in one object is refused.
 - A field nobody set isn't written. `Option<bool>` is for a flag whose absence means something, and its comment says what.
-- An unknown word in an enum (`"phase": "paused"`) makes the file unreadable, as in the Rust app: guessing would lose it.
+- An unknown word in an enum (`"phase": "paused"`) makes the file unreadable, as in the older app: guessing would lose it.
   The kind of a Linear state isn't kept, so nothing depends on it.
 - `std.json` turns half a surrogate pair into U+FFFD unless told otherwise. `store` parses with
   `std.json.ParseOptions { surrogates: .Reject }`, so it refuses such a file, and has no scanner of its own.
-- Keys are written in the order of their names, indented by two, as the Rust app does, so either app can read the other's
-  file. The Rust app keeps `asked`, `changes`, `outbox` and `taken` as unknown keys of the file.
+- Keys are written in the order of their names, indented by two, as the older app does, so either app can read the other's
+  file. The older app keeps `asked`, `changes`, `outbox` and `taken` as unknown keys of the file.
 - **Messages to captains, minions and mission mates** are `outbox` in `workspace.json`, saved with the change they come from.
-  After a spell with the Rust app they are old: one that waited for more than a day, or whose board, mission or thread is gone,
-  is given up and shown, and only the user sends it again (`CrewCommand.SendAgain`). A message's age
+  After a spell with the older app they are old: one that waited for more than a day, or whose board, mission or thread is gone,
+  is given up and shown, and only the user sends it again (`CrewCommand.SendAgain`) or clears it (`DropGivenUp`, by the ids
+  that were on screen). A cleared note that a mission or a rule still owes is asked for again, with the words of then. A message's age
   is its own `since`, never the file's.
-- **The Rust app's unsent messages**, in its `outbox.json`, are taken over once, when the engine starts: for each captain, minion and
+- **The older app's unsent messages**, in its `outbox.json`, are taken over once, when the engine starts: for each captain, minion and
   mission mate they are shown as from before the change, and go out only if the user sends them again. Our copy is saved first, and then the file goes. Until it is gone,
-  `taken` in `workspace.json` has the ids, so that none is shown again that the user sent or dropped meanwhile. Left there, the Rust app would
-  send them by itself after a change back, a second time if they went out here. So the Rust app
+  `taken` in `workspace.json` has the ids, so that none is shown again that the user sent or dropped meanwhile. Left there, the older app would
+  send them by itself after a change back, a second time if they went out here. So the older app
   doesn't know of them any more, and they wait in `workspace.json`. A file that can't be read stays, and Clawban says so.
-  All of them go out as ones that may be there already: the Rust app saves only after a send.
+  All of them go out as ones that may be there already: the older app saves only after a send.
   One for a thread that no board has any more is left out, with a line in `moves.log`; the file goes only once that line is there.
 - **No answer to a secret request is in `workspace.json`.** It is handed to the agent's app and forgotten; if it doesn't arrive, the
   request is still open and asks again. The hash in `changes` leaves out the text of an answer and the value of a key.
@@ -353,14 +361,14 @@ no limit any more.
 
 - **JSON is derived; only three things are written by hand.** Blood's derive reads and writes every record here, so no record has
   code for its fields. By hand, once in `json` and `base`: keeping unknown keys (`Kept`; the derive drops them), whole numbers
-  as `3.0` (`Order`), and ids. The order of the keys is that of the fields, which stand in the order Rust writes. A wrong
+  as `3.0` (`Order`), and ids. The order of the keys is that of the fields, which stand in the order the older app writes. A wrong
   type deep inside makes the whole file unreadable, with its place, and nothing is written over it.
 - **Nothing in a file stays raw.** Missions and review boards are typed down to their last part, and the round-trip test has
   unknown keys down to the deepest of them.
 
 ### What Rex's agents say
 
-`rex-state/` holds a file for each pane, written by `rex.hook` and read by `rex`. The Rust app's hook and app use the same, so
+`rex-state/` holds a file for each pane, written by `rex.hook` and read by `rex`. The older app's hook and app use the same, so
 either program works with the other app.
 
 - An agent's command line starts `clawban-rex-hook --provider claude|codex|agy --state-dir <folder>`, with the event as JSON on its
@@ -391,7 +399,7 @@ taken for a new user. `store` looks at the folder first and answers with one cas
 | `Unreadable` | anything else, also a file that may not be read | nothing is written, and Clawban says so |
 
 The sign lies next to the folder and not in it, since the folder can go: an empty file `<folder's name>.had-boards`, made after
-the first save, and again whenever boards are read and it isn't there. The settings, a backup or a canvas in the folder count as a sign too. So a folder of the Rust app's
+the first save, and again whenever boards are read and it isn't there. The settings, a backup or a canvas in the folder count as a sign too. So a folder of the older app's
 where somebody began empty and changed only a setting is `Missing`: rare, and nothing is lost. `Opened.refusal(folder)` has the
 words. Whoever wants to begin anew moves the sign away as well.
 After `New`, a `workspace.json` that turns up before the first save makes that save refuse: nobody has read it.
@@ -399,7 +407,7 @@ After `New`, a `workspace.json` that turns up before the first save makes that s
 
 ### A folder with only the old Swift data
 
-Blood doesn't take over the Swift app's data; the Rust app does. When a folder has `store.json` and no `workspace.json`:
+Blood doesn't take over the Swift app's data; the older app does. When a folder has `store.json` and no `workspace.json`:
 
 1. **Nothing in the folder is changed or made**, neither a file nor a lock that stays.
 2. **Clawban doesn't start with an empty board.** That would look as if all boards were lost.
@@ -546,7 +554,7 @@ ones without a certificate our own builds have. A path or a pid could be another
   too, and so is the user's word inside a record. What an agent hands in comes as a draft, such as `StageDraft`,
   `AcceptanceDraft`, `ReviewDraft`, `InboxDraft` or `CanvasDraft`, which has no room for it, for who sent it, or for what became
   of it. A tool that takes a `status` for a criterion refuses any but `failing`. On the Bridge, screens show the rows of which
-  `BridgeRow.waits(at)` is true. The groups of agents in the sidebar and the Shipping Yard are `CardRow.group(at)`, and `MarkRead`
+  `BridgeRow.waits(at)` is true. The groups of agents in the menu bar and the Shipping Yard are `CardRow.group(at)`, and `MarkRead`
   without a card reads by the same.
 - **A mission's `Answer` and `Continue` may be passed on** for the user, by the board's captain or that mission's own mate.
   `missions` alone checks that `Ask.by` is one of the two and refuses all other agents; the engine passes `Ask.by` on as it is.
@@ -629,7 +637,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | SHA-256: digests, sign-ins, tokens | `outside.Hashes`, 32 bytes | `outside.AppleHashes` with `outside.CommonCrypto`, both from the entry | none: the real one works in tests |
 | T3 Code, Rex | `outside.Agents` | `t3`, `rex` | `outside.FakeAgents` |
 | What happens in Rex's panes, so that `monitor` looks at once | `outside.RexStirs`, for one listener | `rex`, over `Programs` | `FakeRexStirs` |
-| Trying a key, signing in, how a service stands | `outside.Accounts` | `engine.main`, over `linear`, `github`, `t3` and `rex` | `FakeSystem` |
+| Trying a key, signing in, how a service stands, installing Hex | `outside.Accounts` | `engine.main`, over `linear`, `github`, `t3` and `rex` | `FakeSystem` |
 | Dictation with Hex, only between the user's two presses | `outside.Dictation`; `rest` gives a recording up when the engine ends | `work`, over `Programs` | a layer in the test |
 | Clawban's hook in the command lines' settings | `outside.RexHooks` | `rex`, over `Others` | `FakeRexHooks` |
 | Restarts of coordinators' sessions | `outside.Restarts` | `engine`, over the data folder | `FakeRestarts` in `crew`'s tests |
@@ -690,7 +698,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
   which folder the bridge looks in, so it can prevent a start or change where the bridge looks, but never which program or bundle is
   opened. This doesn't go through `outside.DryRun`: a dry run is a setting of the engine, which isn't there yet when the bridge opens
   its app.
-- The app's guard, in `recover`, opens the app again after a fault: for the installed app `/usr/bin/open` with the bundle that
+- The app's guard, `clawban-guard` in `recover`, opens the app again after a fault: for the installed app `/usr/bin/open` with the bundle that
   `store.installed_app` names, an empty environment, and `CLAWBAN_HOME` in `--env` alone. It opens nothing when it can't tell which app it is in.
 - `work` sets `Run.reads` on every program that only looks, such as `git status`, and never on one that writes, such as `git fetch`.
 - `outside.Secret` can't be printed, compared or written as JSON. Only the line that fills a header calls `expose()`.
@@ -883,11 +891,11 @@ is in (none when it is set elsewhere) and what its menu offers. The sections sta
 `data/generated/settings.blood` from it, and the docs. Of the 57 keys that the older app had
 
 - 41 are choices and have a row; `t3.models` is one row for three of them;
-- 13 say how the windows were left and are `ui-state.json`'s, under the same names as in the Rust app: `boards.captainPanels`,
+- 13 say how the windows were left and are `ui-state.json`'s, under the same names as in the older app: `boards.captainPanels`,
   `boards.scrollX`, `bridge.groupByBoard`, `collapsed.activeAgents`, `.completedBoards`, `.suggestedCaptains`,
   `dismissed.rexBanner`, `.suggestedCaptains`, `panels.captain`, `.card`, `.reviewChat`, `.sidebar` and `zoom`. Their record
   belongs to `mac`, with `json.Kept` and `store` like the others;
-- 3 (`mcpSession…`) the Rust app dropped already.
+- 3 (`mcpSession…`) the older app dropped already.
 
 `hex.enabled` isn't in that list yet: it came with the commit 04779963f on `main`.
 
@@ -897,9 +905,9 @@ saved before the memory changes, by itself: never with the boards, whose rules d
 
 Sparkle's two settings (look for updates, install them by itself) stay in the preferences and belong to `update`.
 
-## Where each area of the Rust app goes
+## Where each area of the older app goes
 
-| Area in Rust | What it does for a user | Goes to |
+| Area in the older app | What it does for a user | Goes to |
 | --- | --- | --- |
 | `domain`: `board`, `card`, `inbox`, `subtask`, `color`, `yard` | Boards, columns, cards, priorities, subtasks, "Your Turn", inbox items, canvases, the yard's list | records in `data`, rules in `rules` |
 | `domain`: `mission` | Missions from proposal to checks, the plan's order, stages, proofs, amendments, digests | records in `data`, rules in `missions` |
@@ -935,9 +943,9 @@ Sparkle's two settings (look for updates, install them by itself) stay in the pr
 
 ## What isn't built twice
 
-What Rust has more than once, or only because of Rust or Rune. The new packages have it once or not at all.
+What the older app has more than once, or only because of its language or toolkit. The new packages have it once or not at all.
 
-- **One record, not three.** The Rust app has a stored type, a draft and a view of cards, missions, reviews and inbox items,
+- **One record, not three.** The older app has a stored type, a draft and a view of cards, missions, reviews and inbox items,
   with code between them. Here a command and a page carry the record of the file.
 - **One set of commands.** The MCP tools have a layer of their own over the engine (`for_mcp.rs`); here they ask as a screen.
 - **One way out.** Hands, eyes, look-ups, runtimes and ports are five sets of interfaces with fakes each. Here it is
@@ -947,8 +955,8 @@ What Rust has more than once, or only because of Rust or Rune. The new packages 
 - **One table for the settings**, where the record, the preferences' list, the Settings window and the docs each had one; and
   one for the tools instead of 55 schema files, a registry and a docs table.
 - **No rows by hand for what changed.** The engine compares pages' rows.
-- Only because of Rust: shared pointers for each board and card so that a view is cheap, separate types for each error of
-  each client, and builders for test data. Only because of Rune: caches of element trees and of made lists for each frame.
+- Only because of its language: shared pointers for each board and card so that a view is cheap, separate types for each error of
+  each client, and builders for test data. Only because of its toolkit: caches of element trees and of made lists for each frame.
 - Not needed with the engine beside the app: handing work back to the main thread, and guarding the windows from slow reads.
 
 ## Decided, and still open
@@ -956,8 +964,8 @@ What Rust has more than once, or only because of Rust or Rune. The new packages 
 | Question | Answer |
 | --- | --- |
 | The Swift app's boards and preferences | Not taken over (the captain): [one rule](#a-folder-with-only-the-old-swift-data) instead |
-| The iPhone | As in the Rust app today: a fake engine and no connection, with the same pages as the Mac |
-| Keys and tokens | In `secrets.json` (0600), as in the Rust app, so that going back loses nothing |
+| The iPhone | As in the older app today: a fake engine and no connection, with the same pages as the Mac |
+| Keys and tokens | In `secrets.json` (0600), as in the older app, so that going back loses nothing |
 | A secret while it is typed | `shell` has macOS keep the keys from other programs while a `kit.field` with `secret` has them, so a secret never goes into any other kind of field |
 | The old names `set_master`, `tell_master` and their arguments | They go on working: `mcp.Request` puts the new ones in their place |
 | The dry run; Diagnostics with its timings | Both stay. Every build but the installed app is a dry run, and no switch such as `--live` changes that |

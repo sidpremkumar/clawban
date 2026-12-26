@@ -20,7 +20,7 @@ pub shareable service Keeper {
     fn is_away(folder: files.Folder, name: str) -> bool fails { files.Failed };
 }
 
-@derive(Copy, Eq) pub enum Which { Data, Canvases, Icons, Logs, Digests, Renders, Asks, Attachments }
+@derive(Copy, Eq) pub enum Which { Data, Canvases, Icons, Logs, Digests, Renders, Asks, Attachments, Journal }
 
 /// The real one. `held` is the folder at `place`, which this engine holds as long as it lives.
 pub layer InStore(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>): Keeper needs { std.sys.Fs, std.sys.Random, files.Notes } {
@@ -55,7 +55,7 @@ pub layer InStore(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>):
 priv fn folder_in(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>, home: str, which: Which) -> files.Folder needs { std.sys.Fs } fails { data.Refused } {
     if home != place.path() { fail data.Refused { why: "Nothing was changed. These boards are from another folder." } }
     let found: Result<files.Folder, files.Failed> = Shared.with_mutex(held) { mut h =>
-        try { match which { .Data => h.folder.clone(), .Canvases => h.inner(.Canvases)?, .Icons => h.inner(.Icons)?, .Logs => h.inner(.Logs)?, .Digests => h.inner(.Digests)?, .Renders => h.inner(.Renders)?, .Asks => h.inner(.Asks)?, .Attachments => h.inner(.Attachments)? } }
+        try { match which { .Data => h.folder.clone(), .Canvases => h.inner(.Canvases)?, .Icons => h.inner(.Icons)?, .Logs => h.inner(.Logs)?, .Digests => h.inner(.Digests)?, .Renders => h.inner(.Renders)?, .Asks => h.inner(.Asks)?, .Journal => h.inner(.Journal)?, .Attachments => h.inner(.Attachments)? } }
     }
     match move found { .Ok(folder) => folder, .Err(e) => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
 }
@@ -85,5 +85,6 @@ pub fn Owner.start(name: str, place: store.Place, held: Shared<std.sync.Mutex<st
     if is_unmarked { o.without_notes = .Some(o.seen.at) }
     o.names_theirs(.Ok(theirs), o.seen.at)
     o.older = older.copy.clone()
+    o.reads_journal()
     o
 }

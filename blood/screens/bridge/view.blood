@@ -128,7 +128,7 @@ fn title_of(row: data.BridgeRow) -> str {
         .Card { row: card, .. } => if card.issue is .Some(issue) { "$issue ${card.title}" } else { card.title.clone() }
         .Inbox(item) => data.without_tag(item.summary)
         .Question { question, .. } => question.question.clone()
-        .Continue { title, .. } => title.clone()
+        .Continue { title, .. } | .Approve { title, .. } | .Review { title, .. } => title.clone()
     }
 }
 
@@ -141,6 +141,8 @@ fn Bridge.sort_of(s: Bridge, row: data.BridgeRow) -> str {
         .Inbox(item) => item.kind.name()
         .Question { mission, title, .. } => if s.mission_of(mission) is .Some(one) { "D${one.mission.next_decision_number()} · $title" } else { "Decision · $title" }
         .Continue { wave, stages, .. } => data.continues(wave, stages)
+        .Approve { amendment, .. } => if amendment is .Some(seq) { "Approve Amendment #$seq" } else { "Approve the plan" }
+        .Review { .. } => "Review the pull request"
     }
 }
 
@@ -159,7 +161,7 @@ priv fn draw_whole(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, names_boa
         kit.flow(mut v, "origin", s.whole(), SIDE, widths) { mut v, i => match i {
             0 => if names_board {
                 if s.icons.view_of().find_index({ one => one.0 == row.board }) is .Some(i) { kit.board_icon(mut v, "icon", s.icons[i].1, t.scaled(14.0), t.color(.TextDim)) }
-                kit.button(mut v, "board", row.board_name, kit.ButtonLook { kind: .Bare, tip: "Show the board" }, t, .Show(.Board(row.board)))
+                kit.button(mut v, "board", row.board_name, kit.ButtonLook { kind: .Bare, tip: if row.is_unlinked() { "Open the pull request" } else { "Show the board" } }, t, .Show(if row.is_unlinked() { place_of(row) } else { .Board(row.board) }))
             }
             1 => if s.is_wide() { kit.badge(mut v, "tier", tier, kit.BadgeLook { as_: .Pill, tint: if row.blocking { .Some(t.shade(.Amber)) } else { .None } }, t) }
             _ => if wait != "" { v.text("waited", "waiting $wait", t.words(mut v, .Mono, .TextFaint)) }

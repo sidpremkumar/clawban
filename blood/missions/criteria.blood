@@ -39,7 +39,9 @@ fn checked_criteria(given: Vec<data.AcceptanceDraft>, stages: Option<u64>) -> Ve
         let at: str = stage_tag(one.stage_tag, stages)?
         let proof_signal: str = first(trimmed(one.proof_signal), CRITERION_MOST)
         if proof_signal.is_empty() { fail no("An acceptance item needs a non-empty `proof_signal`.", id) }
-        out.push(json.keep(data.Acceptance { id, proof_signal, stage_tag: at, text }))
+        let cid = filled(one.capsule_id)
+        let cdig = checked_capsule_digest(one.capsule_check_digest)?
+        out.push(json.keep(data.Acceptance { id, proof_signal, stage_tag: at, text, capsule_id: cid, capsule_check_digest: cdig }))
     }
     out
 }

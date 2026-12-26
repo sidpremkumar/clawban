@@ -77,7 +77,7 @@ priv fn lane_of(command: data.Command) -> str {
         }
         .Crew(what) => match what {
             .NotifyUser { .. } | .FromBefore(_) => NOTICES
-            .Start { board, .. } | .Replace { board, .. } | .Review { board, .. } | .Reviewing { board, .. } | .Settle { board, .. } | .Seat { board, .. } | .Tell { board, .. } | .SendAgain { board } | .SendInbox { board } | .AskForCanvas { board } | .Post { board, .. } => board.text()
+            .Start { board, .. } | .Replace { board, .. } | .Review { board, .. } | .Reviewing { board, .. } | .Settle { board, .. } | .Seat { board, .. } | .Tell { board, .. } | .SendAgain { board } | .DropGivenUp { board, .. } | .SendInbox { board } | .AskForCanvas { board } | .Post { board, .. } => board.text()
         }
         .Pull(what) => match what {
             // It can take minutes, and nothing else that the user does there waits for it.
@@ -96,6 +96,7 @@ priv fn lane_of(command: data.Command) -> str {
             .T3 { .. } => "t3"
             .FindSetting { .. } => "find"
             .FetchIcon { .. } => "icon"
+            .InstallHex => "install Hex"
             .SetSecret { name, .. } => "secret $name"
             .ConnectT3 => "secret ${data.T3_TOKEN}"
             .ConfirmGrafana { .. } => "secret ${data.GRAFANA_TOKEN}"
@@ -104,9 +105,10 @@ priv fn lane_of(command: data.Command) -> str {
             .Tools { cli, .. } => "tools ${std.json.encode<data.RexCli>(cli)}"
             .Clove { folder, .. } => "clove $folder"
             .Dictate { .. } => "dictation"
+            .Voice { .. } => "voice"
             .Look { .. } | .Open { .. } | .Reread { .. } => "window"
         }
-        .Mission(_) | .Inbox(_) | .Noticed(_) => "boards"
+        .Mission(_) | .Inbox(_) | .Journal(_) | .Noticed(_) => "boards"
     }
 }
 
@@ -209,6 +211,8 @@ pub shareable service Posts {
     fn failed(why: str);
     /// Something wasn't done because this is a dry run.
     fn held_back();
+    /// What is left of the providers' quotas. False once the engine is gone.
+    fn usage(found: data.UsageSnapshot) -> bool;
     /// Does the command as Clawban, and gives what is to be done outside for it. What follows from it goes the usual way.
     fn begin(command: data.Command) -> Vec<Errand> fails { data.Refused, outside.Failed };
 }
@@ -217,6 +221,7 @@ pub layer InPosts(desk: std.sync.Sink<Question>, bell: std.sys.Waker): Posts {
     fn went(id: str, how: Sent) { let _ = (try asked_of(desk, bell, .Went { id: id.clone(), how: how.clone() })).is_ok() }
     fn failed(why: str) { let _ = (try wished(desk, bell, .Failed(why.clone()))).is_ok() }
     fn held_back() { let _ = (try wished(desk, bell, .HeldBack)).is_ok() }
+    fn usage(found: data.UsageSnapshot) -> bool { (try wished(desk, bell, .Usage(found.clone()))).is_ok() }
     fn begin(command: data.Command) -> Vec<Errand> fails { data.Refused, outside.Failed } {
         match asked_of(desk, bell, .Carry(command.clone())) catch { _ => fail gone_now() } { .Carries(errands) => errands, .Reply(.Refused(why)) => fail why, _ => fail gone_now() }
     }

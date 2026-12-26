@@ -21,8 +21,6 @@ pub const WIDTH: f32 = 230.0
     /// The width, or what is folded, is another: the window keeps it.
     Keep
     Agent { card: base.Id<base.of.Card>, what: AgentDo }
-    /// Its finished run was seen; `.None` for all.
-    Read { card: Option<base.Id<base.of.Card>> }
     Back
     Forward
     AppSettings
@@ -37,14 +35,11 @@ pub const WIDTH: f32 = 230.0
 }
 
 /// What the window shows beside the sidebar, as far as its rows can say it.
-@derive(Copy, Eq) pub enum On { Nothing, Bridge, Pulls, Board(base.Id<base.of.Board>) }
+@derive(Copy, Eq) pub enum On { Nothing, Home, Work, Bridge, Pulls, Workshop, Board(base.Id<base.of.Board>) }
 
 /// What a menu is about.
 @derive(Eq) pub enum Of {
     New, Board(base.Id<base.of.Board>), Section(base.Id<base.of.Section>), Offer { project: str }
-    Agent(base.Id<base.of.Card>)
-    /// Which of its pull requests to open.
-    Reviews(base.Id<base.of.Card>)
 }
 
 /// What is asked over the window before it is done.
@@ -91,8 +86,11 @@ pub struct Sidebar {
     /// The id of the view `draw_beside` makes, if the window has one.
     pub beside: ui.Id = ui.Id.none()
     pub on: On = .Nothing
-    /// How much waits on the user, over all boards.
+    /// How much waits on the user: over all boards, and the reviews that are on none.
     pub waiting: u64 = 0
+    pub unlinked: u64 = 0
+    /// All reviews that wait, on a board or not.
+    pub reviews: u64 = 0
     /// What counts as waiting now: a card that a coordinator has doesn't until its time is over. Whoever owns the window sets it
     /// each minute and when something happened; the sidebar reads no clock.
     pub now: base.Moment = base.Moment { ms: 0 }
@@ -115,9 +113,6 @@ pub struct Sidebar {
     pub outs: Vec<Out> = []
     /// The list of services, and the line it is over.
     list_open: Option<kit.Layer> = .None
-    /// The moment the agents were listed for, and when the first of them changes its group.
-    listed: base.Moment = base.Moment { ms: 0 }
-    regroup: Option<i64> = .None
     page: data.BoardsPage
     revision: Option<u64> = .None
     /// How often the rows were made.
@@ -152,14 +147,9 @@ fn Sidebar.stands(s: Sidebar) -> str { if s.hidden { "folded" } else { "open" } 
 /// Within the limits. A saved width that is no number is as at first.
 pub fn within(width: f32) -> f32 { if width.is_finite() { std.num.clamp(width, LEAST, MOST) } else { WIDTH } }
 
-/// Takes the page. With the revision it has, that costs nothing, and rows are made again only once an agent changed its group
-/// since. What is in hand stays there unless it is gone.
+/// Takes the page. With the revision it has, that costs nothing. What is in hand stays there unless it is gone.
 pub fn Sidebar.show(mut s: Sidebar, page: data.BoardsPage, revision: u64) {
-    if s.revision == .Some(revision) {
-        // A clock that was set back counts as well.
-        if s.now.ms < s.listed.ms || s.regroup is .Some(ms) && s.now.ms >= ms { s.list(s.tops()) }
-        return
-    }
+    if s.revision == .Some(revision) { return }
     s.revision = .Some(revision)
     let tops = s.tops()
     s.page = page.clone()
@@ -172,12 +162,7 @@ pub fn Sidebar.show(mut s: Sidebar, page: data.BoardsPage, revision: u64) {
     }
     if s.renaming is .Some((id, _)) && !s.has(.Board(id)) { s.renaming = .None }
     if s.asking is .Some(q) && !s.has_question(q) { s.asking = .None }
-    if s.on is .Board(id) && !s.has(.Board(id)) { s.go(if s.first_board() is .Some(b) { .Board(b) } else { .Nothing }) }
-}
-
-priv fn Sidebar.first_board(s: Sidebar) -> Option<base.Id<base.of.Board>> {
-    for r in s.rows { if r is .Board { at, .. } { return .Some(s.page.boards[at].id) } }
-    .None
+    if s.on is .Board(id) && !s.has(.Board(id)) { s.go(.Home) }
 }
 
 /// The rows at the top of each list, which stay there.
@@ -193,10 +178,7 @@ priv const GUESS: f32 = 20.0
 
 priv fn Sidebar.list(mut s: Sidebar, tops: (str, str)) {
     s.made += 1
-    s.listed = s.now
-    s.regroup = .None
-    for c in s.page.agents { s.regroup = regroups(c, s.now, s.regroup) }
-    s.rows = upper(s.page, s.folded, s.now)
+    s.rows = upper(s.page)
     s.pinned = lower(s.page, s.folded)
     refill(mut s.upper, s.rows, s.page, tops.0)
     refill(mut s.lower, s.pinned, s.page, tops.1)
@@ -252,7 +234,7 @@ fn Sidebar.name_id(s: Sidebar, id: base.Id<base.of.Board>) -> ui.Id { s.row_id(b
 fn Sidebar.sheet_id(s: Sidebar) -> ui.Id { kit.panel_id(s.over.child("question")) }
 
 fn Sidebar.of_id(s: Sidebar, of: Of) -> ui.Id {
-    match of { .New => s.new_id(), .Board(id) => s.board_id(id), .Section(id) => s.section_id(id), .Offer { project } => s.press_id("offer-$project"), .Agent(id) | .Reviews(id) => s.press_id(agent_key(id)) }
+    match of { .New => s.new_id(), .Board(id) => s.board_id(id), .Section(id) => s.section_id(id), .Offer { project } => s.press_id("offer-$project") }
 }
 
 /// Takes from a layout what the sidebar goes by. The main loop calls it after each, and for true lays out again.
@@ -396,7 +378,7 @@ priv fn Sidebar.named(mut s: Sidebar, what: kit.FieldIn, mut cmds: ui.Cmds<In>) 
 }
 
 priv fn Sidebar.fold(mut s: Sidebar, part: Part) {
-    match part { .Completed => s.folded.completed = !s.folded.completed, .Suggested => s.folded.suggested = !s.folded.suggested, .Agents => s.folded.agents = !s.folded.agents }
+    match part { .Completed => s.folded.completed = !s.folded.completed, .Suggested => s.folded.suggested = !s.folded.suggested }
     let tops = s.tops()
     s.list(tops)
     s.outs.push(.Keep)
@@ -413,7 +395,7 @@ priv fn Sidebar.toggle(mut s: Sidebar, mut cmds: ui.Cmds<In>) {
     if s.hidden { cmds.focus(ui.Id.none()) }
 }
 
-/// `show` goes to the first board when the page hasn't the one in `on`. So after New Board the window sets `on` only once it has a
+/// `show` goes Home when the page hasn't the one in `on`. So after New Board the window sets `on` only once it has a
 /// page with that board: one read just before would jump away from it.
 pub fn Sidebar.on(mut s: Sidebar, move input: In, mut cmds: ui.Cmds<In>) {
     match move input {

@@ -1,0 +1,315 @@
+/// Draws Home: its headline, and one list of what needs the user, what was decided for them, what happened and what still goes on.
+namespace screens.home
+
+/// The most room a line takes, so that it can be read in a wide window too.
+const WHOLE: f32 = 720.0
+priv const SIDE: f32 = 8.0
+/// Around the text of a card, and around the list.
+priv const INSIDE: f32 = 14.0
+priv const AROUND: f32 = 24.0
+
+fn Home.whole(s: Home) -> f32 { std.num.max(std.num.min(WHOLE, s.width - 2.0 * AROUND), 1.0) }
+fn Home.inside(s: Home) -> f32 { std.num.max(s.whole() - 2.0 * (INSIDE + 1.0), 1.0) }
+
+/// `key` is the last part of `s.at`.
+pub fn draw(mut v: ui.View<In>, key: str, s: Home, t: kit.Theme) {
+    v.col(key, ui.Box { h: .Fill, style: v.style(ui.Style { bg: t.page() }) }) { mut v =>
+        v.describe(0, "Home")
+        if !s.has_needs && s.apart != "" { return kit.empty_state(mut v, "apart", .Empty, "wifi.slash", "Clawban's engine isn't connected", "Home fills in as soon as it is back. Nothing is lost meanwhile.", t) { _ => } }
+        if !s.has_needs || !s.has_boards { return v.row("coming", ui.Box { justify: .Center, pad: ui.Insets.all(AROUND) }) { mut v => v.col("whole", ui.Box { max_w: WHOLE }) { mut v => kit.skeleton(mut v, "rows", "Opening Home", 3, t.scaled(64.0), WHOLE, t) } } }
+        if !s.has_projects() && s.waiting() == 0 && s.going().is_empty() { return draw_first(mut v, s, t) }
+        draw_top(mut v, s, t)
+        kit.scroll(mut v, "list", "What needs you and what happened", s.list, kit.ScrollLook {}, t, { what => In.List { what } }) { mut v, i => draw_line(mut v, s, i, t) }
+    }
+}
+
+/// Before the first project.
+priv fn draw_first(mut v: ui.View<In>, s: Home, t: kit.Theme) {
+    v.col("first", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 12.0, pad: ui.Insets.all(AROUND) }) { mut v =>
+        kit.forge_mark(mut v, "mark", t.scaled(104.0), false, t)
+        v.text("title", "Add your first project", v.style(ui.Style { font: t.headline(), color: .Some(t.color(.Text)) }))
+        v.row("room", ui.Box { w: .Hug, max_w: t.scaled(380.0) }) { mut v => v.text("why", if s.apart == "" { "A clean forge. Point Clawban at a repo, and what its agents need from you lands here." } else { "Not connected. You can add one once Clawban's engine is back." }, v.style(ui.Style { font: t.font(.Body), color: .Some(t.color(.TextDim)), text_align: .Some(.Center) })) }
+        v.row("does", ui.Box { w: .Hug, gap: SIDE, pad: ui.Insets { top: 4.0, bottom: 4.0 } }) { mut v =>
+            kit.button(mut v, "add", "Add Project…", kit.ButtonLook { kind: .Primary, disabled: s.apart != "" }, t, .AddProject)
+            kit.button(mut v, "tour", "Replay Tour", kit.ButtonLook {}, t, .Tour)
+        }
+        kit.telemetry(mut v, "facts", ["0 projects", "0 waiting", s.where_it_is()], t)
+    }
+}
+
+/// The engine runs on this Mac, or it isn't reached right now.
+priv fn Home.where_it_is(s: Home) -> str { if s.apart == "" { "LOCAL" } else { "OFFLINE" } }
+
+/// The headline: what happened in numbers, or that nothing did.
+fn Home.says(s: Home) -> str {
+    let words = headline(s.groups)
+    let n = s.settled.len()
+    if n > 0 { words = if words == "" { "$n decided for you" } else { "$words, $n decided for you" } }
+    if words != "" { return words }
+    let waiting = s.waiting()
+    if waiting == 0 { "Zero fires." } else { "${if waiting == 1 { "One thing needs" } else { "$waiting things need" }} you" }
+}
+
+fn Home.since_words(s: Home) -> str {
+    let last = s.since()
+    if last is .Some(at) { let gone = s.now.since(at); if gone.ms < 60_000 { "Since a moment ago" } else { "Since ${gone.ago()}" } } else if s.journal.last_seq > 0 { "Since you started" } else { "Nothing has happened yet" }
+}
+
+priv fn draw_top(mut v: ui.View<In>, s: Home, t: kit.Theme) {
+    v.row("top", ui.Box { justify: .Center, pad: ui.Insets { left: AROUND, right: AROUND, top: 20.0, bottom: 12.0 } }) { mut v =>
+        v.row("whole", ui.Box { max_w: WHOLE, align: .Center, gap: kit.SPACE_XL }) { mut v =>
+            v.col("words", ui.Box { gap: 2.0 }) { mut v =>
+                v.text("headline", s.says(), t.words(mut v, .Title, .Text))
+                v.text("since", if s.apart == "" { s.since_words() } else { "Not connected. This is from the last look, and answers wait." }, t.words(mut v, .Meta, if s.apart == "" { .TextFaint } else { .AmberText }))
+            }
+            if s.mark.is_none() && !(s.groups.is_empty() && s.settled.is_empty()) {
+                kit.button(mut v, "caught-up", "Caught up", kit.ButtonLook { icon: "checkmark", disabled: s.apart != "", tip: "Mark all of this as seen. Only this button does." }, t, .CaughtUp)
+            }
+        }
+    }
+}
+
+priv fn draw_line(mut v: ui.View<In>, s: Home, i: u64, t: kit.Theme) {
+    let line = s.lines[i].clone()
+    let below: f32 = if i + 1 == s.lines.len() { AROUND } else { match line { .Heading { .. } => 6.0, .Going(_) | .Happened(_) => 0.0, _ => 8.0 } }
+    kit.held(mut v, line_key(line), s.list, i, ui.Insets { left: AROUND, right: AROUND, bottom: below }) { mut v => draw_one(mut v, s, line, i == 0, t) }
+}
+
+priv fn draw_one(mut v: ui.View<In>, s: Home, line: Line, is_first: bool, t: kit.Theme) {
+    v.row("middle", ui.Box { justify: .Center }) { mut v =>
+        match line {
+            .Heading { title, count } => draw_heading(mut v, title, count, is_first, t)
+            .Need(key) => if s.item(key) is .Some(item) { draw_need(mut v, s, item, t) }
+            .Settled(key) => if s.settled_of(key) is .Some(it) { draw_settled(mut v, s, it, t) }
+            .Happened(key) => if s.groups.find({ one => one.key == key }) is .Some(group) { draw_group(mut v, s, group, t) }
+            .Going(card) => if s.boards.agents.find({ one => one.id == card }) is .Some(row) { draw_going(mut v, s, row, t) }
+            .Cleared => draw_cleared(mut v, s, t)
+            .Folded => draw_more(mut v, "Show what happened", kit.ButtonLook { icon: "clock.arrow.circlepath", tip: s.says() }, 12.0, t, .CatchUp { open: true })
+            .Rest(n) => draw_more(mut v, "Show $n more", kit.ButtonLook { kind: .Bare }, 0.0, t, .All)
+        }
+    }
+}
+
+priv fn draw_heading(mut v: ui.View<In>, title: str, count: u64, is_first: bool, t: kit.Theme) {
+    v.row("whole", ui.Box { max_w: WHOLE, gap: 6.0, align: .Center, pad: ui.Insets { left: 2.0, top: if is_first { 4.0 } else { 16.0 } } }) { mut v =>
+        v.text("title", title, t.strong(mut v, .Meta, .TextDim))
+        v.text("count", "$count", t.words(mut v, .Mono, .TextFaint))
+    }
+}
+
+priv fn draw_more(mut v: ui.View<In>, label: str, look: kit.ButtonLook, above: f32, t: kit.Theme, does: In) {
+    v.col("whole", ui.Box { max_w: WHOLE, pad: ui.Insets { top: above } }) { mut v => kit.button(mut v, "more", label, look, t, does.clone()) }
+}
+
+/// Nothing waits. The mark glows only while agents are at work.
+priv fn draw_cleared(mut v: ui.View<In>, s: Home, t: kit.Theme) {
+    let going = s.going().len()
+    v.row("whole", ui.Box { max_w: WHOLE, align: .Center, gap: 20.0, pad: ui.Insets.xy(INSIDE, 20.0) }) { mut v =>
+        kit.forge_mark(mut v, "mark", t.scaled(76.0), going > 0, t)
+        v.col("words", ui.Box { gap: 5.0 }) { mut v =>
+            v.text("title", "Nothing needs you", v.style(ui.Style { font: t.headline(), color: .Some(t.color(.Text)) }))
+            v.text("why", if going == 0 { "Hit ⌘K or hold fn, and start something." } else { "Your agents are on it. Go get a coffee, or hit ⌘K." }, t.words(mut v, .Body, .TextDim))
+            v.row("foot", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
+                kit.telemetry(mut v, "facts", ["0 waiting", "$going at work", s.where_it_is()], t)
+                kit.button(mut v, "tour", "Replay Tour", kit.ButtonLook { kind: .Bare }, t, .Tour)
+            }
+        }
+    }
+}
+
+/// The well a card stands in.
+@inline
+priv fn draw_card(mut v: ui.View<In>, name: str, t: kit.Theme, body: |mut ui.View<In>| -> ()) {
+    let look = ui.Style { bg: .Some(t.color(.Card)), border_w: 1.0, border: .Some(t.color(.CardBorder)), radius: kit.RADIUS_LG }
+    v.col("whole", ui.Box { max_w: WHOLE, gap: 10.0, pad: ui.Insets.all(INSIDE), style: v.style(look) }) { mut v =>
+        v.describe(0, name)
+        body(mut v)
+    }
+}
+
+/// What it is, whose it is and how long it has waited.
+priv fn draw_about(mut v: ui.View<In>, s: Home, title: str, board: Option<base.Id<base.of.Board>>, under: str, at: Option<base.Moment>, dot: kit.Tone, t: kit.Theme) {
+    v.row("about", ui.Box { align: .Start, gap: 10.0 }) { mut v =>
+        v.col("mark", ui.Box { w: kit.pt(7.0), pad: ui.Insets { top: t.scaled(5.0) } }) { mut v => kit.dot(mut v, "dot", 7.0, t.color(dot)) }
+        v.col("words", ui.Box { gap: 2.0 }) { mut v =>
+            v.text("title", title, t.strong(mut v, .Body, .Text))
+            v.row("under", ui.Box { align: .Center, gap: 5.0 }) { mut v =>
+                if board is .Some(id) && s.icons.view_of().find_index({ one => one.0 == id }) is .Some(i) { kit.board_icon(mut v, "icon", s.icons[i].1, t.scaled(12.0), t.color(.TextDim)) }
+                kit.one_line(mut v, "line", under, t.words(mut v, .Meta, .TextDim))
+            }
+        }
+        if at is .Some(since) { v.text("at", s.now.since(since).compact(), t.words(mut v, .Mono, .TextFaint)) }
+    }
+}
+
+// Needs You.
+
+fn title_of(item: data.ActionItem) -> str {
+    match item.what {
+        .Card { row, .. } => if row.issue is .Some(issue) { "$issue ${row.title}" } else { row.title.clone() }
+        .Inbox(one) => data.without_tag(one.summary)
+        .Question { question, .. } => question.question.clone()
+        .Continue { title, .. } | .Approve { title, .. } | .Review { title, .. } => title.clone()
+    }
+}
+
+fn sort_words(item: data.ActionItem) -> str {
+    match item.what {
+        .Card { row, .. } => row.waits_for()
+        .Inbox(one) => one.kind.name()
+        .Question { title, .. } => "Decision for $title"
+        .Continue { wave, stages, .. } => data.continues(wave, stages)
+        .Approve { revision, amendment, .. } => if amendment is .Some(seq) { "Amendment #$seq to approve" } else { "Plan to approve, rev $revision" }
+        .Review { .. } => "Pull request to review"
+    }
+}
+
+/// What stands behind it: a plan, a reason or what an agent said.
+fn Home.behind(s: Home, item: data.ActionItem) -> str {
+    let words: str = match item.what {
+        .Question { question, .. } => question.context.clone() ?? ""
+        .Inbox(one) => one.detail.clone()
+        .Card { row, .. } => if row.needs == .Some(.Failed) { row.failure.clone() ?? "" } else if s.asked(item) is .Some(ask) { ask.text.clone() } else { "" }
+        .Approve { mission, .. } => if s.mission_of(mission) is .Some(row) { row.mission.plan ?? row.mission.goal.clone() } else { "" }
+        _ => ""
+    }
+    words.trim().clone()
+}
+
+/// The buttons of an item, the main one first, and what each does.
+priv fn Home.buttons(s: Home, item: data.ActionItem) -> Vec<(str, In)> {
+    let (key, open): (str, In) = (key_of(item), .Show(place_of(item)))
+    match item.what {
+        .Approve { amendment, .. } => [("Approve", .Do { key: key.clone(), act: .Approve }), (if amendment.is_some() { "Decline" } else { "Keep planning" }, .Do { key: key.clone(), act: .KeepPlanning }), ("Open", open)]
+        .Continue { wave, stages, .. } => [("Continue to ${wave_name(wave, stages)}", .Do { key: key.clone(), act: .Continue }), ("Open", open)]
+        .Card { row, .. } => {
+            if row.needs == .Some(.Answer) { if s.asked(item) is .Some(ask) && ask.url is .Some(url) { return [("Open Page", .Show(.Page { url: url.clone() })), ("Open", open)] } }
+            else if row.needs != .Some(.Failed) { return [("Open", open), ("Dismiss", .Do { key: key.clone(), act: .Dismiss })] }
+            [("Open", open)]
+        }
+        _ => [("Open", open)]
+    }
+}
+
+priv fn draw_need(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
+    let (key, title, behind, ask) = (key_of(item), title_of(item), s.behind(item), s.asked(item))
+    let failed = item.what is .Card { row, .. } && row.needs == .Some(.Failed)
+    draw_card(mut v, title, t) { mut v =>
+        draw_about(mut v, s, title, item.board_id, "${if item.board_id.is_some() { item.board_name.clone() } else { "Reviews" }} · ${sort_words(item)}", item.waiting_since, if failed { .Red } else if item.blocking { .Amber } else { .Blue }, t)
+        if behind != "" { kit.long_text(mut v, "behind", behind, kit.LongLook { open: s.is_turned(key) }, t, .Turn { key: key.clone() }) }
+        if ask is .Some(it) && it.kind != .Link { draw_form(mut v, s, key, it, if it.kind == .Secret { "The secret" } else { "Your answer" }, t) }
+        // The form says itself what went wrong with it.
+        if (ask.is_none() || (ask is .Some(it) && it.kind == .Link)) && s.sent.trouble_of(key) is .Some(it) { v.text("trouble", it.line(), t.words(mut v, .Meta, .RedText)) }
+        draw_buttons(mut v, s, key, s.buttons(item), ask.is_none(), t)
+    }
+}
+
+priv fn draw_form(mut v: ui.View<In>, s: Home, key: str, ask: screens.sent.Ask, label: str, t: kit.Theme) {
+    let look = s.sent.look(key, ask)
+    look.room = s.inside()
+    look.disabled = look.disabled || s.apart != ""
+    let words: ui.TextField = if s.sent.draft(key, ask.id) is .Some(typed) { typed.words } else { ui.TextField {} }
+    kit.form(mut v, "ask-${ask.id}", label, words, look, t, { move what => In.Form { key: key.clone(), ask: ask.id.clone(), what: move what } })
+}
+
+priv fn draw_buttons(mut v: ui.View<In>, s: Home, key: str, all: Vec<(str, In)>, leads: bool, t: kit.Theme) {
+    let room = s.inside()
+    let widths: Vec<f32> = [kit.button_width(mut v, one.0, t) for one in all]
+    kit.flow(mut v, "buttons", room, SIDE, widths, { mut v, i =>
+        let (name, does) = all[i].clone()
+        let sends = does is .Do { .. }
+        kit.button(mut v, "button-$i", name, kit.ButtonLook { kind: if i == 0 && leads { .Primary } else { .Plain }, busy: i == 0 && sends && s.sent.is_busy(key), disabled: sends && (s.apart != "" || s.sent.is_busy(key)), room }, t, does)
+    }, .Whole)
+}
+
+// Clawban Decided For You.
+
+priv fn draw_settled(mut v: ui.View<In>, s: Home, it: Settled, t: kit.Theme) {
+    let turned = s.is_turned(it.key)
+    draw_card(mut v, it.question, t) { mut v =>
+        draw_about(mut v, s, it.question, .Some(it.board), "${it.board_name} · ${it.who}", .Some(it.at), .Purple, t)
+        v.row("answer", ui.Box { align: .Center, gap: kit.SPACE_LG, pad: ui.Insets { left: 17.0 } }) { mut v =>
+            v.col("words", ui.Box { gap: 2.0 }) { mut v =>
+                v.text("chosen", it.answer, t.words(mut v, .Body, .Text))
+                if it.why != "" { v.text("why", "Why: ${base.first_chars(it.why, 280)}", t.words(mut v, .Meta, .TextDim)) }
+            }
+            kit.button(mut v, "turn", if turned { "Keep it" } else { "Change" }, kit.ButtonLook { on: .Some(turned), disabled: s.apart != "", tip: if turned { "" } else { "Decide “${base.first_chars(it.question, 60)}” another way" } }, t, .Turn { key: it.key.clone() })
+        }
+        if !turned { return }
+        // Only what the user turns open comes in, never what is scrolled to.
+        v.col("change", ui.Box { gap: SIDE, pad: ui.Insets { left: 17.0 }, style: v.style(kit.coming(ui.Style {}, kit.COMING, -4.0)) }) { mut v =>
+            if it.is_merged { v.row("merged", ui.Box { align: .Start, gap: 6.0 }) { mut v =>
+                kit.symbol(mut v, "icon", "arrow.triangle.merge", t.icon(.Meta), t.color(.AmberText))
+                v.col("room", ui.Box {}) { mut v => v.text("words", it.follow_up(), t.words(mut v, .Meta, .AmberText)) }
+            } }
+            draw_form(mut v, s, it.key, change_of(it), "What it should be", t)
+        }
+    }
+}
+
+// What Happened, and Still Going.
+
+priv fn icon_of(sort: Sort) -> (str, kit.Tone) {
+    match sort { .Merged => ("arrow.triangle.merge", .Purple), .Proven => ("checkmark.seal", .Green), .Failed => ("exclamationmark.triangle", .RedText), .Decided => ("checkmark.circle", .Blue), .Learned => ("lightbulb", .TextDim) }
+}
+
+/// A line that is pressed as a whole. What is seen lies over it.
+@inline
+priv fn draw_pressed(mut v: ui.View<In>, label: str, open: Option<bool>, t: kit.Theme, move does: In, body: |mut ui.View<In>| -> ()) {
+    v.stack("line", ui.Box { h: kit.pt(t.scaled(20.0) + 12.0) }) { mut v =>
+        kit.pressable(mut v, label, kit.RowLook {}, t, move does)
+        if open == .Some(true) { v.describe(ui.EXPANDED, "") }
+        kit.row_face(mut v, 10.0, 10.0) { mut v => body(mut v) }
+    }
+}
+
+/// One row needs no drill-down: it leads to what it is about.
+priv fn Home.leads_to(s: Home, row: data.JournalRow) -> Place {
+    match row.entry.evidence {
+        .Some(.Merge { card, .. }) | .Some(.Agent { card, .. }) => .Card(card)
+        .Some(.Inbox(item)) => .Inbox { board: row.entry.board, item: item.clone() }
+        .Some(.Question { mission, .. }) | .Some(.Default { mission, .. }) | .Some(.Stage { mission, .. }) => .Mission { board: row.entry.board, mission }
+        .None => .Board(row.entry.board)
+    }
+}
+
+priv fn draw_group(mut v: ui.View<In>, s: Home, group: Happened, t: kit.Theme) {
+    let (face, more) = (group.face(), group.rows.len() - 1)
+    let key = "group-${group.key}"
+    let turned = more > 0 && s.is_turned(key)
+    let (icon, tone) = icon_of(group.sort)
+    let does: In = if more > 0 { .Turn { key: key.clone() } } else { .Show(s.leads_to(face)) }
+    v.col("whole", ui.Box { max_w: WHOLE }) { mut v =>
+        draw_pressed(mut v, "${face.entry.text}, ${face.board_name}${if more > 0 { ", $more more" } else { "" }}", .Some(turned), t, does) { mut v =>
+            kit.symbol(mut v, "icon", icon, t.icon(.Meta), t.color(tone))
+            kit.one_line(mut v, "words", face.entry.text, t.words(mut v, .Body, .Text))
+            if more > 0 { kit.badge(mut v, "more", if turned { "Hide $more" } else { "+$more more" }, kit.BadgeLook { as_: .Pill }, t) }
+            v.text("board", face.board_name, t.words(mut v, .Meta, .TextFaint))
+            v.text("at", s.now.since(face.entry.at).compact(), t.words(mut v, .Mono, .TextFaint))
+        }
+        if !turned { return }
+        v.col("rows", ui.Box { gap: 4.0, pad: ui.Insets { left: 34.0, right: 10.0, top: 2.0, bottom: 8.0 }, style: v.style(kit.coming(ui.Style {}, kit.COMING, -4.0)) }) { mut v =>
+            for row in group.rows {
+                if row.entry.seq == face.entry.seq { continue }
+                v.row("row-${row.entry.seq}", ui.Box { gap: 10.0 }) { mut v =>
+                    v.col("room", ui.Box {}) { mut v => v.text("words", row.entry.text, t.words(mut v, .Meta, .TextDim)) }
+                    v.text("at", s.now.since(row.entry.at).compact(), t.words(mut v, .Mono, .TextFaint))
+                }
+            }
+            kit.button(mut v, "open", "Open", kit.ButtonLook { kind: .Bare }, t, .Show(s.leads_to(face)))
+        }
+    }
+}
+
+priv fn draw_going(mut v: ui.View<In>, s: Home, card: data.CardRow, t: kit.Theme) {
+    let board = s.name_of(card.board)
+    let does: In = .Show(if card.can_chat { .Chat(card.id) } else { .Card(card.id) })
+    v.col("whole", ui.Box { max_w: WHOLE }) { mut v =>
+        draw_pressed(mut v, "${card.title}, $board, at work", .None, t, does) { mut v =>
+            v.stack("mark", ui.Box { w: kit.pt(t.icon(.Meta)), h: kit.pt(t.icon(.Meta)) }) { mut v => kit.spinner(mut v, "spinner", .TextDim, t.icon(.Meta)) }
+            kit.one_line(mut v, "words", card.title, t.words(mut v, .Body, .Text))
+            v.text("board", board, t.words(mut v, .Meta, .TextFaint))
+            if card.agent_since is .Some(at) { v.text("at", s.now.since(at).compact(), t.words(mut v, .Mono, .TextFaint)) }
+        }
+    }
+}
